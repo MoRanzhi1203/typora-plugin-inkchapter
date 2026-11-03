@@ -35,6 +35,10 @@
 - [operations/testing.md](operations/testing.md) — 测试 vault 与检查清单。
 - [operations/development.md](operations/development.md) — 开发环境与流程。
 
+## 图片管理（Image Management）
+
+- [modules/image-management/git-pre-image-merge-report.md](modules/image-management/git-pre-image-merge-report.md) — G0：图片开发前置分支合并报告。
+
 ## Roadmap
 
 - [roadmap/known-gaps-and-deferred-work.md](roadmap/known-gaps-and-deferred-work.md) — 已知缺口与被延后能力。
