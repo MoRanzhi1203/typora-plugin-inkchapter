@@ -14,6 +14,7 @@
 |---|---|---|---|---|---|---|---|
 | 空行视觉 T8 屏幕 Paint / 大文档矩阵未测 | document-utilities | PARTIAL | 无 CDP、无 UIA、模型不可读图 → 只能证明 DOM 提交，不能证明“屏幕已绘制”；≥2000 行、三层拆合、Undo/Redo 语义、跨文档、审计 ON/OFF A/B 全部未跑 | 可注入的像素/帧观测通道 | 同上 + [modules/document-utilities.md](../modules/document-utilities.md) §3「连续空行实时链路收口」§6 | BLANK-GAP-REALTIME V1–V4、R4/R5 | P2 |
 | 空行视觉一致性 GUI 残差（R4 / R5 / V3） | document-utilities | PARTIAL | R4 多数点击/分裂项仅自动化覆盖；R5 的 S00–S10 真实 GUI `BLOCKED`（前台被抢 + 审计缺该 documentKey）；V3 有 8 项 NOT_TESTED；MERGE 瞬间仍有一次 `BOUNDARY_UNBOUND` 回退 | 稳定前台 + 审计 sink 的 GUI 驱动 | `runtime/evidence/blank-gap-r4/`、`blank-gap-r5/`、`blank-gap-realtime-v3/` | BLANK-GAP-VISUAL-CONSISTENCY-R4 / RUNTIME-CLOSURE-R5 | P2 |
+| 空行修复真实鼠标点击面板验收 | document-utilities | PARTIAL | Runtime 业务入口验收 PASS（单项/一键修复、诊断刷新、撤销/重做）；真实鼠标点击检测面板仍 `BLOCKED_BY_GUI_TOOLING`（无 UIA 树、CDP 无页面目标、前台焦点被抢） | 可稳定投递点击的 GUI 驱动 | [BLANK_LINE_R06_RUNTIME_ACCEPTANCE.md](../diagnostics/BLANK_LINE_R06_RUNTIME_ACCEPTANCE.md)、`scripts/run-blank-line-acceptance.mjs` | InkChapter R06 | P2 |
 | 组模式每键测量全部成员成本未评估 | document-utilities | PARTIAL | `GROUP_READY` 下脏区间为空（本构建 `data-line=null`）→ 保守测量全部成员；成员数增长后成本随成员线性增长，无 ≥3 成员实测 | 可映射到源码行的脏区间（`[data-line]`）或结构化行区间 | `runtime/evidence/blank-gap-realtime-v3/`、`blank-gap-realtime-v4/` | BLANK-GAP-REALTIME-V3 / V4 | P3 |
 
 ## C. 内容审计发现、未删除的边界文件（OPEN）
