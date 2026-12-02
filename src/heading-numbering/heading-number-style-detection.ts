@@ -1,0 +1,341 @@
+/**
+ * Adaptive numbering — document style detection (pure).
+ *
+ * WHY: in adaptive mode the user may choose 「跟随文档已有样式」. A heading that
+ * carries no source number must then be completed with the SAME visual grammar
+ * the document already uses (`1.` / `一、` / `（一）` / `第一章` / `IV.` …), not with
+ * the plugin preset. This module derives ONE dominant template per heading level
+ * from the confirmed source numbers and formats a computed engine label with it.
+ *
+ * Rules that keep the result stable:
+ *   - only CONFIRMED prefixes (the same scanner contract the persistence planner
+ *     uses) contribute a sample;
+ *   - a level needs at least two agreeing samples AND a strict majority — mixed
+ *     or insufficient samples fall back to the plugin style (no template);
+ *   - formatting never invents characters outside the observed delimiter set.
+ *
+ * Pure contract: no DOM, no host state.
+ */
+
+import {
+  isRewritableHeadingNumber,
+  scanHeadingNumber,
+  type DetectedHeadingNumberFormat,
+  type ExistingHeadingNumber,
+} from './heading-number-source-scanner'
+
+export type AdaptiveNumberingStyle = 'plugin' | 'document'
+
+export type AdaptiveNumberTokenStyle = 'arabic' | 'chinese' | 'roman' | 'alpha' | 'circled'
+
+export interface AdaptiveNumberStyleTemplate {
+  token: AdaptiveNumberTokenStyle
+  /** Literal before the number (`第`, `（`, `(` …). */
+  prefix: string
+  /** Literal after the number (`章`, `）`, `)` …). */
+  suffix: string
+  /** Separator between numeric parts (`.`, `-`). */
+  separator: string
+  /** Delimiter after the whole number (`.`, `、`, …). */
+  trailing: string
+  /** Number-to-title spacing copied from the source sample. */
+  gap: 'space' | 'none'
+  /** The detected source format (audit/debug only). */
+  sourceFormat: DetectedHeadingNumberFormat
+}
+
+export interface DocumentNumberStyleProfile {
+  /** Heading level → reliable dominant template. Absent ⇒ fall back to plugin. */
+  byLevel: Partial<Record<number, AdaptiveNumberStyleTemplate>>
+  /** Heading level → { sampleCount, dominantCount } (audit/debug). */
+  samples: Record<number, { total: number; dominant: number }>
+}
+
+const EMPTY_PROFILE: DocumentNumberStyleProfile = { byLevel: {}, samples: {} }
+
+const CHINESE_DIGITS = '零一二三四五六七八九'
+const CHINESE_UNITS = '十百千'
+
+/**
+ * Build the template a single confirmed prefix implies.
+ * `null` = the grammar has no safe visual equivalent (appendix/custom).
+ */
+export function buildNumberStyleTemplate(match: ExistingHeadingNumber): AdaptiveNumberStyleTemplate | null {
+  const numberText = match.numberText
+  const raw = match.raw
+  const gap: 'space' | 'none' = /\s$/.test(raw) ? 'space' : 'none'
+  const index = raw.indexOf(numberText)
+  const after = index >= 0 ? raw.slice(index + numberText.length) : ''
+  const trailing = after.replace(/\s+$/g, '')
+
+  const base = (token: AdaptiveNumberTokenStyle, prefix = '', suffix = '', separator = '.'): AdaptiveNumberStyleTemplate => ({
+    token,
+    prefix,
+    suffix,
+    separator,
+    trailing,
+    gap,
+    sourceFormat: match.format,
+  })
+
+  switch (match.format) {
+    case 'chinese-chapter': {
+      if (!numberText.startsWith('第') || numberText.length < 3) return null
+      const inner = numberText.slice(1, -1)
+      return base(hasChineseNumeral(inner) ? 'chinese' : 'arabic', '第', numberText.slice(-1))
+    }
+    case 'chinese-parenthesized': {
+      const first = numberText.charAt(0)
+      const last = numberText.charAt(numberText.length - 1)
+      if (!/[（(]/.test(first) || !/[）)]/.test(last)) return null
+      const inner = numberText.slice(1, -1)
+      return base(hasChineseNumeral(inner) ? 'chinese' : 'arabic', first, last)
+    }
+    case 'circled':
+      return base('circled')
+    case 'roman':
+      return base('roman')
+    case 'alpha':
+      return base('alpha')
+    case 'chinese-outline':
+      // The scanner's character class also accepts ASCII digits (`1、`), so the
+      // token has to follow the ACTUAL characters, not the format label.
+      return base(hasChineseNumeral(numberText) ? 'chinese' : 'arabic')
+    case 'appendix':
+      return null
+    case 'arabic':
+    case 'fullwidth-arabic':
+    case 'decimal-multilevel':
+      return base('arabic', '', '', numberText.includes('-') ? '-' : '.')
+    case 'custom':
+      return null
+    default:
+      return null
+  }
+}
+
+function templateKey(template: AdaptiveNumberStyleTemplate): string {
+  return [template.token, template.prefix, template.suffix, template.separator, template.trailing, template.gap].join('\u0000')
+}
+
+/**
+ * Detect the dominant existing number style per heading level.
+ *
+ * A level is only reported when at least two confirmed samples agree and that
+ * variant is a strict majority. Everything else is left to the plugin style.
+ */
+export function detectDocumentNumberStyle(
+  headings: readonly { level: number; text: string }[],
+): DocumentNumberStyleProfile {
+  const buckets = new Map<number, Map<string, { template: AdaptiveNumberStyleTemplate; count: number }>>()
+  const totals = new Map<number, number>()
+
+  for (const heading of headings) {
+    const detected = scanHeadingNumber(heading.text).first
+    if (!isRewritableHeadingNumber(detected) || !detected) continue
+    const template = buildNumberStyleTemplate(detected)
+    if (!template) continue
+    totals.set(heading.level, (totals.get(heading.level) ?? 0) + 1)
+    let bucket = buckets.get(heading.level)
+    if (!bucket) {
+      bucket = new Map()
+      buckets.set(heading.level, bucket)
+    }
+    const key = templateKey(template)
+    const entry = bucket.get(key)
+    if (entry) entry.count++
+    else bucket.set(key, { template, count: 1 })
+  }
+
+  const byLevel: Partial<Record<number, AdaptiveNumberStyleTemplate>> = {}
+  const samples: Record<number, { total: number; dominant: number }> = {}
+
+  for (const [level, bucket] of buckets) {
+    const ranked = [...bucket.values()].sort((a, b) => b.count - a.count)
+    const top = ranked[0]
+    const second = ranked[1]
+    const total = totals.get(level) ?? 0
+    samples[level] = { total, dominant: top?.count ?? 0 }
+    if (!top || top.count < 2) continue
+    if (second && second.count >= top.count) continue
+    byLevel[level] = top.template
+  }
+
+  return { byLevel, samples }
+}
+
+export const EMPTY_DOCUMENT_NUMBER_STYLE_PROFILE: DocumentNumberStyleProfile = EMPTY_PROFILE
+
+/**
+ * Re-format an engine label (`1`, `1.2`, `第一章` …) with a detected template.
+ * Returns the original label when no numeric part can be recovered.
+ */
+export function formatLabelWithDocumentStyle(
+  label: string,
+  template: AdaptiveNumberStyleTemplate,
+): string {
+  // The engine already terminates the first-level number with `.`; strip that
+  // terminator before re-composing so the document style cannot double it.
+  const parts = extractNumberParts(label.replace(/[.．、，,：:。]+$/g, ''))
+  if (parts.length === 0) return label
+  const converted = template.token === 'circled' && parts.length > 1
+    ? parts.map(part => String(part))
+    : parts.map(part => convertPart(part, template.token))
+  const separator = parts.length > 1 ? (template.separator || '.') : ''
+  return `${template.prefix}${converted.join(separator)}${template.suffix}${template.trailing}`
+}
+
+/** Extract every numeric token, in order, from an engine label. */
+export function extractNumberParts(label: string): number[] {
+  const parts: number[] = []
+  const regex = /[0-9０-９]+|[一二三四五六七八九十百千零〇两]+|[IVXLCDM]+|[A-Za-z]/g
+  const tokens = label.match(regex) ?? []
+  for (const token of tokens) {
+    const value = parseToken(token)
+    if (value != null) parts.push(value)
+  }
+  return parts
+}
+
+function parseToken(token: string): number | null {
+  if (/^[0-9０-９]+$/.test(token)) return toArabic(token)
+  if (/^[IVXLCDM]+$/.test(token)) {
+    const roman = fromRoman(token)
+    if (roman != null) return roman
+  }
+  if (/^[A-Za-z]$/.test(token)) {
+    const code = token.toUpperCase().charCodeAt(0)
+    return code >= 65 && code <= 90 ? code - 64 : null
+  }
+  const chinese = fromChinese(token)
+  return chinese
+}
+
+function toArabic(value: string): number {
+  const ascii = value.replace(/[０-９]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFF10 + 0x30))
+  return Number.parseInt(ascii, 10)
+}
+
+export function convertPart(part: number, token: AdaptiveNumberTokenStyle): string {
+  switch (token) {
+    case 'arabic': return String(part)
+    case 'chinese': return toChinese(part)
+    case 'roman': return toRoman(part) ?? String(part)
+    case 'alpha': return toAlpha(part)
+    case 'circled': return toCircled(part) ?? String(part)
+    default: return String(part)
+  }
+}
+
+function hasChineseNumeral(value: string): boolean {
+  for (const ch of value) {
+    if (CHINESE_DIGITS.includes(ch) || CHINESE_UNITS.includes(ch) || ch === '两' || ch === '〇') return true
+  }
+  return false
+}
+
+export function toChinese(value: number): string {
+  if (!Number.isInteger(value) || value < 0) return String(value)
+  if (value === 0) return '零'
+  if (value < 10) return CHINESE_DIGITS.charAt(value)
+  if (value < 20) return value === 10 ? '十' : `十${CHINESE_DIGITS.charAt(value - 10)}`
+  if (value < 100) {
+    const tens = Math.floor(value / 10)
+    const ones = value % 10
+    return `${CHINESE_DIGITS.charAt(tens)}十${ones === 0 ? '' : CHINESE_DIGITS.charAt(ones)}`
+  }
+  if (value < 1000) {
+    const hundreds = Math.floor(value / 100)
+    const rest = value % 100
+    return `${CHINESE_DIGITS.charAt(hundreds)}百${rest === 0 ? '' : toChinese(rest)}`
+  }
+  return String(value)
+}
+
+export function fromChinese(value: string): number | null {
+  const normalized = value.replace(/两/g, '二').replace(/〇/g, '零')
+  if (normalized === '') return null
+  let total = 0
+  let section = 0
+  let current = 0
+  for (const ch of normalized) {
+    const digit = CHINESE_DIGITS.indexOf(ch)
+    if (digit >= 0) {
+      current = digit
+      continue
+    }
+    const unit = CHINESE_UNITS.indexOf(ch)
+    if (unit >= 0) {
+      const multiplier = unit === 0 ? 10 : unit === 1 ? 100 : 1000
+      section += (current === 0 ? 1 : current) * multiplier
+      current = 0
+      continue
+    }
+    return null
+  }
+  total += section + current
+  return total > 0 ? total : null
+}
+
+const ROMAN_VALUES: ReadonlyArray<[string, number]> = [
+  ['M', 1000], ['CM', 900], ['D', 500], ['CD', 400],
+  ['C', 100], ['XC', 90], ['L', 50], ['XL', 40],
+  ['X', 10], ['IX', 9], ['V', 5], ['IV', 4], ['I', 1],
+]
+
+export function toRoman(value: number): string | null {
+  if (!Number.isInteger(value) || value < 1 || value > 3999) return null
+  let remaining = value
+  let out = ''
+  for (const [symbol, amount] of ROMAN_VALUES) {
+    while (remaining >= amount) {
+      out += symbol
+      remaining -= amount
+    }
+  }
+  return out
+}
+
+export function fromRoman(value: string): number | null {
+  const upper = value.toUpperCase()
+  if (!/^[IVXLCDM]+$/.test(upper)) return null
+  let total = 0
+  for (let i = 0; i < upper.length; i++) {
+    const current = romanValue(upper.charAt(i))
+    const next = i + 1 < upper.length ? romanValue(upper.charAt(i + 1)) : 0
+    total += current < next ? -current : current
+  }
+  return total > 0 ? total : null
+}
+
+function romanValue(ch: string): number {
+  switch (ch) {
+    case 'I': return 1
+    case 'V': return 5
+    case 'X': return 10
+    case 'L': return 50
+    case 'C': return 100
+    case 'D': return 500
+    case 'M': return 1000
+    default: return 0
+  }
+}
+
+export function toAlpha(value: number): string {
+  if (!Number.isInteger(value) || value < 1) return String(value)
+  let remaining = value
+  let out = ''
+  while (remaining > 0) {
+    const mod = (remaining - 1) % 26
+    out = String.fromCharCode(65 + mod) + out
+    remaining = Math.floor((remaining - 1) / 26)
+  }
+  return out
+}
+
+const CIRCLED_CHARS = '①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳㉑㉒㉓㉔㉕㉖㉗㉘㉙㉚㉛㉜㉝㉞㉟㊱㊲㊳㊴㊵㊶㊷㊸㊹㊺㊻㊼㊽㊾㊿'
+
+export function toCircled(value: number): string | null {
+  if (!Number.isInteger(value) || value < 1 || value > CIRCLED_CHARS.length) return null
+  return CIRCLED_CHARS.charAt(value - 1)
+}

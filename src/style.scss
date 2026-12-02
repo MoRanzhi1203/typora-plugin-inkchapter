@@ -399,6 +399,9 @@ body.ink-console-docked::after {
   -webkit-user-select: none !important;
 }
 
+/* R80 — the adaptive policy no longer creates source-number masks. Any span
+ * from an older build is unwrapped by the adapter; no hiding rule remains. */
+
 /* Number-to-title spacing: non-breaking space for stable rendering */
 #write h1[data-inkchapter-heading-gap="space"]::before,
 #write h2[data-inkchapter-heading-gap="space"]::before,

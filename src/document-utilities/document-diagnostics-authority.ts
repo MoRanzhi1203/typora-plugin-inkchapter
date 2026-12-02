@@ -217,6 +217,15 @@ export interface DocumentDiagnosticsProviders {
   ) => readonly DocumentDiagnostic[]
 }
 
+/** R83 — compact, stable digest for a diagnostic's user-visible content. */
+function stringDigest(value: string): string {
+  let hash = 5381
+  for (let i = 0; i < value.length; i++) {
+    hash = ((hash << 5) + hash) ^ value.charCodeAt(i)
+  }
+  return (hash >>> 0).toString(36)
+}
+
 export class DocumentDiagnosticsAuthority {
   private snapshot: DocumentDiagnosticsSnapshot | null = null
   private revision = 0
@@ -309,6 +318,27 @@ export class DocumentDiagnosticsAuthority {
     }
     if (typeof meta['extraTrailingBlankLineCount'] === 'number') parts.push(`t${meta['extraTrailingBlankLineCount']}`)
     if (typeof meta['terminalNewlineCount'] === 'number') parts.push(`n${meta['terminalNewlineCount']}`)
+    // R83 — the heading-number diagnostic identity is deliberately STABLE while
+    // the user keeps editing the same wrong prefix. Its content (current number,
+    // expected number, line, fix target) MUST therefore join the fingerprint;
+    // otherwise a real number change keeps the same id + target identity and the
+    // publish collapses to NOOP, leaving the panel on the old number.
+    if (
+      typeof meta['numberingLine'] === 'number'
+      || typeof meta['detectedNumber'] === 'string'
+      || typeof meta['expectedLabel'] === 'string'
+    ) {
+      const reasons = Array.isArray(meta['mismatchReasons'])
+        ? (meta['mismatchReasons'] as unknown[]).join(',')
+        : ''
+      parts.push(
+        `h:${meta['numberingLine'] ?? ''}:${meta['detectedNumber'] ?? ''}>${meta['expectedLabel'] ?? ''}`
+        + `@${meta['numberingBefore'] ?? ''}=>${meta['numberingAfter'] ?? ''}`
+        + `#${reasons}`,
+      )
+    }
+    if (d.message) parts.push(`m${stringDigest(d.message)}`)
+    if (d.detail) parts.push(`d${stringDigest(d.detail)}`)
     return parts.length > 0 ? `#${parts.join(',')}` : ''
   }
 

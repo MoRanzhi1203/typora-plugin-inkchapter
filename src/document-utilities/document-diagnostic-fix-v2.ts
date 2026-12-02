@@ -270,7 +270,13 @@ const UNAVAILABLE: FixCapabilityDescriptor = Object.freeze({
  * caption-service rules to `UNAVAILABLE` instead of pretending a button works.
  */
 export function describeFixCapability(code: string, captionAvailable = true): FixCapabilityDescriptor {
-  const entry = CAPABILITY_MATRIX[code] ?? UNAVAILABLE
+  // R65/R67 — the registry is keyed by the diagnostic CODE (`HEADING_NUMBER_…`),
+  // but some projections carry the audit rule id (`HEADING-NUMBER-…`). Normalize
+  // the separator so a real, safe fixer can never disappear from the panel just
+  // because the caller used the hyphenated rule id.
+  const entry = CAPABILITY_MATRIX[code]
+    ?? CAPABILITY_MATRIX[code.replace(/-/g, '_')]
+    ?? UNAVAILABLE
   if (entry.actionKind === 'caption-name' && !captionAvailable) {
     return { ...entry, capability: 'UNAVAILABLE' }
   }

@@ -445,6 +445,34 @@ describe('CaptionService orchestration', () => {
     expect(captionHosts(root).map(captionText)).toEqual(['代码 1', '代码 2 初始化逻辑'])
   })
 
+  it('adopts a caption name that already exists in the Markdown source (R61)', () => {
+    const root = makeRoot()
+    const pre = addCode(root, 'def load():\n    return "data"')
+    const md = createMarkdownState(root)
+    const ctx: CaptionServiceContext = {
+      vaultRoot: TEST_VAULT,
+      getActiveFilePath: () => '/vault/doc-source.md',
+      getDocumentKey: () => 'doc-source',
+      getEditorRoot: () => root,
+      getHeadingNumberingSnapshot: () => buildHeadingNumberingSnapshotForRevision(
+        [], DEFAULT_SETTINGS.headingNumberingScopes!.globalDefault, undefined, undefined, 1, 'doc-source'),
+      getCanonicalHeadingFrame: () => testFrame('doc-source'),
+      getMarkdown: md.getMarkdown,
+      reloadContent: md.reload,
+      // Exactly what the object plan adopts from `代码 2-1 数据读取`.
+      getSourceCaptionNames: () => [{ type: 'code', ordinal: 0, title: '数据读取', hasCaptionLine: true }],
+    }
+    const svc = new CaptionService(ctx)
+    svc.start()
+    services.push(svc)
+    flushScheduler(svc)
+
+    // The source caption paragraph is already visible: the semantic name is
+    // adopted, but the plugin must NOT paint a second caption decoration.
+    expect(svc.getSemanticNameForElement(pre)).toBe('数据读取')
+    expect(captionHosts(root)).toHaveLength(0)
+  })
+
   it('enabled=false hides all captions; re-enable restores', () => {
     const root = makeRoot()
     addTable(root)

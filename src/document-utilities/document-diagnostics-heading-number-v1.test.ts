@@ -60,7 +60,7 @@ describe('R09 — heading number diagnostics producer', () => {
     expect(double).toHaveLength(1)
     expect(double[0].line).toBe(3)
     expect(double[0].severity).toBe('error')
-    expect(double[0].afterLine).toBe('## 1 研究背景')
+    expect(double[0].afterLine).toBe('## 1. 研究背景')
     // §4.4 — the same heading never reports manual/mismatch as well.
     expect(result.filter(f => f.line === 3)).toHaveLength(1)
   })
@@ -78,19 +78,44 @@ describe('R09 — heading number diagnostics producer', () => {
     const result = computeHeadingNumberDiagnosticFacts({ ...INPUT, facts: facts() })
     const missing = result.find(f => f.code === 'HEADING_NUMBER_MISSING')
     expect(missing?.line).toBe(7)
-    expect(missing?.afterLine).toBe('## 2 研究方法')
+    expect(missing?.afterLine).toBe('## 2. 研究方法')
   })
 
-  it('never rewrites the ambiguous year heading', () => {
+  it('numbers the year heading as a normal body (R40) instead of treating it as a prefix', () => {
     const result = computeHeadingNumberDiagnosticFacts({ ...INPUT, facts: facts() })
+    expect(result.some(f => f.line === 9 && f.code === 'HEADING_NUMBER_MISSING')).toBe(true)
     expect(result.some(f => f.line === 9 && f.code === 'HEADING_DOUBLE_NUMBER_PREFIX')).toBe(false)
     expect(result.some(f => f.line === 9 && f.code === 'HEADING_NUMBER_MISMATCH')).toBe(false)
   })
 
-  it('keeps manual prefixes when numbering is off (warning, no rewrite)', () => {
+  it('treats an already-correct README as a normal adaptive document (zero false conflicts)', () => {
+    const markdown = ['# README.md', '', '## 1.目录结构', '', '## 2.环境依赖', '', '## 3.数据', ''].join('\n')
+    const headings = [
+      { level: 1, text: 'README.md' },
+      { level: 2, text: '1.目录结构' },
+      { level: 2, text: '2.环境依赖' },
+      { level: 2, text: '3.数据' },
+    ]
     const result = computeHeadingNumberDiagnosticFacts({
-      ...INPUT,
-      facts: facts({ enabled: false, storageMode: 'render' }),
+      markdown,
+      headings,
+      facts: facts({ storageMode: 'render', policy: 'adaptive' }),
+    })
+    expect(result).toEqual([])
+  })
+
+  it('keeps manual prefixes when numbering is off (warning, no rewrite)', () => {
+    const markdown = ['# 文档', '', '## 2.5 研究背景', ''].join('\n')
+    const headings = [
+      { level: 1, text: '文档', stableIdentity: 'H:0' },
+      { level: 2, text: '2.5 研究背景', stableIdentity: 'H:1' },
+    ]
+    const result = computeHeadingNumberDiagnosticFacts({
+      markdown,
+      headings,
+      // maxDepth 1 ⇒ the H2 has no theoretical number, so the manual prefix is
+      // reported by the manual-prefix rule instead of a mismatch.
+      facts: facts({ enabled: false, storageMode: 'render', settings: settings({ maxDepth: 1 }) }),
     })
     const manual = result.find(f => f.code === 'HEADING_MANUAL_NUMBER_PREFIX')
     expect(manual?.severity).toBe('warning')

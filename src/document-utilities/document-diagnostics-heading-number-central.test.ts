@@ -110,7 +110,7 @@ describe('R09 — numbering diagnostics in the central panel', () => {
 
     expect(byCode.get('HEADING_DOUBLE_NUMBER_PREFIX')?.metadata?.['numberingLine']).toBe(3)
     expect(byCode.get('HEADING_NUMBER_MISMATCH')?.metadata?.['numberingLine']).toBe(5)
-    expect(byCode.get('HEADING_NUMBER_MISSING')?.metadata?.['numberingLine']).toBe(7)
+    expect(diagnostics.some(d => d.code === 'HEADING_NUMBER_MISSING' && d.metadata?.['numberingLine'] === 7)).toBe(true)
     expect(diagnostics.every(d => d.location != null)).toBe(true)
     expect(diagnostics.every(d => String(d.location?.kind) === 'canonical-node')).toBe(true)
   })
@@ -133,12 +133,74 @@ describe('R09 — numbering diagnostics in the central panel', () => {
       expect(d.metadata?.['numberingBefore']).not.toBe('')
     }
     const double = diagnostics.find(d => d.code === 'HEADING_DOUBLE_NUMBER_PREFIX')
-    expect(double?.metadata?.['numberingAfter']).toBe('## 1 研究背景')
+    expect(double?.metadata?.['numberingAfter']).toBe('## 1. 研究背景')
   })
 
-  it('does not flag the ambiguous year heading', () => {
+  it('treats the year-prefixed heading as a normal missing number (R40 eligibility)', () => {
     const diagnostics = numberingDiagnostics()
-    expect(diagnostics.some(d => d.metadata?.['numberingLine'] === 9)).toBe(false)
+    expect(diagnostics.some(d =>
+      d.code === 'HEADING_NUMBER_MISSING' && d.metadata?.['numberingLine'] === 9)).toBe(true)
+    // It is never reported as a mismatch/double — the year stays body text.
+    expect(diagnostics.some(d =>
+      d.metadata?.['numberingLine'] === 9
+      && (d.code === 'HEADING_NUMBER_MISMATCH' || d.code === 'HEADING_DOUBLE_NUMBER_PREFIX'))).toBe(false)
+  })
+
+  it('reports a user-edited 4.11 as a sequence error bound to that heading', () => {
+    const markdown = [
+      '# 文档',
+      '',
+      '## 1. 章节一',
+      '',
+      '## 2. 章节二',
+      '',
+      '## 3. 章节三',
+      '',
+      '## 4. 2026年研究结果',
+      '',
+      '### 4.11 3D模型分析',
+      '',
+      '### 4.2 Python 3.12 环境',
+      '',
+    ].join('\n')
+    const specs = [
+      { level: 1, text: '文档', line: 0 },
+      { level: 2, text: '1. 章节一', line: 2 },
+      { level: 2, text: '2. 章节二', line: 4 },
+      { level: 2, text: '3. 章节三', line: 6 },
+      { level: 2, text: '4. 2026年研究结果', line: 8 },
+      { level: 3, text: '4.11 3D模型分析', line: 10 },
+      { level: 3, text: '4.2 Python 3.12 环境', line: 12 },
+    ]
+    const headings = specs.map((spec, index) => {
+      const element = document.createElement(`h${spec.level}`)
+      element.setAttribute('data-line', String(spec.line))
+      element.textContent = spec.text
+      return {
+        level: spec.level,
+        text: spec.text,
+        stableIdentity: `H:${index}`,
+        element,
+        autoNumberingEffective: spec.level > 1,
+      }
+    })
+    const diagnostics = numberingDiagnostics({ markdown, headings })
+    const mismatch = diagnostics.find(d => d.code === 'HEADING_NUMBER_MISMATCH')
+    expect(mismatch?.message).toBe('标题编号顺序错误')
+    expect(mismatch?.metadata?.['numberingLine']).toBe(11)
+    expect(mismatch?.metadata?.['detectedNumber']).toBe('4.11')
+    expect(mismatch?.metadata?.['expectedLabel']).toBe('4.1')
+    // R83/R84/R88 — structured reasons, real 0-based line and the fix target
+    // must travel on the SAME diagnostic record the panel consumes.
+    expect(mismatch?.metadata?.['mismatchReasons']).toEqual(['NUMBER_SEQUENCE_MISMATCH'])
+    expect(mismatch?.metadata?.['startLine']).toBe(10)
+    expect(mismatch?.metadata?.['headingLine']).toBe(10)
+    expect(mismatch?.metadata?.['numberingAfter']).toBe('### 4.1 3D模型分析')
+    expect(mismatch?.location).toEqual({
+      kind: 'canonical-node',
+      nodeKind: 'heading',
+      stableIdentity: 'H:5',
+    })
   })
 
   it('falls back to the legacy rules when the persistence facts are absent', () => {

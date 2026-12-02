@@ -14,6 +14,7 @@ import {
   canonicalNumberLabel,
   isRewritableHeadingNumber,
 } from './heading-number-source-scanner'
+import { describeMismatchReasons } from './heading-number-validation'
 import type {
   HeadingNumberPersistencePlan,
   HeadingNumberStorageMode,
@@ -55,6 +56,8 @@ export interface NumberingConflictIssue {
   level: number
   message: string
   fix: NumberingConflictFix
+  /** Structured validation reasons (`NUMBER_DEPTH_INSUFFICIENT` …). */
+  reasons?: readonly string[]
 }
 
 export interface NumberingConflictReport {
@@ -83,6 +86,7 @@ export function checkNumberingConflicts(
     heading: PlannedHeadingNumber,
     message: string,
     fix: NumberingConflictFix,
+    reasons?: readonly string[],
   ) => {
     issues.push({
       code,
@@ -92,6 +96,7 @@ export function checkNumberingConflicts(
       level: heading.level,
       message,
       fix,
+      reasons,
     })
   }
 
@@ -103,6 +108,8 @@ export function checkNumberingConflicts(
     const detected = heading.detected
     const label = heading.label
     const writable = isRewritableHeadingNumber(detected)
+    const validation = heading.validation
+    const invalidSource = validation?.status === 'MISMATCH'
 
     if (heading.extra.length > 0) {
       add(
@@ -119,13 +126,17 @@ export function checkNumberingConflicts(
       formatCounts.set(family, (formatCounts.get(family) ?? 0) + 1)
     }
 
-    if (label !== '' && detected && writable && !detected.matchesExpected) {
+    if (label !== '' && detected && writable && invalidSource) {
+      const reasonText = validation && validation.reasons.length > 0
+        ? `（${describeMismatchReasons(validation.reasons)}）`
+        : ''
       add(
         NUMBERING_CONFLICT_CODES.numberMismatch,
         options.storageMode === 'source' ? 'error' : 'warning',
         heading,
-        `源码编号“${detected.numberText}”与当前方案计算结果“${label}”不一致`,
+        `源码编号“${detected.numberText}”与理论编号“${label}”不一致${reasonText}`,
         'renumber',
+        validation?.reasons,
       )
     }
 
@@ -196,8 +207,11 @@ export function checkNumberingConflicts(
   }
 
   // Format consistency: one dominant FAMILY; every deviation is reported.
+  // Adaptive mode intentionally keeps each confirmed source number AND may
+  // complete missing ones in the document style, so mixed families are the
+  // expected state, not a defect.
   const dominantFormat = [...formatCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0]
-  if (dominantFormat != null && formatCounts.size > 1) {
+  if (options.policy !== 'adaptive' && dominantFormat != null && formatCounts.size > 1) {
     for (const heading of plan.headings) {
       const detected = heading.detected
       if (!detected || !isRewritableHeadingNumber(detected)) continue

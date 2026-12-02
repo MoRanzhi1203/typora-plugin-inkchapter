@@ -155,7 +155,7 @@ const TOKEN_STYLE_LABELS: { value: NumberTokenStyle; label: string; group?: stri
 ]
 
 const PRESET_CARDS: { key: HeadingNumberingPreset; name: string; desc: string; previewLines: string[] }[] = [
-  { key: 'decimal-hierarchical', name: '十进制层级', desc: '通用阿拉伯数字多级编号', previewLines: ['1', '1.1', '1.1.1'] },
+  { key: 'decimal-hierarchical', name: '十进制层级', desc: '通用阿拉伯数字多级编号', previewLines: ['1.', '1.1', '1.1.1'] },
   { key: 'chinese-chapter', name: '中文章节', desc: '章、节与中文条目结构', previewLines: ['第一章', '第一节', '一、'] },
   { key: 'chinese-outline', name: '党政公文（四级）', desc: '党政机关公文常用四级结构', previewLines: ['一、', '（一）', '1.'] },
   { key: 'academic-paper', name: '学术论文', desc: '章标题与十进制层级结合', previewLines: ['第一章', '1.1', '1.1.1'] },

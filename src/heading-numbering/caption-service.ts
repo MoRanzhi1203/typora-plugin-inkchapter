@@ -210,6 +210,19 @@ export interface CaptionServiceContext {
   getDocumentKey?: () => string | null
   getEditorRoot?: () => HTMLElement | null
   getMarkdown?: () => string
+  /**
+   * R61 — source caption names already present in the Markdown (table/code),
+   * keyed by the object's per-kind ordinal. These are the SAME titles the
+   * object-number planner adopts, so rendering and diagnostics read ONE
+   * authority instead of a registry-only name.
+   */
+  getSourceCaptionNames?: () => Array<{
+    type: 'figure' | 'table' | 'code'
+    ordinal: number
+    title: string
+    /** True when the Markdown source already carries a caption paragraph. */
+    hasCaptionLine?: boolean
+  }>
   /** Phase 6: authoritative heading snapshot consumed for Figure/Table/Code numbering. */
   getHeadingNumberingSnapshot?: () => HeadingNumberingSnapshot | null
   /** Phase 6.1: canonical identity-based nearest-preceding-heading resolver. */
@@ -2207,7 +2220,40 @@ export class CaptionService {
     const id = this.captionIdForRoot(target.root)
     const record = id ? this.registry.getById(id) : null
     const title = record && record.title.trim() !== '' ? record.title : null
-    return title
+    if (title != null) return title
+    return this.sourceCaptionTitle(target.type, target.ordinal)
+  }
+
+  /**
+   * R61/R73 — a table/code caption name that already exists in the Markdown
+   * source is a first-class semantic name (never a registry-only fact).
+   */
+  private sourceCaptionTitle(
+    type: CaptionTargetType,
+    ordinal: number,
+  ): string | null {
+    if (type !== 'table' && type !== 'code') return null
+    try {
+      const rows = this.ctx.getSourceCaptionNames?.() ?? []
+      const hit = rows.find(row =>
+        row.type === type && row.ordinal === ordinal && row.title.trim() !== '')
+      return hit?.title.trim() ?? null
+    } catch { return null }
+  }
+
+  /**
+   * R73/R74 — the Markdown source ALREADY renders this caption paragraph. The
+   * plugin must not paint a second decoration on top of it (that produced
+   * `代码 2-1 数据读取` twice). The source paragraph stays the visible authority.
+   */
+  private hasSourceCaptionLine(type: CaptionTargetType, ordinal: number): boolean {
+    try {
+      const rows = this.ctx.getSourceCaptionNames?.() ?? []
+      return rows.some(row =>
+        row.type === type
+        && row.ordinal === ordinal
+        && (row.hasCaptionLine === true || row.title.trim() !== ''))
+    } catch { return false }
   }
 
   /**
@@ -2445,7 +2491,9 @@ export class CaptionService {
       } else {
         recordId = this.captionIdForRoot(target.root)
         const record = recordId ? this.registry.getById(recordId) : null
-        name = record && record.title.trim() !== '' ? record.title : undefined
+        name = record && record.title.trim() !== ''
+          ? record.title
+          : (this.sourceCaptionTitle(type, ordinal) ?? undefined)
       }
       const hasCaptionRecord = !!recordId
       const hasName = !!name
@@ -2454,6 +2502,9 @@ export class CaptionService {
       let reason: string
       if (!cfg.enabled) { decision = 'SKIP'; reason = 'TYPE_DISABLED' }
       else if (!target.root.isConnected) { decision = 'SKIP'; reason = 'TARGET_DISCONNECTED' }
+      // R73 — an existing source caption paragraph is already visible; a second
+      // decoration would duplicate it. The source line remains authoritative.
+      else if (this.hasSourceCaptionLine(type, ordinal)) { decision = 'SKIP'; reason = 'SOURCE_CAPTION_PRESENT' }
       else { decision = 'RENDER'; reason = 'ENABLED_LIVE_TARGET' }
 
       // Phase 7R.3.9: per-target success detail is VERBOSE-ONLY (large documents

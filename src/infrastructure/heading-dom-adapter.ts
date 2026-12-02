@@ -22,6 +22,9 @@ const NUMBERED_CLASS = HEADING_DECORATION_NUMBERED_CLASS_V514R4
 const NUMBER_ATTR = 'data-inkchapter-heading-number'
 const GAP_ATTR = 'data-inkchapter-heading-gap'
 
+/** Reversible span created by an OLDER build; only unwrapped now. */
+export const HEADING_SOURCE_MASK_ATTR = 'data-inkchapter-source-mask'
+
 /** V5.14-R4 — one atomic decoration reconcile result (label + gap + class). */
 export interface DecorationReconcileResult extends DiffResult {
   labelMismatch: number
@@ -65,6 +68,25 @@ export class HeadingDomAdapter {
   queryHeadingElements(): HTMLHeadingElement[] {
     if (!this.editorRoot) return []
     return Array.from(this.editorRoot.querySelectorAll<HTMLHeadingElement>(HEADING_SELECTOR))
+  }
+
+  // ── Adaptive render-layer source mask (legacy cleanup only) ──────────
+  /**
+   * R80 — the default adaptive policy no longer hides or replaces a source
+   * number. This method remains ONLY to remove spans created by an older build
+   * (span → text node), never to create new decoration.
+   */
+  clearSourceNumberMasks(): void {
+    if (!this.editorRoot) return
+    const masks = Array.from(this.editorRoot.querySelectorAll<HTMLElement>(`[${HEADING_SOURCE_MASK_ATTR}]`))
+    for (const mask of masks) this.unwrapSourceMask(mask)
+  }
+
+  private unwrapSourceMask(span: HTMLElement): void {
+    const parent = span.parentNode
+    if (!parent) return
+    while (span.firstChild) parent.insertBefore(span.firstChild, span)
+    parent.removeChild(span)
   }
 
   collectHeadings(): HeadingDescriptor[] {

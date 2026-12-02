@@ -34,12 +34,21 @@ import {
   scanHeadingNumber,
   type ExistingHeadingNumber,
 } from './heading-number-source-scanner'
+import { resolveTopVisibleLevel } from './numbering-formatter'
+import {
+  validateHeadingSourceNumber,
+  withDuplicateReason,
+  type HeadingSourceNumberValidation,
+} from './heading-number-validation'
 
 // ── Settings model ───────────────────────────────────────
 
 export type HeadingNumberStorageMode = 'render' | 'source' | 'export'
 
-export type ExistingHeadingNumberPolicy = 'adopt' | 'replace' | 'preserve' | 'detect-only'
+export type ExistingHeadingNumberPolicy = 'adaptive' | 'adopt' | 'replace' | 'preserve' | 'detect-only'
+
+/** Adaptive mode: whose visual grammar completed numbers follow. */
+export type AdaptiveNumberingStyle = 'plugin' | 'document'
 
 export type HeadingNumberSyncTiming = 'manual' | 'edit' | 'save'
 
@@ -65,6 +74,11 @@ export interface NumberingPersistenceSettings {
   syncTiming: HeadingNumberSyncTiming
   /** Do not project a render-layer number when the source already has one. */
   dedupeProjectedNumbers: boolean
+  /**
+   * Adaptive mode only: complete missing numbers in the plugin style or in the
+   * dominant style already used by the document.
+   */
+  adaptiveNumberingStyle: AdaptiveNumberingStyle
 }
 
 /**
@@ -183,6 +197,16 @@ export interface PlannedHeadingNumber {
   extra: ExistingHeadingNumber[]
   ownership: HeadingNumberOwnership
   action: HeadingNumberAction
+  /** Source-number correctness state (independent of the projection). */
+  validation: HeadingSourceNumberValidation
+  /** Structural number the engine produced (`''` = not numbered). */
+  expectedNumber: string
+  /** Number the active policy treats as authoritative for this heading. */
+  effectiveNumber: string
+  /** Extra number the projection must paint (`null` = none). */
+  projectionNumber: string | null
+  /** Number the user actually sees in the stable state. */
+  visibleNumber: string | null
   before: string
   after: string
 }
@@ -226,6 +250,13 @@ export interface HeadingNumberPlanOptions {
   counterPolicy?: UnnumberedCounterPolicy
   /** Remove command: strip ONLY prefixes recorded as plugin-managed. */
   removeManagedOnly?: boolean
+  /**
+   * R58 — whether an automatic (save/edit) sync may REPLACE a confirmed wrong
+   * number. The default diagnose-first flow sets this to false for `adaptive`,
+   * so a user's actively edited `4.11` is diagnosed and kept until an explicit
+   * repair/sync. Explicit commands and `adopt`/`replace` keep `true`.
+   */
+  autoRepairMismatch?: boolean
   now?: number
 }
 
@@ -279,10 +310,12 @@ export function planHeadingNumberPersistence(
   )
   const byIdentity = new Map(numbered.map(n => [n.key, n]))
   const levelSlots = resolveLevelSlots(headingSettings)
+  const topVisibleLevel = resolveTopVisibleLevel(headingSettings)
 
   const planned: PlannedHeadingNumber[] = []
   const patches: HeadingNumberPatch[] = []
   const ownership: Record<string, HeadingNumberOwnershipRecord> = {}
+  const seenSourceByLevel = new Map<number, Set<string>>()
   const now = options.now ?? Date.now()
   const stats: HeadingNumberPlanStats = {
     scanned: prepared.length,
@@ -297,7 +330,11 @@ export function planHeadingNumberPersistence(
 
   for (const item of prepared) {
     const result = byIdentity.get(item.identity)
-    const label = result?.label ?? ''
+    const engineLabel = result?.label ?? ''
+    // Same display contract as body/outline: the first visible level is `1.`.
+    const label = engineLabel !== '' && item.heading.level === topVisibleLevel && /^[0-9]+$/.test(engineLabel)
+      ? `${engineLabel}.`
+      : engineLabel
     const labelGap = result?.labelGap ?? 'none'
     const slot = levelSlots[item.heading.level]
     const scan = scanHeadingNumber(item.heading.text, {
@@ -307,6 +344,21 @@ export function planHeadingNumberPersistence(
     })
     const detected = scan.first
     const previous = resolveOwnershipRecord(options.ownership, item.identity, item.title, detected)
+    let validation = validateHeadingSourceNumber({
+      detected,
+      extra: scan.extra,
+      expectedLabel: label,
+    })
+    if (detected) {
+      const key = `${item.heading.level}|${canonicalNumberLabel(detected.numberText)}`
+      let seen = seenSourceByLevel.get(item.heading.level)
+      if (!seen) {
+        seen = new Set()
+        seenSourceByLevel.set(item.heading.level, seen)
+      }
+      if (seen.has(key)) validation = withDuplicateReason(validation)
+      else seen.add(key)
+    }
     const plan = decideHeadingAction({
       heading: item.heading,
       identity: item.identity,
@@ -315,6 +367,7 @@ export function planHeadingNumberPersistence(
       labelGap,
       detected,
       extra: scan.extra,
+      validation,
       previous,
       options,
       featureEnabled: headingSettings.enabled === true,
@@ -370,6 +423,7 @@ interface DecideInput {
   labelGap: string
   detected: ExistingHeadingNumber | null
   extra: ExistingHeadingNumber[]
+  validation: HeadingSourceNumberValidation
   previous: HeadingNumberOwnershipRecord | undefined
   options: HeadingNumberPlanOptions
   featureEnabled: boolean
@@ -377,6 +431,8 @@ interface DecideInput {
 
 function decideHeadingAction(input: DecideInput): PlannedHeadingNumber {
   const { heading, identity, label, labelGap, detected, previous, options } = input
+  const invalidSource = input.validation.status === 'MISMATCH'
+  const projectionNumber = detected ? null : (label !== '' ? label : null)
   const base = {
     line: heading.line,
     level: heading.level,
@@ -386,6 +442,11 @@ function decideHeadingAction(input: DecideInput): PlannedHeadingNumber {
     labelGap,
     detected,
     extra: input.extra,
+    validation: input.validation,
+    expectedNumber: label,
+    effectiveNumber: detected ? detected.numberText : label,
+    projectionNumber,
+    visibleNumber: detected ? detected.numberText : (label !== '' ? label : null),
     before: heading.raw,
     after: heading.raw,
   }
@@ -418,8 +479,10 @@ function decideHeadingAction(input: DecideInput): PlannedHeadingNumber {
   }
 
   // Render layer / detect-only / export without a number: no source edit.
+  // A WRONG source number is never recorded as "user-preserved/valid" — it is
+  // `unresolved`, so the diagnostics panel keeps reporting the real mismatch.
   if (options.mode === 'render' || options.policy === 'detect-only') {
-    return keep(resolvePassiveOwnership(detected, previous))
+    return keep(invalidSource ? 'unresolved' : resolvePassiveOwnership(detected, previous))
   }
 
   if (label === '') {
@@ -439,6 +502,13 @@ function decideHeadingAction(input: DecideInput): PlannedHeadingNumber {
 
   // adopt / replace
   if (detected && detected.confidence === 'weak' && !detected.matchesExpected) {
+    return keep('unresolved', 'preserve')
+  }
+  // R58 §12.3 — an AUTOMATIC sync in the default adaptive flow must not
+  // overwrite the user's actively edited wrong number. It is diagnosed and
+  // repaired only through an explicit fix/sync (autoRepairMismatch stays true
+  // for commands and for the explicitly authorized adopt/replace policies).
+  if (invalidSource && options.autoRepairMismatch === false) {
     return keep('unresolved', 'preserve')
   }
   if (!canRewrite) {

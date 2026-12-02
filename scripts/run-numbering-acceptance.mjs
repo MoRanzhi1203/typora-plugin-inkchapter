@@ -92,6 +92,12 @@ async function runAcceptance() {
           outlineItemCount: report.domAfterWrite.outlineItemCount,
           outlineTexts: report.domAfterWrite.outlineTexts,
           outlineProjectedLabels: report.domAfterWrite.outlineProjectedLabels,
+          tocRootFound: report.domAfterWrite.tocRootFound,
+          tocTexts: report.domAfterWrite.tocTexts,
+          tocHrefs: report.domAfterWrite.tocHrefs,
+          tocNumberSpans: report.domAfterWrite.tocNumberSpans,
+          tocAnchorCount: report.domAfterWrite.tocAnchorCount,
+          tocHtmlHead: report.domAfterWrite.tocHtmlHead,
         }
       : null,
     diagnosticsBefore: report.diagnosticsBefore,

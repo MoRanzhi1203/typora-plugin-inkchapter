@@ -104,7 +104,7 @@ describe('R08 — numbering conflict detection', () => {
       policy: 'adopt',
       now: 1,
     })
-    const record = Object.values(first.ownership).find(r => r.numberText === '1')
+    const record = Object.values(first.ownership).find(r => r.numberText === '1.')
     expect(record).toBeTruthy()
     const plan = planHeadingNumberPersistence(markdown, settings(), {
       mode: 'source',

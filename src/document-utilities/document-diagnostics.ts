@@ -161,6 +161,18 @@ function lineTextAt(markdown: string | null, line: number): string {
   return raw.endsWith('\r') ? raw.slice(0, -1) : raw
 }
 
+/**
+ * R38 — the rendered heading's `data-line` (0-based in this runtime). Used ONLY
+ * as a source-line key for identity resolution, never as an array index.
+ */
+function readHeadingSourceLine(element: HTMLElement | null | undefined): number | undefined {
+  if (!element) return undefined
+  const raw = element.getAttribute?.('data-line')
+  if (raw == null || raw === '') return undefined
+  const parsed = Number.parseInt(raw, 10)
+  return Number.isInteger(parsed) && parsed >= 0 ? parsed : undefined
+}
+
 export interface DiagnosticHeadingFact {
   level: number
   text: string
@@ -753,11 +765,18 @@ export const HEADING_AUTO_NUMBER_CONFLICT_CODE = 'HEADING_AUTO_NUMBER_CONFLICT'
  * R09 — user-facing names for the unified heading-number rules. Each problem
  * keeps its OWN name so the panel never presents two different defects with the
  * same title (§4.3).
+ *
+ * R55 — a mismatch carries its STRUCTURED reason, so the badge/panel/tooltip
+ * names the actual defect ("顺序错误", "层级不足", …) instead of a generic
+ * "编号冲突".
  */
-export function headingNumberDiagnosticTitle(code: string): string {
+export function headingNumberDiagnosticTitle(
+  code: string,
+  mismatchReasons: readonly string[] = [],
+): string {
+  if (code === 'HEADING_NUMBER_MISMATCH') return mismatchReasonTitle(mismatchReasons)
   switch (code) {
     case 'HEADING_DOUBLE_NUMBER_PREFIX': return '标题存在重复编号'
-    case 'HEADING_NUMBER_MISMATCH': return '标题编号与当前方案不一致'
     case 'HEADING_NUMBER_MISSING': return '标题缺少规定编号'
     case 'HEADING_NUMBER_ORDER_ANOMALY': return '标题编号顺序异常'
     case 'HEADING_NUMBER_FORMAT_INCONSISTENT': return '标题编号格式不一致'
@@ -766,6 +785,35 @@ export function headingNumberDiagnosticTitle(code: string): string {
     case 'HEADING_AUTO_NUMBER_CONFLICT': return '标题编号冲突'
     default: return '标题编号问题'
   }
+}
+
+const MISMATCH_TITLES: Readonly<Record<string, string>> = {
+  MULTIPLE_SOURCE_NUMBER_PREFIXES: '标题存在重复编号前缀',
+  NUMBER_DUPLICATE: '标题编号重复',
+  NUMBER_DEPTH_INSUFFICIENT: '标题编号层级不足',
+  NUMBER_DEPTH_EXCESSIVE: '标题编号层级过多',
+  NUMBER_PARENT_MISMATCH: '标题父级编号错误',
+  NUMBER_SEQUENCE_MISMATCH: '标题编号顺序错误',
+  NUMBER_FORMAT_MISMATCH: '标题编号格式错误',
+  NUMBER_RECOGNITION_AMBIGUOUS: '标题编号识别存在歧义',
+}
+
+const MISMATCH_PRIORITY = [
+  'MULTIPLE_SOURCE_NUMBER_PREFIXES',
+  'NUMBER_DUPLICATE',
+  'NUMBER_DEPTH_INSUFFICIENT',
+  'NUMBER_DEPTH_EXCESSIVE',
+  'NUMBER_PARENT_MISMATCH',
+  'NUMBER_SEQUENCE_MISMATCH',
+  'NUMBER_FORMAT_MISMATCH',
+  'NUMBER_RECOGNITION_AMBIGUOUS',
+] as const
+
+function mismatchReasonTitle(reasons: readonly string[]): string {
+  for (const reason of MISMATCH_PRIORITY) {
+    if (reasons.includes(reason)) return MISMATCH_TITLES[reason]
+  }
+  return '标题编号与当前方案不一致'
 }
 
 /** Stable rule id (audit / matrix) for each R09 heading-number code. */
@@ -2787,6 +2835,7 @@ export function computeDocumentDiagnostics(
               level: h.level,
               text: h.text,
               stableIdentity: h.stableIdentity,
+              sourceLine: readHeadingSourceLine(h.element),
             })),
             facts: input.headingNumberPersistence,
           })
@@ -2913,21 +2962,18 @@ export function computeDocumentDiagnostics(
       // the source, so a click locates the heading and a repair rewrites exactly
       // this line.
       if (headingNumberFacts != null && headingNumberFacts.length > 0) {
-        const headingIndexByLine = new Map<number, number>()
-        input.headings.forEach((heading, index) => {
-          const raw = heading.element?.getAttribute?.('data-line')
-          const parsed = raw != null && raw !== '' ? Number.parseInt(raw, 10) : NaN
-          if (Number.isInteger(parsed)) headingIndexByLine.set(parsed, index)
-        })
         for (const fact of headingNumberFacts) {
-          const headingIndex = headingIndexByLine.get(fact.line - 1) ?? fact.headingIndex
+          // R37/R38 — the producer already resolved the REAL heading by source
+          // line / identity / body text. An unmapped fact (-1) must stay a
+          // source-range diagnostic; never re-bind it to `headings[someIndex]`.
+          const headingIndex = fact.headingIndex
           const heading = headingIndex >= 0 ? input.headings[headingIndex] : undefined
           const identity = normalizeIdentity(heading?.stableIdentity)
           const location: DiagnosticLocation = identity !== ''
             ? { kind: 'canonical-node', nodeKind: 'heading', stableIdentity: identity }
             : { kind: 'source-range', startLine: fact.line - 1, startColumn: 0, rawText: fact.beforeLine }
           push(
-            makeDiagnostic(input, 'heading', fact.code, headingNumberDiagnosticTitle(fact.code), {
+            makeDiagnostic(input, 'heading', fact.code, headingNumberDiagnosticTitle(fact.code, fact.mismatchReasons), {
               detail: fact.message,
               kind: 'heading',
               stableIdentity: identity || undefined,
@@ -2944,6 +2990,13 @@ export function computeDocumentDiagnostics(
                 numberingFix: fact.fix,
                 expectedLabel: fact.expectedLabel,
                 detectedNumber: fact.detectedNumber,
+                // R83/R88 — structured reasons + the REAL 0-based source line
+                // travel with the record so the badge/inline chip can name the
+                // concrete defect and the drawer can render L<line> even when
+                // the canonical identity cannot resolve a line.
+                mismatchReasons: [...fact.mismatchReasons],
+                startLine: fact.line - 1,
+                headingLine: fact.line - 1,
               },
               locator: heading?.element
                 ? { kind: 'heading', targetElement: heading.element }
