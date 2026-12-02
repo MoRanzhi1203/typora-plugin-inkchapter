@@ -22,6 +22,7 @@
  */
 
 import { normalizeDiagnosticText, resolveDiagnosticCopy } from './document-diagnostic-copy-v1'
+import { resolveMismatchFullTitle, resolveMismatchShortLabel } from '../heading-numbering/heading-number-validation'
 
 export type DiagnosticSeverityLike = 'error' | 'warning' | 'info'
 
@@ -204,6 +205,14 @@ export function resolveInlineHint(input: DiagnosticPresentationInput): { hint: s
     const dynamic = buildHeadingGapInlineHint(meta)
     if (dynamic) return { hint: dynamic, source: 'DYNAMIC' }
   }
+  // R88 — a heading-number mismatch names its STRUCTURED reason instead of the
+  // generic "编号不一致".
+  if (code === 'HEADING_NUMBER_MISMATCH') {
+    const dynamic = resolveMismatchShortLabel(
+      Array.isArray(meta.mismatchReasons) ? meta.mismatchReasons as unknown[] : [],
+    )
+    if (dynamic) return { hint: dynamic, source: 'DYNAMIC' }
+  }
   if (meta.reason === 'H1_NOT_FIRST') return { hint: 'H1 非首项', source: 'MAPPED' }
   const mapped = INLINE_HINT_BY_CODE_V514R5[code]
   if (mapped) return { hint: mapped, source: 'MAPPED' }
@@ -252,6 +261,11 @@ export function buildDiagnosticPresentation(input: DiagnosticPresentationInput):
   const message = String(input.message ?? '').trim()
   const explicitDetail = String(input.detail ?? '').trim()
   const drawerTitleOverride = DRAWER_TITLE_BY_CODE_V514R5[code] ?? null
+  // R88 — the panel title follows the same structured reason as the inline chip.
+  const reasonMeta = input.metadata ?? {}
+  const mismatchTitle = code === 'HEADING_NUMBER_MISMATCH' && Array.isArray(reasonMeta.mismatchReasons)
+    ? resolveMismatchFullTitle(reasonMeta.mismatchReasons as unknown[])
+    : null
   // §8 / Copy Authority V1 — the canonical user-facing copy (title / description
   // / suggestion). The strict-H1 override keeps its frozen per-code title.
   const copy = resolveDiagnosticCopy({
@@ -261,7 +275,7 @@ export function buildDiagnosticPresentation(input: DiagnosticPresentationInput):
     severity: input.severity ?? null,
     category: input.category ?? null,
   })
-  const drawerTitle = drawerTitleOverride ?? copy.title
+  const drawerTitle = drawerTitleOverride ?? mismatchTitle ?? copy.title
   // §8 — the FULL explanation is never dropped: an explicit (dynamic) detail is
   // authoritative (only formatting is normalized); otherwise an override title
   // promotes the message to the detail; otherwise the canonical description.

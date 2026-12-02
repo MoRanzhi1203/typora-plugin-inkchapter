@@ -3077,6 +3077,9 @@ export class DocumentUtilityOverlayHost {
   private diagnosticsRecomputeRealContentMutation = false
   private diagnosticsRecomputeMaxWaitAt: number | null = null
   private snapshot: DocumentDiagnosticsSnapshot | null = null
+  /** R98 — bounded first-check retry when the panel opens before reconcile committed. */
+  private initialDiagnosticsCheckAt = new Map<string, number>()
+  private initialDiagnosticsCheckCount = new Map<string, number>()
   /** Phase 7R.3.11.8B.5 — multi-target locate cycle cursor per diagnosticId. */
   private multiTargetCursor = new Map<string, number>()
   /** V5.13-R5 §26 — the last locate transaction's target count per diagnosticId. */
@@ -23860,6 +23863,22 @@ export class DocumentUtilityOverlayHost {
     const snapshotStale = this.snapshot?.documentKey != null
       && documentKey != null
       && this.snapshot.documentKey !== documentKey
+    // R98 — never leave an initialized document in a fabricated "未检查" state
+    // just because the panel was opened before the first reconcile committed.
+    // ONE bounded retry per document; it reuses the production recompute.
+    if (documentPath != null && documentKey != null
+      && (this.snapshot == null || snapshotStale)) {
+      const last = this.initialDiagnosticsCheckAt.get(documentKey) ?? 0
+      const attempts = this.initialDiagnosticsCheckCount.get(documentKey) ?? 0
+      if (attempts < 3 && Date.now() - last > 1500) {
+        this.initialDiagnosticsCheckAt.set(documentKey, Date.now())
+        this.initialDiagnosticsCheckCount.set(documentKey, attempts + 1)
+        setTimeout(() => {
+          try { this.diagnostics.recompute('DOCUMENT_HUB_INITIAL_CHECK') } catch { /* fail-open */ }
+          try { this.refreshDocumentHub() } catch { /* fail-open */ }
+        }, 0)
+      }
+    }
     const noDoc = documentPath == null
       || snapshotStale
       || state.state === 'NO_ACTIVE_DOCUMENT'
@@ -35173,6 +35192,40 @@ export class DocumentUtilityOverlayHost {
     if (!this.diagnosticFixController) return false
     this.diagnosticFixController.startDiagnostic(diagnosticId)
     return true
+  }
+
+  /**
+   * R92 — TEST-VAULT acceptance only: click the REAL fix button rendered by the
+   * document-detection panel (same DOM node + production click handler). This
+   * proves button visibility / enablement / binding; it never calls the fix
+   * controller directly.
+   */
+  clickPanelDiagnosticFixForAcceptance(
+    diagnosticId: string,
+  ): { found: boolean; visible: boolean; clicked: boolean } {
+    const hub = this.documentHub
+    const mount = this.documentHubMountEl
+    if (!hub || !mount) return { found: false, visible: false, clicked: false }
+    try { hub.open() } catch { /* presentation-only */ }
+    try { this.refreshDocumentHub() } catch { /* presentation-only */ }
+    const rows = Array.from(
+      mount.querySelectorAll<HTMLElement>('.inkchapter-doc-expand__diag[data-diagnostic-id]'),
+    )
+    const row = rows.find(el => el.getAttribute('data-diagnostic-id') === diagnosticId) ?? null
+    if (!row) return { found: false, visible: false, clicked: false }
+    const button = row.querySelector<HTMLButtonElement>('.inkchapter-doc-expand__diag-fix')
+    if (!button) return { found: false, visible: false, clicked: false }
+    let visible = false
+    try {
+      const rect = button.getBoundingClientRect()
+      const style = window.getComputedStyle(button)
+      visible = rect.width > 0 && rect.height > 0
+        && style.display !== 'none'
+        && style.visibility !== 'hidden'
+    } catch { visible = false }
+    if (!visible || button.disabled) return { found: true, visible, clicked: false }
+    button.click()
+    return { found: true, visible, clicked: true }
   }
 
   isDiagnosticFixBusyForAcceptance(): boolean {

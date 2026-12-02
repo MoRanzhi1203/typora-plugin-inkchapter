@@ -13,6 +13,7 @@
  */
 
 import { buildDiagnosticPresentation, inlineHintIsSafe, resolveInlineHint } from './document-diagnostic-inline-presentation-v514-r5'
+import { resolveMismatchShortLabel } from '../heading-numbering/heading-number-validation'
 
 export type DiagnosticBadgeSeverity = 'error' | 'warning' | 'info'
 
@@ -242,6 +243,13 @@ export function resolveDiagnosticBadgeLabel(input: DiagnosticBadgeInput): Diagno
     }
   }
   if (code.startsWith('LATENT_ATX_HEADING_MARKER')) return { label: '潜在标题标记', source: 'MAPPED' }
+  if (code === 'HEADING_NUMBER_MISMATCH') {
+    const reasons = input.metadata?.['mismatchReasons']
+    if (Array.isArray(reasons)) {
+      const short = resolveMismatchShortLabel(reasons)
+      if (short) return { label: short, source: 'DYNAMIC' }
+    }
+  }
   if (Object.prototype.hasOwnProperty.call(STATIC_LABEL_BY_CODE, code)) {
     const mapped = STATIC_LABEL_BY_CODE[code]
     if (mapped) return { label: mapped, source: 'MAPPED' }

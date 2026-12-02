@@ -32,7 +32,7 @@ export const PRESETS: Record<Exclude<HeadingNumberingPreset, 'custom'>, PresetMe
     key: 'decimal-hierarchical',
     name: '十进制层级',
     description: '通用阿拉伯数字多级编号',
-    preview: { 1: '1', 2: '1.1', 3: '1.1.1', 4: '1.1.1.1', 5: '1.1.1.1.1', 6: '1.1.1.1.1.1' },
+    preview: { 1: '1.', 2: '1.1', 3: '1.1.1', 4: '1.1.1.1', 5: '1.1.1.1.1', 6: '1.1.1.1.1.1' },
     levels: buildDecimalHierarchical(),
   },
   'chinese-chapter': {

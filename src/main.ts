@@ -135,6 +135,7 @@ import { FileTreeDragAdapter } from './file-transfer/file-tree-drag-adapter'
 import { NativeDragBridge, type ElectronRendererLike } from './file-transfer/native-drag-bridge'
 import { createContentBlockClipboard, type ElectronLike } from './infrastructure/content-block-clipboard'
 import type { EmptyWorkspaceSurfaceFacts } from './document-utilities/document-empty-workspace-controller'
+import { describeFixCapability } from './document-utilities/document-diagnostic-fix-v2'
 
 /** Runtime audit marker — separate from INKCHAPTER_BUILD_ID. */
 const RUNTIME_AUDIT_BUILD_MARKER = 'inkchapter-runtime-audit-h2-outline-v2'
@@ -323,6 +324,11 @@ export default class extends Plugin<InkChapterSettings> {
   private numberingPersistence?: NumberingPersistenceService
   private objectNumberingPersistence?: ObjectNumberPersistenceService
   private captionService?: CaptionService
+  /** R61 — per-markdown cache of source caption names (table/code). */
+  private sourceCaptionNameCache: {
+    markdown: string
+    rows: Array<{ type: 'figure' | 'table' | 'code'; ordinal: number; title: string; hasCaptionLine: boolean }>
+  } | null = null
   /**
    * R11 acceptance-only Formula config override. It is applied to the runtime
    * service WITHOUT persisting to the user's saved settings, so an acceptance
@@ -1577,6 +1583,20 @@ export default class extends Plugin<InkChapterSettings> {
         reloadContent: (markdown: string) => {
           File.reloadContent(markdown, false, false, false, true)
         },
+        // R04 — a source write invalidates the cached projection plan. Recompute
+        // immediately AND after the editor has settled so a correct source
+        // number is always ADOPT_SOURCE (no stale `6.1` decoration).
+        // R39 — the SOURCE also changed, so the published diagnostics snapshot
+        // must be recomputed against it; otherwise the `6.` mismatch row stays
+        // visible after the repair.
+        onSourceNumberWritten: () => {
+          this.numberingService?.reconcileAfterSourceWrite()
+          this.documentUtilities?.requestDiagnosticsRefresh?.('SOURCE_NUMBER_WRITTEN')
+          setTimeout(() => {
+            try { this.numberingService?.reconcileAfterSourceWrite() } catch { /* disposed */ }
+            try { this.documentUtilities?.requestDiagnosticsRefresh?.('SOURCE_NUMBER_SETTLED') } catch { /* disposed */ }
+          }, 350)
+        },
         writeExportFile: (fileName: string, content: string) => {
           try {
             const active = this.app.workspace.activeFile
@@ -1695,6 +1715,28 @@ export default class extends Plugin<InkChapterSettings> {
         },
         getMarkdown: () => {
           try { return editor.getMarkdown() } catch { return '' }
+        },
+        // R61 — source caption names (table/code) come from the SAME object
+        // plan that persists/adopts them; rendering and diagnostics never rely
+        // on a sidecar-only name.
+        getSourceCaptionNames: () => {
+          try {
+            const markdown = editor.getMarkdown()
+            if (this.sourceCaptionNameCache?.markdown === markdown) {
+              return this.sourceCaptionNameCache.rows
+            }
+            const plan = this.objectNumberingPersistence?.planCurrent(markdown)
+            const rows = (plan?.objects ?? [])
+              .filter(o => o.kind !== 'formula' && o.captionLine != null)
+              .map(o => ({
+                type: o.kind as 'figure' | 'table' | 'code',
+                ordinal: o.ordinal,
+                title: o.detectedTitle.trim(),
+                hasCaptionLine: true,
+              }))
+            this.sourceCaptionNameCache = { markdown, rows }
+            return rows
+          } catch { return [] }
         },
         reloadContent: (markdown: string) => {
           try { File.reloadContent(markdown, false, false, false, true) } catch { /* fail-open */ }
@@ -1861,6 +1903,18 @@ export default class extends Plugin<InkChapterSettings> {
                 })
                 return { ok: false, reason: 'READBACK_MISMATCH' }
               }
+              // R04 — the diagnostics repair bridge writes the SAME heading
+              // source revision. Invalidate the cached projection plan so the
+              // repaired `6.1` is ADOPT_SOURCE instead of keeping the old
+              // `6.1` decoration (`6.1 6.1 表格 C`).
+              // R39 — re-diagnose against the settled source so the fixed row
+              // cannot survive on the stale snapshot.
+              this.numberingService?.reconcileAfterSourceWrite()
+              this.documentUtilities?.requestDiagnosticsRefresh?.('DIAGNOSTIC_SOURCE_REPAIRED')
+              setTimeout(() => {
+                try { this.numberingService?.reconcileAfterSourceWrite() } catch { /* disposed */ }
+                try { this.documentUtilities?.requestDiagnosticsRefresh?.('DIAGNOSTIC_SOURCE_SETTLED') } catch { /* disposed */ }
+              }, 350)
               return { ok: true }
             } catch (error) {
               console.error('[InkChapter] diagnostic fix write failed', error)
@@ -2206,6 +2260,13 @@ export default class extends Plugin<InkChapterSettings> {
           replaceContent: (markdown: string) => {
             try { File.reloadContent(markdown, false, false, false, true) } catch { /* fail-open */ }
           },
+          blurEditorFocus: () => {
+            try {
+              window.getSelection()?.removeAllRanges()
+              const active = document.activeElement
+              if (active instanceof HTMLElement) active.blur()
+            } catch { /* fail-open */ }
+          },
           persistence,
           readDomFacts: () => {
             const root = document.getElementById('write')
@@ -2237,22 +2298,67 @@ export default class extends Plugin<InkChapterSettings> {
               item.hasAttribute('data-inkchapter-number')
                 ? item
                 : item.querySelector<HTMLElement>('[data-inkchapter-number]'))
+            // R96 — the rendered TOC (Typora's `[TOC]` block), read as display
+            // evidence only; the numbers come from the SAME heading labels.
+            const tocRoot = (() => {
+              for (const selector of ['.md-toc', '[mdtype="toc"]', '.table-of-contents']) {
+                const found = document.querySelector(selector) as HTMLElement | null
+                if (found) return found
+              }
+              return null
+            })()
+            const tocLinks = tocRoot
+              ? Array.from(tocRoot.querySelectorAll<HTMLAnchorElement>('a.md-toc-inner, a'))
+              : []
             return {
               headingCount: headings.length,
               projectedNumberCount: headings.filter(el => el.hasAttribute('data-inkchapter-heading-number')).length,
               headingTexts: headings.map(el => el.textContent ?? ''),
               projectedLabels: headings.map(el => el.getAttribute('data-inkchapter-heading-number')),
+              headingDataLines: headings.map(el => {
+                const raw = el.getAttribute('data-line')
+                if (raw == null || raw === '') return null
+                const parsed = Number.parseInt(raw, 10)
+                return Number.isInteger(parsed) ? parsed : null
+              }),
+              maskCount: root
+                ? root.querySelectorAll('.inkchapter-heading-source-mask').length
+                : 0,
               outlineRootFound: outlineRoot != null,
               outlineItemCount: outlineItems.length,
               outlineTexts: outlineItems.map(item => item.textContent ?? ''),
               outlineProjectedLabels: outlineNumberEls.map(el => el?.getAttribute('data-inkchapter-number') ?? null),
+              tocRootFound: tocRoot != null,
+              tocTexts: tocLinks.map(link => link.textContent ?? ''),
+              tocHrefs: tocLinks.map(link => link.getAttribute('href') ?? ''),
+              tocNumberSpans: tocRoot?.querySelectorAll('.inkchapter-toc-number').length ?? 0,
+              tocAnchorCount: tocLinks.length,
+              tocHtmlHead: (tocRoot?.outerHTML ?? '').slice(0, 1200),
             }
           },
           readDiagnostics: () => {
             const snapshot = this.documentUtilities?.getSnapshot()
             if (!snapshot) return null
             const linesByCode: Record<string, number[]> = {}
+            const titlesByCode: Record<string, string> = {}
+            const idsByCode: Record<string, string[]> = {}
+            const fixesByCode: Record<string, Array<{
+              diagnosticId: string
+              capability: string
+              label: string
+              line: number
+              numberingAfter: string
+            }>> = {}
+            const detectedByLine: Record<number, string> = {}
+            const mismatchReasonsByLine: Record<number, string[]> = {}
+            const nodesByCode: Record<string, Array<{
+              line: number
+              stableIdentity: string | null
+              targetText: string | null
+              targetDataLine: number | null
+            }>> = {}
             for (const diagnostic of snapshot.diagnostics) {
+              titlesByCode[diagnostic.code] = diagnostic.message
               const metaLine = typeof diagnostic.metadata?.['numberingLine'] === 'number'
                 ? diagnostic.metadata['numberingLine'] as number
                 : null
@@ -2260,19 +2366,62 @@ export default class extends Plugin<InkChapterSettings> {
                 ? diagnostic.location.startLine + 1
                 : null
               const line = metaLine ?? locationLine
+              ;(idsByCode[diagnostic.code] ??= []).push(diagnostic.id)
+              const capability = describeFixCapability(diagnostic.code)
+              if (capability.capability !== 'UNAVAILABLE' && line != null) {
+                ;(fixesByCode[diagnostic.code] ??= []).push({
+                  diagnosticId: diagnostic.id,
+                  capability: capability.capability,
+                  label: capability.label,
+                  line,
+                  numberingAfter: typeof diagnostic.metadata?.['numberingAfter'] === 'string'
+                    ? diagnostic.metadata['numberingAfter'] as string
+                    : '',
+                })
+              }
               if (line == null) continue
+              if (typeof diagnostic.metadata?.['detectedNumber'] === 'string') {
+                detectedByLine[line] = diagnostic.metadata['detectedNumber'] as string
+              }
+              if (Array.isArray(diagnostic.metadata?.['mismatchReasons'])) {
+                mismatchReasonsByLine[line] = (diagnostic.metadata['mismatchReasons'] as unknown[])
+                  .filter((r): r is string => typeof r === 'string')
+              }
               ;(linesByCode[diagnostic.code] ??= []).push(line)
+              const targetElement = diagnostic.locator?.targetElement ?? null
+              const targetRawLine = targetElement?.getAttribute?.('data-line') ?? null
+              const targetDataLine = targetRawLine != null && targetRawLine !== ''
+                ? Number.parseInt(targetRawLine, 10)
+                : null
+              ;(nodesByCode[diagnostic.code] ??= []).push({
+                line,
+                stableIdentity: diagnostic.location?.kind === 'canonical-node'
+                  ? diagnostic.location.stableIdentity
+                  : null,
+                targetText: targetElement?.textContent ?? null,
+                targetDataLine: targetDataLine != null && Number.isInteger(targetDataLine)
+                  ? targetDataLine
+                  : null,
+              })
             }
             return {
               codes: [...new Set(snapshot.diagnostics.map(d => d.code))],
               linesByCode,
+              nodesByCode,
+              titlesByCode,
+              idsByCode,
+              fixesByCode,
+              detectedByLine,
+              mismatchReasonsByLine,
               revision: snapshot.revision,
             }
           },
           prepareOutline: () => {
             try {
-              if (document.querySelector('.outline-item-wrapper, .outline-item')) return
+              // R96 — always activate the outline tab: a HIDDEN outline DOM
+              // existing is not proof that the controller can paint there.
               const selectors = [
+                '#info-panel-tab-outline',
                 '[data-action="switch-outline"]',
                 '[data-type="outline"]',
                 '#outline-tab',
@@ -2291,6 +2440,27 @@ export default class extends Plugin<InkChapterSettings> {
           undo: () => invokeEditorUndo(editor as unknown as TyporaUndoApi),
           redo: () => invokeEditorRedo(editor as unknown as TyporaUndoApi),
           undoStackLength: () => readEditorUndoStackLength(editor as unknown as TyporaUndoApi),
+          // R41 — real persistence evidence: Typora's OWN save + a DISK read.
+          saveDocument: async () => {
+            try {
+              const save = (File as unknown as { saveUseNode?: (a?: boolean, b?: boolean) => Promise<unknown> }).saveUseNode
+              if (typeof save !== 'function') return false
+              await save.call(File)
+              return true
+            } catch { return false }
+          },
+          readDiskMarkdown: () => {
+            try {
+              const active = this.app.workspace.activeFile
+              const filePath = active ?? File.bundle?.filePath ?? File.filePath
+              if (!filePath || !fs.existsSync(filePath)) return null
+              return fs.readFileSync(filePath, 'utf8')
+            } catch { return null }
+          },
+          // R92 — a REAL panel-button click (DOM button + production handler).
+          clickPanelFixDiagnostic: (diagnosticId) =>
+            this.documentUtilities?.host.clickPanelDiagnosticFixForAcceptance(diagnosticId)
+            ?? { found: false, visible: false, clicked: false },
           subscribeFileOpen: (callback) => this.app.workspace.on('file:open' as never, (() => callback()) as never),
           log: (message) => console.info(`[InkChapter] ${message}`),
         }))
@@ -2334,13 +2504,23 @@ export default class extends Plugin<InkChapterSettings> {
           },
           exportHtml: (markdown: string) => {
             try {
-              const exportApi = (File as unknown as { export?: { exportToHTML?: (options: unknown) => unknown } }).export
-              if (!exportApi || typeof exportApi.exportToHTML !== 'function') return null
-              for (const options of [{}, { content: markdown }, { markdown }]) {
-                try {
-                  const out = exportApi.exportToHTML(options)
-                  if (typeof out === 'string' && out.length > 0) return out
-                } catch { /* try the next documented-ish shape */ }
+              // `typora-types` documents `editor.export.exportToHTML(options)`.
+              // Older builds exposed the same surface on `File.export`, so try
+              // both (guarded) instead of assuming one shape.
+              type ExportApi = { exportToHTML?: (options: unknown) => unknown }
+              const candidates: ExportApi[] = []
+              const editorExport = (editor as unknown as { export?: ExportApi }).export
+              if (editorExport) candidates.push(editorExport)
+              const fileExport = (File as unknown as { export?: ExportApi }).export
+              if (fileExport) candidates.push(fileExport)
+              for (const exportApi of candidates) {
+                if (typeof exportApi.exportToHTML !== 'function') continue
+                for (const options of [{}, { content: markdown }, { markdown }]) {
+                  try {
+                    const out = exportApi.exportToHTML(options)
+                    if (typeof out === 'string' && out.length > 0) return out
+                  } catch { /* try the next documented-ish shape */ }
+                }
               }
               return null
             } catch { return null }

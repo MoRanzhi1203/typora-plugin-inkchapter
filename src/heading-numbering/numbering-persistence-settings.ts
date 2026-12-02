@@ -23,17 +23,27 @@ export interface NumberingPersistenceConfig {
 }
 
 export const DEFAULT_NUMBERING_PERSISTENCE_SETTINGS: NumberingPersistenceSettings = {
-  // Existing behaviour: numbers are rendered only, the source is never touched.
-  storageMode: 'render',
-  // Non-destructive default — conflicts are reported, never auto-rewritten.
-  existingNumberPolicy: 'detect-only',
-  syncTiming: 'manual',
+  // R06 — newly installed users get AUTO persistence: the standard Markdown
+  // carries the numbering, so a document keeps its numbers in Typora without
+  // the plugin, VS Code, Obsidian, GitHub and Pandoc. Existing users who
+  // selected `render` / `export` explicitly keep their stored value because
+  // `normalizeSettings()` never overrides a valid persisted field.
+  storageMode: 'source',
+  // Adaptive is the safe default: adopt what is already correct, complete what
+  // is missing, and never stack a second visible number.
+  existingNumberPolicy: 'adaptive',
+  // Save-time sync writes once per save instead of on every keystroke (no IME
+  // disruption, no per-character rewrite).
+  syncTiming: 'save',
   // Mode A still must not stack a projection on top of a manual number.
   dedupeProjectedNumbers: true,
+  // New installs follow the plugin numbering configuration.
+  adaptiveNumberingStyle: 'plugin',
 }
 
 const STORAGE_MODES = new Set(['render', 'source', 'export'])
-const POLICIES = new Set(['adopt', 'replace', 'preserve', 'detect-only'])
+const POLICIES = new Set(['adaptive', 'adopt', 'replace', 'preserve', 'detect-only'])
+const ADAPTIVE_STYLES = new Set(['plugin', 'document'])
 const TIMINGS = new Set(['manual', 'edit', 'save'])
 const OWNERSHIPS = new Set(['inkchapter', 'adopted', 'user-preserved', 'unresolved', 'none'])
 
@@ -80,15 +90,20 @@ function normalizeSettings(raw: unknown): NumberingPersistenceSettings {
     storageMode: STORAGE_MODES.has(value.storageMode ?? '')
       ? value.storageMode as NumberingPersistenceSettings['storageMode']
       : DEFAULT_NUMBERING_PERSISTENCE_SETTINGS.storageMode,
-    existingNumberPolicy: POLICIES.has(value.existingNumberPolicy ?? '')
-      ? value.existingNumberPolicy as NumberingPersistenceSettings['existingNumberPolicy']
-      : DEFAULT_NUMBERING_PERSISTENCE_SETTINGS.existingNumberPolicy,
     syncTiming: TIMINGS.has(value.syncTiming ?? '')
       ? value.syncTiming as NumberingPersistenceSettings['syncTiming']
       : DEFAULT_NUMBERING_PERSISTENCE_SETTINGS.syncTiming,
     dedupeProjectedNumbers: typeof value.dedupeProjectedNumbers === 'boolean'
       ? value.dedupeProjectedNumbers
       : DEFAULT_NUMBERING_PERSISTENCE_SETTINGS.dedupeProjectedNumbers,
+    // Missing policy (an old config that never configured it) migrates to
+    // adaptive; an explicit adopt/replace/preserve/detect-only is preserved.
+    existingNumberPolicy: POLICIES.has(value.existingNumberPolicy ?? '')
+      ? value.existingNumberPolicy as NumberingPersistenceSettings['existingNumberPolicy']
+      : DEFAULT_NUMBERING_PERSISTENCE_SETTINGS.existingNumberPolicy,
+    adaptiveNumberingStyle: ADAPTIVE_STYLES.has(value.adaptiveNumberingStyle ?? '')
+      ? value.adaptiveNumberingStyle as NumberingPersistenceSettings['adaptiveNumberingStyle']
+      : DEFAULT_NUMBERING_PERSISTENCE_SETTINGS.adaptiveNumberingStyle,
   }
 }
 
@@ -99,6 +114,9 @@ function normalizePartialSettings(raw: unknown): Partial<NumberingPersistenceSet
   if (POLICIES.has(value.existingNumberPolicy ?? '')) out.existingNumberPolicy = value.existingNumberPolicy
   if (TIMINGS.has(value.syncTiming ?? '')) out.syncTiming = value.syncTiming
   if (typeof value.dedupeProjectedNumbers === 'boolean') out.dedupeProjectedNumbers = value.dedupeProjectedNumbers
+  if (ADAPTIVE_STYLES.has(value.adaptiveNumberingStyle ?? '')) {
+    out.adaptiveNumberingStyle = value.adaptiveNumberingStyle
+  }
   return out
 }
 

@@ -121,7 +121,9 @@ const PATTERN_RULES: readonly PatternRule[] = [
   {
     format: 'chinese-outline',
     strong: true,
-    regex: new RegExp(`^([${CHINESE_DIGITS}]+)([、，,．.])\\s*`),
+    // A digit right after the delimiter belongs to a decimal (`2.5D`), not to
+    // a section prefix.
+    regex: new RegExp(`^([${CHINESE_DIGITS}]+)([、，,．.])(?![${ARABIC}])[\\s]*`),
   },
   {
     format: 'circled',
@@ -142,20 +144,15 @@ const PATTERN_RULES: readonly PatternRule[] = [
   {
     format: 'arabic',
     strong: true,
-    regex: new RegExp(`^([${ARABIC}]+)([、，,：:）)]|[.．])\\s*`),
+    // `2.5D` must NOT degrade to `2.` — a digit after the delimiter is part of
+    // a decimal value, not a section delimiter.
+    regex: new RegExp(`^([${ARABIC}]+)([、，,：:）)]|[.．])(?![${ARABIC}])[\\s]*`),
   },
   {
-    // A bare 1-3 digit number + whitespace is the common Word/plain-Markdown
-    // section number (`2 研究方法`). Longer numbers (`2026 年研究报告`) stay weak
-    // so a year is never mistaken for a section number.
+    // `2 研究方法` / `12 环境` — the common Word/plain-Markdown section number.
     format: 'arabic',
     strong: true,
-    regex: new RegExp(`^([${ARABIC}]{1,3})\\s+`),
-  },
-  {
-    format: 'arabic',
-    strong: false,
-    regex: new RegExp(`^([${ARABIC}]{4,})\\s+`),
+    regex: new RegExp(`^([${ARABIC}]{1,2})\\s+`),
   },
 ]
 
@@ -171,11 +168,21 @@ export function canonicalNumberLabel(value: string): string {
     .replace(/[．。]/g, '.')
     .replace(/，/g, ',')
     .replace(/：/g, ':')
+    // `1.` and `1` are the SAME number: the trailing delimiter is a style
+    // terminator, not part of the label value.
+    .replace(/[.、，,:：]+$/g, '')
 }
 
 /** Digits-only detection used to pick the `fullwidth-arabic` format. */
 function isFullwidthDigits(value: string): boolean {
   return /[０-９]/.test(value) && !/[0-9]/.test(value)
+}
+
+function containsChineseNumeral(value: string): boolean {
+  for (const ch of value) {
+    if ('零〇一二三四五六七八九十百千两壹贰叁肆伍陆柒捌玖拾'.includes(ch)) return true
+  }
+  return false
 }
 
 function buildCustomHit(text: string, options: HeadingNumberScanOptions): PatternHit | null {
@@ -197,12 +204,17 @@ function buildCustomHit(text: string, options: HeadingNumberScanOptions): Patter
   }
 }
 
-/** `2026.11.16 报告` is a date, not a section number. */
+/** `2026.11.16 报告` is a date, not a section number — and NOT a number prefix. */
 const DATE_LIKE_PREFIX = new RegExp(`^[0-9０-９]{4}[.．\\-/][0-9０-９]{1,2}[.．\\-/][0-9０-９]{1,2}(?=\\s|$)`)
 
 function findPatternHit(text: string, options: HeadingNumberScanOptions): PatternHit | null {
   const custom = buildCustomHit(text, options)
   if (custom) return custom
+  // R40 — recognition is independent from numbering eligibility. A date or a
+  // year word (`2026年研究报告`) is NOT an existing section number (recognition
+  // NONE), but it IS still a normal heading that the numbering plan must be
+  // allowed to number. Returning `null` (not a weak hit) is what makes the
+  // planner treat it as an unnumbered heading.
   if (DATE_LIKE_PREFIX.test(text)) return null
   const expected = canonicalNumberLabel(options.expectedLabel ?? '')
 
@@ -213,10 +225,16 @@ function findPatternHit(text: string, options: HeadingNumberScanOptions): Patter
     if (raw.trim() === '') continue
     const numberText = match[1]?.trim() ?? ''
     if (numberText === '') continue
-    const format: DetectedHeadingNumberFormat =
-      (rule.format === 'arabic' || rule.format === 'decimal-multilevel') && isFullwidthDigits(numberText)
-        ? 'fullwidth-arabic'
+    // The `chinese-outline` grammar accepts ASCII digits too (`1、`). Report the
+    // REAL family so a numeric document is never classified as Chinese.
+    const effectiveRuleFormat: DetectedHeadingNumberFormat =
+      rule.format === 'chinese-outline' && !containsChineseNumeral(numberText)
+        ? 'arabic'
         : rule.format
+    const format: DetectedHeadingNumberFormat =
+      (effectiveRuleFormat === 'arabic' || effectiveRuleFormat === 'decimal-multilevel') && isFullwidthDigits(numberText)
+        ? 'fullwidth-arabic'
+        : effectiveRuleFormat
     return {
       raw,
       numberText,
@@ -246,9 +264,13 @@ export function scanHeadingNumberPrefix(
 
   const expected = canonicalNumberLabel(options.expectedLabel ?? '')
   const matchesExpected = expected !== '' && canonicalNumberLabel(hit.numberText) === expected
+  // A multi-part value that is NOT the expected label is version/decimal shaped
+  // (`3.14`, `1.21.4`) far more often than a mis-numbered section. Keep it as a
+  // weak candidate so the title text is never rewritten automatically.
+  const versionLike = !matchesExpected && isVersionLikeNumberText(hit.numberText, expected)
   const confidence: DetectionConfidence = matchesExpected
     ? 'verified'
-    : (hit.strong ? 'structural' : 'weak')
+    : (hit.strong && !versionLike ? 'structural' : 'weak')
 
   return {
     raw: hit.raw,
@@ -306,6 +328,41 @@ export function stripHeadingNumberPrefixes(
   options: HeadingNumberScanOptions = {},
 ): string {
   return scanHeadingNumber(text, options).title
+}
+
+/**
+ * `3.14 圆周率` / `1.21.4 版本更新` — decimal or version shaped when the token
+ * has a two-digit minor/patch component. Only consulted for prefixes that do
+ * NOT equal the computed label.
+ *
+ * R52/R53 — the decision is CONTEXT-AWARE: a token with the SAME depth as the
+ * expected section number is a section number, not a version. `4.11` under
+ * expected `4.1` must be a `NUMBER_SEQUENCE_MISMATCH` (a real, repairable
+ * defect), never an "ambiguous version" that silently keeps two visible
+ * numbers. `1.21.4` (3 parts vs expected 1/2 parts) keeps the weak/ambiguous
+ * protection so a version title is never rewritten.
+ */
+function isVersionLikeNumberText(text: string, expectedLabel: string): boolean {
+  const parts = splitNumericParts(text)
+  if (parts.length < 2) return false
+  const expectedParts = splitNumericParts(expectedLabel)
+  if (expectedParts.length > 0 && parts.length === expectedParts.length) return false
+  // `1.1.1` / `1.2.3.4` are genuine section numbers. A version/decimal has a
+  // two-digit minor or patch component (`1.21.4`, `3.14`).
+  return parts.slice(1).some(value => value >= 10)
+}
+
+function splitNumericParts(text: string): number[] {
+  const canonical = canonicalNumberLabel(text)
+  const raw = canonical.replace(/^[.\-]+|[.\-]+$/g, '')
+  if (raw === '') return []
+  const chunks = raw.split(/[.\-]/)
+  const parts: number[] = []
+  for (const chunk of chunks) {
+    if (!/^[0-9]+$/.test(chunk)) return []
+    parts.push(Number.parseInt(chunk, 10))
+  }
+  return parts
 }
 
 function stripLeadingWhitespace(value: string): string {

@@ -27,6 +27,7 @@ interface Harness {
   service: NumberingPersistenceService
   settings: PluginSettings<InkChapterSettings>
   writes: string[]
+  sourceWriteInvalidations: () => number
   markdown: () => string
   setMarkdown: (value: string) => void
   setDocumentKey: (key: string) => void
@@ -49,6 +50,7 @@ function createHarness(initial: string, options: { heading?: Partial<HeadingNumb
   let markdown = initial
   let documentKey = 'docs/doc.md'
   const writes: string[] = []
+  let sourceWriteInvalidations = 0
   const exported: Array<{ fileName: string; content: string }> = []
   const editListeners: Array<() => void> = []
   const saveListeners: Array<() => void> = []
@@ -67,6 +69,7 @@ function createHarness(initial: string, options: { heading?: Partial<HeadingNumb
       // Typora fires the edit event for our own write — prove the guard holds.
       for (const listener of editListeners) listener()
     },
+    onSourceNumberWritten: () => { sourceWriteInvalidations++ },
     writeExportFile: (fileName: string, content: string) => {
       exported.push({ fileName, content })
       return fileName
@@ -101,6 +104,7 @@ function createHarness(initial: string, options: { heading?: Partial<HeadingNumb
     service,
     settings,
     writes,
+    sourceWriteInvalidations: () => sourceWriteInvalidations,
     markdown: () => markdown,
     setMarkdown: value => { markdown = value },
     setDocumentKey: value => { documentKey = value },
@@ -119,7 +123,7 @@ describe('R08 — number persistence runtime service', () => {
     const harness = createHarness(['# 文档', '## 研究背景'].join('\n'))
     const first = harness.service.writeNumbersToSource()
     expect(first.status).toBe('APPLIED')
-    expect(harness.markdown()).toBe(['# 文档', '## 1 研究背景'].join('\n'))
+    expect(harness.markdown()).toBe(['# 文档', '## 1. 研究背景'].join('\n'))
     expect(harness.writes).toHaveLength(1)
 
     const second = harness.service.resynchronizeAll()
@@ -127,8 +131,25 @@ describe('R08 — number persistence runtime service', () => {
     expect(harness.writes).toHaveLength(1)
   })
 
+  it('invalidates stale heading projections after an authoritative write', () => {
+    const harness = createHarness(['# 文档', '## 研究背景'].join('\n'))
+    expect(harness.sourceWriteInvalidations()).toBe(0)
+    harness.service.writeNumbersToSource()
+    expect(harness.sourceWriteInvalidations()).toBe(1)
+
+    // Idempotent second sync writes nothing → no extra invalidation.
+    harness.service.resynchronizeAll()
+    expect(harness.sourceWriteInvalidations()).toBe(1)
+
+    // A real repair (wrong source → 6.1-style correction) invalidates again.
+    harness.setMarkdown(['# 文档', '## 3.5 研究背景'].join('\n'))
+    harness.service.resynchronizeAll()
+    expect(harness.sourceWriteInvalidations()).toBe(2)
+  })
+
   it('reports SKIPPED when source mode is not selected', () => {
     const harness = createHarness(['# 文档', '## 研究背景'].join('\n'))
+    harness.service.setSettings({ storageMode: 'render' })
     const result = harness.service.resynchronizeAll()
     expect(result.status).toBe('SKIPPED')
     expect(result.detail).toContain('NOT_SOURCE_MODE')
@@ -139,7 +160,7 @@ describe('R08 — number persistence runtime service', () => {
     const harness = createHarness(['# 文档', '## 1.1 研究背景'].join('\n'))
     const result = harness.service.adoptExistingNumbers()
     expect(result.status).toBe('APPLIED')
-    expect(harness.markdown()).toBe(['# 文档', '## 1 研究背景'].join('\n'))
+    expect(harness.markdown()).toBe(['# 文档', '## 1. 研究背景'].join('\n'))
     harness.service.adoptExistingNumbers()
     expect(harness.markdown()).not.toMatch(/1\.1\s+1\.1/)
   })
@@ -157,7 +178,7 @@ describe('R08 — number persistence runtime service', () => {
     const harness = createHarness(['# 文档', '## 研究背景', '## 2.5 手工编号'].join('\n'))
     harness.service.setSettings({ storageMode: 'source', existingNumberPolicy: 'preserve' })
     harness.service.resynchronizeAll()
-    expect(harness.markdown()).toContain('## 1 研究背景')
+    expect(harness.markdown()).toContain('## 1. 研究背景')
     expect(harness.markdown()).toContain('## 2.5 手工编号')
 
     const removed = harness.service.removeManagedNumbers()
@@ -180,7 +201,7 @@ describe('R08 — number persistence runtime service', () => {
     expect(result.ok).toBe(true)
     expect(harness.exported).toHaveLength(1)
     expect(harness.exported[0].fileName).toBe('doc.numbered.md')
-    expect(harness.exported[0].content).toContain('## 1 研究背景')
+    expect(harness.exported[0].content).toContain('## 1. 研究背景')
     expect(harness.markdown()).toBe(original)
   })
 
@@ -206,7 +227,7 @@ describe('R08 — number persistence runtime service', () => {
     harness.fireEdit()
     vi.advanceTimersByTime(1000)
     expect(harness.writes.length).toBe(before + 1)
-    expect(harness.markdown()).toContain('## 2 新增章节')
+    expect(harness.markdown()).toContain('## 2. 新增章节')
   })
 
   it('does not recurse when the write fires the edit listener again', () => {
@@ -228,6 +249,40 @@ describe('R08 — number persistence runtime service', () => {
     expect(harness.writes.length).toBe(before + 1)
   })
 
+  it('automatic save sync diagnoses a user-edited wrong number instead of overwriting it (R58)', () => {
+    const markdown = [
+      '# 文档',
+      '',
+      '## 1. 章节一',
+      '',
+      '## 2. 章节二',
+      '',
+      '## 3. 章节三',
+      '',
+      '## 4. 2026年研究结果',
+      '',
+      '### 4.11 3D模型分析',
+      '',
+      '### 4.2 Python 3.12 环境',
+      '',
+    ].join('\n')
+    const harness = createHarness(markdown)
+    harness.service.setSettings({
+      storageMode: 'source',
+      existingNumberPolicy: 'adaptive',
+      syncTiming: 'save',
+    })
+    harness.fireSave()
+    // The user's real wrong number survives the automatic save.
+    expect(harness.markdown()).toContain('### 4.11 3D模型分析')
+
+    // An explicit sync (user repair entry) writes the structural number.
+    const explicit = harness.service.resynchronizeAll()
+    expect(explicit.status).toBe('APPLIED')
+    expect(harness.markdown()).toContain('### 4.1 3D模型分析')
+    expect(harness.markdown()).toContain('### 4.2 Python 3.12 环境')
+  })
+
   it('document switch resets guards so the next document syncs', () => {
     const harness = createHarness(['# 文档', '## 研究背景'].join('\n'))
     harness.service.writeNumbersToSource()
@@ -235,7 +290,7 @@ describe('R08 — number persistence runtime service', () => {
     harness.setMarkdown(['# 其他文档', '## 研究背景'].join('\n'))
     const result = harness.service.resynchronizeAll()
     expect(result.status).toBe('APPLIED')
-    expect(harness.markdown()).toBe(['# 其他文档', '## 1 研究背景'].join('\n'))
+    expect(harness.markdown()).toBe(['# 其他文档', '## 1. 研究背景'].join('\n'))
   })
 
   it('checks conflicts and returns Lxx lines', () => {
@@ -251,7 +306,7 @@ describe('R08 — number persistence runtime service', () => {
     const harness = createHarness(['# 文档', '## 研究背景'].join('\n'))
     harness.service.setSettings({ storageMode: 'source', existingNumberPolicy: 'adopt' })
     const preview = harness.service.getPreview()
-    expect(preview.before[1].after).toBe('## 1 研究背景')
+    expect(preview.before[1].after).toBe('## 1. 研究背景')
   })
 
   it('structure signature ignores body text and hash differs on edit', () => {
@@ -263,23 +318,40 @@ describe('R08 — number persistence runtime service', () => {
 
   // ── R09-03 — user-edited source numbers / ownership / mode switching ──────
 
-  it('re-syncs a MANAGED heading after the user edits its number (exactly once)', () => {
+  it('keeps a user-edited number under adaptive auto-sync and repairs on explicit sync (R58)', () => {
     const harness = createHarness(['# 文档', '## 研究背景'].join('\n'))
     harness.service.writeNumbersToSource()
     harness.service.setSettings({ syncTiming: 'edit' })
     const before = harness.writes.length
 
-    // The user rewrites the managed number.
+    // The user rewrites the managed number. Adaptive auto-sync must NOT
+    // overwrite it: the defect is diagnosed and awaits an explicit repair.
+    harness.setMarkdown(['# 文档', '## 2.5 研究背景'].join('\n'))
+    harness.fireEdit()
+    vi.advanceTimersByTime(1000)
+
+    expect(harness.writes.length).toBe(before)
+    expect(harness.markdown()).toContain('## 2.5 研究背景')
+
+    // The explicit repair entry writes the structural number exactly once.
+    const explicit = harness.service.resynchronizeAll()
+    expect(explicit.status).toBe('APPLIED')
+    expect(harness.markdown()).toBe(['# 文档', '## 1. 研究背景'].join('\n'))
+    expect(harness.service.resynchronizeAll().status).toBe('UNCHANGED')
+  })
+
+  it('adopt policy still auto-repairs a user-edited number (explicit authorization)', () => {
+    const harness = createHarness(['# 文档', '## 研究背景'].join('\n'))
+    harness.service.writeNumbersToSource()
+    harness.service.setSettings({ syncTiming: 'edit', existingNumberPolicy: 'adopt' })
+    const before = harness.writes.length
+
     harness.setMarkdown(['# 文档', '## 2.5 研究背景'].join('\n'))
     harness.fireEdit()
     vi.advanceTimersByTime(1000)
 
     expect(harness.writes.length).toBe(before + 1)
-    expect(harness.markdown()).toBe(['# 文档', '## 1 研究背景'].join('\n'))
-    // No ping-pong: the corrected state produces no further write.
-    harness.fireEdit()
-    vi.advanceTimersByTime(2000)
-    expect(harness.writes.length).toBe(before + 1)
+    expect(harness.markdown()).toBe(['# 文档', '## 1. 研究背景'].join('\n'))
   })
 
   it('keeps a USER-PRESERVED number after the user edits it', () => {
@@ -327,7 +399,7 @@ describe('R08 — number persistence runtime service', () => {
     harness.service.setSettings({ storageMode: 'source', existingNumberPolicy: 'adopt' })
     const result = harness.service.resynchronizeAll()
     expect(result.status).toBe('APPLIED')
-    expect(harness.markdown()).toBe(['# 文档', '## 1 研究背景'].join('\n'))
+    expect(harness.markdown()).toBe(['# 文档', '## 1. 研究背景'].join('\n'))
   })
 
   it('isolates ownership between documents', () => {
@@ -340,12 +412,12 @@ describe('R08 — number persistence runtime service', () => {
     harness.setMarkdown(['# 其他文档', '## 研究背景'].join('\n'))
     harness.service.writeNumbersToSource()
     expect(harness.writes.length).toBe(docAWrites + 1)
-    expect(harness.markdown()).toBe(['# 其他文档', '## 1 研究背景'].join('\n'))
+    expect(harness.markdown()).toBe(['# 其他文档', '## 1. 研究背景'].join('\n'))
 
     // Back to doc A: its own document override (source/adopt) still applies and
     // the already-correct file needs no write.
     harness.setDocumentKey('docs/doc.md')
-    harness.setMarkdown(['# 文档', '## 1 研究背景'].join('\n'))
+    harness.setMarkdown(['# 文档', '## 1. 研究背景'].join('\n'))
     const beforeBack = harness.writes.length
     expect(harness.service.resynchronizeAll().status).toBe('UNCHANGED')
     expect(harness.writes.length).toBe(beforeBack)

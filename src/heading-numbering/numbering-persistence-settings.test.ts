@@ -11,10 +11,12 @@ import {
 describe('R08 — persistence settings store', () => {
   it('fills defaults for an empty config', () => {
     const config = normalizeNumberingPersistenceConfig(null)
-    expect(config.global.storageMode).toBe('render')
-    expect(config.global.existingNumberPolicy).toBe('detect-only')
-    expect(config.global.syncTiming).toBe('manual')
+    // R06 — a new install persists numbering into standard Markdown.
+    expect(config.global.storageMode).toBe('source')
+    expect(config.global.existingNumberPolicy).toBe('adaptive')
+    expect(config.global.syncTiming).toBe('save')
     expect(config.global.dedupeProjectedNumbers).toBe(true)
+    expect(config.global.adaptiveNumberingStyle).toBe('plugin')
   })
 
   it('rejects invalid persisted values', () => {
@@ -33,8 +35,8 @@ describe('R08 — persistence settings store', () => {
     )
     const resolved = resolveNumberingPersistenceSettings(config, 'docs/a.md')
     expect(resolved.storageMode).toBe('source')
-    expect(resolved.existingNumberPolicy).toBe('detect-only')
-    expect(resolveNumberingPersistenceSettings(config, 'docs/b.md').storageMode).toBe('render')
+    expect(resolved.existingNumberPolicy).toBe('adaptive')
+    expect(resolveNumberingPersistenceSettings(config, 'docs/b.md').storageMode).toBe('source')
   })
 
   it('writes the ownership ledger immutably', () => {
@@ -45,6 +47,23 @@ describe('R08 — persistence settings store', () => {
     expect(base.ownership['docs/a.md']).toBeUndefined()
     expect(getDocumentOwnership(next, 'docs/a.md').id.numberText).toBe('1')
     expect(getDocumentOwnership(next, null)).toEqual({})
+  })
+
+  it('migrates a legacy config without a policy to adaptive but keeps an explicit one', () => {
+    const legacy = normalizeNumberingPersistenceConfig({ global: { storageMode: 'source' } })
+    expect(legacy.global.existingNumberPolicy).toBe('adaptive')
+
+    for (const policy of ['adopt', 'replace', 'preserve', 'detect-only'] as const) {
+      const explicit = normalizeNumberingPersistenceConfig({ global: { existingNumberPolicy: policy } })
+      expect(explicit.global.existingNumberPolicy).toBe(policy)
+    }
+  })
+
+  it('normalizes the adaptive display style', () => {
+    expect(normalizeNumberingPersistenceConfig({ global: { adaptiveNumberingStyle: 'document' } })
+      .global.adaptiveNumberingStyle).toBe('document')
+    expect(normalizeNumberingPersistenceConfig({ global: { adaptiveNumberingStyle: 'bogus' } })
+      .global.adaptiveNumberingStyle).toBe('plugin')
   })
 
   it('normalizes ownership records defensively', () => {

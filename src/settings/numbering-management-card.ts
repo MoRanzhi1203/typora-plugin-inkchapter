@@ -21,6 +21,7 @@ import {
   type NumberingConflictReport,
 } from '../heading-numbering/heading-number-conflict-check'
 import type {
+  AdaptiveNumberingStyle,
   ExistingHeadingNumberPolicy,
   HeadingNumberStorageMode,
   HeadingNumberSyncTiming,
@@ -44,6 +45,7 @@ const STORAGE_OPTIONS: Array<{ value: HeadingNumberStorageMode; label: string; h
 ]
 
 const POLICY_OPTIONS: Array<{ value: ExistingHeadingNumberPolicy; label: string; hint: string }> = [
+  { value: 'adaptive', label: '自适应编号（推荐）', hint: '自动识别并接管已有编号，补全缺失编号，避免重复' },
   { value: 'adopt', label: '接管并同步', hint: '确认的旧编号纳入墨章管理并重算' },
   { value: 'replace', label: '移除并重新生成', hint: '移除已确认旧编号，按当前方案重算' },
   { value: 'preserve', label: '保留且不叠加', hint: '保留已有编号，墨章不再投影' },
@@ -62,7 +64,13 @@ const STORAGE_LABEL: Record<HeadingNumberStorageMode, string> = {
   export: '导出时固化',
 }
 
+const ADAPTIVE_STYLE_OPTIONS: Array<{ value: AdaptiveNumberingStyle; label: string; hint: string }> = [
+  { value: 'plugin', label: '跟随墨章配置', hint: '按当前标题编号配置统一显示编号' },
+  { value: 'document', label: '跟随文档已有样式', hint: '识别文档原有编号格式，补全缺失编号' },
+]
+
 const POLICY_LABEL: Record<ExistingHeadingNumberPolicy, string> = {
+  adaptive: '自适应编号',
   adopt: '接管并同步',
   replace: '移除并重新生成',
   preserve: '保留且不叠加',
@@ -111,6 +119,10 @@ export function renderNumberingManagementCard(deps: NumberingManagementCardDeps)
   })
   addSelect(controls, '已有编号处理', POLICY_OPTIONS, settings.existingNumberPolicy, value => {
     persistence.setSettings({ existingNumberPolicy: value as ExistingHeadingNumberPolicy }, 'document')
+    deps.rerender?.()
+  })
+  addSelect(controls, '编号显示样式', ADAPTIVE_STYLE_OPTIONS, settings.adaptiveNumberingStyle, value => {
+    persistence.setSettings({ adaptiveNumberingStyle: value as AdaptiveNumberingStyle }, 'document')
     deps.rerender?.()
   })
   addSelect(controls, '同步时机', TIMING_OPTIONS, settings.syncTiming, value => {

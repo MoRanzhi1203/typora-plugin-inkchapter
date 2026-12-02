@@ -866,6 +866,9 @@ async function runAcceptance(deps: FormulaNumberingAcceptanceDeps, token: string
         facts.headings.find(h => h.text.includes(text))?.projectedNumber ?? ''
       const beforeResearch = headingNumberOf(before, '研究背景')
       const afterResearch = headingNumberOf(after, '研究背景')
+      // R00–R35 changed the top-level display convention to `1.` (trailing
+      // style terminator). Compare the NUMBER, not the terminator glyph.
+      const canonicalNumber = (value: string): string => value.replace(/[.、]+$/, '')
       push('chapter-move-dom', '直接移动章节 DOM 后编号随章节更新', [
         { id: 'dom-move.applied', ok: moved, detail: String(moved) },
         {
@@ -875,7 +878,9 @@ async function runAcceptance(deps: FormulaNumberingAcceptanceDeps, token: string
         },
         {
           id: 'dom-move.heading-linkage',
-          ok: beforeResearch === '1' && afterResearch === '2' && after.formulas[2]?.visibleNumberTexts[0] === '(2.1-1)',
+          ok: canonicalNumber(beforeResearch) === '1'
+            && canonicalNumber(afterResearch) === '2'
+            && after.formulas[2]?.visibleNumberTexts[0] === '(2.1-1)',
           detail: `研究背景 ${beforeResearch || 'none'}→${afterResearch || 'none'}; formula=${after.formulas[2]?.visibleNumberTexts[0] ?? 'none'}`,
         },
         {

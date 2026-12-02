@@ -223,7 +223,7 @@ describe('R10 object number persistence service', () => {
     expect(result.fileName).toBe('doc.numbered.md')
     expect(harness.exported).toHaveLength(1)
     const content = harness.exported[0].content
-    expect(content).toContain('## 1 第一章')
+    expect(content).toContain('## 1. 第一章')
     expect(content).toContain('图 1-1')
     expect(harness.markdown()).toBe(BASE)
   })

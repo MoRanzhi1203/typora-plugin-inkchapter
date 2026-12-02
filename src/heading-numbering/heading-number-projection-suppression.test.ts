@@ -26,6 +26,13 @@ describe('R08 — source number projection dedupe', () => {
     expect(result.projections[0].label).toBe('')
   })
 
+  it('suppresses the projection after a WRONG number was repaired to 6.1', () => {
+    const headings = [{ key: 'a', text: '6.1 表格 C' }]
+    const result = suppressProjectionsForSourceNumbers(headings, [projection('a', '6.1')])
+    expect(result.projections[0]).toEqual({ stableIdentity: 'a', label: '', gap: 'none' })
+    expect(result.suppressed).toEqual(['a'])
+  })
+
   it('does not suppress ambiguous prefixes or plain titles', () => {
     const headings = [
       { key: 'a', text: '2026 年研究报告' },

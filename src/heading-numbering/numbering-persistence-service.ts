@@ -51,6 +51,8 @@ export interface NumberingPersistenceDeps {
   getActiveFilePath?: () => string | null
   reloadContentPreservingUndo?: (markdown: string) => void
   reloadContent?: (markdown: string) => void
+  /** R04 — invalidate stale heading projections after an authoritative write. */
+  onSourceNumberWritten?: () => void
   /** Write the numbered copy next to the document. Returns the written name. */
   writeExportFile?: (fileName: string, content: string) => string | null
   notify?: (kind: 'info' | 'warning' | 'error', message: string) => void
@@ -87,6 +89,8 @@ export interface NumberingPreviewHeading {
 }
 
 const AUTO_SYNC_DEBOUNCE_MS = 400
+/** R58 — automatic triggers that must NOT overwrite a user-edited wrong number. */
+const AUTOMATIC_SYNC_REASONS = new Set(['auto-edit', 'save'])
 
 export class NumberingPersistenceService {
   private static readonly EXPORT_SUFFIX = '.numbered.md'
@@ -396,6 +400,10 @@ export class NumberingPersistenceService {
       ownership: getDocumentOwnership(this.getConfig(), documentKey),
       overrideEntries: overrides.entries,
       counterPolicy: overrides.counterPolicy,
+      // R58 — automatic save/edit sync (default adaptive) diagnoses a user's
+      // wrong number instead of overwriting it; explicit commands still repair.
+      autoRepairMismatch: !AUTOMATIC_SYNC_REASONS.has(reason)
+        || settings.existingNumberPolicy !== 'adaptive',
     })
     this.persistOwnership(documentKey, plan)
 
@@ -441,6 +449,9 @@ export class NumberingPersistenceService {
     this.writing = true
     try {
       write(markdown)
+      // Source revision changed: the old projection plan / decoration cache is
+      // stale by definition. Recompute from the NEW source before the next read.
+      this.deps.onSourceNumberWritten?.()
       return true
     } catch {
       return false

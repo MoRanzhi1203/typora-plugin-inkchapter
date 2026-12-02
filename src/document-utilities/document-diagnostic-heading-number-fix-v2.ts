@@ -31,7 +31,10 @@ export interface HeadingNumberFixCapability {
 export const HEADING_NUMBER_FIX_CAPABILITIES: Readonly<Record<string, HeadingNumberFixCapability>> = {
   HEADING_DOUBLE_NUMBER_PREFIX: { capability: 'AUTO_SAFE', label: '移除重复编号' },
   HEADING_NUMBER_ORDER_ANOMALY: { capability: 'AUTO_SAFE', label: '重新编号' },
-  HEADING_NUMBER_MISMATCH: { capability: 'EXPLICIT_ONLY', label: '同步标题编号' },
+  // R56/R57 — a CONFIRMED mismatch (recognized prefix + known expected label +
+  // exact line) is a safe, reversible source transaction, so it joins the
+  // batch "修复全部安全项" pass. Ambiguous prefixes never reach this code.
+  HEADING_NUMBER_MISMATCH: { capability: 'AUTO_SAFE', label: '同步标题编号' },
   HEADING_NUMBER_MISSING: { capability: 'EXPLICIT_ONLY', label: '补齐标题编号' },
   HEADING_NUMBER_FORMAT_INCONSISTENT: { capability: 'EXPLICIT_ONLY', label: '转换为当前方案' },
   HEADING_NUMBER_OWNERSHIP_CONFLICT: { capability: 'EXPLICIT_ONLY', label: '修正编号归属' },

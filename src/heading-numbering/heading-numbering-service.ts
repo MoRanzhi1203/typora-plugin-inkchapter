@@ -33,7 +33,7 @@ import {
   type CanonicalFrameInventory,
   type CanonicalHeadingFrame,
 } from './canonical-heading-frame'
-import { updateActiveFormatVariant, updateActiveMultilevelFormatVariant, updateActiveContextualFormatVariant, diagnoseHeadingChain } from './numbering-engine'
+import { updateActiveFormatVariant, updateActiveMultilevelFormatVariant, updateActiveContextualFormatVariant, diagnoseHeadingChain, computeHeadingNumbering } from './numbering-engine'
 import { armEnterEchoWriteTrace, drainEnterEchoWriteTrace, persistEnterEchoWriteTrace } from '../document-utilities/enter-echo-write-trace'
 import {
   scheduleNavigationPostDefaultAudit,
@@ -73,6 +73,9 @@ import {
 import { isRewritableHeadingNumber, scanHeadingNumber } from './heading-number-source-scanner'
 import { normalizeHeadingTitle } from './heading-number-persistence'
 import { suppressProjectionsForSourceNumbers } from './heading-number-projection-suppression'
+import { detectDocumentNumberStyle, formatLabelWithDocumentStyle } from './heading-number-style-detection'
+import { validateHeadingSourceNumber } from './heading-number-validation'
+// R80 — the adaptive default no longer masks/replaces a source number.
 import { HeadingDomAdapter } from '../infrastructure/heading-dom-adapter'
 import { DisposableStore } from '../utils/disposable-store'
 import { migrateSettings } from './config-migration'
@@ -110,6 +113,7 @@ import { decideRefreshBatch, FORCE_REFRESH_REASON_IDS } from './refresh-reason-p
 import { HeadingOverrideStore } from './heading-override-store'
 import type { HeadingOverrideMap } from './numbering-engine'
 import { OutlineNumberingController } from './outline-numbering-controller'
+import { TocNumberingController } from './toc-numbering-controller'
 import type { OutlineDiagnosticTargetInput } from '../document-utilities/document-diagnostic-outline-projection-v514-r2'
 import { OutlineToolbarController } from './outline-toolbar-controller'
 import type { OutlineToolbarCallbacks } from './outline-toolbar-controller'
@@ -637,6 +641,8 @@ export class HeadingNumberingService {
    * re-derived label/gap pair.
    */
   private renderedProjections: HeadingDecorationProjection[] | null = null
+  /** Text signature of the last document-style projection (adaptive mode). */
+  private lastProjectionTextSignature: string | null = null
   /** V5.14-R4 §15 — monotonic projection generation (one per atomic commit). */
   private decorationProjectionGeneration = 0
   private countersHeadingDecorationV514R4: HeadingDecorationV514R4Counters = createHeadingDecorationV514R4Counters()
@@ -1999,6 +2005,8 @@ export class HeadingNumberingService {
 
   // Outline Numbering
   private outlineController: OutlineNumberingController
+  /** R96 — the rendered `[TOC]` consumer (never recomputes a number). */
+  private tocController: TocNumberingController
   // Outline Toolbar
   private outlineToolbar: OutlineToolbarController
 
@@ -2063,6 +2071,9 @@ export class HeadingNumberingService {
     )
     this.outlineController = new OutlineNumberingController()
     this.outlineController.start()
+    // R96 — the TOC is a DISPLAY consumer of the same effective labels.
+    this.tocController = new TocNumberingController(() => this.adapter.getEditorRoot())
+    this.tocController.start()
 
     // Outline toolbar controller
     const toolbarCallbacks: OutlineToolbarCallbacks = {
@@ -2180,6 +2191,22 @@ export class HeadingNumberingService {
   }
 
   /** Get the current effective settings (for settings tab read). */
+  /**
+   * R04 — after an authoritative SOURCE write (number repair / sync / remove),
+   * the cached projection state belongs to the OLD source revision. Drop it and
+   * recompute from the freshly parsed heading text, so a correct source number
+   * always ends in ADOPT_SOURCE (projection label `''`) instead of keeping a
+   * stale `6.1` decoration on top of `6.1 表格 C`.
+   */
+  reconcileAfterSourceWrite(): void {
+    this.lastSnapshot = null
+    this.renderedStates = null
+    this.renderedProjections = null
+    this.lastProjectionTextSignature = null
+    this.decorationProjectionGeneration++
+    this.requestRefresh('manual')
+  }
+
   getEffectiveSettings(): HeadingNumberingSettings {
     return deepCloneSettings(this.docContext.effectiveSettings)
   }
@@ -4388,6 +4415,7 @@ export class HeadingNumberingService {
     this.store.dispose()
     this.levelRangeEnforcer.dispose()
     this.outlineController.stop()
+    this.tocController.stop()
     this.outlineToolbar.stop()
     // Persist (or drop) the debounced sidecar write; never leave a timer that
     // fires against a stale document key after unload.
@@ -4813,6 +4841,7 @@ export class HeadingNumberingService {
       // element). The semantic snapshot + CanonicalHeadingFrame are built from
       // this SAME collection — the 34-vs-33 two-collector drift cannot occur.
       const headingBindings = this.adapter.collectHeadingBindings(headingEls)
+      const elementByKey = new Map(headingBindings.map(b => [b.key, b.element]))
       this.headingStructureEpochValue++
       const headings = headingBindings.map(b => ({ key: b.key, level: b.level as HeadingLevel, text: b.text }))
       snapshotHeadingCollection(headings)
@@ -4873,12 +4902,40 @@ export class HeadingNumberingService {
       }
 
       // ── PHYSICAL PROJECTION GATE (semantic already committed) ──
-      if (!this.s.enabled) return
+      if (!this.s.enabled) {
+        this.lastProjectionTextSignature = null
+        this.adapter.clearSourceNumberMasks()
+        this.tocController.sync([])
+        return
+      }
 
       const snapshot = this.adapter.createHeadingSnapshot(headings)
       const forceRefresh = flags?.forceRefresh ?? FORCE_REFRESH_REASONS.has(reason)
 
-      if (!forceRefresh && this.lastSnapshot && this.renderedStates && this.renderedProjections) {
+      // Adaptive · 「跟随文档已有样式」 derives the projected label from the heading
+      // TEXT, so a text-only edit can legitimately change a projection even when
+      // the element keys / levels are unchanged. The cached decoration states can
+      // not see that, therefore the fast path / repair path is skipped whenever
+      // the text signature changed.
+      const documentStyleActive = this.isAdaptiveDocumentStyleEnabled()
+      const projectionTextSignature = documentStyleActive ? this.buildProjectionTextSignature(headings) : null
+      const projectionInputsChanged = documentStyleActive
+        && projectionTextSignature !== this.lastProjectionTextSignature
+      // R80/R81 — the cached projection list must be re-derived when a source
+      // number appeared/disappeared, otherwise the fast path could keep (or
+      // never restore) a projected number after a text-only edit.
+      const fastExpectedByKey = new Map(numberingSnapshot.physical.map(n => [n.key, n.label]))
+      const sourceProjectionDrift = this.renderedProjections != null
+        && this.hasSourceNumberProjectionDrift(headings, this.renderedProjections, fastExpectedByKey)
+
+      if (
+        !forceRefresh
+        && !projectionInputsChanged
+        && !sourceProjectionDrift
+        && this.lastSnapshot
+        && this.renderedStates
+        && this.renderedProjections
+      ) {
         // Structure unchanged?
         if (!this.adapter.hasStructureChanged(this.lastSnapshot, snapshot)) {
           // ── V5.14-R4 §11 — FAST_PATH_SKIP is only allowed when class + label
@@ -4890,9 +4947,10 @@ export class HeadingNumberingService {
           // and left every decoration attribute untouched.
           if (
             this.adapter.isRenderedStateValid(this.renderedStates, headingEls)
-            && !this.hasSourceNumberProjectionConflict(headings, this.renderedProjections)
+            && !this.hasSourceNumberProjectionConflict(headings, this.renderedProjections, fastExpectedByKey)
           ) {
             this.lastSnapshot = snapshot
+            this.syncTocNumbers(headings, this.renderedProjections, elementByKey)
             this.emitHeadingDecorationAudit(reason, 'FAST_PATH_SKIP', null, numberingSnapshot.revision, undefined, headingEls)
             return // physical DOM unchanged → skip projection (semantic already committed)
           }
@@ -4900,13 +4958,19 @@ export class HeadingNumberingService {
           // stripped by Typora, …) → DECORATION_REPAIR: ONE projection reconcile.
           // This is NOT a full semantic recompute: only the DOM projection is
           // rewritten, from the SAME projection snapshot.
-          const repairProjections = this.dedupeSourceNumberProjections(headings, this.renderedProjections)
+          const repairProjections = this.dedupeSourceNumberProjections(
+            headings,
+            this.renderedProjections,
+            fastExpectedByKey,
+          )
           if (repairProjections) {
             const diff = this.adapter.reconcileHeadingDecorations(repairProjections, headingEls)
             this.syncRenderedDecorationCache(repairProjections, headingEls)
+            if (documentStyleActive) this.lastProjectionTextSignature = projectionTextSignature
             this.logRefresh(reason, snapshot.length, diff, startTime)
             this.emitHeadingDecorationAudit(reason, 'DECORATION_REPAIR', repairProjections, numberingSnapshot.revision, diff, headingEls)
             this.lastSnapshot = snapshot
+            this.syncTocNumbers(headings, repairProjections, elementByKey)
             return
           }
         }
@@ -4917,6 +4981,7 @@ export class HeadingNumberingService {
 
       if (headings.length === 0) {
         this.adapter.clearNumbering()
+        this.tocController.sync([])
         this.renderedStates = null
         this.renderedGaps = null
         this.renderedProjections = null
@@ -4937,8 +5002,21 @@ export class HeadingNumberingService {
       // R08 — source-persisted numbers already live in the heading TEXT. Projecting
       // the same number again would duplicate it in the body AND the outline, so the
       // ONE projection list is deduped here and reused by both surfaces.
-      const projections = this.dedupeSourceNumberProjections(headings, alignedProjections)
+      //
+      // R80/R81 — a RELIABLE source number (VALID or MISMATCH) is displayed as
+      // REAL source text and never receives an extra projection. The default
+      // adaptive policy no longer hides/replaces a wrong source prefix, so the
+      // visible number can never depend on the caret/selection state.
+      const expectedByKey = new Map(numbered.map(n => [n.key, n.label]))
+      // Clean any mask span created by an older build before projecting.
+      this.adapter.clearSourceNumberMasks()
+      const projections = this.dedupeSourceNumberProjections(
+        headings,
+        alignedProjections,
+        expectedByKey,
+      )
       const alignedLabels = projections.map(p => p.label)
+      this.emitAdaptiveNumberingValidationAudit(headings, numbered, projections)
 
       // Snapshot numbering engine per-heading output
       const engineEntries: NumberingEngineEntry[] = numbered.map((h, i) => {
@@ -4966,6 +5044,7 @@ export class HeadingNumberingService {
       const previousProjections = this.renderedProjections
       const diff = this.adapter.reconcileHeadingDecorations(projections, headingEls)
       this.syncRenderedDecorationCache(projections, headingEls)
+      this.lastProjectionTextSignature = projectionTextSignature
 
       const gaps = projections.map(p => p.gap)
       this.emitHeadingDecorationAudit(reason, 'FULL_REFRESH', previousProjections, numberingSnapshot.revision, diff, headingEls)
@@ -4990,6 +5069,9 @@ export class HeadingNumberingService {
       // identical label+gap, never a re-derived one). PA-14 — all four lists are
       // aligned to `headings` (DOM order), never to the maxDepth-filtered list.
       this.outlineController.syncAfterRefresh(this.getDocumentKey() ?? '', headings, alignedLabels, gaps, projections)
+      // R96/R97 — the TOC consumes the SAME effective labels (source-owned
+      // headings carry label '' and keep their real source number in the TOC).
+      this.syncTocNumbers(headings, projections, elementByKey)
 
       // Phase 7R.3.11.8B.4.2 — pure-observability structure authority audits
       // (state-deduped; never mutates settings/store/DOM/outline).
@@ -10131,6 +10213,26 @@ export class HeadingNumberingService {
   }
 
   /**
+   * R96 — hand the CURRENT effective labels to the rendered TOC consumer.
+   * Labels are the same projection list body/outline already use, so the TOC
+   * can never disagree with them (source-numbered headings carry '').
+   */
+  private syncTocNumbers(
+    headings: readonly { key: string; level: HeadingLevel; text: string }[],
+    projections: readonly HeadingDecorationProjection[],
+    elementsByKey: ReadonlyMap<string, Element>,
+  ): void {
+    try {
+      this.tocController.sync(headings.map((heading, index) => ({
+        element: elementsByKey.get(heading.key) ?? null,
+        label: projections[index]?.label ?? '',
+      })))
+    } catch {
+      // presentation-only: a TOC decoration failure must never break numbering.
+    }
+  }
+
+  /**
    * R08 — the ONE projection dedupe for body + outline. Enabled by
    * `numberingPersistence.dedupeProjectedNumbers` (default true) so mode A never
    * stacks a projection on a manual source number.
@@ -10138,13 +10240,70 @@ export class HeadingNumberingService {
   private dedupeSourceNumberProjections(
     headings: readonly { key: string; level: HeadingLevel; text: string }[],
     projections: readonly HeadingDecorationProjection[],
+    expectedByKey: ReadonlyMap<string, string> = new Map(),
   ): readonly HeadingDecorationProjection[] {
     if (!this.isProjectionDedupeEnabled()) return projections
     try {
-      return suppressProjectionsForSourceNumbers(headings, projections).projections
+      const next = this.isAdaptiveNumberingPolicy()
+        ? this.reconcileSourceNumberProjections(headings, projections, expectedByKey)
+        : suppressProjectionsForSourceNumbers(headings, projections).projections
+      return this.applyAdaptiveDocumentStyle(headings, next)
     } catch {
       return projections
     }
+  }
+
+  /**
+   * R80/R81 — adaptive display contract:
+   *   - a RELIABLE source prefix (VALID or MISMATCH) → NO extra projection;
+   *     the real source number stays visible in every editor state;
+   *   - no reliable source prefix (none / ambiguous) → keep the projection.
+   *
+   * A wrong source number is reported by diagnostics and repaired only through
+   * an explicit fix; it is never hidden or replaced in the render layer.
+   *
+   * The scan MUST carry the expected label. `4.11111` under `4.1` is a
+   * confirmed sequence error (not an ambiguous version); without the expected
+   * label it degrades to `weak` and the projection would stay visible next to
+   * the source prefix (`4.1 4.11111`).
+   */
+  private reconcileSourceNumberProjections(
+    headings: readonly { key: string; level: HeadingLevel; text: string }[],
+    projections: readonly HeadingDecorationProjection[],
+    expectedByKey: ReadonlyMap<string, string>,
+  ): readonly HeadingDecorationProjection[] {
+    return projections.map((projection, index) => {
+      const heading = headings[index]
+      if (!heading || projection.label === '') return projection
+      const expectedLabel = expectedByKey.get(heading.key) ?? ''
+      const scan = scanHeadingNumber(heading.text, { expectedLabel })
+      if (!isRewritableHeadingNumber(scan.first)) return projection
+      return { ...projection, label: '', gap: 'none' as const }
+    })
+  }
+
+  /**
+   * Adaptive · 「跟随文档已有样式」 — complete a MISSING number with the dominant
+   * grammar the document already uses. Headings that carry a confirmed source
+   * number stay untouched (their single visible number is the source one), so
+   * this can never introduce a second label.
+   */
+  private applyAdaptiveDocumentStyle(
+    headings: readonly { key: string; level: HeadingLevel; text: string }[],
+    projections: readonly HeadingDecorationProjection[],
+  ): readonly HeadingDecorationProjection[] {
+    if (!this.isAdaptiveDocumentStyleEnabled()) return projections
+    const profile = detectDocumentNumberStyle(headings)
+    return projections.map((projection, index) => {
+      const heading = headings[index]
+      if (!heading || projection.label === '') return projection
+      if (isRewritableHeadingNumber(scanHeadingNumber(heading.text).first)) return projection
+      const template = profile.byLevel[heading.level]
+      if (!template) return projection
+      const label = formatLabelWithDocumentStyle(projection.label, template)
+      if (label === projection.label) return projection
+      return { ...projection, label, gap: template.gap }
+    })
   }
 
   /**
@@ -10155,28 +10314,132 @@ export class HeadingNumberingService {
   private hasSourceNumberProjectionConflict(
     headings: readonly { key: string; level: HeadingLevel; text: string }[],
     projections: readonly HeadingDecorationProjection[],
+    expectedByKey: ReadonlyMap<string, string> = new Map(),
   ): boolean {
     if (!this.isProjectionDedupeEnabled()) return false
     for (let i = 0; i < headings.length; i++) {
       const projection = projections[i]
       if (!projection || projection.label === '') continue
-      if (isRewritableHeadingNumber(scanHeadingNumber(headings[i].text).first)) return true
+      const expectedLabel = expectedByKey.get(headings[i].key) ?? ''
+      if (isRewritableHeadingNumber(scanHeadingNumber(headings[i].text, { expectedLabel }).first)) return true
     }
     return false
   }
 
+  /**
+   * R80/R81 — the inverse drift: a numbered heading whose source prefix was
+   * REMOVED must regain its projection. Without this the fast path would keep
+   * the cached empty label and the heading would display no number at all.
+   */
+  private hasSourceNumberProjectionDrift(
+    headings: readonly { key: string; level: HeadingLevel; text: string }[],
+    projections: readonly HeadingDecorationProjection[],
+    expectedByKey: ReadonlyMap<string, string>,
+  ): boolean {
+    if (!this.isProjectionDedupeEnabled() || !this.isAdaptiveNumberingPolicy()) return false
+    for (let i = 0; i < headings.length; i++) {
+      const expectedLabel = expectedByKey.get(headings[i].key) ?? ''
+      if (expectedLabel === '') continue
+      if ((projections[i]?.label ?? '') !== '') continue
+      const hasSource = isRewritableHeadingNumber(
+        scanHeadingNumber(headings[i].text, { expectedLabel }).first,
+      )
+      if (!hasSource) return true
+    }
+    return false
+  }
+
+  /**
+   * R10 — independent validation audit. The decoration audit only proves that
+   * the projection matches the PLAN; this audit additionally proves that the
+   * plan's expected number is not empty and that a recognised source number
+   * really equals it.
+   */
+  private emitAdaptiveNumberingValidationAudit(
+    headings: readonly { key: string; level: HeadingLevel; text: string }[],
+    numbered: readonly { key: string; label: string }[],
+    projections: readonly HeadingDecorationProjection[],
+  ): void {
+    if (!this.isAdaptiveNumberingPolicy()) return
+    const expectedByKey = new Map(numbered.map(n => [n.key, n.label]))
+    for (let i = 0; i < headings.length; i++) {
+      const heading = headings[i]
+      const expected = expectedByKey.get(heading.key) ?? ''
+      const scan = scanHeadingNumber(heading.text)
+      if (!scan.first && expected === '') continue
+      const validation = validateHeadingSourceNumber({
+        detected: scan.first,
+        extra: scan.extra,
+        expectedLabel: expected,
+      })
+      if (validation.status !== 'MISMATCH') continue
+      recordRuntimeAudit('HEADING-SOURCE-NUMBER-VALIDATION-AUDIT', {
+        documentKey: this.getDocumentKey() ?? 'none',
+        headingStableIdentity: heading.key,
+        physicalLevel: heading.level,
+        sourceNumber: scan.first?.numberText ?? '',
+        expectedNumber: expected,
+        projectionNumber: projections[i]?.label ?? '',
+        sourceNumberDepth: validation.sourceParts.length,
+        expectedNumberDepth: validation.expectedParts.length,
+        recognitionStatus: validation.recognition,
+        validationStatus: validation.status,
+        mismatchReasons: validation.reasons,
+        decision: 'MISMATCH',
+      })
+      recordRuntimeAudit('HEADING-ADAPTIVE-NUMBERING-DECISION', {
+        documentKey: this.getDocumentKey() ?? 'none',
+        headingStableIdentity: heading.key,
+        sourceNumber: scan.first?.numberText ?? '',
+        expectedNumber: expected,
+        effectiveNumber: scan.first?.numberText ?? expected,
+        projectionNumber: projections[i]?.label ?? '',
+        numberingPolicy: 'adaptive',
+        projectionMode: scan.first ? 'RECONCILE_SOURCE' : 'GENERATE',
+        persistenceMode: 'render',
+        persistenceStatus: 'PENDING_SOURCE_SYNC',
+        decision: 'REPORT_ONLY',
+        reason: validation.reasons,
+      })
+    }
+  }
+
+  private isAdaptiveNumberingPolicy(): boolean {
+    const policy = this.readNumberingPersistenceField('existingNumberPolicy')
+    return (policy ?? 'adaptive') === 'adaptive'
+  }
+
+  /** Text/level signature for document-style projections (adaptive mode). */
+  private buildProjectionTextSignature(
+    headings: readonly { level: HeadingLevel; text: string }[],
+  ): string {
+    return headings.map(h => `${h.level}\u0001${h.text}`).join('\u0000')
+  }
+
   private isProjectionDedupeEnabled(): boolean {
+    const value = this.readNumberingPersistenceField('dedupeProjectedNumbers')
+    return typeof value === 'boolean' ? value : true
+  }
+
+  /** Adaptive + 「跟随文档已有样式」 — only then is the document style applied. */
+  private isAdaptiveDocumentStyleEnabled(): boolean {
+    const policy = this.readNumberingPersistenceField('existingNumberPolicy')
+    const style = this.readNumberingPersistenceField('adaptiveNumberingStyle')
+    return (policy ?? 'adaptive') === 'adaptive' && style === 'document'
+  }
+
+  /** Read ONE numbering-persistence field (document override wins over global). */
+  private readNumberingPersistenceField(field: string): unknown {
     try {
       const raw = this.ctx.settings.get('numberingPersistence' as never) as unknown as {
-        global?: { dedupeProjectedNumbers?: unknown }
-        documentOverrides?: Record<string, { dedupeProjectedNumbers?: unknown } | undefined>
+        global?: Record<string, unknown>
+        documentOverrides?: Record<string, Record<string, unknown> | undefined>
       } | null
       const docKey = this.getDocumentKey()
-      const documentValue = docKey ? raw?.documentOverrides?.[docKey]?.dedupeProjectedNumbers : undefined
-      const value = documentValue ?? raw?.global?.dedupeProjectedNumbers
-      return typeof value === 'boolean' ? value : true
+      const documentValue = docKey ? raw?.documentOverrides?.[docKey]?.[field] : undefined
+      return documentValue ?? raw?.global?.[field]
     } catch {
-      return true
+      return undefined
     }
   }
 
@@ -13266,6 +13529,15 @@ export class HeadingNumberingService {
     }
     root.addEventListener('focusin', onFocusIn)
     this.editorRootDisposables.add(() => root.removeEventListener('focusin', onFocusIn))
+
+    // A heading that leaves edit mode must restore the render-layer mask.
+    const onFocusOut = (e: Event): void => {
+      if (this.skipIfInkChapterUiEvent(e, 'focus-out')) return
+      this.requestRefresh('decoration-repair')
+      this.scheduleTail('decoration-repair', 60)
+    }
+    root.addEventListener('focusout', onFocusOut)
+    this.editorRootDisposables.add(() => root.removeEventListener('focusout', onFocusOut))
 
     // click
     const onClick = (e: Event): void => {

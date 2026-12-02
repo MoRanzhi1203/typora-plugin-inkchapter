@@ -47,10 +47,11 @@ describe('R08 — existing heading number scanner', () => {
     expect(result.first).toBeNull()
   })
 
-  it('protects 2026 年研究报告 (weak, never auto-rewritten)', () => {
+  it('does not recognise a year word as a source number (R40: still eligible)', () => {
     const result = scanHeadingNumber('2026 年研究报告', { expectedLabel: '1' })
-    expect(result.first?.confidence).toBe('weak')
-    expect(isRewritableHeadingNumber(result.first)).toBe(false)
+    // Recognition NONE: a year is heading BODY, not an existing section number.
+    // Eligibility is independent — the numbering plan may still number it.
+    expect(result.first).toBeNull()
     expect(result.title).toBe('2026 年研究报告')
   })
 
@@ -59,8 +60,38 @@ describe('R08 — existing heading number scanner', () => {
     expect(scanHeadingNumber('第三代人工智能').first).toBeNull()
   })
 
-  it('protects date-like prefixes', () => {
-    expect(scanHeadingNumber('2026.11.16 报告').first).toBeNull()
+  it('does not recognise date-like prefixes as source numbers', () => {
+    const result = scanHeadingNumber('2026.11.16 报告')
+    expect(result.first).toBeNull()
+    expect(result.title).toBe('2026.11.16 报告')
+  })
+
+  it('does not recognise no-space year prefixes as source numbers', () => {
+    const result = scanHeadingNumber('2026年研究报告', { expectedLabel: '1' })
+    expect(result.first).toBeNull()
+    expect(result.title).toBe('2026年研究报告')
+  })
+
+  it('protects decimal / version / bare-number prose when it is not the expected label', () => {
+    for (const text of [
+      '3.14 的数学意义',
+      '1.21.4 版本更新',
+      '2.5D图像处理',
+      '404 Not Found',
+      '100 米短跑',
+      '10% 增长率分析',
+      '1+1 的数学证明',
+    ]) {
+      const result = scanHeadingNumber(text, { expectedLabel: '2' })
+      expect(result.first == null || result.first.confidence === 'weak').toBe(true)
+      expect(result.title).toBe(text)
+    }
+  })
+
+  it('still recognises a bare number that equals the expected label', () => {
+    const result = scanHeadingNumber('2 研究方法', { expectedLabel: '2' })
+    expect(result.first?.confidence).toBe('verified')
+    expect(result.title).toBe('研究方法')
   })
 
   it('never strips a heading that is only a number', () => {

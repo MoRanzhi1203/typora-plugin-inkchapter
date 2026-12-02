@@ -16,8 +16,11 @@
 
 import {
   planHeadingNumberPersistence,
+  normalizeHeadingTitle,
   type HeadingNumberPersistenceFacts,
+  type PlannedHeadingNumber,
 } from '../heading-numbering/heading-number-persistence'
+import { scanHeadingNumber } from '../heading-numbering/heading-number-source-scanner'
 import {
   NUMBERING_CONFLICT_CODES,
   checkNumberingConflicts,
@@ -41,6 +44,12 @@ export interface HeadingNumberDiagnosticHeading {
   level: number
   text: string
   stableIdentity?: string
+  /**
+   * R38 — the rendered heading's `data-line` (0-based in this runtime; some
+   * Typora DOMs use 1-based). The resolver accepts both, but NEVER uses this
+   * value as a bare array index.
+   */
+  sourceLine?: number
 }
 
 export interface HeadingNumberDiagnosticFact {
@@ -59,6 +68,8 @@ export interface HeadingNumberDiagnosticFact {
   headingLevel: number
   expectedLabel: string
   detectedNumber: string
+  /** Structured source-number validation reasons. */
+  mismatchReasons: readonly string[]
 }
 
 const PRIORITY: Readonly<Record<string, number>> = {
@@ -119,6 +130,7 @@ export function computeHeadingNumberDiagnosticFacts(input: {
   const adoptByIdentity = new Map((adoptPlan?.headings ?? []).map(h => [h.identity, h]))
 
   const byHeading = new Map<string, HeadingNumberDiagnosticFact>()
+  const resolveIndex = createHeadingIndexResolver(headings)
   for (const issue of report.issues) {
     // The render-layer double display is only a real defect when projection
     // dedupe is OFF; otherwise the dedupe layer already prevents it.
@@ -126,7 +138,7 @@ export function computeHeadingNumberDiagnosticFacts(input: {
 
     const planned = plan.headings.find(h => h.identity === issue.identity)
     if (!planned) continue
-    const headingIndex = resolveHeadingIndex(planned.line, planned.level, headings)
+    const headingIndex = resolveIndex(planned)
     const adopt = adoptByIdentity.get(issue.identity)
     const afterLine = adopt && adopt.after !== adopt.before ? adopt.after : ''
     const fact: HeadingNumberDiagnosticFact = {
@@ -141,6 +153,7 @@ export function computeHeadingNumberDiagnosticFacts(input: {
       headingLevel: planned.level,
       expectedLabel: planned.label,
       detectedNumber: planned.detected?.numberText ?? '',
+      mismatchReasons: issue.reasons ?? [],
     }
     const key = `${planned.line}|${planned.identity}`
     const existing = byHeading.get(key)
@@ -152,20 +165,76 @@ export function computeHeadingNumberDiagnosticFacts(input: {
   return [...byHeading.values()].sort((a, b) => a.line - b.line)
 }
 
-function resolveHeadingIndex(
-  line: number,
-  level: number,
+/**
+ * R37/R38 — map a planned heading to the caller's heading array WITHOUT reusing
+ * an array index across different heading collections.
+ *
+ * The old implementation used `headings[line - 1]` and then fell back to "the
+ * first heading with the same level". In the reported defect that bound the
+ * `6.` mismatch of `表格 C` (source L19) to `表格 A` (the first H3) because the
+ * heading array has only a handful of entries. This resolver only accepts:
+ *   1. an exact source line (`data-line`, 0- or 1-based) with the same level;
+ *   2. an exact stable identity;
+ *   3. the same level + heading body (number prefix stripped), in document
+ *      order, consuming duplicate titles one by one.
+ * Anything else returns -1 — the diagnostic is published against its SOURCE
+ * RANGE instead of being attached to a different heading (§5.4).
+ */
+function createHeadingIndexResolver(
   headings: readonly HeadingNumberDiagnosticHeading[],
-): number {
-  // Canonical + source heading lists are both document order; the plan only
-  // contains ATX headings, so a direct index match is preferred and a
-  // level+line fallback keeps the mapping correct for mixed inputs.
-  if (headings.length > 0) {
-    const candidate = headings[line - 1]
-    if (candidate && candidate.level === level) return line - 1
+): (planned: PlannedHeadingNumber) => number {
+  const byLine = new Map<number, number[]>()
+  const byText = new Map<string, number[]>()
+  const byIdentity = new Map<string, number>()
+  const consumed = new Map<string, number>()
+
+  headings.forEach((heading, index) => {
+    if (
+      typeof heading.sourceLine === 'number'
+      && Number.isInteger(heading.sourceLine)
+      && heading.sourceLine >= 0
+    ) {
+      const list = byLine.get(heading.sourceLine) ?? []
+      list.push(index)
+      byLine.set(heading.sourceLine, list)
+    }
+    const key = headingTextKey(heading.level, heading.text)
+    const textList = byText.get(key) ?? []
+    textList.push(index)
+    byText.set(key, textList)
+    const identity = (heading.stableIdentity ?? '').trim()
+    if (identity !== '' && !byIdentity.has(identity)) byIdentity.set(identity, index)
+  })
+
+  return (planned: PlannedHeadingNumber): number => {
+    // 1. exact source line. `data-line` is 0-based in the current runtime, but
+    //    accept the 1-based shape too; the LEVEL must still agree.
+    for (const line of [planned.line - 1, planned.line]) {
+      const candidates = byLine.get(line)
+      if (!candidates || candidates.length === 0) continue
+      const hit = candidates.find(index => headings[index].level === planned.level)
+      if (hit != null) return hit
+    }
+    // 2. exact structural identity.
+    const byId = byIdentity.get(planned.identity)
+    if (byId != null) return byId
+    // 3. same level + same body text, in document order. `planned.before` is
+    //    the RAW source line, so the ATX marker must be stripped before the
+    //    scanner sees it (a full line never matches the prefix grammar).
+    const plannedHeadingText = planned.before.replace(/^\s{0,3}#{1,6}[ \t]+/, '')
+    const key = headingTextKey(planned.level, plannedHeadingText)
+    const candidates = byText.get(key)
+    if (candidates && candidates.length > 0) {
+      const used = consumed.get(key) ?? 0
+      consumed.set(key, used + 1)
+      if (used < candidates.length) return candidates[used]
+    }
+    return -1
   }
-  for (let i = 0; i < headings.length; i++) {
-    if (headings[i].level === level) return i
-  }
-  return -1
+}
+
+/** `level|normalized title with every confirmed number prefix removed`. */
+function headingTextKey(level: number, text: string): string {
+  const scanned = scanHeadingNumber(text ?? '')
+  return `${level}|${normalizeHeadingTitle(scanned.title)}`
 }
