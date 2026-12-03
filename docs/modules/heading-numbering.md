@@ -66,7 +66,7 @@ pnpm run accept:numbering
 
 - `pnpm run typecheck`、生产构建、`docs:verify` 通过。
 - Vitest：编号持久化 / 扫描 / 冲突 / 修复 / 性能 / 大纲去重等专项用例全部通过。
-- 真实 Typora Runtime：`verdict=PASS`，报告位于 `test/vault/runtime/acceptance/numbering-acceptance-last-run.json`。
+- 真实 Typora Runtime：`verdict=PASS`；运行 `pnpm run accept:numbering` 后生成报告（测试 Vault 的 `runtime/acceptance` 下）。
 
 ## 历史修复记录
 
