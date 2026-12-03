@@ -313,7 +313,7 @@ steps: chinese-source-recognition=PASS | chinese-format-generation=PASS |
 ## 11. 用户补充验收步骤（可选）
 
 1. 重启 Typora，确保测试 vault 加载的是新构建（`test/vault/.typora/plugins/dist/main.js`）。
-2. 打开 `test/vault/runtime/acceptance/NativeFold-Format-Run.md`（或原始模板的独立副本）。
+2. 打开原始模板的独立副本（或运行 `pnpm run accept:format-fold` 生成的运行文件）。
 3. 场景 A（保存时持久化）：
    - 打开后立即检查：**不应再出现「缺少编号」黄色警告**，状态应为绿色（若无其他问题）。
    - 执行 Ctrl+S；确认源码变为 `## 1. 占位标题`，渲染仍只有一个 `1.`。

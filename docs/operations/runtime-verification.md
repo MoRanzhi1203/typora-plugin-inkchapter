@@ -57,7 +57,7 @@
 
 夹具：`test/vault/runtime/acceptance/ObjectNumbering-R10-Runtime-Acceptance.template.md`（2 个章节、3 张图片、2 张表格、2 个代码块、3 个公式块；部分对象已有题注）。
 
-真实 Typora 1.6.7 / Windows 运行结果（报告：test/vault/runtime/acceptance/object-numbering-acceptance-last-run.json）：
+真实 Typora 1.6.7 / Windows 运行结果（运行 `pnpm run accept:object-numbering` 生成的报告）：
 
 | 项目 | 结果 |
 |---|---|
@@ -80,7 +80,7 @@
 
 夹具：`test/vault/runtime/acceptance/FormulaNumbering-R11-Runtime-Acceptance.template.md`（2 个 H1、3 个 H2/H3 作用域、7 个公式块，含空公式、多行、`aligned`、`cases`）。
 
-真实 Typora 1.6.7 / Windows 运行结果（报告：`test/vault/runtime/acceptance/formula-numbering-acceptance-last-run.json`，`verdict=PASS`，27 个步骤、0 失败）：
+真实 Typora 1.6.7 / Windows 运行结果（运行 `pnpm run accept:formula-numbering` 后生成报告；`verdict=PASS`，27 个步骤、0 失败）：
 
 | 项目 | 结果 |
 |---|---|
