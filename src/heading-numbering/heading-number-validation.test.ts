@@ -94,6 +94,24 @@ describe('Adaptive — source number validation', () => {
     expect(result.reasons).toEqual(['NUMBER_SEQUENCE_MISMATCH'])
   })
 
+  // ── R263 — historical defect samples must stay covered ────────────────
+  it('R263 — the historical `4.1111111` sample is the same repairable sequence error', () => {
+    const result = validate('4.1111111 3D模型分析', '4.1')
+    expect(result.recognition).toBe('RECOGNIZED')
+    expect(result.status).toBe('MISMATCH')
+    expect(result.reasons).toEqual(['NUMBER_SEQUENCE_MISMATCH'])
+  })
+
+  it('R263 — correct sibling samples stay VALID', () => {
+    expect(validate('4.1 3D模型分析', '4.1').status).toBe('VALID')
+    expect(validate('4.2 Python 3.12 环境', '4.2').status).toBe('VALID')
+    expect(validate('4. 2026年研究结果', '4.').status).toBe('VALID')
+  })
+
+  it('R263 — an unnumbered `3D模型分析` is NONE, never a mismatch', () => {
+    expect(validate('3D模型分析', '4.1').status).toBe('NONE')
+  })
+
   it('keeps a genuinely version-shaped title ambiguous when its depth differs', () => {
     expect(validate('3.14 的数学意义', '2').status).toBe('AMBIGUOUS')
     expect(validate('1.21.4 版本更新', '2').status).toBe('AMBIGUOUS')

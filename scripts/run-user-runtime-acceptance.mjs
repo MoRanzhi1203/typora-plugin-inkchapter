@@ -18,7 +18,7 @@ import * as crypto from 'node:crypto'
 import * as path from 'node:path'
 import * as child_process from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { openTestVault, resolveTyporaExe } from './open-test-vault.mjs'
+import { openTestVault, resolveTyporaExe, isTyporaRunning } from './open-test-vault.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const VAULT = path.join(ROOT, 'test', 'vault')
@@ -117,6 +117,14 @@ async function main() {
   console.log(`[user-runtime] label: ${label}`)
   console.log(`[user-runtime] document: ${targetRelative} (${useOriginal ? 'original' : 'run-copy'}) mode: ${mode}`)
   console.log(`[user-runtime] token: ${token}`)
+  // R262/R264 — start from ONE isolated window. Reusing a restored/extra window
+  // can bind the probe to another document's editor mirror (document/markdown
+  // cross-talk), which silently invalidates the snapshot.
+  if (isTyporaRunning()) {
+    console.log('[user-runtime] closing Typora for an isolated probe window...')
+    try { child_process.execSync('taskkill /IM Typora.exe /F', { stdio: 'ignore' }) } catch { /* already gone */ }
+    await sleep(2500)
+  }
   const loaded = await openTestVault({ vaultDir: VAULT, docPath: targetPath })
   console.log(`[user-runtime] plugin loaded from vault: ${loaded}`)
 
