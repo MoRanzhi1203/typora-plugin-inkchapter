@@ -234,6 +234,15 @@ export class DocumentDiagnosticsAuthority {
   /** TRAE item 5 — the last SOURCE text, so `sourceRevision` tracks real edits. */
   private lastSourceText: string | null = null
   private lastContentFingerprint = ''
+  /**
+   * R115 §7.4 — bounded structural-readiness retry. A whole-document reload can
+   * leave the structural serializer unavailable for the recompute that lands on
+   * it, producing an honest DEGRADED snapshot that would otherwise stay "未检查"
+   * forever. The retry NEVER fabricates a healthy result: it only re-reads the
+   * real structure a bounded number of times and stays DEGRADED if still absent.
+   */
+  private degradedRetryKey: string | null = null
+  private degradedRetryCount = 0
   /** Phase 7R.3.11.8B.1 — H1 authority bridge audit dedup (state-token). */
   private lastH1BridgeSignature = ''
   /** Phase 7R.3.11.8B.2 — H1 authority invariant audit dedup (state-token). */
@@ -436,6 +445,7 @@ export class DocumentDiagnosticsAuthority {
       effectiveMode,
       effectiveModeRevision,
       ...(input.structuralVerified === undefined ? {} : { structuralVerified: input.structuralVerified }),
+      ...(input.statusVerified === undefined ? {} : { statusVerified: input.statusVerified }),
     }
     // Phase 7R.3.11.8B.7.1 — the semantic fingerprint MUST include the mode
     // provenance: same content + different mode = different fingerprint.
@@ -471,6 +481,7 @@ export class DocumentDiagnosticsAuthority {
       this.consumeHeadingConflictTestBridge()
       // §22 — a REPORT_ONLY request must still be served on a NOOP commit.
       this.flushHeadingConflictPendingReport()
+      this.scheduleDegradedStructureRetry(structuralVerified, input.documentKey)
       return
     }
     this.lastContentFingerprint = fingerprint
@@ -493,6 +504,39 @@ export class DocumentDiagnosticsAuthority {
     // the start) guarantees every evidence state describes a CONSISTENT snapshot.
     this.consumeHeadingConflictTestBridge()
     this.flushHeadingConflictPendingReport()
+    this.scheduleDegradedStructureRetry(structuralVerified, input.documentKey)
+  }
+
+  /**
+   * R115 §7.4 — bounded retry while the structural read is DEGRADED for the
+   * SAME document/source generation. Max 8 attempts at 180ms (event-driven
+   * recovery from a whole-document reload; never an unbounded poll). When the
+   * real structure becomes available the next attempt publishes the verified
+   * snapshot (including a legitimate ZERO-diagnostic result).
+   */
+  private scheduleDegradedStructureRetry(
+    structuralVerified: boolean,
+    documentKey: string | null,
+  ): void {
+    if (structuralVerified) {
+      this.degradedRetryKey = null
+      this.degradedRetryCount = 0
+      return
+    }
+    const key = `${documentKey ?? ''}@${this.sourceRevision}`
+    if (this.degradedRetryKey !== key) {
+      this.degradedRetryKey = key
+      this.degradedRetryCount = 0
+    }
+    if (this.degradedRetryCount >= 8) return
+    this.degradedRetryCount++
+    const timer = setTimeout(() => {
+      if (this.degradedRetryKey !== key) return
+      this.recompute('STRUCTURE_READY_RETRY')
+    }, 180)
+    // Node (unit tests) must not be kept alive by a pending forensic retry.
+    const maybeUnref = timer as unknown as { unref?: () => void }
+    maybeUnref.unref?.()
   }
 
   /**

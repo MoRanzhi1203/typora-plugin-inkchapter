@@ -660,6 +660,17 @@ export class DiagnosticFixController {
     }
 
     this.env.recheck()
+    // R108/R110 — a source transaction can temporarily leave the structural
+    // read degraded (the editor reload is still settling). A degraded snapshot
+    // is intentionally painted GRAY, which must never survive a successful
+    // fix. ONE frame-bounded recheck repairs the real lifecycle state.
+    if (sourceApplied) {
+      const afterSource = this.env.getSnapshot()
+      if (afterSource == null || afterSource.structuralVerified === false) {
+        await this.waitFrame()
+        this.env.recheck()
+      }
+    }
     if (captionNames.length > 0) {
       // Caption projection refresh may commit on the next frame.
       await this.waitFrame()
@@ -676,6 +687,17 @@ export class DiagnosticFixController {
     attempt: number,
   ): void {
     const after = this.env.getSnapshot()
+    // R106/R110 — a NULL/degraded snapshot is NOT a completed check. Retry the
+    // authoritative recheck (bounded) instead of leaving the square GRAY.
+    if ((after == null || after.structuralVerified === false) && attempt < 2) {
+      const schedule = this.env.schedule ?? ((fn: () => void, ms: number) => { setTimeout(fn, ms) })
+      schedule(() => {
+        if (!this.prepared) return
+        this.env.recheck()
+        this.finish(requestedIds, beforeSnapshot, sourceApplied, attempt + 1)
+      }, 60)
+      return
+    }
     const outcome: FixOutcome = classifyFixOutcome({ requestedIds, before: beforeSnapshot, after })
     if (outcome.status === 'CHANGED_BUT_PERSISTS' && attempt < 3) {
       const schedule = this.env.schedule ?? ((fn: () => void, ms: number) => { setTimeout(fn, ms) })

@@ -3643,6 +3643,28 @@ export class HeadingNumberingService {
     logger.info(`标题编号已${s.enabled ? '开启' : '关闭'}`)
   }
 
+  /**
+   * R197–R208 — acceptance-only document-scope switch. It writes a DOCUMENT
+   * override (never the global one) and the caller restores inherit afterwards,
+   * so a test can never leave the user's global numbering disabled.
+   */
+  setDocumentNumberingEnabledForAcceptance(enabled: boolean, explicitDocumentKey?: string): void {
+    const docKey = explicitDocumentKey ?? this.getDocumentKey()
+    if (!docKey) return
+    const next = { ...this.s, enabled }
+    this.saveHeadingNumberingScoped('document', docKey, next)
+    if (enabled) {
+      this.lastSnapshot = null
+      this.renderedStates = null
+      this.requestRefresh('toggle')
+    } else {
+      this.adapter.clearNumbering()
+      this.outlineController.clearOutlineNumbering()
+    }
+    this.outlineToolbar.updateAllButtonStates()
+    this.notifySettingsListeners()
+  }
+
   /** Toggle numbering from outline toolbar — always document scope. */
   private toggleNumberingFromToolbar(): void {
     const s = this.s
@@ -10242,11 +10264,15 @@ export class HeadingNumberingService {
     projections: readonly HeadingDecorationProjection[],
     expectedByKey: ReadonlyMap<string, string> = new Map(),
   ): readonly HeadingDecorationProjection[] {
-    if (!this.isProjectionDedupeEnabled()) return projections
     try {
+      // R132 — adaptive's source takeover is INTRINSIC, never gated by the
+      // independent `dedupeProjectedNumbers` compatibility switch. That switch
+      // only coordinates legacy / non-adaptive sources.
       const next = this.isAdaptiveNumberingPolicy()
         ? this.reconcileSourceNumberProjections(headings, projections, expectedByKey)
-        : suppressProjectionsForSourceNumbers(headings, projections).projections
+        : (this.isProjectionDedupeEnabled()
+          ? suppressProjectionsForSourceNumbers(headings, projections).projections
+          : projections)
       return this.applyAdaptiveDocumentStyle(headings, next)
     } catch {
       return projections
@@ -10316,7 +10342,8 @@ export class HeadingNumberingService {
     projections: readonly HeadingDecorationProjection[],
     expectedByKey: ReadonlyMap<string, string> = new Map(),
   ): boolean {
-    if (!this.isProjectionDedupeEnabled()) return false
+    // R132 — adaptive always owns this guard; the dedupe switch never disables it.
+    if (!this.isAdaptiveNumberingPolicy() && !this.isProjectionDedupeEnabled()) return false
     for (let i = 0; i < headings.length; i++) {
       const projection = projections[i]
       if (!projection || projection.label === '') continue
@@ -10336,7 +10363,8 @@ export class HeadingNumberingService {
     projections: readonly HeadingDecorationProjection[],
     expectedByKey: ReadonlyMap<string, string>,
   ): boolean {
-    if (!this.isProjectionDedupeEnabled() || !this.isAdaptiveNumberingPolicy()) return false
+    // R132 — drift recovery is part of adaptive, independent of the dedupe switch.
+    if (!this.isAdaptiveNumberingPolicy()) return false
     for (let i = 0; i < headings.length; i++) {
       const expectedLabel = expectedByKey.get(headings[i].key) ?? ''
       if (expectedLabel === '') continue

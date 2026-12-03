@@ -18,7 +18,7 @@
 import * as fs from 'fs'
 import * as path from 'path'
 import type { NumberingPersistenceService, NumberingSyncResult } from '../heading-numbering/numbering-persistence-service'
-import { scanHeadingNumber } from '../heading-numbering/heading-number-source-scanner'
+import { scanHeadingNumber, canonicalNumberLabel } from '../heading-numbering/heading-number-source-scanner'
 import { isRewritableHeadingNumber } from '../heading-numbering/heading-number-source-scanner'
 
 export const NUMBERING_ACCEPTANCE_ENV = 'INKCHAPTER_NUMBERING_ACCEPTANCE'
@@ -50,6 +50,35 @@ export interface NumberingAcceptanceDomFacts {
   tocAnchorCount: number
   /** Truncated outerHTML for diagnosing an unexpectedly empty TOC. */
   tocHtmlHead: string
+  /**
+   * R127/R129 — per-heading provenance of what is ACTUALLY PAINTED. The computed
+   * `::before` content is the only proof of an extra visible number: an internal
+   * empty plan is not enough.
+   */
+  headingClasses?: string[]
+  headingGapAttrs?: Array<string | null>
+  headingPseudoBefore?: string[]
+  headingInnerHtml?: string[]
+  headingOuterHtml?: string[]
+}
+
+export interface NumberingAcceptanceSettingsLayers {
+  /** Raw persisted `numberingPersistence` object (no defaults applied). */
+  raw: unknown
+  /** Resolved effective settings for the ACTIVE document. */
+  resolved: {
+    storageMode: string
+    existingNumberPolicy: string
+    adaptiveNumberingStyle: string
+    dedupeProjectedNumbers: boolean
+    syncTiming: string
+  }
+  /** Raw document-level override for the ACTIVE document (null = inherited). */
+  documentOverride: Record<string, unknown> | null
+  hadDocumentOverride: boolean
+  headingSettingsEnabled: boolean
+  documentKey: string | null
+  settingsRevision: number | null
 }
 
 export interface NumberingAcceptanceDiagnosticsFacts {
@@ -86,6 +115,18 @@ export interface NumberingAcceptanceDiagnosticsFacts {
   /** R88 — the structured mismatch reasons per 1-based line. */
   mismatchReasonsByLine?: Record<number, string[]>
   revision: number
+  /** R115 — provenance evidence (a DEGRADED read must never look checked). */
+  structuralVerified?: boolean | null
+  diagnosticCount?: number
+}
+
+export interface NumberingAcceptanceStatusFacts {
+  code: string | null
+  text: string
+  backgroundColor: string
+  errorCount: number | null
+  warningCount: number | null
+  hintCount: number | null
 }
 
 export interface NumberingAcceptanceDeps {
@@ -113,7 +154,41 @@ export interface NumberingAcceptanceDeps {
    * the user presses), then return the observable button state. Never a direct
    * call into the fix controller.
    */
-  clickPanelFixDiagnostic?(diagnosticId: string): { found: boolean; visible: boolean; clicked: boolean }
+  clickPanelFixDiagnostic?(diagnosticId: string): {
+    found: boolean
+    visible: boolean
+    clicked: boolean
+    rowCount?: number
+    buttonPresent?: boolean
+    admittedDiagnosticCount?: number
+    authorityDiagnosticCount?: number
+    panelPresent?: boolean
+  }
+  /** R109/R112 — the REAL status square (dataset + computed background). */
+  readStatusFacts?(): NumberingAcceptanceStatusFacts | null
+  /** R115 — request the authoritative diagnostics recompute after a reload. */
+  recheck?(): void
+  /** R115 — read-only active-document presence facts (acceptance evidence). */
+  readPresence?(): { state: string; hasActiveDocument: boolean; documentKey: string | null; activeFilePath: string | null }
+  /** R130/R137 — read-only settings provenance for the user-runtime gate. */
+  readSettingsLayers?(): NumberingAcceptanceSettingsLayers
+  /**
+   * R157/R176 — resolve the vault root LAZILY. The onload scope may not have a
+   * resolved vault yet, in which case a captured `vaultRoot` stays null and the
+   * runner silently never installs (a blind acceptance probe).
+   */
+  getVaultRoot?(): string | null
+  /** R157/R176 — per-window read-only identity (real renderer, not one global receipt). */
+  readWindowFacts?(): {
+    title: string
+    href: string
+    initializationCount: number | null
+    activeFilePath: string | null
+  }
+  /** R181 — ensure the EDITOR content belongs to the active workspace document. */
+  ensureTargetContent?(): Promise<void> | void
+  /** R181 — `vault` or `global`; acceptance must run in the VAULT instance only. */
+  pluginLoadSource?: string
   subscribeFileOpen(callback: () => void): () => void
   schedule?(fn: () => void, delayMs: number): void
   delayMs?: number
@@ -227,11 +302,7 @@ export function resolveNumberingAcceptanceGate(input: {
 }
 
 export function installNumberingAcceptanceRunner(deps: NumberingAcceptanceDeps): () => void {
-  const vaultRoot = deps.vaultRoot
-  if (!vaultRoot) return () => {}
-  const requestFile = requestFilePath(vaultRoot)
-  if (!isNumberingAcceptanceRequested() && readToken(requestFile) == null) return () => {}
-
+  const resolveRoot = (): string | null => deps.getVaultRoot?.() ?? deps.vaultRoot
   const log = deps.log ?? ((message: string) => console.info(message))
   const schedule = deps.schedule ?? ((fn: () => void, delayMs: number) => { setTimeout(fn, delayMs) })
   const delayMs = deps.delayMs ?? 2500
@@ -240,7 +311,14 @@ export function installNumberingAcceptanceRunner(deps: NumberingAcceptanceDeps):
 
   const trigger = (source: string): void => {
     if (disposed || running) return
-    const requestToken = readToken(requestFile)
+    // R181 — a GLOBAL plugin instance can share `workspace.activeFile` with the
+    // vault window while rendering another document. Acceptance must bind to the
+    // vault instance whose editor actually owns the fixture.
+    if (deps.pluginLoadSource != null && deps.pluginLoadSource !== 'vault') return
+    // R157/R176 — the vault root may resolve after onload; never disable forever.
+    const vaultRoot = resolveRoot()
+    if (!vaultRoot) return
+    const requestToken = readToken(requestFilePath(vaultRoot))
     const activeFilePath = deps.getActiveFilePath()
     const gate = resolveNumberingAcceptanceGate({
       vaultRoot,
@@ -250,6 +328,13 @@ export function installNumberingAcceptanceRunner(deps: NumberingAcceptanceDeps):
     })
     if (!gate.enabled) {
       if (gate.reason !== 'NO_REQUEST_TOKEN') log(`R08-ACCEPTANCE: skipped (${gate.reason}) via ${source}`)
+      return
+    }
+    // R181 — bind to the window that REALLY renders the fixture. `activeFile`
+    // is shared across Typora windows; another renderer showing a restored tab
+    // must never answer this request.
+    if (!deps.getMarkdown().includes('R08 / R09 编号运行时验收')) {
+      if (source !== 'poll') log('R08-ACCEPTANCE: skipped (WRONG_RENDERER_CONTENT)')
       return
     }
     running = true
@@ -291,8 +376,23 @@ const ADAPTIVE_README_FIXTURE = [
 
 async function runAcceptance(deps: NumberingAcceptanceDeps, token: string): Promise<NumberingAcceptanceReport> {
   const startedAt = new Date().toISOString()
+  // R181 — the workspace active file can point at the fixture while the visible
+  // editor still renders a restored tab. Force the REAL editor onto the target
+  // before sampling anything, otherwise every step would grade another document.
+  try { await deps.ensureTargetContent?.() } catch { /* host refusal → normal steps decide */ }
   const baseline = deps.getMarkdown()
-  const originalSettings = deps.persistence.getSettings()
+  // R131/R138 — every run starts from the SAME explicit baseline, independent of
+  // any override a previously interrupted run may have left behind. The finally
+  // block removes this override again (never a permanent test patch).
+  try {
+    deps.persistence.setSettings({
+      storageMode: 'render',
+      existingNumberPolicy: 'adaptive',
+      adaptiveNumberingStyle: 'plugin',
+      dedupeProjectedNumbers: true,
+      syncTiming: 'manual',
+    })
+  } catch { /* fail-open: the assertions below will expose a wrong baseline */ }
   const steps: NumberingAcceptanceStep[] = []
   const failures: string[] = []
   let sourceAfterWrite = ''
@@ -1121,6 +1221,431 @@ async function runAcceptance(deps: NumberingAcceptanceDeps, token: string): Prom
       ],
       result: pick(sequenceRepair),
     })
+
+    // ── Step 15 — R105–R112: fix lifecycle keeps a CHECKED status ───────
+    // A CHECKED+error document must transition RED → RECHECK → GREEN/HINT,
+    // never RED → GRAY/UNCHECKED. All observations come from the REAL status
+    // square (dataset + computed background) and the REAL panel button.
+    const statusFixture = [
+      '# 状态生命周期验收',
+      '',
+      '这是正文段落。',
+      '',
+      '## 1. 研究背景',
+      '',
+      '正文一。',
+      '',
+      '## 2. 数据说明',
+      '',
+      '正文二。',
+      '',
+      '## 3. 模型建立',
+      '',
+      '正文三。',
+      '',
+      '## 4. 2026年研究结果',
+      '',
+      '正文四。',
+      '',
+      '### 4.1111111 3D模型分析',
+      '',
+      '正文五。',
+      '',
+      '### 4.2 Python 3.12 环境',
+      '',
+      '正文六。',
+      '',
+    ].join('\n')
+    deps.persistence.setSettings({
+      storageMode: 'render',
+      existingNumberPolicy: 'adaptive',
+      adaptiveNumberingStyle: 'plugin',
+      syncTiming: 'manual',
+    })
+    deps.replaceContent(statusFixture)
+    deps.blurEditorFocus?.()
+    const statusDiagnosticsBefore = await pollDiagnostics(
+      deps,
+      facts => (facts.nodesByCode?.['HEADING_NUMBER_MISMATCH'] ?? [])
+        .some(node => (node.targetText ?? '').includes('3D模型分析')),
+      8000,
+    )
+    const statusDomBefore = await pollDomFacts(deps, facts => facts.headingCount > 0, 8000)
+    const statusDuplicates = headingSourceProjectionDuplicates(statusDomBefore)
+    const statusMismatchNode = (statusDiagnosticsBefore?.nodesByCode?.['HEADING_NUMBER_MISMATCH'] ?? [])
+      .find(node => (node.targetText ?? '').includes('3D模型分析')) ?? null
+    const statusLine = statusMismatchNode?.line ?? -1
+    const statusBefore = await pollStatus(deps, facts => facts.code === 'RED', 8000)
+    const statusFalseConflicts = [
+      'HEADING_AUTO_NUMBER_CONFLICT',
+      'HEADING_MANUAL_NUMBER_PREFIX',
+      'HEADING_NUMBER_ORDER_ANOMALY',
+      'HEADING_DOUBLE_NUMBER_PREFIX',
+      'HEADING_NUMBER_FORMAT_INCONSISTENT',
+    ].filter(code => numberingCodeLines(statusDiagnosticsBefore, code).length > 0)
+    pushStep({
+      id: 'status-before-fix',
+      label: 'R105/R109 — 已检查且存在编号错误：真实色块为红色',
+      assertions: [
+        { id: 'status.before-code', ok: statusBefore?.code === 'RED', detail: String(statusBefore?.code ?? 'none') },
+        { id: 'status.before-errors', ok: (statusBefore?.errorCount ?? 0) > 0, detail: String(statusBefore?.errorCount ?? 'null') },
+        { id: 'status.before-text', ok: !/未检测|未检查/.test(statusBefore?.text ?? ''), detail: statusBefore?.text ?? 'none' },
+        { id: 'status.before-diagnostic', ok: statusLine > 0, detail: `line=${statusLine}` },
+        { id: 'status.before-bg', ok: (statusBefore?.backgroundColor ?? '') !== '', detail: statusBefore?.backgroundColor ?? 'none' },
+        // R113/R116/R117 — correct source numbers must be carried by the SOURCE
+        // only: no projected number on ANY confirmable source heading.
+        {
+          id: 'status.dom-no-double-projection',
+          ok: statusDuplicates.length === 0,
+          detail: statusDuplicates.length === 0
+            ? `headings=${statusDomBefore?.headingCount ?? 'none'} duplicates=0`
+            : JSON.stringify(statusDuplicates),
+        },
+        // R118 — the single intentional error keeps its STRUCTURED name.
+        {
+          id: 'status.diagnostic-structured-title',
+          ok: statusDiagnosticsBefore?.titlesByCode?.['HEADING_NUMBER_MISMATCH'] === '标题编号顺序错误',
+          detail: statusDiagnosticsBefore?.titlesByCode?.['HEADING_NUMBER_MISMATCH'] ?? 'none',
+        },
+        // R117 — no false "编号冲突" on the correct headings.
+        {
+          id: 'status.no-false-conflict',
+          ok: statusFalseConflicts.length === 0,
+          detail: statusFalseConflicts.join(',') || 'none',
+        },
+      ],
+      result: { status: 'UNCHANGED', reason: 'status-before-fix', patchCount: 0 },
+    })
+
+    // ── Step 15a — R115: whole-document reload must REBUILD, never lose, the
+    // source-number takeover (same document text, not a different document).
+    deps.replaceContent(statusFixture)
+    deps.blurEditorFocus?.()
+    const reloadDiagnostics = await pollDiagnostics(
+      deps,
+      facts => (facts.nodesByCode?.['HEADING_NUMBER_MISMATCH'] ?? [])
+        .some(node => (node.targetText ?? '').includes('3D模型分析')),
+      10000,
+    )
+    const reloadDom = await pollDomFacts(
+      deps,
+      facts => facts.headingCount > 0 && headingSourceProjectionDuplicates(facts).length === 0,
+      8000,
+    )
+    const reloadDuplicates = headingSourceProjectionDuplicates(reloadDom)
+    const reloadStatus = await pollStatus(deps, facts => facts.code === 'RED', 8000)
+    const reloadNode = (reloadDiagnostics?.nodesByCode?.['HEADING_NUMBER_MISMATCH'] ?? [])
+      .find(node => (node.targetText ?? '').includes('3D模型分析')) ?? null
+    const reloadLine = reloadNode?.line ?? -1
+    const reloadFix = (reloadDiagnostics?.fixesByCode?.['HEADING_NUMBER_MISMATCH'] ?? [])
+      .find(fix => fix.line === reloadLine) ?? null
+    const reloadFixId = reloadFix?.diagnosticId
+      ?? (reloadDiagnostics?.idsByCode?.['HEADING_NUMBER_MISMATCH'] ?? [])[0]
+      ?? ''
+    pushStep({
+      id: 'status-reload-rebuild',
+      label: 'R115 — 同一文档整文档重载后：源码编号接管与诊断绑定仍然有效',
+      assertions: [
+        { id: 'reload.source-preserved', ok: deps.getMarkdown().includes('### 4.1111111 3D模型分析'), detail: firstHeadingLine(deps.getMarkdown()) },
+        {
+          id: 'reload.dom-no-double-projection',
+          ok: reloadDuplicates.length === 0,
+          detail: reloadDuplicates.length === 0
+            ? `headings=${reloadDom?.headingCount ?? 'none'} duplicates=0`
+            : JSON.stringify(reloadDuplicates),
+        },
+        { id: 'reload.diagnostic', ok: reloadLine > 0, detail: `line=${reloadLine}` },
+        {
+          id: 'reload.diagnostic-title',
+          ok: reloadDiagnostics?.titlesByCode?.['HEADING_NUMBER_MISMATCH'] === '标题编号顺序错误',
+          detail: reloadDiagnostics?.titlesByCode?.['HEADING_NUMBER_MISMATCH'] ?? 'none',
+        },
+        { id: 'reload.fix-button', ok: reloadFixId !== '', detail: reloadFixId || 'none' },
+        { id: 'reload.status-red', ok: reloadStatus?.code === 'RED', detail: String(reloadStatus?.code ?? 'none') },
+      ],
+      result: { status: 'UNCHANGED', reason: 'status-reload-rebuild', patchCount: 0 },
+    })
+
+    const statusClick = reloadFixId !== '' && deps.clickPanelFixDiagnostic
+      ? deps.clickPanelFixDiagnostic(reloadFixId)
+      : { found: false, visible: false, clicked: false }
+    // R110.5 — sample the REAL status square between click and completion. A
+    // transient RED→GRAY→GREEN flicker is a defect even if the final is green.
+    const statusTrace: string[] = []
+    const traceTimer = setInterval(() => {
+      try {
+        const code = deps.readStatusFacts?.()?.code
+        if (code) statusTrace.push(code)
+      } catch { /* fail-open */ }
+    }, 100)
+    let statusSourceFixed = false
+    for (let i = 0; i < 20; i++) {
+      await wait(400)
+      if (deps.getMarkdown().includes('### 4.1 3D模型分析')) { statusSourceFixed = true; break }
+    }
+    const statusDiagnosticsAfter = await pollDiagnostics(
+      deps,
+      facts => !(facts.nodesByCode?.['HEADING_NUMBER_MISMATCH'] ?? [])
+        .some(node => (node.targetText ?? '').includes('3D模型分析')),
+      8000,
+    )
+    const statusAfter = await pollStatus(
+      deps,
+      facts => (facts.code === 'GREEN' || facts.code === 'HINT') && isPassedGreen(facts.backgroundColor),
+      10000,
+    )
+    const statusDomAfter = await pollDomFacts(
+      deps,
+      facts => facts.headingCount > 0 && headingSourceProjectionDuplicates(facts).length === 0,
+      8000,
+    )
+    const statusDuplicatesAfter = headingSourceProjectionDuplicates(statusDomAfter)
+    const statusAllSourceSingle = statusDomAfter != null
+      && statusDuplicatesAfter.length === 0
+      && statusDomAfter.headingTexts.every(text => !hasDoublePrefix(`## ${text}`))
+    clearInterval(traceTimer)
+    const unexpectedUncheckedTrace = statusTrace.filter(code => code === 'GRAY').length
+    pushStep({
+      id: 'status-after-fix',
+      label: 'R106–R110 — 修复后自动复检并保持已检查状态（不得变灰）',
+      assertions: [
+        { id: 'status.fix-source', ok: statusSourceFixed && deps.getMarkdown().includes('### 4.1 3D模型分析'), detail: firstHeadingLine(deps.getMarkdown()) },
+        { id: 'status.fix-diagnostic-cleared', ok: !(statusDiagnosticsAfter?.codes ?? []).includes('HEADING_NUMBER_MISMATCH'), detail: (statusDiagnosticsAfter?.codes ?? []).join(',') || 'none' },
+        { id: 'status.after-not-gray', ok: statusAfter?.code !== 'GRAY' && statusAfter?.code != null, detail: `code=${statusAfter?.code ?? 'none'} text=${statusAfter?.text ?? 'none'}` },
+        { id: 'status.after-normal', ok: statusAfter?.code === 'GREEN' || statusAfter?.code === 'HINT', detail: `code=${statusAfter?.code ?? 'none'}` },
+        { id: 'status.after-zero-errors', ok: (statusAfter?.errorCount ?? -1) === 0, detail: String(statusAfter?.errorCount ?? 'null') },
+        { id: 'status.after-zero-warnings', ok: (statusAfter?.warningCount ?? -1) === 0, detail: String(statusAfter?.warningCount ?? 'null') },
+        { id: 'status.after-text', ok: !/未检测|未检查/.test(statusAfter?.text ?? ''), detail: statusAfter?.text ?? 'none' },
+        // R148 — the CHECKED+clean square must be the product GREEN (blue is
+        // reserved for a real detection-in-progress state).
+        {
+          id: 'status.after-green',
+          ok: isPassedGreen(statusAfter?.backgroundColor),
+          detail: statusAfter?.backgroundColor ?? 'none',
+        },
+        // R123 — after the fix EVERY heading stays single-numbered (source only).
+        {
+          id: 'status.all-headings-single',
+          ok: statusAllSourceSingle,
+          detail: statusDomAfter == null
+            ? 'no-dom'
+            : `duplicates=${statusDuplicatesAfter.length} headings=${statusDomAfter.headingCount}`,
+        },
+        {
+          id: 'status.no-unchecked-flicker',
+          ok: unexpectedUncheckedTrace === 0,
+          detail: `graySamples=${unexpectedUncheckedTrace} trace=${statusTrace.join('>') || 'none'}`,
+        },
+        { id: 'status.click', ok: statusClick.found && statusClick.visible && statusClick.clicked, detail: JSON.stringify(statusClick) },
+      ],
+      result: { status: 'APPLIED', reason: 'status-after-fix', patchCount: 1 },
+    })
+
+    // ── Step 15b — Undo / Redo status regression ────────────────────────
+    const statusUndo = deps.undo()
+    let statusUndoSource = deps.getMarkdown()
+    for (let i = 0; i < 20 && !statusUndoSource.includes('4.1111111'); i++) {
+      await wait(400)
+      statusUndoSource = deps.getMarkdown()
+    }
+    const statusUndoDiag = await pollDiagnostics(
+      deps,
+      facts => (facts.nodesByCode?.['HEADING_NUMBER_MISMATCH'] ?? [])
+        .some(node => (node.targetText ?? '').includes('3D模型分析')),
+      8000,
+    )
+    const statusRedAgain = await pollStatus(deps, facts => facts.code === 'RED', 8000)
+    const statusRedo = deps.redo()
+    let statusRedoSource = deps.getMarkdown()
+    for (let i = 0; i < 20 && !statusRedoSource.includes('### 4.1 3D模型分析'); i++) {
+      await wait(400)
+      statusRedoSource = deps.getMarkdown()
+    }
+    const statusGreenAgain = await pollStatus(
+      deps,
+      facts => (facts.code === 'GREEN' || facts.code === 'HINT') && isPassedGreen(facts.backgroundColor),
+      10000,
+    )
+    pushStep({
+      id: 'status-undo-redo',
+      label: 'R111.3 — 撤销恢复红色及诊断，重做恢复正常检测状态',
+      assertions: [
+        { id: 'status-undo.ok', ok: statusUndo.ok, detail: statusUndo.reason ?? 'ok' },
+        { id: 'status-undo.source', ok: statusUndoSource.includes('### 4.1111111 3D模型分析'), detail: firstHeadingLine(statusUndoSource) },
+        { id: 'status-undo.diagnostic', ok: (statusUndoDiag?.codes ?? []).includes('HEADING_NUMBER_MISMATCH'), detail: (statusUndoDiag?.codes ?? []).join(',') || 'none' },
+        { id: 'status-undo.red', ok: statusRedAgain?.code === 'RED', detail: String(statusRedAgain?.code ?? 'none') },
+        { id: 'status-redo.ok', ok: statusRedo.ok, detail: statusRedo.reason ?? 'ok' },
+        { id: 'status-redo.source', ok: statusRedoSource.includes('### 4.1 3D模型分析'), detail: firstHeadingLine(statusRedoSource) },
+        { id: 'status-redo.not-gray', ok: statusGreenAgain?.code !== 'GRAY' && statusGreenAgain?.code != null, detail: `code=${statusGreenAgain?.code ?? 'none'} text=${statusGreenAgain?.text ?? 'none'}` },
+        { id: 'status-redo.normal', ok: statusGreenAgain?.code === 'GREEN' || statusGreenAgain?.code === 'HINT', detail: String(statusGreenAgain?.code ?? 'none') },
+        { id: 'status-redo.green', ok: isPassedGreen(statusGreenAgain?.backgroundColor), detail: statusGreenAgain?.backgroundColor ?? 'none' },
+      ],
+      result: { status: 'APPLIED', reason: 'status-undo-redo', patchCount: 1 },
+    })
+
+    // ── Step 16 — R113/R116/R117: the NORMAL document (R105-status-normal.md).
+    // Every heading carries a correct source number, so the render layer must
+    // show exactly ONE number per heading, no diagnostic and a BLUE square.
+    const normalFixture = [
+      '# 状态生命周期验收（正常）',
+      '',
+      '这是正文段落。',
+      '',
+      '## 1. 研究背景',
+      '',
+      '正文一。',
+      '',
+      '## 2. 数据说明',
+      '',
+      '正文二。',
+      '',
+      '## 3. 模型建立',
+      '',
+      '正文三。',
+      '',
+      '## 4. 2026年研究结果',
+      '',
+      '正文四。',
+      '',
+      '### 4.1 3D模型分析',
+      '',
+      '正文五。',
+      '',
+      '### 4.2 Python 3.12 环境',
+      '',
+      '正文六。',
+      '',
+    ].join('\n')
+    deps.replaceContent(normalFixture)
+    deps.blurEditorFocus?.()
+    await wait(800)
+    const normalDom = await pollDomFacts(
+      deps,
+      facts => facts.headingCount > 0 && headingSourceProjectionDuplicates(facts).length === 0,
+      8000,
+    )
+    const normalDuplicates = headingSourceProjectionDuplicates(normalDom)
+    const normalDiagnostics = await pollDiagnostics(
+      deps,
+      facts => !facts.codes.some(isNumberingDiagnosticCode),
+      8000,
+    )
+    const normalStatus = await pollStatus(
+      deps,
+      facts => (facts.code === 'GREEN' || facts.code === 'HINT') && isPassedGreen(facts.backgroundColor),
+      10000,
+    )
+    pushStep({
+      id: 'status-normal-fixture',
+      label: 'R113/R116/R117/R120 — 正常源码编号文档：单一编号、零误报、绿色检测通过',
+      assertions: [
+        { id: 'normal.headings', ok: (normalDom?.headingCount ?? 0) === 7, detail: String(normalDom?.headingCount ?? 'none') },
+        {
+          id: 'normal.dom-no-double-projection',
+          ok: normalDuplicates.length === 0,
+          detail: normalDuplicates.length === 0 ? 'duplicates=0' : JSON.stringify(normalDuplicates),
+        },
+        {
+          id: 'normal.no-numbering-diagnostics',
+          ok: normalDiagnostics != null && !normalDiagnostics.codes.some(isNumberingDiagnosticCode),
+          detail: (normalDiagnostics?.codes ?? []).join(',') || 'none',
+        },
+        {
+          id: 'normal.no-conflict',
+          ok: numberingCodeLines(normalDiagnostics, 'HEADING_AUTO_NUMBER_CONFLICT').length === 0
+            && numberingCodeLines(normalDiagnostics, 'HEADING_NUMBER_MISMATCH').length === 0,
+          detail: `autoConflict=${numberingCodeLines(normalDiagnostics, 'HEADING_AUTO_NUMBER_CONFLICT').length} mismatch=${numberingCodeLines(normalDiagnostics, 'HEADING_NUMBER_MISMATCH').length}`,
+        },
+        { id: 'normal.status-green', ok: isPassedGreen(normalStatus?.backgroundColor), detail: normalStatus?.backgroundColor ?? 'none' },
+        { id: 'normal.status-zero', ok: (normalStatus?.errorCount ?? -1) === 0 && (normalStatus?.warningCount ?? -1) === 0, detail: `code=${normalStatus?.code ?? 'none'} errors=${normalStatus?.errorCount ?? 'none'} warnings=${normalStatus?.warningCount ?? 'none'}` },
+      ],
+      result: { status: 'UNCHANGED', reason: 'status-normal-fixture', patchCount: 0 },
+    })
+
+    // ── R138 T02/T04/T06 — adaptive takeover with the independent dedupe switch
+    // OFF. This is the REAL user-runtime configuration that produced every
+    // visible duplicate; it must NOT change adaptive's source adoption.
+    deps.persistence.setSettings({
+      storageMode: 'render',
+      existingNumberPolicy: 'adaptive',
+      adaptiveNumberingStyle: 'plugin',
+      dedupeProjectedNumbers: false,
+      syncTiming: 'manual',
+    })
+    deps.replaceContent(statusFixture)
+    deps.recheck?.()
+    deps.blurEditorFocus?.()
+    await wait(900)
+    const dedupeOffDom = await pollDomFacts(
+      deps,
+      facts => facts.headingCount > 0 && headingSourceProjectionDuplicates(facts).length === 0,
+      10000,
+    )
+    const dedupeOffDiagnostics = await pollDiagnostics(
+      deps,
+      facts => (facts.nodesByCode?.['HEADING_NUMBER_MISMATCH'] ?? [])
+        .some(node => (node.targetText ?? '').includes('3D模型分析')),
+      12000,
+    )
+    const dedupeOffDuplicates = headingSourceProjectionDuplicates(dedupeOffDom)
+    const dedupeOffBadLine = (dedupeOffDiagnostics?.nodesByCode?.['HEADING_NUMBER_MISMATCH'] ?? [])
+      .find(node => (node.targetText ?? '').includes('3D模型分析'))?.line ?? -1
+    const dedupeOffFalseConflicts = numberingCodeLines(dedupeOffDiagnostics, 'HEADING_NUMBER_MISMATCH')
+      .filter(line => line !== dedupeOffBadLine)
+    const dedupeOffAutoConflicts = numberingCodeLines(dedupeOffDiagnostics, 'HEADING_AUTO_NUMBER_CONFLICT')
+    const dedupeOffManualWarnings = numberingCodeLines(dedupeOffDiagnostics, 'HEADING_MANUAL_NUMBER_PREFIX')
+    const dedupeOffSettings = deps.persistence.getSettings()
+    // T06 — an unnumbered heading still gets a REAL generated number with the
+    // switch off (the switch must not disable generation either). Build it from
+    // the NORMAL fixture (the error fixture has no `### 4.1` line to remove).
+    const withoutAnySource = normalFixture.replace('### 4.1 3D模型分析', '### 3D模型分析')
+    let dedupeOffGeneratedDom: NumberingAcceptanceDomFacts | null = null
+    for (let attempt = 0; attempt < 4; attempt++) {
+      deps.replaceContent(withoutAnySource)
+      deps.recheck?.()
+      deps.blurEditorFocus?.()
+      await wait(900)
+      dedupeOffGeneratedDom = deps.readDomFacts()
+      const index = headingIndexByText(dedupeOffGeneratedDom, '3D模型分析')
+      if (index >= 0 && canonicalNumberLabel(dedupeOffGeneratedDom.projectedLabels[index] ?? '') === '4.1') break
+      // Force the numbering listener to re-evaluate (same explicit values).
+      try { deps.persistence.setSettings({ dedupeProjectedNumbers: false }) } catch { /* fail-open */ }
+    }
+    const generatedOffIndex = headingIndexByText(dedupeOffGeneratedDom, '3D模型分析')
+    const generatedOffLabel = generatedOffIndex >= 0
+      ? (dedupeOffGeneratedDom?.projectedLabels[generatedOffIndex] ?? '')
+      : null
+    pushStep({
+      id: 'adaptive-dedupe-off',
+      label: 'R132/R138 — adaptive 在去重关闭时仍接管正确源码编号、不误报、并能生成无编号标题',
+      assertions: [
+        { id: 'off.setting-applied', ok: dedupeOffSettings.dedupeProjectedNumbers === false, detail: String(dedupeOffSettings.dedupeProjectedNumbers) },
+        {
+          id: 'off.source-no-duplicate-projection',
+          ok: dedupeOffDuplicates.length === 0,
+          detail: dedupeOffDuplicates.length === 0 ? 'duplicates=0' : JSON.stringify(dedupeOffDuplicates),
+        },
+        { id: 'off.no-auto-conflict', ok: dedupeOffAutoConflicts.length === 0, detail: dedupeOffAutoConflicts.join(',') || 'none' },
+        { id: 'off.no-manual-warning', ok: dedupeOffManualWarnings.length === 0, detail: dedupeOffManualWarnings.join(',') || 'none' },
+        { id: 'off.no-false-mismatch', ok: dedupeOffFalseConflicts.length === 0, detail: dedupeOffFalseConflicts.join(',') || 'none' },
+        { id: 'off.invalid-still-diagnosed', ok: dedupeOffBadLine > 0, detail: `line=${dedupeOffBadLine}` },
+        {
+          id: 'off.invalid-no-extra-projection',
+          ok: headingSourceProjectionDuplicates(dedupeOffDom).every(item => !item.text.includes('3D模型分析')),
+          detail: JSON.stringify(dedupeOffDuplicates),
+        },
+        {
+          id: 'off.generated-unnumbered',
+          ok: generatedOffIndex >= 0 && canonicalNumberLabel(generatedOffLabel ?? '') === '4.1',
+          detail: generatedOffIndex >= 0
+            ? `label=${generatedOffLabel ?? 'null'} labels=${JSON.stringify(dedupeOffGeneratedDom?.projectedLabels ?? [])}`
+            : 'heading-missing',
+        },
+      ],
+      result: { status: 'UNCHANGED', reason: 'adaptive-dedupe-off', patchCount: 0 },
+    })
+    // Restore the compatibility switch for the remaining (restore) flow.
+    deps.persistence.setSettings({ dedupeProjectedNumbers: true })
   } catch (error) {
     return {
       schema: 'inkchapter.numbering-acceptance/v1',
@@ -1143,7 +1668,10 @@ async function runAcceptance(deps: NumberingAcceptanceDeps, token: string): Prom
   } finally {
     // ALWAYS leave the fixture and the persistence settings exactly as found.
     try { deps.replaceContent(baseline) } catch { /* restore is best effort */ }
-    try { deps.persistence.setSettings(originalSettings) } catch { /* restore is best effort */ }
+    // R114/R124 — the acceptance document is a TEST artifact: never keep a
+    // document-level override behind (writing the resolved values back would
+    // CREATE one and permanently pollute the test vault).
+    try { deps.persistence.clearDocumentOverride() } catch { /* restore is best effort */ }
   }
 
   return {
@@ -1185,11 +1713,14 @@ function isNumberingDiagnosticCode(code: string): boolean {
   return NUMBERING_DIAGNOSTIC_CODES.has(code)
 }
 
+/** R125 — shared with the release-regression continuous gate. */
+export { isNumberingDiagnosticCode }
+
 /**
  * Poll the CENTRAL snapshot (never a second list). Returns the last observed
  * facts even on timeout so the report can show what the panel actually held.
  */
-async function pollDiagnostics(
+export async function pollDiagnostics(
   deps: NumberingAcceptanceDeps,
   predicate: (facts: NumberingAcceptanceDiagnosticsFacts) => boolean,
   timeoutMs = 5000,
@@ -1206,7 +1737,7 @@ async function pollDiagnostics(
 }
 
 /** R96 — poll the LIVE DOM (body projection + outline + rendered TOC). */
-async function pollDomFacts(
+export async function pollDomFacts(
   deps: NumberingAcceptanceDeps,
   predicate: (facts: NumberingAcceptanceDomFacts) => boolean,
   timeoutMs = 6000,
@@ -1222,6 +1753,23 @@ async function pollDomFacts(
   }
 }
 
+/** R109/R112 — poll the REAL status square until its lifecycle settles. */
+export async function pollStatus(
+  deps: NumberingAcceptanceDeps,
+  predicate: (facts: NumberingAcceptanceStatusFacts) => boolean,
+  timeoutMs = 8000,
+): Promise<NumberingAcceptanceStatusFacts | null> {
+  const deadline = Date.now() + timeoutMs
+  let last: NumberingAcceptanceStatusFacts | null = null
+  for (;;) {
+    const facts = deps.readStatusFacts?.() ?? null
+    if (facts) last = facts
+    if (facts && predicate(facts)) return facts
+    if (Date.now() >= deadline) return last
+    await wait(300)
+  }
+}
+
 function hasDoublePrefix(markdown: string): boolean {
   return markdown.split(/\r?\n/).some(line => {
     const match = /^#{1,6}\s+(.*)$/.exec(line)
@@ -1229,6 +1777,53 @@ function hasDoublePrefix(markdown: string): boolean {
     const scan = scanHeadingNumber(match[1])
     return scan.extra.length > 0
   })
+}
+
+/**
+ * R113/R117 — the forbidden render-layer duplicate: a heading that ALREADY has a
+ * confirmable SOURCE number must never also carry a plugin projection. Returns
+ * the offending headings (empty = PASS). This reads the real DOM facts
+ * (textContent + `data-inkchapter-heading-number`), never a plan.
+ */
+export function headingSourceProjectionDuplicates(  facts: NumberingAcceptanceDomFacts | null,
+): Array<{ text: string; label: string }> {
+  if (!facts) return []
+  const offenders: Array<{ text: string; label: string }> = []
+  for (let i = 0; i < facts.headingTexts.length; i++) {
+    const label = (facts.projectedLabels[i] ?? '').trim()
+    if (label === '') continue
+    const text = facts.headingTexts[i] ?? ''
+    if (!isRewritableHeadingNumber(scanHeadingNumber(text).first)) continue
+    offenders.push({ text, label })
+  }
+  return offenders
+}
+
+/** Index of the heading whose text contains `needle` (-1 when absent). */
+export function headingIndexByText(
+  facts: NumberingAcceptanceDomFacts | null,
+  needle: string,
+): number {
+  if (facts == null) return -1
+  return facts.headingTexts.findIndex(text => (text ?? '').includes(needle))
+}
+
+/** R148 — the product PASSED colour (green). Blue is reserved for checking. */
+export const PASSED_GREEN_RGB = 'rgb(64, 144, 107)'
+
+export function isPassedGreen(backgroundColor: string | null | undefined): boolean {
+  return (backgroundColor ?? '').replace(/\s+/g, ' ').trim() === PASSED_GREEN_RGB
+}
+
+export function numberingCodeLines(
+  facts: NumberingAcceptanceDiagnosticsFacts | null,
+  code: string,
+): number[] {
+  return facts?.linesByCode?.[code] ?? []
+}
+
+export function wait(ms: number): Promise<void> {
+  return new Promise(resolve => setTimeout(resolve, ms))
 }
 
 function baselineHeadingTitles(markdown: string): string[] {
@@ -1244,8 +1839,4 @@ function baselineHeadingTitles(markdown: string): string[] {
 
 function firstHeadingLine(markdown: string): string {
   return markdown.split(/\r?\n/).find(line => /^#{1,6}\s/.test(line)) ?? '(none)'
-}
-
-function wait(ms: number): Promise<void> {
-  return new Promise(resolve => setTimeout(resolve, ms))
 }

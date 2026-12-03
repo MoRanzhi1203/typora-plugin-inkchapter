@@ -1,16 +1,19 @@
 /**
- * V5.1 — 右上角文档状态方块（纯判定，无 DOM / 无 IO）。
+ * V5.1 / R148–R151 — 右上角文档状态方块（纯判定，无 DOM / 无 IO）。
  *
- * 颜色语义（优先级从高到低）：
- *   GRAY  检测关闭 / 尚未检查 / 检测中 / 结构未验证 / 无文档
- *   RED   至少一个 error
- *   YELLOW 有 warning 且无 error
- *   GREEN 检测完成且 0 error / 0 warning
+ * 颜色语义（R148 正式产品需求，取代旧的“蓝色=正常”）：
+ *   GRAY     未检测 / 检测已关闭 / 已有结果待重新检测 / 无文档
+ *   CHECKING 正在检测 / 正在复检 —— 蓝色过程状态
+ *   GREEN    检测完成且 0 error / 0 warning —— **绿色检测通过**
+ *   HINT     仅提示级诊断 —— 仍为绿色检测通过，并显示提示数量
+ *   YELLOW   有 warning 且无 error —— 黄色
+ *   RED      至少一个 error —— 红色（优先级最高）
  *
+ * 蓝色仅用于真实执行中的检测/复检，不得表示“已完成且无异常”。
  * 锁定是**独立状态**：不改变检测颜色，只在外围加一圈外框。
  */
 
-export type DocumentStatusCode = 'GREEN' | 'YELLOW' | 'RED' | 'HINT' | 'GRAY'
+export type DocumentStatusCode = 'GREEN' | 'YELLOW' | 'RED' | 'HINT' | 'CHECKING' | 'GRAY'
 
 export interface DocumentStatusFacts {
   /** 是否有活动文档（已保存的 Markdown 才参与文档管理）。 */
@@ -39,26 +42,33 @@ export interface DocumentStatusView {
   hintCount: number
 }
 
+/** R148 — the ONE product palette (R148 §14.2). */
+export const DOCUMENT_STATUS_CHECKING_BLUE = '#4f7cac'
+export const DOCUMENT_STATUS_PASSED_GREEN = '#40906b'
+
 export const DOCUMENT_STATUS_COLORS: Readonly<Record<DocumentStatusCode, string>> = {
-  GREEN: '#2f986d',
-  YELLOW: '#d49a26',
-  RED: '#d24d57',
-  HINT: '#66869f',
-  GRAY: '#929aa4',
+  GREEN: DOCUMENT_STATUS_PASSED_GREEN,
+  YELLOW: '#d49c24',
+  RED: '#c7535e',
+  HINT: DOCUMENT_STATUS_PASSED_GREEN,
+  CHECKING: DOCUMENT_STATUS_CHECKING_BLUE,
+  GRAY: '#969da7',
 }
 
 /**
  * 纯状态判定。优先级（与列表计数共用同一快照）：
- *   1. 无文档 / 检测关闭 / 检测中 / 无投影 → GRAY（未知）
- *   2. error > 0 → RED
- *   3. warning > 0 → YELLOW（即使结构未验证，已知警告也绝不被灰色吞掉）
- *   4. hint > 0 → HINT（提示专用色，绝不冒充警告）
- *   5. 0/0/0：结构已验证 → GREEN；未验证 → GRAY（不冒充健康）
+ *   1. 无文档 / 检测关闭 → GRAY（未检测 / 检测已关闭）
+ *   2. 正在检测或复检 → CHECKING（蓝色过程状态）
+ *   3. 无投影 → GRAY（未检测）
+ *   4. error > 0 → RED
+ *   5. warning > 0 → YELLOW（即使结构未验证，已知警告也绝不被灰色吞掉）
+ *   6. hint > 0 → HINT（仍是绿色检测通过，只额外保留提示数量）
+ *   7. 0/0/0：结构已验证 → GREEN；未验证 → GRAY（待重新检测，不冒充通过）
  */
 export function resolveDocumentStatusCode(facts: DocumentStatusFacts): DocumentStatusCode {
   if (!facts.hasDocument) return 'GRAY'
   if (!facts.diagnosticsEnabled) return 'GRAY'
-  if (facts.checking) return 'GRAY'
+  if (facts.checking) return 'CHECKING'
   if (!facts.hasProjection) return 'GRAY'
   if (facts.errorCount > 0) return 'RED'
   if (facts.warningCount > 0) return 'YELLOW'
@@ -67,12 +77,19 @@ export function resolveDocumentStatusCode(facts: DocumentStatusFacts): DocumentS
   return 'GREEN'
 }
 
-const STATUS_LABELS: Readonly<Record<DocumentStatusCode, string>> = {
-  GREEN: '文档检测：未发现问题',
-  YELLOW: '文档检测：存在警告',
-  RED: '文档检测：存在错误',
-  HINT: '文档检测：存在提示',
-  GRAY: '文档检测：未检查或不可用',
+/** R149 — user-visible text. Counts replace the old generic "存在问题" copy. */
+function resolveStatusLabel(code: DocumentStatusCode, facts: DocumentStatusFacts): string {
+  if (!facts.hasDocument) return '未检测'
+  if (!facts.diagnosticsEnabled) return '检测已关闭'
+  if (code === 'CHECKING') return '检测中…'
+  if (code === 'GRAY') return facts.hasProjection ? '待重新检测' : '未检测'
+  if (code === 'RED') {
+    const errors = `${facts.errorCount} 项错误`
+    return facts.warningCount > 0 ? `${errors} · ${facts.warningCount} 项警告` : errors
+  }
+  if (code === 'YELLOW') return `${facts.warningCount} 项警告`
+  if (code === 'HINT') return `检测通过 · ${facts.hintCount} 项提示`
+  return '检测通过'
 }
 
 /**
@@ -83,15 +100,12 @@ export function buildDocumentStatusView(
   locked: boolean,
 ): DocumentStatusView {
   const code = resolveDocumentStatusCode(facts)
-  const base = STATUS_LABELS[code]
-  const counts = code === 'GRAY'
-    ? ''
-    : `（错误 ${facts.errorCount} / 警告 ${facts.warningCount} / 提示 ${facts.hintCount}）`
+  const base = resolveStatusLabel(code, facts)
   return {
     code,
     color: DOCUMENT_STATUS_COLORS[code],
     locked,
-    label: `${base}${counts}${locked ? '；当前文档已锁定' : ''}`,
+    label: `${base}${locked ? '；当前文档已锁定' : ''}`,
     errorCount: facts.errorCount,
     warningCount: facts.warningCount,
     hintCount: facts.hintCount,

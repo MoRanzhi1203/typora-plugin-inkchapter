@@ -19,6 +19,10 @@
     "accept:object-numbering": "node scripts/run-object-numbering-acceptance.mjs",
     "accept:formula-numbering": "node scripts/run-formula-numbering-acceptance.mjs",
     "accept:diagnostic-badges": "node scripts/run-diagnostic-badge-acceptance.mjs",
+    "accept:release-regression": "node scripts/run-release-regression.mjs",
+    "accept:user-runtime": "node scripts/run-user-runtime-acceptance.mjs",
+    "accept:cross-document": "node scripts/run-cross-document-acceptance.mjs",
+    "accept:format-fold": "node scripts/run-format-fold-acceptance.mjs",
     "docs:verify": "node scripts/docs/verify-docs.mjs",
     "verify:image-privacy": "node scripts/verify-image-privacy.mjs"
   },

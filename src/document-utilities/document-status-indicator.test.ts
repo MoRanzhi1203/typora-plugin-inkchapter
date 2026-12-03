@@ -38,11 +38,16 @@ describe('resolveDocumentStatusCode', () => {
     expect(resolveDocumentStatusCode(facts({ warningCount: 2 }))).toBe('YELLOW')
   })
 
-  it('returns GRAY when no document / diagnostics off / checking / no projection', () => {
+  it('returns GRAY when no document / diagnostics off / no projection', () => {
     expect(resolveDocumentStatusCode(facts({ hasDocument: false }))).toBe('GRAY')
     expect(resolveDocumentStatusCode(facts({ diagnosticsEnabled: false }))).toBe('GRAY')
-    expect(resolveDocumentStatusCode(facts({ checking: true }))).toBe('GRAY')
     expect(resolveDocumentStatusCode(facts({ hasProjection: false }))).toBe('GRAY')
+  })
+
+  it('returns CHECKING (blue) while a detection is really running (R148/R150)', () => {
+    expect(resolveDocumentStatusCode(facts({ checking: true }))).toBe('CHECKING')
+    expect(buildDocumentStatusView(facts({ checking: true }), false).color).toBe('#4f7cac')
+    expect(buildDocumentStatusView(facts({ checking: true }), false).label).toBe('检测中…')
   })
 
   it('known severities win over an unverified structure; only 0/0/0 unverified is GRAY', () => {
@@ -52,15 +57,23 @@ describe('resolveDocumentStatusCode', () => {
     expect(resolveDocumentStatusCode(facts({ structuralVerified: false }))).toBe('GRAY')
   })
 
-  it('uses the dedicated hint color when only hints exist', () => {
-    expect(resolveDocumentStatusCode(facts({ hintCount: 4 }))).toBe('HINT')
-    expect(buildDocumentStatusView(facts({ hintCount: 4 }), false).color).toBe('#66869f')
+  it('uses the PASSED GREEN when only hints exist (R148 §14.4)', () => {
+    const view = buildDocumentStatusView(facts({ hintCount: 4 }), false)
+    expect(view.code).toBe('HINT')
+    expect(view.color).toBe('#40906b')
+    expect(view.label).toBe('检测通过 · 4 项提示')
+  })
+
+  it('distinguishes CHECKED+empty (GREEN) from UNCHECKED (GRAY)', () => {
+    // R107 — both states have zero diagnostics; completion is the difference.
+    expect(resolveDocumentStatusCode(facts({ errorCount: 0, warningCount: 0 }))).toBe('GREEN')
+    expect(resolveDocumentStatusCode(facts({ errorCount: 0, warningCount: 0, hasProjection: false }))).toBe('GRAY')
   })
 
   it('keeps the lock outline independent from every severity color', () => {
     const locked = buildDocumentStatusView(facts({ warningCount: 1 }), true)
     expect(locked.code).toBe('YELLOW')
-    expect(locked.color).toBe('#d49a26')
+    expect(locked.color).toBe('#d49c24')
     expect(locked.label).toContain('已锁定')
   })
 })
@@ -74,11 +87,23 @@ describe('buildDocumentStatusView', () => {
     expect(view.label).toContain('已锁定')
   })
 
-  it('exposes the documented colors', () => {
-    expect(buildDocumentStatusView(facts(), false).color).toBe('#2f986d')
-    expect(buildDocumentStatusView(facts({ warningCount: 1 }), false).color).toBe('#d49a26')
-    expect(buildDocumentStatusView(facts({ errorCount: 1 }), false).color).toBe('#d24d57')
-    expect(buildDocumentStatusView(facts({ hasDocument: false }), false).color).toBe('#929aa4')
+  it('exposes the R148 palette (passed is GREEN; blue is checking only)', () => {
+    expect(buildDocumentStatusView(facts(), false).color).toBe('#40906b')
+    expect(buildDocumentStatusView(facts(), false).label).toBe('检测通过')
+    expect(buildDocumentStatusView(facts(), false).color).not.toBe('#4f7cac')
+    expect(buildDocumentStatusView(facts({ warningCount: 1 }), false).color).toBe('#d49c24')
+    expect(buildDocumentStatusView(facts({ warningCount: 1 }), false).label).toBe('1 项警告')
+    expect(buildDocumentStatusView(facts({ errorCount: 1 }), false).color).toBe('#c7535e')
+    expect(buildDocumentStatusView(facts({ errorCount: 1 }), false).label).toBe('1 项错误')
+    expect(buildDocumentStatusView(facts({ errorCount: 1, warningCount: 2 }), false).label).toBe('1 项错误 · 2 项警告')
+    expect(buildDocumentStatusView(facts({ hasDocument: false }), false).color).toBe('#969da7')
+    expect(buildDocumentStatusView(facts({ hasDocument: false }), false).label).toBe('未检测')
+  })
+
+  it('never describes an unchecked, disabled or stale document as passed', () => {
+    expect(buildDocumentStatusView(facts({ diagnosticsEnabled: false }), false).label).toBe('检测已关闭')
+    expect(buildDocumentStatusView(facts({ hasProjection: false }), false).label).toBe('未检测')
+    expect(buildDocumentStatusView(facts({ structuralVerified: false }), false).label).toBe('待重新检测')
   })
 })
 

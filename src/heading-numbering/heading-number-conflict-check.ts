@@ -140,7 +140,11 @@ export function checkNumberingConflicts(
       )
     }
 
-    if (options.numberingEnabled && label !== '' && detected && options.storageMode === 'render') {
+    // R132/R134 — adaptive ADOPTS a confirmed source number: that is the product
+    // contract, not a conflict. Only legacy policies (adopt/replace/preserve/
+    // detect-only) may report "auto number rendered on top of a manual prefix".
+    if (options.numberingEnabled && label !== '' && detected
+      && options.storageMode === 'render' && options.policy !== 'adaptive') {
       add(
         NUMBERING_CONFLICT_CODES.autoNumberConflict,
         'error',
@@ -171,8 +175,11 @@ export function checkNumberingConflicts(
     }
 
     if (detected && writable) {
-      const detectedKey = canonicalNumberLabel(detected.numberText)
-      if (seenDetected.has(detectedKey) || (label !== '' && seenExpected.has(detectedKey) && !detected.matchesExpected)) {
+      // R226 — local counters (`第一节`) are scoped by their parent; the same
+      // value in a different chapter is NOT a duplicate/order anomaly.
+      const detectedKey = `${heading.level}|${heading.scopeKey ?? ''}|${canonicalNumberLabel(detected.numberText)}`
+      const expectedKey = `${heading.level}|${heading.scopeKey ?? ''}|${canonicalNumberLabel(label)}`
+      if (seenDetected.has(detectedKey) || (label !== '' && seenExpected.has(expectedKey) && !detected.matchesExpected)) {
         add(
           NUMBERING_CONFLICT_CODES.numberOrderAnomaly,
           'error',
@@ -183,7 +190,7 @@ export function checkNumberingConflicts(
       }
       seenDetected.add(detectedKey)
     }
-    if (label !== '') seenExpected.add(canonicalNumberLabel(label))
+    if (label !== '') seenExpected.add(`${heading.level}|${heading.scopeKey ?? ''}|${canonicalNumberLabel(label)}`)
 
     const record = plan.ownership[heading.identity]
     if (record?.ownership === 'inkchapter' && label !== '' && !detected) {

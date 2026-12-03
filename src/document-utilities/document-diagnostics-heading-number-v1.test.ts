@@ -104,6 +104,24 @@ describe('R09 — heading number diagnostics producer', () => {
     expect(result).toEqual([])
   })
 
+  it('R132 — adaptive stays conflict-free even when the dedupe switch is OFF', () => {
+    // This is the real user-runtime configuration that produced "编号冲突" on
+    // every correct heading: adaptive + render + dedupe=false. The takeover is
+    // intrinsic to adaptive, so the legacy conflict must NOT be published.
+    const markdown = ['# README.md', '', '## 1. 研究背景', '', '## 2. 数据说明', ''].join('\n')
+    const headings = [
+      { level: 1, text: 'README.md' },
+      { level: 2, text: '1. 研究背景' },
+      { level: 2, text: '2. 数据说明' },
+    ]
+    const result = computeHeadingNumberDiagnosticFacts({
+      markdown,
+      headings,
+      facts: facts({ storageMode: 'render', policy: 'adaptive', dedupeProjectedNumbers: false }),
+    })
+    expect(result).toEqual([])
+  })
+
   it('keeps manual prefixes when numbering is off (warning, no rewrite)', () => {
     const markdown = ['# 文档', '', '## 2.5 研究背景', ''].join('\n')
     const headings = [

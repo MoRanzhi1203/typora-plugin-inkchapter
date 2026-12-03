@@ -28,6 +28,14 @@ export interface StructuralMarkdownSnapshot {
   structural: boolean
   /** Why the structural read degraded (forensics only; absent = structural). */
   reason?: 'ROOT_DISCONNECTED' | 'API_THREW' | 'EMPTY_RESULT' | 'API_UNAVAILABLE'
+  /**
+   * R115/R120 — the read used the EXACT editor source instead of the block
+   * serializer for a documented safety reason (a block formula would be wiped by
+   * the serializer). The text is the authoritative Markdown, so the transaction
+   * may be treated as verified; `structural` stays false so callers can still
+   * see that the block serializer was not used.
+   */
+  sourceVerified?: boolean
 }
 
 export interface HeadingPolicyActivationState {
@@ -264,13 +272,20 @@ export function collectDiagnosticsInput(
   let transactionMarkdown: string | null = null
   let structuralVerified: boolean | undefined
   let structuralDegradedReason: string | null = null
+  let statusVerified: boolean | undefined
   const structuralReader = ctx.authority.getStructuralMarkdown
   if (structuralReader != null) {
     try {
       const structuralSnapshot = structuralReader()
-      structuralVerified = structuralSnapshot.structural === true
-        && typeof structuralSnapshot.markdown === 'string'
+      const freshSource = typeof structuralSnapshot.markdown === 'string'
         && structuralSnapshot.markdown !== ''
+      // R115/R120 — the math safety valve uses the EXACT editor source instead of
+      // the block serializer. That source is authoritative for the STATUS
+      // (checked, zero-diagnostic document → normal blue), while the rule
+      // provenance stays `structural=false` exactly as before (no rule change).
+      const exactSourceVerified = structuralSnapshot.sourceVerified === true && freshSource
+      structuralVerified = structuralSnapshot.structural === true && freshSource
+      statusVerified = structuralVerified || exactSourceVerified
       if (structuralVerified) {
         transactionMarkdown = structuralSnapshot.markdown
       } else {
@@ -303,6 +318,7 @@ export function collectDiagnosticsInput(
     ...(structuralVerified === undefined
       ? {}
       : { structuralVerified, structuralDegradedReason }),
+    ...(statusVerified === undefined ? {} : { statusVerified }),
     strictMode: ctx.authority.isStrictMode(),
     headingPolicyEnabled: policy?.enabled,
     headingPolicyConfigured: policy?.configured,

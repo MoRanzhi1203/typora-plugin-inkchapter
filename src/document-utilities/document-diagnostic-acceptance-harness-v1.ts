@@ -316,10 +316,20 @@ export interface AcceptanceHarnessPorts {
    * R07-02 — TEST-VAULT ONLY: write the buffer through the SAME production
    * editor transaction, simulating a user edit so the stale-target path can be
    * proven. Absent ⇒ the stale scenarios are skipped.
+   *
+   * R122 — the editor mirror can still be settling for one frame after the
+   * previous undo/redo, so the writer may report `{ ok, reason }` (or a promise)
+   * and retry; a bare boolean stays supported. The REAL product assertion
+   * (`buffer === expected`) never changes.
    */
-  writeMarkdown?(next: string): boolean
+  writeMarkdown?(next: string): boolean | AcceptanceWriteResult | Promise<boolean | AcceptanceWriteResult>
   /** Recompute diagnostics (the live document is the only authority). */
   recheck?(): void
+}
+
+export interface AcceptanceWriteResult {
+  ok: boolean
+  reason?: string
 }
 
 export interface AcceptanceRunOptions {
@@ -591,7 +601,19 @@ export async function runBlankLineAcceptanceScenarios(
       }
       if ((safe(() => port.readMarkdown()) ?? '') === baselineMarkdown) return true
       if (writeMarkdown == null) return false
-      return safe(() => writeMarkdown(baselineMarkdown)) === true
+      return (await simulateEdit(baselineMarkdown)).ok
+    }
+    // R122 — accept a sync/async writer result and keep its rejection reason so
+    // a failure report names the real cause (STALE_SOURCE / READBACK_MISMATCH …).
+    const simulateEdit = async (next: string): Promise<{ ok: boolean; detail: string }> => {
+      if (writeMarkdown == null) return { ok: false, detail: 'NO_WRITE_PORT' }
+      try {
+        const result = await Promise.resolve(writeMarkdown(next))
+        if (typeof result === 'boolean') return { ok: result, detail: result ? 'applied' : 'rejected' }
+        return { ok: result.ok, detail: result.reason ?? (result.ok ? 'applied' : 'rejected') }
+      } catch (error) {
+        return { ok: false, detail: `exception: ${error instanceof Error ? error.message : String(error)}` }
+      }
     }
     if (writeMarkdown != null) {
       const staleFacts = blankDiagnostics(safe(() => port.getSnapshot()))
@@ -600,8 +622,12 @@ export async function runBlankLineAcceptanceScenarios(
         // (b1) content inserted ABOVE the gap → the stable identity survives, so
         // the fix must still land on that SAME gap in the CURRENT document.
         const s4b = new AssertionLog()
-        const inserted = `插入到文档上方的新段落（模拟真实编辑）。\n\n${baselineMarkdown}`
-        const wrote = safe(() => writeMarkdown(inserted)) === true
+        // R122 — keep the simulated edit in the buffer's OWN line ending so the
+        // editor transaction cannot fail on a mixed CRLF/LF document.
+        const newline = baselineMarkdown.includes('\r\n') ? '\r\n' : '\n'
+        const inserted = `插入到文档上方的新段落（模拟真实编辑）。${newline}${newline}${baselineMarkdown}`
+        const insertEdit = await simulateEdit(inserted)
+        const wrote = insertEdit.ok
         safe(() => port.recheck?.())
         await settle()
         const readyEdited = wrote && await waitUntil(() => {
@@ -614,7 +640,7 @@ export async function runBlankLineAcceptanceScenarios(
         const expectedEdited = currentSnapshot == null
           ? null
           : expectedSingleFixMarkdown(current, currentSnapshot, staleTarget.id)
-        s4b.check('stale-insert.applied', readyEdited && current === inserted, '模拟编辑已写入当前缓冲区')
+        s4b.check('stale-insert.applied', readyEdited && current === inserted, `模拟编辑已写入当前缓冲区（${insertEdit.detail}）`)
         s4b.check(
           'stale-insert.target-identifiable',
           currentSnapshot != null && currentSnapshot.diagnostics.some(d => d.id === staleTarget.id),
@@ -647,8 +673,11 @@ export async function runBlankLineAcceptanceScenarios(
         // (b2) the target gap is GONE (collapsed) → nothing may be written and
         // the list must reflect the current document.
         const s4c = new AssertionLog()
-        const collapsed = baselineMarkdown.replace(/\n{4,}/, '\n\n')
-        const wroteCollapse = collapsed !== baselineMarkdown && safe(() => writeMarkdown(collapsed)) === true
+        // R122 — the live buffer can be CRLF (Windows fixture), so a bare
+        // `\n{4,}` never matched and the "edit" was a no-op (`ALREADY_APPLIED`).
+        const collapsed = baselineMarkdown.replace(/(?:\r?\n){4,}/, `${newline}${newline}`)
+        const collapseEdit = await simulateEdit(collapsed)
+        const wroteCollapse = collapsed !== baselineMarkdown && collapseEdit.ok
         safe(() => port.recheck?.())
         await settle()
         const readyCollapsed = wroteCollapse && await waitUntil(() => {
@@ -664,7 +693,7 @@ export async function runBlankLineAcceptanceScenarios(
         const afterMissing = safe(() => port.readMarkdown()) ?? ''
         const missingSnapshot = safe(() => port.getSnapshot())
         const blankAfterMissing = blankDiagnostics(missingSnapshot).length
-        s4c.check('stale-missing.applied', readyCollapsed && currentCollapsed === collapsed, '模拟编辑（删除目标空行）已写入')
+        s4c.check('stale-missing.applied', readyCollapsed && currentCollapsed === collapsed, `模拟编辑（删除目标空行）已写入（${collapseEdit.detail}）`)
         s4c.check('stale-missing.no-write', afterMissing === currentCollapsed, '目标已不存在时不得写入任何内容')
         s4c.check(
           'stale-missing.list-refreshed',

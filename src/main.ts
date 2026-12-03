@@ -114,6 +114,10 @@ import { createDocumentUtilities, extractFormulaVisibleTagTokens, type DocumentU
 // R06-03 — TEST-VAULT ONLY runtime acceptance (env opt-in + path gate + token).
 import { installBlankLineAcceptanceRunner } from './runtime/blank-line-acceptance-runner'
 import { installNumberingAcceptanceRunner } from './runtime/numbering-acceptance-runner'
+import type { NumberingAcceptanceDeps } from './runtime/numbering-acceptance-runner'
+import { installReleaseRegressionRunner } from './runtime/release-regression-runner'
+import { installUserRuntimeRunner } from './runtime/user-runtime-runner'
+import { installFormatFoldAcceptanceRunner, type OutlineFoldFacts } from './runtime/format-fold-acceptance-runner'
 import { installObjectNumberAcceptanceRunner } from './runtime/object-number-acceptance-runner'
 import { installFormulaNumberingAcceptanceRunner, FORMULA_NUMBER_TEXT_PATTERN } from './runtime/formula-numbering-acceptance-runner'
 import {
@@ -171,6 +175,128 @@ console.log('[InkChapter] INKCHAPTER-BOOT-MODULE-LOAD')
 // USER-LEVEL path, so it never depends on vaultRoot / workspaceRoot / activeFile
 // / a local `.typora`. If the InkChapter bundle executes AT ALL, this fires.
 recordInkChapterBootstrap(INKCHAPTER_PLUGIN_ID, INKCHAPTER_BUILD_ID)
+
+/**
+ * R157 — per-renderer initialization counter. Every Typora window evaluates the
+ * bundle again, so this proves how many plugin instances this renderer created.
+ */
+let inkchapterRendererInitializationCount = 0
+
+/**
+ * R157 — stable per-renderer id for the window-level load receipt. One Typora
+ * window == one renderer == one id; a shared global receipt can never prove
+ * which window actually executed which build.
+ */
+const inkchapterRendererId = (() => {
+  try {
+    const cryptoApi = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto
+    const uuid = cryptoApi?.randomUUID?.()
+    if (typeof uuid === 'string' && uuid !== '') return uuid
+  } catch { /* fall through */ }
+  return `renderer-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+})()
+
+/**
+ * R181/R183 — the REAL document path of the active editor. `workspace.activeFile`
+ * is empty when Typora was started by opening a lone file (the common user
+ * path); the host's File bundle still knows the path. Acceptance must not treat
+ * that window as "no document".
+ */
+function resolveActiveDocumentPath(activeFile: string | null | undefined): string | null {
+  if (typeof activeFile === 'string' && activeFile !== '') return activeFile
+  try {
+    const bundlePath = (File as unknown as { bundle?: { filePath?: string } }).bundle?.filePath
+    if (typeof bundlePath === 'string' && bundlePath !== '') return bundlePath
+    const filePath = (File as unknown as { filePath?: string }).filePath
+    if (typeof filePath === 'string' && filePath !== '') return filePath
+  } catch { /* fall through */ }
+  return null
+}
+
+/**
+ * R181/R182 — find the nearest ancestor folder of the ACTIVE document that owns
+ * a `.typora` directory. This is used ONLY by the read-only acceptance channel
+ * when Typora was started by opening a lone file (no vault service): without it
+ * the probe cannot locate the request/report files and would silently never run.
+ * It never changes business persistence or configuration resolution.
+ */
+function findDotTyporaAncestor(filePath: string | null): string | null {
+  if (!filePath) return null
+  let dir = path.dirname(filePath)
+  for (let i = 0; i < 12; i++) {
+    try {
+      if (fs.existsSync(path.join(dir, '.typora'))) return dir
+    } catch { /* keep walking */ }
+    const parent = path.dirname(dir)
+    if (parent === dir) return null
+    dir = parent
+  }
+  return null
+}
+
+/** R218 — the native outline root (host owns it; we only read/write our attrs). */
+function findNativeOutlineRoot(): HTMLElement | null {
+  for (const selector of [
+    '#outline-content',
+    '.outline-content',
+    '.outline-panel',
+    '.sidebar-outline',
+    '.ty-outline',
+    '[data-outline]',
+  ]) {
+    const found = document.querySelector(selector) as HTMLElement | null
+    if (found) return found
+  }
+  return null
+}
+
+/** R209/R218 — read the native outline's folding state without mutating it. */
+function readNativeOutlineFoldFacts(): OutlineFoldFacts | null {
+  const root = findNativeOutlineRoot()
+  if (!root) return null
+  const items = Array.from(root.querySelectorAll<HTMLElement>('.outline-item-wrapper, .outline-item'))
+  return {
+    rootFound: true,
+    itemCount: items.length,
+    decoratedCount: root.querySelectorAll('[data-inkchapter-number]').length,
+    items: items.slice(0, 200).map(item => ({
+      className: item.className,
+      ariaExpanded: item.getAttribute('aria-expanded'),
+      childCount: item.querySelectorAll('.outline-item-wrapper, .outline-item').length,
+      text: (item.querySelector('.outline-item-content')?.textContent ?? item.textContent ?? '').slice(0, 80),
+    })),
+  }
+}
+
+/**
+ * R213/R214 — click the REAL native expander (never a synthetic CSS toggle).
+ * Returns found=false when this Typora build exposes no expander; the caller
+ * must then mark the toggle sub-step NOT_VERIFIED.
+ */
+function clickNativeOutlineExpander(): { found: boolean; toggled: boolean; detail: string } {
+  const root = findNativeOutlineRoot()
+  if (!root) return { found: false, toggled: false, detail: 'NO_OUTLINE_ROOT' }
+  const candidates = Array.from(root.querySelectorAll<HTMLElement>(
+    '.outline-expander, .outline-item-wrapper[aria-expanded], .outline-item-close, .outline-item-open',
+  ))
+  const target = candidates.find(el => el.classList.contains('outline-expander'))
+    ?? candidates.find(el => el.hasAttribute('aria-expanded'))
+    ?? candidates.find(el => /outline-item-(open|close)/.test(el.className))
+    ?? null
+  if (!target) return { found: false, toggled: false, detail: 'NO_NATIVE_EXPANDER' }
+  const wrapper = target.closest('.outline-item-wrapper') as HTMLElement | null
+  const before = wrapper?.className ?? target.className
+  try {
+    const opts = { bubbles: true, cancelable: true, view: window }
+    target.dispatchEvent(new MouseEvent('mousedown', opts))
+    target.dispatchEvent(new MouseEvent('mouseup', opts))
+    target.dispatchEvent(new MouseEvent('click', opts))
+  } catch {
+    return { found: true, toggled: false, detail: 'CLICK_THREW' }
+  }
+  const after = wrapper?.className ?? target.className
+  return { found: true, toggled: before !== after, detail: `${before} -> ${after}` }
+}
 
 /** Best-effort fenced code language from the canonical code host. */
 function codeLanguageOf(el: HTMLElement): string | null {
@@ -1238,8 +1364,9 @@ export default class extends Plugin<InkChapterSettings> {
   }
 
   onload() {
+    inkchapterRendererInitializationCount += 1
     console.log('[InkChapter] INKCHAPTER-BOOT-ONLOAD-START')
-    console.log(`[InkChapter] onload START  build=${INKCHAPTER_BUILD_ID}`)
+    console.log(`[InkChapter] onload START  build=${INKCHAPTER_BUILD_ID} instance=${inkchapterRendererInitializationCount}`)
 
     // ── Startup SyntaxError attribution ──────────
     // Catch SyntaxError: Unexpected token ')' that may appear during
@@ -1447,6 +1574,11 @@ export default class extends Plugin<InkChapterSettings> {
       markdown: string | null
       structural: boolean
       reason?: 'ROOT_DISCONNECTED' | 'API_THREW' | 'EMPTY_RESULT' | 'API_UNAVAILABLE'
+      /**
+       * R115 — the exact editor Markdown is authoritative even though the block
+       * serializer was intentionally skipped (math safety valve).
+       */
+      sourceVerified?: boolean
     } => {
       const incremental = (): string | null => {
         try { return editor.getMarkdown() } catch { return null }
@@ -1464,7 +1596,17 @@ export default class extends Plugin<InkChapterSettings> {
       // 空白，renderUnder 也无法恢复）。因此含块公式的文档一律降级为增量镜像，
       // 公式渲染优先于结构诊断。
       if (area.querySelector('.md-math-block')) {
-        return { markdown: incremental(), structural: false, reason: 'API_UNAVAILABLE' }
+        const exact = incremental()
+        // The exact editor source is the SAME Markdown every source rule reads;
+        // the serializer was skipped only to protect math rendering. A non-empty
+        // exact source is therefore VERIFIED for diagnostics (R115/R120) — a clean
+        // math document must be able to reach the normal blue state.
+        return {
+          markdown: exact,
+          structural: false,
+          reason: 'API_UNAVAILABLE',
+          sourceVerified: typeof exact === 'string' && exact !== '',
+        }
       }
       const userOp = (editor as unknown as { UserOp?: { getMarkdownSourceFrom?: (el: unknown) => unknown } }).UserOp
       if (userOp == null || typeof userOp.getMarkdownSourceFrom !== 'function') {
@@ -2251,9 +2393,20 @@ export default class extends Plugin<InkChapterSettings> {
       // source, the body decoration and Typora Undo/Redo.
       if (this.numberingPersistence) {
         const persistence = this.numberingPersistence
-        this.register(installNumberingAcceptanceRunner({
+        const numberingAcceptanceDeps: NumberingAcceptanceDeps = {
           vaultRoot: vaultRoot ?? null,
-          getActiveFilePath: () => this.app.workspace.activeFile ?? null,
+          // R157/R176/R181 — resolve lazily: onload can run before the vault service.
+          // A lone-file window has no vault context, so fall back to the nearest
+          // `.typora` ancestor for the read-only acceptance channel only.
+          getVaultRoot: () => this.vaultRootPath ?? storageRoot
+            ?? findDotTyporaAncestor(resolveActiveDocumentPath(this.app.workspace.activeFile)),
+          readWindowFacts: () => ({
+            title: document.title,
+            href: location.href,
+            initializationCount: inkchapterRendererInitializationCount,
+            activeFilePath: resolveActiveDocumentPath(this.app.workspace.activeFile),
+          }),
+          getActiveFilePath: () => resolveActiveDocumentPath(this.app.workspace.activeFile),
           getMarkdown: () => {
             try { return editor.getMarkdown() } catch { return '' }
           },
@@ -2266,6 +2419,22 @@ export default class extends Plugin<InkChapterSettings> {
               const active = document.activeElement
               if (active instanceof HTMLElement) active.blur()
             } catch { /* fail-open */ }
+          },
+          // R181 — restored tabs can leave the visible editor on another file
+          // while `activeFile` already points at the acceptance fixture.
+          pluginLoadSource: this.manifest.postion ?? 'unknown',
+          ensureTargetContent: async () => {
+            const target = resolveActiveDocumentPath(this.app.workspace.activeFile)
+            if (!target) return
+            const read = (): string => { try { return editor.getMarkdown() } catch { return '' } }
+            if (read().includes('R08 / R09 编号运行时验收')) return
+            try {
+              // `editor.library.openFile` switches THIS renderer's visible tab,
+              // unlike the app-wide `activeFile` which can belong to another window.
+              (editor as unknown as { library?: { openFile?: (p: string, cb?: () => void) => void } })
+                .library?.openFile?.(target)
+            } catch { /* host refusal */ }
+            await new Promise(resolve => setTimeout(resolve, 2000))
           },
           persistence,
           readDomFacts: () => {
@@ -2334,6 +2503,15 @@ export default class extends Plugin<InkChapterSettings> {
               tocNumberSpans: tocRoot?.querySelectorAll('.inkchapter-toc-number').length ?? 0,
               tocAnchorCount: tocLinks.length,
               tocHtmlHead: (tocRoot?.outerHTML ?? '').slice(0, 1200),
+              // R127/R129 — what is actually PAINTED per heading (independent of
+              // any internal plan): classes, gap attr, computed ::before content.
+              headingClasses: headings.map(el => el.className),
+              headingGapAttrs: headings.map(el => el.getAttribute('data-inkchapter-heading-gap')),
+              headingPseudoBefore: headings.map(el => {
+                try { return window.getComputedStyle(el, '::before').content } catch { return 'unavailable' }
+              }),
+              headingInnerHtml: headings.map(el => (el.innerHTML ?? '').slice(0, 400)),
+              headingOuterHtml: headings.map(el => (el.outerHTML ?? '').slice(0, 800)),
             }
           },
           readDiagnostics: () => {
@@ -2414,6 +2592,8 @@ export default class extends Plugin<InkChapterSettings> {
               detectedByLine,
               mismatchReasonsByLine,
               revision: snapshot.revision,
+              structuralVerified: snapshot.structuralVerified ?? null,
+              diagnosticCount: snapshot.diagnostics.length,
             }
           },
           prepareOutline: () => {
@@ -2461,6 +2641,103 @@ export default class extends Plugin<InkChapterSettings> {
           clickPanelFixDiagnostic: (diagnosticId) =>
             this.documentUtilities?.host.clickPanelDiagnosticFixForAcceptance(diagnosticId)
             ?? { found: false, visible: false, clicked: false },
+          // R109/R112 — sample the REAL status square, never the internal mapper.
+          readStatusFacts: () => {
+            try {
+              const status = document.querySelector<HTMLElement>('button.inkchapter-doc-status')
+              if (!status) return null
+              const square = status.querySelector<HTMLElement>('.inkchapter-doc-status__square')
+              const toCount = (value: string | undefined): number | null => {
+                if (value == null || value === '') return null
+                const parsed = Number.parseInt(value, 10)
+                return Number.isFinite(parsed) ? parsed : null
+              }
+              return {
+                code: status.dataset['status'] ?? null,
+                text: status.getAttribute('aria-label') ?? (status.textContent ?? ''),
+                backgroundColor: square ? getComputedStyle(square).backgroundColor : '',
+                errorCount: toCount(status.dataset['errorCount']),
+                warningCount: toCount(status.dataset['warningCount']),
+                hintCount: toCount(status.dataset['hintCount']),
+              }
+            } catch {
+              return null
+            }
+          },
+          // R115 — a whole-document reload through the acceptance bridge must
+          // run the SAME authoritative reconcile (presence + recompute +
+          // admission) the real document lifecycle uses.
+          recheck: () => {
+            try { this.documentUtilities?.host.reconcileActiveDocument('ACCEPTANCE_RELOAD') } catch { /* fail-open */ }
+          },
+          readPresence: () => this.documentUtilities?.host.getAcceptancePresenceFacts()
+            ?? { state: 'NO_HOST', hasActiveDocument: false, documentKey: null, activeFilePath: null },
+          // R130/R137 — read-only settings provenance: raw persisted object,
+          // resolved effective values, document override and heading enable bit.
+          readSettingsLayers: () => {
+            const config = persistence.getConfig()
+            const resolved = persistence.getSettings()
+            const documentKey = persistence.getDocumentKey()
+            const facts = persistence.getDiagnosticsFacts()
+            return {
+              // R130 — the plugin-scoped persisted config is the authority here;
+              // the global `app.settings` view returned null for this key.
+              raw: persistence.getConfig(),
+              resolved: {
+                storageMode: resolved.storageMode,
+                existingNumberPolicy: resolved.existingNumberPolicy,
+                adaptiveNumberingStyle: resolved.adaptiveNumberingStyle,
+                dedupeProjectedNumbers: resolved.dedupeProjectedNumbers,
+                syncTiming: resolved.syncTiming,
+              },
+              documentOverride: documentKey ? (config.documentOverrides[documentKey] ?? null) : null,
+              hadDocumentOverride: documentKey ? config.documentOverrides[documentKey] != null : false,
+              headingSettingsEnabled: facts.enabled,
+              documentKey,
+              settingsRevision: null,
+            }
+          },
+          subscribeFileOpen: (callback) => this.app.workspace.on('file:open' as never, (() => callback()) as never),
+          log: (message) => console.info(`[InkChapter] ${message}`),
+        }
+        this.register(installNumberingAcceptanceRunner(numberingAcceptanceDeps))
+        // R125/R126 — the continuous release gate shares the SAME deps/business
+        // entries; it never creates a second numbering or fix implementation.
+        this.register(installReleaseRegressionRunner(numberingAcceptanceDeps))
+        // R137 — REAL user-runtime gate: read-only, no settings/content changes.
+        this.register(installUserRuntimeRunner(numberingAcceptanceDeps))
+        // R221–R236 — Chinese format generation/recognition + native outline
+        // folding acceptance. Shares the SAME DOM/diagnostic/status authority.
+        this.register(installFormatFoldAcceptanceRunner({
+          vaultRoot: vaultRoot ?? null,
+          getVaultRoot: () => this.vaultRootPath ?? storageRoot
+            ?? findDotTyporaAncestor(resolveActiveDocumentPath(this.app.workspace.activeFile)),
+          getActiveFilePath: () => resolveActiveDocumentPath(this.app.workspace.activeFile),
+          getMarkdown: () => {
+            try { return editor.getMarkdown() } catch { return '' }
+          },
+          replaceContent: (markdown: string) => {
+            try { File.reloadContent(markdown, false, false, false, true) } catch { /* fail-open */ }
+          },
+          recheck: numberingAcceptanceDeps.recheck,
+          readDomFacts: numberingAcceptanceDeps.readDomFacts,
+          readDiagnostics: numberingAcceptanceDeps.readDiagnostics,
+          readStatusFacts: numberingAcceptanceDeps.readStatusFacts,
+          applyDocumentPreset: (presetId: string, key: string) => {
+            const service = this.numberingService
+            if (service != null && key !== '') service.applyPresetToScope(presetId, 'document', key)
+          },
+          restoreDocumentInherit: (key: string) => {
+            const service = this.numberingService
+            if (service != null && key !== '') service.restoreInheritGlobal(key)
+          },
+          setDocumentNumberingEnabled: (enabled: boolean, key: string) => {
+            this.numberingService?.setDocumentNumberingEnabledForAcceptance(enabled, key)
+          },
+          documentKey: () => this.numberingService?.getDocumentKey() ?? null,
+          prepareOutline: numberingAcceptanceDeps.prepareOutline,
+          readOutlineFoldFacts: readNativeOutlineFoldFacts,
+          toggleOutlineExpander: clickNativeOutlineExpander,
           subscribeFileOpen: (callback) => this.app.workspace.on('file:open' as never, (() => callback()) as never),
           log: (message) => console.info(`[InkChapter] ${message}`),
         }))
@@ -2472,7 +2749,7 @@ export default class extends Plugin<InkChapterSettings> {
         const objectPersistence = this.objectNumberingPersistence
         this.register(installObjectNumberAcceptanceRunner({
           vaultRoot: vaultRoot ?? null,
-          getActiveFilePath: () => this.app.workspace.activeFile ?? null,
+          getActiveFilePath: () => resolveActiveDocumentPath(this.app.workspace.activeFile),
           getMarkdown: () => {
             try { return editor.getMarkdown() } catch { return '' }
           },
@@ -2727,7 +3004,7 @@ export default class extends Plugin<InkChapterSettings> {
         }
         this.register(installFormulaNumberingAcceptanceRunner({
           vaultRoot: vaultRoot ?? null,
-          getActiveFilePath: () => this.app.workspace.activeFile ?? null,
+          getActiveFilePath: () => resolveActiveDocumentPath(this.app.workspace.activeFile),
           getMarkdown: () => {
             try { return editor.getMarkdown() } catch { return '' }
           },
@@ -4248,6 +4525,25 @@ export default class extends Plugin<InkChapterSettings> {
           },
         }
         fs.writeFileSync(runtimeLoadPath, JSON.stringify(runtimeLoad, null, 2), 'utf8')
+        // R157 — per-window receipt. The global file above is overwritten by the
+        // last renderer; this one keeps EVERY window's real build/style identity.
+        try {
+          const windowRuntimeDir = path.join(pluginRoot, '..', '..', 'window-runtime')
+          fs.mkdirSync(windowRuntimeDir, { recursive: true })
+          fs.writeFileSync(
+            path.join(windowRuntimeDir, `${inkchapterRendererId}.json`),
+            JSON.stringify({
+              schema: 'inkchapter.window-runtime/v1',
+              rendererId: inkchapterRendererId,
+              documentTitle: document.title,
+              href: location.href,
+              windowName: typeof window.name === 'string' ? window.name : null,
+              activeFilePath: resolveActiveDocumentPath(this.app.workspace.activeFile),
+              ...runtimeLoad,
+            }, null, 2),
+            'utf8',
+          )
+        } catch { /* observability only */ }
         // ENTER→BLANK ECHO GUARD (plan ②) — publish the evidence directory so the
         // targeted DOM-write call-stack tracer can persist its DIRECT evidence to
         // disk (the console audits cannot be read from outside the app).

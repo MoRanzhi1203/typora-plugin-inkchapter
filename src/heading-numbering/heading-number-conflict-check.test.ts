@@ -51,6 +51,16 @@ describe('R08 — numbering conflict detection', () => {
     expect(result.errorCount).toBeGreaterThan(0)
   })
 
+  it('R132 — a confirmed source number is still adopted with the dedupe switch OFF', () => {
+    // The independent dedupe compatibility switch must not decide adaptive.
+    const result = report(
+      ['# 文档', '## 1. 研究背景'].join('\n'),
+      { policy: 'adaptive' },
+      { numberingEnabled: true, storageMode: 'render', policy: 'adaptive' },
+    )
+    expect(result.issues).toEqual([])
+  })
+
   it('reports HEADING_MANUAL_NUMBER_PREFIX when numbering is off', () => {
     const result = report(
       ['# 文档', '## 1 研究背景'].join('\n'),

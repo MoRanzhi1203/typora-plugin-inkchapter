@@ -14,6 +14,41 @@ function validate(text: string, expectedLabel = '6.1') {
 }
 
 describe('Adaptive — source number validation', () => {
+  it('accepts an inferred chapter grammar instead of the plugin label', () => {
+    const scan = scanHeadingNumber('第一章 研究背景', { expectedLabel: '1.' })
+    const result = validateHeadingSourceNumber({
+      detected: scan.first,
+      extra: scan.extra,
+      expectedLabel: '1.',
+      expectedSourceLabel: '第一章',
+    })
+    expect(result.status).toBe('VALID')
+    expect(result.reasons).toEqual([])
+  })
+
+  it('reports a real chapter order defect, never a version/format error', () => {
+    const scan = scanHeadingNumber('第五章 结论', { expectedLabel: '3.' })
+    const result = validateHeadingSourceNumber({
+      detected: scan.first,
+      extra: scan.extra,
+      expectedLabel: '3.',
+      expectedSourceLabel: '第三章',
+    })
+    expect(result.status).toBe('MISMATCH')
+    expect(result.reasons).toEqual(['NUMBER_SEQUENCE_MISMATCH'])
+  })
+
+  it('keeps a local counter valid regardless of the engine depth', () => {
+    const scan = scanHeadingNumber('第一节 数据', { expectedLabel: '2.1' })
+    const result = validateHeadingSourceNumber({
+      detected: scan.first,
+      extra: scan.extra,
+      expectedLabel: '2.1',
+      expectedSourceLabel: '第一节',
+    })
+    expect(result.status).toBe('VALID')
+  })
+
   it('NONE when the heading carries no number', () => {
     expect(validate('表格 C').status).toBe('NONE')
   })

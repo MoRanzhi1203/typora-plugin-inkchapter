@@ -108,8 +108,10 @@ for (const rel of files) {
   // reference non-existent sample assets, so they are excluded).
   const isDoc = rel.startsWith('docs/') || ['README.md', 'README.zh-CN.md', 'CHANGELOG.md'].includes(rel)
 
-  // duplicate canonical docs (H1 under docs/, excluding indexes)
-  if (rel.startsWith('docs/')) {
+  // duplicate canonical docs (H1 under docs/, excluding indexes).
+  // R178 — captured acceptance evidence (docs/audit/evidence/**) repeats the
+  // REAL document titles by design; those snapshots are not canonical docs.
+  if (rel.startsWith('docs/') && !rel.startsWith('docs/audit/evidence/')) {
     const h1 = content.match(/^#\s+(.+?)\s*$/m)
     if (h1 && !/\bIndex\b|索引/.test(h1[1])) {
       const key = h1[1].trim()
@@ -167,6 +169,14 @@ for (const rel of files) {
     const isFixture = token.startsWith('test/')
     if (!isSrc && !isScript && !isFixture) continue
     if (!PATH_EXT_RE.test(token)) continue
+    // R178 — a historical report may cite a file that was DELETED by a later
+    // change. Such a reference is marked on its own line with an explicit HTML
+    // comment, so the historical result stays verbatim while the gate still
+    // enforces every non-historical path.
+    const isHistorical = scan
+      .split(/\r?\n/)
+      .some((line) => line.includes(token) && line.includes('<!-- historical-path -->'))
+    if (isHistorical) continue
     if (!exists(path.resolve(root, token))) {
       if (isSrc) counters.DOC_MISSING_CODE_PATH_COUNT++
       else if (isScript) counters.DOC_MISSING_SCRIPT_PATH_COUNT++

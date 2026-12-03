@@ -155,6 +155,22 @@ export function withDocumentOwnership(
 }
 
 /**
+ * R114 — remove the per-document override so the document falls back to the
+ * global settings again. Acceptance must use this (not "write the same values
+ * back as an override") or it leaves a permanent document-level override behind.
+ */
+export function withoutNumberingPersistenceDocumentOverride(
+  config: NumberingPersistenceConfig,
+  documentKey: string | null | undefined,
+): NumberingPersistenceConfig {
+  const normalized = normalizeNumberingPersistenceConfig(config)
+  if (!documentKey || normalized.documentOverrides[documentKey] == null) return normalized
+  const documentOverrides = { ...normalized.documentOverrides }
+  delete documentOverrides[documentKey]
+  return { ...normalized, documentOverrides }
+}
+
+/**
  * Immutable patch of the settings. `scope: 'document'` writes a partial
  * override; `scope: 'global'` updates the global default and re-syncs the
  * document override when one exists.
