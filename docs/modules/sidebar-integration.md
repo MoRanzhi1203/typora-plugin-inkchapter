@@ -91,7 +91,7 @@
 - **CSS 命名空间**：`body.inkchapter-ribbon-hidden` 下恢复原生侧栏 —— `--typ-ribbon-width: 0px`、隐藏 `.typ-ribbon`、`.info-panel-tab-wrapper{display:flex}`、`sidebar-content` top 64/54px（`src/style.scss`）。
 - **默认值**：`ui.ribbon=false`；`resolveRibbonHidden()` 仅显式 `true` 才使用 Ribbon，缺省 fail-native。
 - **取证边界**：仅保留有界 `INKCHAPTER-UI-RESPONSIVE-HEARTBEAT` 与有写入时的 `INKCHAPTER-UI-RIBBON-STATE`，并声明 `ribbonObserverCount: 0`。
-- **验证状态**：R1（整窗冻结消失）在台账记录为真机通过；R2–R10（双向切换、多次 onload/unload、`window.css` 数值契约）未逐项取证，且 `window.css` 契约测试在本机文件缺失时会 skip。台账见 [../roadmap/issue-and-error-ledger.md](../roadmap/issue-and-error-ledger.md) LC-01。
+- **验证状态**：R1（整窗冻结消失）在台账记录为真机通过；R2–R10（双向切换、多次 onload/unload、`window.css` 数值契约）未逐项取证，且 `window.css` 契约测试在本机文件缺失时会 skip。台账见 ../roadmap/issue-and-error-ledger.md LC-01。
 
 ## 历史修复记录
 
