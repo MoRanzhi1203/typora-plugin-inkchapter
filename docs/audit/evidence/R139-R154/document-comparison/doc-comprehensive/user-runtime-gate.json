@@ -1,0 +1,345 @@
+{
+  "schema": "inkchapter.user-runtime-gate/v1",
+  "label": "doc-comprehensive",
+  "token": "user-runtime-doc-comprehensive-1796302138643",
+  "finishedAt": "2026-12-03T12:49:08.296Z",
+  "executed": true,
+  "verdict": "PASS",
+  "probe": {
+    "document": "fixtures/portability/18-comprehensive.md",
+    "original": true,
+    "mode": "clean",
+    "reportDocument": "fixtures/portability/18-comprehensive.md",
+    "reportMode": "clean"
+  },
+  "build": {
+    "projectMainJs": "C272728FF94946D6EA503FF8D81FB580C711DB52F3B49FEE22E7D866C3877215",
+    "projectStyle": "E3DD286BDB846B94A4A1C6C995311358FCB7358D615AAD1870D28FF246EEEC42",
+    "installedMainJs": "C272728FF94946D6EA503FF8D81FB580C711DB52F3B49FEE22E7D866C3877215",
+    "loadedMainJs": "C272728FF94946D6EA503FF8D81FB580C711DB52F3B49FEE22E7D866C3877215",
+    "loadedAt": "2026-12-03T12:49:03.260Z",
+    "buildMatch": true,
+    "FINAL_RUNTIME_BUILD_MISMATCH_COUNT": 0
+  },
+  "settings": {
+    "hashBefore": "D06C7B3567546AFDE890588EAD0484D2052C310AFC6D2B42A8AFA1EB40FBDCFF",
+    "hashAfter": "D06C7B3567546AFDE890588EAD0484D2052C310AFC6D2B42A8AFA1EB40FBDCFF",
+    "fingerprintBefore": "98BE6AB9EE091257B517D64BC7E2CA14B60019C07099D0C43E64F38A3B6440F9",
+    "fingerprintAfter": "98BE6AB9EE091257B517D64BC7E2CA14B60019C07099D0C43E64F38A3B6440F9",
+    "unchanged": true,
+    "TEST_SETTINGS_LEAK_COUNT": 0
+  },
+  "fixture": {
+    "hashBefore": "FBBCC2F13386615E6DED86AC6B49BF4D8710034D1D32EC1FBA241847A4A8EA2D",
+    "hashAfter": "FBBCC2F13386615E6DED86AC6B49BF4D8710034D1D32EC1FBA241847A4A8EA2D",
+    "unchanged": true,
+    "ORIGINAL_FIXTURE_MUTATION_COUNT": 0
+  },
+  "report": {
+    "verdict": "PASS",
+    "gates": {
+      "SOURCE_NUMBER_DUPLICATE_PROJECTION_COUNT": 0,
+      "HEADING_VISIBLE_DUPLICATE_NUMBER_COUNT": 0,
+      "VISIBLE_DUPLICATE_NUMBER_WITHOUT_PROVENANCE_COUNT": 0,
+      "FINAL_USER_RUNTIME_DUPLICATE_NUMBER_COUNT": 0,
+      "FINAL_USER_RUNTIME_SETTINGS_OVERRIDE_COUNT": 0,
+      "FINAL_USER_RUNTIME_COLOR_MISMATCH_COUNT": 0,
+      "HEADING_NUMBERING_DIAGNOSTIC_COUNT": 0,
+      "NUMBERING_STATUS_UNSETTLED_COUNT": 0
+    },
+    "failures": [],
+    "headings": [
+      {
+        "index": 0,
+        "line": null,
+        "text": "墨章兼容性测试文档",
+        "className": "md-end-block md-heading inkchapter-heading-align-left",
+        "gapAttr": null,
+        "pseudoBefore": "",
+        "numberAttr": null,
+        "outerHtml": "<h1 cid=\"n0\" mdtype=\"heading\" contenteditable=\"true\" class=\"md-end-block md-heading inkchapter-heading-align-left\"><span md-inline=\"plain\" class=\"md-plain\">墨章兼容性测试文档</span></h1>",
+        "sourceNumber": null,
+        "sourceNumberConfidence": null,
+        "sourceTitle": null,
+        "paintedNumber": null,
+        "provenance": "NONE",
+        "duplicateVisible": false
+      },
+      {
+        "index": 1,
+        "line": null,
+        "text": "1. 研究背景",
+        "className": "md-end-block md-heading inkchapter-heading-align-left",
+        "gapAttr": null,
+        "pseudoBefore": "",
+        "numberAttr": null,
+        "outerHtml": "<h2 cid=\"n3\" mdtype=\"heading\" contenteditable=\"true\" class=\"md-end-block md-heading inkchapter-heading-align-left\"><span md-inline=\"plain\" class=\"md-plain\">1. 研究背景</span></h2>",
+        "sourceNumber": "1",
+        "sourceNumberConfidence": "structural",
+        "sourceTitle": "研究背景",
+        "paintedNumber": null,
+        "provenance": "NONE",
+        "duplicateVisible": false
+      },
+      {
+        "index": 2,
+        "line": null,
+        "text": "2. 数据说明",
+        "className": "md-end-block md-heading inkchapter-heading-align-left",
+        "gapAttr": null,
+        "pseudoBefore": "",
+        "numberAttr": null,
+        "outerHtml": "<h2 cid=\"n5\" mdtype=\"heading\" contenteditable=\"true\" class=\"md-end-block md-heading inkchapter-heading-align-left\"><span md-inline=\"plain\" class=\"md-plain\">2. 数据说明</span></h2>",
+        "sourceNumber": "2",
+        "sourceNumberConfidence": "structural",
+        "sourceTitle": "数据说明",
+        "paintedNumber": null,
+        "provenance": "NONE",
+        "duplicateVisible": false
+      },
+      {
+        "index": 3,
+        "line": null,
+        "text": "2.1 原始数据",
+        "className": "md-end-block md-heading inkchapter-heading-align-left",
+        "gapAttr": null,
+        "pseudoBefore": "",
+        "numberAttr": null,
+        "outerHtml": "<h3 cid=\"n6\" mdtype=\"heading\" contenteditable=\"true\" class=\"md-end-block md-heading inkchapter-heading-align-left\"><span md-inline=\"plain\" class=\"md-plain\">2.1 原始数据</span></h3>",
+        "sourceNumber": "2.1",
+        "sourceNumberConfidence": "structural",
+        "sourceTitle": "原始数据",
+        "paintedNumber": null,
+        "provenance": "NONE",
+        "duplicateVisible": false
+      },
+      {
+        "index": 4,
+        "line": null,
+        "text": "2.2 数据处理",
+        "className": "md-end-block md-heading inkchapter-heading-align-left",
+        "gapAttr": null,
+        "pseudoBefore": "",
+        "numberAttr": null,
+        "outerHtml": "<h3 cid=\"n21\" mdtype=\"heading\" contenteditable=\"true\" class=\"md-end-block md-heading inkchapter-heading-align-left\"><span md-inline=\"plain\" class=\"md-plain\">2.2 数据处理</span></h3>",
+        "sourceNumber": "2.2",
+        "sourceNumberConfidence": "structural",
+        "sourceTitle": "数据处理",
+        "paintedNumber": null,
+        "provenance": "NONE",
+        "duplicateVisible": false
+      },
+      {
+        "index": 5,
+        "line": null,
+        "text": "3. 模型建立",
+        "className": "md-end-block md-heading inkchapter-heading-align-left",
+        "gapAttr": null,
+        "pseudoBefore": "",
+        "numberAttr": null,
+        "outerHtml": "<h2 cid=\"n24\" mdtype=\"heading\" contenteditable=\"true\" class=\"md-end-block md-heading inkchapter-heading-align-left\"><span md-inline=\"plain\" class=\"md-plain\">3. 模型建立</span></h2>",
+        "sourceNumber": "3",
+        "sourceNumberConfidence": "structural",
+        "sourceTitle": "模型建立",
+        "paintedNumber": null,
+        "provenance": "NONE",
+        "duplicateVisible": false
+      },
+      {
+        "index": 6,
+        "line": null,
+        "text": "4. 2026年研究结果",
+        "className": "md-end-block md-heading inkchapter-heading-align-left",
+        "gapAttr": null,
+        "pseudoBefore": "",
+        "numberAttr": null,
+        "outerHtml": "<h2 cid=\"n26\" mdtype=\"heading\" contenteditable=\"true\" class=\"md-end-block md-heading inkchapter-heading-align-left\"><span md-inline=\"plain\" class=\"md-plain\">4. 2026年研究结果</span></h2>",
+        "sourceNumber": "4",
+        "sourceNumberConfidence": "structural",
+        "sourceTitle": "2026年研究结果",
+        "paintedNumber": null,
+        "provenance": "NONE",
+        "duplicateVisible": false
+      },
+      {
+        "index": 7,
+        "line": null,
+        "text": "4.1 3D模型分析",
+        "className": "md-end-block md-heading inkchapter-heading-align-left",
+        "gapAttr": null,
+        "pseudoBefore": "",
+        "numberAttr": null,
+        "outerHtml": "<h3 cid=\"n27\" mdtype=\"heading\" contenteditable=\"true\" class=\"md-end-block md-heading inkchapter-heading-align-left\"><span md-inline=\"plain\" class=\"md-plain\">4.1 3D模型分析</span></h3>",
+        "sourceNumber": "4.1",
+        "sourceNumberConfidence": "structural",
+        "sourceTitle": "3D模型分析",
+        "paintedNumber": null,
+        "provenance": "NONE",
+        "duplicateVisible": false
+      },
+      {
+        "index": 8,
+        "line": null,
+        "text": "4.2 Python 3.12 环境",
+        "className": "md-end-block md-heading inkchapter-heading-align-left",
+        "gapAttr": null,
+        "pseudoBefore": "",
+        "numberAttr": null,
+        "outerHtml": "<h3 cid=\"n30\" mdtype=\"heading\" contenteditable=\"true\" class=\"md-end-block md-heading inkchapter-heading-align-left\"><span md-inline=\"plain\" class=\"md-plain\">4.2 Python 3.12 环境</span></h3>",
+        "sourceNumber": "4.2",
+        "sourceNumberConfidence": "structural",
+        "sourceTitle": "Python 3.12 环境",
+        "paintedNumber": null,
+        "provenance": "NONE",
+        "duplicateVisible": false
+      }
+    ],
+    "settings": {
+      "raw": {
+        "schemaVersion": 1,
+        "global": {
+          "storageMode": "render",
+          "syncTiming": "manual",
+          "dedupeProjectedNumbers": true,
+          "existingNumberPolicy": "adaptive",
+          "adaptiveNumberingStyle": "plugin"
+        },
+        "documentOverrides": {},
+        "ownership": {
+          "runtime/acceptance/Numbering-R08-Runtime-Acceptance.md": {
+            "1|root|文档#0": {
+              "identity": "1|root|文档#0",
+              "ownership": "none",
+              "numberText": "",
+              "updatedAt": 1796292623017
+            },
+            "2|1|root|文档#0|章节一#0": {
+              "identity": "2|1|root|文档#0|章节一#0",
+              "ownership": "adopted",
+              "numberText": "1.",
+              "updatedAt": 1796292623017
+            },
+            "2|1|root|文档#0|章节二#0": {
+              "identity": "2|1|root|文档#0|章节二#0",
+              "ownership": "adopted",
+              "numberText": "2.",
+              "updatedAt": 1796292623017
+            },
+            "2|1|root|文档#0|章节三#0": {
+              "identity": "2|1|root|文档#0|章节三#0",
+              "ownership": "adopted",
+              "numberText": "3.",
+              "updatedAt": 1796292623017
+            },
+            "2|1|root|文档#0|2026年研究结果#0": {
+              "identity": "2|1|root|文档#0|2026年研究结果#0",
+              "ownership": "adopted",
+              "numberText": "4.",
+              "updatedAt": 1796292623017
+            },
+            "3|2|1|root|文档#0|2026年研究结果#0|3d模型分析#0": {
+              "identity": "3|2|1|root|文档#0|2026年研究结果#0|3d模型分析#0",
+              "ownership": "adopted",
+              "numberText": "4.1",
+              "updatedAt": 1796292623017
+            },
+            "3|2|1|root|文档#0|2026年研究结果#0|python3.12环境#0": {
+              "identity": "3|2|1|root|文档#0|2026年研究结果#0|python3.12环境#0",
+              "ownership": "adopted",
+              "numberText": "4.2",
+              "updatedAt": 1796292623017
+            }
+          },
+          "runtime/acceptance/Release-Regression-Run.md": {
+            "1|root|墨章综合兼容性验收#0": {
+              "identity": "1|root|墨章综合兼容性验收#0",
+              "ownership": "none",
+              "numberText": "",
+              "updatedAt": 1796292765814
+            },
+            "2|1|root|墨章综合兼容性验收#0|研究背景#0": {
+              "identity": "2|1|root|墨章综合兼容性验收#0|研究背景#0",
+              "ownership": "adopted",
+              "numberText": "1.",
+              "updatedAt": 1796292765814
+            },
+            "2|1|root|墨章综合兼容性验收#0|数据说明#0": {
+              "identity": "2|1|root|墨章综合兼容性验收#0|数据说明#0",
+              "ownership": "adopted",
+              "numberText": "2.",
+              "updatedAt": 1796292765814
+            },
+            "3|2|1|root|墨章综合兼容性验收#0|数据说明#0|原始数据#0": {
+              "identity": "3|2|1|root|墨章综合兼容性验收#0|数据说明#0|原始数据#0",
+              "ownership": "adopted",
+              "numberText": "2.1",
+              "updatedAt": 1796292765814
+            },
+            "3|2|1|root|墨章综合兼容性验收#0|数据说明#0|数据处理#0": {
+              "identity": "3|2|1|root|墨章综合兼容性验收#0|数据说明#0|数据处理#0",
+              "ownership": "adopted",
+              "numberText": "2.2",
+              "updatedAt": 1796292765814
+            },
+            "2|1|root|墨章综合兼容性验收#0|模型建立#0": {
+              "identity": "2|1|root|墨章综合兼容性验收#0|模型建立#0",
+              "ownership": "adopted",
+              "numberText": "3.",
+              "updatedAt": 1796292765814
+            },
+            "2|1|root|墨章综合兼容性验收#0|2026年研究结果#0": {
+              "identity": "2|1|root|墨章综合兼容性验收#0|2026年研究结果#0",
+              "ownership": "adopted",
+              "numberText": "4.",
+              "updatedAt": 1796292765814
+            },
+            "3|2|1|root|墨章综合兼容性验收#0|2026年研究结果#0|3d模型分析#0": {
+              "identity": "3|2|1|root|墨章综合兼容性验收#0|2026年研究结果#0|3d模型分析#0",
+              "ownership": "inkchapter",
+              "numberText": "4.1",
+              "updatedAt": 1796292765814
+            },
+            "3|2|1|root|墨章综合兼容性验收#0|2026年研究结果#0|python3.12环境#0": {
+              "identity": "3|2|1|root|墨章综合兼容性验收#0|2026年研究结果#0|python3.12环境#0",
+              "ownership": "adopted",
+              "numberText": "4.2",
+              "updatedAt": 1796292765814
+            }
+          }
+        }
+      },
+      "resolved": {
+        "storageMode": "render",
+        "existingNumberPolicy": "adaptive",
+        "adaptiveNumberingStyle": "plugin",
+        "dedupeProjectedNumbers": true,
+        "syncTiming": "manual"
+      },
+      "documentOverride": null,
+      "hadDocumentOverride": false,
+      "headingSettingsEnabled": true,
+      "documentKey": "fixtures/portability/18-comprehensive.md",
+      "settingsRevision": null
+    },
+    "diagnostics": {
+      "codes": [],
+      "titlesByCode": {},
+      "numberingLines": [],
+      "badHeadingLine": null,
+      "badHeadingTitle": null,
+      "badHeadingReasons": [],
+      "badHeadingFixAvailable": false,
+      "fixLine": null,
+      "detectedNumber": null
+    },
+    "status": {
+      "code": "GREEN",
+      "text": "检测通过",
+      "backgroundColor": "rgb(64, 144, 107)",
+      "errorCount": 0,
+      "warningCount": 0,
+      "hintCount": 0
+    },
+    "notes": []
+  }
+}

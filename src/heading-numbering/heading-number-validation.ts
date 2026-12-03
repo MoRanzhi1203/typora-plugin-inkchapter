@@ -19,6 +19,7 @@ import {
   type DetectionConfidence,
   type ExistingHeadingNumber,
 } from './heading-number-source-scanner'
+import { extractNumberParts } from './heading-number-style-detection'
 
 export type SourceNumberRecognitionStatus = 'NONE' | 'RECOGNIZED' | 'AMBIGUOUS'
 
@@ -48,6 +49,13 @@ export interface ValidateSourceNumberInput {
   extra?: readonly ExistingHeadingNumber[]
   /** The structural label the numbering engine produced (`''` = not numbered). */
   expectedLabel: string
+  /**
+   * R221–R229 — the SAME structural number rendered in the document's own
+   * (inferred or explicit) source grammar, e.g. `第三章` / `第一节`. When the
+   * source uses that grammar, a canonical match is VALID even though it differs
+   * from the plugin-style expected label.
+   */
+  expectedSourceLabel?: string | null
 }
 
 const EMPTY_RESULT: HeadingSourceNumberValidation = {
@@ -100,6 +108,39 @@ export function validateHeadingSourceNumber(
     }
   }
 
+  // R221–R229 — the source grammar itself is the authoritative format when it
+  // was inferred (or explicitly configured) for this level.
+  const expectedSourceLabel = input.expectedSourceLabel ?? ''
+  if (expectedSourceLabel !== '') {
+    if (canonicalNumberLabel(detected.numberText) === canonicalNumberLabel(expectedSourceLabel)) {
+      return {
+        status: reasons.length > 0 ? 'MISMATCH' : 'VALID',
+        recognition,
+        reasons,
+        sourceParts,
+        expectedParts,
+      }
+    }
+    const sourceValue = ordinalValue(detected.numberText)
+    const expectedSourceValue = ordinalValue(expectedSourceLabel)
+    if (sourceValue != null && expectedSourceValue != null) {
+      if (sourceValue === expectedSourceValue) {
+        // Same value, different spelling (`第1章` vs `第一章`) — not a defect.
+        return {
+          status: reasons.length > 0 ? 'MISMATCH' : 'VALID',
+          recognition,
+          reasons,
+          sourceParts,
+          expectedParts,
+        }
+      }
+      // A local counter (`第一节`) has no depth to compare: a different value is
+      // a SEQUENCE defect, never "depth insufficient/excessive".
+      reasons.push('NUMBER_SEQUENCE_MISMATCH')
+      return { status: 'MISMATCH', recognition, reasons, sourceParts, expectedParts }
+    }
+  }
+
   // Non-decimal schemes (chapter / Chinese / roman / circled) have no numeric
   // depth to compare; a canonical difference is a format mismatch.
   if (sourceParts.length === 0 || expectedParts.length === 0) {
@@ -145,6 +186,12 @@ export function withDuplicateReason(
 
 function isAmbiguousConfidence(confidence: DetectionConfidence): boolean {
   return confidence === 'weak'
+}
+
+/** The ordinal value of ONE source token (`第三章` → 3, `（一）` → 1, `IV` → 4). */
+export function ordinalValue(value: string): number | null {
+  const parts = extractNumberParts(value)
+  return parts.length === 1 ? parts[0] : null
 }
 
 /**

@@ -1,0 +1,14 @@
+﻿[
+    {
+        "Path":  "D:\\TyporaPluginProjects\\typora-plugin-inkchapter\\test\\vault\\runtime\\acceptance\\R105-status-error.md",
+        "Hash":  "94902BC59727700A2767D41BBB760389B7ED2E982DF06D7D87FACEC6DBDA0F82"
+    },
+    {
+        "Path":  "D:\\TyporaPluginProjects\\typora-plugin-inkchapter\\test\\vault\\runtime\\acceptance\\R105-status-normal.md",
+        "Hash":  "A3AACE1F53C8E3EAF84ECB2347E991D6F877E15F38FC6CE0A83D5C691F5EF1D1"
+    },
+    {
+        "Path":  "D:\\TyporaPluginProjects\\typora-plugin-inkchapter\\test\\vault\\fixtures\\portability\\18-comprehensive.md",
+        "Hash":  "FBBCC2F13386615E6DED86AC6B49BF4D8710034D1D32EC1FBA241847A4A8EA2D"
+    }
+]

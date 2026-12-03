@@ -1,0 +1,93 @@
+{
+  "schema": "inkchapter.release-regression-gate/v1",
+  "token": "release-1796292757807",
+  "finishedAt": "2026-12-03T10:12:54.283Z",
+  "verdict": "PASS",
+  "continuous": {
+    "executed": true,
+    "verdict": "PASS",
+    "failures": [],
+    "steps": [
+      {
+        "id": "T01-T05",
+        "status": "PASS",
+        "failed": []
+      },
+      {
+        "id": "T06",
+        "status": "PASS",
+        "failed": []
+      },
+      {
+        "id": "T07",
+        "status": "PASS",
+        "failed": []
+      },
+      {
+        "id": "T08-T11",
+        "status": "PASS",
+        "failed": []
+      },
+      {
+        "id": "T12",
+        "status": "PASS",
+        "failed": []
+      },
+      {
+        "id": "T13",
+        "status": "PASS",
+        "failed": []
+      },
+      {
+        "id": "T14-T21",
+        "status": "PASS",
+        "failed": []
+      },
+      {
+        "id": "T22-T23",
+        "status": "PASS",
+        "failed": []
+      },
+      {
+        "id": "T24-T25",
+        "status": "PASS",
+        "failed": []
+      },
+      {
+        "id": "T28",
+        "status": "PASS",
+        "failed": []
+      }
+    ],
+    "settingsIsolation": {
+      "hadDocumentOverrideBefore": false,
+      "hadDocumentOverrideAfter": false,
+      "restored": true
+    }
+  },
+  "dedicated": [],
+  "isolation": {
+    "settingsHashBefore": "EE04B91890BFB6C9361D8A98A338CA0B60CE9BB74D6BECA085D6CE719C44A80F",
+    "settingsHashAfter": "40E0437D3BB8DB4E72ED9F4F213F0C85AEC28A96B14FD7CBBACF6A48A3BA3EAB",
+    "settingsFingerprintBefore": "0D283E492AEAF653B953828E744D78E809EE646E7059F7E776078899B03ECAFA",
+    "settingsFingerprintAfterRestore": "0D283E492AEAF653B953828E744D78E809EE646E7059F7E776078899B03ECAFA",
+    "settingsLeak": false,
+    "settingsRestoredFromBackup": false,
+    "protectedFixtureHashBefore": "FBBCC2F13386615E6DED86AC6B49BF4D8710034D1D32EC1FBA241847A4A8EA2D",
+    "protectedFixtureHashAfter": "FBBCC2F13386615E6DED86AC6B49BF4D8710034D1D32EC1FBA241847A4A8EA2D",
+    "protectedFixtureUnchanged": true
+  },
+  "build": {
+    "projectMainJsSha256": "C8097AF111CDCF5F0ADC7222F588482C262250DCBE60564F6986388444E2CBBE",
+    "installedMainJsSha256": "C8097AF111CDCF5F0ADC7222F588482C262250DCBE60564F6986388444E2CBBE",
+    "actualLoadedMainJsSha256": "C8097AF111CDCF5F0ADC7222F588482C262250DCBE60564F6986388444E2CBBE",
+    "buildMatchesInstall": true,
+    "installMatchesLoaded": true
+  },
+  "gates": {
+    "RELEASE_CONTINUOUS_REGRESSION_FAILURES": 0,
+    "TEST_SETTINGS_LEAK_COUNT": 0,
+    "ORIGINAL_FIXTURE_MUTATION_COUNT": 0,
+    "FINAL_RUNTIME_BUILD_MISMATCH_COUNT": 0
+  }
+}

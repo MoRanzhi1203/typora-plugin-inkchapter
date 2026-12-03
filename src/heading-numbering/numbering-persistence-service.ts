@@ -34,6 +34,7 @@ import {
   resolveNumberingPersistenceSettings,
   withDocumentOwnership,
   withNumberingPersistenceSettings,
+  withoutNumberingPersistenceDocumentOverride,
   type NumberingPersistenceConfig,
 } from './numbering-persistence-settings'
 
@@ -137,6 +138,11 @@ export class NumberingPersistenceService {
 
   // ── settings ───────────────────────────────────────────
 
+  /** R130/R137 — read-only active document key (acceptance provenance). */
+  getDocumentKey(): string | null {
+    return this.deps.getDocumentKey() ?? null
+  }
+
   getConfig(): NumberingPersistenceConfig {
     return normalizeNumberingPersistenceConfig(
       this.deps.settings.get(NUMBERING_PERSISTENCE_SETTINGS_KEY as keyof InkChapterSettings),
@@ -145,6 +151,26 @@ export class NumberingPersistenceService {
 
   getSettings(): NumberingPersistenceSettings {
     return resolveNumberingPersistenceSettings(this.getConfig(), this.deps.getDocumentKey())
+  }
+
+  /** R114 — does the ACTIVE document carry its own settings override? */
+  hasDocumentOverride(): boolean {
+    const documentKey = this.deps.getDocumentKey()
+    if (!documentKey) return false
+    return this.getConfig().documentOverrides[documentKey] != null
+  }
+
+  /**
+   * R114 — restore isolation: delete the ACTIVE document's override instead of
+   * writing the resolved values back as a new override. Acceptance uses this in
+   * its cleanup so a test run can never leave a permanent document-level patch.
+   */
+  clearDocumentOverride(): void {
+    const documentKey = this.deps.getDocumentKey()
+    if (!documentKey) return
+    const next = withoutNumberingPersistenceDocumentOverride(this.getConfig(), documentKey)
+    this.deps.settings.set(NUMBERING_PERSISTENCE_SETTINGS_KEY as keyof InkChapterSettings, next as never)
+    this.notifyListeners()
   }
 
   isSourceMode(): boolean {

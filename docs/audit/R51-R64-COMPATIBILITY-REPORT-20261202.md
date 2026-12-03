@@ -47,7 +47,7 @@
 | 文件 | 修改 |
 |---|---|
 | `src/heading-numbering/heading-number-source-scanner.ts` | `isVersionLikeNumberText(text, expectedLabel)`：同深度（段数相同）的疑似编号一律视为章节号，`4.11` → 结构化识别 → `NUMBER_SEQUENCE_MISMATCH`；只有深度不同且含 ≥10 分量（`3.14`、`1.21.4`）才保持弱候选 |
-| `src/heading-numbering/heading-number-source-mask.ts` | 遮罩扫描传入 `expectedLabel`，`4.11 / 4.1` 会规划遮罩并隐藏错误前缀 |
+| `src/heading-numbering/heading-number-source-mask.ts` | 遮罩扫描传入 `expectedLabel`，`4.11 / 4.1` 会规划遮罩并隐藏错误前缀 | <!-- historical-path -->
 | `src/heading-numbering/heading-number-persistence.ts` | 新增 `autoRepairMismatch` 选项；`adaptive` 的自动保存/编辑同步只诊断、不覆盖用户写错的编号；`adopt/replace` 与显式命令保持自动修复 |
 | `src/heading-numbering/numbering-persistence-service.ts` | `runSync` 对 `auto-edit` / `save` 触发且 policy 为 `adaptive` 时传 `autoRepairMismatch: false` |
 | `src/document-utilities/document-diagnostics.ts` | `headingNumberDiagnosticTitle(code, reasons)`：诊断标题按结构化原因具体化（顺序错误 / 层级不足 / 父级错误 / …） |

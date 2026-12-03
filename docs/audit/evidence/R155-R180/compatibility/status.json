@@ -1,0 +1,10 @@
+{
+  "schema": "inkchapter.r155-r180.compatibility/v1",
+  "standardMarkdown": "PASS（持久化编号为普通文本，磁盘源文件已核实无重复）",
+  "noPluginTypora": "NOT_VERIFIED",
+  "vscode": "NOT_VERIFIED",
+  "obsidian": "NOT_VERIFIED",
+  "pandoc": "NOT_VERIFIED",
+  "wordTemplate": "NOT_VERIFIED",
+  "wordFormula": "NOT_VERIFIED"
+}

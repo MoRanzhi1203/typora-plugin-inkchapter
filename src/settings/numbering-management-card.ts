@@ -129,7 +129,9 @@ export function renderNumberingManagementCard(deps: NumberingManagementCardDeps)
     persistence.setSettings({ syncTiming: value as HeadingNumberSyncTiming }, 'document')
     deps.rerender?.()
   })
-  addCheckbox(controls, '源码已有编号时不再叠加投影', settings.dedupeProjectedNumbers, checked => {
+  // R132 — adaptive already adopts a reliable source number by contract; this
+  // switch only coordinates legacy / external number sources.
+  addCheckbox(controls, '与外部/历史编号来源去重（adaptive 已默认接管源码编号）', settings.dedupeProjectedNumbers, checked => {
     persistence.setSettings({ dedupeProjectedNumbers: checked }, 'document')
     deps.rerender?.()
   })

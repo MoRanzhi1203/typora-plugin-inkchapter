@@ -1,0 +1,410 @@
+{
+  "schema": "inkchapter.user-runtime/v1",
+  "requestToken": "r181-active-1796301525464",
+  "startedAt": "2026-12-03T12:38:48.888Z",
+  "finishedAt": "2026-12-03T12:39:19.134Z",
+  "documentPath": "D:\\TyporaPluginProjects\\typora-plugin-inkchapter\\test\\vault\\fixtures\\portability\\18-comprehensive.md",
+  "document": "runtime/acceptance/R105-status-error.user-runtime.md",
+  "mode": "error",
+  "window": {
+    "title": "Typora",
+    "href": "typora://app/typemark/window.html",
+    "initializationCount": 1,
+    "activeFilePath": "D:\\TyporaPluginProjects\\typora-plugin-inkchapter\\test\\vault\\fixtures\\portability\\18-comprehensive.md"
+  },
+  "settings": {
+    "raw": {
+      "schemaVersion": 1,
+      "global": {
+        "storageMode": "render",
+        "syncTiming": "manual",
+        "dedupeProjectedNumbers": true,
+        "existingNumberPolicy": "adaptive",
+        "adaptiveNumberingStyle": "plugin"
+      },
+      "documentOverrides": {},
+      "ownership": {
+        "runtime/acceptance/Numbering-R08-Runtime-Acceptance.md": {
+          "1|root|文档#0": {
+            "identity": "1|root|文档#0",
+            "ownership": "none",
+            "numberText": "",
+            "updatedAt": 1796292623017
+          },
+          "2|1|root|文档#0|章节一#0": {
+            "identity": "2|1|root|文档#0|章节一#0",
+            "ownership": "adopted",
+            "numberText": "1.",
+            "updatedAt": 1796292623017
+          },
+          "2|1|root|文档#0|章节二#0": {
+            "identity": "2|1|root|文档#0|章节二#0",
+            "ownership": "adopted",
+            "numberText": "2.",
+            "updatedAt": 1796292623017
+          },
+          "2|1|root|文档#0|章节三#0": {
+            "identity": "2|1|root|文档#0|章节三#0",
+            "ownership": "adopted",
+            "numberText": "3.",
+            "updatedAt": 1796292623017
+          },
+          "2|1|root|文档#0|2026年研究结果#0": {
+            "identity": "2|1|root|文档#0|2026年研究结果#0",
+            "ownership": "adopted",
+            "numberText": "4.",
+            "updatedAt": 1796292623017
+          },
+          "3|2|1|root|文档#0|2026年研究结果#0|3d模型分析#0": {
+            "identity": "3|2|1|root|文档#0|2026年研究结果#0|3d模型分析#0",
+            "ownership": "adopted",
+            "numberText": "4.1",
+            "updatedAt": 1796292623017
+          },
+          "3|2|1|root|文档#0|2026年研究结果#0|python3.12环境#0": {
+            "identity": "3|2|1|root|文档#0|2026年研究结果#0|python3.12环境#0",
+            "ownership": "adopted",
+            "numberText": "4.2",
+            "updatedAt": 1796292623017
+          }
+        },
+        "runtime/acceptance/Release-Regression-Run.md": {
+          "1|root|墨章综合兼容性验收#0": {
+            "identity": "1|root|墨章综合兼容性验收#0",
+            "ownership": "none",
+            "numberText": "",
+            "updatedAt": 1796292765814
+          },
+          "2|1|root|墨章综合兼容性验收#0|研究背景#0": {
+            "identity": "2|1|root|墨章综合兼容性验收#0|研究背景#0",
+            "ownership": "adopted",
+            "numberText": "1.",
+            "updatedAt": 1796292765814
+          },
+          "2|1|root|墨章综合兼容性验收#0|数据说明#0": {
+            "identity": "2|1|root|墨章综合兼容性验收#0|数据说明#0",
+            "ownership": "adopted",
+            "numberText": "2.",
+            "updatedAt": 1796292765814
+          },
+          "3|2|1|root|墨章综合兼容性验收#0|数据说明#0|原始数据#0": {
+            "identity": "3|2|1|root|墨章综合兼容性验收#0|数据说明#0|原始数据#0",
+            "ownership": "adopted",
+            "numberText": "2.1",
+            "updatedAt": 1796292765814
+          },
+          "3|2|1|root|墨章综合兼容性验收#0|数据说明#0|数据处理#0": {
+            "identity": "3|2|1|root|墨章综合兼容性验收#0|数据说明#0|数据处理#0",
+            "ownership": "adopted",
+            "numberText": "2.2",
+            "updatedAt": 1796292765814
+          },
+          "2|1|root|墨章综合兼容性验收#0|模型建立#0": {
+            "identity": "2|1|root|墨章综合兼容性验收#0|模型建立#0",
+            "ownership": "adopted",
+            "numberText": "3.",
+            "updatedAt": 1796292765814
+          },
+          "2|1|root|墨章综合兼容性验收#0|2026年研究结果#0": {
+            "identity": "2|1|root|墨章综合兼容性验收#0|2026年研究结果#0",
+            "ownership": "adopted",
+            "numberText": "4.",
+            "updatedAt": 1796292765814
+          },
+          "3|2|1|root|墨章综合兼容性验收#0|2026年研究结果#0|3d模型分析#0": {
+            "identity": "3|2|1|root|墨章综合兼容性验收#0|2026年研究结果#0|3d模型分析#0",
+            "ownership": "inkchapter",
+            "numberText": "4.1",
+            "updatedAt": 1796292765814
+          },
+          "3|2|1|root|墨章综合兼容性验收#0|2026年研究结果#0|python3.12环境#0": {
+            "identity": "3|2|1|root|墨章综合兼容性验收#0|2026年研究结果#0|python3.12环境#0",
+            "ownership": "adopted",
+            "numberText": "4.2",
+            "updatedAt": 1796292765814
+          }
+        }
+      }
+    },
+    "resolved": {
+      "storageMode": "render",
+      "existingNumberPolicy": "adaptive",
+      "adaptiveNumberingStyle": "plugin",
+      "dedupeProjectedNumbers": true,
+      "syncTiming": "manual"
+    },
+    "documentOverride": null,
+    "hadDocumentOverride": false,
+    "headingSettingsEnabled": true,
+    "documentKey": "fixtures/portability/18-comprehensive.md",
+    "settingsRevision": null
+  },
+  "presence": {
+    "state": "ACTIVE",
+    "hasActiveDocument": true,
+    "documentKey": "fixtures/portability/18-comprehensive.md",
+    "activeFilePath": "D:\\TyporaPluginProjects\\typora-plugin-inkchapter\\test\\vault\\fixtures\\portability\\18-comprehensive.md"
+  },
+  "headings": [
+    {
+      "index": 0,
+      "line": null,
+      "text": "墨章兼容性测试文档",
+      "className": "md-end-block md-heading inkchapter-heading-align-left",
+      "gapAttr": null,
+      "pseudoBefore": "",
+      "numberAttr": null,
+      "outerHtml": "<h1 cid=\"n0\" mdtype=\"heading\" contenteditable=\"true\" class=\"md-end-block md-heading inkchapter-heading-align-left\"><span md-inline=\"plain\" class=\"md-plain\">墨章兼容性测试文档</span></h1>",
+      "sourceNumber": null,
+      "sourceNumberConfidence": null,
+      "sourceTitle": null,
+      "paintedNumber": null,
+      "provenance": "NONE",
+      "duplicateVisible": false
+    },
+    {
+      "index": 1,
+      "line": null,
+      "text": "1. 研究背景",
+      "className": "md-end-block md-heading inkchapter-heading-align-left",
+      "gapAttr": null,
+      "pseudoBefore": "",
+      "numberAttr": null,
+      "outerHtml": "<h2 cid=\"n3\" mdtype=\"heading\" contenteditable=\"true\" class=\"md-end-block md-heading inkchapter-heading-align-left\"><span md-inline=\"plain\" class=\"md-plain\">1. 研究背景</span></h2>",
+      "sourceNumber": "1",
+      "sourceNumberConfidence": "structural",
+      "sourceTitle": "研究背景",
+      "paintedNumber": null,
+      "provenance": "NONE",
+      "duplicateVisible": false
+    },
+    {
+      "index": 2,
+      "line": null,
+      "text": "2. 数据说明",
+      "className": "md-end-block md-heading inkchapter-heading-align-left",
+      "gapAttr": null,
+      "pseudoBefore": "",
+      "numberAttr": null,
+      "outerHtml": "<h2 cid=\"n5\" mdtype=\"heading\" contenteditable=\"true\" class=\"md-end-block md-heading inkchapter-heading-align-left\"><span md-inline=\"plain\" class=\"md-plain\">2. 数据说明</span></h2>",
+      "sourceNumber": "2",
+      "sourceNumberConfidence": "structural",
+      "sourceTitle": "数据说明",
+      "paintedNumber": null,
+      "provenance": "NONE",
+      "duplicateVisible": false
+    },
+    {
+      "index": 3,
+      "line": null,
+      "text": "2.1 原始数据",
+      "className": "md-end-block md-heading inkchapter-heading-align-left",
+      "gapAttr": null,
+      "pseudoBefore": "",
+      "numberAttr": null,
+      "outerHtml": "<h3 cid=\"n6\" mdtype=\"heading\" contenteditable=\"true\" class=\"md-end-block md-heading inkchapter-heading-align-left\"><span md-inline=\"plain\" class=\"md-plain\">2.1 原始数据</span></h3>",
+      "sourceNumber": "2.1",
+      "sourceNumberConfidence": "structural",
+      "sourceTitle": "原始数据",
+      "paintedNumber": null,
+      "provenance": "NONE",
+      "duplicateVisible": false
+    },
+    {
+      "index": 4,
+      "line": null,
+      "text": "2.2 数据处理",
+      "className": "md-end-block md-heading inkchapter-heading-align-left",
+      "gapAttr": null,
+      "pseudoBefore": "",
+      "numberAttr": null,
+      "outerHtml": "<h3 cid=\"n21\" mdtype=\"heading\" contenteditable=\"true\" class=\"md-end-block md-heading inkchapter-heading-align-left\"><span md-inline=\"plain\" class=\"md-plain\">2.2 数据处理</span></h3>",
+      "sourceNumber": "2.2",
+      "sourceNumberConfidence": "structural",
+      "sourceTitle": "数据处理",
+      "paintedNumber": null,
+      "provenance": "NONE",
+      "duplicateVisible": false
+    },
+    {
+      "index": 5,
+      "line": null,
+      "text": "3. 模型建立",
+      "className": "md-end-block md-heading inkchapter-heading-align-left",
+      "gapAttr": null,
+      "pseudoBefore": "",
+      "numberAttr": null,
+      "outerHtml": "<h2 cid=\"n24\" mdtype=\"heading\" contenteditable=\"true\" class=\"md-end-block md-heading inkchapter-heading-align-left\"><span md-inline=\"plain\" class=\"md-plain\">3. 模型建立</span></h2>",
+      "sourceNumber": "3",
+      "sourceNumberConfidence": "structural",
+      "sourceTitle": "模型建立",
+      "paintedNumber": null,
+      "provenance": "NONE",
+      "duplicateVisible": false
+    },
+    {
+      "index": 6,
+      "line": null,
+      "text": "4. 2026年研究结果",
+      "className": "md-end-block md-heading inkchapter-heading-align-left",
+      "gapAttr": null,
+      "pseudoBefore": "",
+      "numberAttr": null,
+      "outerHtml": "<h2 cid=\"n26\" mdtype=\"heading\" contenteditable=\"true\" class=\"md-end-block md-heading inkchapter-heading-align-left\"><span md-inline=\"plain\" class=\"md-plain\">4. 2026年研究结果</span></h2>",
+      "sourceNumber": "4",
+      "sourceNumberConfidence": "structural",
+      "sourceTitle": "2026年研究结果",
+      "paintedNumber": null,
+      "provenance": "NONE",
+      "duplicateVisible": false
+    },
+    {
+      "index": 7,
+      "line": null,
+      "text": "4.1 3D模型分析",
+      "className": "md-end-block md-heading inkchapter-heading-align-left",
+      "gapAttr": null,
+      "pseudoBefore": "",
+      "numberAttr": null,
+      "outerHtml": "<h3 cid=\"n27\" mdtype=\"heading\" contenteditable=\"true\" class=\"md-end-block md-heading inkchapter-heading-align-left\"><span md-inline=\"plain\" class=\"md-plain\">4.1 3D模型分析</span></h3>",
+      "sourceNumber": "4.1",
+      "sourceNumberConfidence": "structural",
+      "sourceTitle": "3D模型分析",
+      "paintedNumber": null,
+      "provenance": "NONE",
+      "duplicateVisible": false
+    },
+    {
+      "index": 8,
+      "line": null,
+      "text": "4.2 Python 3.12 环境",
+      "className": "md-end-block md-heading inkchapter-heading-align-left",
+      "gapAttr": null,
+      "pseudoBefore": "",
+      "numberAttr": null,
+      "outerHtml": "<h3 cid=\"n30\" mdtype=\"heading\" contenteditable=\"true\" class=\"md-end-block md-heading inkchapter-heading-align-left\"><span md-inline=\"plain\" class=\"md-plain\">4.2 Python 3.12 环境</span></h3>",
+      "sourceNumber": "4.2",
+      "sourceNumberConfidence": "structural",
+      "sourceTitle": "Python 3.12 环境",
+      "paintedNumber": null,
+      "provenance": "NONE",
+      "duplicateVisible": false
+    }
+  ],
+  "diagnostics": {
+    "codes": [],
+    "titlesByCode": {},
+    "numberingLines": [],
+    "badHeadingLine": null,
+    "badHeadingTitle": null,
+    "badHeadingReasons": [],
+    "badHeadingFixAvailable": false,
+    "fixLine": null,
+    "detectedNumber": null
+  },
+  "status": {
+    "code": "GREEN",
+    "text": "检测通过",
+    "backgroundColor": "rgb(64, 144, 107)",
+    "errorCount": 0,
+    "warningCount": 0,
+    "hintCount": 0
+  },
+  "markdown": "# 墨章兼容性测试文档\n\n[TOC]\n\n## 1. 研究背景\n\n这是一段普通正文，包含**加粗文本**、*斜体文本*、`行内代码`和行内公式 $a+b=c$。\n\n## 2. 数据说明\n\n### 2.1 原始数据\n\n表 2-1 数据字段说明\n\n| 字段 | 类型 | 说明 |\n|------|------|------|\n| id | int | 主键 |\n| value | float | 数值 |\n\n### 2.2 数据处理\n\n代码 2-1 数据读取\n\n```python\ndef load():\n    return \"data\"\n```\n\n## 3. 模型建立\n\n$$\ny=ax+b\n$$\n\n## 4. 2026年研究结果\n\n### 4.1 3D模型分析\n\n![模型处理流程](../../assets/image-20261103215400185.png)\n\n图 4-1 模型处理流程\n\n### 4.2 Python 3.12 环境\n\n此处包含正常的版本号和技术名称。返回[研究背景](#1-研究背景)查看上下文。\n",
+  "gates": {
+    "SOURCE_NUMBER_DUPLICATE_PROJECTION_COUNT": 0,
+    "HEADING_VISIBLE_DUPLICATE_NUMBER_COUNT": 0,
+    "VISIBLE_DUPLICATE_NUMBER_WITHOUT_PROVENANCE_COUNT": 0,
+    "FINAL_USER_RUNTIME_DUPLICATE_NUMBER_COUNT": 0,
+    "FINAL_USER_RUNTIME_SETTINGS_OVERRIDE_COUNT": 0,
+    "FINAL_USER_RUNTIME_COLOR_MISMATCH_COUNT": 0,
+    "ADAPTIVE_CONFIRMED_SOURCE_WITH_PROJECTION_COUNT": 0,
+    "INVALID_SOURCE_NUMBER_EXTRA_PROJECTION_COUNT": 0,
+    "CORRECT_SOURCE_NUMBER_FALSE_CONFLICT_COUNT": 0,
+    "INVALID_SOURCE_NUMBER_MISSED_DIAGNOSTIC_COUNT": 1,
+    "SAFE_HEADING_ERROR_WITHOUT_FIX_BUTTON_COUNT": 1,
+    "FINAL_USER_RUNTIME_FALSE_CONFLICT_COUNT": 0,
+    "FINAL_USER_RUNTIME_MISSED_DIAGNOSTIC_COUNT": 1
+  },
+  "assertions": [
+    {
+      "id": "headings-detected",
+      "ok": true,
+      "detail": "9"
+    },
+    {
+      "id": "settings-adaptive",
+      "ok": true,
+      "detail": "{\"storageMode\":\"render\",\"existingNumberPolicy\":\"adaptive\",\"adaptiveNumberingStyle\":\"plugin\",\"dedupeProjectedNumbers\":true,\"syncTiming\":\"manual\"}"
+    },
+    {
+      "id": "no-user-document-override",
+      "ok": true,
+      "detail": "null"
+    },
+    {
+      "id": "adaptive-independent-of-dedupe",
+      "ok": true,
+      "detail": "dedupe=true"
+    },
+    {
+      "id": "h1-title-unnumbered",
+      "ok": true,
+      "detail": "墨章兼容性测试文档"
+    },
+    {
+      "id": "numbered-headings-have-source",
+      "ok": true,
+      "detail": "1. 研究背景=>1 | 2. 数据说明=>2 | 2.1 原始数据=>2.1 | 2.2 数据处理=>2.2 | 3. 模型建立=>3 | 4. 2026年研究结果=>4 | 4.1 3D模型分析=>4.1 | 4.2 Python 3.12 环境=>4.2"
+    },
+    {
+      "id": "correct-headings-paint-source-only",
+      "ok": true,
+      "detail": "none"
+    },
+    {
+      "id": "invalid-heading-no-extra-projection",
+      "ok": true,
+      "detail": "4.1 3D模型分析 +none"
+    },
+    {
+      "id": "invalid-heading-diagnostic",
+      "ok": false,
+      "detail": "line=none lines=none"
+    },
+    {
+      "id": "invalid-heading-structured-title",
+      "ok": false,
+      "detail": "none"
+    },
+    {
+      "id": "invalid-heading-sequence-reason",
+      "ok": false,
+      "detail": "none"
+    },
+    {
+      "id": "invalid-heading-fix-available",
+      "ok": false,
+      "detail": "none"
+    },
+    {
+      "id": "no-false-conflict-on-correct-headings",
+      "ok": true,
+      "detail": "none"
+    },
+    {
+      "id": "status-red",
+      "ok": false,
+      "detail": "GREEN 检测通过"
+    },
+    {
+      "id": "status-unchecked-free",
+      "ok": true,
+      "detail": "GREEN"
+    }
+  ],
+  "verdict": "FAIL",
+  "notes": [
+    "GATE_NONZERO=INVALID_SOURCE_NUMBER_MISSED_DIAGNOSTIC_COUNT:1,SAFE_HEADING_ERROR_WITHOUT_FIX_BUTTON_COUNT:1,FINAL_USER_RUNTIME_MISSED_DIAGNOSTIC_COUNT:1"
+  ]
+}

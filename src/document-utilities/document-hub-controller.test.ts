@@ -132,7 +132,7 @@ describe('V5.2 collapsed status square', () => {
     expect(el.style.border).toBe('')
     const square = mountEl.querySelector('.inkchapter-doc-status__square') as HTMLElement
     expect(square).not.toBeNull()
-    expect(square.style.backgroundColor).toBe('rgb(210, 77, 87)')
+    expect(square.style.backgroundColor).toBe('rgb(199, 83, 94)')
   })
 
   it('keeps the lock frame neutral + color-stable', () => {
@@ -144,7 +144,7 @@ describe('V5.2 collapsed status square', () => {
     const frame = mountEl.querySelector('.inkchapter-doc-status__lock-frame') as HTMLElement
     expect(frame.style.borderColor.toLowerCase()).toBe('currentcolor')
     const square = mountEl.querySelector('.inkchapter-doc-status__square') as HTMLElement
-    expect(square.style.backgroundColor).toBe('rgb(210, 77, 87)')
+    expect(square.style.backgroundColor).toBe('rgb(199, 83, 94)')
   })
 
   it('does not mark the document locked on focus', () => {
@@ -432,7 +432,7 @@ describe('V5.2 diagnostics list (no summary page)', () => {
     expect(panel(controller).textContent).not.toContain('未发现问题')
   })
 
-  it('unchecked/unknown document says 未检查 instead of claiming a clean scan', () => {
+  it('unchecked/unknown document says 未检测 instead of claiming a clean scan', () => {
     const { controller } = mount()
     controller.update(
       buildDocumentStatusView({ ...FACTS, hasProjection: false }, false),
@@ -440,17 +440,17 @@ describe('V5.2 diagnostics list (no summary page)', () => {
     )
     status(controller).click()
     vi.advanceTimersByTime(300)
-    expect(panel(controller).textContent).toContain('未检查')
+    expect(panel(controller).textContent).toContain('未检测')
     expect(panel(controller).textContent).not.toContain('未发现问题')
     expect(panel(controller).querySelectorAll('.inkchapter-doc-expand__diag')).toHaveLength(0)
   })
 
-  it('shows an empty state when the snapshot has no diagnostics', () => {
+  it('shows 检测通过 when the snapshot has no diagnostics', () => {
     const { controller } = mount()
     controller.update(buildDocumentStatusView({ ...FACTS, errorCount: 0, warningCount: 0 }, false), model(false, IMAGE, []))
     status(controller).click()
     vi.advanceTimersByTime(300)
-    expect(panel(controller).textContent).toContain('未发现问题')
+    expect(panel(controller).textContent).toContain('检测通过')
     expect(panel(controller).querySelectorAll('.inkchapter-doc-expand__diag')).toHaveLength(0)
   })
 })
@@ -556,8 +556,8 @@ describe('V5.2 Fluent Compact visual contract', () => {
     expect(rootBody).toContain('--ink-doc-loc: #737b86')
     expect(rootBody).toContain('--ink-doc-selection: #f1f2f4')
     expect(rootBody).toContain('--ink-doc-hover: #f7f8fa')
-    expect(rootBody).toContain('--ink-doc-warning: #d49a26')
-    expect(rootBody).toContain('--ink-doc-error: #d24d57')
+    expect(rootBody).toContain('--ink-doc-warning: #d49c24')
+    expect(rootBody).toContain('--ink-doc-error: #c7535e')
     expect(rootBody).toContain('--ink-doc-success: #2f986d')
     expect(rootBody).toContain('--ink-doc-hint: #66869f')
     expect(rootBody).toContain('--ink-doc-radius: 6px')

@@ -1,0 +1,13 @@
+{
+  "typecheck": "PASS",
+  "unitTests": {
+    "files": 385,
+    "passed": 6519,
+    "failed": 0
+  },
+  "docsVerify": "PASS",
+  "accepts": {
+    "numbering": "PASS",
+    "cross-document": "PASS"
+  }
+}

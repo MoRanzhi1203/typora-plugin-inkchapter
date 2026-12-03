@@ -1,0 +1,9 @@
+{
+  "schema": "inkchapter.cdp-window-audit/v1",
+  "capturedAt": "2026-12-03T09:53:13.280Z",
+  "endpoint": "http://127.0.0.1:9222",
+  "browser": "Chrome/112.0.5615.87",
+  "pageCount": 0,
+  "targets": [],
+  "audits": []
+}

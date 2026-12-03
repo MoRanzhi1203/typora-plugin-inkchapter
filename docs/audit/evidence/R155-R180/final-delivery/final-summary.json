@@ -1,0 +1,60 @@
+{
+  "schema": "inkchapter.r155-r180.final-delivery/v1",
+  "finishedAt": "2026-12-03T10:16:49.387Z",
+  "build": {
+    "projectMainJsSha256": "C8097AF111CDCF5F0ADC7222F588482C262250DCBE60564F6986388444E2CBBE",
+    "installedMainJsSha256": "C8097AF111CDCF5F0ADC7222F588482C262250DCBE60564F6986388444E2CBBE"
+  },
+  "crossDocumentGate": {
+    "CROSS_DOCUMENT_PROBE_COUNT": 4,
+    "CROSS_DOCUMENT_PROBE_FAILED_COUNT": 0,
+    "CROSS_DOCUMENT_CLEAN_NUMBERING_ERROR_COUNT": 0,
+    "CROSS_DOCUMENT_SOURCE_NUMBER_DUPLICATE_COUNT": 0,
+    "CROSS_DOCUMENT_STATUS_COLOR_MISMATCH_COUNT": 0,
+    "SAME_CONTENT_DIFFERENT_PATH_BEHAVIOR_MISMATCH_COUNT": 0,
+    "ORIGINAL_R105_ERROR_DOCUMENT_FAILURE_COUNT": 0
+  },
+  "crossDocumentVerdict": "PASS",
+  "probeSummary": [
+    {
+      "label": "doc-comprehensive",
+      "document": "fixtures/portability/18-comprehensive.md",
+      "mode": "clean",
+      "status": "GREEN",
+      "duplicates": 0,
+      "numberingLines": [],
+      "verdict": "PASS"
+    },
+    {
+      "label": "doc-normal",
+      "document": "runtime/acceptance/R105-status-normal.md",
+      "mode": "clean",
+      "status": "GREEN",
+      "duplicates": 0,
+      "numberingLines": [],
+      "verdict": "PASS"
+    },
+    {
+      "label": "doc-error-original",
+      "document": "runtime/acceptance/R105-status-error.md",
+      "mode": "error",
+      "status": "RED",
+      "duplicates": 0,
+      "numberingLines": [
+        21
+      ],
+      "verdict": "PASS"
+    },
+    {
+      "label": "doc-error-copy",
+      "document": "runtime/acceptance/R105-status-error.user-runtime.md",
+      "mode": "error",
+      "status": "RED",
+      "duplicates": 0,
+      "numberingLines": [
+        21
+      ],
+      "verdict": "PASS"
+    }
+  ]
+}

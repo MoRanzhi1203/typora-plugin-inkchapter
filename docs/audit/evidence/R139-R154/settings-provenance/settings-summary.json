@@ -1,0 +1,65 @@
+{
+  "schema": "inkchapter.r139.settings-provenance/v1",
+  "probes": [
+    {
+      "label": "doc-comprehensive",
+      "document": "fixtures/portability/18-comprehensive.md",
+      "mode": "clean",
+      "documentKey": "fixtures/portability/18-comprehensive.md",
+      "resolved": {
+        "storageMode": "render",
+        "existingNumberPolicy": "adaptive",
+        "adaptiveNumberingStyle": "plugin",
+        "dedupeProjectedNumbers": true,
+        "syncTiming": "manual"
+      },
+      "hadDocumentOverride": false,
+      "documentOverride": null
+    },
+    {
+      "label": "doc-normal",
+      "document": "runtime/acceptance/R105-status-normal.md",
+      "mode": "clean",
+      "documentKey": "runtime/acceptance/R105-status-normal.md",
+      "resolved": {
+        "storageMode": "render",
+        "existingNumberPolicy": "adaptive",
+        "adaptiveNumberingStyle": "plugin",
+        "dedupeProjectedNumbers": true,
+        "syncTiming": "manual"
+      },
+      "hadDocumentOverride": false,
+      "documentOverride": null
+    },
+    {
+      "label": "doc-error-original",
+      "document": "runtime/acceptance/R105-status-error.md",
+      "mode": "error",
+      "documentKey": "runtime/acceptance/R105-status-error.md",
+      "resolved": {
+        "storageMode": "render",
+        "existingNumberPolicy": "adaptive",
+        "adaptiveNumberingStyle": "plugin",
+        "dedupeProjectedNumbers": true,
+        "syncTiming": "manual"
+      },
+      "hadDocumentOverride": false,
+      "documentOverride": null
+    },
+    {
+      "label": "doc-error-copy",
+      "document": "runtime/acceptance/R105-status-error.user-runtime.md",
+      "mode": "error",
+      "documentKey": "runtime/acceptance/R105-status-error.user-runtime.md",
+      "resolved": {
+        "storageMode": "render",
+        "existingNumberPolicy": "adaptive",
+        "adaptiveNumberingStyle": "plugin",
+        "dedupeProjectedNumbers": true,
+        "syncTiming": "manual"
+      },
+      "hadDocumentOverride": false,
+      "documentOverride": null
+    }
+  ]
+}

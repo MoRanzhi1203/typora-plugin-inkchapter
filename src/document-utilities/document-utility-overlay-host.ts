@@ -3080,6 +3080,8 @@ export class DocumentUtilityOverlayHost {
   /** R98 — bounded first-check retry when the panel opens before reconcile committed. */
   private initialDiagnosticsCheckAt = new Map<string, number>()
   private initialDiagnosticsCheckCount = new Map<string, number>()
+  /** R108/R110 — the ONE recheck owned by the fix transaction (never held). */
+  private diagnosticAuthoritativeRecheck = false
   /** Phase 7R.3.11.8B.5 — multi-target locate cycle cursor per diagnosticId. */
   private multiTargetCursor = new Map<string, number>()
   /** V5.13-R5 §26 — the last locate transaction's target count per diagnosticId. */
@@ -3619,7 +3621,14 @@ export class DocumentUtilityOverlayHost {
           return port.setCaptionName(request)
         },
         recheck: () => {
-          try { this.diagnostics.recompute('DIAGNOSTIC_FIX_APPLIED') } catch { /* fail-open */ }
+          // R108/R110 — mark the ONE authoritative post-fix recompute so the
+          // admission gate can accept it while the transaction is still busy.
+          this.diagnosticAuthoritativeRecheck = true
+          try {
+            this.diagnostics.recompute('DIAGNOSTIC_FIX_APPLIED')
+          } finally {
+            this.diagnosticAuthoritativeRecheck = false
+          }
         },
         notify: (message) => this.showToast(message),
         getCaptionElement: (diagnostic) => diagnostic.locator?.targetElement ?? null,
@@ -3645,6 +3654,23 @@ export class DocumentUtilityOverlayHost {
    */
   requestDiagnosticsRecompute(reason = 'ASYNC_EVIDENCE_READY'): void {
     try { this.diagnostics.recompute(reason) } catch { /* fail-open */ }
+  }
+
+  /** R115 — read-only presence evidence for the acceptance runner (no side effect). */
+  getAcceptancePresenceFacts(): {
+    state: string
+    hasActiveDocument: boolean
+    documentKey: string | null
+    activeFilePath: string | null
+  } {
+    const ev = this.evaluateActiveDocumentPresence()
+    let documentKey: string | null = null
+    let activeFilePath: string | null = null
+    try {
+      documentKey = this.opts.ctx.authority.getDocumentKey() ?? null
+      activeFilePath = this.opts.ctx.authority.getActiveFilePath?.() ?? null
+    } catch { /* fail-open */ }
+    return { state: ev.presence.state, hasActiveDocument: ev.hasActiveDocument, documentKey, activeFilePath }
   }
 
   /**
@@ -3678,11 +3704,26 @@ export class DocumentUtilityOverlayHost {
       sleep,
       // R07-03 — the SAME projections the toolbar / 检测 panel render.
       readUiState: () => this.getAcceptanceUiState(),
-      // R07-02 — simulate a user edit through the SAME editor transaction.
-      writeMarkdown: (next) => {
-        const current = port.readMarkdownExact?.() ?? this.readFixSource().markdown
-        if (current == null) return false
-        return port.applyMarkdown(next, current).ok
+      // R122 — simulate a user edit through the SAME editor transaction.
+      // The editor mirror can still be settling for one frame after the previous
+      // undo/redo, so STALE_SOURCE / READBACK_MISMATCH is retried against the
+      // CURRENT buffer instead of being reported as a product failure.
+      writeMarkdown: async (next) => {
+        for (let attempt = 0; attempt < 10; attempt++) {
+          const current = port.readMarkdownExact?.() ?? this.readFixSource().markdown
+          if (current == null) return { ok: false, reason: 'NO_BUFFER' }
+          if (current === next) return { ok: true, reason: 'ALREADY_APPLIED' }
+          const result = port.applyMarkdown(next, current)
+          if (result.ok) return { ok: true, reason: 'APPLIED' }
+          if (result.reason !== 'STALE_SOURCE' && result.reason !== 'READBACK_MISMATCH') {
+            return { ok: false, reason: result.reason ?? 'REJECTED' }
+          }
+          // The whole-document reload can still be settling (the readback ran
+          // inside the same task). Give the mirror time to catch up; the next
+          // iteration accepts the buffer if the write DID land.
+          await sleep(200)
+        }
+        return { ok: false, reason: 'EDITOR_NOT_SETTLED' }
       },
       recheck: () => { try { this.diagnostics.recompute('ACCEPTANCE_RECHECK') } catch { /* fail-open */ } },
     }, options)
@@ -3768,7 +3809,7 @@ export class DocumentUtilityOverlayHost {
   private admitDiagnosticsSnapshot(
     snapshot: DocumentDiagnosticsSnapshot | null,
     source: string,
-  ): { decision: 'ADMITTED' | 'ALREADY_ADMITTED' | 'PENDING_ACTIVE_LEAF' | 'DISCARD_STALE_DIAGNOSTICS_RESULT' | 'DISCARD_PRESENCE_INACTIVE'; reason: string } {
+  ): { decision: 'ADMITTED' | 'ALREADY_ADMITTED' | 'PENDING_ACTIVE_LEAF' | 'DISCARD_STALE_DIAGNOSTICS_RESULT' | 'DISCARD_PRESENCE_INACTIVE' | 'DEFERRED_FIX_TRANSACTION'; reason: string } {
     if (!snapshot) {
       return { decision: 'DISCARD_STALE_DIAGNOSTICS_RESULT', reason: 'NULL_SNAPSHOT' }
     }
@@ -3794,6 +3835,22 @@ export class DocumentUtilityOverlayHost {
       this.lastAdmissionStaleRevisionRejected = true
       emitRuntimeAudit('DOCUMENT-UTILITY-DIAGNOSTIC-ADMISSION', { source, documentKey: snapshot.documentKey, activeDocumentKey: activeKey, revision: snapshot.revision, lastAdmittedRevision: this.lastAdmittedSnapshotRevision, sourceRevision: snapshot.sourceRevision, consumerAdmissionDecision: 'DISCARD_STALE_DIAGNOSTICS_RESULT', reason: 'STALE_REVISION' })
       return { decision: 'DISCARD_STALE_DIAGNOSTICS_RESULT', reason: 'STALE_REVISION' }
+    }
+    // R110 — a source-reload mutation can recompute a PARTIAL snapshot while
+    // the fix transaction is still running. Committing it paints a transient
+    // YELLOW/GRAY frame (RED→YELLOW→GREEN). Hold it; the transaction's OWN
+    // authoritative recheck is the only snapshot allowed to commit meanwhile.
+    if (this.diagnosticFixController?.isBusy() === true && !this.diagnosticAuthoritativeRecheck) {
+      emitRuntimeAudit('DOCUMENT-UTILITY-DIAGNOSTIC-ADMISSION', {
+        source,
+        documentKey: snapshot.documentKey,
+        activeDocumentKey: activeKey,
+        revision: snapshot.revision,
+        sourceRevision: snapshot.sourceRevision,
+        consumerAdmissionDecision: 'DEFERRED_FIX_TRANSACTION',
+        reason: 'FIX_TRANSACTION_ACTIVE',
+      })
+      return { decision: 'DEFERRED_FIX_TRANSACTION', reason: 'FIX_TRANSACTION_ACTIVE' }
     }
     const presenceEval = this.evaluateActiveDocumentPresence()
     const empty = presenceEval.presence.state === 'EMPTY'
@@ -23776,8 +23833,8 @@ export class DocumentUtilityOverlayHost {
       const entry = document.createElement('button')
       entry.type = 'button'
       entry.className = 'inkchapter-doc-toolbar__btn inkchapter-doc-toolbar__btn--diag inkchapter-toolbar-entry'
-      entry.setAttribute('aria-label', '文档检测')
-      entry.title = '文档检测'
+      entry.setAttribute('aria-label', '文档检测：未检测')
+      entry.title = '文档检测：未检测'
       const label = document.createElement('span')
       label.textContent = '文档检测'
       entry.append(label)
@@ -23789,13 +23846,13 @@ export class DocumentUtilityOverlayHost {
     // `✓ 文档检测 / 未发现问题`: the markdown came from the incremental mirror,
     // whose block structure was never verified. Show an explicit unverified
     // entry instead of any zero-count “healthy” claim.
-    if (this.snapshot?.structuralVerified === false) {
+    if (this.snapshot?.structuralVerified === false && this.snapshot?.statusVerified !== true) {
       const entry = document.createElement('button')
       entry.type = 'button'
       entry.className =
         'inkchapter-doc-toolbar__btn inkchapter-doc-toolbar__btn--diag inkchapter-toolbar-entry is-unverified'
-      entry.setAttribute('aria-label', '文档检测：结构未验证')
-      entry.title = '文档检测：结构未验证'
+      entry.setAttribute('aria-label', '文档检测：待重新检测')
+      entry.title = '文档检测：待重新检测'
       const label = document.createElement('span')
       label.textContent = '文档检测'
       entry.append(label)
@@ -23813,8 +23870,8 @@ export class DocumentUtilityOverlayHost {
       entry.type = 'button'
       entry.className =
         'inkchapter-doc-toolbar__btn inkchapter-doc-toolbar__btn--diag inkchapter-toolbar-entry is-healthy'
-      entry.setAttribute('aria-label', '文档检测：未发现问题')
-      entry.title = '文档检测：未发现问题'
+      entry.setAttribute('aria-label', '文档检测：检测通过')
+      entry.title = '文档检测：检测通过'
       const icon = document.createElement('span')
       icon.className = 'inkchapter-toolbar-segment__icon'
       setIcon(icon, 'check')
@@ -23943,7 +24000,7 @@ export class DocumentUtilityOverlayHost {
       hasDocument: documentPath != null,
       diagnosticsEnabled: true,
       checking: false,
-      structuralVerified: this.snapshot?.structuralVerified !== false,
+      structuralVerified: this.snapshot?.statusVerified ?? (this.snapshot?.structuralVerified !== false),
       hasProjection: projection.hasProjection && !noDoc,
       errorCount: noDoc ? 0 : projection.errorCount,
       warningCount: noDoc ? 0 : projection.warningCount,
@@ -25867,7 +25924,7 @@ export class DocumentUtilityOverlayHost {
       icon.className = 'inkchapter-doc-drawer__empty-icon'
       setIcon(icon, 'check')
       const label = document.createElement('span')
-      label.textContent = '未发现问题'
+      label.textContent = '检测通过'
       ok.append(icon, label)
       this.drawerListEl.appendChild(ok)
     } else if (filtered.length === 0) {
@@ -35202,19 +35259,39 @@ export class DocumentUtilityOverlayHost {
    */
   clickPanelDiagnosticFixForAcceptance(
     diagnosticId: string,
-  ): { found: boolean; visible: boolean; clicked: boolean } {
+  ): {
+    found: boolean
+    visible: boolean
+    clicked: boolean
+    rowCount?: number
+    buttonPresent?: boolean
+    admittedDiagnosticCount?: number
+    authorityDiagnosticCount?: number
+    panelPresent?: boolean
+  } {
     const hub = this.documentHub
     const mount = this.documentHubMountEl
-    if (!hub || !mount) return { found: false, visible: false, clicked: false }
+    if (!hub) return { found: false, visible: false, clicked: false, rowCount: 0 }
+    // A previous fix result panel replaces the diagnostic list; a user would
+    // close it before choosing another problem. Do the same here (test-only).
+    try { hub.closeFixPanel() } catch { /* presentation-only */ }
     try { hub.open() } catch { /* presentation-only */ }
     try { this.refreshDocumentHub() } catch { /* presentation-only */ }
-    const rows = Array.from(
-      mount.querySelectorAll<HTMLElement>('.inkchapter-doc-expand__diag[data-diagnostic-id]'),
-    )
+    // R122 — a whole-document reload can remount the overlay, leaving the cached
+    // mount reference detached. Query the LIVE overlay root, never a stale node.
+    const scope = this.root ?? mount
+    const rows = scope
+      ? Array.from(scope.querySelectorAll<HTMLElement>('.inkchapter-doc-expand__diag[data-diagnostic-id]'))
+      : []
+    const meta = {
+      admittedDiagnosticCount: this.snapshot?.diagnostics.length ?? -1,
+      authorityDiagnosticCount: this.diagnostics.getSnapshot()?.diagnostics.length ?? -1,
+      panelPresent: scope?.querySelector('.inkchapter-doc-expand__panel') != null,
+    }
     const row = rows.find(el => el.getAttribute('data-diagnostic-id') === diagnosticId) ?? null
-    if (!row) return { found: false, visible: false, clicked: false }
+    if (!row) return { found: false, visible: false, clicked: false, rowCount: rows.length, buttonPresent: false, ...meta }
     const button = row.querySelector<HTMLButtonElement>('.inkchapter-doc-expand__diag-fix')
-    if (!button) return { found: false, visible: false, clicked: false }
+    if (!button) return { found: false, visible: false, clicked: false, rowCount: rows.length, buttonPresent: false, ...meta }
     let visible = false
     try {
       const rect = button.getBoundingClientRect()
@@ -35223,9 +35300,11 @@ export class DocumentUtilityOverlayHost {
         && style.display !== 'none'
         && style.visibility !== 'hidden'
     } catch { visible = false }
-    if (!visible || button.disabled) return { found: true, visible, clicked: false }
+    if (!visible || button.disabled) {
+      return { found: true, visible, clicked: false, rowCount: rows.length, buttonPresent: true, ...meta }
+    }
     button.click()
-    return { found: true, visible, clicked: true }
+    return { found: true, visible, clicked: true, rowCount: rows.length, buttonPresent: true, ...meta }
   }
 
   isDiagnosticFixBusyForAcceptance(): boolean {

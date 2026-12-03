@@ -1,0 +1,73 @@
+{
+  "schema": "inkchapter.r139.diagnostic-status/v1",
+  "probes": [
+    {
+      "label": "doc-comprehensive",
+      "document": "fixtures/portability/18-comprehensive.md",
+      "code": "GREEN",
+      "text": "检测通过",
+      "backgroundColor": "rgb(64, 144, 107)",
+      "errorCount": 0,
+      "warningCount": 0,
+      "hintCount": 0,
+      "numberingLines": [],
+      "codes": [],
+      "titlesByCode": {},
+      "fixAvailable": false
+    },
+    {
+      "label": "doc-normal",
+      "document": "runtime/acceptance/R105-status-normal.md",
+      "code": "GREEN",
+      "text": "检测通过",
+      "backgroundColor": "rgb(64, 144, 107)",
+      "errorCount": 0,
+      "warningCount": 0,
+      "hintCount": 0,
+      "numberingLines": [],
+      "codes": [],
+      "titlesByCode": {},
+      "fixAvailable": false
+    },
+    {
+      "label": "doc-error-original",
+      "document": "runtime/acceptance/R105-status-error.md",
+      "code": "RED",
+      "text": "1 项错误",
+      "backgroundColor": "rgb(199, 83, 94)",
+      "errorCount": 1,
+      "warningCount": 0,
+      "hintCount": 0,
+      "numberingLines": [
+        21
+      ],
+      "codes": [
+        "HEADING_NUMBER_MISMATCH"
+      ],
+      "titlesByCode": {
+        "HEADING_NUMBER_MISMATCH": "标题编号顺序错误"
+      },
+      "fixAvailable": true
+    },
+    {
+      "label": "doc-error-copy",
+      "document": "runtime/acceptance/R105-status-error.user-runtime.md",
+      "code": "RED",
+      "text": "1 项错误",
+      "backgroundColor": "rgb(199, 83, 94)",
+      "errorCount": 1,
+      "warningCount": 0,
+      "hintCount": 0,
+      "numberingLines": [
+        21
+      ],
+      "codes": [
+        "HEADING_NUMBER_MISMATCH"
+      ],
+      "titlesByCode": {
+        "HEADING_NUMBER_MISMATCH": "标题编号顺序错误"
+      },
+      "fixAvailable": true
+    }
+  ]
+}

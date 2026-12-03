@@ -73,10 +73,10 @@ Markdown 源码
 | 文件 | 作用 |
 |---|---|
 | `src/heading-numbering/heading-number-validation.ts` | 结构化编号校验（VALID / MISMATCH / AMBIGUOUS / NONE 与原因码） |
-| `src/heading-numbering/heading-number-source-mask.ts` | 可逆源码遮罩规划（纯函数） |
+| `src/heading-numbering/heading-number-source-mask.ts` | 可逆源码遮罩规划（纯函数） | <!-- historical-path -->
 | `src/heading-numbering/heading-number-style-detection.ts` | 文档已有编号样式识别（自适应文档风格） |
 | `src/heading-numbering/heading-number-validation.test.ts` | 校验矩阵 11 例 |
-| `src/heading-numbering/heading-number-source-mask.test.ts` | 遮罩规划矩阵 6 例 |
+| `src/heading-numbering/heading-number-source-mask.test.ts` | 遮罩规划矩阵 6 例 | <!-- historical-path -->
 | `src/heading-numbering/heading-number-style-detection.test.ts` | 样式识别 8 例 |
 | `src/heading-numbering/numbering-formatter.test.ts` | 编号格式化 4 例 |
 | `src/heading-numbering/portability.test.ts` | Markdown 可移植性 / 跨编辑器 / 大文档回归 11 例 |

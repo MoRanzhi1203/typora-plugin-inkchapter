@@ -34,8 +34,18 @@ import {
   scanHeadingNumber,
   type ExistingHeadingNumber,
 } from './heading-number-source-scanner'
+import {
+  buildNumberStyleTemplate,
+  convertPart,
+  detectDocumentNumberStyle,
+  extractNumberParts,
+  formatLabelWithDocumentStyle,
+  type AdaptiveNumberStyleTemplate,
+  type DocumentNumberStyleProfile,
+} from './heading-number-style-detection'
 import { resolveTopVisibleLevel } from './numbering-formatter'
 import {
+  parseDecimalParts,
   validateHeadingSourceNumber,
   withDuplicateReason,
   type HeadingSourceNumberValidation,
@@ -199,6 +209,11 @@ export interface PlannedHeadingNumber {
   action: HeadingNumberAction
   /** Source-number correctness state (independent of the projection). */
   validation: HeadingSourceNumberValidation
+  /**
+   * R226 — counting scope of a LOCAL format (`第一节` under chapter 2 → `2`).
+   * Two local counters in different scopes are not duplicates.
+   */
+  scopeKey?: string
   /** Structural number the engine produced (`''` = not numbered). */
   expectedNumber: string
   /** Number the active policy treats as authoritative for this heading. */
@@ -315,7 +330,10 @@ export function planHeadingNumberPersistence(
   const planned: PlannedHeadingNumber[] = []
   const patches: HeadingNumberPatch[] = []
   const ownership: Record<string, HeadingNumberOwnershipRecord> = {}
-  const seenSourceByLevel = new Map<number, Set<string>>()
+  const seenSourceByScope = new Map<string, Set<string>>()
+  const styleProfile: DocumentNumberStyleProfile = detectDocumentNumberStyle(
+    prepared.map(item => ({ level: item.heading.level, text: item.heading.text })),
+  )
   const now = options.now ?? Date.now()
   const stats: HeadingNumberPlanStats = {
     scanned: prepared.length,
@@ -344,20 +362,27 @@ export function planHeadingNumberPersistence(
     })
     const detected = scan.first
     const previous = resolveOwnershipRecord(options.ownership, item.identity, item.title, detected)
+    // R221–R229 — infer the source grammar for THIS level so a chapter/section
+    // source is validated against its own format, not the plugin-style label.
+    const templateForLevel = styleProfile.byLevel[item.heading.level]
+      ?? (detected != null ? buildNumberStyleTemplate(detected) : null)
+    const expectedSourceLabel = formatExpectedInSourceStyle(label, templateForLevel)
+    const expectedParts = parseDecimalParts(engineLabel)
+    const scopeKey = expectedParts.length > 1 ? expectedParts.slice(0, -1).join('.') : ''
     let validation = validateHeadingSourceNumber({
       detected,
       extra: scan.extra,
       expectedLabel: label,
+      expectedSourceLabel,
     })
     if (detected) {
-      const key = `${item.heading.level}|${canonicalNumberLabel(detected.numberText)}`
-      let seen = seenSourceByLevel.get(item.heading.level)
+      let seen = seenSourceByScope.get(`${item.heading.level}|${scopeKey}`)
       if (!seen) {
         seen = new Set()
-        seenSourceByLevel.set(item.heading.level, seen)
+        seenSourceByScope.set(`${item.heading.level}|${scopeKey}`, seen)
       }
-      if (seen.has(key)) validation = withDuplicateReason(validation)
-      else seen.add(key)
+      if (seen.has(canonicalNumberLabel(detected.numberText))) validation = withDuplicateReason(validation)
+      else seen.add(canonicalNumberLabel(detected.numberText))
     }
     const plan = decideHeadingAction({
       heading: item.heading,
@@ -372,6 +397,7 @@ export function planHeadingNumberPersistence(
       options,
       featureEnabled: headingSettings.enabled === true,
     })
+    plan.scopeKey = scopeKey
 
     planned.push(plan)
     ownership[item.identity] = {
@@ -415,8 +441,27 @@ export function planHeadingNumberPersistence(
   }
 }
 
-interface DecideInput {
-  heading: SourceHeadingLine
+/**
+ * R221–R229 — render an engine label in the SOURCE grammar inferred for a level.
+ * A local grammar (`第一章` / `第一节` / `一、` / `（一）`) counts inside its
+ * parent scope, so only the LAST engine part is formatted; a hierarchical
+ * grammar reuses the full document-style formatter.
+ */
+function formatExpectedInSourceStyle(
+  label: string,
+  template: AdaptiveNumberStyleTemplate | null,
+): string | null {
+  if (label === '' || template == null) return null
+  if (template.prefix !== '' || template.suffix !== '') {
+    const parts = extractNumberParts(label)
+    if (parts.length === 0) return null
+    const last = parts[parts.length - 1]
+    return `${template.prefix}${convertPart(last, template.token)}${template.suffix}${template.trailing}`
+  }
+  return formatLabelWithDocumentStyle(label, template)
+}
+
+interface DecideInput {  heading: SourceHeadingLine
   identity: string
   title: string
   label: string

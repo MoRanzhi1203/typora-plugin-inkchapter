@@ -1,0 +1,55 @@
+{
+  "schema": "inkchapter.r155-r180.diagnostics/v1",
+  "probes": [
+    {
+      "document": "D:\\TyporaPluginProjects\\typora-plugin-inkchapter\\test\\vault\\runtime\\acceptance\\R105-status-error.md",
+      "status": {
+        "code": "RED",
+        "text": "1 项错误",
+        "backgroundColor": "rgb(199, 83, 94)",
+        "errorCount": 1,
+        "warningCount": 0,
+        "hintCount": 0
+      },
+      "numberingLines": [
+        21
+      ],
+      "titles": {
+        "HEADING_NUMBER_MISMATCH": "标题编号顺序错误"
+      },
+      "duplicates": 0,
+      "verdict": "PASS"
+    },
+    {
+      "document": "D:\\TyporaPluginProjects\\typora-plugin-inkchapter\\test\\vault\\runtime\\acceptance\\R105-status-normal.md",
+      "status": {
+        "code": "GREEN",
+        "text": "检测通过",
+        "backgroundColor": "rgb(64, 144, 107)",
+        "errorCount": 0,
+        "warningCount": 0,
+        "hintCount": 0
+      },
+      "numberingLines": [],
+      "titles": {},
+      "duplicates": 0,
+      "verdict": "PASS"
+    },
+    {
+      "document": "D:\\TyporaPluginProjects\\typora-plugin-inkchapter\\test\\vault\\fixtures\\portability\\18-comprehensive.md",
+      "status": {
+        "code": "GREEN",
+        "text": "检测通过",
+        "backgroundColor": "rgb(64, 144, 107)",
+        "errorCount": 0,
+        "warningCount": 0,
+        "hintCount": 0
+      },
+      "numberingLines": [],
+      "titles": {},
+      "duplicates": 0,
+      "verdict": "PASS"
+    }
+  ],
+  "note": "PASS requires 0 duplicate projections and the documented status colour."
+}

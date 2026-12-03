@@ -1,0 +1,86 @@
+[
+  {
+    "id": "chinese-source-recognition",
+    "label": "中文章节源码：接管真实编号、不加投影、局部「第一节」不误判",
+    "assertions": [
+      {
+        "id": "cn.headings",
+        "ok": true,
+        "detail": "7"
+      },
+      {
+        "id": "cn.no-projection",
+        "ok": true,
+        "detail": "[null,null,null,null,null,null,null]"
+      },
+      {
+        "id": "cn.chapter-source-kept",
+        "ok": true,
+        "detail": "第一章 研究背景 | 第二章 方法"
+      },
+      {
+        "id": "cn.local-section-not-duplicate",
+        "ok": true,
+        "detail": "first=2 repeat=5 sectionMismatch=false"
+      },
+      {
+        "id": "cn.valid-chapters-no-format-error",
+        "ok": true,
+        "detail": "none"
+      },
+      {
+        "id": "cn.bad-chapter-diagnosed",
+        "ok": true,
+        "detail": "line=13 codes=HEADING_NUMBER_MISMATCH"
+      },
+      {
+        "id": "cn.bad-chapter-not-version",
+        "ok": true,
+        "detail": "NUMBER_SEQUENCE_MISMATCH"
+      },
+      {
+        "id": "cn.no-auto-conflict",
+        "ok": true,
+        "detail": "DOCUMENT_HEADINGS_ONLY_NO_BODY,HEADING_NUMBER_MISMATCH"
+      }
+    ],
+    "status": "PASS"
+  },
+  {
+    "id": "chinese-format-generation",
+    "label": "中文章节格式：无编号标题按「第一章 / 第一节」生成",
+    "assertions": [
+      {
+        "id": "gen.chapter-one",
+        "ok": true,
+        "detail": "第一章"
+      },
+      {
+        "id": "gen.section-one",
+        "ok": true,
+        "detail": "第一节"
+      },
+      {
+        "id": "gen.chapter-two",
+        "ok": true,
+        "detail": "第二章"
+      },
+      {
+        "id": "gen.section-restarts",
+        "ok": true,
+        "detail": "第一节"
+      },
+      {
+        "id": "gen.no-diagnostics",
+        "ok": true,
+        "detail": "none"
+      },
+      {
+        "id": "gen.status-green",
+        "ok": true,
+        "detail": "{\"code\":\"HINT\",\"text\":\"检测通过 · 1 项提示\",\"backgroundColor\":\"rgb(64, 144, 107)\",\"errorCount\":0,\"warningCount\":0,\"hintCount\":1}"
+      }
+    ],
+    "status": "PASS"
+  }
+]

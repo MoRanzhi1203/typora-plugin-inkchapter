@@ -58,6 +58,17 @@ test/vault/runtime/acceptance/Blank-Line-R06-Runtime-Acceptance.md
 test/vault/runtime/acceptance/acceptance-request.json
 test/vault/runtime/acceptance/acceptance-last-run.json
 
+# R08–R236 — generated acceptance run copies / request / report / gate files.
+test/vault/runtime/acceptance/*-request.json
+test/vault/runtime/acceptance/*-last-run.json
+test/vault/runtime/acceptance/*-gate.json
+test/vault/runtime/acceptance/*.user-runtime.md
+test/vault/runtime/acceptance/NativeFold-Format-Run.md
+test/vault/runtime/acceptance/Release-Regression-Run.md
+
+# Local-only draft snapshots kept as audit evidence outside the repository.
+docs/audit/evidence/**/drafts-backup/
+
 # R08 — numbering runtime acceptance (generated working document + request/report).
 test/vault/runtime/acceptance/Numbering-R08-Runtime-Acceptance.md
 test/vault/runtime/acceptance/numbering-acceptance-request.json

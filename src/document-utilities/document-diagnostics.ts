@@ -603,6 +603,13 @@ export interface DocumentDiagnosticsInput {
   structuralVerified?: boolean
   /** Forensics: why the structural read degraded (only when `false`). */
   structuralDegradedReason?: string | null
+  /**
+   * R115/R120 — the STATUS-only verification bit. A block-formula document uses
+   * the EXACT editor source instead of the block serializer (math safety). The
+   * rules keep the degraded provenance, but the STATUS may treat a clean,
+   * completed check as verified so it reaches the normal blue state.
+   */
+  statusVerified?: boolean
   strictMode: boolean
   /**
    * Phase 7R.3.11.8B.9 — CONDITIONAL strict-policy activation.

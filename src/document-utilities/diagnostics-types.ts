@@ -420,6 +420,13 @@ export interface DocumentDiagnosticsSnapshot {
    * A degraded snapshot must never be presented as “no problems found”.
    */
   structuralVerified?: boolean
+  /**
+   * R115/R120 — STATUS-only verified bit. A block-formula document uses the
+   * EXACT editor source (math safety valve) instead of the block serializer: the
+   * rule provenance stays degraded, but a completed clean check may still be
+   * presented as the normal blue state.
+   */
+  statusVerified?: boolean
 }
 
 export interface DocumentDiagnosticsState {

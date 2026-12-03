@@ -1,0 +1,42 @@
+{
+  "schema": "inkchapter.r139.final-delivery/v1",
+  "finishedAt": "2026-12-03T06:43:39.904Z",
+  "openedDocuments": [
+    "fixtures/portability/18-comprehensive.md",
+    "runtime/acceptance/R105-status-normal.md",
+    "runtime/acceptance/R105-status-error.md"
+  ],
+  "activeDocumentAtLaunch": "runtime/acceptance/R105-status-error.md",
+  "build": {
+    "projectMainJsSha256": "B8F36FC8FFF5A1C2F7D43EC333E650DFC3E6A974EFE30BF600332A5C51342AD9",
+    "installedMainJsSha256": "B8F36FC8FFF5A1C2F7D43EC333E650DFC3E6A974EFE30BF600332A5C51342AD9",
+    "projectStyleSha256": "E3DD286BDB846B94A4A1C6C995311358FCB7358D615AAD1870D28FF246EEEC42",
+    "loadedMainJsSha256": "B8F36FC8FFF5A1C2F7D43EC333E650DFC3E6A974EFE30BF600332A5C51342AD9",
+    "loadedAt": "2026-12-03T06:43:12.502Z",
+    "loadSource": "vault",
+    "buildMatchesInstall": true,
+    "installMatchesLoaded": true
+  },
+  "runtimeReceipt": {
+    "pluginId": "ranzhi.inkchapter",
+    "pluginName": "墨章 InkChapter",
+    "buildMarker": "inkchapter-heading-reason-chip-stable-anchor-v2",
+    "runtimeGateRevision": "r14r1-11-8b109-diagnostics-multiview-authority-v5-14-r1",
+    "loadedAt": "2026-12-03T06:43:12.502Z",
+    "pluginRoot": "D:\\TyporaPluginProjects\\typora-plugin-inkchapter\\test\\vault\\.typora\\plugins\\dist",
+    "mainJsPath": "D:\\TyporaPluginProjects\\typora-plugin-inkchapter\\test\\vault\\.typora\\plugins\\dist\\main.js",
+    "mainJsSha256": "B8F36FC8FFF5A1C2F7D43EC333E650DFC3E6A974EFE30BF600332A5C51342AD9",
+    "manifestPath": "D:\\TyporaPluginProjects\\typora-plugin-inkchapter\\test\\vault\\.typora\\plugins\\dist\\manifest.json",
+    "loadSource": "vault",
+    "initializationCount": 1,
+    "ribbonInjected": false,
+    "ribbonEnableClass": false,
+    "sidebarStructure": {
+      "hasInfoPanelTabWrapper": true,
+      "hasInfoPanelTabFile": true,
+      "hasInfoPanelTabSearch": true,
+      "hasInfoPanelTabOutline": true,
+      "sidebarClasses": "stopselect dropmenu sidebar-menu open active-tab-files use-file-tree-style"
+    }
+  }
+}

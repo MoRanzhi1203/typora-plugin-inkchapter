@@ -132,9 +132,11 @@ export function computeHeadingNumberDiagnosticFacts(input: {
   const byHeading = new Map<string, HeadingNumberDiagnosticFact>()
   const resolveIndex = createHeadingIndexResolver(headings)
   for (const issue of report.issues) {
-    // The render-layer double display is only a real defect when projection
-    // dedupe is OFF; otherwise the dedupe layer already prevents it.
-    if (issue.code === NUMBERING_CONFLICT_CODES.autoNumberConflict && facts.dedupeProjectedNumbers) continue
+    // R132/R134 — adaptive adopts a confirmed source number by contract; the
+    // legacy "auto number on top of a manual prefix" conflict must not leak in,
+    // regardless of the independent dedupe compatibility switch.
+    if (issue.code === NUMBERING_CONFLICT_CODES.autoNumberConflict
+      && (facts.dedupeProjectedNumbers || facts.policy === 'adaptive')) continue
 
     const planned = plan.headings.find(h => h.identity === issue.identity)
     if (!planned) continue

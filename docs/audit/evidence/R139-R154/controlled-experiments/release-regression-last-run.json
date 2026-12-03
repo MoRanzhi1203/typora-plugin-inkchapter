@@ -1,0 +1,282 @@
+{
+  "schema": "inkchapter.release-regression/v1",
+  "requestToken": "release-1796280085220",
+  "startedAt": "2026-12-03T06:41:33.199Z",
+  "finishedAt": "2026-12-03T06:41:42.952Z",
+  "documentPath": "D:\\TyporaPluginProjects\\typora-plugin-inkchapter\\test\\vault\\runtime\\acceptance\\Release-Regression-Run.md",
+  "steps": [
+    {
+      "id": "T01-T05",
+      "label": "打开综合文档：源码编号唯一、正文/大纲/TOC 一致、初始检测为绿色通过",
+      "status": "PASS",
+      "assertions": [
+        {
+          "id": "T01.headings",
+          "ok": true,
+          "detail": "9"
+        },
+        {
+          "id": "T02.body-single",
+          "ok": true,
+          "detail": "[]"
+        },
+        {
+          "id": "T03.outline",
+          "ok": true,
+          "detail": "root=true items=18"
+        },
+        {
+          "id": "T04.toc",
+          "ok": true,
+          "detail": "root=true texts=墨章综合兼容性验收 | 1. 研究背景 | 2. 数据说明 | 2.1 原始数据 | 2.2 数据处理 | 3. 模型建立 | 4. 2026年研究结果 | 4.1 3D模型分析 | 4.2 Python 3.12 环境"
+        },
+        {
+          "id": "T05.green",
+          "ok": true,
+          "detail": "rgb(64, 144, 107) code=GREEN diagnostics=rev=22 verified=false count=0 codes=none presence={\"state\":\"ACTIVE\",\"hasActiveDocument\":true,\"documentKey\":\"runtime/acceptance/Release-Regression-Run.md\",\"activeFilePath\":\"D:\\\\TyporaPluginProjects\\\\typora-plugin-inkchapter\\\\test\\\\vault\\\\runtime\\\\acceptance\\\\Release-Regression-Run.md\"}"
+        }
+      ]
+    },
+    {
+      "id": "T06",
+      "label": "删除 4.1 源码编号后恢复正常自动编号",
+      "status": "PASS",
+      "assertions": [
+        {
+          "id": "T06.generated",
+          "ok": true,
+          "detail": "[null,null,null,null,null,null,null,\"4.1\",null]"
+        },
+        {
+          "id": "T06.no-source",
+          "ok": true,
+          "detail": "3D模型分析"
+        }
+      ]
+    },
+    {
+      "id": "T07",
+      "label": "按配置持久化：4.1 接管源码且无重复",
+      "status": "PASS",
+      "assertions": [
+        {
+          "id": "T07.sync",
+          "ok": true,
+          "detail": "APPLIED/command-resync"
+        },
+        {
+          "id": "T07.source",
+          "ok": true,
+          "detail": "### 4.1 3D模型分析"
+        },
+        {
+          "id": "T07.no-double",
+          "ok": true,
+          "detail": "[]"
+        }
+      ]
+    },
+    {
+      "id": "T08-T11",
+      "label": "主动改错 4.1111111：保留真实错误编号、顺序错误诊断、行号与修复按钮",
+      "status": "PASS",
+      "assertions": [
+        {
+          "id": "T08.source",
+          "ok": true,
+          "detail": "4.1111111 3D模型分析"
+        },
+        {
+          "id": "T08.no-double",
+          "ok": true,
+          "detail": "[]"
+        },
+        {
+          "id": "T08.status-red",
+          "ok": true,
+          "detail": "RED"
+        },
+        {
+          "id": "T09.no-false-conflict",
+          "ok": true,
+          "detail": "0"
+        },
+        {
+          "id": "T10.badge-structured",
+          "ok": true,
+          "detail": "标题编号顺序错误"
+        },
+        {
+          "id": "T11.line",
+          "ok": true,
+          "detail": "38"
+        },
+        {
+          "id": "T11.fix-button",
+          "ok": true,
+          "detail": "AUTO_SAFE/同步标题编号"
+        }
+      ]
+    },
+    {
+      "id": "T12",
+      "label": "移动光标/失焦后错误编号显示不变",
+      "status": "PASS",
+      "assertions": [
+        {
+          "id": "T12.stable",
+          "ok": true,
+          "detail": "[null,null,null,null,null,null,null,null,null]"
+        }
+      ]
+    },
+    {
+      "id": "T13",
+      "label": "继续修改错误编号：诊断内容实时跟随最新源码",
+      "status": "PASS",
+      "assertions": [
+        {
+          "id": "T13.live",
+          "ok": true,
+          "detail": "4.111"
+        }
+      ]
+    },
+    {
+      "id": "T14-T21",
+      "label": "真实修复按钮：改写真实 Markdown、全部标题唯一、诊断清除、恢复绿色通过",
+      "status": "PASS",
+      "assertions": [
+        {
+          "id": "T14.click",
+          "ok": true,
+          "detail": "{\"found\":true,\"visible\":true,\"clicked\":true,\"rowCount\":1,\"buttonPresent\":true,\"admittedDiagnosticCount\":1,\"authorityDiagnosticCount\":1,\"panelPresent\":true}"
+        },
+        {
+          "id": "T15.source",
+          "ok": true,
+          "detail": "### 4.1 3D模型分析"
+        },
+        {
+          "id": "T15.all-single",
+          "ok": true,
+          "detail": "[]"
+        },
+        {
+          "id": "T16.no-mismatch",
+          "ok": true,
+          "detail": "none"
+        },
+        {
+          "id": "T17.green",
+          "ok": true,
+          "detail": "rgb(64, 144, 107) code=GREEN text=检测通过 diagnostics=rev=72 verified=false count=0 codes=none presence={\"state\":\"ACTIVE\",\"hasActiveDocument\":true,\"documentKey\":\"runtime/acceptance/Release-Regression-Run.md\",\"activeFilePath\":\"D:\\\\TyporaPluginProjects\\\\typora-plugin-inkchapter\\\\test\\\\vault\\\\runtime\\\\acceptance\\\\Release-Regression-Run.md\"}"
+        },
+        {
+          "id": "T18.not-unchecked",
+          "ok": true,
+          "detail": "GREEN text=检测通过"
+        },
+        {
+          "id": "T19.toc",
+          "ok": true,
+          "detail": "墨章综合兼容性验收 | 1. 研究背景 | 2. 数据说明 | 2.1 原始数据 | 2.2 数据处理 | 3. 模型建立 | 4. 2026年研究结果 | 4.1 3D模型分析 | 4.2 Python 3.12 环境"
+        },
+        {
+          "id": "T20.no-visible-double",
+          "ok": true,
+          "detail": "markdown headings"
+        },
+        {
+          "id": "T21.structure",
+          "ok": true,
+          "detail": "code fence + math preserved"
+        }
+      ]
+    },
+    {
+      "id": "T22-T23",
+      "label": "撤销恢复错误与红色，重做恢复正确编号与绿色通过",
+      "status": "PASS",
+      "assertions": [
+        {
+          "id": "T22.undo",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "id": "T22.red",
+          "ok": true,
+          "detail": "RED"
+        },
+        {
+          "id": "T22.diagnostic",
+          "ok": true,
+          "detail": "HEADING_NUMBER_MISMATCH"
+        },
+        {
+          "id": "T23.redo",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "id": "T23.green",
+          "ok": true,
+          "detail": "rgb(64, 144, 107)"
+        }
+      ]
+    },
+    {
+      "id": "T24-T25",
+      "label": "构造空行问题 → 真实面板修复写入源码并复检",
+      "status": "PASS",
+      "assertions": [
+        {
+          "id": "T24.detected",
+          "ok": true,
+          "detail": "document:EXCESSIVE_INTERNAL_BLANK_LINES:blank-gap:paragraph:正文包含**加粗文本**、*斜体文本*、`行内代码`以及行内公式 $a+b=c$。#0>>paragraph:第二段正文，用于验证正文之间的多余空行。#0"
+        },
+        {
+          "id": "T25.click",
+          "ok": true,
+          "detail": "{\"found\":true,\"visible\":true,\"clicked\":true,\"rowCount\":1,\"buttonPresent\":true,\"admittedDiagnosticCount\":1,\"authorityDiagnosticCount\":1,\"panelPresent\":true}"
+        },
+        {
+          "id": "T25.written",
+          "ok": true,
+          "detail": "# 墨章综合兼容性验收\n\n[TOC]\n\n## 1. 研究背景\n\n正文包含**加粗文本**、*斜体文本*、`行内代码`以及行内公式 $a+b=c$。\n\n第二段正文"
+        },
+        {
+          "id": "T25.cleared",
+          "ok": true,
+          "detail": "none"
+        }
+      ]
+    },
+    {
+      "id": "T28",
+      "label": "保存并重新读取运行副本：源码编号与结构保持正确",
+      "status": "PASS",
+      "assertions": [
+        {
+          "id": "T28.saved",
+          "ok": true,
+          "detail": "true"
+        },
+        {
+          "id": "T28.disk",
+          "ok": true,
+          "detail": "read"
+        }
+      ]
+    }
+  ],
+  "failures": [],
+  "verdict": "PASS",
+  "settingsIsolation": {
+    "hadDocumentOverrideBefore": false,
+    "hadDocumentOverrideAfter": false,
+    "restored": true
+  },
+  "error": null
+}

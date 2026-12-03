@@ -101,8 +101,8 @@ documentKey | mode | struct | severity:code:targetIdentity(+空行计数)
 
 删除：
 
-- `src/heading-numbering/heading-number-source-mask.ts`
-- `src/heading-numbering/heading-number-source-mask.test.ts`
+- `src/heading-numbering/heading-number-source-mask.ts` <!-- historical-path -->
+- `src/heading-numbering/heading-number-source-mask.test.ts` <!-- historical-path -->
 
 `src/infrastructure/heading-dom-adapter.ts`：
 

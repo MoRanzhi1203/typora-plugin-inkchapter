@@ -1,0 +1,370 @@
+{
+  "version": 11,
+  "settings": {
+    "caption": {
+      "schemaVersion": 1,
+      "types": {
+        "table": {
+          "enabled": true,
+          "prefix": "表",
+          "position": "above",
+          "numberingMode": "continuous",
+          "numberStyle": "arabic",
+          "startAt": 1,
+          "minDigits": 1,
+          "template": "{n}",
+          "preset": "chapter-dash",
+          "scope": {
+            "resetLevel": 2,
+            "prefixLevel": 2,
+            "style": "dash",
+            "missingLevelPolicy": "nearest-ancestor"
+          }
+        },
+        "figure": {
+          "enabled": true,
+          "prefix": "图",
+          "position": "below",
+          "numberingMode": "continuous",
+          "numberStyle": "arabic",
+          "startAt": 1,
+          "minDigits": 1,
+          "template": "{n}",
+          "preset": "chapter-dash",
+          "scope": {
+            "resetLevel": 2,
+            "prefixLevel": 2,
+            "style": "dash",
+            "missingLevelPolicy": "nearest-ancestor"
+          }
+        },
+        "code": {
+          "enabled": true,
+          "prefix": "代码",
+          "position": "above",
+          "numberingMode": "continuous",
+          "numberStyle": "arabic",
+          "startAt": 1,
+          "minDigits": 1,
+          "template": "{n}",
+          "preset": "chapter-dash",
+          "scope": {
+            "resetLevel": 2,
+            "prefixLevel": 2,
+            "style": "dash",
+            "missingLevelPolicy": "nearest-ancestor"
+          }
+        }
+      }
+    },
+    "captionFormula": {
+      "enabled": true,
+      "prefix": "",
+      "position": "right",
+      "numberingMode": "continuous",
+      "numberStyle": "arabic",
+      "startAt": 1,
+      "minDigits": 1,
+      "template": "({n})",
+      "preset": "chapter-dash",
+      "scope": {
+        "resetLevel": 2,
+        "prefixLevel": 2,
+        "style": "dash",
+        "missingLevelPolicy": "nearest-ancestor"
+      },
+      "formulaMode": "typora-native"
+    },
+    "objectNumberingPersistence": {
+      "schemaVersion": 1,
+      "global": {
+        "storageMode": "render",
+        "existingCaptionPolicy": "detect-only",
+        "syncTiming": "manual",
+        "dedupeProjectedNumbers": true
+      },
+      "documentOverrides": {
+        "runtime/acceptance/ObjectNumbering-R10-Runtime-Acceptance.md": {
+          "storageMode": "source",
+          "existingCaptionPolicy": "adopt",
+          "syncTiming": "manual"
+        },
+        "runtime/acceptance/FormulaNumbering-R11-Runtime-Acceptance.md": {
+          "storageMode": "render",
+          "existingCaptionPolicy": "detect-only"
+        }
+      },
+      "ownership": {
+        "runtime/acceptance/ObjectNumbering-R10-Runtime-Acceptance.md": {
+          "figure|figure:412937649|系统架构图#0": {
+            "identity": "figure|figure:412937649|系统架构图#0",
+            "kind": "figure",
+            "ownership": "adopted",
+            "numberText": "1-1",
+            "title": "系统架构图",
+            "updatedAt": 1796279988117
+          },
+          "figure|figure:649858064|#0": {
+            "identity": "figure|figure:649858064|#0",
+            "kind": "figure",
+            "ownership": "inkchapter",
+            "numberText": "1-2",
+            "title": "",
+            "updatedAt": 1796279988117
+          },
+          "table|table:1465509471|模块状态#0": {
+            "identity": "table|table:1465509471|模块状态#0",
+            "kind": "table",
+            "ownership": "adopted",
+            "numberText": "1-1",
+            "title": "模块状态",
+            "updatedAt": 1796279988117
+          },
+          "code|code:313996727|数据读取程序#0": {
+            "identity": "code|code:313996727|数据读取程序#0",
+            "kind": "code",
+            "ownership": "adopted",
+            "numberText": "1-1",
+            "title": "数据读取程序",
+            "updatedAt": 1796279988117
+          },
+          "formula|formula:1769637549|#0": {
+            "identity": "formula|formula:1769637549|#0",
+            "kind": "formula",
+            "ownership": "adopted",
+            "numberText": "1-1",
+            "title": "",
+            "updatedAt": 1796279988117
+          },
+          "figure|figure:363828466|#0": {
+            "identity": "figure|figure:363828466|#0",
+            "kind": "figure",
+            "ownership": "inkchapter",
+            "numberText": "2-1",
+            "title": "",
+            "updatedAt": 1796279988117
+          },
+          "figure|figure:332690381|#0": {
+            "identity": "figure|figure:332690381|#0",
+            "kind": "figure",
+            "ownership": "inkchapter",
+            "numberText": "3-1",
+            "title": "",
+            "updatedAt": 1796279988117
+          },
+          "table|table:1358230223|实验结果#0": {
+            "identity": "table|table:1358230223|实验结果#0",
+            "kind": "table",
+            "ownership": "adopted",
+            "numberText": "3-1",
+            "title": "实验结果",
+            "updatedAt": 1796279988117
+          },
+          "code|code:2647682215|#0": {
+            "identity": "code|code:2647682215|#0",
+            "kind": "code",
+            "ownership": "inkchapter",
+            "numberText": "3-1",
+            "title": "",
+            "updatedAt": 1796279988117
+          },
+          "formula|formula:2430541248|#0": {
+            "identity": "formula|formula:2430541248|#0",
+            "kind": "formula",
+            "ownership": "adopted",
+            "numberText": "3-1",
+            "title": "",
+            "updatedAt": 1796279988117
+          },
+          "formula|formula:4086399232|#0": {
+            "identity": "formula|formula:4086399232|#0",
+            "kind": "formula",
+            "ownership": "inkchapter",
+            "numberText": "3-2",
+            "title": "",
+            "updatedAt": 1796279988117
+          }
+        },
+        "runtime/acceptance/FormulaNumbering-R11-Runtime-Acceptance.md": {
+          "formula|formula:3965594608|#0": {
+            "identity": "formula|formula:3965594608|#0",
+            "kind": "formula",
+            "ownership": "inkchapter",
+            "numberText": "1-1",
+            "title": "",
+            "updatedAt": 1796280052741
+          },
+          "formula|formula:1341260320|#0": {
+            "identity": "formula|formula:1341260320|#0",
+            "kind": "formula",
+            "ownership": "inkchapter",
+            "numberText": "1-2",
+            "title": "",
+            "updatedAt": 1796280052741
+          },
+          "formula|formula:2783318832|#0": {
+            "identity": "formula|formula:2783318832|#0",
+            "kind": "formula",
+            "ownership": "inkchapter",
+            "numberText": "1-3",
+            "title": "",
+            "updatedAt": 1796280052741
+          },
+          "formula|formula:996594997|#0": {
+            "identity": "formula|formula:996594997|#0",
+            "kind": "formula",
+            "ownership": "inkchapter",
+            "numberText": "2-1",
+            "title": "",
+            "updatedAt": 1796280052741
+          },
+          "formula|formula:2958854295|#0": {
+            "identity": "formula|formula:2958854295|#0",
+            "kind": "formula",
+            "ownership": "inkchapter",
+            "numberText": "2-2",
+            "title": "",
+            "updatedAt": 1796280052741
+          },
+          "formula|formula:2166136261|#0": {
+            "identity": "formula|formula:2166136261|#0",
+            "kind": "formula",
+            "ownership": "inkchapter",
+            "numberText": "1-1",
+            "title": "",
+            "updatedAt": 1796280052741
+          },
+          "formula|formula:3129787753|#0": {
+            "identity": "formula|formula:3129787753|#0",
+            "kind": "formula",
+            "ownership": "inkchapter",
+            "numberText": "1-2",
+            "title": "",
+            "updatedAt": 1796280052741
+          },
+          "table|table:2666120712|#0": {
+            "identity": "table|table:2666120712|#0",
+            "kind": "table",
+            "ownership": "inkchapter",
+            "numberText": "2-1",
+            "title": "",
+            "updatedAt": 1796280052741
+          }
+        }
+      }
+    },
+    "numberingPersistence": {
+      "schemaVersion": 1,
+      "global": {
+        "storageMode": "render",
+        "syncTiming": "manual",
+        "dedupeProjectedNumbers": true,
+        "existingNumberPolicy": "adaptive",
+        "adaptiveNumberingStyle": "plugin"
+      },
+      "documentOverrides": {},
+      "ownership": {
+        "runtime/acceptance/Numbering-R08-Runtime-Acceptance.md": {
+          "1|root|文档#0": {
+            "identity": "1|root|文档#0",
+            "ownership": "none",
+            "numberText": "",
+            "updatedAt": 1796279942632
+          },
+          "2|1|root|文档#0|章节一#0": {
+            "identity": "2|1|root|文档#0|章节一#0",
+            "ownership": "adopted",
+            "numberText": "1.",
+            "updatedAt": 1796279942632
+          },
+          "2|1|root|文档#0|章节二#0": {
+            "identity": "2|1|root|文档#0|章节二#0",
+            "ownership": "adopted",
+            "numberText": "2.",
+            "updatedAt": 1796279942632
+          },
+          "2|1|root|文档#0|章节三#0": {
+            "identity": "2|1|root|文档#0|章节三#0",
+            "ownership": "adopted",
+            "numberText": "3.",
+            "updatedAt": 1796279942632
+          },
+          "2|1|root|文档#0|2026年研究结果#0": {
+            "identity": "2|1|root|文档#0|2026年研究结果#0",
+            "ownership": "adopted",
+            "numberText": "4.",
+            "updatedAt": 1796279942632
+          },
+          "3|2|1|root|文档#0|2026年研究结果#0|3d模型分析#0": {
+            "identity": "3|2|1|root|文档#0|2026年研究结果#0|3d模型分析#0",
+            "ownership": "adopted",
+            "numberText": "4.1",
+            "updatedAt": 1796279942632
+          },
+          "3|2|1|root|文档#0|2026年研究结果#0|python3.12环境#0": {
+            "identity": "3|2|1|root|文档#0|2026年研究结果#0|python3.12环境#0",
+            "ownership": "adopted",
+            "numberText": "4.2",
+            "updatedAt": 1796279942632
+          }
+        },
+        "runtime/acceptance/Release-Regression-Run.md": {
+          "1|root|墨章综合兼容性验收#0": {
+            "identity": "1|root|墨章综合兼容性验收#0",
+            "ownership": "none",
+            "numberText": "",
+            "updatedAt": 1796280094594
+          },
+          "2|1|root|墨章综合兼容性验收#0|研究背景#0": {
+            "identity": "2|1|root|墨章综合兼容性验收#0|研究背景#0",
+            "ownership": "adopted",
+            "numberText": "1.",
+            "updatedAt": 1796280094594
+          },
+          "2|1|root|墨章综合兼容性验收#0|数据说明#0": {
+            "identity": "2|1|root|墨章综合兼容性验收#0|数据说明#0",
+            "ownership": "adopted",
+            "numberText": "2.",
+            "updatedAt": 1796280094594
+          },
+          "3|2|1|root|墨章综合兼容性验收#0|数据说明#0|原始数据#0": {
+            "identity": "3|2|1|root|墨章综合兼容性验收#0|数据说明#0|原始数据#0",
+            "ownership": "adopted",
+            "numberText": "2.1",
+            "updatedAt": 1796280094594
+          },
+          "3|2|1|root|墨章综合兼容性验收#0|数据说明#0|数据处理#0": {
+            "identity": "3|2|1|root|墨章综合兼容性验收#0|数据说明#0|数据处理#0",
+            "ownership": "adopted",
+            "numberText": "2.2",
+            "updatedAt": 1796280094594
+          },
+          "2|1|root|墨章综合兼容性验收#0|模型建立#0": {
+            "identity": "2|1|root|墨章综合兼容性验收#0|模型建立#0",
+            "ownership": "adopted",
+            "numberText": "3.",
+            "updatedAt": 1796280094594
+          },
+          "2|1|root|墨章综合兼容性验收#0|2026年研究结果#0": {
+            "identity": "2|1|root|墨章综合兼容性验收#0|2026年研究结果#0",
+            "ownership": "adopted",
+            "numberText": "4.",
+            "updatedAt": 1796280094594
+          },
+          "3|2|1|root|墨章综合兼容性验收#0|2026年研究结果#0|3d模型分析#0": {
+            "identity": "3|2|1|root|墨章综合兼容性验收#0|2026年研究结果#0|3d模型分析#0",
+            "ownership": "inkchapter",
+            "numberText": "4.1",
+            "updatedAt": 1796280094594
+          },
+          "3|2|1|root|墨章综合兼容性验收#0|2026年研究结果#0|python3.12环境#0": {
+            "identity": "3|2|1|root|墨章综合兼容性验收#0|2026年研究结果#0|python3.12环境#0",
+            "ownership": "adopted",
+            "numberText": "4.2",
+            "updatedAt": 1796280094594
+          }
+        }
+      }
+    }
+  }
+}

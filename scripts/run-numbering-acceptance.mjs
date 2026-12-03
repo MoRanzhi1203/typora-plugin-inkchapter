@@ -13,8 +13,9 @@
  */
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
+import * as child_process from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { openTestVault } from './open-test-vault.mjs'
+import { openTestVault, resolveTyporaExe } from './open-test-vault.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const VAULT = path.join(ROOT, 'test', 'vault')
@@ -56,6 +57,13 @@ async function runAcceptance() {
 
   const loaded = await openTestVault({ vaultDir: VAULT, docPath: DOCUMENT })
   console.log(`[numbering-acceptance] plugin loaded from vault: ${loaded}`)
+  // A restored previous tab can keep the VISIBLE editor on another document
+  // while `workspace.activeFile` already points at the fixture. Re-open the
+  // target once so the rendered content and the active document agree.
+  await sleep(4000)
+  const exe = await resolveTyporaExe()
+  child_process.spawn(exe, [DOCUMENT], { detached: true, stdio: 'ignore' }).unref()
+  console.log('[numbering-acceptance] target document re-opened for tab activation')
 
   const deadline = Date.now() + timeoutMs
   let report = null

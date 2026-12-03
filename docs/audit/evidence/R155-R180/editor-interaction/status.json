@@ -1,0 +1,10 @@
+{
+  "schema": "inkchapter.r155-r180.editor-interaction/v1",
+  "status": "NOT_VERIFIED",
+  "items": [
+    "真实中文输入法组合输入",
+    "真实鼠标拖选/键盘选区",
+    "多窗口人工交互"
+  ],
+  "reason": "本轮自动化环境无法可靠驱动 IME 与人工窗口操作；不以字符串替换测试冒充。"
+}

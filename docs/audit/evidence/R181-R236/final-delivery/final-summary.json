@@ -1,0 +1,40 @@
+{
+  "schema": "inkchapter.r181-r236.final-delivery/v1",
+  "finishedAt": "2026-12-03T12:52:23.541Z",
+  "build": {
+    "distMainJsSha256": "C272728FF94946D6EA503FF8D81FB580C711DB52F3B49FEE22E7D866C3877215",
+    "vaultMainJsSha256": "C272728FF94946D6EA503FF8D81FB580C711DB52F3B49FEE22E7D866C3877215",
+    "globalMainJsSha256": "C272728FF94946D6EA503FF8D81FB580C711DB52F3B49FEE22E7D866C3877215"
+  },
+  "staleGlobalBackup": "docs/audit/evidence/R181-R236/final-delivery/global-backup/main.js.2B4BA301.bak",
+  "receipts": {
+    "global": {
+      "mainJsSha256": "C272728FF94946D6EA503FF8D81FB580C711DB52F3B49FEE22E7D866C3877215",
+      "loadSource": "global",
+      "loadedAt": "2026-12-03T12:51:11.424Z"
+    },
+    "vault": {
+      "mainJsSha256": "C272728FF94946D6EA503FF8D81FB580C711DB52F3B49FEE22E7D866C3877215",
+      "loadSource": "vault",
+      "loadedAt": "2026-12-03T12:50:44.710Z"
+    }
+  },
+  "tests": {
+    "files": 385,
+    "passed": 6519,
+    "failed": 0
+  },
+  "accepts": {
+    "numbering": "PASS",
+    "cross-document": "PASS"
+  },
+  "rootCause": "用户正常环境实际加载的是全局旧构建 2B4BA301…，而仓库/验收使用新构建；两处现已统一为最终构建。",
+  "notVerified": [
+    "PDF/DOCX/PNG/HTML 真实导出",
+    "无墨章 Typora 往返",
+    "VS Code/Obsidian/Pandoc/Word 实测",
+    "中文输入法/真实选区",
+    "原生目录折叠四组合的人工 GUI 验证",
+    "格式中文/章节式等新增格式的端到端运行验证"
+  ]
+}

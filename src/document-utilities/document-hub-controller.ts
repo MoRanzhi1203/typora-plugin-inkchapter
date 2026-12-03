@@ -554,11 +554,20 @@ export class DocumentHubController {
     if (counts.warning > 0) parts.push(`${counts.warning} 项警告`)
     if (counts.info > 0) parts.push(`${counts.info} 项提示`)
     const eventTotal = counts.error + counts.warning + counts.info
-    const isGray = (this.statusView?.code ?? model.status.code) === 'GRAY'
+    const view = this.statusView
+    const code = view?.code ?? model.status.code
+    const isGray = code === 'GRAY'
     if (!isGray && model.rowCount !== eventTotal) parts.push(`${model.rowCount} 行`)
-    summary.textContent = isGray
-      ? '未检查'
-      : (parts.length > 0 ? parts.join(' · ') : '未发现问题')
+    if (code === 'CHECKING') {
+      // R149/R150 — blue means a detection is really running, never "passed".
+      summary.textContent = view?.label ?? '检测中…'
+    } else if (isGray) {
+      summary.textContent = view?.label ?? '未检测'
+    } else if (parts.length > 0) {
+      summary.textContent = parts.join(' · ')
+    } else {
+      summary.textContent = code === 'HINT' ? (view?.label ?? '检测通过') : '检测通过'
+    }
     summary.setAttribute('aria-label', `检测结果：${summary.textContent}`)
     line.appendChild(summary)
 

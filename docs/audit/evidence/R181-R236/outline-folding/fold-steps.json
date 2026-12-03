@@ -1,0 +1,29 @@
+[
+  {
+    "id": "native-outline-fold",
+    "label": "原生大纲折叠：编号刷新不改变折叠状态；展开/收起后仍保持",
+    "assertions": [
+      {
+        "id": "fold.root",
+        "ok": true,
+        "detail": "{\"found\":true,\"items\":10}"
+      },
+      {
+        "id": "fold.decorated",
+        "ok": true,
+        "detail": "4"
+      },
+      {
+        "id": "fold.toggle-real",
+        "ok": true,
+        "detail": "outline-item-wrapper outline-h1 -> outline-item-wrapper outline-h1 outline-item-open"
+      },
+      {
+        "id": "fold.state-preserved",
+        "ok": true,
+        "detail": "before=[[\"outline-item-wrapper outline-h1\",null,9,\"折叠验收甲章节甲小节乙章节乙小节\"],[\"outline-item\",null,0,\"折叠验收\"],[\"outline-item-wrapper outline-h2\",null,3,\"甲章节甲小节\"],[\"outline-item\",null,0,\"甲章节\"],[\"outline-item-wrapper o after=[[\"outline-item-wrapper outline-h1 outline-item-open\",null,9,\"折叠验收甲章节甲小节乙章节乙小节\"],[\"outline-item\",null,0,\"折叠验收\"],[\"outline-item-wrapper outline-h2\",null,3,\"甲章节甲小节\"],[\"outline-item\",null,0,\"甲章节\"],[\"outl"
+      }
+    ],
+    "status": "PASS"
+  }
+]
