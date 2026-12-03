@@ -1,0 +1,22 @@
+{
+  "range": "R261-R272",
+  "commit": "046efed",
+  "commitMessage": "fix(numbering): stabilize adaptive numbering and user runtime deployment",
+  "build": {
+    "mainJsSha256": "AEB789CD6C5E503695FD8B3B237CCE74FD958F83B8479595ACA5EB512021932E",
+    "styleCssSha256": "C3FCAE8A2AE7AECBA42C8BEA61831D54827E8DC69197F8CAC294FC715347D8F8"
+  },
+  "identities": {
+    "PROJECT_BUILD": "AEB789CD6C5E503695FD8B3B237CCE74FD958F83B8479595ACA5EB512021932E",
+    "TEST_VAULT_BUILD": "AEB789CD6C5E503695FD8B3B237CCE74FD958F83B8479595ACA5EB512021932E",
+    "USER_INSTALLED_BUILD": "AEB789CD6C5E503695FD8B3B237CCE74FD958F83B8479595ACA5EB512021932E",
+    "USER_LOADED_BUILD": "AEB789CD6C5E503695FD8B3B237CCE74FD958F83B8479595ACA5EB512021932E"
+  },
+  "rollback": {
+    "userPluginBackup": "artifacts/r249-user-deploy-backup-20261204-000604/",
+    "hostProfileBackup": "artifacts/r271-autosave/profile.data.bak",
+    "deployScript": "node scripts/deploy-user-plugin.mjs --rollback=<backupDir>"
+  },
+  "pushed": false,
+  "released": false
+}
