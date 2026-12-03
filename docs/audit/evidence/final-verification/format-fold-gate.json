@@ -1,0 +1,233 @@
+{
+  "schema": "inkchapter.format-fold-gate/v1",
+  "label": "format-fold",
+  "token": "format-fold-1796316936681",
+  "finishedAt": "2026-12-03T16:56:03.570Z",
+  "verdict": "PASS",
+  "executed": true,
+  "build": {
+    "projectMain": "AEB789CD6C5E503695FD8B3B237CCE74FD958F83B8479595ACA5EB512021932E",
+    "installedMain": "AEB789CD6C5E503695FD8B3B237CCE74FD958F83B8479595ACA5EB512021932E",
+    "loadedMain": "AEB789CD6C5E503695FD8B3B237CCE74FD958F83B8479595ACA5EB512021932E",
+    "buildMatch": true
+  },
+  "settings": {
+    "unchanged": true,
+    "TEST_SETTINGS_LEAK_COUNT": 0,
+    "FORMAT_OVERRIDE_LEAK_COUNT": 0
+  },
+  "fixture": {
+    "unchanged": true,
+    "ORIGINAL_FIXTURE_MUTATION_COUNT": 0
+  },
+  "report": {
+    "verdict": "PASS",
+    "documentPath": "D:\\TyporaPluginProjects\\typora-plugin-inkchapter\\test\\vault\\runtime\\acceptance\\NativeFold-Format-Run.md",
+    "documentKey": "runtime/acceptance/NativeFold-Format-Run.md",
+    "steps": [
+      {
+        "id": "chinese-source-recognition",
+        "label": "中文章节源码：接管真实编号、不加投影、局部「第一节」不误判",
+        "assertions": [
+          {
+            "id": "cn.headings",
+            "ok": true,
+            "detail": "7"
+          },
+          {
+            "id": "cn.no-projection",
+            "ok": true,
+            "detail": "[null,null,null,null,null,null,null]"
+          },
+          {
+            "id": "cn.chapter-source-kept",
+            "ok": true,
+            "detail": "第一章 研究背景 | 第二章 方法"
+          },
+          {
+            "id": "cn.local-section-not-duplicate",
+            "ok": true,
+            "detail": "first=2 repeat=5 sectionMismatch=false"
+          },
+          {
+            "id": "cn.valid-chapters-no-format-error",
+            "ok": true,
+            "detail": "none"
+          },
+          {
+            "id": "cn.bad-chapter-diagnosed",
+            "ok": true,
+            "detail": "line=13 codes=HEADING_NUMBER_MISMATCH"
+          },
+          {
+            "id": "cn.bad-chapter-not-version",
+            "ok": true,
+            "detail": "NUMBER_SEQUENCE_MISMATCH"
+          },
+          {
+            "id": "cn.no-auto-conflict",
+            "ok": true,
+            "detail": "DOCUMENT_HEADINGS_ONLY_NO_BODY,HEADING_NUMBER_MISMATCH"
+          }
+        ],
+        "status": "PASS"
+      },
+      {
+        "id": "chinese-format-generation",
+        "label": "中文章节格式：无编号标题按「第一章 / 第一节」生成",
+        "assertions": [
+          {
+            "id": "gen.chapter-one",
+            "ok": true,
+            "detail": "第一章"
+          },
+          {
+            "id": "gen.section-one",
+            "ok": true,
+            "detail": "第一节"
+          },
+          {
+            "id": "gen.chapter-two",
+            "ok": true,
+            "detail": "第二章"
+          },
+          {
+            "id": "gen.section-restarts",
+            "ok": true,
+            "detail": "第一节"
+          },
+          {
+            "id": "gen.no-diagnostics",
+            "ok": true,
+            "detail": "none"
+          },
+          {
+            "id": "gen.status-green",
+            "ok": true,
+            "detail": "{\"code\":\"HINT\",\"text\":\"检测通过 · 1 项提示\",\"backgroundColor\":\"rgb(64, 144, 107)\",\"errorCount\":0,\"warningCount\":0,\"hintCount\":1}"
+          }
+        ],
+        "status": "PASS"
+      },
+      {
+        "id": "hanzi-source-recognition",
+        "label": "「一、」「（一）」源码：接管真实编号、不加投影、不误报格式错误",
+        "assertions": [
+          {
+            "id": "hanzi.headings",
+            "ok": true,
+            "detail": "5"
+          },
+          {
+            "id": "hanzi.no-projection",
+            "ok": true,
+            "detail": "[null,null,null,null,null]"
+          },
+          {
+            "id": "hanzi.source-kept",
+            "ok": true,
+            "detail": "一、研究背景 | （一）背景"
+          },
+          {
+            "id": "hanzi.no-false-format-error",
+            "ok": true,
+            "detail": "none"
+          }
+        ],
+        "status": "PASS"
+      },
+      {
+        "id": "hanzi-format-generation",
+        "label": "党政公文格式：按「一、 / （一）」生成",
+        "assertions": [
+          {
+            "id": "hanzi.gen-first",
+            "ok": true,
+            "detail": "一、"
+          },
+          {
+            "id": "hanzi.gen-sub",
+            "ok": true,
+            "detail": "（一）"
+          },
+          {
+            "id": "hanzi.gen-second",
+            "ok": true,
+            "detail": "二、"
+          },
+          {
+            "id": "hanzi.gen-no-diagnostics",
+            "ok": true,
+            "detail": "none"
+          }
+        ],
+        "status": "PASS"
+      },
+      {
+        "id": "native-outline-fold",
+        "label": "原生大纲折叠：编号刷新不改变折叠状态；展开/收起后仍保持",
+        "assertions": [
+          {
+            "id": "fold.root",
+            "ok": true,
+            "detail": "{\"found\":true,\"items\":10}"
+          },
+          {
+            "id": "fold.decorated",
+            "ok": true,
+            "detail": "4"
+          },
+          {
+            "id": "fold.toggle-real",
+            "ok": true,
+            "detail": "outline-item-wrapper outline-h1 -> outline-item-wrapper outline-h1 outline-item-open"
+          },
+          {
+            "id": "fold.state-preserved",
+            "ok": true,
+            "detail": "before=[[\"outline-item-wrapper outline-h1\",null,9,\"折叠验收甲章节甲小节乙章节乙小节\"],[\"outline-item\",null,0,\"折叠验收\"],[\"outline-item-wrapper outline-h2\",null,3,\"甲章节甲小节\"],[\"outline-item\",null,0,\"甲章节\"],[\"outline-item-wrapper o after=[[\"outline-item-wrapper outline-h1 outline-item-open\",null,9,\"折叠验收甲章节甲小节乙章节乙小节\"],[\"outline-item\",null,0,\"折叠验收\"],[\"outline-item-wrapper outline-h2\",null,3,\"甲章节甲小节\"],[\"outline-item\",null,0,\"甲章节\"],[\"outl"
+          }
+        ],
+        "status": "PASS"
+      },
+      {
+        "id": "numbering-switch",
+        "label": "编号开关：关闭清除投影并保留源码，重新开启恢复生成",
+        "assertions": [
+          {
+            "id": "switch.initial-decorated",
+            "ok": true,
+            "detail": "body=4 outline=4"
+          },
+          {
+            "id": "switch.off-clears-body",
+            "ok": true,
+            "detail": "[null,null,null,null,null]"
+          },
+          {
+            "id": "switch.off-clears-outline",
+            "ok": true,
+            "detail": "0"
+          },
+          {
+            "id": "switch.off-source-kept",
+            "ok": true,
+            "detail": "甲章节"
+          },
+          {
+            "id": "switch.off-fold-stable",
+            "ok": true,
+            "detail": "fold signature compared across the switch"
+          },
+          {
+            "id": "switch.on-regenerates",
+            "ok": true,
+            "detail": "[null,\"1.\",\"1.1\",\"2.\",\"2.1\"]"
+          }
+        ],
+        "status": "PASS"
+      }
+    ],
+    "failures": []
+  }
+}

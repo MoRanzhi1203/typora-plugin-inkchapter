@@ -55,6 +55,38 @@ function settingsFingerprint(raw, docRel) {
   return JSON.stringify(copy)
 }
 
+/**
+ * R262/R271 — isolated test baseline: rendering-only + manual timing, and no
+ * ledger/override left by earlier acceptance runs. The original settings file
+ * is restored after the probe so the vault keeps the user's/test baseline.
+ */
+async function applyTestBaseline(settingsPath) {
+  const raw = await fs.readFile(settingsPath, 'utf8')
+  const json = JSON.parse(raw)
+  const persistence = json?.settings?.numberingPersistence
+  if (persistence?.global) {
+    persistence.global.storageMode = 'render'
+    persistence.global.syncTiming = 'manual'
+  }
+  const isTest = key => String(key).startsWith('runtime/acceptance/')
+  for (const key of ['numberingPersistence', 'objectNumberingPersistence']) {
+    const block = json?.settings?.[key]
+    if (!block) continue
+    if (block.ownership) {
+      for (const docKey of Object.keys(block.ownership)) if (isTest(docKey)) delete block.ownership[docKey]
+    }
+    if (block.documentOverrides) {
+      for (const docKey of Object.keys(block.documentOverrides)) if (isTest(docKey)) delete block.documentOverrides[docKey]
+    }
+  }
+  const scopes = json?.settings?.headingNumberingScopes
+  if (scopes?.documentOverrides) {
+    for (const docKey of Object.keys(scopes.documentOverrides)) if (isTest(docKey)) delete scopes.documentOverrides[docKey]
+  }
+  await fs.writeFile(settingsPath, `${JSON.stringify(json, null, 2)}\n`, 'utf8')
+  return raw
+}
+
 async function main() {
   const vault = VAULT.replace(/\\/g, '/').replace(/\/+$/, '')
   if (!vault.endsWith('/test/vault')) {
@@ -71,6 +103,7 @@ async function main() {
   }
   await fs.copyFile(TEMPLATE, DOCUMENT)
 
+  const settingsOriginal = await applyTestBaseline(SETTINGS).catch(() => null)
   const settingsBefore = await readJson(SETTINGS)
   const fixtureBefore = await hashFile(TEMPLATE)
   const projectMain = await hashFile(path.join(ROOT, 'dist', 'main.js'))
@@ -112,6 +145,9 @@ async function main() {
   await sleep(2500)
 
   const settingsAfter = await readJson(SETTINGS)
+  if (settingsOriginal != null) {
+    await fs.writeFile(SETTINGS, settingsOriginal, 'utf8').catch(() => {})
+  }
   const fixtureAfter = await hashFile(TEMPLATE)
   const runtimeLoad = await readJson(RUNTIME_LOAD)
   const installedMain = await hashFile(path.join(VAULT, '.typora', 'plugins', 'dist', 'main.js'))

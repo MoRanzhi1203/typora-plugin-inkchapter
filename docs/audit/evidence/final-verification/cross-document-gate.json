@@ -1,0 +1,151 @@
+{
+  "schema": "inkchapter.cross-document-gate/v1",
+  "finishedAt": "2026-12-03T16:52:20.283Z",
+  "evidenceDir": "docs/audit/evidence/R139-R154/document-comparison",
+  "verdict": "PASS",
+  "gates": {
+    "CROSS_DOCUMENT_PROBE_COUNT": 4,
+    "CROSS_DOCUMENT_PROBE_FAILED_COUNT": 0,
+    "CROSS_DOCUMENT_CLEAN_NUMBERING_ERROR_COUNT": 0,
+    "CROSS_DOCUMENT_SOURCE_NUMBER_DUPLICATE_COUNT": 0,
+    "CROSS_DOCUMENT_STATUS_COLOR_MISMATCH_COUNT": 0,
+    "SAME_CONTENT_DIFFERENT_PATH_BEHAVIOR_MISMATCH_COUNT": 0,
+    "ORIGINAL_R105_ERROR_DOCUMENT_FAILURE_COUNT": 0
+  },
+  "probes": [
+    {
+      "label": "doc-comprehensive",
+      "requestedDocument": "fixtures/portability/18-comprehensive.md",
+      "mode": "clean",
+      "exitCode": 0,
+      "verdict": "PASS",
+      "signature": {
+        "headings": 9,
+        "duplicates": 0,
+        "numberingLines": [],
+        "statusCode": "GREEN",
+        "colorMatches": true,
+        "fixAvailable": false,
+        "titles": {}
+      },
+      "reportDocument": "fixtures/portability/18-comprehensive.md",
+      "reportMode": "clean",
+      "failures": [],
+      "gates": {
+        "SOURCE_NUMBER_DUPLICATE_PROJECTION_COUNT": 0,
+        "HEADING_VISIBLE_DUPLICATE_NUMBER_COUNT": 0,
+        "VISIBLE_DUPLICATE_NUMBER_WITHOUT_PROVENANCE_COUNT": 0,
+        "FINAL_USER_RUNTIME_DUPLICATE_NUMBER_COUNT": 0,
+        "FINAL_USER_RUNTIME_SETTINGS_OVERRIDE_COUNT": 0,
+        "FINAL_USER_RUNTIME_COLOR_MISMATCH_COUNT": 0,
+        "HEADING_NUMBERING_DIAGNOSTIC_COUNT": 0,
+        "NUMBERING_STATUS_UNSETTLED_COUNT": 0
+      }
+    },
+    {
+      "label": "doc-normal",
+      "requestedDocument": "runtime/acceptance/R105-status-normal.md",
+      "mode": "clean",
+      "exitCode": 0,
+      "verdict": "PASS",
+      "signature": {
+        "headings": 7,
+        "duplicates": 0,
+        "numberingLines": [],
+        "statusCode": "GREEN",
+        "colorMatches": true,
+        "fixAvailable": false,
+        "titles": {}
+      },
+      "reportDocument": "runtime/acceptance/R105-status-normal.md",
+      "reportMode": "clean",
+      "failures": [],
+      "gates": {
+        "SOURCE_NUMBER_DUPLICATE_PROJECTION_COUNT": 0,
+        "HEADING_VISIBLE_DUPLICATE_NUMBER_COUNT": 0,
+        "VISIBLE_DUPLICATE_NUMBER_WITHOUT_PROVENANCE_COUNT": 0,
+        "FINAL_USER_RUNTIME_DUPLICATE_NUMBER_COUNT": 0,
+        "FINAL_USER_RUNTIME_SETTINGS_OVERRIDE_COUNT": 0,
+        "FINAL_USER_RUNTIME_COLOR_MISMATCH_COUNT": 0,
+        "HEADING_NUMBERING_DIAGNOSTIC_COUNT": 0,
+        "NUMBERING_STATUS_UNSETTLED_COUNT": 0
+      }
+    },
+    {
+      "label": "doc-error-original",
+      "requestedDocument": "runtime/acceptance/R105-status-error.md",
+      "mode": "error",
+      "exitCode": 0,
+      "verdict": "PASS",
+      "signature": {
+        "headings": 7,
+        "duplicates": 0,
+        "numberingLines": [
+          21
+        ],
+        "statusCode": "RED",
+        "colorMatches": true,
+        "fixAvailable": true,
+        "titles": {
+          "HEADING_NUMBER_MISMATCH": "标题编号顺序错误"
+        }
+      },
+      "reportDocument": "runtime/acceptance/R105-status-error.md",
+      "reportMode": "error",
+      "failures": [],
+      "gates": {
+        "SOURCE_NUMBER_DUPLICATE_PROJECTION_COUNT": 0,
+        "HEADING_VISIBLE_DUPLICATE_NUMBER_COUNT": 0,
+        "VISIBLE_DUPLICATE_NUMBER_WITHOUT_PROVENANCE_COUNT": 0,
+        "FINAL_USER_RUNTIME_DUPLICATE_NUMBER_COUNT": 0,
+        "FINAL_USER_RUNTIME_SETTINGS_OVERRIDE_COUNT": 0,
+        "FINAL_USER_RUNTIME_COLOR_MISMATCH_COUNT": 0,
+        "ADAPTIVE_CONFIRMED_SOURCE_WITH_PROJECTION_COUNT": 0,
+        "INVALID_SOURCE_NUMBER_EXTRA_PROJECTION_COUNT": 0,
+        "CORRECT_SOURCE_NUMBER_FALSE_CONFLICT_COUNT": 0,
+        "INVALID_SOURCE_NUMBER_MISSED_DIAGNOSTIC_COUNT": 0,
+        "SAFE_HEADING_ERROR_WITHOUT_FIX_BUTTON_COUNT": 0,
+        "FINAL_USER_RUNTIME_FALSE_CONFLICT_COUNT": 0,
+        "FINAL_USER_RUNTIME_MISSED_DIAGNOSTIC_COUNT": 0
+      }
+    },
+    {
+      "label": "doc-error-copy",
+      "requestedDocument": "runtime/acceptance/R105-status-error.user-runtime.md",
+      "mode": "error",
+      "exitCode": 0,
+      "verdict": "PASS",
+      "signature": {
+        "headings": 7,
+        "duplicates": 0,
+        "numberingLines": [
+          21
+        ],
+        "statusCode": "RED",
+        "colorMatches": true,
+        "fixAvailable": true,
+        "titles": {
+          "HEADING_NUMBER_MISMATCH": "标题编号顺序错误"
+        }
+      },
+      "reportDocument": "runtime/acceptance/R105-status-error.user-runtime.md",
+      "reportMode": "error",
+      "failures": [],
+      "gates": {
+        "SOURCE_NUMBER_DUPLICATE_PROJECTION_COUNT": 0,
+        "HEADING_VISIBLE_DUPLICATE_NUMBER_COUNT": 0,
+        "VISIBLE_DUPLICATE_NUMBER_WITHOUT_PROVENANCE_COUNT": 0,
+        "FINAL_USER_RUNTIME_DUPLICATE_NUMBER_COUNT": 0,
+        "FINAL_USER_RUNTIME_SETTINGS_OVERRIDE_COUNT": 0,
+        "FINAL_USER_RUNTIME_COLOR_MISMATCH_COUNT": 0,
+        "ADAPTIVE_CONFIRMED_SOURCE_WITH_PROJECTION_COUNT": 0,
+        "INVALID_SOURCE_NUMBER_EXTRA_PROJECTION_COUNT": 0,
+        "CORRECT_SOURCE_NUMBER_FALSE_CONFLICT_COUNT": 0,
+        "INVALID_SOURCE_NUMBER_MISSED_DIAGNOSTIC_COUNT": 0,
+        "SAFE_HEADING_ERROR_WITHOUT_FIX_BUTTON_COUNT": 0,
+        "FINAL_USER_RUNTIME_FALSE_CONFLICT_COUNT": 0,
+        "FINAL_USER_RUNTIME_MISSED_DIAGNOSTIC_COUNT": 0
+      }
+    }
+  ]
+}

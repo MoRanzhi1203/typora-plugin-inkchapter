@@ -1,0 +1,1400 @@
+{
+  "schema": "inkchapter.numbering-acceptance/v1",
+  "requestToken": "r08-1796316747507",
+  "startedAt": "2026-12-03T16:52:35.102Z",
+  "finishedAt": "2026-12-03T16:53:03.231Z",
+  "documentPath": "D:\\TyporaPluginProjects\\typora-plugin-inkchapter\\test\\vault\\runtime\\acceptance\\Numbering-R08-Runtime-Acceptance.md",
+  "sourceAfterWrite": "# R08 / R09 编号运行时验收\r\n\r\n[TOC]\r\n\r\n## 1. 研究背景\r\n\r\n本节用于验证源码编号写入、正文投影去重、中央诊断与撤销重做。\r\n\r\n### 1.1 问题提出\r\n\r\n正文段落，不参与编号逻辑。\r\n\r\n## 2. 手工编号\r\n\r\n该标题带有旧编号，用于验证接管后不会出现两层编号。\r\n\r\n## 3. 2026 年研究报告\r\n\r\n该标题以年份开头，必须保持原文，不得被当成章节编号删除。\r\n\r\n## 4. 目录编号验收\r\n\r\n### 4.1 3D模型分析\r\n\r\n该标题没有源码编号，正文、大纲与 TOC 必须显示同一个生成编号。\r\n\r\n",
+  "sourceAfterSecondSync": "# R08 / R09 编号运行时验收\r\n\r\n[TOC]\r\n\r\n## 1. 研究背景\r\n\r\n本节用于验证源码编号写入、正文投影去重、中央诊断与撤销重做。\r\n\r\n### 1.1 问题提出\r\n\r\n正文段落，不参与编号逻辑。\r\n\r\n## 2. 手工编号\r\n\r\n该标题带有旧编号，用于验证接管后不会出现两层编号。\r\n\r\n## 3. 2026 年研究报告\r\n\r\n该标题以年份开头，必须保持原文，不得被当成章节编号删除。\r\n\r\n## 4. 目录编号验收\r\n\r\n### 4.1 3D模型分析\r\n\r\n该标题没有源码编号，正文、大纲与 TOC 必须显示同一个生成编号。\r\n\r\n",
+  "sourceAfterRemove": "# R08 / R09 编号运行时验收\r\n\r\n[TOC]\r\n\r\n## 研究背景\r\n\r\n本节用于验证源码编号写入、正文投影去重、中央诊断与撤销重做。\r\n\r\n### 问题提出\r\n\r\n正文段落，不参与编号逻辑。\r\n\r\n## 手工编号\r\n\r\n该标题带有旧编号，用于验证接管后不会出现两层编号。\r\n\r\n## 2026 年研究报告\r\n\r\n该标题以年份开头，必须保持原文，不得被当成章节编号删除。\r\n\r\n## 目录编号验收\r\n\r\n### 3D模型分析\r\n\r\n该标题没有源码编号，正文、大纲与 TOC 必须显示同一个生成编号。\r\n\r\n",
+  "domAfterWrite": {
+    "headingCount": 7,
+    "projectedNumberCount": 0,
+    "headingTexts": [
+      "R08 / R09 编号运行时验收",
+      "1. 研究背景",
+      "1.1 问题提出",
+      "2. 手工编号",
+      "3. 2026 年研究报告",
+      "4. 目录编号验收",
+      "4.1 3D模型分析"
+    ],
+    "projectedLabels": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ],
+    "headingDataLines": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ],
+    "maskCount": 0,
+    "outlineRootFound": true,
+    "outlineItemCount": 14,
+    "outlineTexts": [
+      "R08 / R09 编号运行时验收1. 研究背景1.1 问题提出2. 手工编号3. 2026 年研究报告4. 目录编号验收4.1 3D模型分析",
+      "1. 研究背景1.1 问题提出",
+      "1.1 问题提出",
+      "2. 手工编号",
+      "3. 2026 年研究报告",
+      "4. 目录编号验收4.1 3D模型分析",
+      "4.1 3D模型分析",
+      "R08 / R09 编号运行时验收",
+      "1. 研究背景",
+      "1.1 问题提出",
+      "2. 手工编号",
+      "3. 2026 年研究报告",
+      "4. 目录编号验收",
+      "4.1 3D模型分析"
+    ],
+    "outlineProjectedLabels": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ],
+    "tocRootFound": true,
+    "tocTexts": [
+      "R08 / R09 编号运行时验收",
+      "1. 研究背景",
+      "1.1 问题提出",
+      "2. 手工编号",
+      "3. 2026 年研究报告",
+      "4. 目录编号验收",
+      "4.1 3D模型分析"
+    ],
+    "tocHrefs": [
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      ""
+    ],
+    "tocNumberSpans": 0,
+    "tocAnchorCount": 7,
+    "tocHtmlHead": "<div contenteditable=\"false\" spellcheck=\"false\" tabindex=\"-1\" class=\"md-toc md-end-block\" cid=\"n143\" mdtype=\"toc\"><div class=\"md-tooltip-hide md-toc-tooltip\" style=\"display: none;\"><span>目录</span> <button type=\"button\" class=\"btn md-delete-toc\"><span class=\"ty-icon ty-delete\"></span></button></div><p class=\"md-toc-content inkchapter-paragraph-effective-flush\" role=\"list\"><span role=\"listitem\" class=\"md-toc-item md-toc-h1\" data-ref=\"n141\"><a class=\"md-toc-inner\">R08 / R09 编号运行时验收</a></span><span role=\"listitem\" class=\"md-toc-item md-toc-h2\" data-ref=\"n144\"><a class=\"md-toc-inner\">1. 研究背景</a></span><span role=\"listitem\" class=\"md-toc-item md-toc-h3\" data-ref=\"n146\"><a class=\"md-toc-inner\">1.1 问题提出</a></span><span role=\"listitem\" class=\"md-toc-item md-toc-h2\" data-ref=\"n148\"><a class=\"md-toc-inner\">2. 手工编号</a></span><span role=\"listitem\" class=\"md-toc-item md-toc-h2\" data-ref=\"n150\"><a class=\"md-toc-inner\">3. 2026 年研究报告</a></span><span role=\"listitem\" class=\"md-toc-item md-toc-h2\" data-ref=\"n152\"><a class=\"md-toc-inner\">4. 目录编号验收</a></span><span role=\"listitem\" class=\"md-toc-item md-toc-h3\" data-ref=\"n153\"><a class=\"md-toc-inner\">4.1 3D模型分析</a></span></p></div>",
+    "headingClasses": [
+      "md-end-block md-heading inkchapter-heading-align-left",
+      "md-end-block md-heading inkchapter-heading-align-left",
+      "md-end-block md-heading inkchapter-heading-align-left",
+      "md-end-block md-heading inkchapter-heading-align-left",
+      "md-end-block md-heading inkchapter-heading-align-left",
+      "md-end-block md-heading inkchapter-heading-align-left",
+      "md-end-block md-heading inkchapter-heading-align-left"
+    ],
+    "headingGapAttrs": [
+      null,
+      null,
+      null,
+      null,
+      null,
+      null,
+      null
+    ],
+    "headingPseudoBefore": [
+      "none",
+      "none",
+      "none",
+      "none",
+      "none",
+      "none",
+      "none"
+    ],
+    "headingInnerHtml": [
+      "<span md-inline=\"plain\" class=\"md-plain\">R08 / R09 编号运行时验收</span>",
+      "<span md-inline=\"plain\" class=\"md-plain\">1. 研究背景</span>",
+      "<span md-inline=\"plain\" class=\"md-plain\">1.1 问题提出</span>",
+      "<span md-inline=\"plain\" class=\"md-plain\">2. 手工编号</span>",
+      "<span md-inline=\"plain\" class=\"md-plain\">3. 2026 年研究报告</span>",
+      "<span md-inline=\"plain\" class=\"md-plain\">4. 目录编号验收</span>",
+      "<span md-inline=\"plain\" class=\"md-plain\">4.1 3D模型分析</span>"
+    ],
+    "headingOuterHtml": [
+      "<h1 cid=\"n141\" mdtype=\"heading\" contenteditable=\"true\" class=\"md-end-block md-heading inkchapter-heading-align-left\"><span md-inline=\"plain\" class=\"md-plain\">R08 / R09 编号运行时验收</span></h1>",
+      "<h2 cid=\"n144\" mdtype=\"heading\" contenteditable=\"true\" class=\"md-end-block md-heading inkchapter-heading-align-left\"><span md-inline=\"plain\" class=\"md-plain\">1. 研究背景</span></h2>",
+      "<h3 cid=\"n146\" mdtype=\"heading\" contenteditable=\"true\" class=\"md-end-block md-heading inkchapter-heading-align-left\"><span md-inline=\"plain\" class=\"md-plain\">1.1 问题提出</span></h3>",
+      "<h2 cid=\"n148\" mdtype=\"heading\" contenteditable=\"true\" class=\"md-end-block md-heading inkchapter-heading-align-left\"><span md-inline=\"plain\" class=\"md-plain\">2. 手工编号</span></h2>",
+      "<h2 cid=\"n150\" mdtype=\"heading\" contenteditable=\"true\" class=\"md-end-block md-heading inkchapter-heading-align-left\"><span md-inline=\"plain\" class=\"md-plain\">3. 2026 年研究报告</span></h2>",
+      "<h2 cid=\"n152\" mdtype=\"heading\" contenteditable=\"true\" class=\"md-end-block md-heading inkchapter-heading-align-left\"><span md-inline=\"plain\" class=\"md-plain\">4. 目录编号验收</span></h2>",
+      "<h3 cid=\"n153\" mdtype=\"heading\" contenteditable=\"true\" class=\"md-end-block md-heading inkchapter-heading-align-left\"><span md-inline=\"plain\" class=\"md-plain\">4.1 3D模型分析</span></h3>"
+    ]
+  },
+  "diagnosticsBefore": {
+    "codes": [
+      "HEADING_DOUBLE_NUMBER_PREFIX",
+      "HEADING_NUMBER_MISMATCH"
+    ],
+    "linesByCode": {
+      "HEADING_DOUBLE_NUMBER_PREFIX": [
+        5
+      ],
+      "HEADING_NUMBER_MISMATCH": [
+        9,
+        13
+      ]
+    },
+    "nodesByCode": {
+      "HEADING_DOUBLE_NUMBER_PREFIX": [
+        {
+          "line": 5,
+          "stableIdentity": "H2:idx:1",
+          "targetText": "1.1 1.1 研究背景",
+          "targetDataLine": null
+        }
+      ],
+      "HEADING_NUMBER_MISMATCH": [
+        {
+          "line": 9,
+          "stableIdentity": "H3:idx:2",
+          "targetText": "2.9 问题提出",
+          "targetDataLine": null
+        },
+        {
+          "line": 13,
+          "stableIdentity": "H2:idx:3",
+          "targetText": "2.5 手工编号",
+          "targetDataLine": null
+        }
+      ]
+    },
+    "titlesByCode": {
+      "HEADING_DOUBLE_NUMBER_PREFIX": "标题存在重复编号",
+      "HEADING_NUMBER_MISMATCH": "标题编号层级过多"
+    },
+    "idsByCode": {
+      "HEADING_DOUBLE_NUMBER_PREFIX": [
+        "heading:HEADING_DOUBLE_NUMBER_PREFIX:numbering:HEADING_DOUBLE_NUMBER_PREFIX:H2:idx:1"
+      ],
+      "HEADING_NUMBER_MISMATCH": [
+        "heading:HEADING_NUMBER_MISMATCH:numbering:HEADING_NUMBER_MISMATCH:H3:idx:2",
+        "heading:HEADING_NUMBER_MISMATCH:numbering:HEADING_NUMBER_MISMATCH:H2:idx:3"
+      ]
+    },
+    "fixesByCode": {
+      "HEADING_DOUBLE_NUMBER_PREFIX": [
+        {
+          "diagnosticId": "heading:HEADING_DOUBLE_NUMBER_PREFIX:numbering:HEADING_DOUBLE_NUMBER_PREFIX:H2:idx:1",
+          "capability": "AUTO_SAFE",
+          "label": "移除重复编号",
+          "line": 5,
+          "numberingAfter": "## 1. 研究背景"
+        }
+      ],
+      "HEADING_NUMBER_MISMATCH": [
+        {
+          "diagnosticId": "heading:HEADING_NUMBER_MISMATCH:numbering:HEADING_NUMBER_MISMATCH:H3:idx:2",
+          "capability": "AUTO_SAFE",
+          "label": "同步标题编号",
+          "line": 9,
+          "numberingAfter": "### 1.1 问题提出"
+        },
+        {
+          "diagnosticId": "heading:HEADING_NUMBER_MISMATCH:numbering:HEADING_NUMBER_MISMATCH:H2:idx:3",
+          "capability": "AUTO_SAFE",
+          "label": "同步标题编号",
+          "line": 13,
+          "numberingAfter": "## 2. 手工编号"
+        }
+      ]
+    },
+    "detectedByLine": {
+      "5": "1.1",
+      "9": "2.9",
+      "13": "2.5"
+    },
+    "mismatchReasonsByLine": {
+      "5": [],
+      "9": [
+        "NUMBER_PARENT_MISMATCH"
+      ],
+      "13": [
+        "NUMBER_DEPTH_EXCESSIVE"
+      ]
+    },
+    "revision": 1,
+    "structuralVerified": true,
+    "diagnosticCount": 3
+  },
+  "diagnosticsAfterFix": {
+    "codes": [],
+    "linesByCode": {},
+    "nodesByCode": {},
+    "titlesByCode": {},
+    "idsByCode": {},
+    "fixesByCode": {},
+    "detectedByLine": {},
+    "mismatchReasonsByLine": {},
+    "revision": 11,
+    "structuralVerified": true,
+    "diagnosticCount": 0
+  },
+  "undoApi": {
+    "available": true,
+    "undoStackLengthStart": 0,
+    "undoStackLengthEnd": 18
+  },
+  "steps": [
+    {
+      "id": "toc-unnumbered-heading",
+      "label": "R96 — 无源码编号标题：正文/大纲/TOC 均显示 4.1（目录不重复）",
+      "assertions": [
+        {
+          "id": "toc.root",
+          "ok": true,
+          "detail": "true"
+        },
+        {
+          "id": "toc.body-projection",
+          "ok": true,
+          "detail": "4.1"
+        },
+        {
+          "id": "toc.text",
+          "ok": true,
+          "detail": "R08 / R09 编号运行时验收 | 1.1 1.1 研究背景 | 2.9 问题提出 | 2.5 手工编号 | 3. 2026 年研究报告 | 4. 目录编号验收 | 4.1 3D模型分析"
+        },
+        {
+          "id": "toc.single-number",
+          "ok": true,
+          "detail": "count=1 texts=R08 / R09 编号运行时验收 | 1.1 1.1 研究背景 | 2.9 问题提出 | 2.5 手工编号 | 3. 2026 年研究报告 | 4. 目录编号验收 | 4.1 3D模型分析"
+        },
+        {
+          "id": "toc.anchors",
+          "ok": true,
+          "detail": "anchors=7 html=<div contenteditable=\"false\" spellcheck=\"false\" tabindex=\"-1\" class=\"md-toc md-end-block\" cid=\"n2\" mdtype=\"toc\"><div class=\"md-tooltip-hide md-toc-tooltip\" style=\"display: none;\"><span>目录</span> <button type=\"button\" class=\"btn md-delete-toc\"><span class=\"ty-icon ty-delete\"></span></button></div><p class=\"md-toc-content inkchapter-paragraph-effective-flush\" role=\"list\"><span role=\"listitem\" class=\"md-toc-item md-toc-h1\" data-ref=\"n0\"><a class=\"md-toc-inner\">R08 / R09 编号运行时验收</a></span><span role=\"listitem\" class=\"md-toc-item md-toc-h2\" data-ref=\"n3\"><a class=\"md-toc-inner\">1.1 1.1 研究背景</a></span><span role=\"listitem\" class=\"md-toc-item md-toc-h3\" data-ref=\"n5\"><a class=\"md-toc-inner\">2.9 问题提出</a></span><span role=\"listitem\" class=\"md-toc-item md-toc-h2\" data-ref=\"n7\"><a class=\"md-toc-inner\">2.5 手工编号</a></span><span role=\"listitem\" class=\"md-toc-item md-toc-h2\" data-ref=\"n9\"><a class=\"md-toc-inner\"><span class=\"inkchapter-toc-number\" data-inkchapter-toc-number=\"true\">3. </span>2026 年研究报告</a></span><span role=\"listitem\" class=\"md-toc-item md-toc-h2\" data-ref=\"n11\"><a class=\"md-toc-inner\">4. 目录编号验收</a></span><span role=\"listitem\" class=\"md-toc-item md-toc-h3\" data-ref=\"n12\"><a class=\""
+        },
+        {
+          "id": "toc.outline",
+          "ok": true,
+          "detail": "outline=true labels=3.,,,,3.,4.1,4.1,,,,,3.,,4.1"
+        },
+        {
+          "id": "toc.number-spans",
+          "ok": true,
+          "detail": "2"
+        }
+      ],
+      "result": {
+        "status": "UNCHANGED",
+        "reason": "toc-unnumbered-heading",
+        "patchCount": 0
+      }
+    },
+    {
+      "id": "diagnostics-before",
+      "label": "中央检测面板出现编号冲突",
+      "assertions": [
+        {
+          "id": "diagnostics.snapshot",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "id": "diagnostics.double-present",
+          "ok": true,
+          "detail": "HEADING_DOUBLE_NUMBER_PREFIX,HEADING_NUMBER_MISMATCH"
+        },
+        {
+          "id": "diagnostics.double-line",
+          "ok": true,
+          "detail": "5:1.1 1.1 研究背景"
+        },
+        {
+          "id": "diagnostics.mismatch-present",
+          "ok": true,
+          "detail": "HEADING_DOUBLE_NUMBER_PREFIX,HEADING_NUMBER_MISMATCH"
+        }
+      ],
+      "result": {
+        "status": "UNCHANGED",
+        "reason": "diagnostics-read",
+        "patchCount": 0
+      }
+    },
+    {
+      "id": "write",
+      "label": "写入源码编号",
+      "assertions": [
+        {
+          "id": "write.applied",
+          "ok": true,
+          "detail": "APPLIED"
+        },
+        {
+          "id": "write.source-has-number",
+          "ok": true,
+          "detail": "# R08 / R09 编号运行时验收"
+        },
+        {
+          "id": "write.titles-preserved",
+          "ok": true,
+          "detail": "标题文字必须保留"
+        },
+        {
+          "id": "write.no-double-prefix",
+          "ok": true,
+          "detail": "不得出现双重编号"
+        }
+      ],
+      "result": {
+        "status": "APPLIED",
+        "reason": "acceptance-write",
+        "patchCount": 5
+      }
+    },
+    {
+      "id": "idempotence",
+      "label": "重复执行不再修改",
+      "assertions": [
+        {
+          "id": "repeat.unchanged-status",
+          "ok": true,
+          "detail": "UNCHANGED"
+        },
+        {
+          "id": "repeat.byte-identical",
+          "ok": true,
+          "detail": "第二次同步不得改变任何字符"
+        }
+      ],
+      "result": {
+        "status": "UNCHANGED",
+        "reason": "acceptance-second-sync",
+        "patchCount": 0
+      }
+    },
+    {
+      "id": "dedupe",
+      "label": "正文/大纲不叠加第二套编号",
+      "assertions": [
+        {
+          "id": "dedupe.headings-found",
+          "ok": true,
+          "detail": "7"
+        },
+        {
+          "id": "dedupe.numbered-from-source",
+          "ok": true,
+          "detail": "6"
+        },
+        {
+          "id": "dedupe.no-projected-duplicate",
+          "ok": true,
+          "detail": "重复投影 0 个"
+        },
+        {
+          "id": "dedupe.no-double-prefix-in-dom",
+          "ok": true,
+          "detail": "DOM 标题不得出现双重编号"
+        },
+        {
+          "id": "outline.sampled",
+          "ok": true,
+          "detail": "14"
+        },
+        {
+          "id": "toc.after-persist",
+          "ok": true,
+          "detail": "texts=R08 / R09 编号运行时验收 | 1. 研究背景 | 1.1 问题提出 | 2. 手工编号 | 3. 2026 年研究报告 | 4. 目录编号验收 | 4.1 3D模型分析 spans=0"
+        },
+        {
+          "id": "outline.source-number-visible",
+          "ok": true,
+          "detail": "12"
+        },
+        {
+          "id": "outline.no-projected-duplicate",
+          "ok": true,
+          "detail": "大纲重复投影 0 个"
+        },
+        {
+          "id": "outline.body-parity",
+          "ok": true,
+          "detail": "正文与大纲标题必须一致"
+        }
+      ],
+      "result": {
+        "status": "UNCHANGED",
+        "reason": "acceptance-second-sync",
+        "patchCount": 0
+      }
+    },
+    {
+      "id": "diagnostics-after",
+      "label": "修复后编号诊断消失",
+      "assertions": [
+        {
+          "id": "diagnostics.after-snapshot",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "id": "diagnostics.double-cleared",
+          "ok": true,
+          "detail": "none"
+        },
+        {
+          "id": "diagnostics.mismatch-cleared",
+          "ok": true,
+          "detail": "none"
+        },
+        {
+          "id": "diagnostics.no-numbering-issues",
+          "ok": true,
+          "detail": "none"
+        }
+      ],
+      "result": {
+        "status": "UNCHANGED",
+        "reason": "diagnostics-read",
+        "patchCount": 0
+      }
+    },
+    {
+      "id": "undo-redo",
+      "label": "撤销 / 重做",
+      "assertions": [
+        {
+          "id": "undo.api",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "id": "undo.restores-baseline",
+          "ok": true,
+          "detail": "# R08 / R09 编号运行时验收"
+        },
+        {
+          "id": "redo.calls",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "id": "redo.restores-numbered",
+          "ok": true,
+          "detail": "# R08 / R09 编号运行时验收"
+        }
+      ],
+      "result": {
+        "status": "UNCHANGED",
+        "reason": "acceptance-second-sync",
+        "patchCount": 0
+      }
+    },
+    {
+      "id": "remove",
+      "label": "移除墨章管理的编号",
+      "assertions": [
+        {
+          "id": "remove.applied",
+          "ok": true,
+          "detail": "APPLIED"
+        },
+        {
+          "id": "remove.no-managed-prefix",
+          "ok": true,
+          "detail": "none"
+        },
+        {
+          "id": "remove.titles-preserved",
+          "ok": true,
+          "detail": "标题文字必须保留"
+        }
+      ],
+      "result": {
+        "status": "APPLIED",
+        "reason": "command-remove",
+        "patchCount": 6
+      }
+    },
+    {
+      "id": "adaptive-readme",
+      "label": "自适应编号：README 只显示一套编号且无冲突",
+      "assertions": [
+        {
+          "id": "adaptive.headings",
+          "ok": true,
+          "detail": "4"
+        },
+        {
+          "id": "adaptive.source-numbers-visible",
+          "ok": true,
+          "detail": "README.md | 1.目录结构 | 2.环境依赖 | 3.数据"
+        },
+        {
+          "id": "adaptive.no-projected-duplicate",
+          "ok": true,
+          "detail": ",,,"
+        },
+        {
+          "id": "adaptive.no-double-prefix",
+          "ok": true,
+          "detail": "不得出现 1 1.目录结构"
+        },
+        {
+          "id": "adaptive.no-conflict-diagnostics",
+          "ok": true,
+          "detail": "none"
+        }
+      ],
+      "result": {
+        "status": "UNCHANGED",
+        "reason": "adaptive-readme",
+        "patchCount": 0
+      }
+    },
+    {
+      "id": "adaptive-document-style",
+      "label": "自适应编号：跟随文档样式补全缺失编号",
+      "assertions": [
+        {
+          "id": "style.headings",
+          "ok": true,
+          "detail": "4"
+        },
+        {
+          "id": "style.source-preserved",
+          "ok": true,
+          "detail": "数据"
+        },
+        {
+          "id": "style.completed-label",
+          "ok": true,
+          "detail": "3."
+        },
+        {
+          "id": "style.no-projected-duplicate",
+          "ok": true,
+          "detail": ","
+        }
+      ],
+      "result": {
+        "status": "UNCHANGED",
+        "reason": "adaptive-document-style",
+        "patchCount": 0
+      }
+    },
+    {
+      "id": "top-level-terminator",
+      "label": "一级编号显示为 1.（不是 1）",
+      "assertions": [
+        {
+          "id": "toplevel.h2",
+          "ok": true,
+          "detail": "1."
+        },
+        {
+          "id": "toplevel.h3",
+          "ok": true,
+          "detail": "1.1"
+        },
+        {
+          "id": "toplevel.h2-sibling",
+          "ok": true,
+          "detail": "2."
+        }
+      ],
+      "result": {
+        "status": "UNCHANGED",
+        "reason": "top-level-terminator",
+        "patchCount": 0
+      }
+    },
+    {
+      "id": "invalid-source-number",
+      "label": "错误源码编号 6. 显示真实源码编号（不遮罩、不投影）",
+      "assertions": [
+        {
+          "id": "invalid.diagnostic",
+          "ok": true,
+          "detail": "19"
+        },
+        {
+          "id": "invalid.source-preserved",
+          "ok": true,
+          "detail": "6. 表格 C"
+        },
+        {
+          "id": "invalid.mask-count",
+          "ok": true,
+          "detail": "0"
+        },
+        {
+          "id": "invalid.projection-empty",
+          "ok": true,
+          "detail": "null"
+        },
+        {
+          "id": "invalid.visible-single",
+          "ok": true,
+          "detail": "composed=6. 表格 C"
+        },
+        {
+          "id": "invalid.no-false-positive",
+          "ok": true,
+          "detail": "19"
+        },
+        {
+          "id": "invalid.binding-table-c",
+          "ok": true,
+          "detail": "target=6. 表格 C line=null identity=H3:idx:9"
+        },
+        {
+          "id": "invalid.no-binding-table-a",
+          "ok": true,
+          "detail": "表格A line=null bound=false"
+        }
+      ],
+      "result": {
+        "status": "UNCHANGED",
+        "reason": "invalid-source-number",
+        "patchCount": 0
+      }
+    },
+    {
+      "id": "invalid-source-number-repair",
+      "label": "安全修复：6. → 6.1（只替换编号前缀）",
+      "assertions": [
+        {
+          "id": "repair.applied",
+          "ok": true,
+          "detail": "APPLIED"
+        },
+        {
+          "id": "repair.source",
+          "ok": true,
+          "detail": "# 对象题注 Runtime Fixture"
+        },
+        {
+          "id": "repair.no-double",
+          "ok": true,
+          "detail": "不得出现 6.1 6. 表格 C"
+        },
+        {
+          "id": "repair.visible",
+          "ok": true,
+          "detail": "6.1 表格 C"
+        },
+        {
+          "id": "repair.body-preserved",
+          "ok": true,
+          "detail": "标题正文必须保留"
+        },
+        {
+          "id": "repair.diagnostic-cleared",
+          "ok": true,
+          "detail": "none"
+        },
+        {
+          "id": "repair.no-redundant-projection",
+          "ok": true,
+          "detail": "null"
+        },
+        {
+          "id": "repair.single-visible-number",
+          "ok": true,
+          "detail": "composed=6.1 表格 C count=1"
+        },
+        {
+          "id": "repair.mask-cleared",
+          "ok": true,
+          "detail": "0"
+        }
+      ],
+      "result": {
+        "status": "APPLIED",
+        "reason": "acceptance-adaptive-invalid-repair",
+        "patchCount": 9
+      }
+    },
+    {
+      "id": "invalid-source-number-disk",
+      "label": "R41 — 修复结果真实落盘（磁盘 Markdown）",
+      "assertions": [
+        {
+          "id": "disk.save-api",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "id": "disk.saved",
+          "ok": true,
+          "detail": "true"
+        },
+        {
+          "id": "disk.source",
+          "ok": true,
+          "detail": "# 对象题注 Runtime Fixture"
+        },
+        {
+          "id": "disk.no-double",
+          "ok": true,
+          "detail": "磁盘不得出现双重编号"
+        },
+        {
+          "id": "disk.body-preserved",
+          "ok": true,
+          "detail": "磁盘标题正文必须保留"
+        }
+      ],
+      "result": {
+        "status": "APPLIED",
+        "reason": "acceptance-adaptive-invalid-repair",
+        "patchCount": 9
+      }
+    },
+    {
+      "id": "invalid-source-number-settled",
+      "label": "修复后再次刷新仍只显示一套编号",
+      "assertions": [
+        {
+          "id": "settled.status",
+          "ok": true,
+          "detail": "UNCHANGED"
+        },
+        {
+          "id": "settled.projection-empty",
+          "ok": true,
+          "detail": "null"
+        },
+        {
+          "id": "settled.visible",
+          "ok": true,
+          "detail": "6.1 表格 C"
+        },
+        {
+          "id": "settled.mask-cleared",
+          "ok": true,
+          "detail": "0"
+        }
+      ],
+      "result": {
+        "status": "UNCHANGED",
+        "reason": "command-resync",
+        "patchCount": 0
+      }
+    },
+    {
+      "id": "invalid-source-number-mode-switch",
+      "label": "修复后切换渲染/源码模式仍只显示一套编号",
+      "assertions": [
+        {
+          "id": "switch.render-visible",
+          "ok": true,
+          "detail": "6.1 表格 C"
+        },
+        {
+          "id": "switch.render-projection-empty",
+          "ok": true,
+          "detail": "null"
+        },
+        {
+          "id": "switch.source-visible",
+          "ok": true,
+          "detail": "6.1 表格 C"
+        },
+        {
+          "id": "switch.source-projection-empty",
+          "ok": true,
+          "detail": "null"
+        },
+        {
+          "id": "switch.mask-cleared",
+          "ok": true,
+          "detail": "0/0"
+        },
+        {
+          "id": "switch.resync-unchanged",
+          "ok": true,
+          "detail": "UNCHANGED"
+        }
+      ],
+      "result": {
+        "status": "UNCHANGED",
+        "reason": "command-resync",
+        "patchCount": 0
+      }
+    },
+    {
+      "id": "invalid-source-number-reopen",
+      "label": "重新载入已修复源码仍只显示一套编号",
+      "assertions": [
+        {
+          "id": "reopen.source",
+          "ok": true,
+          "detail": "# 对象题注 Runtime Fixture"
+        },
+        {
+          "id": "reopen.visible",
+          "ok": true,
+          "detail": "6.1 表格 C"
+        },
+        {
+          "id": "reopen.projection-empty",
+          "ok": true,
+          "detail": "null"
+        },
+        {
+          "id": "reopen.mask-cleared",
+          "ok": true,
+          "detail": "0"
+        }
+      ],
+      "result": {
+        "status": "UNCHANGED",
+        "reason": "invalid-source-number-reopen",
+        "patchCount": 0
+      }
+    },
+    {
+      "id": "sequence-error-4-11",
+      "label": "用户主动改错 4.1 → 4.11：顺序错误诊断 + 真实源码编号（无遮罩/无投影）",
+      "assertions": [
+        {
+          "id": "sequence.diagnostic",
+          "ok": true,
+          "detail": "11"
+        },
+        {
+          "id": "sequence.title",
+          "ok": true,
+          "detail": "标题编号顺序错误"
+        },
+        {
+          "id": "sequence.binding",
+          "ok": true,
+          "detail": "target=4.11 3D模型分析 identity=H3:idx:5"
+        },
+        {
+          "id": "sequence.source-preserved",
+          "ok": true,
+          "detail": "4.11 3D模型分析"
+        },
+        {
+          "id": "sequence.mask-count",
+          "ok": true,
+          "detail": "0"
+        },
+        {
+          "id": "sequence.projection-empty",
+          "ok": true,
+          "detail": "null"
+        },
+        {
+          "id": "sequence.visible-single",
+          "ok": true,
+          "detail": "composed=4.11 3D模型分析"
+        },
+        {
+          "id": "sequence.fix-button",
+          "ok": true,
+          "detail": "AUTO_SAFE/同步标题编号->### 4.1 3D模型分析"
+        },
+        {
+          "id": "sequence.focus-consistency",
+          "ok": true,
+          "detail": "edit=\"4.11 3D模型分析\" stable=\"4.11 3D模型分析\" projection=null"
+        },
+        {
+          "id": "sequence.no-false-positive",
+          "ok": true,
+          "detail": "11"
+        }
+      ],
+      "result": {
+        "status": "UNCHANGED",
+        "reason": "sequence-error-4-11",
+        "patchCount": 0
+      }
+    },
+    {
+      "id": "sequence-error-live-update",
+      "label": "连续输入 4.11 → 4.1111111：诊断内容实时跟随最新源码",
+      "assertions": [
+        {
+          "id": "live.diagnostic",
+          "ok": true,
+          "detail": "11"
+        },
+        {
+          "id": "live.detected-number",
+          "ok": true,
+          "detail": "4.1111111"
+        },
+        {
+          "id": "live.reason",
+          "ok": true,
+          "detail": "NUMBER_SEQUENCE_MISMATCH"
+        },
+        {
+          "id": "live.source",
+          "ok": true,
+          "detail": "4.1111111 3D模型分析"
+        },
+        {
+          "id": "live.projection-empty",
+          "ok": true,
+          "detail": "null"
+        },
+        {
+          "id": "live.mask-count",
+          "ok": true,
+          "detail": "0"
+        }
+      ],
+      "result": {
+        "status": "UNCHANGED",
+        "reason": "sequence-error-live-update",
+        "patchCount": 0
+      }
+    },
+    {
+      "id": "sequence-error-panel-fix",
+      "label": "文档检测面板真实按钮点击：4.11 → 4.1（源码事务 + 诊断清除）",
+      "assertions": [
+        {
+          "id": "panel-fix.button-found",
+          "ok": true,
+          "detail": "true"
+        },
+        {
+          "id": "panel-fix.button-visible",
+          "ok": true,
+          "detail": "true"
+        },
+        {
+          "id": "panel-fix.clicked",
+          "ok": true,
+          "detail": "true"
+        },
+        {
+          "id": "panel-fix.source",
+          "ok": true,
+          "detail": "# 文档"
+        },
+        {
+          "id": "panel-fix.no-4-11",
+          "ok": true,
+          "detail": "不得残留 4.11"
+        },
+        {
+          "id": "panel-fix.sibling-intact",
+          "ok": true,
+          "detail": "兄弟标题正文必须保留"
+        },
+        {
+          "id": "panel-fix.visible",
+          "ok": true,
+          "detail": "4.1 3D模型分析"
+        },
+        {
+          "id": "panel-fix.mask-count",
+          "ok": true,
+          "detail": "0"
+        },
+        {
+          "id": "panel-fix.diagnostic-cleared",
+          "ok": true,
+          "detail": "none"
+        }
+      ],
+      "result": {
+        "status": "APPLIED",
+        "reason": "acceptance-sequence-panel-fix",
+        "patchCount": 1
+      }
+    },
+    {
+      "id": "sequence-error-undo-redo",
+      "label": "原生撤销恢复错误编号与诊断，重做恢复正确编号",
+      "assertions": [
+        {
+          "id": "undo.ok",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "id": "undo.source",
+          "ok": true,
+          "detail": "# 文档"
+        },
+        {
+          "id": "undo.diagnostic-restored",
+          "ok": true,
+          "detail": "11"
+        },
+        {
+          "id": "redo.ok",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "id": "redo.source",
+          "ok": true,
+          "detail": "# 文档"
+        },
+        {
+          "id": "redo.diagnostic-cleared",
+          "ok": true,
+          "detail": "none"
+        }
+      ],
+      "result": {
+        "status": "APPLIED",
+        "reason": "acceptance-sequence-undo-redo",
+        "patchCount": 1
+      }
+    },
+    {
+      "id": "sequence-error-repair",
+      "label": "修复后再次同步为 NO_OP（幂等）",
+      "assertions": [
+        {
+          "id": "sequence-repair.unchanged",
+          "ok": true,
+          "detail": "UNCHANGED"
+        },
+        {
+          "id": "sequence-repair.source",
+          "ok": true,
+          "detail": "# 文档"
+        }
+      ],
+      "result": {
+        "status": "UNCHANGED",
+        "reason": "command-resync",
+        "patchCount": 0
+      }
+    },
+    {
+      "id": "status-before-fix",
+      "label": "R105/R109 — 已检查且存在编号错误：真实色块为红色",
+      "assertions": [
+        {
+          "id": "status.before-code",
+          "ok": true,
+          "detail": "RED"
+        },
+        {
+          "id": "status.before-errors",
+          "ok": true,
+          "detail": "1"
+        },
+        {
+          "id": "status.before-text",
+          "ok": true,
+          "detail": "1 项错误"
+        },
+        {
+          "id": "status.before-diagnostic",
+          "ok": true,
+          "detail": "line=21"
+        },
+        {
+          "id": "status.before-bg",
+          "ok": true,
+          "detail": "rgb(187, 89, 95)"
+        },
+        {
+          "id": "status.dom-no-double-projection",
+          "ok": true,
+          "detail": "headings=7 duplicates=0"
+        },
+        {
+          "id": "status.diagnostic-structured-title",
+          "ok": true,
+          "detail": "标题编号顺序错误"
+        },
+        {
+          "id": "status.no-false-conflict",
+          "ok": true,
+          "detail": "none"
+        }
+      ],
+      "result": {
+        "status": "UNCHANGED",
+        "reason": "status-before-fix",
+        "patchCount": 0
+      }
+    },
+    {
+      "id": "status-reload-rebuild",
+      "label": "R115 — 同一文档整文档重载后：源码编号接管与诊断绑定仍然有效",
+      "assertions": [
+        {
+          "id": "reload.source-preserved",
+          "ok": true,
+          "detail": "# 状态生命周期验收"
+        },
+        {
+          "id": "reload.dom-no-double-projection",
+          "ok": true,
+          "detail": "headings=7 duplicates=0"
+        },
+        {
+          "id": "reload.diagnostic",
+          "ok": true,
+          "detail": "line=21"
+        },
+        {
+          "id": "reload.diagnostic-title",
+          "ok": true,
+          "detail": "标题编号顺序错误"
+        },
+        {
+          "id": "reload.fix-button",
+          "ok": true,
+          "detail": "heading:HEADING_NUMBER_MISMATCH:numbering:HEADING_NUMBER_MISMATCH:H3:idx:5"
+        },
+        {
+          "id": "reload.status-red",
+          "ok": true,
+          "detail": "RED"
+        }
+      ],
+      "result": {
+        "status": "UNCHANGED",
+        "reason": "status-reload-rebuild",
+        "patchCount": 0
+      }
+    },
+    {
+      "id": "status-after-fix",
+      "label": "R106–R110 — 修复后自动复检并保持已检查状态（不得变灰）",
+      "assertions": [
+        {
+          "id": "status.fix-source",
+          "ok": true,
+          "detail": "# 状态生命周期验收"
+        },
+        {
+          "id": "status.fix-diagnostic-cleared",
+          "ok": true,
+          "detail": "none"
+        },
+        {
+          "id": "status.after-not-gray",
+          "ok": true,
+          "detail": "code=GREEN text=检测通过"
+        },
+        {
+          "id": "status.after-normal",
+          "ok": true,
+          "detail": "code=GREEN"
+        },
+        {
+          "id": "status.after-zero-errors",
+          "ok": true,
+          "detail": "0"
+        },
+        {
+          "id": "status.after-zero-warnings",
+          "ok": true,
+          "detail": "0"
+        },
+        {
+          "id": "status.after-text",
+          "ok": true,
+          "detail": "检测通过"
+        },
+        {
+          "id": "status.after-green",
+          "ok": true,
+          "detail": "rgb(64, 144, 107)"
+        },
+        {
+          "id": "status.all-headings-single",
+          "ok": true,
+          "detail": "duplicates=0 headings=7"
+        },
+        {
+          "id": "status.no-unchecked-flicker",
+          "ok": true,
+          "detail": "graySamples=0 trace=RED>RED>RED>GREEN>GREEN>GREEN>GREEN"
+        },
+        {
+          "id": "status.click",
+          "ok": true,
+          "detail": "{\"found\":true,\"visible\":true,\"clicked\":true,\"rowCount\":1,\"buttonPresent\":true,\"admittedDiagnosticCount\":1,\"authorityDiagnosticCount\":1,\"panelPresent\":true}"
+        }
+      ],
+      "result": {
+        "status": "APPLIED",
+        "reason": "status-after-fix",
+        "patchCount": 1
+      }
+    },
+    {
+      "id": "status-undo-redo",
+      "label": "R111.3 — 撤销恢复红色及诊断，重做恢复正常检测状态",
+      "assertions": [
+        {
+          "id": "status-undo.ok",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "id": "status-undo.source",
+          "ok": true,
+          "detail": "# 状态生命周期验收"
+        },
+        {
+          "id": "status-undo.diagnostic",
+          "ok": true,
+          "detail": "HEADING_NUMBER_MISMATCH"
+        },
+        {
+          "id": "status-undo.red",
+          "ok": true,
+          "detail": "RED"
+        },
+        {
+          "id": "status-redo.ok",
+          "ok": true,
+          "detail": "ok"
+        },
+        {
+          "id": "status-redo.source",
+          "ok": true,
+          "detail": "# 状态生命周期验收"
+        },
+        {
+          "id": "status-redo.not-gray",
+          "ok": true,
+          "detail": "code=GREEN text=检测通过"
+        },
+        {
+          "id": "status-redo.normal",
+          "ok": true,
+          "detail": "GREEN"
+        },
+        {
+          "id": "status-redo.green",
+          "ok": true,
+          "detail": "rgb(64, 144, 107)"
+        }
+      ],
+      "result": {
+        "status": "APPLIED",
+        "reason": "status-undo-redo",
+        "patchCount": 1
+      }
+    },
+    {
+      "id": "status-normal-fixture",
+      "label": "R113/R116/R117/R120 — 正常源码编号文档：单一编号、零误报、绿色检测通过",
+      "assertions": [
+        {
+          "id": "normal.headings",
+          "ok": true,
+          "detail": "7"
+        },
+        {
+          "id": "normal.dom-no-double-projection",
+          "ok": true,
+          "detail": "duplicates=0"
+        },
+        {
+          "id": "normal.no-numbering-diagnostics",
+          "ok": true,
+          "detail": "none"
+        },
+        {
+          "id": "normal.no-conflict",
+          "ok": true,
+          "detail": "autoConflict=0 mismatch=0"
+        },
+        {
+          "id": "normal.status-green",
+          "ok": true,
+          "detail": "rgb(64, 144, 107)"
+        },
+        {
+          "id": "normal.status-zero",
+          "ok": true,
+          "detail": "code=GREEN errors=0 warnings=0"
+        }
+      ],
+      "result": {
+        "status": "UNCHANGED",
+        "reason": "status-normal-fixture",
+        "patchCount": 0
+      }
+    },
+    {
+      "id": "adaptive-dedupe-off",
+      "label": "R132/R138 — adaptive 在去重关闭时仍接管正确源码编号、不误报、并能生成无编号标题",
+      "assertions": [
+        {
+          "id": "off.setting-applied",
+          "ok": true,
+          "detail": "false"
+        },
+        {
+          "id": "off.source-no-duplicate-projection",
+          "ok": true,
+          "detail": "duplicates=0"
+        },
+        {
+          "id": "off.no-auto-conflict",
+          "ok": true,
+          "detail": "none"
+        },
+        {
+          "id": "off.no-manual-warning",
+          "ok": true,
+          "detail": "none"
+        },
+        {
+          "id": "off.no-false-mismatch",
+          "ok": true,
+          "detail": "none"
+        },
+        {
+          "id": "off.invalid-still-diagnosed",
+          "ok": true,
+          "detail": "line=21"
+        },
+        {
+          "id": "off.invalid-no-extra-projection",
+          "ok": true,
+          "detail": "[]"
+        },
+        {
+          "id": "off.generated-unnumbered",
+          "ok": true,
+          "detail": "label=4.1 labels=[null,null,null,null,null,\"4.1\",null]"
+        }
+      ],
+      "result": {
+        "status": "UNCHANGED",
+        "reason": "adaptive-dedupe-off",
+        "patchCount": 0
+      }
+    }
+  ],
+  "failures": [],
+  "verdict": "PASS",
+  "error": null
+}
