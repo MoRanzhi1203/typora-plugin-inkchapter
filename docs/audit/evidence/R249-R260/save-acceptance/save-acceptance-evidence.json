@@ -1,0 +1,45 @@
+{
+  "r252_realCtrlS": {
+    "fixture": "artifacts/r252-save-acceptance/Save-Acceptance.md",
+    "window": "Save-Acceptance.md - Typora",
+    "trigger": "WScript.Shell AppActivate + SendKeys('^s') on the real Typora window (no fireSave call)",
+    "beforeDisk": "# 保存验收\r\n\r\n## 占位标题\r\n\r\n正文。\r\n",
+    "afterDisk": "# 保存验收\r\n\r\n## 1. 占位标题\r\n\r\n正文。\r\n",
+    "savedOnFirstCtrlS": true,
+    "duplicateNumberOnDisk": false
+  },
+  "r253_autosaveProbe": {
+    "fixture": "artifacts/r253-autosave/AutoSave.md",
+    "waitedSecondsWithoutCtrlS": 26,
+    "diskChanged": false,
+    "verdict": "HOST_AUTOSAVE_NOT_ENABLED",
+    "note": "No disk write within 26s; Ctrl+S then persisted correctly."
+  },
+  "r253_typingThenCtrlS": {
+    "fixture": "artifacts/r253-autosave/AutoSave2.md",
+    "typed": "## New Section (SendKeys)",
+    "afterCtrlS": "# 自动保存验收\r\n\r\n## 1. 占位标题\r\n\r\n正文。\r\n\r\n\r\n\r\n## 2. New\r\n",
+    "duplicateNumber": false,
+    "note": "Heading numbering persisted for the newly typed heading; SendKeys dropped the trailing word 'Section' (input fidelity only)."
+  },
+  "r254_pendingState": {
+    "report": "docs/audit/evidence/R249-R260/pending-state/user-runtime-report.json",
+    "mode": "source + syncTiming=save + adaptive",
+    "headingPaintedNumber": "1.",
+    "headingProvenance": "INKCHAPTER_PROJECTION",
+    "sourceNumber": null,
+    "numberingDiagnostics": [],
+    "statusCode": "HINT",
+    "statusColor": "rgb(64, 144, 107)",
+    "warningCount": 0,
+    "errorCount": 0,
+    "missingNumberWarning": false
+  },
+  "userLevelRuntime": {
+    "receipt": "docs/audit/evidence/R249-R260/user-runtime-load.json",
+    "loadSource": "global",
+    "mainJsSha256": "AEB789CD6C5E503695FD8B3B237CCE74FD958F83B8479595ACA5EB512021932E",
+    "loadedFrom": "C:\\Users\\MSIPC\\AppData\\Roaming\\Typora\\plugins\\plugins\\ranzhi.inkchapter",
+    "noAcceptanceRunnerActiveDuringCtrlS": true
+  }
+}

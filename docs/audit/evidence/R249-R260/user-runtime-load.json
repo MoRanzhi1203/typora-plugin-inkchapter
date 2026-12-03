@@ -1,0 +1,22 @@
+{
+  "pluginId": "ranzhi.inkchapter",
+  "pluginName": "墨章 InkChapter",
+  "buildMarker": "inkchapter-heading-reason-chip-stable-anchor-v2",
+  "runtimeGateRevision": "r14r1-11-8b109-diagnostics-multiview-authority-v5-14-r1",
+  "loadedAt": "2026-12-03T16:28:12.804Z",
+  "pluginRoot": "C:\\Users\\MSIPC\\AppData\\Roaming\\Typora\\plugins\\plugins\\ranzhi.inkchapter",
+  "mainJsPath": "C:\\Users\\MSIPC\\AppData\\Roaming\\Typora\\plugins\\plugins\\ranzhi.inkchapter\\main.js",
+  "mainJsSha256": "AEB789CD6C5E503695FD8B3B237CCE74FD958F83B8479595ACA5EB512021932E",
+  "manifestPath": "C:\\Users\\MSIPC\\AppData\\Roaming\\Typora\\plugins\\plugins\\ranzhi.inkchapter\\manifest.json",
+  "loadSource": "global",
+  "initializationCount": 1,
+  "ribbonInjected": true,
+  "ribbonEnableClass": true,
+  "sidebarStructure": {
+    "hasInfoPanelTabWrapper": true,
+    "hasInfoPanelTabFile": true,
+    "hasInfoPanelTabSearch": true,
+    "hasInfoPanelTabOutline": true,
+    "sidebarClasses": "stopselect dropmenu sidebar-menu open active-tab-files use-file-tree-style"
+  }
+}

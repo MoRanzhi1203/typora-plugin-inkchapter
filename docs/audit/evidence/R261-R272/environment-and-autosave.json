@@ -1,0 +1,48 @@
+{
+  "r265BuildIdentities": {
+    "PROJECT_BUILD": "AEB789CD6C5E503695FD8B3B237CCE74FD958F83B8479595ACA5EB512021932E",
+    "TEST_VAULT_BUILD": "AEB789CD6C5E503695FD8B3B237CCE74FD958F83B8479595ACA5EB512021932E",
+    "USER_INSTALLED_BUILD": "AEB789CD6C5E503695FD8B3B237CCE74FD958F83B8479595ACA5EB512021932E",
+    "USER_LOADED_BUILD": "AEB789CD6C5E503695FD8B3B237CCE74FD958F83B8479595ACA5EB512021932E",
+    "deployScript": "scripts/deploy-user-plugin.mjs",
+    "deployResolvedBy": "receipt:C:\\Users\\MSIPC\\.typora\\community-plugins\\inkchapter-runtime-load.json",
+    "installDir": "C:\\Users\\MSIPC\\AppData\\Roaming\\Typora\\plugins\\plugins\\ranzhi.inkchapter",
+    "loadSource": "global"
+  },
+  "r266Copies": [
+    { "path": "dist/main.js", "sha": "AEB789CD6C5E503695FD8B3B237CCE74FD958F83B8479595ACA5EB512021932E", "role": "PROJECT_BUILD" },
+    { "path": "test/vault/.typora/plugins/dist/main.js", "sha": "AEB789CD6C5E503695FD8B3B237CCE74FD958F83B8479595ACA5EB512021932E", "role": "TEST_VAULT_BUILD" },
+    { "path": "C:/Users/MSIPC/.typora/community-plugins/plugins/ranzhi.inkchapter/main.js", "sha": "AEB789CD6C5E503695FD8B3B237CCE74FD958F83B8479595ACA5EB512021932E", "role": "FRAMEWORK_SOURCE_COPY_NOT_LOADED" },
+    { "path": "C:/Users/MSIPC/AppData/Roaming/Typora/plugins/plugins/ranzhi.inkchapter/main.js", "sha": "AEB789CD6C5E503695FD8B3B237CCE74FD958F83B8479595ACA5EB512021932E", "role": "USER_LOADED_SOURCE" }
+  ],
+  "r271Autosave": {
+    "before": { "hostSetting": "enableAutoSave=false", "ctrlSOnly": true, "observed": "26s no disk write" },
+    "enabledProbe": {
+      "hostSetting": "enableAutoSave=true (temporary, restored)",
+      "action": "typed a new heading only, no Ctrl+S",
+      "waitedSeconds": 20,
+      "diskAfter": "# 自动保存验收\r\n\r\n## 1. 占位标题\r\n\r\n正文。\r\n\r\n\r\n\r\n## 2. Auto额度\r\n",
+      "headingPersistedByAutosave": true,
+      "duplicateNumber": false,
+      "note": "The typed English text was partially consumed by the active Chinese IME; numbering itself stayed correct."
+    },
+    "restored": { "enableAutoSave": false, "profileDataMatchesBackup": true }
+  },
+  "r263SamplesCovered": [
+    "### 4.11 3D模型分析",
+    "### 4.1111111 3D模型分析",
+    "### 4.1 3D模型分析",
+    "### 3D模型分析",
+    "### 4.2 Python 3.12 环境",
+    "## 4. 2026年研究结果"
+  ],
+  "r264Hint": {
+    "code": "DOCUMENT_HEADINGS_ONLY_NO_BODY",
+    "severity": "hint",
+    "producer": "src/document-utilities/document-diagnostics.ts#hasSubstantiveNonHeadingContent",
+    "condition": "canonicalHeadingCount >= 1 && headingOwnedLines.size > 0 && no substantive non-heading line",
+    "visibleCopy": "文档仅包含标题结构 / 当前文档包含多个标题，但尚未包含实际正文内容。",
+    "classification": "真实文档形状提示，不是编号状态；保留",
+    "observedAnomaly": "acceptance run observed markdown from another editor buffer while DOM/activeFile pointed to NativeFold (multi-tab cross-talk); the hint itself is correct for the markdown it saw."
+  }
+}
