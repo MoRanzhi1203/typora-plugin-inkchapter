@@ -37,7 +37,10 @@ interface Harness {
   exported: Array<{ fileName: string; content: string }>
 }
 
-function createHarness(initial: string, options: { heading?: Partial<HeadingNumberingSettings> } = {}): Harness {
+function createHarness(
+  initial: string,
+  options: { heading?: Partial<HeadingNumberingSettings>; failWrite?: boolean } = {},
+): Harness {
   const store: Record<string, unknown> = {
     numberingPersistence: createDefaultNumberingPersistenceConfig(),
   }
@@ -64,6 +67,7 @@ function createHarness(initial: string, options: { heading?: Partial<HeadingNumb
     getSourceOverrideEntries: () => ({ entries: [], counterPolicy: 'skip' }),
     getActiveFilePath: () => 'D:/vault/docs/doc.md',
     reloadContentPreservingUndo: (next: string) => {
+      if (options.failWrite) throw new Error('EDITOR_WRITE_UNAVAILABLE')
       writes.push(next)
       markdown = next
       // Typora fires the edit event for our own write — prove the guard holds.
@@ -421,5 +425,69 @@ describe('R08 — number persistence runtime service', () => {
     const beforeBack = harness.writes.length
     expect(harness.service.resynchronizeAll().status).toBe('UNCHANGED')
     expect(harness.writes.length).toBe(beforeBack)
+  })
+
+  // ── R239/R243/R244 — write-state model: pending vs real failure ─────────
+
+  it('R239 — a save-timed document is PENDING_AUTO before the first save', () => {
+    // Default config is source + save: the number exists at runtime but the
+    // authorised trigger has not fired yet.
+    const harness = createHarness(['# 文档', '## 占位标题'].join('\n'))
+    expect(harness.service.getWriteState()).toBe('PENDING_AUTO')
+    expect(harness.service.getDiagnosticsFacts().writeState).toBe('PENDING_AUTO')
+  })
+
+  it('R239 — a pending save is not reported as a missing number', () => {
+    const harness = createHarness(['# 文档', '## 占位标题'].join('\n'))
+    const report = harness.service.checkConflicts()
+    expect(report?.issues.some(i => i.code === 'HEADING_NUMBER_MISSING')).toBe(false)
+  })
+
+  it('R239 — a successful save write flips the state to WRITTEN', () => {
+    const harness = createHarness(['# 文档', '## 占位标题'].join('\n'))
+    harness.fireSave()
+    expect(harness.markdown()).toContain('## 1. 占位标题')
+    expect(harness.service.getWriteState()).toBe('WRITTEN')
+  })
+
+  it('R239/R243 — a real write failure is surfaced as FAILED, never hidden', () => {
+    const harness = createHarness(['# 文档', '## 占位标题'].join('\n'), { failWrite: true })
+    const result = harness.service.resynchronizeAll()
+    expect(result.status).toBe('FAILED')
+    expect(harness.service.getWriteState()).toBe('FAILED')
+    expect(harness.service.getDiagnosticsFacts().writeState).toBe('FAILED')
+    // The failure escalation lives on the conflict report (error severity).
+    const report = harness.service.checkConflicts()
+    const missing = report?.issues.find(i => i.code === 'HEADING_NUMBER_MISSING')
+    expect(missing?.severity).toBe('warning')
+    expect(missing?.message).toContain('编号保存失败')
+  })
+
+  it('R240 — render-only documents are never asked for a source number', () => {
+    const harness = createHarness(['# 文档', '## 占位标题'].join('\n'))
+    harness.service.setSettings({ storageMode: 'render' })
+    expect(harness.service.getWriteState()).toBe('RENDER_ONLY')
+    expect(harness.service.checkConflicts()?.issues.some(i => i.code === 'HEADING_NUMBER_MISSING')).toBe(false)
+  })
+
+  it('R244 — filling missing numbers keeps an existing wrong source number', () => {
+    const harness = createHarness(['# 文档', '## 9. 占位标题', '## 数据说明'].join('\n'))
+    harness.service.setSettings({ storageMode: 'source', existingNumberPolicy: 'adaptive', syncTiming: 'manual' })
+    const result = harness.service.fillMissingNumbers()
+    expect(result.status).toBe('APPLIED')
+    expect(harness.markdown()).toContain('## 9. 占位标题')
+    // The structural number is 2. (the second H2); only the MISSING prefix is
+    // written, the user's existing 9. is untouched.
+    expect(harness.markdown()).toContain('## 2. 数据说明')
+  })
+
+  it('R245 — a written number is never projected a second time', () => {
+    const harness = createHarness(['# 文档', '## 占位标题'].join('\n'))
+    harness.fireSave()
+    const plan = harness.service.planCurrent()
+    const heading = plan?.headings.find(h => h.title === '占位标题')
+    expect(heading?.detected?.numberText).toBe('1')
+    expect(heading?.projectionNumber).toBeNull()
+    expect(harness.markdown()).not.toMatch(/1\.\s+1\./)
   })
 })

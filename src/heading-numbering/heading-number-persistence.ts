@@ -92,6 +92,33 @@ export interface NumberingPersistenceSettings {
 }
 
 /**
+ * R239 — the ONE write-state model that separates "a number is not in the
+ * source yet because the authorised trigger has not fired" from "the source
+ * write actually failed". Diagnostics MUST NOT treat `detected == null` alone
+ * as a defect: only a real failure (or an independent strict source-number
+ * rule) may raise a warning.
+ */
+export type HeadingNumberWriteState =
+  /** Heading numbering is switched off — the source is never rewritten. */
+  | 'NOT_APPLICABLE'
+  /** Render / export mode — the real Markdown is intentionally untouched. */
+  | 'RENDER_ONLY'
+  /** Automatic write (edit / save) is authorised but has not fired yet. */
+  | 'PENDING_AUTO'
+  /** Manual write is authorised; waiting for an explicit command. */
+  | 'PENDING_MANUAL'
+  /** A source write is running right now. */
+  | 'WRITING'
+  /** The current source already carries every managed number. */
+  | 'WRITTEN'
+  /** The last authorised source write threw / returned failure. */
+  | 'FAILED'
+  /** No editor write API is available in this host. */
+  | 'BLOCKED_NO_WRITE_API'
+  /** A scheduled write was cancelled (feature off / document switch / format change). */
+  | 'CANCELLED'
+
+/**
  * R09 — the snapshot the CENTRAL diagnostics panel consumes. Produced by the
  * runtime service, consumed by the document-utilities producer; it carries the
  * same settings + override + ownership inputs the source planner used.
@@ -105,6 +132,14 @@ export interface HeadingNumberPersistenceFacts {
   overrideEntries: readonly SourceOverrideEntry[]
   counterPolicy: UnnumberedCounterPolicy
   ownership: Record<string, HeadingNumberOwnershipRecord>
+  /**
+   * R239/R243 — current write state. When omitted the caller is an independent
+   * strict source-number rule (legacy behaviour: a missing source number is a
+   * warning). The production runtime ALWAYS supplies it.
+   */
+  writeState?: HeadingNumberWriteState
+  /** R239 — the effective write trigger (drives the pending explanation). */
+  syncTiming?: HeadingNumberSyncTiming
 }
 
 export interface SourceOverrideEntry {

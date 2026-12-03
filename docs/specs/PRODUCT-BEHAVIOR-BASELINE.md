@@ -53,6 +53,28 @@ AMBIGUOUS   识别不可靠 → 保护源码，不投影
 用户授权持久化后，编号是真实 Markdown 文本，在没有墨章的 Typora / VS Code /
 GitHub 中仍然可读。仅渲染模式的编号明确依赖插件。
 
+### 1.6 写入状态与「缺少编号」诊断边界（R237–R248）
+
+源码中暂时没有编号，**不等于**文档存在格式缺陷。诊断必须依据统一的写入状态：
+
+| 写入状态 | 含义 | 「缺少编号」诊断 |
+|---|---|---|
+| `NOT_APPLICABLE` | 自动编号关闭 | 不产生 |
+| `RENDER_ONLY` | 仅渲染 / 导出模式，真实 Markdown 不写 | 不产生 |
+| `PENDING_AUTO` | 已授权自动写入（编辑 / 保存时），尚未触发 | 不产生 |
+| `PENDING_MANUAL` | 已授权手动写入，尚未执行命令 | 不产生（由编号管理入口提示） |
+| `WRITING` | 正在写入 | 不产生 |
+| `WRITTEN` | 当前源码已包含全部管理编号 | 不产生 |
+| `BLOCKED_NO_WRITE_API` | 宿主没有可用写入接口 | 不产生格式警告（在编号管理入口说明） |
+| `FAILED` | 已授权写入**真实失败** | 产生，文案明确「编号保存失败」 |
+| 未提供 | 独立严格源码编号规则 | 按该规则自身的语义产生 |
+
+- 保存时模式（`syncTiming=save`）下，未保存的生成编号属于正常中间状态。
+- 写入失败不得被绿色「检测通过」掩盖，也不得冒充普通格式警告。
+- 写入成功后必须重建权威语义：`SOURCE` 所有权、清除 `GENERATED` 投影、自动复检；
+  禁止出现 `1. 1. 标题`、禁止保留旧的缺失编号快照。
+- 批量「补齐缺失编号」只补充可靠确认缺失的编号，绝不改写用户已有的正确或错误编号。
+
 ## 2. 标题编号诊断
 
 | 结构化原因 | 正文徽章 | 检测面板 / tooltip |
@@ -158,6 +180,7 @@ GitHub 中仍然可读。仅渲染模式的编号明确依赖插件。
 | 中文格式 / 原生折叠 | `heading-number-validation.test.ts`、`heading-number-style-detection.test.ts` | `pnpm accept:format-fold` |
 | 跨文档 / 跨目录一致性 | `document-status-indicator.test.ts`（调色板） | `pnpm accept:cross-document`（原始综合/正常/错误 + 同内容不同路径） |
 | 配置隔离 | `numbering-persistence-settings.test.ts` | `accept:release-regression` 的 settings/fixture 指纹门禁 |
+| 写入状态 / 待保存不误报 / 失败可见（R237–R248） | `heading-number-conflict-check.test.ts`、`numbering-persistence-service.test.ts`、`document-diagnostics-heading-number-central.test.ts` | `pnpm accept:format-fold`（真实原始文档）；未执行场景不得记 PASS |
 
 ## 10. 规范变更管理
 

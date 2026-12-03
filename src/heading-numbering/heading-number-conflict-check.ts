@@ -18,6 +18,8 @@ import { describeMismatchReasons } from './heading-number-validation'
 import type {
   HeadingNumberPersistencePlan,
   HeadingNumberStorageMode,
+  HeadingNumberSyncTiming,
+  HeadingNumberWriteState,
   PlannedHeadingNumber,
 } from './heading-number-persistence'
 
@@ -73,6 +75,40 @@ export interface NumberingConflictOptions {
   numberingEnabled: boolean
   storageMode: HeadingNumberStorageMode
   policy: string
+  /**
+   * R239/R243 — the live source-write state. Omitted ⇒ an independent strict
+   * source-number rule is asking (legacy: missing = warning). The production
+   * runtime always supplies it, so a pending automatic/manual write is NOT
+   * reported as a document-format defect.
+   */
+  writeState?: HeadingNumberWriteState
+  /**
+   * R239 — effective write trigger, carried for audit/explanation. The pending
+   * decision itself is driven by `writeState` (it already splits AUTO/MANUAL).
+   */
+  syncTiming?: HeadingNumberSyncTiming
+}
+
+/**
+ * R239 — states in which a source number may legitimately be absent. These are
+ * NORMAL intermediate states, never a missing-number warning.
+ */
+export function isPendingHeadingNumberWriteState(
+  state: HeadingNumberWriteState | undefined,
+): boolean {
+  switch (state) {
+    case 'NOT_APPLICABLE':
+    case 'RENDER_ONLY':
+    case 'PENDING_AUTO':
+    case 'PENDING_MANUAL':
+    case 'WRITING':
+    case 'WRITTEN':
+    case 'BLOCKED_NO_WRITE_API':
+    case 'CANCELLED':
+      return true
+    default:
+      return false
+  }
 }
 
 export function checkNumberingConflicts(
@@ -155,13 +191,34 @@ export function checkNumberingConflicts(
     }
 
     if (options.numberingEnabled && label !== '' && options.storageMode === 'source' && !detected) {
-      add(
-        NUMBERING_CONFLICT_CODES.numberMissing,
-        'warning',
-        heading,
-        `源码持久化已开启，但该标题缺少编号“${label}”`,
-        'write',
-      )
+      // R239/R243 — a missing source number is only a DEFECT when the source
+      // write actually failed (or when an independent strict source-number
+      // rule—`writeState` omitted—explicitly demands it). A pending automatic
+      // or manual write is a normal intermediate state and must stay silent.
+      if (options.writeState === 'FAILED') {
+        // A FAILED write is a real, actionable state (never a green pass), but
+        // it is a persistence-operation failure, not a document-format error —
+        // the message names it explicitly so it can never be mistaken for a
+        // pending state or silently masked by the green status.
+        add(
+          NUMBERING_CONFLICT_CODES.numberMissing,
+          'warning',
+          heading,
+          `编号保存失败：源码缺少编号“${label}”`,
+          'write',
+        )
+      } else if (
+        options.writeState === undefined
+        || !isPendingHeadingNumberWriteState(options.writeState)
+      ) {
+        add(
+          NUMBERING_CONFLICT_CODES.numberMissing,
+          'warning',
+          heading,
+          `源码持久化已开启，但该标题缺少编号“${label}”`,
+          'write',
+        )
+      }
     }
 
     if (detected && (label === '' || !options.numberingEnabled)) {
