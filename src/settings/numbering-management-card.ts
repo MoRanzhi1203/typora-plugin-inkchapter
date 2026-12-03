@@ -180,6 +180,11 @@ export function renderNumberingManagementCard(deps: NumberingManagementCardDeps)
     status.textContent = describeResult(result.status, result.detail)
     refresh()
   })
+  addButton(actions, '补齐缺失编号', () => {
+    const result = persistence.fillMissingNumbers()
+    status.textContent = describeResult(result.status, result.detail)
+    refresh()
+  })
   addButton(actions, '接管已有编号', () => {
     const result = persistence.adoptExistingNumbers()
     status.textContent = describeResult(result.status, result.detail)

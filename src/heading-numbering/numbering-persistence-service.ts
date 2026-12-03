@@ -21,6 +21,8 @@ import {
   type HeadingNumberPersistenceFacts,
   type HeadingNumberPersistencePlan,
   type HeadingNumberPlanStats,
+  type ExistingHeadingNumberPolicy,
+  type HeadingNumberWriteState,
   type NumberingPersistenceSettings,
   type SourceOverrideEntry,
 } from './heading-number-persistence'
@@ -104,6 +106,13 @@ export class NumberingPersistenceService {
   private disposers: Array<() => void> = []
   private sourceUnavailable = false
   private lastResult: NumberingSyncResult | null = null
+  /**
+   * R239 — the last REAL write failure, bound to the exact source revision that
+   * failed. It is cleared on a successful write, a document switch or any user
+   * edit (the hash no longer matches), so a transient failure can never pin the
+   * document to an error state forever.
+   */
+  private lastFailure: { documentKey: string | null; markdownHash: number; detail: string } | null = null
 
   constructor(private readonly deps: NumberingPersistenceDeps) {}
 
@@ -212,6 +221,34 @@ export class NumberingPersistenceService {
     })
   }
 
+  /**
+   * R239 — the ONE authoritative write-state surface consumed by diagnostics.
+   * It NEVER equates "no source number" with a failure: only a real write error
+   * yields `FAILED`, a disabled / render-only / blocked host never reports a
+   * missing-number defect, and an authorised-but-not-yet-fired trigger stays
+   * `PENDING_*`.
+   */
+  getWriteState(): HeadingNumberWriteState {
+    return this.resolveWriteState(this.getSettings())
+  }
+
+  private resolveWriteState(persistence: NumberingPersistenceSettings): HeadingNumberWriteState {
+    const headingSettings = this.deps.getHeadingSettings()
+    if (headingSettings.enabled !== true) return 'NOT_APPLICABLE'
+    if (persistence.storageMode !== 'source') return 'RENDER_ONLY'
+    if (this.writing) return 'WRITING'
+    if (this.sourceUnavailable) return 'BLOCKED_NO_WRITE_API'
+    const markdown = this.deps.getMarkdown()
+    if (markdown != null) {
+      const currentHash = hashMarkdown(markdown)
+      if (this.lastWrittenHash !== null && currentHash === this.lastWrittenHash) return 'WRITTEN'
+      if (this.lastFailure != null
+        && this.lastFailure.documentKey === this.deps.getDocumentKey()
+        && this.lastFailure.markdownHash === currentHash) return 'FAILED'
+    }
+    return persistence.syncTiming === 'manual' ? 'PENDING_MANUAL' : 'PENDING_AUTO'
+  }
+
   /** R09 — the snapshot consumed by the central diagnostics panel (PURE read). */
   getDiagnosticsFacts(): HeadingNumberPersistenceFacts {
     const headingSettings = this.deps.getHeadingSettings()
@@ -226,6 +263,8 @@ export class NumberingPersistenceService {
       overrideEntries: overrides.entries,
       counterPolicy: overrides.counterPolicy,
       ownership: getDocumentOwnership(this.getConfig(), this.deps.getDocumentKey()),
+      writeState: this.resolveWriteState(persistence),
+      syncTiming: persistence.syncTiming,
     }
   }
 
@@ -304,6 +343,19 @@ export class NumberingPersistenceService {
     return this.runSync('command-resync', 'source')
   }
 
+  /**
+   * R244 — batch-complete ONLY reliably missing numbers. The plan runs with the
+   * `preserve` policy, so every existing source number (correct OR wrong) is
+   * kept byte-for-byte; a user's `9.` stays `9.` and remains a separate,
+   * accurate order diagnostic until they choose an explicit repair.
+   */
+  fillMissingNumbers(): NumberingSyncResult {
+    if (!this.isSourceMode()) {
+      return this.skipped('command-fill-missing', 'NOT_SOURCE_MODE', '当前不是源码持久化模式，请先切换存储模式')
+    }
+    return this.runSync('command-fill-missing', 'source', 'preserve')
+  }
+
   removeManagedNumbers(): NumberingSyncResult {
     const markdown = this.deps.getMarkdown()
     if (markdown == null) return this.skipped('command-remove', 'NO_MARKDOWN', '无法读取当前文档')
@@ -358,6 +410,10 @@ export class NumberingPersistenceService {
       numberingEnabled: this.deps.getHeadingSettings().enabled === true,
       storageMode: settings.storageMode,
       policy: settings.existingNumberPolicy,
+      // R239/R243 — the settings-card conflict check uses the SAME write-state
+      // authority as the central panel, so a pending save is never a "missing".
+      writeState: this.resolveWriteState(settings),
+      syncTiming: settings.syncTiming,
     })
   }
 
@@ -405,7 +461,11 @@ export class NumberingPersistenceService {
   }
 
   /** Synchronise now (command / save / auto). Never throws. */
-  runSync(reason: string, modeOverride?: 'source'): NumberingSyncResult {
+  runSync(
+    reason: string,
+    modeOverride?: 'source',
+    policyOverride?: ExistingHeadingNumberPolicy,
+  ): NumberingSyncResult {
     if (this.writing) return this.skipped(reason, 'WRITE_IN_PROGRESS', '正在写入编号，已跳过')
     const markdown = this.deps.getMarkdown()
     if (markdown == null) return this.skipped(reason, 'NO_MARKDOWN', '无法读取当前文档')
@@ -422,7 +482,7 @@ export class NumberingPersistenceService {
     const documentKey = this.deps.getDocumentKey()
     const plan = planHeadingNumberPersistence(markdown, headingSettings, {
       mode: 'source',
-      policy: settings.existingNumberPolicy,
+      policy: policyOverride ?? settings.existingNumberPolicy,
       ownership: getDocumentOwnership(this.getConfig(), documentKey),
       overrideEntries: overrides.entries,
       counterPolicy: overrides.counterPolicy,
@@ -434,6 +494,7 @@ export class NumberingPersistenceService {
     this.persistOwnership(documentKey, plan)
 
     if (!plan.changed) {
+      this.lastFailure = null
       const result: NumberingSyncResult = {
         ok: true,
         status: 'UNCHANGED',
@@ -446,7 +507,17 @@ export class NumberingPersistenceService {
       return result
     }
     const written = this.writeMarkdown(plan.nextMarkdown)
-    if (!written) return this.failed(reason, 'WRITE_FAILED', '写入失败：编辑器不支持内容替换')
+    if (!written) {
+      // R239 — record the REAL failure against this exact source revision so
+      // diagnostics can escalate it instead of silently hiding it.
+      this.lastFailure = {
+        documentKey,
+        markdownHash: hashMarkdown(markdown),
+        detail: 'WRITE_FAILED',
+      }
+      return this.failed(reason, 'WRITE_FAILED', '写入失败：编辑器不支持内容替换')
+    }
+    this.lastFailure = null
 
     this.lastWrittenHash = hashMarkdown(plan.nextMarkdown)
     this.lastSignature = computeHeadingStructureSignature(plan.nextMarkdown)
@@ -563,6 +634,7 @@ export class NumberingPersistenceService {
     this.lastWrittenHash = null
     this.lastSignature = null
     this.sourceUnavailable = false
+    this.lastFailure = null
   }
 
   private resolveExportFileName(): string {

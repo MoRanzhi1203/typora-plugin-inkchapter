@@ -113,6 +113,10 @@ export function computeHeadingNumberDiagnosticFacts(input: {
     numberingEnabled: facts.enabled,
     storageMode: facts.storageMode,
     policy: facts.policy,
+    // R239/R243 — propagate the real write state so a pending authorised write
+    // is never published as a missing-number warning.
+    writeState: facts.writeState,
+    syncTiming: facts.syncTiming,
   })
 
   // The adopt-plan is the FIX target for every reported heading. Build it only
@@ -145,7 +149,10 @@ export function computeHeadingNumberDiagnosticFacts(input: {
     const afterLine = adopt && adopt.after !== adopt.before ? adopt.after : ''
     const fact: HeadingNumberDiagnosticFact = {
       code: issue.code,
-      severity: SEVERITY[issue.code] ?? 'warning',
+      // R243 — the conflict checker owns the severity decision (a pending write
+      // is suppressed entirely; a real failure stays an explicitly-worded
+      // warning so it is never hidden behind a green "passed" state).
+      severity: issue.severity ?? SEVERITY[issue.code] ?? 'warning',
       message: issue.message,
       line: planned.line,
       headingIndex,

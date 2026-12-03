@@ -4257,6 +4257,17 @@ export default class extends Plugin<InkChapterSettings> {
     })
 
     this.registerCommand({
+      id: 'inkchapter.numbering.fill-missing',
+      title: '墨章：补齐缺失的源码编号',
+      scope: 'editor',
+      callback: () => {
+        const service = this.numberingPersistence
+        if (!service) { Notice.error('墨章：编号持久化服务未初始化'); return }
+        this.reportNumberingResult(service.fillMissingNumbers())
+      },
+    })
+
+    this.registerCommand({
       id: 'inkchapter.numbering.adopt',
       title: '墨章：接管已有编号',
       scope: 'editor',

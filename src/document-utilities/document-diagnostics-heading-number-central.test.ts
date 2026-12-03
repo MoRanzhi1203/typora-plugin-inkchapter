@@ -207,4 +207,31 @@ describe('R09 — numbering diagnostics in the central panel', () => {
     const diagnostics = numberingDiagnostics({ headingNumberPersistence: undefined })
     expect(diagnostics.some(d => d.code === 'HEADING_AUTO_NUMBER_CONFLICT')).toBe(true)
   })
+
+  // ── R243 — pending write state is not a document defect ────────────────
+
+  it('R243 — hides the missing-number warning while a save write is pending', () => {
+    const diagnostics = numberingDiagnostics({
+      headingNumberPersistence: { ...persistenceFacts(), writeState: 'PENDING_AUTO', syncTiming: 'save' },
+    })
+    expect(diagnostics.some(d => d.code === 'HEADING_NUMBER_MISSING')).toBe(false)
+  })
+
+  it('R243 — keeps a REAL write failure visible and explicitly worded', () => {
+    const diagnostics = numberingDiagnostics({
+      headingNumberPersistence: { ...persistenceFacts(), writeState: 'FAILED', syncTiming: 'save' },
+    })
+    const missing = diagnostics.filter(d => d.code === 'HEADING_NUMBER_MISSING')
+    expect(missing.length).toBeGreaterThan(0)
+    // Visible (never green-masked) and explicitly worded as a save failure.
+    expect(missing.every(d => d.severity === 'warning' || d.severity === 'error')).toBe(true)
+    expect(missing[0].detail).toContain('编号保存失败')
+  })
+
+  it('R240 — render-only facts never ask for a source number', () => {
+    const diagnostics = numberingDiagnostics({
+      headingNumberPersistence: { ...persistenceFacts(), storageMode: 'render', writeState: 'RENDER_ONLY' },
+    })
+    expect(diagnostics.some(d => d.code === 'HEADING_NUMBER_MISSING')).toBe(false)
+  })
 })

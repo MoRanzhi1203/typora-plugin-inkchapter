@@ -142,4 +142,61 @@ describe('R08 — numbering conflict detection', () => {
     const result = report(['# 文档', '## 1.5 研究背景'].join('\n'))
     expect(formatNumberingConflictSummary(result)).toContain('L2')
   })
+
+  // ── R239/R240/R243 — write-state aware missing-number rule ─────────────
+
+  it('R243 — suppresses the missing warning while an automatic write is pending', () => {
+    const result = report(
+      ['# 文档', '## 研究背景'].join('\n'),
+      {},
+      {
+        numberingEnabled: true,
+        storageMode: 'source',
+        policy: 'adaptive',
+        writeState: 'PENDING_AUTO',
+        syncTiming: 'save',
+      },
+    )
+    expect(result.issues.some(i => i.code === NUMBERING_CONFLICT_CODES.numberMissing)).toBe(false)
+  })
+
+  it('R243 — a pending manual write is not a document-format warning either', () => {
+    const result = report(
+      ['# 文档', '## 研究背景'].join('\n'),
+      {},
+      {
+        numberingEnabled: true,
+        storageMode: 'source',
+        policy: 'adaptive',
+        writeState: 'PENDING_MANUAL',
+        syncTiming: 'manual',
+      },
+    )
+    expect(result.issues.some(i => i.code === NUMBERING_CONFLICT_CODES.numberMissing)).toBe(false)
+  })
+
+  it('R243 — a REAL write failure escalates to a numbered-save error', () => {
+    const result = report(
+      ['# 文档', '## 研究背景'].join('\n'),
+      {},
+      {
+        numberingEnabled: true,
+        storageMode: 'source',
+        policy: 'adaptive',
+        writeState: 'FAILED',
+      },
+    )
+    const issue = result.issues.find(i => i.code === NUMBERING_CONFLICT_CODES.numberMissing)
+    expect(issue?.severity).toBe('warning')
+    expect(issue?.message).toContain('编号保存失败')
+  })
+
+  it('R240 — render-only mode never reports a missing source number', () => {
+    const result = report(
+      ['# 文档', '## 研究背景'].join('\n'),
+      {},
+      { numberingEnabled: true, storageMode: 'render', policy: 'adaptive', writeState: 'RENDER_ONLY' },
+    )
+    expect(result.issues.some(i => i.code === NUMBERING_CONFLICT_CODES.numberMissing)).toBe(false)
+  })
 })
