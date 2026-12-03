@@ -1,11 +1,22 @@
 # 墨章 InkChapter 文档索引
 
-欢迎。这是墨章 InkChapter 插件的正式文档入口。新开发者仅阅读 [../README.md](../README.md)、本索引与 [../CHANGELOG.md](../CHANGELOG.md)，即可理解当前真实功能、架构、验证方法与已知限制，**无需**阅读任何历史提示词。
+正式文档入口。新读者只需阅读 [../README.md](../README.md)、本索引与
+[../CHANGELOG.md](../CHANGELOG.md)，即可了解当前真实功能、架构、验证方法与已知限制。
+
+## 用户文档
+
+- [INKCHAPTER-FEATURE-GUIDE.md](INKCHAPTER-FEATURE-GUIDE.md) — 功能全览与逐步操作指南。
+- [COMPATIBILITY.md](COMPATIBILITY.md) — 已验证范围与未验证项。
+- [TROUBLESHOOTING.md](TROUBLESHOOTING.md) — 常见问题与解决方法。
+
+## 产品规范
+
+- [specs/PRODUCT-BEHAVIOR-BASELINE.md](specs/PRODUCT-BEHAVIOR-BASELINE.md) — 唯一长期产品行为依据。
 
 ## 架构（Architecture）
 
-- [plugin-architecture.md](architecture/plugin-architecture.md) — 分层、生产入口、依赖方向、生命周期、设置持久化。
-- [identity-presentation-authorities.md](architecture/identity-presentation-authorities.md) — 源身份 / 对象身份 / 定位 / 呈现 / 事务与 lease / Layout Epoch / 文档隔离，及 `CURRENT|PARTIAL|DEFERRED` 标注。
+- [architecture/plugin-architecture.md](architecture/plugin-architecture.md) — 分层、生产入口、依赖方向、生命周期、设置持久化。
+- [architecture/identity-presentation-authorities.md](architecture/identity-presentation-authorities.md) — 源身份 / 对象身份 / 定位 / 呈现 / 事务与文档隔离。
 - [decisions/](decisions/) — 架构决策记录 ADR-001…ADR-005。
 
 ## 模块（Modules）
@@ -24,34 +35,24 @@
 - [modules/plugin-lifecycle-and-global-loading.md](modules/plugin-lifecycle-and-global-loading.md) — 插件生命周期与全局加载。
 - [modules/runtime-audit-and-identity.md](modules/runtime-audit-and-identity.md) — 运行时审计与身份。
 
-## Diagnostics Capability Matrix
+## 诊断（Diagnostics）
 
-- [diagnostics/DOCUMENT-DIAGNOSTICS-CAPABILITY-MATRIX.md](diagnostics/DOCUMENT-DIAGNOSTICS-CAPABILITY-MATRIX.md) — 规则矩阵（唯一权威，由 `scripts/document-diagnostics/generate-capability-matrix.mjs` 生成）。
-- [diagnostics/DOCUMENT-DIAGNOSTICS-VNEXT-GAP-LEDGER.md](diagnostics/DOCUMENT-DIAGNOSTICS-VNEXT-GAP-LEDGER.md) — VNext 规则实现状态与延后原因。
+- [diagnostics/DOCUMENT-DIAGNOSTICS-CAPABILITY-MATRIX.md](diagnostics/DOCUMENT-DIAGNOSTICS-CAPABILITY-MATRIX.md) — 规则矩阵（生成权威）。
+- [diagnostics/DOCUMENT_DIAGNOSTICS_FULL_INVENTORY.md](diagnostics/DOCUMENT_DIAGNOSTICS_FULL_INVENTORY.md) — 规则全量清单。
+- [diagnostics/DOCUMENT-DIAGNOSTICS-RULE-COPY-MAP.md](diagnostics/DOCUMENT-DIAGNOSTICS-RULE-COPY-MAP.md) — 规则文案映射。
+- [diagnostics/DIAGNOSTIC_FIX_CAPABILITY_MATRIX.md](diagnostics/DIAGNOSTIC_FIX_CAPABILITY_MATRIX.md) — 修复能力矩阵。
+- [diagnostics/GUI_ACCEPTANCE_PROCEDURE.md](diagnostics/GUI_ACCEPTANCE_PROCEDURE.md) — 真实 GUI 验收步骤。
 
 ## 运维（Operations）
 
-- [operations/build-and-deploy.md](operations/build-and-deploy.md) — 构建、部署、全局插件安装、SHA parity。
-- [operations/runtime-verification.md](operations/runtime-verification.md) — 运行时身份验证（15 项）。
-- [operations/testing.md](operations/testing.md) — 测试 vault 与检查清单。
+- [operations/build-and-deploy.md](operations/build-and-deploy.md) — 构建、部署、用户级安装、SHA 一致性。
+- [operations/runtime-verification.md](operations/runtime-verification.md) — 运行时身份验证。
+- [operations/testing.md](operations/testing.md) — 测试 Vault 与检查清单。
 - [operations/development.md](operations/development.md) — 开发环境与流程。
-- [operations/prompt-lifecycle.md](operations/prompt-lifecycle.md) — 提示词治理（历史证据规则；提示词文档已于 2026-10 整合退休）。
-
-## 图片管理（Image Management）
-
-- [modules/image-management/git-pre-image-merge-report.md](modules/image-management/git-pre-image-merge-report.md) — G0：图片开发前置分支合并报告。
-- [modules/image-management/git-image-branch-report.md](modules/image-management/git-image-branch-report.md) — G1：图片管理专用分支创建报告。
-- [modules/image-management/image-management-audit.md](modules/image-management/image-management-audit.md) — P0：图片管理环境与代码审计。
-- [modules/image-management/image-management-implementation.md](modules/image-management/image-management-implementation.md) — P1-a/P1-b：配置模型、资产索引、初始化向导与图库目录校验。
 
 ## Roadmap
 
 - [roadmap/known-gaps-and-deferred-work.md](roadmap/known-gaps-and-deferred-work.md) — 已知缺口与被延后能力。
-
-## Maintenance
-
-- [maintenance/prompt-consolidation-record.md](maintenance/prompt-consolidation-record.md) — 全部已删除提示词的迁移记录。
-- [maintenance/prompt-cleanup-history.md](maintenance/prompt-cleanup-history.md) — 历史清理日志。
 
 ## Changelog
 
@@ -59,4 +60,4 @@
 
 ## 校验
 
-- 文档一致性校验脚本：[scripts/docs/verify-docs.mjs](../scripts/docs/verify-docs.mjs)（检查断链、缺失源码/脚本/fixture 路径、陈旧提示词引用、重复 canonical 文档）。
+- 文档一致性校验：`pnpm run docs:verify`（断链、缺失源码/脚本/fixture 路径、陈旧提示词引用、重复 canonical 文档）。

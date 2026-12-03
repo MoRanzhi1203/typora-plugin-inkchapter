@@ -119,7 +119,7 @@ Loose H6 默认不生成墨章编号，保持 Typora/主题原始 H6 样式。
 
 ## Effective Heading Settings / 渲染 authority（7R.3.11.8B.4.2，strict 渲染单一权威）
 
-> 2026-09-07 吸收自历史提示词（8B.4.2，见 [../maintenance/prompt-consolidation-record.md](../maintenance/prompt-consolidation-record.md)）；代码已提交（git `194b3fe`，覆盖 8B.4.2 + 8B.4.3 + 8B.4.3.1）；**真实 Typora Runtime 视觉/手动验收待执行**（含 8B.4.2 §46–57 的 Runtime matrix）。
+> 2026-09-07 吸收自历史提示词（8B.4.2，见 ../maintenance/prompt-consolidation-record.md）；代码已提交（git `194b3fe`，覆盖 8B.4.2 + 8B.4.3 + 8B.4.3.1）；**真实 Typora Runtime 视觉/手动验收待执行**（含 8B.4.2 §46–57 的 Runtime matrix）。
 
 - **单一 authority 链**：`SAVED_GLOBAL + SAVED_DOCUMENT_OVERRIDE → Heading Scope Store → resolveEffectiveSettings(documentKey) → Heading Structure Effective Authority → Control Surface Snapshot`；所有 Runtime 消费者（正文 renderer、Outline、Diagnostics、Caption/Formula semantic scope）必须围绕同一个 effective authority，禁止各模块自行推导一套 mapping。
 - `resolveHeadingStructure()` 硬契约：STRICT → mode=strict / showLevelOneNumber=false / numberingRootPhysicalLevel=2 / requiresSingleH1=true；LOOSE → mode=loose / showLevelOneNumber=true / numberingRootPhysicalLevel=1 / requiresSingleH1=false。MODE-3 legacy fallback 仅在 `headingStructureMode` 缺失时按 `showLevelOneNumber` 反向派生一次（false→strict、true→loose）。
@@ -137,7 +137,7 @@ Loose H6 默认不生成墨章编号，保持 Typora/主题原始 H6 样式。
 
 ## 结构模式控制面同步（7R.3.11.8B.7）
 
-> 2026-09-07 吸收自历史提示词（8B.7，见 [../maintenance/prompt-consolidation-record.md](../maintenance/prompt-consolidation-record.md)）；代码已提交（git `1f556f5`，8B.7 + 8B.7.1）；**真实 Runtime 视觉/手动验收待执行**。
+> 2026-09-07 吸收自历史提示词（8B.7，见 ../maintenance/prompt-consolidation-record.md）；代码已提交（git `1f556f5`，8B.7 + 8B.7.1）；**真实 Runtime 视觉/手动验收待执行**。
 
 - **问题**：大纲右上角 `...` 菜单、设置→标题编号→当前文档、设置→全局默认、document override、effective/resolved、headingDraft、legacy showLevelOneNumber 多入口此前可状态分裂（曾出现大纲菜单显示「切换为严格模式」而设置页「当前文档」仍高亮 strict → `CONTROL_SURFACE_STATE_SPLIT=true`）。8B.7 收口目标：ONE SAVED SCOPE MODEL + ONE EFFECTIVE RESOLVER + ONE WRITE AUTHORITY + MULTIPLE READ-ONLY CONTROL SURFACES + ONE EXPLICIT DRAFT LIFECYCLE。
 - **四层状态必须区分**：`SAVED_GLOBAL` / `SAVED_DOCUMENT_OVERRIDE` / `EFFECTIVE·RESOLVED` / `SETTINGS_DRAFT`；禁止用一个模糊的 `mode` 同时表达四种状态。
@@ -172,7 +172,7 @@ Loose H6 默认不生成墨章编号，保持 Typora/主题原始 H6 样式。
 
 ## Diagnostics 快照模式依赖（7R.3.11.8B.7.1）
 
-> 2026-09-07 吸收自历史提示词（8B.7.1，见 [../maintenance/prompt-consolidation-record.md](../maintenance/prompt-consolidation-record.md)）；代码已提交（git `1f556f5`）；**真实 Runtime 视觉/手动验收待执行**。Diagnostics 规则集/severity policy 等后果性细节见 `modules/document-utilities.md` §3，本文件只记模式依赖契约，不重复展开。
+> 2026-09-07 吸收自历史提示词（8B.7.1，见 ../maintenance/prompt-consolidation-record.md）；代码已提交（git `1f556f5`）；**真实 Runtime 视觉/手动验收待执行**。Diagnostics 规则集/severity policy 等后果性细节见 `modules/document-utilities.md` §3，本文件只记模式依赖契约，不重复展开。
 
 - **Runtime 新失败**：8B.7 已证明 strict→loose 后 mode write / heading renderer / outline renderer / strict validator 输入全部同步（effective=loose、resolved=loose、outlineMenuObservedMode=loose、headingRendererMode=loose、outlineRendererMode=loose、diagnosticsMode=loose），但 Document Diagnostics UI 仍保留切换前的旧快照（revision=11、error=4、warning=9、hint=0）→ Toolbar/Drawer stale；根因族 `DIAGNOSTIC_SNAPSHOT_NOT_REPUBLISHED_ON_EFFECTIVE_MODE_CHANGE`。旧的 `diagnosticsMode` 只能证明「diagnostics 应该用什么 mode」，不能证明「已发布 snapshot 实际由什么 mode 生成」→ 旧 CONTROL-SURFACE-INVARIANT 属 false PASS。
 - **契约**：`effectiveMode` + `effectiveModeRevision` 正式纳入 Diagnostic Snapshot 的 dependency / revision / fingerprint / publish authority / Toolbar & Drawer subscription；快照携带 mode provenance（documentKey、diagnosticRevision、sourceDocumentRevision、effectiveMode、effectiveModeRevision、severity policy revision/指纹、errorCount/warningCount/hintCount、records）。
@@ -238,7 +238,7 @@ Loose H6 默认不生成墨章编号，保持 Typora/主题原始 H6 样式。
 - 8B.4.3 / 8B.4.3.1 outline duplicate identity mapping closure（git `194b3fe`，大纲侧收口详见 `outline-numbering.md`）
 - 8B.7 heading structure control surface sync（git `1f556f5`）
 - 8B.7.1 diagnostic snapshot mode sync closure（git `1f556f5`）
-- 上述提示词文件均已删除，逐条明细见 [../maintenance/prompt-consolidation-record.md](../maintenance/prompt-consolidation-record.md)
+- 上述提示词文件均已删除，逐条明细见 ../maintenance/prompt-consolidation-record.md
 - `ZCODE-DEEPSEEKV4-CONDITIONAL-STRICT-H1-POLICY-CLOSURE.md`（8B.9）、`ZCODE-DEEPSEEKV4-HEADING-POLICY-ACTIVATION-AUTHORITY-CLOSURE.md`（8B.10）、`ZCODE-DEEPSEEKV4-PLAIN-BODY-ONLY-STRICT-HEADING-EXCEPTION-CLOSURE.md`（8B.11；同批 8B.8 = 标准 EOF 新行策略），git `4729e0f` / `212481d`
 
 这组 prompt 的结论已收束为：strict/loose 单一 effective 渲染 authority 与 slot 映射硬契约；控制面多入口同步 + Single Write Authority + 一次用户操作一次业务 transaction；headingDraft CLEAN/DIRTY/CONFLICTED 生命周期与跨文档/跨作用域隔离；Diagnostic Snapshot 纳入 effectiveMode/effectiveModeRevision 模式依赖与 stale 契约；`storedMode≠strictPolicyActive` 的分层激活模型与「纯正文无标题（plainBodyOnly）唯一豁免、出现任何 heading 立即恢复 strict 契约」的内容级判定。真实 Typora Runtime 视觉/手动验收待执行。

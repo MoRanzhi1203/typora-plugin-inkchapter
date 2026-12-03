@@ -8,10 +8,10 @@
 
 | Feature | Module | Current Status | Why Deferred | Required Authority | Evidence | Original Prompt Provenance | Priority |
 |---|---|---|---|---|---|---|---|
-| 跨文件 / 本地 Anchor 检测（`LINK_LOCAL_TARGET_MISSING` 之外的 anchor 家族） | document-diagnostics | DEFERRED | 全仓无 heading slug / anchor 生成器，禁止自造第二套 slug | Typora 实际锚点行为的 canonical anchor authority | [docs/diagnostics/DOCUMENT-DIAGNOSTICS-VNEXT-GAP-LEDGER.md](../diagnostics/DOCUMENT-DIAGNOSTICS-VNEXT-GAP-LEDGER.md) §3.2；`src/infrastructure/heading-dom-adapter.ts`、`src/document-utilities/document-resource-scanner.ts` | TRAE-DOCUMENT-DIAGNOSTICS-VNEXT-REQUIREMENTS-GAP-CLOSURE-V1 | P2 |
+| 跨文件 / 本地 Anchor 检测（`LINK_LOCAL_TARGET_MISSING` 之外的 anchor 家族） | document-diagnostics | DEFERRED | 全仓无 heading slug / anchor 生成器，禁止自造第二套 slug | Typora 实际锚点行为的 canonical anchor authority | docs/diagnostics/DOCUMENT-DIAGNOSTICS-VNEXT-GAP-LEDGER.md §3.2；`src/infrastructure/heading-dom-adapter.ts`、`src/document-utilities/document-resource-scanner.ts` | TRAE-DOCUMENT-DIAGNOSTICS-VNEXT-REQUIREMENTS-GAP-CLOSURE-V1 | P2 |
 | 结构化 Figure/Table/Formula 正文引用解析（`*_REFERENCE_TARGET_MISSING`） | document-diagnostics | DEFERRED | 无 structured reference catalog / parser；禁止对中文 prose 用全局 regex | structured reference parser | 同上 §3.3 | TRAE-DOCUMENT-DIAGNOSTICS-VNEXT-REQUIREMENTS-GAP-CLOSURE-V1 | P2 |
 | 用户源侧 caption 格式 / orphan / multiple / 编号冲突规则族（9 + 8 条） | document-diagnostics | DEFERRED | 用户源里不存在独立 caption 实体；编号不持久化，根因属 runtime 域 | 用户源侧 caption 语法 + 编号权威 | 同上 §3.1/§3.2/§5 | TRAE-DOCUMENT-DIAGNOSTICS-VNEXT-REQUIREMENTS-GAP-CLOSURE-V1 | P3 |
-| 分段式公式自动编号 / 公式可见 tag 编号（section-based formula numbering） | object-caption-numbering | IMPLEMENTED_PARTIAL（口径已于 2026-10-30 更正） | 旧 R5→R60 架构确已废弃；但现行 `PA-11` 已把**新装默认公式编号作用域改为节内**（`DEFAULT_OBJECT_NUMBERING_CONFIG`，`object-numbering-engine.ts`），显式 `global` 仍可选。剩余缺口是公式 GUI 夹具验收与 P95 预算，不再是“需重做” | 公式语义权威（`src/heading-numbering/formula-semantic-planner.ts`）+ 单投影仲裁 | [modules/formula-numbering.md](../modules/formula-numbering.md) §14 | 公式编号历史链（见 [maintenance/prompt-consolidation-record.md](../maintenance/prompt-consolidation-record.md)） | P2 |
+| 分段式公式自动编号 / 公式可见 tag 编号（section-based formula numbering） | object-caption-numbering | IMPLEMENTED_PARTIAL（口径已于 2026-10-30 更正） | 旧 R5→R60 架构确已废弃；但现行 `PA-11` 已把**新装默认公式编号作用域改为节内**（`DEFAULT_OBJECT_NUMBERING_CONFIG`，`object-numbering-engine.ts`），显式 `global` 仍可选。剩余缺口是公式 GUI 夹具验收与 P95 预算，不再是“需重做” | 公式语义权威（`src/heading-numbering/formula-semantic-planner.ts`）+ 单投影仲裁 | [modules/formula-numbering.md](../modules/formula-numbering.md) §14 | 公式编号历史链（见 maintenance/prompt-consolidation-record.md） | P2 |
 
 ## B. 已实现主体、但存在未闭环残差（PARTIAL）
 
@@ -29,7 +29,7 @@
 | 空行实时快通道延迟残差 | document-utilities | PARTIAL | 单主快速 patch P50 12.4 / P95 18.8ms（目标 ≤4ms）；`T0→T6` 36–42ms；`BLANK-GAP-COMMIT-PROFILE.restMs` 4–15ms；Drawer 打开时每键重渲染 5.4–13.7ms | 真实 Paint 观测通道（CDP / `PerformanceObserver`） | `runtime/evidence/blank-gap-realtime-v2/`、`blank-gap-realtime-v3/`、`blank-gap-realtime-v4/`、`blank-gap-realtime-render/` | TRAE-INKCHAPTER-BLANK-GAP-REALTIME-* | P1 |
 | 空行视觉 T8 屏幕 Paint / 大文档矩阵未测 | document-utilities | PARTIAL | 无 CDP、无 UIA、模型不可读图 → 只能证明 DOM 提交，不能证明“屏幕已绘制”；≥2000 行、三层拆合、Undo/Redo 语义、跨文档、审计 ON/OFF A/B 全部未跑 | 可注入的像素/帧观测通道 | 同上 + [modules/document-utilities.md](../modules/document-utilities.md) §3「连续空行实时链路收口」§6 | BLANK-GAP-REALTIME V1–V4、R4/R5 | P2 |
 | 空行视觉一致性 GUI 残差（R4 / R5 / V3） | document-utilities | PARTIAL | R4 多数点击/分裂项仅自动化覆盖；R5 的 S00–S10 真实 GUI `BLOCKED`（前台被抢 + 审计缺该 documentKey）；V3 有 8 项 NOT_TESTED；MERGE 瞬间仍有一次 `BOUNDARY_UNBOUND` 回退 | 稳定前台 + 审计 sink 的 GUI 驱动 | `runtime/evidence/blank-gap-r4/`、`blank-gap-r5/`、`blank-gap-realtime-v3/` | BLANK-GAP-VISUAL-CONSISTENCY-R4 / RUNTIME-CLOSURE-R5 | P2 |
-| 空行修复真实鼠标点击面板验收 | document-utilities | PARTIAL | Runtime 业务入口验收 PASS（单项/一键修复、诊断刷新、撤销/重做）；真实鼠标点击检测面板仍 `BLOCKED_BY_GUI_TOOLING`（无 UIA 树、CDP 无页面目标、前台焦点被抢） | 可稳定投递点击的 GUI 驱动 | [BLANK_LINE_R06_RUNTIME_ACCEPTANCE.md](../diagnostics/BLANK_LINE_R06_RUNTIME_ACCEPTANCE.md)、`scripts/run-blank-line-acceptance.mjs` | InkChapter R06 | P2 |
+| 空行修复真实鼠标点击面板验收 | document-utilities | PARTIAL | Runtime 业务入口验收 PASS（单项/一键修复、诊断刷新、撤销/重做）；真实鼠标点击检测面板仍 `BLOCKED_BY_GUI_TOOLING`（无 UIA 树、CDP 无页面目标、前台焦点被抢） | 可稳定投递点击的 GUI 驱动 | BLANK_LINE_R06_RUNTIME_ACCEPTANCE.md、`scripts/run-blank-line-acceptance.mjs` | InkChapter R06 | P2 |
 | 被动诊断 marker 被 active 定位移除时只计数未修复 | document-utilities | OPEN | `PASSIVE_MARKER_REMOVED_BY_ACTIVE_LOCATE_COUNT` 仅计数；被移走的 passive marker 不会自动恢复，缺少 DOM 级证据 | passive/active 双权威的重放策略 | `src/document-utilities/document-utility-overlay-host.ts` | TRAE-INKCHAPTER-BLANK-GAP-RELIABILITY-AND-LATENCY-CLOSURE | P2 |
 | 组模式每键测量全部成员成本未评估 | document-utilities | PARTIAL | `GROUP_READY` 下脏区间为空（本构建 `data-line=null`）→ 保守测量全部成员；成员数增长后成本随成员线性增长，无 ≥3 成员实测 | 可映射到源码行的脏区间（`[data-line]`）或结构化行区间 | `runtime/evidence/blank-gap-realtime-v3/`、`blank-gap-realtime-v4/` | BLANK-GAP-REALTIME-V3 / V4 | P3 |
 | R10 结构化快照 S14 跨文档隔离真机未验 | document-utilities | PARTIAL | S04–S13 与 Drawer 在当前 loadedSHA 下 PASS；S14 因第二窗口加载旧全局构建而 PENDING，隔离仅单测 C10 覆盖 | 生产构建 + `deploy-test-vault.ps1 -Global -ApproveGlobal`（需用户授权） | `runtime/evidence/blank-gap-r10-closure/REPORT.md` | TRAE-INKCHAPTER-R10-GUI-SNAPSHOT-ACCEPTANCE-CLOSURE | P2 |
@@ -39,7 +39,7 @@
 
 ## C. 内容审计发现、未删除的边界文件（OPEN）
 
-- `test/vault/regression/r58/trae-p0-r58-7-strict-startup-fresh03-formal-clean-r0-gate.md`：内容是一次性 P0 执行提示词，但位于受保护的 git 跟踪回归目录。本轮遵守"不修改 test/fixtures"约束，**未删除**。若后续允许清理 fixtures，应按 Prompt 处理并登记到 [maintenance/prompt-consolidation-record.md](../maintenance/prompt-consolidation-record.md)。
+- `test/vault/regression/r58/trae-p0-r58-7-strict-startup-fresh03-formal-clean-r0-gate.md`：内容是一次性 P0 执行提示词，但位于受保护的 git 跟踪回归目录。本轮遵守"不修改 test/fixtures"约束，**未删除**。若后续允许清理 fixtures，应按 Prompt 处理并登记到 maintenance/prompt-consolidation-record.md。
 - `src/document-utilities/document-hint-visual-semantics-chip-policy-v1.test.ts` 顶部注释引用了历史提示词名 `TRAE-DOCUMENT-HINT-VISUAL-SEMANTICS-CHIP-POLICY-V1`（纯溯源注释，非文档链接）。本轮不修改生产测试，保留。
 
 ## D. 已确认**不存在**的能力（避免误称"当前支持"）

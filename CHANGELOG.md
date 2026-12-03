@@ -3,7 +3,7 @@
 本文件记录墨章 InkChapter 面向用户的真实变更。
 
 - 版本号取自 `package.json` / `src/manifest.json`（当前 `0.1.0-alpha.1`）。项目**没有**正式发布版本号；现有 git tag 为基线标记 `formula-render-restored-baseline-20260821` 与本地存档标记 `v5.1-document-status-image-batch-20261106`，因此不虚构 release 版本号。
-- 多轮反复修复同一问题的历史工作已**压缩为一条**用户可理解的记录；失败尝试只出现在模块文档的"历史设计决策"与 [docs/maintenance/prompt-consolidation-record.md](docs/maintenance/prompt-consolidation-record.md)，不进入本文件。
+- 多轮反复修复同一问题的历史工作已**压缩为一条**用户可理解的记录；失败尝试只出现在模块文档的"历史设计决策"与 docs/maintenance/prompt-consolidation-record.md，不进入本文件。
 - 仅由提示词提出、当前代码未实现的能力**不在此**，见 [docs/roadmap/known-gaps-and-deferred-work.md](docs/roadmap/known-gaps-and-deferred-work.md)。
 
 ## [Unreleased]
@@ -31,7 +31,7 @@
 
 ### Added
 
-- 正文诊断徽章交互体系（R14）：新增 `document-diagnostic-badge-v1`（短文案 / 严重级别 / 同标题语义去重 / 稳定排序 / `+N` 聚合）、R14 徽章配色 token 与深色主题、点击定位中央检测面板、`+N` 聚焦该标题全部诊断、纯 CSS tooltip（完整说明 + `Lxx`）、`Enter`/`Space` 键盘访问与 `mousedown` 光标保护；新增 `pnpm run accept:diagnostic-badges` 真实 Typora DOM 验收（文案 / 聚合 / 点击 / 汇总 / 键盘 / 修复 / 撤销 / 内容重置）。证据见 [DIAGNOSTIC_BADGE_R14_RUNTIME_ACCEPTANCE.md](docs/diagnostics/DIAGNOSTIC_BADGE_R14_RUNTIME_ACCEPTANCE.md)。
+- 正文诊断徽章交互体系（R14）：新增 `document-diagnostic-badge-v1`（短文案 / 严重级别 / 同标题语义去重 / 稳定排序 / `+N` 聚合）、R14 徽章配色 token 与深色主题、点击定位中央检测面板、`+N` 聚焦该标题全部诊断、纯 CSS tooltip（完整说明 + `Lxx`）、`Enter`/`Space` 键盘访问与 `mousedown` 光标保护；新增 `pnpm run accept:diagnostic-badges` 真实 Typora DOM 验收（文案 / 聚合 / 点击 / 汇总 / 键盘 / 修复 / 撤销 / 内容重置）。证据见 DIAGNOSTIC_BADGE_R14_RUNTIME_ACCEPTANCE.md。
 
 - 统一对象编号作用域（R12）：图片 / 表格 / 代码 / 公式共用同一套作用域模型，可分别选择**重置层级**（全文连续或 H1–H6）与**前缀层级**（无前缀或 H1–H6）；两者互相独立，例如「按 H2 重置、只用 H1 前缀」得到 `图 1-1 / 图 1-2 / 图 1-1`。
 - 物理标题路径（R12）：语义标题状态新增 `physicalPathByLevel`（H1–H6 祖先路径），对象前缀不再依赖 DOM 文本、渲染编号或 `data-*` 属性；缺 H3 时不会把手动选择的 H2 编号悄悄降级为章编号。

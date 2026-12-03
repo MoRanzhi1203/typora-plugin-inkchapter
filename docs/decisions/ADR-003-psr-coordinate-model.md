@@ -48,6 +48,6 @@ Core conversion functions:
 - `src/heading-numbering/heading-structure.ts` — slot mapping functions
 - `src/settings/heading-numbering-setting-tab.ts` — UI physical label display (`getLevelLabel`)
 - `src/heading-numbering/numbering-engine.ts` — `ensureAllLevelsHaveCurrentSegment` slotLv fix
-- 原始根因证据已随提示词整合迁入 [../maintenance/prompt-consolidation-record.md](../maintenance/prompt-consolidation-record.md)（shared-slot editor reference / live-preview 根因审计）
+- 原始根因证据已随提示词整合迁入 ../maintenance/prompt-consolidation-record.md（shared-slot editor reference / live-preview 根因审计）
 - `docs/modules/strict-loose-heading-structure.md` § P/S/R
 - `docs/decisions/ADR-001-shared-style-slot-architecture.md`

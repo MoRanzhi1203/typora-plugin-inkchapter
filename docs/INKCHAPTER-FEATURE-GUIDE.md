@@ -332,7 +332,7 @@ $$
 - **视觉**：12px 字、20px 高、细边框、小圆角；错误 / 警告 / 提示使用低饱和语义色，`+N` 为中性灰；深色主题有独立 token。
 - **刷新**：诊断修复、标题编辑、文档内容重置后徽章立即重算；标题编号（自动编号、源码编号、中文编号等）不受影响。
 
-Runtime 验收：`pnpm run accept:diagnostic-badges`（仅 test/vault）。证据见 [DIAGNOSTIC_BADGE_R14_RUNTIME_ACCEPTANCE.md](diagnostics/DIAGNOSTIC_BADGE_R14_RUNTIME_ACCEPTANCE.md)。
+Runtime 验收：`pnpm run accept:diagnostic-badges`（仅 test/vault）。证据见 DIAGNOSTIC_BADGE_R14_RUNTIME_ACCEPTANCE.md。
 
 **诊断覆盖范围**（按域分组）
 
@@ -395,7 +395,7 @@ Runtime 验收：`pnpm run accept:diagnostic-badges`（仅 test/vault）。证�
 - 撤销后文档与修复前逐字节一致，重做恢复修复结果；
 - 一键修复后空行诊断归零、列表/计数/行号/可修复数量同步刷新。
 
-验收脚本与证据见 [BLANK_LINE_R06_RUNTIME_ACCEPTANCE.md](diagnostics/BLANK_LINE_R06_RUNTIME_ACCEPTANCE.md)。
+验收脚本与证据见 BLANK_LINE_R06_RUNTIME_ACCEPTANCE.md。
 
 ---
 
@@ -628,6 +628,6 @@ Runtime 验收：`pnpm run accept:diagnostic-badges`（仅 test/vault）。证�
 
 - 功能模块索引：[docs/modules/README.md](modules/README.md)
 - 诊断规则全量清单：[DOCUMENT_DIAGNOSTICS_FULL_INVENTORY.md](diagnostics/DOCUMENT_DIAGNOSTICS_FULL_INVENTORY.md)
-- 空行修复运行时验收：[BLANK_LINE_R06_RUNTIME_ACCEPTANCE.md](diagnostics/BLANK_LINE_R06_RUNTIME_ACCEPTANCE.md)
+- 空行修复运行时验收：BLANK_LINE_R06_RUNTIME_ACCEPTANCE.md
 - 已知缺口与延后项：[known-gaps-and-deferred-work.md](roadmap/known-gaps-and-deferred-work.md)
 - 构建与部署：[build-and-deploy.md](operations/build-and-deploy.md)
