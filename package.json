@@ -23,6 +23,9 @@
     "accept:user-runtime": "node scripts/run-user-runtime-acceptance.mjs",
     "accept:cross-document": "node scripts/run-cross-document-acceptance.mjs",
     "accept:format-fold": "node scripts/run-format-fold-acceptance.mjs",
+    "verify:export": "node scripts/verify-compatibility.mjs --suite=export",
+    "verify:no-plugin": "node scripts/verify-compatibility.mjs --suite=no-plugin",
+    "verify:ime": "node scripts/verify-compatibility.mjs --suite=ime",
     "docs:verify": "node scripts/docs/verify-docs.mjs",
     "verify:image-privacy": "node scripts/verify-image-privacy.mjs"
   },

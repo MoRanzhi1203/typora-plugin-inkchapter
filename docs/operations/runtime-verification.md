@@ -104,3 +104,24 @@
 | 用户学术模板 | `test/vault/墨章插件测试/01-中文学术论文模板.md` 的两个公式显示 `(5.3-1)`、`(11.2-1)`，均可见、右侧对齐、无双编号；验收结束后公式配置保持运行前的保存值 |
 
 说明：本次验收验证的是真实 Typora 编辑 DOM 中的可见编号节点与位置，不声称验证 Word/PDF 导出后的原生编号字段。
+
+## 兼容性验证脚本
+
+三个脚本都使用真实 Typora 窗口，不会修改用户文档或真实配置；结果写入
+`artifacts/verify-compatibility/*-report.json`。
+
+| 命令 | 作用 | 未完成时的状态 |
+|---|---|---|
+| `pnpm run verify:export` | 准备含 TOC / 公式 / 表格 / 图片 / 代码的文档，持久化编号后导出版 PDF、DOCX、PNG、HTML，并检查文件头、目录、编号与插件 UI 残留 | 未生成文件 → `BLOCKED` |
+| `pnpm run verify:no-plugin` | 用隔离 Electron profile（`--user-data-dir`）在无墨章环境打开已持久化编号的文档，编辑并保存，确认编号保留且不生成第二套 | 宿主忽略隔离参数 → `BLOCKED` |
+| `pnpm run verify:ime` | 在真实标题行用拼音 `shurufa` 触发中文输入法组合，确认编号仍唯一且不被破坏 | 未提交中文候选 → `PARTIAL` |
+
+导出脚本会等待文件出现在 `artifacts/verify-compatibility/export/out/`；请在等待窗口内
+通过 Typora「文件 → 导出」完成四种格式。中途的 IME 组合帧无法从宿主外部观测，
+因此 IME 套件只以最终文本与编号为准，不冒充完整组合过程验证。
+
+`--dry-run` 只生成夹具与报告，不启动 Typora：
+
+```bash
+node scripts/verify-compatibility.mjs --suite=all --dry-run
+```
