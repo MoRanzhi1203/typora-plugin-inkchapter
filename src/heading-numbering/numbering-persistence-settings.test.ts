@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   createDefaultNumberingPersistenceConfig,
   getDocumentOwnership,
+  isAdaptiveNumberingStyleExplicit,
   normalizeNumberingPersistenceConfig,
   resolveNumberingPersistenceSettings,
   withDocumentOwnership,
@@ -47,6 +48,34 @@ describe('R08 — persistence settings store', () => {
     expect(base.ownership['docs/a.md']).toBeUndefined()
     expect(getDocumentOwnership(next, 'docs/a.md').id.numberText).toBe('1')
     expect(getDocumentOwnership(next, null)).toEqual({})
+  })
+
+  it('distinguishes a DEFAULT adaptive style from an EXPLICIT user choice', () => {
+    // A normalized default is NOT an explicit choice: the document's own
+    // reliable format must still win.
+    const defaults = normalizeNumberingPersistenceConfig(null)
+    expect(defaults.adaptiveNumberingStyleExplicit).toBeUndefined()
+    expect(isAdaptiveNumberingStyleExplicit(defaults, 'docs/a.md')).toBe(false)
+
+    // A user-driven write is explicit.
+    const explicit = withNumberingPersistenceSettings(
+      createDefaultNumberingPersistenceConfig(),
+      { adaptiveNumberingStyle: 'plugin' },
+      'global',
+      null,
+    )
+    expect(explicit.adaptiveNumberingStyleExplicit).toBe(true)
+    expect(isAdaptiveNumberingStyleExplicit(explicit, 'docs/a.md')).toBe(true)
+
+    // A document override that carries the field is explicit for that document.
+    const docScoped = withNumberingPersistenceSettings(
+      createDefaultNumberingPersistenceConfig(),
+      { adaptiveNumberingStyle: 'document' },
+      'document',
+      'docs/a.md',
+    )
+    expect(isAdaptiveNumberingStyleExplicit(docScoped, 'docs/a.md')).toBe(true)
+    expect(isAdaptiveNumberingStyleExplicit(docScoped, 'docs/b.md')).toBe(false)
   })
 
   it('migrates a legacy config without a policy to adaptive but keeps an explicit one', () => {

@@ -20,6 +20,15 @@ export interface NumberingPersistenceConfig {
   documentOverrides: Record<string, Partial<NumberingPersistenceSettings>>
   /** Ownership ledger: document key → identity → record. */
   ownership: Record<string, Record<string, HeadingNumberOwnershipRecord>>
+  /**
+   * `adaptiveNumberingStyle` was EXPLICITLY changed by the user (global scope).
+   *
+   * A default-filled `'plugin'` is NOT a user choice: without this flag the
+   * effective behavior follows the document's own reliably detected format
+   * (explicit document format > detected format > global default). A document
+   * override that carries the field is explicit by construction.
+   */
+  adaptiveNumberingStyleExplicit?: boolean
 }
 
 export const DEFAULT_NUMBERING_PERSISTENCE_SETTINGS: NumberingPersistenceSettings = {
@@ -81,7 +90,13 @@ export function normalizeNumberingPersistenceConfig(raw: unknown): NumberingPers
     }
     ownership[docKey] = normalized
   }
-  return { schemaVersion: 1, global, documentOverrides, ownership }
+  return {
+    schemaVersion: 1,
+    global,
+    documentOverrides,
+    ownership,
+    ...(value.adaptiveNumberingStyleExplicit === true ? { adaptiveNumberingStyleExplicit: true } : {}),
+  }
 }
 
 function normalizeSettings(raw: unknown): NumberingPersistenceSettings {
@@ -182,6 +197,9 @@ export function withNumberingPersistenceSettings(
   documentKey: string | null | undefined,
 ): NumberingPersistenceConfig {
   const normalized = normalizeNumberingPersistenceConfig(config)
+  // A user-driven write of the adaptive style is EXPLICIT; a default-filled
+  // value never sets this flag.
+  const explicitStyle = Object.prototype.hasOwnProperty.call(patch, 'adaptiveNumberingStyle')
   if (scope === 'document' && documentKey) {
     return {
       ...normalized,
@@ -194,5 +212,19 @@ export function withNumberingPersistenceSettings(
   return {
     ...normalized,
     global: { ...normalized.global, ...patch },
+    ...(explicitStyle ? { adaptiveNumberingStyleExplicit: true } : {}),
   }
+}
+
+/** Was the adaptive numbering style chosen by the USER (not default-filled)? */
+export function isAdaptiveNumberingStyleExplicit(
+  config: NumberingPersistenceConfig,
+  documentKey: string | null | undefined,
+): boolean {
+  const normalized = normalizeNumberingPersistenceConfig(config)
+  if (documentKey && normalized.documentOverrides[documentKey] != null
+    && Object.prototype.hasOwnProperty.call(normalized.documentOverrides[documentKey], 'adaptiveNumberingStyle')) {
+    return true
+  }
+  return normalized.adaptiveNumberingStyleExplicit === true
 }

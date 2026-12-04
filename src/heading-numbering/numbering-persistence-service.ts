@@ -207,6 +207,31 @@ export class NumberingPersistenceService {
     return resolveNumberingPersistenceSettings(next, documentKey)
   }
 
+  /**
+   * Restore the DEFAULT adaptive style behavior: a missing number follows the
+   * document's own reliably detected format. Clears the "explicit user choice"
+   * marker (and this document's style override) so a default-filled `'plugin'`
+   * can never masquerade as a user decision.
+   */
+  resetAdaptiveNumberingStyle(): void {
+    const config = this.getConfig()
+    const documentKey = this.deps.getDocumentKey()
+    const documentOverrides = { ...config.documentOverrides }
+    if (documentKey && documentOverrides[documentKey]) {
+      const copy = { ...documentOverrides[documentKey] }
+      delete copy.adaptiveNumberingStyle
+      if (Object.keys(copy).length > 0) documentOverrides[documentKey] = copy
+      else delete documentOverrides[documentKey]
+    }
+    const next: typeof config = {
+      ...config,
+      documentOverrides,
+      adaptiveNumberingStyleExplicit: false,
+    }
+    this.deps.settings.set(NUMBERING_PERSISTENCE_SETTINGS_KEY as keyof InkChapterSettings, next as never)
+    this.notifyListeners()
+  }
+
   getLastResult(): NumberingSyncResult | null {
     return this.lastResult
   }

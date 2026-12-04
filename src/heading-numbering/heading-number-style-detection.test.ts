@@ -67,9 +67,17 @@ describe('Adaptive — document number style detection', () => {
     expect(formatLabelWithDocumentStyle('4', roman.byLevel[2]!)).toBe('IV.')
   })
 
-  it('falls back when samples are insufficient or mixed', () => {
+  it('adopts a SINGLE confirmed sample when nothing contradicts it', () => {
     const single = detectDocumentNumberStyle([{ level: 2, text: '1. 背景' }])
-    expect(single.byLevel[2]).toBeUndefined()
+    expect(formatLabelWithDocumentStyle('2', single.byLevel[2]!)).toBe('2.')
+
+    // The reported defect: one lone `第二章` must drive `第一章` for the
+    // missing heading instead of the plugin/decimal default.
+    const chapter = detectDocumentNumberStyle([
+      { level: 2, text: '系统设计' },
+      { level: 2, text: '第二章 实验结果' },
+    ])
+    expect(formatLabelWithDocumentStyle('1', chapter.byLevel[2]!)).toBe('第一章')
 
     const mixed = detectDocumentNumberStyle([
       { level: 2, text: '1. 背景' },
