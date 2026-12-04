@@ -502,6 +502,57 @@ async function runAcceptance(
       push('badges-manual-clear', '手工编号「清除编号」真实改写源码，撤销后恢复', assertions)
     }
 
+    // ── 5c. Object number error → REAL panel fix → Undo ──────────────────
+    // The R10 object-number diagnostics must reach the SAME fix pipeline: the
+    // wrong source caption is rewritten (never hidden) and Undo restores it.
+    {
+      const before = deps.getMarkdown()
+      const current = snapshotNow()
+      const target = (current?.diagnostics ?? []).find(d =>
+        (d.code === 'OBJECT_NUMBER_CHAPTER_MISMATCH' || d.code === 'OBJECT_SOURCE_RENDER_CONFLICT')
+        && d.category === 'figure') ?? null
+      const assertions: BadgeAcceptanceAssertion[] = []
+      if (!target) {
+        assertions.push({ id: 'object.available', ok: true, detail: 'N/A_NO_OBJECT_NUMBER_ERROR' })
+      } else {
+        const beforeLine = typeof target.metadata?.['objectNumberingBefore'] === 'string'
+          ? target.metadata['objectNumberingBefore']
+          : ''
+        const afterLine = typeof target.metadata?.['objectNumberingAfter'] === 'string'
+          ? target.metadata['objectNumberingAfter']
+          : ''
+        const started = deps.fixDiagnostic(target.id)
+        let rewritten = false
+        let cleared = false
+        for (let i = 0; i < 16; i++) {
+          await deps.wait(400)
+          const now = deps.getMarkdown()
+          rewritten = afterLine !== '' && now.includes(afterLine) && !now.includes(beforeLine)
+          cleared = !(snapshotNow()?.diagnostics ?? []).some(d =>
+            d.code === target.code && d.category === 'figure')
+          if (rewritten && cleared) break
+        }
+        assertions.push({ id: 'object.fix-started', ok: started, detail: target.id })
+        assertions.push({
+          id: 'object.number-rewritten',
+          ok: rewritten,
+          detail: `${beforeLine} → ${afterLine}`,
+        })
+        assertions.push({ id: 'object.diagnostic-cleared', ok: cleared, detail: cleared ? 'cleared' : 'STILL_PRESENT' })
+        const undo = deps.undo()
+        try { deps.recomputeDiagnostics?.() } catch { /* fail-open */ }
+        let restored = false
+        for (let i = 0; i < 16; i++) {
+          await deps.wait(400)
+          restored = deps.getMarkdown() === before
+          if (restored) break
+        }
+        assertions.push({ id: 'object.undo-ok', ok: undo.ok, detail: undo.reason ?? 'ok' })
+        assertions.push({ id: 'object.undo-restored', ok: restored, detail: restored ? 'restored' : 'MISMATCH' })
+      }
+      push('badges-object-number-fix', '对象编号错误「修复编号」真实改写源码，撤销后恢复', assertions)
+    }
+
     // ── 6. Content reset → stale badges removed, restore → rebuilt ───────
     {
       const beforeNumbers = domNow().numberedHeadings

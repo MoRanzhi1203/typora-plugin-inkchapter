@@ -51,6 +51,10 @@ function buildFixture(source) {
 
 ## 第三章 徽章聚合
 
+![对象编号图](../../assets/image-20261103215400185.png)
+
+图 9-9 对象编号图
+
 ### 5 实验
 
 ##### 5 实验

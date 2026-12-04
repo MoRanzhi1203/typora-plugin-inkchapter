@@ -346,7 +346,7 @@ export const DOCUMENT_DIAGNOSTIC_COPY_TABLE: Readonly<Record<string, DocumentDia
   FORMULA_NUMBER_SECTION_MISMATCH: { title: '公式编号章节不一致', description: '公式编号所使用的章节号与该公式实际所在章节不一致。', suggestion: '修正公式编号的章节号，或将其移动到对应章节。' },
   // ── R10 — source caption lifecycle ───────────────────────────────────────
   OBJECT_NUMBER_CHAPTER_MISMATCH: { title: '对象编号与所在章节不一致', description: '图/表/代码/公式题注中的章节号与标题编号计算结果不一致。', suggestion: '按当前章节重新同步该题注编号。' },
-  OBJECT_SOURCE_RENDER_CONFLICT: { title: '源码题注与渲染编号冲突', description: '源码题注编号与渲染层按当前方案计算的编号不同。', suggestion: '接管该题注并按当前方案同步编号。' },
+  OBJECT_SOURCE_RENDER_CONFLICT: { title: '题注编号不一致', description: '源码题注编号与当前编号方案计算出的编号不同。', suggestion: '按当前方案修复该题注编号。' },
   OBJECT_NUMBER_SCOPE_MISSING_LEVEL: { title: '对象编号作用域缺少标题层级', description: '对象编号配置的前缀层级在当前标题路径中不存在，已按缺失层级策略回退。', suggestion: '补齐对应层级标题，或改用最近上级/全文连续的前缀层级。' },
   OBJECT_DUPLICATE_CAPTION: { title: '同一对象存在重复题注', description: '同一个图/表/代码/公式对象绑定了多条题注段落。', suggestion: '删除多余的题注，只保留一条。' },
   FIGURE_CAPTION_UNMANAGED: { title: '图片题注尚未接管', description: '源码中已有图题编号，但墨章尚未接管，章节变化时不会同步。', suggestion: '接管该图题并纳入编号管理。' },
