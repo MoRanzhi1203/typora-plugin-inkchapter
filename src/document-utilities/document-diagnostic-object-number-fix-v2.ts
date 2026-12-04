@@ -39,8 +39,8 @@ export interface ObjectNumberFixCapability {
 }
 
 export const OBJECT_NUMBER_FIX_CAPABILITIES: Readonly<Record<string, ObjectNumberFixCapability>> = {
-  [OBJECT_NUMBER_CHAPTER_MISMATCH_CODE]: { capability: 'AUTO_SAFE', label: '同步题注编号' },
-  [OBJECT_SOURCE_RENDER_CONFLICT_CODE]: { capability: 'EXPLICIT_ONLY', label: '消除重复编号' },
+  [OBJECT_NUMBER_CHAPTER_MISMATCH_CODE]: { capability: 'AUTO_SAFE', label: '修复编号' },
+  [OBJECT_SOURCE_RENDER_CONFLICT_CODE]: { capability: 'EXPLICIT_ONLY', label: '修复编号' },
   [FIGURE_CAPTION_UNMANAGED_CODE]: { capability: 'EXPLICIT_ONLY', label: '接管图题' },
   [TABLE_CAPTION_UNMANAGED_CODE]: { capability: 'EXPLICIT_ONLY', label: '接管表题' },
   [CODE_CAPTION_UNMANAGED_CODE]: { capability: 'EXPLICIT_ONLY', label: '接管代码题注' },

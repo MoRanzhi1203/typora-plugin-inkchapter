@@ -7,7 +7,7 @@ import {
   computeObjectNumberDiagnosticFacts,
   OBJECT_DUPLICATE_CAPTION_CODE,
   OBJECT_NUMBER_CHAPTER_MISMATCH_CODE,
-  FIGURE_CAPTION_UNMANAGED_CODE,
+  OBJECT_SOURCE_RENDER_CONFLICT_CODE,
 } from './document-diagnostics-object-number-v1'
 import { OBJECT_NUMBER_FIXERS } from './document-diagnostic-object-number-fix-v2'
 import type { FixContext } from './document-diagnostic-fix-v1'
@@ -71,10 +71,10 @@ describe('R10 object number diagnostics', () => {
     expect(hit?.severity).toBe('error')
   })
 
-  it('reports an unmanaged source caption exactly once per object', () => {
-    const md = ['# 文档', '## 第一章', '', '![图片](a.png)', '', '图 1-9 用户题注'].join('\n')
+  it('does not nag about a CORRECT but unowned source caption', () => {
+    const md = ['# 文档', '## 第一章', '', '![图片](a.png)', '', '图 1-1 用户题注'].join('\n')
     const out = computeObjectNumberDiagnosticFacts({ markdown: md, documentKey: 'doc.md', facts: facts('source') })
-    expect(out.filter(d => d.code === FIGURE_CAPTION_UNMANAGED_CODE)).toHaveLength(1)
+    expect(out.filter(d => d.category === 'figure')).toHaveLength(0)
   })
 
   it('reports duplicate caption paragraphs', () => {
@@ -117,8 +117,8 @@ describe('R10 object number diagnostics', () => {
   it('refuses a stale caption (STALE_SOURCE)', () => {
     const md = ['# 文档', '## 第一章', '', '![图片](a.png)', '', '图 1-9 用户题注'].join('\n')
     const [diagnostic] = computeObjectNumberDiagnosticFacts({ markdown: md, documentKey: 'doc.md', facts: facts('source') })
-      .filter(d => d.code === FIGURE_CAPTION_UNMANAGED_CODE)
-    const fixer = OBJECT_NUMBER_FIXERS[FIGURE_CAPTION_UNMANAGED_CODE]
+      .filter(d => d.code === 'OBJECT_SOURCE_RENDER_CONFLICT')
+    const fixer = OBJECT_NUMBER_FIXERS[OBJECT_SOURCE_RENDER_CONFLICT_CODE]
     const plan = fixer.build(diagnostic, fixContext(md.replace('用户题注', '改名题注')))
     expect(plan.blockers?.[0].code).toBe('STALE_SOURCE')
   })
@@ -141,5 +141,129 @@ describe('R10 object number diagnostics', () => {
     expect(plan.patches).toHaveLength(1)
     expect(plan.patches?.[0].kind).toBe('delete-lines')
     expect(plan.patches?.[0].lineStart).toBe(7)
+  })
+
+  it('R10 fixture — wrong figure / table / formula numbers are ALL reported', () => {
+    const md = [
+      '# R10 图表代码公式编号运行时验收',
+      '',
+      '## 1. 系统设计',
+      '',
+      '![系统架构图](../../assets/a.png)',
+      '',
+      '图 9-9 系统架构图',
+      '',
+      '表 1-1 模块状态',
+      '',
+      '| 模块 | 状态 |',
+      '|---|---|',
+      '| 采集 | 完成 |',
+      '',
+      '代码 1-1 数据读取程序',
+      '',
+      '```python',
+      'print(1)',
+      '```',
+      '',
+      '$$',
+      'E = mc^2',
+      '$$',
+      '',
+      '（9-9）',
+      '',
+      '## 2. 实验结果',
+      '',
+      '![实验结果](../../assets/b.png)',
+      '',
+      '表 7-7 实验结果',
+      '',
+      '| 方法 | 准确率 |',
+      '|---|---|',
+      '| A | 95% |',
+      '',
+      '```js',
+      'const x = 1',
+      '```',
+      '',
+      '$$',
+      'a = b',
+      '\\tag{9-9}',
+      '$$',
+      '',
+    ].join('\n')
+    const out = computeObjectNumberDiagnosticFacts({
+      markdown: md,
+      documentKey: 'doc.md',
+      facts: facts('source'),
+    })
+    const mismatches = out.filter(d => d.code === OBJECT_NUMBER_CHAPTER_MISMATCH_CODE)
+    const targets = mismatches.map(d => String(d.metadata?.['objectNumberingAfter'] ?? ''))
+    expect(targets).toContain('图 1-1 系统架构图')
+    expect(targets).toContain('表 2-1 实验结果')
+    expect(targets).toContain('（1-1）')
+    expect(targets).toContain('\\tag{2-1}')
+    // Every reported number error is a real source patch.
+    for (const diagnostic of mismatches) {
+      const plan = OBJECT_NUMBER_FIXERS[diagnostic.code].build(diagnostic, fixContext(md))
+      expect(plan.blockers, diagnostic.message).toBeUndefined()
+      expect(plan.patches?.length, diagnostic.message).toBe(1)
+    }
+  })
+
+  it('R10 — number repairs are labelled 修复编号', async () => {
+    const { describeFixCapability } = await import('./document-diagnostic-fix-v2')
+    expect(describeFixCapability(OBJECT_NUMBER_CHAPTER_MISMATCH_CODE).label).toBe('修复编号')
+    expect(describeFixCapability('OBJECT_SOURCE_RENDER_CONFLICT').label).toBe('修复编号')
+  })
+
+  it('validates an existing number even in SOURCE mode with a stale adopted ledger', () => {
+    const md = ['# 文档', '## 1. 系统设计', '', '![图](a.png)', '', '图 9-9 系统架构图'].join('\n')
+    const globalConfigs: ObjectNumberingConfigs = {
+      figure: { ...configs().figure, preset: 'global', scope: undefined },
+      table: { ...configs().table, preset: 'global', scope: undefined },
+      code: { ...configs().code, preset: 'global', scope: undefined },
+      formula: { ...configs().formula, preset: 'global', scope: undefined },
+    }
+    const baseFacts = { ...facts('source'), configs: globalConfigs }
+    const first = computeObjectNumberDiagnosticFacts({ markdown: md, documentKey: 'doc.md', facts: baseFacts })
+    const identity = String(first.find(d => d.category === 'figure')?.metadata?.['objectSourceIdentity'] ?? '')
+    expect(identity).not.toBe('')
+    const out = computeObjectNumberDiagnosticFacts({
+      markdown: md,
+      documentKey: 'doc.md',
+      facts: {
+        ...baseFacts,
+        // A stale ledger must never suppress the real number validation.
+        ownership: {
+          [identity]: {
+            identity,
+            kind: 'figure',
+            ownership: 'adopted',
+            numberText: '1',
+            title: '系统架构图',
+            updatedAt: 1,
+          },
+        },
+      },
+    })
+    const hit = out.find(d => d.code === 'OBJECT_SOURCE_RENDER_CONFLICT')
+    expect(hit).toBeDefined()
+    expect(hit?.message).toContain('9-9')
+    expect(hit?.message).toContain('1')
+    expect(hit?.metadata?.['objectNumberingAfter']).toBe('图 1 系统架构图')
+  })
+
+  it('stays silent for an object kind whose numbering is OFF', () => {
+    const md = ['# 文档', '## 第一章', '', '![图](a.png)', '', '图 9-9 系统架构图'].join('\n')
+    const disabled: ObjectNumberingConfigs = {
+      ...configs(),
+      figure: { ...configs().figure, enabled: false },
+    }
+    const out = computeObjectNumberDiagnosticFacts({
+      markdown: md,
+      documentKey: 'doc.md',
+      facts: { ...facts('source'), configs: disabled },
+    })
+    expect(out.filter(d => d.category === 'figure')).toHaveLength(0)
   })
 })

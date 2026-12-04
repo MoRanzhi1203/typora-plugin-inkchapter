@@ -102,6 +102,9 @@ export function computeObjectNumberDiagnosticFacts(
 
   const out: DocumentDiagnostic[] = []
   for (const object of detect.objects) {
+    // Object numbering switched OFF for this kind: there is no computable plan,
+    // so a literal source number is plain text and must never be diagnosed.
+    if (facts.configs[object.kind]?.enabled !== true) continue
     if (object.captionLine == null) continue
     const adoptEntry = adoptByIdentity.get(object.identity)
     const before = object.before ?? ''
@@ -140,16 +143,21 @@ export function computeObjectNumberDiagnosticFacts(
       continue
     }
 
-    if (facts.storageMode === 'render' && object.detectedNumber !== '' && object.expected != null
-      && !object.chapterMismatch && object.detectedNumber !== object.expected.numberText) {
+    // ANY existing source number that differs from the computed plan is a real
+    // number error — in EVERY storage mode. Recognising an existing number is
+    // never proof that it is correct (a stale `adopted` ledger record must not
+    // suppress the validation). A wrong number is preserved and diagnosed; only
+    // an explicit repair rewrites the caption.
+    if (object.detectedNumber !== '' && object.expected != null
+      && object.detectedNumber !== object.expected.numberText) {
       out.push(makeDiagnostic(input, {
         code: OBJECT_SOURCE_RENDER_CONFLICT_CODE,
         kind: object.kind,
         identity: object.identity,
-        message: `${KIND_LABEL[object.kind]}源码题注与渲染编号冲突：${object.detectedNumber}`,
-        detail: `渲染层按当前方案会显示“${object.expected.numberText}”，源码题注仍为“${object.detectedNumber}”。`,
+        message: `${KIND_LABEL[object.kind]}编号不一致：${object.detectedNumber}（应为 ${object.expected.numberText}）`,
+        detail: `源码题注仍为“${object.detectedNumber}”，当前编号方案为“${object.expected.numberText}”。`,
         location,
-        metadata: { ...baseMetadata, reason: 'OBJECT_SOURCE_RENDER_CONFLICT' },
+        metadata: { ...baseMetadata, reason: 'OBJECT_NUMBER_MISMATCH' },
         severity: 'error',
       }))
       continue
@@ -218,8 +226,11 @@ export function computeObjectNumberDiagnosticFacts(
 
 function needsAdoptTarget(object: PlannedObjectNumber, facts: ObjectNumberPersistenceFacts): boolean {
   if (object.captionLine == null) return false
+  if (facts.configs[object.kind]?.enabled !== true) return false
   if (object.chapterMismatch) return true
-  if (facts.storageMode === 'render' && object.expected != null
+  // Same rule as the producer: a differing source number is a real error in
+  // every storage mode, so the adopt target must be planned for the fix button.
+  if (object.expected != null
     && object.detectedNumber !== '' && object.detectedNumber !== object.expected.numberText) return true
   return object.ownership !== 'inkchapter' && object.ownership !== 'adopted'
 }

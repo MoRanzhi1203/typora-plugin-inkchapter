@@ -349,6 +349,10 @@ export function collectDiagnosticsInput(
     },
     headingAutoNumbering: structural.headingAutoNumbering,
     headingNumberPersistence: structural.headingNumberPersistence,
+    // R10 — the object caption persistence snapshot MUST travel with the SAME
+    // input; without it the figure/table/code/formula number rules never run
+    // (the field was accepted on the structural facts but dropped here).
+    objectNumberPersistence: structural.objectNumberPersistence,
     // Numbering Integrity V2 (spec §9/§21) — the canonical effective-number
     // snapshot (joined to the diagnostics' OWN `block:<kind>:<ordinal>`
     // identity). Absent/empty ⇒ the number rules stay silent.
