@@ -119,6 +119,83 @@ function createHarness(
   }
 }
 
+describe('R-new — ownership ledger repair', () => {
+  function seedOwnership(
+    harness: Harness,
+    identity: string,
+    record: { ownership: 'inkchapter' | 'adopted' | 'user-preserved' | 'unresolved'; numberText: string },
+  ): void {
+    const config = harness.settings.get('numberingPersistence' as keyof InkChapterSettings) as unknown as {
+      ownership?: Record<string, Record<string, unknown>>
+    }
+    config.ownership = {
+      'docs/doc.md': { [identity]: { identity, updatedAt: 1, ...record } },
+    }
+    harness.settings.set('numberingPersistence' as keyof InkChapterSettings, config as never)
+  }
+
+  it('drops a stale inkchapter record without touching the source (render mode)', () => {
+    const harness = createHarness(['# 文档', '## 系统设计'].join('\n'))
+    harness.service.setSettings({ storageMode: 'render', existingNumberPolicy: 'adaptive' })
+    const identity = harness.service.planCurrent()!.headings.find(h => h.level === 2)!.identity
+    seedOwnership(harness, identity, { ownership: 'inkchapter', numberText: '1.' })
+    expect(harness.service.getDiagnosticsFacts().ownership[identity]?.ownership).toBe('inkchapter')
+
+    expect(harness.service.repairHeadingOwnership()).toBe(true)
+    expect(harness.writes).toHaveLength(0)
+    expect(harness.markdown()).toBe(['# 文档', '## 系统设计'].join('\n'))
+    expect(harness.service.getDiagnosticsFacts().ownership[identity]).toBeUndefined()
+  })
+
+  it('keeps an ownership record that the live source still proves', () => {
+    const harness = createHarness(['# 文档', '## 1. 系统设计'].join('\n'))
+    harness.service.setSettings({ storageMode: 'render', existingNumberPolicy: 'adaptive' })
+    const plan = harness.service.planCurrent()!
+    const heading = plan.headings.find(h => h.level === 2)!
+    seedOwnership(harness, heading.identity, {
+      ownership: 'inkchapter',
+      numberText: heading.detected?.numberText ?? '1.',
+    })
+
+    expect(harness.service.repairHeadingOwnership()).toBe(true)
+    expect(harness.writes).toHaveLength(0)
+    const record = harness.service.getDiagnosticsFacts().ownership[heading.identity]
+    expect(record?.ownership).toBe('inkchapter')
+    expect(record?.numberText).toBe(heading.detected?.numberText)
+  })
+
+  it('never re-claims an unproven source number as inkchapter', () => {
+    const harness = createHarness(['# 文档', '## 1. 系统设计'].join('\n'))
+    harness.service.setSettings({ storageMode: 'render', existingNumberPolicy: 'adaptive' })
+    const plan = harness.service.planCurrent()!
+    const heading = plan.headings.find(h => h.level === 2)!
+    seedOwnership(harness, heading.identity, { ownership: 'inkchapter', numberText: '9.' })
+
+    expect(harness.service.repairHeadingOwnership()).toBe(true)
+    const record = harness.service.getDiagnosticsFacts().ownership[heading.identity]
+    expect(record?.ownership).toBe('adopted')
+  })
+
+  it('clears ONE confirmed manual prefix in the source and keeps the body', () => {
+    const harness = createHarness(['# 文档', '', '## 2. 新插入章节', '', '## 系统设计', ''].join('\n'))
+    harness.service.setSettings({ storageMode: 'render' })
+    const result = harness.service.clearHeadingManualNumberAtLine(3, '2. 新插入章节')
+    expect(result.status).toBe('APPLIED')
+    expect(harness.markdown()).toContain('## 新插入章节')
+    expect(harness.markdown()).not.toContain('2. 新插入章节')
+    expect(harness.markdown()).toContain('## 系统设计')
+    expect(harness.markdown().startsWith('# 文档')).toBe(true)
+  })
+
+  it('refuses a semantic / ambiguous heading and an unknown line', () => {
+    const harness = createHarness(['# 文档', '', '## 3D模型分析', ''].join('\n'))
+    harness.service.setSettings({ storageMode: 'render' })
+    expect(harness.service.clearHeadingManualNumberAtLine(3, '3D模型分析').status).toBe('SKIPPED')
+    expect(harness.service.clearHeadingManualNumberAtLine(9, '不存在').status).toBe('SKIPPED')
+    expect(harness.writes).toHaveLength(0)
+  })
+})
+
 describe('R08 — number persistence runtime service', () => {
   beforeEach(() => { vi.useFakeTimers() })
   afterEach(() => { vi.useRealTimers() })

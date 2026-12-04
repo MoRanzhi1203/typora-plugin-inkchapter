@@ -76,7 +76,7 @@ import {
  */
 export type FixCapability = 'AUTO_SAFE' | 'EXPLICIT_ONLY' | 'USER_INPUT_REQUIRED' | 'MANUAL_ONLY' | 'UNAVAILABLE'
 
-export type FixActionKind = 'source-patches' | 'caption-name'
+export type FixActionKind = 'source-patches' | 'caption-name' | 'heading-ownership'
 
 export interface FixInputDescriptor {
   field: 'name' | 'language'
@@ -256,6 +256,15 @@ const CAPABILITY_MATRIX: Readonly<Record<string, FixCapabilityDescriptor>> = Obj
   ...HEADING_NUMBER_CAPABILITY_ROWS,
   // R10 — object caption source lifecycle repairs.
   ...OBJECT_NUMBER_CAPABILITY_ROWS,
+  // Ledger-only repair: the ownership record is stale, but the correct action is
+  // to reconcile the ledger with the LIVE source — never to invent a Markdown
+  // line rewrite. This row overrides the generic heading-number row above.
+  HEADING_NUMBER_OWNERSHIP_CONFLICT: {
+    code: 'HEADING_NUMBER_OWNERSHIP_CONFLICT',
+    capability: 'EXPLICIT_ONLY',
+    label: '修复',
+    actionKind: 'heading-ownership',
+  },
 })
 
 const UNAVAILABLE: FixCapabilityDescriptor = Object.freeze({
@@ -303,6 +312,8 @@ export interface FixPlanV2 {
   requiresInput?: FixInputDescriptor
   patches: readonly DiagnosticFixPatch[]
   captionName: CaptionNameAction | null
+  /** True for a ledger-only repair (no Markdown write). */
+  headingOwnership: boolean
   blockers: readonly FixBlocker[]
   preview: FixPreview | null
   expected: {
@@ -366,6 +377,7 @@ function buildPlanFromV1(
     requiresInput,
     patches: plan.patches,
     captionName: null,
+    headingOwnership: false,
     blockers: plan.blockers,
     preview: plan.preview,
     expected: plan.expected,
@@ -414,6 +426,7 @@ export function planDiagnosticFixV2(
     requiresInput: capability.requiresInput,
     patches: [],
     captionName: null,
+    headingOwnership: false,
     blockers: [],
     preview: null,
     expected: {
@@ -453,6 +466,12 @@ export function planDiagnosticFixV2(
   }
   if (blockers.length > 0) return { ...base, blockers }
 
+  if (capability.actionKind === 'heading-ownership') {
+    // Ledger-only: the controller reconciles the ownership records with the
+    // LIVE source and then re-runs the authoritative detection. Nothing in the
+    // Markdown is rewritten here, so a stale `numberingAfter` can never block it.
+    return { ...base, headingOwnership: true, ok: true }
+  }
   if (capability.actionKind === 'caption-name') {
     const targetKind = capability.captionTargetKind
     const action = targetKind ? captionTargetOf(diagnostic, targetKind) : null

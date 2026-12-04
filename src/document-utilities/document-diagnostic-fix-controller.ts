@@ -48,6 +48,12 @@ export interface DiagnosticFixEnvironment {
   isLocked(): boolean
   applyMarkdown(next: string, expectedBefore: string): { ok: boolean; reason?: string }
   setCaptionName(request: CaptionNameRequest): { ok: boolean; reason?: string }
+  /**
+   * Ledger-only repair: reconcile the heading ownership records with the LIVE
+   * source, then let the authoritative recheck publish the real state.
+   * Returns false when the reconciliation itself failed.
+   */
+  repairHeadingOwnership?(): boolean | void
   /** Authoritative diagnostics recompute (uses the live editor structural read). */
   recheck(): void
   notify(message: string, kind: 'info' | 'error'): void
@@ -476,7 +482,8 @@ export class DiagnosticFixController {
     const prepared = this.prepared
     if (!prepared) return
     const captionPlans = accepted.filter(p => p.captionName != null)
-    const patchPlans = accepted.filter(p => p.captionName == null)
+    const ownershipPlans = accepted.filter(p => p.headingOwnership)
+    const patchPlans = accepted.filter(p => p.captionName == null && !p.headingOwnership)
     const hunks = patchPlans.flatMap(plan => plan.preview?.hunks ?? []).map(hunk => ({
       startLine: hunk.startLine,
       endLine: hunk.endLine,
@@ -504,6 +511,7 @@ export class DiagnosticFixController {
       parts.push(`将删除 ${removed} 行源码空行（源码第 ${ranges.join('、')} 行）`)
     }
     if (captionPlans.length > 0) parts.push(`将写入名称 ${captionPlans.length} 项`)
+    if (ownershipPlans.length > 0) parts.push('将修复编号归属记录并重新检测')
     if (rejected.length > 0) parts.push(`跳过 ${rejected.length} 项（冲突或不可用）`)
     const captionNames = captionPlans
       .filter(plan => plan.captionName != null)
@@ -515,10 +523,12 @@ export class DiagnosticFixController {
         : prepared.request.kind === 'rule' ? '同类修复' : '逐项修复',
       summary: parts.join(' · '),
       hunks,
-      metadataOnly: patchPlans.length === 0 && captionPlans.length > 0,
+      metadataOnly: patchPlans.length === 0 && (captionPlans.length > 0 || ownershipPlans.length > 0),
       undoHint: patchPlans.length > 0
         ? '写回后可用 Ctrl+Z 一次撤销本批修改。'
-        : '题注名称保存在墨章题注服务中；Markdown 正文不变。',
+        : ownershipPlans.length > 0
+          ? '只修正编号归属记录并重新检测；Markdown 正文不变。'
+          : '题注名称保存在墨章题注服务中；Markdown 正文不变。',
       busy,
       error,
       sameRule: prepared.request.kind === 'one' ? { count: this.sameRuleCount() } : null,
@@ -613,7 +623,8 @@ export class DiagnosticFixController {
     if (showPreview) this.renderPreview(accepted, [], true, null)
 
     const captionPlans = accepted.filter(p => p.captionName != null)
-    const patchPlans = accepted.filter(p => p.captionName == null)
+    const ownershipPlans = accepted.filter(p => p.headingOwnership)
+    const patchPlans = accepted.filter(p => p.captionName == null && !p.headingOwnership)
     let sourceApplied = false
 
     if (patchPlans.length > 0 && !this.sourceVerified()) {
@@ -654,7 +665,24 @@ export class DiagnosticFixController {
       }
     }
 
-    if (!sourceApplied && !captionApplied) {
+    // Ledger-only repair: reconcile stale ownership records against the LIVE
+    // source. It NEVER edits the Markdown; the authoritative recheck decides
+    // whether the conflict is really gone.
+    let ownershipApplied = false
+    if (ownershipPlans.length > 0) {
+      try {
+        const outcome = this.env.repairHeadingOwnership?.()
+        ownershipApplied = outcome !== false
+      } catch {
+        ownershipApplied = false
+      }
+      if (!ownershipApplied) {
+        this.reportApplyFailure('编号归属记录修复失败，请重新检测后重试。', accepted, showPreview)
+        return
+      }
+    }
+
+    if (!sourceApplied && !captionApplied && !ownershipApplied) {
       this.reportApplyFailure('没有任何修复被实际应用。', accepted, showPreview)
       return
     }
@@ -664,7 +692,7 @@ export class DiagnosticFixController {
     // read degraded (the editor reload is still settling). A degraded snapshot
     // is intentionally painted GRAY, which must never survive a successful
     // fix. ONE frame-bounded recheck repairs the real lifecycle state.
-    if (sourceApplied) {
+    if (sourceApplied || ownershipApplied) {
       const afterSource = this.env.getSnapshot()
       if (afterSource == null || afterSource.structuralVerified === false) {
         await this.waitFrame()

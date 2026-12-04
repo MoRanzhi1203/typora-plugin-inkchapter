@@ -38,7 +38,7 @@ export const HEADING_NUMBER_FIX_CAPABILITIES: Readonly<Record<string, HeadingNum
   HEADING_NUMBER_MISSING: { capability: 'EXPLICIT_ONLY', label: '补齐标题编号' },
   HEADING_NUMBER_FORMAT_INCONSISTENT: { capability: 'EXPLICIT_ONLY', label: '转换为当前方案' },
   HEADING_NUMBER_OWNERSHIP_CONFLICT: { capability: 'EXPLICIT_ONLY', label: '修正编号归属' },
-  HEADING_MANUAL_NUMBER_PREFIX: { capability: 'EXPLICIT_ONLY', label: '接管该编号' },
+  HEADING_MANUAL_NUMBER_PREFIX: { capability: 'EXPLICIT_ONLY', label: '清除编号' },
   HEADING_AUTO_NUMBER_CONFLICT: { capability: 'EXPLICIT_ONLY', label: '消除重复显示' },
 }
 

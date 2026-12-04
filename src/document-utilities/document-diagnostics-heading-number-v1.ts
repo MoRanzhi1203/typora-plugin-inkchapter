@@ -26,6 +26,7 @@ import {
   checkNumberingConflicts,
   type NumberingConflictFix,
 } from '../heading-numbering/heading-number-conflict-check'
+import { stripHeadingManualNumberPrefix } from './document-diagnostics-heading-manual-number-prefix-v1'
 
 export type { HeadingNumberPersistenceFacts }
 
@@ -146,7 +147,12 @@ export function computeHeadingNumberDiagnosticFacts(input: {
     if (!planned) continue
     const headingIndex = resolveIndex(planned)
     const adopt = adoptByIdentity.get(issue.identity)
-    const afterLine = adopt && adopt.after !== adopt.before ? adopt.after : ''
+    // The manual-prefix repair is a NUMBER REMOVAL, not the adopt target: the
+    // user asked to clear the source prefix, so the adopt line (`1. 标题`) must
+    // never be offered as the "clear" result.
+    const afterLine = issue.code === NUMBERING_CONFLICT_CODES.manualNumberPrefix
+      ? stripHeadingManualNumberPrefix(planned.before)
+      : adopt && adopt.after !== adopt.before ? adopt.after : ''
     const fact: HeadingNumberDiagnosticFact = {
       code: issue.code,
       // R243 — the conflict checker owns the severity decision (a pending write

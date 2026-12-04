@@ -482,3 +482,39 @@ describe('R07-02 — start-time re-diagnosis against the CURRENT document', () =
     expect(h.notify).toHaveBeenCalledWith(expect.stringContaining('检测列表已刷新'), 'error')
   })
 })
+
+describe('fix controller — heading ownership ledger repair', () => {
+  it('reconciles the ledger WITHOUT writing Markdown and then re-checks', () => {
+    const d = diag('HEADING_NUMBER_OWNERSHIP_CONFLICT')
+    let rechecks = 0
+    const h = createHarness({
+      markdown: '# 文档\n\n## 系统设计\n',
+      diagnostics: [d],
+      onRecheck: (state) => {
+        rechecks++
+        state.snapshot = snapshot([])
+      },
+    })
+    let repairs = 0
+    h.env.repairHeadingOwnership = () => { repairs++; return true }
+
+    h.controller.startDiagnostic(d.id)
+    expect(repairs).toBe(1)
+    expect(rechecks).toBe(1)
+    expect(h.state.writes).toEqual([])
+    expect(h.notify).toHaveBeenLastCalledWith('已修复 1 项', 'info')
+  })
+
+  it('reports a ledger repair failure and applies nothing', () => {
+    const d = diag('HEADING_NUMBER_OWNERSHIP_CONFLICT')
+    const h = createHarness({ markdown: '# 文档\n\n## 系统设计\n', diagnostics: [d] })
+    h.env.repairHeadingOwnership = () => false
+
+    h.controller.startDiagnostic(d.id)
+    expect(h.state.writes).toEqual([])
+    expect(h.notify).toHaveBeenCalledWith(
+      expect.stringContaining('编号归属记录修复失败'),
+      'error',
+    )
+  })
+})

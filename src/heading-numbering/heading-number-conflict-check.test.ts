@@ -199,4 +199,46 @@ describe('R08 — numbering conflict detection', () => {
     )
     expect(result.issues.some(i => i.code === NUMBERING_CONFLICT_CODES.numberMissing)).toBe(false)
   })
+
+  it('ownership conflict: a settled render-mode ledger is reported, a pending write is not', () => {
+    const markdown = ['# 文档', '## 系统设计'].join('\n')
+    const probe = planHeadingNumberPersistence(markdown, settings(), {
+      mode: 'render',
+      policy: 'adaptive',
+      now: 1,
+    })
+    const identity = probe.headings.find(h => h.level === 2)!.identity
+    const ownership = {
+      [identity]: { identity, ownership: 'inkchapter' as const, numberText: '1.', updatedAt: 1 },
+    }
+    const renderPlan = planHeadingNumberPersistence(markdown, settings(), {
+      mode: 'render',
+      policy: 'adaptive',
+      ownership,
+      now: 1,
+    })
+    const settled = checkNumberingConflicts(renderPlan, {
+      numberingEnabled: true,
+      storageMode: 'render',
+      policy: 'adaptive',
+      writeState: 'RENDER_ONLY',
+    })
+    expect(settled.issues.some(i => i.code === NUMBERING_CONFLICT_CODES.numberOwnershipConflict)).toBe(true)
+
+    // Source mode: the plan WILL write the number — a normal pending state.
+    const sourcePlan = planHeadingNumberPersistence(markdown, settings(), {
+      mode: 'source',
+      policy: 'adaptive',
+      ownership,
+      now: 1,
+    })
+    const pending = checkNumberingConflicts(sourcePlan, {
+      numberingEnabled: true,
+      storageMode: 'source',
+      policy: 'adaptive',
+      writeState: 'PENDING_AUTO',
+      syncTiming: 'edit',
+    })
+    expect(pending.issues.some(i => i.code === NUMBERING_CONFLICT_CODES.numberOwnershipConflict)).toBe(false)
+  })
 })

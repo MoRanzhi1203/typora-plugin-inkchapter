@@ -210,3 +210,24 @@ export function detectLegacyManualNumberPrefix(
   if (!LEGACY_MANUAL_NUMBER_KINDS.has(match.kind)) return null
   return { family: legacyFamilyForKind(match.kind), matched: match.rawPrefix }
 }
+
+/**
+ * §14 — the ONE clear transform for a RAW heading source line.
+ *
+ * Removes a CONFIRMED manual number prefix — and only that prefix, plus the
+ * separator gap it leaves between the ATX marker and the body. The marker,
+ * inline formatting, links, inline code and formulas are preserved byte for
+ * byte. Returns `''` when the prefix is ambiguous / absent / would leave an
+ * empty heading, so a caller can never guess-delete body text.
+ */
+export function stripHeadingManualNumberPrefix(rawLine: string): string {
+  const match = /^(\s{0,3}#{1,6}[ \t]+)(.*)$/.exec(rawLine)
+  if (!match) return ''
+  const body = match[2]
+  const prefix = resolveHeadingManualNumberPrefix(body)
+  if (prefix.status !== 'confirmed' || prefix.rawPrefix === '') return ''
+  const rest = (body.slice(0, prefix.sourceStart) + body.slice(prefix.sourceEnd))
+    .replace(/^[ \t]+/, '')
+  if (rest.trim() === '') return ''
+  return `${match[1]}${rest}`
+}

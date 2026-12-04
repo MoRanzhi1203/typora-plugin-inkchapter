@@ -196,6 +196,11 @@ export interface DocumentUtilitiesSources {
       reason?: string
     }
     /**
+     * Ledger-only repair for `HEADING_NUMBER_OWNERSHIP_CONFLICT`: reconcile the
+     * stored ownership records with the LIVE source (no Markdown write).
+     */
+    repairHeadingOwnership?(): boolean | void
+    /**
      * R06-03 — TEST-VAULT acceptance only. Typora's OWN undo/redo command
      * (the same command stack Ctrl+Z / Ctrl+Y drive). Absent ⇒ no runtime
      * acceptance can run, and nothing else changes.

@@ -250,7 +250,14 @@ export function checkNumberingConflicts(
     if (label !== '') seenExpected.add(`${heading.level}|${heading.scopeKey ?? ''}|${canonicalNumberLabel(label)}`)
 
     const record = plan.ownership[heading.identity]
-    if (record?.ownership === 'inkchapter' && label !== '' && !detected) {
+    // A plan that WILL write this number while a write is AUTHORISED and still
+    // pending is a normal persistence state, never an ownership anomaly. When
+    // the caller supplies no write state (legacy independent rule) or the write
+    // FAILED, the record/source disagreement stays a real conflict.
+    const pendingWrite = (heading.action === 'write' || heading.action === 'update')
+      && options.writeState !== undefined
+      && isPendingHeadingNumberWriteState(options.writeState)
+    if (record?.ownership === 'inkchapter' && label !== '' && !detected && !pendingWrite) {
       add(
         NUMBERING_CONFLICT_CODES.numberOwnershipConflict,
         'warning',

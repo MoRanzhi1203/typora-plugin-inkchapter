@@ -18,6 +18,10 @@ import type { HeadingNumberingSettings, UnnumberedCounterPolicy } from './headin
 import {
   parseMarkdownHeadings,
   planHeadingNumberPersistence,
+  resolveOwnershipRecord,
+  normalizeHeadingTitle,
+  type HeadingNumberOwnership,
+  type HeadingNumberOwnershipRecord,
   type HeadingNumberPersistenceFacts,
   type HeadingNumberPersistencePlan,
   type HeadingNumberPlanStats,
@@ -26,6 +30,8 @@ import {
   type NumberingPersistenceSettings,
   type SourceOverrideEntry,
 } from './heading-number-persistence'
+import { canonicalNumberLabel, scanHeadingNumber } from './heading-number-source-scanner'
+import { stripHeadingManualNumberPrefix } from '../document-utilities/document-diagnostics-heading-manual-number-prefix-v1'
 import {
   checkNumberingConflicts,
   type NumberingConflictReport,
@@ -344,6 +350,92 @@ export class NumberingPersistenceService {
   }
 
   /**
+   * Reconcile the ownership ledger with the LIVE source, WITHOUT writing.
+   *
+   * The ledger can never outlive the source it describes: a record is kept ONLY
+   * when the live heading still carries the exact number it recorded. Records
+   * left behind by a source-mode deletion / external edit / undo / manual-prefix
+   * clear are dropped, and a source number is never re-labelled as ours without
+   * proof. Safe to call after ANY verified source transaction.
+   */
+  reconcileOwnership(): boolean {
+    const documentKey = this.deps.getDocumentKey()
+    const markdown = this.deps.getMarkdown()
+    if (!documentKey || markdown == null) return false
+    const settings = this.getSettings()
+    const headingSettings = this.deps.getHeadingSettings()
+    const overrides = this.deps.getSourceOverrideEntries()
+    const previous = getDocumentOwnership(this.getConfig(), documentKey)
+
+    // Plan against an EMPTY ledger: every ownership claim must be re-proven by
+    // the live source instead of being inherited from the old records.
+    const plan = planHeadingNumberPersistence(markdown, headingSettings, {
+      mode: 'render',
+      policy: settings.existingNumberPolicy,
+      ownership: {},
+      overrideEntries: overrides.entries,
+      counterPolicy: overrides.counterPolicy,
+    })
+
+    const now = Date.now()
+    const reconciled: Record<string, HeadingNumberOwnershipRecord> = {}
+    for (const heading of plan.headings) {
+      const detected = heading.detected
+      if (!detected) continue
+      const prior = resolveOwnershipRecord(previous, heading.identity, heading.title, detected)
+      const proven = prior != null
+        && (prior.ownership === 'inkchapter' || prior.ownership === 'adopted')
+        && canonicalNumberLabel(prior.numberText) === canonicalNumberLabel(detected.numberText)
+      // A source number is never re-labelled as ours without proof; an
+      // unverifiable number keeps the `unresolved` state (and its diagnostic).
+      const ownership: HeadingNumberOwnership = proven
+        ? prior.ownership
+        : heading.ownership === 'unresolved' ? 'unresolved' : 'adopted'
+      reconciled[heading.identity] = {
+        identity: heading.identity,
+        ownership,
+        numberText: detected.numberText,
+        updatedAt: now,
+      }
+    }
+
+    const config = this.getConfig()
+    if (JSON.stringify(getDocumentOwnership(config, documentKey)) !== JSON.stringify(reconciled)) {
+      this.deps.settings.set(
+        NUMBERING_PERSISTENCE_SETTINGS_KEY as keyof InkChapterSettings,
+        withDocumentOwnership(config, documentKey, reconciled) as never,
+      )
+      this.notifyListeners()
+    }
+    this.lastFailure = null
+    return true
+  }
+
+  /**
+   * Ledger repair for `HEADING_NUMBER_OWNERSHIP_CONFLICT`.
+   *
+   * Reconciles the ledger with the LIVE source (see `reconcileOwnership`) and
+   * NEVER edits the Markdown by itself. Only when automatic persistence is
+   * authorised for THIS document (`edit` trigger) does it complete MISSING
+   * numbers through the existing fill flow — existing (possibly user-edited)
+   * numbers are preserved byte-for-byte by the `preserve` policy.
+   *
+   * Returns false only when there is no document key / readable source.
+   */
+  repairHeadingOwnership(): boolean {
+    if (!this.reconcileOwnership()) return false
+    const settings = this.getSettings()
+    if (this.deps.getHeadingSettings().enabled === true
+      && settings.storageMode === 'source'
+      && settings.syncTiming === 'edit') {
+      // Authorised automatic persistence: complete missing numbers now. Wrong
+      // or user-edited numbers stay untouched (preserve policy).
+      this.fillMissingNumbers()
+    }
+    return true
+  }
+
+  /**
    * R244 — batch-complete ONLY reliably missing numbers. The plan runs with the
    * `preserve` policy, so every existing source number (correct OR wrong) is
    * kept byte-for-byte; a user's `9.` stays `9.` and remains a separate,
@@ -354,6 +446,55 @@ export class NumberingPersistenceService {
       return this.skipped('command-fill-missing', 'NOT_SOURCE_MODE', '当前不是源码持久化模式，请先切换存储模式')
     }
     return this.runSync('command-fill-missing', 'source', 'preserve')
+  }
+
+  /**
+   * Clear ONE heading's CONFIRMED manual number prefix in the LIVE source.
+   *
+   * Used by the explicit 「清除编号」 entry (and the one-shot command) so the
+   * action never depends on a diagnostic still being present. The heading is
+   * resolved by its source line + normalized title; an ambiguous/absent prefix
+   * is refused (`NOT_APPLICABLE`) and the body is never touched. The write goes
+   * through the same verified undo-preserving transaction as every other fix.
+   */
+  clearHeadingManualNumberAtLine(line1Based: number, expectedText?: string): NumberingSyncResult {
+    const markdown = this.deps.getMarkdown()
+    if (markdown == null) return this.failed('command-clear-manual', 'NO_MARKDOWN', '无法读取当前文档')
+    const parsed = parseMarkdownHeadings(markdown)
+    // Both sides are compared by the SAME "title with every confirmed prefix
+    // removed" key, so a DOM heading that still shows `2. 标题` matches its
+    // source line exactly.
+    const expected = normalizeHeadingTitle(scanHeadingNumber(expectedText ?? '').title)
+    const candidates = parsed.headings.filter(h =>
+      (h.line === line1Based || h.line === line1Based - 1 || h.line === line1Based + 1)
+      && (expected === '' || normalizeHeadingTitle(scanHeadingNumber(h.text).title) === expected))
+    const target = candidates.find(h => h.line === line1Based) ?? candidates[0]
+    if (!target) {
+      return this.skipped('command-clear-manual', 'LINE_NOT_A_HEADING', '未能定位当前标题的源码行')
+    }
+    const next = stripHeadingManualNumberPrefix(target.raw)
+    if (next === '' || next === target.raw) {
+      return this.skipped('command-clear-manual', 'NOT_APPLICABLE', '当前标题没有可安全清除的编号')
+    }
+    const eol = markdown.includes('\r\n') ? '\r\n' : '\n'
+    const lines = markdown.split(/\r\n|\n/)
+    lines[target.line - 1] = next
+    if (!this.writeMarkdown(lines.join(eol))) {
+      return this.failed('command-clear-manual', 'WRITE_FAILED', '写入失败：编辑器不支持内容替换')
+    }
+    this.reconcileOwnership()
+    const result: NumberingSyncResult = {
+      ok: true,
+      status: 'APPLIED',
+      reason: 'command-clear-manual',
+      detail: '已清除当前标题的手工编号',
+      patchCount: 1,
+      stats: null,
+      conflicts: null,
+    }
+    this.lastResult = result
+    this.lastFailure = null
+    return result
   }
 
   removeManagedNumbers(): NumberingSyncResult {

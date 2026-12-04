@@ -92,7 +92,7 @@ import {
 } from './document-diagnostics-vnext-authority'
 // Heading Auto-Number Conflict Diagnostics V1 §7/§8 — the ONE manual-number
 // prefix parser authority (confirmed / ambiguous / none).
-import { resolveHeadingManualNumberPrefix } from './document-diagnostics-heading-manual-number-prefix-v1'
+import { resolveHeadingManualNumberPrefix, stripHeadingManualNumberPrefix } from './document-diagnostics-heading-manual-number-prefix-v1'
 // Internal Blank-Line Policy V1 §1/§3/§7 — the ONE threshold + block-gap
 // authority for `EXCESSIVE_INTERNAL_BLANK_LINES` (source-only, never DOM).
 import {
@@ -2953,6 +2953,17 @@ export function computeDocumentDiagnostics(
                 reason: 'MANUAL_NUMBER_PREFIX',
                 family: match.family,
                 matched: match.matched,
+                // The line fixer needs the EXACT current source line and the
+                // number-REMOVED line; both come from the same snapshot.
+                ...(hasLine
+                  ? {
+                      numberingLine: (lineNo as number) + 1,
+                      numberingBefore: input.markdown.split(/\r?\n/)[lineNo as number] ?? '',
+                      numberingAfter: stripHeadingManualNumberPrefix(
+                        input.markdown.split(/\r?\n/)[lineNo as number] ?? '',
+                      ),
+                    }
+                  : {}),
               },
               locator: heading.element
                 ? { kind: 'heading', targetElement: heading.element }
