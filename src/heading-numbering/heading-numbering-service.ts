@@ -531,6 +531,8 @@ export interface ServiceContext {
    * `structural=false` is a degraded fallback, never a verified structure.
    */
   getStructuralMarkdown?: () => StructuralMarkdownSnapshot
+  /** P0 — editor buffer / active tab binding; a mismatch pauses generation. */
+  getDocumentBinding?: () => import('../infrastructure/document-binding').DocumentBinding
   /** Optional: replace editor content with undo support. */
   reloadContent?: (markdown: string) => void
   /** Optional: replace editor content preserving undo history (for shortcut commands). */

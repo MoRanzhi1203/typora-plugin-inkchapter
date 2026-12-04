@@ -353,6 +353,20 @@ export class DocumentDiagnosticsAuthority {
 
   /** Recompute from current authorities. Event-driven only. */
   recompute(reason: string = 'AUTO'): void {
+    // P0 — a tab switch updates `activeFile` and the global editor buffer in
+    // separate tasks. Publishing now would attach the OTHER document's Markdown
+    // to this tab (wrong diagnostics, wrong numbering snapshot). Pause instead;
+    // the next event after the switch recomputes against the settled binding.
+    const binding = this.ctx.authority.getDocumentBinding?.()
+    if (binding?.mismatch === true) {
+      emitRuntimeAudit('DOCUMENT-BINDING-MISMATCH', {
+        documentKey: this.ctx.authority.getDocumentKey(),
+        editorPath: binding.editorPath,
+        activePath: binding.activePath,
+        decision: 'SKIP_DIAGNOSTICS',
+      })
+      return
+    }
     const structural = this.collectStructuralFacts()
     const input = collectDiagnosticsInput(this.ctx, structural)
     const src = input.markdown ?? ''
