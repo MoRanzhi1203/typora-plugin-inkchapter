@@ -122,7 +122,7 @@ describe('R09 — heading number diagnostics producer', () => {
     expect(result).toEqual([])
   })
 
-  it('keeps manual prefixes when numbering is off (warning, no rewrite)', () => {
+  it('keeps manual prefixes when numbering is off and offers the clear target', () => {
     const markdown = ['# 文档', '', '## 2.5 研究背景', ''].join('\n')
     const headings = [
       { level: 1, text: '文档', stableIdentity: 'H:0' },
@@ -137,7 +137,8 @@ describe('R09 — heading number diagnostics producer', () => {
     })
     const manual = result.find(f => f.code === 'HEADING_MANUAL_NUMBER_PREFIX')
     expect(manual?.severity).toBe('warning')
-    expect(manual?.afterLine).toBe('')
+    // The explicit 「清除编号」 action removes exactly the confirmed prefix.
+    expect(manual?.afterLine).toBe('## 研究背景')
   })
 
   it('reports ownership conflicts from the ledger', () => {

@@ -231,4 +231,79 @@ describe('R09 — heading number repairs', () => {
     expect(plan.ok).toBe(false)
     expect(plan.blockers.some(b => b.code === 'STALE_SOURCE')).toBe(true)
   })
+
+  it('clears a manual source number prefix while keeping the heading body', () => {
+    const markdown = ['# 文档', '', '## 系统设计', '', '## 2. 新插入章节', ''].join('\n')
+    const headings = [
+      { level: 1, text: '文档', line: 0 },
+      { level: 2, text: '系统设计', line: 2 },
+      { level: 2, text: '2. 新插入章节', line: 4 },
+    ].map((spec, index) => {
+      const el = document.createElement(`h${spec.level}`)
+      el.setAttribute('data-line', String(spec.line))
+      el.textContent = spec.text
+      return {
+        level: spec.level,
+        text: spec.text,
+        stableIdentity: `H:${index}`,
+        element: el,
+        autoNumberingEffective: false,
+      }
+    })
+    const items = computeDocumentDiagnostics(buildInput({
+      markdown,
+      headings,
+      numberingEnabled: { heading: false },
+      headingAutoNumbering: { enabled: false, h1NumberingEnabled: false },
+      headingNumberPersistence: { ...PERSISTENCE, enabled: false, storageMode: 'render', policy: 'adaptive' },
+    })).diagnostics
+    const target = items.find(d => d.code === 'HEADING_MANUAL_NUMBER_PREFIX')!
+    expect(target.metadata?.['numberingBefore']).toBe('## 2. 新插入章节')
+    expect(target.metadata?.['numberingAfter']).toBe('## 新插入章节')
+
+    expect(describeFixCapability('HEADING_MANUAL_NUMBER_PREFIX').label).toBe('清除编号')
+    const plan = planDiagnosticFixV2(target, ctxFor(items, markdown))
+    expect(plan.ok).toBe(true)
+    const next = applyPatchesToMarkdown(markdown, plan.patches)
+    expect(next).toContain('## 新插入章节')
+    expect(next).not.toContain('2. 新插入章节')
+    expect(next).toContain('## 系统设计')
+    expect(next.startsWith('# 文档')).toBe(true)
+  })
+
+  it('never deletes semantic body numbers (3D / 5G / 2026 / Python 3.12)', () => {
+    for (const title of ['3D模型分析', '5G通信技术', '2026年研究结果', 'Python 3.12 环境', 'Windows 10']) {
+      const markdown = ['# 文档', '', `## ${title}`, ''].join('\n')
+      const el = document.createElement('h2')
+      el.setAttribute('data-line', '2')
+      el.textContent = title
+      const items = computeDocumentDiagnostics(buildInput({
+        markdown,
+        headings: [{ level: 2, text: title, stableIdentity: 'H:1', element: el, autoNumberingEffective: false }],
+        numberingEnabled: { heading: false },
+        headingAutoNumbering: { enabled: false, h1NumberingEnabled: false },
+        headingNumberPersistence: { ...PERSISTENCE, enabled: false, storageMode: 'render', policy: 'adaptive' },
+      })).diagnostics
+      expect(items.some(d => d.code === 'HEADING_MANUAL_NUMBER_PREFIX'), title).toBe(false)
+    }
+  })
+
+  it('plans the ownership conflict as a ledger-only repair with a 修复 action', () => {
+    const capability = describeFixCapability('HEADING_NUMBER_OWNERSHIP_CONFLICT')
+    expect(capability.capability).toBe('EXPLICIT_ONLY')
+    expect(capability.label).toBe('修复')
+    const diagnostic: DocumentDiagnostic = {
+      id: 'own-1',
+      code: 'HEADING_NUMBER_OWNERSHIP_CONFLICT',
+      documentKey: 'doc:r09-fix',
+      severity: 'warning',
+      category: 'heading',
+      message: '编号归属记录显示墨章已写入，但源码中不存在对应编号',
+      targetIdentity: 'numbering:HEADING_NUMBER_OWNERSHIP_CONFLICT:H:2',
+    } as DocumentDiagnostic
+    const plan = planDiagnosticFixV2(diagnostic, ctxFor([diagnostic]))
+    expect(plan.ok).toBe(true)
+    expect(plan.headingOwnership).toBe(true)
+    expect(plan.patches).toEqual([])
+  })
 })

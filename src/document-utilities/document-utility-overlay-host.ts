@@ -1314,6 +1314,11 @@ export interface DocumentUtilitiesOverlayOptions {
       ok: boolean
       reason?: string
     }
+    /**
+     * Ledger-only repair for `HEADING_NUMBER_OWNERSHIP_CONFLICT`: reconcile the
+     * stored ownership records with the LIVE source (no Markdown write).
+     */
+    repairHeadingOwnership?(): boolean | void
     /** R06-03 — TEST VAULT ONLY: Typora's own undo/redo command stack. */
     undo?(): { ok: boolean; reason?: string }
     redo?(): { ok: boolean; reason?: string }
@@ -3620,6 +3625,7 @@ export class DocumentUtilityOverlayHost {
           if (!port) return { ok: false, reason: 'NO_CAPTION_PORT' }
           return port.setCaptionName(request)
         },
+        repairHeadingOwnership: () => this.opts.diagnosticFix?.repairHeadingOwnership?.(),
         recheck: () => {
           // R108/R110 — mark the ONE authoritative post-fix recompute so the
           // admission gate can accept it while the transaction is still busy.

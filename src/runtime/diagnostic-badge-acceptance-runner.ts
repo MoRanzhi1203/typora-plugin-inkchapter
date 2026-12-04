@@ -448,6 +448,60 @@ async function runAcceptance(
       push('badges-fix-undo', '单项修复后徽章更新，撤销后恢复', assertions)
     }
 
+    // ── 5b. Explicit 「清除编号」 → REAL source prefix removed → Undo ──────
+    // The manual-number diagnostic is EXPLICIT_ONLY: it must rewrite the source
+    // line (never hide the badge) and leave the heading body intact.
+    {
+      const baseline = deps.getMarkdown()
+      const manual = (snapshot?.diagnostics ?? []).find(d =>
+        d.code === 'HEADING_MANUAL_NUMBER_PREFIX'
+        && typeof d.metadata?.['numberingAfter'] === 'string'
+        && d.metadata?.['numberingAfter'] !== ''
+        && markers.some(m => m.diagnosticIds.includes(d.id)))
+      const assertions: BadgeAcceptanceAssertion[] = []
+      if (!manual) {
+        assertions.push({ id: 'manual.available', ok: true, detail: 'N/A_NO_CLEARABLE_MANUAL_NUMBER' })
+      } else {
+        const beforeLine = typeof manual.metadata?.['numberingBefore'] === 'string'
+          ? manual.metadata['numberingBefore']
+          : ''
+        const afterLine = String(manual.metadata?.['numberingAfter'] ?? '')
+        const started = deps.fixDiagnostic(manual.id)
+        let lineRewritten = false
+        let badgeGone = false
+        for (let i = 0; i < 16; i++) {
+          await deps.wait(400)
+          const now = deps.getMarkdown()
+          lineRewritten = beforeLine !== '' && !now.includes(beforeLine)
+          badgeGone = !domNow().markers.some(m => m.badges.some(b => b.diagnosticId === manual.id))
+          if (lineRewritten && badgeGone) break
+        }
+        assertions.push({ id: 'manual.fix-started', ok: started, detail: manual.id })
+        assertions.push({
+          id: 'manual.source-prefix-removed',
+          ok: lineRewritten,
+          detail: lineRewritten ? `${beforeLine} → ${afterLine}` : 'SOURCE_UNCHANGED',
+        })
+        assertions.push({
+          id: 'manual.body-kept',
+          ok: afterLine !== '' && deps.getMarkdown().includes(afterLine),
+          detail: afterLine,
+        })
+        assertions.push({ id: 'manual.badge-removed', ok: badgeGone, detail: badgeGone ? 'removed' : 'STILL_PRESENT' })
+        const undo = deps.undo()
+        try { deps.recomputeDiagnostics?.() } catch { /* fail-open */ }
+        let restored = false
+        for (let i = 0; i < 16; i++) {
+          await deps.wait(400)
+          restored = deps.getMarkdown() === baseline
+          if (restored) break
+        }
+        assertions.push({ id: 'manual.undo-ok', ok: undo.ok, detail: undo.reason ?? 'ok' })
+        assertions.push({ id: 'manual.undo-restored', ok: restored, detail: restored ? 'restored' : 'MISMATCH' })
+      }
+      push('badges-manual-clear', '手工编号「清除编号」真实改写源码，撤销后恢复', assertions)
+    }
+
     // ── 6. Content reset → stale badges removed, restore → rebuilt ───────
     {
       const beforeNumbers = domNow().numberedHeadings

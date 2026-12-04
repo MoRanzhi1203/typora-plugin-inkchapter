@@ -2107,6 +2107,10 @@ export default class extends Plugin<InkChapterSettings> {
               // R39 — re-diagnose against the settled source so the fixed row
               // cannot survive on the stale snapshot.
               this.numberingService?.reconcileAfterSourceWrite()
+              // The verified transaction may have removed/adopted a heading
+              // number: the ownership ledger must follow the LIVE source so a
+              // cleared prefix can never be re-reported as an ownership anomaly.
+              try { this.numberingPersistence?.reconcileOwnership() } catch { /* disposed */ }
               this.documentUtilities?.requestDiagnosticsRefresh?.('DIAGNOSTIC_SOURCE_REPAIRED')
               setTimeout(() => {
                 try { this.numberingService?.reconcileAfterSourceWrite() } catch { /* disposed */ }
@@ -2120,6 +2124,20 @@ export default class extends Plugin<InkChapterSettings> {
           },
           readMarkdownExact: () => {
             try { return editor.getMarkdown() } catch { return null }
+          },
+          // Ledger-only repair for HEADING_NUMBER_OWNERSHIP_CONFLICT: reconcile
+          // the stored ownership records with the LIVE source. Never writes the
+          // Markdown by itself (the numbering service owns that decision).
+          repairHeadingOwnership: () => {
+            try {
+              this.assertDocumentBinding('repairHeadingOwnership')
+              const service = this.numberingPersistence
+              if (!service) return false
+              return service.repairHeadingOwnership()
+            } catch (error) {
+              console.error('[InkChapter] heading ownership repair failed', error)
+              return false
+            }
           },
           // R06-03 — TEST-VAULT acceptance only. These call Typora's OWN undo
           // command stack (the same functions the Edit menu / Ctrl+Z / Ctrl+Y
@@ -4352,6 +4370,40 @@ export default class extends Plugin<InkChapterSettings> {
         const service = this.numberingPersistence
         if (!service) { Notice.error('墨章：编号持久化服务未初始化'); return }
         this.reportNumberingResult(service.removeManagedNumbers())
+      },
+    })
+
+    // Explicit manual-number clear — available even when the diagnostic is not
+    // present (the same authority + verified transaction as the panel button).
+    this.registerCommand({
+      id: 'inkchapter.numbering.clear-current-manual-number',
+      title: '墨章：清除当前标题的手工编号',
+      scope: 'editor',
+      callback: () => {
+        const selection = window.getSelection()
+        const node = selection?.rangeCount ? selection.getRangeAt(0).startContainer : null
+        const element = node == null ? null : node instanceof Element ? node : node.parentElement
+        const heading = element?.closest('h1, h2, h3, h4, h5, h6') ?? null
+        if (!heading) { Notice.info('请将光标置于标题中'); return }
+        const rawLine = heading.getAttribute('data-line')
+        const line = rawLine != null && Number.isInteger(Number(rawLine)) ? Number(rawLine) + 1 : 0
+        if (!line) { Notice.info('无法定位当前标题的源码行'); return }
+        const service = this.numberingPersistence
+        if (!service) { Notice.error('墨章：编号持久化服务未初始化'); return }
+        try {
+          this.assertDocumentBinding('clearCurrentHeadingManualNumber')
+        } catch {
+          Notice.error('墨章：当前文档与编辑器不一致，已取消清除。')
+          return
+        }
+        const result = service.clearHeadingManualNumberAtLine(line, heading.textContent ?? '')
+        if (result.status === 'APPLIED') {
+          Notice.info('已清除当前标题的手工编号')
+          this.numberingService?.reconcileAfterSourceWrite()
+          this.documentUtilities?.requestDiagnosticsRefresh?.('MANUAL_NUMBER_CLEARED')
+        } else {
+          Notice.info(result.detail ?? '当前标题没有可安全清除的编号')
+        }
       },
     })
 
