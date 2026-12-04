@@ -1,5 +1,6 @@
 import './style.scss'
 import { Notice, Plugin, PluginSettings } from '@typora-community-plugin/core'
+import { resolveDocumentBinding, type DocumentBinding } from './infrastructure/document-binding'
 import type { InkChapterSettings, InkChapterUiSettings } from './settings/settings-model'
 import type { HeadingLevelRangeSettings, SpecialHeadingNumberingSettings, FormatLibrary } from './heading-numbering/heading-types'
 import type { CaptionSettings } from './heading-numbering/caption-system'
@@ -220,6 +221,21 @@ function resolveActiveDocumentPath(activeFile: string | null | undefined): strin
  * the probe cannot locate the request/report files and would silently never run.
  * It never changes business persistence or configuration resolution.
  */
+/**
+ * P0 — the file the GLOBAL editor buffer really belongs to. Typora updates the
+ * tab (`workspace.activeFile`) and the editor/File bundle in separate tasks, so
+ * during a tab switch these two can legitimately disagree for a short window.
+ */
+function readEditorBoundFilePath(): string | null {
+  try {
+    const bundlePath = (File as unknown as { bundle?: { filePath?: string } }).bundle?.filePath
+    if (typeof bundlePath === 'string' && bundlePath !== '') return bundlePath
+    const filePath = (File as unknown as { filePath?: string }).filePath
+    if (typeof filePath === 'string' && filePath !== '') return filePath
+  } catch { /* host not ready */ }
+  return null
+}
+
 function findDotTyporaAncestor(filePath: string | null): string | null {
   if (!filePath) return null
   let dir = path.dirname(filePath)
@@ -1128,6 +1144,32 @@ export default class extends Plugin<InkChapterSettings> {
    *
    * 只允许由：插件设置加载完成、用户修改 `ui.ribbon`、设置页写回 触发。
    */
+  /**
+   * P0 — do the GLOBAL editor buffer and the active tab point at the same file?
+   * A mismatch means a tab switch is in flight: reading the buffer would attach
+   * another document's Markdown to this tab, and writing would land in the wrong
+   * file. Consumers must pause instead of using the stale source.
+   */
+  private readDocumentBinding(): DocumentBinding {
+    return resolveDocumentBinding({
+      readEditorPath: readEditorBoundFilePath,
+      readActivePath: () => resolveActiveDocumentPath(this.app.workspace.activeFile),
+    })
+  }
+
+  /** P0 — refuse a write while the editor buffer and the active tab disagree. */
+  private assertDocumentBinding(action: string): void {
+    const binding = this.readDocumentBinding()
+    if (!binding.mismatch) return
+    emitRuntimeAudit('DOCUMENT-BINDING-MISMATCH', {
+      action,
+      editorPath: binding.editorPath,
+      activePath: binding.activePath,
+      decision: 'REFUSE_WRITE',
+    })
+    throw new Error('INKCHAPTER_DOCUMENT_BINDING_MISMATCH')
+  }
+
   private applyRibbonVisibility(): void {
     try {
       const body = document.body
@@ -1580,6 +1622,12 @@ export default class extends Plugin<InkChapterSettings> {
        */
       sourceVerified?: boolean
     } => {
+      // P0 — the structural serializer walks `editor.writingArea`, which can
+      // still belong to the previous tab during a switch. Pause instead of
+      // attaching another document's source to this one.
+      if (this.readDocumentBinding().mismatch) {
+        return { markdown: '', structural: false, reason: 'API_THREW' }
+      }
       const incremental = (): string | null => {
         try { return editor.getMarkdown() } catch { return null }
       }
@@ -1653,10 +1701,15 @@ export default class extends Plugin<InkChapterSettings> {
       },
       registerDisposable: (fn) => this.register(fn),
       getActiveFilePath: () => this.app.workspace.activeFile ?? null,
+      getDocumentBinding: () => this.readDocumentBinding(),
       // R10 Closure §2.1 — `getMarkdown()` is the GENERAL read path consumed by
       // ~18 places (not only blank-gap). It stays the incremental mirror exactly
       // as before: forcing serialization here would tax every consumer.
-      getMarkdown: () => editor.getMarkdown(),
+      getMarkdown: () => {
+        // P0 — never expose another tab's buffer while a switch is in flight.
+        if (this.readDocumentBinding().mismatch) return ''
+        return editor.getMarkdown()
+      },
       // R10 Closure §2.2 — the STRUCTURAL snapshot authority for one diagnostics
       // transaction. buildDocumentDiagnosticsInput calls this exactly once per
       // reconcile; the returned string then flows through source scanning,
@@ -1666,9 +1719,11 @@ export default class extends Plugin<InkChapterSettings> {
       // never be reported as structure-verified.
       getStructuralMarkdown: readStructuralMarkdown,
       reloadContent: (markdown: string) => {
+        this.assertDocumentBinding('reloadContent')
         File.reloadContent(markdown, false, true, false, true)
       },
       reloadContentPreservingUndo: (markdown: string) => {
+        this.assertDocumentBinding('reloadContentPreservingUndo')
         File.reloadContent(markdown, false, false, false, true)
       },
       writeDiagnosticFile: (filename: string, data: string) => {

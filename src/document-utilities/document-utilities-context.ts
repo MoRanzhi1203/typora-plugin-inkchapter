@@ -65,6 +65,8 @@ export interface HeadingPolicyActivationState {
 export interface DocumentUtilitiesAuthorityContext {
   getActiveFilePath: () => string | null
   getDocumentKey: () => string | null
+  /** P0 — editor buffer / active tab binding; a mismatch pauses diagnostics. */
+  getDocumentBinding?: () => import('../infrastructure/document-binding').DocumentBinding
   /**
    * V3 — ACTIVE workspace leaf document facts (highest-priority ACTIVE
    * DOCUMENT PRESENCE authority). When supplied, an EXPLICIT EMPTY leaf

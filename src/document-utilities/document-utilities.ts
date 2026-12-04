@@ -45,6 +45,8 @@ export interface DocumentUtilitiesSources {
    * legacy/pure consumers.
    */
   getStructuralMarkdown?: () => StructuralMarkdownSnapshot
+  /** P0 — editor buffer / active tab binding; a mismatch pauses diagnostics. */
+  getDocumentBinding?: () => import('../infrastructure/document-binding').DocumentBinding
   isStrictMode: () => boolean
   /** B2d — sync image evidence for a raw Markdown destination (no IO). */
   getImageEvidenceForDestination?: (destination: string) => {
@@ -377,6 +379,7 @@ export function createDocumentUtilities(sources: DocumentUtilitiesSources): Docu
       getActiveLeafState: sources.getActiveLeafState,
       getMarkdown: sources.getMarkdown,
       getStructuralMarkdown: sources.getStructuralMarkdown,
+      getDocumentBinding: sources.getDocumentBinding,
       isStrictMode: sources.isStrictMode,
       getImageEvidenceForDestination: sources.getImageEvidenceForDestination,
       getDiagnosticProfile: sources.getDiagnosticProfile,
