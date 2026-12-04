@@ -10451,11 +10451,54 @@ export class HeadingNumberingService {
     return typeof value === 'boolean' ? value : true
   }
 
-  /** Adaptive + 「跟随文档已有样式」 — only then is the document style applied. */
+  /**
+   * Priority: explicit DOCUMENT heading format > reliable detected document
+   * format > global default > built-in default.
+   *
+   * `adaptiveNumberingStyle='plugin'` only disables the detected-document format
+   * when the USER chose it. A default-filled / inherited `'plugin'` must never
+   * block a document whose own headings use e.g. `第一章`.
+   */
   private isAdaptiveDocumentStyleEnabled(): boolean {
     const policy = this.readNumberingPersistenceField('existingNumberPolicy')
-    const style = this.readNumberingPersistenceField('adaptiveNumberingStyle')
-    return (policy ?? 'adaptive') === 'adaptive' && style === 'document'
+    if ((policy ?? 'adaptive') !== 'adaptive') return false
+    // An explicit document-level heading FORMAT wins over auto adaptation.
+    if (this.hasExplicitDocumentHeadingFormat()) return false
+    if (this.isAdaptiveNumberingStyleExplicit()) {
+      return this.readNumberingPersistenceField('adaptiveNumberingStyle') === 'document'
+    }
+    // Not chosen by the user: follow the document's own reliable format. The
+    // detector returns an empty profile when the document has no reliable
+    // samples, so the global/plugin style remains the fallback.
+    return true
+  }
+
+  /** Does THIS document carry an explicit heading-format override? */
+  private hasExplicitDocumentHeadingFormat(): boolean {
+    const docKey = this.getDocumentKey()
+    if (!docKey) return false
+    const override = this.scopeStore.documentOverrides[docKey]
+    if (!override) return false
+    // Layout-only overrides do NOT count as a format choice.
+    return override.settings != null || override.formatSource != null
+  }
+
+  /** Was `adaptiveNumberingStyle` written by the user (never default-filled)? */
+  private isAdaptiveNumberingStyleExplicit(): boolean {
+    try {
+      const raw = this.ctx.settings.get('numberingPersistence' as never) as unknown as {
+        adaptiveNumberingStyleExplicit?: unknown
+        documentOverrides?: Record<string, Record<string, unknown> | undefined>
+      } | null
+      const docKey = this.getDocumentKey()
+      if (docKey && raw?.documentOverrides?.[docKey] != null
+        && Object.prototype.hasOwnProperty.call(raw.documentOverrides[docKey], 'adaptiveNumberingStyle')) {
+        return true
+      }
+      return raw?.adaptiveNumberingStyleExplicit === true
+    } catch {
+      return false
+    }
   }
 
   /** Read ONE numbering-persistence field (document override wins over global). */

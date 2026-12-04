@@ -10,8 +10,9 @@
  * Rules that keep the result stable:
  *   - only CONFIRMED prefixes (the same scanner contract the persistence planner
  *     uses) contribute a sample;
- *   - a level needs at least two agreeing samples AND a strict majority — mixed
- *     or insufficient samples fall back to the plugin style (no template);
+ *   - ONE confirmed sample is enough when it is the ONLY grammar observed at
+ *     that level (a lone `第二章` is strong evidence the document uses chapters);
+ *     two competing grammars with equal counts fall back to the plugin style;
  *   - formatting never invents characters outside the observed delimiter set.
  *
  * Pure contract: no DOM, no host state.
@@ -121,8 +122,10 @@ function templateKey(template: AdaptiveNumberStyleTemplate): string {
 /**
  * Detect the dominant existing number style per heading level.
  *
- * A level is only reported when at least two confirmed samples agree and that
- * variant is a strict majority. Everything else is left to the plugin style.
+ * A level is reported when its observed grammars do not TIE: a single confirmed
+ * sample (e.g. one `第二章`) is reliable evidence when nothing contradicts it,
+ * while mixed/stray samples without a strict majority fall back to the plugin
+ * style.
  */
 export function detectDocumentNumberStyle(
   headings: readonly { level: number; text: string }[],
@@ -156,7 +159,8 @@ export function detectDocumentNumberStyle(
     const second = ranked[1]
     const total = totals.get(level) ?? 0
     samples[level] = { total, dominant: top?.count ?? 0 }
-    if (!top || top.count < 2) continue
+    if (!top) continue
+    // Two competing grammars with equal weight: no reliable document style.
     if (second && second.count >= top.count) continue
     byLevel[level] = top.template
   }

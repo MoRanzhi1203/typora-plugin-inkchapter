@@ -696,6 +696,114 @@ async function runAcceptance(deps: NumberingAcceptanceDeps, token: string): Prom
       result: { status: 'UNCHANGED', reason: 'adaptive-document-style', patchCount: 0 },
     })
 
+    // ── Step 7b — DEFAULT style (never explicitly chosen) follows the document ──
+    // The reported defect: a lone `第二章` must make the missing heading render
+    // `第一章`, without any explicit document-style setting. A wrong chapter
+    // (第九章) keeps its source format but is still diagnosed.
+    deps.persistence.resetAdaptiveNumberingStyle()
+    const autoStyleFixture = [
+      '# 文档',
+      '',
+      '## 系统设计',
+      '',
+      '## 第二章 实验结果',
+      '',
+    ].join('\n')
+    deps.replaceContent(autoStyleFixture)
+    await wait(1200)
+    let autoStyleDom = deps.readDomFacts()
+    {
+      const deadline = Date.now() + 6000
+      while (Date.now() < deadline && autoStyleDom?.projectedLabels?.[1] == null) {
+        await wait(300)
+        autoStyleDom = deps.readDomFacts()
+      }
+      const texts = autoStyleDom?.headingTexts ?? []
+      const labels = autoStyleDom?.projectedLabels ?? []
+      pushStep({
+        id: 'adaptive-auto-document-style',
+        label: '默认样式：文档已有「第二章」时缺失标题自动补「第一章」',
+        assertions: [
+          { id: 'auto.h2-label', ok: labels[1] === '第一章', detail: String(labels[1] ?? 'null') },
+          { id: 'auto.body-kept', ok: texts[1] === '系统设计', detail: texts[1] ?? 'missing' },
+          { id: 'auto.source-kept', ok: texts[2] === '第二章 实验结果', detail: texts[2] ?? 'missing' },
+          { id: 'auto.no-duplicate', ok: labels[2] == null, detail: String(labels[2] ?? 'null') },
+        ],
+        result: { status: 'UNCHANGED', reason: 'adaptive-auto-document-style', patchCount: 0 },
+      })
+    }
+
+    // Same auto behavior must NOT hide a wrong chapter value.
+    const wrongChapterFixture = [
+      '# 文档',
+      '',
+      '## 系统设计',
+      '',
+      '## 第九章 实验结果',
+      '',
+    ].join('\n')
+    deps.replaceContent(wrongChapterFixture)
+    await wait(1200)
+    const wrongDiagnostics = await pollDiagnostics(
+      deps,
+      facts => facts.codes.some(isNumberingDiagnosticCode),
+      6000,
+    )
+    const wrongDom = deps.readDomFacts()
+    {
+      const labels = wrongDom?.projectedLabels ?? []
+      const texts = wrongDom?.headingTexts ?? []
+      const codes = (wrongDiagnostics?.codes ?? []).filter(isNumberingDiagnosticCode)
+      pushStep({
+        id: 'adaptive-auto-wrong-chapter',
+        label: '默认样式：识别「第九章」格式但仍报告编号错误并可修复',
+        assertions: [
+          { id: 'wrong.h2-label', ok: labels[1] === '第一章', detail: String(labels[1] ?? 'null') },
+          { id: 'wrong.source-kept', ok: texts[2] === '第九章 实验结果', detail: texts[2] ?? 'missing' },
+          { id: 'wrong.diagnosed', ok: codes.length > 0, detail: codes.join(',') || 'none' },
+          { id: 'wrong.fix-available', ok: Object.keys(wrongDiagnostics?.fixesByCode ?? {}).length > 0, detail: Object.keys(wrongDiagnostics?.fixesByCode ?? {}).join(',') || 'none' },
+        ],
+        result: { status: 'UNCHANGED', reason: 'adaptive-auto-wrong-chapter', patchCount: 0 },
+      })
+    }
+
+    // Per-level layering: chapter H2 + decimal H3 keep their own formats.
+    const layeredFixture = [
+      '# 文档',
+      '',
+      '## 系统设计',
+      '',
+      '### 1.1 系统架构',
+      '',
+      '### 功能设计',
+      '',
+      '## 第二章 实验结果',
+      '',
+    ].join('\n')
+    deps.replaceContent(layeredFixture)
+    await wait(1200)
+    let layeredDom = deps.readDomFacts()
+    {
+      const deadline = Date.now() + 6000
+      while (Date.now() < deadline && (layeredDom?.projectedLabels?.[1] == null || layeredDom?.projectedLabels?.[3] == null)) {
+        await wait(300)
+        layeredDom = deps.readDomFacts()
+      }
+      const labels = layeredDom?.projectedLabels ?? []
+      const texts = layeredDom?.headingTexts ?? []
+      pushStep({
+        id: 'adaptive-auto-layered-style',
+        label: '默认样式：H2 章节式与 H3 阿拉伯数字分层共存',
+        assertions: [
+          { id: 'layer.h2', ok: labels[1] === '第一章', detail: String(labels[1] ?? 'null') },
+          { id: 'layer.h3-source-kept', ok: texts[2] === '1.1 系统架构', detail: texts[2] ?? 'missing' },
+          { id: 'layer.h3-completed', ok: labels[3] === '1.2', detail: String(labels[3] ?? 'null') },
+          { id: 'layer.h2-source-kept', ok: texts[4] === '第二章 实验结果', detail: texts[4] ?? 'missing' },
+        ],
+        result: { status: 'UNCHANGED', reason: 'adaptive-auto-layered-style', patchCount: 0 },
+      })
+    }
+
     // ── Step 8 — the first visible level renders as `1.` (not `1`) ──
     const topLevelFixture = [
       '# 文档',
