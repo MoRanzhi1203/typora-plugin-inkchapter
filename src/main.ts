@@ -87,6 +87,7 @@ import {
   type ObjectNumberingFormatExplicit,
 } from './heading-numbering/object-numbering-format-adaptation'
 import type { ObjectNumberingConfigs } from './heading-numbering/object-number-persistence'
+import { materializeFormulaTagNumbers } from './heading-numbering/formula-tag-materialization'
 import { formatNumberingConflictSummary } from './heading-numbering/heading-number-conflict-check'
 
 import { CaptionService } from './heading-numbering/caption-service'
@@ -1402,20 +1403,41 @@ export default class extends Plugin<InkChapterSettings> {
     }
     const outputName = exported.fileName.replace(/\.numbered\.md$/i, '.numbered.docx')
     const outputPath = path.join(dir, outputName)
+    // Pandoc's DOCX writer drops `\tag{…}` (MathJax-only), so a tag-carried
+    // formula number would be lost in Word. Convert a TEMPORARY copy where the
+    // tag number is also a visible `（x-y）` paragraph; the numbered copy and
+    // the user's document stay untouched.
+    let convertPath = sourcePath
+    let tempPath: string | null = null
+    let materializedFormulaNumbers = false
+    try {
+      const raw = fs.readFileSync(sourcePath, 'utf8')
+      const converted = materializeFormulaTagNumbers(raw)
+      if (converted !== raw) {
+        tempPath = path.join(dir, exported.fileName.replace(/\.numbered\.md$/i, '.docx-source.md'))
+        fs.writeFileSync(tempPath, converted, 'utf8')
+        convertPath = tempPath
+        materializedFormulaNumbers = true
+      }
+    } catch { /* fall back to the unmodified numbered copy */ }
     const { spawnSync } = require('child_process') as typeof import('child_process')
-    const result = spawnSync(pandoc, [sourcePath, '-o', outputPath, '--from=gfm+tex_math_dollars'], {
-      cwd: dir,
-      windowsHide: true,
-      encoding: 'utf8',
-    })
-    if (result.error || result.status !== 0) {
-      const detail = String(result.stderr || result.error?.message || '')
-        .trim()
-        .split(/\r?\n/)
-        .slice(-3)
-        .join(' ')
-      Notice.error(`墨章：Pandoc 导出失败${detail ? `：${detail}` : ''}`)
-      return
+    try {
+      const result = spawnSync(pandoc, [convertPath, '-o', outputPath, '--from=gfm+tex_math_dollars'], {
+        cwd: dir,
+        windowsHide: true,
+        encoding: 'utf8',
+      })
+      if (result.error || result.status !== 0) {
+        const detail = String(result.stderr || result.error?.message || '')
+          .trim()
+          .split(/\r?\n/)
+          .slice(-3)
+          .join(' ')
+        Notice.error(`墨章：Pandoc 导出失败${detail ? `：${detail}` : ''}`)
+        return
+      }
+    } finally {
+      if (tempPath) { try { fs.unlinkSync(tempPath) } catch { /* best effort */ } }
     }
     if (!fs.existsSync(outputPath)) {
       Notice.error('墨章：Pandoc 未生成 DOCX 文件。')
@@ -1425,6 +1447,7 @@ export default class extends Plugin<InkChapterSettings> {
       fileName: outputName,
       pandoc,
       decision: 'WRITTEN',
+      materializedFormulaNumbers,
     })
     Notice.info(`墨章：已导出 ${outputName}`)
   }

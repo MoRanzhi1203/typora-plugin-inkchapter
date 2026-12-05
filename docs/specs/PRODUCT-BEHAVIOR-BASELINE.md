@@ -365,6 +365,12 @@ GitHub 中仍然可读。仅渲染模式的编号明确依赖插件。
   `C:\Program Files\Pandoc`，需在宿主进程 PATH 中可见）。实测 22 段、2 张表，
   上述标题/题注/编号全部存在，`word/document.xml` 不含 `w:numPr`
   （无 Word 自动多级编号），不存在 `第一章` 重复。
+- 墨章自有 DOCX 导出（「导出带编号的 Word (.docx)」）在转换前额外生成一个
+  **临时转换副本**：把仅由 `\tag{…}` 承载的公式编号同时物化为公式后的
+  `（x-y）` 可见段落。原因：Pandoc 的 DOCX/OMML 写出器会丢弃 `\tag`，否则
+  Word 中该公式没有编号。`*.numbered.md` 副本、用户源码与 LaTeX 公式内容
+  不变；错误源码编号按真实值物化，不偷偷替换为理论编号；临时文件在转换
+  结束后删除。
 - 未在无墨章 Typora、VS Code、Obsidian、Pandoc、Word 模板环境中实测的项目，
   统一记为 `NOT_VERIFIED`，不写成通过。
 
