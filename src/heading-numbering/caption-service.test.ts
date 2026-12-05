@@ -226,6 +226,89 @@ describe('CaptionService orchestration', () => {
     void im1
   })
 
+  it('counts objects that already carry a source caption (图 1-2, never 图 1-1)', () => {
+    const root = makeRoot()
+    addImage(root, '1.png')
+    addImage(root, '2.png')
+    addImage(root, '3.png')
+    const docKey = 'doc-chapter'
+    const settings = DEFAULT_SETTINGS.headingNumberingScopes!.globalDefault
+    const snapshot = buildHeadingNumberingSnapshotForRevision([
+      { key: 'ch1', level: 2, text: '系统设计' },
+      { key: 'ch2', level: 2, text: '实验结果' },
+    ], settings, undefined, undefined, 1, docKey)
+    const chapterOne = snapshot.semantic[0]
+    const configs = {
+      figure: { ...DEFAULT_OBJECT_NUMBERING_CONFIG.figure, preset: 'chapter-dash' as const },
+      table: { ...DEFAULT_OBJECT_NUMBERING_CONFIG.table, preset: 'chapter-dash' as const },
+      code: { ...DEFAULT_OBJECT_NUMBERING_CONFIG.code, preset: 'chapter-dash' as const },
+      formula: { ...DEFAULT_OBJECT_NUMBERING_CONFIG.formula, preset: 'chapter-dash' as const },
+    }
+    const ctx: CaptionServiceContext = {
+      vaultRoot: TEST_VAULT,
+      getActiveFilePath: () => `/vault/${docKey}.md`,
+      getDocumentKey: () => docKey,
+      getEditorRoot: () => root,
+      getHeadingNumberingSnapshot: () => snapshot,
+      getCanonicalHeadingFrame: () => testFrame(docKey),
+      getMarkdown: () => markdownFromRoot(root),
+      reloadContent: () => {},
+      getEffectiveObjectNumberingConfigs: () => configs,
+      // The FIRST image already has a source caption paragraph: it must still
+      // occupy ordinal 1 so the rendered ones become 图 1-2 and 图 1-3.
+      getSourceCaptionNames: () => [
+        { type: 'figure', ordinal: 0, title: '系统架构图', hasCaptionLine: true },
+      ],
+      resolvePrecedingSemanticHeadingBatch: (targets) => targets.map(() => ({
+        bound: true as const,
+        documentKey: docKey,
+        revision: 1,
+        headingStableIdentity: chapterOne.stableIdentity,
+        semanticState: chapterOne,
+      })),
+    }
+    const svc = new CaptionService(ctx)
+    svc.start()
+    flushScheduler(svc)
+    services.push(svc)
+
+    expect(captionEls(root).map(e => e.textContent)).toEqual(['图 1-2', '图 1-3'])
+  })
+
+  it('styles an existing source caption paragraph instead of adding a second one', () => {
+    const root = makeRoot()
+    addImage(root, '1.png')
+    const sourceCaption = document.createElement('p')
+    sourceCaption.textContent = '图 9-9 系统架构图'
+    root.appendChild(sourceCaption)
+    addImage(root, '2.png')
+    const docKey = 'doc-source-caption'
+    const ctx: CaptionServiceContext = {
+      vaultRoot: TEST_VAULT,
+      getActiveFilePath: () => `/vault/${docKey}.md`,
+      getDocumentKey: () => docKey,
+      getEditorRoot: () => root,
+      getHeadingNumberingSnapshot: () => buildHeadingNumberingSnapshotForRevision([], DEFAULT_SETTINGS.headingNumberingScopes!.globalDefault, undefined, undefined, 1, docKey),
+      getCanonicalHeadingFrame: () => testFrame(docKey),
+      getMarkdown: () => markdownFromRoot(root),
+      reloadContent: () => {},
+      getSourceCaptionNames: () => [
+        { type: 'figure', ordinal: 0, title: '系统架构图', hasCaptionLine: true },
+      ],
+    }
+    const svc = new CaptionService(ctx)
+    svc.start()
+    flushScheduler(svc)
+    services.push(svc)
+
+    expect(sourceCaption.classList.contains('inkchapter-caption')).toBe(true)
+    expect(sourceCaption.classList.contains('inkchapter-caption-figure')).toBe(true)
+    expect(sourceCaption.getAttribute('data-inkchapter-source-caption')).toBe('true')
+    // The real source text is never rewritten or duplicated.
+    expect(sourceCaption.textContent).toBe('图 9-9 系统架构图')
+    expect(captionHosts(root)).toHaveLength(1)
+  })
+
   it('edits title without changing the number (table sidecar)', () => {
     const root = makeRoot()
     const tb1 = addTable(root, '1')

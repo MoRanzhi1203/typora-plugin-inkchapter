@@ -1,8 +1,8 @@
 {
   "schema": "inkchapter.format-fold/v1",
-  "requestToken": "format-fold-1796310033934",
-  "startedAt": "2026-12-03T15:00:41.195Z",
-  "finishedAt": "2026-12-03T15:00:57.198Z",
+  "requestToken": "format-fold-1796436107541",
+  "startedAt": "2026-12-05T02:01:53.801Z",
+  "finishedAt": "2026-12-05T02:02:09.822Z",
   "documentPath": "D:\\TyporaPluginProjects\\typora-plugin-inkchapter\\test\\vault\\runtime\\acceptance\\NativeFold-Format-Run.md",
   "documentKey": "runtime/acceptance/NativeFold-Format-Run.md",
   "steps": [

@@ -45,6 +45,12 @@ export interface ObjectNumberPersistenceDeps {
   getHeadingSettings: () => HeadingNumberingSettings
   getSourceOverrideEntries: () => { entries: SourceOverrideEntry[]; counterPolicy: UnnumberedCounterPolicy }
   getObjectNumberingConfigs: () => ObjectNumberingConfigs
+  /**
+   * Export copies mirror what the document currently shows: when adaptive
+   * document-style heading numbering is active, the copy writes `第一章`
+   * instead of the plugin-style `1.`.
+   */
+  shouldUseAdaptiveDocumentStyle?: () => boolean
   getActiveFilePath?: () => string | null
   reloadContentPreservingUndo?: (markdown: string) => void
   reloadContent?: (markdown: string) => void
@@ -342,15 +348,18 @@ export class ObjectNumberPersistenceService {
       return { ...this.skipped('command-object-export', 'NO_MARKDOWN', '无法读取当前文档'), markdown: null, fileName: null }
     }
     const overrides = this.deps.getSourceOverrideEntries()
+    // §18 — the export copy fills MISSING numbers and preserves REAL source
+    // numbers. It never silently repairs a wrong number the user has not fixed.
     const headingPlan = planHeadingNumberPersistence(markdown, this.deps.getHeadingSettings(), {
       mode: 'export',
-      policy: 'adopt',
+      policy: 'preserve',
       overrideEntries: overrides.entries,
       counterPolicy: overrides.counterPolicy,
+      adaptiveDocumentStyle: this.deps.shouldUseAdaptiveDocumentStyle?.() === true,
     })
     const objectPlan = planObjectNumberPersistence(headingPlan.nextMarkdown, {
       mode: 'source',
-      policy: 'adopt',
+      policy: 'preserve',
       configs: this.deps.getObjectNumberingConfigs(),
       headingSettings: this.deps.getHeadingSettings(),
       overrideEntries: overrides.entries,

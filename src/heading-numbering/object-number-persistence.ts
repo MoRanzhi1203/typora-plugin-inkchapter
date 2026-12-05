@@ -125,6 +125,8 @@ interface InternalObject {
   contentSignature: string
   /** Formula only: line that carries `\tag{…}`. */
   tagLine: number | null
+  /** Figure only: Markdown alt text (the canonical figure name source). */
+  figureAlt?: string
 }
 
 function detectObjects(markdown: string): { objects: InternalObject[]; headings: SourceHeadingLine[]; lineCount: number; eol: string } {
@@ -140,8 +142,9 @@ function detectObjects(markdown: string): { objects: InternalObject[]; headings:
     endLine: number,
     contentSignature: string,
     tagLine: number | null = null,
+    figureAlt?: string,
   ): void => {
-    objects.push({ kind, ordinal: ordinals[kind]++, startLine, endLine, contentSignature, tagLine })
+    objects.push({ kind, ordinal: ordinals[kind]++, startLine, endLine, contentSignature, tagLine, figureAlt })
   }
 
   let i = 0
@@ -224,7 +227,7 @@ function detectObjects(markdown: string): { objects: InternalObject[]; headings:
           const lineOffset = countNewlines(blockText, token.start)
           const alt = token.altRaw
           const destination = token.destinationRaw
-          push('figure', i + lineOffset + 1, i + lineOffset + 1, `figure:${hashString(`${alt}\u0000${destination}`)}`)
+          push('figure', i + lineOffset + 1, i + lineOffset + 1, `figure:${hashString(`${alt}\u0000${destination}`)}`, null, alt)
         }
         i = j
         continue
@@ -958,7 +961,7 @@ function decideObjectAction(input: DecideObjectInput): DecideObjectResult {
       entry.action = 'preserve'
       return { entry: finalizeEntry(entry, input) }
     }
-    const insertion = planCaptionInsertion(input.lines, object, buildCaptionLine(object.kind, config.prefix, expectedNumber, ''), normalizedPosition(object.kind, config))
+    const insertion = planCaptionInsertion(input.lines, object, buildCaptionLine(object.kind, config.prefix, expectedNumber, insertionName(object)), normalizedPosition(object.kind, config))
     entry.ownership = 'inkchapter'
     entry.action = 'write'
     entry.after = insertion.caption
@@ -993,11 +996,16 @@ function decideObjectAction(input: DecideObjectInput): DecideObjectResult {
     return result
   }
 
-  const insertion = planCaptionInsertion(input.lines, object, buildCaptionLine(object.kind, config.prefix, expectedNumber, ''), normalizedPosition(object.kind, config))
+  const insertion = planCaptionInsertion(input.lines, object, buildCaptionLine(object.kind, config.prefix, expectedNumber, insertionName(object)), normalizedPosition(object.kind, config))
   entry.ownership = 'inkchapter'
   entry.action = 'write'
   entry.after = insertion.caption
   return { entry: finalizeEntry(entry, input), insertion: { index: insertion.index, lines: insertion.lines } }
+}
+
+/** The figure name source for a GENERATED caption: the Markdown alt text. */
+function insertionName(object: InternalObject): string {
+  return object.kind === 'figure' ? (object.figureAlt ?? '').trim() : ''
 }
 
 function finalizeEntry(entry: PlannedObjectNumber, input: DecideObjectInput): PlannedObjectNumber {

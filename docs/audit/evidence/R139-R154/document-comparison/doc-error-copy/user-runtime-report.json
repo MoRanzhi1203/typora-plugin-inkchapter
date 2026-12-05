@@ -1,8 +1,8 @@
 {
   "schema": "inkchapter.user-runtime/v1",
-  "requestToken": "user-runtime-doc-error-copy-1796302177430",
-  "startedAt": "2026-12-03T12:49:44.732Z",
-  "finishedAt": "2026-12-03T12:49:44.734Z",
+  "requestToken": "user-runtime-doc-error-copy-1796436066381",
+  "startedAt": "2026-12-05T02:01:12.709Z",
+  "finishedAt": "2026-12-05T02:01:12.711Z",
   "documentPath": "D:\\TyporaPluginProjects\\typora-plugin-inkchapter\\test\\vault\\runtime\\acceptance\\R105-status-error.user-runtime.md",
   "document": "runtime/acceptance/R105-status-error.user-runtime.md",
   "mode": "error",
@@ -22,106 +22,134 @@
         "existingNumberPolicy": "adaptive",
         "adaptiveNumberingStyle": "plugin"
       },
-      "documentOverrides": {},
-      "ownership": {
+      "documentOverrides": {
         "runtime/acceptance/Numbering-R08-Runtime-Acceptance.md": {
-          "1|root|文档#0": {
-            "identity": "1|root|文档#0",
-            "ownership": "none",
-            "numberText": "",
-            "updatedAt": 1796292623017
-          },
-          "2|1|root|文档#0|章节一#0": {
-            "identity": "2|1|root|文档#0|章节一#0",
+          "storageMode": "render",
+          "existingNumberPolicy": "adaptive",
+          "syncTiming": "manual",
+          "dedupeProjectedNumbers": false,
+          "adaptiveNumberingStyle": "plugin"
+        }
+      },
+      "ownership": {
+        "runtime/acceptance/DiagnosticBadges-R14-Runtime-Acceptance.md": {
+          "5|3|2|1|root|标题编号与跳级翻转测试#0|第一章#0|第一节#0|h3→h5缺h4#0": {
+            "identity": "5|3|2|1|root|标题编号与跳级翻转测试#0|第一章#0|第一节#0|h3→h5缺h4#0",
             "ownership": "adopted",
-            "numberText": "1.",
-            "updatedAt": 1796292623017
+            "numberText": "第五节",
+            "updatedAt": 1796435960687
           },
-          "2|1|root|文档#0|章节二#0": {
-            "identity": "2|1|root|文档#0|章节二#0",
+          "2|1|root|标题编号与跳级翻转测试#0|徽章聚合#0": {
+            "identity": "2|1|root|标题编号与跳级翻转测试#0|徽章聚合#0",
             "ownership": "adopted",
-            "numberText": "2.",
-            "updatedAt": 1796292623017
+            "numberText": "第三章",
+            "updatedAt": 1796435960687
           },
-          "2|1|root|文档#0|章节三#0": {
-            "identity": "2|1|root|文档#0|章节三#0",
-            "ownership": "adopted",
-            "numberText": "3.",
-            "updatedAt": 1796292623017
+          "3|2|1|root|标题编号与跳级翻转测试#0|徽章聚合#0|实验#0": {
+            "identity": "3|2|1|root|标题编号与跳级翻转测试#0|徽章聚合#0|实验#0",
+            "ownership": "unresolved",
+            "numberText": "5",
+            "updatedAt": 1796435960687
           },
-          "2|1|root|文档#0|2026年研究结果#0": {
-            "identity": "2|1|root|文档#0|2026年研究结果#0",
+          "5|3|2|1|root|标题编号与跳级翻转测试#0|徽章聚合#0|实验#0|实验#0": {
+            "identity": "5|3|2|1|root|标题编号与跳级翻转测试#0|徽章聚合#0|实验#0|实验#0",
             "ownership": "adopted",
-            "numberText": "4.",
-            "updatedAt": 1796292623017
+            "numberText": "5",
+            "updatedAt": 1796435960687
           },
-          "3|2|1|root|文档#0|2026年研究结果#0|3d模型分析#0": {
-            "identity": "3|2|1|root|文档#0|2026年研究结果#0|3d模型分析#0",
-            "ownership": "adopted",
-            "numberText": "4.1",
-            "updatedAt": 1796292623017
-          },
-          "3|2|1|root|文档#0|2026年研究结果#0|python3.12环境#0": {
-            "identity": "3|2|1|root|文档#0|2026年研究结果#0|python3.12环境#0",
-            "ownership": "adopted",
-            "numberText": "4.2",
-            "updatedAt": 1796292623017
+          "2|1|root|标题编号与跳级翻转测试#0|双重编号测试#0": {
+            "identity": "2|1|root|标题编号与跳级翻转测试#0|双重编号测试#0",
+            "ownership": "unresolved",
+            "numberText": "1.1",
+            "updatedAt": 1796435960687
           }
         },
         "runtime/acceptance/Release-Regression-Run.md": {
-          "1|root|墨章综合兼容性验收#0": {
-            "identity": "1|root|墨章综合兼容性验收#0",
-            "ownership": "none",
-            "numberText": "",
-            "updatedAt": 1796292765814
-          },
           "2|1|root|墨章综合兼容性验收#0|研究背景#0": {
             "identity": "2|1|root|墨章综合兼容性验收#0|研究背景#0",
             "ownership": "adopted",
-            "numberText": "1.",
-            "updatedAt": 1796292765814
+            "numberText": "1",
+            "updatedAt": 1796435914131
           },
           "2|1|root|墨章综合兼容性验收#0|数据说明#0": {
             "identity": "2|1|root|墨章综合兼容性验收#0|数据说明#0",
             "ownership": "adopted",
-            "numberText": "2.",
-            "updatedAt": 1796292765814
+            "numberText": "2",
+            "updatedAt": 1796435914131
           },
           "3|2|1|root|墨章综合兼容性验收#0|数据说明#0|原始数据#0": {
             "identity": "3|2|1|root|墨章综合兼容性验收#0|数据说明#0|原始数据#0",
             "ownership": "adopted",
             "numberText": "2.1",
-            "updatedAt": 1796292765814
+            "updatedAt": 1796435914131
           },
           "3|2|1|root|墨章综合兼容性验收#0|数据说明#0|数据处理#0": {
             "identity": "3|2|1|root|墨章综合兼容性验收#0|数据说明#0|数据处理#0",
             "ownership": "adopted",
             "numberText": "2.2",
-            "updatedAt": 1796292765814
+            "updatedAt": 1796435914131
           },
           "2|1|root|墨章综合兼容性验收#0|模型建立#0": {
             "identity": "2|1|root|墨章综合兼容性验收#0|模型建立#0",
             "ownership": "adopted",
-            "numberText": "3.",
-            "updatedAt": 1796292765814
+            "numberText": "3",
+            "updatedAt": 1796435914131
           },
           "2|1|root|墨章综合兼容性验收#0|2026年研究结果#0": {
             "identity": "2|1|root|墨章综合兼容性验收#0|2026年研究结果#0",
             "ownership": "adopted",
-            "numberText": "4.",
-            "updatedAt": 1796292765814
+            "numberText": "4",
+            "updatedAt": 1796435914131
           },
           "3|2|1|root|墨章综合兼容性验收#0|2026年研究结果#0|3d模型分析#0": {
             "identity": "3|2|1|root|墨章综合兼容性验收#0|2026年研究结果#0|3d模型分析#0",
             "ownership": "inkchapter",
             "numberText": "4.1",
-            "updatedAt": 1796292765814
+            "updatedAt": 1796435914131
           },
           "3|2|1|root|墨章综合兼容性验收#0|2026年研究结果#0|python3.12环境#0": {
             "identity": "3|2|1|root|墨章综合兼容性验收#0|2026年研究结果#0|python3.12环境#0",
             "ownership": "adopted",
             "numberText": "4.2",
-            "updatedAt": 1796292765814
+            "updatedAt": 1796435914131
+          }
+        },
+        "runtime/acceptance/Numbering-R08-Runtime-Acceptance.md": {
+          "2|1|root|状态生命周期验收#0|研究背景#0": {
+            "identity": "2|1|root|状态生命周期验收#0|研究背景#0",
+            "ownership": "adopted",
+            "numberText": "1",
+            "updatedAt": 1796435884813
+          },
+          "2|1|root|状态生命周期验收#0|数据说明#0": {
+            "identity": "2|1|root|状态生命周期验收#0|数据说明#0",
+            "ownership": "adopted",
+            "numberText": "2",
+            "updatedAt": 1796435884813
+          },
+          "2|1|root|状态生命周期验收#0|模型建立#0": {
+            "identity": "2|1|root|状态生命周期验收#0|模型建立#0",
+            "ownership": "adopted",
+            "numberText": "3",
+            "updatedAt": 1796435884813
+          },
+          "2|1|root|状态生命周期验收#0|2026年研究结果#0": {
+            "identity": "2|1|root|状态生命周期验收#0|2026年研究结果#0",
+            "ownership": "adopted",
+            "numberText": "4",
+            "updatedAt": 1796435884813
+          },
+          "3|2|1|root|状态生命周期验收#0|2026年研究结果#0|3d模型分析#0": {
+            "identity": "3|2|1|root|状态生命周期验收#0|2026年研究结果#0|3d模型分析#0",
+            "ownership": "adopted",
+            "numberText": "4.1",
+            "updatedAt": 1796435884813
+          },
+          "3|2|1|root|状态生命周期验收#0|2026年研究结果#0|python3.12环境#0": {
+            "identity": "3|2|1|root|状态生命周期验收#0|2026年研究结果#0|python3.12环境#0",
+            "ownership": "adopted",
+            "numberText": "4.2",
+            "updatedAt": 1796435884813
           }
         }
       }
@@ -229,13 +257,13 @@
     {
       "index": 5,
       "line": null,
-      "text": "4.1111111 3D模型分析",
+      "text": "4.11 3D模型分析",
       "className": "md-end-block md-heading inkchapter-heading-align-left",
       "gapAttr": null,
       "pseudoBefore": "",
       "numberAttr": null,
-      "outerHtml": "<h3 cid=\"n11\" mdtype=\"heading\" contenteditable=\"true\" class=\"md-end-block md-heading inkchapter-heading-align-left\"><span md-inline=\"plain\" class=\"md-plain\">4.1111111 3D模型分析</span></h3>",
-      "sourceNumber": "4.1111111",
+      "outerHtml": "<h3 cid=\"n11\" mdtype=\"heading\" contenteditable=\"true\" class=\"md-end-block md-heading inkchapter-heading-align-left\"><span md-inline=\"plain\" class=\"md-plain\">4.11 3D模型分析</span></h3>",
+      "sourceNumber": "4.11",
       "sourceNumberConfidence": "weak",
       "sourceTitle": "3D模型分析",
       "paintedNumber": null,
@@ -276,7 +304,7 @@
     ],
     "badHeadingFixAvailable": true,
     "fixLine": 21,
-    "detectedNumber": "4.1111111"
+    "detectedNumber": "4.11"
   },
   "status": {
     "code": "RED",
@@ -286,7 +314,7 @@
     "warningCount": 0,
     "hintCount": 0
   },
-  "markdown": "# 状态生命周期验收（错误）\n\n这是正文段落。\n\n## 1. 研究背景\n\n正文一。\n\n## 2. 数据说明\n\n正文二。\n\n## 3. 模型建立\n\n正文三。\n\n## 4. 2026年研究结果\n\n正文四。\n\n### 4.1111111 3D模型分析\n\n正文五。请打开文档检测面板，点击「修复」，观察红色是否直接恢复为正常颜色，且不出现灰色“未检查”。\n\n### 4.2 Python 3.12 环境\n\n正文六。\n",
+  "markdown": "# 状态生命周期验收（错误）\n\n这是正文段落。\n\n## 1. 研究背景\n\n正文一。\n\n## 2. 数据说明\n\n正文二。\n\n## 3. 模型建立\n\n正文三。\n\n## 4. 2026年研究结果\n\n正文四。\n\n### 4.11 3D模型分析\n\n正文五。请打开文档检测面板，点击「修复」，观察红色是否直接恢复为正常颜色，且不出现灰色“未检查”。\n\n### 4.2 Python 3.12 环境\n\n正文六。\n",
   "gates": {
     "SOURCE_NUMBER_DUPLICATE_PROJECTION_COUNT": 0,
     "HEADING_VISIBLE_DUPLICATE_NUMBER_COUNT": 0,
@@ -331,7 +359,7 @@
     {
       "id": "numbered-headings-have-source",
       "ok": true,
-      "detail": "1. 研究背景=>1 | 2. 数据说明=>2 | 3. 模型建立=>3 | 4. 2026年研究结果=>4 | 4.1111111 3D模型分析=>4.1111111 | 4.2 Python 3.12 环境=>4.2"
+      "detail": "1. 研究背景=>1 | 2. 数据说明=>2 | 3. 模型建立=>3 | 4. 2026年研究结果=>4 | 4.11 3D模型分析=>4.11 | 4.2 Python 3.12 环境=>4.2"
     },
     {
       "id": "correct-headings-paint-source-only",
@@ -341,7 +369,7 @@
     {
       "id": "invalid-heading-no-extra-projection",
       "ok": true,
-      "detail": "4.1111111 3D模型分析 +none"
+      "detail": "4.11 3D模型分析 +none"
     },
     {
       "id": "invalid-heading-diagnostic",

@@ -307,6 +307,13 @@ export interface HeadingNumberPlanOptions {
    * repair/sync. Explicit commands and `adopt`/`replace` keep `true`.
    */
   autoRepairMismatch?: boolean
+  /**
+   * Export copies only: when the document already uses a reliable local
+   * grammar (`第一章`, `第一节`, `一、`), write missing numbers in THAT grammar
+   * instead of the plugin-style engine label. Validation/metadata still use the
+   * engine label, so this never changes which numbers are considered correct.
+   */
+  adaptiveDocumentStyle?: boolean
   now?: number
 }
 
@@ -402,6 +409,12 @@ export function planHeadingNumberPersistence(
     const templateForLevel = styleProfile.byLevel[item.heading.level]
       ?? (detected != null ? buildNumberStyleTemplate(detected) : null)
     const expectedSourceLabel = formatExpectedInSourceStyle(label, templateForLevel)
+    // Export copies write the number in the DOCUMENT grammar the user sees
+    // (`第一章`), never the plugin-style engine label (`1.`). Validation below
+    // keeps using the engine label, so correctness is unchanged.
+    const writeLabel = options.adaptiveDocumentStyle === true
+      ? (expectedSourceLabel ?? label)
+      : label
     const expectedParts = parseDecimalParts(engineLabel)
     const scopeKey = expectedParts.length > 1 ? expectedParts.slice(0, -1).join('.') : ''
     let validation = validateHeadingSourceNumber({
@@ -424,6 +437,7 @@ export function planHeadingNumberPersistence(
       identity: item.identity,
       title: scan.title,
       label,
+      writeLabel,
       labelGap,
       detected,
       extra: scan.extra,
@@ -500,6 +514,8 @@ interface DecideInput {  heading: SourceHeadingLine
   identity: string
   title: string
   label: string
+  /** Label written into the Markdown (document grammar in export copies). */
+  writeLabel: string
   labelGap: string
   detected: ExistingHeadingNumber | null
   extra: ExistingHeadingNumber[]
@@ -510,7 +526,7 @@ interface DecideInput {  heading: SourceHeadingLine
 }
 
 function decideHeadingAction(input: DecideInput): PlannedHeadingNumber {
-  const { heading, identity, label, labelGap, detected, previous, options } = input
+  const { heading, identity, label, writeLabel, labelGap, detected, previous, options } = input
   const invalidSource = input.validation.status === 'MISMATCH'
   const projectionNumber = detected ? null : (label !== '' ? label : null)
   const base = {
@@ -534,8 +550,8 @@ function decideHeadingAction(input: DecideInput): PlannedHeadingNumber {
   const managed = isManagedPrefix(detected, previous)
   const canRewrite = (detected === null || managed || isRewritableHeadingNumber(detected))
     && input.extra.every(isRewritableHeadingNumber)
-  const sep = label === '' ? '' : (labelGap === 'space' ? ' ' : '')
-  const withNumber = `${heading.marker}${label}${sep}${input.title}`
+  const sep = writeLabel === '' ? '' : (labelGap === 'space' ? ' ' : '')
+  const withNumber = `${heading.marker}${writeLabel}${sep}${input.title}`
   const withoutNumber = `${heading.marker}${input.title}`
 
   const keep = (ownership: HeadingNumberOwnership, action: HeadingNumberAction = 'skip') => ({

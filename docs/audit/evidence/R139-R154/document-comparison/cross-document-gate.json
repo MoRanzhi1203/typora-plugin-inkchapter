@@ -1,6 +1,6 @@
 {
   "schema": "inkchapter.cross-document-gate/v1",
-  "finishedAt": "2026-12-03T12:49:45.300Z",
+  "finishedAt": "2026-12-05T02:01:13.774Z",
   "evidenceDir": "docs/audit/evidence/R139-R154/document-comparison",
   "verdict": "PASS",
   "gates": {

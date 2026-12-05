@@ -82,6 +82,11 @@ import {
   type ObjectNumberSyncResult,
 } from './heading-numbering/object-number-persistence-service'
 import { migrateObjectNumberingConfig } from './heading-numbering/object-numbering-settings'
+import {
+  adaptObjectNumberingConfigsFromSource,
+  type ObjectNumberingFormatExplicit,
+} from './heading-numbering/object-numbering-format-adaptation'
+import type { ObjectNumberingConfigs } from './heading-numbering/object-number-persistence'
 import { formatNumberingConflictSummary } from './heading-numbering/heading-number-conflict-check'
 
 import { CaptionService } from './heading-numbering/caption-service'
@@ -1362,6 +1367,67 @@ export default class extends Plugin<InkChapterSettings> {
     Notice.error(`墨章：${(result.detail ?? '').replace(/^[A-Z_]+:/, '') || '对象编号同步失败'}`)
   }
 
+  private effectiveObjectNumberingCache: {
+    markdown: string
+    captionRef: unknown
+    formulaRef: unknown
+    configs: ObjectNumberingConfigs
+  } | null = null
+
+  /**
+   * The ONE effective Figure/Table/Code/Formula numbering config.
+   *
+   * Priority per object kind (never "the whole caption object exists"):
+   *   explicit user format > document's own reliable source format > global
+   *   default > built-in default.
+   *
+   * A default-filled caption config is NOT an explicit choice, so a document
+   * whose source captions already use `图 1-1` keeps that format even when the
+   * global preset is `global`. Runtime projections are never evidence — the
+   * detector reads the Markdown source only.
+   */
+  private resolveEffectiveObjectNumberingConfigs(): ObjectNumberingConfigs {
+    const rawCaption = this.settings.get('caption' as keyof InkChapterSettings) as
+      { types?: Record<string, unknown> } | null | undefined
+    const rawFormula = this.settings.get('captionFormula' as keyof InkChapterSettings) as unknown
+    const base: ObjectNumberingConfigs = {
+      figure: migrateObjectNumberingConfig('figure', rawCaption?.types?.figure),
+      table: migrateObjectNumberingConfig('table', rawCaption?.types?.table),
+      code: migrateObjectNumberingConfig('code', rawCaption?.types?.code),
+      formula: migrateObjectNumberingConfig('formula', rawFormula),
+    }
+    let markdown = ''
+    try { markdown = editor.getMarkdown() } catch { markdown = '' }
+    const cache = this.effectiveObjectNumberingCache
+    if (cache && cache.markdown === markdown && cache.captionRef === rawCaption && cache.formulaRef === rawFormula) {
+      return cache.configs
+    }
+    const explicit: ObjectNumberingFormatExplicit = {
+      figure: this.hasExplicitObjectNumberingFormat('figure', rawCaption?.types?.figure),
+      table: this.hasExplicitObjectNumberingFormat('table', rawCaption?.types?.table),
+      code: this.hasExplicitObjectNumberingFormat('code', rawCaption?.types?.code),
+      formula: this.hasExplicitObjectNumberingFormat('formula', rawFormula),
+    }
+    const adapted = adaptObjectNumberingConfigsFromSource(base, markdown, explicit)
+    this.effectiveObjectNumberingCache = { markdown, captionRef: rawCaption, formulaRef: rawFormula, configs: adapted.configs }
+    return adapted.configs
+  }
+
+  /** Was THIS kind's numbering format explicitly chosen by the user? */
+  private hasExplicitObjectNumberingFormat(kind: 'figure' | 'table' | 'code' | 'formula', raw: unknown): boolean {
+    if (raw == null || typeof raw !== 'object') return false
+    const value = raw as Record<string, unknown>
+    const has = (key: string): boolean => Object.prototype.hasOwnProperty.call(value, key)
+    if (value.scope != null) return true
+    if (has('preset')) return true
+    const defaultTemplate = kind === 'formula' ? '({n})' : '{n}'
+    if (has('template') && typeof value.template === 'string'
+      && value.template.trim() !== '' && value.template !== defaultTemplate) return true
+    if (has('numberingMode') && value.numberingMode !== 'continuous') return true
+    if (has('numbering') && value.numbering !== 'continuous') return true
+    return false
+  }
+
   /**
    * R10 — render-layer dedupe for object captions. In SOURCE persistence mode
    * the Markdown already carries the caption text, so the caption service must
@@ -1837,17 +1903,8 @@ export default class extends Plugin<InkChapterSettings> {
           ?? DEFAULT_SETTINGS.headingNumberingScopes!.globalDefault,
         getSourceOverrideEntries: () => this.numberingService?.getSourceOverrideSnapshot()
           ?? { entries: [], counterPolicy: 'skip' },
-        getObjectNumberingConfigs: () => {
-          const captionCfg = this.settings.get('caption' as keyof InkChapterSettings) as
-            { types?: Record<string, unknown> } | null | undefined
-          const formulaCfg = this.settings.get('captionFormula' as keyof InkChapterSettings)
-          return {
-            figure: migrateObjectNumberingConfig('figure', captionCfg?.types?.figure),
-            table: migrateObjectNumberingConfig('table', captionCfg?.types?.table),
-            code: migrateObjectNumberingConfig('code', captionCfg?.types?.code),
-            formula: migrateObjectNumberingConfig('formula', formulaCfg),
-          }
-        },
+        getObjectNumberingConfigs: () => this.resolveEffectiveObjectNumberingConfigs(),
+        shouldUseAdaptiveDocumentStyle: () => this.numberingService?.isAdaptiveDocumentStyleActive() ?? false,
         getActiveFilePath: () => this.app.workspace.activeFile ?? null,
         reloadContentPreservingUndo: (markdown: string) => {
           File.reloadContent(markdown, false, false, false, true)
@@ -1901,6 +1958,9 @@ export default class extends Plugin<InkChapterSettings> {
         },
         getEditorRoot: () => document.getElementById('write') as HTMLElement | null,
         getHeadingNumberingSnapshot: () => this.numberingService?.getCurrentHeadingNumberingSnapshot() ?? null,
+        // ONE effective object-format authority (document inference included),
+        // shared by rendering, diagnostics and export copies.
+        getEffectiveObjectNumberingConfigs: () => this.resolveEffectiveObjectNumberingConfigs(),
         resolvePrecedingSemanticHeading: (target) => this.numberingService?.resolvePrecedingSemanticHeading(target) ?? null,
         resolvePrecedingSemanticHeadingBatch: (targets) => this.numberingService?.resolvePrecedingSemanticHeadingBatch(targets) ?? targets.map(() => ({ bound: false as const, reason: 'NO_SERVICE' })),
         getHeadingBindingGeneration: () => this.numberingService?.getHeadingBindingGeneration() ?? 0,
