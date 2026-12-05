@@ -104,6 +104,7 @@ import * as os from 'os'
 import * as crypto from 'crypto'
 import { INKCHAPTER_BUILD_ID, RUNTIME_GATE_REVISION } from './heading-numbering/paragraph-indent-forensic'
 import { initializeForensicSink, isRuntimeAuditSinkRequested, shutdownForensicSink, emitRuntimeAudit } from './runtime/forensic-log-sink'
+import { pruneWindowReceipts } from './runtime/window-receipt-retention'
 import {
   INKCHAPTER_PLUGIN_ID,
   buildInkChapterGlobalLoadAudit,
@@ -4895,6 +4896,8 @@ export default class extends Plugin<InkChapterSettings> {
             }, null, 2),
             'utf8',
           )
+          // Bounded retention: one receipt per renderer accumulates forever.
+          pruneWindowReceipts(windowRuntimeDir)
         } catch { /* observability only */ }
         // ENTER→BLANK ECHO GUARD (plan ②) — publish the evidence directory so the
         // targeted DOM-write call-stack tracer can persist its DIRECT evidence to

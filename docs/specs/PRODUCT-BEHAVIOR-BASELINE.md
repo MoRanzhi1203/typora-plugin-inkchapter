@@ -311,6 +311,8 @@ GitHub 中仍然可读。仅渲染模式的编号明确依赖插件。
 - 每个渲染器额外写入 `.typora/window-runtime/<rendererId>.json`，包含
   `rendererId`、`initializationCount`、`documentTitle`、`href`、`activeFilePath`、
   `mainJsSha256`、`loadSource`、`loadedAt`。
+- 每窗口回执按「保留最新 40 份 + 仅删除超过 24 小时未更新」修剪，避免无限累积；
+  仍在运行的窗口回执不会被删除，跨窗口一致性门禁口径不变。
 - 交付门禁要求：所有现存窗口的 `mainJsSha256` 必须等于部署构建；任一窗口不一致
   即 `CROSS_WINDOW_INCONSISTENCY_COUNT > 0`，判定 FAIL。
 - 磁盘 `dist/main.js` 哈希一致不代表运行中的窗口执行同一构建；必须以窗口回执为准。
