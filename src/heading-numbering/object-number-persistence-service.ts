@@ -77,6 +77,8 @@ export interface ObjectNumberSyncResult {
   detail?: string
   patchCount: number
   stats: ObjectNumberPlanStats | null
+  /** Present when a combined save transaction plans without writing. */
+  nextMarkdown?: string
 }
 
 export interface ObjectNumberExportResult extends ObjectNumberSyncResult {
@@ -174,6 +176,13 @@ export class ObjectNumberPersistenceService {
 
   getLastResult(): ObjectNumberSyncResult | null {
     return this.lastResult
+  }
+
+  /** R10 combined-save transaction: record the final Markdown written once. */
+  markCommitted(markdown: string): void {
+    this.lastWrittenHash = hashMarkdown(markdown)
+    this.lastSignature = computeObjectStructureSignature(markdown)
+    this.notifyListeners()
   }
 
   // ── planning ───────────────────────────────────────────
@@ -394,9 +403,13 @@ export class ObjectNumberPersistenceService {
     return result
   }
 
-  runSync(reason: string, modeOverride?: ObjectNumberStorageMode): ObjectNumberSyncResult {
+  runSync(
+    reason: string,
+    modeOverride?: ObjectNumberStorageMode,
+    options?: { markdown?: string; write?: boolean },
+  ): ObjectNumberSyncResult {
     if (this.writing) return this.skipped(reason, 'WRITE_IN_PROGRESS', '正在写入编号，已跳过')
-    const markdown = this.deps.getMarkdown()
+    const markdown = options?.markdown ?? this.deps.getMarkdown()
     if (markdown == null) return this.skipped(reason, 'NO_MARKDOWN', '无法读取当前文档')
     const settings = this.getSettings()
     const mode = modeOverride ?? settings.storageMode
@@ -424,6 +437,21 @@ export class ObjectNumberPersistenceService {
         reason,
         patchCount: 0,
         stats: plan.stats,
+      }
+      this.lastResult = result
+      return { ...result, ...(options?.write === false ? { nextMarkdown: markdown } : {}) }
+    }
+    if (options?.write === false) {
+      // Combined save transaction: one Ctrl+S plans heading + objects and writes
+      // the merged Markdown exactly once.
+      const result: ObjectNumberSyncResult = {
+        ok: true,
+        status: 'APPLIED',
+        reason,
+        detail: `已计划 ${plan.edits.length} 处对象编号/题注`,
+        patchCount: plan.edits.length,
+        stats: plan.stats,
+        nextMarkdown: plan.nextMarkdown,
       }
       this.lastResult = result
       return result

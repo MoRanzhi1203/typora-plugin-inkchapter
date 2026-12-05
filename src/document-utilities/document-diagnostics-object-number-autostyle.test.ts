@@ -81,4 +81,43 @@ describe('R10 AutoStyle diagnostics', () => {
       { kind: 'table', line: 41, detected: '7-7', expected: '2-1' },
     ])
   })
+
+  it('associates the standalone formula number and tag, then validates each', () => {
+    const markdown = fs.readFileSync(FIXTURE, 'utf8').replace(/^\uFEFF/, '')
+    const base = defaultObjectNumberingSettings().types
+    const scope = { resetLevel: 2 as const, prefixLevel: 2 as const, style: 'dash' as const, missingLevelPolicy: 'nearest-ancestor' as const }
+    const configs: ObjectNumberingConfigs = {
+      figure: { ...base.figure, preset: 'chapter-dash', scope },
+      table: { ...base.table, preset: 'chapter-dash', scope },
+      code: { ...base.code, preset: 'chapter-dash', scope },
+      formula: { ...base.formula, enabled: true, preset: 'chapter-dash', scope },
+    }
+    const diagnostics = computeObjectNumberDiagnosticFacts({
+      markdown,
+      documentKey: 'doc:autostyle-formula',
+      facts: {
+        enabled: true,
+        storageMode: 'render',
+        policy: 'detect-only',
+        dedupeProjectedNumbers: true,
+        headingSettings: headingSettings(),
+        overrideEntries: [],
+        counterPolicy: 'skip',
+        configs,
+        ownership: {},
+      },
+    })
+    const formulaDiagnostics = diagnostics
+      .filter(d => d.category === 'formula')
+      .map(d => ({
+        line: d.metadata?.['captionLine'],
+        detected: d.metadata?.['detectedNumber'],
+        expected: d.metadata?.['expectedNumber'],
+      }))
+    // First chapter: standalone `（9-9）` → 1-1; second chapter: `\tag{9-9}` → 2-1.
+    expect(formulaDiagnostics).toEqual([
+      { line: 33, detected: '9-9', expected: '1-1' },
+      { line: 58, detected: '9-9', expected: '2-1' },
+    ])
+  })
 })

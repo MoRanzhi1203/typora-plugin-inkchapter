@@ -2808,6 +2808,21 @@ body.typora-sourceview-on #write p[data-inkchapter-indent-marker]::after {
   pointer-events: auto;
   cursor: context-menu;
 }
+// Real Markdown captions get the SAME typography tokens (never the projection
+// class: the adapter must not treat a source paragraph as a generated caption).
+#write .inkchapter-source-caption {
+  font-family: var(--inkchapter-object-caption-font-family);
+  font-size: var(--inkchapter-object-caption-font-size);
+  font-weight: var(--inkchapter-object-caption-font-weight);
+  font-style: var(--inkchapter-object-caption-font-style);
+  line-height: var(--inkchapter-object-caption-line-height);
+  color: var(--inkchapter-object-caption-color);
+  letter-spacing: var(--inkchapter-object-caption-letter-spacing);
+}
+#write .inkchapter-source-caption-table,
+#write .inkchapter-source-caption-figure { text-align: center; }
+#write .inkchapter-source-caption-code { text-align: left; }
+
 // Object-specific LAYOUT only — typography is shared via the tokens above.
 #write .inkchapter-caption-table { text-align: center; }
 #write .inkchapter-caption-figure { text-align: center; }

@@ -70,6 +70,12 @@ const CAPTION_CLASS = 'inkchapter-caption'
 const CAPTION_ATTR = 'data-inkchapter-caption'
 /** Marks a REAL source caption paragraph styled with the shared typography. */
 const SOURCE_CAPTION_ATTR = 'data-inkchapter-source-caption'
+/**
+ * A DISTINCT class (never CAPTION_CLASS): the adapter matches projections by
+ * `data-inkchapter-caption-id`, and treating a real Markdown paragraph as a
+ * projection could rewrite the user's source number.
+ */
+const SOURCE_CAPTION_CLASS = 'inkchapter-source-caption'
 const CAPTION_ID_ATTR = 'data-inkchapter-caption-id'
 const CAPTION_TYPE_ATTR = 'data-inkchapter-caption-type'
 const CAPTION_TITLE_ATTR = 'data-inkchapter-caption-title'
@@ -1079,14 +1085,14 @@ export class CaptionDomAdapter {
       if (disabledTypes?.has(item.target.type)) continue
       const el = this.findSourceCaptionParagraph(item.target, item.position)
       if (!el) continue
-      el.classList.add(CAPTION_CLASS, `${CAPTION_CLASS}-${item.target.type}`)
+      el.classList.add(SOURCE_CAPTION_CLASS, `${SOURCE_CAPTION_CLASS}-${item.target.type}`)
       el.setAttribute(SOURCE_CAPTION_ATTR, 'true')
       next.add(el)
     }
     for (const el of this.sourceCaptionEls) {
       if (next.has(el)) continue
-      el.classList.remove(CAPTION_CLASS)
-      for (const type of ['table', 'figure', 'code'] as const) el.classList.remove(`${CAPTION_CLASS}-${type}`)
+      el.classList.remove(SOURCE_CAPTION_CLASS)
+      for (const type of ['table', 'figure', 'code'] as const) el.classList.remove(`${SOURCE_CAPTION_CLASS}-${type}`)
       el.removeAttribute(SOURCE_CAPTION_ATTR)
     }
     this.sourceCaptionEls = next
@@ -1094,8 +1100,8 @@ export class CaptionDomAdapter {
 
   private clearSourceCaptionDecorations(): void {
     for (const el of this.sourceCaptionEls) {
-      el.classList.remove(CAPTION_CLASS)
-      for (const type of ['table', 'figure', 'code'] as const) el.classList.remove(`${CAPTION_CLASS}-${type}`)
+      el.classList.remove(SOURCE_CAPTION_CLASS)
+      for (const type of ['table', 'figure', 'code'] as const) el.classList.remove(`${SOURCE_CAPTION_CLASS}-${type}`)
       el.removeAttribute(SOURCE_CAPTION_ATTR)
     }
     this.sourceCaptionEls = new Set()

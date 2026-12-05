@@ -58,6 +58,11 @@ export interface NumberingPersistenceDeps {
     counterPolicy: UnnumberedCounterPolicy
   }
   getActiveFilePath?: () => string | null
+  /**
+   * Source writes must use the SAME visible heading grammar as the editor
+   * (`第一章`), never the plugin-style engine label (`1.`).
+   */
+  shouldUseAdaptiveDocumentStyle?: () => boolean
   reloadContentPreservingUndo?: (markdown: string) => void
   reloadContent?: (markdown: string) => void
   /** R04 — invalidate stale heading projections after an authoritative write. */
@@ -81,6 +86,8 @@ export interface NumberingSyncResult {
   patchCount: number
   stats: HeadingNumberPlanStats | null
   conflicts: NumberingConflictReport | null
+  /** Present when a combined save transaction plans without writing. */
+  nextMarkdown?: string
 }
 
 export interface NumberingExportResult extends NumberingSyncResult {
@@ -234,6 +241,17 @@ export class NumberingPersistenceService {
 
   getLastResult(): NumberingSyncResult | null {
     return this.lastResult
+  }
+
+  /**
+   * R10 combined-save transaction: record the FINAL Markdown that was written
+   * once for both heading and object patches, so the write-state surface does
+   * not report a stale pending write.
+   */
+  markCommitted(markdown: string): void {
+    this.lastWrittenHash = hashMarkdown(markdown)
+    this.lastSignature = computeHeadingStructureSignature(markdown)
+    this.lastFailure = null
   }
 
   // ── planning / preview ─────────────────────────────────
@@ -589,12 +607,14 @@ export class NumberingPersistenceService {
       return { ...this.skipped('command-export', 'NO_MARKDOWN', '无法读取当前文档'), markdown: null, fileName: null }
     }
     const overrides = this.deps.getSourceOverrideEntries()
+    // §18 — export copies fill MISSING numbers and preserve real source numbers.
     const plan = planHeadingNumberPersistence(markdown, this.deps.getHeadingSettings(), {
       mode: 'export',
-      policy: 'adopt',
+      policy: 'preserve',
       ownership: getDocumentOwnership(this.getConfig(), this.deps.getDocumentKey()),
       overrideEntries: overrides.entries,
       counterPolicy: overrides.counterPolicy,
+      adaptiveDocumentStyle: this.deps.shouldUseAdaptiveDocumentStyle?.() === true,
     })
     const fileName = this.resolveExportFileName()
     const written = this.deps.writeExportFile?.(fileName, plan.nextMarkdown) ?? null
@@ -631,9 +651,10 @@ export class NumberingPersistenceService {
     reason: string,
     modeOverride?: 'source',
     policyOverride?: ExistingHeadingNumberPolicy,
+    options?: { markdown?: string; write?: boolean },
   ): NumberingSyncResult {
     if (this.writing) return this.skipped(reason, 'WRITE_IN_PROGRESS', '正在写入编号，已跳过')
-    const markdown = this.deps.getMarkdown()
+    const markdown = options?.markdown ?? this.deps.getMarkdown()
     if (markdown == null) return this.skipped(reason, 'NO_MARKDOWN', '无法读取当前文档')
     const settings = this.getSettings()
     const mode = modeOverride ?? settings.storageMode
@@ -656,6 +677,8 @@ export class NumberingPersistenceService {
       // wrong number instead of overwriting it; explicit commands still repair.
       autoRepairMismatch: !AUTOMATIC_SYNC_REASONS.has(reason)
         || settings.existingNumberPolicy !== 'adaptive',
+      // Write missing numbers in the document's own grammar (`第一章`).
+      adaptiveDocumentStyle: this.deps.shouldUseAdaptiveDocumentStyle?.() === true,
     })
     this.persistOwnership(documentKey, plan)
 
@@ -668,6 +691,23 @@ export class NumberingPersistenceService {
         patchCount: 0,
         stats: plan.stats,
         conflicts: null,
+        ...(options?.write === false ? { nextMarkdown: markdown } : {}),
+      }
+      this.lastResult = result
+      return result
+    }
+    if (options?.write === false) {
+      // Combined save transaction: the caller writes BOTH heading and object
+      // patches once, so one Ctrl+S can never discard the other service's work.
+      const result: NumberingSyncResult = {
+        ok: true,
+        status: 'APPLIED',
+        reason,
+        detail: `已计划 ${plan.patches.length} 个标题编号`,
+        patchCount: plan.patches.length,
+        stats: plan.stats,
+        conflicts: null,
+        nextMarkdown: plan.nextMarkdown,
       }
       this.lastResult = result
       return result

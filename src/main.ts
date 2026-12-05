@@ -1429,6 +1429,81 @@ export default class extends Plugin<InkChapterSettings> {
   }
 
   /**
+   * ONE Ctrl+S transaction for BOTH persistence services.
+   *
+   * Order matters: heading numbers are planned first (so objects see the real
+   * chapter structure), then object captions on that result, then a SINGLE
+   * `File.reloadContent`. Independent listeners previously wrote the whole
+   * buffer one after the other and the last writer discarded the other's edits.
+   */
+  private handlePersistenceSave(): void {
+    const numbering = this.numberingPersistence
+    const objects = this.objectNumberingPersistence
+    if (!numbering && !objects) return
+    if (this.readDocumentBinding().mismatch) return
+    let markdown = ''
+    try { markdown = editor.getMarkdown() } catch { return }
+    if (markdown === '') return
+    let next = markdown
+    let headingApplied = false
+    let objectApplied = false
+    try {
+      if (numbering) {
+        const settings = numbering.getSettings()
+        if (settings.storageMode === 'source' && settings.syncTiming === 'save') {
+          const result = numbering.runSync('save', 'source', undefined, { markdown: next, write: false })
+          emitRuntimeAudit('COMBINED-SAVE-HEADING', {
+            status: result.status,
+            reason: result.reason,
+            patchCount: result.patchCount,
+            hasNext: result.nextMarkdown != null,
+          })
+          if (result.status === 'APPLIED' && result.nextMarkdown != null) {
+            next = result.nextMarkdown
+            headingApplied = true
+          }
+        }
+      }
+      if (objects) {
+        const settings = objects.getSettings()
+        emitRuntimeAudit('COMBINED-SAVE-OBJECT-SETTINGS', {
+          storageMode: settings.storageMode,
+          policy: settings.existingCaptionPolicy,
+          syncTiming: settings.syncTiming,
+        })
+        if (settings.storageMode === 'source' && settings.syncTiming === 'save') {
+          const result = objects.runSync('save-object', 'source', { markdown: next, write: false })
+          emitRuntimeAudit('COMBINED-SAVE-OBJECT', {
+            status: result.status,
+            reason: result.reason,
+            patchCount: result.patchCount,
+            hasNext: result.nextMarkdown != null,
+          })
+          if (result.status === 'APPLIED' && result.nextMarkdown != null) {
+            next = result.nextMarkdown
+            objectApplied = true
+          }
+        }
+      }
+      emitRuntimeAudit('COMBINED-SAVE-DECISION', { headingApplied, objectApplied })
+      if (!headingApplied && !objectApplied) return
+      // Re-check the binding immediately before the real write.
+      if (this.readDocumentBinding().mismatch) return
+      File.reloadContent(next, false, false, false, true)
+      numbering?.markCommitted(next)
+      objects?.markCommitted(next)
+      this.numberingService?.reconcileAfterSourceWrite()
+      this.documentUtilities?.requestDiagnosticsRefresh?.('COMBINED_SAVE_WRITTEN')
+      setTimeout(() => {
+        try { this.numberingService?.reconcileAfterSourceWrite() } catch { /* disposed */ }
+        try { this.documentUtilities?.requestDiagnosticsRefresh?.('COMBINED_SAVE_SETTLED') } catch { /* disposed */ }
+      }, 350)
+    } catch (e) {
+      console.error('[InkChapter] 保存时编号持久化失败', e)
+    }
+  }
+
+  /**
    * R10 — render-layer dedupe for object captions. In SOURCE persistence mode
    * the Markdown already carries the caption text, so the caption service must
    * not project a second one. The RAW settings stay untouched (the persistence
@@ -1839,6 +1914,7 @@ export default class extends Plugin<InkChapterSettings> {
           ?? DEFAULT_SETTINGS.headingNumberingScopes!.globalDefault,
         getSourceOverrideEntries: () => this.numberingService?.getSourceOverrideSnapshot()
           ?? { entries: [], counterPolicy: 'skip' },
+        shouldUseAdaptiveDocumentStyle: () => this.numberingService?.isAdaptiveDocumentStyleActive() ?? false,
         getActiveFilePath: () => this.app.workspace.activeFile ?? null,
         reloadContentPreservingUndo: (markdown: string) => {
           File.reloadContent(markdown, false, false, false, true)
@@ -1876,7 +1952,7 @@ export default class extends Plugin<InkChapterSettings> {
           else Notice.info(`墨章：${message}`)
         },
         onEditorEdit: (listener) => this.app.features.markdownEditor.on('edit' as never, listener as never),
-        onBeforeSave: (listener) => this.app.workspace.on('file:will-save' as never, listener as never),
+        // ONE combined save transaction (see handlePersistenceSave).
         onDocumentSwitch: (listener) => {
           const disposeOpen = this.app.workspace.on('file:open' as never, listener as never)
           const disposeLeaf = this.app.workspace.on('active-leaf:change' as never, listener as never)
@@ -1924,7 +2000,6 @@ export default class extends Plugin<InkChapterSettings> {
           else Notice.info(`墨章：${message}`)
         },
         onEditorEdit: (listener) => this.app.features.markdownEditor.on('edit' as never, listener as never),
-        onBeforeSave: (listener) => this.app.workspace.on('file:will-save' as never, listener as never),
         onDocumentSwitch: (listener) => {
           const disposeOpen = this.app.workspace.on('file:open' as never, listener as never)
           const disposeLeaf = this.app.workspace.on('active-leaf:change' as never, listener as never)
@@ -1941,6 +2016,11 @@ export default class extends Plugin<InkChapterSettings> {
       objectPersistence.start()
       this.register(() => objectPersistence.dispose())
       this.objectNumberingPersistence = objectPersistence
+      // ONE save transaction: heading + object numbering must write the MERGED
+      // Markdown exactly once. Independent `file:will-save` listeners can run in
+      // LIFO order and each rewrite the whole buffer, so the later one used to
+      // discard the other service's captions.
+      this.register(this.app.workspace.on('file:will-save' as never, (() => this.handlePersistenceSave()) as never))
     } catch (e) {
       console.error('[InkChapter] 对象编号持久化服务初始化失败，图表代码公式编号不可用', e)
     }

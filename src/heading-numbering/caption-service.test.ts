@@ -301,8 +301,9 @@ describe('CaptionService orchestration', () => {
     flushScheduler(svc)
     services.push(svc)
 
-    expect(sourceCaption.classList.contains('inkchapter-caption')).toBe(true)
-    expect(sourceCaption.classList.contains('inkchapter-caption-figure')).toBe(true)
+    expect(sourceCaption.classList.contains('inkchapter-source-caption')).toBe(true)
+    expect(sourceCaption.classList.contains('inkchapter-source-caption-figure')).toBe(true)
+    expect(sourceCaption.classList.contains('inkchapter-caption')).toBe(false)
     expect(sourceCaption.getAttribute('data-inkchapter-source-caption')).toBe('true')
     // The real source text is never rewritten or duplicated.
     expect(sourceCaption.textContent).toBe('图 9-9 系统架构图')
