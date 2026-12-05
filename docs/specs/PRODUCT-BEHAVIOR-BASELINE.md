@@ -357,11 +357,10 @@ GitHub 中仍然可读。仅渲染模式的编号明确依赖插件。
 - PDF（Typora 原生导出）：`persisted-source.pdf`，2 页；文本提取确认包含
   `第一章` / `第二章`、`图 9-9`、`图 1-2`、`表 1-1`、`代码 1-1`、`（9-9）`、
   `图 2-1`、`表 7-7`、`代码 2-1`、`（2-2）` 及两张表格内容。
-- Word (.docx)：Typora 原生 Word 导出依赖 Pandoc，本机未安装且导出无产物；
-  因此使用同一 `persisted-source.md` 通过 `python-docx` 生成等价 DOCX
-  （非 Typora 原生路径）。实测 22 段、2 张表，上述标题/题注/编号全部存在，
-  `word/document.xml` 不含 `w:numPr`（无 Word 自动多级编号），不存在
-  `第一章` 重复。
+- Word (.docx)：Typora 原生「导出 → Word (.docx)」生成（Pandoc 3.2 已安装于
+  `C:\Program Files\Pandoc`，需在宿主进程 PATH 中可见）。实测 22 段、2 张表，
+  上述标题/题注/编号全部存在，`word/document.xml` 不含 `w:numPr`
+  （无 Word 自动多级编号），不存在 `第一章` 重复。
 - 未在无墨章 Typora、VS Code、Obsidian、Pandoc、Word 模板环境中实测的项目，
   统一记为 `NOT_VERIFIED`，不写成通过。
 
