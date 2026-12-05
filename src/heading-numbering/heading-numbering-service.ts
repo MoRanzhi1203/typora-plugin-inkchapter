@@ -2213,6 +2213,19 @@ export class HeadingNumberingService {
     return deepCloneSettings(this.docContext.effectiveSettings)
   }
 
+  /**
+   * Read-only: is the CURRENT document rendering its headings in the document's
+   * own detected grammar (adaptive) rather than the plugin style? Export copies
+   * consume this so they write the SAME visible grammar (`第一章`) the user sees.
+   */
+  isAdaptiveDocumentStyleActive(): boolean {
+    try {
+      return this.isAdaptiveDocumentStyleEnabled()
+    } catch {
+      return false
+    }
+  }
+
   /** Get current settings source ('global' or 'document'). */
   getSettingsSource(): 'global' | 'document' {
     return this.docContext.source

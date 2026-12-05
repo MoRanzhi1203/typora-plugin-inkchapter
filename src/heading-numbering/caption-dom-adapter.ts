@@ -68,6 +68,8 @@ export interface CaptionTarget {
 
 const CAPTION_CLASS = 'inkchapter-caption'
 const CAPTION_ATTR = 'data-inkchapter-caption'
+/** Marks a REAL source caption paragraph styled with the shared typography. */
+const SOURCE_CAPTION_ATTR = 'data-inkchapter-source-caption'
 const CAPTION_ID_ATTR = 'data-inkchapter-caption-id'
 const CAPTION_TYPE_ATTR = 'data-inkchapter-caption-type'
 const CAPTION_TITLE_ATTR = 'data-inkchapter-caption-title'
@@ -1049,12 +1051,73 @@ export class CaptionDomAdapter {
 
   /** Remove all caption projections from the editor. */
   clearAllCaptions(): void {
+    this.clearSourceCaptionDecorations()
     const root = this.getEditorRoot()
     if (!root) return
     root.querySelectorAll<HTMLElement>(`[${CAPTION_ID_ATTR}]`).forEach(el => {
       if (this.isCodeCaptionHost(el)) this.clearCodeCaptionHost(el)
       else el.remove()
     })
+  }
+
+  /** Source caption paragraphs currently carrying the shared typography. */
+  private sourceCaptionEls = new Set<HTMLElement>()
+
+  /**
+   * ONE typography authority for BOTH kinds of caption: an EXISTING Markdown
+   * caption paragraph receives the same classes as a generated caption, so a
+   * source `图 9-9 系统架构图` and a generated `图 1-2 处理流程` render with the
+   * same font/size/alignment. The text is never changed and no second caption
+   * node is created.
+   */
+  decorateSourceCaptions(
+    items: readonly { target: CaptionTarget; position: 'above' | 'below' }[],
+    disabledTypes?: ReadonlySet<CaptionTargetType>,
+  ): void {
+    const next = new Set<HTMLElement>()
+    for (const item of items) {
+      if (disabledTypes?.has(item.target.type)) continue
+      const el = this.findSourceCaptionParagraph(item.target, item.position)
+      if (!el) continue
+      el.classList.add(CAPTION_CLASS, `${CAPTION_CLASS}-${item.target.type}`)
+      el.setAttribute(SOURCE_CAPTION_ATTR, 'true')
+      next.add(el)
+    }
+    for (const el of this.sourceCaptionEls) {
+      if (next.has(el)) continue
+      el.classList.remove(CAPTION_CLASS)
+      for (const type of ['table', 'figure', 'code'] as const) el.classList.remove(`${CAPTION_CLASS}-${type}`)
+      el.removeAttribute(SOURCE_CAPTION_ATTR)
+    }
+    this.sourceCaptionEls = next
+  }
+
+  private clearSourceCaptionDecorations(): void {
+    for (const el of this.sourceCaptionEls) {
+      el.classList.remove(CAPTION_CLASS)
+      for (const type of ['table', 'figure', 'code'] as const) el.classList.remove(`${CAPTION_CLASS}-${type}`)
+      el.removeAttribute(SOURCE_CAPTION_ATTR)
+    }
+    this.sourceCaptionEls = new Set()
+  }
+
+  /** Locate the standalone source caption paragraph adjacent to a target. */
+  private findSourceCaptionParagraph(target: CaptionTarget, position: 'above' | 'below'): HTMLElement | null {
+    const host = target.type === 'figure'
+      ? (target.root.closest('p') ?? target.root)
+      : target.root
+    const prefix = target.type === 'figure' ? '图' : target.type === 'table' ? '表' : '代码'
+    const candidates: Array<Element | null> = position === 'above'
+      ? [previousElementSibling(host), host.parentElement ? previousElementSibling(host.parentElement) : null]
+      : [nextElementSibling(host), host.parentElement ? nextElementSibling(host.parentElement) : null]
+    for (const candidate of candidates) {
+      if (!(candidate instanceof HTMLElement) || candidate.tagName !== 'P') continue
+      const text = (candidate.textContent ?? '').trim()
+      if (!text.startsWith(prefix)) continue
+      if (!/^[^\s]*\s*[0-9０-９]/.test(text)) continue
+      return candidate
+    }
+    return null
   }
 
   /** Remove a single caption projection by captionId. */

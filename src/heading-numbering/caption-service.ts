@@ -56,6 +56,7 @@ import {
   type ObjectNumberingType,
   type NumberingTarget,
 } from './object-numbering-engine'
+import type { ObjectNumberingConfigs } from './object-number-persistence'
 import { migrateObjectNumberingConfig } from './object-numbering-settings'
 import { FormulaNumberingAdapter, type FormulaReconcileItem, type FormulaTarget } from './formula-numbering-adapter'
 import { planFormulaSemanticNumbers, type FormulaSemanticContext, type FormulaSemanticPlanEntry } from './formula-semantic-planner'
@@ -225,6 +226,11 @@ export interface CaptionServiceContext {
   }>
   /** Phase 6: authoritative heading snapshot consumed for Figure/Table/Code numbering. */
   getHeadingNumberingSnapshot?: () => HeadingNumberingSnapshot | null
+  /**
+   * ONE effective per-kind object numbering config (document source format
+   * inference included). Rendering and diagnostics MUST share this authority.
+   */
+  getEffectiveObjectNumberingConfigs?: () => ObjectNumberingConfigs
   /** Phase 6.1: canonical identity-based nearest-preceding-heading resolver. */
   resolvePrecedingSemanticHeading?: (target: HTMLElement) => {
     documentKey: string
@@ -2589,6 +2595,13 @@ export class CaptionService {
     // canonical heading bindings once, bind ALL object targets in one forward
     // sweep with an explicit bound/unbound outcome per target.
     this.perfTracker.mark('T2')
+    // COUNTING AUTHORITY — every live object of an enabled kind participates in
+    // numbering, whether or not it already carries a source caption. Only the
+    // RENDER list (`plan`) skips objects whose caption paragraph already exists.
+    // Counting the render list alone produced `图 1` where the chapter-aware
+    // theoretical number is `图 1-2`.
+    const numberingTargets = targets.filter(t =>
+      t.type === 'table' || t.type === 'figure' || t.type === 'code')
     let batchResolved: Array<
       | {
           bound: true
@@ -2600,7 +2613,7 @@ export class CaptionService {
       | { bound: false; reason: string; candidateStableIdentity?: string }
     > | null = null
     if (this.ctx.resolvePrecedingSemanticHeadingBatch) {
-      batchResolved = this.ctx.resolvePrecedingSemanticHeadingBatch(plan.map(item => item.target.root))
+      batchResolved = this.ctx.resolvePrecedingSemanticHeadingBatch(numberingTargets.map(item => item.root))
     }
 
     // ── Phase 7R.3.7: EXPLICIT per-target semantic resolution (shared contract
@@ -2611,11 +2624,11 @@ export class CaptionService {
     //    Phase 7R.3.9: normal mode keeps this forensic VERBOSE-ONLY (large
     //    documents must not emit one record per target on every reconcile). ──
     const captionMissingIdentities: string[] = []
-    const captionResolutions: FormulaSemanticResolution[] = plan.map((item, i) => {
+    const captionResolutions: FormulaSemanticResolution[] = numberingTargets.map((item, i) => {
       const raw = batchResolved !== null
         ? batchResolved[i]
         : (() => {
-            const single = this.ctx.resolvePrecedingSemanticHeading?.(item.target.root) ?? null
+            const single = this.ctx.resolvePrecedingSemanticHeading?.(item.root) ?? null
             return single
               ? { bound: true as const, documentKey: single.documentKey, revision: single.revision, headingStableIdentity: single.headingStableIdentity, semanticState: single.semanticState }
               : { bound: false as const, reason: 'NO_PRECEDING_HEADING' }
@@ -2644,10 +2657,22 @@ export class CaptionService {
     })
     this.perfTracker.mark('T3')
 
+    // ONE effective format authority: an explicit user format, else the
+    // document's own reliable source format, else the global/built-in default.
+    // A default-filled caption config must never block `图 1-1` inference.
+    const effectiveConfigs: Record<'figure' | 'table' | 'code', ObjectNumberingConfig> = (() => {
+      const provided = this.ctx.getEffectiveObjectNumberingConfigs?.()
+      if (provided) return { figure: provided.figure, table: provided.table, code: provided.code }
+      return {
+        figure: migrateObjectNumberingConfig('figure', resolveCaptionTypeSettings(this.captionSettings, 'figure')),
+        table: migrateObjectNumberingConfig('table', resolveCaptionTypeSettings(this.captionSettings, 'table')),
+        code: migrateObjectNumberingConfig('code', resolveCaptionTypeSettings(this.captionSettings, 'code')),
+      }
+    })()
     const productionConfigs: ProductionObjectConfigs = {
-      figure: migrateObjectNumberingConfig('figure', resolveCaptionTypeSettings(this.captionSettings, 'figure')),
-      table: migrateObjectNumberingConfig('table', resolveCaptionTypeSettings(this.captionSettings, 'table')),
-      code: migrateObjectNumberingConfig('code', resolveCaptionTypeSettings(this.captionSettings, 'code')),
+      figure: effectiveConfigs.figure,
+      table: effectiveConfigs.table,
+      code: effectiveConfigs.code,
     }
 
     // ── Caption plan-set candidate coherence + ATOMIC publication ────────
@@ -2655,14 +2680,17 @@ export class CaptionService {
     // target DEFERS the whole candidate and keeps the previous COMPLETE caption
     // plan visible (projectionWrites=0). A LEGITIMATE_GLOBAL resolution (e.g.
     // genuinely before the first heading) still publishes GLOBAL.
-    const transientUnresolvedCount = captionResolutions.filter(r => r.decision === 'TRANSIENT_UNRESOLVED').length
-    const resolvedCount = captionResolutions.filter(isResolvedFormulaSemantic).length
-    const legitimateChapterFallbackCount = captionResolutions.filter(r => r.decision === 'LEGITIMATE_CHAPTER_FALLBACK').length
-    const legitimateGlobalFallbackCount = captionResolutions.filter(r => r.decision === 'LEGITIMATE_GLOBAL_FALLBACK').length
+    // A transient binding failure only blocks publication when something must
+    // actually be projected; with no render target nothing is published anyway.
+    const gateResolutions = plan.length > 0 ? captionResolutions : []
+    const transientUnresolvedCount = gateResolutions.filter(r => r.decision === 'TRANSIENT_UNRESOLVED').length
+    const resolvedCount = gateResolutions.filter(isResolvedFormulaSemantic).length
+    const legitimateChapterFallbackCount = gateResolutions.filter(r => r.decision === 'LEGITIMATE_CHAPTER_FALLBACK').length
+    const legitimateGlobalFallbackCount = gateResolutions.filter(r => r.decision === 'LEGITIMATE_GLOBAL_FALLBACK').length
     const captionDecision: CaptionCandidateCoherenceDecision =
       transientUnresolvedCount > 0 ? 'DEFER_TRANSIENT_UNRESOLVED' : 'COMPLETE'
 
-    this.emitCaptionCandidateCoherence(snapshot, plan.length, resolvedCount, legitimateChapterFallbackCount, legitimateGlobalFallbackCount, transientUnresolvedCount, captionDecision)
+    this.emitCaptionCandidateCoherence(snapshot, numberingTargets.length, resolvedCount, legitimateChapterFallbackCount, legitimateGlobalFallbackCount, transientUnresolvedCount, captionDecision)
 
     if (captionDecision !== 'COMPLETE') {
       // ── Phase 7R.3.9: bounded deferred retry state machine ──────────────
@@ -2674,7 +2702,7 @@ export class CaptionService {
       const publishedPlanCount = previous ? previous.states.length : 0
       const stateToken = this.computeCaptionStateToken(snapshot, plan)
       const reasonCounts = new Map<string, number>()
-      for (const r of captionResolutions) {
+      for (const r of gateResolutions) {
         if (r.decision !== 'TRANSIENT_UNRESOLVED') continue
         reasonCounts.set(r.reason, (reasonCounts.get(r.reason) ?? 0) + 1)
       }
@@ -2748,14 +2776,13 @@ export class CaptionService {
     this.captionDeferredRetry.markComplete()
     this.captionReconcileInitialCount++
 
-    const objectEntries: CaptionObjectEntry[] = plan.map((item, i) => {
+    const objectEntries: CaptionObjectEntry[] = numberingTargets.map((target, i) => {
       const res = captionResolutions[i]
       const resolved = res.decision !== 'TRANSIENT_UNRESOLVED'
       return {
-        stableIdentity: item.recordId ?? this.runtimeKeyForTarget(item.target, targets),
-        objectKind: item.type,
+        stableIdentity: this.runtimeKeyForTarget(target, targets),
+        objectKind: target.type as CaptionObjectEntry['objectKind'],
         precedingHeadingStableIdentity: resolved ? res.headingStableIdentity : null,
-        name: item.name,
         structureMode: snapshot?.structureMode ?? 'loose',
         strictBoundaryIdentity: resolved ? res.strictBoundaryIdentity : null,
         structuralChapterIdentity: resolved ? res.structuralChapterIdentity : null,
@@ -2768,6 +2795,17 @@ export class CaptionService {
     const desiredStates = snapshot
       ? computeProductionDesiredCaptionStates(snapshot, objectEntries, productionConfigs)
       : []
+    // Bridge results SKIP kinds whose config is disabled, so the array index is
+    // NOT the object index. Join by the stable identity of each target.
+    const desiredByIdentity = new Map(desiredStates.map(state => [state.stableIdentity, state] as const))
+    const runtimeKeyByTarget = new Map(numberingTargets.map(target => [
+      target,
+      this.runtimeKeyForTarget(target, targets),
+    ] as const))
+    const desiredByTarget = new Map(numberingTargets.map(target => [
+      target,
+      desiredByIdentity.get(runtimeKeyByTarget.get(target) ?? '') ?? undefined,
+    ] as const))
 
     // ATOMIC PUBLISH (only reached with a COMPLETE candidate).
     const previousCompleteCaptionCount = this.lastCompleteCaptionPlanSet?.states.length ?? 0
@@ -2776,8 +2814,8 @@ export class CaptionService {
       snapshotRevision: snapshot?.revision ?? -1,
       editorStructureEpoch: this.editorStructureEpochValue,
       headingBindingGeneration: this.ctx.getHeadingBindingGeneration?.() ?? this.lastHeadingBindingGeneration,
-      expectedTargetCount: plan.length,
-      resolvedTargetCount: resolvedCount,
+      expectedTargetCount: numberingTargets.length,
+      resolvedTargetCount: captionResolutions.filter(isResolvedFormulaSemantic).length,
       states: desiredStates,
     }
     // Numbering Integrity V2 §9 — publish the canonical effective-number facts
@@ -2788,15 +2826,15 @@ export class CaptionService {
       const elementNumbers = new Map<HTMLElement, ObjectEffectiveNumberFact>()
       let anyEnabled = false
       let anySection = false
-      for (let i = 0; i < plan.length; i++) {
-        const item = plan[i]
-        const state = desiredStates[i]
+      for (let i = 0; i < numberingTargets.length; i++) {
+        const item = numberingTargets[i]
+        const state = desiredByTarget.get(item)
         if (!state) continue
         const el = item.type === 'figure'
-          ? (item.target.root.tagName === 'IMG'
-            ? item.target.root
-            : item.target.root.querySelector<HTMLElement>('img'))
-          : item.target.root
+          ? (item.root.tagName === 'IMG'
+            ? item.root
+            : item.root.querySelector<HTMLElement>('img'))
+          : item.root
         if (!el) continue
         anyEnabled = true
         const isSectionScoped = state.effectiveScope === 'section' && state.sectionOrdinal != null
@@ -2826,8 +2864,11 @@ export class CaptionService {
       transientUnresolvedCount: 0,
     })
 
-    const numbered = plan.map((item, i) => {
-      const desired = desiredStates[i]
+    // Render only the planned (caption-missing) targets, but take their number
+    // from the ALL-object plan above — the counter therefore includes the
+    // objects whose source caption already exists.
+    const numbered = plan.map(item => {
+      const desired = desiredByTarget.get(item.target)
       return {
         ...item,
         number: desired?.ordinal ?? 0,
@@ -2858,6 +2899,15 @@ export class CaptionService {
       for (const t of ['table', 'figure', 'code'] as const) {
         if (!resolveCaptionTypeSettings(this.captionSettings, t).enabled) disabledTypes.add(t)
       }
+
+      // A caption that already exists in the Markdown is NOT decorated with a
+      // second node, but it must share the SAME typography as a generated one.
+      this.adapter.decorateSourceCaptions(
+        numberingTargets
+          .filter(t => this.hasSourceCaptionLine(t.type, t.ordinal))
+          .map(t => ({ target: t, position: resolveCaptionTypeSettings(this.captionSettings, t.type).position })),
+        disabledTypes,
+      )
 
       const desired: ReconcileItem[] = []
       const labelById = new Map<string, string>()
@@ -4402,10 +4452,11 @@ export class CaptionService {
 
   /** Object Numbering V2 summary for the probe (table/figure/code + formula). */
   private numberingStats(): Record<string, unknown> {
+    const effective = this.ctx.getEffectiveObjectNumberingConfigs?.()
     const configs: Record<ObjectNumberingType, ObjectNumberingConfig> = {
-      table: migrateObjectNumberingConfig('table', resolveCaptionTypeSettings(this.captionSettings, 'table')),
-      figure: migrateObjectNumberingConfig('figure', resolveCaptionTypeSettings(this.captionSettings, 'figure')),
-      code: migrateObjectNumberingConfig('code', resolveCaptionTypeSettings(this.captionSettings, 'code')),
+      table: effective?.table ?? migrateObjectNumberingConfig('table', resolveCaptionTypeSettings(this.captionSettings, 'table')),
+      figure: effective?.figure ?? migrateObjectNumberingConfig('figure', resolveCaptionTypeSettings(this.captionSettings, 'figure')),
+      code: effective?.code ?? migrateObjectNumberingConfig('code', resolveCaptionTypeSettings(this.captionSettings, 'code')),
       formula: this.formulaConfig,
     }
     const targets = this.adapter.collectTargets().filter(t => t.type === 'table' || t.type === 'figure' || t.type === 'code')
