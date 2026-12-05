@@ -350,6 +350,10 @@ GitHub 中仍然可读。仅渲染模式的编号明确依赖插件。
     **保留**用户尚未修复的错误源码编号，不静默修改真实文档。用户可对该副本
     执行任意原生导出，从而获得完整编号与题注。
 - 源码持久化模式（保存时写入）下，正常保存后原生导出即包含完整编号与题注。
+- 墨章自有 DOCX 导出：「墨章：导出带编号的 Word (.docx)」先生成
+  `*.numbered.md`，再显式解析 Pandoc（`PANDOC_PATH` → PATH → `C:\Program Files\Pandoc`
+  等常见位置）并调用 `pandoc --from=gfm+tex_math_dollars` 生成 `*.numbered.docx`。
+  该路径不依赖 Typora 进程 PATH、不修改系统环境；Pandoc 缺失或转换失败时明确提示。
 - 真实导出复验（本轮）：对已完成源码持久化的 AutoStyle 运行副本，执行一次真实
   `Ctrl+S` 后由 Typora 原生「文件 → 导出」生成 PNG 与 HTML。HTML 中确认包含
   `第一章` / `第二章`、`图 1-2`、`图 2-1`、`表 1-1`、`表 7-7`、`代码 2-1`、

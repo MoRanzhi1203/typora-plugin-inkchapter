@@ -57,6 +57,7 @@
 
 ### Added
 
+- 编号副本 DOCX 导出命令（本轮）：新增「墨章：导出带编号的 Word (.docx)」。命令先生成带编号的 Markdown 副本，再显式解析 Pandoc（`PANDOC_PATH` → PATH → `C:\Program Files\Pandoc` 等常见位置）并直接调用 `pandoc --from=gfm+tex_math_dollars` 生成 DOCX；不依赖 Typora 进程 PATH，也不修改系统环境。Pandoc 缺失或转换失败时给出明确提示。
 - 正文诊断徽章交互体系（R14）：新增 `document-diagnostic-badge-v1`（短文案 / 严重级别 / 同标题语义去重 / 稳定排序 / `+N` 聚合）、R14 徽章配色 token 与深色主题、点击定位中央检测面板、`+N` 聚焦该标题全部诊断、纯 CSS tooltip（完整说明 + `Lxx`）、`Enter`/`Space` 键盘访问与 `mousedown` 光标保护；新增 `pnpm run accept:diagnostic-badges` 真实 Typora DOM 验收（文案 / 聚合 / 点击 / 汇总 / 键盘 / 修复 / 撤销 / 内容重置）。证据见 DIAGNOSTIC_BADGE_R14_RUNTIME_ACCEPTANCE.md。
 
 - 统一对象编号作用域（R12）：图片 / 表格 / 代码 / 公式共用同一套作用域模型，可分别选择**重置层级**（全文连续或 H1–H6）与**前缀层级**（无前缀或 H1–H6）；两者互相独立，例如「按 H2 重置、只用 H1 前缀」得到 `图 1-1 / 图 1-2 / 图 1-1`。

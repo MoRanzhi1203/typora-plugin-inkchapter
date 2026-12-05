@@ -140,6 +140,7 @@ import { DocumentViewContextMenu, type DocViewPlatform } from './document-utilit
 import { TabCloseVisibilityEnhancer, measureTabCloseVisibility, evaluateTabCloseVisibility, measureTabCloseCentering, evaluateTabCloseCentering } from './document-utilities/document-utility-tab-close-visibility'
 import { FileCopyService } from './file-transfer/file-copy-service'
 import { readTyporaNativeMathSettings } from './infrastructure/typora-native-settings'
+import { resolvePandocExecutable } from './infrastructure/pandoc-executable'
 import { resolveModifiedState } from './file-transfer/file-transfer-policy'
 import { FileTreeDragAdapter } from './file-transfer/file-tree-drag-adapter'
 import { NativeDragBridge, type ElectronRendererLike } from './file-transfer/native-drag-bridge'
@@ -1365,6 +1366,67 @@ export default class extends Plugin<InkChapterSettings> {
       return
     }
     Notice.error(`墨章：${(result.detail ?? '').replace(/^[A-Z_]+:/, '') || '对象编号同步失败'}`)
+  }
+
+  /**
+   * Export the numbered Markdown copy to DOCX with an explicitly resolved
+   * Pandoc. Typora does not bundle Pandoc and its process PATH may not contain
+   * a normal Windows install, so the plugin owns this conversion.
+   */
+  private exportNumberedDocx(): void {
+    const service = this.objectNumberingPersistence
+    if (!service) { Notice.error('墨章：对象编号持久化服务未初始化'); return }
+    try {
+      this.assertDocumentBinding('exportNumberedDocx')
+    } catch {
+      Notice.error('墨章：当前文档与编辑器不一致，已取消导出。')
+      return
+    }
+    const active = this.app.workspace.activeFile
+    if (!active) { Notice.error('墨章：未找到当前文档路径'); return }
+    const exported = service.exportNumberedMarkdown()
+    if (!exported.ok || !exported.fileName) {
+      Notice.error(`墨章：${exported.detail ?? '导出编号副本失败'}`)
+      return
+    }
+    const pandoc = resolvePandocExecutable()
+    if (!pandoc) {
+      Notice.error('墨章：未找到 Pandoc。请安装 Pandoc（≥2.0），或设置 PANDOC_PATH 指向 pandoc 可执行文件。')
+      return
+    }
+    const dir = path.dirname(active)
+    const sourcePath = path.join(dir, exported.fileName)
+    if (!fs.existsSync(sourcePath)) {
+      Notice.error('墨章：编号副本未写入磁盘，导出已取消。')
+      return
+    }
+    const outputName = exported.fileName.replace(/\.numbered\.md$/i, '.numbered.docx')
+    const outputPath = path.join(dir, outputName)
+    const { spawnSync } = require('child_process') as typeof import('child_process')
+    const result = spawnSync(pandoc, [sourcePath, '-o', outputPath, '--from=gfm+tex_math_dollars'], {
+      cwd: dir,
+      windowsHide: true,
+      encoding: 'utf8',
+    })
+    if (result.error || result.status !== 0) {
+      const detail = String(result.stderr || result.error?.message || '')
+        .trim()
+        .split(/\r?\n/)
+        .slice(-3)
+        .join(' ')
+      Notice.error(`墨章：Pandoc 导出失败${detail ? `：${detail}` : ''}`)
+      return
+    }
+    if (!fs.existsSync(outputPath)) {
+      Notice.error('墨章：Pandoc 未生成 DOCX 文件。')
+      return
+    }
+    emitRuntimeAudit('OBJECT-DOCX-EXPORT', {
+      fileName: outputName,
+      pandoc,
+      decision: 'WRITTEN',
+    })
+    Notice.info(`墨章：已导出 ${outputName}`)
   }
 
   private effectiveObjectNumberingCache: {
@@ -4660,6 +4722,15 @@ export default class extends Plugin<InkChapterSettings> {
         if (result.ok) Notice.info(`墨章：${result.detail ?? '已导出带编号副本'}`)
         else Notice.error(`墨章：${result.detail ?? '导出失败'}`)
       },
+    })
+
+    // Plugin-owned DOCX export: resolve Pandoc explicitly instead of relying on
+    // the host Typora process PATH (Typora does not bundle Pandoc).
+    this.registerCommand({
+      id: 'inkchapter.object-numbering.export-docx',
+      title: '墨章：导出带编号的 Word (.docx)',
+      scope: 'editor',
+      callback: () => this.exportNumberedDocx(),
     })
 
     // ── Outline numbering commands ─────────────────
