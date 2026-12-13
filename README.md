@@ -56,6 +56,10 @@
 
 ## 开发与构建
 
+[核心升级台账](docs/roadmap/core-upgrade.md) 记录当前构建、测试与真实宿主验收的适用范围。
+生产构建后用 `node scripts/deploy-test-vault.mjs` 备份并校验测试库资源。
+专用公式副本可用 `node scripts/run-formula-numbering-acceptance.mjs --observe` 只读观察，需要对应窗口处于前台。
+
 ```bash
 pnpm install
 pnpm run typecheck     # TypeScript 严格类型检查

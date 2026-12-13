@@ -2880,6 +2880,8 @@ function normalizeHeadingSourceText(text: string): string {
 }
 
 export class DocumentUtilityOverlayHost {
+  isSourceLocked(): boolean { return this.editGuard?.isLocked() ?? false }
+
   private root: HTMLDivElement | null = null
   private toolbarEl: HTMLDivElement | null = null
   private navigatorEl: HTMLDivElement | null = null

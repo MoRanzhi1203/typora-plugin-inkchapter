@@ -493,6 +493,7 @@ export function createDocumentUtilities(sources: DocumentUtilitiesSources): Docu
           getMarkdown: () => sources.getMarkdown(),
           emitAudit: sources.contentBlockToolbar.emitAudit,
           getPreviewLines: sources.contentBlockToolbar.getPreviewLines,
+        getAutoExpandOnEdit: sources.contentBlockToolbar.getAutoExpandOnEdit,
           imageAssetActions: sources.contentBlockToolbar.imageAssetActions,
         }
       : undefined,

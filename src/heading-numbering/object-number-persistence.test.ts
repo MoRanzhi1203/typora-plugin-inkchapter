@@ -337,7 +337,7 @@ describe('R10 formula number persistence', () => {
     expect(second.changed).toBe(false)
   })
 
-  it('adopts and updates an existing \\tag{} without touching the LaTeX body', () => {
+  it('preserves unowned legacy tags even under adopt policy', () => {
     const md = [
       '# 文档',
       '## 第一章',
@@ -356,7 +356,7 @@ describe('R10 formula number persistence', () => {
       configs: configs(),
       headingSettings: headingSettings(),
     })
-    expect(plan.nextMarkdown).toContain('\\tag{1-1}')
+    expect(plan.nextMarkdown).toBe(md)
     expect(plan.nextMarkdown).toContain('a &= b \\\\')
     expect(plan.nextMarkdown).toContain('\\end{aligned}')
     expect(plan.nextMarkdown.split('（').length).toBe(1)
@@ -537,4 +537,25 @@ describe('R10 chapter linkage and modes', () => {
     const b = ['# 文档', '', '正文二', '', '![](a.png)'].join('\n')
     expect(computeObjectStructureSignature(a)).toBe(computeObjectStructureSignature(b))
   })
+})
+
+
+describe('R02 protected source', () => {
+  it.each(['E=mc^2 \\tag{1-1}', 'E=mc^2 \\tag*{1-1}', '\\begin{aligned}a&=b\\end{aligned}\n\\tag{1-1}'])('removes only the owned token: %s', body => {
+    const md = ['# 文档', '## 第一章', '', '$$', body, '$$'].join('\n')
+    const options = { mode: 'source', policy: 'adopt', configs: configs(), headingSettings: headingSettings() } as const
+    const plan = planObjectNumberPersistence(md, options)
+    const ownership = plan.ownership
+    for (const record of Object.values(ownership)) record.ownership = 'inkchapter'
+    const removed = planObjectNumberPersistence(md, { ...options, ownership, removeManagedOnly: true })
+    expect(removed.nextMarkdown).toBe(md.replace(/\\tag\*?\{1-1\}/, ''))
+  })
+  it('ignores incomplete formulas and nested code examples', () => {
+    const md = ['~~~~~', '~~~', '# sample', '~~~~~info', '', '![](x)', '', '$$', 'x', '$$', '~~~~~', '', '$$', 'y'].join('\n')
+    expect(scanMarkdownNumberedObjects(md).objects.map(o => o.kind)).toEqual(['code'])
+  })
+})
+
+it.each([['figure','Figure A.1 A'],['figure','Fig. 1-2 A'],['table','Tab. 2 B'],['code','Listing 1.2 C']] as const)('recognizes %s separately from heading language',(kind,line)=>{
+  expect(parseCaptionLine(kind,line)?.title).toBe(line.slice(-1))
 })

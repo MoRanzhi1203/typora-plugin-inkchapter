@@ -60,7 +60,7 @@ describe('DocumentImageBatchService.preview', () => {
     const preview = new DocumentImageBatchService(d).preview('upload')
     expect(preview.reuseRemoteCount).toBe(1)
     expect(preview.reuseLocalCount).toBe(1)
-    expect(preview.pendingUploadCount).toBe(1)
+    expect(preview.pendingUploadCount).toBe(2)
   })
 })
 
@@ -69,7 +69,7 @@ describe('DocumentImageBatchService.run', () => {
     const { deps: d, state, knowledge } = deps({
       getMarkdown: () => '![](assets/a.png)\n![](assets/a.png)\n![](assets/b.png)',
     })
-    knowledge.set('assets/b.png', 'local-verified')
+    knowledge.set('assets/b.png', 'both')
     const service = new DocumentImageBatchService(d)
     const result = await service.run('upload')
     expect(result.attempted).toBe(2)
@@ -118,12 +118,26 @@ describe('DocumentImageBatchService.run', () => {
     expect(state.upload).not.toHaveBeenCalled()
   })
 
-  it('dual-link only previews and never transfers', async () => {
-    const { deps: d, state } = deps()
-    const result = await new DocumentImageBatchService(d).run('dual-link')
-    expect(result.attempted).toBe(0)
+  it('completes both missing directions once after confirmation', async () => {
+    const { deps: d, state, knowledge } = deps()
+    knowledge.set('assets/local-one.png', 'both')
+    knowledge.set('assets/local-two.png', 'local-verified')
+    knowledge.set('https://cdn.example.test/a.png', 'remote-verified')
+    const batch = new DocumentImageBatchService(d)
+    expect(batch.preview('dual-link').pendingUploadCount).toBe(1)
     expect(state.upload).not.toHaveBeenCalled()
-    expect(state.download).not.toHaveBeenCalled()
+    const result = await batch.run('dual-link')
+    expect(state.confirm).toHaveBeenCalledTimes(1)
+    expect(result).toMatchObject({attempted:4,transferred:3,reused:1,failed:0})
+    expect(state.upload).toHaveBeenCalledWith('assets/local-two.png')
+    expect(state.download).toHaveBeenCalledTimes(2)
+  })
+
+  it('cancels remaining transfers after a window switch', async () => {
+    let generation = 0
+    const { deps: d, state } = deps({getGeneration:()=>generation, download:async()=>{generation++;return {ok:true}}})
+    expect((await new DocumentImageBatchService(d).run('dual-link')).cancelled).toBe(true)
+    expect(state.upload).not.toHaveBeenCalled()
   })
 
   it('never invokes a markdown rewrite callback (default: no reference changes)', async () => {

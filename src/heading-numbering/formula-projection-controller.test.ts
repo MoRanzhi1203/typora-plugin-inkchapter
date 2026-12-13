@@ -96,12 +96,12 @@ describe('FormulaProjectionController.arbitrate — ARB tests', () => {
 })
 
 describe('FormulaProjectionController.prepareTransientRenderInput — SINGLE-OUTPUT / PLAN tests', () => {
-  it('SINGLE-OUTPUT-1..3: active plan → transient \\tag injected for any policy', () => {
+  it('keeps active-plan TeX unchanged for every policy', () => {
     const host = document.createElement('div')
     const { controller } = makePlan(host, 'E = mc^2', { rawNumber: '1.1-1' })
     const decision = controller.prepareTransientRenderInput('E = mc^2', 'doc-a', 3)
-    expect(decision.injected).toBe(true)
-    expect(decision.tex).toBe('E = mc^2\\tag{1.1-1}')
+    expect(decision.injected).toBe(false)
+    expect(decision.tex).toBe('E = mc^2')
     expect(decision.authority).toBe('inkchapter-native-transient')
   })
 
@@ -124,7 +124,7 @@ describe('FormulaProjectionController.prepareTransientRenderInput — SINGLE-OUT
     const host = document.createElement('div')
     const { controller } = makePlan(host, 'E = mc^2', { revision: 3 })
     const decision = controller.prepareTransientRenderInput('E = mc^2', 'doc-a', 99)
-    expect(decision.injected).toBe(true)
+    expect(decision.injected).toBe(false)
     expect(controller.getPlan(host)).toBeDefined()
   })
 
@@ -150,10 +150,10 @@ describe('FormulaProjectionController.prepareTransientRenderInput — SINGLE-OUT
     const d1 = controller.prepareTransientRenderInput('E = mc^2', 'doc-a', 3)
     const d2 = controller.prepareTransientRenderInput('E = mc^2', 'doc-a', 3)
     expect(d1.tex).toBe(d2.tex)
-    expect(d1.tex.match(/\\tag\{/g)).toHaveLength(1)
+    expect(d1.tex).toBe('E = mc^2')
   })
 
-  it('duplicate source text across hosts → each host gets its OWN tag by stable order (PA-10)', () => {
+  it('keeps duplicate inputs unchanged and maps each host in document order', () => {
     const h1 = document.createElement('div')
     const h2 = document.createElement('div')
     document.body.appendChild(h1)
@@ -167,17 +167,17 @@ describe('FormulaProjectionController.prepareTransientRenderInput — SINGLE-OUT
     const d1 = controller.prepareTransientRenderInput('x = 1', 'doc-a', 3)
     const d2 = controller.prepareTransientRenderInput('x = 1', 'doc-a', 3)
 
-    expect(d1.injected).toBe(true)
-    expect(d2.injected).toBe(true)
-    expect(d1.tex).toBe('x = 1\\tag{1.1-1}')
-    expect(d2.tex).toBe('x = 1\\tag{1.1-2}')
+    expect(d1.injected).toBe(false)
+    expect(d2.injected).toBe(false)
+    expect(d1.tex).toBe('x = 1')
+    expect(d2.tex).toBe('x = 1')
     expect(d1.host).toBe(h1)
     expect(d2.host).toBe(h2)
     expect(d1.ambiguousGroupSize).toBe(2)
-    expect(d1.ambiguousResolutionBasis).toBe('DOCUMENT_ORDER_NEEDS_INJECTION')
+    expect(d1.ambiguousResolutionBasis).toBe('DOCUMENT_ORDER_ROUND_ROBIN')
   })
 
-  it('PA-10: three identical formulas receive three distinct, sequential tags', () => {
+  it('PA-10: three identical formulas retain their distinct sequential plans', () => {
     const hosts = [0, 1, 2].map(() => document.createElement('div'))
     hosts.forEach(h => document.body.appendChild(h))
     const controller = new FormulaProjectionController()
@@ -189,13 +189,16 @@ describe('FormulaProjectionController.prepareTransientRenderInput — SINGLE-OUT
       })
     })
     const decisions = hosts.map(() => controller.prepareTransientRenderInput('a = b', 'doc-a', 5))
-    expect(decisions.map(d => d.injected)).toEqual([true, true, true])
+    expect(decisions.map(d => d.injected)).toEqual([false, false, false])
     expect(decisions.map(d => d.tex)).toEqual([
-      'a = b\\tag{1.1-1}',
-      'a = b\\tag{1.1-2}',
-      'a = b\\tag{1.1-3}',
+      'a = b',
+      'a = b',
+      'a = b',
     ])
-    expect(decisions.map(d => d.host)).toEqual(hosts)
+    decisions.forEach((d, i) => {
+      expect(d.host).toBe(hosts[i])
+      expect(controller.getPlan(hosts[i])?.rawNumber).toBe('1.1-' + (i + 1))
+    })
   })
 
   it('PA-10: a controlled render can ARM its exact target out of DOM order', () => {
@@ -215,7 +218,7 @@ describe('FormulaProjectionController.prepareTransientRenderInput — SINGLE-OUT
     controller.armPendingLookupHost(h2)
     const d = controller.prepareTransientRenderInput('y = z', 'doc-a', 2)
     expect(d.host).toBe(h2)
-    expect(d.tex).toBe('y = z\\tag{2.1-2}')
+    expect(d.tex).toBe('y = z')
     expect(d.ambiguousResolutionBasis).toBe('ARMED_CONTROLLED_TARGET')
   })
 
@@ -235,7 +238,7 @@ describe('FormulaProjectionController.prepareTransientRenderInput — SINGLE-OUT
     controller.setPlan(h2, { ...plan, rawNumber: '3.1-2', formulaRuntimeKey: 'formula:1' })
     controller.clearPlan(h1)
     const d = controller.prepareTransientRenderInput('q = r', 'doc-a', 2)
-    expect(d.injected).toBe(true)
+    expect(d.injected).toBe(false)
     expect(d.host).toBe(h2)
   })
 
@@ -365,11 +368,7 @@ describe('PA-12 empty formula keeps its ordinal', () => {
     expect(isPlanSourceAdmissible('x = 1', true)).toBe(true)
   })
 
-  // PA-12 CORRECTION — a tag-only TeX input (`\tag{x}` with no body) makes
-  // MathJax return an EMPTY container, which blanks the block in the preview.
-  // R11 — an empty formula keeps its ordinal AND must show its number, so the
-  // transient input keeps an invisible `\phantom{}` body instead of being bare.
-  it('an empty host keeps its ordinal and receives an invisible body + tag', () => {
+  it('keeps the empty formula ordinal without manufacturing TeX', () => {
     const host = document.createElement('div')
     document.body.appendChild(host)
     const controller = new FormulaProjectionController()
@@ -382,8 +381,8 @@ describe('PA-12 empty formula keeps its ordinal', () => {
     expect(controller.getPlan(host)?.rawNumber).toBe('5.2-3')
     // …and the render input is never a bare tag (that would render BLANK).
     const d = controller.prepareTransientRenderInput('', 'doc-a', 1)
-    expect(d.injected).toBe(true)
-    expect(d.tex).toBe('\\phantom{}\\tag{5.2-3}')
+    expect(d.injected).toBe(false)
+    expect(d.tex).toBe('')
   })
 })
 
@@ -501,7 +500,7 @@ describe('FormulaProjectionController execution state + plan signature (Phase 7R
     const { controller } = makePlan(host, 'E = mc^2')
     expect(controller.wasInjectedForCurrentSignature(host)).toBe(false)
     controller.prepareTransientRenderInput('E = mc^2', 'doc-a', 3)
-    expect(controller.wasInjectedForCurrentSignature(host)).toBe(true)
+    expect(controller.wasInjectedForCurrentSignature(host)).toBe(false)
     expect(controller.lastLookup(host)).toBe('MATCHED')
   })
 })
@@ -553,7 +552,7 @@ describe('Phase 7R.3.2 — plan readiness / revision drift / document switch / r
     })
     expect(controller.inventory().planCount).toBe(1)
     const decision = controller.prepareTransientRenderInput('E = mc^2', 'doc-a', 3)
-    expect(decision.injected).toBe(true)
+    expect(decision.injected).toBe(false)
     expect(controller.lastLookup(host)).toBe('MATCHED')
   })
 
@@ -583,7 +582,7 @@ describe('Phase 7R.3.2 — plan readiness / revision drift / document switch / r
     const { controller } = makePlan(host, 'E = mc^2', { revision: 4 })
     controller.setExpectedPlanCount(1)
     const decision = controller.prepareTransientRenderInput('E = mc^2', 'doc-a', 5)
-    expect(decision.injected).toBe(true)
+    expect(decision.injected).toBe(false)
     expect(controller.lastLookup(host)).toBe('REVISION_DRIFT_SEMANTIC_EQUIVALENT_ACCEPTED')
   })
 
@@ -611,8 +610,8 @@ describe('Phase 7R.3.2 — plan readiness / revision drift / document switch / r
       rawNumber: '1.1-2', renderedNumber: '(1.1-2)', formulaRuntimeKey: 'formula:0', authority: 'inkchapter-native-transient', formulaMode: 'inkchapter',
     })
     const decision = controller.prepareTransientRenderInput('E = mc^2', 'doc-a', 9)
-    expect(decision.injected).toBe(true)
-    expect(decision.tex).toBe('E = mc^2\\tag{1.1-2}')
+    expect(decision.injected).toBe(false)
+    expect(decision.tex).toBe('E = mc^2')
   })
 
   it('DOC-SWITCH-1/4: clearAll removes A plans before B publication; switch back restores new set', () => {
@@ -636,7 +635,7 @@ describe('Phase 7R.3.2 — plan readiness / revision drift / document switch / r
     expect(controller.inventory().planCount).toBe(1)
     // B hook call never sees A doc.
     const decision = controller.prepareTransientRenderInput('b=2', 'doc-b', 1)
-    expect(decision.injected).toBe(true)
+    expect(decision.injected).toBe(false)
   })
 
   it('PLAN_SET_INCOMPLETE: expected=4, active=1 → PLAN_SET_INCOMPLETE (not plain NO_SOURCE_MATCH)', () => {
@@ -743,7 +742,7 @@ describe('Phase 7R.3.3 — plan diff / signature-scoped state / targeted rerende
     controller.applyProjectionPlan(host, planFor(host, '1.1-1', 'E = mc^2'))
     controller.prepareTransientRenderInput('E = mc^2', 'doc-a', 3) // injected
     controller.tryReserveRecoveryRender(host) // budget 1
-    expect(controller.wasInjectedForCurrentSignature(host)).toBe(true)
+    expect(controller.wasInjectedForCurrentSignature(host)).toBe(false)
     expect(controller.recoveryAttemptCount(host)).toBe(1)
     // New signature S2 (rawNumber 2-1).
     controller.applyProjectionPlan(host, planFor(host, '2-1', 'E = mc^2'))
@@ -835,7 +834,7 @@ describe('scanFormulaSourceNumberParagraphs — per-formula source dedupe facts'
 })
 
 describe('prepareTransientRenderInput — empty formula keeps its number', () => {
-  it('R11-EMPTY-1: zero-length source injects an invisible phantom body + tag', () => {
+  it('R11-EMPTY-1: zero-length source remains empty', () => {
     const host = document.createElement('div')
     document.body.appendChild(host)
     const controller = new FormulaProjectionController()
@@ -850,8 +849,8 @@ describe('prepareTransientRenderInput — empty formula keeps its number', () =>
       formulaMode: 'inkchapter',
     })
     const decision = controller.prepareTransientRenderInput('', 'doc-a', 1)
-    expect(decision.injected).toBe(true)
+    expect(decision.injected).toBe(false)
     expect(decision.authority).toBe('inkchapter-native-transient')
-    expect(decision.tex).toBe('\\phantom{}\\tag{5.3-1}')
+    expect(decision.tex).toBe('')
   })
 })

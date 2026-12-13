@@ -45,6 +45,21 @@ async function exportPackage(project: string, assets: string, outDir: string, zi
 }
 
 describe('exportSharePackage', () => {
+  it('leaves previous output and unsaved editor text alone', async () => {
+    const { root, project, assets } = await makeProject()
+    const outDir = path.join(root, 'export')
+    const documentPath = path.join(project, 'docs', 'note.md')
+    const options = { documentPath, projectRoot: project, assetRoot: assets, outDir }
+    const stale = await exportSharePackage({ ...options, snapshot: { markdown: 'unsaved', current: () => true } })
+    expect(stale.problems).toContain('STALE_OR_UNSAVED_DOCUMENT')
+    await expect(fs.stat(outDir)).rejects.toMatchObject({ code: 'ENOENT' })
+    await fs.mkdir(outDir)
+    await fs.writeFile(path.join(outDir, 'note.md'), 'existing')
+    expect((await exportSharePackage(options)).ok).toBe(false)
+    expect(await fs.readFile(path.join(outDir, 'note.md'), 'utf8')).toBe('existing')
+    expect((await exportSharePackage({ ...options, documentName: '../other.md' })).ok).toBe(false)
+  })
+
   it('copies assets, rewrites only the package copy and writes a portable manifest', async () => {
     const { root, project, assets } = await makeProject()
     const outDir = path.join(root, 'package')

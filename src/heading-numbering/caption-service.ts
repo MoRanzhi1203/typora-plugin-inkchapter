@@ -58,6 +58,7 @@ import {
 } from './object-numbering-engine'
 import type { ObjectNumberingConfigs } from './object-number-persistence'
 import { migrateObjectNumberingConfig } from './object-numbering-settings'
+import { uninstallMathJaxRenderInputHook } from './mathjax-render-input-hook'
 import { FormulaNumberingAdapter, type FormulaReconcileItem, type FormulaTarget } from './formula-numbering-adapter'
 import { planFormulaSemanticNumbers, type FormulaSemanticContext, type FormulaSemanticPlanEntry } from './formula-semantic-planner'
 import { resolveObjectNumberScope, displayPrefixForPreset, resolveDisplayPrefixScope } from './object-scope-config'
@@ -74,7 +75,7 @@ import {
   type FormulaNativeRenderPlan,
   type FormulaProjectionContext,
 } from './formula-projection-controller'
-import { ensureMathJaxRenderInputHook, uninstallMathJaxRenderInputHook, getMathJaxHookLifecycle, type FormulaProjectionLiveContext } from './mathjax-render-input-hook'
+
 import type { HeadingNumberingSnapshot } from './heading-numbering-snapshot'
 import { computeProductionDesiredCaptionStates, type CaptionObjectEntry, type ProductionObjectConfigs } from './caption-semantic-bridge'
 import {
@@ -552,9 +553,7 @@ export class CaptionService {
   /** Last documentKey for which formula render plans were bound. */
   private lastFormulaProjectionDocKey: string | null = null
   /** Phase 7R.3.2: LIVE hook context — updated on every refresh, read per MathJax call. */
-  private hookLiveContext: FormulaProjectionLiveContext = { documentKey: null, controller: this.projectionController, headingSnapshotRevision: null }
-  /** Stable provider reference — the hook installs ONCE and reads this live. */
-  private hookLiveContextProvider = (): FormulaProjectionLiveContext => this.hookLiveContext
+
   private ctx: CaptionServiceContext
 
   /** captionId → live target root (session-only, survives moves). */
@@ -1547,6 +1546,7 @@ export class CaptionService {
     // PA-HOOK-01 — the MathJax tex2svg* wrappers are a GLOBAL resource whose
     // live-context provider closes over this service. Restore them on dispose.
     uninstallMathJaxRenderInputHook()
+    this.formulaAdapter.clearAll()
     for (const d of this.disposers) { try { d() } catch { /* ignore */ } }
     this.disposers = []
     if (this.refreshTimer !== null) { clearTimeout(this.refreshTimer); this.refreshTimer = null }
@@ -3022,16 +3022,11 @@ export class CaptionService {
 
     const snapshot = this.ctx.getHeadingNumberingSnapshot?.() ?? null
     const activeDocKey = this.ctx.getDocumentKey?.() ?? null
-    // Phase 7R.3.2: LIVE hook context is updated here and read fresh per MathJax
-    // call — never frozen into the install-time wrapper closure.
-    this.hookLiveContext = {
-      documentKey: activeDocKey,
-      controller: this.projectionController,
-      headingSnapshotRevision: snapshot?.revision ?? null,
-    }
     // Phase 7R.3: document switch must never leak a previous document's plan.
     if (activeDocKey !== this.lastFormulaProjectionDocKey) {
       this.projectionController.clearAll()
+      this.formulaAdapter.clearAll()
+      this.lastCompletePlanSet = null
       this.lastFormulaProjectionDocKey = activeDocKey
     }
     // Narrowed to a concrete snapshot once the semantic-mode guards pass.
@@ -3205,6 +3200,11 @@ export class CaptionService {
     this.rendering = true
     try {
       this.formulaAdapter.reconcile(items)
+      for (const item of items) {
+        if (item.renderedNumber && item.target.root.querySelector('[data-inkchapter-formula-number]')) {
+          this.projectionController.markCommitted(item.target.root)
+        }
+      }
     } finally {
       this.rendering = false
     }
@@ -3468,24 +3468,6 @@ export class CaptionService {
         decision: affectedKeys.length > 0 ? 'AFFECTED' : 'NO_OP',
       })
 
-      // The hook is a SINGLE STABLE WRAPPER installed once; it reads the LIVE
-      // context on every MathJax call. Phase 7R.3.4-F: never re-enter the
-      // install path once INSTALLED.
-      if (getMathJaxHookLifecycle() !== 'INSTALLED') {
-        ensureMathJaxRenderInputHook({ getLiveContext: this.hookLiveContextProvider })
-      }
-      emitRuntimeAudit('FORMULA-PROJECTION-LIVE-CONTEXT', {
-        liveDocumentKey: this.hookLiveContext.documentKey,
-        liveSnapshotRevision: this.hookLiveContext.headingSnapshotRevision,
-        activePlanCount: this.projectionController.inventory().planCount,
-        planGeneration: this.projectionController.getPlanGeneration(),
-        planSetEpoch: newPlanSetEpoch,
-        decision: this.projectionController.inventory().planCount > 0 ? 'READY' : 'NOT_READY',
-      })
-
-      // Phase 7R.3.3-D / 7R.3.6-D: rerender ONLY affected hosts, one-shot per
-      // ACTIVATION.
-      this.requestControlledRecoveryRenders(affectedHosts, mode, activeDocKey, snap.documentKey)
       return newCompleteSet
     } catch (error) {
       // Arbitration failure must never abort formula reconcile.
@@ -3692,179 +3674,6 @@ export class CaptionService {
         reason: `deferred-candidate:${decision}`,
         invalidation: ['HEADING_SEMANTICS_CHANGED', 'OBJECT_STRUCTURE_CHANGED'],
       })
-    }
-  }
-
-  /**
-   * Phase 7R.3.2-E / 7R.3.3-D / 7R.3.6-D: controlled per-Formula render for
-   * AFFECTED hosts. The budget is ONE-SHOT PER ACTIVATION (a NEW activation
-   * always starts at 0 — a historical signature never blocks a new activation).
-   * Route = the proven per-block Typora seam `File.editor.mathBlock.renderUnder(
-   * host, true)`.
-   */
-  private requestControlledRecoveryRenders(
-    affectedHosts: FormulaTarget[],
-    mode: string,
-    activeDocKey: string | null,
-    documentKey: string,
-  ): void {
-    if (mode !== 'inkchapter') return
-    for (const t of affectedHosts) {
-      const plan = this.projectionController.getPlan(t.root)
-      if (!plan || plan.documentKey !== documentKey || plan.documentKey !== activeDocKey) continue
-      if (!t.root.isConnected) continue
-      const sigHash = this.projectionController.currentSignatureHash(t.root)
-      const activationId = this.projectionController.getActivationId(t.root)
-      const rendererReady = !!t.root.querySelector('mjx-container, .MathJax')
-      if (!rendererReady) {
-        // Phase 7R.3.3 §17: no renderer yet → leave plan-ready for the next
-        // natural MathJax render call; never force a global DOM renderer.
-        emitRuntimeAudit('FORMULA-CONTROLLED-RERENDER', {
-          documentKey,
-          formulaRuntimeKey: plan.formulaRuntimeKey,
-          projectionSignatureHash: sigHash,
-          activationId,
-          previousProjectionSignatureHash: this.projectionController.lastRenderRequestedSignatureHash(t.root),
-          rawNumber: plan.rawNumber,
-          attemptForActivation: this.projectionController.recoveryAttemptCount(t.root),
-          route: 'mathBlock.renderUnder',
-          decision: 'SKIPPED_NO_RENDERER',
-        })
-        continue
-      }
-      if (this.projectionController.wasInjectedForCurrentSignature(t.root)) continue
-      const state = this.projectionController.getExecutionState(t.root)
-      if (state === 'committed') {
-        emitRuntimeAudit('FORMULA-CONTROLLED-RERENDER', {
-          documentKey,
-          formulaRuntimeKey: plan.formulaRuntimeKey,
-          projectionSignatureHash: sigHash,
-          activationId,
-          previousProjectionSignatureHash: this.projectionController.lastRenderRequestedSignatureHash(t.root),
-          rawNumber: plan.rawNumber,
-          attemptForActivation: this.projectionController.recoveryAttemptCount(t.root),
-          route: 'mathBlock.renderUnder',
-          decision: 'SKIPPED_SAME_SIGNATURE_ALREADY_CORRECT',
-        })
-        continue
-      }
-      if (state === 'render-requested' || state === 'rendering') {
-        const prevReq = this.projectionController.lastRenderRequestedSignatureHash(t.root)
-        // Same transaction stuck in flight → a render loop / stuck state.
-        if (prevReq === sigHash) this.formulaRenderLoopCount++
-        emitRuntimeAudit('FORMULA-CONTROLLED-RERENDER', {
-          documentKey,
-          formulaRuntimeKey: plan.formulaRuntimeKey,
-          projectionSignatureHash: sigHash,
-          activationId,
-          previousProjectionSignatureHash: prevReq,
-          rawNumber: plan.rawNumber,
-          attemptForActivation: this.projectionController.recoveryAttemptCount(t.root),
-          route: 'mathBlock.renderUnder',
-          decision: 'SKIPPED_SAME_SIGNATURE_IN_FLIGHT',
-        })
-        continue
-      }
-      if (!this.projectionController.canAttemptRecoveryRender(t.root)) {
-        // PA-13 — the render seam failed repeatedly for THIS signature; stay
-        // event-driven (a new signature resets the counter) instead of looping.
-        emitRuntimeAudit('FORMULA-CONTROLLED-RERENDER', {
-          documentKey,
-          formulaRuntimeKey: plan.formulaRuntimeKey,
-          projectionSignatureHash: sigHash,
-          activationId,
-          rawNumber: plan.rawNumber,
-          attemptForActivation: this.projectionController.recoveryAttemptCount(t.root),
-          failureCount: this.projectionController.recoveryFailureCount(t.root),
-          route: 'mathBlock.renderUnder',
-          decision: 'SKIPPED_RECOVERY_FAILURES_EXHAUSTED',
-        })
-        continue
-      }
-      if (!this.projectionController.tryReserveRecoveryRender(t.root)) {
-        // Phase 7R.3.6-D: the CURRENT activation already consumed its one shot.
-        // This must NEVER be caused by a historical signature (new activations
-        // always start at 0). Counted as a hard-gate diagnostic.
-        this.skippedSameSignatureBudgetExhaustedCount++
-        emitRuntimeAudit('FORMULA-CONTROLLED-RERENDER', {
-          documentKey,
-          formulaRuntimeKey: plan.formulaRuntimeKey,
-          projectionSignatureHash: sigHash,
-          activationId,
-          previousProjectionSignatureHash: this.projectionController.lastRenderRequestedSignatureHash(t.root),
-          rawNumber: plan.rawNumber,
-          attemptForActivation: this.projectionController.recoveryAttemptCount(t.root),
-          historicalSignatureAttemptCount: this.projectionController.getHistoricalSignatureAttemptCount(sigHash),
-          route: 'mathBlock.renderUnder',
-          decision: 'SKIPPED_SAME_SIGNATURE_BUDGET_EXHAUSTED',
-        })
-        continue
-      }
-      const prevRequestedSig = this.projectionController.lastRenderRequestedSignatureHash(t.root)
-      this.projectionController.setExecutionState(t.root, 'render-requested')
-      this.projectionController.markRenderRequested(t.root)
-      this.perfTracker.incControlledRerender()
-      emitRuntimeAudit('FORMULA-CONTROLLED-RERENDER', {
-        documentKey,
-        formulaRuntimeKey: plan.formulaRuntimeKey,
-        projectionSignatureHash: sigHash,
-        activationId,
-        previousProjectionSignatureHash: prevRequestedSig,
-        rawNumber: plan.rawNumber,
-        attemptForActivation: this.projectionController.recoveryAttemptCount(t.root),
-        route: 'mathBlock.renderUnder',
-        decision: 'REQUESTED',
-      })
-      this.invokeTyporaSingleFormulaRender(t.root, plan.formulaRuntimeKey, documentKey)
-    }
-  }
-
-  /** Narrow, exception-safe invocation of Typora's per-block Formula render seam. */
-  private invokeTyporaSingleFormulaRender(host: HTMLElement, formulaRuntimeKey: string, documentKey: string): void {
-    try {
-      const g = globalThis as {
-        File?: { editor?: { mathBlock?: { renderUnder?: (el: Element, force: boolean) => unknown } } }
-      }
-      const renderUnder = g.File?.editor?.mathBlock?.renderUnder
-      if (typeof renderUnder !== 'function') {
-        this.projectionController.clearPendingLookupHost()
-        // PA-13 — release the reservation and the in-flight marker so a later
-        // event can retry (bounded), instead of a permanent IN_FLIGHT state.
-        this.projectionController.markRecoveryRenderFailed(host, documentKey, formulaRuntimeKey, 'ROUTE_NOT_AVAILABLE')
-        return
-      }
-      // PA-10 — we initiated THIS render for THIS host, so arm the ambiguous
-      // correlation with its exact target (the hook only sees TeX).
-      this.projectionController.armPendingLookupHost(host)
-      const result = renderUnder.call(g.File?.editor?.mathBlock, host, true)
-      if (result && typeof (result as Promise<unknown>).then === 'function') {
-        ;(result as Promise<unknown>).then(
-          () => {
-            this.projectionController.clearPendingLookupHost()
-            emitRuntimeAudit('FORMULA-CONTROLLED-RERENDER', {
-              documentKey,
-              formulaRuntimeKey,
-              route: 'mathBlock.renderUnder',
-              decision: 'COMPLETED',
-            })
-          },
-          () => {
-            this.projectionController.clearPendingLookupHost()
-            this.projectionController.markRecoveryRenderFailed(host, documentKey, formulaRuntimeKey, 'RENDER_REJECTED')
-          },
-        )
-      } else {
-        // Synchronous seam: the hook (if any) already ran inside the call.
-        this.projectionController.clearPendingLookupHost()
-      }
-    } catch (error) {
-      this.projectionController.clearPendingLookupHost()
-      this.projectionController.markRecoveryRenderFailed(
-        host,
-        documentKey,
-        formulaRuntimeKey,
-        error instanceof Error ? error.message.slice(0, 120) : String(error).slice(0, 120),
-      )
     }
   }
 

@@ -35,6 +35,7 @@ export interface DocumentImageBatchDownloadResult {
 export interface DocumentImageBatchDeps {
   getMarkdown: () => string | null
   getDocumentPath: () => string | null
+  getGeneration?: () => number
   getSettings: () => ImageSettings
   /** 当前文档生效资源目录（绝对路径）；无文档时为 null。 */
   resolveProjectDirectory: (settings: ImageSettings) => string | null
@@ -87,9 +88,16 @@ export class DocumentImageBatchService {
   }
 
   /**
-   * 执行批量操作。`kind='dual-link'` 只预检返回（补齐需要显式引用改写授权）。
+   * 双链补齐按缺失方向传输，正文引用保持原样。
    */
   async run(kind: DocumentImageBatchKind): Promise<DocumentImageBatchRunResult> {
+    const documentPath = this.deps.getDocumentPath()
+    const generation = this.deps.getGeneration?.()
+    const markdown = this.deps.getMarkdown()
+    const settings = this.deps.getSettings()
+    const refs = buildReferences(this.deps)
+    const current = () => documentPath === this.deps.getDocumentPath() && generation === this.deps.getGeneration?.()
+      && markdown === this.deps.getMarkdown() && JSON.stringify(settings) === JSON.stringify(this.deps.getSettings())
     const preview = this.preview(kind)
     const base: DocumentImageBatchRunResult = {
       kind,
@@ -100,12 +108,12 @@ export class DocumentImageBatchService {
       failed: 0,
       cancelled: false,
     }
-    if (kind === 'dual-link') return base
-
-    const work = kind === 'upload' ? preview.pendingUploadCount : preview.pendingDownloadCount
+    if (!documentPath || markdown == null || !settings.enabled) return { ...base, blockedReason: 'UNAVAILABLE' }
+    const work = kind === 'dual-link' ? preview.pendingUploadCount + preview.pendingDownloadCount
+      : kind === 'upload' ? preview.pendingUploadCount : preview.pendingDownloadCount
     if (work === 0) {
       this.deps.notify?.(
-        kind === 'upload' ? '没有待上传的本地图片' : '没有待下载的远程图片',
+        kind === 'dual-link' ? '没有待补齐的双链' : kind === 'upload' ? '没有待上传的本地图片' : '没有待下载的远程图片',
         'info',
       )
       return base
@@ -113,23 +121,23 @@ export class DocumentImageBatchService {
     if (!this.deps.confirm(this.confirmMessage(kind, preview))) {
       return { ...base, cancelled: true }
     }
-    const verdict = canExecuteDocumentImageBatch(preview, true)
+    const verdict = canExecuteDocumentImageBatch({ ...preview, blockedReasons: preview.blockedReasons.filter(reason =>
+      !(kind === 'download' && reason === 'UPLOAD_UNAVAILABLE') && !(kind === 'upload' && reason === 'NO_PROJECT_DIRECTORY')) }, true)
     if (!verdict.ok) {
       return { ...base, blockedReason: verdict.reason }
     }
 
-    const settings = this.deps.getSettings()
-    const refs = buildReferences(this.deps)
     const seen = new Set<string>()
     for (const ref of refs) {
-      const wanted = kind === 'upload' ? ref.isLocal : ref.isRemote
+      if (!current()) return { ...base, cancelled: true, blockedReason: 'STALE_DOCUMENT' }
+      const wanted = kind === 'dual-link' || (kind === 'upload' ? ref.isLocal : ref.isRemote)
       if (!wanted) continue
       if (seen.has(ref.rawDestination)) continue
       seen.add(ref.rawDestination)
       base.attempted++
 
-      if (kind === 'upload') {
-        if (ref.assetKnown === 'local-verified' || ref.assetKnown === 'both') {
+      if (ref.isLocal) {
+        if (ref.assetKnown === 'remote-verified' || ref.assetKnown === 'both') {
           base.reused++
           continue
         }
@@ -147,7 +155,7 @@ export class DocumentImageBatchService {
         continue
       }
 
-      if (ref.assetKnown === 'remote-verified' || ref.assetKnown === 'both') {
+      if (ref.assetKnown === 'local-verified' || ref.assetKnown === 'both') {
         base.reused++
         continue
       }
@@ -163,10 +171,9 @@ export class DocumentImageBatchService {
         base.failed++
       }
     }
-    // settings 变量用于确认目录语义：执行阶段由注入的 download 服务按需创建目录。
-    void settings
+    if (!current()) return { ...base, cancelled: true, blockedReason: 'STALE_DOCUMENT' }
     this.deps.notify?.(
-      `${kind === 'upload' ? '上传' : '下载'}完成：复用 ${base.reused}，新传输 ${base.transferred}，失败 ${base.failed}`,
+      `${kind === 'dual-link' ? '双链任务' : kind === 'upload' ? '上传' : '下载'}完成：复用 ${base.reused}，新传输 ${base.transferred}，失败 ${base.failed}`,
       base.failed > 0 ? 'error' : 'info',
     )
     return base
@@ -174,7 +181,7 @@ export class DocumentImageBatchService {
 
   private confirmMessage(kind: DocumentImageBatchKind, preview: DocumentImageBatchPreview): string {
     const lines = [
-      kind === 'upload' ? '上传当前文档全部本地图片？' : '下载当前文档全部远程图片？',
+      kind === 'dual-link' ? '补齐双链？将上传缺少远程副本的本地图片，并下载缺少本地副本的远程图片。' : kind === 'upload' ? '上传当前文档全部本地图片？' : '下载当前文档全部远程图片？',
       preview.summary,
     ]
     if (preview.directoriesToCreate.length > 0) {

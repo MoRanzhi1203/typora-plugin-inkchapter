@@ -12,6 +12,7 @@ import * as path from 'path'
 import { isPathInside, normalizeLocalPathForKey } from './image-asset-model'
 import type { ImageDataPaths, ImagePathRole } from './image-data-paths'
 import { inspectImageLibraryTarget } from './image-library-inspection'
+import { normalizeDocumentResourceDirectory, type ImageSettings } from './image-settings'
 
 export type PathInspectionCode =
   | 'EMPTY'
@@ -263,4 +264,27 @@ export function resolveImageProjectDirectory(
   documentResourceDirectory: string,
 ): string {
   return path.resolve(path.dirname(documentPath), documentResourceDirectory)
+}
+
+/** Resolve before transfer. An unavailable target never falls back to the working directory. */
+export function resolveImagePlacement(documentPath: string | null, settings: ImageSettings): string | null {
+  if (!documentPath || settings.placement === 'preserve') return null
+  const paths = /^(?:[a-z]:[\\/]|\\\\)/i.test(documentPath) ? path.win32 : path
+  if (!paths.isAbsolute(documentPath)) return null
+  const { dir, name } = paths.parse(documentPath)
+  if (!name || !dir) return null
+  if (settings.placement === 'document') return paths.join(dir, name + '.assets')
+  if (settings.placement === 'global') {
+    const { mode, root } = settings.globalLibrary
+    return mode === 'archive' && paths.isAbsolute(root) ? paths.normalize(root) : null
+  }
+  const relative = normalizeDocumentResourceDirectory(settings.documentResourceDirectory)
+  if (!relative) return null
+  if (settings.placement === 'project') {
+    if (!paths.isAbsolute(settings.projectRoot)) return null
+    const child = paths.relative(settings.projectRoot, documentPath)
+    if (!child || paths.isAbsolute(child) || child.split(paths.sep)[0] === '..') return null
+    return paths.resolve(settings.projectRoot, relative)
+  }
+  return paths.resolve(dir, relative)
 }

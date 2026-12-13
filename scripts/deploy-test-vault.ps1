@@ -109,14 +109,8 @@ Write-Output ""
 $null = New-Item -ItemType Directory -Force -Path $RuntimeRoot
 
 # ── Deploy to TEST VAULT (sandbox — always allowed) ────────────────────────
-Copy-Item $ProjectMain $RuntimeMain -Force
-Copy-Item $ProjectCss  $RuntimeCss  -Force
-Copy-Item $ManifestSrc (Join-Path $RuntimeRoot "manifest.json") -Force
-
-# Mirror the REAL artifact: sourcemaps are dev-only. A stale `*.map` left in the
-# deployed copy would make a production deploy look like a dev build and hide
-# which artifact is actually live.
-Remove-Item (Join-Path $RuntimeRoot "*.map") -Force -ErrorAction SilentlyContinue
+& node (Join-Path $ProjectRoot 'scripts/deploy-test-vault.mjs')
+if ($LASTEXITCODE -ne 0) { throw 'VAULT_DEPLOY_FAILED' }
 
 Write-Output "RUNTIME_MAIN: $RuntimeMain"
 Write-Output "RUNTIME_STYLE: $RuntimeCss"

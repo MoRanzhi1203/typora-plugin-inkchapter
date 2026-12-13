@@ -4,6 +4,13 @@
 
 ## 1. 运行形态
 
+`main.writeSource` 将编辑器写入交给 `src/infrastructure/document-source-transaction.ts`。
+租约关联渲染窗口、编辑器、文档、代际、修订和原文。标题与对象使用 `editSourceLines` 生成有原文校验的补丁；
+保护区来自 `markdown-source-blocks.ts`。回读失败不回滚整篇。保存到磁盘、归属记录与编辑器状态分别判定。
+
+`formula-numbering-adapter.ts` 在原生数学渲染外呈现编号。导出转换由 `numbered-docx.ts` 处理，文件创建由 `exclusive-export.ts` 处理。
+图片预览、批量下载、工具栏和自动本地化统一调用 `resolveImagePlacement`。验收状态见[核心升级台账](../roadmap/core-upgrade.md)。
+
 - 类型：Typora 社区插件（user-level / global community plugin）。
 - 框架：`@typora-community-plugin/core` `^2.7.7`（`package.json` devDependencies）。
 - 清单：`src/manifest.json`

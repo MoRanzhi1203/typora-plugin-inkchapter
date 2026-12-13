@@ -1,4 +1,7 @@
 import './style.scss'
+import { writeNumberedCopy } from './infrastructure/exclusive-export'
+import { commitSource, confirmDiskSave, type SourceLease, type SourceAction } from './infrastructure/document-source-transaction'
+import { legacyTag } from './heading-numbering/object-number-persistence'
 import { Notice, Plugin, PluginSettings } from '@typora-community-plugin/core'
 import { resolveDocumentBinding, type DocumentBinding } from './infrastructure/document-binding'
 import type { InkChapterSettings, InkChapterUiSettings } from './settings/settings-model'
@@ -45,7 +48,8 @@ import {
   switchTyporaUploaderToInkChapter,
 } from './image-management/typora-uploader-switch'
 import { buildImageLibraryCenter, type ImageLibraryView } from './image-management/image-library-center'
-import { inspectDirectoryUsage, resolveImageProjectDirectory } from './image-management/image-path-policy'
+import { inspectDirectoryUsage, resolveImagePlacement } from './image-management/image-path-policy'
+import { exportSharePackage } from './image-management/image-share-package'
 import { DocumentImageBatchService } from './image-management/document-image-batch-service'
 import {
   buildDocumentImageBatchPreview,
@@ -87,7 +91,7 @@ import {
   type ObjectNumberingFormatExplicit,
 } from './heading-numbering/object-numbering-format-adaptation'
 import type { ObjectNumberingConfigs } from './heading-numbering/object-number-persistence'
-import { materializeFormulaTagNumbers } from './heading-numbering/formula-tag-materialization'
+import { renderNumberedDocx } from './infrastructure/numbered-docx'
 import { formatNumberingConflictSummary } from './heading-numbering/heading-number-conflict-check'
 
 import { CaptionService } from './heading-numbering/caption-service'
@@ -584,9 +588,7 @@ export default class extends Plugin<InkChapterSettings> {
       localExists: null,
       assetKnown: knowledge.get(ref.rawDestination) ?? ('unknown' as const),
     }))
-    const projectDirectory = documentPath
-      ? resolveImageProjectDirectory(documentPath, settings.documentResourceDirectory)
-      : null
+    const projectDirectory = resolveImagePlacement(documentPath, settings)
     const preview = buildDocumentImageBatchPreview({
       references: batchRefs,
       settings,
@@ -645,6 +647,7 @@ export default class extends Plugin<InkChapterSettings> {
   private getDocumentImageBatchService(): DocumentImageBatchService {
     if (this.documentImageBatchService) return this.documentImageBatchService
     const service = new DocumentImageBatchService({
+      getGeneration: () => this.sourceGeneration,
       getMarkdown: () => {
         try { return editor.getMarkdown() } catch { return null }
       },
@@ -654,13 +657,15 @@ export default class extends Plugin<InkChapterSettings> {
       resolveProjectDirectory: (settings) => {
         const documentPath = this.app.workspace.activeFile
         if (!documentPath) return null
-        return resolveImageProjectDirectory(documentPath, settings.documentResourceDirectory)
+        return resolveImagePlacement(documentPath, settings)
       },
       getAssetKnowledge: () => this.documentHubAssetKnowledge,
       upload: async (filePath) => {
         const uploader = this.imageUploadService
         if (!uploader) return { ok: false, message: 'UPLOAD_SERVICE_UNAVAILABLE' }
-        const result = await uploader.uploadLocalFile({ filePath })
+        const resolved = path.isAbsolute(filePath) ? filePath : this.resolveImageDestinationPath(filePath)
+        if (!resolved) return { ok: false, message: 'INVALID_LOCAL_REFERENCE' }
+        const result = await uploader.uploadLocalFile({ filePath: resolved })
         return result.ok ? { ok: true, resultKind: result.resultKind } : { ok: false, message: result.message }
       },
       download: async (url) => {
@@ -668,7 +673,8 @@ export default class extends Plugin<InkChapterSettings> {
         const documentPath = this.app.workspace.activeFile
         if (!downloader || !documentPath) return { ok: false, message: 'DOWNLOAD_SERVICE_UNAVAILABLE' }
         const settings = await this.resolveActiveImageSettings()
-        const projectDirectory = resolveImageProjectDirectory(documentPath, settings.documentResourceDirectory)
+        const projectDirectory = resolveImagePlacement(documentPath, settings)
+        if (!projectDirectory) return { ok: false, message: '未指定可用图库目录' }
         const result = await downloader.download({ url, documentPath, projectDirectory, placement: 'project' })
         return result.ok ? { ok: true, resultKind: result.resultKind } : { ok: false, message: result.message }
       },
@@ -822,6 +828,11 @@ export default class extends Plugin<InkChapterSettings> {
     if (!documentPath && input.destination === 'project') {
       return { ok: false, message: '当前文档尚未保存，无法下载到文档图片目录' }
     }
+    let target: { lease: SourceLease; occurrence: number } | undefined
+    if (input.replaceReference) {
+      try { target = { lease: this.sourceLease(), occurrence: this.remoteImageOccurrenceIndex(input.img) } }
+      catch { return { ok: false, message: '当前文档未绑定，无法改写图片引用' } }
+    }
     let customDirectory: string | null = null
     if (input.destination === 'custom') {
       customDirectory = await pickFolderNative({ description: '选择图片下载目录' })
@@ -830,7 +841,8 @@ export default class extends Plugin<InkChapterSettings> {
     let projectDirectory: string | null = null
     if (documentPath) {
       const settings = await this.resolveActiveImageSettings()
-      projectDirectory = resolveImageProjectDirectory(documentPath, settings.documentResourceDirectory)
+      projectDirectory = resolveImagePlacement(documentPath, settings)
+      if (input.destination === 'project' && !projectDirectory) return { ok: false, message: '未指定可用图库目录' }
     }
     const result = await service.download({
       url: input.url,
@@ -843,8 +855,8 @@ export default class extends Plugin<InkChapterSettings> {
       return { ok: false, message: result.message }
     }
     let alreadyLinked = false
-    if (input.replaceReference) {
-      const rewrite = this.rewriteImageReferenceToLocal(input.img, result.filePath)
+    if (target && documentPath) {
+      const rewrite = this.rewriteImageReferenceToLocal(input.url, result.filePath, target, documentPath)
       if (!rewrite.ok) {
         return { ok: false, message: `图片已下载，但 Markdown 引用替换失败：${rewrite.reason}` }
       }
@@ -898,7 +910,11 @@ export default class extends Plugin<InkChapterSettings> {
     }
     const markdown = editor.getMarkdown()
     const settings = await this.resolveActiveImageSettings()
-    const projectDirectory = resolveImageProjectDirectory(documentPath, settings.documentResourceDirectory)
+    const projectDirectory = resolveImagePlacement(documentPath, settings)
+    if (!projectDirectory) {
+      Notice.info('墨章：未指定可用图库目录，请检查图片管理设置')
+      return
+    }
     const summary = await downloadDocumentRemoteImages({
       markdown,
       documentPath,
@@ -921,20 +937,17 @@ export default class extends Plugin<InkChapterSettings> {
 
   /** 只替换当前图片的 destination；保留 alt / 图号 / 图名与其他正文。 */
   private rewriteImageReferenceToLocal(
-    img: HTMLImageElement,
+    url: string,
     filePath: string,
+    target: { lease: SourceLease; occurrence: number },
+    documentPath: string,
   ): { ok: boolean; reason?: string; resultKind?: 'ALREADY_LINKED' | 'REWRITTEN' } {
-    const documentPath = this.app.workspace.activeFile
-    if (!documentPath) return { ok: false, reason: 'NO_ACTIVE_DOCUMENT' }
-    const markdown = editor.getMarkdown()
-    const wrapper = img.closest<HTMLElement>('.md-image')
-    const dataSrc = wrapper?.getAttribute('data-src') ?? null
-    const src = img.getAttribute('src')
+    const markdown = target.lease.markdown
     const selection = selectMarkdownImageReference({
       markdown,
       documentPath,
-      rawDestinations: [dataSrc, src],
-      occurrenceIndex: this.remoteImageOccurrenceIndex(img),
+      rawDestinations: [url],
+      occurrenceIndex: target.occurrence,
     })
     if (!selection.reference) return { ok: false, reason: selection.reason ?? 'NO_REFERENCE' }
     const outcome = applyReferenceDestination(
@@ -947,7 +960,8 @@ export default class extends Plugin<InkChapterSettings> {
     // 写入与撤销栈污染（alt / 图号 / 图名保持不变）。
     if (outcome.kind === 'ALREADY_LINKED') return { ok: true, resultKind: 'ALREADY_LINKED' }
     // 第三参数 false：保留 Typora 撤销历史（与现有安全写回路径一致）。
-    File.reloadContent(outcome.markdown, false, false, false, true)
+    try { this.writeSource(outcome.markdown, 'image', target.lease) }
+    catch { return { ok: false, reason: '文档已切换、已锁定或内容已变化' } }
     return { ok: true, resultKind: 'REWRITTEN' }
   }
 
@@ -976,7 +990,7 @@ export default class extends Plugin<InkChapterSettings> {
     if (outcome.kind === 'ALREADY_LINKED') return true
     this.invalidateImageEvidenceDestinations([rawDestination, newDestination])
     try {
-      File.reloadContent(outcome.markdown, false, false, false, true)
+      this.writeSource(outcome.markdown, 'image', { ...this.sourceLease(), markdown })
       return true
     } catch {
       return false
@@ -1158,6 +1172,42 @@ export default class extends Plugin<InkChapterSettings> {
    * another document's Markdown to this tab, and writing would land in the wrong
    * file. Consumers must pause instead of using the stale source.
    */
+  private editorIds = new WeakMap<object, string>()
+  private editorCount = 0
+  private editorIdentity(): string {
+    if (!this.editorIds.has(editor)) this.editorIds.set(editor, inkchapterRendererId + ':' + (++this.editorCount))
+    return this.editorIds.get(editor)!
+  }
+  private sourceGeneration = 0
+  private sourceRevision = 0
+  private saveObservation = 0
+  private sourceDisposed = false
+  private composing = false
+
+  private sourceLease(): SourceLease {
+    const binding = this.readDocumentBinding()
+    const key = binding.editorPath ?? binding.activePath ?? this.numberingService?.getDocumentKey()
+    if (binding.mismatch || !key || this.sourceDisposed) throw Error('SOURCE_UNBOUND')
+    return { key, renderer: inkchapterRendererId, editor, generation: this.sourceGeneration,
+      revision: this.sourceRevision, markdown: editor.getMarkdown() }
+  }
+
+  private writeSource(next: string, action: SourceAction, lease = this.sourceLease()): void {
+    commitSource(lease, action, next, {
+      read: () => this.sourceLease(),
+      authorized: () => !this.composing && !this.sourceDisposed && !this.documentUtilities?.host.isSourceLocked(),
+      allowTagRemoval: (before, after) => {
+        if (!before.trimStart().startsWith('$$')) return false
+        const tag = legacyTag(before)
+        return !!tag && before.slice(0, tag.start) + before.slice(tag.end) === after
+      },
+      write: markdown => {
+        ;(File.reloadContent as unknown as (text: string, options: Record<string, unknown>) => void)(markdown, {})
+        mountPendingFencesSynchronously(editor as unknown as TyporaFenceApi)
+      },
+    })
+  }
+
   private readDocumentBinding(): DocumentBinding {
     return resolveDocumentBinding({
       readEditorPath: readEditorBoundFilePath,
@@ -1397,58 +1447,18 @@ export default class extends Plugin<InkChapterSettings> {
       return
     }
     const dir = path.dirname(active)
-    const sourcePath = path.join(dir, exported.fileName)
-    if (!fs.existsSync(sourcePath)) {
-      Notice.error('墨章：编号副本未写入磁盘，导出已取消。')
-      return
-    }
-    const outputName = exported.fileName.replace(/\.numbered\.md$/i, '.numbered.docx')
-    const outputPath = path.join(dir, outputName)
-    // Pandoc's DOCX writer drops `\tag{…}` (MathJax-only), so a tag-carried
-    // formula number would be lost in Word. Convert a TEMPORARY copy where the
-    // tag number is also a visible `（x-y）` paragraph; the numbered copy and
-    // the user's document stay untouched.
-    let convertPath = sourcePath
-    let tempPath: string | null = null
-    let materializedFormulaNumbers = false
+    if (exported.markdown == null) { Notice.error('墨章：没有可供导出的编号副本'); return }
+    // Pipe the in-memory copy both ways. Pandoc never receives a user output path.
+    let outputName: string
     try {
-      const raw = fs.readFileSync(sourcePath, 'utf8')
-      const converted = materializeFormulaTagNumbers(raw)
-      if (converted !== raw) {
-        tempPath = path.join(dir, exported.fileName.replace(/\.numbered\.md$/i, '.docx-source.md'))
-        fs.writeFileSync(tempPath, converted, 'utf8')
-        convertPath = tempPath
-        materializedFormulaNumbers = true
-      }
-    } catch { /* fall back to the unmodified numbered copy */ }
-    const { spawnSync } = require('child_process') as typeof import('child_process')
-    try {
-      const result = spawnSync(pandoc, [convertPath, '-o', outputPath, '--from=gfm+tex_math_dollars'], {
-        cwd: dir,
-        windowsHide: true,
-        encoding: 'utf8',
-      })
-      if (result.error || result.status !== 0) {
-        const detail = String(result.stderr || result.error?.message || '')
-          .trim()
-          .split(/\r?\n/)
-          .slice(-3)
-          .join(' ')
-        Notice.error(`墨章：Pandoc 导出失败${detail ? `：${detail}` : ''}`)
-        return
-      }
-    } finally {
-      if (tempPath) { try { fs.unlinkSync(tempPath) } catch { /* best effort */ } }
-    }
-    if (!fs.existsSync(outputPath)) {
-      Notice.error('墨章：Pandoc 未生成 DOCX 文件。')
-      return
-    }
+      const data = renderNumberedDocx(pandoc, dir, exported.markdown)
+      outputName = writeNumberedCopy(dir, exported.fileName.replace(/\.numbered\.md$/i, '.numbered.docx'), data)
+    } catch (e) { Notice.error('墨章：DOCX 导出失败：' + String(e).slice(-320)); return }
     emitRuntimeAudit('OBJECT-DOCX-EXPORT', {
       fileName: outputName,
       pandoc,
       decision: 'WRITTEN',
-      materializedFormulaNumbers,
+      converter: 'pandoc-json-omml',
     })
     Notice.info(`墨章：已导出 ${outputName}`)
   }
@@ -1523,13 +1533,16 @@ export default class extends Plugin<InkChapterSettings> {
    * buffer one after the other and the last writer discarded the other's edits.
    */
   private handlePersistenceSave(): void {
+    const observation = ++this.saveObservation
     const numbering = this.numberingPersistence
     const objects = this.objectNumberingPersistence
     if (!numbering && !objects) return
     if (this.readDocumentBinding().mismatch) return
-    let markdown = ''
-    try { markdown = editor.getMarkdown() } catch { return }
+    let lease: SourceLease
+    try { lease = this.sourceLease() } catch { return }
+    const markdown = lease.markdown
     if (markdown === '') return
+    const commits: Array<(verified: string) => void> = []
     let next = markdown
     let headingApplied = false
     let objectApplied = false
@@ -1545,6 +1558,7 @@ export default class extends Plugin<InkChapterSettings> {
             hasNext: result.nextMarkdown != null,
           })
           if (result.status === 'APPLIED' && result.nextMarkdown != null) {
+            if (result.commitOwnership) commits.push(result.commitOwnership)
             next = result.nextMarkdown
             headingApplied = true
           }
@@ -1566,6 +1580,7 @@ export default class extends Plugin<InkChapterSettings> {
             hasNext: result.nextMarkdown != null,
           })
           if (result.status === 'APPLIED' && result.nextMarkdown != null) {
+            if (result.commitOwnership) commits.push(result.commitOwnership)
             next = result.nextMarkdown
             objectApplied = true
           }
@@ -1575,12 +1590,31 @@ export default class extends Plugin<InkChapterSettings> {
       if (!headingApplied && !objectApplied) return
       // Re-check the binding immediately before the real write.
       if (this.readDocumentBinding().mismatch) return
-      File.reloadContent(next, false, false, false, true)
+      this.writeSource(next, 'save', lease)
+      const file = this.readDocumentBinding().editorPath
+      const current = () => {
+        if (this.sourceDisposed || observation !== this.saveObservation || this.sourceGeneration !== lease.generation) return false
+        try {
+          const live = this.sourceLease()
+          return live.key === lease.key && live.editor === lease.editor && live.markdown === next
+            && this.readDocumentBinding().editorPath === file
+        } catch { return false }
+      }
+      if (file && path.isAbsolute(file)) {
+        void confirmDiskSave(next, current, () => fs.promises.readFile(file, 'utf8'),
+          ms => new Promise(resolve => setTimeout(resolve, ms))).then(status => {
+          if (this.sourceDisposed) return
+          emitRuntimeAudit('COMBINED-SAVE-DISK', { status, observation })
+          if (status === 'DISK_UNCONFIRMED' && current()) Notice.warning('墨章：编号已写入编辑器，尚未确认磁盘内容，请检查保存状态。')
+        })
+      } else emitRuntimeAudit('COMBINED-SAVE-DISK', { status: 'UNBOUND', observation })
+      for (const commit of commits) commit(next)
       numbering?.markCommitted(next)
       objects?.markCommitted(next)
       this.numberingService?.reconcileAfterSourceWrite()
       this.documentUtilities?.requestDiagnosticsRefresh?.('COMBINED_SAVE_WRITTEN')
       setTimeout(() => {
+        if (this.sourceDisposed || lease.generation !== this.sourceGeneration) return
         try { this.numberingService?.reconcileAfterSourceWrite() } catch { /* disposed */ }
         try { this.documentUtilities?.requestDiagnosticsRefresh?.('COMBINED_SAVE_SETTLED') } catch { /* disposed */ }
       }, 350)
@@ -1634,6 +1668,16 @@ export default class extends Plugin<InkChapterSettings> {
 
   onload() {
     inkchapterRendererInitializationCount += 1
+    this.sourceDisposed = false
+    const invalidate = () => { this.sourceGeneration++; this.imageInsertionController?.notifyEdit() }
+    this.register(this.app.workspace.on('file:open' as never, invalidate as never))
+    this.register(this.app.workspace.on('active-leaf:change' as never, invalidate as never))
+    this.register(this.app.features.markdownEditor.on('edit', () => { this.sourceRevision++ }) as never)
+    const composition = (e: Event) => { this.composing = e.type === 'compositionstart' }
+    for (const name of ['compositionstart', 'compositionend']) {
+      document.addEventListener(name, composition, true)
+      this.register(() => document.removeEventListener(name, composition, true))
+    }
     console.log('[InkChapter] INKCHAPTER-BOOT-ONLOAD-START')
     console.log(`[InkChapter] onload START  build=${INKCHAPTER_BUILD_ID} instance=${inkchapterRendererInitializationCount}`)
 
@@ -1947,11 +1991,11 @@ export default class extends Plugin<InkChapterSettings> {
       getStructuralMarkdown: readStructuralMarkdown,
       reloadContent: (markdown: string) => {
         this.assertDocumentBinding('reloadContent')
-        File.reloadContent(markdown, false, true, false, true)
+        this.writeSource(markdown, 'numbering')
       },
       reloadContentPreservingUndo: (markdown: string) => {
         this.assertDocumentBinding('reloadContentPreservingUndo')
-        File.reloadContent(markdown, false, false, false, true)
+        this.writeSource(markdown, 'numbering')
       },
       writeDiagnosticFile: (filename: string, data: string) => {
         try {
@@ -2003,10 +2047,10 @@ export default class extends Plugin<InkChapterSettings> {
         shouldUseAdaptiveDocumentStyle: () => this.numberingService?.isAdaptiveDocumentStyleActive() ?? false,
         getActiveFilePath: () => this.app.workspace.activeFile ?? null,
         reloadContentPreservingUndo: (markdown: string) => {
-          File.reloadContent(markdown, false, false, false, true)
+          this.writeSource(markdown, 'numbering')
         },
         reloadContent: (markdown: string) => {
-          File.reloadContent(markdown, false, false, false, true)
+          this.writeSource(markdown, 'numbering')
         },
         // R04 — a source write invalidates the cached projection plan. Recompute
         // immediately AND after the editor has settled so a correct source
@@ -2028,9 +2072,8 @@ export default class extends Plugin<InkChapterSettings> {
             if (!active) return null
             // Never overwrite the original document — the suffix is enforced here.
             if (!fileName.toLowerCase().endsWith('.numbered.md')) return null
-            const target = path.join(path.dirname(active), fileName)
-            fs.writeFileSync(target, content, 'utf8')
-            return path.basename(target)
+            this.assertDocumentBinding('export')
+          return writeNumberedCopy(path.dirname(active), fileName, content)
           } catch { return null }
         },
         notify: (kind, message) => {
@@ -2068,17 +2111,16 @@ export default class extends Plugin<InkChapterSettings> {
         getObjectNumberingConfigs: () => this.resolveEffectiveObjectNumberingConfigs(),
         shouldUseAdaptiveDocumentStyle: () => this.numberingService?.isAdaptiveDocumentStyleActive() ?? false,
         getActiveFilePath: () => this.app.workspace.activeFile ?? null,
-        reloadContentPreservingUndo: (markdown: string) => {
-          File.reloadContent(markdown, false, false, false, true)
+        reloadContentPreservingUndo: (markdown: string, removeOwned) => {
+          this.writeSource(markdown, removeOwned ? 'remove-owned-tag' : 'numbering')
         },
         writeExportFile: (fileName: string, content: string) => {
           try {
             const active = this.app.workspace.activeFile
             if (!active) return null
             if (!fileName.toLowerCase().endsWith('.numbered.md')) return null
-            const target = path.join(path.dirname(active), fileName)
-            fs.writeFileSync(target, content, 'utf8')
-            return path.basename(target)
+            this.assertDocumentBinding('export')
+          return writeNumberedCopy(path.dirname(active), fileName, content)
           } catch { return null }
         },
         notify: (kind, message) => {
@@ -2162,7 +2204,7 @@ export default class extends Plugin<InkChapterSettings> {
           } catch { return [] }
         },
         reloadContent: (markdown: string) => {
-          try { File.reloadContent(markdown, false, false, false, true) } catch { /* fail-open */ }
+          this.writeSource(markdown, 'caption')
         },
         readActiveFileContent: () => {
           try {
@@ -2241,6 +2283,7 @@ export default class extends Plugin<InkChapterSettings> {
     // #write so their mutations never enter numbering pipelines.
     try {
       this.documentUtilities = createDocumentUtilities({
+        getDocumentBinding: () => this.readDocumentBinding(),
         contentBlockToolbar: {
           actions: {
             readCodeSource: (fence) => contentBlockClipboard.readCodeSource(fence),
@@ -2300,17 +2343,7 @@ export default class extends Plugin<InkChapterSettings> {
               if (typeof next !== 'string' || next === before) {
                 return { ok: false, reason: 'NO_CHANGE' }
               }
-              // The Typora typings describe positional booleans, but the real
-              // implementation destructures an OPTIONS object. Pass the object
-              // explicitly so undo registration is the documented default path.
-              ;(File.reloadContent as unknown as (
-                markdown: string,
-                options?: Record<string, unknown>,
-              ) => void)(next, {})
-              // 代码块在 reload 后会先渲染成 `mock-cm`（只有纯文本、没有行内编号），
-              // CodeMirror 稍后才挂载——中间那一帧会被绘制，肉眼就是“行内编号刷新一下”。
-              // 在插入的同一个任务里同步挂载，使第一帧即为最终形态。
-              mountPendingFencesSynchronously(editor as unknown as TyporaFenceApi)
+              this.writeSource(next, 'diagnostic', { ...this.sourceLease(), markdown: expectedBefore })
               // READBACK — the STRUCTURAL serializer is block-level and cannot
               // represent the document's terminal newline (a real 1.6.7 document
               // ending in `\n` serializes without it), so it can never verify an
@@ -2700,6 +2733,10 @@ export default class extends Plugin<InkChapterSettings> {
           getVaultRoot: () => this.vaultRootPath ?? storageRoot
             ?? findDotTyporaAncestor(resolveActiveDocumentPath(this.app.workspace.activeFile)),
           readWindowFacts: () => ({
+            rendererId: inkchapterRendererId,
+            editorInstanceId: this.editorIdentity(),
+            focused: document.visibilityState === 'visible' && document.hasFocus(),
+            boundPath: this.readDocumentBinding().editorPath,
             title: document.title,
             href: location.href,
             initializationCount: inkchapterRendererInitializationCount,
@@ -2710,7 +2747,7 @@ export default class extends Plugin<InkChapterSettings> {
             try { return editor.getMarkdown() } catch { return '' }
           },
           replaceContent: (markdown: string) => {
-            try { File.reloadContent(markdown, false, false, false, true) } catch { /* fail-open */ }
+            this.writeSource(markdown, 'acceptance')
           },
           blurEditorFocus: () => {
             try {
@@ -3016,7 +3053,7 @@ export default class extends Plugin<InkChapterSettings> {
             try { return editor.getMarkdown() } catch { return '' }
           },
           replaceContent: (markdown: string) => {
-            try { File.reloadContent(markdown, false, false, false, true) } catch { /* fail-open */ }
+            this.writeSource(markdown, 'acceptance')
           },
           recheck: numberingAcceptanceDeps.recheck,
           readDomFacts: numberingAcceptanceDeps.readDomFacts,
@@ -3053,7 +3090,7 @@ export default class extends Plugin<InkChapterSettings> {
             try { return editor.getMarkdown() } catch { return '' }
           },
           replaceContent: (markdown: string) => {
-            try { File.reloadContent(markdown, false, false, false, true) } catch { /* fail-open */ }
+            this.writeSource(markdown, 'acceptance')
           },
           service: objectPersistence,
           readDomFacts: () => {
@@ -3216,22 +3253,22 @@ export default class extends Plugin<InkChapterSettings> {
             // Right-alignment = the number starts AT/after the formula body's
             // right edge. MathJax's container/svg spans the whole block (and its
             // assistive-mml subtree is layout-wide), so measure only real SVG
-            // glyph geometry to the LEFT of the number node.
+            // glyph geometry, including glyphs that overlap the number.
             const minNumberLeft = numberRects.length > 0
               ? Math.min(...numberRects.map(rect => rect.left))
               : Number.POSITIVE_INFINITY
             let contentRight = Number.NEGATIVE_INFINITY
             for (const el of Array.from(host.querySelectorAll<Element>('path, use, rect, circle, line, polygon, polyline'))) {
-              if (el instanceof SVGElement && el.closest('mjx-assistive-mml')) continue
+              if (el.closest('defs, mjx-assistive-mml, mjx-tag, [data-inkchapter-formula-number]')) continue
               const rect = visibleRect(el)
               if (!rect) continue
               const right = rect.left + rect.width
-              if (right <= minNumberLeft + 1) contentRight = Math.max(contentRight, right)
+              contentRight = Math.max(contentRight, right)
             }
             const hasContent = Number.isFinite(contentRight)
             const numberRightOfHost = numberRects.length === 0
               ? null
-              : (!hasContent ? true : minNumberLeft >= contentRight - 1)
+              : (hasContent ? minNumberLeft >= contentRight - 1 : null)
             return {
               index,
               hostClass: (host.className || '').slice(0, 80),
@@ -3302,13 +3339,15 @@ export default class extends Plugin<InkChapterSettings> {
           }
         }
         this.register(installFormulaNumberingAcceptanceRunner({
-          vaultRoot: vaultRoot ?? null,
+          windowIdentity: () => ({rendererId:inkchapterRendererId, editorInstanceId:this.editorIdentity(),
+            focused: document.hasFocus() && document.visibilityState === 'visible', boundPath:this.readDocumentBinding().editorPath}),
+          vaultRoot: storageRoot?.replace(/\\/g, '/').endsWith('/test/vault') ? storageRoot : vaultRoot ?? null,
           getActiveFilePath: () => resolveActiveDocumentPath(this.app.workspace.activeFile),
           getMarkdown: () => {
             try { return editor.getMarkdown() } catch { return '' }
           },
           replaceContent: (markdown: string) => {
-            try { File.reloadContent(markdown, false, false, false, true) } catch { /* fail-open */ }
+            this.writeSource(markdown, 'acceptance')
           },
           readDomFacts: readDom,
           getExpected: () => captionService.getFormulaNumberingFacts(),
@@ -3413,7 +3452,7 @@ export default class extends Plugin<InkChapterSettings> {
           try { return editor.getMarkdown() } catch { return '' }
         },
         replaceContent: (markdown: string) => {
-          try { File.reloadContent(markdown, false, false, false, true) } catch { /* fail-open */ }
+          this.writeSource(markdown, 'acceptance')
         },
         readSnapshot: () => this.documentUtilities?.getSnapshot() ?? null,
         readDomFacts: (): BadgeAcceptanceDomFacts => {
@@ -4239,7 +4278,8 @@ export default class extends Plugin<InkChapterSettings> {
           const documentPath = this.app.workspace.activeFile ?? null
           if (!service || !documentPath) return { ok: false, message: 'NO_ACTIVE_DOCUMENT' }
           const settings = await this.resolveActiveImageSettings()
-          const projectDirectory = resolveImageProjectDirectory(documentPath, settings.documentResourceDirectory)
+          const projectDirectory = resolveImagePlacement(documentPath, settings)
+          if (!projectDirectory) return { ok: false, message: '未指定可用图库目录' }
           const result = await service.download({ url, documentPath, projectDirectory, placement: 'project' })
           if (!result.ok || !result.filePath) return { ok: false, message: result.message }
           return { ok: true, destination: relativeMarkdownImagePath(documentPath, result.filePath) }
@@ -4655,6 +4695,36 @@ export default class extends Plugin<InkChapterSettings> {
     })
 
     this.registerCommand({
+      id: 'inkchapter.image.export-portable-copy',
+      title: '墨章：导出可移植图片副本',
+      scope: 'editor',
+      callback: async () => {
+        try {
+          const lease = this.sourceLease()
+          const documentPath = this.readDocumentBinding().editorPath
+          if (!documentPath || !path.isAbsolute(documentPath)) return Notice.info('墨章：请先保存文档')
+          const settings = await this.resolveActiveImageSettings()
+          const assetRoot = resolveImagePlacement(documentPath, settings)
+          if (!assetRoot || settings.placement === 'global') return Notice.info('墨章：请选择项目或文档图库后再导出')
+          const projectRoot = settings.placement === 'project' ? settings.projectRoot : path.dirname(documentPath)
+          const parent = await pickFolderNative({ description: '选择分享副本的父目录（保留远程链接）' })
+          if (!parent) return
+          const current = () => {
+            const live = this.sourceLease()
+            return live.key === lease.key && live.generation === lease.generation && live.revision === lease.revision
+              && live.editor === lease.editor && live.markdown === lease.markdown
+          }
+          if (!current()) return Notice.info('墨章：文档已变化，请重新导出')
+          const result = await exportSharePackage({ documentPath, assetRoot, projectRoot,
+            outDir: path.join(parent, path.parse(documentPath).name + '-Package'),
+            snapshot: { markdown: lease.markdown, current } })
+          if (result.ok) Notice.info(`墨章：已导出 ${result.assetsCopied} 张本地图片，远程链接保持原样`)
+          else Notice.error(`墨章：导出未完成，请检查文档是否已保存、图片范围及目标重名：${result.problems[0]}`)
+        } catch { Notice.error('墨章：无法确认文档或图库，导出已停止') }
+      },
+    })
+
+    this.registerCommand({
       id: 'inkchapter.numbering.export-numbered',
       title: '墨章：导出带编号的 Markdown',
       scope: 'editor',
@@ -4851,7 +4921,21 @@ export default class extends Plugin<InkChapterSettings> {
 
         // Write to {vault}/.typora/inkchapter-runtime-load.json
         const runtimeLoadPath = path.join(pluginRoot, '..', '..', 'inkchapter-runtime-load.json')
+        const resources: Record<string, string> = {}
+        const visit = (name: string) => {
+          const file = path.join(pluginRoot, name)
+          const stat = fs.lstatSync(file)
+          if (stat.isDirectory()) {
+            for (const entry of fs.readdirSync(file).sort()) visit(name + '/' + entry)
+          } else if (stat.isFile()) {
+            resources[name] = crypto.createHash('sha256').update(new Uint8Array(fs.readFileSync(file))).digest('hex').toUpperCase()
+          }
+        }
+        for (const name of ['main.js','style.css','upload-cli.cjs','manifest.json','locales']) {
+          try { visit(name) } catch { resources[name] = 'UNAVAILABLE' }
+        }
         const runtimeLoad = {
+          resources,
           pluginId: this.manifest.id,
           pluginName: this.manifest.name,
           buildMarker: INKCHAPTER_BUILD_ID,
@@ -4866,7 +4950,7 @@ export default class extends Plugin<InkChapterSettings> {
           // load source — the same id can be installed in both roots, and only
           // this field (plus pluginRoot) tells them apart without path guessing.
           loadSource: this.manifest.postion ?? 'unknown',
-          initializationCount: 1,
+          initializationCount: inkchapterRendererInitializationCount,
           ribbonInjected: !!document.querySelector('.typ-ribbon'),
           ribbonEnableClass: document.body.classList.contains('typ-ribbon--enable'),
           sidebarStructure: {
@@ -5063,6 +5147,8 @@ export default class extends Plugin<InkChapterSettings> {
   }
 
   onunload() {
+    this.sourceDisposed = true
+    this.sourceGeneration++
     // Each disposer is isolated: one throwing service must not abort the rest
     // (in particular the forensic sink flush at the end).
     const safely = (step: string, fn: () => void): void => {

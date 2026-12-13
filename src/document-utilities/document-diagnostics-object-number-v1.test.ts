@@ -201,9 +201,11 @@ describe('R10 object number diagnostics', () => {
     expect(targets).toContain('图 1-1 系统架构图')
     expect(targets).toContain('表 2-1 实验结果')
     expect(targets).toContain('（1-1）')
-    expect(targets).toContain('\\tag{2-1}')
-    // Every reported number error is a real source patch.
-    for (const diagnostic of mismatches) {
+    const legacy = mismatches.find(d => d.metadata?.objectNumberingBefore === '\\tag{9-9}')!
+    expect(legacy.metadata?.objectNumberingAfter).toBe('')
+    expect(OBJECT_NUMBER_FIXERS[legacy.code].build(legacy, fixContext(md)).patches).toBeUndefined()
+    // Only external captions are repairable; the legacy user command is protected.
+    for (const diagnostic of mismatches.filter(d => d !== legacy)) {
       const plan = OBJECT_NUMBER_FIXERS[diagnostic.code].build(diagnostic, fixContext(md))
       expect(plan.blockers, diagnostic.message).toBeUndefined()
       expect(plan.patches?.length, diagnostic.message).toBe(1)
@@ -266,4 +268,12 @@ describe('R10 object number diagnostics', () => {
     })
     expect(out.filter(d => d.category === 'figure')).toHaveLength(0)
   })
+})
+
+it('rejects stale duplicate when body, document or image changed', () => {
+  const md = '# Doc\n## Chapter\n\n![](a.png)\n\n图 1-1 原图\n\n图 1-1 原图'
+  const d = computeObjectNumberDiagnosticFacts({markdown:md,documentKey:'doc.md',facts:facts()}).find(x=>x.code===OBJECT_DUPLICATE_CAPTION_CODE)!
+  for (const ctx of [fixContext(md.replace(/图 1-1 原图$/, '不可删除的正文')), fixContext(md.replace('a.png','b.png')), {...fixContext(md), documentKey:'other.md'}]) {
+    expect(OBJECT_NUMBER_FIXERS[d.code].build(d,ctx).blockers?.[0].code).toBe('STALE_SOURCE')
+  }
 })

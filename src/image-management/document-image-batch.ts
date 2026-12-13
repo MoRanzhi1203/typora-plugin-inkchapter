@@ -80,9 +80,9 @@ export function buildDocumentImageBatchPreview(input: DocumentImageBatchInput): 
   for (const ref of refs) {
     if (ref.isRemote) {
       remoteReferences++
-      if (ref.assetKnown === 'remote-verified' || ref.assetKnown === 'both') reuseRemoteCount++
+      if (ref.assetKnown === 'local-verified' || ref.assetKnown === 'both') reuseLocalCount++
       else pendingDownloadCount++
-      if (ref.localExists === true) reuseLocalCount++
+      if (ref.assetKnown === 'remote-verified' || ref.assetKnown === 'both') reuseRemoteCount++
       if (ref.assetKnown === 'both') dualLinkCompleteCount++
       if (input.settings.referenceMode === 'local-relative') rewriteCandidateCount++
       continue
@@ -94,6 +94,7 @@ export function buildDocumentImageBatchPreview(input: DocumentImageBatchInput): 
       continue
     }
     if (ref.assetKnown === 'local-verified' || ref.assetKnown === 'both') reuseLocalCount++
+    if (ref.assetKnown === 'remote-verified' || ref.assetKnown === 'both') reuseRemoteCount++
     else pendingUploadCount++
     if (ref.assetKnown === 'both') dualLinkCompleteCount++
     if (input.settings.referenceMode === 'remote-url') rewriteCandidateCount++

@@ -88,6 +88,7 @@ export interface NumberingSyncResult {
   conflicts: NumberingConflictReport | null
   /** Present when a combined save transaction plans without writing. */
   nextMarkdown?: string
+  commitOwnership?: (verifiedMarkdown: string) => void
 }
 
 export interface NumberingExportResult extends NumberingSyncResult {
@@ -308,6 +309,7 @@ export class NumberingPersistenceService {
       storageMode: persistence.storageMode,
       policy: persistence.existingNumberPolicy,
       dedupeProjectedNumbers: persistence.dedupeProjectedNumbers,
+      adaptiveDocumentStyle: this.deps.shouldUseAdaptiveDocumentStyle?.() === true,
       settings: headingSettings,
       overrideEntries: overrides.entries,
       counterPolicy: overrides.counterPolicy,
@@ -680,9 +682,14 @@ export class NumberingPersistenceService {
       // Write missing numbers in the document's own grammar (`第一章`).
       adaptiveDocumentStyle: this.deps.shouldUseAdaptiveDocumentStyle?.() === true,
     })
-    this.persistOwnership(documentKey, plan)
+    const commitOwnership = (verifiedMarkdown: string) => {
+      if (documentKey === this.deps.getDocumentKey() && verifiedMarkdown === this.deps.getMarkdown()) {
+        this.persistOwnership(documentKey, plan)
+      }
+    }
 
     if (!plan.changed) {
+      if (options?.write !== false) commitOwnership(markdown)
       this.lastFailure = null
       const result: NumberingSyncResult = {
         ok: true,
@@ -708,6 +715,7 @@ export class NumberingPersistenceService {
         stats: plan.stats,
         conflicts: null,
         nextMarkdown: plan.nextMarkdown,
+        commitOwnership,
       }
       this.lastResult = result
       return result
@@ -725,6 +733,7 @@ export class NumberingPersistenceService {
     }
     this.lastFailure = null
 
+    commitOwnership(plan.nextMarkdown)
     this.lastWrittenHash = hashMarkdown(plan.nextMarkdown)
     this.lastSignature = computeHeadingStructureSignature(plan.nextMarkdown)
     const result: NumberingSyncResult = {
@@ -752,6 +761,7 @@ export class NumberingPersistenceService {
     this.writing = true
     try {
       write(markdown)
+      if (this.deps.getMarkdown() !== markdown) return false
       // Source revision changed: the old projection plan / decoration cache is
       // stale by definition. Recompute from the NEW source before the next read.
       this.deps.onSourceNumberWritten?.()

@@ -70,11 +70,11 @@ describe('R08 — object numbering export adapter', () => {
     expect(buildObjectCaptionExport(formatObjectNumberText('code', 1, { chapterOrdinal: 2, sectionOrdinal: null }), '').caption).toBe('代码 2-1')
   })
 
-  it('formats formulas as an export-only tag, never inline number text', () => {
+  it('exports a formula number as a separate paragraph outside the math', () => {
     const number = formatObjectNumberText('formula', 2, { chapterOrdinal: 3, sectionOrdinal: null })
     const result = buildObjectCaptionExport(number, '')
-    expect(result.caption).toBe('\\tag{3-2}')
-    expect(result.placement).toBe('formula-tag')
+    expect(result.caption).toBe('（3-2）')
+    expect(result.placement).toBe('below')
   })
 
   it('inserts a caption line without touching the original string', () => {

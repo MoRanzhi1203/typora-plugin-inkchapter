@@ -33,12 +33,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
 await fs.rm('./dist', { recursive: true, force: true })
 
-try {
-  await fs.access('./src/locales')
-  await fs.cp('./src/locales', './dist/locales', { recursive: true })
-}
-catch (e) {
-}
+await fs.cp('./src/locales', './dist/locales', { recursive: true })
+await fs.copyFile('./src/manifest.json', './dist/manifest.json')
 
 await esbuild.build({
   entryPoints: ['src/main.ts'],

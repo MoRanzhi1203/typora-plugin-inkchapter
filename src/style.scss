@@ -2962,6 +2962,7 @@ body.typora-sourceview-on #write p[data-inkchapter-indent-marker]::after {
 // of the formula block. It is projection state only — never business identity,
 // never a DOM number inside MathJax-managed nodes, never persisted to TeX.
 
+#write .md-math-block:has(> .inkchapter-formula-number),
 #write .md-rawblock-container.md-math-container {
   position: relative;
 }
@@ -2982,21 +2983,6 @@ body.typora-sourceview-on #write p[data-inkchapter-indent-marker]::after {
   user-select: none;
   -webkit-user-select: none;
   pointer-events: none;
-}
-
-// Phase 7R.3.10: InkChapter-owned Formula tag typography.
-// The visible number is the MathJax output of the transient `\tag{rawNumber}`
-// injected by the Formula projection controller. Typora native numbering uses
-// `\qquad\text{(N)}` → mtext, NOT `mjx-tag`, so any `mjx-tag` under a block
-// math container in a managed document is InkChapter-produced (or a preserved
-// explicit user `\tag`). Typography-only (size/weight/style/color): the
-// MathJax font family, tag geometry and right placement stay untouched. This
-// never targets `mjx-math`, `mjx-container *`, or formula body glyphs.
-#write .md-math-block .md-math-container mjx-container mjx-tag {
-  font-size: var(--inkchapter-object-caption-font-size, 0.95em);
-  font-weight: var(--inkchapter-object-caption-font-weight, 400);
-  font-style: var(--inkchapter-object-caption-font-style, normal);
-  color: var(--inkchapter-object-caption-color, inherit);
 }
 
 // ── Phase 7R.3.11: Document Utilities overlay ─────────

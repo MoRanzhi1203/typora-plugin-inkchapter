@@ -1,0 +1,15 @@
+import { expect, it } from 'vitest'
+import { applyEquationFields } from './numbered-docx'
+
+it('pairs only adjacent display math, writes cached SEQ fields and resets per scope', () => {
+  const math = {t:'Para',c:[{t:'Math',c:[{t:'DisplayMath'},'x^2']}]}
+  const text = (c:string) => ({t:'Para',c:[{t:'Str',c}]})
+  const inline = {t:'Para',c:[{t:'Math',c:[{t:'InlineMath'},'a']}]}
+  const out = applyEquationFields([math,text('（1-1）'),math,text('（1-2）'),math,text('（2-1）'),inline,text('(5)'),math,text('prose')])
+  expect(out.slice(3)).toEqual([inline,text('(5)'),math,text('prose')])
+  const fields = out.slice(0,3).map(b=>String((b.c[4].c as string[])[1]))
+  expect(fields.map(v=>v.includes('\\r 1'))).toEqual([true,false,true])
+  expect(fields.map(v=>v.match(/<w:t>(\d+)</)?.[1])).toEqual(['1','2','1'])
+  expect(fields.every(v=>v.includes('SEQ eq') && v.includes('fldCharType="end"'))).toBe(true)
+  expect(out[0].c[1].c).toEqual([{t:'InlineMath'},'x^2'])
+})

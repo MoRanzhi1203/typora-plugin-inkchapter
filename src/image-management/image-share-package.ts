@@ -8,6 +8,8 @@
  */
 
 import * as fs from 'fs/promises'
+import { constants } from 'fs'
+import { applySourcePatches } from '../infrastructure/document-source-transaction'
 import * as path from 'path'
 import { deflateRawSync } from 'zlib'
 import {
@@ -32,6 +34,8 @@ export interface SharePackageOptions {
   zip?: boolean
   /** 目标文件名覆盖；默认保留原文件名。 */
   documentName?: string
+  /** Interactive exports must match the saved editor snapshot and remain in the same document. */
+  snapshot?: { markdown: string; current: () => boolean }
   now?: Date
 }
 
@@ -166,16 +170,12 @@ interface DocumentReferencePlan {
 }
 
 function applyRewrites(content: string, plans: readonly DocumentReferencePlan[]): string {
-  const ordered = [...plans].sort((a, b) => b.reference.destinationStart - a.reference.destinationStart)
-  const originalLength = content.length
-  let output = content
-  for (const plan of ordered) {
-    const start = plan.reference.destinationStart
-    const end = plan.reference.destinationEnd
-    if (start < 0 || end > originalLength || start >= end) continue
-    output = output.slice(0, start) + plan.newDestination + output.slice(end)
-  }
-  return output
+  const unique = new Map(plans.map(plan => [plan.reference.destinationStart, plan]))
+  return applySourcePatches(content, [...unique.values()].map(({ reference, newDestination }) => ({
+    start: reference.destinationStart,
+    before: content.slice(reference.destinationStart, reference.destinationEnd),
+    after: newDestination,
+  })))
 }
 
 export async function exportSharePackage(options: SharePackageOptions): Promise<ShareExportResult> {
@@ -189,7 +189,7 @@ export async function exportSharePackage(options: SharePackageOptions): Promise<
 
   const scan = await scanProjectImages({ projectRoot, assetRoot })
   const document = scan.documents.find(item => path.resolve(item.absolutePath) === documentPath)
-  if (!document) {
+  if (!document || (options.snapshot && (document.content !== options.snapshot.markdown || !options.snapshot.current()))) {
     return {
       ok: false,
       packageDir: outDir,
@@ -199,7 +199,7 @@ export async function exportSharePackage(options: SharePackageOptions): Promise<
       assetsCopied: 0,
       referencesRewritten: 0,
       warnings,
-      problems: ['DOCUMENT_NOT_IN_PROJECT'],
+      problems: [document ? 'STALE_OR_UNSAVED_DOCUMENT' : 'DOCUMENT_NOT_IN_PROJECT'],
     }
   }
 
@@ -254,27 +254,35 @@ export async function exportSharePackage(options: SharePackageOptions): Promise<
   }
 
   try {
-    await fs.mkdir(outDir, { recursive: true })
+    if (!documentName || path.basename(documentName) !== documentName || /[\\/:]/.test(documentName)
+      || !/\.md$/i.test(documentName)) throw Error('INVALID_DOCUMENT_NAME')
+    if (options.snapshot && (warnings.length || scan.truncated || !scan.ok)) throw Error('INCOMPLETE_ASSET_SCAN')
     const outputContent = localize ? applyRewrites(document.content, referencePlans) : document.content
     const outputDocumentPath = path.join(outDir, documentName)
-    await fs.writeFile(outputDocumentPath, outputContent, 'utf8')
+    await fs.mkdir(path.dirname(outDir), { recursive: true })
+    await fs.mkdir(outDir)
 
     for (const relativePath of copied) {
       const source = path.join(projectRoot, relativePath)
       const target = path.join(outDir, relativePath)
+      const relative = path.relative(outDir, target)
+      if (!relative || path.isAbsolute(relative) || relative.split(path.sep)[0] === '..') throw Error('INVALID_PACKAGE_PATH')
       await fs.mkdir(path.dirname(target), { recursive: true })
-      await fs.copyFile(source, target)
+      await fs.copyFile(source, target, constants.COPYFILE_EXCL)
       const sourceDigest = await sha256File(source)
       const targetDigest = await sha256File(target)
-      if (sourceDigest.sha256 !== targetDigest.sha256) {
-        problems.push(`COPY_VERIFY_FAILED:${relativePath}`)
-        continue
+      if (sourceDigest.sha256 !== targetDigest.sha256 || sourceDigest.sha256 !== assetByAbsolute.get(path.resolve(source).toLowerCase())?.sha256) {
+        throw Error(`COPY_VERIFY_FAILED:${relativePath}`)
       }
       assetsCopied++
     }
 
     const manifestPath = path.join(outDir, SHARE_MANIFEST_FILENAME)
-    await fs.writeFile(manifestPath, JSON.stringify(manifest, null, 2), 'utf8')
+    if (options.snapshot && (!options.snapshot.current() || await fs.readFile(documentPath, 'utf8') !== document.content)) {
+      throw Error('STALE_OR_UNSAVED_DOCUMENT')
+    }
+    await fs.writeFile(manifestPath, JSON.stringify(manifest, null, 2), { flag: 'wx' })
+    await fs.writeFile(outputDocumentPath, outputContent, { flag: 'wx' })
 
     let zipPath: string | null = null
     if (options.zip) {
@@ -290,7 +298,7 @@ export async function exportSharePackage(options: SharePackageOptions): Promise<
         })
       }
       zipPath = path.join(outDir, `${path.basename(documentName).replace(/\.md$/i, '')}.zip`)
-      await fs.writeFile(zipPath, createZipArchive(entries))
+      await fs.writeFile(zipPath, createZipArchive(entries), { flag: 'wx' })
     }
 
     return {

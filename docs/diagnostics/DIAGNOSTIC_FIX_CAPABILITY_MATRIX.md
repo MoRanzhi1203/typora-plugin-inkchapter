@@ -1,5 +1,7 @@
 # 文档诊断修复能力矩阵（V2 — 真实修复引擎）
 
+当前重复题注修复须同时复核文档摘要、题注原文、对象关联与重复关系。文档已变、行号指向正文或关系失效时拒绝该项并重新检测。编号同步不自动清理疑似重复行。公式正文内的用户标签不提供自动参数替换。
+
 > 权威实现：`src/document-utilities/document-diagnostic-fix-v2.ts`
 > 只读能力表：`describeFixCapability()` / `listFixCapabilities()`（UI 与测试共用同一张表）
 

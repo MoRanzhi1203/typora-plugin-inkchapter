@@ -27,7 +27,7 @@ import {
 
 export type AdaptiveNumberingStyle = 'plugin' | 'document'
 
-export type AdaptiveNumberTokenStyle = 'arabic' | 'chinese' | 'roman' | 'alpha' | 'circled'
+export type AdaptiveNumberTokenStyle = 'arabic' | 'chinese' | 'roman' | 'alpha' | 'circled' | 'financial' | 'roman-lower' | 'roman-unicode' | 'roman-unicode-lower' | 'alpha-lower' | 'fullwidth'
 
 export interface AdaptiveNumberStyleTemplate {
   token: AdaptiveNumberTokenStyle
@@ -79,35 +79,47 @@ export function buildNumberStyleTemplate(match: ExistingHeadingNumber): Adaptive
     sourceFormat: match.format,
   })
 
+  const numericStyle = (s: string): AdaptiveNumberTokenStyle => /[壹贰叁肆伍陆柒捌玖拾佰仟]/.test(s)
+    ? 'financial' : hasChineseNumeral(s) ? 'chinese' : /[０-９]/.test(s) ? 'fullwidth' : 'arabic'
   switch (match.format) {
+    case 'english-heading': {
+      const prefix = numberText.match(/^\w+\s+/)?.[0] ?? ''
+      const token = numberText.slice(prefix.length)
+      return base(/^\d/.test(token) ? 'arabic' : prefix.startsWith('Appendix') ? 'alpha' : /^[IVXLCDM]+$/.test(token) ? 'roman' : 'alpha', prefix, '', token.includes('-') ? '-' : '.')
+    }
     case 'chinese-chapter': {
       if (!numberText.startsWith('第') || numberText.length < 3) return null
-      const inner = numberText.slice(1, -1)
-      return base(hasChineseNumeral(inner) ? 'chinese' : 'arabic', '第', numberText.slice(-1))
+      const suffix = numberText.endsWith('部分') ? '部分' : numberText.slice(-1)
+      return base(numericStyle(numberText), '第', suffix)
     }
     case 'chinese-parenthesized': {
       const first = numberText.charAt(0)
       const last = numberText.charAt(numberText.length - 1)
       if (!/[（(]/.test(first) || !/[）)]/.test(last)) return null
       const inner = numberText.slice(1, -1)
-      return base(hasChineseNumeral(inner) ? 'chinese' : 'arabic', first, last)
+      return base(numericStyle(inner), first, last)
     }
     case 'circled':
       return base('circled')
     case 'roman':
-      return base('roman')
-    case 'alpha':
-      return base('alpha')
+    case 'alpha': {
+      const wrapped = numberText.startsWith('(')
+      const lower = /[a-z]/.test(numberText)
+      const token = match.format === 'alpha' ? (lower ? 'alpha-lower' : 'alpha')
+        : /[Ⅰ-Ⅻ]/.test(numberText) ? 'roman-unicode' : /[ⅰ-ⅻ]/.test(numberText) ? 'roman-unicode-lower'
+        : lower ? 'roman-lower' : 'roman'
+      return base(token, wrapped ? '(' : '', wrapped ? ')' : '')
+    }
     case 'chinese-outline':
       // The scanner's character class also accepts ASCII digits (`1、`), so the
       // token has to follow the ACTUAL characters, not the format label.
-      return base(hasChineseNumeral(numberText) ? 'chinese' : 'arabic')
+      return base(numericStyle(numberText))
     case 'appendix':
       return null
     case 'arabic':
     case 'fullwidth-arabic':
     case 'decimal-multilevel':
-      return base('arabic', '', '', numberText.includes('-') ? '-' : '.')
+      return base(numericStyle(numberText), '', '', numberText.includes('-') ? '-' : numberText.includes('．') ? '．' : '.')
     case 'custom':
       return null
     default:
@@ -223,6 +235,14 @@ function toArabic(value: string): number {
 export function convertPart(part: number, token: AdaptiveNumberTokenStyle): string {
   switch (token) {
     case 'arabic': return String(part)
+    case 'fullwidth': return String(part).replace(/[0-9]/g, c => String.fromCharCode(c.charCodeAt(0) + 0xfee0))
+    case 'financial': return toChinese(part).replace(/^十/, '一十').replace(/[一二三四五六七八九十百千]/g,
+      c => '壹贰叁肆伍陆柒捌玖拾佰仟'['一二三四五六七八九十百千'.indexOf(c)])
+    case 'alpha-lower': return toAlpha(part).toLowerCase()
+    case 'roman-lower': return (toRoman(part) ?? String(part)).toLowerCase()
+    case 'roman-unicode':
+    case 'roman-unicode-lower': return part >= 1 && part <= 12
+      ? String.fromCharCode((token === 'roman-unicode' ? 0x2160 : 0x2170) + part - 1) : toRoman(part) ?? String(part)
     case 'chinese': return toChinese(part)
     case 'roman': return toRoman(part) ?? String(part)
     case 'alpha': return toAlpha(part)

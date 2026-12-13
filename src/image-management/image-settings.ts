@@ -8,6 +8,7 @@
  */
 
 export type ImageStorageMode = 'local-first' | 'remote-first' | 'dual-storage'
+export type ImagePlacement = 'relative' | 'document' | 'project' | 'global' | 'preserve'
 export type ImageReferenceMode = 'local-relative' | 'remote-url'
 /**
  * 上传服务。`none` 表示墨章不发起任何新上传、不新增远程位置与双链；
@@ -90,6 +91,8 @@ export interface ImageSettings {
   database: ImageDatabaseSettings
   /** 文档级资源目录（相对文档所在目录）。 */
   documentResourceDirectory: string
+  placement: ImagePlacement
+  projectRoot: string
   storageMode: ImageStorageMode
   referenceMode: ImageReferenceMode
   /** 默认 `none`：未显式启用 GitHub 时绝不发起上传。 */
@@ -125,6 +128,8 @@ export const DEFAULT_IMAGE_SETTINGS: ImageSettings = {
   uploadStaging: { root: '' },
   database: { root: '' },
   documentResourceDirectory: 'assets/images',
+  placement: 'relative',
+  projectRoot: '',
   storageMode: 'dual-storage',
   referenceMode: 'local-relative',
   uploadService: 'none',
@@ -399,6 +404,9 @@ export function resolveImageSettings(
     uploadStaging,
     database,
     documentResourceDirectory,
+    placement: raw?.placement === 'global' || raw?.placement === 'project'
+      || raw?.placement === 'document' || raw?.placement === 'preserve' ? raw.placement : 'relative',
+    projectRoot: resolveOptionalAbsolutePath(raw?.projectRoot),
     storageMode: resolveStorageMode(raw?.storageMode),
     referenceMode: resolveReferenceMode(raw?.referenceMode),
     uploadService: resolveUploadService(raw?.uploadService, resolvedProfiles),

@@ -10,7 +10,7 @@
  *   - the chapter prefix comes from the semantic heading result, so a heading
  *     renumber can never leave "第 2 章 … 图 1-3" behind;
  *   - a code caption is returned separately from the fence (never inside it);
- *   - formulas get an export-only `\tag{…}` — normal number text is never
+ *   - formulas get a separate number paragraph — normal number text is never
  *     concatenated into LaTeX content.
  */
 
@@ -73,7 +73,7 @@ export function formatObjectNumberText(
   return { kind, numberText, prefix: OBJECT_PREFIXES[kind] }
 }
 
-export type ObjectCaptionPlacement = 'above' | 'below' | 'outside-fence' | 'formula-tag'
+export type ObjectCaptionPlacement = 'above' | 'below' | 'outside-fence'
 
 export interface ObjectCaptionExport {
   /** Caption line WITHOUT surrounding blank lines. */
@@ -86,7 +86,7 @@ export interface ObjectCaptionExport {
  *
  * Tables: caption goes ABOVE the table (project convention).
  * Figures / code: caption goes BELOW / OUTSIDE the fenced block.
- * Formulas: an export-only tag (Word/LaTeX), never inline number text.
+ * Formulas: a separate number paragraph, never inline number text.
  */
 export function buildObjectCaptionExport(
   number: ObjectNumberText,
@@ -96,8 +96,8 @@ export function buildObjectCaptionExport(
   const cleanCaption = caption.trim()
   if (number.kind === 'formula') {
     return {
-      caption: `\\tag{${number.numberText}}`,
-      placement: 'formula-tag',
+      caption: `（${number.numberText}）`,
+      placement: 'below',
     }
   }
   const text = cleanCaption === ''

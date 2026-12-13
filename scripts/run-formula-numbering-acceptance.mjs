@@ -10,7 +10,7 @@
  *   node scripts/run-formula-numbering-acceptance.mjs
  *   node scripts/run-formula-numbering-acceptance.mjs --timeout=240000
  *
- * Exit 0 = PASS. The fixture is always restored from its template afterwards.
+ * Exit 0 = PASS. Never replace a fixture with edits or restore over a live buffer.
  */
 import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
@@ -40,10 +40,47 @@ async function readJson(file) {
 
 async function runAcceptance() {
   const timeoutMs = Number(argValue('timeout', '240000'))
-  const token = `r11-${Date.now()}`
+  const token = 'r11-' + Date.now()
+  if (process.argv.includes('--observe')) {
+    const request = path.join(ACCEPTANCE_DIR,'formula-observation-request.json')
+    const output = path.join(ACCEPTANCE_DIR,'formula-observation-result.json')
+    const source = await fs.readFile(TEMPLATE,'utf8')
+    try { await fs.copyFile(TEMPLATE,DOCUMENT,1) } catch (e) { if (e.code !== 'EEXIST') throw e }
+    if (await fs.readFile(DOCUMENT,'utf8') !== source) throw Error('Fixture copy contains edits')
+    await fs.writeFile(request,JSON.stringify({token,requestedAt:new Date().toISOString()}))
+    if (!process.argv.includes('--reuse')) await openTestVault({vaultDir:VAULT,docPath:DOCUMENT})
+    const deadline = Date.now() + timeoutMs
+    while (Date.now() < deadline) {
+      await sleep(1000)
+      const report = await readJson(output)
+      if (report?.requestToken !== token) continue
+      const renderer = report.identity?.rendererId
+      const receipt = renderer && /^[a-z0-9-]+$/i.test(renderer) ? await readJson(path.join(VAULT,'.typora/window-runtime',renderer+'.json')) : null
+      const crypto = await import('node:crypto')
+      const hash = async file => crypto.createHash('sha256').update(await fs.readFile(file)).digest('hex').toUpperCase()
+      const dist = path.join(ROOT, 'dist')
+      const resources = ['main.js','style.css','upload-cli.cjs','manifest.json',
+        ...(await fs.readdir(path.join(dist,'locales'), { recursive:true, withFileTypes:true }))
+          .filter(item=>item.isFile()).map(item=>path.relative(dist,path.join(item.parentPath,item.name)).split(path.sep).join('/'))]
+      const match = receipt?.rendererId === renderer && receipt?.loadSource === 'vault'
+        && report.identity?.focused === true && !!report.identity.editorInstanceId
+        && path.resolve(report.identity.boundPath ?? '').toLowerCase() === DOCUMENT.toLowerCase()
+        && (await Promise.all(resources.map(async name => {
+          const digest = await hash(path.join(dist,name))
+          return digest === receipt.resources?.[name] && digest === await hash(path.join(VAULT,'.typora/plugins/dist',name))
+        }))).every(Boolean)
+      console.log({token,renderer,match,verdict:report.verdict,count:report.facts?.formulas.length,failures:report.assertions?.filter(a=>!a.ok),error:report.error})
+      return match && report.verdict === 'PASS' && await fs.readFile(DOCUMENT,'utf8') === source ? 0 : 1
+    }
+    console.error('No foreground formula observation for this request')
+    return 1
+  }
 
   await fs.mkdir(ACCEPTANCE_DIR, { recursive: true })
-  await fs.copyFile(TEMPLATE, DOCUMENT)
+  try { await fs.copyFile(TEMPLATE, DOCUMENT, fs.constants.COPYFILE_EXCL) }
+  catch (error) { if (error.code !== 'EEXIST') throw error }
+  const original = await fs.readFile(TEMPLATE, 'utf8')
+  if (await fs.readFile(DOCUMENT, 'utf8') !== original) throw Error('Fixture copy contains edits')
   await fs.writeFile(REQUEST, `${JSON.stringify({
     token,
     requestedAt: new Date().toISOString(),
@@ -57,12 +94,7 @@ async function runAcceptance() {
 
   // R12 — open ONLY the acceptance document. Opening another document first
   // leaves it active and the gate then rejects the run.
-  const loaded = await openTestVault({ vaultDir: VAULT, docPath: DOCUMENT })
-  console.log(`[formula-number-acceptance] plugin loaded from vault: ${loaded}`)
-  // A cold Typora start can drop the first document hand-off; re-open it once
-  // the app is ready so a REAL `file:open` reaches the runner.
-  await sleep(4000)
-  await openTestVault({ vaultDir: VAULT, docPath: DOCUMENT })
+  if (!process.argv.includes('--reuse')) await openTestVault({ vaultDir: VAULT, docPath: DOCUMENT })
 
   const deadline = Date.now() + timeoutMs
   let report = null
@@ -72,7 +104,7 @@ async function runAcceptance() {
     if (candidate && candidate.requestToken === token) { report = candidate; break }
   }
 
-  await fs.copyFile(TEMPLATE, DOCUMENT)
+  if (await fs.readFile(DOCUMENT, 'utf8') !== original) throw Error('Fixture changed during the run; preserved for inspection')
 
   if (!report) {
     const runtimeLoad = await readJson(RUNTIME_LOAD)

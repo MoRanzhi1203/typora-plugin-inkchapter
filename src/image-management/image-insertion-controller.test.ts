@@ -201,3 +201,17 @@ describe('ImageInsertionController — document policy execution', () => {
     expect(localize).not.toHaveBeenCalled()
   })
 })
+
+it.each(['switch','dispose','edit'])('invalidates delayed download: %s', async reason => {
+  let path = 'D:/A/doc.md', md = ''
+  const rewrite = vi.fn(() => true)
+  const controller = new ImageInsertionController({getSettings:()=>settings({enabled:true,autoLocalizeOnInsert:true}),getDocumentPath:()=>path,getMarkdown:()=>md,
+    localize:async()=>({ok:true,destination:'img.png'}),upload:async()=>({ok:false}),rewrite})
+  md = '![](' + REMOTE + ')'
+  const pending = controller.flush()
+  if (reason === 'switch') path = 'D:/B/doc.md'
+  if (reason === 'dispose') controller.dispose()
+  if (reason === 'edit') md += 'new text'
+  expect((await pending).attempted).toBe(1)
+  expect(rewrite).not.toHaveBeenCalled()
+})

@@ -51,6 +51,7 @@ export class ImageInsertionController {
   private readonly produced = new Set<string>()
   private readonly debounceMs: number
   private readonly now: () => number
+  private generation = 0
   private disposed = false
   private running: Promise<InsertionRunResult> | null = null
 
@@ -66,6 +67,9 @@ export class ImageInsertionController {
     if (this.disposed) return
     const documentPath = this.deps.getDocumentPath()
     if (documentPath !== this.lastDocumentPath) {
+      this.generation++
+      this.handled.clear()
+      this.produced.clear()
       this.lastDocumentPath = documentPath
       this.lastMarkdown = this.deps.getMarkdown()
       return
@@ -91,6 +95,14 @@ export class ImageInsertionController {
   }
 
   private async process(): Promise<InsertionRunResult> {
+    const path = this.deps.getDocumentPath()
+    if (this.lastDocumentPath !== path) {
+      this.notifyEdit()
+      return { ...EMPTY_RESULT }
+    }
+    const generation = this.generation
+    const current = () => !this.disposed && generation === this.generation && path === this.deps.getDocumentPath()
+      && this.lastMarkdown === this.deps.getMarkdown()
     const nextMarkdown = this.deps.getMarkdown()
     if (nextMarkdown == null) return { ...EMPTY_RESULT }
     const settings = this.deps.getSettings()
@@ -101,13 +113,14 @@ export class ImageInsertionController {
       .filter(decision => !this.produced.has(decision.rawDestination))
     const result: InsertionRunResult = { ...EMPTY_RESULT }
     for (const decision of planned) {
+      if (!current()) break
       result.attempted++
       const key = `${decision.action}|${decision.rawDestination}\u0000${decision.rawToken}`
       if (this.handled.has(key)) {
         result.skipped++
         continue
       }
-      const outcome = await this.execute(decision)
+      const outcome = await this.execute(decision, current)
       if (outcome) {
         this.handled.add(key)
         this.lastMarkdown = this.deps.getMarkdown()
@@ -121,10 +134,11 @@ export class ImageInsertionController {
     return result
   }
 
-  private async execute(decision: InsertionDecision): Promise<{ rewritten: boolean } | null> {
+  private async execute(decision: InsertionDecision, current: () => boolean): Promise<{ rewritten: boolean } | null> {
     try {
       if (decision.action === 'UPLOAD') {
         const uploaded = await this.deps.upload(decision.rawDestination)
+        if (!current()) return null
         if (!uploaded.ok || !uploaded.url || !this.deps.rewrite(decision.rawDestination, uploaded.url)) {
           this.deps.notify?.(
             `墨章：插入了本地图片，但自动上传未完成（${uploaded.message ?? '未返回可用 URL'}）；图片保持原样。`,
@@ -138,6 +152,7 @@ export class ImageInsertionController {
       }
       if (decision.action === 'LOCALIZE') {
         const localized = await this.deps.localize(decision.rawDestination)
+        if (!current()) return null
         if (!localized.ok || !localized.destination
           || !this.deps.rewrite(decision.rawDestination, localized.destination)) {
           this.deps.notify?.(

@@ -52,7 +52,7 @@ export interface ObjectNumberPersistenceDeps {
    */
   shouldUseAdaptiveDocumentStyle?: () => boolean
   getActiveFilePath?: () => string | null
-  reloadContentPreservingUndo?: (markdown: string) => void
+  reloadContentPreservingUndo?: (markdown: string, removeOwned?: boolean) => void
   reloadContent?: (markdown: string) => void
   writeExportFile?: (fileName: string, content: string) => string | null
   notify?: (kind: 'info' | 'warning' | 'error', message: string) => void
@@ -79,6 +79,7 @@ export interface ObjectNumberSyncResult {
   stats: ObjectNumberPlanStats | null
   /** Present when a combined save transaction plans without writing. */
   nextMarkdown?: string
+  commitOwnership?: (verifiedMarkdown: string) => void
 }
 
 export interface ObjectNumberExportResult extends ObjectNumberSyncResult {
@@ -324,7 +325,7 @@ export class ObjectNumberPersistenceService {
       this.lastResult = result
       return result
     }
-    if (!this.writeMarkdown(plan.nextMarkdown)) {
+    if (!this.writeMarkdown(plan.nextMarkdown, true)) {
       return this.failed('command-object-remove', 'WRITE_FAILED', '写入失败：编辑器不支持内容替换')
     }
     this.clearOwnership()
@@ -426,11 +427,16 @@ export class ObjectNumberPersistenceService {
       overrideEntries: overrides.entries,
       counterPolicy: overrides.counterPolicy,
       ownership: getObjectDocumentOwnership(this.getConfig(), documentKey),
-      removeDuplicateCaptions: true,
+      removeDuplicateCaptions: false,
     })
-    this.persistOwnership(documentKey, plan)
+    const commitOwnership = (verifiedMarkdown: string) => {
+      if (documentKey === this.deps.getDocumentKey() && verifiedMarkdown === this.deps.getMarkdown()) {
+        this.persistOwnership(documentKey, plan)
+      }
+    }
 
     if (!plan.changed) {
+      if (options?.write !== false) commitOwnership(markdown)
       const result: ObjectNumberSyncResult = {
         ok: true,
         status: 'UNCHANGED',
@@ -452,6 +458,7 @@ export class ObjectNumberPersistenceService {
         patchCount: plan.edits.length,
         stats: plan.stats,
         nextMarkdown: plan.nextMarkdown,
+        commitOwnership,
       }
       this.lastResult = result
       return result
@@ -459,6 +466,7 @@ export class ObjectNumberPersistenceService {
     if (!this.writeMarkdown(plan.nextMarkdown)) {
       return this.failed(reason, 'WRITE_FAILED', '写入失败：编辑器不支持内容替换')
     }
+    commitOwnership(plan.nextMarkdown)
     this.lastWrittenHash = hashMarkdown(plan.nextMarkdown)
     this.lastSignature = computeObjectStructureSignature(plan.nextMarkdown)
     const result: ObjectNumberSyncResult = {
@@ -481,7 +489,7 @@ export class ObjectNumberPersistenceService {
     return Object.values(configs).some(config => config.enabled === true)
   }
 
-  private writeMarkdown(markdown: string): boolean {
+  private writeMarkdown(markdown: string, removeOwned = false): boolean {
     const write = this.deps.reloadContentPreservingUndo ?? this.deps.reloadContent
     if (!write) {
       this.sourceUnavailable = true
@@ -489,7 +497,8 @@ export class ObjectNumberPersistenceService {
     }
     this.writing = true
     try {
-      write(markdown)
+      write(markdown, removeOwned)
+      if (this.deps.getMarkdown() !== markdown) return false
       return true
     } catch {
       return false
@@ -541,15 +550,10 @@ export class ObjectNumberPersistenceService {
     this.runSync('save-object')
   }
 
-  /**
-   * R11 — a heading/document STRUCTURE commit invalidates persisted object
-   * numbers even when the user chose `syncTiming=manual`. Auto-repair is
-   * intentionally limited to policies that authorize source rewriting
-   * (`adopt` / `replace`); `preserve` / `detect-only` never write the source.
-   */
+  /** A structure event is an edit, never a save or manual authorization. */
   private scheduleStructureRepair(): void {
     const hot = this.readHotSettings()
-    if (hot.storageMode !== 'source') return
+    if (hot.storageMode !== 'source' || hot.syncTiming !== 'edit') return
     const policy = this.getSettings().existingCaptionPolicy
     if (policy !== 'adopt' && policy !== 'replace') return
     if (this.writing) return
@@ -562,7 +566,7 @@ export class ObjectNumberPersistenceService {
 
   private handleStructureRepair(): void {
     const hot = this.readHotSettings()
-    if (hot.storageMode !== 'source') return
+    if (hot.storageMode !== 'source' || hot.syncTiming !== 'edit') return
     const policy = this.getSettings().existingCaptionPolicy
     if (policy !== 'adopt' && policy !== 'replace') return
     const markdown = this.deps.getMarkdown()

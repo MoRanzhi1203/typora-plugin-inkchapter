@@ -497,26 +497,26 @@ describe('FormulaNumberingAdapter.reconcile — Phase 7R.3 single-authority clea
     expect(double.doubleNumberDetected).toBe(false)
   })
 
-  it('inkchapter standard mode: NO custom decoration created (native-transient owns projection)', () => {
+  it('renders exactly one independent label beside MathJax', () => {
     rawBlockFormula(root)
     const it = item('(1.1)', 'inkchapter', true)
     const stats = adapter.reconcile([it])
-    expect(stats.renderCustomCount).toBe(0)
+    expect(stats.renderCustomCount).toBe(1)
     expect(stats.updateNativeTextCount).toBe(0)
     expect(stats.hideNativeRenderCustomCount).toBe(0)
-    expect(root.querySelector('[data-inkchapter-formula-number]')).toBeNull()
+    expect(root.querySelector('[data-inkchapter-formula-number]')?.textContent).toBe('(1.1)')
   })
 
-  it('inkchapter + renderer not ready: NO writes, no decoration', () => {
+  it('shows a label even while the renderer is pending', () => {
     rawBlockFormula(root, { withRenderedMath: false })
     const it = item('(1.1)', 'inkchapter', true)
     const stats = adapter.reconcile([it])
     expect(stats.deferredCount).toBe(0)
-    expect(stats.noOpCount).toBe(1)
-    expect(root.querySelector('[data-inkchapter-formula-number]')).toBeNull()
+    expect(stats.renderCustomCount).toBe(1)
+    expect(root.querySelector('[data-inkchapter-formula-number]')?.textContent).toBe('(1.1)')
   })
 
-  it('stale custom decoration is removed when native-transient takes ownership', () => {
+  it('moves legacy decoration outside the renderer without duplication', () => {
     const host = rawBlockFormula(root)
     // Simulate a stale Phase 7R.1 custom decoration.
     const deco = document.createElement('span')
@@ -527,10 +527,10 @@ describe('FormulaNumberingAdapter.reconcile — Phase 7R.3 single-authority clea
     expect(root.querySelector('[data-inkchapter-formula-number]')).not.toBeNull()
 
     const stats = adapter.reconcile([item('(1.1)', 'inkchapter', true)])
-    expect(stats.restoreNativeCount).toBe(1)
-    expect(root.querySelector('[data-inkchapter-formula-number]')).toBeNull()
+    expect(stats.renderCustomCount).toBe(1)
+    expect(host.querySelector(':scope > [data-inkchapter-formula-number]')).toBe(deco)
     const double = adapter.computeDoubleNumber()
-    expect(double.inkchapterVisibleCount).toBe(0)
+    expect(double.inkchapterVisibleCount).toBe(1)
   })
 
   it('repeated reconcile → NO_OP (idempotent, no DOM mutation)', () => {
@@ -542,10 +542,10 @@ describe('FormulaNumberingAdapter.reconcile — Phase 7R.3 single-authority clea
     expect(root.innerHTML).toBe(snapshot)
   })
 
-  it('MathJax rerender keeps one logical formula → one business target, no decoration', () => {
+  it('keeps one independent decoration after a MathJax rerender', () => {
     const host = rawBlockFormula(root)
     adapter.reconcile([item('(1.1)', 'inkchapter', true)])
-    expect(root.querySelectorAll('[data-inkchapter-formula-number]')).toHaveLength(0)
+    expect(root.querySelectorAll('[data-inkchapter-formula-number]')).toHaveLength(1)
 
     // Rerender: container rebuilt with a NEW mjx.
     const container = host.querySelector('.md-rawblock-container')!
@@ -557,7 +557,7 @@ describe('FormulaNumberingAdapter.reconcile — Phase 7R.3 single-authority clea
     const targets = adapter.collectFormulaTargets()
     expect(targets).toHaveLength(1) // still one business target
     adapter.reconcile([item('(1.1)', 'inkchapter', true)])
-    expect(root.querySelectorAll('[data-inkchapter-formula-number]')).toHaveLength(0)
+    expect(root.querySelectorAll('[data-inkchapter-formula-number]')).toHaveLength(1)
   })
 
   it('TeX/MathJax output unchanged by reconcile (no source or render mutation)', () => {
@@ -580,7 +580,7 @@ describe('FormulaNumberingAdapter.reconcile — Phase 7R.3 single-authority clea
     expect(root.querySelector('[data-inkchapter-formula-number]')).toBeNull()
   })
 
-  it('mode switch native → inkchapter → native keeps a single authority (no decoration)', () => {
+  it('switches between independent and native labels and restores original visibility', () => {
     rawBlockFormula(root, { nativeText: '(1)' })
 
     adapter.reconcile([item('(1)', 'typora-native', true)])
@@ -588,11 +588,13 @@ describe('FormulaNumberingAdapter.reconcile — Phase 7R.3 single-authority clea
     expect(root.querySelector('[data-inkchapter-formula-number]')).toBeNull()
 
     adapter.reconcile([item('(1.1)', 'inkchapter', true)])
-    expect(root.querySelector('[data-inkchapter-formula-number]')).toBeNull()
+    expect(root.querySelector('[data-inkchapter-formula-number]')?.textContent).toBe('(1.1)')
+    expect(adapter.computeDoubleNumber().nativeVisibleCount).toBe(0)
 
     adapter.reconcile([item('(1)', 'typora-native', true)])
     expect(root.textContent).toContain('(1)')
     expect(root.querySelector('[data-inkchapter-formula-number]')).toBeNull()
+    expect(adapter.computeDoubleNumber().nativeVisibleCount).toBe(1)
   })
 
   it('disabled formula restores native and removes any stale decoration', () => {

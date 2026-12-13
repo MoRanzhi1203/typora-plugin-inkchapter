@@ -320,3 +320,10 @@ describe('R08 — heading number persistence planner', () => {
     expect(parsed.headings[0].marker).toBe('## ')
   })
 })
+
+it.each([['Chapter 1','Chapter 2'],['Part I','Part II'],['Appendix A','Appendix B'],['第壹章','第贰章'],['第一部分','第二部分'],['Ⅰ.','Ⅱ.'],['(i)','(ii)'],['(a)','(b)'],['（１）','（２）']])('persists and reopens %s in its own grammar',(one,two)=>{
+  const options = {adaptiveDocumentStyle:true}
+  const result = plan('# Doc\n## '+one+' A\n## B',options)
+  expect(result.nextMarkdown).toBe('# Doc\n## '+one+' A\n## '+two+' B')
+  expect(plan(result.nextMarkdown,options).changed).toBe(false)
+})

@@ -124,6 +124,7 @@ export type HeadingNumberWriteState =
  * same settings + override + ownership inputs the source planner used.
  */
 export interface HeadingNumberPersistenceFacts {
+  adaptiveDocumentStyle?: boolean
   enabled: boolean
   storageMode: HeadingNumberStorageMode
   policy: ExistingHeadingNumberPolicy
@@ -173,7 +174,9 @@ export interface ParsedMarkdownHeadings {
 }
 
 const HEADING_LINE = /^( {0,3})(#{1,6})([ \t]+)(.*)$/
-const FENCE = /^ {0,3}(`{3,}|~{3,})/
+import { sourceBlocks } from '../infrastructure/markdown-source-blocks'
+import { editSourceLines } from '../infrastructure/document-source-transaction'
+
 
 /**
  * Parse ATX headings outside fenced code blocks and YAML front matter.
@@ -183,31 +186,14 @@ export function parseMarkdownHeadings(markdown: string): ParsedMarkdownHeadings 
   const eol = markdown.includes('\r\n') ? '\r\n' : '\n'
   const lines = markdown.split(/\r\n|\n/)
   const headings: SourceHeadingLine[] = []
-  let fence: string | null = null
-  let inFrontMatter = false
-
+  const blocks = sourceBlocks(lines)
   for (let i = 0; i < lines.length; i++) {
     const raw = lines[i]
-    const isFirst = i === 0
-
-    if (isFirst && raw.trim() === '---') {
-      inFrontMatter = true
+    const block = blocks.get(i)
+    if (block) {
+      i = block.end
       continue
     }
-    if (inFrontMatter) {
-      if (raw.trim() === '---') inFrontMatter = false
-      continue
-    }
-
-    const fenceMatch = FENCE.exec(raw)
-    if (fenceMatch) {
-      const marker = fenceMatch[1]
-      if (fence == null) fence = marker[0]
-      else if (marker[0] === fence) fence = null
-      continue
-    }
-    if (fence != null) continue
-
     const match = HEADING_LINE.exec(raw)
     if (!match) continue
     const marker = `${match[1]}${match[2]}${match[3]}`
@@ -350,7 +336,6 @@ export function planHeadingNumberPersistence(
   options: HeadingNumberPlanOptions,
 ): HeadingNumberPersistencePlan {
   const parsed = parseMarkdownHeadings(markdown)
-  const lines = markdown.split(/\r\n|\n/)
   const prepared = prepareHeadings(parsed.headings)
 
   const overrideMap = buildOverrideMap(prepared, options.overrideEntries ?? [])
@@ -453,7 +438,7 @@ export function planHeadingNumberPersistence(
       identity: item.identity,
       ownership: plan.ownership,
       numberText: plan.ownership === 'adopted' || plan.ownership === 'inkchapter'
-        ? label
+        ? writeLabel
         : (detected?.numberText ?? ''),
       updatedAt: now,
     }
@@ -470,12 +455,8 @@ export function planHeadingNumberPersistence(
     if (plan.ownership === 'unresolved') stats.unresolved++
   }
 
-  if (patches.length > 0) {
-    for (const patch of patches) {
-      lines[patch.line - 1] = patch.after
-    }
-  }
-  const nextMarkdown = patches.length === 0 ? markdown : lines.join(parsed.eol)
+  const nextMarkdown = patches.length === 0 ? markdown
+    : editSourceLines(markdown, new Map(patches.map(p => [p.line - 1, p.after])))
 
   return {
     mode: options.mode,
@@ -501,7 +482,9 @@ function formatExpectedInSourceStyle(
   template: AdaptiveNumberStyleTemplate | null,
 ): string | null {
   if (label === '' || template == null) return null
-  if (template.prefix !== '' || template.suffix !== '') {
+  // A malformed lone '6.' cannot prove that a hierarchical 6.1 needs a trailing dot.
+  if (template.sourceFormat === 'arabic' && template.trailing === '.' && extractNumberParts(label).length > 1) return label
+  if ((template.prefix !== '' || template.suffix !== '' || template.sourceFormat === 'chinese-outline') && !template.prefix.startsWith('Section ')) {
     const parts = extractNumberParts(label)
     if (parts.length === 0) return null
     const last = parts[parts.length - 1]
@@ -510,7 +493,8 @@ function formatExpectedInSourceStyle(
   return formatLabelWithDocumentStyle(label, template)
 }
 
-interface DecideInput {  heading: SourceHeadingLine
+interface DecideInput {
+  heading: SourceHeadingLine
   identity: string
   title: string
   label: string

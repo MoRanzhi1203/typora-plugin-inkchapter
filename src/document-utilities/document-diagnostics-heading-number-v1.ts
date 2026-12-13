@@ -109,6 +109,7 @@ export function computeHeadingNumberDiagnosticFacts(input: {
     ownership: facts.ownership,
     overrideEntries: facts.overrideEntries,
     counterPolicy: facts.counterPolicy,
+    adaptiveDocumentStyle: facts.adaptiveDocumentStyle ?? facts.policy === 'adaptive',
   })
   const report = checkNumberingConflicts(plan, {
     numberingEnabled: facts.enabled,
@@ -130,6 +131,7 @@ export function computeHeadingNumberDiagnosticFacts(input: {
         ownership: facts.ownership,
         overrideEntries: facts.overrideEntries,
         counterPolicy: facts.counterPolicy,
+        adaptiveDocumentStyle: facts.adaptiveDocumentStyle ?? facts.policy === 'adaptive',
       })
     : null
   const adoptByIdentity = new Map((adoptPlan?.headings ?? []).map(h => [h.identity, h]))

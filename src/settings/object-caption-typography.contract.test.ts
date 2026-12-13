@@ -120,25 +120,22 @@ describe('Phase 7R.3.10 shared object-caption typography authority', () => {
     expect(buildObjectNumberingLabel('代码', '1.1-1', '')).toBe('代码 1.1-1')
   })
 
-  it('FORMULA-TYPO-1: mjx-tag override is narrow and typography-only', () => {
+  it('FORMULA-TYPO-1: the independent label owns typography and right alignment', () => {
     const cleaned = stripComments(scss)
-    // The scoped rule exists with the full InkChapter block-math path.
-    expect(cleaned).toMatch(/#write\s+\.md-math-block\s+\.md-math-container\s+mjx-container\s+mjx-tag\s*\{/)
-    // The block sets ONLY typography-safe properties (no position/float/right).
-    const block = cleaned.match(/#write\s+\.md-math-block\s+\.md-math-container\s+mjx-container\s+mjx-tag\s*\{([\s\S]*?)\}/)
+    const block = cleaned.match(/#write\s+\.inkchapter-formula-number\s*\{([\s\S]*?)\}/)
     expect(block).toBeTruthy()
     for (const prop of ['font-size', 'font-weight', 'font-style', 'color']) {
       expect(block![1]).toContain(prop)
     }
-    for (const prop of ['position', 'float', 'right:', 'top:', 'transform', 'display']) {
-      expect(block![1]).not.toContain(prop)
+    for (const prop of ['position: absolute', 'right:', 'top: 50%', 'pointer-events: none']) {
+      expect(block![1]).toContain(prop)
     }
   })
 
   it('FORMULA-TYPO-1: no bare global mjx-tag or mjx-container * override', () => {
     const cleaned = stripComments(scss)
-    // The ONLY `mjx-tag {` rule in the stylesheet must be the scoped one above.
-    expect(cleaned.match(/mjx-tag\s*\{/g) ?? []).toHaveLength(1)
+    // No InkChapter rule owns MathJax tags, even below a scoped host.
+    expect(cleaned.match(/mjx-tag\s*\{/g) ?? []).toHaveLength(0)
     // No bare `mjx-container {` rule and no `mjx-container *` fan-out.
     expect(cleaned).not.toMatch(/mjx-container\s*\{/)
     expect(cleaned).not.toMatch(/mjx-container\s*\*/)

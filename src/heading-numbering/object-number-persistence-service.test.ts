@@ -266,12 +266,15 @@ describe('R11 structure-change stale source number repair', () => {
     vi.useRealTimers()
   })
 
-  it('auto-repairs a stale formula number even with manual sync timing', () => {
+  it('requires explicit sync after a structure change in manual mode', () => {
     const harness = createHarness(FORMULA_DOC)
     harness.service.setSettings({ storageMode: 'source', existingCaptionPolicy: 'adopt', syncTiming: 'manual' })
     vi.useFakeTimers()
     harness.fireStructure()
     vi.advanceTimersByTime(500)
+    expect(harness.writes).toEqual([])
+    expect(harness.markdown()).toBe(FORMULA_DOC)
+    harness.service.runSync('command-object-resync', 'source')
     expect(harness.writes.length).toBe(1)
     expect(harness.markdown()).not.toContain('（9-9）')
     expect(harness.markdown()).toContain('（1-1）')
@@ -300,7 +303,7 @@ describe('R11 structure-change stale source number repair', () => {
 
   it('does not re-write when the buffer already matches the last repair', () => {
     const harness = createHarness(FORMULA_DOC)
-    harness.service.setSettings({ storageMode: 'source', existingCaptionPolicy: 'adopt', syncTiming: 'manual' })
+    harness.service.setSettings({ storageMode: 'source', existingCaptionPolicy: 'adopt', syncTiming: 'edit' })
     vi.useFakeTimers()
     harness.fireStructure()
     vi.advanceTimersByTime(500)
@@ -309,4 +312,13 @@ describe('R11 structure-change stale source number repair', () => {
     vi.advanceTimersByTime(500)
     expect(harness.writes.length).toBe(1)
   })
+})
+
+it('does not commit ownership when only planning a save', () => {
+  const h = createHarness('# Doc\n## A\n\n![](x)')
+  h.service.setSettings({storageMode: 'source', existingCaptionPolicy: 'preserve'})
+  const before = h.service.getConfig().ownership
+  expect(h.service.runSync('save-object','source',{write:false}).status).toBe('APPLIED')
+  expect(h.service.getConfig().ownership).toEqual(before)
+  expect(h.writes).toEqual([])
 })

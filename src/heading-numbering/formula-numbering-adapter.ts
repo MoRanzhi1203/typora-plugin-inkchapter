@@ -560,21 +560,35 @@ export class FormulaNumberingAdapter {
         continue
       }
 
-      // ── Custom mode (inkchapter) ──
-      // Phase 7R.3: the standard InkChapter projection authority is the
-      // NATIVE TRANSIENT `\tag{...}` injected by FormulaProjectionController
-      // through the MathJax render-input hook. The adapter therefore performs
-      // CLEANUP ONLY: it removes any stale custom decoration and restores any
-      // previously-managed native node so exactly ONE projection authority
-      // remains. No `span.inkchapter-formula-number` is created here.
-      const changed = this.restoreNative(host, native, deco)
-      this.strategyByHost.delete(host)
-      console.info(
-        `[InkChapter Numbering] FORMULA-RECONCILE tag=${safeTagName(host)} mode=${item.mode} ` +
-        `decision=${changed ? 'REMOVE_CUSTOM' : 'NO_OP'} reason=NATIVE_TRANSIENT_PROJECTION`,
-      )
-      if (changed) stats.restoreNativeCount++
-      else stats.noOpCount++
+      // The number is a sibling of the renderer, never a child of TeX or MathJax.
+      if (!item.label || !host.isConnected) {
+        if (this.restoreNative(host, native, deco)) stats.restoreNativeCount++
+        else stats.noOpCount++
+        continue
+      }
+      if (native && !target.nativeNodeSafe) {
+        // Embedded author tags cannot safely be edited or hidden in the math tree.
+        deco?.remove()
+        stats.blockCustomCount++
+        continue
+      }
+      if (native && !this.nativeOriginals.has(native)) {
+        this.rememberOriginal(native)
+        native.style.display = 'none'
+        native.setAttribute(MANAGED_ATTR, 'true')
+        stats.hideNativeRenderCustomCount++
+      }
+      if (deco?.parentElement === host && deco.textContent === item.label) {
+        stats.noOpCount++
+        continue
+      }
+      const label = deco ?? host.ownerDocument.createElement('span')
+      label.className = 'inkchapter-formula-number'
+      label.setAttribute(DECORATION_ATTR, 'true')
+      label.setAttribute('contenteditable', 'false')
+      label.textContent = item.label
+      if (label.parentElement !== host) host.appendChild(label)
+      stats.renderCustomCount++
     }
 
     return stats
@@ -590,7 +604,7 @@ export class FormulaNumberingAdapter {
     if (native) {
       const orig = this.nativeOriginals.get(native)
       if (orig) {
-        native.textContent = orig.text
+        // Visibility is the only native property this adapter owns.
         native.style.display = orig.display
         native.removeAttribute(MANAGED_ATTR)
         this.nativeOriginals.delete(native)
@@ -662,6 +676,9 @@ export class FormulaNumberingAdapter {
   clearAll(): void {
     const root = this.getEditorRoot()
     if (!root) return
+    for (const node of Array.from(root.querySelectorAll<HTMLElement>('[' + MANAGED_ATTR + ']'))) {
+      this.restoreNative(root, node, null)
+    }
     for (const deco of Array.from(root.querySelectorAll<HTMLElement>(`[${DECORATION_ATTR}]`))) {
       deco.remove()
     }

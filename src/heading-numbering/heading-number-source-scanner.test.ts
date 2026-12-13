@@ -126,3 +126,9 @@ describe('R08 — existing heading number scanner', () => {
     expect(scanHeadingNumberPrefix('研究背景')).toBeNull()
   })
 })
+
+it.each(['1.5 米安全距离','3.14 的数学意义'])('keeps semantic decimals even at matching hierarchy depth: %s', text => {
+  for (const expectedLabel of ['4.1',text.split(' ')[0]]) {
+    expect(scanHeadingNumber(text,{expectedLabel}).title).toBe(text)
+  }
+})

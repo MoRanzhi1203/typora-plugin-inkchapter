@@ -17,7 +17,8 @@
  */
 
 const STANDALONE_FORMULA_NUMBER = /^[（(]\s*[0-9][0-9.\-]*\s*[）)]$/
-const TAG_PATTERN = /\\tag\*?\{([^}]*)\}/
+import { sourceBlocks } from '../infrastructure/markdown-source-blocks'
+import { legacyTag } from './object-number-persistence'
 
 interface DisplayMathBlock {
   start: number
@@ -25,53 +26,12 @@ interface DisplayMathBlock {
   tagNumber: string
 }
 
-function isFenceStart(line: string): boolean {
-  const trimmed = line.trimStart()
-  return trimmed.startsWith('```') || trimmed.startsWith('~~~')
-}
-
-function isDisplayMathDelimiter(line: string): boolean {
-  return line.trim() === '$$'
-}
-
-/** A one-line `$$ … $$` block that carries a tag. */
-function singleLineMathTag(line: string): string | null {
-  const trimmed = line.trim()
-  if (!trimmed.startsWith('$$') || !trimmed.endsWith('$$') || trimmed.length <= 4) return null
-  const match = TAG_PATTERN.exec(trimmed)
-  return match ? match[1].trim() : null
-}
-
 function collectTaggedBlocks(lines: readonly string[]): DisplayMathBlock[] {
   const blocks: DisplayMathBlock[] = []
-  let inFence = false
-  for (let index = 0; index < lines.length; index++) {
-    const line = lines[index]
-    if (isFenceStart(line)) {
-      inFence = !inFence
-      continue
-    }
-    if (inFence) continue
-
-    const oneLineTag = singleLineMathTag(line)
-    if (oneLineTag != null) {
-      if (oneLineTag !== '') blocks.push({ start: index, end: index, tagNumber: oneLineTag })
-      continue
-    }
-
-    if (!isDisplayMathDelimiter(line)) continue
-    let close = -1
-    for (let probe = index + 1; probe < lines.length; probe++) {
-      if (isDisplayMathDelimiter(lines[probe])) { close = probe; break }
-    }
-    if (close < 0) break
-    let tagNumber = ''
-    for (let probe = index + 1; probe < close; probe++) {
-      const match = TAG_PATTERN.exec(lines[probe])
-      if (match && match[1].trim() !== '') { tagNumber = match[1].trim(); break }
-    }
-    if (tagNumber !== '') blocks.push({ start: index, end: close, tagNumber })
-    index = close
+  for (const { kind, start, end, closed, nested } of sourceBlocks(lines).values()) {
+    if (kind !== 'formula' || !closed || nested) continue
+    const tag = legacyTag(lines.slice(start, end + 1).join('\n'))
+    if (tag?.value) blocks.push({ start, end, tagNumber: tag.value })
   }
   return blocks
 }

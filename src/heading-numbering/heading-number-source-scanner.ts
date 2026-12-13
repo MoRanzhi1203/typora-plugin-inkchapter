@@ -26,6 +26,7 @@ export type DetectedHeadingNumberFormat =
   | 'arabic'
   | 'decimal-multilevel'
   | 'fullwidth-arabic'
+  | 'english-heading'
   | 'chinese-chapter'
   | 'chinese-outline'
   | 'chinese-parenthesized'
@@ -92,10 +93,15 @@ interface PatternRule {
  * single-level arabic rule so `1.2` never degrades to `1.`.
  */
 const PATTERN_RULES: readonly PatternRule[] = [
+  { format: 'english-heading', strong: true,
+    regex: /^((?:Chapter|Section|Part|Appendix)\s+(?:[0-9]+(?:[.-][0-9]+)*|[IVXLCDM]+|[A-Z]))(?=\s|[.:])(?:[.:])?\s+/ },
+  { format: 'roman', strong: true, regex: /^([Ⅰ-Ⅻⅰ-ⅻ])(?:[.．、)])\s*/ },
+  { format: 'roman', strong: true, regex: /^(\([ivxlcdmIVXLCDM]{1,8}\))\s*/ },
+  { format: 'alpha', strong: true, regex: /^(\([A-Za-z]\))\s*/ },
   {
     format: 'chinese-chapter',
     strong: true,
-    regex: new RegExp(`^(第\\s*[${CHINESE_DIGITS}]+\\s*[章节篇部卷条])(?:\\s*[、，,：:.．])?\\s*`),
+    regex: new RegExp(`^(第\\s*[${CHINESE_DIGITS}]+\\s*(?:部分|[章节篇部卷条]))(?:\\s*[、，,：:.．])?\\s*`),
   },
   {
     format: 'appendix',
@@ -263,11 +269,13 @@ export function scanHeadingNumberPrefix(
   if (title === '') return null
 
   const expected = canonicalNumberLabel(options.expectedLabel ?? '')
-  const matchesExpected = expected !== '' && canonicalNumberLabel(hit.numberText) === expected
+  const semanticDecimal = /^[0-9０-９]+[.．][0-9０-９]+$/.test(hit.numberText)
+    && /^(?:的数学意义|米|厘米|毫米|公里|千克|公斤|秒|小时|版本|[kmc]?m\b|kg\b)/i.test(title)
+  const matchesExpected = !semanticDecimal && expected !== '' && canonicalNumberLabel(hit.numberText) === expected
   // A multi-part value that is NOT the expected label is version/decimal shaped
   // (`3.14`, `1.21.4`) far more often than a mis-numbered section. Keep it as a
   // weak candidate so the title text is never rewritten automatically.
-  const versionLike = !matchesExpected && isVersionLikeNumberText(hit.numberText, expected)
+  const versionLike = semanticDecimal || !matchesExpected && isVersionLikeNumberText(hit.numberText, expected)
   const confidence: DetectionConfidence = matchesExpected
     ? 'verified'
     : (hit.strong && !versionLike ? 'structural' : 'weak')

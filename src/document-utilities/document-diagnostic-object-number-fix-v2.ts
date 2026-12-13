@@ -14,6 +14,8 @@
  * Pure contract: no DOM, no host state.
  */
 
+import { createHash } from 'crypto'
+import { type ObjectNumberingConfigs, scanMarkdownNumberedObjects } from '../heading-numbering/object-number-persistence'
 import {
   splitFixLines,
   type DiagnosticFixPatch,
@@ -103,12 +105,21 @@ function buildDuplicateCaptionFix(
   }
 
   const lines = splitFixLines(ctx.markdown)
+  const expected = metadata['duplicateRaw']
+  const configs = metadata['duplicateConfigs'] as ObjectNumberingConfigs | undefined
+  const stale = { blockers: [{ code: 'STALE_SOURCE' as const, message: '题注或关联对象已变化，请重新检测。' }] }
+  if (!configs || !Array.isArray(expected) || expected.length !== duplicateLines.length) return stale
+  const object = scanMarkdownNumberedObjects(ctx.markdown, configs).objects.find(o =>
+    o.kind === metadata.objectKind && o.ordinal === metadata.objectOrdinal && o.identity === diagnostic.stableIdentity)
+  if (!object || object.caption?.line !== metadata.captionLine || object.duplicateCaptions.length !== duplicateLines.length
+    || object.duplicateCaptions.some((item, index) => item.line !== duplicateLines[index] || item.raw !== expected[index])) return stale
   const patches: DiagnosticFixPatch[] = []
   for (const line of duplicateLines) {
     const target = lines[line - 1]
     if (!target) {
       return { blockers: [{ code: 'TARGET_NOT_FOUND', message: '重复题注行已不存在。' }] }
     }
+    if (target.text !== expected[patches.length] || target.text !== metadata.objectNumberingBefore) return stale
     patches.push({
       start: target.start,
       end: target.end,
@@ -126,6 +137,10 @@ function buildObjectNumberFix(
   diagnostic: DocumentDiagnostic,
   ctx: FixContext,
 ): { patches?: DiagnosticFixPatch[]; blockers?: FixBlocker[] } {
+  const hash = diagnostic.metadata?.objectSourceHash
+  if (diagnostic.documentKey !== ctx.documentKey || !hash || hash !== createHash('sha256').update(ctx.markdown).digest('hex')) {
+    return { blockers: [{ code: 'STALE_SOURCE', message: '文档或源码已变化，请重新检测。' }] }
+  }
   if (diagnostic.code === OBJECT_DUPLICATE_CAPTION_CODE) {
     return buildDuplicateCaptionFix(diagnostic, ctx)
   }

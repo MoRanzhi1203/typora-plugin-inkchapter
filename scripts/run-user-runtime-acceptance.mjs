@@ -16,9 +16,8 @@
 import * as fs from 'node:fs/promises'
 import * as crypto from 'node:crypto'
 import * as path from 'node:path'
-import * as child_process from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { openTestVault, resolveTyporaExe, isTyporaRunning } from './open-test-vault.mjs'
+import { openTestVault } from './open-test-vault.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const VAULT = path.join(ROOT, 'test', 'vault')
@@ -76,7 +75,8 @@ async function main() {
   const defaultMode = useOriginal && originalRelative.includes('status-error') ? 'error' : (useOriginal ? 'clean' : 'error')
   const mode = argValue('mode', defaultMode) === 'clean' ? 'clean' : 'error'
   const targetRelative = useOriginal ? originalRelative : RUN_COPY_IN_VAULT
-  const targetPath = path.join(VAULT, targetRelative)
+  const targetPath = path.resolve(VAULT, targetRelative)
+  if (!targetPath.startsWith(VAULT + path.sep) || !/^[a-zA-Z0-9_-]+$/.test(label)) throw Error('INVALID_PROBE_PATH')
   const fixturePath = useOriginal ? targetPath : FIXTURE
   // The run copy is a TEST artifact; its own settings override must not count as
   // a leak. An ORIGINAL document is fingerprinted untouched (real user state).
@@ -103,7 +103,11 @@ async function main() {
   await fs.mkdir(ACCEPTANCE_DIR, { recursive: true })
   // RUN COPY (default) — the protected fixture is never opened for observation.
   // `--doc=` observes the ORIGINAL in place, still strictly read-only.
-  if (!useOriginal) await fs.copyFile(FIXTURE, RUN_COPY)
+  if (!useOriginal) {
+    try { await fs.copyFile(FIXTURE, RUN_COPY, fs.constants.COPYFILE_EXCL) }
+    catch (error) { if (error.code !== 'EEXIST') throw error }
+    if (await hashFile(RUN_COPY) !== fixtureHashBefore) throw Error('Run copy contains changes; use a fresh fixture')
+  }
   await fs.writeFile(REQUEST, `${JSON.stringify({
     token,
     label,
@@ -117,45 +121,40 @@ async function main() {
   console.log(`[user-runtime] label: ${label}`)
   console.log(`[user-runtime] document: ${targetRelative} (${useOriginal ? 'original' : 'run-copy'}) mode: ${mode}`)
   console.log(`[user-runtime] token: ${token}`)
-  // R262/R264 — start from ONE isolated window. Reusing a restored/extra window
-  // can bind the probe to another document's editor mirror (document/markdown
-  // cross-talk), which silently invalidates the snapshot.
-  if (isTyporaRunning()) {
-    console.log('[user-runtime] closing Typora for an isolated probe window...')
-    try { child_process.execSync('taskkill /IM Typora.exe /F', { stdio: 'ignore' }) } catch { /* already gone */ }
-    await sleep(2500)
-  }
-  const loaded = await openTestVault({ vaultDir: VAULT, docPath: targetPath })
-  console.log(`[user-runtime] plugin loaded from vault: ${loaded}`)
+  // Never close unrelated windows. The renderer must prove its own identity.
+  const started = Date.now()
+  const reuse = process.argv.includes('--reuse')
+  if (!reuse) await openTestVault({ vaultDir: VAULT, docPath: targetPath })
 
   const deadline = Date.now() + timeoutMs
-  const reopenAfterMs = Number(argValue('reopen', '25')) * 1000
-  let reopened = false
   let report = null
   while (Date.now() < deadline) {
     await sleep(1200)
     const candidate = await readJson(REPORT)
     if (candidate && candidate.requestToken === token) { report = candidate; break }
-    // A running Typora can restore another tab and swallow the first open. Re-open
-    // the SAME target once so the probe always observes the requested document.
-    if (!reopened && Date.now() - (deadline - timeoutMs) > reopenAfterMs) {
-      reopened = true
-      const exe = await resolveTyporaExe()
-      child_process.spawn(exe, [targetPath], { detached: true, stdio: 'ignore' }).unref()
-      console.log(`[user-runtime] no report yet — re-opened ${targetRelative}`)
-    }
   }
 
-  const runtimeLoad = await readJson(RUNTIME_LOAD)
+  const renderer = report?.window?.rendererId
+  const runtimeLoad = typeof renderer === 'string' && /^[a-zA-Z0-9-]+$/.test(renderer)
+    ? await readJson(path.join(VAULT, '.typora', 'window-runtime', renderer + '.json')) : null
   const settingsAfter = await readJson(SETTINGS)
   const settingsHashAfter = await hashFile(SETTINGS)
   const fingerprintAfter = settingsFingerprint(settingsAfter, omitRelative)
   const fixtureHashAfter = await hashFile(fixturePath)
   const installedMainJs = await hashFile(path.join(VAULT, '.typora', 'plugins', 'dist', 'main.js'))
 
-  const buildMatch = projectMainJs != null && projectMainJs === installedMainJs
-    && installedMainJs === runtimeLoad?.mainJsSha256
-  const settingsUnchanged = fingerprintBefore === fingerprintAfter
+  const exactWindow = report?.window?.focused === true && report.window.editorInstanceId
+    && path.resolve(report.documentPath ?? '').toLowerCase() === targetPath.toLowerCase()
+    && renderer === runtimeLoad?.rendererId && runtimeLoad?.loadSource === 'vault'
+    && Number.isFinite(Date.parse(runtimeLoad.loadedAt))
+    && (!reuse ? Date.parse(runtimeLoad.loadedAt) >= started - 1000 : Date.parse(report.startedAt) >= started - 1000)
+    && report?.headings?.length > 0
+  const buildMatch = !!exactWindow && projectMainJs != null && projectMainJs === installedMainJs
+    && installedMainJs === runtimeLoad?.mainJsSha256 && projectStyle === runtimeLoad.resources?.['style.css']
+    && (await Promise.all(['upload-cli.cjs','manifest.json',...((await fs.readdir(path.join(ROOT,'dist','locales'), { recursive:true, withFileTypes:true }))
+      .filter(item=>item.isFile()).map(item=>path.relative(path.join(ROOT,'dist'),path.join(item.parentPath,item.name)).split(path.sep).join('/')))]
+      .map(async name=> (await hashFile(path.join(ROOT,'dist',name))) === runtimeLoad.resources?.[name]))).every(Boolean)
+  const settingsUnchanged = fingerprintBefore != null && fingerprintBefore === fingerprintAfter
   const fixtureUnchanged = fixtureHashBefore != null && fixtureHashBefore === fixtureHashAfter
   const executed = report != null
   const verdict = executed && report.verdict === 'PASS' && buildMatch && settingsUnchanged && fixtureUnchanged

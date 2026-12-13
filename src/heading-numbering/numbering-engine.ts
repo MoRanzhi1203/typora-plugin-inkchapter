@@ -174,6 +174,7 @@ export function computeHeadingNumbering(
     }
   }
   const policy = counterPolicy ?? 'skip'
+  const unnumberedSet = new Set<HeadingLevel>()
 
   return headings
     .filter((h) => h.level <= settings.maxDepth)
@@ -184,6 +185,10 @@ export function computeHeadingNumbering(
       // ── Check per-heading override ──────────────────
       const overrideMode = overrideMap?.get(h.key)
       const isUnnumbered = overrideMode === 'unnumbered'
+      // Keep only the active ancestor chain. A preceding unnumbered sibling
+      // cannot suppress a later chapter's prefix. At most six levels are live.
+      for (const level of unnumberedSet) if (level >= h.level) unnumberedSet.delete(level)
+      if (isUnnumbered) unnumberedSet.add(h.level)
       const shouldSkipCount = isUnnumbered && policy === 'skip'
       const shouldConsumeCount = isUnnumbered && policy === 'consume'
 
@@ -251,9 +256,6 @@ export function computeHeadingNumbering(
           return { ...h, counters: [...activeCounters], label: '', labelGap: 'none' }
         }
       }
-
-      // Build unnumbered-set for parent omission
-      const unnumberedSet = buildUnnumberedSet(headings, 0, headings.indexOf(h), overrideMap, policy)
 
       const label = buildLabel(activeCounters, levelStyles, skipH1, idx, h.level, unnumberedSet)
 
@@ -332,46 +334,6 @@ function buildLabel(
 
   const token = formatToken(activeCounters[currentIdx], style.tokenStyle)
   return style.prefix + token + style.suffix
-}
-
-/**
- * Build a set of heading levels that are unnumbered (for parent omission).
- * Looks backward from current heading to find unnumbered ancestors whose
- * counters are 0 (indicating they were skipped).
- */
-function buildUnnumberedSet(
-  headings: readonly HeadingDescriptor[],
-  startIdx: number,
-  currentIdx: number,
-  overrideMap?: HeadingOverrideMap,
-  _counterPolicy?: UnnumberedCounterPolicy,
-): Set<HeadingLevel> {
-  const set = new Set<HeadingLevel>()
-  if (!overrideMap) return set
-
-  // Collect ancestors of the current heading
-  const ancestorLevels: HeadingLevel[] = []
-  let foundLevel = 0
-  for (let i = currentIdx; i >= 0; i--) {
-    const h = headings[i]
-    if (h.level <= foundLevel || foundLevel === 0) {
-      if (h.level < foundLevel || (foundLevel === 0 && i < currentIdx)) {
-        ancestorLevels.unshift(h.level)
-        foundLevel = h.level
-        if (h.level === 1) break
-      }
-    }
-  }
-
-  // Check each ancestor for unnumbered override
-  for (const h of headings.slice(0, currentIdx + 1)) {
-    const mode = overrideMap.get(h.key)
-    if (mode === 'unnumbered') {
-      set.add(h.level)
-    }
-  }
-
-  return set
 }
 
 // ── New two-layer render functions (schemaVersion >= 7) ──

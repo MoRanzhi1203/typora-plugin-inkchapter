@@ -28,7 +28,7 @@ export interface InsertionDecision {
 }
 
 function occurrenceKey(ref: ImageSourceOccurrence): string {
-  return `${ref.rawDestination}\u0000${ref.rawToken}`
+  return ref.rawDestination
 }
 
 function countByKey(refs: readonly ImageSourceOccurrence[]): Map<string, number> {
@@ -41,7 +41,7 @@ function countByKey(refs: readonly ImageSourceOccurrence[]): Map<string, number>
 }
 
 /**
- * 对比前后 Markdown，返回真正新增的图片引用（按 token 内容计数，不受偏移变化影响）。
+ * 对比前后 Markdown，返回真正新增的图片引用（按目标地址计数，不受偏移变化影响）。
  * 同一 token 被删除再加回不会重复触发；真正多插入一张相同图片会被识别为新增。
  */
 export function detectNewImageReferences(
@@ -91,7 +91,7 @@ export function decideInsertionAction(input: {
     rawDestination: input.reference.rawDestination,
     rawToken: input.reference.rawToken,
   }
-  if (!input.settings.enabled) {
+  if (!input.settings.enabled || input.settings.placement === 'preserve') {
     return { action: 'NONE', reason: 'DISABLED', ...base }
   }
   const destination = input.reference.rawDestination

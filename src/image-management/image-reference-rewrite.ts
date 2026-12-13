@@ -59,7 +59,8 @@ export function selectMarkdownImageReference(input: {
   }))
   if (matched.length === 0) return { reference: null, reason: 'NO_REFERENCE' }
 
-  const index = Math.max(0, Math.min(input.occurrenceIndex, matched.length - 1))
+  const index = input.occurrenceIndex
+  if (!Number.isInteger(index) || !matched[index]) return { reference: null, reason: 'NO_REFERENCE' }
   const reference = matched[index]
   if (reference.syntax === 'markdown-reference') {
     const shared = references.filter(item => item.destinationStart === reference.destinationStart)
@@ -110,6 +111,13 @@ export function applyReferenceDestination(
 
 /** 生成 Markdown 可读相对路径（正斜杠）。 */
 export function relativeMarkdownImagePath(documentPath: string, filePath: string): string {
-  const relative = path.relative(path.dirname(documentPath), filePath).replace(/\\/g, '/')
-  return relative || path.basename(filePath)
+  const paths = /^(?:[a-z]:[\\/]|\\\\)/i.test(documentPath) ? path.win32 : path
+  const relative = paths.relative(paths.dirname(documentPath), filePath).replace(/\\/g, '/')
+  if (paths.isAbsolute(relative)) {
+    const absolute = paths.normalize(filePath).replace(/\\/g, '/')
+    const encoded = absolute.split('/').map((part, i) =>
+      i === 0 && /^[A-Za-z]:$/.test(part) ? part : encodeURIComponent(part)).join('/')
+    return (absolute.startsWith('//') ? 'file:' : 'file:///') + encoded
+  }
+  return relative || paths.basename(filePath)
 }

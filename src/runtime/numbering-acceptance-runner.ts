@@ -180,6 +180,10 @@ export interface NumberingAcceptanceDeps {
   getVaultRoot?(): string | null
   /** R157/R176 — per-window read-only identity (real renderer, not one global receipt). */
   readWindowFacts?(): {
+    rendererId?: string
+    editorInstanceId?: string
+    focused?: boolean
+    boundPath?: string | null
     title: string
     href: string
     initializationCount: number | null

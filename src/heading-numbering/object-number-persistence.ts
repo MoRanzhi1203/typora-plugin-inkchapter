@@ -114,7 +114,9 @@ export interface ParsedNumberedObjects {
 
 // ── Object scanning ──────────────────────────────────────
 
-const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/
+import { sourceBlocks } from '../infrastructure/markdown-source-blocks'
+import { editSourceLines } from '../infrastructure/document-source-transaction'
+
 const TABLE_DELIMITER = /^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)+\|?\s*$/
 
 interface InternalObject {
@@ -147,68 +149,28 @@ function detectObjects(markdown: string): { objects: InternalObject[]; headings:
     objects.push({ kind, ordinal: ordinals[kind]++, startLine, endLine, contentSignature, tagLine, figureAlt })
   }
 
+  const blocks = sourceBlocks(lines)
   let i = 0
-  let inFrontMatter = false
   while (i < lines.length) {
     const raw = lines[i]
-
-    if (i === 0 && raw.trim() === '---') {
-      inFrontMatter = true
-      i++
-      continue
-    }
-    if (inFrontMatter) {
-      if (raw.trim() === '---') inFrontMatter = false
-      i++
-      continue
-    }
-
-    // ── fenced code block ──────────────────────────────
-    const fence = FENCE_OPEN.exec(raw)
-    if (fence) {
-      const marker = fence[1]
-      const startLine = i + 1
-      let j = i + 1
-      while (j < lines.length) {
-        const close = FENCE_OPEN.exec(lines[j])
-        if (close && close[1][0] === marker[0] && close[1].length >= marker.length) break
-        j++
-      }
-      const endLine = Math.min(j + 1, lines.length)
-      const body = lines.slice(i + 1, j).join('\n')
-      push('code', startLine, endLine, `code:${hashString(body)}`)
-      i = j + 1
-      continue
-    }
-
     const trimmed = raw.trim()
-
-    // ── display math (single-line and block) ───────────
-    if (trimmed.startsWith('$$')) {
-      if (trimmed.length > 4 && trimmed.endsWith('$$')) {
-        const startLine = i + 1
-        const body = trimmed.slice(2, -2)
-        push('formula', startLine, startLine, `formula:${hashString(body)}`, findTagLine(lines, i, i))
-        i++
-        continue
+    const block = blocks.get(i)
+    if (block) {
+      const { end, kind } = block
+      if (block.closed && !block.nested && (kind === 'code' || kind === 'formula')) {
+        const body = end === i ? trimmed.slice(2, -2) : lines.slice(i + 1, end).join('\n')
+        push(kind, i + 1, end + 1, kind + ':' + hashString(body),
+          kind === 'formula' ? findTagLine(lines, i, end) : null)
       }
-      if (trimmed === '$$') {
-        const startLine = i + 1
-        let j = i + 1
-        while (j < lines.length && lines[j].trim() !== '$$') j++
-        const endLine = Math.min(j + 1, lines.length)
-        const body = lines.slice(i + 1, j).join('\n')
-        push('formula', startLine, endLine, `formula:${hashString(body)}`, findTagLine(lines, i + 1, j - 1))
-        i = j + 1
-        continue
-      }
+      i = end + 1
+      continue
     }
 
     // ── GFM table ──────────────────────────────────────
     if (i + 1 < lines.length && raw.includes('|') && TABLE_DELIMITER.test(lines[i + 1])) {
       const startLine = i + 1
       let j = i + 2
-      while (j < lines.length && lines[j].trim() !== '' && lines[j].includes('|')) j++
+      while (j < lines.length && !blocks.has(j) && lines[j].trim() !== '' && lines[j].includes('|')) j++
       const endLine = j
       const body = lines.slice(i, j).join('\n')
       push('table', startLine, endLine, `table:${hashString(body)}`)
@@ -219,7 +181,7 @@ function detectObjects(markdown: string): { objects: InternalObject[]; headings:
     // ── image-only paragraph ───────────────────────────
     if (trimmed !== '') {
       let j = i
-      while (j < lines.length && lines[j].trim() !== '') j++
+      while (j < lines.length && !blocks.has(j) && lines[j].trim() !== '') j++
       const blockText = lines.slice(i, j).join('\n')
       const tokens = parseMarkdownImageTokens(blockText)
       if (tokens.length > 0 && stripImageTokens(blockText, tokens).trim() === '') {
@@ -262,11 +224,53 @@ function countNewlines(text: string, end: number): number {
   return count
 }
 
-function findTagLine(lines: readonly string[], start: number, end: number): number | null {
-  for (let i = start; i <= end && i < lines.length; i++) {
-    if (/\\tag\{[^}]*\}/.test(lines[i])) return i + 1
+/** A single balanced, unescaped legacy command. Ambiguity never permits removal. */
+export function legacyTag(raw: string): { start: number; end: number; value: string } | null {
+  let found = null
+  let depth = 0
+  for (let i = 0; i < raw.length; i++) {
+    if (raw[i] === '%') {
+      const newline = raw.indexOf('\n', i)
+      if (newline < 0) break
+      i = newline
+      continue
+    }
+    if (raw[i] === '{') depth++
+    if (raw[i] === '}' && --depth < 0) return null
+    if (raw[i] !== '\\') continue
+    const open = /^\\tag\*?\s*\{/.exec(raw.slice(i))
+    if (!open) {
+      if (/^\\tag(?![A-Za-z])/.test(raw.slice(i))) return null
+      i++
+      continue
+    }
+    if (depth !== 0 || open[0].includes('\n')) return null
+    if (found) return null
+    const start = i
+    const valueStart = i + open[0].length
+    let nesting = 1
+    for (i = valueStart; i < raw.length; i++) {
+      if (raw[i] === '\\') {
+        if (/^\\tag(?![A-Za-z])/.test(raw.slice(i))) return null
+        i++
+        continue
+      }
+      if (raw[i] === '%') return null
+      if (raw[i] === '{') nesting++
+      if (raw[i] === '}' && --nesting === 0) break
+    }
+    if (nesting || raw.slice(valueStart, i).includes('\n')) return null
+    found = { start, end: i + 1, value: raw.slice(valueStart, i).trim() }
   }
-  return null
+  return depth === 0 ? found : null
+}
+
+function findTagLine(lines: readonly string[], start: number, end: number): number | null {
+  const block = lines.slice(start, end + 1).join('\n')
+  const tag = legacyTag(block)
+  if (!tag) return null
+  const line = start + countNewlines(block, tag.start)
+  return legacyTag(lines[line])?.value === tag.value ? line + 1 : null
 }
 
 export function hashString(input: string): number {
@@ -287,7 +291,7 @@ const DEFAULT_PREFIX: Readonly<Record<NumberedObjectKind, string>> = {
   formula: '式',
 }
 
-const NUMBER_TOKEN = '[0-9０-９][0-9A-Za-z０-９.\\-－]*'
+const NUMBER_TOKEN = '(?:[A-Z][.\\-]|[0-9０-９])[0-9A-Za-z０-９.\\-－]*'
 const FORMULA_NUMBER_LINE = /^[（(]\s*([0-9][0-9.\-]*)\s*[）)]$/
 
 function escapeRegExp(input: string): string {
@@ -306,7 +310,8 @@ export function parseCaptionLine(
     if (!match) return null
     return { prefix: '', numberText: match[1], title: '' }
   }
-  const prefixes = new Set<string>([DEFAULT_PREFIX[kind]])
+  const aliases = { figure: ['Figure', 'Fig.'], table: ['Table', 'Tab.'], code: ['Code', 'Listing'] }
+  const prefixes = new Set<string>([DEFAULT_PREFIX[kind], ...aliases[kind]])
   if (configuredPrefix != null && configuredPrefix.trim() !== '') prefixes.add(configuredPrefix.trim())
   for (const prefix of prefixes) {
     const regex = new RegExp(`^${escapeRegExp(prefix)}\\s*(${NUMBER_TOKEN})(?:\\s+(.*))?$`)
@@ -326,8 +331,7 @@ function isStandaloneParagraph(lines: readonly string[], index: number): boolean
 }
 
 function parseTagLine(raw: string): string | null {
-  const match = /\\tag\{([^}]*)\}/.exec(raw)
-  return match ? match[1].trim() : null
+  return legacyTag(raw)?.value ?? null
 }
 
 interface ObjectCaptionResolution {
@@ -576,11 +580,11 @@ function resetGroupKey(config: ObjectNumberingConfig, chapter: number | null, se
  * position + prefix. Used by the UI, diagnostics and tests; the planner uses
  * the same scanner with the user's real config.
  */
-export function scanMarkdownNumberedObjects(markdown: string): ParsedNumberedObjects {
+export function scanMarkdownNumberedObjects(markdown: string, configs = DEFAULT_OBJECT_CONFIG): ParsedNumberedObjects {
   const detected = detectObjects(markdown)
   const lines = markdown.split(/\r\n|\n/)
   const identityOccurrences = new Map<string, number>()
-  const defaults = DEFAULT_OBJECT_CONFIG
+  const defaults = configs
   const resolutions = resolveObjectCaptions(lines, detected.objects, defaults)
   const objects: ScannedNumberedObject[] = detected.objects.map((object, index) => {
     const captionScan = resolutions[index] ?? { caption: null, duplicates: [] }
@@ -784,6 +788,8 @@ export function planObjectNumberPersistence(
 
     const previous = resolveObjectOwnershipRecord(options.ownership, identity, object.kind, title, caption?.numberText ?? '')
     const managed = isManagedObjectCaption(caption, previous)
+      && (caption?.placement !== 'tag' || (previous?.identity === identity && previous.ownership === 'inkchapter'
+        && previous.numberText === caption.numberText))
     const label = expected?.label ?? ''
     const expectedNumber = expected?.numberText ?? ''
 
@@ -858,7 +864,7 @@ export function planObjectNumberPersistence(
   }
   stats.edits = edits.length
 
-  const nextMarkdown = applyEdits(lines, replacements, deletions, insertions, detected.eol)
+  const nextMarkdown = editSourceLines(markdown, replacements, deletions, insertions)
 
   return {
     mode: options.mode,
@@ -932,7 +938,13 @@ function decideObjectAction(input: DecideObjectInput): DecideObjectResult {
       entry.ownership = 'none'
       entry.action = 'remove'
       entry.after = null
-      const removal = planCaptionRemoval(input.lines, caption, duplicates)
+      if (caption.placement === 'tag') {
+        const tag = legacyTag(caption.raw)!
+        const after = caption.raw.slice(0, tag.start) + caption.raw.slice(tag.end)
+        entry.after = after
+        return { entry: finalizeEntry(entry, input), replacement: { line: caption.line, after } }
+      }
+      const removal = planCaptionRemoval(input.lines, caption, [])
       return { entry: finalizeEntry(entry, input), ...removal }
     }
     entry.ownership = previous?.ownership ?? (caption ? 'user-preserved' : 'none')
@@ -970,10 +982,15 @@ function decideObjectAction(input: DecideObjectInput): DecideObjectResult {
 
   // ── adopt / replace ─────────────────────────────────────
   if (caption) {
-    const updatedRaw = caption.placement === 'tag'
-      ? replaceTagNumber(caption.raw, expectedNumber)
-      : buildCaptionLine(object.kind, config.prefix, expectedNumber, caption.title)
-    const normalizedUpdated = updatedRaw
+    if (caption.placement === 'tag') {
+      entry.ownership = managed ? 'inkchapter' : 'user-preserved'
+      entry.action = 'preserve'
+      return { entry: finalizeEntry(entry, input) }
+    }
+    const normalizedUpdated = object.kind === 'formula'
+      ? buildCaptionLine(object.kind, config.prefix, expectedNumber, caption.title)
+      : caption.raw.replace(new RegExp('^([\\s]*' + escapeRegExp(caption.prefix) + '\\s*)' + NUMBER_TOKEN),
+        (_, prefix: string) => prefix + expectedNumber)
     if (normalizedUpdated === caption.raw) {
       entry.ownership = managed ? (previous?.ownership ?? 'adopted') : 'adopted'
       entry.action = 'skip'
@@ -1027,9 +1044,7 @@ function buildCaptionLine(kind: NumberedObjectKind, prefix: string, numberText: 
   return buildObjectNumberingLabel(prefix, numberText, title)
 }
 
-function replaceTagNumber(raw: string, numberText: string): string {
-  return raw.replace(/\\tag\{[^}]*\}/, `\\tag{${numberText}}`)
-}
+
 
 function isManagedObjectCaption(
   caption: CaptionCandidate | null,
@@ -1110,27 +1125,6 @@ function planCaptionRemoval(
     else if (next < lines.length && lines[next]?.trim() === '') deletion.add(line + 1)
   }
   return { deletion: { lines: [...deletion].sort((a, b) => a - b) } }
-}
-
-function applyEdits(
-  lines: readonly string[],
-  replacements: ReadonlyMap<number, string>,
-  deletions: ReadonlySet<number>,
-  insertions: ReadonlyMap<number, readonly string[]>,
-  eol: string,
-): string {
-  if (replacements.size === 0 && deletions.size === 0 && insertions.size === 0) {
-    return lines.join(eol)
-  }
-  const out: string[] = []
-  for (let i = 0; i <= lines.length; i++) {
-    const inserted = insertions.get(i)
-    if (inserted) out.push(...inserted)
-    if (i === lines.length) break
-    if (deletions.has(i)) continue
-    out.push(replacements.get(i) ?? lines[i])
-  }
-  return out.join(eol)
 }
 
 // ── Expected number computation (reuses canonical formatters) ──

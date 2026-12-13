@@ -10493,7 +10493,18 @@ export class HeadingNumberingService {
     const override = this.scopeStore.documentOverrides[docKey]
     if (!override) return false
     // Layout-only overrides do NOT count as a format choice.
-    return override.settings != null || override.formatSource != null
+    if (override.formatSource != null) return true
+    const local = override.settings
+    if (!local) return false
+    const global = this.scopeStore.globalDefault
+    if (local.preset !== global.preset) return true
+    if (local.preset !== 'custom') return false
+    // Older versions persisted a full settings clone on every toolbar toggle.
+    // Only a changed number grammar is evidence of a custom format choice.
+    const grammar = (s: HeadingNumberingSettings) => Object.values(s.levels).map(level => [
+      level.levelTemplate, level.contextualFormatVariants, level.multilevelFormatVariants,
+    ])
+    return JSON.stringify(grammar(local)) !== JSON.stringify(grammar(global))
   }
 
   /** Was `adaptiveNumberingStyle` written by the user (never default-filled)? */

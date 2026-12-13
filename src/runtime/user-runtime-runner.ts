@@ -413,11 +413,7 @@ interface UserRuntimeRequestFile {
    * answer a probe aimed at the foreground document.
    */
   expectHeading: string | null
-  /**
-   * R157/R176 — capture whatever document is REALLY active in this renderer.
-   * Used to audit a user window whose active tab cannot be forced from outside.
-   */
-  force: boolean
+  requestedAt: number
 }
 
 function readRequest(file: string): UserRuntimeRequestFile | null {
@@ -426,7 +422,7 @@ function readRequest(file: string): UserRuntimeRequestFile | null {
       token?: unknown
       document?: unknown
       mode?: unknown
-      force?: unknown
+      requestedAt?: unknown
       expectHeading?: unknown
     }
     if (typeof parsed.token !== 'string') return null
@@ -439,7 +435,7 @@ function readRequest(file: string): UserRuntimeRequestFile | null {
       expectHeading: typeof parsed.expectHeading === 'string' && parsed.expectHeading !== ''
         ? parsed.expectHeading
         : null,
-      force: parsed.force === true,
+      requestedAt: typeof parsed.requestedAt === 'string' ? Date.parse(parsed.requestedAt) : NaN,
     }
   } catch {
     return null
@@ -447,7 +443,10 @@ function readRequest(file: string): UserRuntimeRequestFile | null {
 }
 
 function readToken(file: string): string | null {
-  return readRequest(file)?.token ?? null
+  try {
+    const report = JSON.parse(fs.readFileSync(file, 'utf8'))
+    return typeof report.requestToken === 'string' ? report.requestToken : null
+  } catch { return null }
 }
 
 export function installUserRuntimeRunner(deps: NumberingAcceptanceDeps): () => void {
@@ -459,6 +458,7 @@ export function installUserRuntimeRunner(deps: NumberingAcceptanceDeps): () => v
   let running = false
   let disposed = false
   let rootMissingLogged = false
+  let lastCheck = ''
 
   const trigger = (source: string): void => {
     if (disposed || running) return
@@ -477,23 +477,32 @@ export function installUserRuntimeRunner(deps: NumberingAcceptanceDeps): () => v
     if (request == null) return
     const { token } = request
     if (token === readToken(reportFile)) return
-    const active = (deps.getActiveFilePath() ?? '').replace(/\\/g, '/').toLowerCase()
-    if (!request.force) {
-      const relativeDocument = request.document ?? USER_RUNTIME_DOCUMENT_IN_VAULT
-      const relative = relativeDocument.replace(/\\/g, '/').replace(/^\/+/, '')
-      const expected = `${vaultRoot.replace(/\\/g, '/')}/${relative}`.toLowerCase()
-      const basename = relative.split('/').pop() ?? ''
-      const windowFacts = deps.readWindowFacts?.() ?? null
-      // R176 — bind to the REAL editor window. Some Typora builds expose an
-      // empty `activeFile` in the hidden service renderer, while the editor
-      // window's document title carries the file name.
-      const byPath = active === expected || (relative !== '' && active.endsWith(`/${relative.toLowerCase()}`))
-      const byTitle = basename !== '' && (windowFacts?.title ?? '').includes(basename)
-      if (!byPath && !byTitle) {
-        if (source !== 'poll') log(`R137-USER-RUNTIME: waiting for target document (active=${active} title=${windowFacts?.title ?? 'none'} expected=${expected})`)
-        return
+    const relative = request.document ?? USER_RUNTIME_DOCUMENT_IN_VAULT
+    const expected = path.resolve(vaultRoot, relative).toLowerCase()
+    const active = deps.getActiveFilePath()
+    const windowFacts = deps.readWindowFacts?.()
+    const renderer = windowFacts?.rendererId
+    if (renderer && /^[a-z0-9-]+$/i.test(renderer) && /[\\/]test[\\/]vault[\\/]?$/i.test(vaultRoot)
+      && Math.abs(Date.now() - request.requestedAt) < 120_000) {
+      const result = JSON.stringify({ requestedAt: request.requestedAt, renderer,
+        focused: windowFacts.focused, editorPresent: !!windowFacts.editorInstanceId,
+        bound: !!windowFacts.boundPath, active: !!active,
+        bindingMatches: !!windowFacts.boundPath && path.resolve(windowFacts.boundPath).toLowerCase() === expected,
+        activeMatches: !!active && path.resolve(active).toLowerCase() === expected })
+      if (lastCheck !== result) {
+        lastCheck = result
+        try { fs.writeFileSync(path.join(path.dirname(requestFile), `window-check-${renderer}.json`), result) }
+        catch { /* Probe diagnostics must not affect the document. */ }
       }
     }
+    const isTarget = () => {
+      const current = deps.readWindowFacts?.()
+      return !!current?.focused && !!current.rendererId && !!current.editorInstanceId
+        && current.rendererId === windowFacts?.rendererId && current.editorInstanceId === windowFacts.editorInstanceId
+        && !!current.boundPath && path.resolve(current.boundPath).toLowerCase() === expected
+        && path.resolve(deps.getActiveFilePath() ?? '').toLowerCase() === expected
+    }
+    if (!expected.startsWith(path.resolve(vaultRoot).toLowerCase() + path.sep) || !isTarget()) return
     // R176 — never let the hidden service renderer answer: it has no editor DOM.
     // Reading the heading count is only done for a NEW request token.
     const dom = deps.readDomFacts()
@@ -506,14 +515,15 @@ export function installUserRuntimeRunner(deps: NumberingAcceptanceDeps): () => v
       return
     }
     running = true
-    log(`R137-USER-RUNTIME: start token=${token} mode=${request.mode} force=${request.force} doc=${request.document ?? '(active)'} active=${active} via ${source}`)
+    log(`R137-USER-RUNTIME: start mode=${request.mode} via ${source}`)
     schedule(() => {
-      if (disposed) { running = false; return }
+      if (disposed || !isTarget()) { running = false; return }
       void runUserRuntimeAcceptance(deps, token, {
         document: request.document ?? undefined,
         mode: request.mode,
       })
         .then(report => {
+        if (disposed || !isTarget() || readRequest(requestFile)?.token !== token) return
           try {
             fs.mkdirSync(path.dirname(reportFile), { recursive: true })
             fs.writeFileSync(reportFile, `${JSON.stringify(report, null, 2)}\n`, 'utf8')

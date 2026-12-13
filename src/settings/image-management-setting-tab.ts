@@ -169,6 +169,41 @@ export class ImageManagementSettingTab extends SettingTab {
 
     this.addSettingTitle('本地图库')
     this.addSetting(s => {
+      s.addName('新图片保存位置')
+      s.addDescription('仅影响后续导入，不移动已有文件。集中图库需开启长期归档。')
+      s.addSelect(select => {
+        for (const [value, label] of [
+          ['relative', '文档相对目录'], ['document', '文档独立图库（文档名.assets）'],
+          ['project', '项目图库'], ['global', '全局集中图库'], ['preserve', '保留原路径'],
+        ]) select.add(new Option(label, value))
+        select.value = settings.placement
+        select.onchange = () => {
+          this.write({ ...this.host.read(), placement: select.value as ImageSettings['placement'] })
+          this.render()
+        }
+      })
+    })
+    if (settings.placement === 'project') this.addSetting(s => {
+      s.addName('项目根目录')
+      s.addInput('text', input => {
+        input.value = settings.projectRoot
+        input.onchange = () => {
+          this.write({ ...this.host.read(), projectRoot: input.value.trim() })
+          this.render()
+        }
+      })
+    })
+    if (settings.placement === 'project' || settings.placement === 'relative') this.addSetting(s => {
+      s.addName('图库相对目录')
+      s.addInput('text', input => {
+        input.value = settings.documentResourceDirectory
+        input.onchange = () => {
+          this.write({ ...this.host.read(), documentResourceDirectory: input.value.trim() })
+          this.render()
+        }
+      })
+    })
+    this.addSetting(s => {
       s.addName('图库模式')
       s.addDescription('「仅索引」不要求创建目录；「长期归档」必须选择真实目录，墨章不会自动清理。')
       s.addSelect(select => {
@@ -399,7 +434,10 @@ export class ImageManagementSettingTab extends SettingTab {
 
   private async loadScopeContext(): Promise<void> {
     try {
-      this.scopeContext = await this.host.getScopeContext()
+      const panel = this.scopePanelEl
+      const context = await this.host.getScopeContext()
+      if (panel !== this.scopePanelEl) return
+      this.scopeContext = context
       this.renderScopePanel()
     } catch {
       if (this.scopePanelEl) this.scopePanelEl.textContent = '无法读取作用域配置。'
@@ -466,6 +504,15 @@ export class ImageManagementSettingTab extends SettingTab {
       meta.appendChild(folder)
     }
     panel.appendChild(meta)
+
+    if (ctx?.resolved?.settings) {
+      const effective = ctx.resolved.settings
+      const preview = document.createElement('div')
+      preview.className = 'inkchapter-scope-hint'
+      preview.textContent = '当前文档保存路径预览：' + (effective.placement === 'preserve' ? '保留原路径'
+        : resolveImagePlacement(ctx.documentPath, effective) ?? '请保存文档并检查图库模式、项目范围和目录设置。')
+      panel.appendChild(preview)
+    }
 
     if (!ctx?.documentPath) {
       const hint = document.createElement('div')
@@ -1203,3 +1250,4 @@ export class ImageManagementSettingTab extends SettingTab {
     this.host.write(resolveImageSettings(next))
   }
 }
+import { resolveImagePlacement } from '../image-management/image-path-policy'

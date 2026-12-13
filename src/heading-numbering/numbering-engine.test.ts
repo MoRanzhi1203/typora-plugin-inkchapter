@@ -1358,3 +1358,9 @@ describe('drag invariant', () => {
     expect(after.some(s => s.type === 'level-reference' && s.level >= 4)).toBe(false)
   })
 })
+
+it('does not carry an unnumbered ancestor into the next chapter', () => {
+  const headings = [hd('Title',1,0),hd('Preface',2,1),hd('Chapter',2,2),hd('Child',3,3)]
+  const result = computeHeadingNumbering(headings, makeSettings('decimal-hierarchical',false), new Map([['line-1','unnumbered']]))
+  expect(result[3].label).toBe('1.1')
+})

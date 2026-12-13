@@ -24,9 +24,9 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
-import { spawn, spawnSync, execSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { resolveTyporaExe, isTyporaRunning } from './open-test-vault.mjs'
+import { resolveTyporaExe } from './open-test-vault.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const OUT = path.join(ROOT, 'artifacts', 'verify-compatibility')
@@ -65,10 +65,11 @@ function sendKeys(keys) {
   spawnSync('powershell', ['-NoProfile', '-Command', ps], { stdio: 'ignore' })
 }
 
-async function killHost() {
-  if (!isTyporaRunning()) return
-  try { execSync('taskkill /IM Typora.exe /F', { stdio: 'ignore' }) } catch { /* already gone */ }
-  await sleep(2500)
+function requireIsolatedHost() {
+  const probe = spawnSync('tasklist', ['/FI', 'IMAGENAME eq Typora.exe', '/NH'], { encoding: 'utf8', windowsHide: true })
+  if (probe.status !== 0 || !probe.stdout?.trim() || /Typora\.exe/i.test(probe.stdout)) {
+    throw new Error('BLOCKED: cannot confirm an isolated desktop without existing Typora windows')
+  }
 }
 
 function launch(filePath, extra = []) {
@@ -126,10 +127,9 @@ function exportFixtureMarkdown() {
 }
 
 async function suiteExport(opts) {
-  const dir = path.join(OUT, 'export')
-  fs.mkdirSync(dir, { recursive: true })
+  fs.mkdirSync(OUT, { recursive: true })
+  const dir = fs.mkdtempSync(path.join(OUT, 'export-'))
   const outDir = path.join(dir, 'out')
-  fs.rmSync(outDir, { recursive: true, force: true })
   fs.mkdirSync(outDir, { recursive: true })
   fs.writeFileSync(path.join(dir, 'icon.png'), ICON_PNG)
   const doc = buildFixture(dir, 'Export-Fixture.md', exportFixtureMarkdown())
@@ -139,7 +139,7 @@ async function suiteExport(opts) {
     return { status: 'DRY_RUN', fixture: doc, outDir }
   }
 
-  await killHost()
+  requireIsolatedHost()
   launch(doc)
   await sleep(16000)
   activate('Export-Fixture.md - Typora')
@@ -217,7 +217,6 @@ async function suiteExport(opts) {
   results.push(inspect('png', has('.png') && has('.png') !== 'icon.png' ? has('.png') : null))
   results.push(inspect('docx', has('.docx')))
 
-  await killHost()
   const produced = results.filter(r => r.status !== 'MISSING').length
   const verdict = produced === 0
     ? 'BLOCKED'
@@ -228,10 +227,9 @@ async function suiteExport(opts) {
 /* ─────────────────────────── no-plugin ─────────────────────────── */
 
 async function suiteNoPlugin(opts) {
-  const dir = path.join(OUT, 'no-plugin')
-  fs.mkdirSync(dir, { recursive: true })
+  fs.mkdirSync(OUT, { recursive: true })
+  const dir = fs.mkdtempSync(path.join(OUT, 'no-plugin-'))
   const profile = path.join(dir, 'profile')
-  fs.rmSync(profile, { recursive: true, force: true })
   fs.mkdirSync(profile, { recursive: true })
   const doc = buildFixture(dir, 'NoPlugin.md', '# 无插件验收\n\n## 1. 仅源码编号\n\n原始正文。\n')
   fs.writeFileSync(path.join(dir, 'icon.png'), ICON_PNG)
@@ -242,7 +240,7 @@ async function suiteNoPlugin(opts) {
   }
 
   const before = fs.readFileSync(doc, 'utf8')
-  await killHost()
+  requireIsolatedHost()
   launch(doc, [`--user-data-dir=${profile}`])
   await sleep(16000)
   activate('NoPlugin.md - Typora')
@@ -265,7 +263,6 @@ async function suiteNoPlugin(opts) {
     path.join(profile, 'Typora', 'inkchapter-runtime-load.json'),
   ].some(p => fs.existsSync(p))
 
-  await killHost()
   const numberingKept = /^##\s+1\.\s+仅源码编号\s*$/m.test(after)
   const bodyEdited = after.includes('12345')
   const noSecondNumber = !/^##\s+1\.\s+1\./m.test(after)
@@ -290,8 +287,8 @@ async function suiteNoPlugin(opts) {
 /* ────────────────────────────── IME ───────────────────────────── */
 
 async function suiteIme(opts) {
-  const dir = path.join(OUT, 'ime')
-  fs.mkdirSync(dir, { recursive: true })
+  fs.mkdirSync(OUT, { recursive: true })
+  const dir = fs.mkdtempSync(path.join(OUT, 'ime-'))
   const doc = buildFixture(dir, 'IME.md', '# 中文输入验收\n\n## 测试标题\n\n正文。\n')
 
   if (opts.dryRun) {
@@ -299,7 +296,7 @@ async function suiteIme(opts) {
     return { status: 'DRY_RUN', fixture: doc }
   }
 
-  await killHost()
+  requireIsolatedHost()
   launch(doc)
   await sleep(16000)
   activate('IME.md - Typora')
@@ -320,8 +317,6 @@ async function suiteIme(opts) {
   await sleep(4000)
 
   const after = fs.readFileSync(doc, 'utf8')
-  await killHost()
-
   const headingLines = after.split(/\r?\n/).filter(line => line.startsWith('## '))
   const numberedExactlyOnce = headingLines.length === 1 && /^##\s+1\.\s+/.test(headingLines[0])
   const noDoubleNumber = !/^##\s+1\.\s+1\./.test(headingLines[0] ?? '')

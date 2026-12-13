@@ -16,6 +16,7 @@
  * Pure contract: no DOM, no host state.
  */
 
+import { createHash } from 'crypto'
 import type { DocumentDiagnostic, DiagnosticLocation } from './diagnostics-types'
 import {
   planObjectNumberPersistence,
@@ -101,6 +102,8 @@ export function computeObjectNumberDiagnosticFacts(
   const adoptByIdentity = new Map((adopt?.objects ?? []).map(o => [o.identity, o]))
 
   const out: DocumentDiagnostic[] = []
+  const revision = createHash('sha256').update(markdown).digest('hex')
+  const sourceLines = markdown.split(/\r?\n/)
   for (const object of detect.objects) {
     // Object numbering switched OFF for this kind: there is no computable plan,
     // so a literal source number is plain text and must never be diagnosed.
@@ -118,6 +121,7 @@ export function computeObjectNumberDiagnosticFacts(
       rawText: before,
     }
     const baseMetadata = {
+      objectSourceHash: revision,
       objectKind: object.kind,
       objectOrdinal: object.ordinal,
       objectSourceIdentity: object.identity,
@@ -215,6 +219,8 @@ export function computeObjectNumberDiagnosticFacts(
           ...baseMetadata,
           reason: 'OBJECT_DUPLICATE_CAPTION',
           duplicateCaptionLines: object.duplicateCaptionLines,
+          duplicateRaw: object.duplicateCaptionLines.map(line => sourceLines[line - 1]),
+          duplicateConfigs: facts.configs,
         },
         severity: 'warning',
       }))

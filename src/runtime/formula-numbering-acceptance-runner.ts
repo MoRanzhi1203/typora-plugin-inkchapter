@@ -116,6 +116,7 @@ export interface FormulaNumberingConfigPatch {
 export interface FormulaNumberingAcceptanceDeps {
   vaultRoot: string | null
   getActiveFilePath(): string | null
+  windowIdentity?(): { rendererId: string; editorInstanceId: string; focused: boolean; boundPath: string | null }
   getMarkdown(): string
   replaceContent(markdown: string): void
   readDomFacts(): FormulaNumberingDomFacts
@@ -222,9 +223,10 @@ export function resolveFormulaNumberingAcceptanceGate(input: {
 
 export function installFormulaNumberingAcceptanceRunner(deps: FormulaNumberingAcceptanceDeps): () => void {
   const vaultRoot = deps.vaultRoot
-  if (!vaultRoot) return () => {}
+  if (!vaultRoot || !vaultRoot.replace(/\\/g, '/').replace(/\/+$/, '').endsWith('/test/vault')) return () => {}
+  const observationFile = path.join(vaultRoot, 'runtime/acceptance/formula-observation-request.json')
+  const observationReport = path.join(vaultRoot, 'runtime/acceptance/formula-observation-result.json')
   const requestFile = requestFilePath(vaultRoot)
-  if (!isFormulaNumberingAcceptanceRequested() && readToken(requestFile) == null) return () => {}
 
   const log = deps.log ?? ((message: string) => console.info(message))
   const wait = deps.wait
@@ -233,28 +235,64 @@ export function installFormulaNumberingAcceptanceRunner(deps: FormulaNumberingAc
 
   const trigger = (source: string): void => {
     if (disposed || running) return
-    const requestToken = readToken(requestFile)
+    const observation = readToken(observationFile)
+    const observe = !!observation && observation !== readToken(observationReport)
+    const requestToken = observe ? observation : readToken(requestFile)
     const gate = resolveFormulaNumberingAcceptanceGate({
       vaultRoot,
       activeFilePath: deps.getActiveFilePath(),
       requestToken,
-      lastReportToken: readToken(reportFilePath(vaultRoot)),
+      lastReportToken: readToken(observe ? observationReport : reportFilePath(vaultRoot)),
     })
     if (!gate.enabled) {
       if (gate.reason !== 'NO_REQUEST_TOKEN') log(`R11-FORMULA-ACCEPTANCE: skipped (${gate.reason}) via ${source}`)
       return
     }
+    const identity = deps.windowIdentity?.()
+    const bound = () => {
+      const live = deps.windowIdentity?.()
+      const expected = path.resolve(vaultRoot, FORMULA_NUMBERING_ACCEPTANCE_DOCUMENT_IN_VAULT).toLowerCase()
+      return !disposed && !!live?.focused && live.rendererId === identity?.rendererId
+        && live.editorInstanceId === identity.editorInstanceId && !!live.boundPath
+        && path.resolve(live.boundPath).toLowerCase() === expected
+        && path.resolve(deps.getActiveFilePath() ?? '').toLowerCase() === expected
+    }
+    if (!bound()) return
     running = true
     log(`R11-FORMULA-ACCEPTANCE: start (token=${requestToken}) via ${source}`)
     void (async () => {
       try {
         // Let the first real MathJax render settle before snapshotting.
         await wait(2500)
+        if (!bound()) return
+        if (observe) {
+          const before = deps.getMarkdown()
+          const restore = deps.applyConfig({ enabled: true, formulaMode: 'inkchapter', preset: 'chapter-dash', scope: undefined })
+          try {
+            await wait(2500)
+            if (!bound() || readToken(observationFile) !== observation) return
+            const facts = deps.readDomFacts()
+            const expected = deps.getExpected()
+            const assertions = [
+              ...allFormulasHaveOneNumber(facts),
+              ...facts.formulas.flatMap((f,i) => evaluateFormulaDom(f,expected[i])),
+              { id:'source-unchanged', ok:before === deps.getMarkdown() && before === fs.readFileSync(deps.getActiveFilePath()!, 'utf8'), detail:'editor and disk' },
+              { id:'sample', ok:expected.length > 0 && expected.length === facts.formulas.length && expected.length === extractFormulaSnippets(before).length
+                && expected.every(p=>p.planPresent && p.rawNumber !== ''), detail:String(expected.length) },
+              { id:'no-tags', ok:facts.formulas.every(f=>f.tagTexts.length === 0 && f.decorationTexts.length === 1), detail:'one external label' },
+              { id:'inline', ok:facts.inlineFormulas.length > 0 && facts.inlineFormulas.every(f=>f.hasMathJax && !f.tagTexts.length && !f.numberTexts.length), detail:String(facts.inlineFormulas.length) },
+            ]
+            fs.writeFileSync(observationReport, JSON.stringify({requestToken:observation, identity, facts, expected, assertions,
+              finishedAt:new Date().toISOString(), verdict:assertions.every(a=>a.ok) ? 'PASS' : 'FAIL'},null,2))
+          } finally { restore() }
+          return
+        }
         const report = await runAcceptance(deps, requestToken as string)
         writeReport(vaultRoot, report, requestToken as string)
         log(`R11-FORMULA-ACCEPTANCE: finished verdict=${report.verdict} failures=${report.failures.length}`)
       } catch (error) {
-        writeReport(vaultRoot, failureReport(requestToken as string, error), requestToken as string)
+        if (observe) fs.writeFileSync(observationReport, JSON.stringify(failureReport(requestToken as string, error)))
+        else writeReport(vaultRoot, failureReport(requestToken as string, error), requestToken as string)
         log(`R11-FORMULA-ACCEPTANCE: threw ${error instanceof Error ? error.message : String(error)}`)
       } finally {
         running = false
@@ -262,6 +300,10 @@ export function installFormulaNumberingAcceptanceRunner(deps: FormulaNumberingAc
     })()
   }
 
+  const observationPoll = setInterval(() => {
+    const pending = readToken(observationFile)
+    if (pending && pending !== readToken(observationReport)) trigger('observation')
+  }, 2000)
   const disposeSubscription = deps.subscribeFileOpen(() => trigger('file:open'))
   trigger('install')
   // R12 — the plugin can be installed AFTER the document's `file:open` event
@@ -270,6 +312,7 @@ export function installFormulaNumberingAcceptanceRunner(deps: FormulaNumberingAc
   void Promise.resolve(deps.wait(1500)).then(() => trigger('install-retry'))
   return () => {
     disposed = true
+    clearInterval(observationPoll)
     disposeSubscription()
   }
 }

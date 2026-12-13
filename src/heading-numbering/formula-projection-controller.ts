@@ -320,7 +320,7 @@ export interface FormulaRenderInputDecision {
 
 /** A source-authored explicit `\tag{...}` — must be preserved, never overwritten. */
 export function sourceHasExplicitUserTag(tex: string): boolean {
-  return /(^|[^\\])\\tag\s*\{/.test(tex)
+  return /(^|[^\\])\\tag\*?\s*\{/.test(tex)
 }
 
 /**
@@ -562,7 +562,7 @@ export class FormulaProjectionController {
 
   /**
    * Resolve WHICH host a duplicate-TeX render call belongs to.
-   * Priority: armed target → first host still needing its tag → round-robin
+   * Priority: armed target → round-robin
    * over document order. Never invents a host that has no plan.
    */
   private resolveAmbiguousHost(sourceHash: string, hosts: Set<HTMLElement>): HTMLElement {
@@ -573,18 +573,6 @@ export class FormulaProjectionController {
       return pending
     }
     const list = Array.from(hosts)
-    const needsInjection = list.find(h => {
-      const act = this.stateOf(h).activation
-      if (act === null) return false
-      const plan = this.plans.get(h)
-      if (plan === undefined) return false
-      const sig = hashProjectionSignature(projectionSignatureOf(h, plan))
-      return act.signatureHash === sig && !(act.injected && act.lastInjectedActivationId === act.activationId)
-    })
-    if (needsInjection !== undefined) {
-      this.lastAmbiguousResolutionBasis = 'DOCUMENT_ORDER_NEEDS_INJECTION'
-      return needsInjection
-    }
     const cursor = this.ambiguousLookupCursors.get(sourceHash) ?? 0
     this.ambiguousLookupCursors.set(sourceHash, cursor + 1)
     this.lastAmbiguousResolutionBasis = 'DOCUMENT_ORDER_ROUND_ROBIN'
@@ -1080,24 +1068,12 @@ export class FormulaProjectionController {
       ? 'REVISION_DRIFT_SEMANTIC_EQUIVALENT_ACCEPTED'
       : 'MATCHED'
 
-    // PA-12 — an EMPTY source (`$$$$`) still owns its ordinal and must show its
-    // number. A tag-only input renders a BLANK container, so the transient input
-    // keeps an invisible `\phantom{}` body and only the tag becomes visible.
-    const injectedTex = tex.trim() === ''
-      ? `\\phantom{}\\tag{${plan.rawNumber}}`
-      : `${tex}\\tag{${plan.rawNumber}}`
+    // Lookup is read-only: the DOM adapter owns the label; MathJax receives original TeX.
     s.lastLookupDecision = decision
-    s.executionState = 'rendering'
-    if (currentActivation) {
-      currentActivation.injected = true
-      currentActivation.lastInjectedActivationId = currentActivation.activationId
-      currentActivation.lastInjectedSignatureHash = sig
-      currentActivation.state = 'rendering'
-    }
     emitLookup(host, decision)
     return {
-      tex: injectedTex,
-      injected: true,
+      tex,
+      injected: false,
       authority: 'inkchapter-native-transient',
       sourceHash,
       planSetEpoch: currentActivation?.planSetEpoch ?? this.planSetEpochValue,
