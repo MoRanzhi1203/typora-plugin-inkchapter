@@ -1,4 +1,5 @@
 import type { ObjectNumberPersistenceService } from './object-number-persistence-service'
+import { captionOpenXml, wordCaptionStyle, type CaptionKind } from '../infrastructure/word-captions'
 
 type Materialization = ReturnType<ObjectNumberPersistenceService['materializeNumberedMarkdown']>
 export function exportNumbers(markdown: string, { headingPlan, objectPlan }: Materialization) {
@@ -9,21 +10,26 @@ export function exportNumbers(markdown: string, { headingPlan, objectPlan }: Mat
       ? item.after.slice(marker.length, marker.length + item.after.length - item.before.length) : ''
     return { level: item.level, prefix }
   })
+  const binding = (o: Materialization['objectPlan']['objects'][number]) => ({
+    caption: o.duplicateCaptionLines.length ? null : o.action === 'write' ? o.after : o.before,
+    existing: o.captionLine != null,
+    below: o.captionLine != null ? o.captionPlacement === 'below'
+      : objectPlan.edits.some(e => e.kind === 'insert' && e.index === o.endLine && e.lines?.includes(o.after ?? '')),
+  })
   const fences = objectPlan.objects.filter(o => o.kind === 'code').map(o => ({
     body: lines.slice(o.startLine, o.endLine - 1).join('\n'),
-    caption: o.action === 'write' ? o.after : null,
-    below: objectPlan.edits.some(e => e.kind === 'insert' && e.index === o.endLine && e.lines?.includes(o.after ?? '')),
+    ...binding(o),
   }))
   const formulas = objectPlan.objects.filter(o => o.kind === 'formula').map(o =>
     o.action === 'write' && o.expected?.numberText ? `(${o.expected.numberText})` : null)
-  const captions = (kind: 'figure' | 'table') => objectPlan.objects.filter(o => o.kind === kind).map(o => ({
-    caption: o.action === 'write' ? o.after : null,
-    below: objectPlan.edits.some(e => e.kind === 'insert' && e.index === o.endLine && e.lines?.includes(o.after ?? '')),
-  }))
-  return { headings, fences, formulas, figures: captions('figure'), tables: captions('table') }
+  const captions = (kind: 'figure' | 'table') => objectPlan.objects.filter(o => o.kind === kind).map(binding)
+  return { headings, fences, formulas, figures: captions('figure'), tables: captions('table'), styled: true }
 }
 type Numbers = ReturnType<typeof exportNumbers>
-export type ExportNumbers = Pick<Numbers, 'headings' | 'fences'> & Partial<Pick<Numbers, 'formulas' | 'figures' | 'tables'>>
+type Binding = { caption: string | null; below: boolean; existing?: boolean }
+export type ExportNumbers = Pick<Numbers, 'headings'> & Partial<Pick<Numbers, 'formulas' | 'styled'>> & {
+  figures?: Binding[]; tables?: Binding[]; fences: (Binding & { body: string })[]
+}
 
 interface Exporter {
   editor?: { nodeMap?: { blocks?: unknown } }
@@ -56,14 +62,36 @@ export function numberHtmlFragment(doc: Document, html: string, plan: ExportNumb
   template.innerHTML = html
   const root = template.content
   const blocks = Array.from(root.children)
-  function styleCaption(p: Element, below: boolean, code = false) {
+  function styleCaption(p: Element, below: boolean, target: Element) {
+    const code = target.matches('pre')
     p.setAttribute('role', 'caption')
     const style = (p as HTMLElement).style
     style.textAlign = code ? 'left' : 'center'
     style.textIndent = '0'
     style.fontSize = '90%'
-    style.margin = '6px 0'
+    style.margin = below ? '6px 0 20px' : '20px 0 6px'
+    style.fontWeight = '400'
+    style.lineHeight = '1.4'
+    style.breakInside = 'avoid'
     style[below ? 'breakBefore' : 'breakAfter'] = 'avoid'
+    const objectStyle = (target as HTMLElement).style
+    const edge = below ? 'marginBottom' : 'marginTop'
+    if (objectStyle[edge] !== '0px') objectStyle[edge] = '0'
+    objectStyle[below ? 'breakAfter' : 'breakBefore'] = 'avoid'
+    if (target.matches('p,figure') && target.querySelector('img') && !objectStyle.textAlign) {
+      objectStyle.textAlign = 'center'
+      objectStyle.lineHeight = '0'
+    }
+    target.querySelectorAll<HTMLElement>('img,table').forEach(el => {
+      el.style.marginTop = el.style.marginBottom = '0'
+    })
+    const label = /^((?:图|表|代码|Figure|Table|Code)\s*[\dA-Z]+(?:[.-]\d+)*)(?=\s+\S)/i.exec(p.textContent ?? '')
+    if (label && p.childNodes.length === 1 && p.firstChild?.nodeType === 3) {
+      const span = doc.createElement('span')
+      span.style.fontWeight = '500'
+      span.textContent = label[1]
+      p.replaceChildren(span, p.textContent!.slice(label[1].length))
+    }
   }
   const addCaptions = (targets: Element[], captions: ExportNumbers['tables']) => {
     if (!captions || targets.length !== captions.length) return
@@ -71,13 +99,14 @@ export function numberHtmlFragment(doc: Document, html: string, plan: ExportNumb
       const { caption, below } = captions[i]
       if (!caption) return
       const neighbor = below ? target.nextElementSibling : target.previousElementSibling
-      if (neighbor?.textContent?.trim() === caption) {
-        if (neighbor.matches('p')) styleCaption(neighbor, below, target.matches('pre'))
+      if (neighbor?.textContent?.trim() === caption.trim()) {
+        if (neighbor.matches('p')) styleCaption(neighbor, below, target)
         return
       }
+      if (captions[i].existing) return
       const p = doc.createElement('p')
       p.textContent = caption
-      styleCaption(p, below, target.matches('pre'))
+      styleCaption(p, below, target)
       if (below) target.after(p)
       else target.before(p)
     })
@@ -164,7 +193,13 @@ export function numberNativeBlocks(native: string, plan: ExportNumbers): string 
   // Pandoc's writer separates top-level blocks at column two. Keep nested
   // table cells and code strings opaque; do not guess when counts differ.
   const parts = native.split(/\n (?=[\[,])/)
-  const insert = (pattern: RegExp, items: ExportNumbers['tables']) => {
+  const paragraph = (kind: CaptionKind, value: string, text: string, below: boolean) => {
+    if (!plan.styled) return value
+    if (kind !== 'code' && /^Para \[(?:Str "(?:[^"\\]|\\.)*"|Space|,\s*)+\]$/.test(value))
+      return `RawBlock (Format "openxml") ${JSON.stringify(captionOpenXml(kind, text, below))}`
+    return `Div ("", [], [("custom-style","${wordCaptionStyle[kind]}")]) [${value}]`
+  }
+  const insert = (pattern: RegExp, items: ExportNumbers['tables'], kind: CaptionKind) => {
     if (!items?.length) return
     const indices = parts.flatMap((s, i) => pattern.test(s) ? [i] : [])
     if (indices.length !== items.length) return
@@ -172,20 +207,34 @@ export function numberNativeBlocks(native: string, plan: ExportNumbers): string 
       const { caption, below } = items[i]
       if (!caption) return
       const block = parts[index]
-      const p = `Para [Str ${JSON.stringify(caption)}]`
+      if (kind === 'code') {
+        const literal = /("(?:[^"\\]|\\.)*")\]?$/.exec(block)
+        if (!literal || JSON.parse(literal[1]).replace(/\r\n/g, '\n') !== plan.fences[i].body) return
+      }
+      if (items[i].existing) {
+        const j = index + (below ? 1 : -1)
+        const neighbor = parts[j]
+        if (!neighbor || !/^[\[,]Para \[/.test(neighbor)) return
+        const end = j === parts.length - 1 ? neighbor.lastIndexOf(']') : neighbor.length
+        const original = neighbor.slice(1, end)
+        const text = Array.from(original.matchAll(/Str ("(?:[^"\\]|\\.)*")|Space/g),
+          m => m[1] ? JSON.parse(m[1]) : ' ').join('')
+        if (text.trim() === caption.trim()) parts[j] = neighbor[0] + paragraph(kind, original, text, below) + neighbor.slice(end)
+        return
+      }
+      const p = paragraph(kind, `Para [Str ${JSON.stringify(caption)}]`, caption, below)
       const end = index === parts.length - 1 ? block.lastIndexOf(']') : block.length
       if (end <= 0) return
       parts[index] = below ? `${block.slice(0, end)}\n ,${p}${block.slice(end)}`
         : `${block[0]}${p}\n ,${block.slice(1)}`
     })
   }
-  insert(/^[\[,](?:(?:Para|Plain) \[Image |Figure )/, plan.figures)
-  insert(/^[\[,]Table /, plan.tables)
+  insert(/^[\[,](?:(?:Para|Plain) \[Image |Figure )/, plan.figures, 'figure')
+  insert(/^[\[,]Table /, plan.tables, 'table')
+  insert(/^[\[,]CodeBlock /, plan.fences, 'code')
   native = parts.join('\n ')
   const header = /^( [\[,])Header ([1-6]) \("(?:[^"\\]|\\.)*", \[\], \[\]\) \[/gm
-  const code = /^( [\[,])(CodeBlock \(.*?\) ("(?:[^"\\]|\\.)*"))(?=\n ,|\]$)/gm
   const headings = Array.from(native.matchAll(header))
-  const fences = Array.from(native.matchAll(code))
   if (headings.length === plan.headings.length && headings.every((m, i) => +m[2] === plan.headings[i].level)) {
     const byId = new Map<string, string>()
     for (const [i, match] of headings.entries()) {
@@ -208,12 +257,5 @@ export function numberNativeBlocks(native: string, plan: ExportNumbers): string 
       return prefix ? `${match}Str ${JSON.stringify(prefix)},` : match
     })
   }
-  if (fences.length !== plan.fences.length) return native
-  let index = 0
-  return native.replace(code, (match, start, block, literal) => {
-    const { caption, below, body } = plan.fences[index++]
-    if (!caption || JSON.parse(literal).replace(/\r\n/g, '\n') !== body) return match
-    const paragraph = `Para [Str ${JSON.stringify(caption)}]`
-    return below ? `${match}\n ,${paragraph}` : `${start}${paragraph}\n ,${block}`
-  })
+  return native
 }

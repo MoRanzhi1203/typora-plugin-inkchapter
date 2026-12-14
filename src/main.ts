@@ -2,7 +2,9 @@ import './style.scss'
 import { writeNumberedCopy } from './infrastructure/exclusive-export'
 import { commitSource, confirmDiskSave, type SourceLease, type SourceAction } from './infrastructure/document-source-transaction'
 import { SourceDiskGuard } from './infrastructure/source-disk-guard'
-import { convertImageReferences, type InlineOperation } from './image-management/image-inline'
+import { convertImageReferences, insertedLocalImages, validateImageData, type InlineOperation } from './image-management/image-inline'
+import { adjacentImageCaption, bindImageGrip, editImage, imageAt, imageProperties } from './image-management/image-properties'
+import { buildImageReferencePanel, type ImageSelection } from './image-management/document-image-list'
 import { parseMarkdownImageReferences } from './image-management/image-asset-model'
 import { legacyTag } from './heading-numbering/object-number-persistence'
 import { bindNumberedSelection, copyNumberedMarkdown } from './heading-numbering/numbered-selection'
@@ -102,6 +104,9 @@ import { CaptionService } from './heading-numbering/caption-service'
 import { bindFormulaImageExport } from './heading-numbering/formula-native-export'
 import { bindFormulaDocxExport } from './heading-numbering/formula-native-docx'
 import { bindNumberedHtml, exportNumbers } from './heading-numbering/numbered-native-export'
+import { ExportLayout } from './heading-numbering/export-layout'
+import { bindPngCapture } from './infrastructure/png-capture'
+import { bindWordLayout, wordImagePlan } from './infrastructure/word-layout'
 import type { CaptionServiceContext } from './heading-numbering/caption-service'
 import { getMathJaxHookCallStats } from './heading-numbering/mathjax-render-input-hook'
 import { DocumentNumberingCoordinator } from './heading-numbering/document-numbering-coordinator'
@@ -608,6 +613,7 @@ export default class extends Plugin<InkChapterSettings> {
     return {
       enabled: true,
       referenceCount: preview.totalReferences,
+      referencePanel: () => this.documentImageList(),
       localCount: preview.localReferences,
       remoteCount: preview.remoteReferences,
       reuseLocalCount: preview.reuseLocalCount,
@@ -888,20 +894,48 @@ export default class extends Plugin<InkChapterSettings> {
 
   /** 原生图片右键菜单「下载并转为本地引用（墨章）」：复用/下载后只改当前引用。 */
   private imageConversion?: AbortController
+  private imageList?: { lease: SourceLease; panel: HTMLElement; locked: boolean }
 
-  private async convertImages(action: InlineOperation | 'copy', image?: HTMLImageElement): Promise<void> {
+  private isCurrentImageSource(lease: SourceLease): boolean {
+    try {
+      const live = this.sourceLease()
+      return lease.key === this.readDocumentBinding().editorPath && live.key === lease.key &&
+        live.renderer === lease.renderer && live.editor === lease.editor && live.generation === lease.generation &&
+        live.revision === lease.revision && live.markdown === lease.markdown
+    } catch { return false }
+  }
+
+  private documentImageList(): HTMLElement | undefined {
+    try {
+      const old = this.imageList
+      const locked = !!this.documentUtilities?.host.isSourceLocked()
+      if (old && old.locked === locked && this.isCurrentImageSource(old.lease)) return old.panel
+      const lease = this.sourceLease()
+      if (!path.isAbsolute(lease.key) || !this.isCurrentImageSource(lease)) return
+      const panel = buildImageReferencePanel({
+        lease, locked,
+        current: () => this.isCurrentImageSource(lease),
+        convert: (operation, selection) => this.convertImages(operation, undefined, selection),
+        cancel: () => this.imageConversion?.abort(),
+        share: () => void this.convertImages('share'),
+        package: () => this.app.commands.run('ranzhi.inkchapter:inkchapter.image.export-portable-copy'),
+      })
+      this.imageList = { lease, panel, locked }
+      return panel
+    } catch { return }
+  }
+
+  private async convertImages(action: InlineOperation | 'copy', image?: HTMLImageElement, selection?: ImageSelection): Promise<void> {
     if (this.imageConversion) { Notice.info('墨章：已有图片任务正在运行'); return }
     const task = this.imageConversion = new AbortController()
     try {
-      const lease = this.sourceLease()
+      const lease = selection?.lease ?? this.sourceLease()
       const file = this.readDocumentBinding().editorPath
       if (!file || !path.isAbsolute(file)) throw Error('请先保存当前文档')
       const writing = action !== 'share' && action !== 'copy'
       const current = () => {
         if (task.signal.aborted || this.sourceDisposed || (writing && this.documentUtilities?.host.isSourceLocked())) return false
-        const live = this.sourceLease()
-        return live.key === lease.key && live.editor === lease.editor && live.generation === lease.generation
-          && live.revision === lease.revision && live.markdown === lease.markdown && this.readDocumentBinding().editorPath === file
+        return this.isCurrentImageSource(lease)
       }
       if (!current()) throw Error('文档已锁定或发生变化')
       const source = action === 'share'
@@ -921,17 +955,14 @@ export default class extends Plugin<InkChapterSettings> {
       const settings = await this.resolveActiveImageSettings()
       const directory = action === 'extract' ? resolveImagePlacement(file, settings) ?? undefined : undefined
       if (action === 'extract' && !directory) throw Error('请先配置有效图库')
+      if (!current() || (writing && !this.sourceDisk.allows(file, lease.markdown))) throw Error('文档或磁盘版本发生变化')
       const result = await convertImageReferences({
         markdown: source, file, current, target, action: action === 'copy' ? 'embed' : action, directory,
-        approveExtraction: (count, unique, bytes) => window.confirm(
+        targets: selection?.targets,
+        progress: (done, total) => selection?.report(`已检查 ${done} / ${total} 处引用`),
+        approveExtraction: (count, unique, bytes) => current() && this.sourceDisk.allows(file, lease.markdown) && window.confirm(
           `将提取 ${unique} 张图片（${bytes} 字节）至 ${directory}，更新 ${count} 处引用。继续？`),
-        validate: async uri => {
-          const img = new Image()
-          img.src = uri
-          try { await img.decode() } catch { throw Error('图片解码失败') }
-          if (!img.naturalWidth || !img.naturalHeight || img.naturalWidth * img.naturalHeight > 40000000)
-            throw Error('图片像素尺寸异常')
-        },
+        validate: validateImageData,
       })
       if (!current()) throw Error('文档已变化，操作已停止')
       if (action === 'share') {
@@ -949,15 +980,51 @@ export default class extends Plugin<InkChapterSettings> {
         return
       }
       if (!result.changed) { Notice.info('墨章：没有符合条件的图片'); return }
-      if (action !== 'extract' && !image && !window.confirm(`将更新 ${result.changed} 处图片引用，涉及 ${result.unique} 张图片，文档变化 ${result.delta} 字节。继续？`)) return
+      if (action !== 'extract' && !image && !window.confirm(`将更新 ${result.changed} 处图片引用，涉及 ${result.unique} 张图片，文档变化 ${result.delta} 字节。继续？`)) {
+        selection?.report('已取消，原引用未变')
+        return
+      }
       if (!current()) throw Error('文档已变化，操作已停止')
       this.writeSource(result.markdown, 'image', lease)
+      selection?.report(`已更新 ${result.changed} 处引用，请保存`)
       this.documentUtilities?.requestDiagnosticsRefresh?.('IMAGE_REFERENCE_CONVERTED')
       Notice.info(`墨章：已更新 ${result.changed} 处图片引用，请保存文档`)
     } catch (e) {
-      Notice.error(`墨章：${(e as NodeJS.ErrnoException).code ? '文件操作失败' : (e as Error).message}`)
+      const detail = (e as NodeJS.ErrnoException).code ? '文件操作失败' : (e as Error).message
+      selection?.report(detail)
+      Notice.error(`墨章：${detail}`)
     } finally { this.imageConversion = undefined }
   }
+
+  private editDocumentImage(img: HTMLImageElement): void {
+    try {
+      const file = this.readDocumentBinding().editorPath
+      if (!file || !path.isAbsolute(file)) throw Error('请先保存文档')
+      const lease = this.sourceLease()
+      const ref = imageAt(img, lease.markdown, file)
+      this.closeImageProperties?.()
+      const close = imageProperties(img, ref, async (patch, current) => {
+        if (patch.src) {
+          const probe = new Image()
+          const src = patch.src
+          if (/^https?:\/\//i.test(src)) probe.src = src
+          else {
+            const location = path.resolve(path.dirname(file), src)
+            if (!fs.existsSync(location) || !fs.statSync(location).isFile()) throw Error('替换文件不存在')
+            probe.src = require('url').pathToFileURL(location).href
+          }
+          try { await probe.decode() } catch { throw Error('替换图片无法读取，已保留原引用') }
+        }
+        if (!current() || !img.isConnected || this.closeImageProperties !== close || file !== this.readDocumentBinding().editorPath ||
+          this.documentUtilities?.host.isSourceLocked() || imageAt(img, editor.getMarkdown(), file).referenceId !== ref.referenceId)
+          throw Error('文档或图片已变化，请重新选择')
+        const next = editImage(lease.markdown, ref, patch)
+        if (next !== lease.markdown) this.writeSource(next, 'image', lease)
+      }, adjacentImageCaption(lease.markdown, ref)?.before)
+      this.closeImageProperties = close
+    } catch (error) { Notice.error(`墨章：${(error as Error).message}`) }
+  }
+  private closeImageProperties?: () => void
 
   private async downloadImageFromContextMenu(img: HTMLImageElement): Promise<void> {
     const wrapper = img.closest<HTMLElement>('.md-image')
@@ -1538,7 +1605,8 @@ export default class extends Plugin<InkChapterSettings> {
     // Pipe the in-memory copy both ways. Pandoc never receives a user output path.
     let outputName: string
     try {
-      const data = renderNumberedDocx(pandoc, dir, exported.markdown)
+      const data = renderNumberedDocx(pandoc, dir, exported.markdown,
+        service.materializeNumberedMarkdown(exported.markdown).objectPlan.objects)
       outputName = writeNumberedCopy(dir, exported.fileName.replace(/\.numbered\.md$/i, '.numbered.docx'), data)
     } catch (e) { Notice.error('墨章：DOCX 导出失败：' + String(e).slice(-320)); return }
     emitRuntimeAudit('OBJECT-DOCX-EXPORT', {
@@ -2315,6 +2383,19 @@ export default class extends Plugin<InkChapterSettings> {
       }
       this.captionService = new CaptionService(captionCtx)
       this.captionService.start()
+      const layout = new ExportLayout(() => this.readDocumentBinding().editorPath ?? '')
+      this.register(bindWordLayout((editor as unknown as { export?: Parameters<typeof bindWordLayout>[0] }).export,
+        message => Notice.error(`墨章：${message}`),
+        () => wordImagePlan(editor.getMarkdown(), this.readDocumentBinding().editorPath ?? '')))
+      this.register(bindPngCapture((editor as unknown as { export?: Parameters<typeof bindPngCapture>[0] }).export,
+        () => {
+          this.assertDocumentBinding('image-export')
+          return { key: this.readDocumentBinding().editorPath ?? '', markdown: editor.getMarkdown() }
+        }, message => Notice.error(`墨章：${message}`)))
+      this.register(layout.bind((editor as unknown as { localSettingBridge?: Parameters<typeof layout.bind>[0] }).localSettingBridge))
+      this.register(this.app.workspace.on('active-leaf:change', () => layout.reset()) as never)
+      this.registerCommand({ id: 'inkchapter.export.layout', title: '墨章：题注与导出版式（PNG / PDF）',
+        scope: 'editor', callback: () => layout.show() })
       const resolveExportNumbers = () => {
         const service = this.objectNumberingPersistence
         if (!service || this.readDocumentBinding().mismatch) return null
@@ -4390,8 +4471,13 @@ export default class extends Plugin<InkChapterSettings> {
       this.imageContextMenuDownload = new ImageContextMenuDownload({
         actions: img => {
           const src = img.closest('.md-image')?.getAttribute('data-src') || img.getAttribute('src') || ''
-          if (!src || /^https?:/i.test(src) || !img.naturalWidth) return []
-          const actions = [{ label: '复制内嵌 Markdown', run: () => void this.convertImages('copy', img) }]
+          if (!src) return []
+          const actions: { label: string; run: () => void }[] = []
+          if (!this.documentUtilities?.host.isSourceLocked()) {
+            actions.push({ label: '图片属性与替换…', run: () => this.editDocumentImage(img) })
+          }
+          if (/^https?:/i.test(src) || !img.naturalWidth) return actions
+          actions.push({ label: '复制内嵌 Markdown', run: () => void this.convertImages('copy', img) })
           if (!this.documentUtilities?.host.isSourceLocked()) {
             const inline = /^data:/i.test(src)
             actions.push({ label: inline ? '提取至图库' : '内嵌至 Markdown',
@@ -4407,6 +4493,19 @@ export default class extends Plugin<InkChapterSettings> {
         download: image => { void this.downloadImageFromContextMenu(image) },
       })
       this.imageContextMenuDownload.start()
+      this.register(bindImageGrip(img => {
+        const lease = this.sourceLease()
+        if (!path.isAbsolute(lease.key)) throw Error('请先保存文档')
+        const ref = imageAt(img, lease.markdown, lease.key)
+        return width => {
+          if (!this.isCurrentImageSource(lease) || imageAt(img, lease.markdown, lease.key).referenceId !== ref.referenceId)
+            throw Error('文档或图片已变化，已取消缩放')
+          this.writeSource(editImage(lease.markdown, ref, {width}), 'image', lease)
+        }
+      }, () => this.composing || !!this.documentUtilities?.host.isSourceLocked(),
+      error => Notice.error(`墨章：${error.message}`)))
+      this.register(() => this.closeImageProperties?.())
+      this.register(this.app.workspace.on('active-leaf:change', () => this.closeImageProperties?.()) as never)
 
       // V5.0 — 逐文档插入策略：只有当前文档/文件夹显式开启 autoUpload /
       // autoLocalizeOnInsert 时才接管；默认 NONE，Typora 原生六种插入语义不变。
@@ -4434,6 +4533,19 @@ export default class extends Plugin<InkChapterSettings> {
           if (!result.ok || !result.filePath) return { ok: false, message: result.message }
           return { ok: true, destination: relativeMarkdownImagePath(documentPath, result.filePath) }
         },
+        embedAdded: async (previous, next, valid) => {
+          const file = this.readDocumentBinding().editorPath
+          const lease = this.sourceLease()
+          if (!file || !path.isAbsolute(file) || lease.markdown !== next || !valid()) return 0
+          const targets = insertedLocalImages(previous, next, file)
+          if (!targets.length) return 0
+          const current = () => valid() && !this.documentUtilities?.host.isSourceLocked() && this.isCurrentImageSource(lease)
+          const result = await convertImageReferences({ markdown: next, file, action: 'embed', targets, current, validate: validateImageData })
+          if (!current() || !result.changed) return 0
+          if (result.delta > 1024 * 1024 && !confirm(`内嵌后文档将增加 ${result.delta} 字节，继续？`)) return 0
+          this.writeSource(result.markdown, 'image', lease)
+          return result.changed
+        },
         rewrite: (rawDestination, newDestination) => this.rewriteInsertedReference(rawDestination, newDestination),
         notify: (message, kind) => {
           if (kind === 'error') Notice.error(message)
@@ -4447,6 +4559,9 @@ export default class extends Plugin<InkChapterSettings> {
         this.prewarmImageEvidenceForActiveDocument()
       }) as never)
       this.register(this.app.workspace.on('active-leaf:change', () => {
+        this.imageList = undefined
+        this.imageConversion?.abort()
+        this.imageInsertionController?.notifyEdit()
         this.refreshActiveImageScope()
         this.prewarmImageEvidenceForActiveDocument()
       }) as never)

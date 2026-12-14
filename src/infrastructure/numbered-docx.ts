@@ -1,4 +1,6 @@
 import { spawnSync } from 'child_process'
+import { styleWordCaptions } from './word-captions'
+import { formatWordPackage, wordImagePlan } from './word-layout'
 import { materializeFormulaTagNumbers } from '../heading-numbering/formula-tag-materialization'
 
 interface Inline { t: string; c?: unknown }
@@ -38,7 +40,8 @@ export function applyEquationFields(blocks: Block[]): Block[] {
   return result
 }
 
-export function renderNumberedDocx(pandoc: string, cwd: string, markdown: string): Buffer {
+export function renderNumberedDocx(pandoc: string, cwd: string, markdown: string,
+  bindings: Parameters<typeof styleWordCaptions>[1] = []): Buffer {
   const convert = (input: string, from: string, to: string) => {
     const result = spawnSync(pandoc, ['--from=' + from, '--to=' + to, '-o', '-'], {
       input, cwd, windowsHide: true, maxBuffer: 256 * 1024 * 1024, timeout: 90000,
@@ -50,5 +53,7 @@ export function renderNumberedDocx(pandoc: string, cwd: string, markdown: string
   }
   const ast = JSON.parse(convert(materializeFormulaTagNumbers(markdown), 'gfm+tex_math_dollars', 'json').toString('utf8'))
   ast.blocks = applyEquationFields(ast.blocks)
-  return convert(JSON.stringify(ast), 'json', 'docx')
+  styleWordCaptions(ast.blocks, bindings)
+  return formatWordPackage(convert(JSON.stringify(ast), 'json', 'docx'), undefined, undefined,
+    wordImagePlan(markdown, cwd + '/document.md'))
 }

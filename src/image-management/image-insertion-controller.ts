@@ -14,6 +14,7 @@ import { planInsertionActions } from './image-insertion-policy'
 import type { ImageSettings } from './image-settings'
 
 export interface InsertionControllerDeps {
+  embedAdded?: (previous: string, next: string, current: () => boolean) => Promise<number>
   /** 当前文档的生效配置（已合并 folder / document scope）。 */
   getSettings: () => ImageSettings
   getMarkdown: () => string | null
@@ -108,6 +109,20 @@ export class ImageInsertionController {
     const settings = this.deps.getSettings()
     const previous = this.lastMarkdown
     this.lastMarkdown = nextMarkdown
+
+    if (settings.enabled && settings.referenceMode === 'inline') {
+      const result = { ...EMPTY_RESULT }
+      if (previous === null || !this.deps.embedAdded || !path || nextMarkdown === previous) return result
+      try {
+        const count = await this.deps.embedAdded(previous, nextMarkdown, current)
+        result.rewritten = result.attempted = count
+        if (count) this.lastMarkdown = this.deps.getMarkdown()
+      } catch (error) {
+        result.failed++
+        this.deps.notify?.(`未内嵌图片：${(error as Error).message}`, 'error')
+      }
+      return result
+    }
 
     const planned = planInsertionActions({ settings, previousMarkdown: previous, nextMarkdown })
       .filter(decision => !this.produced.has(decision.rawDestination))

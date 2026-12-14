@@ -10,6 +10,7 @@ import type { DocumentStatusView } from './document-status-indicator'
 export type ImageScopeSource = 'global' | 'folder' | 'document'
 
 export interface DocumentHubImageSummary {
+  referencePanel?: () => HTMLElement | undefined
   enabled: boolean
   referenceCount: number
   localCount: number

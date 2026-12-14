@@ -1,0 +1,264 @@
+import { deflateRawSync, inflateRawSync } from 'zlib'
+import * as fs from 'fs'
+import * as path from 'path'
+import { parseMarkdownImageReferences } from '../image-management/image-asset-model'
+import { adjacentImageCaption } from '../image-management/image-properties'
+
+export function wordImagePlan(source: string, file: string) {
+  return parseMarkdownImageReferences(source, file).map(ref => {
+    if (ref.syntax !== 'html-img') return null
+    const token = source.slice(ref.tokenStart, ref.tokenEnd)
+    // Read inert attributes, never load the referenced resource.
+    const template = document.createElement('template')
+    template.innerHTML = token
+    const img = template.content.querySelector('img')
+    if (!img || template.content.childElementCount !== 1) return null
+    const style = img.style
+    const left = style.marginLeft, right = style.marginRight
+    const align = left === 'auto' ? right === 'auto' ? 'center' : 'right'
+      : right === 'auto' ? 'left' : img.getAttribute('align')
+    const caption = adjacentImageCaption(source, ref)
+    return {
+      alt: img.alt, name: path.basename(ref.resolved.fsPath || ref.rawDestination),
+      align, width: style.width || img.getAttribute('width') || '',
+      caption: caption && caption.label + caption.before,
+    }
+  })
+}
+type Plan = ReturnType<typeof wordImagePlan>
+
+const w = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
+const crcTable = Array.from({ length: 256 }, (_, value) => {
+  for (let i = 0; i < 8; i++) value = (value >>> 1) ^ (value & 1 ? 0xedb88320 : 0)
+  return value
+})
+
+function crc32(bytes: Buffer) {
+  let value = 0xffffffff
+  for (const byte of bytes) value = crcTable[(value ^ byte) & 255] ^ (value >>> 8)
+  return (value ^ 0xffffffff) >>> 0
+}
+
+/** Only handle classic single-disk Pandoc packages. Never unpack paths to disk. */
+export function formatWordPackage(input: Buffer, parser = new DOMParser(), serializer = new XMLSerializer(), plan: Plan = []) {
+  const end = input.length - 22
+  if (end < 0 || input.readUInt32LE(end) !== 0x06054b50 || input.readUInt32LE(end+4)) throw Error('DOCX_DIRECTORY')
+  const count = input.readUInt16LE(end+10)
+  let offset = input.readUInt32LE(end+16)
+  const central: Buffer[] = [], files: Buffer[] = []
+  let position = 0, found = false
+  for (let i=0; i<count; i++) {
+    if (input.readUInt32LE(offset) !== 0x02014b50) throw Error('DOCX_ENTRY')
+    const nameLength = input.readUInt16LE(offset+28)
+    const size = 46 + nameLength + input.readUInt16LE(offset+30) + input.readUInt16LE(offset+32)
+    const entry = Buffer.from(new Uint8Array(input.subarray(offset, offset+size)))
+    const name = entry.toString('utf8',46,46+nameLength)
+    offset += size
+    const start = entry.readUInt32LE(42)
+    if (input.readUInt32LE(start) !== 0x04034b50 || (entry.readUInt16LE(8) & 1)) throw Error('DOCX_HEADER')
+    const body = start + 30 + input.readUInt16LE(start+26) + input.readUInt16LE(start+28)
+    const local = Buffer.from(new Uint8Array(input.subarray(start,body)))
+    let content = input.subarray(body,body+entry.readUInt32LE(20))
+    if (content.length !== entry.readUInt32LE(20)) throw Error('DOCX_TRUNCATED')
+    if (name === 'word/document.xml' || name === 'word/styles.xml') {
+      const method = entry.readUInt16LE(10)
+      if (method !== 0 && method !== 8) throw Error('DOCX_COMPRESSION')
+      const raw = method ? inflateRawSync(new Uint8Array(content), {maxOutputLength: 64*1024*1024}) : content
+      if (crc32(raw) !== entry.readUInt32LE(16)) throw Error('DOCX_CRC')
+      const doc = parser.parseFromString(raw.toString('utf8'), 'application/xml')
+      if (doc.querySelector('parsererror')) throw Error('DOCX_XML')
+      if (name === 'word/document.xml') {
+        found = true
+        formatWordDocument(doc, plan)
+      } else formatCaptionStyles(doc)
+      const bytes = Buffer.from(serializer.serializeToString(doc))
+      content = method ? deflateRawSync(new Uint8Array(bytes)) : bytes
+      entry.writeUInt32LE(crc32(bytes),16)
+      entry.writeUInt32LE(content.length,20)
+      entry.writeUInt32LE(bytes.length,24)
+    }
+    // Central directory sizes replace any optional ZIP data descriptor.
+    entry.writeUInt16LE(entry.readUInt16LE(8) & ~8,8)
+    local.writeUInt16LE(entry.readUInt16LE(8),6)
+    local.set(entry.subarray(16,28),14)
+    entry.writeUInt32LE(position,42)
+    files.push(local,content)
+    central.push(entry)
+    position += local.length + content.length
+  }
+  if (!found || offset !== end) throw Error('DOCX_STRUCTURE')
+  const footer = Buffer.from(new Uint8Array(input.subarray(end)))
+  footer.writeUInt32LE(position,16)
+  return Buffer.concat([...files,...central,footer].map(bytes => new Uint8Array(bytes)))
+}
+
+function child(parent: Element, name: string, first = false) {
+  const old = Array.from(parent.children).find(x => x.namespaceURI === w && x.localName === name)
+  if (old) return old
+  const element = parent.ownerDocument.createElementNS(w, 'w:' + name)
+  parent.insertBefore(element, first ? parent.firstChild : null)
+  return element
+}
+function value(parent: Element, name: string, val: string) {
+  child(parent,name).setAttributeNS(w,'w:val',val)
+}
+function spacing(p: Element, before: number, after: number) {
+  const gap = child(p,'spacing')
+  gap.setAttributeNS(w,'w:before',String(before))
+  gap.setAttributeNS(w,'w:after',String(after))
+  child(p,'ind').setAttributeNS(w,'w:firstLine','0')
+}
+function formatCaptionStyles(doc: Document) {
+  const styles = Array.from(doc.getElementsByTagNameNS(w,'style'))
+  if (!styles.some(s => s.getAttributeNS(w,'styleId') === 'InkChapterPicture')) {
+    const style = doc.createElementNS(w,'w:style')
+    style.setAttributeNS(w,'w:type','paragraph')
+    style.setAttributeNS(w,'w:styleId','InkChapterPicture')
+    value(style,'name','InkChapter Picture')
+    value(style,'basedOn','Normal')
+    value(child(style,'pPr'),'jc','center')
+    doc.documentElement.appendChild(style)
+  }
+  const normal = styles.find(s => s.getAttributeNS(w,'styleId') === 'Normal')
+  const size = Number(normal?.getElementsByTagNameNS(w,'sz')[0]?.getAttributeNS(w,'val') || 22)
+  for (const style of styles) {
+    const id = style.getAttributeNS(w,'styleId')
+    if (!['ImageCaption','TableCaption','CodeCaption'].includes(id ?? '')) continue
+    const p = child(style,'pPr')
+    if (id !== 'ImageCaption') value(p,'keepNext','1')
+    value(p,'keepLines','1')
+    spacing(p,id === 'ImageCaption' ? 90 : 300,id === 'ImageCaption' ? 300 : 90)
+    value(p,'jc',id === 'CodeCaption' ? 'left' : 'center')
+    const r = child(style,'rPr')
+    value(r,'i','0')
+    value(r,'iCs','0')
+    value(r,'sz',String(Math.round(size * .9)))
+  }
+}
+function applyPictureSize(doc: Document, drawing: Element, width: string) {
+  const size = /^(\d+(?:\.\d+)?)(px|%)?$/.exec(width)
+  const section = doc.getElementsByTagNameNS(w,'sectPr')
+  if (!size || section.length > 1) return
+  const page = section[0]?.getElementsByTagNameNS(w,'pgSz')[0]
+  const margin = section[0]?.getElementsByTagNameNS(w,'pgMar')[0]
+  // The default Pandoc package has an empty sectPr (Letter, 1.25 inch margins).
+  const twips = Number(page?.getAttributeNS(w,'w') ?? 12240) -
+    Number(margin?.getAttributeNS(w,'left') ?? 1800) - Number(margin?.getAttributeNS(w,'right') ?? 1800) -
+    Number(margin?.getAttributeNS(w,'gutter') ?? 0)
+  const body = twips * 635
+  const cx = Math.round(Math.min(body, Number(size[1]) * (size[2] === '%' ? body / 100 : 9525)))
+  const extent = drawing.getElementsByTagNameNS('*','extent')[0]
+  if (!extent || !(cx > 0)) return
+  const cy = Math.round(cx * Number(extent.getAttribute('cy')) / Number(extent.getAttribute('cx')))
+  if (!Number.isSafeInteger(cy) || cy <= 0) return
+  const transform = drawing.getElementsByTagNameNS('*','xfrm')[0]
+  for (const el of [extent, transform?.getElementsByTagNameNS('*','ext')[0]]) {
+    el?.setAttribute('cx', String(cx))
+    el?.setAttribute('cy', String(cy))
+  }
+}
+
+export function formatWordDocument(doc: Document, plan: Plan = []) {
+  const pictures = Array.from(doc.getElementsByTagNameNS(w,'drawing'))
+  const byDrawing = new Map(pictures.map((drawing, i) => [drawing, plan.length === pictures.length ? plan[i] : null]))
+  for (const el of Array.from(doc.getElementsByTagName('*'))) {
+    if (!['docPr','cNvPr'].includes(el.localName)) continue
+    for (const attr of ['name','descr','title']) {
+      const raw = el.getAttribute(attr)
+      if (raw && /^(?:[a-z]:[\\/]|[\\/]|file:|https?:|data:image)/i.test(raw))
+        el.setAttribute(attr, /^(?:https?:|data:)/i.test(raw) ? 'Image' : raw.split(/[\\/]/).pop() || 'Image')
+    }
+  }
+  for (const p of Array.from(doc.getElementsByTagNameNS(w,'p'))) {
+    const drawings = p.getElementsByTagNameNS(w,'drawing')
+    if (drawings.length !== 1 || p.getElementsByTagNameNS('*','oMath').length ||
+      Array.from(p.getElementsByTagNameNS(w,'t')).some(el => el.textContent?.trim()) ||
+      p.getElementsByTagNameNS(w,'br').length || p.getElementsByTagNameNS(w,'tab').length) continue
+    const properties = child(p,'pPr',true)
+    const existing = properties.getElementsByTagNameNS(w,'pStyle')[0]?.getAttributeNS(w,'val')
+    if (existing && !['BodyText','FirstParagraph','Normal','InkChapterPicture'].includes(existing)) continue
+    child(properties,'pStyle',true).setAttributeNS(w,'w:val','InkChapterPicture')
+    const nextParagraph = p.nextElementSibling
+    const next = nextParagraph?.getElementsByTagNameNS(w,'pStyle')[0]
+    const item = byDrawing.get(drawings[0])
+    const alt = drawings[0].getElementsByTagNameNS('*','docPr')[0]?.getAttribute('descr')
+    const name = drawings[0].getElementsByTagNameNS('*','cNvPr')[0]?.getAttribute('descr')
+    if (item && name === item.name && (alt || '') === item.alt && !p.getElementsByTagNameNS(w,'fldChar').length) {
+      if (item.align && ['left','center','right'].includes(item.align)) value(properties,'jc',item.align)
+      if (!p.closest('tc') && !p.parentElement?.closest('tbl') && p.parentElement?.localName === 'body')
+        applyPictureSize(doc, drawings[0], item.width)
+      if (item.caption && nextParagraph?.localName === 'p' && nextParagraph.textContent?.trim() === item.caption.trim() &&
+          next && ['BodyText','FirstParagraph','Normal'].includes(next.getAttributeNS(w,'val') || '')) {
+        next.setAttributeNS(w,'w:val','ImageCaption')
+        const props = child(nextParagraph,'pPr',true)
+        spacing(props,90,300)
+        value(props,'jc','center')
+        value(props,'keepLines','1')
+      }
+    }
+    if (next?.getAttributeNS(w,'val') === 'ImageCaption') value(properties,'keepNext','1')
+    spacing(properties,300,0)
+    if (!properties.getElementsByTagNameNS(w,'jc').length) value(properties,'jc','center')
+  }
+}
+
+interface WordHost {
+  recordLastExport(options: Record<string, unknown>, file: string): unknown
+  onExportSuccess(type: string, file: string, ...rest: unknown[]): unknown
+}
+
+export function bindWordLayout(api: WordHost | undefined, warn: (message: string) => void, snapshot?: () => Plan) {
+  if (!api?.recordLastExport || !api.onExportSuccess) return () => {}
+  const record = api.recordLastExport, success = api.onExportSuccess
+  const recordDescriptor = Object.getOwnPropertyDescriptor(api,'recordLastExport')
+  const successDescriptor = Object.getOwnPropertyDescriptor(api,'onExportSuccess')
+  let expected: string | undefined
+  let plan: Plan = []
+  const begin: WordHost['recordLastExport'] = function(options, file) {
+    expected = options?.type === 'docx' && !options['reference-doc'] && path.isAbsolute(file) &&
+      file.toLowerCase().endsWith('.docx') && !fs.existsSync(file) ? file : undefined
+    plan = []
+    if (expected && snapshot) {
+      try { plan = snapshot() } catch { warn('无法读取图片属性，将使用默认版式') }
+    }
+    return record.call(api, options, file)
+  }
+  const finish: WordHost['onExportSuccess'] = function(type, file, ...rest) {
+    if (type === 'pandoc' && file && file === expected) {
+      expected = undefined
+      try {
+        const stat = fs.lstatSync(file)
+        if (!stat.isFile() || stat.nlink !== 1 || stat.size > 128 * 1024 * 1024) throw Error('DOCX_FILE')
+        const original = fs.readFileSync(file)
+        const formatted = formatWordPackage(original, undefined, undefined, plan)
+        plan = []
+        const dir = fs.mkdtempSync(path.join(path.dirname(file), '.inkchapter-word-'))
+        const temp = path.join(dir,'document.docx')
+        try {
+          fs.writeFileSync(temp, new Uint8Array(formatted), {flag:'wx'})
+          const current = fs.lstatSync(file)
+          if (current.ino !== stat.ino || current.dev !== stat.dev || current.nlink !== 1 ||
+            !fs.readFileSync(file).equals(new Uint8Array(original))) throw Error('DOCX_CHANGED')
+          fs.renameSync(temp,file)
+        } finally {
+          fs.rmSync(temp,{force:true})
+          fs.rmdirSync(dir)
+        }
+      } catch { warn('Word 图片排版未完成，请检查导出文件') }
+    }
+    return success.call(api, type, file, ...rest)
+  }
+  api.recordLastExport = begin
+  api.onExportSuccess = finish
+  return () => {
+    expected = undefined
+    if (api.recordLastExport === begin) {
+      if (recordDescriptor) Object.defineProperty(api,'recordLastExport',recordDescriptor)
+      else Reflect.deleteProperty(api,'recordLastExport')
+    }
+    if (api.onExportSuccess === finish) {
+      if (successDescriptor) Object.defineProperty(api,'onExportSuccess',successDescriptor)
+      else Reflect.deleteProperty(api,'onExportSuccess')
+    }
+  }
+}

@@ -9,7 +9,7 @@
 
 export type ImageStorageMode = 'local-first' | 'remote-first' | 'dual-storage'
 export type ImagePlacement = 'relative' | 'document' | 'project' | 'global' | 'preserve'
-export type ImageReferenceMode = 'local-relative' | 'remote-url'
+export type ImageReferenceMode = 'local-relative' | 'remote-url' | 'inline'
 /**
  * 上传服务。`none` 表示墨章不发起任何新上传、不新增远程位置与双链；
  * 历史远程 URL 仍可正常打开与保留。`github` 只提供上传能力，不会因为
@@ -334,7 +334,7 @@ function resolveStorageMode(value: unknown): ImageStorageMode {
 }
 
 function resolveReferenceMode(value: unknown): ImageReferenceMode {
-  return value === 'remote-url' ? 'remote-url' : 'local-relative'
+  return value === 'remote-url' || value === 'inline' ? value : 'local-relative'
 }
 
 /**

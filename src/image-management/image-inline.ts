@@ -63,8 +63,33 @@ async function extract(dir: string, image: ReturnType<typeof inspect>) {
 }
 
 export type InlineOperation = 'embed' | 'extract' | 'share' | 'relative' | 'absolute'
+
+/** Resolve the insertion by the actual changed range, not the first equal URL. */
+export function insertedLocalImages(previous: string, next: string, file: string): string[] {
+  let start = 0
+  while (start < previous.length && start < next.length && previous[start] === next[start]) start++
+  let end = next.length, oldEnd = previous.length
+  while (end > start && oldEnd > start && next[end - 1] === previous[oldEnd - 1]) { end--; oldEnd-- }
+  if (!next.slice(start, end).match(/!\[|<img\b/i)) return []
+  // A replacement can also be an undo, a move, or a path edit. Only act on
+  // complete added tokens; a repeated destination alone says nothing about identity.
+  if (oldEnd !== start && previous.slice(start, oldEnd).trim()) return []
+  const refs = parseMarkdownImageReferences(next, file)
+  return refs.filter(r => r.resolved.fsPath && r.tokenStart >= start && r.tokenEnd <= end)
+    .map(r => r.referenceId)
+}
+
+export async function validateImageData(uri: string) {
+  const img = new Image()
+  img.src = uri
+  try { await img.decode() } catch { throw Error('图片解码失败') }
+  if (!img.naturalWidth || !img.naturalHeight || img.naturalWidth * img.naturalHeight > 40000000)
+    throw Error('图片像素尺寸异常')
+}
+
 export async function convertImageReferences(input: {
   markdown: string; file: string; action: InlineOperation; directory?: string
+  targets?: readonly string[]
   current: () => boolean; target?: string; progress?: (done: number, count: number) => void
   validate?: (uri: string) => Promise<void>
   approveExtraction?: (references: number, unique: number, bytes: number) => boolean
@@ -72,9 +97,11 @@ export async function convertImageReferences(input: {
   const { markdown, file, action, directory } = input
   if (Buffer.byteLength(markdown) > total) throw Error('文档超过 32 MiB，请使用资源包')
   const refs = parseMarkdownImageReferences(markdown, file)
-  const selected = refs.filter(r => input.target ? r.referenceId === input.target : action === 'extract'
+  const targets = input.targets && new Set(input.targets)
+  const selected = refs.filter(r => targets ? targets.has(r.referenceId) : input.target ? r.referenceId === input.target : action === 'extract'
     ? r.resolved.kind === 'data' : action === 'embed' ? !!r.resolved.fsPath : true)
   if (input.target && selected.length !== 1) throw Error('图片引用已变化')
+  if (input.targets && selected.length !== input.targets.length) throw Error('所选图片引用已变化')
   const check = () => { if (!input.current()) throw Error('文档已变化或任务已取消') }
   const assets = new Map<string, ReturnType<typeof inspect>>()
   const patches: Array<{ start: number; before: string; after: string }> = []

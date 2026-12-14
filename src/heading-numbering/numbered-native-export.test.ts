@@ -8,6 +8,24 @@ const plan = {
 }
 
 describe('numbered native export', () => {
+  it('styles an already saved caption only next to its proven owner', () => {
+    const doc = new JSDOM().window.document
+    const options = { headings: [], fences: [], styled: true, figures: [
+      { caption: '图 1-1 实验', below: true, existing: true },
+    ] }
+    const image = '<p><img src="x.png"></p>'
+    const html = image + '<p>图 1-1 实验</p><p>图 1-1 展示了实验结果。</p>'
+    const div = doc.createElement('div')
+    div.innerHTML = numberHtmlFragment(doc, html, options)
+    expect(div.querySelectorAll('[role=caption]')).toHaveLength(1)
+    expect(div.querySelector<HTMLElement>('[role=caption]')!.style.marginBottom).toBe('20px')
+    expect(numberHtmlFragment(doc, image + '<p>其他正文</p>', options)).toBe(image + '<p>其他正文</p>')
+    const native = 'Pandoc (Meta {})\n [Para [Image ("",[],[]) [] ("x.png","")]\n ,Para [Str "图",Space,Str "1-1",Space,Str "实验"]]'
+    const out = numberNativeBlocks(native, options)
+    expect(out).toContain('w:pStyle w:val=\\"ImageCaption\\"')
+    expect(out).toContain('w:jc w:val=\\"center\\"')
+    expect(out.match(/实验/g)).toHaveLength(1)
+  })
   it('aligns print anchors and Word TOC links without changing body references', () => {
     const doc = new JSDOM().window.document
     const html = '<div class="md-toc"><a href="#header-n3">Alpha</a></div><h2><a name="header-n3" class="md-print-anchor"> </a>Alpha</h2>'

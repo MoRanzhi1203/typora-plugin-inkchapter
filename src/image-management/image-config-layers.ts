@@ -110,6 +110,7 @@ export function parseProjectImageOptions(raw: unknown): ProjectImageOptionsParse
     if (!ALLOWED_PROJECT_KEYS.has(key)) problems.push(`KEY_NOT_ALLOWED:${key}`)
   }
   if (input.referenceMode !== undefined
+    && input.referenceMode !== 'inline'
     && input.referenceMode !== 'local-relative'
     && input.referenceMode !== 'remote-url') {
     problems.push('REFERENCE_MODE_INVALID')

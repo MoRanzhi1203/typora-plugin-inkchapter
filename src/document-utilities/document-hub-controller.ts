@@ -490,7 +490,10 @@ export class DocumentHubController {
       return
     }
     if (this.tab === 'images') {
-      panel.appendChild(this.buildImagesTab(model))
+      const tab = this.buildImagesTab(model)
+      const references = model.image?.referencePanel?.()
+      if (references) tab.appendChild(references)
+      panel.appendChild(tab)
       return
     }
     panel.appendChild(this.buildLockTab(model))
