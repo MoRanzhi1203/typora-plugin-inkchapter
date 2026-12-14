@@ -56,15 +56,28 @@ export function numberHtmlFragment(doc: Document, html: string, plan: ExportNumb
   template.innerHTML = html
   const root = template.content
   const blocks = Array.from(root.children)
+  function styleCaption(p: Element, below: boolean, code = false) {
+    p.setAttribute('role', 'caption')
+    const style = (p as HTMLElement).style
+    style.textAlign = code ? 'left' : 'center'
+    style.textIndent = '0'
+    style.fontSize = '90%'
+    style.margin = '6px 0'
+    style[below ? 'breakBefore' : 'breakAfter'] = 'avoid'
+  }
   const addCaptions = (targets: Element[], captions: ExportNumbers['tables']) => {
     if (!captions || targets.length !== captions.length) return
     targets.forEach((target, i) => {
       const { caption, below } = captions[i]
       if (!caption) return
       const neighbor = below ? target.nextElementSibling : target.previousElementSibling
-      if (neighbor?.textContent?.trim() === caption) return
+      if (neighbor?.textContent?.trim() === caption) {
+        if (neighbor.matches('p')) styleCaption(neighbor, below, target.matches('pre'))
+        return
+      }
       const p = doc.createElement('p')
       p.textContent = caption
+      styleCaption(p, below, target.matches('pre'))
       if (below) target.after(p)
       else target.before(p)
     })
@@ -127,19 +140,15 @@ export function numberHtmlFragment(doc: Document, html: string, plan: ExportNumb
     })
   }
   const fences = Array.from(root.children).filter(el => el.matches('pre.md-fences,pre[lang]'))
+  addCaptions(fences, plan.fences)
   if (fences.length === plan.fences.length) fences.forEach((pre, i) => {
-    const { body, caption, below } = plan.fences[i]
+    const { body } = plan.fences[i]
     const lines = Array.from(pre.querySelectorAll('.CodeMirror-line'), line => line.textContent ?? '')
     if (lines.length && lines.length < body.split('\n').length && !pre.querySelector('svg,canvas,img')) {
       const code = doc.createElement('code')
       code.textContent = body
       pre.replaceChildren(code)
     }
-    if (!caption) return
-    const p = doc.createElement('p')
-    p.textContent = caption
-    if (below) pre.after(p)
-    else pre.before(p)
   })
   root.querySelectorAll('[data-inkchapter-toolbar],button[class*="inkchapter-"],.inkchapter-content-block-toolbar').forEach(el => el.remove())
   root.querySelectorAll('*').forEach(el => {

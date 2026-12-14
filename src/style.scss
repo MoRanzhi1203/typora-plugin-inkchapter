@@ -2816,6 +2816,7 @@ body.typora-sourceview-on #write p[data-inkchapter-indent-marker]::after {
 // Real Markdown captions get the SAME typography tokens (never the projection
 // class: the adapter must not treat a source paragraph as a generated caption).
 #write .inkchapter-source-caption {
+  margin-block: 6px;
   font-family: var(--inkchapter-object-caption-font-family);
   font-size: var(--inkchapter-object-caption-font-size);
   font-weight: var(--inkchapter-object-caption-font-weight);
@@ -6082,5 +6083,25 @@ body.inkchapter-academic-width #write {
   max-width: var(--inkchapter-content-width, 820px);
   margin-left: auto;
   margin-right: auto;
+}
+
+@media screen {
+  body content, body #write {
+    min-width: 0 !important;
+    box-sizing: border-box;
+  }
+  body content #write {
+    width: 100%;
+    overflow-wrap: anywhere;
+  }
+  #write > .table-figure {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+  #write img, #write .md-image { max-width: 100%; }
+}
+#write .inkchapter-source-caption, #write .inkchapter-caption,
+#write pre.md-fences[data-inkchapter-caption='true']::before {
+  text-indent: 0 !important;
 }
 

@@ -466,16 +466,20 @@ export function parseMarkdownImageReferences(markdown: string, documentPath: str
     })
   }
 
-  const htmlImage = /<img\b[^>]*\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi
+  const htmlImage = /<img\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi
   while ((match = htmlImage.exec(markdown)) !== null) {
     if (isSourceRangeLiteral(literalRanges, match.index, htmlImage.lastIndex)) continue
-    const destination = match[1] ?? match[2] ?? match[3] ?? ''
+    const attrs = Array.from(match[0].matchAll(/\s+([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g))
+    const sources = attrs.filter(a => a[1].toLowerCase() === 'src')
+    if (sources.length !== 1) continue
+    const attr = sources[0]
+    const destination = attr[2] ?? attr[3] ?? attr[4] ?? ''
     if (!destination) continue
-    const altMatch = /<img\b[^>]*\balt\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(match[0])
-    const destinationOffset = match.index + match[0].indexOf(destination)
+    const altMatch = attrs.find(a => a[1].toLowerCase() === 'alt')
+    const destinationOffset = match.index + attr.index! + attr[0].length - destination.length - (attr[4] == null ? 1 : 0)
     pushReference(out, markdown, documentPath, documentDir, {
       syntax: 'html-img',
-      altText: decodeHtmlEntities(altMatch?.[1] ?? altMatch?.[2] ?? ''),
+      altText: decodeHtmlEntities(altMatch?.[2] ?? altMatch?.[3] ?? altMatch?.[4] ?? ''),
       rawDestination: destination,
       resolveFrom: decodeHtmlEntities(destination),
       tokenStart: match.index,

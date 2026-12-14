@@ -32,7 +32,10 @@ describe('numbered native export', () => {
     const doc = new JSDOM().window.document
     const html = '<p><img src="sample.png"></p><figure class="table-figure"><table></table></figure>'
     const result = numberHtmlFragment(doc, html, objects)
-    expect(result).toContain('</p><p>图 1-1</p><p>表 1-1</p><figure')
+    const fragment = doc.createElement('div')
+    fragment.innerHTML = result
+    expect(Array.from(fragment.children, el => el.textContent)).toEqual(['', '图 1-1', '表 1-1', ''])
+    expect(Array.from(fragment.querySelectorAll<HTMLElement>('[role=caption]'), el => el.style.textAlign)).toEqual(['center','center'])
     expect(numberHtmlFragment(doc, result, objects)).toBe(result)
     const native = 'Pandoc (Meta {})\n [Para [Image ("",[],[]) [] ("a.png","")]\n ,Table [] []]'
     expect(numberNativeBlocks(native, objects)).toContain('\n ,Para [Str "图 1-1"]\n ,Para [Str "表 1-1"]\n ,Table [] []]')
@@ -57,7 +60,8 @@ describe('numbered native export', () => {
       + '<pre class="md-fences" data-inkchapter-caption="true"><span class="CodeMirror-line">one</span></pre>'
     const result = numberHtmlFragment(doc, html, plan)
     expect(result).toContain('1. Intro</a>')
-    expect(result).toContain('1. Intro</h2><p>代码 1-1</p>')
+    expect(result).toMatch(/1\. Intro<\/h2><p role="caption" style="text-align: left;[^"]*">代码 1-1<\/p>/)
+    expect(numberHtmlFragment(doc, result, plan).match(/代码 1-1/g)).toHaveLength(1)
     expect(result).toContain('<code>one\ntwo</code>')
     expect(result).not.toContain('inkchapter')
     expect(doc.body.innerHTML).toBe('')

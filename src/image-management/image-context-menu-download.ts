@@ -14,6 +14,7 @@ export const IMAGE_DOWNLOAD_MENU_LABEL = '下载并转为本地引用（墨章�
 
 export interface ImageContextMenuDownloadOptions {
   download: (image: HTMLImageElement) => void
+  actions?: (image: HTMLImageElement) => Array<{ label: string; run: () => void }>
   label?: string
 }
 
@@ -69,6 +70,7 @@ export class ImageContextMenuDownload {
   }
 
   private readonly onContextMenu = (event: MouseEvent): void => {
+    this.removeItem()
     this.image = imageOf(event.target)
     // 0ms：原生菜单已写入 HTML；120ms：showCustom/定位完成后再次校正。
     this.scheduleSync(0)
@@ -98,10 +100,29 @@ export class ImageContextMenuDownload {
   private syncMenu(): void {
     const menu = menuElement()
     if (!menu) return
-    if (!this.image || !remoteUrlOf(this.image)) {
+    if (!this.image) {
       this.removeItem()
       return
     }
+    if (this.options.actions && !menu.querySelector('[data-ic-image-action]')) {
+      const anchor = this.insertionReference(menu)
+      for (const action of this.options.actions(this.image)) {
+        const entry = this.buildItem()
+        entry.removeAttribute('data-key')
+        entry.setAttribute('data-ic-image-action', '')
+        entry.firstElementChild!.textContent = action.label
+        entry.addEventListener('click', e => {
+          e.preventDefault()
+          e.stopPropagation()
+          menu.classList.remove('show')
+          this.removeItem()
+          this.image = null
+          action.run()
+        })
+        menu.insertBefore(entry, anchor?.parentElement === menu ? anchor : null)
+      }
+    }
+    if (!remoteUrlOf(this.image)) return
     const otherId = menu.id === 'context-menu' ? 'user-context-menu' : 'context-menu'
     document.getElementById(otherId)
       ?.querySelector(`li[data-key="${IMAGE_DOWNLOAD_MENU_KEY}"]`)
@@ -141,6 +162,7 @@ export class ImageContextMenuDownload {
 
   private removeItem(): void {
     for (const id of ['context-menu', 'user-context-menu']) {
+      document.getElementById(id)?.querySelectorAll('[data-ic-image-action]').forEach(el => el.remove())
       document.getElementById(id)?.querySelector(`li[data-key="${IMAGE_DOWNLOAD_MENU_KEY}"]`)?.remove()
     }
   }

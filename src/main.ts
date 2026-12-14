@@ -2,6 +2,8 @@ import './style.scss'
 import { writeNumberedCopy } from './infrastructure/exclusive-export'
 import { commitSource, confirmDiskSave, type SourceLease, type SourceAction } from './infrastructure/document-source-transaction'
 import { SourceDiskGuard } from './infrastructure/source-disk-guard'
+import { convertImageReferences, type InlineOperation } from './image-management/image-inline'
+import { parseMarkdownImageReferences } from './image-management/image-asset-model'
 import { legacyTag } from './heading-numbering/object-number-persistence'
 import { bindNumberedSelection, copyNumberedMarkdown } from './heading-numbering/numbered-selection'
 import { Notice, Plugin, PluginSettings } from '@typora-community-plugin/core'
@@ -885,6 +887,78 @@ export default class extends Plugin<InkChapterSettings> {
   }
 
   /** 原生图片右键菜单「下载并转为本地引用（墨章）」：复用/下载后只改当前引用。 */
+  private imageConversion?: AbortController
+
+  private async convertImages(action: InlineOperation | 'copy', image?: HTMLImageElement): Promise<void> {
+    if (this.imageConversion) { Notice.info('墨章：已有图片任务正在运行'); return }
+    const task = this.imageConversion = new AbortController()
+    try {
+      const lease = this.sourceLease()
+      const file = this.readDocumentBinding().editorPath
+      if (!file || !path.isAbsolute(file)) throw Error('请先保存当前文档')
+      const writing = action !== 'share' && action !== 'copy'
+      const current = () => {
+        if (task.signal.aborted || this.sourceDisposed || (writing && this.documentUtilities?.host.isSourceLocked())) return false
+        const live = this.sourceLease()
+        return live.key === lease.key && live.editor === lease.editor && live.generation === lease.generation
+          && live.revision === lease.revision && live.markdown === lease.markdown && this.readDocumentBinding().editorPath === file
+      }
+      if (!current()) throw Error('文档已锁定或发生变化')
+      const source = action === 'share'
+        ? this.objectNumberingPersistence?.materializeNumberedMarkdown(lease.markdown).objectPlan.nextMarkdown
+        : lease.markdown
+      if (source == null) throw Error('编号服务尚未就绪')
+      const refs = parseMarkdownImageReferences(source, file)
+      let target: string | undefined
+      if (image) {
+        const images = Array.from(document.querySelectorAll('#write .md-image img'))
+        const ref = refs[images.indexOf(image)]
+        const value = image.closest('.md-image')?.getAttribute('data-src') ?? image.getAttribute('src')
+        if (refs.length !== images.length || !ref || !value || (ref.resolved.decoded !== value && ref.rawDestination !== value))
+          throw Error('无法唯一确认图片，请重新选择')
+        target = ref.referenceId
+      }
+      const settings = await this.resolveActiveImageSettings()
+      const directory = action === 'extract' ? resolveImagePlacement(file, settings) ?? undefined : undefined
+      if (action === 'extract' && !directory) throw Error('请先配置有效图库')
+      const result = await convertImageReferences({
+        markdown: source, file, current, target, action: action === 'copy' ? 'embed' : action, directory,
+        approveExtraction: (count, unique, bytes) => window.confirm(
+          `将提取 ${unique} 张图片（${bytes} 字节）至 ${directory}，更新 ${count} 处引用。继续？`),
+        validate: async uri => {
+          const img = new Image()
+          img.src = uri
+          try { await img.decode() } catch { throw Error('图片解码失败') }
+          if (!img.naturalWidth || !img.naturalHeight || img.naturalWidth * img.naturalHeight > 40000000)
+            throw Error('图片像素尺寸异常')
+        },
+      })
+      if (!current()) throw Error('文档已变化，操作已停止')
+      if (action === 'share') {
+        if (!this.sourceDisk.allows(file, lease.markdown)) throw Error('磁盘版本发生变化')
+        const name = writeNumberedCopy(path.dirname(file), path.parse(file).name + '.inline.numbered.md', result.markdown)
+        if (fs.readFileSync(path.join(path.dirname(file), name), 'utf8') !== result.markdown) throw Error('文件回读不一致')
+        Notice.info(`墨章：已生成 ${name}，含 ${result.count} 张图片`)
+        return
+      }
+      if (action === 'copy') {
+        const ref = parseMarkdownImageReferences(result.markdown, file)[refs.findIndex(r => r.referenceId === target)]
+        if (ref?.resolved.kind !== 'data') throw Error('未能生成内嵌图片')
+        await navigator.clipboard.writeText(`![${ref.altText.replace(/[[\]\\]/g, '\\$&')}](${ref.resolved.decoded})`)
+        Notice.info('墨章：已复制内嵌 Markdown')
+        return
+      }
+      if (!result.changed) { Notice.info('墨章：没有符合条件的图片'); return }
+      if (action !== 'extract' && !image && !window.confirm(`将更新 ${result.changed} 处图片引用，涉及 ${result.unique} 张图片，文档变化 ${result.delta} 字节。继续？`)) return
+      if (!current()) throw Error('文档已变化，操作已停止')
+      this.writeSource(result.markdown, 'image', lease)
+      this.documentUtilities?.requestDiagnosticsRefresh?.('IMAGE_REFERENCE_CONVERTED')
+      Notice.info(`墨章：已更新 ${result.changed} 处图片引用，请保存文档`)
+    } catch (e) {
+      Notice.error(`墨章：${(e as NodeJS.ErrnoException).code ? '文件操作失败' : (e as Error).message}`)
+    } finally { this.imageConversion = undefined }
+  }
+
   private async downloadImageFromContextMenu(img: HTMLImageElement): Promise<void> {
     const wrapper = img.closest<HTMLElement>('.md-image')
     const url = wrapper?.getAttribute('data-src')?.trim() || img.getAttribute('src')?.trim() || ''
@@ -4314,6 +4388,22 @@ export default class extends Plugin<InkChapterSettings> {
         tasks: this.imageTransferTaskStore,
       })
       this.imageContextMenuDownload = new ImageContextMenuDownload({
+        actions: img => {
+          const src = img.closest('.md-image')?.getAttribute('data-src') || img.getAttribute('src') || ''
+          if (!src || /^https?:/i.test(src) || !img.naturalWidth) return []
+          const actions = [{ label: '复制内嵌 Markdown', run: () => void this.convertImages('copy', img) }]
+          if (!this.documentUtilities?.host.isSourceLocked()) {
+            const inline = /^data:/i.test(src)
+            actions.push({ label: inline ? '提取至图库' : '内嵌至 Markdown',
+              run: () => void this.convertImages(inline ? 'extract' : 'embed', img) })
+            if (!inline) {
+              const absolute = /^(?:file:|[a-z]:|\/)/i.test(src)
+              actions.push({ label: absolute ? '转为相对路径' : '转为绝对路径',
+                run: () => void this.convertImages(absolute ? 'relative' : 'absolute', img) })
+            }
+          }
+          return actions
+        },
         download: image => { void this.downloadImageFromContextMenu(image) },
       })
       this.imageContextMenuDownload.start()
@@ -4401,6 +4491,14 @@ export default class extends Plugin<InkChapterSettings> {
     } catch { /* fail-open */ }
 
     // ── Commands (always registered, even if service failed) ──
+    for (const [action, title] of [['embed', '内嵌本地图片'], ['extract', '提取内嵌图片至图库'],
+      ['share', '生成单文件分享版 Markdown']] as const) {
+      this.registerCommand({ id: `inkchapter.image.${action}`, title: `墨章：${title}`, scope: 'editor',
+        callback: () => this.convertImages(action) })
+    }
+    this.registerCommand({ id: 'inkchapter.image.cancel-conversion', title: '墨章：取消图片转换', scope: 'editor',
+      callback: () => { if (this.imageConversion) this.imageConversion.abort(); else Notice.info('墨章：没有进行中的图片转换') } })
+    this.register(() => this.imageConversion?.abort())
 
     // Status check command
     this.registerCommand({
