@@ -3,10 +3,19 @@ import * as fs from 'fs'
 import * as path from 'path'
 import { parseMarkdownImageReferences } from '../image-management/image-asset-model'
 import { adjacentImageCaption } from '../image-management/image-properties'
+import { wordCaptionStyle } from './word-captions'
+import { formatEquationLayout } from './word-equation-layout'
 
 export function wordImagePlan(source: string, file: string) {
   return parseMarkdownImageReferences(source, file).map(ref => {
-    if (ref.syntax !== 'html-img') return null
+    const adjacent = adjacentImageCaption(source, ref)
+    const caption = adjacent && adjacent.label + adjacent.before
+    const name = /^data:image\//i.test(ref.rawDestination) ? 'Image'
+      : path.basename(ref.resolved.fsPath || ref.rawDestination)
+    // Typora can omit Markdown alt text when exporting mixed HTML and Markdown figures.
+    if (ref.syntax !== 'html-img') {
+      return caption ? { name, caption, alt: undefined, align: undefined, width: '' } : null
+    }
     const token = source.slice(ref.tokenStart, ref.tokenEnd)
     // Read inert attributes, never load the referenced resource.
     const template = document.createElement('template')
@@ -15,13 +24,12 @@ export function wordImagePlan(source: string, file: string) {
     if (!img || template.content.childElementCount !== 1) return null
     const style = img.style
     const left = style.marginLeft, right = style.marginRight
-    const align = left === 'auto' ? right === 'auto' ? 'center' : 'right'
-      : right === 'auto' ? 'left' : img.getAttribute('align')
-    const caption = adjacentImageCaption(source, ref)
+    const align = left === 'auto' && right === 'auto' ? 'center'
+      : left === 'auto' && right === '0px' ? 'right'
+      : left === '0px' && right === 'auto' ? 'left' : img.getAttribute('align')?.trim().toLowerCase()
     return {
-      alt: img.alt, name: path.basename(ref.resolved.fsPath || ref.rawDestination),
+      alt: img.alt, name, caption,
       align, width: style.width || img.getAttribute('width') || '',
-      caption: caption && caption.label + caption.before,
     }
   })
 }
@@ -102,33 +110,41 @@ function child(parent: Element, name: string, first = false) {
 function value(parent: Element, name: string, val: string) {
   child(parent,name).setAttributeNS(w,'w:val',val)
 }
-function spacing(p: Element, before: number, after: number) {
-  const gap = child(p,'spacing')
-  gap.setAttributeNS(w,'w:before',String(before))
-  gap.setAttributeNS(w,'w:after',String(after))
-  child(p,'ind').setAttributeNS(w,'w:firstLine','0')
-}
-function formatCaptionStyles(doc: Document) {
-  const styles = Array.from(doc.getElementsByTagNameNS(w,'style'))
-  if (!styles.some(s => s.getAttributeNS(w,'styleId') === 'InkChapterPicture')) {
-    const style = doc.createElementNS(w,'w:style')
-    style.setAttributeNS(w,'w:type','paragraph')
-    style.setAttributeNS(w,'w:styleId','InkChapterPicture')
-    value(style,'name','InkChapter Picture')
-    value(style,'basedOn','Normal')
-    value(child(style,'pPr'),'jc','center')
-    doc.documentElement.appendChild(style)
+function removeProperties(parent: Element, names: string[]) {
+  for (const el of Array.from(parent.children)) {
+    if (el.namespaceURI === w && names.includes(el.localName)) el.remove()
   }
+}
+export function formatCaptionStyles(doc: Document) {
+  const styles = Array.from(doc.getElementsByTagNameNS(w,'style'))
   const normal = styles.find(s => s.getAttributeNS(w,'styleId') === 'Normal')
   const size = Number(normal?.getElementsByTagNameNS(w,'sz')[0]?.getAttributeNS(w,'val') || 22)
-  for (const style of styles) {
-    const id = style.getAttributeNS(w,'styleId')
-    if (!['ImageCaption','TableCaption','CodeCaption'].includes(id ?? '')) continue
+  for (const name of ['InkChapter Picture', ...Object.values(wordCaptionStyle)]) {
+    const id = name.replace(/ /g,'')
+    let style = styles.find(s => s.getAttributeNS(w,'styleId') === id)
+    if (!style) {
+      style = doc.createElementNS(w,'w:style')
+      style.setAttributeNS(w,'w:type','paragraph')
+      style.setAttributeNS(w,'w:styleId',id)
+      value(style,'name',name)
+      doc.documentElement.appendChild(style)
+    }
+    // Pandoc's Caption base toggles italics. Keep the four styles independent of it.
+    value(style,'basedOn','Normal')
+    const picture = id === 'InkChapterPicture'
+    const below = id === 'ImageCaption'
     const p = child(style,'pPr')
-    if (id !== 'ImageCaption') value(p,'keepNext','1')
+    removeProperties(p,['keepNext','keepLines','numPr','spacing','ind','jc'])
+    value(p,'keepNext',picture || below ? '0' : '1')
     value(p,'keepLines','1')
-    spacing(p,id === 'ImageCaption' ? 90 : 300,id === 'ImageCaption' ? 300 : 90)
+    value(child(p,'numPr'),'numId','0')
+    const gap = child(p,'spacing')
+    gap.setAttributeNS(w,'w:before',below ? '90' : '300')
+    gap.setAttributeNS(w,'w:after',picture ? '0' : below ? '300' : '90')
+    const indent = child(p,'ind')
+    for (const key of ['left','right','firstLine']) indent.setAttributeNS(w,'w:'+key,'0')
     value(p,'jc',id === 'CodeCaption' ? 'left' : 'center')
+    if (picture) continue
     const r = child(style,'rPr')
     value(r,'i','0')
     value(r,'iCs','0')
@@ -156,10 +172,31 @@ function applyPictureSize(doc: Document, drawing: Element, width: string) {
     el?.setAttribute('cx', String(cx))
     el?.setAttribute('cy', String(cy))
   }
-  return Math.round((body - cx) / 635)
+}
+
+function centerDataTables(doc: Document) {
+  const body = doc.getElementsByTagNameNS(w,'body')[0]
+  if (!body) return
+  for (const table of Array.from(body.children)) {
+    if (table.namespaceURI !== w || table.localName !== 'tbl') continue
+    const props = child(table,'tblPr',true)
+    if (props.getElementsByTagNameNS(w,'tblpPr').length) continue
+    // CT_TblPr order: width, justification, cell spacing, indentation, borders.
+    removeProperties(props,['jc','tblInd'])
+    const following = Array.from(props.children).find(el => el.namespaceURI === w &&
+      ['tblBorders','shd','tblLayout','tblCellMar','tblLook','tblCaption','tblDescription','tblPrChange'].includes(el.localName))
+    const indent = child(props,'tblInd')
+    indent.setAttributeNS(w,'w:w','0')
+    indent.setAttributeNS(w,'w:type','dxa')
+    props.insertBefore(indent,following ?? null)
+    value(props,'jc','center')
+    props.insertBefore(child(props,'jc'),props.getElementsByTagNameNS(w,'tblCellSpacing')[0] ?? indent)
+  }
 }
 
 export function formatWordDocument(doc: Document, plan: Plan = []) {
+  centerDataTables(doc)
+  formatEquationLayout(doc)
   const pictures = Array.from(doc.getElementsByTagNameNS(w,'drawing'))
   const byDrawing = new Map(pictures.map((drawing, i) => [drawing, plan.length === pictures.length ? plan[i] : null]))
   for (const el of Array.from(doc.getElementsByTagName('*'))) {
@@ -171,44 +208,36 @@ export function formatWordDocument(doc: Document, plan: Plan = []) {
     }
   }
   for (const p of Array.from(doc.getElementsByTagNameNS(w,'p'))) {
+    const original = Array.from(p.children).find(el => el.namespaceURI === w && el.localName === 'pPr')
+    const existing = original?.getElementsByTagNameNS(w,'pStyle')[0]?.getAttributeNS(w,'val')
+    if (original && existing && ['ImageCaption','TableCaption','CodeCaption'].includes(existing)) {
+      removeProperties(original,['jc','ind','numPr'])
+      continue
+    }
     const drawings = p.getElementsByTagNameNS(w,'drawing')
     if (drawings.length !== 1 || p.getElementsByTagNameNS('*','oMath').length ||
       Array.from(p.getElementsByTagNameNS(w,'t')).some(el => el.textContent?.trim()) ||
       p.getElementsByTagNameNS(w,'br').length || p.getElementsByTagNameNS(w,'tab').length) continue
-    const properties = child(p,'pPr',true)
-    const existing = properties.getElementsByTagNameNS(w,'pStyle')[0]?.getAttributeNS(w,'val')
     if (existing && !['BodyText','FirstParagraph','Normal','InkChapterPicture'].includes(existing)) continue
+    if (original?.getElementsByTagNameNS(w,'numPr').length || p.getElementsByTagNameNS(w,'fldChar').length) continue
+    const properties = child(p,'pPr',true)
+    removeProperties(properties,['ind','jc','spacing'])
     child(properties,'pStyle',true).setAttributeNS(w,'w:val','InkChapterPicture')
     const nextParagraph = p.nextElementSibling
     const next = nextParagraph?.getElementsByTagNameNS(w,'pStyle')[0]
     const item = byDrawing.get(drawings[0])
     const alt = drawings[0].getElementsByTagNameNS('*','docPr')[0]?.getAttribute('descr')
     const name = drawings[0].getElementsByTagNameNS('*','cNvPr')[0]?.getAttribute('descr')
-    if (item && name === item.name && (alt || '') === item.alt && !p.getElementsByTagNameNS(w,'fldChar').length) {
-      if (item.align && ['left','center','right'].includes(item.align)) value(properties,'jc',item.align)
-      const inset = p.parentElement?.localName === 'body' ? applyPictureSize(doc, drawings[0], item.width) : undefined
+    const matched = item && name === item.name && (item.alt === undefined || (alt || '') === item.alt)
+    if (matched) {
+      if (p.parentElement?.localName === 'body') applyPictureSize(doc, drawings[0], item.width)
       if (item.caption && nextParagraph?.localName === 'p' && nextParagraph.textContent?.trim() === item.caption.trim() &&
           next && ['BodyText','FirstParagraph','Normal'].includes(next.getAttributeNS(w,'val') || '')) {
         next.setAttributeNS(w,'w:val','ImageCaption')
-        const props = child(nextParagraph,'pPr',true)
-        spacing(props,90,300)
-        if (!props.getElementsByTagNameNS(w,'jc').length) value(props,'jc','center')
-        value(props,'keepLines','1')
-      }
-      if (inset && next?.getAttributeNS(w,'val') === 'ImageCaption' && nextParagraph &&
-          (item.align === 'right' || item.align === 'left')) {
-        const props = child(nextParagraph,'pPr',true)
-        const alignment = props.getElementsByTagNameNS(w,'jc')[0]?.getAttributeNS(w,'val')
-        if (!alignment || alignment === 'center') {
-          const indent = child(props,'ind')
-          const side = item.align === 'right' ? 'left' : 'right'
-          if (!indent.hasAttributeNS(w,side)) indent.setAttributeNS(w,`w:${side}`,String(inset))
-        }
       }
     }
     if (next?.getAttributeNS(w,'val') === 'ImageCaption') value(properties,'keepNext','1')
-    spacing(properties,300,0)
-    if (!properties.getElementsByTagNameNS(w,'jc').length) value(properties,'jc','center')
+    if (matched && (item.align === 'left' || item.align === 'right')) value(properties,'jc',item.align)
   }
 }
 

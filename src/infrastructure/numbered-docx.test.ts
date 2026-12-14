@@ -1,5 +1,28 @@
 import { expect, it } from 'vitest'
 import { applyEquationFields } from './numbered-docx'
+import { formatEquationLayout } from './word-equation-layout'
+const { JSDOM } = require('jsdom')
+
+it('puts a continuous SEQ inside Word professional math without touching other inline math', () => {
+  const view = new JSDOM().window
+  const w = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
+  const m = 'http://schemas.openxmlformats.org/officeDocument/2006/math'
+  const math = {t:'Para',c:[{t:'Math',c:[{t:'DisplayMath'},'a/b']}]}
+  const blocks = applyEquationFields(['(1)','(2)','(3)'].flatMap(c => [math,{t:'Para',c:[{t:'Str',c}]}]))
+  const xml = blocks.map(block => '<w:p>' + block.c.map(i => i.t === 'Math'
+    ? '<m:oMath><m:f/></m:oMath>' : i.t === 'Str' ? `<w:r><w:t>${i.c}</w:t></w:r>` : (i.c as string[])[1]
+  ).join('') + '</w:p>').join('')
+  const doc = new view.DOMParser().parseFromString(`<w:document xmlns:w="${w}" xmlns:m="${m}"><w:body>
+    ${xml}<w:p><m:oMath><m:r><m:t>x</m:t></m:r></m:oMath></w:p></w:body></w:document>`,'application/xml') as Document
+  formatEquationLayout(doc)
+  expect(doc.getElementsByTagNameNS(w,'ptab')).toHaveLength(0)
+  expect(doc.getElementsByTagNameNS(m,'oMath')).toHaveLength(4)
+  expect(doc.getElementsByTagNameNS(m,'maxDist')).toHaveLength(3)
+  expect(doc.getElementsByTagNameNS(m,'f')).toHaveLength(3)
+  expect(Array.from(doc.getElementsByTagNameNS(m,'d'),d => d.textContent))
+    .toEqual(['1','2','3'].map(n => ' SEQ eq \\* ARABIC '+n))
+  expect(doc.getElementsByTagNameNS(w,'fldChar')).toHaveLength(9)
+})
 
 it('resets only the first SEQ of chapters with formulas, including after edits', () => {
   const fields = (chapters: number[]) => {

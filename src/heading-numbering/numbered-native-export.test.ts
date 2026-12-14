@@ -23,7 +23,7 @@ describe('numbered native export', () => {
     const native = 'Pandoc (Meta {})\n [Para [Image ("",[],[]) [] ("x.png","")]\n ,Para [Str "图",Space,Str "1-1",Space,Str "实验"]]'
     const out = numberNativeBlocks(native, options)
     expect(out).toContain('w:pStyle w:val=\\"ImageCaption\\"')
-    expect(out).toContain('w:jc w:val=\\"center\\"')
+    expect(out).not.toMatch(/<w:(?:jc|ind|sz|i)\b/)
     expect(out.match(/实验/g)).toHaveLength(1)
   })
   it('aligns print anchors and Word TOC links without changing body references', () => {

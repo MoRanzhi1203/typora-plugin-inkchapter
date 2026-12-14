@@ -8,10 +8,9 @@
  *
  * Design rules:
  *   - never touch the user's real documents or profile;
- *   - export uses the real host dialog. The script watches the output folder for
- *     a short window; if nothing is produced it reports BLOCKED (never PASS);
- *   - no-plugin uses an isolated Electron profile (`--user-data-dir`). If the
- *     host ignores it, the suite reports BLOCKED instead of pretending;
+ *   - export and no-plugin use a disposable vault and a read-only observer.
+ *     The desktop driver verifies the launched process, active path and actual
+ *     plugin instance before sending input. Run serially on an interactive desktop.
  *   - IME records the FINAL text only. Intermediate composition frames cannot be
  *     observed from outside the host, so the suite is PARTIAL by design.
  *
@@ -128,7 +127,7 @@ function exportFixtureMarkdown() {
 
 async function suiteExport(opts) {
   fs.mkdirSync(OUT, { recursive: true })
-  const dir = fs.mkdtempSync(path.join(OUT, 'export-'))
+  const dir = fs.mkdtempSync(path.join(ROOT, 'artifacts', 'hp-export-'))
   const outDir = path.join(dir, 'out')
   fs.mkdirSync(outDir, { recursive: true })
   fs.writeFileSync(path.join(dir, 'icon.png'), ICON_PNG)
@@ -139,31 +138,14 @@ async function suiteExport(opts) {
     return { status: 'DRY_RUN', fixture: doc, outDir }
   }
 
-  requireIsolatedHost()
-  launch(doc)
-  await sleep(16000)
-  activate('Export-Fixture.md - Typora')
-  await sleep(600)
-  sendKeys('^s')
-  await sleep(4000)
+  const host = runDesktop('export', dir)
 
   const persisted = fs.readFileSync(doc, 'utf8')
   // Chapter-style source numbers are ALSO valid source numbering (adaptive
   // takeover keeps `## 第一章`), so accept either form instead of demanding `1.`.
   const numberingOk = /##\s+(1\.\s+)?第一章/.test(persisted) && /##\s+(2\.\s+)?第二章/.test(persisted)
 
-  console.log('[export] === 请在 Typora 中完成导出（本轮脚本等待文件出现）===')
-  console.log('[export] 文件 → 导出 → PDF / DOCX / PNG / HTML，保存到：')
-  console.log(`[export]   ${outDir}`)
-  console.log(`[export] 等待 ${opts.waitSeconds} 秒；不操作则记为 BLOCKED。`)
-
-  const deadline = Date.now() + opts.waitSeconds * 1000
-  let files = []
-  while (Date.now() < deadline) {
-    files = fs.readdirSync(outDir).filter(name => /\.(pdf|docx|png|html?)$/i.test(name))
-    if (files.length >= 4) break
-    await sleep(2000)
-  }
+  const files = fs.readdirSync(outDir).filter(name => /\.(pdf|docx|png|html?)$/i.test(name))
 
   const results = []
   const has = ext => files.find(name => name.toLowerCase().endsWith(ext))
@@ -177,24 +159,25 @@ async function suiteExport(opts) {
         kind,
         status: size > 500
           && text.includes('第一章')
-          && /1\.\s*第一章/.test(text)
+          && !/1\.\s*1\.\s*第一章/.test(text)
           && !/inkchapter-doc-status|inkchapter-badge|inkchapter-status/i.test(text)
           ? 'PASS' : 'FAIL',
         file,
         sizeBytes: size,
         checks: {
           headingText: text.includes('第一章'),
-          headingNumber: /1\.\s*第一章/.test(text),
+          headingNumber: text.includes('第一章') && !/1\.\s*1\.\s*第一章/.test(text),
           noPluginUi: !/inkchapter-doc-status|inkchapter-badge|inkchapter-status/i.test(text),
           hasToc: /toc|目录/i.test(text),
         },
       }
     }
     if (kind === 'pdf') {
-      const head = fs.readFileSync(full).subarray(0, 8).toString('latin1')
-      const buffer = fs.readFileSync(full)
-      const pages = buffer.toString('latin1').match(/\/Type\s*\/Page[^s]/g)?.length ?? 0
-      return { kind, status: head.startsWith('%PDF-') && pages > 0 ? 'PASS' : 'FAIL', file, sizeBytes: size, pages }
+      // Electron may compress page dictionaries into object streams.
+      const info = spawnSync('pdfinfo', [full], { encoding: 'utf8', windowsHide: true })
+      if (info.error) throw new Error('BLOCKED: pdfinfo is required for PDF validation')
+      const pages = Number(/^Pages:\s+(\d+)/m.exec(info.stdout)?.[1] ?? 0)
+      return { kind, status: info.status === 0 && pages > 0 ? 'PASS' : 'FAIL', file, sizeBytes: size, pages }
     }
     if (kind === 'png') {
       const buffer = fs.readFileSync(full)
@@ -221,14 +204,21 @@ async function suiteExport(opts) {
   const verdict = produced === 0
     ? 'BLOCKED'
     : (results.every(r => r.status === 'PASS') ? 'PASS' : 'PARTIAL')
-  return { verdict, numberingPersistedBeforeExport: numberingOk, results }
+  return { verdict: numberingOk ? verdict : 'FAIL', host, numberingPersistedBeforeExport: numberingOk, results }
+}
+
+function runDesktop(suite, dir) {
+  const result = spawnSync('python', ['-X','utf8',path.join(ROOT,'scripts','verify-desktop.py'),suite,dir],
+    { cwd: ROOT, encoding: 'utf8', windowsHide: false })
+  if (result.status !== 0) throw new Error(result.error?.message || result.stderr?.slice(-600) || 'desktop probe failed')
+  return JSON.parse(fs.readFileSync(path.join(dir,'host.json'),'utf8'))
 }
 
 /* ─────────────────────────── no-plugin ─────────────────────────── */
 
 async function suiteNoPlugin(opts) {
   fs.mkdirSync(OUT, { recursive: true })
-  const dir = fs.mkdtempSync(path.join(OUT, 'no-plugin-'))
+  const dir = fs.mkdtempSync(path.join(ROOT, 'artifacts', 'hp-no-plugin-'))
   const profile = path.join(dir, 'profile')
   fs.mkdirSync(profile, { recursive: true })
   const doc = buildFixture(dir, 'NoPlugin.md', '# 无插件验收\n\n## 1. 仅源码编号\n\n原始正文。\n')
@@ -239,49 +229,9 @@ async function suiteNoPlugin(opts) {
     return { status: 'DRY_RUN', fixture: doc, profile }
   }
 
-  const before = fs.readFileSync(doc, 'utf8')
-  requireIsolatedHost()
-  launch(doc, [`--user-data-dir=${profile}`])
-  await sleep(16000)
-  activate('NoPlugin.md - Typora')
-  await sleep(800)
-  sendKeys('^{END}')
-  await sleep(400)
-  // Digits on purpose: this suite verifies host editing WITHOUT the plugin and
-  // must not depend on the active IME (Chinese IMEs commit digits directly).
-  sendKeys('{ENTER}{ENTER}12345')
-  await sleep(1500)
-  sendKeys('^s')
-  await sleep(4000)
-
-  const after = fs.readFileSync(doc, 'utf8')
-  const isolated = fs.existsSync(path.join(profile, 'Typora'))
-    || fs.existsSync(path.join(profile, 'Default'))
-    || fs.existsSync(path.join(profile, 'Preferences'))
-  const pluginReceipt = [
-    path.join(profile, 'inkchapter-runtime-load.json'),
-    path.join(profile, 'Typora', 'inkchapter-runtime-load.json'),
-  ].some(p => fs.existsSync(p))
-
-  const numberingKept = /^##\s+1\.\s+仅源码编号\s*$/m.test(after)
-  const bodyEdited = after.includes('12345')
-  const noSecondNumber = !/^##\s+1\.\s+1\./m.test(after)
-
-  let verdict = 'FAIL'
-  if (!isolated) verdict = 'BLOCKED'
-  else if (pluginReceipt) verdict = 'BLOCKED'
-  else if (numberingKept && bodyEdited && noSecondNumber) verdict = 'PASS'
-
-  return {
-    verdict,
-    fixture: doc,
-    profile,
-    isolatedProfileCreated: isolated,
-    pluginReceiptFoundInProfile: pluginReceipt,
-    checks: { numberingKept, bodyEdited, noSecondNumber },
-    before,
-    after,
-  }
+  const before = sha(doc)
+  const host = runDesktop('no-plugin',dir)
+  return { verdict: before === sha(doc) && !host.loaded && host.reopened ? 'PASS' : 'FAIL', host, fixture: doc }
 }
 
 /* ────────────────────────────── IME ───────────────────────────── */

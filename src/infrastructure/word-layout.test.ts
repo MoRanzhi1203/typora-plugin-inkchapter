@@ -1,5 +1,5 @@
-import { it, expect } from 'vitest'
-import { formatWordDocument, formatWordPackage } from './word-layout'
+import { it, expect, vi } from 'vitest'
+import { formatCaptionStyles, formatWordDocument, formatWordPackage, wordImagePlan } from './word-layout'
 const { JSDOM } = require('jsdom')
 
 it('restores HTML dimensions only on a matching image, preserving the ratio and exact caption', () => {
@@ -18,12 +18,12 @@ it('restores HTML dimensions only on a matching image, preserving the ratio and 
   const output = new view.XMLSerializer().serializeToString(doc)
   expect(output.match(/cx="3492500" cy="1571625"/g)).toHaveLength(2)
   expect(output).toContain('w:val="InkChapterPicture"')
-  expect(output).toContain('w:left="4500"')
+  expect(doc.getElementsByTagNameNS(ns,'ind')).toHaveLength(0)
   expect(output).toContain('w:val="right"')
   expect(output).toContain('w:val="ImageCaption"')
 })
 
-it('binds only standalone pictures to captions, keeps explicit alignment and removes file metadata', () => {
+it('binds only standalone pictures, drops converter alignment and removes file metadata', () => {
   const view = new JSDOM().window
   const ns = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
   const doc = new view.DOMParser().parseFromString(`<w:document xmlns:w="${ns}">
@@ -37,9 +37,101 @@ it('binds only standalone pictures to captions, keeps explicit alignment and rem
   const output = new view.XMLSerializer().serializeToString(doc)
   expect(output).not.toContain('private')
   expect(output).toContain('descr="示例"')
-  expect(output.match(/<w:jc /g)).toHaveLength(2)
-  expect(output).toContain('w:val="center"')
-  expect(output).toContain('w:val="right"')
+  expect(output).not.toContain('<w:jc ')
+  expect(output.match(/w:val="InkChapterPicture"/g)).toHaveLength(2)
   expect(output.match(/<w:keepNext /g)).toHaveLength(1)
   expect(() => formatWordPackage(Buffer.from('not a ZIP'),new view.DOMParser(),new view.XMLSerializer())).toThrow()
+})
+
+const word = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
+it('centers only body tables without altering widths, merged cells, nested tables or table styles', () => {
+  const view = new JSDOM().window
+  const doc = new view.DOMParser().parseFromString(`<w:document xmlns:w="${word}"><w:body>
+    <w:tbl><w:tblPr><w:tblStyle w:val="Custom"/><w:tblW w:type="pct" w:w="2500"/>
+    <w:jc w:val="right"/><w:tblInd w:w="240"/><w:tblBorders/></w:tblPr>
+    <w:tr><w:tc><w:tcPr><w:gridSpan w:val="2"/><w:vMerge w:val="restart"/></w:tcPr>
+    <w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:t>123</w:t></w:r></w:p><w:tbl/></w:tc></w:tr></w:tbl>
+    <w:tbl><w:tblPr><w:tblpPr w:tblpX="120"/></w:tblPr></w:tbl>
+  </w:body></w:document>`,'application/xml') as Document
+  const row = doc.getElementsByTagNameNS(word,'tr')[0]
+  const before = row.outerHTML
+  formatWordDocument(doc)
+  formatWordDocument(doc)
+  expect(row.outerHTML).toBe(before)
+  const [props,floating] = Array.from(doc.getElementsByTagNameNS(word,'tblPr'))
+  expect(Array.from(props.children,el => el.localName)).toEqual(['tblStyle','tblW','jc','tblInd','tblBorders'])
+  expect(props.children[1].getAttributeNS(word,'w')).toBe('2500')
+  expect(props.children[2].getAttributeNS(word,'val')).toBe('center')
+  expect(props.children[3].getAttributeNS(word,'w')).toBe('0')
+  expect(floating.childElementCount).toBe(1)
+})
+it('matches Markdown and embedded captions in a mixed export without reclassifying unrelated text', () => {
+  const source = ['![local](local.png)','图 1-1 本地图','![inline](data:image/png;base64,QUJD)','图 1-2 内嵌图',
+    '![other](other.png)','图 1-3 样本'].join('\n\n')
+  const plan = wordImagePlan(source, '/tmp/example.md')
+  const doc = new (new JSDOM().window.DOMParser)().parseFromString(`<w:document xmlns:w="${word}"><w:body>${
+    ['local.png','data:image/png;base64,QUJD','other.png'].map((name,i) =>
+      `<w:p><w:r><w:drawing><w:cNvPr descr="${name}"/></w:drawing></w:r></w:p>
+      <w:p><w:pPr><w:pStyle w:val="BodyText"/></w:pPr><w:r><w:t>${
+        ['图 1-1 本地图','图 1-2 内嵌图','图 1-3 样本以外的正文'][i]
+      }</w:t></w:r></w:p>`).join('')
+  }</w:body></w:document>`,'application/xml') as Document
+  formatWordDocument(doc,plan)
+  expect(Array.from(doc.getElementsByTagNameNS(word,'pStyle'),el => el.getAttributeNS(word,'val')))
+    .toEqual(['InkChapterPicture','ImageCaption','InkChapterPicture','ImageCaption','InkChapterPicture','BodyText'])
+  expect(doc.getElementsByTagNameNS(word,'keepNext')).toHaveLength(2)
+})
+it('defines editable native styles independently of Caption, leaving body styles intact', () => {
+  const view = new JSDOM().window
+  const doc = new view.DOMParser().parseFromString(`<w:styles xmlns:w="${word}">
+    <w:style w:styleId="Normal"><w:pPr><w:ind w:firstLine="420"/></w:pPr></w:style>
+    <w:style w:styleId="Caption"><w:rPr><w:i/></w:rPr></w:style>
+    <w:style w:styleId="ImageCaption"><w:basedOn w:val="Caption"/><w:pPr>
+      <w:ind w:start="3888" w:hanging="40" w:leftChars="120"/><w:jc w:val="right"/>
+    </w:pPr></w:style></w:styles>`, 'application/xml') as Document
+  const styles = doc.getElementsByTagNameNS(word,'style')
+  const before = [styles[0].outerHTML,styles[1].outerHTML]
+  formatCaptionStyles(doc)
+  formatCaptionStyles(doc)
+  expect([styles[0].outerHTML,styles[1].outerHTML]).toEqual(before)
+  expect(styles).toHaveLength(6)
+  for (const id of ['InkChapterPicture','ImageCaption','TableCaption','CodeCaption']) {
+    const style = Array.from(styles).find(s => s.getAttributeNS(word,'styleId') === id)!
+    const val = (name: string) => style.getElementsByTagNameNS(word,name)[0].getAttributeNS(word,'val')
+    expect(val('basedOn')).toBe('Normal')
+    expect(val('jc')).toBe(id === 'CodeCaption' ? 'left' : 'center')
+    expect(val('keepLines')).toBe('1')
+    expect(val('numId')).toBe('0')
+    const indent = style.getElementsByTagNameNS(word,'ind')[0]
+    expect(Object.fromEntries(Array.from(indent.attributes,a => [a.localName,a.value])))
+      .toEqual({left:'0',right:'0',firstLine:'0'})
+    if (id !== 'InkChapterPicture') expect(val('i')).toBe('0')
+  }
+})
+
+it.each([
+  ['25%','',1371600,null],['50%','margin-left:auto',2743200,null],
+  ['55%','margin:0 auto',3017520,null],['75%','',4114800,null],['100%','',5486400,null],
+  ['240px','margin-left:0;margin-right:auto',2286000,'left'],
+  ['55%','margin-left:auto;margin-right:0',3017520,'right'],['','',400,null],
+] as const)('keeps %s %s sizing independent of paragraph offsets', (width,css,cx,align) => {
+  const view = new JSDOM().window
+  vi.stubGlobal('document',view.document)
+  try {
+    const plan = wordImagePlan(`<img src="a.png" style="width:${width};${css}">`, '/tmp/example.md')
+    const doc = new view.DOMParser().parseFromString(`<w:document xmlns:w="${word}"><w:body>
+      <w:p><w:pPr><w:jc w:val="right"/><w:ind w:hanging="20"/></w:pPr><w:r><w:drawing>
+      <w:extent cx="400" cy="180"/><w:cNvPr descr="a.png"/></w:drawing></w:r></w:p>
+      <w:p><w:pPr><w:pStyle w:val="ImageCaption"/><w:ind w:left="3888"/></w:pPr></w:p>
+      <w:p><w:pPr><w:ind w:firstLine="420"/></w:pPr><w:r><w:t>正文</w:t></w:r></w:p>
+      <w:sectPr/></w:body></w:document>`, 'application/xml') as Document
+    formatWordDocument(doc,plan)
+    const [pic,caption,body] = Array.from(doc.getElementsByTagNameNS(word,'p'))
+    expect(pic.getElementsByTagNameNS(word,'extent')[0].getAttribute('cx')).toBe(String(cx))
+    expect(pic.getElementsByTagNameNS(word,'jc')[0]?.getAttributeNS(word,'val') ?? null).toBe(align)
+    expect(pic.getElementsByTagNameNS(word,'ind')).toHaveLength(0)
+    expect(caption.getElementsByTagNameNS(word,'ind')).toHaveLength(0)
+    expect(caption.getElementsByTagNameNS(word,'jc')).toHaveLength(0)
+    expect(body.outerHTML).toContain('w:firstLine="420"')
+  } finally { vi.unstubAllGlobals() }
 })

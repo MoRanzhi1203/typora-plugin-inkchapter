@@ -25,7 +25,7 @@ export function applyEquationFields(blocks: Block[]): Block[] {
       continue
     }
     const [, open, scope = '', value, close] = parts
-    const reset = previousScope !== scope || Number(value) !== previousValue + 1
+    const reset = (previousScope !== scope && !!(scope || previousScope)) || Number(value) !== previousValue + 1
     const instruction = ' SEQ eq ' + (reset ? '\\r ' + value + ' ' : '') + '\\* ARABIC '
     const field = xml('<w:r><w:fldChar w:fldCharType="begin"/></w:r>'
       + '<w:r><w:instrText xml:space="preserve">' + instruction + '</w:instrText></w:r>'

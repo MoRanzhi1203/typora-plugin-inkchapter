@@ -6,13 +6,13 @@ interface Node { t: string; c?: unknown }
 /** Write complete paragraphs only for plain captions. Preserve rich runs in the Pandoc AST. */
 export function captionOpenXml(kind: CaptionKind, text: string, below: boolean) {
   const id = wordCaptionStyle[kind].replace(/ /g, '')
-  const run = (s: string, number: boolean) => `<w:r><w:rPr>${number ? '<w:b/>' : '<w:b w:val="0"/>'}<w:i w:val="0"/><w:iCs w:val="0"/><w:sz w:val="20"/></w:rPr><w:t xml:space="preserve">${
+  const run = (s: string, number: boolean) => `<w:r>${number ? '<w:rPr><w:b/></w:rPr>' : ''}<w:t xml:space="preserve">${
     s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
   }</w:t></w:r>`
   const label = /^(?:图|表|代码|Figure|Table|Code)\s*[\dA-Z]+(?:[.-]\d+)*/i.exec(text)?.[0] ?? ''
-  return `<w:p><w:pPr><w:pStyle w:val="${id}"/>${below ? '' : '<w:keepNext/>'}<w:keepLines/>` +
-    `<w:spacing w:before="${below ? 90 : 300}" w:after="${below ? 300 : 90}"/><w:ind w:firstLine="0"/>` +
-    `<w:jc w:val="${kind === 'code' ? 'left' : 'center'}"/></w:pPr>` +
+  const placement = below === (kind === 'figure') ? '' :
+    `<w:keepNext w:val="${below ? 0 : 1}"/><w:spacing w:before="${below ? 90 : 300}" w:after="${below ? 300 : 90}"/>`
+  return `<w:p><w:pPr><w:pStyle w:val="${id}"/>${placement}</w:pPr>` +
     (label ? run(label, true) : '') + (text.length > label.length ? run(text.slice(label.length), false) : '') + '</w:p>'
 }
 
