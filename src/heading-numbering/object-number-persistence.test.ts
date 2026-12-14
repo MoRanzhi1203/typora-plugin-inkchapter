@@ -46,6 +46,19 @@ const CHAPTER_ONE = [
 ].join('\n')
 
 describe('R10 object scanning', () => {
+  it('binds long, punctuated captions once without claiming an adjacent prose reference', () => {
+    const title = '表 2-3 ' + '跨列宽度与段落排版的长表名测试。'.repeat(4)
+    const table = '| A | B |\n| --- | --- |\n| 1 | 2 |'
+    const md = ['# 文档','## Alpha','## Beta','表 2-1 短名',table,'表 2-2 结果：A (B)。',table,title,table,
+      '表 2-3 展示了不同模型的实验结果，由此可以发现……'].join('\n\n')
+    const opts = {mode:'source',policy:'preserve',configs:configs(),headingSettings:headingSettings()} as const
+    const plan = planObjectNumberPersistence(md,opts)
+    expect(plan.objects.filter(o=>o.kind==='table').map(o=>o.before)).toEqual(['表 2-1 短名','表 2-2 结果：A (B)。',title])
+    expect(plan.nextMarkdown).toBe(md)
+    expect(planObjectNumberPersistence(plan.nextMarkdown,opts).nextMarkdown).toBe(md)
+    expect(parseCaptionLine('figure','Figure 1-1 shows the results.')).toBeNull()
+    expect(parseCaptionLine('code','代码 1-1 计算：v2.0（示例）。')?.title).toBe('计算：v2.0（示例）。')
+  })
   it('reorders owned code, preserves edited names on removal and rejects borrowed ownership', () => {
     const opts = { mode: 'source', policy: 'preserve', configs: configs(), headingSettings: headingSettings() } as const
     const fence = '````md\r\n## Example\r\n```js\r\n代码 9-9\r\n```\r\n````'

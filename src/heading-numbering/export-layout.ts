@@ -2,7 +2,7 @@ type Options = Record<string, unknown>
 interface Bridge { loadExportOption(input: Options): Options }
 export const layoutDefaults = {
   width: 1200, scale: 2, horizontal: 48, vertical: 40, paper: 'A4', landscape: false,
-  margin: 20, background: 'inherit', caption: 90, gap: 6, group: 20,
+  margin: 25, background: 'inherit', caption: 87.5, gap: 6, group: 16,
   bodyWidth: 0, bodyFont: 0,
 }
 export type Layout = typeof layoutDefaults
@@ -16,7 +16,7 @@ export function checkedLayout(input: Layout): Layout {
   const value = { ...layoutDefaults, ...input }
   for (const [key, [min, max]] of Object.entries(bounds)) {
     const n = value[key as keyof Layout]
-    if (typeof n !== 'number' || !Number.isInteger(n) || n < min || n > max) throw Error('排版数值超出范围')
+    if (typeof n !== 'number' || !Number.isInteger(key==='caption'?n*2:n) || n < min || n > max) throw Error('排版数值超出范围')
   }
   if (!Object.hasOwn(paperSizes, value.paper) || value.group <= value.gap ||
     value.width - 2 * value.horizontal < 300 || (value.bodyWidth && value.bodyWidth < 60) ||
@@ -45,7 +45,7 @@ export function withLayout(options: Options, settings: Layout): Options {
     #write thead{display:table-header-group}
     #write tr,#write .md-math-block{break-inside:avoid}
     #write :is(h1,h2,h3,h4,h5,h6){break-after:avoid}
-    #write [role=caption]{font-size:${p.caption}%!important}
+    ${p.caption===layoutDefaults.caption?'':`#write [role=caption]{font-size:${p.caption}%!important}`}
     #write [role=caption][style*="break-before"]{margin-block:${p.gap}px ${p.group}px!important}
     #write [role=caption][style*="break-after"]{margin-block:${p.group}px ${p.gap}px!important}
   `
@@ -75,7 +75,7 @@ export class ExportLayout {
       if (!options || !['image', 'pdf'].includes(String(options.type))) return options
       const settings = this.once?.key === this.key() ? this.once.settings : this.current()
       this.once = undefined
-      return settings ? withLayout(options, settings) : options
+      return withLayout(options, settings ?? layoutDefaults)
     }
     bridge.loadExportOption = wrapper
     return () => {
@@ -106,7 +106,7 @@ export class ExportLayout {
       <datalist id="ic-width-mm"><option value="0"><option value="140"><option value="160"><option value="190"><option value="300"></datalist>
       <label>正文字号 (pt，0 继承)<input type="number" name="bodyFont" list="ic-font-pt"></label>
       <datalist id="ic-font-pt"><option value="0"><option value="10">紧凑</option><option value="11">标准</option><option value="12">学术</option></datalist></fieldset>
-      <fieldset><legend>题注</legend><label>字号 (%)<input name="caption" type="number"></label>
+      <fieldset><legend>题注</legend><label>字号 (%)<input name="caption" type="number" step=".5"></label>
       <label>对象间距 (px)<input name="gap" type="number"></label><label>组间距 (px)<input name="group" type="number"></label></fieldset>
       <label>应用范围<select name="scope"><option value="once">下次 PNG 或 PDF 导出</option><option value="document">当前文档</option><option value="global">全局默认</option></select></label>
       <output></output><footer><button type="button">取消</button><button type="submit">应用</button></footer></form>`

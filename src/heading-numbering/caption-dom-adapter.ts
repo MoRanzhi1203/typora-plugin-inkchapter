@@ -69,6 +69,7 @@ export interface CaptionTarget {
 const CAPTION_CLASS = 'inkchapter-caption'
 const CAPTION_ATTR = 'data-inkchapter-caption'
 /** Marks a REAL source caption paragraph styled with the shared typography. */
+import { parseCaptionLine } from './object-number-persistence'
 const SOURCE_CAPTION_ATTR = 'data-inkchapter-source-caption'
 /**
  * A DISTINCT class (never CAPTION_CLASS): the adapter matches projections by
@@ -1112,15 +1113,13 @@ export class CaptionDomAdapter {
     const host = target.type === 'figure'
       ? (target.root.closest('p') ?? target.root)
       : target.root
-    const prefix = target.type === 'figure' ? '图' : target.type === 'table' ? '表' : '代码'
     const candidates: Array<Element | null> = position === 'above'
       ? [previousElementSibling(host), host.parentElement ? previousElementSibling(host.parentElement) : null]
       : [nextElementSibling(host), host.parentElement ? nextElementSibling(host.parentElement) : null]
     for (const candidate of candidates) {
       if (!(candidate instanceof HTMLElement) || candidate.tagName !== 'P') continue
       const text = (candidate.textContent ?? '').trim()
-      if (!text.startsWith(prefix)) continue
-      if (!/^[^\s]*\s*[0-9０-９]/.test(text)) continue
+      if (!parseCaptionLine(target.type,text)) continue
       return candidate
     }
     return null

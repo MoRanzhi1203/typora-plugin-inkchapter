@@ -1,5 +1,7 @@
 import type { ObjectNumberPersistenceService } from './object-number-persistence-service'
 import { captionOpenXml, wordCaptionStyle, type CaptionKind } from '../infrastructure/word-captions'
+import { documentCss, type Typography } from './document-typography'
+import { htmlTableBindings, restoreHtmlTables } from '../infrastructure/word-html-table'
 
 type Materialization = ReturnType<ObjectNumberPersistenceService['materializeNumberedMarkdown']>
 export function exportNumbers(markdown: string, { headingPlan, objectPlan }: Materialization) {
@@ -23,12 +25,17 @@ export function exportNumbers(markdown: string, { headingPlan, objectPlan }: Mat
   const formulas = objectPlan.objects.filter(o => o.kind === 'formula').map(o =>
     o.action === 'write' && o.expected?.numberText ? `(${o.expected.numberText})` : null)
   const captions = (kind: 'figure' | 'table') => objectPlan.objects.filter(o => o.kind === kind).map(binding)
-  return { headings, fences, formulas, figures: captions('figure'), tables: captions('table'), styled: true }
+  const htmlTables = typeof document !== 'undefined' && /<table\b/i.test(markdown)
+    ? htmlTableBindings(markdown,document) : []
+  return { headings, fences, formulas, figures: captions('figure'), tables: captions('table'), htmlTables, styled: true }
 }
 type Numbers = ReturnType<typeof exportNumbers>
 type Binding = { caption: string | null; below: boolean; existing?: boolean }
 export type ExportNumbers = Pick<Numbers, 'headings'> & Partial<Pick<Numbers, 'formulas' | 'styled'>> & {
   figures?: Binding[]; tables?: Binding[]; fences: (Binding & { body: string })[]
+  typography?: Typography; title?: boolean
+  htmlTables?: ReturnType<typeof htmlTableBindings>
+  imageData?: (src:string)=>string | undefined
 }
 
 interface Exporter {
@@ -64,6 +71,7 @@ export function numberHtmlFragment(doc: Document, html: string, plan: ExportNumb
   const blocks = Array.from(root.children)
   function styleCaption(p: Element, below: boolean, target: Element) {
     const code = target.matches('pre')
+    if (plan.typography) p.setAttribute('data-caption-kind',code ? 'code' : target.querySelector('img') ? 'figure' : 'table')
     p.setAttribute('role', 'caption')
     const style = (p as HTMLElement).style
     const follows = !style.textAlign && !p.hasAttribute('align')
@@ -72,7 +80,7 @@ export function numberHtmlFragment(doc: Document, html: string, plan: ExportNumb
     style.fontSize = '90%'
     style.margin = below ? '6px 0 20px' : '20px 0 6px'
     const picture = target.querySelector<HTMLImageElement>('img:only-of-type')
-    if (follows && picture && target.querySelectorAll('img').length === 1 &&
+    if (!plan.typography && follows && picture && target.querySelectorAll('img').length === 1 &&
       /^\d+(?:\.\d+)?(?:%|px)$/.test(picture.style.width)) {
       style.width = picture.style.width
       style.maxWidth = '100%'
@@ -95,7 +103,7 @@ export function numberHtmlFragment(doc: Document, html: string, plan: ExportNumb
       el.style.marginTop = el.style.marginBottom = '0'
     })
     const label = /^((?:图|表|代码|Figure|Table|Code)\s*[\dA-Z]+(?:[.-]\d+)*)(?=\s+\S)/i.exec(p.textContent ?? '')
-    if (label && p.childNodes.length === 1 && p.firstChild?.nodeType === 3) {
+    if (!plan.typography && label && p.childNodes.length === 1 && p.firstChild?.nodeType === 3) {
       const span = doc.createElement('span')
       span.style.fontWeight = '500'
       span.textContent = label[1]
@@ -120,9 +128,24 @@ export function numberHtmlFragment(doc: Document, html: string, plan: ExportNumb
       else target.before(p)
     })
   }
-  addCaptions(blocks.filter(el => el.matches('p,figure:not(.table-figure)') &&
-    !el.textContent?.trim() && el.querySelectorAll('img').length === 1), plan.figures)
-  addCaptions(blocks.filter(el => el.matches('table,figure.table-figure')), plan.tables)
+  const pictures=blocks.filter(el => el.matches('p,figure:not(.table-figure)') &&
+    !el.textContent?.trim() && el.querySelectorAll('img').length === 1)
+  if (plan.typography) pictures.forEach(p=>p.setAttribute('data-document-picture',''))
+  if (plan.imageData) root.querySelectorAll('img[src]').forEach(img=>{
+    const data=plan.imageData!(img.getAttribute('src')!)
+    if (data) img.setAttribute('src',data)
+  })
+  addCaptions(pictures, plan.figures)
+  const tables = blocks.filter(el => el.matches('table,figure.table-figure'))
+  const htmlTables = new Set<Element>()
+  for (const item of plan.htmlTables ?? []) {
+    const matches = tables.filter(el=>el.textContent?.trim()===item.text &&
+      el.previousElementSibling?.matches('p') && el.previousElementSibling.textContent?.trim()===item.caption)
+    if (matches.length!==1) continue
+    htmlTables.add(matches[0])
+    styleCaption(matches[0].previousElementSibling!,false,matches[0])
+  }
+  addCaptions(tables.filter(el=>!htmlTables.has(el)), plan.tables)
   const math = Array.from(root.children).filter(el => el.matches('.md-math-block,[mdtype="math_block"]'))
   if (plan.formulas && math.length === plan.formulas.length) {
     math.forEach((block, index) => {
@@ -193,6 +216,14 @@ export function numberHtmlFragment(doc: Document, html: string, plan: ExportNumb
     for (const name of el.getAttributeNames()) if (name.startsWith('data-inkchapter-')) el.removeAttribute(name)
     for (const name of Array.from(el.classList)) if (name.startsWith('inkchapter-')) el.classList.remove(name)
   })
+  if (plan.typography) {
+    const css = doc.createElement('style')
+    css.textContent = documentCss(plan.typography,'body #write',!!plan.title)
+    root.prepend(css)
+    root.querySelectorAll<HTMLElement>('[role=caption][data-caption-kind]').forEach(el=>{
+      for (const prop of ['margin','font-size','line-height','font-weight']) el.style.removeProperty(prop)
+    })
+  }
   return template.innerHTML
 }
 
@@ -241,6 +272,7 @@ export function numberNativeBlocks(native: string, plan: ExportNumbers): string 
   insert(/^[\[,](?:(?:Para|Plain) \[Image |Figure )/, plan.figures, 'figure')
   insert(/^[\[,]Table /, plan.tables, 'table')
   insert(/^[\[,]CodeBlock /, plan.fences, 'code')
+  if (plan.htmlTables?.length) restoreHtmlTables(parts,plan.htmlTables)
   native = parts.join('\n ')
   const header = /^( [\[,])Header ([1-6]) \("(?:[^"\\]|\\.)*", \[\], \[\]\) \[/gm
   const headings = Array.from(native.matchAll(header))

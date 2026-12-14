@@ -5,6 +5,8 @@ import { parseMarkdownImageReferences } from '../image-management/image-asset-mo
 import { adjacentImageCaption } from '../image-management/image-properties'
 import { wordCaptionStyle } from './word-captions'
 import { formatEquationLayout } from './word-equation-layout'
+import { syncTableWidths, wordPage, wordStyles } from './word-typography'
+import { academic, type Typography } from '../heading-numbering/document-typography'
 
 export function wordImagePlan(source: string, file: string) {
   return parseMarkdownImageReferences(source, file).map(ref => {
@@ -48,7 +50,9 @@ function crc32(bytes: Buffer) {
 }
 
 /** Only handle classic single-disk Pandoc packages. Never unpack paths to disk. */
-export function formatWordPackage(input: Buffer, parser = new DOMParser(), serializer = new XMLSerializer(), plan: Plan = []) {
+type WordTheme = { typography: Typography; title: boolean }
+export function formatWordPackage(input: Buffer, parser = new DOMParser(), serializer = new XMLSerializer(), plan: Plan = [],
+  theme: WordTheme = {typography:academic,title:false}) {
   const end = input.length - 22
   if (end < 0 || input.readUInt32LE(end) !== 0x06054b50 || input.readUInt32LE(end+4)) throw Error('DOCX_DIRECTORY')
   const count = input.readUInt16LE(end+10)
@@ -77,8 +81,12 @@ export function formatWordPackage(input: Buffer, parser = new DOMParser(), seria
       if (doc.querySelector('parsererror')) throw Error('DOCX_XML')
       if (name === 'word/document.xml') {
         found = true
+        wordPage(doc)
         formatWordDocument(doc, plan)
-      } else formatCaptionStyles(doc)
+      } else {
+        formatCaptionStyles(doc)
+        wordStyles(doc,theme.typography,theme.title)
+      }
       const bytes = Buffer.from(serializer.serializeToString(doc))
       content = method ? deflateRawSync(new Uint8Array(bytes)) : bytes
       entry.writeUInt32LE(crc32(bytes),16)
@@ -181,6 +189,7 @@ function centerDataTables(doc: Document) {
     if (table.namespaceURI !== w || table.localName !== 'tbl') continue
     const props = child(table,'tblPr',true)
     if (props.getElementsByTagNameNS(w,'tblpPr').length) continue
+    syncTableWidths(table,props)
     // CT_TblPr order: width, justification, cell spacing, indentation, borders.
     removeProperties(props,['jc','tblInd'])
     const following = Array.from(props.children).find(el => el.namespaceURI === w &&
@@ -210,6 +219,18 @@ export function formatWordDocument(doc: Document, plan: Plan = []) {
   for (const p of Array.from(doc.getElementsByTagNameNS(w,'p'))) {
     const original = Array.from(p.children).find(el => el.namespaceURI === w && el.localName === 'pPr')
     const existing = original?.getElementsByTagNameNS(w,'pStyle')[0]?.getAttributeNS(w,'val')
+    if (p.parentElement?.localName==='tc' && existing==='Compact' &&
+      !original?.getElementsByTagNameNS(w,'numPr').length) {
+      original!.getElementsByTagNameNS(w,'pStyle')[0].setAttributeNS(w,'w:val','InkChapterCell')
+    }
+    // The static Typora contents block is a sequence of local links with
+    // manual breaks. Body justification expands every line except the last.
+    if (original && (existing==='FirstParagraph' || existing==='BodyText') &&
+        p.getElementsByTagNameNS(w,'br').length && p.getElementsByTagNameNS(w,'hyperlink').length>1 &&
+        Array.from(p.children).every(el=>el===original || (el.localName==='hyperlink' && el.hasAttributeNS(w,'anchor')) ||
+          (el.localName==='r' && !el.textContent?.trim()))) {
+      original.getElementsByTagNameNS(w,'pStyle')[0].setAttributeNS(w,'w:val','InkChapterContents')
+    }
     if (original && existing && ['ImageCaption','TableCaption','CodeCaption'].includes(existing)) {
       removeProperties(original,['jc','ind','numPr'])
       continue
@@ -246,17 +267,20 @@ interface WordHost {
   onExportSuccess(type: string, file: string, ...rest: unknown[]): unknown
 }
 
-export function bindWordLayout(api: WordHost | undefined, warn: (message: string) => void, snapshot?: () => Plan) {
+export function bindWordLayout(api: WordHost | undefined, warn: (message: string) => void, snapshot?: () => Plan,
+  appearance?: () => WordTheme) {
   if (!api?.recordLastExport || !api.onExportSuccess) return () => {}
   const record = api.recordLastExport, success = api.onExportSuccess
   const recordDescriptor = Object.getOwnPropertyDescriptor(api,'recordLastExport')
   const successDescriptor = Object.getOwnPropertyDescriptor(api,'onExportSuccess')
   let expected: string | undefined
   let plan: Plan = []
+  let theme: WordTheme | undefined
   const begin: WordHost['recordLastExport'] = function(options, file) {
     expected = options?.type === 'docx' && !options['reference-doc'] && path.isAbsolute(file) &&
       file.toLowerCase().endsWith('.docx') && !fs.existsSync(file) ? file : undefined
     plan = []
+    theme = expected ? appearance?.() : undefined
     if (expected && snapshot) {
       try { plan = snapshot() } catch { warn('无法读取图片属性，将使用默认版式') }
     }
@@ -269,7 +293,7 @@ export function bindWordLayout(api: WordHost | undefined, warn: (message: string
         const stat = fs.lstatSync(file)
         if (!stat.isFile() || stat.nlink !== 1 || stat.size > 128 * 1024 * 1024) throw Error('DOCX_FILE')
         const original = fs.readFileSync(file)
-        const formatted = formatWordPackage(original, undefined, undefined, plan)
+        const formatted = formatWordPackage(original, undefined, undefined, plan, theme)
         plan = []
         const dir = fs.mkdtempSync(path.join(path.dirname(file), '.inkchapter-word-'))
         const temp = path.join(dir,'document.docx')

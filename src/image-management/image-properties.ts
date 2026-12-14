@@ -1,4 +1,5 @@
 import { applySourcePatches } from '../infrastructure/document-source-transaction'
+import { parseCaptionLine } from '../heading-numbering/object-number-persistence'
 import { parseMarkdownImageReferences, type MarkdownImageReference } from './image-asset-model'
 
 interface Change {
@@ -14,7 +15,7 @@ interface Change {
 export function adjacentImageCaption(source: string, ref: MarkdownImageReference) {
   if (source.slice(source.lastIndexOf('\n', ref.tokenStart - 1) + 1, ref.tokenStart).trim()) return
   const match = /^[ \t]*\r?\n(?:[ \t]*\r?\n)?((?:图|Figure)[ \t]*[A-Z0-9]+(?:[.-]\d+)*[ \t]+)([^\r\n]+)(?=\r?\n(?:[ \t]*\r?\n|$)|$)/i.exec(source.slice(ref.tokenEnd))
-  if (!match || /[<>`*_\\[\]]/.test(match[2])) return
+  if (!match || /[<>`*_\\[\]]/.test(match[2]) || !parseCaptionLine('figure', match[1] + match[2])) return
   return { start: ref.tokenEnd + match[0].length - match[2].length, before: match[2], label: match[1] }
 }
 

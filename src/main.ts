@@ -105,6 +105,8 @@ import { bindFormulaImageExport } from './heading-numbering/formula-native-expor
 import { bindFormulaDocxExport } from './heading-numbering/formula-native-docx'
 import { bindNumberedHtml, exportNumbers } from './heading-numbering/numbered-native-export'
 import { ExportLayout } from './heading-numbering/export-layout'
+import { TypographyControl } from './heading-numbering/typography-control'
+import { localImageResolver } from './infrastructure/export-local-image'
 import { bindPngCapture } from './infrastructure/png-capture'
 import { bindWordLayout, wordImagePlan } from './infrastructure/word-layout'
 import type { CaptionServiceContext } from './heading-numbering/caption-service'
@@ -2394,9 +2396,20 @@ export default class extends Plugin<InkChapterSettings> {
       this.captionService = new CaptionService(captionCtx)
       this.captionService.start()
       const layout = new ExportLayout(() => this.readDocumentBinding().editorPath ?? '')
+      const isTitle = () => {
+        const first = document.querySelector<HTMLElement>('#write > h1')
+        return !!first && !first.dataset.inkchapterHeadingNumber && !/^\s*(?:\d+[.、 ]|第\S+章)/.test(first.textContent ?? '') &&
+          document.querySelectorAll('#write > h1').length === 1
+      }
+      const typography = new TypographyControl(() => this.readDocumentBinding().editorPath ?? '', isTitle)
+      typography.refresh()
+      this.register(() => typography.dispose())
+      this.register(this.app.workspace.on('active-leaf:change', () => typography.refresh()) as never)
+      this.registerCommand({id:'inkchapter.document.typography',title:'墨章：文档排版',scope:'editor',callback:()=>typography.show()})
       this.register(bindWordLayout((editor as unknown as { export?: Parameters<typeof bindWordLayout>[0] }).export,
         message => Notice.error(`墨章：${message}`),
-        () => wordImagePlan(editor.getMarkdown(), this.readDocumentBinding().editorPath ?? '')))
+        () => wordImagePlan(editor.getMarkdown(), this.readDocumentBinding().editorPath ?? ''),
+        () => ({typography:typography.current(),title:isTitle()})))
       this.register(bindPngCapture((editor as unknown as { export?: Parameters<typeof bindPngCapture>[0] }).export,
         () => {
           this.assertDocumentBinding('image-export')
@@ -2410,7 +2423,9 @@ export default class extends Plugin<InkChapterSettings> {
         const service = this.objectNumberingPersistence
         if (!service || this.readDocumentBinding().mismatch) return null
         const markdown = editor.getMarkdown()
-        return exportNumbers(markdown, service.materializeNumberedMarkdown(markdown))
+        return { ...exportNumbers(markdown, service.materializeNumberedMarkdown(markdown)),
+          imageData:localImageResolver(this.readDocumentBinding().editorPath ?? ''),
+          typography: typography.current(), title: isTitle() }
       }
       this.register(bindNumberedHtml((editor as unknown as { export?: Parameters<typeof bindNumberedHtml>[0] }).export, resolveExportNumbers))
       this.register(bindFormulaDocxExport((editor as unknown as { export?: Parameters<typeof bindFormulaDocxExport>[0] }).export, () => {

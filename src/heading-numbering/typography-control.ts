@@ -1,0 +1,149 @@
+import { academic, chineseSizes, documentCss, typography, type Typography } from './document-typography'
+
+const base = 'inkchapter.layout.typography'
+const templatesKey = base + '.templates'
+function templates(): Map<string,Typography> {
+  const items = new Map<string,Typography>()
+  const data = read(templatesKey)
+  for (const [name,value] of Object.entries(data)) {
+    if (name.trim() && typeof value==='object' && value) items.set(name,typography(value))
+  }
+  return items
+}
+function read(key:string):Partial<Typography> {
+  try { return JSON.parse(localStorage.getItem(key) || '{}') ?? {} } catch { return {} }
+}
+export class TypographyControl {
+  private node = document.createElement('style')
+  private dialog?: HTMLDialogElement
+  private readonly updated = (event:StorageEvent) => {
+    if (!event.key || event.key===base || event.key.startsWith(base+':')) this.refresh()
+  }
+  constructor(private key:()=>string, private title:()=>boolean) {
+    window.addEventListener('storage',this.updated)
+  }
+  current() {
+    const path = this.key()
+    return typography(read(base),path ? read(base+':'+path.replace(/[\\/][^\\/]+$/,'')) : {},
+      path ? read(base+':'+path) : {})
+  }
+  refresh() {
+    const t = this.current()
+    const title = this.title()
+    const css = documentCss(t,'body #write',title,true) + '@media print{'+documentCss(t,'body #write',title)+'}'
+    if (this.node.textContent!==css) this.node.textContent=css
+    if (!this.node.isConnected) document.head.append(this.node)
+  }
+  dispose() {
+    window.removeEventListener('storage',this.updated)
+    this.dialog?.remove()
+    this.node.remove()
+  }
+  show() {
+    this.dialog?.remove()
+    const key = this.key()
+    const dialog = this.dialog = document.createElement('dialog')
+    dialog.className = 'inkchapter-layout-dialog'
+    dialog.innerHTML=`<form><h3>文档排版 · 墨章默认中文学术文档</h3>
+      <fieldset><legend>模板</legend>
+      <label>排版模板<select name="preset"><option value="">当前配置</option><option value="default">中文学术文档</option></select></label>
+      <label>模板名称<input name="templateName" maxlength="48"></label>
+      <button name="savePreset" type="button">另存模板</button>
+      <button name="deletePreset" type="button" disabled>删除模板</button></fieldset>
+      <fieldset><legend>基础排版</legend>
+      <label>中文字体<input name="eastAsia" required></label><label>西文字体<input name="latin" required></label>
+      <label>标题字体<input name="heading" required></label>
+      <label>正文字号<input name="size" list="ic-type-sizes" required></label>
+      <datalist id="ic-type-sizes">${Object.keys(chineseSizes).map(k=>`<option value="${k}">`).join('')}</datalist>
+      <label>行距（倍）<input type="number" min="1" max="3" step=".05" name="line"></label>
+      <label>首行（字符）<input type="number" min="0" max="8" step=".5" name="indent"></label>
+      <label>文字颜色<input type="color" name="color"></label>
+      <label>适配编辑主题<input name="theme" type="checkbox"></label></fieldset>
+      <label>应用到<select name="scope"><option value="doc">当前文档</option><option value="folder">当前文件夹</option><option value="global">全局默认</option></select></label>
+      <div class="ic-type-preview" style="padding:10px;overflow:auto;max-height:25vh"><h1>城市交通预测</h1><h2>1. 数据分析</h2><p>混排示例 Example 2026，<b>重点</b>与<i>变量</i>。</p><p role="caption">表 1-1 观测结果</p><table><tr><td>时间</td><td>10.00</td></tr></table><pre>print(42)</pre></div>
+      <output></output><footer><button type="button">取消</button><button type="button">恢复继承</button><button type="submit">应用</button></footer></form>`
+    const form=dialog.querySelector('form')!
+    const input=(k:string)=>form.elements.namedItem(k) as HTMLInputElement
+    const initial=this.current()
+    function fill(values:Typography) {
+      for (const [name,value] of Object.entries(values)) {
+        if (name==='theme') input(name).checked=values.theme
+        else input(name).value=name==='size' ? Object.entries(chineseSizes).find(([,n])=>n===value)?.[0] ?? String(value) : String(value)
+      }
+    }
+    fill(initial)
+    if (!key) input('scope').value='global'
+    const preview=document.createElement('style')
+    dialog.append(preview)
+    const error=form.querySelector('output')!
+    function changes() {
+      const next:Partial<Typography>={}
+      for (const name of Object.keys(academic) as (keyof Typography)[]) {
+        const el=input(name)
+        const value=name==='theme' ? el.checked : name==='size'
+          ? chineseSizes[el.value as keyof typeof chineseSizes] ?? Number(el.value)
+          : typeof academic[name]==='number' ? Number(el.value) : el.value
+        if (value!==initial[name]) Object.assign(next,{[name]:value})
+      }
+      const valid=typography(initial,next)
+      if (Object.entries(next).some(([k,v])=>valid[k as keyof Typography]!==v)) throw Error('请检查字体名称、字号及间距')
+      return next
+    }
+    form.oninput=()=>{
+      try {
+        preview.textContent=documentCss(typography(initial,changes()),'.ic-type-preview',true)
+        error.textContent=''
+      } catch(e) { error.textContent=(e as Error).message }
+    }
+    const apply=(reset:boolean)=>{
+      try {
+        const scope=input('scope').value
+        if (key!==this.key() || (!key && scope!=='global')) throw Error('请先保存当前文档并重新打开设置')
+        const target=scope==='global' ? base : base+':'+(scope==='folder' ? key.replace(/[\\/][^\\/]+$/,'') : key)
+        if (reset) localStorage.removeItem(target)
+        else localStorage.setItem(target,JSON.stringify({...read(target),...changes()}))
+        this.refresh()
+        dialog.close()
+      } catch(e) { error.textContent=(e as Error).message }
+    }
+    form.onsubmit=e=>{e.preventDefault();apply(false)}
+    const preset=form.querySelector<HTMLSelectElement>('select[name=preset]')!
+    for (const name of templates().keys()) preset.add(new Option(name,'user:'+name))
+    preset.onchange=()=>{
+      const name=preset.value.startsWith('user:') ? preset.value.slice(5) : ''
+      input('templateName').value=name
+      input('deletePreset').disabled=!name
+      fill(name ? templates().get(name) ?? initial : preset.value==='default' ? academic : initial)
+      form.dispatchEvent(new Event('input'))
+    }
+    input('savePreset').onclick=()=>{
+      try {
+        const name=input('templateName').value.trim()
+        const items=templates()
+        if (!name || items.has(name)) throw Error('请输入新的模板名称')
+        items.set(name,typography(initial,changes()))
+        localStorage.setItem(templatesKey,JSON.stringify(Object.fromEntries(items)))
+        preset.add(new Option(name,'user:'+name))
+        preset.value='user:'+name
+        input('deletePreset').disabled=false
+        error.textContent=''
+      } catch(e) { error.textContent=(e as Error).message }
+    }
+    input('deletePreset').onclick=()=>{
+      if (!preset.value.startsWith('user:')) return
+      const items=templates()
+      items.delete(preset.value.slice(5))
+      localStorage.setItem(templatesKey,JSON.stringify(Object.fromEntries(items)))
+      preset.remove(preset.selectedIndex)
+      preset.value=''
+      preset.dispatchEvent(new Event('change'))
+    }
+    const buttons=form.querySelectorAll<HTMLButtonElement>('footer button')
+    buttons[0].onclick=()=>dialog.close()
+    buttons[1].onclick=()=>apply(true)
+    dialog.onclose=()=>dialog.remove()
+    document.body.append(dialog)
+    form.dispatchEvent(new Event('input'))
+    dialog.showModal()
+  }
+}

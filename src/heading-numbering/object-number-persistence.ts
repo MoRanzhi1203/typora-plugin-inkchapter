@@ -168,6 +168,22 @@ function detectObjects(markdown: string): { objects: InternalObject[]; headings:
       continue
     }
 
+    // Standalone HTML images participate in the same ordinal stream as
+    // Markdown images. Never treat inline illustrations as separate blocks.
+    if (/^ {0,3}<img\s+(?:"[^"]*"|'[^']*'|[^"'<>])+\/?>\s*$/i.test(raw) &&
+      (i===0 || !lines[i-1].trim()) && !lines[i+1]?.trim()) {
+      const attrs = new Map<string,string>()
+      for (const match of raw.matchAll(/\s+([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>`=]+))/g))
+        attrs.set(match[1].toLowerCase(), match[2] ?? match[3] ?? match[4])
+      const src = attrs.get('src')
+      if (src) {
+        const alt = attrs.get('alt') ?? ''
+        push('figure',i+1,i+1,`figure:${hashString(`${alt}\u0000${src}`)}`,null,alt)
+        i++
+        continue
+      }
+    }
+
     // ── GFM table ──────────────────────────────────────
     if (i + 1 < lines.length && raw.includes('|') && TABLE_DELIMITER.test(lines[i + 1])) {
       const startLine = i + 1
@@ -320,7 +336,11 @@ export function parseCaptionLine(
     const regex = new RegExp(`^${escapeRegExp(prefix)}\\s*(${NUMBER_TOKEN})(?:\\s+(.*))?$`)
     const match = regex.exec(text)
     if (!match) continue
-    return { prefix, numberText: match[1], title: (match[2] ?? '').trim() }
+    const title = (match[2] ?? '').trim()
+    // A reference predicates something of the object. Sentence punctuation
+    // alone is not evidence: scientific legends routinely span several sentences.
+    if (/^(?:(?:中|里|上|下)?(?:展示了|显示了|说明了|列出了|给出了|描绘了|表明了|所示|可见|可以看出|可以发现|为我们)|(?:shows?|illustrates?|presents?|demonstrates?|depicts?|lists?|summari[sz]es?)\b)/i.test(title)) return null
+    return { prefix, numberText: match[1], title }
   }
   return null
 }
@@ -381,9 +401,6 @@ function resolveObjectCaptions(
     if (!isStandaloneParagraph(lines, line - 1)) return false
     const parsed = parseCaptionLine(object.kind, lines[line - 1], configs[object.kind].prefix)
     if (!parsed) return false
-    // Ordinary prose that merely starts with `图 1-1 …` usually ends with a
-    // sentence punctuation mark; a real caption name does not.
-    if (object.kind !== 'formula' && /[。！？；]$/.test(parsed.title)) return false
     results[index].caption = { ...parsed, line, raw: lines[line - 1], placement }
     claimed.add(line)
     return true
@@ -414,7 +431,6 @@ function resolveObjectCaptions(
       if (!isStandaloneParagraph(lines, next)) break
       const parsed = parseCaptionLine(object.kind, lines[next], configs[object.kind].prefix)
       if (!parsed) break
-      if (object.kind !== 'formula' && /[。！？；]$/.test(parsed.title)) break
       results[index].duplicates.push({ ...parsed, line: next + 1, raw: lines[next], placement: first.placement })
       claimed.add(next + 1)
       cursor = next + 1
