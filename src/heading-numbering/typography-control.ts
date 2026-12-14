@@ -2,6 +2,12 @@ import { academic, chineseSizes, documentCss, typography, type Typography } from
 
 const base = 'inkchapter.layout.typography'
 const templatesKey = base + '.templates'
+// Keep legacy keys readable. Upgrade only the scope the user explicitly saves.
+export function savedTypography(previous: Partial<Typography>, changes: Partial<Typography>) {
+  const merged: Record<string,unknown> = {...previous,...changes,version:2}
+  for (const key of ['theme','latinBold','eastAsiaBold','westernBold']) delete merged[key]
+  return merged
+}
 function templates(): Map<string,Typography> {
   const items = new Map<string,Typography>()
   const data = read(templatesKey)
@@ -30,7 +36,7 @@ export class TypographyControl {
   refresh() {
     const t = this.current()
     const title = this.title()
-    const css = documentCss(t,'body #write',title,true) + '@media print{'+documentCss(t,'body #write',title)+'}'
+    const css = '@media screen{'+documentCss(t,'body #write',title,true)+'}@media print{'+documentCss(t,'body #write',title)+'}'
     if (this.node.textContent!==css) this.node.textContent=css
     if (!this.node.isConnected) document.head.append(this.node)
   }
@@ -55,10 +61,10 @@ export class TypographyControl {
       <label>标题字体<input name="heading" required></label>
       <label>正文字号<input name="size" list="ic-type-sizes" required></label>
       <datalist id="ic-type-sizes">${Object.keys(chineseSizes).map(k=>`<option value="${k}">`).join('')}</datalist>
-      <label>行距（倍）<input type="number" min="1" max="3" step=".05" name="line"></label>
-      <label>首行（字符）<input type="number" min="0" max="8" step=".5" name="indent"></label>
-      <label>文字颜色<input type="color" name="color"></label>
-      <label>适配编辑主题<input name="theme" type="checkbox"></label></fieldset>
+      <label>正文行距（倍）<input type="number" min="1" max="3" step=".05" name="line"></label></fieldset>
+      <details><summary>正式文档导出</summary><fieldset>
+      <label>正文首行（字符）<input type="number" min="0" max="8" step=".5" name="indent"></label>
+      <label>文字颜色<input type="color" name="color"></label></fieldset></details>
       <details><summary>表格与目录</summary><fieldset>
       <label>表格样式<select name="tableStyle"><option value="grid">标准网格表</option><option value="academic">学术三线表</option><option value="simple">简洁数据表</option><option value="inherit">继承原样</option></select></label>
       <label>宽度<select name="tableMode"><option value="auto">适应内容</option><option value="full">适应版心</option><option value="percent">百分比</option><option value="fixed">固定宽度</option></select></label>
@@ -116,7 +122,7 @@ export class TypographyControl {
         if (key!==this.key() || (!key && scope!=='global')) throw Error('请先保存当前文档并重新打开设置')
         const target=scope==='global' ? base : base+':'+(scope==='folder' ? key.replace(/[\\/][^\\/]+$/,'') : key)
         if (reset) localStorage.removeItem(target)
-        else localStorage.setItem(target,JSON.stringify({...read(target),...changes()}))
+        else localStorage.setItem(target,JSON.stringify(savedTypography(read(target),changes())))
         this.refresh()
         dialog.close()
       } catch(e) { error.textContent=(e as Error).message }

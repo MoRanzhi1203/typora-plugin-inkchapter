@@ -94,14 +94,18 @@ describe('P0-3 classifyProtectedNextBlock', () => {
     expect(classifyProtectedNextBlock(p)).toBeNull()
   })
 
-  it('does not treat headings / lists / quotes as protected structures', () => {
+  it('keeps headings native and protects lists and quotes only at the indented empty boundary', () => {
     const h1 = document.createElement('h1')
     h1.textContent = '标题'
     expect(classifyProtectedNextBlock(h1)).toBeNull()
-    const ul = document.createElement('ul')
-    expect(classifyProtectedNextBlock(ul)).toBeNull()
-    const quote = document.createElement('blockquote')
-    expect(classifyProtectedNextBlock(quote)).toBeNull()
+    for (const tag of ['ul','ol','blockquote']) {
+      const nextBlock=document.createElement(tag)
+      const kind=tag==='blockquote'?'quote':'list'
+      expect(classifyProtectedNextBlock(nextBlock)).toBe(kind)
+      expect(decide({nextBlock})).toMatchObject({blocked:true,kind})
+      expect(decide({nextBlock,indentMode:'auto'}).blocked).toBe(false)
+      expect(decide({nextBlock,indentMode:'force-flush'}).blocked).toBe(false)
+    }
   })
 
   it('never blocks on unknown non-paragraph containers', () => {

@@ -8,14 +8,14 @@
  *
  * 设计约束：
  *   - 只读：不修改 DOM、Selection、Sidecar 或 Markdown。
- *   - 只保护明确列出的结构块；标题 / 列表 / 引用 / 前置元数据保持原生边界语义。
+ *   - 只保护明确列出的结构块；标题和前置元数据保持原生边界语义。
  *   - 绝不以“非 P 元素”作为判定依据：未知容器一律放行，避免全局禁用 Delete。
  */
 
 import { classifySemanticBlock } from './strict-document-validator'
 import { resolveParagraphIndentEligibility, type ParagraphIndentIneligibleReason } from './paragraph-indent-eligibility'
 
-export type ProtectedDeleteBlockKind = 'code' | 'table' | 'math' | 'image' | 'html' | 'hr'
+export type ProtectedDeleteBlockKind = 'code' | 'table' | 'math' | 'image' | 'html' | 'hr' | 'quote' | 'list'
 
 const BLOCK_LABELS: Record<ProtectedDeleteBlockKind, string> = {
   code: '代码块',
@@ -24,6 +24,8 @@ const BLOCK_LABELS: Record<ProtectedDeleteBlockKind, string> = {
   image: '图片',
   html: 'HTML 块',
   hr: '水平分隔线',
+  quote: '引用块',
+  list: '列表',
 }
 
 const BOM_AND_WHITESPACE = /[\s\uFEFF\u200B\u00A0]/g
@@ -70,13 +72,15 @@ function isDisplayMathBlock(el: HTMLElement): boolean {
 /**
  * 把“下一块”解析为受保护结构；null 表示允许原生 Delete。
  *
- * 明确放行：普通段落、标题、列表、引用、前置元数据、未知容器。
+ * 明确放行：普通段落、标题、前置元数据、未知容器。
  */
 export function classifyProtectedNextBlock(next: Element | null): ProtectedDeleteBlockKind | null {
   if (!next || !(next instanceof HTMLElement)) return null
   const tag = next.tagName.toUpperCase()
 
   if (tag === 'HR') return 'hr'
+  if (tag === 'BLOCKQUOTE') return 'quote'
+  if (tag === 'OL' || tag === 'UL') return 'list'
   if (tag === 'PRE' || next.classList.contains('md-fences') || next.classList.contains('md-codeblock')) return 'code'
   if (isDisplayMathBlock(next)) return 'math'
   if (tag === 'TABLE') return 'table'

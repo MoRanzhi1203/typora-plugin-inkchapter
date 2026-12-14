@@ -5,7 +5,7 @@ export const chineseSizes = {
 
 export const academic = {
   eastAsia:'仿宋', latin:'Times New Roman', heading:'黑体', size:chineseSizes.小四,
-  line:1.5, indent:2, theme:false, color:'#000000',
+  line:1.5, indent:2, color:'#000000',
   tableStyle:'grid', tableMode:'auto', tablePercent:75, tablePoints:300,
   cellSize:10.5, cellLine:1.15, cellX:6, cellY:3, striped:false, repeatHeader:true,
   tocDepth:6, tocTitle:false,
@@ -19,7 +19,7 @@ export function typography(...layers: Partial<Typography>[]) {
       const name = layer[field]
       if (typeof name === 'string' && /^[\p{L}\p{N} ._-]{1,80}$/u.test(name) && name.trim()) out[field] = name.trim()
     }
-    for (const key of ['theme','striped','repeatHeader','tocTitle'] as const) {
+    for (const key of ['striped','repeatHeader','tocTitle'] as const) {
       const flag=layer[key]
       if (typeof flag==='boolean') out[key]=flag
     }
@@ -60,22 +60,36 @@ export function documentStyles(t: Typography) {
 }
 export type ParagraphStyle = ReturnType<typeof documentStyles>['body']
 
-export function paragraphCss(s: ParagraphStyle, color?:string) {
+function textCss(s: ParagraphStyle) {
   return `font-family:"${s.latin}","${s.east}",serif;font-size:${s.size}pt;` +
-    `font-weight:${s.bold ? 700 : 400};text-align:${s.align};text-indent:${s.indent}em;` +
+    `font-weight:${s.bold ? 700 : 400};text-align:${s.align};text-indent:${s.indent}em;`
+}
+
+export function paragraphCss(s: ParagraphStyle, color?:string) {
+  return textCss(s) +
     `line-height:${s.line};margin-top:${s.before}pt;margin-bottom:${s.after}pt;` +
     (color ? `color:${color};` : '')
 }
 
 export function documentCss(t: Typography, root:string, title:boolean, editing=false) {
   const s = documentStyles(t)
-  const color = editing && t.theme ? undefined : t.color
+  const color = editing ? undefined : t.color
   const rule = (selector:string,style:ParagraphStyle) =>
-    `${root} ${selector}{${paragraphCss(style,color)}}`
+    `${root} ${selector}{${editing ? textCss(style) : paragraphCss(style,color)}}`
   return `${root}{font-family:"${t.latin}","${t.eastAsia}",serif;font-size:${t.size}pt;line-height:${t.line};
     ${color ? `background:white;color:${color};caret-color:${color}` : ''}}` +
     [1,2,3,4,5,6].map(n=>rule(`> h${n}`,title && n===1 ? s.title : s.headings[n-(title?2:1)])).join('') +
-    rule('> p',s.body) + rule('li',s.list) + rule('blockquote',s.quote) +
+    (editing ? `${root} > :is(p,ul,ol,blockquote){line-height:${t.line}}
+      ${root} > p:not(.inkchapter-source-caption,.inkchapter-caption,[role=caption],[data-document-picture]){text-align:${s.body.align}}
+      ${root} > :is(h1,h2,h3,h4,h5,h6){font-style:normal}
+      ${root} > :is(h1,h2,h3,h4,h5,h6)::before{font-size:inherit;font-weight:inherit}
+      ${root} > :is(.inkchapter-source-caption,.inkchapter-caption,[role=caption]){text-indent:0;font-size:${s.figure.size}pt!important;font-weight:400}
+      ${root} > :is(.inkchapter-caption-figure,.inkchapter-caption-table){text-align:center}
+      ${root} > .inkchapter-caption-code{text-align:left}
+      ${root} .inkchapter-formula-number{font-family:"${t.latin}",serif;font-size:${s.math.size}pt;font-weight:400;text-align:right}
+      ${root} table{margin-inline:auto;max-width:100%}
+      ${root} img{max-width:100%}` :
+      rule('> p',s.body) + rule('li',s.list) + rule('blockquote',s.quote)) +
     rule('> pre',s.source) + rule('[data-code-group] pre',s.source) +
     rule('[data-code-group] p[role=caption]',s.code) + rule('> .md-math-block',s.math) +
     rule('> p[role=caption]',s.table) + rule('> p[data-caption-kind=code]',s.code) +
@@ -85,14 +99,14 @@ export function documentCss(t: Typography, root:string, title:boolean, editing=f
     rule('> .inkchapter-source-caption.inkchapter-source-caption-table',s.table) +
     rule('> .inkchapter-source-caption.inkchapter-source-caption-code',s.code) +
     (title ? `${root} > h1.inkchapter-heading-align-left{text-align:center!important}` : '') +
-    `${root} > :is(.inkchapter-source-caption,.inkchapter-caption){font-size:10.5pt!important;line-height:1!important}
+    tableCss(t,root,editing) +
+    (editing ? '' : `${root} > :is(.inkchapter-source-caption,.inkchapter-caption){font-size:10.5pt!important;line-height:1!important}
      ${root} > :is(.inkchapter-source-caption-figure,.inkchapter-caption-figure){margin-block:4.5pt 12pt!important}
      ${root} > :is(.inkchapter-source-caption-table,.inkchapter-source-caption-code,.inkchapter-caption-table,.inkchapter-caption-code){margin-block:12pt 4.5pt!important}` +
     rule('.md-toc-item',s.toc) + rule('.footnotes',s.note) +
     rule('[data-document-role=abstract-heading]',s.abstract) +
     rule('[data-document-role=keywords]',s.keywords) +
     rule('[data-document-role=references]',s.reference) +
-    tableCss(t,root,editing) +
     `${root} [data-document-role=references]{padding-inline-start:2em;text-indent:-2em}
      ${root} > :is(h1,h2,h3,h4,h5,h6){font-style:normal;letter-spacing:normal;text-shadow:none}
      ${root} :is(.footnotes,.footnotes-area,.footnote-line,.footnotes li,.footnotes li p,.footnote-line span,.footnote-line a){
@@ -112,7 +126,7 @@ export function documentCss(t: Typography, root:string, title:boolean, editing=f
      ${root} :is(p,li) code{font-family:Consolas,monospace;font-size:1em}
      ${root} .md-math-block{break-inside:avoid;line-height:normal}
      ${root} :is(.inkchapter-formula-number,[data-equation-number]){font:normal 12pt/1 "${t.latin}",serif;text-align:right;${color?`color:${color};`:''}}
-     ${root} [data-inkchapter-caption]{text-indent:0;font:10.5pt "${t.latin}","${t.eastAsia}",serif}`
+     ${root} [data-inkchapter-caption]{text-indent:0;font:10.5pt "${t.latin}","${t.eastAsia}",serif}`)
 }
 
 function tableCss(t:Typography, root:string, editing:boolean) {
@@ -120,7 +134,7 @@ function tableCss(t:Typography, root:string, editing:boolean) {
   const grid=t.tableStyle==='grid', academic=t.tableStyle==='academic'
   const width=t.tableMode==='auto'?'auto':t.tableMode==='full'?'100%':
     t.tableMode==='fixed'?`${t.tablePoints}pt`:`${t.tablePercent}%`
-  const theme=editing && t.theme
+  const theme=editing
   const ink=theme?'currentColor':t.color
   return `${root} table:not([width]):not([style*="width"]){width:${width}}
     ${root} table{border-collapse:collapse;table-layout:auto;line-height:${t.cellLine};
@@ -135,8 +149,8 @@ function tableCss(t:Typography, root:string, editing:boolean) {
       ${academic?`border-bottom:.75pt solid ${ink};`:''}}
     ${t.striped && !theme?`${root} table tbody tr:nth-child(even) td{background:#f6f6f6}`:''}
     ${root} table :is(td,th) :is(p,li){font:inherit;color:inherit;line-height:inherit;text-indent:0;margin-block:0}
-    ${root} table thead{display:${t.repeatHeader?'table-header-group':'table-row-group'};break-after:avoid}
+    ${editing ? '' : `${root} table thead{display:${t.repeatHeader?'table-header-group':'table-row-group'};break-after:avoid}
     ${root} table tr{break-inside:avoid}
     ${root} table caption{caption-side:top;text-align:center;break-after:avoid}
-    ${root} table caption p[role=caption]{${paragraphCss(documentStyles(t).table,theme?undefined:ink)}}`
+    ${root} table caption p[role=caption]{${paragraphCss(documentStyles(t).table,ink)}}`}`
 }
