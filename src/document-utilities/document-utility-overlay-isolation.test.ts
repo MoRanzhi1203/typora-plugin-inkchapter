@@ -148,11 +148,11 @@ describe('CSS-CHILD-1..4 children are content/bounded sized', () => {
 
   it('drawer width is bounded (CSS-CHILD-4)', () => {
     const pairs = rulePairs(scss)
-    const drawer = pairs.find(p => !p.selector.includes(',') && p.selector.trim() === '.inkchapter-doc-drawer')
+    const drawer = pairs.find(p => p.selector.endsWith('.inkchapter-doc-expand__panel') && p.body.includes('max-height'))
     expect(drawer).toBeTruthy()
-    expect(drawer!.body).not.toMatch(/100vw|100vh/)
-    expect(drawer!.body).toMatch(/width\s*:\s*(360px|clamp\(|min\(|max\(|\d{3}px)/)
-    expect(drawer!.body).toMatch(/max-width/)
+    expect(drawer!.body).not.toMatch(/(?:^|;)\s*(?:max-)?width\s*:\s*100vw|(?:^|;)\s*height\s*:\s*100vh/)
+    expect(drawer!.body).toMatch(/width\s*:\s*100%/)
+    expect(drawer!.body).toMatch(/max-height/)
   })
 })
 
@@ -190,7 +190,7 @@ describe('OVERLAY-ISO-3 pointer-events contract', () => {
     expect(root.style.pointerEvents).toBe('none')
     expect((document.querySelector('.inkchapter-doc-toolbar') as HTMLElement).style.pointerEvents).toBe('auto')
     expect((document.querySelector('.inkchapter-doc-navigator') as HTMLElement).style.pointerEvents).toBe('auto')
-    expect((document.querySelector('.inkchapter-doc-drawer') as HTMLElement).style.pointerEvents).toBe('auto')
+    expect((document.querySelector('.inkchapter-doc-expand__panel') as HTMLElement).style.pointerEvents).toBe('auto')
   })
 })
 
@@ -220,14 +220,14 @@ describe('OVERLAY-ISO-5/6 drawer bounded + #write untouched', () => {
     const diag = document.querySelector('.inkchapter-doc-toolbar__btn--diag') as HTMLButtonElement
     diag.click()
     expect(write.innerHTML).toBe(before)
-    const drawer = document.querySelector('.inkchapter-doc-drawer') as HTMLElement
-    expect(drawer.getAttribute('style')).toContain('display: flex')
+    const drawer = document.querySelector('.inkchapter-doc-expand__panel') as HTMLElement
+    expect(drawer.hasAttribute('hidden')).toBe(false)
     // Drawer width contract enforced by CSS (not inline fullscreen).
     expect(drawer.style.width).not.toBe('100vw')
     const close = document.querySelector<HTMLButtonElement>('.inkchapter-doc-drawer__action--close')!
     close.click()
     expect(write.innerHTML).toBe(before)
-    expect(drawer.getAttribute('style')).toContain('display: none')
+    expect(drawer.hasAttribute('hidden')).toBe(true)
   })
 })
 
@@ -239,7 +239,7 @@ describe('OVERLAY-ISO-7 document switch counts', () => {
     expect(document.querySelectorAll(ROOT_ID)).toHaveLength(1)
     expect(document.querySelectorAll('.inkchapter-doc-toolbar')).toHaveLength(1)
     expect(document.querySelectorAll('.inkchapter-doc-navigator')).toHaveLength(1)
-    expect(document.querySelectorAll('.inkchapter-doc-drawer')).toHaveLength(1)
+    expect(document.querySelectorAll('.inkchapter-doc-expand__panel')).toHaveLength(1)
   })
 })
 

@@ -435,7 +435,7 @@ export class NumberingPersistenceService {
       // unverifiable number keeps the `unresolved` state (and its diagnostic).
       const ownership: HeadingNumberOwnership = proven
         ? prior.ownership
-        : heading.ownership === 'unresolved' ? 'unresolved' : 'adopted'
+        : heading.ownership === 'unresolved' ? 'unresolved' : 'user-preserved'
       reconciled[heading.identity] = {
         identity: heading.identity,
         ownership,
@@ -677,9 +677,7 @@ export class NumberingPersistenceService {
       counterPolicy: overrides.counterPolicy,
       // R58 — automatic save/edit sync (default adaptive) diagnoses a user's
       // wrong number instead of overwriting it; explicit commands still repair.
-      autoRepairMismatch: !AUTOMATIC_SYNC_REASONS.has(reason)
-        || settings.existingNumberPolicy !== 'adaptive',
-      // Write missing numbers in the document's own grammar (`第一章`).
+      autoRepairMismatch: !AUTOMATIC_SYNC_REASONS.has(reason) && reason !== 'command-write-source',
       adaptiveDocumentStyle: this.deps.shouldUseAdaptiveDocumentStyle?.() === true,
     })
     const commitOwnership = (verifiedMarkdown: string) => {
@@ -717,7 +715,6 @@ export class NumberingPersistenceService {
         nextMarkdown: plan.nextMarkdown,
         commitOwnership,
       }
-      this.lastResult = result
       return result
     }
     const written = this.writeMarkdown(plan.nextMarkdown)
@@ -824,18 +821,13 @@ export class NumberingPersistenceService {
    */
   private readHotSettings(): Pick<NumberingPersistenceSettings, 'storageMode' | 'syncTiming'> {
     try {
-      const raw = this.deps.settings.get(NUMBERING_PERSISTENCE_SETTINGS_KEY as keyof InkChapterSettings) as unknown as {
-        global?: { storageMode?: unknown; syncTiming?: unknown }
-        documentOverrides?: Record<string, { storageMode?: unknown; syncTiming?: unknown } | undefined>
-      } | null
+      const raw = this.deps.settings.get(NUMBERING_PERSISTENCE_SETTINGS_KEY as keyof InkChapterSettings) as NumberingPersistenceConfig | undefined
       const docKey = this.deps.getDocumentKey()
-      const override = docKey ? raw?.documentOverrides?.[docKey] : undefined
-      const storageMode = override?.storageMode ?? raw?.global?.storageMode
-      const syncTiming = override?.syncTiming ?? raw?.global?.syncTiming
-      return {
-        storageMode: storageMode === 'source' || storageMode === 'export' ? storageMode : 'render',
-        syncTiming: syncTiming === 'edit' || syncTiming === 'save' ? syncTiming : 'manual',
-      }
+      return resolveNumberingPersistenceSettings({
+        ...raw,
+        ownership: {},
+        documentOverrides: docKey && raw?.documentOverrides?.[docKey] ? { [docKey]: raw.documentOverrides[docKey] } : {},
+      } as NumberingPersistenceConfig, docKey)
     } catch {
       return { storageMode: 'render', syncTiming: 'manual' }
     }

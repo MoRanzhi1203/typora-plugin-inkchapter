@@ -9,11 +9,21 @@ export interface SourceBlock {
 
 export function sourceBlocks(lines: readonly string[]): Map<number, SourceBlock> {
   const result = new Map<number, SourceBlock>()
+  let listIndent = 0
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
     const quote = /^(?: {0,3}>[ \t]?)+/.exec(line)?.[0] ?? ''
     const rest = line.slice(quote.length)
     const list = /^ {0,3}(?:[-+*]|\d+[.)])[ \t]+/.exec(rest)?.[0] ?? ''
+    if (list && !quote) listIndent = list.length
+    else if (line.trim() && !line.startsWith(' '.repeat(listIndent))) listIndent = 0
+    const continuation = !list && listIndent > 0 && line.startsWith(' '.repeat(listIndent))
+    if (!quote && !list && /^(?: {4}| {0,3}\t)/.test(line)) {
+      const start = i
+      while (i + 1 < lines.length && /^(?: {4}| {0,3}\t)/.test(lines[i + 1])) i++
+      result.set(start, { kind: 'code', start, end: i, closed: true, nested: true })
+      continue
+    }
     const text = rest.slice(list.length)
     const fence = /^ {0,3}(\x60{3,}|~{3,})(.*)$/.exec(text)
     const html = /^ {0,3}<(pre|style|script|textarea)(?:\s|>)/i.exec(text)
@@ -50,7 +60,7 @@ export function sourceBlocks(lines: readonly string[]): Map<number, SourceBlock>
       closed = closes(next.slice(list.length))
       i++
     }
-    result.set(start, { kind, start, end: i, closed, nested: !!(quote || list) })
+    result.set(start, { kind, start, end: i, closed, nested: !!(quote || list || continuation) })
   }
   return result
 }

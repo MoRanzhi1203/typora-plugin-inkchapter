@@ -286,7 +286,7 @@ describe('DRAWER-RECOVERY / SELECTED-5_1 — host terminal paths release the lea
   }
 
   function clickFirstRow(): string | null {
-    const drawer = document.querySelector('.inkchapter-doc-drawer') as HTMLElement
+    const drawer = document.querySelector('.inkchapter-doc-expand__panel') as HTMLElement
     // V5.12-R2 — the visibility lease protects an ACTIVE VISUAL, so a target with
     // a real element carrier is required (a document-level row has no carrier).
     const items = Array.from(drawer.querySelectorAll<HTMLElement>('.inkchapter-doc-drawer__item[data-diagnostic-id]'))
@@ -387,7 +387,7 @@ describe('DRAWER-RECOVERY / SELECTED-5_1 — host terminal paths release the lea
     const h = mountHostWithWrite()
     openDrawerViaToolbar(h)
     vi.advanceTimersByTime(60)
-    const drawerEl = document.querySelector('.inkchapter-doc-drawer') as HTMLElement
+    const drawerEl = document.querySelector('.inkchapter-doc-expand__panel') as HTMLElement
     const itemCountBefore = drawerEl.querySelectorAll('.inkchapter-doc-drawer__item[data-diagnostic-id]').length
     expect(itemCountBefore).toBeGreaterThan(0)
     expect(h.getDrawerRequestedOpen()).toBe(true)
@@ -396,7 +396,7 @@ describe('DRAWER-RECOVERY / SELECTED-5_1 — host terminal paths release the lea
     const diagBtn = document.querySelector<HTMLButtonElement>('.inkchapter-doc-toolbar__btn--diag')
     diagBtn!.click()
     expect(h.getDrawerRequestedOpen()).toBe(true)
-    expect(drawerEl.style.display).toContain('flex')
+    expect(drawerEl.hidden).toBe(false)
     const itemCountAfter = drawerEl.querySelectorAll('.inkchapter-doc-drawer__item[data-diagnostic-id]').length
     expect(itemCountAfter).toBe(itemCountBefore)
   })

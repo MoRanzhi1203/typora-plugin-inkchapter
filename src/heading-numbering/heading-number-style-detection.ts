@@ -139,6 +139,28 @@ function templateKey(template: AdaptiveNumberStyleTemplate): string {
  * while mixed/stray samples without a strict majority fall back to the plugin
  * style.
  */
+export function appendixExpectations(headings: readonly { level: number; text: string }[]): Map<number, string> {
+  const expected = new Map<number, string>()
+  let section: { level: number; ordinal: number; children: number[] } | undefined
+  headings.forEach(({ level, text }, i) => {
+    const marker = /^(附录\s*|Appendix\s+)([A-Z])(?=[：:\s]|$)/.exec(text.trim())
+    if (marker) {
+      const ordinal = section?.level === level ? section.ordinal + 1 : 1
+      section = { level, ordinal, children: [] }
+      expected.set(i, marker[1] + toAlpha(ordinal))
+      return
+    }
+    if (!section || level <= section.level) { section = undefined; return }
+    const depth = level - section.level
+    if (depth > section.children.length + 1) return
+    section.children.length = depth
+    section.children[depth - 1] = (section.children[depth - 1] ?? 0) + 1
+    const child = /^[A-Z]([.-])\d+(?:[.-]\d+)*(?=[：:\s]|$)/.exec(text.trim())
+    if (child) expected.set(i, [toAlpha(section.ordinal), ...section.children].join(child[1]))
+  })
+  return expected
+}
+
 export function detectDocumentNumberStyle(
   headings: readonly { level: number; text: string }[],
 ): DocumentNumberStyleProfile {

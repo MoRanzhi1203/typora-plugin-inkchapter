@@ -46,6 +46,27 @@ const CHAPTER_ONE = [
 ].join('\n')
 
 describe('R10 object scanning', () => {
+  it('reorders owned code, preserves edited names on removal and rejects borrowed ownership', () => {
+    const opts = { mode: 'source', policy: 'preserve', configs: configs(), headingSettings: headingSettings() } as const
+    const fence = '````md\r\n## Example\r\n```js\r\n代码 9-9\r\n```\r\n````'
+    const first = planObjectNumberPersistence('# Book\r\n## Body\r\n\r\n' + fence, opts)
+    const owned = { ...opts, ownership: first.ownership }
+    const named = first.nextMarkdown.replace('代码 1-1', '代码 1-1 Example')
+    expect(planObjectNumberPersistence(named.replace('## Body', '## Start\r\n## Body'), owned).nextMarkdown).toContain('代码 2-1 Example\r\n\r\n' + fence)
+    expect(planObjectNumberPersistence(named, { ...owned, removeManagedOnly: true }).nextMarkdown).toBe(named.replace('代码 1-1 ', ''))
+    const foreign = first.nextMarkdown.replace('## Example', '## Different')
+    expect(planObjectNumberPersistence(foreign, { ...owned, removeManagedOnly: true }).nextMarkdown).toBe(foreign)
+    expect(parseCaptionLine('code', '    代码 9-9')).toBeNull()
+    const duplicated = first.nextMarkdown + '\r\n\r\n代码 1-1\r\n\r\n' + fence
+    expect(planObjectNumberPersistence(duplicated, { ...owned, removeManagedOnly: true }).nextMarkdown).toBe(duplicated)
+  })
+  it('protects indented, quoted, list-continuation and unclosed examples', () => {
+    const md = ['# Book', '## Intro', '', '    ![](sample.png)', '', '- example', '', '  ~~~md',
+      '  ## Example', '  ~~~', '', '> ```js', '> 42', '> ```', '', '````md', '```', '## Never'].join('\n')
+    const plan = planObjectNumberPersistence(md, { mode: 'source', policy: 'adopt', configs: configs(), headingSettings: headingSettings() })
+    expect(plan.objects).toEqual([])
+    expect(plan.nextMarkdown).toBe(md)
+  })
   it('detects figures, tables, code blocks and formulas in document order', () => {
     const md = [
       '# 文档',
@@ -316,10 +337,15 @@ describe('R10 code caption persistence', () => {
 })
 
 describe('R10 formula number persistence', () => {
-  it('writes a portable standalone number below the formula', () => {
+  it('writes a portable standalone number only in the export copy', () => {
     const md = ['# 文档', '## 第一章', '', '$$', 'E=mc^2', '$$'].join('\n')
+    for (const policy of ['adopt', 'replace', 'preserve'] as const) {
+      const source = planObjectNumberPersistence(md, { mode: 'source', policy, configs: configs(), headingSettings: headingSettings() })
+      expect(source.edits).toEqual([])
+      expect(source.nextMarkdown).toBe(md)
+    }
     const plan = planObjectNumberPersistence(md, {
-      mode: 'source',
+      mode: 'export',
       policy: 'adopt',
       configs: configs(),
       headingSettings: headingSettings(),
@@ -383,8 +409,7 @@ describe('R10 formula number persistence', () => {
         configs: configs(),
         headingSettings: headingSettings(),
       })
-      expect(plan.nextMarkdown).toContain(body)
-      expect(plan.nextMarkdown).toContain('（1-1）')
+      expect(plan.nextMarkdown).toBe(md)
     }
   })
 })
@@ -541,14 +566,14 @@ describe('R10 chapter linkage and modes', () => {
 
 
 describe('R02 protected source', () => {
-  it.each(['E=mc^2 \\tag{1-1}', 'E=mc^2 \\tag*{1-1}', '\\begin{aligned}a&=b\\end{aligned}\n\\tag{1-1}'])('removes only the owned token: %s', body => {
+  it.each(['E=mc^2 \\tag{1-1}', 'E=mc^2 \\tag*{1-1}', '\\begin{aligned}a&=b\\end{aligned}\n\\tag{1-1}'])('protects historical tags even during cleanup: %s', body => {
     const md = ['# 文档', '## 第一章', '', '$$', body, '$$'].join('\n')
     const options = { mode: 'source', policy: 'adopt', configs: configs(), headingSettings: headingSettings() } as const
     const plan = planObjectNumberPersistence(md, options)
     const ownership = plan.ownership
     for (const record of Object.values(ownership)) record.ownership = 'inkchapter'
     const removed = planObjectNumberPersistence(md, { ...options, ownership, removeManagedOnly: true })
-    expect(removed.nextMarkdown).toBe(md.replace(/\\tag\*?\{1-1\}/, ''))
+    expect(removed.nextMarkdown).toBe(md)
   })
   it('ignores incomplete formulas and nested code examples', () => {
     const md = ['~~~~~', '~~~', '# sample', '~~~~~info', '', '![](x)', '', '$$', 'x', '$$', '~~~~~', '', '$$', 'y'].join('\n')

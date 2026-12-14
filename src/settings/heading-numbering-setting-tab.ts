@@ -1,6 +1,5 @@
 import { SettingTab } from '@typora-community-plugin/core'
 import type { PluginSettings } from '@typora-community-plugin/core'
-import { describeTyporaInlineMathHint, readTyporaNativeMathSettings } from '../infrastructure/typora-native-settings'
 import type { InkChapterSettings } from './settings-model'
 import { captureSettingsScroll, preserveSettingsScroll, restoreSettingsScroll } from './settings-scroll'
 import type {
@@ -52,7 +51,6 @@ import { Notice } from '@typora-community-plugin/core'
 import type { CaptionService } from '../heading-numbering/caption-service'
 import { DEFAULT_CAPTION_SETTINGS, type CaptionSettings, type CaptionTargetType } from '../heading-numbering/caption-system'
 import {
-  DEFAULT_OBJECT_NUMBERING_CONFIG,
   validateNumberTemplate,
   type ObjectNumberingConfig,
   type ObjectNumberingType,
@@ -6151,9 +6149,9 @@ export class HeadingNumberingSettingTab extends SettingTab {
     const card = el('div', 'inkchapter-card', this.containerEl)
     const header = el('div', 'inkchapter-card-header', card)
     const title = el('div', 'inkchapter-card-title', header)
-    title.textContent = '题注与对象编号'
+    title.textContent = '图表与代码编号'
     const desc = el('div', 'inkchapter-card-desc', header)
-    desc.textContent = '表格 / 图片 / 代码块 / 公式的题注命名与独立编号'
+    desc.textContent = '分别设置表格、图片和代码块的题注与编号。'
 
     const body = el('div', 'inkchapter-card-body', card)
     const draft = this.captionDraft ?? DEFAULT_CAPTION_SETTINGS
@@ -6165,35 +6163,30 @@ export class HeadingNumberingSettingTab extends SettingTab {
 
     this.renderNumberingGroup(body, 'table', '表格题注', () => draft.types.table, patch => {
       if (this.captionDraft) Object.assign(this.captionDraft.types.table, patch)
-    }, positions2, '示例名称', false)
+    }, positions2, '示例名称')
 
     this.renderNumberingGroup(body, 'figure', '图片题注', () => draft.types.figure, patch => {
       if (this.captionDraft) Object.assign(this.captionDraft.types.figure, patch)
-    }, positions2, '示例图片', false)
+    }, positions2, '示例图片')
 
     this.renderNumberingGroup(body, 'code', '代码块题注', () => draft.types.code, patch => {
       if (this.captionDraft) Object.assign(this.captionDraft.types.code, patch)
-    }, positions2, '示例代码', false)
+    }, positions2, '示例代码')
 
-    // Formula group — independent ObjectNumberingConfig draft (native mode default).
-    this.renderNumberingGroup(body, 'formula', '公式编号', () => this.captionFormulaDraft ?? DEFAULT_OBJECT_NUMBERING_CONFIG.formula, patch => {
-      if (this.captionFormulaDraft) Object.assign(this.captionFormulaDraft, patch)
-    }, [
-      { value: 'above' as ObjectPosition, label: '上方' },
-      { value: 'below' as ObjectPosition, label: '下方' },
-      { value: 'left' as ObjectPosition, label: '左侧' },
-      { value: 'right' as ObjectPosition, label: '右侧' },
-    ], '', true)
-
-    // R13 — `$...$` rendering is controlled by Typora itself. If the native
-    // preference disables inline math (or strict mode blocks it), InkChapter
-    // cannot render anything; surface WHY instead of silently showing nothing.
-    const nativeInlineHint = describeTyporaInlineMathHint(readTyporaNativeMathSettings())
-    if (nativeInlineHint) {
-      const hint = el('div', 'inkchapter-caption-setting-hint', body)
-      hint.textContent = nativeInlineHint
-      hint.style.cssText = 'margin-top:8px;padding:8px 10px;border-left:3px solid #d97706;background:rgba(217,119,6,0.08);font-size:12px;line-height:1.6;'
+    const section = el('div', 'inkchapter-card inkchapter-formula-settings', this.containerEl)
+    const heading = el('div', 'inkchapter-card-header', section)
+    el('div', 'inkchapter-card-title', heading).textContent = '公式自动编号'
+    const content = el('div', 'inkchapter-card-body', section)
+    const label = el('label', 'inkchapter-caption-setting-control', content)
+    const toggle = document.createElement('input')
+    toggle.type = 'checkbox'
+    toggle.checked = this.captionFormulaDraft?.enabled === true
+    toggle.onchange = () => {
+      if (this.captionFormulaDraft) this.captionFormulaDraft.enabled = toggle.checked
     }
+    label.append(toggle, ' 启用墨章公式自动编号')
+    el('div', 'inkchapter-card-desc', content).textContent =
+      '自动为块级公式生成编号，并在正文及文档导出中显示。不修改 Markdown 数学表达式。'
   }
 
   private renderNumberingGroup(
@@ -6204,7 +6197,6 @@ export class HeadingNumberingSettingTab extends SettingTab {
     apply: (patch: Partial<ObjectNumberingConfig>) => void,
     positionOptions: Array<{ value: ObjectPosition; label: string }>,
     sampleName: string,
-    showFormulaMode: boolean,
   ): void {
     const row = el('div', 'inkchapter-caption-setting-row', parent)
     const name = el('div', 'inkchapter-caption-setting-name', row)
@@ -6219,18 +6211,6 @@ export class HeadingNumberingSettingTab extends SettingTab {
     enabledInput.addEventListener('change', () => { apply({ enabled: enabledInput.checked }) })
     enabledLabel.appendChild(enabledInput)
     enabledLabel.appendChild(document.createTextNode(' 启用'))
-
-    // Formula implementation mode (Typora native / InkChapter custom).
-    if (showFormulaMode) {
-      const modeLabel = el('label', 'inkchapter-caption-setting-control', controls)
-      modeLabel.appendChild(document.createTextNode('编号实现 '))
-      const modeSelect = buildSelect<'typora-native' | 'inkchapter'>([
-        { value: 'typora-native', label: 'Typora 原生' },
-        { value: 'inkchapter', label: '墨章自定义' },
-      ], (get().formulaMode ?? 'typora-native') as 'typora-native' | 'inkchapter', 'inkchapter-caption-setting-select')
-      modeSelect.addEventListener('change', () => { apply({ formulaMode: modeSelect.value as 'typora-native' | 'inkchapter' }) })
-      modeLabel.appendChild(modeSelect)
-    }
 
     const positionSelect = buildSelect<ObjectPosition>(positionOptions, (get().position ?? 'above') as ObjectPosition, 'inkchapter-caption-setting-select')
     positionSelect.addEventListener('change', () => { apply({ position: positionSelect.value as ObjectPosition }) })
@@ -6369,9 +6349,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
         const sep = explicitScope.style === 'dash' ? '-' : '.'
         const raw = prefix === '' ? '3' : `${prefix}${sep}3`
         const name = sampleName.trim()
-        preview = type === 'formula'
-          ? `(${raw})`
-          : `${cfg.prefix ?? ''} ${raw}${name === '' ? '' : ` ${name}`}`.trim()
+        preview = `${cfg.prefix ?? ''} ${raw}${name === '' ? '' : ` ${name}`}`.trim()
       } else {
         preview = buildPresetPreview(
           cfg.preset ?? 'global',
@@ -6396,10 +6374,6 @@ export class HeadingNumberingSettingTab extends SettingTab {
         const v = validateNumberTemplate(t)
         if (!v.valid) errors.push(`${type}: ${v.reason}`)
       }
-    }
-    if (this.captionFormulaDraft) {
-      const v = validateNumberTemplate(this.captionFormulaDraft.template)
-      if (!v.valid) errors.push(`formula: ${v.reason}`)
     }
     return errors
   }

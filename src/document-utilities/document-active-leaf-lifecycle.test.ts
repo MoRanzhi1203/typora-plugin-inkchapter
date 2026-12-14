@@ -207,21 +207,21 @@ describe('LAST-TAB-9/12 (host) — empty transition cleans drawer & projection; 
     h.mount()
     host = h
     const toolbar = toolbarEl()
-    const drawer = document.querySelector<HTMLElement>('.inkchapter-doc-drawer')
+    const drawer = document.querySelector<HTMLElement>('.inkchapter-doc-expand__panel')
     expect(drawer).toBeTruthy()
 
     // Open the drawer from the toolbar diagnostics control.
     const openBtn = problemsControlEl().querySelector<HTMLButtonElement>('button')
     expect(openBtn).toBeTruthy()
     openBtn!.click()
-    expect(drawer!.style.display).toBe('flex')
+    expect(drawer!.hidden).toBe(false)
 
     // Close the last tab → leaf empty → drawer must close + projection cleared.
     model.leafPath = ''
     model.file = 'README.md'
     model.key = 'README.md'
     lc.onTransition('TAB_TOGGLE')
-    expect(drawer!.style.display).toBe('none')
+    expect(drawer!.hidden).toBe(true)
     expect(toolbar.hidden).toBe(true)
     expect(problemsControlEl().childElementCount).toBe(0)
   })

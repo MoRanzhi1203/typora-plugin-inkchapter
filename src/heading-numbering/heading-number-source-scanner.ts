@@ -39,6 +39,8 @@ export type DetectedHeadingNumberFormat =
 export type DetectionConfidence = 'verified' | 'structural' | 'weak'
 
 export interface HeadingNumberScanOptions {
+  /** Only within an established appendix subtree. */
+  appendixChild?: boolean
   /** Unified engine label for this heading. '' / undefined = heading is not numbered. */
   expectedLabel?: string
   /** Custom literal prefix configured for this level (e.g. `课题`). */
@@ -214,6 +216,10 @@ function buildCustomHit(text: string, options: HeadingNumberScanOptions): Patter
 const DATE_LIKE_PREFIX = new RegExp(`^[0-9０-９]{4}[.．\\-/][0-9０-９]{1,2}[.．\\-/][0-9０-９]{1,2}(?=\\s|$)`)
 
 function findPatternHit(text: string, options: HeadingNumberScanOptions): PatternHit | null {
+  if (options.appendixChild) {
+    const child = /^([A-Z](?:[.-]\d+)+)(?:[：:]\s*|\s+)/.exec(text)
+    if (child) return { raw: child[0], numberText: child[1], format: 'appendix', strong: true }
+  }
   const custom = buildCustomHit(text, options)
   if (custom) return custom
   // R40 — recognition is independent from numbering eligibility. A date or a

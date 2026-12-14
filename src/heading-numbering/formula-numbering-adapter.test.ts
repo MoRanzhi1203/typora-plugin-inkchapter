@@ -65,6 +65,23 @@ function rawBlockFormula(parent: HTMLElement, opts: { nativeText?: string; withR
   return div
 }
 
+it('repairs a hidden or duplicated display label without a semantic change', () => {
+  const root = makeRoot()
+  const host = rawBlockFormula(root)
+  const adapter = new FormulaNumberingAdapter(() => root)
+  const item = { target: adapter.collectFormulaTargets()[0], enabled: true, mode: 'inkchapter' as const, label: '(1)', renderedNumber: '(1)' }
+  adapter.reconcile([item])
+  const label = host.querySelector<HTMLElement>('[data-inkchapter-formula-number]')!
+  label.hidden = true
+  label.style.display = 'none'
+  host.append(label.cloneNode(true))
+  adapter.reconcile([item])
+  expect(host.querySelectorAll('[data-inkchapter-formula-number]')).toHaveLength(1)
+  expect(host.querySelector<HTMLElement>('[data-inkchapter-formula-number]')!.hidden).toBe(false)
+  expect(adapter.reconcile([item]).noOpCount).toBe(1)
+  root.remove()
+})
+
 describe('classifyFormulaCandidateRole', () => {
   it('classifies logical raw block, rendered host, and MathJax internals', () => {
     const root = makeRoot()
@@ -540,6 +557,29 @@ describe('FormulaNumberingAdapter.reconcile — Phase 7R.3 single-authority clea
     const stats = adapter.reconcile([item('(1.1)', 'inkchapter', true)])
     expect(stats.noOpCount).toBe(1)
     expect(root.innerHTML).toBe(snapshot)
+  })
+
+  it('settles after CSSOM rounding and only updates the offset when the preview moves', () => {
+    const host = rawBlockFormula(root)
+    const preview = host.querySelector('mjx-container')!
+    let y = 80.333333
+    host.getBoundingClientRect = () => ({ top: 10, height: 100 } as DOMRect)
+    preview.getBoundingClientRect = () => ({ top: y, height: 20 } as DOMRect)
+    Object.defineProperty(host, 'offsetHeight', { value: 100 })
+    const plan = [item('(1.1)', 'inkchapter', true)]
+    adapter.reconcile(plan)
+    const label = host.querySelector<HTMLElement>('[data-inkchapter-formula-number]')!
+    expect(parseFloat(label.style.top)).toBeCloseTo(80.333, 2)
+    label.style.top = '80.3333px'
+    const mutations = new MutationObserver(() => {})
+    mutations.observe(host, { subtree: true, childList: true, attributes: true })
+    expect(adapter.reconcile(plan).noOpCount).toBe(1)
+    expect(mutations.takeRecords()).toHaveLength(0)
+    y -= 30
+    adapter.reconcile(plan)
+    expect(parseFloat(label.style.top)).toBeCloseTo(50.333, 2)
+    expect(mutations.takeRecords().map(record => record.attributeName)).toEqual(['style'])
+    mutations.disconnect()
   })
 
   it('keeps one independent decoration after a MathJax rerender', () => {

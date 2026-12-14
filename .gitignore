@@ -21,6 +21,11 @@ plugin.zip
 *.tmp
 *.tsbuildinfo
 coverage/
+/.vite/
+/.vitest/
+/test-results/
+/playwright-report/
+/npm-debug.log*
 
 # one-off diagnostics / historical audit artifacts
 scripts/diag/

@@ -179,6 +179,13 @@ export class ObjectNumberPersistenceService {
     return this.lastResult
   }
 
+  private sourceConfigs(settings: ObjectNumberPersistenceSettings): ObjectNumberingConfigs {
+    const configs = this.deps.getObjectNumberingConfigs()
+    if (!settings.codeOnly) return { ...configs, formula: { ...configs.formula, enabled: false } }
+    return { code: configs.code, figure: { ...configs.figure, enabled: false },
+      table: { ...configs.table, enabled: false }, formula: { ...configs.formula, enabled: false } }
+  }
+
   /** R10 combined-save transaction: record the final Markdown written once. */
   markCommitted(markdown: string): void {
     this.lastWrittenHash = hashMarkdown(markdown)
@@ -196,7 +203,7 @@ export class ObjectNumberPersistenceService {
     return planObjectNumberPersistence(markdown, {
       mode: modeOverride ?? settings.storageMode,
       policy: policyOverride ?? settings.existingCaptionPolicy,
-      configs: this.deps.getObjectNumberingConfigs(),
+      configs: this.sourceConfigs(settings),
       headingSettings: this.deps.getHeadingSettings(),
       overrideEntries: overrides.entries,
       counterPolicy: overrides.counterPolicy,
@@ -307,7 +314,7 @@ export class ObjectNumberPersistenceService {
     const plan = planObjectNumberPersistence(markdown, {
       mode: 'source',
       policy: settings.existingCaptionPolicy,
-      configs: this.deps.getObjectNumberingConfigs(),
+      configs: this.sourceConfigs(settings),
       headingSettings: this.deps.getHeadingSettings(),
       overrideEntries: overrides.entries,
       counterPolicy: overrides.counterPolicy,
@@ -352,11 +359,7 @@ export class ObjectNumberPersistenceService {
    * heading numbers are materialised first, then figure/table/code/formula
    * captions on top of that copy.
    */
-  exportNumberedMarkdown(): ObjectNumberExportResult {
-    const markdown = this.deps.getMarkdown()
-    if (markdown == null) {
-      return { ...this.skipped('command-object-export', 'NO_MARKDOWN', '无法读取当前文档'), markdown: null, fileName: null }
-    }
+  materializeNumberedMarkdown(markdown: string) {
     const overrides = this.deps.getSourceOverrideEntries()
     // §18 — the export copy fills MISSING numbers and preserves REAL source
     // numbers. It never silently repairs a wrong number the user has not fixed.
@@ -368,14 +371,23 @@ export class ObjectNumberPersistenceService {
       adaptiveDocumentStyle: this.deps.shouldUseAdaptiveDocumentStyle?.() === true,
     })
     const objectPlan = planObjectNumberPersistence(headingPlan.nextMarkdown, {
-      mode: 'source',
+      mode: 'export',
       policy: 'preserve',
       configs: this.deps.getObjectNumberingConfigs(),
       headingSettings: this.deps.getHeadingSettings(),
       overrideEntries: overrides.entries,
       counterPolicy: overrides.counterPolicy,
-      ownership: getObjectDocumentOwnership(this.getConfig(), this.deps.getDocumentKey()),
+      // A copy preserves existing source numbers, even if the owner is known.
     })
+    return { headingPlan, objectPlan }
+  }
+
+  exportNumberedMarkdown(): ObjectNumberExportResult {
+    const markdown = this.deps.getMarkdown()
+    if (markdown == null) {
+      return { ...this.skipped('command-object-export', 'NO_MARKDOWN', '无法读取当前文档'), markdown: null, fileName: null }
+    }
+    const { headingPlan, objectPlan } = this.materializeNumberedMarkdown(markdown)
     const fileName = this.resolveExportFileName()
     const written = this.deps.writeExportFile?.(fileName, objectPlan.nextMarkdown) ?? null
     if (written == null) {
@@ -415,18 +427,19 @@ export class ObjectNumberPersistenceService {
     const settings = this.getSettings()
     const mode = modeOverride ?? settings.storageMode
     if (mode !== 'source') return this.skipped(reason, 'NOT_SOURCE_MODE', '当前存储模式不写入源码')
-    if (!this.isAnyKindEnabled()) return this.skipped(reason, 'NUMBERING_DISABLED', '图/表/代码/公式编号均已关闭，源码保持不变')
+    if (!this.isAnyKindEnabled()) return this.skipped(reason, 'NUMBERING_DISABLED', '图表与代码编号均已关闭，源码保持不变')
 
     const overrides = this.deps.getSourceOverrideEntries()
     const documentKey = this.deps.getDocumentKey()
     const plan = planObjectNumberPersistence(markdown, {
       mode: 'source',
       policy: settings.existingCaptionPolicy,
-      configs: this.deps.getObjectNumberingConfigs(),
+      configs: this.sourceConfigs(settings),
       headingSettings: this.deps.getHeadingSettings(),
       overrideEntries: overrides.entries,
       counterPolicy: overrides.counterPolicy,
       ownership: getObjectDocumentOwnership(this.getConfig(), documentKey),
+      maintainManaged: ['save-object', 'auto-edit-object', 'auto-structure-stale-repair', 'command-write-object-source'].includes(reason),
       removeDuplicateCaptions: false,
     })
     const commitOwnership = (verifiedMarkdown: string) => {
@@ -460,7 +473,6 @@ export class ObjectNumberPersistenceService {
         nextMarkdown: plan.nextMarkdown,
         commitOwnership,
       }
-      this.lastResult = result
       return result
     }
     if (!this.writeMarkdown(plan.nextMarkdown)) {
@@ -485,7 +497,7 @@ export class ObjectNumberPersistenceService {
   // ── internals ──────────────────────────────────────────
 
   private isAnyKindEnabled(): boolean {
-    const configs = this.deps.getObjectNumberingConfigs()
+    const configs = this.sourceConfigs(this.getSettings())
     return Object.values(configs).some(config => config.enabled === true)
   }
 

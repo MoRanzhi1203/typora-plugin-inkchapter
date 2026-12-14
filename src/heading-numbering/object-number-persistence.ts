@@ -52,6 +52,8 @@ export interface ObjectNumberOwnershipRecord {
 }
 
 export interface ObjectNumberPersistenceSettings {
+  /** New installations authorize code only, independent of figure/table display. */
+  codeOnly?: boolean
   storageMode: ObjectNumberStorageMode
   existingCaptionPolicy: ObjectCaptionPolicy
   syncTiming: ObjectNumberSyncTiming
@@ -304,6 +306,7 @@ export function parseCaptionLine(
   raw: string,
   configuredPrefix?: string,
 ): { prefix: string; numberText: string; title: string } | null {
+  if (/^(?: {4}| {0,3}\t)/.test(raw)) return null
   const text = raw.trim()
   if (kind === 'formula') {
     const match = FORMULA_NUMBER_LINE.exec(text)
@@ -716,6 +719,7 @@ export interface ObjectNumberPlanOptions {
   /** Remove command: delete ONLY captions recorded as plugin-managed. */
   removeManagedOnly?: boolean
   /** Remove duplicate captions while syncing. */
+  maintainManaged?: boolean
   removeDuplicateCaptions?: boolean
   now?: number
 }
@@ -742,6 +746,13 @@ export function planObjectNumberPersistence(
   )
   const lines = markdown.split(/\r\n|\n/)
   const captionResolutions = resolveObjectCaptions(lines, detected.objects, options.configs)
+  const codeClaims = new Map<string, number>()
+  for (const [i, object] of detected.objects.entries()) {
+    const number = captionResolutions[i]?.caption?.numberText
+    if (object.kind !== 'code' || !number) continue
+    const key = object.contentSignature + ':' + canonicalNumberLabel(number)
+    codeClaims.set(key, (codeClaims.get(key) ?? 0) + 1)
+  }
   const counters = new Map<string, number>()
   const identityOccurrences = new Map<string, number>()
   // R12: canonical semantic state index for explicit scope resolution.
@@ -788,12 +799,16 @@ export function planObjectNumberPersistence(
 
     const previous = resolveObjectOwnershipRecord(options.ownership, identity, object.kind, title, caption?.numberText ?? '')
     const managed = isManagedObjectCaption(caption, previous)
+      && (object.kind !== 'code' || codeClaims.get(object.contentSignature + ':' + canonicalNumberLabel(caption!.numberText)) === 1)
       && (caption?.placement !== 'tag' || (previous?.identity === identity && previous.ownership === 'inkchapter'
         && previous.numberText === caption.numberText))
     const label = expected?.label ?? ''
     const expectedNumber = expected?.numberText ?? ''
 
-    const kindEnabled = config.enabled === true
+    // Formula source, including historical tags and standalone numbers, is
+    // read-only even for explicit adoption, replacement and cleanup commands.
+    const kindEnabled = config.enabled === true && (object.kind !== 'formula'
+      || (options.mode === 'export' && !caption && !options.removeManagedOnly))
 
     const chapterMismatch = caption != null && expected != null && isChapterMismatch(caption.numberText, expected)
     if (chapterMismatch) stats.chapterMismatch++
@@ -873,7 +888,7 @@ export function planObjectNumberPersistence(
     edits,
     nextMarkdown,
     changed: edits.length > 0,
-    writable: options.mode === 'source' && Object.values(options.configs).some(c => c.enabled === true),
+    writable: options.mode === 'source' && (options.configs.code.enabled || options.configs.figure.enabled || options.configs.table.enabled),
     ownership,
     stats,
   }
@@ -934,15 +949,13 @@ function decideObjectAction(input: DecideObjectInput): DecideObjectResult {
 
   // Remove command: only plugin-managed captions disappear.
   if (options.removeManagedOnly) {
-    if (caption && managed) {
+    if (caption && managed && (object.kind !== 'code' || previous?.ownership === 'inkchapter')) {
       entry.ownership = 'none'
       entry.action = 'remove'
       entry.after = null
-      if (caption.placement === 'tag') {
-        const tag = legacyTag(caption.raw)!
-        const after = caption.raw.slice(0, tag.start) + caption.raw.slice(tag.end)
-        entry.after = after
-        return { entry: finalizeEntry(entry, input), replacement: { line: caption.line, after } }
+      if (object.kind === 'code' && caption.title) {
+        entry.after = caption.title
+        return { entry: finalizeEntry(entry, input), replacement: { line: caption.line, after: caption.title } }
       }
       const removal = planCaptionRemoval(input.lines, caption, [])
       return { entry: finalizeEntry(entry, input), ...removal }
@@ -953,7 +966,7 @@ function decideObjectAction(input: DecideObjectInput): DecideObjectResult {
   }
 
   // Render layer / detect-only: never write the source.
-  if (options.mode !== 'source' || options.policy === 'detect-only') {
+  if (options.mode === 'render' || options.policy === 'detect-only') {
     entry.ownership = previous?.ownership ?? (caption ? 'user-preserved' : 'none')
     entry.action = 'preserve'
     return { entry: finalizeEntry(entry, input) }
@@ -967,7 +980,7 @@ function decideObjectAction(input: DecideObjectInput): DecideObjectResult {
   }
 
   // ── preserve policy: never rewrite an existing caption ──
-  if (options.policy === 'preserve') {
+  if ((options.policy === 'preserve' || (object.kind === 'code' && options.maintainManaged)) && !managed) {
     if (caption) {
       entry.ownership = 'user-preserved'
       entry.action = 'preserve'
@@ -1072,13 +1085,20 @@ export function resolveObjectOwnershipRecord(
   if (numberText == null || numberText === '') return undefined
   const normalizedTitle = normalizeHeadingTitle(title)
   const target = canonicalNumberLabel(numberText)
+  let match: ObjectNumberOwnershipRecord | undefined
   for (const record of Object.values(ownership)) {
     if (record.kind !== kind) continue
     if (record.ownership !== 'inkchapter' && record.ownership !== 'adopted') continue
     if (canonicalNumberLabel(record.numberText) !== target) continue
-    if (normalizeHeadingTitle(record.title) === normalizedTitle) return record
+    // A title and number alone are not proof: most code captions have no name.
+    if (kind === 'code') {
+      if (record.identity.split('|')[1] !== identity.split('|')[1]) continue
+      if (record.identity.split('#').pop() !== identity.split('#').pop()) continue
+    } else if (normalizeHeadingTitle(record.title) !== normalizedTitle) continue
+    if (match) return undefined
+    match = record
   }
-  return undefined
+  return match
 }
 
 // ── Insertion / removal planning ─────────────────────────

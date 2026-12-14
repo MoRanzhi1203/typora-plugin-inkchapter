@@ -3,9 +3,8 @@
  *
  * Migrates legacy `{ enabled, position, prefix, numbering: 'continuous' }`
  * per-type caption settings into the V2 `ObjectNumberingConfig` shape without
- * losing any user value. Formula is added with `enabled=false` /
- * `formulaMode='typora-native'` so upgrading never produces a second formula
- * number next to Typora's native one.
+ * losing effective rules. Formula presentation is coordinated internally;
+ * historical write permissions and implementation preferences are not copied.
  */
 
 import {
@@ -73,7 +72,6 @@ export function migrateObjectNumberingConfig(
   const template = typeof r.template === 'string' && r.template.trim() !== '' ? r.template : base.template
   const resetHeadingLevel = r.resetHeadingLevel === 1 || r.resetHeadingLevel === 2 || r.resetHeadingLevel === 3 ? (r.resetHeadingLevel as 1 | 2 | 3) : base.resetHeadingLevel
   const customExpression = typeof r.customExpression === 'string' ? r.customExpression : base.customExpression
-  const formulaMode = r.formulaMode === 'inkchapter' ? 'inkchapter' : (r.formulaMode === 'typora-native' ? 'typora-native' : base.formulaMode)
   const preset: ObjectNumberingPreset = isObjectNumberingPreset(r.preset)
     ? r.preset
     : migrateLegacyTemplateToPreset(template, type === 'formula' ? 'formula' : undefined)
@@ -84,7 +82,7 @@ export function migrateObjectNumberingConfig(
   return {
     enabled,
     prefix,
-    position: asPosition(r.position, base.position),
+    position: type === 'formula' ? 'right' : asPosition(r.position, base.position),
     numberingMode,
     numberStyle,
     startAt,
@@ -94,7 +92,7 @@ export function migrateObjectNumberingConfig(
     customExpression,
     preset,
     ...(scope ? { scope } : {}),
-    ...(type === 'formula' ? { formulaMode } : {}),
+    ...(type === 'formula' ? { formulaMode: 'inkchapter' as const } : {}),
   }
 }
 

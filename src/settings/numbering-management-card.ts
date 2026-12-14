@@ -40,12 +40,12 @@ export interface NumberingManagementCardDeps {
 
 const STORAGE_OPTIONS: Array<{ value: HeadingNumberStorageMode; label: string; hint: string }> = [
   { value: 'render', label: '渲染层编号', hint: '只在正文与大纲显示，不写入 Markdown' },
-  { value: 'source', label: '源码持久化', hint: '编号写入标题文本，仅供参考与导出' },
+  { value: 'source', label: '源码持久化', hint: '同步并保存后，直接分享 Markdown 即可看到编号' },
   { value: 'export', label: '导出时固化', hint: '编辑时不写入，导出副本带编号' },
 ]
 
 const POLICY_OPTIONS: Array<{ value: ExistingHeadingNumberPolicy; label: string; hint: string }> = [
-  { value: 'adaptive', label: '自适应编号（推荐）', hint: '自动识别并接管已有编号，补全缺失编号，避免重复' },
+  { value: 'adaptive', label: '自适应编号（推荐）', hint: '识别已有编号，补全缺号；接管前保留原编号' },
   { value: 'adopt', label: '接管并同步', hint: '确认的旧编号纳入墨章管理并重算' },
   { value: 'replace', label: '移除并重新生成', hint: '移除已确认旧编号，按当前方案重算' },
   { value: 'preserve', label: '保留且不叠加', hint: '保留已有编号，墨章不再投影' },
@@ -96,7 +96,7 @@ export function renderNumberingManagementCard(deps: NumberingManagementCardDeps)
   card.appendChild(header)
   const title = document.createElement('div')
   title.className = 'inkchapter-card-title'
-  title.textContent = '编号写入与同步'
+  title.textContent = '标题编号 · 高级设置'
   header.appendChild(title)
 
   const body = document.createElement('div')
@@ -105,8 +105,28 @@ export function renderNumberingManagementCard(deps: NumberingManagementCardDeps)
 
   const note = document.createElement('div')
   note.style.cssText = 'font-size:12px;color:#777;line-height:1.6;'
-  note.textContent = '三种存储模式共享同一套编号计算结果：正文、大纲、导出与诊断始终只显示一套编号。'
+  note.textContent = settings.storageMode === 'source' && settings.syncTiming === 'save'
+    ? '正常保存后，标题编号随 Markdown 文件保存，可直接分享。'
+    : currentHint(settings)
   body.appendChild(note)
+  const config = persistence.getConfig()
+  const documentKey = persistence.getDocumentKey()
+  const origin = documentKey ? config.documentOrigins?.[documentKey] : undefined
+  const override = documentKey ? config.documentOverrides[documentKey] : undefined
+  if (documentKey && (origin === 'UNKNOWN_ORIGIN' || (config.globalOrigin === 'UNKNOWN_ORIGIN'
+    && (!override?.storageMode || !override.syncTiming) && settings.storageMode !== 'export'))) {
+    const choice = document.createElement('div')
+    choice.textContent = '旧版保存偏好来源不明。仅对当前文档：'
+    body.appendChild(choice)
+    addButton(choice, '保存时写入标题编号', () => {
+      persistence.setSettings({ storageMode: 'source', syncTiming: 'save' }, 'document')
+      deps.rerender?.()
+    })
+    addButton(choice, '保留当前方式', () => {
+      persistence.setSettings({ storageMode: settings.storageMode, syncTiming: settings.syncTiming }, 'document')
+      deps.rerender?.()
+    })
+  }
 
   // ── controls ────────────────────────────────────────
   const controls = document.createElement('div')
@@ -131,15 +151,11 @@ export function renderNumberingManagementCard(deps: NumberingManagementCardDeps)
   })
   // R132 — adaptive already adopts a reliable source number by contract; this
   // switch only coordinates legacy / external number sources.
-  addCheckbox(controls, '与外部/历史编号来源去重（adaptive 已默认接管源码编号）', settings.dedupeProjectedNumbers, checked => {
+  addCheckbox(controls, '与外部和历史编号去重', settings.dedupeProjectedNumbers, checked => {
     persistence.setSettings({ dedupeProjectedNumbers: checked }, 'document')
     deps.rerender?.()
   })
 
-  const hint = document.createElement('div')
-  hint.style.cssText = 'font-size:11px;color:#888;'
-  hint.textContent = currentHint(settings)
-  body.appendChild(hint)
 
   // R09 — current state at a glance (mode / policy / managed / conflicts).
   const summaryEl = document.createElement('div')
@@ -210,7 +226,7 @@ export function renderNumberingManagementCard(deps: NumberingManagementCardDeps)
     refreshStatus()
   })
   addButton(actions, '导出带编号的 Markdown', () => {
-    const result = persistence.exportNumberedMarkdown()
+    const result = (deps.objectPersistence ?? persistence).exportNumberedMarkdown()
     status.textContent = result.ok
       ? (result.detail ?? '已导出编号副本')
       : (result.detail ?? '导出失败')
@@ -246,7 +262,7 @@ export function renderNumberingManagementCard(deps: NumberingManagementCardDeps)
 
 const OBJECT_STORAGE_OPTIONS: Array<{ value: ObjectNumberStorageMode; label: string; hint: string }> = [
   { value: 'render', label: '渲染层编号', hint: '题注只由墨章显示，不写入 Markdown' },
-  { value: 'source', label: '源码持久化', hint: '图/表/代码/公式题注写入 Markdown，可脱离插件阅读' },
+  { value: 'source', label: '源码持久化', hint: '图表与代码题注写入 Markdown，可脱离插件阅读' },
   { value: 'export', label: '导出时固化', hint: '编辑时不写入，导出副本带完整编号' },
 ]
 
@@ -259,7 +275,7 @@ const OBJECT_POLICY_OPTIONS: Array<{ value: ObjectCaptionPolicy; label: string; 
 
 const OBJECT_TIMING_OPTIONS: Array<{ value: ObjectNumberSyncTiming; label: string; hint: string }> = [
   { value: 'manual', label: '手动同步', hint: '只在执行命令时写入' },
-  { value: 'edit', label: '编辑后自动同步', hint: '图表代码公式结构变化时自动同步' },
+  { value: 'edit', label: '编辑后自动同步', hint: '图表与代码结构变化时自动同步' },
   { value: 'save', label: '保存时同步', hint: '保存文档前统一写入' },
 ]
 
@@ -296,7 +312,7 @@ function renderObjectNumberSection(
   card.appendChild(header)
   const title = document.createElement('div')
   title.className = 'inkchapter-card-title'
-  title.textContent = '图表代码公式编号'
+  title.textContent = '图表与代码编号 · 高级设置'
   header.appendChild(title)
 
   const body = document.createElement('div')
@@ -305,7 +321,7 @@ function renderObjectNumberSection(
 
   const note = document.createElement('div')
   note.style.cssText = 'font-size:12px;color:#777;line-height:1.6;'
-  note.textContent = '图、表、代码块与公式共用同一套章节编号结果。写入源码后，即使不安装墨章也能在 Markdown 中看到完整编号与题注。'
+  note.textContent = '图片、表格和代码块分别计数。源码题注随 Markdown 保存，可直接分享。'
   body.appendChild(note)
 
   const settings = service.getSettings()
@@ -319,6 +335,10 @@ function renderObjectNumberSection(
   })
   addSelect(controls, '已有题注处理', OBJECT_POLICY_OPTIONS, settings.existingCaptionPolicy, value => {
     service.setSettings({ existingCaptionPolicy: value as ObjectCaptionPolicy }, 'document')
+    deps.rerender?.()
+  })
+  addCheckbox(controls, '仅同步代码块题注', settings.codeOnly === true, checked => {
+    service.setSettings({ codeOnly: checked }, 'document')
     deps.rerender?.()
   })
   addSelect(controls, '同步时机', OBJECT_TIMING_OPTIONS, settings.syncTiming, value => {
@@ -337,7 +357,7 @@ function renderObjectNumberSection(
       const policy = OBJECT_POLICY_LABEL[summary.policy]
       const timing = OBJECT_TIMING_LABEL[summary.syncTiming]
       const unmanaged = Math.max(0, summary.captionedCount - summary.managedCount)
-      summaryEl.textContent = `${mode} · ${policy} · ${timing} · 图 ${summary.objectsByKind.figure} / 表 ${summary.objectsByKind.table} / 代码 ${summary.objectsByKind.code} / 公式 ${summary.objectsByKind.formula} · 已写题注 ${summary.captionedCount} · 未接管 ${unmanaged} · 章节不一致 ${summary.chapterMismatchCount} · 重复题注 ${summary.duplicateCaptionCount}`
+      summaryEl.textContent = `${mode} · ${policy} · ${timing} · 图 ${summary.objectsByKind.figure} / 表 ${summary.objectsByKind.table} / 代码 ${summary.objectsByKind.code} · 已写题注 ${summary.captionedCount} · 未接管 ${unmanaged} · 章节不一致 ${summary.chapterMismatchCount} · 重复题注 ${summary.duplicateCaptionCount}`
     } catch {
       summaryEl.textContent = ''
     }
@@ -374,11 +394,6 @@ function renderObjectNumberSection(
   })
   addButton(actions, '移除墨章编号', () => {
     status.textContent = describe(service.removeManagedCaptions())
-    refreshStatus()
-  })
-  addButton(actions, '导出带编号副本', () => {
-    const result = service.exportNumberedMarkdown()
-    status.textContent = result.ok ? (result.detail ?? '已导出带编号副本') : (result.detail ?? '导出失败')
     refreshStatus()
   })
 }
@@ -478,7 +493,9 @@ function currentHint(settings: NumberingPersistenceSettings): string {
   if (settings.storageMode === 'export') {
     return '当前：导出时固化。编辑阶段继续使用渲染层编号，导出命令生成带编号副本。'
   }
-  return '当前：源码持久化。编号写入标题文本，关闭插件后仍可见；渲染层不再叠加。'
+  if (settings.existingNumberPolicy === 'detect-only') return '只检测：不会自动写入编号。'
+  return settings.syncTiming === 'save' ? '正常保存和自动保存时写入编号，保存后可直接分享 Markdown。'
+    : settings.syncTiming === 'edit' ? '编辑稳定后更新源码，保存后可直接分享。' : '仅主动同步时写入编号，随后请保存文件。'
 }
 
 function describeResult(status: string, detail: string | undefined): string {

@@ -66,7 +66,7 @@ describe('UI-OVERLAY-1 mount once', () => {
     mountHost()
     expect(document.querySelectorAll('.inkchapter-doc-toolbar')).toHaveLength(1)
     expect(document.querySelectorAll('.inkchapter-doc-navigator')).toHaveLength(1)
-    expect(document.querySelectorAll('.inkchapter-doc-drawer')).toHaveLength(1)
+    expect(document.querySelectorAll('.inkchapter-doc-expand__panel')).toHaveLength(1)
     expect(document.querySelectorAll('.inkchapter-doc-toolbar__btn--diag')).toHaveLength(1)
     expect(document.querySelectorAll('.inkchapter-doc-toolbar__btn--lock')).toHaveLength(1)
     expect(document.querySelectorAll('.inkchapter-doc-navigator__btn')).toHaveLength(2)
@@ -81,7 +81,7 @@ describe('UI-OVERLAY-2 switch documents repeatedly', () => {
     h.bindDocument()
     expect(document.querySelectorAll('.inkchapter-doc-toolbar')).toHaveLength(1)
     expect(document.querySelectorAll('.inkchapter-doc-navigator')).toHaveLength(1)
-    expect(document.querySelectorAll('.inkchapter-doc-drawer')).toHaveLength(1)
+    expect(document.querySelectorAll('.inkchapter-doc-expand__panel')).toHaveLength(1)
   })
 })
 
@@ -115,16 +115,19 @@ describe('UI-OVERLAY-4 drawer open/close does not touch document content', () =>
     // V5.2 — 展开即诊断列表，不再有「详情」过渡按钮，也不打开旧诊断浮窗。
     expect(panel.textContent).not.toContain('详情')
     expect(panel.textContent).not.toContain('返回')
-    expect(panel.querySelector('.inkchapter-doc-expand__list')).not.toBeNull()
-    expect(document.querySelector('.inkchapter-doc-drawer')!.getAttribute('style')).toContain('display: none')
+    expect(panel.querySelector('.inkchapter-doc-drawer__list')).not.toBeNull()
+    expect(document.querySelector('.inkchapter-doc-drawer')).toBeNull()
+    expect(panel.hidden).toBe(false)
     expect(write.innerHTML).toBe(before) // zero Markdown mutation
 
     ;(h as unknown as { openDrawer(filter: string): void }).openDrawer('all')
-    expect(document.querySelector('.inkchapter-doc-drawer')!.getAttribute('style')).toContain('display: flex')
+    expect(document.querySelector('.inkchapter-doc-expand__panel')).toBe(panel)
+    expect(document.querySelectorAll('.inkchapter-doc-expand__diagnostics')).toHaveLength(1)
+    expect(document.querySelector('.inkchapter-doc-drawer')).toBeNull()
     expect(write.innerHTML).toBe(before)
     const closeBtn = document.querySelector<HTMLButtonElement>('.inkchapter-doc-drawer__action--close')!
     closeBtn.click()
-    expect(document.querySelector('.inkchapter-doc-drawer')!.getAttribute('style')).toContain('display: none')
+    expect(document.querySelector('.inkchapter-doc-expand__panel')!.hasAttribute('hidden')).toBe(true)
     expect(write.innerHTML).toBe(before)
   })
 })
@@ -251,17 +254,18 @@ describe('V1.1 problems control (PC) — one shell, real segments, plain counts'
 })
 
 describe('V1.1 diagnostics header + flat rows (DH/DI)', () => {
-  it('DH1/2/6: icon-only refresh/close; hint tab hidden at 0; no standalone locate', () => {
+  it('DH1/2/6: one refresh and close; hint tab counts zero; no standalone locate', () => {
     mountHost()
     injectSnapshot(host!, [makeDiag('warning', 'w1', '警告一'), makeDiag('warning', 'w2', '警告二')])
-    const refresh = document.querySelector<HTMLButtonElement>('.inkchapter-doc-drawer__action--refresh')
+    host!['openDrawer']()
+    const refresh = document.querySelector<HTMLButtonElement>('[aria-label="重新检测"]')
     const close = document.querySelector<HTMLButtonElement>('.inkchapter-doc-drawer__action--close')
     expect(refresh).toBeTruthy()
     expect(close).toBeTruthy()
     expect(refresh?.textContent).toBe('') // icon-only, aria-label carries semantics
     expect(close?.textContent).toBe('')
-    expect(refresh?.getAttribute('aria-label')).toBe('重新检查文档')
-    expect(document.querySelector('.inkchapter-doc-drawer__filter-tab[data-filter="info"]')).toBeNull()
+    expect(refresh?.getAttribute('aria-label')).toBe('重新检测')
+    expect(document.querySelector('.inkchapter-doc-drawer__filter-tab[data-filter="info"]')?.textContent).toContain('0')
     expect(document.querySelectorAll('.inkchapter-doc-drawer__item[data-diagnostic-id]')).toHaveLength(2)
     expect(document.querySelectorAll('.inkchapter-doc-drawer__item-locate')).toHaveLength(0)
   })

@@ -13,7 +13,12 @@ import type {
   NumberingPersistenceSettings,
 } from './heading-number-persistence'
 
+type PersistenceOrigin = 'NEW_DEFAULT' | 'LEGACY_DEFAULT' | 'EXPLICIT_USER_SETTING' | 'DOCUMENT_OVERRIDE' | 'INHERITED_SETTING' | 'UNKNOWN_ORIGIN'
+
 export interface NumberingPersistenceConfig {
+  persistenceRevision?: 2
+  globalOrigin?: PersistenceOrigin
+  documentOrigins?: Record<string, PersistenceOrigin>
   schemaVersion: 1
   global: NumberingPersistenceSettings
   /** Per-document partial overrides (keyed by document key). */
@@ -58,6 +63,9 @@ const OWNERSHIPS = new Set(['inkchapter', 'adopted', 'user-preserved', 'unresolv
 
 export function createDefaultNumberingPersistenceConfig(): NumberingPersistenceConfig {
   return {
+    persistenceRevision: 2,
+    globalOrigin: 'NEW_DEFAULT',
+    documentOrigins: {},
     schemaVersion: 1,
     global: { ...DEFAULT_NUMBERING_PERSISTENCE_SETTINGS },
     documentOverrides: {},
@@ -69,10 +77,32 @@ export function createDefaultNumberingPersistenceConfig(): NumberingPersistenceC
 export function normalizeNumberingPersistenceConfig(raw: unknown): NumberingPersistenceConfig {
   const value = (raw ?? {}) as Partial<NumberingPersistenceConfig>
   const global = normalizeSettings(value.global)
+  const legacyPair = global.storageMode === 'render' && global.syncTiming === 'manual'
+  // A populated v1 store is not proof of a user choice or of a factory default.
+  const globalOrigin: PersistenceOrigin = value.globalOrigin === 'EXPLICIT_USER_SETTING'
+    ? 'EXPLICIT_USER_SETTING'
+    : value.globalOrigin === 'LEGACY_DEFAULT' || !value.global?.storageMode && raw != null
+      ? 'LEGACY_DEFAULT'
+      : legacyPair ? 'UNKNOWN_ORIGIN' : value.globalOrigin ?? (raw == null ? 'NEW_DEFAULT' : 'EXPLICIT_USER_SETTING')
+  if (legacyPair && globalOrigin === 'LEGACY_DEFAULT') {
+    global.storageMode = 'source'
+    global.syncTiming = 'save'
+  }
+  const documentOrigins: Record<string, PersistenceOrigin> = {}
   const documentOverrides: Record<string, Partial<NumberingPersistenceSettings>> = {}
   for (const [key, override] of Object.entries(value.documentOverrides ?? {})) {
     if (!key || override == null || typeof override !== 'object') continue
-    documentOverrides[key] = normalizePartialSettings(override)
+    const partial = normalizePartialSettings(override)
+    const origin = value.documentOrigins?.[key]
+    if (origin === 'INHERITED_SETTING' || origin === 'LEGACY_DEFAULT') {
+      delete partial.storageMode
+      delete partial.syncTiming
+    }
+    if (Object.keys(partial).length) {
+      documentOverrides[key] = partial
+      documentOrigins[key] = origin ?? (partial.storageMode === 'render' && partial.syncTiming === 'manual'
+        ? 'UNKNOWN_ORIGIN' : 'DOCUMENT_OVERRIDE')
+    }
   }
   const ownership: Record<string, Record<string, HeadingNumberOwnershipRecord>> = {}
   for (const [docKey, records] of Object.entries(value.ownership ?? {})) {
@@ -91,6 +121,9 @@ export function normalizeNumberingPersistenceConfig(raw: unknown): NumberingPers
     ownership[docKey] = normalized
   }
   return {
+    persistenceRevision: 2,
+    globalOrigin,
+    documentOrigins,
     schemaVersion: 1,
     global,
     documentOverrides,
@@ -182,7 +215,9 @@ export function withoutNumberingPersistenceDocumentOverride(
   if (!documentKey || normalized.documentOverrides[documentKey] == null) return normalized
   const documentOverrides = { ...normalized.documentOverrides }
   delete documentOverrides[documentKey]
-  return { ...normalized, documentOverrides }
+  const documentOrigins = { ...normalized.documentOrigins }
+  delete documentOrigins[documentKey]
+  return { ...normalized, documentOverrides, documentOrigins }
 }
 
 /**
@@ -200,9 +235,11 @@ export function withNumberingPersistenceSettings(
   // A user-driven write of the adaptive style is EXPLICIT; a default-filled
   // value never sets this flag.
   const explicitStyle = Object.prototype.hasOwnProperty.call(patch, 'adaptiveNumberingStyle')
+  const explicitMode = patch.storageMode !== undefined || patch.syncTiming !== undefined
   if (scope === 'document' && documentKey) {
     return {
       ...normalized,
+      ...(explicitMode ? { documentOrigins: { ...normalized.documentOrigins, [documentKey]: 'DOCUMENT_OVERRIDE' as const } } : {}),
       documentOverrides: {
         ...normalized.documentOverrides,
         [documentKey]: { ...(normalized.documentOverrides[documentKey] ?? {}), ...patch },
@@ -212,6 +249,7 @@ export function withNumberingPersistenceSettings(
   return {
     ...normalized,
     global: { ...normalized.global, ...patch },
+    ...(explicitMode ? { globalOrigin: 'EXPLICIT_USER_SETTING' as const } : {}),
     ...(explicitStyle ? { adaptiveNumberingStyleExplicit: true } : {}),
   }
 }

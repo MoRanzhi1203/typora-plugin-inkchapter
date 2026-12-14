@@ -206,7 +206,7 @@ describe('HeadingBadgeInteractionController', () => {
     mouse(h.item, 'pointerdown')
     mouse(h.item, 'pointerup')
     expect(h.locate).toHaveBeenCalledTimes(1)
-    expect(h.locate).toHaveBeenCalledWith('a')
+    expect(h.locate).toHaveBeenCalledWith('a', 'id:H2:idx:0')
     // 浏览器随后派发的合成 click 被 450ms 激活去重拦住。
     mouse(h.item, 'click')
     expect(h.locate).toHaveBeenCalledTimes(1)
@@ -239,7 +239,7 @@ describe('HeadingBadgeInteractionController', () => {
   it('键盘 Enter / Space 等价点击', () => {
     const h = setupHarness()
     key(h.item, 'Enter')
-    expect(h.locate).toHaveBeenCalledWith('a')
+    expect(h.locate).toHaveBeenCalledWith('a', 'id:H2:idx:0')
     vi.advanceTimersByTime(500)
     key(h.item, ' ')
     expect(h.locate).toHaveBeenCalledTimes(2)
@@ -249,7 +249,7 @@ describe('HeadingBadgeInteractionController', () => {
   it('+N 汇总：打开面板并临时聚焦该标题全部诊断，6 秒后自动结束', () => {
     const h = setupHarness()
     mouse(h.summary, 'click')
-    expect(h.locateFirst).toHaveBeenCalledWith(['a', 'b', 'c'])
+    expect(h.locateFirst).toHaveBeenCalledWith(['a', 'b', 'c'], 'id:H2:idx:0')
     expect(h.paint).toHaveBeenCalledTimes(1)
     expect([...h.paint.mock.calls[0][0]]).toEqual(['a', 'b', 'c'])
     expect(h.controller.isGroupFocusActive()).toBe(true)

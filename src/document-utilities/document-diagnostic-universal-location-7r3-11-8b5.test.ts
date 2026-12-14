@@ -414,7 +414,7 @@ describe('LOC — highlight + overlay locate interaction', () => {
     diagBtn!.click()
 
     const before = write.textContent
-    const drawer = document.querySelector('.inkchapter-doc-drawer') as HTMLElement
+    const drawer = document.querySelector('.inkchapter-doc-expand__panel') as HTMLElement
     // V1.1 — no standalone locate buttons; every row carries data-diagnostic-id.
     const locateButtons = Array.from(drawer.querySelectorAll<HTMLElement>('.inkchapter-doc-drawer__item[data-diagnostic-id]'))
     expect(locateButtons.length).toBeGreaterThan(0)

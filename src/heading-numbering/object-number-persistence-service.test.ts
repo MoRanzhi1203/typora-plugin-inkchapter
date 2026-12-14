@@ -45,9 +45,12 @@ interface Harness {
   exported: Array<{ fileName: string; content: string }>
 }
 
-function createHarness(initial: string): Harness {
+function createHarness(initial: string, fresh = false): Harness {
   const store: Record<string, unknown> = {
-    objectNumberingPersistence: createDefaultObjectNumberPersistenceConfig(),
+    objectNumberingPersistence: fresh ? createDefaultObjectNumberPersistenceConfig() : {
+      schemaVersion: 1, global: { storageMode: 'render', syncTiming: 'manual', existingCaptionPolicy: 'detect-only' },
+      documentOverrides: {}, ownership: {},
+    },
   }
   const settings = {
     get: (key: string) => store[key],
@@ -122,6 +125,15 @@ function createHarness(initial: string): Harness {
 const BASE = ['# 文档', '## 第一章', '', '![示例图片](assets/example.png)'].join('\n')
 
 describe('R10 object number persistence service', () => {
+  it('a fresh save authorizes code only and does not replace user captions', () => {
+    const h = createHarness('# Book\n## Body\n\n![](pic.png)\n\n```js\n1\n```\n\ntext\n\nListing 9-9 User\n\n~~~\n2\n~~~', true)
+    h.fireSave()
+    expect(h.markdown()).toContain('代码 1-1\n\n```js')
+    expect(h.markdown()).toContain('Listing 9-9 User')
+    expect(h.markdown()).not.toContain('图 1-1')
+    h.fireSave()
+    expect(h.writes).toHaveLength(1)
+  })
   beforeEach(() => { vi.useFakeTimers() })
   afterEach(() => { vi.useRealTimers() })
 
@@ -145,7 +157,7 @@ describe('R10 object number persistence service', () => {
     expect(result.detail).toContain('NOT_SOURCE_MODE')
   })
 
-  it('writes figure + table + code + formula captions in one pass', () => {
+  it('writes figure + table + code in one pass and numbers math only in the copy', () => {
     const md = [
       '# 文档',
       '## 第一章',
@@ -170,7 +182,9 @@ describe('R10 object number persistence service', () => {
     expect(out).toContain('图 1-1')
     expect(out).toContain('表 1-1')
     expect(out).toContain('代码 1-1')
-    expect(out).toContain('（1-1）')
+    expect(out).not.toContain('（1-1）')
+    expect(out.endsWith('$$\nE=mc^2\n$$')).toBe(true)
+    expect(harness.service.materializeNumberedMarkdown(out).objectPlan.nextMarkdown).toContain('（1-1）')
   })
 
   it('auto-syncs on edit only when the object structure changes', () => {
@@ -266,7 +280,7 @@ describe('R11 structure-change stale source number repair', () => {
     vi.useRealTimers()
   })
 
-  it('requires explicit sync after a structure change in manual mode', () => {
+  it('protects standalone formula labels even on explicit manual sync', () => {
     const harness = createHarness(FORMULA_DOC)
     harness.service.setSettings({ storageMode: 'source', existingCaptionPolicy: 'adopt', syncTiming: 'manual' })
     vi.useFakeTimers()
@@ -275,9 +289,8 @@ describe('R11 structure-change stale source number repair', () => {
     expect(harness.writes).toEqual([])
     expect(harness.markdown()).toBe(FORMULA_DOC)
     harness.service.runSync('command-object-resync', 'source')
-    expect(harness.writes.length).toBe(1)
-    expect(harness.markdown()).not.toContain('（9-9）')
-    expect(harness.markdown()).toContain('（1-1）')
+    expect(harness.writes).toEqual([])
+    expect(harness.markdown()).toBe(FORMULA_DOC)
   })
 
   it('does not auto-repair under detect-only / preserve policies', () => {
@@ -301,16 +314,17 @@ describe('R11 structure-change stale source number repair', () => {
     expect(harness.writes.length).toBe(0)
   })
 
-  it('does not re-write when the buffer already matches the last repair', () => {
+  it('does not auto-repair a standalone formula label after repeated edits', () => {
     const harness = createHarness(FORMULA_DOC)
     harness.service.setSettings({ storageMode: 'source', existingCaptionPolicy: 'adopt', syncTiming: 'edit' })
     vi.useFakeTimers()
     harness.fireStructure()
     vi.advanceTimersByTime(500)
-    expect(harness.writes.length).toBe(1)
+    expect(harness.writes).toEqual([])
     harness.fireStructure()
     vi.advanceTimersByTime(500)
-    expect(harness.writes.length).toBe(1)
+    expect(harness.writes).toEqual([])
+    expect(harness.markdown()).toBe(FORMULA_DOC)
   })
 })
 

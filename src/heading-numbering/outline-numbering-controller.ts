@@ -1,3 +1,4 @@
+import { outlineDiagnosticByElement } from '../document-utilities/document-diagnostic-outline-projection-v514-r2'
 /**
  * Outline Numbering Controller v5 — relaxed root detection, host observer with attributes.
  *
@@ -850,6 +851,7 @@ export class OutlineNumberingController {
     this.isApplyingOutlineDiagnosticProjection = true
     try {
       for (const { element } of this.appliedOutlineDiagnostics.values()) {
+        outlineDiagnosticByElement.delete(element)
         for (const c of this.outlineDiagnosticClassNames(element)) element.classList.remove(c)
       }
     } finally {
@@ -892,6 +894,7 @@ export class OutlineNumberingController {
         const prev = severityByElement.get(element)
         if (prev == null || severityRankOf[p.severity] > severityRankOf[prev]) {
           severityByElement.set(element, p.severity)
+          outlineDiagnosticByElement.set(element, p)
         }
         if (p.active) activeByElement.set(element, true)
       }
@@ -908,6 +911,7 @@ export class OutlineNumberingController {
       // remove: previously applied but no longer desired / disconnected
       for (const [key, applied] of [...this.appliedOutlineDiagnostics]) {
         if (!desiredByElement.has(applied.element) || !applied.element.isConnected) {
+          outlineDiagnosticByElement.delete(applied.element)
           for (const c of this.outlineDiagnosticClassNames(applied.element)) applied.element.classList.remove(c)
           this.appliedOutlineDiagnostics.delete(key)
         }

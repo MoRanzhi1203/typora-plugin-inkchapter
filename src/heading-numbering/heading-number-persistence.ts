@@ -38,6 +38,7 @@ import {
   buildNumberStyleTemplate,
   convertPart,
   detectDocumentNumberStyle,
+  appendixExpectations,
   extractNumberParts,
   formatLabelWithDocumentStyle,
   type AdaptiveNumberStyleTemplate,
@@ -337,6 +338,8 @@ export function planHeadingNumberPersistence(
 ): HeadingNumberPersistencePlan {
   const parsed = parseMarkdownHeadings(markdown)
   const prepared = prepareHeadings(parsed.headings)
+  const appendices = options.adaptiveDocumentStyle === true && options.policy === 'adaptive'
+    ? appendixExpectations(parsed.headings) : new Map<number, string>()
 
   const overrideMap = buildOverrideMap(prepared, options.overrideEntries ?? [])
   const descriptors: HeadingDescriptor[] = prepared.map(p => ({
@@ -358,6 +361,7 @@ export function planHeadingNumberPersistence(
   const patches: HeadingNumberPatch[] = []
   const ownership: Record<string, HeadingNumberOwnershipRecord> = {}
   const seenSourceByScope = new Map<string, Set<string>>()
+  const claimed = new Set<string>()
   const styleProfile: DocumentNumberStyleProfile = detectDocumentNumberStyle(
     prepared.map(item => ({ level: item.heading.level, text: item.heading.text })),
   )
@@ -373,7 +377,8 @@ export function planHeadingNumberPersistence(
     changedLines: 0,
   }
 
-  for (const item of prepared) {
+  for (const [index, item] of prepared.entries()) {
+    const appendix = appendices.get(index)
     const result = byIdentity.get(item.identity)
     const engineLabel = result?.label ?? ''
     // Same display contract as body/outline: the first visible level is `1.`.
@@ -383,17 +388,21 @@ export function planHeadingNumberPersistence(
     const labelGap = result?.labelGap ?? 'none'
     const slot = levelSlots[item.heading.level]
     const scan = scanHeadingNumber(item.heading.text, {
+      appendixChild: appendix != null,
       expectedLabel: label,
       templatePrefix: slot?.templatePrefix,
       templateSuffix: slot?.templateSuffix,
     })
     const detected = scan.first
-    const previous = resolveOwnershipRecord(options.ownership, item.identity, item.title, detected)
+    const candidate = resolveOwnershipRecord(options.ownership, item.identity, item.title, detected)
+    const previous = candidate && !claimed.has(candidate.identity)
+      && (candidate.identity === item.identity || !byIdentity.has(candidate.identity)) ? candidate : undefined
+    if (previous && isManagedPrefix(detected, previous)) claimed.add(previous.identity)
     // R221–R229 — infer the source grammar for THIS level so a chapter/section
     // source is validated against its own format, not the plugin-style label.
     const templateForLevel = styleProfile.byLevel[item.heading.level]
       ?? (detected != null ? buildNumberStyleTemplate(detected) : null)
-    const expectedSourceLabel = formatExpectedInSourceStyle(label, templateForLevel)
+    const expectedSourceLabel = appendix ?? formatExpectedInSourceStyle(label, templateForLevel)
     // Export copies write the number in the DOCUMENT grammar the user sees
     // (`第一章`), never the plugin-style engine label (`1.`). Validation below
     // keeps using the engine label, so correctness is unchanged.
@@ -422,7 +431,7 @@ export function planHeadingNumberPersistence(
       identity: item.identity,
       title: scan.title,
       label,
-      writeLabel,
+      writeLabel: appendix && validation.status === 'VALID' && detected ? detected.raw.trimEnd() : writeLabel,
       labelGap,
       detected,
       extra: scan.extra,
@@ -573,7 +582,10 @@ function decideHeadingAction(input: DecideInput): PlannedHeadingNumber {
     return keep(resolvePassiveOwnership(detected, previous), 'preserve')
   }
 
-  if (options.policy === 'preserve') {
+  if (detected && options.autoRepairMismatch === false && (!managed || input.extra.length > 0)) {
+    return keep(invalidSource || input.extra.length ? 'unresolved' : 'user-preserved', 'preserve')
+  }
+  if (options.policy === 'preserve' && (!managed || options.autoRepairMismatch !== false)) {
     if (detected) {
       return keep(detected.confidence === 'weak' ? 'unresolved' : 'user-preserved', 'preserve')
     }
@@ -584,22 +596,15 @@ function decideHeadingAction(input: DecideInput): PlannedHeadingNumber {
   if (detected && detected.confidence === 'weak' && !detected.matchesExpected) {
     return keep('unresolved', 'preserve')
   }
-  // R58 §12.3 — an AUTOMATIC sync in the default adaptive flow must not
-  // overwrite the user's actively edited wrong number. It is diagnosed and
-  // repaired only through an explicit fix/sync (autoRepairMismatch stays true
-  // for commands and for the explicitly authorized adopt/replace policies).
-  if (invalidSource && options.autoRepairMismatch === false) {
-    return keep('unresolved', 'preserve')
-  }
   if (!canRewrite) {
     return keep('unresolved', 'preserve')
   }
   if (withNumber === heading.raw) {
-    return { ...base, ownership: detected ? 'adopted' : 'inkchapter', action: 'skip' }
+    return { ...base, ownership: managed ? previous!.ownership : detected ? 'adopted' : 'inkchapter', action: 'skip' }
   }
   return {
     ...base,
-    ownership: detected ? 'adopted' : 'inkchapter',
+    ownership: managed ? previous!.ownership : detected ? 'adopted' : 'inkchapter',
     action: detected ? 'update' : 'write',
     after: withNumber,
   }
@@ -634,12 +639,15 @@ export function resolveOwnershipRecord(
   if (!detected) return undefined
   const normalizedTitle = normalizeHeadingTitle(title)
   const numberText = canonicalNumberLabel(detected.numberText)
+  let match: HeadingNumberOwnershipRecord | undefined
   for (const record of Object.values(ownership)) {
     if (record.ownership !== 'inkchapter' && record.ownership !== 'adopted') continue
     if (canonicalNumberLabel(record.numberText) !== numberText) continue
-    if (recordIdentityTitle(record.identity) === normalizedTitle) return record
+    if (recordIdentityTitle(record.identity) !== normalizedTitle) continue
+    if (match) return undefined
+    match = record
   }
-  return undefined
+  return match
 }
 
 /** `level|parent|title#occurrence` → normalized title. */

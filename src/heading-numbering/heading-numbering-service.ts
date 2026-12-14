@@ -73,7 +73,7 @@ import {
 import { isRewritableHeadingNumber, scanHeadingNumber } from './heading-number-source-scanner'
 import { normalizeHeadingTitle } from './heading-number-persistence'
 import { suppressProjectionsForSourceNumbers } from './heading-number-projection-suppression'
-import { detectDocumentNumberStyle, formatLabelWithDocumentStyle } from './heading-number-style-detection'
+import { appendixExpectations, detectDocumentNumberStyle, formatLabelWithDocumentStyle } from './heading-number-style-detection'
 import { validateHeadingSourceNumber } from './heading-number-validation'
 // R80 — the adaptive default no longer masks/replaces a source number.
 import { HeadingDomAdapter } from '../infrastructure/heading-dom-adapter'
@@ -3358,7 +3358,11 @@ export class HeadingNumberingService {
     //    joined authority (element + stableIdentity + semanticState). Success
     //    path never performs `candidate → semanticByIdentity.get()` again. ──
     const frame = this.canonicalHeadingFrame
-    const useFrame = frame !== null && frame.documentKey === activeDocumentKey && frame.entries.length > 0
+    // Source mode can replace the entire editor DOM without changing the
+    // heading keys. A detached frame would classify every formula as preamble.
+    const useFrame = frame !== null && frame.documentKey === activeDocumentKey
+      && frame.semanticRevision === rawSnapshot.revision && frame.entries.length === bindings.length
+      && frame.entries.every((entry, i) => entry.element === bindings[i].element && entry.stableIdentity === bindings[i].key)
     if (useFrame) {
       const entries = frame.entries
       let headingCursor = 0
@@ -10335,9 +10339,11 @@ export class HeadingNumberingService {
   ): readonly HeadingDecorationProjection[] {
     if (!this.isAdaptiveDocumentStyleEnabled()) return projections
     const profile = detectDocumentNumberStyle(headings)
+    const appendices = appendixExpectations(headings)
     return projections.map((projection, index) => {
       const heading = headings[index]
       if (!heading || projection.label === '') return projection
+      if (appendices.has(index)) return { ...projection, label: '', gap: 'none' as const }
       if (isRewritableHeadingNumber(scanHeadingNumber(heading.text).first)) return projection
       const template = profile.byLevel[heading.level]
       if (!template) return projection
@@ -10405,12 +10411,14 @@ export class HeadingNumberingService {
   ): void {
     if (!this.isAdaptiveNumberingPolicy()) return
     const expectedByKey = new Map(numbered.map(n => [n.key, n.label]))
+    const appendices = this.isAdaptiveDocumentStyleEnabled() ? appendixExpectations(headings) : new Map<number, string>()
     for (let i = 0; i < headings.length; i++) {
       const heading = headings[i]
       const expected = expectedByKey.get(heading.key) ?? ''
-      const scan = scanHeadingNumber(heading.text)
+      const scan = scanHeadingNumber(heading.text, { appendixChild: appendices.has(i) })
       if (!scan.first && expected === '') continue
       const validation = validateHeadingSourceNumber({
+        expectedSourceLabel: appendices.get(i),
         detected: scan.first,
         extra: scan.extra,
         expectedLabel: expected,

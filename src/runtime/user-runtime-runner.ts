@@ -459,6 +459,8 @@ export function installUserRuntimeRunner(deps: NumberingAcceptanceDeps): () => v
   let disposed = false
   let rootMissingLogged = false
   let lastCheck = ''
+  let stopInteractionProbe: (() => void) | undefined
+  let interactionToken = ''
 
   const trigger = (source: string): void => {
     if (disposed || running) return
@@ -482,6 +484,68 @@ export function installUserRuntimeRunner(deps: NumberingAcceptanceDeps): () => v
     const active = deps.getActiveFilePath()
     const windowFacts = deps.readWindowFacts?.()
     const renderer = windowFacts?.rendererId
+    // Only a fresh, explicit local fixture request can observe layout. No input,
+    // document writes, arbitrary selectors, or access to non-fixture documents.
+    if (token.startsWith('interaction:')) {
+      if (interactionToken === token || !renderer || !windowFacts?.editorInstanceId
+        || !/[/\\]test[/\\]vault$/i.test(vaultRoot) || !/^IC-[a-z0-9-]+\.md$/i.test(relative)
+        || Math.abs(Date.now() - request.requestedAt) >= 120_000) return
+      const matches = () => {
+        const current = deps.readWindowFacts?.()
+        return current?.rendererId === renderer && current.editorInstanceId === windowFacts.editorInstanceId
+          && !!current.boundPath && path.resolve(current.boundPath).toLowerCase() === expected
+          && path.resolve(deps.getActiveFilePath() ?? '').toLowerCase() === expected
+      }
+      if (!matches()) return
+      interactionToken = token
+      stopInteractionProbe?.()
+      const file = path.join(path.dirname(requestFile), 'interaction-layout.json')
+      const scrollHistory: number[][] = []
+      const measureScroll = () => {
+        const list = document.querySelector<HTMLElement>('.inkchapter-doc-drawer__list')
+        if (!list) return
+        scrollHistory.push([Date.now(), list.scrollTop, list.clientHeight, list.scrollHeight])
+        if (scrollHistory.length > 24) scrollHistory.shift()
+      }
+      const selector = ['.inkchapter-doc-status', '.inkchapter-doc-expand__tab', '.inkchapter-doc-expand__panel',
+        '.inkchapter-doc-drawer', '.inkchapter-doc-drawer__item', '.inkchapter-doc-drawer__list',
+        '.inkchapter-doc-drawer__filter-tab', '.inkchapter-doc-drawer__action--close', '.inkchapter-doc-drawer__vieworder button',
+        '.inkchapter-doc-expand__overview-actions button', '.inkchapter-doc-drawer__vieworder select',
+        '[data-ink-badge-kind]', '#write .md-math-block', '#write .md-math-container', '#write .inkchapter-formula-number',
+        '#write .md-math-block .CodeMirror', '#write > p', '.inkchapter-outline-diagnostic'].join(',')
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const capture = () => {
+        if (disposed || !matches() || readRequest(requestFile)?.token !== token) return
+        const nodes = Array.from(document.querySelectorAll<HTMLElement>(selector)).slice(0, 400).map(el => {
+          const { x, y, width, height } = el.getBoundingClientRect()
+          return { className: el.className, x, y, width, height, id: el.dataset.diagnosticId ?? el.dataset.inkDiagnosticId,
+            target: el.dataset.targetIndex, tab: el.dataset.tab, selected: el.getAttribute('aria-selected'),
+              label: el.matches('.inkchapter-formula-number') ? el.textContent : undefined,
+              value: el instanceof HTMLSelectElement ? el.value : undefined,
+            visible: width > 0 && height > 0 && getComputedStyle(el).visibility === 'visible' && getComputedStyle(el).opacity !== '0' }
+        })
+        try {
+          measureScroll()
+          fs.writeFileSync(file, JSON.stringify({ token, renderer, expected, scrollHistory, at: Date.now(), focused: document.hasFocus(),
+            scale: window.devicePixelRatio, height: innerHeight, width: innerWidth, nodes }))
+        } catch { /* local evidence only */ }
+      }
+      const scheduleCapture = () => { clearTimeout(timer); timer = setTimeout(capture, 420) }
+      const events = ['click', 'scroll', 'keyup', 'focus', 'resize']
+      window.addEventListener('scroll', measureScroll, true)
+      window.addEventListener('click', measureScroll, false)
+      for (const event of events) window.addEventListener(event, scheduleCapture, true)
+      const expiry = setTimeout(() => stopInteractionProbe?.(), 115_000)
+      stopInteractionProbe = () => {
+        clearTimeout(timer)
+        clearTimeout(expiry)
+        window.removeEventListener('scroll', measureScroll, true)
+        window.removeEventListener('click', measureScroll, false)
+        for (const event of events) window.removeEventListener(event, scheduleCapture, true)
+      }
+      scheduleCapture()
+      return
+    }
     if (renderer && /^[a-z0-9-]+$/i.test(renderer) && /[\\/]test[\\/]vault[\\/]?$/i.test(vaultRoot)
       && Math.abs(Date.now() - request.requestedAt) < 120_000) {
       const result = JSON.stringify({ requestedAt: request.requestedAt, renderer,
@@ -542,6 +606,7 @@ export function installUserRuntimeRunner(deps: NumberingAcceptanceDeps): () => v
   trigger('install')
   return () => {
     disposed = true
+    stopInteractionProbe?.()
     clearInterval(pollTimer)
     disposeSubscription()
   }

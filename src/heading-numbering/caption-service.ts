@@ -60,11 +60,10 @@ import type { ObjectNumberingConfigs } from './object-number-persistence'
 import { migrateObjectNumberingConfig } from './object-numbering-settings'
 import { uninstallMathJaxRenderInputHook } from './mathjax-render-input-hook'
 import { FormulaNumberingAdapter, type FormulaReconcileItem, type FormulaTarget } from './formula-numbering-adapter'
-import { planFormulaSemanticNumbers, type FormulaSemanticContext, type FormulaSemanticPlanEntry } from './formula-semantic-planner'
+import { planFormulaSemanticNumbers, requestedScopeForFormulaPreset, type FormulaSemanticContext, type FormulaSemanticPlanEntry } from './formula-semantic-planner'
 import { resolveObjectNumberScope, displayPrefixForPreset, resolveDisplayPrefixScope } from './object-scope-config'
 import {
   FormulaProjectionController,
-  classifyFormulaProjectionVerify,
   classifyPlanChange,
   hashFormulaSource,
   normalizeTyporaAutoNumberingPolicy,
@@ -282,7 +281,7 @@ function readTyporaAutoNumberingForMath(): string | boolean | undefined {
 
 /** Normalize a formula number token for source-vs-plan equality (no fuzzy match). */
 function normalizeFormulaNumberToken(value: string): string {
-  return value.replace(/[－—–]/g, '-').replace(/\s+/g, '')
+  return value.replace(/[－—–]/g, '-').replace(/\s+/g, '').replace(/^（/, '(').replace(/）$/, ')')
 }
 
 export type CaptionMutationClassification = 'SELF_ONLY' | 'CONTENT_RELEVANT' | 'MIXED'
@@ -571,12 +570,6 @@ export class CaptionService {
   private rendering = false
   private captionSettings: CaptionSettings = DEFAULT_CAPTION_SETTINGS
   private formulaConfig: ObjectNumberingConfig = DEFAULT_OBJECT_NUMBERING_CONFIG.formula
-  /**
-   * R11 — object numbers are persisted in the Markdown source. The formula
-   * projection is deduped PER FORMULA (only when that formula already carries a
-   * valid source number paragraph), never wholesale.
-   */
-  private formulaSourceDedupeEnabled = false
   private currentEditorRoot: HTMLElement | null = null
   private lastRefreshReason = 'none'
   private lastScanAt: number | null = null
@@ -604,6 +597,33 @@ export class CaptionService {
   private lastHeadingBindingGeneration = 0
   /** The LAST COMPLETE Formula plan set (atomic authority, never partial). */
   private lastCompletePlanSet: FormulaCompletePlanSet | null = null
+
+  formulaDocxExportPlans(): FormulaNativeRenderPlan[] {
+    const set = this.lastCompletePlanSet
+    const root = this.currentEditorRoot
+    if (!set || !root?.isConnected || !this.formulaConfig.enabled || this.ctx.getDocumentKey?.() !== set.documentKey
+      || this.ctx.getHeadingNumberingSnapshot?.()?.revision !== set.snapshotRevision) return []
+    const plans: FormulaNativeRenderPlan[] = []
+    for (const { root: host } of set.targets) {
+      const plan = set.plans.get(host)
+      if (!plan || !root.contains(host) || this.projectionController.getPlan(host) !== plan) return []
+      plans.push(plan)
+    }
+    return plans
+  }
+
+  formulaImageExportLabel(cid: string, tex: string): string | null {
+    const set = this.lastCompletePlanSet
+    const root = this.currentEditorRoot
+    if (!set || !root?.isConnected || !this.formulaConfig.enabled || this.ctx.getDocumentKey?.() !== set.documentKey
+      || this.ctx.getHeadingNumberingSnapshot?.()?.revision !== set.snapshotRevision) return null
+    const target = set.targets.find(t => t.root.getAttribute('cid') === cid && root.contains(t.root))
+    if (!target) return null
+    const plan = set.plans.get(target.root)
+    if (!plan || plan.sourceNumberPresent || plan.sourceHash !== hashFormulaSource(tex)
+      || this.projectionController.getPlan(target.root) !== plan) return null
+    return plan.renderedNumber
+  }
   /** Phase 7R.3.7: LAST COMPLETE caption plan set (atomic authority). */
   private lastCompleteCaptionPlanSet: CaptionCompleteCaptionPlanSet | null = null
   /**
@@ -791,29 +811,27 @@ export class CaptionService {
     })
   }
 
-  /**
-   * R11 — per-formula source-number dedupe switch. Enabled only while object
-   * numbers are persisted in the Markdown source. The caller must refresh after
-   * changing it (see `applyObjectCaptionRenderPolicy`).
-   */
-  setFormulaSourceDedupe(enabled: boolean): void {
-    this.formulaSourceDedupeEnabled = enabled
-  }
 
   /** Apply the (independent) formula ObjectNumberingConfig and re-render. */
   applyFormulaSettings(config: ObjectNumberingConfig): void {
+    this.lastCompletePlanSet = null
     this.formulaConfig = migrateObjectNumberingConfig('formula', config)
+    const cfg = this.formulaConfig
+    const rule = cfg.scope ?? requestedScopeForFormulaPreset(cfg.preset ?? 'global', cfg.template)
     const mode = this.formulaConfig.formulaMode ?? 'typora-native'
     console.info(
       `[InkChapter Numbering] FORMULA-MODE-SWITCH mode=${mode} ` +
       `enabled=${this.formulaConfig.enabled} prefix=${JSON.stringify(this.formulaConfig.prefix)} ` +
-      `numberingMode=${this.formulaConfig.numberingMode} template=${JSON.stringify(this.formulaConfig.template)} decision=APPLIED`,
+      `effectiveRule=${JSON.stringify(rule)} preset=${this.formulaConfig.preset} decision=APPLIED`,
     )
     emitRuntimeAudit('FORMULA-SETTINGS-APPLY', {
       mode,
       enabled: this.formulaConfig.enabled,
-      numberingMode: this.formulaConfig.numberingMode,
-      template: this.formulaConfig.template,
+      legacyNumberingMode: cfg.numberingMode,
+      configSource: cfg.scope ? 'captionFormula.scope' : 'captionFormula.preset',
+      effectiveRule: rule,
+      preset: cfg.preset, startAt: cfg.startAt, minDigits: cfg.minDigits,
+      template: cfg.preset === 'legacy-custom' ? cfg.template : undefined,
       decision: 'APPLIED',
     })
     this.refresh()
@@ -1007,10 +1025,40 @@ export class CaptionService {
     this.lastCaptionPlanFingerprint = null
   }
 
+  // Presentation damage can occur with an unchanged semantic key. Process only
+  // touched hosts in this observer delivery; never enqueue a whole-document retry.
+  private restoreFormulaPresentation(records: MutationRecord[], root: HTMLElement): void {
+    const set = this.lastCompletePlanSet
+    if (!set || !this.formulaConfig.enabled || root !== this.currentEditorRoot || !root.isConnected) return
+    const touched = new Set<HTMLElement>()
+    for (const record of records) {
+      const el = record.target instanceof Element ? record.target : record.target.parentElement
+      const host = el?.closest<HTMLElement>(FORMULA_LOGICAL_HOST_SELECTOR_M)
+      if (!host || !set.plans.has(host) || !root.contains(host)) continue
+      if (record.type === 'childList' && !record.removedNodes.length && record.addedNodes.length === 1
+        && record.addedNodes[0] instanceof Element && record.addedNodes[0].hasAttribute('data-inkchapter-formula-number')
+        && host.querySelectorAll('[data-inkchapter-formula-number]').length === 1) continue
+      touched.add(host)
+    }
+    if (!touched.size || this.ctx.getDocumentKey?.() !== set.documentKey
+      || this.ctx.getHeadingNumberingSnapshot?.()?.revision !== set.snapshotRevision) return
+    for (const host of touched) {
+      const plan = set.plans.get(host)
+      if (!plan || plan.sourceNumberPresent || this.projectionController.getPlan(host) !== plan) continue
+      const target = set.targets.find(t => t.root === host)
+      if (!target) continue
+      this.formulaAdapter.repairPresentation(target, plan.renderedNumber)
+      if (this.formulaAdapter.inspectLabel(host, plan.renderedNumber).valid) this.projectionController.markCommitted(host)
+    }
+  }
+
   private connectObserver(root: HTMLElement): void {
     this.disconnectObserver()
     this.mutationObserver = new MutationObserver((records) => {
-      if (this.rendering) return
+      if (this.rendering || root !== this.currentEditorRoot) return
+      this.restoreFormulaPresentation(records, root)
+      records = records.filter(record => record.type !== 'attributes')
+      if (!records.length) return
       // ── V1 §4/§7/§8 — MUTATION PROVENANCE IS DECIDED FIRST. The plugin's OWN
       // presentation DOM (diagnostic marker / active fill / reason chip / locate
       // visual / drawer projection) must NEVER be reinterpreted as user content.
@@ -1133,7 +1181,7 @@ export class CaptionService {
       })
       this.requestNumberingReconcile({ reason: `mutation:${classification}`, invalidation })
     })
-    this.mutationObserver.observe(root, { childList: true, subtree: true })
+    this.mutationObserver.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'hidden', 'style'] })
   }
 
   /**
@@ -1546,6 +1594,7 @@ export class CaptionService {
     // PA-HOOK-01 — the MathJax tex2svg* wrappers are a GLOBAL resource whose
     // live-context provider closes over this service. Restore them on dispose.
     uninstallMathJaxRenderInputHook()
+    this.lastCompletePlanSet = null
     this.formulaAdapter.clearAll()
     for (const d of this.disposers) { try { d() } catch { /* ignore */ } }
     this.disposers = []
@@ -3046,6 +3095,7 @@ export class CaptionService {
       semanticSnapshot = snapshot
     } else {
       // typora-native / disabled: InkChapter never owns projection.
+      this.lastCompletePlanSet = null
       this.projectionController.clearAll()
     }
 
@@ -3118,7 +3168,7 @@ export class CaptionService {
       }
     } else {
       const snap = semanticSnapshot as HeadingNumberingSnapshot
-      const cfg = migrateObjectNumberingConfig('formula', config)
+      const cfg = config
 
       // Phase 7R.3.4-E: bind ALL formula targets in ONE forward sweep (single
       // canonical heading bindings session per reconcile).
@@ -3184,8 +3234,10 @@ export class CaptionService {
       // scheduler (no timers).
       const explicitFormulaStructureChange = (invalidationMask & RECONCILE_INVALIDATION.FORMULA_STRUCTURE_CHANGED) !== 0
       const completePlanSet = this.buildAndPublishFormulaPlanSet(snap, formulaTargets, resolutions, cfg, mode, activeDocKey, explicitFormulaStructureChange)
-      const desiredNumberFor = (t: FormulaTarget): string =>
-        completePlanSet?.plans.get(t.root)?.renderedNumber ?? ''
+      const desiredNumberFor = (t: FormulaTarget): string => {
+        const plan = completePlanSet?.plans.get(t.root)
+        return plan?.sourceNumberPresent ? '' : plan?.renderedNumber ?? ''
+      }
 
       this.perfTracker.mark('T5')
       this.perfTracker.incFormulaPlanBuild()
@@ -3201,7 +3253,7 @@ export class CaptionService {
     try {
       this.formulaAdapter.reconcile(items)
       for (const item of items) {
-        if (item.renderedNumber && item.target.root.querySelector('[data-inkchapter-formula-number]')) {
+        if (item.renderedNumber && this.formulaAdapter.inspectLabel(item.target.root, item.renderedNumber).valid) {
           this.projectionController.markCommitted(item.target.root)
         }
       }
@@ -3255,7 +3307,7 @@ export class CaptionService {
       const resolvedCount = resolutions.filter(isResolvedFormulaSemantic).length
 
       // ── Coherence decision (Phase 7R.3.6-I §24, pure helper) ─────────
-      const decision = decideFormulaCandidateCoherence({
+      let decision = decideFormulaCandidateCoherence({
         activeDocumentKey: activeDocKey,
         snapDocumentKey: snap.documentKey,
         candidateStartEpoch,
@@ -3305,13 +3357,15 @@ export class CaptionService {
         const sourcesAligned = sources.length === formulaTargets.length
         // R11 — source-persisted Formula numbers. Dedupe is PER FORMULA and only
         // when THIS formula already carries a VALID source number paragraph.
-        const sourceNumberTags = this.formulaSourceDedupeEnabled
-          ? scanFormulaSourceNumberParagraphs(markdown)
-          : []
+        // Numbered copies may be opened in any storage mode.
+        const sourceNumberTags = scanFormulaSourceNumberParagraphs(markdown)
         for (let i = 0; i < formulaTargets.length; i++) {
           const t = formulaTargets[i]
           const sourceTex = sources[i] ?? ''
-          if (!isPlanSourceAdmissible(sourceTex, sourcesAligned)) continue
+          if (!sourcesAligned || !isPlanSourceAdmissible(sourceTex, sourcesAligned)) {
+            emitRuntimeAudit('FORMULA-PLAN-EXCLUSION', { documentKey: snap.documentKey, ordinal: t.ordinal, sourceCount: sources.length, reason: 'SOURCE_HOST_MISMATCH' })
+            continue
+          }
           const context: FormulaProjectionContext = {
             formulaMode: mode === 'inkchapter' ? 'inkchapter' : 'typora-native',
             typoraAutoNumberingPolicy: policy,
@@ -3331,19 +3385,13 @@ export class CaptionService {
             actualSectionNumber: p.sectionOrdinal != null ? String(p.sectionOrdinal) : undefined,
           })
           const existingSourceNumber = sourceNumberTags[i] ?? null
-          if (existingSourceNumber != null && normalizeFormulaNumberToken(existingSourceNumber) === normalizeFormulaNumberToken(p.rawNumber)) {
-            emitRuntimeAudit('FORMULA-SOURCE-NUMBER-DEDUPE', {
-              formulaRuntimeKey: `formula:${t.ordinal}`,
-              rawNumber: p.rawNumber,
-              sourceNumber: existingSourceNumber,
-              decision: 'SKIP_PROJECTION_SOURCE_NUMBER_VALID',
-            })
-            continue
-          }
+          const sourceNumberPresent = existingSourceNumber != null
+            && normalizeFormulaNumberToken(existingSourceNumber) === normalizeFormulaNumberToken(p.rawNumber)
           planEntries.push({
             target: t,
             plan: {
               documentKey: snap.documentKey,
+              sourceNumberPresent,
               revision: snap.revision,
               sourceHash: hashFormulaSource(sourceTex),
               rawNumber: p.rawNumber,
@@ -3358,9 +3406,13 @@ export class CaptionService {
             },
           })
         }
-        this.formulaEffectiveNumbers = formulaElementNumbers
-        this.formulaEffectiveNumberingEnabled = formulaElementNumbers.size > 0
-        this.formulaEffectiveSectionNumberingEnabled = anyFormulaSection
+        if (planEntries.length !== formulaTargets.length) {
+          decision = 'DEFER_TRANSIENT_UNRESOLVED'
+        } else {
+          this.formulaEffectiveNumbers = formulaElementNumbers
+          this.formulaEffectiveNumberingEnabled = formulaElementNumbers.size > 0
+          this.formulaEffectiveSectionNumberingEnabled = anyFormulaSection
+        }
       }
 
       const candidate: FormulaPlanSetCandidate = {
@@ -3412,10 +3464,13 @@ export class CaptionService {
             decision: 'PREVIOUS_SIGNATURE_NULL_ON_NONINITIAL_TRANSITION',
           })
         }
-        if (diff.affected) {
+        const presentationLost = !entry.plan.sourceNumberPresent && !this.formulaAdapter.inspectLabel(entry.target.root, entry.plan.renderedNumber).valid
+        const affected = diff.affected || presentationLost
+        const reason = !diff.affected && presentationLost ? 'PRESENTATION_INVALID' : diff.reason
+        if (affected) {
           affectedHosts.push(entry.target)
           affectedKeys.push(entry.plan.formulaRuntimeKey)
-          reasonSummary.set(diff.reason, (reasonSummary.get(diff.reason) ?? 0) + 1)
+          reasonSummary.set(reason, (reasonSummary.get(reason) ?? 0) + 1)
         }
         emitRuntimeAudit('FORMULA-TRANSIENT-PLAN-PUBLISH', {
           documentKey: snap.documentKey,
@@ -3427,8 +3482,7 @@ export class CaptionService {
           planGeneration: this.projectionController.getPlanGeneration(),
           snapshotRevision: snap.revision,
           rendererReadyAtPublish: !!entry.target.root.querySelector('mjx-container, .MathJax'),
-          affected: diff.affected,
-          reason: diff.reason,
+          affected, reason,
           decision: 'ATOMIC_PUBLISH',
         })
       }
@@ -3712,146 +3766,33 @@ export class CaptionService {
           decision: entry.decision,
         })
       })
-      // Phase 7R.3.1-A / 7R.3.3-F / 7R.3.6-L: single-authority verification.
-      // semanticCommitted requires an EXACT visible tag-token match against the
-      // CURRENT planned rawNumber AND a durable commit for the CURRENT
-      // activation. If the visible state is exactly right but the commit
-      // metadata was lost, ADOPTED_EXISTING_SEMANTIC_OUTPUT repairs it durably.
       let customDecorationCount = 0
       let duplicateVisibleCount = 0
       let verifiedCount = 0
       let falsePositiveGuardCount = 0
-      let firstPendingReason: string | null = null
-      visibleProjection.slice(0, 12).forEach((entry, i) => {
-        const t = formulaTargets[i]
-        if (!t) return
-        customDecorationCount += entry.inkchapterDecorationCount
-        const plan = this.projectionController.getPlan(t.root)
-        const injected = this.projectionController.wasInjectedForCurrentSignature(t.root)
-        const committedForCurrentSignature = this.projectionController.isCommittedForCurrentSignature(t.root)
-        const lookup = this.projectionController.lastLookup(t.root)
-        const desired = items[i]?.renderedNumber ?? null
-        // Phase 7R.3.3-F: EXACT visible tag tokens (never substring/includes).
-        const observedTokens = this.formulaAdapter.extractVisibleFormulaTagTokens(t.root)
-        const expectedRawNumber = plan?.rawNumber ?? null
-        const exactMatchCount = expectedRawNumber
-          ? observedTokens.filter(tok => tok === expectedRawNumber).length
-          : 0
-        const otherTagCount = observedTokens.filter(tok => tok !== expectedRawNumber).length
-        const commitState = this.projectionController.commitState(t.root)
-        const semanticCommitted = exactMatchCount > 0 && committedForCurrentSignature
-        const sequentialCommitted = observedTokens.some(tok => /^\d+$/.test(tok))
-        if (sequentialCommitted && semanticCommitted) duplicateVisibleCount++
-
-        // Phase 7R.3.6 §40: exact visible semantic output with a LOST/absent
-        // durable commit → adopt the existing output (no rerender) ONLY when
-        // every guard holds: connected host / current documentKey / current
-        // sourceHash / inkchapter mode / valid authority / exactly one token /
-        // exact match / no duplicate.
-        const exactVisibleSingleToken =
-          observedTokens.length === 1
-          && exactMatchCount === 1
-          && otherTagCount === 0
-          && !sequentialCommitted
-          && plan !== undefined
-          && plan.documentKey === snap.documentKey
-          && t.root.isConnected
-          && mode === 'inkchapter'
-          && plan.authority === 'inkchapter-native-transient'
-        if (!semanticCommitted && exactMatchCount > 0 && !committedForCurrentSignature) {
-          this.visibleExactMatchWithNullCommitStateCount++
-        }
-        if (exactVisibleSingleToken && !committedForCurrentSignature && plan) {
-          const adopted = this.projectionController.adoptExistingSemanticOutput(t.root)
-          if (adopted) {
-            emitRuntimeAudit('FORMULA-VISIBLE-TAG-VERIFY', {
-              documentKey: snap.documentKey,
-              formulaRuntimeKey: `formula:${t.ordinal}`,
-              currentSignatureHash: this.projectionController.currentSignatureHash(t.root),
-              lastCommittedSignatureHash: this.projectionController.lastCommittedSignatureHash(t.root),
-              expectedRawNumber: expectedRawNumber ?? null,
-              observedRawTagTokens: observedTokens,
-              exactMatchCount,
-              otherTagCount,
-              decision: 'ADOPTED_EXISTING_SEMANTIC_OUTPUT',
-            })
-          }
-        }
-
-        const verifyDecision = semanticCommitted
-          ? (sequentialCommitted ? 'DUPLICATE_TAGS' : 'EXACT_MATCH')
-          : (observedTokens.length === 0 ? 'NO_VISIBLE_TAG' : (committedForCurrentSignature ? 'NO_MATCH' : 'STALE_COMMIT_SIGNATURE'))
-        // Phase 7R.3.11.7: identical-state per-formula verify spam emits once.
-        emitRuntimeAuditStateDedup(
-          'FORMULA-VISIBLE-TAG-VERIFY',
-          `${snap.documentKey}|${t.ordinal}|${expectedRawNumber ?? ''}|${observedTokens.join(',')}|${verifyDecision}|${exactMatchCount}|${committedForCurrentSignature}`,
-          {
-            documentKey: snap.documentKey,
-            formulaRuntimeKey: `formula:${t.ordinal}`,
-            currentSignatureHash: this.projectionController.currentSignatureHash(t.root),
-            currentActivationId: commitState.currentActivationId,
-            lastCommittedActivationId: commitState.lastCommittedActivationId,
-            lastCommittedSignatureHash: commitState.lastCommittedSignatureHash,
-            lastCommittedRawNumber: commitState.lastCommittedRawNumber,
-            lastCommittedPlanSetEpoch: commitState.lastCommittedPlanSetEpoch,
-            expectedRawNumber: expectedRawNumber ?? null,
-            observedRawTagTokens: observedTokens,
-            exactMatchCount,
-            otherTagCount,
-            decision: verifyDecision,
-          },
-        )
-
-        const formulaDecision = classifyFormulaProjectionVerify({
-          planExists: !!plan,
-          injected,
-          committedForCurrentSignature,
-          lookupDecision: lookup,
-          semanticCommitted,
-          sequentialCommitted,
-          customDecorationCount: entry.inkchapterDecorationCount,
-        })
-        if (formulaDecision === 'SEMANTIC_VISIBLE_VERIFIED') {
-          verifiedCount++
-          this.projectionController.markCommitted(t.root)
-        } else if (plan) {
-          falsePositiveGuardCount++
-          // Phase 7R.3.6: committed for the current activation but the visible
-          // state differs → genuinely stuck (rendered result did not take).
-          if (this.projectionController.isCommittedForCurrentSignature(t.root) && observedTokens.length > 0 && exactMatchCount === 0) {
-            this.formulaStuckAfterRepeatedToggleCount++
-            emitRuntimeAudit('FORMULA-STUCK-DETECTED', {
-              documentKey: snap.documentKey,
-              formulaRuntimeKey: `formula:${t.ordinal}`,
-              expectedRawNumber: expectedRawNumber ?? null,
-              observedRawTagTokens: observedTokens,
-              decision: 'COMMITTED_BUT_VISIBLE_DIFFERS',
-            })
-          }
-        }
-        if (plan && formulaDecision !== 'SEMANTIC_VISIBLE_VERIFIED' && firstPendingReason === null) {
-          firstPendingReason = `${formulaDecision}@${`formula:${t.ordinal}`}`
-        }
-        emitRuntimeAuditStateDedup(
-          'FORMULA-PROJECTION-VERIFY-FORMULA',
-          `${snap.documentKey}|${t.ordinal}|${desired ?? ''}|${injected}|${lookup ?? ''}|${formulaDecision}`,
-          {
-            documentKey: snap.documentKey,
-            formulaRuntimeKey: `formula:${t.ordinal}`,
-            desiredRenderedNumber: desired,
-            customDecorationCount: entry.inkchapterDecorationCount,
-            injected,
-            planLookupDecision: lookup ?? null,
-            semanticCommitted,
-            sequentialCommitted,
-            decision: formulaDecision,
-          },
-        )
-      })
-      const aggregateDecision =
-        verifiedCount === formulaTargets.length && customDecorationCount === 0 && duplicateVisibleCount === 0
-          ? 'SEMANTIC_VISIBLE_VERIFIED'
-          : (firstPendingReason ?? 'NO_CUSTOM_OVERLAY_ONLY')
+      for (const t of formulaTargets) {
+        const plan = this.lastCompletePlanSet?.plans.get(t.root)
+        const current = plan && plan.documentKey === snap.documentKey && plan.revision === snap.revision
+        const expected = plan?.renderedNumber ?? ''
+        const fact = this.formulaAdapter.inspectLabel(t.root, expected)
+        customDecorationCount += fact.count
+        if (fact.count > 1) duplicateVisibleCount++
+        const source = t.root.nextElementSibling as HTMLElement | null
+        const sourceVisible = plan?.sourceNumberPresent && !fact.count && !!source?.getClientRects().length
+          && normalizeFormulaNumberToken(source.textContent ?? '') === normalizeFormulaNumberToken(expected)
+          && getComputedStyle(source).visibility === 'visible'
+        const verified = current && (plan.sourceNumberPresent ? sourceVisible : fact.valid)
+        if (verified) verifiedCount++
+        else if (fact.count) falsePositiveGuardCount++
+        const decision = !current ? 'PENDING_BINDING' : verified ? 'EXACT_MATCH' : fact.count > 1 ? 'DUPLICATE' : 'LABEL_MISSING_OR_MISMATCH'
+        emitRuntimeAuditStateDedup('FORMULA-VISIBLE-LABEL-VERIFY',
+          [snap.documentKey, t.ordinal, expected, fact.actual, decision, fact.visible].join('|'), {
+            documentKey: snap.documentKey, formulaRuntimeKey: plan?.formulaRuntimeKey, expected,
+            sourceNumberPresent: plan?.sourceNumberPresent, ...fact, decision,
+          })
+      }
+      const aggregateDecision = !formulaTargets.length ? 'NO_SAMPLE'
+        : verifiedCount === formulaTargets.length && !duplicateVisibleCount ? 'SEMANTIC_VISIBLE_VERIFIED' : 'PRESENTATION_PENDING'
       emitRuntimeAudit('FORMULA-PROJECTION-VERIFY', {
         documentKey: snap.documentKey,
         formulaMode: mode,

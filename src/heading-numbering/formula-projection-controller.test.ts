@@ -393,6 +393,21 @@ describe('source helpers — SOURCE-INTEGRITY tests', () => {
     expect(sourceHasExplicitUserTag('x \\\\tag not a tag')).toBe(false)
   })
 
+  it('keeps display math after fenced code in both real templates with Windows line endings', async () => {
+    const { readFileSync } = await import('node:fs')
+    for (const [file, expected] of [
+      ['02-技术博客模板', ['IQR=Q_3-Q_1']],
+      ['01-中文学术论文模板', ['\\hat{y}_{t+1}=f(y_t,y_{t-1},x_t)', '\\mathrm{RMSE}']],
+    ] as const) {
+      const input = readFileSync(`test/vault/墨章插件测试/${file}.md`, 'utf8')
+      for (const newline of ['\r\n', '\n']) {
+        const sources = scanDisplayMathSources(input.replace(/\r?\n/g, newline))
+        expect(sources).toHaveLength(expected.length)
+        expected.forEach((tex, i) => expect(sources[i]).toContain(tex))
+      }
+    }
+  })
+
   it('scanDisplayMathSources returns $$...$$ blocks in document order', () => {
     const md = [
       '# t',
@@ -830,6 +845,11 @@ describe('scanFormulaSourceNumberParagraphs — per-formula source dedupe facts'
       '$$', 'a=1', '$$', '', '（1-1）', '',
     ].join('\n')
     expect(scanFormulaSourceNumberParagraphs(markdown)).toEqual(['1-1'])
+  })
+
+  it('does not claim a number separated from a formula by a fenced block', () => {
+    const markdown = ['$$', 'x', '$$', '```', 'text', '```', '(1)', '$$', 'y', '$$', '（2）'].join('\r\n')
+    expect(scanFormulaSourceNumberParagraphs(markdown)).toEqual([null, '2'])
   })
 })
 

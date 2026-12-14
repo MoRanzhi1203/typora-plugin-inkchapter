@@ -1,5 +1,9 @@
 # Known Gaps & Deferred Work
 
+2026-12-14：原生目录编号、窄窗遮挡、跨块复制公式编号及过期磁盘事务已定向修复。未闭环项包括已编号章节原生拖动与连续撤销、跨编辑器粘贴、重名锚点及大纲折叠、跨缩放布局和真实图床迁移。宿主复用同路径窗口，独立双窗口并发不能由该入口证明。最新证据见[统一台账](core-upgrade.md)。
+
+2026-12-14：现行公式设置为单开关，旧规则只为兼容读取。下方历史记录中的模式选择及公式源码写入不再是产品要求。最终验收以[统一台账](core-upgrade.md)为准。仍需验证同文件多窗口、复杂选区跨应用粘贴、深色管理中心、图床真实远端和长时运行。
+
 > 本文件收录"**当前代码/测试/Runtime 尚无证据支持**"的能力与残差。
 > 规则：未实现的能力**不得**写进模块的"当前实现"说明，也**不得**写进 CHANGELOG 的 `Added`；只能出现在这里。
 
@@ -46,3 +50,9 @@
 - `LINK_LOCAL_FILE_ANCHOR_MISSING`、`FIGURE_REFERENCE_TARGET_MISSING`、`TABLE_REFERENCE_TARGET_MISSING`、`FORMULA_REFERENCE_TARGET_MISSING` 继续 `DEFERRED_BY_SPEC`。
 - 结构化 Figure/Table/Formula 正文交叉引用仍需 **Canonical Structured Reference Parser**；**禁止**使用宽泛中文 prose regex（图 3-2 / 表 4-1 / 式（5.3））。
 - `FRONTMATTER_MALFORMED` 已登记为 `DEFERRED_BY_SPEC`（reason = `CANONICAL_FRONTMATTER_PARSER_REQUIRED`）；项目当前**不含** canonical YAML parser 依赖。
+
+### 2026-12-14 标题与代码持久化专项待验
+
+- 系统剪贴板 HTML 和纯文本已检查；仍需逐目标验证 Word、另一篇 Typora 和其他 Markdown 编辑器的粘贴结果，以及宿主原生“复制为 Markdown”快捷键。源码模式复制不替代快捷键验收。
+- 真实窗口中尚缺复杂章节移动、代码名称编辑、撤销重做、TOC 与大纲同步及多文档隔离的完整交互矩阵。自动化覆盖不能替代这些实测。上一轮公式编辑态几何偏移仍未解决。
+- 特殊渲染器、嵌套容器或文档结构不匹配时，原生导出保持宿主结果；未对所有组合给出零遗漏保证。用户全局安装和发布仍未放行。

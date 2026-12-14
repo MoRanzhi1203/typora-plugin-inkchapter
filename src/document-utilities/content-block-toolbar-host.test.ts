@@ -136,7 +136,7 @@ describe('CONTENT-TOOLBAR-HOST mount', () => {
     expect(document.querySelectorAll(rootSelector)).toHaveLength(1)
     expect(document.querySelectorAll('.inkchapter-doc-toolbar')).toHaveLength(1)
     expect(document.querySelectorAll('.inkchapter-doc-navigator')).toHaveLength(1)
-    expect(document.querySelectorAll('.inkchapter-doc-drawer')).toHaveLength(1)
+    expect(document.querySelectorAll('.inkchapter-doc-expand__panel')).toHaveLength(1)
   })
 
   it('does not mount the toolbar when the option is absent', () => {

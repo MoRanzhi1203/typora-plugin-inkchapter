@@ -184,8 +184,7 @@ describe('NAV-RESTORE-6 geometry stays stable across drawer toggle', () => {
     expect(afterClose).toBeGreaterThan(beforeClose)
     expect(navRight(h)).toBe('548px')
     // Drawer display toggles independently of the geometry write.
-    const drawer = h['drawerEl'] as HTMLElement | null
-    expect(drawer?.style.display).toBe('none')
+    expect(h['documentHub']?.getPanelElement()?.hidden).toBe(true)
   })
 })
 

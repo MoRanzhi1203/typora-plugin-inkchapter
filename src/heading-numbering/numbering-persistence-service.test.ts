@@ -173,7 +173,7 @@ describe('R-new — ownership ledger repair', () => {
 
     expect(harness.service.repairHeadingOwnership()).toBe(true)
     const record = harness.service.getDiagnosticsFacts().ownership[heading.identity]
-    expect(record?.ownership).toBe('adopted')
+    expect(record?.ownership).toBe('user-preserved')
   })
 
   it('clears ONE confirmed manual prefix in the source and keeps the body', () => {
@@ -421,7 +421,7 @@ describe('R08 — number persistence runtime service', () => {
     expect(harness.service.resynchronizeAll().status).toBe('UNCHANGED')
   })
 
-  it('adopt policy still auto-repairs a user-edited number (explicit authorization)', () => {
+  it('an edited prefix loses ownership until the user explicitly adopts it again', () => {
     const harness = createHarness(['# 文档', '## 研究背景'].join('\n'))
     harness.service.writeNumbersToSource()
     harness.service.setSettings({ syncTiming: 'edit', existingNumberPolicy: 'adopt' })
@@ -431,7 +431,9 @@ describe('R08 — number persistence runtime service', () => {
     harness.fireEdit()
     vi.advanceTimersByTime(1000)
 
-    expect(harness.writes.length).toBe(before + 1)
+    expect(harness.writes.length).toBe(before)
+    expect(harness.markdown()).toContain('## 2.5 研究背景')
+    expect(harness.service.adoptExistingNumbers().status).toBe('APPLIED')
     expect(harness.markdown()).toBe(['# 文档', '## 1. 研究背景'].join('\n'))
   })
 

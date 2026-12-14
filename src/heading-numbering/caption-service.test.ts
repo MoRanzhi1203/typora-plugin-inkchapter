@@ -151,6 +151,61 @@ function captionEls(root: HTMLElement): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>('.inkchapter-caption'))
 }
 
+it('reopens a portable numbered copy without duplicating the matching number or hiding an unnumbered sibling', () => {
+  const root = makeRoot()
+  const host = '<div class="md-math-block"><mjx-container></mjx-container></div>'
+  root.innerHTML = host + '<p>（1）</p>' + host
+  const svc = new CaptionService({
+    vaultRoot: TEST_VAULT, getActiveFilePath: () => '/vault/copy.md', getDocumentKey: () => 'copy',
+    getEditorRoot: () => root, getMarkdown: () => '$$\r\nx\r\n$$\r\n\r\n（1）\r\n\r\n$$\r\nx\r\n$$',
+    getCanonicalHeadingFrame: () => testFrame('copy'),
+    getHeadingNumberingSnapshot: () => buildHeadingNumberingSnapshotForRevision([], DEFAULT_SETTINGS.headingNumberingScopes!.globalDefault, undefined, undefined, 1, 'copy'),
+  })
+  try {
+    svc.start()
+    svc.applyFormulaSettings({ ...DEFAULT_OBJECT_NUMBERING_CONFIG.formula, enabled: true, formulaMode: 'inkchapter', preset: 'global' })
+    flushScheduler(svc)
+    expect(root.textContent).toBe('（1）(2)')
+  } finally { svc.dispose(); root.remove() }
+})
+
+it('restores local formula presentation after renderer loss without reusing a stale document plan', async () => {
+  const root = makeRoot()
+  let key = 'projection-a'
+  const markdown = ['```js', 'let a', '```', '$$', 'x', '$$', '', '$$', 'x', '$$'].join('\r\n')
+  root.innerHTML = '<div class="md-math-block"><mjx-container></mjx-container></div>'.repeat(2)
+  const svc = new CaptionService({
+    vaultRoot: TEST_VAULT, getActiveFilePath: () => `/vault/${key}.md`, getDocumentKey: () => key,
+    getEditorRoot: () => root, getMarkdown: () => markdown, getCanonicalHeadingFrame: () => testFrame(key),
+    getHeadingNumberingSnapshot: () => buildHeadingNumberingSnapshotForRevision([], DEFAULT_SETTINGS.headingNumberingScopes!.globalDefault, undefined, undefined, 1, key),
+  })
+  const labels = () => Array.from(root.querySelectorAll('[data-inkchapter-formula-number]'), el => el.textContent)
+  try {
+    svc.start()
+    svc.applyFormulaSettings({ ...DEFAULT_OBJECT_NUMBERING_CONFIG.formula, enabled: true, formulaMode: 'inkchapter', preset: 'global' })
+    flushScheduler(svc)
+    expect(labels()).toEqual(['(1)', '(2)'])
+    const [first, second] = Array.from(root.children)
+    first.setAttribute('cid', 'n12')
+    expect(svc.formulaImageExportLabel('n12', 'x')).toBe('(1)')
+    expect(svc.formulaImageExportLabel('n12', 'changed')).toBeNull()
+    expect(svc.formulaImageExportLabel('other', 'x')).toBeNull()
+    const secondLabel = second.lastChild
+    for (let i = 0; i < 20; i++) {
+      first.replaceChildren(document.createElement('mjx-container'))
+      await Promise.resolve()
+      expect(labels()).toEqual(['(1)', '(2)'])
+      expect(second.lastChild).toBe(secondLabel)
+    }
+    key = 'projection-b'
+    expect(svc.formulaImageExportLabel('n12', 'x')).toBeNull()
+    first.replaceChildren()
+    await Promise.resolve()
+    expect(first.querySelector('[data-inkchapter-formula-number]')).toBeNull()
+  } finally { svc.dispose(); root.remove() }
+  expect(labels()).toEqual([])
+})
+
 /** P0-1 — code captions live on the PRE; every caption host carries the marker. */
 function captionHosts(root: HTMLElement): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>('[data-inkchapter-caption]'))

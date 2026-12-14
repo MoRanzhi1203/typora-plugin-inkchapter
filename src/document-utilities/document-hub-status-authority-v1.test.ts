@@ -127,7 +127,7 @@ describe('V5.2 hub status authority', () => {
     expect(square().style.backgroundColor).toBe('rgb(212, 156, 36)')
     expect(getComputedStyle(square()).backgroundColor).toBe('rgb(212, 156, 36)')
     openHub(host)
-    const rows = document.querySelectorAll('.inkchapter-doc-expand__diag')
+    const rows = document.querySelectorAll('.inkchapter-doc-expand__panel .inkchapter-doc-drawer__item[data-diagnostic-id]')
     expect(rows).toHaveLength(1)
     expect(document.querySelector('.inkchapter-doc-expand__summary')?.textContent).toContain('1 项警告')
   })
@@ -177,7 +177,7 @@ describe('V5.2 hub status authority', () => {
     expect(statusEl().dataset['warningCount']).toBe('1')
     expect(getComputedStyle(square()).backgroundColor).toBe('rgb(212, 156, 36)')
     openHub(host)
-    expect(document.querySelectorAll('.inkchapter-doc-expand__diag')).toHaveLength(2)
+    expect(document.querySelectorAll('.inkchapter-doc-expand__panel .inkchapter-doc-drawer__item[data-diagnostic-id]')).toHaveLength(2)
     const summary = document.querySelector('.inkchapter-doc-expand__summary')?.textContent ?? ''
     expect(summary).toContain('1 项警告')
     expect(summary).toContain('2 行')
@@ -234,7 +234,7 @@ describe('V5.2 hub status authority', () => {
       inject(host, snapshotFor(key, severity, count, true))
       expect(statusEl().dataset['status']).toBe(expectedStatus)
       openHub(host)
-      expect(document.querySelectorAll('.inkchapter-doc-expand__diag')).toHaveLength(expectedRows)
+      expect(document.querySelectorAll('.inkchapter-doc-expand__panel .inkchapter-doc-drawer__item[data-diagnostic-id]')).toHaveLength(expectedRows)
     }
     visit('doc:a', 'warning', 7, 'YELLOW', 7)
     visit('doc:b', 'warning', 1, 'YELLOW', 1)
@@ -247,7 +247,7 @@ describe('V5.2 hub status authority', () => {
     activePath = null
     inject(host, snapshotFor('doc:d', 'warning', 0, true))
     expect(statusEl().dataset['status']).toBe('GRAY')
-    expect(document.querySelectorAll('.inkchapter-doc-expand__diag')).toHaveLength(0)
+    expect(document.querySelectorAll('.inkchapter-doc-expand__panel .inkchapter-doc-drawer__item[data-diagnostic-id]')).toHaveLength(0)
 
     const reverse: Array<[string, Severity, number, string, number]> = [
       ['doc:d', 'warning', 0, 'GREEN', 0],
@@ -266,7 +266,7 @@ describe('V5.2 hub status authority', () => {
     inject(host, snapshotFor('doc:a', 'warning', 2, true))
     expect(statusEl().dataset['status']).toBe('YELLOW')
     openHub(host)
-    expect(document.querySelectorAll('.inkchapter-doc-expand__diag')).toHaveLength(2)
+    expect(document.querySelectorAll('.inkchapter-doc-expand__panel .inkchapter-doc-drawer__item[data-diagnostic-id]')).toHaveLength(2)
 
     activeKey = 'doc:b'
     activePath = '/vault/b.md'
@@ -274,14 +274,14 @@ describe('V5.2 hub status authority', () => {
     expect(statusEl().dataset['status']).toBe('RED')
     expect(statusEl().dataset['errorCount']).toBe('1')
     ;(host as unknown as { documentHub: { renderPanel: () => void } }).documentHub.renderPanel()
-    expect(document.querySelectorAll('.inkchapter-doc-expand__diag')).toHaveLength(1)
+    expect(document.querySelectorAll('.inkchapter-doc-expand__panel .inkchapter-doc-drawer__item[data-diagnostic-id]')).toHaveLength(1)
 
     // A stale snapshot from A while B is active must never paint B.
     inject(host, snapshotFor('doc:a', 'warning', 2, true))
     expect(statusEl().dataset['status']).toBe('GRAY')
     expect(statusEl().dataset['warningCount']).toBe('0')
     ;(host as unknown as { documentHub: { renderPanel: () => void } }).documentHub.renderPanel()
-    expect(document.querySelectorAll('.inkchapter-doc-expand__diag')).toHaveLength(0)
+    expect(document.querySelectorAll('.inkchapter-doc-expand__panel .inkchapter-doc-drawer__item[data-diagnostic-id]')).toHaveLength(0)
 
     activeKey = 'doc:a'
     activePath = '/vault/a.md'
@@ -289,6 +289,6 @@ describe('V5.2 hub status authority', () => {
     expect(statusEl().dataset['status']).toBe('YELLOW')
     expect(statusEl().dataset['warningCount']).toBe('2')
     ;(host as unknown as { documentHub: { renderPanel: () => void } }).documentHub.renderPanel()
-    expect(document.querySelectorAll('.inkchapter-doc-expand__diag')).toHaveLength(2)
+    expect(document.querySelectorAll('.inkchapter-doc-expand__panel .inkchapter-doc-drawer__item[data-diagnostic-id]')).toHaveLength(2)
   })
 })

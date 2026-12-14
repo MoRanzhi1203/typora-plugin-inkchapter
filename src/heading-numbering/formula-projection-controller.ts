@@ -128,6 +128,7 @@ export interface FormulaNativeRenderPlan {
   formulaRuntimeKey: string
   authority: 'inkchapter-native-transient'
   formulaMode: 'inkchapter'
+  sourceNumberPresent?: boolean
   // ── Phase 7R.3.7 boundary provenance (part of the semantic signature) ──
   strictBoundaryIdentity?: string | null
   structuralChapterIdentity?: string | null
@@ -338,7 +339,8 @@ export function scanDisplayMathSources(markdown: string): string[] {
   const sources: string[] = []
   const re = /\$\$([\s\S]*?)\$\$/g
   let m: RegExpExecArray | null
-  while ((m = re.exec(maskFencedCode(markdown ?? ''))) !== null) {
+  const masked = maskFencedCode(markdown ?? '')
+  while ((m = re.exec(masked)) !== null) {
     sources.push(m[1])
   }
   return sources
@@ -363,12 +365,10 @@ export function scanFormulaSourceNumberParagraphs(markdown: string): Array<strin
   const re = /\$\$([\s\S]*?)\$\$/g
   let m: RegExpExecArray | null
   while ((m = re.exec(masked)) !== null) {
-    const after = masked.slice(m.index + m[0].length)
-    const lines = after.split('\n')
-    let lineIndex = 0
-    while (lineIndex < lines.length && lines[lineIndex].trim() === '') lineIndex++
-    const candidate = lineIndex < lines.length ? lines[lineIndex].trim() : ''
-    const match = /^[（(]\s*([0-9][0-9.\-－]*)\s*[）)]$/.exec(candidate)
+    // Read only the adjacent paragraph, without splitting the remaining
+    // document once per equation. Do not jump over a masked code block.
+    const after = masked.slice(re.lastIndex)
+    const match = /^[ \t]*(?:\r\n?|\n)\s*[（(][ \t]*([0-9][0-9.\-－]*)[ \t]*[）)][ \t]*(?=\r|\n|$)/.exec(after)
     results.push(match ? match[1].replace(/－/g, '-') : null)
   }
   return results
@@ -385,7 +385,7 @@ export function isPlanSourceAdmissible(sourceTex: string, sourcesAligned: boolea
 
 /** Replace fenced code-block lines with empty lines (keeps line offsets). */
 function maskFencedCode(markdown: string): string {
-  const lines = markdown.split('\n')
+  const lines = markdown.split(/\r\n?|\n/)
   let fenceChar: '`' | '~' | null = null
   let fenceLen = 0
   const out = new Array<string>(lines.length)
@@ -397,14 +397,14 @@ function maskFencedCode(markdown: string): string {
         fenceChar = null
         fenceLen = 0
       }
-      out[i] = ''
+      out[i] = '\uFFFC'
       continue
     }
     const open = line.match(/^ {0,3}(`{3,}|~{3,})/)
     if (open != null) {
       fenceChar = open[1][0] as '`' | '~'
       fenceLen = open[1].length
-      out[i] = ''
+      out[i] = '\uFFFC'
       continue
     }
     out[i] = line

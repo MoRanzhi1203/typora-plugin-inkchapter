@@ -129,9 +129,9 @@ export function buildHeadingBadgePresentation(
 /** 宿主端口：控制器只负责手势/状态，面板操作由宿主实现。 */
 export interface HeadingBadgeInteractionPorts {
   /** 打开（或保持）面板并精确定位一个诊断。 */
-  openAndLocate(diagnosticId: string): void
+  openAndLocate(diagnosticId: string, identity?: string): void
   /** 打开（或保持）面板并定位到该标题的第一个可定位诊断。 */
-  openAndLocateFirst(diagnosticIds: readonly string[]): void
+  openAndLocateFirst(diagnosticIds: readonly string[], identity?: string): void
   /** 在面板行上绘制临时分组聚焦。 */
   paintGroupFocus(ids: ReadonlySet<string>): void
   /** 清除临时分组聚焦。 */
@@ -332,7 +332,7 @@ export class HeadingBadgeInteractionController {
     const kind = item.getAttribute('data-ink-badge-kind') ?? 'diagnostic'
     const key = kind === 'summary'
       ? `summary:${identity}`
-      : `id:${item.getAttribute('data-ink-diagnostic-id') ?? ''}`
+      : `id:${identity}:${item.getAttribute('data-ink-diagnostic-id') ?? ''}`
     const now = Date.now()
     // 同一次点击会同时产生 pointerup + click：同键 450ms 内只激活一次。
     if (key === this.lastActivationKey && now - this.lastActivationAt < ACTIVATION_DEDUP_MS) return
@@ -343,7 +343,7 @@ export class HeadingBadgeInteractionController {
       const ids = this.headingDiagnosticIds(identity)
       if (ids.length === 0) return
       this.markKeepDrawerOpen()
-      this.focusGroup(ids)
+      this.focusGroup(ids, identity)
       return
     }
 
@@ -351,7 +351,7 @@ export class HeadingBadgeInteractionController {
     if (diagnosticId === '') return
     this.markKeepDrawerOpen()
     this.clearGroupFocus()
-    this.ports.openAndLocate(diagnosticId)
+    this.ports.openAndLocate(diagnosticId, identity)
   }
 
   /** 读取该标题标记上的完整诊断 id 集合（`+N` 的真实范围）。 */
@@ -374,9 +374,9 @@ export class HeadingBadgeInteractionController {
     }
   }
 
-  private focusGroup(diagnosticIds: readonly string[]): void {
+  private focusGroup(diagnosticIds: readonly string[], identity: string): void {
     this.clearGroupFocus()
-    this.ports.openAndLocateFirst(diagnosticIds)
+    this.ports.openAndLocateFirst(diagnosticIds, identity)
     this.groupFocusIds = new Set(diagnosticIds)
     this.ports.paintGroupFocus(this.groupFocusIds)
     // 定位事务可能异步重绘面板：在短暂窗口内重复应用，直到分组聚焦结束。

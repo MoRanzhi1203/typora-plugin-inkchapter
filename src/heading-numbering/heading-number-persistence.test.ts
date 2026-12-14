@@ -29,6 +29,25 @@ function plan(markdown: string, opts: Partial<HeadingNumberPlanOptions> = {}, s 
 }
 
 describe('R08 — heading number persistence planner', () => {
+  it('moves only proven numbers during save and leaves matching user numbers unowned', () => {
+    const save = { policy: 'adaptive' as const, autoRepairMismatch: false }
+    const first = plan('# Report\n## 1. Intro\n## Body\n### Method\n## 9. User', save)
+    expect(first.headings[1].ownership).toBe('user-preserved')
+    const next = plan(first.nextMarkdown.replace('## 2.', '## Insert\n## 2.'), { ...save, ownership: first.ownership })
+    expect(next.nextMarkdown).toBe('# Report\n## 1. Intro\n## 2. Insert\n## 3. Body\n### 3.1 Method\n## 9. User')
+    expect(plan(next.nextMarkdown, { ...save, ownership: next.ownership }).patches).toEqual([])
+  })
+  it.each(['附录', 'Appendix'])('validates %s sequences inside their own subtree only', prefix => {
+    const md = ['# Book', '## 1. Body', `## ${prefix} A: Examples`, '### A.1 Sample',
+      `## ${prefix} B: Tables`, '### B-1 Table', '## Results', '### A.1 Ordinary title'].join('\r\n')
+    const options = { mode: 'render' as const, policy: 'adaptive' as const, adaptiveDocumentStyle: true }
+    const adaptive = plan(md, options)
+    expect(adaptive.headings.slice(2, 6).map(item => item.validation?.status)).toEqual(Array(4).fill('VALID'))
+    expect(adaptive.headings[7].detected?.format).not.toBe('appendix')
+    expect(adaptive.nextMarkdown).toBe(md)
+    expect(plan(md.replace('B-1', 'B-3'), options).headings[5].validation?.status).toBe('MISMATCH')
+    expect(plan(md, { ...options, adaptiveDocumentStyle: false }).headings[2].validation?.status).toBe('MISMATCH')
+  })
   it('writes numbers for an unnumbered strict document', () => {
     const result = plan(['# 文档', '', '## 研究背景', '', '### 问题提出'].join('\n'))
     expect(result.nextMarkdown).toBe([

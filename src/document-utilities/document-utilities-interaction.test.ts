@@ -78,13 +78,13 @@ describe('INTERACTION-1 drawer open/close', () => {
     const rootsBefore = document.querySelectorAll(rootIdentity).length
     const diag = document.querySelector('.inkchapter-doc-toolbar__btn--diag') as HTMLButtonElement
     diag.click()
-    const drawer = document.querySelector('.inkchapter-doc-drawer') as HTMLElement
-    expect(drawer.getAttribute('style')).toContain('display: flex')
+    const drawer = document.querySelector('.inkchapter-doc-expand__panel') as HTMLElement
+    expect(drawer.hasAttribute('hidden')).toBe(false)
     expect(document.querySelectorAll(rootIdentity)).toHaveLength(rootsBefore)
     expect(write.innerHTML).toBe(before)
     const close = document.querySelector<HTMLButtonElement>('.inkchapter-doc-drawer__action--close')!
     close.click()
-    expect(drawer.getAttribute('style')).toContain('display: none')
+    expect(drawer.hasAttribute('hidden')).toBe(true)
     expect(write.innerHTML).toBe(before)
     expect(document.querySelectorAll(rootIdentity)).toHaveLength(rootsBefore)
     expect(h.getBcrEmitCount()).toBeGreaterThanOrEqual(3) // mount + open + close
@@ -166,7 +166,7 @@ describe('INTERACTION-4 document switch keeps counts stable', () => {
     expect(document.querySelectorAll(rootIdentity)).toHaveLength(1)
     expect(document.querySelectorAll('.inkchapter-doc-toolbar')).toHaveLength(1)
     expect(document.querySelectorAll('.inkchapter-doc-navigator')).toHaveLength(1)
-    expect(document.querySelectorAll('.inkchapter-doc-drawer')).toHaveLength(1)
+    expect(document.querySelectorAll('.inkchapter-doc-expand__panel')).toHaveLength(1)
     // One resize observer instance.
     expect((h as unknown as { resizeObserver: ResizeObserver | null }).resizeObserver).not.toBeNull()
   })

@@ -50,6 +50,13 @@ function baseInput(targets: OutlineDiagnosticTargetInput[], mapping: Array<{ sta
 }
 
 describe('V5.14-R2 P8 — outline diagnostic projection (pure)', () => {
+  it('retains the diagnostic revision when the outline cache has advanced independently', () => {
+    const { projections } = projectOutlineDiagnostics(baseInput(
+      [target('h1', { diagnosticRevision: 17 })],
+      [{ stableHeadingIdentity: 'h1', outlineItemIdentity: 'outline-item:0' }],
+    ))
+    expect(projections[0]).toMatchObject({ sourceRevision: 3, diagnosticRevision: 17 })
+  })
   // §10-23
   it('23. one heading diagnostic -> one outline projection', () => {
     const r = projectOutlineDiagnostics(baseInput(

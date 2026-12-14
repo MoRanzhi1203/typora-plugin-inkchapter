@@ -47,6 +47,8 @@ export function buildOutlineDiagnosticTargetKey(input: {
 /** A heading diagnostic occurrence that WANTS an outline projection. */
 export interface OutlineDiagnosticTargetInput {
   documentKey: string
+  /** Diagnostics and the outline numbering cache have independent revisions. */
+  diagnosticRevision?: number
   diagnosticId: string
   targetIndex: number
   stableHeadingIdentity: string
@@ -75,6 +77,7 @@ export interface OutlineHeadingMappingEntry {
 
 export interface OutlineDiagnosticProjection {
   documentKey: string
+  diagnosticRevision?: number
   diagnosticId: string
   targetIndex: number
   stableHeadingIdentity: string
@@ -136,6 +139,7 @@ export function projectOutlineDiagnostics(input: OutlineProjectionInput): Outlin
     }
     projections.push({
       documentKey: input.documentKey,
+      diagnosticRevision: t.diagnosticRevision,
       diagnosticId: t.diagnosticId,
       targetIndex: t.targetIndex,
       stableHeadingIdentity: t.stableHeadingIdentity,
@@ -326,3 +330,6 @@ export function evaluateOutlineDiagnosticProjectionV514R2Gates(
 }
 
 export const OUTLINE_DIAGNOSTIC_PROJECTION_AUDIT_EVENT = 'OUTLINE-DIAGNOSTIC-PROJECTION-AUDIT'
+
+/** The native outline stays text/attribute neutral; identity follows the committed mapping. */
+export const outlineDiagnosticByElement = new WeakMap<HTMLElement, OutlineDiagnosticProjection>()

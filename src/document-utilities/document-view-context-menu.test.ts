@@ -580,7 +580,7 @@ describe('TREE-NATIVE-1..10 native file-tree state is never touched by InkChapte
     const one = nodeByPath('D:\\vault\\p1\\doc.md')
     const two = nodeByPath('D:\\vault\\p2\\doc.md')
     expect(one.classList.contains('active')).toBe(true)
-    expect(one.classList.contains('inkchapter-file-locate-flash')).toBe(false) // cleaned
+    await vi.waitFor(() => expect(one.classList.contains('inkchapter-file-locate-flash')).toBe(false), { interval: 5, timeout: 250 })
     expect(two.classList.contains('active')).toBe(false) // never touched
     expect(two.classList.contains('inkchapter-file-locate-flash')).toBe(false)
   })

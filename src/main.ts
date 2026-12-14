@@ -1,7 +1,9 @@
 import './style.scss'
 import { writeNumberedCopy } from './infrastructure/exclusive-export'
 import { commitSource, confirmDiskSave, type SourceLease, type SourceAction } from './infrastructure/document-source-transaction'
+import { SourceDiskGuard } from './infrastructure/source-disk-guard'
 import { legacyTag } from './heading-numbering/object-number-persistence'
+import { bindNumberedSelection, copyNumberedMarkdown } from './heading-numbering/numbered-selection'
 import { Notice, Plugin, PluginSettings } from '@typora-community-plugin/core'
 import { resolveDocumentBinding, type DocumentBinding } from './infrastructure/document-binding'
 import type { InkChapterSettings, InkChapterUiSettings } from './settings/settings-model'
@@ -95,6 +97,9 @@ import { renderNumberedDocx } from './infrastructure/numbered-docx'
 import { formatNumberingConflictSummary } from './heading-numbering/heading-number-conflict-check'
 
 import { CaptionService } from './heading-numbering/caption-service'
+import { bindFormulaImageExport } from './heading-numbering/formula-native-export'
+import { bindFormulaDocxExport } from './heading-numbering/formula-native-docx'
+import { bindNumberedHtml, exportNumbers } from './heading-numbering/numbered-native-export'
 import type { CaptionServiceContext } from './heading-numbering/caption-service'
 import { getMathJaxHookCallStats } from './heading-numbering/mathjax-render-input-hook'
 import { DocumentNumberingCoordinator } from './heading-numbering/document-numbering-coordinator'
@@ -146,6 +151,7 @@ import { DocumentViewContextMenu, type DocViewPlatform } from './document-utilit
 import { TabCloseVisibilityEnhancer, measureTabCloseVisibility, evaluateTabCloseVisibility, measureTabCloseCentering, evaluateTabCloseCentering } from './document-utilities/document-utility-tab-close-visibility'
 import { FileCopyService } from './file-transfer/file-copy-service'
 import { readTyporaNativeMathSettings } from './infrastructure/typora-native-settings'
+import { normalizeNumberingPersistenceConfig } from './heading-numbering/numbering-persistence-settings'
 import { resolvePandocExecutable } from './infrastructure/pandoc-executable'
 import { resolveModifiedState } from './file-transfer/file-transfer-policy'
 import { FileTreeDragAdapter } from './file-transfer/file-tree-drag-adapter'
@@ -1181,6 +1187,7 @@ export default class extends Plugin<InkChapterSettings> {
   private sourceGeneration = 0
   private sourceRevision = 0
   private saveObservation = 0
+  private readonly sourceDisk = new SourceDiskGuard()
   private sourceDisposed = false
   private composing = false
 
@@ -1193,6 +1200,12 @@ export default class extends Plugin<InkChapterSettings> {
   }
 
   private writeSource(next: string, action: SourceAction, lease = this.sourceLease()): void {
+    const bound = this.readDocumentBinding()
+    if (!this.sourceDisk.allows(bound.editorPath ?? bound.activePath, lease.markdown)) {
+      emitRuntimeAudit('SOURCE_DISK_CONFLICT', { action, decision: 'REFUSE_WRITE' })
+      Notice.warning('墨章：磁盘版本已变化或无法核实，已跳过本次插件写入。请核对外部更改。')
+      throw Error('SOURCE_DISK_CONFLICT')
+    }
     commitSource(lease, action, next, {
       read: () => this.sourceLease(),
       authorized: () => !this.composing && !this.sourceDisposed && !this.documentUtilities?.host.isSourceLocked(),
@@ -1409,7 +1422,7 @@ export default class extends Plugin<InkChapterSettings> {
       return
     }
     if (result.status === 'UNCHANGED') {
-      Notice.info('墨章：图表代码公式编号已是最新，无需修改')
+      Notice.info('墨章：图表与代码编号已是最新，无需修改')
       return
     }
     if (result.status === 'SKIPPED') {
@@ -1533,7 +1546,6 @@ export default class extends Plugin<InkChapterSettings> {
    * buffer one after the other and the last writer discarded the other's edits.
    */
   private handlePersistenceSave(): void {
-    const observation = ++this.saveObservation
     const numbering = this.numberingPersistence
     const objects = this.objectNumberingPersistence
     if (!numbering && !objects) return
@@ -1587,10 +1599,11 @@ export default class extends Plugin<InkChapterSettings> {
         }
       }
       emitRuntimeAudit('COMBINED-SAVE-DECISION', { headingApplied, objectApplied })
-      if (!headingApplied && !objectApplied) return
+      const applied = headingApplied || objectApplied
       // Re-check the binding immediately before the real write.
       if (this.readDocumentBinding().mismatch) return
-      this.writeSource(next, 'save', lease)
+      if (applied) this.writeSource(next, 'save', lease)
+      const observation = ++this.saveObservation
       const file = this.readDocumentBinding().editorPath
       const current = () => {
         if (this.sourceDisposed || observation !== this.saveObservation || this.sourceGeneration !== lease.generation) return false
@@ -1605,12 +1618,23 @@ export default class extends Plugin<InkChapterSettings> {
           ms => new Promise(resolve => setTimeout(resolve, ms))).then(status => {
           if (this.sourceDisposed) return
           emitRuntimeAudit('COMBINED-SAVE-DISK', { status, observation })
-          if (status === 'DISK_UNCONFIRMED' && current()) Notice.warning('墨章：编号已写入编辑器，尚未确认磁盘内容，请检查保存状态。')
+          if (status === 'DISK_VERIFIED' && current()) {
+            // A normal save also advances the trusted version. Ownership,
+            // however, requires the exact new text even after async readback.
+            if (!this.sourceDisk.confirm(file, next)) {
+              emitRuntimeAudit('SOURCE_DISK_CONFLICT', { action: 'save', decision: 'REFUSE_OWNERSHIP' })
+              return
+            }
+            if (!applied) return
+            for (const commit of commits) commit(next)
+            if (headingApplied) numbering?.markCommitted(next)
+            if (objectApplied) objects?.markCommitted(next)
+            this.documentUtilities?.requestDiagnosticsRefresh?.('COMBINED_SAVE_VERIFIED')
+          }
+          if (applied && status === 'DISK_UNCONFIRMED' && current()) Notice.warning('墨章：编号已写入编辑器，尚未确认磁盘内容，请检查保存状态。')
         })
       } else emitRuntimeAudit('COMBINED-SAVE-DISK', { status: 'UNBOUND', observation })
-      for (const commit of commits) commit(next)
-      numbering?.markCommitted(next)
-      objects?.markCommitted(next)
+      if (!applied) return
       this.numberingService?.reconcileAfterSourceWrite()
       this.documentUtilities?.requestDiagnosticsRefresh?.('COMBINED_SAVE_WRITTEN')
       setTimeout(() => {
@@ -1623,13 +1647,7 @@ export default class extends Plugin<InkChapterSettings> {
     }
   }
 
-  /**
-   * R10 — render-layer dedupe for object captions. In SOURCE persistence mode
-   * the Markdown already carries the caption text, so the caption service must
-   * not project a second one. The RAW settings stay untouched (the persistence
-   * service still sees `enabled: true`); only the runtime projection copy is
-   * suppressed.
-   */
+  // Deduplicate per source caption, not per storage mode. Unsaved objects still project.
   private applyObjectCaptionRenderPolicy(): void {
     const service = this.captionService
     if (!service) return
@@ -1637,39 +1655,26 @@ export default class extends Plugin<InkChapterSettings> {
       const rawCaption = this.settings.get('caption' as keyof InkChapterSettings) as
         { schemaVersion?: number; types?: Record<string, { enabled?: boolean }> } | null | undefined
       if (!rawCaption?.types) return
-      const suppress = this.objectNumberingPersistence?.getSettings().storageMode === 'source'
-      // R11 — Formula dedupe is PER FORMULA: a formula is only suppressed when
-      // ITS OWN source already carries a valid number paragraph. Never disable
-      // the whole Formula projection just because the document is in source mode.
-      service.setFormulaSourceDedupe(suppress)
-      if (!suppress) {
-        service.applySettings(rawCaption as never)
-        const rawFormula = this.formulaAcceptanceOverride ?? this.settings.get('captionFormula' as keyof InkChapterSettings)
-        if (rawFormula) service.applyFormulaSettings(rawFormula as never)
-        return
-      }
-      const types = rawCaption.types
-      const next = {
-        ...rawCaption,
-        types: {
-          ...types,
-          figure: { ...types.figure, enabled: false },
-          table: { ...types.table, enabled: false },
-          code: { ...types.code, enabled: false },
-        },
-      }
-      service.applySettings(next as never)
+      this.sourceCaptionNameCache = null
+      service.applySettings(rawCaption as never)
       const rawFormula = this.formulaAcceptanceOverride ?? this.settings.get('captionFormula' as keyof InkChapterSettings)
-      if (rawFormula) {
-        service.applyFormulaSettings(migrateObjectNumberingConfig('formula', rawFormula) as never)
-      }
+      if (rawFormula) service.applyFormulaSettings(migrateObjectNumberingConfig('formula', rawFormula) as never)
     } catch { /* presentation-only policy must never break startup */ }
   }
 
   onload() {
     inkchapterRendererInitializationCount += 1
     this.sourceDisposed = false
-    const invalidate = () => { this.sourceGeneration++; this.imageInsertionController?.notifyEdit() }
+    const rememberDisk = () => {
+      const binding = this.readDocumentBinding()
+      if (!binding.mismatch) this.sourceDisk.open(binding.editorPath ?? binding.activePath, editor.getMarkdown())
+    }
+    const invalidate = () => {
+      this.sourceGeneration++
+      this.imageInsertionController?.notifyEdit()
+      queueMicrotask(() => { if (!this.sourceDisposed) rememberDisk() })
+    }
+    if (this.readDocumentBinding().editorPath) rememberDisk()
     this.register(this.app.workspace.on('file:open' as never, invalidate as never))
     this.register(this.app.workspace.on('active-leaf:change' as never, invalidate as never))
     this.register(this.app.features.markdownEditor.on('edit', () => { this.sourceRevision++ }) as never)
@@ -1716,6 +1721,16 @@ export default class extends Plugin<InkChapterSettings> {
     )
     this.settings.setDefault(DEFAULT_SETTINGS)
     console.log('[InkChapter] settings registered')
+
+    const persistenceStore = this.settings.get('numberingPersistence')
+    if (persistenceStore?.persistenceRevision !== 2) {
+      this.settings.set('numberingPersistence', normalizeNumberingPersistenceConfig(persistenceStore))
+    }
+    const savedFormula = this.settings.get('captionFormula')
+    if (savedFormula) {
+      const formula = migrateObjectNumberingConfig('formula', savedFormula)
+      if (JSON.stringify(formula) !== JSON.stringify(savedFormula)) this.settings.set('captionFormula', formula)
+    }
 
     // ── Schema migration: add levelRange if missing ──
     try {
@@ -2133,8 +2148,7 @@ export default class extends Plugin<InkChapterSettings> {
           const disposeLeaf = this.app.workspace.on('active-leaf:change' as never, listener as never)
           return () => { disposeOpen(); disposeLeaf() }
         },
-        // R11 — structure commits (chapter move / heading change) must repair
-        // stale SOURCE numbers even when syncTiming=manual.
+        // Structure events are eligible for source writes only in edit mode.
         onHeadingStructureChange: (listener) =>
           this.numberingService?.subscribeHeadingNumberingSnapshot((_snapshot, reason) => {
             if (reason === 'COMMITTED') listener()
@@ -2150,7 +2164,7 @@ export default class extends Plugin<InkChapterSettings> {
       // discard the other service's captions.
       this.register(this.app.workspace.on('file:will-save' as never, (() => this.handlePersistenceSave()) as never))
     } catch (e) {
-      console.error('[InkChapter] 对象编号持久化服务初始化失败，图表代码公式编号不可用', e)
+      console.error('[InkChapter] 对象编号持久化服务初始化失败，图表与代码编号不可用', e)
     }
 
     // Init caption system (table/figure/code caption naming + numbering)
@@ -2227,6 +2241,29 @@ export default class extends Plugin<InkChapterSettings> {
       }
       this.captionService = new CaptionService(captionCtx)
       this.captionService.start()
+      const resolveExportNumbers = () => {
+        const service = this.objectNumberingPersistence
+        if (!service || this.readDocumentBinding().mismatch) return null
+        const markdown = editor.getMarkdown()
+        return exportNumbers(markdown, service.materializeNumberedMarkdown(markdown))
+      }
+      this.register(bindNumberedHtml((editor as unknown as { export?: Parameters<typeof bindNumberedHtml>[0] }).export, resolveExportNumbers))
+      this.register(bindFormulaDocxExport((editor as unknown as { export?: Parameters<typeof bindFormulaDocxExport>[0] }).export, () => {
+        this.assertDocumentBinding('formula-docx-export')
+        return this.captionService?.formulaDocxExportPlans() ?? []
+      }, () => {
+        const lease = this.sourceLease()
+        return () => {
+          const live = this.sourceLease()
+          return live.generation === lease.generation && live.key === lease.key && live.markdown === lease.markdown
+            ? resolveExportNumbers() : null
+        }
+      }))
+      this.register(bindFormulaImageExport((editor as unknown as { export?: Parameters<typeof bindFormulaImageExport>[0] }).export,
+        (cid, tex) => {
+          this.assertDocumentBinding('formula-image-export')
+          return this.captionService?.formulaImageExportLabel(cid, tex) ?? null
+        }))
       // Phase 6B: event-driven coordinator wires heading snapshot lifecycle to
       // Caption full-logical recompute (no polling, no click/focus dependency).
       this.numberingCoordinator = new DocumentNumberingCoordinator({
@@ -2276,6 +2313,29 @@ export default class extends Plugin<InkChapterSettings> {
         }
       },
       getActiveFilePath: () => this.app.workspace.activeFile ?? null,
+    })
+    this.register(bindNumberedSelection(document, contentBlockClipboard.readCodeSource,
+      () => (File as unknown as { _CopyContentFlag?: unknown })._CopyContentFlag))
+    this.registerCommand({
+      id: 'inkchapter.numbering.copy-numbered-markdown',
+      title: '墨章：复制带编号 Markdown（选区或全文）',
+      scope: 'editor',
+      callback: async () => {
+        const service = this.objectNumberingPersistence
+        if (!service || this.readDocumentBinding().mismatch) return
+        try {
+          const op = editor.UserOp as unknown as {
+            prepMarkHtml(html: string, host: typeof editor): { html(): string }
+            getMarkdownSourceFrom(html: string): string
+          }
+          const text = copyNumberedMarkdown(document,
+            () => service.materializeNumberedMarkdown(editor.getMarkdown()).objectPlan.nextMarkdown,
+            contentBlockClipboard.readCodeSource, html => op.getMarkdownSourceFrom(op.prepMarkHtml(html, editor).html()))
+          if (!text) { Notice.warning('墨章：未能读取正文选区'); return }
+          const copied = await contentBlockClipboard.copyText(text)
+          if (!copied.ok) Notice.error('墨章：复制失败，请检查剪贴板')
+        } catch { Notice.error('墨章：无法复制当前选区') }
+      },
     })
 
     // ── Phase 7R.3.11: Document Utilities (diagnostics + lock + scroll) ──
@@ -3485,7 +3545,7 @@ export default class extends Plugin<InkChapterSettings> {
               badges,
             }
           })
-          const drawerEl = document.querySelector<HTMLElement>('.inkchapter-doc-drawer')
+          const drawerEl = document.querySelector<HTMLElement>('.inkchapter-doc-expand__diagnostics')
           const drawer = {
             open: drawerEl != null && (() => {
               try { return getComputedStyle(drawerEl).display !== 'none' } catch { return false }
@@ -4729,7 +4789,7 @@ export default class extends Plugin<InkChapterSettings> {
       title: '墨章：导出带编号的 Markdown',
       scope: 'editor',
       callback: () => {
-        const service = this.numberingPersistence
+        const service = this.objectNumberingPersistence ?? this.numberingPersistence
         if (!service) { Notice.error('墨章：编号持久化服务未初始化'); return }
         const result = service.exportNumberedMarkdown()
         if (result.ok) Notice.info(`墨章：${result.detail ?? '已导出编号副本'}`)
@@ -4741,7 +4801,7 @@ export default class extends Plugin<InkChapterSettings> {
 
     this.registerCommand({
       id: 'inkchapter.object-numbering.write-source',
-      title: '墨章：将图表代码公式编号写入源码',
+      title: '墨章：将图表与代码编号写入源码',
       scope: 'editor',
       callback: () => {
         const service = this.objectNumberingPersistence
@@ -4752,7 +4812,7 @@ export default class extends Plugin<InkChapterSettings> {
 
     this.registerCommand({
       id: 'inkchapter.object-numbering.adopt',
-      title: '墨章：接管已有图表代码公式题注',
+      title: '墨章：接管已有图表与代码题注',
       scope: 'editor',
       callback: () => {
         const service = this.objectNumberingPersistence
@@ -4763,7 +4823,7 @@ export default class extends Plugin<InkChapterSettings> {
 
     this.registerCommand({
       id: 'inkchapter.object-numbering.resync',
-      title: '墨章：重新同步图表代码公式编号',
+      title: '墨章：重新同步图表与代码编号',
       scope: 'editor',
       callback: () => {
         const service = this.objectNumberingPersistence
@@ -4774,7 +4834,7 @@ export default class extends Plugin<InkChapterSettings> {
 
     this.registerCommand({
       id: 'inkchapter.object-numbering.remove-managed',
-      title: '墨章：移除墨章管理的图表代码公式题注',
+      title: '墨章：移除墨章管理的图表与代码题注',
       scope: 'editor',
       callback: () => {
         const service = this.objectNumberingPersistence
@@ -4785,7 +4845,7 @@ export default class extends Plugin<InkChapterSettings> {
 
     this.registerCommand({
       id: 'inkchapter.object-numbering.check-conflicts',
-      title: '墨章：检查图表代码公式编号冲突',
+      title: '墨章：检查图表与代码编号冲突',
       scope: 'editor',
       callback: () => {
         const service = this.objectNumberingPersistence
@@ -4800,14 +4860,14 @@ export default class extends Plugin<InkChapterSettings> {
           actual: o.detectedNumber,
           duplicateCaptions: o.duplicateCaptionLines.length,
         })))
-        if (issues.length > 0) Notice.info(`墨章：发现 ${issues.length} 个图表代码公式编号问题`)
-        else Notice.info('墨章：未发现图表代码公式编号冲突')
+        if (issues.length > 0) Notice.info(`墨章：发现 ${issues.length} 个图表与代码编号问题`)
+        else Notice.info('墨章：未发现图表与代码编号冲突')
       },
     })
 
     this.registerCommand({
       id: 'inkchapter.object-numbering.export-numbered',
-      title: '墨章：导出带图表代码公式编号的 Markdown',
+      title: '墨章：导出带全部编号的 Markdown',
       scope: 'editor',
       callback: () => {
         const service = this.objectNumberingPersistence

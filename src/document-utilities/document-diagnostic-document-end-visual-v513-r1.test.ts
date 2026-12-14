@@ -981,10 +981,10 @@ describe('V5.13-R3 §8/§9/§14 — the EOF band X anchor is independent of the 
     const world = makeAnchorWorld('paragraph')
     const diag = trailingBlankDiag(5)
     injectSnapshot({ h: world.h } as unknown as World, [diag])
-    const internals = world.h as unknown as Internals & { drawerOpen: boolean }
+    const internals = world.h as unknown as Internals & { openDrawer(): void }
     internals.commitSyntheticEofVisual(fakeTx(), diag, 5, true)
     const before = world.h.getLastDocumentLayoutAnchors()
-    internals.drawerOpen = true
+    internals.openDrawer()
     internals.commitSyntheticEofVisual(fakeTx(), diag, 5, true)
     const after = world.h.getLastDocumentLayoutAnchors()
     expect(after!.documentTextColumnLeft).toBe(before!.documentTextColumnLeft)

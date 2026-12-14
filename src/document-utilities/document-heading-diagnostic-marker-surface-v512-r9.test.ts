@@ -488,8 +488,8 @@ describe('R14 — body diagnostic badges', () => {
     const items = Array.from(document.querySelectorAll<HTMLElement>('.inkchapter-heading-diagnostic-reason__item'))
     items[1].click()
     expect(calls).toEqual(['M1'])
-    const drawer = document.querySelector('.inkchapter-doc-drawer') as HTMLElement
-    expect(drawer.style.display).toBe('flex')
+    const drawer = document.querySelector('.inkchapter-doc-expand__panel') as HTMLElement
+    expect(drawer.hidden).toBe(false)
   })
 
   it('clicking "+N" focuses EVERY diagnostic of the heading', () => {

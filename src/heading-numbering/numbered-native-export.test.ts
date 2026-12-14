@@ -1,0 +1,72 @@
+import { describe, expect, it } from 'vitest'
+import { numberHtmlFragment, numberNativeBlocks } from './numbered-native-export'
+
+const { JSDOM }: { JSDOM: new () => { window: Window } } = require('jsdom')
+const plan = {
+  headings: [{ level: 2 as const, prefix: '1. ' }],
+  fences: [{ body: 'one\ntwo', caption: '代码 1-1', below: false }],
+}
+
+describe('numbered native export', () => {
+  it('aligns print anchors and Word TOC links without changing body references', () => {
+    const doc = new JSDOM().window.document
+    const html = '<div class="md-toc"><a href="#header-n3">Alpha</a></div><h2><a name="header-n3" class="md-print-anchor"> </a>Alpha</h2>'
+    expect(numberHtmlFragment(doc, html, plan)).toContain('href="#header-n3">1. Alpha</a>')
+    const link = 'Link ("", [], []) [Str "Alpha"] ("#alpha","")'
+    const input = `Pandoc (Meta {})\n [Div ("toc", [], []) [Para [${link}]]\n ,Header 2 ("alpha", [], []) [Str "Alpha"]\n ,Para [${link}]]`
+    const result = numberNativeBlocks(input, plan)
+    expect(result).toContain('[Str "1. ",Str "Alpha"] ("#alpha","")')
+    expect(result).toContain(`,Para [${link}]]`)
+  })
+  it('does not duplicate a projected prefix and aligns an idless print TOC', () => {
+    const doc = new JSDOM().window.document
+    const fragment = '<div class="md-toc"><span class="md-toc-item md-toc-h2"><a class="md-toc-inner" href="#alpha">Alpha</a></span></div><h2>Alpha</h2>'
+    const result = numberHtmlFragment(doc, fragment, plan)
+    expect(result.match(/1\. Alpha/g)).toHaveLength(2)
+    expect(numberHtmlFragment(doc, result, plan)).toBe(result)
+    const projected = fragment.replace('>Alpha</a>', '><span>1. </span>Alpha</a>').replace('<h2>', '<h2 id="alpha">')
+    expect(numberHtmlFragment(doc, projected, plan)).toContain('href="#alpha"><span>1. </span>Alpha')
+  })
+  it('keeps missing figure and table captions on the correct side of exported blocks', () => {
+    const objects = { headings: [], fences: [], figures: [{ caption: '图 1-1', below: true }], tables: [{ caption: '表 1-1', below: false }] }
+    const doc = new JSDOM().window.document
+    const html = '<p><img src="sample.png"></p><figure class="table-figure"><table></table></figure>'
+    const result = numberHtmlFragment(doc, html, objects)
+    expect(result).toContain('</p><p>图 1-1</p><p>表 1-1</p><figure')
+    expect(numberHtmlFragment(doc, result, objects)).toBe(result)
+    const native = 'Pandoc (Meta {})\n [Para [Image ("",[],[]) [] ("a.png","")]\n ,Table [] []]'
+    expect(numberNativeBlocks(native, objects)).toContain('\n ,Para [Str "图 1-1"]\n ,Para [Str "表 1-1"]\n ,Table [] []]')
+  })
+  it('keeps one equation number when the image and HTML exporters both run', () => {
+    const doc = new JSDOM().window.document
+    const html = '<div class="md-math-block"><mjx-container>x</mjx-container><span data-inkchapter-image-equation="true">(4-1)</span></div>'
+    const result = numberHtmlFragment(doc, html, { ...plan, formulas: ['(4-1)'] })
+    expect(result.match(/\(4-1\)/g)).toHaveLength(1)
+    expect(result).not.toContain('data-inkchapter')
+  })
+  it('recreates missing numbers and replaces stale editor coordinates on a detached clone', () => {
+    const doc = new JSDOM().window.document
+    const html = '<div class="md-math-block">x</div><div class="md-math-block">y<span class="inkchapter-formula-number" style="top:78px">(9)</span></div>'
+    const result = numberHtmlFragment(doc, html, { ...plan, formulas: ['(1)', '(2)'] })
+    expect(result.match(/\(\d\)/g)).toEqual(['(1)', '(2)'])
+    expect(result).not.toContain('78px')
+  })
+  it('materializes heading, TOC and complete folded code on an export clone', () => {
+    const doc = new JSDOM().window.document
+    const html = '<div class="md-toc"><a href="#a">Intro</a></div><h2 id="a">Intro</h2>'
+      + '<pre class="md-fences" data-inkchapter-caption="true"><span class="CodeMirror-line">one</span></pre>'
+    const result = numberHtmlFragment(doc, html, plan)
+    expect(result).toContain('1. Intro</a>')
+    expect(result).toContain('1. Intro</h2><p>代码 1-1</p>')
+    expect(result).toContain('<code>one\ntwo</code>')
+    expect(result).not.toContain('inkchapter')
+    expect(doc.body.innerHTML).toBe('')
+  })
+  it('leaves mismatched host blocks intact and keeps code literals out of the numbering pass', () => {
+    const input = 'Pandoc (Meta {unMeta = fromList []})\n [Header 2 ("intro", [], []) [Str "Intro"]\n ,CodeBlock ("",["js"],[]) "one\\ntwo"]'
+    expect(numberNativeBlocks(input, plan)).toBe(input.replace('Str "Intro"', 'Str "1. ",Str "Intro"')
+      .replace('CodeBlock', 'Para [Str "代码 1-1"]\n ,CodeBlock'))
+    const stale = input.replace('Header 2', 'Header 3').replace('one', 'other')
+    expect(numberNativeBlocks(stale, plan)).toBe(stale)
+  })
+})

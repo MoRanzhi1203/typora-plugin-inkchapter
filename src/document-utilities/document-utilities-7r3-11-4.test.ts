@@ -140,6 +140,8 @@ describe('SNAPSHOT-1 drawer auto-refreshes across document switch', () => {
     expect(list.textContent).not.toContain('表名')
     // V1 §16 — the drawer kept doc A's 'warning' filter, so the new HINT is
     // correctly NOT listed under it (error / warning filters never show a hint)…
+    expect(document.querySelector<HTMLElement>('.inkchapter-doc-expand__panel')?.hidden).toBe(true)
+    diag.click()
     expect(list.textContent).toContain('当前筛选下没有问题')
     // …and §14/§15 — the 提示 filter tab now exists and exposes the hint, so the
     // document can never present itself as "未发现问题" again.
@@ -330,7 +332,7 @@ describe('INTERACTION-1 drawer open + nav click', () => {
     const h = mountHost(ctx)
     const diag = document.querySelector('.inkchapter-doc-toolbar__btn--diag') as HTMLButtonElement
     diag.click()
-    expect(document.querySelector('.inkchapter-doc-drawer')!.getAttribute('style')).toContain('display: flex')
+    expect(document.querySelector('.inkchapter-doc-expand__panel')!.hasAttribute('hidden')).toBe(false)
 
     const navBtns = Array.from(document.querySelectorAll('.inkchapter-doc-navigator__btn')) as HTMLButtonElement[]
     const downBtn = navBtns[navBtns.length - 1] // ↓
@@ -338,7 +340,7 @@ describe('INTERACTION-1 drawer open + nav click', () => {
     downBtn.click()
     expect(scrollTo).toHaveBeenCalled()
     // Drawer stays open.
-    expect(document.querySelector('.inkchapter-doc-drawer')!.getAttribute('style')).toContain('display: flex')
+    expect(document.querySelector('.inkchapter-doc-expand__panel')!.hasAttribute('hidden')).toBe(false)
     h.dispose()
   })
 })

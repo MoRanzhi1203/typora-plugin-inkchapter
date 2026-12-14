@@ -57,7 +57,7 @@ export const DEFAULT_CAPTION_SETTINGS: CaptionSettings = {
   types: {
     table: { enabled: true, position: 'above', prefix: '表', numbering: 'continuous', numberingMode: 'continuous', numberStyle: 'arabic', startAt: 1, minDigits: 1, template: '{n}' },
     figure: { enabled: true, position: 'below', prefix: '图', numbering: 'continuous', numberingMode: 'continuous', numberStyle: 'arabic', startAt: 1, minDigits: 1, template: '{n}' },
-    code: { enabled: true, position: 'above', prefix: '代码', numbering: 'continuous', numberingMode: 'continuous', numberStyle: 'arabic', startAt: 1, minDigits: 1, template: '{n}' },
+    code: { enabled: true, position: 'above', prefix: '代码', numbering: 'continuous', numberingMode: 'continuous', numberStyle: 'arabic', startAt: 1, minDigits: 1, template: '{chapter}-{n}' },
   },
 }
 

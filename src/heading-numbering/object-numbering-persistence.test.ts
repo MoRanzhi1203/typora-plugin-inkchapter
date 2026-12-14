@@ -57,7 +57,8 @@ describe('PERSIST — real persisted settings save/reload', () => {
     // PA-11 — the shipped default for formulas is now PER SECTION; the other
     // object kinds keep their continuous/global default.
     expect(s.types.formula.preset).toBe('section-dash')
-    expect(s.types.code.preset).toBe('global')
+    expect(s.types.code.preset).toBe('chapter-dash')
+    expect(migrateObjectNumberingConfig('code', { template: '{n}' }).preset).toBe('global')
   })
 
   it('PERSIST-3: old exact template loads as the correct semantic preset', () => {

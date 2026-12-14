@@ -228,7 +228,7 @@ afterEach(() => {
 /** A WIDE editor + a rendered, non-zero Drawer: the §9 real-world viewport. */
 function renderWideDrawer(mounted: ReturnType<typeof makeHost>): HTMLElement {
   stubRect(mounted.write, () => ({ left: 0, top: 0, right: 1200, bottom: 800 }))
-  const drawer = document.querySelector<HTMLElement>('.inkchapter-doc-drawer')
+  const drawer = document.querySelector<HTMLElement>('.inkchapter-doc-expand__panel')
   expect(drawer).toBeTruthy()
   stubRect(drawer!, () => DRAWER_RECT)
   return drawer!
@@ -291,9 +291,9 @@ describe('R3-8 — the DEGRADED visual-recovery COMMIT still ends the transient 
     expect(audit!.drawerLocateRecoveryLeaseActive).toBe(false)
     expect(audit!.decision).toBe('PASS')
 
-    const drawer = document.querySelector<HTMLElement>('.inkchapter-doc-drawer')!
+    const drawer = document.querySelector<HTMLElement>('.inkchapter-doc-expand__panel')!
     expect(drawer.hasAttribute('data-locate-collapsed')).toBe(false)
-    expect(drawer.style.display).toBe('flex')
+    expect(drawer.hidden).toBe(false)
     expect(host.getDrawerPresentationMode()).toBe('open')
     expectAllR3GatesZero(host)
   })
@@ -363,7 +363,7 @@ describe('R3-1/2 — WIDE viewport + requested-open Drawer survives the locate',
     // The REAL host state matches the audit (never audit-only theatre).
     expect(host.getDrawerPresentationMode()).toBe('open')
     expect(host.getDrawerRecoveryLeaseActive()).toBe(false)
-    const drawer = document.querySelector<HTMLElement>('.inkchapter-doc-drawer')!
+    const drawer = document.querySelector<HTMLElement>('.inkchapter-doc-expand__panel')!
     expect(drawer.hasAttribute('data-locate-collapsed')).toBe(false)
     expect(drawer.hasAttribute('data-locate-compact')).toBe(false)
     expect(host.isLocateTransactionActive()).toBe(false)
@@ -436,9 +436,9 @@ describe('R3-3 — Code/Table continuous switching never needs a manual Drawer r
     }
     // §19 — the user opened the Drawer ONCE and never had to reopen it.
     expect(countDrawerUserOpens(infoSpy!)).toBe(1)
-    const drawer = document.querySelector<HTMLElement>('.inkchapter-doc-drawer')!
+    const drawer = document.querySelector<HTMLElement>('.inkchapter-doc-expand__panel')!
     expect(drawer.hasAttribute('data-locate-collapsed')).toBe(false)
-    expect(drawer.style.display).toBe('flex')
+    expect(drawer.hidden).toBe(false)
     expectAllR3GatesZero(host)
   })
 })
@@ -469,7 +469,7 @@ describe('R3-4 — a Drawer that was NOT requested open is never auto-reopened',
     expect(host.getDrawerPresentationMode()).toBe('closed')
     expect(host.getDrawerRecoveryLeaseActive()).toBe(false)
     expect(countDrawerUserOpens(infoSpy!)).toBe(0)
-    const drawer = document.querySelector<HTMLElement>('.inkchapter-doc-drawer')!
+    const drawer = document.querySelector<HTMLElement>('.inkchapter-doc-expand__panel')!
     expect(drawer.hasAttribute('data-locate-collapsed')).toBe(false)
     expectAllR3GatesZero(host)
   })
@@ -718,6 +718,6 @@ describe('R9 — locate COMMIT always precedes the Drawer restore', () => {
     expectAllR3GatesZero(host)
     // The Drawer is still the user's OPEN Drawer (never permanently collapsed).
     expect(host.getDrawerPresentationMode()).toBe('open')
-    expect(document.querySelector('.inkchapter-doc-drawer')!.hasAttribute('data-locate-collapsed')).toBe(false)
+    expect(document.querySelector('.inkchapter-doc-expand__panel')!.hasAttribute('data-locate-collapsed')).toBe(false)
   })
 })

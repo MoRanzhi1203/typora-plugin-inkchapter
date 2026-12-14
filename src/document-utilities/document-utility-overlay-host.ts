@@ -1,3 +1,4 @@
+import { outlineDiagnosticByElement } from './document-diagnostic-outline-projection-v514-r2'
 /**
  * Phase 7R.3.11 — Document Utility Overlay Host (singleton).
  *
@@ -2961,21 +2962,21 @@ export class DocumentUtilityOverlayHost {
   private locateFrame: DiagnosticLocateFrameController | null = null
   private topBtnEl: HTMLButtonElement | null = null
   private bottomBtnEl: HTMLButtonElement | null = null
-  private drawerOpen = false
+  private get drawerOpen(): boolean {
+    return this.documentHub?.isOpen() === true && this.documentHub.getActiveTab() === 'diagnostics'
+  }
   /**
    * R14-02 — body badge interaction authority. Owns gesture origin, activation
    * dedupe, the `+N` group-focus timers and the badge→drawer keep-open window;
    * the host only supplies panel ports.
    */
   private readonly headingBadgeController = new HeadingBadgeInteractionController({
-    openAndLocate: diagnosticId => this.openDiagnosticsAndLocate(diagnosticId),
-    openAndLocateFirst: diagnosticIds => this.openDiagnosticsAndFocusGroup(diagnosticIds),
+    openAndLocate: (id, identity) => this.openDiagnosticsAndLocate(id, identity),
+    openAndLocateFirst: (ids, identity) => { if (ids.length) this.openDiagnosticsAndLocate(ids[0], identity) },
     paintGroupFocus: ids => this.paintHeadingBadgeGroupFocus(ids),
     clearGroupFocusPaint: () => this.clearHeadingBadgeGroupFocusPaint(),
     isDisposed: () => this.disposed,
   })
-  /** R14 — tracked reassert timers (cleared on close / dispose, never accumulate). */
-  private badgeReassertTimers: Array<ReturnType<typeof setTimeout>> = []
   /** R14 — memoized heading source-line index keyed by the current Markdown text. */
   private headingLineCache: { markdown: string; byText: Map<string, number[]> } | null = null
   private resizeObserver: ResizeObserver | null = null
@@ -4852,8 +4853,16 @@ export class DocumentUtilityOverlayHost {
     this.disposables.push(() => document.removeEventListener('selectionchange', onSelectionChangeForBlankMarker))
 
     this.toolbarEl = this.buildToolbar(root)
+    const onOutlineClick = (event: MouseEvent): void => {
+      const item = event.target instanceof Element ? event.target.closest<HTMLElement>('.inkchapter-outline-diagnostic') : null
+      const target = item && outlineDiagnosticByElement.get(item)
+      if (target && target.documentKey === this.snapshot?.documentKey && target.diagnosticRevision === this.snapshot.sourceRevision) {
+        this.openDiagnosticsAndLocate(target.diagnosticId, target.stableHeadingIdentity)
+      }
+    }
+    document.addEventListener('click', onOutlineClick, true)
+    this.disposables.push(() => document.removeEventListener('click', onOutlineClick, true))
     this.navigatorEl = this.buildNavigator(root)
-    this.drawerEl = this.buildDrawer(root)
     this.installDrawerReattachGuard()
 
     // Phase 7R.3.11.8B.12 — Navigator MOUNT is HIDDEN-BY-DEFAULT. Visibility is
@@ -5008,7 +5017,7 @@ export class DocumentUtilityOverlayHost {
     const editorRoot = resolveBusinessContentRoot()
     if (editorRoot && typeof MutationObserver === 'function') {
       this.diagnosticsMutationObserver = new MutationObserver((records) => {
-        if (this.disposed) return
+        if (this.disposed || typeof requestAnimationFrame !== 'function') return
         // ── V5.14-R4 §7 — classify the batch FIRST. The plugin's OWN overlay layer
         // is mounted INSIDE `#write`, so our marker writes reach this observer too;
         // mistaking them for a content reflow would create the high-frequency
@@ -5140,7 +5149,7 @@ export class DocumentUtilityOverlayHost {
       rootCount: document.querySelectorAll(`[${UTILITY_ROOT_IDENTITY_ATTR}="true"]`).length,
       toolbarCount: document.querySelectorAll('.inkchapter-doc-toolbar').length,
       navigatorCount: document.querySelectorAll('.inkchapter-doc-navigator').length,
-      drawerCount: document.querySelectorAll('.inkchapter-doc-drawer').length,
+      drawerCount: document.querySelectorAll('.inkchapter-doc-expand__diagnostics').length,
       rootConnected: this.root?.isConnected ?? false,
       editorRootConnected: resolveBusinessContentRoot()?.isConnected ?? false,
       scrollContainerConnected: getActiveEditorScrollContainer()?.isConnected ?? false,
@@ -5187,7 +5196,8 @@ export class DocumentUtilityOverlayHost {
     }
     // R14-02 — badge interaction timers/gesture state must not outlive the host.
     this.headingBadgeController.dispose()
-    this.clearBadgeReassertTimers()
+    this.documentHub?.dispose()
+    this.documentHub = undefined
     this.headingLineCache = null
     // V1-FIXTURE §20 — dispose cancels the bounded decode-settle retry.
     if (this.fixturePreflightTimer != null) {
@@ -8443,6 +8453,7 @@ export class DocumentUtilityOverlayHost {
         }
         outlineDiagnosticTargets.push({
           documentKey: documentKeyForTarget,
+          diagnosticRevision: snapshot?.sourceRevision,
           diagnosticId: d.id,
           targetIndex,
           stableHeadingIdentity: identity,
@@ -11459,20 +11470,44 @@ export class DocumentUtilityOverlayHost {
   // ── R14-02 — body badge interaction adapter (gestures live in the controller) ──
 
   /** Specific badge → open the panel (if closed), select the exact diagnostic. */
-  private openDiagnosticsAndLocate(diagnosticId: string): void {
-    this.openDrawer('all')
-    this.renderDrawer()
-    this.locateDiagnostic(diagnosticId)
-    this.reassertBadgeDrawerOpen()
+  private openDiagnosticsAndLocate(diagnosticId: string, identity?: string): void {
+    const key = this.opts.ctx.authority.getDocumentKey()
+    if (!key || this.snapshot?.documentKey !== key) return
+    const matches = this.buildDrawerProjections().filter(p => p.diagnosticId === diagnosticId)
+    // Both the body and outline use marker identities, while projections keep
+    // the raw canonical identity. Never fall back to the first duplicate.
+    const target = matches.length === 1 ? matches[0] : matches.find(p =>
+      markerIdentityOfStableIdentity(p.stableIdentity) === identity
+      || (p.locationKind === 'source-range' && p.sourceLine != null && identity === `line:${p.sourceLine}`))
+    if (!target) return
+    if (!filterProjectionsByProblemType([target], this.drawerTypeFilter).length) this.drawerTypeFilter = 'all'
+    const severity = filterProjectionsBySeverity([target], this.drawerFilter).length ? this.drawerFilter : 'all'
+    this.documentHub?.cancelFixPanelIfOpen()
+    this.openDrawer(severity)
+    this.revealDiagnosticMember(diagnosticId, target.targetIndex)
+    this.locateDiagnostic(diagnosticId, target.targetIndex)
+    // Opening the hub and committing the locate can both remount the rows.
+    // Check the committed member again once the hub has a layout box.
+    requestAnimationFrame(() => {
+      if (this.disposed || !this.drawerOpen || this.snapshot?.documentKey !== key) return
+      const active = this.diagnosticInteractionState
+      if (active.diagnosticId === diagnosticId && active.diagnosticTargetIndex === target.targetIndex) {
+        this.revealDiagnosticMember(diagnosticId, target.targetIndex)
+      }
+    })
   }
 
-  /** `+N` summary → open the panel and locate the heading's first diagnostic. */
-  private openDiagnosticsAndFocusGroup(diagnosticIds: readonly string[]): void {
-    if (diagnosticIds.length === 0) return
-    this.openDrawer('all')
-    this.renderDrawer()
-    this.locateDiagnostic(diagnosticIds[0])
-    this.reassertBadgeDrawerOpen()
+  private revealDiagnosticMember(diagnosticId: string, targetIndex: number): void {
+    const list = this.drawerListEl
+    const row = Array.from(list?.querySelectorAll<HTMLElement>('.inkchapter-doc-drawer__item') ?? [])
+      .find(el => el.dataset.diagnosticId === diagnosticId && el.dataset.targetIndex === String(targetIndex))
+    if (list && row) {
+      const bounds = list.getBoundingClientRect()
+      const rect = row.getBoundingClientRect()
+      if (rect.top < bounds.top) list.scrollTop += rect.top - bounds.top
+      else if (rect.bottom > bounds.bottom) list.scrollTop += rect.bottom - bounds.bottom
+      this.rememberDrawerViewport()
+    }
   }
 
   /** Paint the transient `+N` group focus onto the CURRENT panel rows. */
@@ -11495,29 +11530,6 @@ export class DocumentUtilityOverlayHost {
     }
   }
 
-  /** R14 — a badge-initiated locate may never leave the drawer collapsed/hidden. */
-  private clearBadgeReassertTimers(): void {
-    for (const timer of this.badgeReassertTimers) clearTimeout(timer)
-    this.badgeReassertTimers = []
-  }
-
-  private reassertBadgeDrawerOpen(): void {
-    this.clearBadgeReassertTimers()
-    const ensure = (): void => {
-      if (this.disposed) return
-      if (!this.drawerEl || !this.drawerEl.isConnected) return
-      const collapsed = this.drawerEl.hasAttribute('data-locate-collapsed')
-      const compact = this.drawerEl.hasAttribute('data-locate-compact')
-      if (!this.drawerOpen) this.setDrawerOpen(true)
-      if (collapsed) this.setDrawerCollapseForLocate(false)
-      if (compact) this.setDrawerCompactForLocate(false, true)
-      if (!this.drawerOpen || !this.drawerEl.isConnected) return
-      if (collapsed || compact) this.renderDrawer()
-    }
-    for (const delay of [0, 120, 360, 720, 1400]) {
-      this.badgeReassertTimers.push(setTimeout(ensure, delay))
-    }
-  }
 
   /**
    * R14 — the heading's REAL 1-based source line for the badge tooltip.
@@ -14324,7 +14336,7 @@ export class DocumentUtilityOverlayHost {
   private resolveLocateFrameClipRegion(): { editor: RectSnapshot | null; unobscured: RectSnapshot | null; drawer: RectSnapshot | null } {
     const container = getActiveEditorScrollContainer()
     const editor = snapshotDomRect(container ? container.getBoundingClientRect() : null)
-    const drawerEl = this.drawerOpen ? this.drawerEl : null
+    const drawerEl = this.drawerOpen ? this.documentHub?.getPanelElement() : null
     const drawer = snapshotDomRect(drawerEl && drawerEl.isConnected ? drawerEl.getBoundingClientRect() : null)
     let unobscured = editor
     if (editor && drawer && drawer.left > editor.left && drawer.left < editor.right) {
@@ -14607,9 +14619,9 @@ export class DocumentUtilityOverlayHost {
 
   /** V5.12-R3 §16 — is the Drawer REALLY rendered/visible right now? */
   private measureDrawerRenderedVisible(): boolean {
-    const el = this.drawerEl
+    const el = this.documentHub?.getPanelElement()
     if (!el || !el.isConnected) return false
-    if (el.hasAttribute('data-locate-collapsed')) return false
+    if (el.hidden || this.drawerEl?.hasAttribute('data-locate-collapsed')) return false
     let display = 'flex'
     try {
       const cs = window.getComputedStyle ? window.getComputedStyle(el) : null
@@ -14625,7 +14637,7 @@ export class DocumentUtilityOverlayHost {
 
   /** V5.12-R3 §9/§12 — viewport class for the drawer presentation policy. */
   private resolveCurrentDrawerViewportClass(semanticTargetWidth: number): DrawerViewportClass {
-    const drawerRect = this.drawerEl ? this.measureLocateRect(this.drawerEl) : null
+    const drawerRect = this.measureLocateRect(this.documentHub?.getPanelElement() ?? null)
     const hostRect = this.measureLocateRect(this.locateDocLayerHost)
     const drawerWidth = drawerRect ? drawerRect.width : 0
     const available = hostRect ? hostRect.width : 0
@@ -21675,7 +21687,11 @@ export class DocumentUtilityOverlayHost {
       if (full) {
         // V5.2 — a real document switch collapses the expandable toolbar and
         // drops the previous document's detail list.
-        this.documentHub?.close()
+        this.documentHub?.resetDocument()
+        this.drawerListEl?.replaceChildren()
+        this.drawerFilter = 'all'
+        this.drawerTypeFilter = 'all'
+        this.lastDrawerStructureSignature = null
         this.authorityReady = { canonical: false, caption: false }
         if (/CANONICAL/i.test(reason)) this.authorityReady.canonical = true
         this.cancelScrollOperation('CANCELLED_DOCUMENT_SWITCH')
@@ -23098,7 +23114,18 @@ export class DocumentUtilityOverlayHost {
       const realLayout = !isHeadlessTestRuntime()
       let finalPres: NavigatorPresentation = effPres
       let finalReason = stab.reason
-      if (realLayout && !geometryKnown && finalPres !== 'hidden') {
+      // A scrollbar-safe inset may still land on a right-aligned equation.
+      // Reserve the entire content column, including the formula label.
+      const write = realLayout ? document.getElementById('write') : null
+      const writeBox = write?.getBoundingClientRect()
+      const contentEdge = write && writeBox?.width
+        ? writeBox.right - (parseFloat(getComputedStyle(write).paddingRight) || 0)
+        : rail.contentRight
+      const rightInset = finalPres === 'inset' && rail.canInset ? rail.insetRightPx ?? next.navRight : next.navRight
+      const clearOfText = contentEdge != null && editorRight != null &&
+        Math.min(editorRight, viewportRight - rightInset, scrollbarSafeRight ?? editorRight)
+          - navVisualWidth >= contentEdge + NAV_CONTENT_SAFE_GAP_PX
+      if (realLayout && (!geometryKnown || !clearOfText) && finalPres !== 'hidden') {
         finalPres = 'hidden'
         finalReason = 'NO_SAFE_PLACEMENT'
         this.lastStableNavigatorPresentation = null
@@ -23290,14 +23317,7 @@ export class DocumentUtilityOverlayHost {
         this.emitWordCountAvoidanceAudit(avoid, baseRight, next.navBottom)
       }
     }
-    if (this.drawerEl) {
-      // Phase 7R.3.11.8B.3 — drawer is top-right anchored, content-sized
-      // (height:auto), capped by maxHeight; never stretched by a bottom offset.
-      this.drawerEl.style.top = `${next.drawerTop}px`
-      this.drawerEl.style.right = `${next.drawerRight}px`
-      this.drawerEl.style.bottom = ''
-      this.drawerEl.style.maxHeight = `${next.drawerMaxHeight}px`
-    }
+    if (this.drawerEl) this.drawerEl.style.maxHeight = next.drawerMaxHeight + 'px'
     // Phase 7R.3.11.8B.7.2 — refresh the navigator height cache from the REAL
     // committed rect (read-only; the navigator box never depends on the drawer,
     // so this measurement cannot re-enter the geometry write path).
@@ -23720,6 +23740,7 @@ export class DocumentUtilityOverlayHost {
     mount.setAttribute(UTILITY_UI_ROOT_ATTR, UTILITY_UI_ROOT_VALUE)
     toolbar.appendChild(mount)
     this.documentHubMountEl = mount
+    this.drawerEl = this.createDiagnosticList()
     this.documentHub = new DocumentHubController({
       mountEl: mount,
       actions: {
@@ -23734,7 +23755,10 @@ export class DocumentUtilityOverlayHost {
         fixAllAuto: () => this.diagnosticFixController?.startAllAuto(),
       },
       getHint: () => this.opts.documentHub?.getHint?.() ?? null,
+      diagnosticList: this.drawerEl,
       onOpen: () => this.refreshDocumentHub(),
+      onDiagnosticsShown: () => this.renderDrawer(),
+      onDiagnosticsHidden: () => this.retireDiagnosticSelection(),
     })
     this.documentHub.mount()
 
@@ -23954,7 +23978,7 @@ export class DocumentUtilityOverlayHost {
     const snapshotDiagnostics = noDoc ? [] : selectDocumentDiagnostics(this.snapshot?.diagnostics ?? [])
     const diagnosticsById = new Map(snapshotDiagnostics.map(d => [d.id, d]))
     const projections = sortProjectionsByDocumentPosition(
-      flattenDiagnosticsToProjections(snapshotDiagnostics),
+      flattenDiagnosticsToProjections(snapshotDiagnostics, this.buildDocumentPositionContext()),
     )
     const captionPortAvailable = this.opts.diagnosticFix != null
       && typeof this.opts.diagnosticFix.setCaptionName === 'function'
@@ -24028,6 +24052,7 @@ export class DocumentUtilityOverlayHost {
       fixBusy: this.diagnosticFixController?.isBusy() === true,
     })
     hub.update(view, model)
+    if (this.drawerOpen && !hub.isFixPanelOpen()) this.renderDrawer()
   }
 
   /**
@@ -24631,46 +24656,12 @@ export class DocumentUtilityOverlayHost {
   }
 
   // ── Drawer ──────────────────────────────────────────
-  private buildDrawer(root: HTMLDivElement): HTMLDivElement {
+  private createDiagnosticList(): HTMLDivElement {
     const drawer = document.createElement('div')
-    drawer.className = 'inkchapter-doc-drawer'
+    drawer.className = 'inkchapter-doc-expand__diagnostics'
     drawer.setAttribute(UTILITY_UI_ROOT_ATTR, UTILITY_UI_ROOT_VALUE)
-    drawer.style.position = 'absolute'
-    drawer.style.display = 'none'
-    drawer.style.pointerEvents = 'auto'
-
     const header = document.createElement('div')
     header.className = 'inkchapter-doc-drawer__header'
-    // Row 1 — title + icon-only actions (V1.1: no text buttons).
-    const titleRow = document.createElement('div')
-    titleRow.className = 'inkchapter-doc-drawer__titlerow'
-    const title = document.createElement('div')
-    title.className = 'inkchapter-doc-drawer__title'
-    title.textContent = '文档检测'
-    titleRow.appendChild(title)
-    const actions = document.createElement('div')
-    actions.className = 'inkchapter-doc-drawer__actions'
-    const recheck = document.createElement('button')
-    recheck.type = 'button'
-    recheck.className = 'inkchapter-doc-drawer__action inkchapter-doc-drawer__action--refresh inkchapter-icon-btn'
-    recheck.setAttribute(UTILITY_UI_ROOT_ATTR, UTILITY_UI_ROOT_VALUE)
-    recheck.setAttribute('aria-label', '重新检查文档')
-    recheck.title = '重新检查文档'
-    setIcon(recheck, 'refresh')
-    recheck.addEventListener('click', () => this.diagnostics.recompute('MANUAL_RECHECK'))
-    const close = document.createElement('button')
-    close.type = 'button'
-    close.className = 'inkchapter-doc-drawer__action inkchapter-doc-drawer__action--close inkchapter-icon-btn'
-    close.setAttribute(UTILITY_UI_ROOT_ATTR, UTILITY_UI_ROOT_VALUE)
-    close.setAttribute('aria-label', '关闭文档检测')
-    close.title = '关闭文档检测'
-    setIcon(close, 'close')
-    close.addEventListener('click', () => this.closeDrawer())
-    actions.appendChild(recheck)
-    actions.appendChild(close)
-    titleRow.appendChild(actions)
-    header.appendChild(titleRow)
-    // Row 2 — severity filter Text Tabs (rendered by renderDrawer).
     const filters = document.createElement('div')
     filters.className = 'inkchapter-doc-drawer__filters'
     this.drawerFiltersEl = filters
@@ -24686,71 +24677,7 @@ export class DocumentUtilityOverlayHost {
     list.className = 'inkchapter-doc-drawer__list'
     this.drawerListEl = list
     drawer.appendChild(list)
-    // ── Drawer Viewport Stability V1 §12 — SCROLL TRACE (observability only).
-    // Any Drawer viewport change emits an audit so the ROOT cause can be proven
-    // at runtime (a stable active click must only ever reach this via the user's
-    // own wheel/keyboard scroll, never as a side effect of a locate).
-    list.addEventListener('scroll', () => {
-      // §12 — every REAL list scroll is the user's viewport becoming the truth.
-      this.rememberDrawerViewport()
-      emitRuntimeAudit('DOCUMENT-DIAGNOSTIC-DRAWER-SCROLL-TRACE', {
-        documentKey: this.opts.ctx.authority.getDocumentKey() ?? null,
-        scrollTop: list.scrollTop,
-        connected: list.isConnected,
-        offsetParentPresent: list.offsetParent != null,
-        drawerDisplay: this.drawerEl ? this.drawerEl.style.display : null,
-        collapseAttr: this.drawerEl ? this.drawerEl.getAttribute('data-locate-collapsed') : null,
-        phase: this.diagnosticInteractionState.phase,
-        activeDiagnosticId: this.diagnosticInteractionState.diagnosticId ?? null,
-      })
-    })
-    // ── Drawer Viewport Stability V1 §12 — viewport WRITE TRAP.
-    // A silent `scrollTop = 0` write is THE failure mode this phase must prove
-    // impossible. Trap it on the instance (shadowing the prototype accessor) and
-    // record the caller stack so the offending code path is attributable.
-    try {
-      const desc = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop')
-      const host = this
-      if (desc?.get && desc?.set) {
-        const readNative = desc.get
-        const writeNative = desc.set
-        Object.defineProperty(list, 'scrollTop', {
-          configurable: true,
-          enumerable: true,
-          get(this: HTMLElement): number { return readNative.call(this) as number },
-          set(this: HTMLElement, v: number): void {
-            const prev = readNative.call(this) as number
-            if (v === 0 && prev > 1) {
-              emitRuntimeAudit('DOCUMENT-DIAGNOSTIC-DRAWER-SCROLLTOP-WRITE-TRACE', {
-                documentKey: host.opts.ctx.authority.getDocumentKey() ?? null,
-                from: prev,
-                to: v,
-                stack: new Error('drawer-list-scrollTop-write').stack ?? null,
-              })
-            }
-            writeNative.call(this, v)
-          },
-        })
-      }
-    } catch { /* trap is observability only */ }
-    // Focus inside the Drawer must never scroll the list (the ACTIVE row is
-    // focused on click) — prove it: sample the list viewport around every focus.
-    list.addEventListener('focusin', (ev) => {
-      const target = ev.target as HTMLElement | null
-      const before = list.scrollTop
-      const label = target ? `${target.tagName}.${target.className}` : 'null'
-      queueMicrotask(() => {
-        emitRuntimeAudit('DOCUMENT-DIAGNOSTIC-DRAWER-FOCUS-TRACE', {
-          documentKey: this.opts.ctx.authority.getDocumentKey() ?? null,
-          focusTarget: label,
-          scrollTopBefore: before,
-          scrollTopAfter: list.scrollTop,
-        })
-      })
-    })
-
-    root.appendChild(drawer)
-    // ── TRAE V8 §5 — Click Provenance Authority. ONE physical pointer activation
+    list.addEventListener('scroll', () => this.rememberDrawerViewport())
     // (`pointerdown` … `click`) mints exactly ONE activation token, so a duplicate
     // business dispatch of the SAME activation can be DROPPED without any
     // debounce/time window and without disabling the genuine second click
@@ -24802,9 +24729,7 @@ export class DocumentUtilityOverlayHost {
       { key: 'error', label: presentationSeverityLabel('error'), n: counts.error },
       { key: 'warning', label: presentationSeverityLabel('warning'), n: counts.warning },
     ]
-    // §4 — the internal `info` tab label is the PRESENTATION severity (`hint`),
-    // never a fourth `info`/`信息` level. The filter KEY stays `info` (frozen).
-    if (counts.info > 0) tabs.push({ key: 'info', label: presentationSeverityLabel('info'), n: counts.info })
+    tabs.push({ key: 'info', label: presentationSeverityLabel('info'), n: counts.info })
     const list = document.createElement('div')
     list.className = 'inkchapter-doc-drawer__filter-list'
     list.setAttribute('role', 'tablist')
@@ -25182,10 +25107,17 @@ export class DocumentUtilityOverlayHost {
   private installDrawerReattachGuard(): void {
     if (typeof MutationObserver === 'undefined' || !this.root) return
     this.drawerReattachObserver?.disconnect()
-    this.drawerReattachObserver = new MutationObserver(() => {
-      this.restoreDrawerViewportAfterExternalMove()
+    this.drawerReattachObserver = new MutationObserver(records => {
+      if (records.some(record => Array.from(record.addedNodes).some(node =>
+        node === this.toolbarEl || node === this.drawerEl || (this.drawerEl && node.contains(this.drawerEl))))) {
+        this.restoreDrawerViewportAfterExternalMove()
+      }
     })
+    // The list travels with the toolbar. A reparent resets Chromium scrollTop
+    // without mutating the list or the hub's descendants.
     this.drawerReattachObserver.observe(this.root, { childList: true })
+    const panel = this.documentHub?.getPanelElement()
+    if (panel) this.drawerReattachObserver.observe(panel, { childList: true, subtree: true })
   }
 
   /**
@@ -26311,14 +26243,7 @@ export class DocumentUtilityOverlayHost {
     const root = this.root
     let strategy: DiagnosticVisualRecoveryStrategy = 'NONE'
     if (root != null) {
-      const panels = [this.toolbarEl, this.drawerEl, this.navigatorEl]
-      let moved = false
-      for (const panel of panels) {
-        if (panel != null && panel.parentElement === root && root.lastElementChild !== panel) {
-          root.appendChild(panel)
-          moved = true
-        }
-      }
+      const moved = this.enforceUtilityPanelPaintOrder()
       // §8 — at the document end the scroll is clamped, so the recovery must also
       // re-anchor the safe region instead of trying to scroll further.
       if (moved) strategy = documentEndClamped ? 'INSET_SAFE_GEOMETRY' : 'PANEL_ABOVE_OVERLAY'
@@ -27178,9 +27103,9 @@ export class DocumentUtilityOverlayHost {
   /** §6.1 — the production layering invariant: utility panels are the LAST children. */
   private enforceUtilityPanelPaintOrder(): boolean {
     const root = this.root
-    if (root == null) return false
+    if (root == null || this.utilityPanelsAreLastChildren()) return false
     let moved = false
-    for (const panel of [this.toolbarEl, this.drawerEl, this.navigatorEl]) {
+    for (const panel of [this.toolbarEl, this.navigatorEl]) {
       if (panel != null && panel.parentElement === root && root.lastElementChild !== panel) {
         root.appendChild(panel)
         moved = true
@@ -27193,12 +27118,11 @@ export class DocumentUtilityOverlayHost {
   private utilityPanelsAreLastChildren(): boolean {
     const root = this.root
     if (root == null) return true
-    const panels = [this.toolbarEl, this.drawerEl, this.navigatorEl]
+    const panels = [this.toolbarEl, this.navigatorEl]
       .filter((p): p is HTMLDivElement => p != null && p.parentElement === root)
     if (panels.length === 0) return true
     const children = Array.from(root.children)
-    const lastPanelIdx = Math.max(...panels.map(p => children.indexOf(p)))
-    return children.every((child, index) => panels.includes(child as HTMLDivElement) || index < lastPanelIdx)
+    return panels.every((panel, index) => children[children.length - panels.length + index] === panel)
   }
 
   /**
@@ -32369,7 +32293,7 @@ export class DocumentUtilityOverlayHost {
     const tRect = primary ? primary.getBoundingClientRect() : null
     const container = getActiveEditorScrollContainer()
     const editorRect = container ? container.getBoundingClientRect() : null
-    const drawerEl = this.drawerOpen ? this.drawerEl : null
+    const drawerEl = this.drawerOpen ? this.documentHub?.getPanelElement() : null
     const drawerRect = drawerEl && drawerEl.isConnected ? drawerEl.getBoundingClientRect() : null
     // V2 — PURE RectSnapshots only: DOMRectReadOnly is immutable; the
     // unobscured rect is a NEW plain object, never a mutated DOMRect.
@@ -35034,10 +34958,14 @@ export class DocumentUtilityOverlayHost {
       meta.appendChild(span)
     }
     // Optional hover jump affordance (non-interactive decoration only).
-    const go = document.createElement('span')
-    go.className = 'inkchapter-doc-drawer__item-go'
-    setIcon(go, 'info', 'inkchapter-doc-drawer__item-go-icon')
-    meta.appendChild(go)
+    const line = diagnosticDisplayLine(p.sourceLine)
+    if (line != null) {
+      const location = document.createElement('span')
+      location.textContent = 'L' + line
+      meta.appendChild(location)
+    }
+    const fix = this.documentHub?.buildDiagnosticFixButton(p.diagnosticId, p.targetIndex)
+    if (fix) meta.appendChild(fix)
     item.appendChild(meta)
 
     item.addEventListener('click', (ev) => {
@@ -35172,10 +35100,8 @@ export class DocumentUtilityOverlayHost {
     // the position-invariant audit can prove deltaX/deltaY <= 1px.
     const navRectBefore = this.latestRects.navigator
     this.navRectBeforeDrawerToggle = navRectBefore ? { right: navRectBefore.right, bottom: navRectBefore.bottom } : null
-    this.drawerOpen = nextOpen
-    if (this.drawerEl) {
-      this.drawerEl.style.display = nextOpen ? 'flex' : 'none'
-    }
+    if (nextOpen) this.documentHub?.switchTab('diagnostics')
+    else this.documentHub?.close()
     this.scheduleGeometrySync(nextOpen ? 'drawer-open' : 'drawer-close')
   }
 
@@ -35206,12 +35132,14 @@ export class DocumentUtilityOverlayHost {
   }
 
   private closeDrawer(): void {
-    if (!this.drawerEl) return
-    // R14 — an explicit user close always wins: stop the badge reassert window so
-    // a pending timer can never reopen the panel behind the user's back.
+    if (this.drawerOpen) this.documentHub?.close()
+    else this.retireDiagnosticSelection()
+  }
+
+  private retireDiagnosticSelection(): void {
+    if (!this.disposed) this.scheduleGeometrySync('drawer-close')
     this.headingBadgeController.resetKeepDrawerOpen()
     this.headingBadgeController.resetGesture()
-    this.clearBadgeReassertTimers()
     // R14 — closing the panel also ends any transient `+N` badge group focus.
     this.headingBadgeController.clearGroupFocus()
     // V5.12-R3 §13 — a USER CLOSE is a new intent: it bumps the intent epoch so a
@@ -35228,7 +35156,6 @@ export class DocumentUtilityOverlayHost {
     // this the origin member kept no marker at all while its inherited
     // descendants stayed highlighted.
     this.reprojectActiveGapGroupAfterCarrierRetirement()
-    this.setDrawerOpen(false)
     emitRuntimeAudit('DOCUMENT-UTILITY-DRAWER', {
       action: 'CLOSE',
       diagnosticCount: 0,

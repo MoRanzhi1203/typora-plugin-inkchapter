@@ -307,6 +307,26 @@ describe('V5.2 single-click expand / double-click lock arbitration', () => {
     expect(el.dataset.locked).toBe('0')
   })
 
+  it('reuses one centre for status, editor interaction and tab changes over 100 cycles', () => {
+    const { controller, mountEl } = mount()
+    const write = document.createElement('div')
+    write.id = 'write'
+    document.body.append(write)
+    try {
+      for (let i = 0; i < 100; i++) {
+        controller.switchTab(i % 2 ? 'images' : 'lock')
+        controller.toggle()
+        expect(controller.isOpen()).toBe(true)
+        expect(controller.getActiveTab()).toBe('diagnostics')
+        write.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+        expect(controller.isOpen()).toBe(true)
+        expect(mountEl.querySelectorAll('[role=tabpanel]')).toHaveLength(1)
+        controller.toggle()
+        expect(controller.isOpen()).toBe(false)
+      }
+    } finally { write.remove(); controller.dispose() }
+  })
+
   it('Escape and outside mousedown close the toolbar', () => {
     const { controller } = mount()
     status(controller).click()
@@ -363,13 +383,13 @@ describe('V5.2 diagnostics list (no summary page)', () => {
     expect(rows[1].querySelector('.inkchapter-doc-expand__diag-fix')).toBeNull()
   })
 
-  it('clicking a diagnostic row locates it and closes the toolbar', () => {
+  it('clicking a diagnostic row locates it and keeps the centre open', () => {
     const { controller, actions: a } = mount()
     status(controller).click()
     vi.advanceTimersByTime(300)
     ;(panel(controller).querySelectorAll<HTMLButtonElement>('.inkchapter-doc-expand__diag')[1]).click()
-    expect(a.locateDiagnostic).toHaveBeenCalledWith('d2')
-    expect(controller.isOpen()).toBe(false)
+    expect(a.locateDiagnostic).toHaveBeenCalledWith('d2', 0)
+    expect(controller.isOpen()).toBe(true)
   })
 
   it('severity filter popup only filters the view, keeps one container, and closes', () => {

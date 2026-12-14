@@ -39,7 +39,7 @@ export interface DocumentHubActions {
   downloadAll(): void
   dualLink(): void
   openImageSettings(): void
-  locateDiagnostic?(diagnosticId: string): void
+  locateDiagnostic?(diagnosticId: string, targetIndex?: number): void
   /** 行内「修复/处理」：打开真实修复预览（同类修复在预览内切换）。 */
   fixDiagnostic?(diagnosticId: string): void
   /** 「一键修复可处理项」：仅 AUTO_SAFE 计划。 */
@@ -57,6 +57,9 @@ export interface DocumentHubControllerOptions {
    * diagnostics publish while the panel is closed.
    */
   onOpen?: () => void
+  diagnosticList?: HTMLElement
+  onDiagnosticsShown?: () => void
+  onDiagnosticsHidden?: () => void
 }
 
 const ROOT_CLASS = 'inkchapter-doc-toolbar-ui'
@@ -105,6 +108,7 @@ export class DocumentHubController {
   private sortMode: DiagnosticSortMode = 'document'
   private openPopup: 'filter' | 'sort' | null = null
   private selectedDiagnosticId: string | null = null
+  private selectedTargetIndex = 0
   private fixPanelState: FixPanelState | null = null
   private fixPanelHandlers: FixPanelHandlers | null = null
   private pendingClickTimer: ReturnType<typeof setTimeout> | null = null
@@ -165,14 +169,19 @@ export class DocumentHubController {
       this.handleStatusClick()
     })
 
+    const close = this.buildIconButton('关闭文档管理中心', 'M6 6L18 18M6 18L18 6', () => this.close())
+    close.classList.add('inkchapter-doc-drawer__action--close')
+    tabs.appendChild(close)
     row.append(tabs, status)
 
     const panel = document.createElement('div')
+    panel.style.pointerEvents = 'auto'
     panel.className = PANEL_CLASS
     panel.id = `${ROOT_CLASS}__panel`
     panel.hidden = true
     panel.setAttribute('role', 'tabpanel')
     panel.setAttribute('aria-label', '文档工具内容')
+    if (this.options.diagnosticList) panel.appendChild(this.options.diagnosticList)
 
     layout.append(row, panel)
     root.append(layout)
@@ -197,6 +206,10 @@ export class DocumentHubController {
           && !(this.panelEl?.querySelector('.inkchapter-doc-expand__sort-button')?.contains(target))) {
           this.closePopup()
         }
+        return
+      }
+      if (target instanceof Element && target.closest('#write, .inkchapter-heading-diagnostic-marker, .inkchapter-outline-diagnostic')) {
+        this.closePopup()
         return
       }
       this.close()
@@ -309,8 +322,8 @@ export class DocumentHubController {
   }
 
   toggle(): void {
-    if (this.mode === 'expanded') this.close()
-    else this.open()
+    if (this.mode === 'expanded' && this.tab === 'diagnostics') this.close()
+    else this.switchTab('diagnostics')
   }
 
   open(): void {
@@ -331,11 +344,14 @@ export class DocumentHubController {
     // Panel-only facts (auto-fix plan count) are refreshed on open; the host
     // skips that planning work while the panel is closed.
     try { this.options.onOpen?.() } catch { /* presentation-only */ }
+    this.options.onDiagnosticsShown?.()
   }
 
   close(): void {
     if (this.mode !== 'expanded') return
     this.mode = 'collapsed'
+    if (this.tab === 'diagnostics') this.options.onDiagnosticsHidden?.()
+    this.selectedDiagnosticId = null
     this.closePopup()
     if (this.fixPanelState != null) this.cancelFixPanel()
     this.rootEl?.classList.remove('is-open')
@@ -347,18 +363,34 @@ export class DocumentHubController {
   }
 
   /** 选中标签；再次点击当前标签不再制造空白内容区。 */
+  resetDocument(): void {
+    if (this.pendingClickTimer != null) clearTimeout(this.pendingClickTimer)
+    this.pendingClickTimer = null
+    this.close()
+    this.model = null
+    this.panelEl?.replaceChildren()
+    if (this.options.diagnosticList) this.panelEl?.appendChild(this.options.diagnosticList)
+    this.selectedDiagnosticId = null
+  }
+
+  cancelFixPanelIfOpen(): void {
+    if (this.fixPanelState) this.cancelFixPanel()
+  }
+
   switchTab(tab: DocumentToolbarTab): void {
     if (this.mode !== 'expanded') this.open()
     if (this.tab === tab) {
       this.renderTabs()
       return
     }
+    if (this.tab === 'diagnostics') this.options.onDiagnosticsHidden?.()
     this.tab = tab
     this.closePopup()
     if (this.fixPanelState != null) this.cancelFixPanel()
     if (tab === 'diagnostics') this.severityFilter = 'all'
     this.renderTabs()
     this.renderPanel()
+    if (tab === 'diagnostics') this.options.onDiagnosticsShown?.()
     this.updateTabFocusability()
   }
 
@@ -390,7 +422,7 @@ export class DocumentHubController {
     const root = this.rootEl
     if (!root) return
     if (typeof requestAnimationFrame === 'function') {
-      requestAnimationFrame(() => root.classList.add('is-open'))
+      requestAnimationFrame(() => { if (this.mode === 'expanded' && this.rootEl === root) root.classList.add('is-open') })
     } else {
       root.classList.add('is-open')
     }
@@ -430,7 +462,19 @@ export class DocumentHubController {
     const panel = this.panelEl
     const model = this.model
     if (!panel) return
+    panel.hidden = false
     if (!model) return
+    const embedded = this.options.diagnosticList
+    if (embedded && this.tab === 'diagnostics' && !this.fixPanelState && embedded.parentElement !== panel && panel.contains(embedded)) {
+      const box = embedded.parentElement!
+      const status = model.status
+      box.replaceChild(this.buildOverviewLine(model, { error: status.errorCount, warning: status.warningCount, info: status.hintCount }), box.children[0])
+      box.replaceChild(this.buildFixAllLine(model), box.children[1])
+      for (const button of Array.from(embedded.querySelectorAll<HTMLButtonElement>('.inkchapter-doc-expand__diag-fix'))) {
+        button.disabled = model.locked || model.fixBusy || !this.options.actions.fixDiagnostic
+      }
+      return
+    }
     panel.replaceChildren()
     this.filterPopupEl = null
     panel.hidden = false
@@ -458,7 +502,7 @@ export class DocumentHubController {
    */
   private buildDiagnosticsList(model: DocumentHubModel): HTMLElement {
     const box = this.buildBox()
-    if (!model.actions.openDiagnostics) {
+    if (!model.actions.openDiagnostics && !this.options.diagnosticList) {
       box.appendChild(this.buildEmptyLine('当前没有可用的检测结果'))
       return box
     }
@@ -473,6 +517,10 @@ export class DocumentHubController {
     }
     box.appendChild(this.buildOverviewLine(model, counts))
     box.appendChild(this.buildFixAllLine(model))
+    if (this.options.diagnosticList) {
+      box.appendChild(this.options.diagnosticList)
+      return box
+    }
 
     // Filter first, then the VIEW-ONLY sort. Neither step mutates the item
     // identity, the multi-target grouping or the authoritative counts.
@@ -557,7 +605,12 @@ export class DocumentHubController {
     const view = this.statusView
     const code = view?.code ?? model.status.code
     const isGray = code === 'GRAY'
-    if (!isGray && model.rowCount !== eventTotal) parts.push(`${model.rowCount} 行`)
+    if (!isGray && model.diagnostics.length) {
+      const groups = new Set(model.diagnostics.filter(item => (item.targetCount ?? 1) > 1).map(item => item.id))
+      const sourceLines = new Set(model.diagnostics.map(item => item.line).filter(line => line != null))
+      if (groups.size || model.rowCount !== eventTotal) parts.push(groups.size + ' 组 · ' + model.diagnostics.length + ' 个目标')
+      if (sourceLines.size) parts.push(sourceLines.size + ' 行')
+    }
     if (code === 'CHECKING') {
       // R149/R150 — blue means a detection is really running, never "passed".
       summary.textContent = view?.label ?? '检测中…'
@@ -573,8 +626,7 @@ export class DocumentHubController {
 
     const actions = document.createElement('div')
     actions.className = 'inkchapter-doc-expand__overview-actions'
-    actions.appendChild(this.buildSortButton())
-    actions.appendChild(this.buildFilterButton())
+    if (!this.options.diagnosticList) actions.append(this.buildSortButton(), this.buildFilterButton())
     actions.appendChild(this.buildIconButton(
       '重新检测',
       RECHECK_ICON_PATH,
@@ -784,6 +836,33 @@ export class DocumentHubController {
     this.openPopup = null
   }
 
+  buildDiagnosticFixButton(id: string, index: number): HTMLButtonElement | null {
+    const item = this.model?.diagnostics.find(row => row.id === id && (row.targetIndex ?? 0) === index)
+    if (!item) return null
+    const fix = item.fix
+    const fixable = fix != null && fix.capability !== 'UNAVAILABLE' && fix.capability !== 'MANUAL_ONLY'
+    if (fixable) {
+      const fixButton = document.createElement('button')
+      fixButton.type = 'button'
+      fixButton.className = 'inkchapter-doc-expand__diag-fix'
+      fixButton.textContent = fix.capability === 'AUTO_SAFE' ? '修复' : '处理'
+      fixButton.setAttribute('aria-label', `${fix.label}：${item.title}`)
+      const locked = this.model?.locked === true
+      const busy = this.model?.fixBusy === true
+      fixButton.disabled = locked || busy || typeof this.options.actions.fixDiagnostic !== 'function'
+      fixButton.title = locked ? '文档已锁定：请先解锁' : busy ? '正在应用修复…' : fix.label
+      fixButton.addEventListener('click', (event) => {
+        event.stopPropagation()
+        if (fixButton.disabled) return
+        this.selectedDiagnosticId = item.id
+        this.options.actions.fixDiagnostic?.(item.id)
+      })
+      fixButton.addEventListener('keydown', (event) => event.stopPropagation())
+      return fixButton
+    }
+    return null
+  }
+
   private buildDiagnosticRow(item: DocumentHubDiagnosticItem): HTMLElement {
     // A row is NOT a <button>: it must host an inner action button (repair).
     // ARIA + keyboard activation keep the row's locate behavior identical.
@@ -794,7 +873,8 @@ export class DocumentHubController {
     row.setAttribute('role', 'button')
     row.tabIndex = 0
     row.setAttribute('aria-label', item.line != null ? `${item.title}（第 ${item.line} 行）` : item.title)
-    if (this.selectedDiagnosticId === item.id) {
+    row.dataset.targetIndex = String(item.targetIndex ?? 0)
+    if (this.selectedDiagnosticId === item.id && this.selectedTargetIndex === (item.targetIndex ?? 0)) {
       row.classList.add('is-selected')
       row.setAttribute('aria-current', 'true')
     }
@@ -829,34 +909,16 @@ export class DocumentHubController {
 
     const action = document.createElement('span')
     action.className = 'inkchapter-doc-expand__diag-action'
-    const fix = item.fix
-    const fixable = fix != null && fix.capability !== 'UNAVAILABLE' && fix.capability !== 'MANUAL_ONLY'
-    if (fixable) {
-      const fixButton = document.createElement('button')
-      fixButton.type = 'button'
-      fixButton.className = 'inkchapter-doc-expand__diag-fix'
-      fixButton.textContent = fix.capability === 'AUTO_SAFE' ? '修复' : '处理'
-      fixButton.setAttribute('aria-label', `${fix.label}：${item.title}`)
-      const locked = this.model?.locked === true
-      const busy = this.model?.fixBusy === true
-      fixButton.disabled = locked || busy || typeof this.options.actions.fixDiagnostic !== 'function'
-      fixButton.title = locked ? '文档已锁定：请先解锁' : busy ? '正在应用修复…' : fix.label
-      fixButton.addEventListener('click', (event) => {
-        event.stopPropagation()
-        if (fixButton.disabled) return
-        this.selectedDiagnosticId = item.id
-        this.options.actions.fixDiagnostic?.(item.id)
-      })
-      fixButton.addEventListener('keydown', (event) => event.stopPropagation())
-      action.appendChild(fixButton)
-    }
+    const fix = this.buildDiagnosticFixButton(item.id, item.targetIndex ?? 0)
+    if (fix) action.appendChild(fix)
 
     row.append(dot, body, loc, action)
     row.title = item.line != null ? `${item.title}（第 ${item.line} 行）` : item.title
     const locate = (): void => {
       this.selectedDiagnosticId = item.id
-      this.close()
-      this.options.actions.locateDiagnostic?.(item.id)
+      this.selectedTargetIndex = item.targetIndex ?? 0
+      this.options.actions.locateDiagnostic?.(item.id, this.selectedTargetIndex)
+      this.renderPanel()
     }
     row.addEventListener('click', locate)
     row.addEventListener('keydown', (event) => {

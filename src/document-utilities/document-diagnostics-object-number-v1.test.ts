@@ -200,13 +200,20 @@ describe('R10 object number diagnostics', () => {
     const targets = mismatches.map(d => String(d.metadata?.['objectNumberingAfter'] ?? ''))
     expect(targets).toContain('图 1-1 系统架构图')
     expect(targets).toContain('表 2-1 实验结果')
-    expect(targets).toContain('（1-1）')
+    // Historical equations still produce diagnostics, never source replacements.
+    expect(targets).not.toContain('（1-1）')
+    expect(targets.filter(target => target === '')).toHaveLength(2)
     const legacy = mismatches.find(d => d.metadata?.objectNumberingBefore === '\\tag{9-9}')!
     expect(legacy.metadata?.objectNumberingAfter).toBe('')
     expect(OBJECT_NUMBER_FIXERS[legacy.code].build(legacy, fixContext(md)).patches).toBeUndefined()
-    // Only external captions are repairable; the legacy user command is protected.
+    // Standalone equation labels are just as protected as authored tags.
     for (const diagnostic of mismatches.filter(d => d !== legacy)) {
       const plan = OBJECT_NUMBER_FIXERS[diagnostic.code].build(diagnostic, fixContext(md))
+      if (diagnostic.metadata?.objectNumberingBefore === '（9-9）') {
+        expect(plan.blockers?.[0]?.code).toBe('NOT_APPLICABLE')
+        expect(plan.patches).toBeUndefined()
+        continue
+      }
       expect(plan.blockers, diagnostic.message).toBeUndefined()
       expect(plan.patches?.length, diagnostic.message).toBe(1)
     }

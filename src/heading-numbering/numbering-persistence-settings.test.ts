@@ -10,6 +10,23 @@ import {
 } from './numbering-persistence-settings'
 
 describe('R08 — persistence settings store', () => {
+  it('migrates only proven defaults and inherited fields, without replaying a decision', () => {
+    const legacy = { storageMode: 'render', syncTiming: 'manual' }
+    const unknown = normalizeNumberingPersistenceConfig({ global: legacy })
+    expect(unknown.globalOrigin).toBe('UNKNOWN_ORIGIN')
+    expect(unknown.global).toMatchObject(legacy)
+    const explicit = withNumberingPersistenceSettings(unknown, { storageMode: 'render', syncTiming: 'manual' }, 'global', null)
+    expect(normalizeNumberingPersistenceConfig(explicit).globalOrigin).toBe('EXPLICIT_USER_SETTING')
+    const migrated = normalizeNumberingPersistenceConfig({
+      global: legacy, globalOrigin: 'LEGACY_DEFAULT',
+      documentOverrides: { a: { ...legacy, existingNumberPolicy: 'preserve' }, b: legacy, c: { syncTiming: 'manual' } },
+      documentOrigins: { a: 'INHERITED_SETTING', b: 'DOCUMENT_OVERRIDE' },
+    })
+    expect(resolveNumberingPersistenceSettings(migrated, 'a')).toMatchObject({ storageMode: 'source', syncTiming: 'save', existingNumberPolicy: 'preserve' })
+    expect(resolveNumberingPersistenceSettings(migrated, 'b')).toMatchObject(legacy)
+    expect(resolveNumberingPersistenceSettings(migrated, 'c').syncTiming).toBe('manual')
+    expect(normalizeNumberingPersistenceConfig(migrated)).toEqual(migrated)
+  })
   it('fills defaults for an empty config', () => {
     const config = normalizeNumberingPersistenceConfig(null)
     // R06 — a new install persists numbering into standard Markdown.

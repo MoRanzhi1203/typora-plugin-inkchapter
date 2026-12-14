@@ -298,6 +298,6 @@ describe('TB-DENSITY-8/10 hover structure + no duplicate mount', () => {
     h.bindDocument()
     expect(document.querySelectorAll('.inkchapter-doc-toolbar')).toHaveLength(1)
     expect(document.querySelectorAll('.inkchapter-doc-navigator')).toHaveLength(1)
-    expect(document.querySelectorAll('.inkchapter-doc-drawer')).toHaveLength(1)
+    expect(document.querySelectorAll('.inkchapter-doc-expand__panel')).toHaveLength(1)
   })
 })

@@ -276,6 +276,57 @@ interface NativeOriginal {
 
 export class FormulaNumberingAdapter {
   private nativeOriginals = new WeakMap<HTMLElement, NativeOriginal>()
+  private positionedHosts = new WeakSet<HTMLElement>()
+  private geometry = new Map<HTMLElement, { preview: HTMLElement; observer: ResizeObserver }>()
+
+  private previewTop(host: HTMLElement, preview: HTMLElement | null): string {
+    const box = host.getBoundingClientRect()
+    const rect = preview?.getBoundingClientRect()
+    if (!rect?.height || !box.height) return '50%'
+    const scale = host.offsetHeight ? box.height / host.offsetHeight : 1
+    const offset = (rect.top + rect.height / 2 - box.top) / scale - host.clientTop
+    return `${Math.round(offset * 100) / 100}px`
+  }
+
+  private alignLabel(label: HTMLElement, top: string): boolean {
+    // Chromium rounds CSSOM values. Rewriting the same offset would wake the
+    // presentation observer again before the editor can process input.
+    const current = label.style.top
+    if (current === top || (current.endsWith('px') && top.endsWith('px')
+      && Math.abs(parseFloat(current) - parseFloat(top)) < 0.01)) return false
+    label.style.top = top
+    return true
+  }
+
+  private watchPreview(host: HTMLElement, preview: HTMLElement | null): void {
+    const previous = this.geometry.get(host)
+    if (previous && previous.preview === preview) return
+    previous?.observer.disconnect()
+    this.geometry.delete(host)
+    if (!preview || typeof ResizeObserver === 'undefined') return
+    // An absolutely positioned sibling cannot change either observed box.
+    const observer = new ResizeObserver(() => {
+      if (!host.isConnected || !host.contains(preview)) {
+        observer.disconnect()
+        if (this.geometry.get(host)?.observer === observer) this.geometry.delete(host)
+        return
+      }
+      const label = this.findDecoration(host)
+      const top = this.previewTop(host, preview)
+      if (label) this.alignLabel(label, top)
+    })
+    observer.observe(host)
+    observer.observe(preview)
+    this.geometry.set(host, { preview, observer })
+  }
+
+  private releasePosition(host: HTMLElement): void {
+    this.geometry.get(host)?.observer.disconnect()
+    this.geometry.delete(host)
+    if (this.positionedHosts.delete(host) && host.style.position === 'relative') {
+      host.style.removeProperty('position')
+    }
+  }
   private strategyByHost = new WeakMap<HTMLElement, FormulaStrategy>()
 
   constructor(private getEditorRoot: () => HTMLElement | null) {}
@@ -517,7 +568,26 @@ export class FormulaNumberingAdapter {
    * Idempotently reconcile formula numbers against the desired state.
    * Stable state produces NO_OP (no DOM mutation).
    */
-  reconcile(items: FormulaReconcileItem[]): FormulaReconcileStats {
+  /** Only an independently laid out label on this exact live host can commit. */
+  inspectLabel(host: HTMLElement, expected: string) {
+    const labels = host.querySelectorAll<HTMLElement>('[' + DECORATION_ATTR + ']')
+    const node = labels[0]
+    const actual = node?.textContent ?? ''
+    const connected = !!node?.isConnected && node.parentElement === host && !!this.getEditorRoot()?.contains(host)
+    const style = connected ? getComputedStyle(node) : null
+    const bounds = connected ? node.getBoundingClientRect() : null
+    const visible = !!bounds && bounds.width > 0 && bounds.height > 0 && !node.hidden
+      && style?.visibility === 'visible' && style.display !== 'none' && style.opacity !== '0'
+    return { actual, count: labels.length, connected, visible, valid: visible && labels.length === 1 && !!expected && actual === expected }
+  }
+
+  repairPresentation(target: FormulaTarget, label: string): void {
+    const native = this.detectNativeNumber(target.root)
+    const current = { ...target, nativeNumberNode: native.node, nativeNumberText: native.text, nativeNodeSafe: native.safe }
+    this.reconcile([{ target: current, mode: 'inkchapter', enabled: true, label, renderedNumber: label }], true)
+  }
+
+  reconcile(items: FormulaReconcileItem[], localOnly = false): FormulaReconcileStats {
     const stats: FormulaReconcileStats = {
       noOpCount: 0,
       updateNativeTextCount: 0,
@@ -529,13 +599,17 @@ export class FormulaNumberingAdapter {
     }
 
     const activeRoots = new Set<HTMLElement>(items.map(i => i.target.root))
+    if (!localOnly) {
+      for (const host of this.geometry.keys()) if (!activeRoots.has(host)) this.releasePosition(host)
+    }
 
     // Remove stale decorations for hosts that are no longer formula targets.
     const root = this.getEditorRoot()
-    if (root) {
+    if (root && !localOnly) {
       for (const deco of Array.from(root.querySelectorAll<HTMLElement>(`[${DECORATION_ATTR}]`))) {
         const host = deco.closest<HTMLElement>(FORMULA_LOGICAL_HOST_SELECTOR)
         if (host && !activeRoots.has(resolveCanonicalHost(host))) {
+          this.releasePosition(resolveCanonicalHost(host))
           deco.remove()
         }
       }
@@ -545,7 +619,9 @@ export class FormulaNumberingAdapter {
       const target = item.target
       const host = target.root
       const native = target.nativeNumberNode
-      const deco = this.findDecoration(host)
+      const labels = Array.from(host.querySelectorAll<HTMLElement>('[' + DECORATION_ATTR + ']'))
+      const deco = labels.shift() ?? null
+      for (const duplicate of labels) duplicate.remove()
 
       // ── Native / disabled → restore native, remove InkChapter effect ──
       if (!item.enabled || item.mode === 'typora-native') {
@@ -569,6 +645,7 @@ export class FormulaNumberingAdapter {
       if (native && !target.nativeNodeSafe) {
         // Embedded author tags cannot safely be edited or hidden in the math tree.
         deco?.remove()
+        this.releasePosition(host)
         stats.blockCustomCount++
         continue
       }
@@ -578,11 +655,28 @@ export class FormulaNumberingAdapter {
         native.setAttribute(MANAGED_ATTR, 'true')
         stats.hideNativeRenderCustomCount++
       }
-      if (deco?.parentElement === host && deco.textContent === item.label) {
-        stats.noOpCount++
+      // Typora 1.6.7 replaces the reading container with a panel containing
+      // both CodeMirror and a separate rendered preview while editing.
+      const preview = host.querySelector<HTMLElement>('mjx-container, .MathJax_Display')
+        ?? host.querySelector<HTMLElement>('.md-mathblock-panel .md-mathjax-preview, .md-mathblock-panel .md-mathblock-preview, .md-math-container')
+      // Native HTML/PDF preserve inline geometry but omit the plugin stylesheet.
+      // Keep the position relative to the exported block, not the editor viewport.
+      if (!host.style.position && (!getComputedStyle(host).position || /^(static|relative)$/.test(getComputedStyle(host).position))) {
+        this.positionedHosts.add(host)
+        host.style.position = 'relative'
+      }
+      this.watchPreview(host, preview)
+      const top = this.previewTop(host, preview)
+      if (deco?.parentElement === host && deco.textContent === item.label && !deco.hidden
+        && deco.classList.contains('inkchapter-formula-number') && deco.style.position === 'absolute'
+        && !deco.style.display && !deco.style.visibility && !deco.style.opacity) {
+        if (this.alignLabel(deco, top)) stats.renderCustomCount++
+        else stats.noOpCount++
         continue
       }
       const label = deco ?? host.ownerDocument.createElement('span')
+      label.hidden = false
+      label.style.cssText = `position:absolute;right:0.5em;top:${top};transform:translateY(-50%);white-space:nowrap;line-height:1;pointer-events:none`
       label.className = 'inkchapter-formula-number'
       label.setAttribute(DECORATION_ATTR, 'true')
       label.setAttribute('contenteditable', 'false')
@@ -596,6 +690,7 @@ export class FormulaNumberingAdapter {
 
   /** Restore native number + remove InkChapter decoration. Idempotent (returns whether it mutated). */
   private restoreNative(host: HTMLElement, native: HTMLElement | null, deco: HTMLElement | null): boolean {
+    this.releasePosition(host)
     let changed = false
     if (deco) {
       deco.remove()
@@ -674,8 +769,10 @@ export class FormulaNumberingAdapter {
 
   /** Remove all InkChapter formula decorations (does not touch native nodes). */
   clearAll(): void {
+    for (const host of this.geometry.keys()) this.releasePosition(host)
     const root = this.getEditorRoot()
     if (!root) return
+    for (const host of Array.from(root.querySelectorAll<HTMLElement>(FORMULA_LOGICAL_HOST_SELECTOR))) this.releasePosition(host)
     for (const node of Array.from(root.querySelectorAll<HTMLElement>('[' + MANAGED_ATTR + ']'))) {
       this.restoreNative(root, node, null)
     }

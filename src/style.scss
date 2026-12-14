@@ -403,6 +403,11 @@ body.ink-console-docked::after {
  * from an older build is unwrapped by the adapter; no hiding rule remains. */
 
 /* Number-to-title spacing: non-breaking space for stable rendering */
+#write .inkchapter-numbered-heading[data-inkchapter-number-selected]::before {
+  background: var(--select-text-bg-color, Highlight) !important;
+  color: var(--select-text-font-color, inherit) !important;
+}
+
 #write h1[data-inkchapter-heading-gap="space"]::before,
 #write h2[data-inkchapter-heading-gap="space"]::before,
 #write h3[data-inkchapter-heading-gap="space"]::before,
@@ -2967,6 +2972,16 @@ body.typora-sourceview-on #write p[data-inkchapter-indent-marker]::after {
   position: relative;
 }
 
+/* Keep the horizontal scroller inside the centered preview. The editor and
+   the independent number stay outside its scrolling area. */
+#write .md-math-block:has(> .inkchapter-formula-number) > .md-math-container,
+#write .md-math-block:has(> .inkchapter-formula-number) > .md-mathblock-panel .md-mathjax-preview {
+  box-sizing: border-box;
+  max-width: calc(100% - min(12em, 40%));
+  margin-inline: auto;
+  overflow-x: auto;
+}
+
 #write .inkchapter-formula-number {
   position: absolute;
   right: 0.5em;
@@ -3047,21 +3062,13 @@ body.typora-sourceview-on #write p[data-inkchapter-indent-marker]::after {
 /* Vertical group: diagnostics + edit/lock belong together (same state tools). */
 
 .inkchapter-doc-toolbar,
-.inkchapter-doc-navigator,
-.inkchapter-doc-drawer {
-  pointer-events: auto;
-}
+.inkchapter-doc-navigator { pointer-events: auto; }
 
-
-.inkchapter-doc-drawer {
-  width: 360px;
-  max-width: 90vw;
-  height: auto;
+.inkchapter-doc-expand__diagnostics {
+  display: flex;
   flex-direction: column;
-  background: var(--ink-ui-bg-surface, #fff);
-  border: 1px solid var(--ink-ui-border, #ddd);
-  border-radius: var(--ink-ui-radius-md, 8px);
-  box-shadow: var(--ink-ui-shadow-pop, 0 8px 32px rgba(0, 0, 0, 0.18));
+  min-height: 0;
+  max-height: min(52vh, 520px);
   overflow: hidden;
 }
 
@@ -3071,23 +3078,6 @@ body.typora-sourceview-on #write p[data-inkchapter-indent-marker]::after {
   gap: var(--ink-ui-space-3, 8px);
   padding: var(--ink-ui-space-3, 8px) var(--ink-ui-space-4, 12px);
   border-bottom: 1px solid var(--ink-ui-border, #eee);
-}
-
-.inkchapter-doc-drawer__title {
-  font-size: var(--ink-ui-font-md, 14px);
-  font-weight: 600;
-  color: var(--ink-ui-text, #333);
-}
-
-.inkchapter-doc-drawer__counts {
-  flex: 1;
-  font-size: var(--ink-ui-font-xs, 12px);
-  color: var(--ink-ui-text-muted, #666);
-}
-
-.inkchapter-doc-drawer__actions {
-  display: flex;
-  gap: var(--ink-ui-space-2, 6px);
 }
 
 .inkchapter-doc-drawer__action {
@@ -3382,22 +3372,6 @@ body.typora-sourceview-on #write p[data-inkchapter-indent-marker]::after {
   box-shadow: none;
 }
 
-/* V5 — Drawer LOCATE_COLLAPSE: while a diagnostic object is being located, the
-   open Drawer list yields so the FULL object becomes visible (complete object
-   > drawer docked). No transition (no drift). */
-.inkchapter-doc-drawer[data-locate-collapsed='true'] {
-  display: none !important;
-}
-
-/* ── V5.12-R3 §9 — TRANSIENT COMPACT presentation ─────────────────────────
-   The Drawer stays VISIBLE and usable while giving the target more room. This
-   is a bounded width reduction only (no truncation of the highlight, no z-index
-   override, no clipping of the document). */
-.inkchapter-doc-drawer[data-locate-compact='true'] {
-  --ink-drawer-locate-compact-width: 240px;
-  max-width: var(--ink-drawer-locate-compact-width);
-  flex: 0 0 auto;
-}
 
 /* ── V5.14-R2 §P8 — LEFT-OUTLINE heading diagnostic projection ────────────────
    A class-ONLY projection on the MAPPED native outline item: a lightweight
@@ -4019,7 +3993,6 @@ body.typora-sourceview-on #write p[data-inkchapter-indent-marker]::after {
     --ink-ui-shadow-float: 0 2px 10px rgba(0, 0, 0, 0.5);
     --ink-ui-shadow-pop: 0 8px 32px rgba(0, 0, 0, 0.6);
   }
-  .inkchapter-doc-drawer,
   .inkchapter-doc-toast {
     background: var(--background-primary, #252525);
     border-color: rgba(255, 255, 255, 0.12);
@@ -4029,8 +4002,6 @@ body.typora-sourceview-on #write p[data-inkchapter-indent-marker]::after {
     background: rgba(255, 255, 255, 0.04);
     border-color: rgba(255, 255, 255, 0.08);
   }
-  .inkchapter-doc-drawer__title { color: #e6e6e6; }
-  .inkchapter-doc-drawer__counts,
   .inkchapter-doc-drawer__item-detail { color: #aaa; }
   .inkchapter-doc-drawer__action { color: #e6e6e6; }
 }
@@ -4051,17 +4022,6 @@ body.typora-sourceview-on #write p[data-inkchapter-indent-marker]::after {
   min-height: 24px;
 }
 
-/* Narrow Diagnostics: full-width bottom sheet instead of top-right popover. */
-.inkchapter-doc-drawer[data-mode="sheet"] {
-  left: 8px !important;
-  right: 8px !important;
-  width: auto !important;
-  max-width: none !important;
-  top: auto !important;
-  bottom: 8px !important;
-  max-height: 70vh !important;
-  border-radius: var(--ink-ui-radius-md, 8px);
-}
 .inkchapter-doc-toolbar[data-density="compact"] .inkchapter-doc-toolbar__btn {
   min-width: 26px;
   text-align: center;
@@ -5498,7 +5458,7 @@ body.inkchapter-ribbon-hidden.typ-ribbon--enable.typora-node.native-window .side
 .inkchapter-doc-expand__tabs {
   grid-column: 1;
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
   align-items: center;
   gap: 2px;
   padding: 0 4px 0 6px;

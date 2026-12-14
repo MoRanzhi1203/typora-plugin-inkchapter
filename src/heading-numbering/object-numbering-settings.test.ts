@@ -35,10 +35,17 @@ describe('migrateObjectNumberingConfig', () => {
     expect(migrateObjectNumberingConfig('code', { startAt: -5 }).startAt).toBe(1)
   })
 
-  it('formula defaults to typora-native and disabled', () => {
+  it.each(['typora-native', 'inkchapter'])('isolates legacy %s settings from persistence', formulaMode => {
+    const cfg = migrateObjectNumberingConfig('formula', { enabled: true, preset: 'chapter-dash', formulaMode,
+      formulaStorageMode: 'source', formulaSyncMode: 'save', storageMode: 'source', syncTiming: 'save', position: 'left' })
+    expect(cfg).toMatchObject({ enabled: true, preset: 'chapter-dash', position: 'right', formulaMode: 'inkchapter' })
+    for (const key of ['storageMode', 'syncTiming', 'formulaStorageMode', 'formulaSyncMode']) expect(cfg).not.toHaveProperty(key)
+    expect(migrateObjectNumberingConfig('formula', cfg)).toEqual(cfg)
+  })
+  it('formula defaults to automatic arbitration and disabled', () => {
     const cfg = migrateObjectNumberingConfig('formula', undefined)
     expect(cfg.enabled).toBe(false)
-    expect(cfg.formulaMode).toBe('typora-native')
+    expect(cfg.formulaMode).toBe('inkchapter')
   })
 })
 
@@ -55,7 +62,7 @@ describe('migrateObjectNumberingSettings', () => {
     expect(migrated.types.table.template).toBe('{n}')
     expect(migrated.types.figure.numberStyle).toBe('arabic')
     expect(migrated.types.formula.enabled).toBe(false)
-    expect(migrated.types.formula.formulaMode).toBe('typora-native')
+    expect(migrated.types.formula.formulaMode).toBe('inkchapter')
   })
 
   it('is idempotent', () => {

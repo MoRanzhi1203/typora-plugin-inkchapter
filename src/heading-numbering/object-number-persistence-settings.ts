@@ -22,10 +22,10 @@ export interface ObjectNumberPersistenceConfig {
 }
 
 export const DEFAULT_OBJECT_NUMBER_PERSISTENCE_SETTINGS: ObjectNumberPersistenceSettings = {
-  // Non-destructive default: captions are rendered by the caption service only.
-  storageMode: 'render',
-  existingCaptionPolicy: 'detect-only',
-  syncTiming: 'manual',
+  storageMode: 'source',
+  existingCaptionPolicy: 'preserve',
+  syncTiming: 'save',
+  codeOnly: true,
   dedupeProjectedNumbers: true,
 }
 
@@ -79,16 +79,18 @@ export function normalizeObjectNumberPersistenceConfig(raw: unknown): ObjectNumb
 
 function normalizeSettings(raw: unknown): ObjectNumberPersistenceSettings {
   const value = (raw ?? {}) as Partial<ObjectNumberPersistenceSettings>
+  if (Object.keys(value).length === 0) return { ...DEFAULT_OBJECT_NUMBER_PERSISTENCE_SETTINGS }
   return {
+    ...(typeof value.codeOnly === 'boolean' ? { codeOnly: value.codeOnly } : {}),
     storageMode: STORAGE_MODES.has(value.storageMode ?? '')
       ? value.storageMode as ObjectNumberStorageMode
-      : DEFAULT_OBJECT_NUMBER_PERSISTENCE_SETTINGS.storageMode,
+      : 'render',
     existingCaptionPolicy: POLICIES.has(value.existingCaptionPolicy ?? '')
       ? value.existingCaptionPolicy as ObjectCaptionPolicy
-      : DEFAULT_OBJECT_NUMBER_PERSISTENCE_SETTINGS.existingCaptionPolicy,
+      : 'detect-only',
     syncTiming: TIMINGS.has(value.syncTiming ?? '')
       ? value.syncTiming as ObjectNumberSyncTiming
-      : DEFAULT_OBJECT_NUMBER_PERSISTENCE_SETTINGS.syncTiming,
+      : 'manual',
     dedupeProjectedNumbers: typeof value.dedupeProjectedNumbers === 'boolean'
       ? value.dedupeProjectedNumbers
       : DEFAULT_OBJECT_NUMBER_PERSISTENCE_SETTINGS.dedupeProjectedNumbers,
@@ -98,6 +100,7 @@ function normalizeSettings(raw: unknown): ObjectNumberPersistenceSettings {
 function normalizePartialSettings(raw: unknown): Partial<ObjectNumberPersistenceSettings> {
   const value = (raw ?? {}) as Partial<ObjectNumberPersistenceSettings>
   const out: Partial<ObjectNumberPersistenceSettings> = {}
+  if (typeof value.codeOnly === 'boolean') out.codeOnly = value.codeOnly
   if (STORAGE_MODES.has(value.storageMode ?? '')) out.storageMode = value.storageMode
   if (POLICIES.has(value.existingCaptionPolicy ?? '')) out.existingCaptionPolicy = value.existingCaptionPolicy
   if (TIMINGS.has(value.syncTiming ?? '')) out.syncTiming = value.syncTiming

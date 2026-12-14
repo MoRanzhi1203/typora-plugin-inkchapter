@@ -91,6 +91,7 @@ function fakeProviders(): DocumentDiagnosticsProviders {
 }
 
 type Internals = {
+  openDiagnosticsAndLocate(id: string, marker: string): void
   renderDrawer(): void
   openDrawer(filter?: string): void
   locateDiagnostic(id: string, targetIndex?: number): void
@@ -185,6 +186,22 @@ function inject(h: DocumentUtilityOverlayHost, diags: Array<Record<string, unkno
 const rows = (): HTMLElement[] =>
   Array.from(document.querySelectorAll<HTMLElement>('.inkchapter-doc-drawer__item[data-diagnostic-id]'))
 const rowIds = (): string[] => rows().map(el => el.getAttribute('data-diagnostic-id') ?? '')
+
+it('routes a duplicate heading marker to its own member and reveals it before locate captures the viewport', async () => {
+  host = await openWith([{
+    ...sortScenario()[2], id: 'dup', code: 'HEADING_DUPLICATE_TEXT',
+    location: { kind: 'multi-target', targets: ['H-0', 'H-1'].map(stableIdentity => ({ kind: 'canonical-node', nodeKind: 'heading', stableIdentity })) },
+  }])
+  const api = host as unknown as Internals
+  const list = document.querySelector<HTMLElement>('.inkchapter-doc-drawer__list')!
+  stubRect(list, () => ({ left: 0, top: 0, right: 300, bottom: 60 }))
+  stubRect(rows()[1], () => ({ left: 0, top: 80, right: 300, bottom: 120 }))
+  const locate = vi.spyOn(api, 'locateDiagnostic').mockImplementation(() => { expect(list.scrollTop).toBe(60) })
+  api.openDiagnosticsAndLocate('dup', 'id:unknown')
+  expect(locate).not.toHaveBeenCalled()
+  api.openDiagnosticsAndLocate('dup', 'id:H-1')
+  expect(locate).toHaveBeenCalledWith('dup', 1)
+})
 
 /** The diagnostic fixtures for the sort scenario. */
 function sortScenario(): Array<Record<string, unknown>> {
@@ -281,7 +298,7 @@ describe('Drawer card — the 「详情」feature is fully removed', () => {
     expect(document.querySelectorAll('.inkchapter-doc-drawer__item-more')).toHaveLength(0)
     expect(document.querySelectorAll('.inkchapter-doc-drawer__item-suggestion')).toHaveLength(0)
     for (const row of rows()) {
-      expect(row.querySelector('button')).toBeNull()
+      expect(row.querySelector('button:not(.inkchapter-doc-expand__diag-fix)')).toBeNull()
       expect(row.querySelector('[hidden]')).toBeNull()
       expect(row.querySelector('[aria-expanded]')).toBeNull()
     }
@@ -301,7 +318,7 @@ describe('Drawer card — the 「详情」feature is fully removed', () => {
     expect(row.getAttribute('role')).toBe('button')
     expect(row.getAttribute('tabindex')).toBe('0')
     // the row itself is the locate target (no nested interactive control shadows it)
-    expect(row.querySelector('button, a, [role="button"]')).toBeNull()
+    expect(row.querySelector('button:not(.inkchapter-doc-expand__diag-fix), a, [role="button"]')).toBeNull()
   })
 })
 
