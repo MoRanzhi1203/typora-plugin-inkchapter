@@ -4,6 +4,17 @@ import { documentCss, type Typography } from './document-typography'
 import { htmlTableBindings, restoreHtmlTables } from '../infrastructure/word-html-table'
 
 type Materialization = ReturnType<ObjectNumberPersistenceService['materializeNumberedMarkdown']>
+export function markdownColumns(markdown:string, plan:Materialization['objectPlan']) {
+  const lines=markdown.split(/\r?\n/)
+  return plan.objects.filter(o=>o.kind==='table').map(o=>{
+    const row=lines[o.startLine]?.trim().replace(/^\||\|$/g,'') ?? ''
+    return row.split('|').map(part=>{
+      const cell=part.trim()
+      if (!/^:?-+:?$/.test(cell)) return ''
+      return cell.endsWith(':') ? cell.startsWith(':')?'center':'right' : cell.startsWith(':')?'left':''
+    })
+  })
+}
 export function exportNumbers(markdown: string, { headingPlan, objectPlan }: Materialization) {
   const lines = markdown.split(/\r?\n/)
   const headings = headingPlan.headings.map(item => {
@@ -27,7 +38,7 @@ export function exportNumbers(markdown: string, { headingPlan, objectPlan }: Mat
   const captions = (kind: 'figure' | 'table') => objectPlan.objects.filter(o => o.kind === kind).map(binding)
   const htmlTables = typeof document !== 'undefined' && /<table\b/i.test(markdown)
     ? htmlTableBindings(markdown,document) : []
-  return { headings, fences, formulas, figures: captions('figure'), tables: captions('table'), htmlTables, styled: true }
+  return { headings, fences, formulas, figures: captions('figure'), tables: captions('table'), htmlTables, columns:markdownColumns(markdown,objectPlan), styled: true }
 }
 type Numbers = ReturnType<typeof exportNumbers>
 type Binding = { caption: string | null; below: boolean; existing?: boolean }
@@ -36,9 +47,11 @@ export type ExportNumbers = Pick<Numbers, 'headings'> & Partial<Pick<Numbers, 'f
   typography?: Typography; title?: boolean
   htmlTables?: ReturnType<typeof htmlTableBindings>
   imageData?: (src:string)=>string | undefined
+  columns?:string[][]
 }
 
 interface Exporter {
+  exportToHTML?(...args: unknown[]): Promise<string>
   editor?: { nodeMap?: { blocks?: unknown } }
   exportCollection?(blocks: unknown, ...args: unknown[]): string
 }
@@ -56,7 +69,20 @@ export function bindNumberedHtml(api: Exporter | undefined, resolve: () => Expor
     } catch { return html }
   }
   api.exportCollection = wrapped
+  const exportHtml=api.exportToHTML
+  const htmlDescriptor=Object.getOwnPropertyDescriptor(api,'exportToHTML')
+  const clean=(html:string)=>typeof html==='string' && html.includes('data-document-picture') ?
+    html.replace(/<link\b[^>]*\bhref=["']https:\/\/fonts\.googleapis\.com\/css\?family=Open\+Sans:[^"']*["'][^>]*>/gi,'') : html
+  const complete=exportHtml && function(this:Exporter,...args:unknown[]) {
+    const result=exportHtml.apply(this,args)
+    return result && typeof result.then==='function' ? result.then(clean) : result
+  }
+  if (complete) api.exportToHTML=complete
   return () => {
+    if (complete && api.exportToHTML===complete) {
+      if (htmlDescriptor) Object.defineProperty(api,'exportToHTML',htmlDescriptor)
+      else delete api.exportToHTML
+    }
     if (api.exportCollection !== wrapped) return
     if (own) Object.defineProperty(api, 'exportCollection', own)
     else delete api.exportCollection
@@ -145,7 +171,18 @@ export function numberHtmlFragment(doc: Document, html: string, plan: ExportNumb
     htmlTables.add(matches[0])
     styleCaption(matches[0].previousElementSibling!,false,matches[0])
   }
-  addCaptions(tables.filter(el=>!htmlTables.has(el)), plan.tables)
+  const normalTables=tables.filter(el=>!htmlTables.has(el))
+  addCaptions(normalTables, plan.tables)
+  if (normalTables.length===plan.columns?.length) normalTables.forEach((table,i)=>{
+    const columns=plan.columns![i]
+    table.querySelectorAll('tr').forEach(row=>{
+      if (row.children.length!==columns.length) return
+      Array.from(row.children).forEach((cell,j)=>{
+        if(columns[j] && !cell.hasAttribute('align') && !(cell as HTMLElement).style.textAlign)
+          (cell as HTMLElement).style.textAlign=columns[j]
+      })
+    })
+  })
   const math = Array.from(root.children).filter(el => el.matches('.md-math-block,[mdtype="math_block"]'))
   if (plan.formulas && math.length === plan.formulas.length) {
     math.forEach((block, index) => {
@@ -155,12 +192,14 @@ export function numberHtmlFragment(doc: Document, html: string, plan: ExportNumb
       // instead of placing a second absolutely positioned label over it.
       const imageNumber = block.querySelector('[data-inkchapter-image-equation]')
       if (imageNumber) {
+        imageNumber.setAttribute('data-equation-number','')
         if (text) imageNumber.textContent = text
         else imageNumber.remove()
         return
       }
       if (!text || block.querySelector('mjx-tag,.MathJax_tag')) return
       const number = doc.createElement('span')
+      number.setAttribute('data-equation-number','')
       number.textContent = text
       number.style.cssText = 'position:absolute;right:0.5em;top:50%;transform:translateY(-50%);white-space:nowrap;line-height:1'
       ;(block as HTMLElement).style.position = 'relative'
@@ -217,7 +256,38 @@ export function numberHtmlFragment(doc: Document, html: string, plan: ExportNumb
     for (const name of Array.from(el.classList)) if (name.startsWith('inkchapter-')) el.classList.remove(name)
   })
   if (plan.typography) {
+    // Keep each leading label inside its printable object. A native caption
+    // can move with the first table row without making a long table unbreakable.
+    for (const target of tables) {
+      const table=target.matches('table')?target:target.querySelector('table')
+      const label=target.previousElementSibling
+      if (!table || table.querySelector('caption') || !label?.matches('p[data-caption-kind=table]')) continue
+      const caption=doc.createElement('caption')
+      caption.append(label)
+      table.prepend(caption)
+    }
+    for (const pre of fences) {
+      const label=pre.previousElementSibling
+      if (!label?.matches('p[data-caption-kind=code]')) continue
+      const group=doc.createElement('div')
+      group.setAttribute('data-code-group','')
+      label.before(group)
+      group.append(label,pre)
+      if ((pre.textContent?.length ?? 0)<320 && pre.querySelectorAll('.CodeMirror-line').length<6)
+        group.style.breakInside='avoid'
+    }
+    let references=false
+    for (const el of blocks) {
+      const text=el.textContent?.trim() ?? ''
+      if (/^H[1-6]$/.test(el.tagName)) references=false
+      if (el.matches('p,h1,h2,h3,h4,h5,h6') && /^(参考文献|References)$/i.test(text)) references=true
+      else if (references && el.matches('p') && /^\[\d+\]\s+\S/.test(text)) el.setAttribute('data-document-role','references')
+      else if (el.matches('h1,h2,h3,h4,h5,h6') && /^(摘要|Abstract)$/i.test(text)) el.setAttribute('data-document-role','abstract-heading')
+      else if (el.matches('p') && /^(关键词|Keywords)[:：]?$/i.test(el.querySelector('strong,b')?.textContent?.trim() ?? '') &&
+        /^(关键词|Keywords)(?:[:：]|\s)/i.test(text)) el.setAttribute('data-document-role','keywords')
+    }
     const css = doc.createElement('style')
+    css.setAttribute('data-document-typography','')
     css.textContent = documentCss(plan.typography,'body #write',!!plan.title)
     root.prepend(css)
     root.querySelectorAll<HTMLElement>('[role=caption][data-caption-kind]').forEach(el=>{

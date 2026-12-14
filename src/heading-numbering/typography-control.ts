@@ -59,6 +59,19 @@ export class TypographyControl {
       <label>首行（字符）<input type="number" min="0" max="8" step=".5" name="indent"></label>
       <label>文字颜色<input type="color" name="color"></label>
       <label>适配编辑主题<input name="theme" type="checkbox"></label></fieldset>
+      <details><summary>表格与目录</summary><fieldset>
+      <label>表格样式<select name="tableStyle"><option value="grid">标准网格表</option><option value="academic">学术三线表</option><option value="simple">简洁数据表</option><option value="inherit">继承原样</option></select></label>
+      <label>宽度<select name="tableMode"><option value="auto">适应内容</option><option value="full">适应版心</option><option value="percent">百分比</option><option value="fixed">固定宽度</option></select></label>
+      <label>百分比<input type="number" min="1" max="100" name="tablePercent"></label>
+      <label>固定宽度（磅）<input type="number" min="24" max="1200" name="tablePoints"></label>
+      <label>表内字号<input name="cellSize" list="ic-type-sizes" required></label>
+      <label>行距<input type="number" step=".05" name="cellLine"></label>
+      <label>左右内边距（磅）<input type="number" step=".5" name="cellX"></label>
+      <label>上下内边距（磅）<input type="number" step=".5" name="cellY"></label>
+      <label>隔行底色<input type="checkbox" name="striped"></label>
+      <label>重复表头<input type="checkbox" name="repeatHeader"></label>
+      <label>目录深度<input type="number" min="1" max="6" name="tocDepth"></label>
+      <label>主标题进入目录<input type="checkbox" name="tocTitle"></label></fieldset></details>
       <label>应用到<select name="scope"><option value="doc">当前文档</option><option value="folder">当前文件夹</option><option value="global">全局默认</option></select></label>
       <div class="ic-type-preview" style="padding:10px;overflow:auto;max-height:25vh"><h1>城市交通预测</h1><h2>1. 数据分析</h2><p>混排示例 Example 2026，<b>重点</b>与<i>变量</i>。</p><p role="caption">表 1-1 观测结果</p><table><tr><td>时间</td><td>10.00</td></tr></table><pre>print(42)</pre></div>
       <output></output><footer><button type="button">取消</button><button type="button">恢复继承</button><button type="submit">应用</button></footer></form>`
@@ -67,8 +80,8 @@ export class TypographyControl {
     const initial=this.current()
     function fill(values:Typography) {
       for (const [name,value] of Object.entries(values)) {
-        if (name==='theme') input(name).checked=values.theme
-        else input(name).value=name==='size' ? Object.entries(chineseSizes).find(([,n])=>n===value)?.[0] ?? String(value) : String(value)
+        if (typeof value==='boolean') input(name).checked=value
+        else input(name).value=name==='size'||name==='cellSize' ? Object.entries(chineseSizes).find(([,n])=>n===value)?.[0] ?? String(value) : String(value)
       }
     }
     fill(initial)
@@ -80,7 +93,7 @@ export class TypographyControl {
       const next:Partial<Typography>={}
       for (const name of Object.keys(academic) as (keyof Typography)[]) {
         const el=input(name)
-        const value=name==='theme' ? el.checked : name==='size'
+        const value=typeof academic[name]==='boolean' ? el.checked : name==='size'||name==='cellSize'
           ? chineseSizes[el.value as keyof typeof chineseSizes] ?? Number(el.value)
           : typeof academic[name]==='number' ? Number(el.value) : el.value
         if (value!==initial[name]) Object.assign(next,{[name]:value})
@@ -91,6 +104,8 @@ export class TypographyControl {
     }
     form.oninput=()=>{
       try {
+        input('tablePercent').disabled=input('tableMode').value!=='percent'
+        input('tablePoints').disabled=input('tableMode').value!=='fixed'
         preview.textContent=documentCss(typography(initial,changes()),'.ic-type-preview',true)
         error.textContent=''
       } catch(e) { error.textContent=(e as Error).message }
@@ -142,6 +157,7 @@ export class TypographyControl {
     buttons[0].onclick=()=>dialog.close()
     buttons[1].onclick=()=>apply(true)
     dialog.onclose=()=>dialog.remove()
+    form.querySelector('table')!.innerHTML='<thead><tr><th>时间</th><th>数据</th></tr></thead><tbody><tr><td>周一</td><td>10.00</td></tr><tr><td>周二</td><td>12.50</td></tr></tbody>'
     document.body.append(dialog)
     form.dispatchEvent(new Event('input'))
     dialog.showModal()

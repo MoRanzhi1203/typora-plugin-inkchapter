@@ -2409,7 +2409,7 @@ export default class extends Plugin<InkChapterSettings> {
       this.register(bindWordLayout((editor as unknown as { export?: Parameters<typeof bindWordLayout>[0] }).export,
         message => Notice.error(`墨章：${message}`),
         () => wordImagePlan(editor.getMarkdown(), this.readDocumentBinding().editorPath ?? ''),
-        () => ({typography:typography.current(),title:isTitle()})))
+        () => ({typography:typography.current(),title:isTitle(),columns:resolveExportNumbers()?.columns})))
       this.register(bindPngCapture((editor as unknown as { export?: Parameters<typeof bindPngCapture>[0] }).export,
         () => {
           this.assertDocumentBinding('image-export')

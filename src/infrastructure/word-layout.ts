@@ -5,7 +5,7 @@ import { parseMarkdownImageReferences } from '../image-management/image-asset-mo
 import { adjacentImageCaption } from '../image-management/image-properties'
 import { wordCaptionStyle } from './word-captions'
 import { formatEquationLayout } from './word-equation-layout'
-import { syncTableWidths, wordPage, wordStyles } from './word-typography'
+import { formatTable, syncTableWidths, wordPage, wordStyles } from './word-typography'
 import { academic, type Typography } from '../heading-numbering/document-typography'
 
 export function wordImagePlan(source: string, file: string) {
@@ -50,7 +50,7 @@ function crc32(bytes: Buffer) {
 }
 
 /** Only handle classic single-disk Pandoc packages. Never unpack paths to disk. */
-type WordTheme = { typography: Typography; title: boolean }
+type WordTheme = { typography: Typography; title: boolean; columns?:string[][] }
 export function formatWordPackage(input: Buffer, parser = new DOMParser(), serializer = new XMLSerializer(), plan: Plan = [],
   theme: WordTheme = {typography:academic,title:false}) {
   const end = input.length - 22
@@ -82,7 +82,7 @@ export function formatWordPackage(input: Buffer, parser = new DOMParser(), seria
       if (name === 'word/document.xml') {
         found = true
         wordPage(doc)
-        formatWordDocument(doc, plan)
+        formatWordDocument(doc, plan, theme)
       } else {
         formatCaptionStyles(doc)
         wordStyles(doc,theme.typography,theme.title)
@@ -203,7 +203,17 @@ function centerDataTables(doc: Document) {
   }
 }
 
-export function formatWordDocument(doc: Document, plan: Plan = []) {
+export function formatWordDocument(doc: Document, plan: Plan = [], theme?:WordTheme) {
+  if (theme) {
+    const body=doc.getElementsByTagNameNS(w,'body')[0]
+    const tables=Array.from(body?.children ?? []).filter(el=>el.localName==='tbl' && !el.getElementsByTagNameNS(w,'tblpPr').length)
+    const sourceTables=tables.filter(t=>t.getElementsByTagNameNS(w,'tblHeader').length)
+    for (const table of tables) {
+      if (!table.getElementsByTagNameNS(w,'tblPr').length) continue
+      const cols=theme.columns?.length===sourceTables.length ? theme.columns[sourceTables.indexOf(table)] : undefined
+      formatTable(table,theme.typography,cols)
+    }
+  }
   centerDataTables(doc)
   formatEquationLayout(doc)
   const pictures = Array.from(doc.getElementsByTagNameNS(w,'drawing'))
@@ -219,7 +229,7 @@ export function formatWordDocument(doc: Document, plan: Plan = []) {
   for (const p of Array.from(doc.getElementsByTagNameNS(w,'p'))) {
     const original = Array.from(p.children).find(el => el.namespaceURI === w && el.localName === 'pPr')
     const existing = original?.getElementsByTagNameNS(w,'pStyle')[0]?.getAttributeNS(w,'val')
-    if (p.parentElement?.localName==='tc' && existing==='Compact' &&
+    if (!theme && p.parentElement?.localName==='tc' && existing==='Compact' &&
       !original?.getElementsByTagNameNS(w,'numPr').length) {
       original!.getElementsByTagNameNS(w,'pStyle')[0].setAttributeNS(w,'w:val','InkChapterCell')
     }

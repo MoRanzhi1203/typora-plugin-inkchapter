@@ -41,8 +41,7 @@ export function withLayout(options: Options, settings: Layout): Options {
       padding:${image ? `${p.vertical}px ${p.horizontal}px` : '0'}!important;margin:0 auto!important}
     #write img,#write svg,#write figure,#write table{max-width:100%!important}
     #write pre,#write code,#write .CodeMirror-line{white-space:pre-wrap!important;overflow-wrap:anywhere}
-    #write table{overflow-wrap:anywhere;break-inside:auto}
-    #write thead{display:table-header-group}
+    #write table{overflow-wrap:break-word;break-inside:auto}
     #write tr,#write .md-math-block{break-inside:avoid}
     #write :is(h1,h2,h3,h4,h5,h6){break-after:avoid}
     ${p.caption===layoutDefaults.caption?'':`#write [role=caption]{font-size:${p.caption}%!important}`}
@@ -95,7 +94,8 @@ export class ExportLayout {
     dialog.innerHTML = `<form><h3>题注与导出版式</h3>
       <fieldset><legend>PNG 长图</legend>
       <label>布局宽度 (px)<input name="width" type="number" list="ic-widths"></label>
-      <datalist id="ic-widths">${[800,1000,1200,1600,1920].map(n=>`<option value="${n}">`).join('')}</datalist>
+      <datalist id="ic-widths">${[640,800,820,1000,1200,1600,1920,2400].map(n=>`<option value="${n}">`).join('')}</datalist>
+      <span class="ic-pixel-width"></span>
       <label>输出倍率<select name="scale"><option value="1">1×</option><option value="2">2×</option><option value="3">3×</option></select></label>
       <label>左右边距 (px)<input type="number" name="horizontal"></label>
       <label>上下边距 (px)<input type="number" name="vertical"></label>
@@ -122,6 +122,13 @@ export class ExportLayout {
         input.min = String(min); input.max = String(max); input.required = true
       }
     }
+    const dimensions=()=>{
+      const width=Number((form.elements.namedItem('width') as HTMLInputElement).value)
+      const scale=Number((form.elements.namedItem('scale') as HTMLSelectElement).value)
+      form.querySelector('.ic-pixel-width')!.textContent=`含边距 ${width} px × ${scale} = ${width*scale} px`
+    }
+    form.oninput=dimensions
+    dimensions()
     form.onsubmit = e => {
       e.preventDefault()
       try {

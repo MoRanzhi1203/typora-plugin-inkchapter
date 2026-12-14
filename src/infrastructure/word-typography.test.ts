@@ -2,8 +2,55 @@ import { it, expect } from 'vitest'
 import { academic, typography, documentStyles, chineseSizes } from '../heading-numbering/document-typography'
 import { formatWordDocument } from './word-layout'
 import { htmlTableBindings, restoreHtmlTables } from './word-html-table'
+import { wordStyles } from './word-typography'
+import { captionOpenXml } from './word-captions'
+import { numberHtmlFragment } from '../heading-numbering/numbered-native-export'
 const { JSDOM } = require('jsdom')
 const w='http://schemas.openxmlformats.org/wordprocessingml/2006/main'
+
+it('cancels template italics and leaves explicit emphasis runs alone',()=>{
+  const parser=new (new JSDOM().window.DOMParser)()
+  const styles=parser.parseFromString(`<w:styles xmlns:w="${w}"><w:style w:styleId="Heading4"><w:rPr><w:i/><w:iCs/><w:rFonts w:asciiTheme="majorAscii"/></w:rPr></w:style></w:styles>`,'application/xml')
+  wordStyles(styles,academic,true)
+  const heading=styles.getElementsByTagNameNS(w,'style')[0]
+  for(const k of ['i','iCs']) expect(heading.getElementsByTagNameNS(w,k)[0].getAttributeNS(w,'val')).toBe('0')
+  expect(heading.outerHTML).not.toContain('asciiTheme')
+  for(const [kind,label] of [['figure','图'],['table','表'],['code','代码']] as const) {
+    const xml=captionOpenXml(kind,label+' 2-1 结果',kind==='figure')
+    expect(xml).not.toContain('<w:b')
+    expect(xml).toContain(label+' 2-1 结果')
+  }
+})
+
+it.each(['grid','academic','simple'])('applies %s table geometry without forcing all columns left',tableStyle=>{
+  const parser=new (new JSDOM().window.DOMParser)()
+  const row='<w:tc><w:tcPr/><w:p><w:pPr><w:pStyle w:val="Compact"/><w:jc w:val="left"/></w:pPr><w:r><w:t>3.14</w:t></w:r></w:p></w:tc>'.repeat(3)
+  const doc=parser.parseFromString(`<w:document xmlns:w="${w}"><w:body><w:tbl><w:tblPr><w:tblW w:type="auto" w:w="0"/></w:tblPr>
+    <w:tblGrid>${'<w:gridCol w:w="3000"/>'.repeat(3)}</w:tblGrid>
+    <w:tr><w:trPr><w:tblHeader/></w:trPr>${row}</w:tr><w:tr>${row}</w:tr></w:tbl>
+    <w:sectPr><w:pgSz w:w="12000"/><w:pgMar w:left="1200" w:right="1200"/></w:sectPr></w:body></w:document>`,'application/xml')
+  const t=typography({tableStyle,tableMode:'percent',tablePercent:50},{cellX:7})
+  formatWordDocument(doc,[],{typography:t,title:false,columns:[['left','center','right']]})
+  const props=doc.getElementsByTagNameNS(w,'tblCellMar')[0]
+  expect(props.getElementsByTagNameNS(w,'left')[0].getAttributeNS(w,'w')).toBe('140')
+  expect(props.getElementsByTagNameNS(w,'top')[0].getAttributeNS(w,'w')).toBe('60')
+  expect(doc.getElementsByTagNameNS(w,'tblW')[0].getAttributeNS(w,'w')).toBe('2500')
+  expect(Array.from(doc.getElementsByTagNameNS(w,'jc'),(n:any)=>n.getAttributeNS(w,'val')).slice(-3)).toEqual(['left','center','right'])
+  expect(doc.getElementsByTagNameNS(w,'insideV')[0].getAttributeNS(w,'val')).toBe(tableStyle==='grid'?'single':'nil')
+  expect(doc.getElementsByTagNameNS(w,'tcBorders').length).toBe(tableStyle==='academic'?3:0)
+})
+
+it('keeps table and code captions attached and marks the surviving exported equation number',()=>{
+  const doc=new JSDOM().window.document
+  const html=numberHtmlFragment(doc,'<p>表 1-1 数据</p><table><tr><td>4</td></tr></table><p>代码 1-1 示例</p><pre lang="js">a()</pre><div class="md-math-block"></div>',{
+    headings:[],typography:academic,formulas:['(1-1)'],tables:[{below:false,caption:'表 1-1 数据',existing:true}],
+    fences:[{body:'a()',caption:'代码 1-1 示例',below:false,existing:true}],
+  })
+  doc.body.innerHTML=html
+  expect(doc.querySelector('table caption')?.textContent).toBe('表 1-1 数据')
+  expect(doc.querySelector('[data-code-group] [role=caption] + pre')?.textContent).toBe('a()')
+  expect(doc.querySelector('[data-equation-number]')?.textContent).toBe('(1-1)')
+})
 
 it('restores the exact flattened Typora table once and never consumes ambiguous or rich content',()=>{
   const doc=new JSDOM().window.document

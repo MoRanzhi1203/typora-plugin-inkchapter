@@ -6,6 +6,9 @@ export const chineseSizes = {
 export const academic = {
   eastAsia:'仿宋', latin:'Times New Roman', heading:'黑体', size:chineseSizes.小四,
   line:1.5, indent:2, theme:false, color:'#000000',
+  tableStyle:'grid', tableMode:'auto', tablePercent:75, tablePoints:300,
+  cellSize:10.5, cellLine:1.15, cellX:6, cellY:3, striped:false, repeatHeader:true,
+  tocDepth:6, tocTitle:false,
 }
 export type Typography = typeof academic
 export function typography(...layers: Partial<Typography>[]) {
@@ -16,11 +19,20 @@ export function typography(...layers: Partial<Typography>[]) {
       const name = layer[field]
       if (typeof name === 'string' && /^[\p{L}\p{N} ._-]{1,80}$/u.test(name) && name.trim()) out[field] = name.trim()
     }
-    if (typeof layer.theme === 'boolean') out.theme = layer.theme
+    for (const key of ['theme','striped','repeatHeader','tocTitle'] as const) {
+      const flag=layer[key]
+      if (typeof flag==='boolean') out[key]=flag
+    }
+    if (typeof layer.tableStyle==='string' && ['grid','academic','simple','inherit'].includes(layer.tableStyle))
+      out.tableStyle=layer.tableStyle
+    if (typeof layer.tableMode==='string' && ['auto','full','percent','fixed'].includes(layer.tableMode))
+      out.tableMode=layer.tableMode
     if (typeof layer.color === 'string' && /^#[0-9a-f]{6}$/i.test(layer.color)) out.color = layer.color
-    for (const field of ['size','line','indent'] as const) {
+    const bounds={size:[5,72],line:[1,3],indent:[0,8],cellSize:[5,36],cellLine:[1,3],cellX:[0,36],
+      cellY:[0,36],tablePoints:[24,1200],tablePercent:[1,100],tocDepth:[1,6]}
+    for (const field of Object.keys(bounds) as (keyof typeof bounds)[]) {
       const n = layer[field]
-      const [lo,hi] = {size:[5,72],line:[1,3],indent:[0,8]}[field]
+      const [lo,hi] = bounds[field]
       if (typeof n === 'number' && n >= lo && n <= hi) out[field] = n
     }
   }
@@ -42,6 +54,8 @@ export function documentStyles(t: Typography) {
     source:style(10.5,0,12,1.15,'left',false,'等线','Consolas'),
     math:style(12,9,9,1,'center',false,t.eastAsia,'Cambria Math'),
     note:style(9,0,0,1), toc:style(12,0,3,1.25), reference:style(10.5,0,3,1.25),
+    cell:style(t.cellSize,0,0,t.cellLine), header:style(t.cellSize,0,0,t.cellLine,'left',true),
+    abstract:style(14,12,6,1.25,'center',true,t.heading), keywords:style(t.size,6,12,t.line),
   }
 }
 export type ParagraphStyle = ReturnType<typeof documentStyles>['body']
@@ -62,7 +76,8 @@ export function documentCss(t: Typography, root:string, title:boolean, editing=f
     ${color ? `background:white;color:${color};caret-color:${color}` : ''}}` +
     [1,2,3,4,5,6].map(n=>rule(`> h${n}`,title && n===1 ? s.title : s.headings[n-(title?2:1)])).join('') +
     rule('> p',s.body) + rule('li',s.list) + rule('blockquote',s.quote) +
-    rule('> pre',s.source) + rule('> .md-math-block',s.math) +
+    rule('> pre',s.source) + rule('[data-code-group] pre',s.source) +
+    rule('[data-code-group] p[role=caption]',s.code) + rule('> .md-math-block',s.math) +
     rule('> p[role=caption]',s.table) + rule('> p[data-caption-kind=code]',s.code) +
     rule('> p[data-caption-kind=figure]',s.figure) +
     rule('> [data-document-picture]',s.picture) +
@@ -74,12 +89,54 @@ export function documentCss(t: Typography, root:string, title:boolean, editing=f
      ${root} > :is(.inkchapter-source-caption-figure,.inkchapter-caption-figure){margin-block:4.5pt 12pt!important}
      ${root} > :is(.inkchapter-source-caption-table,.inkchapter-source-caption-code,.inkchapter-caption-table,.inkchapter-caption-code){margin-block:12pt 4.5pt!important}` +
     rule('.md-toc-item',s.toc) + rule('.footnotes',s.note) +
-    `${root} table{margin-inline:auto;max-width:100%}
+    rule('[data-document-role=abstract-heading]',s.abstract) +
+    rule('[data-document-role=keywords]',s.keywords) +
+    rule('[data-document-role=references]',s.reference) +
+    tableCss(t,root,editing) +
+    `${root} [data-document-role=references]{padding-inline-start:2em;text-indent:-2em}
+     ${root} > :is(h1,h2,h3,h4,h5,h6){font-style:normal;letter-spacing:normal;text-shadow:none}
+     ${root} :is(.footnotes,.footnotes-area,.footnote-line,.footnotes li,.footnotes li p,.footnote-line span,.footnote-line a){
+       font:normal 9pt/1 "${t.latin}","${t.eastAsia}",serif;opacity:1;${color?`color:${color};`:''}text-indent:0;margin-block:0}
+     ${root} .md-toc{opacity:1;${color?`color:${color};`:''}}
+     ${root} .md-toc .md-toc-item{padding:0;margin:0 0 3pt;text-indent:0;font-weight:400;line-height:1.25}
+     ${root} .md-toc a.md-toc-inner{font:inherit;text-decoration:none;padding:0;margin:0;color:inherit}
+     ${[1,2,3,4,5,6].map(n=>{
+       const depth=n-(title && !t.tocTitle ? 1:0)
+       return `${root} .md-toc .md-toc-h${n}{${depth<1 || depth>t.tocDepth?'display:none;':''}
+       padding-inline-start:${Math.min(6,Math.max(0,depth-1)*1.5)}em;font-size:${depth>2?10.5:12}pt;font-weight:${depth===1?700:400}}`
+     }).join('')}
+     ${root} table{margin-inline:auto;max-width:100%}
      ${root} :is(h1,h2,h3,h4,h5,h6){break-after:avoid;border-bottom:none}
      ${root} :is(h1,h2,h3,h4,h5,h6)::before{color:inherit}
      ${root} a:not([style*="color"]){color:inherit;text-decoration:underline}
      ${root} :is(p,li) code{font-family:Consolas,monospace;font-size:1em}
      ${root} .md-math-block{break-inside:avoid;line-height:normal}
-     ${root} .inkchapter-formula-number{font:12pt "${t.latin}",serif}
+     ${root} :is(.inkchapter-formula-number,[data-equation-number]){font:normal 12pt/1 "${t.latin}",serif;text-align:right;${color?`color:${color};`:''}}
      ${root} [data-inkchapter-caption]{text-indent:0;font:10.5pt "${t.latin}","${t.eastAsia}",serif}`
+}
+
+function tableCss(t:Typography, root:string, editing:boolean) {
+  if (t.tableStyle==='inherit') return ''
+  const grid=t.tableStyle==='grid', academic=t.tableStyle==='academic'
+  const width=t.tableMode==='auto'?'auto':t.tableMode==='full'?'100%':
+    t.tableMode==='fixed'?`${t.tablePoints}pt`:`${t.tablePercent}%`
+  const theme=editing && t.theme
+  const ink=theme?'currentColor':t.color
+  return `${root} table:not([width]):not([style*="width"]){width:${width}}
+    ${root} table{border-collapse:collapse;table-layout:auto;line-height:${t.cellLine};
+      font-family:"${t.latin}","${t.eastAsia}",serif;font-size:${t.cellSize}pt;
+      border:${grid?'.5pt solid '+ink:'0'};${academic?`border-block:1.5pt solid ${ink};`:''}}
+    ${root} table :is(thead,tbody,tr){background:transparent;border:none}
+    ${root} table :is(th,td){font:inherit;font-weight:400;vertical-align:middle;
+      padding:${t.cellY}pt ${t.cellX}pt;text-indent:0;overflow-wrap:break-word;
+      ${theme?'':`color:${ink};background:white;`}border:${grid?'.5pt solid '+ink:'none'};
+      ${t.tableStyle==='simple'?`border-bottom:.5pt solid #bbb;`:''}}
+    ${root} table th{font-weight:700;${theme || academic?'':'background:#f2f2f2;'}
+      ${academic?`border-bottom:.75pt solid ${ink};`:''}}
+    ${t.striped && !theme?`${root} table tbody tr:nth-child(even) td{background:#f6f6f6}`:''}
+    ${root} table :is(td,th) :is(p,li){font:inherit;color:inherit;line-height:inherit;text-indent:0;margin-block:0}
+    ${root} table thead{display:${t.repeatHeader?'table-header-group':'table-row-group'};break-after:avoid}
+    ${root} table tr{break-inside:avoid}
+    ${root} table caption{caption-side:top;text-align:center;break-after:avoid}
+    ${root} table caption p[role=caption]{${paragraphCss(documentStyles(t).table,theme?undefined:ink)}}`
 }

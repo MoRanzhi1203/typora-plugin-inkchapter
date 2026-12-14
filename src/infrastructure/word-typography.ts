@@ -20,13 +20,14 @@ export function wordStyles(doc:Document,t:Typography,title:boolean) {
     ImageCaption:s.figure,TableCaption:s.table,CodeCaption:s.code,InkChapterPicture:s.picture,
     SourceCode:s.source,FootnoteText:s.note,Header:s.note,Footer:s.note,Bibliography:s.reference,
     InkChapterMath:s.math,InkChapterContents:s.toc,
-    InkChapterCell:{...s.body,size:10.5,line:1.15,align:'left',indent:0},
+    InkChapterCell:s.cell,InkChapterHeader:s.header,InkChapterKeywords:s.keywords,
+    InkChapterAbstract:s.abstract,InkChapterReference:s.reference,
   }
   for (let i=1;i<=6;i++) {
     map['Heading'+i]=title && i===1 ? s.title : s.headings[i-(title?2:1)]
     map['TOC'+i]={...s.toc,size:i>2?10.5:12,bold:i===1}
   }
-  for (const name of ['Math','Contents','Cell']) {
+  for (const name of ['Math','Contents','Cell','Header','Keywords','Abstract','Reference']) {
     const id='InkChapter'+name
     if (styles.some(s=>s.getAttributeNS(w,'styleId')===id)) continue
     const style=doc.createElementNS(w,'w:style')
@@ -50,11 +51,14 @@ export function wordStyles(doc:Document,t:Typography,title:boolean) {
     const p=set(style,'pPr')
     const r=set(style,'rPr')
     if (p.compareDocumentPosition(r)&2) style.insertBefore(p,r)
-    for (const key of ['rFonts','color','b','bCs','sz','szCs']) direct(r,key).forEach(n=>n.remove())
+    for (const key of ['rFonts','color','b','bCs','sz','szCs','i','iCs','spacing','kern']) direct(r,key).forEach(n=>n.remove())
     set(r,'rFonts',{ascii:spec.latin,hAnsi:spec.latin,eastAsia:spec.east})
-    if (id!=='InkChapterCell') {
-      set(r,'b',{val:Number(spec.bold)})
-      set(r,'bCs',{val:Number(spec.bold)})
+    set(r,'b',{val:Number(spec.bold)})
+    set(r,'bCs',{val:Number(spec.bold)})
+    if (id!=='InkChapterMath') {
+      set(r,'i',{val:0})
+      set(r,'iCs',{val:0})
+      set(r,'spacing',{val:0})
     }
     set(r,'color',{val:t.color.slice(1)})
     set(r,'sz',{val:Math.round(spec.size*2)})
@@ -63,7 +67,7 @@ export function wordStyles(doc:Document,t:Typography,title:boolean) {
     if (!/^(TOC|Bibliography|BlockText)/.test(id)) {
       direct(p,'ind').forEach(n=>n.remove())
       set(p,'ind',{left:0,right:0,firstLine:0,...spec.indent?{firstLineChars:Math.round(100*spec.indent)}:{}})
-      if (id!=='InkChapterCell') set(p,'jc',{val:spec.align==='justify'?'both':spec.align})
+      if (!['InkChapterCell','InkChapterHeader'].includes(id)) set(p,'jc',{val:spec.align==='justify'?'both':spec.align})
     }
   }
   if (!styles.some(s=>s.getAttributeNS(w,'styleId')==='ICChapterNumber')) {
@@ -73,6 +77,61 @@ export function wordStyles(doc:Document,t:Typography,title:boolean) {
     set(style,'name',{val:'ICChapterNumber'})
     doc.documentElement.appendChild(style)
   }
+}
+
+export function formatTable(table:Element,t:Typography,alignments?:string[]) {
+  if(t.tableStyle==='inherit') return
+  const props=direct(table,'tblPr')[0]
+  const pref=direct(props,'tblW')[0]
+  const avail=sectionWidth(table)
+  if (avail && pref?.getAttributeNS(w,'type')==='auto' && t.tableMode!=='auto') {
+    const fixed=t.tableMode==='fixed'
+    const width=fixed?Math.min(avail,Math.round(t.tablePoints*20)):t.tableMode==='full'?5000:Math.round(t.tablePercent*50)
+    set(props,'tblW',{type:fixed?'dxa':'pct',w:width})
+    set(props,'tblLayout',{type:'fixed'})
+  }
+  const margins=set(props,'tblCellMar')
+  for (const side of ['top','left','bottom','right'])
+    set(margins,side,{type:'dxa',w:Math.round((side==='top'||side==='bottom'?t.cellY:t.cellX)*20)})
+  const grid=t.tableStyle==='grid', academic=t.tableStyle==='academic'
+  const borders=set(props,'tblBorders')
+  for (const side of ['top','left','bottom','right','insideH','insideV']) {
+    const edge=side==='top'||side==='bottom'
+    const visible=grid || (academic?edge:side==='insideH'||side==='bottom')
+    set(borders,side,{val:visible?'single':'nil',sz:academic && edge?12:4,color:t.color.slice(1)})
+  }
+  const rows=direct(table,'tr')
+  for (const [index,row] of rows.entries()) {
+    const tr=set(row,'trPr')
+    row.insertBefore(tr,row.firstChild)
+    const header=direct(tr,'tblHeader')[0]
+    if (header) set(tr,'tblHeader',{val:Number(t.repeatHeader)})
+    if (!direct(tr,'cantSplit').length && (row.textContent?.length ?? 0)<500) set(tr,'cantSplit')
+    let col=0
+    for(const cell of direct(row,'tc')) {
+      const pr=set(cell,'tcPr')
+      cell.insertBefore(pr,cell.firstChild)
+      const span=Number(direct(pr,'gridSpan')[0]?.getAttributeNS(w,'val') ?? 1)
+      if (academic && header) set(set(pr,'tcBorders'),'bottom',{val:'single',sz:6,color:t.color.slice(1)})
+      if (!direct(pr,'shd').length) set(pr,'shd',{val:'clear',fill:header && !academic?'F2F2F2':t.striped && index%2===0?'F6F6F6':'FFFFFF'})
+      if(!direct(pr,'vAlign').length) set(pr,'vAlign',{val:'center'})
+      for (const p of direct(cell,'p')) {
+        const pp=set(p,'pPr')
+        p.insertBefore(pp,p.firstChild)
+        const style=direct(pp,'pStyle')[0]?.getAttributeNS(w,'val')
+        if (style && style!=='Compact' || direct(pp,'numPr').length || p.getElementsByTagNameNS(w,'drawing').length) continue
+        const s=set(pp,'pStyle',{val:header?'InkChapterHeader':'InkChapterCell'})
+        pp.insertBefore(s,pp.firstChild)
+        if (header) set(pp,'keepNext')
+        if (span===1 && alignments?.[col]) set(pp,'jc',{val:alignments[col]})
+      }
+      col+=span
+    }
+  }
+  const order=['tblStyle','tblpPr','tblOverlap','bidiVisual','tblStyleRowBandSize','tblStyleColBandSize','tblW',
+    'jc','tblCellSpacing','tblInd','tblBorders','shd','tblLayout','tblCellMar','tblLook','tblCaption','tblDescription','tblPrChange']
+  const rank=(el:Element)=>order.indexOf(el.localName)
+  for (const el of Array.from(props.children).sort((a,b)=>rank(a)-rank(b))) props.appendChild(el)
 }
 
 export function wordPage(doc:Document) {
