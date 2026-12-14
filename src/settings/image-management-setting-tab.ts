@@ -286,6 +286,7 @@ export class ImageManagementSettingTab extends SettingTab {
         const options: Array<[ImageReferenceMode, string]> = [
           ['local-relative', '文档相对路径（可移植）'],
           ['inline', '插入后内嵌本地图片（保留原文件）'],
+          ['inline-only', '仅文档内嵌（粘贴或拖入，不另存图片）'],
           ['remote-url', '远程 URL'],
         ]
         for (const [value, label] of options) select.add(new Option(label, value))
@@ -574,6 +575,7 @@ export class ImageManagementSettingTab extends SettingTab {
 
     addRow('引用模式', 'referenceMode', selectFor('referenceMode', [
       ['', '继承'], ['local-relative', '本地相对路径'], ['remote-url', '远程 URL'], ['inline', '内嵌本地图片'],
+      ['inline-only', '仅文档内嵌'],
     ], value => {
       if (value === '') void this.saveDocumentOverride({}, 'referenceMode')
       else void this.saveDocumentOverride({ referenceMode: value })

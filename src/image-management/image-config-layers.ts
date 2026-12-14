@@ -111,6 +111,7 @@ export function parseProjectImageOptions(raw: unknown): ProjectImageOptionsParse
   }
   if (input.referenceMode !== undefined
     && input.referenceMode !== 'inline'
+    && input.referenceMode !== 'inline-only'
     && input.referenceMode !== 'local-relative'
     && input.referenceMode !== 'remote-url') {
     problems.push('REFERENCE_MODE_INVALID')

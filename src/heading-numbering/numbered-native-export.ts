@@ -66,10 +66,19 @@ export function numberHtmlFragment(doc: Document, html: string, plan: ExportNumb
     const code = target.matches('pre')
     p.setAttribute('role', 'caption')
     const style = (p as HTMLElement).style
-    style.textAlign = code ? 'left' : 'center'
+    const follows = !style.textAlign && !p.hasAttribute('align')
+    if (follows) style.textAlign = code ? 'left' : 'center'
     style.textIndent = '0'
     style.fontSize = '90%'
     style.margin = below ? '6px 0 20px' : '20px 0 6px'
+    const picture = target.querySelector<HTMLImageElement>('img:only-of-type')
+    if (follows && picture && target.querySelectorAll('img').length === 1 &&
+      /^\d+(?:\.\d+)?(?:%|px)$/.test(picture.style.width)) {
+      style.width = picture.style.width
+      style.maxWidth = '100%'
+      style.marginLeft = picture.style.marginLeft || 'auto'
+      style.marginRight = picture.style.marginRight || 'auto'
+    }
     style.fontWeight = '400'
     style.lineHeight = '1.4'
     style.breakInside = 'avoid'

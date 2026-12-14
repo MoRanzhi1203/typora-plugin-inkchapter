@@ -18,6 +18,7 @@ it('restores HTML dimensions only on a matching image, preserving the ratio and 
   const output = new view.XMLSerializer().serializeToString(doc)
   expect(output.match(/cx="3492500" cy="1571625"/g)).toHaveLength(2)
   expect(output).toContain('w:val="InkChapterPicture"')
+  expect(output).toContain('w:left="4500"')
   expect(output).toContain('w:val="right"')
   expect(output).toContain('w:val="ImageCaption"')
 })

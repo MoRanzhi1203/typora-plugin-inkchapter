@@ -156,6 +156,7 @@ function applyPictureSize(doc: Document, drawing: Element, width: string) {
     el?.setAttribute('cx', String(cx))
     el?.setAttribute('cy', String(cy))
   }
+  return Math.round((body - cx) / 635)
 }
 
 export function formatWordDocument(doc: Document, plan: Plan = []) {
@@ -185,15 +186,24 @@ export function formatWordDocument(doc: Document, plan: Plan = []) {
     const name = drawings[0].getElementsByTagNameNS('*','cNvPr')[0]?.getAttribute('descr')
     if (item && name === item.name && (alt || '') === item.alt && !p.getElementsByTagNameNS(w,'fldChar').length) {
       if (item.align && ['left','center','right'].includes(item.align)) value(properties,'jc',item.align)
-      if (!p.closest('tc') && !p.parentElement?.closest('tbl') && p.parentElement?.localName === 'body')
-        applyPictureSize(doc, drawings[0], item.width)
+      const inset = p.parentElement?.localName === 'body' ? applyPictureSize(doc, drawings[0], item.width) : undefined
       if (item.caption && nextParagraph?.localName === 'p' && nextParagraph.textContent?.trim() === item.caption.trim() &&
           next && ['BodyText','FirstParagraph','Normal'].includes(next.getAttributeNS(w,'val') || '')) {
         next.setAttributeNS(w,'w:val','ImageCaption')
         const props = child(nextParagraph,'pPr',true)
         spacing(props,90,300)
-        value(props,'jc','center')
+        if (!props.getElementsByTagNameNS(w,'jc').length) value(props,'jc','center')
         value(props,'keepLines','1')
+      }
+      if (inset && next?.getAttributeNS(w,'val') === 'ImageCaption' && nextParagraph &&
+          (item.align === 'right' || item.align === 'left')) {
+        const props = child(nextParagraph,'pPr',true)
+        const alignment = props.getElementsByTagNameNS(w,'jc')[0]?.getAttributeNS(w,'val')
+        if (!alignment || alignment === 'center') {
+          const indent = child(props,'ind')
+          const side = item.align === 'right' ? 'left' : 'right'
+          if (!indent.hasAttributeNS(w,side)) indent.setAttributeNS(w,`w:${side}`,String(inset))
+        }
       }
     }
     if (next?.getAttributeNS(w,'val') === 'ImageCaption') value(properties,'keepNext','1')

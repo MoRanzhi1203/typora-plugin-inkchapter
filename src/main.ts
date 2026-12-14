@@ -2,7 +2,7 @@ import './style.scss'
 import { writeNumberedCopy } from './infrastructure/exclusive-export'
 import { commitSource, confirmDiskSave, type SourceLease, type SourceAction } from './infrastructure/document-source-transaction'
 import { SourceDiskGuard } from './infrastructure/source-disk-guard'
-import { convertImageReferences, insertedLocalImages, validateImageData, type InlineOperation } from './image-management/image-inline'
+import { bindInlineFiles, imageInsertionPoint, inlineFileTokens, convertImageReferences, insertedLocalImages, validateImageData, type InlineOperation } from './image-management/image-inline'
 import { adjacentImageCaption, bindImageGrip, editImage, imageAt, imageProperties } from './image-management/image-properties'
 import { buildImageReferencePanel, type ImageSelection } from './image-management/document-image-list'
 import { parseMarkdownImageReferences } from './image-management/image-asset-model'
@@ -953,15 +953,17 @@ export default class extends Plugin<InkChapterSettings> {
         target = ref.referenceId
       }
       const settings = await this.resolveActiveImageSettings()
-      const directory = action === 'extract' ? resolveImagePlacement(file, settings) ?? undefined : undefined
-      if (action === 'extract' && !directory) throw Error('请先配置有效图库')
+      const copying = action === 'extract' || action === 'migrate'
+      const directory = copying ? resolveImagePlacement(file, settings) ?? undefined : undefined
+      if (copying && !directory) throw Error('请先配置有效图库')
+      if (copying && !this.imageAssetService) throw Error('图库索引暂不可用')
       if (!current() || (writing && !this.sourceDisk.allows(file, lease.markdown))) throw Error('文档或磁盘版本发生变化')
       const result = await convertImageReferences({
         markdown: source, file, current, target, action: action === 'copy' ? 'embed' : action, directory,
         targets: selection?.targets,
         progress: (done, total) => selection?.report(`已检查 ${done} / ${total} 处引用`),
         approveExtraction: (count, unique, bytes) => current() && this.sourceDisk.allows(file, lease.markdown) && window.confirm(
-          `将提取 ${unique} 张图片（${bytes} 字节）至 ${directory}，更新 ${count} 处引用。继续？`),
+          `将${action === 'migrate' ? '复制' : '提取'} ${unique} 张图片（${bytes} 字节）至 ${directory}，更新 ${count} 处引用。保留原文件。继续？`),
         validate: validateImageData,
       })
       if (!current()) throw Error('文档已变化，操作已停止')
@@ -979,8 +981,16 @@ export default class extends Plugin<InkChapterSettings> {
         Notice.info('墨章：已复制内嵌 Markdown')
         return
       }
-      if (!result.changed) { Notice.info('墨章：没有符合条件的图片'); return }
-      if (action !== 'extract' && !image && !window.confirm(`将更新 ${result.changed} 处图片引用，涉及 ${result.unique} 张图片，文档变化 ${result.delta} 字节。继续？`)) {
+      if (copying) {
+        for (const filePath of result.files) {
+          if (!current()) throw Error('文档已变化，已保留复制的文件')
+          const {asset} = await this.imageAssetService!.upsertLocalFile({filePath,
+            locationType: settings.placement === 'global' ? 'library' : 'project'})
+          if (asset.sha256.toLowerCase() !== path.parse(filePath).name) throw Error('索引与目标文件不一致')
+        }
+      }
+      if (!result.changed) { selection?.report('引用已是目标状态'); Notice.info('墨章：没有符合条件的图片'); return }
+      if (!copying && !image && !window.confirm(`将更新 ${result.changed} 处图片引用，涉及 ${result.unique} 张图片，文档变化 ${result.delta} 字节。继续？`)) {
         selection?.report('已取消，原引用未变')
         return
       }
@@ -4493,6 +4503,25 @@ export default class extends Plugin<InkChapterSettings> {
         download: image => { void this.downloadImageFromContextMenu(image) },
       })
       this.imageContextMenuDownload.start()
+      this.register(bindInlineFiles(() => {
+        const settings = this.activeImageSettings ?? resolveImageSettings(this.settings.get('image' as keyof InkChapterSettings) as never)
+        return settings.enabled && settings.referenceMode === 'inline-only'
+      }, async (files, paragraph) => {
+        const lease = this.sourceLease()
+        const current = () => this.isCurrentImageSource(lease) && !this.documentUtilities?.host.isSourceLocked()
+        const settings = await this.resolveActiveImageSettings()
+        if (!current() || settings.referenceMode !== 'inline-only' || !settings.enabled) throw Error('文档或图片设置已变化')
+        const md = lease.markdown
+        const offset = imageInsertionPoint(md, paragraph)
+        const tokens = await inlineFileTokens(files,current)
+        const eol = md.includes('\r\n') ? '\r\n' : '\n'
+        const prefix = md.slice(0,offset)
+        const gap = !prefix || prefix.endsWith(eol+eol) ? '' : prefix.endsWith(eol) ? eol : eol+eol
+        const result = prefix + gap + tokens.join(eol+eol) + md.slice(offset)
+        if (Buffer.byteLength(result) > 32*1024*1024) throw Error('内嵌后文档超过 32 MiB')
+        if (!current() || !paragraph.isConnected) throw Error('文档已变化，已取消插入')
+        this.writeSource(result,'image',lease)
+      }, message => Notice.error(`墨章：${message}`)))
       this.register(bindImageGrip(img => {
         const lease = this.sourceLease()
         if (!path.isAbsolute(lease.key)) throw Error('请先保存文档')

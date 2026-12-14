@@ -110,7 +110,7 @@ export class ImageInsertionController {
     const previous = this.lastMarkdown
     this.lastMarkdown = nextMarkdown
 
-    if (settings.enabled && settings.referenceMode === 'inline') {
+    if (settings.enabled && (settings.referenceMode === 'inline' || settings.referenceMode === 'inline-only')) {
       const result = { ...EMPTY_RESULT }
       if (previous === null || !this.deps.embedAdded || !path || nextMarkdown === previous) return result
       try {
