@@ -9,14 +9,17 @@ import { formatTable, syncTableWidths, wordPage, wordStyles } from './word-typog
 import { academic, type Typography } from '../heading-numbering/document-typography'
 
 export function wordImagePlan(source: string, file: string) {
-  return parseMarkdownImageReferences(source, file).map(ref => {
+  return parseMarkdownImageReferences(source, file).map((ref): {
+    name:string; asset?:string; caption:string | undefined; alt?:string; align?:string | null; width:string
+  } | null => {
     const adjacent = adjacentImageCaption(source, ref)
     const caption = adjacent && adjacent.label + adjacent.before
-    const name = /^data:image\//i.test(ref.rawDestination) ? 'Image'
+    const asset = ref.resolved.fsPath || ref.resolved.raw
+    const name = /^(data:image\/|https?:)/i.test(ref.resolved.raw) ? 'Image'
       : path.basename(ref.resolved.fsPath || ref.rawDestination)
     // Typora can omit Markdown alt text when exporting mixed HTML and Markdown figures.
     if (ref.syntax !== 'html-img') {
-      return caption ? { name, caption, alt: undefined, align: undefined, width: '' } : null
+      return { name, asset, caption, width: '' }
     }
     const token = source.slice(ref.tokenStart, ref.tokenEnd)
     // Read inert attributes, never load the referenced resource.
@@ -30,7 +33,7 @@ export function wordImagePlan(source: string, file: string) {
       : left === 'auto' && right === '0px' ? 'right'
       : left === '0px' && right === 'auto' ? 'left' : img.getAttribute('align')?.trim().toLowerCase()
     return {
-      alt: img.alt, name, caption,
+      alt: img.alt, name, asset, caption,
       align, width: style.width || img.getAttribute('width') || '',
     }
   })
@@ -203,6 +206,46 @@ function centerDataTables(doc: Document) {
   }
 }
 
+/** Compare within one resource, never let an unrelated drawing shift later bindings.
+ * Markdown alt text is optional in Pandoc. Repeated names need an intact occurrence
+ * sequence or a unique explicit alt on both sides. */
+function bindPictures(pictures: Element[], plan: Plan) {
+  const matches = new Map<Element, NonNullable<Plan[number]>>()
+  const groups = new Map<string, { items: NonNullable<Plan[number]>[]; drawings: Element[] }>()
+  for (const item of plan) {
+    if (!item) continue
+    if (!groups.has(item.name)) groups.set(item.name, {items: [], drawings: []})
+    groups.get(item.name)!.items.push(item)
+  }
+  for (const drawing of pictures) {
+    const name = drawing.getElementsByTagNameNS('*','cNvPr')[0]?.getAttribute('descr')
+    if (name) groups.get(name)?.drawings.push(drawing)
+  }
+  for (const [name, {items, drawings}] of groups) {
+    const alts = drawings.map(d => d.getElementsByTagNameNS('*','docPr')[0]?.getAttribute('descr') || '')
+    // Sanitizing Word metadata discards directory names. Never assume equal basenames
+    // imply equal assets, or that different media relationships are interchangeable.
+    const assets = new Set(items.map(item => item.asset))
+    const media = new Set(drawings.map(d => d.getElementsByTagNameNS('*','blip')[0]
+      ?.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships','embed')))
+    if (assets.size === 1 && media.size === 1 && items.length === drawings.length &&
+        items.every((item,i) => item.alt === undefined || item.alt === alts[i])) {
+      drawings.forEach((d,i) => matches.set(d, items[i]))
+      continue
+    }
+    let bound = 0
+    if (items.every(item => item.alt !== undefined)) {
+      alts.forEach((alt, i) => {
+        if (!alt || alts.indexOf(alt) !== alts.lastIndexOf(alt)) return
+        const candidates = items.filter(item => item.alt === alt)
+        if (candidates.length === 1) { matches.set(drawings[i], candidates[0]); bound++ }
+      })
+    }
+    if (bound !== items.length) console.warn('墨章：图片属性未能唯一匹配', name, items.length, drawings.length, bound)
+  }
+  return matches
+}
+
 export function formatWordDocument(doc: Document, plan: Plan = [], theme?:WordTheme) {
   if (theme) {
     const body=doc.getElementsByTagNameNS(w,'body')[0]
@@ -217,7 +260,6 @@ export function formatWordDocument(doc: Document, plan: Plan = [], theme?:WordTh
   centerDataTables(doc)
   formatEquationLayout(doc)
   const pictures = Array.from(doc.getElementsByTagNameNS(w,'drawing'))
-  const byDrawing = new Map(pictures.map((drawing, i) => [drawing, plan.length === pictures.length ? plan[i] : null]))
   for (const el of Array.from(doc.getElementsByTagName('*'))) {
     if (!['docPr','cNvPr'].includes(el.localName)) continue
     for (const attr of ['name','descr','title']) {
@@ -226,6 +268,7 @@ export function formatWordDocument(doc: Document, plan: Plan = [], theme?:WordTh
         el.setAttribute(attr, /^(?:https?:|data:)/i.test(raw) ? 'Image' : raw.split(/[\\/]/).pop() || 'Image')
     }
   }
+  const byDrawing = bindPictures(pictures, plan)
   for (const p of Array.from(doc.getElementsByTagNameNS(w,'p'))) {
     const original = Array.from(p.children).find(el => el.namespaceURI === w && el.localName === 'pPr')
     const existing = original?.getElementsByTagNameNS(w,'pStyle')[0]?.getAttributeNS(w,'val')
@@ -246,7 +289,7 @@ export function formatWordDocument(doc: Document, plan: Plan = [], theme?:WordTh
       continue
     }
     const drawings = p.getElementsByTagNameNS(w,'drawing')
-    if (drawings.length !== 1 || p.getElementsByTagNameNS('*','oMath').length ||
+    if (!['body','document'].includes(p.parentElement?.localName ?? '') || drawings.length !== 1 || p.getElementsByTagNameNS('*','oMath').length ||
       Array.from(p.getElementsByTagNameNS(w,'t')).some(el => el.textContent?.trim()) ||
       p.getElementsByTagNameNS(w,'br').length || p.getElementsByTagNameNS(w,'tab').length) continue
     if (existing && !['BodyText','FirstParagraph','Normal','InkChapterPicture'].includes(existing)) continue
@@ -257,18 +300,15 @@ export function formatWordDocument(doc: Document, plan: Plan = [], theme?:WordTh
     const nextParagraph = p.nextElementSibling
     const next = nextParagraph?.getElementsByTagNameNS(w,'pStyle')[0]
     const item = byDrawing.get(drawings[0])
-    const alt = drawings[0].getElementsByTagNameNS('*','docPr')[0]?.getAttribute('descr')
-    const name = drawings[0].getElementsByTagNameNS('*','cNvPr')[0]?.getAttribute('descr')
-    const matched = item && name === item.name && (item.alt === undefined || (alt || '') === item.alt)
-    if (matched) {
-      if (p.parentElement?.localName === 'body') applyPictureSize(doc, drawings[0], item.width)
+    if (item) {
+      applyPictureSize(doc, drawings[0], item.width)
       if (item.caption && nextParagraph?.localName === 'p' && nextParagraph.textContent?.trim() === item.caption.trim() &&
           next && ['BodyText','FirstParagraph','Normal'].includes(next.getAttributeNS(w,'val') || '')) {
         next.setAttributeNS(w,'w:val','ImageCaption')
       }
     }
     if (next?.getAttributeNS(w,'val') === 'ImageCaption') value(properties,'keepNext','1')
-    if (matched && (item.align === 'left' || item.align === 'right')) value(properties,'jc',item.align)
+    if (item && (item.align === 'left' || item.align === 'right')) value(properties,'jc',item.align)
   }
 }
 

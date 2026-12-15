@@ -78,11 +78,17 @@ def prepare():
       constructor(app){this.app=app}
       load(){
         const fs=reqnode('fs'), target=TARGET
+        const errors=[]
+        addEventListener('error',e=>errors.push(String(e.message).slice(0,180)))
+        addEventListener('unhandledrejection',e=>errors.push(String(e.reason).slice(0,180)))
         const report=()=>{
           const path=File.bundle?.filePath
           const loaded=!!this.app.plugins.instances['ranzhi.inkchapter']
           const heading=document.querySelector('#write h2')?.textContent
-          fs.writeFileSync(target,JSON.stringify({path,loaded,heading,focus:document.hasFocus(),stamp:Date.now()}))
+          const images=[...document.querySelectorAll('#write img')].map(i=>[i.naturalWidth,i.naturalHeight,i.width])
+          const toc=document.querySelector('#write .md-toc')
+          fs.writeFileSync(target,JSON.stringify({path,loaded,heading,images,errors:errors.slice(-5),toc:toc?.querySelectorAll('a').length,
+            focus:document.hasFocus(),stamp:Date.now()}))
         }
         this.timer=setInterval(report,350)
       }
@@ -95,6 +101,7 @@ def export(h, pid, check, ext, y):
     require(not out.exists(), 'existing export')
     check()
     for x, top, click in [(33,41,True),(280,619,False),(380,y,True)]:
+        check()
         require(win32process.GetWindowThreadProcessId(gui.WindowFromPoint((x,top)))[1] == pid,'menu owner')
         api.SetCursorPos((x,top))
         if click:
@@ -104,13 +111,21 @@ def export(h, pid, check, ext, y):
     def dialog():
         d = gui.GetForegroundWindow()
         return d if d in windows(pid) and gui.GetClassName(d)=='#32770' and gui.GetWindow(d,4)==h else None
-    d = wait(dialog)
+    try:
+        d = wait(dialog)
+    except TimeoutError:
+        print(ext,[(gui.GetClassName(w),gui.GetWindow(w,4)==h,gui.GetForegroundWindow()==w) for w in windows(pid)],flush=True)
+        if gui.GetForegroundWindow()==h:
+            check()
+            ImageGrab.grab(gui.GetWindowRect(h),all_screens=True).save(vault/(ext+'-timeout.png'))
+        raise
     def edit():
         fields = []
         gui.EnumChildWindows(d,lambda w,_: fields.append(w) if gui.GetClassName(w)=='Edit' and
             gui.IsWindowVisible(w) and gui.GetDlgCtrlID(w)==1001 else None,None)
         return fields[0] if len(fields)==1 else None
     field = wait(edit)
+    require(dialog()==d and not out.exists(), 'target changed')
     gui.SendMessage(field,c.WM_SETTEXT,0,str(out))
     buf = gui.PyMakeBuffer(4096)
     n = gui.SendMessage(field,c.WM_GETTEXT,2048,buf)
@@ -148,7 +163,7 @@ def session(reopen=False):
     def check():
         data = wait(current,3)
         require(owned() and data['loaded']==enabled and gui.IsWindowEnabled(h),'wrong host or plugin')
-        require(gui.GetForegroundWindow()==h,'foreground changed')
+        require(gui.GetForegroundWindow()==h and not gui.IsIconic(h),'foreground changed')
     def keys(*codes):
         check()
         for key in codes:
@@ -189,16 +204,29 @@ def session(reopen=False):
         else:
             require(not receipt.exists() and '1. 仅源码编号' in data['heading'],'unexpected plugin or heading')
         ImageGrab.grab(gui.GetWindowRect(h),all_screens=True).save(vault/('reopen.png' if reopen else 'open.png'))
-        if not reopen:
+        if not reopen and (not enabled or not (vault/'fixture.json').exists()):
             if not enabled:
                 keys(17,191)
                 keys(17,191)
             keys(17,83)
             time.sleep(2)
             check()
-            if enabled:
-                for ext,y in [('docx',652),('html',547),('pdf',517),('png',608)]:
+        if enabled:
+            before = doc.read_bytes()
+            print('loaded', data['resources']['main.js'], data['images'], data.get('toc'), flush=True)
+            failures=[]
+            for ext,y in [('docx',652),('html',547),('pdf',517),('png',608)]:
+                try:
                     export(h,pid,check,ext,y)
+                except TimeoutError as error:
+                    check()
+                    failures.append((ext,str(error),current().get('errors')))
+                    print(failures[-1],flush=True)
+                require(before==doc.read_bytes(), 'source changed during '+ext)
+                out=vault/'out'/('result.'+ext)
+                if out.exists():
+                    print(ext, out.stat().st_size,flush=True)
+            require(not failures,str(failures))
         data.update(pid=pid,hwnd=h,reopened=reopen)
         return data
     finally:

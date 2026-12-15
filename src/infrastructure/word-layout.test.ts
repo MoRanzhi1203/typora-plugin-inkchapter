@@ -44,6 +44,30 @@ it('binds only standalone pictures, drops converter alignment and removes file m
 })
 
 const word = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
+it('keeps native contexts and does not guess between same-named files in different directories', () => {
+  const view = new JSDOM().window
+  const img = '<w:r><w:drawing><w:extent cx="400" cy="180"/><w:cNvPr descr="plot.png"/></w:drawing></w:r>'
+  const doc = new view.DOMParser().parseFromString(`<w:document xmlns:w="${word}"><w:body>
+    <w:p>${img}</w:p><w:p>${img}</w:p><w:p>${img}${img}</w:p><w:p><w:r><w:t>(a)</w:t></w:r>${img}</w:p>
+    <w:p><w:pPr><w:numPr/></w:pPr>${img}</w:p><w:tbl><w:tr><w:tc><w:p>${img}</w:p></w:tc></w:tr></w:tbl>
+    <w:p><w:pPr><w:pStyle w:val="BlockText"/></w:pPr>${img}</w:p></w:body></w:document>`,'application/xml') as Document
+  formatWordDocument(doc,Array.from({length:8},(_,i)=>({name:'plot.png',asset:`${i}/plot.png`,width:'55%',align:'right',caption:undefined})))
+  expect(Array.from(doc.getElementsByTagNameNS(word,'extent'),e=>e.getAttribute('cx'))).toEqual(Array(8).fill('400'))
+  expect(Array.from(doc.getElementsByTagNameNS(word,'pStyle'),e=>e.getAttributeNS(word,'val')))
+    .toEqual(['InkChapterPicture','InkChapterPicture','BlockText'])
+})
+it('keeps unrelated widths when a drawing is added and an ambiguous repeated image is missing', () => {
+  const view = new JSDOM().window
+  const image = (name:string) => `<w:p><w:r><w:drawing><w:extent cx="400" cy="180"/>
+    <w:cNvPr descr="${name}"/></w:drawing></w:r></w:p>`
+  const doc = new view.DOMParser().parseFromString(`<w:document xmlns:w="${word}"><w:body>
+    ${image('extra')}${image('same')}${image('end')}${image('other')}</w:body></w:document>`,'application/xml') as Document
+  const item = {name:'same',alt:'',align:'right',width:'55%',caption:undefined}
+  formatWordDocument(doc,[item,{...item,width:'25%'},{...item,name:'end',width:'240px'}])
+  expect(Array.from(doc.getElementsByTagNameNS(word,'extent'),e=>e.getAttribute('cx')))
+    .toEqual(['400','400','2286000','400'])
+  expect(doc.getElementsByTagNameNS(word,'jc')).toHaveLength(1)
+})
 it('centers only body tables without altering widths, merged cells, nested tables or table styles', () => {
   const view = new JSDOM().window
   const doc = new view.DOMParser().parseFromString(`<w:document xmlns:w="${word}"><w:body>

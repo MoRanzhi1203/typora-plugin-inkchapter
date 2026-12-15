@@ -2,7 +2,7 @@
  * 把当前 DOM 图片映射回 Markdown 中的唯一引用，并只替换目标地址。
  *
  * 身份策略：远程 URL / 本地绝对路径 + 同 URL 出现序号；绝不单独使用
- * alt、文件名或图号确定资产。替换只改 destination 范围，保留 alt、图号、
+ * alt、文件名或图号确定资产。引用式只分离目标标记，保留共享定义、alt、图号、
  * 图名与文档其它内容。
  */
 
@@ -16,7 +16,6 @@ import { buildImageDestination } from '../heading-numbering/image-path-codec'
 
 export type ReferenceSelectionReason =
   | 'NO_REFERENCE'
-  | 'SHARED_REFERENCE_DEFINITION'
   | 'UNSUPPORTED_SYNTAX'
 
 export interface ReferenceSelection {
@@ -61,17 +60,18 @@ export function selectMarkdownImageReference(input: {
 
   const index = input.occurrenceIndex
   if (!Number.isInteger(index) || !matched[index]) return { reference: null, reason: 'NO_REFERENCE' }
-  const reference = matched[index]
-  if (reference.syntax === 'markdown-reference') {
-    const shared = references.filter(item => item.destinationStart === reference.destinationStart)
-    if (shared.length > 1) {
-      return { reference: null, reason: 'SHARED_REFERENCE_DEFINITION' }
-    }
-  }
-  return { reference }
+  return { reference: matched[index] }
 }
 
-/** 只替换 destination 范围；返回 null 表示范围不可用。 */
+/** An ordinary link can share a definition even when only one image uses it. */
+export function referenceTitle(markdown: string, ref: MarkdownImageReference): string | null {
+  const tail = markdown.slice(ref.destinationEnd).split(/\r?\n/, 1)[0]
+  const title = (markdown[ref.destinationStart - 1] === '<' ? tail.slice(1) : tail).trim()
+  if (!title) return ''
+  return /^(?:"[^"\r\n]*"|'[^'\r\n]*'|\([^()\r\n]*\))$/.test(title) ? title : null
+}
+
+/** 只替换目标图片；返回 null 表示范围不可用。 */
 export function rewriteReferenceDestination(
   markdown: string,
   reference: MarkdownImageReference,
@@ -80,9 +80,18 @@ export function rewriteReferenceDestination(
   const start = reference.destinationStart
   const end = reference.destinationEnd
   if (start < 0 || end <= start || end > markdown.length) return null
+  if (markdown.slice(start, end) !== reference.rawDestination || /[\r\n]/.test(newDestination)) return null
+  if (newDestination === reference.rawDestination) return markdown
   const destination = reference.syntax === 'html-img'
     ? newDestination
     : buildImageDestination(newDestination)
+  if (reference.syntax === 'markdown-reference') {
+    const {tokenStart, tokenEnd, altText} = reference
+    const token = markdown.slice(tokenStart, tokenEnd)
+    const title = referenceTitle(markdown, reference)
+    if (title == null || !token.startsWith(`![${altText}]`) || /[\r\n]/.test(token)) return null
+    return markdown.slice(0,tokenStart) + `![${altText}](${destination}${title ? ' '+title : ''})` + markdown.slice(tokenEnd)
+  }
   return markdown.slice(0, start) + destination + markdown.slice(end)
 }
 

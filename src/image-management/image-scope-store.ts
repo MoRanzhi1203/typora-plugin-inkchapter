@@ -145,6 +145,11 @@ export class ImageScopeStore {
   }
 
   /** 文档路径 → 生效配置（文件夹 / 文档覆盖 + 字段来源）。 */
+  resolveCached(documentPath: string | null, globalSettings: ImageSettings): ResolvedImageScope {
+    // Typora's synchronous export hook must not borrow another tab's active settings.
+    return resolveImageSettingsForDocument({ globalSettings, documentPath, entries: this.cache?.entries ?? [] })
+  }
+
   async resolve(documentPath: string | null, globalSettings: ImageSettings): Promise<ResolvedImageScope> {
     const entries = await this.list()
     return resolveImageSettingsForDocument({ globalSettings, documentPath, entries })

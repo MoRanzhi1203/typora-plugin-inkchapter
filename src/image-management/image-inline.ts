@@ -31,6 +31,11 @@ function staticSvg(bytes: Buffer): boolean {
 
 function inspect(bytes: Buffer) {
   if (!bytes.length || bytes.length > single) throw Error('图片为空或超过 8 MiB')
+  return inspectImageBytes(bytes)
+}
+
+/** Callers bound the input before reading. Export and inline budgets differ. */
+export function inspectImageBytes(bytes: Buffer) {
   const ascii = (start: number, end: number) => bytes.toString('ascii', start, end)
   const size = bytes.length
   const format =

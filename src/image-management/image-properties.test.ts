@@ -4,6 +4,12 @@ import { insertedLocalImages } from './image-inline'
 import { editImage } from './image-properties'
 
 const file = 'D:/test/example.md'
+it('keeps the label when editing implicit references and detaches only the resized image', () => {
+  const md = '![pic][]\n![pic]\n[普通链接][pic]\n\n[pic]: <a b.png> "标题"'
+  const [a,b] = parseMarkdownImageReferences(md,file)
+  expect(editImage(md,a,{alt:'新图'})).toBe(md.replace('![pic][]','![新图][pic]'))
+  expect(editImage(md,b,{width:'55%'})).toBe(md.replace('\n![pic]\n','\n<img src="a b.png" alt="pic" title="标题" style="width:55%;height:auto;">\n'))
+})
 it('edits only the second reference, keeping the caption and escaped alt', () => {
   const source = '![a](same.png)\r\n\r\n![b](same.png)\r\n\r\n图 1-2 原图'
   const refs = parseMarkdownImageReferences(source, file)

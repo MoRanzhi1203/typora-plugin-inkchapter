@@ -1,6 +1,7 @@
 import { applySourcePatches } from '../infrastructure/document-source-transaction'
 import { parseCaptionLine } from '../heading-numbering/object-number-persistence'
 import { parseMarkdownImageReferences, type MarkdownImageReference } from './image-asset-model'
+import { referenceTitle } from './image-reference-rewrite'
 
 interface Change {
   caption?: string
@@ -59,12 +60,16 @@ export function editImage(source: string, ref: MarkdownImageReference, patch: Ch
   if (ref.syntax !== 'html-img' && !layout && !patch.src) {
     if (!/^!\[(?:\\.|[^\[\]\\])*\]/.test(before)) throw Error('请在源码中编辑复杂替代文字')
     after = before.replace(/^!\[(?:\\.|[^\[\]\\])*\]/, () => `![${patch.alt!.replace(/[[\]\\]/g, '\\$&')}]`)
+    if (ref.syntax === 'markdown-reference' && (before === `![${ref.altText}]` || before === `![${ref.altText}][]`))
+      after = (before.endsWith('][]') ? after.slice(0,-2) : after) + `[${ref.altText}]`
   } else {
     if (ref.syntax !== 'html-img') {
-      if (ref.syntax === 'markdown-reference' || !before.endsWith(ref.rawDestination + ')'))
-        throw Error('请先将引用式或带标题的图片转为直接引用')
-      if (!/^!\[.*\]\(/.test(before)) throw Error('无法识别原始图片标记')
-      after = `<img src="${escape(ref.rawDestination)}" alt="${escape(ref.altText)}">`
+      const indirect = ref.syntax === 'markdown-reference'
+      const title = indirect ? referenceTitle(source, ref) : ''
+      if (title == null || (!indirect && !before.endsWith(ref.rawDestination + ')')))
+        throw Error('请先将复杂标题图片转为直接引用')
+      if (!before.startsWith('![') || /[\r\n]/.test(before)) throw Error('无法识别原始图片标记')
+      after = `<img src="${escape(ref.rawDestination)}" alt="${escape(ref.altText)}"${title ? ` title="${escape(title.slice(1,-1))}"` : ''}>`
     }
     if (patch.alt !== undefined) after = attribute(after, 'alt', patch.alt)
     if (patch.src !== undefined) after = attribute(after, 'src', patch.src)

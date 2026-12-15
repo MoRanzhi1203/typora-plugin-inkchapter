@@ -2,6 +2,8 @@ import type { ObjectNumberPersistenceService } from './object-number-persistence
 import { captionOpenXml, wordCaptionStyle, type CaptionKind } from '../infrastructure/word-captions'
 import { documentCss, type Typography } from './document-typography'
 import { htmlTableBindings, restoreHtmlTables } from '../infrastructure/word-html-table'
+import { ExportImageError } from '../infrastructure/export-local-image'
+import { validateImageData } from '../image-management/image-inline'
 
 type Materialization = ReturnType<ObjectNumberPersistenceService['materializeNumberedMarkdown']>
 export function markdownColumns(markdown:string, plan:Materialization['objectPlan']) {
@@ -56,7 +58,8 @@ interface Exporter {
   exportCollection?(blocks: unknown, ...args: unknown[]): string
 }
 
-export function bindNumberedHtml(api: Exporter | undefined, resolve: () => ExportNumbers | null): () => void {
+export function bindNumberedHtml(api: Exporter | undefined, resolve: () => ExportNumbers | null,
+  report?: (message: string) => void): () => void {
   const original = api?.exportCollection
   if (!api || !original) return () => {}
   const own = Object.getOwnPropertyDescriptor(api, 'exportCollection')
@@ -66,7 +69,13 @@ export function bindNumberedHtml(api: Exporter | undefined, resolve: () => Expor
     try {
       const plan = resolve()
       return plan ? numberHtmlFragment(document, html, plan) : html
-    } catch { return html }
+    } catch (error) {
+      if (error instanceof ExportImageError) {
+        report?.(error.message)
+        throw error
+      }
+      return html
+    }
   }
   api.exportCollection = wrapped
   const exportHtml=api.exportToHTML
@@ -74,8 +83,27 @@ export function bindNumberedHtml(api: Exporter | undefined, resolve: () => Expor
   const clean=(html:string)=>typeof html==='string' && html.includes('data-document-picture') ?
     html.replace(/<link\b[^>]*\bhref=["']https:\/\/fonts\.googleapis\.com\/css\?family=Open\+Sans:[^"']*["'][^>]*>/gi,'') : html
   const complete=exportHtml && function(this:Exporter,...args:unknown[]) {
-    const result=exportHtml.apply(this,args)
-    return result && typeof result.then==='function' ? result.then(clean) : result
+    return exportHtml.apply(this,args).then(async html => {
+      if (typeof html === 'string' && /<img\b/i.test(html)) {
+        const template = document.createElement('template')
+        template.innerHTML = html
+        const seen = new Set<string>()
+        let index = 0
+        for (const img of Array.from(template.content.querySelectorAll('img'))) {
+          index++
+          const src = img.getAttribute('src') ?? ''
+          if (!/^data:image\//i.test(src) || seen.has(src)) continue
+          seen.add(src)
+          try { await validateImageData(src) }
+          catch {
+            const message = `第 ${index} 张图片解码失败或尺寸过大，请检查原图`
+            report?.(message)
+            throw new ExportImageError(message)
+          }
+        }
+      }
+      return clean(html)
+    })
   }
   if (complete) api.exportToHTML=complete
   return () => {

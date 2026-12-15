@@ -81,6 +81,8 @@ describe('ImageScopeStore — resolution', () => {
     await store.setDocument(DOC, { documentResourceDirectory: 'assets/doc' })
     const globalSettings = resolveImageSettings({ ...DEFAULT_IMAGE_SETTINGS, autoUpload: true } as never)
     const resolved = await store.resolve(DOC, globalSettings)
+    expect(store.resolveCached(DOC,globalSettings)).toEqual(resolved)
+    expect(store.resolveCached('E:/other/doc.md',globalSettings).appliedDocumentPath).toBeNull()
     expect(resolved.settings.autoUpload).toBe(false)
     expect(resolved.settings.documentResourceDirectory).toBe('assets/doc')
     expect(resolved.appliedFolderPath).toBe('d:/vault/notes')

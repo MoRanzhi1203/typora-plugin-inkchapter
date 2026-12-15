@@ -51,13 +51,14 @@ describe('selectMarkdownImageReference', () => {
     expect(result.reason).toBe('NO_REFERENCE')
   })
 
-  it('blocks rewriting a shared reference-style definition', () => {
+  it('detaches just the selected reference, keeping the shared definition, title and ordinary links', () => {
     const markdown = [
       '![甲][img]',
       '',
       '![乙][img]',
       '',
-      '[img]: https://cdn.example.test/a.png',
+      '[原图][img]',
+      '[img]: https://cdn.example.test/a.png "说明"',
     ].join('\n')
     const result = selectMarkdownImageReference({
       markdown,
@@ -65,8 +66,9 @@ describe('selectMarkdownImageReference', () => {
       rawDestinations: ['https://cdn.example.test/a.png'],
       occurrenceIndex: 0,
     })
-    expect(result.reference).toBeNull()
-    expect(result.reason).toBe('SHARED_REFERENCE_DEFINITION')
+    expect(rewriteReferenceDestination(markdown, result.reference!, 'new.png'))
+      .toBe(markdown.replace('![甲][img]', '![甲](new.png "说明")'))
+    expect(rewriteReferenceDestination(markdown.replace('a.png','b.png'),result.reference!,'new.png')).toBeNull()
   })
 })
 

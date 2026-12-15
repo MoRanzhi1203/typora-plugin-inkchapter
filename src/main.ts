@@ -2423,11 +2423,19 @@ export default class extends Plugin<InkChapterSettings> {
         const service = this.objectNumberingPersistence
         if (!service || this.readDocumentBinding().mismatch) return null
         const markdown = editor.getMarkdown()
+        const file = readEditorBoundFilePath() ?? ''
+        const global = resolveImageSettings(this.settings.get('image' as keyof InkChapterSettings) as never)
+        const settings = this.imageScopeStore?.resolveCached(file, global).settings ?? global
+        const roots = [resolveImagePlacement(file, settings) ?? '']
+        if (settings.globalLibrary.mode !== 'off') roots.push(settings.globalLibrary.root)
         return { ...exportNumbers(markdown, service.materializeNumberedMarkdown(markdown)),
-          imageData:localImageResolver(this.readDocumentBinding().editorPath ?? ''),
+          imageData:localImageResolver(file, markdown, { roots, approve: target =>
+            window.confirm(`本次导出需要读取图库外图片，是否允许？\n${target}`) &&
+            !this.readDocumentBinding().mismatch && readEditorBoundFilePath() === file && editor.getMarkdown() === markdown }),
           typography: typography.current(), title: isTitle() }
       }
-      this.register(bindNumberedHtml((editor as unknown as { export?: Parameters<typeof bindNumberedHtml>[0] }).export, resolveExportNumbers))
+      this.register(bindNumberedHtml((editor as unknown as { export?: Parameters<typeof bindNumberedHtml>[0] }).export,
+        resolveExportNumbers, message => Notice.error(`墨章：${message}`)))
       this.register(bindFormulaDocxExport((editor as unknown as { export?: Parameters<typeof bindFormulaDocxExport>[0] }).export, () => {
         this.assertDocumentBinding('formula-docx-export')
         return this.captionService?.formulaDocxExportPlans() ?? []
