@@ -1077,6 +1077,14 @@ export class CaptionDomAdapter {
    * same font/size/alignment. The text is never changed and no second caption
    * node is created.
    */
+  hasHtmlTableCaption(target: CaptionTarget): boolean {
+    if (target.type !== 'table') return false
+    const block = target.root.closest('.md-htmlblock')
+    if (!block || block.querySelectorAll('table').length !== 1) return false
+    if (block.querySelector('table > caption')?.textContent?.trim()) return true
+    return !!this.findSourceCaptionParagraph(target,'above')
+  }
+
   decorateSourceCaptions(
     items: readonly { target: CaptionTarget; position: 'above' | 'below' }[],
     disabledTypes?: ReadonlySet<CaptionTargetType>,
@@ -1112,7 +1120,7 @@ export class CaptionDomAdapter {
   private findSourceCaptionParagraph(target: CaptionTarget, position: 'above' | 'below'): HTMLElement | null {
     const host = target.type === 'figure'
       ? (target.root.closest('p') ?? target.root)
-      : target.root
+      : (target.root.closest<HTMLElement>('.md-htmlblock') ?? target.root)
     const candidates: Array<Element | null> = position === 'above'
       ? [previousElementSibling(host), host.parentElement ? previousElementSibling(host.parentElement) : null]
       : [nextElementSibling(host), host.parentElement ? nextElementSibling(host.parentElement) : null]
@@ -1133,5 +1141,49 @@ export class CaptionDomAdapter {
       if (this.isCodeCaptionHost(el)) this.clearCodeCaptionHost(el)
       else el.remove()
     })
+  }
+}
+
+/** Typora positions the native editing strip above the active table. Reserve
+ * only its measured overlap, outside the editable DOM and only while visible. */
+export function bindTableCaptionGap() {
+  let active: HTMLElement | null = null
+  let frame = 0
+  let settle = 0
+  const clear = () => {
+    active?.style.removeProperty('--ic-table-gap')
+    active = null
+  }
+  const measure = () => {
+    frame = 0
+    const cell = window.getSelection()?.anchorNode
+    const anchor = cell instanceof Element ? cell : cell?.parentElement
+    const table = anchor?.closest<HTMLElement>('#write > .table-figure')
+    const bar = table?.querySelector<HTMLElement>('.md-table-edit')
+    const caption = table?.previousElementSibling
+    if (table !== active) clear()
+    if (!table || !bar || !caption?.matches('.inkchapter-source-caption-table,.inkchapter-caption-table') ||
+        !bar.offsetHeight || getComputedStyle(bar).visibility === 'hidden') return clear()
+    const gap = parseFloat(table.style.getPropertyValue('--ic-table-gap')) || 0
+    const needed = Math.ceil(caption.getBoundingClientRect().bottom - bar.getBoundingClientRect().top + gap)
+    if (needed<=0) return clear()
+    active = table
+    const next = Math.min(bar.offsetHeight+8,needed+4)
+    if (next!==gap) table.style.setProperty('--ic-table-gap',next+'px')
+  }
+  const schedule = () => {
+    if (!frame) frame=requestAnimationFrame(measure)
+    clearTimeout(settle)
+    // Typora mounts its strip asynchronously after entering a cell.
+    settle=window.setTimeout(measure,180)
+  }
+  for (const event of ['selectionchange','pointerup','keyup','focusin','resize','scroll']) window.addEventListener(event,schedule,true)
+  window.addEventListener('blur',clear)
+  return () => {
+    for (const event of ['selectionchange','pointerup','keyup','focusin','resize','scroll']) window.removeEventListener(event,schedule,true)
+    window.removeEventListener('blur',clear)
+    cancelAnimationFrame(frame)
+    clearTimeout(settle)
+    clear()
   }
 }

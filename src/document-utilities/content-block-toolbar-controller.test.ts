@@ -1290,7 +1290,7 @@ describe('V3 image toolbar (container-bound)', () => {
     bar.querySelector<HTMLButtonElement>('[data-action="more-image-actions"]')!.click()
     const labels = Array.from(bar.querySelectorAll(`.${CONTENT_TOOLBAR_CLASS}__menu-item`))
       .map(el => el.textContent)
-    expect(labels).toEqual(expect.arrayContaining(['编辑图名…', '清除图名']))
+    expect(labels).toEqual(expect.arrayContaining(['编辑图名…', '清除图片名称']))
     expect(labels).not.toContain('下载图片')
   })
 

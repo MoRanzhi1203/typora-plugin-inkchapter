@@ -33,10 +33,16 @@ export class TypographyControl {
     return typography(read(base),path ? read(base+':'+path.replace(/[\\/][^\\/]+$/,'')) : {},
       path ? read(base+':'+path) : {})
   }
+  forExport() {
+    const t = this.current()
+    return (t.exportMode === 'inherit' ? t.editorMode : t.exportMode) === 'professional' ? t : undefined
+  }
   refresh() {
     const t = this.current()
     const title = this.title()
-    const css = '@media screen{'+documentCss(t,'body #write',title,true)+'}@media print{'+documentCss(t,'body #write',title)+'}'
+    const print = this.forExport()
+    const css = (t.editorMode === 'professional' ? '@media screen{'+documentCss(t,'body #write',title,true)+'}' : '') +
+      (print ? '@media print{'+documentCss(print,'body #write',title)+'}' : '')
     if (this.node.textContent!==css) this.node.textContent=css
     if (!this.node.isConnected) document.head.append(this.node)
   }
@@ -50,7 +56,10 @@ export class TypographyControl {
     const key = this.key()
     const dialog = this.dialog = document.createElement('dialog')
     dialog.className = 'inkchapter-layout-dialog'
-    dialog.innerHTML=`<form><h3>文档排版 · 墨章默认中文学术文档</h3>
+    dialog.innerHTML=`<form><h3>文档排版</h3>
+      <label>Markdown 编辑样式<select name="editorMode"><option value="native">Typora 原生样式</option><option value="professional">墨章专业排版</option></select></label>
+      <label>正式导出样式<select name="exportMode"><option value="inherit">跟随 Markdown 编辑样式</option><option value="native">Typora 原生样式</option><option value="professional">墨章专业排版</option></select></label>
+      <details class="professional"><summary>专业排版设置</summary>
       <fieldset><legend>模板</legend>
       <label>排版模板<select name="preset"><option value="">当前配置</option><option value="default">中文学术文档</option></select></label>
       <label>模板名称<input name="templateName" maxlength="48"></label>
@@ -78,7 +87,7 @@ export class TypographyControl {
       <label>重复表头<input type="checkbox" name="repeatHeader"></label>
       <label>目录深度<input type="number" min="1" max="6" name="tocDepth"></label>
       <label>主标题进入目录<input type="checkbox" name="tocTitle"></label></fieldset></details>
-      <label>应用到<select name="scope"><option value="doc">当前文档</option><option value="folder">当前文件夹</option><option value="global">全局默认</option></select></label>
+      </details><label>应用到<select name="scope"><option value="doc">当前文档</option><option value="folder">当前文件夹</option><option value="global">全局默认</option></select></label>
       <div class="ic-type-preview" style="padding:10px;overflow:auto;max-height:25vh"><h1>城市交通预测</h1><h2>1. 数据分析</h2><p>混排示例 Example 2026，<b>重点</b>与<i>变量</i>。</p><p role="caption">表 1-1 观测结果</p><table><tr><td>时间</td><td>10.00</td></tr></table><pre>print(42)</pre></div>
       <output></output><footer><button type="button">取消</button><button type="button">恢复继承</button><button type="submit">应用</button></footer></form>`
     const form=dialog.querySelector('form')!
@@ -112,7 +121,10 @@ export class TypographyControl {
       try {
         input('tablePercent').disabled=input('tableMode').value!=='percent'
         input('tablePoints').disabled=input('tableMode').value!=='fixed'
-        preview.textContent=documentCss(typography(initial,changes()),'.ic-type-preview',true)
+        const style=typography(initial,changes())
+        const native=style.editorMode==='native' && style.exportMode!=='professional'
+        form.querySelector<HTMLElement>('.professional')!.hidden=native
+        preview.textContent=native ? '' : documentCss(style,'.ic-type-preview',true)
         error.textContent=''
       } catch(e) { error.textContent=(e as Error).message }
     }

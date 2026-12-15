@@ -86,8 +86,9 @@ def prepare():
           const loaded=!!this.app.plugins.instances['ranzhi.inkchapter']
           const heading=document.querySelector('#write h2')?.textContent
           const images=[...document.querySelectorAll('#write img')].map(i=>[i.naturalWidth,i.naturalHeight,i.width])
+          const blocks=[...document.querySelectorAll('#write > *')].filter(e=>e.querySelector('table,img')||e.matches('[class*=caption]')||/^[图表] /.test(e.textContent)).map(e=>[e.tagName,e.className,e.innerText.slice(0,90),e.querySelector('img')?.parentElement.className,e.querySelector('table')?.offsetWidth,e.offsetTop,e.offsetHeight])
           const toc=document.querySelector('#write .md-toc')
-          fs.writeFileSync(target,JSON.stringify({path,loaded,heading,images,errors:errors.slice(-5),toc:toc?.querySelectorAll('a').length,
+          fs.writeFileSync(target,JSON.stringify({path,loaded,heading,images,blocks,errors:errors.slice(-5),toc:toc?.querySelectorAll('a').length,
             focus:document.hasFocus(),stamp:Date.now()}))
         }
         this.timer=setInterval(report,350)
@@ -131,7 +132,12 @@ def export(h, pid, check, ext, y):
     n = gui.SendMessage(field,c.WM_GETTEXT,2048,buf)
     require(bytes(buf)[:2*n].decode('utf-16-le')==str(out) and dialog()==d,'save path')
     gui.PostMessage(d,c.WM_COMMAND,1,0)
-    wait(lambda: out.exists() and out.stat().st_size and gui.IsWindowEnabled(h),35)
+    def exported():
+        try:
+            return out.stat().st_size and gui.IsWindowEnabled(h)
+        except FileNotFoundError:
+            return False  # PNG stitching can replace the original file atomically.
+    wait(exported,35)
     time.sleep(1.5)
 
 
@@ -192,7 +198,7 @@ def session(reopen=False):
             api.mouse_event(c.MOUSEEVENTF_LEFTUP,0,0)
             time.sleep(.4)
         check()
-        data = current()
+        data = wait(lambda: (d if (d:=current()) and all(i[0] and i[1] for i in d['images']) else None),12)
         if enabled:
             load = json.loads(receipt.read_bytes())
             require(receipt.stat().st_mtime>=start and load['loadSource']=='vault' and

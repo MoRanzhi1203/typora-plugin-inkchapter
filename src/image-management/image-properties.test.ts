@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import { parseMarkdownImageReferences } from './image-asset-model'
 import { insertedLocalImages } from './image-inline'
-import { editImage } from './image-properties'
+import { editImage, pairedImageEdit } from './image-properties'
 
 const file = 'D:/test/example.md'
 it('keeps the label when editing implicit references and detaches only the resized image', () => {
@@ -16,7 +16,7 @@ it('edits only the second reference, keeping the caption and escaped alt', () =>
   const result = editImage(source, refs[1], {width:'50%',alt:'a "b"',align:'right'})
   expect(result).toContain('![a](same.png)\r\n\r\n<img src="same.png" alt="a &quot;b&quot;"')
   expect(result).toContain('width:50%;height:auto;display:block;margin-left:auto;margin-right:0')
-  expect(result.endsWith('\r\n\r\n图 1-2 原图')).toBe(true)
+  expect(result.endsWith('\r\n\r\n图 1-2 a "b"')).toBe(true)
   expect(parseMarkdownImageReferences(result, file)).toHaveLength(2)
 })
 it('preserves unrelated attributes and rejects unsupported width and active URLs', () => {
@@ -30,8 +30,9 @@ it('preserves unrelated attributes and rejects unsupported width and active URLs
 it('changes a plain caption with the image and refuses to rewrite an adjacent prose paragraph', () => {
   const source = '![图](a.png)\r\n\r\n图 1-1 原图\r\n\r\n尾部'
   const [ref] = parseMarkdownImageReferences(source, file)
-  expect(editImage(source, ref, {caption:'折线图',alt:'示例'})).toBe('![示例](a.png)\r\n\r\n图 1-1 折线图\r\n\r\n尾部')
-  expect(() => editImage(source.replace('图 1-1 ', '正文'), ref, {caption:'图名'})).toThrow()
+  expect(editImage(source, ref, {alt:'折线图'})).toBe('![折线图](a.png)\r\n\r\n图 1-1 折线图\r\n\r\n尾部')
+  const prose = source.replace('图 1-1 ', '正文')
+  expect(editImage(prose, ref, {alt:'图名'})).toBe(prose.replace('![图]', '![图名]'))
 })
 it('only embeds complete inserted tokens even for repeated destinations', () => {
   const previous = '![a](same.png)\n\n'
@@ -40,4 +41,42 @@ it('only embeds complete inserted tokens even for repeated destinations', () => 
   expect(insertedLocalImages(previous, appended, file)).toEqual(parseMarkdownImageReferences(appended,file).slice(1).map(r=>r.referenceId))
   expect(insertedLocalImages(previous, previous.replace('same','new'), file)).toEqual([])
   expect(insertedLocalImages(previous, previous+'![b](new.png)', file)).toHaveLength(1)
+})
+
+it('preserves shared links and empty numbered captions through explicit rename and clear', () => {
+  const source = '![first][id]\n\n图 1 其他\n\n![second][id]\n\n[普通][id]\n\n[id]: path.png'
+  const change = (s:string, alt:string) => editImage(s,parseMarkdownImageReferences(s,file)[0],{alt})
+  const empty = change(source,'')
+  expect(empty).toBe(source.replace('first','').replace(' 其他',''))
+  const named = change(empty,'中[文] (a)')
+  expect(parseMarkdownImageReferences(named,file).map(r=>r.altText)).toEqual(['中[文] (a)','second'])
+  expect(named).toContain('图 1 中[文] (a)')
+})
+it('preserves the embedded payload on rename and does not resolve a conflict on resize', () => {
+  const md = '<img src="data:image/png;base64,AAAA" alt="chart">\n\n图 1 Results'
+  const ref = parseMarkdownImageReferences(md,file)[0]
+  expect(editImage(md,ref,{width:'55%'})).toContain('图 1 Results')
+  expect(editImage(md,ref,{alt:'A "B"'})).toBe(md.replace('chart','A &quot;B&quot;').replace('Results','A "B"'))
+})
+
+it('uses the direction of one edit and refuses historic ambiguity, unrelated changes and new resources',()=>{
+  const md='![test](a.png)\n\n图 1 test\n\n尾部'
+  const expected=md.replace(/test/g,'new')
+  expect(pairedImageEdit(md,md.replace('test','new'),file)).toBe(expected)
+  expect(pairedImageEdit(md,md.replace('1 test','1 new'),file)).toBe(expected)
+  expect(pairedImageEdit(md,md.replace('test','new')+'!',file)).toBeUndefined()
+  expect(pairedImageEdit(md,md.replace('test','new').replace('a.png','b.png'),file)).toBeUndefined()
+  expect(pairedImageEdit(md.replace('test','old'),md.replace('test','new'),file)).toBeUndefined()
+})
+
+it('keeps a repeated inline asset and its historical caption untouched when a different occurrence changes',()=>{
+  const uri='data:image/png;base64,AAAA'
+  const earlier=`<img src="${uri}" alt="old">\n\n图 1 历史名称`
+  const md=`${earlier}\n\n<img src="${uri}" alt="second">\n\n图 2 second`
+  const next=pairedImageEdit(md,md.replace('图 2 second','图 2 中文 & "B"'),file)
+  expect(next).toBe(`${earlier}\n\n<img src="${uri}" alt="中文 &amp; &quot;B&quot;">\n\n图 2 中文 & "B"`)
+})
+it('does not treat an image continuing a prose paragraph as the owner of the next line',()=>{
+  const md='正文\n![alt](a.png)\n\n图 1 旁文'
+  expect(editImage(md,parseMarkdownImageReferences(md,file)[0],{alt:'新'})).toBe(md.replace('alt','新'))
 })

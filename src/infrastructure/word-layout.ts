@@ -9,9 +9,15 @@ import { formatTable, syncTableWidths, wordPage, wordStyles } from './word-typog
 import { academic, type Typography } from '../heading-numbering/document-typography'
 
 export function wordImagePlan(source: string, file: string) {
-  return parseMarkdownImageReferences(source, file).map((ref): {
-    name:string; asset?:string; caption:string | undefined; alt?:string; align?:string | null; width:string
+  const refs = parseMarkdownImageReferences(source, file)
+  const images = typeof document==='undefined' ? [] : Array.from(document.querySelectorAll<HTMLImageElement>('#write .md-image img,#write .md-htmlblock img'))
+  return refs.map((ref,index): {
+    name:string; ratio?:number; description?:string; asset?:string; caption:string | undefined; alt?:string; align?:string | null; width:string
   } | null => {
+    const image = images.length === refs.length ? images[index] : undefined
+    const src = image?.closest('.md-image')?.getAttribute('data-src') || image?.getAttribute('src')
+    const ratio = image?.naturalHeight && image.naturalWidth && (src === ref.rawDestination || src === ref.resolved.decoded)
+      ? image.naturalHeight / image.naturalWidth : undefined
     const adjacent = adjacentImageCaption(source, ref)
     const caption = adjacent && adjacent.label + adjacent.before
     const asset = ref.resolved.fsPath || ref.resolved.raw
@@ -19,7 +25,7 @@ export function wordImagePlan(source: string, file: string) {
       : path.basename(ref.resolved.fsPath || ref.rawDestination)
     // Typora can omit Markdown alt text when exporting mixed HTML and Markdown figures.
     if (ref.syntax !== 'html-img') {
-      return { name, asset, caption, width: '' }
+      return { name, asset, ratio, description:ref.altText, caption, width: '' }
     }
     const token = source.slice(ref.tokenStart, ref.tokenEnd)
     // Read inert attributes, never load the referenced resource.
@@ -33,7 +39,7 @@ export function wordImagePlan(source: string, file: string) {
       : left === 'auto' && right === '0px' ? 'right'
       : left === '0px' && right === 'auto' ? 'left' : img.getAttribute('align')?.trim().toLowerCase()
     return {
-      alt: img.alt, name, asset, caption,
+      alt: img.alt, name, ratio, description:ref.altText, asset, caption,
       align, width: style.width || img.getAttribute('width') || '',
     }
   })
@@ -53,7 +59,7 @@ function crc32(bytes: Buffer) {
 }
 
 /** Only handle classic single-disk Pandoc packages. Never unpack paths to disk. */
-type WordTheme = { typography: Typography; title: boolean; columns?:string[][] }
+type WordTheme = { typography: Typography | undefined; title: boolean; columns?:string[][] }
 export function formatWordPackage(input: Buffer, parser = new DOMParser(), serializer = new XMLSerializer(), plan: Plan = [],
   theme: WordTheme = {typography:academic,title:false}) {
   const end = input.length - 22
@@ -84,11 +90,11 @@ export function formatWordPackage(input: Buffer, parser = new DOMParser(), seria
       if (doc.querySelector('parsererror')) throw Error('DOCX_XML')
       if (name === 'word/document.xml') {
         found = true
-        wordPage(doc)
+        if (theme.typography) wordPage(doc)
         formatWordDocument(doc, plan, theme)
       } else {
         formatCaptionStyles(doc)
-        wordStyles(doc,theme.typography,theme.title)
+        if (theme.typography) wordStyles(doc,theme.typography,theme.title)
       }
       const bytes = Buffer.from(serializer.serializeToString(doc))
       content = method ? deflateRawSync(new Uint8Array(bytes)) : bytes
@@ -162,7 +168,7 @@ export function formatCaptionStyles(doc: Document) {
     value(r,'sz',String(Math.round(size * .9)))
   }
 }
-function applyPictureSize(doc: Document, drawing: Element, width: string) {
+function applyPictureSize(doc: Document, drawing: Element, width: string, ratio?:number) {
   const size = /^(\d+(?:\.\d+)?)(px|%)?$/.exec(width)
   const section = doc.getElementsByTagNameNS(w,'sectPr')
   if (!size || section.length > 1) return
@@ -176,7 +182,7 @@ function applyPictureSize(doc: Document, drawing: Element, width: string) {
   const cx = Math.round(Math.min(body, Number(size[1]) * (size[2] === '%' ? body / 100 : 9525)))
   const extent = drawing.getElementsByTagNameNS('*','extent')[0]
   if (!extent || !(cx > 0)) return
-  const cy = Math.round(cx * Number(extent.getAttribute('cy')) / Number(extent.getAttribute('cx')))
+  const cy = Math.round(cx * (ratio ?? Number(extent.getAttribute('cy')) / Number(extent.getAttribute('cx'))))
   if (!Number.isSafeInteger(cy) || cy <= 0) return
   const transform = drawing.getElementsByTagNameNS('*','xfrm')[0]
   for (const el of [extent, transform?.getElementsByTagNameNS('*','ext')[0]]) {
@@ -233,6 +239,16 @@ function bindPictures(pictures: Element[], plan: Plan) {
       drawings.forEach((d,i) => matches.set(d, items[i]))
       continue
     }
+    // Identical local references may be emitted under different relationships
+    // (absolute HTML paths vs relative Markdown). Restore descriptions only;
+    // never transfer size or alignment across ambiguous media identities.
+    if (assets.size===1 && items[0]?.asset && items.length===drawings.length &&
+        items.every((item,i)=>item.alt===undefined ? !alts[i] : item.alt===alts[i])) {
+      drawings.forEach((drawing,i)=>{
+        const alt=items[i].description
+        if (alt && !alts[i]) drawing.getElementsByTagNameNS('*','docPr')[0]?.setAttribute('descr',alt)
+      })
+    }
     let bound = 0
     if (items.every(item => item.alt !== undefined)) {
       alts.forEach((alt, i) => {
@@ -247,7 +263,7 @@ function bindPictures(pictures: Element[], plan: Plan) {
 }
 
 export function formatWordDocument(doc: Document, plan: Plan = [], theme?:WordTheme) {
-  if (theme) {
+  if (theme?.typography) {
     const body=doc.getElementsByTagNameNS(w,'body')[0]
     const tables=Array.from(body?.children ?? []).filter(el=>el.localName==='tbl' && !el.getElementsByTagNameNS(w,'tblpPr').length)
     const sourceTables=tables.filter(t=>t.getElementsByTagNameNS(w,'tblHeader').length)
@@ -269,6 +285,9 @@ export function formatWordDocument(doc: Document, plan: Plan = [], theme?:WordTh
     }
   }
   const byDrawing = bindPictures(pictures, plan)
+  for (const [drawing, item] of byDrawing) {
+    if (item.description) drawing.getElementsByTagNameNS('*','docPr')[0]?.setAttribute('descr',item.description)
+  }
   for (const p of Array.from(doc.getElementsByTagNameNS(w,'p'))) {
     const original = Array.from(p.children).find(el => el.namespaceURI === w && el.localName === 'pPr')
     const existing = original?.getElementsByTagNameNS(w,'pStyle')[0]?.getAttributeNS(w,'val')
@@ -278,7 +297,7 @@ export function formatWordDocument(doc: Document, plan: Plan = [], theme?:WordTh
     }
     // The static Typora contents block is a sequence of local links with
     // manual breaks. Body justification expands every line except the last.
-    if (original && (existing==='FirstParagraph' || existing==='BodyText') &&
+    if (theme?.typography !== undefined && original && (existing==='FirstParagraph' || existing==='BodyText') &&
         p.getElementsByTagNameNS(w,'br').length && p.getElementsByTagNameNS(w,'hyperlink').length>1 &&
         Array.from(p.children).every(el=>el===original || (el.localName==='hyperlink' && el.hasAttributeNS(w,'anchor')) ||
           (el.localName==='r' && !el.textContent?.trim()))) {
@@ -301,7 +320,7 @@ export function formatWordDocument(doc: Document, plan: Plan = [], theme?:WordTh
     const next = nextParagraph?.getElementsByTagNameNS(w,'pStyle')[0]
     const item = byDrawing.get(drawings[0])
     if (item) {
-      applyPictureSize(doc, drawings[0], item.width)
+      applyPictureSize(doc, drawings[0], item.width, item.ratio)
       if (item.caption && nextParagraph?.localName === 'p' && nextParagraph.textContent?.trim() === item.caption.trim() &&
           next && ['BodyText','FirstParagraph','Normal'].includes(next.getAttributeNS(w,'val') || '')) {
         next.setAttributeNS(w,'w:val','ImageCaption')

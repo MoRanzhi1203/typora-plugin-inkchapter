@@ -26,7 +26,7 @@ export interface CaptionMenuLabels {
 
 export function captionMenuLabels(type: CaptionTargetType): CaptionMenuLabels {
   if (type === 'table') return { set: '设置表名…', edit: '编辑表名…', clear: '清除表名' }
-  if (type === 'figure') return { set: '设置图名…', edit: '编辑图名…', clear: '清除图名' }
+  if (type === 'figure') return { set: '设置图名…', edit: '编辑图名…', clear: '清除图片名称' }
   return { set: '设置代码片段名称…', edit: '编辑代码片段名称…', clear: '清除代码片段名称' }
 }
 

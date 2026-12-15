@@ -206,13 +206,13 @@ export function decodeTyporaPath(raw: string): string {
   }
 }
 
-function decodeHtmlEntities(value: string): string {
+export function decodeHtmlEntities(value: string): string {
   return value
-    .replace(/&amp;/gi, '&')
     .replace(/&quot;/gi, '"')
     .replace(/&#39;/g, "'")
     .replace(/&lt;/gi, '<')
     .replace(/&gt;/gi, '>')
+    .replace(/&amp;/gi, '&')
 }
 
 function stripAngleBrackets(value: string): string {
@@ -445,14 +445,14 @@ export function parseMarkdownImageReferences(markdown: string, documentPath: str
   const literalRanges = computeMarkdownLiteralRanges(markdown)
   const definitions = collectReferenceDefinitions(markdown, literalRanges)
 
-  const referenceImage = /!\[([^\]]*)\](?:\[([^\]]*)\])?/g
+  const referenceImage = /!\[((?:\\.|[^\[\]\\\r\n])*)\](?:\[((?:\\.|[^\]\\\r\n])*)\])?/g
   let match: RegExpExecArray | null
   while ((match = referenceImage.exec(markdown)) !== null) {
     const after = markdown[referenceImage.lastIndex]
     if (after === '(') continue // 行内图片已由既有扫描器处理
     if (isSourceRangeLiteral(literalRanges, match.index, referenceImage.lastIndex)) continue
-    const altText = match[1]
-    const label = (match[2] || altText).trim().toLowerCase()
+    const altText = match[1].replace(/\\([[\]\\])/g, '$1')
+    const label = (match[2] || match[1]).trim().toLowerCase()
     const definition = definitions.get(label)
     if (!definition) continue
     pushReference(out, markdown, documentPath, documentDir, {

@@ -1,9 +1,10 @@
+import { bindTableCaptionGap } from './heading-numbering/caption-dom-adapter'
 import './style.scss'
 import { writeNumberedCopy } from './infrastructure/exclusive-export'
 import { commitSource, confirmDiskSave, type SourceLease, type SourceAction } from './infrastructure/document-source-transaction'
 import { SourceDiskGuard } from './infrastructure/source-disk-guard'
 import { bindInlineFiles, imageInsertionPoint, inlineFileTokens, convertImageReferences, insertedLocalImages, validateImageData, type InlineOperation } from './image-management/image-inline'
-import { adjacentImageCaption, bindImageGrip, editImage, imageAt, imageProperties } from './image-management/image-properties'
+import { pairedImageEdit, adjacentImageCaption, bindImageGrip, editImage, imageAt, imageProperties } from './image-management/image-properties'
 import { buildImageReferencePanel, type ImageSelection } from './image-management/document-image-list'
 import { parseMarkdownImageReferences } from './image-management/image-asset-model'
 import { legacyTag } from './heading-numbering/object-number-persistence'
@@ -1009,6 +1010,7 @@ export default class extends Plugin<InkChapterSettings> {
   }
 
   private editDocumentImage(img: HTMLImageElement): void {
+    if (this.documentUtilities?.host.isSourceLocked()) { Notice.warning('墨章：请先解除文档锁定'); return }
     try {
       const file = this.readDocumentBinding().editorPath
       if (!file || !path.isAbsolute(file)) throw Error('请先保存文档')
@@ -1032,7 +1034,8 @@ export default class extends Plugin<InkChapterSettings> {
           throw Error('文档或图片已变化，请重新选择')
         const next = editImage(lease.markdown, ref, patch)
         if (next !== lease.markdown) this.writeSource(next, 'image', lease)
-      }, adjacentImageCaption(lease.markdown, ref)?.before)
+      }, adjacentImageCaption(lease.markdown, ref), ref.resolved.fsPath ?
+        fs.statSync(ref.resolved.fsPath, { throwIfNoEntry:false })?.size : undefined)
       this.closeImageProperties = close
     } catch (error) { Notice.error(`墨章：${(error as Error).message}`) }
   }
@@ -2349,6 +2352,17 @@ export default class extends Plugin<InkChapterSettings> {
         getMarkdown: () => {
           try { return editor.getMarkdown() } catch { return '' }
         },
+        renameFigure: (root: HTMLElement, name: string) => {
+          try {
+            const img = root.matches('img') ? root as HTMLImageElement : root.querySelector('img')
+            const file = this.readDocumentBinding().editorPath
+            if (!file || !img?.isConnected) throw Error('请重新选择图片')
+            const lease = this.sourceLease()
+            const ref = imageAt(img,lease.markdown,file)
+            const next = editImage(lease.markdown,ref,{alt:name})
+            if (next !== lease.markdown) this.writeSource(next,'image',lease)
+          } catch (error) { Notice.error(`墨章：${(error as Error).message}`) }
+        },
         // R61 — source caption names (table/code) come from the SAME object
         // plan that persists/adopts them; rendering and diagnostics never rely
         // on a sidecar-only name.
@@ -2395,6 +2409,52 @@ export default class extends Plugin<InkChapterSettings> {
       }
       this.captionService = new CaptionService(captionCtx)
       this.captionService.start()
+      this.register(bindTableCaptionGap())
+      // Never infer direction from opening, saving, undo or a workspace notification.
+      let pendingName: { file:string; text:string } | undefined
+      const captureName = (event:Event) => {
+        if (this.composing || (event as InputEvent).isComposing) return
+        pendingName = undefined
+        if (!event.isTrusted || !(event.target instanceof Element) || !event.target.closest('#write,#typora-source') ||
+            !/^(insertText|deleteContentBackward|deleteContentForward|insertFromPaste)$/.test((event as InputEvent).inputType) ||
+            this.composing || this.documentUtilities?.host.isSourceLocked()) return
+        const anchor = window.getSelection()?.anchorNode
+        const local = anchor instanceof Element ? anchor : anchor?.parentElement
+        if (!local?.closest('.inkchapter-source-caption-figure,.md-image,#typora-source') && !event.target.closest('#typora-source')) return
+        const file=this.readDocumentBinding().editorPath
+        if (file) pendingName={file,text:editor.getMarkdown()}
+      }
+      const startNameComposition = (event:Event) => {
+        pendingName=undefined
+        const anchor=window.getSelection()?.anchorNode?.parentElement
+        const file=this.readDocumentBinding().editorPath
+        if (event.isTrusted && file && anchor?.closest('.inkchapter-source-caption-figure,.md-image') &&
+            !this.documentUtilities?.host.isSourceLocked()) pendingName={file,text:editor.getMarkdown()}
+      }
+      const syncName = (event:Event) => {
+        if (this.composing || (event as InputEvent).isComposing) return
+        const snapshot=pendingName
+        pendingName=undefined
+        if (!snapshot || !event.isTrusted) return
+        queueMicrotask(()=>{
+          if (this.sourceDisposed || this.composing || this.readDocumentBinding().editorPath!==snapshot.file) return
+          try {
+            const lease=this.sourceLease()
+            const next=pairedImageEdit(snapshot.text,lease.markdown,snapshot.file)
+            if (next && next!==lease.markdown) this.writeSource(next,'image',lease)
+          } catch { /* Uncertain or stale pair: leave native input intact. */ }
+        })
+      }
+      document.addEventListener('compositionstart',startNameComposition,true)
+      document.addEventListener('compositionend',syncName,true)
+      document.addEventListener('beforeinput',captureName,true)
+      document.addEventListener('input',syncName,true)
+      this.register(()=>{
+        document.removeEventListener('compositionstart',startNameComposition,true)
+        document.removeEventListener('compositionend',syncName,true)
+        document.removeEventListener('beforeinput',captureName,true)
+        document.removeEventListener('input',syncName,true)
+      })
       const layout = new ExportLayout(() => this.readDocumentBinding().editorPath ?? '')
       const isTitle = () => {
         const first = document.querySelector<HTMLElement>('#write > h1')
@@ -2409,7 +2469,7 @@ export default class extends Plugin<InkChapterSettings> {
       this.register(bindWordLayout((editor as unknown as { export?: Parameters<typeof bindWordLayout>[0] }).export,
         message => Notice.error(`墨章：${message}`),
         () => wordImagePlan(editor.getMarkdown(), this.readDocumentBinding().editorPath ?? ''),
-        () => ({typography:typography.current(),title:isTitle(),columns:resolveExportNumbers()?.columns})))
+        () => ({typography:typography.forExport(),title:isTitle(),columns:resolveExportNumbers()?.columns})))
       this.register(bindPngCapture((editor as unknown as { export?: Parameters<typeof bindPngCapture>[0] }).export,
         () => {
           this.assertDocumentBinding('image-export')
@@ -2432,7 +2492,7 @@ export default class extends Plugin<InkChapterSettings> {
           imageData:localImageResolver(file, markdown, { roots, approve: target =>
             window.confirm(`本次导出需要读取图库外图片，是否允许？\n${target}`) &&
             !this.readDocumentBinding().mismatch && readEditorBoundFilePath() === file && editor.getMarkdown() === markdown }),
-          typography: typography.current(), title: isTitle() }
+          typography: typography.forExport(), title: isTitle() }
       }
       this.register(bindNumberedHtml((editor as unknown as { export?: Parameters<typeof bindNumberedHtml>[0] }).export,
         resolveExportNumbers, message => Notice.error(`墨章：${message}`)))
@@ -2546,6 +2606,7 @@ export default class extends Plugin<InkChapterSettings> {
             return filePath ? path.dirname(filePath) : null
           },
           imageAssetActions: {
+            properties: img => this.editDocumentImage(img),
             getFigureNameState: (img) => {
               const target = this.captionService?.resolveCaptionNamingTarget(img)
               return target ? { named: !!target.currentName } : null

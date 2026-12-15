@@ -1,3 +1,4 @@
+import { decodeHtmlEntities, parseMarkdownImageReferences } from '../image-management/image-asset-model'
 /**
  * R10 — Object number persistence planner (figure / table / code / formula).
  *
@@ -151,6 +152,15 @@ function detectObjects(markdown: string): { objects: InternalObject[]; headings:
     objects.push({ kind, ordinal: ordinals[kind]++, startLine, endLine, contentSignature, tagLine, figureAlt })
   }
 
+  const references = new Map<number, string>()
+  if (/^ {0,3}\[[^\]\r\n]+\]:/m.test(markdown) && markdown.includes('![')) {
+    let cursor = 0, line = 0
+    for (const ref of parseMarkdownImageReferences(markdown, '')) {
+      if (ref.syntax !== 'markdown-reference') continue
+      while (cursor < ref.tokenStart) if (markdown[cursor++] === '\n') line++
+      if (lines[line].trim() === markdown.slice(ref.tokenStart, ref.tokenEnd)) references.set(line, ref.altText)
+    }
+  }
   const blocks = sourceBlocks(lines)
   let i = 0
   while (i < lines.length) {
@@ -168,6 +178,12 @@ function detectObjects(markdown: string): { objects: InternalObject[]; headings:
       continue
     }
 
+    if (references.has(i) && !lines[i-1]?.trim() && !lines[i+1]?.trim()) {
+      push('figure', i+1, i+1, `figure:${hashString(trimmed)}`, null, references.get(i))
+      i++
+      continue
+    }
+
     // Standalone HTML images participate in the same ordinal stream as
     // Markdown images. Never treat inline illustrations as separate blocks.
     if (/^ {0,3}<img\s+(?:"[^"]*"|'[^']*'|[^"'<>])+\/?>\s*$/i.test(raw) &&
@@ -177,7 +193,7 @@ function detectObjects(markdown: string): { objects: InternalObject[]; headings:
         attrs.set(match[1].toLowerCase(), match[2] ?? match[3] ?? match[4])
       const src = attrs.get('src')
       if (src) {
-        const alt = attrs.get('alt') ?? ''
+        const alt = decodeHtmlEntities(attrs.get('alt') ?? '')
         push('figure',i+1,i+1,`figure:${hashString(`${alt}\u0000${src}`)}`,null,alt)
         i++
         continue
@@ -205,7 +221,7 @@ function detectObjects(markdown: string): { objects: InternalObject[]; headings:
       if (tokens.length > 0 && stripImageTokens(blockText, tokens).trim() === '') {
         for (const token of tokens) {
           const lineOffset = countNewlines(blockText, token.start)
-          const alt = token.altRaw
+          const alt = token.altRaw.replace(/\\([[\]\\])/g, '$1')
           const destination = token.destinationRaw
           push('figure', i + lineOffset + 1, i + lineOffset + 1, `figure:${hashString(`${alt}\u0000${destination}`)}`, null, alt)
         }

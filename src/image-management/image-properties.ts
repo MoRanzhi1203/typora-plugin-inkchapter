@@ -4,7 +4,6 @@ import { parseMarkdownImageReferences, type MarkdownImageReference } from './ima
 import { referenceTitle } from './image-reference-rewrite'
 
 interface Change {
-  caption?: string
   alt?: string
   src?: string
   width?: string
@@ -14,15 +13,18 @@ interface Change {
 
 /** Only edit a plain, numbered caption attached to a standalone image. */
 export function adjacentImageCaption(source: string, ref: MarkdownImageReference) {
+  const line = source.lastIndexOf('\n', ref.tokenStart - 1) + 1
+  if (line && source.slice(source.lastIndexOf('\n',line-2)+1,line).trim()) return
   if (source.slice(source.lastIndexOf('\n', ref.tokenStart - 1) + 1, ref.tokenStart).trim()) return
-  const match = /^[ \t]*\r?\n(?:[ \t]*\r?\n)?((?:图|Figure)[ \t]*[A-Z0-9]+(?:[.-]\d+)*[ \t]+)([^\r\n]+)(?=\r?\n(?:[ \t]*\r?\n|$)|$)/i.exec(source.slice(ref.tokenEnd))
-  if (!match || /[<>`*_\\[\]]/.test(match[2]) || !parseCaptionLine('figure', match[1] + match[2])) return
-  return { start: ref.tokenEnd + match[0].length - match[2].length, before: match[2], label: match[1] }
+  const match = /^[ \t]*\r?\n[ \t]*\r?\n((?:图|Figure)[ \t]*[A-Z0-9]+(?:[.-]\d+)*)([ \t]*)([^\r\n]*)(?=\r?\n(?:[ \t]*\r?\n|$)|$)/i.exec(source.slice(ref.tokenEnd))
+  if (!match || (!match[2] && match[3]) || /[<>`]|!\[|\]\(|\]\[/.test(match[3]) ||
+    !parseCaptionLine('figure', match[1] + match[2] + match[3])) return
+  return { start: ref.tokenEnd + match[0].length - match[3].length, before: match[3], label: match[1]+match[2] }
 }
 
 export function imageAt(img: HTMLImageElement, source: string, file: string) {
   const refs = parseMarkdownImageReferences(source, file)
-  const images = Array.from(document.querySelectorAll('#write .md-image img'))
+  const images = Array.from(document.querySelectorAll('#write .md-image img,#write .md-htmlblock img'))
   const ref = refs[images.indexOf(img)]
   const src = img.closest('.md-image')?.getAttribute('data-src') || img.getAttribute('src')
   if (!src || !ref || refs.length !== images.length || (src !== ref.resolved.decoded && src !== ref.rawDestination))
@@ -44,12 +46,17 @@ function attribute(tag: string, name: string, value: string | null) {
 export function editImage(source: string, ref: MarkdownImageReference, patch: Change) {
   const before = source.slice(ref.tokenStart, ref.tokenEnd)
   const patches = []
-  if (patch.caption !== undefined) {
+  if (!Object.keys(patch).length) return source
+  if (patch.alt !== undefined) {
     const caption = adjacentImageCaption(source, ref)
-    if (!caption || !patch.caption.trim() || /[\r\n<>]/.test(patch.caption)) throw Error('请检查图名及其位置')
-    patches.push({ start: caption.start, before: caption.before, after: patch.caption.trim() })
+    if (caption) {
+      const name = patch.alt.trim()
+      if (/[<>`]|!\[|\]\(|\]\[/.test(name)) throw Error('请使用纯文本图片名称')
+      const gap = caption.label.slice(caption.label.trimEnd().length)
+      patches.push({ start: caption.start-gap.length, before: gap+caption.before, after: name ? (gap || ' ')+name : '' })
+      patch = {...patch, alt:name}
+    }
   }
-  if (!Object.keys(patch).some(key => key !== 'caption')) return applySourcePatches(source, patches)
   if (patch.src != null && (!patch.src || /[\r\n<>"]/.test(patch.src) ||
     (/^[a-z][\w+.-]*:/i.test(patch.src) && !/^(?:https?:\/\/|[a-z]:[\\/])/i.test(patch.src)))) throw Error('请指定图片路径或 HTTP(S) 链接')
   if (patch.alt != null && /[\r\n]/.test(patch.alt)) throw Error('替代文字不能换行')
@@ -60,8 +67,10 @@ export function editImage(source: string, ref: MarkdownImageReference, patch: Ch
   if (ref.syntax !== 'html-img' && !layout && !patch.src) {
     if (!/^!\[(?:\\.|[^\[\]\\])*\]/.test(before)) throw Error('请在源码中编辑复杂替代文字')
     after = before.replace(/^!\[(?:\\.|[^\[\]\\])*\]/, () => `![${patch.alt!.replace(/[[\]\\]/g, '\\$&')}]`)
-    if (ref.syntax === 'markdown-reference' && (before === `![${ref.altText}]` || before === `![${ref.altText}][]`))
-      after = (before.endsWith('][]') ? after.slice(0,-2) : after) + `[${ref.altText}]`
+    if (ref.syntax === 'markdown-reference') {
+      const implicit = /^!\[((?:\\.|[^\[\]\\])*)\](?:\[\])?$/.exec(before)
+      if (implicit) after = (before.endsWith('][]') ? after.slice(0,-2) : after) + `[${implicit[1]}]`
+    }
   } else {
     if (ref.syntax !== 'html-img') {
       const indirect = ref.syntax === 'markdown-reference'
@@ -120,13 +129,15 @@ export function bindImageGrip(begin: (img: HTMLImageElement) => (width: string) 
     ghost.hidden = grip.hidden = true
     grip.onpointermove = grip.onpointerup = null
   }
-  function hover(e: PointerEvent) {
+  // A plain click selects the preview. Alt-click, links and source mode stay native.
+  function select(e: PointerEvent) {
     if (dragging || e.target === grip) return
     const target = e.target
-    if (!(target instanceof HTMLImageElement) || !target.matches('#write .md-image img') ||
+    if (e.button!==0 || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !(target instanceof HTMLImageElement) || target.closest('a,.md-expand') || !target.matches('#write .md-image img') ||
         !target.naturalWidth || locked() || document.querySelector('dialog[open]')) return clear()
     const rect = target.getBoundingClientRect()
     if (rect.width < 16 || rect.height < 16) return clear()
+    e.preventDefault()
     image = target
     const right = target.style.marginLeft === 'auto' && target.style.marginRight !== 'auto'
     grip.style.left = `${(right ? rect.left : rect.right) - 7}px`
@@ -172,13 +183,22 @@ export function bindImageGrip(begin: (img: HTMLImageElement) => (width: string) 
   }
   grip.onpointercancel = grip.onlostpointercapture = clear
   const escape = (e: KeyboardEvent) => { if (e.key === 'Escape') clear() }
-  document.addEventListener('pointerover', hover, true)
+  const previewClick = (e:MouseEvent) => {
+    if (!image || e.target!==image || e.button!==0 || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !e.detail) return
+    e.preventDefault()
+    e.stopPropagation()
+  }
+  document.addEventListener('pointerdown', select, true)
+  document.addEventListener('mousedown', previewClick, true)
+  document.addEventListener('click', previewClick, true)
   document.addEventListener('scroll', clear, true)
   window.addEventListener('blur', clear)
   window.addEventListener('resize', clear)
   window.addEventListener('keydown', escape, true)
   return () => {
-    document.removeEventListener('pointerover', hover, true)
+    document.removeEventListener('pointerdown', select, true)
+    document.removeEventListener('mousedown', previewClick, true)
+    document.removeEventListener('click', previewClick, true)
     document.removeEventListener('scroll', clear, true)
     window.removeEventListener('blur', clear)
     window.removeEventListener('resize', clear)
@@ -189,7 +209,7 @@ export function bindImageGrip(begin: (img: HTMLImageElement) => (width: string) 
   }
 }
 
-export function imageProperties(img: HTMLImageElement, ref: MarkdownImageReference, commit: (patch: Change, current: () => boolean) => Promise<void>, caption?: string) {
+export function imageProperties(img: HTMLImageElement, ref: MarkdownImageReference, commit: (patch: Change, current: () => boolean) => Promise<void>, caption?: ReturnType<typeof adjacentImageCaption>, bytes?: number) {
   const dialog = document.createElement('dialog')
   dialog.className = 'inkchapter-layout-dialog'
   dialog.innerHTML = `<form><h3>图片属性</h3>
@@ -198,8 +218,9 @@ export function imageProperties(img: HTMLImageElement, ref: MarkdownImageReferen
     <label>等比缩放<input type="range" min="1" max="100" name="scale"></label>
     <label>对齐<select name="align"><option value="">默认</option><option value="left">左</option><option value="center">居中</option><option value="right">右</option></select></label>
     <label>边框<input name="border" type="checkbox"></label>
-    <label>替代文字<input name="alt"></label>
-    <label>图名<input name="caption"></label>
+    <label>图片名称<input name="alt"></label>
+    <div class="image-name-preview"></div><div class="image-name-actions"></div>
+    <details><summary>资源信息</summary><div style="overflow-wrap:anywhere"></div></details>
     <label>替换图片<input name="src" placeholder="新路径或 URL"></label>
     <output></output><footer><button type="reset">恢复默认排版</button><button type="button">取消</button><button type="submit">应用</button></footer></form>`
   const form = dialog.querySelector('form')!
@@ -213,12 +234,36 @@ export function imageProperties(img: HTMLImageElement, ref: MarkdownImageReferen
   const frame = document.createElement('div')
   frame.append(preview)
   form.querySelector('h3')!.after(frame)
-  if (caption === undefined) field('caption').parentElement!.remove()
-  else {
-    field('caption').value = caption
-    field('caption').oninput = () => { patch.caption = field('caption').value }
+  const name = field('alt')
+  name.value = ref.altText
+  const details = form.querySelector('details div')!
+  const raw = ref.rawDestination
+  const data = /^data:([^;,]+);base64,/i.exec(raw)
+  const length = data ? Math.floor((raw.length-data[0].length)*.75)-(raw.endsWith('==')?2:raw.endsWith('=')?1:0) : bytes
+  const info = data ? `内嵌 · ${data[1]}` : /^https?:/i.test(raw) ? '远程图片' : '本地图片'
+  details.textContent = [info, `${img.naturalWidth} × ${img.naturalHeight} px`,
+    img.naturalHeight ? (img.naturalWidth/img.naturalHeight).toFixed(2)+':1' : '',
+    length == null ? '' : `${length} 字节`, data ? '' : raw].filter(Boolean).join(' · ')
+  const actions = form.querySelector('.image-name-actions')!
+  const projected = img.closest('p')?.nextElementSibling?.getAttribute('data-inkchapter-caption-label')
+  const label = caption?.label.trim() || projected?.match(/^(?:图|Figure)\s*[\dA-Z.-]+/i)?.[0]
+  const showName = () => {
+    form.querySelector('.image-name-preview')!.textContent = label ? `${label} ${name.value.trim()}` : ''
   }
-  field('alt').value = ref.altText
+  const choice = (text:string, value:string) => {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.textContent = text
+    button.onclick = () => { name.value = patch.alt = value; showName() }
+    actions.append(button)
+  }
+  if (caption && caption.before.trim() !== ref.altText.trim()) {
+    actions.textContent = `名称不一致。已有题注：${caption.before || '（空）'}。`
+    choice('使用引用名称', ref.altText)
+    choice('使用已有题注', caption.before)
+  }
+  choice('清除图片名称', '')
+  showName()
   const attrWidth = img.getAttribute('width') ?? ''
   field('width').value = img.style.width || (/^\d+$/.test(attrWidth) ? `${attrWidth}px` : attrWidth)
   field('border').checked = !!img.style.border
@@ -256,7 +301,7 @@ export function imageProperties(img: HTMLImageElement, ref: MarkdownImageReferen
   field('scale').oninput = () => width(field('scale').value + '%')
   field('border').onchange = () => { patch.border = field('border').checked; paint() }
   field('align').onchange = () => { patch.align = field('align').value; paint() }
-  field('alt').oninput = () => { patch.alt = field('alt').value }
+  field('alt').oninput = () => { patch.alt = field('alt').value; showName() }
   form.onreset = e => {
     e.preventDefault()
     width('')
@@ -281,4 +326,32 @@ export function imageProperties(img: HTMLImageElement, ref: MarkdownImageReferen
   document.body.append(dialog)
   dialog.showModal()
   return () => dialog.remove()
+}
+
+/** Only a single native edit of an already consistent pair can determine direction. */
+export function pairedImageEdit(before:string, after:string, file:string) {
+  if (before===after || !before.includes('图') && !before.includes('Figure')) return
+  let at=0
+  while (at<before.length && before[at]===after[at]) at++
+  const previous=parseMarkdownImageReferences(before,file)
+  const current=parseMarkdownImageReferences(after,file)
+  if (previous.length!==current.length) return
+  for (const [i,ref] of previous.entries()) {
+    if (ref.tokenStart>at) return
+    const old=adjacentImageCaption(before,ref)
+    if (!old || at>old.start+old.before.length || old.before!==ref.altText) continue
+    const next=current[i]
+    const cap=adjacentImageCaption(after,next)
+    if (!cap || next.tokenStart!==ref.tokenStart || next.rawDestination!==ref.rawDestination || next.syntax!==ref.syntax ||
+        cap.label.trim()!==old.label.trim()) return
+    if (cap.before===next.altText) return
+    if (old.before===cap.before && next.altText!==ref.altText) {
+      const expected=editImage(before,ref,{alt:next.altText})
+      if (before.slice(ref.tokenEnd)===after.slice(next.tokenEnd) && expected.startsWith(after.slice(0,next.tokenEnd))) return expected
+    } else if (next.altText===ref.altText && before.slice(0,old.start)===after.slice(0,cap.start) &&
+        before.slice(old.start+old.before.length)===after.slice(cap.start+cap.before.length)) {
+      return editImage(after,next,{alt:cap.before})
+    }
+    return
+  }
 }

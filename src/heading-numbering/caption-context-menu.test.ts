@@ -126,7 +126,7 @@ describe('captionMenuLabels', () => {
   })
 
   it('returns figure labels', () => {
-    expect(captionMenuLabels('figure')).toEqual({ set: '设置图名…', edit: '编辑图名…', clear: '清除图名' })
+    expect(captionMenuLabels('figure')).toEqual({ set: '设置图名…', edit: '编辑图名…', clear: '清除图片名称' })
   })
 
   it('returns code labels', () => {
@@ -263,7 +263,7 @@ describe('CaptionContextMenu', () => {
       const menuEl = document.querySelector('.inkchapter-caption-menu')
       expect(menuEl).not.toBeNull()
       expect(menuEl!.textContent).toContain('编辑图名')
-      expect(menuEl!.textContent).toContain('清除图名')
+      expect(menuEl!.textContent).toContain('清除图片名称')
     } finally {
       dispose()
       menu.dispose()

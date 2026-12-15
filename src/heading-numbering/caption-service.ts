@@ -210,6 +210,7 @@ export interface CaptionServiceContext {
   getActiveFilePath?: () => string | null
   getDocumentKey?: () => string | null
   getEditorRoot?: () => HTMLElement | null
+  renameFigure?: (root: HTMLElement, name: string) => void
   getMarkdown?: () => string
   /**
    * R61 — source caption names already present in the Markdown (table/code),
@@ -1911,6 +1912,10 @@ export class CaptionService {
    * the image path is never touched.
    */
   private writeFigureAlt(target: CaptionTarget, newAlt: string): void {
+    if (this.ctx.renameFigure) {
+      this.ctx.renameFigure(target.root, newAlt)
+      return
+    }
     const oldAlt = target.alt ?? ''
     const src = target.src ?? ''
     const getMarkdown = this.ctx.getMarkdown
@@ -2559,7 +2564,7 @@ export class CaptionService {
       else if (!target.root.isConnected) { decision = 'SKIP'; reason = 'TARGET_DISCONNECTED' }
       // R73 — an existing source caption paragraph is already visible; a second
       // decoration would duplicate it. The source line remains authoritative.
-      else if (this.hasSourceCaptionLine(type, ordinal)) { decision = 'SKIP'; reason = 'SOURCE_CAPTION_PRESENT' }
+      else if (this.hasSourceCaptionLine(type, ordinal) || this.adapter.hasHtmlTableCaption(target)) { decision = 'SKIP'; reason = 'SOURCE_CAPTION_PRESENT' }
       else { decision = 'RENDER'; reason = 'ENABLED_LIVE_TARGET' }
 
       // Phase 7R.3.9: per-target success detail is VERBOSE-ONLY (large documents
@@ -2953,7 +2958,7 @@ export class CaptionService {
       // second node, but it must share the SAME typography as a generated one.
       this.adapter.decorateSourceCaptions(
         numberingTargets
-          .filter(t => this.hasSourceCaptionLine(t.type, t.ordinal))
+          .filter(t => this.hasSourceCaptionLine(t.type, t.ordinal) || this.adapter.hasHtmlTableCaption(t))
           .map(t => ({ target: t, position: resolveCaptionTypeSettings(this.captionSettings, t.type).position })),
         disabledTypes,
       )

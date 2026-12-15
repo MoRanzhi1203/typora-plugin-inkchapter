@@ -97,6 +97,7 @@ export type ImageAssetMenuDestination = 'project' | 'library' | 'offline' | 'cus
 
 /** 图片资产扩展动作（图名 + 下载）；缺省时保持原有复制菜单。 */
 export interface ContentBlockToolbarImageAssetActions {
+  properties?: (img: HTMLImageElement) => void
   /** 当前图片是否已有图名；null 表示无法解析。 */
   getFigureNameState?: (img: HTMLImageElement) => { named: boolean } | null
   /** 打开图名设置/编辑/清除；返回 false 表示目标不可用。 */
@@ -385,6 +386,26 @@ export class ContentBlockToolbarController {
     this.imageBtn.setAttribute('aria-label', '复制图片')
     this.imageBtn.setAttribute('title', '复制图片')
     this.imageBtn.innerHTML = iconSvg('copy', `${CONTENT_TOOLBAR_CLASS}__icon`)
+    if (this.opts.imageAssetActions?.properties) {
+      const edit = doc.createElement('button')
+      edit.type = 'button'
+      edit.className = `${CONTENT_TOOLBAR_CLASS}__btn`
+      edit.setAttribute('data-action','image-properties')
+      edit.setAttribute('aria-label','图片宽度、对齐与名称')
+      edit.title = '图片宽度、对齐与名称 · Alt+单击图片编辑源码'
+      edit.textContent = '↔'
+      this.bindButtonFocusGuard(edit)
+      edit.addEventListener('click', ev => {
+        ev.preventDefault()
+        ev.stopPropagation()
+        const img = this.imageTarget?.element
+        if (img instanceof HTMLImageElement && img.isConnected && this.boundRoot?.contains(img)) {
+          this.closeImageMenu()
+          this.opts.imageAssetActions?.properties?.(img)
+        }
+      })
+      this.imageBar.appendChild(edit)
+    }
     this.imageBar.appendChild(this.imageBtn)
     this.bindButtonFocusGuard(this.imageBtn)
     this.imageBtn.addEventListener('click', (ev) => {
@@ -2074,7 +2095,7 @@ export class ContentBlockToolbarController {
         addItem('编辑图名…', async () => {
           if (!assetActions.requestFigureName!(img, 'edit')) this.showImageFeedback('error', '无法定位当前图片的图名')
         })
-        addItem('清除图名', async () => {
+        addItem('清除图片名称', async () => {
           if (!assetActions.requestFigureName!(img, 'clear')) this.showImageFeedback('error', '当前图片没有可清除的图名')
         })
       } else {

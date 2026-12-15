@@ -4,6 +4,7 @@ export const chineseSizes = {
 }
 
 export const academic = {
+  editorMode:'native', exportMode:'professional',
   eastAsia:'仿宋', latin:'Times New Roman', heading:'黑体', size:chineseSizes.小四,
   line:1.5, indent:2, color:'#000000',
   tableStyle:'grid', tableMode:'auto', tablePercent:75, tablePoints:300,
@@ -15,6 +16,8 @@ export function typography(...layers: Partial<Typography>[]) {
   const out = { ...academic }
   for (const layer of layers) {
     if (!layer) continue
+    if (layer.editorMode === 'native' || layer.editorMode === 'professional') out.editorMode = layer.editorMode
+    if (layer.exportMode === 'native' || layer.exportMode === 'professional' || layer.exportMode === 'inherit') out.exportMode = layer.exportMode
     for (const field of ['latin','eastAsia','heading'] as const) {
       const name = layer[field]
       if (typeof name === 'string' && /^[\p{L}\p{N} ._-]{1,80}$/u.test(name) && name.trim()) out[field] = name.trim()
@@ -136,7 +139,7 @@ function tableCss(t:Typography, root:string, editing:boolean) {
     t.tableMode==='fixed'?`${t.tablePoints}pt`:`${t.tablePercent}%`
   const theme=editing
   const ink=theme?'currentColor':t.color
-  return `${root} table:not([width]):not([style*="width"]){width:${width}}
+  return `${editing ? '' : `${root} table:not([width]):not([style*="width"]){width:${width}}`}
     ${root} table{border-collapse:collapse;table-layout:auto;line-height:${t.cellLine};
       font-family:"${t.latin}","${t.eastAsia}",serif;font-size:${t.cellSize}pt;
       border:${grid?'.5pt solid '+ink:'0'};${academic?`border-block:1.5pt solid ${ink};`:''}}

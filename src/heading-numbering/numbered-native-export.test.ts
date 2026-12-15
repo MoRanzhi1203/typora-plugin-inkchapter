@@ -92,3 +92,13 @@ describe('numbered native export', () => {
     expect(numberNativeBlocks(stale, plan)).toBe(stale)
   })
 })
+
+it('restores only an unambiguous, validated HTML image paragraph, retaining text order',()=>{
+  const input='Pandoc (Meta {})\n [Para [Str " (a)  (b)"]]'
+  const plan={headings:[],fences:[],imageData:()=> 'data:image/png;base64,AAAA',
+    imageParagraphs:['<p><img src="a.png" alt="A"> (a) <img src="b.jpg" alt="B"> (b)</p>']}
+  const doc = new JSDOM().window.document
+  expect(numberNativeBlocks(input,plan,doc)).toMatch(/Image .*a\.png.*\(a\).*Image .*b\.jpg.*\(b\)/)
+  expect(numberNativeBlocks(input,{...plan,imageData:()=>undefined},doc)).toBe(input)
+  expect(numberNativeBlocks(input,{...plan,imageParagraphs:plan.imageParagraphs.concat(plan.imageParagraphs)},doc)).toBe(input)
+})

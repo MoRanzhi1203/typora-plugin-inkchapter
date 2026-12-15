@@ -40,7 +40,8 @@ export function exportNumbers(markdown: string, { headingPlan, objectPlan }: Mat
   const captions = (kind: 'figure' | 'table') => objectPlan.objects.filter(o => o.kind === kind).map(binding)
   const htmlTables = typeof document !== 'undefined' && /<table\b/i.test(markdown)
     ? htmlTableBindings(markdown,document) : []
-  return { headings, fences, formulas, figures: captions('figure'), tables: captions('table'), htmlTables, columns:markdownColumns(markdown,objectPlan), styled: true }
+  const imageParagraphs = markdown.match(/^ {0,3}<p(?:[ \t][^>]*)?>[^\r\n]*<img\b[^\r\n]*<\/p>[ \t]*$/gim) ?? []
+  return { imageParagraphs, headings, fences, formulas, figures: captions('figure'), tables: captions('table'), htmlTables, columns:markdownColumns(markdown,objectPlan), styled: true }
 }
 type Numbers = ReturnType<typeof exportNumbers>
 type Binding = { caption: string | null; below: boolean; existing?: boolean }
@@ -48,6 +49,7 @@ export type ExportNumbers = Pick<Numbers, 'headings'> & Partial<Pick<Numbers, 'f
   figures?: Binding[]; tables?: Binding[]; fences: (Binding & { body: string })[]
   typography?: Typography; title?: boolean
   htmlTables?: ReturnType<typeof htmlTableBindings>
+  imageParagraphs?: string[]
   imageData?: (src:string)=>string | undefined
   columns?:string[][]
 }
@@ -280,6 +282,7 @@ export function numberHtmlFragment(doc: Document, html: string, plan: ExportNumb
   })
   root.querySelectorAll('[data-inkchapter-toolbar],button[class*="inkchapter-"],.inkchapter-content-block-toolbar').forEach(el => el.remove())
   root.querySelectorAll('*').forEach(el => {
+    if (el.hasAttribute('style')) (el as HTMLElement).style?.removeProperty('--ic-table-gap')
     for (const name of el.getAttributeNames()) if (name.startsWith('data-inkchapter-')) el.removeAttribute(name)
     for (const name of Array.from(el.classList)) if (name.startsWith('inkchapter-')) el.classList.remove(name)
   })
@@ -325,8 +328,44 @@ export function numberHtmlFragment(doc: Document, html: string, plan: ExportNumb
   return template.innerHTML
 }
 
+// Typora flattens raw HTML paragraphs to a single Str and drops their images.
+// Only restore a unique, unchanged text projection with validated resources.
+function restoreImageParagraphs(parts:string[], plan:ExportNumbers, doc?:Document) {
+  if (!plan.imageParagraphs?.length || !plan.imageData || !doc) return
+  const candidates = new Map<string,Element | null>()
+  for (const raw of plan.imageParagraphs) {
+    const template=doc.createElement('template')
+    template.innerHTML=raw.trim()
+    const p=template.content.firstElementChild
+    if (template.content.childElementCount!==1 || p?.tagName!=='P' || !p.querySelector('img')) continue
+    const key=p.textContent ?? ''
+    candidates.set(key,candidates.has(key) ? null : p)
+  }
+  for (const [text,p] of candidates) {
+    if (!p || !text.trim()) continue
+    const original=`Para [Str ${JSON.stringify(text)}]`
+    const matches=parts.flatMap((s,i)=>s.slice(1)===(original+(i===parts.length-1?']':''))?[i]:[])
+    if (matches.length!==1) continue
+    const inlines:string[]=[]
+    for (const node of Array.from(p.childNodes)) {
+      if (node.nodeType===3) { inlines.push(`Str ${JSON.stringify(node.textContent)}`); continue }
+      if (node.nodeName!=='IMG') break
+      const image=node as HTMLImageElement
+      const src=image.getAttribute('src') ?? ''
+      if (!src || /^(?:[a-z]+:|[/\\])/i.test(src) || !plan.imageData(src)) break
+      const width=image.getAttribute('width') ?? ''
+      const attrs=/^[1-9]\d{0,3}$/.test(width) ? `[("width","${width}px")]` : '[]'
+      inlines.push(`Image ("",[],${attrs}) [Str ${JSON.stringify(image.alt)}] (${JSON.stringify(src)},"")`)
+    }
+    if (inlines.length===p.childNodes.length) {
+      const index=matches[0]
+      parts[index]=parts[index][0]+`Para [${inlines.join(', ')}]`+(index===parts.length-1?']':'')
+    }
+  }
+}
+
 /** Typora separates top-level Pandoc blocks with a newline and comma. */
-export function numberNativeBlocks(native: string, plan: ExportNumbers): string {
+export function numberNativeBlocks(native: string, plan: ExportNumbers, doc = globalThis.document): string {
   if (!native.startsWith('Pandoc (Meta ')) return native
   // Pandoc's writer separates top-level blocks at column two. Keep nested
   // table cells and code strings opaque; do not guess when counts differ.
@@ -370,6 +409,7 @@ export function numberNativeBlocks(native: string, plan: ExportNumbers): string 
   insert(/^[\[,](?:(?:Para|Plain) \[Image |Figure )/, plan.figures, 'figure')
   insert(/^[\[,]Table /, plan.tables, 'table')
   insert(/^[\[,]CodeBlock /, plan.fences, 'code')
+  restoreImageParagraphs(parts, plan, doc)
   if (plan.htmlTables?.length) restoreHtmlTables(parts,plan.htmlTables)
   native = parts.join('\n ')
   const header = /^( [\[,])Header ([1-6]) \("(?:[^"\\]|\\.)*", \[\], \[\]\) \[/gm

@@ -31,3 +31,12 @@ it('uses a single weight per semantic heading, including a numbered H1',()=>{
     expect(css).not.toMatch(/\b(?:strong|em)\s*\{/)
   }
 })
+
+it('keeps all six mode combinations independent of the native editor table width',()=>{
+  for (const editorMode of ['native','professional']) for (const exportMode of ['inherit','native','professional']) {
+    const result=typography({editorMode,exportMode,tableMode:'fixed'})
+    expect(result).toMatchObject({editorMode,exportMode})
+    expect(documentCss(result,'#write',true,true)).not.toContain('width:300pt')
+    expect(documentCss(result,'#write',true)).toContain('width:300pt')
+  }
+})
