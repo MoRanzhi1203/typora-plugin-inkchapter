@@ -132,6 +132,11 @@ class LibraryPage extends SettingTab {
 }
 
 export const activate: PackageFeature = (host, scope) => {
+  scope.provide('library.folder', () => {
+    const config = host.settings.get('image')?.globalLibrary
+    if (scope.signal.aborted || !config || !['archive', 'index'].includes(config.mode)) return
+    return config.root
+  })
   const view = new LibraryPage(host, scope)
   scope.own(host.home.addPage({ id: 'library', title: view.name, view }))
 }

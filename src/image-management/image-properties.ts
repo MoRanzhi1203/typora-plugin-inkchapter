@@ -1,5 +1,5 @@
 import { applySourcePatches } from '../infrastructure/document-source-transaction'
-import { parseCaptionLine } from '../heading-numbering/object-number-persistence'
+import { parseCaptionLine } from '../heading-numbering/caption-line'
 import { parseMarkdownImageReferences, type MarkdownImageReference } from './image-asset-model'
 import { referenceTitle, detachedImageToken } from './image-reference-rewrite'
 

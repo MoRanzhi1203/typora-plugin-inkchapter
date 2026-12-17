@@ -1,6 +1,6 @@
 import { bindForeground, dismissDialog, installHints } from './utils/ui-interaction'
 import { isRuntimeAuditConsoleRequested } from './core/audit-console'
-import type { ImageEditSession } from './document-utilities/image-edit-surface'
+import { beginImageEdit, bindPairedNames } from './modules/image-selection'
 import { bindTableCaptionGap } from './heading-numbering/caption-dom-adapter'
 import './style.scss'
 import { writeNumberedCopy } from './infrastructure/exclusive-export'
@@ -8,7 +8,7 @@ import type { SourceLease, SourcePatch } from './infrastructure/document-source-
 import { SourceSession, inkchapterRendererId } from './modules/source-session'
 import { migrateLegacyIndentMarkers } from './heading-numbering/paragraph-layout-store'
 import { bindInlineFiles, imageInsertionPoint, inlineFileTokens, convertImageReferences, insertedLocalImages, inspectImageBytes, validateImageData, type InlineOperation } from './image-management/image-inline'
-import { pairedImageEdit, adjacentImageCaption, editImage, imageAt, readImageLayout } from './image-management/image-properties'
+import { editImage, imageAt } from './image-management/image-properties'
 import { buildImageReferencePanel, type ImageSelection } from './image-management/document-image-list'
 import { parseMarkdownImageReferences } from './image-management/image-asset-model'
 import { legacyTag } from './heading-numbering/object-number-persistence'
@@ -179,12 +179,7 @@ import { resolveModifiedState } from './file-transfer/file-transfer-policy'
 import { FileTreeDragAdapter } from './file-transfer/file-tree-drag-adapter'
 import { NativeDragBridge, type ElectronRendererLike } from './file-transfer/native-drag-bridge'
 import { imageCopyFailureText } from './document-utilities/content-block-toolbar-controller'
-import { createContentBlockClipboard, type ElectronLike } from './infrastructure/content-block-clipboard'
-import {
-  isAnimatedGif,
-  planImageCopy,
-  resolveImageResource,
-} from './image-management/content-block-image-resource'
+import { imageClipboard } from './modules/image-clipboard'
 import type { EmptyWorkspaceSurfaceFacts } from './document-utilities/document-empty-workspace-controller'
 import { describeFixCapability } from './document-utilities/document-diagnostic-fix-v2'
 
@@ -590,7 +585,7 @@ export default class extends Plugin<InkChapterSettings> {
   }
 
   /** V5.1 — 当前文档图片摘要（文档管理中心面板；只读，不创建目录）。 */
-  private buildDocumentHubImageSummary(copyImage: ReturnType<typeof createContentBlockClipboard>['copyImage']): DocumentHubImageSummary | null {
+  private buildDocumentHubImageSummary(copyImage: ReturnType<typeof imageClipboard>['copyImage']): DocumentHubImageSummary | null {
     const settings = this.imageSettingsForEditor()
     if (!settings.enabled || this.source.binding().mismatch) return null
     const projectDirectory = resolveImagePlacement(this.app.workspace.activeFile ?? null, settings)
@@ -978,7 +973,7 @@ export default class extends Plugin<InkChapterSettings> {
     try { return utilities.host.isSourceLocked() } catch { return true }
   }
 
-  private documentImageList(copyImage: ReturnType<typeof createContentBlockClipboard>['copyImage']): HTMLElement | undefined {
+  private documentImageList(copyImage: ReturnType<typeof imageClipboard>['copyImage']): HTMLElement | undefined {
     try {
       const old = this.imageList
       const locked = this.isSourceWriteBlocked()
@@ -1206,101 +1201,27 @@ export default class extends Plugin<InkChapterSettings> {
     }
   }
 
-  private beginImageEdit(img: HTMLImageElement): ImageEditSession {
-    const lease = this.source.lease(), file = lease.key
-    if (!path.isAbsolute(file) || !this.source.isCurrent(lease)) throw Error('请先保存当前文档')
-    const ref = imageAt(img, lease.markdown, file)
-    const layout = readImageLayout(lease.markdown, ref)
-    const caption = adjacentImageCaption(lease.markdown, ref)?.before
-    const bound = img.closest('.md-image')
-    const destination = () => bound?.getAttribute('data-src') || img.getAttribute('src')
-    const original = destination()
-    const current = () => !this.source.disposed && img.isConnected && destination() === original &&
-      lease.generation === this.source.generation && lease.revision === this.source.revision &&
-      !this.source.binding().mismatch && this.source.binding().editorPath === file
-    const writable = () => current() && !this.source.composing && !this.isSourceWriteBlocked()
-    const check = () => {
-      if (!current() || !this.source.isCurrent(lease) || imageAt(img,lease.markdown,file).referenceId !== ref.referenceId)
-        throw Error('文档或图片已变化，请重新选择')
-    }
-    const {fsPath, remoteUrl, kind} = ref.resolved
-    const inline = kind === 'data'
-    const libraryRoot = () => {
-      const library = this.imageSettingsForEditor().globalLibrary
-      return library.mode !== 'off' && path.isAbsolute(library.root) ? library.root : undefined
-    }
-    const conversions: ImageEditSession['conversions'] = []
-    const offer = (label: string, action: InlineOperation | 'copy') => conversions.push({label,run:()=>{
-      check()
-      void this.convertImages(action,img)
-    }})
-    if (inline) offer('提取至图库…','extract')
-    if (fsPath) {
-      offer('内嵌至 Markdown','embed')
-      offer('复制内嵌 Markdown','copy')
-      if (kind === 'local-absolute') offer('转为相对路径','relative')
-      else offer('转为绝对路径','absolute')
-      if (resolveImagePlacement(file,this.imageSettingsForEditor())) offer('迁移至当前图库…','migrate')
-    }
-    const stat = () => {
-      if (fsPath) try { const st = fs.statSync(fsPath); if (st.isFile()) return st } catch { /* missing file */ }
-    }
-    return {
-      layout, name:ref.altText, caption, current, writable, conversions,
-      markdown:lease.markdown.slice(ref.tokenStart,ref.tokenEnd),
-      resource: () => {
-        const st = stat(), root = libraryRoot()
-        const relative = root && fsPath ? path.relative(root,fsPath) : ''
-        const library = !!st && !!relative && !relative.startsWith('..') && !path.isAbsolute(relative)
-        const raw = ref.resolved.decoded
-        const data = inline ? /^data:([^;,]+);base64,/i.exec(raw) : null
-        const length = data ? Math.floor((raw.length-data[0].length)*.75)-(raw.endsWith('==')?2:raw.endsWith('=')?1:0) : st?.size
-        let location = fsPath || undefined
-        if (remoteUrl) try { location = new URL(remoteUrl).origin } catch { /* Never echo a signed URL. */ }
-        const format = data?.[1] || (fsPath ? path.extname(fsPath).slice(1).toUpperCase() : '')
-        const lines = [ref.altText, inline?'Base64 内嵌':remoteUrl?'远端图片':library?'集中图库':fsPath?'本地图片':'未知来源',
-          [format,img.naturalWidth ? img.naturalWidth+' × '+img.naturalHeight+' px' : ''].filter(Boolean).join(' · '),
-          length != null ? length.toLocaleString()+' 字节' : fsPath?'文件不可用':''].filter(Boolean)
-        return {lines,location,local:!!st,library,canPickLibrary:!!root}
+  private beginImageEdit(img: HTMLImageElement) {
+    return beginImageEdit(this.source, img, {
+      active: () => !this.source.disposed,
+      libraryRoot: () => {
+        const library = this.imageSettingsForEditor().globalLibrary
+        return library.mode !== 'off' && path.isAbsolute(library.root) ? library.root : undefined
       },
-      reveal: () => {
-        check()
-        if (!fsPath || !stat()) throw Error('图片文件不存在')
-        require('child_process').execFile('explorer.exe',['/select,',fsPath],{windowsHide:true})
-      },
-      pick: async library => {
-        check()
-        const initialDirectory = library ? libraryRoot() : path.dirname(file)
-        if (!initialDirectory || !writable()) return null
-        const picked = await pickImageFileNative({description:'仅替换当前图片引用',initialDirectory})
-        if (!picked || !current()) return null
-        const relative = path.relative(path.dirname(file),picked)
-        return (path.isAbsolute(relative) ? picked : relative).replace(/\\/g,'/')
-      },
-      commit: async (patch,active) => {
-        if (!active() || !writable()) throw Error('图片不可编辑')
-        check()
-        const local = patch.src && !/^https?:\/\//i.test(patch.src)
-        const next = editImage(lease.markdown,ref,local ? {...patch,src:patch.src!.replace(/\\/g,'/').replace(/[%#?]/g,c=>encodeURIComponent(c))} : patch)
-        if (next === lease.markdown) return
-        if (patch.src) {
-          const probe = new Image()
-          if (/^https?:\/\//i.test(patch.src)) {
-            const url = new URL(patch.src)
-            if (url.username || url.password) throw Error('请使用不含登录信息的图片链接')
-            probe.referrerPolicy = 'no-referrer'; probe.src = url.href
-          } else {
-            const location = path.resolve(path.dirname(file), patch.src)
-            if (!fs.statSync(location,{throwIfNoEntry:false})?.isFile()) throw Error('替换文件不存在')
-            probe.src = require('url').pathToFileURL(location).href
-          }
-          try { await probe.decode() } catch { throw Error('替换图片无法读取，已保留原引用') }
-          if (!active() || !writable()) throw Error('图片选择已失效')
-          check()
+      conversions: ({ inline, local, absolute, file }) => {
+        const choices: { label: string; run(): void }[] = []
+        const offer = (label: string, action: InlineOperation | 'copy') => choices.push({ label, run: () => { void this.convertImages(action, img) } })
+        if (inline) offer('提取至图库…','extract')
+        if (local) {
+          offer('内嵌至 Markdown','embed')
+          offer('复制内嵌 Markdown','copy')
+          if (absolute) offer('转为相对路径','relative')
+          else offer('转为绝对路径','absolute')
+          if (resolveImagePlacement(file,this.imageSettingsForEditor())) offer('迁移至当前图库…','migrate')
         }
-        this.source.commit(next,'image',lease)
+        return choices
       },
-    }
+    })
   }
 
   private async downloadImageFromContextMenu(img: HTMLImageElement): Promise<void> {
@@ -2668,51 +2589,7 @@ export default class extends Plugin<InkChapterSettings> {
       this.captionService = new CaptionService(captionCtx)
       this.captionService.start()
       this.register(bindTableCaptionGap())
-      // Never infer direction from opening, saving, undo or a workspace notification.
-      let pendingName: { file:string; text:string } | undefined
-      const captureName = (event:Event) => {
-        if (this.source.composing || (event as InputEvent).isComposing) return
-        pendingName = undefined
-        if (!event.isTrusted || !(event.target instanceof Element) || !event.target.closest('#write,#typora-source') ||
-            !/^(insertText|deleteContentBackward|deleteContentForward|insertFromPaste)$/.test((event as InputEvent).inputType) ||
-            this.source.composing || this.isSourceWriteBlocked()) return
-        const anchor = window.getSelection()?.anchorNode
-        const local = anchor instanceof Element ? anchor : anchor?.parentElement
-        if (!local?.closest('.inkchapter-source-caption-figure,.md-image,#typora-source') && !event.target.closest('#typora-source')) return
-        const file=this.source.binding().editorPath
-        if (file) pendingName={file,text:editor.getMarkdown()}
-      }
-      const startNameComposition = (event:Event) => {
-        pendingName=undefined
-        const anchor=window.getSelection()?.anchorNode?.parentElement
-        const file=this.source.binding().editorPath
-        if (event.isTrusted && file && anchor?.closest('.inkchapter-source-caption-figure,.md-image') &&
-            !this.isSourceWriteBlocked()) pendingName={file,text:editor.getMarkdown()}
-      }
-      const syncName = (event:Event) => {
-        if (this.source.composing || (event as InputEvent).isComposing) return
-        const snapshot=pendingName
-        pendingName=undefined
-        if (!snapshot || !event.isTrusted) return
-        queueMicrotask(()=>{
-          if (this.source.disposed || this.source.composing || this.source.binding().editorPath!==snapshot.file) return
-          try {
-            const lease=this.source.lease()
-            const next=pairedImageEdit(snapshot.text,lease.markdown,snapshot.file)
-            if (next && next!==lease.markdown) this.source.commit(next,'image',lease)
-          } catch { /* Uncertain or stale pair: leave native input intact. */ }
-        })
-      }
-      document.addEventListener('compositionstart',startNameComposition,true)
-      document.addEventListener('compositionend',syncName,true)
-      document.addEventListener('beforeinput',captureName,true)
-      document.addEventListener('input',syncName,true)
-      this.register(()=>{
-        document.removeEventListener('compositionstart',startNameComposition,true)
-        document.removeEventListener('compositionend',syncName,true)
-        document.removeEventListener('beforeinput',captureName,true)
-        document.removeEventListener('input',syncName,true)
-      })
+      this.register(bindPairedNames(this.source))
       const layout = new ExportLayout(() => this.source.binding().editorPath ?? '')
       const isTitle = () => this.isDocumentTitle()
       const typography = new TypographyControl(() => this.source.binding().editorPath ?? '', isTitle)
@@ -2797,22 +2674,7 @@ export default class extends Plugin<InkChapterSettings> {
     // ── 内容块悬停工具栏：唯一剪贴板边界（Typora / Electron） ──────────
     // 代码文本走 CodeMirror 队列（只读），图片走 Electron nativeImage（与
     // Typora 原生 copyImage 同一通道），均带回读校验。
-    const contentBlockClipboard = createContentBlockClipboard({
-      getEditor: () => editor,
-      getElectron: () => {
-        const globalScope = globalThis as { reqnode?: unknown }
-        if (typeof globalScope.reqnode !== 'function') return null
-        try {
-          return (globalScope.reqnode as (id: string) => unknown)('electron') as ElectronLike
-        } catch {
-          return null
-        }
-      },
-      getActiveFilePath: () => this.app.workspace.activeFile ?? null,
-      resolveImageResource,
-      planImageCopy,
-      isAnimatedGif,
-    })
+    const contentBlockClipboard = imageClipboard(() => this.app.workspace.activeFile ?? null)
     this.register(bindNumberedSelection(document, contentBlockClipboard.readCodeSource,
       () => (File as unknown as { _CopyContentFlag?: unknown })._CopyContentFlag))
     this.registerCommand({

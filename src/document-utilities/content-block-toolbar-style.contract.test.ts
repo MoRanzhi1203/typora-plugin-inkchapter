@@ -6,7 +6,7 @@ import { readFileSync } from 'fs'
 import { resolve } from 'path'
 
 const scss = readFileSync(resolve(process.cwd(), 'src/style.scss'), 'utf8')
-  .replace(/@import '\.\/document-utilities\/(toolbar-controls|toolbar-motion|code-fence-toolbar)';/g, (_, name) =>
+  .replace(/@import '\.\/document-utilities\/(toolbar-controls|toolbar-motion|code-fence-toolbar|image-toolbar)';/g, (_, name) =>
     readFileSync(resolve(process.cwd(), 'src/document-utilities', name + '.scss'), 'utf8'))
 
 function ruleBody(selector: string): string {

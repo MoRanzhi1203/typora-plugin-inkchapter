@@ -95,7 +95,9 @@
     "core": "1",
     "required": {},
     "optional": [],
-    "provides": [],
+    "provides": [
+      "library.folder"
+    ],
     "host": [
       "workspace"
     ],
@@ -136,6 +138,32 @@
       "src/heading-numbering/heading-labels.scss",
       "src/heading-numbering/outline-labels.scss",
       "src/heading-numbering/numbering-persistence-service.ts"
+    ]
+  },
+  {
+    "id": "image-edit",
+    "name": "图片编辑",
+    "version": "1.0.0",
+    "core": "1",
+    "required": {
+      "source-safety": "1.0.0"
+    },
+    "optional": [
+      "library"
+    ],
+    "provides": [],
+    "host": [
+      "workspace"
+    ],
+    "activation": "open",
+    "settings": [],
+    "resources": [
+      "src/modules/image-edit-entry.ts",
+      "src/modules/image-selection.ts",
+      "src/modules/image-clipboard.ts",
+      "src/document-utilities/image-toolbar.scss",
+      "src/document-utilities/image-toolbar.ts",
+      "src/document-utilities/image-edit-surface.ts"
     ]
   }
 ]
