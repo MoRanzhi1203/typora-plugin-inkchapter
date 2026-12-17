@@ -1,0 +1,19 @@
+.inkchapter-layout-dialog {
+  width: min(510px, 92vw);
+  max-height: 85vh;
+  overflow: auto;
+  background: var(--bg-color, white);
+  color: var(--text-color, #222);
+  border: 1px solid var(--window-border, #8886);
+  border-radius: 8px;
+  padding: 20px;
+  &::backdrop { background: #0005; }
+  & > form > h3 { margin: 0 0 14px; }
+  fieldset { border: 0; padding: 0; margin: 0 0 14px; }
+  legend { font-size: 14px; color: inherit; margin: 0 0 6px; }
+  label, footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 6px 0; }
+  input, select, button { background: transparent; color: inherit; border: 1px solid #8888; padding: 4px 8px; border-radius: 4px; }
+  input[type=number] { width: 112px; }
+  footer { justify-content: flex-end; margin-top: 16px; }
+  output { color: #c95038; }
+}

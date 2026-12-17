@@ -52,7 +52,9 @@
     "core": "1",
     "required": {},
     "optional": [],
-    "provides": [],
+    "provides": [
+      "formula.facts"
+    ],
     "host": [
       "workspace"
     ],
@@ -216,6 +218,97 @@
       "src/document-utilities/document-diagnostic-fix-controller.ts",
       "src/document-utilities/document-diagnostic-fix-panel.ts",
       "src/document-utilities/repair.scss"
+    ]
+  },
+  {
+    "id": "word",
+    "name": "Word 导出",
+    "version": "1.0.0",
+    "core": "1",
+    "required": {},
+    "optional": [
+      "headings",
+      "formula"
+    ],
+    "provides": [],
+    "host": [
+      "workspace",
+      "editor"
+    ],
+    "activation": "open",
+    "settings": [],
+    "resources": [
+      "src/modules/word-entry.ts",
+      "src/infrastructure/word-layout.ts",
+      "src/infrastructure/word-equation-fields.ts",
+      "src/heading-numbering/native-word-blocks.ts",
+      "src/heading-numbering/formula-native-docx.ts"
+    ]
+  },
+  {
+    "id": "web-render",
+    "name": "HTML 导出与网页渲染",
+    "version": "1.0.0",
+    "core": "1",
+    "required": {},
+    "optional": [
+      "headings",
+      "formula"
+    ],
+    "provides": [
+      "export.web"
+    ],
+    "host": [
+      "workspace",
+      "editor"
+    ],
+    "activation": "open",
+    "settings": [],
+    "resources": [
+      "src/modules/web-render-entry.ts",
+      "src/heading-numbering/native-web-blocks.ts"
+    ]
+  },
+  {
+    "id": "pdf",
+    "name": "PDF 导出",
+    "version": "1.0.0",
+    "core": "1",
+    "required": {
+      "web-render": "1.0.0"
+    },
+    "optional": [],
+    "provides": [],
+    "host": [
+      "workspace",
+      "editor"
+    ],
+    "activation": "open",
+    "settings": [],
+    "resources": [
+      "src/modules/pdf-entry.ts"
+    ]
+  },
+  {
+    "id": "png",
+    "name": "PNG 长图导出",
+    "version": "1.0.0",
+    "core": "1",
+    "required": {
+      "web-render": "1.0.0"
+    },
+    "optional": [],
+    "provides": [],
+    "host": [
+      "workspace",
+      "editor"
+    ],
+    "activation": "open",
+    "settings": [],
+    "resources": [
+      "src/modules/png-entry.ts",
+      "src/infrastructure/png-capture.ts",
+      "src/heading-numbering/formula-native-export.ts"
     ]
   }
 ]

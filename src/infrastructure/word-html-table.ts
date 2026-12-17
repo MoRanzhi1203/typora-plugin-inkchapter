@@ -1,4 +1,4 @@
-import { parseCaptionLine } from '../heading-numbering/object-number-persistence'
+import { parseCaptionLine } from '../heading-numbering/caption-line'
 import { captionOpenXml } from './word-captions'
 
 // Typora flattens HTML tables into one Para before invoking the DOCX writer.

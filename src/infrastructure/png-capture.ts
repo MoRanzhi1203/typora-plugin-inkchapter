@@ -1,3 +1,4 @@
+import { consumeExportRedraw, exportMutationQueue, type RedrawHost } from './export-toc-redraw'
 import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
@@ -301,30 +302,44 @@ function chooseWindowsPng(key: string): Promise<string | null> {
 export function bindPngCapture(api: ImageExporter | undefined, source: () => { key: string; markdown: string; generation: number; revision: number },
   notify: (message: string) => void,
   begin?: () => { progress(text: string): void; error(text: string): void; cancel(text: string): void; close(): void },
-  choose = process.platform === 'win32' ? chooseWindowsPng : undefined) {
+  choose = process.platform === 'win32' ? chooseWindowsPng : undefined,
+  run?: (work: () => Promise<unknown>) => Promise<unknown>, redraw?: RedrawHost) {
   if (!api?.exportToImage || (!api.showExportDialog && !choose) || !api.recordLastExport) return () => {}
   const original = api.exportToImage
   const own = Object.getOwnPropertyDescriptor(api, 'exportToImage')
   let active = true, running = false
-  const wrapped = async (options: Options) => {
+  const queue = redraw && exportMutationQueue()
+  let stopRedraw: (() => void) | undefined
+  const wrapped = (options: Options) => run && options?.inkchapterSnapshot
+    ? run(() => capture(options)) : capture(options)
+  const capture = async (options: Options) => {
     if (!options?.inkchapterSnapshot) return original.call(api, options)
     if (running) return notify('长图正在导出')
     running = true
     let task: ReturnType<NonNullable<typeof begin>> | undefined
     try {
       const initial = source()
+      let revision = initial.revision
+      stopRedraw = consumeExportRedraw(queue, redraw, () => {
+        try {
+          const live = source()
+          if (active && live.generation === initial.generation && live.key === initial.key &&
+              live.markdown === initial.markdown && live.revision === initial.revision + 1) revision = live.revision
+        } catch { /* Keep original revision: the next check will cancel. */ }
+      })
       const current = () => {
         if (!active) return false
         try {
           const live = source()
-          return live.generation === initial.generation && live.revision === initial.revision &&
+          return live.generation === initial.generation && live.revision === revision &&
             live.key === initial.key && live.markdown === initial.markdown
         } catch { return false }
       }
       const filePath = api.showExportDialog
         ? await api.showExportDialog('png', options, [{name: 'PNG', extensions: ['png']}])
         : await choose!(initial.key)
-      if (!filePath || !current()) return
+      if (!filePath) return
+      if (!current()) { if (active) notify('文档已变化，长图导出已取消'); return }
       if (!path.isAbsolute(filePath) || !/\.png$/i.test(filePath)) throw Error('请选择 PNG 文件路径')
       task = begin?.()
       if (fs.existsSync(filePath)) throw Error('目标已存在，请选择新文件名')
@@ -369,6 +384,7 @@ export function bindPngCapture(api: ImageExporter | undefined, source: () => { k
       if (task) task.error(message)
       else if (active) notify(message)
     } finally {
+      stopRedraw?.(); stopRedraw = undefined
       running = false
       // Typora owns its own export result and any unrelated notification.
       task?.close()
@@ -377,6 +393,8 @@ export function bindPngCapture(api: ImageExporter | undefined, source: () => { k
   api.exportToImage = wrapped
   return () => {
     active = false
+    queue?.observer.disconnect()
+    stopRedraw?.()
     if (api.exportToImage !== wrapped) return
     if (own) Object.defineProperty(api, 'exportToImage', own)
     else Reflect.deleteProperty(api, 'exportToImage')

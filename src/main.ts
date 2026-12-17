@@ -2501,7 +2501,9 @@ export default class extends Plugin<InkChapterSettings> {
         () => {
           this.assertDocumentBinding('image-export')
           return this.source.lease()
-        }, message => this.tasks.begin('长图导出').error(message), () => this.tasks.begin('正在渲染长图')))
+        }, message => this.tasks.begin('长图导出').error(message), () => this.tasks.begin('正在渲染长图'),
+        undefined, undefined, { undo: (editor as unknown as TyporaUndoApi).undo,
+          onEdit: fn => this.app.features.markdownEditor.on('edit', fn) }))
       this.register(layout.bind((editor as unknown as { localSettingBridge?: Parameters<typeof layout.bind>[0] }).localSettingBridge))
       this.register(this.app.workspace.on('active-leaf:change', () => layout.reset()) as never)
       this.registerCommand({ id: 'inkchapter.export.layout', title: '墨章：题注与导出版式（PNG / PDF）',

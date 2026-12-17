@@ -1,3 +1,5 @@
+import { hashFormulaSource } from '../heading-numbering/display-formula-source'
+import type { ExportEquation } from './export-plan'
 import { editor } from 'typora'
 import { SettingTab } from '@typora-community-plugin/core'
 import { readTyporaAutoNumberingForMath } from '../infrastructure/math-host'
@@ -53,9 +55,17 @@ export const activate: PackageFeature = ({ app, settings, home }, scope) => {
   let root: HTMLElement | null = null, current: string | null = null, revision = 0
   let timer: ReturnType<typeof setTimeout> | undefined
   const adapter = new FormulaNumberingAdapter(() => root)
-  const release = () => { adapter.clearAll(); root = null; current = null }
+  let exported: ExportEquation[] = [], exportedSource = ''
+  const invalidate = () => { exported = []; exportedSource = '' }
+  const release = () => { invalidate(); adapter.clearAll(); root = null; current = null }
+  scope.provide('formula.facts', () => {
+    if (!root?.isConnected || scope.signal.aborted || !current || key() !== current || !read().enabled ||
+        document.body.classList.contains('typora-sourceview-on') || editor.getMarkdown() !== exportedSource) return []
+    return exported
+  })
   const refresh = () => {
     if (scope.signal.aborted) return
+    invalidate()
     const cfg = read(), next = document.getElementById('write'), doc = key()
     if (current !== doc || root !== next) release()
     if (!doc || !next || !cfg.enabled || document.body.classList.contains('typora-sourceview-on')) { release(); return }
@@ -66,7 +76,8 @@ export const activate: PackageFeature = ({ app, settings, home }, scope) => {
     current = doc
     const targets = adapter.collectFormulaTargets()
     if (!targets.length) { adapter.clearAll(); return }
-    const sources = scanDisplayFormulas(editor.getMarkdown())
+    const markdown = editor.getMarkdown()
+    const sources = scanDisplayFormulas(markdown)
     if (sources.length !== targets.length) { adapter.clearAll(); return }
     const { snapshot, preceding } = readObjectStructure(settings, root, doc, ++revision, targets.map(t => t.root))
     const resolutions = preceding.map(state => classifyFormulaSemanticResolution(
@@ -79,6 +90,10 @@ export const activate: PackageFeature = ({ app, settings, home }, scope) => {
       const label = formulaOwnsNumber(sources[i], plan.rawNumber) ? '' : plan.renderedNumber
       return { target, renderedNumber: label, label, mode, enabled: true }
     }))
+    exported = plans.map((p, i) => ({ cid: targets[i].root.getAttribute('cid'),
+      sourceHash: hashFormulaSource(sources[i].tex), sourceNumberPresent: formulaOwnsNumber(sources[i], p.rawNumber),
+      renderedNumber: p.renderedNumber }))
+    exportedSource = markdown
   }
   const schedule = () => {
     if (timer !== undefined || scope.signal.aborted) return

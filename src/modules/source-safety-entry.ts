@@ -1,3 +1,4 @@
+import { acquireTasks } from './shared-tasks'
 import { DocumentEditGuard } from '../document-utilities/document-edit-guard'
 import type { NumberingPersistenceService } from '../heading-numbering/numbering-persistence-service'
 import type { ModuleScope } from '../core/module-runtime'
@@ -20,7 +21,8 @@ export function requireSource(scope: ModuleScope): SourceCapability {
 }
 
 /** Required by writers only. Background protection is independent of the settings window. */
-export const activate: PackageFeature = ({ app }, scope) => {
+export const activate: PackageFeature = (host, scope) => {
+  const { app } = host
   const key = documentKeyReader(app)
   const locks = new Set<string>()
   const guard = new DocumentEditGuard({ getDocumentKey: key })
@@ -35,7 +37,7 @@ export const activate: PackageFeature = ({ app }, scope) => {
     if (id && locks.has(id) && !guard.lock()) session.tasks.warning('编辑区暂不可用，已暂停墨章写入。')
   }
   const session: SourceSession = new SourceSession({
-    app: () => app, register: scope.own,
+    app: () => app, register: scope.own, tasks: acquireTasks(host, scope),
     locked: () => {
       const id = key()
       return scope.signal.aborted || !id || locks.has(id) || guard.isLocked()

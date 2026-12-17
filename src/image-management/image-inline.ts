@@ -1,66 +1,15 @@
 import * as nodeFs from 'fs'
 import * as path from 'path'
 import { buildLineSpans, computeMarkdownLiteralRanges, isSourceRangeLiteral } from '../document-utilities/document-markdown-literal-exclusion-v1'
-import { createHash } from 'crypto'
+import { single, inspect, decodeInlineImage, validateImageData } from './image-validation'
+export { decodeInlineImage, validateImageData, inspectImageBytes } from './image-validation'
 import { migrationPathExists } from './image-path-migration'
 import { applySourcePatches } from '../infrastructure/document-source-transaction'
 import { parseMarkdownImageReferences, type MarkdownImageReference } from './image-asset-model'
 import { detachedImageToken, encodeImageFilePath, relativeMarkdownImagePath } from './image-reference-rewrite'
 
 const fs = nodeFs.promises
-const single = 8 * 1024 * 1024
 const total = 32 * 1024 * 1024
-
-function staticSvg(bytes: Buffer): boolean {
-  if (bytes.length > 2 * 1024 * 1024 || typeof DOMParser === 'undefined') return false
-  const text = bytes.toString('utf8')
-  if (!/^\s*(?:<\?xml[^>]*\?>\s*)?<svg[\s>]/.test(text) || /<!|<\?(?!xml\s)|\uFFFD/i.test(text)) return false
-  const doc = new DOMParser().parseFromString(text,'image/svg+xml')
-  if (doc.documentElement.localName !== 'svg') return false
-  const nodes = doc.getElementsByTagName('*')
-  if (nodes.length > 10000) return false
-  for (const node of Array.from(nodes)) {
-    if (node.namespaceURI !== 'http://www.w3.org/2000/svg' ||
-      !/^(svg|g|path|rect|circle|ellipse|polygon|polyline|line|text|tspan|title|desc)$/.test(node.tagName)) return false
-    for (const attr of Array.from(node.attributes)) {
-      if (attr.name === 'xmlns' && attr.value === node.namespaceURI) continue
-      if (!/^(viewBox|width|height|preserveAspectRatio|x|y|x1|x2|y1|y2|cx|cy|r|rx|ry|d|points|transform|opacity|fill|fill-rule|stroke|stroke-width|stroke-linecap|stroke-linejoin|font-size|text-anchor)$/.test(attr.name)) return false
-      if (/url|[\\:;@]|\/\*/i.test(attr.value)) return false
-    }
-  }
-  return true
-}
-
-function inspect(bytes: Buffer) {
-  if (!bytes.length || bytes.length > single) throw Error('图片为空或超过 8 MiB')
-  return inspectImageBytes(bytes)
-}
-
-/** Callers bound the input before reading. Export and inline budgets differ. */
-export function inspectImageBytes(bytes: Buffer) {
-  const ascii = (start: number, end: number) => bytes.toString('ascii', start, end)
-  const size = bytes.length
-  const format =
-    size >= 45 && bytes.subarray(0, 8).toString('hex') === '89504e470d0a1a0a'
-      && ascii(12, 16) === 'IHDR' && ascii(size - 8, size - 4) === 'IEND' ? 'png'
-    : size > 12 && bytes.readUIntBE(0, 3) === 0xffd8ff && bytes.readUInt16BE(size - 2) === 0xffd9 ? 'jpeg'
-    : size > 13 && /^GIF8[79]a$/.test(ascii(0, 6)) && bytes[size - 1] === 59 ? 'gif'
-    : size > 20 && ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WEBP'
-      && bytes.readUInt32LE(4) + 8 === size && /^VP8[ LX]$/.test(ascii(12, 16)) ? 'webp' : null
-  const detected = format || (staticSvg(bytes) ? 'svg+xml' : null)
-  if (!detected) throw Error('格式不支持或图片不完整')
-  return { bytes, format: detected, hash: createHash('sha256').update(new Uint8Array(bytes)).digest('hex') }
-}
-
-export function decodeInlineImage(uri: string) {
-  const header = /^data:image\/(png|jpeg|gif|webp|svg\+xml);base64,/i.exec(uri)
-  if (!header || uri.length > 4 * Math.ceil(single / 3) + header[0].length) throw Error('无效或过大的内嵌图片')
-  const payload = uri.slice(header[0].length)
-  if (payload.length % 4 || !/^[a-zA-Z0-9+/]+={0,2}$/.test(payload)) throw Error('Base64 数据无效')
-  const result = inspect(Buffer.from(payload, 'base64'))
-  if (result.format !== header[1].toLowerCase() || result.bytes.toString('base64') !== payload) throw Error('图片格式与数据不符')
-  return result
-}
 
 async function localImagePathExists(file: string, directory = false) {
   try { return await migrationPathExists(file, directory) }
@@ -164,14 +113,6 @@ export function insertedLocalImages(previous: string, next: string, file: string
   return refs.filter(r => r.resolved.fsPath && counts.get(r.resolved.fsPath.toLowerCase()) === 1 &&
     r.tokenStart >= start && r.tokenEnd <= end)
     .map(r => r.referenceId)
-}
-
-export async function validateImageData(uri: string) {
-  const img = new Image()
-  img.src = uri
-  try { await img.decode() } catch { throw Error('图片解码失败') }
-  if (!img.naturalWidth || !img.naturalHeight || img.naturalWidth * img.naturalHeight > 40000000)
-    throw Error('图片像素尺寸异常')
 }
 
 export async function inlineFileTokens(files: readonly File[], current: () => boolean,

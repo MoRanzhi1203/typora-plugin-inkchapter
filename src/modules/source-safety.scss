@@ -1,7 +1,1 @@
 @import '../document-utilities/protection';
-@media screen {
-  @import '../document-utilities/screen-colors';
-  @import '../document-utilities/task-list';
-  @import '../document-utilities/task-overlay';
-}
-@media print { .inkchapter-tasks { display: none !important; } }

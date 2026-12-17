@@ -1,7 +1,9 @@
-import { legacyTag } from './object-number-persistence'
-import { applyEquationFields } from '../infrastructure/numbered-docx'
-import { numberNativeBlocks, type ExportNumbers } from './numbered-native-export'
-import { hashFormulaSource, type FormulaNativeRenderPlan } from './formula-projection-controller'
+import { legacyTag } from './formula-source-identity'
+import { applyEquationFields } from '../infrastructure/word-equation-fields'
+import type { ExportNumbers } from './numbered-native-export'
+import { numberNativeBlocks } from './native-word-blocks'
+import type { FormulaNativeRenderPlan } from './formula-projection-controller'
+import { hashFormulaSource } from './display-formula-source'
 
 type ExportPlan = Pick<FormulaNativeRenderPlan, 'sourceHash' | 'sourceNumberPresent' | 'renderedNumber'>
 type Done = (native: string, ...args: unknown[]) => unknown

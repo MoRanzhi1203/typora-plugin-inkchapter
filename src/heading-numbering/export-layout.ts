@@ -60,7 +60,8 @@ export function withLayout(options: Options, settings: Layout): Options {
 export class ExportLayout {
   private once?: { key: string; settings: Layout }
   private dialog?: HTMLDialogElement
-  constructor(private readonly key: () => string) {}
+  constructor(private readonly key: () => string,
+    private readonly enabled: (type: string) => boolean = () => true) {}
 
   current(): Layout | undefined {
     try {
@@ -75,7 +76,7 @@ export class ExportLayout {
     const own = Object.getOwnPropertyDescriptor(bridge, 'loadExportOption')
     const wrapper = (input: Options) => {
       const options = original.call(bridge, input)
-      if (!options || !['image', 'pdf'].includes(String(options.type))) return options
+      if (!options || !['image', 'pdf'].includes(String(options.type)) || !this.enabled(String(options.type))) return options
       const settings = this.once?.key === this.key() ? this.once.settings : this.current()
       this.once = undefined
       return withLayout(options, settings ?? layoutDefaults)
@@ -118,6 +119,11 @@ export class ExportLayout {
       <label>应用范围<select name="scope"><option value="once">下次 PNG 或 PDF 导出</option><option value="document">当前文档</option><option value="global">全局默认</option></select></label>
       <output></output><footer><button type="button">取消</button><button type="submit">应用</button></footer></form>`
     const form = dialog.querySelector('form')!
+    const groups = form.querySelectorAll('fieldset')
+    if (!this.enabled('image')) groups[0].remove()
+    if (!this.enabled('pdf')) groups[1].remove()
+    const formats = [this.enabled('image') && 'PNG', this.enabled('pdf') && 'PDF'].filter(Boolean)
+    form.querySelector('option[value=once]')!.textContent = '下次 ' + formats.join(' 或 ') + ' 导出'
     const value = this.current() ?? { ...layoutDefaults }
     for (const [name, val] of Object.entries(value)) {
       const input = form.elements.namedItem(name) as HTMLInputElement
@@ -130,6 +136,7 @@ export class ExportLayout {
       }
     }
     const dimensions=()=>{
+      if (!this.enabled('image')) return
       const width=Number((form.elements.namedItem('width') as HTMLInputElement).value)
       const scale=Number((form.elements.namedItem('scale') as HTMLSelectElement).value)
       form.querySelector('.ic-pixel-width')!.textContent=`含边距 ${width} px × ${scale} = ${width*scale} px`

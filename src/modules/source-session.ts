@@ -36,6 +36,7 @@ export const inkchapterRendererId = (() => {
 
 
 interface SessionHost {
+  tasks?: TaskStatus
   app(): App
   register(dispose: () => void): void
   recoveryCommand(open: () => void): void
@@ -52,7 +53,7 @@ interface SessionHost {
 
 /** One observer, disk authority and verified buffer writer per renderer, regardless of installed consumers. */
 export class SourceSession {
-  constructor(private readonly host: SessionHost) {}
+  constructor(private readonly host: SessionHost) { this.tasks = host.tasks ?? new TaskStatus() }
   private get app() { return this.host.app() }
   private register(fn: () => void) { this.host.register(fn) }
   private stopFences?: () => void
@@ -129,7 +130,7 @@ export class SourceSession {
     if (this.protection) this.protection.bind(file,markdown)
     else this.disk.open(file,markdown)
   }
-  tasks = new TaskStatus()
+  tasks: TaskStatus
   disposed = false
   private readonly composingTargets = new Map<EventTarget, { root: Element | null; key: string | null }>()
 
@@ -354,7 +355,7 @@ export class SourceSession {
   }
 
   listen() {
-    if (this.disposed) this.tasks = new TaskStatus()
+    if (this.disposed) this.tasks = this.host.tasks ?? new TaskStatus()
     this.disposed = false
     const rememberDisk = () => {
       const binding = this.binding()
@@ -402,7 +403,8 @@ export class SourceSession {
     this.disk.release()
     this.path = undefined
     this.cancelPending()
-    this.tasks.dispose()
+    if (!this.host.tasks) this.tasks.dispose()
+    else this.tasks.foreground(true)
     this.generation++
   }
 }

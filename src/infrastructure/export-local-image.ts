@@ -1,7 +1,7 @@
 import * as fs from 'fs'
 import * as path from 'path'
 import { normalizeLocalPathForKey, parseMarkdownImageReferences, resolveImageDestination } from '../image-management/image-asset-model'
-import { decodeInlineImage, inspectImageBytes } from '../image-management/image-inline'
+import { decodeInlineImage, inspectImageBytes } from '../image-management/image-validation'
 
 export class ExportImageError extends Error {}
 interface Options {

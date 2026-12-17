@@ -1,5 +1,4 @@
 import { applySourcePatches } from '../infrastructure/document-source-transaction'
-import { parseCaptionLine } from '../heading-numbering/caption-line'
 import { parseMarkdownImageReferences, type MarkdownImageReference } from './image-asset-model'
 import { referenceTitle, detachedImageToken } from './image-reference-rewrite'
 
@@ -13,16 +12,8 @@ export interface ImageChange {
   border?: boolean
 }
 
-/** Only edit a plain, numbered caption attached to a standalone image. */
-export function adjacentImageCaption(source: string, ref: MarkdownImageReference) {
-  const line = source.lastIndexOf('\n', ref.tokenStart - 1) + 1
-  if (line && source.slice(source.lastIndexOf('\n',line-2)+1,line).trim()) return
-  if (source.slice(source.lastIndexOf('\n', ref.tokenStart - 1) + 1, ref.tokenStart).trim()) return
-  const match = /^[ \t]*\r?\n[ \t]*\r?\n((?:图|Figure)[ \t]*[A-Z0-9]+(?:[.-]\d+)*)([ \t]*)([^\r\n]*)(?=\r?\n(?:[ \t]*\r?\n|$)|$)/i.exec(source.slice(ref.tokenEnd))
-  if (!match || (!match[2] && match[3]) || /[<>`]|!\[|\]\(|\]\[/.test(match[3]) ||
-    !parseCaptionLine('figure', match[1] + match[2] + match[3])) return
-  return { start: ref.tokenEnd + match[0].length - match[3].length, before: match[3], label: match[1]+match[2] }
-}
+import { adjacentImageCaption } from './image-caption'
+export { adjacentImageCaption }
 
 export function imageAt(img: HTMLImageElement, source: string, file: string) {
   const refs = parseMarkdownImageReferences(source, file)

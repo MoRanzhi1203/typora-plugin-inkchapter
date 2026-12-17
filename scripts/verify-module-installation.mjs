@@ -35,6 +35,15 @@ const repair = await buildSelection(['repair'])
 assert.deepEqual(repair.ids, ['source-safety', 'check', 'repair'])
 assert.ok(repair.inputs.includes('src/document-utilities/document-diagnostic-fix-controller.ts'))
 assert.ok(repair.inputs.includes('src/modules/source-session.ts'))
+for (const id of ['word', 'web-render', 'pdf', 'png']) {
+  const selection = await buildSelection([id])
+  assert.deepEqual(selection.ids, ['png', 'pdf'].includes(id) ? ['web-render', id] : [id])
+  assert.equal(selection.inputs.includes('src/infrastructure/png-capture.ts'), id === 'png')
+  assert.equal(selection.inputs.includes('src/infrastructure/word-layout.ts'), id === 'word')
+  assert.equal(selection.inputs.includes('src/heading-numbering/native-web-blocks.ts'), id !== 'word')
+  assert.equal(selection.inputs.includes('src/modules/print-layout.ts'), ['png', 'pdf'].includes(id))
+  assert.ok(!selection.inputs.some(f => /source-session|image-properties|formula-projection-controller|library-entry/.test(f)))
+}
 const both = await buildSelection(['navigation','headings'])
 assert.deepEqual(both.ids, ['source-safety','headings','navigation'])
 for (const bundle of [nav,heading,both]) {

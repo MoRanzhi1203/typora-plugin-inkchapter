@@ -185,3 +185,36 @@ it('leaves native notifications alone and settles the original task if HTML prep
     document.body.classList.remove('ty-show-notification')
   }
 })
+
+it.each(['redraw', 'input', 'history', 'document', 'body', 'ref', 'revision', 'expired', 'disposed'])(
+  'distinguishes native TOC regeneration from stale PNG work: %s', async reason => {
+    vi.useFakeTimers()
+    document.body.innerHTML = '<div id="write"><div class="md-toc"><p class="md-toc-content"><span class="md-toc-item" data-ref="a">x</span></p></div><p>Body</p></div>'
+    const undo = { index: 0, commandStack: [{}] }
+    const state = { key: 'example.md', markdown: '[TOC]', generation: 1, revision: 1 }
+    let edit: (() => void) | undefined
+    const api = { exportToImage: async (_: Record<string, unknown>) => {}, recordLastExport: vi.fn(),
+      onExportSuccess: vi.fn(), exportToHTML: vi.fn(async (): Promise<string> => { throw Error('probe') }) }
+    const choose = async () => {
+      if (reason === 'input') document.dispatchEvent(new Event('beforeinput'))
+      if (reason === 'history') undo.commandStack[0] = {}
+      if (reason === 'document') state.generation++
+      if (reason === 'body') document.querySelector('#write > p')!.textContent = 'Body'
+      if (reason === 'disposed') dispose()
+      await vi.advanceTimersByTimeAsync(reason === 'expired' ? 950 : 400)
+      state.revision++
+      edit?.()
+      if (reason === 'revision') state.revision++
+      return path.resolve('unused-redraw-probe.png')
+    }
+    const dispose = bindPngCapture(api, () => ({ ...state }), vi.fn(), undefined, choose, undefined,
+      { undo, onEdit(fn) { edit = fn; return () => { edit = undefined } } })
+    try {
+      document.querySelector('.md-toc-content')!.innerHTML = '<span class="md-toc-item" data-ref="' +
+        (reason === 'ref' ? 'b' : 'a') + '">rendered math</span>'
+      await api.exportToImage({ inkchapterSnapshot: true })
+      expect(api.exportToHTML).toHaveBeenCalledTimes(reason === 'redraw' ? 1 : 0)
+      expect(edit).toBeUndefined()
+      expect(vi.getTimerCount()).toBe(0)
+    } finally { dispose(); document.body.replaceChildren(); vi.useRealTimers() }
+  })
