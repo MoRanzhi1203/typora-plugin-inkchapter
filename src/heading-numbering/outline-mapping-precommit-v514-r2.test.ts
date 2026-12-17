@@ -161,6 +161,7 @@ async function nextFrames(n = 4): Promise<void> {
 }
 
 type Probe = {
+  waitingForMath: boolean
   precommit: {
     gateCounters: Record<string, number>
     gateDecision: string
@@ -206,6 +207,70 @@ describe('V5.14-R2 P7 — outline pre-commit settle gate (host wiring)', () => {
     expect(p.precommit.gateCounters.outlineUnstableMappingCommit).toBe(0)
     expect(p.precommit.gateDecision).toBe('PASS')
     ctrl.stop()
+  })
+
+  it('waits for the native math glyph before starting a transaction, then still rejects wrong glyphs', async () => {
+    const { outline } = makeDom(0)
+    const write = document.getElementById('write')!
+    write.innerHTML = '<h2 cid="h1">标题1</h2><h2 cid="h2">标题2</h2><h3 cid="n22">均值 <span md-inline="inline_math"><span class="md-meta">$</span><span class="md-math-tex"><script type="math/tex">\\mu</script></span><span class="md-meta">$</span></span></h3>'
+    outline.innerHTML = '<div class="outline-item-wrapper outline-h3"><div class="outline-item"><span class="outline-label" data-ref="n22">均值 μ</span></div></div>'
+    for (const h of headings2) {
+      outline.insertAdjacentHTML('beforeend', `<div class="outline-item-wrapper outline-h2"><span class="outline-label" data-ref="${h.key}">${h.text}</span></div>`)
+    }
+    const label = outline.querySelector('.outline-label')!
+    outline.querySelectorAll('.outline-label').forEach(el => Object.defineProperty(el, 'offsetParent', { get: () => outline }))
+    const ctrl = new OutlineNumberingController()
+    const refresh = async () => {
+      ctrl.syncAfterRefresh('math', [...headings2, { key: 'n22', level: 3, text: write.lastElementChild!.textContent! }], [...labels2, '2.1'])
+      await nextFrames()
+    }
+    ctrl.start()
+    try {
+      await refresh()
+      expect(label.hasAttribute('data-inkchapter-number')).toBe(false)
+      expect(probe().waitingForMath).toBe(true)
+      expect(probe().lastApplyTransaction).toBeNull()
+      expect(outline.querySelectorAll('[data-inkchapter-number]')).toHaveLength(0)
+      expect(probe().precommit.retriedKeys).toEqual([])
+      expect(probe().precommit.gateCounters.outlineUnstableMappingCommit).toBe(0)
+      write.querySelector('script')!.insertAdjacentHTML('beforebegin', '<mjx-container><mi>μ</mi></mjx-container>')
+      await refresh()
+      expect(probe().waitingForMath).toBe(false)
+      expect(label.getAttribute('data-inkchapter-number')).toBe('2.1')
+      expect(probe().lastApplyTransaction?.precommitVerified).toBe(true)
+      expect(probe().precommit.gateDecision).toBe('PASS')
+      label.removeAttribute('data-inkchapter-number')
+      label.textContent = '均值 ν'
+      await refresh()
+      expect(label.hasAttribute('data-inkchapter-number')).toBe(false)
+      expect(probe().precommit.gateCounters.outlineUnstableMappingCommit).toBeGreaterThan(0)
+    } finally { ctrl.stop() }
+  })
+
+  it('recognizes a single native row by structure but still refuses a recycled reference', async () => {
+    const { outline } = makeDom(0)
+    document.getElementById('write')!.innerHTML = '<h2 cid="h1">标题1</h2>'
+    outline.innerHTML = '<div class="outline-item-wrapper outline-h2"><span class="outline-label" data-ref="other">标题1</span></div>'
+    const label = outline.querySelector<HTMLElement>('.outline-label')!
+    Object.defineProperty(label, 'offsetParent', { get: () => outline })
+    const ctrl = new OutlineNumberingController()
+    ctrl.start()
+    try {
+      label.textContent = '旧稿标题'
+      ctrl.syncAfterRefresh('old-sidebar', headings2.slice(0, 1), labels2.slice(0, 1))
+      await nextFrames()
+      expect(probe().lastApplyTransaction).toBeNull()
+      label.textContent = '标题1'
+      ctrl.syncAfterRefresh('single', headings2.slice(0, 1), labels2.slice(0, 1))
+      await nextFrames()
+      expect(label.hasAttribute('data-inkchapter-number')).toBe(false)
+      label.dataset.ref = 'h1'
+      ctrl.syncAfterRefresh('single', headings2.slice(0, 1), labels2.slice(0, 1))
+      await nextFrames()
+      expect(label.getAttribute('data-inkchapter-number')).toBe(labels2[0])
+      expect(probe().precommit.retriedKeys).toEqual([])
+      expect(probe().precommit.gateCounters.outlineUnstableMappingCommit).toBeGreaterThan(0)
+    } finally { ctrl.stop() }
   })
 
   it('H2. unsettled mapping (extra native item) writes NOTHING (WAITING)', async () => {

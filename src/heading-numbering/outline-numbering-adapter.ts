@@ -144,6 +144,10 @@ function getBodyHeadingTexts(): Set<string> {
     if (h.querySelector('[md-inline]:not([md-inline="plain"])')) {
       const native = nativeHeadingText(h, 'outline')
       if (native) texts.add(native)
+      if (h.querySelector('[md-inline="inline_math"]')) {
+        const rendered = nativeHeadingText(h, 'toc')
+        if (rendered) texts.add(rendered)
+      }
     }
   })
   return texts
@@ -368,7 +372,7 @@ function findOutlineRootCore(requireVisible: boolean): HTMLElement | null {
   return null
 }
 
-/** Relaxed validation: has heading-text hits (≥2) OR anchor links (≥2). */
+/** Two heading/anchor hits, or a single exact title in the native sidebar. */
 function isValidOutlineRootRelaxed(el: HTMLElement, bodyTexts: Set<string>): boolean {
   if (!el.isConnected) return false
   if (el.querySelector('input, textarea')) return false
@@ -377,9 +381,13 @@ function isValidOutlineRootRelaxed(el: HTMLElement, bodyTexts: Set<string>): boo
   const links = el.querySelectorAll<HTMLAnchorElement>('a[href^="#"]')
   if (links.length >= 2) return true
 
-  // Check for heading text matches
-  const hits = countHeadingTextHits(el, bodyTexts)
-  return hits >= 2
+  if (countHeadingTextHits(el, bodyTexts) >= 2) return true
+  // A single or repeated native title cannot give two distinct text hits.
+  // Structure alone would also accept the previous document during a swap.
+  if (el.id !== 'outline-content' || !el.closest('#typora-sidebar, .typora-sidebar')) return false
+  const rows = el.querySelectorAll('.outline-item-wrapper .outline-label[data-ref]')
+  const title = rows[0]?.textContent?.trim()
+  return !!title && bodyTexts.has(title) && Array.from(rows).every(row => row.textContent?.trim() === title)
 }
 
 /** Count how many body heading texts appear in DIRECT children of a container. */
@@ -455,7 +463,7 @@ export interface OutlineCollectorTrace {
   collectedCount: number
 }
 
-/** Find all visible outline entry elements inside the outline root. */
+/** Collect the visible panel’s complete native inventory, including folded descendants. */
 export function findOutlineTextElements(root: HTMLElement, trace?: OutlineCollectorTrace): HTMLElement[] {
   return findOutlineTextElementsCore(root, true, trace)
 }
@@ -474,8 +482,11 @@ function findOutlineTextElementsCore(
   // Native labels are the item boundary even when they contain nested markup.
   // Keep stale rows in the inventory: missing or duplicate references must fail
   // the precommit check, never collapse into a smaller apparently valid list.
+  // A collapsed branch hides labels without removing their native wrappers.
+  // Excluding only the labels breaks the one-to-one check against raw rows.
+  const panelVisible = !requireVisible || root.offsetParent !== null
   const native = Array.from(root.querySelectorAll<HTMLElement>('.outline-label[data-ref]'))
-    .filter(el => !requireVisible || el.offsetParent !== null)
+    .filter(el => panelVisible || el.offsetParent !== null)
   if (native.length) {
     if (trace) {
       trace.strategy = 2
@@ -695,7 +706,7 @@ export interface OutlineMatchTraceEntry {
   selectedNativeIndex: number | null
   selectedNativeLevel: number
   method: 'id' | 'text' | 'index' | 'none'
-  decision: 'MATCH' | 'NO_NATIVE_CANDIDATE' | 'DUPLICATE_OCCURRENCE_EXHAUSTED' | 'LEVEL_MISMATCH' | 'ORDER_MISMATCH' | 'ALREADY_CONSUMED' | 'SKIP'
+  decision: 'MATCH' | 'WAITING_MATH' | 'NO_NATIVE_CANDIDATE' | 'DUPLICATE_OCCURRENCE_EXHAUSTED' | 'LEVEL_MISMATCH' | 'ORDER_MISMATCH' | 'ALREADY_CONSUMED' | 'SKIP'
 }
 
 /**
@@ -754,8 +765,10 @@ export function matchHeadingsToOutline(
     const candidates: number[] = []
     const candidateLevels: number[] = []
     const candidateConsumedStates: boolean[] = []
-    for (let oi = 0; oi < outlineElements.length; oi++) {
-      if (method === 'id' ? oi !== selectedNativeIndex : (outlineElements[oi].textContent ?? '').trim() !== text) continue
+    const first = method === 'id' ? selectedNativeIndex ?? outlineElements.length : 0
+    const end = method === 'id' ? Math.min(first + 1, outlineElements.length) : outlineElements.length
+    for (let oi = first; oi < end; oi++) {
+      if (method !== 'id' && (outlineElements[oi].textContent ?? '').trim() !== text) continue
       candidates.push(oi)
       candidateLevels.push(nativeDepthOf(outlineElements[oi]))
       candidateConsumedStates.push(usedOutlineIndices.has(oi))
@@ -800,8 +813,18 @@ export function matchHeadingsToOutline(
       const depth = nativeDepthOf(el)
       const { level, text } = bodyHeadings[bi]
       if (heading.tagName !== 'H' + level || (depth && depth !== level)
-        || heading.textContent?.trim() !== text.trim()
-        || !matchesNativeHeading(heading, el.textContent?.trim() ?? '', 'outline')) return
+        || heading.textContent?.trim() !== text.trim()) return
+      const title = el.textContent?.trim() ?? ''
+      if (!matchesNativeHeading(heading, title, 'outline')) {
+        // Typora can restore the glyph in the sidebar before MathJax has drawn
+        // it in the heading. This is never a match, even with a valid cid.
+        const pending = title && depth === level && Array.from(heading.querySelectorAll(
+          '[md-inline="inline_math"] .md-math-tex',
+        )).some(math => math.querySelector('script[type="math/tex"]')?.textContent?.trim()
+          && !math.querySelector('mjx-container, .MathJax'))
+        if (pending) traceEntry(bi, 'id', 'WAITING_MATH', oi, depth)
+        return
+      }
       result.push({ element: el, label: bodyLabels[bi], method: 'id' })
       usedOutlineIndices.add(oi)
       traceEntry(bi, 'id', 'MATCH', oi, depth)

@@ -128,8 +128,8 @@ docs/diagnostics/DOCUMENT-DIAGNOSTICS-VNEXT-GAP-LEDGER.md §1）。
 沿用 6fc799b 的 UI-01—54 编号，按触发入口计数，不按 DOM、提示文案或测试用例计数。M01—M13 为历史分组。路径相对 src。A 为墨章，框架 B 为自注册项，宿主 B 为 Typora 注入项，宿主 C 与系统 C 保留原事件及决定权。归属按原始入口，治理按当前实现。标题、类型与触发列一起表示具体界面。UI-23 由生产 drawer 注入。
 
 - 共 60 类：墨章 41、框架 4、Typora 14、系统 1；统一 30（含历史合并及迁移）、有限样式适配 4、保留 26。本轮未删除独立入口（重复实现移除 0），提取公共样式不算移除。UI-48 与 UI-57 同容器，前者是阶段动画，后者有独立操作。
-- 6 PASS、27 PARTIAL、5 BLOCKED、22 未覆盖。按行内具体交互判定，不是模块或发布签收。34 类有直接宿主证据（本轮 15，另 19 仅历史），其中包括宿主中的受控注入及仅见过部分状态；另 1 类只有结构测试，25 类未列直接证据。未单测不是通过。没有独立旧截图时 B 只表示 9be8396 的本行源码基线，不能推断视觉。— 表示未取得该项直接证据。
-- 证据相对 artifacts：U/ 为 ui-host-0uDjIh/ui-名称-dom.json 或该目录同名 PNG；F 为该目录 delivery.json 所指的原生导出和 formats.json 只读对照。N/ 为 modular-T5JQZt/名称-dom.json 或同名 JSON。H/ 为唯一台账 UI13 的 hp-content-fold-ux-c-dQVIWQ 同名截图；image-end、overlap、history-diff 分别对应 vTtfl6、lOe9jN、d6tu0y，其他 H 短名按台账同名夹具（repair、diagnostic、image-ui、image-ime、copy、png-guard）查。T 为 infrastructure/host-guides.test.ts。† 表示注入；Night 为宿主样式加载，非永久改主题。每项限制与操作同列。
+- 8 PASS、26 PARTIAL、5 BLOCKED、21 未覆盖。按行内具体交互判定，不是模块或发布签收。35 类有直接宿主证据（本轮 16，另 19 仅历史），其中包括宿主中的受控注入及仅见过部分状态；另 1 类只有结构测试，24 类未列直接证据。未单测不是通过。没有独立旧截图时 B 只表示 9be8396 的本行源码基线，不能推断视觉。— 表示未取得该项直接证据。
+- 证据相对 artifacts：S/ 为 n04-sync-J020Br/ui-名称-dom.json 或同目录截图；U/ 为 ui-host-0uDjIh/ui-名称-dom.json 或该目录同名 PNG；F 为该目录 delivery.json 所指的原生导出和 formats.json 只读对照。N/ 为 modular-T5JQZt/名称-dom.json 或同名 JSON。H/ 为唯一台账 UI13 的 hp-content-fold-ux-c-dQVIWQ 同名截图；image-end、overlap、history-diff 分别对应 vTtfl6、lOe9jN、d6tu0y，其他 H 短名按台账同名夹具（repair、diagnostic、image-ui、image-ime、copy、png-guard）查。T 为 infrastructure/host-guides.test.ts。† 表示注入；Night 为宿主样式加载，非永久改主题。每项限制与操作同列。
 
 |入口|分域|归属|类型|原始文件/适配|触发|风险|形态或问题|生命周期|治理|核验点|修复前|修复后/复用|交互结果与限制|主题/DPI|状态|
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -148,10 +148,10 @@ docs/diagnostics/DOCUMENT-DIAGNOSTICS-VNEXT-GAP-LEDGER.md §1）。
 |UI-13|M03|A|Dialog|`heading-numbering/caption-dialog.ts`|题注命名|普通|独立输入|取消/确定|统一|IME|B|—|组合输入仅自动测试，缺题注实机|未单测|未覆盖|
 |UI-14|M03|A|Menu|`heading-numbering/caption-context-menu.ts`|题注右键|普通|坐标越界风险|点击/点外|统一|窄窗|B|H/menu|代码题注菜单已见，缺窄窗键盘|未单测|PARTIAL|
 |UI-15|M03|A|Inline Feedback|`heading-numbering/formula-numbering-adapter.ts`|公式编号|普通|公式旁|渲染/卸载|保留|导出|B|U/layout、F|两式号、四格式保留|浅125、深150|PASS|
-|UI-16|M04|A|Menu|`heading-numbering/outline-toolbar-controller.ts`|大纲工具|普通|侧栏工具|菜单关闭/卸载|统一|侧栏|B|—|未逐按钮操作|未单测|未覆盖|
+|UI-16|M04|A|Menu|`heading-numbering/outline-toolbar-controller.ts`|大纲工具|普通|侧栏工具|菜单关闭/卸载|统一|侧栏|S/menu-before|S/menu-current、menu-dark-narrow.png|↓/End/Enter、Esc、严格/宽松、开关、收展 7→3，切回保持 3，展开 7，开菜单卸载；缩窗另有 ResizeObserver 告警|浅/深125|PASS|
 |UI-17|M04|A|Tooltip|`document-utilities/document-utility-overlay-host.ts`|导航悬停|普通|title|离开/卸载|统一|滚动|B|—|历史提示检查，缺导航专项|未单测|未覆盖|
 |UI-18|M04|宿主B|Menu|`document-utilities/document-view-context-menu.ts`|视图菜单注入|普通|宿主项|挂载/释放|保留|原项|B|—|原生视图菜单未逐项|未单测|未覆盖|
-|UI-19|M04|宿主B|Inline Feedback|`navigation/toc-numbering-controller.ts`|正文目录|普通|编号投影|刷新/卸载|保留|复制|B|U/final-parity、final-headings|三处 6/6；切稿大纲等待计数仍 FAIL|浅125|PARTIAL|
+|UI-19|M04|宿主B|Inline Feedback|`navigation/toc-numbering-controller.ts`|正文目录|普通|编号投影|刷新/卸载|保留|复制|B|S/menu-current、headings-checkpoint|三处 6/6，切稿、折叠、复制、关闭/恢复与卸载；完整包八个门禁计数 0，分包核对 DOM|浅125|PASS|
 |UI-20|M05|A|Dialog|`heading-numbering/typography-control.ts`|文档排版|普通|原生 HTML dialog|应用/关闭|统一|键盘|B|—|缺人工排版确认|未单测|未覆盖|
 |UI-21|M06|A|Panel|`document-utilities/document-hub-controller.ts`|检测中心|警告|360px 展开|展开/收起|统一|定位|B|H/hub|中心开关与侧栏恢复|未单测|PARTIAL|
 |UI-22|M06|A|Badge|`document-utilities/document-status-indicator.ts`|检测/锁定|警告|状态方块|事件刷新|保留|未检查|U/before-guide|U/layout|原生引导及状态命中分离|浅100/125、深150|PASS|

@@ -45,15 +45,6 @@ interface CollapseState {
   clickCount: number
 }
 
-const collapseStateByDocument: Record<string, CollapseState> = {}
-
-function getOrCreateCollapseState(docKey: string): CollapseState {
-  if (!collapseStateByDocument[docKey]) {
-    collapseStateByDocument[docKey] = { collapseDepth: null, lastCommand: '', clickCount: 0 }
-  }
-  return collapseStateByDocument[docKey]
-}
-
 // ── Level mapping ───────────────────────────────────
 
 function mapOutlineLevels(root: HTMLElement, headings: readonly HeadingDescriptor[]): number {
@@ -62,16 +53,11 @@ function mapOutlineLevels(root: HTMLElement, headings: readonly HeadingDescripto
 
   for (let i = 0; i < wrappers.length; i++) {
     const w = wrappers[i] as HTMLElement
-    let level = 0
-    if (i < headings.length) {
-      level = headings[i].level
-    } else {
-      const dm = w.className.match(/outline-h(\d)/)
-      level = dm ? parseInt(dm[1], 10) : 0
-    }
+    // During a native rebuild the previous heading snapshot may still be live.
+    const native = w.className.match(/\boutline-h([1-6])\b/)
+    const level = native ? Number(native[1]) : headings[i]?.level ?? 0
     if (level > 0 && level <= 6) {
       w.setAttribute('data-inkchapter-heading-level', String(level))
-      w.classList.add(`inkchapter-outline-level-${level}`)
       matched++
     }
   }
@@ -259,10 +245,12 @@ export class OutlineToolbarController {
   private triggerBtn: HTMLButtonElement | null = null
   private menuOpen = false
   private outsideClickHandler: ((e: MouseEvent) => void) | null = null
-  private escapeHandler: ((e: KeyboardEvent) => void) | null = null
+  private menuKeyHandler: ((e: KeyboardEvent) => void) | null = null
 
   private currentDocKey = ''
-  private collapseRunning = false
+  private readonly folded = new Map<string, CollapseState>()
+  private tabTimer: ReturnType<typeof setTimeout> | null = null
+  private clickCount = 0
 
   // v5: tab click listener reference
   private tabClickHandler: ((e: Event) => void) | null = null
@@ -282,7 +270,7 @@ export class OutlineToolbarController {
 
   start(): void {
     if (this.disposed) return
-    console.log(`[InkChapter] toolbar start  build=${BUILD_MARKER}`)
+    if (isRuntimeAuditConsoleRequested()) console.log(`[InkChapter] toolbar start  build=${BUILD_MARKER}`)
     this.bindTabClickListeners()
     this.tryInjectWithRetry()
     this.bindSidebarHostObserver()
@@ -292,6 +280,7 @@ export class OutlineToolbarController {
 
   stop(): void {
     this.disposed = true
+    this.folded.clear()
     this.removeCollapseFilter()
     this.removeControls()
     this.closeMenu('dispose')
@@ -324,6 +313,10 @@ export class OutlineToolbarController {
   }
 
   setDocumentKey(key: string): void {
+    if (this.currentDocKey !== key) {
+      this.closeMenu('document-switch')
+      this.removeCollapseFilter()
+    }
     this.currentDocKey = key
     this.restoreCollapseState()
     this.updateVisibility()
@@ -344,7 +337,11 @@ export class OutlineToolbarController {
       const tab = target.closest('.info-panel-tab') as HTMLElement | null
       if (tab) {
         // Wait for Typora to update active state, then sync
-        setTimeout(() => this.handleTabSwitch(), 50)
+        if (this.tabTimer !== null) clearTimeout(this.tabTimer)
+        this.tabTimer = setTimeout(() => {
+          this.tabTimer = null
+          if (!this.disposed) this.handleTabSwitch()
+        }, 50)
       }
     }
     // Use capture phase so we get the event before other handlers
@@ -352,6 +349,7 @@ export class OutlineToolbarController {
   }
 
   private unbindTabClickListeners(): void {
+    if (this.tabTimer !== null) { clearTimeout(this.tabTimer); this.tabTimer = null }
     if (this.tabClickHandler) {
       document.removeEventListener('click', this.tabClickHandler, true)
       this.tabClickHandler = null
@@ -506,7 +504,7 @@ export class OutlineToolbarController {
     this.menuEl = menu
     this.positionMenu(menu, btn)
     this.registerMenuListeners()
-    requestAnimationFrame(() => this.focusMenuItem(0))
+    this.focusMenuItem(0)
   }
 
   closeMenu(reason: string): void {
@@ -515,7 +513,7 @@ export class OutlineToolbarController {
     if (this.triggerBtn) this.triggerBtn.setAttribute('aria-expanded', 'false')
     this.removeMenuElement()
     this.unregisterMenuListeners()
-    if (this.triggerBtn && reason !== 'dispose') this.triggerBtn.focus()
+    if (reason === 'escape' || reason === 'action' || reason === 'toggle') this.triggerBtn?.focus()
   }
 
   private buildMenu(): HTMLElement {
@@ -574,19 +572,20 @@ export class OutlineToolbarController {
   }
 
   private getCollapseLabel(): string {
-    const state = getOrCreateCollapseState(this.currentDocKey)
-    return state.collapseDepth !== null ? '展开所有标题' : '折叠所有标题'
+    return this.folded.has(this.currentDocKey) ? '展开所有标题' : '折叠所有标题'
   }
 
   private positionMenu(menu: HTMLElement, btn: HTMLButtonElement): void {
     const br = btn.getBoundingClientRect()
-    const mw = 240
+    const mw = Math.min(240, Math.max(0, window.innerWidth - 8))
     let left = br.right - mw
     if (left < 4) left = 4
     if (left + mw > window.innerWidth - 4) left = window.innerWidth - mw - 4
     let top = br.bottom + 4
-    if (top + 130 > window.innerHeight) top = br.top - 130 - 4
-    menu.style.cssText = `position:fixed;left:${left}px;top:${top}px;min-width:${mw}px;max-width:${mw}px;z-index:10001;`
+    menu.style.cssText = `position:fixed;left:${left}px;width:${mw}px;max-height:calc(100vh - 8px);overflow-y:auto;box-sizing:border-box;z-index:10001;`
+    const height = menu.offsetHeight
+    if (top + height > window.innerHeight - 4) top = Math.max(4, br.top - height - 4)
+    menu.style.top = top + 'px'
   }
 
   private focusMenuItem(index: number): void {
@@ -611,20 +610,36 @@ export class OutlineToolbarController {
       }
     }
     document.addEventListener('click', this.outsideClickHandler, true)
-    this.escapeHandler = (e) => {
-      if (e.key === 'Escape' && this.menuOpen) this.closeMenu('escape')
+    this.menuKeyHandler = (e) => {
+      const menu = this.menuEl
+      if (!menu || e.isComposing || e.altKey || e.metaKey || e.ctrlKey) return
+      if (!menu.contains(e.target as Node) && e.target !== this.triggerBtn) return
+      if (e.key === 'Tab') { this.closeMenu('tab'); return }
+      if (!['ArrowUp', 'ArrowDown', 'Home', 'End', 'Escape'].includes(e.key)) return
+      e.preventDefault(); e.stopPropagation()
+      if (e.key === 'Escape') { this.closeMenu('escape'); return }
+      const items = Array.from(menu.querySelectorAll<HTMLElement>('.inkchapter-outline-menu-item:not([aria-disabled="true"])'))
+      const i = items.indexOf(document.activeElement as HTMLElement)
+      const n = items.length
+      if (n) this.focusMenuItem(e.key === 'Home' ? 0 : e.key === 'End' ? n - 1 : (i + (e.key === 'ArrowDown' ? 1 : -1) + n) % n)
     }
-    document.addEventListener('keydown', this.escapeHandler, true)
+    window.addEventListener('resize', this.onMenuResize)
+    document.addEventListener('keydown', this.menuKeyHandler, true)
+  }
+
+  private readonly onMenuResize = (): void => {
+    if (this.menuEl && this.triggerBtn) this.positionMenu(this.menuEl, this.triggerBtn)
   }
 
   private unregisterMenuListeners(): void {
+    window.removeEventListener('resize', this.onMenuResize)
     if (this.outsideClickHandler) {
       document.removeEventListener('click', this.outsideClickHandler, true)
       this.outsideClickHandler = null
     }
-    if (this.escapeHandler) {
-      document.removeEventListener('keydown', this.escapeHandler, true)
-      this.escapeHandler = null
+    if (this.menuKeyHandler) {
+      document.removeEventListener('keydown', this.menuKeyHandler, true)
+      this.menuKeyHandler = null
     }
   }
 
@@ -635,13 +650,15 @@ export class OutlineToolbarController {
     if (!root) return
 
     const showL1 = this.callbacks.isShowLevelOne()
-    const state = getOrCreateCollapseState(this.currentDocKey)
-    state.clickCount++
-    state.lastCommand = 'collapse-expand'
+    const state: CollapseState = {
+      collapseDepth: this.folded.get(this.currentDocKey)?.collapseDepth ?? null,
+      clickCount: ++this.clickCount, lastCommand: 'collapse-expand',
+    }
 
     if (state.collapseDepth !== null) {
       this.removeCollapseFilter()
       state.collapseDepth = null
+      this.folded.delete(this.currentDocKey)
     } else {
       // Use resolved structure: strict→root H2, loose→root H1
       const targetDepth = showL1 ? 1 : 2
@@ -649,6 +666,7 @@ export class OutlineToolbarController {
       mapOutlineLevels(root, headings)
       this.applyCollapseFilter(root, targetDepth)
       state.collapseDepth = targetDepth
+      this.folded.set(this.currentDocKey, state)
     }
 
     if (isRuntimeAuditConsoleRequested() || isRuntimeAuditSinkRequested()) {
@@ -658,6 +676,7 @@ export class OutlineToolbarController {
   }
 
   private applyCollapseFilter(root: HTMLElement, depth: number): void {
+    if (root.dataset.inkchapterCollapseDepth === String(depth)) return
     root.classList.remove('inkchapter-collapse-to-h1', 'inkchapter-collapse-to-h2')
     root.classList.add(depth === 1 ? 'inkchapter-collapse-to-h1' : 'inkchapter-collapse-to-h2')
     root.setAttribute('data-inkchapter-collapse-depth', String(depth))
@@ -668,14 +687,17 @@ export class OutlineToolbarController {
     if (root) {
       root.classList.remove('inkchapter-collapse-to-h1', 'inkchapter-collapse-to-h2')
       root.removeAttribute('data-inkchapter-collapse-depth')
+      root.querySelectorAll('.outline-item-wrapper[data-inkchapter-heading-level]').forEach(row => {
+        row.removeAttribute('data-inkchapter-heading-level')
+      })
     }
   }
 
   private restoreCollapseState(): void {
     const root = document.querySelector('#outline-content') as HTMLElement | null
     if (!root) return
-    const state = getOrCreateCollapseState(this.currentDocKey)
-    if (state.collapseDepth !== null) {
+    const state = this.folded.get(this.currentDocKey)
+    if (state && state.collapseDepth !== null) {
       const headings = this.callbacks.getHeadings?.() ?? []
       mapOutlineLevels(root, headings)
       this.applyCollapseFilter(root, state.collapseDepth)
@@ -774,6 +796,7 @@ export class OutlineToolbarController {
     this.observer = new MutationObserver((mutations) => {
       let needsInject = false
       let needsVisibilityUpdate = false
+      let rebuildFold = false
 
       for (const m of mutations) {
         if (m.type === 'attributes') {
@@ -794,9 +817,11 @@ export class OutlineToolbarController {
                 if (!document.querySelector(`[${ACTIONS_ATTR}]`)) {
                   needsInject = true
                 }
-                setTimeout(() => this.restoreCollapseState(), 100)
+                rebuildFold = true
                 clearFileTreeNumberingAttributes()
               }
+              if (this.folded.has(this.currentDocKey) && node.closest('#outline-content')
+                && (node.matches('.outline-item-wrapper') || node.querySelector('.outline-item-wrapper'))) rebuildFold = true
               // Detect tab bar insertion
               if (node.classList.contains('info-panel-tab-wrapper') || node.querySelector('.info-panel-tab-wrapper')) {
                 needsVisibilityUpdate = true
@@ -816,6 +841,7 @@ export class OutlineToolbarController {
         }
       }
 
+      if (rebuildFold) this.restoreCollapseState()
       if (needsInject) {
         this.injected = false
         this.retryCount = 0

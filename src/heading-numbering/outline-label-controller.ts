@@ -214,7 +214,8 @@ export class OutlineLabelController {
   // Live reapply state
   private pendingReasons = new Set<string>()
   private verifyRafId: number | null = null
-  private verifyRepairByRevision = new Map<number, number>()
+  private repairAttempted = false
+  private waitingForMath = false
   private lastApply: {
     matchedCount: number
     appliedCount: number
@@ -354,6 +355,7 @@ export class OutlineLabelController {
     // §15 — after the clear a gap attribute must NEVER survive without its number.
     this.countersOutlineDecorationV514R4.staleGapSurvivedDocumentSwitch += this.countStaleOutlineGapRemnants()
     this.lastAppliedOutlinePairs = []
+    this.waitingForMath = false
     this.cache = { documentKey: '', revision: 0, headings: [], labels: [], labelGaps: [], projections: [] }
   }
 
@@ -396,6 +398,7 @@ export class OutlineLabelController {
   setDocumentKey(key: string): { decision: 'BIND' | 'REBIND' | 'NO_OP'; before: string; after: string } {
     const before = this.currentDocumentKey
     if (key === before) return { decision: 'NO_OP', before, after: before }
+    this.waitingForMath = false
     this.currentDocumentKey = key
     // §P7 — the ONE-pending-retry budget is per document identity.
     this.outlinePrecommitRetriedKeys.clear()
@@ -480,6 +483,11 @@ export class OutlineLabelController {
       )
     }
 
+    // Retry identities include the snapshot revision. Keep only the current
+    // budget, never the history of all edits in a long-lived window.
+    this.outlinePrecommitRetriedKeys.clear()
+    this.repairAttempted = false
+    this.waitingForMath = false
     // Generate new cache with current document identity. Revision always
     // advances on a real heading refresh (never skipped by heading-count-only).
     this.cache = {
@@ -887,6 +895,36 @@ export class OutlineLabelController {
       `decision=${invariantPass ? 'PASS' : 'FAIL'} reason=${bindResult.decision}`,
     )
 
+    // ── Phase 7R.3.11.8B.4.3 forensic: raw → eligible → collector → matcher ──
+    const collectorTrace: OutlineCollectorTrace = {
+      strategy: 'none', rawAnchorCount: 0, anchorEligibleCount: 0,
+      leafCandidateCount: 0, leafEligibleCount: 0,
+      leafChildSkippedCount: 0, collectedCount: 0,
+    }
+    const matchTrace: OutlineMatchTraceEntry[] = []
+    const rawInventory = collectRawNativeOutlineInventory(root)
+
+    const items = findOutlineTextElements(root, collectorTrace)
+    const matches = matchHeadingsToOutline(this.cache.headings, this.cache.labels, items, matchTrace)
+
+    // A native redraw wakes the existing heading observer. Do not start an
+    // apply or spin on RAF while the only missing input is rendered math.
+    // Missing/duplicate references, levels and row counts still hit the gate.
+    this.waitingForMath = items.length === rawInventory.rawNativeDomItemCount && items.length === this.cache.headings.length
+      && matchTrace.length === items.length && matchTrace.some(t => t.decision === 'WAITING_MATH')
+    if (this.waitingForMath) {
+      if (this.verifyRafId !== null) { cancelAnimationFrame(this.verifyRafId); this.verifyRafId = null }
+      this.lastApplyTransaction = null
+      this.lastApply = null
+      this.lastVerify = null
+      this.lastAppliedOutlinePairs = []
+      this.diagnostics?.clear()
+      emitRuntimeAuditStateDedup('OUTLINE-WAITING-MATH', expectedDocKey + '|' + expectedRevision, {
+        documentKey: expectedDocKey, revision: expectedRevision, matchedCount: matches.length, domWriteCount: 0,
+      })
+      return
+    }
+
     // Establish the apply transaction bound to this root node + generation.
     const transactionId = `tx-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
     this.lastApplyTransaction = {
@@ -914,19 +952,6 @@ export class OutlineLabelController {
 
     this.isWriting = true
     try {
-      // ── Phase 7R.3.11.8B.4.3 forensic: raw → eligible → collector → matcher ──
-      // Read-only counts; never affects the production collection/matching below.
-      const collectorTrace: OutlineCollectorTrace = {
-        strategy: 'none', rawAnchorCount: 0, anchorEligibleCount: 0,
-        leafCandidateCount: 0, leafEligibleCount: 0,
-        leafChildSkippedCount: 0, collectedCount: 0,
-      }
-      const matchTrace: OutlineMatchTraceEntry[] = []
-      const rawInventory = collectRawNativeOutlineInventory(root)
-
-      const items = findOutlineTextElements(root, collectorTrace)
-      const matches = matchHeadingsToOutline(this.cache.headings, this.cache.labels, items, matchTrace)
-
       // ── V5.14-R2 §P7 — PRECOMMIT_CARDINALITY_GATE ─────────────────────────
       // The mapping is built FIRST and submitted to the settle gate BEFORE a
       // single node is written. When Typora's native outline is still rebuilding
@@ -1081,9 +1106,8 @@ export class OutlineLabelController {
       // Decoration-loss repair: expected numbered > 0 but decorations dropped to 0.
       if (expectedNumbered > 0 && actualDecorations === 0) {
         isRuntimeAuditConsoleRequested() && console.info(`[InkChapter Numbering] OUTLINE-DECORATION-LOSS-DETECT expected=${expectedNumbered} actual=${actualDecorations} decision=REPAIR`)
-        const attempts = this.verifyRepairByRevision.get(expectedRevision) ?? 0
-        if (attempts < 1) {
-          this.verifyRepairByRevision.set(expectedRevision, attempts + 1)
+        if (!this.repairAttempted) {
+          this.repairAttempted = true
           this.scheduleApply('outline-decoration-lost')
         }
       }
@@ -1918,6 +1942,7 @@ export class OutlineLabelController {
       },
       lastApply: this.lastApply,
       lastVerify: this.lastVerify,
+      waitingForMath: this.waitingForMath,
       waiting: this.pendingForVisibleRoot,
       pendingDocumentKey: this.pendingDocumentKey,
       pendingRevision: this.pendingRevision,
