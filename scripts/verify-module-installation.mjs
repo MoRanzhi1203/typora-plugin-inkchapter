@@ -27,6 +27,26 @@ for (const input of ['src/modules/heading-scope.ts', 'src/heading-numbering/head
   assert.ok(heading.inputs.includes(input) && formula.inputs.includes(input), input)
 }
 assert.ok(!formula.inputs.some(f => /headings-entry|heading-preferences|outline-label-controller|numbering-persistence-service|source-session|document-source-transaction|src\/main/.test(f)))
+const kinds = ['figure', 'table', 'code']
+const captionPackages = []
+for (const kind of kinds) {
+  const id = kind + '-caption'
+  const pkg = await buildSelection([id])
+  captionPackages.push(pkg)
+  assert.deepEqual(pkg.ids, ['source-safety', id])
+  for (const other of kinds) {
+    for (const suffix of ['-targets.ts', '.scss']) {
+      const file = 'src/heading-numbering/caption-' + other + suffix
+      assert.equal(pkg.inputs.includes(file), kind === other, file)
+    }
+  }
+  assert.ok(!pkg.inputs.some(f => /headings-entry|heading-preferences|code-fold-entry|code-fence|formula-entry|image-edit-entry|image-library|image-upload|image-toolbar|src\/main/.test(f)))
+}
+const captions = await buildSelection(kinds.map(k => k + '-caption'))
+for (const file of ['src/modules/source-session.ts', 'src/modules/caption-runtime.ts',
+  'src/heading-numbering/caption-base.scss', 'src/heading-numbering/object-number-persistence-service.ts']) {
+  assert.equal(captions.inputs.filter(f => f === file).length, 1, file)
+}
 const edit = await buildSelection(['image-edit'])
 assert.deepEqual(edit.ids, ['source-safety', 'image-edit'])
 assert.ok(edit.inputs.includes('src/document-utilities/image-toolbar.scss'))
@@ -53,7 +73,7 @@ for (const id of ['word', 'web-render', 'pdf', 'png']) {
 const both = await buildSelection(['navigation','headings'])
 assert.deepEqual(both.ids, ['source-safety','headings','navigation'])
 // Full and minimal selections use one host binding and one copy of the shared theme.
-for (const bundle of [core, nav, heading, formula, both, edit, check, repair]) {
+for (const bundle of [core, nav, heading, formula, both, edit, check, repair, captions, ...captionPackages]) {
   for (const shared of ['src/infrastructure/host-guides.ts', 'src/infrastructure/shared-chrome.scss', 'src/utils/ui-interaction.ts']) {
     assert.equal(bundle.inputs.filter(f => f === shared).length, 1, shared)
   }
@@ -92,7 +112,8 @@ try {
   const restored = await installSelection({ config, source: next.previous, digest: core.digest, previous: nav.digest })
   await inspectPackage(restored.target, core.digest)
   assert.deepEqual(await readFile(untouched), before)
-  console.log(JSON.stringify({ core: core.digest, navigation: nav.digest, rollback: true, preservedSettings: true }))
+  console.log(JSON.stringify({ core: core.digest, navigation: nav.digest, rollback: true, preservedSettings: true,
+    captionPackages: [...captionPackages, captions].map(pkg => path.dirname(pkg.folder)) }))
 } finally {
   if (path.dirname(config) !== tmp || !(await realpath(config) === config) || !path.basename(config).startsWith('ic-verify-')) throw Error('Unexpected verification folder')
   await rm(config, { recursive: true })

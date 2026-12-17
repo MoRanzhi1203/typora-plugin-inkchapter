@@ -10,6 +10,10 @@
 
 独立标题与公式按同一个已核验编辑器路径读取文档设置。modules/heading-scope 解析格式、层级、局部例外和跳号策略；heading-override-resolution 仅处理祖先关系，不启动标题设置、持久化或源码写入。公式使用 HeadingNumberingAuthority 生成本次对象定位所需的语义快照，切稿、关闭和卸载时失效。标题设置中可单独恢复保护选项的继承；提交前复核文档键和持久化设置，归属账本的正常刷新不使设置草稿失效。
 
+题注分包：例如 `pnpm run build:modules table-caption`；另有 figure-caption、code-caption。每种只加载对应的 DOM 采集器和样式，共用 source-safety、文档章节快照、Markdown 对象扫描与编号语义，不要求 headings。Markdown 扫描仍需辨别图片引用，包含路径和对象解析，不代表安装了图片管理。诊断只读 caption-projection 的归属接口；完整包使用 caption-dom-adapter 装配三个采集器。
+
+每个宿主共用一份 caption-runtime、一个对象持久化服务和一组投影观察，移除最后一个消费者时释放。导出按请求读取一次已安装题注快照。已存在的源码题注只附加排版，围栏本身不替换；代码设置页可为当前文档明确选择保存时写入代码题注或仅显示，沿用既有共享保存策略时不改写它。联合保存先规划标题、再规划题注，复核源码后只更新规划和完成时均启用的对象类型。侧车记录校验文档键，不能仅凭转义后的路径认领。
+
 完整版仍由 `main.ts` 组合；社区插件只注册一个“墨章（InkChapter）”设置入口，由各业务提供子页。首次访问挂载，同一设置会话切换保留草稿。框架 2.9.x 的遮罩隐藏与标签切换是两条路径，前者通过仅观察本设置遮罩可见性的监听释放会话，后者用 onhide；卸载断开监听。
 
 Node 24 下 `pnpm run build:modules core` 或 `pnpm run build:modules navigation` 在独立产物目录生成只包含所选闭包的包；不会改写 dist。目录清单见 src/modules/catalog.json。构建和宿主共用 core/module-runtime.ts 的精确版本解析，真实 esbuild 输入记录在包外 inputs.json；框架入口 modules/package-host.ts 仅接收所选工厂。目录和标题各自依赖 source-safety，不相互依赖。共享 shared-toc 控制器随末个使用者释放，目录插入命令只随 navigation 注册。settings-schema 与 document-key 仅提供配置版本与文档键，不导入业务预设。

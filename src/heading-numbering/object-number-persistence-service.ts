@@ -306,16 +306,18 @@ export class ObjectNumberPersistenceService {
   removeManagedCaptions(): ObjectNumberSyncResult {
     const markdown = this.deps.getMarkdown()
     if (markdown == null) return this.skipped('command-object-remove', 'NO_MARKDOWN', '无法读取当前文档')
-    const ownership = getObjectDocumentOwnership(this.getConfig(), this.deps.getDocumentKey())
+    const documentKey = this.deps.getDocumentKey()
+    const ownership = getObjectDocumentOwnership(this.getConfig(), documentKey)
     if (Object.keys(ownership).length === 0) {
       return this.skipped('command-object-remove', 'NO_OWNERSHIP', '没有墨章管理的题注记录')
     }
     const settings = this.getSettings()
+    const configs = this.sourceConfigs(settings)
     const overrides = this.deps.getSourceOverrideEntries()
     const plan = planObjectNumberPersistence(markdown, {
       mode: 'source',
       policy: settings.existingCaptionPolicy,
-      configs: this.sourceConfigs(settings),
+      configs,
       headingSettings: this.deps.getHeadingSettings(),
       overrideEntries: overrides.entries,
       counterPolicy: overrides.counterPolicy,
@@ -336,7 +338,7 @@ export class ObjectNumberPersistenceService {
     if (!this.writeMarkdown(plan.nextMarkdown, true)) {
       return this.failed('command-object-remove', 'WRITE_FAILED', '写入失败：编辑器不支持内容替换')
     }
-    this.clearOwnership()
+    this.persistOwnership(documentKey, configs, {})
     const result: ObjectNumberSyncResult = {
       ok: true,
       status: 'APPLIED',
@@ -432,10 +434,11 @@ export class ObjectNumberPersistenceService {
 
     const overrides = this.deps.getSourceOverrideEntries()
     const documentKey = this.deps.getDocumentKey()
+    const configs = this.sourceConfigs(settings)
     const plan = planObjectNumberPersistence(markdown, {
       mode: 'source',
       policy: settings.existingCaptionPolicy,
-      configs: this.sourceConfigs(settings),
+      configs,
       headingSettings: this.deps.getHeadingSettings(),
       overrideEntries: overrides.entries,
       counterPolicy: overrides.counterPolicy,
@@ -445,7 +448,7 @@ export class ObjectNumberPersistenceService {
     })
     const commitOwnership = (verifiedMarkdown: string) => {
       if (documentKey === this.deps.getDocumentKey() && verifiedMarkdown === this.deps.getMarkdown()) {
-        this.persistOwnership(documentKey, plan)
+        this.persistOwnership(documentKey, configs, plan.ownership)
       }
     }
 
@@ -520,19 +523,22 @@ export class ObjectNumberPersistenceService {
     }
   }
 
-  private persistOwnership(documentKey: string | null, plan: ObjectNumberPersistencePlan): void {
-    if (!documentKey) return
+  private persistOwnership(
+    documentKey: string | null,
+    planned: ObjectNumberingConfigs,
+    records: ObjectNumberPersistencePlan['ownership'],
+  ): void {
+    if (!documentKey || documentKey !== this.deps.getDocumentKey()) return
     const config = this.getConfig()
-    const current = config.ownership?.[documentKey] ?? {}
-    if (JSON.stringify(current) === JSON.stringify(plan.ownership)) return
-    const next = withObjectDocumentOwnership(config, documentKey, plan.ownership)
-    this.deps.settings.set(OBJECT_NUMBER_PERSISTENCE_SETTINGS_KEY as keyof InkChapterSettings, next as never)
-  }
-
-  private clearOwnership(): void {
-    const documentKey = this.deps.getDocumentKey()
-    if (!documentKey) return
-    const next = withObjectDocumentOwnership(this.getConfig(), documentKey, {})
+    const current = getObjectDocumentOwnership(config, documentKey)
+    const active = this.sourceConfigs(resolveObjectNumberPersistenceSettings(config, documentKey))
+    // A combined save may finish after settings changed. Never replace another module's records.
+    const writable = (kind: NumberedObjectKind) => planned[kind]?.enabled && active[kind]?.enabled
+    const merged = { ...current }
+    for (const [id, record] of Object.entries(current)) if (writable(record.kind)) delete merged[id]
+    for (const [id, record] of Object.entries(records)) if (writable(record.kind)) merged[id] = record
+    if (JSON.stringify(current) === JSON.stringify(merged)) return
+    const next = withObjectDocumentOwnership(config, documentKey, merged)
     this.deps.settings.set(OBJECT_NUMBER_PERSISTENCE_SETTINGS_KEY as keyof InkChapterSettings, next as never)
   }
 

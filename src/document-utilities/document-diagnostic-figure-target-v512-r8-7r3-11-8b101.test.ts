@@ -36,7 +36,8 @@ import {
   evaluateCaptionCodeSpacingGap,
 } from './document-caption-code-spacing-v512-r8'
 
-const scss = readFileSync(resolve(process.cwd(), 'src/style.scss'), 'utf8')
+const scss = readFileSync(resolve(process.cwd(), 'src/style.scss'), 'utf8').replace(/@import '.\/heading-numbering\/(caption-[a-z-]+)';/g, (_, name) =>
+  readFileSync(resolve(process.cwd(), 'src/heading-numbering/' + name + '.scss'), 'utf8'))
 const stripComments = (s: string): string => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '')
 
 function inputOf(

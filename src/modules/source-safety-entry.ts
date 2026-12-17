@@ -1,5 +1,6 @@
 import { acquireTasks } from './shared-tasks'
 import { DocumentEditGuard } from '../document-utilities/document-edit-guard'
+import type { ObjectNumberPersistenceService } from '../heading-numbering/object-number-persistence-service'
 import type { NumberingPersistenceService } from '../heading-numbering/numbering-persistence-service'
 import type { ModuleScope } from '../core/module-runtime'
 import { documentKeyReader } from './document-context'
@@ -12,6 +13,7 @@ interface SourceCapability {
   session: SourceSession
   reconcileHeadings(): void
   bindHeadings(owner: HeadingOwner): () => void
+  bindObjects(service: ObjectNumberPersistenceService): () => void
 }
 
 export function requireSource(scope: ModuleScope): SourceCapability {
@@ -28,6 +30,7 @@ export const activate: PackageFeature = (host, scope) => {
   const guard = new DocumentEditGuard({ getDocumentKey: key })
   scope.own(() => { guard.dispose(); locks.clear() })
   let owner: HeadingOwner | undefined
+  let objects: ObjectNumberPersistenceService | undefined
   const command = (id: string, title: string, callback: () => void) => scope.own(app.commands.register({
     id: 'ranzhi.inkchapter:inkchapter.document.' + id, title, scope: 'global', callback,
   }))
@@ -45,9 +48,10 @@ export const activate: PackageFeature = (host, scope) => {
     changed: () => queueMicrotask(() => { if (!scope.signal.aborted) syncLock() }),
     recoveryCommand: open => command('recovery', '墨章：文档版本与恢复', open),
     headings: () => owner?.persistence,
+    objects: () => objects,
     reconcile: () => owner?.reconcile(),
   })
-  scope.own(() => { owner = undefined; session.dispose() })
+  scope.own(() => { owner = undefined; objects = undefined; session.dispose() })
   const remember = session.listen()
   session.startProtection()
   remember()
@@ -68,6 +72,11 @@ export const activate: PackageFeature = (host, scope) => {
       if (!owner || scope.signal.aborted) return
       owner.persistence.reconcileOwnership()
       owner.reconcile()
+    },
+    bindObjects(service) {
+      if (scope.signal.aborted || objects) throw Error('重复或已失效的题注持久化服务。')
+      objects = service
+      return () => { if (objects === service) objects = undefined }
     },
     bindHeadings(value) {
       if (scope.signal.aborted || owner) throw Error('重复或已失效的标题持久化服务。')

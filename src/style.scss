@@ -2677,107 +2677,10 @@ body.typora-sourceview-on #write p[data-inkchapter-indent-marker]::after {
 }
 
 // ── Caption System V1 ─────────────────────────────────
-// Phase 7R.3.10: ONE shared object-caption typography authority.
-// Figure / Table / Code captions consume the same token set; only layout
-// (text-align / placement) remains object-specific. Tokens inherit the active
-// Typora theme — no hardcoded font families, no hardcoded light-only colors.
-
-#write {
-  --inkchapter-object-caption-font-family: inherit;
-  --inkchapter-object-caption-font-size: 0.95em;
-  --inkchapter-object-caption-font-weight: 400;
-  --inkchapter-object-caption-font-style: normal;
-  --inkchapter-object-caption-line-height: 1.5;
-  --inkchapter-object-caption-color: inherit;
-  --inkchapter-object-caption-letter-spacing: normal;
-  --inkchapter-object-caption-inline-gap: 0.35em;
-}
-
-#write .inkchapter-caption {
-  font-family: var(--inkchapter-object-caption-font-family);
-  font-size: var(--inkchapter-object-caption-font-size);
-  font-weight: var(--inkchapter-object-caption-font-weight);
-  font-style: var(--inkchapter-object-caption-font-style);
-  line-height: var(--inkchapter-object-caption-line-height);
-  color: var(--inkchapter-object-caption-color);
-  letter-spacing: var(--inkchapter-object-caption-letter-spacing);
-  margin: 6px 0;
-  padding: 2px 0;
-  user-select: none;
-  // Caption is the naming entry point: it must receive contextmenu/pointer,
-  // but it is NOT editable Markdown (contenteditable=false stays on the DOM).
-  pointer-events: auto;
-  cursor: context-menu;
-}
-// Real Markdown captions get the SAME typography tokens (never the projection
-// class: the adapter must not treat a source paragraph as a generated caption).
-#write .inkchapter-source-caption {
-  margin-block: 6px;
-  font-family: var(--inkchapter-object-caption-font-family);
-  font-size: var(--inkchapter-object-caption-font-size);
-  font-weight: var(--inkchapter-object-caption-font-weight);
-  font-style: var(--inkchapter-object-caption-font-style);
-  line-height: var(--inkchapter-object-caption-line-height);
-  color: var(--inkchapter-object-caption-color);
-  letter-spacing: var(--inkchapter-object-caption-letter-spacing);
-}
-#write .inkchapter-source-caption-table,
-#write .inkchapter-source-caption-figure { text-align: center; }
-#write .inkchapter-source-caption-code { text-align: left; }
-
-// Object-specific LAYOUT only — typography is shared via the tokens above.
-#write .inkchapter-caption-table { text-align: center; }
-#write .inkchapter-caption-figure { text-align: center; }
-#write .inkchapter-caption-code { text-align: left; }
-
-// V5.12-R8 §11 — Code Caption → Code Body scoped spacing.
-//
-// ROOT CAUSE: the code-block theme rule (`.md-fences { margin-top: 15px }`,
-// e.g. the GitHub theme) COLLAPSES with the caption's `margin-bottom: 6px`, so
-// the effective gap was the theme's 15px. Only the one duplicated layer is
-// removed, and ONLY for an InkChapter CODE caption followed by ITS code block:
-//   - the caption's own bottom margin/padding is zeroed;
-//   - the code block immediately after a code caption gets a 3px top margin.
-// FROZEN: global `pre` / `code` / `.md-fences` margins, the code block's
-// internal padding, the code line-height, and the Table/Figure/Formula caption
-// spacing are NOT touched.
-#write .inkchapter-caption-code {
-  margin-bottom: 0;
-  padding-bottom: 0;
-}
-#write .inkchapter-caption-code + pre.md-fences {
-  margin-top: 3px;
-}
-
-// P0-1 — CODE caption is rendered ON the PRE (attribute + ::before) instead of a
-// sibling DIV. A bare caption DIV immediately before `pre.md-fences` makes
-// Typora re-normalise its end block after Enter (second SPLIT_1_TO_2 → one
-// extra visible blank line). The PRE keeps Typora's native one-split behaviour.
-#write pre.md-fences[data-inkchapter-caption='true'] {
-  position: relative;
-  margin-top: calc(1.6em + 6px);
-}
-#write pre.md-fences[data-inkchapter-caption='true']::before {
-  content: attr(data-inkchapter-caption-label);
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 100%;
-  display: block;
-  font-family: var(--inkchapter-object-caption-font-family);
-  font-size: var(--inkchapter-object-caption-font-size);
-  font-weight: var(--inkchapter-object-caption-font-weight);
-  font-style: var(--inkchapter-object-caption-font-style);
-  line-height: var(--inkchapter-object-caption-line-height);
-  color: var(--inkchapter-object-caption-color);
-  letter-spacing: var(--inkchapter-object-caption-letter-spacing);
-  text-align: left;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  user-select: none;
-  pointer-events: auto;
-  cursor: context-menu;
-}
+@import './heading-numbering/caption-base';
+@import './heading-numbering/caption-table';
+@import './heading-numbering/caption-figure';
+@import './heading-numbering/caption-code';
 
 // Context menu
 .inkchapter-caption-menu {
@@ -5434,38 +5337,9 @@ body.inkchapter-academic-width #write {
   }
   #write img, #write .md-image { max-width: 100%; }
 }
-#write .inkchapter-source-caption, #write .inkchapter-caption,
-#write pre.md-fences[data-inkchapter-caption='true']::before {
-  text-indent: 0 !important;
-}
-#write .inkchapter-source-caption, #write .inkchapter-caption {
-  font-size: var(--ic-caption-size, 90%);
-  line-height: 1.4;
-  margin-block: var(--ic-group-gap, 20px) var(--ic-caption-gap, 6px);
-  break-after: avoid;
-}
-#write :is(.inkchapter-source-caption-figure, .inkchapter-caption-figure):not([data-inkchapter-caption-position='above']),
-#write [data-inkchapter-caption-position='below']:not(pre) {
-  margin-block: var(--ic-caption-gap, 6px) var(--ic-group-gap, 20px);
-  break-before: avoid;
-  break-after: auto;
-}
-#write :is(.inkchapter-source-caption, .inkchapter-caption) + :is(.table-figure, table) {
-  margin-top: 0;
-}
-@media screen {
-  #write > .table-figure[style*="--ic-table-gap"] .inkchapter-caption-table[data-inkchapter-caption]:has(~ table) {
-    margin-bottom: calc(var(--ic-caption-gap, 6px) + var(--ic-table-gap));
-  }
-  #write > .inkchapter-source-caption-table:has(+ .table-figure[style*="--ic-table-gap"]) { margin-bottom: 0; }
-  #write > .inkchapter-source-caption-table + .table-figure[style*="--ic-table-gap"] {
-    margin-top: calc(var(--ic-caption-gap, 6px) + var(--ic-table-gap));
-  }
-}
-#write > p:has(+ :is(.inkchapter-source-caption-figure, .inkchapter-caption-figure)):has(img) {
-  margin-bottom: 0;
-  img { margin-block: 0; }
-}
+@import './heading-numbering/caption-layout';
+@import './heading-numbering/caption-figure-layout';
+@import './heading-numbering/caption-table-layout';
 @import './heading-numbering/export-layout';
 
 .inkchapter-document-images {

@@ -307,7 +307,7 @@ describe('RESOLVER — frame-based nearest-preceding heading', () => {
 
 describe('LOG — normal-mode logging gates', () => {
   it('LOG-1: CODE-CANDIDATE-DECISION is verbose-gated; CODE-CANDIDATE-SUMMARY exists', () => {
-    const src = fs.readFileSync(path.resolve(__dirname, 'caption-dom-adapter.ts'), 'utf8')
+    const src = fs.readFileSync(path.resolve(__dirname, 'caption-code-targets.ts'), 'utf8')
     expect(src).toContain('CODE-CANDIDATE-SUMMARY')
     const detailIdx = src.indexOf('CODE-CANDIDATE-DECISION')
     const gated = src.slice(Math.max(0, detailIdx - 400), detailIdx)

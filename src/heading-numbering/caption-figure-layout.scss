@@ -1,0 +1,10 @@
+#write :is(.inkchapter-source-caption-figure, .inkchapter-caption-figure):not([data-inkchapter-caption-position='above']),
+#write [data-inkchapter-caption-position='below']:not(pre) {
+  margin-block: var(--ic-caption-gap, 6px) var(--ic-group-gap, 20px);
+  break-before: avoid;
+  break-after: auto;
+}
+#write > p:has(+ :is(.inkchapter-source-caption-figure, .inkchapter-caption-figure)):has(img) {
+  margin-bottom: 0;
+  img { margin-block: 0; }
+}

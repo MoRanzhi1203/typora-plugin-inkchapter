@@ -228,7 +228,10 @@
     "required": {},
     "optional": [
       "headings",
-      "formula"
+      "formula",
+      "figure-caption",
+      "table-caption",
+      "code-caption"
     ],
     "provides": [],
     "host": [
@@ -253,7 +256,10 @@
     "required": {},
     "optional": [
       "headings",
-      "formula"
+      "formula",
+      "figure-caption",
+      "table-caption",
+      "code-caption"
     ],
     "provides": [
       "export.web"
@@ -309,6 +315,87 @@
       "src/modules/png-entry.ts",
       "src/infrastructure/png-capture.ts",
       "src/heading-numbering/formula-native-export.ts"
+    ]
+  },
+  {
+    "id": "figure-caption",
+    "name": "图片题注",
+    "version": "1.0.0",
+    "core": "1",
+    "required": {
+      "source-safety": "1.0.0"
+    },
+    "optional": [],
+    "provides": [
+      "figure.captions"
+    ],
+    "host": [
+      "workspace",
+      "editor"
+    ],
+    "activation": "open",
+    "settings": [
+      "caption.types.figure"
+    ],
+    "resources": [
+      "src/modules/figure-caption-entry.ts",
+      "src/heading-numbering/caption-figure-targets.ts",
+      "src/heading-numbering/caption-figure.scss",
+      "src/heading-numbering/caption-figure-layout.scss"
+    ]
+  },
+  {
+    "id": "table-caption",
+    "name": "表格题注",
+    "version": "1.0.0",
+    "core": "1",
+    "required": {
+      "source-safety": "1.0.0"
+    },
+    "optional": [],
+    "provides": [
+      "table.captions"
+    ],
+    "host": [
+      "workspace",
+      "editor"
+    ],
+    "activation": "open",
+    "settings": [
+      "caption.types.table"
+    ],
+    "resources": [
+      "src/modules/table-caption-entry.ts",
+      "src/heading-numbering/caption-table-targets.ts",
+      "src/heading-numbering/caption-table.scss",
+      "src/heading-numbering/caption-table-layout.scss"
+    ]
+  },
+  {
+    "id": "code-caption",
+    "name": "代码编号",
+    "version": "1.0.0",
+    "core": "1",
+    "required": {
+      "source-safety": "1.0.0"
+    },
+    "optional": [],
+    "provides": [
+      "code.captions"
+    ],
+    "host": [
+      "workspace",
+      "editor"
+    ],
+    "activation": "open",
+    "settings": [
+      "caption.types.code",
+      "objectNumberingPersistence"
+    ],
+    "resources": [
+      "src/modules/code-caption-entry.ts",
+      "src/heading-numbering/caption-code-targets.ts",
+      "src/heading-numbering/caption-code.scss"
     ]
   }
 ]

@@ -7,6 +7,7 @@ import { exportHeadingPrefixes } from '../heading-numbering/export-heading-prefi
 import { scanMarkdownNumberedObjects, type ScannedNumberedObject } from '../heading-numbering/object-number-persistence'
 import { localImageResolver } from '../infrastructure/export-local-image'
 import { documentBinding, documentKeyReader } from './document-context'
+import type { CaptionReader } from './caption-runtime'
 import type { PackageHost } from './package-host'
 import { editor } from 'typora'
 
@@ -40,7 +41,11 @@ export function exportContext(host: PackageHost, scope: ModuleScope) {
     })) : []
     const lines = markdown.split(/\r\n?|\n/)
     const { objects } = scanMarkdownNumberedObjects(markdown)
-    const binding = (obj: ScannedNumberedObject) => ({
+    // Each installed caption kind exposes the same per-host snapshot. Read it once per export.
+    const captions = scope.get<CaptionReader>('figure.captions') ?? scope.get<CaptionReader>('table.captions')
+      ?? scope.get<CaptionReader>('code.captions')
+    const labels = captions?.(markdown)
+    const binding = (obj: ScannedNumberedObject) => labels?.get(obj.kind)?.[obj.ordinal] ?? ({
       caption: obj.duplicateCaptions.length ? null : obj.caption?.raw ?? null,
       existing: !!obj.caption, below: obj.caption?.placement === 'below',
     })

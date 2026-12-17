@@ -808,7 +808,7 @@ import {
   isTerminalNewlineBlankSpaceWarningCode,
 } from './blank-space-warning-presentation'
 // V7 §2 — the caption service's canonical runtime owner map (single writer).
-import { getCanonicalCaptionOwnerRoot, getCanonicalCaptionKind, resolveCanonicalCaptionProjection } from '../heading-numbering/caption-dom-adapter'
+import { getCanonicalCaptionOwnerRoot, getCanonicalCaptionKind, resolveCanonicalCaptionProjection } from '../heading-numbering/caption-projection'
 import {
   HEADING_VISUAL_SNAPSHOT_AUDIT_EVENT,
   buildHeadingDiagnosticVisualSnapshot,

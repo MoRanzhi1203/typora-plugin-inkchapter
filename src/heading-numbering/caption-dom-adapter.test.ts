@@ -49,6 +49,51 @@ describe('CaptionDomAdapter', () => {
     adapter = new CaptionDomAdapter(() => root)
   })
 
+  it('keeps the correct label on each native fence when inserting or reordering blocks', () => {
+    const a = code('alpha', root), b = code('beta', root)
+    const sync = () => adapter.reconcileCaptions(adapter.collectTargets().map(target => ({ target,
+      label: '代码 ' + (target.ordinal + 1), title: '', captionId: 'auto-code-' + target.ordinal, position: 'above',
+    })))
+    sync()
+    root.insertBefore(b, a)
+    sync()
+    expect([b, a].map(el => el.dataset.inkchapterCaptionLabel)).toEqual(['代码 1', '代码 2'])
+    const c = code('gamma', root); root.prepend(c); sync()
+    expect([c, b, a].map(el => el.dataset.inkchapterCaptionLabel)).toEqual(['代码 1', '代码 2', '代码 3'])
+    expect(sync().stats.noOpCount).toBe(3)
+    adapter.reconcileCaptions([])
+    expect(root.querySelector('[data-inkchapter-caption-owner-key]')).toBeNull()
+    expect(Array.from(root.children).map(el => el.textContent)).toEqual(['gamma', 'beta', 'alpha'])
+  })
+
+  it('releases the former owner on rebind without stripping an unowned matching marker on unload', () => {
+    const first = table(root), second = table(root)
+    const [a, b] = adapter.collectTargets()
+    const bind = (target: typeof a) => adapter.reconcileCaptions([{ target, label: '表 1', title: '', captionId: 'one', position: 'above' }])
+    bind(a)
+    const marker = 'data-inkchapter-caption-owner-key'
+    const firstKey = first.getAttribute(marker)!
+    expect(firstKey).toBeTruthy()
+    bind(b)
+    expect(first.hasAttribute(marker)).toBe(false)
+    first.setAttribute(marker, firstKey)
+    adapter.releaseOwnedCaptions()
+    expect(first.getAttribute(marker)).toBe(firstKey)
+    expect(second.hasAttribute(marker)).toBe(false)
+  })
+
+  it('leaves lookalike authored HTML alone during reconcile, targeted removal and clearing', () => {
+    root.innerHTML = '<details data-inkchapter-caption-id="c1"><summary>原稿</summary>说明</details><p data-inkchapter-caption-id="other">正文</p>'
+    const original = root.innerHTML
+    table(root)
+    const [target] = adapter.collectTargets()
+    adapter.reconcileCaptions([{ target, label: '表 1', title: '', captionId: 'c1', position: 'above' }])
+    expect(root.querySelector('details')?.textContent).toBe('原稿说明')
+    adapter.removeCaption('c1')
+    adapter.clearAllCaptions()
+    expect(root.innerHTML.startsWith(original)).toBe(true)
+  })
+
   it('collects table/figure/code targets in document order with per-type ordinals', () => {
     const imA = img('a.png', root)
     const tb = table(root)

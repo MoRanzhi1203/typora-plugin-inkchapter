@@ -16,7 +16,8 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { buildObjectNumberingLabel } from '../heading-numbering/object-numbering-engine'
 
-const entry = readFileSync(resolve(process.cwd(), 'src/style.scss'), 'utf8')
+const entry = readFileSync(resolve(process.cwd(), 'src/style.scss'), 'utf8').replace(/@import '.\/heading-numbering\/(caption-[a-z-]+)';/g, (_, name) =>
+  readFileSync(resolve(process.cwd(), 'src/heading-numbering/' + name + '.scss'), 'utf8'))
 const scss = entry.replace("@import './heading-numbering/formula-presentation';", () =>
   readFileSync(resolve(process.cwd(), 'src/heading-numbering/formula-presentation.scss'), 'utf8'))
 

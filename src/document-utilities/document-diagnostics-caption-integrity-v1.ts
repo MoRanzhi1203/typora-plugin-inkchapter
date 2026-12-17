@@ -21,7 +21,7 @@ import {
   getCanonicalCaptionLabel,
   getCanonicalCaptionOwnerRoot,
   getCanonicalCaptionTitle,
-} from '../heading-numbering/caption-dom-adapter'
+} from '../heading-numbering/caption-projection'
 import { buildObjectNumberingLabel } from '../heading-numbering/object-numbering-engine'
 
 // ── Codes (registry keys, EXACT) ────────────────────────────────────────────

@@ -21,6 +21,7 @@ import type { CaptionRecord } from './caption-system'
 
 export interface CaptionStoreDocument {
   schemaVersion: number
+  documentKey?: string
   documentPath: string
   updatedAt: number
   captions: CaptionRecord[]
@@ -47,8 +48,7 @@ function resolveVaultRoot(): string | null {
   return typeof root === 'string' ? root : null
 }
 
-function getCaptionSidecarDir(): string | null {
-  const vault = resolveVaultRoot()
+function getCaptionSidecarDir(vault = resolveVaultRoot()): string | null {
   if (vault) return path.join(vault, '.typora', 'inkchapter', 'captions')
   // Test fallback only when an explicit test override is set; otherwise disable.
   if (captionVaultRootOverride) {
@@ -57,8 +57,8 @@ function getCaptionSidecarDir(): string | null {
   return null
 }
 
-function getCaptionSidecarPath(documentKey: string): string | null {
-  const dir = getCaptionSidecarDir()
+function getCaptionSidecarPath(documentKey: string, vault?: string): string | null {
+  const dir = getCaptionSidecarDir(vault)
   if (!dir) return null
   return path.join(dir, `${captionSidecarFileName(documentKey)}.json`)
 }
@@ -84,8 +84,8 @@ function captionSidecarFileName(documentKey: string): string {
 }
 
 /** Pre-hash layout (`<safeKey>.json`) — read-only fallback for existing vaults. */
-function getLegacyCaptionSidecarPath(documentKey: string): string | null {
-  const dir = getCaptionSidecarDir()
+function getLegacyCaptionSidecarPath(documentKey: string, vault?: string): string | null {
+  const dir = getCaptionSidecarDir(vault)
   if (!dir) return null
   return path.join(dir, `${documentKey.replace(/[/\\:*?"<>|]/g, '_')}.json`)
 }
@@ -104,9 +104,9 @@ function isValidCaptionRecord(value: unknown): value is CaptionRecord {
 
 // ── Load / Save ────────────────────────────────────────────────────────
 
-export function loadCaptionStore(documentKey: string): CaptionRecord[] | null {
+export function loadCaptionStore(documentKey: string, vault?: string): CaptionRecord[] | null {
   try {
-    const filePath = getCaptionSidecarPath(documentKey)
+    const filePath = getCaptionSidecarPath(documentKey, vault)
     if (!filePath) {
       emitRuntimeAudit('CAPTION-REHYDRATE', {
         documentKey,
@@ -116,7 +116,7 @@ export function loadCaptionStore(documentKey: string): CaptionRecord[] | null {
       return null
     }
     if (!fs.existsSync(filePath)) {
-      const legacyPath = getLegacyCaptionSidecarPath(documentKey)
+      const legacyPath = getLegacyCaptionSidecarPath(documentKey, vault)
       if (!legacyPath || !fs.existsSync(legacyPath)) return null
       // Pre-hash layout: read it once; the next save writes the hashed name.
       emitRuntimeAudit('CAPTION-REHYDRATE', {
@@ -148,7 +148,11 @@ function readCaptionSidecar(filePath: string, documentKey: string): CaptionRecor
     }, 'warn')
     return null
   }
+  // Legacy sanitized paths can collide (a/b.md and a_b.md). A filename
+  // is not proof of ownership, including for the newer hashed layout.
+  if (data.documentKey != null && data.documentKey !== documentKey) return null
   const valid = data.captions.filter(isValidCaptionRecord)
+  if (valid.some(record => record.documentKey !== documentKey)) return null
   if (valid.length !== data.captions.length) {
     emitRuntimeAudit('CAPTION-REHYDRATE', {
       documentKey,
@@ -172,6 +176,10 @@ export function saveCaptionStore(
     }, 'warn')
     return
   }
+  if (captions.some(record => record.documentKey !== documentKey)) {
+    emitRuntimeAudit('CAPTION-SAVE', { decision: 'BLOCKED', reason: 'DOCUMENT_MISMATCH' }, 'warn')
+    return
+  }
   const dir = getCaptionSidecarDir()
   if (!dir) {
     emitRuntimeAudit('CAPTION-CLEANUP', {
@@ -185,6 +193,7 @@ export function saveCaptionStore(
   if (!filePath) return
   const doc: CaptionStoreDocument = {
     schemaVersion: CURRENT_SCHEMA_VERSION,
+    documentKey,
     documentPath,
     updatedAt: Date.now(),
     captions,

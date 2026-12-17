@@ -1,0 +1,9 @@
+#write .inkchapter-source-caption, #write .inkchapter-caption {
+  text-indent: 0 !important;
+}
+#write .inkchapter-source-caption, #write .inkchapter-caption {
+  font-size: var(--ic-caption-size, 90%);
+  line-height: 1.4;
+  margin-block: var(--ic-group-gap, 20px) var(--ic-caption-gap, 6px);
+  break-after: avoid;
+}

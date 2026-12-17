@@ -370,6 +370,33 @@ describe('R11 structure-change stale source number repair', () => {
   })
 })
 
+it('keeps figure ownership outside a code-only save and removal, including after an unrelated source edit', () => {
+  const h = createHarness('# Doc\n\n## A\n\n![甲](a.png)\n')
+  h.service.setSettings({ storageMode: 'source', existingCaptionPolicy: 'preserve', codeOnly: false })
+  expect(h.service.runSync('save-object').status).toBe('APPLIED')
+  const ledger = () => Object.values(h.service.getConfig().ownership['docs/doc.md']).filter(r => r.kind === 'figure')
+  const initial = ledger()
+  expect(initial).toHaveLength(1)
+  h.service.setSettings({ codeOnly: true })
+  h.setMarkdown('# Doc\n\n## B\n\n~~~ts\nx()\n~~~\n')
+  expect(h.service.runSync('save-object').status).toBe('APPLIED')
+  expect(ledger()).toEqual(initial)
+  expect(h.service.removeManagedCaptions().status).toBe('APPLIED')
+  expect(ledger()).toEqual(initial)
+  expect(h.markdown()).toContain('~~~ts\nx()\n~~~')
+})
+
+it('checks the authorized kinds again before committing a combined save', () => {
+  const h = createHarness('# Doc\n\n## A\n\n![甲](a.png)\n\n~~~ts\nx()\n~~~\n')
+  h.service.setSettings({ storageMode: 'source', existingCaptionPolicy: 'preserve', codeOnly: false })
+  const plan = h.service.runSync('save-object', 'source', { write: false })
+  expect(plan.status).toBe('APPLIED')
+  h.setMarkdown(plan.nextMarkdown!)
+  h.service.setSettings({ codeOnly: true })
+  plan.commitOwnership!(h.markdown())
+  expect(Object.values(h.service.getConfig().ownership['docs/doc.md']).map(r => r.kind)).toEqual(['code'])
+})
+
 it('does not commit ownership when only planning a save', () => {
   const h = createHarness('# Doc\n## A\n\n![](x)')
   h.service.setSettings({storageMode: 'source', existingCaptionPolicy: 'preserve'})

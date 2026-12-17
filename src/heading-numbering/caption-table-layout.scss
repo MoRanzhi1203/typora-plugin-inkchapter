@@ -1,0 +1,12 @@
+#write :is(.inkchapter-source-caption, .inkchapter-caption) + :is(.table-figure, table) {
+  margin-top: 0;
+}
+@media screen {
+  #write > .table-figure[style*="--ic-table-gap"] .inkchapter-caption-table[data-inkchapter-caption]:has(~ table) {
+    margin-bottom: calc(var(--ic-caption-gap, 6px) + var(--ic-table-gap));
+  }
+  #write > .inkchapter-source-caption-table:has(+ .table-figure[style*="--ic-table-gap"]) { margin-bottom: 0; }
+  #write > .inkchapter-source-caption-table + .table-figure[style*="--ic-table-gap"] {
+    margin-top: calc(var(--ic-caption-gap, 6px) + var(--ic-table-gap));
+  }
+}
