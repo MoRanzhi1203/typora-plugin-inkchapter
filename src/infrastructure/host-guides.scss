@@ -1,0 +1,92 @@
+// Keep the actual Typora header, link, preference and dismiss controls.
+// The host owns visibility. No changes to content geometry or stacking order.
+@media screen {
+  body.ty-show-notification > content > .md-notification-container[data-inkchapter-guide] {
+    --ic-guide-right: 16px;
+    --ic-guide-inset: 0px;
+    position: fixed; top: auto; left: auto; right: var(--ic-guide-right); bottom: 42px;
+    box-sizing: border-box; width: min(292px, calc(100vw - var(--ic-guide-inset) - var(--ic-guide-right) - 10px));
+    max-height: calc(100vh - 112px); align-items: stretch; overflow: auto; overscroll-behavior: contain;
+    padding: 0; border: 1px solid var(--ic-border); border-radius: 8px;
+    background: var(--ic-surface); color: var(--ic-text); box-shadow: var(--ic-shadow);
+    text-align: left; pointer-events: auto; -webkit-app-region: no-drag; transition: none;
+    > #md-notification {
+      box-sizing: border-box; padding: 12px; position: static; margin: 0; max-height: none;
+      background: transparent; color: inherit; font-size: 13px; line-height: 1.5; text-align: left;
+      &::before { left: 12px; top: 14px; font-size: 15px; color: var(--ic-caption); }
+      > .ty-enter-mode-warning-header {
+        margin: 0; padding: 0 0 0 23px; font: inherit; overflow-wrap: anywhere; white-space: normal;
+        strong { font-weight: 600; }
+        a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+      }
+      > .ty-enter-mode-warning-header + div {
+        padding: 0 !important; margin: 0 !important; flex-direction: column !important; align-items: stretch !important;
+        > .ty-enter-mode-warning-body {
+          margin: 4px 0 0 23px !important; color: var(--ic-caption); font-size: 12px !important;
+          overflow-wrap: anywhere; opacity: 1 !important;
+        }
+        > div:last-child {
+          display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px;
+          margin-top: 10px; font-size: 12px;
+          > label {
+            display: inline-flex; gap: 6px; align-items: center; cursor: pointer; color: var(--ic-caption);
+            margin: 0 !important; font-size: inherit !important; opacity: 1 !important; min-height: 26px;
+          }
+        }
+      }
+      > .md-notification-content {
+        display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; align-items: center;
+        > p { width: 100%; box-sizing: border-box; margin: 0; padding: 0 0 0 23px; font: inherit; flex: 1 0 100%; }
+        > .btn { margin: 0; padding: 3px 9px; min-height: 28px; box-sizing: border-box; font: inherit;
+          font-size: 12px; white-space: normal; overflow-wrap: anywhere; color: inherit;
+          background: var(--ic-secondary); border: 1px solid var(--ic-border); border-radius: 5px;
+          &:hover { background: var(--ic-hover); }
+        }
+      }
+      > p:first-child:not(.ty-enter-mode-warning-header) {
+        padding: 0 48px 0 23px; margin: 0; font: inherit; overflow-wrap: anywhere;
+      }
+      > .typora-export-spinner { right: 12px; top: 12px !important; margin: 0 !important; }
+      > .typora-export-spinner + p:empty { display: none; }
+      #ty-suppress-mode-warning-input {
+        width: 14px; height: 14px; margin: 0 !important; accent-color: var(--ic-text); cursor: pointer;
+      }
+      #ty-suppress-mode-warning-close-btn {
+        margin: 0 !important; min-height: 28px; padding: 3px 12px; font: inherit; cursor: pointer;
+        background: var(--ic-secondary); color: inherit; border: 1px solid var(--ic-border); border-radius: 5px;
+        &:hover { background: var(--ic-hover); }
+        &:active { background: var(--ic-active); }
+      }
+    }
+    &[data-inkchapter-guide='link'] > #md-notification .ty-enter-mode-warning-body { display: none; }
+  }
+  body.pin-outline.ty-show-notification > content > .md-notification-container[data-inkchapter-guide] {
+    --ic-guide-inset: var(--sidebar-width, 0px);
+  }
+  body.ty-show-notification:has(.inkchapter-doc-navigator:not([hidden])) > content > .md-notification-container[data-inkchapter-guide] {
+    --ic-guide-right: 68px;
+  }
+  body.ty-show-notification:has(> .ic-protection:not([hidden]), .ic-check:not([hidden]), .inkchapter-content-toolbar--image[data-visible='true'])
+    > content > .md-notification-container[data-inkchapter-guide] { top: 82px; bottom: auto; max-height: calc(50vh - 90px); }
+  body.ty-show-notification:has(> content > .md-notification-container[data-inkchapter-guide]) .inkchapter-tasks {
+    top: 56px; max-height: min(42vh, 320px);
+  }
+  // A protection notice may already own the lower right. Reserve separate
+  // columns for the raised native slot and the task summary (including details).
+  body.ty-show-notification:has(> content > .md-notification-container[data-inkchapter-guide]):has(
+    > .ic-protection:not([hidden]), .ic-check:not([hidden]), .inkchapter-content-toolbar--image[data-visible='true']
+  ) {
+    @media (min-width: 580px) {
+      > .inkchapter-tasks {
+        left: 12px; right: 376px; margin-inline: auto; transform: none;
+        max-width: calc(100vw - 394px); box-sizing: border-box;
+      }
+    }
+    @media (max-width: 579.98px) {
+      > .inkchapter-tasks { max-height: 74px; pointer-events: auto; }
+      &:has(> .inkchapter-tasks:not([hidden])) > content > .md-notification-container[data-inkchapter-guide] {
+        top: 146px; max-height: max(72px, calc(50vh - 152px));
+      }
+    }
+  }
+}

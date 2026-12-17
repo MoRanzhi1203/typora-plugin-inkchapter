@@ -1,3 +1,7 @@
+import { File } from 'typora'
+import { bindHostGuides } from '../infrastructure/host-guides'
+import { installHints } from '../utils/ui-interaction'
+import '../infrastructure/shared-chrome.scss'
 import { Plugin, SettingTab, type App, type PluginSettings } from '@typora-community-plugin/core'
 import { ModuleRuntime, resolveModules, type ModuleScope, type ModuleSpec } from '../core/module-runtime'
 import { SETTINGS_SCHEMA_VERSION } from '../core/settings-schema'
@@ -29,11 +33,12 @@ class ModulePage extends SettingTab {
       const enabled = ['active', 'enabled', 'busy'].includes(state)
       const status = { installed: '已安装', enabled: '已启用', active: '已激活', busy: '任务运行中',
         disabled: '已停用', restart: '等待重启', failed: '启动失败', blocked: '依赖未启用', uninstalled: '未安装' }[state]
-      const dependencies = Object.keys(item.required).join('、') || '无'
+      const names = (ids: readonly string[]) => ids.map(id => this.catalog.find(spec => spec.id === id)?.name ?? id).join('、') || '无'
+      const dependencies = names(Object.keys(item.required))
       this.addSetting(row => {
         row.addName(item.name)
         row.addDescription([status, item.version, '核心 ' + item.core, '依赖：' + dependencies,
-          '可选：' + (item.optional.join('、') || '无')].join(' · '))
+          '可选：' + names(item.optional)].join(' · '))
         if (state === 'uninstalled') return
         row.addCheckbox(input => {
           input.checked = enabled
@@ -48,7 +53,11 @@ class ModulePage extends SettingTab {
               input.checked = enabled
               const msg = document.createElement('div')
               msg.setAttribute('role', 'alert')
-              msg.textContent = e instanceof Error ? e.message : '模块状态变更失败'
+              msg.className = 'ic-module-feedback'
+              const reason = e instanceof Error && /^(请先[启停]用：|请等待|模块未安装)/.test(e.message)
+                ? e.message.replace(/^(请先启用：)(.+)$/, (_, prefix, id) => prefix + names([id]))
+                : '请检查模块依赖，重新打开设置后再试。'
+              msg.textContent = item.name + '未能切换。' + reason
               this.containerEl.querySelector('[role="alert"]')?.remove()
               this.containerEl.prepend(msg)
             }
@@ -74,6 +83,10 @@ export function packagePlugin(catalog: ModuleSpec[], installed: string[], featur
       const cleanup = () => { home.dispose(); runtime.dispose(); prefs.dispose() }
       this.register(cleanup)
       try {
+        this.register(bindHostGuides((File as unknown as { option?: { appVersion?: string } }).option?.appVersion))
+        const hints = installHints()
+        this.register(() => hints.dispose())
+        this.register(this.app.workspace.on('active-leaf:change', hints.clear))
         this.registerSettings(prefs)
         const saved = prefs.get('moduleEnabled')
         const disabled = new Set(installed.filter(id => saved?.[id] === false))

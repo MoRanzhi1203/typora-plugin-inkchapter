@@ -5484,15 +5484,11 @@ body.inkchapter-academic-width #write {
   output { display: block; overflow-wrap: anywhere; }
 }
 
+@import './infrastructure/shared-chrome';
+@import './document-utilities/task-base';
 @import './document-utilities/protection';
 /* Screen chrome only. Host variables also follow user themes without another observer. */
 @media screen {
-  @import './document-utilities/screen-colors';
-  .inkchapter-hint {
-    position: fixed; z-index: 11010; max-width: min(288px,calc(100vw - 16px)); box-sizing: border-box;
-    pointer-events: none; user-select: none; padding: 5px 8px; border-radius: 4px;
-    background: var(--ic-text); color: var(--ic-surface); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere;
-  }
   @import './document-utilities/task-list';
   .inkchapter-dialog-overlay,.inkchapter-caption-dialog-overlay {
     z-index: 11000; background: var(--ic-overlay);

@@ -1,0 +1,60 @@
+@keyframes inkchapter-task-spin { to { transform: rotate(1turn); } }
+@media screen {
+  .inkchapter-tasks {
+    position: fixed;
+    top: 56px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 1001;
+    display: grid;
+    justify-items: center;
+    gap: 4px;
+    width: min(560px, calc(100vw - 32px));
+    pointer-events: none;
+    color: var(--text-color, #333);
+    font-size: 13px;
+    line-height: 1.5;
+    -webkit-app-region: no-drag;
+  }
+  body.ty-show-notification .inkchapter-tasks { top: 100px; }
+  .inkchapter-task {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    padding: 6px 8px 6px 12px;
+    border: 1px solid color-mix(in srgb, currentColor 19%, transparent);
+    border-radius: 7px;
+    background: var(--bg-color, #fff);
+    box-shadow: 0 2px 8px rgb(0 0 0 / 10%);
+    pointer-events: auto;
+    &::before { content: 'i'; font-weight: 600; flex: none; }
+    &[data-state='running']::before {
+      content: '';
+      width: 11px;
+      height: 11px;
+      border: 1.5px solid currentColor;
+      border-right-color: transparent;
+      border-radius: 50%;
+      animation: inkchapter-task-spin .9s linear infinite;
+      @media (prefers-reduced-motion: reduce) { animation: none; }
+    }
+    &[data-state='success']::before { content: '✓'; }
+    &[data-state='cancelled']::before { content: '–'; }
+    &[data-state='error']::before { content: '!'; }
+    > span { overflow-wrap: anywhere; user-select: text; max-height: 6em; overflow: auto; }
+    > button {
+      color: inherit;
+      background: transparent;
+      border: 0;
+      padding: 0;
+      width: 22px;
+      height: 22px;
+      font-size: 17px;
+      cursor: pointer;
+      flex: none;
+    }
+  }
+}

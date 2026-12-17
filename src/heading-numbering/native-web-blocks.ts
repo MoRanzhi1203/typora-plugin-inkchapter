@@ -1,4 +1,4 @@
-import type { ExportNumbers } from './numbered-native-export'
+import type { ExportNumbers } from './export-numbers'
 import { documentCss } from './document-typography'
 import { ExportImageError } from '../infrastructure/export-local-image'
 import { validateImageData } from '../image-management/image-validation'

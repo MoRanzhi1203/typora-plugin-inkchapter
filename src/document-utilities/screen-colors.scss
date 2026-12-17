@@ -1,6 +1,7 @@
   :is(.inkchapter-tasks,.inkchapter-task,.inkchapter-hint,.inkchapter-dialog-overlay,.inkchapter-caption-dialog-overlay,
       .inkchapter-layout-dialog,.inkchapter-settings,.inkchapter-doc-toolbar-ui,.inkchapter-menu-overlay,
-      .inkchapter-outline-menu,.inkchapter-caption-menu,.ic-recovery) {
+      .inkchapter-outline-menu,.inkchapter-caption-menu,.ic-recovery,.ic-check,.ic-module-feedback,
+      .md-notification-container[data-inkchapter-guide]) {
     --ic-surface: var(--bg-color,var(--ink-ui-bg-surface,#fff));
     --ic-text: var(--text-color,var(--ink-ui-text,#333));
     --ic-secondary: color-mix(in srgb,var(--ic-surface),var(--ic-text) 4%);

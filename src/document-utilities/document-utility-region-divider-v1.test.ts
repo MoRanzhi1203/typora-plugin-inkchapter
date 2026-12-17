@@ -30,8 +30,8 @@ const regionCss = (): string => {
   const all = scss()
   const start = all.indexOf('Typora Region Divider + Tab Separator + Subtle Tab Scrollbar V1')
   expect(start).toBeGreaterThan(-1)
-  const bodyStart = all.indexOf('#write h1.inkchapter-numbered-heading::before')
-  const end = bodyStart > start ? bodyStart : all.length
+  const end = all.indexOf("@import './heading-numbering/heading-labels';")
+  expect(end).toBeGreaterThan(start)
   let block = all.slice(start, end)
   // the slice starts INSIDE the block's leading comment, so drop that partial
   // comment first, otherwise its prose would leak into the assertions

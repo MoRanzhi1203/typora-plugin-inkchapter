@@ -1,0 +1,14 @@
+@import './host-guides';
+@media screen {
+  @import '../document-utilities/screen-colors';
+  .ic-module-feedback {
+    font-size: 13px; line-height: 1.5; color: var(--ic-text); background: var(--ic-secondary);
+    padding: 8px 10px; border-left: 3px solid var(--ic-error); overflow-wrap: anywhere;
+  }
+  .inkchapter-hint {
+    position: fixed; z-index: 11010; max-width: min(288px,calc(100vw - 16px)); box-sizing: border-box;
+    pointer-events: none; user-select: none; padding: 5px 8px; border-radius: 4px;
+    background: var(--ic-text); color: var(--ic-surface); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere;
+  }
+}
+@media print { .inkchapter-hint { display: none !important; } }

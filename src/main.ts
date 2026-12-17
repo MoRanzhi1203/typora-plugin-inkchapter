@@ -1,3 +1,4 @@
+import { bindHostGuides } from './infrastructure/host-guides'
 import { codeLanguageOf } from './document-utilities/diagnostic-resources'
 import { readDocumentStructure } from './document-utilities/document-structure-reader'
 import { bindForeground, dismissDialog, installHints } from './utils/ui-interaction'
@@ -1956,6 +1957,7 @@ export default class extends Plugin<InkChapterSettings> {
     this.register(() => pluginSettings.dispose())
     this.settings.setDefault(DEFAULT_SETTINGS)
     this.source.startProtection()
+    this.register(bindHostGuides((File as unknown as { option?: { appVersion?: string } }).option?.appVersion))
     this.hints = installHints()
     bindForeground(() => !!this.source.interaction?.available && !this.source.disposed && !this.source.composing)
     rememberDisk()

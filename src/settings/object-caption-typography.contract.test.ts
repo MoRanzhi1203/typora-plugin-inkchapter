@@ -16,7 +16,9 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { buildObjectNumberingLabel } from '../heading-numbering/object-numbering-engine'
 
-const scss = readFileSync(resolve(process.cwd(), 'src/style.scss'), 'utf8')
+const entry = readFileSync(resolve(process.cwd(), 'src/style.scss'), 'utf8')
+const scss = entry.replace("@import './heading-numbering/formula-presentation';", () =>
+  readFileSync(resolve(process.cwd(), 'src/heading-numbering/formula-presentation.scss'), 'utf8'))
 
 const stripComments = (s: string): string => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '')
 

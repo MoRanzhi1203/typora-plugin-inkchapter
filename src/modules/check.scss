@@ -1,5 +1,8 @@
 @media screen {
-  @import '../document-utilities/screen-colors';
+  // A visible editor action must not float above settings or a native decision.
+  body:is(.modal-open, :has(.typ-modal__wrapper:not([hidden],[style*="display: none"],[style*="display:none"]) > .typ-settings-modal, #common-dialog.in, dialog[open], .ic-recovery:not([hidden]))) > .ic-check {
+    visibility: hidden; pointer-events: none;
+  }
   .ic-check {
     position: fixed; right: 20px; bottom: 32px; z-index: 900;
     color: var(--ic-text); font-size: 12px; line-height: 1.5; text-align: right;

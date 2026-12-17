@@ -1,7 +1,7 @@
 import { markdownColumns } from '../heading-numbering/export-table-columns'
 import type { ModuleScope } from '../core/module-runtime'
 import type { HeadingNumberPersistenceFacts } from '../heading-numbering/heading-number-persistence'
-import type { ExportNumbers } from '../heading-numbering/numbered-native-export'
+import type { ExportNumbers } from '../heading-numbering/export-numbers'
 import { planHeadingNumberPersistence } from '../heading-numbering/heading-number-persistence'
 import { exportHeadingPrefixes } from '../heading-numbering/export-heading-prefixes'
 import { scanMarkdownNumberedObjects, type ScannedNumberedObject } from '../heading-numbering/object-number-persistence'

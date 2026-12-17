@@ -1,4 +1,4 @@
-import type { ExportNumbers } from './numbered-native-export'
+import type { ExportNumbers } from './export-numbers'
 import { captionOpenXml, wordCaptionStyle, type CaptionKind } from '../infrastructure/word-captions'
 import { restoreHtmlTables } from '../infrastructure/word-html-table'
 

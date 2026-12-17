@@ -1,6 +1,6 @@
 import { legacyTag } from './formula-source-identity'
 import { applyEquationFields } from '../infrastructure/word-equation-fields'
-import type { ExportNumbers } from './numbered-native-export'
+import type { ExportNumbers } from './export-numbers'
 import { numberNativeBlocks } from './native-word-blocks'
 import type { FormulaNativeRenderPlan } from './formula-projection-controller'
 import { hashFormulaSource } from './display-formula-source'

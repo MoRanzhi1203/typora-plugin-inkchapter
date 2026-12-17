@@ -1,6 +1,5 @@
 import { exportHeadingPrefixes } from './export-heading-prefixes'
 import type { ObjectNumberPersistenceService } from './object-number-persistence-service'
-import type { Typography } from './document-typography'
 import { htmlTableBindings } from '../infrastructure/word-html-table'
 
 type Materialization = ReturnType<ObjectNumberPersistenceService['materializeNumberedMarkdown']>
@@ -27,16 +26,7 @@ export function exportNumbers(markdown: string, { headingPlan, objectPlan }: Mat
   const imageParagraphs = markdown.match(/^ {0,3}<p(?:[ \t][^>]*)?>[^\r\n]*<img\b[^\r\n]*<\/p>[ \t]*$/gim) ?? []
   return { imageParagraphs, headings, fences, formulas, figures: captions('figure'), tables: captions('table'), htmlTables, columns:markdownColumns(markdown,objectPlan), styled: true }
 }
-type Numbers = ReturnType<typeof exportNumbers>
-type Binding = { caption: string | null; below: boolean; existing?: boolean }
-export type ExportNumbers = Pick<Numbers, 'headings'> & Partial<Pick<Numbers, 'formulas' | 'styled'>> & {
-  figures?: Binding[]; tables?: Binding[]; fences: (Binding & { body: string })[]
-  typography?: Typography; title?: boolean
-  htmlTables?: ReturnType<typeof htmlTableBindings>
-  imageParagraphs?: string[]
-  imageData?: (src:string)=>string | undefined
-  columns?:string[][]
-}
+export type { ExportNumbers } from './export-numbers'
 
 export { numberNativeBlocks } from './native-word-blocks'
 export { bindNumberedHtml, numberHtmlFragment } from './native-web-blocks'
