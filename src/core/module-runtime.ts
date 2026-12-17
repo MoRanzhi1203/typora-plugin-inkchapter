@@ -1,0 +1,171 @@
+/** Composition only. The Typora framework owns the outer plugin and its routes. */
+export interface ModuleSpec {
+  id: string
+  name: string
+  version: string
+  core: string
+  required: Readonly<Record<string, string>>
+  optional: readonly string[]
+  provides: readonly string[]
+  host: readonly string[]
+  activation: 'open' | 'task'
+  settings: readonly string[]
+  resources: readonly string[]
+}
+
+/** Local packages use an exact ABI. No implicit upgrade or untrusted discovery. */
+export function resolveModules(catalog: readonly ModuleSpec[], selected: readonly string[], abi: string, host: ReadonlySet<string>): ModuleSpec[] {
+  const available = new Map<string, ModuleSpec>()
+  for (const spec of catalog) {
+    if (!/^[a-z][a-z0-9-]*$/.test(spec.id) || available.has(spec.id)) throw Error('Invalid or duplicate module: ' + spec.id)
+    available.set(spec.id, spec)
+  }
+  const visiting = new Set<string>(), added = new Set<string>(), provided = new Map<string, string>()
+  const result: ModuleSpec[] = []
+  function add(id: string, version?: string) {
+    const spec = available.get(id)
+    if (!spec) throw Error('Missing module: ' + id)
+    if (spec.core !== abi || (version !== undefined && spec.version !== version)) throw Error('Incompatible module: ' + id)
+    if (added.has(id)) return
+    if (visiting.has(id)) throw Error('Dependency cycle: ' + [...visiting, id].join(' → '))
+    visiting.add(id)
+    for (const need of spec.host) if (!host.has(need)) throw Error(id + ' requires host capability: ' + need)
+    for (const [dep, required] of Object.entries(spec.required)) add(dep, required)
+    for (const key of spec.provides) {
+      if (provided.has(key)) throw Error('Duplicate capability: ' + key)
+      provided.set(key, id)
+    }
+    visiting.delete(id)
+    added.add(id)
+    result.push(spec)
+  }
+  for (const id of selected) add(id)
+  return result
+}
+
+export type ModuleState = 'installed' | 'enabled' | 'active' | 'busy' | 'disabled' | 'restart' | 'failed' | 'blocked' | 'uninstalled'
+export interface ModuleScope {
+  readonly signal: AbortSignal
+  own(dispose: () => void): void
+  provide(name: string, capability: unknown): void
+  get<T>(name: string): T | undefined
+}
+export type Activate = (scope: ModuleScope) => void
+
+/** One runtime per renderer. Capabilities cannot outlive their owner. */
+export class ModuleRuntime {
+  private readonly states = new Map<string, ModuleState>()
+  private readonly active = new Map<string, { abort: AbortController; cleanup: (() => void)[]; tasks: number }>()
+  private readonly bindings = new Map<string, unknown>()
+  private readonly factories = new Map<string, Activate>()
+  private closing = false
+
+  readonly order: readonly ModuleSpec[]
+  constructor(order: readonly ModuleSpec[]) {
+    this.order = order
+    for (const spec of order) this.states.set(spec.id, 'installed')
+  }
+
+  state(id: string): ModuleState { return this.states.get(id) ?? 'uninstalled' }
+
+  start(factories: Readonly<Record<string, Activate>>, disabled: ReadonlySet<string> = new Set()): void {
+    if (this.closing || this.factories.size) throw Error('Module runtime already used')
+    for (const spec of this.order) {
+      if (typeof factories[spec.id] !== 'function') throw Error('Missing activation: ' + spec.id)
+      this.factories.set(spec.id, factories[spec.id])
+      const blocked = Object.keys(spec.required).some(id => ['disabled', 'blocked'].includes(this.state(id)))
+      this.states.set(spec.id, disabled.has(spec.id) ? 'disabled' : blocked ? 'blocked' : 'enabled')
+    }
+    try {
+      for (const spec of this.order) if (spec.activation === 'open' && this.state(spec.id) === 'enabled') this.activate(spec.id)
+    } catch (e) { this.dispose(); throw e }
+  }
+
+  toggle(id: string, enable: boolean): void {
+    const spec = this.order.find(s => s.id === id)
+    if (!spec || this.closing || !this.factories.has(id)) throw Error('模块未安装或已关闭')
+    if (this.state(id) === 'busy') throw Error('请等待任务结束')
+    if (!enable) {
+      const consumer = this.order.find(s => Object.hasOwn(s.required, id) && ['active', 'busy', 'enabled'].includes(this.state(s.id)))
+      if (consumer) throw Error('请先停用：' + consumer.name)
+      this.release(id)
+      this.states.set(id, 'disabled')
+      return
+    }
+    if (this.active.has(id)) return
+    for (const key of Object.keys(spec.required)) {
+      if (!['active', 'enabled', 'busy'].includes(this.state(key))) throw Error('请先启用：' + key)
+    }
+    this.states.set(id, 'enabled')
+    if (spec.activation === 'open') this.activate(id)
+  }
+
+  private activate(id: string): void {
+    if (this.closing) throw Error('Module runtime closed')
+    if (this.active.has(id)) return
+    const spec = this.order.find(s => s.id === id)
+    if (!spec || this.state(id) !== 'enabled') throw Error('Module unavailable: ' + id)
+    for (const dep of Object.keys(spec.required)) this.activate(dep)
+    const abort = new AbortController(), cleanup: (() => void)[] = []
+    const allowed = new Set([...Object.keys(spec.required), ...spec.optional])
+    const scope: ModuleScope = {
+      signal: abort.signal,
+      own: fn => { if (abort.signal.aborted) fn(); else cleanup.push(fn) },
+      provide: (key, value) => {
+        if (abort.signal.aborted || !spec.provides.includes(key) || value == null || this.bindings.has(key)) throw Error('Invalid capability: ' + key)
+        this.bindings.set(key, value)
+        cleanup.push(() => this.bindings.delete(key))
+      },
+      get: <T>(key: string) => {
+        if (abort.signal.aborted) return undefined
+        const owner = this.order.find(s => s.provides.includes(key))
+        if (!owner) return undefined
+        if (!allowed.has(owner.id)) throw Error('Undeclared dependency: ' + owner.id)
+        return this.bindings.get(key) as T | undefined
+      },
+    }
+    this.active.set(id, { abort, cleanup, tasks: 0 })
+    try {
+      this.factories.get(id)!(scope)
+      if (spec.provides.some(key => !this.bindings.has(key))) throw Error('Missing capability: ' + id)
+      this.states.set(id, 'active')
+    } catch (error) {
+      this.release(id)
+      this.states.set(id, 'failed')
+      throw error
+    }
+  }
+
+  async run<T>(id: string, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    this.activate(id)
+    const entry = this.active.get(id)!
+    entry.tasks++
+    this.states.set(id, 'busy')
+    try { return await work(entry.abort.signal) }
+    finally {
+      if (--entry.tasks === 0) {
+        this.states.set(id, 'active')
+        if (this.closing) this.dispose()
+      }
+    }
+  }
+
+  private release(id: string): void {
+    const entry = this.active.get(id)
+    if (!entry) return
+    this.active.delete(id)
+    entry.abort.abort()
+    for (const fn of entry.cleanup.splice(0).reverse()) {
+      try { fn() } catch (error) { console.error('[InkChapter] Module cleanup failed', id, error) }
+    }
+    this.states.set(id, 'disabled')
+  }
+
+  dispose(): void {
+    this.closing = true
+    for (const entry of this.active.values()) entry.abort.abort()
+    if ([...this.active.values()].some(e => e.tasks)) return
+    for (const spec of [...this.order].reverse()) this.release(spec.id)
+    this.factories.clear()
+  }
+}

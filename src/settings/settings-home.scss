@@ -1,0 +1,24 @@
+.inkchapter-settings-home {
+  .inkchapter-settings-sections {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    margin: 0 0 14px;
+    border-bottom: 1px solid var(--window-border, rgba(128,128,128,.28));
+
+    > button {
+      background: transparent;
+      color: inherit;
+      font: inherit;
+      padding: 8px 4px;
+      cursor: pointer;
+      border: 0;
+      border-bottom: 2px solid transparent;
+      opacity: .8;
+      &:hover, &:focus-visible { opacity: 1; }
+      &[aria-pressed="true"] { opacity: 1; font-weight: 600; border-bottom-color: currentColor; }
+    }
+  }
+  > [hidden] { display: none !important; }
+  > .inkchapter-settings { padding: 0; min-width: 0; }
+}

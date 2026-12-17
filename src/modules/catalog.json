@@ -1,0 +1,22 @@
+[
+  {
+    "id": "navigation",
+    "name": "目录与导航",
+    "version": "1.0.0",
+    "core": "1",
+    "required": {},
+    "optional": [],
+    "provides": [],
+    "host": [
+      "workspace"
+    ],
+    "activation": "open",
+    "settings": [
+      "ui.bodyTocVisible",
+      "ui.bodyTocOverrides"
+    ],
+    "resources": [
+      "src/modules/navigation-entry.ts"
+    ]
+  }
+]

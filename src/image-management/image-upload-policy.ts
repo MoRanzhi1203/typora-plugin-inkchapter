@@ -167,7 +167,7 @@ export interface UploadConflictResult {
 export const UPLOAD_CONFLICT_MESSAGE =
   'Typora 当前插入方式为「上传图片」，但墨章上传服务为「无」：'
   + '粘贴或拖入的图片不会由墨章上传，也不会新增远程链接（Typora 原生行为不变）。'
-  + '如需上传，请在「设置 → 墨章 · 图片」启用 GitHub 上传服务；'
+  + '如需上传，请在「设置 → 墨章（InkChapter）→ 图片与资源」启用 GitHub 上传服务；'
   + '否则建议把 Typora 插入方式改为本地复制，避免误以为图片已在云端。'
 
 /** 仅在「上传图片」+ `none` 时返回提示；其他组合保持静默。 */

@@ -1,3 +1,4 @@
+import { SETTINGS_SCHEMA_VERSION } from '../core/settings-schema'
 import type { InkChapterSettings, InkChapterUiSettings } from './settings-model'
 import type { HeadingLevel, HeadingLevelNumberTemplate, FormatLibrary, ParagraphLayoutSettings } from '../heading-numbering/heading-types'
 import { DEFAULT_HEADING_LEVEL_POSITION, DEFAULT_NAME_CANDIDATES, DEFAULT_PARAGRAPH_LAYOUT } from '../heading-numbering/heading-types'
@@ -124,7 +125,7 @@ export function resolveUiSettings(
 }
 
 export const DEFAULT_SETTINGS: InkChapterSettings = {
-  schemaVersion: 11,
+  schemaVersion: SETTINGS_SCHEMA_VERSION,
   debug: false,
   headingNumberingScopes: {
     schemaVersion: 1,

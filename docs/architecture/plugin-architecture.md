@@ -4,6 +4,14 @@
 
 ## 1. 运行形态
 
+### 模块组合（开发分支）
+
+完整版仍由 `main.ts` 组合；社区插件只注册一个“墨章（InkChapter）”设置入口，由各业务提供子页。首次访问挂载，同一设置会话切换保留草稿。框架 2.9.x 的遮罩隐藏与标签切换是两条路径，前者通过仅观察本设置遮罩可见性的监听释放会话，后者用 onhide；卸载断开监听。
+
+Node 24 下 `pnpm run build:modules core` 或 `pnpm run build:modules navigation` 在独立产物目录生成只包含所选闭包的包；不会改写 dist。目录清单见 src/modules/catalog.json。构建和宿主共用 core/module-runtime.ts 的精确版本解析，真实 esbuild 输入记录在包外 inputs.json；框架入口 modules/package-host.ts 仅接收所选工厂。目录可独立投影及隐藏已有 TOC，插入命令仍限具备完整写入保护的完整版。settings-schema 与 document-key 仅提供配置版本与文档键，不导入业务预设。
+
+`pnpm run verify:modules` 在临时配置目录检查资源、复现、失败及回退。scripts/module-installation.mjs 只接受可信构建端另行给出的摘要与固定文件集合，不解压 ZIP、不执行安装脚本。安装前必须核实目标为已停用的隔离配置；备份在插件扫描目录外。新旧包仅交换程序目录，不删除配置、快照、文稿或图库。框架按插件版本缓存入口；切换程序包须重启。模块开关只控制已安装闭包内的能力，不能替代换包。
+
 `main.writeSource` 将编辑器写入交给 `src/infrastructure/document-source-transaction.ts`。
 租约关联渲染窗口、编辑器、文档、代际、修订和原文。标题与对象使用 `editSourceLines` 生成有原文校验的补丁；
 保护区来自 `markdown-source-blocks.ts`。回读失败不回滚整篇。保存到磁盘、归属记录与编辑器状态分别判定。
@@ -55,7 +63,7 @@ M10 的 SourceDiskGuard 持有最后确认的基线。DocumentProtection 复用�
 | `DocumentUtilities` | `src/document-utilities/document-utilities.ts`（工厂 `createDocumentUtilities`） | `main.ts` `mount()` | `onunload` → `dispose()` |
 | `DocumentViewContextMenu` | `src/document-utilities/document-view-context-menu.ts` | `main.ts` `attach()` | `register` + `onunload` |
 | `TabCloseVisibilityEnhancer` | `src/document-utilities/document-utility-tab-close-visibility.ts` | `main.ts` `attach()` | `register` + `onunload` |
-| Settings Tab | `src/settings/heading-numbering-setting-tab.ts` | `registerSettingTab(...)` | 随插件 |
+| Settings Tab | `src/settings/inkchapter-settings-home.ts` | `registerSettingTab(...)` | 随插件 |
 
 ## 4. 依赖方向
 

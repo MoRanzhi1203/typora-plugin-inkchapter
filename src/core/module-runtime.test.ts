@@ -1,0 +1,64 @@
+import { expect, it } from 'vitest'
+import { ModuleRuntime, resolveModules, type ModuleSpec } from './module-runtime'
+
+const mod = (id: string, required: Record<string,string> = {}): ModuleSpec => ({
+  id, name: id, version: '1', core: '1', required, host: [], provides: [id],
+  activation: 'open', resources: [], optional: [], settings: [],
+})
+const base = mod('base'), left = mod('left', { base: '1' }), right = mod('right', { base: '1' })
+const plan = (catalog: ModuleSpec[], ids = ['left']) => resolveModules(catalog, ids, '1', new Set())
+
+it('computes a shared dependency only once and never pulls optional consumers', () => {
+  const all = [base, { ...left, optional: ['right'] }, right, mod('both', { left: '1', right: '1' })]
+  expect(plan(all).map(s => s.id)).toEqual(['base', 'left'])
+  expect(plan(all, ['both','left']).map(s => s.id)).toEqual(['base','left','right','both'])
+  expect(() => plan([base, base, left])).toThrow(/duplicate/)
+  expect(() => plan([left])).toThrow(/Missing/)
+  expect(() => plan([base, left, mod('right', { base: '2' })], ['left','right'])).toThrow(/Incompatible/)
+  expect(() => plan([left, mod('base', { left: '1' })])).toThrow(/cycle/)
+  expect(() => plan([base, { ...left, host: ['math'] }])).toThrow(/math/)
+})
+
+it('rolls back a partially initialized module before releasing its provider', () => {
+  const runtime = new ModuleRuntime(plan([base, left])), released: string[] = []
+  expect(() => runtime.start({
+    base: scope => { scope.provide('base', 3); scope.own(() => released.push('base')) },
+    left: scope => { expect(scope.get('base')).toBe(3); scope.own(() => released.push('partial')); throw Error('failed') },
+  })).toThrow('failed')
+  runtime.dispose()
+  expect(released).toEqual(['partial','base'])
+  expect(runtime.state('left')).toBe('failed')
+})
+
+it('defers task engines and cancels work before disposing shared dependencies', async () => {
+  const runtime = new ModuleRuntime(plan([base, { ...left, activation: 'task' }])), released: string[] = []
+  runtime.start({
+    base: scope => { scope.provide('base', 3); scope.own(() => released.push('base')) },
+    left: scope => { scope.provide('left', 4); scope.own(() => released.push('left')) },
+  })
+  expect(runtime.state('left')).toBe('enabled')
+  const work = runtime.run('left', signal => new Promise<void>(done => signal.addEventListener('abort', () => done())))
+  expect(runtime.state('left')).toBe('busy')
+  runtime.dispose()
+  expect(released).toEqual([])
+  await work
+  expect(released).toEqual(['left','base'])
+  await expect(runtime.run('left', async () => true)).rejects.toThrow(/closed/)
+})
+
+it('prevents removing a live provider and cleans each hot activation exactly once', () => {
+  const runtime = new ModuleRuntime(plan([base, left])), exits: string[] = []
+  runtime.start(Object.fromEntries([base, left].map(({id}) => [id, scope => {
+    scope.provide(id, id)
+    scope.own(() => exits.push(id))
+  }])), new Set(['base']))
+  expect(runtime.state('left')).toBe('blocked')
+  expect(() => runtime.toggle('left', true)).toThrow('base')
+  runtime.toggle('base', true)
+  runtime.toggle('left', true)
+  expect(() => runtime.toggle('base', false)).toThrow('left')
+  runtime.toggle('left', false)
+  runtime.toggle('left', true)
+  runtime.dispose()
+  expect(exits).toEqual(['left','left','base'])
+})

@@ -10,7 +10,7 @@
  *      MathJax/SVG output nodes are NEVER part of this fingerprint.
  */
 
-import type { HeadingNumberingSnapshot } from './heading-numbering-snapshot'
+import type { HeadingNumberingSnapshot } from './heading-snapshot-contract'
 import type { FormulaTarget } from './formula-numbering-adapter'
 import type { CaptionTarget } from './caption-dom-adapter'
 import type { CaptionTargetType } from './caption-system'

@@ -6,6 +6,7 @@
  */
 import { SettingTab } from '@typora-community-plugin/core'
 import type { InkChapterUiSettings } from './settings-model'
+import { renderTocPreferences } from './toc-settings'
 import { preserveSettingsScroll } from './settings-scroll'
 
 /** 设置页与运行时之间的唯一接口（读取 = 已按默认值补齐的配置）。 */
@@ -35,38 +36,10 @@ export class InkChapterUiSettingTab extends SettingTab {
       while (this.containerEl.firstChild) this.containerEl.removeChild(this.containerEl.firstChild)
       const ui = this.host.read()
 
-    this.addSettingTitle('正文目录')
-    this.checkbox(
-      '显示正文目录',
-      '控制文档中已有的 Typora 原生 [TOC] 目录块。关闭时保留目录源码和原生结构，可重新开启或在源码模式中编辑；不影响左侧大纲及标题编号。',
-      ui.bodyTocVisible,
-      v => this.patch({ bodyTocVisible: v }),
-    )
-    const key = this.host.documentKey?.()
-    if (key) this.addSetting(s => {
-      s.addName('当前文档的正文目录')
-      s.addDescription('仅影响编辑器显示，保留 [TOC] 源码。导出内容由导出设置决定。')
-      s.addSelect(sel => {
-        sel.add(new Option('跟随全局设置', 'inherit'))
-        sel.add(new Option('显示', 'show'))
-        sel.add(new Option('隐藏', 'hide'))
-        const local = ui.bodyTocOverrides?.[key]
-        sel.value = typeof local !== 'boolean' ? 'inherit' : local ? 'show' : 'hide'
-        sel.onchange = () => {
-          if (key !== this.host.documentKey?.()) { this.render(); return }
-          const next = { ...this.host.read().bodyTocOverrides }
-          if (sel.value === 'inherit') delete next[key]
-          else next[key] = sel.value === 'show'
-          this.patch({ bodyTocOverrides: next })
-        }
-      })
+    renderTocPreferences(this, {
+      read: () => this.host.read(), documentKey: () => this.host.documentKey?.() ?? null,
+      patch: value => this.patch(value), refresh: () => this.render(),
     })
-    this.checkbox(
-      '目录编号同步',
-      '仅控制墨章给原生目录链接添加的标题编号投影。关闭后仍保留 Typora 原生目录、跳转及折叠。',
-      ui.bodyTocNumberingEnabled,
-      v => this.patch({ bodyTocNumberingEnabled: v }),
-    )
 
     this.addSettingTitle('文件夹树')
     this.checkbox(

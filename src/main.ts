@@ -26,6 +26,7 @@ import type { InkChapterSettings, InkChapterUiSettings } from './settings/settin
 import type { HeadingLevelRangeSettings, SpecialHeadingNumberingSettings, FormatLibrary } from './heading-numbering/heading-types'
 import type { CaptionSettings } from './heading-numbering/caption-system'
 import { DEFAULT_SETTINGS, DEFAULT_UI_SETTINGS, resolveUiSettings } from './settings/default-settings'
+import { InkChapterSettingsHome } from './settings/inkchapter-settings-home'
 import { InkChapterUiSettingTab } from './settings/inkchapter-ui-setting-tab'
 import { ImageManagementSettingTab } from './settings/image-management-setting-tab'
 import { resolveImageSettings, type ImageRemoteProfile, type ImageSettings } from './image-management/image-settings'
@@ -87,9 +88,7 @@ import {
 } from './settings/ribbon-visibility'
 import { managedHeadingPrefix, protectHeadingNumbers } from './heading-numbering/managed-heading-edit'
 import { HeadingNumberingService } from './heading-numbering/heading-numbering-service'
-import { TocNumberingController } from './navigation/toc-numbering-controller'
-import { planTocInsertion } from './navigation/insert-toc'
-import { startTocNavigation } from './navigation/toc-numbering-lifecycle'
+import { activateNativeToc, insertTocCommand } from './modules/navigation'
 import type { ServiceContext } from './heading-numbering/heading-numbering-service'
 import { resolveHeadingPolicyActivation } from './heading-numbering/heading-policy-activation'
 import { HeadingDomAdapter } from './infrastructure/heading-dom-adapter'
@@ -132,7 +131,8 @@ import type { CaptionServiceContext } from './heading-numbering/caption-service'
 import { getMathJaxHookCallStats } from './heading-numbering/mathjax-render-input-hook'
 import { DocumentNumberingCoordinator } from './heading-numbering/document-numbering-coordinator'
 import { CaptionContextMenu } from './heading-numbering/caption-context-menu'
-import { generateDocumentKey } from './heading-numbering/heading-numbering-scope-store'
+import { generateDocumentKey } from './infrastructure/document-key'
+import { readEditorBoundFilePath, resolveActiveDocumentPath } from './infrastructure/typora-document-path'
 import { editor, File } from 'typora'
 import { enableRuntimeAudit, getAuditEventsJSON, clearRuntimeAudit, copyAuditEventsToClipboard, recordRuntimeAudit } from './heading-numbering/runtime-audit'
 import * as fs from 'fs'
@@ -252,43 +252,13 @@ const inkchapterRendererId = (() => {
 })()
 
 /**
- * R181/R183 — the REAL document path of the active editor. `workspace.activeFile`
- * is empty when Typora was started by opening a lone file (the common user
- * path); the host's File bundle still knows the path. Acceptance must not treat
- * that window as "no document".
- */
-function resolveActiveDocumentPath(activeFile: string | null | undefined): string | null {
-  if (typeof activeFile === 'string' && activeFile !== '') return activeFile
-  try {
-    const bundlePath = (File as unknown as { bundle?: { filePath?: string } }).bundle?.filePath
-    if (typeof bundlePath === 'string' && bundlePath !== '') return bundlePath
-    const filePath = (File as unknown as { filePath?: string }).filePath
-    if (typeof filePath === 'string' && filePath !== '') return filePath
-  } catch { /* fall through */ }
-  return null
-}
-
-/**
  * R181/R182 — find the nearest ancestor folder of the ACTIVE document that owns
  * a `.typora` directory. This is used ONLY by the read-only acceptance channel
  * when Typora was started by opening a lone file (no vault service): without it
  * the probe cannot locate the request/report files and would silently never run.
  * It never changes business persistence or configuration resolution.
  */
-/**
- * P0 — the file the GLOBAL editor buffer really belongs to. Typora updates the
- * tab (`workspace.activeFile`) and the editor/File bundle in separate tasks, so
- * during a tab switch these two can legitimately disagree for a short window.
- */
-function readEditorBoundFilePath(): string | null {
-  try {
-    const bundlePath = (File as unknown as { bundle?: { filePath?: string } }).bundle?.filePath
-    if (typeof bundlePath === 'string' && bundlePath !== '') return bundlePath
-    const filePath = (File as unknown as { filePath?: string }).filePath
-    if (typeof filePath === 'string' && filePath !== '') return filePath
-  } catch { /* host not ready */ }
-  return null
-}
+
 
 function findDotTyporaAncestor(filePath: string | null): string | null {
   if (!filePath) return null
@@ -517,7 +487,6 @@ function describeAutoSync(settings: ImageSettings): string {
 export default class extends Plugin<InkChapterSettings> {
 
   private numberingService?: HeadingNumberingService
-  private tocNumberingController?: TocNumberingController
   private numberingPersistence?: NumberingPersistenceService
   private objectNumberingPersistence?: ObjectNumberPersistenceService
   private captionService?: CaptionService
@@ -756,7 +725,7 @@ export default class extends Plugin<InkChapterSettings> {
 
   /** V5.1 — 图片设置入口（面板“图片设置…”）。 */
   private openImageSettingsEntry(): void {
-    this.tasks.info('墨章：按 Ctrl+. 打开插件设置，选择「墨章 · 图片」调整图片策略。')
+    this.tasks.info('墨章：按 Ctrl+. 打开插件设置，选择「墨章（InkChapter）→ 图片与资源」调整图片策略。')
   }
 
   /**
@@ -1561,7 +1530,7 @@ export default class extends Plugin<InkChapterSettings> {
     if (!transfer) { this.tasks.warning('墨章：文档未绑定、已锁定或图片配置不可用'); return }
     const { settings, current } = transfer
     if (!settings.enabled) {
-      this.tasks.info('墨章：图片管理尚未启用，请先在「设置 → 墨章 · 图片」启用。')
+      this.tasks.info('墨章：图片管理尚未启用，请先在「设置 → 墨章（InkChapter）→ 图片与资源」启用。')
       return
     }
     if (!this.imageUploadService) {
@@ -1573,7 +1542,7 @@ export default class extends Plugin<InkChapterSettings> {
       const suffix = conflict.hasConflict
         ? ' 当前 Typora 插入方式为「上传图片」，同样不会自动上传。'
         : ''
-      this.tasks.error(`墨章：上传服务为「无」，未发起上传。请在「设置 → 墨章 · 图片」启用 GitHub 上传服务。${suffix}`)
+      this.tasks.error(`墨章：上传服务为「无」，未发起上传。请在「设置 → 墨章（InkChapter）→ 图片与资源」启用 GitHub 上传服务。${suffix}`)
       return
     }
 
@@ -2771,26 +2740,13 @@ export default class extends Plugin<InkChapterSettings> {
     // when optional heading numbering fails to initialize. Numbering only
     // publishes labels into this independent controller when it is available.
     try {
-      const toc = new TocNumberingController(() => document.getElementById('write'))
-      this.tocNumberingController = toc
-      this.registerCommand({
-        id: 'inkchapter.navigation.insert-toc', title: '墨章：在文档标题后插入正文目录', scope: 'editor',
-        callback: () => {
-          try {
-            const lease = this.sourceLease()
-            const next = planTocInsertion(lease.markdown)
-            if (next === null) { this.tasks.info('已有正文目录或文档头未闭合，未插入目录。'); return }
-            this.writeSource(next, 'insert-toc', lease)
-          } catch (error) {
-            console.warn('[InkChapter] TOC insertion refused', error instanceof Error ? error.name : 'unknown')
-            this.tasks.warning('无法安全插入目录，请检查文档状态、编辑锁和外部修改。')
-          }
-        },
-      })
+      this.registerCommand(insertTocCommand({
+        read: () => this.sourceLease(), commit: (lease, next) => this.writeSource(next, 'insert-toc', lease),
+        info: message => this.tasks.info(message), warning: message => this.tasks.warning(message),
+      }))
       const numberingService = this.numberingService
-      startTocNavigation({
-        controller: toc,
-        initialSettings: this.settings.get('ui'),
+      activateNativeToc({
+        readSettings: () => this.settings.get('ui'),
         documentKey: () => this.tocDocumentKey(),
         onDocumentChange: listener => {
           for (const event of ['file:open', 'active-leaf:change']) {
@@ -2805,9 +2761,6 @@ export default class extends Plugin<InkChapterSettings> {
           ? listener => this.register(numberingService.subscribeEffectiveHeadingLabels(listener))
           : undefined,
         register: dispose => this.register(dispose),
-        onDispose: () => {
-          if (this.tocNumberingController === toc) this.tocNumberingController = undefined
-        },
       })
     } catch (e) {
       // Typora's native TOC continues to render from Markdown even if the
@@ -5041,12 +4994,12 @@ export default class extends Plugin<InkChapterSettings> {
       }
     } catch { /* probe hooks are best-effort */ }
 
-    // Register settings tab
+    // One framework route; each installed feature contributes its own section.
+    const settingsHome = new InkChapterSettingsHome()
     if (this.numberingService) {
       try {
         const tab = new HeadingNumberingSettingTab(this.settings, this.numberingService, this.captionService, this.numberingPersistence, this.objectNumberingPersistence, this.tasks)
-        this.registerSettingTab(tab)
-        this.register(() => { tab.onhide(); tab.containerEl.remove() })
+        settingsHome.addPage({ id: 'headings', title: '编号与排版', view: tab })
         console.log('[InkChapter] settings tab registered')
       } catch (e) {
         console.error('[InkChapter] 设置页面注册失败', e)
@@ -5066,8 +5019,7 @@ export default class extends Plugin<InkChapterSettings> {
           this.documentUtilities?.refreshContentBlockToolbar()
         },
       })
-      this.registerSettingTab(uiTab)
-      this.register(() => uiTab.containerEl.remove())
+      settingsHome.addPage({ id: 'interface', title: '界面与导航', view: uiTab })
       console.log('[InkChapter] ui settings tab registered')
     } catch (e) {
       console.error('[InkChapter] 界面设置页注册失败', e)
@@ -5156,13 +5108,15 @@ export default class extends Plugin<InkChapterSettings> {
           this.refreshActiveImageScope()
         },
       })
-      this.registerSettingTab(imageTab)
+      settingsHome.addPage({ id: 'images', title: '图片与资源', view: imageTab })
       this.imageSettingsTab = imageTab
-      this.register(() => { imageTab.onhide(); imageTab.containerEl.remove(); this.imageSettingsTab = undefined })
       console.log('[InkChapter] image settings tab registered')
     } catch (e) {
       console.error('[InkChapter] 图片设置页注册失败', e)
     }
+
+    this.register(() => { settingsHome.dispose(); this.imageSettingsTab = undefined })
+    this.registerSettingTab(settingsHome)
 
     // 图片资产索引：只解析路径并建立服务，首次使用时才读盘。
     try {
@@ -5348,7 +5302,7 @@ export default class extends Plugin<InkChapterSettings> {
     try {
       const image = resolveImageSettings(this.settings.get('image' as keyof InkChapterSettings) as never)
       if (image.enabled && !image.initialized) {
-        this.tasks.info('墨章：图片管理尚未初始化，请在「设置 → 墨章 · 图片」中完成初始化')
+        this.tasks.info('墨章：图片管理尚未初始化，请在「设置 → 墨章（InkChapter）→ 图片与资源」中完成初始化')
       }
     } catch { /* fail-open */ }
 
@@ -5427,7 +5381,7 @@ export default class extends Plugin<InkChapterSettings> {
         const task = this.tasks.begin('读取图库中心')
         void this.buildImageLibraryCenter().then(views => {
           if (views.length === 0) {
-            task.info('墨章：图片管理尚未启用或未初始化，请先在「设置 → 墨章 · 图片」完成初始化。')
+            task.info('墨章：图片管理尚未启用或未初始化，请先在「设置 → 墨章（InkChapter）→ 图片与资源」完成初始化。')
             return
           }
           const summary = views

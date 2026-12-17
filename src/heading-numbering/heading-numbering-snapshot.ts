@@ -15,13 +15,12 @@
 import type {
   HeadingDescriptor,
   HeadingNumberingSettings,
-  NumberedHeading,
   UnnumberedCounterPolicy,
 } from './heading-types'
 import { computeHeadingNumbering, type HeadingOverrideMap } from './numbering-engine'
 import { resolveHeadingStructure } from './heading-structure'
 import { computeSemanticHeadingNumbers, resolveSemanticStartAt, resolvePhysicalStartAt, computePhysicalHeadingPaths } from './semantic-heading-numbering'
-import type { HeadingStructureMode, SemanticHeadingNumberState } from './semantic-heading-types'
+import type { HeadingNumberingSnapshot } from './heading-snapshot-contract'
 import { computeHeadingSemanticFingerprint } from './numbering-fast-path'
 import { emitRuntimeAudit } from '../core/forensic-log-sink'
 import { forensicVerboseEnabled } from './document-open-perf'
@@ -29,19 +28,7 @@ import {
   incHeadingSemanticPerf,
 } from './heading-semantic-perf'
 
-export interface HeadingNumberingSnapshot {
-  /** Document identity this snapshot was computed for. */
-  documentKey: string
-  /** Monotonic revision allocated by the authority. */
-  revision: number
-  structureMode: HeadingStructureMode
-  /** The FULL source heading descriptors (unfiltered by maxDepth). */
-  headings: readonly HeadingDescriptor[]
-  /** Physical numbered headings (filtered by maxDepth, for display). */
-  physical: readonly NumberedHeading[]
-  /** Canonical semantic heading states (full structural tree, all depths). */
-  semantic: readonly SemanticHeadingNumberState[]
-}
+export type { HeadingNumberingSnapshot } from './heading-snapshot-contract'
 
 export type HeadingSnapshotChangeReason =
   | 'COMMITTED'

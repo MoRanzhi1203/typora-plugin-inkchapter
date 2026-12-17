@@ -33,9 +33,15 @@ const fileSet = new Set(files)
 const graph = new Map(files.map((file) => [file, new Set()]))
 const runtimeGraph = new Map(files.map((file) => [file, new Set()]))
 const compilerHost = ts.createCompilerHost(parsed.options)
+const details = new Map()
+const trace = process.argv.includes('--inventory')
 
 for (const file of files) {
   const source = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true)
+  const inventory = { lines: source.getLineAndCharacterOfPosition(source.end).line + 1,
+    callbacks: [], ambient: {}, dynamic: [], state: [], settings: [], resources: [] }
+  if (trace) details.set(file, inventory)
+  const location = node => source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1
   const addSpecifier = (specifier, runtime) => {
     if (!specifier || !specifier.startsWith('.')) return
     const resolved = ts.resolveModuleName(specifier, file, parsed.options, compilerHost).resolvedModule?.resolvedFileName
@@ -46,6 +52,30 @@ for (const file of files) {
     }
   }
   const visit = (node) => {
+    if (trace && ts.isIdentifier(node) && /^(window|globalThis|document|editor|File|reqnode|localStorage|sessionStorage)$/.test(node.text)) {
+      inventory.ambient[node.text] = (inventory.ambient[node.text] ?? 0) + 1
+    }
+    if (trace && ts.isVariableDeclaration(node) && ts.isSourceFile(node.parent.parent.parent)
+        && (!(node.parent.flags & ts.NodeFlags.Const) || node.initializer && /^(?:new (?:Map|Set|WeakMap|WeakSet)|\[|\{)/.test(node.initializer.getText(source)))) {
+      inventory.state.push([location(node), node.name.getText(source)])
+    }
+    if (ts.isCallExpression(node)) {
+      const target = node.expression
+      const call = ts.isPropertyAccessExpression(target) ? target.name.text : ts.isIdentifier(target) ? target.text : ''
+      const arg = node.arguments[0]
+      const literal = arg && ts.isStringLiteralLike(arg) ? arg.text : null
+      if (call === 'require' || call === 'reqnode' || target.kind === ts.SyntaxKind.ImportKeyword) {
+        if (trace) inventory.dynamic.push([location(node), call || 'import', literal])
+        if (call === 'require' || call === 'reqnode') addSpecifier(literal, true)
+      }
+      if (trace && /^(?:on|addEventListener|subscribe\w*|register\w*|observe|setTimeout|setInterval|requestAnimationFrame)$/.test(call)) {
+        inventory.callbacks.push([location(node), call, literal])
+      }
+      if (trace && /^(get|set|onChange)$/.test(call) && /settings/i.test(target.getText(source))) inventory.settings.push([location(node), call, literal])
+    }
+    if (trace && ts.isNewExpression(node) && /^(?:MutationObserver|ResizeObserver|IntersectionObserver|AbortController|Worker|Map|Set|WeakMap|WeakSet)$/.test(node.expression.getText(source))) {
+      inventory.resources.push([location(node), node.expression.getText(source)])
+    }
     if (ts.isImportDeclaration(node) && node.moduleSpecifier) {
       // `import type` is a compile-time dependency and cannot create a runtime
       // initialization cycle. Keep it in the complete graph for architecture
@@ -154,7 +184,11 @@ for (const [from, targets] of runtimeGraph) {
   }
 }
 
-if (process.argv.includes('--json')) process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
+if (trace) result.inventory = Object.fromEntries(files.map(file => [toRelative(file), {
+  ...details.get(file), runtime: [...runtimeGraph.get(file)].map(toRelative).sort(),
+  typeOnly: [...graph.get(file)].filter(to => !runtimeGraph.get(file).has(to)).map(toRelative).sort(),
+}]))
+if (trace || process.argv.includes('--json')) process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
 else {
   console.log(`scope=${result.scope}`)
   console.log(`sourceFiles=${result.sourceFiles}`)

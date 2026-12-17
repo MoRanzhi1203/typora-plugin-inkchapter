@@ -1,0 +1,70 @@
+import { createHash } from 'node:crypto'
+import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { build } from 'esbuild'
+import { sassPlugin } from 'esbuild-sass-plugin'
+import typoraPlugin from 'esbuild-plugin-typora'
+import { resolveModules } from '../src/core/module-runtime.ts'
+
+const root = fileURLToPath(new URL('../', import.meta.url))
+const sha = bytes => createHash('sha256').update(bytes).digest('hex')
+const abi = '1'
+const load = async name => JSON.parse(await readFile(path.join(root, name), 'utf8'))
+
+/** Local, immutable packages only. Never import paths supplied on the command line. */
+export async function buildSelection(selected) {
+  const catalog = await load('src/modules/catalog.json')
+  const manifest = await load('src/manifest.json')
+  const order = resolveModules(catalog, [...new Set(selected)].sort(), abi, new Set(['workspace']))
+  const ids = order.map(m => m.id)
+  const lines = ["import { packagePlugin } from './src/modules/package-host'"]
+  for (const [i, spec] of order.entries()) {
+    const entry = 'src/modules/' + spec.id + '-entry.ts'
+    if (!spec.resources.includes(entry)) throw Error('Missing resource owner: ' + spec.id)
+    lines.push('import { activate as feature' + i + " } from './" + entry + "'")
+  }
+  const factories = ids.map((id, i) => JSON.stringify(id) + ':feature' + i).join(',')
+  lines.push('export default packagePlugin(' + JSON.stringify(catalog) + ',' + JSON.stringify(ids) + ',{' + factories + '},' + JSON.stringify(abi) + ')')
+  const result = await build({
+    absWorkingDir: root, stdin: { contents: lines.join('\n'), sourcefile: 'selection.ts', resolveDir: root, loader: 'ts' },
+    bundle: true, format: 'esm', minify: true, metafile: true, write: false, outfile: 'main.js',
+    plugins: [typoraPlugin({ mode: 'production' }), sassPlugin()],
+  })
+  const inputs = Object.keys(result.metafile.inputs).sort()
+  for (const spec of catalog) {
+    for (const file of spec.resources) {
+      if (inputs.includes(file) !== ids.includes(spec.id)) throw Error('Resource closure mismatch: ' + file)
+    }
+  }
+  for (const output of Object.values(result.metafile.outputs)) {
+    if (output.imports.length) throw Error('Unresolved package import')
+  }
+  const files = new Map([['manifest.json', Buffer.from(JSON.stringify(manifest, null, 2) + '\n')]])
+  for (const item of result.outputFiles) {
+    const name = path.basename(item.path)
+    if (!['main.js','main.css'].includes(name)) throw Error('Unexpected output: ' + name)
+    files.set(name === 'main.css' ? 'style.css' : name, item.contents)
+  }
+  if (!files.has('main.js') || !files.has('style.css')) throw Error('Missing runtime resource')
+  const resources = Object.fromEntries([...files].map(([name, bytes]) => [name, sha(bytes)]))
+  const index = { id: manifest.id, version: manifest.version, abi, modules: order, resources }
+  const bytes = Buffer.from(JSON.stringify(index, null, 2) + '\n')
+  const artifacts = path.join(root, 'artifacts')
+  await mkdir(artifacts, { recursive: true })
+  if (await realpath(artifacts) !== artifacts) throw Error('Unexpected artifacts path')
+  const dir = await mkdtemp(path.join(artifacts, 'modules-'))
+  const folder = path.join(dir, manifest.id)
+  await mkdir(folder)
+  for (const [name, data] of files) await writeFile(path.join(folder, name), data, { flag: 'wx' })
+  await writeFile(path.join(folder, 'installation.json'), bytes, { flag: 'wx' })
+  const report = { folder, ids, digest: sha(bytes), inputs, resources, sizes: Object.fromEntries([...files].map(([name, data]) => [name, data.length])) }
+  await writeFile(path.join(dir, 'inputs.json'), JSON.stringify(report, null, 2), { flag: 'wx' })
+  return report
+}
+
+if (path.resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url)) {
+  const names = process.argv.slice(2)
+  if (!names.length || names.includes('core') && names.length !== 1) throw Error('Select core or one or more feature IDs')
+  console.log(JSON.stringify(await buildSelection(names[0] === 'core' ? [] : names)))
+}
