@@ -1,0 +1,23 @@
+  :is(.inkchapter-tasks,.inkchapter-task,.inkchapter-hint,.inkchapter-dialog-overlay,.inkchapter-caption-dialog-overlay,
+      .inkchapter-layout-dialog,.inkchapter-settings,.inkchapter-doc-toolbar-ui,.inkchapter-menu-overlay,
+      .inkchapter-outline-menu,.inkchapter-caption-menu,.ic-recovery) {
+    --ic-surface: var(--bg-color,var(--ink-ui-bg-surface,#fff));
+    --ic-text: var(--text-color,var(--ink-ui-text,#333));
+    --ic-secondary: color-mix(in srgb,var(--ic-surface),var(--ic-text) 4%);
+    --ic-hover: color-mix(in srgb,var(--ic-surface),var(--ic-text) 8%);
+    --ic-active: color-mix(in srgb,var(--ic-surface),var(--ic-text) 14%);
+    --ic-border: color-mix(in srgb,var(--ic-text) 18%,transparent);
+    --ic-strong: color-mix(in srgb,var(--ic-text) 35%,transparent);
+    --ic-caption: color-mix(in srgb,var(--ic-text) 80%,var(--ic-surface));
+    --ic-muted: color-mix(in srgb,var(--ic-text) 68%,var(--ic-surface));
+    --ic-primary: var(--ic-text);
+    --ic-danger: color-mix(in srgb,#d54e49 65%,var(--ic-text));
+    --ic-info: color-mix(in srgb,#5186cc 62%,var(--ic-text));
+    --ic-success: color-mix(in srgb,#2b9462 62%,var(--ic-text));
+    --ic-warning: color-mix(in srgb,#be861b 60%,var(--ic-text));
+    --ic-error: var(--ic-danger);
+    --ic-ring: var(--ic-info);
+    --ic-overlay: rgb(0 0 0 / 28%);
+    --ic-shadow: var(--ink-ui-shadow-float,0 2px 10px #0002);
+    :focus-visible { outline: 2px solid var(--ic-ring); outline-offset: -2px; }
+  }

@@ -1,0 +1,25 @@
+// ── Outline sidebar numbering ────────────────────────
+//
+// Gap (number-to-title spacing): controlled via data-inkchapter-number-gap
+// attribute. When set to "space", a non-breaking space (U+00A0) is appended
+// to the number via CSS. This is stable across Typora panel show/hide states.
+
+[data-inkchapter-number]::before {
+  content: attr(data-inkchapter-number);
+  display: inline;
+  white-space: nowrap;
+  pointer-events: none;
+  color: inherit;
+  font-weight: inherit;
+}
+
+[data-inkchapter-number-gap="space"]::before {
+  content: attr(data-inkchapter-number) "\00a0";
+}
+
+// Bold numbering sync: when outline item text is bold, numbering prefix must match.
+// This covers cases where bold comes from descendant <strong>/<b> elements,
+// while font-weight: inherit handles parent-level bold (e.g. .active class).
+[data-inkchapter-number].inkchapter-outline-number-bold::before {
+  font-weight: bold !important;
+}

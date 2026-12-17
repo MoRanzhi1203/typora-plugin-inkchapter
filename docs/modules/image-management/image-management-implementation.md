@@ -18,7 +18,7 @@
 | `src/image-management/image-settings.ts` | P1-a：配置类型、默认值、路径 / 远程仓库校验、读取侧补齐 |
 | `src/image-management/image-asset-index.ts` | P1-a：`sha256File`、`ImageAssetIndex`、原子持久化 |
 | `src/image-management/image-library-inspection.ts` | P1-b：目录检查（磁盘 / 存在性 / 可写 / 空间 / 占用 / 标记）与显式初始化 |
-| `src/image-management/image-directory-picker.ts` | P1-b：Windows 原生目录选择（PowerShell FolderBrowserDialog） |
+| `src/infrastructure/folder-picker.ts` | P1-b：Windows 原生目录选择（PowerShell FolderBrowserDialog） |
 | `src/settings/image-management-setting-tab.ts` | P1-b：初始化向导与日常配置设置页 |
 | `src/settings/settings-model.ts` / `default-settings.ts` | 新增可选字段 `image`，默认关闭且未初始化 |
 | `src/main.ts` | 注册「墨章 · 图片」设置页；已启用未初始化时给一次性提示 |

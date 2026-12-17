@@ -3,7 +3,9 @@ import { documentKeyReader } from './document-context'
 import { renderTocPreferences, type TocPreferences } from '../settings/toc-settings'
 import type { InkChapterUiSettings } from '../settings/settings-model'
 import type { PackageFeature } from './package-host'
-import { activateNativeToc } from './navigation'
+import { requireSource } from './source-safety-entry'
+import { acquireToc } from './shared-toc'
+import { insertTocCommand } from './navigation'
 
 class NavigationPage extends SettingTab {
   get name() { return '目录与导航' }
@@ -14,15 +16,18 @@ class NavigationPage extends SettingTab {
   }
 }
 
-export const activate: PackageFeature = ({ app, settings, home }, scope) => {
+export const activate: PackageFeature = (host, scope) => {
+  const { app, settings, home } = host
+  const { session } = requireSource(scope)
+  const insert = insertTocCommand({
+    read: () => { if (scope.signal.aborted || document.body.classList.contains('typora-sourceview-on')) throw Error('SOURCE_UNBOUND'); return session.lease() },
+    commit: (lease, next) => { session.commit(next, 'insert-toc', lease) },
+    info: message => session.tasks.info(message), warning: message => session.tasks.warning(message),
+  })
+  scope.own(app.commands.register({ ...insert, id: 'ranzhi.inkchapter:' + insert.id }))
   const documentKey = documentKeyReader(app)
   const read = () => settings.get('ui')
-  activateNativeToc({ readSettings: read, documentKey, register: scope.own,
-    onDocumentChange: listener => {
-      for (const event of ['file:open', 'active-leaf:change']) scope.own(app.workspace.on(event as never, listener as never))
-    },
-    onSettingsChange: listener => scope.own(settings.onChange('ui', (_key, value) => listener(value))),
-  })
+  acquireToc(host, scope, 'navigation')
   const view = new NavigationPage({ documentKey, read, patch: patch => {
     if (!scope.signal.aborted) settings.set('ui', { ...read(), ...patch } as InkChapterUiSettings)
   } })

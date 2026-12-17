@@ -9,7 +9,25 @@ const core = await buildSelection([])
 const nav = await buildSelection(['navigation'])
 assert.deepEqual((await buildSelection(['navigation','navigation'])).resources, nav.resources)
 assert.ok(!core.inputs.some(file => /heading-numbering|navigation|image-management|document-utilities|export|src\/main/.test(file)))
-assert.ok(!nav.inputs.some(file => /heading-numbering|image-management|document-utilities|export|src\/main/.test(file)))
+// The explicit insert command must pull in the disk/lock/recovery owner. No other business UI is allowed.
+assert.deepEqual(nav.ids, ['source-safety','navigation'])
+assert.ok(!nav.inputs.some(file => /heading-numbering|image-management|export|src\/main/.test(file)))
+assert.deepEqual(nav.inputs.filter(f => f.startsWith('src/document-utilities/')).map(f => path.basename(f)), [
+  'document-edit-guard.ts', 'document-protection-interaction.ts', 'document-protection.ts',
+  'document-recovery-view.ts', 'document-utilities-context.ts', 'task-status.ts',
+])
+const heading = await buildSelection(['headings'])
+assert.deepEqual(heading.ids, ['source-safety','headings'])
+assert.ok(heading.inputs.includes('src/heading-numbering/outline-label-controller.ts'))
+assert.ok(heading.inputs.includes('src/navigation/toc-numbering-controller.ts'))
+assert.ok(!heading.inputs.some(f => /navigation-entry|insert-toc|image-management|document-diagnostic-|code-fence|paragraph-layout|caption-service|formula-|export|src\/main/.test(f)))
+const both = await buildSelection(['navigation','headings'])
+assert.deepEqual(both.ids, ['source-safety','headings','navigation'])
+for (const bundle of [nav,heading,both]) {
+  for (const shared of ['src/modules/source-session.ts','src/modules/shared-toc.ts','src/infrastructure/document-source-transaction.ts']) {
+    assert.equal(bundle.inputs.filter(f => f === shared).length, 1)
+  }
+}
 assert.ok(nav.inputs.includes('src/navigation/toc-numbering-controller.ts'))
 const tmp = await realpath(os.tmpdir())
 const config = await mkdtemp(path.join(tmp, 'ic-verify-'))

@@ -1,10 +1,36 @@
 [
   {
+    "id": "source-safety",
+    "name": "文档保护与安全写入",
+    "version": "1.0.0",
+    "core": "1",
+    "required": {},
+    "optional": [],
+    "provides": [
+      "document.source"
+    ],
+    "host": [
+      "workspace",
+      "editor"
+    ],
+    "activation": "open",
+    "settings": [],
+    "resources": [
+      "src/modules/source-safety-entry.ts",
+      "src/modules/source-session.ts",
+      "src/modules/source-safety.scss",
+      "src/infrastructure/document-source-transaction.ts",
+      "src/document-utilities/document-protection.ts"
+    ]
+  },
+  {
     "id": "navigation",
     "name": "目录与导航",
     "version": "1.0.0",
     "core": "1",
-    "required": {},
+    "required": {
+      "source-safety": "1.0.0"
+    },
     "optional": [],
     "provides": [],
     "host": [
@@ -81,6 +107,35 @@
       "src/modules/library-entry.ts",
       "src/image-management/local-library.ts",
       "src/modules/library.scss"
+    ]
+  },
+  {
+    "id": "headings",
+    "name": "标题编号",
+    "version": "1.0.0",
+    "core": "1",
+    "required": {
+      "source-safety": "1.0.0"
+    },
+    "optional": [],
+    "provides": [],
+    "host": [
+      "workspace"
+    ],
+    "activation": "open",
+    "settings": [
+      "headingNumberingScopes",
+      "numberingPersistence",
+      "levelRange",
+      "specialNumbering",
+      "formatLibrary"
+    ],
+    "resources": [
+      "src/modules/headings-entry.ts",
+      "src/modules/heading-preferences.ts",
+      "src/heading-numbering/heading-labels.scss",
+      "src/heading-numbering/outline-labels.scss",
+      "src/heading-numbering/numbering-persistence-service.ts"
     ]
   }
 ]

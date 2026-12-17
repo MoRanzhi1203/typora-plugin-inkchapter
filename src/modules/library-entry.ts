@@ -91,7 +91,7 @@ class LibraryPage extends SettingTab {
     search.oninput = () => { page = 0; draw() }
     const refresh = button('刷新', () => this.onshow())
     const choose = button('选择已有图库', () => run(async () => {
-      const { pickFolderNative } = await import('../image-management/image-directory-picker')
+      const { pickFolderNative } = await import('../infrastructure/folder-picker')
       if (!current()) return
       const root = await pickFolderNative({ description: '选择已有墨章图库（不会移动原有文件）' })
       if (!root || !current()) return

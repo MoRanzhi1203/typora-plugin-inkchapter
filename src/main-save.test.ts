@@ -55,17 +55,17 @@ it.each(['repeat', 'edit-undo', 'reopen', 'locked', 'disk-conflict', 'compositio
       const compose = (target: Element, name: string) => target.dispatchEvent(new CompositionEvent(name, {bubbles:true}))
       compose(root,'compositionstart')
       compose(other,'compositionend')
-      plugin.handlePersistenceSave()
+      plugin.source.handlePersistenceSave()
       expect(host.writes).toBe(0)
       expect(commits).toEqual([])
       compose(root,'compositionend')
     }
-    plugin.handlePersistenceSave()
+    plugin.source.handlePersistenceSave()
     expect(host.text).toBe('# 1. Title\r\n\r\n![test](a.png)\r\n\r\nFigure 1 Test')
     expect(commits).toEqual([])
-    if (scenario === 'repeat') plugin.handlePersistenceSave()
-    if (scenario === 'edit-undo') plugin.sourceRevision += 2
-    if (scenario === 'reopen') plugin.sourceGeneration++
+    if (scenario === 'repeat') plugin.source.handlePersistenceSave()
+    if (scenario === 'edit-undo') plugin.source.revision += 2
+    if (scenario === 'reopen') plugin.source.generation++
     if (scenario === 'locked') plugin.documentUtilities.host.isSourceLocked = () => true
     fs.writeFileSync(host.filePath, scenario === 'disk-conflict' ? 'external' : host.text)
     // Control the completion order while reading the actual temporary file.
@@ -74,7 +74,7 @@ it.each(['repeat', 'edit-undo', 'reopen', 'locked', 'disk-conflict', 'compositio
     expect(host.writes).toBe(1)
     expect(commits).toEqual(scenario === 'repeat' || scenario === 'composition' ? ['heading', 'caption'] : [])
   } finally {
-    plugin.sourceDisposed = true
+    plugin.source.disposed = true
     for (const dispose of disposers.reverse()) dispose()
     vi.restoreAllMocks()
     vi.clearAllTimers()
@@ -126,7 +126,7 @@ it.each(['composition', 'fast-repeat', 'editing', 'empty', 'locked', 'removed-in
       else if (scenario === 'replaced-root') root.replaceWith(root.cloneNode())
       else if (ime) target.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }))
       locked = false
-      if (scenario === 'reopened') plugin.sourceGeneration++
+      if (scenario === 'reopened') plugin.source.generation++
       if (scenario === 'external') fs.writeFileSync(file, 'external')
       host.text = '# Next'
       fire('edit')
@@ -143,7 +143,7 @@ it.each(['composition', 'fast-repeat', 'editing', 'empty', 'locked', 'removed-in
       await vi.advanceTimersByTimeAsync(2600)
       expect(claim).toHaveBeenCalledExactlyOnceWith('# 1. Next')
     } finally {
-      plugin.sourceDisposed = true
+      plugin.source.disposed = true
       for (const dispose of disposers.reverse()) dispose()
       input.remove()
       document.getElementById('write')?.remove()
@@ -170,25 +170,25 @@ it('rejects a stale editor root even with the same path, text and revision', () 
   root.id = 'write'
   document.body.append(root)
   try {
-    const lease = plugin.sourceLease()
+    const lease = plugin.source.lease()
     host.filePath = ''
-    expect(() => plugin.writeSource('# Wrong', 'image', lease)).toThrow('SOURCE_UNBOUND')
+    expect(() => plugin.source.commit('# Wrong', 'image', lease)).toThrow('SOURCE_UNBOUND')
     host.filePath = file
     const source = document.createElement('div')
     source.id = 'typora-source'
     document.body.append(source)
     document.body.classList.add('typora-sourceview-on')
     try {
-      expect(() => plugin.writeSource('# Wrong', 'image', lease)).toThrow('STALE_SOURCE')
+      expect(() => plugin.source.commit('# Wrong', 'image', lease)).toThrow('STALE_SOURCE')
     } finally {
       document.body.classList.remove('typora-sourceview-on')
       source.remove()
     }
     root.replaceWith(root.cloneNode())
-    expect(() => plugin.writeSource('# Wrong', 'image', lease)).toThrow('STALE_SOURCE')
-    expect(plugin.isCurrentSource(lease)).toBe(false)
+    expect(() => plugin.source.commit('# Wrong', 'image', lease)).toThrow('STALE_SOURCE')
+    expect(plugin.source.isCurrent(lease)).toBe(false)
     expect(host.writes).toBe(0)
-    plugin.writeSource('# Valid', 'image', plugin.sourceLease())
+    plugin.source.commit('# Valid', 'image', plugin.source.lease())
     expect(host.writes).toBe(1)
     expect(host.text).toBe('# Valid')
     expect(fs.readFileSync(file, 'utf8')).toBe('# Same')
@@ -220,20 +220,20 @@ it('rebinds a same-name Save As without a workspace open event, without trusting
   document.body.append(root)
   try {
     expect(() => plugin.onload()).toThrow('listeners registered')
-    const original = plugin.sourceLease()
+    const original = plugin.source.lease()
     fs.writeFileSync(next, host.text)
     host.filePath = plugin.app.workspace.activeFile = next
-    const live = plugin.sourceLease()
-    expect(plugin.isCurrentSource(original)).toBe(false)
-    expect(() => plugin.writeSource('# Old', 'image', original)).toThrow()
-    plugin.writeSource('# New', 'image', live)
+    const live = plugin.source.lease()
+    expect(plugin.source.isCurrent(original)).toBe(false)
+    expect(() => plugin.source.commit('# Old', 'image', original)).toThrow()
+    plugin.source.commit('# New', 'image', live)
     expect(host.writes).toBe(1)
     expect(host.text).toBe('# New')
     host.text = '# Before'
     fs.writeFileSync(first, '# External')
     host.filePath = plugin.app.workspace.activeFile = first
-    expect(plugin.isCurrentSource(original)).toBe(false)
-    expect(() => plugin.writeSource('# Wrong', 'image', plugin.sourceLease())).toThrow('SOURCE_DISK_CONFLICT')
+    expect(plugin.source.isCurrent(original)).toBe(false)
+    expect(() => plugin.source.commit('# Wrong', 'image', plugin.source.lease())).toThrow('SOURCE_DISK_CONFLICT')
     expect(fs.readFileSync(first, 'utf8')).toBe('# External')
     expect(host.writes).toBe(1)
   } finally {

@@ -65,6 +65,7 @@ export function packagePlugin(catalog: ModuleSpec[], installed: string[], featur
     onload() {
       const capabilities = new Set<string>()
       if (this.app.workspace && typeof document !== 'undefined') capabilities.add('workspace')
+      if (typeof this.app.features?.markdownEditor?.on === 'function' && typeof this.app.commands?.register === 'function') capabilities.add('editor')
       const order = resolveModules(catalog, installed, abi, capabilities)
       const runtime = new ModuleRuntime(order)
       const home = new InkChapterSettingsHome()

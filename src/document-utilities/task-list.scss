@@ -1,0 +1,27 @@
+  .inkchapter-tasks {
+    max-height: min(50vh,360px); overflow-y: auto; overscroll-behavior: contain; padding: 3px;
+    grid-auto-rows: max-content; width: fit-content; max-width: calc(100vw - 24px);
+    &.is-expanded { max-height: min(66vh,480px); pointer-events: auto; }
+    &.is-expanded .ic-issue { order: 1; }
+    > button:active { background: var(--ic-active); }
+    &[hidden], .inkchapter-task[hidden] { display: none; }
+    > button, .ic-issue span button {
+      font: inherit; color: var(--ic-text); background: var(--ic-secondary); border: 1px solid var(--ic-border);
+      border-radius: 4px; padding: 3px 8px; cursor: pointer; pointer-events: auto;
+      &:hover { background: var(--ic-hover); }
+    }
+    > button { position: sticky; top: 0; z-index: 1; font-size: 12px; }
+    .inkchapter-task { background: var(--ic-surface); color: var(--ic-text); }
+    [data-state='success']::before { color: var(--ic-success); }
+    [data-state='error']::before { color: var(--ic-error); }
+    [data-state='warning']::before { content: '!'; color: var(--ic-warning); }
+    .ic-issue {
+      width: min(300px,100%); align-items: flex-start; padding: 10px;
+      > span { flex: 1; max-height: none; overflow: visible; min-width: 0; }
+      strong { font-size: 14px; }
+      span > div { margin-top: 4px; color: var(--ic-caption); }
+      details { margin-top: 6px; font-size: 12px; color: var(--ic-muted); }
+      summary { cursor: pointer; }
+      span button { display: block; margin-top: 6px; }
+    }
+  }

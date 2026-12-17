@@ -71,9 +71,8 @@ import {
 } from './heading-decoration-projection-v514-r4'
 // R08 — source-persisted number recognition + projection dedupe.
 import { isRewritableHeadingNumber, scanHeadingNumber } from './heading-number-source-scanner'
-import { normalizeHeadingTitle } from './heading-number-persistence'
-import { suppressProjectionsForSourceNumbers } from './heading-number-projection-suppression'
-import { appendixExpectations, detectDocumentNumberStyle, documentStyleInput, formatLabelWithDocumentStyle } from './heading-number-style-detection'
+import { appendixExpectations } from './heading-number-style-detection'
+import { resolveDisplayPlan, resolveOverrides, sourceOverrides, hasExplicitDocumentHeadingFormat } from './heading-display-plan'
 import { validateHeadingSourceNumber } from './heading-number-validation'
 // R80 — the adaptive default no longer masks/replaces a source number.
 import { HeadingDomAdapter } from '../infrastructure/heading-dom-adapter'
@@ -3135,21 +3134,7 @@ export class HeadingNumberingService {
     const snapshot = this.getCurrentHeadingNumberingSnapshot()
     const headings = snapshot?.headings ?? []
     const overrideMap = this.buildOverrideMap(headings)
-    if (!overrideMap || overrideMap.size === 0) return { entries: [], counterPolicy }
-
-    const entries: import('./heading-number-persistence').SourceOverrideEntry[] = []
-    const occurrences = new Map<string, number>()
-    for (const h of headings) {
-      const title = normalizeHeadingTitle(scanHeadingNumber(h.text).title)
-      const key = `${h.level}|${title}`
-      const occurrence = occurrences.get(key) ?? 0
-      occurrences.set(key, occurrence + 1)
-      const mode = overrideMap.get(h.key)
-      if (mode === 'numbered' || mode === 'unnumbered') {
-        entries.push({ level: h.level, title, occurrence, mode })
-      }
-    }
-    return { entries, counterPolicy }
+    return sourceOverrides(headings, overrideMap, counterPolicy)
   }
 
   /**
@@ -4130,33 +4115,7 @@ export class HeadingNumberingService {
   /** Build override map for the numbering engine from the store. */
   private buildOverrideMap(headings: readonly import('./heading-types').HeadingDescriptor[]): import('./numbering-engine').HeadingOverrideMap | undefined {
     const store = this.getOverrideStore()
-    if (!store) return undefined
-
-    const map = new Map<string, 'numbered' | 'unnumbered'>()
-    const nameSettings = this.getSpecialNumberingSettings().nameSettings
-    const showL1 = resolveHeadingStructure(this.s).showLevelOneNumber
-
-    for (const h of headings) {
-      const parentInfo = this.buildParentStructure(headings, h)
-      const fp = HeadingOverrideStore.fingerprint(
-        store.toDocumentOverrides().documentKey,
-        h.level,
-        parentInfo,
-        h.text.replace(/[\s\u00A0]+/g, '').slice(0, 60),
-      )
-      const resolved = store.resolveMode(
-        h.level, fp, this.getParentFingerprints(headings, h, store),
-        h.text,
-        nameSettings.candidates.filter(c => c.enabled),
-        nameSettings.matchMode,
-        showL1 ?? false,
-      )
-      if (resolved.mode !== 'inherit') {
-        map.set(h.key, resolved.mode)
-      }
-    }
-
-    return map
+    return store ? resolveOverrides(headings, store, this.s) : undefined
   }
 
   private buildParentStructure(
@@ -4178,30 +4137,6 @@ export class HeadingNumberingService {
     }
 
     return { parentLine, ancestorLevels }
-  }
-
-  private getParentFingerprints(
-    headings: readonly import('./heading-types').HeadingDescriptor[],
-    current: import('./heading-types').HeadingDescriptor,
-    store: HeadingOverrideStore,
-  ): string[] {
-    const fps: string[] = []
-    let foundLevel = current.level
-    for (let i = headings.indexOf(current) - 1; i >= 0; i--) {
-      const h = headings[i]
-      if (h.level < foundLevel) {
-        const parentInfo = this.buildParentStructure(headings, h)
-        const fp = HeadingOverrideStore.fingerprint(
-          store.toDocumentOverrides().documentKey,
-          h.level, parentInfo,
-          h.text.replace(/[\s\u00A0]+/g, '').slice(0, 60),
-        )
-        fps.push(fp)
-        foundLevel = h.level
-        if (h.level === 1) break
-      }
-    }
-    return fps
   }
 
   /** Get the special numbering settings. */
@@ -10337,75 +10272,9 @@ export class HeadingNumberingService {
     expectedByKey: ReadonlyMap<string, string>,
     numbered: readonly NumberedHeading[],
   ): readonly HeadingDecorationProjection[] {
-    try {
-      // R132 — adaptive's source takeover is INTRINSIC, never gated by the
-      // independent `dedupeProjectedNumbers` compatibility switch. That switch
-      // only coordinates legacy / non-adaptive sources.
-      const next = this.isAdaptiveNumberingPolicy()
-        ? this.reconcileSourceNumberProjections(headings, projections, expectedByKey)
-        : (this.isProjectionDedupeEnabled()
-          ? suppressProjectionsForSourceNumbers(headings, projections).projections
-          : projections)
-      return this.applyAdaptiveDocumentStyle(headings, next, numbered)
-    } catch {
-      return projections
-    }
-  }
-
-  /**
-   * R80/R81 — adaptive display contract:
-   *   - a RELIABLE source prefix (VALID or MISMATCH) → NO extra projection;
-   *     the real source number stays visible in every editor state;
-   *   - no reliable source prefix (none / ambiguous) → keep the projection.
-   *
-   * A wrong source number is reported by diagnostics and repaired only through
-   * an explicit fix; it is never hidden or replaced in the render layer.
-   *
-   * The scan MUST carry the expected label. `4.11111` under `4.1` is a
-   * confirmed sequence error (not an ambiguous version); without the expected
-   * label it degrades to `weak` and the projection would stay visible next to
-   * the source prefix (`4.1 4.11111`).
-   */
-  private reconcileSourceNumberProjections(
-    headings: readonly { key: string; level: HeadingLevel; text: string }[],
-    projections: readonly HeadingDecorationProjection[],
-    expectedByKey: ReadonlyMap<string, string>,
-  ): readonly HeadingDecorationProjection[] {
-    return projections.map((projection, index) => {
-      const heading = headings[index]
-      if (!heading || projection.label === '') return projection
-      const expectedLabel = expectedByKey.get(heading.key) ?? ''
-      const scan = scanHeadingNumber(heading.text, { expectedLabel })
-      if (!isRewritableHeadingNumber(scan.first)) return projection
-      return { ...projection, label: '', gap: 'none' as const }
-    })
-  }
-
-  /**
-   * Adaptive · 「跟随文档已有样式」 — complete a MISSING number with the dominant
-   * grammar the document already uses. Headings that carry a confirmed source
-   * number stay untouched (their single visible number is the source one), so
-   * this can never introduce a second label.
-   */
-  private applyAdaptiveDocumentStyle(
-    headings: readonly { key: string; level: HeadingLevel; text: string }[],
-    projections: readonly HeadingDecorationProjection[],
-    numbered: readonly NumberedHeading[],
-  ): readonly HeadingDecorationProjection[] {
-    if (!this.isAdaptiveDocumentStyleEnabled()) return projections
-    const counters = new Map(numbered.map(n => [n.key, n.counters]))
-    const profile = detectDocumentNumberStyle(headings)
-    const appendices = appendixExpectations(headings)
-    return projections.map((projection, index) => {
-      const heading = headings[index]
-      if (!heading || projection.label === '') return projection
-      if (appendices.has(index)) return { ...projection, label: '', gap: 'none' as const }
-      if (isRewritableHeadingNumber(scanHeadingNumber(heading.text, { expectedLabel: projection.label }).first)) return projection
-      const template = profile.byLevel[heading.level]
-      if (!template) return projection
-      const label = formatLabelWithDocumentStyle(documentStyleInput(projection.label, counters.get(heading.key)), template)
-      if (label === projection.label) return projection
-      return { ...projection, label, gap: template.gap }
+    return resolveDisplayPlan(headings, projections, expectedByKey, numbered, {
+      adaptive: this.isAdaptiveNumberingPolicy(), dedupe: this.isProjectionDedupeEnabled(),
+      followDocument: this.isAdaptiveDocumentStyleEnabled(),
     })
   }
 
@@ -10540,7 +10409,7 @@ export class HeadingNumberingService {
     const policy = this.readNumberingPersistenceField('existingNumberPolicy')
     if ((policy ?? 'adaptive') !== 'adaptive') return false
     // An explicit document-level heading FORMAT wins over auto adaptation.
-    if (this.hasExplicitDocumentHeadingFormat()) return false
+    if (hasExplicitDocumentHeadingFormat(this.scopeStore, this.getDocumentKey())) return false
     if (this.isAdaptiveNumberingStyleExplicit()) {
       return this.readNumberingPersistenceField('adaptiveNumberingStyle') === 'document'
     }
@@ -10548,27 +10417,6 @@ export class HeadingNumberingService {
     // detector returns an empty profile when the document has no reliable
     // samples, so the global/plugin style remains the fallback.
     return true
-  }
-
-  /** Does THIS document carry an explicit heading-format override? */
-  private hasExplicitDocumentHeadingFormat(): boolean {
-    const docKey = this.getDocumentKey()
-    if (!docKey) return false
-    const override = this.scopeStore.documentOverrides[docKey]
-    if (!override) return false
-    // Layout-only overrides do NOT count as a format choice.
-    if (override.formatSource != null) return true
-    const local = override.settings
-    if (!local) return false
-    const global = this.scopeStore.globalDefault
-    if (local.preset !== global.preset) return true
-    if (local.preset !== 'custom') return false
-    // Older versions persisted a full settings clone on every toolbar toggle.
-    // Only a changed number grammar is evidence of a custom format choice.
-    const grammar = (s: HeadingNumberingSettings) => Object.values(s.levels).map(level => [
-      level.levelTemplate, level.contextualFormatVariants, level.multilevelFormatVariants,
-    ])
-    return JSON.stringify(grammar(local)) !== JSON.stringify(grammar(global))
   }
 
   /** Was `adaptiveNumberingStyle` written by the user (never default-filled)? */

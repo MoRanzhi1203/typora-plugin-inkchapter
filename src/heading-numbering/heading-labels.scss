@@ -1,0 +1,81 @@
+/* Heading numbering via CSS ::before
+ * Unified for all H1-H6 levels.
+ * Explicitly resets all visual properties to prevent Typora active-heading
+ * styles from adding borders, outlines, backgrounds, or absolute positioning
+ * to the ::before pseudo-element.
+ *
+ * Gap (number-to-title spacing): controlled via data-inkchapter-heading-gap
+ * attribute. When set to "space", a non-breaking space (U+00A0) is appended
+ * to the number. This is stable across Typora focus/edit/expand states. */
+#write h1.inkchapter-numbered-heading::before,
+#write h2.inkchapter-numbered-heading::before,
+#write h3.inkchapter-numbered-heading::before,
+#write h4.inkchapter-numbered-heading::before,
+#write h5.inkchapter-numbered-heading::before,
+#write h6.inkchapter-numbered-heading::before {
+  content: attr(data-inkchapter-heading-number) !important;
+  display: inline !important;
+  position: static !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  outline: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  color: inherit !important;
+  font: inherit !important;
+  line-height: inherit !important;
+  vertical-align: baseline !important;
+  white-space: nowrap !important;
+  pointer-events: none !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+
+/* R80 — the adaptive policy no longer creates source-number masks. Any span
+ * from an older build is unwrapped by the adapter; no hiding rule remains. */
+
+/* Number-to-title spacing: non-breaking space for stable rendering */
+#write .inkchapter-numbered-heading[data-inkchapter-number-selected]::before {
+  background: var(--select-text-bg-color, Highlight) !important;
+  color: var(--select-text-font-color, inherit) !important;
+}
+
+#write h1[data-inkchapter-heading-gap="space"]::before,
+#write h2[data-inkchapter-heading-gap="space"]::before,
+#write h3[data-inkchapter-heading-gap="space"]::before,
+#write h4[data-inkchapter-heading-gap="space"]::before,
+#write h5[data-inkchapter-heading-gap="space"]::before,
+#write h6[data-inkchapter-heading-gap="space"]::before {
+  content: attr(data-inkchapter-heading-number) "\00a0" !important;
+}
+
+/* ── Number position (Phase 4) ────────────────────────────
+ * Per-level alignment / box width / extra gap. The adapter writes the three
+ * custom properties ONLY when a level enables them; with the default position
+ * they are absent, so these declarations resolve to the pre-feature geometry:
+ * natural width, inherited alignment, no extra margin. */
+#write h1.inkchapter-numbered-heading::before,
+#write h2.inkchapter-numbered-heading::before,
+#write h3.inkchapter-numbered-heading::before,
+#write h4.inkchapter-numbered-heading::before,
+#write h5.inkchapter-numbered-heading::before,
+#write h6.inkchapter-numbered-heading::before {
+  min-width: var(--inkchapter-num-width, 0) !important;
+  text-align: var(--inkchapter-num-align, inherit) !important;
+  margin-right: var(--inkchapter-num-gap, 0) !important;
+}
+
+/* Wrapped-line alignment (hanging indent). Only active when the attribute is
+ * present; the indent equals the number box + gap, so a wrapped title line
+ * starts exactly where the title text starts. */
+#write h1.inkchapter-numbered-heading[data-inkchapter-wrap-align="true"],
+#write h2.inkchapter-numbered-heading[data-inkchapter-wrap-align="true"],
+#write h3.inkchapter-numbered-heading[data-inkchapter-wrap-align="true"],
+#write h4.inkchapter-numbered-heading[data-inkchapter-wrap-align="true"],
+#write h5.inkchapter-numbered-heading[data-inkchapter-wrap-align="true"],
+#write h6.inkchapter-numbered-heading[data-inkchapter-wrap-align="true"] {
+  --inkchapter-num-advance: calc(var(--inkchapter-num-width, 0em) + var(--inkchapter-num-gap, 0em));
+  text-indent: calc(-1 * var(--inkchapter-num-advance)) !important;
+  padding-left: var(--inkchapter-num-advance) !important;
+}

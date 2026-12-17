@@ -1,0 +1,70 @@
+import { DocumentEditGuard } from '../document-utilities/document-edit-guard'
+import type { NumberingPersistenceService } from '../heading-numbering/numbering-persistence-service'
+import type { ModuleScope } from '../core/module-runtime'
+import { documentKeyReader } from './document-context'
+import { SourceSession } from './source-session'
+import type { PackageFeature } from './package-host'
+import './source-safety.scss'
+
+interface HeadingOwner { persistence: NumberingPersistenceService; reconcile(): void }
+interface SourceCapability {
+  session: SourceSession
+  bindHeadings(owner: HeadingOwner): () => void
+}
+
+export function requireSource(scope: ModuleScope): SourceCapability {
+  const api = scope.get<SourceCapability>('document.source')
+  if (!api || api.session.disposed) throw Error('文档保护未启动，无法安全编辑。')
+  return api
+}
+
+/** Required by writers only. Background protection is independent of the settings window. */
+export const activate: PackageFeature = ({ app }, scope) => {
+  const key = documentKeyReader(app)
+  const locks = new Set<string>()
+  const guard = new DocumentEditGuard({ getDocumentKey: key })
+  scope.own(() => { guard.dispose(); locks.clear() })
+  let owner: HeadingOwner | undefined
+  const command = (id: string, title: string, callback: () => void) => scope.own(app.commands.register({
+    id: 'ranzhi.inkchapter:inkchapter.document.' + id, title, scope: 'global', callback,
+  }))
+  const syncLock = () => {
+    guard.unlock()
+    const id = key()
+    if (id && locks.has(id) && !guard.lock()) session.tasks.warning('编辑区暂不可用，已暂停墨章写入。')
+  }
+  const session: SourceSession = new SourceSession({
+    app: () => app, register: scope.own,
+    locked: () => {
+      const id = key()
+      return scope.signal.aborted || !id || locks.has(id) || guard.isLocked()
+    },
+    changed: () => queueMicrotask(() => { if (!scope.signal.aborted) syncLock() }),
+    recoveryCommand: open => command('recovery', '墨章：文档版本与恢复', open),
+    headings: () => owner?.persistence,
+    reconcile: () => owner?.reconcile(),
+  })
+  scope.own(() => { owner = undefined; session.dispose() })
+  const remember = session.listen()
+  session.startProtection()
+  remember()
+  command('lock', '墨章：锁定或解锁当前文档', () => {
+    const id = key()
+    if (!id || session.composing || scope.signal.aborted || document.body.classList.contains('typora-sourceview-on')) {
+      session.tasks.warning('请在当前文档编辑区就绪后再切换编辑锁。')
+      return
+    }
+    if (locks.has(id)) locks.delete(id)
+    else locks.add(id)
+    syncLock()
+    if (guard.isLocked() === locks.has(id)) session.tasks.info(guard.isLocked() ? '当前文档已锁定' : '当前文档已解锁')
+  })
+  scope.provide('document.source', {
+    session,
+    bindHeadings(value) {
+      if (scope.signal.aborted || owner) throw Error('重复或已失效的标题持久化服务。')
+      owner = value
+      return () => { if (owner === value) owner = undefined }
+    },
+  } satisfies SourceCapability)
+}

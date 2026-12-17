@@ -42,7 +42,7 @@ export default class {
         diagnostics: !!host?.diagnosticFixController?.env.getSnapshot(),
         blankLines: !!host?.internalBlankModeObserver || !!host?.lastInternalBlankLineSourceSignature,
         imageEditor: !!host?.openImageEditor && !!p.activeImageSettings?.enabled,
-        protection: p?.protection?.resources.sessions === 1,
+        protection: (p?.source?.protection ?? p?.protection)?.resources.sessions === 1,
         feedback: !!p?.tasks,
         export: !!editor.export && !!File.option.pandocPath
       }

@@ -8,7 +8,7 @@ import {
   initializeImageLibrary,
   parsePowerShellFreeBytes,
 } from './image-library-inspection'
-import { parseFolderPickerOutput } from './image-directory-picker'
+import { parseFolderPickerOutput } from '../infrastructure/folder-picker'
 
 let root = ''
 

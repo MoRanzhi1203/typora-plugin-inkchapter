@@ -29,7 +29,7 @@ export async function inspectPackage(folder, digest) {
   const index = JSON.parse(data.get(receipt)), manifest = JSON.parse(data.get('manifest.json'))
   if (index.id !== id || manifest.id !== id || index.version !== manifest.version || index.abi !== '1') throw Error('版本或插件标识不一致')
   const ids = index.modules.map(m => m.id)
-  resolveModules(index.modules, ids, '1', new Set(['workspace']))
+  resolveModules(index.modules, ids, '1', new Set(['workspace', 'editor']))
   if (Object.keys(index.resources).length !== assets.length || assets.some(file => sha(data.get(file)) !== index.resources[file])) throw Error('程序资源摘要错误')
   return { index, data }
 }

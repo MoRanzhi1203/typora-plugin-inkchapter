@@ -179,6 +179,19 @@ describe('V5.14-R2 P7 — outline pre-commit settle gate (host wiring)', () => {
     document.body.innerHTML = ''
   })
 
+  it('releases probe closures without removing those of a newer instance', () => {
+    makeDom(2)
+    const a = new OutlineNumberingController(), b = new OutlineNumberingController()
+    const globals = window as unknown as Record<string, unknown>
+    const keys = ['__inkchapter_outline_sync_probe__', '__inkchapter_outline_forensic__']
+    a.start(); b.start()
+    const latest = keys.map(k => globals[k])
+    a.stop()
+    keys.forEach((k,i) => { expect(typeof globals[k]).toBe('function'); expect(globals[k]).toBe(latest[i]) })
+    b.stop()
+    keys.forEach(k => expect(globals[k]).toBeUndefined())
+  })
+
   it('H1. settled mapping commits exactly once (decorations written)', async () => {
     const { outline } = makeDom(2)
     const ctrl = new OutlineNumberingController()

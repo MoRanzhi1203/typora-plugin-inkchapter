@@ -203,12 +203,12 @@ source_probe = r'''        let proof=null, held=null, previousAuto=null
         const probe=action=>{
           if(File.bundle?.filePath!==fixture||!document.hasFocus())return
           const plugin=this.app.plugins.instances['ranzhi.inkchapter']
-          const lease=plugin.sourceLease(), root=lease.root
+          const lease=plugin.source.lease(), root=lease.root
           const before=lease.markdown, next=before.replace('END-CODE','END-COMMITTED')
           if((action!=='policy'&&before===next)||!root||(action!=='policy'&&normalize(fs.readFileSync(fixture,'utf8'))!==normalize(before)))throw Error('unexpected source')
-          const result=proof={action,generation:lease.generation,revision:lease.revision,root:root.id,active:plugin.readDocumentBinding().activePath===lease.key}
+          const result=proof={action,generation:lease.generation,revision:lease.revision,root:root.id,active:plugin.source.binding().activePath===lease.key}
           const attempt=token=>{
-            try{plugin.writeSource(next,'acceptance',token);return 'written'}catch(e){return String(e.message)}
+            try{plugin.source.commit(next,'acceptance',token);return 'written'}catch(e){return String(e.message)}
           }
           if(action==='auto-on'){
             result.original=previousAuto=File.option.enableAutoSave
@@ -222,7 +222,7 @@ source_probe = r'''        let proof=null, held=null, previousAuto=null
             result.settings=[plugin.numberingPersistence,plugin.objectNumberingPersistence].map(x=>({
               effective:x.getSettings(),summary:x.getStatusSummary(),owners:x.getConfig().ownership
             }))
-            result.pending=!!plugin.pendingSave
+            result.pending=!!plugin.source.pendingSave
             result.key=plugin.numberingPersistence.getDocumentKey()
             result.text=before
           }else if(action==='marker-conflict'){
@@ -238,7 +238,7 @@ source_probe = r'''        let proof=null, held=null, previousAuto=null
             const B=reqnode('buffer').Buffer, disk=fs.readFileSync(fixture), external=B.concat([disk,B.from('external change')])
             try{
               fs.writeFileSync(fixture,external)
-              plugin.handlePersistenceSave()
+              plugin.source.handlePersistenceSave()
               result.outcome=attempt(lease)
               result.preserved=fs.readFileSync(fixture).equals(external)&&editor.getMarkdown()===before
             }finally{if(fs.readFileSync(fixture).equals(external))fs.writeFileSync(fixture,disk)}
@@ -256,7 +256,7 @@ source_probe = r'''        let proof=null, held=null, previousAuto=null
                 Object.defineProperty(obj,'filePath',{configurable:true,value:undefined})
                 saved.push([obj,desc,'filePath'])
               }
-              result.missing=plugin.readDocumentBinding()
+              result.missing=plugin.source.binding()
               result.unbound=attempt(lease)
             }finally{for(const [obj,desc,key] of saved.reverse())if(desc)Object.defineProperty(obj,key,desc);else delete obj[key]}
             const replacement=document.createElement('div')
@@ -272,7 +272,7 @@ source_probe = r'''        let proof=null, held=null, previousAuto=null
             result.exact=editor.getMarkdown()===next
           }else if(action==='expired'){
             result.oldGeneration=held.generation
-            result.oldCurrent=plugin.isCurrentSource(held)
+            result.oldCurrent=plugin.source.isCurrent(held)
             result.outcome=attempt(held)
           }
         }
@@ -321,10 +321,10 @@ diagnostic_probe = r'''        const diagHost=()=>this.app.plugins.instances['ra
             node.parentElement.scrollIntoView({block:'center'});root.focus()
             getSelection().collapse(node,5)
           }else if(action==='replace'){
-            const p=this.app.plugins.instances['ranzhi.inkchapter'], live=p.sourceLease()
+            const p=this.app.plugins.instances['ranzhi.inkchapter'], live=p.source.lease()
             const next=live.markdown.replace('![](large.png)','![](replacement.png)')
             if(next===live.markdown||normalize(live.markdown)!==normalize(fs.readFileSync(fixture,'utf8')))throw Error('replacement input')
-            p.writeSource(next,'acceptance',live)
+            p.source.commit(next,'acceptance',live)
             trace.replacement=sha(next)
           }else if(action==='name'){
             const input=document.querySelector('.inkchapter-doc-expand__fix input')
@@ -372,23 +372,23 @@ ime_probe = r'''        let proof=null
             finally{input.remove()}
           }
           if(action==='replace'){
-            if(p.composing)throw Error('active keyboard')
+            if(p.source.composing)throw Error('active keyboard')
             const replacement=document.createElement('div')
             text.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}))
-            const started=p.composing,external=document.createElement('input')
+            const started=p.source.composing,external=document.createElement('input')
             document.body.append(external)
             external.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}))
             external.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true}))
             external.remove()
-            const retained=p.composing&&p.composingTargets.size===1
+            const retained=p.source.composing&&p.source.composingTargets.size===1
             try{
               root.id='fixture-disconnected-root';replacement.id='write';root.before(replacement)
-              proof={started,retained,retired:!p.composing}
+              proof={started,retained,retired:!p.source.composing}
             }finally{replacement.remove();root.id='write';text.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true}))}
             return
           }
-          proof={trusted,composing:p.composing,owners:p.composingTargets.size,focus:document.activeElement.closest('#write')!=null,
-            anchor:text?.innerText,revision:p.sourceRevision,pending:!!p.pendingSave}
+          proof={trusted,composing:p.source.composing,owners:p.source.composingTargets.size,focus:document.activeElement.closest('#write')!=null,
+            anchor:text?.innerText,revision:p.source.revision,pending:!!p.source.pendingSave}
         }
 '''
 
@@ -435,11 +435,11 @@ extract_probe = r'''        let proof=null, stage='', resume=null
             proof.aborted=p.imageConversion?.signal.aborted??null;resume()
           }else if(action==='finish'){
             proof.after=sha(editor.getMarkdown());proof.busy=!!p.imageConversion
-            proof.generation=p.sourceGeneration;proof.exists=fs.existsSync(dest)
+            proof.generation=p.source.generation;proof.exists=fs.existsSync(dest)
             if(stage==='success')this.restoreIO()
           }else{
             if(p.imageConversion||resume)throw Error('another task')
-            stage=action;proof={stage,before:sha(editor.getMarkdown()),start:p.sourceGeneration}
+            stage=action;proof={stage,before:sha(editor.getMarkdown()),start:p.source.generation}
           }
         }
 '''
@@ -528,10 +528,10 @@ lock_probe = r'''        let proof=null
           const p=this.app.plugins.instances['ranzhi.inkchapter']
           if(action==='lock-deny'){
             if(!p.isSourceWriteBlocked())throw Error('fixture is not locked')
-            const lease=p.sourceLease()
+            const lease=p.source.lease()
             for(const kind of ['diagnostic','image']){
               let outcome='written'
-              try{p.writeSource(lease.markdown.replace('LOCK-TEXT','WRONG'),kind,lease)}catch(e){outcome=e.message}
+              try{p.source.commit(lease.markdown.replace('LOCK-TEXT','WRONG'),kind,lease)}catch(e){outcome=e.message}
               attempts.push([kind,outcome])
             }
           }
@@ -559,7 +559,7 @@ lock_probe = r'''        let proof=null
             locked:p.isSourceWriteBlocked(),ui:status?.dataset.locked,open:status?.getAttribute('aria-expanded'),
             buttons:buttons.map(b=>[b.dataset.tab||b.innerText.slice(0,40),box(b),b.disabled]),
             caret:getSelection()?.anchorNode?.parentElement?.closest('#write > p')?.innerText?.slice(0,30),selected:getSelection()?.toString()==='LOCK-TEXT',
-            original:editor.getMarkdown().includes('LOCK-TEXT'),generation:p.sourceGeneration}
+            original:editor.getMarkdown().includes('LOCK-TEXT'),generation:p.source.generation}
         }
 '''
 
@@ -607,7 +607,7 @@ stability_probe = r'''        let monitor=null
         const metrics=action=>{
           const p=this.app.plugins.instances['ranzhi.inkchapter']
           if(!monitor&&p){
-            const token=p.sourceLease(), times=[], gaps=[], start=performance.now()
+            const token=p.source.lease(), times=[], gaps=[], start=performance.now()
             let last=start
             const tick=()=>{
               const now=performance.now();gaps.push(Math.round(now-last));last=now
@@ -626,19 +626,19 @@ stability_probe = r'''        let monitor=null
           const maxGap=gaps.reduce((a,b)=>Math.max(a,b),0)
           gaps.length=0
           const counts=(source,events)=>events.map(k=>source?._listeners?.[k]?.length??null)
-          const result={elapsed:Math.round(performance.now()-start),rev:owner.sourceRevision,gen:owner.sourceGeneration,
+          const result={elapsed:Math.round(performance.now()-start),rev:owner.source.revision,gen:owner.source.generation,
             registered:owner._disposables?.length,workspace:counts(this.app.workspace,['file:open','active-leaf:change','file:will-save']),
             editorEvents:counts(this.app.features.markdownEditor,['edit']),
             renderedMath:[...document.querySelectorAll('#write .md-math-block')].filter(e=>e.querySelector('mjx-container,svg,.MathJax')).length,
             heap:performance.memory?.usedJSHeapSize,framesMaxMs:maxGap,keyToSecondFrameMs:times.splice(0),
             bars:document.querySelectorAll('#write .inkchapter-content-toolbar--langbar').length,
             images:document.querySelectorAll('#write img').length,math:document.querySelectorAll('#write .md-math-block').length,
-            nodes:document.getElementsByTagName('*').length,disposed:owner.sourceDisposed,compositions:owner.composingTargets.size,
-            queues:[owner.pendingSave,owner.imageScopeTimer,owner.imageDownloadController].map(Boolean),
+            nodes:document.getElementsByTagName('*').length,disposed:owner.source.disposed,compositions:owner.source.composingTargets.size,
+            queues:[owner.source.pendingSave,owner.imageScopeTimer,owner.imageDownloadController].map(Boolean),
             services:[owner.documentUtilities,owner.numberingService,owner.captionService,owner.imageAssetService].map(Boolean),
-            current:owner.isCurrentSource(token),oldRoot:token.root===document.getElementById('write')}
+            current:owner.source.isCurrent(token),oldRoot:token.root===document.getElementById('write')}
           if(action==='retired'){
-            try{owner.writeSource(token.markdown.replace('END-CODE','WRONG'),'acceptance',token);result.refusal='written'}
+            try{owner.source.commit(token.markdown.replace('END-CODE','WRONG'),'acceptance',token);result.refusal='written'}
             catch(e){result.refusal=e.message}
             cancelAnimationFrame(monitor.raf);document.removeEventListener('keydown',monitor.key,true)
           }
@@ -732,7 +732,7 @@ download_probe = r'''        let proof=null, transferProbe=null
           else if(action==='stop')this.app.plugins.unloadPlugin('ranzhi.inkchapter')
           const btn=document.querySelector('.inkchapter-task[data-state=error] button')?.getBoundingClientRect()
           proof={attempts:t.attempts,started:t.started,complete:t.complete,aborts:t.aborts,running:!!t.plugin.imageDownloadController,
-            close:btn&&[btn.x,btn.y,btn.width,btn.height],generation:t.plugin.sourceGeneration,disposed:t.plugin.sourceDisposed}
+            close:btn&&[btn.x,btn.y,btn.width,btn.height],generation:t.plugin.source.generation,disposed:t.plugin.source.disposed}
         }
 '''
 
@@ -778,24 +778,24 @@ window_probe = r'''        let proof=null, originLease=null, rootIds=new WeakMap
         const renamed=where.join(where.dirname(fixture),'saved','Renamed.md')
         const windowStep=action=>{
           const p=this.app.plugins.instances['ranzhi.inkchapter']
-          const live=p.sourceLease(), active=File.bundle.filePath
-          if(![fixture,neighbor,renamed].includes(active)||!p.isCurrentSource(live))throw Error('unbound')
+          const live=p.source.lease(), active=File.bundle.filePath
+          if(![fixture,neighbor,renamed].includes(active)||!p.source.isCurrent(live))throw Error('unbound')
           if(!rootIds.has(live.root))rootIds.set(live.root,++nextRoot)
           if(!originLease)originLease=live
           proof={path:active,editor:live.key,renderer:live.renderer,root:rootIds.get(live.root),gen:live.generation,
             registered:p._disposables.length,workspace:['file:open','active-leaf:change','file:will-save'].map(k=>this.app.workspace._listeners[k]?.length),
-            revision:live.revision,originalCurrent:p.isCurrentSource(originLease),id:p.numberingService.getDocumentKey(),
+            revision:live.revision,originalCurrent:p.source.isCurrent(originLease),id:p.numberingService.getDocumentKey(),
             matches:normalize(live.markdown)===normalize(fs.readFileSync(active,'utf8')),
             source:sha(live.markdown),locked:p.isSourceWriteBlocked(),title:document.title,active:this.app.workspace.activeFile}
           if(action==='old'){
-            if(p.isCurrentSource(originLease))throw Error('old lease accepted')
-            try{p.writeSource(live.markdown.replace('END-CODE','STALE-WRITE'),'acceptance',originLease);proof.late='written'}
+            if(p.source.isCurrent(originLease))throw Error('old lease accepted')
+            try{p.source.commit(live.markdown.replace('END-CODE','STALE-WRITE'),'acceptance',originLease);proof.late='written'}
             catch(e){proof.late=e.message}
           }else if(action==='fresh'){
             if(active!==neighbor||!proof.matches)throw Error('not a saved copy')
             const next=live.markdown.replace('END-CODE','FRESH-WRITE')
             if(next===live.markdown)throw Error('missing sentinel')
-            p.writeSource(next,'acceptance',live)
+            p.source.commit(next,'acceptance',live)
             proof.written=editor.getMarkdown()===next
           }else if(action==='back')this.app.workspace.activeEditor.openFile(fixture)
           else if(action==='renamed')this.app.workspace.activeEditor.openFile(renamed)
@@ -825,7 +825,7 @@ interface_probe = r'''        let proof={},oldType,styleKey
             svc.saveFormatLibrary({version:1,formats,preferences:{hiddenBuiltInPresetIds:[],customFormatOrder:['local-1','local-0']}})
           }
           if(action==='professional'){
-            styleKey='inkchapter.layout.typography:'+p.readDocumentBinding().editorPath
+            styleKey='inkchapter.layout.typography:'+p.source.binding().editorPath
             oldType=localStorage.getItem(styleKey)
             if(oldType!==null)throw Error('unexpected saved style')
             localStorage.setItem(styleKey,JSON.stringify({version:2,editorMode:'professional',tableStyle:'academic',tableMode:'full'}))
@@ -868,7 +868,7 @@ scope_probe = r'''        let drain,heldSettings,configWrites=[]
           }
           const p=this.app.plugins.instances['ranzhi.inkchapter'],svc=p.numberingService, key=svc.getDocumentKey()
           const active=File.bundle.filePath
-          if(![fixture,neighbor].includes(active)||!p.isCurrentSource(p.sourceLease()))throw Error('wrong document')
+          if(![fixture,neighbor].includes(active)||!p.source.isCurrent(p.source.lease()))throw Error('wrong document')
           if(action==='hold'){
             const settings=heldSettings=p.settings,d=settings.destination,write=d.writeConfigJson
             if(where.resolve(d.configDir)!==where.join(where.dirname(fixture),'.typora'))throw Error('wrong config dir')
@@ -884,7 +884,7 @@ scope_probe = r'''        let drain,heldSettings,configWrites=[]
           if(action==='neighbor')this.app.workspace.activeEditor.openFile(neighbor)
           if(action==='back')this.app.workspace.activeEditor.openFile(fixture)
           if(action==='locate')document.querySelector('.inkchapter-scope-input')?.scrollIntoView({block:'center'})
-          proof={key,active,preset:svc.getEffectiveSettings().preset,source:svc.getSettingsSource(),gen:p.sourceGeneration,hash:sha(editor.getMarkdown())}
+          proof={key,active,preset:svc.getEffectiveSettings().preset,source:svc.getSettingsSource(),gen:p.source.generation,hash:sha(editor.getMarkdown())}
         }
 '''
 
@@ -1017,11 +1017,11 @@ race_probe = r'''        let proof={}, resumePicker, resumeQuery
         const raceStep=action=>{
           const p=this.app.plugins.instances['ranzhi.inkchapter'], session=p.documentUtilities.host.contentBlockToolbar?.imageSession
           if(action==='hold'){
-            const live=p.sourceLease(), service=p.imageAssetService, list=service.list, pick=session.pick
-            const write=p.writeSource
+            const live=p.source.lease(), service=p.imageAssetService, list=service.list, pick=session.pick
+            const write=p.source.commit
             proof={generation:live.generation,writes:0,query:false,picker:false}
-            p.writeSource=function(...args){proof.writes++;return write.apply(this,args)}
-            this.restoreIO=()=>{p.writeSource=write;session.pick=pick;service.list=list}
+            p.source.commit=function(...args){proof.writes++;return write.apply(this,args)}
+            this.restoreIO=()=>{p.source.commit=write;session.pick=pick;service.list=list}
             service.list=async function(...args){
               service.list=list
               const rows=await list.apply(this,args)
@@ -1039,7 +1039,7 @@ race_probe = r'''        let proof={}, resumePicker, resumeQuery
               return file
             }
           }else if(action==='release'){
-            proof.returned=p.sourceLease().generation
+            proof.returned=p.source.lease().generation
             resumeQuery();resumePicker();proof.released=true
           }else if(action==='retry'){
             this.restoreIO()
@@ -1061,8 +1061,8 @@ gallery_probe = r'''        const localRoot=where.dirname(fixture), gallery=wher
         }
         const galleryStep=async action=>{
           const p=this.app.plugins.instances['ranzhi.inkchapter'], active=File.bundle.filePath
-          const live=p.sourceLease(), host=p.imageSettingsTab.host
-          if(![fixture,neighbor].includes(active)||!p.isCurrentSource(live))throw Error('wrong document')
+          const live=p.source.lease(), host=p.imageSettingsTab.host
+          if(![fixture,neighbor].includes(active)||!p.source.isCurrent(live))throw Error('wrong document')
           if(action==='neighbor'||action==='back'){
             this.app.workspace.activeEditor.openFile(action==='neighbor'?neighbor:fixture);return
           }
@@ -1077,7 +1077,7 @@ gallery_probe = r'''        const localRoot=where.dirname(fixture), gallery=wher
           proof={active,placement:settings.placement,global:settings.globalLibrary,views:views.map(({id,summary,rows})=>({id,summary,
             rows:rows.map(({primary,secondary,status})=>id==='document'?{primary,secondary,status}:{status})})),
             assets:assets.map(a=>({sha:a.sha256,locations:a.locations.map(l=>[l.type,l.locator,l.availability])})),
-            sourceHash:sha(normalize(live.markdown)),current:p.isCurrentSource(live)}
+            sourceHash:sha(normalize(live.markdown)),current:p.source.isCurrent(live)}
         }
         const galleryUI=(box,hit)=>({
           rows:[...document.querySelectorAll('.ic-image-rows button')].map(b=>({name:b.textContent,title:b.title,box:box(b),hit:hit(b),
@@ -1192,7 +1192,7 @@ insertion_probe = r'''        let proof={inputs:[]}
             proof.mode='native';return
           }
           const host=p.imageSettingsTab.host
-          if(File.bundle.filePath!==fixture||!p.isCurrentSource(p.sourceLease()))throw Error('wrong document')
+          if(File.bundle.filePath!==fixture||!p.source.isCurrent(p.source.lease()))throw Error('wrong document')
           if(['local-relative','remote-url','inline','inline-only'].includes(kind)){
             host.write({...host.read(),referenceMode:kind,autoUpload:false,autoLocalizeOnInsert:kind==='local-relative'})
           }
@@ -1221,7 +1221,7 @@ profiles_probe = r'''        let proof={}
         const profileStep=kind=>{
           const {p,tab,host,pane,select,add,save,clear}=profileItems()
           const entry=[...document.querySelectorAll('body *')].find(n=>!n.children.length&&n.innerText?.trim()==='墨章 · 图片'&&n.getClientRects().length)
-          if(File.bundle.filePath!==fixture||!p.isCurrentSource(p.sourceLease()))throw Error('wrong profile scope')
+          if(File.bundle.filePath!==fixture||!p.source.isCurrent(p.source.lease()))throw Error('wrong profile scope')
           const cfg=host.read()
           if(cfg.uploadService!=='none'||cfg.autoUpload)throw Error('active upload policy')
           const fields=tab.remoteInputs
@@ -1240,7 +1240,7 @@ profiles_probe = r'''        let proof={}
 png_guard_probe = r'''        let proof={},releaseSnapshot,scenario='',guardInstalled=false
         const guardStep=action=>{
           const p=this.app.plugins.instances['ranzhi.inkchapter'], api=editor.export, path=reqnode('path')
-          if(File.bundle.filePath!==fixture||!p.isCurrentSource(p.sourceLease()))throw Error('wrong document')
+          if(File.bundle.filePath!==fixture||!p.source.isCurrent(p.source.lease()))throw Error('wrong document')
           if(!guardInstalled){
             guardInstalled=true
             const proto=reqnode('child_process').ChildProcess.prototype, spawn=proto.spawn, begin=p.tasks.begin
@@ -1335,7 +1335,7 @@ png_guard_probe = r'''        let proof={},releaseSnapshot,scenario='',guardInst
             releaseSnapshot();releaseSnapshot=null;proof.held=null
           }else if(action==='finish')this.restoreIO()
           else if(action!=='read')scenario=action
-          const {generation,revision,markdown}=p.sourceLease()
+          const {generation,revision,markdown}=p.source.lease()
           proof.versions.push([action,generation,revision,sha(markdown)])
         }
 '''
@@ -1344,9 +1344,9 @@ publication_probe = r'''        let proof={},busyPublication=false,typographyKey
         const records=[],renders=[]
         const publishStep=async action=>{
           const p=this.app.plugins.instances['ranzhi.inkchapter'], api=editor.export
-          if(File.bundle.filePath!==fixture||!p.isCurrentSource(p.sourceLease()))throw Error('wrong document')
+          if(File.bundle.filePath!==fixture||!p.source.isCurrent(p.source.lease()))throw Error('wrong document')
           if(!typographyKey){
-            const key='inkchapter.layout.typography:'+p.readDocumentBinding().editorPath
+            const key='inkchapter.layout.typography:'+p.source.binding().editorPath
             if(localStorage.getItem(key)!==null||key!=='inkchapter.layout.typography:'+documentKey)throw Error('existing scope or alias: '+key)
             typographyKey=key
             const original=api.exportToHTML
@@ -1398,7 +1398,7 @@ publication_probe = r'''        let proof={},busyPublication=false,typographyKey
             proof={renders,printCommand:typeof ClientCommand.print}
             if(typeof ClientCommand.print!=='function')throw Error('missing host print command')
             setTimeout(()=>{
-              if(File.bundle.filePath===fixture&&p.isCurrentSource(p.sourceLease())){
+              if(File.bundle.filePath===fixture&&p.source.isCurrent(p.source.lease())){
                 proof.invoked=true;ClientCommand.print()
               }
             },1000)
@@ -1429,7 +1429,7 @@ publication_probe = r'''        let proof={},busyPublication=false,typographyKey
 copy_probe = r'''        let proof={}
         const copyStep=action=>{
           const p=this.app.plugins.instances['ranzhi.inkchapter'], root=document.querySelector('#write')
-          if(File.bundle.filePath!==fixture||!p.isCurrentSource(p.sourceLease()))throw Error('wrong document')
+          if(File.bundle.filePath!==fixture||!p.source.isCurrent(p.source.lease()))throw Error('wrong document')
           if(action==='select'){
             root.focus()
             const range=document.createRange(), selection=document.getSelection()
@@ -1449,7 +1449,7 @@ copy_probe = r'''        let proof={}
 protection_probe = r'''
         let proof=null, protection, trace=[], staged
         const measureProtection=action=>{
-          const result=metrics(action), p=monitor.p, s=p.protection||protection
+          const result=metrics(action), p=monitor.p, s=p.source.protection||protection
           result.isolated=reqnode('os').homedir()===TEST_HOME
           result.stamp=Date.now()
           if(!s)return result
@@ -1473,17 +1473,17 @@ protection_probe = r'''
             const which=action.slice(8)
             if(which==='read')s.check()
             if(which==='copies'){
-              const view=p.recoveryView,oldPick=view.pick,oldConfirm=view.confirm
+              const view=p.source.recoveryView,oldPick=view.pick,oldConfirm=view.confirm
               view.pick=async()=>reqnode('path').join(reqnode('path').dirname(fixture),'out')
               view.confirm=message=>message.startsWith('在所选目录创建独立 Markdown 副本')
               try{[...document.querySelectorAll('.ic-recovery button')].find(el=>el.textContent==='另存两个版本').click()}
               finally{setTimeout(()=>{view.pick=oldPick;view.confirm=oldConfirm},100)}
             }
-            if(which==='compare')p.recoveryView.open()
+            if(which==='compare')p.source.recoveryView.open()
             if(which==='dismiss')document.querySelector('.ic-recovery .ic-recovery-header button:last-child')?.click()
             if(which==='refuse'){
-              const token=p.sourceLease()
-              try{p.writeSource(token.markdown+'WRONG','acceptance',token);result.refusal='written'}catch(e){result.refusal=e.message}
+              const token=p.source.lease()
+              try{p.source.commit(token.markdown+'WRONG','acceptance',token);result.refusal='written'}catch(e){result.refusal=e.message}
             }
             if(['disk','keep','stage','restore'].includes(which)){
               const v=s.preview()
@@ -1519,7 +1519,7 @@ ux_probe = r'''
         let uiLast,uiJobs=[],uiComposed=false,uiFailure=''
         const uiSample=()=>{
           const p=this.app.plugins.instances['ranzhi.inkchapter']
-          const owner=p||uiLast, guard=owner?.protection
+          const owner=p||uiLast, guard=owner?.source.protection
           if(p)uiLast=p
           const count=q=>document.querySelectorAll(q).length
           const listeners=this.app.workspace?._listeners
@@ -1538,8 +1538,8 @@ ux_probe = r'''
             taskArea:document.querySelector('.inkchapter-tasks')?.hidden,openDetails:count('.ic-issue details[open]'),
             ownOverflow:[...document.querySelectorAll('.inkchapter-hint,.inkchapter-dialog,.inkchapter-caption-dialog,.inkchapter-task:not([hidden]),.inkchapter-document-images,.inkchapter-caption-menu')].map(n=>[n.className,n.scrollWidth-n.clientWidth,Math.round(n.getBoundingClientRect().right-innerWidth)]),
             activeTasks:owner?.tasks?.pending?.size,rows:count('.inkchapter-tasks .inkchapter-task'),
-            tooltip:count('[role=tooltip]'),timers:guard?.resources.timers,observer:!!owner?.interaction?.observer,
-            attached:!!p,disposed:owner?.sourceDisposed,menus:count('[role=menu]'),recovery:count('.ic-recovery'),
+            tooltip:count('[role=tooltip]'),timers:guard?.resources.timers,observer:!!owner?.source.interaction?.observer,
+            attached:!!p,disposed:owner?.source.disposed,menus:count('[role=menu]'),recovery:count('.ic-recovery'),
             overflow:[...document.querySelectorAll('.inkchapter-task,.ic-recovery,.inkchapter-doc-expand__panel:not([hidden])')].map(n=>[n.scrollWidth-n.clientWidth,n.getBoundingClientRect().right-innerWidth])}
         }
         let fixturePlan,fixtureVerdict
@@ -1548,7 +1548,7 @@ ux_probe = r'''
         for(const event of ['file:open','file:will-open','active-leaf:change','file:will-save'])this.app.workspace.on(event,()=>uxEvent(event))
         for(const event of ['blur','focus','pagehide','beforeunload'])window.addEventListener(event,()=>uxEvent(event))
         const uxAction=action=>{
-          const p=this.app.plugins.instances['ranzhi.inkchapter'],s=p?.protection
+          const p=this.app.plugins.instances['ranzhi.inkchapter'],s=p?.source.protection
           if(!s||File.bundle.filePath!==fixture||reqnode('os').homedir()!==TEST_HOME)return
           const q=x=>document.querySelector(x)
           const view=()=>{
@@ -1593,7 +1593,7 @@ ux_probe = r'''
             const theme=document.createElement('style');theme.id='fixture-newsprint'
             theme.textContent=fs.readFileSync(require('path').join(require('path').dirname(process.execPath),'resources/style/themes/newsprint.css'),'utf8');document.head.append(theme)
           }
-          if(action==='ux-versions')p.recoveryView.open()
+          if(action==='ux-versions')p.source.recoveryView.open()
           if(action==='ux-jobs'){
             uiJobs=['导出带编号的 Word','下载图片','导出 HTML','生成长图'].map(t=>p.tasks.begin(t))
             uiJobs[1].progress('下载图片 2 / 5');uiJobs[3].progress('正在合成长图')
@@ -1602,9 +1602,9 @@ ux_probe = r'''
             uiJobs[0].success('已生成 Word 文件');uiJobs[1].error('图片下载超时，请检查网络连接后重试。')
             uiJobs[2].cancel('HTML 导出已取消');uiJobs[3].close();uiJobs=[]
           }
-          if(action==='ux-hub'&&p.interaction?.available)document.querySelector('.inkchapter-doc-status')?.click()
-          if(action==='ux-hub-close'&&p.interaction?.available)document.querySelector('.inkchapter-doc-drawer__action--close')?.click()
-          if(action==='ux-long'&&p.interaction?.available){
+          if(action==='ux-hub'&&p.source.interaction?.available)document.querySelector('.inkchapter-doc-status')?.click()
+          if(action==='ux-hub-close'&&p.source.interaction?.available)document.querySelector('.inkchapter-doc-drawer__action--close')?.click()
+          if(action==='ux-long'&&p.source.interaction?.available){
             // Layout stress only: update the isolated notice's labels, never its protection state.
             const card=document.querySelector('.ic-protection')
             card.querySelector('strong').textContent='文档保护 · Document version comparison'
@@ -1613,14 +1613,14 @@ ux_probe = r'''
           }
           if(action==='ux-busy')s.change('protecting') // presentation-only fault injection, never report backup success
           if(action==='ux-failure')s.store.capture=()=>{throw Error('INJECTED_STORAGE_FAILURE')}
-          if(action==='ux-compare'&&document.hasFocus()&&p.interaction?.available){
+          if(action==='ux-compare'&&document.hasFocus()&&p.source.interaction?.available){
             document.querySelector('.ic-protection > div:last-child > button:not([hidden])')?.click()
           }
-          if(action==='ux-preview'&&document.hasFocus()&&p.interaction?.available){
+          if(action==='ux-preview'&&document.hasFocus()&&p.source.interaction?.available){
             const row=[...document.querySelectorAll('.ic-recovery-actions')].find(n=>n.innerText.includes('磁盘原件'))
             ;[...row?.querySelectorAll('button')||[]].find(b=>b.innerText==='预览')?.click()
           }
-          if(action==='ux-dismiss'&&document.hasFocus()&&p.interaction?.available)document.querySelector('.ic-recovery-header button:last-child')?.click()
+          if(action==='ux-dismiss'&&document.hasFocus()&&p.source.interaction?.available)document.querySelector('.ic-recovery-header button:last-child')?.click()
           if(action==='ux-prepare-stale'){
             const v=s.preview()
             fixturePlan=s.prepare(v,v.disk.bytes.toString('utf8'))
@@ -1638,13 +1638,13 @@ ux_probe = r'''
           }
         }
         const uxState=box=>{
-          const p=this.app.plugins.instances['ranzhi.inkchapter'],s=p?.protection
+          const p=this.app.plugins.instances['ranzhi.inkchapter'],s=p?.source.protection
           const card=document.querySelector('.ic-protection'),panel=document.querySelector('.ic-recovery')
           const visible=[...document.body.children].filter(n=>!n.matches('script,style')&&box(n)).map(n=>[n.tagName,n.id,n.className]).slice(-30)
           const signals=[...document.querySelectorAll('[role=dialog],dialog,.modal,.modal-dialog,[id*=dialog],[class*=modal],[id*=confirm]')].filter(box).slice(-15).map(n=>[n.tagName,n.id,n.className])
           return {ui:uiSample(),verdict:fixtureVerdict,events:uxEvents,visible,signals,focus:document.hasFocus(),body:document.body.className,
             isolated:reqnode('os').homedir()===TEST_HOME&&(!s||s.store.root===reqnode('path').join(TEST_HOME,'.typora','inkchapter','userdata','recovery-v1')),
-            status:s?.status,resources:s?.resources,warning:s?.warning,revision:p?.sourceRevision,epoch:p?.sourceGeneration,
+            status:s?.status,resources:s?.resources,warning:s?.warning,revision:p?.source.revision,epoch:p?.source.generation,
             record:s?.active?.record.id,parts:s?.active?.record.parts,card:box(card),cards:document.querySelectorAll('.ic-protection').length,
             primary:box(card?.querySelector(':scope > div:last-child > button:not([hidden])')),
             hub:!!document.querySelector('.inkchapter-doc-expand__panel:not([hidden])'),visibility:card&&getComputedStyle(card).visibility,

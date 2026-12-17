@@ -10,11 +10,15 @@
 
 完整版仍由 `main.ts` 组合；社区插件只注册一个“墨章（InkChapter）”设置入口，由各业务提供子页。首次访问挂载，同一设置会话切换保留草稿。框架 2.9.x 的遮罩隐藏与标签切换是两条路径，前者通过仅观察本设置遮罩可见性的监听释放会话，后者用 onhide；卸载断开监听。
 
-Node 24 下 `pnpm run build:modules core` 或 `pnpm run build:modules navigation` 在独立产物目录生成只包含所选闭包的包；不会改写 dist。目录清单见 src/modules/catalog.json。构建和宿主共用 core/module-runtime.ts 的精确版本解析，真实 esbuild 输入记录在包外 inputs.json；框架入口 modules/package-host.ts 仅接收所选工厂。目录可独立投影及隐藏已有 TOC，插入命令仍限具备完整写入保护的完整版。settings-schema 与 document-key 仅提供配置版本与文档键，不导入业务预设。
+Node 24 下 `pnpm run build:modules core` 或 `pnpm run build:modules navigation` 在独立产物目录生成只包含所选闭包的包；不会改写 dist。目录清单见 src/modules/catalog.json。构建和宿主共用 core/module-runtime.ts 的精确版本解析，真实 esbuild 输入记录在包外 inputs.json；框架入口 modules/package-host.ts 仅接收所选工厂。目录和标题各自依赖 source-safety，不相互依赖。共享 shared-toc 控制器随末个使用者释放，目录插入命令只随 navigation 注册。settings-schema 与 document-key 仅提供配置版本与文档键，不导入业务预设。
 
 `pnpm run verify:modules` 在临时配置目录检查资源、复现、失败及回退。scripts/module-installation.mjs 只接受可信构建端另行给出的摘要与固定文件集合，不解压 ZIP、不执行安装脚本。安装前必须核实目标为已停用的隔离配置；备份在插件扫描目录外。新旧包仅交换程序目录，不删除配置、快照、文稿或图库。框架按插件版本缓存入口；切换程序包须重启。模块开关只控制已安装闭包内的能力，不能替代换包。
 
-`main.writeSource` 将编辑器写入交给 `src/infrastructure/document-source-transaction.ts`。
+仅图库用 `library`，只在打开页面后访问有墨章标识的本地图片和索引，复用文件头识别，不含网络传输。标题单包 `headings` 复用 HeadingNumberingAuthority、heading-display-plan、NumberingPersistenceService、原生大纲与 TOC 适配器。大纲诊断标记通过完整控制器接入，不在标题单包初始化。标题例外解析按文档顺序维护不超过六级的祖先，文档归属只在确认同一编辑会话、模块和磁盘内容后提交。
+
+完整版和有写入需求的独立包共用 `src/modules/source-session.ts`，只有完整版提供旧缩进迁移与旧标签移除授权。编辑锁未就绪时拒绝；停用取消未完成回读、定时刷新和围栏挂载观察。文件监听、恢复快照和用户主动调用的比较窗口复用原有保护服务。原生保存仍由 Typora 持有，不提供阻止原生覆盖的保证。
+
+`SourceSession.commit` 将编辑器写入交给 `src/infrastructure/document-source-transaction.ts`。
 租约关联渲染窗口、编辑器、文档、代际、修订和原文。标题与对象使用 `editSourceLines` 生成有原文校验的补丁；
 保护区来自 `markdown-source-blocks.ts`。回读失败不回滚整篇。保存到磁盘、归属记录与编辑器状态分别判定。
 

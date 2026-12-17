@@ -16,7 +16,7 @@ const load = async name => JSON.parse(await readFile(path.join(root, name), 'utf
 export async function buildSelection(selected) {
   const catalog = await load('src/modules/catalog.json')
   const manifest = await load('src/manifest.json')
-  const order = resolveModules(catalog, [...new Set(selected)].sort(), abi, new Set(['workspace']))
+  const order = resolveModules(catalog, [...new Set(selected)].sort(), abi, new Set(['workspace', 'editor']))
   const ids = order.map(m => m.id)
   const lines = ["import { packagePlugin } from './src/modules/package-host'"]
   for (const [i, spec] of order.entries()) {

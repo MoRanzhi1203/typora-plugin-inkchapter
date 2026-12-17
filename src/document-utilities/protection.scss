@@ -1,0 +1,112 @@
+/* Window-local task feedback; never restyle Typora's native notification. */
+@keyframes inkchapter-task-spin { to { transform: rotate(1turn); } }
+@media screen {
+  .inkchapter-tasks {
+    position: fixed;
+    top: 56px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 1001;
+    display: grid;
+    justify-items: center;
+    gap: 4px;
+    width: min(560px, calc(100vw - 32px));
+    pointer-events: none;
+    color: var(--text-color, #333);
+    font-size: 13px;
+    line-height: 1.5;
+    -webkit-app-region: no-drag;
+  }
+  body.ty-show-notification .inkchapter-tasks { top: 100px; }
+  .inkchapter-task {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    padding: 6px 8px 6px 12px;
+    border: 1px solid color-mix(in srgb, currentColor 19%, transparent);
+    border-radius: 7px;
+    background: var(--bg-color, #fff);
+    box-shadow: 0 2px 8px rgb(0 0 0 / 10%);
+    pointer-events: auto;
+    &::before { content: 'i'; font-weight: 600; flex: none; }
+    &[data-state='running']::before {
+      content: '';
+      width: 11px;
+      height: 11px;
+      border: 1.5px solid currentColor;
+      border-right-color: transparent;
+      border-radius: 50%;
+      animation: inkchapter-task-spin .9s linear infinite;
+      @media (prefers-reduced-motion: reduce) { animation: none; }
+    }
+    &[data-state='success']::before { content: '✓'; }
+    &[data-state='cancelled']::before { content: '–'; }
+    &[data-state='error']::before { content: '!'; }
+    > span { overflow-wrap: anywhere; user-select: text; max-height: 6em; overflow: auto; }
+    > button {
+      color: inherit;
+      background: transparent;
+      border: 0;
+      padding: 0;
+      width: 22px;
+      height: 22px;
+      font-size: 17px;
+      cursor: pointer;
+      flex: none;
+    }
+  }
+}
+
+@media screen {
+  .inkchapter-task.ic-protection, .ic-recovery {
+    position: fixed; z-index: 1005; right: 20px; bottom: 32px; box-sizing: border-box;
+    background: var(--bg-color, #fff); color: var(--text-color, #333); font-size: 13px;
+    border: 1px solid color-mix(in srgb, currentColor 24%, transparent); border-radius: 9px;
+    box-shadow: 0 6px 30px #0002; padding: 12px; -webkit-app-region: no-drag;
+    button { width: auto; height: auto; padding: 4px 8px; font-size: inherit; color: inherit; cursor: pointer;
+      border: 1px solid color-mix(in srgb, currentColor 22%, transparent); border-radius: 4px; background: transparent; }
+    button:hover { background: color-mix(in srgb, currentColor 9%, transparent); }
+  }
+  .inkchapter-task.ic-protection {
+    width: min(292px, calc(100vw - 88px)); right: 68px; bottom: 40px;
+    display: grid; align-items: start; gap: 7px; padding: 13px; border-radius: 8px;
+    font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; white-space: normal;
+    box-shadow: var(--ink-ui-shadow-float,0 3px 14px #0002);
+    &::before { content: none; }
+    > div:first-child, > div:last-child { display: flex; align-items: center; gap: 8px; }
+    > div:first-child strong { font-size: 14px; flex: 1; min-width: 0; }
+    > div:first-child button { margin: -4px -4px -4px 0; font-size: 17px; border: 0; }
+    > div:last-child { flex-wrap: wrap; margin-top: 2px; }
+    > div:last-child button { min-height: 28px; padding: 3px 10px; }
+    > div:last-child button:last-of-type { border-color: transparent; }
+    svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; }
+    small { font-size: 11.5px; opacity: .8; }
+    &[data-kind=failed] svg { color: #b45c50; }
+    &[data-kind=protecting] svg { animation: inkchapter-task-spin 1.2s linear infinite; }
+    @media (prefers-reduced-motion: reduce) { svg { animation: none !important; } }
+  }
+  // Only the protection card yields to editing controls; never change the host layer.
+  body:has(.inkchapter-doc-expand__panel:not([hidden])) > .ic-protection { visibility: hidden; }
+  body:has(.inkchapter-content-toolbar--image[data-visible='true'],
+    .inkchapter-content-toolbar:hover, .inkchapter-content-toolbar__btn--fold-bottom:hover) > .ic-protection { visibility: hidden; }
+  .ic-recovery[hidden], .ic-protection [hidden] { display: none !important; }
+  .ic-recovery[data-stale] .ic-recovery-note { font-weight: bold; text-decoration: underline; }
+  .ic-recovery .ic-recovery-header strong { max-width: 100%; overflow-wrap: anywhere; }
+  .ic-recovery .ic-versions mark { background: #8882; color: inherit; font-weight: 600; }
+  .ic-recovery .ic-versions [data-diff=add] { background: #47896324; }
+  .ic-recovery .ic-versions [data-diff=remove] { background: #bf775326; }
+  .ic-protection-entry { color: inherit; background: transparent; border: 0; text-align: left; cursor: pointer; white-space: normal; }
+  .ic-recovery { z-index: 1006; width: min(1020px, calc(100vw - 40px)); max-height: calc(100vh - 100px);
+    overflow: auto; overscroll-behavior: contain; user-select: text; line-height: 1.6;
+    .ic-recovery-header, .ic-recovery-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin: 6px 0; }
+    .ic-recovery-header strong { margin-right: auto; } .ic-recovery-note { font-weight: 600; }
+    textarea { box-sizing:border-box; width:100%; min-height:25vh; font:13px/1.5 monospace; color:inherit; background:transparent; }
+    .ic-versions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+    .ic-versions > pre { font:12px/1.6 monospace; margin:0; max-height:44vh; overflow:auto; padding:8px; white-space:pre; background:#8881; color:inherit; }
+    @media (max-width: 640px) { .ic-versions { grid-template-columns: 1fr; }  .ic-versions > pre:first-of-type { grid-row:2; } .ic-versions > pre { max-height:24vh; } }
+  }
+}
+@media print { .ic-protection, .ic-recovery { display:none !important; } }

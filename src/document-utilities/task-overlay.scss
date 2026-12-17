@@ -1,0 +1,4 @@
+  body:has(.ic-protection) .inkchapter-tasks { max-height: max(84px,calc(100vh - 330px)); }
+  body:has(.inkchapter-dialog-overlay,.inkchapter-caption-dialog-overlay,.inkchapter-layout-dialog[open],.ic-recovery:not([hidden])) {
+    .inkchapter-tasks,.inkchapter-task.ic-protection { visibility: hidden; pointer-events: none; }
+  }
