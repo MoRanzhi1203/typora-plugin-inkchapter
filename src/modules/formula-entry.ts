@@ -12,7 +12,8 @@ import { migrateObjectNumberingConfig } from '../heading-numbering/object-number
 import { getPublicPresetOptions, selectObjectPreset } from '../heading-numbering/object-numbering-presets'
 import type { ObjectNumberingConfig } from '../heading-numbering/object-numbering-engine'
 import { readObjectStructure } from './structure-snapshot'
-import { documentKeyReader } from './document-context'
+import { headingDocumentKey } from './document-context'
+import { HeadingNumberingAuthority } from '../heading-numbering/heading-numbering-snapshot'
 import type { PackageFeature } from './package-host'
 import '../heading-numbering/formula-presentation.scss'
 
@@ -49,15 +50,17 @@ class FormulaPage extends SettingTab {
   }
 }
 
-export const activate: PackageFeature = ({ app, settings, home }, scope) => {
-  const key = documentKeyReader(app)
+export const activate: PackageFeature = (host, scope) => {
+  const { app, settings, home } = host
+  const key = headingDocumentKey(host)
+  const authority = new HeadingNumberingAuthority()
   const read = () => migrateObjectNumberingConfig('formula', settings.get('captionFormula'))
-  let root: HTMLElement | null = null, current: string | null = null, revision = 0
+  let root: HTMLElement | null = null, current: string | null = null
   let timer: ReturnType<typeof setTimeout> | undefined
   const adapter = new FormulaNumberingAdapter(() => root)
   let exported: ExportEquation[] = [], exportedSource = ''
   const invalidate = () => { exported = []; exportedSource = '' }
-  const release = () => { invalidate(); adapter.clearAll(); root = null; current = null }
+  const release = () => { invalidate(); authority.invalidate(); adapter.clearAll(); root = null; current = null }
   scope.provide('formula.facts', () => {
     if (!root?.isConnected || scope.signal.aborted || !current || key() !== current || !read().enabled ||
         document.body.classList.contains('typora-sourceview-on') || editor.getMarkdown() !== exportedSource) return []
@@ -79,7 +82,7 @@ export const activate: PackageFeature = ({ app, settings, home }, scope) => {
     const markdown = editor.getMarkdown()
     const sources = scanDisplayFormulas(markdown)
     if (sources.length !== targets.length) { adapter.clearAll(); return }
-    const { snapshot, preceding } = readObjectStructure(settings, root, doc, ++revision, targets.map(t => t.root))
+    const { snapshot, preceding } = readObjectStructure(settings, root, doc, authority, targets.map(t => t.root))
     const resolutions = preceding.map(state => classifyFormulaSemanticResolution(
       !!state, state ? null : 'NO_PRECEDING_HEADING', state?.stableIdentity ?? null, state))
     if (resolutions.some(r => r.decision === 'TRANSIENT_UNRESOLVED')) { adapter.clearAll(); return }
@@ -115,6 +118,7 @@ export const activate: PackageFeature = ({ app, settings, home }, scope) => {
         sourceView = next
         return true
       }
+      if (record.type === 'characterData') return !!record.target.parentElement?.closest('h1,h2,h3,h4,h5,h6')
       const parent = record.target as Element
       if (parent.closest?.('[data-inkchapter-formula-number]')) return false
       return [...Array.from(record.addedNodes), ...Array.from(record.removedNodes)].some(node =>
@@ -129,14 +133,15 @@ export const activate: PackageFeature = ({ app, settings, home }, scope) => {
     if (read().enabled) {
       watch.observe(document.body, { attributes: true, attributeFilter: ['class'] })
       const write = document.getElementById('write')
-      if (write) watch.observe(write, { childList: true, subtree: true })
+      if (write) watch.observe(write, { childList: true, characterData: true, subtree: true })
       schedule()
     }
   }
   scope.own(() => { watch.disconnect(); clearTimeout(timer); release() })
   scope.own(settings.onChange('captionFormula', bind))
-  scope.own(settings.onChange('headingNumberingScopes', schedule))
-  scope.own(settings.onChange('formatLibrary', schedule))
+  for (const name of ['headingNumberingScopes', 'headingNumbering', 'formatLibrary', 'levelRange', 'specialNumbering'] as const) {
+    scope.own(settings.onChange(name, schedule))
+  }
   for (const event of ['file:open','active-leaf:change']) scope.own(app.workspace.on(event as never, bind as never))
   const page = new FormulaPage(read, patch => {
     if (!scope.signal.aborted) settings.set('captionFormula', { ...read(), ...patch })

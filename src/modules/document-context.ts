@@ -1,3 +1,4 @@
+import type { PackageHost } from './package-host'
 import type { App } from '@typora-community-plugin/core'
 import { generateDocumentKey } from '../infrastructure/document-key'
 import { resolveDocumentBinding } from '../infrastructure/document-binding'
@@ -21,4 +22,13 @@ export function documentKeyReader(app: App, hasSavedScope?: (key: string) => boo
     const exact = generateDocumentKey(active, vault)
     return exact !== normalized && !hasSavedScope(exact) && hasSavedScope(normalized) ? normalized : exact
   }
+}
+
+export function headingDocumentKey({ app, settings }: PackageHost) {
+  return documentKeyReader(app, id => {
+    const saved = settings.get('numberingPersistence')
+    return !!(settings.get('headingNumberingScopes')?.documentOverrides?.[id]
+      || settings.get('levelRange')?.documentOverrides?.[id]
+      || saved?.documentOverrides?.[id] || saved?.ownership?.[id])
+  })
 }

@@ -1,33 +1,11 @@
 import type { HeadingDescriptor, HeadingNumberingSettings, HeadingLevel, NumberedHeading, HeadingNumberingScopeStore, UnnumberedCounterPolicy } from './heading-types'
 import type { HeadingDecorationProjection } from './heading-decoration-projection-v514-r4'
 import type { HeadingOverrideMap } from './numbering-engine'
-import { HeadingOverrideStore } from './heading-override-store'
-import { resolveHeadingStructure } from './heading-structure'
+export { resolveOverrides } from './heading-override-resolution'
 import { isRewritableHeadingNumber, scanHeadingNumber } from './heading-number-source-scanner'
 import { normalizeHeadingTitle } from './heading-number-persistence'
 import { suppressProjectionsForSourceNumbers } from './heading-number-projection-suppression'
 import { appendixExpectations, detectDocumentNumberStyle, documentStyleInput, formatLabelWithDocumentStyle } from './heading-number-style-detection'
-
-/** Keep only the active ancestor chain (six levels) instead of searching the document for each parent. */
-export function resolveOverrides(headings: readonly HeadingDescriptor[], store: HeadingOverrideStore, settings: HeadingNumberingSettings) {
-  const key = store.toDocumentOverrides().documentKey
-  const showH1 = resolveHeadingStructure(settings).showLevelOneNumber
-  const ancestors: { level: HeadingLevel; key: string; fingerprint: string }[] = []
-  const result = new Map<string, 'numbered' | 'unnumbered'>()
-  for (const h of headings) {
-    while (ancestors.length && ancestors[ancestors.length - 1].level >= h.level) ancestors.pop()
-    const parentLine = ancestors[ancestors.length - 1]?.key ?? null
-    const fingerprint = HeadingOverrideStore.fingerprint(key, h.level, {
-      parentLine, ancestorLevels: ancestors.map(node => node.level),
-    }, h.text.replace(/[\s\u00A0]+/g, '').slice(0, 60))
-    const parents = ancestors.map(node => node.fingerprint).reverse()
-    // Name-based exceptions were retired. Only explicit self/subtree ownership applies.
-    const { mode } = store.resolveMode(h.level, fingerprint, parents, h.text, [], 'trim', showH1 ?? false)
-    if (mode !== 'inherit') result.set(h.key, mode)
-    ancestors.push({ level: h.level, key: h.key, fingerprint })
-  }
-  return result
-}
 
 export function sourceOverrides(headings: readonly HeadingDescriptor[], overrideMap: HeadingOverrideMap | undefined, counterPolicy: UnnumberedCounterPolicy) {
   if (!overrideMap || overrideMap.size === 0) return { entries: [], counterPolicy }

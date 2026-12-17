@@ -2,20 +2,11 @@ import { SettingTab } from '@typora-community-plugin/core'
 import type { PackageHost } from './package-host'
 import { PRESET_LIST, getPresetLevels } from '../heading-numbering/presets'
 import { deriveModeMirror, resolveHeadingStructure } from '../heading-numbering/heading-structure'
-import { sanitizeHeadingNumberingScopeStore, migrateHeadingNumberingToScopeStore, resolveEffectiveSettings, saveHeadingSettings, getDefaultHeadingNumberingSettings } from '../heading-numbering/heading-numbering-scope-store'
-import type { HeadingNumberingScopeStore } from '../heading-numbering/heading-types'
+import { resolveEffectiveSettings, saveHeadingSettings } from '../heading-numbering/heading-numbering-scope-store'
+import { readHeadingStore } from './heading-scope'
 import type { NumberingPersistenceService } from '../heading-numbering/numbering-persistence-service'
 
 type Prefs = PackageHost['settings']
-export function readHeadingStore(prefs: Prefs): HeadingNumberingScopeStore {
-  const current = sanitizeHeadingNumberingScopeStore(prefs.get('headingNumberingScopes'))
-  if (current) return current
-  const legacy = prefs.get('headingNumbering')
-  if (legacy?.levels) return migrateHeadingNumberingToScopeStore({ headingNumbering: legacy }).store
-  return { schemaVersion: 1, globalDefault: getDefaultHeadingNumberingSettings(), documentOverrides: {},
-    globalParagraphLayout: { defaultIndent: 'flush', flushAfterDisplayMath: true, indentShortcutEnabled: true } }
-}
-
 export class HeadingPage extends SettingTab {
   get name() { return '标题编号' }
   private global = false
@@ -28,7 +19,12 @@ export class HeadingPage extends SettingTab {
     const id = this.key(), scope = id && !this.global ? 'document' : 'global'
     const original = readHeadingStore(prefs), local = scope === 'document' ? id : null
     const { effectiveSettings: values, source } = resolveEffectiveSettings(original, local, prefs.get('formatLibrary'))
-    const saved = scope === 'document' ? persistence.getSettings() : persistence.getConfig().global
+    const readPersistence = () => {
+      const config = persistence.getConfig()
+      return { global: config.global, local: local ? config.documentOverrides[local] : undefined }
+    }
+    const initial = readPersistence()
+    const saved = local ? persistence.getSettings() : initial.global
     const choose = (name: string, choices: [string,string][], initial: string, change?: (next: string) => void) => {
       let menu!: HTMLSelectElement
       this.addSetting(row => { row.addName(name); row.addSelect(el => {
@@ -53,13 +49,20 @@ export class HeadingPage extends SettingTab {
     const style = choose('编号格式', options, values.preset)
     const timing = saved.storageMode === 'render' ? 'render' : saved.syncTiming
     const write = choose('写入 Markdown', [['render','仅显示'],['save','保存时写入'],['manual','手动写入'],['edit','编辑时同步']], timing)
+    const protectedBy = local ? initial.local?.protectManagedNumbers : initial.global.protectManagedNumbers
+    const protection = protectedBy == null ? 'inherit' : protectedBy ? 'on' : 'off'
+    const protect = choose('保护已托管的标题编号', [
+      ...(local ? [['inherit', '继承全局（' + (initial.global.protectManagedNumbers ? '开启' : '关闭') + '）'] as [string,string]] : []),
+      ['on', '开启'], ['off', '关闭'],
+    ], protection)
     const status = document.createElement('div')
     status.setAttribute('role','status')
     const control = (text: string, action: () => void) => {
       const b = document.createElement('button'); b.type = 'button'; b.textContent = text
       b.onclick = () => {
         if (this.signal.aborted || !b.isConnected) return
-        if (id !== this.key() || JSON.stringify(readHeadingStore(prefs)) !== JSON.stringify(original)) {
+        if (id !== this.key() || JSON.stringify(readHeadingStore(prefs)) !== JSON.stringify(original)
+            || JSON.stringify(readPersistence()) !== JSON.stringify(initial)) {
           status.textContent = '文档或设置已变化，请取消后重新确认。'; return
         }
         action(); this.onshow()
@@ -78,8 +81,14 @@ export class HeadingPage extends SettingTab {
         prefs.set('headingNumberingScopes', saveHeadingSettings(original, { scope, documentKey: local, settings: next,
           formatSource: preset ? next.formatSource : undefined }))
       }
-      if (write.value !== timing) persistence.setSettings(write.value === 'render' ? { storageMode: 'render', syncTiming: 'manual' }
-        : { storageMode: 'source', syncTiming: write.value === 'save' ? 'save' : write.value === 'edit' ? 'edit' : 'manual' }, scope)
+      if (write.value !== timing || protect.value !== protection) {
+        persistence.setSettings({
+          ...(write.value === timing ? {} : write.value === 'render'
+            ? { storageMode: 'render', syncTiming: 'manual' }
+            : { storageMode: 'source', syncTiming: write.value === 'save' ? 'save' : write.value === 'edit' ? 'edit' : 'manual' }),
+          ...(protect.value === protection ? {} : { protectManagedNumbers: protect.value === 'inherit' ? undefined : protect.value === 'on' }),
+        }, scope)
+      }
     })
     if (local) control('恢复继承', () => {
       const current = original.documentOverrides[local]

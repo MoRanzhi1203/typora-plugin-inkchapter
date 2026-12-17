@@ -21,6 +21,12 @@ assert.deepEqual(heading.ids, ['source-safety','headings'])
 assert.ok(heading.inputs.includes('src/heading-numbering/outline-label-controller.ts'))
 assert.ok(heading.inputs.includes('src/navigation/toc-numbering-controller.ts'))
 assert.ok(!heading.inputs.some(f => /navigation-entry|insert-toc|image-management|document-diagnostic-|code-fence|paragraph-layout|caption-service|formula-|export|src\/main/.test(f)))
+const formula = await buildSelection(['formula'])
+assert.deepEqual(formula.ids, ['formula'])
+for (const input of ['src/modules/heading-scope.ts', 'src/heading-numbering/heading-override-resolution.ts']) {
+  assert.ok(heading.inputs.includes(input) && formula.inputs.includes(input), input)
+}
+assert.ok(!formula.inputs.some(f => /headings-entry|heading-preferences|outline-label-controller|numbering-persistence-service|source-session|document-source-transaction|src\/main/.test(f)))
 const edit = await buildSelection(['image-edit'])
 assert.deepEqual(edit.ids, ['source-safety', 'image-edit'])
 assert.ok(edit.inputs.includes('src/document-utilities/image-toolbar.scss'))
@@ -47,7 +53,7 @@ for (const id of ['word', 'web-render', 'pdf', 'png']) {
 const both = await buildSelection(['navigation','headings'])
 assert.deepEqual(both.ids, ['source-safety','headings','navigation'])
 // Full and minimal selections use one host binding and one copy of the shared theme.
-for (const bundle of [core, nav, heading, both, edit, check, repair]) {
+for (const bundle of [core, nav, heading, formula, both, edit, check, repair]) {
   for (const shared of ['src/infrastructure/host-guides.ts', 'src/infrastructure/shared-chrome.scss', 'src/utils/ui-interaction.ts']) {
     assert.equal(bundle.inputs.filter(f => f === shared).length, 1, shared)
   }
