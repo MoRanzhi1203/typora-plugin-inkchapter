@@ -6,6 +6,22 @@
 
 **启动命令成功 ≠ Typora 已成功启动。** 只有完成本指南验证步骤后，才允许表述"Typora 已启动"或"插件已加载"。任一项缺失只能写："启动命令已发出，但尚未确认成功。"
 
+### Windows 人工预览：Content-Fold.md
+
+完整预览用 `python -B scripts/open-content-fold.py --full <隔离偏好文件> <其SHA256> <隔离small.png>`。只用项目 artifacts 下专门新建的 profile-inkchapter-preview-* 的 profile.data；在空白隔离账户的 Typora 偏好中启用行内数学、关闭原生自动编号、选择可用的 Pandoc，正常退出后取哈希。禁止从正式账户取种子，勿复制浏览历史、登录信息或手改二进制偏好。示例图必须是 artifacts 直属夹具中的 small.png。发行框架从本机安装只读取 loader、核心及语言文件，隔离全局插件目录。旧开发框架可能自动停靠开发工具，不用于完整演示。
+
+- 预设见 `scripts/host_presets.py`。default 不改新用户默认；full-feature-preview 使用独立综合稿，标题沿用启用默认、最大六级，图表代码和独立公式为章节编号，渲染存储、手动同步，代码预览 10 行。常驻保护、提示、检测、图片编辑及导出按能力检查。连续编号、原生数学关闭、冲突、图床等互斥或危险场景分开验证。regression 和 fault-injection 仅用于独立场景，不进入人工库。
+- 运行前记录 preflight；校准库仅临时加载只读 preview-check，核实原生开关、10 处行内数学、两组标签及配套服务，写 effective.json。只关闭身份明确且干净的校准窗口。校准通过才建立独立人工库，核对输入、偏好哈希、资源和运行回执。runtime 里 calibratedChecks 是同条件校准，不是人工 DOM 读数；pending 为待核，不是失败也不是通过。人工窗口不注入，另以实际界面确认。新综合稿首节显示 (1-1)、(1-2)，旧折叠夹具为第三节。原生开关改变后重启宿主，重新校准。
+- 普通自动化用独立场景及限域观察器，保留 launch-preflight 与 launch-effective。避免继承 NODE_OPTIONS、ELECTRON_RUN_AS_NODE 等变量；日志开关与调试参数分开。Typora 1.6.7 明确拒绝调试端口，禁止用此方式启动。正式账户不接受测试预设。
+
+对已经准备好的独立示例目录使用 `python scripts/open-content-fold.py artifacts/inkchapter-preview-<编号>`，参数填实际目录。仅接受项目 artifacts 直属预览库、测试框架 env.json、单一启用的墨章及与 PROJECT 一致的五项资源。不要对正式文档或正式插件目录使用。普通自动化验收仍走原流程。
+
+- 综合编号预览只在新建的隔离库设置 `.typora/data/ranzhi.inkchapter.json` 的 `settings.captionFormula`。沿用图片交互夹具时此项可能缺省，默认不编号；`objectNumberingPersistence` 只控制存储和同步。与四格式夹具一致的示例：`{"enabled":true,"formulaMode":"inkchapter","preset":"chapter-dash","scope":{"resetLevel":2,"prefixLevel":2,"style":"dash","missingLevelPolicy":"nearest-ancestor"}}`。不要覆盖已有用户设置。冷启动后核对 13 行公式和单行公式各一个右侧编号，分别为 `(3-1)`、`(3-2)`；Typora 原生自动编号可保持关闭。
+- 已有同稿进程时验证并复用，保留未保存状态；同稿并发启动只允许一个启动器。人工窗口不执行自动清理。复用不代表重新冷启动。
+- 冷启动只发送一次文档路径，过滤调试环境变量后继承普通系统环境，使用独立的 Electron 数据目录 `artifacts/profile-inkchapter-preview-<编号>`，只从已安装的社区框架读取引导文件和版本。单独指定空数据目录可能打开文档但不加载框架。不要在创建进程前重写 USERPROFILE。独立 Electron 目录不是完整 Windows 账户隔离。
+- 以目标 PID 的文档窗口、进程创建时间后的主回执及 window-runtime 当前文档回执交叉校验。核对路径、初始化次数、构建标记和五项哈希。原生对话框、宿主提前退出、超时或回执不符均停止，不再启动第二个实例；保留窗口供人工核查。标准流在独立数据目录的 launch-*.out / launch-*.err。
+- 弹框显示数字、进程退出码与 Win32 API 错误码分别记录。若再见 Error，保留现场，记录 HWND、PID/TID、时间、进程树和启动日志；未确定返回该错误的具体调用前，不据数字判断权限原因。渲染期 ResizeObserver 另行记录。
+
 ## 二、证据采集方式
 
 旧自动脚本已移除。按下方 15 项逐项采集证据（PowerShell + `runtime-load.json` + 审计 JSONL），全部满足方可继续；禁止只凭启动命令返回码判定成功。

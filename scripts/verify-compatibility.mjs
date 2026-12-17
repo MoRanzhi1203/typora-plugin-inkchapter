@@ -25,11 +25,11 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import { spawn, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { resolveTyporaExe } from './open-test-vault.mjs'
+import { resolveTyporaExe, typoraEnv } from './open-test-vault.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const OUT = path.join(ROOT, 'artifacts', 'verify-compatibility')
-const EXE = '<TYPORA_HOME>\\Typora.exe'
+const EXE = await resolveTyporaExe()
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 
 const ICON_PNG = Buffer.from(
@@ -54,25 +54,11 @@ function sanitize(title) {
   return String(title).replace(/[<>:"/\\|?*]/g, '_')
 }
 
-function activate(title) {
-  const ps = `$ws = New-Object -ComObject WScript.Shell; $ws.AppActivate('${title}') | Out-Null`
-  spawnSync('powershell', ['-NoProfile', '-Command', ps], { stdio: 'ignore' })
-}
-
-function sendKeys(keys) {
-  const ps = `$ws = New-Object -ComObject WScript.Shell; $ws.SendKeys('${keys.replace(/'/g, "''")}')`
-  spawnSync('powershell', ['-NoProfile', '-Command', ps], { stdio: 'ignore' })
-}
-
 function requireIsolatedHost() {
   const probe = spawnSync('tasklist', ['/FI', 'IMAGENAME eq Typora.exe', '/NH'], { encoding: 'utf8', windowsHide: true })
   if (probe.status !== 0 || !probe.stdout?.trim() || /Typora\.exe/i.test(probe.stdout)) {
     throw new Error('BLOCKED: cannot confirm an isolated desktop without existing Typora windows')
   }
-}
-
-function launch(filePath, extra = []) {
-  spawn(EXE, [...extra, filePath], { detached: true, stdio: 'ignore' }).unref()
 }
 
 function writeReport(suite, report) {
@@ -247,25 +233,29 @@ async function suiteIme(opts) {
   }
 
   requireIsolatedHost()
-  launch(doc)
-  await sleep(16000)
-  activate('IME.md - Typora')
-  await sleep(800)
-  // caret → end of the H2 title line: Ctrl+Home, Down, End
-  sendKeys('^{HOME}')
-  await sleep(300)
-  sendKeys('{DOWN}')
-  await sleep(300)
-  sendKeys('{END}')
-  await sleep(300)
-  // Pinyin composition (real IME path): type pinyin, then Space to commit a candidate.
-  sendKeys('shurufa')
-  await sleep(1200)
-  sendKeys(' ')
-  await sleep(1200)
-  sendKeys('^s')
-  await sleep(4000)
-
+  const child = spawn(EXE, [doc], { detached: true, stdio: 'ignore', env: typoraEnv() })
+  child.unref()
+  // Never send keys by title: another window can have the same basename.
+  const check = spawnSync('python', ['-B', '-c', String.raw`
+import sys,time,psutil,win32gui as gui,win32process as wp,win32api as api,win32com.client as com
+from pathlib import Path
+owner = psutil.Process(int(sys.argv[1]))
+if not Path(owner.exe()).samefile(sys.argv[2]) or owner.cmdline()[1:] != [sys.argv[3]]: raise RuntimeError('unexpected IME host')
+time.sleep(16)
+com.Dispatch('WScript.Shell').AppActivate(owner.pid)
+time.sleep(.8)
+h = gui.GetForegroundWindow()
+def guard():
+    if not (owner.is_running() and gui.GetForegroundWindow()==h and gui.IsWindowEnabled(h)
+            and wp.GetWindowThreadProcessId(h)[1]==owner.pid and gui.GetWindowText(h) in ('IME.md - Typora','IME.md• - Typora')):
+        raise RuntimeError('IME target changed; no further input sent')
+for keys,delay in [([17,36],.3),([40],.3),([35],.3)]+[([ord(k)],.08) for k in 'SHURUFA']+[([],1.2),([32],1.2),([17,83],4)]:
+    guard()
+    for key in keys: api.keybd_event(key,0,0,0)
+    for key in reversed(keys): api.keybd_event(key,0,2,0)
+    time.sleep(delay)
+`, String(child.pid), EXE, doc], { windowsHide: true, encoding: 'utf8', timeout: 35000 })
+  if (check.status !== 0) throw new Error('IME: could not verify the isolated input window. ' + (check.stderr ?? check.error))
   const after = fs.readFileSync(doc, 'utf8')
   const headingLines = after.split(/\r?\n/).filter(line => line.startsWith('## '))
   const numberedExactlyOnce = headingLines.length === 1 && /^##\s+1\.\s+/.test(headingLines[0])

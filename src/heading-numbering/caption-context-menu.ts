@@ -1,3 +1,4 @@
+import { navigateMenu } from '../utils/ui-interaction'
 /**
  * Caption Context Menu — right-click entry point for Caption System V1 naming.
  *
@@ -39,7 +40,6 @@ function typeLabel(type: CaptionTargetType): string {
 
 export class CaptionContextMenu {
   private currentMenu: HTMLElement | null = null
-  private activeTarget: CaptionNamingTarget | null = null
   private disposers: Array<() => void> = []
   private actionConsumed = false
 
@@ -68,7 +68,6 @@ export class CaptionContextMenu {
       e.preventDefault()
       e.stopPropagation()
       this.close()
-      this.activeTarget = target
       this.actionConsumed = false
       this.openMenu(e.clientX, e.clientY, target)
     }
@@ -76,8 +75,7 @@ export class CaptionContextMenu {
     const root = getRoot()
     if (root) root.addEventListener('contextmenu', handler as EventListener)
     const dispose = () => {
-      const r = getRoot()
-      if (r) r.removeEventListener('contextmenu', handler as EventListener)
+      if (root) root.removeEventListener('contextmenu', handler as EventListener)
     }
     this.disposers.push(dispose)
     return dispose
@@ -117,6 +115,10 @@ export class CaptionContextMenu {
     this.disposers = []
   }
 
+  private readonly dismissOnMove = (event:Event) => {
+    if (!(event.target instanceof Node && this.currentMenu?.contains(event.target))) this.close()
+  }
+
   private openMenu(x: number, y: number, target: CaptionNamingTarget): void {
     const menu = document.createElement('div')
     menu.className = MENU_CLASS
@@ -142,6 +144,7 @@ export class CaptionContextMenu {
     for (const item of items) {
       const el = document.createElement('div')
       el.className = MENU_ITEM_CLASS
+      el.setAttribute('role','menuitem'); el.tabIndex = -1
       el.setAttribute('data-inkchapter-ui', 'true')
       el.textContent = item.label
 
@@ -168,6 +171,16 @@ export class CaptionContextMenu {
     this.currentMenu = menu
 
     const rect = menu.getBoundingClientRect()
+    menu.style.left = Math.max(6,Math.min(x,window.innerWidth-rect.width-6))+'px'
+    menu.style.top = Math.max(6,Math.min(y,window.innerHeight-rect.height-6))+'px'
+    const previous = document.activeElement
+    navigateMenu(menu,'[role=menuitem]',() => {
+      this.close()
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({preventScroll:true})
+    })
+    menu.querySelector<HTMLElement>('[role=menuitem]')?.focus({preventScroll:true})
+    window.addEventListener('resize',this.dismissOnMove)
+    document.addEventListener('scroll',this.dismissOnMove,true)
     const activeEl = document.activeElement
     isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter Caption] NAME-MENU-OPEN type=${target.type} runtimeKey=${target.runtimeKey} ` +
@@ -207,11 +220,11 @@ export class CaptionContextMenu {
       typeLabel: `设置${typeLabel(target.type)}`,
       currentLabel,
     })
-    if (title === null) return
+    if (title === null || !this.validateBeforeDialog(target)) return
     if (target.type === 'figure') {
       isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter Caption] FAW stage=FAW2 decision=PASS reason=DIALOG_CONFIRMED ` +
-        `type=figure runtimeKey=${target.runtimeKey} newName=${JSON.stringify(title.trim())}`,
+        `type=figure runtimeKey=${target.runtimeKey} nameLength=${title.trim().length}`,
       )
     }
     const trimmed = title.trim()
@@ -229,11 +242,11 @@ export class CaptionContextMenu {
       currentLabel,
       initialTitle: target.currentName ?? '',
     })
-    if (title === null) return
+    if (title === null || !this.validateBeforeDialog(target)) return
     if (target.type === 'figure') {
       isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter Caption] FAW stage=FAW2 decision=PASS reason=DIALOG_CONFIRMED ` +
-        `type=figure runtimeKey=${target.runtimeKey} newName=${JSON.stringify(title.trim())}`,
+        `type=figure runtimeKey=${target.runtimeKey} nameLength=${title.trim().length}`,
       )
     }
     const trimmed = title.trim()
@@ -282,6 +295,8 @@ export class CaptionContextMenu {
       document.removeEventListener('pointerdown', this.menuDocCloseHandler, true)
       this.menuDocCloseHandler = null
     }
+    window.removeEventListener('resize',this.dismissOnMove)
+    document.removeEventListener('scroll',this.dismissOnMove,true)
     this.currentMenu?.remove()
     this.currentMenu = null
   }

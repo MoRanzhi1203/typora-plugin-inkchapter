@@ -1,6 +1,5 @@
 import { isRuntimeAuditConsoleRequested } from '../core/audit-console'
 import type { PluginSettings } from '@typora-community-plugin/core'
-import { Notice } from '@typora-community-plugin/core'
 import type { InkChapterSettings } from '../settings/settings-model'
 import type {
   HeadingNumberingSettings,
@@ -149,6 +148,7 @@ import {
   computeMergeContentExpectation,
   verifyMergeContent,
   clearParagraphIndentVisualAndSemantic,
+  releaseParagraphProjection,
   rehydrateParagraphIndentState,
   type RehydrateContext,
   evaluateRehydrateSafety,
@@ -519,6 +519,7 @@ const FOCUS_TAIL_MS = 50
 import type { InkChapterDocumentContext } from '../runtime/inkchapter-path-authority'
 
 export interface ServiceContext {
+  notify?: (message:string) => void
   readonly settings: PluginSettings<InkChapterSettings>
   onWorkspaceEvent: <K extends string>(event: K, listener: (...args: never[]) => void) => () => void
   onEditorEvent: <K extends string>(event: K, listener: (...args: never[]) => void) => () => void
@@ -2086,7 +2087,7 @@ export class HeadingNumberingService {
       getSourceRevision: this.ctx.getSourceRevision,
       getMarkdown: () => this.ctx.getMarkdown?.() ?? '',
       reloadContent: (md: string) => (this.ctx.reloadContentPreservingUndo ?? this.ctx.reloadContent)?.(md),
-      showNotice: (msg: string) => Notice.info(msg),
+      showNotice: (msg: string) => this.ctx.notify?.(msg),
     }
     this.levelRangeEnforcer = new HeadingLevelRangeEnforcer(enforcerCallbacks)
     this.lastEffectiveMaxLevel = this.getEffectiveMaxLevel()
@@ -4236,12 +4237,12 @@ export class HeadingNumberingService {
   setCurrentHeadingOverride(mode: 'inherit' | 'numbered' | 'unnumbered'): void {
     const store = this.getOverrideStore()
     if (!store) {
-      Notice.info('未检测到打开的文档')
+      this.ctx.notify?.('未检测到打开的文档')
       return
     }
     const el = this.getCurrentHeadingElement()
     if (!el) {
-      Notice.info('请将光标置于标题中')
+      this.ctx.notify?.('请将光标置于标题中')
       return
     }
     const headings = this.adapter.collectHeadingBindings()
@@ -4266,15 +4267,15 @@ export class HeadingNumberingService {
     this.flushRefresh()
 
     const labels = { inherit: '恢复继承', numbered: '启用编号', unnumbered: '取消编号' }
-    Notice.info(`当前标题：已${labels[mode]}`)
+    this.ctx.notify?.(`当前标题：已${labels[mode]}`)
   }
 
   /** Batch override from current heading to end of siblings. */
   batchOverrideFromCurrent(mode: 'numbered' | 'unnumbered'): void {
     const store = this.getOverrideStore()
-    if (!store) { Notice.info('未检测到打开的文档'); return }
+    if (!store) { this.ctx.notify?.('未检测到打开的文档'); return }
     const el = this.getCurrentHeadingElement()
-    if (!el) { Notice.info('请将光标置于标题中'); return }
+    if (!el) { this.ctx.notify?.('请将光标置于标题中'); return }
     const headings = this.adapter.collectHeadingBindings()
     const idx = headings.findIndex(h => h.element === el)
     if (idx < 0) return
@@ -4298,15 +4299,15 @@ export class HeadingNumberingService {
     this.flushRefresh()
 
     const action = mode === 'unnumbered' ? '停止' : '启用'
-    Notice.info(`已对当前标题及后续 ${siblings.length - 1} 个同级标题${action}编号`)
+    this.ctx.notify?.(`已对当前标题及后续 ${siblings.length - 1} 个同级标题${action}编号`)
   }
 
   /** Set subtree override. */
   setSubtreeOverride(mode: 'unnumbered' | 'inherit'): void {
     const store = this.getOverrideStore()
-    if (!store) { Notice.info('未检测到打开的文档'); return }
+    if (!store) { this.ctx.notify?.('未检测到打开的文档'); return }
     const el = this.getCurrentHeadingElement()
-    if (!el) { Notice.info('请将光标置于标题中'); return }
+    if (!el) { this.ctx.notify?.('请将光标置于标题中'); return }
     const headings = this.adapter.collectHeadingBindings()
     const idx = headings.findIndex(h => h.element === el)
     if (idx < 0) return
@@ -4337,7 +4338,7 @@ export class HeadingNumberingService {
     this.flushRefresh()
 
     const label = mode === 'unnumbered' ? '已取消当前标题及其下级编号' : '已恢复当前标题及其下级继承'
-    Notice.info(label)
+    this.ctx.notify?.(label)
   }
 
   /** Clear all overrides for current document. */
@@ -4467,6 +4468,8 @@ export class HeadingNumberingService {
     this.disconnectObserver()
     this.unbindEditorRoot()
     this.adapter.clearNumbering()
+    this.adapter.clearHeadingLayouts()
+    releaseParagraphProjection(this.adapter.getEditorRoot())
     this.store.dispose()
     this.levelRangeEnforcer.dispose()
     this.outlineController.stop()

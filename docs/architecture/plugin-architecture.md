@@ -109,6 +109,98 @@ docs/diagnostics/DOCUMENT-DIAGNOSTICS-VNEXT-GAP-LEDGER.md §1）。
 - 类型：`tsconfig.json`（严格）；测试：`vitest`（`vitest.config.ts`，`pnpm test`）。
 - 部署脚本：`scripts/deploy-test-vault.ps1`；文档校验：`scripts/docs/verify-docs.mjs`；诊断文档生成：`scripts/document-diagnostics/*.mjs`。运行时验证已迁移为审计日志 + `runtime/evidence/`（旧 `verify-typora-*.ps1` 与 `restart-typora-test-vault.ps1` 已移除）。
 
+### UI01—UI02：交互归属与入口清单（2026-12-17）
+
+按存档 6fc799b 的独立入口族计数，同一入口的不同状态、文案、命令别名或测试桩不重复计数；不是 DOM 节点数。M01—M13 列为本次按实际职责检索的分组，非新增模块或历史编号权威。路径相对 src，UI-23 由生产 drawer 注入；独立 hub 的筛选弹层为兼容实现。归属为变更前：A 墨章、B 只操作自己注册的页/项或投影、C 保持原生；“合并”计入共享实现，“迁移”包含套用局部样式/焦点，不和保留重复计数。末列是验证方法，不是通过声明。
+
+|入口|分域|归属|类型|文件|触发|风险|形态或问题|生命周期|处置|核验|
+|---|---|---|---|---|---|---|---|---|---|---|
+|UI-01|公共|A|Progress|`document-utilities/task-status.ts`|任务开始/并发|普通|顶部逐条堆叠|任务→终态/卸载|合并|并发取消|
+|UI-02|公共|A|Notice|`document-utilities/task-status.ts`|版本风险|安全|292px 右下|信号→复核/收起|保留|双框|
+|UI-03|公共|框架B|Toast|`main.ts`|命令结果|错误|框架通知与自有重复|命令→超时|迁移|重复命令|
+|UI-04|M01|框架B|Toast|`heading-numbering/heading-numbering-service.ts`|标题动作|普通|框架通知|动作→超时|迁移|标题|
+|UI-05|M02|框架B|Toast|`settings/heading-numbering-setting-tab.ts`|格式保存|警告|框架通知|保存→超时|迁移|设置|
+|UI-06|M01|A|Inline Feedback|`document-utilities/document-heading-diagnostic-marker-surface-v512-r9.ts`|标题异常|警告|正文左侧|重算/卸载|保留|定位|
+|UI-07|M02|A|Panel|`settings/heading-numbering-setting-tab.ts`|编号与文档设置|普通|长表单|显示/隐藏|迁移|窄窗|
+|UI-08|M02|A|Panel|`settings/numbering-management-card.ts`|编号管理|普通|设置卡|重绘/隐藏|保留|持久化|
+|UI-09|M02|A|Menu|`settings/heading-numbering-setting-tab.ts`|格式操作|普通|卡片菜单|点外/关闭|迁移|键盘|
+|UI-10|M02|宿主C|Native Dialog|`settings/heading-numbering-setting-tab.ts`|格式名/片段|普通|8处 prompt 阻塞|调用/返回|合并|命名校验|
+|UI-11|M02|A|Dialog|`settings/heading-numbering-setting-tab.ts`|新增/选模板|普通|自建遮罩|取消/确认|合并|键盘|
+|UI-12|M02|A|Dialog|`settings/heading-numbering-setting-tab.ts`|删除/重置/放弃草稿|安全|Escape 监听可能滞留|确认/退出|合并|安全焦点|
+|UI-13|M03|A|Dialog|`heading-numbering/caption-dialog.ts`|题注命名|普通|独立输入|取消/确定|迁移|IME|
+|UI-14|M03|A|Menu|`heading-numbering/caption-context-menu.ts`|题注右键|普通|坐标越界风险|点击/点外|迁移|窄窗|
+|UI-15|M03|A|Inline Feedback|`heading-numbering/formula-numbering-adapter.ts`|公式编号|普通|公式旁|渲染/卸载|保留|导出|
+|UI-16|M04|A|Menu|`heading-numbering/outline-toolbar-controller.ts`|大纲工具|普通|侧栏工具|菜单关闭/卸载|迁移|侧栏|
+|UI-17|M04|A|Tooltip|`document-utilities/document-utility-overlay-host.ts`|导航悬停|普通|title|离开/卸载|合并|滚动|
+|UI-18|M04|宿主B|Menu|`document-utilities/document-view-context-menu.ts`|视图菜单注入|普通|宿主项|挂载/释放|保留|原项|
+|UI-19|M04|宿主B|Inline Feedback|`navigation/toc-numbering-controller.ts`|正文目录|普通|编号投影|刷新/卸载|保留|复制|
+|UI-20|M05|A|Dialog|`heading-numbering/typography-control.ts`|文档排版|普通|原生 HTML dialog|应用/关闭|迁移|键盘|
+|UI-21|M06|A|Panel|`document-utilities/document-hub-controller.ts`|检测中心|警告|360px 展开|展开/收起|迁移|定位|
+|UI-22|M06|A|Badge|`document-utilities/document-status-indicator.ts`|检测/锁定|警告|状态方块|事件刷新|保留|未检查|
+|UI-23|M06|A|Popover|`document-utilities/document-utility-overlay-host.ts`|排序/筛选|普通|面板内 select|选择/重绘|保留|键盘|
+|UI-24|M06|A|Workspace|`document-utilities/document-diagnostic-fix-panel.ts`|修复预览|安全|面板内预览|重新预检/关闭|保留|过期|
+|UI-25|M06|A|Inline Feedback|`document-utilities/document-diagnostic-blank-marker-v1.ts`|空行|警告|渲染左侧|刷新/释放|保留|行数|
+|UI-26|M06|A|Inline Feedback|`document-utilities/document-diagnostic-document-end-newline-marker-v1.ts`|文末|警告|文末标记|刷新/释放|保留|换行|
+|UI-27|M06|A|Inline Feedback|`document-utilities/document-diagnostic-locate-frame.ts`|定位|普通|目标框|定位/超时|保留|滚动|
+|UI-28|M07|A|Panel|`settings/image-management-setting-tab.ts`|图库与图床设置|安全|长表单|显示/隐藏|迁移|认证|
+|UI-29|M07|A|Panel|`image-management/document-image-list.ts`|图片列表|普通|行操作|重绘/关闭|迁移|图片中心|
+|UI-30|M07|A|Panel|`document-utilities/document-hub-controller.ts`|文档图片|普通|面板分页|切页/关闭|迁移|窄窗|
+|UI-31|M07|宿主B|Menu|`image-management/image-context-menu-download.ts`|右键下载|普通|注入菜单|卸载|保留|原菜单|
+|UI-32|M07|A|Popover|`document-utilities/image-edit-surface.ts`|宽度/图名|普通|紧凑工具|失焦/切稿|保留|拖动|
+|UI-33|M07|A|Menu|`document-utilities/content-block-toolbar-controller.ts`|图片操作|普通|锚点菜单|点外/换稿|保留|定位|
+|UI-34|M07|A|Tooltip|`document-utilities/image-edit-surface.ts`|图像操作|普通|title|离开/卸载|合并|悬停|
+|UI-35|M08|A|Workspace|`image-management/image-project-migration-controller.ts`|项目迁移|安全|预检摘要与确认|预检/执行/回滚|迁移|引用保护|
+|UI-36|M08|宿主C|Native Dialog|`settings/image-management-setting-tab.ts`|切换图库|安全|同步确认|调用/返回|保留|拒绝|
+|UI-37|M08|宿主C|Native Dialog|`main.ts`|批量转换/磁盘及联网授权|安全|同步确认|调用/返回|保留|拒绝|
+|UI-38|M08|A|Progress|`main.ts`|上传下载与转换|错误|延迟任务|任务/终态|合并|延迟取消|
+|UI-39|M09|A|Panel|`document-utilities/document-hub-controller.ts`|文档锁定|安全|面板分页|状态刷新|迁移|拒写|
+|UI-40|M09|A|Tooltip|`document-utilities/document-hub-controller.ts`|锁定和检测入口|普通|title|离开/卸载|合并|焦点|
+|UI-41|M10|A|Workspace|`document-utilities/document-recovery-view.ts`|版本核对|安全|分页比较|主动打开/过期|保留|过期拒绝|
+|UI-42|M10|宿主C|Native Dialog|`document-utilities/document-recovery-view.ts`|恢复/导出/清理|安全|原生确认|返回后核验|保留|拒绝|
+|UI-43|M10|宿主C|Native Dialog|`document-utilities/document-protection-interaction.ts`|保存确认|安全|不可接管|焦点/复核|保留|人工分支|
+|UI-44|M10|宿主C|Native Dialog|`document-utilities/document-protection-interaction.ts`|外改重载|安全|不可接管|焦点/复核|保留|人工分支|
+|UI-45|M11|A|Dialog|`heading-numbering/export-layout.ts`|导出版式|普通|HTML dialog|应用/关闭|迁移|窄窗|
+|UI-46|M11|A|Progress|`infrastructure/png-capture.ts`|长图|错误|阶段状态|完成/失败|合并|分片|
+|UI-47|M11|A|Progress|`main.ts`|编号 Word|错误|延迟结果|完成/失败|合并|生成|
+|UI-48|M11|宿主C|Progress|`heading-numbering/numbered-native-export.ts`|宿主导出|普通|原生状态|宿主负责|保留|四格式|
+|UI-49|M11|宿主C|Native Dialog|`infrastructure/png-capture.ts`|分片确认|警告|同步询问|取消/确定|保留|取消|
+|UI-50|M11|系统C|Native Dialog|`main.ts`|文件和目录选择|安全|系统窗口|结果回调|保留|取消|
+|UI-51|M12|框架B|Panel|`settings/inkchapter-ui-setting-tab.ts`|社区设置宿主|普通|框架挂载|显示/隐藏|保留|卸载|
+|UI-52|M12|A|Panel|`settings/inkchapter-ui-setting-tab.ts`|墨章界面设置|普通|设置页|显示/隐藏|迁移|配置保留|
+|UI-53|M13|A|Status|`document-utilities/content-block-toolbar-controller.ts`|复制代码|普通|按钮反馈|恢复/卸载|保留|完整复制|
+|UI-54|M13|A|Tooltip|`document-utilities/content-block-toolbar-controller.ts`|代码折展与复制|普通|title|离开/卸载|合并|长短块|
+
+框架源码映射中 Plugin.registerSettingTab → SettingsModal.addTab，SettingTab 只提供页容器；NoticeContainer 则直接挂 body，并把各插件提示放在同一容器。只迁出自己的调用，不清空框架容器。原生保存/重载、文件选择、其他插件与顶部宿主提示无可证明的安全接管点。原生 HTML/PDF 仅跟随已有 exportToHTML 的内容准备 Promise；结束不代表文件校验。保存函数与 Ctrl+S 未接管。
+
+共享策略：业务层提供事实、阶段及已核实状态；core/feedback-issue.ts 只输出允许的诊断字段。窗口内 TaskStatus 维护唯一普通任务区及独立保护行；后台任务与前台可见性分离。文档失效清理局部句柄，窗口级图库迁移独立。utils/ui-interaction.ts 管理按需输入遮罩、焦点、菜单键盘与提示委托。现有状态方块、轻量图像工具及代码工具栏保留自己的语义与布局。引入的 CSS 仅适用于墨章外壳，不进入排版模板。
+
+### 专项模块与宿主边界复核（2026-12-17）
+
+本表按 P35 业务问题映射主责，非目录重划，也不改变上面 UI 入口的历史分组。跨域文件只计一次；表格与代码的大量行为在共享适配器中。生产 TS 含声明、空行与注释，不含测试及 SCSS；测试列为直接运行时导入本组的测试文件数，可交叠，不代表覆盖率。文件映射与逐行访问见专项证据 modules.json。
+
+|主责|文件|行|跨组出边|测试|接口、状态和生命周期|
+|---|---:|---:|---:|---:|---|
+|M01|19|6123|9|40|结构与语义｜heading-structure、markdown-source-blocks；文档代次驱动重建，DOM 标题由适配层读取|
+|M02|57|37856|84|102|编号｜numbering-engine、caption-service；按有效全局/文档设置计算，统一快照投影，切稿失效|
+|M03|10|7592|9|21|段落｜paragraph-indent-manager；注册编辑事件、维护段落身份，交统一事务提交并按代次释放|
+|M04|20|8124|14|27|导航｜toc-numbering-controller、outline-numbering-controller；消费标题快照，刷新宿主目录并释放监听|
+|M05|16|3628|20|23|图片交互｜image-properties、image-edit-surface；绑定当前引用、设置和事务，切稿/隐藏撤销定位|
+|M06|41|12018|11|46|图库与迁移｜image-asset-index、image-project-migration；按库解析路径与凭据，任务期间才访问资源|
+|M07|1|89|2|1|表格｜word-html-table 为表格专用适配；编辑归宿主，题注、排版与导出复用 M02/M11/M12|
+|M08|3|736|2|4|代码样式与复制｜content-block-toolbar-code-source、content-block-clipboard；读取当前围栏全文，不用预览文本|
+|M09|9|3214|19|13|数学｜formula-semantic-planner、formula-projection-controller；章节设置和编号快照驱动 MathJax 投影，离稿释放|
+|M10|98|41499|53|155|检测与保护｜document-protection、document-source-transaction；版本/锁定校验，按会话关闭监视，保留恢复快照|
+|M11|6|1717|3|13|版式｜document-typography、typography-control；设置驱动作用域样式，主题与停用时清理|
+|M12|13|2649|13|13|导出｜numbered-native-export、png-capture；按请求处理，宿主导出桥按生命周期注册，失败清临时资源|
+|M13|2|2614|4|3|代码折叠｜content-block-toolbar-controller；单围栏渲染态与行数设置，卸载解绑定，不写入源文|
+|shared|58|66993|206|149|共享与组合｜main、settings、runtime、宿主上下文、交互层及多域面板；管理服务注册与反注册|
+
+353 个 TS 文件和一份主样式。静态边 988，按语法运行时 800、仅类型 188；按实际顶层目录跨区 283，运行时循环 0，含类型有一组 heading-numbering-snapshot ↔ numbering-fast-path。97 个文件命中 1,400 个宿主、浏览器或全局标识符候选（含局部同名和重复读取），另有 16 处动态调用候选；不是 1,400 个独立宿主 API。main.ts 为 6,261 行、115 个内部运行时直接依赖，本轮未改动它。组合入口仍承担设置解析、事件转发与交互编排，overlay host 仍集中大量跨域状态。
+
+编号规则、结构扫描、版本比较与事务计划可在 Node 测试；窗口/编辑器身份、物理路径、宿主提交、焦点、布局与导出桥仍需适配。业务结果经 TaskStatus、feedback-issue、ui-interaction 负责去重、任务和反馈；图片、诊断、版本比较仍各自负责专用视图及释放。框架页、原生确认、系统选择器保持原归属。配置、身份和保护随实例启动，投影视开关启用，比较、图库 I/O 和导出按操作触发；同包加载不等于所有服务都延迟构造。运行时无环不足以证明可独立部署；跨宿主复用前仍需显式分离文档会话、存储与编辑器端口。
+
+PNG 长图拼接按顺序解码单片、经一个 zlib 流输出多个 IDAT，逐块校验 CRC 后写入。保留尺寸、滤镜、像素和失败拒绝约束；输入压缩分片、当前解码片、结果仍有占用。空回调观察 content 也能在侧栏切换时触发布局警告；未屏蔽错误或移除导航依赖。
+
 ## 9. 相关文档
 
 - 身份与呈现权威：[identity-presentation-authorities.md](identity-presentation-authorities.md)

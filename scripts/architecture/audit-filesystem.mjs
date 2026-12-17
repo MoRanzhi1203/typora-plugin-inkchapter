@@ -62,6 +62,8 @@ let ignored = new Set()
 if (untrackedPaths.length) {
   const result = execFileSync('git', ['check-ignore', '--no-index', '-z', '--stdin'], {
     cwd: root,
+    // -z returns a subset of these exact paths, which can exceed Node's 1 MiB default.
+    maxBuffer: Math.max(1024 * 1024, Buffer.byteLength(untrackedPaths.join('\0')) + 1),
     input: Buffer.from(`${untrackedPaths.join('\0')}\0`),
     encoding: 'buffer',
     stdio: ['pipe', 'pipe', 'ignore'],

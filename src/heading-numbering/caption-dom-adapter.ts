@@ -1057,6 +1057,20 @@ export class CaptionDomAdapter {
     return { stats, createdIds }
   }
 
+  /** Never remove a lookalike HTML node or a native code host on unload. */
+  releaseOwnedCaptions(): void {
+    this.clearSourceCaptionDecorations()
+    for (const el of this.getEditorRoot()?.querySelectorAll<HTMLElement>(`[${CAPTION_ID_ATTR}]`) ?? []) {
+      if (!this.captionOwnerRoots.has(el)) continue
+      if (this.isCodeCaptionHost(el)) this.clearCodeCaptionHost(el)
+      else if (el.classList.contains(CAPTION_CLASS)) { this.captionOwnerRoots.delete(el); el.remove() }
+    }
+    for (const [owner,key] of this.targetKeysByRoot) {
+      if (owner.getAttribute('data-inkchapter-caption-owner-key') === key) owner.removeAttribute('data-inkchapter-caption-owner-key')
+    }
+    this.targetKeysByRoot.clear()
+  }
+
   /** Remove all caption projections from the editor. */
   clearAllCaptions(): void {
     this.clearSourceCaptionDecorations()

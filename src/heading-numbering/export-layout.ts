@@ -1,3 +1,4 @@
+import { canOpenDialog } from '../utils/ui-interaction'
 type Options = Record<string, unknown>
 interface Bridge { loadExportOption(input: Options): Options }
 export const layoutDefaults = {
@@ -90,10 +91,13 @@ export class ExportLayout {
 
   reset() { this.dialog?.remove(); this.once = undefined }
   show() {
+    if (this.dialog?.open) { this.dialog.focus(); return }
+    if (!canOpenDialog()) return
     this.dialog?.remove()
     const key = this.key()
     const dialog = this.dialog = document.createElement('dialog')
     dialog.className = 'inkchapter-layout-dialog'
+    dialog.dataset.inkchapterUiRoot = 'true'
     dialog.innerHTML = `<form><h3>题注与导出版式</h3>
       <fieldset><legend>PNG 长图</legend>
       <label>布局宽度 (px)<input name="width" type="number" list="ic-widths"></label>
@@ -153,7 +157,7 @@ export class ExportLayout {
       } catch (err) { form.querySelector('output')!.textContent = (err as Error).message }
     }
     form.querySelector('button')!.onclick = () => dialog.close()
-    dialog.onclose = () => dialog.remove()
+    dialog.onclose = () => { dialog.remove(); if (this.dialog === dialog) this.dialog = undefined }
     document.body.append(dialog)
     dialog.showModal()
   }

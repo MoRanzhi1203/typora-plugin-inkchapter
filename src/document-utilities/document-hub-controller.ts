@@ -217,7 +217,8 @@ export class DocumentHubController {
       this.close()
     }
     this.onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
+      if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return
+      if (event.target instanceof Element && event.target.closest('.inkchapter-caption-menu,.inkchapter-dialog-overlay,.inkchapter-caption-dialog-overlay,.inkchapter-layout-dialog,.ic-recovery')) return
       // A pending fix preview is the innermost layer: Esc cancels it first and
       // NEVER collapses the whole panel (no half-applied repair).
       if (this.fixPanelState != null) {
@@ -359,7 +360,11 @@ export class DocumentHubController {
     this.rootEl?.classList.remove('is-open')
     this.rootEl?.setAttribute('data-expanded', 'false')
     if (this.tabsEl) this.tabsEl.hidden = true
-    if (this.panelEl) this.panelEl.hidden = true
+    if (this.panelEl) {
+      this.panelEl.hidden = true
+      // Release image selection callbacks (and their leases) once the tab closes.
+      if (this.tab !== 'diagnostics') this.panelEl.replaceChildren()
+    }
     this.statusEl?.setAttribute('aria-expanded', 'false')
     this.updateTabFocusability()
   }

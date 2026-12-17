@@ -96,7 +96,7 @@ function withoutEditorProjection(html: string): string {
 }
 
 export function bindNumberedHtml(api: Exporter | undefined, resolve: () => ExportNumbers | null,
-  report?: (message: string) => void): () => void {
+  report?: (message: string) => void, begin?: () => { close(): void }): () => void {
   const original = api?.exportCollection
   if (!api || !original) return () => {}
   const own = Object.getOwnPropertyDescriptor(api, 'exportCollection')
@@ -120,7 +120,9 @@ export function bindNumberedHtml(api: Exporter | undefined, resolve: () => Expor
   const clean=(html:string)=>typeof html==='string' && html.includes('data-document-picture') ?
     html.replace(/<link\b[^>]*\bhref=["']https:\/\/fonts\.googleapis\.com\/css\?family=Open\+Sans:[^"']*["'][^>]*>/gi,'') : html
   const complete=exportHtml && function(this:Exporter,...args:unknown[]) {
-    return exportHtml.apply(this,args).then(async html => {
+    const pending = exportHtml.apply(this,args)
+    const task = begin?.()
+    return pending.then(async html => {
       if (typeof html === 'string' && /<img\b/i.test(html)) {
         const template = document.createElement('template')
         template.innerHTML = html
@@ -140,7 +142,7 @@ export function bindNumberedHtml(api: Exporter | undefined, resolve: () => Expor
         }
       }
       return clean(html)
-    })
+    }).finally(() => task?.close())
   }
   if (complete) api.exportToHTML=complete
   return () => {

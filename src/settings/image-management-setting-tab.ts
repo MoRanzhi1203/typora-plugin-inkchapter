@@ -123,6 +123,8 @@ export class ImageManagementSettingTab extends SettingTab {
   private selectedRemoteProfileId: string | null = null
   private tokenInput: HTMLInputElement | null = null
   private credentialStatusEl: HTMLElement | null = null
+  private connectionRequest = 0
+  onhide() { this.connectionRequest++ }
   private connectionResultEl: HTMLElement | null = null
 
   constructor(private host: ImageManagementSettingTabHost) {
@@ -405,6 +407,7 @@ export class ImageManagementSettingTab extends SettingTab {
 
   // Typora can keep this tab mounted across a file change without calling onshow.
   documentChanged(): void {
+    this.connectionRequest++
     const panel = this.scopePanelEl
     if (!panel?.isConnected) return
     this.scopeContext = null
@@ -847,7 +850,7 @@ export class ImageManagementSettingTab extends SettingTab {
     try {
       paths = resolveImageDataPaths(this.host.getDataPath(), { settings })
     } catch (error) {
-      if (this.diagnosticsEl) this.diagnosticsEl.textContent = `无法解析路径：${String(error)}`
+      if (this.diagnosticsEl) this.diagnosticsEl.textContent = '无法解析路径，请检查目录、访问权限和当前文档位置。'
       return
     }
     const lines = [
@@ -1160,14 +1163,24 @@ export class ImageManagementSettingTab extends SettingTab {
       this.host.notify('请先填写并保存 Owner / Repository，再测试连接', 'error')
       return
     }
-    const status = await this.host.getCredentialStatus(resolveCredentialReferenceId(profile))
-    if (!status.configured) {
-      this.host.notify('尚未保存 Token，请先保存后再测试连接', 'error')
-      return
+    const request = ++this.connectionRequest
+    const target = this.connectionResultEl
+    const identity = JSON.stringify(profile)
+    const live = () => request === this.connectionRequest && !!target?.isConnected && target === this.connectionResultEl &&
+      identity === JSON.stringify(this.currentRemoteProfile(this.host.read()))
+    if (!target) return
+    target.setAttribute('role','status')
+    target.textContent = '正在检查图床凭据…'
+    try {
+      const status = await this.host.getCredentialStatus(resolveCredentialReferenceId(profile))
+      if (!live()) return
+      if (!status.configured) { target.textContent = '尚未保存凭据，请先保存后再测试连接。'; return }
+      target.textContent = '正在测试图床连接…'
+      const result = await this.host.testConnection(profile)
+      if (live()) this.renderConnectionResult(result)
+    } catch {
+      if (live()) target.textContent = '未能完成连接检测，请检查凭据存储与网络后重试。'
     }
-    const result = await this.host.testConnection(profile)
-    this.renderConnectionResult(result)
-    this.host.notify(result.summary, result.ok ? 'info' : 'error')
   }
 
   private renderConnectionResult(result: GitHubConnectionTestResult): void {

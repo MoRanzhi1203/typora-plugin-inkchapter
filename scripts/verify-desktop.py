@@ -1,6 +1,7 @@
 """Serial Windows smoke test. The observer only reports the current fixture and loaded instance."""
 import ctypes
 import os
+import host_presets as presets
 import hashlib
 import json
 import shutil
@@ -28,7 +29,7 @@ fold_suites = ('content-fold-ux-a','content-fold-ux-b','content-fold-ux-c','cont
 enabled = suite!='content-fold-ux-a' and suite not in ('content-fold-insertion-control','content-fold-native','content-fold-resize-control','content-fold-move-control') and suite in ('export', 'long-png', *fold_suites)
 doc = vault / ({'export': 'Export-Fixture.md', 'long-png': 'Long-PNG.md',
                 **dict.fromkeys(fold_suites, 'Content-Fold.md')}.get(suite, 'NoPlugin.md'))
-launch_args = (['--force-device-scale-factor=1'] if suite=='content-fold-image-ui' or (ux and (vault/'mode.txt').read_text().strip()=='visual') else []) + [str(doc)]
+launch_args = (['--force-device-scale-factor=1.5'] if ux and (vault/'mode.txt').read_text().strip() in ('dense','image-panel') else []) + (['--force-device-scale-factor=1'] if suite in ('content-fold-image-ui','content-fold-image-write','content-fold-image-ime','content-fold-diagnostic') or (ux and (vault/'mode.txt').read_text().strip()=='visual') else []) + [str(doc)]
 if (suite=='content-fold-native' and (vault/'portable.json').is_file()) or (suite=='content-fold-png-guard' and (vault/'external.txt').is_file()):
     launch_args.insert(0,'--host-resolver-rules=MAP * ~NOTFOUND')
 config = vault / '.typora'
@@ -113,10 +114,16 @@ def cleanup_session(process, owner, born, read_state, source_before):
                         diskSha256=hashlib.sha256(disk).hexdigest(),
                         bufferSha256=(state or {}).get('bufferSha256'),
                         normalizedBufferMatchesDisk=(state or {}).get('normalizedBufferMatchesDisk'))
-        if ux or suite.startswith('content-fold-protect') or suite in ('content-fold-copy','content-fold-png-guard','content-fold-reload'):
+        if ux or suite.startswith('content-fold-protect') or suite in ('content-fold-copy','content-fold-png-guard','content-fold-reload',
+                'content-fold-image-ui','content-fold-image-write','content-fold-image-ime','content-fold-diagnostic','content-fold-repair'):
             # Never answer native dialogs. Only retire the unique disposable process after the observation.
             state=read_state()
             dialogs=[x for x in windows(pid) if gui.GetWindow(x,4)==h and gui.GetClassName(x)=='#32770']
+            # Move off the fixture controls before enumerating transient tooltip windows.
+            if gui.GetForegroundWindow()==h and gui.IsWindowEnabled(h) and not dialogs:
+                title_point=gui.ClientToScreen(h,(350,16))
+                if gui.GetAncestor(gui.WindowFromPoint(title_point),2)==h:
+                    api.SetCursorPos(title_point);time.sleep(.35)
             others=[x for x in windows(pid) if x!=h and x not in dialogs and gui.GetClassName(x)!='SoPY_Status' and
                     gui.GetWindowText(x)!='Developer Tools - typora://app/typemark/window.html']
             if gui.GetForegroundWindow() not in [h,*dialogs] and not others and same_process():
@@ -1509,6 +1516,33 @@ protection_probe = r'''
 '''
 
 ux_probe = r'''
+        let uiLast,uiJobs=[],uiComposed=false,uiFailure=''
+        const uiSample=()=>{
+          const p=this.app.plugins.instances['ranzhi.inkchapter']
+          const owner=p||uiLast, guard=owner?.protection
+          if(p)uiLast=p
+          const count=q=>document.querySelectorAll(q).length
+          const listeners=this.app.workspace?._listeners
+          return {heap:performance.memory?.usedJSHeapSize,nodes:count('*'),owned:count('[class*="inkchapter-"], [class^="ic-"], [data-inkchapter-ui-root]'),
+            registered:owner?._disposables?.length,workspace:['file:will-open','file:open','active-leaf:change','file:will-save'].map(k=>listeners?.[k]?.length??null),
+            leftovers:!p?[...document.querySelectorAll('[class*="inkchapter-"], [class^="ic-"], [data-inkchapter-ui-root]')].map(n=>[n.tagName,n.id,n.className]).slice(0,18):[],
+            focus:document.activeElement?.className,active:document.activeElement?.textContent?.trim().slice(0,8),
+            editorLeft:document.querySelector('content')?.getBoundingClientRect().left,
+            sidebarRight:document.querySelector('#typora-sidebar')?.getBoundingClientRect().right,
+            icHints:count('.inkchapter-hint'),issues:count('.ic-issue'),menu:count('.inkchapter-caption-menu'),
+            selected:document.querySelector('.inkchapter-doc-expand__tab[aria-selected=true]')?.dataset.tab,
+            imageEnd:(()=>{const end=document.querySelector('.inkchapter-document-images output'),panel=end?.closest('.inkchapter-doc-expand__panel');if(!end||!panel)return null
+              const box=end.getBoundingClientRect();return [Math.ceil(box.bottom-panel.getBoundingClientRect().bottom),Math.ceil(box.bottom-innerHeight)]})(),
+            imageRefs:count('.inkchapter-document-images'),dialogs:count('.inkchapter-dialog-overlay,.inkchapter-caption-dialog-overlay'),
+            failure:uiFailure,composed:uiComposed,problem:document.querySelector('.inkchapter-input-error')?.textContent,
+            taskArea:document.querySelector('.inkchapter-tasks')?.hidden,openDetails:count('.ic-issue details[open]'),
+            ownOverflow:[...document.querySelectorAll('.inkchapter-hint,.inkchapter-dialog,.inkchapter-caption-dialog,.inkchapter-task:not([hidden]),.inkchapter-document-images,.inkchapter-caption-menu')].map(n=>[n.className,n.scrollWidth-n.clientWidth,Math.round(n.getBoundingClientRect().right-innerWidth)]),
+            activeTasks:owner?.tasks?.pending?.size,rows:count('.inkchapter-tasks .inkchapter-task'),
+            tooltip:count('[role=tooltip]'),timers:guard?.resources.timers,observer:!!owner?.interaction?.observer,
+            attached:!!p,disposed:owner?.sourceDisposed,menus:count('[role=menu]'),recovery:count('.ic-recovery'),
+            overflow:[...document.querySelectorAll('.inkchapter-task,.ic-recovery,.inkchapter-doc-expand__panel:not([hidden])')].map(n=>[n.scrollWidth-n.clientWidth,n.getBoundingClientRect().right-innerWidth])}
+        }
+        let fixturePlan,fixtureVerdict
         const uxEvents=[]
         const uxEvent=name=>{uxEvents.push([Date.now(),name]);if(uxEvents.length>50)uxEvents.shift()}
         for(const event of ['file:open','file:will-open','active-leaf:change','file:will-save'])this.app.workspace.on(event,()=>uxEvent(event))
@@ -1516,6 +1550,58 @@ ux_probe = r'''
         const uxAction=action=>{
           const p=this.app.plugins.instances['ranzhi.inkchapter'],s=p?.protection
           if(!s||File.bundle.filePath!==fixture||reqnode('os').homedir()!==TEST_HOME)return
+          const q=x=>document.querySelector(x)
+          const view=()=>{
+            const queue=[this.app.workspace],seen=new Set()
+            while(queue.length){
+              const v=queue.pop();if(!v||seen.has(v))continue
+              seen.add(v)
+              if(Array.isArray(v.tabs)&&v.tabs.includes(p.imageSettingsTab))return v
+              if(Array.isArray(v._children))queue.push(...v._children)
+            }
+            throw Error('settings view unavailable')
+          }
+          if(action==='ux-tip')q('.inkchapter-doc-status').focus({preventScroll:true})
+          if(action==='ux-off')q('.inkchapter-doc-status').blur()
+          if(action==='ux-menu')q('#write pre.md-fences').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:innerWidth-12,clientY:innerHeight-18}))
+          if(action==='ux-menu-close')q('.inkchapter-caption-menu [role=menuitem]')?.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))
+          if(action==='ux-images')q('.inkchapter-doc-expand__tab[data-tab=images]').click()
+          if(action==='ux-image-end'){const panel=q('.inkchapter-doc-expand__panel');panel.scrollTop=panel.scrollHeight}
+          if(action==='ux-heading'){
+            const v=view();v.modal.open();v.openTab(v.tabs.find(t=>t.name==='标题编号'))
+          }
+          if(action==='ux-name')void view().activeTab.askName('新格式名称','')
+          if(action==='ux-invalid'){
+            const input=q('.inkchapter-caption-dialog__input');input.value=''
+            input.dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,key:'Enter',isComposing:true}))
+            uiComposed=!!input.isConnected&&!q('.inkchapter-input-error').textContent
+            input.dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,key:'Enter'}))
+          }
+          if(action==='ux-ordinary')view().activeTab.showHidePresetConfirm('decimal-hierarchical','层级编号')
+          if(action==='ux-danger')view().activeTab.showResetLibraryConfirm()
+          if(action==='ux-dialog-esc')document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))
+          if(action==='ux-image-setup'){const v=view();v.openTab(v.tabs.find(t=>t.name==='墨章 · 图片'))}
+          if(action==='ux-end-settings')view().modal.close()
+          if(action==='ux-inject'){
+            const item={domain:'AUTH',stage:'upload',title:'图床认证未通过',explanation:'无法读取已保存的凭据。',action:'请检查安全存储和图床设置。',persistent:true,code:'CREDENTIAL_READ_FAILED'}
+            p.tasks.issue(item);p.tasks.issue(item)
+          }
+          if(action==='ux-details')q('.ic-issue summary').click()
+          if(action==='ux-clear')document.querySelectorAll('.inkchapter-tasks .inkchapter-task > button').forEach(b=>b.click())
+          if(action==='ux-expand')q('.inkchapter-tasks > button')?.click()
+          if(action==='ux-custom'){
+            const theme=document.createElement('style');theme.id='fixture-newsprint'
+            theme.textContent=fs.readFileSync(require('path').join(require('path').dirname(process.execPath),'resources/style/themes/newsprint.css'),'utf8');document.head.append(theme)
+          }
+          if(action==='ux-versions')p.recoveryView.open()
+          if(action==='ux-jobs'){
+            uiJobs=['导出带编号的 Word','下载图片','导出 HTML','生成长图'].map(t=>p.tasks.begin(t))
+            uiJobs[1].progress('下载图片 2 / 5');uiJobs[3].progress('正在合成长图')
+          }
+          if(action==='ux-results'){
+            uiJobs[0].success('已生成 Word 文件');uiJobs[1].error('图片下载超时，请检查网络连接后重试。')
+            uiJobs[2].cancel('HTML 导出已取消');uiJobs[3].close();uiJobs=[]
+          }
           if(action==='ux-hub'&&p.interaction?.available)document.querySelector('.inkchapter-doc-status')?.click()
           if(action==='ux-hub-close'&&p.interaction?.available)document.querySelector('.inkchapter-doc-drawer__action--close')?.click()
           if(action==='ux-long'&&p.interaction?.available){
@@ -1535,6 +1621,16 @@ ux_probe = r'''
             ;[...row?.querySelectorAll('button')||[]].find(b=>b.innerText==='预览')?.click()
           }
           if(action==='ux-dismiss'&&document.hasFocus()&&p.interaction?.available)document.querySelector('.ic-recovery-header button:last-child')?.click()
+          if(action==='ux-prepare-stale'){
+            const v=s.preview()
+            fixturePlan=s.prepare(v,v.disk.bytes.toString('utf8'))
+            fixtureVerdict='prepared'
+          }
+          if(action==='ux-apply-stale'){
+            if(!fixturePlan||fixturePlan.lease.markdown===s.preview().lease.markdown)throw Error('fixture not stale')
+            try{fixtureVerdict=s.apply(fixturePlan)}catch(e){if(e.message!=='STALE_SOURCE')throw e;fixtureVerdict=e.message}
+            finally{fixturePlan=undefined}
+          }
           if(action==='ux-restore'){
             const v=s.preview(),entry=s.recovery
             const next=s.store.read(entry,'disk').toString('utf8')
@@ -1546,7 +1642,7 @@ ux_probe = r'''
           const card=document.querySelector('.ic-protection'),panel=document.querySelector('.ic-recovery')
           const visible=[...document.body.children].filter(n=>!n.matches('script,style')&&box(n)).map(n=>[n.tagName,n.id,n.className]).slice(-30)
           const signals=[...document.querySelectorAll('[role=dialog],dialog,.modal,.modal-dialog,[id*=dialog],[class*=modal],[id*=confirm]')].filter(box).slice(-15).map(n=>[n.tagName,n.id,n.className])
-          return {events:uxEvents,visible,signals,focus:document.hasFocus(),body:document.body.className,
+          return {ui:uiSample(),verdict:fixtureVerdict,events:uxEvents,visible,signals,focus:document.hasFocus(),body:document.body.className,
             isolated:reqnode('os').homedir()===TEST_HOME&&(!s||s.store.root===reqnode('path').join(TEST_HOME,'.typora','inkchapter','userdata','recovery-v1')),
             status:s?.status,resources:s?.resources,warning:s?.warning,revision:p?.sourceRevision,epoch:p?.sourceGeneration,
             record:s?.active?.record.id,parts:s?.active?.record.parts,card:box(card),cards:document.querySelectorAll('.ic-protection').length,
@@ -1608,14 +1704,14 @@ def prepare():
             settings={key:{'global':{'storageMode':'render','syncTiming':'manual'},'globalOrigin':'EXPLICIT_USER_SETTING'} for key in settings}
         if suite in ('content-fold-png-guard','content-fold-publication','content-fold-copy','content-fold-reorder','content-fold-formula','content-fold-duplicate'):
             scope=dict(resetLevel=2,prefixLevel=2,style='dash',missingLevelPolicy='nearest-ancestor')
-            settings['captionFormula']=dict(enabled=True,formulaMode='inkchapter',preset='chapter-dash',scope=scope)
+            settings['captionFormula']=presets.formulas()
             settings['caption']=dict(schemaVersion=1,types={kind:dict(enabled=True,preset='chapter-dash',scope=scope)
                         for kind in ('figure','code','table')})
         if suite in fold_suites:
             # Obsolete settings must not re-enable non-code or summary projections.
             settings['ui'] = {'contentBlockFoldMode':'summary', 'contentBlockFoldModes':{'image':'preview','code':'summary'},
                               'codeBlockPreviewLines':10, 'codeBlockAutoExpandOnEdit':True}
-        if suite in ('content-fold-clipboard','content-fold-extract','content-fold-scopes'):
+        if suite in ('content-fold-clipboard','content-fold-extract','content-fold-scopes') or (ux and (vault/'mode.txt').read_text().strip() in ('govern','dense','image-panel')):
             settings['image']={'enabled':True,'placement':'document'}
         if suite in ('content-fold-insertion','content-fold-project','content-fold-handoff','content-fold-offline'):
             settings['image']={'enabled':True,'placement':'document','offline':{'root':str(vault/'offline')},'cache':{'mode':'off','root':str(vault/'cache')}}
@@ -1632,6 +1728,16 @@ def prepare():
             if suite=='content-fold-image-race':settings['image']['enabled']=True
         (config/'data/ranzhi.inkchapter.json').write_text(json.dumps({'settings': settings}))
     (config/'plugins.json').write_text(json.dumps({'ic.observer': True, 'ranzhi.inkchapter': enabled}))
+    fault = suite in ('content-fold-png-guard','content-fold-marker-refusal') or (ux and (vault/'mode.txt').read_text().strip()=='fault')
+    kind = 'fault-injection' if fault else 'regression'
+    files = ['main.js','style.css','manifest.json','upload-cli.cjs','locales/.gitkeep']
+    info = api.GetFileVersionInfo(str(exe), '\\')
+    version = '.'.join(str(n) for k in ('FileVersionMS','FileVersionLS') for n in (info[k]>>16,info[k]&65535))
+    preflight = presets.receipt(kind, doc, version, json.loads((package/'manifest.json').read_bytes())['version'] if enabled else None,
+        {f:hashlib.sha256((package/f).read_bytes()).hexdigest() for f in files} if enabled else {},
+        presets.preset(kind, settings if enabled else {}), suite)
+    with (vault/'launch-preflight.json').open('x',encoding='utf8') as stream:
+        json.dump(preflight,stream,ensure_ascii=False,indent=2)
     (observer/'manifest.json').write_text(json.dumps(dict(id='ic.observer', name='Observer', description='Isolated fixture observer', version='1.0.0',
         minCoreVersion='2.9.0', minAppVersion='1.6.0', platforms=['win32'])))
     # Observe only the disposable reload renderer; forward every message and retain counts, never payloads.
@@ -1705,7 +1811,7 @@ def prepare():
           const fence=first()
           if(!fence)return
           if(action==='ux-switch'){ack=id;this.app.workspace.activeEditor.openFile(second);return}
-          if(action.startsWith('ux-')&&typeof uxAction==='function'){uxAction(action);ack=id;return}
+          if(action.startsWith('ux-')&&typeof uxAction==='function'){try{uxAction(action)}catch(e){uiFailure=String(e.message).slice(0,112)}ack=id;return}
           if(action.startsWith('guard-')&&typeof guardStep==='function'){
             try{guardStep(action.slice(6))}catch(e){proof={error:String(e.stack).slice(0,400)}}
             ack=id;return
@@ -1833,6 +1939,15 @@ def prepare():
             const button=document.querySelector(selector)
             if(!button)return
             for(const type of ['mousedown','mouseup','click'])button.dispatchEvent(new MouseEvent(type,{bubbles:true,cancelable:true,view:window}))
+          }else if(action.startsWith('fixture-image:')){
+            const [x,y]=action.slice(14).split(',').map(Number)
+            const el=document.elementFromPoint(x,y)
+            if(!document.hasFocus()||document.body.classList.contains('modal-open')||
+                !el?.closest('#write .md-image img,.inkchapter-content-toolbar--image button'))return
+            for(const type of ['pointerdown','mousedown','pointerup','mouseup','click']){
+              const Ev=type.startsWith('pointer')?PointerEvent:MouseEvent
+              el.dispatchEvent(new Ev(type,{clientX:x,clientY:y,bubbles:true,cancelable:true,view:window,button:0,detail:type.startsWith('pointer')?0:1,pointerType:'mouse'}))
+            }
           }else if(action.startsWith('image-index-')){
             const el=document.querySelectorAll('#write img')[Number(action.slice(12))]
             if(!el)return
@@ -1993,7 +2108,9 @@ def prepare():
               style:['paddingTop','backgroundColor','borderRadius','borderTopWidth'].map(k=>getComputedStyle(e)[k]),
             })),
           }
-          fs.writeFileSync(target,JSON.stringify({path,loaded,heading,images,blocks,ux:typeof uxState==='function'?uxState(box):undefined,errors:errors.slice(-5),
+          fs.writeFileSync(target,JSON.stringify({path,loaded,heading,images,blocks,
+            mathSettings:{inline:File.option?.enableInlineMath,nativeNumber:File.option?.autoNumberingForMath,
+              formula:this.app.plugins.instances['ranzhi.inkchapter']?.captionService?.getObjectNumberingEnabledState?.()?.formula},ux:typeof uxState==='function'?uxState(box):undefined,errors:errors.slice(-5),
             errorDetails:errorDetails.slice(-5),resizeLog:this.resizeLog,toc:toc?.querySelectorAll('a').length,
             consoleSample:this.sampleConsole?.(),focus:document.hasFocus(),layoutAck,bufferSha256,normalizedBufferMatchesDisk,exportCalls,foldState,stamp:Date.now()}))
         }
@@ -2142,7 +2259,7 @@ def session(reopen=False,expected_resources=None,resume_shared=False):
             require((vault/'cleanup.json').is_file() and json.loads((vault/'cleanup.json').read_bytes())['processExitCode']==0,'not forwarded')
             start=json.loads((vault/'cleanup.json').read_bytes())['created']-.1
         else:
-            launcher=subprocess.Popen([str(exe),*launch_args],creationflags=subprocess.DETACHED_PROCESS,
+            launcher=subprocess.Popen([str(exe),*launch_args],env=presets.host_env(launch_args),creationflags=subprocess.DETACHED_PROCESS,
                                       stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
             require(launcher.wait(timeout=10)==0,'host did not forward the window')
         class SharedHandle:
@@ -2150,7 +2267,7 @@ def session(reopen=False,expected_resources=None,resume_shared=False):
             def poll(self): return None if p.is_running() else 0
         process=SharedHandle()
     else:
-        process = subprocess.Popen([str(exe),*launch_args],creationflags=subprocess.DETACHED_PROCESS,
+        process = subprocess.Popen([str(exe),*launch_args],env=presets.host_env(launch_args),creationflags=subprocess.DETACHED_PROCESS,
                                    stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     pid = process.pid
     owner = psutil.Process(pid)
@@ -2215,6 +2332,10 @@ def session(reopen=False,expected_resources=None,resume_shared=False):
             raise
         if ux and (vault/'mode.txt').read_text().strip()!='switch':
             gui.ShowWindow(h,c.SW_RESTORE);gui.MoveWindow(h,55,40,1230,825,True)
+        elif suite=='content-fold-image-write':
+            # Keep the editable column narrower than twice the 560px sample at 100% DPI.
+            gui.ShowWindow(h,c.SW_RESTORE)
+            gui.MoveWindow(h,45,32,1320,960,True)
         elif suite in ('content-fold-badge','content-fold-interface'):
             gui.ShowWindow(h,c.SW_RESTORE)
             gui.MoveWindow(h,100,65,950,760,True)
@@ -2249,6 +2370,14 @@ def session(reopen=False,expected_resources=None,resume_shared=False):
             data['resources'] = load['resources']
         else:
             require(not receipt.exists() and (ux or suite in ('content-fold-insertion-control','content-fold-native','content-fold-resize-control','content-fold-move-control') or '1. 仅源码编号' in data['heading']),'unexpected plugin or heading')
+        effective = json.loads((vault/'launch-preflight.json').read_bytes())
+        math = {k:v for k,v in data.get('mathSettings',{}).items() if type(v) is bool}
+        expected_formula = effective['expectedSettings'].get('formula')
+        effective.update(pid=pid, born=born, loaded=data['loaded'], resources=data.get('resources',{}),
+                         nativeMath={k:v for k,v in math.items() if k!='formula'}, effective=math,
+                         differences=['formula'] if expected_formula is not None and math.get('formula') is not expected_formula else [])
+        with (vault/f'launch-effective-{pid}-{time.time_ns()}.json').open('x',encoding='utf8') as stream:
+            json.dump(effective,stream,indent=2)
         ImageGrab.grab(gui.GetWindowRect(h),all_screens=True).save(vault/('reopen.png' if reopen else 'open.png'))
         if ux:
             log=[]
@@ -2281,6 +2410,123 @@ def session(reopen=False,expected_resources=None,resume_shared=False):
             initial=record('start')
             mode=(vault/'mode.txt').read_text().strip()
             data.update(pid=pid,created=born,hwnd=h,mode=mode,group=suite)
+            if mode in ('sizing','govern','dense','feedback','image-panel','sidebar'):
+                interaction_errors=initial['errors']
+                def show(action,delay=.3,shot=True):
+                    issue(action+str(len(log)),action);time.sleep(delay)
+                    row=record(action[3:],shot)
+                    require(not row['ui']['failure'],row['ui']['failure'])
+                    require(row['errors']==interaction_errors and row['buffer']==initial['buffer'] and row['disk']==initial['disk'],'unexpected edit or error '+action)
+                    return row['ui']
+                if mode=='sidebar':
+                    original=initial['ui']['editorLeft']
+                    require(original>100,'sidebar not initially visible')
+                    keys(c.VK_CONTROL,c.VK_SHIFT,ord('L'))
+                    hidden=record('sidebar-hidden',True)
+                    require(hidden['ui']['editorLeft']<30,'sidebar did not close')
+                    try:
+                        issue('panel','ux-hub');time.sleep(.6)
+                        panel=record('panel',True)
+                        require(panel['hub'] and not panel['ui']['failure'],'panel did not open')
+                        issue('dismiss','ux-hub-close');time.sleep(.4)
+                    finally:
+                        keys(c.VK_CONTROL,c.VK_SHIFT,ord('L'))
+                    back=record('sidebar-restored',True)
+                    require(abs(back['ui']['editorLeft']-original)<2 and not back['hub'],'sidebar not restored')
+                    require(all(r['buffer']==initial['buffer'] and r['disk']==initial['disk'] for r in [hidden,panel,back]),'sidebar changed source')
+                    return data
+                if mode=='image-panel':
+                    show('ux-hub',.6,False)
+                    require(show('ux-images')['imageRefs']==1,'missing image list')
+                    require(max(show('ux-image-end')['imageEnd'])<=1,'last action clipped')
+                    require(not show('ux-hub-close',.25,False)['imageRefs'],'retained image references')
+                    return data
+                if mode=='dense':
+                    require(show('ux-tip',.62)['icHints']==1,'tooltip missing')
+                    require(not show('ux-off',.15,False)['icHints'],'tooltip orphan')
+                    require(show('ux-menu')['menu']==1,'caption menu missing')
+                    require(not show('ux-menu-close',.2,False)['menu'],'menu orphan')
+                    show('ux-hub',.6)
+                    require(show('ux-images')['imageRefs']==1,'reference panel missing')
+                    require(not show('ux-hub-close',.25,False)['imageRefs'],'image lease retained')
+                if mode in ('govern','dense'):
+                    show('ux-heading',.65)
+                    require(show('ux-name',.2,False)['dialogs']==1,'missing name input')
+                    v=show('ux-invalid');require(v['composed'] and v['problem'] and v['dialogs']==1,'invalid name accepted')
+                    require(not show('ux-dialog-esc',.2,False)['dialogs'],'input stayed open')
+                    for action in ('ux-ordinary','ux-danger'):
+                        v=show(action);require(v['dialogs']==1 and 'danger' not in v['focus'],'unsafe dialog focus')
+                        require(not show('ux-dialog-esc',.2,False)['dialogs'],'confirmation stayed open')
+                    show('ux-image-setup',.55);show('ux-end-settings',.3,False)
+                gui.ShowWindow(h,c.SW_RESTORE);gui.MoveWindow(h,50,42,round(650*initial['screen'][2]),round(610*initial['screen'][2]),True);time.sleep(.4)
+                resized=record('resized')
+                issue('dark-chrome','dark');time.sleep(.6)
+                themed=record('theme-change')
+                data['layoutErrors']=[initial['errors'],resized['errors'],themed['errors']]
+                if mode=='sizing':return data
+                interaction_errors=themed['errors']
+                require(show('ux-inject')['issues']==1,'duplicate issue')
+                require(show('ux-details')['openDetails']==1,'technical details missing')
+                require(show('ux-jobs',.5)['rows']==5,'lost a task')
+                require(show('ux-expand')['rows']==5 and show('ux-results')['rows']==4,'terminal state')
+                require(not show('ux-clear',.2,False)['rows'],'dismissal left rows')
+                issue('light-chrome','light');issue('newsprint','ux-custom');time.sleep(.6)
+                custom=record('newsprint');data['layoutErrors'].append(custom['errors']);interaction_errors=custom['errors']
+                show('ux-hub',.65)
+                show('ux-hub-close',.2,False)
+                check();keys(c.VK_CONTROL,191);time.sleep(.6)
+                source=record('source',True);require('typora-sourceview-on' in source['body'] and not source['ui']['icHints'],'source mode')
+                require(gui.IsWindowEnabled(h) and gui.GetForegroundWindow()==h and owned(),'lost foreground')
+                keys(c.VK_CONTROL,191);time.sleep(.65)
+                final=record('rendered');require(final['disk']==initial['disk'] and final['buffer']==initial['buffer'] and not final['ui']['dialogs'],'render return')
+                data['layoutErrors'].extend([source['errors'],final['errors']])
+                require(all(error=='ResizeObserver loop limit exceeded' for sample in data['layoutErrors'] for error in sample),'unexpected host error')
+                return data
+            if mode=='stale':
+                original=input_space('first-edit')
+                issue('plan','ux-prepare-stale')
+                ready=record('prepared')
+                require(ready.get('verdict')=='prepared' and ready['buffer']==original['buffer'],'comparison not prepared')
+                edited=input_space('newer-edit')
+                require(edited['buffer']!=ready['buffer'] and edited['disk']==initial['disk'],'new edit missing')
+                issue('apply','ux-apply-stale')
+                refused=record('refused',True)
+                require(refused.get('verdict')=='STALE_SOURCE' and refused['buffer']==edited['buffer'] and
+                        refused['disk']==initial['disk'] and not refused['ui']['failure'],'stale comparison wrote')
+                return data
+            if mode=='measure':
+                data.update(windowMs=window_ms,openMs=open_ms,initReceiptMs=round((receipt.stat().st_mtime-start)*1000) if enabled else None)
+                def resource(label,shot=False):
+                    row=record(label,shot)
+                    group=[owner,*owner.children(recursive=True)]
+                    row['cost']=dict(cpuMs=0,readBytes=0,private=0,rss=0)
+                    for task in group:
+                        try:
+                            cpu=task.cpu_times(); mem=task.memory_info();io=task.io_counters()
+                            row['cost']['cpuMs']+=round((cpu.user+cpu.system)*1000)
+                            row['cost']['readBytes']+=io.read_bytes
+                            row['cost']['private']+=mem.private;row['cost']['rss']+=mem.rss
+                        except psutil.NoSuchProcess:pass
+                    (vault/'cost.json').write_text(json.dumps(log,ensure_ascii=False,indent=1),encoding='utf8')
+                    return row
+                before=resource('ready');time.sleep(2);idle=resource('idle',True)
+                require(idle['buffer']==before['buffer'] and idle['disk']==before['disk'],'unstable idle')
+                if enabled:
+                    issue('open-hub','ux-hub');time.sleep(.6);hub=resource('hub',True)
+                    require(hub['hub'],'document hub missing')
+                    issue('images','manager');time.sleep(.45);require(resource('images',True)['ui']['selected']=='images','image tab missing')
+                    issue('close-hub','ux-hub-close');time.sleep(.4);resource('closed-hub')
+                    issue('versions','ux-versions');time.sleep(.3);compare=resource('versions',True)
+                    require(compare['columns']==2 and compare['panels']==1,'comparison missing')
+                    issue('dismiss','ux-dismiss');time.sleep(.3);resource('closed-versions')
+                    issue('jobs','ux-jobs');time.sleep(.6);resource('simulated-jobs',True)
+                    issue('results','ux-results');time.sleep(.35);resource('simulated-results',True)
+                    issue('release','unload');time.sleep(.7);end=resource('unloaded',True)
+                    require(not end['loaded'] and not end['panels'] and not end['cards'] and not end['ui']['rows'] and
+                            not end['ui']['leftovers'] and not end['ui']['registered'] and not end['ui']['activeTasks'],'unload residue')
+                else:end=idle
+                require(end['buffer']==idle['buffer'] and end['disk']==idle['disk'] and end['errors']==idle['errors'],'new error or edit')
+                return data
             if mode in ('close','switch'):
                 require(all(e=='ResizeObserver loop limit exceeded' for e in initial['errors']),'unexpected initial host error')
                 if mode=='close':
@@ -2680,13 +2926,22 @@ def session(reopen=False,expected_resources=None,resume_shared=False):
                 _,_,right,bottom = gui.GetClientRect(h)
                 x = (right-width*scale)/2 + scale*(rect[0]+rect[2]/2)
                 y = bottom-height*scale + scale*(rect[1]+rect[3]/2)
+                if suite in ('content-fold-image-write','content-fold-image-ime') and rect[3]>200:
+                    top_edge=max(32,rect[1]);bottom_edge=min(height-34,rect[1]+rect[3])
+                    require(bottom_edge-top_edge>20,'no visible section of test image')
+                    y=bottom-height*scale+scale*(top_edge+bottom_edge)/2
                 point = gui.ClientToScreen(h,(round(x),round(y)))
                 require(gui.GetAncestor(gui.WindowFromPoint(point),2)==h,'obscured fixture')
+                if suite=='content-fold-image-write' and (vault/'dom-input.txt').is_file():
+                    # Explicit synthetic input, only on the isolated image and its hit-tested buttons.
+                    check()
+                    observe('dom-'+str(len(steps)),'fixture-image:'+str(rect[0]+rect[2]/2)+','+str(rect[1]+rect[3]/2),True)
+                    return
                 api.SetCursorPos(point)
                 time.sleep(.45)
                 for _ in range(2 if twice else 1):
                     check()
-                    require(gui.GetCursorPos()==point and gui.GetAncestor(gui.WindowFromPoint(point),2)==h,'fixture lost pointer')
+                    require(gui.GetCursorPos()==point and gui.GetAncestor(gui.WindowFromPoint(point),2)==h,'fixture lost pointer '+str((gui.GetCursorPos(),point)))
                     api.mouse_event(c.MOUSEEVENTF_LEFTDOWN,0,0)
                     api.mouse_event(c.MOUSEEVENTF_LEFTUP,0,0)
                     time.sleep(.06)
@@ -3678,6 +3933,18 @@ def session(reopen=False,expected_resources=None,resume_shared=False):
                     require((d,button)==locate_prompt() and gui.IsWindowEnabled(button),'image approval changed')
                     gui.PostMessage(button,c.BM_CLICK,0,0)
                     wait(lambda:not gui.IsWindow(d),8)
+                import threading
+                stop_cost=threading.Event()
+                costs=[]
+                def track_exports():
+                    while not stop_cost.wait(.25):
+                        try:
+                            if process.poll() is not None or owner.create_time()!=born:break
+                            group=[owner,*owner.children(recursive=True)]
+                            costs.append((time.time(),sum(p.memory_info().private for p in group)))
+                        except psutil.NoSuchProcess:pass
+                cost_worker=threading.Thread(target=track_exports,daemon=True)
+                cost_worker.start()
                 for name in cases:
                     guard(name,name)
                     activate_fixture()
@@ -3730,7 +3997,10 @@ def session(reopen=False,expected_resources=None,resume_shared=False):
                         require(state and state['bufferSha256']==expanded['buffer'] and doc.read_bytes()==source_before and
                                 state['foldState']['fences'][0]['folded'],'joint altered source or projection')
                     data['joint']=dict(errors=current()['errorDetails'],outputs=sorted(f.name for f in (vault/'out').iterdir()))
-                    require(not data['joint']['errors'],'joint host error')
+                stop_cost.set();cost_worker.join(2)
+                data['exportCost']=dict(samples=len(costs),peakPrivate=max((v for _,v in costs),default=None))
+                (vault/'export-cost.json').write_text(json.dumps(data['exportCost']),encoding='utf8')
+                if joint:require(not data['joint']['errors'],'joint host error')
             if suite=='content-fold-publication':
                 def publish(label,mode):
                     command.write_text(json.dumps(dict(id=label,action='pub-'+mode)),encoding='utf8')

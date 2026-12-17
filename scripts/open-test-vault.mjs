@@ -23,6 +23,11 @@ import { fileURLToPath } from 'node:url'
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const LOAD_RECEIPT = path.join(ROOT, 'test', 'vault', '.typora', 'inkchapter-runtime-load.json')
 
+export function typoraEnv(parent = process.env) {
+  const omit = new Set(["NODE_OPTIONS","NODE_INSPECT_RESUME_ON_START","NODE_INSPECTOR_PUBLISH_UID","ELECTRON_RUN_AS_NODE","ELECTRON_ENABLE_STACK_DUMPING","ELECTRON_ENABLE_LOGGING","ELECTRON_LOG_FILE","ELECTRON_DEBUG_NOTIFICATIONS","VSCODE_INSPECTOR_OPTIONS"])
+  return Object.fromEntries(Object.entries(parent).filter(([key]) => !omit.has(key.toUpperCase())))
+}
+
 /** Windows-only, read-only: is a Typora process present? Never kills anything. */
 export function isTyporaRunning() {
   if (process.platform !== 'win32') return false
@@ -33,7 +38,7 @@ export function isTyporaRunning() {
     )
     return /Typora\.exe/i.test(out)
   } catch {
-    return false
+    throw new Error('Unable to verify existing Typora processes.')
   }
 }
 
@@ -87,7 +92,7 @@ export async function openTestVault(options = {}) {
 
   log(`[open] typora: ${exe}`)
   log(`[open] vault:  ${vaultDir}`)
-  child_process.spawn(exe, [vaultDir], { detached: true, stdio: 'ignore' }).unref()
+  child_process.spawn(exe, [vaultDir], { detached: true, stdio: 'ignore', env: typoraEnv() }).unref()
 
   // A vault receipt that is already fresh needs no waiting: re-mounting the
   // same folder into a running instance keeps the plugin loaded.
@@ -110,7 +115,7 @@ export async function openTestVault(options = {}) {
   }
 
   log(`[open] document: ${docPath}`)
-  child_process.spawn(exe, [docPath], { detached: true, stdio: 'ignore' }).unref()
+  child_process.spawn(exe, [docPath], { detached: true, stdio: 'ignore', env: typoraEnv() }).unref()
   return loaded
 }
 

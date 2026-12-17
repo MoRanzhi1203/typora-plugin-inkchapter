@@ -4,7 +4,8 @@ import * as path from 'path'
 import { pathToFileURL } from 'url'
 import { execFile, spawn } from 'child_process'
 import type { Readable, Writable } from 'stream'
-import { deflateSync, inflateSync } from 'zlib'
+import { createDeflate, inflateSync } from 'zlib'
+import { pipeline } from 'stream/promises'
 import { writePngExclusive } from './exclusive-export'
 
 type Geometry = { width: number; height: number }
@@ -167,7 +168,7 @@ function pngChunk(type: string, data: Buffer) {
   result.writeUInt32BE(data.length, 0)
   name.copy(result as never, 4)
   data.copy(result as never, 8)
-  result.writeUInt32BE(crc32(Buffer.concat([name, data] as never)), 8 + data.length)
+  result.writeUInt32BE(crc32(result.subarray(4, 8 + data.length)), 8 + data.length)
   return result
 }
 
@@ -219,22 +220,31 @@ function decodePng(shot: Shot) {
   return { header, beforeData, pixels }
 }
 
-export function stitchPng(parts: Shot[]) {
+export async function stitchPng(parts: Shot[]) {
   if (!parts.length) throw Error('没有可拼接的 PNG 截图')
-  const decoded = parts.map(decodePng)
-  const first = decoded[0]
   const height = parts.reduce((sum, shot) => sum + shot.height, 0)
-  for (let i = 1; i < decoded.length; i++) {
-    const left = Buffer.from(first.header as never), right = Buffer.from(decoded[i].header as never)
-    left.writeUInt32BE(0, 4); right.writeUInt32BE(0, 4)
-    if (!left.equals(right as never) || parts[i].width !== parts[0].width)
-      throw Error('PNG 截图格式不一致，已取消导出')
+  const chunks: Buffer[] = [pngSignature]
+  // One zlib stream for every row. Backpressure bounds decoded data to a stripe;
+  // never concatenate a second, full-resolution copy of the uncompressed image.
+  async function* rows() {
+    let format: Buffer | undefined
+    for (const part of parts) {
+      const { header, beforeData, pixels } = decodePng(part)
+      header.writeUInt32BE(height, 4)
+      if (!format) {
+        format = header
+        chunks.push(pngChunk('IHDR', header), ...beforeData)
+      } else if (!format.equals(header as never)) {
+        throw Error('PNG 截图格式不一致，已取消导出')
+      }
+      yield pixels
+    }
   }
-  const header = Buffer.from(first.header as never)
-  header.writeUInt32BE(height, 4)
-  return Buffer.concat([pngSignature, pngChunk('IHDR', header), ...first.beforeData,
-    pngChunk('IDAT', deflateSync(Buffer.concat(decoded.map(item => item.pixels) as never) as never)),
-    pngChunk('IEND', Buffer.alloc(0))] as never)
+  await pipeline(rows(), createDeflate(), async (data: AsyncIterable<Buffer>) => {
+    for await (const bytes of data) chunks.push(pngChunk('IDAT', bytes))
+  })
+  chunks.push(pngChunk('IEND', Buffer.alloc(0)))
+  return Buffer.concat(chunks as never)
 }
 
 async function assemble(parts: Shot[]) {
@@ -245,7 +255,7 @@ async function assemble(parts: Shot[]) {
     for (const part of parts) decodePng(part)
     return parts.map(p => p.bytes)
   }
-  return [stitchPng(parts)]
+  return [await stitchPng(parts)]
 }
 
 type Options = Record<string, unknown>
@@ -351,7 +361,7 @@ export function bindPngCapture(api: ImageExporter | undefined, source: () => { k
       if (names.some(name => fs.existsSync(name))) throw Error('分段目标已存在，请选择新文件名')
       for (const [i, bytes] of files.entries()) {
         if (!current()) throw Error(`文档已变化，已保存 ${i} 张，请重新导出`)
-        await writePngExclusive(names[i], new Uint8Array(bytes), current)
+        await writePngExclusive(names[i], new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength), current)
       }
       api.onExportSuccess('image', names[0], options)
     } catch (error) {

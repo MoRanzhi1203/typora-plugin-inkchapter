@@ -15,7 +15,7 @@ import * as fs from 'node:fs/promises'
 import * as path from 'node:path'
 import * as child_process from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { openTestVault, resolveTyporaExe } from './open-test-vault.mjs'
+import { openTestVault, resolveTyporaExe, typoraEnv } from './open-test-vault.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const VAULT = path.join(ROOT, 'test', 'vault')
@@ -62,7 +62,7 @@ async function runAcceptance() {
   // target once so the rendered content and the active document agree.
   await sleep(4000)
   const exe = await resolveTyporaExe()
-  child_process.spawn(exe, [DOCUMENT], { detached: true, stdio: 'ignore' }).unref()
+  child_process.spawn(exe, [DOCUMENT], { detached: true, stdio: 'ignore', env: typoraEnv() }).unref()
   console.log('[numbering-acceptance] target document re-opened for tab activation')
 
   const deadline = Date.now() + timeoutMs

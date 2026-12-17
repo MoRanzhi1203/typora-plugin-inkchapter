@@ -1,3 +1,4 @@
+import { dismissDialog, mountDialog } from '../utils/ui-interaction'
 import { isRuntimeAuditConsoleRequested } from '../core/audit-console'
 /**
  * Caption Dialog — unified naming input modal for table/figure/code captions.
@@ -9,6 +10,8 @@ import { isRuntimeAuditConsoleRequested } from '../core/audit-console'
 export interface CaptionDialogOptions {
   /** Dialog heading, e.g. "设置表名" / "编辑图名". */
   typeLabel: string
+  owner?: object
+  validate?: (value:string) => string | null | undefined
   /** Read-only "当前编号" hint, e.g. "表 1". */
   currentLabel?: string
   initialTitle?: string
@@ -76,7 +79,9 @@ export function promptCaptionTitle(options: CaptionDialogOptions): Promise<strin
     actions.appendChild(okBtn)
 
     dialog.appendChild(input)
-    dialog.appendChild(actions)
+    const error = document.createElement('div')
+    error.className = 'inkchapter-input-error'; error.setAttribute('role','alert')
+    dialog.append(error, actions)
     overlay.appendChild(dialog)
 
     let finished = false
@@ -86,31 +91,38 @@ export function promptCaptionTitle(options: CaptionDialogOptions): Promise<strin
       if (value === null) {
         isRuntimeAuditConsoleRequested() && console.info('[InkChapter Caption] NAME-DIALOG-CANCEL decision=CANCELLED')
       } else {
-        isRuntimeAuditConsoleRequested() && console.info(`[InkChapter Caption] NAME-DIALOG-CONFIRM inputValue=${JSON.stringify(value)} decision=CONFIRMED`)
+        isRuntimeAuditConsoleRequested() && console.info(`[InkChapter Caption] NAME-DIALOG-CONFIRM inputLength=${input.value.length} decision=CONFIRMED`)
       }
-      overlay.remove()
+      dismissDialog(overlay,true)
       resolve(value)
     }
 
     cancelBtn.addEventListener('click', () => finish(null))
-    okBtn.addEventListener('click', () => finish(input.value))
+    const accept = () => {
+      const reason = options.validate?.(input.value)
+      if (reason) {
+        error.textContent = reason
+        input.setAttribute('aria-invalid','true'); input.focus(); return
+      }
+      finish(input.value)
+    }
+    input.oninput = () => { error.textContent = ''; input.removeAttribute('aria-invalid') }
+    okBtn.addEventListener('click', accept)
     input.addEventListener('keydown', (e) => {
       // Isolate from the editor: never let Enter/Esc bubble into Typora handlers.
+      if (e.key === 'Tab') return
       e.stopPropagation()
-      if (e.key === 'Enter') finish(input.value)
+      if (e.isComposing || e.keyCode === 229) return
+      if (e.key === 'Enter') { e.preventDefault(); accept() }
       if (e.key === 'Escape') finish(null)
     })
-    overlay.addEventListener('click', (e) => {
-      if (e.target === overlay) finish(null)
-    })
-
-    document.body.appendChild(overlay)
+    if (!mountDialog(overlay,options.owner ?? overlay,() => finish(null))) { resolve(null); return }
     input.focus()
 
     const activeEl = document.activeElement
     isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter Caption] NAME-DIALOG-OPENED dialogConnected=${overlay.isConnected} ` +
-      `inputConnected=${input.isConnected} inputValue=${JSON.stringify(input.value)} ` +
+      `inputConnected=${input.isConnected} inputLength=${input.value.length} ` +
       `activeElementTag=${activeEl ? activeEl.tagName : 'null'} ` +
       `activeElementHasInkchapterUiMarker=${activeEl instanceof Element && !!activeEl.closest('[data-inkchapter-ui]')} ` +
       `decision=OPENED`,

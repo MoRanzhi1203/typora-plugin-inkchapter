@@ -1,3 +1,4 @@
+import { bindForeground, dismissDialog, installHints } from './utils/ui-interaction'
 import { isRuntimeAuditConsoleRequested } from './core/audit-console'
 import type { ImageEditSession } from './document-utilities/image-edit-surface'
 import { bindTableCaptionGap } from './heading-numbering/caption-dom-adapter'
@@ -17,7 +18,8 @@ import { parseMarkdownImageReferences } from './image-management/image-asset-mod
 import { legacyTag } from './heading-numbering/object-number-persistence'
 import { bindNumberedSelection, copyNumberedMarkdown } from './heading-numbering/numbered-selection'
 import { TaskStatus } from './document-utilities/task-status'
-import { Notice, Plugin } from '@typora-community-plugin/core'
+import { failure } from './core/feedback-issue'
+import { Plugin } from '@typora-community-plugin/core'
 import { InkChapterPluginSettings } from './settings/inkchapter-plugin-settings'
 import { resolveDocumentBinding, type DocumentBinding } from './infrastructure/document-binding'
 import type { InkChapterSettings, InkChapterUiSettings } from './settings/settings-model'
@@ -752,7 +754,7 @@ export default class extends Plugin<InkChapterSettings> {
 
   /** V5.1 — 图片设置入口（面板“图片设置…”）。 */
   private openImageSettingsEntry(): void {
-    Notice.info('墨章：按 Ctrl+. 打开插件设置，选择「墨章 · 图片」调整图片策略。')
+    this.tasks.info('墨章：按 Ctrl+. 打开插件设置，选择「墨章 · 图片」调整图片策略。')
   }
 
   /**
@@ -879,7 +881,7 @@ export default class extends Plugin<InkChapterSettings> {
 
   private cancelImageDownload(): void {
     if (!this.imageDownloadController) {
-      Notice.info('墨章：当前没有正在运行的图片下载')
+      this.tasks.info('墨章：当前没有正在运行的图片下载')
       return
     }
     this.imageDownloadController.abort()
@@ -1035,7 +1037,7 @@ export default class extends Plugin<InkChapterSettings> {
   }
 
   private async exportOfflineImages(pin = false): Promise<void> {
-    if (this.imageConversion) { Notice.info('墨章：已有图片任务正在运行'); return }
+    if (this.imageConversion) { this.tasks.info('墨章：已有图片任务正在运行'); return }
     const task = this.imageConversion = new AbortController()
     const feedback = this.tasks.begin(pin ? '核验离线图片' : '生成离线工作副本')
     try {
@@ -1102,7 +1104,7 @@ export default class extends Plugin<InkChapterSettings> {
   }
 
   private async receivePortableImages(): Promise<void> {
-    if (this.imageConversion) { Notice.info('墨章：已有图片任务正在运行'); return }
+    if (this.imageConversion) { this.tasks.info('墨章：已有图片任务正在运行'); return }
     const task = this.imageConversion = new AbortController()
     const feedback = this.tasks.begin('接收图片资源包')
     try {
@@ -1140,9 +1142,10 @@ export default class extends Plugin<InkChapterSettings> {
   }
 
   private async convertImages(action: InlineOperation | 'copy', image?: HTMLImageElement, selection?: ImageSelection): Promise<void> {
-    if (this.imageConversion) { Notice.info('墨章：已有图片任务正在运行'); return }
+    if (this.imageConversion) { this.tasks.info('墨章：已有图片任务正在运行'); return }
     const task = this.imageConversion = new AbortController()
     const feedback = this.tasks.begin('处理图片引用')
+    task.signal.addEventListener('abort',() => feedback.progress('正在取消图片转换'),{once:true})
     try {
       const lease = selection?.lease ?? this.sourceLease()
       const file = this.readDocumentBinding().editorPath
@@ -1223,10 +1226,10 @@ export default class extends Plugin<InkChapterSettings> {
       feedback.success(`墨章：已更新 ${result.changed} 处图片引用，请保存文档`)
     } catch (e) {
       const code = (e as NodeJS.ErrnoException).code
-      const detail = code === 'ASSET_CHANGED' ? '图片已变化，未更新引用' : code ? '文件操作失败' : (e as Error).message
+      const detail = code === 'ASSET_CHANGED' ? '图片已变化，未更新引用' : '图片引用转换未完成，请核对当前文档和图库。'
       if (task.signal.aborted) { feedback.cancel('图片转换已取消'); return }
       selection?.report(detail)
-      feedback.error(`墨章：${detail}`)
+      feedback.issue(failure('IMG','convert',detail,e,'请重新检查图片引用后再试。'))
     } finally {
       feedback.close()
       if (this.imageConversion === task) this.imageConversion = undefined
@@ -1334,14 +1337,14 @@ export default class extends Plugin<InkChapterSettings> {
     const wrapper = img.closest<HTMLElement>('.md-image')
     const url = wrapper?.getAttribute('data-src')?.trim() || img.getAttribute('src')?.trim() || ''
     if (!url) {
-      Notice.error('墨章：无法读取当前图片地址')
+      this.tasks.error('墨章：无法读取当前图片地址')
       return
     }
     const feedback = this.tasks.begin('下载图片')
     try {
       const result = await this.downloadImageFromToolbar({ img, url, destination: 'project', replaceReference: true })
       if (result.ok) feedback.success(result.message)
-      else feedback.error(`下载失败 — ${result.message}`)
+      else feedback.issue(failure('IMG','download','图片下载未完成',result,'请检查图片地址、网络和图库目录。'))
     } catch { feedback.error('图片下载未完成') }
     finally { feedback.close() }
   }
@@ -1350,26 +1353,26 @@ export default class extends Plugin<InkChapterSettings> {
   private async downloadDocumentRemoteImagesInteractive(): Promise<void> {
     const service = this.imageDownloadService
     if (!service) {
-      Notice.error('墨章：图片下载服务未就绪，请重启 Typora 后重试')
+      this.tasks.error('墨章：图片下载服务未就绪，请重启 Typora 后重试')
       return
     }
     const documentPath = this.app.workspace.activeFile ?? null
     if (!documentPath) {
-      Notice.info('墨章：当前文档尚未保存，无法确定下载目录')
+      this.tasks.info('墨章：当前文档尚未保存，无法确定下载目录')
       return
     }
     const transfer = this.captureImageTransfer()
-    if (!transfer) { Notice.warning('墨章：文档未绑定、已锁定或图片配置不可用'); return }
+    if (!transfer) { this.tasks.warning('墨章：文档未绑定、已锁定或图片配置不可用'); return }
     const { settings, current, lease: { markdown } } = transfer
-    if (!await this.refreshImageTransfer(current)) { Notice.warning('墨章：文档或设置已变化，已取消下载'); return }
+    if (!await this.refreshImageTransfer(current)) { this.tasks.warning('墨章：文档或设置已变化，已取消下载'); return }
     const projectDirectory = resolveImagePlacement(documentPath, settings)
     if (!projectDirectory) {
-      Notice.info('墨章：未指定可用图库目录，请检查图片管理设置')
+      this.tasks.info('墨章：未指定可用图库目录，请检查图片管理设置')
       return
     }
     const controller = this.beginImageDownload()
     if (!controller) {
-      Notice.info('墨章：已有图片下载任务正在运行')
+      this.tasks.info('墨章：已有图片下载任务正在运行')
       return
     }
     const feedback = this.tasks.begin('下载文档图片')
@@ -1441,12 +1444,12 @@ export default class extends Plugin<InkChapterSettings> {
     const manifest = (this as unknown as { manifest?: { dir?: string } }).manifest
     const pluginDir = manifest?.dir?.trim() ?? ''
     if (!pluginDir) {
-      Notice.error('墨章：无法定位插件目录，未修改 Typora 上传器')
+      this.tasks.error('墨章：无法定位插件目录，未修改 Typora 上传器')
       return
     }
     const nodeExecutable = findNodeExecutable()
     if (!nodeExecutable) {
-      Notice.error('墨章：未找到 Node.js，无法切换 Typora 自定义上传器')
+      this.tasks.error('墨章：未找到 Node.js，无法切换 Typora 自定义上传器')
       return
     }
     const result = await switchTyporaUploaderToInkChapter({
@@ -1455,13 +1458,13 @@ export default class extends Plugin<InkChapterSettings> {
       settingsFile: this.dataPath,
     })
     if (!result.ok) {
-      Notice.error(`墨章：Typora 上传器切换失败（${result.code ?? 'UNKNOWN'}）— ${result.message}`)
+      this.tasks.error(`墨章：Typora 上传器切换失败（${result.code ?? 'UNKNOWN'}）— ${result.message}`)
       return
     }
     const applied = result.command
       ? applyTyporaUploaderRuntime({ uploader: TYPORA_CUSTOM_UPLOADER, command: result.command })
       : false
-    Notice.info(applied
+    this.tasks.info(applied
       ? '墨章：Typora 上传图片按钮已切换到墨章适配器；若当前窗口仍提示未设置，请重启 Typora'
       : '墨章：Typora 上传图片按钮已切换到墨章适配器，请重启 Typora 生效')
   }
@@ -1470,7 +1473,7 @@ export default class extends Plugin<InkChapterSettings> {
   private async restoreTyporaNativeUploader(): Promise<void> {
     const result = await restoreTyporaUploaderFromLatestBackup()
     if (!result.ok) {
-      Notice.error(`墨章：${result.message}`)
+      this.tasks.error(`墨章：${result.message}`)
       return
     }
     const applied = result.state
@@ -1479,7 +1482,7 @@ export default class extends Plugin<InkChapterSettings> {
         command: result.state.customImageUploader ?? '',
       })
       : false
-    Notice.info(applied
+    this.tasks.info(applied
       ? '墨章：已恢复 Typora 原生上传器设置；若当前窗口仍使用墨章适配器，请重启 Typora'
       : '墨章：已恢复 Typora 原生上传器设置，请重启 Typora 生效')
   }
@@ -1546,21 +1549,21 @@ export default class extends Plugin<InkChapterSettings> {
       callback: () => {
         this.imageUploadController.abort()
         this.imageUploadController = new AbortController()
-        Notice.info('墨章：已停止本窗口待上传图片及相关批次。已发给 PicGo 的请求无法撤回，请核对传输记录。')
+        this.tasks.info('墨章：已请求取消本窗口后续上传。已发给 PicGo 的请求无法撤回，请核对传输记录。')
       },
     })
   }
 
   private async uploadLocalImageInteractive(): Promise<void> {
     const transfer = this.captureImageTransfer()
-    if (!transfer) { Notice.warning('墨章：文档未绑定、已锁定或图片配置不可用'); return }
+    if (!transfer) { this.tasks.warning('墨章：文档未绑定、已锁定或图片配置不可用'); return }
     const { settings, current } = transfer
     if (!settings.enabled) {
-      Notice.info('墨章：图片管理尚未启用，请先在「设置 → 墨章 · 图片」启用。')
+      this.tasks.info('墨章：图片管理尚未启用，请先在「设置 → 墨章 · 图片」启用。')
       return
     }
     if (!this.imageUploadService) {
-      Notice.error('墨章：上传服务未就绪，请重启 Typora 后重试。')
+      this.tasks.error('墨章：上传服务未就绪，请重启 Typora 后重试。')
       return
     }
     if (settings.uploadService !== 'github') {
@@ -1568,7 +1571,7 @@ export default class extends Plugin<InkChapterSettings> {
       const suffix = conflict.hasConflict
         ? ' 当前 Typora 插入方式为「上传图片」，同样不会自动上传。'
         : ''
-      Notice.error(`墨章：上传服务为「无」，未发起上传。请在「设置 → 墨章 · 图片」启用 GitHub 上传服务。${suffix}`)
+      this.tasks.error(`墨章：上传服务为「无」，未发起上传。请在「设置 → 墨章 · 图片」启用 GitHub 上传服务。${suffix}`)
       return
     }
 
@@ -1577,14 +1580,16 @@ export default class extends Plugin<InkChapterSettings> {
     if (!filePath || signal.aborted) return
 
     const revalidatePolicy = () => this.refreshImageTransfer(current)
-    if (!await revalidatePolicy() || signal.aborted) { Notice.warning('墨章：文档或设置已变化，已取消上传'); return }
+    if (!await revalidatePolicy() || signal.aborted) { this.tasks.warning('墨章：文档或设置已变化，已取消上传'); return }
     const feedback = this.tasks.begin('上传图片')
+    const cancelling = () => feedback.progress('正在取消后续上传，请等待传输结果')
+    signal.addEventListener('abort',cancelling,{once:true})
     try {
       const result = await this.imageUploadService.uploadLocalFile({ filePath, settings, current, signal, revalidatePolicy })
-      if (signal.aborted) { feedback.cancel(); return }
+      if (signal.aborted) { feedback.cancel('本地后续处理已停止，请核对已发出的上传请求'); return }
       if (!current()) { feedback.cancel('墨章：文档或设置已变化，请检查传输记录，未复制链接'); return }
       if (!result.ok) {
-        feedback.error(`墨章：上传失败（${result.errorCode}）— ${result.message}`)
+        feedback.issue(failure(result.errorCode.startsWith('CREDENTIAL_') ? 'AUTH' : 'IMG','upload','图片上传未完成',result.errorCode,'请检查图床设置和传输记录，确认远端状态后再试。'))
         return
       }
       let copied = false
@@ -1596,8 +1601,8 @@ export default class extends Plugin<InkChapterSettings> {
         ? 'GitHub 已有相同图片，已直接复用云端链接，无需重复上传（0 次上传）'
         : '已上传新图片（1 次上传）'
       feedback.success(`墨章：${action}${copied ? '，URL 已复制' : ''}：${result.url}`)
-    } catch { feedback.error('图片上传未完成，请检查传输记录') }
-    finally { feedback.close() }
+    } catch (error) { feedback.issue(failure('IMG','upload','上传结果未确认',error,'请核对传输记录和远端文件。')) }
+    finally { signal.removeEventListener('abort',cancelling); feedback.close() }
   }
 
   /**
@@ -1713,7 +1718,12 @@ export default class extends Plugin<InkChapterSettings> {
       } else return service.revalidate()
       return true
     }
-    const interaction = this.interaction = new ProtectionInteraction(recheck,()=>this.recoveryView?.update())
+    const interaction = this.interaction = new ProtectionInteraction(recheck, () => {
+      if (!interaction.available) this.hints?.clear()
+      this.tasks.foreground(interaction.available)
+      this.recoveryView?.update()
+    })
+    this.tasks.foreground(interaction.available)
     this.register(this.app.workspace.on('file:will-open' as never, interaction.suspend as never))
     this.register(this.app.workspace.on('file:open' as never, interaction.resume as never))
     this.recoveryView = new DocumentRecoveryView(service,this.tasks,
@@ -1727,6 +1737,7 @@ export default class extends Plugin<InkChapterSettings> {
     if (this.protection) this.protection.bind(file,markdown)
     else this.sourceDisk.open(file,markdown)
   }
+  private hints?: ReturnType<typeof installHints>
   private tasks = new TaskStatus()
   private sourceDisposed = false
   private readonly composingTargets = new Map<EventTarget, { root: Element | null; key: string | null }>()
@@ -1769,6 +1780,9 @@ export default class extends Plugin<InkChapterSettings> {
   }
 
   private invalidateSource(): void {
+    this.hints?.clear()
+    dismissDialog()
+    this.tasks.documentChanged()
     this.protection?.detach()
     this.sourcePath = undefined
     this.sourceGeneration++
@@ -1804,7 +1818,7 @@ export default class extends Plugin<InkChapterSettings> {
     const bound = this.readDocumentBinding()
     if (action !== 'recovery' && !this.sourceDisk.allows(bound.editorPath ?? bound.activePath, lease.markdown)) {
       emitRuntimeAudit('SOURCE_DISK_CONFLICT', { action, decision: 'REFUSE_WRITE' })
-      Notice.warning('墨章：磁盘版本已变化或无法核实，已跳过本次插件写入。请核对外部更改。')
+      this.tasks.warning('墨章：磁盘版本已变化或无法核实，已跳过本次插件写入。请核对外部更改。')
       throw Error('SOURCE_DISK_CONFLICT')
     }
     commitSource(lease, action, next, {
@@ -2019,37 +2033,37 @@ export default class extends Plugin<InkChapterSettings> {
   /** R08 — uniform feedback for the six number-persistence commands. */
   private reportNumberingResult(result: NumberingSyncResult): void {
     if (result.status === 'APPLIED') {
-      Notice.info(`墨章：${result.detail ?? '编号已写入源码'}`)
+      this.tasks.info(`墨章：${result.detail ?? '编号已写入源码'}`)
       return
     }
     if (result.status === 'UNCHANGED') {
-      Notice.info('墨章：编号已是最新，无需修改')
+      this.tasks.info('墨章：编号已是最新，无需修改')
       return
     }
     if (result.status === 'SKIPPED') {
       const detail = (result.detail ?? '').replace(/^[A-Z_]+:/, '')
-      Notice.info(`墨章：${detail || '已跳过'}`)
+      this.tasks.info(`墨章：${detail || '已跳过'}`)
       return
     }
-    Notice.error(`墨章：${(result.detail ?? '').replace(/^[A-Z_]+:/, '') || '编号同步失败'}`)
+    this.tasks.error(`墨章：${(result.detail ?? '').replace(/^[A-Z_]+:/, '') || '编号同步失败'}`)
   }
 
   /** R10 — uniform feedback for the object caption/number commands. */
   private reportObjectNumberingResult(result: ObjectNumberSyncResult): void {
     if (result.status === 'APPLIED') {
-      Notice.info(`墨章：${result.detail ?? '图/表/代码/公式编号已写入源码'}`)
+      this.tasks.info(`墨章：${result.detail ?? '图/表/代码/公式编号已写入源码'}`)
       return
     }
     if (result.status === 'UNCHANGED') {
-      Notice.info('墨章：图表与代码编号已是最新，无需修改')
+      this.tasks.info('墨章：图表与代码编号已是最新，无需修改')
       return
     }
     if (result.status === 'SKIPPED') {
       const detail = (result.detail ?? '').replace(/^[A-Z_]+:/, '')
-      Notice.info(`墨章：${detail || '已跳过'}`)
+      this.tasks.info(`墨章：${detail || '已跳过'}`)
       return
     }
-    Notice.error(`墨章：${(result.detail ?? '').replace(/^[A-Z_]+:/, '') || '对象编号同步失败'}`)
+    this.tasks.error(`墨章：${(result.detail ?? '').replace(/^[A-Z_]+:/, '') || '对象编号同步失败'}`)
   }
 
   /**
@@ -2059,27 +2073,27 @@ export default class extends Plugin<InkChapterSettings> {
    */
   private exportNumberedDocx(): void {
     const service = this.objectNumberingPersistence
-    if (!service) { Notice.error('墨章：对象编号持久化服务未初始化'); return }
+    if (!service) { this.tasks.error('墨章：对象编号持久化服务未初始化'); return }
     try {
       this.assertDocumentBinding('exportNumberedDocx')
     } catch {
-      Notice.error('墨章：当前文档与编辑器不一致，已取消导出。')
+      this.tasks.error('墨章：当前文档与编辑器不一致，已取消导出。')
       return
     }
     const active = this.app.workspace.activeFile
-    if (!active) { Notice.error('墨章：未找到当前文档路径'); return }
+    if (!active) { this.tasks.error('墨章：未找到当前文档路径'); return }
     const exported = service.exportNumberedMarkdown()
     if (!exported.ok || !exported.fileName) {
-      Notice.error(`墨章：${exported.detail ?? '导出编号副本失败'}`)
+      this.tasks.error(`墨章：${exported.detail ?? '导出编号副本失败'}`)
       return
     }
     const pandoc = resolvePandocExecutable()
     if (!pandoc) {
-      Notice.error('墨章：未找到 Pandoc。请安装 Pandoc（≥2.0），或设置 PANDOC_PATH 指向 pandoc 可执行文件。')
+      this.tasks.error('墨章：未找到 Pandoc。请安装 Pandoc（≥2.0），或设置 PANDOC_PATH 指向 pandoc 可执行文件。')
       return
     }
     const dir = path.dirname(active)
-    if (exported.markdown == null) { Notice.error('墨章：没有可供导出的编号副本'); return }
+    if (exported.markdown == null) { this.tasks.error('墨章：没有可供导出的编号副本'); return }
     // Pipe the in-memory copy both ways. Pandoc never receives a user output path.
     const feedback = this.tasks.begin('导出带编号的 Word')
     let outputName: string
@@ -2097,7 +2111,7 @@ export default class extends Plugin<InkChapterSettings> {
       }, this.exportImageOptions(file, lease.markdown))
       if (!this.isCurrentSource(lease)) throw Error('文档已变化，已取消导出')
       outputName = writeNumberedCopy(dir, exported.fileName.replace(/\.numbered\.md$/i, '.numbered.docx'), data)
-    } catch (e) { feedback.error('墨章：DOCX 导出失败：' + String(e).slice(-320)); return }
+    } catch (e) { feedback.issue(failure('EXP','DOCX','编号 Word 导出未完成',e,'请核对文档、图片及目标目录后重试。')); return }
     emitRuntimeAudit('OBJECT-DOCX-EXPORT', {
       fileName: outputName,
       pandoc,
@@ -2280,7 +2294,7 @@ export default class extends Plugin<InkChapterSettings> {
             if (objectApplied) objects?.markCommitted(next)
             this.documentUtilities?.requestDiagnosticsRefresh?.('COMBINED_SAVE_VERIFIED')
           }
-          if (applied && status === 'DISK_UNCONFIRMED' && sameDocument() && this.isCurrentSource(saved)) Notice.warning('墨章：编号已写入编辑器，尚未确认磁盘内容，请检查保存状态。')
+          if (applied && status === 'DISK_UNCONFIRMED' && sameDocument() && this.isCurrentSource(saved)) this.tasks.warning('墨章：编号已写入编辑器，尚未确认磁盘内容，请检查保存状态。')
         })
       } else emitRuntimeAudit('COMBINED-SAVE-DISK', { status: 'UNBOUND', observation })
       if (!applied) return
@@ -2389,6 +2403,8 @@ export default class extends Plugin<InkChapterSettings> {
     this.register(() => pluginSettings.dispose())
     this.settings.setDefault(DEFAULT_SETTINGS)
     this.startProtection()
+    this.hints = installHints()
+    bindForeground(() => !!this.interaction?.available && !this.sourceDisposed && !this.composing)
     rememberDisk()
     console.log('[InkChapter] settings registered')
 
@@ -2516,7 +2532,12 @@ export default class extends Plugin<InkChapterSettings> {
       },
       pickDirectory: (description, initialDirectory) => pickFolderNative({ description, initialDirectory }),
       confirm: message => window.confirm(message),
-      notify: (message, kind) => this.tasks.report(message, kind),
+      begin: () => this.tasks.begin('正在预检项目图库','window'),
+      notify: (message, kind) => {
+        const status = this.tasks.begin('项目图库','window')
+        if (kind === 'error') status.issue({ domain:'LIB', stage:'migration', title:'项目图库需要处理', explanation:message, action:'请核对项目、备份和引用状态。', persistent:true, scope:'window' })
+        else status.info(message)
+      },
       openDocuments: () => collectOpenDocumentSnapshot(this.app.workspace as unknown),
       protectedDocument: file => this.sourceDisposed || this.protection?.hasRecovery(file) !== false,
     })
@@ -2544,6 +2565,8 @@ export default class extends Plugin<InkChapterSettings> {
       this.applyAcademicProfile()
     }))
     } catch { /* fail-open */ }
+    const ribbonWasHidden = document.body.classList.contains(INKCHAPTER_RIBBON_HIDDEN_CLASS)
+    this.register(() => applyRibbonHiddenClass(document.body,ribbonWasHidden))
     this.applyRibbonVisibility()
     this.emitResponsiveHeartbeats()
 
@@ -2654,6 +2677,7 @@ export default class extends Plugin<InkChapterSettings> {
     }
 
     const ctx: ServiceContext = {
+      notify: message => this.tasks.info(message),
       settings: this.settings,
       vaultRoot,
       storageRoot,
@@ -2733,7 +2757,7 @@ export default class extends Plugin<InkChapterSettings> {
       console.log('[InkChapter] service created')
     } catch (e) {
       console.error('[InkChapter] 标题编号服务初始化失败，编号功能不可用', e)
-      Notice.error('墨章：标题编号服务初始化失败，编号功能暂不可用')
+      this.tasks.error('墨章：标题编号服务初始化失败，编号功能暂不可用')
     }
 
     // Navigation owns the native TOC lifecycle and must remain available even
@@ -2820,8 +2844,8 @@ export default class extends Plugin<InkChapterSettings> {
           } catch { return null }
         },
         notify: (kind, message) => {
-          if (kind === 'error') Notice.error(`墨章：${message}`)
-          else Notice.info(`墨章：${message}`)
+          if (kind === 'error') this.tasks.error(`墨章：${message}`)
+          else this.tasks.info(`墨章：${message}`)
         },
         onEditorEdit: (listener) => this.app.features.markdownEditor.on('edit' as never, listener as never),
         // ONE combined save transaction (see handlePersistenceSave).
@@ -2867,8 +2891,8 @@ export default class extends Plugin<InkChapterSettings> {
           } catch { return null }
         },
         notify: (kind, message) => {
-          if (kind === 'error') Notice.error(`墨章：${message}`)
-          else Notice.info(`墨章：${message}`)
+          if (kind === 'error') this.tasks.error(`墨章：${message}`)
+          else this.tasks.info(`墨章：${message}`)
         },
         onEditorEdit: (listener) => this.app.features.markdownEditor.on('edit' as never, listener as never),
         onDocumentSwitch: (listener) => {
@@ -2927,7 +2951,7 @@ export default class extends Plugin<InkChapterSettings> {
             const ref = imageAt(img,lease.markdown,file)
             const next = editImage(lease.markdown,ref,{alt:name})
             if (next !== lease.markdown) this.writeSource(next,'image',lease)
-          } catch (error) { Notice.error(`墨章：${(error as Error).message}`) }
+          } catch (error) { this.tasks.issue(failure('IMG','rename','图名未能更新',error,'请检查文档锁定状态并重新选择图片。')) }
         },
         // R61 — source caption names (table/code) come from the SAME object
         // plan that persists/adopts them; rendering and diagnostics never rely
@@ -3029,7 +3053,7 @@ export default class extends Plugin<InkChapterSettings> {
       this.register(this.app.workspace.on('active-leaf:change', () => typography.refresh()) as never)
       this.registerCommand({id:'inkchapter.document.typography',title:'墨章：文档排版',scope:'editor',callback:()=>typography.show()})
       this.register(bindWordLayout((editor as unknown as { export?: Parameters<typeof bindWordLayout>[0] }).export,
-        message => Notice.error(`墨章：${message}`),
+        message => this.tasks.error(`墨章：${message}`),
         () => wordImagePlan(editor.getMarkdown(), this.readDocumentBinding().editorPath ?? ''),
         () => ({typography:typography.forExport(),title:isTitle(),columns:resolveExportNumbers()?.columns})))
       this.register(bindPngCapture((editor as unknown as { export?: Parameters<typeof bindPngCapture>[0] }).export,
@@ -3051,7 +3075,7 @@ export default class extends Plugin<InkChapterSettings> {
           typography: typography.forExport(), title: isTitle() }
       }
       this.register(bindNumberedHtml((editor as unknown as { export?: Parameters<typeof bindNumberedHtml>[0] }).export,
-        resolveExportNumbers, message => Notice.error(`墨章：${message}`)))
+        resolveExportNumbers, message => this.tasks.error(message), () => this.tasks.begin('准备导出内容')))
       this.register(bindFormulaDocxExport((editor as unknown as { export?: Parameters<typeof bindFormulaDocxExport>[0] }).export, () => {
         this.assertDocumentBinding('formula-docx-export')
         return this.captionService?.formulaDocxExportPlans() ?? []
@@ -3138,10 +3162,10 @@ export default class extends Plugin<InkChapterSettings> {
           const text = copyNumberedMarkdown(document,
             () => service.materializeNumberedMarkdown(editor.getMarkdown()).objectPlan.nextMarkdown,
             contentBlockClipboard.readCodeSource, html => op.getMarkdownSourceFrom(op.prepMarkHtml(html, editor).html()))
-          if (!text) { Notice.warning('墨章：未能读取正文选区'); return }
+          if (!text) { this.tasks.warning('墨章：未能读取正文选区'); return }
           const copied = await contentBlockClipboard.copyText(text)
-          if (!copied.ok) Notice.error('墨章：复制失败，请检查剪贴板')
-        } catch { Notice.error('墨章：无法复制当前选区') }
+          if (!copied.ok) this.tasks.error('墨章：复制失败，请检查剪贴板')
+        } catch { this.tasks.error('墨章：无法复制当前选区') }
       },
     })
 
@@ -3582,7 +3606,7 @@ export default class extends Plugin<InkChapterSettings> {
               }
             },
             notice: (message) => {
-              try { Notice.info(message) } catch { /* fail-open */ }
+              try { this.tasks.info(message) } catch { /* fail-open */ }
             },
           },
         },
@@ -4534,7 +4558,7 @@ export default class extends Plugin<InkChapterSettings> {
           }
         },
         notice: (message) => {
-          try { Notice.info(message) } catch { /* fail-open */ }
+          try { this.tasks.info(message) } catch { /* fail-open */ }
         },
         onInvariant: (event, payload) => {
           emitRuntimeAudit(event, payload)
@@ -4654,9 +4678,9 @@ export default class extends Plugin<InkChapterSettings> {
           }
         },
         notify: (message, level) => {
-          if (level === 'error') Notice.error(message)
-          else if (level === 'warning') Notice.warning(message)
-          else Notice.info(message)
+          if (level === 'error') this.tasks.error(message)
+          else if (level === 'warning') this.tasks.warning(message)
+          else this.tasks.info(message)
         },
         onDragOutObserved: ({ path: draggedPath, isDirectory }) => {
           if (isDirectory) return
@@ -4716,7 +4740,7 @@ export default class extends Plugin<InkChapterSettings> {
               const now = Date.now()
               if (now - lastDragOutNoticeAt < 4000) return
               lastDragOutNoticeAt = now
-              Notice.warning(text)
+              this.tasks.warning(text)
             }
             emitRuntimeAudit('INKCHAPTER-FILE-DRAG-OUT-INSPECT', {
               phase: 'sync',
@@ -4989,19 +5013,19 @@ export default class extends Plugin<InkChapterSettings> {
     // Register settings tab
     if (this.numberingService) {
       try {
-        this.registerSettingTab(
-          new HeadingNumberingSettingTab(this.settings, this.numberingService, this.captionService, this.numberingPersistence, this.objectNumberingPersistence),
-        )
+        const tab = new HeadingNumberingSettingTab(this.settings, this.numberingService, this.captionService, this.numberingPersistence, this.objectNumberingPersistence, this.tasks)
+        this.registerSettingTab(tab)
+        this.register(() => { tab.onhide(); tab.containerEl.remove() })
         console.log('[InkChapter] settings tab registered')
       } catch (e) {
         console.error('[InkChapter] 设置页面注册失败', e)
-        Notice.error('墨章：设置页面加载失败，但插件主体仍可用')
+        this.tasks.error('墨章：设置页面加载失败，但插件主体仍可用')
       }
     }
 
     // Register 界面 / 文件夹树 settings tab (independent of the numbering service)
     try {
-      this.registerSettingTab(new InkChapterUiSettingTab({
+      const uiTab = new InkChapterUiSettingTab({
         read: () => this.readUiSettings(),
         write: (next) => {
           this.settings.set('ui' as keyof InkChapterSettings, next as never)
@@ -5009,7 +5033,9 @@ export default class extends Plugin<InkChapterSettings> {
           this.applyAcademicProfile()
           this.documentUtilities?.refreshContentBlockToolbar()
         },
-      }))
+      })
+      this.registerSettingTab(uiTab)
+      this.register(() => uiTab.containerEl.remove())
       console.log('[InkChapter] ui settings tab registered')
     } catch (e) {
       console.error('[InkChapter] 界面设置页注册失败', e)
@@ -5029,8 +5055,8 @@ export default class extends Plugin<InkChapterSettings> {
         pickDirectory: (initialDirectory) => pickFolderNative({ initialDirectory }),
         confirm: (message) => window.confirm(message),
         notify: (message, kind) => {
-          if (kind === 'error') Notice.error(message)
-          else Notice.info(message)
+          if (kind === 'error') this.tasks.error(message)
+          else this.tasks.info(message)
         },
         getDataPath: () => this.imageDataBaseDir,
         inspectUsage: async (target) => {
@@ -5100,7 +5126,7 @@ export default class extends Plugin<InkChapterSettings> {
       })
       this.registerSettingTab(imageTab)
       this.imageSettingsTab = imageTab
-      this.register(() => { this.imageSettingsTab = undefined })
+      this.register(() => { imageTab.onhide(); imageTab.containerEl.remove(); this.imageSettingsTab = undefined })
       console.log('[InkChapter] image settings tab registered')
     } catch (e) {
       console.error('[InkChapter] 图片设置页注册失败', e)
@@ -5171,7 +5197,7 @@ export default class extends Plugin<InkChapterSettings> {
         if (!await this.refreshImageTransfer(current) || imageInsertionPoint(md, paragraph) !== offset)
           throw Error('文档或图片设置已变化，已取消插入')
         this.writeSource(result,'image',lease)
-      }, message => Notice.error(`墨章：${message}`)))
+      }, message => this.tasks.error(`墨章：${message}`)))
       // V5.0 — 逐文档插入策略：只有当前文档/文件夹显式开启 autoUpload /
       // autoLocalizeOnInsert 时才接管；默认 NONE，Typora 原生六种插入语义不变。
       this.imageInsertionController = new ImageInsertionController({
@@ -5237,8 +5263,8 @@ export default class extends Plugin<InkChapterSettings> {
           return result.changed
         },
         notify: (message, kind) => {
-          if (kind === 'error') Notice.error(message)
-          else Notice.info(message)
+          if (kind === 'error') this.tasks.error(message)
+          else this.tasks.info(message)
         },
       })
       this.register(() => this.imageInsertionController?.dispose())
@@ -5269,9 +5295,9 @@ export default class extends Plugin<InkChapterSettings> {
             : 'image.github.default',
         }).then(result => {
           if (result === 'migrated') {
-            Notice.info('墨章：已将旧版 PicGo 明文 Token 迁移到本机安全存储')
+            this.tasks.info('墨章：已将旧版 PicGo 明文 Token 迁移到本机安全存储')
           } else if (result === 'removed-without-store') {
-            Notice.error('墨章：安全存储不可用，已从 PicGo 配置移除明文 Token；请重新保存 Token')
+            this.tasks.error('墨章：安全存储不可用，已从 PicGo 配置移除明文 Token；请重新保存 Token')
           }
         }).catch(() => undefined)
       }
@@ -5279,7 +5305,7 @@ export default class extends Plugin<InkChapterSettings> {
       // 「上传图片 + 上传服务 none」在启动时提示一次；不修改 Typora 首选项。
       if (imageSettings.enabled) {
         void this.imageUploadService.inspectInsertModeConflict().then(conflict => {
-          if (conflict.hasConflict) Notice.info(`墨章：${conflict.message}`)
+          if (conflict.hasConflict) this.tasks.info(`墨章：${conflict.message}`)
         }).catch(() => undefined)
       }
     } catch (e) {
@@ -5290,7 +5316,7 @@ export default class extends Plugin<InkChapterSettings> {
     try {
       const image = resolveImageSettings(this.settings.get('image' as keyof InkChapterSettings) as never)
       if (image.enabled && !image.initialized) {
-        Notice.info('墨章：图片管理尚未初始化，请在「设置 → 墨章 · 图片」中完成初始化')
+        this.tasks.info('墨章：图片管理尚未初始化，请在「设置 → 墨章 · 图片」中完成初始化')
       }
     } catch { /* fail-open */ }
 
@@ -5301,7 +5327,7 @@ export default class extends Plugin<InkChapterSettings> {
         callback: () => this.convertImages(action) })
     }
     this.registerCommand({ id: 'inkchapter.image.cancel-conversion', title: '墨章：取消图片转换', scope: 'editor',
-      callback: () => { if (this.imageConversion) this.imageConversion.abort(); else Notice.info('墨章：没有进行中的图片转换') } })
+      callback: () => { if (this.imageConversion) this.imageConversion.abort(); else this.tasks.info('墨章：没有进行中的图片转换') } })
     this.registerCommand({
       id: 'inkchapter.image.migrate-project-gallery',
       title: '墨章：整项目图库迁移…',
@@ -5327,7 +5353,7 @@ export default class extends Plugin<InkChapterSettings> {
       id: 'inkchapter.check-status',
       title: '检查插件状态',
       scope: 'global',
-      callback: () => Notice.info('墨章 InkChapter 已正常加载'),
+      callback: () => this.tasks.info('墨章 InkChapter 已正常加载'),
     })
 
     this.registerImageUploadCommands()
@@ -5366,9 +5392,10 @@ export default class extends Plugin<InkChapterSettings> {
       title: '墨章：图片图库中心',
       scope: 'global',
       callback: () => {
+        const task = this.tasks.begin('读取图库中心')
         void this.buildImageLibraryCenter().then(views => {
           if (views.length === 0) {
-            Notice.info('墨章：图片管理尚未启用或未初始化，请先在「设置 → 墨章 · 图片」完成初始化。')
+            task.info('墨章：图片管理尚未启用或未初始化，请先在「设置 → 墨章 · 图片」完成初始化。')
             return
           }
           const summary = views
@@ -5376,8 +5403,8 @@ export default class extends Plugin<InkChapterSettings> {
             .join('；')
           const diagnostics = views.find(view => view.id === 'tasks-diagnostics')
           const conflict = diagnostics?.rows.find(row => row.status === 'failed' && row.primary.includes('上传图片'))
-          Notice.info(`墨章图库中心 — ${summary}${conflict ? `。${conflict.primary}` : ''}`)
-        }).catch(() => { Notice.error('墨章：图库中心读取失败，编辑与文件不受影响。') })
+          task.info(`墨章图库中心 — ${summary}${conflict ? `。${conflict.primary}` : ''}`)
+        }).catch(error => task.issue(failure('LIB','read','图库中心读取失败',error,'请检查图库目录和权限。')))
       },
     })
 
@@ -5394,7 +5421,7 @@ export default class extends Plugin<InkChapterSettings> {
         const stats = invariant
           ? `拖入 ${invariant.externalDropCount} 次 / 复制 ${invariant.copiedCount} 个 / 失败 ${invariant.failedCount} 个`
           : '适配器未就绪'
-        Notice.info(
+        this.tasks.info(
           `文件树拖放：原生拖出=${dragOut}，Electron IPC=${ipc}；${stats}。目标端默认复制，Shift 拖放由系统判定为移动。`,
         )
       },
@@ -5426,7 +5453,7 @@ export default class extends Plugin<InkChapterSettings> {
         const scopes = this.numberingService?.getScopeStore()
         const mode = scopes?.globalDefault?.headingStructureMode
           ?? (scopes?.globalDefault?.showLevelOneNumber ? 'loose' : 'strict')
-        Notice.info(`标题结构：${mode === 'strict' ? '严格模式' : '宽松模式'}`)
+        this.tasks.info(`标题结构：${mode === 'strict' ? '严格模式' : '宽松模式'}`)
       },
     })
 
@@ -5440,7 +5467,7 @@ export default class extends Plugin<InkChapterSettings> {
         const scopes = this.numberingService?.getScopeStore()
         const mode = scopes?.globalDefault?.headingStructureMode
           ?? (scopes?.globalDefault?.showLevelOneNumber ? 'loose' : 'strict')
-        Notice.info(`标题结构：${mode === 'strict' ? '严格模式' : '宽松模式'}`)
+        this.tasks.info(`标题结构：${mode === 'strict' ? '严格模式' : '宽松模式'}`)
       },
     })
 
@@ -5485,7 +5512,7 @@ export default class extends Plugin<InkChapterSettings> {
       scope: 'editor',
       callback: () => {
         const ok = this.numberingService?.forceIndentCurrentParagraph('force-indent')
-        Notice.info(ok ? '已强制首行缩进当前段落' : '当前段落不支持强制缩进')
+        this.tasks.info(ok ? '已强制首行缩进当前段落' : '当前段落不支持强制缩进')
       },
     })
 
@@ -5496,7 +5523,7 @@ export default class extends Plugin<InkChapterSettings> {
       scope: 'editor',
       callback: () => {
         const ok = this.numberingService?.forceIndentCurrentParagraph('force-flush')
-        Notice.info(ok ? '已强制顶格当前段落' : '当前段落不支持此操作')
+        this.tasks.info(ok ? '已强制顶格当前段落' : '当前段落不支持此操作')
       },
     })
 
@@ -5507,7 +5534,7 @@ export default class extends Plugin<InkChapterSettings> {
       scope: 'editor',
       callback: () => {
         const ok = this.numberingService?.forceIndentCurrentParagraph('auto')
-        Notice.info(ok ? '已恢复自动缩进' : '当前段落不支持此操作')
+        this.tasks.info(ok ? '已恢复自动缩进' : '当前段落不支持此操作')
       },
     })
 
@@ -5558,7 +5585,7 @@ export default class extends Plugin<InkChapterSettings> {
       scope: 'editor',
       callback: () => {
         this.numberingService?.clearDocumentOverrides()
-        Notice.info('已清除当前文档所有标题编号覆盖')
+        this.tasks.info('已清除当前文档所有标题编号覆盖')
       },
     })
 
@@ -5570,7 +5597,7 @@ export default class extends Plugin<InkChapterSettings> {
       scope: 'editor',
       callback: () => {
         const service = this.numberingPersistence
-        if (!service) { Notice.error('墨章：编号持久化服务未初始化'); return }
+        if (!service) { this.tasks.error('墨章：编号持久化服务未初始化'); return }
         this.reportNumberingResult(service.writeNumbersToSource())
       },
     })
@@ -5581,7 +5608,7 @@ export default class extends Plugin<InkChapterSettings> {
       scope: 'editor',
       callback: () => {
         const service = this.numberingPersistence
-        if (!service) { Notice.error('墨章：编号持久化服务未初始化'); return }
+        if (!service) { this.tasks.error('墨章：编号持久化服务未初始化'); return }
         this.reportNumberingResult(service.fillMissingNumbers())
       },
     })
@@ -5592,7 +5619,7 @@ export default class extends Plugin<InkChapterSettings> {
       scope: 'editor',
       callback: () => {
         const service = this.numberingPersistence
-        if (!service) { Notice.error('墨章：编号持久化服务未初始化'); return }
+        if (!service) { this.tasks.error('墨章：编号持久化服务未初始化'); return }
         this.reportNumberingResult(service.adoptExistingNumbers())
       },
     })
@@ -5603,7 +5630,7 @@ export default class extends Plugin<InkChapterSettings> {
       scope: 'editor',
       callback: () => {
         const service = this.numberingPersistence
-        if (!service) { Notice.error('墨章：编号持久化服务未初始化'); return }
+        if (!service) { this.tasks.error('墨章：编号持久化服务未初始化'); return }
         this.reportNumberingResult(service.resynchronizeAll())
       },
     })
@@ -5614,7 +5641,7 @@ export default class extends Plugin<InkChapterSettings> {
       scope: 'editor',
       callback: () => {
         const service = this.numberingPersistence
-        if (!service) { Notice.error('墨章：编号持久化服务未初始化'); return }
+        if (!service) { this.tasks.error('墨章：编号持久化服务未初始化'); return }
         this.reportNumberingResult(service.removeManagedNumbers())
       },
     })
@@ -5630,25 +5657,25 @@ export default class extends Plugin<InkChapterSettings> {
         const node = selection?.rangeCount ? selection.getRangeAt(0).startContainer : null
         const element = node == null ? null : node instanceof Element ? node : node.parentElement
         const heading = element?.closest('h1, h2, h3, h4, h5, h6') ?? null
-        if (!heading) { Notice.info('请将光标置于标题中'); return }
+        if (!heading) { this.tasks.info('请将光标置于标题中'); return }
         const rawLine = heading.getAttribute('data-line')
         const line = rawLine != null && Number.isInteger(Number(rawLine)) ? Number(rawLine) + 1 : 0
-        if (!line) { Notice.info('无法定位当前标题的源码行'); return }
+        if (!line) { this.tasks.info('无法定位当前标题的源码行'); return }
         const service = this.numberingPersistence
-        if (!service) { Notice.error('墨章：编号持久化服务未初始化'); return }
+        if (!service) { this.tasks.error('墨章：编号持久化服务未初始化'); return }
         try {
           this.assertDocumentBinding('clearCurrentHeadingManualNumber')
         } catch {
-          Notice.error('墨章：当前文档与编辑器不一致，已取消清除。')
+          this.tasks.error('墨章：当前文档与编辑器不一致，已取消清除。')
           return
         }
         const result = service.clearHeadingManualNumberAtLine(line, heading.textContent ?? '')
         if (result.status === 'APPLIED') {
-          Notice.info('已清除当前标题的手工编号')
+          this.tasks.info('已清除当前标题的手工编号')
           this.numberingService?.reconcileAfterSourceWrite()
           this.documentUtilities?.requestDiagnosticsRefresh?.('MANUAL_NUMBER_CLEARED')
         } else {
-          Notice.info(result.detail ?? '当前标题没有可安全清除的编号')
+          this.tasks.info(result.detail ?? '当前标题没有可安全清除的编号')
         }
       },
     })
@@ -5659,9 +5686,9 @@ export default class extends Plugin<InkChapterSettings> {
       scope: 'editor',
       callback: () => {
         const service = this.numberingPersistence
-        if (!service) { Notice.error('墨章：编号持久化服务未初始化'); return }
+        if (!service) { this.tasks.error('墨章：编号持久化服务未初始化'); return }
         const report = service.checkConflicts()
-        if (!report) { Notice.error('墨章：无法读取当前文档'); return }
+        if (!report) { this.tasks.error('墨章：无法读取当前文档'); return }
         console.table(report.issues.map(i => ({
           line: `L${i.line}`,
           code: i.code,
@@ -5669,8 +5696,8 @@ export default class extends Plugin<InkChapterSettings> {
           message: i.message,
           fix: i.fix,
         })))
-        if (report.hasConflict) Notice.info(`墨章：${formatNumberingConflictSummary(report)}`)
-        else Notice.info('墨章：未发现编号冲突')
+        if (report.hasConflict) this.tasks.info(`墨章：${formatNumberingConflictSummary(report)}`)
+        else this.tasks.info('墨章：未发现编号冲突')
       },
     })
 
@@ -5714,7 +5741,7 @@ export default class extends Plugin<InkChapterSettings> {
       scope: 'editor',
       callback: () => {
         const service = this.objectNumberingPersistence ?? this.numberingPersistence
-        if (!service) { Notice.error('墨章：编号持久化服务未初始化'); return }
+        if (!service) { this.tasks.error('墨章：编号持久化服务未初始化'); return }
         const feedback = this.tasks.begin('导出带编号的 Markdown')
         try {
           const result = service.exportNumberedMarkdown()
@@ -5741,7 +5768,7 @@ export default class extends Plugin<InkChapterSettings> {
       scope: 'editor',
       callback: () => {
         const service = this.objectNumberingPersistence
-        if (!service) { Notice.error('墨章：对象编号持久化服务未初始化'); return }
+        if (!service) { this.tasks.error('墨章：对象编号持久化服务未初始化'); return }
         this.reportObjectNumberingResult(service.writeObjectNumbersToSource())
       },
     })
@@ -5752,7 +5779,7 @@ export default class extends Plugin<InkChapterSettings> {
       scope: 'editor',
       callback: () => {
         const service = this.objectNumberingPersistence
-        if (!service) { Notice.error('墨章：对象编号持久化服务未初始化'); return }
+        if (!service) { this.tasks.error('墨章：对象编号持久化服务未初始化'); return }
         this.reportObjectNumberingResult(service.adoptExistingCaptions())
       },
     })
@@ -5763,7 +5790,7 @@ export default class extends Plugin<InkChapterSettings> {
       scope: 'editor',
       callback: () => {
         const service = this.objectNumberingPersistence
-        if (!service) { Notice.error('墨章：对象编号持久化服务未初始化'); return }
+        if (!service) { this.tasks.error('墨章：对象编号持久化服务未初始化'); return }
         this.reportObjectNumberingResult(service.resynchronizeAll())
       },
     })
@@ -5774,7 +5801,7 @@ export default class extends Plugin<InkChapterSettings> {
       scope: 'editor',
       callback: () => {
         const service = this.objectNumberingPersistence
-        if (!service) { Notice.error('墨章：对象编号持久化服务未初始化'); return }
+        if (!service) { this.tasks.error('墨章：对象编号持久化服务未初始化'); return }
         this.reportObjectNumberingResult(service.removeManagedCaptions())
       },
     })
@@ -5785,9 +5812,9 @@ export default class extends Plugin<InkChapterSettings> {
       scope: 'editor',
       callback: () => {
         const service = this.objectNumberingPersistence
-        if (!service) { Notice.error('墨章：对象编号持久化服务未初始化'); return }
+        if (!service) { this.tasks.error('墨章：对象编号持久化服务未初始化'); return }
         const plan = service.checkConflicts()
-        if (!plan) { Notice.error('墨章：无法读取当前文档'); return }
+        if (!plan) { this.tasks.error('墨章：无法读取当前文档'); return }
         const issues = plan.objects.filter(o => o.chapterMismatch || o.duplicateCaptionLines.length > 0)
         console.table(issues.map(o => ({
           kind: o.kind,
@@ -5796,8 +5823,8 @@ export default class extends Plugin<InkChapterSettings> {
           actual: o.detectedNumber,
           duplicateCaptions: o.duplicateCaptionLines.length,
         })))
-        if (issues.length > 0) Notice.info(`墨章：发现 ${issues.length} 个图表与代码编号问题`)
-        else Notice.info('墨章：未发现图表与代码编号冲突')
+        if (issues.length > 0) this.tasks.info(`墨章：发现 ${issues.length} 个图表与代码编号问题`)
+        else this.tasks.info('墨章：未发现图表与代码编号冲突')
       },
     })
 
@@ -5807,7 +5834,7 @@ export default class extends Plugin<InkChapterSettings> {
       scope: 'editor',
       callback: () => {
         const service = this.objectNumberingPersistence
-        if (!service) { Notice.error('墨章：对象编号持久化服务未初始化'); return }
+        if (!service) { this.tasks.error('墨章：对象编号持久化服务未初始化'); return }
         const feedback = this.tasks.begin('导出带编号的 Markdown')
         try {
           const result = service.exportNumberedMarkdown()
@@ -5837,7 +5864,7 @@ export default class extends Plugin<InkChapterSettings> {
         this.numberingService?.runOutlineProbe((log: string) => {
           console.log(log)
         })
-        Notice.info('大纲探针已运行，请查看左侧大纲前三项是否显示 [墨章探针N]')
+        this.tasks.info('大纲探针已运行，请查看左侧大纲前三项是否显示 [墨章探针N]')
       },
     })
 
@@ -5848,7 +5875,7 @@ export default class extends Plugin<InkChapterSettings> {
       scope: 'editor',
       callback: () => {
         this.numberingService?.dumpOutlineDOM()
-        Notice.info('大纲DOM诊断已输出到控制台，请打开开发者工具查看')
+        this.tasks.info('大纲DOM诊断已输出到控制台，请打开开发者工具查看')
       },
     })
 
@@ -5871,10 +5898,10 @@ export default class extends Plugin<InkChapterSettings> {
             `applied=${result.attributeApplied}`,
             `unmatched=${result.unmatchedCount}`,
           ].join(', ')
-          Notice.info(`大纲同步: ${msg}`)
+          this.tasks.info(`大纲同步: ${msg}`)
           isRuntimeAuditConsoleRequested() && console.log('[InkChapter:outline-sync]', msg)
         } else {
-          Notice.info('大纲同步失败：未找到大纲根节点')
+          this.tasks.info('大纲同步失败：未找到大纲根节点')
         }
       },
     })
@@ -5886,7 +5913,7 @@ export default class extends Plugin<InkChapterSettings> {
       scope: 'global',
       callback: () => {
         copyAuditEventsToClipboard()
-        Notice.info('诊断日志已复制到剪贴板或输出到控制台')
+        this.tasks.info('诊断日志已复制到剪贴板或输出到控制台')
       },
     })
     this.registerCommand({
@@ -5895,7 +5922,7 @@ export default class extends Plugin<InkChapterSettings> {
       scope: 'global',
       callback: () => {
         clearRuntimeAudit()
-        Notice.info('诊断日志已清空')
+        this.tasks.info('诊断日志已清空')
       },
     })
     this.registerCommand({
@@ -5905,7 +5932,7 @@ export default class extends Plugin<InkChapterSettings> {
       callback: () => {
         const json = getAuditEventsJSON()
         console.log('[InkChapter Snapshot]', json)
-        Notice.info(`快照已输出到控制台（${JSON.parse(json).length} 条事件）`)
+        this.tasks.info(`快照已输出到控制台（${JSON.parse(json).length} 条事件）`)
       },
     })
 
@@ -6152,6 +6179,8 @@ export default class extends Plugin<InkChapterSettings> {
     this.interaction?.dispose(); this.interaction = undefined
     this.protection?.dispose(); this.protection = undefined
     this.recoveryView?.dispose(); this.recoveryView = undefined
+    this.hints?.dispose(); this.hints = undefined
+    dismissDialog(); bindForeground()
     this.tasks.dispose()
     this.pendingSave = undefined
     this.cancelDiagnosticRefresh()

@@ -65,6 +65,7 @@ export function collectOpenDocumentSnapshot(workspace: unknown): OpenDocumentSna
 
 export interface ProjectMigrationControllerHost {
   pickDirectory(description: string, initialDirectory?: string): Promise<string | null>
+  begin?(): { progress(text:string):void; close():void }
   confirm(message: string): boolean
   notify(message: string, kind?: 'info' | 'error'): void
   backupRoot: string | null
@@ -136,6 +137,7 @@ export class ImageProjectMigrationController {
   async migrate(): Promise<ProjectMigrationRunResult> {
     if (this.running) return { status: 'blocked', reason: 'TASK_RUNNING' }
     this.running = true
+    let task: ReturnType<NonNullable<typeof this.host.begin>> | undefined
     try {
       if (!this.host.backupRoot) {
         this.host.notify('无法确定墨章私有备份目录，未执行项目迁移。', 'error')
@@ -152,6 +154,7 @@ export class ImageProjectMigrationController {
         return { status: 'blocked', reason: 'DIRECTORY_OUTSIDE_PROJECT' }
       }
       const targetDirectory = path.relative(projectRoot, targetRoot).replace(/\\/g, '/')
+      task = this.host.begin?.()
       const plan = await planProjectImageMigration({ projectRoot, assetRoot, targetDirectory })
       if (!plan.ok) {
         this.host.notify(`项目迁移预检未通过：${plan.problems.slice(0, 4).join('；') || '未知问题'}`, 'error')
@@ -162,6 +165,7 @@ export class ImageProjectMigrationController {
       if (!this.host.confirm(summary) || !this.documentsAreClosed(plan)) {
         return { status: 'cancelled', reason: 'USER_CANCELLED_OR_DOCUMENT_OPEN', plan }
       }
+      task?.progress('正在备份并迁移项目图库')
       const result = await executeProjectImageMigration(plan, {
         backupDir: this.host.backupRoot,
         isDocumentOpen: file => {
@@ -177,9 +181,10 @@ export class ImageProjectMigrationController {
       this.host.notify(`项目迁移完成：${plan.summary.documents} 篇文档、${plan.summary.references} 处引用。可使用“回滚上次项目图库迁移”恢复。`)
       return { status: 'applied', journalPath: result.journalPath, plan }
     } catch (error) {
-      this.host.notify(`项目迁移失败：${String(error).slice(-240)}`, 'error')
+      this.host.notify('项目迁移中断，请检查目录权限和备份记录。', 'error')
       return { status: 'failed', reason: String(error) }
     } finally {
+      task?.close()
       this.running = false
     }
   }

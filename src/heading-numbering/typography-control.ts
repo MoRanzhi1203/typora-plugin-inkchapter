@@ -1,3 +1,4 @@
+import { canOpenDialog } from '../utils/ui-interaction'
 import { academic, chineseSizes, documentCss, typography, type Typography } from './document-typography'
 
 const base = 'inkchapter.layout.typography'
@@ -77,10 +78,13 @@ export class TypographyControl {
     this.node.remove()
   }
   show() {
+    if (this.dialog?.open) { this.dialog.focus(); return }
+    if (!canOpenDialog()) return
     this.dialog?.remove()
     const key = this.key()
     const dialog = this.dialog = document.createElement('dialog')
     dialog.className = 'inkchapter-layout-dialog'
+    dialog.dataset.inkchapterUiRoot = 'true'
     dialog.innerHTML=`<form><h3>文档排版</h3>
       <label>Markdown 编辑样式<select name="editorMode"><option value="native">Typora 原生样式</option><option value="professional">墨章专业排版</option></select></label>
       <label>正式导出样式<select name="exportMode"><option value="inherit">跟随 Markdown 编辑样式</option><option value="native">Typora 原生样式</option><option value="professional">墨章专业排版</option></select></label>
@@ -199,7 +203,7 @@ export class TypographyControl {
     const buttons=form.querySelectorAll<HTMLButtonElement>('footer button')
     buttons[0].onclick=()=>dialog.close()
     buttons[1].onclick=()=>apply(true)
-    dialog.onclose=()=>dialog.remove()
+    dialog.onclose = () => { dialog.remove(); if (this.dialog === dialog) this.dialog = undefined }
     form.querySelector('table')!.innerHTML='<thead><tr><th>时间</th><th>数据</th></tr></thead><tbody><tr><td>周一</td><td>10.00</td></tr><tr><td>周二</td><td>12.50</td></tr></tbody>'
     document.body.append(dialog)
     form.dispatchEvent(new Event('input'))

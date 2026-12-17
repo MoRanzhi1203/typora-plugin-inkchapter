@@ -48,7 +48,8 @@ import { renderNumberingManagementCard } from './numbering-management-card'
 import type { NumberFormatSegment } from '../heading-numbering/heading-types'
 import { deepCloneSettings } from '../heading-numbering/heading-numbering-scope-store'
 import { resolveEffectiveParagraphIndent } from '../heading-numbering/paragraph-indent-manager'
-import { Notice } from '@typora-community-plugin/core'
+import { promptCaptionTitle } from '../heading-numbering/caption-dialog'
+import { dismissDialog, mountDialog, navigateMenu } from '../utils/ui-interaction'
 import type { CaptionService } from '../heading-numbering/caption-service'
 import { DEFAULT_CAPTION_SETTINGS, type CaptionSettings, type CaptionTargetType } from '../heading-numbering/caption-system'
 import {
@@ -364,6 +365,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
     private captionService?: CaptionService,
     private numberingPersistence?: NumberingPersistenceService,
     private objectNumberPersistence?: import('../heading-numbering/object-number-persistence-service').ObjectNumberPersistenceService,
+    private feedback?: { info(text:string):void; error(text:string):void },
   ) {
     super()
   }
@@ -441,6 +443,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
   }
 
   onhide(): void {
+    dismissDialog(this)
     this.closeMenu()
     this.cancelDrag()
     if (this.unsubSettings) {
@@ -523,7 +526,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
           this.emitDraftLifecycle(this.headingDraftLifecycleState, 'CONFLICTED')
           this.headingDraftLifecycleState = 'CONFLICTED'
         }
-        Notice.info('当前标题设置已被其它入口更新；你的未保存修改仍保留。')
+        this.feedback?.info('当前标题设置已被其它入口更新；你的未保存修改仍保留。')
       } else {
         // CLEAN / DIRTY-same → rebase the draft mode onto the newest saved state.
         const nextScopeMode = this.headingScope === 'document' ? this.readSavedDocumentScopeState() : (savedMode as DocumentHeadingScopeState)
@@ -588,6 +591,8 @@ export class HeadingNumberingSettingTab extends SettingTab {
    * Clears all document-specific state and re-renders for the new document.
    */
   private handleDocumentSwitch(): void {
+    this.closeMenu()
+    dismissDialog(this)
     this.cancelDrag('document-switch')
     // Clear all document-specific draft state — new document means new settings
     this.headingDraft = null
@@ -1041,7 +1046,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
     this.selectedCardIsPreset = true
     this.loadPresetForViewing(presetId)
     this.rerender()
-    Notice.info(
+    this.feedback?.info(
       targetScope === 'global'
         ? `预设已设为全局默认`
         : '预设已应用到当前文档',
@@ -1068,7 +1073,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
     this.selectedCardIsPreset = false
     this.initializeFormatEditor(format)
     this.rerender()
-    Notice.info(
+    this.feedback?.info(
       targetScope === 'global'
         ? `格式 "${format.name}" 已设为全局默认`
         : `格式 "${format.name}" 已应用到当前文档`,
@@ -1242,14 +1247,12 @@ export class HeadingNumberingSettingTab extends SettingTab {
   }
 
   /** Copy the currently viewed system preset as a new custom format. */
-  private copySystemPresetToCustom(): void {
+  private async copySystemPresetToCustom(): Promise<void> {
     if (this.selectedFormatType !== 'built-in' || !this.selectedFormatId || !this.headingDraft) return
     const presetMeta = PRESET_CARDS.find(c => c.key === this.selectedFormatId)
     const baseName = presetMeta ? `${presetMeta.name}（副本）` : '系统格式副本'
-    const newName = prompt('请输入新格式名称:', baseName)
+    const newName = await this.askName('请输入新格式名称:', baseName)
     if (!newName || !newName.trim()) return
-    const error = validateFormatName(newName.trim(), this.formatLibrary)
-    if (error) { Notice.info(error); return }
 
     const newFormat = createFormat(
       newName.trim(),
@@ -1264,7 +1267,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
     const newLib = addFormatToLibrary(this.formatLibrary, newFormat)
     this.numberingService.saveFormatLibrary(newLib)
     this.formatLibrary = newLib
-    Notice.info(`已复制为自定义格式 "${newFormat.name}"`)
+    this.feedback?.info(`已复制为自定义格式 "${newFormat.name}"`)
     // Switch to editing the new custom format
     this.initializeFormatEditor(newFormat)
     this.selectedCardKey = newFormat.id
@@ -1320,11 +1323,8 @@ export class HeadingNumberingSettingTab extends SettingTab {
   // ── Format library: create format dialog ─────────
 
   private showCreateFormatDialog(basePreset?: string): void {
-    // Remove any existing dialog
-    const existing = document.querySelector('.inkchapter-dialog-overlay')
-    if (existing) existing.remove()
-
-    const overlay = el('div', 'inkchapter-dialog-overlay')
+    const overlay = this.showModalOverlay()
+    if (!overlay) return
     const dialog = el('div', 'inkchapter-dialog', overlay)
     dialog.style.cssText = 'min-width:400px;'
 
@@ -1403,7 +1403,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
 
     const cancelBtn = el('button', 'inkchapter-btn', btnRow)
     cancelBtn.textContent = '取消'
-    cancelBtn.onclick = () => overlay.remove()
+    cancelBtn.onclick = () => dismissDialog(overlay,true)
 
     const createBtn = el('button', 'inkchapter-btn inkchapter-btn--primary', btnRow)
     createBtn.textContent = '创建'
@@ -1457,15 +1457,14 @@ export class HeadingNumberingSettingTab extends SettingTab {
       this.numberingService.saveFormatLibrary(newLib)
       this.formatLibrary = newLib
 
-      overlay.remove()
+      dismissDialog(overlay,true)
       // Start editing the new format
       this.startEditingFormat(newFormat)
-      Notice.info(`格式 "${name}" 已创建`)
+      this.feedback?.info(`格式 "${name}" 已创建`)
     }
 
-    document.body.appendChild(overlay)
     // Focus the name input
-    setTimeout(() => nameInput.focus(), 50)
+    nameInput.focus()
   }
 
   // ── Format library: save / save-as / rename / delete ─
@@ -1530,20 +1529,15 @@ export class HeadingNumberingSettingTab extends SettingTab {
     this.numberingService.notifyFormatLibraryChanged(formatId)
 
     if (!suppressToast) {
-      Notice.info(`格式 "${updated.name}" 已保存`)
+      this.feedback?.info(`格式 "${updated.name}" 已保存`)
     }
   }
 
-  private saveFormatAs(): void {
+  private async saveFormatAs(): Promise<void> {
     if (!this.formatDraft || !this.headingDraft) return
 
-    const newName = prompt('请输入新格式名称:', this.formatDraft.name + ' (副本)')
+    const newName = await this.askName('请输入新格式名称:', this.formatDraft.name + ' (副本)')
     if (!newName || !newName.trim()) return
-    const error = validateFormatName(newName.trim(), this.formatLibrary)
-    if (error) {
-      Notice.info(error)
-      return
-    }
 
     const newFormat = copyFormat(this.formatDraft, newName.trim())
     newFormat.settings = {
@@ -1556,19 +1550,14 @@ export class HeadingNumberingSettingTab extends SettingTab {
     const newLib = addFormatToLibrary(this.formatLibrary, newFormat)
     this.numberingService.saveFormatLibrary(newLib)
     this.formatLibrary = newLib
-    Notice.info(`格式已另存为 "${newFormat.name}"`)
+    this.feedback?.info(`格式已另存为 "${newFormat.name}"`)
   }
 
-  private saveCurrentAsFormat(): void {
+  private async saveCurrentAsFormat(): Promise<void> {
     if (!this.headingDraft) return
 
-    const newName = prompt('请输入新格式名称:', '我的自定义格式')
+    const newName = await this.askName('请输入新格式名称:', '我的自定义格式')
     if (!newName || !newName.trim()) return
-    const error = validateFormatName(newName.trim(), this.formatLibrary)
-    if (error) {
-      Notice.info(error)
-      return
-    }
 
     const newFormat = createFormat(
       newName.trim(),
@@ -1583,21 +1572,16 @@ export class HeadingNumberingSettingTab extends SettingTab {
     const newLib = addFormatToLibrary(this.formatLibrary, newFormat)
     this.numberingService.saveFormatLibrary(newLib)
     this.formatLibrary = newLib
-    Notice.info(`格式 "${newFormat.name}" 已创建`)
+    this.feedback?.info(`格式 "${newFormat.name}" 已创建`)
     // Start editing the new format
     this.startEditingFormat(newFormat)
   }
 
-  private renameCurrentFormat(): void {
+  private async renameCurrentFormat(): Promise<void> {
     if (!this.selectedFormatId || !this.formatDraft) return
 
-    const newName = prompt('请输入新名称:', this.formatDraft.name)
+    const newName = await this.askName('请输入新名称:', this.formatDraft.name)
     if (!newName || !newName.trim() || newName.trim() === this.formatDraft.name) return
-    const error = validateFormatName(newName.trim(), this.formatLibrary)
-    if (error) {
-      Notice.info(error)
-      return
-    }
 
     const renamed = renameFormat(this.formatDraft, newName.trim())
     const newLib = updateFormatInLibrary(this.formatLibrary, renamed)
@@ -1605,7 +1589,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
     this.formatLibrary = newLib
     this.formatDraft = renamed
     this.selectedFormatId = renamed.id
-    Notice.info(`格式已重命名为 "${renamed.name}"`)
+    this.feedback?.info(`格式已重命名为 "${renamed.name}"`)
     this.rerender()
   }
 
@@ -1650,37 +1634,27 @@ export class HeadingNumberingSettingTab extends SettingTab {
     this.rerender()
   }
 
-  private copyUserFormat(format: CustomNumberingFormat): void {
-    const newName = prompt('请输入副本名称:', format.name + ' (副本)')
+  private async copyUserFormat(format: CustomNumberingFormat): Promise<void> {
+    const newName = await this.askName('请输入副本名称:', format.name + ' (副本)')
     if (!newName || !newName.trim()) return
-    const error = validateFormatName(newName.trim(), this.formatLibrary)
-    if (error) {
-      Notice.info(error)
-      return
-    }
 
     const newFormat = copyFormat(format, newName.trim())
     const newLib = addFormatToLibrary(this.formatLibrary, newFormat)
     this.numberingService.saveFormatLibrary(newLib)
     this.formatLibrary = newLib
-    Notice.info(`格式已复制为 "${newFormat.name}"`)
+    this.feedback?.info(`格式已复制为 "${newFormat.name}"`)
     this.rerender()
   }
 
-  private renameUserFormat(format: CustomNumberingFormat): void {
-    const newName = prompt('请输入新名称:', format.name)
+  private async renameUserFormat(format: CustomNumberingFormat): Promise<void> {
+    const newName = await this.askName('请输入新名称:', format.name)
     if (!newName || !newName.trim() || newName.trim() === format.name) return
-    const error = validateFormatName(newName.trim(), this.formatLibrary)
-    if (error) {
-      Notice.info(error)
-      return
-    }
 
     const renamed = renameFormat(format, newName.trim())
     const newLib = updateFormatInLibrary(this.formatLibrary, renamed)
     this.numberingService.saveFormatLibrary(newLib)
     this.formatLibrary = newLib
-    Notice.info(`格式已重命名为 "${renamed.name}"`)
+    this.feedback?.info(`格式已重命名为 "${renamed.name}"`)
     this.rerender()
   }
 
@@ -1768,11 +1742,8 @@ export class HeadingNumberingSettingTab extends SettingTab {
     targetMode: 'custom' | 'inherit' = 'custom',
     onCommitted?: () => void,
   ): void {
-    // Remove existing dialog if any
-    const existing = document.querySelector('.inkchapter-dialog-overlay')
-    if (existing) existing.remove()
-
-    const overlay = el('div', 'inkchapter-dialog-overlay')
+    const overlay = this.showModalOverlay()
+    if (!overlay) return
     const dialog = el('div', 'inkchapter-dialog', overlay)
 
     const title = el('div', 'inkchapter-dialog-title', dialog)
@@ -1791,13 +1762,13 @@ export class HeadingNumberingSettingTab extends SettingTab {
     const cancelBtn = el('button', 'inkchapter-btn', btnRow)
     cancelBtn.textContent = '取消变更'
     cancelBtn.title = '不提交设置，保留当前草稿以便继续调整'
-    cancelBtn.onclick = () => overlay.remove()
+    cancelBtn.onclick = () => dismissDialog(overlay,true)
 
     const limitBtn = el('button', 'inkchapter-btn', btnRow)
     limitBtn.textContent = '仅限制后续'
     limitBtn.title = '保存范围，现有标题保持不变，后续操作最多创建对应级别'
     limitBtn.onclick = () => {
-      overlay.remove()
+      dismissDialog(overlay,true)
       if (targetMode === 'inherit') {
         this.numberingService.setDocumentOverride(docPath, { mode: 'inherit' })
       } else {
@@ -1810,7 +1781,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
     convertBtn.textContent = '转换超范围标题'
     convertBtn.title = '将超出范围的标题转为加粗段落，支持 Ctrl+Z 撤销'
     convertBtn.onclick = () => {
-      overlay.remove()
+      dismissDialog(overlay,true)
       if (targetMode === 'inherit') {
         this.numberingService.setDocumentOverride(docPath, { mode: 'inherit' })
       } else {
@@ -1823,7 +1794,6 @@ export class HeadingNumberingSettingTab extends SettingTab {
       onCommitted?.()
     }
 
-    document.body.appendChild(overlay)
   }
 
   // ── Heading layout UI ────────────────────────────
@@ -2100,7 +2070,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
       this.savedFormatBaseline = null
 
       this.rerender()
-      Notice.info('当前文档排版已保存')
+      this.feedback?.info('当前文档排版已保存')
     }
   }
 
@@ -2188,9 +2158,9 @@ export class HeadingNumberingSettingTab extends SettingTab {
           this.headingLayoutDraft = { headingLayouts: newLayouts, numberTitleSpacing: newSpacing }
           this.rerender()
         } else if (al === 6) {
-          Notice.info('H6 已是最后一级')
+          this.feedback?.info('H6 已是最后一级')
         } else {
-          Notice.info('请先在左侧点击选择某个级别')
+          this.feedback?.info('请先在左侧点击选择某个级别')
         }
       }, disabled: !this.selectedLayoutLevel || this.selectedLayoutLevel >= 6 },
       { label: '全部恢复默认', action: () => {
@@ -2203,20 +2173,29 @@ export class HeadingNumberingSettingTab extends SettingTab {
       const mi = el('div', 'inkchapter-menu-item', menu)
       mi.textContent = item.label
       if (item.disabled) mi.setAttribute('aria-disabled', 'true')
-      mi.onclick = () => {
-        menu.remove()
+      mi.tabIndex = -1
+      mi.setAttribute('role','menuitem')
+      mi.onclick = event => {
+        event.stopPropagation()
+        if (item.disabled) return
+        this.closeMenu()
         item.action()
       }
     }
 
-    // Close on outside click
-    const closeListener = (e: MouseEvent) => {
-      if (!menu.contains(e.target as Node)) {
-        menu.remove()
-        document.removeEventListener('mousedown', closeListener)
-      }
-    }
-    setTimeout(() => document.addEventListener('mousedown', closeListener), 0)
+    const close = () => this.closeMenu()
+    const outside = (e:MouseEvent) => { if (!menu.contains(e.target as Node)) close() }
+    document.addEventListener('mousedown',outside,true)
+    window.addEventListener('resize',close)
+    this.containerEl.addEventListener('scroll',close)
+    this.menuCleanups.push(() => {
+      document.removeEventListener('mousedown',outside,true)
+      window.removeEventListener('resize',close)
+      this.containerEl.removeEventListener('scroll',close)
+      menu.remove()
+    })
+    navigateMenu(menu,'.inkchapter-menu-item',()=>{ close(); anchorEl.focus() })
+    menu.querySelector<HTMLElement>('[role=menuitem]:not([aria-disabled=true])')?.focus({preventScroll:true})
   }
 
   private findActiveLayoutLevel(): import('../heading-numbering/heading-types').HeadingLevel | null {
@@ -2856,10 +2835,10 @@ export class HeadingNumberingSettingTab extends SettingTab {
   ): void {
     const slot = el('div', 'inkchapter-format-slot', fmtEl)
     slot.setAttribute('data-insert-index', String(insertIdx))
-    slot.onclick = (e) => {
+    slot.onclick = async (e) => {
       e.stopPropagation()
-      const action = prompt('输入要插入的文字 (或留空取消):')
-      if (action) {
+      const action = await promptCaptionTitle({ owner:this, typeLabel:'插入文字' })
+      if (action && slot.isConnected) {
         const newFmt = [...activeFmt]
         newFmt.splice(insertIdx, 0, { type: 'literal' as const, value: sanitize(action) })
         this.updateDraftMultilevelFormat(lv, newFmt)
@@ -3073,10 +3052,10 @@ export class HeadingNumberingSettingTab extends SettingTab {
       slot.style.opacity = '0.4'
       return
     }
-    slot.onclick = (e) => {
+    slot.onclick = async (e) => {
       e.stopPropagation()
-      const action = prompt('输入要插入的文字 (或留空取消):')
-      if (action) {
+      const action = await promptCaptionTitle({ owner:this, typeLabel:'插入文字' })
+      if (action && slot.isConnected) {
         const newFmt = [...activeFmt]
         newFmt.splice(insertIdx, 0, { type: 'literal' as const, value: sanitize(action) })
         this.numberingService.updateActiveFormat(lv, newFmt)
@@ -3563,6 +3542,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
   }
 
   private rerender(): void {
+    this.closeMenu()
     // Re-render the entire page to reflect draft changes.
     // Must NOT call onshow() — that resets layout drafts to persisted state.
     this.cancelDrag('draft-change')
@@ -3722,7 +3702,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
           }
         }
         this.rerender()
-        Notice.info('已恢复继承全局默认')
+        this.feedback?.info('已恢复继承全局默认')
       }
     }
 
@@ -3959,7 +3939,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
     // Show one-time toast for pending template updates, then acknowledge
     if (pendingNotices.length > 0) {
       const names = pendingNotices.map(n => `"${n.formatName}"`).join('、')
-      Notice.info(`格式 ${names} 有可用更新`)
+      this.feedback?.info(`格式 ${names} 有可用更新`)
       const docKey = this.numberingService.getDocumentKey()
       if (docKey) {
         for (const n of pendingNotices) {
@@ -4179,7 +4159,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
   }
 
   private closeMenu(): void {
-    if (!this.openMenuState) return
+    if (!this.openMenuState) { this.cleanupMenuEvents(); return }
     // Reset aria
     this.openMenuState.triggerElement.setAttribute('aria-expanded', 'false')
     this.openMenuState = null
@@ -4231,10 +4211,6 @@ export class HeadingNumberingSettingTab extends SettingTab {
       () => this.containerEl.removeEventListener('scroll', onScroll),
       () => document.removeEventListener('keydown', onKeyDown, true),
     )
-    
-    // Clean on settings close
-    const originalOnhide = this.onhide
-    this.onhide = () => { this.closeMenu(); originalOnhide.call(this) }
   }
 
   private handleMenuKeyboard(e: KeyboardEvent): void {
@@ -4359,11 +4335,11 @@ export class HeadingNumberingSettingTab extends SettingTab {
     this.positionMenu(overlay, state.triggerElement)
     overlay.style.visibility = 'visible'
     
-    // Auto-focus first item
-    setTimeout(() => {
+    queueMicrotask(() => {
+      if (!overlay.isConnected) return
       const firstItem = overlay.querySelector('.inkchapter-menu-item:not([aria-disabled="true"])') as HTMLElement | null
       firstItem?.focus()
-    }, 50)
+    })
   }
 
   private positionMenu(menuEl: HTMLElement, trigger: HTMLElement): void {
@@ -4571,6 +4547,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
 
   private showHidePresetConfirm(presetId: BuiltInPresetId, name: string): void {
     const overlay = this.showModalOverlay()
+    if (!overlay) return
     const dialog = el('div', 'inkchapter-dialog', overlay)
     dialog.style.cssText = 'min-width:380px;'
 
@@ -4583,13 +4560,13 @@ export class HeadingNumberingSettingTab extends SettingTab {
     const btnRow = el('div', 'inkchapter-dialog-buttons', dialog)
     const cancelBtn = el('button', 'inkchapter-btn', btnRow)
     cancelBtn.textContent = '取消'
-    cancelBtn.onclick = () => overlay.remove()
+    cancelBtn.onclick = () => dismissDialog(overlay,true)
     const confirmBtn = el('button', 'inkchapter-btn', btnRow)
     confirmBtn.textContent = '隐藏'
     confirmBtn.onclick = () => {
       this.formatLibrary = hideBuiltInPreset(this.formatLibrary, presetId)
       this.numberingService.saveFormatLibrary(this.formatLibrary)
-      overlay.remove()
+      dismissDialog(overlay,true)
       this.rerender()
     }
   }
@@ -4609,6 +4586,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
     }
 
     const overlay = this.showModalOverlay()
+    if (!overlay) return
     const dialog = el('div', 'inkchapter-dialog', overlay)
     dialog.style.cssText = 'min-width:380px;'
 
@@ -4621,18 +4599,19 @@ export class HeadingNumberingSettingTab extends SettingTab {
     const btnRow = el('div', 'inkchapter-dialog-buttons', dialog)
     const cancelBtn = el('button', 'inkchapter-btn', btnRow)
     cancelBtn.textContent = '取消'
-    cancelBtn.onclick = () => overlay.remove()
+    cancelBtn.onclick = () => dismissDialog(overlay,true)
     const deleteBtn = el('button', 'inkchapter-btn inkchapter-btn--danger', btnRow)
     deleteBtn.textContent = '删除'
     deleteBtn.onclick = () => {
       this.executeDeleteFormat(format)
-      overlay.remove()
+      dismissDialog(overlay,true)
     }
   }
 
   /** Block deletion of a format still referenced by one or more document overrides. */
   private showDeleteInUseConfirm(format: CustomNumberingFormat, documentKeys: string[]): void {
     const overlay = this.showModalOverlay()
+    if (!overlay) return
     const dialog = el('div', 'inkchapter-dialog', overlay)
     dialog.style.cssText = 'min-width:420px;'
 
@@ -4645,11 +4624,12 @@ export class HeadingNumberingSettingTab extends SettingTab {
     const btnRow = el('div', 'inkchapter-dialog-buttons', dialog)
     const okBtn = el('button', 'inkchapter-btn', btnRow)
     okBtn.textContent = '知道了'
-    okBtn.onclick = () => overlay.remove()
+    okBtn.onclick = () => dismissDialog(overlay,true)
   }
 
   private showDeleteGlobalDefaultConfirm(format: CustomNumberingFormat): void {
     const overlay = this.showModalOverlay()
+    if (!overlay) return
     const dialog = el('div', 'inkchapter-dialog', overlay)
     dialog.style.cssText = 'min-width:400px;'
 
@@ -4685,7 +4665,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
     const btnRow = el('div', 'inkchapter-dialog-buttons', dialog)
     const cancelBtn = el('button', 'inkchapter-btn', btnRow)
     cancelBtn.textContent = '取消'
-    cancelBtn.onclick = () => overlay.remove()
+    cancelBtn.onclick = () => dismissDialog(overlay,true)
     const confirmBtn = el('button', 'inkchapter-btn', btnRow)
     confirmBtn.textContent = '替换并删除'
     confirmBtn.onclick = () => {
@@ -4700,7 +4680,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
         }
       }
       this.executeDeleteFormat(format)
-      overlay.remove()
+      dismissDialog(overlay,true)
     }
   }
 
@@ -4728,12 +4708,13 @@ export class HeadingNumberingSettingTab extends SettingTab {
       }
     }
     this.closeMenu()
-    Notice.info(`格式已删除`)
+    this.feedback?.info(`格式已删除`)
     this.rerender()
   }
 
   private showResetLibraryConfirm(): void {
     const overlay = this.showModalOverlay()
+    if (!overlay) return
     const dialog = el('div', 'inkchapter-dialog', overlay)
     dialog.style.cssText = 'min-width:420px;'
 
@@ -4761,7 +4742,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
     const btnRow = el('div', 'inkchapter-dialog-buttons', dialog)
     const cancelBtn = el('button', 'inkchapter-btn', btnRow)
     cancelBtn.textContent = '取消'
-    cancelBtn.onclick = () => overlay.remove()
+    cancelBtn.onclick = () => dismissDialog(overlay,true)
     const confirmBtn = el('button', 'inkchapter-btn inkchapter-btn--danger', btnRow) as HTMLButtonElement
     confirmBtn.textContent = '确认重置'
     confirmBtn.disabled = true
@@ -4791,13 +4772,12 @@ export class HeadingNumberingSettingTab extends SettingTab {
       this.selectedCardKey = null
       this.closeMenu()
       this.managePanelOpen = false
-      overlay.remove()
-      Notice.info('格式库已重置')
+      dismissDialog(overlay,true)
+      this.feedback?.info('格式库已重置')
       this.rerender()
     }
 
-    // Focus input
-    setTimeout(() => input.focus(), 50)
+    // Keep the safe cancel button focused until the user enters the confirmation field.
   }
 
   private showConfirmDialog(
@@ -4807,6 +4787,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
     onConfirm: () => void,
   ): void {
     const overlay = this.showModalOverlay()
+    if (!overlay) return
     const dialog = el('div', 'inkchapter-dialog', overlay)
     dialog.style.cssText = 'min-width:380px;'
 
@@ -4819,39 +4800,30 @@ export class HeadingNumberingSettingTab extends SettingTab {
     const btnRow = el('div', 'inkchapter-dialog-buttons', dialog)
     const cancelBtn = el('button', 'inkchapter-btn', btnRow)
     cancelBtn.textContent = '取消'
-    cancelBtn.onclick = () => this.closeModalOverlay(overlay)
+    cancelBtn.onclick = () => dismissDialog(overlay,true)
     const confirmBtn = el('button', 'inkchapter-btn', btnRow)
     confirmBtn.textContent = confirmLabel
     confirmBtn.onclick = () => {
+      dismissDialog(overlay,true)
       onConfirm()
-      this.closeModalOverlay(overlay)
     }
   }
 
-  /** Remove a modal overlay AND its document keydown (Escape) listener. */
-  private closeModalOverlay(overlay: HTMLElement): void {
-    const detach = (overlay as unknown as { __inkchapterDetachKey?: () => void }).__inkchapterDetachKey
-    if (typeof detach === 'function') detach()
-    overlay.remove()
-  }
-
-  private showModalOverlay(): HTMLElement {
-    const existing = document.querySelector('.inkchapter-dialog-overlay')
-    if (existing) existing.remove()
+  private showModalOverlay(): HTMLElement | null {
     const overlay = el('div', 'inkchapter-dialog-overlay')
-    overlay.onclick = (e) => {
-      if (e.target === overlay) this.closeModalOverlay(overlay)
+    return mountDialog(overlay,this,()=>{}) ? overlay : null
+  }
+
+  private async askName(label:string, initialTitle:string):Promise<string|null> {
+    const { formatDraft, headingDraft, formatLibrary, selectedFormatId } = this
+    const name = await promptCaptionTitle({ owner:this, typeLabel:label, initialTitle,
+      validate: value => validateFormatName(value.trim(),this.formatLibrary) })
+    if (name === null) return null
+    if (formatDraft !== this.formatDraft || headingDraft !== this.headingDraft ||
+      formatLibrary !== this.formatLibrary || selectedFormatId !== this.selectedFormatId) {
+      this.feedback?.info('格式已变化，请重新选择后编辑。'); return null
     }
-    // Close on Escape — ALWAYS detached together with the overlay.
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') this.closeModalOverlay(overlay)
-    }
-    ;(overlay as unknown as { __inkchapterDetachKey?: () => void }).__inkchapterDetachKey = () => {
-      document.removeEventListener('keydown', onKey)
-    }
-    document.addEventListener('keydown', onKey)
-    document.body.appendChild(overlay)
-    return overlay
+    return name.trim()
   }
 
   // ── Current format summary ───────────────────────
@@ -4972,7 +4944,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
       this.headingDraft = null
       this.headingDraftOriginal = null
       this.rerender()
-      Notice.info(scope === 'global' ? '全局默认设置已保存' : '当前文档设置已保存')
+      this.feedback?.info(scope === 'global' ? '全局默认设置已保存' : '当前文档设置已保存')
     }
   }
 
@@ -5979,7 +5951,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
       this.savedParagraphLayoutBaseline = { ...draft }
       this.paragraphLayoutDraft = null
       this.rerender()
-      Notice.info('正文段落排版已保存')
+      this.feedback?.info('正文段落排版已保存')
     }
 
     const cancelBtn = el('button', 'inkchapter-btn', actionRow) as HTMLButtonElement
@@ -6004,7 +5976,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
           this.paragraphLayoutDraft = null
           this.savedParagraphLayoutBaseline = null
           this.rerender()
-          Notice.info('已恢复继承全局设置')
+          this.feedback?.info('已恢复继承全局设置')
         }
       }
     }
@@ -6105,7 +6077,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
     if (!this.captionDraft) return
     const errors = this.captionTemplateErrors()
     if (errors.length > 0) {
-      Notice.error(`编号格式无效：${errors[0]}`)
+      this.feedback?.error(`编号格式无效：${errors[0]}`)
       console.warn('[InkChapter Caption] SETTINGS-SAVE-BLOCKED', errors)
       return
     }
@@ -6460,7 +6432,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
       }
       if (cancelled) {
         this.rerender()
-        Notice.info('更改已取消')
+        this.feedback?.info('更改已取消')
       }
     }
 
@@ -6546,7 +6518,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
       }
 
       this.rerender()
-      Notice.info('设置已保存并应用')
+      this.feedback?.info('设置已保存并应用')
     }
   }
 }

@@ -2015,6 +2015,13 @@ export function clearParagraphIndentVisualAndSemantic(paragraph: HTMLElement, wr
   recordParagraphWrite(paragraph, writerId ?? 'clearParagraphIndentVisualAndSemantic', 'auto')
 }
 
+/** Runtime teardown only: retain semantic attributes and author styles. */
+export function releaseParagraphProjection(root:HTMLElement|null) {
+  for (const p of root?.querySelectorAll('p.' + EFFECTIVE_INDENT_CLASS + ',p.' + EFFECTIVE_FLUSH_CLASS) ?? []) {
+    p.classList.remove(EFFECTIVE_INDENT_CLASS,EFFECTIVE_FLUSH_CLASS)
+  }
+}
+
 // ── Atomic Rehydrate Helper ──────────────────────────────────────────
 // Guarantees: new DOM paragraph after rebuild gets BOTH semantic AND
 // effective visual in ONE synchronous call. Never depends on future

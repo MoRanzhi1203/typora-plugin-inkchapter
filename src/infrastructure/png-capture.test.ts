@@ -27,6 +27,17 @@ function rgbaPng(width: number, rows: number[][], filter = 0) {
     chunk('IEND', Buffer.alloc(0))] as never)
 }
 
+function inflateRows(output: Buffer) {
+  let offset = 8
+  const data: Buffer[] = []
+  while (offset < output.length) {
+    const length = output.readUInt32BE(offset)
+    if (output.toString('ascii', offset + 4, offset + 8) === 'IDAT') data.push(output.subarray(offset + 8, offset + 8 + length))
+    offset += 12 + length
+  }
+  return inflateSync(Buffer.concat(data as never) as never)
+}
+
 it('covers every row exactly once and clips the last stripe in document coordinates', () => {
   expect(captureSlices(2400, 2314)).toEqual([{ y: 0, height: 2314 }])
   const slices = captureSlices(3600, 31371)
@@ -50,44 +61,45 @@ it('keeps both ends of each 3x stripe on integer CSS coordinates', () => {
   expect(() => captureSlices(4800, 8011, 3)).toThrow()
 })
 
-it('stitches screenshot rows without browser canvas callbacks', () => {
+it('stitches screenshot rows without browser canvas callbacks', async () => {
   const first = rgbaPng(1, [[255, 0, 0, 255]])
   const second = rgbaPng(1, [[0, 255, 0, 255], [0, 0, 255, 255]])
-  const output = stitchPng([
+  const output = await stitchPng([
     {width: 1, height: 1, bytes: first},
     {width: 1, height: 2, bytes: second},
   ])
   expect(output.readUInt32BE(16)).toBe(1)
   expect(output.readUInt32BE(20)).toBe(3)
-  let offset = 8
-  const data: Buffer[] = []
-  while (offset < output.length) {
-    const length = output.readUInt32BE(offset)
-    if (output.toString('ascii', offset + 4, offset + 8) === 'IDAT') data.push(output.subarray(offset + 8, offset + 8 + length))
-    offset += 12 + length
-  }
-  expect(inflateSync(Buffer.concat(data as never) as never)).toEqual(Buffer.from([
+  expect(inflateRows(output)).toEqual(Buffer.from([
     0, 255, 0, 0, 255,
     0, 0, 255, 0, 255,
     0, 0, 0, 255, 255,
   ]))
 })
 
-it('rejects truncated, corrupted or invalid filtered stripes even with matching dimensions', () => {
+it('rejects truncated, corrupted or invalid filtered stripes even with matching dimensions', async () => {
   const bytes = rgbaPng(1, [[20, 40, 60, 255]])
   const corrupt = Buffer.from(bytes as never)
   corrupt[corrupt.length - 13] ^= 1 // IDAT checksum only; compressed pixels still inflate.
   for (const bad of [bytes.subarray(0, -12), corrupt, rgbaPng(1, [[20, 40, 60, 255]], 5)]) {
-    expect(() => stitchPng([{ width: 1, height: 1, bytes: bad }])).toThrow(/PNG/)
+    await expect(stitchPng([{ width: 1, height: 1, bytes: bad }])).rejects.toThrow(/PNG/)
   }
 })
 
-it.each([2, 3, 4])('keeps the first row of a new stripe independent of the preceding pixels (filter %i)', filter => {
+it('rejects a bad later stripe without publishing any partial stream', async () => {
+  const bytes = rgbaPng(1, [[20, 40, 60, 255]])
+  const first = { width: 1, height: 1, bytes }
+  await expect(stitchPng([first, { ...first, bytes: bytes.subarray(0, -12) }])).rejects.toThrow(/PNG/)
+  const wider = rgbaPng(2, [[20, 40, 60, 255, 1, 2, 3, 255]])
+  await expect(stitchPng([first, { ...first, width: 2, bytes: wider }])).rejects.toThrow(/格式不一致/)
+})
+
+it.each([2, 3, 4])('keeps the first row of a new stripe independent of the preceding pixels (filter %i)', async filter => {
   const first = [251, 101, 91, 255, 77, 88, 99, 255]
   const next = [10, 20, 30, 255, 80, 90, 100, 255]
   const encoded = next.map((v, i) => i < 4 || filter === 2 ? v : v - Math.floor(next[i - 4] / (filter === 3 ? 2 : 1)))
-  const output = stitchPng([rgbaPng(2, [first]), rgbaPng(2, [encoded], filter)].map(bytes => ({ width: 2, height: 1, bytes })))
-  const rows = inflateSync(output.subarray(41, 41 + output.readUInt32BE(33)) as never)
+  const output = await stitchPng([rgbaPng(2, [first]), rgbaPng(2, [encoded], filter)].map(bytes => ({ width: 2, height: 1, bytes })))
+  const rows = inflateRows(output)
   const row = Array.from(rows.subarray(9))
   const kind = row.shift()
   expect([0, 1]).toContain(kind)

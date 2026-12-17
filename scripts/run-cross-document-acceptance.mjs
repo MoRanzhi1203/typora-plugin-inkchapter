@@ -73,9 +73,8 @@ async function main() {
     // really initialized. Reusing a running instance can open a second window
     // without it, which produces NO REPORT. Start from a clean app state.
     if (isTyporaRunning()) {
-      console.log('[cross-document] closing Typora for an isolated probe window...')
-      try { child_process.execSync('taskkill /IM Typora.exe /F', { stdio: 'ignore' }) } catch { /* already gone */ }
-      await new Promise(resolve => setTimeout(resolve, 2500))
+      console.error('[cross-document] BLOCKED: existing Typora process; finish or close its window manually.')
+      return 1
     }
     console.log(`[cross-document] probe ${entry.label} doc=${entry.doc || '(run-copy)'} mode=${entry.mode}`)
     const result = child_process.spawnSync(process.execPath, args, {

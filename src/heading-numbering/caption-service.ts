@@ -1615,6 +1615,7 @@ export class CaptionService {
     this.disposers = []
     if (this.refreshTimer !== null) { clearTimeout(this.refreshTimer); this.refreshTimer = null }
     this.reconcileScheduler.dispose()
+    this.adapter.releaseOwnedCaptions?.()
     this.projectionController.clearAll()
     this.lastFormulaProjectionDocKey = null
     this.started = false
