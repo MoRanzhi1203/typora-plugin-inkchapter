@@ -15,7 +15,13 @@ export type PackageFeature = (host: PackageHost, scope: ModuleScope) => void
 class ModulePage extends SettingTab {
   get name() { return '模块管理' }
   constructor(private runtime: ModuleRuntime, private prefs: PackageHost['settings'], private catalog: ModuleSpec[]) { super() }
+  private off?: () => void
+  onhide() { this.off?.(); this.off = undefined }
   onshow() {
+    this.off ??= this.runtime.subscribe(() => this.render())
+    this.render()
+  }
+  private render() {
     this.containerEl.replaceChildren()
     this.addSettingTitle('墨章 · 模块管理')
     for (const item of this.catalog) {
@@ -37,7 +43,7 @@ class ModulePage extends SettingTab {
             try {
               this.runtime.toggle(item.id, input.checked)
               this.prefs.set('moduleEnabled', { ...this.prefs.get('moduleEnabled'), [item.id]: input.checked })
-              this.onshow()
+              this.render()
             } catch (e) {
               input.checked = enabled
               const msg = document.createElement('div')

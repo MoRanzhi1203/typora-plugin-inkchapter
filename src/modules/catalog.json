@@ -61,5 +61,26 @@
       "src/document-utilities/code-fence-toolbar.ts",
       "src/document-utilities/code-fence-toolbar.scss"
     ]
+  },
+  {
+    "id": "library",
+    "name": "本地图库",
+    "version": "1.0.0",
+    "core": "1",
+    "required": {},
+    "optional": [],
+    "provides": [],
+    "host": [
+      "workspace"
+    ],
+    "activation": "open",
+    "settings": [
+      "image.globalLibrary"
+    ],
+    "resources": [
+      "src/modules/library-entry.ts",
+      "src/image-management/local-library.ts",
+      "src/modules/library.scss"
+    ]
   }
 ]

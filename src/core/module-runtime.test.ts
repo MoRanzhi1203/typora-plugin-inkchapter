@@ -62,3 +62,24 @@ it('prevents removing a live provider and cleans each hot activation exactly onc
   runtime.dispose()
   expect(exits).toEqual(['left','left','base'])
 })
+
+it('publishes only busy edges, rejects mid-task disable and invalidates callbacks from an old activation', async () => {
+  const rt = new ModuleRuntime(plan([base], ['base']))
+  const history: string[] = []
+  let start!: () => Promise<void>
+  rt.start({ base: scope => {
+    scope.provide('base', 1)
+    start = () => scope.run(async () => {})
+  } })
+  const unsubscribe = rt.subscribe(() => history.push(rt.state('base')))
+  const stale = start, jobs = [start(), start()]
+  expect(() => rt.toggle('base', false)).toThrow('等待')
+  await Promise.all(jobs)
+  unsubscribe()
+  rt.toggle('base', false)
+  rt.toggle('base', true)
+  await expect(stale()).rejects.toThrow(/no longer active/)
+  await start()
+  expect(history).toEqual(['busy', 'active'])
+  rt.dispose()
+})

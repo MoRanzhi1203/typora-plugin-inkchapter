@@ -46,6 +46,7 @@ export function resolveModules(catalog: readonly ModuleSpec[], selected: readonl
 export type ModuleState = 'installed' | 'enabled' | 'active' | 'busy' | 'disabled' | 'restart' | 'failed' | 'blocked' | 'uninstalled'
 export interface ModuleScope {
   readonly signal: AbortSignal
+  run<T>(work: (signal: AbortSignal) => Promise<T>): Promise<T>
   own(dispose: () => void): void
   provide(name: string, capability: unknown): void
   get<T>(name: string): T | undefined
@@ -59,6 +60,18 @@ export class ModuleRuntime {
   private readonly bindings = new Map<string, unknown>()
   private readonly factories = new Map<string, Activate>()
   private closing = false
+  private readonly listeners = new Set<() => void>()
+
+  subscribe(listener: () => void) {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+
+  private publish() {
+    for (const fn of this.listeners) {
+      try { fn() } catch (e) { console.warn('[InkChapter] 模块状态显示失败', e instanceof Error ? e.name : 'unknown') }
+    }
+  }
 
   readonly order: readonly ModuleSpec[]
   constructor(order: readonly ModuleSpec[]) {
@@ -110,6 +123,7 @@ export class ModuleRuntime {
     const allowed = new Set([...Object.keys(spec.required), ...spec.optional])
     const scope: ModuleScope = {
       signal: abort.signal,
+      run: work => abort.signal.aborted ? Promise.reject(Error('Module no longer active')) : this.run(id, work),
       own: fn => { if (abort.signal.aborted) fn(); else cleanup.push(fn) },
       provide: (key, value) => {
         if (abort.signal.aborted || !spec.provides.includes(key) || value == null || this.bindings.has(key)) throw Error('Invalid capability: ' + key)
@@ -141,11 +155,13 @@ export class ModuleRuntime {
     const entry = this.active.get(id)!
     entry.tasks++
     this.states.set(id, 'busy')
+    if (entry.tasks === 1) this.publish()
     try { return await work(entry.abort.signal) }
     finally {
       if (--entry.tasks === 0) {
         this.states.set(id, 'active')
         if (this.closing) this.dispose()
+        else this.publish()
       }
     }
   }
@@ -163,6 +179,7 @@ export class ModuleRuntime {
 
   dispose(): void {
     this.closing = true
+    this.listeners.clear()
     for (const entry of this.active.values()) entry.abort.abort()
     if ([...this.active.values()].some(e => e.tasks)) return
     for (const spec of [...this.order].reverse()) this.release(spec.id)
