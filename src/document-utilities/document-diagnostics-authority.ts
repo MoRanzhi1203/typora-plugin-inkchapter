@@ -1,3 +1,4 @@
+import { DiagnosticRuleRegistry } from './diagnostic-rule-registry'
 /**
  * Phase 7R.3.11 — Document Diagnostics Authority (event-driven).
  *
@@ -227,6 +228,7 @@ function stringDigest(value: string): string {
 }
 
 export class DocumentDiagnosticsAuthority {
+  readonly rules = new DiagnosticRuleRegistry()
   private snapshot: DocumentDiagnosticsSnapshot | null = null
   private revision = 0
   private sourceRevision = 0
@@ -243,6 +245,30 @@ export class DocumentDiagnosticsAuthority {
    */
   private degradedRetryKey: string | null = null
   private degradedRetryCount = 0
+  private retry?: ReturnType<typeof setTimeout>
+  private disposed = false
+
+  dispose(): void {
+    this.disposed = true
+    this.listeners.clear()
+    this.rules.clear()
+    this.invalidate()
+  }
+
+  invalidate(): void {
+    this.lastContentFingerprint = ''
+    this.conflictDynamicScopeKey = ''
+    this.conflictBaselineEstablished = false
+    this.conflictEvidenceStates.clear()
+    this.conflictCoverageTransactions.clear()
+    this.lastSeverityModeByDocument.clear()
+    this.lastFigureStructureResults = []
+    this.degradedRetryCount = 0
+    if (this.retry !== undefined) clearTimeout(this.retry)
+    this.retry = undefined
+    this.degradedRetryKey = this.lastSourceText = this.lastDocumentKey = null
+    this.snapshot = null
+  }
   /** Phase 7R.3.11.8B.1 — H1 authority bridge audit dedup (state-token). */
   private lastH1BridgeSignature = ''
   /** Phase 7R.3.11.8B.2 — H1 authority invariant audit dedup (state-token). */
@@ -282,7 +308,10 @@ export class DocumentDiagnosticsAuthority {
   constructor(
     private ctx: DocumentUtilitiesContext,
     private providers: DocumentDiagnosticsProviders,
-  ) {}
+  ) {
+    this.rules.register('markdown.format', computeFormatIntegrityDiagnostics)
+    this.rules.register('caption.integrity', input => this.collectCaptionIntegrityDiagnostics(input.documentKey))
+  }
 
   getSnapshot(): DocumentDiagnosticsSnapshot | null {
     return this.snapshot
@@ -353,6 +382,7 @@ export class DocumentDiagnosticsAuthority {
 
   /** Recompute from current authorities. Event-driven only. */
   recompute(reason: string = 'AUTO'): void {
+    if (this.disposed) return
     // P0 — a tab switch updates `activeFile` and the global editor buffer in
     // separate tasks. Publishing now would attach the OTHER document's Markdown
     // to this tab (wrong diagnostics, wrong numbering snapshot). Pause instead;
@@ -411,19 +441,18 @@ export class DocumentDiagnosticsAuthority {
     // Phase G §8 — merge the DOM-side caption-integrity diagnostics (when a
     // producer is wired) into the SAME snapshot the Drawer / location contract
     // consume. Never a second pipeline, never a second registry.
-    const captionDiagnostics = this.collectCaptionIntegrityDiagnostics(input.documentKey)
     // Format Integrity V1 — 纯文本排版规则（空列表项 / 单行 $$ 公式 / 图片与正文混排）。
     // 输入必须是 EXACT 文本（eofMarkdown = editor mirror）：结构序列化器会折叠代码块
     // 正文并让行号发生位移，而这些规则与对应的修复都以“源码行”为身份。
     const exactMarkdown = typeof input.eofMarkdown === 'string' && input.eofMarkdown !== ''
       ? input.eofMarkdown
       : (input.markdown ?? '')
-    const formatDiagnostics = computeFormatIntegrityDiagnostics({
+    const additional = this.rules.evaluate({
       markdown: exactMarkdown,
       documentKey: input.documentKey,
       sourceRevision: this.sourceRevision,
     })
-    const merged = mergeDocumentDiagnostics(computed.diagnostics, [...formatDiagnostics, ...captionDiagnostics])
+    const merged = mergeDocumentDiagnostics(computed.diagnostics, additional)
     // Heading Auto-Number Conflict V1 §44/§45 — the ONE runtime audit for the
     // conflict rule (state-deduped; event-driven, never a poll).
     this.emitHeadingAutoNumberConflictAudits(input, computed)
@@ -495,7 +524,7 @@ export class DocumentDiagnosticsAuthority {
       this.consumeHeadingConflictTestBridge()
       // §22 — a REPORT_ONLY request must still be served on a NOOP commit.
       this.flushHeadingConflictPendingReport()
-      this.scheduleDegradedStructureRetry(structuralVerified, input.documentKey)
+      this.scheduleDegradedStructureRetry(structuralVerified || input.statusVerified === true, input.documentKey)
       return
     }
     this.lastContentFingerprint = fingerprint
@@ -518,7 +547,7 @@ export class DocumentDiagnosticsAuthority {
     // the start) guarantees every evidence state describes a CONSISTENT snapshot.
     this.consumeHeadingConflictTestBridge()
     this.flushHeadingConflictPendingReport()
-    this.scheduleDegradedStructureRetry(structuralVerified, input.documentKey)
+    this.scheduleDegradedStructureRetry(structuralVerified || input.statusVerified === true, input.documentKey)
   }
 
   /**
@@ -532,19 +561,25 @@ export class DocumentDiagnosticsAuthority {
     structuralVerified: boolean,
     documentKey: string | null,
   ): void {
+    if (this.disposed) return
     if (structuralVerified) {
+      if (this.retry !== undefined) clearTimeout(this.retry)
+      this.retry = undefined
       this.degradedRetryKey = null
       this.degradedRetryCount = 0
       return
     }
     const key = `${documentKey ?? ''}@${this.sourceRevision}`
     if (this.degradedRetryKey !== key) {
+      if (this.retry !== undefined) clearTimeout(this.retry)
+      this.retry = undefined
       this.degradedRetryKey = key
       this.degradedRetryCount = 0
     }
-    if (this.degradedRetryCount >= 8) return
+    if (this.retry !== undefined || this.degradedRetryCount >= 8) return
     this.degradedRetryCount++
-    const timer = setTimeout(() => {
+    const timer = this.retry = setTimeout(() => {
+      this.retry = undefined
       if (this.degradedRetryKey !== key) return
       this.recompute('STRUCTURE_READY_RETRY')
     }, 180)
@@ -1252,6 +1287,8 @@ export class DocumentDiagnosticsAuthority {
     }
 
     // ── §9 — ONE classifier, one reason, all downstream consumers.
+    // Transaction keys include the monotonic revision. Dedupe only within this pass.
+    this.conflictCoverageTransactions.clear()
     const diagnosticsRevision = this.revision
     const sourceRevision = this.sourceRevision
     const keys = new Set<string>([...this.conflictEvidenceStates.keys(), ...states.keys()])
@@ -1847,6 +1884,7 @@ export class DocumentDiagnosticsAuthority {
     if (!documentKey) return
     const prev = this.lastSeverityModeByDocument.get(documentKey)
     if (prev === undefined) {
+      if (this.lastSeverityModeByDocument.size >= 64) this.lastSeverityModeByDocument.clear()
       this.lastSeverityModeByDocument.set(documentKey, strictMode)
       return
     }
@@ -1884,7 +1922,7 @@ export class DocumentDiagnosticsAuthority {
           collectCanonicalHeadingOwnedLines(
             input.markdown,
             collectCanonicalHeadingSourceLines(input.headings.map(h => h.element)),
-            collectCanonicalHeadingTextKeys(input.headings.map(h => ({ physicalLevel: h.level, text: h.text }))),
+            collectCanonicalHeadingTextKeys(input.headings.map(h => ({ physicalLevel: h.level, text: h.text, element: h.element }))),
           ),
         )
       : false

@@ -2681,7 +2681,7 @@ export function computeDocumentDiagnostics(
       const headingOwnedLines = collectCanonicalHeadingOwnedLines(
         input.markdown,
         collectCanonicalHeadingSourceLines(input.headings.map(h => h.element)),
-        collectCanonicalHeadingTextKeys(input.headings.map(h => ({ physicalLevel: h.level, text: h.text }))),
+        collectCanonicalHeadingTextKeys(input.headings.map(h => ({ physicalLevel: h.level, text: h.text, element: h.element }))),
       )
       // No owned line ⇒ the canonical heading could not be located in the
       // source at all ⇒ the shape is UNVERIFIABLE. Stay silent: an unverifiable

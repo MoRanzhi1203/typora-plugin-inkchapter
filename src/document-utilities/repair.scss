@@ -1,0 +1,134 @@
+/* ── F3 — 修复交互（输入 / 真实 diff 预览），完全在检测页内部 ───────── */
+.inkchapter-doc-expand__fix {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  max-height: var(--inkchapter-toolbar-panel-max, calc(100vh - 140px));
+  overflow-y: auto;
+}
+
+.inkchapter-doc-expand__fix__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 22px;
+}
+
+.inkchapter-doc-expand__fix__title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink-doc-text);
+}
+
+.inkchapter-doc-expand__fix__icon {
+  appearance: none;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--ink-doc-secondary);
+  width: 22px;
+  height: 22px;
+  line-height: 20px;
+  font-size: 15px;
+  cursor: pointer;
+}
+.inkchapter-doc-expand__fix__icon:hover { color: var(--ink-doc-text); background: var(--ink-doc-hover); }
+
+.inkchapter-doc-expand__fix__desc,
+.inkchapter-doc-expand__fix__summary,
+.inkchapter-doc-expand__fix__note {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ink-doc-secondary);
+  word-break: break-word;
+}
+
+.inkchapter-doc-expand__fix__field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.inkchapter-doc-expand__fix__label {
+  font-size: 11.5px;
+  color: var(--ink-doc-secondary);
+}
+
+.inkchapter-doc-expand__fix__input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 26px;
+  padding: 0 7px;
+  border: 1px solid var(--ink-doc-hairline);
+  border-radius: var(--ink-doc-radius-sm);
+  background: var(--ink-doc-surface-strong);
+  color: var(--ink-doc-text);
+  font-size: 12px;
+  line-height: 24px;
+  outline: none;
+}
+.inkchapter-doc-expand__fix__input:focus { border-color: var(--ink-doc-focus); }
+.inkchapter-doc-expand__fix__input[aria-invalid='true'] { border-color: var(--ink-doc-error); }
+
+.inkchapter-doc-expand__fix__error {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--ink-doc-error);
+}
+
+.inkchapter-doc-expand__fix__diff {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  max-height: 260px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.inkchapter-doc-expand__fix__hunk {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 4px 5px;
+  border-radius: var(--ink-doc-radius-sm);
+  background: var(--ink-doc-hover);
+}
+
+.inkchapter-doc-expand__fix__hunk-loc {
+  font-size: 10px;
+  color: var(--ink-doc-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.inkchapter-doc-expand__fix__hunk-lines {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.inkchapter-doc-expand__fix__hunk-lines code {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+  font-family: var(--monospace, ui-monospace, SFMono-Regular, Consolas, monospace);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+.inkchapter-doc-expand__fix__hunk-lines.is-before code { color: var(--ink-doc-secondary); }
+.inkchapter-doc-expand__fix__hunk-lines.is-after code { color: var(--ink-doc-success); }
+
+.inkchapter-doc-expand__fix__actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.inkchapter-doc-expand__fix__spacer { flex: 1 1 auto; }

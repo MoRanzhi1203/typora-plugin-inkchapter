@@ -68,7 +68,12 @@ function isValidPhysicalLevel(level: unknown): level is number {
 }
 
 export function mapCanonicalHeadingFrameForDiagnostics(
-  frame: CanonicalHeadingFrame | null,
+  frame: (Pick<CanonicalHeadingFrame, 'documentKey' | 'semanticRevision' | 'frameGeneration'> & {
+    entries: readonly {
+      stableIdentity: string; element: HTMLElement
+      semanticState: { physicalLevel: number; counted?: boolean; displayCountedPath?: readonly number[] }
+    }[]
+  }) | null,
   activeDocumentKey: string | null,
 ): DiagnosticCanonicalHeadingAuthorityResult {
   const base = {

@@ -119,7 +119,7 @@ export interface ParsedNumberedObjects {
 // ── Object scanning ──────────────────────────────────────
 
 import { sourceBlocks } from '../infrastructure/markdown-source-blocks'
-import { editSourceLines } from '../infrastructure/document-source-transaction'
+import { editSourceLines } from '../infrastructure/source-patches'
 
 const TABLE_DELIMITER = /^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)+\|?\s*$/
 

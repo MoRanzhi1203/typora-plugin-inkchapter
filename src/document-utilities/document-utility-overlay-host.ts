@@ -5173,6 +5173,7 @@ export class DocumentUtilityOverlayHost {
     if (this.disposed) return
     this.disposed = true
     this.mounted = false
+    this.diagnostics.dispose()
     // L1 — a disposed host must never leave a confirmable fix plan behind.
     this.diagnosticFixController?.cancel()
     // TRAE §P2/§P3 — cancel any in-flight geometry recovery: a disposed host must

@@ -13,7 +13,7 @@
  * Every test drives the REAL transaction builder / authority — no copy of the
  * production logic lives here.
  */
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { DocumentDiagnosticsAuthority, type DocumentDiagnosticsProviders } from './document-diagnostics-authority'
 import {
   collectDiagnosticsInput,
@@ -322,4 +322,26 @@ describe('R10-C — 同名段落身份独立', () => {
     expect(gaps[0].nextBlockIdentity).toBe('paragraph:啊#1')
     expect(internalBlankGapIdentity(gaps[0])).toBe('blank-gap:paragraph:啊#0>>paragraph:啊#1')
   })
+})
+
+it('coalesces degraded retries, releases the old document and never retries verified math mirrors', () => {
+  vi.useFakeTimers()
+  const structural = vi.fn(() => ({ markdown: '正文', structural: false, sourceVerified: false }))
+  const authority = new DocumentDiagnosticsAuthority(makeCtx({ getStructuralMarkdown: structural, getMarkdown: () => '正文' }), makeProviders())
+  try {
+    authority.recompute(); authority.recompute()
+    expect(vi.getTimerCount()).toBe(1)
+    authority.invalidate()
+    expect(authority.getSnapshot()).toBeNull()
+    expect(vi.getTimerCount()).toBe(0)
+    structural.mockReturnValueOnce({ markdown: '正文', structural: false, sourceVerified: true })
+    authority.recompute()
+    expect(vi.getTimerCount()).toBe(0)
+    authority.recompute()
+    expect(vi.getTimerCount()).toBe(1)
+    authority.dispose(); authority.recompute()
+    vi.advanceTimersByTime(2500)
+    expect(structural).toHaveBeenCalledTimes(4)
+    expect(authority.getSnapshot()).toBeNull()
+  } finally { authority.dispose(); vi.useRealTimers() }
 })

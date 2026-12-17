@@ -9,6 +9,7 @@ import './source-safety.scss'
 interface HeadingOwner { persistence: NumberingPersistenceService; reconcile(): void }
 interface SourceCapability {
   session: SourceSession
+  reconcileHeadings(): void
   bindHeadings(owner: HeadingOwner): () => void
 }
 
@@ -61,6 +62,11 @@ export const activate: PackageFeature = ({ app }, scope) => {
   })
   scope.provide('document.source', {
     session,
+    reconcileHeadings() {
+      if (!owner || scope.signal.aborted) return
+      owner.persistence.reconcileOwnership()
+      owner.reconcile()
+    },
     bindHeadings(value) {
       if (scope.signal.aborted || owner) throw Error('重复或已失效的标题持久化服务。')
       owner = value

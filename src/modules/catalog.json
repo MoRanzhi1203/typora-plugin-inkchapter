@@ -120,7 +120,9 @@
       "source-safety": "1.0.0"
     },
     "optional": [],
-    "provides": [],
+    "provides": [
+      "heading.facts"
+    ],
     "host": [
       "workspace"
     ],
@@ -164,6 +166,56 @@
       "src/document-utilities/image-toolbar.scss",
       "src/document-utilities/image-toolbar.ts",
       "src/document-utilities/image-edit-surface.ts"
+    ]
+  },
+  {
+    "id": "check",
+    "name": "文档检查",
+    "version": "1.0.0",
+    "core": "1",
+    "required": {},
+    "optional": [
+      "headings"
+    ],
+    "provides": [
+      "document.check"
+    ],
+    "host": [
+      "workspace",
+      "editor"
+    ],
+    "activation": "open",
+    "settings": [
+      "ui.diagnosticProfile"
+    ],
+    "resources": [
+      "src/modules/check-entry.ts",
+      "src/document-utilities/document-diagnostics-authority.ts",
+      "src/modules/check.scss"
+    ]
+  },
+  {
+    "id": "repair",
+    "name": "文档纠错",
+    "version": "1.0.0",
+    "core": "1",
+    "required": {
+      "source-safety": "1.0.0",
+      "check": "1.0.0"
+    },
+    "optional": [],
+    "provides": [],
+    "host": [
+      "workspace",
+      "editor"
+    ],
+    "activation": "open",
+    "settings": [],
+    "resources": [
+      "src/modules/repair-entry.ts",
+      "src/document-utilities/document-diagnostic-fix-controller.ts",
+      "src/document-utilities/document-diagnostic-fix-panel.ts",
+      "src/document-utilities/repair.scss"
     ]
   }
 ]

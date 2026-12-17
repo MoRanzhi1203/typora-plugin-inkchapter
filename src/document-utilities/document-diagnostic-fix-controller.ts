@@ -48,7 +48,7 @@ export interface DiagnosticFixEnvironment {
   getSnapshot(): DocumentDiagnosticsSnapshot | null
   isLocked(): boolean
   applyMarkdown: import('./document-diagnostic-fix-v2').MarkdownEditPort['applyMarkdown']
-  setCaptionName(request: CaptionNameRequest): { ok: boolean; reason?: string }
+  setCaptionName?(request: CaptionNameRequest): { ok: boolean; reason?: string }
   /**
    * Ledger-only repair: reconcile the heading ownership records with the LIVE
    * source, then let the authoritative recheck publish the real state.
@@ -721,6 +721,10 @@ export class DiagnosticFixController {
       if (!action) continue
       const diagnostic = snapshot.diagnostics.find(d => d.id === plan.diagnosticId) ?? null
       const element = diagnostic ? (this.env.getCaptionElement?.(diagnostic) ?? null) : null
+      if (!this.env.setCaptionName) {
+        this.reportApplyFailure('题注服务不可用，请重新检查文档。', accepted, showPreview)
+        return
+      }
       const outcome = this.env.setCaptionName({
         kind: action.targetKind,
         targetIdentity: action.targetIdentity,

@@ -19,7 +19,7 @@
 
 import type { HeadingLevel, MaxHeadingLevel } from './heading-types'
 import * as logger from '../core/logger'
-import { editSourceLines } from '../infrastructure/document-source-transaction'
+import { editSourceLines } from '../infrastructure/source-patches'
 import type { DocumentBinding } from '../infrastructure/document-binding'
 
 // ── Public API ────────────────────────────────────────────────────────

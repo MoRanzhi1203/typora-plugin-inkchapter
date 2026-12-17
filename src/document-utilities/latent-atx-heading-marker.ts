@@ -1,3 +1,4 @@
+import { nativeHeadingText } from '../infrastructure/native-heading-text'
 /**
  * Phase 7R.3.11.8B.4.1 — Latent ATX Heading Marker detection (Source Syntax
  * Diagnostics).
@@ -234,11 +235,15 @@ export function collectCanonicalHeadingOwnedLines(
 
 /** "level:normalizedText" keys of canonical headings (secondary fallback). */
 export function collectCanonicalHeadingTextKeys(
-  facts: ReadonlyArray<{ physicalLevel: number; text: string }>,
+  facts: ReadonlyArray<{ physicalLevel: number; text: string; element?: HTMLElement | null }>,
 ): Set<string> {
   const keys = new Set<string>()
   for (const f of facts) {
-    keys.add(`${f.physicalLevel}:${normalizeHeadingText(f.text)}`)
+    // MathJax accessibility text is not part of the Markdown heading. Keep the
+    // original TeX delimiters and source; never remove nodes from the editor.
+    const text = f.element?.querySelector?.('[md-inline="inline_math"]')
+      ? nativeHeadingText(f.element, 'source') ?? f.text : f.text
+    keys.add(f.physicalLevel + ':' + normalizeHeadingText(text))
   }
   return keys
 }

@@ -118,6 +118,7 @@ export const activate: PackageFeature = (host, scope) => {
   })
   scope.own(() => persistence.dispose())
   persistence.start()
+  scope.provide('heading.facts', () => current() ? persistence.getDiagnosticsFacts() : null)
   scope.own(source.bindHeadings({ persistence, reconcile: schedule }))
   scope.own(protectHeadingNumbers(el => current() && !session.composing ? managedHeadingPrefix(el, persistence) : null))
   scope.own(() => { if (pending !== undefined) cancelAnimationFrame(pending); clear(); outline.stop() })

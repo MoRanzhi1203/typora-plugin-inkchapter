@@ -1,3 +1,4 @@
+import { collectCanonicalHeadingTextKeys, detectLatentAtxMarkers } from '../document-utilities/latent-atx-heading-marker'
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest'
 import { TocNumberingController } from '../navigation/toc-numbering-controller'
@@ -43,4 +44,14 @@ describe('Typora native heading references', () => {
     heading.prepend('改')
     expect(match()).toEqual([])
   })
+})
+
+it('recognises native TeX without treating MathJax accessibility glyphs as source', () => {
+  setup()
+  const element = document.querySelector('h3')!
+  const markup = element.innerHTML
+  const keys = collectCanonicalHeadingTextKeys([{ physicalLevel: 3, element, text: element.textContent! }])
+  const scan = detectLatentAtxMarkers('### 均值 $mu$\n### 均值 $μmu$', new Set(), keys)
+  expect(scan.latent.map(f => f.line)).toEqual([1])
+  expect(element.innerHTML).toBe(markup)
 })

@@ -1,0 +1,141 @@
+import { editor } from 'typora'
+import { documentBinding, documentKeyReader } from './document-context'
+import type { PackageFeature } from './package-host'
+import type { DocumentCheck, RepairActions } from './check-service'
+import type { HeadingNumberPersistenceFacts } from '../document-utilities/document-diagnostics-heading-number-v1'
+import { HeadingDomAdapter } from '../infrastructure/heading-dom-adapter'
+import { resolveHeadingStructure } from '../heading-numbering/heading-structure'
+import { DocumentDiagnosticsAuthority } from '../document-utilities/document-diagnostics-authority'
+import { resolveDiagnosticProfile } from '../document-utilities/document-diagnostic-profile-v1'
+import { readDocumentStructure } from '../document-utilities/document-structure-reader'
+import { mapCanonicalHeadingFrameForDiagnostics } from '../document-utilities/document-h1-authority-bridge'
+import { parseImageSourceOccurrences, parseLocalLinkTargets } from '../document-utilities/document-resource-scanner'
+import { resolveBusinessContentRoot } from '../document-utilities/document-utilities-context'
+import { extractFormulaVisibleTagTokens, imageLocalPath, resourceBaseDir, linkTargetMissing, codeLanguageOf } from '../document-utilities/diagnostic-resources'
+import { CheckView } from './check-view'
+import './check.scss'
+
+export const activate: PackageFeature = ({ app, settings }, scope) => {
+  const key = documentKeyReader(app)
+  const binding = () => documentBinding(app)
+  const file = () => key() ? binding().editorPath : null
+  const base = () => resourceBaseDir(file(), app.vault?.path ?? null)
+  const active = () => !scope.signal.aborted && !!key() && !!resolveBusinessContentRoot() && !document.body.classList.contains('typora-sourceview-on')
+  const headings = new HeadingDomAdapter()
+  const identities = new Map<string, HTMLElement>()
+  let revision = 0, current: string | null = null
+  const facts = () => scope.get<() => HeadingNumberPersistenceFacts | null>('heading.facts')?.() ?? null
+  const checks = new DocumentDiagnosticsAuthority({
+    hasActiveDocument: active,
+    authority: {
+      getDocumentKey: key, getActiveFilePath: file, getDocumentBinding: binding,
+      getMarkdown: () => active() ? editor.getMarkdown() : null,
+      getStructuralMarkdown: () => readDocumentStructure(!active(), file()),
+      getDiagnosticProfile: () => resolveDiagnosticProfile(settings.get('ui')?.diagnosticProfile ?? 'general'),
+      isStrictMode: () => {
+        const heading = facts()
+        return !!heading?.enabled && resolveHeadingStructure(heading.settings).mode === 'strict'
+      },
+      getCanonicalDuplicateIdentities: () => [], getCaptionDuplicateNames: () => [], vaultRoot: app.vault?.path ?? null,
+    },
+  }, {
+    getCanonicalH1Facts() {
+      const id = key(), area = resolveBusinessContentRoot()
+      identities.clear()
+      if (!id || !area) return mapCanonicalHeadingFrameForDiagnostics(null, id)
+      headings.setEditorRoot(area)
+      const entries = headings.collectHeadingBindings().map(({ key, element, level }) => {
+        identities.set(key, element)
+        return { stableIdentity: key, element, semanticState: { physicalLevel: level } }
+      })
+      headings.setEditorRoot(null)
+      return mapCanonicalHeadingFrameForDiagnostics({ documentKey: id, semanticRevision: ++revision, frameGeneration: revision, entries }, id)
+    },
+    getHeadingIdentity: el => { for (const [id, node] of identities) if (node === el) return id; return null },
+    getHeadingNumberPersistenceFacts: facts,
+    getFormulaVisibleTagTokens: extractFormulaVisibleTagTokens,
+    getFigureName: el => el.getAttribute('alt'), getTableName: () => null, getCodeName: () => null,
+    getCodeLanguage: codeLanguageOf, resolveImageLocalPath: img => ({ localPath: imageLocalPath(img, base()) }),
+    isLinkTargetMissing: target => linkTargetMissing(target, base()), parseImageSourceOccurrences, parseLocalLinkTargets,
+  })
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let repair: RepairActions | undefined, valid = false
+  const snapshot = () => valid && active() && current === key() ? checks.getSnapshot() : null
+  const view = new CheckView(snapshot, () => repair, () => recheck(), identities)
+  const render = () => view.render(snapshot())
+  const recheck = () => {
+    if (timer !== undefined) clearTimeout(timer)
+    timer = undefined
+    valid = false
+    bindBlocks()
+    if (active()) {
+      current = key()
+      try {
+        checks.recompute('MODULE_CHECK')
+        valid = checks.getSnapshot()?.documentKey === current && active() && current === key()
+      } catch (error) {
+        console.error('[InkChapter] 文档检查失败', error instanceof Error ? error.name : 'unknown')
+        view.message('检查未完成，请稍后重新检查。')
+      }
+    }
+    render()
+  }
+  const schedule = () => {
+    if (scope.signal.aborted) return
+    if (timer !== undefined) clearTimeout(timer)
+    valid = false
+    timer = setTimeout(recheck, 220)
+  }
+  // A native reload undo can replace a fence without emitting markdownEditor.edit.
+  // Watch block replacement and language metadata only, never CodeMirror keystrokes.
+  let watched: HTMLElement | null = null
+  const blocks = new MutationObserver(changes => {
+    if (changes.some(c => c.type === 'attributes' ? (c.target as Element).matches('pre.md-fences') : c.target === watched)) schedule()
+  })
+  function bindBlocks() {
+    const next = active() ? resolveBusinessContentRoot() : null
+    if (watched === next) return
+    blocks.disconnect(); watched = next
+    if (next) blocks.observe(next, { childList: true, subtree: true, attributes: true, attributeFilter: ['lang', 'data-lang'] })
+  }
+  const reset = () => {
+    current = null; valid = false
+    blocks.disconnect(); watched = null
+    identities.clear(); repair?.cancel(); view.reset()
+    checks.invalidate()
+    schedule()
+  }
+  scope.own(() => {
+    if (timer !== undefined) clearTimeout(timer)
+    blocks.disconnect(); watched = null
+    checks.dispose(); view.dispose(); identities.clear()
+  })
+  scope.own(checks.subscribe(() => { if (valid) render() }))
+  scope.provide('document.check', {
+    snapshot, recheck,
+    register(id, rule) {
+      const off = checks.rules.register(id, rule)
+      schedule()
+      return () => { off(); schedule() }
+    },
+    attach(actions) {
+      if (repair) throw Error('文档纠错服务已加载')
+      repair = actions; render()
+      return () => { if (repair === actions) { repair = undefined; view.preview(null); render() } }
+    },
+    preview: panel => view.preview(panel), message: text => view.message(text),
+  } satisfies DocumentCheck)
+  scope.own(app.commands.register({ id: 'ranzhi.inkchapter:inkchapter.document.check', title: '墨章：检查当前文档', scope: 'global',
+    callback: () => { recheck(); view.open() } }))
+  for (const event of ['file:open', 'active-leaf:change']) scope.own(app.workspace.on(event as never, reset as never))
+  for (const k of ['ui', 'numberingPersistence', 'headingNumberingScopes', 'moduleEnabled'] as const) scope.own(settings.onChange(k, schedule))
+  scope.own(app.features.markdownEditor.on('edit', schedule))
+  let source = document.body.classList.contains('typora-sourceview-on')
+  const monitor = new MutationObserver(() => {
+    const next = document.body.classList.contains('typora-sourceview-on')
+    if (source !== next) { source = next; reset() }
+  })
+  monitor.observe(document.body, { attributes: true, attributeFilter: ['class'] })
+  scope.own(() => monitor.disconnect())
+  schedule()
+}

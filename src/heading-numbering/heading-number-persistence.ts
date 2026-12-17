@@ -180,7 +180,7 @@ export interface ParsedMarkdownHeadings {
 
 const HEADING_LINE = /^( {0,3})(#{1,6})([ \t]+)(.*)$/
 import { sourceBlocks } from '../infrastructure/markdown-source-blocks'
-import { editSourceLines } from '../infrastructure/document-source-transaction'
+import { editSourceLines } from '../infrastructure/source-patches'
 
 
 /**
