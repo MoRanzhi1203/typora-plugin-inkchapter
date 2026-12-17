@@ -128,7 +128,7 @@ docs/diagnostics/DOCUMENT-DIAGNOSTICS-VNEXT-GAP-LEDGER.md §1）。
 沿用 6fc799b 的 UI-01—54 编号，按触发入口计数，不按 DOM、提示文案或测试用例计数。M01—M13 为历史分组。路径相对 src。A 为墨章，框架 B 为自注册项，宿主 B 为 Typora 注入项，宿主 C 与系统 C 保留原事件及决定权。归属按原始入口，治理按当前实现。标题、类型与触发列一起表示具体界面。UI-23 由生产 drawer 注入。
 
 - 共 60 类：墨章 41、框架 4、Typora 14、系统 1；统一 30（含历史合并及迁移）、有限样式适配 4、保留 26。本轮未删除独立入口（重复实现移除 0），提取公共样式不算移除。UI-48 与 UI-57 同容器，前者是阶段动画，后者有独立操作。
-- 8 PASS、26 PARTIAL、5 BLOCKED、21 未覆盖。按行内具体交互判定，不是模块或发布签收。35 类有直接宿主证据（本轮 16，另 19 仅历史），其中包括宿主中的受控注入及仅见过部分状态；另 1 类只有结构测试，24 类未列直接证据。未单测不是通过。没有独立旧截图时 B 只表示 9be8396 的本行源码基线，不能推断视觉。— 表示未取得该项直接证据。
+- 8 PASS、28 PARTIAL、5 BLOCKED、19 未覆盖。按行内具体交互判定，不是模块或发布签收。37 类有直接宿主证据（本轮 18，另 19 仅历史），其中包括宿主中的受控注入及仅见过部分状态；另 1 类只有结构测试，22 类未列直接证据。未单测不是通过。没有独立旧截图时 B 只表示 9be8396 的本行源码基线，不能推断视觉。— 表示未取得该项直接证据。
 - 证据相对 artifacts：S/ 为 n04-sync-J020Br/ui-名称-dom.json 或同目录截图；U/ 为 ui-host-0uDjIh/ui-名称-dom.json 或该目录同名 PNG；F 为该目录 delivery.json 所指的原生导出和 formats.json 只读对照。N/ 为 modular-T5JQZt/名称-dom.json 或同名 JSON。H/ 为唯一台账 UI13 的 hp-content-fold-ux-c-dQVIWQ 同名截图；image-end、overlap、history-diff 分别对应 vTtfl6、lOe9jN、d6tu0y，其他 H 短名按台账同名夹具（repair、diagnostic、image-ui、image-ime、copy、png-guard）查。T 为 infrastructure/host-guides.test.ts。† 表示注入；Night 为宿主样式加载，非永久改主题。每项限制与操作同列。
 
 |入口|分域|归属|类型|原始文件/适配|触发|风险|形态或问题|生命周期|治理|核验点|修复前|修复后/复用|交互结果与限制|主题/DPI|状态|
@@ -139,7 +139,7 @@ docs/diagnostics/DOCUMENT-DIAGNOSTICS-VNEXT-GAP-LEDGER.md §1）。
 |UI-04|M01|框架B|Toast|`heading-numbering/heading-numbering-service.ts`|标题动作|普通|框架通知|动作→超时|统一|标题|B|—|标题状态已查，未逐条触发通知|未单测|未覆盖|
 |UI-05|M02|框架B|Toast|`settings/heading-numbering-setting-tab.ts`|格式保存|警告|框架通知|保存→超时|统一|设置|B|—|待复测格式保存告警|未单测|未覆盖|
 |UI-06|M01|A|Inline Feedback|`document-utilities/document-heading-diagnostic-marker-surface-v512-r9.ts`|标题异常|警告|正文左侧|重算/卸载|保留|定位|B|—|待复测正文左标|未单测|未覆盖|
-|UI-07|M02|A|Panel|`settings/heading-numbering-setting-tab.ts`|编号与文档设置|普通|长表单|显示/隐藏|统一|窄窗|B|N/settings-a|设置切换和释放；未穷举字段|未单测|PARTIAL|
+|UI-07|M02|A|Panel|`settings/heading-numbering-setting-tab.ts`|编号与文档设置|普通|长表单|显示/隐藏|统一|窄窗|B|N/settings-a、S/custom-solo、key-final|全局/文档开关、保留模板、继承与释放；未穷举字段|浅125|PARTIAL|
 |UI-08|M02|A|Panel|`settings/numbering-management-card.ts`|编号管理|普通|设置卡|重绘/隐藏|保留|持久化|B|—|已存编号复读，卡片未逐项点击|未单测|未覆盖|
 |UI-09|M02|A|Menu|`settings/heading-numbering-setting-tab.ts`|格式操作|普通|卡片菜单|点外/关闭|统一|键盘|B|—|缺模板操作菜单键盘实测|未单测|未覆盖|
 |UI-10|M02|宿主C|Native Dialog|`settings/heading-numbering-setting-tab.ts`|格式名/片段|普通|8处 prompt 阻塞|调用/返回|统一|命名校验|B|H/invalid|历史非法命名拒绝；非全部入口|未单测|PARTIAL|
@@ -150,9 +150,9 @@ docs/diagnostics/DOCUMENT-DIAGNOSTICS-VNEXT-GAP-LEDGER.md §1）。
 |UI-15|M03|A|Inline Feedback|`heading-numbering/formula-numbering-adapter.ts`|公式编号|普通|公式旁|渲染/卸载|保留|导出|B|U/layout、F|两式号、四格式保留|浅125、深150|PASS|
 |UI-16|M04|A|Menu|`heading-numbering/outline-toolbar-controller.ts`|大纲工具|普通|侧栏工具|菜单关闭/卸载|统一|侧栏|S/menu-before|S/menu-current、menu-dark-narrow.png|↓/End/Enter、Esc、严格/宽松、开关、收展 7→3，切回保持 3，展开 7，开菜单卸载；缩窗另有 ResizeObserver 告警|浅/深125|PASS|
 |UI-17|M04|A|Tooltip|`document-utilities/document-utility-overlay-host.ts`|导航悬停|普通|title|离开/卸载|统一|滚动|B|—|历史提示检查，缺导航专项|未单测|未覆盖|
-|UI-18|M04|宿主B|Menu|`document-utilities/document-view-context-menu.ts`|视图菜单注入|普通|宿主项|挂载/释放|保留|原项|B|—|原生视图菜单未逐项|未单测|未覆盖|
+|UI-18|M04|宿主B|Menu|`document-utilities/document-view-context-menu.ts`|视图菜单注入|普通|宿主项|挂载/释放|保留|原项|B|—|右键未捕获原生扩展项，未逐项|未单测|未覆盖|
 |UI-19|M04|宿主B|Inline Feedback|`navigation/toc-numbering-controller.ts`|正文目录|普通|编号投影|刷新/卸载|保留|复制|B|S/menu-current、headings-checkpoint|三处 6/6，切稿、折叠、复制、关闭/恢复与卸载；完整包八个门禁计数 0，分包核对 DOM|浅125|PASS|
-|UI-20|M05|A|Dialog|`heading-numbering/typography-control.ts`|文档排版|普通|原生 HTML dialog|应用/关闭|统一|键盘|B|—|缺人工排版确认|未单测|未覆盖|
+|UI-20|M05|A|Dialog|`heading-numbering/typography-control.ts`|文档排版|普通|原生 HTML dialog|应用/关闭|统一|键盘|B|S/scope-final、typography.png|重复命令单实例、Esc 释放；未应用排版|浅125|PARTIAL|
 |UI-21|M06|A|Panel|`document-utilities/document-hub-controller.ts`|检测中心|警告|360px 展开|展开/收起|统一|定位|B|H/hub|中心开关与侧栏恢复|未单测|PARTIAL|
 |UI-22|M06|A|Badge|`document-utilities/document-status-indicator.ts`|检测/锁定|警告|状态方块|事件刷新|保留|未检查|U/before-guide|U/layout|原生引导及状态命中分离|浅100/125、深150|PASS|
 |UI-23|M06|A|Popover|`document-utilities/document-utility-overlay-host.ts`|排序/筛选|普通|面板内 select|选择/重绘|保留|键盘|B|—|缺筛选键盘验证|未单测|未覆盖|
@@ -177,7 +177,7 @@ docs/diagnostics/DOCUMENT-DIAGNOSTICS-VNEXT-GAP-LEDGER.md §1）。
 |UI-42|M10|宿主C|Native Dialog|`document-utilities/document-recovery-view.ts`|恢复/导出/清理|安全|原生确认|返回后核验|保留|拒绝|B|—|未自动确认恢复清理|未单测|未覆盖|
 |UI-43|M10|宿主C|Native Dialog|`document-utilities/document-protection-interaction.ts`|保存确认|安全|不可接管|焦点/复核|保留|人工分支|B|H/overlap|保存框出现，按钮分支待人工|未单测|BLOCKED|
 |UI-44|M10|宿主C|Native Dialog|`document-utilities/document-protection-interaction.ts`|外改重载|安全|不可接管|焦点/复核|保留|人工分支|B|H/overlap|重载框出现，覆盖风险未消除|未单测|BLOCKED|
-|UI-45|M11|A|Dialog|`heading-numbering/export-layout.ts`|导出版式|普通|HTML dialog|应用/关闭|统一|窄窗|B|—|未重新套用所有版式|未单测|未覆盖|
+|UI-45|M11|A|Dialog|`heading-numbering/export-layout.ts`|导出版式|普通|HTML dialog|应用/关闭|统一|窄窗|B|S/scope-final、layout.png|真实命令打开，内容需滚动，取消后释放；未套用全部版式|浅125|PARTIAL|
 |UI-46|M11|A|Progress|`infrastructure/png-capture.ts`|长图|错误|阶段状态|完成/失败|统一|分片|B|F、H/png-guard|历史分片、实际长图；阶段故障非自然|125|PARTIAL|
 |UI-47|M11|A|Progress|`main.ts`|编号 Word|错误|延迟结果|完成/失败|统一|生成|B|F|实际 Word，未自然触发延迟失败|125|PARTIAL|
 |UI-48|M11|宿主C|Progress|`infrastructure/host-guides.ts` / 原生 spinner|宿主导出|普通|原生状态|宿主负责|适配|四格式|U/full-joint|U/layout|原生五段真实进度|浅125|PASS|

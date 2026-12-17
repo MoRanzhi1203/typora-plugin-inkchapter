@@ -24,7 +24,12 @@ import '../heading-numbering/outline-labels.scss'
 export const activate: PackageFeature = (host, scope) => {
   const { app, settings, home } = host
   const source = requireSource(scope), { session } = source
-  const key = documentKeyReader(app)
+  const key = documentKeyReader(app, id => {
+    const saved = settings.get('numberingPersistence')
+    return !!(settings.get('headingNumberingScopes')?.documentOverrides?.[id]
+      || settings.get('levelRange')?.documentOverrides?.[id]
+      || saved?.documentOverrides?.[id] || saved?.ownership?.[id])
+  })
   const adapter = new HeadingDomAdapter(), outline = new OutlineLabelController()
   const authority = new HeadingNumberingAuthority()
   const toc = acquireToc(host, scope, 'headings')

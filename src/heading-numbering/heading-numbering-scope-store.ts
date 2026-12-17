@@ -381,7 +381,8 @@ export function resolveEffectiveSettings(
       const latest = formatLibrary.formats.find(f => f.id === source.formatId)
       if (latest) {
         base.levels = deepCloneLevels(latest.settings.levels)
-        base.enabled = latest.settings.enabled
+        // A live format supplies the grammar. Its saved enable flag is only
+        // an initial value on explicit application, never a later scope edit.
         base.maxDepth = latest.settings.maxDepth
         base.customDefinition = deepCloneLevels(latest.settings.levels)
       }
@@ -494,9 +495,11 @@ export function saveHeadingSettings(
 ): HeadingNumberingScopeStore {
   if (request.scope === 'global') {
     const gd = deepCloneSettings(request.settings)
-    if (request.formatSource) {
-      gd.formatSource = { ...request.formatSource }
-    }
+    // Editing a switch or the structure must not detach the current library
+    // link. A preset change, however, cannot inherit the old format identity.
+    const source = request.formatSource ?? (gd.preset === store.globalDefault.preset
+      ? store.globalDefault.formatSource : undefined)
+    if (source) gd.formatSource = { ...source }
     return {
       ...store,
       globalDefault: gd,

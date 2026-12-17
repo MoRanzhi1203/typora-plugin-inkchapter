@@ -8,10 +8,17 @@ export function documentBinding(app: App) {
     readActivePath: () => resolveActiveDocumentPath(app.workspace.activeFile) })
 }
 
-export function documentKeyReader(app: App) {
+export function documentKeyReader(app: App, hasSavedScope?: (key: string) => boolean) {
   return () => {
-    const binding = documentBinding(app)
-    if (binding.mismatch || !binding.editorPath || !binding.activePath) return null
-    return generateDocumentKey(binding.editorPath, app.vault?.path ?? '')
+    const active = resolveActiveDocumentPath(app.workspace.activeFile)
+    const binding = resolveDocumentBinding({ readEditorPath: readEditorBoundFilePath, readActivePath: () => active })
+    if (binding.mismatch || !binding.editorPath || !active) return null
+    const vault = app.vault?.path ?? ''
+    const normalized = generateDocumentKey(binding.editorPath, vault)
+    if (!hasSavedScope) return normalized
+    // Full-package settings preserve spelling. Older standalone builds used
+    // the comparison key. Never merge ledgers or move ownership between them.
+    const exact = generateDocumentKey(active, vault)
+    return exact !== normalized && !hasSavedScope(exact) && hasSavedScope(normalized) ? normalized : exact
   }
 }

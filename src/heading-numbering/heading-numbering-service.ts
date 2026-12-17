@@ -4790,6 +4790,13 @@ export class HeadingNumberingService {
     })
 
     try {
+      // A #write mutation can arrive before file:open/active-leaf:change.
+      // Do not publish the previous scope's format under the new file key.
+      // The normal editor-load / workspace refresh consumes the rebound scope.
+      const key = this.getDocumentKey()
+      if (this.docContext.documentKey !== key) return
+      const binding = this.ctx.getDocumentBinding?.()
+      if (binding?.mismatch && (key || binding.activePath || binding.editorPath)) return
       const root = this.adapter.detectEditorRoot()
       if (!root) return
       this.adapter.setEditorRoot(root)

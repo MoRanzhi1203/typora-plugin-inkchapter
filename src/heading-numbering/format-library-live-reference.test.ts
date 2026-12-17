@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { resolveEffectiveSettings } from './heading-numbering-scope-store'
+import { resolveEffectiveSettings, saveHeadingSettings } from './heading-numbering-scope-store'
 import {
   resolveDocumentFormatBinding,
   resolveGlobalDefaultFormatRef,
@@ -93,6 +93,36 @@ describe('resolveEffectiveSettings — Live Reference', () => {
     const library = makeLibrary([makeFormat('style1', 8, 'V8')])
     const ctx = resolveEffectiveSettings(store, 'doc-a', library)
     expect(levelToken(ctx.effectiveSettings)).toBe('V8')
+  })
+
+  it('refreshes the linked grammar without overriding either scope’s numbering switch', () => {
+    const source = { type: 'custom' as const, formatId: 'style1', version: 1 }
+    const store = makeStore({ globalSource: source, overrides: { local: { source } } })
+    const format = makeFormat('style1', 2, 'UPDATED')
+    const library = makeLibrary([format])
+    store.documentOverrides.local.settings!.enabled = false
+    const local = resolveEffectiveSettings(store, 'local', library).effectiveSettings
+    expect(local.enabled).toBe(false)
+    expect(levelToken(local)).toBe('UPDATED')
+    expect(resolveEffectiveSettings(store, 'other', library).effectiveSettings.enabled).toBe(true)
+    format.settings.enabled = false
+    expect(resolveEffectiveSettings(store, 'other', library).effectiveSettings.enabled).toBe(true)
+    store.globalDefault.enabled = false
+    format.settings.enabled = true
+    expect(resolveEffectiveSettings(store, 'other', library).effectiveSettings.enabled).toBe(false)
+  })
+
+  it('keeps a global link on a switch-only save but drops it on a preset change', () => {
+    const source = { type: 'custom' as const, formatId: 'style1', version: 1 }
+    const store = makeStore({ globalSource: source })
+    const library = makeLibrary([makeFormat('style1', 2, 'UPDATED')])
+    const settings = resolveEffectiveSettings(store, null, library).effectiveSettings
+    const next = saveHeadingSettings(store, { scope: 'global', documentKey: null, settings: { ...settings, enabled: false } })
+    expect(next.globalDefault.formatSource).toEqual(source)
+    expect(next.globalDefault.formatSource).not.toBe(source)
+    expect(resolveEffectiveSettings(next, 'other', makeLibrary([makeFormat('style1', 3, 'NEW')])).effectiveSettings.levels[1].levelTemplate.prefix).toBe('NEW')
+    const changed = saveHeadingSettings(next, { scope: 'global', documentKey: null, settings: { ...settings, preset: 'decimal-hierarchical' } })
+    expect(changed.globalDefault.formatSource).toBeUndefined()
   })
 
   it('without library, falls back to persisted snapshot (frozen/legacy)', () => {

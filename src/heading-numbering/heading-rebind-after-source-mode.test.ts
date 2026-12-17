@@ -37,6 +37,29 @@ it('exempts the focused native heading across a preset change and reopen without
   } finally { vi.unstubAllGlobals(); window.close() }
 })
 
+it('defers editor mutations until both the workspace scope and the live editor belong to the active file', () => {
+  const detectEditorRoot = vi.fn(() => null)
+  let key: string | null = 'next.md'
+  let binding = { activePath: '/vault/next.md', editorPath: '/vault/next.md', mismatch: false }
+  const service = Object.assign(Object.create(HeadingNumberingService.prototype), {
+    adapter: { detectEditorRoot }, getDocumentKey: () => key, getDocKey: () => key,
+    ctx: { getDocumentBinding: () => binding }, docContext: { documentKey: 'old.md' },
+  })
+  service.doRefresh('editor-mutation')
+  expect(detectEditorRoot).not.toHaveBeenCalled()
+  service.docContext.documentKey = key
+  binding = { ...binding, editorPath: '/vault/old.md', mismatch: true }
+  service.doRefresh('editor-mutation')
+  expect(detectEditorRoot).not.toHaveBeenCalled()
+  binding = { ...binding, editorPath: binding.activePath, mismatch: false }
+  service.doRefresh('file-open')
+  expect(detectEditorRoot).toHaveBeenCalledTimes(1)
+  key = service.docContext.documentKey = null
+  service.ctx.getDocumentBinding = () => ({ editorPath: null, activePath: null, mismatch: true })
+  service.doRefresh('initial-load')
+  expect(detectEditorRoot).toHaveBeenCalledTimes(2)
+})
+
 it('binds formulas to live headings when source mode replaces nodes but preserves keys', () => {
   const { JSDOM }: { JSDOM: new () => { window: Window } } = require('jsdom')
   const dom = new JSDOM()
