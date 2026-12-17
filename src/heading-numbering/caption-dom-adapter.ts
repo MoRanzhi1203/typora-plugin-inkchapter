@@ -206,15 +206,8 @@ export interface CodeDiagnostics {
   finalCodeTargetCount: number
 }
 
-export const MATH_HOST_SELECTOR = [
-  '.md-math-block',
-  '.mathjax-block',
-  '.MathJax',
-  'mjx-container',
-  '.md-math',
-  '.math-block',
-  '.math-display',
-].join(',')
+import { MATH_HOST_SELECTOR } from '../infrastructure/math-host'
+export { MATH_HOST_SELECTOR }
 
 const CODE_MIRROR_SELECTOR = '.CodeMirror'
 

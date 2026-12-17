@@ -1,0 +1,15 @@
+@keyframes inkchapter-content-toolbar-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .inkchapter-content-toolbar,
+  .inkchapter-content-toolbar__btn {
+    transition: none;
+  }
+
+  .inkchapter-content-toolbar__btn.is-loading .inkchapter-content-toolbar__icon {
+    animation: none;
+  }
+}

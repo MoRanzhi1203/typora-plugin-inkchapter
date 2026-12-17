@@ -6,6 +6,8 @@
 
 ### 模块组合（开发分支）
 
+在核心与目录之外，可选 formula 和 code-fold，例如 `pnpm run build:modules formula code-fold`。公式使用现有结构快照及 formula-snapshot-plan，复用正文公式适配器、用户标签识别和式号样式。独立包不加载通用图表题注控制器。代码块与图片的交互分别由 code-fence-toolbar 和 image-toolbar 持有，完整包由原控制器统一调度；纯文本复制与图片栅格化分别按消费者引入。完整样式按原级联顺序组合。
+
 完整版仍由 `main.ts` 组合；社区插件只注册一个“墨章（InkChapter）”设置入口，由各业务提供子页。首次访问挂载，同一设置会话切换保留草稿。框架 2.9.x 的遮罩隐藏与标签切换是两条路径，前者通过仅观察本设置遮罩可见性的监听释放会话，后者用 onhide；卸载断开监听。
 
 Node 24 下 `pnpm run build:modules core` 或 `pnpm run build:modules navigation` 在独立产物目录生成只包含所选闭包的包；不会改写 dist。目录清单见 src/modules/catalog.json。构建和宿主共用 core/module-runtime.ts 的精确版本解析，真实 esbuild 输入记录在包外 inputs.json；框架入口 modules/package-host.ts 仅接收所选工厂。目录可独立投影及隐藏已有 TOC，插入命令仍限具备完整写入保护的完整版。settings-schema 与 document-key 仅提供配置版本与文档键，不导入业务预设。
@@ -155,7 +157,7 @@ docs/diagnostics/DOCUMENT-DIAGNOSTICS-VNEXT-GAP-LEDGER.md §1）。
 |UI-30|M07|A|Panel|`document-utilities/document-hub-controller.ts`|文档图片|普通|面板分页|切页/关闭|迁移|窄窗|
 |UI-31|M07|宿主B|Menu|`image-management/image-context-menu-download.ts`|右键下载|普通|注入菜单|卸载|保留|原菜单|
 |UI-32|M07|A|Popover|`document-utilities/image-edit-surface.ts`|宽度/图名|普通|紧凑工具|失焦/切稿|保留|拖动|
-|UI-33|M07|A|Menu|`document-utilities/content-block-toolbar-controller.ts`|图片操作|普通|锚点菜单|点外/换稿|保留|定位|
+|UI-33|M07|A|Menu|`document-utilities/image-toolbar.ts`|图片操作|普通|锚点菜单|点外/换稿|保留|定位|
 |UI-34|M07|A|Tooltip|`document-utilities/image-edit-surface.ts`|图像操作|普通|title|离开/卸载|合并|悬停|
 |UI-35|M08|A|Workspace|`image-management/image-project-migration-controller.ts`|项目迁移|安全|预检摘要与确认|预检/执行/回滚|迁移|引用保护|
 |UI-36|M08|宿主C|Native Dialog|`settings/image-management-setting-tab.ts`|切换图库|安全|同步确认|调用/返回|保留|拒绝|
@@ -175,8 +177,8 @@ docs/diagnostics/DOCUMENT-DIAGNOSTICS-VNEXT-GAP-LEDGER.md §1）。
 |UI-50|M11|系统C|Native Dialog|`main.ts`|文件和目录选择|安全|系统窗口|结果回调|保留|取消|
 |UI-51|M12|框架B|Panel|`settings/inkchapter-ui-setting-tab.ts`|社区设置宿主|普通|框架挂载|显示/隐藏|保留|卸载|
 |UI-52|M12|A|Panel|`settings/inkchapter-ui-setting-tab.ts`|墨章界面设置|普通|设置页|显示/隐藏|迁移|配置保留|
-|UI-53|M13|A|Status|`document-utilities/content-block-toolbar-controller.ts`|复制代码|普通|按钮反馈|恢复/卸载|保留|完整复制|
-|UI-54|M13|A|Tooltip|`document-utilities/content-block-toolbar-controller.ts`|代码折展与复制|普通|title|离开/卸载|合并|长短块|
+|UI-53|M13|A|Status|`document-utilities/code-fence-toolbar.ts`|复制代码|普通|按钮反馈|恢复/卸载|保留|完整复制|
+|UI-54|M13|A|Tooltip|`document-utilities/code-fence-toolbar.ts`|代码折展与复制|普通|title|离开/卸载|合并|长短块|
 
 框架源码映射中 Plugin.registerSettingTab → SettingsModal.addTab，SettingTab 只提供页容器；NoticeContainer 则直接挂 body，并把各插件提示放在同一容器。只迁出自己的调用，不清空框架容器。原生保存/重载、文件选择、其他插件与顶部宿主提示无可证明的安全接管点。原生 HTML/PDF 仅跟随已有 exportToHTML 的内容准备 Promise；结束不代表文件校验。保存函数与 Ctrl+S 未接管。
 

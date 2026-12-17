@@ -1,7 +1,5 @@
 import { SettingTab } from '@typora-community-plugin/core'
-import { generateDocumentKey } from '../infrastructure/document-key'
-import { resolveDocumentBinding } from '../infrastructure/document-binding'
-import { readEditorBoundFilePath, resolveActiveDocumentPath } from '../infrastructure/typora-document-path'
+import { documentKeyReader } from './document-context'
 import { renderTocPreferences, type TocPreferences } from '../settings/toc-settings'
 import type { InkChapterUiSettings } from '../settings/settings-model'
 import type { PackageFeature } from './package-host'
@@ -17,12 +15,7 @@ class NavigationPage extends SettingTab {
 }
 
 export const activate: PackageFeature = ({ app, settings, home }, scope) => {
-  const documentKey = () => {
-    const binding = resolveDocumentBinding({ readEditorPath: readEditorBoundFilePath,
-      readActivePath: () => resolveActiveDocumentPath(app.workspace.activeFile) })
-    if (binding.mismatch || !binding.editorPath || !binding.activePath) return null
-    return generateDocumentKey(binding.editorPath, app.vault?.path ?? '')
-  }
+  const documentKey = documentKeyReader(app)
   const read = () => settings.get('ui')
   activateNativeToc({ readSettings: read, documentKey, register: scope.own,
     onDocumentChange: listener => {

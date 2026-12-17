@@ -57,12 +57,14 @@ import {
   type ObjectNumberingType,
   type NumberingTarget,
 } from './object-numbering-engine'
-import { legacyTag, type ObjectNumberingConfigs } from './object-number-persistence'
+import type { ObjectNumberingConfigs } from './object-number-persistence'
+import { readTyporaAutoNumberingForMath } from '../infrastructure/math-host'
+import { formulaOwnsNumber, normalizeFormulaNumberToken } from './formula-source-identity'
 import { migrateObjectNumberingConfig } from './object-numbering-settings'
 import { uninstallMathJaxRenderInputHook } from './mathjax-render-input-hook'
 import { FormulaNumberingAdapter, type FormulaReconcileItem, type FormulaTarget } from './formula-numbering-adapter'
-import { planFormulaSemanticNumbers, requestedScopeForFormulaPreset, type FormulaSemanticContext, type FormulaSemanticPlanEntry } from './formula-semantic-planner'
-import { resolveObjectNumberScope, displayPrefixForPreset, resolveDisplayPrefixScope } from './object-scope-config'
+import { requestedScopeForFormulaPreset, type FormulaSemanticPlanEntry } from './formula-semantic-planner'
+import { planSnapshotFormulas } from './formula-snapshot-plan'
 import {
   FormulaProjectionController,
   classifyPlanChange,
@@ -100,7 +102,6 @@ import {
 import {
   classifyFormulaSemanticResolution,
   isResolvedFormulaSemantic,
-  resolutionToFormulaContext,
   type FormulaSemanticResolution,
 } from './formula-semantic-resolution'
 import {
@@ -273,17 +274,6 @@ export interface CaptionServiceContext {
 }
 
 const REFRESH_DELAY_MS = 0
-
-/** Read-only probe of Typora's global auto-numbering preference (Phase 7R.2 forensic). */
-function readTyporaAutoNumberingForMath(): string | boolean | undefined {
-  const g = globalThis as { File?: { option?: { autoNumberingForMath?: string | boolean } } }
-  return g.File?.option?.autoNumberingForMath
-}
-
-/** Normalize a formula number token for source-vs-plan equality (no fuzzy match). */
-function normalizeFormulaNumberToken(value: string): string {
-  return value.replace(/[－—–]/g, '-').replace(/\s+/g, '').replace(/^（/, '(').replace(/）$/, ')')
-}
 
 export type CaptionMutationClassification = 'SELF_ONLY' | 'CONTENT_RELEVANT' | 'MIXED'
 
@@ -3348,26 +3338,7 @@ export class CaptionService {
         // so Formula scopeKey and projection signature are boundary-aware.
         // R12: an explicit Formula scope is resolved here from the canonical
         // semantic state so a missing H3 never changes the configured level.
-        const semanticByIdentity = new Map(snap.semantic.map(s => [s.stableIdentity, s]))
-        const formulaContexts = formulaTargets.map((_t, i) => {
-          const res = resolutions[i]
-          const ctx = resolutionToFormulaContext(res)
-          if (!ctx) return { chapterOrdinal: null, sectionOrdinal: null, mode: snap.structureMode }
-          const headingState = res.decision !== 'TRANSIENT_UNRESOLVED' && res.headingStableIdentity
-            ? semanticByIdentity.get(res.headingStableIdentity) ?? null
-            : null
-          // R12 — standard presets follow the visible heading number path.
-          const presetSpec = displayPrefixForPreset(cfg.preset ?? 'global')
-          return {
-            ...ctx,
-            mode: snap.structureMode,
-            resolvedScope: resolveObjectNumberScope('formula', cfg, headingState, semanticByIdentity),
-            displayScope: presetSpec
-              ? resolveDisplayPrefixScope('formula', presetSpec.componentCount, presetSpec.style, headingState, semanticByIdentity)
-              : null,
-          }
-        })
-        const planned = planFormulaSemanticNumbers(formulaContexts, cfg)
+        const planned = planSnapshotFormulas(snap, resolutions, cfg)
         // Numbering Integrity V2 §9 — canonical effective-number facts of THIS
         // COMPLETE formula plan (element → number). Never parsed from rendered text.
         const formulaElementNumbers = new Map<HTMLElement, ObjectEffectiveNumberFact>()
@@ -3403,10 +3374,7 @@ export class CaptionService {
             sectionNumber: isSectionScoped ? String(p.sectionOrdinal) : undefined,
             actualSectionNumber: p.sectionOrdinal != null ? String(p.sectionOrdinal) : undefined,
           })
-          const existingSourceNumber = sources[i].number
-          // A manual tag owns its display but still consumes the formula's ordinal.
-          const sourceNumberPresent = !!legacyTag(sourceTex) || (existingSourceNumber != null
-            && normalizeFormulaNumberToken(existingSourceNumber) === normalizeFormulaNumberToken(p.rawNumber))
+          const sourceNumberPresent = formulaOwnsNumber(sources[i], p.rawNumber)
           planEntries.push({
             target: t,
             plan: {

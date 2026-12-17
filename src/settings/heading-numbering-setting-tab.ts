@@ -61,7 +61,7 @@ import {
 import { migrateObjectNumberingConfig } from '../heading-numbering/object-numbering-settings'
 import {
   buildPresetPreview,
-  getPublicPresetOptions,
+  getPublicPresetOptions, selectObjectPreset,
   type ObjectNumberingPreset,
 } from '../heading-numbering/object-numbering-presets'
 import {
@@ -6212,7 +6212,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
     // R12: choosing a preset returns to the legacy preset semantics (explicit
     // scope cleared) so the two configuration paths never fight.
     presetSelect.addEventListener('change', () => {
-      apply({ preset: presetSelect.value as ObjectNumberingPreset, scope: undefined })
+      apply(selectObjectPreset(presetSelect.value as ObjectNumberingPreset))
       refreshPreview()
     })
     addField('编号类型 ', presetSelect)

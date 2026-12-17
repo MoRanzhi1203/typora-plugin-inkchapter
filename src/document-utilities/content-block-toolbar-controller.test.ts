@@ -907,6 +907,19 @@ describe('V3 scroll synchronisation', () => {
 })
 
 describe('V3 copy', () => {
+  it('does not recreate a feedback timer when copy finishes after disposal', async () => {
+    harness = createHarness()
+    const button = harness.copyBtnFor('long')!
+    button.click()
+    expect(harness.copyText).toHaveBeenCalledOnce()
+    harness.controller.dispose()
+    const count = vi.getTimerCount()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(vi.getTimerCount()).toBe(count)
+    expect(button.classList.contains('is-success')).toBe(false)
+  })
+
   it('copies the full source while folded (never the preview)', async () => {
     harness = createHarness()
     harness.foldBtnFor('long')!.click()

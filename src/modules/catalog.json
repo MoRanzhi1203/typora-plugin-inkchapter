@@ -18,5 +18,48 @@
     "resources": [
       "src/modules/navigation-entry.ts"
     ]
+  },
+  {
+    "id": "formula",
+    "name": "公式编号",
+    "version": "1.0.0",
+    "core": "1",
+    "required": {},
+    "optional": [],
+    "provides": [],
+    "host": [
+      "workspace"
+    ],
+    "activation": "open",
+    "settings": [
+      "captionFormula"
+    ],
+    "resources": [
+      "src/modules/formula-entry.ts",
+      "src/heading-numbering/formula-presentation.scss",
+      "src/heading-numbering/formula-numbering-adapter.ts"
+    ]
+  },
+  {
+    "id": "code-fold",
+    "name": "代码块折叠",
+    "version": "1.0.0",
+    "core": "1",
+    "required": {},
+    "optional": [],
+    "provides": [],
+    "host": [
+      "workspace"
+    ],
+    "activation": "open",
+    "settings": [
+      "ui.codeBlockPreviewLines",
+      "ui.codeBlockAutoExpandOnEdit"
+    ],
+    "resources": [
+      "src/modules/code-fold-entry.ts",
+      "src/document-utilities/code-fence-toolbar.ts",
+      "src/document-utilities/code-fence-toolbar.scss"
+    ]
   }
 ]

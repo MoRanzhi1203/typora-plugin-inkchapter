@@ -6,6 +6,7 @@
  */
 import { SettingTab } from '@typora-community-plugin/core'
 import type { InkChapterUiSettings } from './settings-model'
+import { renderCodeFoldSettings } from './code-fold-settings'
 import { renderTocPreferences } from './toc-settings'
 import { preserveSettingsScroll } from './settings-scroll'
 
@@ -62,30 +63,7 @@ export class InkChapterUiSettingTab extends SettingTab {
     this.checkbox('在文件树中定位', '', ui.docViewMenu.revealTree, v => this.patchMenu('revealTree', v))
     this.checkbox('在文件资源管理器中显示', '仅 Windows 平台可用。', ui.docViewMenu.revealExplorer, v => this.patchMenu('revealExplorer', v))
 
-    this.addSettingTitle('内容块工具栏')
-    this.addSetting(s => {
-      s.addName('代码块折叠预览行数')
-      s.addDescription(
-        '只对超过该行数的代码块生效（短代码始终完整显示）。折叠后保留代码高亮与缩进，'
-        + '底部保留 20px 渐隐；顶部和底边箭头可随时展开全部或收起至预览。复制始终复制完整代码。',
-      )
-      s.addSelect(sel => {
-        sel.add(new Option('预览 10 行（默认）', '10'))
-        sel.add(new Option('预览 5 行', '5'))
-        sel.value = String(ui.codeBlockPreviewLines)
-        sel.onchange = () => this.patch({
-          codeBlockPreviewLines: sel.value === '5' ? 5 : 10,
-        })
-      })
-    })
-    this.checkbox(
-      '编辑代码时自动展开',
-      '开启：在折叠代码块内修改文本（输入字符、空格 / Tab、删除、粘贴）时，自动完整展开。'
-        + '关闭：折叠状态下编辑不会自动展开，只能通过顶部或底边箭头或文档检测栏定位展开。'
-        + '仅点击、选中或移动光标始终不会改变折叠状态。',
-      ui.codeBlockAutoExpandOnEdit,
-      v => this.patch({ codeBlockAutoExpandOnEdit: v }),
-    )
+    renderCodeFoldSettings(this, ui, patch => this.patch(patch))
 
     this.addSettingTitle('界面')
     this.checkbox(

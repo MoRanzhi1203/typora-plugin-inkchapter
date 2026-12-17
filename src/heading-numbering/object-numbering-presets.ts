@@ -41,6 +41,11 @@ export const PUBLIC_PRESET_DESCRIPTORS: readonly ObjectNumberingPresetDescriptor
   { id: 'section-dash', label: '按节·短横线', scope: 'section', style: 'dash', template: '{chapter}.{section}-{n}', preview: ['1.1-1', '1.1-2', '1.2-1'] },
 ]
 
+/** A user-selected preset supersedes any previously explicit H1–H6 scope. */
+export function selectObjectPreset(preset: ObjectNumberingPreset) {
+  return { preset, scope: undefined }
+}
+
 export interface PresetOption {
   value: ObjectNumberingPreset
   label: string

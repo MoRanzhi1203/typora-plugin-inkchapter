@@ -157,7 +157,9 @@ describe('Phase 7 source guards — old Formula DOM authority removed, defer pol
 
   it('FORMULA-SEMANTIC markers present; shared resolver + planner reused', () => {
     expect(src).toContain('resolvePrecedingSemanticHeading')
-    expect(src).toContain('planFormulaSemanticNumbers')
+    expect(src).toContain('planSnapshotFormulas(snap, resolutions, cfg)')
+    const planner = readFileSync(fileURLToPath(new URL('./formula-snapshot-plan.ts', import.meta.url)), 'utf8')
+    expect(planner).toContain('planFormulaSemanticNumbers(formulaContexts, cfg)')
     // Phase 7R.3.6 markers (explicit resolution + atomic plan-set coherence).
     expect(src).toContain('FORMULA-SEMANTIC-RESOLUTION')
     expect(src).toContain('FORMULA-PLAN-CANDIDATE-COHERENCE')

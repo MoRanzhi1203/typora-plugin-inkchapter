@@ -29,7 +29,7 @@
  */
 
 import { isRuntimeAuditConsoleRequested } from '../core/audit-console'
-import { MATH_HOST_SELECTOR } from './caption-dom-adapter'
+import { MATH_HOST_SELECTOR } from '../infrastructure/math-host'
 import { emitRuntimeAudit } from '../core/forensic-log-sink'
 
 export type FormulaTargetDecision =
