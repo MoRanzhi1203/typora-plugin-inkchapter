@@ -1,0 +1,46 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it } from 'vitest'
+import { TocNumberingController } from '../navigation/toc-numbering-controller'
+import { findOutlineTextElementsRelaxed, matchHeadingsToOutline } from './outline-numbering-adapter'
+
+const controller = new TocNumberingController(() => document.getElementById('write'))
+afterEach(() => { controller.stop(); document.body.replaceChildren() })
+
+function setup() {
+  document.body.innerHTML = String.raw`<div id="write"><h3 cid="n21">均值 <span md-inline="inline_math"><span class="md-meta">$</span><span class="md-math-tex"><mjx-container><mi>μ</mi></mjx-container><script type="math/tex">mu</script></span><span class="md-meta">$</span></span></h3>
+    <div class="md-toc"><span class="md-toc-item" data-ref="n21"><a class="md-toc-inner">均值 <span class="math-in-toc">μ</span></a></span></div></div>
+    <div id="outline-content"><div class="outline-item-wrapper outline-h3"><span class="outline-label" data-ref="n21">均值 mu</span></div></div>`
+  const heading = document.querySelector('h3')!
+  const text = heading.textContent!
+  const outline = document.getElementById('outline-content')!
+  const label = outline.querySelector<HTMLElement>('.outline-label')!
+  const match = () => matchHeadingsToOutline([{ level: 3, text }], ['2.1'], [label])
+  controller.start()
+  controller.sync([{ element: heading, label: '2.1' }])
+  return { heading, outline, label, match }
+}
+
+describe('Typora native heading references', () => {
+  it('binds a TeX outline and rendered TOC to the same heading without editing MathJax', () => {
+    const { heading, outline, label, match } = setup()
+    expect(findOutlineTextElementsRelaxed(outline)).toEqual([label])
+    expect(match()).toEqual([{ element: label, label: '2.1', method: 'id' }])
+    expect(document.querySelector('.md-toc-inner')?.textContent).toBe('2.1 均值 μ')
+    expect(heading.textContent).toBe('均值 $μ\mu$')
+  })
+  it('does not fall back by index for stale text, recycled references or duplicate cids', () => {
+    const { heading, label, match } = setup()
+    label.textContent = '旧标题'
+    expect(match()).toEqual([])
+    label.textContent = '均值 \mu'
+    label.dataset.ref = 'retired'
+    expect(match()).toEqual([])
+    label.dataset.ref = 'n21'
+    const copy = heading.cloneNode(true)
+    heading.after(copy)
+    expect(match()).toEqual([])
+    copy.parentNode!.removeChild(copy)
+    heading.prepend('改')
+    expect(match()).toEqual([])
+  })
+})

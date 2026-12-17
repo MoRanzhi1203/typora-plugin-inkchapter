@@ -85,6 +85,9 @@ export function resolveUiSettings(
 ): InkChapterUiSettings {
   const menu = raw?.docViewMenu
   return {
+    ...(raw?.bodyTocOverrides && typeof raw.bodyTocOverrides === 'object' && !Array.isArray(raw.bodyTocOverrides)
+      ? { bodyTocOverrides: Object.fromEntries(Object.entries(raw.bodyTocOverrides)
+          .filter(([key, value]) => key && typeof value === 'boolean')) } : {}),
     bodyTocVisible:
       typeof raw?.bodyTocVisible === 'boolean' ? raw.bodyTocVisible : DEFAULT_UI_SETTINGS.bodyTocVisible,
     bodyTocNumberingEnabled:

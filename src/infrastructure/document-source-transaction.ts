@@ -11,7 +11,7 @@ export interface SourceLease {
   markdown: string
 }
 export interface SourcePatch { start: number; before: string; after: string }
-export type SourceAction = 'save' | 'migrate-indent' | 'numbering' | 'remove-owned-tag' | 'diagnostic' | 'image' | 'caption' | 'acceptance' | 'recovery'
+export type SourceAction = 'save' | 'insert-toc' | 'migrate-indent' | 'numbering' | 'remove-owned-tag' | 'diagnostic' | 'image' | 'caption' | 'acceptance' | 'recovery'
 
 /** Observe the host save without issuing our own write or restoring an older buffer. */
 export async function confirmDiskSave(expected: string, current: () => boolean,

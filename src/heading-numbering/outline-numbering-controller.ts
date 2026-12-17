@@ -595,6 +595,15 @@ export class OutlineNumberingController {
       for (const m of mutations) {
         // childList: outline content inserted/removed
         if (m.type === 'childList') {
+          // Typora may mount an empty #outline-content, then populate it *after*
+          // the sidebar opens. No root observer exists until a title can match.
+          // Reuse the host observer and coalesce those first rows on the next frame.
+          if (this.pendingForVisibleRoot && m.addedNodes.length && m.target instanceof Element
+            && m.target.closest('#outline-content, .outline-content, .outline-panel')
+            && (!this.observerRoot || !this.observerRoot.contains(m.target))) {
+            this.scheduleApply('outline-root-populated')
+            return
+          }
           for (let i = 0; i < m.addedNodes.length; i++) {
             const node = m.addedNodes[i]
             if (node instanceof HTMLElement) {

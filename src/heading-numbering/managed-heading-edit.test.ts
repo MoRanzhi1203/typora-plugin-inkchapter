@@ -1,0 +1,71 @@
+// @vitest-environment jsdom
+import { afterEach, expect, it } from 'vitest'
+import { managedHeadingPrefix, protectHeadingNumbers } from './managed-heading-edit'
+import { NumberingPersistenceService, type NumberingPersistenceDeps } from './numbering-persistence-service'
+import { createDefaultNumberingPersistenceConfig } from './numbering-persistence-settings'
+import { getPresetLevels } from './presets'
+
+let dispose: (() => void) | undefined
+afterEach(() => { dispose?.(); document.body.className = ''; document.body.replaceChildren() })
+
+function setup() {
+  let key = 'a.md', markdown = '# 题目\n\n## 背景\n\n## 2. 手写'
+  let config = createDefaultNumberingPersistenceConfig()
+  const service = new NumberingPersistenceService({
+    settings: { get: () => config, set: (_: string, v: typeof config) => { config = v }, save: async () => {} } as unknown as NumberingPersistenceDeps['settings'],
+    getDocumentKey: () => key, getActiveFilePath: () => key, getMarkdown: () => markdown,
+    getHeadingSettings: () => ({ enabled: true, headingStructureMode: 'strict', showLevelOneNumber: false,
+      preset: 'decimal-hierarchical', maxDepth: 6, levels: getPresetLevels('decimal-hierarchical') }),
+    getSourceOverrideEntries: () => ({ entries: [], counterPolicy: 'skip' }),
+    reloadContentPreservingUndo: next => { markdown = next },
+  })
+  expect(service.writeNumbersToSource().status).toBe('APPLIED')
+  document.body.innerHTML = '<div id="write"><h1>题目</h1><h2><span>1. 背景</span></h2><h2>2. 手写</h2></div>'
+  const [owned, manual] = document.querySelectorAll('h2')
+  dispose = protectHeadingNumbers(h => managedHeadingPrefix(h, service))
+  function allowed(e: Event, start: number, end = start) {
+    const node = owned.firstElementChild!.firstChild!
+    document.getSelection()!.setBaseAndExtent(node, start, node, end)
+    return owned.dispatchEvent(e)
+  }
+  return { owned, manual, service, allowed, switchFile: () => { key = 'b.md' } }
+}
+const key = (key: string) => new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key })
+const input = (inputType: string, isComposing = false) => new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType, isComposing })
+
+it('uses committed ownership, not equal numbering formats or a stale document', () => {
+  const { owned, manual, service, switchFile } = setup()
+  expect(managedHeadingPrefix(owned, service)).toBe('1. ')
+  expect(managedHeadingPrefix(manual, service)).toBeNull()
+  service.setSettings({ protectManagedNumbers: false }, 'global')
+  expect(managedHeadingPrefix(owned, service)).toBeNull()
+  service.setSettings({ protectManagedNumbers: true }, 'document')
+  expect(managedHeadingPrefix(owned, service)).toBe('1. ')
+  service.setSettings({ protectManagedNumbers: undefined }, 'document')
+  expect(managedHeadingPrefix(owned, service)).toBeNull()
+  service.setSettings({ protectManagedNumbers: true }, 'global')
+  owned.firstElementChild!.textContent = '1. 改名'
+  expect(managedHeadingPrefix(owned, service)).toBeNull()
+  owned.firstElementChild!.textContent = '1. 背景'
+  switchFile()
+  expect(managedHeadingPrefix(owned, service)).toBeNull()
+})
+
+it('blocks prefix damage only; keeps native editing, IME, history, selection and disposal', () => {
+  const { allowed } = setup()
+  expect(allowed(key('Backspace'), 3)).toBe(false)
+  expect(allowed(key('Delete'), 0)).toBe(false)
+  expect(allowed(input('insertFromPaste'), 0, 2)).toBe(false)
+  expect(allowed(input('insertText'), 1)).toBe(false)
+  expect(allowed(input('insertText'), 3)).toBe(true)
+  expect(allowed(key('Backspace'), 4)).toBe(true)
+  expect(allowed(key('Delete'), 0, 5)).toBe(true)
+  expect(allowed(key('ArrowLeft'), 1)).toBe(true)
+  expect(allowed(input('insertText', true), 1)).toBe(true)
+  expect(allowed(input('historyUndo'), 1)).toBe(true)
+  document.body.classList.add('typora-sourceview-on')
+  expect(allowed(key('Delete'), 0)).toBe(true)
+  document.body.classList.remove('typora-sourceview-on')
+  dispose?.()
+  expect(allowed(key('Delete'), 0)).toBe(true)
+})

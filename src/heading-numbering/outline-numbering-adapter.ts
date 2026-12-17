@@ -1,3 +1,5 @@
+import { matchesNativeHeading, nativeHeadingText } from '../infrastructure/native-heading-text'
+
 /**
  * Outline Numbering Adapter v5 — relaxed root detection for hidden panels.
  *
@@ -139,6 +141,10 @@ function getBodyHeadingTexts(): Set<string> {
   headings.forEach(h => {
     const t = (h.textContent ?? '').trim()
     if (t) texts.add(t)
+    if (h.querySelector('[md-inline]:not([md-inline="plain"])')) {
+      const native = nativeHeadingText(h, 'outline')
+      if (native) texts.add(native)
+    }
   })
   return texts
 }
@@ -465,6 +471,18 @@ function findOutlineTextElementsCore(
   requireVisible: boolean,
   trace?: OutlineCollectorTrace,
 ): HTMLElement[] {
+  // Native labels are the item boundary even when they contain nested markup.
+  // Keep stale rows in the inventory: missing or duplicate references must fail
+  // the precommit check, never collapse into a smaller apparently valid list.
+  const native = Array.from(root.querySelectorAll<HTMLElement>('.outline-label[data-ref]'))
+    .filter(el => !requireVisible || el.offsetParent !== null)
+  if (native.length) {
+    if (trace) {
+      trace.strategy = 2
+      trace.leafCandidateCount = trace.leafEligibleCount = trace.collectedCount = native.length
+    }
+    return native
+  }
   const bodyTexts = getBodyHeadingTexts()
   const items: HTMLElement[] = []
 
@@ -737,7 +755,7 @@ export function matchHeadingsToOutline(
     const candidateLevels: number[] = []
     const candidateConsumedStates: boolean[] = []
     for (let oi = 0; oi < outlineElements.length; oi++) {
-      if ((outlineElements[oi].textContent ?? '').trim() !== text) continue
+      if (method === 'id' ? oi !== selectedNativeIndex : (outlineElements[oi].textContent ?? '').trim() !== text) continue
       candidates.push(oi)
       candidateLevels.push(nativeDepthOf(outlineElements[oi]))
       candidateConsumedStates.push(usedOutlineIndices.has(oi))
@@ -760,6 +778,36 @@ export function matchHeadingsToOutline(
   // Phase 1: ID-based matching
   const write = document.getElementById('write')
   const headingEls = write ? Array.from(write.querySelectorAll<HTMLHeadingElement>('h1, h2, h3, h4, h5, h6')) : []
+
+  if (outlineElements.some(el => el.matches('.outline-label[data-ref]'))) {
+    // Native cids can be recycled after a document switch. Require a bijection,
+    // the live snapshot text, physical level and native title; never retry by index.
+    const byCid = new Map<string, number>()
+    headingEls.forEach((el, i) => {
+      const cid = el.getAttribute('cid')
+      if (cid) byCid.set(cid, byCid.has(cid) ? -1 : i)
+    })
+    const seen = new Set<string>()
+    for (const el of outlineElements) {
+      const ref = el.dataset.ref
+      if (ref && seen.has(ref)) byCid.delete(ref)
+      if (ref) seen.add(ref)
+    }
+    outlineElements.forEach((el, oi) => {
+      const bi = byCid.get(el.dataset.ref ?? '')
+      if (bi == null || bi < 0 || bi >= bodyHeadings.length || bi >= bodyLabels.length) return
+      const heading = headingEls[bi]
+      const depth = nativeDepthOf(el)
+      const { level, text } = bodyHeadings[bi]
+      if (heading.tagName !== 'H' + level || (depth && depth !== level)
+        || heading.textContent?.trim() !== text.trim()
+        || !matchesNativeHeading(heading, el.textContent?.trim() ?? '', 'outline')) return
+      result.push({ element: el, label: bodyLabels[bi], method: 'id' })
+      usedOutlineIndices.add(oi)
+      traceEntry(bi, 'id', 'MATCH', oi, depth)
+    })
+    return result
+  }
 
   if (headingEls.length > 0) {
     const idToLabel = new Map<string, string>()

@@ -29,6 +29,8 @@ export interface DocViewMenuItemSettings {
 export interface InkChapterUiSettings {
   /** Show Typora's rendered body `[TOC]` blocks; source and outline are independent. */
   bodyTocVisible: boolean
+  /** Missing keys inherit the global display choice; never an export policy. */
+  bodyTocOverrides?: Record<string, boolean>
   /** Add the existing heading-number projections to native TOC links. */
   bodyTocNumberingEnabled: boolean
   /** 文件树定位：定位成功后在目标节点上闪一下高亮（只加临时类，不改原生状态）。 */

@@ -151,6 +151,20 @@ export function renderNumberingManagementCard(deps: NumberingManagementCardDeps)
   })
   // R132 — adaptive already adopts a reliable source number by contract; this
   // switch only coordinates legacy / external number sources.
+  addCheckbox(controls, '全局默认：保护已托管的标题编号', config.global.protectManagedNumbers !== false, checked => {
+    persistence.setSettings({ protectManagedNumbers: checked }, 'global')
+    deps.rerender?.()
+  })
+  if (documentKey) addSelect(controls, '当前文档自动编号保护', [
+    { value: 'inherit', label: '跟随全局设置', hint: '只保护由墨章生成或明确接管的编号' },
+    { value: 'on', label: '保护', hint: '防止在正文误删或改写编号，不限制源码编辑' },
+    { value: 'off', label: '不保护', hint: '允许在正文直接编辑编号' },
+  ], override?.protectManagedNumbers == null ? 'inherit' : override.protectManagedNumbers ? 'on' : 'off', value => {
+    if (documentKey === persistence.getDocumentKey()) {
+      persistence.setSettings({ protectManagedNumbers: value === 'inherit' ? undefined : value === 'on' }, 'document')
+    }
+    deps.rerender?.()
+  })
   addCheckbox(controls, '与外部和历史编号去重', settings.dedupeProjectedNumbers, checked => {
     persistence.setSettings({ dedupeProjectedNumbers: checked }, 'document')
     deps.rerender?.()

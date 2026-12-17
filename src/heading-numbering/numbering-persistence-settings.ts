@@ -51,6 +51,7 @@ export const DEFAULT_NUMBERING_PERSISTENCE_SETTINGS: NumberingPersistenceSetting
   syncTiming: 'save',
   // Mode A still must not stack a projection on top of a manual number.
   dedupeProjectedNumbers: true,
+  protectManagedNumbers: true,
   // New installs follow the plugin numbering configuration.
   adaptiveNumberingStyle: 'plugin',
 }
@@ -141,6 +142,7 @@ function normalizeSettings(raw: unknown): NumberingPersistenceSettings {
     syncTiming: TIMINGS.has(value.syncTiming ?? '')
       ? value.syncTiming as NumberingPersistenceSettings['syncTiming']
       : DEFAULT_NUMBERING_PERSISTENCE_SETTINGS.syncTiming,
+    protectManagedNumbers: value.protectManagedNumbers !== false,
     dedupeProjectedNumbers: typeof value.dedupeProjectedNumbers === 'boolean'
       ? value.dedupeProjectedNumbers
       : DEFAULT_NUMBERING_PERSISTENCE_SETTINGS.dedupeProjectedNumbers,
@@ -161,6 +163,7 @@ function normalizePartialSettings(raw: unknown): Partial<NumberingPersistenceSet
   if (STORAGE_MODES.has(value.storageMode ?? '')) out.storageMode = value.storageMode
   if (POLICIES.has(value.existingNumberPolicy ?? '')) out.existingNumberPolicy = value.existingNumberPolicy
   if (TIMINGS.has(value.syncTiming ?? '')) out.syncTiming = value.syncTiming
+  if (typeof value.protectManagedNumbers === 'boolean') out.protectManagedNumbers = value.protectManagedNumbers
   if (typeof value.dedupeProjectedNumbers === 'boolean') out.dedupeProjectedNumbers = value.dedupeProjectedNumbers
   if (ADAPTIVE_STYLES.has(value.adaptiveNumberingStyle ?? '')) {
     out.adaptiveNumberingStyle = value.adaptiveNumberingStyle

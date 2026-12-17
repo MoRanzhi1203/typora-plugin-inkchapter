@@ -242,6 +242,23 @@ describe('OutlineNumberingController — live reapply', () => {
     ctrl.stop()
   })
 
+  it('wakes when Typora fills an already mounted empty outline, without a class or root change', async () => {
+    const { outline, items } = makeDom()
+    outline.replaceChildren()
+    const ctrl = new OutlineNumberingController()
+    ctrl.start()
+    try {
+      ctrl.setDocumentKey('doc-a')
+      ctrl.syncAfterRefresh('doc-a', headings, labels)
+      await nextFrames()
+      expect(ctrl.getSyncProbe().waiting).toBe(true)
+      outline.append(...items)
+      await nextFrames()
+      expect(items.map(item => item.getAttribute('data-inkchapter-number'))).toEqual(labels)
+      expect(ctrl.getSyncProbe().waiting).toBe(false)
+    } finally { ctrl.stop() }
+  })
+
   it('root created later wakes the pending snapshot without a new heading refresh', async () => {
     // Visible sidebar + editor headings, but NO outline root yet.
     document.body.innerHTML = ''

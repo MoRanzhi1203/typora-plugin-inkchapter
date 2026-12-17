@@ -273,6 +273,7 @@ export class NumberingPersistenceService {
     const settings = this.getSettings()
     const overrides = this.deps.getSourceOverrideEntries()
     return planHeadingNumberPersistence(markdown, this.deps.getHeadingSettings(), {
+      adaptiveDocumentStyle: this.deps.shouldUseAdaptiveDocumentStyle?.() === true,
       mode: settings.storageMode,
       policy: settings.existingNumberPolicy,
       ownership: getDocumentOwnership(this.getConfig(), this.deps.getDocumentKey()),

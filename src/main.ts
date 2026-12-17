@@ -85,8 +85,10 @@ import {
   applyRibbonHiddenClass,
   resolveRibbonHidden,
 } from './settings/ribbon-visibility'
+import { managedHeadingPrefix, protectHeadingNumbers } from './heading-numbering/managed-heading-edit'
 import { HeadingNumberingService } from './heading-numbering/heading-numbering-service'
 import { TocNumberingController } from './navigation/toc-numbering-controller'
+import { planTocInsertion } from './navigation/insert-toc'
 import { startTocNavigation } from './navigation/toc-numbering-lifecycle'
 import type { ServiceContext } from './heading-numbering/heading-numbering-service'
 import { resolveHeadingPolicyActivation } from './heading-numbering/heading-policy-activation'
@@ -1926,6 +1928,12 @@ export default class extends Plugin<InkChapterSettings> {
 
   // ── B2d — document-scoped async image evidence ───────────────────────────
 
+  private tocDocumentKey(): string | null {
+    const { editorPath, activePath, mismatch } = this.readDocumentBinding()
+    if (mismatch || !editorPath || !activePath) return null
+    return generateDocumentKey(editorPath, this.vaultRootPath ?? '')
+  }
+
   private activeDocumentKeyForEvidence(): string | null {
     try {
       const fp = this.app.workspace.activeFile
@@ -2631,11 +2639,10 @@ export default class extends Plugin<InkChapterSettings> {
       if (area == null || area.isConnected === false) {
         return { markdown: incremental(), structural: false, reason: 'ROOT_DISCONNECTED' }
       }
-      // 公式渲染安全阀：`UserOp.getMarkdownSourceFrom` 会遍历并重建块内 DOM，
-      // 实测即使块公式已渲染完成，该序列化仍会清空 `.md-math-block`（公式永久
-      // 空白，renderUnder 也无法恢复）。因此含块公式的文档一律降级为增量镜像，
-      // 公式渲染优先于结构诊断。
-      if (area.querySelector('.md-math-block')) {
+      // Typora 1.6.7 reverseAttrFromElem removes live MathJax during structural
+      // reads, including inline-only headings and their native TOC duplicates.
+      // Guard before the first render too; the editor mirror preserves the TeX.
+      if (area.querySelector('.md-math-block, [md-inline="inline_math"], .md-inline-math, .math-in-toc, mjx-container')) {
         const exact = incremental()
         // The exact editor source is the SAME Markdown every source rule reads;
         // the serializer was skipped only to protect math rendering. A non-empty
@@ -2766,10 +2773,30 @@ export default class extends Plugin<InkChapterSettings> {
     try {
       const toc = new TocNumberingController(() => document.getElementById('write'))
       this.tocNumberingController = toc
+      this.registerCommand({
+        id: 'inkchapter.navigation.insert-toc', title: '墨章：在文档标题后插入正文目录', scope: 'editor',
+        callback: () => {
+          try {
+            const lease = this.sourceLease()
+            const next = planTocInsertion(lease.markdown)
+            if (next === null) { this.tasks.info('已有正文目录或文档头未闭合，未插入目录。'); return }
+            this.writeSource(next, 'insert-toc', lease)
+          } catch (error) {
+            console.warn('[InkChapter] TOC insertion refused', error instanceof Error ? error.name : 'unknown')
+            this.tasks.warning('无法安全插入目录，请检查文档状态、编辑锁和外部修改。')
+          }
+        },
+      })
       const numberingService = this.numberingService
       startTocNavigation({
         controller: toc,
         initialSettings: this.settings.get('ui'),
+        documentKey: () => this.tocDocumentKey(),
+        onDocumentChange: listener => {
+          for (const event of ['file:open', 'active-leaf:change']) {
+            this.register(this.app.workspace.on(event as never, listener as never))
+          }
+        },
         onSettingsChange: listener => {
           this.register(this.settings.onChange('ui', (_key, value) =>
             listener(value as InkChapterSettings['ui'] | undefined)))
@@ -2859,6 +2886,10 @@ export default class extends Plugin<InkChapterSettings> {
       persistence.start()
       this.register(() => persistence.dispose())
       this.numberingPersistence = persistence
+      this.register(protectHeadingNumbers(heading => {
+        if (this.composing || this.sourceDisposed || !boundNumberingFile()) return null
+        return managedHeadingPrefix(heading, persistence)
+      }))
     } catch (e) {
       console.error('[InkChapter] 编号持久化服务初始化失败，源码编号功能不可用', e)
     }
@@ -5026,6 +5057,7 @@ export default class extends Plugin<InkChapterSettings> {
     // Register 界面 / 文件夹树 settings tab (independent of the numbering service)
     try {
       const uiTab = new InkChapterUiSettingTab({
+        documentKey: () => this.tocDocumentKey(),
         read: () => this.readUiSettings(),
         write: (next) => {
           this.settings.set('ui' as keyof InkChapterSettings, next as never)

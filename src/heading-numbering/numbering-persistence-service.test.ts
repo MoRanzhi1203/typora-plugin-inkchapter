@@ -40,7 +40,7 @@ interface Harness {
 
 function createHarness(
   initial: string,
-  options: { heading?: Partial<HeadingNumberingSettings>; failWrite?: boolean; history?: { index: number; commandStack: object[]; generation: number } } = {},
+  options: { documentStyle?: boolean; heading?: Partial<HeadingNumberingSettings>; failWrite?: boolean; history?: { index: number; commandStack: object[]; generation: number } } = {},
 ): Harness {
   const store: Record<string, unknown> = {
     numberingPersistence: createDefaultNumberingPersistenceConfig(),
@@ -67,6 +67,7 @@ function createHarness(
     history: () => options.history,
     getMarkdown: () => markdown,
     getHeadingSettings: () => headingSettings(options.heading),
+    shouldUseAdaptiveDocumentStyle: () => options.documentStyle === true,
     getSourceOverrideEntries: () => ({ entries: [], counterPolicy: 'skip' }),
     getActiveFilePath: () => filePath,
     reloadContentPreservingUndo: (next: string) => {
@@ -223,6 +224,14 @@ describe('R08 — number persistence runtime service', () => {
     vi.advanceTimersByTime(500)
     expect(h.writes).toHaveLength(1)
     expect(h.markdown()).toContain('## 1. Next')
+  })
+
+  it('previews the same document grammar that the save transaction writes', () => {
+    const harness = createHarness('# 文档\n## 第一章 甲\n## 第二章 乙\n## 丙', { documentStyle: true })
+    const preview = harness.service.getPreview().before.at(-1)!
+    expect(preview.after).toBe('## 第三章 丙')
+    harness.fireSave()
+    expect(harness.markdown().split('\n').at(-1)).toBe(preview.after)
   })
 
   it('writes numbers once and then reports UNCHANGED (idempotent)', () => {

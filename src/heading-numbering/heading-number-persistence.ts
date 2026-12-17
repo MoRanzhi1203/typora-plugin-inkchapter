@@ -85,6 +85,8 @@ export interface NumberingPersistenceSettings {
   storageMode: HeadingNumberStorageMode
   existingNumberPolicy: ExistingHeadingNumberPolicy
   syncTiming: HeadingNumberSyncTiming
+  /** Defaults on. Applies only to a verified persisted prefix in rendered mode. */
+  protectManagedNumbers?: boolean
   /** Do not project a render-layer number when the source already has one. */
   dedupeProjectedNumbers: boolean
   /**

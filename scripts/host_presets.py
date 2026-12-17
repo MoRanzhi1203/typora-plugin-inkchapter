@@ -32,7 +32,8 @@ def preset(name, scenario=None):
     if name != FULL:
         return deepcopy(scenario or {})
     render = dict(globalOrigin='EXPLICIT_USER_SETTING', **{'global': dict(storageMode='render', syncTiming='manual')})
-    return dict(debug=False, numberingPersistence=render, objectNumberingPersistence=deepcopy(render),
+    headings = dict(globalOrigin='EXPLICIT_USER_SETTING', **{'global': dict(storageMode='source', syncTiming='save')})
+    return dict(debug=False, numberingPersistence=headings, objectNumberingPersistence=render,
                 levelRange=dict(defaultMaxLevel=6, documentOverrides={}),
                 captionFormula=formulas(), caption=dict(schemaVersion=1, types={
                     k: dict(enabled=True, preset='chapter-dash', scope=SCOPE.copy())

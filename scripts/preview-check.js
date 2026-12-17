@@ -11,10 +11,21 @@ export default class {
       const visible = el => el.getBoundingClientRect().width > 0
       const inline = all('#write .MathJax').filter(e => !e.closest('.md-toc,.md-math-block,code,pre'))
       const blocks = all('#write .md-math-block')
+      // Verify labels by native reference. Counting links missed a single rich
+      // heading and an entirely undecorated, lazily populated sidebar.
+      const headings = all('#write > :is(h1,h2,h3,h4,h5,h6)[cid]')
+      const toc = all('#write .md-toc-item[data-ref]')
+      const outline = all('#outline-content .outline-label[data-ref]')
+      const labels = ['', '1.', '2.', '2.1', '2.1.1', '2.1.1.1', '2.1.1.1.1']
+      const parity = (items, read) => items.length === labels.length && items.every((item, i) =>
+        item.dataset.ref === headings[i]?.getAttribute('cid') && read(item) === labels[i])
       const checks = {
         inline: File.option.enableInlineMath === true && inline.length === 10 && inline.every(visible),
         nativeNumber: File.option.autoNumberingForMath,
-        headings: !!document.querySelector('#write h2[data-inkchapter-heading-number]'),
+        headings: headings.length === labels.length && headings.every((h,i) =>
+          (h.dataset.inkchapterHeadingNumber || '') === labels[i]) &&
+          p?.numberingPersistence?.getSettings().storageMode === 'source' &&
+          p.numberingPersistence.getSettings().syncTiming === 'save',
         figure: !!document.querySelector('#write .inkchapter-caption-figure'),
         table: !!document.querySelector('#write .inkchapter-caption-table'),
         code: all('#write pre[data-inkchapter-caption-label]').filter(e => e.dataset.inkchapterCaptionLabel).length === 2,
@@ -24,7 +35,10 @@ export default class {
             Array.from(b.querySelectorAll('.MathJax')).some(visible)
         }),
         fold: !!document.querySelector('#write [data-inkchapter-fold-control]'),
-        navigation: !!document.querySelector('.inkchapter-doc-navigator') && all('.md-toc-content a').length === 7,
+        navigation: !!document.querySelector('.inkchapter-doc-navigator') && parity(toc, item =>
+          Array.from(item.querySelectorAll('.inkchapter-toc-number'), n => n.textContent.trim()).join('|')) &&
+          (!document.querySelector('#typora-sidebar.open.active-tab-outline') ||
+            parity(outline, item => item.dataset.inkchapterNumber || '')),
         diagnostics: !!host?.diagnosticFixController?.env.getSnapshot(),
         blankLines: !!host?.internalBlankModeObserver || !!host?.lastInternalBlankLineSourceSignature,
         imageEditor: !!host?.openImageEditor && !!p.activeImageSettings?.enabled,

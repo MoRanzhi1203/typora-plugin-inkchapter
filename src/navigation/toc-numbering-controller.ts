@@ -1,3 +1,5 @@
+import { matchesNativeHeading } from '../infrastructure/native-heading-text'
+
 /**
  * M04 native TOC projection.
  *
@@ -73,7 +75,7 @@ export class TocNumberingController {
     if (!ref || event.repeat) return
     const matches = Array.from(root.querySelectorAll<HTMLElement>(':scope > :is(h1,h2,h3,h4,h5,h6)[cid]'))
       .filter(heading => heading.getAttribute('cid') === ref)
-    if (matches.length === 1 && matches[0].textContent?.trim() === this.linkTextWithoutNumber(link)) {
+    if (matches.length === 1 && matchesNativeHeading(matches[0], this.linkTextWithoutNumber(link), 'toc')) {
       matches[0].scrollIntoView({ block: 'center' })
     }
   }
@@ -251,7 +253,7 @@ export class TocNumberingController {
     const item = link.parentElement
     if (!href && link.matches('a.md-toc-inner') && item?.matches('.md-toc-item[data-ref]')) {
       const heading = byCid.get(item.dataset.ref ?? '')
-      return heading && (heading.textContent ?? '').trim() === this.linkTextWithoutNumber(link) ? heading : null
+      return heading && matchesNativeHeading(heading, this.linkTextWithoutNumber(link), 'toc') ? heading : null
     }
     const linkText = this.linkTextWithoutNumber(link)
     if (linkText === '') return null

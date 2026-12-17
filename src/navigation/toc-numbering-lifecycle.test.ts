@@ -60,3 +60,28 @@ describe('startTocNavigation', () => {
     expect(document.querySelector('.md-toc a')?.textContent).toBe('Chapter')
   })
 })
+
+it('follows the active document override, restores inheritance and ignores late events after unload', () => {
+  document.body.innerHTML = '<main id="write"><div class="md-toc">目录</div></main>'
+  const controller = new TocNumberingController(() => document.getElementById('write'))
+  let key: string | null = 'a/report.md'
+  let switched!: () => void, dispose!: () => void, update!: (v: TocNavigationSettings) => void
+  startTocNavigation({
+    controller, documentKey: () => key,
+    initialSettings: { bodyTocVisible: true, bodyTocOverrides: { 'a/report.md': false } },
+    onSettingsChange: cb => { update = cb }, onDocumentChange: cb => { switched = cb },
+    register: cb => { dispose = cb },
+  })
+  const hidden = () => document.querySelector('.md-toc')!.classList.contains('inkchapter-toc-hidden')
+  expect(hidden()).toBe(true)
+  key = 'b/report.md'; switched()
+  expect(hidden()).toBe(false)
+  update({ bodyTocVisible: false, bodyTocOverrides: { 'b/report.md': true } })
+  expect(hidden()).toBe(false)
+  key = null; switched()
+  expect(hidden()).toBe(true)
+  dispose(); switched()
+  expect(hidden()).toBe(false)
+  expect(document.querySelector('.md-toc')?.textContent).toBe('目录')
+  document.body.replaceChildren()
+})
