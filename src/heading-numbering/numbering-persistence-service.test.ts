@@ -40,7 +40,7 @@ interface Harness {
 
 function createHarness(
   initial: string,
-  options: { documentStyle?: boolean; heading?: Partial<HeadingNumberingSettings>; failWrite?: boolean; history?: { index: number; commandStack: object[]; generation: number } } = {},
+  options: { documentStyle?: boolean; heading?: Partial<HeadingNumberingSettings>; failWrite?: boolean; onWritten?: () => void; history?: { index: number; commandStack: object[]; generation: number } } = {},
 ): Harness {
   const store: Record<string, unknown> = {
     numberingPersistence: createDefaultNumberingPersistenceConfig(),
@@ -75,6 +75,7 @@ function createHarness(
       if (options.history) options.history.commandStack[++options.history.index] = {}
       writes.push(next)
       markdown = next
+      options.onWritten?.()
       // Typora fires the edit event for our own write — prove the guard holds.
       for (const listener of editListeners) listener()
     },
@@ -182,6 +183,42 @@ describe('R-new — ownership ledger repair', () => {
     expect(record?.ownership).toBe('user-preserved')
   })
 
+  it('preserves mixed line endings and refuses ambiguous neighbour matches when clearing a prefix', () => {
+    const raw = '# 文稿\r\n正文\n## 2. 甲\r说明\r\n结尾\n'
+    const h = createHarness(raw)
+    expect(h.service.clearHeadingManualNumberAtLine(3, '甲').status).toBe('APPLIED')
+    expect(h.markdown()).toBe(raw.replace('2. 甲', '甲'))
+    const twins = createHarness('# 文稿\n## 1. 甲\n正文\n## 2. 甲')
+    expect(twins.service.clearHeadingManualNumberAtLine(3, '甲').status).toBe('SKIPPED')
+    expect(twins.writes).toHaveLength(0)
+  })
+
+  it('keeps the prior write policy when explicit adoption or writing fails', () => {
+    const h = createHarness('# 文档\n## 甲', { failWrite: true })
+    h.service.setSettings({ storageMode: 'render', existingNumberPolicy: 'detect-only' })
+    const before = h.service.getConfig()
+    expect(h.service.adoptExistingNumbers().status).toBe('FAILED')
+    expect(h.service.getConfig()).toEqual(before)
+    expect(h.service.writeNumbersToSource().status).toBe('FAILED')
+    expect(h.service.getConfig()).toEqual(before)
+  })
+
+  it('never clears another document ledger when the editor changes during removal', () => {
+    let switchFile = false
+    const h = createHarness('# 文档\n## 甲', { onWritten: () => {
+      if (switchFile) { h.setDocumentKey('other.md'); h.setFilePath('D:/vault/other.md') }
+    } })
+    h.service.writeNumbersToSource()
+    h.setDocumentKey('other.md'); h.setFilePath('D:/vault/other.md'); h.setMarkdown('# 文档\n## 甲')
+    h.service.writeNumbersToSource()
+    const before = h.service.getConfig().ownership['other.md']
+    expect(Object.keys(before).length).toBeGreaterThan(0)
+    h.setDocumentKey('docs/doc.md'); h.setFilePath('D:/vault/docs/doc.md'); switchFile = true
+    const result = h.service.removeManagedNumbers()
+    expect(h.service.getConfig().ownership['other.md']).toEqual(before)
+    expect(result.ok).toBe(false)
+  })
+
   it('clears ONE confirmed manual prefix in the source and keeps the body', () => {
     const harness = createHarness(['# 文档', '', '## 2. 新插入章节', '', '## 系统设计', ''].join('\n'))
     harness.service.setSettings({ storageMode: 'render' })
@@ -206,14 +243,16 @@ describe('R08 — number persistence runtime service', () => {
   beforeEach(() => { vi.useFakeTimers() })
   afterEach(() => { vi.useRealTimers() })
 
-  it.each(['document-key', 'other-vault', 'unbound'] as const)('rejects a delayed write before the switch event: %s', trigger => {
-    const h = createHarness('# Old\n## Section')
+  it.each(['document-key', 'other-vault', 'unbound', 'reopen'] as const)('rejects a delayed write before the switch event: %s', trigger => {
+    const history = { index: -1, generation: 1, commandStack: [] }
+    const h = createHarness('# Old\n## Section', { history })
     h.service.setSettings({ storageMode: 'source', existingNumberPolicy: 'adopt', syncTiming: 'edit' }, 'global')
     const enqueue = h.fireEdit
     enqueue()
     const next = '# New\n## Next\n\n![Example](picture.png)'
     if (trigger === 'other-vault') h.setFilePath('D:/other/docs/doc.md')
     else if (trigger === 'unbound') h.setFilePath(null)
+    else if (trigger === 'reopen') history.generation++
     else h.setDocumentKey('another/doc.md')
     h.setMarkdown(next)
     vi.advanceTimersByTime(500)
@@ -224,6 +263,26 @@ describe('R08 — number persistence runtime service', () => {
     vi.advanceTimersByTime(500)
     expect(h.writes).toHaveLength(1)
     expect(h.markdown()).toContain('## 1. Next')
+  })
+
+  it('fills only gaps in the detected grammar while explicit adoption uses the selected preset', () => {
+    const h = createHarness('# 文档\n## 第一章 甲\n## 第二章 乙\n## 丙', { documentStyle: true })
+    expect(h.service.fillMissingNumbers().ok).toBe(true)
+    expect(h.markdown()).toBe('# 文档\n## 第一章 甲\n## 第二章 乙\n## 第三章 丙')
+    expect(h.service.adoptExistingNumbers().ok).toBe(true)
+    expect(h.markdown()).toBe('# 文档\n## 1. 甲\n## 2. 乙\n## 3. 丙')
+  })
+
+  it.each(['other vault', 'reopened file'])('rejects late ownership for identical text in a different session: %s', change => {
+    const history = { generation: 1, index: -1, commandStack: [] }
+    const h = createHarness('# 文稿\n## 方法', { history })
+    const planned = h.service.runSync('save', 'source', undefined, { write: false })
+    expect(planned.nextMarkdown).toBe('# 文稿\n## 1. 方法')
+    h.setMarkdown(planned.nextMarkdown!)
+    if (change === 'other vault') h.setFilePath('D:/elsewhere/docs/doc.md')
+    else history.generation++
+    planned.commitOwnership!(h.markdown())
+    expect(h.service.getDiagnosticsFacts().ownership).toEqual({})
   })
 
   it('previews the same document grammar that the save transaction writes', () => {
@@ -300,6 +359,26 @@ describe('R08 — number persistence runtime service', () => {
     expect(removed.status).toBe('APPLIED')
     expect(harness.markdown()).toContain('## 研究背景')
     expect(harness.markdown()).toContain('## 2.5 手工编号')
+  })
+
+  it('replays adoption and clear separately, without claiming the previous manual prefix', () => {
+    const history = { generation: 1, index: -1, commandStack: [] as object[] }
+    const original = '# 文稿\n## 1. 甲\n## 乙'
+    const h = createHarness(original, { history })
+    h.service.adoptExistingNumbers()
+    const adopted = h.markdown(), owned = h.service.getDiagnosticsFacts().ownership
+    h.service.removeManagedNumbers()
+    const cleared = h.markdown()
+    const replay = (text: string, index: number) => {
+      h.setMarkdown(text); history.index = index
+      h.service.reconcileClearHistory()
+      return h.service.getDiagnosticsFacts().ownership
+    }
+    expect(replay(adopted, 0)).toEqual(owned)
+    expect(replay(original, -1)).toEqual({})
+    expect(replay(adopted, 0)).toEqual(owned)
+    expect(replay(cleared, 1)).toEqual({})
+    expect(h.writes).toEqual([adopted, cleared])
   })
 
   it('follows the exact native clear command through undo and redo, never a typed replica', () => {

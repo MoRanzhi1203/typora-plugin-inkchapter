@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest'
+import type { SourceSession } from './source-session'
+import { headingScope } from './heading-scope'
 import { HeadingPage } from './heading-preferences'
 import { readObjectStructure } from './structure-snapshot'
 import type { PackageHost } from './package-host'
@@ -50,7 +52,7 @@ it('changes protection independently of save timing, inherits it and refuses sta
     getHeadingSettings: getDefaultHeadingNumberingSettings, getSourceOverrideEntries: () => ({ entries: [], counterPolicy: 'skip' }) })
   service.setSettings({ protectManagedNumbers: false }, 'global')
   service.setSettings({ syncTiming: 'manual', storageMode: 'source' }, 'document')
-  const page = new HeadingPage(settings, key, service, new AbortController().signal)
+  const page = new HeadingPage(settings, key, service, new AbortController().signal, {} as SourceSession)
   document.body.append(page.containerEl); page.onshow()
   const protection = () => page.containerEl.querySelector<HTMLSelectElement>('[aria-label="保护已托管的标题编号"]')!
   const apply = () => Array.from(page.containerEl.querySelectorAll('button')).find(b => b.textContent === '应用')!.click()
@@ -63,4 +65,40 @@ it('changes protection independently of save timing, inherits it and refuses sta
   service.setSettings({ protectManagedNumbers: true }, 'document'); apply()
   expect(service.getSettings().protectManagedNumbers).toBe(true)
   expect(page.containerEl.querySelector('[role=status]')?.textContent).toContain('已变化')
+})
+
+it('reviews without writing and refuses confirmation after a revision, external edit, lock or composition', () => {
+  const settings = prefs({}), key = () => 'Paper.MD'
+  let markdown = '# 文稿\n## 1. 甲\n## 乙\n\n正文', revision = 1, locked = false, disk = true
+  const initial = markdown, writes: string[] = []
+  const session = {
+    generation: 1, lease: () => ({ key: key(), markdown, revision }), isSourceWriteBlocked: () => locked,
+    isCurrent: (lease: { revision: number }) => lease.revision === revision,
+    disk: { allows: () => disk }, tasks: { info: vi.fn() }, composing: false,
+  }
+  const service = new NumberingPersistenceService({ settings, getDocumentKey: key, getMarkdown: () => markdown,
+    getHeadingSettings: () => headingScope(settings, key()).config,
+    getSourceOverrideEntries: () => ({ entries: [], counterPolicy: 'skip' }),
+    reloadContentPreservingUndo(next) { writes.push(next); markdown = next; revision++ },
+  })
+  const page = new HeadingPage(settings, key, service, new AbortController().signal, session as unknown as SourceSession)
+  document.body.append(page.containerEl); page.onshow()
+  const click = (label: string) => Array.from(page.containerEl.querySelectorAll('button')).find(b => b.textContent === label)!.click()
+  const review = () => click('接管已有编号…')
+  expect(page.containerEl.textContent).toContain('1 个已有编号')
+  review(); expect(page.containerEl.textContent).toContain('## 2. 乙'); click('放弃操作')
+  review(); revision++; click('确认接管')
+  review(); locked = true; click('确认接管'); locked = false
+  review(); disk = false; click('确认接管'); disk = true
+  review(); session.composing = true; click('确认接管'); session.composing = false
+  review(); session.generation++; click('确认接管')
+  expect(page.containerEl.querySelector('[role=status]')?.textContent).toContain('已变化')
+  page.onshow()
+  expect(writes).toEqual([])
+  expect(service.getSettings().existingNumberPolicy).toBe('adaptive')
+  review(); click('确认接管')
+  expect(writes).toEqual([initial.replace('## 乙', '## 2. 乙')])
+  expect(service.getSettings().existingNumberPolicy).toBe('adopt')
+  click('移除托管编号…'); click('确认移除')
+  expect(writes[1]).toBe(initial.replace('1. 甲', '甲'))
 })

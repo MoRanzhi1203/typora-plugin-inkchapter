@@ -1,0 +1,21 @@
+.inkchapter-settings-home {
+  .ic-heading-summary { margin: 6px 0; opacity: .85; line-height: 1.55; overflow-wrap: anywhere; }
+  .ic-heading-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 12px 0 8px;
+    button {
+      font: inherit;
+      color: inherit;
+      background: transparent;
+      border: 1px solid var(--window-border, rgba(128,128,128,.4));
+      padding: 4px 10px;
+      min-height: 28px;
+      border-radius: 5px;
+      cursor: pointer;
+      &:hover, &:focus-visible { background: rgba(128,128,128,.12); }
+    }
+  }
+  .ic-heading-changes { max-height: 11em; overflow-y: auto; overflow-wrap: anywhere; line-height: 1.65; }
+}

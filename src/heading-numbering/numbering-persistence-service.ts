@@ -14,6 +14,7 @@
 
 import { createHash } from 'crypto'
 import { captureNumberingDocument } from '../infrastructure/document-binding'
+import { editSourceLines } from '../infrastructure/source-patches'
 import type { PluginSettings } from '@typora-community-plugin/core'
 import type { InkChapterSettings } from '../settings/settings-model'
 import type { HeadingNumberingSettings, UnnumberedCounterPolicy } from './heading-types'
@@ -122,10 +123,11 @@ export class NumberingPersistenceService {
   private lastSignature: string | null = null
   private autoTimer: ReturnType<typeof setTimeout> | null = null
   private listeners = new Set<() => void>()
-  private clearHistory: {
-    key: string; generation: number; index: number; command: object; before: string; after: string
-    owners: Record<string, HeadingNumberOwnershipRecord>; undone: boolean
-  } | null = null
+  private sessionEpoch = 0
+  private ownershipHistory?: WeakMap<object, {
+    key: string; index: number; current: () => boolean; before: string; after: string
+    previous: Record<string, HeadingNumberOwnershipRecord>; next: Record<string, HeadingNumberOwnershipRecord>; undone: boolean
+  }>
   private disposers: Array<() => void> = []
   private sourceUnavailable = false
   private lastResult: NumberingSyncResult | null = null
@@ -155,7 +157,8 @@ export class NumberingPersistenceService {
   }
 
   dispose(): void {
-    this.clearHistory = null
+    this.sessionEpoch++
+    this.ownershipHistory = undefined
     if (this.autoTimer !== null) {
       clearTimeout(this.autoTimer)
       this.autoTimer = null
@@ -384,18 +387,22 @@ export class NumberingPersistenceService {
   // ── commands ───────────────────────────────────────────
 
   writeNumbersToSource(): NumberingSyncResult {
-    const current = this.getSettings()
-    if (current.existingNumberPolicy === 'detect-only') {
-      this.setSettings({ storageMode: 'source', existingNumberPolicy: 'adopt' })
-    } else {
-      this.setSettings({ storageMode: 'source' })
-    }
-    return this.runSync('command-write-source', 'source')
+    const policy = this.getSettings().existingNumberPolicy
+    return this.explicitWrite('command-write-source', policy === 'detect-only' ? 'adopt' : undefined)
   }
 
   adoptExistingNumbers(): NumberingSyncResult {
-    this.setSettings({ storageMode: 'source', existingNumberPolicy: 'adopt' })
-    return this.runSync('command-adopt', 'source')
+    return this.explicitWrite('command-adopt', 'adopt')
+  }
+
+  private explicitWrite(reason: string, policy?: ExistingHeadingNumberPolicy): NumberingSyncResult {
+    const current = this.captureSession()
+    if (!current()) return this.skipped(reason, 'SOURCE_UNBOUND', '无法确认当前文档')
+    const result = this.runSync(reason, 'source', policy)
+    if (result.ok && current()) {
+      this.setSettings({ storageMode: 'source', ...(policy ? { existingNumberPolicy: policy } : {}) })
+    }
+    return result
   }
 
   resynchronizeAll(): NumberingSyncResult {
@@ -524,7 +531,8 @@ export class NumberingPersistenceService {
     const candidates = parsed.headings.filter(h =>
       (h.line === line1Based || h.line === line1Based - 1 || h.line === line1Based + 1)
       && (expected === '' || normalizeHeadingTitle(scanHeadingNumber(h.text).title) === expected))
-    const target = candidates.find(h => h.line === line1Based) ?? candidates[0]
+    const target = candidates.find(h => h.line === line1Based)
+      ?? (expected && candidates.length === 1 ? candidates[0] : undefined)
     if (!target) {
       return this.skipped('command-clear-manual', 'LINE_NOT_A_HEADING', '未能定位当前标题的源码行')
     }
@@ -532,10 +540,7 @@ export class NumberingPersistenceService {
     if (next === '' || next === target.raw) {
       return this.skipped('command-clear-manual', 'NOT_APPLICABLE', '当前标题没有可安全清除的编号')
     }
-    const eol = markdown.includes('\r\n') ? '\r\n' : '\n'
-    const lines = markdown.split(/\r\n|\n/)
-    lines[target.line - 1] = next
-    if (!this.writeMarkdown(lines.join(eol))) {
+    if (!this.writeMarkdown(editSourceLines(markdown, new Map([[target.line - 1, next]])))) {
       return this.failed('command-clear-manual', 'WRITE_FAILED', '写入失败：编辑器不支持内容替换')
     }
     this.reconcileOwnership()
@@ -583,18 +588,14 @@ export class NumberingPersistenceService {
       return result
     }
     const key = this.getDocumentKey()
-    const prior = this.deps.history?.()
-    const index = prior && prior.index + 1
+    const record = this.trackOwnership(markdown, plan.nextMarkdown)
     const written = this.writeMarkdown(plan.nextMarkdown)
     if (!written) return this.failed('command-remove', 'WRITE_FAILED', '写入失败：编辑器不支持内容替换')
-    const cursor = this.deps.history?.()
-    const command = cursor?.commandStack[cursor.index]
-    this.clearHistory = key && prior && cursor && cursor.generation === prior.generation && cursor.index === index &&
-      command && typeof command === 'object' && this.getDocumentKey() === key
-      ? { key, generation: cursor.generation, index, command, before: sourceDigest(markdown),
-          after: sourceDigest(plan.nextMarkdown), owners: ownership, undone: false }
-      : null
-    this.clearOwnership()
+    if (key && this.getDocumentKey() === key) {
+      const next = withDocumentOwnership(this.getConfig(), key, {})
+      this.deps.settings.set(NUMBERING_PERSISTENCE_SETTINGS_KEY as keyof InkChapterSettings, next as never)
+      record?.()
+    }
     const result: NumberingSyncResult = {
       ok: true,
       status: 'APPLIED',
@@ -699,10 +700,13 @@ export class NumberingPersistenceService {
       // R58 — automatic save/edit sync (default adaptive) diagnoses a user's
       // wrong number instead of overwriting it; explicit commands still repair.
       autoRepairMismatch: !AUTOMATIC_SYNC_REASONS.has(reason) && reason !== 'command-write-source',
-      adaptiveDocumentStyle: this.deps.shouldUseAdaptiveDocumentStyle?.() === true,
+      // Adoption changes the policy only after the write succeeds. A gap-only
+      // fill still follows the document grammar even though it uses 'preserve'.
+      adaptiveDocumentStyle: policyOverride !== 'adopt' && this.deps.shouldUseAdaptiveDocumentStyle?.() === true,
     })
+    const current = this.captureSession()
     const commitOwnership = (verifiedMarkdown: string) => {
-      if (documentKey === this.deps.getDocumentKey() && verifiedMarkdown === this.deps.getMarkdown()) {
+      if (current() && documentKey === this.deps.getDocumentKey() && verifiedMarkdown === this.deps.getMarkdown()) {
         this.persistOwnership(documentKey, plan)
       }
     }
@@ -738,6 +742,7 @@ export class NumberingPersistenceService {
       }
       return result
     }
+    const record = policyOverride === 'adopt' ? this.trackOwnership(markdown, plan.nextMarkdown) : undefined
     const written = this.writeMarkdown(plan.nextMarkdown)
     if (!written) {
       // R239 — record the REAL failure against this exact source revision so
@@ -752,6 +757,7 @@ export class NumberingPersistenceService {
     this.lastFailure = null
 
     commitOwnership(plan.nextMarkdown)
+    record?.()
     this.lastWrittenHash = hashMarkdown(plan.nextMarkdown)
     this.lastSignature = computeHeadingStructureSignature(plan.nextMarkdown)
     const result: NumberingSyncResult = {
@@ -770,7 +776,15 @@ export class NumberingPersistenceService {
 
   // ── internals ──────────────────────────────────────────
 
+  private captureSession(): () => boolean {
+    const bound = captureNumberingDocument(this.deps)
+    const generation = this.deps.history?.()?.generation, epoch = this.sessionEpoch
+    return () => this.sessionEpoch === epoch && bound() && this.deps.history?.()?.generation === generation
+  }
+
   private writeMarkdown(markdown: string): boolean {
+    const current = this.captureSession()
+    if (!current()) return false
     const write = this.deps.reloadContentPreservingUndo ?? this.deps.reloadContent
     if (!write) {
       this.sourceUnavailable = true
@@ -779,11 +793,11 @@ export class NumberingPersistenceService {
     this.writing = true
     try {
       write(markdown)
-      if (this.deps.getMarkdown() !== markdown) return false
+      if (!current() || this.deps.getMarkdown() !== markdown) return false
       // Source revision changed: the old projection plan / decoration cache is
       // stale by definition. Recompute from the NEW source before the next read.
       this.deps.onSourceNumberWritten?.()
-      return true
+      return current()
     } catch {
       return false
     } finally {
@@ -800,42 +814,49 @@ export class NumberingPersistenceService {
     this.deps.settings.set(NUMBERING_PERSISTENCE_SETTINGS_KEY as keyof InkChapterSettings, next as never)
   }
 
-  /** Native reload undo can skip markdownEditor.edit. A matching string alone is never proof of ownership. */
-  reconcileClearHistory(): void {
-    const saved = this.clearHistory
-    if (!saved || this.writing) return
-    const cursor = this.deps.history?.()
-    if (!cursor || cursor.generation !== saved.generation || cursor.commandStack[saved.index] !== saved.command ||
-        this.deps.getDocumentKey() !== saved.key) {
-      this.clearHistory = null
-      return
+  /** Attach only to the one native command just issued. Dropped redo branches can be collected. */
+  private trackOwnership(before: string, after: string) {
+    const prior = this.deps.history?.(), key = this.getDocumentKey()
+    if (!prior || !key) return
+    const index = prior.index + 1, generation = prior.generation, current = this.captureSession()
+    const previous = getDocumentOwnership(this.getConfig(), key)
+    return () => {
+      const cursor = this.deps.history?.(), command = cursor?.commandStack[index]
+      if (!cursor || !current() || cursor.index !== index || cursor.generation !== generation ||
+          !command || typeof command !== 'object' || this.deps.getMarkdown() !== after) return
+      this.ownershipHistory ??= new WeakMap()
+      this.ownershipHistory.set(command, { index, key, current, before: sourceDigest(before), after: sourceDigest(after),
+        previous, next: getDocumentOwnership(this.getConfig(), key), undone: false })
     }
-    const undo = cursor.index === saved.index - 1
-    if (undo === saved.undone || (!undo && cursor.index !== saved.index)) return
-    const text = this.deps.getMarkdown()
-    if (text == null || sourceDigest(text) !== (undo ? saved.before : saved.after)) return
-    const config = this.getConfig()
-    const live = getDocumentOwnership(config, saved.key)
-    if (undo ? Object.keys(live).length !== 0 : JSON.stringify(live) !== JSON.stringify(saved.owners)) return
-    saved.undone = undo
-    const next = withDocumentOwnership(config, saved.key, undo ? saved.owners : {})
-    this.deps.settings.set(NUMBERING_PERSISTENCE_SETTINGS_KEY as keyof InkChapterSettings, next as never)
-    this.notifyListeners()
   }
 
-  private clearOwnership(): void {
-    const documentKey = this.deps.getDocumentKey()
-    if (!documentKey) return
-    const config = this.getConfig()
-    const next = withDocumentOwnership(config, documentKey, {})
-    this.deps.settings.set(NUMBERING_PERSISTENCE_SETTINGS_KEY as keyof InkChapterSettings, next as never)
+  /** Native reload can bypass edit. Neither a matching string nor an index alone proves ownership. */
+  reconcileClearHistory(): void {
+    if (!this.ownershipHistory || this.writing) return
+    const cursor = this.deps.history?.()
+    if (!cursor) return
+    for (const index of [cursor.index + 1, cursor.index]) {
+      const command = cursor.commandStack[index]
+      if (!command || typeof command !== 'object') continue
+      const saved = this.ownershipHistory.get(command), undo = cursor.index < index
+      if (!saved || saved.index !== index || undo === saved.undone || !saved.current()) continue
+      const text = this.deps.getMarkdown()
+      if (text == null || sourceDigest(text) !== (undo ? saved.before : saved.after)) continue
+      const config = this.getConfig(), live = getDocumentOwnership(config, saved.key)
+      if (JSON.stringify(live) !== JSON.stringify(undo ? saved.next : saved.previous)) continue
+      saved.undone = undo
+      const next = withDocumentOwnership(config, saved.key, undo ? saved.previous : saved.next)
+      this.deps.settings.set(NUMBERING_PERSISTENCE_SETTINGS_KEY as keyof InkChapterSettings, next as never)
+      this.notifyListeners()
+      return
+    }
   }
 
   private scheduleAutoSync(): void {
     const hot = this.readHotSettings()
     if (hot.storageMode !== 'source' || hot.syncTiming !== 'edit') return
     if (this.autoTimer !== null) clearTimeout(this.autoTimer)
-    const current = captureNumberingDocument(this.deps)
+    const current = this.captureSession()
     this.autoTimer = setTimeout(() => {
       this.autoTimer = null
       if (current()) this.handleAutoEdit()
@@ -879,7 +900,8 @@ export class NumberingPersistenceService {
   }
 
   private resetDocumentState(): void {
-    this.clearHistory = null
+    this.sessionEpoch++
+    this.ownershipHistory = undefined
     if (this.autoTimer !== null) {
       clearTimeout(this.autoTimer)
       this.autoTimer = null

@@ -139,6 +139,8 @@
     "resources": [
       "src/modules/headings-entry.ts",
       "src/modules/heading-preferences.ts",
+      "src/modules/heading-preferences.scss",
+      "src/modules/heading-source-review.ts",
       "src/heading-numbering/heading-labels.scss",
       "src/heading-numbering/outline-labels.scss",
       "src/heading-numbering/numbering-persistence-service.ts"

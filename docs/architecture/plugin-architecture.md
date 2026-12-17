@@ -10,6 +10,8 @@
 
 独立标题与公式按同一个已核验编辑器路径读取文档设置。modules/heading-scope 解析格式、层级、局部例外和跳号策略；heading-override-resolution 仅处理祖先关系，不启动标题设置、持久化或源码写入。公式使用 HeadingNumberingAuthority 生成本次对象定位所需的语义快照，切稿、关闭和卸载时失效。标题设置中可单独恢复保护选项的继承；提交前复核文档键和持久化设置，归属账本的正常刷新不使设置草稿失效。
 
+独立标题页通过 heading-source-review 用当前 SourceSession 租约和 NumberingPersistenceService 事实生成计划。确认复核编辑器版本、设置、组合输入、锁和磁盘；写入仍走现有源码事务。显式接管和批量移除的归属回放以原生撤销命令为弱键，验证当前文档及代次、栈位置、前后摘要和归属，不保存整稿副本。独立入口复用正文根节点观察与编辑事件，补足原生重做漏发 edit；停用及切稿清理。批量差异首次最多显示 100 行。
+
 题注分包：例如 `pnpm run build:modules table-caption`；另有 figure-caption、code-caption。每种只加载对应的 DOM 采集器和样式，共用 source-safety、文档章节快照、Markdown 对象扫描与编号语义，不要求 headings。Markdown 扫描仍需辨别图片引用，包含路径和对象解析，不代表安装了图片管理。诊断只读 caption-projection 的归属接口；完整包使用 caption-dom-adapter 装配三个采集器。
 
 每个宿主共用一份 caption-runtime、一个对象持久化服务和一组投影观察，移除最后一个消费者时释放。导出按请求读取一次已安装题注快照。已存在的源码题注只附加排版，围栏本身不替换；代码设置页可为当前文档明确选择保存时写入代码题注或仅显示，沿用既有共享保存策略时不改写它。联合保存先规划标题、再规划题注，复核源码后只更新规划和完成时均启用的对象类型。侧车记录校验文档键，不能仅凭转义后的路径认领。

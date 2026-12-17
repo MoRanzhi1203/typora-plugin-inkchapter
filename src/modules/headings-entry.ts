@@ -116,6 +116,8 @@ export const activate: PackageFeature = (host, scope) => {
   for (const event of ['file:open','active-leaf:change']) scope.own(app.workspace.on(event as never, (() => { clear(); observe() }) as never))
   const watch = new MutationObserver(records => {
     if (watched !== document.getElementById('write')) { observe(); return }
+    // A native reload can skip markdownEditor.edit, especially on redo.
+    if (current() && records.some(r => r.type === 'childList' && r.target === watched)) persistence.reconcileClearHistory()
     if (records.some(r => r.target === document.body || r.target === root || r.target instanceof Element && r.target.closest('h1,h2,h3,h4,h5,h6') || r.target.parentElement?.closest('h1,h2,h3,h4,h5,h6'))) schedule()
   })
   let watched: HTMLElement | null = null
@@ -138,7 +140,7 @@ export const activate: PackageFeature = (host, scope) => {
     const result = persistence.runSync('command-fill-missing', 'source', 'preserve')
     if (!result.ok) session.tasks.warning('未能写入标题编号，请检查文档状态。')
   } }))
-  const view = new HeadingPage(settings, key, persistence, scope.signal)
+  const view = new HeadingPage(settings, key, persistence, scope.signal, session)
   scope.own(home.addPage({ id: 'headings', title: view.name, view }))
   observe()
 }
