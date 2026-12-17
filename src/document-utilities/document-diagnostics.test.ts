@@ -14,6 +14,7 @@ import {
 } from './document-diagnostics'
 import type { DocumentDiagnosticsInput } from './document-diagnostics'
 import type { DocumentDiagnostic } from './diagnostics-types'
+import { CODE_LANGUAGE_FIX } from './document-diagnostic-fix-v1'
 
 function input(partial: Partial<DocumentDiagnosticsInput> = {}): DocumentDiagnosticsInput {
   return {
@@ -124,6 +125,23 @@ describe('DIAG-4 unnamed objects', () => {
     expect(r.diagnostics.some(d => d.code === 'TABLE_MISSING_NAME')).toBe(true)
     expect(r.diagnostics.some(d => d.code === 'CODE_MISSING_NAME')).toBe(true)
     expect(r.errorCount).toBe(0)
+  })
+
+  it('refuses language insertion for a different live editor even with the same fence count', () => {
+    const fence = el()
+    const cm = document.createElement('div')
+    cm.className = 'CodeMirror'
+    Object.assign(cm, { CodeMirror: { getValue: () => 'chosen' } })
+    fence.append(cm)
+    const markdown = '~~~\nother\n~~~'
+    const computed = computeDocumentDiagnostics(input({ markdown, codes: [
+      { name: 'x', language: '', targetIdentity: 'block:code:0', element: fence },
+    ] }))
+    const snapshot = { ...computed, documentKey: 'doc:a', revision: 1, sourceRevision: 1, generatedAt: 1 }
+    const d = snapshot.diagnostics.find(item => item.code === 'CODE_MISSING_LANGUAGE')!
+    const plan = CODE_LANGUAGE_FIX.build(d, { markdown, snapshot, snapshotMarkdown: markdown,
+      input: { language: 'ts' }, documentKey: snapshot.documentKey, locked: false })
+    expect(plan.blockers?.[0]?.code).toBe('STALE_DIAGNOSTIC')
   })
 
   it('reports CODE_MISSING_LANGUAGE when a code block has no language', () => {

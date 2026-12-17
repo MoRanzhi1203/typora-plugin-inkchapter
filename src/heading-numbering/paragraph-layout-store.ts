@@ -9,9 +9,11 @@
  * One file per document, keyed by normalized relative path.
  */
 
+import { sourceBlocks } from '../infrastructure/markdown-source-blocks'
+import { createHash, randomBytes } from 'crypto'
 import * as fs from 'fs'
 import * as path from 'path'
-import { emitRuntimeAudit } from '../runtime/forensic-log-sink'
+import { emitRuntimeAudit } from '../core/forensic-log-sink'
 
 // ── Schema ─────────────────────────────────────────────────────────────
 
@@ -39,6 +41,7 @@ export interface ParagraphIndentOverrideRecord {
 }
 
 export interface ParagraphLayoutDocument {
+  documentKey?: string
   schemaVersion: number
   documentPath: string
   updatedAt: number
@@ -132,11 +135,9 @@ export function setVaultRootForTesting(root: string): void {
 }
 
 let productionVaultRoot: string | null = null
-let productionVaultRootSet = false
 /** Inject vault root for production use. Called by HeadingNumberingService on init. */
 export function injectProductionVaultRoot(root: string): void {
   productionVaultRoot = root
-  productionVaultRootSet = true
   // Also set globalThis for other modules (trace, forensic)
   ;(globalThis as unknown as Record<string, unknown>).__inkchapter_vault_root__ = root
 }
@@ -147,49 +148,64 @@ function getVaultRoot(): string | null {
   return resolveVaultRoot()
 }
 
-/** Whether a production vault root has been explicitly injected. */
-function isProductionVaultKnown(): boolean {
-  return productionVaultRootSet || !!vaultRootOverride
-}
-
 function getSidecarDir(): string | null {
   const vault = getVaultRoot()
-  if (vault) return path.join(vault, '.typora', 'inkchapter', 'paragraph-layout')
-  // Production with unknown vault: HARD diagnostic, disable sidecar
-  if (!isProductionVaultKnown()) {
-    console.warn('[InkChapter] SIDECAR-DISABLED: vaultRoot unknown — cannot resolve sidecar storage. TEMP fallback blocked in production.')
-    return null
-  }
-  // Test mode: only allow TEMP fallback when vaultRootOverride is explicitly set
-  return path.join(require('os').tmpdir(), 'inkchapter-paragraph-layout-test')
+  return vault ? path.join(vault, '.typora', 'inkchapter', 'paragraph-layout') : null
 }
 
-function getSidecarPath(documentKey: string): string | null {
-  const dir = getSidecarDir()
-  if (!dir) return null
-  const safeKey = documentKey.replace(/[/\\:*?"<>|]/g, '_')
-  return path.join(dir, `${safeKey}.json`)
+// Separate full-key records from legacy names, which flattened slashes to underscores.
+function layoutPath(dir: string, key: string): string {
+  if (/^[a-z0-9-]{1,80}$/.test(key) && !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/.test(key)) {
+    return path.join(dir, key + '.json')
+  }
+  return path.join(dir, 'by-key', createHash('sha256').update(key).digest('hex') + '.json')
+}
+
+function legacyLayoutPath(dir: string, key: string): string {
+  return path.join(dir, key.replace(/[/\\:*?"<>|]/g, '_') + '.json')
+}
+
+function matchesDocument(key: string, documentPath: string): boolean {
+  const vault = getVaultRoot()
+  if (!vault || typeof documentPath !== 'string' || !documentPath.trim() || documentPath === 'unknown') return false
+  const saved = path.resolve(vault, documentPath)
+  return saved === path.resolve(vault, key) || (!path.extname(key) && saved === path.resolve(vault, key + '.md'))
+}
+
+function ownsLayout(data: ParagraphLayoutDocument, key: string, dir: string, file: string): boolean {
+  if (data.schemaVersion !== CURRENT_SCHEMA_VERSION || !Array.isArray(data.paragraphOverrides)) return false
+  if (data.documentKey != null) return data.documentKey === key && file === layoutPath(dir, key)
+  return file === legacyLayoutPath(dir, key) && matchesDocument(key, data.documentPath)
+}
+
+function regularFile(file: string): boolean {
+  const stat = fs.lstatSync(file, { throwIfNoEntry: false })
+  if (!stat) return false
+  if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('Unexpected paragraph layout file')
+  return true
+}
+
+function verifyLayoutDirectory(dir: string): void {
+  const vault = getVaultRoot()
+  if (!vault) throw new Error('Missing layout vault')
+  for (let current = path.resolve(dir); current !== path.resolve(vault); current = path.dirname(current)) {
+    if (path.dirname(current) === current) throw new Error('Invalid layout directory')
+    const stat = fs.lstatSync(current, { throwIfNoEntry: false })
+    if (stat && (!stat.isDirectory() || stat.isSymbolicLink())) throw new Error('Unexpected layout directory')
+  }
 }
 
 // ── Load / Save ────────────────────────────────────────────────────────
 
 export function loadParagraphLayout(documentKey: string): ParagraphLayoutDocument | null {
   try {
-    const filePath = getSidecarPath(documentKey)
-    if (!filePath) {
-      // ── SIDECAR-ACTUAL-LOAD (P0-1: vaultRoot unknown, sidecar disabled) ──
-      emitRuntimeAudit('SIDECAR-ACTUAL-LOAD', {
-        documentKey,
-        vaultRoot: getVaultRoot() ?? 'unknown',
-        storageRoot: null,
-        source: 'disabled (vaultRoot unknown, TEMP fallback blocked)',
-      }, 'warn')
-      return null
-    }
     const dir = getSidecarDir()
+    if (!dir || !documentKey.trim()) return null
     const vault = getVaultRoot()
-
-    if (!fs.existsSync(filePath)) {
+    const primary = layoutPath(dir, documentKey)
+    verifyLayoutDirectory(path.dirname(primary))
+    const filePath = regularFile(primary) ? primary : legacyLayoutPath(dir, documentKey)
+    if (!regularFile(filePath)) {
       emitRuntimeAudit('SIDECAR-ACTUAL-LOAD', {
         documentKey,
         vaultRoot: vault ?? 'unknown',
@@ -204,7 +220,7 @@ export function loadParagraphLayout(documentKey: string): ParagraphLayoutDocumen
     }
     const raw = fs.readFileSync(filePath, 'utf8')
     const data = JSON.parse(raw) as ParagraphLayoutDocument
-    if (!data.schemaVersion || !Array.isArray(data.paragraphOverrides)) {
+    if (!ownsLayout(data, documentKey, dir, filePath)) {
       emitRuntimeAudit('SIDECAR-ACTUAL-LOAD', {
         documentKey,
         vaultRoot: vault ?? 'unknown',
@@ -247,45 +263,92 @@ export function loadParagraphLayout(documentKey: string): ParagraphLayoutDocumen
   }
 }
 
+// Bind queued edits to the physical record observed before debounce, including legacy layouts.
+export function paragraphLayoutRevision(key: string): string | null {
+  try {
+    const dir = getSidecarDir()
+    if (!dir || !key.trim()) return null
+    const primary = layoutPath(dir, key)
+    verifyLayoutDirectory(path.dirname(primary))
+    const file = regularFile(primary) ? primary : legacyLayoutPath(dir, key)
+    return regularFile(file)
+      ? file + ':' + createHash('sha256').update(new Uint8Array(fs.readFileSync(file))).digest('hex')
+      : primary + ':absent'
+  } catch {
+    return null
+  }
+}
+
 export function saveParagraphLayout(
   documentKey: string,
   documentPath: string,
   overrides: ParagraphIndentOverrideRecord[],
-): void {
-  // ── R58.7 Phase A: Hard invariant — empty documentKey must never write sidecar ──
-  if (!documentKey || documentKey.trim() === '') {
-    console.warn(`[InkChapter] SIDECAR-ACTUAL-WRITE: documentKey=${JSON.stringify(documentKey)} vaultRoot=${getVaultRoot() ?? 'unknown'} source=BLOCKED (empty documentKey, write prevented)`)
-    return
-  }
+  expectedRevision?: string | null,
+  commitMigration?: () => 'verified' | 'unchanged' | 'uncertain',
+): boolean {
   const dir = getSidecarDir()
-  if (!dir) {
-    // ── SIDECAR-ACTUAL-WRITE (P0-1: vaultRoot unknown, sidecar disabled) ──
-    console.warn(`[InkChapter] SIDECAR-ACTUAL-WRITE: documentKey=${documentKey} vaultRoot=${getVaultRoot() ?? 'unknown'} source=disabled (vaultRoot unknown, write blocked)`)
-    return
+  if (!dir || !documentKey.trim() || !matchesDocument(documentKey, documentPath)) return false
+  const filePath = layoutPath(dir, documentKey)
+  const folder = path.dirname(filePath)
+  let ownedTemp: string | undefined
+  try {
+    const unchanged = () => expectedRevision === undefined || (expectedRevision !== null && paragraphLayoutRevision(documentKey) === expectedRevision)
+    if (!unchanged()) return false
+    verifyLayoutDirectory(folder)
+    fs.mkdirSync(folder, { recursive: true })
+    const before = regularFile(filePath) ? fs.readFileSync(filePath, 'utf8') : null
+    if (before != null && !ownsLayout(JSON.parse(before), documentKey, dir, filePath)) return false
+    const doc: ParagraphLayoutDocument = {
+      schemaVersion: CURRENT_SCHEMA_VERSION, documentKey, documentPath, updatedAt: Date.now(),
+      paragraphOverrides: dedupeParagraphOverrides(overrides, 'newest'),
+    }
+    const serialized = JSON.stringify(doc, null, 2)
+    const pending = filePath + '.' + randomBytes(12).toString('hex') + '.tmp'
+    const fd = fs.openSync(pending, 'wx')
+    ownedTemp = pending
+    try {
+      fs.writeFileSync(fd, serialized, 'utf8')
+    } finally {
+      fs.closeSync(fd)
+    }
+    if ((regularFile(filePath) ? fs.readFileSync(filePath, 'utf8') : null) !== before) return false
+    if (!unchanged()) return false
+    fs.renameSync(pending, filePath)
+    ownedTemp = undefined
+    if (commitMigration) {
+      const stillOurs = () => {
+        verifyLayoutDirectory(folder)
+        return regularFile(filePath) && fs.readFileSync(filePath, 'utf8') === serialized
+      }
+      if (!stillOurs()) return false
+      const result = commitMigration()
+      if (result !== 'verified') {
+        // Roll back only our own publication and only if the buffer was not changed.
+        if (result === 'unchanged' && stillOurs()) {
+          if (before === null) fs.unlinkSync(filePath)
+          else {
+            const rollback = fs.openSync(pending, 'wx')
+            ownedTemp = pending
+            try { fs.writeFileSync(rollback, before, 'utf8') } finally { fs.closeSync(rollback) }
+            if (!stillOurs()) return false
+            fs.renameSync(pending, filePath)
+            ownedTemp = undefined
+          }
+        }
+        emitRuntimeAudit('SIDECAR-MIGRATION-UNVERIFIED', { documentKey, result }, 'warn')
+        return false
+      }
+    }
+    emitRuntimeAudit('SIDECAR-ACTUAL-WRITE', { documentKey, absolutePath: filePath, recordCount: doc.paragraphOverrides.length })
+    return true
+  } catch {
+    emitRuntimeAudit('SIDECAR-ACTUAL-WRITE', { documentKey, source: 'blocked' }, 'warn')
+    return false
+  } finally {
+    if (ownedTemp) {
+      try { fs.unlinkSync(ownedTemp) } catch { /* Only clean up our own staging file. */ }
+    }
   }
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true })
-  }
-  const filePath = getSidecarPath(documentKey)
-  if (!filePath) return
-  const vault = getVaultRoot()
-
-  // ── SIDECAR-ACTUAL-WRITE (P0-B diagnostic) ──
-  const prevCount = (() => {
-    try { if (fs.existsSync(filePath)) { const raw = fs.readFileSync(filePath, 'utf8'); const data = JSON.parse(raw); return data.paragraphOverrides?.length ?? 0 } } catch {}
-    return -1
-  })()
-  const doc: ParagraphLayoutDocument = {
-    schemaVersion: CURRENT_SCHEMA_VERSION,
-    documentPath,
-    updatedAt: Date.now(),
-    paragraphOverrides: dedupeParagraphOverrides(overrides, 'newest'),
-  }
-  console.info(`[InkChapter] SIDECAR-ACTUAL-WRITE: documentKey=${documentKey} vaultRoot=${vault ?? 'unknown'} absolutePath=${filePath} recordCountBefore=${prevCount} recordCountAfter=${doc.paragraphOverrides.length} source=physical backend=filesystem`)
-  // Atomic write: temp file → rename
-  const tmpPath = filePath + '.tmp'
-  fs.writeFileSync(tmpPath, JSON.stringify(doc, null, 2), 'utf8')
-  fs.renameSync(tmpPath, filePath)
 }
 
 // ── Anchor Creation ────────────────────────────────────────────────────
@@ -637,7 +700,7 @@ export function updateParagraphAnchor(
 
 // ── Legacy Marker Migration ────────────────────────────────────────────
 
-const INDENT_MARKER_PATTERN = /<!--\s*inkchapter:paragraph-indent=2\s*-->/g
+const INDENT_MARKER_PATTERN = /<!--[ \t]*inkchapter:paragraph-indent=2[ \t]*-->/
 
 /**
  * Migrate legacy <!-- inkchapter:paragraph-indent=2 --> markers
@@ -653,80 +716,54 @@ export function migrateLegacyIndentMarkers(markdown: string): {
     return { cleanMarkdown: markdown, overrides: [], migrated: false }
   }
 
-  const lines = markdown.split('\n')
-  const cleanLines: string[] = []
+  // Retain every separator and all non-marker bytes, including Markdown hard breaks.
+  const parts = markdown.split(/(\r\n|\r|\n)/)
+  const lines = parts.filter((_, index) => index % 2 === 0)
+  const blocks = sourceBlocks(lines)
   const overrides: ParagraphIndentOverrideRecord[] = []
-  let paraOrdinal = 0
-  let i = 0
-
-  while (i < lines.length) {
-    const line = lines[i]
-    const trimmed = line.trim()
-
-    // Check for marker patterns
-    const markerMatch = trimmed.match(INDENT_MARKER_PATTERN)
-
-    if (markerMatch && trimmed === markerMatch[0]) {
-      // Case A: Standalone canonical marker
-      i++ // skip marker line
-      // Skip blank lines after marker
-      while (i < lines.length && lines[i].trim() === '') i++
-      // Next non-blank line is the target paragraph
-      if (i < lines.length) {
-        const targetLine = lines[i]
-        // Create override for this paragraph
-        const textHash = hashText(normalizeText(targetLine.trim()))
-        overrides.push({
-          id: `legacy-${overrides.length}`,
-          mode: 'force-indent',
-          anchor: { lastKnownOrdinal: paraOrdinal, textHash, occurrence: 1 },
-        })
-        // Keep the target paragraph text
-        cleanLines.push(targetLine)
-        paraOrdinal++
-        i++
+  const occurrences = new Map<string, number>()
+  let ordinal = 0
+  let changed = false
+  const isBody = (line: string) => !!line.trim() && !/^(?: {4}| {0,3}\t| {0,3}(?:#{1,6}(?:\s|$)|[-*+>|<]|\d+[.)]\s|~{3,}|\x60{3,}|\$\$|!\[))/.test(line)
+  for (let i = 0; i < lines.length; i++) {
+    const block = blocks.get(i)
+    const marker = block?.kind === 'html' && block.end === i && !block.nested
+      ? INDENT_MARKER_PATTERN.exec(lines[i]) : null
+    let target = lines[i]
+    if (block) {
+      if (!marker || marker.index !== 0) {
+        i = block.end
+        continue
       }
-      // If no target (orphan), marker is simply removed
-      continue
-    }
-
-    if (markerMatch && trimmed !== markerMatch[0]) {
-      // Case C: Same-line marker: "<!-- marker -->target text"
-      const afterMarker = trimmed.slice(trimmed.indexOf('-->') + 3).trim()
-      if (afterMarker) {
-        const textHash = hashText(normalizeText(afterMarker))
-        overrides.push({
-          id: `legacy-${overrides.length}`,
-          mode: 'force-indent',
-          anchor: { lastKnownOrdinal: paraOrdinal, textHash, occurrence: 1 },
-        })
-        cleanLines.push(afterMarker)
-        paraOrdinal++
+      target = lines[i].slice(marker[0].length)
+      if (!target.trim()) {
+        let next = i + 1
+        while (next < lines.length && !lines[next].trim()) next++
+        if (next < lines.length && (blocks.has(next) || !isBody(lines[next]))) continue
+        parts[2 * i] = ''
+        if (2 * i + 1 < parts.length) parts[2 * i + 1] = ''
+        changed = true
+        if (next === lines.length) break
+        i = next
+        target = lines[i]
+      } else {
+        if (!isBody(target)) continue
+        parts[2 * i] = target
+        changed = true
       }
-      i++
-      continue
     }
-
-    // Skip blank lines
-    if (trimmed === '') {
-      cleanLines.push(line)
-      i++
-      continue
+    if (!isBody(target)) continue
+    const textHash = hashText(normalizeText(target))
+    const occurrence = (occurrences.get(textHash) ?? 0) + 1
+    occurrences.set(textHash, occurrence)
+    if (marker) {
+      overrides.push({
+        id: 'legacy-' + overrides.length,
+        mode: 'force-indent',
+        anchor: { lastKnownOrdinal: ordinal, textHash, occurrence },
+      })
     }
-
-    // Skip structural lines (headings, code, lists)
-    if (/^#{1,6}\s/.test(trimmed) || /^```/.test(trimmed) || /^[\s]*[-*+>|]/.test(trimmed) || /^\d+\.\s/.test(trimmed)) {
-      cleanLines.push(line)
-      i++
-      continue
-    }
-
-    // Regular paragraph
-    cleanLines.push(line)
-    paraOrdinal++
-    i++
+    ordinal++
   }
-
-  const migrated = overrides.length > 0 || cleanLines.join('\n') !== markdown
-  return { cleanMarkdown: cleanLines.join('\n'), overrides, migrated }
+  return { cleanMarkdown: parts.join(''), overrides, migrated: changed }
 }

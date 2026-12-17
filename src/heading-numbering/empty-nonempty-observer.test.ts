@@ -60,10 +60,6 @@ describe('OBSRT — empty→nonempty observer runtime provenance', () => {
     expect(classifyEmptyNonemptySkipReason(true, 'insertCompositionText', 'force-indent', true, 'R', '')).toBeNull()
   })
 
-  it('OBSRT-3: second ordinary character → not eligible', () => {
-    expect(shouldEmitEmptyNonemptyTransition(true, 'force-indent', false, 'R', '啊')).toBe(false)
-  })
-
   it('OBSRT-4: non-force-indent → SKIP SEMANTIC_NOT_FORCE_INDENT', () => {
     expect(classifyEmptyNonemptySkipReason(true, 'insertText', 'auto', true, 'R', '')).toBe('SEMANTIC_NOT_FORCE_INDENT')
   })

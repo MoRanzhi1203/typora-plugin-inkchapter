@@ -7,6 +7,7 @@
  * A/B/C/D/E. This module never mutates outline/decoration state.
  */
 
+import { isRuntimeAuditConsoleRequested } from '../core/audit-console'
 import { findOutlineRoot, findOutlineRootRelaxed, findOutlineTextElements } from './outline-numbering-adapter'
 
 // ── Stable string hash (djb2, 32-bit, hex) ──────────────────────────────
@@ -176,7 +177,7 @@ function captureForensicState(checkpoint: string): Record<string, unknown> {
     },
   }
 
-  console.log(`[InkChapter Numbering] OUTLINE-CLICK-FORENSIC checkpoint=${checkpoint} ${JSON.stringify(state)}`)
+  isRuntimeAuditConsoleRequested() && console.log(`[InkChapter Numbering] OUTLINE-CLICK-FORENSIC checkpoint=${checkpoint} ${JSON.stringify(state)}`)
   return state
 }
 

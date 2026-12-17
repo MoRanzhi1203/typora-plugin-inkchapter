@@ -122,6 +122,7 @@ describe('planProjectImageMigration', () => {
       targetDirectory: '../outside',
     })
     expect(traversal.ok).toBe(false)
+    expect(traversal.operations).toEqual([])
     expect(traversal.problems).toContain('TARGET_DIRECTORY_TRAVERSAL')
   })
 })
@@ -250,4 +251,138 @@ describe('hasDuplicateAdjacentSegments', () => {
     expect(hasDuplicateAdjacentSegments(['assets', 'Assets'])).toBe(true)
     expect(hasDuplicateAdjacentSegments(['project', 'assets', 'assets'])).toBe(true)
   })
+})
+
+it('rewrites a shared definition once, restores assets after cleanup and preserves original CRLF',async()=>{
+  const {root,project,assets,docs}=await makeProject()
+  const original='![a][id] ![b][id]\r\n\r\n[id]: ../assets/x.png "shared"\r\n'
+  const file=path.join(docs,'a.md')
+  await fs.writeFile(file,original)
+  const plan=await planProjectImageMigration({projectRoot:project,assetRoot:assets,targetDirectory:'assets/images'})
+  const r=await executeProjectImageMigration(plan,{backupDir:path.join(root,'backup')})
+  expect(await fs.readFile(file,'utf8')).toBe(original.replace('assets/','assets/images/'))
+  expect((await cleanupProjectImageSources(r.journalPath!)).ok).toBe(true)
+  expect((await rollbackProjectImageMigration(r.journalPath!)).ok).toBe(true)
+  expect(await fs.readFile(file,'utf8')).toBe(original)
+  expect(await fs.readFile(path.join(assets,'x.png'),'utf8')).toBe('X-CONTENT')
+})
+
+it.each(['source','target','backup','document','open'] as const)('preserves the complete project on a %s conflict',async side=>{
+  const {root,project,assets,docs}=await makeProject()
+  const plan=await planProjectImageMigration({projectRoot:project,assetRoot:assets,targetDirectory:'assets/images'})
+  const r=await executeProjectImageMigration(plan,{backupDir:path.join(root,'backup')})
+  const source=path.join(assets,'y.png'),target=path.join(assets,'images','y.png')
+  const files={source,target,backup:r.journal!.documents.at(-1)!.backupPath,document:path.join(docs,'b.md')}
+  if (side!=='open') await fs.writeFile(files[side],'new')
+  const snapshot=async()=>Promise.all([...Object.values(files),path.join(docs,'a.md'),path.join(assets,'x.png')].map(f=>fs.readFile(f,'utf8')))
+  const before=await snapshot()
+  expect((await cleanupProjectImageSources(r.journalPath!,()=>side==='open')).ok).toBe(false)
+  expect((await rollbackProjectImageMigration(r.journalPath!,()=>side==='open')).ok).toBe(false)
+  expect(await snapshot()).toEqual(before)
+})
+
+it('classifies both present and absent external paths without probing for existence', async () => {
+  const { project, assets, docs } = await makeProject()
+  await fs.writeFile(path.join(project, 'other.png'), 'outside')
+  await fs.writeFile(path.join(docs, 'c.md'), '![one](../other.png) ![two](../absent.png) ![three](../assets/absent.png)')
+  const report = await scanProjectImages({ projectRoot: project, assetRoot: assets })
+  expect(report.references.outsideAssetRoot).toEqual(['other.png', 'absent.png'])
+  expect(report.references.missing).toHaveLength(1)
+  const limited = await scanProjectImages({ projectRoot: project, assetRoot: assets, maxDocuments: 1, maxAssets: 1 })
+  expect(limited.truncated).toBe(true)
+  expect(limited.documents).toHaveLength(1)
+  expect(limited.assets.length + limited.nonImageFiles.length).toBe(1)
+})
+
+it('rejects a replaced source even when an identical destination was already present', async () => {
+  const { root, project, assets, docs } = await makeProject()
+  const file = path.join(docs, 'a.md')
+  const original = await fs.readFile(file, 'utf8')
+  const target = path.join(assets, 'images', 'x.png')
+  await fs.mkdir(path.dirname(target))
+  await fs.writeFile(target, 'X-CONTENT')
+  const plan = await planProjectImageMigration({ projectRoot: project, assetRoot: assets, targetDirectory: 'assets/images' })
+  expect(plan.summary.filesSkipped).toBe(1)
+  await fs.writeFile(path.join(assets, 'x.png'), 'new bytes')
+  const result = await executeProjectImageMigration(plan, { backupDir: path.join(root, 'backup') })
+  expect(result.ok).toBe(false)
+  expect(await fs.readFile(file, 'utf8')).toBe(original)
+  expect(await fs.readFile(target, 'utf8')).toBe('X-CONTENT')
+  expect(await fs.readFile(path.join(assets, 'x.png'), 'utf8')).toBe('new bytes')
+})
+
+describe.each(['cleanup', 'rollback'])('rechecks live references before %s', action => {
+  it.each(['created', 'edited', 'open', 'unreadable', 'code', 'markdown', 'mdown'])('protects an unrelated document: %s', async scenario => {
+    const { root, project, assets, docs } = await makeProject()
+    const extra = path.join(docs, 'late.' + (['markdown', 'mdown'].includes(scenario) ? scenario : 'md'))
+    if (scenario === 'edited' || scenario === 'open') await fs.writeFile(extra, 'unrelated')
+    const plan = await planProjectImageMigration({ projectRoot: project, assetRoot: assets, targetDirectory: 'gallery' })
+    const result = await executeProjectImageMigration(plan, { backupDir: path.join(root, 'backup') })
+    expect(result.ok).toBe(true)
+    const folder = action === 'cleanup' ? 'assets' : 'gallery'
+    const link = '![late][id]\r\n\r\n[id]: ../' + folder + '/y.png\r\n'
+    if (scenario === 'unreadable') await fs.writeFile(extra, new Uint8Array([255, 0]))
+    else if (scenario === 'code') await fs.writeFile(extra, '~~~\r\n' + link + '[下载](../' + folder + '/y.png)\r\n~~~\r\n' + '\x60<a href="../' + folder + '/x.png">下载</a>\x60')
+    else if (scenario !== 'open') await fs.writeFile(extra, link)
+    const files = [extra, path.join(docs, 'a.md'), path.join(docs, 'b.md'), result.journalPath!,
+      ...plan.operations.flatMap(op => [op.sourceAbsolutePath, op.targetAbsolutePath])]
+    const snapshot = () => Promise.all(files.map(file => fs.readFile(file)))
+    const before = await snapshot()
+    const run = action === 'cleanup' ? cleanupProjectImageSources : rollbackProjectImageMigration
+    const outcome = await run(result.journalPath!, file => scenario === 'open' && file === extra)
+    if (scenario === 'code') {
+      expect(outcome.ok).toBe(true)
+      await expect(fs.access(path.join(project, folder, 'y.png'))).rejects.toThrow()
+      return
+    }
+    expect(outcome.ok).toBe(false)
+    expect(outcome.error).toContain(scenario === 'open' ? 'DOCUMENT_OPEN' : scenario === 'unreadable'
+      ? 'REFERENCE_SCAN_INCOMPLETE' : 'IMAGE_STILL_REFERENCED')
+    expect(await snapshot()).toEqual(before)
+  })
+})
+
+it.each(['literal', 'swapped', 'omitted'])('rejects a %s destination in a previously valid plan', async kind => {
+  const { root, project, assets, docs } = await makeProject()
+  const plan = await planProjectImageMigration({ projectRoot: project, assetRoot: assets, targetDirectory: 'gallery' })
+  const file = path.join(docs, 'a.md')
+  const before = await fs.readFile(file, 'utf8')
+  const changes = plan.documents.find(doc => doc.absolutePath === file)!.changes
+  const y = changes.find(change => change.oldDestination.endsWith('y.png'))!
+  if (kind === 'literal') {
+    y.start = before.lastIndexOf(y.oldDestination)
+    y.end = y.start + y.oldDestination.length
+  } else if (kind === 'swapped') y.newDestination = 'gallery/x.png'
+  else changes.splice(changes.indexOf(y), 1)
+  const result = await executeProjectImageMigration(plan, { backupDir: path.join(root, 'backup') })
+  expect(result.ok).toBe(false)
+  expect(result.error).toContain('REFERENCE_')
+  expect(await fs.readFile(file, 'utf8')).toBe(before)
+  await expect(fs.access(path.join(project, 'gallery', 'y.png'))).rejects.toThrow()
+})
+
+it.each([
+  ['inline', '[下载](<../assets/x.png> "原件")'],
+  ['fragment', '[下载](../assets/%78.png#preview)'],
+  ['reference', '[下载][id]\n\n[id]: ../assets/x.png'],
+  ['html', '<a href="../assets/x.png">下载</a>'],
+  ['linked image', '[![预览](../assets/z.png)](../assets/x.png)'],
+] as const)('retains every asset when a %s link uses the old or copied file', async (_, link) => {
+  const { root, project, assets, docs } = await makeProject()
+  const plan = await planProjectImageMigration({projectRoot: project, assetRoot: assets, targetDirectory: 'assets/images'})
+  const result = await executeProjectImageMigration(plan, {backupDir: path.join(root, 'backup')})
+  expect(result.ok).toBe(true)
+  const file = path.join(docs, 'download.md')
+  const migrated = await fs.readFile(path.join(docs, 'a.md'), 'utf8')
+  await fs.writeFile(file, link)
+  const cleanup = await cleanupProjectImageSources(result.journalPath!)
+  expect.soft(cleanup).toMatchObject({ok: false, removed: 0, error: 'IMAGE_STILL_REFERENCED:docs/download.md'})
+  await fs.writeFile(file, link.replace(/assets\/(%78|x)/, 'assets/images/$1'))
+  const rollback = await rollbackProjectImageMigration(result.journalPath!)
+  expect.soft(rollback).toMatchObject({ok: false, restoredDocuments: 0, removedTargets: 0, error: 'IMAGE_STILL_REFERENCED:docs/download.md'})
+  expect.soft(await fs.readFile(path.join(docs, 'a.md'), 'utf8')).toBe(migrated)
+  for (const dir of [assets, path.join(assets, 'images')]) {
+    expect.soft(await fs.readFile(path.join(dir, 'x.png'), 'utf8').catch(() => null)).toBe('X-CONTENT')
+    expect.soft(await fs.readFile(path.join(dir, 'y.png'), 'utf8').catch(() => null)).toBe('Y-CONTENT')
+  }
 })

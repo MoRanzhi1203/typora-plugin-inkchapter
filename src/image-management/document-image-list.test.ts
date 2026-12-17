@@ -8,11 +8,56 @@ function fixture(locked = false) {
     markdown:'![第一](same.png)\n\n![第二](same.png)\n\n![远程](https://example.invalid/x.png)'}
   const current = vi.fn(() => true)
   const convert = vi.fn(async () => {})
-  const root = buildImageReferencePanel({lease, locked, current, convert, share:vi.fn(), package:vi.fn(), cancel:vi.fn()})
+  const copyImage = vi.fn(async (_img: HTMLImageElement) => '已复制图片')
+  const cancel = vi.fn()
+  const offline = vi.fn(async () => {})
+  const receive = vi.fn(async () => {})
+  const root = buildImageReferencePanel({lease, locked, current, copyImage, convert, receive, offline, pin:vi.fn(), share:vi.fn(),
+    package:vi.fn(), projectMigration:vi.fn(async () => undefined), cancel})
   document.body.replaceChildren(root)
   const click = (label: string) => Array.from(root.querySelectorAll('button')).find(b => b.textContent === label)!.click()
-  return {root, click, current, convert, lease}
+  return {root, click, current, copyImage, convert, lease, receive, offline, cancel}
 }
+
+it('copies the selected occurrence even when locked and reports clipboard failure', async () => {
+  const {root, click, copyImage} = fixture(true)
+  const write = document.createElement('div')
+  write.id = 'write'
+  write.innerHTML = ['same.png','same.png','https://example.invalid/x.png']
+    .map(src => '<span class="md-image" data-src="' + src + '"><img></span>').join('')
+  document.body.prepend(write)
+  const second = write.querySelectorAll('img')[1]
+  Object.defineProperties(second, {naturalWidth:{value:100}, naturalHeight:{value:54}})
+  root.querySelectorAll<HTMLInputElement>('input[type=checkbox]')[1].click()
+  copyImage.mockRejectedValueOnce(new Error('private clipboard error'))
+  click('复制图片')
+  expect(copyImage).toHaveBeenCalledWith(second)
+  await Promise.resolve()
+  expect(root.querySelector('output')?.textContent).toBe('复制图片失败，请重试')
+  second.parentElement!.setAttribute('data-src','other.png')
+  click('复制图片')
+  expect(root.querySelector('output')?.textContent).toContain('无法核对')
+  expect(copyImage).toHaveBeenCalledOnce()
+})
+
+it('rejects ambiguous, filtered out and stale image copy requests', () => {
+  const {root, click, copyImage, current} = fixture()
+  const message = () => root.querySelector('output')!.textContent
+  click('全选当前')
+  click('复制图片')
+  expect(message()).toContain('一张')
+  click('全选当前')
+  root.querySelector<HTMLInputElement>('input[type=checkbox]')!.click()
+  const search = root.querySelector('input')!
+  search.value = '第二'
+  search.dispatchEvent(new Event('input'))
+  click('复制图片')
+  expect(message()).toContain('一张')
+  current.mockReturnValue(false)
+  click('复制图片')
+  expect(message()).toContain('文档已变化')
+  expect(copyImage).not.toHaveBeenCalled()
+})
 
 it('passes the selected occurrence and its original lease, never a URL-wide replacement', () => {
   const {root, click, convert, lease} = fixture()
@@ -36,4 +81,59 @@ it('refuses stale, locked and mixed selections and never silently skips remote i
   locked.root.querySelector<HTMLInputElement>('input[type=checkbox]')!.click()
   locked.click('内嵌选中')
   expect(locked.convert).not.toHaveBeenCalled()
+})
+
+it('receives only from a live panel and does not start a second receipt while choosing', async () => {
+  const { click, current, receive, convert } = fixture()
+  click('接收资源包')
+  click('接收资源包')
+  expect(receive).toHaveBeenCalledTimes(1)
+  await Promise.resolve()
+  current.mockReturnValue(false)
+  click('接收资源包')
+  expect(receive).toHaveBeenCalledTimes(1)
+  expect(convert).not.toHaveBeenCalled()
+})
+
+it('prevents conflicting image jobs during an offline copy and restores the original lock state', async () => {
+  const { root, click, current, receive, offline, convert } = fixture(true)
+  click('离线工作副本')
+  click('接收资源包')
+  click('离线工作副本')
+  expect(offline).toHaveBeenCalledTimes(1)
+  expect(receive).not.toHaveBeenCalled()
+  expect(Array.from(root.querySelectorAll('button')).find(b => b.textContent === '取消转换')?.hidden).toBe(false)
+  await Promise.resolve()
+  click('内嵌选中')
+  expect(convert).not.toHaveBeenCalled()
+  click('接收资源包')
+  expect(receive).toHaveBeenCalledTimes(1)
+  await Promise.resolve()
+  current.mockReturnValue(false)
+  click('离线工作副本')
+  expect(offline).toHaveBeenCalledTimes(1)
+})
+
+it.each(['迁移选中至当前图库', '内嵌选中'])('keeps cancellation attached to a running %s job on repeated clicks', async label => {
+  const {root, click, convert, receive, cancel} = fixture()
+  let release!: () => void
+  const done = new Promise<void>(resolve => { release = resolve })
+  convert.mockReturnValueOnce(done)
+  root.querySelector<HTMLInputElement>('input[type=checkbox]')!.click()
+  click(label)
+  click(label)
+  click('接收资源包')
+  await Promise.resolve()
+  const stop = Array.from(root.querySelectorAll('button')).find(b => b.textContent === '取消转换')!
+  expect(stop.hidden).toBe(false)
+  expect(convert).toHaveBeenCalledTimes(1)
+  expect(receive).not.toHaveBeenCalled()
+  stop.click()
+  expect(cancel).toHaveBeenCalledOnce()
+  release()
+  await done
+  await Promise.resolve()
+  expect(stop.hidden).toBe(true)
+  click('接收资源包')
+  expect(receive).toHaveBeenCalledOnce()
 })

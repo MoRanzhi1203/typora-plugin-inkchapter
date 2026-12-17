@@ -7,7 +7,7 @@ import {
   isAnimatedGif,
   planImageCopy,
   resolveImageResource,
-} from './content-block-toolbar-image-resource'
+} from './content-block-image-resource'
 
 const BASE = 'D:\\vault\\docs'
 

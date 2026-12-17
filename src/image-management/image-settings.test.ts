@@ -6,6 +6,7 @@ import {
   resolveImageSettings,
   validateImageLibraryPath,
   validateRemoteProfile,
+  upsertRemoteProfile,
   type ImageRemoteProfile,
 } from './image-settings'
 
@@ -165,6 +166,45 @@ describe('validateRemoteProfile', () => {
 
   it('allows an empty branch for "read the real default branch later"', () => {
     expect(validateRemoteProfile({ ...VALID_PROFILE, branch: '' }).ok).toBe(true)
+  })
+})
+
+describe('upsertRemoteProfile', () => {
+  it('adds a profile without discarding existing profiles and selects it as default', () => {
+    const initial = resolveImageSettings({
+      remoteProfiles: [VALID_PROFILE],
+      defaultRemoteProfileId: VALID_PROFILE.remoteProfileId,
+    })
+    const added = validateRemoteProfile({
+      ...VALID_PROFILE,
+      remoteProfileId: 'github:example/second-images',
+      repository: 'second-images',
+      credentialReferenceId: 'inkchapter.github.second',
+    })
+    expect(added.ok).toBe(true)
+    const next = upsertRemoteProfile(initial, added.normalized)
+    expect(next?.remoteProfiles.map(item => item.remoteProfileId)).toEqual([
+      VALID_PROFILE.remoteProfileId,
+      'github:example/second-images',
+    ])
+    expect(next?.defaultRemoteProfileId).toBe('github:example/second-images')
+  })
+
+  it('updates only the matching profile and rejects invalid profiles', () => {
+    const second = {
+      ...VALID_PROFILE,
+      remoteProfileId: 'github:example/second-images',
+      repository: 'second-images',
+    }
+    const initial = resolveImageSettings({
+      remoteProfiles: [VALID_PROFILE, second],
+      defaultRemoteProfileId: second.remoteProfileId,
+    })
+    const updated = upsertRemoteProfile(initial, { ...VALID_PROFILE, branch: 'stable' })
+    expect(updated?.remoteProfiles[0].branch).toBe('stable')
+    expect(updated?.remoteProfiles[1]).toEqual(initial.remoteProfiles[1])
+    expect(updated?.defaultRemoteProfileId).toBe(VALID_PROFILE.remoteProfileId)
+    expect(upsertRemoteProfile(initial, { ...VALID_PROFILE, repository: '' })).toBeNull()
   })
 })
 

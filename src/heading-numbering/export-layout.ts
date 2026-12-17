@@ -32,6 +32,8 @@ export function withLayout(options: Options, settings: Layout): Options {
   if (p.landscape) size.reverse()
   const background = p.background === 'dark' ? 'background:#202124!important;color:#eee!important'
     : p.background === 'light' ? 'background:white!important;color:#222!important' : ''
+  // Typora sets #write p to width:inherit. In a padded PNG page that inherits the
+  // full canvas instead of its inner width and crops right-aligned images.
   const css = `
     ${image ? `html,body{${background}}` : `@page {size:${size[0]}mm ${size[1]}mm;margin:${p.margin}mm}`}
     html body.typora-export,html body{max-width:none!important;width:auto!important;margin:0!important;padding:0!important}
@@ -39,6 +41,7 @@ export function withLayout(options: Options, settings: Layout): Options {
       ${image ? `zoom:${p.scale}!important;` : ''}
       ${!image && p.bodyFont ? `font-size:${p.bodyFont}pt!important;` : ''}
       padding:${image ? `${p.vertical}px ${p.horizontal}px` : '0'}!important;margin:0 auto!important}
+    ${image ? 'html body #write > p{max-width:100%!important}' : ''}
     #write img,#write svg,#write figure,#write table{max-width:100%!important}
     #write pre,#write code,#write .CodeMirror-line{white-space:pre-wrap!important;overflow-wrap:anywhere}
     #write table{overflow-wrap:break-word;break-inside:auto}

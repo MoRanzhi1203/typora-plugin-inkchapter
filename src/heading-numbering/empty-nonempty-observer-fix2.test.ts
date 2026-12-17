@@ -16,7 +16,7 @@ import {
   shutdownForensicSink,
   flushForensicSink,
   emitRuntimeAudit,
-} from '../runtime/forensic-log-sink'
+} from '../core/forensic-log-sink'
 
 function before(overrides: Partial<EmptyNonemptyProjectionBefore> = {}): EmptyNonemptyProjectionBefore {
   return {

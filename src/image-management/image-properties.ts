@@ -1,9 +1,11 @@
 import { applySourcePatches } from '../infrastructure/document-source-transaction'
 import { parseCaptionLine } from '../heading-numbering/object-number-persistence'
 import { parseMarkdownImageReferences, type MarkdownImageReference } from './image-asset-model'
-import { referenceTitle } from './image-reference-rewrite'
+import { referenceTitle, detachedImageToken } from './image-reference-rewrite'
 
-interface Change {
+import { buildImageDestination } from './image-path-codec'
+
+export interface ImageChange {
   alt?: string
   src?: string
   width?: string
@@ -43,7 +45,7 @@ function attribute(tag: string, name: string, value: string | null) {
     : tag.replace(/(\s*\/?>)$/, end => replacement + end)
 }
 
-export function editImage(source: string, ref: MarkdownImageReference, patch: Change) {
+export function editImage(source: string, ref: MarkdownImageReference, patch: ImageChange) {
   const before = source.slice(ref.tokenStart, ref.tokenEnd)
   const patches = []
   if (!Object.keys(patch).length) return source
@@ -60,9 +62,20 @@ export function editImage(source: string, ref: MarkdownImageReference, patch: Ch
   if (patch.src != null && (!patch.src || /[\r\n<>"]/.test(patch.src) ||
     (/^[a-z][\w+.-]*:/i.test(patch.src) && !/^(?:https?:\/\/|[a-z]:[\\/])/i.test(patch.src)))) throw Error('请指定图片路径或 HTTP(S) 链接')
   if (patch.alt != null && /[\r\n]/.test(patch.alt)) throw Error('替代文字不能换行')
-  if (patch.width && !/^(?:[1-9]\d?|100)%$|^[1-9]\d{0,3}px$/.test(patch.width)) throw Error('请输入 1–100% 或 1–9999px')
+  if (patch.width && (!/^\d{1,4}(?:\.\d{1,2})?(?:px|%)$/.test(patch.width) || parseFloat(patch.width) < 1 ||
+      parseFloat(patch.width) > (patch.width.endsWith('%') ? 100 : 9999))) throw Error('请输入 1–100% 或 1–9999px')
   if (patch.align && !['left','center','right'].includes(patch.align)) throw Error('对齐方式无效')
   const layout = patch.width !== undefined || patch.align !== undefined || patch.border !== undefined
+  if (patch.src && !layout && patch.alt === undefined && ref.syntax !== 'html-img') {
+    const dest = buildImageDestination(patch.src)
+    if (ref.syntax === 'markdown-reference') {
+      const token = detachedImageToken(source,ref,dest)
+      if (!token) throw Error('请先检查图片定义')
+      return applySourcePatches(source,[{start:ref.tokenStart,before,after:token}])
+    }
+    const wrapped = source[ref.destinationStart-1] === '<' && source[ref.destinationEnd] === '>'
+    return applySourcePatches(source,[{start:ref.destinationStart,before:ref.rawDestination,after:wrapped ? patch.src : dest}])
+  }
   let after = before
   if (ref.syntax !== 'html-img' && !layout && !patch.src) {
     if (!/^!\[(?:\\.|[^\[\]\\])*\]/.test(before)) throw Error('请在源码中编辑复杂替代文字')
@@ -74,11 +87,12 @@ export function editImage(source: string, ref: MarkdownImageReference, patch: Ch
   } else {
     if (ref.syntax !== 'html-img') {
       const indirect = ref.syntax === 'markdown-reference'
-      const title = indirect ? referenceTitle(source, ref) : ''
-      if (title == null || (!indirect && !before.endsWith(ref.rawDestination + ')')))
+      const wrapped = source[ref.destinationStart-1] === '<' && source[ref.destinationEnd] === '>'
+      const title = indirect ? referenceTitle(source, ref) : source.slice(ref.destinationEnd+(wrapped?1:0),ref.tokenEnd-1).trim()
+      if (title == null || (title && !/^(?:"[^"\r\n]*"|'[^'\r\n]*'|\([^()\r\n]*\))$/.test(title)))
         throw Error('请先将复杂标题图片转为直接引用')
       if (!before.startsWith('![') || /[\r\n]/.test(before)) throw Error('无法识别原始图片标记')
-      after = `<img src="${escape(ref.rawDestination)}" alt="${escape(ref.altText)}"${title ? ` title="${escape(title.slice(1,-1))}"` : ''}>`
+      after = `<img src="${escape(ref.rawDestination.replace(/^<([^<>]*)>$/,'$1'))}" alt="${escape(ref.altText)}"${title ? ` title="${escape(title.slice(1,-1))}"` : ''}>`
     }
     if (patch.alt !== undefined) after = attribute(after, 'alt', patch.alt)
     if (patch.src !== undefined) after = attribute(after, 'src', patch.src)
@@ -90,7 +104,7 @@ export function editImage(source: string, ref: MarkdownImageReference, patch: Ch
       const rules = new Map<string, string>()
       if (patch.width !== undefined) {
         after = attribute(after, 'width', null)
-        if (/\sheight\s*=/i.test(after)) throw Error('请先移除固定高度，以保持宽高比例')
+        if (/\sheight\s*=/i.test(after) || /(?:^|;)\s*height\s*:\s*(?!auto\b)\S/i.test(raw)) throw Error('请先移除固定高度，以保持宽高比例')
         rules.set('width', patch.width)
         rules.set('height', patch.width ? 'auto' : '')
       }
@@ -108,224 +122,27 @@ export function editImage(source: string, ref: MarkdownImageReference, patch: Ch
   return applySourcePatches(source, [{ start: ref.tokenStart, before, after }, ...patches])
 }
 
-/** The grip and drag preview live outside #write. A pointer gesture holds the
- * original lease until release, and never mutates the editor DOM. */
-export function bindImageGrip(begin: (img: HTMLImageElement) => (width: string) => void,
-  locked: () => boolean, failed: (error: Error) => void) {
-  const grip = document.createElement('button')
-  grip.type = 'button'
-  grip.className = 'inkchapter-image-grip'
-  grip.title = '拖动角点等比缩放'
-  grip.hidden = true
-  const ghost = document.createElement('div')
-  ghost.className = 'inkchapter-image-ghost'
-  ghost.hidden = true
-  document.body.append(grip, ghost)
-  let image: HTMLImageElement | undefined
-  let dragging = false
-  const clear = () => {
-    dragging = false
-    image = undefined
-    ghost.hidden = grip.hidden = true
-    grip.onpointermove = grip.onpointerup = null
-  }
-  // A plain click selects the preview. Alt-click, links and source mode stay native.
-  function select(e: PointerEvent) {
-    if (dragging || e.target === grip) return
-    const target = e.target
-    if (e.button!==0 || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !(target instanceof HTMLImageElement) || target.closest('a,.md-expand') || !target.matches('#write .md-image img') ||
-        !target.naturalWidth || locked() || document.querySelector('dialog[open]')) return clear()
-    const rect = target.getBoundingClientRect()
-    if (rect.width < 16 || rect.height < 16) return clear()
-    e.preventDefault()
-    image = target
-    const right = target.style.marginLeft === 'auto' && target.style.marginRight !== 'auto'
-    grip.style.left = `${(right ? rect.left : rect.right) - 7}px`
-    grip.style.top = `${rect.bottom - 7}px`
-    grip.style.cursor = right ? 'nesw-resize' : 'nwse-resize'
-    grip.hidden = false
-  }
-  grip.onpointerdown = e => {
-    const img = image
-    if (!img?.isConnected || locked() || !e.isPrimary || e.button !== 0 || dragging) return
-    e.preventDefault()
-    const bounds = img.getBoundingClientRect()
-    const parent = img.closest('p') ?? img.closest('#write')
-    if (!parent || !parent.clientWidth) return
-    const right = img.style.marginLeft === 'auto' && img.style.marginRight !== 'auto'
-    const left = img.style.marginRight === 'auto' && img.style.marginLeft !== 'auto'
-    const max = parent.clientWidth
-    let commit: (width: string) => void
-    try { commit = begin(img) } catch (err) { failed(err as Error); clear(); return }
-    grip.setPointerCapture(e.pointerId)
-    dragging = true
-    let width = ''
-    grip.onpointermove = move => {
-      if (move.pointerId !== e.pointerId || !dragging) return
-      const delta = move.clientX - e.clientX
-      if (Math.abs(delta) < 2) { ghost.hidden = true; width = ''; return }
-      const pixels = Math.round(Math.max(1, Math.min(max, bounds.width + delta * (right ? -1 : left ? 1 : 2))))
-      width = img.style.width.endsWith('%') ? Math.max(1, Math.round(pixels * 100 / max)) + '%' : pixels + 'px'
-      ghost.style.left = `${bounds.left + (bounds.width - pixels) * (right ? 1 : left ? 0 : .5)}px`
-      ghost.style.top = `${bounds.top}px`
-      ghost.style.width = pixels + 'px'
-      ghost.style.height = `${pixels * bounds.height / bounds.width}px`
-      ghost.textContent = width
-      ghost.hidden = false
-    }
-    grip.onpointerup = up => {
-      if (up.pointerId !== e.pointerId || !dragging) return
-      clear()
-      if (width && img.isConnected && !locked()) {
-        try { commit(width) } catch (err) { failed(err as Error) }
-      }
-    }
-  }
-  grip.onpointercancel = grip.onlostpointercapture = clear
-  const escape = (e: KeyboardEvent) => { if (e.key === 'Escape') clear() }
-  const previewClick = (e:MouseEvent) => {
-    if (!image || e.target!==image || e.button!==0 || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !e.detail) return
-    e.preventDefault()
-    e.stopPropagation()
-  }
-  document.addEventListener('pointerdown', select, true)
-  document.addEventListener('mousedown', previewClick, true)
-  document.addEventListener('click', previewClick, true)
-  document.addEventListener('scroll', clear, true)
-  window.addEventListener('blur', clear)
-  window.addEventListener('resize', clear)
-  window.addEventListener('keydown', escape, true)
-  return () => {
-    document.removeEventListener('pointerdown', select, true)
-    document.removeEventListener('mousedown', previewClick, true)
-    document.removeEventListener('click', previewClick, true)
-    document.removeEventListener('scroll', clear, true)
-    window.removeEventListener('blur', clear)
-    window.removeEventListener('resize', clear)
-    window.removeEventListener('keydown', escape, true)
-    clear()
-    grip.remove()
-    ghost.remove()
-  }
-}
+export interface ImageLayout { width: string; align: string; border: boolean }
 
-export function imageProperties(img: HTMLImageElement, ref: MarkdownImageReference, commit: (patch: Change, current: () => boolean) => Promise<void>, caption?: ReturnType<typeof adjacentImageCaption>, bytes?: number) {
-  const dialog = document.createElement('dialog')
-  dialog.className = 'inkchapter-layout-dialog'
-  dialog.innerHTML = `<form><h3>图片属性</h3>
-    <label>显示宽度<input name="width" placeholder="自适应 / 600px / 70%"></label>
-    <footer>${['25%', '50%', '75%', '100%', '自适应'].map(v => `<button type="button">${v}</button>`).join('')}</footer>
-    <label>等比缩放<input type="range" min="1" max="100" name="scale"></label>
-    <label>对齐<select name="align"><option value="">默认</option><option value="left">左</option><option value="center">居中</option><option value="right">右</option></select></label>
-    <label>边框<input name="border" type="checkbox"></label>
-    <label>图片名称<input name="alt"></label>
-    <div class="image-name-preview"></div><div class="image-name-actions"></div>
-    <details><summary>资源信息</summary><div style="overflow-wrap:anywhere"></div></details>
-    <label>替换图片<input name="src" placeholder="新路径或 URL"></label>
-    <output></output><footer><button type="reset">恢复默认排版</button><button type="button">取消</button><button type="submit">应用</button></footer></form>`
-  const form = dialog.querySelector('form')!
-  const field = (key: string) => form.elements.namedItem(key) as HTMLInputElement
-  const patch: Change = {}
-  const preview = document.createElement('img')
-  preview.src = img.currentSrc || img.src
-  preview.draggable = false
-  preview.title = '左右拖动，等比缩放'
-  preview.style.cssText = 'display:block;max-width:100%;max-height:140px;object-fit:contain;margin:auto;cursor:ew-resize;touch-action:none'
-  const frame = document.createElement('div')
-  frame.append(preview)
-  form.querySelector('h3')!.after(frame)
-  const name = field('alt')
-  name.value = ref.altText
-  const details = form.querySelector('details div')!
-  const raw = ref.rawDestination
-  const data = /^data:([^;,]+);base64,/i.exec(raw)
-  const length = data ? Math.floor((raw.length-data[0].length)*.75)-(raw.endsWith('==')?2:raw.endsWith('=')?1:0) : bytes
-  const info = data ? `内嵌 · ${data[1]}` : /^https?:/i.test(raw) ? '远程图片' : '本地图片'
-  details.textContent = [info, `${img.naturalWidth} × ${img.naturalHeight} px`,
-    img.naturalHeight ? (img.naturalWidth/img.naturalHeight).toFixed(2)+':1' : '',
-    length == null ? '' : `${length} 字节`, data ? '' : raw].filter(Boolean).join(' · ')
-  const actions = form.querySelector('.image-name-actions')!
-  const projected = img.closest('p')?.nextElementSibling?.getAttribute('data-inkchapter-caption-label')
-  const label = caption?.label.trim() || projected?.match(/^(?:图|Figure)\s*[\dA-Z.-]+/i)?.[0]
-  const showName = () => {
-    form.querySelector('.image-name-preview')!.textContent = label ? `${label} ${name.value.trim()}` : ''
+/** Read authored values, not the theme's computed width or default centring. */
+export function readImageLayout(source: string, ref: MarkdownImageReference): ImageLayout {
+  const layout = {width:'', align:'', border:false}
+  if (ref.syntax !== 'html-img') return layout
+  const tag = source.slice(ref.tokenStart, ref.tokenEnd)
+  const attrs = new Map<string,string>()
+  for (const m of tag.matchAll(/\s+([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g)) {
+    const key = m[1].toLowerCase()
+    if (key === 'width' || key === 'style') attrs.set(key, m[2] ?? m[3] ?? m[4] ?? '')
   }
-  const choice = (text:string, value:string) => {
-    const button = document.createElement('button')
-    button.type = 'button'
-    button.textContent = text
-    button.onclick = () => { name.value = patch.alt = value; showName() }
-    actions.append(button)
-  }
-  if (caption && caption.before.trim() !== ref.altText.trim()) {
-    actions.textContent = `名称不一致。已有题注：${caption.before || '（空）'}。`
-    choice('使用引用名称', ref.altText)
-    choice('使用已有题注', caption.before)
-  }
-  choice('清除图片名称', '')
-  showName()
-  const attrWidth = img.getAttribute('width') ?? ''
-  field('width').value = img.style.width || (/^\d+$/.test(attrWidth) ? `${attrWidth}px` : attrWidth)
-  field('border').checked = !!img.style.border
-  if (img.style.marginLeft || img.style.marginRight) field('align').value = img.style.marginLeft === 'auto'
-    ? img.style.marginRight === 'auto' ? 'center' : 'right' : 'left'
-  function paint() {
-    const align = field('align').value
-    preview.style.marginLeft = align === 'left' ? '0' : 'auto'
-    preview.style.marginRight = align === 'right' ? '0' : 'auto'
-    preview.style.border = field('border').checked ? '1px solid #888' : ''
-    preview.style.width = field('width').value.trim() || 'auto'
-    if (field('width').value.endsWith('%')) field('scale').value = field('width').value.slice(0, -1)
-  }
-  paint()
-  function width(value: string) {
-    field('width').value = patch.width = value
-    paint()
-  }
-  preview.onpointerdown = e => {
-    if (!e.isPrimary || e.button !== 0 || !frame.clientWidth) return
-    const start = preview.offsetWidth
-    const direction = field('align').value === 'right' ? -1 : 1
-    preview.setPointerCapture(e.pointerId)
-    preview.onpointermove = move => {
-      if (move.pointerId !== e.pointerId) return
-      const pct = 100 * (start + direction * (move.clientX - e.clientX)) / frame.clientWidth
-      width(Math.max(1, Math.min(100, Math.round(pct))) + '%')
-    }
-    preview.onlostpointercapture = () => { preview.onpointermove = null }
-  }
-  form.querySelectorAll('footer:first-of-type button').forEach(btn => {
-    btn.addEventListener('click', () => width(btn.textContent!.includes('%') ? btn.textContent! : ''))
-  })
-  field('width').oninput = () => { patch.width = field('width').value.trim(); paint() }
-  field('scale').oninput = () => width(field('scale').value + '%')
-  field('border').onchange = () => { patch.border = field('border').checked; paint() }
-  field('align').onchange = () => { patch.align = field('align').value; paint() }
-  field('alt').oninput = () => { patch.alt = field('alt').value; showName() }
-  form.onreset = e => {
-    e.preventDefault()
-    width('')
-    field('border').checked = patch.border = false
-    field('align').value = patch.align = ''
-    paint()
-  }
-  form.querySelector<HTMLButtonElement>('footer:last-of-type button[type=button]')!.onclick = () => dialog.close()
-  form.onsubmit = async e => {
-    e.preventDefault()
-    const button = form.querySelector<HTMLButtonElement>('button[type=submit]')!
-    if (button.disabled) return
-    button.disabled = true
-    try {
-      const src = field('src').value.trim()
-      await commit(src ? { ...patch, src } : { ...patch }, () => dialog.isConnected && dialog.open)
-      dialog.close()
-    } catch (err) { form.querySelector('output')!.textContent = (err as Error).message }
-    finally { button.disabled = false }
-  }
-  dialog.onclose = () => dialog.remove()
-  document.body.append(dialog)
-  dialog.showModal()
-  return () => dialog.remove()
+  const raw = attrs.get('width') ?? ''
+  const style = document.createElement('span').style
+  style.cssText = attrs.get('style') ?? ''
+  const width = style.width || (/^\d+$/.test(raw) ? raw + 'px' : raw)
+  layout.width = width === 'auto' ? '' : width
+  if (style.marginLeft || style.marginRight) layout.align = style.marginLeft === 'auto'
+    ? style.marginRight === 'auto' ? 'center' : 'right' : 'left'
+  layout.border = !!style.border && !/^(none|0(?:px)?)(?:\s|$)/.test(style.border)
+  return layout
 }
 
 /** Only a single native edit of an already consistent pair can determine direction. */

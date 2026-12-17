@@ -12,7 +12,7 @@ export interface FigureAltRewriteResult {
   changed: boolean
 }
 
-import { normalizeLocalImageMarkdownDestination } from './image-path-codec'
+import { normalizeLocalImageMarkdownDestination } from '../image-management/image-path-codec'
 
 export interface MarkdownPathNormalizeResult {
   markdown: string

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest'
+import { commitSource } from '../infrastructure/document-source-transaction'
 import type { DocumentDiagnostic, DocumentDiagnosticsSnapshot } from './diagnostics-types'
 import {
   DiagnosticFixController,
@@ -7,6 +8,7 @@ import {
   type DiagnosticFixEnvironment,
   type DiagnosticFixUi,
 } from './document-diagnostic-fix-controller'
+import { buildFixPanel } from './document-diagnostic-fix-panel'
 import type { FixPanelHandlers, FixPanelPreviewState, FixPanelState } from './document-diagnostic-fix-panel'
 import { analyzeInternalBlankLineGaps, internalBlankGapIdentity } from './document-diagnostic-internal-blank-lines-v1'
 
@@ -223,6 +225,71 @@ describe('fix controller — auto-safe one-click flow', () => {
     expect(rechecks.length).toBe(4)
   })
 
+  it('ignores a delayed verification retry after cancel and a newer request', () => {
+    const first = diag('EXCESSIVE_INTERNAL_BLANK_LINES', blankMeta, blankLocation)
+    const second = diag(
+      'CODE_MISSING_LANGUAGE',
+      {},
+      { kind: 'block-node', blockKind: 'code', stableIdentity: 'block:code:0' },
+      'new-code-diagnostic',
+    )
+    let diagnosticsOnRecheck: readonly DocumentDiagnostic[] = [first]
+    let rechecks = 0
+    const h = createHarness({
+      markdown: '# H1\n\n\n\n\nBody\n',
+      diagnostics: [first],
+      onRecheck: (state) => {
+        rechecks++
+        state.snapshot = snapshot(diagnosticsOnRecheck)
+      },
+    })
+    const delayed: Array<() => void> = []
+    h.env.schedule = fn => { delayed.push(fn) }
+
+    h.controller.startAllAuto()
+    expect(h.state.writes).toHaveLength(1)
+    expect(delayed).toHaveLength(1)
+
+    h.controller.cancel()
+    diagnosticsOnRecheck = [second]
+    h.state.snapshot = snapshot([second])
+    h.state.markdown = '```\ncode\n```\n'
+    h.controller.startDiagnostic(second.id)
+    expect(h.ui.state?.phase).toBe('input')
+    const rechecksBeforeOldTimer = rechecks
+
+    delayed[0]()
+
+    expect(rechecks).toBe(rechecksBeforeOldTimer)
+    expect(h.ui.state?.phase).toBe('input')
+    expect(h.controller.hasPendingRequest()).toBe(true)
+    expect(h.state.writes).toHaveLength(1)
+  })
+
+  it('cancels a delayed verification retry when its document identity changes', () => {
+    const d = diag('EXCESSIVE_INTERNAL_BLANK_LINES', blankMeta, blankLocation)
+    let rechecks = 0
+    const h = createHarness({
+      markdown: '# H1\n\n\n\n\nBody\n',
+      diagnostics: [d],
+      onRecheck: () => { rechecks++ },
+    })
+    const delayed: Array<() => void> = []
+    h.env.schedule = fn => { delayed.push(fn) }
+
+    h.controller.startAllAuto()
+    expect(delayed).toHaveLength(1)
+    const completedRequestRechecks = rechecks
+    h.state.docKey = 'doc:switched-without-event'
+
+    delayed[0]()
+
+    expect(rechecks).toBe(completedRequestRechecks)
+    expect(h.controller.hasPendingRequest()).toBe(false)
+    expect(h.ui.state).toBeNull()
+    expect(h.state.writes).toHaveLength(1)
+  })
+
   it('refuses a locked document before opening any plan', () => {
     const d = diag('EXCESSIVE_INTERNAL_BLANK_LINES', blankMeta, blankLocation)
     const h = createHarness({ markdown: '# H1\n\n\n\n\nBody\n', diagnostics: [d], locked: true })
@@ -230,6 +297,68 @@ describe('fix controller — auto-safe one-click flow', () => {
     expect(h.ui.state).toBeNull()
     expect(h.notify).toHaveBeenCalledWith('文档已锁定：请先解锁再修复正文。', 'error')
     expect(h.state.writes).toEqual([])
+  })
+
+  it('fails closed when lock authority throws before body, caption, or ownership repairs', () => {
+    const bodyDiagnostic = diag('EXCESSIVE_INTERNAL_BLANK_LINES', blankMeta, blankLocation)
+    const captionDiagnostic = diag('TABLE_MISSING_NAME', {}, undefined, 'table-name', 'block:table:0')
+    const ownershipDiagnostic = diag('HEADING_NUMBER_OWNERSHIP_CONFLICT')
+
+    for (const diagnostic of [bodyDiagnostic, captionDiagnostic, ownershipDiagnostic]) {
+      const h = createHarness({
+        markdown: diagnostic.code === 'TABLE_MISSING_NAME'
+          ? '| a |\n| - |\n'
+          : '# H1\n\n\n\n\nBody\n',
+        diagnostics: [diagnostic],
+      })
+      h.env.isLocked = () => { throw new Error('lock authority unavailable') }
+      const repairOwnership = vi.fn(() => true)
+      h.env.repairHeadingOwnership = repairOwnership
+
+      h.controller.startDiagnostic(diagnostic.id)
+
+      expect(h.state.writes).toEqual([])
+      expect(h.state.captions).toEqual([])
+      expect(repairOwnership).not.toHaveBeenCalled()
+      expect(h.ui.state).toBeNull()
+      expect(h.notify).toHaveBeenCalledWith('文档已锁定：请先解锁再修复正文。', 'error')
+    }
+  })
+
+  it('rechecks write authorization when a body or caption fix is confirmed', () => {
+    const cases = [
+      {
+        diagnostic: diag(
+          'CODE_MISSING_LANGUAGE',
+          {},
+          { kind: 'block-node' as const, blockKind: 'code' as const, stableIdentity: 'block:code:0' },
+        ),
+        markdown: '```\ncode\n```\n',
+        input: 'ts',
+      },
+      {
+        diagnostic: diag('TABLE_MISSING_NAME', {}, undefined, 'table-name', 'block:table:0'),
+        markdown: '| a |\n| - |\n',
+        input: '接口表',
+      },
+    ]
+
+    for (const item of cases) {
+      const h = createHarness({ markdown: item.markdown, diagnostics: [item.diagnostic] })
+      let locked = false
+      h.env.isLocked = () => locked
+
+      h.controller.startDiagnostic(item.diagnostic.id)
+      h.ui.handlers?.onConfirm(item.input)
+      expect(h.ui.state?.phase).toBe('preview')
+
+      locked = true
+      confirmPreview(h)
+
+      expect(h.state.writes).toEqual([])
+      expect(h.state.captions).toEqual([])
+      expect(h.ui.state).toBeNull()
+    }
   })
 
   it('refuses a source-patch fix when the structural serializer is degraded', () => {
@@ -259,6 +388,50 @@ describe('fix controller — auto-safe one-click flow', () => {
 })
 
 describe('fix controller — interactive input fixes', () => {
+  it('does not let an old input-panel cancel handler cancel a newer request', () => {
+    const d = diag(
+      'CODE_MISSING_LANGUAGE',
+      {},
+      { kind: 'block-node', blockKind: 'code', stableIdentity: 'block:code:0' },
+    )
+    const h = createHarness({ markdown: '```\na\n```\n', diagnostics: [d] })
+    h.controller.startDiagnostic(d.id)
+    const oldCancel = h.ui.handlers?.onCancel
+    expect(h.ui.state?.phase).toBe('input')
+
+    h.controller.cancel()
+    h.controller.startDiagnostic(d.id)
+    expect(h.ui.state?.phase).toBe('input')
+    expect(h.controller.hasPendingRequest()).toBe(true)
+
+    oldCancel?.()
+
+    expect(h.controller.hasPendingRequest()).toBe(true)
+    expect(h.ui.state?.phase).toBe('input')
+  })
+
+  it('does not let an old preview-panel cancel handler cancel a newer request', () => {
+    const d = diag(
+      'CODE_MISSING_LANGUAGE',
+      {},
+      { kind: 'block-node', blockKind: 'code', stableIdentity: 'block:code:0' },
+    )
+    const h = createHarness({ markdown: '```\na\n```\n', diagnostics: [d] })
+    h.controller.startDiagnostic(d.id)
+    h.ui.handlers?.onConfirm('ts')
+    expect(h.ui.state?.phase).toBe('preview')
+    const oldCancel = h.ui.handlers?.onCancel
+
+    h.controller.cancel()
+    h.controller.startDiagnostic(d.id)
+    expect(h.ui.state?.phase).toBe('input')
+
+    oldCancel?.()
+
+    expect(h.controller.hasPendingRequest()).toBe(true)
+    expect(h.ui.state?.phase).toBe('input')
+  })
+
   it('asks for a language, previews, then patches only the fence info', () => {
     const d = diag('CODE_MISSING_LANGUAGE', {}, { kind: 'block-node', blockKind: 'code', stableIdentity: 'block:code:0' })
     const h = createHarness({
@@ -378,6 +551,23 @@ describe('fix controller — stale snapshot vs shifted editor buffer (L26 / line
 })
 
 describe('R06-02 — automatic re-diagnosis on a stale target', () => {
+  it('rechecks but never transfers an explicit placeholder deletion to the replacement at the same offset', () => {
+    const make = (rawToken: string, id: string) => diag('FIGURE_EMPTY_SOURCE', { rawToken, startLine: 0 }, {
+      kind: 'source-range', startLine: 0, startColumn: 2, sourceStart: 2, sourceEnd: 2 + rawToken.length,
+      sourceFingerprint: 'empty-source:2',
+    }, id, 'empty-source:2')
+    const old = make('![甲]()', 'old')
+    const fresh = make('![乙]()', 'new')
+    const h = createHarness({ markdown: '前 ![乙]() 后\n', diagnostics: [old], onRecheck: state => {
+      state.snapshot = snapshot([fresh])
+    } })
+    h.controller.startDiagnostic(old.id)
+    expect(h.state.snapshot.diagnostics).toEqual([fresh])
+    expect(h.state.writes).toEqual([])
+    h.controller.startDiagnostic(fresh.id)
+    expect(h.state.writes).toEqual(['前 后\n'])
+  })
+
   it('clicking REPAIR once refreshes diagnostics and fixes the re-bound target', () => {
     const markdown = '# 标题\n\n\n\n正文\n'
     const gap = analyzeInternalBlankLineGaps(markdown)[0]
@@ -505,10 +695,10 @@ describe('fix controller — heading ownership ledger repair', () => {
     expect(h.notify).toHaveBeenLastCalledWith('已修复 1 项', 'info')
   })
 
-  it('reports a ledger repair failure and applies nothing', () => {
+  it.each(['missing','failed'])('reports a ledger repair failure and applies nothing: %s', outcome => {
     const d = diag('HEADING_NUMBER_OWNERSHIP_CONFLICT')
     const h = createHarness({ markdown: '# 文档\n\n## 系统设计\n', diagnostics: [d] })
-    h.env.repairHeadingOwnership = () => false
+    if (outcome === 'failed') h.env.repairHeadingOwnership = () => false
 
     h.controller.startDiagnostic(d.id)
     expect(h.state.writes).toEqual([])
@@ -517,4 +707,98 @@ describe('fix controller — heading ownership ledger repair', () => {
       'error',
     )
   })
+})
+
+describe('authorization belongs to one visible diagnostic preview', () => {
+  it.each(['input', 'preview', 'revision'])('refuses to name a replacement object: %s', phase => {
+    const d = diag('CODE_MISSING_NAME', {}, undefined, 'c1', 'block:code:0')
+    const h = createHarness({ markdown: '~~~js\na\n~~~', diagnostics: [d] })
+    h.controller.startDiagnostic(d.id)
+    if (phase === 'input') h.state.markdown = '~~~js\nb\n~~~'
+    h.ui.handlers?.onConfirm('name')
+    if (phase === 'preview') h.state.markdown = '~~~js\nb\n~~~'
+    if (phase === 'revision') h.state.snapshot = { ...h.state.snapshot, revision: 8, sourceRevision: 3 }
+    confirmPreview(h)
+    expect(h.state.captions).toEqual([])
+    expect(h.state.writes).toEqual([])
+    expect(h.controller.hasPendingRequest()).toBe(false)
+  })
+
+  it('ignores old input events after preview and never rechecks the next document on a late frame', async () => {
+    const d = diag('CODE_MISSING_NAME', {}, undefined, 'c1', 'block:code:0')
+    const recheck = vi.fn()
+    const h = createHarness({ markdown: '~~~js\na\n~~~', diagnostics: [d], onRecheck: recheck })
+    h.controller.startDiagnostic(d.id)
+    const input = h.ui.handlers!
+    input.onConfirm('approved')
+    input.onInput?.('stale')
+    confirmPreview(h)
+    h.state.docKey = 'doc:other'
+    await new Promise(resolve => setTimeout(resolve, 35))
+    expect(h.state.captions.map(request => request.name)).toEqual(['approved'])
+    expect(recheck).toHaveBeenCalledTimes(1)
+    expect(h.controller.hasPendingRequest()).toBe(false)
+  })
+})
+
+it('requires a new explicit confirmation when the visible panel expands one fix into two', () => {
+  const diagnostics = [0, 1].map(i => diag('CODE_MISSING_LANGUAGE', {}, {
+    kind: 'block-node', blockKind: 'code', stableIdentity: 'block:code:' + i,
+  }, 'code' + i, 'block:code:' + i))
+  const h = createHarness({ markdown: '~~~\na\n~~~\n\n~~~\nb\n~~~\n', diagnostics,
+    onRecheck: state => { state.snapshot = snapshot([]) } })
+  // Exercise the real protection boundary: a mock setter would hide PROTECTED_SOURCE.
+  h.env.applyMarkdown = (next, before, fenceLanguages) => {
+    const lease = { key: h.state.docKey, renderer: 'test', editor: {}, generation: 1, revision: 1, markdown: before }
+    commitSource(lease, 'diagnostic', next, {
+      read: () => ({ ...lease, markdown: h.state.markdown }), authorized: () => !h.state.locked, fenceLanguages,
+      write: text => { h.state.writes.push(text); h.state.markdown = text },
+    })
+    return { ok: true }
+  }
+  const host = document.createElement('div')
+  h.ui.renderFixPanel = (state, handlers) => host.replaceChildren(buildFixPanel(state, handlers))
+  h.ui.closeFixPanel = () => host.replaceChildren()
+  h.controller.startDiagnostic('code0')
+  const input = host.querySelector('input')!
+  input.value = 'ts'
+  input.dispatchEvent(new Event('input'))
+  const confirm = () => host.querySelector<HTMLButtonElement>('button.is-primary')!
+  confirm().click()
+  expect(host.querySelector('[class$="__hunk-loc"]')?.textContent).toBe('L1')
+  expect(Array.from(host.querySelectorAll('code'), node => node.textContent)).toEqual(['- ~~~', '+ ~~~ts'])
+  const single = confirm()
+  host.querySelector<HTMLButtonElement>('button.is-link')!.click()
+  expect(h.state.writes).toEqual([])
+  single.click()
+  expect(h.state.writes).toEqual([])
+  expect(Array.from(host.querySelectorAll('[class$="__hunk-loc"]'), node => node.textContent)).toEqual(['L1', 'L5'])
+  expect(confirm().textContent).toBe('确认修复')
+  confirm().click()
+  expect(h.state.writes).toEqual(['~~~ts\na\n~~~\n\n~~~ts\nb\n~~~\n'])
+})
+
+it('keeps a formula byte-exact without blocking an unrelated safe repair in the same batch', () => {
+  const formula = diag('FORMULA_SINGLE_LINE_BLOCK', { lineNumber: 0 }, { kind: 'source-range', startLine: 1, startColumn: 0 }, 'formula')
+  const list = diag('LIST_EMPTY_ITEM', { lineNumber: 2 }, { kind: 'source-range', startLine: 3, startColumn: 0 }, 'list')
+  const h = createHarness({ markdown: '$$  x+1  $$\r\n\r\n- \r\n- keep\r\n', diagnostics: [formula, list],
+    onRecheck: state => { state.snapshot = snapshot([formula]) } })
+  h.controller.startDiagnostic('formula')
+  expect(h.state.writes).toEqual([])
+  h.controller.startAllAuto()
+  expect(h.state.writes).toEqual(['$$  x+1  $$\r\n\r\n- keep\r\n'])
+})
+
+it.each(['2:0', '1:2', null])('rejects a stale confirmation when the same bytes return under a new editor version %s', version => {
+  const d = diag('CODE_MISSING_LANGUAGE', {}, { kind: 'block-node', blockKind: 'code', stableIdentity: 'block:code:0' })
+  const h = createHarness({ markdown: '~~~\na\n~~~\n', diagnostics: [d] })
+  let current: string | null = '1:0'
+  h.env.getSourceVersion = () => current
+  h.controller.startDiagnostic(d.id)
+  h.ui.handlers?.onConfirm('ts')
+  expect(h.ui.state?.phase).toBe('preview')
+  current = version
+  confirmPreview(h)
+  expect(h.state.writes).toEqual([])
+  expect(h.controller.hasPendingRequest()).toBe(false)
 })

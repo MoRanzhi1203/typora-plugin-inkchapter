@@ -19,6 +19,7 @@
  */
 
 import {
+  alphabeticSourceToken,
   isRewritableHeadingNumber,
   scanHeadingNumber,
   type DetectedHeadingNumberFormat,
@@ -103,6 +104,10 @@ export function buildNumberStyleTemplate(match: ExistingHeadingNumber): Adaptive
       return base('circled')
     case 'roman':
     case 'alpha': {
+      // A single-token template cannot represent a mixed hierarchy (A.1.a).
+      // A bare engine token also provides no independent style evidence:
+      // C in an alphabetic sequence must not switch the level to Roman.
+      if (numberText.includes('.') || (/^[A-Z]+$/.test(numberText) && trailing === '')) return null
       const wrapped = numberText.startsWith('(')
       const lower = /[a-z]/.test(numberText)
       const token = match.format === 'alpha' ? (lower ? 'alpha-lower' : 'alpha')
@@ -143,7 +148,7 @@ export function appendixExpectations(headings: readonly { level: number; text: s
   const expected = new Map<number, string>()
   let section: { level: number; ordinal: number; children: number[] } | undefined
   headings.forEach(({ level, text }, i) => {
-    const marker = /^(附录\s*|Appendix\s+)([A-Z])(?=[：:\s]|$)/.exec(text.trim())
+    const marker = /^(附录\s*|Appendix\s+)([A-Z]+)(?=[：:\s]|$)/.exec(text.trim())
     if (marker) {
       const ordinal = section?.level === level ? section.ordinal + 1 : 1
       section = { level, ordinal, children: [] }
@@ -155,7 +160,7 @@ export function appendixExpectations(headings: readonly { level: number; text: s
     if (depth > section.children.length + 1) return
     section.children.length = depth
     section.children[depth - 1] = (section.children[depth - 1] ?? 0) + 1
-    const child = /^[A-Z]([.-])\d+(?:[.-]\d+)*(?=[：:\s]|$)/.exec(text.trim())
+    const child = /^[A-Z]+([.-])\d+(?:[.-]\d+)*(?=[：:\s]|$)/.exec(text.trim())
     if (child) expected.set(i, [toAlpha(section.ordinal), ...section.children].join(child[1]))
   })
   return expected
@@ -168,6 +173,8 @@ export function detectDocumentNumberStyle(
   const totals = new Map<number, number>()
 
   for (const heading of headings) {
+    // A.1 is one label, not evidence for appending a dot to every level.
+    if (alphabeticSourceToken(heading.text.trimStart())?.label.includes('.')) continue
     const detected = scanHeadingNumber(heading.text).first
     if (!isRewritableHeadingNumber(detected) || !detected) continue
     const template = buildNumberStyleTemplate(detected)
@@ -203,6 +210,14 @@ export function detectDocumentNumberStyle(
 }
 
 export const EMPTY_DOCUMENT_NUMBER_STYLE_PROFILE: DocumentNumberStyleProfile = EMPTY_PROFILE
+
+/** Decode a preset hierarchy from the numbering engine, not from ambiguous
+ * spellings (C can mean 3 or 100; AA is one counter, not two). */
+export function documentStyleInput(label: string, counters?: readonly number[]): string {
+  if (!counters || !/^[A-Z]+(?:\.(?:[a-zA-Z]+|[0-9]+))*$/.test(label)) return label
+  const depth = label.split('.').length
+  return counters.length >= depth ? counters.slice(-depth).join('.') : label
+}
 
 /**
  * Re-format an engine label (`1`, `1.2`, `第一章` …) with a detected template.

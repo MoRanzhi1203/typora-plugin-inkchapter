@@ -73,22 +73,38 @@ it('restores the exact flattened Typora table once and never consumes ambiguous 
 it.each([1,2,3])('uses actual Heading%i and resets without relying on the first equation',level=>{
   const heading=(i:number)=>`<w:p><w:pPr><w:pStyle w:val="Heading${level}"/></w:pPr><w:r><w:t>${i}. 章</w:t></w:r></w:p>`
   const run=(content:string)=>`<w:r>${content}</w:r>`
-  const equation=(i:number)=>`<w:p>${run('<w:ptab w:alignment="center"/>')}<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>`+
+  const equation=(i:number|string)=>`<w:p>${run('<w:ptab w:alignment="center"/>')}<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>`+
     run('<w:ptab w:alignment="right"/>')+run(`<w:t>(${i}-</w:t>`)+run('<w:fldChar w:fldCharType="begin"/>')+
     run('<w:instrText> SEQ eq \\r 1 \\* ARABIC </w:instrText>')+run('<w:fldChar w:fldCharType="separate"/>')+
     run('<w:t>1</w:t>')+run('<w:fldChar w:fldCharType="end"/>')+run('<w:t>)</w:t>')+'</w:p>'
-  const parse=(chapter:number) => {
+  const parse=(chapter:number, nested = false, labels?: string[]) => {
     const parser=new (new JSDOM().window.DOMParser)()
     const doc=parser.parseFromString(`<w:document xmlns:w="${w}" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><w:body>
-      ${heading(1)+equation(1)+heading(2)+heading(3)+equation(chapter)}</w:body></w:document>`,'application/xml')
+      ${labels ? labels.map((id,i) => heading(i+1).replace((i+1)+'. 章',id+' 章') + equation(id.replace('附录',''))).join('') : nested ? heading(1).replace('Heading'+level, 'Heading'+(level-1)) +
+        heading(1).replace('1. 章','1.1 章')+equation('1.1')+
+        heading(2).replace('2. 章','1.'+chapter+' 章')+equation('1.'+chapter) :
+        heading(1)+equation(1)+heading(2)+heading(3)+equation(chapter)}</w:body></w:document>`,'application/xml')
     formatWordDocument(doc)
     return doc.documentElement.outerHTML
+  }
+  for (const labels of [['I','II','III'], ['A','B','C'], ['附录A','附录B']]) {
+    const value = parse(0, false, labels)
+    expect(value.match(/STYLEREF ICChapterNumber/g)).toHaveLength(labels.length)
+    expect(value).toContain('SEQ eq \\s ' + level)
+    if (labels[0] === '附录A') expect(value).toContain('>附录</w:t>')
+  }
+  for (const labels of [['A','C'], ['I','B'], ['I','III'], ['A']]) {
+    expect(parse(0, false, labels)).not.toContain('ICChapterNumber')
   }
   const xml=parse(3)
   expect(xml.match(/STYLEREF ICChapterNumber/g)).toHaveLength(2)
   expect(xml).toContain(`SEQ eq \\s ${level}`)
   expect(xml).not.toContain('\\r 1')
   expect(parse(2)).not.toContain('ICChapterNumber')
+  if (level>1) {
+    expect(parse(2,true).match(/STYLEREF ICChapterNumber/g)).toHaveLength(2)
+    expect(parse(3,true)).not.toContain('ICChapterNumber')
+  }
 })
 
 it('inherits individual text properties and rejects CSS injected through imported font names',()=>{

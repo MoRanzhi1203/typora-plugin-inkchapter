@@ -48,6 +48,15 @@ describe('R08 — source number projection dedupe', () => {
     expect(result.suppressed).toEqual([])
   })
 
+  it('suppresses persisted alphabetic labels only in the matching numbering context', () => {
+    const labels = ['I', 'A', 'I.I', 'B']
+    const result = suppressProjectionsForSourceNumbers(
+      ['I Chapter', 'A First', 'I.I Detail', 'A study'].map((text, i) => ({ key: String(i), text })),
+      labels.map((label, i) => projection(String(i), label)),
+    )
+    expect(result.projections.map(p => p.label)).toEqual(['', '', '', 'B'])
+  })
+
   it('leaves an already-empty projection untouched', () => {
     const headings = [{ key: 'a', text: '1 标题' }]
     const result = suppressProjectionsForSourceNumbers(headings, [projection('a', '')])

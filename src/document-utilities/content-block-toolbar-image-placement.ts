@@ -7,7 +7,7 @@
  * - 两侧都不足时放到图片内侧右上角；
  * - 所有坐标都是相对锚点容器（`.md-image`）的局部坐标，不写视口坐标。
  *
- * 调用方只在悬停/选中/几何变化时计算，不使用轮询或 MutationObserver。
+ * 调用方只在选中/几何变化时计算，不使用轮询或 MutationObserver。
  */
 
 export interface RectLike {
@@ -48,14 +48,6 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max)
 }
 
-function rectWidth(rect: RectLike): number {
-  return Number.isFinite(rect.width) ? rect.width : rect.right - rect.left
-}
-
-function rectHeight(rect: RectLike): number {
-  return Number.isFinite(rect.height) ? rect.height : rect.bottom - rect.top
-}
-
 /** 把编辑区裁剪到当前视口，避免把工具栏放到不可见区域。 */
 export function clipEditorRect(rect: RectLike, viewportWidth: number, viewportHeight: number): RectLike {
   const left = Math.max(0, rect.left)
@@ -83,8 +75,9 @@ export function computeImageToolbarPlacement(input: ImageToolbarPlacementInput):
   const imageRight = input.imageRect.right - input.anchorRect.left
   const imageBottom = input.imageRect.bottom - input.anchorRect.top
 
-  // 垂直方向与图片顶部对齐；图片可能略高于段落行盒，这里只做非负保护。
-  const top = Math.max(0, imageTop)
+  const minY = Math.max(0,input.editorRect.top - input.anchorRect.top)
+  const maxY = input.editorRect.bottom - input.anchorRect.top - barHeight
+  const top = clamp(imageTop,minY,maxY)
 
   // 可见区域换算成锚点局部坐标。操作条允许溢出锚点宽度：
   // Typora 某些主题会把 `.md-image` 收紧到图片宽度，右侧仍可能有余量。
@@ -92,25 +85,25 @@ export function computeImageToolbarPlacement(input: ImageToolbarPlacementInput):
   const visibleRight = Math.max(0, input.editorRect.right - input.anchorRect.left)
 
   const rightCandidate = imageRight + gap
-  if (rightCandidate + barWidth <= visibleRight) {
+  if (rightCandidate >= visibleLeft && rightCandidate + barWidth <= visibleRight) {
     return { left: rightCandidate, top, mode: 'right', gap }
   }
 
   const leftCandidate = imageLeft - gap - barWidth
-  if (leftCandidate >= visibleLeft) {
+  if (leftCandidate >= visibleLeft && leftCandidate + barWidth <= visibleRight) {
     return { left: leftCandidate, top, mode: 'left', gap }
   }
 
   // 两侧都不足：贴到图片内侧右上角，仍以图片边界为参照。
   const insideLeft = clamp(
     imageRight - barWidth - inset,
-    Math.max(0, imageLeft + 2),
-    Math.max(0, imageRight - barWidth - 2),
+    Math.max(visibleLeft, Math.min(imageLeft + 2,visibleRight-barWidth)),
+    Math.min(visibleRight-barWidth, imageRight - barWidth - 2),
   )
   const insideTop = clamp(
     imageTop + inset,
-    Math.max(0, imageTop),
-    Math.max(0, imageBottom - barHeight - 2),
+    top,
+    Math.min(maxY, imageBottom - barHeight - 2),
   )
   return { left: insideLeft, top: insideTop, mode: 'inside', gap: inset }
 }

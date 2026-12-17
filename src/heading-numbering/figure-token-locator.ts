@@ -9,7 +9,7 @@
  */
 
 import * as path from 'path'
-import { classifyImagePath, safeDecodePathOnce } from './image-path-codec'
+import { classifyImagePath, safeDecodePathOnce } from '../image-management/image-path-codec'
 
 export interface MarkdownImageToken {
   altRaw: string

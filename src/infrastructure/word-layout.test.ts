@@ -1,5 +1,9 @@
+import * as fs from 'fs'
+import * as os from 'os'
+import * as path from 'path'
+import { academic } from '../heading-numbering/document-typography'
 import { it, expect, vi } from 'vitest'
-import { formatCaptionStyles, formatWordDocument, formatWordPackage, wordImagePlan } from './word-layout'
+import { bindWordLayout, formatCaptionStyles, formatWordDocument, formatWordPackage, wordImagePlan } from './word-layout'
 const { JSDOM } = require('jsdom')
 
 it('restores HTML dimensions only on a matching image, preserving the ratio and exact caption', () => {
@@ -158,4 +162,87 @@ it.each([
     expect(caption.getElementsByTagNameNS(word,'jc')).toHaveLength(0)
     expect(body.outerHTML).toContain('w:firstLine="420"')
   } finally { vi.unstubAllGlobals() }
+})
+
+it('keeps pending Word layouts isolated across other exports and abandons ambiguous or failed jobs', async () => {
+  const archive = require('archiver')('zip', { store: true })
+  const chunks: Uint8Array[] = []
+  archive.on('data', (chunk: Buffer) => chunks.push(new Uint8Array(chunk)))
+  archive.append(`<w:document xmlns:w="${word}"><w:body><w:sectPr/></w:body></w:document>`, { name: 'word/document.xml' })
+  archive.append(`<w:styles xmlns:w="${word}"/>`, { name: 'word/styles.xml' })
+  await archive.finalize()
+  const data = Buffer.concat(chunks)
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inkchapter-word-test-'))
+  const view = new JSDOM().window
+  vi.stubGlobal('DOMParser',view.DOMParser)
+  vi.stubGlobal('XMLSerializer',view.XMLSerializer)
+  const file = (name: string) => path.join(dir, name+'.docx')
+  const host = {
+    recordLastExport: (_options: Record<string, unknown>, dest: string) => { if (dest===file('failed')) throw Error('host') },
+    onExportSuccess: (_type: string, _dest: string) => 'ok',
+  }
+  let professional = true
+  const warn = vi.fn()
+  const stop = bindWordLayout(host, warn, () => [], () => ({typography: professional ? academic : undefined, title:false}))
+  const begin = (name: string) => host.recordLastExport({type:'docx'},file(name))
+  const finish = (name: string) => {
+    fs.writeFileSync(file(name), new Uint8Array(data), {flag:'wx'})
+    expect(host.onExportSuccess('pandoc',file(name))).toBe('ok')
+    return fs.readFileSync(file(name)).toString('utf8')
+  }
+  try {
+    begin('professional')
+    professional = false
+    begin('native')
+    host.recordLastExport({type:'pdf'},path.join(dir, 'other.pdf'))
+    const native = finish('native')
+    expect(native).toContain('InkChapterPicture')
+    expect(native).toContain('ICChapterNumber')
+    expect(native).not.toContain('InkChapterCell')
+    expect(finish('professional')).toContain('InkChapterCell')
+    begin('duplicate'); begin('duplicate')
+    expect(finish('duplicate')).not.toContain('InkChapterPicture')
+    expect(() => begin('failed')).toThrow('host')
+    expect(finish('failed')).not.toContain('InkChapterPicture')
+    begin('disposed')
+    const late = host.onExportSuccess
+    stop()
+    fs.writeFileSync(file('disposed'), new Uint8Array(data))
+    late('pandoc',file('disposed'))
+    expect(fs.readFileSync(file('disposed')).equals(new Uint8Array(data))).toBe(true)
+  } finally {
+    stop(); vi.unstubAllGlobals(); view.close()
+    fs.rmSync(dir,{recursive:true,force:true})
+  }
+})
+
+it('uses the related WebP bytes instead of a stale editor ratio or Pandoc placeholder', async () => {
+  const zip = require('archiver')('zip', { store:true })
+  const chunks: Buffer[] = []
+  zip.on('data', (chunk: Buffer) => chunks.push(chunk))
+  const done = new Promise<void>((resolve,reject) => zip.on('end',resolve).on('error',reject))
+  const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+  const ids = ['lossy','external','lossless','extended','unknown']
+  const image = (id:string) =>
+    `<w:p><w:r><w:drawing><w:extent cx="600" cy="400"/><w:cNvPr descr="${id}.webp"/>
+      <w:blip r:embed="${id}"/><w:xfrm><w:ext cx="600" cy="400"/></w:xfrm></w:drawing></w:r></w:p>`
+  zip.append(`<w:document xmlns:w="${word}" xmlns:r="${rel}"><w:body>${ids.map(image).join('')}</w:body></w:document>`,
+    {name:'word/document.xml'})
+  const headers = ['565038200a0000000000009d012ab4004800','5650384c060000002fbfc0110000','565038580a00000010000000bf00005f0000']
+  for (const [i,hex] of headers.entries()) {
+    const bytes = Buffer.from('524946460000000057454250'+hex,'hex')
+    bytes.writeUInt32LE(bytes.length-8,4)
+    zip.append(bytes,{name:'word/media/p'+i+'.webp'})
+  }
+  zip.append(`<Relationships>${[0,0,1,2,3].map((n,i)=>
+    `<Relationship Id="${ids[i]}" Type="${rel}/image" Target="media/p${n}.webp" ${i===1?'TargetMode="External"':''}/>`).join('')}</Relationships>`,
+    {name:'word/_rels/document.xml.rels'})
+  await zip.finalize()
+  await done
+  const view = new JSDOM().window
+  const plan = ids.map(id => ({ name:id+'.webp', width:id==='lossy'?'240px':'', ratio:1, caption:undefined }))
+  const output = formatWordPackage(Buffer.concat(chunks.map(c=>new Uint8Array(c))),new view.DOMParser(),new view.XMLSerializer(),plan)
+  const sizes = Array.from(output.toString().matchAll(/<(?:w:extent|w:ext) cx="(\d+)" cy="(\d+)"/g), m=>[Number(m[1]),Number(m[2])])
+  expect(sizes).toEqual([[2286000,914400],[600,400],[600,225],[600,300],[600,400]].flatMap(size=>[size,size]))
+  view.close()
 })

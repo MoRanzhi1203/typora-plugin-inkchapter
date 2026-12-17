@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
+import { parseImageSourceOccurrences } from './document-resource-scanner'
 import type { DocumentDiagnostic, DocumentDiagnosticsSnapshot } from './diagnostics-types'
 import { analyzeInternalBlankLineGaps, internalBlankGapIdentity } from './document-diagnostic-internal-blank-lines-v1'
 import {
@@ -140,6 +141,29 @@ describe('fix planner V1 — trailing blank lines', () => {
 })
 
 describe('fix planner V1 — code language / figure name', () => {
+  it.each(['\n', '\r\n', '\r'])('never redirects a quoted code repair to the following top-level block (%j)', eol => {
+    const markdown = ['> ~~~', '> quoted', '> ~~~', '', '~~~', 'plain', '~~~'].join(eol)
+    const plan = (ordinal: number, renderedFenceCount: number) => {
+      const d = diag('CODE_MISSING_LANGUAGE', { renderedFenceCount }, {
+        kind: 'block-node', blockKind: 'code', stableIdentity: 'block:code:' + ordinal,
+      })
+      return planDiagnosticFix(registry, d.id, ctx(markdown, [d], { input: { language: 'ts' } }))
+    }
+    expect(plan(0, 2).ok).toBe(false)
+    expect(plan(1, 3).ok).toBe(false)
+    const next = plan(1, 2)
+    expect(next.ok).toBe(true)
+    expect(applyPatchesToMarkdown(markdown, next.patches)).toBe(markdown.replace(eol + '~~~' + eol, eol + '~~~ts' + eol))
+  })
+
+  it('refuses a stale rendered count even when the ordinal is still present', () => {
+    const d = diag('CODE_MISSING_LANGUAGE', { renderedFenceCount: 2 }, {
+      kind: 'block-node', blockKind: 'code', stableIdentity: 'block:code:0',
+    })
+    const plan = planDiagnosticFix(registry, d.id, ctx('~~~\na\n~~~', [d], { input: { language: 'ts' } }))
+    expect(plan.ok).toBe(false)
+  })
+
   it('inserts a requested language into the correct fence ordinal', () => {
     const markdown = '```\na\n```\n\n```js\nb\n```\n'
     const d = diag('CODE_MISSING_LANGUAGE', {}, {
@@ -171,6 +195,33 @@ describe('fix planner V1 — code language / figure name', () => {
     const plan = planDiagnosticFix(registry, d.id, ctx(markdown, [d], { input: { name: '架构图' } }))
     expect(plan.ok).toBe(true)
     expect(applyPatchesToMarkdown(markdown, plan.patches)).toBe('![架构图](a.png)\n')
+  })
+
+  it('repairs the chosen image only, encoding its name and preserving the title, path and source delimiters', () => {
+    const rawToken = '![  ](<a (1).png> "title")'
+    const markdown = [rawToken, '', rawToken, '', '~~~', rawToken, '~~~'].join('\r\n')
+    const tokenStart = markdown.indexOf(rawToken, 1)
+    const d = diag('FIGURE_MISSING_NAME', { tokenStart, rawToken, startLine: 2, endLine: 2 })
+    const name = '图[甲]\\'
+    const plan = planDiagnosticFix(registry, d.id, ctx(markdown, [d], { input: { name } }))
+    expect(plan.ok).toBe(true)
+    const after = applyPatchesToMarkdown(markdown, plan.patches)
+    expect(after).toBe([rawToken, '', '![图\\[甲\\]\\\\](<a (1).png> "title")', '', '~~~', rawToken, '~~~'].join('\r\n'))
+    expect(parseImageSourceOccurrences(after).map(i => i.altText)).toEqual(['  ', name])
+  })
+
+  it('rejects a stale, truncated, displaced, escaped or literal image name target', () => {
+    const rawToken = '![](a.png)'
+    for (const [markdown, tokenStart, tokenEnd] of [
+      ['![](b.png)', 0, rawToken.length], ['xx' + rawToken, 0, rawToken.length],
+      [rawToken, 0, rawToken.length - 1], ['\\' + rawToken, 1, rawToken.length + 1],
+      ['~~~\n' + rawToken + '\n~~~', 4, rawToken.length + 4],
+    ] as const) {
+      const d = diag('FIGURE_MISSING_NAME', { tokenStart, tokenEnd, rawToken })
+      const plan = planDiagnosticFix(registry, d.id, ctx(markdown, [d], { input: { name: '名称' } }))
+      expect(plan.ok).toBe(false)
+      expect(plan.patches).toHaveLength(0)
+    }
   })
 
   it('does not invent code/table caption names', () => {

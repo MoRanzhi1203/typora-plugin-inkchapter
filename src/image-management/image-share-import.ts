@@ -8,7 +8,9 @@
  */
 
 import * as fs from 'fs/promises'
-import { createHash } from 'crypto'
+import { createHash, randomBytes } from 'crypto'
+import { copyMigrationFile, migrationPathExists, checkMigrationFile } from './image-path-migration'
+import { applySourcePatches } from '../infrastructure/document-source-transaction'
 import * as path from 'path'
 import {
   parseMarkdownImageReferences,
@@ -16,8 +18,9 @@ import {
   type ProjectImageManifest,
   type ProjectManifestAssetEntry,
 } from './image-asset-model'
-import { buildImageDestination } from '../heading-numbering/image-path-codec'
-import { sha256File } from './image-asset-index'
+import { decodeProjectMarkdown } from './image-project-scan'
+import { relocatedImageDestination } from './image-path-codec'
+import { guessMimeType, sha256File } from './image-asset-index'
 import { fetchRemoteImage, type FetchLike } from './image-remote-fetch'
 import { validateRemoteImageUrl } from './image-remote-url'
 
@@ -65,6 +68,10 @@ export interface ImportSharePackageOptions {
   documentName?: string
   outputDocumentName?: string
   overwrite?: boolean
+  current?: () => boolean
+  signal?: AbortSignal
+  /** Interactive receipt only: confirm the actual document and reserve an unused project folder. */
+  confirmNewProject?: (document: string, references: number, verifiedManifest: boolean) => boolean
   /** 是否下载远程图片到接收者资源根；默认 false（保留远程 URL）。 */
   downloadRemote?: boolean
   fetchImpl?: FetchLike
@@ -112,11 +119,12 @@ function sanitizeRelativePath(raw: string, senderAssetRoot: string | undefined):
   return segments.map(segment => sanitizeShareFilename(segment)).join('/')
 }
 
-async function findDocument(packageDir: string, documentName?: string): Promise<string | null> {
+export async function findShareDocument(packageDir: string, documentName?: string): Promise<string | null> {
+  if (!await migrationPathExists(packageDir, true)) return null
   if (documentName) {
     const candidate = path.resolve(packageDir, documentName)
     if (!isInside(packageDir, candidate)) return null
-    const exists = await fs.stat(candidate).then(value => value.isFile(), () => false)
+    const exists = await migrationPathExists(candidate)
     return exists ? candidate : null
   }
   const entries = await fs.readdir(packageDir, { withFileTypes: true })
@@ -124,7 +132,7 @@ async function findDocument(packageDir: string, documentName?: string): Promise<
     .filter(entry => entry.isFile() && /\.md$/i.test(entry.name))
     .map(entry => entry.name)
     .sort()
-  return documents.length > 0 ? path.join(packageDir, documents[0]) : null
+  return documents.length === 1 ? path.join(packageDir, documents[0]) : null
 }
 
 async function uniqueTargetPath(
@@ -137,7 +145,7 @@ async function uniqueTargetPath(
   if (!isInside(assetRoot, candidate)) throw new Error('TARGET_PATH_ESCAPE')
   const key = candidate.toLowerCase()
   if (!claimed.has(key)) {
-    const exists = await fs.stat(candidate).then(value => value.isFile(), () => false)
+    const exists = await migrationPathExists(candidate)
     if (!exists) {
       claimed.add(key)
       return candidate
@@ -159,7 +167,7 @@ async function uniqueTargetPath(
     const next = path.resolve(assetRoot, `${stem}-${extra}${extension}`)
     if (!isInside(assetRoot, next)) throw new Error('TARGET_PATH_ESCAPE')
     const nextKey = next.toLowerCase()
-    if (!claimed.has(nextKey)) {
+    if (!claimed.has(nextKey) && !await migrationPathExists(next)) {
       claimed.add(nextKey)
       return next
     }
@@ -181,84 +189,71 @@ export async function importSharePackage(options: ImportSharePackageOptions): Pr
   const problems: string[] = []
   const assets: ImportedAsset[] = []
 
-  const sourceDocument = await findDocument(packageDir, options.documentName)
-  if (!sourceDocument) {
-    return {
-      ok: false,
-      documentPath: null,
-      manifestUsed: false,
-      assets,
-      copied: 0,
-      downloaded: 0,
-      remoteKept: 0,
-      uploaded: 0,
-      pendingUpload: 0,
-      failures,
-      warnings,
-      problems: ['DOCUMENT_NOT_FOUND'],
-    }
+  const reject = (issue: string): ImportSharePackageResult => ({
+    ok: false, documentPath: null, manifestUsed: false, assets, copied: 0, downloaded: 0,
+    remoteKept: 0, uploaded: 0, pendingUpload: 0, failures, warnings, problems: [issue],
+  })
+  if (isInside(packageDir, targetProjectRoot) || isInside(packageDir, targetAssetRoot)) {
+    return reject('PACKAGE_OUTPUT_OVERLAP')
   }
-
+  let sourceDocument: string | null
+  try {
+    sourceDocument = await findShareDocument(packageDir, options.documentName)
+  } catch { return reject('DOCUMENT_NOT_FOUND') }
+  if (!sourceDocument) return reject('DOCUMENT_NOT_FOUND_OR_AMBIGUOUS')
   const outputName = options.outputDocumentName ?? path.basename(sourceDocument)
   const outputDocumentPath = path.resolve(targetProjectRoot, outputName)
-  if (!isInside(targetProjectRoot, outputDocumentPath)) {
-    return {
-      ok: false,
-      documentPath: null,
-      manifestUsed: false,
-      assets,
-      copied: 0,
-      downloaded: 0,
-      remoteKept: 0,
-      uploaded: 0,
-      pendingUpload: 0,
-      failures,
-      warnings,
-      problems: ['OUTPUT_DOCUMENT_ESCAPE'],
-    }
+  if (!isInside(targetProjectRoot, outputDocumentPath) || isInside(packageDir, outputDocumentPath)
+    || !/\.md$/i.test(outputName) || !/\.md$/i.test(sourceDocument)
+    || /[:\0]/.test(outputName) || WINDOWS_RESERVED.test(path.basename(outputName))) {
+    return reject('OUTPUT_DOCUMENT_ESCAPE')
   }
-  if (!options.overwrite && await fs.stat(outputDocumentPath).then(() => true, () => false)) {
-    return {
-      ok: false,
-      documentPath: null,
-      manifestUsed: false,
-      assets,
-      copied: 0,
-      downloaded: 0,
-      remoteKept: 0,
-      uploaded: 0,
-      pendingUpload: 0,
-      failures,
-      warnings,
-      problems: ['TARGET_DOCUMENT_EXISTS'],
-    }
-  }
-
+  const existingDocument = await migrationPathExists(outputDocumentPath).catch(() => null)
+  if (existingDocument === null || (!options.overwrite && existingDocument)) return reject('TARGET_DOCUMENT_EXISTS')
+  const original = existingDocument ? (await sha256File(outputDocumentPath)).sha256 : null
+  const manifestPath = path.join(packageDir, SHARE_IMPORT_MANIFEST)
+  let manifestText: string | null = null
   let manifest: ProjectImageManifest | null = null
-  let manifestUsed = false
-  try {
-    const raw = JSON.parse(await fs.readFile(path.join(packageDir, SHARE_IMPORT_MANIFEST), 'utf8'))
-    const parsed = parseProjectImageManifest(raw)
-    if (parsed.ok && parsed.manifest) {
-      manifest = parsed.manifest
-      manifestUsed = true
-    } else {
-      warnings.push(`MANIFEST_INVALID:${parsed.problems.join(',')}`)
-    }
-  } catch {
-    warnings.push('MANIFEST_MISSING')
-  }
-
   const manifestByPath = new Map<string, ProjectManifestAssetEntry>()
-  for (const entry of manifest?.assets ?? []) {
-    manifestByPath.set(normalizeRelative(entry.projectRelativePath).toLowerCase(), entry)
+  try {
+    if (await migrationPathExists(manifestPath)) {
+      manifestText = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(await fs.readFile(manifestPath))
+      const parsed = parseProjectImageManifest(JSON.parse(manifestText.replace(/^\uFEFF/, '')))
+      if (!parsed.ok || !parsed.manifest) return reject('MANIFEST_INVALID')
+      manifest = parsed.manifest
+      for (const entry of manifest.assets) {
+        const key = normalizeRelative(path.normalize(entry.projectRelativePath)).toLowerCase()
+        if (manifestByPath.has(key)) return reject('MANIFEST_DUPLICATE_PATH')
+        manifestByPath.set(key, entry)
+      }
+    } else warnings.push('MANIFEST_MISSING')
+  } catch { return reject('MANIFEST_INVALID') }
+  const manifestUsed = manifest !== null
+  const current = () => !options.signal?.aborted && (!options.current || options.current())
+  if (!current()) return reject('IMPORT_CANCELLED')
+  const sources = new Map<string, string>()
+  const targets = new Map<string, string>()
+  const owned = new Map<string, { dev: bigint; ino: bigint }>()
+  const recordTarget = async (file: string, digest: string, reused: boolean) => {
+    targets.set(file, digest)
+    if (!reused) owned.set(file, await fs.lstat(file, { bigint: true }))
   }
-
   const packageRealRoot = await fs.realpath(packageDir).catch(() => packageDir)
-  const content = await fs.readFile(sourceDocument, 'utf8')
+  const documentBytes = await fs.readFile(sourceDocument)
+  let content: string
+  try { content = decodeProjectMarkdown(new Uint8Array(documentBytes)) }
+  catch { return reject('DOCUMENT_ENCODING_UNSUPPORTED') }
   const references = parseMarkdownImageReferences(content, sourceDocument)
+  const newProject = options.confirmNewProject
+  if (newProject) {
+    if (existingDocument || !isInside(targetProjectRoot, targetAssetRoot) ||
+        await migrationPathExists(targetProjectRoot, true)) return reject('TARGET_PROJECT_EXISTS')
+    if (!current() || !newProject(sourceDocument, references.length, manifestUsed) || !current()) return reject('IMPORT_CANCELLED')
+    try { await fs.mkdir(targetProjectRoot) } catch { return reject('TARGET_PROJECT_UNAVAILABLE') }
+  }
   const replacements = new Map<string, string>()
-  const claimed = new Set<string>()
+  const claimed = new Set<string>([outputDocumentPath.toLowerCase()])
+  const destinations = new Map<string,string>()
   const fetchImpl = options.fetchImpl ?? (globalThis as { fetch?: FetchLike }).fetch
   const maxDownloadBytes = options.maxDownloadBytes ?? 50 * 1024 * 1024
   let copied = 0
@@ -272,7 +267,10 @@ export async function importSharePackage(options: ImportSharePackageOptions): Pr
     entry: ProjectManifestAssetEntry | undefined,
     rawDestination: string,
   ): Promise<string | null> => {
+    if (!guessMimeType(sourcePath)) throw Error('UNSUPPORTED_IMAGE_TYPE')
+    if (manifest && !entry) throw Error('MANIFEST_ASSET_MISSING')
     const digest = await sha256File(sourcePath)
+    sources.set(sourcePath, digest.sha256)
     if (entry && entry.sha256 !== digest.sha256) {
       failures.push(`SHA_MISMATCH:${rawDestination}`)
       return null
@@ -282,18 +280,16 @@ export async function importSharePackage(options: ImportSharePackageOptions): Pr
       ? sanitizeRelativePath(entry.projectRelativePath, manifest?.assetRoot)
       : sanitizeShareFilename(originalFilename)
     const target = await uniqueTargetPath(targetAssetRoot, relative, digest.sha256, claimed)
-    await fs.mkdir(path.dirname(target), { recursive: true })
-    const temporary = `${target}.tmp-${process.pid}-${Date.now()}`
-    await fs.copyFile(sourcePath, temporary)
-    const verify = await sha256File(temporary)
-    if (verify.sha256 !== digest.sha256) {
-      await fs.unlink(temporary).catch(() => undefined)
-      failures.push(`COPY_VERIFY_FAILED:${rawDestination}`)
-      return null
+    if (isInside(packageDir, target) || !current()) throw Error('INVALID_IMPORT_TARGET')
+    const reused = await migrationPathExists(target)
+    if (reused) await checkMigrationFile(target,digest.sha256,'TARGET_CONFLICT')
+    else {
+      await copyMigrationFile(sourcePath,target,digest.sha256)
+      copied++
     }
-    await fs.rename(temporary, target)
-    copied++
 
+    await recordTarget(target, digest.sha256, reused)
+    if (!current()) throw Error('IMPORT_CANCELLED')
     const locations: ImportedAssetLocation[] = []
     if (entry?.remoteUrl && validateRemoteImageUrl(entry.remoteUrl).ok) {
       locations.push({
@@ -309,10 +305,10 @@ export async function importSharePackage(options: ImportSharePackageOptions): Pr
       url: null,
       relativePath: normalizeRelative(path.relative(targetProjectRoot, target)),
       ownership: 'receiver',
-      deletable: true,
+      deletable: !reused,
     })
     let uploadStatus: ImportedAsset['uploadStatus'] = 'none'
-    let finalDestination = buildImageDestination(normalizeRelative(path.relative(path.dirname(outputDocumentPath), target)))
+    let finalDestination = normalizeRelative(path.relative(path.dirname(outputDocumentPath), target))
 
     if (options.uploadImpl) {
       try {
@@ -342,134 +338,188 @@ export async function importSharePackage(options: ImportSharePackageOptions): Pr
     return finalDestination
   }
 
-  for (const reference of references) {
-    if (reference.resolved.kind === 'data' || reference.resolved.kind === 'unsupported') continue
+  const transfer = async () => {
+    for (const reference of references) {
+      if (!current()) { failures.push('IMPORT_CANCELLED'); break }
+      if (reference.resolved.kind === 'data') continue
+      if (reference.resolved.kind === 'unsupported') { failures.push('UNSUPPORTED_REFERENCE'); continue }
 
-    if (reference.resolved.kind === 'local-relative' || reference.resolved.kind === 'local-absolute') {
-      const sourcePath = reference.resolved.fsPath
-      if (!sourcePath || !isInside(packageDir, sourcePath)) {
-        failures.push(`PACKAGE_PATH_ESCAPE:${reference.rawDestination}`)
-        continue
+      const key = referenceKey(reference.destinationStart,reference.destinationEnd)
+      const remember = (identity: string, destination: string) => {
+        destinations.set(identity,destination)
+        replacements.set(key,/^https?:\/\//i.test(destination) ? destination : relocatedImageDestination(content,reference,destination))
       }
-      const exists = await fs.stat(sourcePath).then(value => value.isFile(), () => false)
-      if (!exists) {
-        failures.push(`PACKAGE_FILE_MISSING:${reference.rawDestination}`)
-        continue
-      }
-      const realSource = await fs.realpath(sourcePath).catch(() => sourcePath)
-      if (!isInside(packageRealRoot, realSource)) {
-        failures.push(`PACKAGE_SYMLINK_ESCAPE:${reference.rawDestination}`)
-        continue
-      }
-      const packageRelative = normalizeRelative(path.relative(packageDir, sourcePath))
-      const entry = manifestByPath.get(packageRelative.toLowerCase())
-      try {
-        const destination = await importLocalFile(sourcePath, entry, reference.rawDestination)
-        if (destination) replacements.set(referenceKey(reference.destinationStart, reference.destinationEnd), destination)
-      } catch (error) {
-        failures.push(`IMPORT_FAILED:${reference.rawDestination}:${error instanceof Error ? error.message : String(error)}`)
-      }
-      continue
-    }
-
-    // remote
-    if (!options.downloadRemote) {
-      remoteKept++
-      const url = reference.resolved.remoteUrl ?? reference.rawDestination
-      assets.push({
-        assetId: `remote_${createHash('sha256').update(url).digest('hex').slice(0, 16)}`,
-        sha256: null,
-        originalFilename: null,
-        locations: [{ type: 'github', url, relativePath: null, ownership: 'sender', deletable: false }],
-        uploadStatus: 'none',
-      })
-      continue
-    }
-
-    if (!fetchImpl) {
-      failures.push(`FETCH_UNAVAILABLE:${reference.rawDestination}`)
-      continue
-    }
-    const fetched = await fetchRemoteImage(fetchImpl, reference.rawDestination, maxDownloadBytes)
-    if (!fetched.ok) {
-      failures.push(`DOWNLOAD_FAILED:${reference.rawDestination}:${fetched.code}`)
-      continue
-    }
-    const originalFilename = sanitizeShareFilename(path.basename(new URL(reference.rawDestination).pathname), 'image')
-    const target = await uniqueTargetPath(targetAssetRoot, originalFilename, fetched.sha256, claimed)
-    await fs.mkdir(path.dirname(target), { recursive: true })
-    await fs.writeFile(target, fetched.bytes)
-    const verify = await sha256File(target)
-    if (verify.sha256 !== fetched.sha256) {
-      await fs.unlink(target).catch(() => undefined)
-      failures.push(`DOWNLOAD_VERIFY_FAILED:${reference.rawDestination}`)
-      continue
-    }
-    downloaded++
-
-    const senderUrl = reference.resolved.remoteUrl ?? reference.rawDestination
-    const locations: ImportedAssetLocation[] = [{
-      type: 'github',
-      url: senderUrl,
-      relativePath: null,
-      ownership: 'sender',
-      deletable: false,
-    }, {
-      type: 'local',
-      url: null,
-      relativePath: normalizeRelative(path.relative(targetProjectRoot, target)),
-      ownership: 'receiver',
-      deletable: true,
-    }]
-    let uploadStatus: ImportedAsset['uploadStatus'] = 'none'
-    let destination = buildImageDestination(normalizeRelative(path.relative(path.dirname(outputDocumentPath), target)))
-    if (options.uploadImpl) {
-      try {
-        const url = await options.uploadImpl({ filePath: target, sha256: fetched.sha256, originalFilename })
-        if (validateRemoteImageUrl(url).ok) {
-          locations.push({ type: 'github', url, relativePath: null, ownership: 'receiver', deletable: true })
-          uploadStatus = 'uploaded'
-          uploaded++
-          destination = url
-        } else {
-          uploadStatus = 'failed'
-          failures.push(`UPLOAD_URL_INVALID:${reference.rawDestination}`)
+      if (reference.resolved.kind === 'local-relative' || reference.resolved.kind === 'local-absolute') {
+        const sourcePath = reference.resolved.fsPath
+        if (!sourcePath || !isInside(packageDir, sourcePath)) {
+          failures.push(`PACKAGE_PATH_ESCAPE:${reference.rawDestination}`)
+          continue
         }
-      } catch {
-        uploadStatus = 'failed'
-        failures.push(`UPLOAD_FAILED:${reference.rawDestination}`)
+        const prior = destinations.get(sourcePath)
+        if (prior) { remember(sourcePath,prior); continue }
+        const exists = await migrationPathExists(sourcePath).catch(()=>false)
+        if (!exists) {
+          failures.push(`PACKAGE_FILE_MISSING:${reference.rawDestination}`)
+          continue
+        }
+        const realSource = await fs.realpath(sourcePath).catch(() => sourcePath)
+        if (!isInside(packageRealRoot, realSource)) {
+          failures.push(`PACKAGE_SYMLINK_ESCAPE:${reference.rawDestination}`)
+          continue
+        }
+        const packageRelative = normalizeRelative(path.relative(packageDir, sourcePath))
+        const entry = manifestByPath.get(packageRelative.toLowerCase())
+        try {
+          const destination = await importLocalFile(sourcePath, entry, reference.rawDestination)
+          if (destination) remember(sourcePath,destination)
+        } catch (error) {
+          failures.push(`IMPORT_FAILED:${reference.rawDestination}:${error instanceof Error ? error.message : String(error)}`)
+        }
+        continue
       }
-    } else {
-      uploadStatus = 'pending'
-      pendingUpload++
-    }
-    assets.push({
-      assetId: `img_${fetched.sha256.slice(0, 16)}`,
-      sha256: fetched.sha256,
-      originalFilename,
-      locations,
-      uploadStatus,
-    })
-    replacements.set(referenceKey(reference.destinationStart, reference.destinationEnd), destination)
-  }
 
-  let output = content
-  const ordered = Array.from(replacements.entries())
-    .map(([key, value]) => {
-      const [start, end] = key.split(':').map(Number)
-      return { start, end, value }
-    })
-    .sort((a, b) => b.start - a.start)
-  for (const span of ordered) {
-    output = output.slice(0, span.start) + span.value + output.slice(span.end)
+      // remote
+      if (!options.downloadRemote) {
+        remoteKept++
+        const url = reference.resolved.remoteUrl ?? reference.rawDestination
+        assets.push({
+          assetId: `remote_${createHash('sha256').update(url).digest('hex').slice(0, 16)}`,
+          sha256: null,
+          originalFilename: null,
+          locations: [{ type: 'github', url, relativePath: null, ownership: 'sender', deletable: false }],
+          uploadStatus: 'none',
+        })
+        continue
+      }
+
+      const prior = destinations.get(reference.rawDestination)
+      if (prior) { remember(reference.rawDestination,prior); continue }
+      if (!fetchImpl) {
+        failures.push(`FETCH_UNAVAILABLE:${reference.rawDestination}`)
+        continue
+      }
+      const fetched = await fetchRemoteImage(fetchImpl, reference.rawDestination, maxDownloadBytes, options.signal)
+      if (!fetched.ok) {
+        failures.push(`DOWNLOAD_FAILED:${reference.rawDestination}:${fetched.code}`)
+        continue
+      }
+      const originalFilename = sanitizeShareFilename(path.basename(new URL(reference.rawDestination).pathname), 'image')
+      let target: string, reused: boolean
+      try {
+        target = await uniqueTargetPath(targetAssetRoot,originalFilename,fetched.sha256,claimed)
+        if (isInside(packageDir, target) || !current()) throw Error('INVALID_IMPORT_TARGET')
+        reused = await migrationPathExists(target)
+        if (!reused) {
+          await fs.mkdir(path.dirname(target),{recursive:true})
+          await migrationPathExists(path.dirname(target),true)
+          await fs.writeFile(target,fetched.bytes,{flag:'wx'})
+        }
+        await checkMigrationFile(target,fetched.sha256,'DOWNLOAD_VERIFY_FAILED')
+        await recordTarget(target, fetched.sha256, reused)
+        if (!current()) throw Error('IMPORT_CANCELLED')
+        downloaded++
+      } catch {
+        failures.push('DOWNLOAD_VERIFY_FAILED:'+reference.rawDestination)
+        continue
+      }
+
+      const senderUrl = reference.resolved.remoteUrl ?? reference.rawDestination
+      const locations: ImportedAssetLocation[] = [{
+        type: 'github',
+        url: senderUrl,
+        relativePath: null,
+        ownership: 'sender',
+        deletable: false,
+      }, {
+        type: 'local',
+        url: null,
+        relativePath: normalizeRelative(path.relative(targetProjectRoot, target)),
+        ownership: 'receiver',
+        deletable: !reused,
+      }]
+      let uploadStatus: ImportedAsset['uploadStatus'] = 'none'
+      let destination = normalizeRelative(path.relative(path.dirname(outputDocumentPath), target))
+      if (options.uploadImpl) {
+        try {
+          const url = await options.uploadImpl({ filePath: target, sha256: fetched.sha256, originalFilename })
+          if (validateRemoteImageUrl(url).ok) {
+            locations.push({ type: 'github', url, relativePath: null, ownership: 'receiver', deletable: true })
+            uploadStatus = 'uploaded'
+            uploaded++
+            destination = url
+          } else {
+            uploadStatus = 'failed'
+            failures.push(`UPLOAD_URL_INVALID:${reference.rawDestination}`)
+          }
+        } catch {
+          uploadStatus = 'failed'
+          failures.push(`UPLOAD_FAILED:${reference.rawDestination}`)
+        }
+      } else {
+        uploadStatus = 'pending'
+        pendingUpload++
+      }
+      assets.push({
+        assetId: `img_${fetched.sha256.slice(0, 16)}`,
+        sha256: fetched.sha256,
+        originalFilename,
+        locations,
+        uploadStatus,
+      })
+      remember(reference.rawDestination,destination)
+    }
   }
 
   try {
-    await fs.mkdir(targetProjectRoot, { recursive: true })
-    const temporary = `${outputDocumentPath}.tmp-${process.pid}-${Date.now()}`
-    await fs.writeFile(temporary, output, 'utf8')
-    await fs.rename(temporary, outputDocumentPath)
+    await transfer()
+    if (failures.length) throw Error('INCOMPLETE_IMPORT')
+    const output = applySourcePatches(content, Array.from(replacements,([key,after])=>{
+      const [start,end] = key.split(':').map(Number)
+      return {start,before:content.slice(start,end),after}
+    }))
+    await fs.mkdir(path.dirname(outputDocumentPath),{recursive:true})
+    await migrationPathExists(path.dirname(outputDocumentPath),true)
+    for (const [file,digest] of sources) await checkMigrationFile(file, digest, 'PACKAGE_IMAGE_CHANGED')
+    for (const [file,digest] of targets) await checkMigrationFile(file, digest, 'TARGET_IMAGE_CHANGED')
+    if (await migrationPathExists(manifestPath) !== manifestUsed ||
+        (manifestText !== null && !(await fs.readFile(manifestPath)).equals(new Uint8Array(Buffer.from(manifestText))))) throw Error('MANIFEST_CHANGED')
+    if (!await migrationPathExists(sourceDocument) || !(await fs.readFile(sourceDocument)).equals(new Uint8Array(documentBytes))) throw Error('PACKAGE_CHANGED')
+    if (!current()) throw Error('IMPORT_CANCELLED')
+    const temporary = outputDocumentPath+'.tmp-'+randomBytes(12).toString('hex')
+    const handle = await fs.open(temporary, 'wx')
+    const id = await handle.stat({ bigint: true })
+    try {
+      try { await handle.writeFile(output) } finally { await handle.close() }
+      await checkMigrationFile(temporary, createHash('sha256').update(output).digest('hex'), 'STAGING_CHANGED')
+      if (original) await checkMigrationFile(outputDocumentPath,original,'TARGET_DOCUMENT_CHANGED')
+      if (!current()) throw Error('IMPORT_CANCELLED')
+      if (original) await fs.rename(temporary, outputDocumentPath)
+      else await fs.link(temporary, outputDocumentPath) // publish complete bytes without replacing a concurrent document
+    } finally {
+      try {
+        const now = await fs.lstat(temporary, { bigint: true })
+        if (now.dev === id.dev && now.ino === id.ino) await fs.unlink(temporary)
+      } catch { /* already published by rename or no longer ours */ }
+    }
   } catch (error) {
+    // A failed receipt owns neither reused files nor a later replacement.
+    for (const [file, id] of owned) {
+      try {
+        await checkMigrationFile(file, targets.get(file)!, 'TARGET_IMAGE_CHANGED')
+        const stat = await fs.lstat(file, { bigint: true })
+        if (!stat.isFile() || stat.dev !== id.dev || stat.ino !== id.ino) throw Error('TARGET_IMAGE_REPLACED')
+        await fs.unlink(file)
+      } catch { warnings.push('CHANGED_ASSET_RETAINED') }
+    }
+    if (newProject) {
+      const dirs = new Set([targetProjectRoot, targetAssetRoot])
+      for (const file of owned.keys()) {
+        for (let dir = path.dirname(file); dir !== targetProjectRoot && isInside(targetProjectRoot, dir); dir = path.dirname(dir)) dirs.add(dir)
+      }
+      for (const dir of [...dirs].sort((a,b) => b.length - a.length)) {
+        try { if (await migrationPathExists(dir, true)) await fs.rmdir(dir) } catch { /* never remove unexpected content */ }
+      }
+    }
     return {
       ok: false,
       documentPath: null,

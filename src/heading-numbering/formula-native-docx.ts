@@ -1,3 +1,4 @@
+import { legacyTag } from './object-number-persistence'
 import { applyEquationFields } from '../infrastructure/numbered-docx'
 import { numberNativeBlocks, type ExportNumbers } from './numbered-native-export'
 import { hashFormulaSource, type FormulaNativeRenderPlan } from './formula-projection-controller'
@@ -12,23 +13,38 @@ interface NativeExporter {
 // Match only complete top-level display paragraphs, never embedded strings.
 export function numberNativeDocx(native: string, plans: readonly ExportPlan[]): string {
   if (!plans.length || !native.startsWith('Pandoc (Meta ')) return native
-  const equation = /(^\s*\[|^\s*,)Plain \[Math DisplayMath ("(?:[^"\\]|\\.)*")\s*\](?:\s*,Para \[Str "([（(][A-Z0-9.\-]+[）)])"\])?/gm
+  const equation = /(^\s*\[|^\s*,)Plain \[Math DisplayMath ("(?:[^"\\]|\\.)*")\s*\](?:\s*,Para \[Str "([（(][A-Z0-9.\-－—–]+[）)])"\])?/gm
   const matches = Array.from(native.matchAll(equation))
   if (matches.length !== plans.length) return native
   const blocks = []
+  const authored = new Map<number, string>()
+  const comparable = (value: string) => value.replace(/（/g, '(').replace(/）/g, ')').replace(/[－—–]/g, '-')
   for (const [i, match] of matches.entries()) {
     const plan = plans[i]
     const tex: string = JSON.parse(match[2])
-    if (hashFormulaSource(tex) !== plan.sourceHash || !!match[3] !== !!plan.sourceNumberPresent) return native
+    if (hashFormulaSource(tex) !== plan.sourceHash) return native
+    const tag = legacyTag(tex)
+    if (tag) {
+      if (!plan.sourceNumberPresent) return native
+      // Pandoc drops TeX tags in OMML. Keep simple labels literal, never SEQ;
+      // leave complex TeX and existing paragraphs in their native representation.
+      const plain = /^[\p{L}\p{N}.:－–—-]+$/u.test(tag.value)
+      const label = tex.startsWith('\\tag*', tag.start) ? tag.value : '(' + tag.value + ')'
+      authored.set(i, !match[3] && plain ? '\n,Para [Str ' + JSON.stringify(label) + ']' : '')
+      continue
+    }
+    if (!!match[3] !== !!plan.sourceNumberPresent) return native
     const label = match[3] ?? plan.renderedNumber
-    if (label.replace(/（/g, '(').replace(/）/g, ')') !== plan.renderedNumber.replace(/（/g, '(').replace(/）/g, ')')) return native
+    if (comparable(label) !== comparable(plan.renderedNumber)) return native
     blocks.push({ t: 'Para', c: [{ t: 'Math', c: [{ t: 'DisplayMath' }, tex] }] },
       { t: 'Para', c: [{ t: 'Str', c: label }] })
   }
   const numbered = applyEquationFields(blocks)
-  if (numbered.length !== plans.length) return native
-  let cursor = 0
-  return native.replace(equation, (_, prefix, math) => {
+  if (numbered.length + authored.size !== plans.length) return native
+  let cursor = 0, ordinal = 0
+  return native.replace(equation, (original, prefix, math) => {
+    const literal = authored.get(ordinal++)
+    if (literal !== undefined) return original + literal
     const inlines = numbered[cursor++].c.map(inline => {
       if (inline.t === 'Math') return `Math InlineMath ${math}`
       if (inline.t === 'Str') return `Str ${JSON.stringify(inline.c)}`

@@ -12,7 +12,7 @@
  */
 
 import * as fs from 'fs/promises'
-import { createReadStream } from 'fs'
+import { constants, createReadStream } from 'fs'
 import { createHash } from 'crypto'
 import * as path from 'path'
 import {
@@ -105,6 +105,7 @@ export type ImageIndexErrorCode =
   | 'INDEX_CORRUPT'
   | 'INDEX_READ_FAILED'
   | 'INDEX_WRITE_FAILED'
+  | 'ASSET_CHANGED'
   | 'FILE_NOT_FOUND'
   | 'FILE_NOT_READABLE'
   | 'ASSET_NOT_FOUND'
@@ -181,6 +182,7 @@ export async function sha256File(filePath: string): Promise<FileDigest> {
 }
 
 export interface UpsertLocalFileInput {
+  expectedSha256?: string
   filePath: string
   filename?: string
   mimeType?: string | null
@@ -210,6 +212,7 @@ export interface RecordRemoteLocationInput {
 }
 
 export interface RecordLocationInput {
+  expectedSha256?: string
   assetId: string
   type: AssetLocationType
   locator: string
@@ -394,7 +397,11 @@ function fromPersistedV2(record: PersistedAssetV2): ImageAssetRecord {
   })
 }
 
+class IndexBusy extends Error {}
+const indexRevision = (text: string) => createHash('sha256').update(text).digest('hex')
+
 export class ImageAssetIndex {
+  private revision: string | null = null
   private readonly assets = new Map<string, ImageAssetRecord>()
   private loaded = false
   private writeQueue: Promise<void> = Promise.resolve()
@@ -405,23 +412,35 @@ export class ImageAssetIndex {
     return this.indexPath
   }
 
-  async load(): Promise<void> {
-    let text: string
+  private async readIndexText(): Promise<string | null> {
     try {
-      text = await fs.readFile(this.indexPath, 'utf8')
+      if (!(await fs.lstat(this.indexPath)).isFile()) throw Error('invalid image index path')
+      return await fs.readFile(this.indexPath, 'utf8')
     } catch (error) {
       const code = (error as NodeJS.ErrnoException | null)?.code
-      if (code === 'ENOENT') {
-        this.assets.clear()
-        this.loaded = true
-        return
-      }
+      if (code === 'ENOENT') return null
       throw new ImageIndexError(
         `index read failed: ${error instanceof Error ? error.message : String(error)}`,
         'INDEX_READ_FAILED',
       )
     }
+  }
 
+  load(): Promise<void> {
+    const read = this.writeQueue.then(() => this.readLatest())
+    this.writeQueue = read.catch(() => {})
+    return read
+  }
+
+  private async readLatest(): Promise<void> {
+    const text = await this.readIndexText()
+    if (text === null) {
+      if (this.revision !== null) throw new ImageIndexError('index removed externally', 'INDEX_READ_FAILED')
+      this.loaded = true
+      return
+    }
+    const revision = indexRevision(text)
+    if (revision === this.revision) return
     let parsed: unknown
     try {
       parsed = JSON.parse(text)
@@ -436,11 +455,12 @@ export class ImageAssetIndex {
       throw new ImageIndexError('index schema is unsupported', 'INDEX_CORRUPT')
     }
 
-    this.assets.clear()
     if (file.schemaVersion === LEGACY_SCHEMA_VERSION) {
       if (!file.assets.every(isLegacyAssetRecord)) {
         throw new ImageIndexError('index contains invalid asset records', 'INDEX_CORRUPT')
       }
+      this.assets.clear()
+      this.revision = revision
       for (const record of file.assets) {
         const migrated = migrateLegacyAsset(record as PersistedAssetV1)
         this.assets.set(migrated.assetId, migrated)
@@ -454,6 +474,8 @@ export class ImageAssetIndex {
     if (!file.assets.every(isV2AssetRecord)) {
       throw new ImageIndexError('index contains invalid asset records', 'INDEX_CORRUPT')
     }
+    this.assets.clear()
+    this.revision = revision
     for (const record of file.assets) {
       this.assets.set(record.assetId, fromPersistedV2(record as PersistedAssetV2))
     }
@@ -496,39 +518,38 @@ export class ImageAssetIndex {
 
   async upsertLocalFile(input: UpsertLocalFileInput): Promise<UpsertLocalFileResult> {
     return this.enqueue(async () => {
-      await this.ensureLoaded()
       const digest = await sha256File(input.filePath)
+      if (input.expectedSha256 !== undefined && digest.sha256 !== input.expectedSha256) {
+        throw new ImageIndexError('图片内容已变化，未更新索引', 'ASSET_CHANGED')
+      }
       const existing = this.findBySha256(digest.sha256)
       const now = (input.now ?? new Date()).toISOString()
       const locationType = input.locationType ?? 'project'
 
       if (existing) {
-        const stored = this.assets.get(existing.assetId)
-        if (stored) {
-          const location = createLocation({
-            assetId: stored.assetId,
-            sha256: stored.sha256,
-            type: locationType,
-            locator: input.filePath,
-            bindingId: input.bindingId ?? null,
-            relativePath: input.relativePath ?? null,
-            availability: input.availability ?? 'available',
-            remoteProfileId: null,
-            remoteBranch: null,
-            remotePath: null,
-            remoteVersion: null,
-            now,
-          })
-          const index = stored.locations.findIndex(item => item.locationId === location.locationId)
-          if (index >= 0) {
-            stored.locations[index] = { ...location, createdAt: stored.locations[index].createdAt }
-          } else {
-            stored.locations.push(location)
-          }
-          stored.updatedAt = now
-          await this.persist()
+        const location = createLocation({
+          assetId: existing.assetId,
+          sha256: existing.sha256,
+          type: locationType,
+          locator: input.filePath,
+          bindingId: input.bindingId ?? null,
+          relativePath: input.relativePath ?? null,
+          availability: input.availability ?? 'available',
+          remoteProfileId: null,
+          remoteBranch: null,
+          remotePath: null,
+          remoteVersion: null,
+          now,
+        })
+        const index = existing.locations.findIndex(item => item.locationId === location.locationId)
+        if (index >= 0) {
+          existing.locations[index] = { ...location, createdAt: existing.locations[index].createdAt }
+        } else {
+          existing.locations.push(location)
         }
-        return { asset: this.get(existing.assetId) as ImageAssetRecord, created: false }
+        existing.updatedAt = now
+        await this.commitAsset(existing)
+        return { asset: cloneAsset(existing), created: false }
       }
 
       const filename = input.filename ?? path.basename(input.filePath)
@@ -562,8 +583,7 @@ export class ImageAssetIndex {
         localPath: null,
         remoteLocations: [],
       }
-      this.assets.set(record.assetId, record)
-      await this.persist()
+      await this.commitAsset(record)
       return { asset: cloneAsset(record), created: true }
     })
   }
@@ -586,9 +606,12 @@ export class ImageAssetIndex {
 
   async recordLocation(input: RecordLocationInput): Promise<ImageAssetRecord> {
     return this.enqueue(async () => {
-      await this.ensureLoaded()
-      const asset = this.assets.get(input.assetId)
+      const asset = this.get(input.assetId)
       if (!asset) throw new ImageIndexError(`asset not found: ${input.assetId}`, 'ASSET_NOT_FOUND')
+      if (input.expectedSha256 !== undefined && (input.type === 'github' || input.expectedSha256 !== asset.sha256 ||
+          (await sha256File(input.locator)).sha256 !== asset.sha256)) {
+        throw new ImageIndexError('本地副本与资产不一致，未绑定位置', 'ASSET_CHANGED')
+      }
 
       const now = (input.now ?? new Date()).toISOString()
       const location = createLocation({
@@ -612,7 +635,7 @@ export class ImageAssetIndex {
         asset.locations.push(location)
       }
       asset.updatedAt = now
-      await this.persist()
+      await this.commitAsset(asset)
       return cloneAsset(asset)
     })
   }
@@ -623,10 +646,10 @@ export class ImageAssetIndex {
     now: Date = new Date(),
   ): Promise<ImageAssetRecord> {
     return this.enqueue(async () => {
-      await this.ensureLoaded()
-      for (const asset of this.assets.values()) {
-        const index = asset.locations.findIndex(location => location.locationId === locationId)
+      for (const stored of this.assets.values()) {
+        const index = stored.locations.findIndex(location => location.locationId === locationId)
         if (index < 0) continue
+        const asset = cloneAsset(stored)
         const timestamp = now.toISOString()
         asset.locations[index] = {
           ...asset.locations[index],
@@ -635,7 +658,7 @@ export class ImageAssetIndex {
           updatedAt: timestamp,
         }
         asset.updatedAt = timestamp
-        await this.persist()
+        await this.commitAsset(asset)
         return cloneAsset(asset)
       }
       throw new ImageIndexError(`location not found: ${locationId}`, 'ASSET_NOT_FOUND')
@@ -646,33 +669,45 @@ export class ImageAssetIndex {
    * 目录迁移完成后同步本地位置：只改写位于旧根内的本地 locator。
    * 远程位置、项目相对路径与内容哈希保持不变。
    */
-  async rewriteLocalLocationRoot(fromRoot: string, toRoot: string, now: Date = new Date()): Promise<number> {
+  async rewriteLocalLocationRoot(fromRoot: string, toRoot: string, now: Date = new Date(),
+    verifiedCopies?: ReadonlyMap<string,string>): Promise<number> {
     return this.enqueue(async () => {
-      await this.ensureLoaded()
       const from = path.resolve(fromRoot)
       const to = path.resolve(toRoot)
       const timestamp = now.toISOString()
       let updated = 0
+      const replacements = new Map<string, ImageAssetRecord>()
       for (const asset of this.assets.values()) {
+        const locations: AssetLocationRecord[] = []
         let changed = false
-        for (let index = 0; index < asset.locations.length; index++) {
-          const location = asset.locations[index]
-          if (location.type === 'github') continue
-          if (!isPathInside(from, location.locator)) continue
-          const nextLocator = path.join(to, path.relative(from, location.locator))
-          if (normalizeLocalPathForKey(nextLocator) === normalizeLocalPathForKey(location.locator)) continue
-          asset.locations[index] = {
-            ...location,
-            locator: nextLocator,
-            lastCheckedAt: timestamp,
-            updatedAt: timestamp,
+        for (const location of asset.locations) {
+          if (location.type === 'github' || !isPathInside(from, location.locator)) {
+            locations.push(location)
+            continue
+          }
+          const relative = path.relative(from,location.locator)
+          const locator = path.join(to,relative)
+          const next = {...location,locator}
+          if (!relative || !isPathInside(to,locator) || normalizeLocalPathForKey(locator) === normalizeLocalPathForKey(location.locator) ||
+              (verifiedCopies && verifiedCopies.get(normalizeLocalPathForKey(location.locator)) !== asset.sha256) ||
+              next.sha256 !== asset.sha256 || await verifyLocalLocationContent(next) !== 'verified') {
+            locations.push(location)
+            continue
+          }
+          const key = buildAssetLocationKey(next)
+          if (!asset.locations.some(other=>other !== location && buildAssetLocationKey(other) === key)) {
+            locations.push({...next,locationId:buildLocationId(asset.assetId+'|'+key),lastCheckedAt:timestamp,updatedAt:timestamp})
           }
           changed = true
           updated++
         }
-        if (changed) asset.updatedAt = timestamp
+        if (changed) replacements.set(asset.assetId,cloneAsset({...asset,locations,updatedAt:timestamp}))
       }
-      if (updated > 0) await this.persist()
+      if (updated) {
+        const next = new Map([...this.assets,...replacements])
+        await this.persist(next)
+        for (const [id,record] of replacements) this.assets.set(id,record)
+      }
       return updated
     })
   }
@@ -690,7 +725,7 @@ export class ImageAssetIndex {
     const stamp = now.toISOString().replace(/[:.]/g, '-')
     const target = path.join(directory, `image-assets-${stamp}.json`)
     await fs.mkdir(directory, { recursive: true })
-    await fs.copyFile(this.indexPath, target)
+    await fs.copyFile(this.indexPath, target, constants.COPYFILE_EXCL)
     return target
   }
 
@@ -700,13 +735,20 @@ export class ImageAssetIndex {
   }
 
   private async ensureLoaded(): Promise<void> {
-    if (!this.loaded) await this.load()
+    if (!this.loaded) await this.readLatest()
   }
 
-  private async persist(): Promise<void> {
+  // Readers must never observe a location rejected by the on-disk index.
+  private async commitAsset(asset: ImageAssetRecord): Promise<void> {
+    const next = new Map(this.assets).set(asset.assetId, asset)
+    await this.persist(next)
+    this.assets.set(asset.assetId, asset)
+  }
+
+  private async persist(records = this.assets): Promise<void> {
     const payload = {
       schemaVersion: IMAGE_INDEX_SCHEMA_VERSION,
-      assets: Array.from(this.assets.values()).map<PersistedAssetV2>(asset => ({
+      assets: Array.from(records.values()).map<PersistedAssetV2>(asset => ({
         assetId: asset.assetId,
         sha256: asset.sha256,
         filename: asset.filename,
@@ -720,13 +762,40 @@ export class ImageAssetIndex {
         locations: asset.locations.map(cloneLocation),
       })),
     }
-    const temporary = `${this.indexPath}.${process.pid}.${Date.now()}.tmp`
+    // The same exclusive staging name serializes publication across renderers.
+    // Never remove another process's staging file, including after a crash.
+    const temporary = this.indexPath + '.tmp'
+    const text = JSON.stringify(payload, null, 2)
     try {
       await fs.mkdir(path.dirname(this.indexPath), { recursive: true })
-      await fs.writeFile(temporary, JSON.stringify(payload, null, 2), 'utf8')
-      await fs.rename(temporary, this.indexPath)
+      const handle = await fs.open(temporary, 'wx').catch(error => {
+        if (error.code === 'EEXIST') throw new IndexBusy()
+        throw error
+      })
+      const owned = await handle.stat({ bigint: true }).catch(async error => { await handle.close(); throw error })
+      const stillOwned = async () => {
+        const now = await fs.lstat(temporary, { bigint: true })
+        return now.isFile() && now.ino === owned.ino && now.dev === owned.dev
+      }
+      try {
+        try { await handle.writeFile(text, 'utf8'); await handle.sync() } finally { await handle.close() }
+        if (!await stillOwned() || await fs.readFile(temporary, 'utf8') !== text) throw Error('index staging changed')
+        const current = await this.readIndexText()
+        if (current === null && this.revision !== null) throw Error('index removed externally')
+        if (current !== null && indexRevision(current) !== this.revision) throw new IndexBusy()
+        if (current === null) {
+          await fs.link(temporary, this.indexPath)
+        } else {
+          await fs.rename(temporary, this.indexPath)
+        }
+        this.revision = indexRevision(text)
+      } finally {
+        try {
+          if (await stillOwned() && await fs.readFile(temporary, 'utf8') === text) await fs.unlink(temporary)
+        } catch { /* renamed or no longer our file */ }
+      }
     } catch (error) {
-      try { await fs.unlink(temporary) } catch { /* 临时文件不存在时忽略 */ }
+      if (error instanceof IndexBusy) throw error
       throw new ImageIndexError(
         `index write failed: ${error instanceof Error ? error.message : String(error)}`,
         'INDEX_WRITE_FAILED',
@@ -746,7 +815,18 @@ export class ImageAssetIndex {
   }
 
   private enqueue<T>(task: () => Promise<T>): Promise<T> {
-    const run = this.writeQueue.then(task, task)
+    const run = this.writeQueue.then(async () => {
+      await this.ensureLoaded()
+      for (let attempt = 0; ; attempt++) {
+        try { return await task() } catch (error) {
+          if (!(error instanceof IndexBusy)) throw error
+          if (attempt >= 12) throw new ImageIndexError('index is busy', 'INDEX_WRITE_FAILED')
+          await new Promise(resolve => setTimeout(resolve, 10 + attempt * 3))
+          // Recompute the operation on the other window's validated contents.
+          await this.readLatest()
+        }
+      }
+    })
     this.writeQueue = run.then(() => undefined, () => undefined)
     return run
   }

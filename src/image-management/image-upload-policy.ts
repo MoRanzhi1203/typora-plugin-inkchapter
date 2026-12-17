@@ -19,6 +19,8 @@ export type ImageUploadErrorCode =
   | 'FILE_NOT_READABLE'
   | 'REMOTE_URL_NOT_LOCAL_FILE'
   | 'STAGING_FAILED'
+  | 'SOURCE_CHANGED'
+  | 'UPLOAD_CANCELLED'
   | 'CREDENTIAL_MISSING'
   | 'CREDENTIAL_UNAVAILABLE'
   | 'CREDENTIAL_READ_FAILED'
@@ -55,9 +57,9 @@ export type UploadOutcome = UploadSuccess | UploadFailure
  * 兼容 PicGo 的 `IImgInfo`（`imgUrl`）与旧字段 `url`；只接受第一个通过
  * 安全校验的 URL，空数组/空字符串/本地路径/私网地址一律判失败。
  */
-export function evaluatePicGoResult(output: unknown): UploadOutcome {
+export function evaluatePicGoResult(output: unknown, secret?: string): UploadOutcome {
   if (output instanceof Error) {
-    const detail = output.message.trim().slice(0, 200)
+    const detail = uploadErrorSummary(output.message, secret)
     return { ok: false, errorCode: 'PICGO_UPLOAD_FAILED', detail: detail || undefined }
   }
   if (!Array.isArray(output) || output.length === 0) {
@@ -81,6 +83,11 @@ export function evaluatePicGoResult(output: unknown): UploadOutcome {
   }
   // 只要存在候选但全部非法就报 INVALID_URL；完全没有候选才算空结果。
   return { ok: false, errorCode: sawCandidate ? 'PICGO_INVALID_URL' : 'PICGO_EMPTY_RESULT' }
+}
+
+/** Remove credentials before truncating: a cutoff can otherwise expose a prefix. */
+export function uploadErrorSummary(message: string, secret?: string) {
+  return (secret ? message.split(secret).join('***') : message).trim().slice(0, 200)
 }
 
 /** 把异常映射为稳定错误码，绝不把响应正文或凭据写入日志。 */

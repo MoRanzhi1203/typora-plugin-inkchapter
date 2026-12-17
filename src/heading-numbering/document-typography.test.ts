@@ -8,7 +8,7 @@ it('preserves partial legacy overrides and lets the theme own screen spacing and
   expect(saved).toEqual({version:2,latin:'Georgia',color:'#203040',cellX:8,custom:'preserved',size:11})
   const t=typography({line:1.8},legacy,{size:11})
   const screen=documentCss(t,'#write',true,true)
-  expect(screen).not.toMatch(/background:white|#203040|margin-(top|bottom):|break-(inside|after)|caret-color|text-indent:2em/)
+  expect(screen).not.toMatch(/background:white|#203040|margin-(top|bottom):|margin:0 0 3pt|opacity:1|break-(inside|after)|caret-color|text-indent:2em|text-decoration:underline|border-bottom:none/)
   expect(screen).toContain('line-height:1.8')
   expect(screen).toContain('currentColor')
   expect(screen).toContain('font-family:"Georgia","仿宋",serif;font-size:11pt')

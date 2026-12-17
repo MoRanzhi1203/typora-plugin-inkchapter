@@ -5,14 +5,14 @@ import { parseMarkdownImageReferences } from '../image-management/image-asset-mo
 import { adjacentImageCaption } from '../image-management/image-properties'
 import { wordCaptionStyle } from './word-captions'
 import { formatEquationLayout } from './word-equation-layout'
-import { formatTable, syncTableWidths, wordPage, wordStyles } from './word-typography'
+import { ensureChapterStyle, formatTable, syncTableWidths, wordPage, wordStyles } from './word-typography'
 import { academic, type Typography } from '../heading-numbering/document-typography'
 
 export function wordImagePlan(source: string, file: string) {
   const refs = parseMarkdownImageReferences(source, file)
   const images = typeof document==='undefined' ? [] : Array.from(document.querySelectorAll<HTMLImageElement>('#write .md-image img,#write .md-htmlblock img'))
   return refs.map((ref,index): {
-    name:string; ratio?:number; description?:string; asset?:string; caption:string | undefined; alt?:string; align?:string | null; width:string
+    name:string; htmlSource?:string; markdownSource?:string; embedded?:string; ratio?:number; description?:string; asset?:string; caption:string | undefined; alt?:string; align?:string | null; width:string
   } | null => {
     const image = images.length === refs.length ? images[index] : undefined
     const src = image?.closest('.md-image')?.getAttribute('data-src') || image?.getAttribute('src')
@@ -25,7 +25,7 @@ export function wordImagePlan(source: string, file: string) {
       : path.basename(ref.resolved.fsPath || ref.rawDestination)
     // Typora can omit Markdown alt text when exporting mixed HTML and Markdown figures.
     if (ref.syntax !== 'html-img') {
-      return { name, asset, ratio, description:ref.altText, caption, width: '' }
+      return { name, asset, ratio, markdownSource:ref.resolved.raw, description:ref.altText, caption, width: '' }
     }
     const token = source.slice(ref.tokenStart, ref.tokenEnd)
     // Read inert attributes, never load the referenced resource.
@@ -39,7 +39,7 @@ export function wordImagePlan(source: string, file: string) {
       : left === 'auto' && right === '0px' ? 'right'
       : left === '0px' && right === 'auto' ? 'left' : img.getAttribute('align')?.trim().toLowerCase()
     return {
-      alt: img.alt, name, ratio, description:ref.altText, asset, caption,
+      alt: img.alt, htmlSource: img.getAttribute('src') ?? undefined, name, ratio, description:ref.altText, asset, caption,
       align, width: style.width || img.getAttribute('width') || '',
     }
   })
@@ -58,8 +58,63 @@ function crc32(bytes: Buffer) {
   return (value ^ 0xffffffff) >>> 0
 }
 
+// Pandoc can give WebP a placeholder 3:2 extent. Read the actual packaged
+// media, not the active editor or a second copy of the original file.
+function webpRatio(bytes: Buffer) {
+  if (bytes.length < 25 || bytes.toString('latin1',0,4) !== 'RIFF' || bytes.readUInt32LE(4)+8 !== bytes.length ||
+      bytes.toString('latin1',8,12) !== 'WEBP') return
+  const type = bytes.toString('latin1',12,16), size = bytes.readUInt32LE(16)
+  if (size+20 > bytes.length) return
+  if (type === 'VP8L' && size >= 5 && bytes[20] === 0x2f) {
+    const bits = bytes.readUInt32LE(21)
+    return ((bits >>> 14 & 0x3fff)+1) / ((bits & 0x3fff)+1)
+  }
+  if (type === 'VP8X' && size === 10) return (bytes.readUIntLE(27,3)+1) / (bytes.readUIntLE(24,3)+1)
+  if (type === 'VP8 ' && size >= 10 && bytes.readUIntBE(23,3) === 0x9d012a) {
+    const width = bytes.readUInt16LE(26) & 0x3fff, height = bytes.readUInt16LE(28) & 0x3fff
+    if (width && height) return height / width
+  }
+}
+
+type PackageEntry = { name: string; entry: Buffer; local: Buffer; content: Buffer }
+function unpack({entry, content}: PackageEntry, limit: number) {
+  const method = entry.readUInt16LE(10)
+  if (method !== 0 && method !== 8) throw Error('DOCX_COMPRESSION')
+  const size = entry.readUInt32LE(24)
+  if (size > limit) throw Error('DOCX_SIZE')
+  const raw = method ? inflateRawSync(new Uint8Array(content), {maxOutputLength: limit}) : content
+  if (raw.length !== size || crc32(raw) !== entry.readUInt32LE(16)) throw Error('DOCX_CRC')
+  return raw
+}
+
+function webpRelationships(entries: PackageEntry[], parser: DOMParser) {
+  const ratios = new Map<string,number>()
+  const media = entries.filter(item => /^word\/media\/[^/]+\.webp$/i.test(item.name))
+  const rels = entries.find(item => item.name === 'word/_rels/document.xml.rels')
+  if (!media.length || !rels) return ratios
+  const xml = parser.parseFromString(unpack(rels, 4*1024*1024).toString('utf8'), 'application/xml')
+  const targets = new Map<string,string[]>()
+  for (const rel of Array.from(xml.getElementsByTagNameNS('*','Relationship'))) {
+    const id = rel.getAttribute('Id'), target = rel.getAttribute('Target')
+    if (!id || !target || rel.getAttribute('TargetMode') === 'External' || !rel.getAttribute('Type')?.endsWith('/image')) continue
+    const key = target.startsWith('/') ? target.slice(1) : 'word/' + target
+    if (!targets.has(key)) targets.set(key,[])
+    targets.get(key)!.push(id)
+  }
+  let remaining = 128*1024*1024
+  for (const item of media) {
+    const ids = targets.get(item.name)
+    if (!ids) continue
+    const bytes = unpack(item, Math.min(remaining,32*1024*1024))
+    remaining -= bytes.length
+    const ratio = webpRatio(bytes)
+    if (ratio) for (const id of ids) ratios.set(id,ratio)
+  }
+  return ratios
+}
+
 /** Only handle classic single-disk Pandoc packages. Never unpack paths to disk. */
-type WordTheme = { typography: Typography | undefined; title: boolean; columns?:string[][] }
+export type WordTheme = { typography: Typography | undefined; title: boolean; columns?:string[][] }
 export function formatWordPackage(input: Buffer, parser = new DOMParser(), serializer = new XMLSerializer(), plan: Plan = [],
   theme: WordTheme = {typography:academic,title:false}) {
   const end = input.length - 22
@@ -67,6 +122,7 @@ export function formatWordPackage(input: Buffer, parser = new DOMParser(), seria
   const count = input.readUInt16LE(end+10)
   let offset = input.readUInt32LE(end+16)
   const central: Buffer[] = [], files: Buffer[] = []
+  const entries: PackageEntry[] = []
   let position = 0, found = false
   for (let i=0; i<count; i++) {
     if (input.readUInt32LE(offset) !== 0x02014b50) throw Error('DOCX_ENTRY')
@@ -79,21 +135,27 @@ export function formatWordPackage(input: Buffer, parser = new DOMParser(), seria
     if (input.readUInt32LE(start) !== 0x04034b50 || (entry.readUInt16LE(8) & 1)) throw Error('DOCX_HEADER')
     const body = start + 30 + input.readUInt16LE(start+26) + input.readUInt16LE(start+28)
     const local = Buffer.from(new Uint8Array(input.subarray(start,body)))
-    let content = input.subarray(body,body+entry.readUInt32LE(20))
+    const content = input.subarray(body,body+entry.readUInt32LE(20))
     if (content.length !== entry.readUInt32LE(20)) throw Error('DOCX_TRUNCATED')
+    entries.push({name,entry,local,content})
+  }
+  if (offset !== end) throw Error('DOCX_STRUCTURE')
+  const ratios = webpRelationships(entries, parser)
+  for (const item of entries) {
+    const {name,entry,local} = item
+    let {content} = item
     if (name === 'word/document.xml' || name === 'word/styles.xml') {
       const method = entry.readUInt16LE(10)
-      if (method !== 0 && method !== 8) throw Error('DOCX_COMPRESSION')
-      const raw = method ? inflateRawSync(new Uint8Array(content), {maxOutputLength: 64*1024*1024}) : content
-      if (crc32(raw) !== entry.readUInt32LE(16)) throw Error('DOCX_CRC')
+      const raw = unpack(item,64*1024*1024)
       const doc = parser.parseFromString(raw.toString('utf8'), 'application/xml')
       if (doc.querySelector('parsererror')) throw Error('DOCX_XML')
       if (name === 'word/document.xml') {
         found = true
         if (theme.typography) wordPage(doc)
-        formatWordDocument(doc, plan, theme)
+        formatWordDocument(doc, plan, theme, ratios)
       } else {
         formatCaptionStyles(doc)
+        ensureChapterStyle(doc)
         if (theme.typography) wordStyles(doc,theme.typography,theme.title)
       }
       const bytes = Buffer.from(serializer.serializeToString(doc))
@@ -111,7 +173,7 @@ export function formatWordPackage(input: Buffer, parser = new DOMParser(), seria
     central.push(entry)
     position += local.length + content.length
   }
-  if (!found || offset !== end) throw Error('DOCX_STRUCTURE')
+  if (!found) throw Error('DOCX_STRUCTURE')
   const footer = Buffer.from(new Uint8Array(input.subarray(end)))
   footer.writeUInt32LE(position,16)
   return Buffer.concat([...files,...central,footer].map(bytes => new Uint8Array(bytes)))
@@ -168,10 +230,10 @@ export function formatCaptionStyles(doc: Document) {
     value(r,'sz',String(Math.round(size * .9)))
   }
 }
-function applyPictureSize(doc: Document, drawing: Element, width: string, ratio?:number) {
+function applyPictureSize(doc: Document, drawing: Element, width: string, ratio?:number, embeddedRatio?: number) {
   const size = /^(\d+(?:\.\d+)?)(px|%)?$/.exec(width)
   const section = doc.getElementsByTagNameNS(w,'sectPr')
-  if (!size || section.length > 1) return
+  if ((!size && (!embeddedRatio || width)) || section.length > 1) return
   const page = section[0]?.getElementsByTagNameNS(w,'pgSz')[0]
   const margin = section[0]?.getElementsByTagNameNS(w,'pgMar')[0]
   // The default Pandoc package has an empty sectPr (Letter, 1.25 inch margins).
@@ -179,11 +241,12 @@ function applyPictureSize(doc: Document, drawing: Element, width: string, ratio?
     Number(margin?.getAttributeNS(w,'left') ?? 1800) - Number(margin?.getAttributeNS(w,'right') ?? 1800) -
     Number(margin?.getAttributeNS(w,'gutter') ?? 0)
   const body = twips * 635
-  const cx = Math.round(Math.min(body, Number(size[1]) * (size[2] === '%' ? body / 100 : 9525)))
   const extent = drawing.getElementsByTagNameNS('*','extent')[0]
+  const cx = size ? Math.round(Math.min(body, Number(size[1]) * (size[2] === '%' ? body / 100 : 9525)))
+    : Number(extent?.getAttribute('cx'))
   if (!extent || !(cx > 0)) return
-  const cy = Math.round(cx * (ratio ?? Number(extent.getAttribute('cy')) / Number(extent.getAttribute('cx'))))
-  if (!Number.isSafeInteger(cy) || cy <= 0) return
+  const cy = Math.round(cx * (embeddedRatio ?? ratio ?? Number(extent.getAttribute('cy')) / Number(extent.getAttribute('cx'))))
+  if (!Number.isSafeInteger(cy) || cy <= 0 || cy > 2147483647) return
   const transform = drawing.getElementsByTagNameNS('*','xfrm')[0]
   for (const el of [extent, transform?.getElementsByTagNameNS('*','ext')[0]]) {
     el?.setAttribute('cx', String(cx))
@@ -220,12 +283,15 @@ function bindPictures(pictures: Element[], plan: Plan) {
   const groups = new Map<string, { items: NonNullable<Plan[number]>[]; drawings: Element[] }>()
   for (const item of plan) {
     if (!item) continue
-    if (!groups.has(item.name)) groups.set(item.name, {items: [], drawings: []})
-    groups.get(item.name)!.items.push(item)
+    const key = item.embedded ?? item.name
+    if (!groups.has(key)) groups.set(key, {items: [], drawings: []})
+    groups.get(key)!.items.push(item)
   }
   for (const drawing of pictures) {
     const name = drawing.getElementsByTagNameNS('*','cNvPr')[0]?.getAttribute('descr')
-    if (name) groups.get(name)?.drawings.push(drawing)
+    if (!name) continue
+    const fallback = /^(?:https?:|data:)/i.test(name) ? 'Image' : name.split(/[\\/]/).pop()!
+    ;(groups.get(name) ?? groups.get(fallback))?.drawings.push(drawing)
   }
   for (const [name, {items, drawings}] of groups) {
     const alts = drawings.map(d => d.getElementsByTagNameNS('*','docPr')[0]?.getAttribute('descr') || '')
@@ -257,12 +323,13 @@ function bindPictures(pictures: Element[], plan: Plan) {
         if (candidates.length === 1) { matches.set(drawings[i], candidates[0]); bound++ }
       })
     }
-    if (bound !== items.length) console.warn('墨章：图片属性未能唯一匹配', name, items.length, drawings.length, bound)
+    if (bound !== items.length) console.warn('墨章：图片属性未能唯一匹配', /^data:/i.test(name) ? 'Image' : name, items.length, drawings.length, bound)
   }
   return matches
 }
 
-export function formatWordDocument(doc: Document, plan: Plan = [], theme?:WordTheme) {
+export function formatWordDocument(doc: Document, plan: Plan = [], theme?:WordTheme,
+  ratios: ReadonlyMap<string,number> = new Map()) {
   if (theme?.typography) {
     const body=doc.getElementsByTagNameNS(w,'body')[0]
     const tables=Array.from(body?.children ?? []).filter(el=>el.localName==='tbl' && !el.getElementsByTagNameNS(w,'tblpPr').length)
@@ -276,6 +343,7 @@ export function formatWordDocument(doc: Document, plan: Plan = [], theme?:WordTh
   centerDataTables(doc)
   formatEquationLayout(doc)
   const pictures = Array.from(doc.getElementsByTagNameNS(w,'drawing'))
+  const byDrawing = bindPictures(pictures, plan)
   for (const el of Array.from(doc.getElementsByTagName('*'))) {
     if (!['docPr','cNvPr'].includes(el.localName)) continue
     for (const attr of ['name','descr','title']) {
@@ -284,9 +352,19 @@ export function formatWordDocument(doc: Document, plan: Plan = [], theme?:WordTh
         el.setAttribute(attr, /^(?:https?:|data:)/i.test(raw) ? 'Image' : raw.split(/[\\/]/).pop() || 'Image')
     }
   }
-  const byDrawing = bindPictures(pictures, plan)
-  for (const [drawing, item] of byDrawing) {
-    if (item.description) drawing.getElementsByTagNameNS('*','docPr')[0]?.setAttribute('descr',item.description)
+  // Apply size to validated detached images and packaged WebP even in a
+  // mixed run. Paragraph styles and alignment remain standalone-only.
+  const sized = new Set<Element>()
+  for (const drawing of pictures) {
+    const item = byDrawing.get(drawing)
+    const media = drawing.getElementsByTagNameNS('*','blip')[0]
+      ?.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships','embed')
+    const ratio = media ? ratios.get(media) : undefined
+    if (ratio || item?.embedded) {
+      applyPictureSize(doc, drawing, item?.width ?? '', item?.ratio, ratio)
+      sized.add(drawing)
+    }
+    if (item?.description) drawing.getElementsByTagNameNS('*','docPr')[0]?.setAttribute('descr',item.description)
   }
   for (const p of Array.from(doc.getElementsByTagNameNS(w,'p'))) {
     const original = Array.from(p.children).find(el => el.namespaceURI === w && el.localName === 'pPr')
@@ -320,7 +398,7 @@ export function formatWordDocument(doc: Document, plan: Plan = [], theme?:WordTh
     const next = nextParagraph?.getElementsByTagNameNS(w,'pStyle')[0]
     const item = byDrawing.get(drawings[0])
     if (item) {
-      applyPictureSize(doc, drawings[0], item.width, item.ratio)
+      if (!sized.has(drawings[0])) applyPictureSize(doc,drawings[0],item.width,item.ratio)
       if (item.caption && nextParagraph?.localName === 'p' && nextParagraph.textContent?.trim() === item.caption.trim() &&
           next && ['BodyText','FirstParagraph','Normal'].includes(next.getAttributeNS(w,'val') || '')) {
         next.setAttributeNS(w,'w:val','ImageCaption')
@@ -342,28 +420,56 @@ export function bindWordLayout(api: WordHost | undefined, warn: (message: string
   const record = api.recordLastExport, success = api.onExportSuccess
   const recordDescriptor = Object.getOwnPropertyDescriptor(api,'recordLastExport')
   const successDescriptor = Object.getOwnPropertyDescriptor(api,'onExportSuccess')
-  let expected: string | undefined
-  let plan: Plan = []
-  let theme: WordTheme | undefined
+  // Host callbacks identify the output by filename only. Do not let an
+  // unrelated export clear a pending DOCX, or guess between same-path jobs.
+  type Job = { plan: Plan; theme: WordTheme | undefined }
+  const pending = new Map<string, { job?: Job; timer: ReturnType<typeof setTimeout> }>()
+  const keyOf = (file: string) => process.platform === 'win32' ? path.normalize(file).toLowerCase() : file
+  const forget = (key: string) => {
+    const entry = pending.get(key)
+    if (entry) clearTimeout(entry.timer)
+    pending.delete(key)
+    return entry?.job
+  }
+  let disposed = false
   const begin: WordHost['recordLastExport'] = function(options, file) {
-    expected = options?.type === 'docx' && !options['reference-doc'] && path.isAbsolute(file) &&
-      file.toLowerCase().endsWith('.docx') && !fs.existsSync(file) ? file : undefined
-    plan = []
-    theme = expected ? appearance?.() : undefined
-    if (expected && snapshot) {
-      try { plan = snapshot() } catch { warn('无法读取图片属性，将使用默认版式') }
+    if (disposed || !file || !path.isAbsolute(file) || !file.toLowerCase().endsWith('.docx')) {
+      return record.call(api, options, file)
     }
-    return record.call(api, options, file)
+    const key = keyOf(file)
+    const previous = pending.get(key)
+    if (previous) {
+      previous.job = undefined
+      return record.call(api, options, file)
+    }
+    if (options?.type !== 'docx' || options['reference-doc'] || fs.existsSync(file)) {
+      return record.call(api, options, file)
+    }
+    let job: Job
+    try {
+      job = {theme: appearance?.(), plan: snapshot?.() ?? []}
+    } catch {
+      warn('无法确认 Word 导出版式，将保留原生导出结果')
+      return record.call(api, options, file)
+    }
+    const timer = setTimeout(() => forget(key), 5 * 60_000)
+    pending.set(key, {job, timer})
+    const cancel = () => { if (pending.get(key)?.job === job) forget(key) }
+    try {
+      const result = record.call(api, options, file)
+      if (result instanceof Promise) void result.catch(cancel)
+      return result
+    } catch (error) { cancel(); throw error }
   }
   const finish: WordHost['onExportSuccess'] = function(type, file, ...rest) {
-    if (type === 'pandoc' && file && file === expected) {
-      expected = undefined
+    const job = type === 'pandoc' && file ? forget(keyOf(file)) : undefined
+    if (job) {
+      const { plan, theme } = job
       try {
         const stat = fs.lstatSync(file)
         if (!stat.isFile() || stat.nlink !== 1 || stat.size > 128 * 1024 * 1024) throw Error('DOCX_FILE')
         const original = fs.readFileSync(file)
         const formatted = formatWordPackage(original, undefined, undefined, plan, theme)
-        plan = []
         const dir = fs.mkdtempSync(path.join(path.dirname(file), '.inkchapter-word-'))
         const temp = path.join(dir,'document.docx')
         try {
@@ -383,7 +489,8 @@ export function bindWordLayout(api: WordHost | undefined, warn: (message: string
   api.recordLastExport = begin
   api.onExportSuccess = finish
   return () => {
-    expected = undefined
+    disposed = true
+    for (const key of pending.keys()) forget(key)
     if (api.recordLastExport === begin) {
       if (recordDescriptor) Object.defineProperty(api,'recordLastExport',recordDescriptor)
       else Reflect.deleteProperty(api,'recordLastExport')

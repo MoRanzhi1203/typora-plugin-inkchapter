@@ -12,7 +12,6 @@
  *   - 绝不以“非 P 元素”作为判定依据：未知容器一律放行，避免全局禁用 Delete。
  */
 
-import { classifySemanticBlock } from './strict-document-validator'
 import { resolveParagraphIndentEligibility, type ParagraphIndentIneligibleReason } from './paragraph-indent-eligibility'
 
 export type ProtectedDeleteBlockKind = 'code' | 'table' | 'math' | 'image' | 'html' | 'hr' | 'quote' | 'list'
@@ -34,6 +33,14 @@ function isVisuallyEmptyText(text: string): boolean {
   return text.replace(BOM_AND_WHITESPACE, '') === ''
 }
 
+/** A contenteditable placeholder has no logical character after the caret.
+ * Do not consume a user space, a second soft break or a selection outside it. */
+export function isEmptyDeletePlaceholder(paragraph: HTMLElement, selection: Selection): boolean {
+  if (!selection.isCollapsed || !selection.anchorNode || !paragraph.contains(selection.anchorNode)) return false
+  if (!/^[\u200B\uFEFF]*$/.test(paragraph.textContent ?? '')) return false
+  return paragraph.querySelectorAll('br').length <= 1
+}
+
 function isRawHtmlBlock(el: HTMLElement): boolean {
   try {
     if (el.classList.contains('md-htmlblock') || el.classList.contains('md-html-block')) return true
@@ -52,7 +59,18 @@ function isStandaloneImageBlock(el: HTMLElement): boolean {
   try {
     if (el.tagName === 'IMG') return true
     if (!el.querySelector('img')) return false
-    return isVisuallyEmptyText(el.textContent ?? '')
+    // Typora retains the alt/source tokens inside .md-image even when hidden.
+    // Only text outside the image and its projections makes this a mixed block.
+    const text = el.ownerDocument.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+    for (let node = text.nextNode(); node; node = text.nextNode()) {
+      if (isVisuallyEmptyText(node.nodeValue ?? '')) continue
+      const parent = node.parentElement
+      if (parent?.closest('[data-inkchapter-caption], [data-inkchapter-ui-root]')) continue
+      const image = parent?.closest('.md-image')
+      if (image && el.contains(image) && image.querySelector('img')) continue
+      return false
+    }
+    return true
   } catch {
     return false
   }
@@ -78,31 +96,34 @@ export function classifyProtectedNextBlock(next: Element | null): ProtectedDelet
   if (!next || !(next instanceof HTMLElement)) return null
   const tag = next.tagName.toUpperCase()
 
+  if (/^H[1-6]$/.test(tag) || next.matches('.md-meta-block, .md-toc')) return null
   if (tag === 'HR') return 'hr'
   if (tag === 'BLOCKQUOTE') return 'quote'
   if (tag === 'OL' || tag === 'UL') return 'list'
   if (tag === 'PRE' || next.classList.contains('md-fences') || next.classList.contains('md-codeblock')) return 'code'
   if (isDisplayMathBlock(next)) return 'math'
   if (tag === 'TABLE') return 'table'
-  if (tag === 'FIGURE' && next.querySelector('table')) return 'table'
+  if (tag === 'FIGURE' && (next.classList.contains('md-table') || next.querySelector('table'))) return 'table'
   if (isRawHtmlBlock(next)) return 'html'
   if (isStandaloneImageBlock(next)) return 'image'
 
   // Typora 可能给结构块加一层无公文语义的包装（figure / div）：只认唯一子块。
   const wrapper = next.firstElementChild
-  if (wrapper && next.children.length === 1 && isVisuallyEmptyText(next.textContent ?? '')) {
+  if ((tag === 'DIV' || tag === 'FIGURE') && wrapper && next.children.length === 1 && Array.from(next.childNodes).every(node =>
+    node === wrapper || node.nodeType === Node.COMMENT_NODE || (node.nodeType === Node.TEXT_NODE && isVisuallyEmptyText(node.nodeValue ?? '')),
+  )) {
     const wrapperTag = wrapper.tagName.toUpperCase()
+    if (wrapperTag === 'UL' || wrapperTag === 'OL') return 'list'
+    if (wrapperTag === 'BLOCKQUOTE') return 'quote'
+    if (wrapperTag === 'HR') return 'hr'
     if (wrapperTag === 'PRE') return 'code'
     if (wrapperTag === 'TABLE') return 'table'
     if (wrapperTag === 'IMG') return 'image'
     if (wrapper.classList.contains('md-math-block')) return 'math'
   }
 
-  const block = classifySemanticBlock(next)
-  if (block.type === 'code') return 'code'
-  if (block.type === 'table') return 'table'
-  if (block.type === 'math' && isDisplayMathBlock(next)) return 'math'
-  if (block.type === 'image' && isStandaloneImageBlock(next)) return 'image'
+  // The document-start classifier treats every FIGURE as a table. Delete
+  // needs positive evidence; leave unknown or mixed wrappers to the editor.
   return null
 }
 

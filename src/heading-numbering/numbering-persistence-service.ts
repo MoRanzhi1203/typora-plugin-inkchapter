@@ -12,6 +12,8 @@
  *   - feature-off never deletes persisted numbers.
  */
 
+import { createHash } from 'crypto'
+import { captureNumberingDocument } from '../infrastructure/document-binding'
 import type { PluginSettings } from '@typora-community-plugin/core'
 import type { InkChapterSettings } from '../settings/settings-model'
 import type { HeadingNumberingSettings, UnnumberedCounterPolicy } from './heading-types'
@@ -46,6 +48,8 @@ import {
   type NumberingPersistenceConfig,
 } from './numbering-persistence-settings'
 
+const sourceDigest = (text: string) => createHash('sha256').update(text, 'utf16le').digest('hex')
+
 export const NUMBERING_PERSISTENCE_SETTINGS_KEY = 'numberingPersistence'
 
 export interface NumberingPersistenceDeps {
@@ -58,6 +62,7 @@ export interface NumberingPersistenceDeps {
     counterPolicy: UnnumberedCounterPolicy
   }
   getActiveFilePath?: () => string | null
+  history?: () => { generation: number; index: number; commandStack: readonly unknown[] } | undefined
   /**
    * Source writes must use the SAME visible heading grammar as the editor
    * (`第一章`), never the plugin-style engine label (`1.`).
@@ -117,6 +122,10 @@ export class NumberingPersistenceService {
   private lastSignature: string | null = null
   private autoTimer: ReturnType<typeof setTimeout> | null = null
   private listeners = new Set<() => void>()
+  private clearHistory: {
+    key: string; generation: number; index: number; command: object; before: string; after: string
+    owners: Record<string, HeadingNumberOwnershipRecord>; undone: boolean
+  } | null = null
   private disposers: Array<() => void> = []
   private sourceUnavailable = false
   private lastResult: NumberingSyncResult | null = null
@@ -146,6 +155,7 @@ export class NumberingPersistenceService {
   }
 
   dispose(): void {
+    this.clearHistory = null
     if (this.autoTimer !== null) {
       clearTimeout(this.autoTimer)
       this.autoTimer = null
@@ -571,8 +581,18 @@ export class NumberingPersistenceService {
       this.lastResult = result
       return result
     }
+    const key = this.getDocumentKey()
+    const prior = this.deps.history?.()
+    const index = prior && prior.index + 1
     const written = this.writeMarkdown(plan.nextMarkdown)
     if (!written) return this.failed('command-remove', 'WRITE_FAILED', '写入失败：编辑器不支持内容替换')
+    const cursor = this.deps.history?.()
+    const command = cursor?.commandStack[cursor.index]
+    this.clearHistory = key && prior && cursor && cursor.generation === prior.generation && cursor.index === index &&
+      command && typeof command === 'object' && this.getDocumentKey() === key
+      ? { key, generation: cursor.generation, index, command, before: sourceDigest(markdown),
+          after: sourceDigest(plan.nextMarkdown), owners: ownership, undone: false }
+      : null
     this.clearOwnership()
     const result: NumberingSyncResult = {
       ok: true,
@@ -779,6 +799,29 @@ export class NumberingPersistenceService {
     this.deps.settings.set(NUMBERING_PERSISTENCE_SETTINGS_KEY as keyof InkChapterSettings, next as never)
   }
 
+  /** Native reload undo can skip markdownEditor.edit. A matching string alone is never proof of ownership. */
+  reconcileClearHistory(): void {
+    const saved = this.clearHistory
+    if (!saved || this.writing) return
+    const cursor = this.deps.history?.()
+    if (!cursor || cursor.generation !== saved.generation || cursor.commandStack[saved.index] !== saved.command ||
+        this.deps.getDocumentKey() !== saved.key) {
+      this.clearHistory = null
+      return
+    }
+    const undo = cursor.index === saved.index - 1
+    if (undo === saved.undone || (!undo && cursor.index !== saved.index)) return
+    const text = this.deps.getMarkdown()
+    if (text == null || sourceDigest(text) !== (undo ? saved.before : saved.after)) return
+    const config = this.getConfig()
+    const live = getDocumentOwnership(config, saved.key)
+    if (undo ? Object.keys(live).length !== 0 : JSON.stringify(live) !== JSON.stringify(saved.owners)) return
+    saved.undone = undo
+    const next = withDocumentOwnership(config, saved.key, undo ? saved.owners : {})
+    this.deps.settings.set(NUMBERING_PERSISTENCE_SETTINGS_KEY as keyof InkChapterSettings, next as never)
+    this.notifyListeners()
+  }
+
   private clearOwnership(): void {
     const documentKey = this.deps.getDocumentKey()
     if (!documentKey) return
@@ -791,9 +834,10 @@ export class NumberingPersistenceService {
     const hot = this.readHotSettings()
     if (hot.storageMode !== 'source' || hot.syncTiming !== 'edit') return
     if (this.autoTimer !== null) clearTimeout(this.autoTimer)
+    const current = captureNumberingDocument(this.deps)
     this.autoTimer = setTimeout(() => {
       this.autoTimer = null
-      this.handleAutoEdit()
+      if (current()) this.handleAutoEdit()
     }, AUTO_SYNC_DEBOUNCE_MS)
   }
 
@@ -834,6 +878,7 @@ export class NumberingPersistenceService {
   }
 
   private resetDocumentState(): void {
+    this.clearHistory = null
     if (this.autoTimer !== null) {
       clearTimeout(this.autoTimer)
       this.autoTimer = null

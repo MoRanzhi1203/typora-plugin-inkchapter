@@ -1,3 +1,4 @@
+import { fixMarkdownHash } from './document-diagnostic-source-occurrence-v512-r5'
 /**
  * Diagnostic fix planning V1 — PURE source patches, no disk / DOM writes.
  *
@@ -17,8 +18,9 @@ import type {
   DocumentDiagnostic,
   DocumentDiagnosticsSnapshot,
 } from './diagnostics-types'
-import { parseFencedCodeBlocks } from './content-block-toolbar-code-source'
-import { isRangeProtected, parseDocumentSourceSyntax } from './document-source-syntax-authority'
+import { escapeMarkdownAlt } from '../heading-numbering/figure-alt-binding'
+import { codeContentSignature, parseFencedCodeBlocks } from './content-block-toolbar-code-source'
+import { buildSourceLineSpans, isRangeProtected, lineIndexOfOffset, parseDocumentSourceSyntax } from './document-source-syntax-authority'
 // R9 — the ONE whitespace contract shared with the source scanner / marker.
 import { isWhitespaceOnlyText } from './document-diagnostic-whitespace-semantics-v1'
 import {
@@ -56,10 +58,8 @@ import {
   type FigureSyntaxIssue,
 } from './document-figure-syntax-integrity-v1'
 import {
-  FORMULA_SINGLE_LINE_BLOCK_CODE,
   LIST_EMPTY_ITEM_CODE,
   isEmptyListMarker,
-  singleLineDisplayFormulaSource,
 } from './document-format-integrity-v1'
 // CURRENT-DOCUMENT RE-LOCATION — the gap is re-derived from the live Markdown by
 // its STABLE block identity, never from a possibly stale line range.
@@ -170,38 +170,13 @@ export interface FixLine {
 }
 
 export function splitFixLines(markdown: string): FixLine[] {
-  const lines: FixLine[] = []
-  let start = 0
-  let index = 0
-  while (start <= markdown.length) {
-    const nl = markdown.indexOf('\n', start)
-    if (nl < 0) {
-      if (start < markdown.length) {
-        lines.push({ text: markdown.slice(start), start, end: markdown.length, eol: '', index })
-      }
-      break
-    }
-    let textEnd = nl
-    let eol: FixLine['eol'] = '\n'
-    if (textEnd > start && markdown[textEnd - 1] === '\r') {
-      textEnd--
-      eol = '\r\n'
-    }
-    lines.push({ text: markdown.slice(start, textEnd), start, end: nl + 1, eol, index })
-    start = nl + 1
-    index++
-  }
-  return lines
+  return buildSourceLineSpans(markdown).filter(line => line.start < markdown.length).map(line => ({
+    index: line.index, text: line.text, start: line.start, end: line.end,
+    eol: markdown.slice(line.contentEnd, line.end) as FixLine['eol'],
+  }))
 }
 
-export function fixMarkdownHash(markdown: string): string {
-  let hash = 0x811c9dc5
-  for (let i = 0; i < markdown.length; i++) {
-    hash ^= markdown.charCodeAt(i)
-    hash = Math.imul(hash, 0x01000193) >>> 0
-  }
-  return `${markdown.length.toString(16)}-${hash.toString(16).padStart(8, '0')}`
-}
+export { fixMarkdownHash }
 
 function blocker(code: FixBlockerCode, message: string): FixBlocker {
   return { code, message }
@@ -393,7 +368,7 @@ export const TERMINAL_NEWLINE_FIX: Fixer = {
   build(_diagnostic, ctx) {
     const md = ctx.markdown
     if (md === '') return { blockers: [blocker('NOT_APPLICABLE', '空文档没有可补齐的末尾换行。')] }
-    if (md.endsWith('\n')) return { blockers: [blocker('NOT_APPLICABLE', '文档已经以换行结束。')] }
+    if (/[\r\n]$/.test(md)) return { blockers: [blocker('NOT_APPLICABLE', '文档已经以换行结束。')] }
     const lines = splitFixLines(md)
     const last = Math.max(0, lines.length - 1)
     return {
@@ -401,7 +376,7 @@ export const TERMINAL_NEWLINE_FIX: Fixer = {
         start: md.length,
         end: md.length,
         before: '',
-        after: '\n',
+        after: documentEol(md),
         lineStart: last,
         lineEnd: last,
         kind: 'replace-tail',
@@ -461,7 +436,7 @@ function locateDiagnosticLine(
   const recorded = asNumber(meta.lineNumber)
   const expectedText = typeof meta.lineText === 'string' ? meta.lineText : null
   const lines = splitFixLines(ctx.markdown)
-  if (recorded != null && recorded < lines.length && matches(lines[recorded].text)) {
+  if (recorded != null && lines[recorded] && (expectedText == null || expectedText === lines[recorded].text) && matches(lines[recorded].text)) {
     return { line: lines[recorded], index: recorded }
   }
   const candidates: number[] = []
@@ -476,7 +451,7 @@ function locateDiagnosticLine(
 }
 
 function documentEol(markdown: string): string {
-  return markdown.includes('\r\n') ? '\r\n' : '\n'
+  return /\r\n?|\n/.exec(markdown)?.[0] ?? '\n'
 }
 
 /** `LIST_EMPTY_ITEM` — delete the contentless marker line. */
@@ -502,42 +477,10 @@ export const LIST_EMPTY_ITEM_FIX: Fixer = {
   },
 }
 
-/** `FORMULA_SINGLE_LINE_BLOCK` — expand `$$x$$` into the renderable 3-line block. */
-export const FORMULA_SINGLE_LINE_BLOCK_FIX: Fixer = {
-  code: FORMULA_SINGLE_LINE_BLOCK_CODE,
-  support: 'AUTO',
-  label: '拆成独立公式块',
-  build(diagnostic, ctx) {
-    const located = locateDiagnosticLine(
-      ctx,
-      diagnostic,
-      text => singleLineDisplayFormulaSource(text) != null,
-    )
-    if ('blocker' in located) return { blockers: [located.blocker] }
-    const { line, index } = located
-    const source = singleLineDisplayFormulaSource(line.text)
-    if (source == null || source.trim() === '') {
-      return { blockers: [blocker('INVALID_FACT', '公式源码为空，拒绝改写。')] }
-    }
-    const eol = documentEol(ctx.markdown)
-    return {
-      patches: [{
-        start: line.start,
-        end: line.start + line.text.length,
-        before: line.text,
-        after: `$$${eol}${source.trim()}${eol}$$`,
-        lineStart: index,
-        lineEnd: index,
-        kind: 'replace-line',
-      }],
-    }
-  },
-}
-
 /**
  * Resolve the diagnostic's owning block in the CURRENT Markdown.
  *
- * The recorded absolute block span is preferred (it is the locator target), but
+ * The recorded span and original content must both match. In addition,
  * the block is always RE-ANALYSED from the live text: a stale span that no
  * longer describes an invalid image block must never be rewritten.
  */
@@ -551,22 +494,13 @@ function locateStructureBlock(
     return { blocker: blocker('STALE_DIAGNOSTIC', '当前文档已没有图片，请重新检测。') }
   }
   const blocks = analyzeFigureStandaloneSourceBlocks({ source: ctx.markdown, occurrences })
-  const start = asNumber(meta.sourceStart)
-  const end = asNumber(meta.sourceEnd)
-  if (start != null && end != null) {
-    const exact = blocks.find(b => b.blockStart === start && b.blockEnd === end)
-    if (exact) return { block: exact, occurrences }
-  }
-  const startLine = asNumber(meta.startLine)
-  if (startLine != null) {
-    const byLine = blocks.filter(b => b.startLine === startLine)
-    if (byLine.length === 1) return { block: byLine[0], occurrences }
-  }
-  const identity = typeof meta.owningBlockIdentity === 'string' ? meta.owningBlockIdentity : null
-  if (identity != null) {
-    const byIdentity = blocks.filter(b => b.owningBlockIdentity === identity)
-    if (byIdentity.length === 1) return { block: byIdentity[0], occurrences }
-  }
+  const exact = blocks.find(block =>
+    block.blockStart === meta.sourceStart && block.blockEnd === meta.sourceEnd
+    && block.startLine === meta.startLine && block.endLine === meta.endLine
+    && block.owningBlockIdentity === meta.owningBlockIdentity
+    && fixMarkdownHash(block.rawText) === meta.blockSourceHash,
+  )
+  if (exact) return { block: exact, occurrences }
   return { blocker: blocker('STALE_DIAGNOSTIC', '目标图片块已变化，请重新检测后再修复。') }
 }
 
@@ -661,22 +595,11 @@ function locateHeadingEntry(
   const sourceStart = asNumber(meta.sourceStart)
   const sourceEnd = asNumber(meta.sourceEnd)
   const startLine = asNumber(meta.startLine)
-  const entries = analyzeHeadingImages(markdown)
-  if (sourceStart != null && sourceEnd != null) {
-    const exact = entries.find(entry => entry.lineStart === sourceStart && entry.lineEnd === sourceEnd)
-    if (exact) return exact
-  }
-  if (startLine != null) {
-    const byLine = entries.filter(entry => entry.lineIndex === startLine)
-    if (byLine.length === 1) return byLine[0]
-  }
-  const identity = typeof meta.owningBlockIdentity === 'string' ? meta.owningBlockIdentity : ''
-  const match = /^src-block:(\d+)$/.exec(identity)
-  if (match) {
-    const byIdentity = entries.filter(entry => entry.lineIndex === Number.parseInt(match[1], 10))
-    if (byIdentity.length === 1) return byIdentity[0]
-  }
-  return null
+  if (sourceStart == null || sourceEnd == null || startLine == null
+ || meta.headingSourceHash !== fixMarkdownHash(markdown.slice(sourceStart, sourceEnd))) return null
+ return analyzeHeadingImages(markdown).find(entry =>
+ entry.lineStart === sourceStart && entry.lineEnd === sourceEnd && entry.lineIndex === startLine,
+ ) ?? null
 }
 
 /**
@@ -726,22 +649,11 @@ function locateHeadingSyntaxEntry(
   const sourceStart = asNumber(meta.sourceStart)
   const sourceEnd = asNumber(meta.sourceEnd)
   const startLine = asNumber(meta.startLine)
-  const entries = analyzeHeadingImageSyntax(markdown)
-  if (sourceStart != null && sourceEnd != null) {
-    const exact = entries.find(entry => entry.lineStart === sourceStart && entry.lineEnd === sourceEnd)
-    if (exact) return exact
-  }
-  if (startLine != null) {
-    const byLine = entries.filter(entry => entry.lineIndex === startLine)
-    if (byLine.length === 1) return byLine[0]
-  }
-  const identity = typeof meta.owningBlockIdentity === 'string' ? meta.owningBlockIdentity : ''
-  const match = /^src-block:(\d+)$/.exec(identity)
-  if (match) {
-    const byIdentity = entries.filter(entry => entry.lineIndex === Number.parseInt(match[1], 10))
-    if (byIdentity.length === 1) return byIdentity[0]
-  }
-  return null
+  if (sourceStart == null || sourceEnd == null || startLine == null
+ || meta.headingSourceHash !== fixMarkdownHash(markdown.slice(sourceStart, sourceEnd))) return null
+ return analyzeHeadingImageSyntax(markdown).find(entry =>
+ entry.lineStart === sourceStart && entry.lineEnd === sourceEnd && entry.lineIndex === startLine,
+ ) ?? null
 }
 
 /**
@@ -790,21 +702,13 @@ function locateFigureSyntaxIssue(
   const meta = diagnostic.metadata ?? {}
   const sourceStart = asNumber(meta.sourceStart) ?? sourceStartOf(locationOf(diagnostic))
   const startLine = asNumber(meta.startLine)
-  const candidates = analyzeFigureSyntax(markdown).filter(issue => issue.code === code)
-  if (sourceStart != null) {
-    const exact = candidates.find(issue => issue.start === sourceStart)
-    if (exact) return exact
-  }
-  if (startLine != null) {
-    const byLine = candidates.filter(issue => issue.startLine === startLine)
-    if (byLine.length === 1) return byLine[0]
-  }
-  const rawToken = typeof meta.rawToken === 'string' ? meta.rawToken : ''
-  if (rawToken !== '') {
-    const byRaw = candidates.filter(issue => issue.rawToken === rawToken)
-    if (byRaw.length === 1) return byRaw[0]
-  }
-  return null
+  const sourceEnd = asNumber(meta.sourceEnd)
+ if (sourceStart == null || sourceEnd == null || typeof meta.rawToken !== 'string') return null
+ return analyzeFigureSyntax(markdown).find(issue =>
+ issue.code === code && issue.start === sourceStart && issue.end === sourceEnd
+ && issue.startLine === startLine && issue.rawToken === meta.rawToken
+ && issue.repairAt === meta.repairAt,
+ ) ?? null
 }
 
 /**
@@ -872,7 +776,7 @@ function buildWholeLineRemovalPatch(markdown: string, lineIndex: number): Diagno
   const lines = splitFixLines(markdown)
   const line = lines[lineIndex]
   if (!line) return null
-  const eol = markdown.includes('\r\n') ? '\r\n' : '\n'
+  const eol = documentEol(markdown)
   let start = line.start
   const end = line.end
   const before = markdown.slice(0, start)
@@ -909,27 +813,18 @@ export const FIGURE_EMPTY_SOURCE_FIX: Fixer = {
     const sourceStart = asNumber((location as { sourceStart?: unknown } | null)?.sourceStart)
     const sourceEnd = asNumber((location as { sourceEnd?: unknown } | null)?.sourceEnd)
     const rawToken = typeof meta.rawToken === 'string' ? meta.rawToken : ''
-    const tokens = scanSourceImageTokens(ctx.markdown).filter(token => token.emptyDestination)
-    const token = tokens.find(t => t.tokenStart === sourceStart && t.tokenEnd === sourceEnd)
-      ?? tokens.find(t => rawToken !== '' && t.rawToken === rawToken
-        && (asNumber(meta.startLine) == null || t.lineIndex === asNumber(meta.startLine)))
+    const token = scanSourceImageTokens(ctx.markdown).find(t =>
+      t.emptyDestination && t.tokenStart === sourceStart && t.tokenEnd === sourceEnd && t.rawToken === rawToken &&
+      t.lineIndex === meta.startLine && location?.kind === 'source-range' && location.startLine === t.lineIndex &&
+      (location.sourceFingerprint == null || location.sourceFingerprint === 'empty-source:' + t.tokenStart))
     if (token == null) {
       return { blockers: [blocker('STALE_DIAGNOSTIC', '目标空图片已变化，请重新检测后再修复。')] }
     }
-    const eol = ctx.markdown.includes('\r\n') ? '\r\n' : '\n'
     const heading = analyzeHeadingImages(ctx.markdown)
-      .find(entry => entry.images.some(image => image.tokenStart === token!.tokenStart))
+      .find(entry => entry.images.some(image => image.tokenStart === token.tokenStart))
     if (heading != null) {
-      const validImages = heading.images
-        .filter(image => !image.emptyDestination)
-        .map(image => image.rawToken)
-      const marker = ctx.markdown
-        .slice(heading.lineStart, heading.headingTextStart)
-        .replace(/[ \t]+$/, ' ')
-      let after = heading.textWithoutImages === '' ? '' : `${marker}${heading.textWithoutImages}`
-      if (validImages.length > 0) {
-        after += (after === '' ? '' : eol + eol) + validImages.join(eol + eol)
-      }
+      const { text: after, refusal } = buildHeadingImageFix(ctx.markdown, heading, token.tokenStart)
+      if (refusal) return { blockers: [blocker('STRUCTURE_NOT_AUTO_FIXABLE', refusal)] }
       if (after === '') {
         const patch = buildWholeLineRemovalPatch(ctx.markdown, heading.lineIndex)
         return patch ? { patches: [patch] } : { blockers: [blocker('INVALID_FACT', '无法移除该空图片行。')] }
@@ -957,19 +852,21 @@ export const FIGURE_EMPTY_SOURCE_FIX: Fixer = {
     if (relativeStart < 0 || relativeEnd > line.text.length) {
       return { blockers: [blocker('INVALID_FACT', '空图片 token 与当前源码不一致。')] }
     }
-    const remaining = (line.text.slice(0, relativeStart) + line.text.slice(relativeEnd))
-      .replace(/[ \t]{2,}/g, ' ')
-      .replace(/[ \t]+$/, '')
-    if (remaining.trim() === '') {
+    const left = line.text.slice(0, relativeStart)
+    const right = line.text.slice(relativeEnd)
+    if (left.trim() === '' && right.trim() === '') {
       const patch = buildWholeLineRemovalPatch(ctx.markdown, token.lineIndex)
       return patch ? { patches: [patch] } : { blockers: [blocker('INVALID_FACT', '无法移除该空图片行。')] }
     }
+    // A line-wide whitespace rewrite also destroys inline code and hard breaks.
+    const joinSpace = left.endsWith(' ') && right.startsWith(' ') && right.trim() !== ''
+    const end = token.tokenEnd + (joinSpace ? 1 : 0)
     return {
       patches: [{
-        start: line.start,
-        end: line.start + line.text.length,
-        before: line.text,
-        after: remaining,
+        start: token.tokenStart,
+        end,
+        before: ctx.markdown.slice(token.tokenStart, end),
+        after: '',
         lineStart: token.lineIndex,
         lineEnd: token.lineIndex,
         kind: 'replace-line',
@@ -1001,8 +898,19 @@ export const CODE_LANGUAGE_FIX: Fixer = {
     const ordinal = parseCodeOrdinal(diagnostic)
     if (ordinal == null) return { blockers: [blocker('INVALID_FACT', '无法解析代码块序号。')] }
     const blocks = parseFencedCodeBlocks(ctx.markdown)
+    const renderedCount = diagnostic.metadata?.renderedFenceCount
+    if (renderedCount !== undefined && renderedCount !== blocks.length) {
+      return { blockers: [blocker('AMBIGUOUS_TARGET', '代码块数量与当前源码不一致，请重新检测。')] }
+    }
     const block = blocks[ordinal]
     if (!block) return { blockers: [blocker('STALE_DIAGNOSTIC', '代码块序号与当前源不一致。')] }
+    const signature = diagnostic.metadata?.renderedCodeSignature
+    if (signature !== undefined && signature !== codeContentSignature(block.text)) {
+      return { blockers: [blocker('STALE_DIAGNOSTIC', '当前源码与选中的代码块内容不一致，请重新检测。')] }
+    }
+    if (block.nested || !block.closed) {
+      return { blockers: [blocker('STRUCTURE_NOT_AUTO_FIXABLE', '仅支持为已闭合的独立代码块补充语言。')] }
+    }
     const lines = splitFixLines(ctx.markdown)
     const line = lines[block.lineStart]
     if (!line) return { blockers: [blocker('PATCH_OUT_OF_BOUNDS', '代码围栏行不存在。')] }
@@ -1033,28 +941,36 @@ export const FIGURE_NAME_FIX: Fixer = {
   requiresInput: { field: 'name', label: '图名', placeholder: '系统架构' },
   build(diagnostic, ctx) {
     const name = String(ctx.input?.name ?? '').trim()
-    if (name === '' || name.length > 200 || /[\r\n\]]/.test(name)) {
-      return { blockers: [blocker('REQUIRES_INPUT', '图名不能为空、不能包含 ] 或换行。')] }
+    if (name === '' || name.length > 200 || /[\r\n]/.test(name)) {
+      return { blockers: [blocker('REQUIRES_INPUT', '图名不能为空、不能超过 200 字或包含换行。')] }
     }
     const meta = diagnostic.metadata ?? {}
-    const tokenStart = asNumber(meta.tokenStart) ?? sourceStartOf(locationOf(diagnostic))
-    const rawToken = typeof meta.rawToken === 'string' ? meta.rawToken : ''
-    if (tokenStart == null || !rawToken.startsWith('![')) {
+    const location = locationOf(diagnostic)
+    const tokenStart = meta.tokenStart === undefined ? sourceStartOf(location) : asNumber(meta.tokenStart)
+    if (tokenStart == null || typeof meta.rawToken !== 'string') {
       return { blockers: [blocker('INVALID_FACT', '图名诊断缺少完整图片 token。')] }
     }
-    const close = rawToken.indexOf('](')
-    if (close < 2) return { blockers: [blocker('INVALID_FACT', '图片 token 缺少 alt 边界。')] }
-    const alt = rawToken.slice(2, close)
-    if (alt.trim() !== '') return { blockers: [blocker('NOT_APPLICABLE', '该图片已有图名。')] }
-    const start = tokenStart + 2
+    // An insertion with before='' alone cannot prove the identity of the image.
+    const image = parseImageSourceOccurrences(ctx.markdown).find(item => item.tokenStart === tokenStart)
+    if (!image || image.rawToken !== meta.rawToken
+      || (meta.tokenEnd !== undefined && meta.tokenEnd !== image.tokenEnd)
+      || (meta.sourceStart !== undefined && meta.sourceStart !== image.tokenStart)
+      || (meta.sourceEnd !== undefined && meta.sourceEnd !== image.tokenEnd)
+      || (location?.kind === 'figure-occurrence' && (location.sourceStart !== image.tokenStart
+        || location.sourceEnd !== image.tokenEnd || location.tokenStart !== image.tokenStart
+        || location.tokenEnd !== image.tokenEnd || location.rawToken !== image.rawToken))) {
+      return { blockers: [blocker('STALE_DIAGNOSTIC', '图片引用或位置已变化，请重新检测。')] }
+    }
+    if (image.altText.trim() !== '') return { blockers: [blocker('NOT_APPLICABLE', '该图片已有图名。')] }
+    const start = image.tokenStart + 2
     return {
       patches: [{
         start,
-        end: start,
-        before: '',
-        after: name,
-        lineStart: typeof meta.startLine === 'number' ? meta.startLine : 0,
-        lineEnd: typeof meta.endLine === 'number' ? meta.endLine : 0,
+        end: start + image.altText.length,
+        before: image.altText,
+        after: escapeMarkdownAlt(name),
+        lineStart: image.startLine,
+        lineEnd: image.endLine,
         kind: 'insert-figure-name',
       }],
     }
@@ -1111,7 +1027,6 @@ export function createDefaultDiagnosticFixRegistry(): DiagnosticFixRegistry {
     .register(TERMINAL_NEWLINE_FIX)
     .register(TRAILING_BLANK_LINES_FIX)
     .register(LIST_EMPTY_ITEM_FIX)
-    .register(FORMULA_SINGLE_LINE_BLOCK_FIX)
     .register(FIGURE_BLOCK_STRUCTURE_INVALID_FIX)
     .register(FIGURE_MULTIPLE_SAME_BLOCK_FIX)
     .register(FIGURE_TEXT_MIXED_FIX)
@@ -1145,19 +1060,22 @@ function validatePatch(markdown: string, patch: DiagnosticFixPatch): FixBlocker 
 }
 
 export function buildFixPreview(markdown: string, patches: readonly DiagnosticFixPatch[]): FixPreview {
-  const lines = splitFixLines(markdown)
+  const lines = buildSourceLineSpans(markdown)
   const hunks: FixPreviewHunk[] = []
   for (const patch of patches) {
-    const startLine = Math.max(0, patch.lineStart - 1)
-    const endLine = Math.min(lines.length - 1, patch.lineEnd + 1)
-    const before: string[] = []
-    for (let i = startLine; i <= endLine; i++) before.push(lines[i]?.text ?? '')
-    const after = patch.after === ''
-      ? []
-      : patch.after.split(/\r\n|\r|\n/).filter((_, i, arr) => i < arr.length - (patch.after.endsWith('\n') ? 1 : 0))
+    // The panel adds one to source coordinates. Only include touched lines,
+    // and splice the actual patch so a language insertion shows the fence.
+    const startLine = lineIndexOfOffset(lines, patch.start)
+    const endLine = lineIndexOfOffset(lines, Math.max(patch.start, patch.end - 1))
+    const start = lines[startLine].start
+    const end = lines[endLine].end
+    const before = lines.slice(startLine, endLine + 1).map(line => line.text)
+    const updated = markdown.slice(start, patch.start) + patch.after + markdown.slice(patch.end, end)
+    const after = splitFixLines(updated).map(line => line.text)
+    if (patch.start === markdown.length && patch.before === '' && /^[\r\n]+$/.test(patch.after)) after.push('')
     hunks.push({
-      startLine: startLine + 1,
-      endLine: endLine + 1,
+      startLine,
+      endLine,
       before,
       after,
       diff: [

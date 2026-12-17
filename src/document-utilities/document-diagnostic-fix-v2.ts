@@ -51,7 +51,6 @@ import {
   FIGURE_MULTIPLE_SAME_BLOCK_FIX,
   FIGURE_NAME_FIX,
   FIGURE_TEXT_MIXED_FIX,
-  FORMULA_SINGLE_LINE_BLOCK_FIX,
   INTERNAL_BLANK_LINES_FIX,
   LEADING_BLANK_LINES_FIX,
   LIST_EMPTY_ITEM_FIX,
@@ -145,12 +144,7 @@ const CAPABILITY_MATRIX: Readonly<Record<string, FixCapabilityDescriptor>> = Obj
     label: '删除空列表项',
     actionKind: 'source-patches',
   },
-  FORMULA_SINGLE_LINE_BLOCK: {
-    code: 'FORMULA_SINGLE_LINE_BLOCK',
-    capability: 'AUTO_SAFE',
-    label: '拆成独立公式块',
-    actionKind: 'source-patches',
-  },
+  // Single-line formulas remain locatable, but diagnostics cannot rewrite math source.
   FIGURE_BLOCK_STRUCTURE_INVALID: {
     code: 'FIGURE_BLOCK_STRUCTURE_INVALID',
     capability: 'AUTO_SAFE',
@@ -391,7 +385,6 @@ const V1_FIXERS: Readonly<Record<string, Fixer>> = Object.freeze({
   DOCUMENT_TERMINAL_NEWLINE_MISSING: TERMINAL_NEWLINE_FIX,
   DOCUMENT_TRAILING_BLANK_LINES_EXCESSIVE: TRAILING_BLANK_LINES_FIX,
   LIST_EMPTY_ITEM: LIST_EMPTY_ITEM_FIX,
-  FORMULA_SINGLE_LINE_BLOCK: FORMULA_SINGLE_LINE_BLOCK_FIX,
   FIGURE_BLOCK_STRUCTURE_INVALID: FIGURE_BLOCK_STRUCTURE_INVALID_FIX,
   FIGURE_MULTIPLE_SAME_BLOCK: FIGURE_MULTIPLE_SAME_BLOCK_FIX,
   FIGURE_TEXT_MIXED: FIGURE_TEXT_MIXED_FIX,
@@ -631,10 +624,11 @@ export interface MarkdownEditPort {
    * Apply the verified transaction. `expectedBefore` is the EXACT base the plan
    * was built from; a differing live buffer must be rejected (no blind write).
    */
-  applyMarkdown(next: string, expectedBefore: string): { ok: boolean; reason?: string }
+  applyMarkdown(next: string, expectedBefore: string, fenceLanguages?: readonly DiagnosticFixPatch[]): { ok: boolean; reason?: string }
 }
 
 export interface FixApplyRequest {
+  fenceLanguages?: readonly DiagnosticFixPatch[]
   documentKey: string
   beforeMarkdown: string
   afterMarkdown: string
@@ -685,7 +679,7 @@ export function createEditorFixTransactionAdapter(port: MarkdownEditPort): Edito
       }
       let write: { ok: boolean; reason?: string }
       try {
-        write = port.applyMarkdown(request.afterMarkdown, request.beforeMarkdown)
+        write = port.applyMarkdown(request.afterMarkdown, request.beforeMarkdown, request.fenceLanguages)
       } catch {
         write = { ok: false, reason: 'WRITE_THREW' }
       }

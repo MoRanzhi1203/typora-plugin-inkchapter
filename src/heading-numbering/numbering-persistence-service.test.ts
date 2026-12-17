@@ -31,6 +31,7 @@ interface Harness {
   markdown: () => string
   setMarkdown: (value: string) => void
   setDocumentKey: (key: string) => void
+  setFilePath: (file: string | null) => void
   fireEdit: () => void
   fireSave: () => void
   fireSwitch: () => void
@@ -39,7 +40,7 @@ interface Harness {
 
 function createHarness(
   initial: string,
-  options: { heading?: Partial<HeadingNumberingSettings>; failWrite?: boolean } = {},
+  options: { heading?: Partial<HeadingNumberingSettings>; failWrite?: boolean; history?: { index: number; commandStack: object[]; generation: number } } = {},
 ): Harness {
   const store: Record<string, unknown> = {
     numberingPersistence: createDefaultNumberingPersistenceConfig(),
@@ -52,6 +53,7 @@ function createHarness(
 
   let markdown = initial
   let documentKey = 'docs/doc.md'
+  let filePath: string | null = 'D:/vault/docs/doc.md'
   const writes: string[] = []
   let sourceWriteInvalidations = 0
   const exported: Array<{ fileName: string; content: string }> = []
@@ -62,12 +64,14 @@ function createHarness(
   const deps: NumberingPersistenceDeps = {
     settings,
     getDocumentKey: () => documentKey,
+    history: () => options.history,
     getMarkdown: () => markdown,
     getHeadingSettings: () => headingSettings(options.heading),
     getSourceOverrideEntries: () => ({ entries: [], counterPolicy: 'skip' }),
-    getActiveFilePath: () => 'D:/vault/docs/doc.md',
+    getActiveFilePath: () => filePath,
     reloadContentPreservingUndo: (next: string) => {
       if (options.failWrite) throw new Error('EDITOR_WRITE_UNAVAILABLE')
+      if (options.history) options.history.commandStack[++options.history.index] = {}
       writes.push(next)
       markdown = next
       // Typora fires the edit event for our own write — prove the guard holds.
@@ -112,6 +116,7 @@ function createHarness(
     markdown: () => markdown,
     setMarkdown: value => { markdown = value },
     setDocumentKey: value => { documentKey = value },
+    setFilePath: value => { filePath = value },
     fireEdit: () => { for (const listener of editListeners) listener() },
     fireSave: () => { for (const listener of saveListeners) listener() },
     fireSwitch: () => { for (const listener of switchListeners) listener() },
@@ -200,6 +205,26 @@ describe('R08 — number persistence runtime service', () => {
   beforeEach(() => { vi.useFakeTimers() })
   afterEach(() => { vi.useRealTimers() })
 
+  it.each(['document-key', 'other-vault', 'unbound'] as const)('rejects a delayed write before the switch event: %s', trigger => {
+    const h = createHarness('# Old\n## Section')
+    h.service.setSettings({ storageMode: 'source', existingNumberPolicy: 'adopt', syncTiming: 'edit' }, 'global')
+    const enqueue = h.fireEdit
+    enqueue()
+    const next = '# New\n## Next\n\n![Example](picture.png)'
+    if (trigger === 'other-vault') h.setFilePath('D:/other/docs/doc.md')
+    else if (trigger === 'unbound') h.setFilePath(null)
+    else h.setDocumentKey('another/doc.md')
+    h.setMarkdown(next)
+    vi.advanceTimersByTime(500)
+    expect(h.writes).toEqual([])
+    expect(h.markdown()).toBe(next)
+    if (trigger === 'unbound') h.setFilePath('D:/vault/docs/doc.md')
+    enqueue()
+    vi.advanceTimersByTime(500)
+    expect(h.writes).toHaveLength(1)
+    expect(h.markdown()).toContain('## 1. Next')
+  })
+
   it('writes numbers once and then reports UNCHANGED (idempotent)', () => {
     const harness = createHarness(['# 文档', '## 研究背景'].join('\n'))
     const first = harness.service.writeNumbersToSource()
@@ -266,6 +291,44 @@ describe('R08 — number persistence runtime service', () => {
     expect(removed.status).toBe('APPLIED')
     expect(harness.markdown()).toContain('## 研究背景')
     expect(harness.markdown()).toContain('## 2.5 手工编号')
+  })
+
+  it('follows the exact native clear command through undo and redo, never a typed replica', () => {
+    const cursor = { index: -1, commandStack: [] as object[], generation: 1 }
+    const h = createHarness('# 文档\n## 研究背景\n## 2.5 手工编号', { history: cursor })
+    h.service.setSettings({ storageMode: 'source', existingNumberPolicy: 'preserve' })
+    h.service.resynchronizeAll()
+    const managed = h.markdown()
+    const owners = h.service.getConfig().ownership
+    expect(h.service.removeManagedNumbers().status).toBe('APPLIED')
+    const clean = h.markdown()
+    const replay = (text: string, index: number) => {
+      h.setMarkdown(text)
+      cursor.index = index
+      h.service.reconcileClearHistory()
+      return h.service.getStatusSummary().managedCount
+    }
+    expect(replay(managed + '!', 0)).toBe(0)
+    expect(replay(managed, 0)).toBe(1)
+    expect(h.service.getConfig().ownership).toEqual(owners)
+    expect(replay(clean, 1)).toBe(0)
+    cursor.commandStack[1] = {}
+    expect(replay(managed, 0)).toBe(0)
+    expect(h.writes).toHaveLength(2)
+  })
+
+  it('does not restore cleared ownership after the same document is reopened', () => {
+    const cursor = { index: -1, commandStack: [] as object[], generation: 1 }
+    const h = createHarness('# 文档\n## 研究背景', { history: cursor })
+    h.service.setSettings({ storageMode: 'source' })
+    h.service.resynchronizeAll()
+    const managed = h.markdown()
+    expect(h.service.removeManagedNumbers().status).toBe('APPLIED')
+    cursor.index--
+    cursor.generation++
+    h.setMarkdown(managed)
+    h.service.reconcileClearHistory()
+    expect(h.service.getStatusSummary().managedCount).toBe(0)
   })
 
   it('reports SKIPPED for remove when there is no ledger', () => {

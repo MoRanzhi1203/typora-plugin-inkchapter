@@ -133,12 +133,16 @@ describe('ImageAssetIndex', () => {
       remoteUrl: 'https://example.test/a.png',
     })
 
+    await writeFile(path.join('new-library','a.png'),'hello')
+    const stale = await writeFile(path.join('library','stale.png'),'before')
+    const {asset:other} = await index.upsertLocalFile({filePath:stale,locationType:'library'})
+    await writeFile(path.join('new-library','stale.png'),'after!')
     const updated = await index.rewriteLocalLocationRoot(
       path.join(root, 'library'),
       path.join(root, 'new-library'),
     )
     expect(updated).toBe(1)
-
+    expect(index.get(other.assetId)?.locations[0].locator).toBe(stale)
     const reloaded = index.get(asset.assetId)
     expect(reloaded?.locations.find(location => location.type === 'library')?.locator)
       .toBe(path.join(root, 'new-library', 'a.png'))
@@ -280,4 +284,71 @@ describe('ImageAssetIndex', () => {
     const entries = await fs.readdir(path.dirname(index.getIndexPath()))
     expect(entries.filter(name => name.endsWith('.tmp'))).toEqual([])
   })
+})
+
+it('rejects equal-length substitutions before indexing new content or binding a known copy', async () => {
+  const original = await writeFile('a.png', 'hello')
+  const changed = await writeFile('b.png', 'world')
+  const { asset } = await index.upsertLocalFile({ filePath: original, expectedSha256: HELLO_SHA256 })
+  const before = await fs.readFile(index.getIndexPath(), 'utf8')
+  await expect(index.upsertLocalFile({ filePath: changed, expectedSha256: HELLO_SHA256 })).rejects.toMatchObject({ code: 'ASSET_CHANGED' })
+  await expect(index.recordLocation({ assetId: asset.assetId, type: 'project', locator: changed,
+    expectedSha256: HELLO_SHA256 })).rejects.toMatchObject({ code: 'ASSET_CHANGED' })
+  expect(index.list()).toEqual([asset])
+  expect(await fs.readFile(index.getIndexPath(), 'utf8')).toBe(before)
+  expect(await fs.readFile(changed, 'utf8')).toBe('world')
+})
+
+it('never publishes a failed commit in memory or flushes it on the next save', async () => {
+  const filePath = await writeFile('a.png', 'hello')
+  const { asset } = await index.upsertLocalFile({ filePath })
+  const file = index.getIndexPath()
+  await fs.rename(file, file + '.saved')
+  await fs.mkdir(file)
+  const refused = { code: 'INDEX_WRITE_FAILED' }
+  await expect(index.upsertLocalFile({ filePath: await writeFile('b.png', 'world') })).rejects.toMatchObject(refused)
+  await expect(index.upsertLocalFile({ filePath: await writeFile('c.png', 'hello') })).rejects.toMatchObject(refused)
+  await expect(index.recordLocation({ assetId: asset.assetId, type: 'cache', locator: filePath })).rejects.toMatchObject(refused)
+  await expect(index.updateLocationAvailability(asset.locations[0].locationId, 'missing')).rejects.toMatchObject(refused)
+  expect(index.list()).toEqual([asset])
+  await fs.rmdir(file)
+  await fs.rename(file + '.saved', file)
+  await index.save()
+  const reopened = new ImageAssetIndex(file)
+  await reopened.load()
+  expect(reopened.list()).toEqual([asset])
+})
+
+it('preserves both windows’ assets and locations across concurrent writes and an unopened save', async () => {
+  const file = index.getIndexPath()
+  const other = new ImageAssetIndex(file)
+  await Promise.all([index.load(), other.load()])
+  const first = await writeFile('a.png', 'hello')
+  const second = await writeFile('b.png', 'world')
+  await Promise.all([index.upsertLocalFile({ filePath: first }), other.upsertLocalFile({ filePath: second })])
+  await index.upsertLocalFile({ filePath: await writeFile('copy.png', 'world') })
+  await new ImageAssetIndex(file).save()
+  await other.load()
+  expect(other.list()).toHaveLength(2)
+  expect(other.findByLocalPath(second)?.locations).toHaveLength(2)
+  expect(other.findByLocalPath(first)?.sha256).toBe(HELLO_SHA256)
+})
+
+it('preserves a foreign staging file, corrupt external changes and external deletion', async () => {
+  const file = index.getIndexPath()
+  const { asset } = await index.upsertLocalFile({ filePath: await writeFile('a.png', 'hello') })
+  const write = () => index.updateLocationAvailability(asset.locations[0].locationId, 'missing')
+  await fs.writeFile(file + '.tmp', 'foreign')
+  await expect(write()).rejects.toMatchObject({ code: 'INDEX_WRITE_FAILED' })
+  expect(await fs.readFile(file + '.tmp', 'utf8')).toBe('foreign')
+  await fs.unlink(file + '.tmp')
+  for (const corrupt of ['{broken', '{"schemaVersion":2,"assets":[{}]}']) {
+    await fs.writeFile(file, corrupt)
+    await expect(write()).rejects.toMatchObject({ code: 'INDEX_CORRUPT' })
+    expect(await fs.readFile(file, 'utf8')).toBe(corrupt)
+    expect(index.list()).toEqual([asset])
+  }
+  await fs.unlink(file)
+  await expect(write()).rejects.toMatchObject({ code: 'INDEX_WRITE_FAILED' })
+  await expect(fs.stat(file)).rejects.toMatchObject({ code: 'ENOENT' })
 })

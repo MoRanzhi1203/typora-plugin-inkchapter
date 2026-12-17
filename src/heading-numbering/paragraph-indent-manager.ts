@@ -9,12 +9,13 @@
  * 5. Handle Backspace at logical start to remove force-indent (→ force-flush)
  */
 
+import { isRuntimeAuditConsoleRequested } from '../core/audit-console'
 import type {
   ParagraphIndentMode,
   ParagraphLayoutSettings,
 } from './heading-types'
 import { PARAGRAPH_INDENT_MARKER } from './heading-types'
-import { emitRuntimeAudit } from '../runtime/forensic-log-sink'
+import { emitRuntimeAudit } from '../core/forensic-log-sink'
 import {
   resolveParagraphIndentEligibility,
   recordIndentEligibilityBlock,
@@ -431,7 +432,7 @@ export function verifyCaretExpectation(
   const connected = expectation.expectedElement.isConnected
   const verified = paragraphMatches && offsetMatches && connected
 
-  console.info(
+  isRuntimeAuditConsoleRequested() && console.info(
     `[InkChapter] SELECTION-CONTINUITY-VERIFY: ` +
     `expectationId=${expectation.expectationId} ` +
     `reason=${expectation.reason} ` +
@@ -481,7 +482,7 @@ export function restoreLogicalCaret(
   const truth = resolveSelectionTruth(editorRoot, getRuntimeId, 'RESTORE-VERIFY')
   const actualRtId = truth.runtimeId
   const success = repairResult.success && actualRtId === expectation.expectedRuntimeId
-  console.info(`[InkChapter] CARET-CONTINUITY-RESTORE-RESULT: expectationId=${expectation.expectationId} actualRuntimeId=${actualRtId ?? 'null'} decision=${success ? 'SUCCESS' : 'FAIL'}`)
+  isRuntimeAuditConsoleRequested() && console.info(`[InkChapter] CARET-CONTINUITY-RESTORE-RESULT: expectationId=${expectation.expectationId} actualRuntimeId=${actualRtId ?? 'null'} decision=${success ? 'SUCCESS' : 'FAIL'}`)
   return { success, actualRuntimeId: actualRtId, actualLogicalOffset: truth.logicalOffset }
 }
 
@@ -2854,7 +2855,7 @@ export function writeBlockProbeDiagnostic(
   }
 
   const output = lines.join('\n')
-  console.info(output)
+  isRuntimeAuditConsoleRequested() && console.info(output)
 
   if (writeFile) {
     try {

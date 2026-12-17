@@ -1,3 +1,4 @@
+import { isRuntimeAuditConsoleRequested } from '../core/audit-console'
 import { outlineDiagnosticByElement } from '../document-utilities/document-diagnostic-outline-projection-v514-r2'
 /**
  * Outline Numbering Controller v5 — relaxed root detection, host observer with attributes.
@@ -47,7 +48,7 @@ import {
   type HeadingDecorationV514R4Counters,
 } from './heading-decoration-projection-v514-r4'
 import { recordRuntimeAudit } from './runtime-audit'
-import { emitRuntimeAudit, emitRuntimeAuditStateDedup } from '../runtime/forensic-log-sink'
+import { emitRuntimeAudit, emitRuntimeAuditStateDedup } from '../core/forensic-log-sink'
 // V5.14-R2 §P7 — Outline mapping PRE-COMMIT settle gate.
 import {
   OUTLINE_PRECOMMIT_MAPPING_AUDIT_EVENT,
@@ -196,7 +197,7 @@ let nextOutlineControllerInstanceId = 1
 
 // Fires once when the module is first evaluated (imported). Distinguishes
 // "code bundled" from "code actually loaded & executed".
-console.info(
+isRuntimeAuditConsoleRequested() && console.info(
   `[InkChapter Numbering] OUTLINE-CODEPATH-MARKER site=MODULE_LOAD ` +
   `implId=${OUTLINE_CONTROLLER_IMPL_ID} modulePath=outline-numbering-controller.ts`,
 )
@@ -332,7 +333,7 @@ export class OutlineNumberingController {
   private sidebarModeClickHandler: ((e: Event) => void) | null = null
 
   constructor() {
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter Numbering] OUTLINE-CODEPATH-MARKER site=CONTROLLER_CONSTRUCTOR ` +
       `implId=${OUTLINE_CONTROLLER_IMPL_ID} instanceId=${this.instanceId} timestamp=${Date.now()}`,
     )
@@ -350,7 +351,7 @@ export class OutlineNumberingController {
   }
 
   stop(): void {
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter Numbering] OUTLINE-OBSERVER-LIFECYCLE action=DISPOSE observerGeneration=${this.observerGeneration} ` +
       `rootToken=${this.observedRootToken} callbackCount=${this.callbackCount} selfTestPassed=${this.selfTestPassed} reason=controller-stop`,
     )
@@ -451,11 +452,11 @@ export class OutlineNumberingController {
     const key = authoritativeKey ?? ''
     const before = this.currentDocumentKey
     if (!key) {
-      console.info(`[InkChapter Numbering] OUTLINE-DOCUMENT-CONTEXT-SYNC reason=${reason} authoritativeKey=none controllerBefore=${before || 'none'} decision=NO_OP`)
+      isRuntimeAuditConsoleRequested() && console.info(`[InkChapter Numbering] OUTLINE-DOCUMENT-CONTEXT-SYNC reason=${reason} authoritativeKey=none controllerBefore=${before || 'none'} decision=NO_OP`)
       return { decision: 'NO_OP', before, after: before }
     }
     const result = this.setDocumentKey(key)
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter Numbering] OUTLINE-DOCUMENT-CONTEXT-SYNC reason=${reason} authoritativeKey=${key} ` +
       `controllerBefore=${before || 'none'} controllerAfter=${result.after} decision=${result.decision}`,
     )
@@ -485,7 +486,7 @@ export class OutlineNumberingController {
     labelGaps?: readonly string[],
     projections?: readonly HeadingDecorationProjection[],
   ): void {
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter Numbering] OUTLINE-CODEPATH-MARKER site=SYNC_AFTER_REFRESH ` +
       `implId=${OUTLINE_CONTROLLER_IMPL_ID} instanceId=${this.instanceId} documentKey=${documentKey}`,
     )
@@ -493,13 +494,13 @@ export class OutlineNumberingController {
 
     // ── Document identity invariant ──
     if (!documentKey) {
-      console.info('[InkChapter Numbering] OUTLINE-DOCUMENT-IDENTITY-INVARIANT decision=BLOCK reason=EMPTY_DOCUMENT_KEY')
+      isRuntimeAuditConsoleRequested() && console.info('[InkChapter Numbering] OUTLINE-DOCUMENT-IDENTITY-INVARIANT decision=BLOCK reason=EMPTY_DOCUMENT_KEY')
       return
     }
     if (documentKey !== controllerKey) {
       // Repairable: bind/rebind the authoritative key and CONTINUE this round.
       const result = this.setDocumentKey(documentKey)
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter Numbering] OUTLINE-CONTEXT-REPAIR authoritative=${documentKey} ` +
         `controllerBefore=${controllerKey || 'none'} controllerAfter=${result.after} decision=${result.decision}`,
       )
@@ -516,11 +517,11 @@ export class OutlineNumberingController {
       projections: projections ?? [],
     }
 
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter Numbering] OUTLINE-DOCUMENT-IDENTITY-INVARIANT decision=PASS ` +
       `authoritative=${documentKey} controller=${documentKey} snapshot=${documentKey}`,
     )
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter Numbering] OUTLINE-SNAPSHOT documentKey=${documentKey} ` +
       `revision=${this.cache.revision} headingCount=${headings.length} labelCount=${labels.length} decision=UPDATED`,
     )
@@ -733,12 +734,12 @@ export class OutlineNumberingController {
 
   /** Coalesce all apply requests into a single RAF per frame. */
   private scheduleApply(reason: string): void {
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter Numbering] OUTLINE-CODEPATH-MARKER site=SCHEDULE_APPLY_ENTRY ` +
       `implId=${OUTLINE_CONTROLLER_IMPL_ID} instanceId=${this.instanceId} reason=${reason}`,
     )
     this.pendingReasons.add(reason)
-    console.info(`[InkChapter Numbering] OUTLINE-APPLY-SCHEDULE reason=${reason} pending=${this.pendingReasons.size}`)
+    isRuntimeAuditConsoleRequested() && console.info(`[InkChapter Numbering] OUTLINE-APPLY-SCHEDULE reason=${reason} pending=${this.pendingReasons.size}`)
     if (this.rafId !== null) return
     this.rafId = requestAnimationFrame(() => {
       this.rafId = null
@@ -799,7 +800,7 @@ export class OutlineNumberingController {
     const hasPrev = prevText !== '' || prevStruct !== ''
     const changed = hasPrev && (sampled.textFingerprint !== prevText || sampled.structureFingerprint !== prevStruct)
     if (changed && this.nativeMutationEpoch === this.lastSampleEpoch) {
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter Numbering] OUTLINE-OBSERVER-COVERAGE-GAP previousFingerprint=${prevText}/${prevStruct} ` +
         `currentFingerprint=${sampled.textFingerprint}/${sampled.structureFingerprint} ` +
         `previousEpoch=${this.lastSampleEpoch} currentEpoch=${this.nativeMutationEpoch} ` +
@@ -1014,7 +1015,7 @@ export class OutlineNumberingController {
 
   /** Apply the latest snapshot against the CURRENT VISIBLE outline root (idempotent). */
   private applyLatestSnapshot(reasons: string[]): void {
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter Numbering] OUTLINE-CODEPATH-MARKER site=APPLY_LATEST_SNAPSHOT ` +
       `implId=${OUTLINE_CONTROLLER_IMPL_ID} instanceId=${this.instanceId} revision=${this.cache.revision}`,
     )
@@ -1026,7 +1027,7 @@ export class OutlineNumberingController {
     const expectedRevision = this.cache.revision
 
     if (this.cache.documentKey !== expectedDocKey && expectedDocKey !== '') {
-      console.info('[InkChapter Numbering] OUTLINE-APPLY decision=SKIP_STALE_TASK reason=DOCUMENT_KEY_MISMATCH')
+      isRuntimeAuditConsoleRequested() && console.info('[InkChapter Numbering] OUTLINE-APPLY decision=SKIP_STALE_TASK reason=DOCUMENT_KEY_MISMATCH')
       return
     }
     if (this.cache.headings.length === 0) return
@@ -1057,7 +1058,7 @@ export class OutlineNumberingController {
     }
     // Root became available — clear pending state.
     if (this.pendingForVisibleRoot) {
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter Numbering] OUTLINE-ROOT-AVAILABLE documentKey=${expectedDocKey} revision=${expectedRevision} ` +
         `decision=CONSUME_LATEST reason=VISIBLE_ROOT_RESOLVED`,
       )
@@ -1066,7 +1067,7 @@ export class OutlineNumberingController {
       this.pendingRevision = 0
     }
     const weakMapRootToken = getRootToken(root)
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter Numbering] OUTLINE-ROOT-RESOLVE implId=${OUTLINE_CONTROLLER_IMPL_ID} ` +
       `instanceId=${this.instanceId} codepathRevision=v26 found=true connected=${root.isConnected} visible=true ` +
       `rootToken=${this.rootToken} weakMapRootToken=${weakMapRootToken} ` +
@@ -1080,7 +1081,7 @@ export class OutlineNumberingController {
     const observedRootTokenNow = this.observedRootToken
     const observerPresent = !!this.observer && this.isObserverActive
     const invariantPass = observerPresent && this.observedRootToken === applyRootToken && this.observerRoot === root
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter Numbering] OUTLINE-OBSERVER-APPLY-INVARIANT documentKey=${expectedDocKey} revision=${expectedRevision} ` +
       `rootToken=${applyRootToken} observedRootToken=${observedRootTokenNow} rootSame=${this.observerRoot === root} ` +
       `observerPresent=${observerPresent} observerGeneration=${this.observerGeneration} selfTestPassed=${this.selfTestPassed} ` +
@@ -1105,7 +1106,7 @@ export class OutlineNumberingController {
     const nativeAtApply = this.sampleNativeOutline(root)
     this.postApplyEpochAtApply = this.nativeMutationEpoch
     this.postApplyGenerationAtApply = this.nativeSubtreeGeneration
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter Numbering] OUTLINE-APPLY-BEGIN documentKey=${expectedDocKey} revision=${expectedRevision} ` +
       `transactionId=${transactionId} rootToken=${this.rootToken} nativeMutationEpoch=${this.nativeMutationEpoch} ` +
       `nativeSubtreeGeneration=${this.nativeSubtreeGeneration} nativeItemCount=${nativeAtApply.itemCount} ` +
@@ -1294,7 +1295,7 @@ export class OutlineNumberingController {
       this.lastAppliedRevision = expectedRevision
       this.lastAppliedRootToken = this.rootToken
 
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter Numbering] OUTLINE-APPLY documentKey=${expectedDocKey} revision=${expectedRevision} ` +
         `transactionId=${transactionId} rootToken=${this.rootToken} rootGeneration=${this.rootGeneration} ` +
         `reasons=${reasons.join('+')} rootConnected=${root.isConnected} headingCount=${this.cache.headings.length} ` +
@@ -1306,7 +1307,7 @@ export class OutlineNumberingController {
 
       // Decoration-loss repair: expected numbered > 0 but decorations dropped to 0.
       if (expectedNumbered > 0 && actualDecorations === 0) {
-        console.info(`[InkChapter Numbering] OUTLINE-DECORATION-LOSS-DETECT expected=${expectedNumbered} actual=${actualDecorations} decision=REPAIR`)
+        isRuntimeAuditConsoleRequested() && console.info(`[InkChapter Numbering] OUTLINE-DECORATION-LOSS-DETECT expected=${expectedNumbered} actual=${actualDecorations} decision=REPAIR`)
         const attempts = this.verifyRepairByRevision.get(expectedRevision) ?? 0
         if (attempts < 1) {
           this.verifyRepairByRevision.set(expectedRevision, attempts + 1)
@@ -1458,7 +1459,7 @@ export class OutlineNumberingController {
       this.resizeObserver = new ResizeObserver(() => {
         const nowVisible = findOutlineRoot()
         this.availabilityCandidateVisible = !!nowVisible
-        console.info(
+        isRuntimeAuditConsoleRequested() && console.info(
           `[InkChapter Numbering] OUTLINE-ROOT-VISIBILITY visible=${!!nowVisible} ` +
           `transition=${this.availabilityCandidateVisible ? 'true' : 'false'}`,
         )
@@ -1569,13 +1570,13 @@ export class OutlineNumberingController {
       this.countersOutlinePrecommitV514R2.outlinePostcommitVerifyFailLeftDecoration++
     }
 
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter Numbering] OUTLINE-VERIFY documentKey=${docKey} revision=${revision} ` +
       `expectedNumberedCount=${expectedNumbered} actualNumberDecorationCount=${actualDecorations} ` +
       `rootConnected=${rootConnected} rootVisible=${rootVisible} rootSame=${rootSame} ` +
       `rootGenerationSame=${rootGenerationSame} rootTokenSame=${rootTokenSame} decision=${decision} reason=${reason}`,
     )
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter Numbering] OUTLINE-STRICT-VERIFY documentKey=${docKey} revision=${revision} ` +
       `expectedNumberedCount=${expectedNumbered} actualNumberDecorationCount=${actualDecorations} ` +
       `matchedCount=${this.lastApply?.matchedCount ?? 0} ` +
@@ -1596,7 +1597,7 @@ export class OutlineNumberingController {
     if (decision === 'RETRY') {
       if (reason === 'NATIVE_OUTLINE_MUTATED_AFTER_APPLY') {
         // MODEL F repair: wait for the native rebuild to settle, then re-apply.
-        console.info(
+        isRuntimeAuditConsoleRequested() && console.info(
           `[InkChapter Numbering] OUTLINE-REPAIR-SCHEDULE documentKey=${docKey} revision=${revision} ` +
           `reason=native-outline-rebuilt-after-apply`,
         )
@@ -1706,7 +1707,7 @@ export class OutlineNumberingController {
   // ── Observer ──────────────────────────────────────
 
   private ensureObserverBoundToCurrentRoot(reason: string): { decision: 'BOUND' | 'REBOUND' | 'NO_OP' | 'DEFER'; rootToken: number | null } {
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter Numbering] OUTLINE-CODEPATH-MARKER site=OBSERVER_BIND_ENTRY ` +
       `implId=${OUTLINE_CONTROLLER_IMPL_ID} instanceId=${this.instanceId} reason=${reason} documentKey=${this.currentDocumentKey}`,
     )
@@ -1752,12 +1753,12 @@ export class OutlineNumberingController {
     this.probeAddedSeen = false
     this.probeRemovedSeen = false
 
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter Numbering] OUTLINE-OBSERVER-LIFECYCLE action=${oldRootToken === null ? 'BIND' : 'REBIND'} ` +
       `observerGeneration=${this.observerGeneration} oldRootToken=${oldRootToken} newRootToken=${newRootToken} ` +
       `reason=${reason} documentKey=${this.currentDocumentKey}`,
     )
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter Numbering] OUTLINE-ROOT-IDENTITY resolved=${!!newRootToken} rootToken=${newRootToken} ` +
       `identity=${root.tagName}#${root.id || '?'} connected=${root.isConnected} sameAsObservedRoot=${sameResolvedRoot}`,
     )
@@ -1772,7 +1773,7 @@ export class OutlineNumberingController {
       // ── Unconditional callback entry log (even if everything is IGNORED) ──
       this.callbackCount++
       this.rawMutationRecordCount += mutations.length
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter Numbering] OUTLINE-OBSERVER-CALLBACK observerGeneration=${this.observerGeneration} ` +
         `recordCount=${mutations.length} observedRootConnected=${this.observerRoot?.isConnected ?? false} ` +
         `currentResolvedRootToken=${getRootToken(findOutlineRoot())} observedRootToken=${this.observedRootToken} ` +
@@ -1796,7 +1797,7 @@ export class OutlineNumberingController {
         const containsNative = containsNativeOutlineNode(m.addedNodes) || containsNativeOutlineNode(m.removedNodes)
         const addedFingerprint = Array.from(m.addedNodes).map(nodeIdentityFingerprint).slice(0, 6).join(',')
         const removedFingerprint = Array.from(m.removedNodes).map(nodeIdentityFingerprint).slice(0, 6).join(',')
-        console.info(
+        isRuntimeAuditConsoleRequested() && console.info(
           `[InkChapter Numbering] OUTLINE-MUTATION-RAW observerGeneration=${this.observerGeneration} ` +
           `observedBoundary=${this.observerBoundaryLevel} rootToken=${this.observedRootToken} recordIndex=${ri} type=${m.type} ` +
           `targetTag=${target instanceof HTMLElement ? target.tagName : 'Text'} ` +
@@ -1815,7 +1816,7 @@ export class OutlineNumberingController {
 
         // ── Classification (strict SELF) ──
         if (m.type === 'characterData') {
-          console.info('[InkChapter Numbering] OUTLINE-MUTATION-CLASSIFY source=TYPOGRAPHIC_NATIVE reason=NATIVE_TEXT_CHANGED')
+          isRuntimeAuditConsoleRequested() && console.info('[InkChapter Numbering] OUTLINE-MUTATION-CLASSIFY source=TYPOGRAPHIC_NATIVE reason=NATIVE_TEXT_CHANGED')
           nativeChange = true
           nativeMutationCount++
           continue
@@ -1827,14 +1828,14 @@ export class OutlineNumberingController {
           const allSelf = addedAllSelf && removedAllSelf && (m.addedNodes.length + m.removedNodes.length) > 0
           if (allSelf) {
             this.lastInkchapterMutationAt = performance.now()
-            console.info('[InkChapter Numbering] OUTLINE-MUTATION-CLASSIFY source=INKCHAPTER_SELF reason=DECORATION_ONLY')
+            isRuntimeAuditConsoleRequested() && console.info('[InkChapter Numbering] OUTLINE-MUTATION-CLASSIFY source=INKCHAPTER_SELF reason=DECORATION_ONLY')
             continue
           }
           // Native container removed WITH decoration inside → still NATIVE.
           const reason = (containsInkChapterAdded || containsInkChapterRemoved)
             ? 'NATIVE_CONTAINER_WITH_DECORATION'
             : 'NATIVE_ITEM_MUTATION'
-          console.info(`[InkChapter Numbering] OUTLINE-MUTATION-CLASSIFY source=TYPOGRAPHIC_NATIVE reason=${reason}`)
+          isRuntimeAuditConsoleRequested() && console.info(`[InkChapter Numbering] OUTLINE-MUTATION-CLASSIFY source=TYPOGRAPHIC_NATIVE reason=${reason}`)
           nativeChange = true
           structuralNativeChange = true
           nativeMutationCount++
@@ -1850,7 +1851,7 @@ export class OutlineNumberingController {
           if (this.isApplyingOutlineDiagnosticProjection) continue
           if (target instanceof HTMLElement && target.hasAttribute('data-inkchapter-number')) {
             this.lastInkchapterMutationAt = performance.now()
-            console.info('[InkChapter Numbering] OUTLINE-MUTATION-CLASSIFY source=INKCHAPTER_SELF reason=DECORATION_ATTRIBUTE')
+            isRuntimeAuditConsoleRequested() && console.info('[InkChapter Numbering] OUTLINE-MUTATION-CLASSIFY source=INKCHAPTER_SELF reason=DECORATION_ATTRIBUTE')
             continue
           }
           if (m.attributeName === 'class') classOnlyChange = true
@@ -1861,7 +1862,7 @@ export class OutlineNumberingController {
         this.nativeMutationEpoch++
         if (structuralNativeChange) this.nativeSubtreeGeneration++
         this.lastNativeMutationAt = performance.now()
-        console.info(
+        isRuntimeAuditConsoleRequested() && console.info(
           `[InkChapter Numbering] OUTLINE-NATIVE-SUBTREE-MUTATION documentKey=${this.currentDocumentKey} rootToken=${this.rootToken} ` +
           `source=TYPOGRAPHIC_NATIVE mutationCount=${nativeMutationCount} addedNativeItemCount=${addedNativeItemCount} ` +
           `removedNativeItemCount=${removedNativeItemCount} nativeMutationEpoch=${this.nativeMutationEpoch} ` +
@@ -1886,7 +1887,7 @@ export class OutlineNumberingController {
     })
     this.isObserverActive = true
 
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter Numbering] OUTLINE-OBSERVER-BIND rootToken=${newRootToken} ` +
       `rootIdentity=${root.tagName}#${root.id || '?'} rootConnected=${root.isConnected} ` +
       `rootVisible=${root.offsetParent !== null} ` +
@@ -1922,7 +1923,7 @@ export class OutlineNumberingController {
       queueMicrotask(() => {
         const passed = this.probeAddedSeen && this.probeRemovedSeen
         this.selfTestPassed = passed
-        console.info(
+        isRuntimeAuditConsoleRequested() && console.info(
           `[InkChapter Numbering] OUTLINE-OBSERVER-SELF-TEST rootToken=${this.observedRootToken} ` +
           `observerGeneration=${this.observerGeneration} probeAddedSeen=${this.probeAddedSeen} ` +
           `probeRemovedSeen=${this.probeRemovedSeen} callbackCount=${this.callbackCount} ` +
@@ -1940,7 +1941,7 @@ export class OutlineNumberingController {
     const current = root.querySelectorAll<HTMLElement>('[data-inkchapter-number]').length
     const expected = this.cache.labels.filter(l => l !== '').length
     if (current < expected && current < this.lastAppliedDecorationCount) {
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter Numbering] OUTLINE-DECORATION-LOSS documentKey=${this.currentDocumentKey} ` +
         `revision=${this.lastAppliedRevision} expected=${expected} before=${this.lastAppliedDecorationCount} ` +
         `after=${current} rootToken=${this.lastAppliedRootToken} observerBoundary=${this.observerBoundaryLevel} ` +
@@ -1954,7 +1955,7 @@ export class OutlineNumberingController {
       this.observer.disconnect()
       this.observer = null
       this.observerDisconnectCount++
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter Numbering] OUTLINE-OBSERVER-LIFECYCLE action=DISCONNECT observerGeneration=${this.observerGeneration} ` +
         `rootToken=${this.observedRootToken} reason=detach-observer`,
       )

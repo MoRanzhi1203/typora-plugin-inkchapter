@@ -26,7 +26,7 @@ import {
 } from './object-scope-config'
 import type { CaptionScope } from './semantic-heading-types'
 import { chapterScopeIdentityOf, sectionScopeIdentityOf } from './semantic-heading-types'
-import { emitRuntimeAudit } from '../runtime/forensic-log-sink'
+import { emitRuntimeAudit } from '../core/forensic-log-sink'
 
 export type ProductionObjectKind = 'figure' | 'table' | 'code'
 

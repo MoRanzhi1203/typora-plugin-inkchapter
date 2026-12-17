@@ -115,6 +115,37 @@ beforeEach(() => {
   resetFigureBlockStructureV515State()
 })
 
+describe('图片诊断和修复按源码行分隔符定位', () => {
+  it.each(['\r', '\r\n', '\n'])('keeps separate occurrences and excludes fenced examples (%j)', eol => {
+    const md = ['# Title', '', '![](a.png)', '', '![](a.png)', '', '~~~', '![](a.png)', '~~~', ''].join(eol)
+    const images = diagnosticsOf(md).filter(d => d.code.startsWith('FIGURE_'))
+    expect(images.map(d => [d.code, d.metadata?.startLine])).toEqual([
+      ['FIGURE_MISSING_NAME', 2], ['FIGURE_MISSING_NAME', 4],
+    ])
+  })
+
+  it('keeps a real image following a long fence separate from the shorter example inside', () => {
+    const md = ['~~~~md', '~~~', '![](example.png)', '~~~~', '', '![](real.png)', ''].join('\n')
+    const images = diagnosticsOf(md).filter(d => d.code.startsWith('FIGURE_'))
+    expect(images.map(d => [d.code, d.metadata?.startLine])).toEqual([['FIGURE_MISSING_NAME', 5]])
+  })
+
+  it('moves a heading image and removes an empty placeholder without converting CR', () => {
+    const md = '# Title\r\r## 标题 ![图](a.png)\r\r![]()\r\r正文\r'
+    const moved = fixFirstHeading(md)
+    expect(moved).toBe('# Title\r\r## 标题\r\r![图](a.png)\r\r![]()\r\r正文\r')
+    expect(emptySourceDiagnostics(moved)[0].location).toMatchObject({ startLine: 6, startColumn: 0, endColumn: 5 })
+    expect(fixFirstEmptySource(moved)).toBe('# Title\r\r## 标题\r\r![图](a.png)\r\r正文\r')
+  })
+
+  it('does not consume the next paragraph in an incomplete destination', () => {
+    const md = '正文\r\r![图](a.png\r\r后文\r'
+    const issue = syntaxDiagnostics(md)[0]
+    expect(issue.location).toMatchObject({ startLine: 2, startColumn: 0, endColumn: 10 })
+    expect(fixFirstSyntax(md)).toBe('正文\r\r![图](a.png)\r\r后文\r')
+  })
+})
+
 describe('H1–H6 — every heading level with a real image', () => {
   it('reports the dedicated rule and keeps the heading level', () => {
     for (let level = 1; level <= 6; level++) {
@@ -200,6 +231,26 @@ describe('空路径图片（未完成图片节点）', () => {
   it('the dedicated fix removes a standalone empty image line and normalizes blanks', () => {
     expect(fixFirstEmptySource('![]()\n')).toBe('')
     expect(fixFirstEmptySource('A\n\n![]()\n\nB\n')).toBe('A\n\nB\n')
+  })
+
+  it('keeps independent spacing, inline literals and a Markdown hard break when removing one empty image', () => {
+    expect(fixFirstEmptySource('前  文 `x  y` ![]() 后  文  \n下一行\n')).toBe('前  文 `x  y` 后  文  \n下一行\n')
+    expect(fixFirstEmptySource('## `x  y`  正文 ![]() ##\n')).toBe('## `x  y`  正文\n')
+  })
+
+  it('moves the other placeholder, valid image and unfinished fragment verbatim in source order', () => {
+    const md = '## 标题 ![删除]() ![保留]() ![真图](a.png) ![未完](foo.png\r\n'
+    expect(fixFirstEmptySource(md)).toBe('## 标题\r\n\r\n![保留]()\r\n\r\n![真图](a.png)\r\n\r\n![未完](foo.png\r\n')
+  })
+
+  it('never falls back to a same-line placeholder after its target changed', () => {
+    const md = '甲 ![]() 乙 ![]() 丙\n'
+    const d = emptySourceDiagnostics(md)[1]
+    if (d.location?.kind !== 'source-range') throw Error('missing source range')
+    const fixer = createDefaultDiagnosticFixRegistry().get(FIGURE_EMPTY_SOURCE_CODE)!
+    const changed = { ...d, location: { ...d.location, sourceStart: 1, sourceEnd: 6 } }
+    expect(fixer.build(changed, fixCtx(md)).blockers?.[0].code).toBe('STALE_DIAGNOSTIC')
+    expect(applyPatchesToMarkdown(md, fixer.build(d, fixCtx(md)).patches ?? [])).toBe('甲 ![]() 乙 丙\n')
   })
 
   it('a heading empty image is fixed together with the heading structure', () => {

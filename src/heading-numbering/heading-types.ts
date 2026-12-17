@@ -584,6 +584,8 @@ export type HeadingSettingsScope = 'global' | 'document'
 /** Per-document heading numbering override. */
 export interface HeadingNumberingDocumentOverride {
   updatedAt: number
+  /** Manual exceptions belong to the document, independently of its chosen format. */
+  headingOverrides?: Record<string, HeadingNumberingOverride>
   /**
    * Document-specific numbering settings. ABSENT = inherit the global settings
    * (used by layout/paragraph-only overrides, so later global changes still

@@ -8,7 +8,7 @@
  * Counting is intentionally bounded and does NOT block the projection path.
  */
 
-import { emitRuntimeAudit } from '../runtime/forensic-log-sink'
+import { emitRuntimeAudit } from '../core/forensic-log-sink'
 
 export interface DocumentOpenPerfCounters {
   headingSnapshotEventCount: number

@@ -20,22 +20,25 @@ describe('resolveDocumentBinding', () => {
     expect(binding.mismatch).toBe(true)
   })
 
-  it('does not flag a lone-file window where the host reports only one side', () => {
+  it('accepts an editor-identified lone-file window without an active-tab path', () => {
     expect(resolveDocumentBinding({
       readEditorPath: () => 'C:/Notes/A.md',
       readActivePath: () => null,
     }).mismatch).toBe(false)
+  })
+
+  it('fails closed when the host reports an active path but cannot identify the editor buffer', () => {
     expect(resolveDocumentBinding({
       readEditorPath: () => null,
       readActivePath: () => 'C:/Notes/A.md',
-    }).mismatch).toBe(false)
+    }).mismatch).toBe(true)
   })
 
-  it('ignores blank values', () => {
+  it('fails closed when neither side identifies a document', () => {
     const binding = resolveDocumentBinding({
       readEditorPath: () => '   ',
       readActivePath: () => '',
     })
-    expect(binding).toEqual({ editorPath: null, activePath: null, mismatch: false })
+    expect(binding).toEqual({ editorPath: null, activePath: null, mismatch: true })
   })
 })

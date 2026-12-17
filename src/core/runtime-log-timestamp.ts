@@ -1,11 +1,11 @@
 /**
- * Runtime log timestamp helper — single, testable source of truth for the
- * per-line timestamp standard introduced in the TS1 observability build.
+ * Shared log timestamp helper — single, testable source of truth for the
+ * per-line timestamp format used by core and runtime logging.
  *
  * Guarantees `tsIso` and `tsEpochMs` come from the SAME `Date.now()` capture,
  * so a human-readable ISO string and a numeric epoch never drift by a ms.
  *
- * Pure utility — no business, DOM, selection, canonical, or sidecar side effects.
+ * Pure core utility — no runtime, business, DOM, selection or sidecar side effects.
  */
 
 export interface RuntimeLogTimestamp {

@@ -12,34 +12,54 @@ import {
   type ContentBlockClipboardDeps,
   type ElectronLike,
 } from './content-block-clipboard'
+import {
+  isAnimatedGif,
+  planImageCopy,
+  resolveImageResource,
+} from '../image-management/content-block-image-resource'
 
 function baseDeps(overrides: Partial<ContentBlockClipboardDeps> = {}): ContentBlockClipboardDeps {
   return {
     getEditor: () => null,
     getElectron: () => null,
     getDocumentDirectory: () => 'D:\\vault\\docs',
+    resolveImageResource,
+    planImageCopy,
+    isAnimatedGif,
     getNavigatorClipboard: () => null,
     ...overrides,
   }
 }
 
-function nativeImage(isEmpty = false) {
+function nativeImage(isEmpty = false, pixels: number[] = [1, 2, 3]) {
   return {
     isEmpty: () => isEmpty,
     getSize: () => ({ width: 120, height: 80 }),
+    toBitmap: () => Uint8Array.from(pixels),
   }
 }
 
 function fakeElectron(options: {
   pathEmpty?: boolean
   readbackMissing?: boolean
+  readbackDifferentPixels?: boolean
+  readbackPixelsSequence?: number[][]
   readText?: string
 } = {}): { electron: ElectronLike; written: unknown[] } {
   const written: unknown[] = []
+  let readbackCount = 0
   const electron: ElectronLike = {
     clipboard: {
       writeImage: (image) => { written.push(image) },
-      readImage: () => nativeImage(options.readbackMissing === true),
+      readImage: () => {
+        const sequence = options.readbackPixelsSequence
+        const pixels = sequence?.[Math.min(readbackCount, sequence.length - 1)]
+        readbackCount += 1
+        return nativeImage(
+          options.readbackMissing === true,
+          pixels ?? (options.readbackDifferentPixels ? [9, 8, 7] : [1, 2, 3]),
+        )
+      },
       readText: () => options.readText ?? '',
     },
     nativeImage: {
@@ -172,6 +192,22 @@ describe('CONTENT-TOOLBAR-CLIPBOARD image copy', () => {
     const result = await copyImageToClipboard(img, baseDeps({ getElectron: () => electron }))
     expect(result.ok).toBe(false)
     expect(result.reason).toBe('CLIPBOARD_VERIFY_FAILED')
+  })
+
+  it('rejects a stale same-sized clipboard image when its pixels differ', async () => {
+    const img = imageEl('file:///D:/vault/docs/a.png')
+    const { electron } = fakeElectron({ readbackDifferentPixels: true })
+    const result = await copyImageToClipboard(img, baseDeps({ getElectron: () => electron }))
+    expect(result.ok).toBe(false)
+    expect(result.reason).toBe('CLIPBOARD_VERIFY_FAILED')
+  })
+
+  it('waits for the new clipboard pixels when the first read-back is stale', async () => {
+    const img = imageEl('file:///D:/vault/docs/a.png')
+    const { electron } = fakeElectron({ readbackPixelsSequence: [[9, 8, 7], [1, 2, 3]] })
+    const result = await copyImageToClipboard(img, baseDeps({ getElectron: () => electron }))
+    expect(result.ok).toBe(true)
+    expect(result.verified).toBe(true)
   })
 
   it('falls back to canvas rasterization when native decoding fails', async () => {

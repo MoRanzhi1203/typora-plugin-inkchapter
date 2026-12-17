@@ -16,6 +16,7 @@
  * Pure: no DOM, no host state, no filesystem.
  */
 import {
+  buildLineSpans,
   computeMarkdownLiteralRanges,
   isSourceRangeLiteral,
   type MarkdownLiteralRange,
@@ -77,17 +78,7 @@ interface ExclusionRange {
 }
 
 function buildLines(source: string): LineSpan[] {
-  const rawLines: { index: number; start: number; contentEnd: number; end: number; text: string }[] = []
-  let start = 0
-  let index = 0
-  for (let i = 0; i <= source.length; i++) {
-    if (i !== source.length && source.charCodeAt(i) !== 10) continue
-    let contentEnd = i
-    if (contentEnd > start && source.charCodeAt(contentEnd - 1) === 13) contentEnd--
-    rawLines.push({ index, start, contentEnd, end: i + 1, text: source.slice(start, contentEnd) })
-    start = i + 1
-    index++
-  }
+  const rawLines = buildLineSpans(source)
   const lines: LineSpan[] = []
   let paragraphStart = 0
   for (const line of rawLines) {

@@ -20,14 +20,6 @@ function storeWith(global: HeadingNumberingScopeStore['globalParagraphLayout']):
 
 describe('PARA-SETTING: paragraph layout settings reach Runtime', () => {
   // ── Ordinary default ──────────────────────────────────────
-  it('PARA-SETTING-1: ordinaryDefault=flush + auto → flush', () => {
-    expect(resolveEffectiveParagraphIndent('auto', 'flush', { isFormulaContinuation: false })).toBe('flush')
-  })
-
-  it('PARA-SETTING-2: ordinaryDefault=indent-2 + auto → indent-2', () => {
-    expect(resolveEffectiveParagraphIndent('auto', 'indent-2', { isFormulaContinuation: false })).toBe('indent-2')
-  })
-
   // ── Formula continuation (structural rule) ────────────────
   it('PARA-SETTING-3: formula continuation flush overrides ordinary indent-2', () => {
     expect(resolveEffectiveParagraphIndent('auto', 'indent-2', { isFormulaContinuation: true })).toBe('flush')

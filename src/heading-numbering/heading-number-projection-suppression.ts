@@ -38,7 +38,7 @@ export function suppressProjectionsForSourceNumbers(
   const next = projections.map((projection, index) => {
     const heading = headings[index]
     if (!heading || projection.label === '') return projection
-    const detected = scanHeadingNumber(heading.text).first
+    const detected = scanHeadingNumber(heading.text, { expectedLabel: projection.label }).first
     if (!isRewritableHeadingNumber(detected)) return projection
     suppressed.push(heading.key)
     return { ...projection, label: '', gap: 'none' as const }

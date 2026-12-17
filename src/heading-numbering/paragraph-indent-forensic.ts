@@ -16,11 +16,12 @@
 
 import * as fs from 'fs'
 import * as path from 'path'
+import { INKCHAPTER_BUILD_ID } from '../core/build-identity'
 
 // ── Build Marker ─────────────────────────────────────────────────────
 
 /** Phase 7R.3.11.8B.109 — diagnostics multi-view Authority V5.14-R1 (drawer order + heading snapshot). */
-export const INKCHAPTER_BUILD_ID = 'inkchapter-heading-reason-chip-stable-anchor-v2'
+export { INKCHAPTER_BUILD_ID } from '../core/build-identity'
 
 /** Runtime gate revision — infrastructure only, no business logic changes. */
 export const RUNTIME_GATE_REVISION = 'r14r1-11-8b109-diagnostics-multiview-authority-v5-14-r1'

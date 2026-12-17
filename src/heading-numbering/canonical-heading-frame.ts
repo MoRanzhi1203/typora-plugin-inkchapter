@@ -18,7 +18,7 @@
 
 import type { SemanticHeadingNumberState } from './semantic-heading-types'
 import { fastHash } from './numbering-fast-path'
-import { emitRuntimeAudit } from '../runtime/forensic-log-sink'
+import { emitRuntimeAudit } from '../core/forensic-log-sink'
 import { forensicVerboseEnabled } from './document-open-perf'
 
 /** Phase 7R.3.11.8B.2 — HEADING-CANONICAL-FRAME-INVENTORY state-token dedup

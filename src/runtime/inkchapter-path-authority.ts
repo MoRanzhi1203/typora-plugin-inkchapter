@@ -120,6 +120,17 @@ export function resolveInkChapterPathAuthority(
 /** User-level storage layout for sidecars/audits of NON-vault documents. */
 export const USER_STORAGE_LAYOUT = '.typora/inkchapter/userdata'
 
+const DIAGNOSTIC_SIDECAR_NAMES = new Set([
+  'inkchapter-outline-collapse-runtime.json',
+  'inkchapter-outline-collapse-test.json',
+  'inkchapter-outline-dom-dump.json',
+])
+
+/** Restrict diagnostic writes to the fixed plugin-owned reports. */
+export function isAllowedDiagnosticSidecarName(value: unknown): value is string {
+  return typeof value === 'string' && DIAGNOSTIC_SIDECAR_NAMES.has(value)
+}
+
 /**
  * Resolve the plugin's SIDECAR / AUDIT storage root.
  *

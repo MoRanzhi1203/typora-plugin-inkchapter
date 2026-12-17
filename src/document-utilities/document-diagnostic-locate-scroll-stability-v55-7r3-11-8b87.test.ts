@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { DiagnosticLocateFrameController } from './document-diagnostic-locate-frame'
 import { DocumentUtilityOverlayHost } from './document-utility-overlay-host'
-import type { DocumentDiagnosticsProviders } from './document-diagnostics-authority'
+import { fakeProviders } from '../../test/fixtures/diagnostic-providers'
 import type { DocumentUtilitiesContext } from './document-utilities-context'
 
 // ── rAF stub: a proper queued scheduler (id semantics like the browser) ─────
@@ -53,19 +53,6 @@ function fakeContext(): DocumentUtilitiesContext {
       getCaptionDuplicateNames: () => [],
     },
     hasActiveDocument: () => true,
-  }
-}
-function fakeProviders(): DocumentDiagnosticsProviders {
-  return {
-    getFormulaVisibleTagTokens: () => [],
-    getFigureName: () => null,
-    getTableName: () => null,
-    getCodeName: () => null,
-    getCodeLanguage: () => null,
-    resolveImageLocalPath: () => ({ localPath: null }),
-    isLinkTargetMissing: () => false,
-    getHeadingIdentity: () => null,
-    parseLocalLinkTargets: () => [],
   }
 }
 

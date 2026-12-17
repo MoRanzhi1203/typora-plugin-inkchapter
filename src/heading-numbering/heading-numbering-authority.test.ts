@@ -1,3 +1,4 @@
+import { getPresetLevels } from './presets'
 import { describe, it, expect } from 'vitest'
 import { HeadingNumberingAuthority } from './heading-numbering-snapshot'
 import { computeSemanticHeadingNumbers, type SemanticCounterOptions } from './semantic-heading-numbering'
@@ -30,6 +31,19 @@ function sem(
 }
 
 describe('HeadingNumberingAuthority — service revision ownership', () => {
+  it('publishes new appendix labels without a structure change and reuses the settled result', () => {
+    const authority = new HeadingNumberingAuthority()
+    const headings = [hd('title', 1), hd('chapter', 2)]
+    const active = { ...settings, enabled: true, headingStructureMode: 'strict' as const, levels: getPresetLevels('decimal-hierarchical') }
+    const first = authority.commit(headings, active)
+    expect(first.physical[1].label).toBe('1')
+    const appendix = { ...active, preset: 'appendix-hierarchical' as const, levels: getPresetLevels('appendix-hierarchical') }
+    const next = authority.commit(headings, appendix)
+    expect(next.physical[1].label).toBe('附录A')
+    expect(next.revision).toBeGreaterThan(first.revision)
+    expect(authority.commit(headings, appendix)).toBe(next)
+  })
+
   it('SRV-REV-1: revision is monotonic across commits', () => {
     const authority = new HeadingNumberingAuthority()
     const s1 = authority.commit([hd('c', 1)], settings)

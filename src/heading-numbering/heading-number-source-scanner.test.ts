@@ -132,3 +132,11 @@ it.each(['1.5 米安全距离','3.14 的数学意义'])('keeps semantic decimals
     expect(scanHeadingNumber(text,{expectedLabel}).title).toBe(text)
   }
 })
+
+describe('contextual letters', () => {
+  it.each(['I think', 'A study'])('preserves %s after the managed label', title => {
+    const label = title[0]
+    expect(scanHeadingNumber(label + ' ' + title, { expectedLabel: label }).title).toBe(title)
+    expect(scanHeadingNumber(title).first).toBeNull()
+  })
+})

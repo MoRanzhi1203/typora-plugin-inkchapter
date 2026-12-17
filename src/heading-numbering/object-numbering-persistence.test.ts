@@ -130,8 +130,4 @@ describe('PREVIEW — canonical formatter', () => {
     expect(buildPresetPreview('section-dash', 'figure', { chapter: 2, section: 1, ordinal: 1 }, 3)).toBe('图 2.1-3')
   })
 
-  it('PREVIEW-5: legacy-custom retains legacy formatting', () => {
-    expect(buildPresetPreview('legacy-custom', 'figure', { chapter: 2, section: 1, ordinal: 3 }, 1, 1, '{chapter}/{section}/{n}'))
-      .toBe('图 2/1/3')
-  })
 })

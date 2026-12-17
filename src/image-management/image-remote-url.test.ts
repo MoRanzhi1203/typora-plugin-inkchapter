@@ -32,6 +32,13 @@ describe('validateRemoteImageUrl', () => {
       'http://0.0.0.0/a.png',
       'http://[::1]/a.png',
       'http://[fe80::1]/a.png',
+      'http://[fe90::1]/a.png',
+      'http://[fea0::1]/a.png',
+      'http://[febf::1]/a.png',
+      'http://[fec0::1]/a.png',
+      'http://[ff02::1]/a.png',
+      'http://[::192.168.1.2]/a.png',
+      'http://[::ffff:127.0.0.1]/a.png',
     ]) {
       expect(validateRemoteImageUrl(url).reason).toBe('BLOCKED_HOST')
     }

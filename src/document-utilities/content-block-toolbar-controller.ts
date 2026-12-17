@@ -1,3 +1,4 @@
+import { ImageEditSurface, imageIcon, positionImagePanel, type ImageEditSession } from './image-edit-surface'
 /**
  * 内容块工具栏 — V3 稳定性修复版控制器。
  *
@@ -11,7 +12,7 @@
  * 关键约束：
  * - 语言栏挂在 `pre.md-fences` 内部（不是 #write 的独立浮层），与代码块共享原生滚动坐标系，
  *   滚动期间零定位计算、零滞后；绝不插入 CodeMirror 的可编辑模型。
- * - 图片工具栏仍复用既有 Overlay 根（悬停单实例），不新增观察器/轮询。
+ * - 图片工具栏仍复用既有 Overlay 根（选中单实例），仅监听当前图片尺寸。
  * - 折叠只改可视投影（属性 + CSS 变量），不改 Markdown / CodeMirror 模型 / Undo。
  * - 复制永远复制完整源码，与折叠状态无关。
  */
@@ -24,8 +25,7 @@ import {
   resolveContentBlockTargetFromElement,
   type ContentBlockTarget,
 } from './content-block-toolbar-target'
-import { codeContentSignature, codeFenceOrdinal, lookupFenceSource } from './content-block-toolbar-code-source'
-import { ContentBlockToolbarSession } from './content-block-toolbar-session'
+import { codeContentSignature, codeFenceOrdinal, lookupFenceSource, readFenceSourceFromElement } from './content-block-toolbar-code-source'
 import { buildImageActions, type ImageActionAvailability } from './content-block-toolbar-image-actions'
 import {
   clipEditorRect,
@@ -72,7 +72,7 @@ export const CODE_FOLD_DIAG_ATTR = 'data-inkchapter-fold-diag'
 
 const DEFAULT_PREVIEW_LINES = 10
 const FEEDBACK_RESET_MS = 1600
-const MAX_VIEWS = 80
+const EAGER_FENCE_VIEWS = 80
 /** jsdom / 隐藏态下测不到 offsetWidth 时的保守尺寸。 */
 const IMAGE_BAR_FALLBACK_WIDTH = 64
 const IMAGE_BAR_FALLBACK_HEIGHT = 32
@@ -97,11 +97,8 @@ export type ImageAssetMenuDestination = 'project' | 'library' | 'offline' | 'cus
 
 /** 图片资产扩展动作（图名 + 下载）；缺省时保持原有复制菜单。 */
 export interface ContentBlockToolbarImageAssetActions {
-  properties?: (img: HTMLImageElement) => void
-  /** 当前图片是否已有图名；null 表示无法解析。 */
-  getFigureNameState?: (img: HTMLImageElement) => { named: boolean } | null
-  /** 打开图名设置/编辑/清除；返回 false 表示目标不可用。 */
-  requestFigureName?: (img: HTMLImageElement, mode: 'set' | 'edit' | 'clear') => boolean
+  begin?: (img: HTMLImageElement) => ImageEditSession
+  captionImage?: (caption: HTMLElement) => HTMLImageElement | null
   /** 当前可用的下载目标；用于决定菜单项显隐。 */
   downloadTargets?: () => ImageAssetMenuDestination[]
   /** 执行下载；replaceReference 仅在用户显式选择时传 true。 */
@@ -116,6 +113,7 @@ export interface ContentBlockToolbarImageAssetActions {
 export interface ContentBlockToolbarOptions {
   getEditorRoot: () => HTMLElement | null
   getMarkdown: () => string | null
+  getDocumentKey?: () => string | null
   actions: ContentBlockToolbarActions
   imageAssetActions?: ContentBlockToolbarImageAssetActions
   /** 折叠导致布局变化 → 交由既有几何调度刷新。 */
@@ -129,6 +127,7 @@ export interface ContentBlockToolbarOptions {
    * 纯点击、选中、光标移动不改变折叠状态。
    */
   getAutoExpandOnEdit?: () => boolean
+  onFenceSourceChange?: () => void
   /** 当前文档目录：用于把图片相对路径解析为“复制本地路径”的绝对路径。 */
   getDocumentDir?: () => string | null
   /**
@@ -317,7 +316,7 @@ export function isImageLoadFailed(img: HTMLImageElement | null): boolean {
 
 export class ContentBlockToolbarController {
   private readonly views = new Map<string, CodeBlockView>()
-  private readonly session = new ContentBlockToolbarSession()
+  private surfaceDocumentKey: string | null = null
   private readonly imageBar: HTMLDivElement
   private readonly imageBtn: HTMLButtonElement
   private readonly imageMoreBtn: HTMLButtonElement
@@ -330,14 +329,12 @@ export class ContentBlockToolbarController {
   private lastFocusedKey: string | null = null
   private imageTarget: ContentBlockTarget | null = null
   private imageVisible = false
-  private imageSelected = false
+  private imageSession?: ImageEditSession
+  private imageEditor?: ImageEditSurface
   private imageActions: ImageActionAvailability = { localPath: null, remoteUrl: null, markdown: null }
-  private imageFigureNamed = false
   private imageAnchorEl: HTMLElement | null = null
-  private imageOrdinal = -1
-  private imageAlt = ''
+  private imageParent: HTMLElement | null = null
   private imageMenuOpen = false
-  private imageHideTimer: number | null = null
   private imageFeedbackTimer: number | null = null
   private watchedImage: HTMLImageElement | null = null
   private imageSizeHandler: (() => void) | null = null
@@ -351,16 +348,11 @@ export class ContentBlockToolbarController {
   private cmGenerationSeq = 0
   /** 代码块被 Typora 重建时，在同一帧内把语言栏挂回去（避免“消失后重现”）。 */
   private fenceObserver: MutationObserver | null = null
+  private deferredFences: IntersectionObserver | null = null
   private immediateSyncScheduled = false
 
-  private readonly onPointerOver: (ev: Event) => void
-  private readonly onPointerOut: (ev: Event) => void
-  private readonly onImageBarPointerEnter: (ev: Event) => void
-  private readonly onImageBarPointerOver: (ev: Event) => void
-  private readonly onImageBarPointerLeave: (ev: Event) => void
   private readonly onPointerDown: (ev: Event) => void
   private readonly onFocusIn: (ev: Event) => void
-  private readonly onFocusOut: (ev: Event) => void
 
   constructor(
     private readonly root: HTMLElement,
@@ -386,26 +378,6 @@ export class ContentBlockToolbarController {
     this.imageBtn.setAttribute('aria-label', '复制图片')
     this.imageBtn.setAttribute('title', '复制图片')
     this.imageBtn.innerHTML = iconSvg('copy', `${CONTENT_TOOLBAR_CLASS}__icon`)
-    if (this.opts.imageAssetActions?.properties) {
-      const edit = doc.createElement('button')
-      edit.type = 'button'
-      edit.className = `${CONTENT_TOOLBAR_CLASS}__btn`
-      edit.setAttribute('data-action','image-properties')
-      edit.setAttribute('aria-label','图片宽度、对齐与名称')
-      edit.title = '图片宽度、对齐与名称 · Alt+单击图片编辑源码'
-      edit.textContent = '↔'
-      this.bindButtonFocusGuard(edit)
-      edit.addEventListener('click', ev => {
-        ev.preventDefault()
-        ev.stopPropagation()
-        const img = this.imageTarget?.element
-        if (img instanceof HTMLImageElement && img.isConnected && this.boundRoot?.contains(img)) {
-          this.closeImageMenu()
-          this.opts.imageAssetActions?.properties?.(img)
-        }
-      })
-      this.imageBar.appendChild(edit)
-    }
     this.imageBar.appendChild(this.imageBtn)
     this.bindButtonFocusGuard(this.imageBtn)
     this.imageBtn.addEventListener('click', (ev) => {
@@ -446,22 +418,8 @@ export class ContentBlockToolbarController {
     this.imageMenu.setAttribute('contenteditable', 'false')
     this.imageMenu.hidden = true
     this.imageBar.appendChild(this.imageMenu)
-    // overlay 根在 #write 之外：图片与操作条之间还隔着 7px 空隙，
-    // 从图片移向操作条时编辑器先收到 pointerout 并启动隐藏计时，
-    // 而操作条自身的 pointerover 不会冒泡到编辑器根。因此必须给操作条
-    // 独立绑定进入事件取消隐藏，否则把鼠标移到按钮上时面板会消失。
-    this.onImageBarPointerEnter = () => this.cancelImageHide()
-    this.onImageBarPointerOver = () => this.cancelImageHide()
-    this.onImageBarPointerLeave = (ev) => this.handleImageBarPointerLeave(ev)
-    this.imageBar.addEventListener('pointerenter', this.onImageBarPointerEnter)
-    this.imageBar.addEventListener('pointerover', this.onImageBarPointerOver)
-    this.imageBar.addEventListener('pointerleave', this.onImageBarPointerLeave)
-
-    this.onPointerOver = (ev) => this.handlePointerOver(ev)
-    this.onPointerOut = (ev) => this.handlePointerOut(ev)
     this.onPointerDown = (ev) => this.handlePointerDown(ev)
     this.onFocusIn = (ev) => this.handleFocusIn(ev)
-    this.onFocusOut = (ev) => this.handleFocusOut(ev)
   }
 
   // ── 生命周期 ───────────────────────────────────────────────
@@ -469,6 +427,11 @@ export class ContentBlockToolbarController {
   mount(): void {
     if (this.mounted || this.disposed) return
     this.mounted = true
+    document.addEventListener('pointerdown',this.onPointerDown,true)
+    document.addEventListener('mousedown',this.onNativeImageClick,true)
+    document.addEventListener('click',this.onNativeImageClick,true)
+    document.addEventListener('keydown',this.onImageKey,true)
+    this.surfaceDocumentKey = this.documentKey()
     this.attachSurface()
   }
 
@@ -482,11 +445,11 @@ export class ContentBlockToolbarController {
     if (this.disposed) return
     this.disposed = true
     this.mounted = false
+    document.removeEventListener('pointerdown',this.onPointerDown,true)
+    document.removeEventListener('mousedown',this.onNativeImageClick,true)
+    document.removeEventListener('click',this.onNativeImageClick,true)
+    document.removeEventListener('keydown',this.onImageKey,true)
     this.detachSurface()
-    this.imageBar.removeEventListener('pointerenter', this.onImageBarPointerEnter)
-    this.imageBar.removeEventListener('pointerover', this.onImageBarPointerOver)
-    this.imageBar.removeEventListener('pointerleave', this.onImageBarPointerLeave)
-    this.cancelImageHide()
     this.clearImageFeedback()
     this.closeImageMenu()
     this.releaseImageAnchor()
@@ -500,27 +463,46 @@ export class ContentBlockToolbarController {
     }
     for (const id of this.resetTimers.values()) window.clearTimeout(id)
     this.resetTimers.clear()
-    for (const view of this.views.values()) this.destroyView(view)
-    this.views.clear()
-    this.imageBar.remove()
-  }
-
-  /** 文档切换：清空折叠状态与全部视图。 */
-  resetForDocument(reason: string): void {
     for (const view of this.views.values()) {
       this.clearFoldProjection(view)
       this.destroyView(view)
     }
     this.views.clear()
-    this.session.reset()
+    this.imageTarget = null
+    this.imageVisible = false
+    this.imageBar.remove()
+  }
+
+  /** 文档切换：清空折叠状态与全部视图。 */
+  resetForDocument(reason: string): void {
+    this.surfaceDocumentKey = this.documentKey()
+    this.deferredFences?.disconnect()
+    this.deferredFences = null
+    this.dropImageBar()
+    for (const view of this.views.values()) {
+      this.clearFoldProjection(view)
+      this.destroyView(view)
+    }
+    this.views.clear()
     this.lastFocusedKey = null
     this.imageTarget = null
     this.imageVisible = false
-    this.imageSelected = false
     this.clearImageFeedback()
     this.closeImageMenu()
     this.releaseImageAnchor()
     this.opts.emitAudit?.('CONTENT-BLOCK-TOOLBAR-SESSION-RESET', { reason })
+  }
+
+  /** Apply the ordinary per-fence interaction, including caret safety, to this document. */
+  setAllCodeFolded(folded: boolean): void {
+    const root = this.boundRoot
+    if (!root || this.disposed || !this.surfaceDocumentKey || this.surfaceDocumentKey !== this.documentKey()) return
+    for (const fence of root.querySelectorAll<HTMLElement>(CODE_BLOCK_SELECTOR)) {
+      const target = resolveContentBlockTargetFromElement(fence, root)
+      if (target?.kind !== 'code') continue
+      const view = this.ensureRequestedFence(target)
+      if (view && view.folded !== folded) this.toggleFold(view, null)
+    }
   }
 
   // ── 宿主接入：几何 / 滚动 ──────────────────────────────────
@@ -536,7 +518,7 @@ export class ContentBlockToolbarController {
 
     this.syncFenceViews()
 
-    // 窗口/侧栏宽度变化后复用同一几何 pass 重新定位图片操作条（无新增观察器）。
+    // 窗口/侧栏变化复用几何 pass；图片尺寸观察只在选中期间存在。
     if (this.imageVisible && this.imageTarget) this.positionImageBar()
     this.auditViewportLayout()
   }
@@ -549,16 +531,21 @@ export class ContentBlockToolbarController {
     const root = this.boundRoot
     if (!root) return
 
+    // Save As and a temporarily unbound editor can change identity before
+    // FILE_OPEN. Do not let a later return to the same path revive old folds.
+    if (this.surfaceDocumentKey !== this.documentKey()) this.resetForDocument('DOCUMENT_IDENTITY_CHANGED')
     const previewLines = this.previewLines()
     const fences = Array.from(root.querySelectorAll<HTMLElement>(CODE_BLOCK_SELECTOR))
     const seen = new Set<string>()
+    // Drop observations for deleted nodes; only the current overflow is watched.
+    this.deferredFences?.disconnect()
 
     for (const fence of fences) {
       const target = resolveContentBlockTargetFromElement(fence, root)
       if (!target || target.kind !== 'code') continue
       seen.add(target.key)
-      if (this.views.size >= MAX_VIEWS && !this.views.has(target.key)) continue
-      if (!isTargetRenderable(fence)) continue
+      if (this.views.size >= EAGER_FENCE_VIEWS && !this.views.has(target.key) && this.deferFence(fence)) continue
+      if (!isTargetRenderable(fence) && !this.views.has(target.key)) continue
 
       const view = this.ensureView(target)
       this.syncViewContent(view, target, previewLines)
@@ -572,10 +559,6 @@ export class ContentBlockToolbarController {
         this.destroyView(view)
         this.views.delete(key)
       }
-    }
-    const removed = this.session.retain(seen)
-    if (removed.length > 0) {
-      this.opts.emitAudit?.('CONTENT-BLOCK-TOOLBAR-FOLD-RETIRED', { removedCount: removed.length })
     }
   }
 
@@ -619,8 +602,7 @@ export class ContentBlockToolbarController {
    */
   onEditorScroll(): void {
     if (this.disposed) return
-    if (!this.imageSelected) this.dropImageBar()
-    else if (this.imageVisible && this.imageTarget) this.scheduleImagePosition()
+    if (this.imageVisible && this.imageTarget) this.scheduleImagePosition()
     if (this.views.size === 0 || !this.opts.emitAudit) return
     if (this.scrollRaf !== null) return
     try {
@@ -643,10 +625,40 @@ export class ContentBlockToolbarController {
   }
 
   getFoldKeys(): string[] {
-    return this.session.entries().map(e => e.key)
+    if (this.surfaceDocumentKey !== this.documentKey()) return []
+    return Array.from(this.views.values()).filter(view => view.folded).map(view => view.key)
   }
 
   // ── 视图生命周期 ───────────────────────────────────────────
+
+  private deferFence(fence: HTMLElement): boolean {
+    const Observer = fence.ownerDocument.defaultView?.IntersectionObserver
+    if (!Observer) return false
+    this.deferredFences ??= new Observer((entries, observer) => {
+      const root = this.boundRoot
+      if (this.disposed || observer !== this.deferredFences || !root || this.surfaceDocumentKey !== this.documentKey()) return
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue
+        const element = entry.target as HTMLElement
+        const target = resolveContentBlockTargetFromElement(element, root)
+        if (target?.kind === 'code') this.ensureRequestedFence(target)
+      }
+    }, { rootMargin: '300px 0px' })
+    this.deferredFences.observe(fence)
+    return true
+  }
+
+  // Batch commands can reach deferred blocks before their first intersection.
+  private ensureRequestedFence(target: ContentBlockTarget): CodeBlockView | null {
+    const existing = this.views.get(target.key)
+    if (existing?.fence === target.element) return existing
+    if (!isTargetRenderable(target.element)) return null
+    this.deferredFences?.unobserve(target.element)
+    const view = this.ensureView(target)
+    this.syncViewContent(view, target, this.previewLines())
+    this.auditShownOnce(view)
+    return view
+  }
 
   private ensureView(target: ContentBlockTarget): CodeBlockView {
     const existing = this.views.get(target.key)
@@ -987,22 +999,8 @@ export class ContentBlockToolbarController {
     if (view.lines.textContent !== linesLabel) view.lines.textContent = linesLabel
     this.syncDiagnosticMarks(view, target.element)
 
-    const folded = this.session.isFolded(target.key) && total > previewLines
-    if (folded !== view.folded) {
-      view.folded = folded
-      if (folded) {
-        // Keep the session in lockstep with the projection (content grew back).
-        this.session.setFold({ key: view.key, lineCount: total, documentKey: null })
-        this.applyFoldProjection(view, previewLines)
-      } else {
-        // No longer foldable: clear the user's fold intent instead of keeping a
-        // phantom session entry that would re-fold when the block grows again.
-        this.session.clearFold(view.key)
-        this.clearFoldProjection(view)
-      }
-    } else if (folded) {
-      this.applyFoldProjection(view, previewLines)
-    }
+    if (view.folded && total > previewLines) this.applyFoldProjection(view, previewLines)
+    else if (view.folded || view.fence.hasAttribute(CODE_FOLD_ATTR)) this.clearFoldProjection(view)
     this.syncFoldControls(view)
   }
 
@@ -1052,9 +1050,16 @@ export class ContentBlockToolbarController {
     view.diagChangeCm = cm
     if (typeof cm.on !== 'function') return
     const handler = (): void => {
-      if (this.disposed) return
+      if (this.disposed || view.diagChangeCm !== cm || this.views.get(view.key) !== view ||
+          !this.boundRoot?.contains(view.fence) || this.surfaceDocumentKey !== this.documentKey()) return
+      this.opts.onFenceSourceChange?.()
       this.clearDiagnosticMarks(view)
       this.handleFoldedCodeTextChange(view)
+      const root = this.boundRoot
+      const target = root && resolveContentBlockTargetFromElement(view.fence, root)
+      if (target && target.key === view.key) {
+        this.syncViewContent(view, target, this.previewLines())
+      }
     }
     try {
       cm.on('change', handler)
@@ -1302,30 +1307,33 @@ export class ContentBlockToolbarController {
    * 显隐（仅可折叠块显示）、aria-expanded、tooltip 与箭头方向。
    */
   private syncFoldControls(view: CodeBlockView): void {
+    const folded = view.folded
     const foldable = view.totalLines > view.previewLines
-    const label = view.folded ? '展开全部代码' : `收起至前 ${view.previewLines} 行`
-    const signature = `${view.folded}|${label}`
+    const label = folded ? '展开全部代码' : `收起至前 ${view.previewLines} 行`
+    const signature = `${folded}|${label}`
     if (foldable) view.fence.setAttribute(CODE_FOLD_CONTROL_ATTR, 'true')
     else view.fence.removeAttribute(CODE_FOLD_CONTROL_ATTR)
     for (const btn of [view.foldBtn, view.bottomBtn]) {
       btn.style.display = foldable ? '' : 'none'
       if (!foldable) continue
-      btn.setAttribute('aria-expanded', view.folded ? 'false' : 'true')
+      btn.setAttribute('aria-expanded', folded ? 'false' : 'true')
       if (btn.getAttribute('data-signature') === signature) continue
       btn.setAttribute('data-signature', signature)
       btn.setAttribute('title', label)
       btn.setAttribute('aria-label', label)
       btn.innerHTML = iconSvg(
-        view.folded ? 'chevron-down' : 'chevron-up',
+        folded ? 'chevron-down' : 'chevron-up',
         `${CONTENT_TOOLBAR_CLASS}__icon`,
       )
     }
   }
 
   private toggleFold(view: CodeBlockView, actionId: string | null): void {
-    if (view.totalLines <= view.previewLines) {
+    const folded = view.folded
+    const visibleLines = view.previewLines
+    if (view.totalLines <= visibleLines) {
       this.opts.emitAudit?.('FOLD-STATE-TRANSITION', {
-        actionId, blockKey: view.key, from: view.folded ? 'folded' : 'expanded', to: 'unchanged',
+        actionId, blockKey: view.key, from: folded ? 'folded' : 'expanded', to: 'unchanged',
         decision: 'IGNORED', reason: 'NOT_FOLDABLE',
       })
       return
@@ -1333,20 +1341,20 @@ export class ContentBlockToolbarController {
     // 同一次真实点击只允许一次状态转换（防止重复 click / 双击产生反向切换）。
     if (actionId && view.handledActionId === actionId) {
       this.opts.emitAudit?.('FOLD-STATE-TRANSITION', {
-        actionId, blockKey: view.key, from: view.folded ? 'folded' : 'expanded',
-        to: view.folded ? 'folded' : 'expanded',
+        actionId, blockKey: view.key, from: folded ? 'folded' : 'expanded',
+        to: folded ? 'folded' : 'expanded',
         decision: 'IGNORED', reason: 'DUPLICATE_ACTION',
       })
       return
     }
     view.handledActionId = actionId
 
-    if (view.folded) {
+    if (folded) {
       this.setCollapsed(view, false, actionId, 'UNFOLDED:PREVIEW_TOGGLE')
       return
     }
 
-    const caret = this.caretSnapshot(view)
+    const caret = this.caretSnapshot(view, visibleLines)
     if (caret.hiddenByPreview === true) {
       // 真实 DOM 选区落在将被隐藏的行内：保持既有安全策略（拒绝并反馈）。
       if (caret.anchorInFence === true) {
@@ -1356,7 +1364,7 @@ export class ContentBlockToolbarController {
       // CodeMirror 文本域光标（Typora 代码编辑的常规形态）：折叠前把光标钳制到
       // 最后一个可见逻辑行。这样折叠不再依赖尾部空行/光标位置，也不会留下不可见光标。
       if (caret.activeInFence === true) {
-        const clamp = this.clampCaretToPreview(view, view.previewLines, caret)
+        const clamp = this.clampCaretToPreview(view, visibleLines, caret)
         this.opts.emitAudit?.('FOLD-CARET-CLAMPED', {
           actionId, blockKey: view.key,
           previewLines: view.previewLines, totalLines: view.totalLines,
@@ -1464,21 +1472,21 @@ export class ContentBlockToolbarController {
     actionId: string | null,
     reason: string,
   ): boolean {
-    if (this.disposed || view.folded === collapsed) {
+    if (this.disposed || this.surfaceDocumentKey !== this.documentKey() || this.views.get(view.key) !== view) return false
+    if (!this.surfaceDocumentKey || (collapsed && view.totalLines <= view.previewLines)) return false
+    if (view.folded === collapsed) {
       this.opts.emitAudit?.('FOLD-STATE-TRANSITION', {
         actionId, blockKey: view.key,
         from: view.folded ? 'folded' : 'expanded',
-        to: view.folded ? 'folded' : 'expanded',
+        to: collapsed ? 'folded' : 'expanded',
         decision: 'IGNORED', reason: 'ALREADY_IN_TARGET_STATE',
       })
       return false
     }
     if (collapsed) {
-      this.session.setFold({ key: view.key, lineCount: view.totalLines, documentKey: null })
       view.folded = true
       this.applyFoldProjection(view, view.previewLines)
     } else {
-      this.session.clearFold(view.key)
       this.clearFoldProjection(view)
     }
     this.syncFoldControls(view)
@@ -1488,7 +1496,7 @@ export class ContentBlockToolbarController {
       to: collapsed ? 'folded' : 'expanded',
       decision: 'PASS', reason,
       previewLines: view.previewLines, totalLines: view.totalLines,
-      foldedKeys: this.session.entries().map(e => e.key),
+      foldedKeys: this.getFoldKeys(),
     })
     this.opts.emitAudit?.('CONTENT-BLOCK-TOOLBAR-FOLD', {
       decision: 'PASS', reason,
@@ -1619,7 +1627,7 @@ export class ContentBlockToolbarController {
    * 光标/选区快照：优先用 Range 所在逻辑行，其次用 CodeMirror wrapper 上的
    * `CodeMirror` 实例（CM5 公开挂载点）读取 cursor；用于判断折叠是否会隐藏光标。
    */
-  private caretSnapshot(view: CodeBlockView): CaretSnapshot {
+  private caretSnapshot(view: CodeBlockView, visibleLines = view.previewLines): CaretSnapshot {
     const fence = view.fence
     const active = document.activeElement instanceof HTMLElement ? document.activeElement : null
     const result: CaretSnapshot = {
@@ -1670,7 +1678,7 @@ export class ContentBlockToolbarController {
     }
 
     if (result.caretLine !== null) {
-      result.hiddenByPreview = result.caretLine >= view.previewLines
+      result.hiddenByPreview = result.caretLine >= visibleLines
     }
     return result
   }
@@ -1683,14 +1691,14 @@ export class ContentBlockToolbarController {
   // ── 复制 ───────────────────────────────────────────────────
 
   private readCodeText(target: ContentBlockTarget): string | null {
-    const direct = this.opts.actions.readCodeSource(target.element)
+    const direct = readFenceSourceFromElement(target.element) ?? this.opts.actions.readCodeSource(target.element)
     if (direct != null) return direct
     const root = this.boundRoot ?? this.opts.getEditorRoot()
     const markdown = this.opts.getMarkdown()
     if (!root || markdown == null) return null
     const ordinal = codeFenceOrdinal(target.element, root)
     if (ordinal < 0) return null
-    const lookup = lookupFenceSource(markdown, ordinal)
+    const lookup = lookupFenceSource(markdown, ordinal, root.querySelectorAll(CODE_BLOCK_SELECTOR).length)
     return lookup.found ? lookup.text : null
   }
 
@@ -1769,6 +1777,7 @@ export class ContentBlockToolbarController {
     btn.disabled = true
     try {
       const result = await this.opts.actions.copyImage(img)
+      if (this.disposed || this.imageTarget !== target) return
       if (result.ok) {
         this.showImageFeedback('success', '已复制图片')
         btn.classList.remove('is-error')
@@ -1789,6 +1798,7 @@ export class ContentBlockToolbarController {
         blockKey: target.key,
       })
     } catch (error) {
+      if (this.disposed || this.imageTarget !== target) return
       this.showImageFeedback('error', '复制失败：未知错误')
       btn.classList.remove('is-success')
       btn.classList.add('is-error')
@@ -1796,13 +1806,20 @@ export class ContentBlockToolbarController {
         decision: 'FAIL', reason: 'THREW', message: String(error), blockKey: target.key,
       })
     } finally {
+      if (this.imageTarget === target && !this.disposed) this.resetImageCopy()
+    }
+  }
+
+  private resetImageCopy(): void {
+      const btn = this.imageBtn
       btn.disabled = false
+      window.clearTimeout(this.resetTimers.get(btn))
       const timer = window.setTimeout(() => {
+        this.resetTimers.delete(btn)
         btn.classList.remove('is-loading', 'is-success', 'is-error')
         this.updateImageButtonTitle()
       }, FEEDBACK_RESET_MS)
       this.resetTimers.set(btn, timer)
-    }
   }
 
   /** 操作条锚点：优先 Typora 的 `.md-image`（宽度贴合图片），否则退回业务块。 */
@@ -1812,53 +1829,28 @@ export class ContentBlockToolbarController {
     return wrapper ?? target.block ?? img
   }
 
-  private allBusinessImages(): HTMLImageElement[] {
-    const root = this.boundRoot ?? this.opts.getEditorRoot()
-    if (!root) return []
-    return Array.from(root.querySelectorAll<HTMLImageElement>('img'))
-      .filter(img => img.closest('[data-inkchapter-ui-root]') == null)
-  }
-
-  private rememberImageIdentity(img: HTMLImageElement): void {
-    this.imageOrdinal = this.allBusinessImages().indexOf(img)
-    this.imageAlt = img.getAttribute('alt') ?? ''
-  }
-
-  /**
-   * 上传后 Typora 会替换图片节点。优先按规范块 key 找替代节点，其次按
-   * 文档内图片序号 + alt 找回；找到后继续使用同一个 overlay 操作条。
-   */
+  /** Only a single replacement within the same surviving paragraph can inherit selection.
+   * Never transfer a draft or use a document ordinal as identity. */
   private rebindDisconnectedImage(oldTarget: ContentBlockTarget): boolean {
-    const root = this.boundRoot ?? this.opts.getEditorRoot()
-    if (!root) return false
-    const images = this.allBusinessImages()
-    let replacement: HTMLImageElement | null = null
-    for (const img of images) {
-      const target = resolveContentBlockTargetFromElement(img, root)
-      if (target?.kind === 'image' && target.key === oldTarget.key) {
-        replacement = img
-        break
-      }
-    }
-    if (!replacement && this.imageOrdinal >= 0) {
-      const candidate = images[this.imageOrdinal]
-      if (candidate && (!this.imageAlt || (candidate.getAttribute('alt') ?? '') === this.imageAlt)) {
-        replacement = candidate
-      }
-    }
-    if (!replacement) return false
+    const root = this.boundRoot, parent = this.imageParent
+    if (!parent || !root?.contains(parent) || parent === root) return false
+    const images = parent.querySelectorAll<HTMLImageElement>('img')
+    if (images.length !== 1) return false
+    const replacement = images[0]
     const target = resolveContentBlockTargetFromElement(replacement, root)
-    if (!target || target.kind !== 'image') return false
-
+    if (target?.kind !== 'image' || replacement.alt !== (oldTarget.element as HTMLImageElement).alt) return false
+    if (this.imageSession && target.key !== oldTarget.key) return false
     const anchor = this.resolveImageAnchor(target)
     if (this.imageAnchorEl && this.imageAnchorEl !== anchor) {
       this.imageAnchorEl.classList.remove(IMAGE_ANCHOR_CLASS, IMAGE_SELECTED_CLASS)
     }
     this.imageAnchorEl = anchor
     anchor.classList.add(IMAGE_ANCHOR_CLASS)
-    if (this.imageSelected) anchor.classList.add(IMAGE_SELECTED_CLASS)
+    anchor.classList.add(IMAGE_SELECTED_CLASS)
+    this.closeImageMenu()
+    this.startImageSession(replacement)
     this.imageTarget = target
-    this.rememberImageIdentity(replacement)
+    this.imageParent = anchor.parentElement
     if (this.imageBar.parentElement !== this.root) this.root.appendChild(this.imageBar)
     this.updateImageActions()
     this.updateImageBarState(replacement)
@@ -1872,19 +1864,34 @@ export class ContentBlockToolbarController {
     return true
   }
 
+  private startImageSession(img: HTMLImageElement): void {
+    this.imageEditor?.dispose()
+    this.imageEditor = undefined
+    this.imageSession = undefined
+    try {
+      const session = this.opts.imageAssetActions?.begin?.(img)
+      if (!session) return
+      this.imageSession = session
+      this.imageEditor = new ImageEditSurface(img,this.imageBar,session,()=>this.scheduleImagePosition(),
+        ()=>this.dropImageBar(),message=>this.showImageFeedback('error',message),
+        (label,text)=>void this.copyImageText(label,text))
+    } catch { this.showImageFeedback('error','无法确认此引用，仅可复制') }
+  }
+
   private showImageBar(target: ContentBlockTarget): void {
     const anchor = this.resolveImageAnchor(target)
     if (this.imageAnchorEl !== anchor) {
       this.releaseImageAnchor()
       this.imageAnchorEl = anchor
-      anchor.classList.add(IMAGE_ANCHOR_CLASS)
+      anchor.classList.add(IMAGE_ANCHOR_CLASS, IMAGE_SELECTED_CLASS)
     }
     // P0: 操作条/菜单必须挂在插件 overlay 根，绝不能进入 Typora 可编辑图片段落。
     // overlay 根是 position:fixed 全视口层，left/top 使用视口坐标。
     if (this.imageBar.parentElement !== this.root) this.root.appendChild(this.imageBar)
     this.imageTarget = target
     this.imageVisible = true
-    this.rememberImageIdentity(target.element as HTMLImageElement)
+    this.startImageSession(target.element as HTMLImageElement)
+    this.imageParent = anchor.parentElement
     this.updateImageActions()
     this.updateImageBarState(target.element as HTMLImageElement)
     this.watchImageSize(target.element as HTMLImageElement)
@@ -1910,13 +1917,24 @@ export class ContentBlockToolbarController {
       this.dropImageBar()
       return
     }
-    const imageRect = img.getBoundingClientRect()
+    if (document.body.classList.contains('typora-sourceview-on') || img.closest('.md-expand') || (this.imageSession && !this.imageSession.current())) {
+      this.dropImageBar()
+      return
+    }
     const anchorRect = anchor.getBoundingClientRect()
+    const imageRect = img.getBoundingClientRect()
     const rootRect = this.root.getBoundingClientRect()
     const root = this.opts.getEditorRoot()
-    const rawEditor = root?.getBoundingClientRect() ?? anchorRect
+    const rawEditor = (root?.closest('#content') ?? root)?.getBoundingClientRect() ?? anchorRect
     const viewportWidth = window.innerWidth || rawEditor.right || 1024
     const viewportHeight = window.innerHeight || rawEditor.bottom || 768
+    const editorRect = clipEditorRect(rawEditor, viewportWidth, viewportHeight)
+    const offscreen = imageRect.bottom < editorRect.top || imageRect.top > editorRect.bottom
+    this.imageBar.style.visibility = offscreen ? 'hidden' : ''
+    if (offscreen) return
+    const room = Math.max(editorRect.right - imageRect.right, imageRect.left - editorRect.left)
+    this.imageBar.dataset.compact = String(editorRect.width < 540 || (room < 270 && room >= 174))
+    this.imageBar.style.maxWidth = Math.max(1,editorRect.width - 4)+'px'
     const placement = computeImageToolbarPlacement({
       imageRect,
       // overlay 根作为定位坐标系；其 left/top 通常为 0，但仍按真实矩形换算。
@@ -1928,13 +1946,15 @@ export class ContentBlockToolbarController {
         width: rootRect.width,
         height: rootRect.height,
       },
-      editorRect: clipEditorRect(rawEditor, viewportWidth, viewportHeight),
+      editorRect,
       barWidth: this.imageBar.offsetWidth || IMAGE_BAR_FALLBACK_WIDTH,
       barHeight: this.imageBar.offsetHeight || IMAGE_BAR_FALLBACK_HEIGHT,
     })
     this.imageBar.setAttribute('data-placement', placement.mode)
     this.imageBar.style.left = `${placement.left}px`
     this.imageBar.style.top = `${placement.top}px`
+    this.imageEditor?.position(imageRect,editorRect)
+    if (this.imageMenuOpen) positionImagePanel(this.imageMenu,this.imageBar,editorRect)
     // 运行时定位取证：以视口坐标记录“图片边缘 → 操作条边缘”的真实间距。
     // 每次定位只读一次几何（非滚动路径、非轮询）。
     const barRect = this.imageBar.getBoundingClientRect()
@@ -2002,14 +2022,8 @@ export class ContentBlockToolbarController {
       alt: img.getAttribute('alt') ?? meta,
       baseDir,
     })
-    this.imageFigureNamed = false
-    try {
-      this.imageFigureNamed = this.opts.imageAssetActions?.getFigureNameState?.(img)?.named === true
-    } catch {
-      this.imageFigureNamed = false
-    }
     const canDownload = !!this.imageActions.remoteUrl && !!this.opts.imageAssetActions?.download
-    const canName = !!this.opts.imageAssetActions?.requestFigureName
+    const canName = !!this.imageEditor
     this.imageMoreBtn.hidden = !(this.imageActions.localPath
       || this.imageActions.remoteUrl
       || this.imageActions.markdown
@@ -2073,38 +2087,34 @@ export class ContentBlockToolbarController {
   private openImageMenu(): void {
     const actions = this.imageActions
     this.imageMenu.textContent = ''
-    const addItem = (label: string, run: () => Promise<void>): void => {
+    if (this.imageEditor && !this.imageEditor.finish()) return
+    const session = this.imageSession
+    const selected = this.imageTarget
+    const addItem = (label: string, run: () => void, icon = 'copy', checked?: boolean): void => {
       const item = (this.imageBar.ownerDocument ?? document).createElement('button')
       item.type = 'button'
       item.className = `${CONTENT_TOOLBAR_CLASS}__menu-item`
       item.setAttribute('role', 'menuitem')
-      item.textContent = label
+      item.setAttribute('aria-label',label)
+      if (icon === 'info' && this.imageMenu.childElementCount) item.dataset.divider = ''
+      item.append(imageIcon(label.includes('下载') ? 'transfer' : icon),label)
+      if (checked !== undefined) {
+        item.setAttribute('role','menuitemcheckbox'); item.setAttribute('aria-checked',String(checked))
+      }
       this.bindButtonFocusGuard(item)
       item.addEventListener('click', (ev) => {
         ev.preventDefault()
         ev.stopPropagation()
+        if (selected !== this.imageTarget || (session && !session.current())) { this.dropImageBar(); return }
         this.closeImageMenu()
-        void run()
+        try { run() } catch (e) { this.showImageFeedback('error',(e as Error).message) }
       })
       this.imageMenu.appendChild(item)
     }
     const assetActions = this.opts.imageAssetActions
     const img = this.imageTarget?.element as HTMLImageElement | undefined
-    if (assetActions?.requestFigureName && img) {
-      if (this.imageFigureNamed) {
-        addItem('编辑图名…', async () => {
-          if (!assetActions.requestFigureName!(img, 'edit')) this.showImageFeedback('error', '无法定位当前图片的图名')
-        })
-        addItem('清除图片名称', async () => {
-          if (!assetActions.requestFigureName!(img, 'clear')) this.showImageFeedback('error', '当前图片没有可清除的图名')
-        })
-      } else {
-        addItem('设置图名…', async () => {
-          if (!assetActions.requestFigureName!(img, 'set')) this.showImageFeedback('error', '无法定位当前图片')
-        })
-      }
-    }
-    if (assetActions?.download && actions.remoteUrl && img) {
+    this.imageEditor?.menu(addItem)
+    if (assetActions?.download && actions.remoteUrl && img && (session?.writable() ?? !assetActions.begin)) {
       const targets = assetActions.downloadTargets?.() ?? ['project']
       const run = async (
         destination: ImageAssetMenuDestination,
@@ -2117,6 +2127,7 @@ export class ContentBlockToolbarController {
           destination,
           replaceReference,
         })
+        if (selected !== this.imageTarget || this.disposed) return
         this.showImageFeedback(result.ok ? 'success' : 'error', result.ok ? successText : result.message)
       }
       if (targets.includes('project')) {
@@ -2139,8 +2150,8 @@ export class ContentBlockToolbarController {
     if (actions.remoteUrl) {
       addItem('复制云端链接', () => this.copyImageText('云端链接', actions.remoteUrl as string))
     }
-    if (actions.markdown) {
-      addItem('复制 Markdown 引用', () => this.copyImageText('Markdown 引用', actions.markdown as string))
+    if (session?.markdown || actions.markdown) {
+      addItem('复制 Markdown 引用', () => this.copyImageText('Markdown 引用', session?.markdown || actions.markdown as string))
     }
     if (this.imageMenu.childElementCount === 0) {
       this.closeImageMenu()
@@ -2149,51 +2160,59 @@ export class ContentBlockToolbarController {
     this.imageMenuOpen = true
     this.imageMenu.hidden = false
     this.imageMoreBtn.setAttribute('aria-expanded', 'true')
+    this.positionImageBar()
+    this.imageMenu.querySelector('button')?.focus({preventScroll:true})
   }
 
   private closeImageMenu(): void {
     this.imageMenuOpen = false
+    this.imageMenu.replaceChildren()
     this.imageMenu.hidden = true
     this.imageMoreBtn.setAttribute('aria-expanded', 'false')
   }
 
   private async copyImageText(label: string, text: string): Promise<void> {
+    const selected = this.imageTarget
     try {
       const result = await this.opts.actions.copyText(text)
+      if (this.disposed || selected !== this.imageTarget) return
       if (result.ok) {
         this.showImageFeedback('success', `已复制${label}`)
       } else {
         this.showImageFeedback('error', `复制${label}失败：${imageCopyFailureText(result.reason)}`)
       }
     } catch {
-      this.showImageFeedback('error', `复制${label}失败：未知错误`)
+      if (!this.disposed && selected === this.imageTarget) this.showImageFeedback('error', `复制${label}失败：未知错误`)
     }
   }
 
-  private dropImageBar(): void {
-    if (this.imageHideTimer !== null) {
-      window.clearTimeout(this.imageHideTimer)
-      this.imageHideTimer = null
-    }
+  dropImageBar(): void {
+    if (!this.imageVisible && !this.imageAnchorEl) return
     if (this.imagePositionRaf !== null) {
       try { cancelAnimationFrame(this.imagePositionRaf) } catch { /* noop */ }
       this.imagePositionRaf = null
     }
     this.closeImageMenu()
-    if (!this.imageVisible && !this.imageAnchorEl) return
     this.imageVisible = false
     this.imageTarget = null
     this.imageBar.setAttribute(IMAGE_BAR_VISIBLE_ATTR, 'false')
-    if (!this.imageSelected) this.releaseImageAnchor()
+    this.releaseImageAnchor()
+    this.clearImageFeedback()
+    const timer = this.resetTimers.get(this.imageBtn)
+    if (timer != null) window.clearTimeout(timer)
+    this.resetTimers.delete(this.imageBtn)
+    this.imageBtn.classList.remove('is-loading','is-success','is-error')
   }
 
   /** 从当前图片容器移除操作条与锚点类；图片本身不受影响。 */
   private releaseImageAnchor(): void {
+    this.imageEditor?.dispose()
+    this.imageEditor = this.imageSession = undefined
+    this.imageActions = {localPath:null,remoteUrl:null,markdown:null}
     this.unwatchImageSize()
     const anchor = this.imageAnchorEl
     this.imageAnchorEl = null
-    this.imageOrdinal = -1
-    this.imageAlt = ''
+    this.imageParent = null
     if (!anchor) {
       this.imageBar.remove()
       return
@@ -2202,35 +2221,6 @@ export class ContentBlockToolbarController {
     // 操作条属于插件 overlay 根：隐藏时移除，重新显示时再挂回根；
     // 任何情况下都不把 UI 放回文档流。
     this.imageBar.remove()
-  }
-
-  private clearSelectedImageAnchors(): void {
-    this.imageSelected = false
-    const root = this.boundRoot
-    if (!root) return
-    root.querySelectorAll<HTMLElement>(`.${IMAGE_ANCHOR_CLASS}.${IMAGE_SELECTED_CLASS}`)
-      .forEach(el => el.classList.remove(IMAGE_SELECTED_CLASS))
-  }
-
-  private scheduleImageHide(): void {
-    if (!this.imageVisible || this.imageSelected) return
-    // Typora 上传期间会给图片加 md-on-uploading / 上传遮罩；此时鼠标可能
-    // 被遮罩接管而触发 pointerout。上传结束前不得隐藏，否则鼠标未移动
-    // 就再也没有 pointerover 把工具栏重新显示出来。
-    if (this.isBoundImageUploading()) return
-    this.cancelImageHide()
-    this.imageHideTimer = window.setTimeout(() => {
-      this.imageHideTimer = null
-      this.dropImageBar()
-    }, 180)
-  }
-
-  private isBoundImageUploading(): boolean {
-    const img = this.imageTarget?.element as HTMLImageElement | undefined
-    const wrapper = img?.closest<HTMLElement>('.md-image')
-    if (!wrapper) return false
-    return wrapper.classList.contains('md-on-uploading')
-      || wrapper.querySelector('.md-image-uploading-mask-wrapper') != null
   }
 
   /** 滚动时只做一帧重新定位，跟随图片可视锚点；不轮询、不新增观察器。 */
@@ -2247,13 +2237,6 @@ export class ContentBlockToolbarController {
     }
   }
 
-  private cancelImageHide(): void {
-    if (this.imageHideTimer !== null) {
-      window.clearTimeout(this.imageHideTimer)
-      this.imageHideTimer = null
-    }
-  }
-
   // ── 事件 ───────────────────────────────────────────────────
 
   private attachSurface(): void {
@@ -2261,11 +2244,7 @@ export class ContentBlockToolbarController {
     const root = this.opts.getEditorRoot()
     if (!root) return
     this.boundRoot = root
-    root.addEventListener('pointerover', this.onPointerOver, { passive: true } as AddEventListenerOptions)
-    root.addEventListener('pointerout', this.onPointerOut, { passive: true } as AddEventListenerOptions)
-    root.addEventListener('pointerdown', this.onPointerDown, { passive: true } as AddEventListenerOptions)
     root.addEventListener('focusin', this.onFocusIn, { passive: true } as AddEventListenerOptions)
-    root.addEventListener('focusout', this.onFocusOut, { passive: true } as AddEventListenerOptions)
     // 语言栏是代码块 PRE 的子节点：Typora 重建代码块（整篇 reload / 重新挂载
     // CodeMirror）会把它一起带走，而宿主几何 pass 要晚 20–40ms 才补回来。这段空窗
     // 就是用户看到的“TXT 纯文本 1 行”消失又出现。用同一个微任务同步补齐。
@@ -2278,6 +2257,8 @@ export class ContentBlockToolbarController {
   }
 
   private detachSurface(): void {
+    this.deferredFences?.disconnect()
+    this.deferredFences = null
     if (this.fenceObserver) {
       this.fenceObserver.disconnect()
       this.fenceObserver = null
@@ -2285,76 +2266,75 @@ export class ContentBlockToolbarController {
     this.immediateSyncScheduled = false
     const root = this.boundRoot
     if (root) {
-      root.removeEventListener('pointerover', this.onPointerOver)
-      root.removeEventListener('pointerout', this.onPointerOut)
-      root.removeEventListener('pointerdown', this.onPointerDown)
       root.removeEventListener('focusin', this.onFocusIn)
-      root.removeEventListener('focusout', this.onFocusOut)
     }
     this.boundRoot = null
   }
 
-  private handlePointerOver(ev: Event): void {
-    const target = resolveContentBlockTarget(ev.target, this.boundRoot)
-    if (!target) return
-    if (target.kind === 'image') {
-      this.cancelImageHide()
+  openImageEditor(img: HTMLImageElement, caption?: HTMLElement): void {
+    if (this.disposed || !img.isConnected || !this.boundRoot?.contains(img) || document.body.classList.contains('typora-sourceview-on')) return
+    const target = resolveContentBlockTargetFromElement(img,this.boundRoot)
+    if (target?.kind !== 'image') return
+    if (this.imageTarget?.element !== img) {
+      if (this.imageEditor && !this.imageEditor.finish()) return
+      this.dropImageBar()
       this.showImageBar(target)
-      return
     }
-    // 进入正文/代码块不等于进入图片区域：不得取消隐藏计时，
-    // 否则鼠标移到图片旁边的文字上时操作条会一直残留。
+    this.closeImageMenu()
+    if (caption) this.imageEditor?.open('name',caption)
+    else this.openImageMenu()
   }
 
-  private handlePointerOut(ev: Event): void {
-    if (!this.imageVisible) return
-    const related = (ev as PointerEvent).relatedTarget
-    // 只要指针仍在「图片 + 操作面板」整体区域内（包括图片到面板之间的空隙），
-    // 就不启动隐藏。
-    if (related instanceof Node && this.isWithinImageHoverArea(related)) return
-    if (this.imageSelected) return
-    this.scheduleImageHide()
+  private readonly onImageKey = (event: KeyboardEvent) => {
+    if (!this.imageVisible || event.isComposing) return
+    if (event.key === 'Escape') {
+      if (this.imageMenuOpen) { this.closeImageMenu(); this.imageMoreBtn.focus({preventScroll:true}) }
+      else if (!this.imageEditor?.escape()) this.dropImageBar()
+      event.preventDefault(); event.stopPropagation()
+    } else if (event.key === 'Tab' && !this.imageBar.contains(event.target as Node) && !event.shiftKey) {
+      const first = this.imageBar.querySelector<HTMLButtonElement>('button:not([disabled]):not([hidden])')
+      if (first) { event.preventDefault(); first.focus({preventScroll:true}) }
+    } else if (this.imageMenuOpen && ['ArrowDown','ArrowUp','Home','End'].includes(event.key)) {
+      const items = Array.from(this.imageMenu.querySelectorAll('button'))
+      const at = items.indexOf(document.activeElement as HTMLButtonElement)
+      const next = event.key==='Home'?0:event.key==='End'?items.length-1:(at+(event.key==='ArrowDown'?1:-1)+items.length)%items.length
+      items[next]?.focus(); event.preventDefault(); event.stopPropagation()
+    }
   }
 
-  /** 操作面板自身移出：只有离开「图片 + 面板」整体区域才隐藏。 */
-  private handleImageBarPointerLeave(ev: Event): void {
-    if (!this.imageVisible || this.imageSelected) return
-    const related = (ev as PointerEvent).relatedTarget
-    if (related instanceof Node && this.isWithinImageHoverArea(related)) return
-    this.scheduleImageHide()
-  }
-
-  /** 指针是否仍在「图片 + 操作面板」整体区域内。 */
-  private isWithinImageHoverArea(node: Node): boolean {
-    if (this.imageBar.contains(node)) return true
-    const target = this.imageTarget
-    if (!target) return false
-    if (target.element.contains(node)) return true
-    return target.block.contains(node)
+  private readonly onNativeImageClick = (e: MouseEvent) => {
+    if (e.target !== this.imageTarget?.element || e.button || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !e.detail) return
+    if (e.detail > 1) { this.dropImageBar(); return }
+    if ((e.target as HTMLImageElement).naturalWidth) { e.preventDefault(); e.stopPropagation() }
   }
 
   private handlePointerDown(ev: Event): void {
-    if (ev.target instanceof Element && ev.target.closest(`[${CONTENT_TOOLBAR_ATTR}]`)) return
-    const target = resolveContentBlockTarget(ev.target, this.boundRoot)
-    if (target?.kind === 'image') {
-      this.clearSelectedImageAnchors()
-      const anchor = this.resolveImageAnchor(target)
-      anchor.classList.add(IMAGE_ANCHOR_CLASS, IMAGE_SELECTED_CLASS)
-      this.imageSelected = true
-      this.showImageBar(target)
+    const e = ev as PointerEvent
+    const el = e.target
+    if (!(el instanceof Element)) return
+    if (this.imageBar.contains(el)) {
+      if (!this.imageMenu.contains(el) && !this.imageMoreBtn.contains(el)) this.closeImageMenu()
+      if (el.closest('[data-action="copy-image"],[data-action="more-image-actions"],.ic-image-align') && this.imageEditor && !this.imageEditor.finish()) {
+        e.preventDefault(); e.stopPropagation()
+      }
       return
     }
-    if (this.imageSelected) {
-      this.clearSelectedImageAnchors()
-      this.dropImageBar()
+    if (this.imageEditor && !this.imageEditor.finish()) {
+      e.preventDefault(); e.stopPropagation(); return
     }
-  }
-
-  private handleFocusOut(ev: Event): void {
-    if (this.imageSelected) return
-    const related = (ev as FocusEvent).relatedTarget
-    if (related instanceof Node && this.imageBar.contains(related)) return
-    this.scheduleImageHide()
+    this.dropImageBar()
+    if (e.button || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || el.closest('a,.md-expand,dialog,[data-inkchapter-ui-root]')) return
+    const caption = el.closest<HTMLElement>('.inkchapter-caption-figure')
+    if (caption && this.boundRoot?.contains(caption)) {
+      const image = this.opts.imageAssetActions?.captionImage?.(caption)
+      if (image) { e.preventDefault(); e.stopPropagation(); this.openImageEditor(image,caption) }
+      return
+    }
+    if (!(el instanceof HTMLImageElement) || !this.boundRoot?.contains(el)) return
+    const target = resolveContentBlockTarget(el, this.boundRoot)
+    if (target?.kind !== 'image') return
+    if (el.naturalWidth) e.preventDefault()
+    this.showImageBar(target)
   }
 
   private handleFocusIn(ev: Event): void {
@@ -2364,17 +2344,18 @@ export class ContentBlockToolbarController {
     this.lastFocusedKey = target && target.kind === 'code' ? target.key : null
     if (!target || target.kind !== 'code') return
     const view = this.views.get(target.key)
-    if (view?.folded) {
+    if (view && view.folded) {
       // 新版交互：纯焦点 / 光标定位 / 选中都不展开。只有真实文本修改
       // （CodeMirror `change`）才触发自动展开。关闭开关时若光标确实位于
       // 隐藏行，仅把光标钳制到可见行，避免“看不见的可编辑光标”。
-      const caret = this.caretSnapshot(view)
+      const visibleLines = view.previewLines
+      const caret = this.caretSnapshot(view, visibleLines)
       const enabled = this.autoExpandOnEdit()
       if (!enabled && caret.hiddenByPreview === true) {
-        const clamp = this.clampCaretToPreview(view, view.previewLines, caret)
+        const clamp = this.clampCaretToPreview(view, visibleLines, caret)
         this.opts.emitAudit?.('FOLD-FOCUS-KEPT', {
           blockKey: view.key,
-          previewLines: view.previewLines,
+          previewLines: visibleLines,
           caret,
           autoExpand: enabled,
           caretClamped: clamp.moved,
@@ -2426,6 +2407,14 @@ export class ContentBlockToolbarController {
       return value === 5 ? 5 : DEFAULT_PREVIEW_LINES
     } catch {
       return DEFAULT_PREVIEW_LINES
+    }
+  }
+
+  private documentKey(): string | null {
+    try {
+      return this.opts.getDocumentKey?.() ?? null
+    } catch {
+      return null
     }
   }
 }

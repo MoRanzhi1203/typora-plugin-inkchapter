@@ -116,13 +116,18 @@ export interface ReferenceSpan {
  * real URL into a truncated token + plain-text residue.
  */
 function createReferencePattern(): RegExp {
-  return /(!?)\[([^\]]*)\]\(((?:\\[()]|[^()\n]|\([^()\n]*\))+)\)/g
+  return /(!?)\[((?:\\.|[^\]\\\r\n])*)\]\(([ \t]*(?:<[^<>\r\n]+>(?:[ \t]+(?:"[^"\r\n]*"|'[^'\r\n]*'|\([^()\r\n]*\)))?[ \t]*|(?![ \t<])(?:\\[()]|\\(?![()])|[^()\\\r\n]|\([^()\r\n]*\))+))\)/g
 }
 
-function countLineBreaks(text: string): number {
-  let n = 0
-  for (let i = 0; i < text.length; i++) if (text.charCodeAt(i) === 10) n++
-  return n
+/** Retain angle brackets in the editable span, including any inner spaces. */
+function destinationToken(value: string): string {
+  const text = value.trimStart()
+  if (text.startsWith('<')) return /^<[^<>\r\n]+>/.exec(text)?.[0] ?? ''
+  return /^\S+/.exec(text)?.[0] ?? ''
+}
+
+function referenceLabel(raw: string): string {
+  return raw.replace(/\\([[\]\\])/g, '$1')
 }
 
 /**
@@ -130,6 +135,7 @@ function countLineBreaks(text: string): number {
  * local resource, so it can never be reported as a missing local file.
  */
 export function classifyResourceClass(target: string): ResourceClass {
+  if (target.startsWith('<') && target.endsWith('>')) target = target.slice(1, -1)
   if (/^data:/i.test(target)) return 'data'
   // Windows 绝对路径（`C:\...` / `C:/...`）不是 URL scheme，必须按本地资源处理。
   if (/^[a-zA-Z]:[\\/]/.test(target)) return 'local'
@@ -140,6 +146,7 @@ export function classifyResourceClass(target: string): ResourceClass {
 
 /** True for a destination the plugin is allowed to check on the filesystem. */
 export function isLocalResourceDestination(target: string): boolean {
+  if (target.startsWith('<') && target.endsWith('>')) target = target.slice(1, -1)
   if (!target) return false
   // Windows 绝对路径优先于 scheme 判定。
   if (/^[a-zA-Z]:[\\/]/.test(target)) return true
@@ -170,12 +177,22 @@ function scanMarkdownReferences(markdown: string): ScannedReference[] {
   // literal/code range is TEXT, never a resource candidate.
   const literalRanges = computeMarkdownLiteralRanges(markdown)
   const re = createReferencePattern()
+  // Matches are ordered; advance over each source delimiter only once.
+  const breaks = /\r\n?|\n/g
+  let next = breaks.exec(markdown), line = 0, lineStart = 0
+  const advance = (offset: number) => {
+    while (next && next.index < offset) {
+      line++
+      lineStart = breaks.lastIndex
+      next = breaks.exec(markdown)
+    }
+  }
   let m: RegExpExecArray | null
   while ((m = re.exec(markdown)) !== null) {
     const resourceKind: ResourceKind = m[1] === '!' ? 'image' : 'link'
-    const altText = m[2] ?? ''
+    const altText = referenceLabel(m[2] ?? '')
     const destinationText = m[3]
-    const rawDestination = destinationText.trim().split(/\s+/)[0]
+    const rawDestination = destinationToken(destinationText)
     if (!rawDestination) continue
     const sourceStart = m.index
     const sourceEnd = m.index + m[0].length
@@ -183,17 +200,16 @@ function scanMarkdownReferences(markdown: string): ScannedReference[] {
     if (isEscapedAt(markdown, sourceStart)) continue
     if (isSourceRangeLiteral(literalRanges, sourceStart, sourceEnd)) continue
     // Destination/path span: the raw destination text sits immediately before
-    // the closing `)`, and the path is its first whitespace-separated token.
+    // the closing `)`, and an angle-bracket path can include spaces.
     const destinationTextStart = sourceEnd - 1 - destinationText.length
     const leadingWhitespace = destinationText.length - destinationText.trimStart().length
     const destinationStart = destinationTextStart + leadingWhitespace
     const destinationEnd = destinationStart + rawDestination.length
-    const startLine = countLineBreaks(markdown.slice(0, sourceStart))
-    const endLine = startLine + countLineBreaks(m[0])
-    const lineStart = markdown.lastIndexOf('\n', sourceStart - 1) + 1
-    const nextNl = markdown.indexOf('\n', sourceEnd)
-    const rawText = markdown.slice(lineStart, nextNl < 0 ? markdown.length : nextNl)
-    const endLineStart = markdown.lastIndexOf('\n', Math.max(0, sourceEnd - 1)) + 1
+    advance(sourceStart)
+    const startLine = line, firstOffset = lineStart
+    advance(sourceEnd)
+    const endLine = line, endLineStart = lineStart
+    const rawText = markdown.slice(firstOffset, next?.index ?? markdown.length)
     out.push({
       rawToken: m[0],
       rawDestination,
@@ -209,7 +225,7 @@ function scanMarkdownReferences(markdown: string): ScannedReference[] {
       sourceEnd,
       startLine,
       endLine,
-      startColumn: Math.max(0, sourceStart - lineStart),
+      startColumn: Math.max(0, sourceStart - firstOffset),
       endColumn: Math.max(0, sourceEnd - endLineStart),
       rawText,
     })
@@ -356,7 +372,7 @@ export function parseImageSourceOccurrences(markdown: string): ImageSourceOccurr
 }
 
 /** True when `offset` is escaped by an ODD number of preceding backslashes. */
-function isEscapedAt(text: string, offset: number): boolean {
+export function isEscapedAt(text: string, offset: number): boolean {
   let backslashes = 0
   for (let i = offset - 1; i >= 0 && text.charAt(i) === '\\'; i--) backslashes++
   return backslashes % 2 === 1
@@ -378,7 +394,7 @@ export function findReferenceSpans(lineText: string): ReferenceSpan[] {
     const resourceKind: ResourceKind = m[1] === '!' ? 'image' : 'link'
     if (isEscapedAt(lineText, m.index)) continue
     const destinationText = m[3]
-    const rawDestination = destinationText.trim().split(/\s+/)[0]
+    const rawDestination = destinationToken(destinationText)
     if (!rawDestination) continue
     const tokenStart = m.index
     const tokenEnd = m.index + m[0].length
@@ -392,7 +408,7 @@ export function findReferenceSpans(lineText: string): ReferenceSpan[] {
       destinationEnd: destinationStart + rawDestination.length,
       rawToken: m[0],
       rawDestination,
-      altText: m[2] ?? '',
+      altText: referenceLabel(m[2] ?? ''),
       resourceKind,
       resourceClass: classifyResourceClass(rawDestination),
     })

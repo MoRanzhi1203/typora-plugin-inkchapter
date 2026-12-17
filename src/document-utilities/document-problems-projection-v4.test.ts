@@ -9,7 +9,7 @@ import { describe, it, expect, afterEach, vi } from 'vitest'
 import { deriveDocumentProblemsProjection } from './document-problems-projection'
 import type { DocumentDiagnosticsSnapshot } from './diagnostics-types'
 import { DocumentUtilityOverlayHost } from './document-utility-overlay-host'
-import type { DocumentDiagnosticsProviders } from './document-diagnostics-authority'
+import { fakeProviders } from '../../test/fixtures/diagnostic-providers'
 import type { DocumentUtilitiesContext } from './document-utilities-context'
 
 function stubSnapshot(diagnostics: Array<{ severity: string; code: string }>): DocumentDiagnosticsSnapshot {
@@ -43,19 +43,6 @@ function makeCtx(model: Model): DocumentUtilitiesContext {
   }
 }
 
-function fakeProviders(): DocumentDiagnosticsProviders {
-  return {
-    getFormulaVisibleTagTokens: () => [],
-    getFigureName: () => null,
-    getTableName: () => null,
-    getCodeName: () => null,
-    getCodeLanguage: () => null,
-    resolveImageLocalPath: () => ({ localPath: null }),
-    isLinkTargetMissing: () => false,
-    getHeadingIdentity: () => null,
-    parseLocalLinkTargets: () => [],
-  }
-}
 
 const hosts: DocumentUtilityOverlayHost[] = []
 

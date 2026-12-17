@@ -54,7 +54,8 @@
  *     is STALE_ACTIVATION_COMMIT_IGNORED and never overwrites current authority.
  */
 
-import { emitRuntimeAudit } from '../runtime/forensic-log-sink'
+import { sourceBlocks, standaloneFormulaNumber } from '../infrastructure/markdown-source-blocks'
+import { emitRuntimeAudit } from '../core/forensic-log-sink'
 
 export type TyporaFormulaAutoNumberingPolicy = 'off' | 'ams' | 'all' | 'unknown'
 
@@ -324,54 +325,27 @@ export function sourceHasExplicitUserTag(tex: string): boolean {
   return /(^|[^\\])\\tag\*?\s*\{/.test(tex)
 }
 
-/**
- * Scan the Markdown source for display-math `$$...$$` blocks in document order.
- * Used ONLY to obtain the render-input correlation hash per canonical Formula
- * host (document order ↔ canonical target order). It is NOT semantic authority.
- *
- * PA-FORMULA-01 — fenced code (` ``` ` / `~~~`) is blanked out first. A `$$`
- * pair inside a fence used to be counted as a formula source, shifting every
- * later index: the correlation hash then pointed at the wrong formula, so the
- * MathJax hook found no plan and the visible numbers silently disappeared.
- * Blanking preserves line structure, so multi-line display math still matches.
- */
-export function scanDisplayMathSources(markdown: string): string[] {
-  const sources: string[] = []
-  const re = /\$\$([\s\S]*?)\$\$/g
-  let m: RegExpExecArray | null
-  const masked = maskFencedCode(markdown ?? '')
-  while ((m = re.exec(masked)) !== null) {
-    sources.push(m[1])
+/** Keep the render hash and optional visible number on the same source block.
+ * Literal examples are not math hosts. Never look across another block for a label. */
+export function scanDisplayFormulas(markdown: string): Array<{ tex: string; number: string | null }> {
+  const lines = markdown.split(/\r\n?|\n/)
+  const blocks = sourceBlocks(lines)
+  const result: Array<{ tex: string; number: string | null }> = []
+  for (const { kind, start, end, closed, nested } of blocks.values()) {
+    if (kind !== 'formula' || !closed) continue
+    const body = lines.slice(start, end + 1)
+    // The editor also exposes block math in lists and quotes. Strip only the
+    // quote prefix actually present on the opener; do not trim the TeX itself.
+    const quote = nested && /^(?: {0,3}>[ \t]?)+/.exec(body[0])?.[0]
+    if (quote) for (let i = 1; i < body.length; i++) body[i] = body[i].slice(quote.length)
+    const raw = body.join('\n')
+    const tex = raw.slice(raw.indexOf('$$') + 2, raw.lastIndexOf('$$'))
+    let next = end + 1
+    while (next < lines.length && !lines[next].trim()) next++
+    const label = next < lines.length && !blocks.has(next) ? standaloneFormulaNumber(lines[next]) : null
+    result.push({ tex, number: label?.replace(/[－—–]/g, '-') ?? null })
   }
-  return sources
-}
-
-/**
- * Detect a SOURCE-persisted Formula number paragraph for every display-math
- * block, in the SAME order as `scanDisplayMathSources`.
- *
- * R10 source persistence writes a standalone paragraph `（5-1）` directly below
- * an untagged formula. That paragraph is the real source-level number. Only when
- * this exact formula already carries a VALID number representation may the
- * render layer skip its projection (otherwise a manual "sync later" state would
- * silently hide every number). Formula numbering is NOT heading numbering — this
- * scan reads only the formula's own adjacent caption line.
- *
- * Returns the number text WITHOUT the wrapping parentheses, or `null`.
- */
-export function scanFormulaSourceNumberParagraphs(markdown: string): Array<string | null> {
-  const masked = maskFencedCode(markdown ?? '')
-  const results: Array<string | null> = []
-  const re = /\$\$([\s\S]*?)\$\$/g
-  let m: RegExpExecArray | null
-  while ((m = re.exec(masked)) !== null) {
-    // Read only the adjacent paragraph, without splitting the remaining
-    // document once per equation. Do not jump over a masked code block.
-    const after = masked.slice(re.lastIndex)
-    const match = /^[ \t]*(?:\r\n?|\n)\s*[（(][ \t]*([0-9][0-9.\-－]*)[ \t]*[）)][ \t]*(?=\r|\n|$)/.exec(after)
-    results.push(match ? match[1].replace(/－/g, '-') : null)
-  }
-  return results
+  return result
 }
 
 /**
@@ -381,35 +355,6 @@ export function scanFormulaSourceNumberParagraphs(markdown: string): Array<strin
  */
 export function isPlanSourceAdmissible(sourceTex: string, sourcesAligned: boolean): boolean {
   return sourceTex.length > 0 || sourcesAligned
-}
-
-/** Replace fenced code-block lines with empty lines (keeps line offsets). */
-function maskFencedCode(markdown: string): string {
-  const lines = markdown.split(/\r\n?|\n/)
-  let fenceChar: '`' | '~' | null = null
-  let fenceLen = 0
-  const out = new Array<string>(lines.length)
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]
-    if (fenceChar !== null) {
-      const close = line.match(/^ {0,3}(`{3,}|~{3,})[ \t]*$/)
-      if (close != null && close[1][0] === fenceChar && close[1].length >= fenceLen) {
-        fenceChar = null
-        fenceLen = 0
-      }
-      out[i] = '\uFFFC'
-      continue
-    }
-    const open = line.match(/^ {0,3}(`{3,}|~{3,})/)
-    if (open != null) {
-      fenceChar = open[1][0] as '`' | '~'
-      fenceLen = open[1].length
-      out[i] = '\uFFFC'
-      continue
-    }
-    out[i] = line
-  }
-  return out.join('\n')
 }
 
 /** Deterministic, bounded source hash used only for render-call↔host correlation. */

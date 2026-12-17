@@ -8,6 +8,20 @@ const plan = {
 }
 
 describe('numbered native export', () => {
+  it('removes host selection paint from exported equations without touching source classes', () => {
+    const doc = new JSDOM().window.document
+    const source = '<div class="mathjax-block md-math-block md-focus" mdtype="math_block"><mjx-container><svg class="in-text-selection"><path d="M0 0"/></svg></mjx-container></div>'
+      + '<mjx-container><svg class="math-art in-text-selection"></svg></mjx-container>'
+      + '<p class="in-text-selection">user class</p>'
+    const html = numberHtmlFragment(doc, source, { headings: [], fences: [] })
+    const output = doc.createElement('div')
+    output.innerHTML = html
+    expect(output.querySelectorAll('.md-focus, mjx-container .in-text-selection').length).toBe(0)
+    expect(output.querySelectorAll('svg.math-art').length).toBe(1)
+    expect(output.querySelector('mjx-container path')?.getAttribute('d')).toBe('M0 0')
+    expect(output.querySelector('p.in-text-selection')?.textContent).toBe('user class')
+  })
+
   it('styles an already saved caption only next to its proven owner', () => {
     const doc = new JSDOM().window.document
     const options = { headings: [], fences: [], styled: true, figures: [
@@ -101,4 +115,19 @@ it('restores only an unambiguous, validated HTML image paragraph, retaining text
   expect(numberNativeBlocks(input,plan,doc)).toMatch(/Image .*a\.png.*\(a\).*Image .*b\.jpg.*\(b\)/)
   expect(numberNativeBlocks(input,{...plan,imageData:()=>undefined},doc)).toBe(input)
   expect(numberNativeBlocks(input,{...plan,imageParagraphs:plan.imageParagraphs.concat(plan.imageParagraphs)},doc)).toBe(input)
+})
+
+it.each(['md-toc', 'table-of-contents'])('replaces only stale editor labels in an exported %s', className => {
+  const doc = new JSDOM().window.document
+  const label = '<span class="inkchapter-toc-number" data-inkchapter-toc-number="true">9. </span>'
+  const source = '<div class="' + className + ' inkchapter-toc-hidden"><a href="#a">' + label +
+    '<em>Intro</em></a></div><h2 id="a">Intro</h2>'
+  const result = doc.createElement('div')
+  result.innerHTML = numberHtmlFragment(doc, source, plan)
+  expect(result.querySelector('a')?.innerHTML).toBe('1. <em>Intro</em>')
+  expect(result.querySelector('a')?.getAttribute('href')).toBe('#a')
+  expect(result.querySelector('.inkchapter-toc-hidden')).toBeNull()
+  const saved = source.replaceAll('Intro', '4. Intro')
+  result.innerHTML = numberHtmlFragment(doc, saved, { ...plan, headings: [{level:2, prefix:''}] })
+  expect(result.querySelector('a')?.innerHTML).toBe('<em>4. Intro</em>')
 })

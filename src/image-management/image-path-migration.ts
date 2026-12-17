@@ -10,6 +10,8 @@
  */
 
 import * as fs from 'fs/promises'
+import { constants } from 'fs'
+import { randomBytes } from 'crypto'
 import * as path from 'path'
 import { isPathInside, normalizeLocalPathForKey } from './image-asset-model'
 import { sha256File } from './image-asset-index'
@@ -19,6 +21,50 @@ import {
   type DirectoryUsage,
 } from './image-path-policy'
 import type { ImagePathRole } from './image-data-paths'
+
+/** Check each existing component before descending. A missing file is distinct
+ * from an unreadable or redirected one, including a junction above the root. */
+export async function migrationPathExists(file: string, directory = false): Promise<boolean> {
+  const root = path.parse(file).root
+  if (!root || !path.isAbsolute(file) || path.resolve(file) === root) throw Error('INVALID_MIGRATION_PATH')
+  let current = root
+  const parts = path.relative(root,file).split(path.sep)
+  for (const [i,part] of parts.entries()) {
+    current = path.join(current,part)
+    const stat = await fs.lstat(current).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return null
+      throw error
+    })
+    if (!stat) return false
+    if (stat.isSymbolicLink() || (directory || i < parts.length-1 ? !stat.isDirectory() : !stat.isFile())) {
+      throw Error('MIGRATION_PATH_REDIRECTED_OR_INVALID')
+    }
+  }
+  return true
+}
+
+export async function checkMigrationFile(file: string, expected: string, error: string) {
+  if (!await migrationPathExists(file) || (await sha256File(file)).sha256 !== expected) throw Error(error)
+}
+
+/** No check-then-rename over a concurrently created target. Leave a conflicting
+ * copy intact if another writer changes it during verification. */
+export async function copyMigrationFile(source: string, target: string, digest: string) {
+  await checkMigrationFile(source,digest,'SOURCE_CHANGED')
+  if (await migrationPathExists(target)) throw Error('TARGET_CONFLICT')
+  await fs.mkdir(path.dirname(target),{recursive:true})
+  await migrationPathExists(path.dirname(target),true)
+  await fs.copyFile(source,target,constants.COPYFILE_EXCL)
+  await checkMigrationFile(target,digest,'COPY_VERIFY_FAILED')
+}
+
+async function checkPair(journal: PathMigrationJournal, record: MigrationFileRecord) {
+  const source = path.join(journal.fromRoot,record.relativePath)
+  const target = path.join(journal.toRoot,record.relativePath)
+  await checkMigrationFile(source,record.sha256,'SOURCE_CHANGED:'+record.relativePath)
+  await checkMigrationFile(target,record.sha256,'TARGET_CHANGED:'+record.relativePath)
+  return {source,target}
+}
 
 export interface PathMigrationPlan {
   ok: boolean
@@ -59,7 +105,8 @@ export async function planPathMigration(input: PlanPathMigrationInput): Promise<
   let usage: DirectoryUsage = { fileCount: 0, totalBytes: 0, skippedLinks: 0, truncated: false, errors: [] }
   let freeBytes: number | null = null
 
-  if (from && !problems.includes('SOURCE_EMPTY')) {
+  if (from && !await migrationPathExists(from,true).then(()=>true,()=>false)) problems.push('SOURCE_REDIRECTED_OR_INVALID')
+  else if (from) {
     const sourceInspection = await inspectImagePathTarget(from)
     if (!sourceInspection.exists || !sourceInspection.isDirectory) problems.push('SOURCE_NOT_DIRECTORY')
     if (sourceInspection.isSymbolicLink || sourceInspection.isRedirected) warnings.push('SOURCE_REDIRECTED')
@@ -69,7 +116,8 @@ export async function planPathMigration(input: PlanPathMigrationInput): Promise<
     if (usage.skippedLinks > 0) warnings.push('SOURCE_LINKS_SKIPPED')
   }
 
-  if (to && !problems.includes('TARGET_EMPTY')) {
+  if (to && !await migrationPathExists(to,true).then(()=>true,()=>false)) problems.push('TARGET_REDIRECTED_OR_INVALID')
+  else if (to) {
     const targetInspection = await inspectImagePathTarget(to)
     if (targetInspection.exists && !targetInspection.isDirectory) problems.push('TARGET_NOT_DIRECTORY')
     if (targetInspection.exists && targetInspection.writable === false) problems.push('TARGET_NOT_WRITABLE')
@@ -142,6 +190,7 @@ async function listSourceFiles(root: string, maxEntries: number): Promise<Source
   const stack: Array<{ dir: string; relative: string }> = [{ dir: root, relative: '' }]
   while (stack.length > 0) {
     const current = stack.pop() as { dir: string; relative: string }
+    await migrationPathExists(current.dir,true)
     const entries = await fs.readdir(current.dir, { withFileTypes: true })
     for (const entry of entries) {
       if (entry.isSymbolicLink()) continue
@@ -160,14 +209,29 @@ async function listSourceFiles(root: string, maxEntries: number): Promise<Source
 }
 
 async function writeJournal(journalPath: string, journal: PathMigrationJournal): Promise<void> {
-  const temporary = `${journalPath}.tmp`
+  const temporary = journalPath+'.tmp-'+randomBytes(8).toString('hex')
+  await migrationPathExists(journalPath)
   await fs.mkdir(path.dirname(journalPath), { recursive: true })
-  await fs.writeFile(temporary, JSON.stringify(journal, null, 2), 'utf8')
+  await fs.writeFile(temporary, JSON.stringify(journal, null, 2), {encoding:'utf8',flag:'wx'})
   await fs.rename(temporary, journalPath)
 }
 
 function migrationJournalPath(backupDir: string, operationId: string): string {
   return path.join(backupDir, `migration-${operationId}.json`)
+}
+
+function isSafeMigrationRelativePath(value: unknown): value is string {
+  if (typeof value !== 'string' || !value || value.includes('\0') || path.isAbsolute(value)) return false
+  const segments = value.replace(/\\/g, '/').split('/')
+  return segments.length > 0
+    && segments.every(segment => !!segment && segment !== '.' && segment !== '..' && !segment.includes(':'))
+}
+
+function isChildPath(base: string, candidate: string): boolean {
+  const relative = path.relative(base, candidate)
+  return !!relative && relative !== '..'
+    && !relative.startsWith(`..${path.sep}`)
+    && !path.isAbsolute(relative)
 }
 
 /** 执行迁移：复制 + 校验 + 回滚日志；默认保留源文件。 */
@@ -180,7 +244,7 @@ export async function executePathMigration(
   }
 
   const now = options.now ?? new Date()
-  const operationId = `mig_${now.getTime()}_${process.pid}`
+  const operationId = `mig_${now.getTime()}_${process.pid}_`+randomBytes(8).toString('hex')
   const journalPath = migrationJournalPath(options.backupDir, operationId)
   const journal: PathMigrationJournal = {
     schemaVersion: 1,
@@ -221,12 +285,12 @@ export async function executePathMigration(
       const source = files[index]
       const target = path.join(plan.toRoot, source.relativePath)
       const record = journal.files[index]
+      await migrationPathExists(source.absolutePath)
       const digest = await sha256File(source.absolutePath)
       record.sizeBytes = digest.sizeBytes
       record.sha256 = digest.sha256
 
-      await fs.mkdir(path.dirname(target), { recursive: true })
-      const targetExists = await fs.stat(target).then(() => true, () => false)
+      const targetExists = await migrationPathExists(target)
       if (targetExists) {
         const existing = await sha256File(target)
         if (existing.sha256 === digest.sha256) {
@@ -237,37 +301,35 @@ export async function executePathMigration(
         throw new Error(`TARGET_CONFLICT:${source.relativePath}`)
       }
 
-      const temporary = `${target}.inkchapter-tmp-${process.pid}`
-      await fs.copyFile(source.absolutePath, temporary)
-      const copied = await sha256File(temporary)
-      if (copied.sha256 !== digest.sha256) {
-        await fs.unlink(temporary).catch(() => undefined)
-        throw new Error(`COPY_VERIFY_FAILED:${source.relativePath}`)
-      }
-      await fs.rename(temporary, target)
+      await copyMigrationFile(source.absolutePath,target,digest.sha256)
       record.state = 'copied'
       options.onProgress?.(index + 1, files.length)
     }
 
+    // Check the entire batch before deleting even the first original. After
+    // cleanup starts a target may be the only copy: never auto-delete it.
+    for (const record of journal.files) await checkPair(journal,record)
     journal.status = 'applied'
     await writeJournal(journalPath, journal)
-
     if (journal.deleteSource) {
       for (const record of journal.files) {
         if (record.state !== 'copied') continue
-        await fs.unlink(path.join(plan.fromRoot, record.relativePath)).catch(() => undefined)
+        const {source} = await checkPair(journal,record)
+        await fs.unlink(source)
       }
     }
-
     return { ok: true, journal, journalPath }
   } catch (error) {
-    // 只删除本次新建的副本；skipped 文件原本就存在于目标，不能动。
-    for (const record of journal.files) {
+    let conflict = journal.status === 'applied'
+    if (!conflict) for (const record of journal.files) {
       if (record.state !== 'copied') continue
-      await fs.unlink(path.join(plan.toRoot, record.relativePath)).catch(() => undefined)
-      record.state = 'failed'
+      try {
+        const {target} = await checkPair(journal,record)
+        await fs.unlink(target)
+        record.state = 'failed'
+      } catch { conflict = true }
     }
-    journal.status = 'rolled-back'
+    journal.status = conflict ? 'failed' : 'rolled-back'
     journal.error = error instanceof Error ? error.message : String(error)
     await writeJournal(journalPath, journal)
     return { ok: false, journal, journalPath, error: journal.error }
@@ -289,37 +351,55 @@ export interface RollbackPathMigrationResult {
 export async function rollbackPathMigration(journalPath: string): Promise<RollbackPathMigrationResult> {
   let journal: PathMigrationJournal
   try {
+    await migrationPathExists(journalPath)
     journal = JSON.parse(await fs.readFile(journalPath, 'utf8')) as PathMigrationJournal
   } catch (error) {
     return { ok: false, restored: 0, error: error instanceof Error ? error.message : String(error) }
   }
-  if (journal.schemaVersion !== 1 || !Array.isArray(journal.files)) {
+  if (!journal || journal.schemaVersion !== 1 || !Array.isArray(journal.files) ||
+      !['in-progress','applied','failed','rolled-back'].includes(journal.status)) {
+    return { ok: false, restored: 0, error: 'INVALID_JOURNAL' }
+  }
+  if (typeof journal.fromRoot !== 'string' || typeof journal.toRoot !== 'string'
+    || !path.isAbsolute(journal.fromRoot) || !path.isAbsolute(journal.toRoot)
+    || journal.fromRoot === journal.toRoot
+    || isChildPath(journal.fromRoot, journal.toRoot)
+    || isChildPath(journal.toRoot, journal.fromRoot)
+    || journal.files.some(record => !record || typeof record !== 'object'
+      || !isSafeMigrationRelativePath(record.relativePath)
+      || ((record.state === 'copied' || record.state === 'failed') && !/^[0-9a-f]{64}$/i.test(record.sha256))
+      || !['pending', 'copied', 'skipped', 'failed'].includes(record.state))) {
     return { ok: false, restored: 0, error: 'INVALID_JOURNAL' }
   }
 
+  if (journal.status === 'rolled-back') return {ok:true,restored:0}
   let restored = 0
-  for (const record of journal.files) {
-    if (record.state !== 'copied' && record.state !== 'failed') continue
-    const source = path.join(journal.fromRoot, record.relativePath)
-    const target = path.join(journal.toRoot, record.relativePath)
-    const targetExists = await fs.stat(target).then(() => true, () => false)
-    if (!targetExists) continue
-
-    const sourceExists = await fs.stat(source).then(() => true, () => false)
-    if (!sourceExists) {
-      await fs.mkdir(path.dirname(source), { recursive: true })
-      await fs.copyFile(target, source)
-      const digest = await sha256File(source)
-      if (record.sha256 && digest.sha256 !== record.sha256) {
-        return { ok: false, restored, error: `RESTORE_VERIFY_FAILED:${record.relativePath}` }
-      }
-      restored++
+  try {
+    const copies = journal.files.filter(record => record.state === 'copied')
+    for (const record of copies) {
+      const source = path.join(journal.fromRoot,record.relativePath)
+      const target = path.join(journal.toRoot,record.relativePath)
+      const present = await migrationPathExists(source)
+      if (present) await checkMigrationFile(source,record.sha256,'SOURCE_CHANGED:'+record.relativePath)
+      if (await migrationPathExists(target)) await checkMigrationFile(target,record.sha256,'TARGET_CHANGED:'+record.relativePath)
+      else if (!present) throw Error('BOTH_COPIES_MISSING:'+record.relativePath)
     }
-    await fs.unlink(target).catch(() => undefined)
+    for (const record of copies) {
+      const source = path.join(journal.fromRoot,record.relativePath)
+      const target = path.join(journal.toRoot,record.relativePath)
+      if (!await migrationPathExists(source)) {
+        await copyMigrationFile(target,source,record.sha256)
+        restored++
+      }
+      if (!await migrationPathExists(target)) continue
+      await checkPair(journal,record)
+      await fs.unlink(target)
+    }
+    journal.status = 'rolled-back'
+    journal.error = null
+    await writeJournal(journalPath, journal)
+    return { ok: true, restored }
+  } catch (error) {
+    return {ok:false,restored,error:error instanceof Error ? error.message : String(error)}
   }
-
-  journal.status = 'rolled-back'
-  journal.error = null
-  await writeJournal(journalPath, journal)
-  return { ok: true, restored }
 }

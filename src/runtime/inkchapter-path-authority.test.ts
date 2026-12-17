@@ -4,6 +4,7 @@ import {
   buildInkChapterGlobalLoadAudit,
   GLOBAL_PLUGIN_LAYOUT,
   INKCHAPTER_PLUGIN_ID,
+  isAllowedDiagnosticSidecarName,
   normalizeAuthorityPath,
   resolveDocumentDirectory,
   resolveInkChapterPathAuthority,
@@ -24,6 +25,16 @@ const base = {
 }
 
 describe('InkChapter path authority (global closure V1.1 §5-§10)', () => {
+  it('allows only the fixed diagnostic sidecars and rejects path traversal', () => {
+    expect(isAllowedDiagnosticSidecarName('inkchapter-outline-collapse-runtime.json')).toBe(true)
+    expect(isAllowedDiagnosticSidecarName('inkchapter-outline-collapse-test.json')).toBe(true)
+    expect(isAllowedDiagnosticSidecarName('inkchapter-outline-dom-dump.json')).toBe(true)
+    expect(isAllowedDiagnosticSidecarName('../outside.json')).toBe(false)
+    expect(isAllowedDiagnosticSidecarName('..\\outside.json')).toBe(false)
+    expect(isAllowedDiagnosticSidecarName('D:/outside.json')).toBe(false)
+    expect(isAllowedDiagnosticSidecarName('unregistered.json')).toBe(false)
+  })
+
   it('GP-AUTH-1: global install root is resolved from the injected user home (no hardcode)', () => {
     const a = resolveInkChapterPathAuthority(base)
     expect(a.installRootAuthority).toBe('USER_HOME_COMMUNITY_PLUGINS')

@@ -27,6 +27,7 @@
  *
  * Pure: no DOM, no host state, no filesystem.
  */
+import { sourceBlocks } from '../infrastructure/markdown-source-blocks'
 import type { DiagnosticLocation, DocumentDiagnostic } from './diagnostics-types'
 
 /**
@@ -48,7 +49,7 @@ const FIGURE_STRUCTURE_RULE_CODES: ReadonlySet<string> = new Set([
 
 // ── §11 — the literal range model ─────────────────────────
 
-export type MarkdownLiteralKind = 'inline-code' | 'fenced-code' | 'indented-code'
+export type MarkdownLiteralKind = 'inline-code' | 'fenced-code' | 'indented-code' | 'formula' | 'frontMatter' | 'html'
 
 export interface MarkdownLiteralRange {
   /** Absolute Markdown offset of the first character (inclusive). */
@@ -63,7 +64,6 @@ export const MARKDOWN_LITERAL_EXCLUSION_AUDIT = 'MARKDOWN-LITERAL-EXCLUSION-AUDI
 /** §27 — the Figure-scoped literal exclusion audit. */
 export const FIGURE_LITERAL_EXCLUSION_AUDIT = 'FIGURE-LITERAL-EXCLUSION-AUDIT'
 
-const FENCE_OPEN_RE = /^ {0,3}(`{3,}|~{3,})/
 const INDENTED_CODE_RE = /^(?: {4}|\t)/
 
 interface LineSpan {
@@ -77,14 +77,15 @@ interface LineSpan {
   blank: boolean
 }
 
-function buildLineSpans(markdown: string): LineSpan[] {
+export function buildLineSpans(markdown: string): LineSpan[] {
   const lines: LineSpan[] = []
   let start = 0
   let index = 0
   for (let i = 0; i < markdown.length; i++) {
-    if (markdown.charCodeAt(i) !== 10) continue
-    let contentEnd = i
-    if (contentEnd > start && markdown.charCodeAt(contentEnd - 1) === 13) contentEnd -= 1
+    const ch = markdown.charCodeAt(i)
+    if (ch !== 10 && ch !== 13) continue
+    const contentEnd = i
+    if (ch === 13 && markdown.charCodeAt(i + 1) === 10) i++
     const text = markdown.slice(start, contentEnd)
     lines.push({ index, start, end: i + 1, contentEnd, text, blank: text.trim() === '' })
     start = i + 1
@@ -95,28 +96,19 @@ function buildLineSpans(markdown: string): LineSpan[] {
   return lines
 }
 
-/**
- * §7 — fenced code blocks. A fence opens with 3+ backticks / tildes (≤3 leading
- * spaces) and closes with a fence of the SAME character and at least the same
- * length; an unclosed fence runs to the end of the document.
- */
-function computeFencedRanges(lines: readonly LineSpan[]): MarkdownLiteralRange[] {
-  const out: MarkdownLiteralRange[] = []
-  let open: { char: string; length: number; start: number } | null = null
-  for (const line of lines) {
-    const m = FENCE_OPEN_RE.exec(line.text)
-    if (open == null) {
-      if (!m) continue
-      open = { char: m[1][0], length: m[1].length, start: line.start }
-      continue
-    }
-    const closer = m != null && m[1][0] === open.char && m[1].length >= open.length
-    if (!closer) continue
-    out.push({ start: open.start, end: line.end, kind: 'fenced-code' })
-    open = null
+/** Use the same block boundaries as source transactions. A fence-like line
+ * with an info string is content, not a closing fence. */
+function protectedBlockRanges(lines: readonly LineSpan[]): MarkdownLiteralRange[] {
+  const ranges: MarkdownLiteralRange[] = []
+  for (const block of sourceBlocks(lines.map(line => line.text)).values()) {
+    const first = lines[block.start]
+    // Plain indentation needs paragraph/list context (handled below).
+    if (block.kind === 'code' && INDENTED_CODE_RE.test(first.text)) continue
+    const quotedIndent = /^(?: {0,3}>[ \t]?)+(?: {4}| {0,3}\t)/.test(first.text)
+    ranges.push({ start: first.start, end: lines[block.end].end,
+      kind: block.kind !== 'code' ? block.kind : quotedIndent ? 'indented-code' : 'fenced-code' })
   }
-  if (open != null) out.push({ start: open.start, end: lines[lines.length - 1]?.end ?? open.start, kind: 'fenced-code' })
-  return out
+  return ranges
 }
 
 /** True when the offset falls inside ANY of the given ranges. */
@@ -215,9 +207,9 @@ function computeInlineCodeRanges(
 export function computeMarkdownLiteralRanges(markdown: string): MarkdownLiteralRange[] {
   if (!markdown) return []
   const lines = buildLineSpans(markdown)
-  const fenced = computeFencedRanges(lines)
-  const indented = computeIndentedRanges(lines, fenced)
-  const block = [...fenced, ...indented].sort((a, b) => a.start - b.start)
+  const protectedBlocks = protectedBlockRanges(lines)
+  const indented = computeIndentedRanges(lines, protectedBlocks)
+  const block = [...protectedBlocks, ...indented].sort((a, b) => a.start - b.start)
   const inline = computeInlineCodeRanges(markdown, block)
   return [...block, ...inline].sort((a, b) => a.start - b.start)
 }
@@ -385,7 +377,7 @@ export function computeLiteralExclusionFacts(markdown: string): LiteralExclusion
       facts.excludedImageCandidateCount++
       if (kind === 'inline-code') facts.excludedImageByInlineCodeCount++
       else if (kind === 'fenced-code') facts.excludedImageByFenceCount++
-      else facts.excludedImageByIndentedCodeCount++
+      else if (kind === 'indented-code') facts.excludedImageByIndentedCodeCount++
     } else {
       facts.excludedLinkCandidateCount++
     }

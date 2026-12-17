@@ -60,6 +60,8 @@ const DEFAULT_FORMAT_LIBRARY: FormatLibrary = {
  * 用户可在设置页打开框架 Ribbon。
  */
 export const DEFAULT_UI_SETTINGS: InkChapterUiSettings = {
+  bodyTocVisible: true,
+  bodyTocNumberingEnabled: true,
   fileTreeLocateFlash: true,
   emptyWorkspaceCreate: true,
   docViewMenu: {
@@ -83,6 +85,10 @@ export function resolveUiSettings(
 ): InkChapterUiSettings {
   const menu = raw?.docViewMenu
   return {
+    bodyTocVisible:
+      typeof raw?.bodyTocVisible === 'boolean' ? raw.bodyTocVisible : DEFAULT_UI_SETTINGS.bodyTocVisible,
+    bodyTocNumberingEnabled:
+      typeof raw?.bodyTocNumberingEnabled === 'boolean' ? raw.bodyTocNumberingEnabled : DEFAULT_UI_SETTINGS.bodyTocNumberingEnabled,
     fileTreeLocateFlash:
       typeof raw?.fileTreeLocateFlash === 'boolean' ? raw.fileTreeLocateFlash : DEFAULT_UI_SETTINGS.fileTreeLocateFlash,
     emptyWorkspaceCreate:

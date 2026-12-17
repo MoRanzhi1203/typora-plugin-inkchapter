@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { describe, it, expect, beforeEach } from 'vitest'
-import { CaptionDomAdapter } from './caption-dom-adapter'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { bindTableCaptionGap, CaptionDomAdapter } from './caption-dom-adapter'
 
 function makeRoot(): HTMLElement {
   const root = document.createElement('div')
@@ -507,4 +507,31 @@ describe('CaptionDomAdapter', () => {
     adapter.reconcileCaptions([{ target, label: '表 1  实验数据', title: '实验数据', captionId: 'c1', position: 'below' as const }])
     expect(el.getAttribute('data-inkchapter-caption-target-key')).toBe(key1)
   })
+})
+
+it('keeps the native table toolbar clear of an auto caption inside the figure only during editing', () => {
+  const root = makeRoot()
+  root.innerHTML = '<figure class="table-figure"><div class="inkchapter-caption-table" data-inkchapter-caption="true">表 1</div>' +
+    '<div class="md-table-edit"></div><table><tr><td>cell</td></tr></table></figure>'
+  const figure = root.querySelector('figure')!
+  const bar = root.querySelector<HTMLElement>('.md-table-edit')!
+  const caption = root.querySelector<HTMLElement>('.inkchapter-caption-table')!
+  const gap = () => parseFloat(figure.style.getPropertyValue('--ic-table-gap')) || 0
+  Object.defineProperty(bar, 'offsetHeight', { value: 25 })
+  bar.getBoundingClientRect = () => new DOMRect(0, 214 + gap(), 400, 25)
+  caption.getBoundingClientRect = () => new DOMRect(0, 209, 400, 24)
+  vi.useFakeTimers()
+  const dispose = bindTableCaptionGap()
+  const refresh = () => { document.dispatchEvent(new Event('selectionchange')); vi.advanceTimersByTime(200) }
+  try {
+    window.getSelection()!.collapse(root.querySelector('td')!, 0)
+    refresh()
+    expect(bar.getBoundingClientRect().top).toBeGreaterThan(caption.getBoundingClientRect().bottom)
+    const settled = gap()
+    refresh()
+    expect(gap()).toBe(settled)
+    window.getSelection()!.removeAllRanges()
+    refresh()
+    expect(gap()).toBe(0)
+  } finally { dispose(); vi.useRealTimers(); root.remove() }
 })

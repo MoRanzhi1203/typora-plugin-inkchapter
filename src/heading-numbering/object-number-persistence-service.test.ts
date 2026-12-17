@@ -1,3 +1,4 @@
+import { exportNumbers } from './numbered-native-export'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { PluginSettings } from '@typora-community-plugin/core'
 import type { InkChapterSettings } from '../settings/settings-model'
@@ -39,6 +40,7 @@ interface Harness {
   markdown: () => string
   setMarkdown: (value: string) => void
   setDocumentKey: (key: string) => void
+  setFilePath: (file: string | null) => void
   fireEdit: () => void
   fireSave: () => void
   fireStructure: () => void
@@ -60,6 +62,7 @@ function createHarness(initial: string, fresh = false): Harness {
 
   let markdown = initial
   let documentKey = 'docs/doc.md'
+  let filePath: string | null = 'D:/vault/docs/doc.md'
   const writes: string[] = []
   const exported: Array<{ fileName: string; content: string }> = []
   const editListeners: Array<() => void> = []
@@ -73,7 +76,7 @@ function createHarness(initial: string, fresh = false): Harness {
     getHeadingSettings: () => headingSettings(),
     getSourceOverrideEntries: () => ({ entries: [], counterPolicy: 'skip' }),
     getObjectNumberingConfigs: () => objectConfigs(),
-    getActiveFilePath: () => 'D:/vault/docs/doc.md',
+    getActiveFilePath: () => filePath,
     reloadContentPreservingUndo: (next: string) => {
       writes.push(next)
       markdown = next
@@ -115,6 +118,7 @@ function createHarness(initial: string, fresh = false): Harness {
     markdown: () => markdown,
     setMarkdown: value => { markdown = value },
     setDocumentKey: value => { documentKey = value },
+    setFilePath: value => { filePath = value },
     fireEdit: () => { for (const listener of editListeners) listener() },
     fireSave: () => { for (const listener of saveListeners) listener() },
     fireStructure: () => { for (const listener of structureListeners) listener() },
@@ -136,6 +140,26 @@ describe('R10 object number persistence service', () => {
   })
   beforeEach(() => { vi.useFakeTimers() })
   afterEach(() => { vi.useRealTimers() })
+
+  it.each(['structure', 'document-key', 'other-vault', 'unbound'] as const)('rejects a delayed write before the switch event: %s', trigger => {
+    const h = createHarness('# Old\n## Section')
+    h.service.setSettings({ storageMode: 'source', existingCaptionPolicy: 'adopt', syncTiming: 'edit' }, 'global')
+    const enqueue = trigger === 'structure' ? h.fireStructure : h.fireEdit
+    enqueue()
+    const next = '# New\n## Next\n\n![Example](picture.png)'
+    if (trigger === 'other-vault') h.setFilePath('D:/other/docs/doc.md')
+    else if (trigger === 'unbound') h.setFilePath(null)
+    else h.setDocumentKey('another/doc.md')
+    h.setMarkdown(next)
+    vi.advanceTimersByTime(500)
+    expect(h.writes).toEqual([])
+    expect(h.markdown()).toBe(next)
+    if (trigger === 'unbound') h.setFilePath('D:/vault/docs/doc.md')
+    enqueue()
+    vi.advanceTimersByTime(500)
+    expect(h.writes).toHaveLength(1)
+    expect(h.markdown()).toContain('图 1-1')
+  })
 
   it('writes captions once and then reports UNCHANGED', () => {
     const harness = createHarness(BASE)
@@ -240,6 +264,24 @@ describe('R10 object number persistence service', () => {
     expect(content).toContain('## 1. 第一章')
     expect(content).toContain('图 1-1')
     expect(harness.markdown()).toBe(BASE)
+  })
+
+  it.each(['\r', '\n', '\r\n'])('keeps code, reference images and table columns aligned on %j through save and export', eol => {
+    const fence = ['~~~ts','one','two','~~~'].join(eol)
+    const md = ['# Book','## Body','','![Sample][asset]','',fence,'','| Name | Amount |','| :--- | ---: |','| A | 3 |','','[asset]: pic.png'].join(eol)
+    const h = createHarness(md, true)
+    const plan = exportNumbers(md, h.service.materializeNumberedMarkdown(md))
+    expect(plan.figures).toHaveLength(1)
+    expect(plan.fences.map(f => f.body)).toEqual(['one\ntwo'])
+    expect(plan.columns).toEqual([['left', 'right']])
+    expect(h.markdown()).toBe(md)
+    h.fireSave()
+    expect(h.markdown()).toContain('代码 1-1' + eol + eol + fence)
+    expect(h.markdown()).toContain('[asset]: pic.png')
+    expect(h.markdown().split(eol).join('')).not.toMatch(/[\r\n]/)
+    const saved = h.markdown()
+    h.fireSave()
+    expect(h.markdown()).toBe(saved)
   })
 
   it('keeps document overrides isolated per document', () => {

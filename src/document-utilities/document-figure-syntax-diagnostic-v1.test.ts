@@ -237,3 +237,19 @@ describe('结构上下文与修复后二次检测', () => {
     }
   })
 })
+
+describe('stale image diagnostics', () => {
+ it.each([
+ [FIGURE_IN_HEADING_CODE, '## A ![甲](a.png)'],
+ [FIGURE_UNCLOSED_DESTINATION_CODE, '![甲](a.png'],
+ ])('does not repair a replacement or a moved target: %s', (code, original) => {
+ const row = ofCode(original, code)[0]
+ const fixer = createDefaultDiagnosticFixRegistry().get(code)!
+ expect(fixer.build(row, fixCtx(original)).patches).toHaveLength(1)
+ for (const changed of [original.replace('甲', '乙'), original.replace('a.png', 'other.png'), '正文\n\n' + original]) {
+ const plan = fixer.build(row, fixCtx(changed))
+ expect(plan.blockers?.[0].code).toBe('STALE_DIAGNOSTIC')
+ expect(plan.patches).toBeUndefined()
+ }
+ })
+})

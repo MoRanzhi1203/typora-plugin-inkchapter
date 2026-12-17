@@ -4,8 +4,9 @@
  * Diagnostic Locator (DIAG-8).
  */
 import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { buildHeadingBadgePresentation, HeadingBadgeInteractionController } from './document-heading-badge-controller-v1'
 import { DocumentUtilityOverlayHost, UTILITY_UI_ROOT_ATTR, UTILITY_UI_ROOT_VALUE, classifyNavigatorPositionDrift, type NavigatorDriftInput, decideNavigatorPresentation, applyNavigatorStabilization, type NavigatorStabilizationResult, computeOverlayGeometry, computeNavigatorPlacementCandidate, MIN_NAVIGATOR_GUTTER_PX, NAVIGATOR_VISUAL_WIDTH_PX, auditNavigatorIconVisibility, computeNavigatorEdgeInsetCandidate, auditNavigatorMonotonicVisibility } from './document-utility-overlay-host'
-import type { DocumentDiagnosticsProviders } from './document-diagnostics-authority'
+import { fakeProviders } from '../../test/fixtures/diagnostic-providers'
 import type { DocumentUtilitiesContext } from './document-utilities-context'
 import { DocumentDiagnosticLocator, DIAGNOSTIC_HIGHLIGHT_CLASS } from './document-diagnostic-locator'
 import type { DocumentDiagnosticsSnapshot } from './diagnostics-types'
@@ -26,19 +27,6 @@ function fakeContext(overrides: Partial<DocumentUtilitiesContext['authority']> =
   }
 }
 
-function fakeProviders(): DocumentDiagnosticsProviders {
-  return {
-    getFormulaVisibleTagTokens: () => [],
-    getFigureName: () => null,
-    getTableName: () => null,
-    getCodeName: () => null,
-    getCodeLanguage: () => null,
-    resolveImageLocalPath: () => ({ localPath: null }),
-    isLinkTargetMissing: () => false,
-    getHeadingIdentity: () => null,
-    parseLocalLinkTargets: () => [],
-  }
-}
 
 let host: DocumentUtilityOverlayHost | null = null
 
@@ -133,6 +121,11 @@ describe('UI-OVERLAY-4 drawer open/close does not touch document content', () =>
 })
 
 describe('UI-OVERLAY document hub lock + per-document state', () => {
+  it('fails closed when the lock authority has not been initialized', () => {
+    const uninitialized = Object.create(DocumentUtilityOverlayHost.prototype) as DocumentUtilityOverlayHost
+    expect(uninitialized.isSourceLocked()).toBe(true)
+  })
+
   it('the hub lock action toggles the status square lock frame', () => {
     const write = document.createElement('div')
     write.id = 'write'
@@ -723,3 +716,31 @@ describe('NAV-EDITOR visible-editor containment gates', () => {
   })
 })
 
+
+it('refreshes the hidden diagnostic IDs behind an unchanged +N without replacing the focused badge', () => {
+  const layer = document.createElement('div')
+  layer.innerHTML = '<div class="inkchapter-heading-diagnostic-marker" data-ink-stable-identity="h1"><div class="inkchapter-heading-diagnostic-reason"></div></div>'
+  document.body.append(layer)
+  const chip = layer.querySelector<HTMLElement>('.inkchapter-heading-diagnostic-reason')!
+  const host = Object.create(DocumentUtilityOverlayHost.prototype) as DocumentUtilityOverlayHost
+  const locate = vi.fn()
+  const controller = new HeadingBadgeInteractionController({openAndLocateFirst: locate,
+    openAndLocate: vi.fn(), paintGroupFocus: vi.fn(), clearGroupFocusPaint: vi.fn(), isDisposed: () => false})
+  const paint = (id: string) => host['syncHeadingReasonChipItems'](chip, buildHeadingBadgePresentation({
+    headingText: '实验', line: 4, diagnostics: [
+      { id:'gap', code:'HEADING_LEVEL_GAP', severity:'error' },
+      { id:'missing', code:'HEADING_NUMBER_MISSING', severity:'warning' },
+      { id, code:'HEADING_DUPLICATE_TEXT', severity:'warning' },
+    ],
+  }).reasonItems)
+  try {
+    controller.bind(layer)
+    paint('old')
+    const summary = chip.querySelector<HTMLElement>('[data-ink-badge-kind="summary"]')!
+    summary.focus()
+    paint('new')
+    expect(document.activeElement).toBe(summary)
+    summary.click()
+    expect(locate).toHaveBeenCalledWith(['gap', 'missing', 'new'], 'h1')
+  } finally { controller.dispose(); layer.remove() }
+})

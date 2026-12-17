@@ -27,6 +27,10 @@ export interface DocViewMenuItemSettings {
  * 这些开关只控制墨章自己的增强：原生 Typora 的文件树 / 大纲 DOM 与状态永不被改写。
  */
 export interface InkChapterUiSettings {
+  /** Show Typora's rendered body `[TOC]` blocks; source and outline are independent. */
+  bodyTocVisible: boolean
+  /** Add the existing heading-number projections to native TOC links. */
+  bodyTocNumberingEnabled: boolean
   /** 文件树定位：定位成功后在目标节点上闪一下高亮（只加临时类，不改原生状态）。 */
   fileTreeLocateFlash: boolean
   /** 空工作区：在空白编辑区双击创建并打开一个 .md。 */

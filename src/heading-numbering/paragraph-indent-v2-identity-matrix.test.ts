@@ -194,17 +194,16 @@ describe('IND-068 乱序 / 剪切粘贴：文本身份优先，绝不落到空�
 })
 
 describe('IND-072 同文不同 documentKey：sidecar 严格隔离', () => {
-  const VAULT = (() => {
-    const dir = path.join(os.tmpdir(), `inkchapter-matrix-${Date.now()}`)
-    fs.mkdirSync(path.join(dir, '.typora', 'inkchapter', 'paragraph-layout'), { recursive: true })
-    return dir
-  })()
+  let root: string
 
-  beforeEach(() => setVaultRootForTesting(VAULT))
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'inkchapter-matrix-'))
+    setVaultRootForTesting(root)
+  })
 
   afterEach(() => {
-    const dir = path.join(VAULT, '.typora', 'inkchapter', 'paragraph-layout')
-    for (const f of fs.readdirSync(dir)) fs.unlinkSync(path.join(dir, f))
+    setVaultRootForTesting('')
+    fs.rmSync(root, { recursive: true, force: true })
   })
 
   it('两个文档同文互不影响', () => {
@@ -282,17 +281,16 @@ describe('IND-080 30 次交替拆分/合并不发生语义漂移', () => {
 })
 
 describe('IND-085 / IND-086 重开与重命名', () => {
-  const VAULT = (() => {
-    const dir = path.join(os.tmpdir(), `inkchapter-matrix2-${Date.now()}`)
-    fs.mkdirSync(path.join(dir, '.typora', 'inkchapter', 'paragraph-layout'), { recursive: true })
-    return dir
-  })()
+  let vault: string
 
-  beforeEach(() => setVaultRootForTesting(VAULT))
+  beforeEach(() => {
+    vault = fs.mkdtempSync(path.join(os.tmpdir(), 'inkchapter-reopen-'))
+    setVaultRootForTesting(vault)
+  })
 
   afterEach(() => {
-    const dir = path.join(VAULT, '.typora', 'inkchapter', 'paragraph-layout')
-    for (const f of fs.readdirSync(dir)) fs.unlinkSync(path.join(dir, f))
+    setVaultRootForTesting('')
+    fs.rmSync(vault, { recursive: true, force: true })
   })
 
   it('IND-085 结构编辑后重开：按文本重新定位到正确段落', () => {
@@ -367,5 +365,156 @@ describe('IND-026 / IND-031 / IND-047 目标唯一性与命令幂等', () => {
     }
     expect(seen.size).toBe(1)
     expect([...seen][0]).toBe('1|1|1')
+  })
+})
+
+describe('paragraph layout file ownership', () => {
+  it('isolates nested and flat document keys and preserves a pre-existing staging file', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'layout-owner-'))
+    setVaultRootForTesting(root)
+    try {
+      const nested = 'a/b.md'
+      const flat = 'a_b.md'
+      const dir = path.join(root, '.typora', 'inkchapter', 'paragraph-layout')
+      const first = [{ id: 'a', mode: 'force-flush' as const, anchor: { lastKnownOrdinal: 0 } }]
+      const second = [{ id: 'b', mode: 'force-indent' as const, anchor: { lastKnownOrdinal: 0 } }]
+      saveParagraphLayout(nested, path.join(root, nested), first)
+      expect.soft(loadParagraphLayout(flat)).toBeNull()
+      const staging = path.join(dir, flat + '.json.tmp')
+      fs.writeFileSync(staging, 'other operation', { flag: 'wx' })
+      saveParagraphLayout(flat, path.join(root, flat), second)
+      expect.soft(loadParagraphLayout(nested)?.paragraphOverrides).toEqual(first)
+      expect.soft(loadParagraphLayout(flat)?.paragraphOverrides).toEqual(second)
+      expect.soft(fs.existsSync(staging) && fs.readFileSync(staging, 'utf8')).toBe('other operation')
+    } finally {
+      setVaultRootForTesting('')
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('reads only the owner of a flattened legacy file and never rewrites it', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'layout-legacy-'))
+    setVaultRootForTesting(root)
+    try {
+      const dir = path.join(root, '.typora', 'inkchapter', 'paragraph-layout')
+      fs.mkdirSync(dir, { recursive: true })
+      const file = path.join(dir, 'a_b.md.json')
+      const source = JSON.stringify({ schemaVersion: 1, documentPath: path.join(root, 'a/b.md'), paragraphOverrides: [] })
+      fs.writeFileSync(file, source, { flag: 'wx' })
+      expect(loadParagraphLayout('a_b.md')).toBeNull()
+      expect(loadParagraphLayout('a/b.md')?.documentPath).toBe(path.join(root, 'a/b.md'))
+      expect(saveParagraphLayout('a_b.md', path.join(root, 'a_b.md'), [])).toBe(true)
+      expect(saveParagraphLayout('a_b.md', path.join(root, 'a/b.md'), [])).toBe(false)
+      expect(fs.readFileSync(file, 'utf8')).toBe(source)
+      const owner = path.join(dir, 'by-key')
+      const dest = path.join(owner, fs.readdirSync(owner)[0])
+      fs.writeFileSync(dest, 'broken data')
+      expect(saveParagraphLayout('a_b.md', path.join(root, 'a_b.md'), [])).toBe(false)
+      expect(fs.readFileSync(dest, 'utf8')).toBe('broken data')
+      expect(loadParagraphLayout('a_b.md')).toBeNull()
+    } finally {
+      setVaultRootForTesting('')
+      fs.rmSync(root, { recursive: true, force: true })
+    }
+  })
+})
+
+it('retains legacy indent markers if the sidecar cannot be saved', async () => {
+  const { HeadingNumberingService } = await import('./heading-numbering-service')
+  const vault = fs.mkdtempSync(path.join(os.tmpdir(), 'layout-migrate-'))
+  setVaultRootForTesting(vault)
+  try {
+    const dir = path.join(vault, '.typora', 'inkchapter', 'paragraph-layout')
+    fs.mkdirSync(dir, { recursive: true })
+    const blocked = path.join(dir, 'by-key')
+    fs.writeFileSync(blocked, 'existing file', { flag: 'wx' })
+    const source = '<!-- inkchapter:paragraph-indent=2 -->text'
+    const writes: string[] = []
+    const service = Object.create(HeadingNumberingService.prototype)
+    service.ctx = {
+      vaultRoot: vault, getActiveFilePath: () => path.join(vault, 'doc.md'),
+      getMarkdown: () => source, prepareIndentMigration: () => (md: string) => { writes.push(md); return 'verified' },
+    }
+    service.documentContext = { persistenceReady: true, scopeId: 'doc.md', persistenceKey: 'doc.md' }
+    service.inMemoryOverrides = new Map()
+    let detect = true
+    service.adapter = { detectEditorRoot: () => detect ? root : null }
+    service.canonicalRegistry = { registerPersistedHistorical: () => {} }
+    service.reconstructParagraphOverridesFromSidecar()
+    expect(writes).toEqual([])
+    expect(fs.readFileSync(blocked, 'utf8')).toBe('existing file')
+    fs.unlinkSync(blocked)
+    service.ctx.prepareIndentMigration = undefined
+    service.reconstructParagraphOverridesFromSidecar()
+    expect(loadParagraphLayout('doc.md')).toBeNull()
+    service.ctx.prepareIndentMigration = () => () => 'unchanged'
+    service.reconstructParagraphOverridesFromSidecar()
+    expect(loadParagraphLayout('doc.md')).toBeNull()
+    service.ctx.prepareIndentMigration = () => (md: string) => { writes.push(md); detect = false; return 'verified' }
+    service.reconstructParagraphOverridesFromSidecar()
+    expect(writes).toEqual(['text'])
+    expect(service.inMemoryOverrides.get('doc.md')).toEqual(loadParagraphLayout('doc.md')?.paragraphOverrides)
+    expect(loadParagraphLayout('doc.md')?.paragraphOverrides).toHaveLength(1)
+  } finally {
+    setVaultRootForTesting('')
+    fs.rmSync(vault, { recursive: true, force: true })
+  }
+})
+
+describe('delayed paragraph sidecar ownership', () => {
+  it.each(['timer', 'flush', 'new-request', 'same-document', 'external-create', 'external-requeue', 'external-replace', 'reopened'])('uses only its own live anchors: %s', async scenario => {
+    const { HeadingNumberingService } = await import('./heading-numbering-service')
+    const vault = fs.mkdtempSync(path.join(os.tmpdir(), 'layout-switch-'))
+    setVaultRootForTesting(vault)
+    const service = Object.create(HeadingNumberingService.prototype)
+    const editor = document.createElement('main')
+    editor.innerHTML = '<p>before</p><p>current text</p>'
+    document.body.appendChild(editor)
+    let active = 'a.md'
+    try {
+      service.ctx = { vaultRoot: vault, getActiveFilePath: () => path.join(vault, active) }
+      service.documentContext = { persistenceReady: true, scopeId: active, persistenceKey: active }
+      service.canonicalRegistry = { getRuntimeMeta: () => ({ state: 'CURRENT_LIVE', currentElement: editor.lastElementChild }) }
+      service.adapter = { detectEditorRoot: () => editor }
+      service.sidecarGeneration = 0
+      service.sidecarWriteTimer = null
+      service.inMemoryOverrides = new Map()
+      const original = [{ id: 'old', mode: 'force-indent', anchor: { lastKnownOrdinal: 0, textHash: 'original' } }]
+      if (scenario === 'external-replace') expect(saveParagraphLayout(active, path.join(vault, active), [])).toBe(true)
+      service.scheduleSidecarWrite(active, path.join(vault, active), original)
+      if (scenario === 'reopened') {
+        service.documentContext = { ...service.documentContext }
+        service.scheduleSidecarWrite(active, path.join(vault, active), [])
+        expect(loadParagraphLayout(active)?.paragraphOverrides).toEqual(original)
+        service.flushSidecarWrite()
+        expect(loadParagraphLayout(active)?.paragraphOverrides).toEqual([])
+        return
+      }
+      if (scenario.startsWith('external-')) {
+        const newer = [{ ...original[0], id: 'newer', mode: 'force-flush' as const }]
+        expect(saveParagraphLayout(active, path.join(vault, active), newer)).toBe(true)
+        if (scenario === 'external-requeue') service.scheduleSidecarWrite(active, path.join(vault, active), [])
+        service.flushSidecarWrite()
+        expect(loadParagraphLayout(active)?.paragraphOverrides).toEqual(newer)
+        return
+      }
+      if (scenario !== 'same-document') {
+        active = 'b.md'
+        service.documentContext = { persistenceReady: true, scopeId: active, persistenceKey: active }
+      }
+      if (scenario === 'new-request') service.scheduleSidecarWrite(active, path.join(vault, active), [])
+      if (scenario === 'timer') await new Promise(resolve => setTimeout(resolve, 260))
+      else service.flushSidecarWrite()
+      const stored = loadParagraphLayout('a.md')?.paragraphOverrides
+      if (scenario === 'same-document') expect(stored?.[0].anchor.lastKnownOrdinal).toBe(1)
+      else expect(stored).toEqual(original)
+      if (scenario === 'new-request') expect(loadParagraphLayout('b.md')?.paragraphOverrides).toEqual([])
+      else expect(loadParagraphLayout('b.md')).toBeNull()
+    } finally {
+      clearTimeout(service.sidecarWriteTimer)
+      editor.remove()
+      setVaultRootForTesting('')
+      fs.rmSync(vault, { recursive: true, force: true })
+    }
   })
 })

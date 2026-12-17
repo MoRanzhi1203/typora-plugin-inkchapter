@@ -9,7 +9,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { DocumentUtilityOverlayHost } from './document-utility-overlay-host'
 import { RENDERED_BLANK_ROW_FRAGMENT_CLASS } from './document-diagnostic-block-gap-visual-v1'
-import type { DocumentDiagnosticsProviders } from './document-diagnostics-authority'
+import { fakeProviders } from '../../test/fixtures/diagnostic-providers'
 import type { DocumentUtilitiesContext } from './document-utilities-context'
 import type { DocumentDiagnosticsSnapshot } from './diagnostics-types'
 
@@ -41,19 +41,6 @@ function fakeContext(): DocumentUtilitiesContext {
       getCaptionDuplicateNames: () => [],
     },
     hasActiveDocument: () => true,
-  }
-}
-function fakeProviders(): DocumentDiagnosticsProviders {
-  return {
-    getFormulaVisibleTagTokens: () => [],
-    getFigureName: () => null,
-    getTableName: () => null,
-    getCodeName: () => null,
-    getCodeLanguage: () => null,
-    resolveImageLocalPath: () => ({ localPath: null }),
-    isLinkTargetMissing: () => false,
-    getHeadingIdentity: () => null,
-    parseLocalLinkTargets: () => [],
   }
 }
 

@@ -106,7 +106,6 @@ export function buildFixPanel(state: FixPanelState, handlers: FixPanelHandlers):
     input.placeholder = state.placeholder ?? ''
     input.setAttribute('aria-label', state.label)
     if (state.error) input.setAttribute('aria-invalid', 'true')
-    input.addEventListener('input', () => handlers.onInput?.(input.value))
     input.addEventListener('keydown', (event) => {
       if (event.key !== 'Enter') return
       event.preventDefault()
@@ -142,6 +141,10 @@ export function buildFixPanel(state: FixPanelState, handlers: FixPanelHandlers):
     confirm.className = 'inkchapter-doc-expand__button is-primary'
     confirm.textContent = '预览修复'
     confirm.disabled = state.value.trim() === ''
+    input.addEventListener('input', () => {
+      confirm.disabled = input.value.trim() === ''
+      handlers.onInput?.(input.value)
+    })
     confirm.addEventListener('click', () => handlers.onConfirm(input.value))
     actions.append(cancel, confirm)
     root.appendChild(actions)

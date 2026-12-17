@@ -6,6 +6,21 @@ import { describe, it, expect } from 'vitest'
 import { lookupFenceSource, parseFencedCodeBlocks } from './content-block-toolbar-code-source'
 
 describe('CONTENT-TOOLBAR-CODE-SOURCE parse', () => {
+  it('keeps quoted blank lines, variable marker spacing and literal greater-than signs inside one fence', () => {
+    const md = ['> > ~~~', '>>a', '> >', '>> > b', '>>~~~', '', '~~~', 'outside', '~~~'].join('\r\n')
+    const blocks = parseFencedCodeBlocks(md)
+    expect(blocks.map(b => [b.text, b.closed, b.nested])).toEqual([
+      ['a\n\n> b', true, true], ['outside', true, false],
+    ])
+  })
+
+  it('retains the container indent for a fence following a list item', () => {
+    const md = ['1. item', '', '    ~~~', '   x', '     y', '    ~~~', '', '~~~', 'outside', '~~~'].join('\n')
+    expect(parseFencedCodeBlocks(md).map(b => [b.text, b.closed, b.nested])).toEqual([
+      ['x\n y', true, true], ['outside', true, false],
+    ])
+  })
+
   it('extracts source text without fences and info string', () => {
     const md = ['```js', 'const a = 1', '  return a', '```'].join('\n')
     const [block] = parseFencedCodeBlocks(md)
@@ -73,6 +88,24 @@ describe('CONTENT-TOOLBAR-CODE-SOURCE parse', () => {
     const md = '```\r\na\nb\r\n```\r\n'
     const [block] = parseFencedCodeBlocks(md)
     expect(block.text).toBe('a\nb')
+    expect(block.rawText).toBe('a\nb\r\n')
+  })
+
+  it('keeps nested fences in DOM order and excludes fence examples inside protected blocks', () => {
+    const markdown = [
+      '---', '~~~', 'metadata', '~~~', '---', '<pre>', '~~~', 'example', '~~~', '</pre>',
+      '$$', '~~~', 'math', '~~~', '$$', '<!--', '~~~', 'comment', '~~~', '-->',
+      '> ~~~js', '>   quoted', '> ~~~', '- ~~~py', '  list', '  ~~~', '~~~', 'plain', '~~~',
+    ].join('\n')
+    const blocks = parseFencedCodeBlocks(markdown)
+    expect(blocks.map(b => [b.info, b.text, b.lineStart])).toEqual([
+      ['js', '  quoted', 20], ['py', 'list', 23], ['', 'plain', 26],
+    ])
+    expect(lookupFenceSource(markdown, 1).text).toBe('list')
+  })
+
+  it('does not shift raw code lines after a lone CR in a mixed document', () => {
+    const [block] = parseFencedCodeBlocks('lead\r~~~\r\na\nb\r\n~~~')
     expect(block.rawText).toBe('a\nb\r\n')
   })
 

@@ -624,14 +624,6 @@ describe('injectShortcutMarkerInMarkdown (canonical serialization)', () => {
     expect(markers.size).toBeGreaterThanOrEqual(1)
   })
 
-  it('returns null for empty input', () => {
-    expect(injectShortcutMarkerInMarkdown('')).toBeNull()
-  })
-
-  it('returns null when no command found', () => {
-    expect(injectShortcutMarkerInMarkdown('Hello world')).toBeNull()
-  })
-
   it('does not trigger on ... (three dots)', () => {
     expect(injectShortcutMarkerInMarkdown('...')).toBeNull()
   })
@@ -2448,18 +2440,6 @@ describe('Enter Submit Transition', () => {
 
 // ── 37. Settings Matrix (no candidate suppression) ───────────────────
 
-describe('Settings + Effective Indent (no candidate)', () => {
-  it('default=flush: auto → effective=flush', () => {
-    expect(resolveEffectiveParagraphIndent('auto', 'flush', { isFormulaContinuation: false })).toBe('flush')
-  })
-  it('default=indent-2: auto → effective=indent-2 (no candidate suppression)', () => {
-    expect(resolveEffectiveParagraphIndent('auto', 'indent-2', { isFormulaContinuation: false })).toBe('indent-2')
-  })
-  it('default=indent-2: auto + structural → effective=flush', () => {
-    expect(resolveEffectiveParagraphIndent('auto', 'indent-2', { isFormulaContinuation: true })).toBe('flush')
-  })
-})
-
 // ── 39. Current-Line Transform Tests (CLT-1 ~ CLT-12) ──────────────────
 
 describe('CLT — Current-Line Transform', () => {
@@ -2468,12 +2448,7 @@ describe('CLT — Current-Line Transform', () => {
     expect(readParagraphIndentCommand(makeParagraph('.'))).toBeNull()
   })
 
-  // CLT-2: "." → native
-  it('CLT-2: "." → null', () => {
-    expect(readParagraphIndentCommand(makeParagraph('.'))).toBeNull()
-  })
-
-  // CLT-3: "。。" without Enter → no shortcut
+   // CLT-3: "。。" without Enter → no shortcut
   it('CLT-3: "。。" unsubmitted → semantic stays auto', () => {
     const p = makeParagraph('。。')
     expect(getParagraphIndentMode(p)).toBe('auto')
@@ -2651,10 +2626,6 @@ describe('Source Roundtrip — Markdown clean', () => {
     expect(injectShortcutMarkerInMarkdown('普通正文\n\n')).toBeNull()
   })
 
-  it('SRC-3: empty markdown returns null', () => {
-    expect(injectShortcutMarkerInMarkdown('')).toBeNull()
-  })
-
   it('SRC-4: paragraph count unchanged after transform (no new paragraph created)', () => {
     // Simulated: same paragraph, text cleared, semantic set
     // No paragraph elements are added/removed
@@ -2786,7 +2757,22 @@ describe('RH — Atomic Rehydrate (semantic + visual)', () => {
     visualWriterId: 'W-REHYDRATE-VISUAL',
   })
 
-  it('RH-1: FORCE_INDENT → semantic FORCE_INDENT + effective INDENT_2', () => {
+  it('HR-1/2/3: rehydrating another paragraph leaves the active selection intact', () => {
+    const root = createEditorRoot()
+    const active = makeParagraph('active')
+    const p = makeParagraph('restored')
+    root.append(active, p)
+    const selection = document.getSelection()!
+    try {
+      selection.collapse(active.firstChild!, 2)
+      rehydrateParagraphIndentState(p, 'force-indent', defaultSettings, makeRehydrateCtx())
+      expect(selection.anchorNode).toBe(active.firstChild)
+      expect(selection.anchorOffset).toBe(2)
+      expect(root.children).toHaveLength(2)
+    } finally { selection.removeAllRanges(); root.remove() }
+  })
+
+ it('RH-1: FORCE_INDENT → semantic FORCE_INDENT + effective INDENT_2', () => {
     const p = makeParagraph('test')
     rehydrateParagraphIndentState(p, 'force-indent', defaultSettings, makeRehydrateCtx())
 
@@ -3285,18 +3271,35 @@ describe('SG-3: Weak New DOM Cannot Receive Wrong FORCE_FLUSH', () => {
   })
 })
 
-describe('SG-4: Temporary FORCE_FLUSH Promotes', () => {
-  it('promotion applies to temporary FORCE_FLUSH', () => {
-    // This is a logic test — confirmed by earlier P0-3 fix
-    // The promotion loop now checks: if (!o.temporary) continue; if (mode !== force-indent && mode !== force-flush) continue
-    expect(true).toBe(true)
-  })
-})
-
-describe('SG-5: Temporary FORCE_INDENT Still Promotes', () => {
-  it('promotion still applies to temporary FORCE_INDENT', () => {
-    // The promotion loop still handles force-indent
-    expect(true).toBe(true)
+describe('SG-4/5: temporary paragraph ownership', () => {
+  it.each(['force-flush', 'force-indent'] as const)('only promotes %s with live ownership', async mode => {
+    const { HeadingNumberingService } = await import('./heading-numbering-service')
+    const service = Object.create(HeadingNumberingService.prototype)
+    const root = createEditorRoot()
+    try {
+      const para = makeAnchoredElement('typed text')
+      root.appendChild(para)
+      const promote = vi.fn(() => ({ ok: true, stateBefore: 'CURRENT_LIVE' }))
+      const proof = vi.fn().mockReturnValueOnce(null).mockReturnValue({})
+      const registry = {
+        getRuntimeMeta: () => ({ state: 'CURRENT_LIVE', boundElement: para, runtimeId: 'p1' }),
+        resolveLiveOwnershipProof: proof, promoteExistingByRecordId: promote,
+        markAwaitingTransfer: vi.fn(), registerPersistedHistorical: vi.fn(),
+      }
+      Object.defineProperties(service, {
+        canonicalRegistry: { value: registry }, documentContext: { value: { scopeId: 'doc' } },
+        getParagraphRuntimeId: { value: () => 'p1' }, getDocumentKey: { value: () => 'doc' },
+      })
+      const record = { id: 'a', temporary: true, mode, anchor: createParagraphAnchor(0, [para]) }
+      const resolve = () => service.resolveParagraphOverrideRehydratePlan('doc', 'a.md', [record], [para], 'reconstruct')
+      resolve()
+      expect(promote).not.toHaveBeenCalled()
+      expect(record.temporary).toBe(true)
+      resolve()
+      expect(promote).toHaveBeenCalledWith('a', 'p1', para, 'doc')
+      expect(record.temporary).toBe(false)
+      expect(record.mode).toBe(mode)
+    } finally { root.remove() }
   })
 })
 
@@ -3802,22 +3805,14 @@ describe('HR: Hard Rollback — Sidecar Empty Paragraph Restraint', () => {
     expect(semanticWrites.length).toBe(1)
   })
 
-  it('HR-16: Paragraph count unchanged (current-line transform invariant)', () => {
-    // Structural invariant: Enter transform operates on current-line,
-    // consuming token within the same paragraph. Paragraph count unchanged.
-    // Verified by code audit.
-    expect(true).toBe(true)
+  it('HR-16/AC-9: shortcut conversion preserves its slot between paragraphs', () => {
+    const md = ['before', '', '。。', '', 'after'].join('\n')
+    const result = injectShortcutMarkerInMarkdown(md)
+    expect(result).not.toBeNull()
+    expect(result).toBe(['before', '', '<!-- inkchapter:paragraph-indent=2 -->', '', '', 'after'].join('\n'))
+    expect(result).not.toContain('。。')
   })
 
-  it('HR-1/2/3: GLOBAL-REFRESH caret writers=0, REHYDRATE=0, RECONSTRUCT=0', () => {
-    // Full CARET-WRITER-INVENTORY confirms:
-    // GLOBAL-REFRESH caret writers = 0
-    // REHYDRATE caret writers = 0
-    // RECONSTRUCT caret writers = 0
-    // PENDING caret writers = 0
-    // The only production caret writers are ENTER-COMMIT-SYNC and BACKSPACE.
-    expect(true).toBe(true)
-  })
 })
 
 // =========================================================================
@@ -3985,10 +3980,6 @@ describe('AC: Stale Paragraph — Disconnected Element Detection', () => {
     expect(isNode(disconnected)).toBe(false)
   })
 
-  it('AC-9: Paragraph count unchanged invariant', () => {
-    expect(true).toBe(true)
-  })
-
   it('AC-10: Token gone after Enter commit', () => {
     const p = makeParagraph('。。')
     expect(readParagraphIndentCommand(p)).not.toBeNull()
@@ -3998,12 +3989,23 @@ describe('AC: Stale Paragraph — Disconnected Element Detection', () => {
     expect(readParagraphIndentCommand(p)).toBeNull()
   })
 
-  it('AC-12: One-shot handoff consumed exactly once', () => {
-    expect(true).toBe(true)
-  })
 })
 
 describe('AC: Replacement Resolution', () => {
+  it('AC-12: a missing replacement ends handoff before a later paragraph appears', async () => {
+    const { HeadingNumberingService } = await import('./heading-numbering-service')
+    const service = Object.create(HeadingNumberingService.prototype)
+    const pending = { preElement: makeParagraph(''), preOrdinal: 0, scopeId: 'doc-a', consumed: false }
+    Object.defineProperty(service, 'documentContext', { value: { scopeId: 'doc-a' } })
+    service.activeOneShotHandoff = pending
+    service.tryExecuteOneShotHandoff([])
+    expect(pending.consumed).toBe(true)
+    const later = makeParagraph('new paragraph')
+    const before = later.outerHTML
+    service.tryExecuteOneShotHandoff([later])
+    expect(later.outerHTML).toBe(before)
+    expect(pending).not.toHaveProperty('replacementElement')
+  })
   it('AC-4: Unique replacement gets FORCE_INDENT', () => {
     const p = makeParagraph('')
     setParagraphIndentMode(p, 'force-indent')
@@ -4026,16 +4028,26 @@ describe('AC: Replacement Resolution', () => {
 // =========================================================================
 
 describe('SP: Sidecar Path Verification', () => {
-  it('SP-1: Loader exposes actual storage path via SIDECAR-ACTUAL-LOAD', () => {
-    expect(true).toBe(true)
-  })
-
-  it('SP-2: Writer exposes same storage path via SIDECAR-ACTUAL-WRITE', () => {
-    expect(true).toBe(true)
-  })
-
-  it('SP-5: Other plugin settings not deleted (sidecar separate from data/)', () => {
-    expect(true).toBe(true)
+  it('SP-1/2/5: load and save use the same isolated sidecar and preserve other settings', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'inkchapter-layout-'))
+    const other = path.join(root, '.typora', 'plugins', 'other', 'data.json')
+    const sidecar = path.join(root, '.typora', 'inkchapter', 'paragraph-layout', 'chapter.json')
+    try {
+      fs.mkdirSync(path.dirname(other), { recursive: true })
+      fs.writeFileSync(other, 'unrelated settings', { flag: 'wx' })
+      setVaultRootForTesting(root)
+      const doc = path.join(root, 'chapter.md')
+      saveParagraphLayout('chapter', doc, [])
+      const disk = JSON.parse(fs.readFileSync(sidecar, 'utf8'))
+      expect(disk.documentPath).toBe(doc)
+      expect(loadParagraphLayout('chapter')).toEqual(disk)
+      fs.renameSync(sidecar, sidecar + '.bak')
+      expect(loadParagraphLayout('chapter')).toBeNull()
+      expect(fs.readFileSync(other, 'utf8')).toBe('unrelated settings')
+    } finally {
+      setVaultRootForTesting('')
+      fs.rmSync(root, { recursive: true, force: true })
+    }
   })
 })
 

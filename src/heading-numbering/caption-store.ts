@@ -14,7 +14,7 @@
 
 import * as fs from 'fs'
 import * as path from 'path'
-import { emitRuntimeAudit } from '../runtime/forensic-log-sink'
+import { emitRuntimeAudit } from '../core/forensic-log-sink'
 import type { CaptionRecord } from './caption-system'
 
 // ── Schema ─────────────────────────────────────────────────────────────

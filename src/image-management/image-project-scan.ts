@@ -9,6 +9,8 @@
  */
 
 import * as fs from 'fs/promises'
+import { createHash } from 'crypto'
+import { migrationPathExists } from './image-path-migration'
 import * as path from 'path'
 import {
   parseMarkdownImageReferences,
@@ -18,6 +20,12 @@ import { guessMimeType, sha256File } from './image-asset-index'
 
 const DEFAULT_IGNORED_DIRECTORIES = new Set(['.git', 'node_modules', '.inkchapter', 'dist', '.typora'])
 const MAX_DOCUMENT_BYTES = 5 * 1024 * 1024
+
+/** A portable copy must round-trip every source byte, including a UTF-8 BOM. */
+export function decodeProjectMarkdown(bytes: Uint8Array): string {
+  if (bytes.includes(0)) throw Error('UNSUPPORTED_MARKDOWN_ENCODING')
+  return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+}
 
 export interface ProjectDocumentScan {
   absolutePath: string
@@ -67,6 +75,8 @@ export interface ProjectScanReport {
 export interface ScanProjectImagesInput {
   projectRoot: string
   assetRoot: string
+  /** Also inspect alternate Markdown suffixes before deletion; never expand the rewrite plan. */
+  checkRemovalReferences?: boolean
   maxDocuments?: number
   maxAssets?: number
 }
@@ -92,13 +102,14 @@ async function listFiles(
     try {
       entries = await fs.readdir(current.dir, { withFileTypes: true })
     } catch {
+      truncated = true
       continue
     }
     for (const entry of entries) {
       const full = path.join(current.dir, entry.name)
       if (entry.isSymbolicLink()) continue
       if (entry.isDirectory()) {
-        if (current.depth >= 24) continue
+        if (current.depth >= 24) { truncated = true; continue }
         if (DEFAULT_IGNORED_DIRECTORIES.has(entry.name)) continue
         if (options.onSkipDirectory?.(entry.name)) continue
         stack.push({ dir: full, depth: current.depth + 1 })
@@ -106,11 +117,11 @@ async function listFiles(
       }
       if (!entry.isFile()) continue
       if (options.extensions && !options.extensions.has(path.extname(entry.name).toLowerCase())) continue
-      files.push(full)
-      if (files.length > options.maxFiles) {
+      if (files.length >= options.maxFiles) {
         truncated = true
         return { files, truncated }
       }
+      files.push(full)
     }
   }
   return { files, truncated }
@@ -124,16 +135,26 @@ export async function scanProjectImages(input: ScanProjectImagesInput): Promise<
   const maxDocuments = input.maxDocuments ?? 5000
   const maxAssets = input.maxAssets ?? 20000
 
+  if (!path.isAbsolute(input.projectRoot) || !path.isAbsolute(input.assetRoot)) problems.push('INVALID_SCAN_ROOT')
   if (!isPathInsideOrEqual(projectRoot, assetRoot)) {
     problems.push('ASSET_ROOT_OUTSIDE_PROJECT')
   }
 
-  const documentsResult = await listFiles(projectRoot, {
-    extensions: new Set(['.md']),
-    maxFiles: maxDocuments,
-  })
-  const assetResult = await listFiles(assetRoot, { maxFiles: maxAssets })
+  const inspect = async (dir: string, options: Parameters<typeof listFiles>[1]) => {
+    try {
+      if (await migrationPathExists(dir,true)) return await listFiles(dir,options)
+    } catch { problems.push('INVALID_SCAN_ROOT') }
+    return {files:[],truncated:false}
+  }
+  const extensions = input.checkRemovalReferences
+    ? new Set(['.md', '.markdown', '.mdown', '.mkd', '.mkdn', '.mdwn', '.mdtxt', '.mdtext'])
+    : new Set(['.md'])
+  const documentsResult = problems.length ? {files:[], truncated:false} : await inspect(projectRoot, {extensions,maxFiles:maxDocuments})
+  const assetResult = problems.length ? {files:[],truncated:false} : await inspect(assetRoot,{maxFiles:maxAssets})
 
+  // Only consider files actually enumerated under the validated, non-redirected
+  // resource root. A document must never probe an external or network path.
+  const listed = new Set(assetResult.files.map(normalizeCase))
   const documents: ProjectDocumentScan[] = []
   const referenceUses = new Map<string, ProjectAssetReferenceUse[]>()
   const summary: ProjectReferenceSummary = {
@@ -154,18 +175,22 @@ export async function scanProjectImages(input: ScanProjectImagesInput): Promise<
         problems.push(`DOCUMENT_TOO_LARGE:${relativePath}`)
         continue
       }
-      content = await fs.readFile(documentPath, 'utf8')
+      const bytes = await fs.readFile(documentPath)
+      try { content = decodeProjectMarkdown(new Uint8Array(bytes)) } catch {
+        problems.push(`DOCUMENT_ENCODING_UNSUPPORTED:${relativePath}`)
+        continue
+      }
     } catch {
       problems.push(`DOCUMENT_READ_FAILED:${relativePath}`)
       continue
     }
-    const digest = await sha256File(documentPath)
+    const sha256 = createHash('sha256').update(content).digest('hex')
     const references = parseMarkdownImageReferences(content, documentPath)
     documents.push({
       absolutePath: documentPath,
       relativePath,
       content,
-      sha256: digest.sha256,
+      sha256,
       references,
     })
 
@@ -182,13 +207,12 @@ export async function scanProjectImages(input: ScanProjectImagesInput): Promise<
       if (reference.resolved.kind === 'unsupported') continue
       summary.local++
       const filePath = reference.resolved.fsPath
-      const exists = filePath ? await fs.stat(filePath).then(value => value.isFile(), () => false) : false
-      if (!exists || !filePath) {
-        summary.missing.push(`${relativePath}#${reference.referenceId}`)
+      if (filePath && !isPathInsideOrEqual(assetRoot, filePath)) {
+        summary.outsideAssetRoot.push(normalizeRelative(path.relative(projectRoot, filePath)))
         continue
       }
-      if (!isPathInsideOrEqual(assetRoot, filePath)) {
-        summary.outsideAssetRoot.push(normalizeRelative(path.relative(projectRoot, filePath)))
+      if (!filePath || !listed.has(normalizeCase(filePath))) {
+        summary.missing.push(`${relativePath}#${reference.referenceId}`)
         continue
       }
       const key = normalizeCase(filePath)

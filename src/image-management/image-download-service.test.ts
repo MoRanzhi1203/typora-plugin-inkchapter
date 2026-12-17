@@ -1,4 +1,4 @@
-import { describe, expect, it, afterEach } from 'vitest'
+import { describe, expect, it, afterEach, vi } from 'vitest'
 import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
@@ -9,6 +9,19 @@ import { ImageTransferTaskStore } from './image-transfer-task-store'
 import { ImageDownloadService, sniffImageFormat, type ImageDownloadServiceOptions } from './image-download-service'
 import type { FetchLike } from './image-remote-fetch'
 
+// Inject the competing writer at publication, without replacing the actual
+// exclusive link or depending on scheduler timing under the full test suite.
+const race = vi.hoisted(() => ({ target: '' }))
+vi.mock('fs/promises', async importOriginal => {
+  const real = await importOriginal<typeof import('fs/promises')>()
+  return { ...real, async link(from: string, to: string) {
+    if (race.target && to === race.target) {
+      await real.writeFile(to, 'pre-existing user file', { flag: 'wx' })
+    }
+    return real.link(from, to)
+  } }
+})
+
 const PNG = Uint8Array.from([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
   0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
@@ -17,6 +30,7 @@ const PNG = Uint8Array.from([
 const roots: string[] = []
 
 afterEach(async () => {
+  race.target = ''
   for (const root of roots.splice(0)) await fs.rm(root, { recursive: true, force: true })
 })
 
@@ -27,7 +41,10 @@ function imageResponse(bytes: Uint8Array = PNG, status = 200): Response {
   })
 }
 
-async function setup(fetchImpl?: FetchLike) {
+async function setup(
+  fetchImpl?: FetchLike,
+  extraOptions: Partial<ImageDownloadServiceOptions> = {},
+) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'inkchapter-download-'))
   roots.push(root)
   const settings = resolveImageSettings({ enabled: true, initialized: true })
@@ -49,6 +66,7 @@ async function setup(fetchImpl?: FetchLike) {
     tasks,
     fetchImpl: fetcher,
     now: () => new Date('2026-11-04T00:00:00.000Z'),
+    ...extraOptions,
   }
   const service = new ImageDownloadService(options)
   return {
@@ -73,6 +91,42 @@ describe('sniffImageFormat', () => {
 })
 
 describe('ImageDownloadService', () => {
+  it('does not publish or index a file when another window changes policy during download', async () => {
+    let allowed = true
+    const h = await setup(async () => { allowed = false; return imageResponse() })
+    const result = await h.service.download({
+      url: 'https://example.test/picture.png', placement: 'project',
+      documentPath: h.documentPath, projectDirectory: h.projectDirectory, revalidatePolicy: async () => allowed,
+    })
+    expect(result.code).toBe('CANCELLED')
+    expect(h.fetchCount()).toBe(1)
+    expect(await h.assets.list()).toEqual([])
+    await expect(fs.stat(h.projectDirectory)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('cancels after the editor changes while fetching, before creating a directory or asset', async () => {
+    let live = true
+    const h = await setup(async () => { live = false; return imageResponse() })
+    const result = await h.service.download({
+      url: 'https://example.test/picture.png', placement: 'project',
+      documentPath: h.documentPath, projectDirectory: h.projectDirectory, current: () => live,
+    })
+    expect(result.code).toBe('CANCELLED')
+    expect((await h.tasks.list())[0].status).toBe('cancelled')
+    expect(await h.assets.list()).toEqual([])
+    await expect(fs.stat(h.projectDirectory)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('refuses unavailable document authority before network activity', async () => {
+    const h = await setup()
+    const result = await h.service.download({
+      url: 'https://example.test/picture.png', placement: 'project',
+      documentPath: h.documentPath, projectDirectory: h.projectDirectory, current: () => { throw Error('closed') },
+    })
+    expect(result.code).toBe('CANCELLED')
+    expect(h.fetchCount()).toBe(0)
+  })
+
   it('downloads a remote image into the project image directory and records a local location', async () => {
     const h = await setup()
     const result = await h.service.download({
@@ -139,6 +193,23 @@ describe('ImageDownloadService', () => {
     await expect(fs.readFile(existing)).resolves.toEqual(Buffer.from(existingBytes))
   })
 
+  it('does not overwrite a target created after collision checking and removes its temp file', async () => {
+    const h = await setup()
+    await fs.mkdir(h.projectDirectory, { recursive: true })
+    const racedTarget = path.join(h.projectDirectory, 'a.png')
+    race.target = racedTarget
+    const result = await h.service.download({
+      url: 'https://example.test/images/a.png',
+      documentPath: h.documentPath,
+      projectDirectory: h.projectDirectory,
+      placement: 'project',
+    })
+
+    expect(result).toMatchObject({ ok: false, code: 'WRITE_FAILED' })
+    await expect(fs.readFile(racedTarget, 'utf8')).resolves.toBe('pre-existing user file')
+    expect(await fs.readdir(h.projectDirectory)).toEqual(['a.png'])
+  })
+
   it('rejects private-network URLs before touching the network', async () => {
     const h = await setup()
     const blocked = await h.service.download({
@@ -199,6 +270,82 @@ describe('ImageDownloadService', () => {
     gate.release?.()
     await p1
     expect(h.fetchCount()).toBe(1)
+  })
+
+  it('retries a transient network failure and records the successful attempt count', async () => {
+    let calls = 0
+    const h = await setup(async () => {
+      calls += 1
+      if (calls === 1) throw new Error('temporary network failure')
+      return imageResponse()
+    }, { readMaxTransientRetries: () => 1 })
+
+    const result = await h.service.download({
+      url: 'https://example.test/images/retry.png',
+      projectDirectory: h.projectDirectory,
+      placement: 'project',
+    })
+
+    expect(result.ok).toBe(true)
+    expect(result.networkTransfers).toBe(2)
+    expect(h.fetchCount()).toBe(2)
+    expect(await h.tasks.list()).toEqual([
+      expect.objectContaining({ status: 'succeeded', attempt: 2, assetId: result.assetId }),
+    ])
+  })
+
+  it('records network failure before returning and can be retried by a later request', async () => {
+    let calls = 0
+    const h = await setup(async () => {
+      calls += 1
+      if (calls === 1) throw new Error('offline')
+      return imageResponse()
+    }, { readMaxTransientRetries: () => 0 })
+    const input = {
+      url: 'https://example.test/images/recover.png',
+      projectDirectory: h.projectDirectory,
+      placement: 'project' as const,
+    }
+
+    const failed = await h.service.download(input)
+    expect(failed).toMatchObject({ ok: false, code: 'NETWORK_ERROR', networkTransfers: 1 })
+    expect(await h.tasks.list()).toEqual([
+      expect.objectContaining({ status: 'failed', errorCode: 'NETWORK_ERROR', attempt: 1 }),
+    ])
+
+    const recovered = await h.service.download(input)
+    expect(recovered.ok).toBe(true)
+    expect(await h.tasks.list()).toHaveLength(2)
+    expect((await h.tasks.list())[1]).toEqual(expect.objectContaining({ status: 'succeeded' }))
+  })
+
+  it('cancels only its own in-flight request and persists cancelled status', async () => {
+    let started: (() => void) | undefined
+    const h = await setup((_url, init) => new Promise<Response>((_resolve, reject) => {
+      started = () => undefined
+      init?.signal?.addEventListener('abort', () => {
+        reject(new DOMException('aborted', 'AbortError'))
+      }, { once: true })
+      started?.()
+    }))
+    const controller = new AbortController()
+    const pending = h.service.download({
+      url: 'https://example.test/images/cancel.png',
+      projectDirectory: h.projectDirectory,
+      placement: 'project',
+      signal: controller.signal,
+    })
+    const deadline = Date.now() + 5000
+    while (!started && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 5))
+    expect(started).toBeDefined()
+    controller.abort()
+
+    const result = await pending
+    expect(result).toMatchObject({ ok: false, code: 'CANCELLED', networkTransfers: 1 })
+    expect(await h.tasks.list()).toEqual([
+      expect.objectContaining({ status: 'cancelled', errorCode: 'CANCELLED', attempt: 1 }),
+    ])
+    await expect(fs.access(h.projectDirectory)).rejects.toThrow()
   })
 
   it('sanitizes traversal filenames so the file stays inside the target directory', async () => {

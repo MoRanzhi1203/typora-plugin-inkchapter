@@ -151,13 +151,16 @@ function captionEls(root: HTMLElement): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>('.inkchapter-caption'))
 }
 
-it('reopens a portable numbered copy without duplicating the matching number or hiding an unnumbered sibling', () => {
+it.each(['', [
+  '---', 'title: "$$yaml$$"', '---', '', '示例 `$$inline$$`', '\\$$escaped$$', '    $$indented$$',
+  '<!--', '$$comment$$', '-->', '<pre>', '$$literal$$', '</pre>', '~~~md', '$$fenced$$', '~~~', ''
+].join('\r\n')])('reopens a numbered copy without counting literal examples, duplicating numbers or hiding a sibling (%#)', prefix => {
   const root = makeRoot()
   const host = '<div class="md-math-block"><mjx-container></mjx-container></div>'
   root.innerHTML = host + '<p>（1）</p>' + host
   const svc = new CaptionService({
     vaultRoot: TEST_VAULT, getActiveFilePath: () => '/vault/copy.md', getDocumentKey: () => 'copy',
-    getEditorRoot: () => root, getMarkdown: () => '$$\r\nx\r\n$$\r\n\r\n（1）\r\n\r\n$$\r\nx\r\n$$',
+    getEditorRoot: () => root, getMarkdown: () => prefix + '$$\r\nx\r\n$$\r\n\r\n（1）\r\n\r\n$$\r\nx\r\n$$',
     getCanonicalHeadingFrame: () => testFrame('copy'),
     getHeadingNumberingSnapshot: () => buildHeadingNumberingSnapshotForRevision([], DEFAULT_SETTINGS.headingNumberingScopes!.globalDefault, undefined, undefined, 1, 'copy'),
   })
@@ -166,6 +169,30 @@ it('reopens a portable numbered copy without duplicating the matching number or 
     svc.applyFormulaSettings({ ...DEFAULT_OBJECT_NUMBERING_CONFIG.formula, enabled: true, formulaMode: 'inkchapter', preset: 'global' })
     flushScheduler(svc)
     expect(root.textContent).toBe('（1）(2)')
+  } finally { svc.dispose(); root.remove() }
+})
+
+it('keeps an authored MathJax tag as the only label and counts the next formula after repaint', async () => {
+  const root = makeRoot()
+  const tex = String.raw`x+y=1\tag{T-7}`
+  const markdown = ['$$', tex, '$$', '', '$$', 'x % \\tag{comment}', '$$'].join('\n')
+  root.innerHTML = '<div cid="n1" class="md-math-block"><mjx-container>(T-7)</mjx-container></div>' +
+    '<div cid="n2" class="md-math-block"><mjx-container></mjx-container></div>'
+  const svc = new CaptionService({
+    vaultRoot: TEST_VAULT, getActiveFilePath: () => '/vault/mix.md', getDocumentKey: () => 'mix',
+    getEditorRoot: () => root, getMarkdown: () => markdown, getCanonicalHeadingFrame: () => testFrame('mix'),
+    getHeadingNumberingSnapshot: () => buildHeadingNumberingSnapshotForRevision([], DEFAULT_SETTINGS.headingNumberingScopes!.globalDefault, undefined, undefined, 1, 'mix'),
+  })
+  try {
+    svc.start()
+    svc.applyFormulaSettings({ ...DEFAULT_OBJECT_NUMBERING_CONFIG.formula, enabled: true, formulaMode: 'inkchapter', preset: 'global' })
+    flushScheduler(svc)
+    expect(root.textContent).toBe('(T-7)(2)')
+    expect(svc.formulaImageExportLabel('n1', tex)).toBeNull()
+    root.querySelector('mjx-container')!.textContent = '(T-7)'
+    await Promise.resolve()
+    expect(root.textContent).toBe('(T-7)(2)')
+    expect(svc.formulaDocxExportPlans()).toHaveLength(2)
   } finally { svc.dispose(); root.remove() }
 })
 
@@ -231,6 +258,22 @@ afterEach(() => {
 })
 
 describe('CaptionService orchestration', () => {
+  it('renders partial saved caption settings without replacing intentional empty prefixes or disabled types', () => {
+    const root = makeRoot()
+    addTable(root); addImage(root); addCode(root)
+    const svc = createService(root, 'partial')
+    try {
+      const partial = { schemaVersion: 1, types: {
+        table: { enabled: true }, figure: { enabled: true, prefix: '' }, code: { enabled: false },
+      } } as CaptionSettings
+      svc.applySettings(partial)
+      flushScheduler(svc)
+      expect(captionEls(root).map(el => el.textContent)).toEqual(['表 1', '1'])
+      expect(svc.getSettings().types.table.position).toBe('above')
+      expect(partial.types.table).toEqual({ enabled: true })
+    } finally { svc.dispose(); root.remove() }
+  })
+
   it('sets table/figure/code captions with independent numbering and positions', () => {
     const root = makeRoot()
     const tb = addTable(root)

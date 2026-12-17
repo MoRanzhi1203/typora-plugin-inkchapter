@@ -1,15 +1,24 @@
+import { isRuntimeAuditConsoleRequested } from './core/audit-console'
+import type { ImageEditSession } from './document-utilities/image-edit-surface'
 import { bindTableCaptionGap } from './heading-numbering/caption-dom-adapter'
 import './style.scss'
 import { writeNumberedCopy } from './infrastructure/exclusive-export'
-import { commitSource, confirmDiskSave, type SourceLease, type SourceAction } from './infrastructure/document-source-transaction'
+import { commitSource, confirmDiskSave, type SourceLease, type SourceAction, type SourcePatch } from './infrastructure/document-source-transaction'
+import { migrateLegacyIndentMarkers } from './heading-numbering/paragraph-layout-store'
+import { DocumentProtection } from './document-utilities/document-protection'
+import { ProtectionInteraction } from './document-utilities/document-protection-interaction'
+import { DocumentRecoveryView } from './document-utilities/document-recovery-view'
+import { DocumentRecoveryStore } from './infrastructure/document-recovery-store'
 import { SourceDiskGuard } from './infrastructure/source-disk-guard'
-import { bindInlineFiles, imageInsertionPoint, inlineFileTokens, convertImageReferences, insertedLocalImages, validateImageData, type InlineOperation } from './image-management/image-inline'
-import { pairedImageEdit, adjacentImageCaption, bindImageGrip, editImage, imageAt, imageProperties } from './image-management/image-properties'
+import { bindInlineFiles, imageInsertionPoint, inlineFileTokens, convertImageReferences, insertedLocalImages, inspectImageBytes, validateImageData, type InlineOperation } from './image-management/image-inline'
+import { pairedImageEdit, adjacentImageCaption, editImage, imageAt, readImageLayout } from './image-management/image-properties'
 import { buildImageReferencePanel, type ImageSelection } from './image-management/document-image-list'
 import { parseMarkdownImageReferences } from './image-management/image-asset-model'
 import { legacyTag } from './heading-numbering/object-number-persistence'
 import { bindNumberedSelection, copyNumberedMarkdown } from './heading-numbering/numbered-selection'
-import { Notice, Plugin, PluginSettings } from '@typora-community-plugin/core'
+import { TaskStatus } from './document-utilities/task-status'
+import { Notice, Plugin } from '@typora-community-plugin/core'
+import { InkChapterPluginSettings } from './settings/inkchapter-plugin-settings'
 import { resolveDocumentBinding, type DocumentBinding } from './infrastructure/document-binding'
 import type { InkChapterSettings, InkChapterUiSettings } from './settings/settings-model'
 import type { HeadingLevelRangeSettings, SpecialHeadingNumberingSettings, FormatLibrary } from './heading-numbering/heading-types'
@@ -35,6 +44,8 @@ import {
 import { initializeImageLibrary, inspectImageLibraryTarget } from './image-management/image-library-inspection'
 import { pickFolderNative } from './image-management/image-directory-picker'
 import { pickImageFileNative } from './image-management/image-file-picker'
+import { createImageCacheService } from './image-management/image-cache-service'
+import { ImageOfflineService } from './image-management/image-offline-service'
 import { resolveImageDataPaths } from './image-management/image-data-paths'
 import { ImageAssetService } from './image-management/image-asset-service'
 import { ImageTransferTaskStore } from './image-management/image-transfer-task-store'
@@ -55,11 +66,12 @@ import {
   switchTyporaUploaderToInkChapter,
 } from './image-management/typora-uploader-switch'
 import { buildImageLibraryCenter, type ImageLibraryView } from './image-management/image-library-center'
-import { inspectDirectoryUsage, resolveImagePlacement } from './image-management/image-path-policy'
+import { findImagePathConflicts, inspectDirectoryUsage, resolveImagePlacement } from './image-management/image-path-policy'
 import { exportSharePackage } from './image-management/image-share-package'
-import { DocumentImageBatchService } from './image-management/document-image-batch-service'
+import { findShareDocument, importSharePackage } from './image-management/image-share-import'
+import { ImageProjectMigrationController, collectOpenDocumentSnapshot } from './image-management/image-project-migration-controller'
+import { DocumentImageBatchService, verifiedBatchLocations } from './image-management/document-image-batch-service'
 import {
-  buildDocumentImageBatchPreview,
   summarizeImagePolicy,
   type BatchReferenceKnowledge,
 } from './image-management/document-image-batch'
@@ -72,6 +84,8 @@ import {
   resolveRibbonHidden,
 } from './settings/ribbon-visibility'
 import { HeadingNumberingService } from './heading-numbering/heading-numbering-service'
+import { TocNumberingController } from './navigation/toc-numbering-controller'
+import { startTocNavigation } from './navigation/toc-numbering-lifecycle'
 import type { ServiceContext } from './heading-numbering/heading-numbering-service'
 import { resolveHeadingPolicyActivation } from './heading-numbering/heading-policy-activation'
 import { HeadingDomAdapter } from './infrastructure/heading-dom-adapter'
@@ -104,9 +118,9 @@ import { formatNumberingConflictSummary } from './heading-numbering/heading-numb
 import { CaptionService } from './heading-numbering/caption-service'
 import { bindFormulaImageExport } from './heading-numbering/formula-native-export'
 import { bindFormulaDocxExport } from './heading-numbering/formula-native-docx'
-import { bindNumberedHtml, exportNumbers } from './heading-numbering/numbered-native-export'
+import { bindNumberedHtml, exportNumbers, markdownColumns } from './heading-numbering/numbered-native-export'
 import { ExportLayout } from './heading-numbering/export-layout'
-import { TypographyControl } from './heading-numbering/typography-control'
+import { TypographyControl, documentTypography, exportTypography } from './heading-numbering/typography-control'
 import { localImageResolver } from './infrastructure/export-local-image'
 import { bindPngCapture } from './infrastructure/png-capture'
 import { bindWordLayout, wordImagePlan } from './infrastructure/word-layout'
@@ -121,12 +135,14 @@ import * as fs from 'fs'
 import * as path from 'path'
 import * as os from 'os'
 import * as crypto from 'crypto'
-import { INKCHAPTER_BUILD_ID, RUNTIME_GATE_REVISION } from './heading-numbering/paragraph-indent-forensic'
-import { initializeForensicSink, isRuntimeAuditSinkRequested, shutdownForensicSink, emitRuntimeAudit } from './runtime/forensic-log-sink'
+import { INKCHAPTER_BUILD_ID } from './core/build-identity'
+import { RUNTIME_GATE_REVISION } from './heading-numbering/paragraph-indent-forensic'
+import { initializeForensicSink, isRuntimeAuditSinkRequested, shutdownForensicSink, emitRuntimeAudit } from './core/forensic-log-sink'
 import { pruneWindowReceipts } from './runtime/window-receipt-retention'
 import {
-  INKCHAPTER_PLUGIN_ID,
+  INKCHAPTER_PLUGIN_ID, USER_STORAGE_LAYOUT,
   buildInkChapterGlobalLoadAudit,
+  isAllowedDiagnosticSidecarName,
   resolveInkChapterPathAuthority,
   resolveInkChapterStorageRoot,
   toInkChapterDocumentContext,
@@ -166,7 +182,13 @@ import { resolvePandocExecutable } from './infrastructure/pandoc-executable'
 import { resolveModifiedState } from './file-transfer/file-transfer-policy'
 import { FileTreeDragAdapter } from './file-transfer/file-tree-drag-adapter'
 import { NativeDragBridge, type ElectronRendererLike } from './file-transfer/native-drag-bridge'
+import { imageCopyFailureText } from './document-utilities/content-block-toolbar-controller'
 import { createContentBlockClipboard, type ElectronLike } from './infrastructure/content-block-clipboard'
+import {
+  isAnimatedGif,
+  planImageCopy,
+  resolveImageResource,
+} from './image-management/content-block-image-resource'
 import type { EmptyWorkspaceSurfaceFacts } from './document-utilities/document-empty-workspace-controller'
 import { describeFixCapability } from './document-utilities/document-diagnostic-fix-v2'
 
@@ -491,6 +513,7 @@ function describeAutoSync(settings: ImageSettings): string {
 export default class extends Plugin<InkChapterSettings> {
 
   private numberingService?: HeadingNumberingService
+  private tocNumberingController?: TocNumberingController
   private numberingPersistence?: NumberingPersistenceService
   private objectNumberingPersistence?: ObjectNumberPersistenceService
   private captionService?: CaptionService
@@ -532,13 +555,16 @@ export default class extends Plugin<InkChapterSettings> {
   private imageTransferTaskStore?: ImageTransferTaskStore
   /** 墨章侧上传适配器（PicGo 编程 API + 插件私有配置）。 */
   private imageUploadService?: ImageUploadService
+  private imageUploadController = new AbortController()
   /** 远程图片下载（复用缓存/图库；默认不改写 Markdown）。 */
   private imageDownloadService?: ImageDownloadService
+  private imageDownloadController?: AbortController
   /** 在 Typora 原生图片右键菜单中追加下载项。 */
   private imageContextMenuDownload?: ImageContextMenuDownload
   /** 系统安全凭据存储；只在插件内部持有，不挂到 window。 */
   private imageCredentialStore?: ImageCredentialStore
   /** V5.0 — 文件夹 / 文档级图片配置覆盖（插件私有数据目录）。 */
+  private imageSettingsTab?: ImageManagementSettingTab
   private imageScopeStore?: ImageScopeStore
   /** V5.0 — 当前文档的生效图片配置解析服务。 */
   private imageDocumentScopeService?: ImageDocumentScopeService
@@ -562,14 +588,38 @@ export default class extends Plugin<InkChapterSettings> {
    * 所有插件自有的图片动作（下载 / 上传 / 批量 / 图库中心）都必须走这里，
    * 而不是直接读全局 `image` 设置。
    */
+  private exportImageOptions(file: string, markdown: string) {
+    const settings = this.imageSettingsForEditor()
+    const roots = [resolveImagePlacement(file, settings) ?? '']
+    if (settings.globalLibrary.mode !== 'off') roots.push(settings.globalLibrary.root)
+    const generation = this.sourceGeneration, revision = this.sourceRevision
+    return { roots, approve: (target: string) =>
+      window.confirm(`本次导出需要读取图库外图片，是否允许？\n${target}`) &&
+      !this.sourceDisposed && generation === this.sourceGeneration && revision === this.sourceRevision &&
+      !this.readDocumentBinding().mismatch && readEditorBoundFilePath() === file && editor.getMarkdown() === markdown &&
+      JSON.stringify(settings) === JSON.stringify(this.imageSettingsForEditor()) }
+  }
+
+  private imageScopeRequest = 0
+  private imageSettingsForEditor(): ImageSettings {
+    const global = resolveImageSettings(this.settings.get('image' as keyof InkChapterSettings) as never)
+    return this.imageScopeStore?.resolveCached(this.readDocumentBinding().editorPath, global).settings ?? global
+  }
+
   private async resolveActiveImageSettings(): Promise<ImageSettings> {
+    const file = this.app.workspace.activeFile ?? null
+    const generation = this.sourceGeneration
+    const request = ++this.imageScopeRequest
+    const current = () => !this.sourceDisposed && request === this.imageScopeRequest &&
+      generation === this.sourceGeneration && file === (this.app.workspace.activeFile ?? null)
     const globalSettings = resolveImageSettings(this.settings.get('image' as keyof InkChapterSettings) as never)
     if (!this.imageDocumentScopeService) {
       this.activeImageSettings = globalSettings
       return globalSettings
     }
     try {
-      const resolved = await this.imageDocumentScopeService.resolve()
+      const resolved = await this.imageDocumentScopeService.resolveFor(file)
+      if (!current()) return resolved.settings
       this.activeImageSettings = resolved.settings
       const origin = resolved.origins.find(item => item.key === 'documentResourceDirectory')?.origin ?? 'global'
       this.activeImageScopeSource = origin
@@ -580,6 +630,7 @@ export default class extends Plugin<InkChapterSettings> {
           : '全局默认'
       return resolved.settings
     } catch {
+      if (!current()) return globalSettings
       this.activeImageSettings = globalSettings
       this.activeImageScopeSource = 'global'
       this.activeImageScopeLabel = '全局默认'
@@ -588,35 +639,17 @@ export default class extends Plugin<InkChapterSettings> {
   }
 
   /** V5.1 — 当前文档图片摘要（文档管理中心面板；只读，不创建目录）。 */
-  private buildDocumentHubImageSummary(): DocumentHubImageSummary | null {
-    const settings = this.activeImageSettings
-      ?? resolveImageSettings(this.settings.get('image' as keyof InkChapterSettings) as never)
-    if (!settings.enabled) return null
-    const documentPath = this.app.workspace.activeFile ?? null
-    let markdown: string | null = null
-    try { markdown = editor.getMarkdown() } catch { markdown = null }
-    const refs = markdown ? parseImageSourceOccurrences(markdown) : []
-    const knowledge = this.documentHubAssetKnowledge
-    const batchRefs = refs.map(ref => ({
-      rawDestination: ref.rawDestination,
-      isRemote: !ref.isLocal,
-      isLocal: ref.isLocal,
-      localExists: null,
-      assetKnown: knowledge.get(ref.rawDestination) ?? ('unknown' as const),
-    }))
-    const projectDirectory = resolveImagePlacement(documentPath, settings)
-    const preview = buildDocumentImageBatchPreview({
-      references: batchRefs,
-      settings,
-      projectDirectory,
-      uploadAvailable: settings.uploadService === 'github',
-    })
+  private buildDocumentHubImageSummary(copyImage: ReturnType<typeof createContentBlockClipboard>['copyImage']): DocumentHubImageSummary | null {
+    const settings = this.imageSettingsForEditor()
+    if (!settings.enabled || this.readDocumentBinding().mismatch) return null
+    const projectDirectory = resolveImagePlacement(this.app.workspace.activeFile ?? null, settings)
+    const preview = this.getDocumentImageBatchService().preview('dual-link')
     // 异步刷新资产知识（不阻塞面板；失败保持 unknown，不冒充“已复用”）。
     void this.refreshDocumentHubAssetKnowledge()
     return {
       enabled: true,
       referenceCount: preview.totalReferences,
-      referencePanel: () => this.documentImageList(),
+      referencePanel: () => this.documentImageList(copyImage),
       localCount: preview.localReferences,
       remoteCount: preview.remoteReferences,
       reuseLocalCount: preview.reuseLocalCount,
@@ -640,66 +673,68 @@ export default class extends Plugin<InkChapterSettings> {
     if (now - this.documentHubAssetKnowledgeAt < 5000) return
     this.documentHubAssetKnowledgeAt = now
     try {
-      const assets = await this.imageAssetService?.list() ?? []
-      const map = new Map<string, BatchReferenceKnowledge>()
-      for (const asset of assets) {
-        const hasLocal = asset.locations.some(loc => loc.type !== 'github' && loc.availability === 'available')
-        const hasRemote = asset.locations.some(loc => loc.type === 'github' && loc.availability === 'available')
-        const known: BatchReferenceKnowledge = hasLocal && hasRemote
-          ? 'both'
-          : hasLocal
-            ? 'local-verified'
-            : hasRemote
-              ? 'remote-verified'
-              : 'unknown'
-        for (const loc of asset.locations) {
-          if (loc.type === 'github') map.set(loc.locator, known)
-        }
-      }
-      this.documentHubAssetKnowledge = map
-    } catch { /* 索引不可用时保持 unknown */ }
+      const lease = this.sourceLease()
+      const urls = new Set(parseMarkdownImageReferences(lease.markdown, lease.key)
+        .map(ref => ref.resolved.remoteUrl).filter((url): url is string => !!url))
+      const current = () => this.documentHubAssetKnowledgeAt === now && this.isCurrentSource(lease)
+      const knowledge = await this.verifyBatchLocations(urls, current)
+      if (current()) this.documentHubAssetKnowledge = knowledge
+    } catch { this.documentHubAssetKnowledge.clear() }
+  }
+
+  private async verifyBatchLocations(urls: ReadonlySet<string>, current: () => boolean) {
+    try {
+      if (urls.size && this.imageAssetService) return await verifiedBatchLocations(await this.imageAssetService.list(), urls, current)
+    } catch { /* An unreadable index cannot establish reuse. */ }
+    return new Map<string, BatchReferenceKnowledge>()
   }
 
   /** V5.1 — 批量图片服务（预览只读；确认后才执行；默认不改写 Markdown）。 */
   private getDocumentImageBatchService(): DocumentImageBatchService {
     if (this.documentImageBatchService) return this.documentImageBatchService
     const service = new DocumentImageBatchService({
+      getUploadSignal: () => this.imageUploadController.signal,
       getGeneration: () => this.sourceGeneration,
+      getRevision: () => this.sourceRevision,
+      canTransfer: () => !!this.imageScopeStore?.isReadyForTransfer() && !this.sourceDisposed && !this.composing &&
+        !this.isSourceWriteBlocked() && !this.readDocumentBinding().mismatch,
       getMarkdown: () => {
         try { return editor.getMarkdown() } catch { return null }
       },
       getDocumentPath: () => this.app.workspace.activeFile ?? null,
-      getSettings: () => this.activeImageSettings
-        ?? resolveImageSettings(this.settings.get('image' as keyof InkChapterSettings) as never),
+      getSettings: () => this.imageSettingsForEditor(),
       resolveProjectDirectory: (settings) => {
         const documentPath = this.app.workspace.activeFile
         if (!documentPath) return null
         return resolveImagePlacement(documentPath, settings)
       },
       getAssetKnowledge: () => this.documentHubAssetKnowledge,
-      upload: async (filePath) => {
+      verifyLocations: (urls, current) => this.verifyBatchLocations(urls, current),
+      upload: async (filePath, context) => {
         const uploader = this.imageUploadService
         if (!uploader) return { ok: false, message: 'UPLOAD_SERVICE_UNAVAILABLE' }
-        const resolved = path.isAbsolute(filePath) ? filePath : this.resolveImageDestinationPath(filePath)
+        const resolved = path.isAbsolute(filePath)
+          ? filePath
+          : this.resolveImageDestinationPath(filePath, context.documentPath)
         if (!resolved) return { ok: false, message: 'INVALID_LOCAL_REFERENCE' }
-        const result = await uploader.uploadLocalFile({ filePath: resolved })
+        const signal = this.imageUploadController.signal
+        const revalidatePolicy = () => this.refreshImageTransfer(context.current)
+        if (!await revalidatePolicy()) return { ok: false, message: '上传任务已失效' }
+        const result = await uploader.uploadLocalFile({ filePath: resolved, current: context.current,
+          settings: context.settings, signal, revalidatePolicy })
         return result.ok ? { ok: true, resultKind: result.resultKind } : { ok: false, message: result.message }
       },
-      download: async (url) => {
+      download: async (url, context) => {
         const downloader = this.imageDownloadService
-        const documentPath = this.app.workspace.activeFile
+        const { documentPath, projectDirectory } = context
         if (!downloader || !documentPath) return { ok: false, message: 'DOWNLOAD_SERVICE_UNAVAILABLE' }
-        const settings = await this.resolveActiveImageSettings()
-        const projectDirectory = resolveImagePlacement(documentPath, settings)
         if (!projectDirectory) return { ok: false, message: '未指定可用图库目录' }
-        const result = await downloader.download({ url, documentPath, projectDirectory, placement: 'project' })
+        const result = await downloader.download({ url, documentPath, projectDirectory, placement: 'project', current: context.current,
+          revalidatePolicy: () => this.refreshImageTransfer(context.current) })
         return result.ok ? { ok: true, resultKind: result.resultKind } : { ok: false, message: result.message }
       },
       confirm: (message) => window.confirm(message),
-      notify: (message, kind) => {
-        if (kind === 'error') Notice.error(`墨章：${message}`)
-        else Notice.info(`墨章：${message}`)
-      },
+      notify: (message, kind) => this.tasks.report(message, kind),
     })
     this.documentImageBatchService = service
     return service
@@ -748,19 +783,18 @@ export default class extends Plugin<InkChapterSettings> {
     return all[ordinal] ?? null
   }
 
-  /** 文档切换 / 设置变化后刷新缓存，避免同步回调读到上一份文档的配置。 */
-  private refreshActiveImageScope(): void {
-    void this.resolveActiveImageSettings().catch(() => undefined)
-  }
+  private imageScopeTimer?: ReturnType<typeof setTimeout>
 
-  /** 当前文档的生效作用域（设置页展示继承关系用；失败时返回 null）。 */
-  private async readActiveImageScope() {
-    if (!this.imageDocumentScopeService) return null
-    try {
-      return await this.imageDocumentScopeService.resolve()
-    } catch {
-      return null
+  /** Coalesce typing only. Tab changes, explicit settings and transfer checks stay immediate. */
+  private refreshActiveImageScope(afterEdit = false): void {
+    if (this.imageScopeTimer !== undefined) clearTimeout(this.imageScopeTimer)
+    this.imageScopeTimer = undefined
+    if (this.sourceDisposed) return
+    if (afterEdit) {
+      this.imageScopeTimer = setTimeout(() => this.refreshActiveImageScope(), 250)
+      return
     }
+    void this.resolveActiveImageSettings().catch(() => undefined)
   }
 
   /**
@@ -832,6 +866,49 @@ export default class extends Plugin<InkChapterSettings> {
     return targets
   }
 
+  private beginImageDownload(): AbortController | null {
+    if (this.imageDownloadController) return null
+    const controller = new AbortController()
+    this.imageDownloadController = controller
+    return controller
+  }
+
+  private finishImageDownload(controller: AbortController): void {
+    if (this.imageDownloadController === controller) this.imageDownloadController = undefined
+  }
+
+  private cancelImageDownload(): void {
+    if (!this.imageDownloadController) {
+      Notice.info('墨章：当前没有正在运行的图片下载')
+      return
+    }
+    this.imageDownloadController.abort()
+  }
+
+  /** A picker or network wait may outlive the tab, source revision or destination policy. */
+  private async refreshImageTransfer(current: () => boolean): Promise<boolean> {
+    try {
+      return current() && !!await this.imageScopeStore?.refreshForTransfer() && current()
+    } catch { return false }
+  }
+
+  private captureImageTransfer() {
+    try {
+      const lease = this.sourceLease()
+      const documentPath = this.app.workspace.activeFile ?? null
+      const settings = this.imageSettingsForEditor()
+      const policy = JSON.stringify(settings)
+      const current = () => {
+        try {
+          return !!this.imageScopeStore?.isReadyForTransfer() && !this.composing && !this.isSourceWriteBlocked() &&
+            documentPath === (this.app.workspace.activeFile ?? null) && this.isCurrentSource(lease) &&
+            policy === JSON.stringify(this.imageSettingsForEditor())
+        } catch { return false }
+      }
+      return current() ? { lease, documentPath, settings, current } : null
+    } catch { return null }
+  }
+
   /** 工具栏“下载图片”入口：下载到指定位置，可选替换当前引用。 */
   private async downloadImageFromToolbar(input: {
     img: HTMLImageElement
@@ -841,13 +918,15 @@ export default class extends Plugin<InkChapterSettings> {
   }): Promise<{ ok: boolean; message: string }> {
     const service = this.imageDownloadService
     if (!service) return { ok: false, message: '图片下载服务未就绪，请重启 Typora 后重试' }
-    const documentPath = this.app.workspace.activeFile ?? null
+    const transfer = this.captureImageTransfer()
+    if (!transfer) return { ok: false, message: '文档未绑定、已锁定或图片配置不可用' }
+    const { documentPath, settings, current, lease } = transfer
     if (!documentPath && input.destination === 'project') {
       return { ok: false, message: '当前文档尚未保存，无法下载到文档图片目录' }
     }
     let target: { lease: SourceLease; occurrence: number } | undefined
     if (input.replaceReference) {
-      try { target = { lease: this.sourceLease(), occurrence: this.remoteImageOccurrenceIndex(input.img) } }
+      try { target = { lease, occurrence: this.remoteImageOccurrenceIndex(input.img) } }
       catch { return { ok: false, message: '当前文档未绑定，无法改写图片引用' } }
     }
     let customDirectory: string | null = null
@@ -855,24 +934,35 @@ export default class extends Plugin<InkChapterSettings> {
       customDirectory = await pickFolderNative({ description: '选择图片下载目录' })
       if (!customDirectory) return { ok: false, message: '已取消下载' }
     }
+    if (!await this.refreshImageTransfer(current)) return { ok: false, message: '文档或设置已变化，已取消下载' }
     let projectDirectory: string | null = null
     if (documentPath) {
-      const settings = await this.resolveActiveImageSettings()
       projectDirectory = resolveImagePlacement(documentPath, settings)
       if (input.destination === 'project' && !projectDirectory) return { ok: false, message: '未指定可用图库目录' }
     }
-    const result = await service.download({
-      url: input.url,
-      documentPath,
-      projectDirectory,
-      placement: input.destination,
-      customDirectory,
-    })
+    const controller = this.beginImageDownload()
+    if (!controller) return { ok: false, message: '已有图片下载任务正在运行' }
+    let result: Awaited<ReturnType<ImageDownloadService['download']>>
+    try {
+      result = await service.download({
+        url: input.url,
+        documentPath,
+        projectDirectory,
+        placement: input.destination,
+        customDirectory, current, revalidatePolicy: () => this.refreshImageTransfer(current),
+        signal: controller.signal,
+      })
+    } finally {
+      this.finishImageDownload(controller)
+    }
     if (!result.ok || !result.filePath) {
       return { ok: false, message: result.message }
     }
     let alreadyLinked = false
     if (target && documentPath) {
+      if (!await this.refreshImageTransfer(current)) return { ok: false, message: '图片已下载，文档或设置已变化，未改写引用' }
+      if (!input.img.isConnected || this.remoteImageOccurrenceIndex(input.img) !== target.occurrence)
+        return {ok:false,message:'图片已变化，未改写引用'}
       const rewrite = this.rewriteImageReferenceToLocal(input.url, result.filePath, target, documentPath)
       if (!rewrite.ok) {
         return { ok: false, message: `图片已下载，但 Markdown 引用替换失败：${rewrite.reason}` }
@@ -898,148 +988,347 @@ export default class extends Plugin<InkChapterSettings> {
   /** 原生图片右键菜单「下载并转为本地引用（墨章）」：复用/下载后只改当前引用。 */
   private imageConversion?: AbortController
   private imageList?: { lease: SourceLease; panel: HTMLElement; locked: boolean }
+  private imageProjectMigration?: ImageProjectMigrationController
 
-  private isCurrentImageSource(lease: SourceLease): boolean {
+  private isCurrentSource(lease: SourceLease): boolean {
     try {
       const live = this.sourceLease()
       return lease.key === this.readDocumentBinding().editorPath && live.key === lease.key &&
-        live.renderer === lease.renderer && live.editor === lease.editor && live.generation === lease.generation &&
+        live.renderer === lease.renderer && live.editor === lease.editor && live.root === lease.root && live.generation === lease.generation &&
         live.revision === lease.revision && live.markdown === lease.markdown
     } catch { return false }
   }
 
-  private documentImageList(): HTMLElement | undefined {
+  /** A missing or failing lock authority cannot authorize file or source writes. */
+  private isSourceWriteBlocked(): boolean {
+    const utilities = this.documentUtilities
+    if (!utilities) return true
+    try { return utilities.host.isSourceLocked() } catch { return true }
+  }
+
+  private documentImageList(copyImage: ReturnType<typeof createContentBlockClipboard>['copyImage']): HTMLElement | undefined {
     try {
       const old = this.imageList
-      const locked = !!this.documentUtilities?.host.isSourceLocked()
-      if (old && old.locked === locked && this.isCurrentImageSource(old.lease)) return old.panel
+      const locked = this.isSourceWriteBlocked()
+      if (old && old.locked === locked && this.isCurrentSource(old.lease)) return old.panel
       const lease = this.sourceLease()
-      if (!path.isAbsolute(lease.key) || !this.isCurrentImageSource(lease)) return
+      if (!path.isAbsolute(lease.key) || !this.isCurrentSource(lease)) return
       const panel = buildImageReferencePanel({
         lease, locked,
-        current: () => this.isCurrentImageSource(lease),
+        current: () => this.isCurrentSource(lease),
+        copyImage: async img => {
+          const result = await copyImage(img)
+          return result.ok ? '已复制图片' : `复制失败：${imageCopyFailureText(result.reason)}`
+        },
         convert: (operation, selection) => this.convertImages(operation, undefined, selection),
         cancel: () => this.imageConversion?.abort(),
-        share: () => void this.convertImages('share'),
+        share: () => this.convertImages('share'),
         package: () => this.app.commands.run('ranzhi.inkchapter:inkchapter.image.export-portable-copy'),
+        receive: () => this.receivePortableImages(),
+        offline: () => this.exportOfflineImages(),
+        pin: () => this.exportOfflineImages(true),
+        projectMigration: () => this.imageProjectMigration?.migrate().then(() => undefined) ?? Promise.resolve(),
       })
       this.imageList = { lease, panel, locked }
       return panel
     } catch { return }
   }
 
+  private async exportOfflineImages(pin = false): Promise<void> {
+    if (this.imageConversion) { Notice.info('墨章：已有图片任务正在运行'); return }
+    const task = this.imageConversion = new AbortController()
+    const feedback = this.tasks.begin(pin ? '核验离线图片' : '生成离线工作副本')
+    try {
+      const lease = this.sourceLease()
+      // The lease key is case-folded; preserve the bound filename for scans and copies.
+      const documentPath = readEditorBoundFilePath()
+      if (!documentPath || !path.isAbsolute(documentPath) || !this.isCurrentSource(lease)) {
+        feedback.info('墨章：请先保存文档'); return
+      }
+      const settings = await this.resolveActiveImageSettings()
+      const policy = JSON.stringify(settings)
+      const current = () => !task.signal.aborted && !this.sourceDisposed && !this.composing &&
+        this.isCurrentSource(lease) && readEditorBoundFilePath() === documentPath && !!this.imageScopeStore?.isReadyForTransfer() &&
+        policy === JSON.stringify(this.imageSettingsForEditor()) && this.sourceDisk.allows(lease.key, lease.markdown)
+      if (!current()) { feedback.info('墨章：请先保存当前文档并确认图库设置'); return }
+      const refs = parseMarkdownImageReferences(lease.markdown, documentPath)
+      if (!refs.length) { feedback.info('墨章：当前文档没有图片'); return }
+      const remote = refs.filter(ref => ref.resolved.kind === 'remote').length
+      const paths = resolveImageDataPaths(this.imageDataBaseDir, { settings })
+      if (findImagePathConflicts(paths).some(pair => pair.a === 'offline' || pair.b === 'offline')) {
+        feedback.error('墨章：离线目录与其他图片目录重叠，请先调整设置'); return
+      }
+      const service = new ImageOfflineService({
+        paths, maxDownloadBytes: settings.limits.downloadMaxBytes,
+        fetchImpl: (url, init) => fetch(url, { ...init, credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error' }),
+      })
+      const snapshot = {
+        markdown: lease.markdown, documentPath, assetRoot: resolveImagePlacement(documentPath, settings),
+        current, signal: task.signal, revalidatePolicy: () => this.refreshImageTransfer(current),
+        inspect: (bytes: Buffer) => {
+          const { format } = inspectImageBytes(bytes)
+          return format === 'svg+xml' ? 'svg' : format === 'jpeg' ? 'jpg' : format
+        },
+      }
+      if (pin) {
+        if (!remote) { feedback.info('墨章：当前文档没有需要固定的远程图片'); return }
+        if (!window.confirm('将 ' + remote + ' 处远程图片固定到 ' + paths.offlineRoot + '？\n将复用缓存或联网下载，供生成离线工作副本使用。原文档的远程链接保持不变。') || !current()) return
+        const prepared = await service.prepareDocumentOffline({ ...snapshot, cache: createImageCacheService({ paths, settings }) })
+        if (!current()) return
+        const verified = prepared.ok && await service.verifyDocumentOffline(documentPath)
+        if (!current()) return
+        if (verified && verified.ok && verified.verified === remote) feedback.success('墨章：已核验 ' + remote + ' 处远程图片，可生成离线工作副本')
+        else feedback.error('墨章：未能固定全部图片，请检查网络、图片和离线目录')
+        return
+      }
+      const parent = await pickFolderNative({ description: '选择离线副本的父目录（将新建文件夹）' })
+      if (!parent) return
+      if (!await this.refreshImageTransfer(current)) { feedback.info('墨章：文档或图库设置已变化，已停止生成副本'); return }
+      const outDir = path.join(parent, path.parse(documentPath).name + '-Offline')
+      const detail = remote ? '含 ' + remote + ' 处远程引用，将优先使用已固定的图片，其余需联网下载。' : '仅使用本地和内嵌图片。'
+      if (!window.confirm('保存离线工作副本到 ' + outDir + '？\n' + detail + '不修改原文档。') || !current()) return
+      const result = await service.createOfflineWorkingCopy({ ...snapshot, outDir })
+      if (this.sourceDisposed || task.signal.aborted) return
+      if (result.ok) feedback.success('墨章：已保存离线工作副本：' + result.outputPath)
+      else if (result.failed.includes('DIRECTORY_EXISTS')) feedback.info('墨章：离线目录已存在，请选择其他父目录')
+      else if (result.failed.includes('CANCELLED')) feedback.info('墨章：文档或设置已变化，已停止生成副本')
+      else feedback.error('墨章：未生成完整副本，请检查图片格式、文档及图库范围、网络和目标目录')
+    } catch { if (!task.signal.aborted && !this.sourceDisposed) feedback.error('墨章：无法生成离线工作副本') }
+    finally {
+      if (task.signal.aborted) feedback.cancel()
+      feedback.close()
+      if (this.imageConversion === task) this.imageConversion = undefined
+    }
+  }
+
+  private async receivePortableImages(): Promise<void> {
+    if (this.imageConversion) { Notice.info('墨章：已有图片任务正在运行'); return }
+    const task = this.imageConversion = new AbortController()
+    const feedback = this.tasks.begin('接收图片资源包')
+    try {
+      const lease = this.sourceLease()
+      const current = () => !this.sourceDisposed && !task.signal.aborted && this.isCurrentSource(lease)
+      if (!current()) { feedback.info('墨章：请先打开已保存的文档'); return }
+      const packageDir = await pickFolderNative({ description: '选择已解压的资源包目录（包含一篇 Markdown 文档）' })
+      if (!packageDir || !current()) return
+      const source = await findShareDocument(packageDir)
+      if (!current()) return
+      if (!source) { feedback.info('墨章：请选择只含一篇 Markdown 文档的资源包目录'); return }
+      const parent = await pickFolderNative({ description: '选择接收副本的父目录（将新建文件夹）' })
+      if (!parent || !current()) return
+      const targetProjectRoot = path.join(parent, path.parse(source).name + '-Received')
+      const result = await importSharePackage({
+        packageDir, targetProjectRoot, targetAssetRoot: path.join(targetProjectRoot, 'assets'),
+        current, signal: task.signal,
+        confirmNewProject: (file, count, manifest) => file === source && window.confirm(
+          `接收 ${path.basename(file)}（${count} 处图片引用）？\n保存到：${targetProjectRoot}\n${manifest ? '按清单核对本地图片。' : '没有清单，将按包内文件名接收。'}远程链接保持原样，不联网，不修改当前文档。`,
+        ),
+      })
+      if (this.sourceDisposed) return
+      if (result.ok) feedback.success(`墨章：已接收 ${result.copied} 张本地图片，副本位于 ${targetProjectRoot}`)
+      else if (result.problems.includes('IMPORT_CANCELLED') || task.signal.aborted) return
+      else if (result.problems.includes('DOCUMENT_ENCODING_UNSUPPORTED')) feedback.error('墨章：无法无损读取文档，请将副本另存为 UTF-8 后再接收')
+      else if (result.problems.includes('TARGET_PROJECT_EXISTS') || result.problems.includes('TARGET_DOCUMENT_EXISTS')) {
+        feedback.info('墨章：接收目录已存在，请选择其他父目录')
+      } else feedback.error('墨章：未接收文档，请检查资源包清单、图片完整性及接收目录')
+    } catch { if (!this.sourceDisposed) feedback.error('墨章：无法读取资源包或写入副本，请检查目录') }
+    finally {
+      if (task.signal.aborted) feedback.cancel()
+      feedback.close()
+      if (this.imageConversion === task) this.imageConversion = undefined
+    }
+  }
+
   private async convertImages(action: InlineOperation | 'copy', image?: HTMLImageElement, selection?: ImageSelection): Promise<void> {
     if (this.imageConversion) { Notice.info('墨章：已有图片任务正在运行'); return }
     const task = this.imageConversion = new AbortController()
+    const feedback = this.tasks.begin('处理图片引用')
     try {
       const lease = selection?.lease ?? this.sourceLease()
       const file = this.readDocumentBinding().editorPath
       if (!file || !path.isAbsolute(file)) throw Error('请先保存当前文档')
       const writing = action !== 'share' && action !== 'copy'
       const current = () => {
-        if (task.signal.aborted || this.sourceDisposed || (writing && this.documentUtilities?.host.isSourceLocked())) return false
-        return this.isCurrentImageSource(lease)
+        if (task.signal.aborted || this.sourceDisposed || (writing && (this.composing || this.isSourceWriteBlocked()))) return false
+        return this.isCurrentSource(lease)
       }
       if (!current()) throw Error('文档已锁定或发生变化')
       const source = action === 'share'
         ? this.objectNumberingPersistence?.materializeNumberedMarkdown(lease.markdown).objectPlan.nextMarkdown
         : lease.markdown
       if (source == null) throw Error('编号服务尚未就绪')
-      const refs = parseMarkdownImageReferences(source, file)
       let target: string | undefined
       if (image) {
-        const images = Array.from(document.querySelectorAll('#write .md-image img'))
-        const ref = refs[images.indexOf(image)]
-        const value = image.closest('.md-image')?.getAttribute('data-src') ?? image.getAttribute('src')
-        if (refs.length !== images.length || !ref || !value || (ref.resolved.decoded !== value && ref.rawDestination !== value))
-          throw Error('无法唯一确认图片，请重新选择')
-        target = ref.referenceId
+        target = imageAt(image,source,file).referenceId
       }
       const settings = await this.resolveActiveImageSettings()
       const copying = action === 'extract' || action === 'migrate'
+      const policy = JSON.stringify(settings)
+      const beforeCopy = async () => await this.refreshImageTransfer(current) &&
+        policy === JSON.stringify(this.imageSettingsForEditor()) && this.sourceDisk.allows(file, lease.markdown)
       const directory = copying ? resolveImagePlacement(file, settings) ?? undefined : undefined
       if (copying && !directory) throw Error('请先配置有效图库')
       if (copying && !this.imageAssetService) throw Error('图库索引暂不可用')
       if (!current() || (writing && !this.sourceDisk.allows(file, lease.markdown))) throw Error('文档或磁盘版本发生变化')
       const result = await convertImageReferences({
         markdown: source, file, current, target, action: action === 'copy' ? 'embed' : action, directory,
-        targets: selection?.targets,
-        progress: (done, total) => selection?.report(`已检查 ${done} / ${total} 处引用`),
+        targets: selection?.targets, beforeCopy,
+        progress: (done, total) => {
+          const text = `已检查 ${done} / ${total} 处引用`
+          selection?.report(text)
+          feedback.progress(text)
+        },
         approveExtraction: (count, unique, bytes) => current() && this.sourceDisk.allows(file, lease.markdown) && window.confirm(
           `将${action === 'migrate' ? '复制' : '提取'} ${unique} 张图片（${bytes} 字节）至 ${directory}，更新 ${count} 处引用。保留原文件。继续？`),
         validate: validateImageData,
       })
       if (!current()) throw Error('文档已变化，操作已停止')
       if (action === 'share') {
+        await result.verifyAssets()
         if (!this.sourceDisk.allows(file, lease.markdown)) throw Error('磁盘版本发生变化')
         const name = writeNumberedCopy(path.dirname(file), path.parse(file).name + '.inline.numbered.md', result.markdown)
         if (fs.readFileSync(path.join(path.dirname(file), name), 'utf8') !== result.markdown) throw Error('文件回读不一致')
-        Notice.info(`墨章：已生成 ${name}，含 ${result.count} 张图片`)
+        feedback.success(`墨章：已生成 ${name}，含 ${result.count} 张图片`)
         return
       }
       if (action === 'copy') {
-        const ref = parseMarkdownImageReferences(result.markdown, file)[refs.findIndex(r => r.referenceId === target)]
+        await result.verifyAssets()
+        if (!current() || !image || imageAt(image,source,file).referenceId !== target) throw Error('图片已变化')
+        const ref = parseMarkdownImageReferences(result.markdown, file)[parseMarkdownImageReferences(source,file).findIndex(r => r.referenceId === target)]
         if (ref?.resolved.kind !== 'data') throw Error('未能生成内嵌图片')
         await navigator.clipboard.writeText(`![${ref.altText.replace(/[[\]\\]/g, '\\$&')}](${ref.resolved.decoded})`)
-        Notice.info('墨章：已复制内嵌 Markdown')
+        feedback.success('墨章：已复制内嵌 Markdown')
         return
       }
       if (copying) {
         for (const filePath of result.files) {
-          if (!current()) throw Error('文档已变化，已保留复制的文件')
-          const {asset} = await this.imageAssetService!.upsertLocalFile({filePath,
+          if (!await beforeCopy()) throw Error('文档或图库配置已变化，已保留复制的文件')
+          const {asset} = await this.imageAssetService!.upsertLocalFile({filePath, expectedSha256: path.parse(filePath).name,
             locationType: settings.placement === 'global' ? 'library' : 'project'})
           if (asset.sha256.toLowerCase() !== path.parse(filePath).name) throw Error('索引与目标文件不一致')
         }
       }
-      if (!result.changed) { selection?.report('引用已是目标状态'); Notice.info('墨章：没有符合条件的图片'); return }
+      if (!result.changed) { selection?.report('引用已是目标状态'); feedback.info('墨章：没有符合条件的图片'); return }
       if (!copying && !image && !window.confirm(`将更新 ${result.changed} 处图片引用，涉及 ${result.unique} 张图片，文档变化 ${result.delta} 字节。继续？`)) {
         selection?.report('已取消，原引用未变')
+        feedback.cancel('已取消，原引用未变')
         return
       }
-      if (!current()) throw Error('文档已变化，操作已停止')
+      if (!current() || (copying && !await beforeCopy())) throw Error('文档或图库配置已变化，操作已停止')
+      await result.verifyAssets(copying ? beforeCopy : undefined)
+      if (!current() || (image && imageAt(image,source,file).referenceId !== target)) throw Error('图片已变化，未修改引用')
       this.writeSource(result.markdown, 'image', lease)
       selection?.report(`已更新 ${result.changed} 处引用，请保存`)
       this.documentUtilities?.requestDiagnosticsRefresh?.('IMAGE_REFERENCE_CONVERTED')
-      Notice.info(`墨章：已更新 ${result.changed} 处图片引用，请保存文档`)
+      feedback.success(`墨章：已更新 ${result.changed} 处图片引用，请保存文档`)
     } catch (e) {
-      const detail = (e as NodeJS.ErrnoException).code ? '文件操作失败' : (e as Error).message
+      const code = (e as NodeJS.ErrnoException).code
+      const detail = code === 'ASSET_CHANGED' ? '图片已变化，未更新引用' : code ? '文件操作失败' : (e as Error).message
+      if (task.signal.aborted) { feedback.cancel('图片转换已取消'); return }
       selection?.report(detail)
-      Notice.error(`墨章：${detail}`)
-    } finally { this.imageConversion = undefined }
+      feedback.error(`墨章：${detail}`)
+    } finally {
+      feedback.close()
+      if (this.imageConversion === task) this.imageConversion = undefined
+    }
   }
 
-  private editDocumentImage(img: HTMLImageElement): void {
-    if (this.documentUtilities?.host.isSourceLocked()) { Notice.warning('墨章：请先解除文档锁定'); return }
-    try {
-      const file = this.readDocumentBinding().editorPath
-      if (!file || !path.isAbsolute(file)) throw Error('请先保存文档')
-      const lease = this.sourceLease()
-      const ref = imageAt(img, lease.markdown, file)
-      this.closeImageProperties?.()
-      const close = imageProperties(img, ref, async (patch, current) => {
+  private beginImageEdit(img: HTMLImageElement): ImageEditSession {
+    const lease = this.sourceLease(), file = lease.key
+    if (!path.isAbsolute(file) || !this.isCurrentSource(lease)) throw Error('请先保存当前文档')
+    const ref = imageAt(img, lease.markdown, file)
+    const layout = readImageLayout(lease.markdown, ref)
+    const caption = adjacentImageCaption(lease.markdown, ref)?.before
+    const bound = img.closest('.md-image')
+    const destination = () => bound?.getAttribute('data-src') || img.getAttribute('src')
+    const original = destination()
+    const current = () => !this.sourceDisposed && img.isConnected && destination() === original &&
+      lease.generation === this.sourceGeneration && lease.revision === this.sourceRevision &&
+      !this.readDocumentBinding().mismatch && this.readDocumentBinding().editorPath === file
+    const writable = () => current() && !this.composing && !this.isSourceWriteBlocked()
+    const check = () => {
+      if (!current() || !this.isCurrentSource(lease) || imageAt(img,lease.markdown,file).referenceId !== ref.referenceId)
+        throw Error('文档或图片已变化，请重新选择')
+    }
+    const {fsPath, remoteUrl, kind} = ref.resolved
+    const inline = kind === 'data'
+    const libraryRoot = () => {
+      const library = this.imageSettingsForEditor().globalLibrary
+      return library.mode !== 'off' && path.isAbsolute(library.root) ? library.root : undefined
+    }
+    const conversions: ImageEditSession['conversions'] = []
+    const offer = (label: string, action: InlineOperation | 'copy') => conversions.push({label,run:()=>{
+      check()
+      void this.convertImages(action,img)
+    }})
+    if (inline) offer('提取至图库…','extract')
+    if (fsPath) {
+      offer('内嵌至 Markdown','embed')
+      offer('复制内嵌 Markdown','copy')
+      if (kind === 'local-absolute') offer('转为相对路径','relative')
+      else offer('转为绝对路径','absolute')
+      if (resolveImagePlacement(file,this.imageSettingsForEditor())) offer('迁移至当前图库…','migrate')
+    }
+    const stat = () => {
+      if (fsPath) try { const st = fs.statSync(fsPath); if (st.isFile()) return st } catch { /* missing file */ }
+    }
+    return {
+      layout, name:ref.altText, caption, current, writable, conversions,
+      markdown:lease.markdown.slice(ref.tokenStart,ref.tokenEnd),
+      resource: () => {
+        const st = stat(), root = libraryRoot()
+        const relative = root && fsPath ? path.relative(root,fsPath) : ''
+        const library = !!st && !!relative && !relative.startsWith('..') && !path.isAbsolute(relative)
+        const raw = ref.resolved.decoded
+        const data = inline ? /^data:([^;,]+);base64,/i.exec(raw) : null
+        const length = data ? Math.floor((raw.length-data[0].length)*.75)-(raw.endsWith('==')?2:raw.endsWith('=')?1:0) : st?.size
+        let location = fsPath || undefined
+        if (remoteUrl) try { location = new URL(remoteUrl).origin } catch { /* Never echo a signed URL. */ }
+        const format = data?.[1] || (fsPath ? path.extname(fsPath).slice(1).toUpperCase() : '')
+        const lines = [ref.altText, inline?'Base64 内嵌':remoteUrl?'远端图片':library?'集中图库':fsPath?'本地图片':'未知来源',
+          [format,img.naturalWidth ? img.naturalWidth+' × '+img.naturalHeight+' px' : ''].filter(Boolean).join(' · '),
+          length != null ? length.toLocaleString()+' 字节' : fsPath?'文件不可用':''].filter(Boolean)
+        return {lines,location,local:!!st,library,canPickLibrary:!!root}
+      },
+      reveal: () => {
+        check()
+        if (!fsPath || !stat()) throw Error('图片文件不存在')
+        require('child_process').execFile('explorer.exe',['/select,',fsPath],{windowsHide:true})
+      },
+      pick: async library => {
+        check()
+        const initialDirectory = library ? libraryRoot() : path.dirname(file)
+        if (!initialDirectory || !writable()) return null
+        const picked = await pickImageFileNative({description:'仅替换当前图片引用',initialDirectory})
+        if (!picked || !current()) return null
+        const relative = path.relative(path.dirname(file),picked)
+        return (path.isAbsolute(relative) ? picked : relative).replace(/\\/g,'/')
+      },
+      commit: async (patch,active) => {
+        if (!active() || !writable()) throw Error('图片不可编辑')
+        check()
+        const local = patch.src && !/^https?:\/\//i.test(patch.src)
+        const next = editImage(lease.markdown,ref,local ? {...patch,src:patch.src!.replace(/\\/g,'/').replace(/[%#?]/g,c=>encodeURIComponent(c))} : patch)
+        if (next === lease.markdown) return
         if (patch.src) {
           const probe = new Image()
-          const src = patch.src
-          if (/^https?:\/\//i.test(src)) probe.src = src
-          else {
-            const location = path.resolve(path.dirname(file), src)
-            if (!fs.existsSync(location) || !fs.statSync(location).isFile()) throw Error('替换文件不存在')
+          if (/^https?:\/\//i.test(patch.src)) {
+            const url = new URL(patch.src)
+            if (url.username || url.password) throw Error('请使用不含登录信息的图片链接')
+            probe.referrerPolicy = 'no-referrer'; probe.src = url.href
+          } else {
+            const location = path.resolve(path.dirname(file), patch.src)
+            if (!fs.statSync(location,{throwIfNoEntry:false})?.isFile()) throw Error('替换文件不存在')
             probe.src = require('url').pathToFileURL(location).href
           }
           try { await probe.decode() } catch { throw Error('替换图片无法读取，已保留原引用') }
+          if (!active() || !writable()) throw Error('图片选择已失效')
+          check()
         }
-        if (!current() || !img.isConnected || this.closeImageProperties !== close || file !== this.readDocumentBinding().editorPath ||
-          this.documentUtilities?.host.isSourceLocked() || imageAt(img, editor.getMarkdown(), file).referenceId !== ref.referenceId)
-          throw Error('文档或图片已变化，请重新选择')
-        const next = editImage(lease.markdown, ref, patch)
-        if (next !== lease.markdown) this.writeSource(next, 'image', lease)
-      }, adjacentImageCaption(lease.markdown, ref), ref.resolved.fsPath ?
-        fs.statSync(ref.resolved.fsPath, { throwIfNoEntry:false })?.size : undefined)
-      this.closeImageProperties = close
-    } catch (error) { Notice.error(`墨章：${(error as Error).message}`) }
+        this.writeSource(next,'image',lease)
+      },
+    }
   }
-  private closeImageProperties?: () => void
 
   private async downloadImageFromContextMenu(img: HTMLImageElement): Promise<void> {
     const wrapper = img.closest<HTMLElement>('.md-image')
@@ -1048,14 +1337,13 @@ export default class extends Plugin<InkChapterSettings> {
       Notice.error('墨章：无法读取当前图片地址')
       return
     }
-    const result = await this.downloadImageFromToolbar({
-      img,
-      url,
-      destination: 'project',
-      replaceReference: true,
-    })
-    if (result.ok) Notice.info(`墨章：${result.message}`)
-    else Notice.error(`墨章：下载失败 — ${result.message}`)
+    const feedback = this.tasks.begin('下载图片')
+    try {
+      const result = await this.downloadImageFromToolbar({ img, url, destination: 'project', replaceReference: true })
+      if (result.ok) feedback.success(result.message)
+      else feedback.error(`下载失败 — ${result.message}`)
+    } catch { feedback.error('图片下载未完成') }
+    finally { feedback.close() }
   }
 
   /** 批量下载当前文档的全部远程图片；只落盘登记，不改写 Markdown。 */
@@ -1070,30 +1358,51 @@ export default class extends Plugin<InkChapterSettings> {
       Notice.info('墨章：当前文档尚未保存，无法确定下载目录')
       return
     }
-    const markdown = editor.getMarkdown()
-    const settings = await this.resolveActiveImageSettings()
+    const transfer = this.captureImageTransfer()
+    if (!transfer) { Notice.warning('墨章：文档未绑定、已锁定或图片配置不可用'); return }
+    const { settings, current, lease: { markdown } } = transfer
+    if (!await this.refreshImageTransfer(current)) { Notice.warning('墨章：文档或设置已变化，已取消下载'); return }
     const projectDirectory = resolveImagePlacement(documentPath, settings)
     if (!projectDirectory) {
       Notice.info('墨章：未指定可用图库目录，请检查图片管理设置')
       return
     }
-    const summary = await downloadDocumentRemoteImages({
-      markdown,
-      documentPath,
-      projectDirectory,
-      maxConcurrent: settings.limits.maxConcurrentDownloads,
-      download: input => service.download(input),
-    })
+    const controller = this.beginImageDownload()
+    if (!controller) {
+      Notice.info('墨章：已有图片下载任务正在运行')
+      return
+    }
+    const feedback = this.tasks.begin('下载文档图片')
+    controller.signal.addEventListener('abort', () => feedback.progress('正在取消图片下载'), { once: true })
+    let summary: Awaited<ReturnType<typeof downloadDocumentRemoteImages>>
+    try {
+      summary = await downloadDocumentRemoteImages({
+        markdown,
+        documentPath,
+        projectDirectory,
+        maxConcurrent: settings.limits.maxConcurrentDownloads,
+        signal: controller.signal,
+        download: input => service.download({ ...input, current, revalidatePolicy: () => this.refreshImageTransfer(current) }),
+      })
+    } catch {
+      if (controller.signal.aborted) feedback.cancel('图片下载已取消')
+      else feedback.error('图片下载未完成，请检查网络和图库目录')
+      return
+    } finally {
+      this.finishImageDownload(controller)
+    }
     if (summary.total === 0) {
-      Notice.info('墨章：本文档没有远程图片')
+      feedback.info('墨章：本文档没有远程图片')
       return
     }
     const detail = `复用 ${summary.reused} 张、实际下载 ${summary.downloaded} 张、本地复制 ${summary.copied} 张、`
-      + `失败 ${summary.failed} 张（网络传输 ${summary.networkTransfers} 次）`
+      + `失败 ${summary.failed} 张、取消 ${summary.cancelled} 张（网络传输 ${summary.networkTransfers} 次）`
     if (summary.failed > 0) {
-      Notice.error(`墨章：${detail}；Markdown 未改动，失败项可重试`)
+      feedback.error(`墨章：${detail}；Markdown 未改动，失败项可重试`)
+    } else if (summary.cancelled > 0) {
+      feedback.cancel(detail + '；Markdown 未改动')
     } else {
-      Notice.info(`墨章：${detail}；Markdown 未改动`)
+      feedback.success(`墨章：${detail}；Markdown 未改动`)
     }
   }
 
@@ -1125,38 +1434,6 @@ export default class extends Plugin<InkChapterSettings> {
     try { this.writeSource(outcome.markdown, 'image', target.lease) }
     catch { return { ok: false, reason: '文档已切换、已锁定或内容已变化' } }
     return { ok: true, resultKind: 'REWRITTEN' }
-  }
-
-  /**
-   * V5.0 — 原生插入策略执行后的引用改写：按 destination 定位唯一引用，
-   * 只替换目标地址（alt / 图号 / 图名 / 正文保持不变）。
-   */
-  private rewriteInsertedReference(rawDestination: string, newDestination: string): boolean {
-    const documentPath = this.app.workspace.activeFile
-    if (!documentPath) return false
-    let markdown: string
-    try {
-      markdown = editor.getMarkdown()
-    } catch {
-      return false
-    }
-    const selection = selectMarkdownImageReference({
-      markdown,
-      documentPath,
-      rawDestinations: [rawDestination],
-      occurrenceIndex: 0,
-    })
-    if (!selection.reference) return false
-    const outcome = applyReferenceDestination(markdown, selection.reference, newDestination)
-    if (!outcome) return false
-    if (outcome.kind === 'ALREADY_LINKED') return true
-    this.invalidateImageEvidenceDestinations([rawDestination, newDestination])
-    try {
-      this.writeSource(outcome.markdown, 'image', { ...this.sourceLease(), markdown })
-      return true
-    } catch {
-      return false
-    }
   }
 
   /** 让 Typora 原生「上传图片」调用墨章 CLI（可逆：写入前自动备份 profile.data）。 */
@@ -1234,8 +1511,50 @@ export default class extends Plugin<InkChapterSettings> {
    * 手动上传单张本地图片：选择文件 → 走墨章上传器 → 复制真实 URL。
    * 不修改当前 Markdown，也不删除源文件。
    */
+  private registerImageUploadCommands(): void {
+    if (this.imageUploadController.signal.aborted) this.imageUploadController = new AbortController()
+    this.registerCommand({
+      id: 'inkchapter.image.pin-offline',
+      title: '墨章：固定离线图片…',
+      scope: 'editor',
+      callback: () => this.exportOfflineImages(true),
+    })
+    this.registerCommand({
+      id: 'inkchapter.image.export-offline-copy',
+      title: '墨章：保存离线工作副本…',
+      scope: 'editor',
+      callback: () => this.exportOfflineImages(),
+    })
+    this.registerCommand({
+      id: 'inkchapter.image.receive-portable-copy',
+      title: '墨章：接收图片资源包…',
+      scope: 'editor',
+      callback: () => this.receivePortableImages(),
+    })
+    // 手动上传入口：只上传用户显式选择的单张图片，不改写 Markdown。
+    this.registerCommand({
+      id: 'inkchapter.image.upload-local',
+      title: '墨章：上传本地图片…',
+      scope: 'global',
+      callback: () => this.uploadLocalImageInteractive(),
+    })
+
+    this.registerCommand({
+      id: 'inkchapter.image.cancel-upload',
+      title: '墨章：取消本窗口待上传图片及后续处理',
+      scope: 'global',
+      callback: () => {
+        this.imageUploadController.abort()
+        this.imageUploadController = new AbortController()
+        Notice.info('墨章：已停止本窗口待上传图片及相关批次。已发给 PicGo 的请求无法撤回，请核对传输记录。')
+      },
+    })
+  }
+
   private async uploadLocalImageInteractive(): Promise<void> {
-    const settings = await this.resolveActiveImageSettings()
+    const transfer = this.captureImageTransfer()
+    if (!transfer) { Notice.warning('墨章：文档未绑定、已锁定或图片配置不可用'); return }
+    const { settings, current } = transfer
     if (!settings.enabled) {
       Notice.info('墨章：图片管理尚未启用，请先在「设置 → 墨章 · 图片」启用。')
       return
@@ -1253,23 +1572,32 @@ export default class extends Plugin<InkChapterSettings> {
       return
     }
 
+    const { signal } = this.imageUploadController
     const filePath = await pickImageFileNative({ description: '选择要上传到图床的图片' })
-    if (!filePath) return
+    if (!filePath || signal.aborted) return
 
-    const result = await this.imageUploadService.uploadLocalFile({ filePath })
-    if (!result.ok) {
-      Notice.error(`墨章：上传失败（${result.errorCode}）— ${result.message}`)
-      return
-    }
-    let copied = false
+    const revalidatePolicy = () => this.refreshImageTransfer(current)
+    if (!await revalidatePolicy() || signal.aborted) { Notice.warning('墨章：文档或设置已变化，已取消上传'); return }
+    const feedback = this.tasks.begin('上传图片')
     try {
-      await navigator.clipboard.writeText(result.url)
-      copied = true
-    } catch { /* 剪贴板不可用时仍展示 URL */ }
-    const action = result.resultKind === 'REUSED_REMOTE'
-      ? 'GitHub 已有相同图片，已直接复用云端链接，无需重复上传（0 次上传）'
-      : '已上传新图片（1 次上传）'
-    Notice.info(`墨章：${action}${copied ? '，URL 已复制' : ''}：${result.url}`)
+      const result = await this.imageUploadService.uploadLocalFile({ filePath, settings, current, signal, revalidatePolicy })
+      if (signal.aborted) { feedback.cancel(); return }
+      if (!current()) { feedback.cancel('墨章：文档或设置已变化，请检查传输记录，未复制链接'); return }
+      if (!result.ok) {
+        feedback.error(`墨章：上传失败（${result.errorCode}）— ${result.message}`)
+        return
+      }
+      let copied = false
+      try {
+        await navigator.clipboard.writeText(result.url)
+        copied = true
+      } catch { /* 剪贴板不可用时仍展示 URL */ }
+      const action = result.resultKind === 'REUSED_REMOTE'
+        ? 'GitHub 已有相同图片，已直接复用云端链接，无需重复上传（0 次上传）'
+        : '已上传新图片（1 次上传）'
+      feedback.success(`墨章：${action}${copied ? '，URL 已复制' : ''}：${result.url}`)
+    } catch { feedback.error('图片上传未完成，请检查传输记录') }
+    finally { feedback.close() }
   }
 
   /**
@@ -1277,22 +1605,24 @@ export default class extends Plugin<InkChapterSettings> {
    * 图片管理未启用或服务未初始化时返回空数组，设置页据此显示「尚未就绪」。
    */
   private async buildImageLibraryCenter(): Promise<ImageLibraryView[]> {
+    const documentPath = this.app.workspace.activeFile ?? null
+    const generation = this.sourceGeneration
+    let lease: SourceLease | undefined
+    if (documentPath) {
+      try { lease = this.sourceLease() } catch { return [] }
+    }
     const settings = await this.resolveActiveImageSettings()
-    if (!settings.enabled || !this.imageAssetService || !this.imageUploadService) return []
+    const current = () => !this.sourceDisposed && generation === this.sourceGeneration &&
+      documentPath === (this.app.workspace.activeFile ?? null) && (!lease || this.isCurrentSource(lease)) &&
+      JSON.stringify(settings) === JSON.stringify(this.imageSettingsForEditor())
+    if (!settings.enabled || !this.imageAssetService || !this.imageUploadService || !current()) return []
 
     const paths = resolveImageDataPaths(this.imageDataBaseDir, { settings })
     const assets = await this.imageAssetService.list()
     const tasks = this.imageTransferTaskStore ? await this.imageTransferTaskStore.list() : []
     const typoraPreferences = await this.imageUploadService.readTyporaImagePreferences()
 
-    const documentPath = this.app.workspace.activeFile ?? null
-    let markdown: string | null = null
-    if (documentPath) {
-      try {
-        const content = File.getContent()
-        if (typeof content === 'string') markdown = content
-      } catch { /* 编辑器未就绪时只展示「未索引」状态 */ }
-    }
+    if (!current()) return []
 
     let cacheUsage: { fileCount: number; totalBytes: number } | null = null
     if (paths.cacheObjectsDir) {
@@ -1302,9 +1632,10 @@ export default class extends Plugin<InkChapterSettings> {
       } catch { /* 缓存目录尚未创建 */ }
     }
 
+    if (!await this.refreshImageTransfer(current)) return []
     return buildImageLibraryCenter({
       documentPath,
-      markdown,
+      markdown: lease?.markdown ?? null,
       assets,
       tasks,
       settings,
@@ -1340,41 +1671,173 @@ export default class extends Plugin<InkChapterSettings> {
     if (!this.editorIds.has(editor)) this.editorIds.set(editor, inkchapterRendererId + ':' + (++this.editorCount))
     return this.editorIds.get(editor)!
   }
+  private sourcePath?: string
   private sourceGeneration = 0
   private sourceRevision = 0
+  private diagnosticRefreshTimer?: ReturnType<typeof setTimeout>
+
+  private cancelDiagnosticRefresh(): void {
+    if (this.diagnosticRefreshTimer !== undefined) clearTimeout(this.diagnosticRefreshTimer)
+    this.diagnosticRefreshTimer = undefined
+  }
+
   private saveObservation = 0
+  private pendingSave?: SourceLease
   private readonly sourceDisk = new SourceDiskGuard()
+  private protection?: DocumentProtection
+  private recoveryView?: DocumentRecoveryView
+  private interaction?: ProtectionInteraction
+
+  private startProtection() {
+    const recovery = new DocumentRecoveryStore(path.join(os.homedir(), USER_STORAGE_LAYOUT, 'recovery-v1'))
+    const service = this.protection = new DocumentProtection(this.sourceDisk,recovery,{
+      read: () => this.sourceLease(),
+      writable: () => !this.sourceDisposed && !this.composing && !this.isSourceWriteBlocked() &&
+        !document.body.classList.contains('typora-sourceview-on') && !this.readDocumentBinding().mismatch,
+      commit: (lease,next,validate) => this.writeSource(next,'recovery',lease,undefined,validate),
+      invalidate: () => { this.sourceRevision++; this.pendingSave = undefined; this.saveObservation++ },
+      notify: () => this.recoveryView?.update(),
+      refresh: () => {
+        this.numberingService?.reconcileAfterSourceWrite()
+        this.documentUtilities?.requestDiagnosticsRefresh?.('DOCUMENT_RECOVERY')
+      },
+    })
+    const recheck = () => {
+      if (this.sourceDisposed) return false
+      const binding = this.readDocumentBinding()
+      if (binding.mismatch) return false
+      if (!binding.editorPath) return !service.currentFile
+      if (binding.editorPath !== this.sourcePath) {
+        this.invalidateSource()
+        this.bindSource(binding.editorPath, editor.getMarkdown())
+      } else return service.revalidate()
+      return true
+    }
+    const interaction = this.interaction = new ProtectionInteraction(recheck,()=>this.recoveryView?.update())
+    this.register(this.app.workspace.on('file:will-open' as never, interaction.suspend as never))
+    this.register(this.app.workspace.on('file:open' as never, interaction.resume as never))
+    this.recoveryView = new DocumentRecoveryView(service,this.tasks,
+      () => pickFolderNative({ description: '选择独立 Markdown 副本保存目录' }), message => window.confirm(message),
+      () => interaction.available && !this.sourceDisposed && !this.composing)
+    this.registerCommand({ id: 'inkchapter.document.recovery', title: '墨章：文档版本与恢复', scope: 'global', callback: () => this.recoveryView?.open() })
+  }
+
+  private bindSource(file: string, markdown: string) {
+    this.sourcePath = file
+    if (this.protection) this.protection.bind(file,markdown)
+    else this.sourceDisk.open(file,markdown)
+  }
+  private tasks = new TaskStatus()
   private sourceDisposed = false
-  private composing = false
+  private readonly composingTargets = new Map<EventTarget, { root: Element | null; key: string | null }>()
+
+  // A removed input or a replaced editor can disappear without compositionend
+  // or a workspace switch. Revalidate owners at the point of use.
+  private get composing(): boolean {
+    this.pruneComposition()
+    return this.composingTargets.size > 0
+  }
+
+  private pruneComposition(): void {
+    if (!this.composingTargets.size) return
+    const binding = this.readDocumentBinding()
+    for (const [target, owner] of this.composingTargets) {
+      if ((target instanceof Node && !target.isConnected) ||
+        (owner.root && owner.root !== document.getElementById('write')) ||
+        (!binding.mismatch && binding.editorPath && owner.key && owner.key !== binding.editorPath))
+        this.composingTargets.delete(target)
+    }
+  }
 
   private sourceLease(): SourceLease {
     const binding = this.readDocumentBinding()
-    const key = binding.editorPath ?? binding.activePath ?? this.numberingService?.getDocumentKey()
-    if (binding.mismatch || !key || this.sourceDisposed) throw Error('SOURCE_UNBOUND')
-    return { key, renderer: inkchapterRendererId, editor, generation: this.sourceGeneration,
-      revision: this.sourceRevision, markdown: editor.getMarkdown() }
+    const key = binding.editorPath
+    const root = document.getElementById(document.body?.classList.contains('typora-sourceview-on') ? 'typora-source' : 'write')
+    if (binding.mismatch || !key || !root || this.sourceDisposed) throw Error('SOURCE_UNBOUND')
+    const markdown = editor.getMarkdown()
+    // Save As can replace both paths without file:open or an editor remount.
+    // Invalidate old work on the path edge, including A → B → A. The guard
+    // establishes a baseline only if the new disk bytes match this buffer.
+    if (this.sourcePath && this.sourcePath !== key) {
+      if (binding.activePath !== key) throw Error('SOURCE_UNBOUND')
+      this.invalidateSource()
+      this.bindSource(key, markdown)
+    }
+    this.sourcePath = key
+    return { key, renderer: inkchapterRendererId, editor, root, generation: this.sourceGeneration,
+      revision: this.sourceRevision, markdown }
   }
 
-  private writeSource(next: string, action: SourceAction, lease = this.sourceLease()): void {
+  private invalidateSource(): void {
+    this.protection?.detach()
+    this.sourcePath = undefined
+    this.sourceGeneration++
+    this.pendingSave = undefined
+    this.cancelDiagnosticRefresh()
+    this.documentHubAssetKnowledge.clear()
+    this.documentHubAssetKnowledgeAt = 0
+    this.imageSettingsTab?.documentChanged()
+    this.imageInsertionController?.notifyEdit()
+  }
+
+  private prepareIndentMigration(filePath: string, original: string) {
+    try {
+      const lease = this.sourceLease()
+      if (!this.isCurrentSource(lease) || lease.markdown !== original || !path.isAbsolute(filePath) ||
+        this.readDocumentBinding().activePath !== lease.key || this.app.workspace.activeFile !== filePath || this.composing || this.isSourceWriteBlocked() ||
+        typeof File.reloadContent !== 'function' || !this.sourceDisk.allows(lease.key, original)) return
+      return (clean: string): 'verified' | 'unchanged' | 'uncertain' => {
+        if (!this.isCurrentSource(lease)) return 'unchanged'
+        try {
+          this.writeSource(clean, 'migrate-indent', lease)
+          return 'verified'
+        } catch {
+          // A throwing host can already have consumed the new buffer. Preserve its layout in that case.
+          return this.isCurrentSource(lease) ? 'unchanged' : 'uncertain'
+        }
+      }
+    } catch { return }
+  }
+
+  private writeSource(next: string, action: SourceAction, lease = this.sourceLease(), fenceLanguages?: readonly SourcePatch[], authorizeRecovery?: () => boolean): void {
+    if (this.sourceDisposed) throw Error('SOURCE_UNBOUND')
     const bound = this.readDocumentBinding()
-    if (!this.sourceDisk.allows(bound.editorPath ?? bound.activePath, lease.markdown)) {
+    if (action !== 'recovery' && !this.sourceDisk.allows(bound.editorPath ?? bound.activePath, lease.markdown)) {
       emitRuntimeAudit('SOURCE_DISK_CONFLICT', { action, decision: 'REFUSE_WRITE' })
       Notice.warning('墨章：磁盘版本已变化或无法核实，已跳过本次插件写入。请核对外部更改。')
       throw Error('SOURCE_DISK_CONFLICT')
     }
     commitSource(lease, action, next, {
+      fenceLanguages, authorizeRecovery,
       read: () => this.sourceLease(),
-      authorized: () => !this.composing && !this.sourceDisposed && !this.documentUtilities?.host.isSourceLocked(),
+      authorized: () => {
+        // A missing lock authority is not evidence that the document is
+        // unlocked. Services can initialize before DocumentUtilities, and
+        // diagnostics/lock setup may fail; source mutations must wait until
+        // the owner of the lock state is available.
+        return !this.composing && !this.sourceDisposed && !this.isSourceWriteBlocked()
+      },
+      allowIndentMigration: (before, after) => {
+        const plan = migrateLegacyIndentMarkers(before)
+        return plan.migrated && plan.overrides.length > 0 && plan.cleanMarkdown === after
+      },
       allowTagRemoval: (before, after) => {
         if (!before.trimStart().startsWith('$$')) return false
         const tag = legacyTag(before)
         return !!tag && before.slice(0, tag.start) + before.slice(tag.end) === after
       },
       write: markdown => {
+        if (action !== 'recovery' && this.protection && !this.sourceDisk.allows(lease.key,lease.markdown)) throw Error('SOURCE_DISK_CONFLICT')
         ;(File.reloadContent as unknown as (text: string, options: Record<string, unknown>) => void)(markdown, {})
         mountPendingFencesSynchronously(editor as unknown as TyporaFenceApi)
       },
     })
+  }
+
+  private isDocumentTitle(): boolean {
+    const first = document.querySelector<HTMLElement>('#write > h1')
+    return !!first && !first.dataset.inkchapterHeadingNumber && !/^\s*(?:\d+[.、 ]|第\S+章)/.test(first.textContent ?? '') &&
+      document.querySelectorAll('#write > h1').length === 1
   }
 
   private readDocumentBinding(): DocumentBinding {
@@ -1458,14 +1921,14 @@ export default class extends Plugin<InkChapterSettings> {
     } catch { return null }
   }
 
-  private resolveImageDestinationPath(destination: string): string | null {
+  private resolveImageDestinationPath(destination: string, documentPath = this.app.workspace.activeFile): string | null {
     const raw = String(destination ?? '').trim()
     if (raw === '' || /^(?:https?:|data:|blob:|file:|\/|[A-Za-z]:[\\/]|\\\\)/i.test(raw)) return null
     let decoded = raw.split('#')[0].split('?')[0]
     try { decoded = decodeURIComponent(decoded) } catch { /* keep raw */ }
     if (!/\.(?:png|jpe?g|gif|bmp|webp|avif|svg)$/i.test(decoded)) return null
-    const base = this.app.workspace.activeFile
-      ? path.dirname(this.app.workspace.activeFile)
+    const base = documentPath
+      ? path.dirname(documentPath)
       : this.vaultRootPath
     if (!base) return null
     try { return path.resolve(base, decoded) } catch { return null }
@@ -1618,19 +2081,30 @@ export default class extends Plugin<InkChapterSettings> {
     const dir = path.dirname(active)
     if (exported.markdown == null) { Notice.error('墨章：没有可供导出的编号副本'); return }
     // Pipe the in-memory copy both ways. Pandoc never receives a user output path.
+    const feedback = this.tasks.begin('导出带编号的 Word')
     let outputName: string
     try {
-      const data = renderNumberedDocx(pandoc, dir, exported.markdown,
-        service.materializeNumberedMarkdown(exported.markdown).objectPlan.objects)
+      const { objectPlan } = service.materializeNumberedMarkdown(exported.markdown)
+      const { editorPath, mismatch } = this.readDocumentBinding()
+      if (mismatch || !editorPath || this.app.workspace.activeFile !== active) throw Error('文档已切换')
+      const lease = this.sourceLease()
+      // The document binding is a normalized identity, not the host's file path.
+      const file = readEditorBoundFilePath()
+      if (!file) throw Error('无法确认当前文档路径')
+      const data = renderNumberedDocx(pandoc, dir, exported.markdown, objectPlan.objects, {
+        typography: exportTypography(documentTypography(editorPath)),
+        title: this.isDocumentTitle(), columns: markdownColumns(exported.markdown, objectPlan),
+      }, this.exportImageOptions(file, lease.markdown))
+      if (!this.isCurrentSource(lease)) throw Error('文档已变化，已取消导出')
       outputName = writeNumberedCopy(dir, exported.fileName.replace(/\.numbered\.md$/i, '.numbered.docx'), data)
-    } catch (e) { Notice.error('墨章：DOCX 导出失败：' + String(e).slice(-320)); return }
+    } catch (e) { feedback.error('墨章：DOCX 导出失败：' + String(e).slice(-320)); return }
     emitRuntimeAudit('OBJECT-DOCX-EXPORT', {
       fileName: outputName,
       pandoc,
       decision: 'WRITTEN',
       converter: 'pandoc-json-omml',
     })
-    Notice.info(`墨章：已导出 ${outputName}`)
+    feedback.success(`墨章：已导出 ${outputName}`)
   }
 
   private effectiveObjectNumberingCache: {
@@ -1703,14 +2177,22 @@ export default class extends Plugin<InkChapterSettings> {
    * buffer one after the other and the last writer discarded the other's edits.
    */
   private handlePersistenceSave(): void {
-    const numbering = this.numberingPersistence
-    const objects = this.objectNumberingPersistence
-    if (!numbering && !objects) return
     if (this.readDocumentBinding().mismatch) return
     let lease: SourceLease
     try { lease = this.sourceLease() } catch { return }
     const markdown = lease.markdown
-    if (markdown === '') return
+    // will-save cannot cancel Typora's own save. Skip all plugin edits and
+    // ownership during composition/lock, but still observe the exact snapshot.
+    const canPlan = markdown !== '' && !this.composing && !this.isSourceWriteBlocked()
+    const numbering = canPlan ? this.numberingPersistence : undefined
+    const objects = canPlan ? this.objectNumberingPersistence : undefined
+    const previous = this.pendingSave
+    if (previous && previous.key === lease.key && previous.generation === lease.generation &&
+        previous.editor === lease.editor && previous.markdown !== markdown && lease.key === this.readDocumentBinding().editorPath) {
+      // A second save can precede the first asynchronous readback.
+      this.sourceDisk.confirm(lease.key, previous.markdown)
+    }
+    if (this.protection && !this.protection.beforeSave(lease)) return
     const commits: Array<(verified: string) => void> = []
     let next = markdown
     let headingApplied = false
@@ -1760,47 +2242,57 @@ export default class extends Plugin<InkChapterSettings> {
       // Re-check the binding immediately before the real write.
       if (this.readDocumentBinding().mismatch) return
       if (applied) this.writeSource(next, 'save', lease)
+      // reloadContent can advance the edit revision synchronously. Observe
+      // the buffer it actually produced, and never transfer an old plan to
+      // an identical-looking buffer after undo, reopen or a different tab.
+      const saved = this.sourceLease()
+      if (saved.key !== lease.key || saved.root !== lease.root || saved.generation !== lease.generation || saved.markdown !== next) return
+      const saveGeneration = saved.generation
+      this.sourceDisk.anticipate(saved.key,next,()=>!this.sourceDisposed && this.sourceGeneration === saveGeneration)
+      const pending = this.pendingSave
+      if (!applied && pending && pending.key === saved.key && pending.generation === saved.generation &&
+          pending.editor === saved.editor && pending.root === saved.root && pending.revision === saved.revision && pending.markdown === next) return
       const observation = ++this.saveObservation
       const file = this.readDocumentBinding().editorPath
-      const current = () => {
-        if (this.sourceDisposed || observation !== this.saveObservation || this.sourceGeneration !== lease.generation) return false
-        try {
-          const live = this.sourceLease()
-          return live.key === lease.key && live.editor === lease.editor && live.markdown === next
-            && this.readDocumentBinding().editorPath === file
-        } catch { return false }
+      // New keystrokes supersede ownership, not a verified disk version.
+      const sameDocument = () => {
+        if (this.sourceDisposed || observation !== this.saveObservation || this.sourceGeneration !== saved.generation) return false
+        const binding = this.readDocumentBinding()
+        return !binding.mismatch && binding.editorPath === file && saved.key === file && saved.editor === editor
       }
       if (file && path.isAbsolute(file)) {
-        void confirmDiskSave(next, current, () => fs.promises.readFile(file, 'utf8'),
+        this.pendingSave = saved
+        void confirmDiskSave(next, sameDocument, () => fs.promises.readFile(file, 'utf8'),
           ms => new Promise(resolve => setTimeout(resolve, ms))).then(status => {
+          if (this.pendingSave === saved) this.pendingSave = undefined
           if (this.sourceDisposed) return
           emitRuntimeAudit('COMBINED-SAVE-DISK', { status, observation })
-          if (status === 'DISK_VERIFIED' && current()) {
+          if (status === 'DISK_VERIFIED' && sameDocument()) {
             // A normal save also advances the trusted version. Ownership,
             // however, requires the exact new text even after async readback.
             if (!this.sourceDisk.confirm(file, next)) {
               emitRuntimeAudit('SOURCE_DISK_CONFLICT', { action: 'save', decision: 'REFUSE_OWNERSHIP' })
               return
             }
-            if (!applied) return
+            if (!applied || !this.isCurrentSource(saved) || this.composing || this.isSourceWriteBlocked()) return
             for (const commit of commits) commit(next)
             if (headingApplied) numbering?.markCommitted(next)
             if (objectApplied) objects?.markCommitted(next)
             this.documentUtilities?.requestDiagnosticsRefresh?.('COMBINED_SAVE_VERIFIED')
           }
-          if (applied && status === 'DISK_UNCONFIRMED' && current()) Notice.warning('墨章：编号已写入编辑器，尚未确认磁盘内容，请检查保存状态。')
+          if (applied && status === 'DISK_UNCONFIRMED' && sameDocument() && this.isCurrentSource(saved)) Notice.warning('墨章：编号已写入编辑器，尚未确认磁盘内容，请检查保存状态。')
         })
       } else emitRuntimeAudit('COMBINED-SAVE-DISK', { status: 'UNBOUND', observation })
       if (!applied) return
       this.numberingService?.reconcileAfterSourceWrite()
       this.documentUtilities?.requestDiagnosticsRefresh?.('COMBINED_SAVE_WRITTEN')
       setTimeout(() => {
-        if (this.sourceDisposed || lease.generation !== this.sourceGeneration) return
+        if (!this.isCurrentSource(saved)) return
         try { this.numberingService?.reconcileAfterSourceWrite() } catch { /* disposed */ }
         try { this.documentUtilities?.requestDiagnosticsRefresh?.('COMBINED_SAVE_SETTLED') } catch { /* disposed */ }
       }, 350)
     } catch (e) {
-      console.error('[InkChapter] 保存时编号持久化失败', e)
+      console.error('[InkChapter] 保存时编号持久化失败')
     }
   }
 
@@ -1821,21 +2313,38 @@ export default class extends Plugin<InkChapterSettings> {
 
   onload() {
     inkchapterRendererInitializationCount += 1
+    if (this.sourceDisposed) this.tasks = new TaskStatus()
     this.sourceDisposed = false
     const rememberDisk = () => {
       const binding = this.readDocumentBinding()
-      if (!binding.mismatch) this.sourceDisk.open(binding.editorPath ?? binding.activePath, editor.getMarkdown())
+      if (!binding.mismatch && binding.editorPath) {
+        this.bindSource(binding.editorPath, editor.getMarkdown())
+      }
     }
     const invalidate = () => {
-      this.sourceGeneration++
-      this.imageInsertionController?.notifyEdit()
-      queueMicrotask(() => { if (!this.sourceDisposed) rememberDisk() })
+      this.pruneComposition()
+      this.invalidateSource()
+      const generation = this.sourceGeneration
+      queueMicrotask(() => {
+        if (!this.sourceDisposed && this.sourceGeneration === generation) { this.pruneComposition(); rememberDisk() }
+      })
     }
-    if (this.readDocumentBinding().editorPath) rememberDisk()
+
     this.register(this.app.workspace.on('file:open' as never, invalidate as never))
     this.register(this.app.workspace.on('active-leaf:change' as never, invalidate as never))
-    this.register(this.app.features.markdownEditor.on('edit', () => { this.sourceRevision++ }) as never)
-    const composition = (e: Event) => { this.composing = e.type === 'compositionstart' }
+    this.register(this.app.features.markdownEditor.on('edit', () => { this.sourceRevision++; this.protection?.edited() }) as never)
+    // Observe host saves even if one or both numbering services fail to start.
+    this.register(this.app.workspace.on('file:will-save' as never, (() => this.handlePersistenceSave()) as never))
+    // A settings field's compositionend cannot unlock an unfinished editor input.
+    const composition = (e: Event) => {
+      if (!e.target) return
+      if (e.type === 'compositionstart') {
+        const root = e.target instanceof Element ? e.target.closest('#write') : null
+        this.composingTargets.set(e.target, { root, key: this.readDocumentBinding().editorPath })
+      } else this.composingTargets.delete(e.target)
+      if (this.protection?.warning) this.recoveryView?.update()
+    }
+    this.register(() => this.composingTargets.clear())
     for (const name of ['compositionstart', 'compositionend']) {
       document.addEventListener(name, composition, true)
       this.register(() => document.removeEventListener(name, composition, true))
@@ -1857,11 +2366,11 @@ export default class extends Plugin<InkChapterSettings> {
         console.info(
           `[InkChapter] SYNTAX-ERROR-ATTRIBUTION ` +
           `decision=${isInkChapter ? 'INKCHAPTER' : 'UNRELATED_EXTERNAL'} ` +
-          `source=${source} filename=${filename} build=${INKCHAPTER_BUILD_ID}`,
+          `build=${INKCHAPTER_BUILD_ID}`,
         )
-        console.info(
+        isRuntimeAuditConsoleRequested() && console.info(
           `[InkChapter] SYNTAX-ERROR-ATTRIBUTION-EVIDENCE message=${event.error.message} ` +
-          `stack=${stack.slice(0, 500)}`,
+          `source=${source} filename=${filename} stack=${stack.slice(0, 500)}`,
         )
       }
     }
@@ -1871,12 +2380,16 @@ export default class extends Plugin<InkChapterSettings> {
 
     // Runtime audit: disabled (uncomment enableRuntimeAudit() for diagnostics)
     // Register settings (must succeed for plugin to function)
-    this.registerSettings(
-      new PluginSettings(this.app, this.manifest, {
-        version: DEFAULT_SETTINGS.schemaVersion,
-      }),
-    )
+    const pluginSettings = new InkChapterPluginSettings(this.app, this.manifest, DEFAULT_SETTINGS.schemaVersion)
+    try { this.registerSettings(pluginSettings) } catch (error) {
+      // The already registered save observer must still guard the original version on partial startup.
+      rememberDisk()
+      throw error
+    }
+    this.register(() => pluginSettings.dispose())
     this.settings.setDefault(DEFAULT_SETTINGS)
+    this.startProtection()
+    rememberDisk()
     console.log('[InkChapter] settings registered')
 
     const persistenceStore = this.settings.get('numberingPersistence')
@@ -1978,7 +2491,7 @@ export default class extends Plugin<InkChapterSettings> {
       const appVault = this.app.vault as { path?: string } | undefined
       if (appVault?.path) {
         vaultRoot = appVault.path
-        console.info(`[InkChapter] SIDECAR-CONTEXT-UPDATE: vaultRoot=${vaultRoot} source=vault-service`)
+        isRuntimeAuditConsoleRequested() && console.info(`[InkChapter] SIDECAR-CONTEXT-UPDATE: vaultRoot=${vaultRoot} source=vault-service`)
       }
     } catch { /* vaultRoot stays undefined */ }
     this.vaultRootPath = vaultRoot ?? null
@@ -1994,13 +2507,26 @@ export default class extends Plugin<InkChapterSettings> {
       userHome: (() => { try { return os.homedir() } catch { return null } })(),
       localDotTyporaPresent: vaultRoot ? fs.existsSync(path.join(vaultRoot, '.typora')) : false,
     })
-    console.info(
+    this.imageProjectMigration = new ImageProjectMigrationController({
+      backupRoot: storageRoot ? path.join(storageRoot, '.typora', 'inkchapter', 'project-migrations') : null,
+      initialProjectRoot: () => {
+        const active = resolveActiveDocumentPath(this.app.workspace.activeFile)
+        const configured = this.imageSettingsForEditor().projectRoot
+        return configured || (active ? path.dirname(active) : null)
+      },
+      pickDirectory: (description, initialDirectory) => pickFolderNative({ description, initialDirectory }),
+      confirm: message => window.confirm(message),
+      notify: (message, kind) => this.tasks.report(message, kind),
+      openDocuments: () => collectOpenDocumentSnapshot(this.app.workspace as unknown),
+      protectedDocument: file => this.sourceDisposed || this.protection?.hasRecovery(file) !== false,
+    })
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter] SIDECAR-CONTEXT-UPDATE: vaultRoot=${vaultRoot ?? 'null'} ` +
       `storageRoot=${storageRoot ?? 'null'} source=storage-root-authority`,
     )
 
     // ── File-backed forensic audit sink (pure observability, fail-open) ──
-    // PERFORMANCE: opt-in only. Console mirroring stays always-on; persisting
+    // File and console details are independently opt-in. Persisting
     // JSONL would otherwise write to disk from the editing hot path.
     // `sessionId` stays function-scoped: the runtime identity audit below
     // reports it regardless of whether the file sink is enabled.
@@ -2008,7 +2534,7 @@ export default class extends Plugin<InkChapterSettings> {
     if (isRuntimeAuditSinkRequested()) {
       initializeForensicSink({ vaultRoot: storageRoot, buildId: INKCHAPTER_BUILD_ID, sessionId })
     } else {
-      console.info('[InkChapter] RUNTIME-AUDIT-SINK: disabled (console-only)')
+      isRuntimeAuditConsoleRequested() && console.info('[InkChapter] RUNTIME-AUDIT-SINK: disabled (console-only)')
     }
 
     // ── 界面配置：Ribbon 可见性（在 sink 就绪后应用；幂等、无长期观察器） ──
@@ -2145,6 +2671,11 @@ export default class extends Plugin<InkChapterSettings> {
       registerDisposable: (fn) => this.register(fn),
       getActiveFilePath: () => this.app.workspace.activeFile ?? null,
       getDocumentBinding: () => this.readDocumentBinding(),
+      // Delayed heading-level enforcement must not carry an old document's
+      // effective policy into a newly active editor.
+      getDocumentEpoch: () => this.sourceGeneration,
+      getSourceRevision: () => this.sourceRevision,
+      reconcileClearHistory: () => this.numberingPersistence?.reconcileClearHistory(),
       // R10 Closure §2.1 — `getMarkdown()` is the GENERAL read path consumed by
       // ~18 places (not only blank-gap). It stays the incremental mirror exactly
       // as before: forcing serialization here would tax every consumer.
@@ -2165,6 +2696,7 @@ export default class extends Plugin<InkChapterSettings> {
         this.assertDocumentBinding('reloadContent')
         this.writeSource(markdown, 'numbering')
       },
+      prepareIndentMigration: (filePath, source) => this.prepareIndentMigration(filePath, source),
       reloadContentPreservingUndo: (markdown: string) => {
         this.assertDocumentBinding('reloadContentPreservingUndo')
         this.writeSource(markdown, 'numbering')
@@ -2174,7 +2706,7 @@ export default class extends Plugin<InkChapterSettings> {
           // V1.1-GLOBAL §7 — diagnostics are plugin-owned sidecars: they go to the
           // resolved storage root (user-level for a non-vault folder) and never
           // create a `.typora` inside a plain document folder.
-          if (!storageRoot) return
+          if (!storageRoot || !isAllowedDiagnosticSidecarName(filename)) return
           const dp = path.join(storageRoot, '.typora', filename)
           fs.mkdirSync(path.dirname(dp), { recursive: true })
           fs.writeFileSync(dp, data, 'utf8')
@@ -2204,10 +2736,46 @@ export default class extends Plugin<InkChapterSettings> {
       Notice.error('墨章：标题编号服务初始化失败，编号功能暂不可用')
     }
 
+    // Navigation owns the native TOC lifecycle and must remain available even
+    // when optional heading numbering fails to initialize. Numbering only
+    // publishes labels into this independent controller when it is available.
+    try {
+      const toc = new TocNumberingController(() => document.getElementById('write'))
+      this.tocNumberingController = toc
+      const numberingService = this.numberingService
+      startTocNavigation({
+        controller: toc,
+        initialSettings: this.settings.get('ui'),
+        onSettingsChange: listener => {
+          this.register(this.settings.onChange('ui', (_key, value) =>
+            listener(value as InkChapterSettings['ui'] | undefined)))
+        },
+        onHeadingLabels: numberingService
+          ? listener => this.register(numberingService.subscribeEffectiveHeadingLabels(listener))
+          : undefined,
+        register: dispose => this.register(dispose),
+        onDispose: () => {
+          if (this.tocNumberingController === toc) this.tocNumberingController = undefined
+        },
+      })
+    } catch (e) {
+      // Typora's native TOC continues to render from Markdown even if the
+      // optional InkChapter navigation projection cannot start.
+      console.error('[InkChapter] 导航目录增强初始化失败，保留 Typora 原生目录', e)
+    }
+
     // ── R08 — heading number persistence (source write / adoption / export) ──
+    const boundNumberingFile = () => this.readDocumentBinding().mismatch
+      ? null : resolveActiveDocumentPath(this.app.workspace.activeFile)
     try {
       const persistence = new NumberingPersistenceService({
         settings: this.settings,
+        history: () => {
+          const undo = (editor as unknown as TyporaUndoApi).undo
+          if (!undo || !Array.isArray(undo.commandStack) || typeof undo.index !== 'number' ||
+              this.sourceDisposed || !boundNumberingFile()) return
+          return { generation: this.sourceGeneration, index: undo.index, commandStack: undo.commandStack }
+        },
         getDocumentKey: () => this.numberingService?.getDocumentKey() ?? null,
         getMarkdown: () => {
           try { return editor.getMarkdown() } catch { return null }
@@ -2217,7 +2785,7 @@ export default class extends Plugin<InkChapterSettings> {
         getSourceOverrideEntries: () => this.numberingService?.getSourceOverrideSnapshot()
           ?? { entries: [], counterPolicy: 'skip' },
         shouldUseAdaptiveDocumentStyle: () => this.numberingService?.isAdaptiveDocumentStyleActive() ?? false,
-        getActiveFilePath: () => this.app.workspace.activeFile ?? null,
+        getActiveFilePath: boundNumberingFile,
         reloadContentPreservingUndo: (markdown: string) => {
           this.writeSource(markdown, 'numbering')
         },
@@ -2231,9 +2799,12 @@ export default class extends Plugin<InkChapterSettings> {
         // must be recomputed against it; otherwise the `6.` mismatch row stays
         // visible after the repair.
         onSourceNumberWritten: () => {
+          const generation = this.sourceGeneration
+          const file = boundNumberingFile()
           this.numberingService?.reconcileAfterSourceWrite()
           this.documentUtilities?.requestDiagnosticsRefresh?.('SOURCE_NUMBER_WRITTEN')
           setTimeout(() => {
+            if (this.sourceDisposed || !file || generation !== this.sourceGeneration || file !== boundNumberingFile()) return
             try { this.numberingService?.reconcileAfterSourceWrite() } catch { /* disposed */ }
             try { this.documentUtilities?.requestDiagnosticsRefresh?.('SOURCE_NUMBER_SETTLED') } catch { /* disposed */ }
           }, 350)
@@ -2282,7 +2853,7 @@ export default class extends Plugin<InkChapterSettings> {
           ?? { entries: [], counterPolicy: 'skip' },
         getObjectNumberingConfigs: () => this.resolveEffectiveObjectNumberingConfigs(),
         shouldUseAdaptiveDocumentStyle: () => this.numberingService?.isAdaptiveDocumentStyleActive() ?? false,
-        getActiveFilePath: () => this.app.workspace.activeFile ?? null,
+        getActiveFilePath: boundNumberingFile,
         reloadContentPreservingUndo: (markdown: string, removeOwned) => {
           this.writeSource(markdown, removeOwned ? 'remove-owned-tag' : 'numbering')
         },
@@ -2315,11 +2886,6 @@ export default class extends Plugin<InkChapterSettings> {
       objectPersistence.start()
       this.register(() => objectPersistence.dispose())
       this.objectNumberingPersistence = objectPersistence
-      // ONE save transaction: heading + object numbering must write the MERGED
-      // Markdown exactly once. Independent `file:will-save` listeners can run in
-      // LIFO order and each rewrite the whole buffer, so the later one used to
-      // discard the other service's captions.
-      this.register(this.app.workspace.on('file:will-save' as never, (() => this.handlePersistenceSave()) as never))
     } catch (e) {
       console.error('[InkChapter] 对象编号持久化服务初始化失败，图表与代码编号不可用', e)
     }
@@ -2417,7 +2983,7 @@ export default class extends Plugin<InkChapterSettings> {
         pendingName = undefined
         if (!event.isTrusted || !(event.target instanceof Element) || !event.target.closest('#write,#typora-source') ||
             !/^(insertText|deleteContentBackward|deleteContentForward|insertFromPaste)$/.test((event as InputEvent).inputType) ||
-            this.composing || this.documentUtilities?.host.isSourceLocked()) return
+            this.composing || this.isSourceWriteBlocked()) return
         const anchor = window.getSelection()?.anchorNode
         const local = anchor instanceof Element ? anchor : anchor?.parentElement
         if (!local?.closest('.inkchapter-source-caption-figure,.md-image,#typora-source') && !event.target.closest('#typora-source')) return
@@ -2429,7 +2995,7 @@ export default class extends Plugin<InkChapterSettings> {
         const anchor=window.getSelection()?.anchorNode?.parentElement
         const file=this.readDocumentBinding().editorPath
         if (event.isTrusted && file && anchor?.closest('.inkchapter-source-caption-figure,.md-image') &&
-            !this.documentUtilities?.host.isSourceLocked()) pendingName={file,text:editor.getMarkdown()}
+            !this.isSourceWriteBlocked()) pendingName={file,text:editor.getMarkdown()}
       }
       const syncName = (event:Event) => {
         if (this.composing || (event as InputEvent).isComposing) return
@@ -2456,11 +3022,7 @@ export default class extends Plugin<InkChapterSettings> {
         document.removeEventListener('input',syncName,true)
       })
       const layout = new ExportLayout(() => this.readDocumentBinding().editorPath ?? '')
-      const isTitle = () => {
-        const first = document.querySelector<HTMLElement>('#write > h1')
-        return !!first && !first.dataset.inkchapterHeadingNumber && !/^\s*(?:\d+[.、 ]|第\S+章)/.test(first.textContent ?? '') &&
-          document.querySelectorAll('#write > h1').length === 1
-      }
+      const isTitle = () => this.isDocumentTitle()
       const typography = new TypographyControl(() => this.readDocumentBinding().editorPath ?? '', isTitle)
       typography.refresh()
       this.register(() => typography.dispose())
@@ -2473,8 +3035,8 @@ export default class extends Plugin<InkChapterSettings> {
       this.register(bindPngCapture((editor as unknown as { export?: Parameters<typeof bindPngCapture>[0] }).export,
         () => {
           this.assertDocumentBinding('image-export')
-          return { key: this.readDocumentBinding().editorPath ?? '', markdown: editor.getMarkdown() }
-        }, message => Notice.error(`墨章：${message}`)))
+          return this.sourceLease()
+        }, message => this.tasks.begin('长图导出').error(message), () => this.tasks.begin('正在渲染长图')))
       this.register(layout.bind((editor as unknown as { localSettingBridge?: Parameters<typeof layout.bind>[0] }).localSettingBridge))
       this.register(this.app.workspace.on('active-leaf:change', () => layout.reset()) as never)
       this.registerCommand({ id: 'inkchapter.export.layout', title: '墨章：题注与导出版式（PNG / PDF）',
@@ -2484,14 +3046,8 @@ export default class extends Plugin<InkChapterSettings> {
         if (!service || this.readDocumentBinding().mismatch) return null
         const markdown = editor.getMarkdown()
         const file = readEditorBoundFilePath() ?? ''
-        const global = resolveImageSettings(this.settings.get('image' as keyof InkChapterSettings) as never)
-        const settings = this.imageScopeStore?.resolveCached(file, global).settings ?? global
-        const roots = [resolveImagePlacement(file, settings) ?? '']
-        if (settings.globalLibrary.mode !== 'off') roots.push(settings.globalLibrary.root)
         return { ...exportNumbers(markdown, service.materializeNumberedMarkdown(markdown)),
-          imageData:localImageResolver(file, markdown, { roots, approve: target =>
-            window.confirm(`本次导出需要读取图库外图片，是否允许？\n${target}`) &&
-            !this.readDocumentBinding().mismatch && readEditorBoundFilePath() === file && editor.getMarkdown() === markdown }),
+          imageData:localImageResolver(file, markdown, this.exportImageOptions(file, markdown)),
           typography: typography.forExport(), title: isTitle() }
       }
       this.register(bindNumberedHtml((editor as unknown as { export?: Parameters<typeof bindNumberedHtml>[0] }).export,
@@ -2561,6 +3117,9 @@ export default class extends Plugin<InkChapterSettings> {
         }
       },
       getActiveFilePath: () => this.app.workspace.activeFile ?? null,
+      resolveImageResource,
+      planImageCopy,
+      isAnimatedGif,
     })
     this.register(bindNumberedSelection(document, contentBlockClipboard.readCodeSource,
       () => (File as unknown as { _CopyContentFlag?: unknown })._CopyContentFlag))
@@ -2601,18 +3160,20 @@ export default class extends Plugin<InkChapterSettings> {
           emitAudit: (event, payload) => emitRuntimeAudit(event, payload),
           getPreviewLines: () => this.readUiSettings().codeBlockPreviewLines,
           getAutoExpandOnEdit: () => this.readUiSettings().codeBlockAutoExpandOnEdit,
+          // Typora can omit markdownEditor.edit for a CodeMirror edit/undo pair.
+          onFenceSourceChange: () => { if (!this.sourceDisposed) { this.sourceRevision++; this.protection?.edited() } },
           getDocumentDir: () => {
             const filePath = this.app.workspace.activeFile
             return filePath ? path.dirname(filePath) : null
           },
           imageAssetActions: {
-            properties: img => this.editDocumentImage(img),
-            getFigureNameState: (img) => {
-              const target = this.captionService?.resolveCaptionNamingTarget(img)
-              return target ? { named: !!target.currentName } : null
+            begin: img => this.beginImageEdit(img),
+            captionImage: el => {
+              const target = this.captionService?.resolveCaptionOwner(el)
+              if (target?.type !== 'figure') return null
+              const root = target.canonicalElement
+              return root instanceof HTMLImageElement ? root : root.querySelector('img')
             },
-            requestFigureName: (img, mode) =>
-              this.captionContextMenu?.requestNamingForElement(img, mode) ?? false,
             downloadTargets: () => this.imageDownloadTargets(),
             download: (input) => this.downloadImageFromToolbar(input),
           },
@@ -2620,20 +3181,21 @@ export default class extends Plugin<InkChapterSettings> {
         // V5.1 — 文档管理中心图片区：状态方块点击后展示当前文档策略与批量入口。
         documentHub: {
           getImageSummary: () => {
-            try { return this.buildDocumentHubImageSummary() } catch { return null }
+            try { return this.buildDocumentHubImageSummary(contentBlockClipboard.copyImage) } catch { return null }
           },
           uploadAll: () => { void this.getDocumentImageBatchService().run('upload') },
           downloadAll: () => { void this.getDocumentImageBatchService().run('download') },
           checkDualLink: () => { void this.getDocumentImageBatchService().run('dual-link') },
           openImageSettings: () => this.openImageSettingsEntry(),
           getHint: () => this.documentHubHint(),
+          recovery: () => this.recoveryView!.hub(),
         },
         // F0 — the ONLY production diagnostic-fix write bridge.
         // `File.reloadContent(markdown, {})` runs Typora's `reload` undo command
         // (undo.register) — ONE Undo restores the previous document — and we
         // read the buffer back so the UI never claims an unverified write.
         diagnosticFix: {
-          applyMarkdown: (next: string, expectedBefore: string) => {
+          applyMarkdown: (next: string, expectedBefore: string, fenceLanguages?: readonly SourcePatch[]) => {
             try {
               // The SAME authority the planner used (the exact document text). The
               // structural serializer must never be the write base: it rebuilds a
@@ -2652,7 +3214,9 @@ export default class extends Plugin<InkChapterSettings> {
               if (typeof next !== 'string' || next === before) {
                 return { ok: false, reason: 'NO_CHANGE' }
               }
-              this.writeSource(next, 'diagnostic', { ...this.sourceLease(), markdown: expectedBefore })
+              const lease = this.sourceLease()
+              this.writeSource(next, 'diagnostic', { ...lease, markdown: expectedBefore }, fenceLanguages)
+              const settled = { ...lease, markdown: next, revision: this.sourceRevision }
               // READBACK — the STRUCTURAL serializer is block-level and cannot
               // represent the document's terminal newline (a real 1.6.7 document
               // ending in `\n` serializes without it), so it can never verify an
@@ -2680,7 +3244,10 @@ export default class extends Plugin<InkChapterSettings> {
               // cleared prefix can never be re-reported as an ownership anomaly.
               try { this.numberingPersistence?.reconcileOwnership() } catch { /* disposed */ }
               this.documentUtilities?.requestDiagnosticsRefresh?.('DIAGNOSTIC_SOURCE_REPAIRED')
-              setTimeout(() => {
+              this.cancelDiagnosticRefresh()
+              this.diagnosticRefreshTimer = setTimeout(() => {
+                this.diagnosticRefreshTimer = undefined
+                if (!this.isCurrentSource(settled)) return
                 try { this.numberingService?.reconcileAfterSourceWrite() } catch { /* disposed */ }
                 try { this.documentUtilities?.requestDiagnosticsRefresh?.('DIAGNOSTIC_SOURCE_SETTLED') } catch { /* disposed */ }
               }, 350)
@@ -2690,6 +3257,8 @@ export default class extends Plugin<InkChapterSettings> {
               return { ok: false, reason: error instanceof Error ? error.message : 'WRITE_THREW' }
             }
           },
+          // Snapshot revisions can lag behind an edit/undo or a same-path reopen.
+          getSourceVersion: () => this.sourceDisposed ? null : this.sourceGeneration + ':' + this.sourceRevision,
           readMarkdownExact: () => {
             try { return editor.getMarkdown() } catch { return null }
           },
@@ -2698,6 +3267,7 @@ export default class extends Plugin<InkChapterSettings> {
           // Markdown by itself (the numbering service owns that decision).
           repairHeadingOwnership: () => {
             try {
+              if (this.isSourceWriteBlocked()) return false
               this.assertDocumentBinding('repairHeadingOwnership')
               const service = this.numberingPersistence
               if (!service) return false
@@ -2716,6 +3286,10 @@ export default class extends Plugin<InkChapterSettings> {
           readUndoStackLength: () => readEditorUndoStackLength(editor as unknown as TyporaUndoApi),
           setCaptionName: (request) => {
             try {
+              if (this.isSourceWriteBlocked()) {
+                return { ok: false, reason: 'DOCUMENT_LOCKED_OR_LOCK_AUTHORITY_UNAVAILABLE' }
+              }
+              this.assertDocumentBinding('setCaptionName')
               const service = this.captionService
               if (!service) return { ok: false, reason: 'CAPTION_SERVICE_UNAVAILABLE' }
               const element = request.element && request.element.isConnected
@@ -3976,7 +4550,7 @@ export default class extends Plugin<InkChapterSettings> {
         this.docViewMenu = undefined
       })
       const invariant = this.docViewMenu.getInvariant()
-      console.log('[InkChapter] document view context menu ready', invariant)
+      isRuntimeAuditConsoleRequested() && console.log('[InkChapter] document view context menu ready', invariant)
     } catch (e) {
       console.error('[InkChapter] 文档查看右键菜单初始化失败', e)
     }
@@ -4189,8 +4763,9 @@ export default class extends Plugin<InkChapterSettings> {
               notify(warning)
               return
             }
-            // hasMidified 与 getContent 在真实运行中均不可靠；尝试从 getContent 的
-            // 异步返回值或 Typora 文档桥读取当前 Markdown，与 savedContent 比对。
+            // hasMidified 与 getContent 在真实运行中均不可靠；如果 getContent 返回
+            // Promise，只消费该公开返回值。不要直接调用 JSBridge：Windows 版 invoke
+            // 的参数契约并非 Promise API，错误调用会向宿主抛出 param0 异常。
             const savedContent = bundle?.savedContent
             if (typeof savedContent !== 'string') return
             const evaluateContent = (raw: unknown, source: string): void => {
@@ -4231,15 +4806,10 @@ export default class extends Plugin<InkChapterSettings> {
               })
               return
             }
-            const jsBridge = (globalThis as { JSBridge?: { invoke: (command: string) => Promise<unknown> } }).JSBridge
-            if (!jsBridge) return
-            void jsBridge.invoke('document.getContent').then(value => evaluateContent(value, 'jsbridge')).catch((error: unknown) => {
-              emitRuntimeAudit('INKCHAPTER-FILE-DRAG-OUT-INSPECT', {
-                phase: 'async-error',
-                contentSource: 'jsbridge',
-                draggedPath,
-                error: error instanceof Error ? error.message : String(error),
-              })
+            emitRuntimeAudit('INKCHAPTER-FILE-DRAG-OUT-INSPECT', {
+              phase: 'async-unavailable',
+              contentSource: 'getContent',
+              draggedPath,
             })
           } catch { /* 观察失败绝不影响原生拖出 */ }
         },
@@ -4255,7 +4825,7 @@ export default class extends Plugin<InkChapterSettings> {
 
       const attached = this.fileTreeDragAdapter.attach()
       const capability = this.nativeDragBridge.probe()
-      console.log('[InkChapter] file tree drag adapter ready', {
+      isRuntimeAuditConsoleRequested() && console.log('[InkChapter] file tree drag adapter ready', {
         attached,
         capability,
         invariant: this.fileTreeDragAdapter.getInvariant(),
@@ -4437,6 +5007,7 @@ export default class extends Plugin<InkChapterSettings> {
           this.settings.set('ui' as keyof InkChapterSettings, next as never)
           this.applyRibbonVisibility()
           this.applyAcademicProfile()
+          this.documentUtilities?.refreshContentBlockToolbar()
         },
       }))
       console.log('[InkChapter] ui settings tab registered')
@@ -4446,7 +5017,7 @@ export default class extends Plugin<InkChapterSettings> {
 
     // Register 图片管理 settings tab (initialization wizard; no services yet)
     try {
-      this.registerSettingTab(new ImageManagementSettingTab({
+      const imageTab = new ImageManagementSettingTab({
         read: () => resolveImageSettings(this.settings.get('image' as keyof InkChapterSettings) as never),
         write: (next) => {
           this.settings.set('image' as keyof InkChapterSettings, next as never)
@@ -4493,40 +5064,43 @@ export default class extends Plugin<InkChapterSettings> {
         // V5.0 — 三级作用域：设置页读取 / 写入当前文档与当前文件夹的覆盖。
         getScopeContext: async () => {
           const service = this.imageDocumentScopeService
-          const resolved = await this.readActiveImageScope()
-          return {
-            documentPath: this.app.workspace.activeFile ?? null,
-            folderPath: service?.getActiveFolderPath() ?? null,
-            resolved,
-            documentOverride: service ? await service.getDocumentOverride() : null,
-            folderOverride: service ? await service.getFolderOverride() : null,
-          }
+          if (!service) throw Error('IMAGE_SCOPE_SERVICE_UNAVAILABLE')
+          const generation = this.sourceGeneration
+          const file = this.app.workspace.activeFile ?? null
+          return service.editContext(() => {
+            if (this.sourceDisposed || generation !== this.sourceGeneration || service !== this.imageDocumentScopeService) return false
+            const binding = this.readDocumentBinding()
+            return !binding.mismatch && (!file || (!!binding.editorPath && binding.editorPath === binding.activePath))
+          })
         },
-        setDocumentScope: async (overrides) => {
+        setDocumentScope: async (overrides, context) => {
           const service = this.imageDocumentScopeService
           if (!service) throw new Error('IMAGE_SCOPE_SERVICE_UNAVAILABLE')
-          await service.setDocumentScope(overrides)
+          await service.setDocumentScope(overrides, context)
           this.refreshActiveImageScope()
         },
-        setFolderScope: async (overrides) => {
+        setFolderScope: async (overrides, context) => {
           const service = this.imageDocumentScopeService
           if (!service) throw new Error('IMAGE_SCOPE_SERVICE_UNAVAILABLE')
-          await service.setFolderScope(overrides)
+          await service.setFolderScope(overrides, context)
           this.refreshActiveImageScope()
         },
-        clearDocumentScope: async () => {
+        clearDocumentScope: async (context) => {
           const service = this.imageDocumentScopeService
           if (!service) throw new Error('IMAGE_SCOPE_SERVICE_UNAVAILABLE')
-          await service.clearDocumentScope()
+          await service.clearDocumentScope(context)
           this.refreshActiveImageScope()
         },
-        clearFolderScope: async () => {
+        clearFolderScope: async (context) => {
           const service = this.imageDocumentScopeService
           if (!service) throw new Error('IMAGE_SCOPE_SERVICE_UNAVAILABLE')
-          await service.clearFolderScope()
+          await service.clearFolderScope(context)
           this.refreshActiveImageScope()
         },
-      }))
+      })
+      this.registerSettingTab(imageTab)
+      this.imageSettingsTab = imageTab
+      this.register(() => { this.imageSettingsTab = undefined })
       console.log('[InkChapter] image settings tab registered')
     } catch (e) {
       console.error('[InkChapter] 图片设置页注册失败', e)
@@ -4545,6 +5119,7 @@ export default class extends Plugin<InkChapterSettings> {
         store: this.imageScopeStore,
       })
       this.activeImageSettings = imageSettings
+      this.refreshActiveImageScope()
       this.imageTransferTaskStore = new ImageTransferTaskStore(
         path.join(paths.dataRoot, 'transfer-tasks.json'),
       )
@@ -4561,89 +5136,90 @@ export default class extends Plugin<InkChapterSettings> {
         paths,
         assets: this.imageAssetService,
         tasks: this.imageTransferTaskStore,
+        readMaxTransientRetries: () => (this.activeImageSettings
+          ?? resolveImageSettings(this.settings.get('image' as keyof InkChapterSettings) as never))
+          .limits.maxTransientRetries,
       })
       this.imageContextMenuDownload = new ImageContextMenuDownload({
-        actions: img => {
-          const src = img.closest('.md-image')?.getAttribute('data-src') || img.getAttribute('src') || ''
-          if (!src) return []
-          const actions: { label: string; run: () => void }[] = []
-          if (!this.documentUtilities?.host.isSourceLocked()) {
-            actions.push({ label: '图片属性与替换…', run: () => this.editDocumentImage(img) })
-          }
-          if (/^https?:/i.test(src) || !img.naturalWidth) return actions
-          actions.push({ label: '复制内嵌 Markdown', run: () => void this.convertImages('copy', img) })
-          if (!this.documentUtilities?.host.isSourceLocked()) {
-            const inline = /^data:/i.test(src)
-            actions.push({ label: inline ? '提取至图库' : '内嵌至 Markdown',
-              run: () => void this.convertImages(inline ? 'extract' : 'embed', img) })
-            if (!inline) {
-              const absolute = /^(?:file:|[a-z]:|\/)/i.test(src)
-              actions.push({ label: absolute ? '转为相对路径' : '转为绝对路径',
-                run: () => void this.convertImages(absolute ? 'relative' : 'absolute', img) })
-            }
-          }
-          return actions
-        },
+        actions: img => this.isSourceWriteBlocked() ? [] : [
+          { label:'图片排版与资源…', run:()=>this.documentUtilities?.host.openImageEditor(img) },
+        ],
         download: image => { void this.downloadImageFromContextMenu(image) },
       })
       this.imageContextMenuDownload.start()
       this.register(bindInlineFiles(() => {
-        const settings = this.activeImageSettings ?? resolveImageSettings(this.settings.get('image' as keyof InkChapterSettings) as never)
-        return settings.enabled && settings.referenceMode === 'inline-only'
+        const settings = this.imageSettingsForEditor()
+        return !!this.imageScopeStore?.isReadyForTransfer() && settings.enabled && settings.referenceMode === 'inline-only'
       }, async (files, paragraph) => {
-        const lease = this.sourceLease()
-        const current = () => this.isCurrentImageSource(lease) && !this.documentUtilities?.host.isSourceLocked()
-        const settings = await this.resolveActiveImageSettings()
-        if (!current() || settings.referenceMode !== 'inline-only' || !settings.enabled) throw Error('文档或图片设置已变化')
+        const transfer = this.captureImageTransfer()
+        if (!transfer || transfer.settings.referenceMode !== 'inline-only' || !transfer.settings.enabled)
+          throw Error('文档或图片设置已变化')
+        const { lease } = transfer
         const md = lease.markdown
         const offset = imageInsertionPoint(md, paragraph)
+        const root = paragraph.parentElement
+        const text = paragraph.textContent
+        const current = () => paragraph.isConnected && paragraph.parentElement === root &&
+          paragraph.textContent === text && transfer.current()
+        if (!await this.refreshImageTransfer(current)) throw Error('文档或图片设置已变化')
         const tokens = await inlineFileTokens(files,current)
-        const eol = md.includes('\r\n') ? '\r\n' : '\n'
+        const eol = md.slice(offset).match(/^(?:\r\n?|\n)/)?.[0] ?? md.match(/(?:\r\n?|\n)$/)?.[0] ?? md.match(/\r\n?|\n/)?.[0] ?? '\n'
         const prefix = md.slice(0,offset)
         const gap = !prefix || prefix.endsWith(eol+eol) ? '' : prefix.endsWith(eol) ? eol : eol+eol
         const result = prefix + gap + tokens.join(eol+eol) + md.slice(offset)
         if (Buffer.byteLength(result) > 32*1024*1024) throw Error('内嵌后文档超过 32 MiB')
-        if (!current() || !paragraph.isConnected) throw Error('文档已变化，已取消插入')
+        if (!await this.refreshImageTransfer(current) || imageInsertionPoint(md, paragraph) !== offset)
+          throw Error('文档或图片设置已变化，已取消插入')
         this.writeSource(result,'image',lease)
       }, message => Notice.error(`墨章：${message}`)))
-      this.register(bindImageGrip(img => {
-        const lease = this.sourceLease()
-        if (!path.isAbsolute(lease.key)) throw Error('请先保存文档')
-        const ref = imageAt(img, lease.markdown, lease.key)
-        return width => {
-          if (!this.isCurrentImageSource(lease) || imageAt(img, lease.markdown, lease.key).referenceId !== ref.referenceId)
-            throw Error('文档或图片已变化，已取消缩放')
-          this.writeSource(editImage(lease.markdown, ref, {width}), 'image', lease)
-        }
-      }, () => this.composing || !!this.documentUtilities?.host.isSourceLocked(),
-      error => Notice.error(`墨章：${error.message}`)))
-      this.register(() => this.closeImageProperties?.())
-      this.register(this.app.workspace.on('active-leaf:change', () => this.closeImageProperties?.()) as never)
-
       // V5.0 — 逐文档插入策略：只有当前文档/文件夹显式开启 autoUpload /
       // autoLocalizeOnInsert 时才接管；默认 NONE，Typora 原生六种插入语义不变。
       this.imageInsertionController = new ImageInsertionController({
-        getSettings: () => this.activeImageSettings
-          ?? resolveImageSettings(this.settings.get('image' as keyof InkChapterSettings) as never),
+        getUploadSignal: () => this.imageUploadController.signal,
+        getGeneration: () => this.sourceGeneration,
+        getSettings: () => this.imageSettingsForEditor(),
         getMarkdown: () => {
-          try { return editor.getMarkdown() } catch { return null }
+          try { return this.sourceLease().markdown } catch { return null }
         },
-        getDocumentPath: () => this.app.workspace.activeFile ?? null,
-        upload: async (filePath) => {
+        getDocumentPath: () => this.readDocumentBinding().editorPath,
+        captureSource: decision => {
+          let lease: SourceLease
+          try { lease = this.sourceLease() } catch { return null }
+          const refs = parseMarkdownImageReferences(lease.markdown, lease.key)
+            .filter(ref => ref.rawDestination === decision.rawDestination)
+          const ref = refs[0]
+          if (refs.length !== 1 || ref.syntax !== 'markdown-inline' ||
+              lease.markdown.slice(ref.tokenStart, ref.tokenEnd) !== decision.rawToken) return null
+          const current = () => !!this.imageScopeStore?.isReadyForTransfer() && !this.composing && !this.isSourceWriteBlocked() &&
+            this.isCurrentSource(lease) && this.sourceDisk.allows(lease.key, lease.markdown)
+          return { current, rewrite: (from, to) => {
+            if (!current() || from !== ref.rawDestination) return false
+            const outcome = applyReferenceDestination(lease.markdown, ref, to)
+            if (!outcome) return false
+            if (outcome.kind === 'REWRITTEN') {
+              this.writeSource(outcome.markdown, 'image', lease)
+              this.invalidateImageEvidenceDestinations([from, to])
+            }
+            return true
+          } }
+        },
+        upload: async (filePath, current, settings) => {
           const service = this.imageUploadService
-          if (!service) return { ok: false, message: 'UPLOAD_SERVICE_UNAVAILABLE' }
-          const result = await service.uploadLocalFile({ filePath })
+          const revalidatePolicy = () => this.refreshImageTransfer(current)
+          const signal = this.imageUploadController.signal
+          if (!service || !await revalidatePolicy()) return { ok: false, message: '上传任务已失效' }
+          const result = await service.uploadLocalFile({ filePath, current, settings, signal, revalidatePolicy })
           return result.ok ? { ok: true, url: result.url } : { ok: false, message: result.message }
         },
-        localize: async (url) => {
+        localize: async (url, current, settings) => {
           const service = this.imageDownloadService
           const documentPath = this.app.workspace.activeFile ?? null
-          if (!service || !documentPath) return { ok: false, message: 'NO_ACTIVE_DOCUMENT' }
-          const settings = await this.resolveActiveImageSettings()
+          if (!service || !documentPath || !await this.refreshImageTransfer(current)) return { ok: false, message: 'NO_ACTIVE_DOCUMENT' }
           const projectDirectory = resolveImagePlacement(documentPath, settings)
           if (!projectDirectory) return { ok: false, message: '未指定可用图库目录' }
-          const result = await service.download({ url, documentPath, projectDirectory, placement: 'project' })
-          if (!result.ok || !result.filePath) return { ok: false, message: result.message }
+          const result = await service.download({ url, documentPath, projectDirectory, placement: 'project', current,
+            revalidatePolicy: () => this.refreshImageTransfer(current) })
+          if (!result.ok || !result.filePath || !await this.refreshImageTransfer(current)) return { ok: false, message: result.message }
           return { ok: true, destination: relativeMarkdownImagePath(documentPath, result.filePath) }
         },
         embedAdded: async (previous, next, valid) => {
@@ -4652,14 +5228,14 @@ export default class extends Plugin<InkChapterSettings> {
           if (!file || !path.isAbsolute(file) || lease.markdown !== next || !valid()) return 0
           const targets = insertedLocalImages(previous, next, file)
           if (!targets.length) return 0
-          const current = () => valid() && !this.documentUtilities?.host.isSourceLocked() && this.isCurrentImageSource(lease)
+          const current = () => valid() && !this.composing && !this.isSourceWriteBlocked() && this.isCurrentSource(lease)
           const result = await convertImageReferences({ markdown: next, file, action: 'embed', targets, current, validate: validateImageData })
-          if (!current() || !result.changed) return 0
+          if (!result.changed || !current()) return 0
           if (result.delta > 1024 * 1024 && !confirm(`内嵌后文档将增加 ${result.delta} 字节，继续？`)) return 0
+          await result.verifyAssets(() => this.refreshImageTransfer(current))
           this.writeSource(result.markdown, 'image', lease)
           return result.changed
         },
-        rewrite: (rawDestination, newDestination) => this.rewriteInsertedReference(rawDestination, newDestination),
         notify: (message, kind) => {
           if (kind === 'error') Notice.error(message)
           else Notice.info(message)
@@ -4667,7 +5243,7 @@ export default class extends Plugin<InkChapterSettings> {
       })
       this.register(() => this.imageInsertionController?.dispose())
       this.register(this.app.features.markdownEditor.on('edit', () => {
-        this.refreshActiveImageScope()
+        this.refreshActiveImageScope(true)
         this.imageInsertionController?.notifyEdit()
         this.prewarmImageEvidenceForActiveDocument()
       }) as never)
@@ -4726,6 +5302,24 @@ export default class extends Plugin<InkChapterSettings> {
     }
     this.registerCommand({ id: 'inkchapter.image.cancel-conversion', title: '墨章：取消图片转换', scope: 'editor',
       callback: () => { if (this.imageConversion) this.imageConversion.abort(); else Notice.info('墨章：没有进行中的图片转换') } })
+    this.registerCommand({
+      id: 'inkchapter.image.migrate-project-gallery',
+      title: '墨章：整项目图库迁移…',
+      scope: 'global',
+      callback: () => { void this.imageProjectMigration?.migrate() },
+    })
+    this.registerCommand({
+      id: 'inkchapter.image.rollback-project-gallery',
+      title: '墨章：回滚上次项目图库迁移',
+      scope: 'global',
+      callback: () => { void this.imageProjectMigration?.rollbackLast() },
+    })
+    this.registerCommand({
+      id: 'inkchapter.image.cleanup-project-gallery',
+      title: '墨章：清理上次迁移的旧图片',
+      scope: 'global',
+      callback: () => { void this.imageProjectMigration?.cleanupLast() },
+    })
     this.register(() => this.imageConversion?.abort())
 
     // Status check command
@@ -4736,13 +5330,7 @@ export default class extends Plugin<InkChapterSettings> {
       callback: () => Notice.info('墨章 InkChapter 已正常加载'),
     })
 
-    // 手动上传入口：只上传用户显式选择的单张图片，不改写 Markdown。
-    this.registerCommand({
-      id: 'inkchapter.image.upload-local',
-      title: '墨章：上传本地图片…',
-      scope: 'global',
-      callback: () => { void this.uploadLocalImageInteractive() },
-    })
+    this.registerImageUploadCommands()
 
     // 批量下载当前文档的远程图片；只落盘登记，不改写 Markdown。
     this.registerCommand({
@@ -4750,6 +5338,12 @@ export default class extends Plugin<InkChapterSettings> {
       title: '墨章：下载本文档全部远程图片',
       scope: 'global',
       callback: () => { void this.downloadDocumentRemoteImagesInteractive() },
+    })
+    this.registerCommand({
+      id: 'inkchapter.image.cancel-download',
+      title: '墨章：取消当前图片下载',
+      scope: 'global',
+      callback: () => this.cancelImageDownload(),
     })
 
     // Typora 原生「上传图片」接管 / 恢复（修改前自动备份 profile.data）。
@@ -5085,28 +5679,32 @@ export default class extends Plugin<InkChapterSettings> {
       title: '墨章：导出可移植图片副本',
       scope: 'editor',
       callback: async () => {
+        const feedback = this.tasks.begin('导出可移植图片副本')
         try {
           const lease = this.sourceLease()
-          const documentPath = this.readDocumentBinding().editorPath
-          if (!documentPath || !path.isAbsolute(documentPath)) return Notice.info('墨章：请先保存文档')
+          // The lease key is case-folded; preserve the bound filename for scans and copies.
+          const documentPath = readEditorBoundFilePath()
+          if (!documentPath || !path.isAbsolute(documentPath)) return feedback.info('墨章：请先保存文档')
           const settings = await this.resolveActiveImageSettings()
+          const policy = JSON.stringify(settings)
+          const current = () => !this.sourceDisposed && this.isCurrentSource(lease) && readEditorBoundFilePath() === documentPath &&
+            !!this.imageScopeStore?.isReadyForTransfer() && policy === JSON.stringify(this.imageSettingsForEditor())
+          if (!current()) return feedback.info('墨章：文档或图库设置已变化，请重新导出')
           const assetRoot = resolveImagePlacement(documentPath, settings)
-          if (!assetRoot || settings.placement === 'global') return Notice.info('墨章：请选择项目或文档图库后再导出')
+          if (!assetRoot || settings.placement === 'global') return feedback.info('墨章：请选择项目或文档图库后再导出')
           const projectRoot = settings.placement === 'project' ? settings.projectRoot : path.dirname(documentPath)
           const parent = await pickFolderNative({ description: '选择分享副本的父目录（保留远程链接）' })
           if (!parent) return
-          const current = () => {
-            const live = this.sourceLease()
-            return live.key === lease.key && live.generation === lease.generation && live.revision === lease.revision
-              && live.editor === lease.editor && live.markdown === lease.markdown
-          }
-          if (!current()) return Notice.info('墨章：文档已变化，请重新导出')
+          const revalidatePolicy = () => this.refreshImageTransfer(current)
+          if (!await revalidatePolicy()) return feedback.info('墨章：文档或图库设置已变化，请重新导出')
           const result = await exportSharePackage({ documentPath, assetRoot, projectRoot,
             outDir: path.join(parent, path.parse(documentPath).name + '-Package'),
-            snapshot: { markdown: lease.markdown, current } })
-          if (result.ok) Notice.info(`墨章：已导出 ${result.assetsCopied} 张本地图片，远程链接保持原样`)
-          else Notice.error(`墨章：导出未完成，请检查文档是否已保存、图片范围及目标重名：${result.problems[0]}`)
-        } catch { Notice.error('墨章：无法确认文档或图库，导出已停止') }
+            snapshot: { markdown: lease.markdown, current, revalidatePolicy } })
+          if (result.ok) feedback.success(`墨章：已导出 ${result.assetsCopied} 张本地图片，远程链接保持原样`)
+          else if (result.problems.includes('DOCUMENT_ENCODING_UNSUPPORTED')) feedback.error('墨章：无法无损读取文档，请将副本另存为 UTF-8 后再导出')
+          else feedback.error(`墨章：导出未完成，请检查文档是否已保存、图片范围及目标重名：${result.problems[0]}`)
+        } catch { feedback.error('墨章：无法确认文档或图库，导出已停止') }
+        finally { feedback.close() }
       },
     })
 
@@ -5117,11 +5715,23 @@ export default class extends Plugin<InkChapterSettings> {
       callback: () => {
         const service = this.objectNumberingPersistence ?? this.numberingPersistence
         if (!service) { Notice.error('墨章：编号持久化服务未初始化'); return }
-        const result = service.exportNumberedMarkdown()
-        if (result.ok) Notice.info(`墨章：${result.detail ?? '已导出编号副本'}`)
-        else Notice.error(`墨章：${result.detail ?? '导出失败'}`)
+        const feedback = this.tasks.begin('导出带编号的 Markdown')
+        try {
+          const result = service.exportNumberedMarkdown()
+          if (result.ok) feedback.success(`墨章：${result.detail ?? '已导出编号副本'}`)
+          else feedback.error(`墨章：${result.detail ?? '导出失败'}`)
+        } catch { feedback.error('编号副本导出失败，请检查目标目录') }
       },
     })
+
+    for (const folded of [true, false]) {
+      this.registerCommand({
+        id: folded ? 'inkchapter.code-block.fold-all' : 'inkchapter.code-block.unfold-all',
+        title: folded ? '墨章：折叠全部代码块' : '墨章：展开全部代码块',
+        scope: 'editor',
+        callback: () => this.documentUtilities?.setAllCodeFolded(folded),
+      })
+    }
 
     // ── R10 — object caption / number persistence commands ───────────
 
@@ -5198,9 +5808,12 @@ export default class extends Plugin<InkChapterSettings> {
       callback: () => {
         const service = this.objectNumberingPersistence
         if (!service) { Notice.error('墨章：对象编号持久化服务未初始化'); return }
-        const result = service.exportNumberedMarkdown()
-        if (result.ok) Notice.info(`墨章：${result.detail ?? '已导出带编号副本'}`)
-        else Notice.error(`墨章：${result.detail ?? '导出失败'}`)
+        const feedback = this.tasks.begin('导出带编号的 Markdown')
+        try {
+          const result = service.exportNumberedMarkdown()
+          if (result.ok) feedback.success(`墨章：${result.detail ?? '已导出带编号副本'}`)
+          else feedback.error(`墨章：${result.detail ?? '导出失败'}`)
+        } catch { feedback.error('编号副本导出失败，请检查目标目录') }
       },
     })
 
@@ -5246,7 +5859,7 @@ export default class extends Plugin<InkChapterSettings> {
       scope: 'editor',
       callback: () => {
         const result = this.numberingService?.manualOutlineSync((log: string) => {
-          console.log('[InkChapter:outline-sync]', log)
+          isRuntimeAuditConsoleRequested() && console.log('[InkChapter:outline-sync]', log)
         })
         if (result) {
           const msg = [
@@ -5259,7 +5872,7 @@ export default class extends Plugin<InkChapterSettings> {
             `unmatched=${result.unmatchedCount}`,
           ].join(', ')
           Notice.info(`大纲同步: ${msg}`)
-          console.log('[InkChapter:outline-sync]', msg)
+          isRuntimeAuditConsoleRequested() && console.log('[InkChapter:outline-sync]', msg)
         } else {
           Notice.info('大纲同步失败：未找到大纲根节点')
         }
@@ -5376,7 +5989,7 @@ export default class extends Plugin<InkChapterSettings> {
           (globalThis as unknown as { __INKCHAPTER_EVIDENCE_DIR?: string }).__INKCHAPTER_EVIDENCE_DIR
             = path.join(pluginRoot, '..', '..')
         } catch { /* forensics only */ }
-        console.log('[InkChapter] runtime-load.json written:', runtimeLoadPath)
+        isRuntimeAuditConsoleRequested() && console.log('[InkChapter] runtime-load.json written:', runtimeLoadPath)
       }
     } catch (e) {
       console.error('[InkChapter] Failed to write runtime-load.json:', e)
@@ -5448,27 +6061,29 @@ export default class extends Plugin<InkChapterSettings> {
     
     // Initialization count (starts at 1 for fresh restart)
     const initCount = 1
-    console.log('================================================')
-    console.log('InkChapter Runtime')
-    console.log(`Business Build: ${INKCHAPTER_BUILD_ID}`)
-    console.log(`Runtime Gate Revision: ${RUNTIME_GATE_REVISION}`)
-    console.log(`Plugin Artifact Path: ${pluginArtifactPath}`)
-    console.log(`Plugin SHA256: ${pluginMainSha256}`)
-    console.log(`Project SHA256: ${projectMainSha256}`)
-    console.log(`SHA Match: ${shaMatch}`)
-    console.log(`Style SHA256: ${styleSha256}`)
-    console.log(`Active Doc: ${activeDoc}`)
-    console.log(`Initialization Count: ${initCount}`)
-    console.log('================================================')
+    if (isRuntimeAuditConsoleRequested()) {
+      console.log('================================================')
+      console.log('InkChapter Runtime')
+      console.log(`Business Build: ${INKCHAPTER_BUILD_ID}`)
+      console.log(`Runtime Gate Revision: ${RUNTIME_GATE_REVISION}`)
+      console.log(`Plugin Artifact Path: ${pluginArtifactPath}`)
+      console.log(`Plugin SHA256: ${pluginMainSha256}`)
+      console.log(`Project SHA256: ${projectMainSha256}`)
+      console.log(`SHA Match: ${shaMatch}`)
+      console.log(`Style SHA256: ${styleSha256}`)
+      console.log(`Active Doc: ${activeDoc}`)
+      console.log(`Initialization Count: ${initCount}`)
+      console.log('================================================')
+    }
 
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter] PLUGIN-RUNTIME-ARTIFACT: ` +
       `pluginMainPath=${pluginArtifactPath} ` +
       `exists=${pluginExists} ` +
       `pluginMainSha256=${pluginMainSha256} ` +
       `buildId=${INKCHAPTER_BUILD_ID}`,
     )
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter] INKCHAPTER-INITIALIZATION: ` +
       `buildId=${INKCHAPTER_BUILD_ID} ` +
       `initializationCount=${initCount} ` +
@@ -5534,7 +6149,18 @@ export default class extends Plugin<InkChapterSettings> {
 
   onunload() {
     this.sourceDisposed = true
+    this.interaction?.dispose(); this.interaction = undefined
+    this.protection?.dispose(); this.protection = undefined
+    this.recoveryView?.dispose(); this.recoveryView = undefined
+    this.tasks.dispose()
+    this.pendingSave = undefined
+    this.cancelDiagnosticRefresh()
+    if (this.imageScopeTimer !== undefined) clearTimeout(this.imageScopeTimer)
+    this.imageScopeTimer = undefined
     this.sourceGeneration++
+    this.imageUploadController?.abort()
+    this.imageDownloadController?.abort()
+    this.imageDownloadController = undefined
     // Each disposer is isolated: one throwing service must not abort the rest
     // (in particular the forensic sink flush at the end).
     const safely = (step: string, fn: () => void): void => {

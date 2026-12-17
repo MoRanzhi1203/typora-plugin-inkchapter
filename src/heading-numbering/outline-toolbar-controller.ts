@@ -10,6 +10,8 @@
  * 6. No modification to native tab text, width, underline, or click area.
  */
 
+import { isRuntimeAuditConsoleRequested } from '../core/audit-console'
+import { isRuntimeAuditSinkRequested } from '../core/forensic-log-sink'
 import { clearFileTreeNumberingAttributes } from './outline-numbering-adapter'
 import type { HeadingDescriptor } from './heading-types'
 import type { HeadingStructureMode } from './heading-structure'
@@ -483,7 +485,7 @@ export class OutlineToolbarController {
     // Apply visibility based on active panel
     this.updateVisibility()
 
-    this.writeDiag(dumpOutlineDiagnostics(row))
+    if (isRuntimeAuditSinkRequested()) this.writeDiag(dumpOutlineDiagnostics(row))
     return true
   }
 
@@ -649,8 +651,9 @@ export class OutlineToolbarController {
       state.collapseDepth = targetDepth
     }
 
-    const visibleByLevel = countVisibleByLevel(root)
-    this.writeRuntimeEvidence(state, showL1, root, visibleByLevel)
+    if (isRuntimeAuditConsoleRequested() || isRuntimeAuditSinkRequested()) {
+      this.writeRuntimeEvidence(state, showL1, root, countVisibleByLevel(root))
+    }
     this.closeMenu('action')
   }
 
@@ -701,8 +704,8 @@ export class OutlineToolbarController {
       timestamp: new Date().toISOString(),
     }
     const json = JSON.stringify(evidence, null, 2)
-    console.log('[InkChapter COLLAPSE-EVIDENCE]', json)
-    this.callbacks.writeDiagnosticFile?.('inkchapter-outline-collapse-runtime.json', json)
+    if (isRuntimeAuditConsoleRequested()) console.log('[InkChapter COLLAPSE-EVIDENCE]', json)
+    if (isRuntimeAuditSinkRequested()) this.callbacks.writeDiagnosticFile?.('inkchapter-outline-collapse-runtime.json', json)
   }
 
   // ── Diagnostic test (exposed on window) ────────────

@@ -1,3 +1,4 @@
+import { isRuntimeAuditConsoleRequested } from '../core/audit-console'
 /**
  * Caption Dialog — unified naming input modal for table/figure/code captions.
  *
@@ -83,9 +84,9 @@ export function promptCaptionTitle(options: CaptionDialogOptions): Promise<strin
       if (finished) return
       finished = true
       if (value === null) {
-        console.info('[InkChapter Caption] NAME-DIALOG-CANCEL decision=CANCELLED')
+        isRuntimeAuditConsoleRequested() && console.info('[InkChapter Caption] NAME-DIALOG-CANCEL decision=CANCELLED')
       } else {
-        console.info(`[InkChapter Caption] NAME-DIALOG-CONFIRM inputValue=${JSON.stringify(value)} decision=CONFIRMED`)
+        isRuntimeAuditConsoleRequested() && console.info(`[InkChapter Caption] NAME-DIALOG-CONFIRM inputValue=${JSON.stringify(value)} decision=CONFIRMED`)
       }
       overlay.remove()
       resolve(value)
@@ -107,7 +108,7 @@ export function promptCaptionTitle(options: CaptionDialogOptions): Promise<strin
     input.focus()
 
     const activeEl = document.activeElement
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter Caption] NAME-DIALOG-OPENED dialogConnected=${overlay.isConnected} ` +
       `inputConnected=${input.isConnected} inputValue=${JSON.stringify(input.value)} ` +
       `activeElementTag=${activeEl ? activeEl.tagName : 'null'} ` +

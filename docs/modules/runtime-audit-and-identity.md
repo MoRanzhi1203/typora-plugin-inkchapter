@@ -15,7 +15,7 @@
 |---|---|
 | 身份快照 / 审计事件 | `src/main.ts`（`INKCHAPTER_BUILD_ID`、`RUNTIME_GATE_REVISION`、`emitRuntimeAudit('RUNTIME-IDENTITY-FINAL', ...)`） |
 | 内存审计缓冲 | `src/heading-numbering/runtime-audit.ts`（`enableRuntimeAudit` / `getAuditEventsJSON` / `copyAuditEventsToClipboard` / `recordRuntimeAudit`） |
-| 文件 sink | `src/runtime/forensic-log-sink.ts`（`initializeForensicSink` / `emitRuntimeAudit` / `shutdownForensicSink`） |
+| 文件 sink | `src/core/forensic-log-sink.ts`（`initializeForensicSink` / `emitRuntimeAudit` / `shutdownForensicSink`） |
 | 全局加载审计 | `src/runtime/inkchapter-path-authority.ts` + `src/runtime/inkchapter-bootstrap-audit.ts` |
 | 运行时验证 | 审计事件（`RUNTIME-IDENTITY-FINAL`）+ `runtime/evidence/`；旧 `verify-typora-runtime.ps1` / `verify-typora-startup.ps1` 已移除 |
 | 部署脚本 | `scripts/deploy-test-vault.ps1`；旧 `restart-typora-test-vault.ps1` 已移除 |

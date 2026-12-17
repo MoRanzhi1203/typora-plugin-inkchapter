@@ -1,3 +1,4 @@
+import { isRuntimeAuditConsoleRequested } from '../core/audit-console'
 import { outlineDiagnosticByElement } from './document-diagnostic-outline-projection-v514-r2'
 /**
  * Phase 7R.3.11 — Document Utility Overlay Host (singleton).
@@ -84,7 +85,7 @@ import {
   type NavigatorNavigationAction,
 } from './document-navigator-intent'
 // V5.12-R8 §6 — the SINGLE Markdown reference scanner (no second parser).
-import { findReferenceSpanAt, type ReferenceSpan } from './document-resource-scanner'
+import { findReferenceSpanAt, parseLocalLinkTargets, type ReferenceSpan } from './document-resource-scanner'
 // 内容块悬停工具栏 — 复用本宿主唯一 overlay 根与唯一几何调度。
 import {
   ContentBlockToolbarController,
@@ -213,11 +214,6 @@ import {
   type FixtureResourceV1Counters,
   type FixtureResourceV1CoverageCounters,
 } from './document-diagnostic-fixture-resource-preflight-v1'
-// V1 — Markdown literal exclusion (inline code / fenced code / indented code).
-import {
-  computeMarkdownLiteralRanges,
-  isSourceRangeLiteral,
-} from './document-markdown-literal-exclusion-v1'
 // V1 — Heading Diagnostic Active Persistence (state-derived active projection + target identity).
 import {
   HEADING_ACTIVE_PERSISTENCE_AUDIT_EVENT,
@@ -1128,7 +1124,7 @@ import {
   projectDocumentLocalRectToViewport,
   type InlineDocumentSpaceV512R4GateKey,
 } from './document-diagnostic-inline-document-space-v512-r4'
-import { emitRuntimeAudit, emitInkchapterRuntimeAuditSummary } from '../runtime/forensic-log-sink'
+import { emitRuntimeAudit, emitInkchapterRuntimeAuditSummary } from '../core/forensic-log-sink'
 import {
   resolveActiveDocumentPresence,
   normalizeActiveLeafDocumentPath,
@@ -1248,6 +1244,7 @@ export interface DocumentUtilitiesOverlayOptions {
     checkDualLink: () => void
     openImageSettings: () => void
     getHint?: () => string | null
+    recovery?: () => HTMLElement
   }
   /** Recompute triggers wired by the caller (document switch etc.). */
   onBindDocument?: (bind: () => void) => void
@@ -1292,8 +1289,9 @@ export interface DocumentUtilitiesOverlayOptions {
     emitAudit?: (event: string, payload: Record<string, unknown>) => void
     /** V3 — 折叠预览保留行数（5 | 10）。 */
     getPreviewLines?: () => 5 | 10
-    /** 点击折叠代码块可见文字时是否自动展开（默认 true）。 */
+    /** 修改折叠代码块文本时是否自动展开（默认 true）。 */
     getAutoExpandOnEdit?: () => boolean
+    onFenceSourceChange?: () => void
     /** 当前文档目录：用于图片“复制本地路径”的解析。 */
     getDocumentDir?: () => string | null
     /** 图片资产扩展动作（图名 / 下载）；缺省时只保留复制菜单。 */
@@ -1308,9 +1306,10 @@ export interface DocumentUtilitiesOverlayOptions {
    * (`CaptionService.setCaption`), not a second naming system.
    */
   diagnosticFix?: {
-    applyMarkdown(next: string, expectedBefore: string): { ok: boolean; reason?: string }
+    applyMarkdown: import('./document-diagnostic-fix-v2').MarkdownEditPort['applyMarkdown']
     /** READBACK — the EXACT text mirror (the structural serializer drops the terminal newline). */
     readMarkdownExact?(): string | null
+    getSourceVersion?(): string | null
     setCaptionName(request: import('./document-diagnostic-fix-controller').CaptionNameRequest): {
       ok: boolean
       reason?: string
@@ -1714,21 +1713,9 @@ function diagRawToken(diag: DocumentDiagnosticsSnapshot['diagnostics'][number] |
  * in-document anchors are skipped (mirrors the diagnostic producer).
  */
 export function parseLocalResourceRefs(markdown: string): Array<{ target: string; resourceKind?: 'image' | 'link' }> {
-  const out: Array<{ target: string; resourceKind?: 'image' | 'link' }> = []
-  // V1 — the SAME literal exclusion as the resource scanner: a token inside an
-  // inline-code span / fence / indented code is TEXT, never a resource reference.
-  const literalRanges = computeMarkdownLiteralRanges(markdown)
-  const re = /(!?)\[([^\]]*)\]\(([^)]+)\)/g
-  let m: RegExpExecArray | null
-  while ((m = re.exec(markdown)) !== null) {
-    const target = m[3].trim().split(/\s+/)[0]
-    if (!target) continue
-    if (isSourceRangeLiteral(literalRanges, m.index, m.index + m[0].length)) continue
-    if (/^[a-z][a-z0-9+.-]*:/i.test(target)) continue
-    if (target.startsWith('#') || target.startsWith('mailto:')) continue
-    out.push({ target, resourceKind: m[1] === '!' ? 'image' : 'link' })
-  }
-  return out
+  // A stale diagnostic must use the same token boundaries as its producer.
+  return parseLocalLinkTargets(markdown).map(ref => typeof ref === 'string'
+    ? { target: ref } : { target: ref.target, resourceKind: ref.resourceKind })
 }
 /** Legacy Drawer↔navigator horizontal gap constant (kept; not used for
  *  positioning since 7R.3.11.8B.3 — the navigator is an independent anchor). */
@@ -2881,7 +2868,7 @@ function normalizeHeadingSourceText(text: string): string {
 }
 
 export class DocumentUtilityOverlayHost {
-  isSourceLocked(): boolean { return this.editGuard?.isLocked() ?? false }
+  isSourceLocked(): boolean { return this.editGuard?.isLocked() ?? true }
 
   private root: HTMLDivElement | null = null
   private toolbarEl: HTMLDivElement | null = null
@@ -3614,21 +3601,25 @@ export class DocumentUtilityOverlayHost {
         getMarkdown: () => this.readFixSource().markdown,
         // READBACK — the exact text mirror, never the block-level serializer.
         getMarkdownExact: () => this.opts.diagnosticFix?.readMarkdownExact?.() ?? null,
+        getSourceVersion: opts.diagnosticFix?.getSourceVersion,
         isSourceVerified: () => this.readFixSource().verified,
         getDocumentKey: () => opts.ctx.authority.getDocumentKey(),
         getSnapshot: () => this.getSnapshot(),
-        isLocked: () => this.editGuard?.isLocked() ?? false,
-        applyMarkdown: (next, expectedBefore) => {
+        isLocked: () => this.editGuard?.isLocked() ?? true,
+        applyMarkdown: (next, expectedBefore, fenceLanguages) => {
           const port = this.opts.diagnosticFix
           if (!port) return { ok: false, reason: 'NO_EDITOR_PORT' }
-          return port.applyMarkdown(next, expectedBefore)
+          return port.applyMarkdown(next, expectedBefore, fenceLanguages)
         },
         setCaptionName: (request) => {
           const port = this.opts.diagnosticFix
           if (!port) return { ok: false, reason: 'NO_CAPTION_PORT' }
           return port.setCaptionName(request)
         },
-        repairHeadingOwnership: () => this.opts.diagnosticFix?.repairHeadingOwnership?.(),
+        repairHeadingOwnership: () => {
+          const port = this.opts.diagnosticFix
+          return port?.repairHeadingOwnership ? port.repairHeadingOwnership() : false
+        },
         recheck: () => {
           // R108/R110 — mark the ONE authoritative post-fix recompute so the
           // admission gate can accept it while the transaction is still busy.
@@ -4882,11 +4873,13 @@ export class DocumentUtilityOverlayHost {
       this.contentBlockToolbar = new ContentBlockToolbarController(root, {
         getEditorRoot: () => resolveBusinessContentRoot(),
         getMarkdown: toolbarOpts.getMarkdown,
+        getDocumentKey: () => this.opts.ctx.authority.getDocumentKey?.() ?? null,
         actions: toolbarOpts.actions,
         onLayoutInvalidated: (reason) => this.scheduleGeometrySync(reason),
         emitAudit: toolbarOpts.emitAudit,
         getPreviewLines: toolbarOpts.getPreviewLines,
         getAutoExpandOnEdit: toolbarOpts.getAutoExpandOnEdit,
+        onFenceSourceChange: toolbarOpts.onFenceSourceChange,
         getDocumentDir: toolbarOpts.getDocumentDir,
         imageAssetActions: toolbarOpts.imageAssetActions,
         getBlockDiagnosticMarks: (ordinal) => this.readCodeBlockDiagnosticMarks(ordinal),
@@ -4941,7 +4934,20 @@ export class DocumentUtilityOverlayHost {
         }
         this.scheduleGeometrySync('resize-observer')
       })
-      this.resizeObserver.observe(container)
+      // Typora settles --typ-editor-top after the tab strip's first layout.
+      // Observe the shell after that delivery, not its transient pre-layout size.
+      if (typeof requestAnimationFrame === 'function') {
+        let frame: number | null = null
+        frame = requestAnimationFrame(() => {
+          frame = requestAnimationFrame(() => {
+            frame = null
+            if (!this.disposed && container.isConnected) this.resizeObserver?.observe(container)
+          })
+        })
+        this.disposables.push(() => { if (frame != null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame) })
+      } else {
+        this.resizeObserver.observe(container)
+      }
     }
     // Phase 7R.3.11.8B.3 — observe the CONTENT root too: its box grows with
     // content, so short→long/long→short navigator visibility stays live
@@ -5085,7 +5091,10 @@ export class DocumentUtilityOverlayHost {
     // `class` attribute — it never writes any class back (no write-observe feedback
     // loop) — and it is event-driven, never a timer / poll.
     if (typeof document !== 'undefined' && document.body && typeof MutationObserver === 'function') {
-      this.internalBlankModeObserver = new MutationObserver(() => { this.reevaluateInternalBlankLineMode() })
+      this.internalBlankModeObserver = new MutationObserver(() => {
+        if (document.body.classList.contains('typora-sourceview-on')) this.contentBlockToolbar?.dropImageBar()
+        this.reevaluateInternalBlankLineMode()
+      })
       this.internalBlankModeObserver.observe(document.body, { attributes: true, attributeFilter: ['class'] })
       this.disposables.push(() => {
         this.internalBlankModeObserver?.disconnect()
@@ -8311,9 +8320,12 @@ export class DocumentUtilityOverlayHost {
     container: HTMLElement,
     items: readonly HeadingReasonItem[],
   ): void {
-    const signature = items.map(i => `${i.kind ?? 'diagnostic'}:${i.severity}:${i.diagnosticId}:${i.text}:${i.tooltip ?? ''}`).join('|')
-    if (container.getAttribute('data-ink-reason-item-signature') === signature) return
     const headingDiagnosticIds = items.find(i => (i.headingDiagnosticIds?.length ?? 0) > 0)?.headingDiagnosticIds ?? []
+    // A stable +N can hide different issues after a recheck. Retain focus and
+    // the existing DOM, but refresh the full navigation scope in that case.
+    const signature = JSON.stringify([headingDiagnosticIds,
+      items.map(i => [i.kind ?? 'diagnostic', i.severity, i.diagnosticId, i.text, i.tooltip])])
+    if (container.getAttribute('data-ink-reason-item-signature') === signature) return
     if (headingDiagnosticIds.length > 0) {
       container.setAttribute('data-ink-diagnostic-ids', JSON.stringify(headingDiagnosticIds))
     } else {
@@ -21148,6 +21160,19 @@ export class DocumentUtilityOverlayHost {
     this.diagnosticsRecomputeRealContentMutation = false
   }
 
+  refreshContentBlockToolbar(): void {
+    if (this.disposed) return
+    this.contentBlockToolbar?.syncGeometry()
+  }
+
+  openImageEditor(img: HTMLImageElement): void {
+    if (!this.disposed) this.contentBlockToolbar?.openImageEditor(img)
+  }
+
+  setAllCodeFolded(folded: boolean): void {
+    if (!this.disposed) this.contentBlockToolbar?.setAllCodeFolded(folded)
+  }
+
   private scheduleGeometrySync(reason: string): void {
     if (!this.root) return
     // Phase 7R.3.11.6 — coalescing must NOT drop drawer-open/close semantics:
@@ -22249,7 +22274,7 @@ export class DocumentUtilityOverlayHost {
     })
     if (decision.decision !== 'PASS') {
       this.navIconVisibilityFailCount++
-      console.log(`[InkChapter] DOCUMENT-UTILITY-NAVIGATOR-ICON-VISIBILITY-INVARIANT: decision=${decision.decision} reason=${decision.reason} enabledButtonCount=${enabled.length}`)
+      isRuntimeAuditConsoleRequested() && console.log(`[InkChapter] DOCUMENT-UTILITY-NAVIGATOR-ICON-VISIBILITY-INVARIANT: decision=${decision.decision} reason=${decision.reason} enabledButtonCount=${enabled.length}`)
     }
   }
 
@@ -22853,6 +22878,11 @@ export class DocumentUtilityOverlayHost {
     // passive / active / chip geometry is invalidated and rebuilt from the
     // CURRENT text, independent of whether the diagnostics re-published.
     this.reconcileHeadingContentEdits([...reasons].join(',') || 'geometry')
+    // A theme can move headings without changing the shell or the Markdown.
+    // Use the existing drift check; a resize alone must not dirty every marker.
+    if (reasons.has('resize-observer') && this.headingPassiveMarkers.size > 0) {
+      this.scheduleDiagnosticGeometryReconcile('CONTENT_SIZE_CHANGED')
+    }
     // V5.12-R2 §3.2 — ONLY the reasons that really change `#write` geometry may
     // bump the document layout epoch. `content-mutation` and
     // `resize-observer` are deliberately NOT mapped: the plugin's own marker
@@ -23148,7 +23178,7 @@ export class DocumentUtilityOverlayHost {
           && navRect.left >= editorL! - 1 && navRect.right <= editorR! + 1
         if (navRect && hasVisibleEditor && !contained) {
           this.editorContainmentFailCount++
-          console.log(`[InkChapter] DOCUMENT-UTILITY-NAVIGATOR-EDITOR-CONTAINMENT-INVARIANT: decision=FAIL_NAVIGATOR_OUTSIDE_VISIBLE_EDITOR left=${navRect.left} right=${navRect.right} editorLeft=${editorL} editorRight=${editorR}`)
+          isRuntimeAuditConsoleRequested() && console.log(`[InkChapter] DOCUMENT-UTILITY-NAVIGATOR-EDITOR-CONTAINMENT-INVARIANT: decision=FAIL_NAVIGATOR_OUTSIDE_VISIBLE_EDITOR left=${navRect.left} right=${navRect.right} editorLeft=${editorL} editorRight=${editorR}`)
         }
       }
       // True-Inset — capture the SAME measured rail facts the Drift audit
@@ -23181,7 +23211,7 @@ export class DocumentUtilityOverlayHost {
       const mono = auditNavigatorMonotonicVisibility({ scrollable: true, edgeInsetCandidateValid: edgeInsetCandidate?.valid ?? false, finalPresentation: finalPres })
       if (mono.decision !== 'PASS') {
         this.monotonicVisibilityHoleCount++
-        console.log(`[InkChapter] DOCUMENT-UTILITY-NAVIGATOR-MONOTONIC-VISIBILITY-INVARIANT: decision=${mono.decision} finalPresentation=${finalPres} edgeInsetCandidateValid=${edgeInsetCandidate?.valid}`)
+        isRuntimeAuditConsoleRequested() && console.log(`[InkChapter] DOCUMENT-UTILITY-NAVIGATOR-MONOTONIC-VISIBILITY-INVARIANT: decision=${mono.decision} finalPresentation=${finalPres} edgeInsetCandidateValid=${edgeInsetCandidate?.valid}`)
       }
       // ── Native word-count panel avoidance (presentation-only) ────────────
       // `#footer-word-count-info` is Typora's own DOM and is NEVER touched: only
@@ -23755,6 +23785,19 @@ export class DocumentUtilityOverlayHost {
         fixAllAuto: () => this.diagnosticFixController?.startAllAuto(),
       },
       getHint: () => this.opts.documentHub?.getHint?.() ?? null,
+      recovery: this.opts.documentHub?.recovery,
+      diagnosticRight: () => {
+        if (!this.headingPassiveMarkers.size) return null
+        const host = this.measureLocateRect(this.locateDocLayerHost)
+        if (!host) return null
+        // Reuse the committed document-local boxes; never force layout per heading.
+        let right = 0
+        for (const { chipLocal } of this.headingPassiveMarkers.values()) {
+          if (!chipLocal || host.top + chipLocal.bottom <= 0 || host.top + chipLocal.top >= window.innerHeight) continue
+          right = Math.max(right, host.left + chipLocal.right)
+        }
+        return right || null
+      },
       diagnosticList: this.drawerEl,
       onOpen: () => this.refreshDocumentHub(),
       onDiagnosticsShown: () => this.renderDrawer(),

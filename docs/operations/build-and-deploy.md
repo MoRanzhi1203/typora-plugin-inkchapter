@@ -4,6 +4,8 @@
 
 依次执行 `node build.js --prod`、`node pack.js` 和 `node scripts/deploy-test-vault.mjs`。脚本备份目标后同步 `main.js`、`style.css`、`upload-cli.cjs`、`manifest.json` 和 `locales`，逐文件比较 SHA-256。备份目录中的 `deployment.json` 记录 HEAD、工作区状态、旧版与新版本资源。测试库之外的安装须另行授权。
 
+已归档的早期测试库备份若含 `main.js.gz`，先在新建的恢复目录中解压为 `main.js`，再按该备份 `deployment.json` 的 `before` 逐项复核全部五项 SHA-256。没有完整匹配时停止恢复，不把压缩文件直接放入加载目录。
+
 运行验收时同时核对窗口标识、编辑器标识、焦点、完整文档路径及本窗口加载资源。全局启动回执不能单独证明前台文档使用了新版本。只读公式观察入口：`node scripts/run-formula-numbering-acceptance.mjs --observe`。
 
 目标文档已打开时，普通只读验收和公式观察均可加 `--reuse`，只发新请求，不另启窗口。超时不再自动重开副本。用户级真实文档不能代替测试库副本。

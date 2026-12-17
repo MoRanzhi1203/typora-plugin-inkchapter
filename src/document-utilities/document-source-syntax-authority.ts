@@ -20,7 +20,7 @@
  *
  * Pure: no DOM, no host state, no filesystem.
  */
-import { computeMarkdownLiteralRanges, isSourceRangeLiteral } from './document-markdown-literal-exclusion-v1'
+import { buildLineSpans, computeMarkdownLiteralRanges, isSourceRangeLiteral } from './document-markdown-literal-exclusion-v1'
 
 // ── §7.1 — the snapshot model ──────────────────────────────
 
@@ -104,21 +104,7 @@ export interface SourceLineSpan {
 }
 
 export function buildSourceLineSpans(markdown: string): SourceLineSpan[] {
-  const lines: SourceLineSpan[] = []
-  let start = 0
-  let index = 0
-  for (let i = 0; i < markdown.length; i++) {
-    if (markdown.charCodeAt(i) !== 10) continue
-    let contentEnd = i
-    if (contentEnd > start && markdown.charCodeAt(contentEnd - 1) === 13) contentEnd -= 1
-    const text = markdown.slice(start, contentEnd)
-    lines.push({ index, start, end: i + 1, contentEnd, text, blank: text.trim() === '' })
-    start = i + 1
-    index++
-  }
-  const text = markdown.slice(start)
-  lines.push({ index, start, end: markdown.length, contentEnd: markdown.length, text, blank: text.trim() === '' })
-  return lines
+  return buildLineSpans(markdown)
 }
 
 const FENCE_RE = /^ {0,3}(`{3,}|~{3,})(.*)$/

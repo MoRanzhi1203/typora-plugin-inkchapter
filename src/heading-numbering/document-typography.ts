@@ -113,9 +113,9 @@ export function documentCss(t: Typography, root:string, title:boolean, editing=f
     `${root} [data-document-role=references]{padding-inline-start:2em;text-indent:-2em}
      ${root} > :is(h1,h2,h3,h4,h5,h6){font-style:normal;letter-spacing:normal;text-shadow:none}
      ${root} :is(.footnotes,.footnotes-area,.footnote-line,.footnotes li,.footnotes li p,.footnote-line span,.footnote-line a){
-       font:normal 9pt/1 "${t.latin}","${t.eastAsia}",serif;opacity:1;${color?`color:${color};`:''}text-indent:0;margin-block:0}
-     ${root} .md-toc{opacity:1;${color?`color:${color};`:''}}
-     ${root} .md-toc .md-toc-item{padding:0;margin:0 0 3pt;text-indent:0;font-weight:400;line-height:1.25}
+       font-family:"${t.latin}","${t.eastAsia}",serif;font-size:9pt;line-height:1;${editing?'':`font-style:normal;opacity:1;${color?`color:${color};`:''}`}text-indent:0;${editing?'':'margin-block:0'}}
+     ${root} .md-toc{${editing?'':`opacity:1;${color?`color:${color};`:''}`}}
+     ${root} .md-toc .md-toc-item{padding:0;${editing?'':`margin:0 0 3pt;`}text-indent:0;font-weight:400;line-height:1.25}
      ${root} .md-toc a.md-toc-inner{font:inherit;text-decoration:none;padding:0;margin:0;color:inherit}
      ${[1,2,3,4,5,6].map(n=>{
        const depth=n-(title && !t.tocTitle ? 1:0)
@@ -123,13 +123,13 @@ export function documentCss(t: Typography, root:string, title:boolean, editing=f
        padding-inline-start:${Math.min(6,Math.max(0,depth-1)*1.5)}em;font-size:${depth>2?10.5:12}pt;font-weight:${depth===1?700:400}}`
      }).join('')}
      ${root} table{margin-inline:auto;max-width:100%}
-     ${root} :is(h1,h2,h3,h4,h5,h6){break-after:avoid;border-bottom:none}
      ${root} :is(h1,h2,h3,h4,h5,h6)::before{color:inherit}
-     ${root} a:not([style*="color"]){color:inherit;text-decoration:underline}
      ${root} :is(p,li) code{font-family:Consolas,monospace;font-size:1em}
-     ${root} .md-math-block{break-inside:avoid;line-height:normal}
+     ${root} .md-math-block{${editing?'':'break-inside:avoid;line-height:normal'}}
      ${root} :is(.inkchapter-formula-number,[data-equation-number]){font:normal 12pt/1 "${t.latin}",serif;text-align:right;${color?`color:${color};`:''}}
-     ${root} [data-inkchapter-caption]{text-indent:0;font:10.5pt "${t.latin}","${t.eastAsia}",serif}`)
+     ${root} [data-inkchapter-caption]{text-indent:0;font-size:10.5pt;font-family:"${t.latin}","${t.eastAsia}",serif}
+     ${editing?'':`${root} :is(h1,h2,h3,h4,h5,h6){break-after:avoid;border-bottom:none}
+       ${root} a:not([style*="color"]){color:inherit;text-decoration:underline}`}`)
 }
 
 function tableCss(t:Typography, root:string, editing:boolean) {
@@ -155,5 +155,5 @@ function tableCss(t:Typography, root:string, editing:boolean) {
     ${editing ? '' : `${root} table thead{display:${t.repeatHeader?'table-header-group':'table-row-group'};break-after:avoid}
     ${root} table tr{break-inside:avoid}
     ${root} table caption{caption-side:top;text-align:center;break-after:avoid}
-    ${root} table caption p[role=caption]{${paragraphCss(documentStyles(t).table,ink)}}`}`
+    ${root} table caption p[role=caption]{${editing?textCss(documentStyles(t).table):paragraphCss(documentStyles(t).table,ink)}}`}`
 }

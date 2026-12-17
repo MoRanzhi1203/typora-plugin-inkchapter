@@ -20,7 +20,7 @@ import { buildHeadingNumberingSnapshotForRevision } from './heading-numbering-sn
 import { resetHeadingSemanticPerfCounters, getHeadingSemanticPerfCounters } from './heading-semantic-perf'
 
 const auditCalls: Array<{ event: string; payload: Record<string, unknown> }> = []
-vi.mock('../runtime/forensic-log-sink', () => ({
+vi.mock('../core/forensic-log-sink', () => ({
   emitRuntimeAudit: (event: string, payload: Record<string, unknown>) => {
     auditCalls.push({ event, payload })
   },

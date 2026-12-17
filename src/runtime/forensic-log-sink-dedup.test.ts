@@ -14,7 +14,7 @@ import {
   emitRuntimeAudit,
   getAuditDedupCounters,
   resetAuditStateDedup,
-} from './forensic-log-sink'
+} from '../core/forensic-log-sink'
 
 afterEach(() => {
   resetAuditStateDedup()

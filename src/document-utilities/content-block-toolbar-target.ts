@@ -56,8 +56,17 @@ function fnv1a(text: string): string {
 
 function contentSignature(kind: ContentBlockKind, element: HTMLElement): string {
   if (kind === 'image') return fnv1a(element.getAttribute('src') ?? '')
-  return fnv1a((element.textContent ?? '').trim())
+  const cm = element.querySelector('.CodeMirror')
+  if (cm) return fnv1a((cm.textContent ?? '').trim())
+  return fnv1a(Array.from(element.childNodes)
+    .filter(n => !(n.nodeType === 1 && (n as Element).hasAttribute('data-inkchapter-ui-root')))
+    .map(n => n.textContent).join('').trim())
 }
+
+// A paragraph CID is not an image identity when it owns multiple images.
+// Equal URLs can occur twice; a rebuilt, ambiguous node must start expanded.
+const imageInstances = new WeakMap<HTMLElement, number>()
+let nextImageInstance = 0
 
 /** 计算内容块会话身份（cid 优先，其次 data-line，最后序号+签名）。 */
 export function contentBlockKey(
@@ -65,11 +74,19 @@ export function contentBlockKey(
   element: HTMLElement,
   editorRoot: HTMLElement,
 ): string {
-  const cidHolder: Element = kind === 'code' ? element : (element.closest('[cid]') ?? element)
+  const cidHolder = kind === 'code' ? element : element.closest('[cid]') ?? element
   const cid = cidHolder.getAttribute('cid')
-  if (cid) return `${kind}:cid:${cid}`
-  const lineHolder: Element = kind === 'code' ? element : (element.closest('[data-line]') ?? element)
+  const lineHolder = kind === 'code' ? element : element.closest('[data-line]') ?? element
   const line = lineHolder.getAttribute('data-line')
+  if (kind === 'image') {
+    const holder = cid ? cidHolder : line ? lineHolder : element.parentElement?.closest('p,figure')
+    if (holder && holder.querySelectorAll('img').length > 1) {
+      let id = imageInstances.get(element)
+      if (id == null) imageInstances.set(element, id = ++nextImageInstance)
+      return `image:instance:${id}`
+    }
+  }
+  if (cid) return `${kind}:cid:${cid}`
   if (line && line !== 'na') return `${kind}:line:${line}`
   const selector = kind === 'code' ? CODE_BLOCK_SELECTOR : IMAGE_SELECTOR
   let ordinal = -1
@@ -123,7 +140,8 @@ export function resolveContentBlockTarget(
   }
 
   const fence = el.closest<HTMLElement>(CODE_BLOCK_SELECTOR)
-  if (fence && !fence.closest(CODE_REJECTED_ANCESTORS) && isWithin(fence, editorRoot)) {
+  if (fence) {
+    if (fence.closest(CODE_REJECTED_ANCESTORS) || !isWithin(fence, editorRoot)) return null
     return toCodeTarget(fence, editorRoot)
   }
   return null
@@ -134,21 +152,14 @@ export function resolveContentBlockTargetFromElement(
   element: HTMLElement,
   editorRoot: HTMLElement,
 ): ContentBlockTarget | null {
-  if (!isWithin(element, editorRoot)) return null
-  if (element.matches?.(CODE_BLOCK_SELECTOR)) return toCodeTarget(element, editorRoot)
-  if (element.tagName === 'IMG') return toImageTarget(element, editorRoot)
-  return null
+  const target = resolveContentBlockTarget(element, editorRoot)
+  return target?.element === element ? target : null
 }
 
 /** 代码行数（与 CodeMirror 文本一致：空文本 = 0 行）。 */
 export function countCodeLines(text: string | null | undefined): number {
   if (text == null || text === '') return 0
   return text.split('\n').length
-}
-
-/** 折叠占位摘要。 */
-export function foldSummary(lineCount: number): string {
-  return `已折叠 · ${lineCount} 行`
 }
 
 /** 目标元素当前是否仍挂在文档中且尺寸可用。 */

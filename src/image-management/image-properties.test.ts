@@ -34,11 +34,13 @@ it('changes a plain caption with the image and refuses to rewrite an adjacent pr
   const prose = source.replace('图 1-1 ', '正文')
   expect(editImage(prose, ref, {alt:'图名'})).toBe(prose.replace('![图]', '![图名]'))
 })
-it('only embeds complete inserted tokens even for repeated destinations', () => {
+it('automatically embeds only complete, unambiguous new destinations', () => {
   const previous = '![a](same.png)\n\n'
   expect(insertedLocalImages(previous, previous+'text', file)).toEqual([])
   const appended = previous+'![b](same.png)\n![c](same.png)'
-  expect(insertedLocalImages(previous, appended, file)).toEqual(parseMarkdownImageReferences(appended,file).slice(1).map(r=>r.referenceId))
+  expect(insertedLocalImages(previous, appended, file)).toEqual([])
+  expect(insertedLocalImages(previous, previous+'<img src="./same.png">', file)).toEqual([])
+  expect(insertedLocalImages(previous, appended+'\n![new](more.png)', file)).toHaveLength(1)
   expect(insertedLocalImages(previous, previous.replace('same','new'), file)).toEqual([])
   expect(insertedLocalImages(previous, previous+'![b](new.png)', file)).toHaveLength(1)
 })
@@ -79,4 +81,21 @@ it('keeps a repeated inline asset and its historical caption untouched when a di
 it('does not treat an image continuing a prose paragraph as the owner of the next line',()=>{
   const md='正文\n![alt](a.png)\n\n图 1 旁文'
   expect(editImage(md,parseMarkdownImageReferences(md,file)[0],{alt:'新'})).toBe(md.replace('alt','新'))
+})
+
+it('preserves an inline title and detaches only one reference when replacing a file', () => {
+  const md = '![一](a.png "标题")\n\n![二][a]\n\n[a]: a.png "共用"'
+  const [a,b]=parseMarkdownImageReferences(md,file)
+  expect(editImage(md,a,{src:'b c.png'})).toBe(md.replace('a.png','<b c.png>'))
+  expect(editImage(md,b,{src:'b.png'})).toBe(md.replace('![二][a]','![二](b.png "共用")'))
+  expect(editImage(md,a,{width:'33.33%'})).toContain('title="标题" style="width:33.33%;height:auto;"')
+})
+
+it('never re-encodes inline bytes and refuses a fixed height that would distort the image', () => {
+  const data='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB='
+  const md='![一]('+data+')\n\n<img src="a.png" style="height:120px">'
+  const [a,b]=parseMarkdownImageReferences(md,file)
+  const changed=editImage(md,a,{width:'50%',border:true})
+  expect(parseMarkdownImageReferences(changed,file)[0].rawDestination).toBe(data)
+  expect(()=>editImage(md,b,{width:'90px'})).toThrow(/固定高度/)
 })

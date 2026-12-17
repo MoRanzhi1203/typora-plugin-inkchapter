@@ -16,7 +16,7 @@ import {
   flushForensicSink,
   emitRuntimeAudit,
   getForensicSinkStats,
-} from './forensic-log-sink'
+} from '../core/forensic-log-sink'
 
 function makeTempDir(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'ink-ime-aud-'))

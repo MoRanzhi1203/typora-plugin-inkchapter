@@ -1,8 +1,9 @@
+// @vitest-environment jsdom
 import { expect, it } from 'vitest'
 import * as os from 'os'
 import * as path from 'path'
 import * as fs from 'fs'
-import { convertImageReferences, decodeInlineImage } from './image-inline'
+import { convertImageReferences, decodeInlineImage, imageInsertionPoint } from './image-inline'
 import { parseMarkdownImageReferences } from './image-asset-model'
 
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='
@@ -55,4 +56,129 @@ it('refuses corrupt data, active formats, incomplete shares and invalidated docu
   await expect(convertImageReferences({ ...input, markdown: input.markdown+'\n![x](https://example.invalid/a.png)', current: () => true })).rejects.toThrow(/远程/)
   let valid = true
   await expect(convertImageReferences({ ...input, current: () => valid, validate: async () => { valid = false } })).rejects.toThrow(/变化/)
+})
+
+it.each(['\n', '\r\n', '\r'])('locates a unique plain paragraph with %j line endings', eol => {
+  const text = '图片前的普通段落'
+  const markdown = ['# 标题', '', text, '', '## 后续章节'].join(eol)
+  document.body.innerHTML = '<main id="write"><p></p></main>'
+  const paragraph = document.querySelector('p')!
+  paragraph.textContent = text
+
+  expect(imageInsertionPoint(markdown, paragraph)).toBe(markdown.indexOf(text) + text.length)
+})
+
+it.each(['hello\r\nnext', 'hello\nnext', 'hello\rnext', 'other\nhello', '~~~\n\nhello\n\n~~~',
+  '$$\r\n\r\nhello\r\n\r\n$$', 'hello\n\nhello'])('refuses a stale or protected paragraph in %j', markdown => {
+  document.body.innerHTML = '<main id="write"><p>hello</p></main>'
+  expect(() => imageInsertionPoint(markdown, document.querySelector('p')!)).toThrow()
+})
+
+it('does not confuse plain text with a second formatted paragraph showing the same text', () => {
+  document.body.innerHTML = '<main id="write"><p>hello</p><p><strong>hello</strong></p></main>'
+  for (const p of document.querySelectorAll('p')) expect(() => imageInsertionPoint('hello\n\n**hello**', p)).toThrow()
+})
+
+it.each(['created', 'written'])('cleans up a cancelled extraction after the file is %s', async boundary => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ic-inline-cancel-'))
+  const directory = path.join(root, 'assets')
+  const markdown = `![image](${uri})`
+  try {
+    await expect(convertImageReferences({
+      file: path.join(root, 'doc.md'),
+      markdown,
+      action: 'extract',
+      directory,
+      current: () => {
+        if (!fs.existsSync(directory)) return true
+        const [name] = fs.readdirSync(directory)
+        return !name || (boundary === 'written' && !fs.statSync(path.join(directory, name)).size)
+      },
+    })).rejects.toThrow(/取消/)
+    expect(fs.readdirSync(directory)).toEqual([])
+  } finally { fs.rmSync(root, { recursive: true, force: true }) }
+})
+
+it.each(['\r', '\r\n', '\n'])('retains escaped alt and definition title on detach with %j', async eol => {
+  const token = '![a\\]b][x]'
+  const markdown = [token, '[ordinary][x]', '', '[x]: <' + uri + '> "图名"', 'after'].join(eol)
+  const file = path.resolve('sample.md')
+  const target = parseMarkdownImageReferences(markdown, file)[0].referenceId
+  const result = await convertImageReferences({ file, markdown, target, action: 'embed', current: () => true })
+  expect(result.markdown).toBe(markdown.replace(token, '![a\\]b](' + uri + ' "图名")'))
+})
+
+it('rechecks bytes after confirmation or indexing and leaves replacements alone', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ic-verify-'))
+  try {
+    const opts = { file: path.join(root, 'doc.md'), current: () => true }
+    const source = path.join(root, 'a.png')
+    const bytes = new Uint8Array(Buffer.from(png, 'base64'))
+    fs.writeFileSync(source, bytes)
+    const embed = await convertImageReferences({ ...opts, markdown: '![a](a.png)', action: 'embed' })
+    const extract = await convertImageReferences({ ...opts, markdown: embed.markdown, directory: root, action: 'extract' })
+    await embed.verifyAssets()
+    await extract.verifyAssets()
+    bytes[36] ^= 1
+    for (const [result, file] of [[embed, source], [extract, extract.files[0]]] as const) {
+      fs.writeFileSync(file, bytes)
+      await expect(result.verifyAssets()).rejects.toThrow(/内容已变化/)
+      expect(new Uint8Array(fs.readFileSync(file))).toEqual(bytes)
+    }
+  } finally { fs.rmSync(root, { recursive: true, force: true }) }
+})
+
+it('does not create a revoked gallery or follow a redirected parent', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ic-policy-'))
+  const link = path.join(root, 'link')
+  const other = path.join(root, 'other')
+  try {
+    const directory = path.join(link, 'images')
+    const opts = { file: path.join(root, 'doc.md'), directory, current: () => true,
+      markdown: '![a](' + uri + ')', action: 'extract' as const }
+    await expect(convertImageReferences({ ...opts, beforeCopy: async () => false })).rejects.toThrow(/图库配置/)
+    expect(fs.existsSync(link)).toBe(false)
+    fs.mkdirSync(other)
+    fs.symlinkSync(other, link, 'junction')
+    try {
+      await expect(convertImageReferences(opts)).rejects.toThrow(/重定向/)
+      expect(fs.readdirSync(other)).toEqual([])
+    } finally { fs.unlinkSync(link) }
+  } finally { fs.rmSync(root, { recursive: true, force: true }) }
+})
+
+it('keeps an HTML quote and a shared label intact when migrating to a quoted gallery path', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ic-gallery-'))
+  try {
+    const file = path.join(dir, 'draft.md'), directory = path.join(dir, "O'Brien) 50%")
+    const markdown = "![one][a]\r\n![two][a]\r\n[link][a]\r\n\r\n[a]: image.png \"title\"\r\n\r\n<img src='image.png' width='75%'>"
+    fs.writeFileSync(path.join(dir, 'image.png'), new Uint8Array(Buffer.from(png, 'base64')))
+    const refs = parseMarkdownImageReferences(markdown, file)
+    const result = await convertImageReferences({file, directory, markdown, current: () => true, action: 'migrate',
+      targets: refs.slice(1).map(ref => ref.referenceId)})
+    expect(result.files).toHaveLength(1)
+    const url = 'O%27Brien%29%2050%25/' + path.basename(result.files[0])
+    expect(result.markdown).toBe(markdown.replace('![two][a]', '![two](' + url + ' "title")').replace("src='image.png'", "src='" + url + "'"))
+    expect(parseMarkdownImageReferences(result.markdown, file).map(r => r.resolved.fsPath)).toEqual([
+      path.join(dir, 'image.png'), result.files[0], result.files[0],
+    ])
+  } finally { fs.rmSync(dir, {recursive: true, force: true}) }
+})
+
+it('rejects revoked gallery policy and a replacement during the last policy refresh', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'ic-final-policy-'))
+  try {
+    const result = await convertImageReferences({ action: 'extract', file: path.join(directory,'doc.md'),
+      directory, markdown: '![a](' + uri + ')', current: () => true })
+    await expect(result.verifyAssets(async () => false)).rejects.toThrow(/图库配置/)
+    const target = result.files[0]
+    const bytes = fs.readFileSync(target)
+    bytes[36] ^= 1
+    await expect(result.verifyAssets(async () => {
+      fs.renameSync(target, target + '.old')
+      fs.writeFileSync(target, new Uint8Array(bytes))
+      return true
+    })).rejects.toThrow(/内容已变化/)
+    expect(fs.readFileSync(target)).toEqual(bytes)
+  } finally { fs.rmSync(directory, { recursive: true, force: true }) }
 })

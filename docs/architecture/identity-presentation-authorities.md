@@ -16,6 +16,14 @@
 
 ## 1. Source Identity — `CURRENT`
 
+源码事务同时核验窗口、编辑器、当前编辑区根（渲染或源码）、归属路径、文档代次、修订和原始 Markdown。共享 editor 单例不能代表编辑区未被替换。异步操作必须携带捕获时的租约，撤销恢复同一文本不恢复旧授权。活动 CodeMirror 的 change 也推进修订；已替换模型和卸载后的回调失效。
+
+清理墨章管理号后，原生撤销可能不发普通编辑事件，标题语义未变也不会重发快照。复用正文结构回调核对本代次的清理命令对象、栈位置、文档键和清理前后全文摘要；只恢复原本已确认的记录，重做只清同一批记录。替换命令、换稿或卸载即失效，不修改撤销栈，也不创建第二次源码写入。
+
+锁定保留宿主的 contenteditable 声明，正文根和独立可编辑后代都以只读方式渲染，阻止不可取消的中文组合输入先替换选区。可取消的输入、剪切、拖放和粘贴仍由原有事件守卫负责，插件写回仍需统一事务授权。
+
+另存为可能只改变路径而不触发 file:open。主入口在发现已绑定路径发生变化时作废旧操作；新基线须来自同路径且与缓冲区一致的磁盘内容。写入仍经 commitSource；编辑器回读成功不等于磁盘确认，也不能把切稿后迟到的保存结果认领给另一文档。
+
 - 用户文档事实只来自 Markdown 源（canonical source），不读渲染后的 `textContent` / 可见编号 span。
 - 生产文件：`src/heading-numbering/canonical-heading-frame.ts`（`CanonicalHeadingFrame` / `getCanonicalHeadingFrame`，经 `main.ts` 注入 `DocumentUtilities` 与 `CaptionService`）。
 - 标题级诊断的 `sourceAuthority` = canonical 源标题文本（见 `docs/diagnostics/DOCUMENT-DIAGNOSTICS-VNEXT-GAP-LEDGER.md` §6）。

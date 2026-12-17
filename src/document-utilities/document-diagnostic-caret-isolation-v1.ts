@@ -22,7 +22,7 @@
  * 该模块自身不注册任何全局观察器，不做定时轮询。
  */
 
-import { emitRuntimeAudit } from '../runtime/forensic-log-sink'
+import { emitRuntimeAudit } from '../core/forensic-log-sink'
 
 /** 插件展示节点的统一标记（供门禁扫描识别；不参与 Markdown 序列化）。 */
 export const PRESENTATION_ATTR = 'data-inkchapter-presentation'

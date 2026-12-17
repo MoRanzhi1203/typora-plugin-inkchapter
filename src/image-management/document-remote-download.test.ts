@@ -140,4 +140,25 @@ describe('downloadDocumentRemoteImages', () => {
     expect(summary).toMatchObject({ total: 1, failed: 1 })
     expect(summary.items[0]).toMatchObject({ ok: false, message: 'boom' })
   })
+
+  it('does not start pending downloads after cancellation and reports them separately', async () => {
+    const controller = new AbortController()
+    controller.abort()
+    let calls = 0
+    const summary = await downloadDocumentRemoteImages({
+      markdown: markdown(),
+      documentPath,
+      projectDirectory,
+      maxConcurrent: 1,
+      signal: controller.signal,
+      download: async input => {
+        calls += 1
+        return result(input)
+      },
+    })
+
+    expect(calls).toBe(0)
+    expect(summary).toMatchObject({ total: 2, failed: 0, cancelled: 2 })
+    expect(summary.items.every(item => item.cancelled)).toBe(true)
+  })
 })

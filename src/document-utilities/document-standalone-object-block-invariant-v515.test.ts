@@ -664,7 +664,20 @@ describe('V5.15 §11 — ONE fix entry: FIGURE_BLOCK_STRUCTURE_INVALID', () => {
       .diagnostics.filter(d => FIGURE_STRUCTURE_BLOCK_RULE_CODES.has(d.code))
   }
 
-  function fixMarkdown(markdown: string, index = 0): string {
+  it.each(['前 ![甲](a.png) 后', '- ![甲](a.png)', '> ![甲](a.png)', '![甲](a.png) ![丙](c.png)'])(
+    'binds structure repair to the original block: %s', original => {
+      const row = structureDiagnostics(original)[0]
+      const fixer = createDefaultDiagnosticFixRegistry().get(row.code)!
+      expect(fixer.build(row, fixCtx(original)).patches).toHaveLength(1)
+      for (const changed of [original.replace('甲', '乙'), original.replace('a.png', 'different.png'), '正文\n\n' + original]) {
+        const plan = fixer.build(row, fixCtx(changed))
+        expect(plan.blockers?.[0].code).toBe('STALE_DIAGNOSTIC')
+        expect(plan.patches).toBeUndefined()
+      }
+    },
+  )
+
+ function fixMarkdown(markdown: string, index = 0): string {
     const diagnostic = structureDiagnostics(markdown)[index]
     expect(diagnostic).toBeTruthy()
     const fixer = createDefaultDiagnosticFixRegistry().get(diagnostic.code)

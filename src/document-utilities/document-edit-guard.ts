@@ -17,7 +17,7 @@
  * projection/decoration writes go through direct DOM writes, not these events.
  */
 import { resolveBusinessContentRoot } from './document-utilities-context'
-import { emitRuntimeAudit } from '../runtime/forensic-log-sink'
+import { emitRuntimeAudit } from '../core/forensic-log-sink'
 
 export const LOCKED_EDITOR_CLASS = 'inkchapter-document-locked'
 

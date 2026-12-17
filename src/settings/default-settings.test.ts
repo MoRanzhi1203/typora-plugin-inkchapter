@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { DEFAULT_SETTINGS } from './default-settings'
+import { DEFAULT_SETTINGS, DEFAULT_UI_SETTINGS, resolveUiSettings } from './default-settings'
 
 describe('DEFAULT_SETTINGS', () => {
   const levels = DEFAULT_SETTINGS.headingNumberingScopes!.globalDefault.levels
@@ -31,5 +31,18 @@ describe('DEFAULT_SETTINGS', () => {
 
     // Restore
     levels[2].enabled = originalEnabled
+  })
+
+  it('shows existing native body TOCs by default and preserves explicit visibility preferences', () => {
+    expect(DEFAULT_UI_SETTINGS.bodyTocVisible).toBe(true)
+    expect(DEFAULT_UI_SETTINGS.bodyTocNumberingEnabled).toBe(true)
+    expect(resolveUiSettings({ bodyTocVisible: false }).bodyTocVisible).toBe(false)
+    expect(resolveUiSettings({ bodyTocNumberingEnabled: false }).bodyTocNumberingEnabled).toBe(false)
+    expect(resolveUiSettings({ bodyTocVisible: 'false' as unknown as boolean }).bodyTocVisible).toBe(true)
+  })
+
+  it('uses the historical preview and edit defaults', () => {
+    expect(DEFAULT_UI_SETTINGS.codeBlockPreviewLines).toBe(10)
+    expect(resolveUiSettings(undefined).codeBlockAutoExpandOnEdit).toBe(true)
   })
 })

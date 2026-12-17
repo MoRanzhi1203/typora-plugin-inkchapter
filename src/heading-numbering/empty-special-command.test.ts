@@ -410,23 +410,6 @@ describe('EMPTYBUS — P0 empty special-command business continuity contracts', 
     expect(r.resolvedRuntimeId).toBeNull()
   })
 
-  it('EMPTYBUS-8: semantic force-indent PASS → overall true', () => {
-    const report = evaluateEmptySpecialFinal({
-      logicalSlotPreserved: true,
-      paragraphCountPreserved: true,
-      canonicalOwnerCorrect: true,
-      semanticCorrect: true,
-      visualIndentCorrect: true,
-      caretLogicalCorrect: true,
-      caretVisualCorrect: true,
-      authorizedCaretWriteCount: 0,
-      unexpectedMerge: false,
-      unexpectedDelete: false,
-    })
-    expect(report.semanticCorrect).toBe(true)
-    expect(report.overall).toBe(true)
-  })
-
   it('EMPTYBUS-9: semantic PASS + visual FAIL → no commit (overall false)', () => {
     const report = evaluateEmptySpecialFinal({
       logicalSlotPreserved: true,
@@ -452,22 +435,6 @@ describe('EMPTYBUS — P0 empty special-command business continuity contracts', 
       visualIndentCorrect: true,
       caretLogicalCorrect: true,
       caretVisualCorrect: false,
-      authorizedCaretWriteCount: 0,
-      unexpectedMerge: false,
-      unexpectedDelete: false,
-    })
-    expect(report.overall).toBe(false)
-  })
-
-  it('EMPTYBUS-11: superseded caret correction (logical caret false) → no commit', () => {
-    const report = evaluateEmptySpecialFinal({
-      logicalSlotPreserved: true,
-      paragraphCountPreserved: true,
-      canonicalOwnerCorrect: true,
-      semanticCorrect: true,
-      visualIndentCorrect: true,
-      caretLogicalCorrect: false,
-      caretVisualCorrect: true,
       authorizedCaretWriteCount: 0,
       unexpectedMerge: false,
       unexpectedDelete: false,

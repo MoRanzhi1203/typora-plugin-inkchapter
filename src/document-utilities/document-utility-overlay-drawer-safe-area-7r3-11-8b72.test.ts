@@ -19,7 +19,7 @@ import {
   DRAWER_NAV_SAFE_GAP_PX,
   MIN_DRAWER_USABLE_HEIGHT_PX,
 } from './document-utility-overlay-host'
-import type { DocumentDiagnosticsProviders } from './document-diagnostics-authority'
+import { fakeProviders } from '../../test/fixtures/diagnostic-providers'
 import type { DocumentUtilitiesContext } from './document-utilities-context'
 
 function fakeContext(): DocumentUtilitiesContext {
@@ -37,19 +37,6 @@ function fakeContext(): DocumentUtilitiesContext {
   }
 }
 
-function fakeProviders(): DocumentDiagnosticsProviders {
-  return {
-    getFormulaVisibleTagTokens: () => [],
-    getFigureName: () => null,
-    getTableName: () => null,
-    getCodeName: () => null,
-    getCodeLanguage: () => null,
-    resolveImageLocalPath: () => ({ localPath: null }),
-    isLinkTargetMissing: () => false,
-    getHeadingIdentity: () => null,
-    parseLocalLinkTargets: () => [],
-  }
-}
 
 const VIEWPORT_W = 1920
 const NAV_HEIGHT = 66

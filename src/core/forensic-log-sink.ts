@@ -17,10 +17,12 @@
  * Output: {vault}/.typora/inkchapter/audit/runtime-<sessionId>.log
  */
 
+import { isRuntimeAuditConsoleRequested } from './audit-console'
+export { isRuntimeAuditConsoleRequested } from './audit-console'
 import * as fs from 'fs'
 import * as path from 'path'
 import * as os from 'os'
-import { INKCHAPTER_BUILD_ID } from '../heading-numbering/paragraph-indent-forensic'
+import { INKCHAPTER_BUILD_ID } from './build-identity'
 import { captureRuntimeLogTimestamp, formatRuntimeLogTimestamp, type RuntimeLogTimestamp } from './runtime-log-timestamp'
 
 // ── Types ────────────────────────────────────────────────────────────
@@ -286,14 +288,13 @@ function enqueueRecord(event: string, payload?: Record<string, unknown>, level: 
   const consoleEnabled = isRuntimeAuditConsoleRequested()
   // PERFORMANCE — zero-cost path: no timestamp, no formatting and no string
   // building when both the console mirror and the file sink are disabled.
-  if (!consoleEnabled && !enabled) return
+  if (!consoleEnabled && !enabled && level === 'info') return
 
   // Capture the emission timestamp exactly once (NOT at flush time).
   const ts = captureRuntimeLogTimestamp()
 
-  // Console mirror always runs (unless explicitly silenced) — preserves the
-  // existing observable stream.
-  if (consoleEnabled) consoleLog(level, buildConsoleLine(event, payload, ts))
+  // Keep warnings and errors observable without serializing source or document identity.
+  if (consoleEnabled || level !== 'info') consoleLog(level, buildConsoleLine(event, consoleEnabled ? payload : undefined, ts))
 
   // File sink is best-effort; never throws into business code. After a failed
   // flush the queue keeps accepting records (bounded) so the retry can recover.
@@ -319,7 +320,7 @@ function enqueueRecord(event: string, payload?: Record<string, unknown>, level: 
  *
  * Historically the plugin initialized it unconditionally at startup, so every
  * audit event (including per-keystroke mutation audits) ended in a synchronous
- * `appendFileSync`. Console mirroring stays always-on; persisting JSONL now
+ * `appendFileSync`. Console detail is independent; persisting JSONL
  * requires an explicit flag:
  *   - `globalThis.__inkchapter_audit_sink__ = true` (runtime toggle), or
  *   - environment variable `INKCHAPTER_AUDIT_SINK=1`.
@@ -334,29 +335,6 @@ export function isRuntimeAuditSinkRequested(): boolean {
   } catch {
     return false
   }
-}
-
-let consoleEnvDefault: boolean | null = null
-
-/**
- * PERFORMANCE — console mirroring is ON by default and can be silenced with
- * `globalThis.__inkchapter_audit_console__ = false` or `INKCHAPTER_AUDIT_CONSOLE=0`.
- * Combined with the opt-in file sink this gives the hot path a zero-cost mode
- * (no timestamp, no payload formatting, no console call).
- */
-export function isRuntimeAuditConsoleRequested(): boolean {
-  const g = globalThis as { __inkchapter_audit_console__?: unknown }
-  if (g.__inkchapter_audit_console__ === false) return false
-  if (g.__inkchapter_audit_console__ === true) return true
-  if (consoleEnvDefault === null) {
-    try {
-      const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process
-      consoleEnvDefault = proc?.env?.INKCHAPTER_AUDIT_CONSOLE !== '0'
-    } catch {
-      consoleEnvDefault = true
-    }
-  }
-  return consoleEnvDefault
 }
 
 /**

@@ -3830,7 +3830,8 @@ body.typora-sourceview-on #write p[data-inkchapter-indent-marker]::after {
   align-items: center;
   justify-content: center;
   box-sizing: border-box;
-  max-width: 180px;
+  max-width: min(180px, 100%);
+  min-width: 0;
   min-height: 20px;
   padding: 1px 8px;
   border: 1px solid var(--ink-diagnostic-badge-summary-border);
@@ -3840,7 +3841,9 @@ body.typora-sourceview-on #write p[data-inkchapter-indent-marker]::after {
   font-weight: 500;
   line-height: 18px;
   letter-spacing: 0;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
   overflow: visible;
   user-select: none;
   cursor: pointer;
@@ -4398,6 +4401,14 @@ body.typora-sourceview-on #write p[data-inkchapter-indent-marker]::after {
       only by the toolbar lock icon + the light transient toast.               */
 #write.inkchapter-document-locked {
   box-shadow: none;
+  user-select: text;
+}
+
+// Chromium may replace a selection before a non-cancelable IME beforeinput.
+// Typora gives individual paragraphs their own editing hosts as well as #write.
+#write.inkchapter-document-locked,
+#write.inkchapter-document-locked [contenteditable] {
+  -webkit-user-modify: read-only !important;
 }
 
 /* Document Problems Control visual (segments/entry/severity) — single source
@@ -4860,59 +4871,82 @@ body.inkchapter-ribbon-hidden.typ-ribbon--enable.typora-node.native-window .side
   border: 0;
 }
 
-/* ── 图片操作条（绑定 .md-image 容器，按实际图片边界定位） ─────────────────
-   与代码语言栏不同，图片没有可插入的块级壳；操作条作为图片包裹层的绝对定位
-   子节点存在，随图片一起滚动。left/top 由 JS 依据图片矩形写入（相对锚点的
-   局部坐标），CSS 只提供 0 基线，避免退回到“内容块右侧”的固定定位。
-   默认隐藏；图片 hover、操作条自身 hover、图片被选中或 JS 标记可见时显示。 */
-.inkchapter-image-actions-anchor {
-  position: relative;
-}
-
+/* One viewport overlay, outside the editable document. */
 .inkchapter-content-toolbar--image {
-  top: 0;
-  left: 0;
-  right: auto;
-  padding: 2px;
-  gap: 2px;
-  min-height: 28px;
-  background: var(--ink-ui-bg-surface, #fff);
-  border: 1px solid var(--ink-ui-border, #ddd);
-  border-radius: 8px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.16);
-  opacity: 0;
-  visibility: hidden;
-  /* 图片操作条是独立浮层：自身必须可命中，否则鼠标落在按钮间隙或
-     图片→面板的空隙上时会被判为“已离开”，面板提前隐藏。 */
-  pointer-events: auto;
-  transition: opacity 120ms ease-out, visibility 120ms ease-out;
-}
-
-.inkchapter-image-actions-anchor:hover > .inkchapter-content-toolbar--image,
-.inkchapter-image-actions-anchor.inkchapter-image-actions-selected > .inkchapter-content-toolbar--image,
-.inkchapter-content-toolbar--image[data-visible='true'] {
-  opacity: 1;
-  visibility: visible;
-}
-
-.inkchapter-content-toolbar--image .inkchapter-content-toolbar__btn {
-  width: 28px;
-  height: 28px;
-  border-radius: 6px;
-  background: var(--ink-ui-bg-surface, #fff);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
-  color: var(--ink-ui-text-muted, #666);
-}
-
-.inkchapter-content-toolbar--image .inkchapter-content-toolbar__btn:hover {
-  background: var(--ink-ui-bg-hover, #ececec);
-  color: var(--ink-ui-text, #333);
-}
-
-.inkchapter-content-toolbar--image .inkchapter-content-toolbar__btn:disabled {
-  opacity: 0.45;
-  cursor: default;
-  box-shadow: none;
+  --ic-paper: var(--bg-color, var(--ink-ui-bg-surface, Canvas));
+  --ic-ink: var(--text-color, var(--ink-ui-text, CanvasText));
+  --ic-line: color-mix(in srgb, var(--ic-ink) 21%, var(--ic-paper));
+  --ic-hover: color-mix(in srgb, var(--ic-ink) 9%, var(--ic-paper));
+  top: 0; left: 0; right: auto;
+  z-index: 2;
+  height: 32px; gap: 1px; padding: 2px;
+  font: 12px/1.4 var(--font-family, system-ui, sans-serif);
+  background: var(--ic-paper); color: var(--ic-ink);
+  border: 1px solid var(--ic-line); border-radius: 6px;
+  box-shadow: 0 1px 4px rgba(0,0,0,.09);
+  visibility: hidden; pointer-events: auto;
+  opacity: 1; transition: none;
+  &[data-visible='true'] { visibility: visible; }
+  & [hidden] { display: none !important; }
+  button, input { margin: 0; box-sizing: border-box; font: inherit; color: inherit; }
+  button {
+    display: inline-flex; align-items: center; justify-content: center;
+    height: 26px; min-width: 26px; padding: 0 5px;
+    border: none; border-radius: 4px; cursor: pointer; white-space: nowrap;
+    background: transparent; box-shadow: none;
+    &:hover, &[aria-expanded=true] { background: var(--ic-hover); }
+    &[aria-pressed=true] { background: var(--ic-line); }
+    &:disabled { opacity: .45; cursor: default; }
+  }
+  :is(button,input):focus-visible { outline: 1px solid currentColor; outline-offset: -1px; }
+  svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.5; }
+  .ic-image-tools, .ic-image-align, .ic-image-row { display: flex; align-items: center; gap: 2px; }
+  .ic-image-align { padding: 0 2px; border-inline: 1px solid var(--ic-line); }
+  [data-action='image-width'] { font-variant-numeric: tabular-nums; gap: 7px; }
+  [data-action='image-width']::after { content: ''; width: 5px; height: 5px; border: solid currentColor; border-width: 0 1px 1px 0; transform: translateY(-1px) rotate(45deg); }
+  &[data-compact='false'] [data-action='image-align'], &[data-compact='true'] .ic-image-align { display: none; }
+  .ic-image-panel, .inkchapter-content-toolbar__menu {
+    position: fixed; display: flex; flex-direction: column; z-index: 2;
+    width: 210px; box-sizing: border-box; padding: 4px; overflow: auto; overscroll-behavior: contain;
+    background: var(--ic-paper); color: var(--ic-ink); pointer-events: auto;
+    border: 1px solid var(--ic-line); border-radius: 6px; box-shadow: 0 3px 12px rgba(0,0,0,.11);
+  }
+  .inkchapter-content-toolbar__menu-item, [data-panel=align] button {
+    width: 100%; padding: 0 8px; gap: 8px; justify-content: flex-start; min-height: 29px;
+  }
+  .inkchapter-content-toolbar__menu-item:has(+ [data-divider]) { margin-bottom: 4px; }
+  [data-divider] { border-top: 1px solid var(--ic-line); border-radius: 0; }
+  [role=menuitemcheckbox]::after {
+    content: ''; margin-left: auto; width: 22px; height: 12px; background: var(--ic-line);
+    border-radius: 9px; background-image: radial-gradient(circle at 6px center, currentColor 4px, transparent 4.5px);
+  }
+  [aria-checked=true]::after { background: radial-gradient(circle at 16px center, var(--ic-paper) 4px, transparent 4.5px) var(--ic-ink); }
+  .ic-image-panel { width: 284px; padding: 9px; gap: 7px; }
+  [data-panel=align] { width: 140px; gap: 1px; padding: 4px; }
+  [data-panel=info] button, .ic-image-panel > div:not(.ic-image-row) {
+    display: block; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; text-align: left; padding: 0 4px;
+  }
+  [data-panel=info] button { background: var(--ic-hover); }
+  .ic-image-row { justify-content: flex-end; flex-wrap: wrap; }
+  input:not([type=range]) { padding: 3px 7px; min-width: 42px; flex: 1; width: 0; height: 27px; border-radius: 4px; border: 1px solid var(--ic-line); background: var(--ic-paper); user-select: text; }
+  input[type=range] { width: 100%; height: 16px; accent-color: var(--ic-ink); cursor: pointer; }
+  .ic-image-presets { padding: 2px; border-radius: 5px; background: var(--ic-hover); }
+  .ic-image-presets button { flex: 1; }
+  output { color: var(--ink-ui-danger, currentColor); white-space: normal; overflow-wrap: anywhere; }
+  output:empty { display: none; }
+  .inkchapter-content-toolbar__feedback:not(:empty) {
+    position: absolute; right: 0; top: calc(100% + 5px); max-width: 100%;
+    padding: 5px 7px; border: 1px solid var(--ic-line); border-radius: 4px;
+    background: var(--ic-paper); color: var(--ic-ink); white-space: normal;
+    line-height: 1.4; box-sizing: border-box; overflow-wrap: anywhere;
+    &.is-error { color: var(--ink-ui-danger, var(--ic-ink)); }
+  }
+  .ic-image-selection { position: fixed; pointer-events: none; box-shadow: inset 0 0 0 1px var(--ic-ink); opacity: .45; }
+  .inkchapter-image-grip {
+    position: fixed; width: 12px; min-width: 0; height: 12px; padding: 0; border: 1px solid var(--ic-ink);
+    border-radius: 3px; background: var(--ic-paper); touch-action: none;
+  }
+  @media print { display: none !important; }
 }
 
 .inkchapter-content-toolbar__feedback {
@@ -4936,49 +4970,6 @@ body.inkchapter-ribbon-hidden.typ-ribbon--enable.typora-node.native-window .side
 
 .inkchapter-content-toolbar__feedback.is-error {
   color: var(--ink-ui-danger, #d00);
-}
-
-.inkchapter-content-toolbar__menu {
-  position: absolute;
-  top: calc(100% + 4px);
-  inset-inline-end: 0;
-  display: flex;
-  flex-direction: column;
-  min-width: 148px;
-  padding: 4px;
-  background: var(--ink-ui-bg-surface, #fff);
-  border: 1px solid var(--ink-ui-border, #ddd);
-  border-radius: 8px;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
-  pointer-events: auto;
-}
-
-.inkchapter-content-toolbar__menu[hidden] {
-  display: none;
-}
-
-.inkchapter-content-toolbar__menu-item {
-  display: block;
-  width: 100%;
-  padding: 6px 8px;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--ink-ui-text, #333);
-  font-size: 12px;
-  line-height: 1.2;
-  text-align: left;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.inkchapter-content-toolbar__menu-item:hover {
-  background: var(--ink-ui-bg-hover, #ececec);
-}
-
-.inkchapter-content-toolbar__menu-item:focus-visible {
-  outline: 2px solid var(--ink-ui-primary, #07a);
-  outline-offset: -1px;
 }
 
 @keyframes inkchapter-content-toolbar-spin {
@@ -5121,61 +5112,70 @@ body.inkchapter-ribbon-hidden.typ-ribbon--enable.typora-node.native-window .side
   }
 }
 
-/* 有下方题注且显示底边箭头时，把题注下移一个箭头高度，避免箭头压住题注文字。
-   只影响「可折叠 + 下方题注」的代码块；上方题注与短代码块完全不受影响。 */
-#write pre.md-fences[data-inkchapter-caption='true'][data-inkchapter-fold-control='true'][data-inkchapter-caption-position='below']::before {
-  top: calc(100% + 10px);
-}
-
-
-/* ── V3 预览式折叠（只裁剪 CodeMirror 可视高度，保留高亮/缩进/整块 DOM） ────
-   选择器使用插件自有 data 属性，避免引入任何全局 .md-fences 规则。
-   PRE 自身不使用 overflow:hidden，因此题注（::before）永不被裁切；
-   展开态完全使用代码自然高度，不再为折叠控件预留底部内边距。 */
-#write pre[data-inkchapter-langbar='true'] {
-  position: relative;
-  padding-top: 34px !important;
-}
-
-#write pre[data-inkchapter-code-folded='true'] > .CodeMirror {
-  max-height: var(--ink-fold-preview-height, 200px);
-  overflow: hidden;
-}
-
-/* 收起态底部 20px 非交互渐隐遮罩（不生成任何真实编辑行）。 */
-#write pre[data-inkchapter-code-folded='true']::after {
-  content: '';
-  position: absolute;
-  left: 0;
-  width: 100%;
-  bottom: 0;
-  height: 20px;
-  background: linear-gradient(
-    to bottom,
-    color-mix(in srgb, var(--bg-color, var(--background-primary, #fff)) 0%, transparent),
-    var(--bg-color, var(--background-primary, #fff))
-  );
-  pointer-events: none;
-}
-
-
-/* 折叠后仍有诊断位于预览区之外：底部细色带提示“下面还有问题”，不显示数量。 */
-#write pre[data-inkchapter-code-folded='true'][data-inkchapter-fold-diag='true']::after {
-  height: 22px;
-  background: linear-gradient(
-    to bottom,
-    transparent,
-    color-mix(in srgb, #c98a00 18%, transparent)
-  );
-  border-bottom: 2px solid #c98a00;
-  box-sizing: border-box;
-}
-
-
 /* 代码题注位置：默认上方（::before, bottom:100%）；below 时翻到代码块下方。 */
 #write pre.md-fences[data-inkchapter-caption='true'][data-inkchapter-caption-position='below']::before {
   bottom: auto;
   top: 100%;
+}
+
+/* 直接打印使用原编辑文档；独立 HTML 导出也可能保留屏幕样式。 */
+@media print {
+  .inkchapter-content-toolbar, .inkchapter-content-toolbar__btn--fold-bottom { display: none !important; }
+}
+body.typora-export :is(.inkchapter-content-toolbar, .inkchapter-content-toolbar__btn--fold-bottom) {
+  display: none !important;
+}
+@media screen {
+  body:not(.typora-export) {
+    /* 有下方题注且显示底边箭头时，把题注下移一个箭头高度，避免箭头压住题注文字。
+       只影响「可折叠 + 下方题注」的代码块；上方题注与短代码块完全不受影响。 */
+    #write pre.md-fences[data-inkchapter-caption='true'][data-inkchapter-fold-control='true'][data-inkchapter-caption-position='below']::before {
+      top: calc(100% + 10px);
+    }
+
+
+    /* ── V3 预览式折叠（只裁剪 CodeMirror 可视高度，保留高亮/缩进/整块 DOM） ────
+       选择器使用插件自有 data 属性，避免引入任何全局 .md-fences 规则。
+       PRE 自身不使用 overflow:hidden，因此题注（::before）永不被裁切；
+       展开态完全使用代码自然高度，不再为折叠控件预留底部内边距。 */
+    #write pre[data-inkchapter-langbar='true'] {
+      position: relative;
+      padding-top: 34px !important;
+    }
+
+    #write pre[data-inkchapter-code-folded='true'] > .CodeMirror {
+      max-height: var(--ink-fold-preview-height, 200px);
+      overflow: hidden;
+    }
+
+    /* 收起态底部 20px 非交互渐隐遮罩（不生成任何真实编辑行）。 */
+    #write pre[data-inkchapter-code-folded='true']::after {
+      content: '';
+      position: absolute;
+      left: 0;
+      width: 100%;
+      bottom: 0;
+      height: 20px;
+      background: linear-gradient(
+        to bottom,
+        color-mix(in srgb, var(--bg-color, var(--background-primary, #fff)) 0%, transparent),
+        var(--bg-color, var(--background-primary, #fff))
+      );
+      pointer-events: none;
+    }
+
+    /* 折叠后仍有诊断位于预览区之外：底部细色带提示“下面还有问题”，不显示数量。 */
+    #write pre[data-inkchapter-code-folded='true'][data-inkchapter-fold-diag='true']::after {
+      height: 22px;
+      background: linear-gradient(
+        to bottom,
+        transparent,
+        color-mix(in srgb, #c98a00 18%, transparent)
+      );
+      border-bottom: 2px solid #c98a00;
+      box-sizing: border-box;
+    }
+  }
 }
 
 /* ══════════════════════════════════════════════════════════════════════
@@ -6120,6 +6120,9 @@ body.inkchapter-academic-width #write {
   margin-top: 0;
 }
 @media screen {
+  #write > .table-figure[style*="--ic-table-gap"] .inkchapter-caption-table[data-inkchapter-caption]:has(~ table) {
+    margin-bottom: calc(var(--ic-caption-gap, 6px) + var(--ic-table-gap));
+  }
   #write > .inkchapter-source-caption-table:has(+ .table-figure[style*="--ic-table-gap"]) { margin-bottom: 0; }
   #write > .inkchapter-source-caption-table + .table-figure[style*="--ic-table-gap"] {
     margin-top: calc(var(--ic-caption-gap, 6px) + var(--ic-table-gap));
@@ -6165,16 +6168,115 @@ body.inkchapter-academic-width #write {
   output { display: block; overflow-wrap: anywhere; }
 }
 
-.inkchapter-image-grip, .inkchapter-image-ghost {
-  position: fixed; z-index: 10002; box-sizing: border-box;
-  &[hidden] { display: none !important; }
-  @media print { display: none !important; }
+/* Window-local task feedback; never restyle Typora's native notification. */
+@keyframes inkchapter-task-spin { to { transform: rotate(1turn); } }
+@media screen {
+  .inkchapter-tasks {
+    position: fixed;
+    top: 56px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 1001;
+    display: grid;
+    justify-items: center;
+    gap: 4px;
+    width: min(560px, calc(100vw - 32px));
+    pointer-events: none;
+    color: var(--text-color, #333);
+    font-size: 13px;
+    line-height: 1.5;
+    -webkit-app-region: no-drag;
+  }
+  body.ty-show-notification .inkchapter-tasks { top: 100px; }
+  .inkchapter-task {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    padding: 6px 8px 6px 12px;
+    border: 1px solid color-mix(in srgb, currentColor 19%, transparent);
+    border-radius: 7px;
+    background: var(--bg-color, #fff);
+    box-shadow: 0 2px 8px rgb(0 0 0 / 10%);
+    pointer-events: auto;
+    &::before { content: 'i'; font-weight: 600; flex: none; }
+    &[data-state='running']::before {
+      content: '';
+      width: 11px;
+      height: 11px;
+      border: 1.5px solid currentColor;
+      border-right-color: transparent;
+      border-radius: 50%;
+      animation: inkchapter-task-spin .9s linear infinite;
+      @media (prefers-reduced-motion: reduce) { animation: none; }
+    }
+    &[data-state='success']::before { content: '✓'; }
+    &[data-state='cancelled']::before { content: '–'; }
+    &[data-state='error']::before { content: '!'; }
+    > span { overflow-wrap: anywhere; user-select: text; max-height: 6em; overflow: auto; }
+    > button {
+      color: inherit;
+      background: transparent;
+      border: 0;
+      padding: 0;
+      width: 22px;
+      height: 22px;
+      font-size: 17px;
+      cursor: pointer;
+      flex: none;
+    }
+  }
 }
-.inkchapter-image-grip {
-  width: 14px; height: 14px; min-width: 0; padding: 0; margin: 0;
-  background: #2879bc; border: 2px solid white; border-radius: 3px; touch-action: none;
+
+@media screen {
+  .inkchapter-task.ic-protection, .ic-recovery {
+    position: fixed; z-index: 1005; right: 20px; bottom: 32px; box-sizing: border-box;
+    background: var(--bg-color, #fff); color: var(--text-color, #333); font-size: 13px;
+    border: 1px solid color-mix(in srgb, currentColor 24%, transparent); border-radius: 9px;
+    box-shadow: 0 6px 30px #0002; padding: 12px; -webkit-app-region: no-drag;
+    button { width: auto; height: auto; padding: 4px 8px; font-size: inherit; color: inherit; cursor: pointer;
+      border: 1px solid color-mix(in srgb, currentColor 22%, transparent); border-radius: 4px; background: transparent; }
+    button:hover { background: color-mix(in srgb, currentColor 9%, transparent); }
+  }
+  .inkchapter-task.ic-protection {
+    width: min(292px, calc(100vw - 88px)); right: 68px; bottom: 40px;
+    display: grid; align-items: start; gap: 7px; padding: 13px; border-radius: 8px;
+    font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; white-space: normal;
+    box-shadow: var(--ink-ui-shadow-float,0 3px 14px #0002);
+    &::before { content: none; }
+    > div:first-child, > div:last-child { display: flex; align-items: center; gap: 8px; }
+    > div:first-child strong { font-size: 14px; flex: 1; min-width: 0; }
+    > div:first-child button { margin: -4px -4px -4px 0; font-size: 17px; border: 0; }
+    > div:last-child { flex-wrap: wrap; margin-top: 2px; }
+    > div:last-child button { min-height: 28px; padding: 3px 10px; }
+    > div:last-child button:last-of-type { border-color: transparent; }
+    svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; }
+    small { font-size: 11.5px; opacity: .8; }
+    &[data-kind=failed] svg { color: #b45c50; }
+    &[data-kind=protecting] svg { animation: inkchapter-task-spin 1.2s linear infinite; }
+    @media (prefers-reduced-motion: reduce) { svg { animation: none !important; } }
+  }
+  // Only the protection card yields to editing controls; never change the host layer.
+  body:has(.inkchapter-doc-expand__panel:not([hidden])) > .ic-protection { visibility: hidden; }
+  body:has(.inkchapter-content-toolbar--image[data-visible='true'],
+    .inkchapter-content-toolbar:hover, .inkchapter-content-toolbar__btn--fold-bottom:hover) > .ic-protection { visibility: hidden; }
+  .ic-recovery[hidden], .ic-protection [hidden] { display: none !important; }
+  .ic-recovery[data-stale] .ic-recovery-note { font-weight: bold; text-decoration: underline; }
+  .ic-recovery .ic-recovery-header strong { max-width: 100%; overflow-wrap: anywhere; }
+  .ic-recovery .ic-versions mark { background: #8882; color: inherit; font-weight: 600; }
+  .ic-recovery .ic-versions [data-diff=add] { background: #47896324; }
+  .ic-recovery .ic-versions [data-diff=remove] { background: #bf775326; }
+  .ic-protection-entry { color: inherit; background: transparent; border: 0; text-align: left; cursor: pointer; white-space: normal; }
+  .ic-recovery { z-index: 1006; width: min(1020px, calc(100vw - 40px)); max-height: calc(100vh - 100px);
+    overflow: auto; overscroll-behavior: contain; user-select: text; line-height: 1.6;
+    .ic-recovery-header, .ic-recovery-actions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin: 6px 0; }
+    .ic-recovery-header strong { margin-right: auto; } .ic-recovery-note { font-weight: 600; }
+    textarea { box-sizing:border-box; width:100%; min-height:25vh; font:13px/1.5 monospace; color:inherit; background:transparent; }
+    .ic-versions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+    .ic-versions > pre { font:12px/1.6 monospace; margin:0; max-height:44vh; overflow:auto; padding:8px; white-space:pre; background:#8881; color:inherit; }
+    @media (max-width: 640px) { .ic-versions { grid-template-columns: 1fr; }  .ic-versions > pre:first-of-type { grid-row:2; } .ic-versions > pre { max-height:24vh; } }
+  }
 }
-.inkchapter-image-ghost {
-  pointer-events: none; background: rgba(40,121,188,.13); border: 2px solid #2879bc;
-  color: #fff; text-shadow: 0 1px 3px #111; text-align: center; font-weight: bold;
-}
+@media print { .ic-protection, .ic-recovery { display:none !important; } }

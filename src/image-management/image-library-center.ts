@@ -11,12 +11,12 @@
  */
 
 import {
+  normalizeLocalPathForKey,
   parseMarkdownImageReferences,
   type AssetLocationRecord,
   type TransferTask,
 } from './image-asset-model'
 import type { ImageAssetRecord } from './image-asset-index'
-import { resolveReferenceState } from './image-reference-state'
 import type { ImageDataPaths } from './image-data-paths'
 import type { ImageSettings } from './image-settings'
 import { detectUploadServiceConflict, type TyporaImagePreferences } from './image-upload-policy'
@@ -127,28 +127,29 @@ function buildDocumentView(input: ImageLibraryCenterInput): ImageLibraryView {
   }
 
   const references = parseMarkdownImageReferences(input.markdown, input.documentPath)
-  const rows: ImageLibraryCenterRow[] = references.map(reference => {
-    const asset = reference.assetId
-      ? input.assets.find(item => item.assetId === reference.assetId) ?? null
-      : null
-    const target = reference.resolved.remoteUrl ?? reference.resolved.decoded ?? reference.rawDestination
-    if (!asset) {
-      // 没有索引记录时无法判断真实可用性：只展示引用事实，不谎称可用或缺失。
-      return {
-        primary: truncateValue(reference.altText ? `${reference.altText} → ${target}` : target),
-        secondary: `第 ${reference.startLine} 行 · 未索引`,
-        status: 'unknown',
-      }
+  // Markdown 解析只提供引用，不绑定资产。按实际落点查询，不能拿同一资产的其他副本代替当前引用。
+  const locations = new Map<string, AssetLocationRecord | null>()
+  for (const asset of input.assets) {
+    for (const location of asset.locations) {
+      const key = isPermanentLocal(location) ? 'file:' + normalizeLocalPathForKey(location.locator)
+        : location.type === 'github' ? 'url:' + location.locator : null
+      if (!key) continue
+      const prior = locations.get(key)
+      locations.set(key, prior === undefined || (prior && prior.sha256 === location.sha256 &&
+        prior.availability === location.availability) ? location : null)
     }
-    const state = resolveReferenceState(reference.resolved, asset.locations)
-    const status: ImageLibraryRowStatus = state.displayState === 'unavailable' || state.displayState === 'cache-only'
-      ? 'missing'
-      : state.displayState === 'non-file'
-        ? 'unknown'
-        : 'available'
+  }
+  const rows: ImageLibraryCenterRow[] = references.map(reference => {
+    const { fsPath, remoteUrl } = reference.resolved
+    const location = fsPath ? locations.get('file:' + normalizeLocalPathForKey(fsPath))
+      : remoteUrl ? locations.get('url:' + remoteUrl) : undefined
+    const target = remoteUrl ?? reference.resolved.decoded ?? reference.rawDestination
+    const status = location ? statusForAvailability(location.availability) : 'unknown'
+    const detail = location === undefined ? '未索引' : !location || status === 'unknown' ? '状态未知'
+      : status === 'missing' ? '不可用' : remoteUrl ? '远程' : '本地'
     return {
       primary: truncateValue(reference.altText ? `${reference.altText} → ${target}` : target),
-      secondary: `第 ${reference.startLine} 行 · ${state.displayState}`,
+      secondary: `第 ${reference.startLine} 行 · ${detail}`,
       status,
     }
   })

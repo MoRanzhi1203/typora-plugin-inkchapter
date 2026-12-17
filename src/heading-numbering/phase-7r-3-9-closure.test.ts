@@ -30,7 +30,7 @@ import { getPresetLevels } from './presets'
 import type { HeadingNumberingSettings } from './heading-types'
 
 const auditCalls: Array<{ event: string; payload: Record<string, unknown> }> = []
-vi.mock('../runtime/forensic-log-sink', () => ({
+vi.mock('../core/forensic-log-sink', () => ({
   emitRuntimeAudit: (event: string, payload: Record<string, unknown>) => {
     auditCalls.push({ event, payload })
   },

@@ -14,7 +14,7 @@
  * surface is detached before a new one is bound (count ≤ 1). No
  * document/body global dblclick is ever used.
  */
-import { emitRuntimeAudit } from '../runtime/forensic-log-sink'
+import { emitRuntimeAudit } from '../core/forensic-log-sink'
 import { EmptyCreateTransactionGuard } from './document-empty-workspace'
 import {
   EMPTY_DEFAULT_BASE_NAME,

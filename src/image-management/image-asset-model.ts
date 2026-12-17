@@ -13,6 +13,7 @@ import { createHash } from 'crypto'
 import * as path from 'path'
 import {
   classifyResourceClass,
+  isEscapedAt,
   parseImageSourceOccurrences,
   type ResourceClass,
 } from '../document-utilities/document-resource-scanner'
@@ -236,9 +237,13 @@ export function resolveImageDestination(rawDestination: string, documentDir: str
     return { kind: 'data', raw, decoded: stripped, fsPath: null, remoteUrl: null }
   }
   if (/^file:\/\//i.test(stripped)) {
-    const withoutScheme = stripped.replace(/^file:\/\/\/?/i, '')
-    const decoded = decodeTyporaPath(withoutScheme)
-    if (!decoded) return { kind: 'unsupported', raw, decoded, fsPath: null, remoteUrl: null }
+    // Typora emits both file://D:/ and file:///D:/. Never drop a host
+    // authority and accidentally open its name relative to the process cwd.
+    const location = stripped.slice('file://'.length)
+    const decoded = decodeTyporaPath(location).replace(/^\/(?=[a-z]:[\\/])/i, '')
+    if (!/^(?:\/|[a-z]:[\\/])/i.test(location) || /^[\\/]{2}/.test(decoded) ||
+        (!/^[a-z]:[\\/]/i.test(decoded) && !(path.sep === '/' && decoded.startsWith('/'))))
+      return { kind: 'unsupported', raw, decoded, fsPath: null, remoteUrl: null }
     return {
       kind: 'local-absolute',
       raw,
@@ -255,6 +260,7 @@ export function resolveImageDestination(rawDestination: string, documentDir: str
   }
 
   const decoded = decodeTyporaPath(stripped)
+  if (/^[\\/]{2}/.test(decoded)) return { kind: 'unsupported', raw, decoded, fsPath: null, remoteUrl: null }
   if (/^[a-zA-Z]:[\\/]/.test(decoded)) {
     return { kind: 'local-absolute', raw, decoded, fsPath: path.normalize(decoded), remoteUrl: null }
   }
@@ -346,25 +352,13 @@ export function createReferenceId(documentPath: string, tokenStart: number, rawD
   return `ref_${sha256Hex(`${normalizeLocalPathForKey(documentPath)}|${tokenStart}|${rawDestination}`).slice(0, 20)}`
 }
 
-function lineColumnAt(markdown: string, offset: number): { line: number; column: number } {
-  let line = 1
-  let lastBreak = -1
-  for (let i = 0; i < offset && i < markdown.length; i++) {
-    if (markdown.charCodeAt(i) === 10) {
-      line++
-      lastBreak = i
-    }
-  }
-  return { line, column: offset - lastBreak }
-}
-
 interface ReferenceDefinition {
   destination: string
   destinationStart: number
   destinationEnd: number
 }
 
-function collectReferenceDefinitions(
+export function collectReferenceDefinitions(
   markdown: string,
   literalRanges: ReturnType<typeof computeMarkdownLiteralRanges>,
 ): Map<string, ReferenceDefinition> {
@@ -387,9 +381,9 @@ function collectReferenceDefinitions(
   return definitions
 }
 
+type UnlocatedReference = Omit<MarkdownImageReference, 'startLine' | 'startColumn'>
 function pushReference(
-  out: MarkdownImageReference[],
-  markdown: string,
+  out: UnlocatedReference[],
   documentPath: string,
   documentDir: string,
   input: {
@@ -404,7 +398,6 @@ function pushReference(
     resolveFrom?: string
   },
 ): void {
-  const position = lineColumnAt(markdown, input.tokenStart)
   out.push({
     referenceId: createReferenceId(documentPath, input.tokenStart, input.rawDestination),
     syntax: input.syntax,
@@ -414,8 +407,6 @@ function pushReference(
     tokenEnd: input.tokenEnd,
     destinationStart: input.destinationStart,
     destinationEnd: input.destinationEnd,
-    startLine: position.line,
-    startColumn: position.column,
     resolved: resolveImageDestination(input.resolveFrom ?? input.rawDestination, documentDir),
     assetId: null,
     validationStatus: 'unresolved',
@@ -428,10 +419,10 @@ function pushReference(
  */
 export function parseMarkdownImageReferences(markdown: string, documentPath: string): MarkdownImageReference[] {
   const documentDir = path.dirname(documentPath)
-  const out: MarkdownImageReference[] = []
+  const out: UnlocatedReference[] = []
 
   for (const occurrence of parseImageSourceOccurrences(markdown)) {
-    pushReference(out, markdown, documentPath, documentDir, {
+    pushReference(out, documentPath, documentDir, {
       syntax: 'markdown-inline',
       altText: occurrence.altText,
       rawDestination: occurrence.rawDestination,
@@ -450,12 +441,12 @@ export function parseMarkdownImageReferences(markdown: string, documentPath: str
   while ((match = referenceImage.exec(markdown)) !== null) {
     const after = markdown[referenceImage.lastIndex]
     if (after === '(') continue // 行内图片已由既有扫描器处理
-    if (isSourceRangeLiteral(literalRanges, match.index, referenceImage.lastIndex)) continue
+    if (isEscapedAt(markdown, match.index) || isSourceRangeLiteral(literalRanges, match.index, referenceImage.lastIndex)) continue
     const altText = match[1].replace(/\\([[\]\\])/g, '$1')
     const label = (match[2] || match[1]).trim().toLowerCase()
     const definition = definitions.get(label)
     if (!definition) continue
-    pushReference(out, markdown, documentPath, documentDir, {
+    pushReference(out, documentPath, documentDir, {
       syntax: 'markdown-reference',
       altText,
       rawDestination: definition.destination,
@@ -468,7 +459,7 @@ export function parseMarkdownImageReferences(markdown: string, documentPath: str
 
   const htmlImage = /<img\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi
   while ((match = htmlImage.exec(markdown)) !== null) {
-    if (isSourceRangeLiteral(literalRanges, match.index, htmlImage.lastIndex)) continue
+    if (isEscapedAt(markdown, match.index) || isSourceRangeLiteral(literalRanges, match.index, htmlImage.lastIndex)) continue
     const attrs = Array.from(match[0].matchAll(/\s+([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g))
     const sources = attrs.filter(a => a[1].toLowerCase() === 'src')
     if (sources.length !== 1) continue
@@ -477,7 +468,7 @@ export function parseMarkdownImageReferences(markdown: string, documentPath: str
     if (!destination) continue
     const altMatch = attrs.find(a => a[1].toLowerCase() === 'alt')
     const destinationOffset = match.index + attr.index! + attr[0].length - destination.length - (attr[4] == null ? 1 : 0)
-    pushReference(out, markdown, documentPath, documentDir, {
+    pushReference(out, documentPath, documentDir, {
       syntax: 'html-img',
       altText: decodeHtmlEntities(altMatch?.[2] ?? altMatch?.[3] ?? altMatch?.[4] ?? ''),
       rawDestination: destination,
@@ -489,7 +480,17 @@ export function parseMarkdownImageReferences(markdown: string, documentPath: str
     })
   }
 
-  return out.sort((a, b) => a.tokenStart - b.tokenStart)
+  // Merge the three syntax streams before walking the source once (one-based positions).
+  const breaks = /\r\n?|\n/g
+  let next = breaks.exec(markdown), startLine = 1, lineStart = 0
+  return out.sort((a, b) => a.tokenStart - b.tokenStart).map(ref => {
+    while (next && next.index < ref.tokenStart) {
+      startLine++
+      lineStart = breaks.lastIndex
+      next = breaks.exec(markdown)
+    }
+    return { ...ref, startLine, startColumn: ref.tokenStart - lineStart + 1 }
+  })
 }
 
 /** 项目可分享清单中的一条资产（只允许相对路径与远程 locator）。 */

@@ -117,6 +117,26 @@ describe('buildImageLibraryCenter', () => {
     expect(documentView.rows[0].secondary).toContain('未索引')
   })
 
+  it('links repeated migrated references to their exact indexed location, not a basename or an unrelated copy', async () => {
+    const { settings, paths } = await makePaths()
+    const locator = path.join(paths.dataRoot, 'library', 'a.png')
+    const asset = makeAsset([
+      makeLocation({ type: 'library', locator }),
+      makeLocation({ type: 'github', locator: 'https://cdn.example.test/a.png', availability: 'missing' }),
+    ])
+    const view = (assets: ImageAssetRecord[]) => buildImageLibraryCenter({
+      documentPath: path.join(paths.dataRoot, 'saved', 'doc.md'),
+      markdown: `![甲](../library/a.png)
+![乙](../library/a.png)
+![丙](a.png)
+![丁](https://cdn.example.test/a.png)`,
+      assets, settings, paths, tasks: [], typoraPreferences: LOCAL_PREFS,
+    })[0]
+    expect(view([asset]).rows.map(row => row.status)).toEqual(['available', 'available', 'unknown', 'missing'])
+    const conflict = makeAsset([makeLocation({ type: 'project', locator, availability: 'missing' })])
+    expect(view([asset, conflict]).rows[0].status).toBe('unknown')
+  })
+
   it('separates local and cloud locations and reflects availability', async () => {
     const { settings, paths } = await makePaths()
     const asset = makeAsset([

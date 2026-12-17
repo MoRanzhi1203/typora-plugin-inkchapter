@@ -4,6 +4,13 @@ import {
 } from './formula-tag-materialization'
 
 describe('materializeFormulaTagNumbers', () => {
+  it.each(['\r', '\r\n', '\n'])('does not repeat preserved formula labels on conversion (%#)', eol => {
+    const source = ['$$', 'x \\tag{A-01}', '$$', '', '（A－01）', '', '$$', 'y \\tag{B-02}', '$$'].join(eol)
+    const out = materializeFormulaTagNumbers(source)
+    expect(out).toBe(source + eol + eol + '（B-02）')
+    expect(materializeFormulaTagNumbers(out)).toBe(out)
+  })
+
   it('adds a visible number paragraph after a tagged display formula', () => {
     const md = ['## 第二章', '', '$$', 'a = b', '\\tag{2-1}', '$$', '', '正文'].join('\n')
     const out = materializeFormulaTagNumbers(md)

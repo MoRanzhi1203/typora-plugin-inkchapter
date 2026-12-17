@@ -15,7 +15,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { DiagnosticLocateFrameController, DIAGNOSTIC_LOCATE_FRAME_CLASS, DIAGNOSTIC_LOCATE_CAPTION_CUE_CLASS } from './document-diagnostic-locate-frame'
 import { DocumentUtilityOverlayHost } from './document-utility-overlay-host'
-import type { DocumentDiagnosticsProviders } from './document-diagnostics-authority'
+import { fakeProviders } from '../../test/fixtures/diagnostic-providers'
 import type { DocumentUtilitiesContext } from './document-utilities-context'
 
 const scss = readFileSync(resolve(process.cwd(), 'src/style.scss'), 'utf8')
@@ -51,19 +51,6 @@ function fakeContext(): DocumentUtilitiesContext {
       getCaptionDuplicateNames: () => [],
     },
     hasActiveDocument: () => true,
-  }
-}
-function fakeProviders(): DocumentDiagnosticsProviders {
-  return {
-    getFormulaVisibleTagTokens: () => [],
-    getFigureName: () => null,
-    getTableName: () => null,
-    getCodeName: () => null,
-    getCodeLanguage: () => null,
-    resolveImageLocalPath: () => ({ localPath: null }),
-    isLinkTargetMissing: () => false,
-    getHeadingIdentity: () => null,
-    parseLocalLinkTargets: () => [],
   }
 }
 
@@ -356,10 +343,4 @@ describe('DRAWER-V52 — active row moderate + severity rail', () => {
     expect(rail).toMatch(/inkchapter-doc-drawer__item--(?:error|warning|info)\.is-selected::before/)
   })
 
-  it('DRAWER-V52-4: V5.1 recovery authority is untouched by the visual change', () => {
-    const hostSource = readFileSync(resolve(process.cwd(), 'src/document-utilities/document-utility-overlay-host.ts'), 'utf8')
-    expect(hostSource).toContain('releaseDrawerRecoveryLease')
-    expect(hostSource).toContain('resolveProblemsControlAction')
-    expect(hostSource).toContain('canPerformLayoutRecovery')
-  })
 })

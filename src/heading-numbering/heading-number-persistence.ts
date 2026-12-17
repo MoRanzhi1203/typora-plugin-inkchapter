@@ -29,6 +29,7 @@ import { computeHeadingNumbering } from './numbering-engine'
 import { buildStrictEffectiveLevels } from './numbering-engine'
 import { resolveHeadingStructure } from './heading-structure'
 import {
+  alphabeticSourceToken,
   canonicalNumberLabel,
   isRewritableHeadingNumber,
   scanHeadingNumber,
@@ -38,6 +39,7 @@ import {
   buildNumberStyleTemplate,
   convertPart,
   detectDocumentNumberStyle,
+  documentStyleInput,
   appendixExpectations,
   extractNumberParts,
   formatLabelWithDocumentStyle,
@@ -184,8 +186,8 @@ import { editSourceLines } from '../infrastructure/document-source-transaction'
  * Setext headings are intentionally not interpreted as headings here.
  */
 export function parseMarkdownHeadings(markdown: string): ParsedMarkdownHeadings {
-  const eol = markdown.includes('\r\n') ? '\r\n' : '\n'
-  const lines = markdown.split(/\r\n|\n/)
+  const eol = markdown.match(/\r\n|\r|\n/)?.[0] ?? '\n'
+  const lines = markdown.split(/\r\n|\r|\n/)
   const headings: SourceHeadingLine[] = []
   const blocks = sourceBlocks(lines)
   for (let i = 0; i < lines.length; i++) {
@@ -324,6 +326,7 @@ export function normalizeHeadingTitle(title: string): string {
 // ── Planner ──────────────────────────────────────────────
 
 interface PreparedHeading {
+  ownedLabel?: string
   heading: SourceHeadingLine
   title: string
   identity: string
@@ -337,7 +340,7 @@ export function planHeadingNumberPersistence(
   options: HeadingNumberPlanOptions,
 ): HeadingNumberPersistencePlan {
   const parsed = parseMarkdownHeadings(markdown)
-  const prepared = prepareHeadings(parsed.headings)
+  const prepared = prepareHeadings(parsed.headings, options.ownership)
   const appendices = options.adaptiveDocumentStyle === true && options.policy === 'adaptive'
     ? appendixExpectations(parsed.headings) : new Map<number, string>()
 
@@ -389,6 +392,7 @@ export function planHeadingNumberPersistence(
     const slot = levelSlots[item.heading.level]
     const scan = scanHeadingNumber(item.heading.text, {
       appendixChild: appendix != null,
+      ownedLabel: item.ownedLabel,
       expectedLabel: label,
       templatePrefix: slot?.templatePrefix,
       templateSuffix: slot?.templateSuffix,
@@ -402,7 +406,7 @@ export function planHeadingNumberPersistence(
     // source is validated against its own format, not the plugin-style label.
     const templateForLevel = styleProfile.byLevel[item.heading.level]
       ?? (detected != null ? buildNumberStyleTemplate(detected) : null)
-    const expectedSourceLabel = appendix ?? formatExpectedInSourceStyle(label, templateForLevel)
+    const expectedSourceLabel = appendix ?? formatExpectedInSourceStyle(documentStyleInput(label, result?.counters), templateForLevel)
     // Export copies write the number in the DOCUMENT grammar the user sees
     // (`第一章`), never the plugin-style engine label (`1.`). Validation below
     // keeps using the engine label, so correctness is unchanged.
@@ -669,13 +673,25 @@ export function isManagedPrefix(
 
 // ── Internals ────────────────────────────────────────────
 
-function prepareHeadings(headings: readonly SourceHeadingLine[]): PreparedHeading[] {
+function prepareHeadings(headings: readonly SourceHeadingLine[], ownership: HeadingNumberPlanOptions['ownership']): PreparedHeading[] {
+  // This first pass runs before counters exist. Only strip a contextual label
+  // when both its spelling and the persisted title agree. The normal identity
+  // and uniqueness checks below still decide whether it may be changed.
+  const ownedTitles = new Set<string>()
+  for (const record of Object.values(ownership ?? {})) {
+    if (record.ownership === 'inkchapter' || record.ownership === 'adopted') {
+      ownedTitles.add(record.numberText + '\0' + recordIdentityTitle(record.identity))
+    }
+  }
   const stack: Array<{ level: HeadingLevel; identity: string }> = []
   const identityOccurrences = new Map<string, number>()
   const titleOccurrences = new Map<string, number>()
 
   return headings.map(heading => {
-    const title = scanHeadingNumber(heading.text).title
+    const token = alphabeticSourceToken(heading.text)
+    const ownedLabel = token && ownedTitles.has(token.label + '\0' + normalizeHeadingTitle(token.title))
+      ? token.label : undefined
+    const title = scanHeadingNumber(heading.text, { ownedLabel }).title
     while (stack.length > 0 && stack[stack.length - 1].level >= heading.level) stack.pop()
     const parentIdentity = stack.length > 0 ? stack[stack.length - 1].identity : 'root'
     const baseKey = `${heading.level}|${parentIdentity}|${normalizeHeadingTitle(title)}`
@@ -688,7 +704,7 @@ function prepareHeadings(headings: readonly SourceHeadingLine[]): PreparedHeadin
     const titleOcc = titleOccurrences.get(occurrenceKey) ?? 0
     titleOccurrences.set(occurrenceKey, titleOcc + 1)
 
-    return { heading, title, identity, occurrenceKey, occurrence: titleOcc }
+    return { heading, title, identity, occurrenceKey, occurrence: titleOcc, ownedLabel }
   })
 }
 

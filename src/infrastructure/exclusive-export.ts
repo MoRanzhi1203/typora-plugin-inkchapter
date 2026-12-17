@@ -26,3 +26,22 @@ export function writeNumberedCopy(directory: string, filename: string, data: str
   }
   throw Error('EXPORT_NAME_CONFLICT')
 }
+
+/** Remove a failed export only while the pathname still identifies our new file. */
+export async function writePngExclusive(file: string, bytes: Uint8Array, current: () => boolean): Promise<void> {
+  const handle = await fs.promises.open(file, 'wx')
+  let owned: fs.BigIntStats | undefined
+  try {
+    try {
+      owned = fs.fstatSync(handle.fd, { bigint: true })
+      if (!current()) throw Error('文档已变化，长图导出已取消')
+      await handle.writeFile(bytes)
+      await handle.sync()
+    } finally { await handle.close() }
+    if (!current()) throw Error('文档已变化，长图导出已取消')
+  } catch (error) {
+    const target = fs.lstatSync(file, { bigint: true, throwIfNoEntry: false })
+    if (owned && target && target.ino === owned.ino && target.dev === owned.dev) fs.unlinkSync(file)
+    throw error
+  }
+}

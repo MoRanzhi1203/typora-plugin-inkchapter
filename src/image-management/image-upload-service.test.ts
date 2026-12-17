@@ -157,6 +157,25 @@ async function setup(options: {
 }
 
 describe('ImageUploadService', () => {
+  it('blocks a staged upload if another window revoked the policy while the loader was pending', async () => {
+    const fake = fakeLoader([{ imgUrl: 'https://example.test/test.png' }])
+    let allowed = true
+    const { service, sourcePath } = await setup({ loadPicGo: async () => { allowed = false; return fake.loader() } })
+    const result = await service.uploadLocalFile({ filePath: sourcePath, revalidatePolicy: async () => allowed })
+    expect(result.ok).toBe(false)
+    expect(fake.uploaded).toEqual([])
+  })
+
+  it('keeps the remote outcome but withholds a stale URL after revocation', async () => {
+    let allowed = true
+    const fake = fakeLoader([{ imgUrl: 'https://example.test/test.png' }], () => { allowed = false })
+    const { service, sourcePath } = await setup({ loadPicGo: fake.loader })
+    const result = await service.uploadLocalFile({ filePath: sourcePath, revalidatePolicy: async () => allowed })
+    expect(fake.uploaded).toHaveLength(1)
+    expect(result).toMatchObject({ ok: false, errorCode: 'SOURCE_CHANGED' })
+    expect(result).not.toHaveProperty('url')
+  })
+
   it('uploads a safe staged copy, records the remote location and keeps the source file', async () => {
     const { paths, sourcePath, service, assets, tasks, uploaded, instances } = await setup()
     const result = await service.uploadLocalFile({ filePath: sourcePath })
@@ -230,6 +249,37 @@ describe('ImageUploadService', () => {
     const taskList = await tasks.list()
     expect(taskList[0].status).toBe('failed')
     expect(taskList[0].errorCode).toBe('PICGO_UPLOAD_FAILED')
+  })
+
+  it('allows an explicit retry after a failed PicGo request and keeps the source intact', async () => {
+    const uploads: string[][] = []
+    const { sourcePath, service, tasks } = await setup({
+      loadPicGo: async () => class {
+        setConfig(): void {}
+        unsetConfig(): void {}
+        async upload(files?: string[]): Promise<unknown> {
+          uploads.push(files ?? [])
+          return uploads.length === 1
+            ? new Error('temporary network failure')
+            : [{ imgUrl: 'https://example.test/images/retried.png' }]
+        }
+      },
+    })
+
+    const first = await service.uploadLocalFile({ filePath: sourcePath })
+    expect(first).toEqual(expect.objectContaining({ ok: false, errorCode: 'PICGO_UPLOAD_FAILED' }))
+    await expect(fs.access(sourcePath)).resolves.toBeUndefined()
+
+    const second = await service.uploadLocalFile({ filePath: sourcePath })
+    expect(second).toEqual(expect.objectContaining({
+      ok: true,
+      url: 'https://example.test/images/retried.png',
+      resultKind: 'UPLOADED_NEW',
+      uploadTransfers: 1,
+    }))
+    expect(uploads).toHaveLength(2)
+    expect((await tasks.list()).map(task => task.status)).toEqual(['failed', 'succeeded'])
+    await expect(fs.access(sourcePath)).resolves.toBeUndefined()
   })
 
   it('keeps an object-shaped PicGo uploader config intact', async () => {
@@ -665,4 +715,74 @@ describe('ImageUploadService remote reuse (D2)', () => {
     expect(second.resultKind).toBe('UPLOADED_NEW')
     expect(loaderB.uploaded).toHaveLength(1)
   })
+})
+
+it('does not publish a replaced image under the original hash after staging', async () => {
+  let original = '', calls = 0
+  const h = await setup({loadPicGo: async () => {
+    await fs.writeFile(original,'changed while preparing transfer')
+    return class {
+      setConfig() {}
+      async upload() { calls++; return [{imgUrl:'https://example.test/images/result.png'}] }
+    }
+  }})
+  original = h.sourcePath
+  const result = await h.service.uploadLocalFile({filePath:original})
+  expect(calls).toBe(0)
+  expect(result).toMatchObject({ok:false,errorCode:'STAGING_FAILED'})
+  expect(await fs.readFile(original,'utf8')).toBe('changed while preparing transfer')
+  expect(await fs.readdir(h.paths.stagingRoot)).toEqual([])
+  expect(await h.tasks.list()).toContainEqual(expect.objectContaining({status:'failed'}))
+})
+
+it('does not hand a stale URL to the editor if the image changes during remote content verification', async () => {
+  const fake = fakeGitHub({ 'images/old.png': SOURCE_BYTES })
+  let source = ''
+  const h = await setup({ remoteIndexEnabled: true, githubRequest: async request => {
+    await fs.writeFile(source, 'new image')
+    return fake(request)
+  } })
+  source = h.sourcePath
+  const result = await h.service.uploadLocalFile({ filePath: source })
+  expect(result.ok).toBe(false)
+  expect(h.uploaded).toHaveLength(0)
+  expect(await fs.readFile(source, 'utf8')).toBe('new image')
+})
+
+it('cancels while loading PicGo without dispatching and releases the staged copy', async () => {
+  const controller = new AbortController()
+  const picgo = fakeLoader([{imgUrl:'https://example.test/result.png'}])
+  const h = await setup({loadPicGo:async()=>{controller.abort();return picgo.loader()}})
+  const input = { filePath:h.sourcePath, signal:controller.signal }
+  expect(await h.service.uploadLocalFile(input)).toMatchObject({ok:false,errorCode:'UPLOAD_CANCELLED'})
+  expect(picgo.uploaded).toHaveLength(0)
+  expect(await h.tasks.list()).toMatchObject([{status:'cancelled',attempt:0}])
+  expect(await fs.readdir(h.paths.stagingRoot)).toEqual([])
+  expect((await h.service.uploadLocalFile({filePath:h.sourcePath})).ok).toBe(true)
+  expect(picgo.uploaded).toHaveLength(1)
+})
+
+it('retains a completed remote result but never hands the late URL to a cancelled editor', async () => {
+  const controller = new AbortController()
+  const picgo = fakeLoader([{imgUrl:'https://example.test/result.png'}],()=>controller.abort())
+  const h = await setup({loadPicGo:picgo.loader})
+  const result = await h.service.uploadLocalFile({filePath:h.sourcePath,signal:controller.signal})
+  expect(result).toMatchObject({ok:false,errorCode:'UPLOAD_CANCELLED'})
+  expect(result).not.toHaveProperty('url')
+  expect(await h.tasks.list()).toMatchObject([{status:'succeeded',attempt:1}])
+  expect(await fs.readdir(h.paths.stagingRoot)).toEqual([])
+})
+
+it.each(['return','throw'])('redacts before clipping PicGo %s errors for both notices and task history', async mode => {
+  const error = new Error('x'.repeat(187)+SECRET+' end')
+  const h = await setup({loadPicGo:async()=>class {
+    setConfig() {}
+    async upload() { if (mode==='throw') throw error; return error }
+  }})
+  const result = await h.service.uploadLocalFile({filePath:h.sourcePath})
+  expect(result.ok).toBe(false)
+  for (const output of [result, await h.tasks.list()]) {
+    expect(JSON.stringify(output)).not.toContain(SECRET.slice(0,10))
+    expect(JSON.stringify(output)).toContain('*** end')
+  }
 })

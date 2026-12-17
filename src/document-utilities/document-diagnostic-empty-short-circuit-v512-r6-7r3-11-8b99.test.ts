@@ -27,7 +27,7 @@ import { computeDocumentDiagnostics, deriveDiagnosticsState } from './document-d
 import type { DocumentDiagnosticsInput } from './document-diagnostics'
 import { computeDiagnosticLocationContract, hasLocatableLocation } from './document-diagnostic-location'
 import { DocumentUtilityOverlayHost } from './document-utility-overlay-host'
-import type { DocumentDiagnosticsProviders } from './document-diagnostics-authority'
+import { fakeProviders } from '../../test/fixtures/diagnostic-providers'
 import type { DocumentUtilitiesContext } from './document-utilities-context'
 import type { DocumentDiagnostic, DocumentDiagnosticsSnapshot } from './diagnostics-types'
 import {
@@ -354,19 +354,6 @@ function makeCtx(model: Model): DocumentUtilitiesContext {
   }
 }
 
-function fakeProviders(): DocumentDiagnosticsProviders {
-  return {
-    getFormulaVisibleTagTokens: () => [],
-    getFigureName: () => null,
-    getTableName: () => null,
-    getCodeName: () => null,
-    getCodeLanguage: () => null,
-    resolveImageLocalPath: () => ({ localPath: null }),
-    isLinkTargetMissing: () => false,
-    getHeadingIdentity: () => null,
-    parseLocalLinkTargets: () => [],
-  }
-}
 
 const hosts: DocumentUtilityOverlayHost[] = []
 afterEach(() => {

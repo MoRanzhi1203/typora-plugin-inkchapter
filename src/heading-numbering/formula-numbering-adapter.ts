@@ -28,8 +28,9 @@
  * in CaptionService; this adapter only classifies DOM and applies rendered text.
  */
 
+import { isRuntimeAuditConsoleRequested } from '../core/audit-console'
 import { MATH_HOST_SELECTOR } from './caption-dom-adapter'
-import { emitRuntimeAudit } from '../runtime/forensic-log-sink'
+import { emitRuntimeAudit } from '../core/forensic-log-sink'
 
 export type FormulaTargetDecision =
   | 'ACCEPT_BLOCK_FORMULA'
@@ -541,14 +542,14 @@ export class FormulaNumberingAdapter {
     const targets: FormulaTarget[] = []
     for (const host of hosts) {
       const { decision, reason } = classifyFormulaHost(host)
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter Numbering] FORMULA-TARGET tag=${safeTagName(host)} ` +
         `class=${safeElementClassName(host).slice(0, 60)} connected=${host.isConnected} ` +
         `decision=${decision} reason=${reason}`,
       )
       if (decision !== 'ACCEPT_BLOCK_FORMULA') continue
       const native = this.detectNativeNumber(host)
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter Numbering] FORMULA-NATIVE-DETECT tag=${safeTagName(host)} ` +
         `nativeNumberFound=${!!native.node} nativeNumberText=${JSON.stringify(native.text)} ` +
         `nativeNodeSafe=${native.safe} decision=${native.node ? 'FOUND' : 'NOT_FOUND'}`,
@@ -627,7 +628,7 @@ export class FormulaNumberingAdapter {
       if (!item.enabled || item.mode === 'typora-native') {
         const changed = this.restoreNative(host, native, deco)
         this.strategyByHost.delete(host)
-        console.info(
+        isRuntimeAuditConsoleRequested() && console.info(
           `[InkChapter Numbering] FORMULA-RECONCILE tag=${host.tagName} mode=${item.mode} ` +
           `enabled=${item.enabled} decision=${changed ? 'REMOVE_CUSTOM' : 'NO_OP'} reason=RESTORE_NATIVE`,
         )

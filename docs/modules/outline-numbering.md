@@ -189,7 +189,7 @@ native item level/depth 真实来源优先级：`closest('.outline-item-wrapper'
 ### 阶段归属与验收状态（2026-09-07 吸收）
 
 - 代码状态：已提交（git `194b3fe`，覆盖 7R.3.11.8B.4.2 + 8B.4.3 + 8B.4.3.1）；focused test 已入库。真实 Runtime 视觉/手动验收待执行。
-- 主要涉及源码（以真实代码为准）：`src/heading-numbering/outline-numbering-adapter.ts`（`findOutlineTextElementsCore`、`OutlineCollectorTrace`、`collectRawNativeOutlineInventory`、`computeDuplicateGroups`、`matchHeadingsToOutline`、`applyNumberingAttributes`）、`outline-numbering-controller.ts`（OUTLINE-* 审计发射与 OUTLINE-STRICT-VERIFY）、`heading-numbering-service.ts`、`src/runtime/forensic-log-sink.ts`（runtime audit 输出）。
+- 主要涉及源码（以真实代码为准）：`src/heading-numbering/outline-numbering-adapter.ts`（`findOutlineTextElementsCore`、`OutlineCollectorTrace`、`collectRawNativeOutlineInventory`、`computeDuplicateGroups`、`matchHeadingsToOutline`、`applyNumberingAttributes`）、`outline-numbering-controller.ts`（OUTLINE-* 审计发射与 OUTLINE-STRICT-VERIFY）、`heading-numbering-service.ts`、`src/core/forensic-log-sink.ts`（runtime audit 输出）。
 
 ## 历史修复记录
 

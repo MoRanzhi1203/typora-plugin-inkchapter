@@ -11,7 +11,11 @@
  * 绝不使用渲染后 DOM 的 `innerText`（含行号/CodeMirror 脚手架）。
  */
 
+import { quotePrefixLength, sourceBlocks } from '../infrastructure/markdown-source-blocks'
+import { buildLineSpans } from './document-markdown-literal-exclusion-v1'
+
 export interface FencedCodeBlock {
+  nested: boolean
   /** 语言信息串（已 trim，可含 mermaid 等附加参数）。 */
   info: string
   /** 源文本（与 CodeMirror doc 值同构）。 */
@@ -26,8 +30,7 @@ export interface FencedCodeBlock {
    * B1 §B1-04 — raw source text of the SAME content lines with their original
    * line endings preserved (`\r` retained on CRLF lines). `text` stays the
    * CodeMirror-convention LF value; this field is used ONLY by CB007 to decide
-   * whether a block mixes CRLF and LF. Absent when the parser cannot map raw
-   * line endings reliably (e.g. legacy lone-CR documents).
+   * whether a block mixes CRLF and LF.
    */
   rawText?: string
 }
@@ -39,98 +42,40 @@ export interface FenceSourceLookup {
   block: FencedCodeBlock | null
 }
 
-function normalizeLineBreaks(markdown: string): { text: string; endedWithNewline: boolean } {
-  const normalized = markdown.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
-  return { text: normalized, endedWithNewline: normalized.endsWith('\n') }
-}
-
-const OPENING_FENCE_RE = /^( {0,3})(`{3,}|~{3,})([^\n]*)$/
-const CLOSING_FENCE_RE = /^( {0,3})(`{3,}|~{3,})[ \t]*$/
-
-/**
- * 解析 Markdown 中全部围栏代码块（CommonMark 基本子集）。
- * 未闭合的围栏解析到文档末尾，`closed=false`。
- */
+/** Use the same protected ranges and closing rules as the source transaction.
+ * Quoted/list fences occupy an ordinal even when they are not writable. */
 export function parseFencedCodeBlocks(markdown: string): FencedCodeBlock[] {
-  const source = markdown ?? ''
-  const { text, endedWithNewline } = normalizeLineBreaks(source)
-  if (text === '') return []
-  // Raw lines keep a trailing \r for CRLF source; normalized `lines` does not.
-  // Lone-CR documents are normalized by normalizeLineBreaks but cannot be
-  // mapped 1:1 here, so rawText is omitted for them (conservative: no CB007).
-  const rawLines = source.includes('\r') && !source.includes('\r\n') ? null : source.split('\n')
-  const lines = text.split('\n')
+  const lines = buildLineSpans(markdown)
   const blocks: FencedCodeBlock[] = []
-
-  let i = 0
-  while (i < lines.length) {
-    const opening = OPENING_FENCE_RE.exec(lines[i])
-    if (!opening) {
-      i++
-      continue
-    }
-    const indent = opening[1].length
-    const marker = opening[2]
-    const info = opening[3].trim()
-    // CommonMark：反引号围栏的信息串内不得出现反引号，否则不是围栏。
-    if (marker[0] === '`' && info.includes('`')) {
-      i++
-      continue
-    }
-
-    const stripIndent = (line: string): string => {
-      if (indent === 0) return line
-      let n = 0
-      while (n < indent && line[n] === ' ') n++
-      return line.slice(n)
-    }
-
+  for (const block of sourceBlocks(lines.map(line => line.text)).values()) {
+    if (!block.fence) continue
+    const { info, quoteDepth, listWidth, indent } = block.fence
     const content: string[] = []
-    const rawContent: string[] = []
-    let j = i + 1
-    let closed = false
-    let closeLine = lines.length - 1
-    for (; j < lines.length; j++) {
-      const closing = CLOSING_FENCE_RE.exec(lines[j])
-      if (closing && closing[2][0] === marker[0] && closing[2].length >= marker.length) {
-        closed = true
-        closeLine = j
-        break
-      }
-      content.push(stripIndent(lines[j]))
-      if (rawLines != null) rawContent.push(stripIndent(rawLines[j] ?? ''))
+    const raw: string[] = []
+    const end = block.closed ? block.end : block.end + 1
+    for (let i = block.start + 1; i < end; i++) {
+      const line = lines[i]
+      if (line.start === markdown.length) break
+      const prefixLength = quotePrefixLength(line.text, quoteDepth) + listWidth
+      let start = prefixLength
+      while (start < prefixLength + indent && line.text[start] === ' ') start++
+      const body = line.text.slice(start)
+      content.push(body)
+      raw.push(body, markdown.slice(line.contentEnd, line.end))
     }
-    // 未闭合且文档以换行结尾时，split 会多出一个空元素；它不是代码行。
-    if (!closed && endedWithNewline && content.length > 0 && content[content.length - 1] === '') {
-      content.pop()
-      if (rawLines != null) rawContent.pop()
-    }
-
-    // `rawContent.join('\n')` preserves a trailing \r on the LAST content line but
-    // not the \n that separated it from the closing fence. Re-append that newline
-    // for a CLOSED block so a CRLF last line is still observable as "\r\n" by
-    // CB007 (the closing fence itself is never content).
-    const rawText = rawLines != null
-      ? rawContent.join('\n') + (closed && rawContent.length > 0 ? '\n' : '')
-      : undefined
-
     blocks.push({
-      info,
-      text: content.join('\n'),
-      lineStart: i,
-      lineEnd: closed ? closeLine : lines.length - 1,
-      closed,
-      ...(rawText !== undefined ? { rawText } : {}),
+      info, text: content.join('\n'), rawText: raw.join(''),
+      lineStart: block.start, lineEnd: block.end, closed: block.closed, nested: block.nested,
     })
-    i = closed ? closeLine + 1 : lines.length
   }
   return blocks
 }
 
 /** 按 DOM 顺序取出第 `ordinal` 个围栏的源文本。 */
-export function lookupFenceSource(markdown: string, ordinal: number): FenceSourceLookup {
+export function lookupFenceSource(markdown: string, ordinal: number, renderedCount?: number): FenceSourceLookup {
   if (!Number.isInteger(ordinal) || ordinal < 0) return { found: false, text: null, block: null }
   const blocks = parseFencedCodeBlocks(markdown)
+  if (renderedCount != null && blocks.length !== renderedCount) return { found: false, text: null, block: null }
   const block = blocks[ordinal] ?? null
   if (!block) return { found: false, text: null, block: null }
   return { found: true, text: block.text, block }

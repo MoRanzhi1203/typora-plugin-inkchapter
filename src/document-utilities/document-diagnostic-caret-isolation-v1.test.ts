@@ -11,9 +11,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { readFileSync } from 'fs'
 import { resolve } from 'path'
 
-vi.mock('../runtime/forensic-log-sink', () => ({ emitRuntimeAudit: vi.fn() }))
+vi.mock('../core/forensic-log-sink', () => ({ emitRuntimeAudit: vi.fn() }))
 
-import { emitRuntimeAudit } from '../runtime/forensic-log-sink'
+import { emitRuntimeAudit } from '../core/forensic-log-sink'
 import {
   PRESENTATION_ATTR,
   createCaretIsolationCounters,

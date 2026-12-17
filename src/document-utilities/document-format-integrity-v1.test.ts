@@ -5,11 +5,12 @@ import {
   computeFormatIntegrityDiagnostics,
 } from './document-format-integrity-v1'
 import {
-  FORMULA_SINGLE_LINE_BLOCK_FIX,
+  createDefaultDiagnosticFixRegistry,
   LIST_EMPTY_ITEM_FIX,
   applyPatchesToMarkdown,
   type FixContext,
 } from './document-diagnostic-fix-v1'
+import { describeFixCapability } from './document-diagnostic-fix-v2'
 
 function ctx(markdown: string): FixContext {
   return { markdown, documentKey: 'doc:fmt', snapshot: null, locked: false }
@@ -63,17 +64,12 @@ describe('FORMAT-INTEGRITY §2 — single-line display formula', () => {
     expect(found[0].metadata?.['formulaSource']).toBe('\\sum_{i=1}^{n} x_i')
   })
 
-  it('expands it into the renderable three-line block', () => {
-    const markdown = '正文\n\n$$\\sum_{i=1}^{n} x_i$$\n\n后续\n'
-    const d = computeFormatIntegrityDiagnostics({ markdown, documentKey: 'd' })[0]
-    expect(applyFix(FORMULA_SINGLE_LINE_BLOCK_FIX, d, markdown))
-      .toBe('正文\n\n$$\n\\sum_{i=1}^{n} x_i\n$$\n\n后续\n')
-  })
-
-  it('keeps the document EOL style (CRLF fixture)', () => {
-    const markdown = '\u6b63\u6587\r\n\r\n$$x=1$$\r\n'
-    const d = computeFormatIntegrityDiagnostics({ markdown, documentKey: 'd' })[0]
-    expect(applyFix(FORMULA_SINGLE_LINE_BLOCK_FIX, d, markdown)).toBe('\u6b63\u6587\r\n\r\n$$\r\nx=1\r\n$$\r\n')
+  it.each(['\r', '\n', '\r\n'])('retains location but offers no formula source edits (%j)', eol => {
+    const markdown = ['正文', '', '$$  x=1  $$', ''].join(eol)
+    const [d] = computeFormatIntegrityDiagnostics({ markdown, documentKey: 'd' })
+    expect(d.location).toMatchObject({ kind: 'source-range', startLine: 3 })
+    expect(createDefaultDiagnosticFixRegistry().has(d.code)).toBe(false)
+    expect(describeFixCapability(d.code).capability).toBe('UNAVAILABLE')
   })
 
   it('never flags a properly multi-line $$ block or inline $x$ math', () => {
@@ -92,4 +88,15 @@ describe('FORMAT-INTEGRITY §3 — the image rule is NOT duplicated here', () =>
     expect(codes('![1](x.png) ![2](y.png)\n')).toEqual([])
     expect(codes('```md\nbefore ![B](a.png) after\n```\n')).toEqual([])
   })
+})
+
+it('locates only the formula outside adjacent code in CR and mixed documents', () => {
+  for (const start of ['\r', '\r\n']) {
+    const prefix = '~~~' + start + '$$code$$' + start + '~~~' + start + start
+    const markdown = prefix + '$$x=1$$\r\rEnd'
+    const found = computeFormatIntegrityDiagnostics({ markdown, documentKey: 'd' })
+    expect(found).toHaveLength(1)
+    expect(found[0].location).toMatchObject({ kind: 'source-range', startLine: 5 })
+    expect(found[0].metadata?.formulaSource).toBe('x=1')
+  }
 })

@@ -43,6 +43,8 @@ export interface HeadingNumberScanOptions {
   appendixChild?: boolean
   /** Unified engine label for this heading. '' / undefined = heading is not numbered. */
   expectedLabel?: string
+  /** Previously persisted label paired with this exact title, even after a move. */
+  ownedLabel?: string
   /** Custom literal prefix configured for this level (e.g. `课题`). */
   templatePrefix?: string
   /** Custom literal suffix configured for this level (e.g. `部分`). */
@@ -215,9 +217,14 @@ function buildCustomHit(text: string, options: HeadingNumberScanOptions): Patter
 /** `2026.11.16 报告` is a date, not a section number — and NOT a number prefix. */
 const DATE_LIKE_PREFIX = new RegExp(`^[0-9０-９]{4}[.．\\-/][0-9０-９]{1,2}[.．\\-/][0-9０-９]{1,2}(?=\\s|$)`)
 
+export function alphabeticSourceToken(text: string) {
+  const match = /^([A-Z]+(?:\.(?:[a-zA-Z]+|[0-9]+))*)[ \t]+(?=\S)/.exec(text)
+  return match ? { raw: match[0], label: match[1], title: text.slice(match[0].length) } : null
+}
+
 function findPatternHit(text: string, options: HeadingNumberScanOptions): PatternHit | null {
   if (options.appendixChild) {
-    const child = /^([A-Z](?:[.-]\d+)+)(?:[：:]\s*|\s+)/.exec(text)
+    const child = /^([A-Z]+(?:[.-]\d+)+)(?:[：:]\s*|\s+)/.exec(text)
     if (child) return { raw: child[0], numberText: child[1], format: 'appendix', strong: true }
   }
   const custom = buildCustomHit(text, options)
@@ -228,7 +235,14 @@ function findPatternHit(text: string, options: HeadingNumberScanOptions): Patter
   // allowed to number. Returning `null` (not a weak hit) is what makes the
   // planner treat it as an unnumbered heading.
   if (DATE_LIKE_PREFIX.test(text)) return null
-  const expected = canonicalNumberLabel(options.expectedLabel ?? '')
+  // A bare I/A is ambiguous in prose. Only a complete label supplied by
+  // the active engine or a matching ownership record can disambiguate it.
+  // Match the whole dotted label before a generic rule consumes just “A.”.
+  const token = alphabeticSourceToken(text)
+  if (token && (token.label === options.expectedLabel || token.label === options.ownedLabel)) {
+    return { raw: token.raw, numberText: token.label, strong: true,
+      format: /^[IVXLCDM]+(?:\.|$)/.test(token.label) ? 'roman' : 'alpha' }
+  }
 
   for (const rule of PATTERN_RULES) {
     const match = rule.regex.exec(text)
@@ -311,6 +325,9 @@ export function scanHeadingNumber(
   const matches: ExistingHeadingNumber[] = []
 
   for (let i = 0; i < MAX_PREFIX_SCAN; i++) {
+    // The engine label describes only the outer prefix. A second “I” or
+    // “A” may be the first word of the actual title (e.g. “I I think”).
+    if (i > 0 && alphabeticSourceToken(remaining)) break
     const match = scanHeadingNumberPrefix(remaining, options)
     if (!match) break
     if (match.confidence === 'weak' && !match.matchesExpected) {

@@ -2,13 +2,13 @@ import { describe, it, expect, afterEach, vi } from 'vitest'
 import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
-import { captureRuntimeLogTimestamp, formatRuntimeLogTimestamp } from './runtime-log-timestamp'
+import { captureRuntimeLogTimestamp, formatRuntimeLogTimestamp } from '../core/runtime-log-timestamp'
 import {
   initializeForensicSink,
   shutdownForensicSink,
   flushForensicSink,
   emitRuntimeAudit,
-} from './forensic-log-sink'
+} from '../core/forensic-log-sink'
 import * as logger from '../core/logger'
 
 function makeTempDir(): string {

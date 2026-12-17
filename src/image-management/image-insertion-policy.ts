@@ -9,6 +9,7 @@
  */
 
 import { parseImageSourceOccurrences, type ImageSourceOccurrence } from '../document-utilities/document-resource-scanner'
+import { parseMarkdownImageReferences } from './image-asset-model'
 import type { ImageSettings } from './image-settings'
 
 export type InsertionActionKind = 'NONE' | 'UPLOAD' | 'LOCALIZE'
@@ -122,8 +123,26 @@ export function planInsertionActions(input: {
   previousMarkdown: string | null
   nextMarkdown: string | null
 }): InsertionDecision[] {
-  const added = detectNewImageReferences(input.previousMarkdown, input.nextMarkdown)
+  const { previousMarkdown: before, nextMarkdown: after, settings } = input
+  if (before == null || !after || before === after || !settings.enabled ||
+    (!settings.autoUpload && !settings.autoLocalizeOnInsert)) return []
+  const added = detectNewImageReferences(before, after)
+  if (!added.length) return []
+  // A changed URL, a move, or an unknown initial buffer is not evidence of an
+  // insertion. Prefix and suffix are independent because adjacent tokens can
+  // share the opening "![" or the closing ")".
+  let prefix = 0, suffix = 0
+  while (prefix < before.length && before[prefix] === after[prefix]) prefix++
+  while (suffix < before.length && before[before.length-1-suffix] === after[after.length-1-suffix]) suffix++
+  const growth = after.length - before.length
+  if (growth <= 0 || prefix + suffix < before.length) return []
+  const counts = new Map<string, number>()
+  for (const ref of parseMarkdownImageReferences(after, '')) {
+    counts.set(ref.rawDestination, (counts.get(ref.rawDestination) ?? 0) + 1)
+  }
   return added
+    .filter(ref => counts.get(ref.rawDestination) === 1 && ref.tokenEnd - ref.tokenStart <= growth &&
+      ref.tokenStart >= before.length - suffix && ref.tokenEnd <= prefix + growth)
     .map(reference => decideInsertionAction({ settings: input.settings, reference }))
     .filter(decision => decision.action !== 'NONE')
 }

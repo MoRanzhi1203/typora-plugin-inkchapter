@@ -24,7 +24,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { DocumentUtilityOverlayHost } from './document-utility-overlay-host'
 import { computeDocumentDiagnostics, type DocumentDiagnosticsInput } from './document-diagnostics'
 import type { DocumentUtilitiesContext } from './document-utilities-context'
-import type { DocumentDiagnosticsProviders } from './document-diagnostics-authority'
+import { fakeProviders } from '../../test/fixtures/diagnostic-providers'
 import type { RenderedBlankRowResult } from './document-diagnostic-rendered-blank-row'
 import type { DocumentDiagnosticsSnapshot } from './diagnostics-types'
 
@@ -65,13 +65,6 @@ function fakeContext(): DocumentUtilitiesContext {
   } as unknown as DocumentUtilitiesContext
 }
 
-function fakeProviders(): DocumentDiagnosticsProviders {
-  return {
-    getFormulaVisibleTagTokens: () => [], getFigureName: () => null, getTableName: () => null,
-    getCodeName: () => null, getCodeLanguage: () => null, resolveImageLocalPath: () => ({ localPath: null }),
-    isLinkTargetMissing: () => false, getHeadingIdentity: () => null, parseLocalLinkTargets: () => [],
-  } as unknown as DocumentDiagnosticsProviders
-}
 
 function hostOf(): Internals {
   return new DocumentUtilityOverlayHost({ ctx: fakeContext(), providers: fakeProviders() } as never) as unknown as Internals

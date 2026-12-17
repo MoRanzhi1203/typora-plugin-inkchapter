@@ -1,5 +1,9 @@
+import * as fs from 'node:fs/promises'
+import * as os from 'node:os'
+import * as path from 'node:path'
+import { ImageAssetIndex } from './image-asset-index'
 import { describe, expect, it, vi } from 'vitest'
-import { DocumentImageBatchService, type DocumentImageBatchDeps } from './document-image-batch-service'
+import { DocumentImageBatchService, verifiedBatchLocations, type DocumentImageBatchDeps } from './document-image-batch-service'
 import { DEFAULT_IMAGE_SETTINGS, resolveImageSettings } from './image-settings'
 import type { BatchReferenceKnowledge } from './document-image-batch'
 
@@ -76,7 +80,11 @@ describe('DocumentImageBatchService.run', () => {
     expect(result.reused).toBe(1)
     expect(result.transferred).toBe(1)
     expect(state.upload).toHaveBeenCalledTimes(1)
-    expect(state.upload).toHaveBeenCalledWith('assets/a.png')
+    expect(state.upload).toHaveBeenCalledWith('assets/a.png', {
+      documentPath: 'D:/vault/notes/doc.md',
+      projectDirectory: 'D:/vault/notes/assets/images',
+      current: expect.any(Function), settings: expect.objectContaining({enabled:true}),
+    })
   })
 
   it('counts REUSED_REMOTE as reuse, not transfer', async () => {
@@ -129,15 +137,33 @@ describe('DocumentImageBatchService.run', () => {
     const result = await batch.run('dual-link')
     expect(state.confirm).toHaveBeenCalledTimes(1)
     expect(result).toMatchObject({attempted:4,transferred:3,reused:1,failed:0})
-    expect(state.upload).toHaveBeenCalledWith('assets/local-two.png')
+    expect(state.upload).toHaveBeenCalledWith('assets/local-two.png', {
+      documentPath: 'D:/vault/notes/doc.md',
+      projectDirectory: 'D:/vault/notes/assets/images',
+      current: expect.any(Function), settings: expect.objectContaining({enabled:true}),
+    })
     expect(state.download).toHaveBeenCalledTimes(2)
   })
 
   it('cancels remaining transfers after a window switch', async () => {
     let generation = 0
-    const { deps: d, state } = deps({getGeneration:()=>generation, download:async()=>{generation++;return {ok:true}}})
+    const contexts: Array<{ documentPath: string; projectDirectory: string | null }> = []
+    const { deps: d, state } = deps({
+      getGeneration: () => generation,
+      download: async (_url, context) => {
+        contexts.push(context)
+        generation++
+        return { ok: true }
+      },
+    })
     expect((await new DocumentImageBatchService(d).run('dual-link')).cancelled).toBe(true)
     expect(state.upload).not.toHaveBeenCalled()
+    expect(state.notify).toHaveBeenCalledWith(expect.stringContaining('取消'), 'error')
+    expect(contexts).toEqual([{
+      documentPath: 'D:/vault/notes/doc.md',
+      projectDirectory: 'D:/vault/notes/assets/images',
+      current: expect.any(Function), settings: expect.objectContaining({enabled:true}),
+    }])
   })
 
   it('never invokes a markdown rewrite callback (default: no reference changes)', async () => {
@@ -147,4 +173,78 @@ describe('DocumentImageBatchService.run', () => {
     // deps 没有提供任何 rewrite 回调；结果只包含传输统计。
     expect(Object.keys(result)).not.toContain('rewritten')
   })
+})
+
+
+describe('document batch safety at confirmation', () => {
+  it('previews and transfers the same unique destinations, excluding data, fragments and examples', async () => {
+    const remote = 'https://cdn.example.test/a.png?a=1&b=2'
+    const markdown = [
+      '![](data:image/png;base64,AAAA)', '![](#local)', '![](blob:example)',
+      '<img src="https://cdn.example.test/a.png?a=1&amp;b=2">', '![]('+remote+')',
+      '![local][file]', '<img src="assets/b.png">', '[file]: assets/b.png',
+      '~~~md','![](assets/example.png)','~~~',
+    ].join('\r')
+    const {deps:d,state} = deps({getMarkdown:()=>markdown})
+    const result = await new DocumentImageBatchService(d).run('dual-link')
+    expect(result.preview).toMatchObject({localReferences:2,remoteReferences:2,pendingUploadCount:1,pendingDownloadCount:1})
+    expect(result.transferred).toBe(2)
+    expect(state.upload.mock.calls.map(row=>row.at(0))).toEqual(['assets/b.png'])
+    expect(state.download.mock.calls.map(row=>row.at(0))).toEqual([remote])
+  })
+  it.each(['lock','revision','settings','directory'])('revalidates %s after confirmation', async reason => {
+    let revision=0, writable=true, directory='D:/vault/assets'
+    const config=settings({enabled:true, uploadService:'github'})
+    const {deps:d,state}=deps({
+      getRevision:()=>revision, canTransfer:()=>writable, getSettings:()=>config,
+      resolveProjectDirectory:()=>directory,
+      confirm:()=>{
+        if (reason==='lock') writable=false
+        if (reason==='revision') revision+=2
+        if (reason==='settings') config.enabled=false
+        if (reason==='directory') directory='D:/other/assets'
+        return true
+      },
+    })
+    const result=await new DocumentImageBatchService(d).run('dual-link')
+    expect(result.cancelled).toBe(true)
+    expect(state.upload).not.toHaveBeenCalled()
+    expect(state.download).not.toHaveBeenCalled()
+  })
+})
+
+
+it('rechecks the indexed file, excluding cache, changed bytes and missing permanent copies', async () => {
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'ic-dual-'))
+  try {
+    const index=new ImageAssetIndex(path.join(dir,'index.json'))
+    const image=path.join(dir,'image.png'), url='https://cdn.example.test/image.png'
+    await fs.writeFile(image,'original')
+    const {asset}=await index.upsertLocalFile({filePath:image,locationType:'cache'})
+    await index.recordRemoteLocation({assetId:asset.assetId, remoteProfileId:'p1', remoteUrl:url, branch:'main',remotePath:'image.png'})
+    const {deps:d,state,knowledge}=deps({getMarkdown:()=>'![]('+url+')',
+      verifyLocations:(urls,current)=>verifiedBatchLocations(index.list(),urls,current)})
+    knowledge.set(url,'both')
+    const batch=new DocumentImageBatchService(d)
+    expect((await batch.run('dual-link')).transferred).toBe(1)
+    await index.upsertLocalFile({filePath:image,locationType:'project'})
+    expect((await batch.run('dual-link')).preview.dualLinkCompleteCount).toBe(1)
+    await fs.writeFile(image,'modified')
+    expect((await batch.run('dual-link')).transferred).toBe(1)
+    await fs.unlink(image)
+    expect((await batch.run('dual-link')).transferred).toBe(1)
+    expect(state.download).toHaveBeenCalledTimes(3)
+  } finally { await fs.rm(dir,{recursive:true,force:true}) }
+})
+
+it.each(['upload','dual-link'] as const)('stops the remaining %s queue and leaves unrelated downloads available', async kind => {
+  const controller = new AbortController()
+  const {deps:d,state} = deps({getUploadSignal:()=>controller.signal})
+  state.upload.mockImplementationOnce(async()=>{controller.abort();return {ok:false,resultKind:''}})
+  const service = new DocumentImageBatchService(d)
+  expect(await service.run(kind)).toMatchObject({cancelled:true,blockedReason:'UPLOAD_CANCELLED',failed:0})
+  expect(state.upload).toHaveBeenCalledTimes(1)
+  state.download.mockClear()
+  expect(await service.run('download')).toMatchObject({cancelled:false, transferred:2})
+  expect(state.download).toHaveBeenCalledTimes(2)
 })

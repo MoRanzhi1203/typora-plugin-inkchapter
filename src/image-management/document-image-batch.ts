@@ -71,8 +71,8 @@ export function buildDocumentImageBatchPreview(input: DocumentImageBatchInput): 
   let remoteReferences = 0
   let reuseLocalCount = 0
   let reuseRemoteCount = 0
-  let pendingUploadCount = 0
-  let pendingDownloadCount = 0
+  const uploads = new Set<string>()
+  const downloads = new Set<string>()
   let missingLocalCount = 0
   let rewriteCandidateCount = 0
   let dualLinkCompleteCount = 0
@@ -81,7 +81,7 @@ export function buildDocumentImageBatchPreview(input: DocumentImageBatchInput): 
     if (ref.isRemote) {
       remoteReferences++
       if (ref.assetKnown === 'local-verified' || ref.assetKnown === 'both') reuseLocalCount++
-      else pendingDownloadCount++
+      else downloads.add(ref.rawDestination)
       if (ref.assetKnown === 'remote-verified' || ref.assetKnown === 'both') reuseRemoteCount++
       if (ref.assetKnown === 'both') dualLinkCompleteCount++
       if (input.settings.referenceMode === 'local-relative') rewriteCandidateCount++
@@ -95,11 +95,12 @@ export function buildDocumentImageBatchPreview(input: DocumentImageBatchInput): 
     }
     if (ref.assetKnown === 'local-verified' || ref.assetKnown === 'both') reuseLocalCount++
     if (ref.assetKnown === 'remote-verified' || ref.assetKnown === 'both') reuseRemoteCount++
-    else pendingUploadCount++
+    else uploads.add(ref.rawDestination)
     if (ref.assetKnown === 'both') dualLinkCompleteCount++
     if (input.settings.referenceMode === 'remote-url') rewriteCandidateCount++
   }
 
+  const pendingUploadCount = uploads.size, pendingDownloadCount = downloads.size
   if (pendingUploadCount > 0 && !input.uploadAvailable) {
     blocked.push('UPLOAD_UNAVAILABLE')
   }

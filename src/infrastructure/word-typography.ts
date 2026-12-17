@@ -70,6 +70,11 @@ export function wordStyles(doc:Document,t:Typography,title:boolean) {
       if (!['InkChapterCell','InkChapterHeader'].includes(id)) set(p,'jc',{val:spec.align==='justify'?'both':spec.align})
     }
   }
+}
+
+// STYLEREF needs the character style in both native and professional packages.
+export function ensureChapterStyle(doc: Document) {
+  const styles = Array.from(doc.getElementsByTagNameNS(w,'style'))
   if (!styles.some(s=>s.getAttributeNS(w,'styleId')==='ICChapterNumber')) {
     const style=doc.createElementNS(w,'w:style')
     style.setAttributeNS(w,'w:styleId','ICChapterNumber')

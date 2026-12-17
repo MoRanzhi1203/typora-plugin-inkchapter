@@ -18,8 +18,9 @@
  *   CURRENT_SESSION record MUST NOT enter persistent heuristic resolver.
  */
 
+import { isRuntimeAuditConsoleRequested } from '../core/audit-console'
 import type { ParagraphIndentOverrideRecord } from './paragraph-layout-store'
-import { emitRuntimeAudit } from '../runtime/forensic-log-sink'
+import { emitRuntimeAudit } from '../core/forensic-log-sink'
 
 // ── R58.5: LiveOwnershipProof ─────────────────────────────────────────
 
@@ -791,7 +792,7 @@ export class ParagraphCanonicalRegistry {
       const hasActiveHandoff = meta.handoffId && activeHandoffIds.has(meta.handoffId)
       const reason = hasActiveHandoff ? 'handoff-still-active' : 'within-ttl-no-handoff'
 
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter] CANONICAL-TRANSFER-PENDING: ` +
         `recordId=${meta.recordId} ` +
         `previousRuntimeId=${meta.previousRuntimeId ?? 'none'} ` +
@@ -933,7 +934,7 @@ export class ParagraphCanonicalRegistry {
 
     this.emitLifecycle(recordId, 'PROMOTE', meta, meta.currentRuntimeId)
 
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter] CANONICAL-RECORD-PROMOTION: ` +
       `recordId=${recordId} ` +
       `stateBefore=${stateBefore} ` +
@@ -1250,7 +1251,7 @@ export class ParagraphCanonicalRegistry {
   ): LiveOwnershipProof | null {
     // Element connected check
     if (!element.isConnected) {
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter] LIVE-OWNERSHIP-PROOF-REJECT: ` +
         `documentKey=${documentKey} runtimeId=${runtimeId} ` +
         `reason=element-disconnected`,
@@ -1261,7 +1262,7 @@ export class ParagraphCanonicalRegistry {
     // Record by element
     const recordId = this.recordIdByElement.get(element)
     if (!recordId) {
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter] LIVE-OWNERSHIP-PROOF-REJECT: ` +
         `documentKey=${documentKey} runtimeId=${runtimeId} ` +
         `reason=no-record-by-element`,
@@ -1272,7 +1273,7 @@ export class ParagraphCanonicalRegistry {
     // Record by runtimeId
     const recordIdByRt = this.recordIdByRuntimeId.get(runtimeId)
     if (recordIdByRt !== recordId) {
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter] LIVE-OWNERSHIP-PROOF-REJECT: ` +
         `documentKey=${documentKey} recordId=${recordId} runtimeId=${runtimeId} ` +
         `reason=runtimeId-mismatch (expected=${recordIdByRt ?? 'none'})`,
@@ -1283,7 +1284,7 @@ export class ParagraphCanonicalRegistry {
     // Runtime meta
     const meta = this.runtimeMetaByRecordId.get(recordId)
     if (!meta) {
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter] LIVE-OWNERSHIP-PROOF-REJECT: ` +
         `documentKey=${documentKey} recordId=${recordId} ` +
         `reason=no-runtime-meta`,
@@ -1293,7 +1294,7 @@ export class ParagraphCanonicalRegistry {
 
     // State check
     if (meta.state !== 'CURRENT_LIVE') {
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter] LIVE-OWNERSHIP-PROOF-REJECT: ` +
         `documentKey=${documentKey} recordId=${recordId} state=${meta.state} ` +
         `reason=not-current-live`,
@@ -1303,7 +1304,7 @@ export class ParagraphCanonicalRegistry {
 
     // Element match
     if (meta.currentElement !== element) {
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter] LIVE-OWNERSHIP-PROOF-REJECT: ` +
         `documentKey=${documentKey} recordId=${recordId} ` +
         `reason=element-mismatch`,
@@ -1313,7 +1314,7 @@ export class ParagraphCanonicalRegistry {
 
     // RuntimeId match
     if (meta.currentRuntimeId !== runtimeId) {
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter] LIVE-OWNERSHIP-PROOF-REJECT: ` +
         `documentKey=${documentKey} recordId=${recordId} ` +
         `reason=runtimeId-mismatch-vs-meta`,
@@ -1323,7 +1324,7 @@ export class ParagraphCanonicalRegistry {
 
     // Document key match
     if (meta.documentKey !== documentKey) {
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter] LIVE-OWNERSHIP-PROOF-REJECT: ` +
         `documentKey=${documentKey} recordId=${recordId} ` +
         `reason=document-mismatch (meta.doc=${meta.documentKey})`,
@@ -1339,7 +1340,7 @@ export class ParagraphCanonicalRegistry {
       generation: meta.generation,
     }
 
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter] LIVE-OWNERSHIP-PROOF: ` +
       `recordId=${recordId} ` +
       `documentKey=${documentKey} ` +
@@ -1458,7 +1459,7 @@ export class ParagraphCanonicalRegistry {
     }
 
     const replacementRuntimeId = `P-RUNTIME-UNKNOWN`
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter] LIVE-REPLACEMENT-RESOLVE: ` +
       `ticketId=${ticket.ticketId} ` +
       `recordId=${ticket.recordId} ` +
@@ -1563,7 +1564,7 @@ export class ParagraphCanonicalRegistry {
     for (const [k, v] of Object.entries(fields)) {
       parts.push(`${k}=${v}`)
     }
-    console.info(parts.join(' '))
+    isRuntimeAuditConsoleRequested() && console.info(parts.join(' '))
   }
 
   /** Dump full registry state for debugging. */

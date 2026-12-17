@@ -34,6 +34,20 @@ export class InkChapterUiSettingTab extends SettingTab {
       while (this.containerEl.firstChild) this.containerEl.removeChild(this.containerEl.firstChild)
       const ui = this.host.read()
 
+    this.addSettingTitle('正文目录')
+    this.checkbox(
+      '显示正文目录',
+      '控制文档中已有的 Typora 原生 [TOC] 目录块。关闭时保留目录源码和原生结构，可重新开启或在源码模式中编辑；不影响左侧大纲及标题编号。',
+      ui.bodyTocVisible,
+      v => this.patch({ bodyTocVisible: v }),
+    )
+    this.checkbox(
+      '目录编号同步',
+      '仅控制墨章给原生目录链接添加的标题编号投影。关闭后仍保留 Typora 原生目录、跳转及折叠。',
+      ui.bodyTocNumberingEnabled,
+      v => this.patch({ bodyTocNumberingEnabled: v }),
+    )
+
     this.addSettingTitle('文件夹树')
     this.checkbox(
       '定位时闪一下高亮',
@@ -60,7 +74,7 @@ export class InkChapterUiSettingTab extends SettingTab {
       s.addName('代码块折叠预览行数')
       s.addDescription(
         '只对超过该行数的代码块生效（短代码始终完整显示）。折叠后保留代码高亮与缩进，'
-        + '底部保留 20px 渐隐；顶部语言栏右侧的折叠按钮可随时展开全部或收起至预览。复制始终复制完整代码。',
+        + '底部保留 20px 渐隐；顶部和底边箭头可随时展开全部或收起至预览。复制始终复制完整代码。',
       )
       s.addSelect(sel => {
         sel.add(new Option('预览 10 行（默认）', '10'))
@@ -74,7 +88,7 @@ export class InkChapterUiSettingTab extends SettingTab {
     this.checkbox(
       '编辑代码时自动展开',
       '开启：在折叠代码块内修改文本（输入字符、空格 / Tab、删除、粘贴）时，自动完整展开。'
-        + '关闭：折叠状态下编辑不会自动展开，只能通过顶部展开按钮或文档检测栏定位展开。'
+        + '关闭：折叠状态下编辑不会自动展开，只能通过顶部或底边箭头或文档检测栏定位展开。'
         + '仅点击、选中或移动光标始终不会改变折叠状态。',
       ui.codeBlockAutoExpandOnEdit,
       v => this.patch({ codeBlockAutoExpandOnEdit: v }),

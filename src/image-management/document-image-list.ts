@@ -14,10 +14,15 @@ export function buildImageReferencePanel(input: {
   lease: SourceLease
   locked: boolean
   current(): boolean
+  copyImage(img: HTMLImageElement): Promise<string>
   convert(action: 'embed' | 'extract' | 'migrate', selection: ImageSelection): Promise<void>
   cancel(): void
-  share(): void
+  share(): Promise<void>
   package(): void
+  receive(): Promise<void>
+  offline(): Promise<void>
+  pin(): Promise<void>
+  projectMigration(): Promise<void>
 }) {
   const { lease } = input
   const refs = parseMarkdownImageReferences(lease.markdown, lease.key)
@@ -83,7 +88,7 @@ export function buildImageReferencePanel(input: {
     describe()
     row.append(check, thumb, locate, info)
     check.onchange = () => showCount()
-    return { item, describe, file: fsPath }
+    return { item, describe, resolve, file: fsPath }
   })
   for (const type of new Set(items.map(({item}) => item.type))) format.add(new Option(type.toUpperCase(),type))
   let matching: typeof items = []
@@ -125,10 +130,37 @@ export function buildImageReferencePanel(input: {
     ops.append(b)
     return b
   }
+  // Only the task that started here may release the controls. A second
+  // click must not hide cancellation while the first conversion is pending.
+  async function runTask(run: () => Promise<void>) {
+    if (!cancel.hidden) return
+    const available = Array.from(ops.querySelectorAll('button')).filter(b => !b.disabled && b !== cancel)
+    for (const b of available) b.disabled = true
+    cancel.hidden = false
+    try { await run() }
+    finally {
+      for (const b of available) b.disabled = false
+      cancel.hidden = true
+    }
+  }
+  const taskButton = (label: string, run: () => Promise<void>) => button(label, () => runTask(run))
   button('全选当前', () => {
     const select = matching.some(({item}) => !item.check.checked)
     for (const {item} of matching) item.check.checked = select
     showCount()
+  })
+  button('复制图片', async () => {
+    const selected = items.filter(({item}) => item.check.checked)
+    if (selected.length !== 1 || !matching.includes(selected[0])) return report('请在当前列表中只选一张图片')
+    const img = selected[0].resolve(images())
+    if (!img) return report('无法核对图片位置，请检查源码或刷新')
+    if (!img.complete || !img.naturalWidth || !img.naturalHeight) return report('图片尚未加载或不可用，无法复制')
+    try {
+      const message = await input.copyImage(img)
+      if (live()) report(message)
+    } catch {
+      if (live()) report('复制图片失败，请重试')
+    }
   })
   for (const action of ['embed','extract'] as const) {
     for (const all of [false,true]) {
@@ -139,21 +171,21 @@ export function buildImageReferencePanel(input: {
         if (chosen.some(({item}) => item.source !== source)) return report(`本次只能处理${source}图片，请调整选区`)
         if (all && action === 'embed' && items.some(({item}) => !['本地','内嵌'].includes(item.source)))
           return report('仍有远程或异常引用，请先下载、修复或选择本地图片')
-        cancel.hidden = false
-        try { await input.convert(action, {lease, targets: chosen.map(({item}) => item.ref.referenceId), report}) }
-        finally { cancel.hidden = true }
+        await runTask(() => input.convert(action, {lease, targets: chosen.map(({item}) => item.ref.referenceId), report}))
       }, input.locked)
     }
   }
   button('迁移选中至当前图库', async () => {
     const chosen = items.filter(({item}) => item.check.checked)
     if (!chosen.length || chosen.some(({item}) => item.source !== '本地')) return report('请选择要迁移的本地图片')
-    cancel.hidden = false
-    try { await input.convert('migrate', {lease, targets: chosen.map(({item}) => item.ref.referenceId), report}) }
-    finally { cancel.hidden = true }
+    await runTask(() => input.convert('migrate', {lease, targets: chosen.map(({item}) => item.ref.referenceId), report}))
   }, input.locked)
-  button('单文件分享', input.share)
+  taskButton('单文件分享', input.share)
   button('资源包', input.package)
+  taskButton('接收资源包', input.receive)
+  taskButton('固定离线图片', input.pin)
+  taskButton('离线工作副本', input.offline)
+  taskButton('整项目图库迁移', input.projectMigration)
   const cancel = button('取消转换', input.cancel)
   cancel.hidden = true
   report(`共 ${refs.length} 处引用`)

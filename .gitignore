@@ -112,3 +112,6 @@ config.private.*
 *.private.json
 picgo.config.json
 .picgo/
+
+# Isolated desktop recovery profiles (never package document snapshots).
+/test/protection-profiles/

@@ -30,7 +30,7 @@ import {
   type FixPlanV2,
 } from './document-diagnostic-fix-v2'
 import type { FixPanelHandlers, FixPanelPreviewState, FixPanelState } from './document-diagnostic-fix-panel'
-import { fixMarkdownHash, type FixContext } from './document-diagnostic-fix-v1'
+import type { FixContext } from './document-diagnostic-fix-v1'
 
 export interface CaptionNameRequest {
   kind: 'code' | 'table'
@@ -43,10 +43,11 @@ export interface DiagnosticFixEnvironment {
   getMarkdown(): string | null
   /** READBACK only — the EXACT text mirror (absent ⇒ `getMarkdown`). */
   getMarkdownExact?(): string | null
+  getSourceVersion?(): string | null
   getDocumentKey(): string | null
   getSnapshot(): DocumentDiagnosticsSnapshot | null
   isLocked(): boolean
-  applyMarkdown(next: string, expectedBefore: string): { ok: boolean; reason?: string }
+  applyMarkdown: import('./document-diagnostic-fix-v2').MarkdownEditPort['applyMarkdown']
   setCaptionName(request: CaptionNameRequest): { ok: boolean; reason?: string }
   /**
    * Ledger-only repair: reconcile the heading ownership records with the LIVE
@@ -85,7 +86,9 @@ interface PreparedRequest {
   inputValue: string
   /** Snapshot identity the user started from (documentKey guard). */
   documentKey: string
-  markdownHashAtOpen: string
+  markdownAtOpen: string
+  revisionAtOpen: number
+  sourceVersion: string | undefined
 }
 
 const REASON_TEXT: Readonly<Record<string, string>> = {
@@ -121,7 +124,7 @@ export class DiagnosticFixController {
       readMarkdown: () => this.env.getMarkdown(),
       readMarkdownExact: () => this.env.getMarkdownExact?.() ?? this.env.getMarkdown(),
       getDocumentKey: () => this.env.getDocumentKey(),
-      applyMarkdown: (next, expectedBefore) => this.env.applyMarkdown(next, expectedBefore),
+      applyMarkdown: (...args) => this.env.applyMarkdown(...args),
     })
   }
 
@@ -160,7 +163,7 @@ export class DiagnosticFixController {
 
   private begin(request: FixRequest): void {
     if (this.busy) return
-    if (this.env.isLocked()) {
+    if (this.isWriteLocked()) {
       this.env.notify('文档已锁定：请先解锁再修复正文。', 'error')
       return
     }
@@ -196,12 +199,19 @@ export class DiagnosticFixController {
       this.env.notify('该诊断暂不支持自动修复，请使用「定位」查看原因。', 'error')
       return
     }
+    const sourceVersion = this.env.getSourceVersion?.()
+    if (sourceVersion === null) {
+      this.env.notify(REASON_TEXT.STALE_SOURCE, 'error')
+      return
+    }
     this.generation++
     this.prepared = {
+      sourceVersion,
       request: effectiveRequest,
       inputValue: '',
       documentKey,
-      markdownHashAtOpen: fixMarkdownHash(markdown),
+      markdownAtOpen: markdown,
+      revisionAtOpen: snapshot.revision,
     }
     if (capability.requiresInput) {
       this.renderInput(capability.requiresInput.label, capability.requiresInput.placeholder, null)
@@ -240,6 +250,19 @@ export class DiagnosticFixController {
     }
   }
 
+  /**
+   * Lock state authorizes every repair side effect, including caption metadata
+   * and ownership-ledger updates. An unavailable or throwing lock authority
+   * cannot prove that the document is editable.
+   */
+  private isWriteLocked(): boolean {
+    try {
+      return this.env.isLocked() !== false
+    } catch {
+      return true
+    }
+  }
+
   private sourceVerified(): boolean {
     try {
       return this.env.isSourceVerified?.() !== false
@@ -249,7 +272,8 @@ export class DiagnosticFixController {
   }
 
   private renderInput(label: string, placeholder: string | undefined, error: string | null): void {
-    const generation = this.generation
+    // A replaced input must not change the value already shown in a preview.
+    const generation = ++this.generation
     const state: FixPanelState = {
       phase: 'input',
       title: '逐项修复',
@@ -277,7 +301,10 @@ export class DiagnosticFixController {
         if (this.prepared) this.prepared.inputValue = trimmed
         this.planAndPreview(true)
       },
-      onCancel: () => this.cancel(),
+      onCancel: () => {
+        if (generation !== this.generation) return
+        this.cancel()
+      },
     })
   }
 
@@ -293,7 +320,7 @@ export class DiagnosticFixController {
       snapshotMarkdown: markdown,
       documentKey,
       snapshot,
-      locked: this.env.isLocked(),
+      locked: this.isWriteLocked(),
       input: field === 'language'
         ? { language: this.prepared?.inputValue ?? '' }
         : { name: this.prepared?.inputValue ?? '' },
@@ -355,13 +382,29 @@ export class DiagnosticFixController {
     previous: DocumentDiagnosticsSnapshot,
     fresh: DocumentDiagnosticsSnapshot,
   ): FixRequest | null {
+    // A refreshed image at the same line (or the only remaining image) is not
+ // authority to move it out of a heading or complete its Markdown syntax.
+    const imageTargets = (snapshot: DocumentDiagnosticsSnapshot) => this.collectDiagnostics(request, snapshot)
+      .filter(d => d.metadata?.blockSourceHash != null || d.metadata?.headingSourceHash != null
+        || d.code === 'FIGURE_UNCLOSED_DESTINATION' || d.code === 'FIGURE_UNCLOSED_ALT')
+    const prior = imageTargets(previous)
+    const current = imageTargets(fresh)
+    if (prior.length !== current.length || prior.some((d, index) => {
+      const next = current[index]
+      return d.code !== next.code || d.id !== next.id
+        || d.metadata?.sourceStart !== next.metadata?.sourceStart || d.metadata?.sourceEnd !== next.metadata?.sourceEnd
+        || d.metadata?.blockSourceHash !== next.metadata?.blockSourceHash
+        || d.metadata?.headingSourceHash !== next.metadata?.headingSourceHash || d.metadata?.rawToken !== next.metadata?.rawToken
+    })) return null
     if (request.kind === 'one') {
       const old = previous.diagnostics.find(d => d.id === request.diagnosticId)
-      if (old == null) return null
+      // A refreshed row cannot inherit a deletion or user input from an old target.
+      if (old == null || describeFixCapability(old.code).capability !== 'AUTO_SAFE') return null
       const match = this.matchFreshDiagnostic(old, fresh.diagnostics)
       return match == null ? null : { kind: 'one', diagnosticId: match.id }
     }
     if (request.kind === 'rule') {
+      if (describeFixCapability(request.code).capability !== 'AUTO_SAFE') return null
       return fresh.diagnostics.some(d => d.code === request.code) ? request : null
     }
     return this.collectDiagnostics(request, fresh).length > 0 ? request : null
@@ -431,9 +474,14 @@ export class DiagnosticFixController {
       this.cancel()
       return
     }
-    if (this.env.isLocked()) {
+    if (this.isWriteLocked()) {
       this.env.notify('文档已锁定：请先解锁再修复正文。', 'error')
       this.cancel()
+      return
+    }
+    if (prepared.sourceVersion !== this.env.getSourceVersion?.() ||
+      (previewRequired && (prepared.markdownAtOpen !== markdown || prepared.revisionAtOpen !== snapshot.revision))) {
+      this.fail('STALE_SOURCE')
       return
     }
     let plans = this.planAll(markdown, snapshot, documentKey)
@@ -533,13 +581,16 @@ export class DiagnosticFixController {
       error,
       sameRule: prepared.request.kind === 'one' ? { count: this.sameRuleCount() } : null,
     }
-    const generation = this.generation
+    const generation = busy ? this.generation : ++this.generation
     this.ui.renderFixPanel(state, {
       onConfirm: () => {
         if (generation !== this.generation || this.busy) return
         void this.confirmAndApply(accepted, captionNames)
       },
-      onCancel: () => this.cancel(),
+      onCancel: () => {
+        if (generation !== this.generation) return
+        this.cancel()
+      },
       onSameRule: () => {
         if (generation !== this.generation || this.busy) return
         this.switchToSameRule()
@@ -565,7 +616,7 @@ export class DiagnosticFixController {
     const code = this.currentCode()
     if (code === '' || this.sameRuleCount() < 2) return
     this.prepared = { ...prepared, request: { kind: 'rule', code } }
-    this.planAndPreview()
+    this.planAndPreview(true)
   }
 
   // ── apply phase ──────────────────────────────────────────────────────────
@@ -590,7 +641,7 @@ export class DiagnosticFixController {
       this.fail('STALE_DOCUMENT')
       return
     }
-    if (this.env.isLocked()) {
+    if (this.isWriteLocked()) {
       this.busy = false
       this.env.notify('文档已锁定：修复已取消。', 'error')
       this.cancel()
@@ -608,6 +659,12 @@ export class DiagnosticFixController {
       && cached.documentKey === documentKey
       && cached.markdown === markdown
       && cached.revision === snapshot.revision
+    // An ordinal can now refer to a different object. Never silently authorize
+    // a replacement plan with the previous object's confirmation.
+    if (!reusable && (showPreview || previewedPlans.some(p => p.capability !== 'AUTO_SAFE'))) {
+      this.fail('STALE_SOURCE')
+      return
+    }
     const plans = reusable ? null : this.planAll(markdown, snapshot, documentKey)
     let accepted: FixPlanV2[]
     if (reusable && cached != null) {
@@ -621,6 +678,11 @@ export class DiagnosticFixController {
       return
     }
     if (showPreview) this.renderPreview(accepted, [], true, null)
+    if (generation !== this.generation || prepared !== this.prepared) return
+    if (prepared.sourceVersion !== this.env.getSourceVersion?.()) {
+      this.fail('STALE_SOURCE')
+      return
+    }
 
     const captionPlans = accepted.filter(p => p.captionName != null)
     const ownershipPlans = accepted.filter(p => p.headingOwnership)
@@ -633,17 +695,24 @@ export class DiagnosticFixController {
     }
 
     if (patchPlans.length > 0) {
-      const { next } = buildFixedMarkdown(markdown, patchPlans)
+      const { next, patches } = buildFixedMarkdown(markdown, patchPlans)
+      const languageOnly = showPreview && patchPlans.every(plan => plan.code === 'CODE_MISSING_LANGUAGE') &&
+        patches.every(p => p.kind === 'insert-language' && p.start === p.end && p.after === prepared.inputValue.trim())
       const result = this.adapter.apply({
         documentKey,
         beforeMarkdown: markdown,
         afterMarkdown: next,
+        fenceLanguages: languageOnly ? patches : undefined,
       })
       if (!result.ok) {
         this.reportApplyFailure(REASON_TEXT[result.reason] ?? '修复未能写回编辑器。', accepted, showPreview)
         return
       }
       sourceApplied = true
+      // The verified transaction itself can synchronously advance the editor revision.
+      const writtenVersion = this.env.getSourceVersion?.()
+      if (writtenVersion === null) { this.cancel(); return }
+      prepared.sourceVersion = writtenVersion
     }
 
     let captionApplied = false
@@ -671,8 +740,8 @@ export class DiagnosticFixController {
     let ownershipApplied = false
     if (ownershipPlans.length > 0) {
       try {
-        const outcome = this.env.repairHeadingOwnership?.()
-        ownershipApplied = outcome !== false
+        ownershipApplied = typeof this.env.repairHeadingOwnership === 'function'
+          && this.env.repairHeadingOwnership() !== false
       } catch {
         ownershipApplied = false
       }
@@ -696,16 +765,18 @@ export class DiagnosticFixController {
       const afterSource = this.env.getSnapshot()
       if (afterSource == null || afterSource.structuralVerified === false) {
         await this.waitFrame()
+        if (!this.isCurrentFinish(generation, documentKey)) return
         this.env.recheck()
       }
     }
     if (captionNames.length > 0) {
       // Caption projection refresh may commit on the next frame.
       await this.waitFrame()
+      if (!this.isCurrentFinish(generation, documentKey)) return
       this.env.recheck()
     }
     if (generation !== this.generation) return
-    this.finish(requestedIds, beforeSnapshot, sourceApplied, 0)
+    this.finish(requestedIds, beforeSnapshot, sourceApplied, 0, generation)
   }
 
   private finish(
@@ -713,16 +784,22 @@ export class DiagnosticFixController {
     beforeSnapshot: DocumentDiagnosticsSnapshot | null,
     sourceApplied: boolean,
     attempt: number,
+    generation: number,
   ): void {
+    const documentKey = beforeSnapshot?.documentKey ?? this.prepared?.documentKey ?? null
+    // A delayed retry belongs to the request that performed the write. A new
+    // request may already be open by the time its timer fires; never let the
+    // old retry recheck or close that newer panel.
+    if (documentKey == null || !this.isCurrentFinish(generation, documentKey)) return
     const after = this.env.getSnapshot()
     // R106/R110 — a NULL/degraded snapshot is NOT a completed check. Retry the
     // authoritative recheck (bounded) instead of leaving the square GRAY.
     if ((after == null || after.structuralVerified === false) && attempt < 2) {
       const schedule = this.env.schedule ?? ((fn: () => void, ms: number) => { setTimeout(fn, ms) })
       schedule(() => {
-        if (!this.prepared) return
+        if (!this.isCurrentFinish(generation, documentKey)) return
         this.env.recheck()
-        this.finish(requestedIds, beforeSnapshot, sourceApplied, attempt + 1)
+        this.finish(requestedIds, beforeSnapshot, sourceApplied, attempt + 1, generation)
       }, 60)
       return
     }
@@ -730,9 +807,9 @@ export class DiagnosticFixController {
     if (outcome.status === 'CHANGED_BUT_PERSISTS' && attempt < 3) {
       const schedule = this.env.schedule ?? ((fn: () => void, ms: number) => { setTimeout(fn, ms) })
       schedule(() => {
-        if (!this.prepared) return
+        if (!this.isCurrentFinish(generation, documentKey)) return
         this.env.recheck()
-        this.finish(requestedIds, beforeSnapshot, sourceApplied, attempt + 1)
+        this.finish(requestedIds, beforeSnapshot, sourceApplied, attempt + 1, generation)
       }, 60)
       return
     }
@@ -744,9 +821,15 @@ export class DiagnosticFixController {
         : report,
       outcome.status === 'VERIFIED_FIXED' ? 'info' : 'error',
     )
-    this.prepared = null
-    this.plannedFor = null
-    this.ui.closeFixPanel()
+    this.cancel()
+  }
+
+  private isCurrentFinish(generation: number, documentKey: string): boolean {
+    if (generation !== this.generation || this.prepared == null) return false
+    if (this.prepared.documentKey === documentKey && this.env.getDocumentKey() === documentKey &&
+      this.prepared.sourceVersion === this.env.getSourceVersion?.()) return true
+    this.cancel()
+    return false
   }
 
   /**
@@ -765,18 +848,14 @@ export class DiagnosticFixController {
       this.renderPreview(accepted, [], false, message)
       return
     }
-    this.prepared = null
-    this.plannedFor = null
-    this.ui.closeFixPanel()
+    this.cancel()
   }
 
   private fail(reason: 'STALE_DOCUMENT' | 'STALE_SOURCE'): void {
     this.busy = false
     const message = REASON_TEXT[reason] ?? '修复失败。'
     this.env.notify(message, 'error')
-    this.prepared = null
-    this.plannedFor = null
-    this.ui.closeFixPanel()
+    this.cancel()
   }
 
   private waitFrame(): Promise<void> {

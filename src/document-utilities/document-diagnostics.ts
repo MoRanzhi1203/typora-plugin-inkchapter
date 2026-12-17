@@ -9,7 +9,7 @@
 import { validateStrictFirstH1Topline } from '../heading-numbering/strict-document-validator'
 import { normalizeResourcePath, normalizeSourceAnchorText } from './document-diagnostic-location'
 // V5.12-R5 §4 — the SOURCE RANGE IDENTITY authority (pure, no DOM).
-import { buildSourceRangeIdentity } from './document-diagnostic-source-occurrence-v512-r5'
+import { buildSourceRangeIdentity, fixMarkdownHash } from './document-diagnostic-source-occurrence-v512-r5'
 // TRAE V4 §3/§4 — the SOURCE-SYNTAX OPENER location kind.
 import type { SourceSyntaxKind } from './document-diagnostic-source-syntax-location-authority'
 // V5.12-R6 §7 — the ONE empty-document predicate (pure, no DOM / no runtime).
@@ -155,10 +155,13 @@ import type { ResolvedDiagnosticProfile } from './document-diagnostic-profile-v1
 /** 0-based source line text (CR stripped) — the source-range `rawText` anchor. */
 function lineTextAt(markdown: string | null, line: number): string {
   if (markdown == null || !Number.isInteger(line) || line < 0) return ''
-  const lines = markdown.split('\n')
-  if (line >= lines.length) return ''
-  const raw = lines[line]
-  return raw.endsWith('\r') ? raw.slice(0, -1) : raw
+  return markdown.split(/\r\n?|\n/)[line] ?? ''
+}
+
+function sourceLineStart(markdown: string, offset: number): number {
+  let start = offset
+  while (start > 0 && markdown[start - 1] !== '\n' && markdown[start - 1] !== '\r') start--
+  return start
 }
 
 /**
@@ -1179,11 +1182,10 @@ export function hasSubstantiveNonHeadingContent(
   canonicalHeadingSourceLines: ReadonlySet<number>,
 ): boolean {
   if (markdown == null) return false
-  const lines = markdown.split('\n')
+  const lines = markdown.split(/\r\n?|\n/)
   let previousLineWasHeading = false
   for (let i = 0; i < lines.length; i++) {
-    const raw = lines[i]
-    const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw
+    const line = lines[i]
     // §7 — blank lines / pure whitespace are never body content.
     if (line.trim() === '') {
       previousLineWasHeading = false
@@ -2358,7 +2360,7 @@ function emitSourceSyntaxIntegrity(  input: DocumentDiagnosticsInput,
     const issues = analyzeFrontMatterBody(fm.body.replace(/^\r?\n/, ''))
     for (const issue of issues) {
       const line = fm.openLine + 1 + issue.bodyLine
-      const rawText = markdown.split('\n')[line] ?? ''
+      const rawText = markdown.split(/\r\n?|\n/)[line] ?? ''
       push(makeDiagnostic(input, 'document', FRONTMATTER_MALFORMED_CODE,
         `Front Matter 格式不规范：${issue.message}`, {
         detail: issue.message,
@@ -2958,9 +2960,9 @@ export function computeDocumentDiagnostics(
                 ...(hasLine
                   ? {
                       numberingLine: (lineNo as number) + 1,
-                      numberingBefore: input.markdown.split(/\r?\n/)[lineNo as number] ?? '',
+                      numberingBefore: input.markdown.split(/\r\n?|\n/)[lineNo as number] ?? '',
                       numberingAfter: stripHeadingManualNumberPrefix(
-                        input.markdown.split(/\r?\n/)[lineNo as number] ?? '',
+                        input.markdown.split(/\r\n?|\n/)[lineNo as number] ?? '',
                       ),
                     }
                   : {}),
@@ -3383,6 +3385,7 @@ export function computeDocumentDiagnostics(
           resourceKind: 'image',
           issueCode: FIGURE_IN_HEADING_CODE,
           headingLevel: entry.level,
+ headingSourceHash: fixMarkdownHash(rawHeading),
           imageCount: entry.images.length,
           emptySourceCount,
           headingText: entry.textWithoutImages,
@@ -3432,7 +3435,7 @@ export function computeDocumentDiagnostics(
   const figureSyntaxLineIndexes = new Set(figureSyntaxIssues.map(issue => issue.startLine))
   for (const issue of figureSyntaxIssues) {
     if (headingLineIndexes.has(issue.startLine)) continue
-    const lineStart = (structureSourceText ?? '').lastIndexOf('\n', issue.start - 1) + 1
+    const lineStart = sourceLineStart(structureSourceText ?? '', issue.start)
     push(
       makeDiagnostic(input, 'figure', issue.code, issue.title, {
         detail: issue.detail,
@@ -3495,6 +3498,7 @@ export function computeDocumentDiagnostics(
           resourceKind: 'image',
           issueCode: FIGURE_SYNTAX_IN_HEADING_CODE,
           headingLevel: entry.level,
+ headingSourceHash: fixMarkdownHash(rawHeading),
           syntaxCount: entry.syntaxFragments.length,
           headingText: entry.textWithoutSyntax,
           owningBlockIdentity: `src-block:${entry.lineIndex}`,
@@ -3539,6 +3543,7 @@ export function computeDocumentDiagnostics(
   const allImageTokens = structureSourceText != null ? scanSourceImageTokens(structureSourceText) : []
   for (const token of allImageTokens) {
     if (!token.emptyDestination) continue
+    const column = token.tokenStart - sourceLineStart(structureSourceText ?? '', token.tokenStart)
     push(
       makeDiagnostic(input, 'figure', FIGURE_EMPTY_SOURCE_CODE, '图片路径为空', {
         detail: `图片语法「${token.rawToken}」没有目标路径，无法显示图片。请补充图片路径，或点击「处理」明确删除空图片占位符（一键修复不会自动删除）。`,
@@ -3554,10 +3559,9 @@ export function computeDocumentDiagnostics(
         location: {
           kind: 'source-range',
           startLine: token.lineIndex,
-          startColumn: token.tokenStart - (structureSourceText ?? '').lastIndexOf('\n', token.tokenStart - 1) - 1,
+          startColumn: column,
           endLine: token.lineIndex,
-          endColumn: token.tokenStart - (structureSourceText ?? '').lastIndexOf('\n', token.tokenStart - 1) - 1
-            + token.rawToken.length,
+          endColumn: column + token.rawToken.length,
           sourceStart: token.tokenStart,
           sourceEnd: token.tokenEnd,
           sourceFingerprint: `empty-source:${token.tokenStart}`,
@@ -3598,6 +3602,7 @@ export function computeDocumentDiagnostics(
           issueCode: issue.code,
           owningBlockIdentity: block.owningBlockIdentity,
           sourceBlockIdentity: block.owningBlockIdentity,
+          blockSourceHash: fixMarkdownHash(block.rawText),
           sourceBlockOrdinal: blockOrdinal,
           containerKind: block.containerKind,
           rawObjectCount: block.imageOccurrenceCount,
@@ -3718,7 +3723,7 @@ export function computeDocumentDiagnostics(
     // code block with a caption. Suppress the generic CODE_EMPTY_BLOCK only for
     // that provable overlap; a whitespace-only block (CB009 cannot fire) still
     // gets the generic hint.
-    const structureLines = structureSourceText.split('\n')
+    const structureLines = structureSourceText.split(/\r\n?|\n/)
     const isExactlyEmptyCodeBlock = (span: SourceBlockSpan): boolean => {
       for (let i = span.startLine + 1; i < span.endLine; i++) {
         if ((structureLines[i] ?? '').replace(/\r$/, '') !== '') return false
@@ -4298,9 +4303,14 @@ export function computeDocumentDiagnostics(
       )
     }
     if ((c.language ?? '').trim() === '') {
+      const liveCode = readFenceSourceFromElement(c.element)
       push(
         makeDiagnostic(input, 'code', 'CODE_MISSING_LANGUAGE', '代码块缺少语言标识', {
           detail: '未指定代码语言（如 python / ts）。',
+          metadata: {
+            renderedFenceCount: input.codes.length,
+            ...(liveCode == null ? {} : { renderedCodeSignature: codeContentSignature(liveCode) }),
+          },
           element: c.element,
           targetIdentity: c.targetIdentity ? `${c.targetIdentity}:lang` : undefined,
           kind: 'object',
@@ -4320,19 +4330,21 @@ export function computeDocumentDiagnostics(
   // identity the `CODE_MISSING_*` rules use. No second numbering scheme.
   if (input.markdown != null && input.codes.length > 0) {
     const fences = parseFencedCodeBlocks(input.markdown)
-    const aligned = Math.min(fences.length, input.codes.length)
-    for (let i = 0; i < aligned; i++) {
+    // A missing rendered fence shifts every later ordinal. Never lint another block's text.
+    const aligned = fences.length === input.codes.length
+    for (let i = 0; i < input.codes.length; i++) {
       const c = input.codes[i]
       if (!c.targetIdentity) continue
-      const fence = fences[i]
+      const fence = aligned ? fences[i] : undefined
       // SOURCE AUTHORITY: the live CodeMirror document model wins. Some
       // environments serialize a fence's PRE text (line-number gutter + the
       // in-fence language bar) instead of the code model; analyzing that string
       // would create false positives. `getValue()` is the SAME source the copy
       // action uses, so diagnostics and copying always agree.
       const cmText = readFenceSourceFromElement(c.element)
-      const text = cmText ?? fence.text
-      const language = (c.language ?? '').trim() || fence.info
+      const text = cmText ?? fence?.text
+      if (text == null) continue
+      const language = (c.language ?? '').trim() || fence?.info || ''
       const findings = analyzeCodeBlockV4({
         text,
         language,
@@ -4340,7 +4352,7 @@ export function computeDocumentDiagnostics(
         // CodeMirror-normalized LF value; `fence.rawText` preserves \r so a
         // genuinely mixed CRLF/LF block can be detected. CB008/CB010 stay
         // opt-in and are never enabled here (see registry defaultEnabled).
-        options: { captionPresent: (c.name ?? '').trim() !== '', rawText: fence.rawText ?? null },
+        options: { captionPresent: (c.name ?? '').trim() !== '', rawText: fence?.text === text ? fence.rawText ?? null : null },
       })
       for (const finding of findings) {
         push(
@@ -4354,7 +4366,7 @@ export function computeDocumentDiagnostics(
             kind: 'object',
             metadata: {
               ruleId: finding.ruleId,
-              language: fence.info,
+              language: fence?.info ?? language,
               startLine: finding.startLine,
               startColumn: finding.startColumn,
               endLine: finding.endLine,
@@ -4621,7 +4633,7 @@ function stampSourceLineFallbacks(
     const identity = typeof heading.stableIdentity === 'string' ? heading.stableIdentity.trim() : ''
     if (identity !== '') headingIndexByIdentity.set(identity, index)
   })
-  const lineCount = markdown.split('\n').length
+  const lineCount = markdown.split(/\r\n?|\n/).length
   const elementLine = (el: HTMLElement | null): number | null => {
     let node: HTMLElement | null = el
     while (node != null) {

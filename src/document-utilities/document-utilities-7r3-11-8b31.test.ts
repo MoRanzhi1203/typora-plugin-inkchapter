@@ -16,7 +16,7 @@ import {
   DocumentUtilityOverlayHost,
   evaluateNavigatorPlacement,
 } from './document-utility-overlay-host'
-import type { DocumentDiagnosticsProviders } from './document-diagnostics-authority'
+import { fakeProviders } from '../../test/fixtures/diagnostic-providers'
 import type { DocumentUtilitiesContext } from './document-utilities-context'
 
 function fakeContext(): DocumentUtilitiesContext {
@@ -34,19 +34,6 @@ function fakeContext(): DocumentUtilitiesContext {
   }
 }
 
-function fakeProviders(): DocumentDiagnosticsProviders {
-  return {
-    getFormulaVisibleTagTokens: () => [],
-    getFigureName: () => null,
-    getTableName: () => null,
-    getCodeName: () => null,
-    getCodeLanguage: () => null,
-    resolveImageLocalPath: () => ({ localPath: null }),
-    isLinkTargetMissing: () => false,
-    getHeadingIdentity: () => null,
-    parseLocalLinkTargets: () => [],
-  }
-}
 
 const VIEWPORT = 1920
 
@@ -125,6 +112,12 @@ beforeEach(() => {
 // ── RO-AUDIT: ResizeObserver causal classification ────────────────────
 
 describe('RO-AUDIT-1/2/3/4 feedback causal classification', () => {
+  // A browser delivers every callback queued for this frame together. Callbacks
+  // scheduled while flushing (e.g. deferred shell observation) run next frame.
+  function frame(): void {
+    for (const run of rafQueue.splice(0)) run()
+  }
+
   function capturedRaf(): void {
     vi.stubGlobal('requestAnimationFrame', ((cb: FrameRequestCallback) => {
       rafQueue.push(() => cb(0))
@@ -136,7 +129,8 @@ describe('RO-AUDIT-1/2/3/4 feedback causal classification', () => {
     capturedRaf()
     const { shell } = makeShell()
     const h = mountHost()
-    rafQueue.shift()?.() // flush mount geometry → write1
+    frame() // first geometry write
+    frame() // start observing the settled shell
     expect(h.getGeometryCounters().writeCount).toBe(1)
     // The shell transiently changes (whatever source) and the RO observes it
     // right after a utility write with no external resize.
@@ -147,7 +141,7 @@ describe('RO-AUDIT-1/2/3/4 feedback causal classification', () => {
     // The shell settles back to the value write1 already encoded → geometry noop.
     rect.width = 1150
     rect.right = 1400
-    rafQueue.shift()?.() // flush → NOOP → echo terminates the causal token
+    frame() // flush → NOOP → echo terminates the causal token
     const g = h.getGeometryCounters()
     expect(g.feedbackLoopSuspectCount).toBe(1)
     expect(g.utilityResizeEchoCount).toBe(1)
@@ -156,7 +150,7 @@ describe('RO-AUDIT-1/2/3/4 feedback causal classification', () => {
     rect.width = 1350
     rect.right = 1550
     window.dispatchEvent(new Event('resize')) // schedules a real geometry write
-    rafQueue.shift()?.()
+    frame()
     expect(h.getGeometryCounters().feedbackLoopConfirmedCount).toBe(0)
     h.dispose()
   })
@@ -165,12 +159,13 @@ describe('RO-AUDIT-1/2/3/4 feedback causal classification', () => {
     capturedRaf()
     const { shell } = makeShell()
     const h = mountHost()
-    rafQueue.shift()?.() // write1
+    frame() // first geometry write
+    frame() // start observing the settled shell
     const rect = shell.getBoundingClientRect() as unknown as { width: number; right: number }
     rect.width = 1250
     rect.right = 1500
     roCallback!([], undefined as never) // observes the change after write1
-    rafQueue.shift()?.() // write2 (geometry changed) completes the loop token
+    frame() // write2 (geometry changed) completes the loop token
     const g = h.getGeometryCounters()
     expect(g.writeCount).toBe(2)
     expect(g.feedbackLoopConfirmedCount).toBe(1)
@@ -181,14 +176,15 @@ describe('RO-AUDIT-1/2/3/4 feedback causal classification', () => {
     capturedRaf()
     const { shell } = makeShell()
     const h = mountHost()
-    rafQueue.shift()?.() // write1
+    frame() // first geometry write
+    frame() // start observing the settled shell
     window.dispatchEvent(new Event('resize')) // externalResizeEpoch++ + schedule
     const rect = shell.getBoundingClientRect() as unknown as { width: number; right: number }
     rect.width = 1250
     rect.right = 1500
-    rafQueue.shift()?.() // flush resize-scheduled geometry → write2
+    frame() // flush resize-scheduled geometry → write2
     roCallback!([], undefined as never) // externalRecent=true → never sets the flag
-    rafQueue.shift()?.() // flush callback-scheduled geometry
+    frame() // flush callback-scheduled geometry
     const g = h.getGeometryCounters()
     expect(g.feedbackLoopConfirmedCount).toBe(0)
     expect(g.mixedCorrelationCount).toBeGreaterThanOrEqual(1)
@@ -200,14 +196,15 @@ describe('RO-AUDIT-1/2/3/4 feedback causal classification', () => {
     const { shell } = makeShell()
     // Echo sequence → confirmed stays 0.
     const echoHost = mountHost()
-    rafQueue.shift()?.() // write1
+    frame() // first geometry write
+    frame() // start observing the settled shell
     const rect = shell.getBoundingClientRect() as unknown as { width: number; right: number }
     rect.width = 1250
     rect.right = 1500
     roCallback!([], undefined as never)
     rect.width = 1150
     rect.right = 1400
-    rafQueue.shift()?.() // noop → echo terminates
+    frame() // noop → echo terminates
     expect(echoHost.getGeometryCounters().feedbackLoopConfirmedCount).toBe(0)
     expect(echoHost.getGeometryCounters().utilityResizeEchoCount).toBe(1)
     echoHost.dispose()
@@ -233,14 +230,15 @@ describe('RO-AUDIT-1/2/3/4 feedback causal classification', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     makeShell()
     const loopHost = mountHost()
-    rafQueue.shift()?.() // write1
+    frame() // first geometry write
+    frame() // start observing the settled shell
     const shellEl = document.querySelector('#write')!.parentElement as HTMLElement
     Object.defineProperty(shellEl, 'getBoundingClientRect', {
       configurable: true,
       value: () => ({ left: 250, top: 100, right: 1500, bottom: 900, width: 1300, height: 800 }),
     })
     roCallback!([], undefined as never) // observes the shell changed after write1
-    rafQueue.shift()?.() // write2 completes the causal token → confirmed++
+    frame() // write2 completes the causal token → confirmed++
     expect(loopHost.getGeometryCounters().feedbackLoopConfirmedCount).toBe(1)
     loopHost.dispose()
   })

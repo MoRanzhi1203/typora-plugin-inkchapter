@@ -17,12 +17,12 @@ import {
   WORKSPACE_WIDTH_STATE_ATTR,
 } from './document-workspace-width-guard'
 import { DocumentUtilityOverlayHost } from './document-utility-overlay-host'
-import type { DocumentDiagnosticsProviders } from './document-diagnostics-authority'
+import { fakeProviders } from '../../test/fixtures/diagnostic-providers'
 import type { DocumentUtilitiesContext } from './document-utilities-context'
-import { emitRuntimeAudit } from '../runtime/forensic-log-sink'
+import { emitRuntimeAudit } from '../core/forensic-log-sink'
 
-vi.mock('../runtime/forensic-log-sink', async (importOriginal) => {
-  const mod = await importOriginal<typeof import('../runtime/forensic-log-sink')>()
+vi.mock('../core/forensic-log-sink', async (importOriginal) => {
+  const mod = await importOriginal<typeof import('../core/forensic-log-sink')>()
   return { ...mod, emitRuntimeAudit: vi.fn(mod.emitRuntimeAudit) }
 })
 
@@ -64,19 +64,6 @@ function fakeCtx(): DocumentUtilitiesContext {
   }
 }
 
-function fakeProviders(): DocumentDiagnosticsProviders {
-  return {
-    getFormulaVisibleTagTokens: () => [],
-    getFigureName: () => null,
-    getTableName: () => null,
-    getCodeName: () => null,
-    getCodeLanguage: () => null,
-    resolveImageLocalPath: () => ({ localPath: null }),
-    isLinkTargetMissing: () => false,
-    getHeadingIdentity: () => null,
-    parseLocalLinkTargets: () => [],
-  }
-}
 
 describe('resolveWorkspaceWidthState — pure state model', () => {
   it('BASIC_MIN: requested=300, min=520 → MIN_WIDTH_GUARD, effective >= 520', () => {

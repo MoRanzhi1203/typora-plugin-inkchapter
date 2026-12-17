@@ -64,6 +64,18 @@ describe('UI-SETTINGS — resolveUiSettings', () => {
     expect(r.emptyWorkspaceCreate).toBe(true)
   })
 
+  it('ignores obsolete M13 modes, thresholds and state without losing valid settings', () => {
+    const legacy = {
+      codeBlockPreviewLines: 5, codeBlockAutoExpandOnEdit: false, bodyTocVisible: false,
+      codeBlockFoldMode: 'summary', contentBlockFoldMode: 'preview',
+      contentBlockFoldModes: { code: 'summary', image: 'preview', formula: 'summary' },
+      contentBlockFoldThresholds: { minCodeLines: 1 }, foldedRegions: ['old'],
+    } as const
+    expect(resolveUiSettings(legacy)).toEqual(resolveUiSettings({
+      codeBlockPreviewLines: 5, codeBlockAutoExpandOnEdit: false, bodyTocVisible: false,
+    }))
+  })
+
   it('non-boolean values fall back to defaults', () => {
     const r = resolveUiSettings({ fileTreeLocateFlash: 'yes' as never, emptyWorkspaceCreate: 1 as never })
     expect(r.fileTreeLocateFlash).toBe(true)

@@ -8,18 +8,14 @@
  */
 
 import * as fs from 'fs/promises'
-import { constants } from 'fs'
+import { createHash } from 'crypto'
+import { checkMigrationFile, copyMigrationFile, migrationPathExists } from './image-path-migration'
 import { applySourcePatches } from '../infrastructure/document-source-transaction'
 import * as path from 'path'
 import { deflateRawSync } from 'zlib'
-import {
-  parseMarkdownImageReferences,
-  type MarkdownImageReference,
-} from './image-asset-model'
-import { buildImageDestination } from '../heading-numbering/image-path-codec'
+import type { MarkdownImageReference, ProjectImageManifest, ProjectManifestAssetEntry } from './image-asset-model'
+import { relocatedImageDestination } from './image-path-codec'
 import { scanProjectImages } from './image-project-scan'
-import { sha256File } from './image-asset-index'
-import type { ProjectImageManifest, ProjectManifestAssetEntry } from './image-asset-model'
 
 export const SHARE_MANIFEST_FILENAME = 'inkchapter-images.json'
 
@@ -35,7 +31,7 @@ export interface SharePackageOptions {
   /** 目标文件名覆盖；默认保留原文件名。 */
   documentName?: string
   /** Interactive exports must match the saved editor snapshot and remain in the same document. */
-  snapshot?: { markdown: string; current: () => boolean }
+  snapshot?: { markdown: string; current: () => boolean; revalidatePolicy?: () => Promise<boolean> }
   now?: Date
 }
 
@@ -182,12 +178,11 @@ export async function exportSharePackage(options: SharePackageOptions): Promise<
   const problems: string[] = []
   const warnings: string[] = []
   const projectRoot = path.resolve(options.projectRoot)
-  const assetRoot = path.resolve(options.assetRoot)
   const documentPath = path.resolve(options.documentPath)
   const outDir = path.resolve(options.outDir)
   const localize = options.localizeReferences !== false
 
-  const scan = await scanProjectImages({ projectRoot, assetRoot })
+  const scan = await scanProjectImages({ projectRoot: options.projectRoot, assetRoot: options.assetRoot })
   const document = scan.documents.find(item => path.resolve(item.absolutePath) === documentPath)
   if (!document || (options.snapshot && (document.content !== options.snapshot.markdown || !options.snapshot.current()))) {
     return {
@@ -199,11 +194,13 @@ export async function exportSharePackage(options: SharePackageOptions): Promise<
       assetsCopied: 0,
       referencesRewritten: 0,
       warnings,
-      problems: [document ? 'STALE_OR_UNSAVED_DOCUMENT' : 'DOCUMENT_NOT_IN_PROJECT'],
+      problems: [document ? 'STALE_OR_UNSAVED_DOCUMENT' : scan.problems.includes(
+        'DOCUMENT_ENCODING_UNSUPPORTED:' + path.relative(projectRoot, documentPath).split(path.sep).join('/'),
+      ) ? 'DOCUMENT_ENCODING_UNSUPPORTED' : 'DOCUMENT_NOT_IN_PROJECT'],
     }
   }
 
-  const references = parseMarkdownImageReferences(document.content, documentPath)
+  const references = document.references
   const assetByAbsolute = new Map(scan.assets.map(asset => [path.resolve(asset.absolutePath).toLowerCase(), asset]))
   const referencePlans: DocumentReferencePlan[] = []
   const manifestEntries: ProjectManifestAssetEntry[] = []
@@ -229,7 +226,7 @@ export async function exportSharePackage(options: SharePackageOptions): Promise<
         reference,
         projectRelativePath: asset.relativePath,
         packageRelativePath,
-        newDestination: buildImageDestination(packageRelativePath),
+        newDestination: relocatedImageDestination(document.content,reference,packageRelativePath),
       })
     }
     if (!copied.has(packageRelativePath)) {
@@ -253,36 +250,49 @@ export async function exportSharePackage(options: SharePackageOptions): Promise<
     assets: manifestEntries,
   }
 
+  let stage: string | undefined
+  const owned = new Map<string,string>()
+  const write = async (file:string, data:string | Uint8Array) => {
+    await fs.writeFile(file,data,{flag:'wx'})
+    owned.set(file,createHash('sha256').update(data).digest('hex'))
+  }
+  const checkSnapshot = async () => {
+    const snapshot = options.snapshot
+    if (snapshot && (!snapshot.current() || (snapshot.revalidatePolicy && !await snapshot.revalidatePolicy()))) {
+      throw Error('STALE_OR_UNSAVED_DOCUMENT')
+    }
+    await checkMigrationFile(documentPath, document.sha256, 'STALE_OR_UNSAVED_DOCUMENT')
+    if (snapshot && !snapshot.current()) throw Error('STALE_OR_UNSAVED_DOCUMENT')
+  }
   try {
     if (!documentName || path.basename(documentName) !== documentName || /[\\/:]/.test(documentName)
       || !/\.md$/i.test(documentName)) throw Error('INVALID_DOCUMENT_NAME')
-    if (options.snapshot && (warnings.length || scan.truncated || !scan.ok)) throw Error('INCOMPLETE_ASSET_SCAN')
+    if (scan.truncated || !scan.ok || ((localize || options.snapshot) && warnings.length) ||
+        (localize && references.some(ref => ref.resolved.kind === 'unsupported'))) throw Error('INCOMPLETE_ASSET_SCAN')
     const outputContent = localize ? applyRewrites(document.content, referencePlans) : document.content
     const outputDocumentPath = path.join(outDir, documentName)
+    await checkSnapshot()
+    if (await migrationPathExists(outDir,true)) throw Error('TARGET_EXISTS')
     await fs.mkdir(path.dirname(outDir), { recursive: true })
-    await fs.mkdir(outDir)
+    stage = await fs.mkdtemp(path.join(path.dirname(outDir),'.inkchapter-share-'))
 
     for (const relativePath of copied) {
       const source = path.join(projectRoot, relativePath)
-      const target = path.join(outDir, relativePath)
-      const relative = path.relative(outDir, target)
+      const target = path.join(stage, relativePath)
+      const relative = path.relative(stage, target)
       if (!relative || path.isAbsolute(relative) || relative.split(path.sep)[0] === '..') throw Error('INVALID_PACKAGE_PATH')
-      await fs.mkdir(path.dirname(target), { recursive: true })
-      await fs.copyFile(source, target, constants.COPYFILE_EXCL)
-      const sourceDigest = await sha256File(source)
-      const targetDigest = await sha256File(target)
-      if (sourceDigest.sha256 !== targetDigest.sha256 || sourceDigest.sha256 !== assetByAbsolute.get(path.resolve(source).toLowerCase())?.sha256) {
-        throw Error(`COPY_VERIFY_FAILED:${relativePath}`)
-      }
+      if (options.snapshot && !options.snapshot.current()) throw Error('STALE_OR_UNSAVED_DOCUMENT')
+      const asset = assetByAbsolute.get(path.resolve(source).toLowerCase())
+      if (!asset) throw Error('UNKNOWN_ASSET')
+      await copyMigrationFile(source,target,asset.sha256)
+      owned.set(target,asset.sha256)
       assetsCopied++
     }
 
     const manifestPath = path.join(outDir, SHARE_MANIFEST_FILENAME)
-    if (options.snapshot && (!options.snapshot.current() || await fs.readFile(documentPath, 'utf8') !== document.content)) {
-      throw Error('STALE_OR_UNSAVED_DOCUMENT')
-    }
-    await fs.writeFile(manifestPath, JSON.stringify(manifest, null, 2), { flag: 'wx' })
-    await fs.writeFile(outputDocumentPath, outputContent, { flag: 'wx' })
+    await checkSnapshot()
+    await write(path.join(stage,SHARE_MANIFEST_FILENAME),JSON.stringify(manifest,null,2))
+    await write(path.join(stage,documentName),outputContent)
 
     let zipPath: string | null = null
     if (options.zip) {
@@ -294,12 +304,20 @@ export async function exportSharePackage(options: SharePackageOptions): Promise<
       for (const relativePath of copied) {
         entries.push({
           name: relativePath,
-          data: new Uint8Array(await fs.readFile(path.join(outDir, relativePath))),
+          data: new Uint8Array(await fs.readFile(path.join(stage, relativePath))),
         })
       }
       zipPath = path.join(outDir, `${path.basename(documentName).replace(/\.md$/i, '')}.zip`)
-      await fs.writeFile(zipPath, createZipArchive(entries), { flag: 'wx' })
+      await write(path.join(stage,path.basename(zipPath)),createZipArchive(entries))
     }
+    for (const [file,digest] of owned) await checkMigrationFile(file,digest,'PACKAGE_CHANGED')
+    for (const entry of manifestEntries) {
+      await checkMigrationFile(path.join(projectRoot, entry.projectRelativePath), entry.sha256, 'SOURCE_IMAGE_CHANGED')
+    }
+    if (await migrationPathExists(outDir,true)) throw Error('TARGET_EXISTS')
+    await checkSnapshot()
+    await fs.rename(stage,outDir)
+    stage = undefined
 
     return {
       ok: problems.length === 0,
@@ -313,6 +331,17 @@ export async function exportSharePackage(options: SharePackageOptions): Promise<
       problems,
     }
   } catch (error) {
+    if (stage) {
+      // Remove only unchanged files created here; rmdir never removes unexpected entries.
+      const dirs = new Set([stage])
+      for (const [file,digest] of owned) {
+        for (let dir=path.dirname(file);dir!==stage && dir.startsWith(stage+path.sep);dir=path.dirname(dir)) dirs.add(dir)
+        try { await checkMigrationFile(file,digest,'PACKAGE_CHANGED'); await fs.unlink(file) } catch { /* preserve conflicts */ }
+      }
+      for (const dir of [...dirs].sort((a,b)=>b.length-a.length)) {
+        try { if (await migrationPathExists(dir,true)) await fs.rmdir(dir) } catch { /* preserve conflicts */ }
+      }
+    }
     return {
       ok: false,
       packageDir: outDir,

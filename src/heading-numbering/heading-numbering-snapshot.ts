@@ -23,7 +23,7 @@ import { resolveHeadingStructure } from './heading-structure'
 import { computeSemanticHeadingNumbers, resolveSemanticStartAt, resolvePhysicalStartAt, computePhysicalHeadingPaths } from './semantic-heading-numbering'
 import type { HeadingStructureMode, SemanticHeadingNumberState } from './semantic-heading-types'
 import { computeHeadingSemanticFingerprint } from './numbering-fast-path'
-import { emitRuntimeAudit } from '../runtime/forensic-log-sink'
+import { emitRuntimeAudit } from '../core/forensic-log-sink'
 import { forensicVerboseEnabled } from './document-open-perf'
 import {
   incHeadingSemanticPerf,
@@ -117,9 +117,16 @@ export class HeadingNumberingAuthority {
       key,
     )
     const fingerprint = computeHeadingSemanticFingerprint(candidate)
-    const unchanged = this.currentSnapshot !== null
+    const current = this.currentSnapshot
+    // A preset or depth change can change visible labels without changing ordinals.
+    const unchanged = current !== null
       && this.currentDocumentKey === key
       && this.lastCommittedSemanticFingerprint === fingerprint
+      && current.physical.length === candidate.physical.length
+      && current.physical.every((old, i) => {
+        const next = candidate.physical[i]
+        return old.key === next.key && old.label === next.label && old.labelGap === next.labelGap
+      })
 
     if (unchanged) {
       // Phase 7R.3.8-E: semantic NO-OP — do NOT advance the revision, do NOT
@@ -127,7 +134,7 @@ export class HeadingNumberingAuthority {
       // caller may still perform renderer-local repair via the returned
       // snapshot's physical labels.
       incHeadingSemanticPerf('semanticCommitUnchangedCount')
-      return this.currentSnapshot as HeadingNumberingSnapshot
+      return current
     }
 
     this.revision++

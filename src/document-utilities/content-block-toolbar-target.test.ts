@@ -7,7 +7,6 @@ import {
   CODE_BLOCK_SELECTOR,
   contentBlockKey,
   countCodeLines,
-  foldSummary,
   resolveContentBlockTarget,
   resolveContentBlockTargetFromElement,
 } from './content-block-toolbar-target'
@@ -85,6 +84,13 @@ describe('CONTENT-TOOLBAR-TARGET image', () => {
   })
 })
 
+describe('native table and formula targets', () => {
+  it('leaves table cells and MathJax to the host', () => {
+    const root = setupWrite('<table><tr><td>cell</td></tr></table><div class="md-math-block"><mjx-container>x</mjx-container></div>')
+    for (const el of root.querySelectorAll('td,mjx-container')) expect(resolveContentBlockTarget(el, root)).toBeNull()
+  })
+})
+
 describe('CONTENT-TOOLBAR-TARGET identity ladder', () => {
   it('prefers cid, then data-line, then ordinal+signature', () => {
     const write = setupWrite(
@@ -112,9 +118,5 @@ describe('CONTENT-TOOLBAR-TARGET code summary', () => {
     expect(countCodeLines('a')).toBe(1)
     expect(countCodeLines('a\nb')).toBe(2)
     expect(countCodeLines('a\n')).toBe(2)
-  })
-
-  it('formats the folded placeholder', () => {
-    expect(foldSummary(12)).toBe('已折叠 · 12 行')
   })
 })

@@ -19,6 +19,8 @@
 
 import type { HeadingLevel, MaxHeadingLevel } from './heading-types'
 import * as logger from '../core/logger'
+import { editSourceLines } from '../infrastructure/document-source-transaction'
+import type { DocumentBinding } from '../infrastructure/document-binding'
 
 // ── Public API ────────────────────────────────────────────────────────
 
@@ -229,6 +231,10 @@ function detectHtmlBlockStart(line: string): { terminator: string; inlineClosed:
 export interface EnforcerCallbacks {
   /** Get current effective max level. */
   getEffectiveMaxLevel: () => HeadingLevel
+  /** Stable document/workspace generation token used to cancel delayed cross-document writes. */
+  getDocumentEpoch?: () => string | number
+  getDocumentBinding?: () => DocumentBinding
+  getSourceRevision?: () => number
   /** Get raw markdown content. */
   getMarkdown: () => string
   /** Replace editor content with undo support. */
@@ -267,130 +273,94 @@ export class HeadingLevelRangeEnforcer {
 
   // ── Post-hoc DOM correction ──────────────────────────────────────
 
-  /**
-   * Called after DOM mutations that might have created out-of-range headings.
-   * Scans h5/h6 elements in the editor and reverts them to escaped text.
-   *
-   * This covers:
-   * - Typora native Ctrl+5 / Ctrl+6 shortcuts
-   * - Typora heading menu selection
-   * - Command panel heading conversion
-   */
-  enforceAfterMutation(): void {
-    const maxLevel = this.callbacks.getEffectiveMaxLevel()
-    if (maxLevel >= 6) return // no restriction
-
-    // Schedule: deduplicate rapid mutations
-    if (this.debounceTimer) clearTimeout(this.debounceTimer)
-    this.debounceTimer = setTimeout(() => {
-      this.debounceTimer = null
-      this.doEnforceAfterMutation(maxLevel)
-    }, 80)
+  /** The observer needs the pre-edit mirror even if a limit is enabled after binding. */
+  captureSource(observing = false): string | null {
+    try {
+      if (!observing && this.callbacks.getEffectiveMaxLevel() >= 6) return null
+      return this.callbacks.getMarkdown() ?? null
+    } catch { return null }
   }
 
-  private doEnforceAfterMutation(maxLevel: number): void {
-    const write = document.getElementById('write')
-    if (!write) return
+  enforceAfterMutation(before: string | null, added: readonly HTMLElement[]): void {
+    if (!added.length) return
+    this.scheduleCorrection(before, added)
+  }
 
-    const outOfRange = write.querySelectorAll<HTMLHeadingElement>(
-      Array.from({ length: 6 - maxLevel }, (_, i) => `h${maxLevel + i + 1}`).join(', '),
-    )
-    if (outOfRange.length === 0) return
+  enforceAfterPaste(before: string | null): void {
+    this.scheduleCorrection(before, null)
+  }
 
-    // Collect blocked levels for notice
-    const blockedLevels = new Set<number>()
-    for (let i = 0; i < outOfRange.length; i++) {
-      blockedLevels.add(parseInt(outOfRange[i].tagName.charAt(1), 10))
-    }
+  private scheduleCorrection(before: string | null, added: readonly HTMLElement[] | null): void {
+    if (this.debounceTimer) clearTimeout(this.debounceTimer)
+    this.debounceTimer = null
+    if (before == null) return
+    const stillCurrent = this.captureTarget()
+    const after = this.captureSource()
+    if (after == null || after === before || !stillCurrent()) return
+    this.debounceTimer = setTimeout(() => {
+      this.debounceTimer = null
+      if (!stillCurrent() || this.captureSource() !== after) return
+      const max = this.callbacks.getEffectiveMaxLevel()
+      const corrected = this.correctBlockedHeadings(before, after, max, added)
+      if (!corrected) return
+      this.callbacks.showNotice(`${added ? '新建标题中' : '粘贴内容中'}有 ${corrected} 个标题超出 H1–H${max}，已作为普通文本保留。`)
+    }, added ? 80 : 100)
+  }
 
-    // Show notice once per level per session
-    let noticeShown = false
-    for (const lv of blockedLevels) {
-      if (!this.noticedLevelsThisSession.has(lv)) {
-        this.callbacks.showNotice(this.getBlockedNotice(lv as HeadingLevel))
-        this.noticedLevelsThisSession.add(lv)
-        noticeShown = true
+  /** Capture the document before the host processes a paste, and its revision
+   * only afterwards: the paste itself is expected to change the revision. */
+  captureTarget(includeRevision = true): () => boolean {
+    const { getDocumentBinding, getDocumentEpoch, getSourceRevision } = this.callbacks
+    try {
+      const binding = getDocumentBinding?.()
+      const epoch = getDocumentEpoch?.()
+      const revision = includeRevision ? getSourceRevision?.() : undefined
+      if ((getDocumentBinding && (!binding?.editorPath || binding.mismatch)) ||
+          (getDocumentEpoch && epoch == null) ||
+          (includeRevision && getSourceRevision && revision == null)) return () => false
+      const editorPath = binding?.editorPath
+      return () => {
+        try {
+          const current = getDocumentBinding?.()
+          return !current?.mismatch && current?.editorPath === editorPath && getDocumentEpoch?.() === epoch
+            && (!includeRevision || getSourceRevision?.() === revision)
+        } catch { return false }
       }
-    }
-
-    // Revert via markdown manipulation: replace heading lines with escaped text
-    const md = this.callbacks.getMarkdown()
-    const lines = md.split('\n')
-    const protectedMask = computeProtectedLineMask(lines)
-    let modified = false
-
-    for (let i = 0; i < lines.length; i++) {
-      if (protectedMask[i]) continue
-      const line = lines[i]
-
-      const match = line.match(/^(#{1,6})\s+(.+)/)
-      if (!match) continue
-
-      const level = match[1].length
-      if (level <= maxLevel) continue
-
-      // Convert to escaped plain text
-      lines[i] = preserveBlockedAtxHeadingAsText(line, level)
-      modified = true
-      logger.info(`[enforcer] 已将 H${level} 行转为普通文本: ${line.slice(0, 40)}`)
-    }
-
-    if (modified) {
-      const newMd = lines.join('\n')
-      this.callbacks.reloadContent(newMd)
-    }
-
-    // Reset notices after re-correction
-    if (modified) this.noticedLevelsThisSession.clear()
+    } catch { return () => false }
   }
 
-  // ── Paste handling ───────────────────────────────────────────────
-
-  /**
-   * Handle paste event: scan the markdown for out-of-range ATX headings
-   * and convert them to escaped plain text.
-   *
-   * This is called from the MutationObserver after paste completes.
-   */
-  enforceAfterPaste(): void {
-    // Same logic as enforceAfterMutation but with paste-specific notice
-    const maxLevel = this.callbacks.getEffectiveMaxLevel()
-    if (maxLevel >= 6) return
-
-    if (this.debounceTimer) clearTimeout(this.debounceTimer)
-    this.debounceTimer = setTimeout(() => {
-      this.debounceTimer = null
-      this.doEnforceAfterPaste(maxLevel)
-    }, 100)
-  }
-
-  private doEnforceAfterPaste(maxLevel: number): void {
-    const md = this.callbacks.getMarkdown()
-    const lines = md.split('\n')
+  private correctBlockedHeadings(before: string, md: string, maxLevel: HeadingLevel,
+    added: readonly HTMLElement[] | null): number {
+    const previous = before.split(/\r\n|\r|\n/)
+    const lines = md.split(/\r\n|\r|\n/)
+    let start = 0, end = lines.length, oldEnd = previous.length
+    while (start < end && lines[start] === previous[start]) start++
+    while (start < end && start < oldEnd && lines[end - 1] === previous[oldEnd - 1]) { end--; oldEnd-- }
+    if (start === end) return 0
     const protectedMask = computeProtectedLineMask(lines)
-    let blockedCount = 0
-
-    for (let i = 0; i < lines.length; i++) {
-      if (protectedMask[i]) continue
+    // A repeated line can be either the old or the new occurrence. Without
+    // unique ownership it is safer to leave both untouched.
+    const existing = new Set(previous.filter(line => parseHeadingLevel(line) > maxLevel))
+    const edits = new Map<number, string>()
+    for (let i = start; i < end; i++) {
       const line = lines[i]
-
-      const match = line.match(/^(#{1,6})\s+(.+)/)
-      if (!match) continue
-
-      const level = match[1].length
-      if (level <= maxLevel) continue
-
-      lines[i] = preserveBlockedAtxHeadingAsText(line, level)
-      blockedCount++
+      if (protectedMask[i] || existing.has(line)) continue
+      const next = preserveBlockedPastedLine(line, maxLevel)
+      if (next == null || next === line) continue
+      const level = parseHeadingLevel(line)
+      // Inserting text into an old title does not create a new heading.
+      if (i === start && start < oldEnd && parseHeadingLevel(previous[start]) === level) continue
+      if (added && !added.some(el => el.isConnected && el.parentElement?.id === 'write' &&
+          el.tagName === 'H' + level && el.textContent?.trim() === line.slice(level).trim())) continue
+      edits.set(i, next)
     }
-
-    if (blockedCount > 0) {
-      const newMd = lines.join('\n')
-      this.callbacks.reloadContent(newMd)
-      this.callbacks.showNotice(
-        `粘贴内容中有 ${blockedCount} 个标题超出 H1–H${maxLevel}，已作为普通文本保留。`,
-      )
-      logger.info(`[enforcer] 粘贴处理：${blockedCount} 个超范围标题已转文本`)
+    if (!edits.size) return 0
+    try {
+      this.callbacks.reloadContent(editSourceLines(md, edits))
+      return edits.size
+    } catch {
+      logger.warn('[enforcer] 标题纠正未获写入确认，已停止')
+      return 0
     }
   }
 

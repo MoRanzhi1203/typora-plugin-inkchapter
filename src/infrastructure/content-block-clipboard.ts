@@ -12,13 +12,10 @@
  */
 
 import * as path from 'path'
-import {
-  isAnimatedGif,
-  planImageCopy,
-  resolveImageResource,
-  type ImageCopyStrategy,
-  type ResolvedImageResource,
-} from '../document-utilities/content-block-toolbar-image-resource'
+import type {
+  ImageCopyStrategy,
+  ResolvedImageResource,
+} from '../image-management/content-block-image-resource'
 
 // ── 最小结构类型（不引入 Electron 依赖） ─────────────────────────────────
 
@@ -41,6 +38,7 @@ export interface TyporaEditorLike {
 export interface ElectronNativeImageLike {
   isEmpty(): boolean
   getSize(): { width: number; height: number }
+  toBitmap?(): Uint8Array
 }
 
 export interface ElectronClipboardLike {
@@ -70,6 +68,17 @@ export interface ContentBlockClipboardDeps {
   getElectron: () => ElectronLike | null
   /** 当前文档目录（相对图片路径的解析基准）。 */
   getDocumentDirectory: () => string | null
+  /** 由组合根注入的图片领域能力；剪贴板适配器不拥有路径策略。 */
+  resolveImageResource: (input: {
+    src: string | null
+    dataSrc: string | null
+    baseDir: string | null
+  }) => ResolvedImageResource | null
+  planImageCopy: (resource: ResolvedImageResource | null, hasElectron: boolean) => {
+    strategy: ImageCopyStrategy
+    reason: string
+  }
+  isAnimatedGif: (resource: ResolvedImageResource | null) => boolean
   /** 测试注入点；默认读取 `navigator.clipboard`。 */
   getNavigatorClipboard?: () => NavigatorClipboardLike | null
   /** 测试注入点；默认画布栅格化。 */
@@ -131,6 +140,26 @@ function errorMessage(error: unknown): string {
   return String(error)
 }
 
+/** Dimensions alone cannot distinguish a newly copied image from a stale
+ * clipboard image with the same size. Compare Electron's raw pixel buffers. */
+function clipboardImageMatches(
+  expected: ElectronNativeImageLike,
+  actual: ElectronNativeImageLike | null,
+): boolean {
+  if (!actual || actual.isEmpty()) return false
+  const expectedSize = expected.getSize()
+  const actualSize = actual.getSize()
+  if (actualSize.width !== expectedSize.width || actualSize.height !== expectedSize.height) return false
+  if (typeof expected.toBitmap !== 'function' || typeof actual.toBitmap !== 'function') return false
+  const expectedPixels = expected.toBitmap()
+  const actualPixels = actual.toBitmap()
+  if (expectedPixels.byteLength !== actualPixels.byteLength) return false
+  for (let index = 0; index < expectedPixels.byteLength; index++) {
+    if (expectedPixels[index] !== actualPixels[index]) return false
+  }
+  return true
+}
+
 // ── 代码源文本 ──────────────────────────────────────────────────────────
 
 /**
@@ -138,6 +167,22 @@ function errorMessage(error: unknown): string {
  * 只使用 `editor.fences.queue[cid].getValue()`；没有实例时返回 null，
  * 由调用方回退到 Markdown 围栏解析（绝不使用渲染 DOM 的 innerText）。
  */
+async function verifyClipboardImage(
+  clipboard: ElectronClipboardLike,
+  expected: ElectronNativeImageLike,
+): Promise<{ width: number; height: number } | null> {
+  for (let attempt = 0; attempt < 6; attempt++) {
+    try {
+      const actual = clipboard.readImage()
+      if (clipboardImageMatches(expected, actual)) return expected.getSize()
+    } catch {
+      // The clipboard may still be publishing the image; retry briefly.
+    }
+    if (attempt < 5) await new Promise<void>(resolve => setTimeout(resolve, 25))
+  }
+  return null
+}
+
 export function readCodeSourceFromCodeMirror(
   fence: HTMLElement,
   editor: TyporaEditorLike | null,
@@ -332,14 +377,14 @@ export async function copyImageToClipboard(
 
   const baseDir = deps.getDocumentDirectory()
   const dataSrc = img.closest?.('.md-image')?.getAttribute('data-src') ?? null
-  const resource = resolveImageResource({
+  const resource = deps.resolveImageResource({
     src: img.getAttribute('src'),
     dataSrc,
     baseDir,
   })
   const electron = deps.getElectron()
-  const plan = planImageCopy(resource, electron != null)
-  const note = isAnimatedGif(resource)
+  const plan = deps.planImageCopy(resource, electron != null)
+  const note = deps.isAnimatedGif(resource)
     ? 'GIF 仅复制首帧（PNG）'
     : resource?.kind === 'data'
       ? 'data URL 原始数据'
@@ -352,23 +397,22 @@ export async function copyImageToClipboard(
       try {
         const expected = attempt.image.getSize()
         electron.clipboard.writeImage(attempt.image)
-        const readBack = electron.clipboard.readImage()
-        const size = readBack && !readBack.isEmpty() ? readBack.getSize() : null
-        if (size && size.width === expected.width && size.height === expected.height) {
+        const verifiedSize = await verifyClipboardImage(electron.clipboard, attempt.image)
+        if (verifiedSize) {
           return {
             ok: true,
             verified: true,
             strategy: plan.strategy,
             reason: null,
-            width: size.width,
-            height: size.height,
+            width: expected.width,
+            height: expected.height,
             note,
           }
         }
         return fail(
           'CLIPBOARD_VERIFY_FAILED',
           plan.strategy,
-          new Error(`expected=${expected.width}x${expected.height} actual=${size ? `${size.width}x${size.height}` : 'empty'}`),
+          new Error(`expected=${expected.width}x${expected.height} actual=unmatched-after-retries`),
         )
       } catch (error) {
         return fail('CLIPBOARD_WRITE_FAILED', plan.strategy, error)
@@ -405,16 +449,15 @@ export async function copyImageToClipboard(
       if (image && !image.isEmpty()) {
         const expected = image.getSize()
         electron.clipboard.writeImage(image)
-        const readBack = electron.clipboard.readImage()
-        const size = readBack && !readBack.isEmpty() ? readBack.getSize() : null
-        if (size && size.width === expected.width && size.height === expected.height) {
+        const verifiedSize = await verifyClipboardImage(electron.clipboard, image)
+        if (verifiedSize) {
           return {
             ok: true,
             verified: true,
             strategy: 'native-data-url',
             reason: null,
-            width: size.width,
-            height: size.height,
+            width: expected.width,
+            height: expected.height,
             note: note ?? '栅格化为 PNG',
           }
         }
@@ -460,6 +503,9 @@ export function createContentBlockClipboard(deps: {
   getEditor: () => TyporaEditorLike | null
   getElectron: () => ElectronLike | null
   getActiveFilePath: () => string | null
+  resolveImageResource: ContentBlockClipboardDeps['resolveImageResource']
+  planImageCopy: ContentBlockClipboardDeps['planImageCopy']
+  isAnimatedGif: ContentBlockClipboardDeps['isAnimatedGif']
 }): {
   readCodeSource: (fence: HTMLElement) => string | null
   copyText: (text: string) => Promise<TextCopyResult>
@@ -469,6 +515,9 @@ export function createContentBlockClipboard(deps: {
     getEditor: deps.getEditor,
     getElectron: deps.getElectron,
     getDocumentDirectory: () => documentDirectoryOf(deps.getActiveFilePath()),
+    resolveImageResource: deps.resolveImageResource,
+    planImageCopy: deps.planImageCopy,
+    isAnimatedGif: deps.isAnimatedGif,
   }
   return {
     readCodeSource: (fence) => readCodeSourceFromCodeMirror(fence, deps.getEditor()),

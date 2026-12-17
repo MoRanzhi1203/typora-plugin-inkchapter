@@ -12,7 +12,7 @@
  *   - emits EDITOR-INPUT-FOCUS-PROBE and EDITOR-INPUT-FOCUS-PROBE-SAFETY audits
  */
 
-import { emitRuntimeAudit } from './forensic-log-sink'
+import { emitRuntimeAudit } from '../core/forensic-log-sink'
 import {
   resolveCurrentBodyParagraph,
   resolveSelectionParagraph,

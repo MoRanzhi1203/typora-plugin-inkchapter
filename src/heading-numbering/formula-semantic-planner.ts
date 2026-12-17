@@ -23,7 +23,7 @@ import {
   type ObjectScopeResolution,
 } from './object-scope-config'
 import type { CaptionScope } from './semantic-heading-types'
-import { emitRuntimeAudit } from '../runtime/forensic-log-sink'
+import { emitRuntimeAudit } from '../core/forensic-log-sink'
 
 /** Canonical semantic heading state consumed by a single Formula (document order). */
 export interface FormulaSemanticContext {

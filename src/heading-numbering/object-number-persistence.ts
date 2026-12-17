@@ -117,7 +117,7 @@ export interface ParsedNumberedObjects {
 
 // ── Object scanning ──────────────────────────────────────
 
-import { sourceBlocks } from '../infrastructure/markdown-source-blocks'
+import { sourceBlocks, standaloneFormulaNumber } from '../infrastructure/markdown-source-blocks'
 import { editSourceLines } from '../infrastructure/document-source-transaction'
 
 const TABLE_DELIMITER = /^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)+\|?\s*$/
@@ -137,7 +137,7 @@ interface InternalObject {
 function detectObjects(markdown: string): { objects: InternalObject[]; headings: SourceHeadingLine[]; lineCount: number; eol: string } {
   const parsed = parseMarkdownHeadings(markdown)
   const eol = parsed.eol
-  const lines = markdown.split(/\r\n|\n/)
+  const lines = markdown.split(/\r\n?|\n/)
   const objects: InternalObject[] = []
   const ordinals: Record<NumberedObjectKind, number> = { figure: 0, table: 0, code: 0, formula: 0 }
 
@@ -154,10 +154,9 @@ function detectObjects(markdown: string): { objects: InternalObject[]; headings:
 
   const references = new Map<number, string>()
   if (/^ {0,3}\[[^\]\r\n]+\]:/m.test(markdown) && markdown.includes('![')) {
-    let cursor = 0, line = 0
     for (const ref of parseMarkdownImageReferences(markdown, '')) {
       if (ref.syntax !== 'markdown-reference') continue
-      while (cursor < ref.tokenStart) if (markdown[cursor++] === '\n') line++
+      const line = ref.startLine - 1
       if (lines[line].trim() === markdown.slice(ref.tokenStart, ref.tokenEnd)) references.set(line, ref.altText)
     }
   }
@@ -326,7 +325,6 @@ const DEFAULT_PREFIX: Readonly<Record<NumberedObjectKind, string>> = {
 }
 
 const NUMBER_TOKEN = '(?:[A-Z][.\\-]|[0-9０-９])[0-9A-Za-z０-９.\\-－]*'
-const FORMULA_NUMBER_LINE = /^[（(]\s*([0-9][0-9.\-]*)\s*[）)]$/
 
 function escapeRegExp(input: string): string {
   return input.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -341,9 +339,8 @@ export function parseCaptionLine(
   if (/^(?: {4}| {0,3}\t)/.test(raw)) return null
   const text = raw.trim()
   if (kind === 'formula') {
-    const match = FORMULA_NUMBER_LINE.exec(text)
-    if (!match) return null
-    return { prefix: '', numberText: match[1], title: '' }
+    const numberText = standaloneFormulaNumber(raw)
+    return numberText ? { prefix: '', numberText, title: '' } : null
   }
   const aliases = { figure: ['Figure', 'Fig.'], table: ['Table', 'Tab.'], code: ['Code', 'Listing'] }
   const prefixes = new Set<string>([DEFAULT_PREFIX[kind], ...aliases[kind]])
@@ -617,7 +614,7 @@ function resetGroupKey(config: ObjectNumberingConfig, chapter: number | null, se
  */
 export function scanMarkdownNumberedObjects(markdown: string, configs = DEFAULT_OBJECT_CONFIG): ParsedNumberedObjects {
   const detected = detectObjects(markdown)
-  const lines = markdown.split(/\r\n|\n/)
+  const lines = markdown.split(/\r\n?|\n/)
   const identityOccurrences = new Map<string, number>()
   const defaults = configs
   const resolutions = resolveObjectCaptions(lines, detected.objects, defaults)
@@ -776,7 +773,7 @@ export function planObjectNumberPersistence(
     options.overrideEntries ?? [],
     options.counterPolicy ?? 'skip',
   )
-  const lines = markdown.split(/\r\n|\n/)
+  const lines = markdown.split(/\r\n?|\n/)
   const captionResolutions = resolveObjectCaptions(lines, detected.objects, options.configs)
   const codeClaims = new Map<string, number>()
   for (const [i, object] of detected.objects.entries()) {

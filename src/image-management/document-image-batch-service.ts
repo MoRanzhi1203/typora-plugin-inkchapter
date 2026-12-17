@@ -8,7 +8,8 @@
  * - 结果如实区分复用（REUSED_*）与新传输（UPLOADED_NEW / DOWNLOADED_NEW）。
  */
 
-import { parseImageSourceOccurrences } from '../document-utilities/document-resource-scanner'
+import { verifyLocalLocationContent, type ImageAssetRecord } from './image-asset-index'
+import { isPermanentLocalLocation, parseMarkdownImageReferences } from './image-asset-model'
 import type { ImageSettings } from './image-settings'
 import {
   buildDocumentImageBatchPreview,
@@ -32,17 +33,57 @@ export interface DocumentImageBatchDownloadResult {
   message?: string
 }
 
+export interface DocumentImageBatchContext {
+  documentPath: string
+  projectDirectory: string | null
+  settings: ImageSettings
+  current: () => boolean
+}
+
+/** Limit disk reads to assets referenced by this document. An index entry or
+ * a disposable cache file alone cannot satisfy a permanent local copy. */
+export async function verifiedBatchLocations(assets: readonly ImageAssetRecord[], urls: ReadonlySet<string>,
+  current: () => boolean): Promise<Map<string, BatchReferenceKnowledge>> {
+  const found = new Map<string, BatchReferenceKnowledge>()
+  const seen = new Map<string, string>()
+  for (const asset of assets) {
+    const links = asset.locations.filter(loc => loc.type === 'github' && urls.has(loc.locator) &&
+      loc.availability === 'available' && loc.sha256 === asset.sha256)
+    if (!links.length) continue
+    let local = false
+    for (const candidate of asset.locations) {
+      if (!isPermanentLocalLocation(candidate) || candidate.availability !== 'available' ||
+        candidate.sha256 !== asset.sha256) continue
+      if (!current()) return new Map()
+      if (await verifyLocalLocationContent(candidate) === 'verified') { local = true; break }
+    }
+    for (const {locator} of links) {
+      const previous = seen.get(locator)
+      if (previous && previous !== asset.sha256) { found.set(locator, 'unknown'); continue }
+      if (!previous) {
+        seen.set(locator, asset.sha256)
+        found.set(locator, local ? 'both' : 'remote-verified')
+      }
+    }
+  }
+  return found
+}
+
 export interface DocumentImageBatchDeps {
   getMarkdown: () => string | null
   getDocumentPath: () => string | null
   getGeneration?: () => number
+  getRevision?: () => number
+  canTransfer?: () => boolean
+  getUploadSignal?: () => AbortSignal
   getSettings: () => ImageSettings
   /** 当前文档生效资源目录（绝对路径）；无文档时为 null。 */
   resolveProjectDirectory: (settings: ImageSettings) => string | null
   /** 资产知识：rawDestination → 已验证的本地/远程状态。 */
   getAssetKnowledge: () => ReadonlyMap<string, BatchReferenceKnowledge>
-  upload: (filePath: string) => Promise<DocumentImageBatchUploadResult>
-  download: (url: string) => Promise<DocumentImageBatchDownloadResult>
+  verifyLocations?: (urls: ReadonlySet<string>, current: () => boolean) => Promise<ReadonlyMap<string, BatchReferenceKnowledge>>
+  upload: (filePath: string, context: DocumentImageBatchContext) => Promise<DocumentImageBatchUploadResult>
+  download: (url: string, context: DocumentImageBatchContext) => Promise<DocumentImageBatchDownloadResult>
   confirm: (message: string) => boolean
   notify?: (message: string, kind: 'info' | 'error') => void
 }
@@ -58,20 +99,16 @@ export interface DocumentImageBatchRunResult {
   blockedReason?: string
 }
 
-function buildReferences(deps: DocumentImageBatchDeps): BatchImageReference[] {
-  const markdown = deps.getMarkdown() ?? ''
-  const knowledge = deps.getAssetKnowledge()
-  return parseImageSourceOccurrences(markdown).map(ref => {
-    const isRemote = !ref.isLocal
-    return {
-      rawDestination: ref.rawDestination,
-      isRemote,
-      isLocal: ref.isLocal,
-      // 存在性由调用方在批量预览时按需校验；执行器本身不做文件系统探测。
-      localExists: null,
-      assetKnown: knowledge.get(ref.rawDestination) ?? 'unknown',
-    }
-  })
+function buildReferences(markdown: string, documentPath: string, knowledge: ReadonlyMap<string, BatchReferenceKnowledge>): BatchImageReference[] {
+  const refs: BatchImageReference[] = []
+  for (const { resolved } of parseMarkdownImageReferences(markdown, documentPath)) {
+    const remote = resolved.remoteUrl
+    if (remote ? !/^https?:\/\//i.test(remote) : !resolved.fsPath) continue
+    const rawDestination = remote ?? resolved.raw
+    refs.push({ rawDestination, isRemote: !!remote, isLocal: !remote, localExists: null,
+      assetKnown: knowledge.get(rawDestination) ?? 'unknown' })
+  }
+  return refs
 }
 
 export class DocumentImageBatchService {
@@ -80,7 +117,7 @@ export class DocumentImageBatchService {
   preview(kind: DocumentImageBatchKind): DocumentImageBatchPreview {
     const settings = this.deps.getSettings()
     return buildDocumentImageBatchPreview({
-      references: buildReferences(this.deps),
+      references: buildReferences(this.deps.getMarkdown() ?? '', this.deps.getDocumentPath() ?? '', this.deps.getAssetKnowledge()),
       settings,
       projectDirectory: this.deps.resolveProjectDirectory(settings),
       uploadAvailable: settings.uploadService === 'github',
@@ -92,13 +129,30 @@ export class DocumentImageBatchService {
    */
   async run(kind: DocumentImageBatchKind): Promise<DocumentImageBatchRunResult> {
     const documentPath = this.deps.getDocumentPath()
+    const signal = kind === 'download' ? undefined : this.deps.getUploadSignal?.()
     const generation = this.deps.getGeneration?.()
+    const revision = this.deps.getRevision?.()
     const markdown = this.deps.getMarkdown()
     const settings = this.deps.getSettings()
-    const refs = buildReferences(this.deps)
-    const current = () => documentPath === this.deps.getDocumentPath() && generation === this.deps.getGeneration?.()
-      && markdown === this.deps.getMarkdown() && JSON.stringify(settings) === JSON.stringify(this.deps.getSettings())
-    const preview = this.preview(kind)
+    const policy = JSON.stringify(settings)
+    const projectDirectory = documentPath ? this.deps.resolveProjectDirectory(settings) : null
+    const refs = buildReferences(markdown ?? '', documentPath ?? '', this.deps.getAssetKnowledge())
+    const current = () => {
+      if (signal?.aborted || this.deps.canTransfer?.() === false || documentPath !== this.deps.getDocumentPath() ||
+          generation !== this.deps.getGeneration?.() || revision !== this.deps.getRevision?.() ||
+          markdown !== this.deps.getMarkdown()) return false
+      const live = this.deps.getSettings()
+      return policy === JSON.stringify(live) && projectDirectory === this.deps.resolveProjectDirectory(live)
+    }
+    if (this.deps.verifyLocations && kind !== 'upload' && settings.enabled && documentPath && current()) {
+      const urls = new Set(refs.filter(r => r.isRemote).map(r => r.rawDestination))
+      if (urls.size) {
+        const verified = await this.deps.verifyLocations(urls, current)
+        for (const ref of refs) if (ref.isRemote) ref.assetKnown = verified.get(ref.rawDestination) ?? 'unknown'
+      }
+    }
+    const preview = buildDocumentImageBatchPreview({references: refs, settings, projectDirectory,
+      uploadAvailable: settings.uploadService === 'github'})
     const base: DocumentImageBatchRunResult = {
       kind,
       preview,
@@ -108,7 +162,17 @@ export class DocumentImageBatchService {
       failed: 0,
       cancelled: false,
     }
-    if (!documentPath || markdown == null || !settings.enabled) return { ...base, blockedReason: 'UNAVAILABLE' }
+    const stale = () => {
+      if (signal?.aborted) return { ...base, cancelled: true, blockedReason: 'UPLOAD_CANCELLED' }
+      this.deps.notify?.('文档、锁定状态或图片设置已变化，已取消剩余任务；已完成的传输保留。', 'error')
+      return { ...base, cancelled: true, blockedReason: 'STALE_DOCUMENT' }
+    }
+    if (!documentPath || markdown == null || !settings.enabled) {
+      this.deps.notify?.('请先保存当前文档并启用图片管理。', 'error')
+      return { ...base, blockedReason: 'UNAVAILABLE' }
+    }
+    if (!current()) return stale()
+    const context = { documentPath, projectDirectory, settings, current }
     const work = kind === 'dual-link' ? preview.pendingUploadCount + preview.pendingDownloadCount
       : kind === 'upload' ? preview.pendingUploadCount : preview.pendingDownloadCount
     if (work === 0) {
@@ -124,12 +188,13 @@ export class DocumentImageBatchService {
     const verdict = canExecuteDocumentImageBatch({ ...preview, blockedReasons: preview.blockedReasons.filter(reason =>
       !(kind === 'download' && reason === 'UPLOAD_UNAVAILABLE') && !(kind === 'upload' && reason === 'NO_PROJECT_DIRECTORY')) }, true)
     if (!verdict.ok) {
+      this.deps.notify?.('传输条件不满足，请检查上传服务和文档图库目录。', 'error')
       return { ...base, blockedReason: verdict.reason }
     }
 
     const seen = new Set<string>()
     for (const ref of refs) {
-      if (!current()) return { ...base, cancelled: true, blockedReason: 'STALE_DOCUMENT' }
+      if (!current()) return stale()
       const wanted = kind === 'dual-link' || (kind === 'upload' ? ref.isLocal : ref.isRemote)
       if (!wanted) continue
       if (seen.has(ref.rawDestination)) continue
@@ -142,7 +207,8 @@ export class DocumentImageBatchService {
           continue
         }
         try {
-          const result = await this.deps.upload(ref.rawDestination)
+          const result = await this.deps.upload(ref.rawDestination, context)
+          if (signal?.aborted) return stale()
           if (!result.ok) {
             base.failed++
             continue
@@ -160,7 +226,7 @@ export class DocumentImageBatchService {
         continue
       }
       try {
-        const result = await this.deps.download(ref.rawDestination)
+        const result = await this.deps.download(ref.rawDestination, context)
         if (!result.ok) {
           base.failed++
           continue
@@ -171,7 +237,7 @@ export class DocumentImageBatchService {
         base.failed++
       }
     }
-    if (!current()) return { ...base, cancelled: true, blockedReason: 'STALE_DOCUMENT' }
+    if (!current()) return stale()
     this.deps.notify?.(
       `${kind === 'dual-link' ? '双链任务' : kind === 'upload' ? '上传' : '下载'}完成：复用 ${base.reused}，新传输 ${base.transferred}，失败 ${base.failed}`,
       base.failed > 0 ? 'error' : 'info',

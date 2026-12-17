@@ -10,7 +10,7 @@
  */
 import * as fs from 'fs'
 import * as path from 'path'
-import { emitRuntimeAudit, emitRuntimeAuditStateDedup } from '../runtime/forensic-log-sink'
+import { emitRuntimeAudit, emitRuntimeAuditStateDedup } from '../core/forensic-log-sink'
 import type { HeadingStructureMode } from './heading-structure'
 import { resolveStyleSlot } from './heading-structure'
 import type { HeadingLevel } from './heading-types'

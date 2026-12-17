@@ -1,0 +1,179 @@
+import { afterEach, expect, it, vi } from 'vitest'
+import * as fs from 'fs'
+import * as path from 'path'
+import * as os from 'os'
+import { SourceDiskGuard } from '../infrastructure/source-disk-guard'
+import { DocumentRecoveryStore, SnapshotWriteFailure } from '../infrastructure/document-recovery-store'
+import { describe, sampleDisk } from '../infrastructure/document-version-io'
+import { documentWatchStats, watchDocument } from '../infrastructure/document-file-watch'
+import { commitSource } from '../infrastructure/document-source-transaction'
+import { DocumentProtection } from './document-protection'
+import { diffPage, protectionNotice } from './document-recovery-view'
+
+const cleanups: Array<()=>void> = []
+afterEach(()=>{ while (cleanups.length) cleanups.pop()!(); vi.restoreAllMocks() })
+function setup() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(),'ic-versions-')), file = path.join(dir,'draft.md')
+  cleanups.push(()=>fs.rmSync(dir,{recursive:true,force:true}))
+  const guard = new SourceDiskGuard(), store = new DocumentRecoveryStore(path.join(dir,'private'))
+  const initial = '# Title\r\n\r\n~~~js\r\noriginal\r\n~~~\r\n'
+  fs.writeFileSync(file,initial)
+  const live = { key:file, renderer:'window', editor:{}, generation:1, revision:0, markdown:initial }
+  let locked = false, composing = false, fail = false
+  const read = () => ({...live}), can = () => !locked && !composing
+  const host = { read, writable:can, invalidate:()=>live.revision++, refresh:vi.fn(), notify:vi.fn(),
+    commit(lease: typeof live, next:string, validate:()=>boolean) {
+      commitSource(lease,'recovery',next,{ read, authorized:can, authorizeRecovery:validate,
+        write: data=>{ if (fail) throw Error('HOST_REJECTED'); live.markdown = data; live.revision++ } })
+    } }
+  const create = () => {
+    const p = new DocumentProtection(guard,store,host)
+    p.bind(file,live.markdown); cleanups.push(()=>p.dispose()); return p
+  }
+  const p = create()
+  return { p,guard,store,dir,file,initial,live,host,create,lock:()=>locked=true,compose:()=>composing=true,reject:()=>fail=true }
+}
+
+it('does no disk work while typing, accepts verified native saves but distinguishes same-time byte changes and replacement',()=>{
+  const {file,p,guard,initial,live} = setup()
+  const reads = guard.metrics.reads
+  for(let i=0;i<200;i++) { live.revision++; p.edited() }
+  expect(guard.metrics.reads).toBe(reads)
+  const before = fs.statSync(file)
+  fs.utimesSync(file,new Date(),new Date()); p.check(); expect(p.warning).toBe(false)
+  live.markdown += 'edited'; expect(p.beforeSave(live)).toBe(true)
+  guard.anticipate(file,live.markdown); fs.writeFileSync(file,live.markdown); p.check()
+  expect(p.store.list().entries).toHaveLength(0)
+  fs.writeFileSync(file,initial); fs.utimesSync(file,before.atime,before.mtime); p.check()
+  expect(p.status).toBe('external'); expect(guard.allows(file,live.markdown)).toBe(false)
+  expect(guard.confirm(file,initial)).toBe(false)
+})
+it('shares one real watch, distinguishes delete, recreate and atomic replace, and releases it on disposal', async()=>{
+  const {p,file,initial} = setup(), hit=vi.fn(), stop=watchDocument(file,hit)
+  cleanups.push(stop)
+  expect(documentWatchStats(file)).toMatchObject({handles:1,sessions:2})
+  fs.unlinkSync(file); await vi.waitFor(()=>expect(p.status).toBe('missing'))
+  fs.writeFileSync(file,'new'); await vi.waitFor(()=>expect(p.active?.record.parts.disk?.sha).toBe(describe('new').sha))
+  fs.writeFileSync(file+'.tmp',initial); fs.renameSync(file+'.tmp',file)
+  await vi.waitFor(()=>expect(p.status).toBe('identity'))
+  expect(hit).toHaveBeenCalled(); stop(); p.dispose(); expect(documentWatchStats(file)).toEqual({handles:0,sessions:0,retries:0})
+})
+it('preserves a captured external version after native overwrite, dismissal, restart and removal of original',()=>{
+  const {p,guard,live,file,store,create} = setup()
+  live.markdown += 'unsaved'; fs.writeFileSync(file,'outside'); p.beforeSave(live)
+  expect(p.status).toBe('conflict'); const saved=p.active!
+  fs.writeFileSync(file,live.markdown); p.check(); expect(guard.allows(file,live.markdown)).toBe(false)
+  p.dispose(); const again=create(); expect(again.warning).toBe(true)
+  expect(guard.allows(file,live.markdown)).toBe(false); fs.unlinkSync(file)
+  expect(store.read(saved,'disk').toString()).toBe('outside'); expect(store.read(saved,'local').toString()).toBe(live.markdown)
+})
+it.each(['disk','window','lock','ime','revision','session','host','damage'])('rejects %s changes after preview and preserves both versions',reason=>{
+  const t=setup(), {file,p,live,store,guard}=t
+  fs.writeFileSync(file,'outside'); p.check()
+  const plan=p.prepare(p.preview(),'outside')
+  if(reason==='disk')fs.writeFileSync(file,'newer')
+  if(reason==='window')live.renderer='other'
+  if(reason==='lock')t.lock()
+  if(reason==='ime')t.compose()
+  if(reason==='revision')live.revision++
+  if(reason==='session')live.generation++
+  if(reason==='host')t.reject()
+  if(reason==='damage')fs.writeFileSync(path.join(plan.entry.directory,plan.entry.record.parts.result!.sha),'bad')
+  expect(()=>p.apply(plan)).toThrow(); expect(live.markdown).toBe(t.initial)
+  expect(store.list().entries.every(x=>!x.resolved)).toBe(true)
+  expect(guard.allows(file,live.markdown)).toBe(false)
+})
+it.each(['disk','local','manual'])('resolves %s only after verified buffer and disk agree',mode=>{
+  const {p,guard,live,file,store}=setup()
+  const outside='~~~js\nnew literal\n~~~'; live.markdown+='local'; fs.writeFileSync(file,outside); p.check()
+  const next= mode==='local'?live.markdown:mode==='disk'?outside:outside+'\nmerged'
+  const plan=p.prepare(p.preview(),next)
+  const result=p.apply(plan)
+  expect(live.markdown).toBe(next); expect(fs.readFileSync(file,'utf8')).toBe(outside)
+  if(mode!=='disk') {
+    expect(result).toBe('pending-save'); expect(guard.allows(file,next)).toBe(false)
+    fs.writeFileSync(file,next); p.check()
+  }
+  expect(p.status).toBe('resolved'); expect(store.list().entries.every(e=>e.resolved)).toBe(true)
+  expect(guard.allows(file,next)).toBe(true); expect(()=>p.apply(plan)).toThrow()
+})
+it('refuses unapproved whole-document changes including a no-op',()=>{
+  const {live}=setup()
+  for(const text of [live.markdown,'replace']) expect(()=>commitSource(live,'recovery',text,{read:()=>live,authorized:()=>true,write:vi.fn()})).toThrow('SOURCE_WRITE_DENIED')
+})
+it('bounds diff rows and single-line Base64 without modifying the source',()=>{
+  const big='data:image/png;base64,'+'A'.repeat(4*1024*1024), many='~~~\n$$x$$\n![](x)\n~~~\n'.repeat(10000)
+  const result=diffPage(big+'\n'+many,'inserted\n'+big+'\n'+many)
+  expect(result.more).toBe(true); expect(result.left.length).toBeLessThan(2000); expect(result.right).toContain('+ inserted')
+  expect(result.next[0]).toBeGreaterThan(big.length); expect(sampleDisk(setup().file).version.eol).toBe('CRLF')
+})
+
+it('never resolves an independent session without an explicit record selection',()=>{
+  const {p,file,live,store}=setup()
+  fs.writeFileSync(file,'outside'); p.check()
+  const {document,name,generation,revision}=p.active!.record
+  const peer=store.capture({document,name,generation,revision,session:'peer'},{local:'other window',disk:'outside'})
+  const plan=p.prepare(p.preview(),'outside')
+  expect(plan.ids.has(peer.record.id)).toBe(false)
+  expect(p.apply(plan)).toBe('remaining')
+  expect(p.warning).toBe(true); expect(p.active?.record.id).toBe(peer.record.id)
+  expect(store.list().entries.filter(e=>!e.resolved).map(e=>e.record.id)).toEqual([peer.record.id])
+  expect(p.apply(p.prepare(p.preview(),live.markdown,peer))).toBe('resolved')
+})
+it('does not let a temporary read failure or file disappearance hide a later return to the base',()=>{
+  const {p,file,initial,live}=setup()
+  fs.renameSync(file,file+'.bak');p.check();expect(p.status).toBe('missing')
+  fs.renameSync(file+'.bak',file);live.markdown+='new';p.check()
+  expect(p.active?.record.parts.disk?.sha).toBe(describe(initial).sha)
+  expect(p.warning).toBe(true)
+})
+
+it('rechecks an empty watch edge without blessing zero bytes or invalidating an in-flight native save',()=>{
+  const {p,guard,live,file,store}=setup()
+  live.markdown += 'saved'; p.beforeSave(live); guard.anticipate(file,live.markdown)
+  fs.writeFileSync(file,'');p.check(true)
+  expect(p.warning).toBe(false); expect(guard.base?.size).toBeGreaterThan(0)
+  fs.writeFileSync(file,live.markdown);p.check()
+  expect(p.status).toBe('normal');expect(store.list().entries).toHaveLength(0)
+  fs.writeFileSync(file,'');p.check(true);p.check()
+  expect(p.status).toBe('external');expect(store.read(p.active!,'disk').length).toBe(0)
+})
+
+
+it('settles a clean native refresh but retains both versions when the user had independent edits',()=>{
+  for (const dirty of [false,true]) {
+    const {p,live,file,store,initial}=setup()
+    if (dirty) live.markdown+='local'
+    fs.writeFileSync(file,'outside');p.check()
+    expect(p.status).toBe(dirty?'conflict':'external')
+    const first=p.active!, count=p.resources.captures
+    p.revalidate();p.edited();p.revalidate()
+    expect(p.resources.captures).toBe(count); expect(p.backedUp).toBe(true)
+    live.markdown='outside';live.revision++;p.edited();p.revalidate()
+    expect(p.status).toBe(dirty?'recoverable':'resolved');expect(p.warning).toBe(dirty)
+    expect(store.read(first,'local').toString()).toBe(initial+(dirty?'local':''))
+    expect(store.list().entries[0].resolved).toBe(!dirty)
+    if(!dirty)expect(protectionNotice(p)).toBeNull()
+  }
+})
+it('protects while UI fails, marks later edits and refuses a stale comparison after a second external change',()=>{
+  const {p,live,file,host,store,guard}=setup()
+  host.notify.mockImplementation(()=>{throw Error('UI')})
+  live.markdown+='local';fs.writeFileSync(file,'outside');p.check()
+  const first=p.active!,preview=p.preview()
+  fs.writeFileSync(file,live.markdown);p.revalidate();expect(p.status).toBe('overwritten')
+  expect(store.read(first,'disk').toString()).toBe('outside')
+  live.markdown+='new';p.edited();expect(protectionNotice(p)?.detail).not.toContain('已同步')
+  fs.writeFileSync(file,'another');p.revalidate();expect(p.status).toBe('conflict')
+  expect(()=>p.prepare(preview,'outside')).toThrow();expect(guard.allows(file,live.markdown)).toBe(false)
+})
+it('keeps partial protection explicit and denies recovery until retry has verified every required version',()=>{
+  const {p,file,live,store}=setup();live.markdown+='local'
+  vi.spyOn(store,'capture').mockImplementation(()=>{throw new SnapshotWriteFailure(['local'])})
+  fs.writeFileSync(file,'outside');p.check();expect(protectionNotice(p)?.hint).toContain('编辑缓冲区')
+  expect(p.backedUp).toBe(false);expect(()=>p.prepare(p.preview(),'outside')).toThrow()
+  vi.restoreAllMocks();p.revalidate(true);expect(p.backedUp).toBe(true)
+  fs.writeFileSync(path.join(p.active!.directory,p.active!.record.parts.disk!.sha),'damaged')
+  p.revalidate();expect(p.failure).toBe(true);expect(p.revalidate(true)).toBe(false)
+  expect(p.failure).toBe(true);expect(()=>p.prepare(p.preview(),'outside')).toThrow()
+})

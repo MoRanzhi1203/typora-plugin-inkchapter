@@ -56,6 +56,40 @@ describe('ImageScopeStore — persistence', () => {
     const { store, dir } = await makeStore()
     await fs.writeFile(path.join(dir, 'image-scopes.json'), '{not-json', 'utf8')
     expect(await store.list()).toEqual([])
+    expect(store.isReadyForTransfer()).toBe(false)
+  })
+
+  it('distinguishes an unread scope and a missing file from a malformed policy', async () => {
+    const {store} = await makeStore()
+    expect(store.isReadyForTransfer()).toBe(false)
+    await store.load()
+    expect(store.isReadyForTransfer()).toBe(true)
+    await fs.writeFile(store.getFilePath(),JSON.stringify({schemaVersion:1, entries:[
+      {kind:'document',path:DOC,overrides:{autoUpload:'false'}},
+    ]}))
+    await store.load(true)
+    expect(store.isReadyForTransfer()).toBe(false)
+  })
+
+  it('never replaces a damaged policy or another writer’s temporary file', async () => {
+    const { store } = await makeStore()
+    const file = store.getFilePath()
+    await store.load()
+    await fs.writeFile(file, '{corrupt')
+    await expect(store.setDocument(DOC, { autoUpload: true })).rejects.toThrow('无法完整读取')
+    await fs.writeFile(file + '.tmp', 'existing')
+    await expect(store.setDocument(DOC, { autoUpload: true })).rejects.toThrow()
+    await expect(store.remove('folder', FOLDER)).rejects.toThrow()
+    expect(await fs.readFile(file, 'utf8')).toBe('{corrupt')
+    expect(await fs.readFile(file + '.tmp', 'utf8')).toBe('existing')
+  })
+
+  it('preserves another window’s newer folder policy when saving a document', async () => {
+    const { store, dir } = await makeStore()
+    await store.load()
+    await new ImageScopeStore({ dataRoot: dir }).setFolder(FOLDER, { autoUpload: false })
+    await store.setDocument(DOC, { autoLocalizeOnInsert: true })
+    expect((await new ImageScopeStore({ dataRoot: dir }).list())).toHaveLength(2)
   })
 
   it('drops disallowed / malformed entries on load', async () => {
@@ -123,4 +157,39 @@ describe('ImageScopeStore — external file tolerance', () => {
     expect(entries).toHaveLength(1)
     expect(entries[0].overrides).toEqual({ autoUpload: true })
   })
+})
+
+it('rechecks another window’s policy before transfer and refuses an unreadable update', async () => {
+  const { store, dir } = await makeStore()
+  const other = new ImageScopeStore({ dataRoot: dir })
+  await store.setDocument(DOC, { autoUpload: true })
+  await other.setDocument(DOC, { autoUpload: false })
+  expect(await store.refreshForTransfer()).toBe(true)
+  expect(store.resolveCached(DOC, DEFAULT_IMAGE_SETTINGS).settings.autoUpload).toBe(false)
+  await fs.writeFile(store.getFilePath(), '{')
+  expect(await store.refreshForTransfer()).toBe(false)
+})
+
+it('resolves mixed-case Windows scopes from the editor key without creating conflicting copies', async () => {
+  const { store } = await makeStore()
+  await store.setFolder('D:/Vault/Notes', { autoUpload: true })
+  await store.setDocument('D:/Vault/Notes/Chapter/Doc.md', { referenceMode: 'inline-only' })
+  expect(store.resolveCached(DOC.toLowerCase(), DEFAULT_IMAGE_SETTINGS).settings)
+    .toMatchObject({ autoUpload: true, referenceMode: 'inline-only' })
+  await store.setDocument(DOC.toLowerCase(), { referenceMode: 'local-relative' })
+  expect((await store.list()).length).toBe(2)
+  await store.remove('folder', FOLDER)
+  expect(await store.getFolder('D:/Vault/Notes')).toBeNull()
+})
+
+it('refuses ambiguous legacy policies instead of choosing or rewriting one spelling', async () => {
+  const { store } = await makeStore()
+  const entries = [DOC.toLowerCase(), DOC.toUpperCase()].map((path, i) => ({
+    kind: 'document', path, overrides: { autoUpload: !!i },
+  }))
+  const before = JSON.stringify({ schemaVersion: 1, entries })
+  await fs.writeFile(store.getFilePath(), before)
+  expect(await store.refreshForTransfer()).toBe(false)
+  await expect(store.remove('document', DOC)).rejects.toThrow()
+  expect(await fs.readFile(store.getFilePath(), 'utf8')).toBe(before)
 })

@@ -123,6 +123,26 @@ afterEach(() => {
 })
 
 describe('V5.2 collapsed status square', () => {
+  it('keeps a visible heading badge clear of the diagnostic drawer without narrowing other tabs', () => {
+    const mountEl = document.createElement('div')
+    document.body.appendChild(mountEl)
+    vi.spyOn(mountEl, 'getBoundingClientRect').mockReturnValue(new DOMRect(694, 47, 40, 38))
+    vi.stubGlobal('innerWidth', 746)
+    const controller = new DocumentHubController({ mountEl, actions: actions(), diagnosticRight: () => 459 })
+    controller.mount()
+    controller.update(buildDocumentStatusView(FACTS, false), model())
+    controller.open()
+    const root = mountEl.querySelector<HTMLElement>('.inkchapter-doc-toolbar-ui')!
+    const width = () => parseFloat(root.style.getPropertyValue('--inkchapter-toolbar-available'))
+    expect(746 - parseFloat(root.style.right) - width()).toBeGreaterThan(459)
+    expect(width()).toBeGreaterThanOrEqual(260)
+    controller.switchTab('images')
+    expect(width()).toBe(360)
+    controller.switchTab('diagnostics')
+    expect(746 - parseFloat(root.style.right) - width()).toBeGreaterThan(459)
+    controller.dispose()
+  })
+
   it('mounts exactly one transparent 32px hot zone with a 15px square', () => {
     const { controller, mountEl } = mount()
     expect(mountEl.querySelectorAll('.inkchapter-doc-toolbar-ui')).toHaveLength(1)

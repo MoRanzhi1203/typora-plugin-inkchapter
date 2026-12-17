@@ -8,8 +8,16 @@
 租约关联渲染窗口、编辑器、文档、代际、修订和原文。标题与对象使用 `editSourceLines` 生成有原文校验的补丁；
 保护区来自 `markdown-source-blocks.ts`。回读失败不回滚整篇。保存到磁盘、归属记录与编辑器状态分别判定。
 
+M10 的 SourceDiskGuard 持有最后确认的基线。DocumentProtection 复用当前源码租约与按文件共享的监听，向 DocumentRecoveryStore 提交独立恢复记录。普通写入继续走磁盘校验；恢复计划须在 commitSource 最终授权处复核。ProtectionInteraction 只观察可见性、焦点、模态信号及工作区生命周期，返回前台时重新取样。TaskStatus 显示一条会话通知；DocumentRecoveryView 按需比较，不持有第二套版本状态。快照过程不进入原生保存或关闭路径。
+
 `formula-numbering-adapter.ts` 在原生数学渲染外呈现编号。导出转换由 `numbered-docx.ts` 处理，文件创建由 `exclusive-export.ts` 处理。
 图片预览、批量下载、工具栏和自动本地化统一调用 `resolveImagePlacement`。验收状态见[核心升级台账](../roadmap/core-upgrade.md)。
+
+### 代码块工具栏与原生折叠边界
+
+`ContentBlockToolbarController` 在当前文档的每个有效围栏视图上持有唯一折叠状态。两端按钮和批量命令共用准入、光标保护与状态提交；超过首批 80 个围栏继续按可见性挂载，显式批量操作可按需访问未挂载围栏。仅已绑定文档可折叠，身份变化、节点更换、文件切换和卸载清除旧状态。CodeMirror 只裁剪可视区，源码读取与复制仍由原有围栏定位器负责。
+
+图片只保留原有操作条；不再扫描、测量或分组其他对象以决定折叠。原生标题、章节、目录、大纲不在此控制器的写入范围。导出只在副本移除工具栏与代码预览标记，打印不套用屏幕裁剪。用户 HTML 和 details 不做迁移。
 
 - 类型：Typora 社区插件（user-level / global community plugin）。
 - 框架：`@typora-community-plugin/core` `^2.7.7`（`package.json` devDependencies）。
@@ -24,13 +32,13 @@
 
 | 层 | 目录 | 职责 |
 |---|---|---|
-| 生命周期 / 装配 | `src/main.ts` | 仅负责 `onload`/`onunload`、命令注册、服务初始化与依赖装配 |
+| 生命周期 / 装配 | `src/main.ts` | `onload`/`onunload`、命令注册、服务初始化与依赖装配；当前还承载较多业务回调及 UI 接线，约 5,606 行，属于渐进拆分重点 |
 | 编号 / 题注 / 公式 / 排版 | `src/heading-numbering/**` | 标题编号引擎、题注系统、公式投影、段落/标题排版、大纲编号 |
 | 文档工具（诊断/锁定/导航） | `src/document-utilities/**` | Authoring-shell 诊断、定位、Drawer、编辑锁定、滚动导航、空白警告呈现 |
 | Typora/DOM 适配 | `src/infrastructure/**` | `heading-dom-adapter.ts`、`typora-adapter.ts`：集中隔离 Typora API 与 DOM 访问 |
-| 运行时审计 / 路径权威 | `src/runtime/**` | 加载审计、路径权威、forensic 日志 sink、bootstrap 溯源 |
+| 运行时审计 / 路径权威 | `src/runtime/**` | 加载审计、路径权威、bootstrap 溯源及验收运行器 |
 | 设置 | `src/settings/**` | `settings-model.ts`、`default-settings.ts`、`heading-numbering-setting-tab.ts` |
-| 通用 | `src/core/logger.ts`、`src/utils/**` | 日志与工具 |
+| 核心公共能力 | `src/core/**`、`src/utils/**` | 通用日志、文件审计 sink、构建身份、统一时间戳及跨域基础能力 |
 | 样式 | `src/style.scss` | 唯一样式源（构建期编译为 `style.css`） |
 
 ## 3. 生产入口点（Production Entry Points）
@@ -56,14 +64,23 @@ main.ts
   ├─ infrastructure/heading-dom-adapter.ts (DOM 适配)
   ├─ heading-numbering/*        (业务：编号 / 题注 / 公式 / 排版 / 大纲)
   ├─ document-utilities/*       (呈现与只读诊断，挂载在 #write 之外)
-  ├─ runtime/*                  (审计 + 路径权威 + 日志 sink)
+  ├─ runtime/*                  (宿主运行审计 + 路径权威)
+  ├─ core/*                     (公共日志与基础能力)
   ├─ settings/*                 (设置模型 + 设置页)
   └─ style.scss
-
-document-utilities 只发布 document 域诊断；runtime 域由 runtime/* 独立承载，
-二者经 src/document-utilities/diagnostic-domain-v1.ts 分离（见
-docs/diagnostics/DOCUMENT-DIAGNOSTICS-VNEXT-GAP-LEDGER.md §1）。
 ```
+
+静态依赖审计（`node scripts/architecture/audit-dependencies.mjs --check`）当前覆盖 339 个非测试
+生产 TypeScript 文件：718 组文件依赖包含可执行导入，运行时 SCC 为 0；类型依赖并入后有
+1 个 SCC。`core/forensic-log-sink.ts` 是 fail-open 的可选文件审计服务，业务模块只依赖其公共记录 API；
+构建身份及时间戳均由 `core/` 提供。静态结果不能覆盖动态服务获取、事件回调、DOM 写入或文件副作用。
+
+`infrastructure` 的适配器通过 `main.ts` 组合根接入业务能力，不反向依赖 UI/呈现层。
+剪贴板图片资源策略现由组合根显式注入；资源解析的唯一实现仍由原有图片工具模块维护。
+
+document-utilities 只发布 document 域诊断；宿主运行身份与路径权威由 runtime/* 承载，
+通用审计记录则由 core/* 提供。二者经 src/document-utilities/diagnostic-domain-v1.ts 分离（见
+docs/diagnostics/DOCUMENT-DIAGNOSTICS-VNEXT-GAP-LEDGER.md §1）。
 
 ## 5. 命令注册（`main.ts`）
 

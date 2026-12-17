@@ -8,7 +8,7 @@
  * These counters are DIAGNOSTIC ONLY — they never gate or block numbering.
  */
 
-import { emitRuntimeAudit } from '../runtime/forensic-log-sink'
+import { emitRuntimeAudit } from '../core/forensic-log-sink'
 
 export interface HeadingSemanticPerfCounters {
   /** Number of semantic recompute attempts (headingAuthority.commit calls). */

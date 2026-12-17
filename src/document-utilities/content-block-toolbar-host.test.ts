@@ -7,7 +7,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import {
   DocumentUtilityOverlayHost,
 } from './document-utility-overlay-host'
-import type { DocumentDiagnosticsProviders } from './document-diagnostics-authority'
+import { fakeProviders } from '../../test/fixtures/diagnostic-providers'
 import type { DocumentUtilitiesContext } from './document-utilities-context'
 import {
   CODE_LANGBAR_ATTR,
@@ -30,19 +30,6 @@ function fakeContext(overrides: Partial<DocumentUtilitiesContext['authority']> =
   }
 }
 
-function fakeProviders(): DocumentDiagnosticsProviders {
-  return {
-    getFormulaVisibleTagTokens: () => [],
-    getFigureName: () => null,
-    getTableName: () => null,
-    getCodeName: () => null,
-    getCodeLanguage: () => null,
-    resolveImageLocalPath: () => ({ localPath: null }),
-    isLinkTargetMissing: () => false,
-    getHeadingIdentity: () => null,
-    parseLocalLinkTargets: () => [],
-  }
-}
 
 function stubRect(el: Element, left: number, top: number, width: number, height: number): void {
   const rect = {
@@ -102,14 +89,20 @@ describe('CONTENT-TOOLBAR-HOST mount', () => {
     const fence = write.querySelector('pre.md-fences') as HTMLElement
     // V3 stability：语言栏挂在 PRE 内部，与代码块共享原生滚动坐标系。
     expect(root.querySelectorAll(`.${CONTENT_TOOLBAR_CLASS}--langbar`)).toHaveLength(0)
-    // P0：图片操作条默认不常驻；悬停后挂到插件 overlay 根，绝不进入图片段落。
+    // P0：图片操作条默认不常驻；单击后挂到插件 overlay 根，绝不进入图片段落。
     expect(root.querySelectorAll(`.${CONTENT_TOOLBAR_CLASS}--image`)).toHaveLength(0)
     const img = write.querySelector('img') as HTMLImageElement
-    img.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }))
+    img.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
     const imageBar = root.querySelector(`.${CONTENT_TOOLBAR_CLASS}--image`)
     expect(imageBar).toBeTruthy()
     expect(img.closest('.md-image')!.querySelector(`.${CONTENT_TOOLBAR_CLASS}--image`)).toBeNull()
     expect(write.textContent).not.toContain('复制本地路径')
+    document.body.classList.add('typora-sourceview-on')
+    try {
+      await Promise.resolve()
+      expect(imageBar?.isConnected).toBe(false)
+      expect(img.closest('.inkchapter-image-actions-selected')).toBeNull()
+    } finally { document.body.classList.remove('typora-sourceview-on') }
     expect(fence.querySelector(`.${CONTENT_TOOLBAR_CLASS}--langbar`)).toBeTruthy()
     expect(fence.querySelector('.CodeMirror')!.querySelector(`.${CONTENT_TOOLBAR_CLASS}`)).toBeNull()
   })

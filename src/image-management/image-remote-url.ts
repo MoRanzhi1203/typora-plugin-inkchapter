@@ -46,12 +46,19 @@ function isBlockedIpv4(parts: number[]): boolean {
 function isBlockedIpv6(hostname: string): boolean {
   const value = hostname.replace(/^\[|\]$/g, '').toLowerCase()
   if (value === '::1' || value === '::') return true
-  if (value.startsWith('fe80:') || value.startsWith('fc') || value.startsWith('fd')) return true
-  if (value.startsWith('::ffff:')) {
-    const mapped = value.slice('::ffff:'.length)
-    const parts = parseIpv4(mapped)
-    return parts ? isBlockedIpv4(parts) : true
-  }
+  const firstGroup = Number.parseInt(value.split(':', 1)[0] || '0', 16)
+  // IPv6 link-local is fe80::/10, not only the fe80::/16 textual prefix.
+  // Site-local is deprecated but still non-global and can route to internal
+  // networks on older stacks; multicast and reserved fe* space are never
+  // valid public image hosts either.
+  if ((firstGroup >= 0xfe80 && firstGroup <= 0xfeff)
+    || (firstGroup >= 0xfc00 && firstGroup <= 0xfdff)
+    || (firstGroup >= 0xff00 && firstGroup <= 0xffff)) return true
+
+  // IPv4-mapped and IPv4-compatible literals can encode loopback/private
+  // addresses without dotted-decimal text. They are unnecessary for a public
+  // image origin, so reject the whole IPv4-embedded ::/96 range.
+  if (value.startsWith('::')) return true
   return false
 }
 

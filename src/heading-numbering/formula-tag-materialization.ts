@@ -16,8 +16,7 @@
  *   - the input line ending style (LF / CRLF) is preserved.
  */
 
-const STANDALONE_FORMULA_NUMBER = /^[（(]\s*[0-9][0-9.\-]*\s*[）)]$/
-import { sourceBlocks } from '../infrastructure/markdown-source-blocks'
+import { sourceBlocks, standaloneFormulaNumber } from '../infrastructure/markdown-source-blocks'
 import { legacyTag } from './object-number-persistence'
 
 interface DisplayMathBlock {
@@ -42,17 +41,16 @@ function collectTaggedBlocks(lines: readonly string[]): DisplayMathBlock[] {
  */
 function hasVisibleNumber(lines: readonly string[], afterIndex: number): boolean {
   for (let probe = afterIndex + 1; probe <= Math.min(afterIndex + 3, lines.length - 1); probe++) {
-    const text = lines[probe].trim()
-    if (text === '') continue
-    return STANDALONE_FORMULA_NUMBER.test(text)
+    if (!lines[probe].trim()) continue
+    return standaloneFormulaNumber(lines[probe]) != null
   }
   return false
 }
 
 /** Add a standalone `（x-y）` paragraph after every tagged display formula. */
 export function materializeFormulaTagNumbers(markdown: string): string {
-  const usesCrlf = markdown.includes('\r\n')
-  const lines = markdown.split(/\r?\n/)
+  const eol = markdown.match(/\r\n?|\n/)?.[0] ?? '\n'
+  const lines = markdown.split(/\r\n?|\n/)
   const blocks = collectTaggedBlocks(lines)
   if (blocks.length === 0) return markdown
 
@@ -64,5 +62,5 @@ export function materializeFormulaTagNumbers(markdown: string): string {
     if (lines[block.end + 1] !== undefined && lines[block.end + 1].trim() !== '') insertion.push('')
     lines.splice(block.end + 1, 0, ...insertion)
   }
-  return lines.join(usesCrlf ? '\r\n' : '\n')
+  return lines.join(eol)
 }

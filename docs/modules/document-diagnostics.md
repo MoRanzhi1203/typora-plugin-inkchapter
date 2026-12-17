@@ -94,7 +94,7 @@ runtime 域（插件自身部署完整性）**不会**进入用户 Drawer（见 
 ## 10. Runtime Audit / Debug Evidence
 
 - 审计前缀：`DOCUMENT-DIAGNOSTIC-*`、`DIAGNOSTIC-DOMAIN-RUNTIME-REPORT`、`RUNTIME-IDENTITY-FINAL`（runtime 域）。
-- 证据落盘：`<vault>/.typora/inkchapter/audit/runtime-<sessionId>.log`（`src/runtime/forensic-log-sink.ts`）。
+- 证据落盘：`<vault>/.typora/inkchapter/audit/runtime-<sessionId>.log`（`src/core/forensic-log-sink.ts`）。
 - 审计前缀补充（2026-10 批次）：`DOCUMENT-DIAGNOSTIC-RENDERED-BLANK-ROW-AUDIT` / `-DOM-PROBE` / `-GEOMETRY-AUDIT`、`DOCUMENT-DIAGNOSTIC-PAINT-LAYER-CALIBRATION-AUDIT`、`DOCUMENT-DIAGNOSTIC-BLANK-ROW-FRAGMENT-CLOSURE-AUDIT`、`DOCUMENT-DIAGNOSTIC-SOURCE-SYNTAX-{LOCATE,VISUAL,PROJECTION}-AUDIT`、`DOCUMENT-DIAGNOSTIC-DOCUMENT-END-VISUAL-AUDIT`、`DOCUMENT-DIAGNOSTIC-PRESENTATION-EPOCH-AUDIT`、`DOCUMENT-DIAGNOSTIC-CLICK-PROVENANCE-AUDIT`。这些前缀目前多数只有静态/单测证据，Runtime 采样为 `NOT_RUN`。
 - 空行 / 定位链补充：`DOCUMENT-DIAGNOSTIC-BLANK-BOUNDARY-BIND-AUDIT`（边界绑定失败的真实原因）、`DOCUMENT-INTERNAL-BLANK-LINE-DECISION-AUDIT`（源空行数 / 可视空行数 / publish）、`BLANK-GAP-EDIT-LATENCY-AUDIT`（`dirtyRangeCount` / `decision`）、`BLANK-GAP-REALTIME-PROFILE`（T1–T6 分段 + `ownerResolution` + `paintMeasured=false`）、`BLANK-GAP-COMMIT-PROFILE`（reconcile / drawer / rest / total）、`DOCUMENT-DIAGNOSTIC-ACTIVE-GAP-GROUP`（组投影 PAINT/STATE）。
 

@@ -1,5 +1,5 @@
 /**
- * 内容块工具栏 — 图片资源解析与复制策略（纯函数）。
+ * Image management — pure image-resource resolution and copy planning.
  *
  * 真实 Typora 图片：`<span class="md-image" data-src="原始目标"><img src="file:///...?lastModify=...">`。
  * 因此本地路径优先用 `data-src`（未改写），远程/data 用运行时 `src`。
@@ -12,7 +12,7 @@
  */
 
 import * as path from 'path'
-import { classifyImagePath, safeDecodePathOnce } from '../heading-numbering/image-path-codec'
+import { classifyImagePath, safeDecodePathOnce } from './image-path-codec'
 
 export type ImageResourceKind = 'local-path' | 'http' | 'data' | 'blob' | 'unsupported'
 

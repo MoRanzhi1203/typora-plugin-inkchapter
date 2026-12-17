@@ -12,7 +12,7 @@ import {
   resolveImageDestination,
   type MarkdownImageReference,
 } from './image-asset-model'
-import { buildImageDestination } from '../heading-numbering/image-path-codec'
+import { buildImageDestination } from './image-path-codec'
 
 export type ReferenceSelectionReason =
   | 'NO_REFERENCE'
@@ -65,10 +65,21 @@ export function selectMarkdownImageReference(input: {
 
 /** An ordinary link can share a definition even when only one image uses it. */
 export function referenceTitle(markdown: string, ref: MarkdownImageReference): string | null {
-  const tail = markdown.slice(ref.destinationEnd).split(/\r?\n/, 1)[0]
+  const tail = markdown.slice(ref.destinationEnd).split(/[\r\n]/, 1)[0]
   const title = (markdown[ref.destinationStart - 1] === '<' ? tail.slice(1) : tail).trim()
   if (!title) return ''
   return /^(?:"[^"\r\n]*"|'[^'\r\n]*'|\([^()\r\n]*\))$/.test(title) ? title : null
+}
+
+/** Keep the original escaped label and leave the shared definition untouched. */
+export function detachedImageToken(markdown: string, ref: MarkdownImageReference, destination: string): string | null {
+  if (ref.syntax !== 'markdown-reference' || /[\r\n]/.test(destination) ||
+      markdown.slice(ref.destinationStart, ref.destinationEnd) !== ref.rawDestination) return null
+  const token = markdown.slice(ref.tokenStart, ref.tokenEnd)
+  const match = /^(!\[((?:\\.|[^\[\]\\\r\n])*)\])(?:\[(?:\\.|[^\]\\\r\n])*\])?$/.exec(token)
+  const title = referenceTitle(markdown, ref)
+  if (!match || match[2].replace(/\\([[\]\\])/g, '$1') !== ref.altText || title == null) return null
+  return match[1] + '(' + destination + (title ? ' ' + title : '') + ')'
 }
 
 /** 只替换目标图片；返回 null 表示范围不可用。 */
@@ -86,11 +97,8 @@ export function rewriteReferenceDestination(
     ? newDestination
     : buildImageDestination(newDestination)
   if (reference.syntax === 'markdown-reference') {
-    const {tokenStart, tokenEnd, altText} = reference
-    const token = markdown.slice(tokenStart, tokenEnd)
-    const title = referenceTitle(markdown, reference)
-    if (title == null || !token.startsWith(`![${altText}]`) || /[\r\n]/.test(token)) return null
-    return markdown.slice(0,tokenStart) + `![${altText}](${destination}${title ? ' '+title : ''})` + markdown.slice(tokenEnd)
+    const token = detachedImageToken(markdown, reference, destination)
+    return token == null ? null : markdown.slice(0,reference.tokenStart) + token + markdown.slice(reference.tokenEnd)
   }
   return markdown.slice(0, start) + destination + markdown.slice(end)
 }
@@ -118,15 +126,22 @@ export function applyReferenceDestination(
     : { kind: 'REWRITTEN', markdown: next }
 }
 
-/** 生成 Markdown 可读相对路径（正斜杠）。 */
+/** Encode a raw filesystem path exactly once, including Markdown and HTML delimiters
+ * left untouched by encodeURIComponent. Preserve the Windows volume separator. */
+export function encodeImageFilePath(raw: string): string {
+  return raw.replace(/\\/g, '/').split('/').map((part, i) =>
+    i === 0 && /^[A-Za-z]:$/.test(part) ? part : encodeURIComponent(part)
+      .replace(/'/g, '%27').replace(/\(/g, '%28').replace(/\)/g, '%29')).join('/')
+}
+
+/** Prefer a relative URL; another volume requires a file URL. */
 export function relativeMarkdownImagePath(documentPath: string, filePath: string): string {
   const paths = /^(?:[a-z]:[\\/]|\\\\)/i.test(documentPath) ? path.win32 : path
   const relative = paths.relative(paths.dirname(documentPath), filePath).replace(/\\/g, '/')
   if (paths.isAbsolute(relative)) {
     const absolute = paths.normalize(filePath).replace(/\\/g, '/')
-    const encoded = absolute.split('/').map((part, i) =>
-      i === 0 && /^[A-Za-z]:$/.test(part) ? part : encodeURIComponent(part)).join('/')
+    const encoded = encodeImageFilePath(absolute)
     return (absolute.startsWith('//') ? 'file:' : 'file:///') + encoded
   }
-  return relative || paths.basename(filePath)
+  return encodeImageFilePath(relative || paths.basename(filePath))
 }

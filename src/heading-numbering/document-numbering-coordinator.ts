@@ -13,7 +13,7 @@
  */
 
 import type { HeadingNumberingSnapshot } from './heading-numbering-snapshot'
-import { emitRuntimeAudit } from '../runtime/forensic-log-sink'
+import { emitRuntimeAudit } from '../core/forensic-log-sink'
 
 export type ReconcileReason =
   | 'initial-reconcile'

@@ -1,0 +1,72 @@
+import { PluginSettings, type App, type PluginManifest } from '@typora-community-plugin/core'
+import type { InkChapterSettings } from './settings-model'
+
+// Only in-flight writes survive an instance. The framework reloads the same
+// module and repository when returning to a vault in the same window.
+const pending = new WeakMap<App['config'], Map<string, string>>()
+
+/** Framework saves are debounced and normally resolve configDir at flush time.
+ * A vault switch unloads the plugin before earlier I/O necessarily completes. */
+export class InkChapterPluginSettings extends PluginSettings<InkChapterSettings> {
+  private readonly destination: App['config']
+  private closed = false
+  private readonly key: string
+  private readonly repository: App['config']
+
+  constructor(private readonly host: App, manifest: PluginManifest, version: number) {
+    super(host, manifest, { version })
+    this.repository = host.config
+    this.key = JSON.stringify([host.config?.configDir, this.filename])
+    const accepted = pending.get(this.repository)?.get(this.key)
+    if (accepted) {
+      const snapshot = JSON.parse(accepted)
+      if (snapshot.version === this.version) {
+        // Preserve the framework's inherited defaults, not stale disk keys.
+        this._data = Object.create(Object.getPrototypeOf(this._data), Object.getOwnPropertyDescriptors(snapshot.settings))
+      }
+    }
+    // The repository uses this.configDir for both mkdir and writeText. Pin it
+    // on a private receiver, without changing the framework's shared config.
+    this.destination = Object.create(host.config ?? null, {
+      configDir: { value: host.config?.configDir },
+    })
+  }
+
+  override save(): void {
+    if (this.closed || !this.destination?.configDir || this.host.config !== this.repository
+      || this.host.config.configDir !== this.destination.configDir) return
+    // Detach nested objects too. Only changes accepted before a switch may drain.
+    let latest: string
+    try {
+      latest = JSON.stringify({ version: this.version, settings: this._data })
+    } catch {
+      console.error('[InkChapter] 配置序列化失败')
+      return
+    }
+    let queue = pending.get(this.repository)
+    if (!queue) {
+      queue = new Map()
+      pending.set(this.repository, queue)
+    }
+    const writing = queue.has(this.key)
+    queue.set(this.key, latest)
+    if (!writing) void this.flush(queue)
+  }
+
+  private async flush(queue: Map<string, string>): Promise<void> {
+    let snapshot: string | undefined
+    while ((snapshot = queue.get(this.key)) !== undefined) {
+      try {
+        await this.destination.writeConfigJson(this.filename, JSON.parse(snapshot))
+      } catch {
+        console.error('[InkChapter] 配置写入失败')
+      }
+      if (queue.get(this.key) === snapshot) queue.delete(this.key)
+    }
+    if (!queue.size) pending.delete(this.repository)
+  }
+
+  dispose(): void {
+    this.closed = true
+  }
+}

@@ -350,6 +350,14 @@ describe('R10 code caption persistence', () => {
 })
 
 describe('R10 formula number persistence', () => {
+  it.each(['（1－1）', '(A-01)', '（2.1–03）'])('keeps a portable formula label through repeated exports: %s', label => {
+    const md = ['# 文档', '## 第一章', '', '$$', 'x', '$$', '', label, ''].join('\r\n')
+    const opts = { mode: 'export', policy: 'adopt', configs: configs(), headingSettings: headingSettings() } as const
+    const once = planObjectNumberPersistence(md, opts).nextMarkdown
+    expect(once).toBe(md)
+    expect(planObjectNumberPersistence(once, opts).nextMarkdown).toBe(md)
+  })
+
   it('writes a portable standalone number only in the export copy', () => {
     const md = ['# 文档', '## 第一章', '', '$$', 'E=mc^2', '$$'].join('\n')
     for (const policy of ['adopt', 'replace', 'preserve'] as const) {

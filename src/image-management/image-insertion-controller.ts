@@ -13,6 +13,11 @@ import type { InsertionActionKind, InsertionDecision } from './image-insertion-p
 import { planInsertionActions } from './image-insertion-policy'
 import type { ImageSettings } from './image-settings'
 
+interface InsertionSource {
+  current: () => boolean
+  rewrite: (rawDestination: string, newDestination: string) => boolean
+}
+
 export interface InsertionControllerDeps {
   embedAdded?: (previous: string, next: string, current: () => boolean) => Promise<number>
   /** 当前文档的生效配置（已合并 folder / document scope）。 */
@@ -20,11 +25,13 @@ export interface InsertionControllerDeps {
   getMarkdown: () => string | null
   getDocumentPath: () => string | null
   /** 上传本地绝对路径图片；返回远程 URL。 */
-  upload: (filePath: string) => Promise<{ ok: boolean; url?: string; message?: string }>
+  upload: (filePath: string, current: () => boolean, settings: ImageSettings) => Promise<{ ok: boolean; url?: string; message?: string }>
   /** 下载远程图片到当前文档资源目录；返回新的 Markdown 目标。 */
-  localize: (url: string) => Promise<{ ok: boolean; destination?: string; message?: string }>
-  /** 只改写目标引用；返回是否成功。 */
-  rewrite: (rawDestination: string, newDestination: string) => boolean
+  localize: (url: string, current: () => boolean, settings: ImageSettings) => Promise<{ ok: boolean; destination?: string; message?: string }>
+  getGeneration?: () => number
+  getUploadSignal?: () => AbortSignal
+  /** Capture once before I/O; the returned writer owns this exact source revision. */
+  captureSource: (decision: InsertionDecision) => InsertionSource | null
   notify?: (message: string, kind: 'info' | 'error') => void
   debounceMs?: number
   now?: () => number
@@ -53,6 +60,7 @@ export class ImageInsertionController {
   private readonly debounceMs: number
   private readonly now: () => number
   private generation = 0
+  private documentGeneration?: number
   private disposed = false
   private running: Promise<InsertionRunResult> | null = null
 
@@ -61,13 +69,17 @@ export class ImageInsertionController {
     this.now = deps.now ?? (() => Date.now())
     this.lastMarkdown = deps.getMarkdown()
     this.lastDocumentPath = deps.getDocumentPath()
+    this.documentGeneration = deps.getGeneration?.()
   }
 
   /** 编辑器 edit 事件入口：按文档隔离，文档切换时重置基线。 */
   notifyEdit(): void {
     if (this.disposed) return
     const documentPath = this.deps.getDocumentPath()
-    if (documentPath !== this.lastDocumentPath) {
+    if (documentPath !== this.lastDocumentPath || this.documentGeneration !== this.deps.getGeneration?.()) {
+      this.documentGeneration = this.deps.getGeneration?.()
+      if (this.timer != null) clearTimeout(this.timer)
+      this.timer = null
       this.generation++
       this.handled.clear()
       this.produced.clear()
@@ -76,17 +88,25 @@ export class ImageInsertionController {
       return
     }
     if (this.timer != null) clearTimeout(this.timer)
+    const signal = this.deps.getUploadSignal?.()
     this.timer = setTimeout(() => {
       this.timer = null
-      void this.flush()
+      void this.flush(signal)
     }, this.debounceMs)
   }
 
   /** 立即处理一次（测试 / 文档关闭前冲刷）。 */
-  async flush(): Promise<InsertionRunResult> {
+  async flush(signal = this.deps.getUploadSignal?.()): Promise<InsertionRunResult> {
     if (this.disposed) return { ...EMPTY_RESULT }
-    if (this.running) return this.running
-    this.running = this.process()
+    if (this.running) {
+      const previous = this.running
+      await previous
+      if (this.disposed) return { ...EMPTY_RESULT }
+      // Several edit timers may expire during one transfer. Only the first
+      // waiter starts a new pass over the latest document.
+      if (this.running) return this.running
+    }
+    this.running = this.process(signal)
       .then(result => {
         this.lastRunAt = this.now()
         return result
@@ -95,18 +115,23 @@ export class ImageInsertionController {
     return this.running
   }
 
-  private async process(): Promise<InsertionRunResult> {
+  private async process(signal?: AbortSignal): Promise<InsertionRunResult> {
     const path = this.deps.getDocumentPath()
-    if (this.lastDocumentPath !== path) {
+    if (this.lastDocumentPath !== path || this.documentGeneration !== this.deps.getGeneration?.()) {
       this.notifyEdit()
       return { ...EMPTY_RESULT }
     }
     const generation = this.generation
-    const current = () => !this.disposed && generation === this.generation && path === this.deps.getDocumentPath()
-      && this.lastMarkdown === this.deps.getMarkdown()
-    const nextMarkdown = this.deps.getMarkdown()
-    if (nextMarkdown == null) return { ...EMPTY_RESULT }
     const settings = this.deps.getSettings()
+    const policy = JSON.stringify(settings)
+    const sameDocument = () => !this.disposed && generation === this.generation && path === this.deps.getDocumentPath()
+      && this.documentGeneration === this.deps.getGeneration?.()
+    const current = () => sameDocument() && this.lastMarkdown === this.deps.getMarkdown() && policy === JSON.stringify(this.deps.getSettings())
+    const nextMarkdown = this.deps.getMarkdown()
+    if (nextMarkdown == null || !path) {
+      this.lastMarkdown = null
+      return { ...EMPTY_RESULT }
+    }
     const previous = this.lastMarkdown
     this.lastMarkdown = nextMarkdown
 
@@ -116,7 +141,7 @@ export class ImageInsertionController {
       try {
         const count = await this.deps.embedAdded(previous, nextMarkdown, current)
         result.rewritten = result.attempted = count
-        if (count) this.lastMarkdown = this.deps.getMarkdown()
+        if (count && sameDocument()) this.lastMarkdown = this.deps.getMarkdown()
       } catch (error) {
         result.failed++
         this.deps.notify?.(`未内嵌图片：${(error as Error).message}`, 'error')
@@ -129,14 +154,19 @@ export class ImageInsertionController {
     const result: InsertionRunResult = { ...EMPTY_RESULT }
     for (const decision of planned) {
       if (!current()) break
-      result.attempted++
+      const cancelled = () => decision.action === 'UPLOAD' && signal?.aborted
+      if (cancelled()) { result.skipped++; continue }
       const key = `${decision.action}|${decision.rawDestination}\u0000${decision.rawToken}`
       if (this.handled.has(key)) {
         result.skipped++
         continue
       }
-      const outcome = await this.execute(decision, current)
-      if (outcome) {
+      const source = this.deps.captureSource(decision)
+      if (!source || !source.current()) { result.skipped++; continue }
+      result.attempted++
+      const outcome = await this.execute(decision, () => !cancelled() && current() && source.current(), source.rewrite, settings)
+      if (cancelled()) { result.skipped++; continue }
+      if (outcome && sameDocument()) {
         this.handled.add(key)
         this.lastMarkdown = this.deps.getMarkdown()
         if (decision.action === 'UPLOAD') result.uploaded++
@@ -149,12 +179,13 @@ export class ImageInsertionController {
     return result
   }
 
-  private async execute(decision: InsertionDecision, current: () => boolean): Promise<{ rewritten: boolean } | null> {
+  private async execute(decision: InsertionDecision, current: () => boolean,
+    rewrite: InsertionSource['rewrite'], settings: ImageSettings): Promise<{ rewritten: boolean } | null> {
     try {
       if (decision.action === 'UPLOAD') {
-        const uploaded = await this.deps.upload(decision.rawDestination)
+        const uploaded = await this.deps.upload(decision.rawDestination, current, settings)
         if (!current()) return null
-        if (!uploaded.ok || !uploaded.url || !this.deps.rewrite(decision.rawDestination, uploaded.url)) {
+        if (!uploaded.ok || !uploaded.url || !rewrite(decision.rawDestination, uploaded.url)) {
           this.deps.notify?.(
             `墨章：插入了本地图片，但自动上传未完成（${uploaded.message ?? '未返回可用 URL'}）；图片保持原样。`,
             'error',
@@ -166,10 +197,10 @@ export class ImageInsertionController {
         return { rewritten: true }
       }
       if (decision.action === 'LOCALIZE') {
-        const localized = await this.deps.localize(decision.rawDestination)
+        const localized = await this.deps.localize(decision.rawDestination, current, settings)
         if (!current()) return null
         if (!localized.ok || !localized.destination
-          || !this.deps.rewrite(decision.rawDestination, localized.destination)) {
+          || !rewrite(decision.rawDestination, localized.destination)) {
           this.deps.notify?.(
             `墨章：插入了远程图片，但自动下载未完成（${localized.message ?? '未返回本地路径'}）；图片保持原样。`,
             'error',

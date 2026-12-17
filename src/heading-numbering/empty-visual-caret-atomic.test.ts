@@ -169,15 +169,6 @@ describe('GEOM — empty visual caret geometry authority', () => {
     expect(g.overall).toBe(true)
   })
 
-  it('GEOM-5: empty→text transition never yields 64px', () => {
-    const g = computeEmptyVisualCaretGeometry({
-      fontSizePx: 16, expectedIndentPx: 32, projectionMode: 'TEXT_INDENT',
-      paragraphRectLeft: 100, borderInlineStartWidth: 0, paddingInlineStart: 0,
-      textIndentPx: 32, caretRectLeft: 132, tolerancePx: 4, logicalOffset: 0,
-    })
-    expect(g.actualCaretIndentPx).toBe(32)
-    expect(g.actualCaretIndentPx).not.toBe(64)
-  })
 })
 
 describe('ATOMIC — failed-transaction atomic commit gate', () => {

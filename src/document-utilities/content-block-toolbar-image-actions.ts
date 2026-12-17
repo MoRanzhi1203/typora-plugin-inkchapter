@@ -9,7 +9,7 @@
  * 不联网、不读写文件；没有对应资源时返回 null，由 UI 隐藏该菜单项。
  */
 
-import { resolveImageResource } from './content-block-toolbar-image-resource'
+import { resolveImageResource } from '../image-management/content-block-image-resource'
 
 export interface ImageActionTarget {
   src: string | null

@@ -338,6 +338,17 @@ describe('R08 — heading number persistence planner', () => {
     expect(parsed.headings.map(h => h.level)).toEqual([2, 3])
     expect(parsed.headings[0].marker).toBe('## ')
   })
+
+  it('parses headings and fenced literals with CR-only and mixed line endings', () => {
+    const crOnly = parseMarkdownHeadings('# A\r## B\r~~~\r## literal\r~~~\r### C')
+    expect(crOnly.lineCount).toBe(6)
+    expect(crOnly.eol).toBe('\r')
+    expect(crOnly.headings.map(heading => heading.text)).toEqual(['A', 'B', 'C'])
+
+    const mixed = parseMarkdownHeadings('# A\r\n## B\r~~~\n## literal\r~~~\r\n### C')
+    expect(mixed.lineCount).toBe(6)
+    expect(mixed.headings.map(heading => heading.text)).toEqual(['A', 'B', 'C'])
+  })
 })
 
 it.each([['Chapter 1','Chapter 2'],['Part I','Part II'],['Appendix A','Appendix B'],['第壹章','第贰章'],['第一部分','第二部分'],['Ⅰ.','Ⅱ.'],['(i)','(ii)'],['(a)','(b)'],['（１）','（２）']])('persists and reopens %s in its own grammar',(one,two)=>{
@@ -345,4 +356,53 @@ it.each([['Chapter 1','Chapter 2'],['Part I','Part II'],['Appendix A','Appendix 
   const result = plan('# Doc\n## '+one+' A\n## B',options)
   expect(result.nextMarkdown).toBe('# Doc\n## '+one+' A\n## '+two+' B')
   expect(plan(result.nextMarkdown,options).changed).toBe(false)
+})
+
+describe('alphabetic source labels through automatic saves', () => {
+  it.each(['appendix-hierarchical','roman-hierarchical','roman-mixed','letter-mixed'] as const)(
+    'writes %s once, preserves identity after save, moves and removes only owned prefixes', preset => {
+      const config = settings('strict', { preset, levels: getPresetLevels(preset) })
+      const save = { policy: 'adaptive' as const, autoRepairMismatch: false }
+      const original = '# Book\n## First\n### Detail\n#### Work\n##### Subsection\n###### Notes\n## Last\n## 2.5 Manual'
+      const first = plan(original, save, config)
+      expect(first.changed).toBe(true)
+      expect(plan(first.nextMarkdown, save, config).patches).toEqual([])
+      const second = plan(first.nextMarkdown, { ...save, ownership: first.ownership }, config)
+      expect(second.patches).toEqual([])
+      expect(second.headings.map(h => h.identity)).toEqual(first.headings.map(h => h.identity))
+      const moved = plan(second.nextMarkdown.replace('## ', '## Added\n## '), { ...save, ownership: second.ownership }, config)
+      const fresh = plan(original.replace('## ', '## Added\n## '), save, config)
+      expect(moved.nextMarkdown).toBe(fresh.nextMarkdown)
+      const removed = plan(moved.nextMarkdown, { ...save, removeManagedOnly: true, ownership: moved.ownership }, config)
+      expect(removed.nextMarkdown).toBe(original.replace('## ', '## Added\n## '))
+    },
+  )
+
+  it('keeps natural English titles unowned even when their initial word matches the expected label', () => {
+    for (const [preset, title] of [['roman-hierarchical', 'I think'], ['letter-mixed', 'A study']] as const) {
+      const config = settings('strict', { preset, levels: getPresetLevels(preset) })
+      const save = { policy: 'adaptive' as const, autoRepairMismatch: false }
+      const source = '# Book\n## ' + title
+      const result = plan(source, save, config)
+      expect(plan(result.nextMarkdown, { ...save, ownership: result.ownership, removeManagedOnly: true }, config).nextMarkdown).toBe(source)
+    }
+  })
+})
+
+describe('document style after a confirmed save', () => {
+  it.each(['appendix-hierarchical', 'letter-mixed', 'roman-mixed', 'roman-hierarchical'] as const)(
+    'does not infer a new delimiter or a different counter from persisted %s labels', preset => {
+      const config = settings('loose', { preset, levels: getPresetLevels(preset) })
+      const save = { policy: 'adaptive' as const, autoRepairMismatch: false, adaptiveDocumentStyle: true }
+      const original = Array.from({ length: 29 }, (_, i) =>
+        '# ChapterName' + i + '\n## Method' + i + '\n### Detail' + i).join('\n') + '\n## 2.5 Manual'
+      const first = plan(original, save, config)
+      const next = plan(first.nextMarkdown, { ...save, ownership: first.ownership }, config)
+      expect(next.patches.slice(0, 2)).toEqual([])
+      expect(first.nextMarkdown).toContain('## 3.1 Method2\n')
+      expect(first.nextMarkdown).toContain('## 29.1 Method28\n')
+      const remove = plan(next.nextMarkdown, { ...save, ownership: next.ownership, removeManagedOnly: true }, config)
+      expect(remove.nextMarkdown).toBe(original)
+    },
+  )
 })

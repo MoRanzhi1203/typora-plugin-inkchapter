@@ -114,7 +114,7 @@ import { DOCUMENT_DIAGNOSTICS_CAPABILITY_AUDIT_EVENT } from './document-diagnost
 // Capability Matrix V2 §19/§22 — the ONE Runtime Closure Authority (the §19
 // capability audit is DERIVED from it, never hand-written).
 import { resolveDocumentDiagnosticsCapabilityAudit } from './document-diagnostic-runtime-closure-authority'
-import { emitRuntimeAudit, emitRuntimeAuditStateDedup } from '../runtime/forensic-log-sink'
+import { emitRuntimeAudit, emitRuntimeAuditStateDedup } from '../core/forensic-log-sink'
 
 export interface DocumentDiagnosticsProviders {
   /** Formula visible tag tokens via the existing projection authority (read-only). */

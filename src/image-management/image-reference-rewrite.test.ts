@@ -229,3 +229,18 @@ describe('applyReferenceDestination', () => {
     expect(outcome!.markdown).toBe('![图 1 架构图](assets/images/a.png "图名")\n\n正文保持不变。\n')
   })
 })
+
+it('can re-select a spaced local path written by the plugin and keep escaped names and titles', () => {
+  const original = '![A\\]B](old.png "title")'
+  const select = (markdown: string, address: string) => selectMarkdownImageReference({
+    markdown, documentPath: DOC, rawDestinations: [address], occurrenceIndex: 0,
+  }).reference
+  const first = select(original, 'old.png')
+  expect(first?.altText).toBe('A]B')
+  const local = rewriteReferenceDestination(original, first!, 'folder (a)/my image.png')!
+  expect(local).toBe('![A\\]B](<folder (a)/my image.png> "title")')
+  const again = select(local, 'folder%20(a)/my%20image.png')
+  expect(again?.rawDestination).toBe('<folder (a)/my image.png>')
+  expect(rewriteReferenceDestination(local, again!, 'old.png')).toBe(original)
+  expect(select('![x](<incomplete path.png)', '<incomplete')).toBeNull()
+})

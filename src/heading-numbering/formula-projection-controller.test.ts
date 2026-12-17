@@ -7,12 +7,21 @@ import {
   isPlanSourceAdmissible,
   normalizeTyporaAutoNumberingPolicy,
   resolveEffectiveFormulaMode,
-  scanDisplayMathSources,
-  scanFormulaSourceNumberParagraphs,
+  scanDisplayFormulas,
   sourceHasExplicitUserTag,
   type FormulaProjectionContext,
   type FormulaNativeRenderPlan,
 } from './formula-projection-controller'
+
+const scanDisplayMathSources = (md: string) => scanDisplayFormulas(md).map(f => f.tex)
+const scanFormulaSourceNumberParagraphs = (md: string) => scanDisplayFormulas(md).map(f => f.number)
+
+it.each(['\n', '\r\n', '\r'])('pairs only closed displays with real labels, preserving empty and nested hosts (%#)', eol => {
+  const md = ['    $$code$$', '$$$$', '    (1)', '$$y$$', '', '（A－02）', '> $$', '> z', '> $$', '$$', 'open'].join(eol)
+  expect(scanDisplayFormulas(md)).toEqual([
+    { tex: '', number: null }, { tex: 'y', number: 'A-02' }, { tex: '\nz\n', number: null },
+  ])
+})
 
 function ctx(overrides: Partial<FormulaProjectionContext> = {}): FormulaProjectionContext {
   return {

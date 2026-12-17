@@ -16,7 +16,11 @@ export interface DocumentBinding {
   editorPath: string | null
   /** Normalized path of the active tab/document (null = no active document). */
   activePath: string | null
-  /** True only when BOTH sides exist and disagree. Missing side = single-file window, not a mismatch. */
+  /**
+   * True when the editor buffer identity is unknown or conflicts with the
+   * active document. The active path alone cannot prove which file owns the
+   * global editor buffer, so missing editor identity fails closed.
+   */
   mismatch: boolean
 }
 
@@ -38,6 +42,22 @@ export function resolveDocumentBinding(sources: DocumentBindingSources): Documen
   return {
     editorPath,
     activePath,
-    mismatch: editorPath != null && activePath != null && editorPath !== activePath,
+    // File/bundle identity is authoritative for the global editor buffer.
+    // A missing active path is valid in a single-file window when the editor
+    // itself identifies the buffer. A missing editor path is never proof that
+    // its contents belong to the active tab (or to any document).
+    mismatch: editorPath == null || (activePath != null && editorPath !== activePath),
   }
+}
+
+/** A workspace switch notification can trail the actual buffer change. A
+ * vault-relative key alone cannot distinguish two vaults with the same path. */
+export function captureNumberingDocument(source: {
+  getDocumentKey(): string | null
+  getActiveFilePath?(): string | null
+}): () => boolean {
+  const key = source.getDocumentKey()
+  const file = source.getActiveFilePath?.()
+  return () => !!key && (!source.getActiveFilePath || !!file) &&
+    source.getDocumentKey() === key && source.getActiveFilePath?.() === file
 }

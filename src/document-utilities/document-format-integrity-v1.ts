@@ -24,7 +24,7 @@
  * inline code) are excluded so nothing inside code is ever "fixed".
  */
 import type { DiagnosticLocation, DocumentDiagnostic } from './diagnostics-types'
-import { computeMarkdownLiteralRanges, isSourceRangeLiteral, type MarkdownLiteralRange } from './document-markdown-literal-exclusion-v1'
+import { buildLineSpans, computeMarkdownLiteralRanges, isSourceRangeLiteral, type MarkdownLiteralRange } from './document-markdown-literal-exclusion-v1'
 
 export const LIST_EMPTY_ITEM_CODE = 'LIST_EMPTY_ITEM'
 export const FORMULA_SINGLE_LINE_BLOCK_CODE = 'FORMULA_SINGLE_LINE_BLOCK'
@@ -56,29 +56,7 @@ const EMPTY_LIST_MARKER_RE = /^([ \t]*)([-*+]|\d{1,9}[.)])[ \t]*$/
 const SINGLE_LINE_FORMULA_RE = /^\s*\$\$(?!\$)(.+?)\$\$\s*$/
 
 function splitLines(markdown: string): SourceLine[] {
-  const lines: SourceLine[] = []
-  let start = 0
-  let index = 0
-  while (start <= markdown.length) {
-    const nl = markdown.indexOf('\n', start)
-    if (nl < 0) {
-      if (start < markdown.length) {
-        const raw = markdown.slice(start)
-        lines.push({ index, text: raw.endsWith('\r') ? raw.slice(0, -1) : raw, start, end: markdown.length })
-      }
-      break
-    }
-    const raw = markdown.slice(start, nl)
-    lines.push({
-      index,
-      text: raw.endsWith('\r') ? raw.slice(0, -1) : raw,
-      start,
-      end: nl + 1,
-    })
-    start = nl + 1
-    index++
-  }
-  return lines
+  return buildLineSpans(markdown).filter(line => line.start < markdown.length)
 }
 
 function isBlank(text: string): boolean {
@@ -87,7 +65,13 @@ function isBlank(text: string): boolean {
 
 function literalRanges(markdown: string): ReturnType<typeof computeMarkdownLiteralRanges> {
   try {
-    return computeMarkdownLiteralRanges(markdown)
+    // The single-line formula itself is the diagnostic target. Keep excluding
+    // its lookalikes inside code, comments and multi-line math blocks.
+    return computeMarkdownLiteralRanges(markdown).filter(range => {
+      if (range.kind !== 'formula') return true
+      const text = markdown.slice(range.start, range.end).replace(/(?:\r\n?|\n)$/, '')
+      return /[\r\n]/.test(text) || !SINGLE_LINE_FORMULA_RE.test(text)
+    })
   } catch {
     return []
   }
@@ -150,12 +134,6 @@ function makeDiagnostic(
 /** A list marker line with no content (the ONE empty-item shape). */
 export function isEmptyListMarker(text: string): boolean {
   return EMPTY_LIST_MARKER_RE.test(text)
-}
-
-/** The inner LaTeX source when the line is a single-line `$$…$$` display formula. */
-export function singleLineDisplayFormulaSource(text: string): string | null {
-  const match = SINGLE_LINE_FORMULA_RE.exec(text)
-  return match == null ? null : match[1]
 }
 
 export function computeFormatIntegrityDiagnostics(input: FormatIntegrityInput): DocumentDiagnostic[] {

@@ -24,7 +24,7 @@
  * (Markdown never modified), exception-safe (failure falls through).
  */
 
-import { emitRuntimeAudit } from '../runtime/forensic-log-sink'
+import { emitRuntimeAudit } from '../core/forensic-log-sink'
 import { hashFormulaSource } from './formula-projection-controller'
 import type { FormulaProjectionController } from './formula-projection-controller'
 import { getActivePerfTracker } from './document-open-perf'

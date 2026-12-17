@@ -37,7 +37,7 @@ function makeController(options: {
     getDocumentPath: () => 'D:/vault/notes/doc.md',
     upload: state.upload,
     localize: state.localize,
-    rewrite: state.rewrite,
+    captureSource: () => ({current:()=>true, rewrite:state.rewrite}),
     notify: state.notify,
     debounceMs: 0,
   })
@@ -82,7 +82,7 @@ describe('ImageInsertionController — document policy execution', () => {
     const result = await controller.flush()
     expect(result.localized).toBe(1)
     expect(result.rewritten).toBe(1)
-    expect(state.localize).toHaveBeenCalledWith(REMOTE)
+    expect(state.localize).toHaveBeenCalledWith(REMOTE, expect.any(Function), expect.any(Object))
     expect(state.rewrite).toHaveBeenCalledWith(REMOTE, 'assets/images/local.png')
   })
 
@@ -96,7 +96,7 @@ describe('ImageInsertionController — document policy execution', () => {
     const result = await controller.flush()
     expect(result.uploaded).toBe(1)
     expect(result.rewritten).toBe(1)
-    expect(state.upload).toHaveBeenCalledWith(LOCAL_ABS)
+    expect(state.upload).toHaveBeenCalledWith(LOCAL_ABS, expect.any(Function), expect.any(Object))
   })
 
   it('processes the same insertion only once (no upload loop)', async () => {
@@ -166,7 +166,7 @@ describe('ImageInsertionController — document policy execution', () => {
       getDocumentPath: () => 'D:/vault/notes/doc.md',
       upload: state.upload,
       localize: state.localize,
-      rewrite: state.rewrite,
+      captureSource: () => ({current:()=>true, rewrite:state.rewrite}),
       debounceMs: 0,
     })
     markdown = `![a](${LOCAL_ABS})\n`
@@ -189,7 +189,7 @@ describe('ImageInsertionController — document policy execution', () => {
       getDocumentPath: () => documentPath,
       upload,
       localize,
-      rewrite,
+      captureSource: () => ({current:()=>true, rewrite}),
       debounceMs: 0,
     })
     // 切换到另一个已包含同内容的文档：不应被当作“新插入”。
@@ -206,7 +206,7 @@ it.each(['switch','dispose','edit'])('invalidates delayed download: %s', async r
   let path = 'D:/A/doc.md', md = ''
   const rewrite = vi.fn(() => true)
   const controller = new ImageInsertionController({getSettings:()=>settings({enabled:true,autoLocalizeOnInsert:true}),getDocumentPath:()=>path,getMarkdown:()=>md,
-    localize:async()=>({ok:true,destination:'img.png'}),upload:async()=>({ok:false}),rewrite})
+    localize:async()=>({ok:true,destination:'img.png'}),upload:async()=>({ok:false}),captureSource:()=>({current:()=>true,rewrite})})
   md = '![](' + REMOTE + ')'
   const pending = controller.flush()
   if (reason === 'switch') path = 'D:/B/doc.md'
@@ -214,4 +214,95 @@ it.each(['switch','dispose','edit'])('invalidates delayed download: %s', async r
   if (reason === 'edit') md += 'new text'
   expect((await pending).attempted).toBe(1)
   expect(rewrite).not.toHaveBeenCalled()
+})
+
+
+describe('automatic transfers bind to the exact insertion', () => {
+  const enabled = () => settings({enabled:true, autoLocalizeOnInsert:true, referenceMode:'local-relative'})
+  it.each([
+    [null, '![existing]('+REMOTE+')'],
+    ['![old]('+REMOTE+')', '![old]('+REMOTE+')\n![new]('+REMOTE+')'],
+    ['<img src="'+REMOTE+'">', '<img src="'+REMOTE+'">\n![new]('+REMOTE+')'],
+    ['![old](https://example.test/original.png)', '![old]('+REMOTE+')'],
+  ])('does not transfer an unproven insertion: %s', async (before, after) => {
+    let md = before
+    const {controller,state} = makeController({settings:enabled(), markdown:()=>md})
+    md = after
+    await controller.flush()
+    expect(state.localize).not.toHaveBeenCalled()
+    expect(state.rewrite).not.toHaveBeenCalled()
+    controller.dispose()
+  })
+
+  it.each(['same-path reopen','edit then undo','lock','policy change'])('rejects a stale %s before writeback', async change => {
+    let md = '', generation = 1, revision = 1, locked = false, config = enabled()
+    const rewrite = vi.fn(()=>true)
+    const controller = new ImageInsertionController({
+      getDocumentPath:()=>'/notes/a.md',getMarkdown:()=>md,getSettings:()=>config,
+      getGeneration:()=>generation, captureSource:()=>{
+        const captured = revision
+        return {current:()=>!locked && revision===captured, rewrite}
+      },
+      localize:async()=>{
+        if(change==='same-path reopen') generation++
+        if(change==='edit then undo') revision+=2
+        if(change==='lock') locked=true
+        if(change==='policy change') config=settings({enabled:false})
+        return {ok:true,destination:'local.png'}
+      },upload:async()=>({ok:false}),
+    })
+    md = '![]('+REMOTE+')'
+    const result = await controller.flush()
+    expect(result.attempted).toBe(1)
+    expect(rewrite).not.toHaveBeenCalled()
+    controller.dispose()
+  })
+})
+
+it('processes the next insertion when its debounce expires during a previous download', async () => {
+  let markdown = ''
+  let finish!: () => void
+  const wait = new Promise<void>(resolve => { finish = resolve })
+  const seen: string[] = []
+  const controller = new ImageInsertionController({
+    getMarkdown: () => markdown, getDocumentPath: () => 'D:/notes/test.md',
+    getSettings: () => settings({ enabled: true, autoLocalizeOnInsert: true, referenceMode: 'local-relative' }),
+    captureSource: () => ({ current: () => true, rewrite: () => true }),
+    localize: async url => { seen.push(url); await wait; return { ok: true, destination: 'local.png' } },
+    upload: async () => ({ ok: false }),
+  })
+  markdown = '![](' + REMOTE + ')\n'
+  const first = controller.flush()
+  const next = 'https://cdn.example.test/b.png'
+  markdown += '![](' + next + ')\n'
+  const second = controller.flush()
+  finish()
+  await Promise.all([first, second])
+  controller.dispose()
+  expect(seen).toEqual([REMOTE, next])
+})
+
+it('cancels automatic uploads before debounce and after dispatch without changing the source', async () => {
+  let abort = new AbortController(), markdown = ''
+  const rewrite = vi.fn(()=>true)
+  const upload = vi.fn(async()=>{abort.abort();return {ok:true,url:REMOTE}})
+  const c = new ImageInsertionController({
+    getSettings:()=>settings({enabled:true,autoUpload:true,uploadService:'github',remoteProfiles:[PROFILE]}),
+    getUploadSignal:()=>abort.signal,getMarkdown:()=>markdown,getDocumentPath:()=> 'D:/doc.md',
+    captureSource:()=>({current:()=>true,rewrite}),upload,localize:async()=>({ok:false}),debounceMs:10,
+  })
+  vi.useFakeTimers()
+  try {
+    markdown = '![]('+LOCAL_ABS+')\n'
+    c.notifyEdit()
+    abort.abort()
+    abort = new AbortController()
+    await vi.advanceTimersByTimeAsync(20)
+    expect(upload).not.toHaveBeenCalled()
+    markdown += '![](D:/assets/b.png)\n![](D:/assets/c.png)\n'
+    const result = await c.flush()
+    expect(upload).toHaveBeenCalledTimes(1)
+    expect(result).toMatchObject({rewritten:0,failed:0})
+    expect(rewrite).not.toHaveBeenCalled()
+  } finally {c.dispose();vi.useRealTimers()}
 })

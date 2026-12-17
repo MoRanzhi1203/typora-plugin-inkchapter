@@ -50,6 +50,7 @@ export interface DocumentHubControllerOptions {
   mountEl: HTMLElement
   actions: DocumentHubActions
   getHint?: () => string | null
+  recovery?: () => HTMLElement
   doubleClickWindowMs?: number
   /**
    * Called when the panel opens, so the host can refresh the model for
@@ -57,6 +58,7 @@ export interface DocumentHubControllerOptions {
    * diagnostics publish while the panel is closed.
    */
   onOpen?: () => void
+  diagnosticRight?: () => number | null
   diagnosticList?: HTMLElement
   onDiagnosticsShown?: () => void
   onDiagnosticsHidden?: () => void
@@ -385,6 +387,7 @@ export class DocumentHubController {
     }
     if (this.tab === 'diagnostics') this.options.onDiagnosticsHidden?.()
     this.tab = tab
+    this.positionRoot()
     this.closePopup()
     if (this.fixPanelState != null) this.cancelFixPanel()
     if (tab === 'diagnostics') this.severityFilter = 'all'
@@ -439,10 +442,13 @@ export class DocumentHubController {
     const right = COMPONENT_RIGHT_INSET_PX
     const top = Math.max(VIEWPORT_GUTTER_PX, rect.top)
     const available = Math.max(COLLAPSED_WIDTH_PX * 4, viewportWidth - right - VIEWPORT_GUTTER_PX)
+    // Leave the visible diagnostic target clickable next to the open panel.
+    const targetRight = this.mode === 'expanded' && this.tab === 'diagnostics' ? this.options.diagnosticRight?.() : null
+    const room = targetRight == null ? available : Math.max(260, viewportWidth - right - targetRight - VIEWPORT_GUTTER_PX)
     const panelMax = Math.max(180, viewportHeight - top - 34 - 16)
     root.style.right = `${right}px`
     root.style.top = `${top}px`
-    root.style.setProperty('--inkchapter-toolbar-available', `${Math.min(EXPANDED_WIDTH_PX, available)}px`)
+    root.style.setProperty('--inkchapter-toolbar-available', `${Math.min(EXPANDED_WIDTH_PX, available, room)}px`)
     root.style.setProperty('--inkchapter-toolbar-panel-max', `${panelMax}px`)
   }
 
@@ -1033,6 +1039,8 @@ export class DocumentHubController {
       () => this.options.actions.toggleLock(),
     ))
     box.appendChild(line)
+    const recovery = this.options.recovery?.()
+    if (recovery) box.appendChild(recovery)
     return box
   }
 

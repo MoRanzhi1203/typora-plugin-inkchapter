@@ -6,6 +6,7 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import {
   classifyProtectedNextBlock,
+  isEmptyDeletePlaceholder,
   resolveDeleteBoundaryGuard,
   type DeleteBoundaryGuardInput,
 } from './paragraph-delete-boundary'
@@ -60,6 +61,39 @@ describe('P0-3 classifyProtectedNextBlock', () => {
     const p = document.createElement('p')
     p.innerHTML = '<img src="a.png">'
     expect(classifyProtectedNextBlock(p)).toBe('image')
+  })
+
+  it('ignores image metadata and projections but never adjacent body text or headings', () => {
+    const p = makeParagraph({ html: '<span class="md-image"><img alt="a"><span class="md-meta">a.png</span></span>'
+      + '<span data-inkchapter-caption>图 1</span><span data-inkchapter-ui-root>复制</span>' })
+    expect(classifyProtectedNextBlock(p)).toBe('image')
+    p.prepend('正文')
+    expect(classifyProtectedNextBlock(p)).toBeNull()
+    const heading = document.createElement('h2')
+    heading.innerHTML = '<img alt="title">'
+    expect(classifyProtectedNextBlock(heading)).toBeNull()
+  })
+
+  it('protects nonempty structural children without swallowing wrapper text', () => {
+    const wrapper = document.createElement('div')
+    wrapper.innerHTML = '<pre>code</pre>'
+    expect(classifyProtectedNextBlock(wrapper)).toBe('code')
+    wrapper.prepend('body')
+    expect(classifyProtectedNextBlock(wrapper)).toBeNull()
+  })
+
+  it.each(['div', 'figure'])('guards a sole list or quote in a %s, not mixed body content', tag => {
+    const nextBlock = document.createElement(tag)
+    for (const [html,kind] of [['<ul><li>item</li></ul>', 'list'], ['<ol><li>item</li></ol>', 'list'],
+      ['<blockquote>quoted</blockquote>', 'quote'], ['<hr>', 'hr']]) {
+      nextBlock.innerHTML = '<!--note--> ' + html
+      expect(decide({nextBlock})).toMatchObject({blocked:true,kind})
+      expect(decide({nextBlock,selectionCollapsed:false}).blocked).toBe(false)
+      nextBlock.prepend('正文')
+      expect(decide({nextBlock}).blocked).toBe(false)
+    }
+    nextBlock.innerHTML = '<p>ordinary</p>'
+    expect(classifyProtectedNextBlock(nextBlock)).toBeNull()
   })
 
   it('protects horizontal rules (D07)', () => {
@@ -172,6 +206,22 @@ describe('P0-3 resolveDeleteBoundaryGuard', () => {
       blocked: false,
       reason: 'NOT_FORCE_INDENT',
     })
+  })
+
+  it('recognizes a browser placeholder, not a real soft break, space or foreign caret', () => {
+    const p = makeParagraph({ mode: 'force-indent' })
+    document.body.append(p)
+    const selection = window.getSelection()!
+    for (const html of ['<br>', '<span>&#8203;</span>', '&#65279;<br>', '<br><br>', ' ', '&nbsp;', 'x']) {
+      p.innerHTML = html
+      selection.collapse(p, 0)
+      expect(isEmptyDeletePlaceholder(p, selection), html).toBe(['<br>', '<span>&#8203;</span>', '&#65279;<br>'].includes(html))
+    }
+    p.innerHTML = '<br>'
+    selection.selectAllChildren(p)
+    expect(isEmptyDeletePlaceholder(p, selection)).toBe(false)
+    selection.collapse(document.body, 0)
+    expect(isEmptyDeletePlaceholder(p, selection)).toBe(false)
   })
 
   it('requires a collapsed caret at the logical end', () => {

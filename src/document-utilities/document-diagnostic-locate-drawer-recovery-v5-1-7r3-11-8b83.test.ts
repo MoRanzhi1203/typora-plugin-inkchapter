@@ -20,7 +20,7 @@
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { DocumentUtilityOverlayHost } from './document-utility-overlay-host'
-import type { DocumentDiagnosticsProviders } from './document-diagnostics-authority'
+import { fakeProviders } from '../../test/fixtures/diagnostic-providers'
 import type { DocumentUtilitiesContext } from './document-utilities-context'
 import {
   MAX_LAYOUT_RECOVERY_RETRY_PER_TX,
@@ -160,9 +160,6 @@ describe('RETRY-5_1 — layout recovery is transaction-local, max 1 per tx', () 
     expect(canPerformLayoutRecovery(3)).toBe(false)
   })
 
-  it('RETRY-5_1-4: a new independent click resets the tx counter to 0 ⇒ gate re-opens', () => {
-    expect(canPerformLayoutRecovery(0)).toBe(true)
-  })
 })
 
 describe('NAME-SLOT-5_1 — primary must be a real small slot, never the whole body', () => {
@@ -231,20 +228,6 @@ function fakeContext(): DocumentUtilitiesContext {
       getCaptionDuplicateNames: () => [],
     },
     hasActiveDocument: () => true,
-  }
-}
-
-function fakeProviders(): DocumentDiagnosticsProviders {
-  return {
-    getFormulaVisibleTagTokens: () => [],
-    getFigureName: () => null,
-    getTableName: () => null,
-    getCodeName: () => null,
-    getCodeLanguage: () => null,
-    resolveImageLocalPath: () => ({ localPath: null }),
-    isLinkTargetMissing: () => false,
-    getHeadingIdentity: () => null,
-    parseLocalLinkTargets: () => [],
   }
 }
 

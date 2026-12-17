@@ -10,7 +10,9 @@
  */
 
 import * as fs from 'fs/promises'
+import { createReadStream } from 'fs'
 import * as path from 'path'
+import { createHash, randomBytes } from 'crypto'
 import type { ImageAssetService } from './image-asset-service'
 import {
   listLocalLocationsByReuseOrder,
@@ -48,6 +50,9 @@ export interface DownloadImageInput {
   customDirectory?: string | null
   /** 已知资产 ID；缺省时按远程 URL 或内容哈希匹配。 */
   assetId?: string | null
+  signal?: AbortSignal
+  current?: () => boolean
+  revalidatePolicy?: () => Promise<boolean>
   /** 资产映射中的原始文件名（优先恢复）。 */
   originalFilename?: string | null
 }
@@ -79,10 +84,77 @@ export interface ImageDownloadServiceOptions {
   tasks?: ImageTransferTaskStore
   fetchImpl?: FetchLike
   maxBytes?: number
+  readMaxTransientRetries?: () => number
   now?: () => Date
 }
 
 const DEFAULT_MAX_BYTES = 50 * 1024 * 1024
+
+interface FileIdentity {
+  dev: bigint
+  ino: bigint
+}
+
+async function removeOwnedFile(file: string, owned: FileIdentity): Promise<void> {
+  try {
+    const current = await fs.lstat(file, { bigint: true })
+    if (current.isFile() && current.dev === owned.dev && current.ino === owned.ino) {
+      await fs.unlink(file)
+    }
+  } catch { /* The path may have been replaced or become inaccessible. */ }
+}
+
+async function writeExclusiveTemporaryFile(
+  targetPath: string,
+  source: { filePath: string } | { bytes: Uint8Array },
+): Promise<{
+  path: string
+  identity: FileIdentity
+}> {
+  const directory = path.dirname(targetPath)
+  let temporary = ''
+  let handle: Awaited<ReturnType<typeof fs.open>> | undefined
+  for (let attempt = 0; attempt < 4; attempt++) {
+    temporary = path.join(
+      directory,
+      `.${path.basename(targetPath)}.${process.pid}.${randomBytes(12).toString('hex')}.tmp`,
+    )
+    try {
+      handle = await fs.open(temporary, 'wx')
+      break
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+    }
+  }
+  if (!handle) throw Error('无法创建独占图片临时文件')
+
+  let identity: FileIdentity | undefined
+  try {
+    const stat = await handle.stat({ bigint: true })
+    if (stat.ino === 0n) throw Error('文件系统未提供可验证的临时文件身份')
+    identity = { dev: stat.dev, ino: stat.ino }
+    if ('filePath' in source) {
+      for await (const chunk of createReadStream(source.filePath)) {
+        const bytes = Uint8Array.from(chunk)
+        let offset = 0
+        while (offset < bytes.byteLength) {
+          const { bytesWritten } = await handle.write(bytes, offset, bytes.byteLength - offset)
+          if (bytesWritten === 0) throw Error('图片临时文件写入未取得进展')
+          offset += bytesWritten
+        }
+      }
+    } else {
+      await handle.writeFile(new Uint8Array(source.bytes))
+    }
+    await handle.sync()
+    await handle.close()
+    return { path: temporary, identity }
+  } catch (error) {
+    await handle.close().catch(() => {})
+    if (identity) await removeOwnedFile(temporary, identity)
+    throw error
+  }
+}
 
 function fail(
   code: ImageDownloadErrorCode,
@@ -176,6 +248,7 @@ export class ImageDownloadService {
   private readonly inFlight = new Map<string, Promise<ImageDownloadResult>>()
   private readonly fetchImpl: FetchLike | null
   private readonly maxBytes: number
+  private cancelableRequestId = 0
 
   constructor(private readonly options: ImageDownloadServiceOptions) {
     this.fetchImpl = options.fetchImpl ?? (globalThis as { fetch?: FetchLike }).fetch ?? null
@@ -184,7 +257,8 @@ export class ImageDownloadService {
 
   /** 同一 URL/资产 + 目标目录的并发请求复用同一个 Promise。 */
   download(input: DownloadImageInput): Promise<ImageDownloadResult> {
-    const key = `${input.assetId ?? ''}|${input.url}|${input.placement}|${input.projectDirectory ?? ''}|${input.customDirectory ?? ''}`
+    const baseKey = `${input.assetId ?? ''}|${input.url}|${input.placement}|${input.projectDirectory ?? ''}|${input.customDirectory ?? ''}`
+    const key = input.signal || input.current || input.revalidatePolicy ? `${baseKey}|cancelable:${++this.cancelableRequestId}` : baseKey
     const running = this.inFlight.get(key)
     if (running) return running
     const task = this.run(input).finally(() => this.inFlight.delete(key))
@@ -193,6 +267,15 @@ export class ImageDownloadService {
   }
 
   private async run(input: DownloadImageInput): Promise<ImageDownloadResult> {
+    const cancelled = () => {
+      try { return input.signal?.aborted || (input.current && !input.current()) }
+      catch { return true }
+    }
+    const policyCancelled = async () => {
+      try { return cancelled() || (input.revalidatePolicy && !await input.revalidatePolicy()) || cancelled() }
+      catch { return true }
+    }
+    if (cancelled()) return fail('CANCELLED', '下载已取消')
     const safety = validateRemoteImageUrl(input.url)
     if (!safety.ok || !safety.normalized) {
       return fail('INVALID_URL', '远程图片地址无效或指向内网/本地地址')
@@ -216,29 +299,35 @@ export class ImageDownloadService {
     let taskId: string | null = null
     let networkTransfers = 0
     let downloadedBytes = 0
-    const failed = (code: ImageDownloadErrorCode, message: string): ImageDownloadResult => {
+    let attempts = 0
+    const failed = async (code: ImageDownloadErrorCode, message: string): Promise<ImageDownloadResult> => {
       if (taskId && this.options.tasks) {
-        void this.options.tasks.update(taskId, {
-          status: 'failed',
-          errorCode: code,
-          attempt: 1,
-          resultKind: 'TRANSFER_FAILED',
-        }).catch(() => undefined)
+        try {
+          await this.options.tasks.update(taskId, {
+            status: code === 'CANCELLED' ? 'cancelled' : 'failed',
+            errorCode: code,
+            attempt: attempts,
+            resultKind: 'TRANSFER_FAILED',
+          })
+        } catch { /* keep the transfer result if task diagnostics cannot be persisted */ }
       }
       return fail(code, message, taskId, asset?.assetId ?? null, {
         networkTransfers,
         bytesTransferred: downloadedBytes,
       })
     }
-    if (asset && this.options.tasks) {
+    if (this.options.tasks) {
       try {
-        const task = await this.options.tasks.enqueue({ kind: 'download', assetId: asset.assetId })
+        const taskAssetId = asset?.assetId
+          ?? `pending_${createHash('sha256').update(url).digest('hex').slice(0, 32)}`
+        const task = await this.options.tasks.enqueue({ kind: 'download', assetId: taskAssetId })
         taskId = task.taskId
         await this.options.tasks.update(task.taskId, { status: 'running' })
       } catch {
         taskId = null
       }
     }
+    if (cancelled()) return failed('CANCELLED', '下载已取消')
 
     let sourceBytes: Uint8Array | null = null
     let sourcePath: string | null = null
@@ -248,6 +337,7 @@ export class ImageDownloadService {
     // 只复用内容校验通过的本地位置：文件被替换或缺失时标记失效，再尝试下一个。
     if (asset) {
       for (const candidate of listLocalLocationsByReuseOrder(asset.locations)) {
+        if (cancelled()) return failed('CANCELLED', '下载已取消')
         const state = await verifyLocalLocationContent(candidate)
         if (state === 'verified') {
           sourcePath = candidate.locator
@@ -262,9 +352,42 @@ export class ImageDownloadService {
 
     if (!sourcePath) {
       if (!this.fetchImpl) return failed('NETWORK_ERROR', '当前环境不支持远程下载')
-      networkTransfers = 1
-      const fetched = await fetchRemoteImage(this.fetchImpl, url, this.maxBytes)
-      if (!fetched.ok) return failed(fetched.code, fetched.message)
+      const configuredRetries = this.options.readMaxTransientRetries?.() ?? 3
+      const maxRetries = Number.isFinite(configuredRetries)
+        ? Math.max(0, Math.min(10, Math.floor(configuredRetries)))
+        : 3
+      let fetched: Awaited<ReturnType<typeof fetchRemoteImage>> | null = null
+      while (attempts <= maxRetries) {
+        if (await policyCancelled()) return failed('CANCELLED', '下载已取消')
+        attempts += 1
+        networkTransfers += 1
+        fetched = await fetchRemoteImage(this.fetchImpl, url, this.maxBytes, input.signal)
+        if (fetched.ok) break
+        if (fetched.code === 'CANCELLED') return failed('CANCELLED', '下载已取消')
+        const retryable = fetched.code === 'NETWORK_ERROR'
+          || (fetched.code === 'HTTP_ERROR' && /^HTTP 5\d\d$/.test(fetched.message))
+        if (!retryable || attempts > maxRetries) return failed(fetched.code, fetched.message)
+        if (taskId && this.options.tasks) {
+          try { await this.options.tasks.update(taskId, { status: 'running', attempt: attempts }) } catch { /* diagnostics only */ }
+        }
+        const delayMs = Math.min(100 * (2 ** (attempts - 1)), 1000)
+        const delayCompleted = await new Promise<boolean>(resolve => {
+          if (cancelled()) return resolve(false)
+          const onAbort = () => {
+            clearTimeout(timer)
+            input.signal?.removeEventListener('abort', onAbort)
+            resolve(false)
+          }
+          const timer = setTimeout(() => {
+            input.signal?.removeEventListener('abort', onAbort)
+            resolve(true)
+          }, delayMs)
+          input.signal?.addEventListener('abort', onAbort, { once: true })
+        })
+        if (!delayCompleted) return failed('CANCELLED', '下载已取消')
+      }
+      if (!fetched?.ok) return failed('NETWORK_ERROR', '远程图片下载失败')
+      if (cancelled()) return failed('CANCELLED', '下载已取消')
       downloadedBytes = fetched.bytes.byteLength
       const sniffed = sniffImageFormat(fetched.bytes)
       if (!sniffed) return failed('INVALID_IMAGE_BYTES', '下载内容不是受支持的图片格式')
@@ -284,6 +407,7 @@ export class ImageDownloadService {
     const safeName = ensureExtension(sanitizeShareFilename(mappedName || 'image', 'image'), fallbackExt)
     const baseName = alignExtension(safeName, extension)
 
+    if (await policyCancelled()) return failed('CANCELLED', '下载已取消')
     try {
       await fs.mkdir(dir, { recursive: true })
     } catch {
@@ -292,38 +416,64 @@ export class ImageDownloadService {
 
     const target = await this.resolveTargetPath(dir, baseName, sha256)
     if (!target.ok) return failed('PATH_ESCAPE', '目标路径越过了下载目录')
+    if (cancelled()) return failed('CANCELLED', '下载已取消')
 
     let resultKind: Extract<ReuseResultKind, 'REUSED_LOCAL' | 'COPIED_EXISTING_LOCAL' | 'DOWNLOADED_NEW'> =
       'DOWNLOADED_NEW'
     let localCopies = 0
+    let createdTarget: FileIdentity | undefined
     if (target.existingSame) {
       // 目标位置已有同内容文件：零网络、零复制。
       resultKind = 'REUSED_LOCAL'
       sha256 = target.existingSha ?? sha256
     } else {
+      let temporary: { path: string; identity: FileIdentity } | undefined
       try {
         const expectedSha = sha256
-        if (sourcePath) {
-          const temp = `${target.path}.${process.pid}.${Date.now()}.tmp`
-          await fs.copyFile(sourcePath, temp)
-          await fs.rename(temp, target.path)
-          localCopies = 1
-          resultKind = 'COPIED_EXISTING_LOCAL'
-        } else if (sourceBytes) {
-          const temp = `${target.path}.${process.pid}.${Date.now()}.tmp`
-          await fs.writeFile(temp, sourceBytes)
-          await fs.rename(temp, target.path)
-          resultKind = 'DOWNLOADED_NEW'
-        } else {
-          return failed('SOURCE_LOCATION_MISSING', '没有可复用的本地副本')
+        const output = sourcePath
+          ? { filePath: sourcePath }
+          : sourceBytes ? { bytes: sourceBytes } : null
+        if (!output) return failed('SOURCE_LOCATION_MISSING', '没有可复用的本地副本')
+
+        temporary = await writeExclusiveTemporaryFile(target.path, output)
+        // Target creation is atomic and exclusive: a path created after the
+        // earlier collision check causes link() to fail instead of overwriting it.
+        const temporaryHash = (await sha256File(temporary.path)).sha256
+        if (expectedSha && temporaryHash !== expectedSha) {
+          await removeOwnedFile(temporary.path, temporary.identity)
+          temporary = undefined
+          return failed('WRITE_FAILED', '图片临时写入完整性校验失败；未保留损坏文件')
         }
-        // 落盘后重新计算哈希，防止截断/损坏写入被当作成功。
+
+        if (await policyCancelled()) {
+          await removeOwnedFile(temporary.path, temporary.identity)
+          temporary = undefined
+          return failed('CANCELLED', '下载已取消')
+        }
+
+        await fs.link(temporary.path, target.path)
+        createdTarget = temporary.identity
+        await fs.unlink(temporary.path)
+        temporary = undefined
+        resultKind = sourcePath ? 'COPIED_EXISTING_LOCAL' : 'DOWNLOADED_NEW'
+        if (sourcePath) localCopies = 1
+
+        // Verify the published path too; the hard link keeps it on the same
+        // inode as the exclusively created temporary file.
         sha256 = (await sha256File(target.path)).sha256
         if (expectedSha && sha256 !== expectedSha) {
-          try { await fs.rm(target.path, { force: true }) } catch { /* ignore */ }
+          await removeOwnedFile(target.path, createdTarget)
+          createdTarget = undefined
           return failed('WRITE_FAILED', '图片写入后完整性校验失败；未保留损坏文件')
         }
+        if (cancelled()) {
+          await removeOwnedFile(target.path, createdTarget)
+          createdTarget = undefined
+          return failed('CANCELLED', '下载已取消')
+        }
       } catch {
+        if (temporary) await removeOwnedFile(temporary.path, temporary.identity)
+        if (createdTarget) await removeOwnedFile(target.path, createdTarget)
         return failed('WRITE_FAILED', '图片写入失败；原有文件与 Markdown 均未改动')
       }
     }
@@ -332,9 +482,14 @@ export class ImageDownloadService {
     let locationId: string | null = null
     try {
       if (asset) {
+        if (cancelled()) {
+          if (createdTarget) await removeOwnedFile(target.path, createdTarget)
+          return failed('CANCELLED', '下载已取消')
+        }
         const updated = await this.options.assets.recordLocation({
           assetId: asset.assetId,
           type: destination.type,
+          expectedSha256: asset.sha256,
           locator: target.path,
           relativePath: path.basename(target.path),
           availability: 'available',
@@ -343,13 +498,21 @@ export class ImageDownloadService {
         locationId = record?.locationId ?? null
         asset = updated
       } else {
+        if (cancelled()) {
+          if (createdTarget) await removeOwnedFile(target.path, createdTarget)
+          return failed('CANCELLED', '下载已取消')
+        }
         const upserted = await this.options.assets.upsertLocalFile({
           filePath: target.path,
+          expectedSha256: sha256 ?? undefined,
           filename: path.basename(target.path),
           locationType: destination.type,
           relativePath: path.basename(target.path),
         })
         asset = upserted.asset
+        if (taskId && this.options.tasks) {
+          try { await this.options.tasks.update(taskId, { assetId: asset.assetId }) } catch { /* diagnostics only */ }
+        }
         const record = upserted.asset.locations.find(item => item.locator === target.path)
         locationId = record?.locationId ?? null
       }
@@ -374,20 +537,11 @@ export class ImageDownloadService {
       }
     }
 
-    if (!taskId && asset && this.options.tasks) {
-      try {
-        const task = await this.options.tasks.enqueue({ kind: 'download', assetId: asset.assetId })
-        taskId = task.taskId
-        await this.options.tasks.update(task.taskId, { status: 'running' })
-      } catch {
-        taskId = null
-      }
-    }
     if (taskId && this.options.tasks) {
       try {
         await this.options.tasks.update(taskId, {
           status: 'succeeded',
-          attempt: 1,
+          attempt: attempts,
           locationId,
           resultKind,
         })

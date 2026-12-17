@@ -59,6 +59,34 @@ describe('planPathMigration', () => {
 })
 
 describe('executePathMigration', () => {
+  it('copies across filesystem roots, verifies content, then restores on rollback', async ({ skip }) => {
+    const sourceWorkspace = await fs.mkdtemp(path.join(process.cwd(), '.inkchapter-cross-volume-source-'))
+    const targetWorkspace = await fs.mkdtemp(path.join(os.tmpdir(), 'inkchapter-cross-volume-target-'))
+    roots.push(sourceWorkspace, targetWorkspace)
+
+    const sourceRootName = path.parse(sourceWorkspace).root.toLowerCase()
+    const targetRootName = path.parse(targetWorkspace).root.toLowerCase()
+    if (sourceRootName === targetRootName) skip()
+
+    const source = await makeSource(sourceWorkspace)
+    const target = path.join(targetWorkspace, 'library')
+    const backupDir = path.join(sourceWorkspace, 'migration-journal')
+    const plan = await planPathMigration({ role: 'library', fromRoot: source, toRoot: target })
+    expect(plan.ok).toBe(true)
+
+    const result = await executePathMigration(plan, { backupDir, deleteSource: true })
+    expect(result.ok).toBe(true)
+    expect(await fs.readFile(path.join(target, 'a.png'), 'utf8')).toBe('alpha')
+    await expect(fs.access(path.join(source, 'a.png'))).rejects.toThrow()
+
+    const rolledBack = await rollbackPathMigration(result.journalPath as string)
+    expect(rolledBack.ok).toBe(true)
+    expect(rolledBack.restored).toBe(2)
+    expect(await fs.readFile(path.join(source, 'a.png'), 'utf8')).toBe('alpha')
+    expect(await fs.readFile(path.join(source, 'nested', 'b.png'), 'utf8')).toBe('beta')
+    await expect(fs.access(path.join(target, 'a.png'))).rejects.toThrow()
+  })
+
   it('copies and verifies files while keeping the source by default', async () => {
     const root = await makeRoot()
     const source = await makeSource(root)
@@ -75,6 +103,51 @@ describe('executePathMigration', () => {
     expect(await fs.readFile(path.join(target, 'nested', 'b.png'), 'utf8')).toBe('beta')
     expect(await fs.readFile(path.join(source, 'a.png'), 'utf8')).toBe('alpha')
     expect(result.journalPath).toBeTruthy()
+  })
+
+  it('preserves a target file changed after migration when rollback detects a content conflict', async () => {
+    const root = await makeRoot()
+    const source = await makeSource(root)
+    const target = path.join(root, 'target')
+    const backupDir = path.join(root, 'backup')
+
+    const plan = await planPathMigration({ role: 'library', fromRoot: source, toRoot: target })
+    const migrated = await executePathMigration(plan, { backupDir })
+    expect(migrated.ok).toBe(true)
+    await fs.writeFile(path.join(target, 'a.png'), 'user edit after migration')
+
+    const rolledBack = await rollbackPathMigration(migrated.journalPath as string)
+
+    expect(rolledBack.ok).toBe(false)
+    expect(rolledBack.error).toContain('TARGET_CHANGED')
+    await expect(fs.readFile(path.join(target, 'a.png'), 'utf8')).resolves.toBe('user edit after migration')
+    await expect(fs.readFile(path.join(source, 'a.png'), 'utf8')).resolves.toBe('alpha')
+  })
+
+  it('rejects a migration journal with a traversal path before deleting outside files', async () => {
+    const root = await makeRoot()
+    const source = await makeSource(root)
+    const target = path.join(root, 'target')
+    const backupDir = path.join(root, 'backup')
+    const victim = path.join(root, 'victim.txt')
+    await fs.writeFile(victim, 'keep')
+
+    const plan = await planPathMigration({ role: 'library', fromRoot: source, toRoot: target })
+    const migrated = await executePathMigration(plan, { backupDir })
+    expect(migrated.ok).toBe(true)
+
+    const journalPath = migrated.journalPath as string
+    const journal = JSON.parse(await fs.readFile(journalPath, 'utf8')) as {
+      files: Array<{ relativePath: string }>
+    }
+    journal.files[0].relativePath = '../victim.txt'
+    await fs.writeFile(journalPath, JSON.stringify(journal), 'utf8')
+
+    const rolledBack = await rollbackPathMigration(journalPath)
+
+    expect(rolledBack).toMatchObject({ ok: false, restored: 0, error: 'INVALID_JOURNAL' })
+    await expect(fs.readFile(victim, 'utf8')).resolves.toBe('keep')
+    await expect(fs.readFile(path.join(target, 'a.png'), 'utf8')).resolves.toBe('alpha')
   })
 
   it('deletes the source only when explicitly requested, and rollback restores it', async () => {
@@ -119,4 +192,33 @@ describe('executePathMigration', () => {
     expect(await fs.readFile(path.join(source, 'nested', 'b.png'), 'utf8')).toBe('beta')
     expect(conflict.journal?.status).toBe('rolled-back')
   })
+})
+
+it.each(['source','target','abort'] as const)('preserves both copies when %s changes after copying',async side=>{
+  const root=await makeRoot(), fromRoot=await makeSource(root), toRoot=path.join(root,'new')
+  const source=path.join(fromRoot,'a.png'), target=path.join(toRoot,'a.png')
+  const plan=await planPathMigration({role:'library',fromRoot,toRoot})
+  const result=await executePathMigration(plan,{backupDir:path.join(root,'log'),deleteSource:true,onProgress:done=>{
+    if (done !== 1) return
+    require('node:fs').writeFileSync(side==='source'?source:target,'new')
+    if (side==='abort') throw Error('stop')
+  }})
+  expect(result.ok).toBe(false)
+  expect(await fs.readFile(source,'utf8')).toBe(side==='source'?'new':'alpha')
+  expect(await fs.readFile(target,'utf8')).toBe(side==='source'?'alpha':'new')
+})
+
+it('preflights the full rollback and never removes a newly recreated target on a repeated rollback',async()=>{
+  const root=await makeRoot(), fromRoot=await makeSource(root), toRoot=path.join(root,'new')
+  const plan=await planPathMigration({role:'library',fromRoot,toRoot})
+  const r=await executePathMigration(plan,{backupDir:path.join(root,'log'),deleteSource:true})
+  const second=path.join(fromRoot,'nested','b.png'), target=path.join(toRoot,'a.png')
+  await fs.writeFile(second,'new')
+  expect(await rollbackPathMigration(r.journalPath!)).toMatchObject({ok:false,restored:0})
+  expect(await fs.readFile(target,'utf8')).toBe('alpha')
+  await fs.unlink(second)
+  expect(await rollbackPathMigration(r.journalPath!)).toMatchObject({ok:true,restored:2})
+  await fs.writeFile(target,'alpha')
+  expect(await rollbackPathMigration(r.journalPath!)).toMatchObject({ok:true,restored:0})
+  expect(await fs.readFile(target,'utf8')).toBe('alpha')
 })

@@ -17,6 +17,21 @@ it.each(['locked','switch','revision','unload','editor','readback','literal','ma
   expect(write).toHaveBeenCalledTimes(reason === 'readback' ? 1 : 0)
 })
 
+it('restricts legacy indent removal to the verified migration, including adjacent protected text', () => {
+  const marker = '<!-- inkchapter:paragraph-indent=2 -->'
+  const next = 'body  \r\n~~~\n' + marker + 'example\n~~~'
+  const lease = { key:'a', renderer:'window', editor:{}, generation:1, revision:1, markdown:marker + next }
+  const live = { ...lease }
+  const write = vi.fn((markdown: string) => { live.markdown = markdown })
+  const host = { read: () => live, authorized: () => true, write, allowIndentMigration: (before: string, after: string) => before === lease.markdown && after === next }
+  expect(() => commitSource(lease, 'numbering', next, host)).toThrow('PROTECTED_SOURCE')
+  expect(() => commitSource(lease, 'migrate-indent', next.replace(marker,''), host)).toThrow('PROTECTED_SOURCE')
+  expect(() => commitSource(lease, 'migrate-indent', next, { ...host, allowIndentMigration: undefined })).toThrow('PROTECTED_SOURCE')
+  expect(write).not.toHaveBeenCalled()
+  expect(commitSource(lease, 'migrate-indent', next, host)).toBe('BUFFER_VERIFIED')
+  expect(write).toHaveBeenCalledExactlyOnceWith(next)
+})
+
 it('rejects overlapping ranges and wrong before values', () => {
   const p = {start:0,before:'abc',after:'new'}
   expect(()=>applySourcePatches('abc',[p,{start:1,before:'b',after:''}])).toThrow()
@@ -38,6 +53,45 @@ it('keeps mixed line endings and the original EOF outside caption and heading ed
   expect(() => editSourceLines(source, new Map([[1, 'bad']]), new Set([1]))).toThrow()
   expect(() => editSourceLines(source, new Map([[7, 'bad']]))).toThrow()
 })
+it('recognizes CR-only Markdown boundaries and preserves fenced literals during source commits', () => {
+  const source = '# A\r~~~\r# keep byte for byte\r~~~\r# B'
+  const lease = { key:'a', renderer:'window', editor:{}, generation:1, revision:1, markdown:source }
+  const live = { ...lease }
+  const write = vi.fn((markdown: string) => { live.markdown = markdown })
+
+  expect(editSourceLines(source, new Map([[0, '# 1 A'], [4, '# 1.1 B']])))
+    .toBe('# 1 A\r~~~\r# keep byte for byte\r~~~\r# 1.1 B')
+  expect(sourceBlocks(source.split(/\r\n|\r|\n/)).get(1)).toMatchObject({ kind: 'code', start: 1, end: 3, closed: true })
+  expect(commitSource(lease, 'numbering', '# 1 A\r~~~\r# keep byte for byte\r~~~\r# 1.1 B', {
+    read: () => live,
+    authorized: () => true,
+    write,
+  })).toBe('BUFFER_VERIFIED')
+
+  const unsafeLease = { ...lease, markdown: source }
+  live.markdown = source
+  expect(() => commitSource(unsafeLease, 'numbering', '# 1 A\r~~~\rmodified\r~~~\r# 1.1 B', {
+    read: () => live,
+    authorized: () => true,
+    write,
+  })).toThrow('PROTECTED_SOURCE')
+  expect(write).toHaveBeenCalledTimes(1)
+})
+it('protects indented code nested inside blockquotes and blockquoted fenced examples', () => {
+  const lines = [
+    '>     # indented code heading',
+    '>     ~~literal',
+    '> ```markdown',
+    '> ## quoted example',
+    '> ```',
+    '## real heading',
+  ]
+  const blocks = sourceBlocks(lines)
+  expect(blocks.get(0)).toMatchObject({ kind: 'code', start: 0, end: 1, closed: true, nested: true })
+  expect(blocks.get(2)).toMatchObject({ kind: 'code', start: 2, end: 4, closed: true, nested: true })
+  expect(parseMarkdownHeadings(lines.join('\n')).headings.map(heading => heading.text))
+    .toEqual(['real heading'])
+})
 it('confirms a delayed disk save separately and ignores a late result after switching', async () => {
   const wait = async () => {}
   const read = vi.fn().mockRejectedValueOnce(Error('busy')).mockResolvedValueOnce('old').mockResolvedValue('new')
@@ -51,4 +105,40 @@ it('confirms a delayed disk save separately and ignores a late result after swit
 it.each(['{\\tag{1}}', '\\tag{\\tag{1}}', '\\tag{1} % comment\n\\tag{2}', '\\tag{1} \\tag{',
   '\\tag{1} }', '{\n\\tag{1}\n}', '\\tag{1} {'])('rejects ambiguous formula commands: %s', body => {
   expect(legacyTag(body)).toBeNull()
+})
+
+it('only permits the exact confirmed language insertions into empty, closed, top-level fences', () => {
+  const source = '---\r\nx: 1\r\n---\r\n  ~~~~ \r\nbody\n~~~~\r\n$$\na\n$$\n' + '```\rsecond\r```'
+  const lease = { key: 'a', renderer: 'window', editor: {}, generation: 1, revision: 1, markdown: source }
+  const inserts = [
+    { start: source.indexOf('~~~~') + 4, before: '', after: 'c++' },
+    { start: source.indexOf('```') + 3, before: '', after: 'ts' },
+  ]
+  const live = { ...lease }
+  const write = vi.fn((markdown: string) => { live.markdown = markdown })
+  const port = { read: () => live, authorized: () => true, write }
+  const grant = { ...port, fenceLanguages: inserts }
+  const next = applySourcePatches(source, inserts)
+  expect(() => commitSource(lease, 'diagnostic', next, port)).toThrow('PROTECTED_SOURCE')
+  expect(() => commitSource(lease, 'numbering', next, grant)).toThrow('PROTECTED_SOURCE')
+  for (const tampered of [next + '!', next.replace('x: 1', 'x: 2'), next.replace('body', 'other'),
+    next.replace('\na\n', '\nb\n'), next.replace('\r\n', '\n'), next.replace('ts', 'js')]) {
+    expect(() => commitSource(lease, 'diagnostic', tampered, grant)).toThrow('PROTECTED_SOURCE')
+  }
+  for (const invalid of [[], [...inserts, inserts[0]], [{ ...inserts[0], start: -1 }], [{ ...inserts[0], after: 'ts\n' }]]) {
+    expect(() => commitSource(lease, 'diagnostic', next, { ...port, fenceLanguages: invalid })).toThrow('PROTECTED_SOURCE')
+  }
+  expect(write).not.toHaveBeenCalled()
+  expect(commitSource(lease, 'diagnostic', next, grant)).toBe('BUFFER_VERIFIED')
+  expect(live.markdown).toBe(source.replace('~~~~ ', '~~~~c++ ').replace('```\r', '```ts\r'))
+})
+
+it.each(['~~~js\nx\n~~~', '~~~\nunclosed', '> ~~~\n> x\n> ~~~', '~~~~\n~~~\n~~~~', '$$\n~~~\n$$'])('refuses a language insertion inside %s', markdown => {
+  const lease = { key: 'a', renderer: 'window', editor: {}, generation: 1, revision: 1, markdown }
+  const fenceLanguages = [{ start: markdown.indexOf('~~~') + 3, before: '', after: 'ts' }]
+  const write = vi.fn()
+  expect(() => commitSource(lease, 'diagnostic', applySourcePatches(markdown, fenceLanguages), {
+    read: () => lease, authorized: () => true, write, fenceLanguages,
+  })).toThrow('PROTECTED_SOURCE')
+  expect(write).not.toHaveBeenCalled()
 })

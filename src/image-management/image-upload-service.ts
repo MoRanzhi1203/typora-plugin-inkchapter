@@ -24,6 +24,7 @@ import {
   classifyUploadThrownError,
   detectUploadServiceConflict,
   evaluatePicGoResult,
+  uploadErrorSummary,
   parseTyporaImagePreferences,
   type ImageUploadErrorCode,
   type TyporaImagePreferences,
@@ -83,6 +84,11 @@ export interface ImageUploadServiceOptions {
 }
 
 export interface UploadLocalFileInput {
+  /** Auto-insert actions retain the initiating document's policy and source lease. */
+  settings?: ImageSettings
+  current?: () => boolean
+  revalidatePolicy?: () => Promise<boolean>
+  signal?: AbortSignal
   filePath: string
   /** 仅作为资产元数据与扩展名来源，不参与远端命名。 */
   originalFilename?: string
@@ -122,6 +128,8 @@ const ERROR_MESSAGES: Record<ImageUploadErrorCode, string> = {
   FILE_NOT_FOUND: '源文件不存在，未发起上传。',
   FILE_NOT_READABLE: '源文件不可读，未发起上传。',
   REMOTE_URL_NOT_LOCAL_FILE: '收到的是 HTTPS 远程图片地址，不是本地文件；已跳过上传并保留原 URL。',
+  UPLOAD_CANCELLED: '已取消后续处理，未使用上传链接；已交给 PicGo 的请求可能仍会完成，请核对传输记录。',
+  SOURCE_CHANGED: '原图或文档已变化，未使用旧链接；请核对传输记录。',
   STAGING_FAILED: '暂存副本创建失败，未发起上传；源文件保持不变。',
   CREDENTIAL_MISSING: '尚未保存 GitHub Token，未发起上传；请在图片设置中保存 Token。',
   CREDENTIAL_UNAVAILABLE: '系统安全存储不可用，已阻止上传；不会退化为明文保存。',
@@ -370,7 +378,9 @@ export class ImageUploadService {
     if (/^https?:\/\//i.test(input.filePath.trim())) {
       return failure('REMOTE_URL_NOT_LOCAL_FILE')
     }
-    const settings = this.options.readSettings()
+    if (input.signal?.aborted) return failure('UPLOAD_CANCELLED')
+    if (input.current && !input.current()) return failure('STAGING_FAILED')
+    const settings = input.settings ?? this.options.readSettings()
     if (settings.uploadService !== 'github') return failure('UPLOAD_SERVICE_NONE')
     const profile = this.resolveRemoteProfile(settings)
     if (!profile) return failure('REMOTE_PROFILE_MISSING')
@@ -381,6 +391,7 @@ export class ImageUploadService {
     }
     const referenceId = resolveCredentialReferenceId(profile)
     const credential = await credentials.read(referenceId)
+    if (input.signal?.aborted) return failure('UPLOAD_CANCELLED')
     if (!credential.ok) {
       if (credential.code === 'CREDENTIAL_NOT_FOUND') return failure('CREDENTIAL_MISSING')
       if (credential.code === 'CREDENTIAL_BACKEND_UNAVAILABLE') return failure('CREDENTIAL_UNAVAILABLE')
@@ -388,6 +399,7 @@ export class ImageUploadService {
     }
 
     const branch = await this.resolveUploadBranch(profile, credential.secret)
+    if (input.signal?.aborted) return failure('UPLOAD_CANCELLED')
     if (!branch) return failure('REMOTE_BRANCH_UNRESOLVED')
 
     let digest
@@ -397,6 +409,7 @@ export class ImageUploadService {
       return failure(classifyUploadThrownError(error))
     }
 
+    if (input.signal?.aborted) return failure('UPLOAD_CANCELLED')
     const originalFilename = input.originalFilename?.trim() || path.basename(input.filePath)
     const fileName = buildUploadFileName({
       sha256: digest.sha256,
@@ -408,10 +421,9 @@ export class ImageUploadService {
     if (!remotePath) return failure('REMOTE_PATH_INVALID')
 
     // 同一内容版本 + 同一目标仓库/分支/路径：并发任务只允许一条真实写入。
-    const key = [digest.sha256, profile.remoteProfileId, branch, remotePath].join('|')
+    const key = JSON.stringify([digest.sha256, this.remoteIndexCacheKey(profile, branch), remotePath])
     const running = this.inFlight.get(key)
-    if (running) return running
-    const task = this.executeUpload({
+    const task = running ?? this.executeUpload({
       input,
       profile,
       token: credential.secret,
@@ -421,8 +433,19 @@ export class ImageUploadService {
       fileName,
       remotePath,
     }).finally(() => this.inFlight.delete(key))
-    this.inFlight.set(key, task)
-    return task
+    if (!running) this.inFlight.set(key, task)
+    const result = await task
+    if (input.signal?.aborted) return failure('UPLOAD_CANCELLED',result.assetId,result.taskId)
+    if (!result.ok) return result
+    // The remote transfer can already be committed. A caller whose local
+    // source changed must not replace its reference with that older URL.
+    try {
+      const original = await sha256File(input.filePath)
+      if (input.signal?.aborted) return failure('UPLOAD_CANCELLED',result.assetId,result.taskId)
+      if (original.sha256 === digest.sha256 && (!input.revalidatePolicy || await input.revalidatePolicy()) &&
+          !input.signal?.aborted && (!input.current || input.current())) return result
+    } catch { /* A removed source cannot authorize a rewrite either. */ }
+    return failure('SOURCE_CHANGED', result.assetId, result.taskId)
   }
 
   private async executeUpload(params: {
@@ -448,8 +471,11 @@ export class ImageUploadService {
       try {
         const upserted = await this.options.assets.upsertLocalFile({
           filePath: input.filePath,
+          expectedSha256: digest.sha256,
           filename: originalFilename,
         })
+        if (input.signal?.aborted) return failure('UPLOAD_CANCELLED',upserted.asset.assetId)
+        if (upserted.asset.sha256 !== digest.sha256 || (input.current && !input.current())) return failure('STAGING_FAILED')
         assetId = upserted.asset.assetId
       } catch {
         return failure('INDEX_WRITE_FAILED')
@@ -470,6 +496,8 @@ export class ImageUploadService {
       } catch {
         reuse = null
       }
+      if (input.signal?.aborted) return failure('UPLOAD_CANCELLED',assetId)
+      if (input.current && !input.current()) return failure('STAGING_FAILED', assetId)
       if (reuse) {
         let locationId: string | null = null
         if (this.options.tasks) {
@@ -524,6 +552,7 @@ export class ImageUploadService {
         }
       }
 
+      if (input.signal?.aborted) return this.failWithTask('UPLOAD_CANCELLED',assetId,taskId)
       try {
         await this.ensurePicGoBaseConfig(profile, branch)
       } catch {
@@ -534,7 +563,9 @@ export class ImageUploadService {
         stagedDir = await fs.mkdtemp(path.join(this.options.paths.stagingRoot, 'upload-'))
         const stagedPath = path.join(stagedDir, fileName)
         await fs.copyFile(input.filePath, stagedPath)
+        if (input.signal?.aborted) return this.failWithTask('UPLOAD_CANCELLED',assetId,taskId)
         const PicGo = await this.loadPicGo()
+        if (input.signal?.aborted) return this.failWithTask('UPLOAD_CANCELLED',assetId,taskId)
         picgo = new PicGo(this.picgoConfigPath)
         if (!picgo.setConfig) {
           return this.failWithTask('PICGO_TOKEN_INJECTION_UNSUPPORTED', assetId, taskId)
@@ -549,15 +580,19 @@ export class ImageUploadService {
           'picBed.github.path': profile.remoteDirectory ? `${profile.remoteDirectory.replace(/\/+$/, '')}/` : '',
           'picBed.github.customUrl': profile.urlStrategy === 'custom' ? profile.customUrlBase : '',
         })
+        // Recheck both paths after staging and loader I/O. Never publish new
+        // bytes under the previous digest or attach a stale task to a new file.
+        if (input.revalidatePolicy && !await input.revalidatePolicy())
+          return this.failWithTask('STAGING_FAILED', assetId, taskId)
+        const [staged, original] = await Promise.all([sha256File(stagedPath), sha256File(input.filePath)])
+        if (input.signal?.aborted) return this.failWithTask('UPLOAD_CANCELLED',assetId,taskId)
+        if (staged.sha256 !== digest.sha256 || original.sha256 !== digest.sha256 ||
+            (input.current && !input.current())) return this.failWithTask('STAGING_FAILED', assetId, taskId)
         const output = await picgo.upload([stagedPath])
-        const outcome = evaluatePicGoResult(output)
-        if (!outcome.ok) {
-          // PicGo 3.x 失败时返回 Error；detail 只做展示，必须先把 Token 擦掉。
-          const detail = outcome.detail
-            ? (token ? outcome.detail.split(token).join('***') : outcome.detail)
-            : undefined
-          return this.failWithTask(outcome.errorCode, assetId, taskId, detail)
-        }
+        // Once handed to PicGo the write cannot be revoked. Preserve the
+        // actual remote outcome; suppress the URL only at the caller boundary.
+        const outcome = evaluatePicGoResult(output, token)
+        if (!outcome.ok) return this.failWithTask(outcome.errorCode, assetId, taskId, outcome.detail)
 
         // 记录远端对象版本（Git blob SHA，不等于内容 SHA-256），供下次轻量校验。
         let remoteVersion: string | null = null
@@ -609,8 +644,7 @@ export class ImageUploadService {
         }
       } catch (error) {
         const raw = error instanceof Error ? error.message : String(error)
-        const detail = raw.slice(0, 200)
-        const safe = token ? detail.split(token).join('***') : detail
+        const safe = uploadErrorSummary(raw, token)
         return this.failWithTask(classifyUploadThrownError(error), assetId, taskId, safe)
       }
     } finally {
@@ -700,7 +734,8 @@ export class ImageUploadService {
   }
 
   private remoteIndexCacheKey(profile: ImageRemoteProfile, branch: string): string {
-    return [profile.remoteProfileId, branch, profile.remoteDirectory].join('|')
+    return JSON.stringify([profile.remoteProfileId, profile.owner, profile.repository, branch,
+      profile.remoteDirectory, profile.urlStrategy, profile.customUrlBase])
   }
 
   /** 目录索引按 TTL 缓存；失败结果不缓存，下次上传重新尝试。 */
@@ -828,9 +863,9 @@ export class ImageUploadService {
     if (taskId && this.options.tasks) {
       try {
         await this.options.tasks.update(taskId, {
-          status: 'failed',
+          status: errorCode === 'UPLOAD_CANCELLED' ? 'cancelled' : 'failed',
           errorCode,
-          attempt: 1,
+          attempt: errorCode === 'UPLOAD_CANCELLED' ? 0 : 1,
           errorDetail: detail ?? null,
         })
       } catch { /* 任务写入失败不应掩盖原始上传错误 */ }

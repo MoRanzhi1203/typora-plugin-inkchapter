@@ -24,6 +24,7 @@
  * Pure: no DOM, no host state, no filesystem.
  */
 import {
+  buildLineSpans,
   computeMarkdownLiteralRanges,
   isSourceRangeLiteral,
   type MarkdownLiteralRange,
@@ -97,34 +98,7 @@ export interface HeadingSyntaxEntry {
 
 const ATX_HEADING_RE = /^( {0,3})(#{1,6})([ \t]+)(.*)$/
 
-interface LineSpan {
-  index: number
-  start: number
-  contentEnd: number
-  end: number
-  text: string
-}
-
-function buildLines(source: string): LineSpan[] {
-  const lines: LineSpan[] = []
-  let start = 0
-  let index = 0
-  for (let i = 0; i <= source.length; i++) {
-    if (i !== source.length && source.charCodeAt(i) !== 10) continue
-    let contentEnd = i
-    if (contentEnd > start && source.charCodeAt(contentEnd - 1) === 13) contentEnd--
-    lines.push({
-      index,
-      start,
-      contentEnd,
-      end: i + 1,
-      text: source.slice(start, contentEnd),
-    })
-    start = i + 1
-    index++
-  }
-  return lines
-}
+type LineSpan = ReturnType<typeof buildLineSpans>[number]
 
 /** True when `offset` is escaped by an ODD number of preceding backslashes. */
 function isEscapedAt(text: string, offsetInText: number): boolean {
@@ -256,7 +230,7 @@ export function scanSourceImageTokens(source: string): SourceImageToken[] {
   if (source == null || source === '') return []
   const literals = computeMarkdownLiteralRanges(source)
   const out: SourceImageToken[] = []
-  for (const line of buildLines(source)) {
+  for (const line of buildLineSpans(source)) {
     out.push(...scanLineTokens(line, literals))
   }
   return out
@@ -281,9 +255,11 @@ function removeRanges(
     const start = Math.max(cursor, range.start)
     out += source.slice(cursor, start)
     cursor = Math.max(cursor, range.end)
+    // Remove only a separator duplicated at this join. Other spaces can be code.
+    if (out.endsWith(' ') && source[cursor] === ' ' && cursor < rangeEnd) cursor++
   }
   out += source.slice(cursor, rangeEnd)
-  return out
+  return out.trim()
 }
 
 /**
@@ -367,10 +343,6 @@ function removalsOf(analysis: HeadingLineAnalysis): RemovalRange[] {
   ]
 }
 
-function normalizeHeadingText(text: string): string {
-  return text.replace(/[ \t]+/g, ' ').trim()
-}
-
 function isImageOnly(text: string): boolean {
   return text.replace(/[*_~`]+/g, '').trim() === ''
 }
@@ -387,12 +359,10 @@ export function analyzeHeadingImages(source: string): HeadingImageEntry[] {
   if (source == null || source === '') return []
   const literals = computeMarkdownLiteralRanges(source)
   const out: HeadingImageEntry[] = []
-  for (const line of buildLines(source)) {
+  for (const line of buildLineSpans(source)) {
     const analysis = analyzeHeadingLine(line, literals)
     if (analysis == null || analysis.tokens.length === 0) continue
-    const textWithoutImages = normalizeHeadingText(
-      removeRanges(source, analysis.headingTextStart, analysis.headingTextEnd, removalsOf(analysis)),
-    )
+    const textWithoutImages = removeRanges(source, analysis.headingTextStart, analysis.headingTextEnd, removalsOf(analysis))
     out.push({
       level: analysis.level,
       lineIndex: line.index,
@@ -418,12 +388,10 @@ export function analyzeHeadingImageSyntax(source: string): HeadingSyntaxEntry[] 
   if (source == null || source === '') return []
   const literals = computeMarkdownLiteralRanges(source)
   const out: HeadingSyntaxEntry[] = []
-  for (const line of buildLines(source)) {
+  for (const line of buildLineSpans(source)) {
     const analysis = analyzeHeadingLine(line, literals)
     if (analysis == null || analysis.tokens.length > 0 || analysis.fragments.length === 0) continue
-    const textWithoutSyntax = normalizeHeadingText(
-      removeRanges(source, analysis.headingTextStart, analysis.headingTextEnd, removalsOf(analysis)),
-    )
+    const textWithoutSyntax = removeRanges(source, analysis.headingTextStart, analysis.headingTextEnd, removalsOf(analysis))
     out.push({
       level: analysis.level,
       lineIndex: line.index,
@@ -460,7 +428,7 @@ function buildHeadingFix(
     removedRaw: readonly string[]
   },
 ): HeadingImageFixOutcome {
-  const eol = source.includes('\r\n') ? '\r\n' : '\n'
+  const eol = /\r\n?|\n/.exec(source.slice(input.lineEnd, input.lineEnd + 2))?.[0] ?? /\r\n?|\n/.exec(source)?.[0] ?? '\n'
   const lineText = source.slice(input.lineStart, input.lineEnd)
   const blocks = input.removedRaw.filter(raw => raw.trim() !== '')
   if (input.remainingText === '') {
@@ -481,9 +449,9 @@ function buildHeadingFix(
  *     heading as standalone image paragraphs;
  *   - move any incomplete image-syntax fragment out as well (no residue);
  *   - an image-only heading loses the heading structure, while its images stay;
- *   - an empty-path token is preserved verbatim (never deleted, never invented).
+ *   - preserve empty tokens unless the dedicated single-item fix selected that exact offset.
  */
-export function buildHeadingImageFix(source: string, entry: HeadingImageEntry): HeadingImageFixOutcome {
+export function buildHeadingImageFix(source: string, entry: HeadingImageEntry, deleteEmptyAt?: number): HeadingImageFixOutcome {
   if (source == null || entry == null) {
     return { changed: false, text: source ?? '', refusal: '标题图片信息不可用。' }
   }
@@ -491,7 +459,8 @@ export function buildHeadingImageFix(source: string, entry: HeadingImageEntry): 
     return { changed: false, text: source, refusal: '该标题不包含真实图片。' }
   }
   const removed = [
-    ...entry.images.map(token => ({ start: token.tokenStart, raw: token.rawToken })),
+    ...entry.images.filter(token => !token.emptyDestination || token.tokenStart !== deleteEmptyAt)
+      .map(token => ({ start: token.tokenStart, raw: token.rawToken })),
     ...entry.syntaxFragments.map(fragment => ({ start: fragment.start, raw: fragment.raw })),
   ].sort((a, b) => a.start - b.start)
   return buildHeadingFix(source, {

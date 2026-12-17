@@ -31,3 +31,8 @@ it('uses escaped file URLs across drives and shares', () => {
   expect(relativeMarkdownImagePath(doc, 'E:/A B/#1.png')).toBe('file:///E:/A%20B/%231.png')
   expect(relativeMarkdownImagePath(doc, '\\\\nas\\share\\a b.png')).toBe('file://nas/share/a%20b.png')
 })
+
+it('produces safe file URLs for a gallery containing quotes and unmatched brackets across volumes', () => {
+  expect(relativeMarkdownImagePath('C:/docs/a.md', "D:/O'Brien) %/A(1).png"))
+    .toBe('file:///D:/O%27Brien%29%20%25/A%281%29.png')
+})

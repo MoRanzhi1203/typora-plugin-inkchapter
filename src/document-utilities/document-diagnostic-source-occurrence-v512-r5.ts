@@ -284,3 +284,12 @@ export function sourceOccurrenceGateKeyForCheck(check: string): SourceOccurrence
       return null
   }
 }
+
+export function fixMarkdownHash(markdown: string): string {
+  let hash = 0x811c9dc5
+  for (let i = 0; i < markdown.length; i++) {
+    hash ^= markdown.charCodeAt(i)
+    hash = Math.imul(hash, 0x01000193) >>> 0
+  }
+  return `${markdown.length.toString(16)}-${hash.toString(16).padStart(8, '0')}`
+}

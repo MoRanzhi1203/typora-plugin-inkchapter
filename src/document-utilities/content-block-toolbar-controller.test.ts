@@ -20,7 +20,8 @@ import {
   imageCopyFailureText,
   type CodeDiagnosticMark,
 } from './content-block-toolbar-controller'
-import { ContentBlockToolbarSession } from './content-block-toolbar-session'
+import { bindNumberedHtml } from '../heading-numbering/numbered-native-export'
+import { academic } from '../heading-numbering/document-typography'
 import { codeContentSignature } from './content-block-toolbar-code-source'
 
 const LONG_CODE = Array.from({ length: 20 }, (_, i) => `const v${i} = ${i}`).join('\n')
@@ -66,8 +67,10 @@ interface Harness {
 }
 
 function createHarness(overrides: {
+  onFenceSourceChange?: () => void
   source?: (cid: string) => string | null
   documentDir?: string | null
+  documentKey?: string | null
   imageAssetActions?: import('./content-block-toolbar-controller').ContentBlockToolbarImageAssetActions
 } = {}): Harness {
   const longLines = Array.from({ length: 20 }, () => '<div class="CodeMirror-line"><span>code</span></div>').join('')
@@ -102,6 +105,7 @@ function createHarness(overrides: {
   const controller = new ContentBlockToolbarController(overlay, {
     getEditorRoot: () => document.getElementById('write') as HTMLElement | null,
     getMarkdown: () => null,
+    getDocumentKey: () => overrides.documentKey === undefined ? 'test-document' : overrides.documentKey,
     actions: {
       readCodeSource: (fence) => source(fence.getAttribute('cid') ?? ''),
       copyText,
@@ -111,6 +115,7 @@ function createHarness(overrides: {
     emitAudit: (event, payload) => audits.push({ event, payload }),
     getPreviewLines: () => previewLines,
     getAutoExpandOnEdit: () => autoExpandOnEdit,
+    onFenceSourceChange: overrides.onFenceSourceChange,
     getDocumentDir: () => overrides.documentDir ?? null,
     imageAssetActions: overrides.imageAssetActions,
     getBlockDiagnosticMarks: (ordinal) => blockDiagnosticMarks?.(ordinal) ?? [],
@@ -221,6 +226,22 @@ describe('V3 langbar mount (inside the fence)', () => {
   it('hides the fold button for short code', () => {
     harness = createHarness()
     expect(harness.foldBtnFor('short')!.style.display).toBe('none')
+  })
+
+  it.each([5, 10] as const)('requires more than %i logical lines, including blank lines', n => {
+    let text = Array(n).fill('x').join('\n')
+    harness = createHarness({ source: () => text })
+    harness.setPreviewLines(n)
+    harness.controller.syncGeometry()
+    expect(harness.bottomBtnFor('long')!.style.display).toBe('none')
+    text += '\n'
+    harness.controller.syncGeometry()
+    harness.foldBtnFor('long')!.click()
+    expect(harness.longFence.getAttribute(CODE_FOLD_PREVIEW_ATTR)).toBe(String(n))
+    text = 'short'
+    harness.controller.syncGeometry()
+    expect(harness.controller.getFoldKeys()).toEqual([])
+    expect(harness.foldBtnFor('long')!.style.display).toBe('none')
   })
 
   it('emits a show audit once, without any reposition chasing', () => {
@@ -556,7 +577,8 @@ describe('V3 preview folding (top-bar control)', () => {
   })
 
   it('re-registers the change listener when the CodeMirror instance is rebuilt', () => {
-    harness = createHarness()
+    const changed = vi.fn()
+    harness = createHarness({ onFenceSourceChange: changed })
     const cmEl = harness.longFence.querySelector('.CodeMirror') as HTMLElement
     const on1 = vi.fn()
     const off1 = vi.fn()
@@ -588,6 +610,13 @@ describe('V3 preview folding (top-bar control)', () => {
     harness.controller.syncGeometry()
     expect(on2).toHaveBeenCalledTimes(1)
     expect(off1).toHaveBeenCalledTimes(1)
+    on1.mock.calls[0][1]() // late notification from the retired model
+    expect(changed).not.toHaveBeenCalled()
+    on2.mock.calls[0][1]()
+    expect(changed).toHaveBeenCalledTimes(1)
+    harness.controller.dispose()
+    on2.mock.calls[0][1]()
+    expect(changed).toHaveBeenCalledTimes(1)
   })
 
   it('accepts keyboard activation after a mouse click (fresh action id)', () => {
@@ -790,6 +819,7 @@ describe('V3 bottom fold control (mirrors the top bar)', () => {
     bottom().click()
     expect(harness.longFence.getAttribute(CODE_FOLD_ATTR)).toBe('true')
     for (const btn of [top(), bottom()]) {
+      expect(btn.style.display).toBe('')
       expect(btn.getAttribute('title')).toBe('展开全部代码')
       expect(btn.getAttribute('aria-expanded')).toBe('false')
     }
@@ -909,8 +939,8 @@ describe('V3 copy', () => {
 describe('V3 image toolbar (container-bound)', () => {
   const imageBar = (): HTMLElement | null =>
     document.querySelector<HTMLElement>(`.${CONTENT_TOOLBAR_CLASS}--image`)
-  const hover = (img: HTMLElement): void => {
-    img.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }))
+  const selectImage = (img: HTMLElement): void => {
+    img.dispatchEvent(pointerDown())
   }
   const leave = (img: HTMLElement, relatedTarget: EventTarget | null = null): void => {
     img.dispatchEvent(new MouseEvent('pointerout', { bubbles: true, relatedTarget }))
@@ -918,7 +948,7 @@ describe('V3 image toolbar (container-bound)', () => {
 
   it('binds the bar to the plugin overlay root, never inside the editable image block', () => {
     harness = createHarness()
-    hover(harness.img)
+    selectImage(harness.img)
     const bar = imageBar()!
     const wrapper = harness.img.closest<HTMLElement>('.md-image')!
     expect(bar.parentElement).toBe(harness.overlay)
@@ -932,7 +962,7 @@ describe('V3 image toolbar (container-bound)', () => {
 
   it('keeps toolbar/menu text out of editable document content', () => {
     harness = createHarness()
-    hover(harness.img)
+    selectImage(harness.img)
     const bar = imageBar()!
     bar.querySelector<HTMLButtonElement>('[data-action="more-image-actions"]')!.click()
     expect(harness.overlay.textContent).toContain('复制本地路径')
@@ -942,16 +972,119 @@ describe('V3 image toolbar (container-bound)', () => {
     expect(harness.write.querySelectorAll(`.${CONTENT_TOOLBAR_CLASS}__menu`)).toHaveLength(0)
   })
 
+  it('leaves images, tables, native formulas, headings, TOC, outline and user HTML alone', () => {
+    harness = createHarness()
+    const { controller, write, img } = harness
+    write.insertAdjacentHTML('beforeend', '<h2 class="md-heading md-collapsed">Chapter</h2>' +
+      '<div class="md-toc"><a href="#a">Link</a></div><details open><summary>Notes</summary>Text</details>' +
+      '<div class="md-table"><table><tbody><tr><td>cell</td></tr></tbody></table></div>' +
+      '<div class="md-math-block"><mjx-container>x²</mjx-container></div>')
+    document.body.insertAdjacentHTML('beforeend', '<div id="outline-content"><div class="outline-item collapsed">A</div></div>')
+    const nodes = [...document.querySelectorAll('h2,.md-toc,details,.md-table,.md-math-block,#outline-content')]
+    const before = nodes.map(n => n.outerHTML)
+    selectImage(img)
+    expect(imageBar()?.querySelector('[data-action*="fold"]')).toBeNull()
+    for (const node of nodes) {
+      node.dispatchEvent(pointerDown())
+    }
+    controller.syncGeometry()
+    controller.setAllCodeFolded(true)
+    expect(controller.getFoldKeys()).toEqual(['code:cid:long'])
+    expect(document.querySelector('.inkchapter-fold-bar,[data-inkchapter-object-folded],[data-action="toggle-object-fold"]')).toBeNull()
+    expect(nodes.map(n => n.outerHTML)).toEqual(before)
+    controller.dispose()
+    expect(nodes.map(n => n.outerHTML)).toEqual(before)
+  })
+
+  it('applies independent idempotent code commands past the eager toolbar limit', () => {
+    harness = createHarness({ source: () => LONG_CODE })
+    const { write, controller } = harness
+    write.replaceChildren()
+    for (let index = 0; index < 84; index++) {
+      const fence = document.createElement('pre')
+      fence.className = 'md-fences'
+      fence.setAttribute('cid', 'sample-' + index)
+      fence.textContent = LONG_CODE
+      stubRect(fence, 80, 600 + index * 500, 480, 420)
+      write.appendChild(fence)
+    }
+    controller.syncGeometry()
+    controller.setAllCodeFolded(true)
+    controller.setAllCodeFolded(true)
+    expect(controller.getFoldKeys()).toHaveLength(84)
+    expect(write.querySelectorAll('.inkchapter-fold-bar,[data-inkchapter-fold-region-hidden]')).toHaveLength(0)
+    write.querySelector<HTMLButtonElement>('[data-action="toggle-fold-bottom"]')!.click()
+    expect(controller.getFoldKeys()).toHaveLength(83)
+    controller.setAllCodeFolded(false)
+    expect(controller.getFoldKeys()).toEqual([])
+  })
+
+  it('removes all editor-only state from a real toolbar snapshot even without a numbering plan', () => {
+    harness = createHarness()
+    harness.write.insertAdjacentHTML('beforeend', '<table cid="table"><tbody>' +
+      Array.from({ length: 7 }, (_, i) => `<tr><td>cell-${i}</td></tr>`).join('') +
+      '</tbody></table><div class="md-math-block" cid="math"><mjx-container>x²+y²</mjx-container></div>')
+    harness.controller.syncGeometry()
+    harness.foldBtnFor('long')!.click()
+    const blocks = {}
+    const api = { editor: { nodeMap: { blocks } }, exportCollection: (_blocks: object) => harness!.write.innerHTML }
+    const live = harness.write.innerHTML
+    for (const mode of ['native', 'professional', 'unavailable', 'throw']) {
+      const release = bindNumberedHtml(api, () => {
+        if (mode === 'throw') throw Error('numbering unavailable')
+        if (mode === 'unavailable') return null
+        return { headings: [], fences: [], typography: mode === 'professional' ? academic : undefined }
+      })
+      try {
+        expect(api.exportCollection({})).toBe(live)
+        const output = document.createElement('template')
+        output.innerHTML = api.exportCollection(blocks)
+        expect(output.content.querySelector('[data-document-typography]') != null).toBe(mode === 'professional')
+        expect(output.innerHTML).not.toMatch(/inkchapter-(?:code-fold|object-fold|fold-|content-toolbar)|--ink-fold-preview-height/)
+        expect(output.content.querySelector('pre')!.textContent).toBe('code'.repeat(20))
+        expect(output.content.querySelector('img')!.getAttribute('src')).toBe(harness.img.getAttribute('src'))
+        expect(output.content.querySelectorAll('tr')).toHaveLength(7)
+        expect(output.content.querySelector('tr:last-child')!.textContent).toBe('cell-6')
+        expect(output.content.querySelector('mjx-container')!.textContent).toBe('x²+y²')
+        expect(harness.write.innerHTML).toBe(live)
+      } finally { release() }
+    }
+    harness.controller.dispose()
+    expect(harness.controller.getFoldKeys()).toEqual([])
+    expect(harness.write.innerHTML).not.toMatch(/inkchapter-(?:code-fold|object-fold|fold-|content-toolbar)|--ink-fold-preview-height/)
+  })
+
+  it('retires old folds even if Save As or loss of identity precedes FILE_OPEN', () => {
+    const options: { documentKey: string | null } = { documentKey: 'C:/notes/file.md' }
+    harness = createHarness(options)
+    const { controller, longFence } = harness
+    for (const next of ['D:/notes/file.md', null]) {
+      const button = harness.foldBtnFor('long')!
+      button.click()
+      expect(longFence.hasAttribute(CODE_FOLD_ATTR)).toBe(true)
+      options.documentKey = next
+      button.click()
+      controller.syncGeometry()
+      expect(longFence.hasAttribute(CODE_FOLD_ATTR)).toBe(false)
+      button.click()
+      if (!next) harness.foldBtnFor('long')!.click()
+      expect(controller.getFoldKeys()).toEqual([])
+      options.documentKey = 'C:/notes/file.md'
+      controller.syncGeometry()
+      expect(longFence.hasAttribute(CODE_FOLD_ATTR)).toBe(false)
+    }
+  })
+
   it('rebinds to a rebuilt image node without duplicating the bar', () => {
     harness = createHarness()
-    hover(harness.img)
+    selectImage(harness.img)
     const oldWrapper = harness.img.closest<HTMLElement>('.md-image')!
     const parent = oldWrapper.parentElement!
     const replacement = oldWrapper.cloneNode(true) as HTMLElement
     parent.replaceChild(replacement, oldWrapper)
     const newImg = replacement.querySelector('img') as HTMLImageElement
     stubRect(newImg, 200, 700, 200, 150)
-    hover(newImg)
+    selectImage(newImg)
     expect(document.querySelectorAll(`.${CONTENT_TOOLBAR_CLASS}--image`)).toHaveLength(1)
     expect(imageBar()!.parentElement).toBe(harness.overlay)
     expect(harness.write.textContent).not.toContain('复制本地路径')
@@ -964,7 +1097,7 @@ describe('V3 image toolbar (container-bound)', () => {
     stubRect(harness.write, 100, 0, 400, 800)
     stubRect(wrapper, 100, 700, 400, 150)
     stubRect(harness.img, 200, 700, 200, 150)
-    hover(harness.img)
+    selectImage(harness.img)
     const bar = imageBar()!
     expect(bar.getAttribute('data-placement')).toBe('right')
     // 图片右边 (x=400) + 7px → overlay 根的视口坐标 407。
@@ -982,7 +1115,7 @@ describe('V3 image toolbar (container-bound)', () => {
     stubRect(harness.write, 100, 0, 400, 800)
     stubRect(wrapper, 100, 700, 400, 150)
     stubRect(harness.img, 400, 700, 100, 150)
-    hover(harness.img)
+    selectImage(harness.img)
     const bar = imageBar()!
     expect(bar.getAttribute('data-placement')).toBe('left')
     // 图片左边 400 - 7 - 64 = 329（视口坐标）。
@@ -996,7 +1129,7 @@ describe('V3 image toolbar (container-bound)', () => {
     stubRect(harness.write, 100, 0, 400, 800)
     stubRect(wrapper, 100, 700, 400, 150)
     stubRect(harness.img, 100, 700, 400, 150)
-    hover(harness.img)
+    selectImage(harness.img)
     const bar = imageBar()!
     expect(bar.getAttribute('data-placement')).toBe('inside')
     expect(bar.style.left).toBe('430px')
@@ -1009,7 +1142,7 @@ describe('V3 image toolbar (container-bound)', () => {
     stubRect(harness.write, 100, 0, 400, 800)
     stubRect(wrapper, 100, 700, 400, 40)
     stubRect(harness.img, 120, 708, 100, 24)
-    hover(harness.img)
+    selectImage(harness.img)
     const bar = imageBar()!
     expect(bar.getAttribute('data-placement')).toBe('right')
     expect(bar.style.left).toBe('227px')
@@ -1022,7 +1155,7 @@ describe('V3 image toolbar (container-bound)', () => {
     stubRect(harness.write, 100, 0, 400, 800)
     stubRect(wrapper, 100, 700, 400, 150)
     stubRect(harness.img, 300, 700, 150, 150)
-    hover(harness.img)
+    selectImage(harness.img)
     const bar = imageBar()!
     expect(bar.getAttribute('data-placement')).toBe('left')
     expect(bar.style.left).toBe('229px')
@@ -1041,81 +1174,37 @@ describe('V3 image toolbar (container-bound)', () => {
     expect(bar.style.top).toBe('700px')
   })
 
-  it('reuses one bar across repeated hovers', () => {
+  it('reuses one bar across repeated selections', () => {
     harness = createHarness()
-    hover(harness.img)
-    hover(harness.img)
-    hover(harness.img)
+    selectImage(harness.img)
+    selectImage(harness.img)
+    selectImage(harness.img)
     expect(document.querySelectorAll(`.${CONTENT_TOOLBAR_CLASS}--image`)).toHaveLength(1)
   })
 
   it('uses a copy icon and 28px image buttons in the stylesheet', () => {
     harness = createHarness()
-    hover(harness.img)
+    selectImage(harness.img)
     const btn = imageBar()!.querySelector<HTMLButtonElement>('[data-action="copy-image"]')!
     expect(btn.querySelectorAll('rect').length).toBeGreaterThan(0)
     expect(btn.getAttribute('title')).toBe('复制图片')
   })
 
-  it('hides after the pointer leaves the image', () => {
+  it('requires selection, ignores hover and keeps selection until the next outside click', () => {
     harness = createHarness()
-    hover(harness.img)
-    leave(harness.img)
-    vi.advanceTimersByTime(220)
+    harness.img.dispatchEvent(new MouseEvent('pointerover',{bubbles:true}))
     expect(imageBar()).toBeNull()
-  })
-
-  it('stays visible when the pointer moves onto the action bar', () => {
-    harness = createHarness()
-    hover(harness.img)
-    const btn = imageBar()!.querySelector<HTMLButtonElement>('[data-action="copy-image"]')!
-    leave(harness.img, btn)
-    vi.advanceTimersByTime(220)
-    expect(imageBar()!.getAttribute(IMAGE_BAR_VISIBLE_ATTR)).toBe('true')
-  })
-
-  it('hides after leaving the overlay action bar', () => {
-    harness = createHarness()
-    hover(harness.img)
-    imageBar()!.dispatchEvent(new MouseEvent('pointerleave'))
-    vi.advanceTimersByTime(220)
-    expect(imageBar()).toBeNull()
-  })
-
-  it('keeps the bar visible when the pointer crosses the gap into the panel', () => {
-    harness = createHarness()
-    hover(harness.img)
-    const btn = imageBar()!.querySelector<HTMLButtonElement>('[data-action="copy-image"]')!
-    // 图片与浮层操作条之间隔着 7px 空隙：离开图片时先启动了隐藏计时，
-    // 随后进入操作条必须在计时到点前取消。
-    leave(harness.img)
-    btn.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }))
-    vi.advanceTimersByTime(220)
-    expect(imageBar()).not.toBeNull()
-    expect(imageBar()!.getAttribute(IMAGE_BAR_VISIBLE_ATTR)).toBe('true')
-  })
-
-  it('keeps the bar visible when the pointer returns from the panel to the image', () => {
-    harness = createHarness()
-    hover(harness.img)
-    imageBar()!.dispatchEvent(new MouseEvent('pointerleave', { relatedTarget: harness.img }))
-    vi.advanceTimersByTime(220)
-    expect(imageBar()).not.toBeNull()
-    expect(imageBar()!.getAttribute(IMAGE_BAR_VISIBLE_ATTR)).toBe('true')
-  })
-
-  it('hides once the pointer moves from the image onto adjacent text', () => {
-    harness = createHarness()
-    hover(harness.img)
+    selectImage(harness.img)
     leave(harness.img, harness.write)
-    harness.write.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }))
-    vi.advanceTimersByTime(220)
+    vi.advanceTimersByTime(500)
+    expect(imageBar()).not.toBeNull()
+    harness.write.dispatchEvent(pointerDown())
     expect(imageBar()).toBeNull()
   })
 
   it('keeps the panel clickable after the pointer crosses the gap', async () => {
     harness = createHarness()
-    hover(harness.img)
+    selectImage(harness.img)
     const btn = imageBar()!.querySelector<HTMLButtonElement>('[data-action="copy-image"]')!
     leave(harness.img)
     btn.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }))
@@ -1128,7 +1217,7 @@ describe('V3 image toolbar (container-bound)', () => {
 
   it('drops the bar when the bound image is removed', () => {
     harness = createHarness()
-    hover(harness.img)
+    selectImage(harness.img)
     const wrapper = harness.img.closest<HTMLElement>('.md-image')!
     wrapper.remove()
     harness.controller.syncGeometry()
@@ -1138,7 +1227,7 @@ describe('V3 image toolbar (container-bound)', () => {
 
   it('keeps the bar visible while the image is uploading', () => {
     harness = createHarness()
-    hover(harness.img)
+    selectImage(harness.img)
     const wrapper = harness.img.closest<HTMLElement>('.md-image')!
     wrapper.classList.add('md-on-uploading')
     leave(harness.img)
@@ -1147,14 +1236,14 @@ describe('V3 image toolbar (container-bound)', () => {
     expect(imageBar()!.getAttribute(IMAGE_BAR_VISIBLE_ATTR)).toBe('true')
 
     wrapper.classList.remove('md-on-uploading')
-    leave(harness.img)
+    harness.write.dispatchEvent(pointerDown())
     vi.advanceTimersByTime(220)
     expect(imageBar()).toBeNull()
   })
 
   it('keeps the bar visible when upload replaces the image node', () => {
     harness = createHarness()
-    hover(harness.img)
+    selectImage(harness.img)
     const oldWrapper = harness.img.closest<HTMLElement>('.md-image')!
     const parent = oldWrapper.parentElement!
     const replacement = oldWrapper.cloneNode(true) as HTMLElement
@@ -1192,7 +1281,7 @@ describe('V3 image toolbar (container-bound)', () => {
 
   it('copies the real image element and shows a short success feedback', async () => {
     harness = createHarness()
-    hover(harness.img)
+    selectImage(harness.img)
     imageBar()!.querySelector<HTMLButtonElement>('[data-action="copy-image"]')!.click()
     await flushMicrotasks()
     expect(harness.copyImage).toHaveBeenCalledTimes(1)
@@ -1205,7 +1294,7 @@ describe('V3 image toolbar (container-bound)', () => {
   it('reports a readable clipboard failure instead of silent fallback', async () => {
     harness = createHarness()
     harness.copyImage.mockResolvedValueOnce({ ok: false, verified: false, reason: 'CLIPBOARD_WRITE_FAILED' })
-    hover(harness.img)
+    selectImage(harness.img)
     imageBar()!.querySelector<HTMLButtonElement>('[data-action="copy-image"]')!.click()
     await flushMicrotasks()
     const bar = imageBar()!
@@ -1219,7 +1308,7 @@ describe('V3 image toolbar (container-bound)', () => {
     Object.defineProperty(harness.img, 'complete', { configurable: true, value: true })
     Object.defineProperty(harness.img, 'naturalWidth', { configurable: true, value: 0 })
     Object.defineProperty(harness.img, 'naturalHeight', { configurable: true, value: 0 })
-    hover(harness.img)
+    selectImage(harness.img)
     const btn = imageBar()!.querySelector<HTMLButtonElement>('[data-action="copy-image"]')!
     expect(btn.disabled).toBe(true)
     expect(btn.getAttribute('title')).toBe('图片加载失败，无法复制原图')
@@ -1230,7 +1319,7 @@ describe('V3 image toolbar (container-bound)', () => {
 
   it('offers only actions backed by real resources', () => {
     harness = createHarness({ documentDir: 'D:\\vault' })
-    hover(harness.img)
+    selectImage(harness.img)
     const bar = imageBar()!
     bar.querySelector<HTMLButtonElement>('[data-action="more-image-actions"]')!.click()
     const labels = Array.from(bar.querySelectorAll(`.${CONTENT_TOOLBAR_CLASS}__menu-item`))
@@ -1238,13 +1327,92 @@ describe('V3 image toolbar (container-bound)', () => {
     expect(labels).toEqual(['复制本地路径', '复制 Markdown 引用'])
   })
 
+  const editSession = () => ({
+    layout:{width:'',align:'',border:false}, name:'原图', markdown:'![原图](a.png)',
+    current:()=>true, writable:()=>true, commit:vi.fn(async (_change:unknown,_active:()=>boolean)=>{}),
+    resource:()=>({lines:['本地图片']}), reveal:vi.fn(), pick:async()=>null, conversions:[],
+  })
+
+  const openEditor = (session = editSession()) => {
+    harness = createHarness({imageAssetActions:{begin:()=>session}})
+    Object.defineProperty(harness.img.closest('p')!, 'clientWidth', {value:800})
+    selectImage(harness.img)
+    const bar = imageBar()!
+    const click = (label:string) => bar.querySelector<HTMLButtonElement>('[aria-label="'+label+'"]')!.click()
+    return {session, bar, click, harness}
+  }
+
+  it('previews locally, cancels on Escape and commits only the final slider change', () => {
+    const {session,bar,click,harness} = openEditor()
+    const cancel = vi.fn()
+    harness.img.animate = vi.fn(()=>({cancel} as unknown as Animation))
+    click('显示宽度')
+    const field = bar.querySelector<HTMLInputElement>('[name=width]')!
+    field.value = '35.5'; field.dispatchEvent(new Event('input'))
+    expect(bar.querySelector('[data-action=image-width]')?.textContent).toBe('35.5%')
+    expect(bar.querySelector('[data-width][aria-pressed=true]')).toBeNull()
+    expect(harness.img.getAttribute('style')).toBeNull()
+    field.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))
+    expect(cancel).toHaveBeenCalledOnce()
+    click('显示宽度'); click('px')
+    expect(bar.querySelector<HTMLInputElement>('[name=width]')!.value).toBe('400')
+    const range=bar.querySelector<HTMLInputElement>('[type=range]')!
+    for (const n of ['28','40','61']) { range.value=n; range.dispatchEvent(new Event('input')) }
+    expect(session.commit).not.toHaveBeenCalled()
+    range.dispatchEvent(new Event('change'))
+    expect(session.commit.mock.calls.map(c=>c[0])).toEqual([{width:'488px'}])
+  })
+
+  it('does not convert default Markdown or submit illegal inputs; rejects a stale lease', () => {
+    const {session,bar,click,harness} = openEditor()
+    click('显示宽度'); click('自适应'); click('显示宽度')
+    const field=bar.querySelector<HTMLInputElement>('[name=width]')!
+    field.value='150'; field.dispatchEvent(new Event('input'))
+    harness.write.dispatchEvent(pointerDown())
+    expect(bar.querySelector('output')!.textContent).not.toBe('')
+    field.value='37'; field.dispatchEvent(new Event('input'))
+    session.current=()=>false
+    harness.controller.syncGeometry()
+    expect(bar.isConnected).toBe(false)
+    expect(session.commit).not.toHaveBeenCalled()
+    expect(harness.write.querySelector('.inkchapter-image-actions-selected')).toBeNull()
+  })
+
+  it('preserves an IME composition and invalidates delayed commits on unload', () => {
+    const {session,bar,click,harness} = openEditor()
+    click('更多图片操作'); click('编辑图片名称')
+    const alt=bar.querySelector<HTMLInputElement>('[name=alt]')!
+    alt.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}))
+    alt.value='实验数据'; alt.dispatchEvent(new Event('input'))
+    const enter=()=>alt.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))
+    enter(); harness.write.dispatchEvent(pointerDown())
+    expect(bar.querySelector('[name=alt]')).toBe(alt)
+    expect(session.commit).not.toHaveBeenCalled()
+    alt.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true})); enter()
+    const [[change,active]]=session.commit.mock.calls
+    expect(change).toEqual({alt:'实验数据'})
+    expect(active()).toBe(true)
+    harness.controller.dispose()
+    expect(active()).toBe(false)
+    expect(bar.isConnected).toBe(false)
+  })
+
+  it('allows resource inspection under lock, without offering source mutations', () => {
+    const {bar,click,session}=openEditor({...editSession(),writable:()=>false})
+    click('更多图片操作')
+    expect(bar.querySelector('[aria-label="编辑图片名称"]')).toBeNull()
+    expect(bar.querySelector('[aria-label="图片边框"]')).toBeNull()
+    click('资源信息')
+    expect(bar.querySelector('.ic-image-panel')?.textContent).toContain('本地图片')
+    click('左对齐')
+    expect(session.commit).not.toHaveBeenCalled()
+  })
+
   it('adds figure naming and download actions for remote images', async () => {
     const download = vi.fn(async () => ({ ok: true, message: 'ok' }))
-    const requestFigureName = vi.fn(() => true)
     harness = createHarness({
       imageAssetActions: {
-        getFigureNameState: () => ({ named: false }),
-        requestFigureName,
+        begin:editSession,
         downloadTargets: () => ['project', 'library', 'offline', 'custom'],
         download,
       },
@@ -1252,13 +1420,13 @@ describe('V3 image toolbar (container-bound)', () => {
     const wrapper = harness.img.closest<HTMLElement>('.md-image')!
     wrapper.setAttribute('data-src', 'https://cdn.example.test/a.png')
     harness.img.setAttribute('src', 'https://cdn.example.test/a.png')
-    hover(harness.img)
+    selectImage(harness.img)
     const bar = imageBar()!
     bar.querySelector<HTMLButtonElement>('[data-action="more-image-actions"]')!.click()
     const labels = Array.from(bar.querySelectorAll(`.${CONTENT_TOOLBAR_CLASS}__menu-item`))
       .map(el => el.textContent)
     expect(labels).toEqual(expect.arrayContaining([
-      '设置图名…',
+      '编辑图片名称',
       '下载图片',
       '下载并替换为本地引用',
       '下载到全局图库',
@@ -1280,17 +1448,16 @@ describe('V3 image toolbar (container-bound)', () => {
   it('offers figure naming but no download for local-only images', () => {
     harness = createHarness({
       imageAssetActions: {
-        getFigureNameState: () => ({ named: true }),
-        requestFigureName: () => true,
+        begin:editSession,
         download: async () => ({ ok: true, message: 'ok' }),
       },
     })
-    hover(harness.img)
+    selectImage(harness.img)
     const bar = imageBar()!
     bar.querySelector<HTMLButtonElement>('[data-action="more-image-actions"]')!.click()
     const labels = Array.from(bar.querySelectorAll(`.${CONTENT_TOOLBAR_CLASS}__menu-item`))
       .map(el => el.textContent)
-    expect(labels).toEqual(expect.arrayContaining(['编辑图名…', '清除图片名称']))
+    expect(labels).toEqual(expect.arrayContaining(['编辑图片名称', '图片边框', '替换当前图片…', '资源信息']))
     expect(labels).not.toContain('下载图片')
   })
 
@@ -1299,7 +1466,7 @@ describe('V3 image toolbar (container-bound)', () => {
     const wrapper = harness.img.closest<HTMLElement>('.md-image')!
     wrapper.setAttribute('data-src', 'https://cdn.example.test/a.png')
     harness.img.setAttribute('src', 'https://cdn.example.test/a.png')
-    hover(harness.img)
+    selectImage(harness.img)
     const bar = imageBar()!
     bar.querySelector<HTMLButtonElement>('[data-action="more-image-actions"]')!.click()
     const labels = Array.from(bar.querySelectorAll(`.${CONTENT_TOOLBAR_CLASS}__menu-item`))
@@ -1311,7 +1478,7 @@ describe('V3 image toolbar (container-bound)', () => {
     harness = createHarness()
     harness.img.removeAttribute('src')
     harness.img.closest<HTMLElement>('.md-image')!.removeAttribute('data-src')
-    hover(harness.img)
+    selectImage(harness.img)
     expect(imageBar()!.querySelector<HTMLButtonElement>('[data-action="more-image-actions"]')!.hidden).toBe(true)
   })
 })
@@ -1322,17 +1489,5 @@ describe('imageCopyFailureText', () => {
     expect(imageCopyFailureText('REMOTE_FETCH_FAILED')).toBe('远程图片下载失败')
     expect(imageCopyFailureText(null)).toBe('未知错误')
     expect(imageCopyFailureText('CUSTOM_CODE')).toBe('CUSTOM_CODE')
-  })
-})
-
-describe('CONTENT-TOOLBAR-SESSION', () => {
-  it('retires entries whose canonical block disappeared', () => {
-    const session = new ContentBlockToolbarSession()
-    session.setFold({ key: 'code:cid:a', lineCount: 3, documentKey: null })
-    session.setFold({ key: 'code:cid:b', lineCount: 5, documentKey: null })
-    expect(session.retain(new Set(['code:cid:a']))).toEqual(['code:cid:b'])
-    expect(session.entries().map((e) => e.key)).toEqual(['code:cid:a'])
-    session.reset()
-    expect(session.size).toBe(0)
   })
 })

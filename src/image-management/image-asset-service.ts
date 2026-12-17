@@ -14,6 +14,8 @@ import {
   type UpsertLocalFileInput,
   type UpsertLocalFileResult,
 } from './image-asset-index'
+import * as path from 'path'
+import { normalizeLocalPathForKey } from './image-asset-model'
 import type { ImageDataPaths } from './image-data-paths'
 import {
   executePathMigration,
@@ -65,7 +67,8 @@ export class ImageAssetService {
   }
 
   async list(): Promise<ImageAssetRecord[]> {
-    await this.ensureLoaded()
+    if (this.loadPromise) await this.index.load()
+    else await this.ensureLoaded()
     return this.index.list()
   }
 
@@ -103,6 +106,7 @@ export class ImageAssetService {
     indexUpdated: number
     error?: string
   }> {
+    await this.ensureLoaded()
     const backupPath = await this.index.backupTo(this.paths.backupDir)
     const migration = await executePathMigration(plan, {
       backupDir: this.paths.backupDir,
@@ -112,7 +116,14 @@ export class ImageAssetService {
       return { ok: false, backupPath, migration, indexUpdated: 0, error: migration.error }
     }
     try {
-      const indexUpdated = await this.rewriteLocalLocationRoot(plan.fromRoot, plan.toRoot)
+      await this.ensureLoaded()
+      const verified = new Map<string,string>()
+      for (const record of migration.journal?.files ?? []) {
+        if (record.state === 'copied' || record.state === 'skipped') {
+          verified.set(normalizeLocalPathForKey(path.join(plan.fromRoot,record.relativePath)),record.sha256)
+        }
+      }
+      const indexUpdated = await this.index.rewriteLocalLocationRoot(plan.fromRoot, plan.toRoot, new Date(), verified)
       return { ok: true, backupPath, migration, indexUpdated }
     } catch (error) {
       return {

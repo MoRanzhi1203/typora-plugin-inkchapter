@@ -420,3 +420,26 @@ export function resolveImageSettings(
     limits,
   }
 }
+
+/**
+ * 保存远程配置时只替换同一 profile，避免设置页编辑一个图床时丢弃其他配置。
+ * 无效 profile 不会改变输入设置。
+ */
+export function upsertRemoteProfile(
+  settings: ImageSettings,
+  candidate: unknown,
+): ImageSettings | null {
+  const validation = validateRemoteProfile(candidate)
+  if (!validation.ok || !validation.normalized) return null
+  const profile = validation.normalized
+  const remoteProfiles = settings.remoteProfiles.some(
+    item => item.remoteProfileId === profile.remoteProfileId,
+  )
+    ? settings.remoteProfiles.map(item => item.remoteProfileId === profile.remoteProfileId ? profile : item)
+    : [...settings.remoteProfiles, profile]
+  return resolveImageSettings({
+    ...settings,
+    remoteProfiles,
+    defaultRemoteProfileId: profile.remoteProfileId,
+  })
+}

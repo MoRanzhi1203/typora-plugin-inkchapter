@@ -19,7 +19,7 @@
  *   · Read-only: never mutates DOM, selection, Markdown or settings.
  *   · Event-driven with ONE rAF coalescer; no timers, no polling.
  */
-import { emitRuntimeAudit } from './forensic-log-sink'
+import { emitRuntimeAudit } from '../core/forensic-log-sink'
 
 export const GUI_CARET_AUDIT_ENV = 'INKCHAPTER_GUI_CARET_AUDIT'
 const FIXTURE_RE = /(^|[\\/])runtime[\\/]smoke[\\/][^\\/]+\.md$/i

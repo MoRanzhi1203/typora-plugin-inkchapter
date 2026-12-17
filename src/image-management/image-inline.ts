@@ -1,9 +1,11 @@
 import * as nodeFs from 'fs'
 import * as path from 'path'
+import { buildLineSpans, computeMarkdownLiteralRanges, isSourceRangeLiteral } from '../document-utilities/document-markdown-literal-exclusion-v1'
 import { createHash } from 'crypto'
+import { migrationPathExists } from './image-path-migration'
 import { applySourcePatches } from '../infrastructure/document-source-transaction'
 import { parseMarkdownImageReferences, type MarkdownImageReference } from './image-asset-model'
-import { relativeMarkdownImagePath } from './image-reference-rewrite'
+import { detachedImageToken, encodeImageFilePath, relativeMarkdownImagePath } from './image-reference-rewrite'
 
 const fs = nodeFs.promises
 const single = 8 * 1024 * 1024
@@ -60,31 +62,84 @@ export function decodeInlineImage(uri: string) {
   return result
 }
 
-async function readLocal(file: string) {
+async function localImagePathExists(file: string, directory = false) {
+  try { return await migrationPathExists(file, directory) }
+  catch { throw Error('图片路径不可用或包含重定向，请选择本地文件和目录') }
+}
+
+async function readLocal(file: string, identities?: Map<string, nodeFs.BigIntStats>) {
   if (/^(?:\\\\|\/\/)/.test(file)) throw Error('请先将网络文件复制到本地')
+  if (!await localImagePathExists(file)) throw Error('本地图片缺失或路径已变化')
   const handle = await fs.open(file, 'r')
   try {
-    const stat = await handle.stat()
+    const stat = await handle.stat({ bigint: true })
     if (!stat.isFile() || stat.size > single) throw Error('图片不可读取或超过 8 MiB')
-    const data = new Uint8Array(stat.size + 1)
+    identities?.set(file, stat)
+    const data = new Uint8Array(Number(stat.size) + 1)
     let offset = 0
     while (offset < data.length) {
       const { bytesRead } = await handle.read(data, offset, data.length - offset, offset)
       if (!bytesRead) break
       offset += bytesRead
     }
-    if (offset !== stat.size) throw Error('图片在读取时发生变化')
+    if (offset !== Number(stat.size)) throw Error('图片在读取时发生变化')
     return inspect(Buffer.from(data.buffer, 0, offset))
   } finally { await handle.close() }
 }
 
-async function extract(dir: string, image: ReturnType<typeof inspect>) {
-  await fs.mkdir(dir, { recursive: true })
+async function removeOwnedIncompleteFile(
+  file: string,
+  owned: { dev: bigint; ino: bigint },
+  expected: Buffer,
+): Promise<void> {
+  try {
+    const before = await fs.lstat(file, { bigint: true })
+    if (!before.isFile() || before.dev !== owned.dev || before.ino !== owned.ino) return
+    const bytes = await fs.readFile(file)
+    if (bytes.length > expected.length || bytes.some((value, index) => value !== expected[index])) return
+    const after = await fs.lstat(file, { bigint: true })
+    if (after.isFile() && after.dev === owned.dev && after.ino === owned.ino) await fs.unlink(file)
+  } catch { /* A replaced or inaccessible path is not ours to remove. */ }
+}
+
+async function extract(dir: string, image: ReturnType<typeof inspect>, current: () => boolean) {
+  // Reject redirected ancestors before mkdir: realpath alone would silently
+  // authorize a different gallery, including one reached through a junction.
+  if (/^(?:\\\\|\/\/)/.test(dir)) throw Error('请先选择本地图库目录')
+  if (!await localImagePathExists(dir, true)) {
+    if (!current()) throw Error('文档已变化或任务已取消')
+    await fs.mkdir(dir, { recursive: true })
+  }
+  if (!current()) throw Error('文档已变化或任务已取消')
+  if (!await localImagePathExists(dir, true)) throw Error('图库路径已变化')
   const root = await fs.realpath(dir)
+  if (!current()) throw Error('文档已变化或任务已取消')
   const dest = path.join(root, `${image.hash}.${image.format === 'jpeg' ? 'jpg' : image.format === 'svg+xml' ? 'svg' : image.format}`)
-  try { await fs.writeFile(dest, new Uint8Array(image.bytes), { flag: 'wx' }) }
-  catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e }
-  if (!(await fs.lstat(dest)).isFile() || (await readLocal(dest)).hash !== image.hash) throw Error('提取目标冲突或校验失败')
+  let handle: Awaited<ReturnType<typeof fs.open>>
+  try { handle = await fs.open(dest, 'wx') }
+  catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
+    if (!current()) throw Error('文档已变化或任务已取消')
+    if (!(await fs.lstat(dest)).isFile() || (await readLocal(dest)).hash !== image.hash)
+      throw Error('提取目标冲突或校验失败')
+    return dest
+  }
+  let owned: { dev: bigint; ino: bigint } | undefined
+  try {
+    const stat = await handle.stat({ bigint: true })
+    owned = { dev: stat.dev, ino: stat.ino }
+    if (!current()) throw Error('文档已变化或任务已取消')
+    await handle.writeFile(new Uint8Array(image.bytes))
+    await handle.sync()
+    if (!current()) throw Error('文档已变化或任务已取消')
+  } catch (error) {
+    await handle.close().catch(() => {})
+    if (owned) await removeOwnedIncompleteFile(dest, owned, image.bytes)
+    throw error
+  }
+  await handle.close()
+  if (!(await fs.lstat(dest)).isFile() || (await readLocal(dest)).hash !== image.hash)
+    throw Error('提取目标冲突或校验失败')
   return dest
 }
 
@@ -101,7 +156,13 @@ export function insertedLocalImages(previous: string, next: string, file: string
   // complete added tokens; a repeated destination alone says nothing about identity.
   if (oldEnd !== start && previous.slice(start, oldEnd).trim()) return []
   const refs = parseMarkdownImageReferences(next, file)
-  return refs.filter(r => r.resolved.fsPath && r.tokenStart >= start && r.tokenEnd <= end)
+  const counts = new Map<string, number>()
+  for (const ref of refs) {
+    const key = ref.resolved.fsPath?.toLowerCase()
+    if (key) counts.set(key, (counts.get(key) ?? 0) + 1)
+  }
+  return refs.filter(r => r.resolved.fsPath && counts.get(r.resolved.fsPath.toLowerCase()) === 1 &&
+    r.tokenStart >= start && r.tokenEnd <= end)
     .map(r => r.referenceId)
 }
 
@@ -139,19 +200,20 @@ export function imageInsertionPoint(markdown: string, paragraph: HTMLElement) {
   const root = paragraph.parentElement
   if (!root || root.id !== 'write' || paragraph.tagName !== 'P') throw Error('请在普通正文段落中插入')
   const text = (paragraph.textContent ?? '').replace(/\u200b/g,'')
-  const lines = markdown.split(/\r?\n/)
+  if (paragraph.querySelector('img, a, code, em, strong, del, input, [mdtype], [contenteditable="false"]'))
+    throw Error('请在普通正文段落中插入')
   if (!text && paragraph === root.lastElementChild) return markdown.length
-  if (text && lines.filter(line => line === text).length === 1 &&
-      !/^\s*(?:[#>|~`$<]|[-+*]\s|\d+[.)]\s)/.test(text)) {
-    let offset = 0
-    for (const line of markdown.split(/(?<=\n)/)) {
-      if (line.replace(/\r?\n$/, '') === text) {
-        const end = offset + text.length
-        if (/^(?:\r?\n(?:\r?\n|$)|$)/.test(markdown.slice(end))) return end
-      }
-      offset += line.length
-    }
-  }
+  const lines = buildLineSpans(markdown)
+  const matches = lines.filter(line => line.text === text)
+  const line = matches[0]
+  // A single CRLF is one newline. Do not let regexp backtracking split it
+  // into two breaks, or bind a stale paragraph to a continuation line.
+  if (text.trim() && matches.length === 1 && !/^\s*(?:[#>|~`$<]|[-+*]\s|\d+[.)]\s)/.test(text) &&
+      (!line.index || lines[line.index - 1].blank || /^#{1,6}\s/.test(lines[line.index - 1].text)) &&
+      (line.index === lines.length - 1 || lines[line.index + 1].blank) &&
+      !Array.from(root.children).some(other => other !== paragraph && other.tagName === 'P' &&
+        other.textContent?.replace(/\u200b/g, '') === text) &&
+      !isSourceRangeLiteral(computeMarkdownLiteralRanges(markdown), line.start, line.contentEnd)) return line.contentEnd
   throw Error('请在文末空段或独立普通段落末尾插入图片')
 }
 
@@ -191,6 +253,7 @@ export async function convertImageReferences(input: {
   current: () => boolean; target?: string; progress?: (done: number, count: number) => void
   validate?: (uri: string) => Promise<void>
   approveExtraction?: (references: number, unique: number, bytes: number) => boolean
+  beforeCopy?: () => Promise<boolean>
 }) {
   const { markdown, file, action, directory } = input
   if (Buffer.byteLength(markdown) > total) throw Error('文档超过 32 MiB，请使用资源包')
@@ -204,6 +267,7 @@ export async function convertImageReferences(input: {
   const assets = new Map<string, ReturnType<typeof inspect>>()
   const patches: Array<{ start: number; before: string; after: string }> = []
   const outputs = new Map<string, string>()
+  const expectedFiles = new Map<string, string>()
   const pending: Array<{ ref: MarkdownImageReference; image: ReturnType<typeof inspect> }> = []
   let used = Buffer.byteLength(markdown)
   let decoded = 0
@@ -214,7 +278,8 @@ export async function convertImageReferences(input: {
     const start = detach ? r.tokenStart : r.destinationStart
     const before = markdown.slice(start, detach ? r.tokenEnd : r.destinationEnd)
     if (!detach && before !== r.rawDestination) throw Error('图片位置不匹配')
-    const after = detach ? `![${r.altText}](${dest})` : dest
+    const after = detach ? detachedImageToken(markdown, r, dest) : dest
+    if (after == null) throw Error('引用式图片标题或标记过于复杂，无法安全转换')
     if (after === before) return
     used += Buffer.byteLength(after) - Buffer.byteLength(before)
     if (used > total) throw Error('转换后超过 32 MiB，请使用资源包')
@@ -230,6 +295,7 @@ export async function convertImageReferences(input: {
       let image = assets.get(key)
       if (!image) {
         image = fsPath ? await readLocal(fsPath) : decodeInlineImage(raw)
+        if (fsPath) expectedFiles.set(fsPath, image.hash)
         decoded += image.bytes.length
         if (decoded > total) throw Error('图片总量超过限制，请使用资源包')
         const uri = `data:image/${image.format};base64,${image.bytes.toString('base64')}`
@@ -242,8 +308,7 @@ export async function convertImageReferences(input: {
         if (!fsPath) throw Error('请先提取内嵌图片')
         const value = action === 'relative' ? path.relative(path.dirname(file), fsPath) : fsPath
         if (action === 'relative' && path.isAbsolute(value)) throw Error('跨卷无法使用相对路径')
-        replace(ref, value.replace(/\\/g, '/').split('/').map(s => /^[a-z]:$/i.test(s) ? s :
-          encodeURIComponent(s).replace(/\(/g, '%28').replace(/\)/g, '%29')).join('/'))
+        replace(ref, encodeImageFilePath(value))
       } else if (kind !== 'data' || ref.syntax === 'markdown-reference') replace(ref, outputs.get(image.hash)!)
     } catch (e) {
       const reason = (e as NodeJS.ErrnoException).code ? '文件无法读取' : (e as Error).message
@@ -257,17 +322,39 @@ export async function convertImageReferences(input: {
   if (pending.length && input.approveExtraction) {
     const distinct = new Map(pending.map(({ image }) => [image.hash, image.bytes.length]))
     if (!input.approveExtraction(pending.length, distinct.size, [...distinct.values()].reduce((a,b) => a+b, 0)))
-      throw Error('已取消提取')
+      throw Error(action === 'migrate' ? '已取消迁移，原引用未变' : '已取消提取')
   }
+  // Dialogs, image decoding and indexing all yield control. Re-read the
+  // actual files before committing, not just the path or an earlier index row.
+  const verifyAssets = async (revalidate?: () => Promise<boolean>) => {
+    const identities = new Map<string, nodeFs.BigIntStats>()
+    for (const [filePath, digest] of expectedFiles) {
+      check()
+      if ((await readLocal(filePath, identities)).hash !== digest) throw Error('图片内容已变化，原引用未修改')
+    }
+    check()
+    if (revalidate && !await revalidate()) throw Error('文档或图库配置已变化，原引用未修改')
+    // A later read or policy refresh can outlive the file we just hashed.
+    // Compare the open handle's identity with the path without yielding again.
+    for (const [filePath, before] of identities) {
+      const now = nodeFs.lstatSync(filePath, { bigint: true })
+      if (!now.isFile() || now.dev !== before.dev || now.ino !== before.ino || now.size !== before.size ||
+          now.mtimeNs !== before.mtimeNs || now.ctimeNs !== before.ctimeNs)
+        throw Error('图片内容已变化，原引用未修改')
+    }
+    check()
+  }
+  if (pending.length && expectedFiles.size) await verifyAssets()
   const files = new Map<string, string>()
   for (const { ref, image } of pending) {
     check()
     if (!directory) throw Error('未配置可用的图片目录')
-    const dest = files.get(image.hash) ?? await extract(directory, image)
+    if (!files.has(image.hash) && input.beforeCopy && !await input.beforeCopy())
+      throw Error('文档、磁盘或图库配置已变化，已停止复制')
+    const dest = files.get(image.hash) ?? await extract(directory, image, input.current)
+    expectedFiles.set(dest, image.hash)
     files.set(image.hash, dest)
-    const relative = relativeMarkdownImagePath(file, dest)
-    replace(ref, relative.startsWith('file:') ? relative : relative.split('/').map(segment =>
-      encodeURIComponent(segment).replace(/\(/g,'%28').replace(/\)/g,'%29')).join('/'))
+    replace(ref, relativeMarkdownImagePath(file, dest))
   }
   check()
   const result = applySourcePatches(markdown, patches)
@@ -293,16 +380,12 @@ export async function convertImageReferences(input: {
       }
       verified.add(key)
     }
-    for (const [hash, dest] of files) {
-      check()
-      if ((await readLocal(dest)).hash !== hash) throw Error('目标文件发生变化')
-    }
-    check()
+    await verifyAssets()
   }
   if (action === 'share') {
     const after = parseMarkdownImageReferences(result, file)
     if (after.length !== refs.length || after.some(r => r.resolved.kind !== 'data')) throw Error('分享副本仍有外部图片')
   }
-  return { markdown: result, count: selected.length, changed: patches.length, files: [...files.values()],
+  return { markdown: result, verifyAssets, count: selected.length, changed: patches.length, files: [...files.values()],
     delta: used - Buffer.byteLength(markdown), unique: outputs.size }
 }

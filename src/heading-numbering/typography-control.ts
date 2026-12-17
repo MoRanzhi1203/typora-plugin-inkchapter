@@ -19,6 +19,36 @@ function templates(): Map<string,Typography> {
 function read(key:string):Partial<Typography> {
   try { return JSON.parse(localStorage.getItem(key) || '{}') ?? {} } catch { return {} }
 }
+
+export function documentTypography(path: string) {
+  return typography(read(base),path ? read(base+':'+path.replace(/[\\/][^\\/]+$/,'')) : {},
+    path ? read(base+':'+path) : {})
+}
+
+export function exportTypography(t: Typography) {
+  return (t.exportMode === 'inherit' ? t.editorMode : t.exportMode) === 'professional' ? t : undefined
+}
+
+/**
+ * Keep editor presentation out of Typora's detached export document.
+ *
+ * Typora can serialize stylesheet rules from the live page into its HTML
+ * export. `@media screen` does not isolate those rules because exported HTML
+ * is also viewed in a screen browser. Typora marks exported documents with
+ * `body.typora-export`, so scope editor-only typography to the live editor
+ * document on screen. Printing the live page must also ignore editor styles.
+ */
+export function typographyControlCss(t: Typography, title: boolean): string {
+  const editorCss = t.editorMode === 'professional'
+    ? `@media screen{${documentCss(t, 'body:not(.typora-export) #write', title, true)}}`
+    : ''
+  const selected = exportTypography(t)
+  const exportCss = selected
+    ? `@media print{${documentCss(selected, 'body #write', title)}}`
+    : ''
+  return editorCss + exportCss
+}
+
 export class TypographyControl {
   private node = document.createElement('style')
   private dialog?: HTMLDialogElement
@@ -29,20 +59,15 @@ export class TypographyControl {
     window.addEventListener('storage',this.updated)
   }
   current() {
-    const path = this.key()
-    return typography(read(base),path ? read(base+':'+path.replace(/[\\/][^\\/]+$/,'')) : {},
-      path ? read(base+':'+path) : {})
+    return documentTypography(this.key())
   }
   forExport() {
-    const t = this.current()
-    return (t.exportMode === 'inherit' ? t.editorMode : t.exportMode) === 'professional' ? t : undefined
+    return exportTypography(this.current())
   }
   refresh() {
     const t = this.current()
     const title = this.title()
-    const print = this.forExport()
-    const css = (t.editorMode === 'professional' ? '@media screen{'+documentCss(t,'body #write',title,true)+'}' : '') +
-      (print ? '@media print{'+documentCss(print,'body #write',title)+'}' : '')
+    const css = typographyControlCss(t, title)
     if (this.node.textContent!==css) this.node.textContent=css
     if (!this.node.isConnected) document.head.append(this.node)
   }

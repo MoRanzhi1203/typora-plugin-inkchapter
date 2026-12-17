@@ -1,10 +1,7 @@
-import { captureRuntimeLogTimestamp, formatRuntimeLogTimestamp } from '../runtime/runtime-log-timestamp'
+import { isRuntimeAuditConsoleRequested } from './audit-console'
+import { captureRuntimeLogTimestamp, formatRuntimeLogTimestamp } from './runtime-log-timestamp'
 
 const PREFIX = '[InkChapter]'
-
-function shouldLog(level: 'debug'): boolean {
-  return false // production: no debug output by default
-}
 
 /**
  * Prefix an InkChapter console message with a single `[ISO][epoch]` timestamp.
@@ -20,13 +17,13 @@ function timestamped(message: string): string {
 }
 
 export function debug(message: string, ...args: unknown[]): void {
-  if (shouldLog('debug')) {
+  if (isRuntimeAuditConsoleRequested()) {
     console.debug(timestamped(message), ...args)
   }
 }
 
 export function info(message: string, ...args: unknown[]): void {
-  console.info(timestamped(message), ...args)
+  isRuntimeAuditConsoleRequested() && console.info(timestamped(message), ...args)
 }
 
 export function warn(message: string, ...args: unknown[]): void {

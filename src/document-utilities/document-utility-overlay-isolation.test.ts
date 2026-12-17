@@ -20,7 +20,7 @@ import {
   UTILITY_UI_ROOT_ATTR,
   UTILITY_UI_ROOT_VALUE,
 } from './document-utility-overlay-host'
-import type { DocumentDiagnosticsProviders } from './document-diagnostics-authority'
+import { fakeProviders } from '../../test/fixtures/diagnostic-providers'
 import type { DocumentUtilitiesContext } from './document-utilities-context'
 
 const scss = readFileSync(resolve(process.cwd(), 'src/style.scss'), 'utf8')
@@ -54,19 +54,6 @@ function fakeContext(): DocumentUtilitiesContext {
   }
 }
 
-function fakeProviders(): DocumentDiagnosticsProviders {
-  return {
-    getFormulaVisibleTagTokens: () => [],
-    getFigureName: () => null,
-    getTableName: () => null,
-    getCodeName: () => null,
-    getCodeLanguage: () => null,
-    resolveImageLocalPath: () => ({ localPath: null }),
-    isLinkTargetMissing: () => false,
-    getHeadingIdentity: () => null,
-    parseLocalLinkTargets: () => [],
-  }
-}
 
 beforeEach(() => {
   document.body.innerHTML = ''

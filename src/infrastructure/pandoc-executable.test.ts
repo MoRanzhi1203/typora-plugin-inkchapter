@@ -6,7 +6,7 @@ describe('pandocCandidates', () => {
     const candidates = pandocCandidates({
       platform: 'win32',
       env: { PANDOC_PATH: 'D:\\tools\\pandoc.exe', PATH: 'C:\\Windows' },
-      home: 'C:\\Users\\tester',
+      home: 'C:\\Users\\<redacted>',
     })
     expect(candidates[0]).toBe('D:\\tools\\pandoc.exe')
   })
@@ -15,7 +15,7 @@ describe('pandocCandidates', () => {
     const candidates = pandocCandidates({
       platform: 'win32',
       env: { PATH: 'C:\\Windows', ProgramFiles: 'C:\\Program Files' },
-      home: 'C:\\Users\\tester',
+      home: 'C:\\Users\\<redacted>',
     })
     expect(candidates).toContain('C:\\Program Files\\Pandoc\\pandoc.exe')
   })

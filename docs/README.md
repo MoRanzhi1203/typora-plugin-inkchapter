@@ -1,7 +1,20 @@
 # 墨章 InkChapter 文档索引
 
-正式文档入口。新读者只需阅读 [../README.md](../README.md)、本索引与
-[../CHANGELOG.md](../CHANGELOG.md)，即可了解当前真实功能、架构、验证方法与已知限制。
+正式文档入口。新读者可先阅读 [../README.md](../README.md)、本索引及
+[../CHANGELOG.md](../CHANGELOG.md)。产品规则、当前实现、验收状态和历史证据是不同资料：
+产品行为只以产品基线为准，实现以源码和模块文档为准，进度以统一台账为准，历史证据不自动代表当前构建。
+
+建议阅读顺序：
+
+1. [产品行为基线](specs/PRODUCT-BEHAVIOR-BASELINE.md) — 唯一长期产品规则来源。
+2. [插件架构](architecture/plugin-architecture.md) 与
+   [身份和呈现权威](architecture/identity-presentation-authorities.md) — 当前架构及安全边界。
+3. [模块索引](modules/README.md) — 生产模块实现说明。
+4. [测试指南](operations/testing.md)、[运行时验证](operations/runtime-verification.md)、
+   [构建与部署](operations/build-and-deploy.md) — 如何产生可接受的验证证据。
+5. [核心升级台账](roadmap/core-upgrade.md) — R01—R40、门禁和当前未完成项。
+6. [9H-R 规则审计](audit/9H-R-RULES-AUDIT.md) — 规则来源、实现差异、配置审计及待确认问题。
+7. [9H-M 架构与文件基线审计](audit/9H-M-ARCHITECTURE-AND-INVENTORY.md) — 当前源码依赖图、文件占用及本轮迁移进度。
 
 ## 用户文档
 
@@ -53,6 +66,15 @@
 ## Roadmap
 
 - [roadmap/known-gaps-and-deferred-work.md](roadmap/known-gaps-and-deferred-work.md) — 已知缺口与被延后能力。
+- [roadmap/core-upgrade.md](roadmap/core-upgrade.md) — 唯一 R01—R40 与发布门禁运行台账；其中历史条目必须按构建身份理解。
+
+## 规则与状态边界
+
+- `PRODUCT-BEHAVIOR-BASELINE.md` 是产品行为唯一权威。
+- `architecture/`、`decisions/`、`modules/` 说明架构决策和当前实现，不得覆盖后续明确产品要求。
+- `operations/` 规定测试、构建、运行时身份和部署流程；实际验收结果由台账/报告记录。
+- `roadmap/` 记录任务状态，不是规范。
+- `audit/` 保存阶段审计和历史证据；旧构建的 PASS 不代表当前构建通过。
 
 ## Changelog
 

@@ -1,3 +1,4 @@
+import { isRuntimeAuditConsoleRequested } from '../core/audit-console'
 import { SettingTab } from '@typora-community-plugin/core'
 import type { PluginSettings } from '@typora-community-plugin/core'
 import type { InkChapterSettings } from './settings-model'
@@ -40,7 +41,7 @@ import {
   type HeadingDraftState,
   type HeadingDraftModel,
 } from '../heading-numbering/heading-structure-control-sync'
-import { emitRuntimeAudit } from '../runtime/forensic-log-sink'
+import { emitRuntimeAudit } from '../core/forensic-log-sink'
 import type { HeadingNumberingService } from '../heading-numbering/heading-numbering-service'
 import type { NumberingPersistenceService } from '../heading-numbering/numbering-persistence-service'
 import { renderNumberingManagementCard } from './numbering-management-card'
@@ -612,7 +613,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
     // [Diagnostic] Document switch log — remove after verification
     const docPath = this.numberingService.getActiveFilePath()
     const docKey = this.numberingService.getDocumentKey()
-    console.log('[InkChapter DocSwitch] path=' + (docPath ?? '(none)')
+    isRuntimeAuditConsoleRequested() && console.log('[InkChapter DocSwitch] path=' + (docPath ?? '(none)')
       + ' docKey=' + (docKey ?? '(none)')
       + ' formatSource=' + JSON.stringify(info.source)
       + ' inheritsGlobal=' + info.inheritsGlobal)
@@ -1024,7 +1025,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
       ? (this.numberingService.getDocumentKey() ?? null)
       : null
     // [Diagnostic] Global default apply log
-    console.log('[InkChapter GlobalDefaultApply] scope=' + targetScope
+    isRuntimeAuditConsoleRequested() && console.log('[InkChapter GlobalDefaultApply] scope=' + targetScope
       + ' docKey=' + (docKey ?? 'null')
       + ' presetId=' + presetId
       + ' type=built-in')
@@ -1055,7 +1056,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
       ? (this.numberingService.getDocumentKey() ?? null)
       : null
     // [Diagnostic] Global default apply log (custom format)
-    console.log('[InkChapter GlobalDefaultApply] scope=' + targetScope
+    isRuntimeAuditConsoleRequested() && console.log('[InkChapter GlobalDefaultApply] scope=' + targetScope
       + ' docKey=' + (docKey ?? 'null')
       + ' formatId=' + format.id
       + ' formatName=' + format.name
@@ -1817,7 +1818,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
       }
       const converted = this.numberingService.convertOutOfRangeHeadings()
       if (converted) {
-        console.log(`[InkChapter] 已将 ${outOfRangeHeadings.length} 个超出范围标题转为加粗段落`)
+        isRuntimeAuditConsoleRequested() && console.log(`[InkChapter] 已将 ${outOfRangeHeadings.length} 个超出范围标题转为加粗段落`)
       }
       onCommitted?.()
     }
@@ -3005,7 +3006,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
     if (!this.dragState) return
     const ds = this.dragState
 
-    if (DEBUG_DRAG && reason) console.log('[Drag] cancel reason=' + reason)
+    if (DEBUG_DRAG && reason) isRuntimeAuditConsoleRequested() && console.log('[Drag] cancel reason=' + reason)
 
     if (ds.rafId !== null) {
       cancelAnimationFrame(ds.rafId)
@@ -3690,7 +3691,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
         this.numberingService.restoreInheritGlobal(docKey ?? '')
         // [Diagnostic] Restore inheritance trace
         const afterOverride = this.numberingService.getScopeStore().documentOverrides[docKey ?? '']
-        console.log('[InkChapter RestoreInheritance] docKey=' + (docKey ?? 'null')
+        isRuntimeAuditConsoleRequested() && console.log('[InkChapter RestoreInheritance] docKey=' + (docKey ?? 'null')
           + ' afterOverride=' + JSON.stringify(afterOverride ?? null))
         // Clear all document-specific state and sync to global default
         this.headingDraft = null
@@ -6125,7 +6126,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
     if (this.captionFormulaDraft) {
       this.captionService?.applyFormulaSettings(this.captionFormulaDraft)
     }
-    console.info('[InkChapter Caption] SETTINGS-SAVE')
+    isRuntimeAuditConsoleRequested() && console.info('[InkChapter Caption] SETTINGS-SAVE')
     emitRuntimeAudit('CAPTION-SETTINGS-SAVE', { decision: 'SAVED' })
   }
 

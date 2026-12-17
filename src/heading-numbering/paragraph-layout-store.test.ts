@@ -27,25 +27,16 @@ import {
 
 // ── Test setup ──────────────────────────────────────────────────────────
 
-const TEST_VAULT: string = (() => {
-  const dir = path.join(os.tmpdir(), `inkchapter-test-${Date.now()}`)
-  fs.mkdirSync(dir, { recursive: true })
-  fs.mkdirSync(path.join(dir, '.typora', 'inkchapter', 'paragraph-layout'), { recursive: true })
-  return dir
-})()
+let TEST_VAULT: string
 
 beforeEach(() => {
+  TEST_VAULT = fs.mkdtempSync(path.join(os.tmpdir(), 'paragraph-layout-'))
   setVaultRootForTesting(TEST_VAULT)
 })
 
 afterEach(() => {
-  // Clean up test sidecar files
-  const sidecarDir = path.join(TEST_VAULT, '.typora', 'inkchapter', 'paragraph-layout')
-  if (fs.existsSync(sidecarDir)) {
-    for (const f of fs.readdirSync(sidecarDir)) {
-      fs.unlinkSync(path.join(sidecarDir, f))
-    }
-  }
+  setVaultRootForTesting('')
+  fs.rmSync(TEST_VAULT, { recursive: true, force: true })
 })
 
 // ── Helpers ────────────────────────────────────────────────────────────
@@ -69,8 +60,8 @@ describe('Sidecar Schema', () => {
         anchor: { lastKnownOrdinal: 3, textHash: hashText('hello'), occurrence: 1 },
       },
     ]
-    saveParagraphLayout('doc1', 'folder/doc1.md', overrides)
-    const loaded = loadParagraphLayout('doc1')
+    saveParagraphLayout('folder/doc1.md', 'folder/doc1.md', overrides)
+    const loaded = loadParagraphLayout('folder/doc1.md')
     expect(loaded).not.toBeNull()
     expect(loaded!.schemaVersion).toBe(1)
     expect(loaded!.documentPath).toBe('folder/doc1.md')
@@ -91,8 +82,8 @@ describe('Sidecar Schema', () => {
   })
 
   it('document path is preserved', () => {
-    saveParagraphLayout('doc3', 'sub/deep/doc3.md', [])
-    const loaded = loadParagraphLayout('doc3')
+    saveParagraphLayout('sub/deep/doc3.md', 'sub/deep/doc3.md', [])
+    const loaded = loadParagraphLayout('sub/deep/doc3.md')
     expect(loaded!.documentPath).toBe('sub/deep/doc3.md')
   })
 
@@ -252,6 +243,36 @@ describe('updateParagraphAnchor', () => {
 // ── 5. Legacy Migration Tests ──────────────────────────────────────────
 
 describe('migrateLegacyIndentMarkers', () => {
+  const marker = '<!-- inkchapter:paragraph-indent=2 -->'
+
+  it.each(['\n', '\r', '\r\n'])('preserves literal and structural contexts and exact surrounding bytes (%j)', eol => {
+    const protectedLines = [
+      '---', 'title: ' + marker + 'yaml', '---', '',
+      '~~~md', marker + 'example', '~~~', '', '$$', marker + 'math', '$$', '',
+      '<pre>', marker + 'html', '</pre>', '', ' '.repeat(4) + marker + 'code', '',
+      'prefix ' + marker + 'suffix', '', '> ' + marker + 'quote', '', '- ' + marker + 'list', '',
+      marker, '# Heading', '', marker, '| table |', '| --- |', '',
+    ].join(eol)
+    const target = 'body' + ' '.repeat(2)
+    const source = protectedLines + eol + marker + target + eol
+    const expected = protectedLines + eol + target + eol
+    for (let pass = 0; pass < 2; pass++) {
+      const result = migrateLegacyIndentMarkers(source)
+      expect(result.cleanMarkdown).toBe(expected)
+      expect(result.overrides).toHaveLength(1)
+      expect(result.overrides[0].anchor.textHash).toBe(hashText('body'))
+      expect(migrateLegacyIndentMarkers(expected)).toEqual({ cleanMarkdown: expected, overrides: [], migrated: false })
+    }
+  })
+
+  it('preserves mixed separators, blank lines and incomplete code around a standalone target', () => {
+    const before = 'before\r\n\r\n'
+    const after = '\rbody\n\n~~~\n' + marker + 'sample'
+    const result = migrateLegacyIndentMarkers(before + marker + '\r\n' + after)
+    expect(result.cleanMarkdown).toBe(before + after)
+    expect(result.overrides).toHaveLength(1)
+  })
+
   it('migrates standalone canonical marker', () => {
     const md = 'para before\n\n<!-- inkchapter:paragraph-indent=2 -->\n\ntarget para\n\npara after'
     const { cleanMarkdown, overrides, migrated } = migrateLegacyIndentMarkers(md)
@@ -351,7 +372,7 @@ describe('Sidecar duplicate override records', () => {
   const anchor: ParagraphAnchor = { lastKnownOrdinal: 1, beforeHash: 'hdz185w' }
 
   it('loadParagraphLayout collapses records with an identical anchor', () => {
-    saveParagraphLayout('dup.md', '/tmp/dup.md', [
+    saveParagraphLayout('dup.md', path.join(TEST_VAULT, 'dup.md'), [
       { id: 'indent-a', mode: 'force-indent', anchor, temporary: true },
       { id: 'indent-b', mode: 'force-indent', anchor, temporary: true },
     ])
@@ -363,9 +384,10 @@ describe('Sidecar duplicate override records', () => {
     // Written directly (not through saveParagraphLayout, which already collapses
     // on write) to model a sidecar produced by an older build.
     const file = path.join(TEST_VAULT, '.typora', 'inkchapter', 'paragraph-layout', 'dup2.md.json')
+    fs.mkdirSync(path.dirname(file), { recursive: true })
     fs.writeFileSync(file, JSON.stringify({
       schemaVersion: 1,
-      documentPath: '/tmp/dup2.md',
+      documentPath: path.join(TEST_VAULT, 'dup2.md'),
       updatedAt: Date.now(),
       paragraphOverrides: [
         { id: 'stable', mode: 'force-indent', anchor },
@@ -378,7 +400,7 @@ describe('Sidecar duplicate override records', () => {
   })
 
   it('keeps records whose anchors differ', () => {
-    saveParagraphLayout('keep.md', '/tmp/keep.md', [
+    saveParagraphLayout('keep.md', path.join(TEST_VAULT, 'keep.md'), [
       { id: 'one', mode: 'force-indent', anchor },
       { id: 'two', mode: 'force-indent', anchor: { lastKnownOrdinal: 2, beforeHash: 'other' } },
     ])
@@ -391,12 +413,15 @@ describe('Sidecar duplicate override records on write', () => {
   const anchor: ParagraphAnchor = { lastKnownOrdinal: 1, beforeHash: 'hdz185w' }
 
   it('saveParagraphLayout persists ONE record per anchor (newest wins)', () => {
-    saveParagraphLayout('write.md', '/tmp/write.md', [
+    saveParagraphLayout('write.md', path.join(TEST_VAULT, 'write.md'), [
       { id: 'older', mode: 'force-indent', anchor, temporary: true },
       { id: 'newer', mode: 'force-indent', anchor, temporary: true },
     ])
+    const folder = path.join(TEST_VAULT, '.typora', 'inkchapter', 'paragraph-layout', 'by-key')
+    const entries = fs.readdirSync(folder)
+    expect(entries).toHaveLength(1)
     const raw = JSON.parse(fs.readFileSync(
-      path.join(TEST_VAULT, '.typora', 'inkchapter', 'paragraph-layout', 'write.md.json'),
+      path.join(folder, entries[0]),
       'utf8',
     ))
     expect(raw.paragraphOverrides.length).toBe(1)
@@ -404,7 +429,7 @@ describe('Sidecar duplicate override records on write', () => {
   })
 
   it('keeps records with different anchors on write', () => {
-    saveParagraphLayout('write2.md', '/tmp/write2.md', [
+    saveParagraphLayout('write2.md', path.join(TEST_VAULT, 'write2.md'), [
       { id: 'a', mode: 'force-indent', anchor },
       { id: 'b', mode: 'force-flush', anchor: { lastKnownOrdinal: 3, beforeHash: 'x' } },
     ])

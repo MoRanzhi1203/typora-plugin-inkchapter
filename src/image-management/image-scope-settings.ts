@@ -95,10 +95,16 @@ export function normalizeScopePath(raw: string): string {
   return value
 }
 
+/** Windows editor bindings fold case. Keep display and stored spelling intact. */
+export function scopePathKey(raw: string): string {
+  const normalized = normalizeScopePath(raw)
+  return /^[a-z]:\//.test(normalized) ? normalized.toLowerCase() : normalized
+}
+
 /** 文档是否位于某个文件夹作用域内（含同目录）。 */
 export function isPathInsideFolder(documentPath: string, folderPath: string): boolean {
-  const doc = normalizeScopePath(documentPath)
-  const folder = normalizeScopePath(folderPath)
+  const doc = scopePathKey(documentPath)
+  const folder = scopePathKey(folderPath)
   if (doc === '' || folder === '') return false
   if (doc === folder) return true
   return doc.startsWith(`${folder}/`)
@@ -128,7 +134,7 @@ export function findDocumentScope(
 ): ImageScopeEntry | null {
   if (!documentPath) return null
   const doc = normalizeScopePath(documentPath)
-  const found = entries.find(entry => entry.kind === 'document' && normalizeScopePath(entry.path) === doc)
+  const found = entries.find(entry => entry.kind === 'document' && scopePathKey(entry.path) === scopePathKey(doc))
   return found ? { ...found, path: doc } : null
 }
 

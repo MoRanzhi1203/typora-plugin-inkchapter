@@ -6,7 +6,7 @@ import {
   normalizeLocalImageMarkdownDestination,
   buildImageDestination,
   safeDecodePathOnce,
-} from './image-path-codec'
+} from '../image-management/image-path-codec'
 
 describe('classifyImagePath', () => {
   it('classifies data URL', () => {

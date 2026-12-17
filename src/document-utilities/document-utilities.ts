@@ -12,7 +12,7 @@ import type { DocumentDiagnosticsSnapshot } from './diagnostics-types'
 import type { ObjectEffectiveNumberElementFacts } from './diagnostics-types'
 import type { OutlineDiagnosticTargetInput } from './document-diagnostic-outline-projection-v514-r2'
 import { DocumentUtilityOverlayHost } from './document-utility-overlay-host'
-import { emitRuntimeAudit } from '../runtime/forensic-log-sink'
+import { emitRuntimeAudit } from '../core/forensic-log-sink'
 import type { DocumentUtilitiesContext, StructuralMarkdownSnapshot } from './document-utilities-context'
 import type { ActiveLeafDocumentFacts } from './document-active-leaf-presence'
 import { mapCanonicalHeadingFrameForDiagnostics } from './document-h1-authority-bridge'
@@ -160,8 +160,9 @@ export interface DocumentUtilitiesSources {
     emitAudit?: (event: string, payload: Record<string, unknown>) => void
     /** V3 — 折叠预览保留行数（5 | 10，默认 10）。 */
     getPreviewLines?: () => 5 | 10
-    /** 点击折叠代码块可见文字时是否自动展开（默认 true）。 */
+    /** 修改折叠代码块文本时是否自动展开（默认 true）。 */
     getAutoExpandOnEdit?: () => boolean
+    onFenceSourceChange?: () => void
     /** 当前文档目录：用于图片“复制本地路径”的解析。 */
     getDocumentDir?: () => string | null
     /** 图片资产扩展动作（图名 / 下载）；缺省时只保留复制菜单。 */
@@ -178,19 +179,21 @@ export interface DocumentUtilitiesSources {
     checkDualLink: () => void
     openImageSettings: () => void
     getHint?: () => string | null
+    recovery?: () => HTMLElement
   }
   /**
    * F0 — the REAL editor write bridge (verified Typora transaction + existing
    * caption/numbering service). Absent ⇒ the fix panel never offers a write.
    */
   diagnosticFix?: {
-    applyMarkdown(next: string, expectedBefore: string): { ok: boolean; reason?: string }
+    applyMarkdown: import('./document-diagnostic-fix-v2').MarkdownEditPort['applyMarkdown']
     /**
      * READBACK authority — the EXACT document text mirror. The structural
      * serializer is block-level and omits the terminal newline, so it can never
      * verify an EOF blank-line repair; absent ⇒ the structural read is used.
      */
     readMarkdownExact?(): string | null
+    getSourceVersion?(): string | null
     setCaptionName(request: import('./document-diagnostic-fix-controller').CaptionNameRequest): {
       ok: boolean
       reason?: string
@@ -215,6 +218,8 @@ export interface DocumentUtilities {
   host: DocumentUtilityOverlayHost
   mount: () => void
   dispose: () => void
+  refreshContentBlockToolbar: () => void
+  setAllCodeFolded: (folded: boolean) => void
   /** Phase 7R.3.11.8B.7.1 — latest PUBLISHED diagnostic snapshot (read-only). */
   getSnapshot: () => DocumentDiagnosticsSnapshot | null
   /** 即时短提示（复用唯一 toast，重复调用只更新文案，不堆叠）。 */
@@ -493,7 +498,8 @@ export function createDocumentUtilities(sources: DocumentUtilitiesSources): Docu
           getMarkdown: () => sources.getMarkdown(),
           emitAudit: sources.contentBlockToolbar.emitAudit,
           getPreviewLines: sources.contentBlockToolbar.getPreviewLines,
-        getAutoExpandOnEdit: sources.contentBlockToolbar.getAutoExpandOnEdit,
+          getAutoExpandOnEdit: sources.contentBlockToolbar.getAutoExpandOnEdit,
+          onFenceSourceChange: sources.contentBlockToolbar.onFenceSourceChange,
           imageAssetActions: sources.contentBlockToolbar.imageAssetActions,
         }
       : undefined,
@@ -561,6 +567,7 @@ export function createDocumentUtilities(sources: DocumentUtilitiesSources): Docu
       })
       sources.onSettingsChanged?.(() => {
         scheduleRecompute('HEADING_STRUCTURE_MODE_CHANGED')
+        host.refreshContentBlockToolbar()
       })
       // Phase 7R.3.11.8B.7.7 — Markdown SOURCE change is the live-reconcile
       // authority for document-level diagnostics (EOF blank lines). Recompute
@@ -576,6 +583,8 @@ export function createDocumentUtilities(sources: DocumentUtilitiesSources): Docu
     host,
     mount: () => host.mount(),
     dispose: () => host.dispose(),
+    refreshContentBlockToolbar: () => host.refreshContentBlockToolbar(),
+    setAllCodeFolded: folded => host.setAllCodeFolded(folded),
     // Phase 7R.3.11.8B.7.1 — latest PUBLISHED diagnostic snapshot (read-only,
     // consumed by the control-surface invariant).
     getSnapshot: () => host.getSnapshot(),

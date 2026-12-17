@@ -10,13 +10,14 @@
  * The target's OWN content is NEVER a sole identity (see resolveCaptionAnchor).
  */
 
+import { isRuntimeAuditConsoleRequested } from '../core/audit-console'
 import type {
   CaptionTargetType,
   CaptionTargetAnchor,
   CaptionAnchorDescriptor,
 } from './caption-system'
 import { hashText } from './paragraph-layout-store'
-import { emitRuntimeAudit } from '../runtime/forensic-log-sink'
+import { emitRuntimeAudit } from '../core/forensic-log-sink'
 import { forensicVerboseEnabled } from './document-open-perf'
 import { stampCaretInertPresentation } from '../document-utilities/document-diagnostic-caret-isolation-v1'
 // V5.15 — Standalone Object Block Invariant: ONE business object = ONE
@@ -593,7 +594,7 @@ export class CaptionDomAdapter {
       const canonicalHost = isCanonicalFence(pre) ? pre : (closestFence ?? null)
 
       if (forensicVerboseEnabled()) {
-        console.info(
+        isRuntimeAuditConsoleRequested() && console.info(
           `[InkChapter Caption] CODE-CANDIDATE-DECISION tag=${pre.tagName} ` +
           `class=${(pre.className || '').slice(0, 60)} mdtype=${mdtype} connected=${pre.isConnected} ` +
           `closestFence=${closestFence ? closestFence.tagName + '.' + (closestFence.className || '').slice(0, 40) : 'none'} ` +
@@ -942,7 +943,7 @@ export class CaptionDomAdapter {
         this.renderCaption(item.target, item.label, item.title, item.captionId, item.position)
         stats.createCount++
         createdIds.push(item.captionId)
-        console.info(
+        isRuntimeAuditConsoleRequested() && console.info(
           `[InkChapter Caption] RENDER-RECONCILE type=${item.target.type} captionId=${item.captionId} ` +
           `label=${item.label} labelJson=${JSON.stringify(item.label)} decision=CREATE reason=missing-decoration`,
         )
@@ -956,7 +957,7 @@ export class CaptionDomAdapter {
           this.renderCodeCaptionHost(item.target, item.label, item.title, item.captionId, item.position)
           stats.createCount++
           createdIds.push(item.captionId)
-          console.info(
+          isRuntimeAuditConsoleRequested() && console.info(
             `[InkChapter Caption] RENDER-RECONCILE type=code captionId=${item.captionId} ` +
             `label=${item.label} labelJson=${JSON.stringify(item.label)} decision=CREATE reason=host-migrated`,
           )
@@ -981,7 +982,7 @@ export class CaptionDomAdapter {
           stats.noOpCount++
         }
         this.captionOwnerRoots.set(existingEl, existingEl)
-        console.info(
+        isRuntimeAuditConsoleRequested() && console.info(
           `[InkChapter Caption] RENDER-RECONCILE type=code captionId=${item.captionId} ` +
           `label=${item.label} labelJson=${JSON.stringify(item.label)} ` +
           `decision=${changed ? 'UPDATE_TEXT' : 'NO_OP'} reason=${changed ? 'label/title/key changed' : 'state unchanged'}`,
@@ -1028,7 +1029,7 @@ export class CaptionDomAdapter {
       else if (decision === 'UPDATE_TEXT') stats.updateCount++
       else stats.noOpCount++
 
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter Caption] RENDER-RECONCILE type=${item.target.type} captionId=${item.captionId} ` +
         `label=${item.label} labelJson=${JSON.stringify(item.label)} decision=${decision} reason=${reason}`,
       )
@@ -1047,7 +1048,7 @@ export class CaptionDomAdapter {
       }
       if (disabled) stats.removeDisabledCount++
       else stats.removeStaleCount++
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter Caption] RENDER-RECONCILE type=${type || 'unknown'} captionId=${id} ` +
         `decision=${disabled ? 'REMOVE_DISABLED' : 'REMOVE_STALE'} reason=${disabled ? 'type-disabled' : 'stale-decoration'}`,
       )
@@ -1160,7 +1161,9 @@ export function bindTableCaptionGap() {
     const anchor = cell instanceof Element ? cell : cell?.parentElement
     const table = anchor?.closest<HTMLElement>('#write > .table-figure')
     const bar = table?.querySelector<HTMLElement>('.md-table-edit')
-    const caption = table?.previousElementSibling
+    // Live captions precede the TABLE inside Typora's figure; source captions precede the figure.
+    const caption = table?.querySelector('.inkchapter-caption-table[data-inkchapter-caption]:has(~ table)')
+      ?? table?.previousElementSibling
     if (table !== active) clear()
     if (!table || !bar || !caption?.matches('.inkchapter-source-caption-table,.inkchapter-caption-table') ||
         !bar.offsetHeight || getComputedStyle(bar).visibility === 'hidden') return clear()

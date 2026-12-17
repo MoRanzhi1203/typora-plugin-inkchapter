@@ -16,7 +16,7 @@
  * severity counts, the body locator, the active fill or a reason chip
  * (§2/§8/§19/§20). It is consumed only by developer logs and the runtime report.
  */
-import { emitRuntimeAudit } from '../runtime/forensic-log-sink'
+import { emitRuntimeAudit } from '../core/forensic-log-sink'
 
 export type DiagnosticDomain = 'document' | 'runtime'
 

@@ -8,6 +8,7 @@
  * service uses, so Ctrl+Z restores the exact pre-write buffer.
  */
 
+import { captureNumberingDocument } from '../infrastructure/document-binding'
 import type { PluginSettings } from '@typora-community-plugin/core'
 import type { InkChapterSettings } from '../settings/settings-model'
 import type { HeadingNumberingSettings, UnnumberedCounterPolicy } from './heading-types'
@@ -115,7 +116,7 @@ export class ObjectNumberPersistenceService {
   private lastWrittenHash: number | null = null
   private lastSignature: string | null = null
   private autoTimer: ReturnType<typeof setTimeout> | null = null
-  /** R11 — structure-change stale-number repair (independent of syncTiming). */
+  /** R11 — structure-change stale-number repair in edit mode. */
   private structureTimer: ReturnType<typeof setTimeout> | null = null
   private listeners = new Set<() => void>()
   private disposers: Array<() => void> = []
@@ -539,9 +540,10 @@ export class ObjectNumberPersistenceService {
     const hot = this.readHotSettings()
     if (hot.storageMode !== 'source' || hot.syncTiming !== 'edit') return
     if (this.autoTimer !== null) clearTimeout(this.autoTimer)
+    const current = captureNumberingDocument(this.deps)
     this.autoTimer = setTimeout(() => {
       this.autoTimer = null
-      this.handleAutoEdit()
+      if (current()) this.handleAutoEdit()
     }, AUTO_SYNC_DEBOUNCE_MS)
   }
 
@@ -570,9 +572,10 @@ export class ObjectNumberPersistenceService {
     if (policy !== 'adopt' && policy !== 'replace') return
     if (this.writing) return
     if (this.structureTimer !== null) clearTimeout(this.structureTimer)
+    const current = captureNumberingDocument(this.deps)
     this.structureTimer = setTimeout(() => {
       this.structureTimer = null
-      this.handleStructureRepair()
+      if (current()) this.handleStructureRepair()
     }, AUTO_SYNC_DEBOUNCE_MS)
   }
 

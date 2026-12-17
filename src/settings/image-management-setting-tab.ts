@@ -9,6 +9,7 @@
 import { SettingTab } from '@typora-community-plugin/core'
 import {
   resolveImageSettings,
+  upsertRemoteProfile,
   validateRemoteProfile,
   type ImageCompressionMode,
   type ImageNamingStrategy,
@@ -26,7 +27,8 @@ import type { GitHubConnectionTestResult } from '../image-management/github-conn
 import type { InitializeImageLibraryResult, LibraryInspection } from '../image-management/image-library-inspection'
 import { resolveImageDataPaths } from '../image-management/image-data-paths'
 import type { ImageLibraryCenterRow, ImageLibraryView } from '../image-management/image-library-center'
-import type { ImageScopeOverrides, ResolvedImageScope } from '../image-management/image-scope-settings'
+import type { ImageScopeContext } from '../image-management/image-document-scope-service'
+import type { ImageScopeOverrides } from '../image-management/image-scope-settings'
 import { preserveSettingsScroll } from './settings-scroll'
 
 const DEFAULT_REMOTE_PROFILE_ID = 'github-default'
@@ -56,17 +58,11 @@ export interface ImageManagementSettingTabHost {
   /** 只读连接测试；不创建远程文件。 */
   testConnection(profile: ImageRemoteProfile): Promise<GitHubConnectionTestResult>
   /** V5.0 — 当前文档 / 文件夹的图片作用域上下文。 */
-  getScopeContext(): Promise<{
-    documentPath: string | null
-    folderPath: string | null
-    resolved: ResolvedImageScope | null
-    documentOverride: ImageScopeOverrides | null
-    folderOverride: ImageScopeOverrides | null
-  }>
-  setDocumentScope(overrides: ImageScopeOverrides): Promise<void>
-  setFolderScope(overrides: ImageScopeOverrides): Promise<void>
-  clearDocumentScope(): Promise<void>
-  clearFolderScope(): Promise<void>
+  getScopeContext(): Promise<ImageScopeContext>
+  setDocumentScope(overrides: ImageScopeOverrides, context: ImageScopeContext): Promise<void>
+  setFolderScope(overrides: ImageScopeOverrides, context: ImageScopeContext): Promise<void>
+  clearDocumentScope(context: ImageScopeContext): Promise<void>
+  clearFolderScope(context: ImageScopeContext): Promise<void>
 }
 
 function formatBytes(bytes: number | null): string {
@@ -124,6 +120,7 @@ export class ImageManagementSettingTab extends SettingTab {
     branch: HTMLInputElement | null
     remoteDirectory: HTMLInputElement | null
   } = { owner: null, repository: null, branch: null, remoteDirectory: null }
+  private selectedRemoteProfileId: string | null = null
   private tokenInput: HTMLInputElement | null = null
   private credentialStatusEl: HTMLElement | null = null
   private connectionResultEl: HTMLElement | null = null
@@ -163,7 +160,7 @@ export class ImageManagementSettingTab extends SettingTab {
       if (settings.initialized) s.addBadge('已初始化')
       s.addCheckbox(cb => {
         cb.checked = settings.enabled
-        cb.onchange = () => this.write({ ...settings, enabled: cb.checked })
+        cb.onchange = () => this.write({ ...this.host.read(), enabled: cb.checked })
       })
     })
 
@@ -308,31 +305,7 @@ export class ImageManagementSettingTab extends SettingTab {
         ]
         for (const [value, label] of options) select.add(new Option(label, value))
         select.value = settings.uploadService
-        select.onchange = async () => {
-          const current = this.host.read()
-          const next = resolveImageSettings({
-            ...current,
-            uploadService: select.value as ImageUploadService,
-          })
-          if (select.value === 'github' && next.uploadService === 'none') {
-            this.host.notify('尚无有效 GitHub 远程配置，上传服务保持为「无」', 'error')
-            this.render()
-            return
-          }
-          if (select.value === 'github') {
-            const profile = current.remoteProfiles.find(item => item.enabled)
-            const status = profile
-              ? await this.host.getCredentialStatus(resolveCredentialReferenceId(profile))
-              : null
-            if (!status?.configured) {
-              this.host.notify('尚未保存 GitHub Token，无法启用上传服务', 'error')
-              this.render()
-              return
-            }
-          }
-          this.write(next)
-          this.render()
-        }
+        select.onchange = () => this.changeUploadService(select)
       })
     })
 
@@ -407,13 +380,9 @@ export class ImageManagementSettingTab extends SettingTab {
   // ── V5.0 — 三级作用域（全局 → 文件夹 → 当前文档） ──────────────────────
 
   private scopePanelEl: HTMLElement | null = null
-  private scopeContext: {
-    documentPath: string | null
-    folderPath: string | null
-    resolved: ResolvedImageScope | null
-    documentOverride: ImageScopeOverrides | null
-    folderOverride: ImageScopeOverrides | null
-  } | null = null
+  private scopeContext: ImageScopeContext | null = null
+  private scopeRequest = 0
+  private savingScope = false
 
   private renderScopeSection(): void {
     this.addSettingTitle('生效范围（全局 → 文件夹 → 当前文档）')
@@ -434,15 +403,31 @@ export class ImageManagementSettingTab extends SettingTab {
     void this.loadScopeContext()
   }
 
+  // Typora can keep this tab mounted across a file change without calling onshow.
+  documentChanged(): void {
+    const panel = this.scopePanelEl
+    if (!panel?.isConnected) return
+    this.scopeContext = null
+    panel.textContent = '正在读取作用域…'
+    const request = ++this.scopeRequest
+    queueMicrotask(() => {
+      if (request === this.scopeRequest && panel === this.scopePanelEl && panel.isConnected) void this.loadScopeContext()
+    })
+  }
+
   private async loadScopeContext(): Promise<void> {
+    const panel = this.scopePanelEl
+    const request = ++this.scopeRequest
     try {
-      const panel = this.scopePanelEl
       const context = await this.host.getScopeContext()
-      if (panel !== this.scopePanelEl) return
+      if (panel !== this.scopePanelEl || request !== this.scopeRequest) return
       this.scopeContext = context
       this.renderScopePanel()
     } catch {
-      if (this.scopePanelEl) this.scopePanelEl.textContent = '无法读取作用域配置。'
+      if (panel && panel === this.scopePanelEl && request === this.scopeRequest) {
+        this.scopeContext = null
+        panel.textContent = '无法确认文档或读取作用域配置，请检查后重新打开图片设置。'
+      }
     }
   }
 
@@ -464,8 +449,24 @@ export class ImageManagementSettingTab extends SettingTab {
     return this.scopeContext?.documentOverride?.[key]
   }
 
-  private async saveDocumentOverride(patch: Record<string, unknown>, clearKey?: string): Promise<void> {
-    const next: ImageScopeOverrides = { ...(this.scopeContext?.documentOverride ?? {}) }
+  private async commitScope(ctx: ImageScopeContext, write: () => Promise<void>): Promise<void> {
+    if (ctx !== this.scopeContext || this.savingScope) return
+    this.savingScope = true
+    const panel = this.scopePanelEl
+    panel?.querySelectorAll('input,select,button').forEach(control => control.setAttribute('disabled', ''))
+    try {
+      await write()
+    } catch (error) {
+      this.host.notify((error as Error)?.message === 'SCOPE_CHANGED'
+        ? '文档或图片配置已变化，未保存，请核对后重试。' : '图片配置保存失败，请检查目录和配置文件。', 'error')
+    } finally {
+      if (panel === this.scopePanelEl) await this.loadScopeContext()
+      this.savingScope = false
+    }
+  }
+
+  private async saveDocumentOverride(ctx: ImageScopeContext, patch: Record<string, unknown>, clearKey?: string): Promise<void> {
+    const next: ImageScopeOverrides = { ...(ctx.documentOverride ?? {}) }
     if (clearKey) {
       delete (next as Record<string, unknown>)[clearKey]
     } else {
@@ -473,19 +474,7 @@ export class ImageManagementSettingTab extends SettingTab {
         ;(next as Record<string, unknown>)[key] = value
       }
     }
-    try {
-      await this.host.setDocumentScope(next)
-      if (this.scopeContext) this.scopeContext.documentOverride = next
-      await this.loadScopeContext()
-    } catch (error) {
-      const code = (error as Error)?.message
-      const message = code === 'NO_ACTIVE_DOCUMENT'
-        ? '当前没有打开的 Markdown，无法保存文档级覆盖。'
-        : code === 'IMAGE_SCOPE_SERVICE_UNAVAILABLE'
-          ? '图片作用域服务未就绪（请重启 Typora 后重试）。'
-          : `保存文档级覆盖失败：${code ?? 'UNKNOWN'}`
-      if (this.scopePanelEl) this.scopePanelEl.textContent = message
-    }
+    await this.commitScope(ctx, () => this.host.setDocumentScope(next, ctx))
   }
 
   private renderScopePanel(): void {
@@ -554,8 +543,8 @@ export class ImageManagementSettingTab extends SettingTab {
     dirInput.value = String(this.documentOverrideValue('documentResourceDirectory') ?? '')
     dirInput.onchange = () => {
       const value = dirInput.value.trim()
-      if (value === '') void this.saveDocumentOverride({}, 'documentResourceDirectory')
-      else void this.saveDocumentOverride({ documentResourceDirectory: value })
+      if (value === '') void this.saveDocumentOverride(ctx, {}, 'documentResourceDirectory')
+      else void this.saveDocumentOverride(ctx, { documentResourceDirectory: value })
     }
     addRow('文档资源目录', 'documentResourceDirectory', dirInput)
 
@@ -577,36 +566,36 @@ export class ImageManagementSettingTab extends SettingTab {
       ['', '继承'], ['local-relative', '本地相对路径'], ['remote-url', '远程 URL'], ['inline', '内嵌本地图片'],
       ['inline-only', '仅文档内嵌'],
     ], value => {
-      if (value === '') void this.saveDocumentOverride({}, 'referenceMode')
-      else void this.saveDocumentOverride({ referenceMode: value })
+      if (value === '') void this.saveDocumentOverride(ctx, {}, 'referenceMode')
+      else void this.saveDocumentOverride(ctx, { referenceMode: value })
     }))
 
     addRow('上传服务', 'uploadService', selectFor('uploadService', [
       ['', '继承'], ['none', '无（不上传）'], ['github', 'GitHub'],
     ], value => {
-      if (value === '') void this.saveDocumentOverride({}, 'uploadService')
-      else void this.saveDocumentOverride({ uploadService: value })
+      if (value === '') void this.saveDocumentOverride(ctx, {}, 'uploadService')
+      else void this.saveDocumentOverride(ctx, { uploadService: value })
     }))
 
     addRow('插入本地图后自动上传', 'autoUpload', selectFor('autoUpload', [
       ['', '继承'], ['true', '开启'], ['false', '关闭'],
     ], value => {
-      if (value === '') void this.saveDocumentOverride({}, 'autoUpload')
-      else void this.saveDocumentOverride({ autoUpload: value === 'true' })
+      if (value === '') void this.saveDocumentOverride(ctx, {}, 'autoUpload')
+      else void this.saveDocumentOverride(ctx, { autoUpload: value === 'true' })
     }))
 
     addRow('插入远程图后自动本地化', 'autoLocalizeOnInsert', selectFor('autoLocalizeOnInsert', [
       ['', '继承'], ['true', '开启'], ['false', '关闭'],
     ], value => {
-      if (value === '') void this.saveDocumentOverride({}, 'autoLocalizeOnInsert')
-      else void this.saveDocumentOverride({ autoLocalizeOnInsert: value === 'true' })
+      if (value === '') void this.saveDocumentOverride(ctx, {}, 'autoLocalizeOnInsert')
+      else void this.saveDocumentOverride(ctx, { autoLocalizeOnInsert: value === 'true' })
     }))
 
     addRow('图片命名策略', 'namingStrategy', selectFor('namingStrategy', [
       ['', '继承'], ['timestamp-hash', '时间戳 + 哈希'], ['original-name', '保留原文件名'], ['custom', '自定义'],
     ], value => {
-      if (value === '') void this.saveDocumentOverride({}, 'namingStrategy')
-      else void this.saveDocumentOverride({ namingStrategy: value })
+      if (value === '') void this.saveDocumentOverride(ctx, {}, 'namingStrategy')
+      else void this.saveDocumentOverride(ctx, { namingStrategy: value })
     }))
 
     const actions = document.createElement('div')
@@ -615,36 +604,27 @@ export class ImageManagementSettingTab extends SettingTab {
     const toFolder = document.createElement('button')
     toFolder.className = 'inkchapter-scope-button'
     toFolder.textContent = '把当前文档覆盖应用为文件夹默认'
+    toFolder.disabled = !ctx.folderPath || !ctx.documentOverride || !Object.keys(ctx.documentOverride).length
     toFolder.onclick = () => {
-      const overrides = this.scopeContext?.documentOverride ?? {}
-      void this.host.setFolderScope(overrides)
-        .then(() => this.loadScopeContext())
-        .catch(error => {
-          if (!this.scopePanelEl) return
-          const code = (error as Error)?.message
-          this.scopePanelEl.textContent = code === 'IMAGE_SCOPE_SERVICE_UNAVAILABLE'
-            ? '图片作用域服务未就绪（请重启 Typora 后重试）。'
-            : `保存文件夹级覆盖失败：${code ?? 'UNKNOWN'}`
-        })
+      const overrides = ctx.documentOverride
+      if (!overrides || !Object.keys(overrides).length) return
+      void this.commitScope(ctx, () => this.host.setFolderScope(overrides, ctx))
     }
     actions.appendChild(toFolder)
 
     const clearDoc = document.createElement('button')
     clearDoc.className = 'inkchapter-scope-button'
     clearDoc.textContent = '清除当前文档覆盖'
-    clearDoc.onclick = () => {
-      void this.host.clearDocumentScope().then(() => this.loadScopeContext())
-    }
+    clearDoc.disabled = !ctx.documentOverride
+    clearDoc.onclick = () => void this.commitScope(ctx, () => this.host.clearDocumentScope(ctx))
     actions.appendChild(clearDoc)
 
     const clearFolder = document.createElement('button')
     clearFolder.className = 'inkchapter-scope-button'
     clearFolder.textContent = '清除当前文件夹覆盖'
-    clearFolder.onclick = () => {
-      void this.host.clearFolderScope().then(() => this.loadScopeContext())
-    }
+    clearFolder.disabled = !ctx.folderOverride
+    clearFolder.onclick = () => void this.commitScope(ctx, () => this.host.clearFolderScope(ctx))
     actions.appendChild(clearFolder)
-
     panel.appendChild(actions)
   }
 
@@ -894,10 +874,33 @@ export class ImageManagementSettingTab extends SettingTab {
     if (this.diagnosticsEl) this.diagnosticsEl.textContent = lines.join('\n')
   }
 
+  private async changeUploadService(select: HTMLSelectElement): Promise<void> {
+    const current = this.host.read()
+    const next = resolveImageSettings({ ...current, uploadService: select.value as ImageUploadService })
+    if (select.value === 'github') {
+      const profile = current.remoteProfiles.find(item => item.enabled &&
+        (!current.defaultRemoteProfileId || item.remoteProfileId === current.defaultRemoteProfileId))
+      if (!profile) {
+        this.host.notify('尚无有效 GitHub 远程配置，上传服务保持为「无」', 'error')
+        this.render()
+        return
+      }
+      const status = await this.host.getCredentialStatus(resolveCredentialReferenceId(profile))
+      // A delayed lookup cannot re-enable uploads or restore an earlier profile after a switch.
+      if (!select.isConnected || select.value !== 'github' || JSON.stringify(this.host.read()) !== JSON.stringify(current)) return
+      if (!status.configured) {
+        this.host.notify('尚未保存 GitHub Token，无法启用上传服务', 'error')
+        this.render()
+        return
+      }
+    }
+    this.write(next)
+    this.render()
+  }
+
   private renderRemoteSection(settings: ImageSettings): void {
-    const profile = settings.remoteProfiles.find(item => item.remoteProfileId === DEFAULT_REMOTE_PROFILE_ID)
-      ?? settings.remoteProfiles[0]
-      ?? null
+    const profile = this.currentRemoteProfile(settings)
+    if (profile) this.selectedRemoteProfileId = profile.remoteProfileId
 
     this.addSettingTitle('GitHub 图床（可选）')
     this.addSetting(s => {
@@ -910,12 +913,44 @@ export class ImageManagementSettingTab extends SettingTab {
     })
 
     this.addSetting(s => {
+      s.addName('远程配置')
+      s.addSelect(select => {
+        select.add(new Option('新建远程配置…', ''))
+        for (const item of settings.remoteProfiles) {
+          select.add(new Option(
+            `${item.owner}/${item.repository}`,
+            item.remoteProfileId,
+          ))
+        }
+        select.value = profile?.remoteProfileId ?? ''
+        select.onchange = () => {
+          if (!select.value) {
+            this.selectedRemoteProfileId = `github-${Date.now().toString(36)}`
+            this.render()
+            return
+          }
+          this.selectedRemoteProfileId = select.value
+          const current = this.host.read()
+          this.write({ ...current, defaultRemoteProfileId: select.value })
+          this.render()
+        }
+      })
+      s.addButton(button => {
+        button.textContent = '新增配置'
+        button.onclick = () => {
+          this.selectedRemoteProfileId = `github-${Date.now().toString(36)}`
+          this.render()
+        }
+      })
+    })
+
+    this.addSetting(s => {
       s.addName('Owner')
       s.addInput('text', input => {
         this.remoteInputs.owner = input
         input.value = profile?.owner ?? ''
         input.placeholder = 'GitHub 用户名或组织'
-        input.onchange = () => this.saveRemoteFromInputs()
+        input.onchange = () => this.saveRemoteFromInputs(false)
       })
     })
 
@@ -925,7 +960,7 @@ export class ImageManagementSettingTab extends SettingTab {
         this.remoteInputs.repository = input
         input.value = profile?.repository ?? ''
         input.placeholder = '仓库名，例如 my-images'
-        input.onchange = () => this.saveRemoteFromInputs()
+        input.onchange = () => this.saveRemoteFromInputs(false)
       })
     })
 
@@ -935,7 +970,7 @@ export class ImageManagementSettingTab extends SettingTab {
         this.remoteInputs.branch = input
         input.value = profile?.branch ?? ''
         input.placeholder = '留空 = 使用仓库默认分支'
-        input.onchange = () => this.saveRemoteFromInputs()
+        input.onchange = () => this.saveRemoteFromInputs(false)
       })
     })
 
@@ -945,7 +980,7 @@ export class ImageManagementSettingTab extends SettingTab {
         this.remoteInputs.remoteDirectory = input
         input.value = profile?.remoteDirectory ?? ''
         input.placeholder = '例如 blog/2026（留空 = 仓库根目录）'
-        input.onchange = () => this.saveRemoteFromInputs()
+        input.onchange = () => this.saveRemoteFromInputs(false)
       })
     })
 
@@ -1005,17 +1040,18 @@ export class ImageManagementSettingTab extends SettingTab {
       })
       s.addButton(button => {
         button.textContent = '清除远程配置'
+        button.disabled = !profile
         button.onclick = () => {
-          this.write({
-            ...this.host.read(),
-            remoteProfiles: [],
-            defaultRemoteProfileId: null,
-            uploadService: 'none',
-          })
-          this.host.notify(
-            '已清除远程图床配置；本地图库不受影响。本机安全存储中的 Token 仍保留，'
-            + '如需删除请使用「删除 Token」。',
-          )
+          const current = this.host.read()
+          if (!profile || profile.remoteProfileId !== this.selectedRemoteProfileId) return
+          const remaining = current.remoteProfiles.filter(item => item.remoteProfileId !== profile.remoteProfileId)
+          if (remaining.length === current.remoteProfiles.length) return
+          this.selectedRemoteProfileId = remaining.find(item => item.remoteProfileId === current.defaultRemoteProfileId)?.remoteProfileId
+            ?? remaining.find(item => item.enabled)?.remoteProfileId ?? remaining[0]?.remoteProfileId ?? null
+          this.write({ ...current, remoteProfiles: remaining, defaultRemoteProfileId: this.selectedRemoteProfileId,
+            uploadService: 'none' })
+          this.host.notify('已清除当前远程配置，上传服务已关闭。其他配置和本机安全存储中的 Token 仍保留。'
+            + '如需删除请使用「删除 Token」，并核对共享范围。')
           this.render()
         }
       })
@@ -1034,6 +1070,10 @@ export class ImageManagementSettingTab extends SettingTab {
   }
 
   private currentRemoteProfile(settings: ImageSettings): ImageRemoteProfile | null {
+    // A selected but unsaved draft must not borrow another profile's fields or credential.
+    if (this.selectedRemoteProfileId !== null) {
+      return settings.remoteProfiles.find(item => item.remoteProfileId === this.selectedRemoteProfileId) ?? null
+    }
     return settings.remoteProfiles.find(item => item.remoteProfileId === settings.defaultRemoteProfileId)
       ?? settings.remoteProfiles.find(item => item.enabled)
       ?? settings.remoteProfiles[0]
@@ -1108,7 +1148,7 @@ export class ImageManagementSettingTab extends SettingTab {
       this.host.notify(`Token 删除失败（${result.code ?? 'CREDENTIAL_DELETE_FAILED'}）`, 'error')
       return
     }
-    this.write({ ...current, uploadService: 'none' })
+    this.write({ ...this.host.read(), uploadService: 'none' })
     this.host.notify('GitHub Token 已删除；上传服务已切回「无」')
     this.render()
   }
@@ -1142,28 +1182,24 @@ export class ImageManagementSettingTab extends SettingTab {
     el.style.whiteSpace = 'pre-wrap'
   }
 
-  private saveRemoteFromInputs(): void {
+  private saveRemoteFromInputs(renderAfterSave = true): void {
     const current = this.host.read()
     const values = this.inputValues()
     if (!values.owner && !values.repository) {
-      this.write({
-        ...current,
-        remoteProfiles: [],
-        defaultRemoteProfileId: null,
-        uploadService: 'none',
-      })
-      this.host.notify('远程图床未配置，将只使用本地图库；已保存的 Token 仍保留在本机安全存储')
-      this.render()
+      this.host.notify('请填写 Owner 和 Repository；如需清除远程配置，请使用「清除远程配置」', 'error')
       return
     }
 
     const existing = this.currentRemoteProfile(current)
+    const remoteProfileId = this.selectedRemoteProfileId
+      ?? existing?.remoteProfileId
+      ?? DEFAULT_REMOTE_PROFILE_ID
     const referenceId = resolveCredentialReferenceId({
-      remoteProfileId: DEFAULT_REMOTE_PROFILE_ID,
+      remoteProfileId,
       credentialReferenceId: existing?.credentialReferenceId ?? '',
     })
     const validation = validateRemoteProfile({
-      remoteProfileId: DEFAULT_REMOTE_PROFILE_ID,
+      remoteProfileId,
       provider: 'github',
       owner: values.owner,
       repository: values.repository,
@@ -1178,13 +1214,16 @@ export class ImageManagementSettingTab extends SettingTab {
       this.host.notify(`远程配置无效：${validation.problems.join(', ')}`, 'error')
       return
     }
-    this.write({
-      ...current,
-      remoteProfiles: [validation.normalized],
-      defaultRemoteProfileId: validation.normalized.remoteProfileId,
-    })
+    const next = upsertRemoteProfile(current, validation.normalized)
+    if (!next) {
+      this.host.notify('远程配置无效，未保存', 'error')
+      return
+    }
+    this.selectedRemoteProfileId = validation.normalized.remoteProfileId
+    this.write(next)
     this.host.notify('远程图床配置已保存（尚未验证仓库与权限）')
-    this.render()
+    if (renderAfterSave) this.render()
+    else void this.refreshCredentialStatus(validation.normalized)
   }
 
   private persistDraftPath(): void {

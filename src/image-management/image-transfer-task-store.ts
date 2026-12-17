@@ -28,6 +28,7 @@ export interface EnqueueTransferTaskInput {
 }
 
 export interface UpdateTransferTaskPatch {
+  assetId?: string
   status?: TransferTaskStatus
   attempt?: number
   errorCode?: string | null
@@ -82,6 +83,7 @@ export class ImageTransferTaskStore {
     const current = tasks[index]
     const next: TransferTask = {
       ...current,
+      assetId: patch.assetId ?? current.assetId,
       status: patch.status ?? current.status,
       attempt: patch.attempt ?? current.attempt,
       errorCode: patch.errorCode === undefined ? current.errorCode : patch.errorCode,

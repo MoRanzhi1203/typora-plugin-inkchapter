@@ -7,7 +7,7 @@ import { validateImageData } from '../image-management/image-inline'
 
 type Materialization = ReturnType<ObjectNumberPersistenceService['materializeNumberedMarkdown']>
 export function markdownColumns(markdown:string, plan:Materialization['objectPlan']) {
-  const lines=markdown.split(/\r?\n/)
+  const lines=markdown.split(/\r\n?|\n/)
   return plan.objects.filter(o=>o.kind==='table').map(o=>{
     const row=lines[o.startLine]?.trim().replace(/^\||\|$/g,'') ?? ''
     return row.split('|').map(part=>{
@@ -18,7 +18,7 @@ export function markdownColumns(markdown:string, plan:Materialization['objectPla
   })
 }
 export function exportNumbers(markdown: string, { headingPlan, objectPlan }: Materialization) {
-  const lines = markdown.split(/\r?\n/)
+  const lines = markdown.split(/\r\n?|\n/)
   const headings = headingPlan.headings.map(item => {
     const marker = /^ {0,3}#{1,6}[ \t]+/.exec(item.before)?.[0] ?? ''
     const prefix = item.action === 'write' && item.after.endsWith(item.before.slice(marker.length))
@@ -60,6 +60,41 @@ interface Exporter {
   exportCollection?(blocks: unknown, ...args: unknown[]): string
 }
 
+// Strip only editor projection, including the actual language bar (whose
+// text would otherwise become code). This does not need a numbering plan.
+function removeEditorProjection(root: DocumentFragment): void {
+  // The HTML/PDF path clones the equation host. PNG can return only the
+  // MathJax container, with Typora's selection still painted on its SVG.
+  for (const host of root.querySelectorAll('.md-math-block[mdtype="math_block"], .md-math-block.mathjax-block')) {
+    host.classList.remove('md-focus')
+  }
+  for (const svg of root.querySelectorAll('mjx-container > svg.in-text-selection, mjx-container > svg[class=""]')) {
+    svg.classList.remove('in-text-selection')
+    if (!svg.getAttribute('class')) svg.removeAttribute('class')
+  }
+  // Rebuild labels from the export plan, never from a possibly stale live TOC.
+  // A user-authored span or a source number is not an editor projection.
+  root.querySelectorAll('span.inkchapter-toc-number[data-inkchapter-toc-number="true"]').forEach(el => el.remove())
+  root.querySelectorAll('.inkchapter-toc-hidden').forEach(el => el.classList.remove('inkchapter-toc-hidden'))
+  root.querySelectorAll('[data-inkchapter-content-toolbar],.inkchapter-content-toolbar,button.inkchapter-content-toolbar__btn--fold-bottom')
+    .forEach(el => el.remove())
+  for (const el of root.querySelectorAll<HTMLElement>('pre.md-fences,pre[data-inkchapter-code-folded]')) {
+    el.classList.remove('inkchapter-code-folded')
+    el.style.removeProperty('--ink-fold-preview-height')
+    for (const name of el.getAttributeNames()) {
+      if (/^data-inkchapter-(?:langbar$|code-folded$|fold-(?:control|diag|preview|summary)$)/.test(name)) el.removeAttribute(name)
+    }
+  }
+}
+
+function withoutEditorProjection(html: string): string {
+  if (!/inkchapter-(?:content-toolbar|code-folded|fold-|langbar|toc-number|toc-hidden)|in-text-selection|md-focus/.test(html)) return html
+  const template = document.createElement('template')
+  template.innerHTML = html
+  removeEditorProjection(template.content)
+  return template.innerHTML
+}
+
 export function bindNumberedHtml(api: Exporter | undefined, resolve: () => ExportNumbers | null,
   report?: (message: string) => void): () => void {
   const original = api?.exportCollection
@@ -70,14 +105,14 @@ export function bindNumberedHtml(api: Exporter | undefined, resolve: () => Expor
     if (!blocks || this.editor?.nodeMap?.blocks !== blocks) return html
     try {
       const plan = resolve()
-      return plan ? numberHtmlFragment(document, html, plan) : html
+      if (plan) return numberHtmlFragment(document, html, plan)
     } catch (error) {
       if (error instanceof ExportImageError) {
         report?.(error.message)
         throw error
       }
-      return html
     }
+    return withoutEditorProjection(html)
   }
   api.exportCollection = wrapped
   const exportHtml=api.exportToHTML
@@ -124,6 +159,7 @@ export function numberHtmlFragment(doc: Document, html: string, plan: ExportNumb
   const template = doc.createElement('template')
   template.innerHTML = html
   const root = template.content
+  removeEditorProjection(root)
   const blocks = Array.from(root.children)
   function styleCaption(p: Element, below: boolean, target: Element) {
     const code = target.matches('pre')
@@ -247,7 +283,7 @@ export function numberHtmlFragment(doc: Document, html: string, plan: ExportNumb
       const anchor = el.querySelector('a.md-print-anchor[name]')?.getAttribute('name')
       if (anchor) targets.set(anchor, el)
     })
-    root.querySelectorAll('.md-toc').forEach(toc => {
+    root.querySelectorAll('.md-toc, [mdtype="toc"], .table-of-contents').forEach(toc => {
       const links = Array.from(toc.querySelectorAll('a.md-toc-inner, a[href^="#"]'))
       const aligned = links.length === headings.length && links.every((link, i) =>
         link.closest('.md-toc-item')?.classList.contains(`md-toc-h${plan.headings[i].level}`))

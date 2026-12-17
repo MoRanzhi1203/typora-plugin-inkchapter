@@ -180,6 +180,7 @@ describe('LOCATE — non-reentrant transaction', () => {
     h1s = [mk('h1', 'A-id'), mk('h1', 'B-id'), mk('h1', 'C-id')]
     document.body.appendChild(write)
     vi.stubGlobal('requestAnimationFrame', ((cb: FrameRequestCallback) => setTimeout(() => cb(Date.now()), 0) as unknown as number) as typeof requestAnimationFrame)
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => clearTimeout(id))
     vi.stubGlobal('ResizeObserver', class { observe(): void {} disconnect(): void {} unobserve(): void {} })
     Element.prototype.scrollIntoView = vi.fn() as unknown as typeof Element.prototype.scrollIntoView
     host = new DocumentUtilityOverlayHost({ ctx: ctx(), providers: providers() })

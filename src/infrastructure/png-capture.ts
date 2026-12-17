@@ -2,8 +2,10 @@ import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 import { pathToFileURL } from 'url'
-import { spawn } from 'child_process'
+import { execFile, spawn } from 'child_process'
 import type { Readable, Writable } from 'stream'
+import { deflateSync, inflateSync } from 'zlib'
+import { writePngExclusive } from './exclusive-export'
 
 type Geometry = { width: number; height: number }
 type Stripe = { y: number; height: number }
@@ -41,15 +43,19 @@ export async function captureSnapshot(width: number, measure: () => Promise<Geom
 // A fresh, non-interactive Chromium page has no editor scroll position, user
 // profile or network debugging port. Clip coordinates are document pixels.
 async function render(html: string, width: number, scale: number, current: () => boolean) {
-  const executable = [process.env['ProgramFiles(x86)'], process.env.ProgramFiles, process.env.LOCALAPPDATA]
-    .flatMap(base => base ? ['Microsoft/Edge/Application/msedge.exe', 'Google/Chrome/Application/chrome.exe']
+  // A desktop launcher can omit both ProgramFiles variables. Only consider
+  // absolute installation roots, never a browser relative to the document.
+  const drive = path.parse(process.env.SystemRoot || 'C:\\Windows').root
+  const executable = [process.env['ProgramFiles(x86)'] || path.join(drive, 'Program Files (x86)'),
+    process.env.ProgramFiles || path.join(drive, 'Program Files'), process.env.LOCALAPPDATA]
+    .flatMap(base => base && path.isAbsolute(base) ? ['Microsoft/Edge/Application/msedge.exe', 'Google/Chrome/Application/chrome.exe']
       .map(name => path.join(base, name)) : []).find(file => fs.existsSync(file))
   if (!executable) throw Error('完整长图需要安装 Microsoft Edge 或 Chrome')
   const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'inkchapter-render-'))
   const file = path.join(dir, 'page.html')
   try {
     await fs.promises.writeFile(file, html, { flag: 'wx' })
-    const child = spawn(executable, ['--headless=new', '--no-first-run', '--no-default-browser-check',
+    const child = spawn(executable, ['--headless=new', '--hide-scrollbars', '--no-first-run', '--no-default-browser-check',
       '--disable-extensions', '--disable-background-networking', '--remote-debugging-pipe',
       '--user-data-dir=' + path.join(dir, 'profile'), 'about:blank'],
     { windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] })
@@ -144,43 +150,149 @@ async function render(html: string, width: number, scale: number, current: () =>
   }
 }
 
+const pngSignature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
+
+function crc32(bytes: Buffer) {
+  let crc = 0xffffffff
+  for (const byte of bytes) {
+    crc ^= byte
+    for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0)
+  }
+  return (crc ^ 0xffffffff) >>> 0
+}
+
+function pngChunk(type: string, data: Buffer) {
+  const name = Buffer.from(type, 'ascii')
+  const result = Buffer.alloc(12 + data.length)
+  result.writeUInt32BE(data.length, 0)
+  name.copy(result as never, 4)
+  data.copy(result as never, 8)
+  result.writeUInt32BE(crc32(Buffer.concat([name, data] as never)), 8 + data.length)
+  return result
+}
+
+function decodePng(shot: Shot) {
+  if (!shot.bytes.subarray(0, 8).equals(pngSignature as never)) throw Error('截图不是有效 PNG，已取消导出')
+  let offset = 8, ended = false, header: Buffer | undefined
+  const beforeData: Buffer[] = [], imageData: Buffer[] = []
+  while (offset + 12 <= shot.bytes.length) {
+    const length = shot.bytes.readUInt32BE(offset)
+    const end = offset + 12 + length
+    if (end > shot.bytes.length) throw Error('PNG 截图数据不完整，已取消导出')
+    const type = shot.bytes.toString('ascii', offset + 4, offset + 8)
+    const data = shot.bytes.subarray(offset + 8, offset + 8 + length)
+    if (crc32(shot.bytes.subarray(offset + 4, end - 4)) !== shot.bytes.readUInt32BE(end - 4))
+      throw Error('PNG 截图校验失败，已取消导出')
+    if (type === 'IHDR') {
+      if (offset !== 8) throw Error('PNG 截图文件头异常，已取消导出')
+      header = Buffer.from(data as never)
+    }
+    else if (type === 'IDAT') imageData.push(data)
+    else if (!imageData.length && type !== 'IEND') beforeData.push(Buffer.from(shot.bytes.subarray(offset, end) as never))
+    offset = end
+    if (type === 'IEND') {
+      ended = length === 0 && offset === shot.bytes.length
+      break
+    }
+  }
+  if (!ended || !header || header.length !== 13 || !imageData.length || header.readUInt32BE(0) !== shot.width ||
+      header.readUInt32BE(4) !== shot.height || header[8] !== 8 || header[10] !== 0 || header[11] !== 0 || header[12] !== 0)
+    throw Error('PNG 截图格式不支持无损拼接，已取消导出')
+  const channels = ({ 0: 1, 2: 3, 4: 2, 6: 4 } as Record<number, number | undefined>)[header[9]]
+  if (!channels) throw Error('PNG 截图颜色格式不支持无损拼接，已取消导出')
+  const stride = 1 + shot.width * channels
+  const expected = shot.height * stride
+  const pixels = inflateSync(Buffer.concat(imageData as never) as never, { maxOutputLength: expected })
+  if (pixels.length !== expected)
+    throw Error('PNG 截图行数据不完整，已取消导出')
+  for (let offset = 0; offset < expected; offset += stride) {
+    if (pixels[offset] > 4) throw Error('PNG 截图行滤镜无效，已取消导出')
+  }
+  // Each stripe was encoded with an all-zero previous row. At a seam Up
+  // becomes None, Paeth becomes Sub, and Average uses half the decoded left.
+  if (pixels[0] === 2) pixels[0] = 0
+  else if (pixels[0] === 4) pixels[0] = 1
+  else if (pixels[0] === 3) {
+    pixels[0] = 0
+    for (let i = 1 + channels; i < stride; i++) pixels[i] += pixels[i - channels] >>> 1
+  }
+  return { header, beforeData, pixels }
+}
+
+export function stitchPng(parts: Shot[]) {
+  if (!parts.length) throw Error('没有可拼接的 PNG 截图')
+  const decoded = parts.map(decodePng)
+  const first = decoded[0]
+  const height = parts.reduce((sum, shot) => sum + shot.height, 0)
+  for (let i = 1; i < decoded.length; i++) {
+    const left = Buffer.from(first.header as never), right = Buffer.from(decoded[i].header as never)
+    left.writeUInt32BE(0, 4); right.writeUInt32BE(0, 4)
+    if (!left.equals(right as never) || parts[i].width !== parts[0].width)
+      throw Error('PNG 截图格式不一致，已取消导出')
+  }
+  const header = Buffer.from(first.header as never)
+  header.writeUInt32BE(height, 4)
+  return Buffer.concat([pngSignature, pngChunk('IHDR', header), ...first.beforeData,
+    pngChunk('IDAT', deflateSync(Buffer.concat(decoded.map(item => item.pixels) as never) as never)),
+    pngChunk('IEND', Buffer.alloc(0))] as never)
+}
+
 async function assemble(parts: Shot[]) {
-  if (parts.length === 1) return [parts[0].bytes]
   const height = parts.reduce((sum, shot) => sum + shot.height, 0)
   const width = parts[0].width
-  if (height > 30000 || width * height > 64000000) {
-    if (!confirm(`长图超过单张安全尺寸，是否按顺序保存为 ${parts.length} 张无重叠 PNG？`)) return []
+  if (parts.length === 1 || height > 30000 || width * height > 64000000) {
+    if (parts.length > 1 && !confirm(`长图超过单张安全尺寸，是否按顺序保存为 ${parts.length} 张无重叠 PNG？`)) return []
+    for (const part of parts) decodePng(part)
     return parts.map(p => p.bytes)
   }
-  const canvas = document.createElement('canvas')
-  canvas.width = width
-  canvas.height = height
-  const ctx = canvas.getContext('2d')
-  if (!ctx) throw Error('长图内存不足，请按章节分段导出')
-  let y = 0
-  try {
-    for (const shot of parts) {
-      const bitmap = await createImageBitmap(new Blob([new Uint8Array(shot.bytes)], {type: 'image/png'}))
-      try { ctx.drawImage(bitmap, 0, y); y += bitmap.height } finally { bitmap.close() }
-    }
-    const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/png'))
-    if (!blob || y !== height) throw Error('长图编码失败')
-    return [Buffer.from(await blob.arrayBuffer())]
-  } finally { canvas.width = canvas.height = 0 }
+  return [stitchPng(parts)]
 }
 
 type Options = Record<string, unknown>
 interface ImageExporter {
   exportToImage(options: Options): unknown
   exportToHTML(options: Options): Promise<string>
+  showExportDialog?(type: string, options: Options, filters?: { name: string; extensions: string[] }[]): Promise<string | null>
+  recordLastExport(options: Options, file: string): unknown
   onExportSuccess(type: string, file: string, options: Options): void
 }
-interface Bridge { invoke(name: string, options: object): Promise<{ filePath?: string }> }
 
-export function bindPngCapture(api: ImageExporter | undefined, source: () => { key: string; markdown: string },
-  notify: (message: string) => void) {
-  const bridge = (globalThis as { JSBridge?: Bridge }).JSBridge
-  if (!bridge || !api?.exportToImage) return () => {}
+// Some Windows builds expose only a fire-and-forget exportToImage proxy.
+// Use the same system dialog mechanism as the directory picker; neither the
+// document path nor the selected filename is ever interpreted as a command.
+function chooseWindowsPng(key: string): Promise<string | null> {
+  const script = [
+    "$ErrorActionPreference = 'Stop'",
+    '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8',
+    'Add-Type -AssemblyName System.Windows.Forms',
+    '$picker = New-Object System.Windows.Forms.SaveFileDialog',
+    "$picker.Title = '墨章：导出 PNG'",
+    "$picker.Filter = 'PNG (*.png)|*.png'",
+    "$picker.DefaultExt = 'png'",
+    '$picker.OverwritePrompt = $false', // The exporter rejects existing paths and creates with wx.
+    '$picker.InitialDirectory = $env:INKCHAPTER_PNG_DIR',
+    '$picker.FileName = $env:INKCHAPTER_PNG_NAME',
+    'if ($picker.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($picker.FileName) }',
+    '$picker.Dispose()',
+  ].join('; ')
+  const shell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+  return new Promise((resolve, reject) => {
+    execFile(shell, ['-NoProfile', '-NonInteractive', '-STA', '-Command', script], {
+      windowsHide: true, timeout: 300000, encoding: 'utf8',
+      env: { ...process.env, INKCHAPTER_PNG_DIR: path.isAbsolute(key) ? path.dirname(key) : '',
+        INKCHAPTER_PNG_NAME: (path.isAbsolute(key) ? path.parse(key).name : 'document') + '.png' },
+    }, (error, value) => {
+      if (error) reject(Error('无法打开 PNG 保存对话框，请检查系统权限'))
+      else resolve(value || null)
+    })
+  })
+}
+
+export function bindPngCapture(api: ImageExporter | undefined, source: () => { key: string; markdown: string; generation: number; revision: number },
+  notify: (message: string) => void,
+  begin?: () => { progress(text: string): void; error(text: string): void; cancel(text: string): void; close(): void },
+  choose = process.platform === 'win32' ? chooseWindowsPng : undefined) {
+  if (!api?.exportToImage || (!api.showExportDialog && !choose) || !api.recordLastExport) return () => {}
   const original = api.exportToImage
   const own = Object.getOwnPropertyDescriptor(api, 'exportToImage')
   let active = true, running = false
@@ -188,20 +300,27 @@ export function bindPngCapture(api: ImageExporter | undefined, source: () => { k
     if (!options?.inkchapterSnapshot) return original.call(api, options)
     if (running) return notify('长图正在导出')
     running = true
+    let task: ReturnType<NonNullable<typeof begin>> | undefined
     try {
       const initial = source()
       const current = () => {
         if (!active) return false
-        const live = source()
-        return live.key === initial.key && live.markdown === initial.markdown
+        try {
+          const live = source()
+          return live.generation === initial.generation && live.revision === initial.revision &&
+            live.key === initial.key && live.markdown === initial.markdown
+        } catch { return false }
       }
-      const { filePath } = await bridge.invoke('dialog.showSaveDialog', {
-        defaultPath: initial.key ? path.join(path.dirname(initial.key), path.parse(initial.key).name + '.png') : 'InkChapter.png',
-        filters: [{name: 'PNG', extensions: ['png']}],
-      })
+      const filePath = api.showExportDialog
+        ? await api.showExportDialog('png', options, [{name: 'PNG', extensions: ['png']}])
+        : await choose!(initial.key)
       if (!filePath || !current()) return
+      if (!path.isAbsolute(filePath) || !/\.png$/i.test(filePath)) throw Error('请选择 PNG 文件路径')
+      task = begin?.()
       if (fs.existsSync(filePath)) throw Error('目标已存在，请选择新文件名')
+      api.recordLastExport(options, filePath)
       const html = await api.exportToHTML({ ...options, forPrint: true, forImage: true })
+      if (!current()) return task?.cancel('文档已变化，长图导出已取消')
       const doc = new DOMParser().parseFromString(html, 'text/html')
       doc.querySelectorAll('script,iframe,object,embed,base,meta[http-equiv="refresh"]').forEach(el => el.remove())
       if (initial.key) {
@@ -217,24 +336,33 @@ export function bindPngCapture(api: ImageExporter | undefined, source: () => { k
       doc.head.prepend(policy)
       const style = doc.createElement('style')
       style.textContent = `*{animation:none!important;transition:none!important;scroll-behavior:auto!important}
-        html,body{min-height:0!important;height:auto!important;overflow:visible!important;width:100%!important;padding:0!important;border:0!important}
+        html,body{margin:0!important;min-height:0!important;height:auto!important;overflow:visible!important;width:100%!important;padding:0!important;border:0!important}
         html body.typora-export #write{zoom:1!important;box-sizing:border-box!important;width:100%!important;min-width:0!important;max-width:none!important}
         #write :is(pre,.CodeMirror,.CodeMirror-scroll,.CodeMirror-sizer,figure,table){min-width:0!important;max-width:100%!important;box-sizing:border-box!important}
         #write .CodeMirror-scroll{margin:0!important;padding:0!important}
         #write .CodeMirror-sizer{border-right:0!important}`
       doc.head.append(style)
       const parts = await render('<!doctype html>' + doc.documentElement.outerHTML, Number(options.imageWidth), Number(options.inkchapterScale), current)
+      task?.progress('正在合成长图')
       const files = await assemble(parts)
-      if (!files.length || !current()) return
+      if (!current()) return task?.cancel('文档已变化，长图导出已取消')
+      if (!files.length) throw Error('未生成长图')
       const names = files.map((_, i) => files.length === 1 ? filePath : filePath.replace(/\.png$/i, '') + `-${String(i+1).padStart(3,'0')}.png`)
       if (names.some(name => fs.existsSync(name))) throw Error('分段目标已存在，请选择新文件名')
       for (const [i, bytes] of files.entries()) {
         if (!current()) throw Error(`文档已变化，已保存 ${i} 张，请重新导出`)
-        await fs.promises.writeFile(names[i], new Uint8Array(bytes), {flag:'wx'})
+        await writePngExclusive(names[i], new Uint8Array(bytes), current)
       }
       api.onExportSuccess('image', names[0], options)
-    } catch (error) { notify((error as NodeJS.ErrnoException).code ? '长图写入失败，请检查文件名及权限' : (error as Error).message) }
-    finally { running = false; document.body.classList.remove('ty-show-notification') }
+    } catch (error) {
+      const message = (error as NodeJS.ErrnoException)?.code ? '长图写入失败，请检查文件名及权限' : error instanceof Error ? error.message : '长图导出失败'
+      if (task) task.error(message)
+      else if (active) notify(message)
+    } finally {
+      running = false
+      // Typora owns its own export result and any unrelated notification.
+      task?.close()
+    }
   }
   api.exportToImage = wrapped
   return () => {

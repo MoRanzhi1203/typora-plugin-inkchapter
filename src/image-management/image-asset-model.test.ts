@@ -135,6 +135,14 @@ describe('resolveImageDestination', () => {
     expect(resolved.fsPath).toBe(path.normalize('C:/images/a b.png'))
   })
 
+  it('does not reinterpret a file authority or encoded UNC share as a local image', () => {
+    for (const url of ['file://server.invalid/a.png','file:////server.invalid/share/a.png',
+      'file:///%5C%5Cserver.invalid/share/a.png','%5C%5Cserver.invalid/share/a.png']) {
+      expect(resolveImageDestination(url, documentDir).fsPath).toBeNull()
+    }
+    expect(resolveImageDestination('file://D:/chart.png', documentDir).fsPath).toBe(path.normalize('D:/chart.png'))
+  })
+
   it('keeps remote URLs and data URLs out of the filesystem', () => {
     expect(resolveImageDestination('https://example.test/a.png', documentDir).kind).toBe('remote')
     expect(resolveImageDestination('http://example.test/a.png', documentDir).remoteUrl)
@@ -170,6 +178,16 @@ describe('parseMarkdownImageReferences', () => {
     expect(refs[0].resolved.decoded).toBe('assets/中文.png')
     expect(refs[0].referenceId).toMatch(/^ref_[0-9a-f]{20}$/)
     expect(parseMarkdownImageReferences(markdown, documentPath)[0].referenceId).toBe(refs[0].referenceId)
+  })
+
+  it('keeps source positions across mixed delimiters and excludes all image syntaxes in CR fences', () => {
+    const markdown = 'Intro\r~~~md\r![fake](ignore.png)\r![bad][asset]\r<img src="skip.png">\r~~~\r\r' +
+      '![ok](ok.png)\r\n  ![ref][asset]\n<img src="ok2.png">\r[asset]: ref.png'
+    const refs = parseMarkdownImageReferences(markdown, documentPath)
+    expect(refs.map(r => [r.rawDestination, r.startLine, r.startColumn])).toEqual([
+      ['ok.png', 8, 1], ['ref.png', 9, 3], ['ok2.png', 10, 1],
+    ])
+    for (const r of refs) expect(markdown.slice(r.destinationStart, r.destinationEnd)).toBe(r.rawDestination)
   })
 
   it('ignores images inside fenced code blocks', () => {
@@ -250,5 +268,23 @@ describe('parseProjectImageManifest', () => {
 
   it('rejects a manifest without a supported schema', () => {
     expect(parseProjectImageManifest({ schemaVersion: 9, assets: [] }).ok).toBe(false)
+  })
+})
+
+describe('literal examples before the actual image', () => {
+  it.each(['\n', '\r', '\r\n'])('only numbers the real occurrence for %j', eol => {
+    const source = [
+      '---', 'image: ![yaml](x.png)', '---',
+      '$$', '![math](x.png)', '$$',
+      '> ~~~~md', '> ![quote](x.png)', '> ~~~~',
+      '>     ![indented](x.png)',
+      '~~~~md', '~~~~not-a-close', '![code](x.png)', '~~~~',
+      '<!--', '<img src="x.png">', '-->',
+      '\\![example][src]', '\\<img src="x.png">', '[src]: x.png',
+      '', '![real](x.png)', '', '\\\\![even][src]',
+    ].join(eol)
+    const images = parseMarkdownImageReferences(source, 'C:/test/doc.md')
+    expect(images.map(r => r.altText)).toEqual(['real', 'even'])
+    expect(images[0].tokenStart).toBe(source.indexOf('![real]'))
   })
 })

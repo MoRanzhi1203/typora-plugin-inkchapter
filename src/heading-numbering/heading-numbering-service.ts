@@ -1,3 +1,4 @@
+import { isRuntimeAuditConsoleRequested } from '../core/audit-console'
 import type { PluginSettings } from '@typora-community-plugin/core'
 import { Notice } from '@typora-community-plugin/core'
 import type { InkChapterSettings } from '../settings/settings-model'
@@ -49,7 +50,7 @@ import { decimalHierarchicalFormatter } from './numbering-formatter'
 // Heading Auto-Number Conflict Diagnostics V1 §2/§4 — the ONE per-heading
 // auto-numbering EFFECTIVENESS authority (reuses THIS service's effective
 // settings + the numbering engine; never a second level/config rule).
-import type { HeadingDescriptor } from './heading-types'
+import type { HeadingDescriptor, NumberedHeading } from './heading-types'
 import {
   buildHeadingAutoNumberEffectivenessFacts,
   isAutoNumberingEffectiveForHeading,
@@ -73,7 +74,7 @@ import {
 import { isRewritableHeadingNumber, scanHeadingNumber } from './heading-number-source-scanner'
 import { normalizeHeadingTitle } from './heading-number-persistence'
 import { suppressProjectionsForSourceNumbers } from './heading-number-projection-suppression'
-import { appendixExpectations, detectDocumentNumberStyle, formatLabelWithDocumentStyle } from './heading-number-style-detection'
+import { appendixExpectations, detectDocumentNumberStyle, documentStyleInput, formatLabelWithDocumentStyle } from './heading-number-style-detection'
 import { validateHeadingSourceNumber } from './heading-number-validation'
 // R80 — the adaptive default no longer masks/replaces a source number.
 import { HeadingDomAdapter } from '../infrastructure/heading-dom-adapter'
@@ -113,7 +114,6 @@ import { decideRefreshBatch, FORCE_REFRESH_REASON_IDS } from './refresh-reason-p
 import { HeadingOverrideStore } from './heading-override-store'
 import type { HeadingOverrideMap } from './numbering-engine'
 import { OutlineNumberingController } from './outline-numbering-controller'
-import { TocNumberingController } from './toc-numbering-controller'
 import type { OutlineDiagnosticTargetInput } from '../document-utilities/document-diagnostic-outline-projection-v514-r2'
 import { OutlineToolbarController } from './outline-toolbar-controller'
 import type { OutlineToolbarCallbacks } from './outline-toolbar-controller'
@@ -206,6 +206,7 @@ import {
 } from './paragraph-indent-eligibility'
 import {
   resolveDeleteBoundaryGuard,
+  isEmptyDeletePlaceholder,
   type DeleteBoundaryGuardDecision,
 } from './paragraph-delete-boundary'
 import {
@@ -216,6 +217,7 @@ import {
 } from './post-text-input-observation'
 import {
   loadParagraphLayout,
+  paragraphLayoutRevision,
   saveParagraphLayout,
   createParagraphAnchor,
   resolveParagraphAnchor,
@@ -287,7 +289,7 @@ import {
   type DocumentRuntimeContext,
   type RuntimeScopeRef,
 } from '../runtime/document-runtime-context'
-import { emitRuntimeAudit, flushForensicSink } from '../runtime/forensic-log-sink'
+import { emitRuntimeAudit, flushForensicSink } from '../core/forensic-log-sink'
 import { forensicVerboseEnabled } from './document-open-perf'
 import { runEditorInputFocusProbeWithSafety, type FocusProbePhase } from '../runtime/editor-input-focus-probe'
 import {
@@ -533,10 +535,16 @@ export interface ServiceContext {
   getStructuralMarkdown?: () => StructuralMarkdownSnapshot
   /** P0 — editor buffer / active tab binding; a mismatch pauses generation. */
   getDocumentBinding?: () => import('../infrastructure/document-binding').DocumentBinding
+  /** P0 — changes whenever the active editor/document lease changes. */
+  getDocumentEpoch?: () => string | number
+  getSourceRevision?: () => number
+  reconcileClearHistory?: () => void
   /** Optional: replace editor content with undo support. */
   reloadContent?: (markdown: string) => void
   /** Optional: replace editor content preserving undo history (for shortcut commands). */
   reloadContentPreservingUndo?: (markdown: string) => void
+  prepareIndentMigration?: (path: string, source: string) =>
+    ((clean: string) => 'verified' | 'unchanged' | 'uncertain') | undefined
   /** Optional: write diagnostic data to a file (for DOM structure debugging). */
   writeDiagnosticFile?: (filename: string, data: string) => void
   /** Optional: get cursor absolute offset via EditorSelection API. */
@@ -650,7 +658,19 @@ export class HeadingNumberingService {
   private countersHeadingDecorationV514R4: HeadingDecorationV514R4Counters = createHeadingDecorationV514R4Counters()
   /** V5.14-R4 §13 — previous audited settings revision (drift attribution). */
   private lastAuditedSettingsRevision: number | null = null
-  private isInComposition = false
+  private compositionOwners?: Map<Node, string>
+  private get isInComposition(): boolean {
+    const owners = this.compositionOwners
+    if (!owners?.size) return false
+    for (const target of owners.keys()) {
+      if (!this.boundEditorRoot?.contains(target)) owners.delete(target)
+    }
+    if (!owners.size) this.clearEditorComposition()
+    else if (![...owners.values()].includes(this.imeCompositionActiveSessionId)) {
+      this.imeCompositionActiveSessionId = Array.from(owners.values()).at(-1)!
+    }
+    return owners.size > 0
+  }
   private mutationObserver: MutationObserver | null = null
 
   // Paragraph command mutation: epoch counter for dedupe
@@ -862,7 +882,7 @@ export class HeadingNumberingService {
     })
 
     if (source === 'TEXT_INPUT') {
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter] TEXT-INPUT-INTENT-AUDIT: ` +
         `intentId=${token.intentId} ` +
         `epoch=${token.epoch} ` +
@@ -993,7 +1013,7 @@ export class HeadingNumberingService {
         txn.state = 'CARET_OWNERSHIP_ACQUIRED'
         this.activeNormalEnterTxn = txn
 
-        console.info(
+        isRuntimeAuditConsoleRequested() && console.info(
           `[InkChapter] NORMAL-ENTER-CARET-HANDOVER: ` +
           `normalEnterTxnId=${normalEnterTxnId} ` +
           `fromCaretExpectationId=${fromExpectationId ?? 'none'} ` +
@@ -1004,7 +1024,7 @@ export class HeadingNumberingService {
           `decision=TAKE_OWNERSHIP`,
         )
 
-        console.info(
+        isRuntimeAuditConsoleRequested() && console.info(
           `[InkChapter] NORMAL-ENTER-PRE: ` +
           `normalEnterTxnId=${normalEnterTxnId} ` +
           `intentId=${token.intentId} ` +
@@ -1027,7 +1047,7 @@ export class HeadingNumberingService {
 
         // NOW close old owners — new owner is already ACTIVE
         if (this.activeOneShotHandoff && !this.activeOneShotHandoff.consumed) {
-          console.info(
+          isRuntimeAuditConsoleRequested() && console.info(
             `[InkChapter] HANDOFF-CLOSE: ` +
             `handoffId=${this.activeOneShotHandoff.handoffId} ` +
             `scopeId=${this.activeOneShotHandoff.scopeId} ` +
@@ -1039,7 +1059,7 @@ export class HeadingNumberingService {
           this.activeOneShotHandoff = null
         }
         if (this.activeCaretExpectation?.active) {
-          console.info(
+          isRuntimeAuditConsoleRequested() && console.info(
             `[InkChapter] CARET-EXPECTATION-CLOSE: ` +
             `expectationId=${this.activeCaretExpectation.expectationId} ` +
             `scopeId=${this.activeCaretExpectation.scopeId} ` +
@@ -1054,7 +1074,7 @@ export class HeadingNumberingService {
       } else {
         // Non-NORMAL_ENTER intent: close old owners with standard reason
         if (this.activeOneShotHandoff && !this.activeOneShotHandoff.consumed) {
-          console.info(
+          isRuntimeAuditConsoleRequested() && console.info(
             `[InkChapter] HANDOFF-CLOSE: ` +
             `handoffId=${this.activeOneShotHandoff.handoffId} ` +
             `scopeId=${this.activeOneShotHandoff.scopeId} ` +
@@ -1066,7 +1086,7 @@ export class HeadingNumberingService {
           this.activeOneShotHandoff = null
         }
         if (this.activeCaretExpectation?.active) {
-          console.info(
+          isRuntimeAuditConsoleRequested() && console.info(
             `[InkChapter] CARET-EXPECTATION-CLOSE: ` +
             `expectationId=${this.activeCaretExpectation.expectationId} ` +
             `scopeId=${this.activeCaretExpectation.scopeId} ` +
@@ -1109,7 +1129,7 @@ export class HeadingNumberingService {
     if (reason.includes('NEW_USER_INTENT')) {
       this.unexpectedKeyboardNavigationCount++
     }
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter] NORMAL-ENTER-TRANSACTION-CLOSE: ` +
       `normalEnterTxnId=${txn.id} ` +
       `reason=${reason} ` +
@@ -1171,7 +1191,7 @@ export class HeadingNumberingService {
     if (!this.postTextInputLifecycle.isCurrent(obs, generation, scopeId, editorInstanceId)) {
       // stale callback dropped — never reads/writes editor; staleCallbackExecutedCount stays 0
       this.postTextInputLifecycle.markStaleCallbackDropped()
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter] POST-TEXT-INPUT-CALLBACK-GATE: ` +
         `observationId=${obs.observationId} ` +
         `expectedGeneration=${generation} ` +
@@ -1257,7 +1277,7 @@ export class HeadingNumberingService {
     const obs = this.postTextInputLifecycle.activeObservation
     if (!obs) return
     this.postTextInputLifecycle.cancel(reason)
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter] POST-TEXT-INPUT-CANCEL: ` +
       `observationId=${obs.observationId} ` +
       `generation=${obs.generation} ` +
@@ -1272,7 +1292,7 @@ export class HeadingNumberingService {
     // foreign input isolation — event composition session must match observation's
     const acceptance: PostTextInputAcceptance = this.postTextInputLifecycle.acceptInputEvent(this.imeCompositionActiveSessionId)
     if (acceptance === 'FOREIGN_BLOCK') {
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter] POST-TEXT-INPUT-FOREIGN-EVENT-BLOCK: ` +
         `observationId=${obs.observationId} ` +
         `observationCompositionSessionId=${obs.compositionSessionId || 'none'} ` +
@@ -1361,7 +1381,7 @@ export class HeadingNumberingService {
     const uncoveredPluginSelectionWriteSite = explicitSites.filter(s => !s.audited).length
     // .focus() sites in settings/toolbar are FOCUS_SIDE_EFFECT_ONLY, not editor selection writers.
     const focusSideEffectSiteCount = 10
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter] PLUGIN-SELECTION-WRITE-INVENTORY: ` +
       `explicitSelectionWriteSiteCount=${explicitSelectionWriteSiteCount} ` +
       `auditedExplicitSelectionWriteSiteCount=${auditedExplicitSelectionWriteSiteCount} ` +
@@ -1373,7 +1393,7 @@ export class HeadingNumberingService {
 
   /** R58.7 Self-Check A: probe invariant assertion. */
   private logPostTextInputProbeInvariant(): void {
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter] POST-TEXT-INPUT-PROBE-INVARIANT: ` +
       `sameCompositionSessionNonDedupInputCancels=false ` +
       `maxActiveObservation=1 ` +
@@ -1609,7 +1629,7 @@ export class HeadingNumberingService {
           reason = 'SAVE_AS_PROMOTION'
           decision = 'PROMOTE_PERSISTENCE'
           preserveScope = true
-          console.info(
+          isRuntimeAuditConsoleRequested() && console.info(
             `[InkChapter] PERSISTENCE-PROMOTION-CONSUME: ` +
             `promotionId=${pending.promotionId} ` +
             `scopeId=${pending.scopeId} ` +
@@ -1619,7 +1639,7 @@ export class HeadingNumberingService {
         } else {
           reason = 'DOCUMENT_SWITCH'
           decision = 'SWITCH_DOCUMENT'
-          console.info(
+          isRuntimeAuditConsoleRequested() && console.info(
             `[InkChapter] PERSISTENCE-PROMOTION-MISS: ` +
             `scopeIdBefore=${beforeScopeId ?? 'null'} ` +
             `afterPath=${activeFilePath ?? 'null'} ` +
@@ -1649,7 +1669,7 @@ export class HeadingNumberingService {
       flushForensicSink()
 
       // Snapshot audit
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter] DOCUMENT-CONTEXT-SNAPSHOT-AUDIT: ` +
         `beforeMode=${beforeMode} ` +
         `beforeScopeId=${beforeScopeId ?? 'null'} ` +
@@ -1695,7 +1715,7 @@ export class HeadingNumberingService {
   /** R58.7 Phase A.1.1: Bind editor runtime authority — called right after setEditorRoot. */
   private bindEditorRuntime(root: HTMLElement): void {
     const editorInstanceId = this.getOrCreateEditorInstanceId(root)
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter] EDITOR-RUNTIME-BOUND: ` +
       `editorInstanceId=${editorInstanceId} ` +
       `rootConnected=${root.isConnected} ` +
@@ -1711,7 +1731,7 @@ export class HeadingNumberingService {
       // R58.7 Phase A.1.2: Trace ALLOW for key transaction entries
       const isKeyCaller = caller === 'special-command' || caller === 'backspace' || caller === 'mutation-observer' || caller === 'promotion'
       if (isKeyCaller) {
-        console.info(
+        isRuntimeAuditConsoleRequested() && console.info(
           `[InkChapter] DOCUMENT-BUSINESS-GATE: ` +
           `caller=${caller} ` +
           `mode=${this.documentContext.mode} ` +
@@ -1722,7 +1742,7 @@ export class HeadingNumberingService {
       }
       return true
     }
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter] DOCUMENT-BUSINESS-GATE: ` +
       `caller=${caller} ` +
       `mode=${this.documentContext.mode} ` +
@@ -1738,7 +1758,7 @@ export class HeadingNumberingService {
     if (this.documentContext.persistenceReady) return true
     const mode = this.documentContext.mode
     const decision = mode === 'EPHEMERAL' ? 'SKIP_EPHEMERAL' : 'NO_OP'
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter] DOCUMENT-PERSISTENCE-GATE: ` +
       `caller=${caller} ` +
       `mode=${mode} ` +
@@ -1764,7 +1784,7 @@ export class HeadingNumberingService {
     // Stale context: check authoritative editor runtime
     const editorRoot = this.adapter.getEditorRoot()
     if (editorRoot && editorRoot.isConnected) {
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter] DOCUMENT-CONTEXT-REFRESH: ` +
         `reason=STALE_CONTEXT_CORRECTION ` +
         `caller=${caller} ` +
@@ -1777,7 +1797,7 @@ export class HeadingNumberingService {
       if (this.documentContext.businessReady) return true
     }
     // Still not ready — log divergence
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter] EDITOR-CONTEXT-DIVERGENCE: ` +
       `source=${caller} ` +
       `editorRuntimeExists=${!!editorRoot} ` +
@@ -1818,7 +1838,7 @@ export class HeadingNumberingService {
       sessionId: ctx.sessionId,
       editorInstanceId: ctx.editorInstanceId,
     })
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter] RUNTIME-SCOPE-SNAPSHOT: ` +
       `source=TRANSACTION_START ` +
       `scopeId=${scope.scopeId} ` +
@@ -1898,7 +1918,7 @@ export class HeadingNumberingService {
     this.elementToBindingRecordId.set(element, recordId)
 
     // LIVE-BINDING-RESOLUTION trace
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter] LIVE-BINDING-RESOLUTION: recordId=${recordId} ` +
       `runtimeId=${runtimeId} ` +
       `operation=${existing ? 'UPSERT' : 'CREATE'} ` +
@@ -2008,7 +2028,9 @@ export class HeadingNumberingService {
   // Outline Numbering
   private outlineController: OutlineNumberingController
   /** R96 — the rendered `[TOC]` consumer (never recomputes a number). */
-  private tocController: TocNumberingController
+  private readonly effectiveHeadingLabelListeners = new Set<
+    (targets: readonly { element: Element | null; label: string }[]) => void
+  >()
   // Outline Toolbar
   private outlineToolbar: OutlineToolbarController
 
@@ -2059,6 +2081,9 @@ export class HeadingNumberingService {
     // Build enforcer callbacks
     const enforcerCallbacks: EnforcerCallbacks = {
       getEffectiveMaxLevel: () => this.getEffectiveMaxLevel(),
+      getDocumentEpoch: this.ctx.getDocumentEpoch,
+      getDocumentBinding: this.ctx.getDocumentBinding,
+      getSourceRevision: this.ctx.getSourceRevision,
       getMarkdown: () => this.ctx.getMarkdown?.() ?? '',
       reloadContent: (md: string) => (this.ctx.reloadContentPreservingUndo ?? this.ctx.reloadContent)?.(md),
       showNotice: (msg: string) => Notice.info(msg),
@@ -2067,16 +2092,12 @@ export class HeadingNumberingService {
     this.lastEffectiveMaxLevel = this.getEffectiveMaxLevel()
 
     // Outline numbering controller
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter Numbering] OUTLINE-CODEPATH-MARKER site=SERVICE_CONTROLLER_CREATE ` +
       `controllerImplExpected=outline-controller-late-bind-v26-A`,
     )
     this.outlineController = new OutlineNumberingController()
     this.outlineController.start()
-    // R96 — the TOC is a DISPLAY consumer of the same effective labels.
-    this.tocController = new TocNumberingController(() => this.adapter.getEditorRoot())
-    this.tocController.start()
-
     // Outline toolbar controller
     const toolbarCallbacks: OutlineToolbarCallbacks = {
       isNumberingEnabled: () => this.s.enabled,
@@ -2316,6 +2337,7 @@ export class HeadingNumberingService {
     // Reload current document context
     const currentKey = this.getDocumentKey()
     if (currentKey === documentKey) {
+      this.overrideStore = null
       const wasEnabled = this.docContext.effectiveSettings.enabled
       this.docContext = resolveEffectiveSettings(this.scopeStore, currentKey, this.getFormatLibrary())
       this.docContext.settingsRevision = this.settingsRevision
@@ -2676,10 +2698,8 @@ export class HeadingNumberingService {
         documentOverrides: {
           ...this.scopeStore.documentOverrides,
           [docKey]: {
+            ...existing,
             updatedAt: Date.now(),
-            settings: existing?.settings,
-            formatSource: existing?.formatSource,
-            layoutOverrides: existing?.layoutOverrides,
             paragraphLayout: { ...settings },
           },
         },
@@ -2697,8 +2717,7 @@ export class HeadingNumberingService {
     if (!existing) return
 
     const { paragraphLayout: _, ...rest } = existing
-    if (Object.keys(rest).length <= 2) {
-      // Only settings/formatSource remain — remove entire override
+    if (!rest.settings && !rest.formatSource && !rest.layoutOverrides && !rest.headingOverrides) {
       this.scopeStore = removeDocumentOverride(this.scopeStore, docKey)
     } else {
       this.scopeStore = {
@@ -2825,7 +2844,7 @@ export class HeadingNumberingService {
     const changedRef = customFormatRef(formatId)
 
     if (effectiveRef !== changedRef) {
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter] FORMAT-RUNTIME-APPLY formatId=${formatId} decision=SKIP reason=UNRELATED_FORMAT ` +
         `effectiveRef=${effectiveRef} changedRef=${changedRef}`,
       )
@@ -2838,7 +2857,7 @@ export class HeadingNumberingService {
     this.renderedStates = null
     this.outlineToolbar.updateAllButtonStates()
     this.flushRefresh()
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter] FORMAT-RUNTIME-APPLY formatId=${formatId} version=${newVersion} ` +
       `documentKey=${currentKey ?? 'none'} decision=APPLIED reason=FORMAT_LIBRARY_UPDATED`,
     )
@@ -3562,7 +3581,7 @@ export class HeadingNumberingService {
     // Otherwise startup produces a premature bind with businessReady=false and
     // can emit stale SKIP_STALE_TASK/DOCUMENT_KEY_MISMATCH renders.
     if (reason === 'startup-catch-up' && !businessReady) {
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter Numbering] OUTLINE-DOCUMENT-CONTEXT-SYNC reason=${reason} ` +
         `authoritativeKey=${authoritativeKey ?? 'none'} businessReady=${businessReady} decision=DEFER`,
       )
@@ -3571,7 +3590,7 @@ export class HeadingNumberingService {
 
     this.outlineController.syncDocumentContext(authoritativeKey, reason)
     this.outlineToolbar.setDocumentKey(authoritativeKey ?? '')
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter Numbering] OUTLINE-DOCUMENT-CONTEXT-SYNC reason=${reason} ` +
       `authoritativeKey=${authoritativeKey ?? 'none'} businessReady=${businessReady} ` +
       `toolbarKey=${this.outlineToolbar.getDocumentKey() || 'none'}`,
@@ -3611,7 +3630,7 @@ export class HeadingNumberingService {
     const docPath = this.getActiveFilePath()
     const override = docKey ? this.scopeStore.documentOverrides[docKey] : undefined
     const fs = override?.formatSource
-    console.log('[InkChapter ServiceDocSwitch] path=' + (docPath ?? '(none)')
+    isRuntimeAuditConsoleRequested() && console.log('[InkChapter ServiceDocSwitch] path=' + (docPath ?? '(none)')
       + ' oldKey=' + (oldKey ?? '(none)')
       + ' newKey=' + (docKey ?? '(none)')
       + ' formatSource=' + JSON.stringify(fs ?? null)
@@ -3619,6 +3638,8 @@ export class HeadingNumberingService {
       + ' showLevelOne=' + this.s.showLevelOneNumber)
     // Notify document change listeners when document key changes
     if (docKey !== oldKey) {
+      // Typora can recycle #write without delivering compositionend for the old document.
+      if (this.isInComposition) this.clearEditorComposition()
       // Phase 4.11: proactively invalidate stale snapshot before new document commit.
       if (oldKey !== null) {
         this.headingAuthority.invalidate(docKey)
@@ -4068,13 +4089,12 @@ export class HeadingNumberingService {
 
   /** Get or create the override store for the current document. */
   getOverrideStore(): HeadingOverrideStore | null {
-    const docPath = this.getActiveFilePath()
-    if (!docPath) return null
+    const docKey = this.getDocumentKey()
+    if (!docKey) return null
 
-    if (!this.overrideStore || this.overrideStore.toDocumentOverrides().documentKey !== docPath) {
-      // Load persisted overrides or create new store
-      const overrides = this.loadPersistedOverrides(docPath)
-      this.overrideStore = new HeadingOverrideStore(docPath, overrides)
+    if (!this.overrideStore || this.overrideStore.toDocumentOverrides().documentKey !== docKey) {
+      const overrides = this.loadPersistedOverrides(docKey)
+      this.overrideStore = new HeadingOverrideStore(docKey, { ...overrides })
     }
     return this.overrideStore
   }
@@ -4084,7 +4104,7 @@ export class HeadingNumberingService {
     try {
       const store = this.scopeStore
       const docOverride = store.documentOverrides[docPath]
-      return docOverride?.settings?._overrides
+      return docOverride?.headingOverrides ?? docOverride?.settings?._overrides
     } catch {
       return undefined
     }
@@ -4093,13 +4113,17 @@ export class HeadingNumberingService {
   /** Persist overrides to plugin settings. */
   persistOverrides(): void {
     if (!this.overrideStore) return
-    const overrides = this.overrideStore.getAllOverrides()
     const docKey = this.getDocumentKey()
-    if (!docKey) return
-    // Save overrides within the document override settings
-    const s = this.s
-    s._overrides = overrides
-    this.saveHeadingNumberingScoped(this.docContext.source, docKey, s)
+    if (!docKey || this.docContext.documentKey !== docKey || this.overrideStore.toDocumentOverrides().documentKey !== docKey) return
+    const documents = { ...this.scopeStore.documentOverrides }
+    const existing = documents[docKey]
+    const headingOverrides = this.overrideStore.getAllOverrides()
+    if (!Object.keys(headingOverrides).length && !existing?.settings && !existing?.formatSource && !existing?.layoutOverrides && !existing?.paragraphLayout) {
+      delete documents[docKey]
+    } else {
+      documents[docKey] = { ...existing, updatedAt: Date.now(), headingOverrides }
+    }
+    this.persistScopeStore({ ...this.scopeStore, documentOverrides: documents })
   }
 
   /** Build override map for the numbering engine from the store. */
@@ -4208,13 +4232,6 @@ export class HeadingNumberingService {
     return node.parentElement?.closest('h1, h2, h3, h4, h5, h6') ?? null
   }
 
-  /** Get the key of the heading at the current cursor position. */
-  private getCurrentHeadingKey(): string | null {
-    const el = this.getCurrentHeadingElement()
-    if (!el) return null
-    return `${el.tagName}-${el.getAttribute('data-line') ?? ''}-${el.id ?? ''}`
-  }
-
   /** Set override for the heading at cursor position. */
   setCurrentHeadingOverride(mode: 'inherit' | 'numbered' | 'unnumbered'): void {
     const store = this.getOverrideStore()
@@ -4227,9 +4244,8 @@ export class HeadingNumberingService {
       Notice.info('请将光标置于标题中')
       return
     }
-    const headings = this.adapter.collectHeadings()
-    const key = this.getCurrentHeadingKey()
-    const heading = headings.find(h => h.key === key)
+    const headings = this.adapter.collectHeadingBindings()
+    const heading = headings.find(h => h.element === el)
     if (!heading) return
 
     const parentInfo = this.buildParentStructure(headings, heading)
@@ -4259,9 +4275,8 @@ export class HeadingNumberingService {
     if (!store) { Notice.info('未检测到打开的文档'); return }
     const el = this.getCurrentHeadingElement()
     if (!el) { Notice.info('请将光标置于标题中'); return }
-    const headings = this.adapter.collectHeadings()
-    const key = this.getCurrentHeadingKey()
-    const idx = headings.findIndex(h => h.key === key)
+    const headings = this.adapter.collectHeadingBindings()
+    const idx = headings.findIndex(h => h.element === el)
     if (idx < 0) return
 
     const current = headings[idx]
@@ -4292,9 +4307,8 @@ export class HeadingNumberingService {
     if (!store) { Notice.info('未检测到打开的文档'); return }
     const el = this.getCurrentHeadingElement()
     if (!el) { Notice.info('请将光标置于标题中'); return }
-    const headings = this.adapter.collectHeadings()
-    const key = this.getCurrentHeadingKey()
-    const idx = headings.findIndex(h => h.key === key)
+    const headings = this.adapter.collectHeadingBindings()
+    const idx = headings.findIndex(h => h.element === el)
     if (idx < 0) return
 
     const current = headings[idx]
@@ -4456,8 +4470,8 @@ export class HeadingNumberingService {
     this.store.dispose()
     this.levelRangeEnforcer.dispose()
     this.outlineController.stop()
-    this.tocController.stop()
     this.outlineToolbar.stop()
+    this.effectiveHeadingLabelListeners.clear()
     // Persist (or drop) the debounced sidecar write; never leave a timer that
     // fires against a stale document key after unload.
     try {
@@ -4639,7 +4653,7 @@ export class HeadingNumberingService {
       // STRICT-FIRST-H1: force revalidation on the new document (no stale state/signature).
       this.strictFirstH1State = null
       this.strictFirstH1Signature = null
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter] CANONICAL-BINDING-DOCUMENT-SWITCH: reason=${primaryReason} ` +
         `registryRecordCount=${this.canonicalRegistry.recordCount}`,
       )
@@ -4946,7 +4960,7 @@ export class HeadingNumberingService {
       if (!this.s.enabled) {
         this.lastProjectionTextSignature = null
         this.adapter.clearSourceNumberMasks()
-        this.tocController.sync([])
+        this.publishEffectiveHeadingLabels([])
         return
       }
 
@@ -5003,6 +5017,7 @@ export class HeadingNumberingService {
             headings,
             this.renderedProjections,
             fastExpectedByKey,
+            numberingSnapshot.physical,
           )
           if (repairProjections) {
             const diff = this.adapter.reconcileHeadingDecorations(repairProjections, headingEls)
@@ -5022,7 +5037,7 @@ export class HeadingNumberingService {
 
       if (headings.length === 0) {
         this.adapter.clearNumbering()
-        this.tocController.sync([])
+        this.publishEffectiveHeadingLabels([])
         this.renderedStates = null
         this.renderedGaps = null
         this.renderedProjections = null
@@ -5055,6 +5070,7 @@ export class HeadingNumberingService {
         headings,
         alignedProjections,
         expectedByKey,
+        numbered,
       )
       const alignedLabels = projections.map(p => p.label)
       this.emitAdaptiveNumberingValidationAudit(headings, numbered, projections)
@@ -5118,8 +5134,8 @@ export class HeadingNumberingService {
       // (state-deduped; never mutates settings/store/DOM/outline).
       this.emitStructureAuthorityAudits()
 
-      // Output H2 diagnostic in dev mode (first load only)
-      if (reason === 'initial-load' || reason === 'file-open') {
+      // The heading table contains document text. Do not even compute it without explicit debug consent.
+      if ((reason === 'initial-load' || reason === 'file-open') && isRuntimeAuditConsoleRequested()) {
         try { diagnoseHeadingChain(headings, this.s) } catch { /* silent */ }
       }
 
@@ -6640,7 +6656,7 @@ export class HeadingNumberingService {
     const recordId = sidecarResult.recordId
 
     // CANONICAL-RECORD-COMMIT trace
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter] CANONICAL-RECORD-COMMIT: txnId=${txn.id} ` +
       `recordId=${recordId} ` +
       `operation=${sidecarResult.decision} ` +
@@ -6730,7 +6746,7 @@ export class HeadingNumberingService {
       caretSuccess: alreadyCorrect || (repairResult?.success ?? false),
     }
     txn.traceData['POST-TOKEN-SELECTION'] = postTokenSelection
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter] POST-TOKEN-SELECTION: txnId=${txn.id} ` +
       `commandRuntimeId=${commandRuntimeId} ` +
       `resolvedRuntimeId=${postTokenRes.paragraphRuntimeId ?? 'null'} ` +
@@ -6801,7 +6817,7 @@ export class HeadingNumberingService {
       restoreAttempts: 0,
       intentEpoch: this.userIntentEpoch,
     }
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter] CARET-EXPECTATION-CREATE: ` +
       `expectationId=${this.activeCaretExpectation.expectationId} ` +
       `scopeId=${this.activeCaretExpectation.scopeId} ` +
@@ -6819,7 +6835,7 @@ export class HeadingNumberingService {
       if (!expectRef2.active) return
       // R58.7: Scope guard — SCOPE_CHANGED before intentEpoch
       if (expectRef2.scopeId !== this.documentContext.scopeId) {
-        console.info(
+        isRuntimeAuditConsoleRequested() && console.info(
           `[InkChapter] CARET-EXPECTATION-CLOSE: ` +
           `expectationId=${expectRef2.expectationId} ` +
           `reason=SCOPE_CHANGED ` +
@@ -6838,7 +6854,7 @@ export class HeadingNumberingService {
         const contentChanged = expectRef2.expectedTextContent !== undefined &&
           getUserVisibleParagraphText(expectRef2.expectedElement) !== expectRef2.expectedTextContent
         if (contentChanged) {
-          console.info(
+          isRuntimeAuditConsoleRequested() && console.info(
             `[InkChapter] CARET-RESTORE-BLOCK: ` +
             `expectationId=${expectRef2.expectationId} ` +
             `reason=CONTENT_CHANGED_AFTER_EXPECTATION ` +
@@ -6896,7 +6912,7 @@ export class HeadingNumberingService {
       visualTransferred: false,
     }
 
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter] HANDOFF-CREATE: ` +
       `handoffId=${this.activeOneShotHandoff.handoffId} ` +
       `scopeId=${this.activeOneShotHandoff.scopeId} ` +
@@ -7085,7 +7101,7 @@ export class HeadingNumberingService {
         const root = this.adapter.getEditorRoot()
         // R58.7: Scope guard — SCOPE_CHANGED BEFORE intentEpoch
         if (expectation.scopeId !== this.documentContext.scopeId) {
-          console.info(
+          isRuntimeAuditConsoleRequested() && console.info(
             `[InkChapter] CARET-EXPECTATION-CLOSE: ` +
             `expectationId=${expectation.expectationId} ` +
             `reason=SCOPE_CHANGED ` +
@@ -7097,7 +7113,7 @@ export class HeadingNumberingService {
           this.activeCaretExpectation = null
         } else if (expectation.intentEpoch !== currentEpoch) {
           // Superseded by newer user intent — close, never restore
-          console.info(
+          isRuntimeAuditConsoleRequested() && console.info(
             `[InkChapter] CARET-EXPECTATION-CLOSE: ` +
             `expectationId=${expectation.expectationId} ` +
             `reason=SUPERSEDED_BY_USER_INTENT ` +
@@ -7113,7 +7129,7 @@ export class HeadingNumberingService {
             // R58.7: content snapshot insurance — never overwrite legitimate user offset drift
             const contentChanged = expectation.expectedTextContent !== undefined &&
               getUserVisibleParagraphText(expectation.expectedElement) !== expectation.expectedTextContent
-            console.info(
+            isRuntimeAuditConsoleRequested() && console.info(
               `[InkChapter] CARET-RESTORE-GATE: ` +
               `expectationId=${expectation.expectationId} ` +
               `contentChanged=${contentChanged} ` +
@@ -7121,7 +7137,7 @@ export class HeadingNumberingService {
               `selectionWriteAttempted=${contentChanged ? 'false' : 'pending'}`,
             )
             if (contentChanged) {
-              console.info(
+              isRuntimeAuditConsoleRequested() && console.info(
                 `[InkChapter] CARET-RESTORE-BLOCK: ` +
                 `expectationId=${expectation.expectationId} ` +
                 `reason=CONTENT_CHANGED_AFTER_EXPECTATION ` +
@@ -7175,7 +7191,7 @@ export class HeadingNumberingService {
       if (handoff && !handoff.consumed && handoff.sourceTxnId === obs.txnId) {
         const originalConnected = handoff.preElement.isConnected
         if (originalConnected || !handoff.replacementResolved) {
-          console.info(
+          isRuntimeAuditConsoleRequested() && console.info(
             `[InkChapter] HANDOFF-CLOSE: ` +
             `handoffId=${handoff.handoffId} ` +
             `scopeId=${handoff.scopeId} ` +
@@ -7311,7 +7327,7 @@ export class HeadingNumberingService {
 
     // R58.7: Scope guard — SCOPE_CHANGED before resolve
     if (handoff.scopeId !== this.documentContext.scopeId) {
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter] HANDOFF-CLOSE: ` +
         `handoffId=${handoff.handoffId} ` +
         `scopeId=${handoff.scopeId} ` +
@@ -7444,7 +7460,7 @@ export class HeadingNumberingService {
           this.upsertLiveBinding(oldBinding.recordId, handoff.sourceTxnId, replacement, oldBinding.temporary, docKey)
           this.elementToBindingRecordId.delete(original)
 
-          console.info(
+          isRuntimeAuditConsoleRequested() && console.info(
             `[InkChapter] CANONICAL-BINDING-TRANSFER-LEGACY: documentKey=${docKey} ` +
             `canonicalRecordId=${oldBinding.recordId} ` +
             `fromRuntimeId=${oldRuntimeId} toRuntimeId=${newRuntimeId} ` +
@@ -7541,7 +7557,7 @@ export class HeadingNumberingService {
         (trace.lastSemanticWriter as string ?? '').includes('SEMANTIC')
 
       if (isCurrentLive) {
-        console.info(
+        isRuntimeAuditConsoleRequested() && console.info(
           `[InkChapter] SINGLE-DOT-CURRENT-LIVE: ` +
           `text="${visibleText}" ` +
           `semantic=${semanticBefore} ` +
@@ -8021,7 +8037,7 @@ export class HeadingNumberingService {
       upsertTrace['whyLiveBindingMissing'] = liveBinding ? 'none' : 'no liveBinding for element'
       upsertTrace['whyAnchorLookupRejected'] = anchorExisting ? 'none' : 'anchor resolution did not match'
       logger.info(`BACKSPACE-DUPLICATE-RECORD-BUG: ${JSON.stringify(upsertTrace)}`)
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter] BACKSPACE-RECORD-COUNT-INVARIANT-VIOLATION: ` +
         `runtimeId=${runtimeId} recordCountBefore=${recordCountBefore} recordCountAfter=${overrides.length}`,
       )
@@ -8032,7 +8048,13 @@ export class HeadingNumberingService {
   }
 
   private sidecarWriteTimer: ReturnType<typeof setTimeout> | null = null
-  private sidecarWritePending: { docKey: string; docPath: string; overrides: ParagraphIndentOverrideRecord[] } | null = null
+  private sidecarWritePending: {
+    revision: string | null
+    docKey: string
+    docPath: string
+    overrides: ParagraphIndentOverrideRecord[]
+    canRefresh: () => boolean
+  } | null = null
   private sidecarGeneration = 0
 
   /**
@@ -8190,7 +8212,7 @@ export class HeadingNumberingService {
   private scheduleSidecarWrite(docKey: string, docPath: string, overrides: ParagraphIndentOverrideRecord[]): void {
     // ── R58.7 Phase A.1.2: Skip scheduling when persistence not ready (EPHEMERAL mode) ──
     if (!this.documentContext.persistenceReady) {
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter] SIDECAR-WRITE-SKIP: ` +
         `mode=${this.documentContext.mode} ` +
         `scopeId=${this.documentContext.scopeId ?? 'null'} ` +
@@ -8206,40 +8228,42 @@ export class HeadingNumberingService {
       ...o,
       anchor: { ...o.anchor },
     }))
-    this.sidecarWritePending = { docKey, docPath, overrides: snapshot }
-    const gen = ++this.sidecarGeneration
+    const context = this.documentContext
+    const editor = this.adapter.detectEditorRoot()
+    const previous = this.sidecarWritePending
+    if (previous && (previous.docKey !== docKey || previous.docPath !== docPath || !previous.canRefresh())) {
+      this.flushSidecarWrite()
+    }
+    this.sidecarWritePending = {
+      docKey, docPath, overrides: snapshot,
+      revision: this.sidecarWritePending ? this.sidecarWritePending.revision : paragraphLayoutRevision(docKey),
+      canRefresh: () => context === this.documentContext && context.persistenceReady
+        && this.getDocumentKey() === docKey && this.ctx.getActiveFilePath?.() === docPath
+        && editor != null && this.adapter.detectEditorRoot() === editor,
+    }
+    const generation = ++this.sidecarGeneration
     if (this.sidecarWriteTimer !== null) clearTimeout(this.sidecarWriteTimer)
     this.sidecarWriteTimer = setTimeout(() => {
-      this.sidecarWriteTimer = null
-      const pending = this.sidecarWritePending
-      // Only execute if no newer generation has been scheduled
-      if (pending && this.sidecarGeneration === gen) {
-        this.sidecarWritePending = null
-        const refreshed = this.refreshOverrideAnchors(pending.overrides)
-        if (refreshed !== pending.overrides) {
-          this.inMemoryOverrides.set(pending.docKey, refreshed)
-        }
-        saveParagraphLayout(pending.docKey, pending.docPath, refreshed)
-      }
+      if (this.sidecarGeneration === generation) this.flushSidecarWrite()
     }, 200)
   }
 
-  /** Flush pending sidecar writes (call before document switch). */
+  /** Save the captured document, never recompute its anchors against another editor. */
   private flushSidecarWrite(): void {
     if (this.sidecarWriteTimer !== null) {
       clearTimeout(this.sidecarWriteTimer)
       this.sidecarWriteTimer = null
     }
     const pending = this.sidecarWritePending
-    if (pending) {
-      this.sidecarWritePending = null
-      if (!this.assertPersistenceContextReady('flush-sidecar')) return
-      const refreshed = this.refreshOverrideAnchors(pending.overrides)
-      if (refreshed !== pending.overrides) {
-        this.inMemoryOverrides.set(pending.docKey, refreshed)
-      }
-      saveParagraphLayout(pending.docKey, pending.docPath, refreshed)
+    this.sidecarWritePending = null
+    if (!pending) return
+    const live = pending.canRefresh()
+    const records = live ? this.refreshOverrideAnchors(pending.overrides) : pending.overrides
+    if (!saveParagraphLayout(pending.docKey, pending.docPath, records, pending.revision)) {
+      emitRuntimeAudit('SIDECAR-WRITE-SKIP', { documentKey: pending.docKey, reason: 'STALE_OR_UNWRITABLE' }, 'warn')
+      return
     }
+    if (records !== pending.overrides) this.inMemoryOverrides.set(pending.docKey, records)
   }
 
   // ── R58.2: Intent-Specific Canonical Mutation API ──────────────────
@@ -8278,7 +8302,7 @@ export class HeadingNumberingService {
         this.inMemoryOverrides.set(documentKey, [...overrides])
         this.scheduleSidecarWrite(documentKey, documentPath, overrides)
 
-        console.info(
+        isRuntimeAuditConsoleRequested() && console.info(
           `[InkChapter] CANONICAL-RECORD-COMMIT: txnId=${txnId} ` +
           `recordId=${exactRecord.recordId} ` +
           `decision=REUSE_EXISTING ` +
@@ -8309,7 +8333,7 @@ export class HeadingNumberingService {
         this.inMemoryOverrides.set(documentKey, [...overrides])
         this.scheduleSidecarWrite(documentKey, documentPath, overrides)
 
-        console.info(
+        isRuntimeAuditConsoleRequested() && console.info(
           `[InkChapter] CANONICAL-RECORD-COMMIT: txnId=${txnId} ` +
           `recordId=${byRt.recordId} decision=REUSE_EXISTING ` +
           `recordCountBefore=${recordCountBefore} recordCountAfter=${overrides.length} ` +
@@ -8343,7 +8367,7 @@ export class HeadingNumberingService {
 
     this.scheduleSidecarWrite(documentKey, documentPath, overrides)
 
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter] CANONICAL-RECORD-COMMIT: txnId=${txnId} ` +
       `recordId=${newId} decision=CREATE_NEW ` +
       `recordCountBefore=${recordCountBefore} recordCountAfter=${overrides.length} ` +
@@ -8373,7 +8397,7 @@ export class HeadingNumberingService {
       // Try by runtimeId
       const byRt = this.canonicalRegistry.resolveByRuntimeId(runtimeId)
       if (!byRt || byRt.meta.state !== 'CURRENT_LIVE') {
-        console.info(
+        isRuntimeAuditConsoleRequested() && console.info(
           `[InkChapter] BACKSPACE-CANONICAL-BLOCK: runtimeId=${runtimeId} ` +
           `reason=NO_TRUSTED_IDENTITY ` +
           `recordCount=${recordCountBefore} ` +
@@ -8405,7 +8429,7 @@ export class HeadingNumberingService {
       this.inMemoryOverrides.set(documentKey, [...overrides])
       this.scheduleSidecarWrite(documentKey, documentPath, overrides)
 
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter] CANONICAL-RECORD-BACKSPACE: runtimeId=${runtimeId} ` +
         `recordId=${byRt.recordId} ` +
         `recordCountBefore=${recordCountBefore} recordCountAfter=${overrides.length} ` +
@@ -8439,7 +8463,7 @@ export class HeadingNumberingService {
     this.scheduleSidecarWrite(documentKey, documentPath, overrides)
 
     const recordCountAfter = overrides.length
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter] CANONICAL-RECORD-BACKSPACE: runtimeId=${runtimeId} ` +
       `recordId=${exactRecord.recordId} ` +
       `recordCountBefore=${recordCountBefore} recordCountAfter=${recordCountAfter} ` +
@@ -8562,7 +8586,7 @@ export class HeadingNumberingService {
       }
     }
 
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter] CANONICAL-TRANSFER-PREPARE: ` +
       `recordId=${recordId} ` +
       `fromRuntimeId=${fromRuntimeId} ` +
@@ -8807,7 +8831,7 @@ export class HeadingNumberingService {
       transferSuccess: result.success,
     })
 
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter] CANONICAL-BINDING-TRANSFER: ` +
       `canonicalRecordId=${result.canonicalRecordId} ` +
       `fromRuntimeId=${result.fromRuntimeId} ` +
@@ -8969,7 +8993,7 @@ export class HeadingNumberingService {
               para, docKeyPromo, paraRtId,
             )
             if (!proof) {
-              console.info(
+              isRuntimeAuditConsoleRequested() && console.info(
                 `[InkChapter] PROMOTION-LIFECYCLE-VIOLATION: ` +
                 `recordId=${o.id} ` +
                 `state=${promoMeta.state} ` +
@@ -8999,7 +9023,7 @@ export class HeadingNumberingService {
             o.temporary = false
             dirty = true
 
-            console.info(
+            isRuntimeAuditConsoleRequested() && console.info(
               `[InkChapter] CANONICAL-RECORD-PROMOTION: recordId=${o.id} ` +
               `stateBefore=${promoResult.stateBefore} ` +
               `stateAfter=CURRENT_LIVE ` +
@@ -9045,7 +9069,7 @@ export class HeadingNumberingService {
                   score: 200,
                   candidateCountAtGroup: 0,
                 })
-                console.info(
+                isRuntimeAuditConsoleRequested() && console.info(
                   `[InkChapter] MATCH-LIVE-BINDING: recordId=${o.id} ` +
                   `targetRuntimeId=${this.getParagraphRuntimeId(boundElement)} ` +
                   `targetOrdinal=${paraIdx} ` +
@@ -9055,7 +9079,7 @@ export class HeadingNumberingService {
             } else {
               // CURRENT_LIVE but element disconnected → should have been AWAITING_TRANSFER
               // Mark it now and skip
-              console.info(
+              isRuntimeAuditConsoleRequested() && console.info(
                 `[InkChapter] CURRENT-LIVE-DISCONNECTED: recordId=${o.id} ` +
                 `reason=element disconnected but state still CURRENT_LIVE — marking AWAITING_TRANSFER`,
               )
@@ -9066,7 +9090,7 @@ export class HeadingNumberingService {
 
           case 'CURRENT_AWAITING_TRANSFER':
             // ZERO candidates — must wait for handoff to resolve replacement
-            console.info(
+            isRuntimeAuditConsoleRequested() && console.info(
               `[InkChapter] REHYDRATE-CANDIDATE: recordId=${o.id} ` +
               `state=CURRENT_AWAITING_TRANSFER candidateCount=0 ` +
               `reason=awaiting handoff transfer — no heuristic candidates`,
@@ -9075,7 +9099,7 @@ export class HeadingNumberingService {
 
           case 'CURRENT_RETIRED':
             // ZERO candidates
-            console.info(
+            isRuntimeAuditConsoleRequested() && console.info(
               `[InkChapter] REHYDRATE-CANDIDATE: recordId=${o.id} ` +
               `state=CURRENT_RETIRED candidateCount=0 reason=retired`,
             )
@@ -9148,7 +9172,7 @@ export class HeadingNumberingService {
           decision: admission.decision,
           reason: admission.reason,
         })
-        console.info(
+        isRuntimeAuditConsoleRequested() && console.info(
           `[InkChapter] HISTORICAL-REHYDRATE-REJECT: recordId=${o.id} ` +
           `candidateRuntimeId=${this.getParagraphRuntimeId(para)} ` +
           `candidateEmpty=${!(para.textContent ?? '').trim()} ` +
@@ -9221,7 +9245,7 @@ export class HeadingNumberingService {
       const keptCandidates = resolvedCandidates.filter(c => {
         if (liveOccupiedTargets.has(c.targetParagraphIndex) && c.strategy !== RehydrateMatchStrategy.LIVE_BINDING) {
           suppressedIds.push(c.recordId)
-          console.info(
+          isRuntimeAuditConsoleRequested() && console.info(
             `[InkChapter] HISTORICAL-CANDIDATE-SUPPRESSED-BY-LIVE-OWNER: ` +
             `targetRuntimeId=index-${c.targetParagraphIndex} ` +
             `liveRecordId=${resolvedCandidates.find(cc => cc.strategy === RehydrateMatchStrategy.LIVE_BINDING && cc.targetParagraphIndex === c.targetParagraphIndex)?.recordId ?? 'unknown'} ` +
@@ -9260,7 +9284,7 @@ export class HeadingNumberingService {
       const ePriority = existing ? (strategyPriority[existing.strategy] ?? 0) : 0
       if (existing && cPriority <= ePriority) {
         duplicatesRemoved++
-        console.info(
+        isRuntimeAuditConsoleRequested() && console.info(
           `[InkChapter] REHYDRATE-CANDIDATE-DEDUPE: recordId=${c.recordId} ` +
           `targetRuntimeId=${this.getParagraphRuntimeId(c.targetParagraph)} ` +
           `strategiesBefore=[${existing.strategy},${c.strategy}] ` +
@@ -9271,7 +9295,7 @@ export class HeadingNumberingService {
       }
       if (existing) {
         duplicatesRemoved++
-        console.info(
+        isRuntimeAuditConsoleRequested() && console.info(
           `[InkChapter] REHYDRATE-CANDIDATE-DEDUPE: recordId=${c.recordId} ` +
           `targetRuntimeId=${this.getParagraphRuntimeId(c.targetParagraph)} ` +
           `strategiesBefore=[${existing.strategy},${c.strategy}] ` +
@@ -9423,7 +9447,7 @@ export class HeadingNumberingService {
       const semanticBefore = getParagraphIndentMode(para)
       const classBefore = Array.from(para.classList).sort().join(',')
       const styleBefore = para.style.textIndent
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter] REHYDRATE-APPLY: planId=${plan.planId} ` +
         `recordId=${winner.recordId} targetRuntimeId=${this.getParagraphRuntimeId(para)} ` +
         `targetOrdinal=${winner.targetParagraphIndex} targetText="${targetText}" ` +
@@ -9451,7 +9475,7 @@ export class HeadingNumberingService {
           continue
         }
 
-        console.info(
+        isRuntimeAuditConsoleRequested() && console.info(
           `[InkChapter] SINGLE-DOT-WRONG-APPLY: recordId=${winner.recordId} ` +
           `targetRuntimeId=${this.getParagraphRuntimeId(para)} ` +
           `targetText="。" semanticBefore=auto ` +
@@ -9528,7 +9552,7 @@ export class HeadingNumberingService {
 
       if (isCurrentLive) {
         // Live projection only — no anchor repair, no dirty, no write
-        console.info(
+        isRuntimeAuditConsoleRequested() && console.info(
           `[InkChapter] REHYDRATE-WRITE-AUDIT: planId=${plan.planId} ` +
           `recordId=${winner.recordId} ` +
           `runtimeState=CURRENT_LIVE ` +
@@ -9549,7 +9573,7 @@ export class HeadingNumberingService {
         const newAnchorNorm = JSON.stringify(newAnchor)
         if (oldAnchorNorm !== newAnchorNorm) {
           // REHYDRATE-CANONICAL-MUTATION trace
-          console.info(
+          isRuntimeAuditConsoleRequested() && console.info(
             `[InkChapter] REHYDRATE-CANONICAL-MUTATION: planId=${plan.planId} ` +
             `recordId=${winner.recordId} ` +
             `runtimeState=${winnerMeta?.state ?? 'UNKNOWN'} ` +
@@ -9579,7 +9603,7 @@ export class HeadingNumberingService {
       this.scheduleSidecarWrite(plan.documentKey, docPath, [...plan.allRecords])
 
       // ── R59: REHYDRATE-WRITE-AUDIT ──────────────────────────────────
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter] REHYDRATE-WRITE-AUDIT: planId=${plan.planId} ` +
         `documentKey=${plan.documentKey} ` +
         `winners=${plan.winners.length} blocked=${plan.blockedGroups.length} ` +
@@ -9590,7 +9614,7 @@ export class HeadingNumberingService {
         `writeScheduled=true`,
       )
     } else {
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter] REHYDRATE-WRITE-AUDIT: planId=${plan.planId} ` +
         `documentKey=${plan.documentKey} ` +
         `winners=${plan.winners.length} blocked=${plan.blockedGroups.length} ` +
@@ -9640,14 +9664,14 @@ export class HeadingNumberingService {
     })
     queueMicrotask(() => {
       const t = resolveSelectionTruth(root, (el: object) => this.getParagraphRuntimeId(el as HTMLElement), 'REHYDRATE-SELECTION-AFTER-MICROTASK')
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter] REHYDRATE-SELECTION-AFTER-MICROTASK: planId=${plan.planId} ` +
         `runtimeId=${t.runtimeId ?? 'null'} logicalOffset=${t.logicalOffset ?? 'null'} visibleText=${t.paragraph ? getUserVisibleParagraphText(t.paragraph) : ''}`,
       )
     })
     requestAnimationFrame(() => {
       const t = resolveSelectionTruth(root, (el: object) => this.getParagraphRuntimeId(el as HTMLElement), 'REHYDRATE-SELECTION-AFTER-RAF')
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter] REHYDRATE-SELECTION-AFTER-RAF: planId=${plan.planId} ` +
         `runtimeId=${t.runtimeId ?? 'null'} logicalOffset=${t.logicalOffset ?? 'null'} visibleText=${t.paragraph ? getUserVisibleParagraphText(t.paragraph) : ''}`,
       )
@@ -9740,7 +9764,7 @@ export class HeadingNumberingService {
       decision: 'RESTORE',
       reason: 'explicit-deletion-undo-proof',
     })
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter] UNDO-REDO-INDENT-RECOVERY: recordId=${entry.recordId} ` +
       `runtimeId=${runtimeId} matchedIndex=${matchedIndex} ` +
       `mode=${entry.record.mode} decision=RESTORE`,
@@ -9784,7 +9808,7 @@ export class HeadingNumberingService {
       sidecarRecordCountAfter: remaining.length,
       ledgerSize: this.retiredIndentLedger.size,
     })
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter] SIDECAR-RECORD-RETIRED-ON-PARAGRAPH-DELETE: recordId=${recordId} ` +
       `cause=${cause} sidecarRecordCountAfter=${remaining.length} ` +
       `ledgerSize=${this.retiredIndentLedger.size}`,
@@ -9916,6 +9940,10 @@ export class HeadingNumberingService {
     this.indentStageUndone = null
     this.pendingNormalEnterConvergence = null
 
+    // Import before the empty-store return and before registering historical records.
+    if (this.adapter.detectEditorRoot()) this.migrateLegacyMarkersIfPresent()
+    if (this.getDocumentKey() !== docKey || !this.documentContext.persistenceReady) return
+    let revision = paragraphLayoutRevision(docKey)
     const data = loadParagraphLayout(docKey)
 
     // ── Sidecar lifecycle: temporary (empty-target) records ──────────────
@@ -9930,10 +9958,11 @@ export class HeadingNumberingService {
       data?.paragraphOverrides ?? [], retireParas,
     )
     let sidecarOverrides = data?.paragraphOverrides ?? []
-    if (data && retireIds.length > 0) {
+    if (retireRoot && data && retireIds.length > 0) {
       sidecarOverrides = data.paragraphOverrides.filter(o => !retireIds.includes(o.id))
       const docPathForRetire = this.ctx.getActiveFilePath?.() ?? 'unknown'
-      saveParagraphLayout(docKey, docPathForRetire, sidecarOverrides)
+      if (!saveParagraphLayout(docKey, docPathForRetire, sidecarOverrides, revision)) return
+      revision = paragraphLayoutRevision(docKey)
       emitRuntimeAudit('SIDECAR-TEMPORARY-HISTORICAL-RETIRED', {
         documentKey: docKey,
         retiredCount: retireIds.length,
@@ -9943,7 +9972,7 @@ export class HeadingNumberingService {
         visibleParagraphCount: retireParas.length,
         decision: 'NO_UNIQUE_EMPTY_SLOT',
       })
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter] SIDECAR-TEMPORARY-HISTORICAL-RETIRED: documentKey=${docKey} ` +
         `retiredCount=${retireIds.length} recordCountBefore=${data.paragraphOverrides.length} ` +
         `recordCountAfter=${sidecarOverrides.length} ` +
@@ -9974,9 +10003,6 @@ export class HeadingNumberingService {
     const root = this.adapter.detectEditorRoot()
     if (!root) return
 
-    // First, run legacy migration if markers exist in Markdown
-    this.migrateLegacyMarkersIfPresent()
-
     const allParas = collectContentParagraphs(root)
     const docPath = this.ctx.getActiveFilePath?.() ?? 'unknown'
 
@@ -10000,7 +10026,7 @@ export class HeadingNumberingService {
       }
     }
     if (reconstructDirty) {
-      saveParagraphLayout(docKey, docPath, loadedOverrides)
+      saveParagraphLayout(docKey, docPath, loadedOverrides, revision)
     }
   }
 
@@ -10012,24 +10038,29 @@ export class HeadingNumberingService {
     const { cleanMarkdown, overrides, migrated } = migrateLegacyIndentMarkers(markdown)
     if (!migrated) return
 
-    // Merge with existing sidecar
     const docKey = this.getDocumentKey()
-    const docPath = this.ctx.getActiveFilePath?.() ?? 'unknown'
-    if (!docKey) return
-
+    const docPath = this.ctx.getActiveFilePath?.()
+    if (!docKey || !docPath || !overrides.length) return
+    const commit = this.ctx.prepareIndentMigration?.(docPath, markdown)
+    if (!commit) return
+    const revision = paragraphLayoutRevision(docKey)
     const existing = loadParagraphLayout(docKey)
-    const existingOverrides = existing?.paragraphOverrides ?? []
-    const merged = [...existingOverrides, ...overrides]
-    saveParagraphLayout(docKey, docPath, merged)
-
-    // Reload with clean Markdown (no markers)
+    if (!revision || (!existing && !revision.endsWith(':absent'))) return
+    const prior = existing?.paragraphOverrides ?? []
+    const ids = new Set(prior.map(record => record.id))
+    let index = 0
+    for (const record of overrides) {
+      while (ids.has('legacy-' + index)) index++
+      record.id = 'legacy-' + index++
+    }
+    // Existing explicit user choices take precedence over a repeated import.
     this.suppressParagraphCommandDetection = true
     try {
-      if (this.ctx.reloadContentPreservingUndo) {
-        this.ctx.reloadContentPreservingUndo(cleanMarkdown)
-      } else if (this.ctx.reloadContent) {
-        this.ctx.reloadContent(cleanMarkdown)
-      }
+      if (!saveParagraphLayout(docKey, docPath, [...overrides, ...prior], revision, () => {
+        if (this.getDocumentKey() !== docKey || this.ctx.getActiveFilePath?.() !== docPath ||
+          !this.documentContext.persistenceReady || this.disposed) return 'unchanged'
+        return commit(cleanMarkdown)
+      })) return
     } finally {
       this.suppressParagraphCommandDetection = false
     }
@@ -10264,13 +10295,32 @@ export class HeadingNumberingService {
     elementsByKey: ReadonlyMap<string, Element>,
   ): void {
     try {
-      this.tocController.sync(headings.map((heading, index) => ({
+      this.publishEffectiveHeadingLabels(headings.map((heading, index) => ({
         element: elementsByKey.get(heading.key) ?? null,
         label: projections[index]?.label ?? '',
       })))
     } catch {
       // presentation-only: a TOC decoration failure must never break numbering.
     }
+  }
+
+  private publishEffectiveHeadingLabels(
+    targets: readonly { element: Element | null; label: string }[],
+  ): void {
+    for (const listener of this.effectiveHeadingLabelListeners) {
+      try { listener(targets) } catch { /* navigation is an optional presentation consumer */ }
+    }
+  }
+
+  /**
+   * Publish the effective labels used by the body projection to independent
+   * presentation consumers such as the native TOC controller.
+   */
+  subscribeEffectiveHeadingLabels(
+    listener: (targets: readonly { element: Element | null; label: string }[]) => void,
+  ): () => void {
+    this.effectiveHeadingLabelListeners.add(listener)
+    return () => this.effectiveHeadingLabelListeners.delete(listener)
   }
 
   /**
@@ -10281,7 +10331,8 @@ export class HeadingNumberingService {
   private dedupeSourceNumberProjections(
     headings: readonly { key: string; level: HeadingLevel; text: string }[],
     projections: readonly HeadingDecorationProjection[],
-    expectedByKey: ReadonlyMap<string, string> = new Map(),
+    expectedByKey: ReadonlyMap<string, string>,
+    numbered: readonly NumberedHeading[],
   ): readonly HeadingDecorationProjection[] {
     try {
       // R132 — adaptive's source takeover is INTRINSIC, never gated by the
@@ -10292,7 +10343,7 @@ export class HeadingNumberingService {
         : (this.isProjectionDedupeEnabled()
           ? suppressProjectionsForSourceNumbers(headings, projections).projections
           : projections)
-      return this.applyAdaptiveDocumentStyle(headings, next)
+      return this.applyAdaptiveDocumentStyle(headings, next, numbered)
     } catch {
       return projections
     }
@@ -10336,18 +10387,20 @@ export class HeadingNumberingService {
   private applyAdaptiveDocumentStyle(
     headings: readonly { key: string; level: HeadingLevel; text: string }[],
     projections: readonly HeadingDecorationProjection[],
+    numbered: readonly NumberedHeading[],
   ): readonly HeadingDecorationProjection[] {
     if (!this.isAdaptiveDocumentStyleEnabled()) return projections
+    const counters = new Map(numbered.map(n => [n.key, n.counters]))
     const profile = detectDocumentNumberStyle(headings)
     const appendices = appendixExpectations(headings)
     return projections.map((projection, index) => {
       const heading = headings[index]
       if (!heading || projection.label === '') return projection
       if (appendices.has(index)) return { ...projection, label: '', gap: 'none' as const }
-      if (isRewritableHeadingNumber(scanHeadingNumber(heading.text).first)) return projection
+      if (isRewritableHeadingNumber(scanHeadingNumber(heading.text, { expectedLabel: projection.label }).first)) return projection
       const template = profile.byLevel[heading.level]
       if (!template) return projection
-      const label = formatLabelWithDocumentStyle(projection.label, template)
+      const label = formatLabelWithDocumentStyle(documentStyleInput(projection.label, counters.get(heading.key)), template)
       if (label === projection.label) return projection
       return { ...projection, label, gap: template.gap }
     })
@@ -10415,7 +10468,7 @@ export class HeadingNumberingService {
     for (let i = 0; i < headings.length; i++) {
       const heading = headings[i]
       const expected = expectedByKey.get(heading.key) ?? ''
-      const scan = scanHeadingNumber(heading.text, { appendixChild: appendices.has(i) })
+      const scan = scanHeadingNumber(heading.text, { expectedLabel: expected, appendixChild: appendices.has(i) })
       if (!scan.first && expected === '') continue
       const validation = validateHeadingSourceNumber({
         expectedSourceLabel: appendices.get(i),
@@ -10748,7 +10801,7 @@ export class HeadingNumberingService {
       if (r === 2 && a === 1) return 'MERGE_2_TO_1' as const
       return 'COMPLEX' as const
     })()
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter] EDITOR-MUTATION-CLASSIFICATION: ` +
       `batchId=${batchId} ` +
       `mutationShape=${globalShape} ` +
@@ -10777,7 +10830,7 @@ export class HeadingNumberingService {
           const rn = m.removedNodes[ri]
           removedSummaries.push(rn instanceof HTMLElement ? `${rn.tagName}#rt=${this.getParagraphRuntimeId(rn)}` : rn.nodeName)
         }
-        console.info(
+        isRuntimeAuditConsoleRequested() && console.info(
           `[InkChapter] NORMAL-ENTER-RAW-MUTATION: ` +
           `normalEnterTxnId=${ownerTxn.id} ` +
           `batchId=${batchId} ` +
@@ -10933,7 +10986,7 @@ export class HeadingNumberingService {
         canonicalAddedCandidateCount++
         const newRuntimeId = this.getParagraphRuntimeId(resolution.replacement)
 
-        console.info(
+        isRuntimeAuditConsoleRequested() && console.info(
           `[InkChapter] LIVE-REPLACEMENT-DETECTED: ` +
           `ticketId=${ticketId} ` +
           `same-batch same-parent candidateCount=1`,
@@ -10950,7 +11003,7 @@ export class HeadingNumberingService {
         )
 
         if (transferResult.success) {
-          console.info(
+          isRuntimeAuditConsoleRequested() && console.info(
             `[InkChapter] EDITOR-CONTINUITY-RESOLVE: ` +
             `mutationShape=REPLACE_1_TO_1 ` +
             `recordId=${ticket.recordId} ` +
@@ -10960,7 +11013,7 @@ export class HeadingNumberingService {
           )
           this.activeLiveReplacementTickets.delete(ticketId)
         } else {
-          console.info(
+          isRuntimeAuditConsoleRequested() && console.info(
             `[InkChapter] LIVE-REPLACEMENT-BLOCK: ` +
             `ticketId=${ticketId} ` +
             `recordId=${ticket.recordId} ` +
@@ -10969,7 +11022,7 @@ export class HeadingNumberingService {
           )
         }
       } else if (resolution.decision === 'PENDING') {
-        console.info(
+        isRuntimeAuditConsoleRequested() && console.info(
           `[InkChapter] LIVE-REPLACEMENT-MISSED: ` +
           `ticketId=${ticketId} ` +
           `recordId=${ticket.recordId} ` +
@@ -10981,7 +11034,7 @@ export class HeadingNumberingService {
     }
 
     // Update batch-level classification with canonical counts
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter] EDITOR-MUTATION-CLASSIFICATION: ` +
       `batchId=${batchId} ` +
       `mutationShape=${globalShape} ` +
@@ -11008,7 +11061,7 @@ export class HeadingNumberingService {
   ): void {
     // Require exactly 2 added paragraphs for split
     if (addedPs.length !== 2) {
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter] LIVE-REPLACEMENT-BLOCK: ` +
         `ticketId=${ticket.ticketId} ` +
         `recordId=${ticket.recordId} ` +
@@ -11043,7 +11096,7 @@ export class HeadingNumberingService {
     }
 
     if (!caretDestination) {
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter] LIVE-REPLACEMENT-BLOCK: ` +
         `ticketId=${ticket.ticketId} ` +
         `recordId=${ticket.recordId} ` +
@@ -11054,7 +11107,7 @@ export class HeadingNumberingService {
       return
     }
 
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter] SPLIT-CARET-DESTINATION: ` +
       `ticketId=${ticket.ticketId} ` +
       `caretDestinationRuntimeId=${this.getParagraphRuntimeId(caretDestination)} ` +
@@ -11065,7 +11118,7 @@ export class HeadingNumberingService {
     // Canonical owner = the OTHER added paragraph (not caret destination)
     const canonicalOwner = addedPs[1 - caretDestinationIdx]
     if (!canonicalOwner || !canonicalOwner.isConnected) {
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter] LIVE-REPLACEMENT-BLOCK: ` +
         `ticketId=${ticket.ticketId} ` +
         `mutationShape=SPLIT_1_TO_2 ` +
@@ -11076,7 +11129,7 @@ export class HeadingNumberingService {
 
     const canonicalOwnerRtId = this.getParagraphRuntimeId(canonicalOwner)
 
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter] EDITOR-CONTINUITY-RESOLVE: ` +
       `ticketId=${ticket.ticketId} ` +
       `mutationShape=SPLIT_1_TO_2 ` +
@@ -11099,7 +11152,7 @@ export class HeadingNumberingService {
     )
 
     if (transferResult.success) {
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter] CANONICAL-BINDING-TRANSFER: ` +
         `recordId=${ticket.recordId} ` +
         `fromRuntimeId=${ticket.previousRuntimeId} ` +
@@ -11127,7 +11180,7 @@ export class HeadingNumberingService {
         intentEpoch: this.userIntentEpoch,
         expectedTextContent: getUserVisibleParagraphText(caretDestination),
       }
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter] CARET-EXPECTATION-CREATE: ` +
         `expectationId=${this.activeCaretExpectation.expectationId} ` +
         `scopeId=${this.activeCaretExpectation.scopeId} ` +
@@ -11155,9 +11208,9 @@ export class HeadingNumberingService {
       paragraph,
       indentMode: paragraph ? getParagraphIndentMode(paragraph) : 'auto',
       selectionCollapsed: sel ? sel.isCollapsed : false,
-      caretAtLogicalEnd: sel ? isCursorAtEnd() : false,
+      caretAtLogicalEnd: !!sel && (isCursorAtEnd() || (!!paragraph && isEmptyDeletePlaceholder(paragraph, sel))),
       nextBlock: paragraph?.nextElementSibling ?? null,
-      composing: false,
+      composing: this.isInComposition,
     })
   }
 
@@ -11350,7 +11403,7 @@ export class HeadingNumberingService {
 
     // 2. MERGE-OWNER-COUNT-INVARIANT
     const invariantValid = canonicalOwnerCount <= removedParagraphCount
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter] MERGE-OWNER-COUNT-INVARIANT: ` +
       `batchId=${batchId} ` +
       `removedParagraphCount=${removedParagraphCount} ` +
@@ -11588,7 +11641,7 @@ export class HeadingNumberingService {
           caretOffsetCorrect: retireCaretOffset === contentExpectation.expectedCaretOffset,
           overall: retireVerify.preserved && retireCaretOk,
         })
-        console.info(
+        isRuntimeAuditConsoleRequested() && console.info(
           `[InkChapter] MERGE-EMPTY-OWNER-RETIRE: ` +
           `batchId=${batchId} ` +
           `recordId=${singleOwner.recordId} ` +
@@ -11636,7 +11689,7 @@ export class HeadingNumberingService {
       }
     }
 
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter] MERGE-BATCH-PREFLIGHT: ` +
       `batchId=${batchId} ` +
       `mutationShape=MERGE_2_TO_1 ` +
@@ -11668,7 +11721,7 @@ export class HeadingNumberingService {
     }
 
     if (!winnerOwner) {
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter] MERGE-BATCH-PREFLIGHT: ` +
         `batchId=${batchId} ` +
         `canonicalOwnerCount=0 ` +
@@ -11717,7 +11770,7 @@ export class HeadingNumberingService {
       source: 'MUTATION_OBSERVER',
     })
 
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter] MERGE-CONTINUITY-TICKET: ` +
       `ticketId=${ticketId} ` +
       `documentKey=${docKey} ` +
@@ -11754,7 +11807,7 @@ export class HeadingNumberingService {
     )
 
     if (transferResult.success) {
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter] MERGE-CONTINUITY-RESOLVE: ` +
         `ticketId=${ticketId} ` +
         `decision=TRANSFER_SINGLE_OWNER ` +
@@ -11842,7 +11895,7 @@ export class HeadingNumberingService {
 
       // Check selection for caret destination
       if (caretVerifyRes?.paragraphRuntimeId === toRtId) {
-        console.info(
+        isRuntimeAuditConsoleRequested() && console.info(
           `[InkChapter] MERGE-CARET-DESTINATION: ` +
           `ticketId=${ticketId} ` +
           `runtimeId=${toRtId} ` +
@@ -11866,7 +11919,7 @@ export class HeadingNumberingService {
         restoreAttempts: 0,
         intentEpoch: this.userIntentEpoch,
       }
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter] CARET-EXPECTATION-CREATE: ` +
         `expectationId=ce-merge-${ticketId} ` +
         `scopeId=${this.documentContext.scopeId ?? 'unknown'} ` +
@@ -11877,7 +11930,7 @@ export class HeadingNumberingService {
         `decision=ACTIVE`,
       )
     } else {
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter] MERGE-CONTINUITY-RESOLVE: ` +
         `ticketId=${ticketId} ` +
         `decision=BLOCK_AMBIGUOUS ` +
@@ -12500,12 +12553,12 @@ export class HeadingNumberingService {
     const root = this.adapter.detectEditorRoot()
     if (!root) return
     this.connectObserver(root)
-    this.attachPasteListener(root)
-    this.attachKeydownListener(root)
   }
 
   private connectObserver(root: HTMLElement): void {
     this.disconnectObserver()
+    let headingSource = this.levelRangeEnforcer.captureSource(true)
+    let stillBound = this.levelRangeEnforcer.captureTarget(false)
 
     this.mutationObserver = new MutationObserver((mutations) => {
       // ── R58.7: Mutation attribution lock — only active NormalEnter txn gets NORMAL-ENTER traces ──
@@ -12519,6 +12572,11 @@ export class HeadingNumberingService {
       if (batchOwnedByNormalEnter && txn) {
         txn.mutationBatchIds.push(batchId)
         txn.state = 'NATIVE_MUTATION_PENDING'
+      }
+
+      // Native reload may skip both the editor's edit event and a semantic heading commit.
+      if (mutations.some(m => m.type === 'childList' && m.target === root)) {
+        try { this.ctx.reconcileClearHistory?.() } catch { /* Never interrupt the host's history replay. */ }
       }
 
       // ── Plain-paragraph merge history replay (Undo/Redo) ──────
@@ -12709,17 +12767,19 @@ export class HeadingNumberingService {
         this.requestRefresh('paragraph-command-mutation')
       }
 
-      // Post-hoc enforcement: check for out-of-range headings
       if (classification.headingMutation) {
-        // Check added nodes for new headings that need enforcement
-        for (const m of mutations) {
-          for (let i = 0; i < m.addedNodes.length; i++) {
-            const node = m.addedNodes[i]
-            if (node instanceof HTMLElement && this.isHeadingOrContainsHeading(node)) {
-              this.levelRangeEnforcer.enforceAfterMutation()
-              break
+        const before = headingSource
+        const sameDocument = stillBound()
+        headingSource = this.levelRangeEnforcer.captureSource(true)
+        stillBound = this.levelRangeEnforcer.captureTarget(false)
+        if (sameDocument && this.pasteListenerTimer === null && before !== null) {
+          const added: HTMLElement[] = []
+          for (const mutation of mutations) {
+            for (const node of Array.from(mutation.addedNodes)) {
+              if (node instanceof HTMLElement && node.parentElement === root && /^H[1-6]$/.test(node.tagName)) added.push(node)
             }
           }
+          this.levelRangeEnforcer.enforceAfterMutation(before, added)
         }
       }
 
@@ -12824,7 +12884,7 @@ export class HeadingNumberingService {
           postTxn.structuralDecision = structural
           postTxn.state = 'STRUCTURE_RESOLVED'
 
-          console.info(
+          isRuntimeAuditConsoleRequested() && console.info(
             `[InkChapter] NORMAL-ENTER-POST: ` +
             `normalEnterTxnId=${postTxn.id} ` +
             `intentEpoch=${postTxn.intentEpoch} ` +
@@ -12932,7 +12992,7 @@ export class HeadingNumberingService {
   /** Returns true (and logs SKIP) when the event originates from InkChapter's own UI. */
   private skipIfInkChapterUiEvent(event: Event, handler: string): boolean {
     if (!isInkChapterUiEvent(event)) return false
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter] R58-UI-GUARD handler=${handler} ` +
       `type=${event.type} decision=SKIP reason=INKCHAPTER_UI_EVENT`,
     )
@@ -12940,18 +13000,36 @@ export class HeadingNumberingService {
   }
 
   private attachPasteListener(root: HTMLElement): void {
-    const onPaste = (): void => {
+    const onPaste = (event: Event): void => {
+      if (this.skipIfInkChapterUiEvent(event, 'heading-paste')) return
+      const before = this.levelRangeEnforcer.captureSource()
       if (this.pasteListenerTimer !== null) clearTimeout(this.pasteListenerTimer)
-      // Delay to let Typora process the paste first
+      const stillBound = this.levelRangeEnforcer.captureTarget(false)
+      // A synchronous paste can settle before the 50 ms host grace period.
+      // Do not authorize a second intervening edit with that paste event.
+      let unchanged: (() => boolean) | undefined
+      if (before !== null) queueMicrotask(() => {
+        if (this.disposed || !stillBound()) return
+        const first = this.levelRangeEnforcer.captureSource()
+        if (first == null || first === before) return
+        const current = this.levelRangeEnforcer.captureTarget()
+        unchanged = () => current() && this.levelRangeEnforcer.captureSource() === first
+      })
       this.pasteListenerTimer = setTimeout(() => {
         this.pasteListenerTimer = null
-        if (this.disposed) return
-        this.levelRangeEnforcer.enforceAfterPaste()
+        if (this.disposed || !root.isConnected || !stillBound()) return
+        if (!unchanged || unchanged()) this.levelRangeEnforcer.enforceAfterPaste(before)
         this.requestRefresh('editor-mutation')
       }, 50)
     }
-    root.addEventListener('paste', onPaste, { passive: true })
-    this.store.add(() => root.removeEventListener('paste', onPaste))
+    root.addEventListener('paste', onPaste, { capture: true, passive: true })
+    const listeners = this.editorRootDisposables ?? this.store
+    listeners.add(() => {
+      root.removeEventListener('paste', onPaste, true)
+      if (this.pasteListenerTimer !== null) clearTimeout(this.pasteListenerTimer)
+      this.pasteListenerTimer = null
+      this.levelRangeEnforcer.dispose()
+    })
   }
 
   // ── Demotion interception ──────────────────────────────
@@ -12986,7 +13064,8 @@ export class HeadingNumberingService {
     }
 
     root.addEventListener('keydown', onKeyDown, true)
-    this.store.add(() => root.removeEventListener('keydown', onKeyDown, true))
+    const listeners = this.editorRootDisposables ?? this.store
+    listeners.add(() => root.removeEventListener('keydown', onKeyDown, true))
   }
 
   private isHeadingOrContainsHeading(el: HTMLElement): boolean {
@@ -13011,15 +13090,16 @@ export class HeadingNumberingService {
     // Guard: skip if already bound to the same root element
     if (this.boundEditorRoot === root) return
 
-    // Dispose old editor-specific listeners before binding to new root
-    if (this.editorRootDisposables) {
-      this.editorRootDisposables.dispose()
-    }
+    // The detached root may never receive compositionend. Retire its input
+    // observation and composition together, just as on explicit unbind.
+    if (this.editorRootDisposables) this.unbindEditorRoot()
     // ── P0 §2.3/§7.2: 编辑器根重绑（切文档/换 editor root）→ 取消旧待处理导航审计，
     // 防止跨文档污染（不静默：计入 AUDITS_CANCELLED_WITH_REASON / STALE_DOCUMENT_DISCARD）。
     try { invalidateNavigationAudits('EDITOR_ROOT_REBIND') } catch { /* observability only */ }
     this.editorRootDisposables = new DisposableStore()
     this.boundEditorRoot = root
+    this.attachPasteListener(root)
+    this.attachKeydownListener(root)
 
     // ── Current-Line Transform: keydown = sole commit owner ──
     // Only keydown can identify token, create transaction, and commit.
@@ -13151,7 +13231,7 @@ export class HeadingNumberingService {
 
       // ── P0-3: 结构边界 Delete 保护（必须在原生模型修改之前判定） ──
       // force-indent 空段落 + 下一块为不可合并结构（代码/表格/公式/图片/
-      // HTML/分隔线）→ 阻止本次 Delete，绝不先交换再修回。
+      // HTML/分隔线/列表/引用）→ 阻止本次 Delete，绝不先交换再修回。
       if (e.key === 'Delete' && !e.ctrlKey && !e.altKey && !e.metaKey) {
         const boundary = this.resolveDeleteStructuralBoundary()
         if (boundary.blocked) {
@@ -13217,7 +13297,7 @@ export class HeadingNumberingService {
         const duped = this.lastUserIntentKey === 'TEXT_INPUT' &&
           (now - this.lastUserIntentTime) < INTENT_DEDUP_WINDOW_MS
         if (duped) this.compositionDedupedCount++
-        console.info(
+        isRuntimeAuditConsoleRequested() && console.info(
           `[InkChapter] COMPOSITION-DEDUPE-AUDIT: ` +
           `inputType=${e.inputType} ` +
           `isComposing=${e.isComposing} ` +
@@ -13237,7 +13317,7 @@ export class HeadingNumberingService {
         const boundary = this.resolveDeleteStructuralBoundary()
         if (boundary.blocked) {
           e.preventDefault()
-          e.stopPropagation()
+          e.stopImmediatePropagation()
           this.reportBlockedDeleteBoundary(boundary)
           return
         }
@@ -13346,7 +13426,7 @@ export class HeadingNumberingService {
         para, bsDocKeyProof, paraRuntimeId,
       )
       if (!proof) {
-        console.info(
+        isRuntimeAuditConsoleRequested() && console.info(
           `[InkChapter] BACKSPACE-CANONICAL-BLOCK: runtimeId=${paraRuntimeId} ` +
           `reason=NO_LIVE_OWNERSHIP_PROOF — no valid proof for Backspace`,
         )
@@ -13382,7 +13462,7 @@ export class HeadingNumberingService {
       const bsRecordId = bsSidecarResult.recordId
       const bsDecision = bsSidecarResult.decision
 
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter] CANONICAL-RECORD-BACKSPACE: runtimeId=${paraRuntimeId} ` +
         `recordId=${bsRecordId} ` +
         `recordCountBefore=${bsRecordsBefore} recordCountAfter=${bsRecordsAfter} ` +
@@ -13597,10 +13677,10 @@ export class HeadingNumberingService {
     // composition
     const onCompositionEnd = (e: Event): void => {
       if (this.skipIfInkChapterUiEvent(e, 'composition-end')) return
+      if (!(e.target instanceof Node) || !this.compositionOwners?.delete(e.target) || this.isInComposition) return
       this.auditImeSelection('compositionend', 'none', false)
       // ── R58.7: IME text commit anchor — COMMIT+0 stability starts here ──
       this.commitPostTextInputObservation('COMPOSITION_END')
-      this.isInComposition = false
       // Immediate local projection after composition ends
       this.projectCurrentParagraphLocally(root)
       this.requestRefresh('composition-end')
@@ -13611,9 +13691,11 @@ export class HeadingNumberingService {
 
     const onCompositionStart = (e: Event): void => {
       if (this.skipIfInkChapterUiEvent(e, 'composition-start')) return
-      this.isInComposition = true
+      if (!(e.target instanceof Node)) return
       this.imeCompositionSessionSeq++
       this.imeCompositionActiveSessionId = `ime-${this.imeCompositionSessionSeq}-${Date.now()}`
+      this.compositionOwners ??= new Map()
+      this.compositionOwners.set(e.target, this.imeCompositionActiveSessionId)
       this.auditImeSelection('compositionstart', 'none', true)
     }
     root.addEventListener('compositionstart', onCompositionStart)
@@ -13662,8 +13744,14 @@ export class HeadingNumberingService {
   }
 
   /** Detach editor root listeners (called on root change). */
-  private unbindEditorRoot(): void {
+  private clearEditorComposition(): void {
+    this.compositionOwners?.clear()
+    this.imeCompositionActiveSessionId = ''
     this.cancelPostTextInputStabilityObservation('EDITOR_UNBOUND')
+  }
+
+  private unbindEditorRoot(): void {
+    this.clearEditorComposition()
     if (this.editorRootDisposables) {
       this.editorRootDisposables.dispose()
       this.editorRootDisposables = null
@@ -13760,7 +13848,7 @@ export class HeadingNumberingService {
             createdAt: Date.now(),
             consumed: false,
           }
-          console.info(
+          isRuntimeAuditConsoleRequested() && console.info(
             `[InkChapter] PERSISTENCE-PROMOTION-PENDING: ` +
             `promotionId=${this.pendingPersistencePromotion.promotionId} ` +
             `scopeId=${scopeId} ` +

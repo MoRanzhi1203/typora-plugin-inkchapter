@@ -12,6 +12,7 @@
  *   historical anchors are kept ORPHAN and NEVER auto-bind to a new object.
  */
 
+import { isRuntimeAuditConsoleRequested } from '../core/audit-console'
 import {
   CaptionRegistry,
   DEFAULT_CAPTION_SETTINGS,
@@ -33,10 +34,10 @@ import { stampCaretInertPresentation } from '../document-utilities/document-diag
 import type { DocumentDiagnostic } from '../document-utilities/diagnostics-types'
 import type { ObjectEffectiveNumberElementFacts, ObjectEffectiveNumberFact } from '../document-utilities/diagnostics-types'
 import { loadCaptionStore, saveCaptionStore } from './caption-store'
-import { emitRuntimeAudit, emitRuntimeAuditStateDedup } from '../runtime/forensic-log-sink'
+import { emitRuntimeAudit, emitRuntimeAuditStateDedup } from '../core/forensic-log-sink'
 import { INKCHAPTER_BUILD_ID } from './paragraph-indent-forensic'
 import { readImageAlt, escapeMarkdownAlt, unescapeMarkdownAlt } from './figure-alt-binding'
-import { imagePathInfo, normalizeLocalImageMarkdownDestination } from './image-path-codec'
+import { imagePathInfo, normalizeLocalImageMarkdownDestination } from '../image-management/image-path-codec'
 import {
   locateMarkdownImageToken,
   parseMarkdownImageTokens,
@@ -56,7 +57,7 @@ import {
   type ObjectNumberingType,
   type NumberingTarget,
 } from './object-numbering-engine'
-import type { ObjectNumberingConfigs } from './object-number-persistence'
+import { legacyTag, type ObjectNumberingConfigs } from './object-number-persistence'
 import { migrateObjectNumberingConfig } from './object-numbering-settings'
 import { uninstallMathJaxRenderInputHook } from './mathjax-render-input-hook'
 import { FormulaNumberingAdapter, type FormulaReconcileItem, type FormulaTarget } from './formula-numbering-adapter'
@@ -68,8 +69,7 @@ import {
   hashFormulaSource,
   normalizeTyporaAutoNumberingPolicy,
   resolveEffectiveFormulaMode,
-  scanDisplayMathSources,
-  scanFormulaSourceNumberParagraphs,
+  scanDisplayFormulas,
   isPlanSourceAdmissible,
   type FormulaNativeRenderPlan,
   type FormulaProjectionContext,
@@ -743,14 +743,28 @@ export class CaptionService {
     // Phase 7R.3.4-B: ONE scheduling authority. The executor runs the coalesced
     // reconcile (fast-path gate + stale-transaction abort inside the executor).
     this.reconcileScheduler.attach(pending => this.performNumberingReconcile(pending))
-    console.info('[InkChapter Caption] SERVICE-CONSTRUCTED')
+    isRuntimeAuditConsoleRequested() && console.info('[InkChapter Caption] SERVICE-CONSTRUCTED')
     emitRuntimeAudit('CAPTION-SERVICE-CONSTRUCTED', { decision: 'CONSTRUCTED' })
   }
 
   // ── Settings ──────────────────────────────────────────────────────
 
   /** Apply user caption settings (enabled/position/prefix) and re-render. */
-  applySettings(settings: CaptionSettings): void {
+  applySettings(saved: CaptionSettings): void {
+    // A partial legacy entry can carry a scope without the basic display fields.
+    // Keep custom fields and explicit empty prefixes; never mutate the stored object.
+    const resolve = (kind: CaptionTargetType) => {
+      const raw = saved.types?.[kind]
+      const defaults = DEFAULT_CAPTION_SETTINGS.types[kind]
+      if (!raw) return defaults
+      return {
+        ...raw,
+        enabled: typeof raw.enabled === 'boolean' ? raw.enabled : defaults.enabled,
+        position: raw.position === 'above' || raw.position === 'below' ? raw.position : defaults.position,
+        prefix: typeof raw.prefix === 'string' ? raw.prefix : defaults.prefix,
+      }
+    }
+    const settings = { ...saved, types: { table: resolve('table'), figure: resolve('figure'), code: resolve('code') } }
     this.captionSettings = settings
     emitRuntimeAudit('CAPTION-SETTINGS-APPLY', {
       tableEnabled: settings.types.table.enabled,
@@ -764,7 +778,7 @@ export class CaptionService {
       codePrefix: settings.types.code.prefix,
       decision: 'APPLIED',
     })
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter Caption] SETTINGS-APPLY ` +
       `table=${settings.types.table.enabled}/${settings.types.table.position}/${settings.types.table.prefix} ` +
       `image=${settings.types.figure.enabled}/${settings.types.figure.position}/${settings.types.figure.prefix} ` +
@@ -820,7 +834,7 @@ export class CaptionService {
     const cfg = this.formulaConfig
     const rule = cfg.scope ?? requestedScopeForFormulaPreset(cfg.preset ?? 'global', cfg.template)
     const mode = this.formulaConfig.formulaMode ?? 'typora-native'
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter Numbering] FORMULA-MODE-SWITCH mode=${mode} ` +
       `enabled=${this.formulaConfig.enabled} prefix=${JSON.stringify(this.formulaConfig.prefix)} ` +
       `effectiveRule=${JSON.stringify(rule)} preset=${this.formulaConfig.preset} decision=APPLIED`,
@@ -844,13 +858,13 @@ export class CaptionService {
     if (this.started) return
     this.started = true
 
-    console.info('[InkChapter Caption] SERVICE-START')
+    isRuntimeAuditConsoleRequested() && console.info('[InkChapter Caption] SERVICE-START')
     emitRuntimeAudit('CAPTION-SERVICE-START', { decision: 'STARTED' })
 
     // ── External configuration attribution (not a Caption/Alt/Path root cause) ──
     // InkChapter never configures Typora's image uploader; any missing
     // `imageUploader_windows_amd64.exe` error is an external Typora config issue.
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       '[InkChapter Caption] IMAGE-UPLOADER-ATTRIBUTION ' +
       'decision=EXTERNAL_CONFIGURATION_ERROR reason=inkchapter-does-not-configure-uploader',
     )
@@ -923,7 +937,7 @@ export class CaptionService {
     if (!selected && candidates.length > 0) selected = candidates[0]
 
     const containsTables = selected ? selected.querySelectorAll('table').length : 0
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter Caption] EDITOR-RESOLVE ` +
       `reason=${reason} candidateCount=${candidates.length} ` +
       `selected=${selected ? selected.tagName + (selected.id ? '#' + selected.id : '') + '.' + (selected.className || '').slice(0, 40) : 'null'} ` +
@@ -947,7 +961,7 @@ export class CaptionService {
   private bindEditor(root: HTMLElement, reason: string): void {
     this.currentEditorRoot = root
     this.connectObserver(root)
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter Caption] EDITOR-BOUND ` +
       `reason=${reason} tag=${root.tagName} id=${root.id || ''} ` +
       `class=${(root.className || '').slice(0, 60)} connected=${root.isConnected}`,
@@ -1690,7 +1704,7 @@ export class CaptionService {
     this.orphanIds.delete(captionId)
     this.adapter.removeCaption(captionId)
 
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter Caption] NAME-CLEAR type=${type} oldName=${oldName} ` +
       `recordDeleted=${ok} numberAtClear=${numberAtClear} decision=CLEARED`,
     )
@@ -1715,7 +1729,7 @@ export class CaptionService {
 
   /** Emit one FAW stage log with an explicit PASS/FAIL/UNCERTAIN decision. */
   private emitFaw(stage: string, decision: string, reason: string, detail = ''): void {
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter Caption] FAW stage=${stage} decision=${decision} reason=${reason}${detail ? ' ' + detail : ''}`,
     )
   }
@@ -1727,7 +1741,7 @@ export class CaptionService {
   }
 
   private logFigureTokenLocator(runtimeKey: string, locate: LocateMarkdownImageTokenResult): void {
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter Caption] FIGURE-TOKEN-LOCATOR runtimeKey=${runtimeKey} ` +
       `runtimeSrcRaw=${JSON.stringify(locate.runtimeSrcRaw)} runtimePathCanonical=${locate.runtimePathCanonical ?? 'none'} ` +
       `documentDirectory=${locate.documentDirectory ?? 'none'} candidateCount=${locate.candidateCount} ` +
@@ -1739,7 +1753,7 @@ export class CaptionService {
   }
 
   private logLpn(stage: string, decision: string, reason: string, detail = ''): void {
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter Caption] LPN stage=${stage} decision=${decision} reason=${reason}${detail ? ' ' + detail : ''}`,
     )
   }
@@ -1757,7 +1771,7 @@ export class CaptionService {
     decision: string,
     reason: string,
   ): void {
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter Caption] LOCAL-PATH-NORMALIZE runtimeKey=${runtimeKey} tokenOccurrence=${occurrence} ` +
       `rawDestination=${JSON.stringify(rawDestination)} decodedDestination=${JSON.stringify(decodedDestination)} ` +
       `destinationKind=${destinationKind} candidateMarkdownDestination=${JSON.stringify(candidateMarkdownDestination)} ` +
@@ -1778,7 +1792,7 @@ export class CaptionService {
     const reloadContent = this.ctx.reloadContent
     if (!getMarkdown || !reloadContent) {
       this.lastPathNormalizeDecision = { decision: 'BLOCK', normalized: 0, blocked: 0, reason: 'NO_MARKDOWN_API', at: Date.now() }
-      console.info('[InkChapter Caption] LOCAL-PATH-NORMALIZE decision=BLOCK reason=NO_MARKDOWN_API')
+      isRuntimeAuditConsoleRequested() && console.info('[InkChapter Caption] LOCAL-PATH-NORMALIZE decision=BLOCK reason=NO_MARKDOWN_API')
       return { normalized: 0, blocked: 0, decision: 'BLOCK' }
     }
 
@@ -1849,7 +1863,7 @@ export class CaptionService {
       this.lastPathNormalizeDecision = { decision: 'NO_OP', normalized: 0, blocked: 0, reason: 'no-local-encoded-paths', at: Date.now() }
     }
 
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter Caption] LOCAL-PATH-NORMALIZE normalized=${normalized} blocked=${blocked} ` +
       `decision=${this.lastPathNormalizeDecision!.decision} reason=${this.lastPathNormalizeDecision!.reason}`,
     )
@@ -1936,7 +1950,7 @@ export class CaptionService {
         sourceTokenMatched: false, writeMethod: 'NONE', decision: 'BLOCK', reason: 'NO_MARKDOWN_API', at: Date.now(),
       }
       this.emitFaw('FAW3', 'FAIL', 'NO_MARKDOWN_API')
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter Caption] FIGURE-ALT-WRITE runtimeKey=${runtimeKey} occurrence=${occurrence} ` +
         `oldAlt=${JSON.stringify(oldAlt)} newAlt=${JSON.stringify(newAlt)} ` +
         `oldRawPath=${JSON.stringify(src)} newRawPath=${JSON.stringify(src)} ` +
@@ -1961,7 +1975,7 @@ export class CaptionService {
         sourceMarkdownBefore, sourceMarkdownAfter: sourceMarkdownBefore, editorMarkdownChanged: false,
         sourceTokenMatched: false, writeMethod: 'MARKDOWN_REWRITE', decision: 'NO_OP', reason: locate.reason, at: Date.now(),
       }
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter Caption] FIGURE-ALT-WRITE runtimeKey=${runtimeKey} occurrence=${occurrence} ` +
         `oldAlt=${JSON.stringify(oldAlt)} newAlt=${JSON.stringify(newAlt)} ` +
         `oldRawPath=${JSON.stringify(src)} newRawPath=${JSON.stringify(src)} ` +
@@ -1993,7 +2007,7 @@ export class CaptionService {
       sourceTokenMatched: true, writeMethod: 'MARKDOWN_REWRITE', decision: 'WRITTEN', reason: 'ok', at: Date.now(),
     }
 
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter Caption] FIGURE-ALT-WRITE runtimeKey=${runtimeKey} occurrence=${occurrence} ` +
       `oldAlt=${JSON.stringify(oldAlt)} newAlt=${JSON.stringify(newAlt)} ` +
       `oldRawPath=${JSON.stringify(src)} newRawPath=${JSON.stringify(src)} ` +
@@ -2025,7 +2039,7 @@ export class CaptionService {
     } else {
       decision = 'NONE'
     }
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter Caption] FIGURE-NAME-MIGRATION recordId=${record.captionId} ` +
       `sidecarName=${JSON.stringify(sidecarName)} alt=${JSON.stringify(alt)} decision=${decision}`,
     )
@@ -2049,21 +2063,21 @@ export class CaptionService {
     numberAtSave: number,
   ): void {
     const anchorSummary = `${anchor.type}:${anchor.ordinal}:${anchor.contentSignature ?? 'anon'}:${anchor.occurrence ?? 1}`
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter Caption] NAME-SAVE documentKey=${documentKey} type=${type} recordId=${recordId} ` +
       `numberAtSave=${numberAtSave} oldName=${oldName} newName=${newName} anchorSummary=${anchorSummary} decision=SAVED`,
     )
   }
 
   private logNameReconcile(type: CaptionTargetType, captionId: string, name: string): void {
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter Caption] NAME-RECONCILE type=${type} captionId=${captionId} ` +
       `name=${name} decision=RECONCILED`,
     )
     // N9 evidence: the caption DOM text after reconcile.
     const el = document.querySelector(`[data-inkchapter-caption-id="${captionId}"]`) as HTMLElement | null
       ?? document.querySelector(`[data-inkchapter-caption-type="${type}"]`) as HTMLElement | null
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter Caption] NAME-UI-TEXT-UPDATED type=${type} captionId=${captionId} ` +
       `text=${el ? el.textContent : 'none'} decision=UPDATED`,
     )
@@ -2089,7 +2103,7 @@ export class CaptionService {
 
     const owner = this.adapter.resolveCaptionOwnerRoot(captionEl)
     if (!owner) {
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter Caption] NAME-CAPTION-OWNER-RESOLVE eventTargetTag=${eventTargetTag} ` +
         `eventTargetClass=${eventTargetClass} captionFound=true captionType=${captionType} ` +
         `captionText=${JSON.stringify(captionText)} targetKey=${targetKey} runtimeKey=none ` +
@@ -2102,7 +2116,7 @@ export class CaptionService {
     const targets = this.adapter.collectTargets()
     const target = targets.find(t => t.type === owner.type && t.root === owner.root)
     if (!target) {
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter Caption] NAME-CAPTION-OWNER-RESOLVE eventTargetTag=${eventTargetTag} ` +
         `eventTargetClass=${eventTargetClass} captionFound=true captionType=${captionType} ` +
         `captionText=${JSON.stringify(captionText)} targetKey=${targetKey} runtimeKey=none ` +
@@ -2140,7 +2154,7 @@ export class CaptionService {
       this.emitFaw('FAW1', 'PASS', 'NAMING_CONTEXT_READY', `type=figure currentName=${currentName ?? ''}`)
     }
 
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter Caption] NAME-CAPTION-OWNER-RESOLVE eventTargetTag=${eventTargetTag} ` +
       `eventTargetClass=${eventTargetClass} captionFound=true captionType=${captionType} ` +
       `captionText=${JSON.stringify(captionText)} targetKey=${targetKey} runtimeKey=${runtimeKey} ` +
@@ -2168,7 +2182,7 @@ export class CaptionService {
 
     const target = this.adapter.resolveTargetForElement(el)
     if (!target) {
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter Caption] NAME-MENU-RESOLVE eventTargetTag=${eventTargetTag} ` +
         `eventTargetClass=${eventTargetClass} type=none runtimeKey=none canonicalTag=none ` +
         `canonicalClass=none number=0 hasName=false decision=NO_TARGET reason=not-a-caption-target`,
@@ -2214,7 +2228,7 @@ export class CaptionService {
       return target.type === 'code' ? 'CODE_FENCE' : 'IMAGE_TARGET'
     })()
 
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter Caption] NAME-MENU-RESOLVE eventTargetTag=${eventTargetTag} ` +
       `eventTargetClass=${eventTargetClass} type=${target.type} runtimeKey=${runtimeKey} ` +
       `canonicalTag=${target.root.tagName} canonicalClass=${String(target.root.className || '').slice(0, 40)} ` +
@@ -2458,7 +2472,7 @@ export class CaptionService {
     const codeCount = targets.filter(t => t.type === 'code').length
     this.lastScanAt = Date.now()
 
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter Caption] SCAN reason=${reason} ` +
       `documentRawTables=${documentRawTables} documentRawImages=${documentRawImages} documentRawPres=${documentRawPres} ` +
       `editorRawTables=${editorRawTables} editorRawImages=${editorRawImages} editorRawPres=${editorRawPres} ` +
@@ -2538,11 +2552,11 @@ export class CaptionService {
         const pending = alt === '' ? this.pendingFigureName(target.root) : null
         name = alt !== '' ? alt : pending?.title
         recordId = alt === '' ? (pending?.recordId ?? null) : null
-        console.info(
+        isRuntimeAuditConsoleRequested() && console.info(
           `[InkChapter Caption] FIGURE-ALT-READ rawAlt=${JSON.stringify(rawAlt)} ` +
           `normalizedAlt=${JSON.stringify(alt)} captionName=${name ?? ''} decision=READ`,
         )
-        console.info(
+        isRuntimeAuditConsoleRequested() && console.info(
           `[InkChapter Caption] FIGURE-NAME-SOURCE runtimeKey=${this.runtimeKeyForTarget(target, targets)} ` +
           `rawAlt=${JSON.stringify(rawAlt)} resolvedName=${name ?? ''} ` +
           `source=${alt !== '' ? 'MARKDOWN_ALT' : pending ? 'SIDECAR_PENDING' : 'NONE'} ` +
@@ -2570,7 +2584,7 @@ export class CaptionService {
       // Phase 7R.3.9: per-target success detail is VERBOSE-ONLY (large documents
       // must not emit one record per target on every reconcile).
       if (forensicVerboseEnabled()) {
-        console.info(
+        isRuntimeAuditConsoleRequested() && console.info(
           `[InkChapter Caption] TARGET-DECISION type=${type} ordinal=${ordinal} ` +
           `targetConnected=${target.root.isConnected} enabled=${cfg.enabled} ` +
           `hasCaptionRecord=${hasCaptionRecord} hasName=${hasName} ` +
@@ -2596,7 +2610,7 @@ export class CaptionService {
     const renderedPlanned: Record<CaptionTargetType, number> = { table: 0, figure: 0, code: 0 }
     for (const p of plan) renderedPlanned[p.type]++
 
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter Caption] RENDER-PLAN ` +
       `tableTargetCount=${targetCounts.table} imageTargetCount=${targetCounts.figure} codeTargetCount=${targetCounts.code} ` +
       `tableEligibleCount=${eligibleCounts.table} imageEligibleCount=${eligibleCounts.figure} codeEligibleCount=${eligibleCounts.code} ` +
@@ -2933,7 +2947,7 @@ export class CaptionService {
       for (let i = 0; i < numbered.length; i++) {
         const item = numbered[i]
         const cfg = resolveCaptionTypeSettings(this.captionSettings, item.type)
-        console.info(
+        isRuntimeAuditConsoleRequested() && console.info(
           `[InkChapter Numbering] NUMBERING-RESULT type=${item.type} mode=${cfg.numberingMode ?? 'continuous'} ` +
           `startAt=${cfg.startAt ?? 1} numberStyle=${cfg.numberStyle ?? 'arabic'} template=${cfg.template ?? '{n}'} ` +
           `sequenceValue=${item.number} renderedNumber=${item.renderedNumber} labelJson=${JSON.stringify(buildObjectNumberingLabel(cfg.prefix, item.renderedNumber, item.name ?? ''))}`,
@@ -2972,7 +2986,7 @@ export class CaptionService {
         const insertParentTag = cfg.position === 'above'
           ? (item.target.root.parentElement?.tagName ?? 'null')
           : item.target.root.tagName
-        console.info(
+        isRuntimeAuditConsoleRequested() && console.info(
           `[InkChapter Caption] RENDER-ATTEMPT type=${item.type} number=${item.number} ` +
           `name=${item.name ?? ''} label=${label} labelJson=${JSON.stringify(label)} ` +
           `targetConnected=${item.target.root.isConnected} targetTag=${item.target.root.tagName} ` +
@@ -3024,7 +3038,7 @@ export class CaptionService {
   private renderDebugMinimalCaption(targets: CaptionTarget[]): void {
     const firstTable = targets.find(t => t.type === 'table')
     if (!firstTable) {
-      console.info('[InkChapter Caption] RENDER-ATTEMPT type=table targetConnected=false reason=no-table-target')
+      isRuntimeAuditConsoleRequested() && console.info('[InkChapter Caption] RENDER-ATTEMPT type=table targetConnected=false reason=no-table-target')
       return
     }
     this.adapter.clearAllCaptions()
@@ -3297,7 +3311,7 @@ export class CaptionService {
   ): FormulaCompletePlanSet | null {
     try {
       const markdown = this.ctx.getMarkdown?.() ?? ''
-      const sources = scanDisplayMathSources(markdown)
+      const sources = scanDisplayFormulas(markdown)
       const policy = normalizeTyporaAutoNumberingPolicy(readTyporaAutoNumberingForMath())
       this.projectionController.setExpectedPlanCount(formulaTargets.length)
 
@@ -3361,12 +3375,11 @@ export class CaptionService {
         // zero-length source when the scan could not be aligned with the hosts.
         const sourcesAligned = sources.length === formulaTargets.length
         // R11 — source-persisted Formula numbers. Dedupe is PER FORMULA and only
-        // when THIS formula already carries a VALID source number paragraph.
+        // when THIS formula has its own tag or a matching number paragraph.
         // Numbered copies may be opened in any storage mode.
-        const sourceNumberTags = scanFormulaSourceNumberParagraphs(markdown)
         for (let i = 0; i < formulaTargets.length; i++) {
           const t = formulaTargets[i]
-          const sourceTex = sources[i] ?? ''
+          const sourceTex = sources[i]?.tex ?? ''
           if (!sourcesAligned || !isPlanSourceAdmissible(sourceTex, sourcesAligned)) {
             emitRuntimeAudit('FORMULA-PLAN-EXCLUSION', { documentKey: snap.documentKey, ordinal: t.ordinal, sourceCount: sources.length, reason: 'SOURCE_HOST_MISMATCH' })
             continue
@@ -3389,9 +3402,10 @@ export class CaptionService {
             sectionNumber: isSectionScoped ? String(p.sectionOrdinal) : undefined,
             actualSectionNumber: p.sectionOrdinal != null ? String(p.sectionOrdinal) : undefined,
           })
-          const existingSourceNumber = sourceNumberTags[i] ?? null
-          const sourceNumberPresent = existingSourceNumber != null
-            && normalizeFormulaNumberToken(existingSourceNumber) === normalizeFormulaNumberToken(p.rawNumber)
+          const existingSourceNumber = sources[i].number
+          // A manual tag owns its display but still consumes the formula's ordinal.
+          const sourceNumberPresent = !!legacyTag(sourceTex) || (existingSourceNumber != null
+            && normalizeFormulaNumberToken(existingSourceNumber) === normalizeFormulaNumberToken(p.rawNumber))
           planEntries.push({
             target: t,
             plan: {
@@ -3929,7 +3943,7 @@ export class CaptionService {
     const captionConnectedSync = elInDoc ? elInDoc.isConnected : false
     const cs = elInDoc ? window.getComputedStyle(elInDoc) : null
     const rect = elInDoc ? elInDoc.getBoundingClientRect() : null
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter Caption] RENDER-VERIFY captionCreated=${!!elInDoc} ` +
       `captionConnectedSync=${captionConnectedSync} ` +
       `captionCountInDocument=${document.querySelectorAll('[data-inkchapter-caption]').length} ` +
@@ -3945,7 +3959,7 @@ export class CaptionService {
       const connected = el2 ? el2.isConnected : false
       const cs2 = el2 ? window.getComputedStyle(el2) : null
       const rect2 = el2 ? el2.getBoundingClientRect() : null
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter Caption] RENDER-VERIFY captionConnectedRAF=${connected} ` +
         `computedDisplay=${cs2 ? cs2.display : 'null'} rectWidth=${rect2 ? Math.round(rect2.width) : 0} rectHeight=${rect2 ? Math.round(rect2.height) : 0}`,
       )
@@ -3980,7 +3994,7 @@ export class CaptionService {
     const descriptors = this.adapter.toDescriptors(targets)
     const targetByIndex = new Map(targets.map((t, i) => [i, t]))
 
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter Caption] NAME-LOAD storedRecordCount=${records.length} ` +
       `liveTargetCount=${targets.length} decision=LOADED`,
     )
@@ -4016,7 +4030,7 @@ export class CaptionService {
           }
         }
       }
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter Caption] NAME-ANCHOR-MATCH recordId=${record.captionId} type=${record.type} ` +
         `matchedRuntimeKey=${matchedRuntimeKey} decision=${decision} reason=${result.reason}`,
       )
@@ -4036,7 +4050,7 @@ export class CaptionService {
       }
     }
 
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter Caption] NAME-LOAD storedRecordCount=${records.length} ` +
       `liveTargetCount=${targets.length} matchedCount=${bound} blockedCount=${orphaned} decision=COMPLETE`,
     )
@@ -4255,7 +4269,7 @@ export class CaptionService {
       const captionName = rawAlt.trim() !== '' ? rawAlt.trim() : ''
       const last = this.lastFigureAltWrite
       const isLast = last !== null && last.runtimeKey === this.runtimeKeyForTarget(t, targets)
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter Caption] IMAGE-PATH-CODEC rawPath=${JSON.stringify(rawPath)} ` +
         `kind=${info.kind} decodedDisplay=${JSON.stringify(info.display)} ` +
         `storageCandidate=${JSON.stringify(info.storage)} decodeSucceeded=${info.decodeSucceeded}`,
@@ -4421,7 +4435,7 @@ export class CaptionService {
   }
 
   forceRefresh(): Record<string, unknown> {
-    console.info('[InkChapter Caption] FORCE-REFRESH')
+    isRuntimeAuditConsoleRequested() && console.info('[InkChapter Caption] FORCE-REFRESH')
     emitRuntimeAudit('CAPTION-FORCE-REFRESH', { decision: 'INVOKED' })
     const before = document.querySelectorAll('[data-inkchapter-caption]').length
     try {

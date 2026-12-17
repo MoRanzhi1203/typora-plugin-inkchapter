@@ -89,4 +89,35 @@ describe('ImageDocumentScopeService', () => {
     setDocument(null)
     await expect(service.setDocumentScope({ autoUpload: true })).rejects.toThrow('NO_ACTIVE_DOCUMENT')
   })
+
+  it('rejects a stale panel on switch, same-path reopen and another writer’s policy update', async () => {
+    const { service, setDocument } = await makeService()
+    await service.setDocumentScope({ autoUpload: false })
+    const folder = await service.editContext()
+    const second = 'D:/other/doc.md'
+    setDocument(second)
+    await expect(service.setDocumentScope({ autoUpload: true }, folder)).rejects.toThrow('SCOPE_CHANGED')
+    await expect(service.clearFolderScope(folder)).rejects.toThrow('SCOPE_CHANGED')
+    expect(await service.getDocumentOverride()).toBeNull()
+    setDocument(DOC)
+    let live = true
+    const reopened = await service.editContext(() => live)
+    live = false
+    await expect(service.clearDocumentScope(reopened)).rejects.toThrow('SCOPE_CHANGED')
+    const stale = await service.editContext()
+    const other = new ImageScopeStore({ dataRoot: path.dirname(service.getStore().getFilePath()) })
+    await other.setDocument(DOC, { documentResourceDirectory: 'newer' })
+    const resolutions = await Promise.all(Array.from({ length: 8 }, () => service.resolve()))
+    expect(resolutions.map(r => r.settings.documentResourceDirectory)).toEqual(Array(8).fill('newer'))
+    await expect(service.setDocumentScope({ autoUpload: true }, stale)).rejects.toThrow('SCOPE_CHANGED')
+    expect((await service.editContext()).documentOverride).toEqual({ documentResourceDirectory: 'newer' })
+  })
+
+  it('revalidates after staging and leaves no settings file when the panel expires before commit', async () => {
+    const { service } = await makeService()
+    let checks = 0
+    const context = await service.editContext(() => ++checks < 3)
+    await expect(service.setDocumentScope({ autoUpload: true }, context)).rejects.toThrow('SCOPE_CHANGED')
+    expect(await fs.readdir(path.dirname(service.getStore().getFilePath()))).toEqual([])
+  })
 })

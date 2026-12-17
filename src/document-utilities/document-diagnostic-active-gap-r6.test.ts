@@ -42,7 +42,7 @@ import { analyzeInternalBlankLineGaps, internalBlankGapIdentity } from './docume
 import { armEnterEchoWriteTrace } from './enter-echo-write-trace'
 import { shouldRequestGroupRepaint } from './document-diagnostic-active-state-machine-v2'
 import type { DocumentUtilitiesContext } from './document-utilities-context'
-import type { DocumentDiagnosticsProviders } from './document-diagnostics-authority'
+import { fakeProviders } from '../../test/fixtures/diagnostic-providers'
 import type { DocumentDiagnosticsSnapshot } from './diagnostics-types'
 
 let mdRef = { current: '' }
@@ -97,13 +97,6 @@ function fakeContext(): DocumentUtilitiesContext {
     },
     hasActiveDocument: () => true,
   } as unknown as DocumentUtilitiesContext
-}
-function fakeProviders(): DocumentDiagnosticsProviders {
-  return {
-    getFormulaVisibleTagTokens: () => [], getFigureName: () => null, getTableName: () => null,
-    getCodeName: () => null, getCodeLanguage: () => null, resolveImageLocalPath: () => ({ localPath: null }),
-    isLinkTargetMissing: () => false, getHeadingIdentity: () => null, parseLocalLinkTargets: () => [],
-  } as unknown as DocumentDiagnosticsProviders
 }
 
 type GapGroupState = {

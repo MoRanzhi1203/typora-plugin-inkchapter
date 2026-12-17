@@ -10,6 +10,7 @@
  * - The action executes once (guarded) on click, then closes the menu.
  */
 
+import { isRuntimeAuditConsoleRequested } from '../core/audit-console'
 import type { CaptionService, CaptionNamingTarget } from './caption-service'
 import type { CaptionTargetType } from './caption-system'
 import { CAPTION_TYPE_CONFIG } from './caption-system'
@@ -168,7 +169,7 @@ export class CaptionContextMenu {
 
     const rect = menu.getBoundingClientRect()
     const activeEl = document.activeElement
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter Caption] NAME-MENU-OPEN type=${target.type} runtimeKey=${target.runtimeKey} ` +
       `number=${target.currentNumber} hasName=${!!target.currentName} ` +
       `menuConnected=${menu.isConnected} menuParent=${menu.parentElement ? menu.parentElement.tagName : 'null'} ` +
@@ -188,7 +189,7 @@ export class CaptionContextMenu {
   private menuDocCloseHandler: ((e: Event) => void) | null = null
 
   private logItemEvent(logName: string, e: Event, target: CaptionNamingTarget): void {
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter Caption] ${logName} type=${target.type} runtimeKey=${target.runtimeKey} ` +
       `eventPhase=${e.eventPhase} defaultPrevented=${e.defaultPrevented} ` +
       `target=${(e.target as Element | null)?.tagName ?? 'null'} ` +
@@ -208,7 +209,7 @@ export class CaptionContextMenu {
     })
     if (title === null) return
     if (target.type === 'figure') {
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter Caption] FAW stage=FAW2 decision=PASS reason=DIALOG_CONFIRMED ` +
         `type=figure runtimeKey=${target.runtimeKey} newName=${JSON.stringify(title.trim())}`,
       )
@@ -230,7 +231,7 @@ export class CaptionContextMenu {
     })
     if (title === null) return
     if (target.type === 'figure') {
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter Caption] FAW stage=FAW2 decision=PASS reason=DIALOG_CONFIRMED ` +
         `type=figure runtimeKey=${target.runtimeKey} newName=${JSON.stringify(title.trim())}`,
       )
@@ -257,7 +258,7 @@ export class CaptionContextMenu {
   /** Snapshot must still point at a live target in the same document. */
   private validateBeforeDialog(target: CaptionNamingTarget): boolean {
     if (!this.service.isNamingTargetValid(target)) {
-      console.info(
+      isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter Caption] NAME-DIALOG-OPEN-REQUEST type=${target.type} runtimeKey=${target.runtimeKey} ` +
         `decision=BLOCK reason=TARGET_STALE_BEFORE_DIALOG`,
       )
@@ -267,7 +268,7 @@ export class CaptionContextMenu {
   }
 
   private emitDialogOpenRequest(target: CaptionNamingTarget, action: 'set' | 'edit'): void {
-    console.info(
+    isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter Caption] NAME-DIALOG-OPEN-REQUEST type=${target.type} runtimeKey=${target.runtimeKey} ` +
       `number=${target.currentNumber} action=${action} decision=REQUESTED`,
     )
@@ -275,7 +276,7 @@ export class CaptionContextMenu {
 
   private close(): void {
     if (this.currentMenu) {
-      console.info('[InkChapter Caption] NAME-MENU-CLOSE decision=CLOSED')
+      isRuntimeAuditConsoleRequested() && console.info('[InkChapter Caption] NAME-MENU-CLOSE decision=CLOSED')
     }
     if (this.menuDocCloseHandler) {
       document.removeEventListener('pointerdown', this.menuDocCloseHandler, true)

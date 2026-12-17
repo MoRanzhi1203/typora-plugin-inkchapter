@@ -17,6 +17,7 @@ export interface DocumentRemoteDownloadItem {
   url: string
   referenceCount: number
   ok: boolean
+  cancelled: boolean
   filePath: string | null
   reused: boolean
   resultKind: ReuseResultKind
@@ -31,6 +32,7 @@ export interface DocumentRemoteDownloadSummary {
   reused: number
   copied: number
   failed: number
+  cancelled: number
   networkTransfers: number
   items: DocumentRemoteDownloadItem[]
 }
@@ -59,10 +61,11 @@ export async function downloadDocumentRemoteImages(input: {
   projectDirectory: string
   download: (input: DownloadImageInput) => Promise<ImageDownloadResult>
   maxConcurrent?: number
+  signal?: AbortSignal
 }): Promise<DocumentRemoteDownloadSummary> {
   const targets = collectDocumentRemoteImages(input.markdown, input.documentPath)
   if (targets.length === 0) {
-    return { total: 0, downloaded: 0, reused: 0, copied: 0, failed: 0, networkTransfers: 0, items: [] }
+    return { total: 0, downloaded: 0, reused: 0, copied: 0, failed: 0, cancelled: 0, networkTransfers: 0, items: [] }
   }
 
   const items: DocumentRemoteDownloadItem[] = new Array(targets.length)
@@ -75,12 +78,29 @@ export async function downloadDocumentRemoteImages(input: {
       const target = targets[index]
       let result: ImageDownloadResult
       try {
-        result = await input.download({
-          url: target.url,
-          documentPath: input.documentPath,
-          projectDirectory: input.projectDirectory,
-          placement: 'project',
-        })
+        result = input.signal?.aborted
+          ? {
+            ok: false,
+            code: 'CANCELLED',
+            message: '下载已取消',
+            filePath: null,
+            sha256: null,
+            assetId: null,
+            locationId: null,
+            reused: false,
+            resultKind: 'TRANSFER_FAILED',
+            networkTransfers: 0,
+            localCopies: 0,
+            bytesTransferred: 0,
+            taskId: null,
+          }
+          : await input.download({
+            url: target.url,
+            documentPath: input.documentPath,
+            projectDirectory: input.projectDirectory,
+            placement: 'project',
+            signal: input.signal,
+          })
       } catch (error) {
         result = {
           ok: false,
@@ -101,6 +121,7 @@ export async function downloadDocumentRemoteImages(input: {
         url: target.url,
         referenceCount: target.referenceCount,
         ok: result.ok,
+        cancelled: result.code === 'CANCELLED',
         filePath: result.filePath,
         reused: result.reused,
         resultKind: result.resultKind,
@@ -116,13 +137,15 @@ export async function downloadDocumentRemoteImages(input: {
   const downloaded = items.filter(item => item.ok && item.resultKind === 'DOWNLOADED_NEW').length
   const copied = items.filter(item => item.ok && item.resultKind === 'COPIED_EXISTING_LOCAL').length
   const reused = items.filter(item => item.ok && item.resultKind === 'REUSED_LOCAL').length
+  const cancelled = items.filter(item => item.cancelled).length
   const networkTransfers = items.reduce((sum, item) => sum + item.networkTransfers, 0)
   return {
     total: items.length,
     downloaded,
     reused,
     copied,
-    failed: items.length - downloaded - reused - copied,
+    failed: items.filter(item => !item.ok && !item.cancelled).length,
+    cancelled,
     networkTransfers,
     items,
   }

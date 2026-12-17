@@ -8,6 +8,7 @@
  * 4. Deep merge settings (no shared mutable objects)
  */
 
+import { isRuntimeAuditConsoleRequested } from '../core/audit-console'
 import type {
   HeadingNumberingSettings,
   HeadingNumberingScopeStore,
@@ -542,11 +543,10 @@ export function saveHeadingSettings(
     documentOverrides: {
       ...store.documentOverrides,
       [request.documentKey]: {
+        ...existingOverride,
         updatedAt: Date.now(),
         settings: deepCloneSettings(request.settings),
         formatSource,
-        // Preserve existing layoutOverrides when not explicitly provided
-        layoutOverrides: existingOverride?.layoutOverrides,
       },
     },
   }
@@ -568,9 +568,8 @@ export function saveLayoutOverrides(
     documentOverrides: {
       ...store.documentOverrides,
       [documentKey]: {
+        ...existingOverride,
         updatedAt: Date.now(),
-        settings: existingOverride?.settings,
-        formatSource: existingOverride?.formatSource,
         layoutOverrides,
       },
     },
@@ -710,7 +709,7 @@ export function migrateHeadingNumberingToScopeStore(
   const old = data['headingNumbering'] as HeadingNumberingSettings | undefined
 
   if (old) {
-    console.info('[InkChapter] Migrating headingNumbering to headingNumberingScopes')
+    isRuntimeAuditConsoleRequested() && console.info('[InkChapter] Migrating headingNumbering to headingNumberingScopes')
     const store: HeadingNumberingScopeStore = {
       schemaVersion: 1,
       globalDefault: deepCloneSettings(old),

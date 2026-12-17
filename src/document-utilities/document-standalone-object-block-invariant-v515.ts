@@ -39,6 +39,7 @@ import { parseImageSourceOccurrences, type ImageSourceOccurrence } from './docum
 import { buildDomBlockIdentity } from './document-diagnostic-locator-authority-v1'
 // V2 §5.5 / §11 — the BALANCED-PAREN image tokenizer shared with the heading
 // rule (a real URL like `a(b).png` is never split into token + residue).
+import { buildLineSpans } from './document-markdown-literal-exclusion-v1'
 import { scanSourceImageTokens, type SourceImageToken } from './document-figure-heading-invariant-v1'
 
 // ── §4 — the unified abstraction ───────────────────────────────────────────
@@ -237,7 +238,7 @@ export interface FigureStructureIssue {
 
 /** The concrete list kind carried by the block's first image-bearing line. */
 function listKindLabelOf(rawText: string): string {
-  for (const line of (rawText ?? '').split('\n')) {
+  for (const line of (rawText ?? '').split(/\r\n?|\n/)) {
     if (!line.includes('![')) continue
     if (/^\s*\d+[.)][ \t]+/.test(line)) return '有序列表项'
     if (/^\s*[-*+][ \t]+\[[ xX]\]/.test(line)) return '任务列表项'
@@ -341,30 +342,15 @@ const LIST_RE = /^\s*([-*+]|\d+[.)])\s+/
 const INDENTED_CODE_RE = /^( {4,}|\t)/
 
 function buildSourceLines(source: string): SourceLine[] {
-  const lines: SourceLine[] = []
-  let start = 0
-  let index = 0
-  for (let i = 0; i < source.length; i++) {
-    if (source.charCodeAt(i) !== 10) continue
-    let contentEnd = i
-    if (contentEnd > start && source.charCodeAt(contentEnd - 1) === 13) contentEnd -= 1
-    lines.push(makeSourceLine(source, index, start, contentEnd, i + 1))
-    start = i + 1
-    index++
-  }
-  lines.push(makeSourceLine(source, index, start, source.length, source.length))
-  return lines
-}
-
-function makeSourceLine(source: string, index: number, start: number, contentEnd: number, end: number): SourceLine {
-  const text = source.slice(start, contentEnd)
-  const trimmed = text.trim()
-  let kind: SourceLine['kind'] = 'paragraph'
-  if (FENCE_RE.test(text)) kind = 'fence'
-  else if (BLOCKQUOTE_RE.test(text)) kind = 'blockquote'
-  else if (LIST_RE.test(text)) kind = 'list-item'
-  else if (INDENTED_CODE_RE.test(text)) kind = 'code'
-  return { index, text, start, end, contentEnd, blank: trimmed === '', kind }
+  return buildLineSpans(source).map(line => {
+    const { text } = line
+    let kind: SourceLine['kind'] = 'paragraph'
+    if (FENCE_RE.test(text)) kind = 'fence'
+    else if (BLOCKQUOTE_RE.test(text)) kind = 'blockquote'
+    else if (LIST_RE.test(text)) kind = 'list-item'
+    else if (INDENTED_CODE_RE.test(text)) kind = 'code'
+    return { ...line, kind }
+  })
 }
 
 /** One Markdown owning block (paragraph / list item / blockquote / code span). */
@@ -503,7 +489,7 @@ export function analyzeFigureStandaloneSourceBlocks(input: {
     }
     residual += source.slice(cursor, block.end)
     const summary = residual
-      .split('\n')
+      .split(/\r\n?|\n/)
       .map(stripContainerMarkers)
       .filter(t => t !== '')
       .join(' ')
@@ -669,20 +655,11 @@ interface RelativeToken {
 }
 
 function detectEol(source: string): string {
-  return source.includes('\r\n') ? '\r\n' : '\n'
+  return /\r\n?|\n/.exec(source)?.[0] ?? '\n'
 }
 
 function splitRelativeLines(raw: string): RelativeLine[] {
-  const out: RelativeLine[] = []
-  let start = 0
-  for (let i = 0; i <= raw.length; i++) {
-    if (i !== raw.length && raw.charCodeAt(i) !== 10) continue
-    let end = i
-    if (end > start && raw.charCodeAt(end - 1) === 13) end--
-    out.push({ text: raw.slice(start, end), start, end: i + 1 })
-    start = i + 1
-  }
-  return out
+  return buildLineSpans(raw)
 }
 
 function relativeTokensOf(block: FigureStandaloneSourceBlock): RelativeToken[] {
@@ -746,13 +723,13 @@ function splitTextByTokens(text: string, tokens: readonly RelativeToken[], eol: 
   let cursor = 0
   for (const token of tokens) {
     const before = text.slice(cursor, token.start)
-      .split('\n').map(stripContainerMarkers).filter(t => t !== '').join(' ')
+      .split(/\r\n?|\n/).map(stripContainerMarkers).filter(t => t !== '').join(' ')
     if (before !== '') parts.push(before)
     parts.push(text.slice(token.start, token.end))
     cursor = token.end
   }
   const tail = text.slice(cursor)
-    .split('\n').map(stripContainerMarkers).filter(t => t !== '').join(' ')
+    .split(/\r\n?|\n/).map(stripContainerMarkers).filter(t => t !== '').join(' ')
   if (tail !== '') parts.push(tail)
   return parts.join(eol + eol)
 }
@@ -991,7 +968,7 @@ export function buildStandaloneFigureBlockFix(source: string): StandaloneFigureB
  * table itself, so a table-hosted image is diagnostics-only.
  */
 export function isFigureBlockInTableSource(rawText: string): boolean {
-  return (rawText ?? '').split('\n').some(line => /^\s*\|.*\|\s*$/.test(line))
+  return (rawText ?? '').split(/\r\n?|\n/).some(line => /^\s*\|.*\|\s*$/.test(line))
 }
 
 /** Image-bearing lines of a block, in source order. */

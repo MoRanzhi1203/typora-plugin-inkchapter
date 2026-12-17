@@ -1,5 +1,5 @@
 /**
- * Image Path Codec — classify image source paths and decode them for display.
+ * Image Management Path Codec — classify and normalize image source paths.
  *
  * Purpose: Typora stores local image paths as percent-encoded URIs (e.g.
  * `ChatGPT%20Image%20%E5%B9%B4...`). The plugin must show a human-readable
@@ -99,6 +99,17 @@ export function safeDecodePathOnce(raw: string): { decoded: string; ok: boolean 
 export function buildImageDestination(decodedPath: string): string {
   if (/[\s()<>]/.test(decodedPath)) return `<${decodedPath}>`
   return decodedPath
+}
+
+/** The reference scanner can return an entire inline destination or only
+ * the text inside an existing pair of brackets. HTML attributes are URLs. */
+export function relocatedImageDestination(markdown: string, ref: {
+  syntax: string; destinationStart: number; destinationEnd: number
+}, relative: string): string {
+  const encoded = relative.replace(/[%#?]/g,c => encodeURIComponent(c))
+  if (ref.syntax === 'html-img') return encoded.replace(/[\s&'"<>]/g,c => c === "'" ? '%27' : encodeURIComponent(c))
+  const wrapped = markdown[ref.destinationStart-1] === '<' && markdown[ref.destinationEnd] === '>'
+  return wrapped ? encoded : buildImageDestination(encoded)
 }
 
 /**

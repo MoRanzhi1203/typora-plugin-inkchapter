@@ -13,6 +13,7 @@ import {
 export type RemoteFetchErrorCode =
   | 'INVALID_URL'
   | 'NETWORK_ERROR'
+  | 'CANCELLED'
   | 'HTTP_ERROR'
   | 'NOT_IMAGE'
   | 'TOO_LARGE'
@@ -40,7 +41,11 @@ export async function fetchRemoteImage(
   fetchImpl: FetchLike,
   rawUrl: string,
   maxBytes: number,
+  signal?: AbortSignal,
 ): Promise<RemoteFetchResult> {
+  if (signal?.aborted) {
+    return { ok: false, code: 'CANCELLED', message: 'Download cancelled' }
+  }
   const safety = validateRemoteImageUrl(rawUrl)
   if (!safety.ok || !safety.normalized) {
     return { ok: false, code: 'INVALID_URL', message: safety.reason ?? 'INVALID_URL' }
@@ -48,8 +53,11 @@ export async function fetchRemoteImage(
 
   let response: Response
   try {
-    response = await fetchImpl(safety.normalized, { redirect: 'follow' })
+    response = await fetchImpl(safety.normalized, { redirect: 'follow', signal })
   } catch (error) {
+    if (signal?.aborted || (error instanceof Error && error.name === 'AbortError')) {
+      return { ok: false, code: 'CANCELLED', message: 'Download cancelled' }
+    }
     return { ok: false, code: 'NETWORK_ERROR', message: error instanceof Error ? error.message : String(error) }
   }
   if (!response.ok) {
@@ -78,6 +86,9 @@ export async function fetchRemoteImage(
   try {
     buffer = await response.arrayBuffer()
   } catch (error) {
+    if (signal?.aborted || (error instanceof Error && error.name === 'AbortError')) {
+      return { ok: false, code: 'CANCELLED', message: 'Download cancelled' }
+    }
     return { ok: false, code: 'NETWORK_ERROR', message: error instanceof Error ? error.message : String(error) }
   }
   const bytes = new Uint8Array(buffer)

@@ -14,7 +14,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { computeOverlayGeometry, DocumentUtilityOverlayHost, UTILITY_ROOT_IDENTITY_ATTR } from './document-utility-overlay-host'
-import type { DocumentDiagnosticsProviders } from './document-diagnostics-authority'
+import { fakeProviders } from '../../test/fixtures/diagnostic-providers'
 import type { DocumentUtilitiesContext } from './document-utilities-context'
 
 const scss = readFileSync(resolve(process.cwd(), 'src/style.scss'), 'utf8')
@@ -34,19 +34,6 @@ function fakeContext(): DocumentUtilitiesContext {
   }
 }
 
-function fakeProviders(): DocumentDiagnosticsProviders {
-  return {
-    getFormulaVisibleTagTokens: () => [],
-    getFigureName: () => null,
-    getTableName: () => null,
-    getCodeName: () => null,
-    getCodeLanguage: () => null,
-    resolveImageLocalPath: () => ({ localPath: null }),
-    isLinkTargetMissing: () => false,
-    getHeadingIdentity: () => null,
-    parseLocalLinkTargets: () => [],
-  }
-}
 
 /** Create #write + scroll-container parent with a real (mocked) shell rect. */
 function makeShell(shellRect: { top: number; right: number; bottom: number; left: number; width: number; height: number }): { write: HTMLElement; shell: HTMLElement } {
@@ -124,11 +111,22 @@ describe('UI-VIS-3 unchanged geometry → NO_OP (no repeated style writes)', () 
 
 describe('UI-VIS-4 coalesced geometry sync (<=1 write per frame)', () => {
   it('10 resize notifications in one frame → one schedule + one write', () => {
+    const observed = new Set<Element>()
+    vi.stubGlobal('ResizeObserver', class {
+      observe(el: Element) { observed.add(el) }
+      disconnect() {}
+      unobserve() {}
+    })
     const captured: Array<() => void> = []
     vi.stubGlobal('requestAnimationFrame', ((cb: (() => void) | FrameRequestCallback) => { captured.push(cb as () => void); return 1 }) as unknown as typeof requestAnimationFrame)
     mountHost({ top: 100, right: 1400, bottom: 900, left: 250, width: 1150, height: 800 })
-    // Flush the mount-time sync.
-    captured.shift()?.()
+    // Run callbacks as frames: the shell subscription waits for the host's first layout.
+    const flushFrame = () => captured.splice(0).forEach(run => run())
+    const shell = document.getElementById('write')!.parentElement!
+    flushFrame()
+    expect(observed.has(shell)).toBe(false)
+    flushFrame()
+    expect(observed.has(shell)).toBe(true)
     const before = host!.getGeometryCounters()
     // 10 window resize notifications in the same frame.
     for (let i = 0; i < 10; i++) window.dispatchEvent(new Event('resize'))
@@ -136,8 +134,9 @@ describe('UI-VIS-4 coalesced geometry sync (<=1 write per frame)', () => {
     // Only ONE schedule captured for the burst (coalesced), and the frame
     // write has NOT happened yet (pending rAF).
     expect(after.scheduleCount - before.scheduleCount).toBe(1)
-    captured.shift()?.()
+    flushFrame()
     const final = host!.getGeometryCounters()
+    expect(final.executionCount - before.executionCount).toBe(1)
     // Geometry unchanged → burst applied as at most one NO_OP write.
     expect(final.writeCount - before.writeCount).toBeLessThanOrEqual(1)
   })
