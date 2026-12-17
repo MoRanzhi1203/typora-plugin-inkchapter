@@ -3,6 +3,7 @@ import { bindHostGuides } from '../infrastructure/host-guides'
 import { installHints } from '../utils/ui-interaction'
 import '../infrastructure/shared-chrome.scss'
 import { Plugin, SettingTab, type App, type PluginSettings } from '@typora-community-plugin/core'
+import { requireModuleHost } from '../core/module-version'
 import { ModuleRuntime, resolveModules, type ModuleScope, type ModuleSpec } from '../core/module-runtime'
 import { SETTINGS_SCHEMA_VERSION } from '../core/settings-schema'
 import { InkChapterPluginSettings } from '../settings/inkchapter-plugin-settings'
@@ -75,6 +76,8 @@ class ModulePage extends SettingTab {
 export function packagePlugin(catalog: ModuleSpec[], installed: string[], features: Record<string, PackageFeature>, abi: string) {
   return class extends Plugin<InkChapterSettings> {
     onload() {
+      const version = (File as unknown as { option?: { appVersion?: string } }).option?.appVersion
+      requireModuleHost(this.manifest, this.app.platform, version, this.app.coreVersion)
       const capabilities = new Set<string>()
       if (this.app.workspace && typeof document !== 'undefined') capabilities.add('workspace')
       if (typeof this.app.features?.markdownEditor?.on === 'function' && typeof this.app.commands?.register === 'function') capabilities.add('editor')
@@ -86,7 +89,7 @@ export function packagePlugin(catalog: ModuleSpec[], installed: string[], featur
       const cleanup = () => { home.dispose(); runtime.dispose(); prefs.dispose() }
       this.register(cleanup)
       try {
-        this.register(bindHostGuides((File as unknown as { option?: { appVersion?: string } }).option?.appVersion))
+        this.register(bindHostGuides(version))
         const hints = installHints()
         this.register(() => hints.dispose())
         this.register(this.app.workspace.on('active-leaf:change', hints.clear))

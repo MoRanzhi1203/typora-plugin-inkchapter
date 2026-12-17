@@ -27,6 +27,7 @@
  *
  * Pure: no DOM, no host state, no filesystem.
  */
+import { scanRows } from './diagnostic-scan-scope'
 import { sourceBlocks } from '../infrastructure/markdown-source-blocks'
 import type { DiagnosticLocation, DocumentDiagnostic } from './diagnostics-types'
 
@@ -78,6 +79,10 @@ interface LineSpan {
 }
 
 export function buildLineSpans(markdown: string): LineSpan[] {
+  return scanRows(markdown, parseLineSpans)
+}
+
+function parseLineSpans(markdown: string): LineSpan[] {
   const lines: LineSpan[] = []
   let start = 0
   let index = 0
@@ -205,6 +210,10 @@ function computeInlineCodeRanges(
  * resource scanner uses.
  */
 export function computeMarkdownLiteralRanges(markdown: string): MarkdownLiteralRange[] {
+  return scanRows(markdown, parseLiteralRanges)
+}
+
+function parseLiteralRanges(markdown: string): MarkdownLiteralRange[] {
   if (!markdown) return []
   const lines = buildLineSpans(markdown)
   const protectedBlocks = protectedBlockRanges(lines)

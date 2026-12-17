@@ -819,7 +819,7 @@ export function matchHeadingsToOutline(
         // Typora can restore the glyph in the sidebar before MathJax has drawn
         // it in the heading. This is never a match, even with a valid cid.
         const pending = title && depth === level && Array.from(heading.querySelectorAll(
-          '[md-inline="inline_math"] .md-math-tex',
+          '[md-inline="inline_math"] :is(.md-math-tex, .md-inline-math-container)',
         )).some(math => math.querySelector('script[type="math/tex"]')?.textContent?.trim()
           && !math.querySelector('mjx-container, .MathJax'))
         if (pending) traceEntry(bi, 'id', 'WAITING_MATH', oi, depth)

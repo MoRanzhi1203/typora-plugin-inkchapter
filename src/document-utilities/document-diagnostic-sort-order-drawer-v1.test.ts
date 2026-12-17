@@ -187,6 +187,31 @@ const rows = (): HTMLElement[] =>
   Array.from(document.querySelectorAll<HTMLElement>('.inkchapter-doc-drawer__item[data-diagnostic-id]'))
 const rowIds = (): string[] => rows().map(el => el.getAttribute('data-diagnostic-id') ?? '')
 
+it('keeps keyboard focus on the changed drawer control without taking it from the editor', async () => {
+  host = await openWith(sortScenario())
+  const select = (key: string) => document.querySelector<HTMLSelectElement>('.inkchapter-doc-drawer__' + key + '-select')!
+  for (const key of ['sort', 'type']) {
+    const before = select(key)
+    before.focus()
+    before.selectedIndex = 1
+    const value = before.value
+    before.dispatchEvent(new Event('change', { bubbles: true }))
+    expect(document.activeElement === select(key)).toBe(true)
+    expect(select(key).value).toBe(value)
+  }
+  for (const selector of ['[data-group-toggle]', 'button[data-filter=warning]']) {
+    const button = document.querySelector<HTMLButtonElement>(selector)!
+    button.focus()
+    button.click()
+    expect(document.activeElement === document.querySelector(selector)).toBe(true)
+  }
+  const editor = document.getElementById('write')!
+  editor.tabIndex = -1
+  editor.focus()
+  document.querySelector<HTMLButtonElement>('[data-group-toggle]')!.click()
+  expect(document.activeElement === editor).toBe(true)
+})
+
 it('routes a duplicate heading marker to its own member and reveals it before locate captures the viewport', async () => {
   host = await openWith([{
     ...sortScenario()[2], id: 'dup', code: 'HEADING_DUPLICATE_TEXT',

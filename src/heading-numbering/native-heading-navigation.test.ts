@@ -52,6 +52,23 @@ describe('Typora native heading references', () => {
     controller.sync([{ element: heading, label: '2.1' }])
     expect(link.textContent).toBe('均值 sigma')
   })
+  it('binds the restored inline math container without the transient md-math-tex class', () => {
+    const { heading, label, match } = setup()
+    const box = heading.querySelector('.md-math-tex')!
+    box.className = 'md-inline-math-container'
+    const original = heading.outerHTML
+    const link = document.querySelector('.md-toc-inner')!
+    link.innerHTML = '均值 <mjx-container class="MathJax"></mjx-container><script type="math/tex">mu</script>'
+    controller.sync([{ element: heading, label: '2.1' }])
+    expect(link.textContent).toBe('2.1 均值 mu')
+    label.textContent = '均值 μ'
+    expect(match()).toEqual([{ element: label, label: '2.1', method: 'id' }])
+    expect(heading.outerHTML).toBe(original)
+    box.querySelector('mjx-container')!.remove()
+    controller.sync([{ element: heading, label: '2.1' }])
+    expect(link.querySelector('.inkchapter-toc-number')).toBeNull()
+    expect(match()).toEqual([])
+  })
   it('does not fall back by index for stale text, recycled references or duplicate cids', () => {
     const { heading, label, match } = setup()
     label.textContent = '旧标题'

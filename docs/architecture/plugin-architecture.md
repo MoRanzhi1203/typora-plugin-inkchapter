@@ -4,6 +4,14 @@
 
 ## 1. 运行形态
 
+### 版本与诊断生命周期
+
+安装管理器在计算计划前检查包及每个已装模块的版本，模块入口在注册服务、命令和宿主提示前检查平台、Typora 和框架最低版本。共用 core/module-version 的数值比较；同一版本按 alpha、beta、rc、正式版排序，未知格式不尝试降级。实际运行版本取自宿主，不由开发依赖推断。
+
+诊断重算在同步调用内开启 diagnostic-scan-scope。仅对不小于 4096 字符的完全相同输入，按扫描函数复用平面行副本；最多四个扫描器，每组至多 8192 行。嵌套单独建表，异常和正常返回均释放。不得缓存诊断结论、对象归属或事务许可，也不得将带可变子对象的结果直接接入。文档状态方块不请求图片摘要；面板打开后按当前文档读取。
+
+性能复核须记录候选、配置、文稿哈希、窗口与缩放，分别报告窗口出现、首个标题观测、输入至下一帧、切稿绘制、进程树私有内存和卸载后残留。带观察器的框架、原生无探针及内部计时构建分开记录；嵌套时间不可相加，单次结果不作提速承诺。
+
 ### 模块组合（开发分支）
 
 在核心与目录之外，可选 formula 和 code-fold，例如 `pnpm run build:modules formula code-fold`。公式使用现有结构快照及 formula-snapshot-plan，复用正文公式适配器、用户标签识别和式号样式。独立包不加载通用图表题注控制器。代码块与图片的交互分别由 code-fence-toolbar 和 image-toolbar 持有，完整包由原控制器统一调度；纯文本复制与图片栅格化分别按消费者引入。完整样式按原级联顺序组合。
@@ -138,8 +146,8 @@ docs/diagnostics/DOCUMENT-DIAGNOSTICS-VNEXT-GAP-LEDGER.md §1）。
 沿用 6fc799b 的 UI-01—54 编号，按触发入口计数，不按 DOM、提示文案或测试用例计数。M01—M13 为历史分组。路径相对 src。A 为墨章，框架 B 为自注册项，宿主 B 为 Typora 注入项，宿主 C 与系统 C 保留原事件及决定权。归属按原始入口，治理按当前实现。标题、类型与触发列一起表示具体界面。UI-23 由生产 drawer 注入。
 
 - 共 60 类：墨章 41、框架 4、Typora 14、系统 1；统一 30（含历史合并及迁移）、有限样式适配 4、保留 26。本轮未删除独立入口（重复实现移除 0），提取公共样式不算移除。UI-48 与 UI-57 同容器，前者是阶段动画，后者有独立操作。
-- 8 PASS、28 PARTIAL、5 BLOCKED、19 未覆盖。按行内具体交互判定，不是模块或发布签收。37 类有直接宿主证据（本轮 18，另 19 仅历史），其中包括宿主中的受控注入及仅见过部分状态；另 1 类只有结构测试，22 类未列直接证据。未单测不是通过。没有独立旧截图时 B 只表示 9be8396 的本行源码基线，不能推断视觉。— 表示未取得该项直接证据。
-- 证据相对 artifacts：S/ 为 n04-sync-J020Br/ui-名称-dom.json 或同目录截图；U/ 为 ui-host-0uDjIh/ui-名称-dom.json 或该目录同名 PNG；F 为该目录 delivery.json 所指的原生导出和 formats.json 只读对照。N/ 为 modular-T5JQZt/名称-dom.json 或同名 JSON。H/ 为唯一台账 UI13 的 hp-content-fold-ux-c-dQVIWQ 同名截图；image-end、overlap、history-diff 分别对应 vTtfl6、lOe9jN、d6tu0y，其他 H 短名按台账同名夹具（repair、diagnostic、image-ui、image-ime、copy、png-guard）查。T 为 infrastructure/host-guides.test.ts。† 表示注入；Night 为宿主样式加载，非永久改主题。每项限制与操作同列。
+- 10 PASS、29 PARTIAL、5 BLOCKED、16 未覆盖。按行内具体交互判定，不是模块或发布签收。40 类有直接宿主证据（含历史、受控注入和部分状态），另 1 类只有结构测试，19 类未列直接证据。未单测不是通过。没有独立旧截图时 B 只表示 9be8396 的本行源码基线，不能推断视觉。— 表示未取得该项直接证据。
+- 证据相对 artifacts：P/ 为 n13-host-UoSMgI/ui-scope3-n13-名称-dom.json 或该目录同名 PNG；S/ 为 n04-sync-J020Br/ui-名称-dom.json 或同目录截图；U/ 为 ui-host-0uDjIh/ui-名称-dom.json 或该目录同名 PNG；F 为该目录 delivery.json 所指的原生导出和 formats.json 只读对照。N/ 为 modular-T5JQZt/名称-dom.json 或同名 JSON。H/ 为唯一台账 UI13 的 hp-content-fold-ux-c-dQVIWQ 同名截图；image-end、overlap、history-diff 分别对应 vTtfl6、lOe9jN、d6tu0y，其他 H 短名按台账同名夹具（repair、diagnostic、image-ui、image-ime、copy、png-guard）查。T 为 infrastructure/host-guides.test.ts。† 表示注入；Night 为宿主样式加载，非永久改主题。每项限制与操作同列。
 
 |入口|分域|归属|类型|原始文件/适配|触发|风险|形态或问题|生命周期|治理|核验点|修复前|修复后/复用|交互结果与限制|主题/DPI|状态|
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -165,14 +173,14 @@ docs/diagnostics/DOCUMENT-DIAGNOSTICS-VNEXT-GAP-LEDGER.md §1）。
 |UI-20|M05|A|Dialog|`heading-numbering/typography-control.ts`|文档排版|普通|原生 HTML dialog|应用/关闭|统一|键盘|B|S/scope-final、typography.png|重复命令单实例、Esc 释放；未应用排版|浅125|PARTIAL|
 |UI-21|M06|A|Panel|`document-utilities/document-hub-controller.ts`|检测中心|警告|360px 展开|展开/收起|统一|定位|B|H/hub|中心开关与侧栏恢复|未单测|PARTIAL|
 |UI-22|M06|A|Badge|`document-utilities/document-status-indicator.ts`|检测/锁定|警告|状态方块|事件刷新|保留|未检查|U/before-guide|U/layout|原生引导及状态命中分离|浅100/125、深150|PASS|
-|UI-23|M06|A|Popover|`document-utilities/document-utility-overlay-host.ts`|排序/筛选|普通|面板内 select|选择/重绘|保留|键盘|B|—|缺筛选键盘验证|未单测|未覆盖|
+|UI-23|M06|A|Popover|`document-utilities/document-utility-overlay-host.ts`|排序/筛选|普通|面板内 select|选择/重绘|保留|键盘|B|P/panel、focus、focus-group|排序↓、Tab、类型↓、分组空格、警告回车，重绘保持焦点；Esc 收起|浅125窄|PASS|
 |UI-24|M06|A|Workspace|`document-utilities/document-diagnostic-fix-panel.ts`|修复预览|安全|面板内预览|重新预检/关闭|保留|过期|B|N/repair-ok-refresh|预检、过期拒绝及撤销|未单测|PARTIAL|
 |UI-25|M06|A|Inline Feedback|`document-utilities/document-diagnostic-blank-marker-v1.ts`|空行|警告|渲染左侧|刷新/释放|保留|行数|B|H/repair|空行修复历史；未逐主题|未单测|PARTIAL|
 |UI-26|M06|A|Inline Feedback|`document-utilities/document-diagnostic-document-end-newline-marker-v1.ts`|文末|警告|文末标记|刷新/释放|保留|换行|B|—|缺文末标记视觉|未单测|未覆盖|
 |UI-27|M06|A|Inline Feedback|`document-utilities/document-diagnostic-locate-frame.ts`|定位|普通|目标框|定位/超时|保留|滚动|B|H/diagnostic|历史定位和替换拒绝|未单测|PARTIAL|
 |UI-28|M07|A|Panel|`settings/image-management-setting-tab.ts`|图库与图床设置|安全|长表单|显示/隐藏|统一|认证|B|H/image-setup†|设置显示，认证仅注入|未单测|PARTIAL|
 |UI-29|M07|A|Panel|`image-management/document-image-list.ts`|图片列表|普通|行操作|重绘/关闭|统一|图片中心|B|H/image-end|末行滚动和回收历史|未单测|PARTIAL|
-|UI-30|M07|A|Panel|`document-utilities/document-hub-controller.ts`|文档图片|普通|面板分页|切页/关闭|统一|窄窗|B|—|缺分页末页验收|未单测|未覆盖|
+|UI-30|M07|A|Panel|`document-utilities/document-hub-controller.ts`|文档图片|普通|面板滚动列表|切页/关闭|统一|窄窗|B|P/panel、image-last|658px 显示第 35 条及操作区，横向溢出 0，切检测移除列表；独立图库分页另计|浅125窄|PASS|
 |UI-31|M07|宿主B|Menu|`image-management/image-context-menu-download.ts`|右键下载|普通|注入菜单|卸载|保留|原菜单|B|—|缺真实下载授权|未单测|BLOCKED|
 |UI-32|M07|A|Popover|`document-utilities/image-edit-surface.ts`|宽度/图名|普通|紧凑工具|失焦/切稿|保留|拖动|B|H/image-ime、N/image-edit-solo|历史宽度与 IME，宿主保留|浅100、深窄 H|PARTIAL|
 |UI-33|M07|A|Menu|`document-utilities/image-toolbar.ts`|图片操作|普通|锚点菜单|点外/换稿|保留|定位|B|H/image-ui|历史更多与原生编辑|浅100、深窄 H|PARTIAL|
@@ -182,7 +190,7 @@ docs/diagnostics/DOCUMENT-DIAGNOSTICS-VNEXT-GAP-LEDGER.md §1）。
 |UI-37|M08|宿主C|Native Dialog|`main.ts`|批量转换/磁盘及联网授权|安全|同步确认|调用/返回|保留|拒绝|B|—|未自动批准批量和联网|未单测|BLOCKED|
 |UI-38|M08|A|Progress|`main.ts`|上传下载与转换|错误|延迟任务|任务/终态|统一|延迟取消|B|—|外部上传下载未授权|未单测|BLOCKED|
 |UI-39|M09|A|Panel|`document-utilities/document-hub-controller.ts`|文档锁定|安全|面板分页|状态刷新|统一|拒写|B|N/nav-history|拒写与解除已有证据|未单测|PARTIAL|
-|UI-40|M09|A|Tooltip|`document-utilities/document-hub-controller.ts`|锁定和检测入口|普通|title|离开/卸载|统一|焦点|B|—|未逐个焦点测试|未单测|未覆盖|
+|UI-40|M09|A|Tooltip|`document-utilities/document-hub-controller.ts`|锁定和检测入口|普通|title|离开/卸载|统一|焦点|B|P/panel、focus、diagnostics-narrow|状态、重新检测聚焦显示提示，End 到锁定、Home 返回、Esc 收起；未操作锁定确认|浅125窄|PARTIAL|
 |UI-41|M10|A|Workspace|`document-utilities/document-recovery-view.ts`|版本核对|安全|分页比较|主动打开/过期|保留|过期拒绝|B|H/history-diff|主动比较单例、过期拒绝|未单测|PARTIAL|
 |UI-42|M10|宿主C|Native Dialog|`document-utilities/document-recovery-view.ts`|恢复/导出/清理|安全|原生确认|返回后核验|保留|拒绝|B|—|未自动确认恢复清理|未单测|未覆盖|
 |UI-43|M10|宿主C|Native Dialog|`document-utilities/document-protection-interaction.ts`|保存确认|安全|不可接管|焦点/复核|保留|人工分支|B|H/overlap|保存框出现，按钮分支待人工|未单测|BLOCKED|

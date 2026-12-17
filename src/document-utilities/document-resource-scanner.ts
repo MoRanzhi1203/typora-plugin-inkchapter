@@ -27,6 +27,7 @@ export type ResourceKind = 'image' | 'link'
  * (inline code spans, fenced code blocks, indented code) are resolved FIRST and
  * every token that INTERSECTS such a region is excluded from the candidate set.
  */
+import { scanRows } from './diagnostic-scan-scope'
 import { computeMarkdownLiteralRanges, isSourceRangeLiteral } from './document-markdown-literal-exclusion-v1'
 
 /** V5.12-R8 §4 — resource classification (remote/data must never be "local missing"). */
@@ -171,6 +172,10 @@ interface ScannedReference extends ReferenceSpan {
  * full token span + destination span, in ABSOLUTE document offsets.
  */
 function scanMarkdownReferences(markdown: string): ScannedReference[] {
+  return scanRows(markdown, parseReferences)
+}
+
+function parseReferences(markdown: string): ScannedReference[] {
   const out: ScannedReference[] = []
   if (!markdown) return out
   // §3/§12/§13 — the ONE literal exclusion authority. A token that OVERLAPS a

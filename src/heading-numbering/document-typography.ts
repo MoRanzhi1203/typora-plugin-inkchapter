@@ -106,6 +106,10 @@ export function documentCss(t: Typography, root:string, title:boolean, editing=f
     (editing ? '' : `${root} > :is(.inkchapter-source-caption,.inkchapter-caption){font-size:10.5pt!important;line-height:1!important}
      ${root} > :is(.inkchapter-source-caption-figure,.inkchapter-caption-figure){margin-block:4.5pt 12pt!important}
      ${root} > :is(.inkchapter-source-caption-table,.inkchapter-source-caption-code,.inkchapter-caption-table,.inkchapter-caption-code){margin-block:12pt 4.5pt!important}` +
+    // At a page edge Chromium can paint the ascenders of a single-spaced CJK
+    // caption on the preceding sheet. Keep part of its existing gap inside
+    // the caption box; the code itself must remain free to span pages.
+    `@media print{${root} [data-code-group] > p[role=caption]{padding-top:1.5pt;margin-top:${s.code.before-1.5}pt}}` +
     rule('.md-toc-item',s.toc) + rule('.footnotes',s.note) +
     rule('[data-document-role=abstract-heading]',s.abstract) +
     rule('[data-document-role=keywords]',s.keywords) +

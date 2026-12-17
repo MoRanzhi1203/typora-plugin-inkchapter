@@ -1,3 +1,4 @@
+import { withinDiagnosticScan } from './diagnostic-scan-scope'
 import { DiagnosticRuleRegistry } from './diagnostic-rule-registry'
 /**
  * Phase 7R.3.11 — Document Diagnostics Authority (event-driven).
@@ -383,6 +384,10 @@ export class DocumentDiagnosticsAuthority {
   /** Recompute from current authorities. Event-driven only. */
   recompute(reason: string = 'AUTO'): void {
     if (this.disposed) return
+    withinDiagnosticScan(() => this.recomputeCurrent(reason))
+  }
+
+  private recomputeCurrent(reason: string): void {
     // P0 — a tab switch updates `activeFile` and the global editor buffer in
     // separate tasks. Publishing now would attach the OTHER document's Markdown
     // to this tab (wrong diagnostics, wrong numbering snapshot). Pause instead;

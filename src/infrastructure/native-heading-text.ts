@@ -8,9 +8,10 @@ export function nativeHeadingText(heading: Element, surface: 'outline' | 'toc' |
     if (!(node instanceof Element)) return ''
     if (surface === 'source' && node.matches('mjx-container, .MathJax')) return ''
     if (surface !== 'source' && node.matches('[md-inline="inline_math"]')) {
-      const part = node.querySelector(surface === 'outline'
-        ? '.md-math-tex script[type="math/tex"]'
-        : '.md-math-tex mjx-container, .md-math-tex .MathJax')
+      // Tab restoration can remove md-math-tex while retaining the native
+      // inline container. Do not accept arbitrary scripts or stale glyph text.
+      const box = node.querySelector('.md-math-tex, .md-inline-math-container')
+      const part = box?.querySelector(surface === 'outline' ? 'script[type="math/tex"]' : 'mjx-container, .MathJax')
       // An unfinished MathJax redraw is not proof of a match.
       return part?.textContent || null
     }

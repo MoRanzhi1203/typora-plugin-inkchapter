@@ -46,8 +46,10 @@ class Manager:
         pane.pack(fill='both', expand=True)
         pane.columnconfigure(0, weight=1)
         pane.rowconfigure(3, weight=1)
-        self.location = ttk.Label(pane, text='选择文档库中的 .typora 文件夹', anchor='w', width=1)
-        self.location.grid(row=0, column=0, sticky='ew')
+        self.location_text = tk.StringVar(root, value='选择文档库中的 .typora 文件夹')
+        self.location = ttk.Entry(pane, textvariable=self.location_text, state='readonly', width=1)
+        self.location.grid(row=0, column=0, sticky='ew', padx=(0, px(8)))
+        self.location.bind('<Configure>', lambda _: self.location.xview_moveto(1))
         self.browse = ttk.Button(pane, text='选择文档库…', command=self.choose)
         self.browse.grid(row=0, column=1, sticky='e')
         self.version = ttk.Label(pane, text='仅更换墨章程序资源。文稿、图库、设置和恢复快照保留。')
@@ -111,6 +113,8 @@ class Manager:
                 completed(future.result())
             except (OSError, RuntimeError, KeyError, ValueError) as error:
                 self.review = None
+                if self.state:
+                    self.draw()
                 self.message.configure(text='未完成：' + str(error))
             self.controls()
         poll()
@@ -124,12 +128,15 @@ class Manager:
         config = folder if folder.name == '.typora' else folder / '.typora'
         self.review = self.state = None
         self.table.delete(*self.table.get_children())
-        self.location.configure(text=str(config))
+        self.location_text.set(str(config))
+        self.location.xview_moveto(1)
+        self.version.configure(text='仅更换墨章程序资源。文稿、图库、设置和恢复快照保留。')
         self.info.configure(text='点击第一列或按空格选择，必要依赖将自动补齐。')
         self.call({'action':'open','config':str(config)}, self.opened)
 
     def opened(self, state):
         self.state = state
+        self.location.xview_moveto(1)
         self.details = {item['id']: item for item in state['catalog']}
         self.names = {k:v['name'] for k,v in self.details.items()}
         manifest = state['manifest']
@@ -216,6 +223,9 @@ class Manager:
     def installed(self, result):
         self.state = self.review = None
         self.table.delete(*self.table.get_children())
+        if result['backup']:
+            self.location_text.set(result['backup'])
+            self.location.xview_moveto(1)
         self.info.configure(text='已安装：核心' + ('、' + self.names_for(result['ids']) if result['ids'] else ''))
         hint = '请重新启动 Typora。' if result['enabled'] else '请启动 Typora，在社区插件中启用墨章。'
         backup = '\n原程序备份：' + result['backup'] if result['backup'] else ''

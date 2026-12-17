@@ -134,6 +134,14 @@ try {
   await writeFile(untouched, before)
   const swapped = await applyReviewedBuild(state, preview, heading, isolated)
   await inspectPackage(swapped.backup, core.digest)
+  // Simulate a newer independently versioned consumer. Its dependency and all program bytes still match.
+  const receipt = path.join(base.target, 'installation.json')
+  const original = await readFile(receipt), newer = JSON.parse(original)
+  newer.modules.find(m => m.id === 'headings').version = '2.0.0'
+  await writeFile(receipt, JSON.stringify(newer))
+  await assert.rejects(open(), /版本较新/)
+  assert.deepEqual(JSON.parse(await readFile(receipt)), newer)
+  await writeFile(receipt, original)
   const updated = await open()
   assert.deepEqual(updated.requested, ['headings'])
   assert.deepEqual(updated.installed.map(m => m.id), ['source-safety', 'headings'])

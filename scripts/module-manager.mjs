@@ -5,6 +5,7 @@ import { lstat, readFile, readdir, realpath } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import { meetsVersion } from '../src/core/module-version.ts'
 import { resolveModules } from '../src/core/module-runtime.ts'
 import { SETTINGS_SCHEMA_VERSION } from '../src/core/settings-schema.ts'
 import { inspectPackage, installSelection } from './module-installation.mjs'
@@ -63,9 +64,14 @@ async function snapshot(config) {
     // Pin the existing program solely for drift detection and rollback. It is never a source of new code.
     previous = (await jsonFile(receipt)).hash
     const { index } = await inspectPackage(target, previous)
+    if (!meetsVersion(manifest.version, index.version)) throw Error('已安装的墨章版本较新或无法识别，请使用匹配的安装管理器。')
     installed = index.modules.map(({ id, version }) => ({ id, version }))
     requested = index.requested ?? installed.map(m => m.id)
-    if (installed.some(m => !catalog.some(item => m.id === item.id))) throw Error('现有安装含此版本未识别的模块，请使用对应版本更新。')
+    for (const item of installed) {
+      const next = catalog.find(m => m.id === item.id)
+      if (!next) throw Error('现有安装含此版本未识别的模块，请使用对应版本更新。')
+      if (!meetsVersion(next.version, item.version)) throw Error(next.name + '已安装版本较新或无法识别，已停止更新。')
+    }
   }
   const revision = digest({ config, previous, registry: registry.hash, settings, manifest, catalog })
   return { config, previous, installed, requested, revision, settings, enabled: registry.data[manifest.id] === true }

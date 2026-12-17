@@ -234,13 +234,14 @@ describe('P0 navigator visibility — short documents hide, long documents show'
     h.dispose()
   })
 
-  it('keeps the navigator unaffected by hub/status failures', () => {
+  it('defers image work until open and keeps the navigator unaffected by hub failures', () => {
+    const summary = vi.fn(() => { throw new Error('image summary failure') })
     const h = new DocumentUtilityOverlayHost({
       ctx: makeContext(() => activeWs),
       providers: fakeProviders(),
       onBindDocument: () => {},
       documentHub: {
-        getImageSummary: () => { throw new Error('image summary failure') },
+        getImageSummary: summary,
         uploadAll: () => {},
         downloadAll: () => {},
         checkDualLink: () => {},
@@ -251,6 +252,13 @@ describe('P0 navigator visibility — short documents hide, long documents show'
     setDoc('/vault/long.md', 'doc:long', LONG_MD, true)
     h.bindDocument()
     expect(isVisible()).toBe(true)
-    h.dispose()
+    try {
+      expect(summary).not.toHaveBeenCalled()
+      vi.useFakeTimers()
+      document.querySelector<HTMLButtonElement>('.inkchapter-doc-status')!.click()
+      vi.advanceTimersByTime(300)
+      expect(summary).toHaveBeenCalled()
+      expect(isVisible()).toBe(true)
+    } finally { h.dispose(); vi.useRealTimers() }
   })
 })

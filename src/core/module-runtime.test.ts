@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest'
+import { meetsVersion, requireModuleHost } from './module-version'
 import { ModuleRuntime, resolveModules, type ModuleSpec } from './module-runtime'
 
 const mod = (id: string, required: Record<string,string> = {}): ModuleSpec => ({
@@ -7,6 +8,20 @@ const mod = (id: string, required: Record<string,string> = {}): ModuleSpec => ({
 })
 const base = mod('base'), left = mod('left', { base: '1' }), right = mod('right', { base: '1' })
 const plan = (catalog: ModuleSpec[], ids = ['left']) => resolveModules(catalog, ids, '1', new Set())
+
+it('refuses incompatible runtime versions before resolving any installed business', () => {
+  const manifest = { platforms: ['win32'], minAppVersion: '1.6.0', minCoreVersion: '2.9.0' }
+  const check = (typora: unknown, core: string, os = 'win32') => requireModuleHost(manifest, os, typora, core)
+  expect(() => check('1.6.7', '2.10.0')).not.toThrow()
+  expect(() => check('1.6.0', '2.9.0')).not.toThrow()
+  expect(() => check('1.5.99', '2.10.0')).toThrow(/Typora/)
+  expect(() => check(undefined, '2.10.0')).toThrow(/Typora/)
+  expect(() => check('1.6.7', '2.9.0-rc.1')).toThrow(/框架/)
+  expect(() => check('1.6.7', '2.9.0', 'darwin')).toThrow(/平台/)
+  expect(meetsVersion('0.1.0-alpha.1', '0.1.0')).toBe(false)
+  expect(meetsVersion('0.1.0-alpha.11', '0.1.0-alpha.2')).toBe(true)
+  expect(meetsVersion('1.0.0', '1.0.0-unknown')).toBe(false)
+})
 
 it('computes a shared dependency only once and never pulls optional consumers', () => {
   const all = [base, { ...left, optional: ['right'] }, right, mod('both', { left: '1', right: '1' })]

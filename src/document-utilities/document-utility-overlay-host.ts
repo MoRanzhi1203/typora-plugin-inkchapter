@@ -21732,7 +21732,7 @@ export class DocumentUtilityOverlayHost {
         this.ensureTabStructureObserver()
         this.scrollNav?.bind()
         this.bindLocateFrameEditorScroll()
-        this.diagnostics.rebind()
+        // The authoritative recompute below already reads the new binding.
         // §22 — a real document switch resets the Drawer viewport baseline: the
         // previous document's Drawer scroll state must never be applied to the new
         // document (the new document legitimately starts from its own top).
@@ -24083,7 +24083,9 @@ export class DocumentUtilityOverlayHost {
       hintCount: noDoc ? 0 : projection.hintCount,
     }
     const view = buildDocumentStatusView(facts, locked)
-    const image = this.opts.documentHub?.getImageSummary?.() ?? null
+    // Opening triggers onOpen after isOpen becomes true. The status square
+    // never consumes the asset summary or its asynchronous index refresh.
+    const image = hub.isOpen() && !noDoc ? this.opts.documentHub?.getImageSummary?.() ?? null : null
     const model = buildDocumentHubModel({
       documentPath,
       saved: documentPath != null,
@@ -25897,8 +25899,20 @@ export class DocumentUtilityOverlayHost {
     const viewportBefore = this.captureDrawerViewport()
     this.pendingDrawerViewportCapture = viewportBefore
     this.drawerStructuralRenderSinceClick = true
+    // These two strips replace their children. Restore only the previously
+    // focused control, synchronously, and never override a new focus owner.
+    const focused = document.activeElement
+    const filter = focused && this.drawerFiltersEl?.contains(focused) ? focused.getAttribute('data-filter') : null
+    const order = focused && this.drawerViewOrderEl?.contains(focused)
+      ? ['[data-sort]', '[data-type]', '[data-group-toggle]'].find(selector => focused.matches(selector)) : null
     this.renderDrawerFilterTabs(snapshot, documentDiagnostics.length > 0)
     this.renderDrawerViewOrderControls(snapshot, documentDiagnostics.length > 0)
+    if ((filter || order) && !focused?.isConnected && document.activeElement === document.body) {
+      const control = order ? this.drawerViewOrderEl?.querySelector<HTMLElement>(order)
+        : Array.from(this.drawerFiltersEl?.querySelectorAll<HTMLButtonElement>('button[data-filter]') ?? [])
+          .find(button => button.dataset.filter === filter)
+      control?.focus({ preventScroll: true })
+    }
     this.drawerListEl.replaceChildren()
     this.drawerRowMountGeneration++
     if (documentDiagnostics.length === 0) {

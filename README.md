@@ -10,6 +10,8 @@
 | 用户级加载路径 | `%APPDATA%\Typora\plugins\plugins\ranzhi.inkchapter` |
 | Vault 级加载路径 | `<vault>/.typora/plugins/dist/` |
 
+开发分支可在 Windows 上用 `pnpm run manage:modules` 打开本地模块安装管理器。选择安装范围及更换版本前请阅读[模块安装、兼容与回退](docs/operations/build-and-deploy.md)。当前可组合模块与完整包的覆盖范围不同。
+
 ## 主要功能
 
 ### 标题编号

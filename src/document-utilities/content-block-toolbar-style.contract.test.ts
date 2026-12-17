@@ -6,6 +6,8 @@ import { readFileSync } from 'fs'
 import { resolve } from 'path'
 
 const scss = readFileSync(resolve(process.cwd(), 'src/style.scss'), 'utf8')
+  .replace("@import './heading-numbering/caption-code';", () =>
+    readFileSync(resolve(process.cwd(), 'src/heading-numbering/caption-code.scss'), 'utf8'))
   .replace(/@import '\.\/document-utilities\/(toolbar-controls|toolbar-motion|code-fence-toolbar|image-toolbar)';/g, (_, name) =>
     readFileSync(resolve(process.cwd(), 'src/document-utilities', name + '.scss'), 'utf8'))
 
@@ -167,7 +169,9 @@ describe('CONTENT-TOOLBAR-STYLE V3 folded preview', () => {
     )
     expect(below).toContain('top: 100%')
     expect(below).toContain('bottom: auto')
-    expect(scss).toContain("#write pre.md-fences[data-inkchapter-caption='true']::before")
+    const above = ruleBody("#write pre.md-fences[data-inkchapter-caption='true']::before {")
+    expect(above).toContain('content: attr(data-inkchapter-caption-label)')
+    expect(above).toContain('bottom: 100%')
   })
 
   it('never authors a global .md-fences rule (code typography stays untouched)', () => {
