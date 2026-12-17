@@ -4,6 +4,7 @@ import path from 'node:path'
 import os from 'node:os'
 import { buildSelection } from './build-modules.mjs'
 import { installSelection, inspectPackage } from './module-installation.mjs'
+import { manage, applyReviewedBuild } from './module-manager.mjs'
 
 const core = await buildSelection([])
 const nav = await buildSelection(['navigation'])
@@ -88,10 +89,13 @@ for (const bundle of [nav,heading,both]) {
 }
 assert.ok(nav.inputs.includes('src/navigation/toc-numbering-controller.ts'))
 const tmp = await realpath(os.tmpdir())
-const config = await mkdtemp(path.join(tmp, 'ic-verify-'))
+const sandbox = await mkdtemp(path.join(tmp, 'ic-verify-'))
+const config = path.join(sandbox, '.typora')
 const untouched = path.join(config, 'data', 'ranzhi.inkchapter.json')
 try {
+  await mkdir(config)
   await mkdir(path.join(config, 'plugins'))
+  await writeFile(path.join(config, 'plugins.json'), '{}')
   await mkdir(path.dirname(untouched))
   await writeFile(untouched, '{"version":11,"settings":{"custom":true}}')
   const before = await readFile(untouched)
@@ -111,10 +115,47 @@ try {
   await inspectPackage(next.target, nav.digest)
   const restored = await installSelection({ config, source: next.previous, digest: core.digest, previous: nav.digest })
   await inspectPackage(restored.target, core.digest)
+  const open = () => manage({ action: 'open', config })
+  const state = await open()
+  const query = { action: 'review', config, revision: state.revision, selected: ['headings'] }
+  const preview = await manage(query)
+  assert.deepEqual(preview.automatic, ['source-safety'])
+  await assert.rejects(manage({ ...query, selected: ['headings', 'headings'] }), /重复/)
+  await assert.rejects(manage({ ...query, action: 'apply', selected: [], token: preview.token }), /选择已更改/)
+  await assert.rejects(manage({ ...query, selected: ['missing'] }), /Missing module/)
+  const isolated = async dir => {
+    assert.equal(await realpath(dir), config)
+    assert.equal(path.dirname(config), sandbox)
+  }
+  await assert.rejects(applyReviewedBuild(state, preview, nav, isolated), /与预览不一致/)
+  await writeFile(untouched, '{"version":999,"settings":{}}')
+  await assert.rejects(applyReviewedBuild(state, preview, heading, isolated), /不兼容/)
+  await inspectPackage(restored.target, core.digest)
+  await writeFile(untouched, before)
+  const swapped = await applyReviewedBuild(state, preview, heading, isolated)
+  await inspectPackage(swapped.backup, core.digest)
+  const updated = await open()
+  assert.deepEqual(updated.requested, ['headings'])
+  assert.deepEqual(updated.installed.map(m => m.id), ['source-safety', 'headings'])
+  await assert.rejects(manage(query), /已变动/)
+  const addNav = await manage({ ...query, revision: updated.revision, selected: ['navigation', 'headings'] })
+  await applyReviewedBuild(updated, addNav, both, isolated)
+  const joint = await open()
+  const onlyNav = await manage({ ...query, revision: joint.revision, selected: ['navigation'] })
+  assert.deepEqual(onlyNav.removed, ['headings']) // Do not remove the shared source provider.
+  await applyReviewedBuild(joint, onlyNav, nav, isolated)
+  const single = await open()
+  const remove = await manage({ ...query, revision: single.revision, selected: [] })
+  assert.deepEqual(remove.removed, ['source-safety', 'navigation'])
+  await applyReviewedBuild(single, remove, core, isolated)
+  assert.deepEqual((await open()).installed, [])
+  await assert.rejects(installSelection({ ...upgrade, beforeSwap: () => installSelection(upgrade) }), /另一次安装/)
+  await assert.rejects(installSelection({ ...upgrade, verify: () => writeFile(path.join(base.target, 'main.js'), 'changed') }), /程序资源摘要/)
+  await inspectPackage(base.target, core.digest)
   assert.deepEqual(await readFile(untouched), before)
-  console.log(JSON.stringify({ core: core.digest, navigation: nav.digest, rollback: true, preservedSettings: true,
+  console.log(JSON.stringify({ core: core.digest, navigation: nav.digest, rollback: true, preservedSettings: true, manager: true, headingPackage: path.dirname(heading.folder),
     captionPackages: [...captionPackages, captions].map(pkg => path.dirname(pkg.folder)) }))
 } finally {
-  if (path.dirname(config) !== tmp || !(await realpath(config) === config) || !path.basename(config).startsWith('ic-verify-')) throw Error('Unexpected verification folder')
-  await rm(config, { recursive: true })
+  if (path.dirname(sandbox) !== tmp || await realpath(sandbox) !== sandbox || !path.basename(sandbox).startsWith('ic-verify-')) throw Error('Unexpected verification folder')
+  await rm(sandbox, { recursive: true })
 }

@@ -16,7 +16,8 @@ const load = async name => JSON.parse(await readFile(path.join(root, name), 'utf
 export async function buildSelection(selected) {
   const catalog = await load('src/modules/catalog.json')
   const manifest = await load('src/manifest.json')
-  const order = resolveModules(catalog, [...new Set(selected)].sort(), abi, new Set(['workspace', 'editor']))
+  const requested = [...new Set(selected)].sort()
+  const order = resolveModules(catalog, requested, abi, new Set(['workspace', 'editor']))
   const ids = order.map(m => m.id)
   const lines = ["import { packagePlugin } from './src/modules/package-host'"]
   for (const [i, spec] of order.entries()) {
@@ -48,7 +49,7 @@ export async function buildSelection(selected) {
   }
   if (!files.has('main.js') || !files.has('style.css')) throw Error('Missing runtime resource')
   const resources = Object.fromEntries([...files].map(([name, bytes]) => [name, sha(bytes)]))
-  const index = { id: manifest.id, version: manifest.version, abi, modules: order, resources }
+  const index = { id: manifest.id, version: manifest.version, abi, requested, modules: order, resources }
   const bytes = Buffer.from(JSON.stringify(index, null, 2) + '\n')
   const artifacts = path.join(root, 'artifacts')
   await mkdir(artifacts, { recursive: true })

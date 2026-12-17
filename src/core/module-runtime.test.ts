@@ -63,6 +63,27 @@ it('prevents removing a live provider and cleans each hot activation exactly onc
   expect(exits).toEqual(['left','left','base'])
 })
 
+it('distinguishes a missing provider from a consumer waiting for explicit activation', () => {
+  const top = mod('top', { left: '1' })
+  const rt = new ModuleRuntime(plan([base, left, top], ['top']))
+  const started: string[] = []
+  rt.start(Object.fromEntries([base, left, top].map(({ id }) => [id, scope => {
+    started.push(id)
+    scope.provide(id, id)
+  }])), new Set(['base']))
+  expect(rt.state('top')).toBe('blocked')
+  rt.toggle('base', true)
+  expect(rt.state('left')).toBe('installed')
+  expect(rt.state('top')).toBe('blocked')
+  expect(started).toEqual(['base'])
+  rt.toggle('base', false)
+  expect(rt.state('left')).toBe('blocked')
+  rt.toggle('base', true)
+  rt.toggle('left', true)
+  expect(rt.state('top')).toBe('installed')
+  rt.dispose()
+})
+
 it('publishes only busy edges, rejects mid-task disable and invalidates callbacks from an old activation', async () => {
   const rt = new ModuleRuntime(plan([base], ['base']))
   const history: string[] = []

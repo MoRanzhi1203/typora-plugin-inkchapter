@@ -18,6 +18,8 @@
 
 Node 24 下 `pnpm run build:modules core` 或 `pnpm run build:modules navigation` 在独立产物目录生成只包含所选闭包的包；不会改写 dist。目录清单见 src/modules/catalog.json。构建和宿主共用 core/module-runtime.ts 的精确版本解析，真实 esbuild 输入记录在包外 inputs.json；框架入口 modules/package-host.ts 仅接收所选工厂。目录和标题各自依赖 source-safety，不相互依赖。共享 shared-toc 控制器随末个使用者释放，目录插入命令只随 navigation 注册。settings-schema 与 document-key 仅提供配置版本与文档键，不导入业务预设。
 
+本地桌面安装器 scripts/module-manager.py 只向 scripts/module-manager.mjs 传递选择、文档库目录和复核凭据。目录、程序清单、框架启用配置、墨章设置和模块目录共同约束方案；申请安装和实际交换前检查 Typora 已退出。新包的 requested 记录显式选择，modules 为必要依赖闭包。旧包只用作现状比对及回退，不从其中加载安装代码。主程序可在独立窗口内启停已装模块；当先前被阻止的依赖链恢复时，业务页等待显式启用，未启动的模块不注册页签。
+
 `pnpm run verify:modules` 在临时配置目录检查资源、复现、失败及回退。scripts/module-installation.mjs 只接受可信构建端另行给出的摘要与固定文件集合，不解压 ZIP、不执行安装脚本。安装前必须核实目标为已停用的隔离配置；备份在插件扫描目录外。新旧包仅交换程序目录，不删除配置、快照、文稿或图库。框架按插件版本缓存入口；切换程序包须重启。模块开关只控制已安装闭包内的能力，不能替代换包。
 
 仅图库用 `library`，只在打开页面后访问有墨章标识的本地图片和索引，复用文件头识别，不含网络传输。标题单包 `headings` 复用 HeadingNumberingAuthority、heading-display-plan、NumberingPersistenceService、原生大纲与 TOC 适配器。大纲诊断标记通过完整控制器接入，不在标题单包初始化。标题例外解析按文档顺序维护不超过六级的祖先，文档归属只在确认同一编辑会话、模块和磁盘内容后提交。

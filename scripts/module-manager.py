@@ -1,0 +1,229 @@
+"""Windows offline module selector. The trusted Node backend resolves and installs the selection."""
+import ctypes
+import json
+from pathlib import Path
+import subprocess
+import tkinter as tk
+from concurrent.futures import ThreadPoolExecutor
+from tkinter import filedialog, ttk
+
+BACKEND = Path(__file__).resolve().with_suffix('.mjs')
+
+
+def request(payload):
+    run = subprocess.run(['node', str(BACKEND)], input=json.dumps(payload), encoding='utf-8',
+                         capture_output=True, cwd=BACKEND.parent.parent,
+                         creationflags=subprocess.CREATE_NO_WINDOW)
+    try:
+        data = json.loads(run.stdout)
+    except ValueError as exc:
+        raise RuntimeError('无法启动安装服务。请在工程目录检查 Node.js 24 和项目依赖。') from exc
+    if run.returncode or 'error' in data:
+        raise RuntimeError(data.get('error') or '安装服务异常退出。')
+    return data['result']
+
+
+class Manager:
+    def __init__(self, root):
+        self.root = root
+        self.pool = ThreadPoolExecutor(max_workers=1)
+        self.busy = False
+        self.state = self.review = None
+        self.selected = set()
+        self.names = {}
+        self.details = {}
+        root.title('墨章 · 模块安装管理')
+        root.protocol('WM_DELETE_WINDOW', self.close)
+        root.bind('<Escape>', lambda _: self.close())
+        scale = root.winfo_fpixels('1i') / 96
+        px = lambda n: round(n * scale)
+        self.px = px
+        root.minsize(px(575), px(430))
+        root.geometry(f'{min(px(810), root.winfo_screenwidth()-40)}x{min(px(650),root.winfo_screenheight()-90)}')
+        style = ttk.Style()
+        style.configure('Treeview', rowheight=px(25))
+        pane = ttk.Frame(root, padding=px(16))
+        pane.pack(fill='both', expand=True)
+        pane.columnconfigure(0, weight=1)
+        pane.rowconfigure(3, weight=1)
+        self.location = ttk.Label(pane, text='选择文档库中的 .typora 文件夹', anchor='w', width=1)
+        self.location.grid(row=0, column=0, sticky='ew')
+        self.browse = ttk.Button(pane, text='选择文档库…', command=self.choose)
+        self.browse.grid(row=0, column=1, sticky='e')
+        self.version = ttk.Label(pane, text='仅更换墨章程序资源。文稿、图库、设置和恢复快照保留。')
+        self.version.grid(row=1, column=0, columnspan=2, sticky='w', pady=(px(6), px(10)))
+        bar = ttk.Frame(pane)
+        bar.grid(row=2, column=0, columnspan=2, sticky='ew', pady=(0, px(8)))
+        self.presets = []
+        for label, keys in [('当前安装', None), ('仅核心', []), ('写作', ['headings', 'navigation', 'code-fold']),
+                            ('论文', ['headings', 'navigation', 'formula', 'figure-caption', 'table-caption', 'word']),
+                            ('全部可选模块', 'all')]:
+            button = ttk.Button(bar, text=label, command=lambda ids=keys: self.preset(ids))
+            button.pack(side='left', padx=(0, px(4)))
+            self.presets.append(button)
+        grid = ttk.Frame(pane)
+        grid.grid(row=3, column=0, columnspan=2, sticky='nsew')
+        self.table = table = ttk.Treeview(grid, columns=('name','status','version','required'), show='headings', selectmode='browse')
+        for key, label, width in [('name','选择模块',193),('status','安装状态',103),('version','版本',87),('required','必要依赖',190)]:
+            table.heading(key, text=label, anchor='w')
+            table.column(key, width=px(width), minwidth=px(60), stretch=key in ('name','required'))
+        scroll = ttk.Scrollbar(grid, command=table.yview)
+        table.configure(yscrollcommand=scroll.set)
+        scroll.pack(side='right', fill='y')
+        table.pack(side='left', fill='both', expand=True)
+        table.bind('<<TreeviewSelect>>', self.explain)
+        table.bind('<ButtonRelease-1>', self.click)
+        table.bind('<space>', self.toggle)
+        self.info = ttk.Label(pane, text='点击第一列或按空格选择，必要依赖将自动补齐。', anchor='w')
+        self.info.grid(row=4, column=0, columnspan=2, sticky='ew', pady=px(8))
+        self.message = ttk.Label(pane, text='应用前请保存文档并退出 Typora。', anchor='w', justify='left')
+        self.message.grid(row=5, column=0, columnspan=2, sticky='ew', pady=(0,px(10)))
+        pane.bind('<Configure>', lambda event: [w.configure(wraplength=max(200,event.width-px(40))) for w in (self.message,self.info,self.version)])
+        self.cancel = ttk.Button(pane, text='关闭', command=self.close)
+        self.cancel.grid(row=6, column=0, sticky='e', padx=px(8))
+        self.apply = ttk.Button(pane, command=self.proceed)
+        self.apply.grid(row=6, column=1, sticky='ew')
+        self.controls()
+
+    def controls(self):
+        for widget in [self.apply, *self.presets]:
+            widget.configure(state='disabled' if self.busy or not self.state else 'normal')
+        for widget in [self.browse,self.cancel]:
+            widget.configure(state='disabled' if self.busy else 'normal')
+        self.apply.configure(text='确认并应用' if self.review else '检查安装方案')
+
+    def close(self):
+        if not self.busy:
+            self.pool.shutdown(wait=False)
+            self.root.destroy()
+
+    def call(self, payload, completed):
+        self.busy = True
+        self.controls()
+        self.message.configure(text='正在构建和校验，请保持 Typora 关闭…' if payload['action']=='apply' else '正在核对…')
+        future = self.pool.submit(request, payload)
+        def poll():
+            if not future.done():
+                self.root.after(60, poll)
+                return
+            self.busy = False
+            try:
+                completed(future.result())
+            except (OSError, RuntimeError, KeyError, ValueError) as error:
+                self.review = None
+                self.message.configure(text='未完成：' + str(error))
+            self.controls()
+        poll()
+
+    def choose(self):
+        target = filedialog.askdirectory(parent=self.root, title='选择文档库或其中的 .typora 文件夹', mustexist=True)
+        if target:
+            self.load(Path(target))
+
+    def load(self, folder):
+        config = folder if folder.name == '.typora' else folder / '.typora'
+        self.review = self.state = None
+        self.table.delete(*self.table.get_children())
+        self.location.configure(text=str(config))
+        self.info.configure(text='点击第一列或按空格选择，必要依赖将自动补齐。')
+        self.call({'action':'open','config':str(config)}, self.opened)
+
+    def opened(self, state):
+        self.state = state
+        self.details = {item['id']: item for item in state['catalog']}
+        self.names = {k:v['name'] for k,v in self.details.items()}
+        manifest = state['manifest']
+        self.version.configure(text=f"墨章 {manifest['version']}   ·   核心 1   ·   Typora ≥ {manifest['minAppVersion']}   ·   社区框架 ≥ {manifest['minCoreVersion']}")
+        self.preset(None)
+        first = self.table.get_children()[0]
+        self.table.selection_set(first)
+        self.table.focus(first)
+        self.table.focus_set()
+
+    def names_for(self, ids):
+        return '、'.join(self.names[k] for k in ids) or '无'
+
+    def preset(self, keys):
+        if self.busy or not self.state:
+            return
+        self.selected = set(self.details if keys == 'all' else self.state['requested'] if keys is None else keys)
+        self.changed()
+
+    def explain(self, _):
+        row = self.table.focus()
+        if not self.state or row not in self.details:
+            return
+        item = self.details[row]
+        self.info.configure(text=f"{item['name']}  ·  必要：{self.names_for(item['required'])}  ·  可选：{self.names_for(item['optional'])}")
+
+    def draw(self):
+        installed = {m['id']:m['version'] for m in self.state['installed']}
+        for key, item in self.details.items():
+            automatic = self.review and key in self.review['automatic']
+            label = ('☑  ' if key in self.selected else '＋  ' if automatic else '☐  ') + item['name']
+            status = '已安装' if key in installed else '未安装'
+            if self.review:
+                if key in self.review['removed']:
+                    status = '将卸载'
+                elif automatic:
+                    status = '必要依赖'
+                elif key in self.review['added']:
+                    status = '将安装'
+                elif key in installed:
+                    status = '保留并更新'
+            version = item['version']
+            if key in installed and installed[key] != version:
+                version = installed[key] + ' → ' + version
+            values = (label, status, version, self.names_for(item['required']))
+            if self.table.exists(key):
+                self.table.item(key, values=values)
+            else:
+                self.table.insert('', 'end', iid=key, values=values)
+
+    def click(self, event):
+        if self.table.identify_column(event.x) == '#1' and self.table.identify_row(event.y):
+            self.toggle(event)
+
+    def toggle(self, _):
+        row = self.table.focus()
+        if self.state and not self.busy and row in self.details:
+            self.selected.symmetric_difference_update([row])
+            self.changed()
+        return 'break'
+
+    def changed(self):
+        self.review = None
+        self.draw()
+        self.message.configure(text=f'已选 {len(self.selected)} 项。检查后显示必要依赖及要卸载的模块。未选择业务模块时仅安装核心。')
+        self.controls()
+
+    def proceed(self):
+        if self.busy or not self.state:
+            return
+        data = dict(config=self.state['config'], revision=self.state['revision'], selected=sorted(self.selected))
+        if self.review:
+            self.call(dict(data, action='apply', token=self.review['token']), self.installed)
+        else:
+            self.call(dict(data, action='review'), self.reviewed)
+
+    def reviewed(self, plan):
+        self.review = plan
+        self.draw()
+        self.message.configure(text='目标：' + self.state['config'] + '\n新增：' + self.names_for(plan['added']) +
+                               '。自动依赖：' + self.names_for(plan['automatic']) + '。\n卸载：' + self.names_for(plan['removed']) +
+                               '。将重装所选组合，保留用户数据。请先退出 Typora，重新启动后生效。')
+
+    def installed(self, result):
+        self.state = self.review = None
+        self.table.delete(*self.table.get_children())
+        self.info.configure(text='已安装：核心' + ('、' + self.names_for(result['ids']) if result['ids'] else ''))
+        hint = '请重新启动 Typora。' if result['enabled'] else '请启动 Typora，在社区插件中启用墨章。'
+        backup = '\n原程序备份：' + result['backup'] if result['backup'] else ''
+        self.message.configure(text='程序资源校验通过。' + hint + backup)
+
+
+if __name__ == '__main__':
+    ctypes.windll.user32.SetProcessDPIAware()
+    window = tk.Tk()
+    Manager(window)
+    window.mainloop()

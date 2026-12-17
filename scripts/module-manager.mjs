@@ -1,0 +1,140 @@
+/** Local desktop installer. The UI can supply a target and module IDs, never code or a package path. */
+import { createHash } from 'node:crypto'
+import { execFile } from 'node:child_process'
+import { lstat, readFile, readdir, realpath } from 'node:fs/promises'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
+import { resolveModules } from '../src/core/module-runtime.ts'
+import { SETTINGS_SCHEMA_VERSION } from '../src/core/settings-schema.ts'
+import { inspectPackage, installSelection } from './module-installation.mjs'
+
+const catalog = JSON.parse(await readFile(new URL('../src/modules/catalog.json', import.meta.url), 'utf8'))
+const manifest = JSON.parse(await readFile(new URL('../src/manifest.json', import.meta.url), 'utf8'))
+const sha = data => createHash('sha256').update(data).digest('hex')
+const digest = value => sha(JSON.stringify(value))
+const isObject = x => x && typeof x === 'object' && !Array.isArray(x)
+const stat = file => lstat(file).catch(e => { if (e.code !== 'ENOENT') throw e })
+async function regular(file, directory = false) {
+  const entry = await lstat(file)
+  if ((directory ? !entry.isDirectory() : !entry.isFile()) || await realpath(file) !== file) throw Error('不支持链接或非规范的配置路径。')
+}
+async function jsonFile(file) {
+  await regular(file)
+  const bytes = await readFile(file)
+  let data
+  try { data = JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/, '')) } catch { throw Error('无法解析 ' + path.basename(file) + '，未修改配置。') }
+  if (!isObject(data)) throw Error('配置格式无效：' + path.basename(file))
+  return { data, hash: sha(bytes) }
+}
+
+async function settingsVersion(config) {
+  const dir = path.join(config, 'data'), file = path.join(dir, manifest.id + '.json')
+  if (!await stat(dir)) return null
+  await regular(dir, true)
+  if (!await stat(file)) return null
+  const { data, hash } = await jsonFile(file)
+  if (!isObject(data.settings) || (data.version !== undefined && (!Number.isInteger(data.version)
+      || data.version < 0 || data.version > SETTINGS_SCHEMA_VERSION))) throw Error('不兼容的墨章配置，请使用匹配的版本。')
+  return hash
+}
+
+async function snapshot(config) {
+  if (!path.isAbsolute(config) || path.basename(config) !== '.typora' || path.resolve(config) !== config || config.startsWith('\\\\')) {
+    throw Error('请选择本机文档库的 .typora 文件夹。')
+  }
+  await regular(config, true)
+  const plugins = path.join(config, 'plugins'), target = path.join(plugins, manifest.id)
+  await regular(plugins, true)
+  const registry = await jsonFile(path.join(config, 'plugins.json'))
+  const settings = await settingsVersion(config)
+  for (const entry of await readdir(plugins, { withFileTypes: true })) {
+    if (entry.name === manifest.id) continue
+    if (entry.isSymbolicLink()) throw Error('插件目录包含链接。')
+    if (!entry.isDirectory()) continue
+    const file = path.join(plugins, entry.name, 'manifest.json')
+    if (await stat(file) && (await jsonFile(file)).data.id === manifest.id) throw Error('该库已有其他位置的墨章，请先在框架中核对安装位置。')
+  }
+  let previous, installed = [], requested = []
+  if (await stat(target)) {
+    await regular(target, true)
+    const receipt = path.join(target, 'installation.json')
+    if (!await stat(receipt)) throw Error('此目录不是模块安装包。请保留原安装，选择独立文档库。')
+    // Pin the existing program solely for drift detection and rollback. It is never a source of new code.
+    previous = (await jsonFile(receipt)).hash
+    const { index } = await inspectPackage(target, previous)
+    installed = index.modules.map(({ id, version }) => ({ id, version }))
+    requested = index.requested ?? installed.map(m => m.id)
+    if (installed.some(m => !catalog.some(item => m.id === item.id))) throw Error('现有安装含此版本未识别的模块，请使用对应版本更新。')
+  }
+  const revision = digest({ config, previous, registry: registry.hash, settings, manifest, catalog })
+  return { config, previous, installed, requested, revision, settings, enabled: registry.data[manifest.id] === true }
+}
+
+export function selectionPlan(state, selection) {
+  if (!Array.isArray(selection) || selection.some(s => typeof s !== 'string') || new Set(selection).size !== selection.length) {
+    throw Error('请选择有效且不重复的模块。')
+  }
+  const requested = [...selection].sort()
+  const all = resolveModules(catalog, requested, '1', new Set(['workspace', 'editor'])).map(m => m.id)
+  const old = state.installed.map(m => m.id)
+  return { requested, all, automatic: all.filter(k => !requested.includes(k)),
+    added: all.filter(k => !old.includes(k)), removed: old.filter(k => !all.includes(k)),
+    token: digest({ revision: state.revision, requested, all }) }
+}
+
+async function requireOffline() {
+  if (process.platform !== 'win32') throw Error('此安装包仅支持 Windows。')
+  const ps = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+  const { stdout } = await promisify(execFile)(ps, ['-NoProfile', '-NonInteractive', '-Command',
+    "[System.Diagnostics.Process]::GetProcessesByName('Typora').Length"], { windowsHide: true, timeout: 10000 })
+  if (stdout.trim() !== '0') throw Error('请先保存文档并退出所有 Typora 实例，再应用更改。')
+}
+
+export async function manage(request) {
+  const { action, config } = request
+  const state = await snapshot(config)
+  if (action === 'open') return { catalog, manifest, ...state }
+  if (request.revision !== state.revision) throw Error('安装目录或设置已变动，请重新打开文档库。')
+  const plan = selectionPlan(state, request.selected)
+  if (action === 'review') return plan
+  if (action !== 'apply' || plan.token !== request.token) throw Error('选择已更改，请重新检查依赖。')
+  await requireOffline()
+  const { buildSelection } = await import('./build-modules.mjs')
+  const build = await buildSelection(plan.requested)
+  return applyReviewedBuild(state, plan, build, requireOffline)
+}
+
+/** Also used by the isolated installation gate with its own stopped-profile assertion. */
+export async function applyReviewedBuild(state, plan, build, assertOffline) {
+  const { config } = state
+  if (selectionPlan(state, plan.requested).token !== plan.token) throw Error('安装方案已失效。')
+  if (digest(build.ids) !== digest(plan.all)) throw Error('构建结果与预览不一致，已停止安装。')
+  const result = await installSelection({ config, source: build.folder, digest: build.digest, previous: state.previous,
+    async beforeSwap() {
+      await assertOffline(config)
+      if ((await snapshot(config)).revision !== state.revision) throw Error('安装期间目录或设置发生变化，未换包。')
+    },
+    async verify() {
+      const after = await snapshot(config)
+      if (after.settings !== state.settings || after.previous !== build.digest || digest(after.requested) !== digest(plan.requested)) {
+        throw Error('安装复核失败，已请求回退。')
+      }
+    },
+  })
+  return { digest: result.digest, backup: result.previous, enabled: state.enabled, ids: build.ids }
+}
+
+if (path.resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url)) {
+  try {
+    const chunks = []
+    for await (const data of process.stdin) chunks.push(data)
+    const result = await manage(JSON.parse(Buffer.concat(chunks).toString('utf8')))
+    console.log(JSON.stringify({ result }))
+  } catch (e) {
+    const reason = e.code === 'ENOENT' ? '缺少配置或程序文件，请核对 .typora 目录与项目依赖。'
+      : ['EACCES', 'EPERM', 'EBUSY'].includes(e.code) ? '目标被占用或不可写，请检查文档库权限。' : e.message
+    console.log(JSON.stringify({ error: reason }))
+    process.exitCode = 1
+  }
+}

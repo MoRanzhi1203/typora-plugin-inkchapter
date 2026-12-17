@@ -8,6 +8,7 @@
   "scripts": {
     "verify:archive": "node scripts/progress-archive.mjs verify",
     "build:modules": "node scripts/build-modules.mjs",
+    "manage:modules": "python -B -X utf8 scripts/module-manager.py",
     "verify:modules": "node scripts/verify-module-installation.mjs",
     "audit:architecture": "node scripts/architecture/audit-dependencies.mjs --check",
     "audit:filesystem": "node scripts/architecture/audit-filesystem.mjs",

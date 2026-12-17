@@ -79,14 +79,25 @@ export class ModuleRuntime {
     for (const spec of order) this.states.set(spec.id, 'installed')
   }
 
-  state(id: string): ModuleState { return this.states.get(id) ?? 'uninstalled' }
+  state(id: string): ModuleState {
+    const state = this.states.get(id) ?? 'uninstalled'
+    if (state !== 'blocked') return state
+    // A restored prerequisite must not start a blocked consumer behind the user's back.
+    const spec = this.order.find(item => item.id === id)
+    return spec && Object.keys(spec.required).every(key => this.available(key)) ? 'installed' : 'blocked'
+  }
+
+  private available(id: string) {
+    const state = this.states.get(id)
+    return state === 'active' || state === 'enabled' || state === 'busy'
+  }
 
   start(factories: Readonly<Record<string, Activate>>, disabled: ReadonlySet<string> = new Set()): void {
     if (this.closing || this.factories.size) throw Error('Module runtime already used')
     for (const spec of this.order) {
       if (typeof factories[spec.id] !== 'function') throw Error('Missing activation: ' + spec.id)
       this.factories.set(spec.id, factories[spec.id])
-      const blocked = Object.keys(spec.required).some(id => ['disabled', 'blocked'].includes(this.state(id)))
+      const blocked = Object.keys(spec.required).some(id => !this.available(id))
       this.states.set(spec.id, disabled.has(spec.id) ? 'disabled' : blocked ? 'blocked' : 'enabled')
     }
     try {
@@ -99,7 +110,7 @@ export class ModuleRuntime {
     if (!spec || this.closing || !this.factories.has(id)) throw Error('模块未安装或已关闭')
     if (this.state(id) === 'busy') throw Error('请等待任务结束')
     if (!enable) {
-      const consumer = this.order.find(s => Object.hasOwn(s.required, id) && ['active', 'busy', 'enabled'].includes(this.state(s.id)))
+      const consumer = this.order.find(s => Object.hasOwn(s.required, id) && this.available(s.id))
       if (consumer) throw Error('请先停用：' + consumer.name)
       this.release(id)
       this.states.set(id, 'disabled')
@@ -107,7 +118,7 @@ export class ModuleRuntime {
     }
     if (this.active.has(id)) return
     for (const key of Object.keys(spec.required)) {
-      if (!['active', 'enabled', 'busy'].includes(this.state(key))) throw Error('请先启用：' + key)
+      if (!this.available(key)) throw Error('请先启用：' + key)
     }
     this.states.set(id, 'enabled')
     if (spec.activation === 'open') this.activate(id)

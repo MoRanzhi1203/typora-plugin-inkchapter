@@ -28,10 +28,14 @@ class ModulePage extends SettingTab {
   private render() {
     this.containerEl.replaceChildren()
     this.addSettingTitle('墨章 · 模块管理')
+    this.addSetting(row => {
+      row.addName('安装与更新')
+      row.addDescription('下方开关只控制已安装模块。要增加、卸载或更新模块，请在退出 Typora 后使用墨章模块安装管理器。')
+    })
     for (const item of this.catalog) {
       const state = this.runtime.state(item.id)
       const enabled = ['active', 'enabled', 'busy'].includes(state)
-      const status = { installed: '已安装', enabled: '已启用', active: '已激活', busy: '任务运行中',
+      const status = { installed: '依赖已就绪，待启用', enabled: '已启用', active: '已激活', busy: '任务运行中',
         disabled: '已停用', restart: '等待重启', failed: '启动失败', blocked: '依赖未启用', uninstalled: '未安装' }[state]
       const names = (ids: readonly string[]) => ids.map(id => this.catalog.find(spec => spec.id === id)?.name ?? id).join('、') || '无'
       const dependencies = names(Object.keys(item.required))
@@ -50,7 +54,7 @@ class ModulePage extends SettingTab {
               this.prefs.set('moduleEnabled', { ...this.prefs.get('moduleEnabled'), [item.id]: input.checked })
               this.render()
             } catch (e) {
-              input.checked = enabled
+              this.render()
               const msg = document.createElement('div')
               msg.setAttribute('role', 'alert')
               msg.className = 'ic-module-feedback'
@@ -58,7 +62,6 @@ class ModulePage extends SettingTab {
                 ? e.message.replace(/^(请先启用：)(.+)$/, (_, prefix, id) => prefix + names([id]))
                 : '请检查模块依赖，重新打开设置后再试。'
               msg.textContent = item.name + '未能切换。' + reason
-              this.containerEl.querySelector('[role="alert"]')?.remove()
               this.containerEl.prepend(msg)
             }
           }
