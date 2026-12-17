@@ -3,6 +3,18 @@ import { documentCss } from './document-typography'
 import { ExportImageError } from '../infrastructure/export-local-image'
 import { validateImageData } from '../image-management/image-validation'
 
+// Typora may include assistive MathML only in the heading, while both
+// surfaces retain the original TeX. Compare copies; keep the output intact.
+function exportHeadingText(el: Element): string {
+  const selector = 'mjx-container.MathJax + script[type="math/tex"]'
+  if (!el.querySelector(selector)) return el.textContent?.trim() ?? ''
+  const copy = el.cloneNode(true) as Element
+  for (const tex of copy.querySelectorAll(selector)) {
+    if (tex.textContent?.trim()) tex.previousElementSibling?.remove()
+  }
+  return copy.textContent?.trim() ?? ''
+}
+
 interface Exporter {
   exportToHTML?(...args: unknown[]): Promise<string>
   editor?: { nodeMap?: { blocks?: unknown } }
@@ -249,8 +261,8 @@ export function numberHtmlFragment(doc: Document, html: string, plan: ExportNumb
         if (!target && aligned) target = headings[i]
         if (!target) return
         const prefix = plan.headings[headings.indexOf(target)].prefix
-        const title = target.textContent?.trim()
-        const text = link.textContent?.trim()
+        const title = exportHeadingText(target)
+        const text = exportHeadingText(link)
         if (prefix && title && text && normalize(title) !== normalize(text)
           && normalize(title) === normalize(prefix + text)) link.prepend(prefix)
       })

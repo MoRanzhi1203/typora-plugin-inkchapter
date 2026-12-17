@@ -29,6 +29,29 @@ describe('Typora native heading references', () => {
     expect(document.querySelector('.md-toc-inner')?.textContent).toBe('2.1 均值 μ')
     expect(heading.textContent).toBe('均值 $μ\mu$')
   })
+  it('also accepts a rendered outline for the same live math reference, never a partial or stale glyph', () => {
+    const { heading, label, match } = setup()
+    label.textContent = '均值 μ'
+    expect(match()).toEqual([{ element: label, label: '2.1', method: 'id' }])
+    label.textContent = '均值 σ'
+    expect(match()).toEqual([])
+    label.textContent = '均值 μ'
+    label.dataset.ref = 'old'
+    expect(match()).toEqual([])
+    label.dataset.ref = 'n21'
+    heading.querySelector('mjx-container')!.replaceWith('μ') // same textContent, no rendered math
+    expect(match()).toEqual([])
+  })
+  it('keeps a native TOC rebuilt with TeX after switching documents', () => {
+    const { heading } = setup()
+    const link = document.querySelector('.md-toc-inner')!
+    link.textContent = '均值 mu'
+    controller.sync([{ element: heading, label: '2.1' }])
+    expect(link.textContent).toBe('2.1 均值 mu')
+    link.textContent = '均值 sigma'
+    controller.sync([{ element: heading, label: '2.1' }])
+    expect(link.textContent).toBe('均值 sigma')
+  })
   it('does not fall back by index for stale text, recycled references or duplicate cids', () => {
     const { heading, label, match } = setup()
     label.textContent = '旧标题'

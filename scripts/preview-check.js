@@ -1,4 +1,4 @@
-// Read-only observer for disposable calibration vaults. Never installed in manual previews.
+// Open the outline once in disposable calibration vaults. Never edit the document. Never installed in manual previews.
 export default class {
   constructor(app) { this.app = app }
   load() {
@@ -9,6 +9,11 @@ export default class {
       const host = p?.documentUtilities?.host
       const all = selector => Array.from(document.querySelectorAll(selector))
       const visible = el => el.getBoundingClientRect().width > 0
+      const tab = document.getElementById('info-panel-tab-outline')
+      if (!this.opened && p && tab && visible(tab) && !document.querySelector('#outline-content .outline-label[data-ref]')?.offsetWidth) {
+        this.opened = true
+        tab.click()
+      }
       const inline = all('#write .MathJax').filter(e => !e.closest('.md-toc,.md-math-block,code,pre'))
       const blocks = all('#write .md-math-block')
       // Verify labels by native reference. Counting links missed a single rich
@@ -37,8 +42,7 @@ export default class {
         fold: !!document.querySelector('#write [data-inkchapter-fold-control]'),
         navigation: !!document.querySelector('.inkchapter-doc-navigator') && parity(toc, item =>
           Array.from(item.querySelectorAll('.inkchapter-toc-number'), n => n.textContent.trim()).join('|')) &&
-          (!document.querySelector('#typora-sidebar.open.active-tab-outline') ||
-            parity(outline, item => item.dataset.inkchapterNumber || '')),
+          outline.every(visible) && parity(outline, item => item.dataset.inkchapterNumber || ''),
         diagnostics: !!host?.diagnosticFixController?.env.getSnapshot(),
         blankLines: !!host?.internalBlankModeObserver || !!host?.lastInternalBlankLineSourceSignature,
         imageEditor: !!host?.openImageEditor && !!p.activeImageSettings?.enabled,

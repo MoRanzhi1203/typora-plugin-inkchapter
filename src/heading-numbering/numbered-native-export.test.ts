@@ -50,6 +50,18 @@ describe('numbered native export', () => {
     expect(result).toContain('[Str "1. ",Str "Alpha"] ("#alpha","")')
     expect(result).toContain(`,Para [${link}]]`)
   })
+  it('compares native math TOC and heading by their adjacent TeX without dropping accessibility markup', () => {
+    const doc = new JSDOM().window.document
+    const math = '<mjx-container class="MathJax"><svg></svg></mjx-container><script type="math/tex">mu</script>'
+    const mml = '<mjx-assistive-mml>μ</mjx-assistive-mml>'
+    const heading = '<h2 id="h">均值 ' + math.replace('</svg>', '</svg>' + mml) + '</h2>'
+    const toc = '<div class="md-toc"><a href="#h">均值 ' + math + '</a></div>'
+    const output = numberHtmlFragment(doc, toc + heading, plan)
+    expect(output).toContain('href="#h">1. 均值 ')
+    expect(output).toContain(mml)
+    expect(numberHtmlFragment(doc, output, plan)).toBe(output)
+    expect(numberHtmlFragment(doc, toc.replace('>mu<', '>sigma<') + heading, plan)).toContain('href="#h">均值 ')
+  })
   it('does not duplicate a projected prefix and aligns an idless print TOC', () => {
     const doc = new JSDOM().window.document
     const fragment = '<div class="md-toc"><span class="md-toc-item md-toc-h2"><a class="md-toc-inner" href="#alpha">Alpha</a></span></div><h2>Alpha</h2>'

@@ -1,5 +1,5 @@
 /** Typora exposes source delimiters and both TeX and MathML in heading.textContent.
- * Its outline uses the TeX and its TOC uses MathJax. Read only host-owned markup;
+ * Its outline may use TeX or the rendered MathJax text. Read only host-owned markup;
  * never strip punctuation from plain headings or rewrite the editable subtree. */
 export function nativeHeadingText(heading: Element, surface: 'outline' | 'toc' | 'source'): string | null {
   function visit(node: Node): string | null {
@@ -27,5 +27,12 @@ export function nativeHeadingText(heading: Element, surface: 'outline' | 'toc' |
 }
 
 export function matchesNativeHeading(heading: Element, text: string, surface: 'outline' | 'toc'): boolean {
-  return text !== '' && (heading.textContent?.trim() === text || nativeHeadingText(heading, surface) === text)
+  if (!text) return false
+  if (heading.textContent?.trim() === text) return true
+  const native = nativeHeadingText(heading, surface)
+  if (native === text) return true
+  // On 1.6.7 either surface may be rebuilt before or after MathJax. Require
+  // the complete alternate representation of the same live math heading.
+  return native !== null && !!heading.querySelector('[md-inline="inline_math"]') &&
+    nativeHeadingText(heading, surface === 'outline' ? 'toc' : 'outline') === text
 }
