@@ -213,13 +213,20 @@ export class DocumentProtection {
     // Native saves can truncate before writing. Recheck empty/unavailable signals on the trailing edge;
     // never defer a non-empty outside version or a pre-write decision.
     if (leadingWatch && (!observation.disk || (!observation.disk.version.size && observation.base?.version.size))) return
-    // Only defer a passive sample of the same physical file. Never grant a
-    // write on zero bytes or suppress nonempty edits, replacements or checks
-    // initiated by the user. Completion reads the disk afresh, even on failure.
-    if (scheduled && this.writing && observation.base?.version.size &&
-        observation.disk?.version.size === 0 && observation.disk.version.physical === observation.base.version.physical) {
-      this.writing.truncated = true
-      return
+    // Once a replacement is backed up, a transient open/truncate must not
+    // displace it with a local-only row. Keep the veto and review the disk
+    // again at settlement (or the bounded timeout). A different empty file,
+    // changed draft or explicit check still goes through immediately.
+    if (scheduled && this.writing && !observation.disk?.version.size) {
+      const prior = this.latest?.record
+      const protectedDraft = this.blocked && this.backedUp && !this.pending && prior?.parts.disk?.size &&
+        prior.parts.local?.sha === digest(live.markdown)
+      const physical = observation.disk?.version.physical
+      if ((protectedDraft && (!physical || physical === prior?.physical)) ||
+          (observation.base?.version.size && physical === observation.base.version.physical)) {
+        this.writing.truncated = true
+        return
+      }
     }
     const batch = this.writing, prior = this.latest
     this.observe(observation,retry)

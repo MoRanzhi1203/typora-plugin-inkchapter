@@ -308,3 +308,60 @@ it('keeps two physical replacements on the outgoing document even if the save se
   expect(new Set(versions.map(e => e.record.physical)).size).toBe(2)
   expect(versions.every(e => store.read(e, 'local').toString().endsWith('draft'))).toBe(true)
 })
+
+it.each(['unstable', 'zero', 'deleted', 'edited', 'other-empty'] as const)(
+  'preserves the last protected replacement across passive in-flight samples: %s', async kind => {
+    const { p, live, store, guard, file } = setup()
+    live.markdown += 'local'
+    let done!: () => void
+    const pending = new Promise<void>(resolve => { done = resolve })
+    p.trackNativeSave(pending)
+    const replace = (text: string) => {
+      fs.writeFileSync(file + '.next', text)
+      fs.renameSync(file + '.next', file)
+    }
+    replace('outside-1'); p.check(true)
+    replace('outside-2'); p.check(true)
+    const protectedCopy = p.active!
+    expect(p.resources.captures).toBe(2)
+    if (kind === 'unstable') vi.spyOn(guard, 'sample').mockImplementationOnce(() => { throw Error('UNSTABLE_READ') })
+    if (kind === 'zero') fs.writeFileSync(file, '')
+    if (kind === 'other-empty') replace('')
+    if (kind === 'deleted' || kind === 'edited') fs.unlinkSync(file)
+    if (kind === 'edited') { live.markdown += ' newer'; live.revision++; p.edited() }
+    p.check(false, false, true)
+    expect(p.warning).toBe(true)
+    if (kind === 'edited' || kind === 'other-empty') {
+      expect(p.resources.captures).toBe(3)
+      expect(store.read(p.active!, 'local').toString()).toBe(live.markdown)
+      done(); await pending
+      return
+    }
+    expect(p.active).toBe(protectedCopy)
+    if (kind !== 'deleted') fs.writeFileSync(file, live.markdown)
+    done(); await pending
+    expect(p.status).toBe(kind === 'deleted' ? 'missing' : 'overwritten')
+    expect(p.resources.captures).toBe(kind === 'deleted' ? 3 : 2)
+    expect(store.read(protectedCopy, 'disk').toString()).toBe('outside-2')
+    expect(p.allowsNativeSave(live)).toBe(false)
+  },
+)
+
+it('keeps an explicitly merged native save pending across a passive truncate', async () => {
+  const { p, live, file } = setup()
+  live.markdown += 'draft'
+  fs.writeFileSync(file, 'outside')
+  expect(p.allowsNativeSave(live)).toBe(false)
+  expect(p.apply(p.prepare(p.preview(), 'merged'))).toBe('pending-save')
+  expect(p.allowsNativeSave(live)).toBe(true)
+  let settle!: () => void
+  const pending = new Promise<void>(resolve => { settle = resolve })
+  p.trackNativeSave(pending)
+  fs.writeFileSync(file, '')
+  p.check(false, false, true)
+  expect(p.status).toBe('pending-save')
+  fs.writeFileSync(file, 'merged')
+  settle(); await pending
+  expect(p.status).toBe('resolved')
+  expect(p.warning).toBe(false)
+})
