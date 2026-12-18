@@ -44,6 +44,13 @@ describe('R08 — heading number persistence planner', () => {
     expect(plan(source.replace('Intro', 'Intro\n### Insert')).nextMarkdown)
       .toBe(source.replace('Intro', 'Intro\n### 1.1 Insert').replace(mark + '1.1', mark + '1.2'))
   })
+  it.each(['_1. Alpha_', '*1. Alpha*', '_1._ Alpha', '*1.* Alpha'])('preserves the remaining emphasis after redundant bold repair: %s', title => {
+    const doc = '# Report\n## ' + title
+    const result = plan(doc, { continuity: new Set() })
+    expect(result.nextMarkdown).toBe(doc)
+    expect(result.headings[1].validation.status).toBe('VALID')
+    expect(plan(doc.replace('## ', '## 1. Intro\n## ')).nextMarkdown).toBe('# Report\n## 1. Intro\n## ' + title.replace('1.', '2.'))
+  })
   it.each(['**_1. Alpha_**', '_**1. Alpha**_', '__**1. Alpha**__', '**_1._** Alpha', '***1.*** Alpha'])('does not duplicate nested label: %s', title => {
     const doc = '# Report\r\n## ' + title + '\r\n'
     expect(plan(doc).patches).toEqual([])

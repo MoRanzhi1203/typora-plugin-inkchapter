@@ -338,9 +338,9 @@ export function normalizeHeadingTitle(title: string): string {
 type NumberingHeading = SourceHeadingLine & { isolatedLabel?: string; ambiguousLabel?: boolean }
 
 // Keep the original row for history/continuity, but scan and replace digits
-// inside a leading strong span. A plain bold title gets its number outside.
+// inside leading emphasis, including italics left after unwrapping strong.
 function numberingSource(heading: SourceHeadingLine): NumberingHeading {
-  if (!/^[*_]{2}/.test(heading.text)) return heading
+  if (!/^[*_]/.test(heading.text)) return heading
   // A delimiter run is not proof of ownership. If there is a plausible
   // existing number but no exact editable token, preserve the entire row.
   const uncertain = (): NumberingHeading => /^[*_]+[0-9０-９]/.test(heading.text)
@@ -349,18 +349,17 @@ function numberingSource(heading: SourceHeadingLine): NumberingHeading {
     const block = fromMarkdown(heading.raw).children[0]
     if (block?.type !== 'heading') return uncertain()
     const first = block.children[0]
-    let textNode = first, hasStrong = false, isolated = true
+    let textNode = first, isolated = true
     while (textNode?.type === 'emphasis' || textNode?.type === 'strong') {
-      hasStrong ||= textNode.type === 'strong'
       isolated &&= textNode.children.length === 1
       textNode = textNode.children[0]
     }
-    if (!hasStrong) return uncertain()
+    if (textNode === first) return uncertain()
     const offset = textNode?.position?.start.offset
     if (textNode?.type !== 'text' || offset == null) return uncertain()
     const marker = heading.raw.slice(0, offset), text = heading.raw.slice(offset)
     if (!/^[*_]+$/.test(marker.slice(heading.marker.length))) return uncertain()
-    // Ctrl+B may wrap just the label. Its separator is outside the strong
+    // Ctrl+B may wrap just the label. Its separator is outside the outer
     // node; scan the visible boundary but splice only the original label.
     const end = first.position?.end.offset
     if (end != null && isolated && text.startsWith(textNode.value)) {
@@ -618,7 +617,7 @@ function decideHeadingAction(input: DecideInput): PlannedHeadingNumber {
 
   if (heading.ambiguousLabel) return keep('unresolved', 'preserve')
 
-  // A strong span containing ONLY the number must not be emptied or acquire
+  // An emphasis span containing ONLY the number must not be emptied or acquire
   // internal trailing whitespace. Leave its boundary to an explicit format edit.
   if (heading.isolatedLabel && (options.removeManagedOnly || !writeLabel || input.extra.length ||
       !detected || !canRewrite || input.validation.status === 'VALID')) {
