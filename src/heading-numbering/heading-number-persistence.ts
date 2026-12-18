@@ -129,6 +129,7 @@ export type HeadingNumberWriteState =
  * same settings + override + ownership inputs the source planner used.
  */
 export interface HeadingNumberPersistenceFacts {
+  writtenAlphabeticRows?: ReadonlySet<string>
   adaptiveDocumentStyle?: boolean
   enabled: boolean
   storageMode: HeadingNumberStorageMode
@@ -292,6 +293,8 @@ export interface HeadingNumberPlanOptions {
   /** Only validated prefixes from the immediately preceding live document
    * may move with a structural edit. Never trust historical ownership here. */
   continuity?: ReadonlySet<string>
+  /** Exact rows written in this live session, for recognition only, never edit authorization. */
+  writtenAlphabeticRows?: ReadonlySet<string>
   historicalGaps?: ReadonlySet<string>
   /** Compute the complete outline but write only explicitly reviewed source lines. */
   reviewedLines?: ReadonlySet<number>
@@ -346,7 +349,7 @@ export function planHeadingNumberPersistence(
   options: HeadingNumberPlanOptions,
 ): HeadingNumberPersistencePlan {
   const parsed = parseMarkdownHeadings(markdown)
-  const prepared = prepareHeadings(parsed.headings, options.ownership)
+  const prepared = prepareHeadings(parsed.headings, options.ownership, options.writtenAlphabeticRows)
   const appendices = options.adaptiveDocumentStyle === true && options.policy === 'adaptive'
     ? appendixExpectations(parsed.headings) : new Map<number, string>()
 
@@ -698,7 +701,13 @@ export function isManagedPrefix(
 
 // ── Internals ────────────────────────────────────────────
 
-function prepareHeadings(headings: readonly SourceHeadingLine[], ownership: HeadingNumberPlanOptions['ownership']): PreparedHeading[] {
+function prepareHeadings(headings: readonly SourceHeadingLine[], ownership: HeadingNumberPlanOptions['ownership'], written?: ReadonlySet<string>): PreparedHeading[] {
+  const unique = new Set(written)
+  const seen = new Set<string>()
+  if (unique.size) for (const { raw } of headings) {
+    if (seen.has(raw)) unique.delete(raw)
+    else seen.add(raw)
+  }
   // This first pass runs before counters exist. Only strip a contextual label
   // when both its spelling and the persisted title agree. The normal identity
   // and uniqueness checks below still decide whether it may be changed.
@@ -714,7 +723,7 @@ function prepareHeadings(headings: readonly SourceHeadingLine[], ownership: Head
 
   return headings.map(heading => {
     const token = alphabeticSourceToken(heading.text)
-    const ownedLabel = token && ownedTitles.has(token.label + '\0' + normalizeHeadingTitle(token.title))
+    const ownedLabel = token && (unique.has(heading.raw) || ownedTitles.has(token.label + '\0' + normalizeHeadingTitle(token.title)))
       ? token.label : undefined
     const title = scanHeadingNumber(heading.text, { ownedLabel }).title
     while (stack.length > 0 && stack[stack.length - 1].level >= heading.level) stack.pop()

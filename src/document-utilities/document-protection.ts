@@ -141,6 +141,18 @@ export class DocumentProtection {
     if (!this.blocked && this.status !== 'dirty') this.status = 'dirty'
     if (!this.stale) { this.stale = true; this.epoch++; this.notify() }
   }
+  /** A keyboard save is still cancelable here; file:will-save is notification only.
+   * A confirmed recovery authorizes exactly its result against the reviewed disk. */
+  allowsSaveShortcut(lease: SourceLease): boolean {
+    if (!this.matches(lease) || this.processing) return false
+    const observation = this.guard.inspect(lease.key, lease.markdown)
+    this.observe(observation)
+    if (!this.matches(lease)) return false
+    if (!this.blocked) return observation.state === 'normal' || observation.state === 'dirty'
+    return !this.failed && !!this.pending && !!observation.disk &&
+      sameDisk(this.pending.previous, observation.disk.version) &&
+      this.pending.sha === describe(lease.markdown).text
+  }
   beforeSave(lease: SourceLease) {
     this.times.save = Date.now()
     if (!this.matches(lease)) return false

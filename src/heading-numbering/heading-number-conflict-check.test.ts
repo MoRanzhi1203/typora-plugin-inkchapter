@@ -92,6 +92,22 @@ describe('R08 — numbering conflict detection', () => {
     expect(result.issues.map(i => i.code)).toContain(NUMBERING_CONFLICT_CODES.numberOrderAnomaly)
   })
 
+  it('compares numbering families within each physical level and reports the actual outlier', () => {
+    const custom = settings({ preset: 'custom' })
+    const level = structuredClone(custom.levels[1])
+    const ref = level.contextualFormatVariants.withLevelOne[0]
+    if (ref.type !== 'level-reference') throw Error('missing reference')
+    Object.assign(ref.appearance, { prefix: '第', suffix: '编' })
+    level.startAt = 4
+    custom.levels = { ...custom.levels, 1: level }
+    const md = '# Book\n## 第4编 Intro\n### 4.1 Detail\n### 4.2 More\n## 第5编 Method\n### 5.1 Result'
+    const lines = (text: string) => report(text, {}, { numberingEnabled: true, storageMode: 'source', policy: 'replace' }, custom)
+      .issues.filter(i => i.code === NUMBERING_CONFLICT_CODES.numberFormatInconsistent).map(i => i.line)
+    expect(lines(md)).toEqual([])
+    expect(lines(md.replace('第4编', '4.'))).toEqual([2])
+    expect(lines(md.replace('第5编', '5.'))).toEqual([5])
+  })
+
   it('reports inconsistent formats', () => {
     const result = report(['# 文档', '## 1 A', '## 第一章 B'].join('\n'))
     expect(result.issues.map(i => i.code)).toContain(NUMBERING_CONFLICT_CODES.numberFormatInconsistent)

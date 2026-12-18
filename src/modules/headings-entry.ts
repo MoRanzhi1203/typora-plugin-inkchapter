@@ -1,3 +1,4 @@
+import { reconcileNativeHeadings } from '../infrastructure/native-heading-history'
 import { OutlineToolbarController } from '../heading-numbering/outline-toolbar-controller'
 import { saveHeadingSettings } from '../heading-numbering/heading-numbering-scope-store'
 import '../heading-numbering/outline-toolbar.scss'
@@ -136,7 +137,10 @@ export const activate: PackageFeature = (host, scope) => {
   const watch = new MutationObserver(records => {
     if (watched !== document.getElementById('write')) { observe(); return }
     // A native reload can skip markdownEditor.edit, especially on redo.
-    if (current() && records.some(r => r.type === 'childList' && r.target === watched)) persistence.reconcileClearHistory()
+    if (watched && current() && records.some(r => r.type === 'childList' && r.target === watched)) {
+      persistence.reconcileClearHistory()
+      if (!session.composing && key() === bound) reconcileNativeHeadings(editor, watched, records)
+    }
     if (records.some(r => r.target === document.body || r.target === root || r.target instanceof Element && r.target.closest('h1,h2,h3,h4,h5,h6') || r.target.parentElement?.closest('h1,h2,h3,h4,h5,h6'))) schedule()
   })
   let watched: HTMLElement | null = null

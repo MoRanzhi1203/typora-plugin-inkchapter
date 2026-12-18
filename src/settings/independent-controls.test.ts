@@ -66,3 +66,19 @@ describe('independent heading and check preferences', () => {
     expect(resolveHeadingChecks(data.ui).requireTitle).toBe(false)
   })
 })
+
+
+it.each([[true, 'h1'], [false, 'h2'], [undefined, 'h2']] as const)(
+  'imports the standalone showLevelOneNumber=%s alias from the original snake-case store', (show, expected) => {
+    const store = fixture('strict', false).headingNumberingScopes!
+    const legacy = { enabled: false, headingNumberingVisible: false, ...(show == null ? {} : { showLevelOneNumber: show }) }
+    const data: Parameters<typeof migrateIndependentControls>[0] = {
+      heading_numbering_scopes: { ...store, globalDefault: legacy as typeof store.globalDefault },
+    }
+    expect(migrateIndependentControls(data)).toBe(true)
+    expect(data.heading_numbering_scopes).toBeUndefined()
+    expect(data.headingNumberingScopes!.globalDefault).toEqual({ enabled: false, headingNumberingVisible: false, numberingStart: expected })
+    expect(resolveHeadingChecks(data.ui).requireTitle).toBe(false)
+    expect(migrateIndependentControls(data)).toBe(false)
+  },
+)

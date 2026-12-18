@@ -138,7 +138,7 @@ export function checkNumberingConflicts(
 
   const seenExpected = new Set<string>()
   const seenDetected = new Set<string>()
-  const formatCounts = new Map<string, number>()
+  const families = new Map<number, Map<string, { count: number; matches: number }>>()
 
   for (const heading of plan.headings) {
     const detected = heading.detected
@@ -159,7 +159,12 @@ export function checkNumberingConflicts(
 
     if (detected && writable) {
       const family = numberFormatFamily(detected.format)
-      formatCounts.set(family, (formatCounts.get(family) ?? 0) + 1)
+      let level = families.get(heading.level)
+      if (!level) families.set(heading.level, level = new Map())
+      const tally = level.get(family) ?? { count: 0, matches: 0 }
+      tally.count++
+      if (detected.matchesExpected) tally.matches++
+      level.set(family, tally)
     }
 
     if (label !== '' && detected && writable && invalidSource) {
@@ -277,13 +282,17 @@ export function checkNumberingConflicts(
     }
   }
 
-  // Format consistency: one dominant FAMILY; every deviation is reported.
-  // Adaptive mode intentionally keeps each confirmed source number AND may
-  // complete missing ones in the document style, so mixed families are the
-  // expected state, not a defect.
-  const dominantFormat = [...formatCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0]
-  if (options.policy !== 'adaptive' && dominantFormat != null && formatCounts.size > 1) {
+  // A template can intentionally use a different family at every level.
+  // Resolve ties by the actual configured labels, not the first typo in the file.
+  if (options.policy !== 'adaptive') {
+    const dominant = new Map<number, string>()
+    for (const [level, counts] of families) {
+      if (counts.size > 1) dominant.set(level, [...counts].sort(([, a], [, b]) =>
+        b.matches - a.matches || b.count - a.count)[0][0])
+    }
     for (const heading of plan.headings) {
+      const dominantFormat = dominant.get(heading.level)
+      if (!dominantFormat) continue
       const detected = heading.detected
       if (!detected || !isRewritableHeadingNumber(detected)) continue
       if (numberFormatFamily(detected.format) === dominantFormat) continue
@@ -291,7 +300,7 @@ export function checkNumberingConflicts(
         NUMBERING_CONFLICT_CODES.numberFormatInconsistent,
         'warning',
         heading,
-        `编号格式“${numberFormatFamilyLabel(detected.format)}”与文档主流格式“${numberFormatFamilyLabel(dominantFormat)}”不一致`,
+        `编号格式“${numberFormatFamilyLabel(detected.format)}”与同级标题主流格式“${numberFormatFamilyLabel(dominantFormat)}”不一致`,
         'renumber',
       )
     }

@@ -16,6 +16,14 @@ it('uses H2 unless H1 numbering is selected', () => {
   expect(resolveHeadingStructure({ numberingStart: 'h1' }).numberingRootPhysicalLevel).toBe(1)
 })
 
+it.each(['h1', 'h2'] as const)('starts editing at the selected %s root without mutating preferences', numberingStart => {
+  const input = Object.freeze({ numberingStart })
+  const level = numberingStart === 'h1' ? 1 : 2
+  expect(resolveHeadingStructure(input)).toEqual({
+    numberingStart, includesH1: level === 1, numberingRootPhysicalLevel: level, defaultEditablePhysicalLevel: level,
+  })
+})
+
 describe('resolveStyleSlot', () => {
   it('strict H1 → null (title)', () => {
     expect(resolveStyleSlot('h2', 1)).toBeNull()

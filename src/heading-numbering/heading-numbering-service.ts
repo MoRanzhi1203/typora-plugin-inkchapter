@@ -494,7 +494,7 @@ export interface ServiceContext {
   /** P0 — changes whenever the active editor/document lease changes. */
   getDocumentEpoch?: () => string | number
   getSourceRevision?: () => number
-  reconcileClearHistory?: () => void
+  reconcileClearHistory?: (root: Element, changes: readonly MutationRecord[]) => void
   /** Optional: replace editor content with undo support. */
   reloadContent?: (markdown: string) => void
   /** Optional: replace editor content preserving undo history (for shortcut commands). */
@@ -11318,7 +11318,7 @@ export class HeadingNumberingService {
 
       // Native reload may skip both the editor's edit event and a semantic heading commit.
       if (mutations.some(m => m.type === 'childList' && m.target === root)) {
-        try { this.ctx.reconcileClearHistory?.() } catch { /* Never interrupt the host's history replay. */ }
+        try { this.ctx.reconcileClearHistory?.(root, mutations) } catch { /* Never interrupt the host's history replay. */ }
       }
 
       // ── Plain-paragraph merge history replay (Undo/Redo) ──────

@@ -35,7 +35,7 @@ import {
   type NumberingPersistenceSettings,
   type SourceOverrideEntry,
 } from './heading-number-persistence'
-import { canonicalNumberLabel, scanHeadingNumber } from './heading-number-source-scanner'
+import { alphabeticSourceToken, canonicalNumberLabel, scanHeadingNumber } from './heading-number-source-scanner'
 import { stripHeadingManualNumberPrefix } from '../document-utilities/document-diagnostics-heading-manual-number-prefix-v1'
 import {
   checkNumberingConflicts,
@@ -124,7 +124,10 @@ export class NumberingPersistenceService {
   private live = false
   private readonly view = new SourceHeadingView()
   private baseline?: { current: () => boolean; plan: HeadingNumberPersistencePlan; enabled: boolean; rules: string }
-  private undoTarget?: { before: string; after: string; index: number; command: unknown }
+  private undoTarget?: {
+    before: string; after: string; index: number; command: unknown
+    generation: number; caret?: () => void; undone: boolean
+  }
 
   /** The native source editor owns its buffer until Typora remounts #write. */
   sourceViewChanged(source: boolean) {
@@ -135,6 +138,27 @@ export class NumberingPersistenceService {
   }
 
   private lastStructure?: string
+  private writtenRows?: { current: () => boolean; rows: Set<string> }
+
+  private get writtenAlphabeticRows() {
+    return this.writtenRows?.current() ? this.writtenRows.rows : undefined
+  }
+
+  // Bare I/A and dotted I.II are ambiguous once the old preset is gone.
+  // Retain only exact rows we just wrote or preserved, never a guessed prefix.
+  private rememberAlphabeticRows(plan: HeadingNumberPersistencePlan) {
+    const prior = this.writtenAlphabeticRows
+    const rows = new Set<string>()
+    for (const h of plan.headings) {
+      if (h.before === h.after) {
+        if (prior?.has(h.before)) rows.add(h.before)
+        continue
+      }
+      const token = alphabeticSourceToken(h.after.replace(/^ {0,3}#{1,6}[ \t]+/, ''))
+      if (token && token.title === h.title && token.label === plan.ownership[h.identity]?.numberText) rows.add(h.after)
+    }
+    this.writtenRows = rows.size ? { current: this.captureSession(), rows } : undefined
+  }
 
   // Some native commands (notably a level change in large documents) publish
   // a new heading tree without firing markdownEditor.edit. Consume the same
@@ -175,6 +199,7 @@ export class NumberingPersistenceService {
         }
       }
     } else if (!settings.enabled) {
+      this.writtenRows = undefined
       this.pendingStructure = false
       previous.enabled = false
       this.cancelEdit()
@@ -277,6 +302,7 @@ export class NumberingPersistenceService {
     this.live = false
     if (this.caretFrame !== undefined) cancelAnimationFrame(this.caretFrame)
     this.lastStructure = undefined
+    this.writtenRows = undefined
     this.baseline = this.undoTarget = undefined
     this.view.clear()
     this.sessionEpoch++
@@ -415,6 +441,7 @@ export class NumberingPersistenceService {
       adaptiveDocumentStyle: this.deps.shouldUseAdaptiveDocumentStyle?.() === true,
       mode: settings.storageMode,
       policy: settings.existingNumberPolicy,
+      writtenAlphabeticRows: this.writtenAlphabeticRows,
       ownership: getDocumentOwnership(this.getConfig(), this.deps.getDocumentKey()),
       overrideEntries: overrides.entries,
       counterPolicy: overrides.counterPolicy,
@@ -463,6 +490,7 @@ export class NumberingPersistenceService {
       settings: headingSettings,
       overrideEntries: overrides.entries,
       counterPolicy: overrides.counterPolicy,
+      writtenAlphabeticRows: this.writtenAlphabeticRows,
       ownership: getDocumentOwnership(this.getConfig(), this.deps.getDocumentKey()),
       writeState: this.resolveWriteState(persistence),
       syncTiming: persistence.syncTiming,
@@ -777,6 +805,7 @@ export class NumberingPersistenceService {
     const plan = planHeadingNumberPersistence(markdown, this.deps.getHeadingSettings(), {
       mode: 'export',
       policy: 'preserve',
+      writtenAlphabeticRows: this.writtenAlphabeticRows,
       ownership: getDocumentOwnership(this.getConfig(), this.deps.getDocumentKey()),
       overrideEntries: overrides.entries,
       counterPolicy: overrides.counterPolicy,
@@ -845,6 +874,7 @@ export class NumberingPersistenceService {
       mode: 'source',
       reviewedLines: reviewed && new Set(reviewed.map(p => p.line)),
       policy: automatic ? 'adaptive' : policyOverride ?? settings.existingNumberPolicy,
+      writtenAlphabeticRows: this.writtenAlphabeticRows,
       ownership: automatic ? undefined : getDocumentOwnership(this.getConfig(), documentKey),
       ...(automatic ? this.continuity(markdown) : {}),
       overrideEntries: overrides.entries,
@@ -927,7 +957,9 @@ export class NumberingPersistenceService {
     const history = this.deps.history?.()
     if (this.live && history && history.index >= 0) this.undoTarget = {
       before: sourceDigest(markdown), after: sourceDigest(plan.nextMarkdown), index: history.index, command: history.commandStack[history.index],
+      generation: history.generation, caret, undone: false,
     }
+    if (this.live && current()) this.rememberAlphabeticRows(plan)
     this.remember(plan.nextMarkdown)
     this.lastWrittenHash = hashMarkdown(plan.nextMarkdown)
     this.lastSignature = computeHeadingStructureSignature(plan.nextMarkdown)
@@ -1003,9 +1035,30 @@ export class NumberingPersistenceService {
 
   /** Native reload can bypass edit. Neither a matching string nor an index alone proves ownership. */
   reconcileClearHistory(): void {
-    if (!this.ownershipHistory || this.writing) return
+    if (this.writing || (!this.ownershipHistory && !this.undoTarget?.caret)) return
     const cursor = this.deps.history?.()
     if (!cursor) return
+    // Native redo of a numbered reload sometimes drops the selection entirely.
+    // Only restore the caret for the same command, document and exact result.
+    const target = this.undoTarget
+    if (target?.caret && target.command && cursor.generation === target.generation &&
+        cursor.commandStack[target.index] === target.command) {
+      const replay = target.undone && cursor.index === target.index
+      target.undone = cursor.index < target.index
+      if (replay) {
+        const current = this.captureSession()
+        if (this.caretFrame !== undefined) cancelAnimationFrame(this.caretFrame)
+        this.caretFrame = requestAnimationFrame(() => {
+          this.caretFrame = undefined
+          const now = this.deps.history?.()
+          if (!current() || this.undoTarget !== target || now?.index !== target.index ||
+              now.commandStack[target.index] !== target.command) return
+          const text = this.deps.getMarkdown()
+          if (text != null && sourceDigest(text) === target.after) target.caret?.()
+        })
+      }
+    }
+    if (!this.ownershipHistory) return
     for (const index of [cursor.index + 1, cursor.index]) {
       const command = cursor.commandStack[index]
       if (!command || typeof command !== 'object') continue
@@ -1113,6 +1166,7 @@ export class NumberingPersistenceService {
   private resetDocumentState(): void {
     this.pendingStructure = false
     this.lastStructure = undefined
+    this.writtenRows = undefined
     this.baseline = this.undoTarget = undefined
     if (this.caretFrame !== undefined) cancelAnimationFrame(this.caretFrame)
     this.caretFrame = undefined

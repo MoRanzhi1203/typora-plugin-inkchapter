@@ -372,3 +372,69 @@ it('disabling diagnostics withdraws the published snapshot and suspends source s
   expect(authority.getSnapshot()).not.toBeNull()
   authority.dispose()
 })
+
+
+it.each([0, 1, 2, 5])('checks %i document titles independently of the warning preference', count => {
+  const h1Facts = Array.from({ length: count }, (_, i) => ({ stableIdentity: 'id-' + i, element: headingEl('T', i, 1) }))
+  const headings = [...h1Facts.map(h => ({ ...h, level: 1, text: 'T' })), { level: 2, text: 'S', element: headingEl('S', count) }]
+  for (const requireTitle of [false, true]) for (const elevateHeadingIssues of [false, true]) {
+    const markdown = '# T\n'.repeat(count) + '## S'
+    const result = computeDocumentDiagnostics(pureInput({ markdown, h1Facts, headings, requireTitle, elevateHeadingIssues }))
+    const issues = result.diagnostics.filter(d => d.code.startsWith('STRICT_SINGLE_H1_'))
+    expect(issues.map(d => d.code)).toEqual(!requireTitle || count === 1 ? [] : [count ? 'STRICT_SINGLE_H1_MULTIPLE_H1' : 'STRICT_SINGLE_H1_NO_H1'])
+    if (requireTitle && count !== 1) expect(issues[0].metadata?.h1Count).toBe(count)
+    if (requireTitle && count > 1) expect(issues[0].stableIdentity).toBe('id-1')
+  }
+})
+
+it('exempts plain prose and keeps the physical first line independent of H1 count', () => {
+  const h = { level: 1, text: 'T', stableIdentity: 'title', element: headingEl('T', 2, 1) }
+  for (const [markdown, headings, expected] of [
+    ['正文', [], []], ['# T', [h], []], ['\n# T', [h], ['STRICT_FIRST_H1_LEADING_EMPTY_LINE']],
+    ['正文\n# T', [h], ['STRICT_FIRST_H1_LEADING_PARAGRAPH']],
+  ] as const) {
+    for (const requireTitle of [false, true]) {
+      const r = computeDocumentDiagnostics(pureInput({ markdown, requireTitle, headings: [...headings], h1Facts: [...headings] }))
+      expect(r.diagnostics.filter(d => d.code.startsWith('STRICT_')).map(d => d.code)).toEqual(requireTitle ? expected : [])
+    }
+  }
+})
+
+it('preserves the exact source location while changing the warning preference', () => {
+  const latentAtxMarkers = [{ line: 10, markerLevel: 2, markerText: '##', text: '##' }]
+  for (const elevateHeadingIssues of [true, false, true]) {
+    const result = computeDocumentDiagnostics(pureInput({ latentAtxMarkers, elevateHeadingIssues }))
+    expect(result.diagnostics.find(d => d.code === 'LATENT_ATX_HEADING_MARKER_LEVEL_2')).toMatchObject({
+      location: { kind: 'source-range', startLine: 10 }, severity: elevateHeadingIssues ? 'warning' : 'info',
+    })
+  }
+})
+
+it('publishes one live result per effective change, including recheck and document switch', () => {
+  const ctx = authorityCtx('doc:a', false, '## A\n\n#### B')
+  const entries = [makeEntry('a', 2, headingEl('A', 0)), makeEntry('b', 4, headingEl('B', 2, 4))]
+  let key = 'doc:a', elevate = true
+  ctx.authority.getDocumentKey = () => key
+  ctx.authority.getActiveFilePath = () => '/vault/' + key + '.md'
+  ctx.authority.getHeadingChecks = () => ({ enabled: true, requireTitle: false, elevateHeadingIssues: elevate })
+  const providers = authorityProviders(canonicalResult(entries))
+  providers.getCanonicalH1Facts = () => canonicalResult(entries, key)
+  const auth = new DocumentDiagnosticsAuthority(ctx, providers)
+  const listener = vi.fn()
+  auth.subscribe(listener)
+  listener.mockClear()
+  for (const [doc, value] of [['doc:a', true], ['doc:a', false], ['doc:a', true], ['doc:b', true]] as const) {
+    key = doc
+    elevate = value
+    auth.recompute()
+    const next = auth.getSnapshot()!
+    expect(next.documentKey).toBe(doc)
+    expect(next.diagnostics.find(d => d.code === 'HEADING_LEVEL_GAP')?.severity).toBe(value ? 'error' : 'warning')
+    auth.recompute()
+    expect(listener).toHaveBeenCalledTimes(1)
+    expect(listener.mock.calls[0][0]).toBe(next)
+    expect(auth.getSnapshot()).toBe(next)
+    listener.mockClear()
+  }
+  auth.dispose()
+})

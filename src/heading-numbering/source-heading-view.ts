@@ -9,7 +9,7 @@ export function captureHeadingCaret() {
   const heading = node?.parentElement?.closest(selector)
   if (!selection?.isCollapsed || !node || !heading || node.nodeType !== 3) return
   const headings = Array.from(document.querySelectorAll(selector))
-  const index = headings.indexOf(heading)
+  const index = headings.indexOf(heading), count = headings.length
   const tag = heading.tagName, title = heading.textContent ?? ''
   const prefix = document.createRange()
   prefix.selectNodeContents(heading); prefix.setEnd(node, selection.anchorOffset)
@@ -20,7 +20,7 @@ export function captureHeadingCaret() {
     if (selection.anchorNode?.isConnected && selection.anchorNode !== document.body && selection.anchorNode !== document.getElementById('write')) return
     if (document.activeElement?.closest('input, textarea, [role="dialog"]')) return
     const live = document.querySelectorAll(selector), el = live[index]
-    if (live.length !== headings.length || el?.tagName !== tag) return
+    if (live.length !== count || el?.tagName !== tag) return
     const next = el.textContent ?? ''
     let position = offset + next.length - title.length
     if (position < 0 || next.slice(position) !== title.slice(offset)) return

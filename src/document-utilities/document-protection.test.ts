@@ -177,3 +177,30 @@ it('keeps partial protection explicit and denies recovery until retry has verifi
   p.revalidate();expect(p.failure).toBe(true);expect(p.revalidate(true)).toBe(false)
   expect(p.failure).toBe(true);expect(()=>p.prepare(p.preview(),'outside')).toThrow()
 })
+it('vetoes an unannounced outside edit at the save key, before the watcher or will-save can run', () => {
+  const { p, live, file, store, guard } = setup()
+  live.markdown += 'local'
+  expect(p.allowsSaveShortcut(live)).toBe(true)
+  fs.writeFileSync(file, 'outside')
+  expect(p.allowsSaveShortcut(live)).toBe(false)
+  expect(p.allowsSaveShortcut(live)).toBe(false)
+  expect(p.times.captures).toBe(1)
+  expect(store.read(p.active!, 'local').toString()).toBe(live.markdown)
+  expect(store.read(p.active!, 'disk').toString()).toBe('outside')
+  expect(guard.allows(file, live.markdown)).toBe(false)
+  expect(fs.readFileSync(file, 'utf8')).toBe('outside')
+})
+
+it.each(['disk', 'buffer', 'file'] as const)('invalidates a reviewed save when the %s changes again', kind => {
+  const { p, live, file } = setup()
+  live.markdown += 'local'
+  fs.writeFileSync(file, 'outside')
+  expect(p.allowsSaveShortcut(live)).toBe(false)
+  expect(p.apply(p.prepare(p.preview(), 'merged'))).toBe('pending-save')
+  expect(p.allowsSaveShortcut(live)).toBe(true)
+  if (kind === 'disk') fs.writeFileSync(file, 'newer')
+  if (kind === 'buffer') live.markdown += ' again'
+  if (kind === 'file') live.key += '.other'
+  expect(p.allowsSaveShortcut(live)).toBe(false)
+  expect(fs.readFileSync(file, 'utf8')).toBe(kind === 'disk' ? 'newer' : 'outside')
+})

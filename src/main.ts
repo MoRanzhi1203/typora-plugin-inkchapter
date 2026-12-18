@@ -1,3 +1,4 @@
+import { reconcileNativeHeadings } from './infrastructure/native-heading-history'
 import { resolveHeadingChecks } from './settings/independent-controls'
 import { bindHostGuides } from './infrastructure/host-guides'
 import { codeLanguageOf } from './document-utilities/diagnostic-resources'
@@ -2179,7 +2180,12 @@ export default class extends Plugin<InkChapterSettings> {
       // effective policy into a newly active editor.
       getDocumentEpoch: () => this.source.generation,
       getSourceRevision: () => this.source.revision,
-      reconcileClearHistory: () => this.numberingPersistence?.reconcileClearHistory(),
+      reconcileClearHistory: (root, changes) => {
+        this.numberingPersistence?.reconcileClearHistory()
+        if (!this.source.disposed && !this.source.composing && !this.source.binding().mismatch) {
+          reconcileNativeHeadings(editor, root, changes)
+        }
+      },
       // R10 Closure §2.1 — `getMarkdown()` is the GENERAL read path consumed by
       // ~18 places (not only blank-gap). It stays the incremental mirror exactly
       // as before: forcing serialization here would tax every consumer.

@@ -100,6 +100,21 @@ export class SourceSession {
         this.host.diagnostics?.('DOCUMENT_RECOVERY')
       },
     })
+    // Never invoke save ourselves. Ordinary saves and Save As stay native. A disk
+    // signal can arrive after the key, so checking only the warning flag is unsafe.
+    const guardShortcut = (event: KeyboardEvent) => {
+      if (this.disposed || event.defaultPrevented || !event.cancelable || !service.currentFile ||
+          !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey ||
+          !(event.code === 'KeyS' || event.key?.toLowerCase() === 's' || event.keyCode === 83)) return
+      try {
+        if (service.allowsSaveShortcut(this.lease())) return
+      } catch { /* An unverified source must not silently replace the outside version. */ }
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      this.tasks.warning('已暂停本次保存。请在「文档保护」核对编辑内容与磁盘版本，或另存为副本。')
+    }
+    window.addEventListener('keydown', guardShortcut, true)
+    this.register(() => window.removeEventListener('keydown', guardShortcut, true))
     const recheck = () => {
       if (this.disposed) return false
       const binding = this.binding()

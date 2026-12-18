@@ -455,6 +455,39 @@ describe('R08 — number persistence runtime service', () => {
     }
   })
 
+  it('uses the whole previously written Roman label when replacing the preset, even after a save', () => {
+    const heading = headingSettings({ preset: 'roman-hierarchical', levels: getPresetLevels('roman-hierarchical') })
+    const h = createHarness('# Book\n## Intro\n### Detail\n## Method', { heading })
+    h.service.setSettings({ existingNumberPolicy: 'replace' })
+    h.service.bindEditor()
+    vi.advanceTimersByTime(600)
+    expect(h.markdown()).toBe('# Book\n## I Intro\n### I.I Detail\n## II Method')
+    h.fireSave()
+    heading.preset = 'appendix-hierarchical'
+    heading.levels = getPresetLevels(heading.preset)
+    const expected = '# Book\n## 附录A Intro\n### A.1 Detail\n## 附录B Method'
+    expect(h.service.planCurrent()?.nextMarkdown).toBe(expected)
+    h.service.resynchronizeAll()
+    expect(h.markdown()).toBe(expected)
+    expect(h.service.resynchronizeAll().status).toBe('UNCHANGED')
+    expect(h.writes).toHaveLength(2)
+  })
+
+  it.each(['rename', 'switch', 'disable'])('never reuses ambiguous initial words after %s', kind => {
+    const heading = headingSettings({ preset: 'roman-hierarchical', levels: getPresetLevels('roman-hierarchical') })
+    const h = createHarness('# Book\n## think', { heading })
+    h.service.bindEditor()
+    vi.advanceTimersByTime(600)
+    expect(h.markdown()).toBe('# Book\n## I think')
+    if (kind === 'switch') { h.setDocumentKey('other'); h.fireSwitch() }
+    if (kind === 'disable') { heading.enabled = false; h.service.refreshEditor(); heading.enabled = true }
+    const title = kind === 'rename' ? 'I agree' : 'I think'
+    h.setMarkdown('# Book\n## ' + title + '\n## A study')
+    heading.preset = 'appendix-hierarchical'
+    heading.levels = getPresetLevels(heading.preset)
+    expect(h.service.planCurrent()?.nextMarkdown).toBe('# Book\n## 附录A ' + title + '\n## 附录B A study')
+  })
+
   it('never converts explicit detection-only into write permission at save or after edits', () => {
     const h = createHarness('# Title\n## First')
     h.service.setSettings({ existingNumberPolicy: 'detect-only' })
