@@ -67,7 +67,8 @@ export class CheckView {
       for (const d of items.slice(start, start + 50)) {
         const row = document.createElement('div'), title = document.createElement('span')
         row.dataset.rule = d.code; row.dataset.level = d.severity
-        title.textContent = d.message; title.title = d.detail ?? ''
+        title.textContent = d.code === 'HEADING_REDUNDANT_BOLD' && d.detail ? d.message + ' · ' + d.detail : d.message
+        title.title = d.detail ?? ''
         row.append(title)
         if (!d.nonLocatableNotice) row.append(button('定位', () => this.locate(d, frame)))
         if (actions?.available(d)) row.append(button('修复', () => {

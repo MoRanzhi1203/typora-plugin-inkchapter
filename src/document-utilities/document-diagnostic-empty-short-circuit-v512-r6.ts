@@ -64,6 +64,7 @@ export function classifyDocumentDiagnosticRuleFamily(code: string): DocumentDiag
   if (
     code === 'HEADING_DUPLICATE_IDENTITY'
     || code === 'HEADING_DUPLICATE_TEXT'
+    || code === 'HEADING_REDUNDANT_BOLD'
     || code === 'HEADING_EMPTY_TEXT'
     || code === 'HEADING_LEVEL_GAP'
     || code === 'LATENT_ATX_HEADING_MARKER'

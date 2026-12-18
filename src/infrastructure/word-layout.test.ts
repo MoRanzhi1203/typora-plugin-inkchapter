@@ -6,6 +6,20 @@ import { it, expect, vi } from 'vitest'
 import { bindWordLayout, formatCaptionStyles, formatWordDocument, formatWordPackage, wordImagePlan } from './word-layout'
 const { JSDOM } = require('jsdom')
 
+it('inherits heading weight across nested runs but leaves prose and italics intact', () => {
+  const view = new JSDOM().window
+  const ns = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
+  const para = (style: string) => '<w:p><w:pPr><w:pStyle w:val="' + style + '"/></w:pPr>' +
+    '<w:hyperlink><w:r><w:rPr><w:b/><w:bCs/><w:i/></w:rPr><w:t>保留</w:t></w:r></w:hyperlink></w:p>'
+  const doc = new view.DOMParser().parseFromString('<w:document xmlns:w="' + ns + '"><w:body>' +
+    para('Heading3') + para('BodyText') + '</w:body></w:document>', 'application/xml')
+  formatWordDocument(doc, [], { typography: academic, title: true })
+  const [heading, body] = doc.getElementsByTagNameNS(ns, 'rPr')
+  expect(Array.from(heading.children, (el: any) => el.localName)).toEqual(['i'])
+  expect(Array.from(body.children, (el: any) => el.localName)).toEqual(['b', 'bCs', 'i'])
+  view.close()
+})
+
 it('restores HTML dimensions only on a matching image, preserving the ratio and exact caption', () => {
   const view = new JSDOM().window
   const ns = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'

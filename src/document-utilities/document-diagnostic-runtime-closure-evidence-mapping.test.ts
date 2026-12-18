@@ -130,11 +130,11 @@ describe('Capability Matrix V2 §11 — evidence booleans map one-to-one to dime
     const summary = resolveDocumentDiagnosticCapabilitySummary(input)
     expect(summary.closedFamilyCount).toBe(0)
     expect(summary.partialFamilyCount).toBe(1)
-    expect(summary.unverifiedFamilyCount).toBe(126)
+    expect(summary.unverifiedFamilyCount).toBe(127)
     expect(summary.deferredClosureFamilyCount).toBe(4)
     expect(
       summary.closedFamilyCount + summary.partialFamilyCount + summary.unverifiedFamilyCount + summary.deferredClosureFamilyCount,
-    ).toBe(131)
+    ).toBe(132)
     const markdown = formatDocumentDiagnosticCapabilityMatrixMarkdown(input)
     expect(markdown).toContain('1 Runtime Partial')
   })

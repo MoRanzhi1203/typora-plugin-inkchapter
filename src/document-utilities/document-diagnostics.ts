@@ -9,6 +9,8 @@
 import { validateFirstH1Topline } from './document-title-check'
 import { normalizeResourcePath, normalizeSourceAnchorText } from './document-diagnostic-location'
 // V5.12-R5 §4 — the SOURCE RANGE IDENTITY authority (pure, no DOM).
+import { parseMarkdownHeadings } from '../heading-numbering/heading-number-persistence'
+import { boldHeadingMatches, planHeadingBold } from './heading-redundant-bold'
 import { buildSourceRangeIdentity, fixMarkdownHash } from './document-diagnostic-source-occurrence-v512-r5'
 // TRAE V4 §3/§4 — the SOURCE-SYNTAX OPENER location kind.
 import type { SourceSyntaxKind } from './document-diagnostic-source-syntax-location-authority'
@@ -381,6 +383,7 @@ export function resolveDocumentDiagnosticSeverity(
     // ── Configurable heading severity ──
     case 'HEADING_LEVEL_GAP':
       return elevateHeadingIssues ? 'error' : 'warning'
+    case 'HEADING_REDUNDANT_BOLD': return 'info'
     case 'HEADING_EMPTY_TEXT':
       return elevateHeadingIssues ? 'error' : 'warning'
     // ── Constant ERROR rules ──
@@ -984,6 +987,7 @@ export const PRODUCED_DIAGNOSTIC_CODES: readonly string[] = [
   'HEADING_DUPLICATE_IDENTITY',
   'HEADING_NUMBER_SEQUENCE_INVALID',
   'HEADING_DUPLICATE_TEXT',
+  'HEADING_REDUNDANT_BOLD',
   'HEADING_EMPTY_TEXT',
   'HEADING_LEVEL_GAP',
   // figure
@@ -3192,6 +3196,27 @@ export function computeDocumentDiagnostics(
     input.headingAuthority == null || input.headingAuthority.decision !== 'FAIL'
 
   if (headingStructureAllowed) {
+    // The structural serializer normalizes blank lines. Patches must target
+    // the same exact editor mirror as the other source-format rules.
+    const markdown = input.eofMarkdown ?? input.markdown
+    if (markdown && (markdown.includes('**') || markdown.includes('__'))) {
+      const rows = parseMarkdownHeadings(markdown).headings
+      // Typora does not always publish data-line. Never zip a partial source
+      // sequence (e.g. setext, a transient heading or an opaque container).
+      if (rows.length === input.headings.length && rows.every((row, i) => row.level === input.headings[i].level)) {
+        input.headings.forEach((h, index) => {
+          const line = rows[index].line - 1, before = rows[index].raw
+          if (!h.stableIdentity) return
+          const plan = planHeadingBold(before, h.level)
+          if (!plan || !boldHeadingMatches(h.element, plan.count)) return
+          push(makeDiagnostic(input, 'heading', 'HEADING_REDUNDANT_BOLD', '标题存在冗余加粗', {
+            detail: `H${h.level} · 第 ${line + 1} 行，第 ${plan.column + 1} 列：${before}`, kind: 'heading', stableIdentity: h.stableIdentity, element: h.element,
+            metadata: { headingLevel: h.level, headingLine: line, headingText: h.text,
+              headingSourceHash: fixMarkdownHash(before), boldBefore: before, boldCount: plan.count, startColumn: plan.column },
+          }))
+        })
+      }
+    }
     const headingTexts = input.headings.map(h => h.text)
     // Phase 7R.3.11.8B.5 — HEADING_DUPLICATE_TEXT is MULTI-TARGET: the first
     // occurrence is the baseline, the 2nd..Nth are the offending targets

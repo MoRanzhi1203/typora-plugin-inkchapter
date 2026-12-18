@@ -180,6 +180,7 @@ export interface ParsedMarkdownHeadings {
 }
 
 const HEADING_LINE = /^( {0,3})(#{1,6})([ \t]+)(.*)$/
+import { fromMarkdown } from 'mdast-util-from-markdown'
 import { sourceBlocks } from '../infrastructure/markdown-source-blocks'
 import { editSourceLines } from '../infrastructure/source-patches'
 
@@ -334,9 +335,42 @@ export function normalizeHeadingTitle(title: string): string {
 
 // ── Planner ──────────────────────────────────────────────
 
+type NumberingHeading = SourceHeadingLine & { isolatedLabel?: string }
+
+// Keep the original row for history/continuity, but scan and replace digits
+// inside a leading strong span. A plain bold title gets its number outside.
+function numberingSource(heading: SourceHeadingLine): NumberingHeading {
+  if (!/^(?:\*{2,3}|_{2,3})[^*_]/.test(heading.text)) return heading
+  try {
+    const block = fromMarkdown(heading.raw).children[0]
+    if (block?.type !== 'heading') return heading
+    const first = block.children[0]
+    const strong = first?.type === 'emphasis' ? first.children[0] : first
+    if (strong?.type !== 'strong') return heading
+    const textNode = strong.children[0]
+    const offset = textNode?.position?.start.offset
+    if (textNode?.type !== 'text' || offset == null) return heading
+    const marker = heading.raw.slice(0, offset), text = heading.raw.slice(offset)
+    if (!/^(?:\*{2,3}|_{2,3})$/.test(marker.slice(heading.marker.length))) return heading
+    // Ctrl+B may wrap just the label. Its separator is outside the strong
+    // node; scan the visible boundary but splice only the original label.
+    const end = first.position?.end.offset
+    if (end != null && strong.children.length === 1 && text.startsWith(textNode.value)) {
+      const suffix = heading.raw.slice(end)
+      const visible = textNode.value + suffix
+      if (/^[ \t]/.test(suffix) && scanHeadingNumber(visible).first?.raw.trimEnd() === textNode.value) {
+        return { ...heading, marker, text: visible, isolatedLabel: textNode.value }
+      }
+    }
+    const prefix = scanHeadingNumber(text).first
+    if (!prefix || !textNode.value.startsWith(prefix.raw)) return heading
+    return { ...heading, marker, text }
+  } catch { return heading }
+}
+
 interface PreparedHeading {
   ownedLabel?: string
-  heading: SourceHeadingLine
+  heading: NumberingHeading
   title: string
   identity: string
   occurrenceKey: string
@@ -406,7 +440,8 @@ export function planHeadingNumberPersistence(
       templatePrefix: slot?.templatePrefix,
       templateSuffix: slot?.templateSuffix,
     })
-    const detected = scan.first
+    const detected = item.heading.isolatedLabel && scan.first
+      ? { ...scan.first, raw: item.heading.isolatedLabel } : scan.first
     const candidate = resolveOwnershipRecord(options.ownership, item.identity, item.title, detected)
     const previous = candidate && !claimed.has(candidate.identity)
       && (candidate.identity === item.identity || !byIdentity.has(candidate.identity)) ? candidate : undefined
@@ -520,7 +555,7 @@ function formatExpectedInSourceStyle(
 }
 
 interface DecideInput {
-  heading: SourceHeadingLine
+  heading: NumberingHeading
   identity: string
   title: string
   label: string
@@ -555,12 +590,15 @@ function decideHeadingAction(input: DecideInput): PlannedHeadingNumber {
     after: heading.raw,
   }
 
-  const continued = options.continuity?.has(heading.text) === true
+  const sourceText = heading.raw.replace(/^ {0,3}#{1,6}[ \t]+/, '')
+  const continued = options.continuity?.has(sourceText) === true
   const managed = options.continuity ? continued : isManagedPrefix(detected, previous)
   const canRewrite = (detected === null || managed || isRewritableHeadingNumber(detected))
     && input.extra.every(isRewritableHeadingNumber)
   const sep = writeLabel === '' ? '' : (labelGap === 'space' ? ' ' : '')
-  const withNumber = `${heading.marker}${writeLabel}${sep}${input.title}`
+  const withNumber = heading.isolatedLabel
+    ? heading.marker + writeLabel + heading.raw.slice(heading.marker.length + heading.isolatedLabel.length)
+    : `${heading.marker}${writeLabel}${sep}${input.title}`
   const withoutNumber = `${heading.marker}${input.title}`
 
   const keep = (ownership: HeadingNumberOwnership, action: HeadingNumberAction = 'skip') => ({
@@ -569,6 +607,13 @@ function decideHeadingAction(input: DecideInput): PlannedHeadingNumber {
     action,
     after: heading.raw,
   })
+
+  // A strong span containing ONLY the number must not be emptied or acquire
+  // internal trailing whitespace. Leave its boundary to an explicit format edit.
+  if (heading.isolatedLabel && (options.removeManagedOnly || !writeLabel || input.extra.length ||
+      !detected || !canRewrite || input.validation.status === 'VALID')) {
+    return keep(invalidSource ? 'unresolved' : 'user-preserved', 'preserve')
+  }
 
   // Explicit removal command — only plugin-managed prefixes.
   if (options.removeManagedOnly) {
@@ -593,13 +638,14 @@ function decideHeadingAction(input: DecideInput): PlannedHeadingNumber {
   if (options.continuity) {
     // Ambiguity and historical errors require a reviewed repair, even when an
     // old ownership record claims the line or a setting used to allow replace.
-    if (label === '' || input.extra.length || !heading.text.trim() || options.historicalGaps?.has(heading.text)) {
+    if (label === '' || input.extra.length || !heading.text.trim() || options.historicalGaps?.has(sourceText)) {
       return keep('none', 'preserve')
     }
     if (detected && (!continued || input.validation.status === 'VALID')) {
       return keep(invalidSource ? 'unresolved' : 'user-preserved', 'preserve')
     }
     if (detected && continued) {
+      if (heading.isolatedLabel) return { ...base, ownership: 'adopted', action: 'update', after: withNumber }
       const title = heading.text.slice(detected.raw.length)
       if (!title || !heading.text.startsWith(detected.raw)) return keep('unresolved', 'preserve')
       return { ...base, ownership: 'adopted', action: 'update', after: heading.marker + writeLabel + sep + title }
@@ -721,7 +767,8 @@ function prepareHeadings(headings: readonly SourceHeadingLine[], ownership: Head
   const identityOccurrences = new Map<string, number>()
   const titleOccurrences = new Map<string, number>()
 
-  return headings.map(heading => {
+  return headings.map(original => {
+    const heading = numberingSource(original)
     const token = alphabeticSourceToken(heading.text)
     const ownedLabel = token && (unique.has(heading.raw) || ownedTitles.has(token.label + '\0' + normalizeHeadingTitle(token.title)))
       ? token.label : undefined

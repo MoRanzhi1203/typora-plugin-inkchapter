@@ -14,6 +14,7 @@ import { TaskStatus } from '../document-utilities/task-status'
 import { resolveDocumentBinding, type DocumentBinding } from '../infrastructure/document-binding'
 import { pickFolderNative } from '../infrastructure/folder-picker'
 import { readEditorBoundFilePath, resolveActiveDocumentPath } from '../infrastructure/typora-document-path'
+import { guardNativeSave } from './native-save-guard'
 import { editor, File } from 'typora'
 import * as fs from 'fs'
 import * as path from 'path'
@@ -103,16 +104,20 @@ export class SourceSession {
     })
     // Never invoke save ourselves. Ordinary saves and Save As stay native. A disk
     // signal can arrive after the key, so checking only the warning flag is unsafe.
+    const allowSave = () => this.disposed || (!service.currentFile && !this.opening) ||
+      service.allowsNativeSave(this.lease())
+    const warn = () => this.tasks.warning('已暂停本次保存。请在「文档保护」核对编辑内容与磁盘版本，或另存为副本。')
+    this.register(guardNativeSave(File, allowSave, warn))
     const guardShortcut = (event: KeyboardEvent) => {
       if (this.disposed || event.defaultPrevented || !event.cancelable || (!service.currentFile && !this.opening) ||
           !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey ||
           !(event.code === 'KeyS' || event.key?.toLowerCase() === 's' || event.keyCode === 83)) return
       try {
-        if (service.allowsSaveShortcut(this.lease())) return
+        if (allowSave()) return
       } catch { /* An unverified source must not silently replace the outside version. */ }
       event.preventDefault()
       event.stopImmediatePropagation()
-      this.tasks.warning('已暂停本次保存。请在「文档保护」核对编辑内容与磁盘版本，或另存为副本。')
+      warn()
     }
     window.addEventListener('keydown', guardShortcut, true)
     this.register(() => window.removeEventListener('keydown', guardShortcut, true))

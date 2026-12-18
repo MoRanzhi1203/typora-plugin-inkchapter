@@ -335,6 +335,7 @@ const CATEGORY_DEFAULT_CAPABILITY: Readonly<Record<DocumentDiagnosticCategory, D
  */
 const INTERNAL_SEVERITY_BY_RULE_ID: Readonly<Record<string, 'error' | 'warning' | 'info'>> = {
   HEADING_LEVEL_GAP: 'warning',
+  HEADING_REDUNDANT_BOLD: 'info',
   HEADING_EMPTY_TEXT: 'warning',
   STRICT_SINGLE_H1_NO_H1: 'error',
   STRICT_SINGLE_H1_MULTIPLE_H1: 'error',
@@ -676,6 +677,7 @@ export const DOCUMENT_DIAGNOSTIC_RULE_REGISTRY: Record<string, DocumentDiagnosti
   }),
   // Heading structure
   HEADING_LEVEL_GAP: rule('HEADING_LEVEL_GAP', 'heading', 'canonical-node'),
+  HEADING_REDUNDANT_BOLD: rule('HEADING_REDUNDANT_BOLD', 'heading', 'canonical-node'),
   HEADING_EMPTY_TEXT: rule('HEADING_EMPTY_TEXT', 'heading', 'canonical-node'),
   HEADING_DUPLICATE_TEXT: rule('HEADING_DUPLICATE_TEXT', 'heading', 'multi-target'),
   HEADING_DUPLICATE_IDENTITY: rule('HEADING_DUPLICATE_IDENTITY', 'heading', 'canonical-node'),

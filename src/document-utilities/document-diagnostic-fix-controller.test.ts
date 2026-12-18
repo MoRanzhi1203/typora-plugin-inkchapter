@@ -741,6 +741,35 @@ describe('authorization belongs to one visible diagnostic preview', () => {
   })
 })
 
+it.each(['selected', 'theme', 'stale'])('confirms only the selected live bold ranges: %s', scenario => {
+  const rows = ['# **甲**', '## __乙__', '## **丙**']
+  const markdown = rows.join('\r\n') + '\r\n\r\n正文 **保留**\r\n'
+  const diagnostics = rows.map((boldBefore, i) => {
+    const element = document.createElement(i ? 'h2' : 'h1')
+    element.style.fontWeight = '700'
+    element.innerHTML = '<strong>' + ['甲', '乙', '丙'][i] + '</strong>'
+    document.body.append(element)
+    return { ...diag('HEADING_REDUNDANT_BOLD', {
+      headingLevel: i ? 2 : 1, headingLine: i, boldBefore, boldCount: 1,
+    }, undefined, 'row' + i), locator: { kind: 'heading' as const, targetElement: element } }
+  })
+  const h = createHarness({ markdown, diagnostics, onRecheck: s => { s.snapshot = snapshot([diagnostics[1]]) } })
+  const host = document.createElement('div')
+  h.ui.renderFixPanel = (state, handlers) => host.replaceChildren(buildFixPanel(state, handlers))
+  document.body.append(host)
+  h.controller.startDiagnostic('row0')
+  host.querySelector<HTMLButtonElement>('button.is-link')!.click()
+  expect(h.state.writes).toEqual([])
+  expect(host.querySelectorAll('input')).toHaveLength(3)
+  host.querySelectorAll('input')[1].click()
+  if (scenario === 'theme') diagnostics[0].locator.targetElement.style.fontWeight = '400'
+  if (scenario === 'stale') h.state.markdown += 'new'
+  host.querySelector<HTMLButtonElement>('button.is-primary')!.click()
+  expect(h.state.writes).toEqual(scenario === 'selected' ? ['# 甲\r\n## __乙__\r\n## 丙\r\n\r\n正文 **保留**\r\n'] : [])
+  host.remove()
+  for (const d of diagnostics) d.locator.targetElement.remove()
+})
+
 it('requires a new explicit confirmation when the visible panel expands one fix into two', () => {
   const diagnostics = [0, 1].map(i => diag('CODE_MISSING_LANGUAGE', {}, {
     kind: 'block-node', blockKind: 'code', stableIdentity: 'block:code:' + i,

@@ -211,14 +211,15 @@ export const DOCUMENT_DIAGNOSTIC_BASELINE = {
   // R09 adds the SIX unified heading-number families (+6 implemented, produced).
   // R10 adds the SEVEN object-caption lifecycle families (+7 implemented).
   // R12 adds the object numbering scope family (+1 implemented, produced).
-  registeredRuleFamilyCount: 131,
-  resolvedDiagnosticCodeCount: 137,
-  userVisibleDiagnosticTypeCount: 127,
-  implementedFamilyCount: 127,
+  // Heading formatting: one visible, implemented suggestion, independent of numbering.
+  registeredRuleFamilyCount: 132,
+  resolvedDiagnosticCodeCount: 138,
+  userVisibleDiagnosticTypeCount: 128,
+  implementedFamilyCount: 128,
   deferredFamilyCount: 4,
   plannedFamilyCount: 0,
   stateGuardCodeCount: 5,
-  contentDiagnosticCodeCount: 132,
+  contentDiagnosticCodeCount: 133,
 } as const
 
 // ── Internal authorities ────────────────────────────────────────────────────

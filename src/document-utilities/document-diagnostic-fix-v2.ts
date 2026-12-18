@@ -20,6 +20,7 @@
  * is injected (`MarkdownEditPort`) so the planner stays unit-testable.
  */
 import type { DocumentDiagnostic, DocumentDiagnosticsSnapshot } from './diagnostics-types'
+import { headingBoldFix } from './heading-redundant-bold-fix'
 // R09 — REAL repair actions for the unified heading-number rules.
 import {
   HEADING_NUMBER_FIXERS,
@@ -114,6 +115,9 @@ const OBJECT_NUMBER_CAPABILITY_ROWS: Readonly<Record<string, FixCapabilityDescri
 )
 
 const CAPABILITY_MATRIX: Readonly<Record<string, FixCapabilityDescriptor>> = Object.freeze({
+  HEADING_REDUNDANT_BOLD: {
+    code: headingBoldFix.code, capability: 'AUTO_SAFE', label: headingBoldFix.label, actionKind: 'source-patches',
+  },
   EXCESSIVE_INTERNAL_BLANK_LINES: {
     code: 'EXCESSIVE_INTERNAL_BLANK_LINES',
     capability: 'AUTO_SAFE',
@@ -380,6 +384,7 @@ function buildPlanFromV1(
 }
 
 const V1_FIXERS: Readonly<Record<string, Fixer>> = Object.freeze({
+  HEADING_REDUNDANT_BOLD: headingBoldFix,
   EXCESSIVE_INTERNAL_BLANK_LINES: INTERNAL_BLANK_LINES_FIX,
   DOCUMENT_LEADING_BLANK_LINES_EXCESSIVE: LEADING_BLANK_LINES_FIX,
   DOCUMENT_TERMINAL_NEWLINE_MISSING: TERMINAL_NEWLINE_FIX,

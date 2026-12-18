@@ -14,6 +14,7 @@
  *     decides `VERIFIED_FIXED` / `CHANGED_BUT_PERSISTS`;
  *   - a document switch / lock / duplicate submit cancels or rejects the plan.
  */
+import { boldHeadingMatches } from './heading-redundant-bold'
 import type { DocumentDiagnostic, DocumentDiagnosticsSnapshot } from './diagnostics-types'
 import {
   buildFixedMarkdown,
@@ -459,9 +460,8 @@ export class DiagnosticFixController {
   }
 
   /**
-   * @param previewRequired `true` only for the naming/language input flow, where
-   * the user still confirms a written preview. Plain 修复 requests apply directly
-   * (no intermediate panel); every safety check is re-run inside confirmAndApply.
+   * Input and same-rule requests require the original snapshot. Bold removal
+   * also requires confirmation, including when selected by the safe batch.
    */
   private planAndPreview(previewRequired = false): void {
     const prepared = this.prepared
@@ -513,7 +513,7 @@ export class DiagnosticFixController {
     // the document twice. `confirmAndApply` reuses them ONLY when the source and
     // the snapshot revision are still identical; otherwise it re-plans.
     this.plannedFor = { documentKey, markdown, revision: snapshot.revision, plans: accepted }
-    if (!previewRequired) {
+    if (!previewRequired && !accepted.some(plan => plan.code === 'HEADING_REDUNDANT_BOLD')) {
       // 直接修复 — 点击「修复」立即写回，不再弹出预览中间界面。
       void this.confirmAndApply(accepted, [], false)
       return
@@ -532,12 +532,15 @@ export class DiagnosticFixController {
     const captionPlans = accepted.filter(p => p.captionName != null)
     const ownershipPlans = accepted.filter(p => p.headingOwnership)
     const patchPlans = accepted.filter(p => p.captionName == null && !p.headingOwnership)
-    const hunks = patchPlans.flatMap(plan => plan.preview?.hunks ?? []).map(hunk => ({
+    const hunks = patchPlans.flatMap(plan => (plan.preview?.hunks ?? []).map(hunk => ({
+      showFullDiff: plan.code === 'HEADING_REDUNDANT_BOLD',
+      selectionId: prepared.request.kind === 'rule' && plan.code === 'HEADING_REDUNDANT_BOLD'
+        ? plan.diagnosticId : undefined,
       startLine: hunk.startLine,
       endLine: hunk.endLine,
       before: hunk.before,
       after: hunk.after,
-    }))
+    })))
     const parts: string[] = []
     if (patchPlans.length > 0) parts.push(`将修改源码 ${patchPlans.length} 处`)
     // M1-RENDER-COUNT §5 — a blank-line repair must state the PLANNED deletion and
@@ -583,9 +586,10 @@ export class DiagnosticFixController {
     }
     const generation = busy ? this.generation : ++this.generation
     this.ui.renderFixPanel(state, {
-      onConfirm: () => {
+      onConfirm: (_, selection) => {
         if (generation !== this.generation || this.busy) return
-        void this.confirmAndApply(accepted, captionNames)
+        const selected = selection ? accepted.filter(plan => selection.has(plan.diagnosticId)) : accepted
+        if (selected.length) void this.confirmAndApply(selected, captionNames)
       },
       onCancel: () => {
         if (generation !== this.generation) return
@@ -668,7 +672,17 @@ export class DiagnosticFixController {
     const plans = reusable ? null : this.planAll(markdown, snapshot, documentKey)
     let accepted: FixPlanV2[]
     if (reusable && cached != null) {
-      accepted = [...cached.plans]
+      const ids = new Set(requestedIds)
+      accepted = cached.plans.filter(plan => ids.has(plan.diagnosticId))
+      // A theme switch can change weight without changing the Markdown revision.
+      for (const plan of accepted) {
+        if (plan.code !== 'HEADING_REDUNDANT_BOLD') continue
+        const item = snapshot.diagnostics.find(d => d.id === plan.diagnosticId)
+        if (!boldHeadingMatches(item?.locator?.targetElement ?? null, Number(item?.metadata?.boldCount))) {
+          this.fail('STALE_SOURCE')
+          return
+        }
+      }
     } else {
       accepted = selectNonConflictingPlans(plans ?? []).accepted
     }

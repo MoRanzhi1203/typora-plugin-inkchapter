@@ -152,6 +152,7 @@ const EXPLICITLY_MAPPED_HEADING_DIAGNOSTIC_CODES: ReadonlySet<string> = new Set(
   'HEADING_DUPLICATE_TEXT',
   'HEADING_DUPLICATE_IDENTITY',
   'HEADING_LEVEL_GAP',
+  'HEADING_REDUNDANT_BOLD',
   'HEADING_EMPTY_TEXT',
   // Heading Auto-Number Conflict V1 §26 — a heading-scoped ERROR whose ACTIVE
   // visual consumes the SAME VISIBLE_HEADING_LABEL coverage as every other

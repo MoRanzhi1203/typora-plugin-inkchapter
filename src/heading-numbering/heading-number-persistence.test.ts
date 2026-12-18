@@ -28,6 +28,22 @@ function plan(markdown: string, opts: Partial<HeadingNumberPlanOptions> = {}, s 
 }
 
 describe('R08 — heading number persistence planner', () => {
+  it.each(['**', '__', '***'])('maintains a leading number inside %s and retains inline syntax', mark => {
+    const source = '# Report\n## ' + mark + '1. Alpha' + mark + '\n## ' + mark + '1. Beta' + mark + ' [link](a__b)'
+    const next = source.replace('1. Beta', '2. Beta')
+    expect(plan(source).nextMarkdown).toBe(next)
+    expect(plan(next).patches).toEqual([])
+    expect(plan('# Title\n## ' + mark + 'Alpha' + mark).nextMarkdown).toBe('# Title\n## 1. ' + mark + 'Alpha' + mark)
+  })
+  it.each(['**', '__', '***'])('keeps a separately wrapped multi-level number inside %s', mark => {
+    const source = '# Report\n## **1.** Intro\n### ' + mark + '1.1' + mark + '   *Details*'
+    const first = plan(source)
+    expect(first.patches).toEqual([])
+    expect(first.headings[2].detected?.raw).toBe('1.1')
+    expect(first.headings[2].validation.status).toBe('VALID')
+    expect(plan(source.replace('Intro', 'Intro\n### Insert')).nextMarkdown)
+      .toBe(source.replace('Intro', 'Intro\n### 1.1 Insert').replace(mark + '1.1', mark + '1.2'))
+  })
   it('moves only proven numbers during save and leaves matching user numbers unowned', () => {
     const save = { policy: 'adaptive' as const, autoRepairMismatch: false }
     const first = plan('# Report\n## 1. Intro\n## Body\n### Method\n## 9. User', save)

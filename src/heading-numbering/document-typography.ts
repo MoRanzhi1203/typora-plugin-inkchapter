@@ -82,6 +82,7 @@ export function documentCss(t: Typography, root:string, title:boolean, editing=f
   return `${root}{font-family:"${t.latin}","${t.eastAsia}",serif;font-size:${t.size}pt;line-height:${t.line};
     ${color ? `background:white;color:${color};caret-color:${color}` : ''}}` +
     [1,2,3,4,5,6].map(n=>rule(`> h${n}`,title && n===1 ? s.title : s.headings[n-(title?2:1)])).join('') +
+    `${root} > :is(h1,h2,h3,h4,h5,h6) :is(strong,b),${root} .md-toc-inner :is(strong,b){font-weight:inherit!important}` +
     (editing ? `${root} > :is(p,ul,ol,blockquote){line-height:${t.line}}
       ${root} > p:not(.inkchapter-source-caption,.inkchapter-caption,[role=caption],[data-document-picture]){text-align:${s.body.align}}
       ${root} > :is(h1,h2,h3,h4,h5,h6){font-style:normal}

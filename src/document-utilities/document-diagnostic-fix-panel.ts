@@ -13,6 +13,8 @@
 export const FIX_PANEL_CLASS = 'inkchapter-doc-expand__fix'
 
 export interface FixPanelHunk {
+  selectionId?: string
+  showFullDiff?: boolean
   startLine: number
   endLine: number
   before: readonly string[]
@@ -50,7 +52,7 @@ export type FixPanelState = FixPanelInputState | FixPanelPreviewState
 
 export interface FixPanelHandlers {
   onInput?(value: string): void
-  onConfirm(value: string): void
+  onConfirm(value: string, selection?: ReadonlySet<string>): void
   onCancel(): void
   /** Switch the SAME prepared rule to a same-rule batch preview. */
   onSameRule?(): void
@@ -166,13 +168,33 @@ export function buildFixPanel(state: FixPanelState, handlers: FixPanelHandlers):
     root.appendChild(note)
   }
 
+  const selection = new Set<string>()
+  const selectable = state.hunks.some(h => h.selectionId != null)
+  const fullDiff = state.hunks.some(h => h.showFullDiff)
   if (state.hunks.length > 0) {
     const diff = document.createElement('div')
     diff.className = `${FIX_PANEL_CLASS}__diff`
-    for (const hunk of state.hunks.slice(0, MAX_HUNKS)) {
-      diff.appendChild(buildHunk(hunk))
+    for (const hunk of fullDiff ? state.hunks : state.hunks.slice(0, MAX_HUNKS)) {
+      const box = buildHunk(hunk)
+      const id = hunk.selectionId
+      if (id != null) {
+        selection.add(id)
+        const check = document.createElement('input')
+        check.type = 'checkbox'
+        check.setAttribute('aria-label', '修复第 ' + (hunk.startLine + 1) + ' 行')
+        check.checked = true
+        check.disabled = !!state.busy
+        check.onchange = () => {
+          if (check.checked) selection.add(id)
+          else selection.delete(id)
+          confirm.disabled = !!state.busy || !selection.size
+          confirm.textContent = '确认修复（' + selection.size + ' 项）'
+        }
+        box.prepend(check)
+      }
+      diff.appendChild(box)
     }
-    if (state.hunks.length > MAX_HUNKS) {
+    if (!fullDiff && state.hunks.length > MAX_HUNKS) {
       const more = document.createElement('p')
       more.className = `${FIX_PANEL_CLASS}__note`
       more.textContent = `…另有 ${state.hunks.length - MAX_HUNKS} 处修改`
@@ -224,7 +246,10 @@ export function buildFixPanel(state: FixPanelState, handlers: FixPanelHandlers):
   confirm.className = 'inkchapter-doc-expand__button is-primary'
   confirm.textContent = state.busy ? '正在应用…' : '确认修复'
   confirm.disabled = state.busy === true
-  confirm.addEventListener('click', () => handlers.onConfirm(''))
+  confirm.addEventListener('click', () => {
+    if (selectable) handlers.onConfirm('', selection)
+    else handlers.onConfirm('')
+  })
   actions.append(cancel, confirm)
   root.appendChild(actions)
 

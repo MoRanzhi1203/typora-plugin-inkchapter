@@ -21,7 +21,10 @@ const heading = await buildSelection(['headings'])
 assert.deepEqual(heading.ids, ['source-safety','headings'])
 assert.ok(heading.inputs.includes('src/heading-numbering/outline-label-controller.ts'))
 assert.ok(heading.inputs.includes('src/navigation/toc-numbering-controller.ts'))
-assert.ok(!heading.inputs.some(f => /navigation-entry|insert-toc|image-management|document-diagnostic-|code-fence|paragraph-layout|caption-service|formula-|export|src\/main/.test(f)))
+// CommonMark's fenced-code tokenizer is not the editor's code-fence feature.
+const fencedTokenizer = /(?:^|\/)node_modules\/micromark-core-commonmark\/lib\/code-fenced\.js$/
+assert.ok(!heading.inputs.some(f => !fencedTokenizer.test(f) &&
+  /navigation-entry|insert-toc|image-management|document-diagnostic-|heading-redundant-bold|code-fence|paragraph-layout|caption-service|formula-|export|src\/main/.test(f)))
 const formula = await buildSelection(['formula'])
 assert.deepEqual(formula.ids, ['formula'])
 for (const input of ['src/modules/heading-scope.ts', 'src/heading-numbering/heading-override-resolution.ts']) {
@@ -41,7 +44,7 @@ for (const kind of kinds) {
       assert.equal(pkg.inputs.includes(file), kind === other, file)
     }
   }
-  assert.ok(!pkg.inputs.some(f => /headings-entry|heading-preferences|code-fold-entry|code-fence|formula-entry|image-edit-entry|image-library|image-upload|image-toolbar|src\/main/.test(f)))
+  assert.ok(!pkg.inputs.some(f => !fencedTokenizer.test(f) && /headings-entry|heading-preferences|heading-redundant-bold|code-fold-entry|code-fence|formula-entry|image-edit-entry|image-library|image-upload|image-toolbar|src\/main/.test(f)))
 }
 const captions = await buildSelection(kinds.map(k => k + '-caption'))
 for (const file of ['src/modules/source-session.ts', 'src/modules/caption-runtime.ts',
@@ -62,6 +65,10 @@ const repair = await buildSelection(['repair'])
 assert.deepEqual(repair.ids, ['source-safety', 'check', 'repair'])
 assert.ok(repair.inputs.includes('src/document-utilities/document-diagnostic-fix-controller.ts'))
 assert.ok(repair.inputs.includes('src/modules/source-session.ts'))
+assert.ok(check.inputs.includes('src/document-utilities/heading-redundant-bold.ts'))
+assert.ok(!check.inputs.includes('src/document-utilities/heading-redundant-bold-fix.ts'))
+assert.ok(repair.inputs.includes('src/document-utilities/heading-redundant-bold-fix.ts'))
+assert.ok(!repair.inputs.some(f => f.includes('/katex/')))
 for (const id of ['word', 'web-render', 'pdf', 'png']) {
   const selection = await buildSelection([id])
   assert.deepEqual(selection.ids, ['png', 'pdf'].includes(id) ? ['web-render', id] : [id])

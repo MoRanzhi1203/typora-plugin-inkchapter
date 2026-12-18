@@ -97,6 +97,7 @@ export const INLINE_HINT_BY_CODE_V514R5: Readonly<Record<string, string>> = {
   // heading structure
   HEADING_DUPLICATE_TEXT: '重复标题',
   HEADING_DUPLICATE_IDENTITY: '重复标题身份',
+  HEADING_REDUNDANT_BOLD: '标题存在冗余加粗',
   HEADING_EMPTY_TEXT: '空标题',
   // Heading Auto-Number Conflict V1 §27 — the short chip for the heading
   // auto-number conflict (existing heading-Error presentation, no new style).

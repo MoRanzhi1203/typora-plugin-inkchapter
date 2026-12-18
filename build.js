@@ -38,6 +38,9 @@ await fs.copyFile('./src/manifest.json', './dist/manifest.json')
 
 await esbuild.build({
   entryPoints: ['src/main.ts'],
+  // Only the syntax extension is used. The package barrel also imports the
+  // HTML renderer and would bundle a second KaTeX into the Typora process.
+  alias: { 'micromark-extension-math': fileURLToPath(new URL('./lib/syntax.js', import.meta.resolve('micromark-extension-math'))) },
   outdir: 'dist',
   format: 'esm',
   bundle: true,

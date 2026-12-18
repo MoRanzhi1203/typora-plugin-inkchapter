@@ -30,6 +30,9 @@ export async function buildSelection(selected) {
   const result = await build({
     absWorkingDir: root, stdin: { contents: lines.join('\n'), sourcefile: 'selection.ts', resolveDir: root, loader: 'ts' },
     bundle: true, format: 'esm', minify: true, metafile: true, write: false, outfile: 'main.js',
+    // Only the syntax extension is used. The package barrel also imports the
+    // HTML renderer and would bundle a second KaTeX into the Typora process.
+    alias: { 'micromark-extension-math': fileURLToPath(new URL('./lib/syntax.js', import.meta.resolve('micromark-extension-math'))) },
     plugins: [typoraPlugin({ mode: 'production' }), sassPlugin()],
   })
   const inputs = Object.keys(result.metafile.inputs).sort()

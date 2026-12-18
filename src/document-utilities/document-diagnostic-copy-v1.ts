@@ -111,6 +111,7 @@ export const DOCUMENT_DIAGNOSTIC_RULE_PRIORITY: Readonly<Record<string, number>>
   SECTION_ONLY_SUBHEADINGS: 261,
   // ── heading structure ─────────────────────────────────────────────────────
   HEADING_LEVEL_GAP: 300,
+  HEADING_REDUNDANT_BOLD: 315,
   HEADING_EMPTY_TEXT: 310,
   HEADING_DUPLICATE_TEXT: 320,
   HEADING_DUPLICATE_IDENTITY: 330,
@@ -319,6 +320,7 @@ export const DOCUMENT_DIAGNOSTIC_COPY_TABLE: Readonly<Record<string, DocumentDia
   SECTION_ONLY_SUBHEADINGS: { title: '章节仅包含子标题', description: '当前章节下只有子标题，尚未包含正文内容。', suggestion: '补充该章节的正文内容。' },
   // ── heading structure ─────────────────────────────────────────────────────
   HEADING_LEVEL_GAP: { description: '标题层级出现跳级，中间缺少的层级未出现。', suggestion: '补充缺失的中间层级标题，或调整当前标题级别。' },
+  HEADING_REDUNDANT_BOLD: { title: '标题存在冗余加粗', description: '此标题已使用粗体。', suggestion: '移除重复的加粗标记。', dynamicDetail: true },
   HEADING_EMPTY_TEXT: { title: '标题为空', description: '标题没有文字内容。', suggestion: '为标题补充文字，或删除该空标题。' },
   HEADING_DUPLICATE_TEXT: { description: '多个标题使用相同文字，容易混淆。', suggestion: '修改标题文字以互相区分。' },
   HEADING_NUMBER_SEQUENCE_INVALID: { title: '标题编号序列异常', description: '标题的有效显示编号在文档顺序中出现跳号或重复。', suggestion: '检查标题自动编号/手工编号，使同级编号连续。' },

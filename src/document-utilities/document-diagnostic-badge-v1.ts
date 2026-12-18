@@ -124,6 +124,7 @@ const STATIC_LABEL_BY_CODE: Readonly<Record<string, string | null>> = {
   HEADING_LEVEL_GAP: null, // dynamic: 层级跳级 H3→H5
   HEADING_DUPLICATE_TEXT: null, // dynamic: 重复标题：第一节
   HEADING_DUPLICATE_IDENTITY: '重复标题身份',
+  HEADING_REDUNDANT_BOLD: '标题存在冗余加粗',
   HEADING_EMPTY_TEXT: '空标题',
   HEADING_MANUAL_NUMBER_PREFIX: '手工编号',
   HEADING_AUTO_NUMBER_CONFLICT: '编号冲突',

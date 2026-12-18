@@ -141,9 +141,9 @@ export class DocumentProtection {
     if (!this.blocked && this.status !== 'dirty') this.status = 'dirty'
     if (!this.stale) { this.stale = true; this.epoch++; this.notify() }
   }
-  /** A keyboard save is still cancelable here; file:will-save is notification only.
+  /** Native saves are still cancelable at command entry; file:will-save is notification only.
    * A confirmed recovery authorizes exactly its result against the reviewed disk. */
-  allowsSaveShortcut(lease: SourceLease): boolean {
+  allowsNativeSave(lease: SourceLease): boolean {
     if (!this.matches(lease) || this.processing) return false
     const observation = this.guard.inspect(lease.key, lease.markdown)
     this.observe(observation)

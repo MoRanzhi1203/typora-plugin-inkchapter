@@ -369,6 +369,13 @@ export function formatWordDocument(doc: Document, plan: Plan = [], theme?:WordTh
   for (const p of Array.from(doc.getElementsByTagNameNS(w,'p'))) {
     const original = Array.from(p.children).find(el => el.namespaceURI === w && el.localName === 'pPr')
     const existing = original?.getElementsByTagNameNS(w,'pStyle')[0]?.getAttributeNS(w,'val')
+    if (theme?.typography && existing && /^(?:Title|Heading[1-6])$/.test(existing)) {
+      // Inherit the paragraph's heading weight; preserve all other run formatting.
+      for (const run of Array.from(p.getElementsByTagNameNS(w, 'r'))) {
+        const properties = Array.from(run.children).find(el => el.namespaceURI === w && el.localName === 'rPr')
+        if (properties) removeProperties(properties, ['b', 'bCs'])
+      }
+    }
     if (!theme && p.parentElement?.localName==='tc' && existing==='Compact' &&
       !original?.getElementsByTagNameNS(w,'numPr').length) {
       original!.getElementsByTagNameNS(w,'pStyle')[0].setAttributeNS(w,'w:val','InkChapterCell')
