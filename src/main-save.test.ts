@@ -244,7 +244,7 @@ it('rebinds a same-name Save As without a workspace open event, without trusting
 })
 
 
-it.each(['conflict', 'safe', 'other-path', 'other-buffer', 'escape', 'loading', 'changed-path'])('checks only the outgoing draft on native switch: %s', scenario => {
+it.each(['conflict', 'safe', 'late', 'target', 'parsing', 'other-path', 'other-buffer', 'escape', 'loading', 'changed-path'])('checks only the outgoing draft on native switch: %s', scenario => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inkchapter-switch-'))
   const first = path.join(dir, 'first.md'), next = path.join(dir, 'next.md')
   host.filePath = first
@@ -296,6 +296,21 @@ it.each(['conflict', 'safe', 'other-path', 'other-buffer', 'escape', 'loading', 
         Reflect.deleteProperty(nativeFile, '_onFileSwitching')
         Reflect.deleteProperty(nativeFile, 'isFileLoading')
         dialog.remove()
+      }
+      return
+    }
+    if (['late', 'target', 'parsing'].includes(scenario)) {
+      Object.assign(nativeFile, { _onFileSwitching: true, _onInitParse: scenario === 'parsing',
+        editor: { library: { _onSwitchDocumentTarget: scenario === 'target' ? next : undefined } } })
+      try {
+        expect(source.allowNativeSave(protection, true)).toBe(true)
+        check.mockImplementationOnce(() => { source.revision++; return false })
+        expect(source.allowNativeSave(protection, true, true)).toBe(false)
+        expect(Reflect.get(nativeFile, '_onFileSwitching')).toBe(scenario !== 'late')
+        expect(resume).toHaveBeenCalledOnce()
+        expect(source.lease().markdown).toBe('# Unsaved')
+      } finally {
+        for (const prop of ['_onFileSwitching', '_onInitParse', 'editor']) Reflect.deleteProperty(nativeFile, prop)
       }
       return
     }

@@ -89,11 +89,15 @@ export class SourceSession {
   recoveryView?: DocumentRecoveryView
   interaction?: ProtectionInteraction
 
-  private stillOutgoing(old: SourceLease) {
+  private sameOutgoingDraft(old: SourceLease) {
     const { editorPath, activePath } = this.binding()
     return old.key === editorPath && old.key === activePath && old.key === this.path &&
-      old.generation === this.generation && old.revision === this.revision &&
+      old.generation === this.generation &&
       old.root?.isConnected && old.markdown === editor.getMarkdown()
+  }
+
+  private stillOutgoing(old: SourceLease) {
+    return old.revision === this.revision && this.sameOutgoingDraft(old)
   }
 
   private onSwitchDialogClosed() {
@@ -107,7 +111,7 @@ export class SourceSession {
     this.outgoing = undefined
   }
 
-  private allowNativeSave(service: DocumentProtection, switching = false): boolean {
+  private allowNativeSave(service: DocumentProtection, switching = false, synchronized = false): boolean {
     if (this.disposed || (!service.currentFile && !this.opening)) return true
     if (!switching || !this.opening) return service.allowsNativeSave(this.lease())
 
@@ -123,8 +127,20 @@ export class SourceSession {
       return allowed
     } finally {
       this.opening = allowed
-      this.outgoing = undefined
-      if (!allowed) this.interaction?.resume()
+      // The same outgoing lease is needed again after the host's sync().
+      if (!allowed || synchronized) this.outgoing = undefined
+      if (!allowed) {
+        // 1.6.7 leaves the native switch latch set when save returns false
+        // before the writer. Mirror its cancel path only for this exact draft;
+        // protection may have advanced revision while capturing the conflict.
+        const host = File as unknown as { _onFileSwitching?: boolean; _onInitParse?: boolean;
+          editor?: { library?: { _onSwitchDocumentTarget?: unknown } } }
+        if (host._onFileSwitching === true && !host._onInitParse && host.editor?.library &&
+            !host.editor.library._onSwitchDocumentTarget && this.sameOutgoingDraft(old)) {
+          host._onFileSwitching = false
+        }
+        this.interaction?.resume()
+      }
     }
   }
 
@@ -144,9 +160,9 @@ export class SourceSession {
     })
     // Never invoke save ourselves. Ordinary saves and Save As stay native. A disk
     // signal can arrive after the key, so checking only the warning flag is unsafe.
-    const allowSave = (switching = false) => this.allowNativeSave(service, switching)
+    const allowSave = (switching = false, synchronized = false) => this.allowNativeSave(service, switching, synchronized)
     const warn = () => this.tasks.warning('已暂停本次保存。请在「文档保护」核对编辑内容与磁盘版本，或选择「另存两个版本」。')
-    this.register(guardNativeSave(File, allowSave, warn))
+    this.register(guardNativeSave(File, allowSave, warn, result => service.trackNativeSave(result)))
     const guardShortcut = (event: KeyboardEvent) => {
       if (this.disposed || event.defaultPrevented || !event.cancelable || (!service.currentFile && !this.opening) ||
           !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey ||

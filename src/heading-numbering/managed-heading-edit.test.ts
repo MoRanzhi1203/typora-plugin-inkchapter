@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { isHeadingCounter } from './source-heading-view'
+import { isHeadingCounter, sourceHeadingRanges } from './source-heading-view'
+import { planHeadingNumberPersistence } from './heading-number-persistence'
 import { afterEach, expect, it } from 'vitest'
 import { managedHeadingPrefix, protectHeadingNumbers } from './managed-heading-edit'
 import { NumberingPersistenceService, type NumberingPersistenceDeps } from './numbering-persistence-service'
@@ -89,4 +90,19 @@ it('blocks prefix damage only; keeps native editing, IME, history, selection and
   document.body.classList.remove('typora-sourceview-on')
   dispose?.()
   expect(allowed(key('Delete'), 0)).toBe(true)
+})
+
+it('masks only a parsed nested label in the editor, outline and TOC, leaving malformed source alone', () => {
+  const md = '# Report\n## **_1._** Intro\n## **2. unfinished'
+  const plan = planHeadingNumberPersistence(md, { enabled: true, numberingStart: 'h2',
+    preset: 'decimal-hierarchical', maxDepth: 6, levels: getPresetLevels('decimal-hierarchical') },
+    { mode: 'source', policy: 'adopt' })
+  document.body.innerHTML = '<div id="write"><h1>Report</h1><h2 cid="x"><strong><em>1.</em></strong> Intro</h2>' +
+    '<h2 cid="y">**2. unfinished</h2><div class="md-toc-item" data-ref="x"><a class="md-toc-inner">1. Intro</a></div></div>' +
+    '<div id="outline-content"><span class="outline-label" data-ref="x">1. Intro</span></div>'
+  const before = document.body.innerHTML
+  const ranges = sourceHeadingRanges(plan, document)
+  expect(ranges.map(r => r.toString())).toEqual(['1.', '1.', '1.'])
+  expect(document.body.innerHTML).toBe(before)
+  expect(plan.nextMarkdown).toBe(md)
 })

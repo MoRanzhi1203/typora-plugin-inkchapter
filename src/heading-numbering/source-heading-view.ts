@@ -66,7 +66,7 @@ export function sourceHeadingRanges(plan: HeadingNumberPersistencePlan, root: Do
     if (h.tagName !== 'H' + item.level) return []
     const prefix = item.detected?.raw
     const matched = prefix && !item.extra.length && item.validation.recognition === 'RECOGNIZED'
-      && item.before.replace(/^ {0,3}#{1,6}[ \t]+(?:\*{2,3}|_{2,3})?/, '').startsWith(prefix) && add(h, prefix)
+      && item.before.replace(/^ {0,3}#{1,6}[ \t]+[*_]*/, '').startsWith(prefix) && add(h, prefix)
     if (id) prefixes.set(id, !prefixes.has(id) && matched ? prefix : null)
   }
   for (const el of root.querySelectorAll('#outline-content .outline-label[data-ref], #write .md-toc-item[data-ref] > a.md-toc-inner')) {

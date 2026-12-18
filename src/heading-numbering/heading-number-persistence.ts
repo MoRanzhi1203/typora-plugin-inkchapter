@@ -335,27 +335,35 @@ export function normalizeHeadingTitle(title: string): string {
 
 // ── Planner ──────────────────────────────────────────────
 
-type NumberingHeading = SourceHeadingLine & { isolatedLabel?: string }
+type NumberingHeading = SourceHeadingLine & { isolatedLabel?: string; ambiguousLabel?: boolean }
 
 // Keep the original row for history/continuity, but scan and replace digits
 // inside a leading strong span. A plain bold title gets its number outside.
 function numberingSource(heading: SourceHeadingLine): NumberingHeading {
-  if (!/^(?:\*{2,3}|_{2,3})[^*_]/.test(heading.text)) return heading
+  if (!/^[*_]{2}/.test(heading.text)) return heading
+  // A delimiter run is not proof of ownership. If there is a plausible
+  // existing number but no exact editable token, preserve the entire row.
+  const uncertain = (): NumberingHeading => /^[*_]+[0-9０-９]/.test(heading.text)
+    ? { ...heading, ambiguousLabel: true } : heading
   try {
     const block = fromMarkdown(heading.raw).children[0]
-    if (block?.type !== 'heading') return heading
+    if (block?.type !== 'heading') return uncertain()
     const first = block.children[0]
-    const strong = first?.type === 'emphasis' ? first.children[0] : first
-    if (strong?.type !== 'strong') return heading
-    const textNode = strong.children[0]
+    let textNode = first, hasStrong = false, isolated = true
+    while (textNode?.type === 'emphasis' || textNode?.type === 'strong') {
+      hasStrong ||= textNode.type === 'strong'
+      isolated &&= textNode.children.length === 1
+      textNode = textNode.children[0]
+    }
+    if (!hasStrong) return uncertain()
     const offset = textNode?.position?.start.offset
-    if (textNode?.type !== 'text' || offset == null) return heading
+    if (textNode?.type !== 'text' || offset == null) return uncertain()
     const marker = heading.raw.slice(0, offset), text = heading.raw.slice(offset)
-    if (!/^(?:\*{2,3}|_{2,3})$/.test(marker.slice(heading.marker.length))) return heading
+    if (!/^[*_]+$/.test(marker.slice(heading.marker.length))) return uncertain()
     // Ctrl+B may wrap just the label. Its separator is outside the strong
     // node; scan the visible boundary but splice only the original label.
     const end = first.position?.end.offset
-    if (end != null && strong.children.length === 1 && text.startsWith(textNode.value)) {
+    if (end != null && isolated && text.startsWith(textNode.value)) {
       const suffix = heading.raw.slice(end)
       const visible = textNode.value + suffix
       if (/^[ \t]/.test(suffix) && scanHeadingNumber(visible).first?.raw.trimEnd() === textNode.value) {
@@ -363,9 +371,9 @@ function numberingSource(heading: SourceHeadingLine): NumberingHeading {
       }
     }
     const prefix = scanHeadingNumber(text).first
-    if (!prefix || !textNode.value.startsWith(prefix.raw)) return heading
+    if (!prefix || !textNode.value.startsWith(prefix.raw)) return uncertain()
     return { ...heading, marker, text }
-  } catch { return heading }
+  } catch { return uncertain() }
 }
 
 interface PreparedHeading {
@@ -607,6 +615,8 @@ function decideHeadingAction(input: DecideInput): PlannedHeadingNumber {
     action,
     after: heading.raw,
   })
+
+  if (heading.ambiguousLabel) return keep('unresolved', 'preserve')
 
   // A strong span containing ONLY the number must not be emptied or acquire
   // internal trailing whitespace. Leave its boundary to an explicit format edit.

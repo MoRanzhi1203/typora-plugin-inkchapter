@@ -26,6 +26,7 @@ export class DocumentProtection {
   private readonly lifetime = new DisposableStore()
   private unwatch?: () => void
   private retry?: ReturnType<typeof setTimeout>
+  private writing?: { count: number; truncated: boolean; timeout: ReturnType<typeof setTimeout> }
   private pruneTimer?: ReturnType<typeof setTimeout>
   private epoch = 0
   private ticket = 0
@@ -65,7 +66,7 @@ export class DocumentProtection {
   get warning() { return this.blocked || (!!this.file && !this.monitoring) }
   get watcherFailed() { return !!this.file && !this.monitoring }
   get resources() {
-    return { ...documentWatchStats(this.file), timers: Number(!!this.retry) + Number(!!this.pruneTimer),
+    return { ...documentWatchStats(this.file), timers: Number(!!this.retry) + Number(!!this.pruneTimer) + Number(!!this.writing),
       tasks: Number(this.processing) + Number(this.cleanupRunning), ...this.guard.metrics, ...this.times }
   }
   private refuses(file: string) {
@@ -86,6 +87,7 @@ export class DocumentProtection {
   }
   detach() {
     this.ticket++; this.epoch++
+    clearTimeout(this.writing?.timeout); this.writing = undefined
     this.unwatch?.(); this.unwatch = undefined
     clearTimeout(this.retry); this.retry = undefined
     this.file = ''; this.latest = this.pending = undefined
@@ -133,7 +135,7 @@ export class DocumentProtection {
     this.retry = setTimeout(() => {
       this.retry = undefined
       if (this.ticket !== ticket) return
-      this.check()
+      this.check(false, false, true)
       if (left && ['missing','unknown'].includes(this.status)) this.schedule(ticket,ms*3,left-1)
     },ms)
   }
@@ -185,7 +187,23 @@ export class DocumentProtection {
     }
     return true
   }
-  check(leadingWatch = false, retry = false) {
+  /** The native writer can truncate an existing file during our scheduled
+   * readback. Wait for this particular save batch, never for a guessed write
+   * duration. A stuck writer must not suppress an external deletion forever. */
+  trackNativeSave(result: Promise<unknown>) {
+    if (!this.file || this.stopped) return
+    const settle = () => {
+      if (this.writing !== batch) return
+      this.writing = undefined
+      clearTimeout(batch.timeout)
+      if (batch.truncated) this.check()
+    }
+    const batch = this.writing ??= { count: 0, truncated: false, timeout: setTimeout(settle, 3000) }
+    batch.count++
+    const done = () => { if (--batch.count === 0) settle() }
+    void result.then(done, done)
+  }
+  check(leadingWatch = false, retry = false, scheduled = false) {
     if (!this.file || this.processing || this.stopped) return
     const ticket = this.ticket
     let live: SourceLease
@@ -195,6 +213,14 @@ export class DocumentProtection {
     // Native saves can truncate before writing. Recheck empty/unavailable signals on the trailing edge;
     // never defer a non-empty outside version or a pre-write decision.
     if (leadingWatch && (!observation.disk || (!observation.disk.version.size && observation.base?.version.size))) return
+    // Only defer a passive sample of the same physical file. Never grant a
+    // write on zero bytes or suppress nonempty edits, replacements or checks
+    // initiated by the user. Completion reads the disk afresh, even on failure.
+    if (scheduled && this.writing && observation.base?.version.size &&
+        observation.disk?.version.size === 0 && observation.disk.version.physical === observation.base.version.physical) {
+      this.writing.truncated = true
+      return
+    }
     this.observe(observation,retry)
     return true
   }

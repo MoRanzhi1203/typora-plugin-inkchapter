@@ -33,7 +33,9 @@ function parse(line: string, level: number) {
         // Unresolved references, unmatched code/math and extension syntax can
         // acquire different semantics in the context of the whole document.
         const raw = line.slice(position?.start.offset, position?.end.offset)
-        if (/(?:^|[^\\])(?:\\\\)*[\[\]$`<>]/.test(raw)) throw Error('ambiguous inline syntax')
+        if (/(?:^|[^\\])(?:\\\\)*[\[\]$`<>]/.test(raw) || /(?:^|[^\\])(?:\\\\)*(?:\*\*|__|~~)/.test(raw)) {
+          throw Error('ambiguous inline syntax')
+        }
         const last = result.length - 1
         if (typeof result[last] === 'string') result[last] += node.value
         else result.push(node.value)

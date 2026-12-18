@@ -44,6 +44,16 @@ describe('R08 — heading number persistence planner', () => {
     expect(plan(source.replace('Intro', 'Intro\n### Insert')).nextMarkdown)
       .toBe(source.replace('Intro', 'Intro\n### 1.1 Insert').replace(mark + '1.1', mark + '1.2'))
   })
+  it.each(['**_1. Alpha_**', '_**1. Alpha**_', '__**1. Alpha**__', '**_1._** Alpha', '***1.*** Alpha'])('does not duplicate nested label: %s', title => {
+    const doc = '# Report\r\n## ' + title + '\r\n'
+    expect(plan(doc).patches).toEqual([])
+    const moved = doc.replace('## ', '## 1. Before\r\n## ')
+    expect(plan(moved).nextMarkdown).toBe(moved.replace('1. Alpha', '2. Alpha').replace('1._', '2._').replace('1.***', '2.***'))
+  })
+  it.each(['**1. unfinished', '__1. unfinished', '**1\\. literal**', '**1&#46; encoded**', '**1.**NoSpace'])('does not prepend a second number to ambiguous source: %s', title => {
+    const doc = '# Report\n## ' + title
+    expect(plan(doc, { policy: 'replace' }).nextMarkdown).toBe(doc)
+  })
   it('moves only proven numbers during save and leaves matching user numbers unowned', () => {
     const save = { policy: 'adaptive' as const, autoRepairMismatch: false }
     const first = plan('# Report\n## 1. Intro\n## Body\n### Method\n## 9. User', save)

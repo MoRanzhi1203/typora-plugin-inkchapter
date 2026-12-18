@@ -24,6 +24,17 @@ it.each(['# **不完整', '# \\*\\*文字\\*\\*', '# abc__def__x', '# **末尾 #
   expect(planHeadingBold(line, 1)).toBeUndefined()
 })
 
+it.each(['# **valid** **unfinished', '# __valid__ __unfinished', '# ~~unfinished **valid**',
+  '# **valid** <!-- hidden -->', '# **valid** [label][ref]', '# **valid** <![CDATA[',
+  '# **valid** \x60oops', '####### **bad**', '    # **indented**', '# **valid** $unclosed'])('skips uncertain markup in %s', line => {
+  expect(planHeadingBold(line, 1)).toBeUndefined()
+})
+
+it('retains escaped delimiters, code, math and the entire link destination verbatim', () => {
+  const copy = ' \\*\\* \x60**code**\x60 $x__i$ [*link*](https://example.org/**a**/b__c)'
+  expect(planHeadingBold('# **safe**' + copy, 1)?.after).toBe('# safe' + copy)
+})
+
 it('requires a matching rendered bold heading, excludes literals and groups by heading identity', () => {
   const element = document.createElement('h2')
   element.innerHTML = '<strong>甲</strong> 与 <strong>乙</strong>'

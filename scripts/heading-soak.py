@@ -1,0 +1,146 @@
+"""Repeatable Windows Typora stress run. Use an isolated profile seed as for open-content-fold.py.
+
+python -B scripts/heading-soak.py PROFILE SHA256 SMALL_PNG --cycles 1000
+Keep the test editor in front. No account files, clipboard or application preferences are edited.
+"""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import runpy
+import time
+
+import psutil
+import win32api
+import win32con
+import win32gui as gui
+import win32process
+
+from isolated_host import ROOT, arguments, checked, profile, require
+
+
+HOST = runpy.run_path(str(ROOT/'scripts/open-content-fold.py'))
+LARGE = '# 压力测试\n\n[TOC]\n\n' + ''.join(
+    f'## {i}. 章节 {i}\n\n### {i}.1 前段\n\n测试正文\n\n### {i}.2 后段\n\n复核正文\n\n'
+    for i in range(1, 81)) + '正文 END\n'
+SMALL = '# Second\n\n## 1. Return\n'
+
+
+def prepare(opts):
+    vault = HOST['prepare_demo'](opts.profile, opts.sha256, opts.image)
+    config = vault/'.typora'
+    observer = config/'plugins/soak'
+    observer.mkdir()
+    script = checked(ROOT/'scripts/heading-soak-observer.js').read_text(encoding='utf8')
+    (observer/'main.js').write_text(script.replace('__SOAK_VAULT__', json.dumps(str(vault))), encoding='utf8')
+    manifest = dict(id='ic.soak', name='Isolated soak', version='1.0.0', description='Heading lifecycle probe',
+                    minCoreVersion='2.9.0', minAppVersion='1.6.0', platforms=['win32'])
+    (observer/'manifest.json').write_text(json.dumps(manifest), encoding='utf8')
+    (config/'plugins.json').write_text(json.dumps({HOST['PLUGIN']: True, 'ic.soak': True}), encoding='utf8')
+    (vault/'HN.md').write_bytes(LARGE.encode())
+    (vault/'Second.md').write_bytes(SMALL.encode())
+    return vault
+
+
+def run(vault, cycles):
+    data = profile(vault)
+    doc = vault/'HN.md'
+    proc = HOST['start_host'](doc, data, data/'soak')
+    owner = psutil.Process(proc.pid)
+    born = owner.create_time()
+    start = time.monotonic()
+    identity = dict(pid=owner.pid, born=born, cycles=cycles,
+                    sha256=hashlib.sha256((vault/'.typora/plugins/dist/main.js').read_bytes()).hexdigest())
+    (vault/'run.json').write_text(json.dumps(identity))
+    print(vault, identity, flush=True)
+
+    def window(name):
+        require(owner.is_running() and owner.create_time() == born and
+                owner.cmdline() == [str(HOST['EXE']), *arguments(vault), str(doc)], 'Changed process')
+        hwnd = gui.GetForegroundWindow()
+        require(gui.IsWindowEnabled(hwnd) and win32process.GetWindowThreadProcessId(hwnd)[1] == proc.pid and
+                gui.GetWindowText(hwnd) in (name+' - Typora', name+'• - Typora'), 'Not the active test editor')
+        return hwnd
+
+    def wait(condition):
+        until = time.monotonic() + 25
+        while time.monotonic() < until:
+            require(proc.poll() is None, 'Typora exited')
+            if (vault/'observer-error.txt').exists():
+                raise RuntimeError((vault/'observer-error.txt').read_text(encoding='utf8'))
+            sample = vault/'view.json'
+            if sample.exists() and time.time() - sample.stat().st_mtime < 2:
+                state = json.loads(sample.read_bytes())
+                require(not state['blocked'], 'Protection triggered; inspect the isolated draft')
+                if condition(state):
+                    return state
+            time.sleep(.1)
+        raise TimeoutError('Inspect the isolated session: '+str(vault))
+
+    def step(action, name='Second.md', value=None):
+        token = str(time.time_ns())
+        command = dict(id=token, action=action, expected=name, value=value)
+        tmp = vault/'command.tmp'
+        with tmp.open('x', encoding='utf8') as f:
+            json.dump(command, f)
+        tmp.replace(vault/'step.json')
+        wait(lambda s: s.get('ack') == token)
+
+    def keys(key, expected, save=False):
+        window('Second.md')
+        chord = [ord(key)] if key == '9' else [win32con.VK_CONTROL, ord(key)]
+        for code in chord:
+            win32api.keybd_event(code, 0, 0, 0)
+        for code in reversed(chord):
+            win32api.keybd_event(code, 0, win32con.KEYEVENTF_KEYUP, 0)
+        wait(lambda s: s['name'] == 'Second.md' and s['md'] == expected and (not save or s['clean']))
+
+    def ready(s):
+        return (s['name'] == doc.name and s['md'] == LARGE and s['clean'] and s['synced'] and
+                s['metrics']['cache'] == 241 and s['metrics']['menus'] == 1)
+
+    with (vault/'samples.jsonl').open('x', encoding='utf8') as samples:
+        for i in range(cycles+1):
+            if i:
+                step('switch', doc.name)
+                wait(lambda s: s['name'] == 'Second.md' and s['md'] == SMALL and s['clean'] and s['synced'])
+                if i % 8 == 1:
+                    step('focus')
+                    edited = SMALL.replace('Return', 'Return9')
+                    for key, text in [('9', edited), ('Z', SMALL), ('Y', edited), ('S', edited), ('Z', SMALL), ('S', SMALL)]:
+                        keys(key, text, key == 'S')
+                    current = wait(lambda s: s['clean'] and s['synced'])
+                    for field, action in [('checks', 'checks'), ('enabled', 'numbering')]:
+                        for value in (not current[field], current[field]):
+                            step(action, value=value)
+                            wait(lambda s: s[field] == value)
+                step('switch')
+            wait(ready)
+            time.sleep(.6)
+            state = wait(ready)
+            metrics = state['metrics']
+            metrics.update(cycle=i, elapsed=round(time.monotonic()-start, 2), handles=owner.num_handles(),
+                           rss=sum(p.memory_info().rss for p in [owner, *owner.children(recursive=True)]))
+            samples.write(json.dumps(metrics)+'\n')
+            samples.flush()
+            if not i % 10:
+                print(i, metrics['elapsed'], metrics['rss'], flush=True)
+    # Never close another editor, a dirty test run, or an unexpected modal on failure.
+    wait(ready)
+    require(doc.read_bytes().replace(b'\r\n', b'\n') == LARGE.encode() and
+            (vault/'Second.md').read_bytes().replace(b'\r\n', b'\n') == SMALL.encode(), 'Unexpected disk changes')
+    hwnd = window(doc.name)
+    require(gui.GetWindowText(hwnd) == doc.name+' - Typora', 'Unsaved draft')
+    gui.PostMessage(hwnd, win32con.WM_CLOSE, 0, 0)
+    proc.wait(15)
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('profile', type=Path)
+    parser.add_argument('sha256')
+    parser.add_argument('image', type=Path)
+    parser.add_argument('--cycles', type=int, default=1000)
+    options = parser.parse_args()
+    require(options.cycles > 0, 'At least one cycle is required')
+    run(prepare(options), options.cycles)

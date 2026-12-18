@@ -204,3 +204,36 @@ it.each(['disk', 'buffer', 'file'] as const)('invalidates a reviewed save when t
   expect(p.allowsNativeSave(live)).toBe(false)
   expect(fs.readFileSync(file, 'utf8')).toBe(kind === 'disk' ? 'newer' : 'outside')
 })
+
+it.each(['completed', 'empty', 'outside', 'command', 'plugin', 'hung', 'detached'])('distinguishes an in-flight truncate from a real conflict: %s', async scenario => {
+  vi.useFakeTimers()
+  try {
+    const { p, guard, live, file, store } = setup()
+    live.markdown += 'saved'
+    expect(p.beforeSave(live)).toBe(true)
+    guard.anticipate(file, live.markdown)
+    let finish!: () => void
+    const pending = new Promise<void>(resolve => { finish = resolve })
+    p.trackNativeSave(pending)
+    fs.writeFileSync(file, scenario === 'outside' ? 'other' : '')
+    vi.advanceTimersByTime(100)
+    expect(p.warning).toBe(scenario === 'outside')
+    expect(guard.base?.size).toBeGreaterThan(0)
+    if (scenario === 'command') expect(p.allowsNativeSave(live)).toBe(false)
+    if (scenario === 'plugin') expect(guard.allows(file, live.markdown)).toBe(false)
+    if (scenario === 'completed') fs.writeFileSync(file, live.markdown)
+    if (scenario === 'detached') p.detach()
+    if (scenario === 'hung') vi.advanceTimersByTime(3000)
+    if (['hung', 'command', 'plugin'].includes(scenario)) expect(p.warning).toBe(true)
+    finish()
+    await pending
+    if (scenario === 'completed' || scenario === 'detached') {
+      expect(p.warning).toBe(false)
+      expect(store.list().entries).toHaveLength(0)
+    } else {
+      expect(p.warning).toBe(true)
+      expect(store.read(p.active!, 'disk').toString()).toBe(scenario === 'outside' ? 'other' : '')
+    }
+    expect(p.resources.timers).toBe(0)
+  } finally { vi.useRealTimers() }
+})
