@@ -79,6 +79,18 @@ docs/audit/
 docs/evidence/
 docs/diagnostics/runtime-evidence/
 docs/roadmap/core-upgrade.md
+docs/roadmap/issue-and-error-ledger.md
+docs/quality/*audit*.md
+docs/quality/*acceptance*.md
+docs/diagnostics/*REPORT*.md
+docs/diagnostics/*ACCEPTANCE*.md
+test/vault/scratch/*ROLLBACK*.md
+test/vault/scratch/*ARCHIVE*.md
+scripts/*/win32-helper/bin/
+scripts/*/win32-helper/obj/
+test-vault-*.txt
+docs-cleanup-plan.txt
+SOURCE-SELF-AUDIT.md
 REPAIR-PROGRESS.md
 
 # Host output, local reports and history maintenance

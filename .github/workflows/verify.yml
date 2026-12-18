@@ -23,6 +23,7 @@ jobs:
           echo '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  scan.tar.gz' | sha256sum -c -
           tar -xzf scan.tar.gz gitleaks
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - run: python3 -B scripts/test_privacy.py
       - run: node scripts/verify-image-privacy.mjs --history
   engineering:
     runs-on: windows-latest
