@@ -42,14 +42,15 @@ def prepare(opts):
     return vault
 
 
-def run(vault, cycles):
+def run(vault, cycles, workload=False, duration=0):
     data = profile(vault)
     doc = vault/'HN.md'
     proc = HOST['start_host'](doc, data, data/'soak')
     owner = psutil.Process(proc.pid)
     born = owner.create_time()
     start = time.monotonic()
-    identity = dict(pid=owner.pid, born=born, cycles=cycles,
+    counts = dict(switches=0, edits=0, undo=0, redo=0, saves=0, reloads=0, refreshes=0)
+    identity = dict(workload=workload, duration=duration, pid=owner.pid, born=born, cycles=cycles,
                     sha256=hashlib.sha256((vault/'.typora/plugins/dist/main.js').read_bytes()).hexdigest())
     (vault/'run.json').write_text(json.dumps(identity))
     print(vault, identity, flush=True)
@@ -93,7 +94,11 @@ def run(vault, cycles):
                 if attempt == 4:
                     raise
                 time.sleep(.025)
-        wait(lambda s: s.get('ack') == token)
+        result = wait(lambda s: s.get('ack') == token)
+        if action == 'switch': counts['switches'] += 1
+        if action == 'reload':
+            counts['reloads'] += 1
+            require(result['metrics']['reloads'] == counts['reloads'], 'Reload not confirmed')
 
     def keys(key, expected, save=False):
         window('Second.md')
@@ -103,6 +108,7 @@ def run(vault, cycles):
         for code in reversed(chord):
             win32api.keybd_event(code, 0, win32con.KEYEVENTF_KEYUP, 0)
         wait(lambda s: s['name'] == 'Second.md' and s['md'] == expected and (not save or s['clean']))
+        counts[{'9': 'edits', 'Z': 'undo', 'Y': 'redo', 'S': 'saves'}[key]] += 1
 
     def ready(s):
         return (s['name'] == doc.name and s['md'] == LARGE and s['clean'] and s['synced'] and
@@ -113,22 +119,46 @@ def run(vault, cycles):
             if i:
                 step('switch', doc.name)
                 wait(lambda s: s['name'] == 'Second.md' and s['md'] == SMALL and s['clean'] and s['synced'])
-                if i % 8 == 1:
+                if workload or i % 8 == 1:
                     step('focus')
                     edited = SMALL.replace('Return', 'Return9')
                     for key, text in [('9', edited), ('Z', SMALL), ('Y', edited), ('S', edited), ('Z', SMALL), ('S', SMALL)]:
                         keys(key, text, key == 'S')
+                    if workload:
+                        for extra in range(4):
+                            step('focus')
+                            keys('9', edited)
+                            keys('Z', SMALL)
+                            if extra == 0:
+                                keys('Y', edited)
+                                keys('Z', SMALL)
                     current = wait(lambda s: s['clean'] and s['synced'])
                     for field, action in [('checks', 'checks'), ('enabled', 'numbering')]:
                         for value in (not current[field], current[field]):
                             step(action, value=value)
                             wait(lambda s: s[field] == value)
+                            if field == 'checks' and value: counts['refreshes'] += 1
+                    if workload:
+                        step('checks', value=False)
+                        wait(lambda s: not s['checks'])
+                        step('checks', value=True)
+                        wait(lambda s: s['checks'])
+                        counts['refreshes'] += 1
+                        if i % 2 == 0:
+                            wait(lambda s: s['clean'] and not s['metrics']['pending'] and not s['metrics']['waiting'])
+                            step('reload')
+                            wait(lambda s: s['clean'] and s['synced'] and s['checks'] and s['metrics']['menus'] == 1)
                 step('switch')
             wait(ready)
             time.sleep(.6)
+            # Spread the work across the requested wall time. Never send input
+            # after losing foreground ownership, even during a paced interval.
+            while i and time.monotonic() - start < duration * i / cycles:
+                window(doc.name)
+                time.sleep(.5)
             state = wait(ready)
             metrics = state['metrics']
-            metrics.update(cycle=i, elapsed=round(time.monotonic()-start, 2), handles=owner.num_handles(),
+            metrics.update(counts=counts, cycle=i, elapsed=round(time.monotonic()-start, 2), handles=owner.num_handles(),
                            rss=sum(p.memory_info().rss for p in [owner, *owner.children(recursive=True)]))
             samples.write(json.dumps(metrics)+'\n')
             samples.flush()
@@ -141,7 +171,14 @@ def run(vault, cycles):
     hwnd = window(doc.name)
     require(gui.GetWindowText(hwnd) == doc.name+' - Typora', 'Unsaved draft')
     gui.PostMessage(hwnd, win32con.WM_CLOSE, 0, 0)
+    tracked = [owner, *owner.children(recursive=True)]
     proc.wait(15)
+    _, alive = psutil.wait_procs(tracked, timeout=10)
+    result = dict(counts=counts, elapsed=time.monotonic()-start, exitCode=proc.returncode,
+                  tracked=[p.pid for p in tracked], survivors=[p.pid for p in alive], window=bool(gui.IsWindow(hwnd)))
+    (vault/'closed.json').write_text(json.dumps(result))
+    print(result, flush=True)
+    require(proc.returncode == 0 and not alive and not result['window'], 'Inspect remaining test resources')
 
 
 if __name__ == '__main__':
@@ -150,6 +187,9 @@ if __name__ == '__main__':
     parser.add_argument('sha256')
     parser.add_argument('image', type=Path)
     parser.add_argument('--cycles', type=int, default=1000)
+    parser.add_argument('--workload', action='store_true', help='5 edits, 2 diagnostic refreshes per cycle; reload every other cycle')
+    parser.add_argument('--duration', type=int, default=0, help='Minimum elapsed seconds; release run: --workload --cycles 100 --duration 7200')
     options = parser.parse_args()
     require(options.cycles > 0, 'At least one cycle is required')
-    run(prepare(options), options.cycles)
+    require(options.duration >= 0, 'Invalid duration')
+    run(prepare(options), options.cycles, options.workload, options.duration)

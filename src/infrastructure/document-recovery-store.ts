@@ -73,13 +73,17 @@ function flushDirectory(dir: string) {
 }
 
 /** Publish by exclusive hard link; never replace an entry created by another session. */
-function publish(file: string, data: Buffer | string) {
+function publish(file: string, data: Buffer | string, privateBlob = false) {
   const temp = file + '.' + token() + '.pending'
   const fd = fs.openSync(temp, 'wx', 0o600)
   const owner = fs.fstatSync(fd, { bigint: true })
   try {
     try { fs.writeFileSync(fd, typeof data === 'string' ? data : asBytes(data)); fs.fsyncSync(fd) } finally { fs.closeSync(fd) }
-    verified(temp, { size: typeof data === 'string' ? Buffer.byteLength(data) : data.length, sha: digest(data) })
+    // Capture blobs already have a sealed expected digest. The caller reads
+    // and verifies the final link before committing the record, as does any
+    // concurrent intent recovery. Avoid hashing the input and rereading the
+    // same inode twice while a native save is waiting on this renderer.
+    if (!privateBlob) verified(temp, { size: typeof data === 'string' ? Buffer.byteLength(data) : data.length, sha: digest(data) })
     if (!same(owner, stat(temp))) return fail()
     fs.linkSync(temp, file)
     if (!same(owner, stat(file))) return fail()
@@ -196,7 +200,7 @@ export class DocumentRecoveryStore {
         }
       }
       try {
-        if (!stat(dest)) publish(dest,data)
+        if (!stat(dest)) publish(dest,data,true)
         verified(dest,{sha,size:typeof data === 'string' ? Buffer.byteLength(data) : data.length})
       } catch {
         const failed = sources.filter(role=>{

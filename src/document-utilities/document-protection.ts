@@ -221,7 +221,18 @@ export class DocumentProtection {
       this.writing.truncated = true
       return
     }
+    const batch = this.writing, prior = this.latest
     this.observe(observation,retry)
+    // A synchronous recovery commit can span another external write. The
+    // native writer may win before the next queued watch event. Sample once
+    // on this stack, only after a new capture; never chase a stream of edits.
+    if (batch && this.writing === batch && ticket === this.ticket && this.latest !== prior &&
+        this.latest && !this.failed && observation.disk && this.matches(live)) {
+      const next = this.guard.inspect(live.key, live.markdown)
+      if (next.disk?.version.size && !sameDisk(observation.disk.version, next.disk.version)) {
+        this.observe(next)
+      }
+    }
     return true
   }
   private context(lease: SourceLease) {

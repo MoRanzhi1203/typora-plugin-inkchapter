@@ -57,3 +57,20 @@ it('protects shared unresolved bytes under a zero budget, rejects traversal and 
   expect(store.list().entries.map(x=>x.record.id)).toEqual([current.record.id])
   expect(store.read(current,'disk').toString()).toBe('outside')
 })
+
+it('keeps the earlier snapshot and rejects a failed private blob flush even after restart', () => {
+  const { store, ctx, root } = make()
+  const first = store.capture(ctx, { local: 'draft', disk: 'outside' })
+  const sync = storageIO.fsyncSync
+  const flush = vi.spyOn(storageIO, 'fsyncSync').mockImplementation(fd => {
+    if (fs.fstatSync(fd).size === Buffer.byteLength('external revision two')) throw Error('EIO')
+    sync(fd)
+  })
+  expect(() => store.capture(ctx, { local: 'draft', disk: 'external revision two' }, undefined, first)).toThrow()
+  flush.mockRestore()
+  const restart = new DocumentRecoveryStore(root)
+  const result = restart.list()
+  expect(result.entries.map(e => e.record)).toEqual([first.record])
+  expect(result.interrupted).toBe(1)
+  expect(restart.read(first, 'disk').toString()).toBe('outside')
+})

@@ -237,3 +237,41 @@ it.each(['completed', 'empty', 'outside', 'command', 'plugin', 'hung', 'detached
     expect(p.resources.timers).toBe(0)
   } finally { vi.useRealTimers() }
 })
+
+it.each(['landed','truncated','second','burst'])('retains versions that arrive during an in-flight recovery capture: %s', async kind => {
+  const { p, store, file, live, guard } = setup()
+  live.markdown += 'local'
+  expect(p.beforeSave(live)).toBe(true)
+  guard.anticipate(file, live.markdown)
+  let finish!: () => void
+  const pending = new Promise<void>(resolve => { finish = resolve })
+  p.trackNativeSave(pending)
+  const capture = store.capture.bind(store)
+  let writes = 0
+  vi.spyOn(store, 'capture').mockImplementation((...args) => {
+    const entry = capture(...args)
+    // The renderer cannot dispatch another watcher event during synchronous fsync.
+    if (!writes++) fs.writeFileSync(file, kind === 'landed' ? live.markdown : kind === 'truncated' ? '' : 'external-2')
+    else if (kind === 'burst') fs.writeFileSync(file, 'external-3')
+    return entry
+  })
+  fs.writeFileSync(file, 'external-1')
+  p.check(true)
+  const versions = () => store.list().entries.map(e => store.read(e, 'disk').toString()).sort()
+  const expected = ['external-1']
+  if (kind === 'second' || kind === 'burst') expected.push('external-2')
+  expect(versions()).toEqual(expected)
+  expect(p.warning).toBe(true)
+  expect(store.read(p.active!, 'local').toString()).toBe(live.markdown)
+  if (kind === 'burst') {
+    p.check(true)
+    expected.push('external-3')
+    expect(versions()).toEqual(expected)
+  }
+  fs.writeFileSync(file, live.markdown)
+  finish(); await pending
+  p.check()
+  expect(p.status).toBe('overwritten')
+  expect(versions()).toEqual(expected)
+  expect(p.allowsNativeSave(live)).toBe(false)
+})
