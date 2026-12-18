@@ -28,6 +28,7 @@ import {
   type HeadingNumberOwnershipRecord,
   type HeadingNumberPersistenceFacts,
   type HeadingNumberPersistencePlan,
+  type HeadingNumberPatch,
   type HeadingNumberPlanStats,
   type ExistingHeadingNumberPolicy,
   type HeadingNumberWriteState,
@@ -133,6 +134,24 @@ export class NumberingPersistenceService {
     this.scheduleAutoSync()
   }
 
+  private lastStructure?: string
+
+  // Some native commands (notably a level change in large documents) publish
+  // a new heading tree without firing markdownEditor.edit. Consume the same
+  // bindings as navigation; only a structural edge requests a source check.
+  refreshStructure = (bindings: readonly { element: Element | null }[]): void => {
+    this.refreshEditor()
+    if (!this.live || this.writing || !this.baseline?.current()) return
+    const shape = bindings.map(({ element }) => element?.tagName + ':' + element?.getAttribute('cid')).join('|')
+    const previous = this.lastStructure
+    this.lastStructure = shape
+    if (previous !== shape && this.autoTimer === null && (previous !== undefined
+      || bindings.length !== this.baseline.plan.headings.length
+      || bindings.some(({ element }, i) => element?.tagName !== 'H' + this.baseline!.plan.headings[i].level))) {
+      this.scheduleAutoSync()
+    }
+  }
+
   /** Bind only after both the source session and document scope are available. */
   bindEditor(): void {
     this.live = true
@@ -196,10 +215,16 @@ export class NumberingPersistenceService {
       seen.add(row.text)
     }
     const mixed = previous?.headings.some(h => h.detected)
-    for (const h of previous?.headings ?? []) {
+    const sameLevels = previous && rows.length === previous.headings.length && rows.every((r,i) => r.level === previous.headings[i].level)
+    for (const [i,h] of (previous?.headings ?? []).entries()) {
       const text = h.before.replace(/^ {0,3}#{1,6}[ \t]+/, '')
       if (h.validation.status === 'VALID' && !ambiguous.has(text)) continuity.add(text)
-      if (mixed && !h.detected && h.label && text.trim()) historicalGaps.add(text)
+      if (mixed && !h.detected && h.label && text.trim()) {
+        historicalGaps.add(text)
+        // A save can precede the edit debounce. Renaming a historical gap is
+        // not permission to fill it, even if its exact text no longer exists.
+        if (sameLevels && !seen.has(text)) historicalGaps.add(rows[i].text)
+      }
     }
     return { continuity, historicalGaps }
   }
@@ -251,6 +276,7 @@ export class NumberingPersistenceService {
   dispose(): void {
     this.live = false
     if (this.caretFrame !== undefined) cancelAnimationFrame(this.caretFrame)
+    this.lastStructure = undefined
     this.baseline = this.undoTarget = undefined
     this.view.clear()
     this.sessionEpoch++
@@ -305,10 +331,14 @@ export class NumberingPersistenceService {
     this.notifyListeners()
   }
 
+  private permitsMaintenance(settings: NumberingPersistenceSettings) {
+    return settings.storageMode === 'source' && settings.syncTiming !== 'manual' && settings.existingNumberPolicy !== 'detect-only'
+  }
+
   canProtectPrefix(): boolean {
     if (!this.isCurrentEditor() || !this.deps.getHeadingSettings().enabled) return false
     const settings = this.getSettings()
-    return settings.storageMode === 'source' && settings.syncTiming !== 'manual' && settings.protectManagedNumbers !== false
+    return this.permitsMaintenance(settings) && settings.protectManagedNumbers !== false
   }
 
   isEditorBound(): boolean { return this.live }
@@ -513,6 +543,10 @@ export class NumberingPersistenceService {
 
   repairAll(): NumberingSyncResult {
     return this.runSync('reviewed-repair', 'source', 'adaptive')
+  }
+
+  repairReviewed(reviewed: readonly HeadingNumberPatch[]): NumberingSyncResult {
+    return this.runSync('reviewed-repair', 'source', 'adaptive', { reviewed })
   }
 
   resynchronizeAll(): NumberingSyncResult {
@@ -783,14 +817,14 @@ export class NumberingPersistenceService {
     reason: string,
     modeOverride?: 'source',
     policyOverride?: ExistingHeadingNumberPolicy,
-    options?: { markdown?: string; write?: boolean },
+    options?: { markdown?: string; write?: boolean; reviewed?: readonly HeadingNumberPatch[] },
   ): NumberingSyncResult {
     if (this.writing) return this.skipped(reason, 'WRITE_IN_PROGRESS', '正在写入编号，已跳过')
     const markdown = options?.markdown ?? this.deps.getMarkdown()
     if (markdown == null) return this.skipped(reason, 'NO_MARKDOWN', '无法读取当前文档')
     const settings = this.getSettings()
     const automatic = this.live && AUTOMATIC_SYNC_REASONS.has(reason)
-    if (automatic && (settings.storageMode !== 'source' || settings.syncTiming === 'manual')) {
+    if (automatic && (!this.permitsMaintenance(settings) || !this.baseline?.current())) {
       return this.skipped(reason, 'LEGACY_WRITE_DISABLED', '原配置未授权自动写入')
     }
     const mode = automatic ? 'source' : modeOverride ?? settings.storageMode
@@ -806,8 +840,10 @@ export class NumberingPersistenceService {
     const documentKey = this.deps.getDocumentKey()
     const active = this.captureSession()
     if (automatic && (!active() || this.isUndone(markdown))) return this.skipped(reason, 'STALE_OR_UNDONE', '文档已变化或已撤销')
+    const reviewed = options?.reviewed
     const plan = planHeadingNumberPersistence(markdown, headingSettings, {
       mode: 'source',
+      reviewedLines: reviewed && new Set(reviewed.map(p => p.line)),
       policy: automatic ? 'adaptive' : policyOverride ?? settings.existingNumberPolicy,
       ownership: automatic ? undefined : getDocumentOwnership(this.getConfig(), documentKey),
       ...(automatic ? this.continuity(markdown) : {}),
@@ -820,6 +856,10 @@ export class NumberingPersistenceService {
       // fill still follows the document grammar even though it uses 'preserve'.
       adaptiveDocumentStyle: policyOverride !== 'adopt' && this.deps.shouldUseAdaptiveDocumentStyle?.() === true,
     })
+    if (reviewed && (!reviewed.length || reviewed.length !== plan.patches.length || reviewed.some((p, i) => {
+      const live = plan.patches[i]
+      return live.line !== p.line || live.before !== p.before || live.after !== p.after
+    }))) return this.failed(reason, 'STALE_REVIEW', '修复内容已变化，请重新预览。')
     const current = this.captureSession()
     const commitOwnership = (verifiedMarkdown: string) => {
       if (!automatic && current() && documentKey === this.deps.getDocumentKey() && verifiedMarkdown === this.deps.getMarkdown()) {
@@ -1009,7 +1049,11 @@ export class NumberingPersistenceService {
         if (!force && rows.length === prior.headings.length && rows.every((r,i) => r.raw === prior.headings[i].before)) return
         if (!force && rows.length === prior.headings.length && rows.every((r,i) => {
           const old = prior.headings[i]
-          return r.level === old.level && (r.raw === old.before || (!!old.detected && r.text.startsWith(old.detected.raw)))
+          if (r.level !== old.level) return false
+          if (old.detected) return r.text.startsWith(old.detected.raw)
+          // Title-only edits of an unnumbered title or historical omission
+          // preserve its exclusion. An empty draft becoming a title is new.
+          return r.raw === old.before || (!!old.title.trim() && !scanHeadingNumber(r.text).first)
         })) {
           // Title-only edits keep the old ordinal proof but update its exact spelling.
           rows.forEach((r,i) => { prior.headings[i].before = r.raw })
@@ -1068,6 +1112,7 @@ export class NumberingPersistenceService {
 
   private resetDocumentState(): void {
     this.pendingStructure = false
+    this.lastStructure = undefined
     this.baseline = this.undoTarget = undefined
     if (this.caretFrame !== undefined) cancelAnimationFrame(this.caretFrame)
     this.caretFrame = undefined

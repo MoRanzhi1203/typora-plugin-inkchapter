@@ -27,11 +27,14 @@ export function reviewHeadings(action: Action, session: SourceSession, service: 
       + ' 处，移除 ' + count.removed + ' 处。自动编号开关保持不变。'
     : '仅移除 ' + count.removed + ' 个已托管的源码编号。编号开关不变，后续同步可能重新写入。'
   let used = false
-  return { summary, patches: plan.patches, apply() {
+  return { summary, patches: plan.patches, apply(selected?: ReadonlySet<number>) {
     if (used || !writable() || JSON.stringify(service.getDiagnosticsFacts()) !== signature
         || !session.disk.allows(lease.key, lease.markdown)) throw new ReviewError('文档、磁盘或设置已变化，请重新预览。')
     used = true
-    return action === 'adopt' ? service.repairAll() : service.removeManagedNumbers()
+    if (action === 'remove') return service.removeManagedNumbers()
+    const approved = plan.patches.filter(p => !selected || selected.has(p.line))
+    if (!approved.length || (selected && approved.length !== selected.size)) throw new ReviewError('请选择需要修复的标题。')
+    return service.repairReviewed(approved)
   } }
 }
 

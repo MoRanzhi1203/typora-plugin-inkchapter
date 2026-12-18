@@ -27,11 +27,15 @@ export function managedHeadingPrefix(heading: HTMLElement, persistence: Numberin
   return source === rendered || heading.querySelector('strong, em, code, a, [md-inline="inline_math"]') ? raw : null
 }
 
+type Point = { line: number; ch: number }
 interface Change {
-  from: { line: number; ch: number }; to: { line: number; ch: number }
+  from: Point; to: Point
   origin?: string; cancel(): void
 }
 interface SourceEditor {
+  getCursor(which: 'from' | 'to'): Point
+  listSelections(): unknown[]
+  setSelection(from: Point, to: Point): void
   getValue(): string
   getLine(line: number): string
   on(event: 'beforeChange', fn: (editor: SourceEditor, change: Change) => void): void
@@ -42,24 +46,57 @@ interface SourceEditor {
  * multi-line changes, fenced CodeMirror instances or programmatic reloads. */
 export function protectSourceHeadings(service: NumberingPersistenceService, allowed: () => boolean) {
   let current: SourceEditor | undefined
-  const guard = (cm: SourceEditor, change: Change) => {
-    const { from, to, origin } = change
-    if (cm !== current || from.line !== to.line || !origin || !['+input','+delete','paste','cut'].includes(origin)
-      || !document.body.classList.contains('typora-sourceview-on') || !allowed() || !service.isCurrentEditor()) return
+  let wrapper: HTMLElement | undefined
+  const limitFor = (cm: SourceEditor, from: Point, to: Point) => {
+    if (cm !== current || from.line !== to.line || !document.body.classList.contains('typora-sourceview-on')
+      || !allowed() || !service.isCurrentEditor()) return
     const line = cm.getLine(from.line), marker = /^ {0,3}#{1,6}[ \t]+/.exec(line)?.[0]
     if (!marker || (from.ch === 0 && to.ch === line.length) || to.ch < marker.length) return
+    const text = line.slice(marker.length)
+    const token = scanHeadingNumberPrefix(text, { ownedLabel: alphabeticSourceToken(text)?.label })
+    if (token && from.ch >= marker.length + token.raw.length) return
     if (!service.canProtectPrefix()) return
     const entry = service.planCurrent(cm.getValue())?.headings.find(h => h.line === from.line + 1)
     if (!entry?.detected || entry.before !== line || entry.validation.status !== 'VALID' || entry.extra.length) return
-    if (from.ch < marker.length + entry.detected.raw.length && (to.ch > marker.length || from.ch === marker.length)) change.cancel()
+    const limit = marker.length + entry.detected.raw.length
+    if (from.ch >= limit || (to.ch <= marker.length && from.ch !== marker.length)) return
+    return limit
+  }
+  const guard = (cm: SourceEditor, change: Change) => {
+    if (change.origin && ['+input','+delete','paste','cut'].includes(change.origin)
+      && limitFor(cm, change.from, change.to) != null) change.cancel()
+  }
+  // Typora's contenteditable CodeMirror can split a replacement into a
+  // deletion and another input. Narrow the selection before the first step;
+  // never partially commit just the deletion in beforeChange.
+  const narrow = (event: Event) => {
+    if (event.defaultPrevented || !current || !wrapper?.isConnected) return
+    if (event instanceof KeyboardEvent && (event.isComposing || event.keyCode === 229 || event.ctrlKey || event.metaKey || event.altKey
+      || (event.key.length !== 1 && !['Backspace','Delete'].includes(event.key)))) return
+    const cm = current
+    if (cm.listSelections?.().length !== 1) return
+    const from = cm.getCursor('from'), to = cm.getCursor('to')
+    if (from.line !== to.line || from.ch === to.ch) return
+    const limit = limitFor(cm, from, to)
+    if (limit != null && to.ch > limit) cm.setSelection({ line: from.line, ch: limit }, to)
+  }
+  const events = ['keydown','paste','cut']
+  const detach = () => {
+    for (const event of events) wrapper?.removeEventListener(event, narrow, true)
+    current?.off('beforeChange', guard)
+    wrapper = current = undefined
   }
   const attach = () => {
     const element = document.querySelector<HTMLElement & { CodeMirror?: SourceEditor }>('#typora-source .CodeMirror')
     const next = element?.CodeMirror
     if (current === next) return
-    current?.off('beforeChange', guard)
+    detach()
     current = typeof next?.on === 'function' && typeof next.off === 'function' ? next : undefined
-    current?.on('beforeChange', guard)
+    if (current && element) {
+      wrapper = element
+      current.on('beforeChange', guard)
+      for (const event of events) wrapper.addEventListener(event, narrow, true)
+    }
   }
   let source = document.body.classList.contains('typora-sourceview-on')
   const mode = new MutationObserver(() => {
@@ -72,10 +109,10 @@ export function protectSourceHeadings(service: NumberingPersistenceService, allo
   mode.observe(document.body, { attributes: true, attributeFilter: ['class'] })
   document.addEventListener('focusin', attach, true)
   attach()
-  return () => { mode.disconnect(); document.removeEventListener('focusin', attach, true); current?.off('beforeChange', guard); current = undefined }
+  return () => { mode.disconnect(); document.removeEventListener('focusin', attach, true); detach() }
 }
 
-/** No Markdown writes, cursor moves or save interception. Full-heading and
+/** No Markdown writes or save interception. Full-heading and
  * cross-block selections remain native operations (move/cut/delete headings). */
 export function protectHeadingNumbers(readPrefix: (heading: HTMLElement) => string | null): () => void {
   function protect(e: KeyboardEvent | InputEvent): void {
@@ -118,9 +155,25 @@ export function protectHeadingNumbers(readPrefix: (heading: HTMLElement) => stri
     e.preventDefault()
     e.stopImmediatePropagation()
   }
+  const click = (event: MouseEvent) => {
+    if (event.detail !== 1 || event.button !== 0 || event.defaultPrevented || event.shiftKey || event.altKey || event.metaKey || event.ctrlKey
+      || !(event.target instanceof Element) || event.target.closest('a, button, input, textarea, [contenteditable="false"]')) return
+    const h = event.target.closest<HTMLElement>('#write > :is(h1,h2,h3,h4,h5,h6)')
+    const selection = document.getSelection()
+    if (!h || !selection?.isCollapsed || document.body.classList.contains('typora-sourceview-on')) return
+    const node = document.createTreeWalker(h, NodeFilter.SHOW_TEXT).nextNode()
+    if (!node || node !== selection.anchorNode) return
+    const text = node.nodeValue ?? ''
+    const token = scanHeadingNumberPrefix(text, { ownedLabel: alphabeticSourceToken(text)?.label })
+    if (token && selection.anchorOffset >= token.raw.length) return
+    const prefix = readPrefix(h)
+    if (prefix && selection.anchorOffset < prefix.length && node.nodeValue?.startsWith(prefix)) selection.collapse(node, prefix.length)
+  }
+  document.addEventListener('click', click, true)
   document.addEventListener('keydown', protect, true)
   document.addEventListener('beforeinput', protect, true)
   return () => {
+    document.removeEventListener('click', click, true)
     document.removeEventListener('keydown', protect, true)
     document.removeEventListener('beforeinput', protect, true)
   }

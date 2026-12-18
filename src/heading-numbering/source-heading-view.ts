@@ -30,7 +30,8 @@ export function captureHeadingCaret() {
       if (position <= length) {
         const editor = el.closest<HTMLElement>('#write')
         if (!editor || (document.activeElement !== document.body && !editor.contains(document.activeElement))) return
-        editor.focus({ preventScroll: true })
+        const editingHost = el.getAttribute('contenteditable') === 'true' ? el as HTMLElement : editor
+        editingHost.focus({ preventScroll: true })
         selection.collapse(t, position)
         return
       }
@@ -74,42 +75,100 @@ export function sourceHeadingRanges(plan: HeadingNumberPersistencePlan, root: Do
   return ranges
 }
 
+// Do not suppress icons, arbitrary CSS strings, list counters or private names.
+const headingCounter = /\bcounters?\(\s*(?:h[1-6]|heading(?:-?[1-6])?|chapter|(?:sub)*section)(?:\s*[,)]|$)/i
+export function isHeadingCounter(content: string): boolean {
+  if (!headingCounter.test(content)) return false
+  const tokens = content.match(/"[^"]*"|counters?\([^()]*\)|\S+/gi) ?? []
+  return tokens.every(token => /^"[\s.、:：第章节篇部分（）()-]*"$/.test(token)
+    || /^counters?\(\s*(?:h[1-6]|heading(?:-?[1-6])?|chapter|(?:sub)*section)\s*(?:,\s*"[.、-]*"\s*)?(?:,\s*[a-z-]+)?\)$/i.test(token))
+}
+
+function hasThemeCounter(): boolean {
+  for (const sheet of Array.from(document.styleSheets)) {
+    if (sheet.disabled) continue
+    try {
+      for (const rule of Array.from(sheet.cssRules)) {
+        if (rule instanceof CSSStyleRule ? headingCounter.test(rule.style.content) : headingCounter.test(rule.cssText)) return true
+      }
+    } catch { /* A cross-origin sheet is not authority to alter the page. */ }
+  }
+  return false
+}
+
 export class SourceHeadingView {
+  private theme?: MutationObserver
+  private counters = false
+  private hidden = false
+  private marked: Array<[Element, string]> = []
+  private unmark() {
+    for (const [el, name] of this.marked) el.removeAttribute(name)
+    this.marked = []
+  }
+  private themeChanged = () => {
+    const active = hasThemeCounter()
+    if (active || this.counters) {
+      this.counters = active
+      this.observeContent()
+      this.schedule()
+    }
+  }
   private observer?: MutationObserver
   private frame?: number
   private read?: () => HeadingNumberPersistencePlan | null
-  private style?: HTMLStyleElement
   private paint = () => {
     this.frame = undefined
-    const plan = this.read?.()
+    this.unmark()
+    const plan = (this.hidden || this.counters) && this.read?.()
     const ranges = plan && !document.body.classList.contains('typora-sourceview-on') ? sourceHeadingRanges(plan, document) : []
-    if (ranges.length) CSS.highlights.set(NAME, new Highlight(...ranges))
-    else CSS.highlights.delete(NAME)
+    if (this.counters) {
+      for (const range of ranges) {
+        const owner = range.startContainer.parentElement?.closest(selector + ', .outline-label, a.md-toc-inner')
+        if (!owner) continue
+        for (const side of ['before', 'after']) {
+          if (isHeadingCounter(getComputedStyle(owner, '::' + side).content)) this.marked.push([owner, 'data-inkchapter-counter-' + side])
+        }
+      }
+      for (const [el, name] of this.marked) el.setAttribute(name, '')
+    }
+    if (this.hidden && ranges.length) CSS.highlights.set(NAME, new Highlight(...ranges))
+    else globalThis.CSS?.highlights?.delete(NAME)
   }
   sync(hidden: boolean, read: () => HeadingNumberPersistencePlan | null) {
-    if (!hidden) { this.clear(); return }
-    if (typeof Highlight === 'undefined' || !globalThis.CSS?.highlights) return
+    if (typeof document === 'undefined') return
+    this.hidden = hidden && typeof Highlight !== 'undefined' && !!globalThis.CSS?.highlights
     this.read = read
-    if (!this.observer) {
-      this.style = document.createElement('style')
-      this.style.textContent = '::highlight(' + NAME + ') { color: transparent; text-shadow: none; }'
-      document.head.append(this.style)
+    if (!this.theme) {
+      this.theme = new MutationObserver(this.themeChanged)
+      this.theme.observe(document.head, { childList: true, subtree: true, attributes: true, attributeFilter: ['href','disabled'] })
+      document.head.addEventListener('load', this.themeChanged, true)
+      this.counters = hasThemeCounter()
+    }
+    this.observeContent()
+    if (this.hidden || this.counters || this.marked.length) this.schedule()
+    else globalThis.CSS?.highlights?.delete(NAME)
+  }
+  private observeContent() {
+    if (!this.hidden && !this.counters) {
+      this.observer?.disconnect(); this.observer = undefined
+    } else if (!this.observer) {
       this.observer = new MutationObserver(records => {
         if (records.some(r => (r.target instanceof Element ? r.target : r.target.parentElement)?.closest('#outline-content, .md-toc, #write > :is(h1,h2,h3,h4,h5,h6)'))) this.schedule()
       })
       this.observer.observe(document.body, { childList: true, subtree: true, characterData: true })
     }
-    this.schedule()
   }
   private schedule() {
     if (this.frame === undefined) this.frame = requestAnimationFrame(this.paint)
   }
   clear() {
-    if (!this.observer) return
-    this.observer.disconnect(); this.observer = undefined
+    if (!this.theme) return
+    document.head.removeEventListener('load', this.themeChanged, true)
+    this.theme.disconnect(); this.theme = undefined
+    this.observer?.disconnect(); this.observer = undefined
     if (this.frame !== undefined) cancelAnimationFrame(this.frame)
     this.frame = undefined; this.read = undefined
-    this.style?.remove(); this.style = undefined
-    CSS.highlights.delete(NAME)
+    this.unmark()
+    globalThis.CSS?.highlights?.delete(NAME)
   }
 }

@@ -293,6 +293,8 @@ export interface HeadingNumberPlanOptions {
    * may move with a structural edit. Never trust historical ownership here. */
   continuity?: ReadonlySet<string>
   historicalGaps?: ReadonlySet<string>
+  /** Compute the complete outline but write only explicitly reviewed source lines. */
+  reviewedLines?: ReadonlySet<number>
   /**
    * R58 — whether an automatic (save/edit) sync may REPLACE a confirmed wrong
    * number. The default diagnose-first flow sets this to false for `adaptive`,
@@ -434,7 +436,7 @@ export function planHeadingNumberPersistence(
       if (seen.has(canonicalNumberLabel(detected.numberText))) validation = withDuplicateReason(validation)
       else seen.add(canonicalNumberLabel(detected.numberText))
     }
-    const plan = decideHeadingAction({
+    const decision = {
       heading: item.heading,
       identity: item.identity,
       title: scan.title,
@@ -447,7 +449,11 @@ export function planHeadingNumberPersistence(
       previous,
       options,
       featureEnabled: headingSettings.enabled === true,
-    })
+    }
+    let plan = decideHeadingAction(decision)
+    if (options.reviewedLines && plan.after !== plan.before && !options.reviewedLines.has(plan.line)) {
+      plan = decideHeadingAction({ ...decision, options: { ...options, policy: 'detect-only' } })
+    }
     plan.scopeKey = scopeKey
 
     planned.push(plan)

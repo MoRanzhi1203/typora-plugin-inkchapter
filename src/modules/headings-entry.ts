@@ -46,9 +46,9 @@ export const activate: PackageFeature = (host, scope) => {
     if (!current() || !id || !next) return
     root = next; bound = id
     adapter.setEditorRoot(root)
-    persistence.refreshEditor()
     const { config } = effective()
     const items = adapter.collectHeadingBindings(), elements = items.map(h => h.element)
+    persistence.refreshStructure(items)
     const headings = items.map(({ key, text, level }) => ({ key, text, level }))
     adapter.clearSourceNumberMasks()
     adapter.clearNumbering()

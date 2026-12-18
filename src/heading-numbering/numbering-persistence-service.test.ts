@@ -456,6 +456,38 @@ describe('R08 — number persistence runtime service', () => {
     }
   })
 
+  it('never converts explicit detection-only into write permission at save or after edits', () => {
+    const h = createHarness('# Title\n## First')
+    h.service.setSettings({ existingNumberPolicy: 'detect-only' })
+    h.service.bindEditor()
+    h.setMarkdown('# Title\n## First\n## Second'); h.fireEdit(); vi.advanceTimersByTime(600)
+    h.service.runSync('save')
+    expect(h.writes).toEqual([])
+    expect(h.service.canProtectPrefix()).toBe(false)
+  })
+
+  it('does not treat a renamed historical gap as a new title, including an immediate save', () => {
+    const h = createHarness('# Title\n## 1. A\n## Missing')
+    h.service.bindEditor()
+    h.setMarkdown('# Title\n## 1. A\n## Renamed'); h.fireEdit(); h.fireSave()
+    vi.advanceTimersByTime(650)
+    expect(h.writes).toEqual([])
+  })
+
+  it('accepts a native structure change without an edit event and ignores repeated frames', () => {
+    const h = createHarness('# Book\n## 1. A\n## 2. B')
+    const row = (tagName: string, cid: string) => ({ element: { tagName, getAttribute: () => cid } as unknown as Element })
+    const initial = [row('H1','a'), row('H2','b'), row('H2','c')]
+    h.service.bindEditor(); h.service.refreshStructure(initial)
+    h.setMarkdown('# Book\n## 1. A\n### 2. B')
+    const next = [...initial.slice(0,2), row('H3','c')]
+    h.service.refreshStructure(next); vi.advanceTimersByTime(300)
+    h.service.refreshStructure(next); vi.advanceTimersByTime(200)
+    expect(h.writes).toEqual(['# Book\n## 1. A\n### 1.1 B'])
+    h.service.refreshStructure(next); vi.advanceTimersByTime(600)
+    expect(h.writes).toHaveLength(1)
+  })
+
   it('maintains valid external prefixes through insert, delete, move and level changes in the live editor', () => {
     const h = createHarness('# Title\n## 1. First\n## 2. Last')
     h.service.bindEditor()

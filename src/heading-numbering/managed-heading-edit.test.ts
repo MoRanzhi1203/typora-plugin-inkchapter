@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { isHeadingCounter } from './source-heading-view'
 import { afterEach, expect, it } from 'vitest'
 import { managedHeadingPrefix, protectHeadingNumbers } from './managed-heading-edit'
 import { NumberingPersistenceService, type NumberingPersistenceDeps } from './numbering-persistence-service'
@@ -50,6 +51,25 @@ it('protects valid existing prefixes regardless of author but rejects stale bind
   owned.firstElementChild!.textContent = '1. 背景'
   switchFile()
   expect(managedHeadingPrefix(owned, service)).toBeNull()
+})
+
+it('suppresses only pure heading counters without swallowing custom icons, lists or strings', () => {
+  expect(isHeadingCounter('counter(h2) "." counter(h3) " "')).toBe(true)
+  expect(isHeadingCounter('"第" counter(chapter, cjk-ideographic) "章"')).toBe(true)
+  for (const css of ['counter(list-item)', 'counter(custom)', '"★" counter(h1)', '"counter(h2)"', 'none']) {
+    expect(isHeadingCounter(css)).toBe(false)
+  }
+})
+
+it('places a single click inside a valid prefix at the editable boundary and leaves selections intact', () => {
+  const { owned, allowed } = setup()
+  const click = () => new MouseEvent('click', { detail: 1, bubbles: true })
+  allowed(click(), 1)
+  expect(document.getSelection()?.anchorOffset).toBe(3)
+  allowed(click(), 1, 4)
+  expect(document.getSelection()?.toString()).toBe('. 背')
+  dispose?.(); allowed(click(), 1)
+  expect(document.getSelection()?.anchorOffset).toBe(1)
 })
 
 it('blocks prefix damage only; keeps native editing, IME, history, selection and disposal', () => {

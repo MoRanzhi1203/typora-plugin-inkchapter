@@ -156,9 +156,31 @@ export class HeadingPage extends SettingTab {
           const message = document.createElement('p')
           message.textContent = plan.summary
           review.append(message)
+          const ok = document.createElement('button'), back = document.createElement('button')
+          const selected = action === 'adopt' ? new Set(plan.patches.map(p => p.line)) : undefined
           if (plan.patches.length) {
             const lines = document.createElement('div')
             lines.className = 'ic-heading-changes'
+            const selectAll = document.createElement('input')
+            const counter = document.createElement('span')
+            const update = () => {
+              if (!selected) return
+              selectAll.checked = selected.size === plan.patches.length
+              selectAll.indeterminate = !!selected.size && !selectAll.checked
+              ok.disabled = !selected.size
+              counter.textContent = '全选（已选 ' + selected.size + ' / ' + plan.patches.length + '）'
+            }
+            if (selected) {
+              const label = document.createElement('label')
+              selectAll.type = 'checkbox'
+              selectAll.onchange = () => {
+                selected.clear()
+                if (selectAll.checked) for (const patch of plan.patches) selected.add(patch.line)
+                lines.querySelectorAll('input').forEach(el => { el.checked = selectAll.checked })
+                update()
+              }
+              label.append(selectAll, counter); review.append(label); update()
+            }
             let cursor = 0
             const more = document.createElement('button')
             more.type = 'button'
@@ -166,7 +188,17 @@ export class HeadingPage extends SettingTab {
               const end = Math.min(cursor + 100, plan.patches.length)
               for (; cursor < end; cursor++) {
                 const patch = plan.patches[cursor], line = document.createElement('div')
-                line.textContent = '第 ' + patch.line + ' 行：' + patch.before + ' → ' + patch.after
+                const text = '第 ' + patch.line + ' 行：' + patch.before + ' → ' + patch.after
+                if (selected) {
+                  const label = document.createElement('label'), box = document.createElement('input')
+                  box.type = 'checkbox'; box.checked = selected.has(patch.line)
+                  box.onchange = () => {
+                    if (box.checked) selected.add(patch.line)
+                    else selected.delete(patch.line)
+                    update()
+                  }
+                  label.append(box, text); line.append(label)
+                } else line.textContent = text
                 lines.append(line)
               }
               if (cursor === plan.patches.length) more.remove()
@@ -177,7 +209,6 @@ export class HeadingPage extends SettingTab {
           }
           const buttons = document.createElement('div')
           buttons.className = 'ic-heading-actions'
-          const ok = document.createElement('button'), back = document.createElement('button')
           ok.type = back.type = 'button'
           ok.textContent = action === 'adopt' ? '确认修复' : '确认移除'
           back.textContent = '放弃操作'
@@ -187,7 +218,7 @@ export class HeadingPage extends SettingTab {
             review.replaceChildren()
             if (!unchanged() || dirty()) { status.textContent = '文档或设置已变化，请重新预览。'; return }
             try {
-              const result = plan.apply()
+              const result = plan.apply(selected)
               if (!result.ok) { status.textContent = '未完成操作，请检查文档和写入状态。'; return }
               this.onshow()
               this.session.tasks.info(result.detail ?? '已更新标题编号归属。')

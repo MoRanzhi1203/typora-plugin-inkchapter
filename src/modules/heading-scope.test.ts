@@ -101,4 +101,21 @@ it('reviews without writing and refuses confirmation after a revision, external 
   expect(service.getSettings().existingNumberPolicy).toBe('adaptive')
   click('移除托管编号…'); click('确认移除')
   expect(writes[1]).toBe(initial.replace('1. 甲', '甲'))
+
+  // Review over a page boundary: hidden rows must not be selected again on load.
+  markdown = '# 文稿\r\n## 1. 甲\r\n## 9. 乙\r\n' + Array.from({ length: 100 }, (_, i) => '## 标题' + i + '\r\n正文').join('\r\n')
+  revision++
+  const before = markdown
+  page.onshow(); review()
+  const boxes = () => page.containerEl.querySelectorAll<HTMLInputElement>('.ic-heading-changes input')
+  const all = () => page.containerEl.querySelector<HTMLInputElement>('.ic-heading-changes')!.previousElementSibling!.querySelector('input')!
+  all().click(); click('确认修复')
+  expect(writes).toHaveLength(2)
+  boxes()[0].click(); click('查看更多（还剩 1 处）')
+  expect(boxes()[100].checked).toBe(false)
+  boxes()[100].click(); click('确认修复')
+  const two = before.replace('9. 乙', '2. 乙').replace('## 标题99', '## 102. 标题99')
+  expect(writes.slice(2)).toEqual([two])
+  review(); all().click(); boxes()[1].click(); click('确认修复')
+  expect(writes.slice(3)).toEqual([two.replace('## 标题1\r', '## 4. 标题1\r')])
 })

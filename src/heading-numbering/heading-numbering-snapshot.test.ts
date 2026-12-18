@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { buildHeadingNumberingSnapshotForRevision } from './heading-numbering-snapshot'
+import { getHeadingSemanticPerfCounters } from './heading-semantic-perf'
+import { HeadingNumberingAuthority, buildHeadingNumberingSnapshotForRevision } from './heading-numbering-snapshot'
 import type { HeadingDescriptor, HeadingLevel, HeadingNumberingSettings } from './heading-types'
 import type { HeadingOverrideMap } from './numbering-engine'
 import { DEFAULT_SETTINGS } from '../settings/default-settings'
@@ -13,6 +14,21 @@ const base = DEFAULT_SETTINGS.headingNumberingScopes!.globalDefault
 function cloneSettings(): HeadingNumberingSettings {
   return { ...base, levels: { ...base.levels } }
 }
+
+it('reuses counters for title text and visibility, invalidates on structure and document switches', () => {
+  const authority = new HeadingNumberingAuthority(), settings = cloneSettings()
+  const count = () => getHeadingSemanticPerfCounters().semanticRecomputeAttemptCount
+  const first = authority.commit([hd('t', 1), hd('s', 2)], settings, undefined, 'skip', 'a')
+  const before = count()
+  const renamed = [hd('t', 1), hd('s', 2, 'changed')]
+  const update = authority.commit(renamed, { ...settings, headingNumberingVisible: false }, undefined, 'skip', 'a')
+  expect(update.headings[1].text).toBe('changed')
+  expect(update.semantic).toBe(first.semantic)
+  expect(count()).toBe(before)
+  authority.commit([...renamed, hd('more', 2)], settings, undefined, 'skip', 'a')
+  authority.commit([...renamed, hd('more', 2)], settings, undefined, 'skip', 'b')
+  expect(count()).toBe(before + 2)
+})
 
 describe('buildHeadingNumberingSnapshotForRevision — pure builder', () => {
   it('uses the explicit revision and stamps every semantic.sourceRevision', () => {
