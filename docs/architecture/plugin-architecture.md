@@ -49,7 +49,7 @@ Node 24 下 `pnpm run build:modules core` 或 `pnpm run build:modules navigation
 M10 的 SourceDiskGuard 持有最后确认的基线。DocumentProtection 复用当前源码租约与按文件共享的监听，向 DocumentRecoveryStore 提交独立恢复记录。普通写入继续走磁盘校验；恢复计划须在 commitSource 最终授权处复核。ProtectionInteraction 只观察可见性、焦点、模态信号及工作区生命周期，返回前台时重新取样。TaskStatus 显示一条会话通知；DocumentRecoveryView 按需比较，不持有第二套版本状态。快照过程不进入原生保存或关闭路径。
 
 `formula-numbering-adapter.ts` 在原生数学渲染外呈现编号。导出转换由 `numbered-docx.ts` 处理，文件创建由 `exclusive-export.ts` 处理。
-图片预览、批量下载、工具栏和自动本地化统一调用 `resolveImagePlacement`。验收状态见[核心升级台账](../roadmap/core-upgrade.md)。
+图片预览、批量下载、工具栏和自动本地化统一调用 `resolveImagePlacement`。验收状态见[支持范围与已知限制](../roadmap/known-gaps-and-deferred-work.md)。
 
 ### 代码块工具栏与原生折叠边界
 

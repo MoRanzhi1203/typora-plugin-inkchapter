@@ -121,7 +121,7 @@
 ## 9. P2 更新（2026-11-03）
 
 P2 已建立统一资产模型、多位置映射与 schema v2 资产库，见
-[p2-asset-model-implementation.md](./p2-asset-model-implementation.md)。
+p2-asset-model-implementation.md。
 
 第 5 节中的「原生插入后的图片登记」与「资产索引接入插件运行时」的**数据层**已就绪：
 资产服务已接入 `Plugin.dataPath`，首次使用时延迟加载；观测与登记服务仍待接入。

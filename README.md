@@ -2,7 +2,7 @@
 
 在 Typora 中写长文、论文和技术报告。墨章把受管理的标题编号保存在 Markdown 中，帮助你检查格式、管理图片，并把同一份文稿交付为 Word、PDF、PNG 或 HTML。
 
-**[0.1.0-alpha.1 阶段性预览](https://github.com/MoRanzhi1203/typora-plugin-inkchapter/releases/tag/v0.1.0-alpha.1)** · Windows · 实测 Typora 1.6.7 · 社区框架 core ≥ 2.9.0 · [MIT](LICENSE.md)。这是预览版，开发分支的构建不替换发布附件。
+**[0.1.0-alpha.1 阶段性预览](https://github.com/MoRanzhi1203/typora-plugin-inkchapter/releases/tag/v0.1.0-alpha.1)** · Windows · 实测 Typora 1.6.7 · 社区框架 core ≥ 2.9.0 · [MIT](LICENSE.md)。这是预览版，主线构建不替换发布附件。
 
 ## 开始使用
 
@@ -23,4 +23,6 @@
 
 ## 使用边界
 
-避免多个程序同时写同一文件。宿主进入写盘阶段后仍可能覆盖外部更新，恢复副本只涵盖已捕获版本。遇到冲突先[保留两份内容](docs/features/save-protection.md)。纯 CR 行尾、原生章节拖动、长期资源趋势、复杂语法、更多主题和真实图床仍有边界，见[验收台账](docs/roadmap/core-upgrade.md)。
+避免多个程序同时写同一文件。宿主进入写盘阶段后仍可能覆盖外部更新，恢复副本只涵盖已捕获版本。遇到冲突先[保留两份内容](docs/features/save-protection.md)。纯 CR 行尾、原生章节拖动、长期资源趋势、复杂语法、更多主题和真实图床仍有边界，见[支持范围与已知限制](docs/roadmap/known-gaps-and-deferred-work.md)。
+
+[贡献指南](CONTRIBUTING.md) · [安全报告](SECURITY.md)

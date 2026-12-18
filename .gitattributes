@@ -1,4 +1,7 @@
 # The repair-progress archive is hashed byte-for-byte by scripts/progress-archive.mjs
 # (each entry carries a sha256 of its body). Normalising line endings would change
 # those hashes, so this file must always be checked out with LF — on Windows too.
-docs/archive/PROGRESS-ARCHIVE.md text eol=lf
+test/fixtures/archive-integrity.md text eol=lf
+.githooks/* text eol=lf
+test/vault/fixtures/portability/*.md text eol=lf
+test/fixtures/*.md text eol=lf

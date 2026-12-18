@@ -1,0 +1,11 @@
+[extend]
+useDefault = true
+
+# DOM geometry counter names in the edge tolerance expression.
+[[rules]]
+id = "generic-api-key"
+[[rules.allowlists]]
+condition = "AND"
+paths = ['''^src/document-utilities/document-utility-overlay-host\.ts$''']
+regexTarget = "match"
+regexes = ['''key === 'expectedPainted(Left|Top|Right|Bottom|Width|Height)Gt2''']

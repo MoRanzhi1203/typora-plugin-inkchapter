@@ -13,11 +13,6 @@ import { fileURLToPath } from 'node:url'
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 
 const SKIP_DIRS = new Set(['node_modules', 'dist', '.git', 'coverage'])
-// Files that legitimately list deleted prompt paths as provenance.
-const PROVENANCE_FILES = new Set([
-  'docs/maintenance/prompt-consolidation-record.md',
-  'docs/maintenance/prompt-cleanup-history.md',
-])
 // The verifier itself must not be scanned (it embeds the patterns).
 const SKIP_FILES = new Set(['scripts/docs/verify-docs.mjs'])
 
@@ -67,6 +62,10 @@ const allFiles = walk(root).map(toRel).filter((r) => !SKIP_FILES.has(r)).sort()
 const localOnlyFiles = selectGitIgnored(allFiles)
 const files = allFiles.filter((r) => !localOnlyFiles.has(r))
 
+const topics = files.filter(f => /^docs\/features\/[^/]+\.md$/.test(f) && !f.endsWith('/README.md'))
+if (topics.length < 18 || topics.some(f => !fs.readFileSync(path.join(root, f), 'utf8').trim())) {
+  throw new Error('Missing or empty feature guide')
+}
 const counters = {
   DOC_BROKEN_LINK_COUNT: 0,
   DOC_MISSING_CODE_PATH_COUNT: 0,
@@ -109,9 +108,7 @@ for (const rel of files) {
   const isDoc = rel.startsWith('docs/') || ['README.md', 'README.zh-CN.md', 'CHANGELOG.md'].includes(rel)
 
   // duplicate canonical docs (H1 under docs/, excluding indexes).
-  // R178 — captured acceptance evidence (docs/audit/evidence/**) repeats the
-  // REAL document titles by design; those snapshots are not canonical docs.
-  if (rel.startsWith('docs/') && !rel.startsWith('docs/audit/evidence/')) {
+  if (rel.startsWith('docs/')) {
     const h1 = content.match(/^#\s+(.+?)\s*$/m)
     if (h1 && !/\bIndex\b|索引/.test(h1[1])) {
       const key = h1[1].trim()
@@ -120,7 +117,7 @@ for (const rel of files) {
     }
   }
 
-  const isProvenance = PROVENANCE_FILES.has(rel)
+
 
   // 1) markdown links
   const links = linkScan.matchAll(/\[[^\]]*\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g)
@@ -137,7 +134,7 @@ for (const rel of files) {
       counters.DOC_BROKEN_LINK_COUNT++
       problems.push(`[broken-link] ${rel} -> ${m[1]}`)
     }
-    if (!isProvenance && PROMPT_PATH_RE.test(target)) {
+    if (PROMPT_PATH_RE.test(target)) {
       counters.STALE_PROMPT_REFERENCE_COUNT++
       problems.push(`[stale-prompt-link] ${rel} -> ${m[1]}`)
     }
@@ -150,14 +147,11 @@ for (const rel of files) {
     if (PATH_IGNORE_RE.test(token)) continue
     if (token.startsWith('/') || /^[a-zA-Z]:/.test(token)) continue
     if (/\s/.test(token)) continue
-    if (!isProvenance && PROMPT_PATH_RE.test(token)) {
+    if (PROMPT_PATH_RE.test(token)) {
       counters.STALE_PROMPT_REFERENCE_COUNT++
       problems.push(`[stale-prompt-ref] ${rel} -> ${token}`)
       continue
     }
-    // A migration / cleanup record legitimately lists DELETED paths as provenance,
-    // so its path tokens are never existence-checked.
-    if (isProvenance) continue
     // Local-only runtime roots: git-ignored by policy, never present in a
     // published clone. Formal docs may cite them, so count but never enforce.
     if (LOCAL_RUNTIME_PREFIXES.some((p) => token.startsWith(p))) {

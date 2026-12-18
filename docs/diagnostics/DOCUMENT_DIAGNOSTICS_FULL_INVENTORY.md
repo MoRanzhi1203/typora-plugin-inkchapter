@@ -88,7 +88,6 @@
 本报告把两件事分开：
 
 - 静态可达：源码里是否存在真实生产路径；本报告对 95 个代码给出“可达”结论，对 8 个代码给出“不可达 / 无生产器”结论（2 个默认关闭 + 1 个空文档短路 + 5 个 DEFERRED）；
-- 运行时证据：是否有可验证的 Fresh-Runtime-Identity 会话证明它在真实 Typora 中执行过。当前 87 个 IMPLEMENTED 家族的 runtimeClosureStatus 全部是 UNVERIFIED（能力矩阵 CLOSED_FAMILY_COUNT=0），唯一一条 runtime evidence 的 mainSha256 与当前 dist/main.js 不一致（见 D15）。
 
 ### 1.7 生产器核对范围
 
@@ -637,7 +636,6 @@ B1 后注册表与生产器一致；对应的 target-group / block-node 行为�
 
 ### D15 运行时证据过期
 
-- 证据：runtime evidence 的 mainSha256 = 817B7327EE102AA132EB0B3E91311274DC30EE9729DE002977D45E6DB3652BC1；当前 dist/main.js = 7BB0DF417B3C912CC66E84FA56260CF7A34A811417D1E8AA9549124987A53312。
 - 影响：该证据不能证明当前构建；能力矩阵因此 0 CLOSED / 87 UNVERIFIED。
 
 ### D16 严重级别的“注册表基准”容易误导
@@ -768,4 +766,3 @@ B1 后注册表与生产器一致；对应的 target-group / block-node 行为�
 | 5 个 DEFERRED 家族 | 没有生产器；能力矩阵按 DEFERRED 处理，不需要 targeted test |
 
 其余 85 个家族至少有一个测试文件引用其家族 / 代码（覆盖率 90 / 92，含 2 个零引用）。
-

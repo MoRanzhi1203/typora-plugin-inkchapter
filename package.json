@@ -15,12 +15,12 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "build:dev": "pnpm run verify:archive && pnpm run typecheck && node build.js",
     "build": "pnpm run verify:archive && pnpm run typecheck && node build.js --prod",
-    "pack": "pnpm run build && node pack.js",
+    "pack": "pnpm run build && node pack.js && pnpm run privacy:package",
     "test": "pnpm run verify:archive && vitest run",
     "test:t0": "node scripts/test-scope.mjs",
     "test:t1": "node scripts/test-scope.mjs",
     "test:t2": "vitest run src/document-utilities src/heading-numbering src/modules src/file-transfer src/image-management src/runtime src/main-save.test.ts src/infrastructure src/navigation src/settings",
-    "test:t3": "pnpm run verify:archive && pnpm run typecheck && vitest run && pnpm run audit:architecture && pnpm run docs:verify && node scripts/verify-image-privacy.mjs --all",
+    "test:t3": "pnpm run verify:archive && pnpm run typecheck && vitest run --maxWorkers=4 && pnpm run audit:architecture && pnpm run docs:verify && node scripts/verify-image-privacy.mjs --all",
     "test:watch": "vitest",
     "deploy:vault": "node scripts/deploy-test-vault.mjs",
     "open:vault": "node scripts/open-test-vault.mjs",
@@ -37,7 +37,9 @@
     "verify:no-plugin": "node scripts/verify-compatibility.mjs --suite=no-plugin",
     "verify:ime": "node scripts/verify-compatibility.mjs --suite=ime",
     "docs:verify": "node scripts/docs/verify-docs.mjs",
-    "verify:image-privacy": "node scripts/verify-image-privacy.mjs"
+    "verify:image-privacy": "node scripts/verify-image-privacy.mjs",
+    "privacy:history": "node scripts/verify-image-privacy.mjs --history",
+    "privacy:package": "node scripts/verify-image-privacy.mjs --package plugin.zip"
   },
   "keywords": [
     "typora",

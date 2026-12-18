@@ -61,14 +61,14 @@ describe('Typora profile codec', () => {
   it('finds node from PATH and common locations', () => {
     expect(findNodeExecutable({
       platform: 'win32',
-      env: { PATH: 'C:\\bin;D:\\node', NVM_SYMLINK: '<NODE_HOME>\\node' },
+      env: { PATH: 'C:\\bin;D:\\node', NVM_SYMLINK: 'X:\\tools\\node-runtime\\node' },
       exists: file => file === 'D:\\node\\node.exe',
     })).toBe('D:\\node\\node.exe')
     expect(findNodeExecutable({
       platform: 'win32',
-      env: { PATH: '', NVM_SYMLINK: '<NODE_HOME>\\node' },
-      exists: file => file === '<NODE_HOME>\\node\\node.exe',
-    })).toBe('<NODE_HOME>\\node\\node.exe')
+      env: { PATH: '', NVM_SYMLINK: 'X:\\tools\\node-runtime\\node' },
+      exists: file => file === 'X:\\tools\\node-runtime\\node\\node.exe',
+    })).toBe('X:\\tools\\node-runtime\\node\\node.exe')
     expect(findNodeExecutable({
       platform: 'win32',
       env: { PATH: 'C:\\empty' },

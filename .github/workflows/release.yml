@@ -1,56 +1,30 @@
 name: Release
-
-on:
-  push:
-    tags:
-      - '[0-9]*'
-
+on: workflow_dispatch
+permissions:
+  contents: read
 jobs:
-  release:
+  verify:
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v') && github.ref_name != 'v0.1.0-alpha.1'
+    uses: ./.github/workflows/verify.yml
+  publish:
+    needs: verify
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
-
-      - uses: pnpm/action-setup@v4
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
         with:
-          version: 9
-
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - run: pnpm install --no-frozen-lockfile
-
-      # CI 前置校验：修复进度存档必须满足 append-only 不变量（单调/哈希/未被重置）。
-      # 损坏或疑似被覆盖时脚本以非 0 退出 → 阻断本次构建/发布。
-      - name: Verify repair-progress archive (append-only integrity)
-        run: pnpm run verify:archive
-
-      - run: pnpm run pack
-
-      - name: Generate release body
-        run: |
-          tag="${{ github.ref_name }}"
-          prev_tag=$(git describe --tags --abbrev=0 "$tag^" 2>/dev/null || echo "")
-          if [ -n "$prev_tag" ]; then
-            echo "## What's Changed" > release_body.md
-            git log "$prev_tag..$tag" --oneline --no-decorate >> release_body.md
-          else
-            echo "## Initial release" > release_body.md
-            git log --oneline --no-decorate "$tag" >> release_body.md
-          fi
-
-      - name: Create Release
+          name: checked-plugin
+      - name: Create a new release from the verified package
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: >
-          gh release create "${{ github.ref_name }}"
-          --title "${{ github.ref_name }}"
-          --notes-file release_body.md
-          --verify-tag
-          plugin.zip
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]
+          [[ "$tag" == "v$(jq -r .version package.json)" ]]
+          flags=()
+          if [[ "$tag" == *-* ]]; then flags+=(--prerelease --latest=false); fi
+          gh release create "$tag" plugin.zip --verify-tag --title "$tag" --generate-notes "${flags[@]}"

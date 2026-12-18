@@ -21,10 +21,8 @@ function headingSettings(): HeadingNumberingSettings {
 const FIXTURE = path.join(
   process.cwd(),
   'test',
-  'vault',
-  'runtime',
-  'acceptance',
-  'ObjectNumbering-R10-AutoStyle-Run.md',
+  'fixtures',
+  'object-number-autostyle.md',
 )
 
 describe('R10 AutoStyle diagnostics', () => {

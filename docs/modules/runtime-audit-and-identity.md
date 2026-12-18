@@ -50,7 +50,6 @@ onload
 
 ## 8. Settings / Persistence
 
-- 审计 sink 自身不持久化设置；输出路径 `<vault>/.typora/inkchapter/audit/runtime-<sessionId>.log`。
 - `docs/`、`test/vault/.typora/inkchapter/audit/` 等运行时产物受 `.gitignore` 排除。
 
 ## 9. Dynamic Refresh / Event Model

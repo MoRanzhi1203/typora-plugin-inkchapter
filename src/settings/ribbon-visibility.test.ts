@@ -7,7 +7,7 @@
  */
 import { beforeEach, describe, expect, it } from 'vitest'
 import { existsSync, readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { dirname, resolve } from 'node:path'
 import {
   FRAMEWORK_RIBBON_ENABLE_CLASS,
   INKCHAPTER_RIBBON_HIDDEN_CLASS,
@@ -20,7 +20,8 @@ import { DEFAULT_UI_SETTINGS } from './default-settings'
 const mainSrc = (): string => readFileSync(resolve(process.cwd(), 'src/main.ts'), 'utf8')
 const moduleSrc = (): string => readFileSync(resolve(process.cwd(), 'src/settings/ribbon-visibility.ts'), 'utf8')
 const styleScss = (): string => readFileSync(resolve(process.cwd(), 'src/style.scss'), 'utf8')
-const TYPORA_WINDOW_CSS = '<TYPORA_HOME>\\resources\\style\\window.css'
+const typoraHome = process.env.TYPORA_HOME || (process.env.TYPORA_EXE && dirname(process.env.TYPORA_EXE))
+const TYPORA_WINDOW_CSS = typoraHome ? resolve(typoraHome, 'resources/style/window.css') : ''
 
 async function nextMicrotask(): Promise<void> {
   await Promise.resolve()

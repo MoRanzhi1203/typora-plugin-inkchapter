@@ -525,7 +525,7 @@ describe('global PicGo discovery', () => {
   })
 
   it('parses npm prefix from .npmrc', () => {
-    expect(parseNpmPrefix('registry=https://registry.npmjs.org/\nprefix=<NODE_HOME>\n')).toBe('<NODE_HOME>')
+    expect(parseNpmPrefix('registry=https://registry.npmjs.org/\nprefix=X:\\tools\\node-runtime\n')).toBe('X:\\tools\\node-runtime')
     expect(parseNpmPrefix('prefix = "D:/node"')).toBe('D:/node')
     expect(parseNpmPrefix('registry=https://example.test')).toBeNull()
     expect(parseNpmPrefix(null)).toBeNull()

@@ -12,4 +12,4 @@
 
 在可否决阶段检测到冲突，插件拒绝危险改写。宿主进入不可否决阶段后，再次外写的内容仍可能被覆盖。对照实验在原生和加载插件时都复现；插件带来约 50 ms 额外可观测窗口。捕获过两个外部版本不代表能捕获每个瞬态版本。断电、存储失败、并发多写者、宿主原生确认框仍有风险。预览已接受此限制，R04.02 未通过。纯 CR 文稿也请先备份，建议在副本验证 LF/CRLF。
 
-技术入口：source-safety 提供 document.source。source-session 与 document-source-transaction 校验租约、版本和补丁，document-protection 与 document-recovery-view 分开负责版本捕获与选择；关闭时释放订阅。测试见 main-save.test.ts、保护和恢复测试，实测边界见[统一台账](../roadmap/core-upgrade.md)。
+技术入口：source-safety 提供 document.source。source-session 与 document-source-transaction 校验租约、版本和补丁，document-protection 与 document-recovery-view 分开负责版本捕获与选择；关闭时释放订阅。测试见 main-save.test.ts、保护和恢复测试，实测边界见[支持范围与已知限制](../roadmap/known-gaps-and-deferred-work.md)。

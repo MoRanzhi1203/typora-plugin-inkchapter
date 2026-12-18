@@ -11,7 +11,7 @@
 
 - 预览、desktop、测试库及 IME 共用 scripts/isolated_host.py 与 host_presets.py。只在 artifacts 直属专用 profile 下启动，禁止改正式账户。首次启动前为十六进制 UTF-8 JSON 的 profile.data 写入 enableAutoUpdate=false。已为 false 不重写，损坏配置保留并停止。完整预览仅导入验证过的数学、Pandoc 配置，不能靠跳过版本或延后日期通过。
 - Windows 依赖 psutil、pywin32；回退需要 comtypes（本轮 1.5.0）。启动参数启用 Chromium 无障碍树。仅在本次新建进程的启动检查中同时核对 PID、创建时间、EXE、命令行、隔离目录、窗口类、原生 URL 及版本、复选框和三按钮；仅取消已勾选项并调用稍后提醒，待窗口消失继续原回执。非本次启动、复用、手动检查、未知控件和重要对话框不代答。
-- 退出必须有当前文档归属、缓冲与磁盘一致、干净标题和可用窗口；异常保留现场，不强退、不点放弃。运行 python -B scripts/test_host_presets.py；冷启动对照还须核对真实正文、宿主版本、五项资源、手动检查和重启，不以字段写入代替验收。最终候选按[唯一台账](../roadmap/core-upgrade.md)复验 HU 和标题编号。
+- 退出必须有当前文档归属、缓冲与磁盘一致、干净标题和可用窗口；异常保留现场，不强退、不点放弃。运行 python -B scripts/test_host_presets.py；冷启动对照还须核对真实正文、宿主版本、五项资源、手动检查和重启，不以字段写入代替验收。最终候选按[支持范围与已知限制](../roadmap/known-gaps-and-deferred-work.md)复验 HU 和标题编号。
 
 ## 正文图片专项
 
@@ -89,7 +89,7 @@ Typora 自动打开 `test/vault/doc.md`。
 
 ### 图片与正式导出（R08、R12–20、R24、R30–33）
 
-墨章不提供图片组合布局、组合图管理及子图管理功能。取消项不计分。逐项记录生产入口、自动化、真实 Typora、Word、PDF、PNG、HTML 和无插件结果，证据归入[统一台账](../roadmap/core-upgrade.md)。
+墨章不提供图片组合布局、组合图管理及子图管理功能。取消项不计分。逐项记录生产入口、自动化、真实 Typora、Word、PDF、PNG、HTML 和无插件结果，证据归入[支持范围与已知限制](../roadmap/known-gaps-and-deferred-work.md)。
 
 |维度|样本与判据|
 |---|---|
