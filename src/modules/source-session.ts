@@ -79,6 +79,7 @@ export class SourceSession {
   }
   private path?: string
   private opening = false
+  private outgoing?: SourceLease
   generation = 0
   revision = 0
   private saveObservation = 0
@@ -87,6 +88,45 @@ export class SourceSession {
   protection?: DocumentProtection
   recoveryView?: DocumentRecoveryView
   interaction?: ProtectionInteraction
+
+  private stillOutgoing(old: SourceLease) {
+    const { editorPath, activePath } = this.binding()
+    return old.key === editorPath && old.key === activePath && old.key === this.path &&
+      old.generation === this.generation && old.revision === this.revision &&
+      old.root?.isConnected && old.markdown === editor.getMarkdown()
+  }
+
+  private onSwitchDialogClosed() {
+    // Escape/cancel produces neither a save nor file:open. Loading a new file,
+    // including an explicit discard, must keep the transition barrier intact.
+    if (!this.opening || !this.outgoing || !document.querySelector('#common-dialog.ty-three-way-buttons:not(.in)')) return
+    const host = File as unknown as { isFileLoading?(): boolean; _onFileSwitching?: boolean }
+    if (host._onFileSwitching !== false || !host.isFileLoading || host.isFileLoading()) return
+    if (!this.stillOutgoing(this.outgoing)) return
+    this.opening = false
+    this.outgoing = undefined
+  }
+
+  private allowNativeSave(service: DocumentProtection, switching = false): boolean {
+    if (this.disposed || (!service.currentFile && !this.opening)) return true
+    if (!switching || !this.opening) return service.allowsNativeSave(this.lease())
+
+    // Typora emits will-open BEFORE asking to save the outgoing dirty draft.
+    // A veto cancels the switch with no matching open event. Only that exact
+    // draft may be inspected here; never bind a transient destination buffer.
+    const old = this.outgoing
+    if (!old || !this.stillOutgoing(old)) return false
+    this.opening = false
+    let allowed = false
+    try {
+      allowed = this.isCurrent(old) && service.allowsNativeSave(old)
+      return allowed
+    } finally {
+      this.opening = allowed
+      this.outgoing = undefined
+      if (!allowed) this.interaction?.resume()
+    }
+  }
 
   startProtection() {
     const recovery = new DocumentRecoveryStore(path.join(os.homedir(), USER_STORAGE_LAYOUT, 'recovery-v1'))
@@ -104,9 +144,8 @@ export class SourceSession {
     })
     // Never invoke save ourselves. Ordinary saves and Save As stay native. A disk
     // signal can arrive after the key, so checking only the warning flag is unsafe.
-    const allowSave = () => this.disposed || (!service.currentFile && !this.opening) ||
-      service.allowsNativeSave(this.lease())
-    const warn = () => this.tasks.warning('已暂停本次保存。请在「文档保护」核对编辑内容与磁盘版本，或另存为副本。')
+    const allowSave = (switching = false) => this.allowNativeSave(service, switching)
+    const warn = () => this.tasks.warning('已暂停本次保存。请在「文档保护」核对编辑内容与磁盘版本，或选择「另存两个版本」。')
     this.register(guardNativeSave(File, allowSave, warn))
     const guardShortcut = (event: KeyboardEvent) => {
       if (this.disposed || event.defaultPrevented || !event.cancelable || (!service.currentFile && !this.opening) ||
@@ -136,7 +175,7 @@ export class SourceSession {
       if (!interaction.available) this.host.clearHints?.()
       this.tasks.foreground(interaction.available)
       this.recoveryView?.update()
-    })
+    }, () => this.onSwitchDialogClosed())
     this.tasks.foreground(interaction.available)
     this.register(this.app.workspace.on('file:will-open' as never, interaction.suspend as never))
     this.register(this.app.workspace.on('file:open' as never, interaction.resume as never))
@@ -397,9 +436,16 @@ export class SourceSession {
       })
     }
 
-    this.register(this.app.workspace.on('file:will-open', () => { this.opening = true }))
+    this.register(this.app.workspace.on('file:will-open', () => {
+      this.outgoing = undefined
+      if (this.protection?.currentFile && this.path && this.path === this.binding().editorPath) {
+        try { this.outgoing = this.lease() } catch { /* unidentified drafts cannot authorize a switch save */ }
+      }
+      this.opening = true
+    }))
     this.register(this.app.workspace.on('file:open', () => {
       this.opening = false
+      this.outgoing = undefined
       invalidate()
     }))
     this.register(this.app.workspace.on('active-leaf:change' as never, invalidate as never))
@@ -427,6 +473,7 @@ export class SourceSession {
     if (this.disposed) return
     this.disposed = true
     this.opening = false
+    this.outgoing = undefined
     this.interaction?.dispose(); this.interaction = undefined
     this.protection?.dispose(); this.protection = undefined
     this.recoveryView?.dispose(); this.recoveryView = undefined

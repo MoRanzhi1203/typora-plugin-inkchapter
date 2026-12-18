@@ -5,7 +5,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import InkChapter from './main'
 
-import { buffer as host } from '../test/mocks/typora'
+import { buffer as host, File as nativeFile } from '../test/mocks/typora'
 vi.mock('@typora-community-plugin/core', () => ({
   Plugin: class {}, SettingTab: class {}, PluginSettings: class {}, Notice: { warning: vi.fn() },
 }))
@@ -243,6 +243,76 @@ it('rebinds a same-name Save As without a workspace open event, without trusting
   }
 })
 
+
+it.each(['conflict', 'safe', 'other-path', 'other-buffer', 'escape', 'loading', 'changed-path'])('checks only the outgoing draft on native switch: %s', scenario => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inkchapter-switch-'))
+  const first = path.join(dir, 'first.md'), next = path.join(dir, 'next.md')
+  host.filePath = first
+  host.text = '# Initial'
+  fs.writeFileSync(first, host.text)
+  const plugin = Reflect.construct(InkChapter, [])
+  const events = new Map<string, (file: string) => void>()
+  const on = (name: string, handler: (file: string) => void) => {
+    events.set(name, handler)
+    return () => events.delete(name)
+  }
+  const disposers: Array<() => void> = []
+  Object.assign(plugin, {
+    app: { workspace: { activeFile: first, on }, features: { markdownEditor: { on } } },
+    register: (dispose: () => void) => disposers.push(dispose),
+  })
+  const root = document.createElement('main')
+  root.id = 'write'
+  document.body.append(root)
+  try {
+    const source = plugin.source
+    source.listen()()
+    host.text = '# Unsaved'
+    const check = vi.fn(() => {
+      expect(source.lease().markdown).toBe('# Unsaved')
+      return scenario !== 'conflict'
+    })
+    const protection = { currentFile: first, allowsNativeSave: check, dispose() {} }
+    source.protection = protection
+    const resume = vi.fn()
+    source.interaction = { resume, dispose() {} }
+    events.get('file:will-open')!(next)
+    if (scenario === 'other-path') host.filePath = plugin.app.workspace.activeFile = next
+    if (scenario === 'other-buffer') host.text = '\n'
+    expect(() => source.lease()).toThrow('SOURCE_UNBOUND')
+    if (['escape', 'loading', 'changed-path'].includes(scenario)) {
+      const dialog = document.createElement('div')
+      dialog.id = 'common-dialog'
+      dialog.className = 'ty-three-way-buttons'
+      document.body.append(dialog)
+      Object.assign(nativeFile, { _onFileSwitching: false, isFileLoading: () => scenario === 'loading' })
+      try {
+        if (scenario === 'changed-path') host.filePath = plugin.app.workspace.activeFile = next
+        source.onSwitchDialogClosed()
+        if (scenario === 'escape') expect(source.lease().markdown).toBe('# Unsaved')
+        else expect(() => source.lease()).toThrow('SOURCE_UNBOUND')
+        expect(check).not.toHaveBeenCalled()
+      } finally {
+        Reflect.deleteProperty(nativeFile, '_onFileSwitching')
+        Reflect.deleteProperty(nativeFile, 'isFileLoading')
+        dialog.remove()
+      }
+      return
+    }
+    expect(source.allowNativeSave(protection, true)).toBe(scenario === 'safe')
+    expect(check).toHaveBeenCalledTimes(['safe', 'conflict'].includes(scenario) ? 1 : 0)
+    if (scenario === 'conflict') {
+      expect(resume).toHaveBeenCalledOnce()
+      expect(source.lease().markdown).toBe('# Unsaved')
+    } else expect(() => source.lease()).toThrow('SOURCE_UNBOUND')
+    expect(fs.readFileSync(first, 'utf8')).toBe('# Initial')
+  } finally {
+    plugin.source.dispose()
+    for (const dispose of disposers.reverse()) dispose()
+    root.remove()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
 
 it.each(['# Loaded', '\n'])('never binds the transient buffer between will-open and open: %j', async loaded => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inkchapter-open-'))

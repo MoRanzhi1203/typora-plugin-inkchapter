@@ -5,12 +5,15 @@ export class ProtectionInteraction {
   private suspended = false
   private disposed = false
   private classes = ''
-  constructor(private readonly refresh: () => boolean, private readonly render: () => void) {
+  constructor(private readonly refresh: () => boolean, private readonly render: () => void,
+    private readonly modalClosed?: () => void) {
     this.classes = this.signals()
     this.observer = new MutationObserver(() => {
       const next = this.signals()
       if (next === this.classes) return
+      const closed = this.classes.includes('modal-open') && !next.includes('modal-open')
       this.classes = next
+      if (closed) this.modalClosed?.()
       this.resume()
     })
     this.observer.observe(document.body,{attributes:true,attributeFilter:['class']})

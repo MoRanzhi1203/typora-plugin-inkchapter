@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest'
 import { guardNativeSave } from './native-save-guard'
 
-it.each([[], [false, true], [false, true, true]] as boolean[][])('denies conflicts before native save %j', async (...args) => {
+it.each([[], [true], [false, true], [false, false, true], [false, true, true]] as boolean[][])('denies conflicts before native save %j', async (...args) => {
   const saveUseNode = vi.fn(async (..._args: (boolean | undefined)[]) => true)
   const host = { saveUseNode }, warn = vi.fn()
   let authorized = false
@@ -17,10 +17,13 @@ it.each([[], [false, true], [false, true, true]] as boolean[][])('denies conflic
   expect(host.saveUseNode).toBe(saveUseNode)
 })
 
-it('keeps Save As native and does not remove a later owner on unload', async () => {
+it('keeps authorized Save As native and does not remove a later owner on unload', async () => {
   const host = { saveUseNode: async (_as?: boolean) => true }
-  const off = guardNativeSave(host, () => { throw Error('switching') }, vi.fn())
+  let bound = true
+  const off = guardNativeSave(host, () => { if (!bound) throw Error('switching'); return true }, vi.fn())
   expect(await host.saveUseNode(true)).toBe(true)
+  bound = false
+  expect(await host.saveUseNode(true)).toBe(false)
   expect(await host.saveUseNode()).toBe(false)
   const saved = host.saveUseNode
   const later = () => saved()
