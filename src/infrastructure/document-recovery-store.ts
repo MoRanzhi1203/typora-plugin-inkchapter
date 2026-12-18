@@ -14,6 +14,7 @@ export type RecoveryParts = Partial<Record<Source, Buffer | string>>
 export interface RecoveryRecord {
   schema: 1; id: string; document: string; name: string; session: string; created: number
   generation: number; revision: number; physical?: string; modified?: string
+  bundled?: true
   parts: Partial<Record<Source, ContentVersion>>
 }
 export interface RecoveryEntry { record: RecoveryRecord; resolved: boolean; directory: string; incomplete?: boolean }
@@ -30,11 +31,12 @@ function directory(dir: string, create: boolean): boolean {
   let parent = path.parse(dir).root
   for (const part of dir.slice(parent.length).split(path.sep).filter(Boolean)) {
     parent = path.join(parent, part)
-    if (!stat(parent)) {
+    let item = stat(parent)
+    if (!item) {
       if (!create) return false
       try { fs.mkdirSync(parent, { mode: 0o700 }) } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e }
+      item = stat(parent)
     }
-    const item = stat(parent)
     if (!item?.isDirectory() || item.isSymbolicLink() || fileKey(fs.realpathSync.native(parent)) !== fileKey(parent)) fail()
   }
   return true
@@ -46,9 +48,9 @@ function regular(file: string): fs.BigIntStats {
   return item
 }
 
-function verified(file: string, info: Pick<ContentVersion,'size'|'sha'>, load = false): Buffer {
+function verified(file: string, info: Pick<ContentVersion,'size'|'sha'>, load = false, start = 0, size = info.size): Buffer {
   const item = regular(file)
-  if (item.size !== BigInt(info.size)) return fail()
+  if (item.size !== BigInt(size) || start + info.size > size) return fail()
   const fd = fs.openSync(file, 'r')
   try {
     if (!same(item, fs.fstatSync(fd, { bigint: true }))) return fail()
@@ -56,7 +58,7 @@ function verified(file: string, info: Pick<ContentVersion,'size'|'sha'>, load = 
     const hash = createHash('sha256')
     for (let at = 0; at < info.size;) {
       const offset = load ? at : 0
-      const n = fs.readSync(fd, asBytes(data), offset, Math.min(data.length,info.size-at), at)
+      const n = fs.readSync(fd, asBytes(data), offset, Math.min(data.length,info.size-at), start + at)
       if (!n) return fail()
       hash.update(asBytes(data).subarray(offset,offset+n)); at += n
     }
@@ -64,6 +66,36 @@ function verified(file: string, info: Pick<ContentVersion,'size'|'sha'>, load = 
     if (hash.digest('hex') !== info.sha || !same(item,end) || end?.size !== item.size || end.mtimeNs !== item.mtimeNs) return fail()
     return load ? data : Buffer.alloc(0)
   } finally { fs.closeSync(fd) }
+}
+
+// Only a small in-flight conflict can use the two-flush path. The sealed
+// intent defines the offset of every unique byte sequence in insertion order.
+// No process-local index or pending payload has to survive a renderer exit.
+const bundleLimit = 1024 * 1024
+function partFiles(record: RecoveryRecord) {
+  return record.bundled ? ['bundle'] : Object.values(record.parts).map(part => part.sha)
+}
+
+function checkParts(dir: string, record: RecoveryRecord, load?: Source): Buffer {
+  const wanted = load && record.parts[load]
+  if (load && !wanted) return fail()
+  if (!record.bundled) {
+    if (wanted) return verified(path.join(dir, wanted.sha), wanted, true)
+    for (const part of Object.values(record.parts)) verified(path.join(dir, part.sha), part)
+    return Buffer.alloc(0)
+  }
+  const offsets = new Map<string, number>()
+  let size = 0
+  for (const part of Object.values(record.parts)) {
+    if (!offsets.has(part.sha)) { offsets.set(part.sha, size); size += part.size }
+  }
+  if (size > bundleLimit) return fail()
+  const file = path.join(dir, 'bundle')
+  // Check the requested range independently: a damaged sibling must not
+  // prevent the user from exporting a still-verifiable version.
+  if (wanted) return verified(file, wanted, true, offsets.get(wanted.sha), size)
+  for (const part of Object.values(record.parts)) verified(file, part, false, offsets.get(part.sha), size)
+  return Buffer.alloc(0)
 }
 
 function flushDirectory(dir: string) {
@@ -117,7 +149,7 @@ export class DocumentRecoveryStore {
 
   private parse(dir: string, manifest: string) {
     const r = metadata<RecoveryRecord>(path.join(dir, manifest))
-    if (r.schema !== 1 || !isHash(r.document) || this.folder(r.document, r.id) !== dir ||
+    if (r.schema !== 1 || (r.bundled !== undefined && r.bundled !== true) || !isHash(r.document) || this.folder(r.document, r.id) !== dir ||
         typeof r.name !== 'string' || path.basename(r.name) !== r.name || !Number.isSafeInteger(r.created) ||
         !r.parts?.local || Object.entries(r.parts).some(([role, part]) => !sources.includes(role as Source) ||
           !isHash(part.sha) || !Number.isSafeInteger(part.size) || part.size < 0)) return fail()
@@ -125,7 +157,9 @@ export class DocumentRecoveryStore {
   }
 
   private entry(dir: string): RecoveryEntry {
-    const record = this.parse(dir, 'record')
+    const indexed = !!stat(path.join(dir, 'record'))
+    const record = this.parse(dir, indexed ? 'record' : 'intent')
+    if (!indexed && !record.bundled) return fail()
     const marker = path.join(dir, 'resolved')
     const resolved = !!stat(marker) && metadata<string>(marker) === digest(JSON.stringify(record))
     return { record, resolved, directory: dir }
@@ -147,7 +181,7 @@ export class DocumentRecoveryStore {
             if (!stat(path.join(dir,'intent'))) { result.interrupted++; continue }
             const r = this.parse(dir, 'intent')
             try {
-              for (const info of Object.values(r.parts)) verified(path.join(dir, info.sha), info)
+              checkParts(dir, r)
               if (!stat(path.join(dir,'record'))) seal(path.join(dir,'record'), r)
             } catch {
               result.interrupted++
@@ -163,7 +197,7 @@ export class DocumentRecoveryStore {
     return result
   }
 
-  capture(context: RecoveryContext, parts: RecoveryParts, disk?: FileVersion, reuse?: RecoveryEntry): RecoveryEntry {
+  capture(context: RecoveryContext, parts: RecoveryParts, disk?: FileVersion, reuse?: RecoveryEntry, inFlight = false): RecoveryEntry {
     const { document, name, session, generation, revision } = context
     const id = token(), dir = this.folder(document, id)
     if (path.basename(name) !== name || !parts.local && parts.local !== '' || (disk && disk.document !== document)) return fail()
@@ -179,6 +213,8 @@ export class DocumentRecoveryStore {
       record.parts[role] = info
       blobs.set(info.sha, data)
     }
+    const size = [...blobs.values()].reduce((n, data) => n + (typeof data === 'string' ? Buffer.byteLength(data) : data.length), 0)
+    if (inFlight && size <= bundleLimit) record.bundled = true
     directory(path.dirname(dir), true)
     fs.mkdirSync(dir, { mode: 0o700 })
     directory(dir, false)
@@ -186,6 +222,34 @@ export class DocumentRecoveryStore {
       // No blob has been published. Never leave a known-empty failed reservation blocking a future session.
       try { if (directory(dir,false) && !fs.readdirSync(dir).length) fs.rmdirSync(dir) } catch { /* preserve uncertain ownership */ }
       throw error
+    }
+    if (record.bundled) {
+      // Publish only after fsync. list() can reconstruct the redundant final
+      // index after a crash, just as it does for a complete set of loose blobs.
+      const bytes = Buffer.concat([...blobs.values()].map(data => asBytes(typeof data === 'string' ? Buffer.from(data) : data)))
+      const target = path.join(dir, 'bundle')
+      try {
+        publish(target, bytes, true)
+        checkParts(dir, record)
+        flushDirectory(path.dirname(dir))
+      } catch (error) {
+        // Low space may still suffice for the irreplaceable outside version.
+        // Salvage it separately, never promote a failed bundle as complete.
+        const disk = record.parts.disk
+        let rescued = false
+        if ((error as NodeJS.ErrnoException).code === 'ENOSPC' && disk && parts.disk !== undefined) {
+          try {
+            const file = path.join(dir, disk.sha)
+            publish(file, parts.disk, true)
+            verified(file, disk)
+            rescued = true
+          } catch { /* expose the missing part to the recovery UI */ }
+        }
+        throw new SnapshotWriteFailure(sources.filter(role => !!record.parts[role] && !(role === 'disk' && rescued)))
+      }
+      const saved = this.entry(dir)
+      if (saved.resolved || JSON.stringify(saved.record) !== JSON.stringify(record)) return fail()
+      return saved
     }
     for (const [sha,data] of blobs) {
       const dest = path.join(dir, sha)
@@ -224,7 +288,10 @@ export class DocumentRecoveryStore {
     const current = entry.incomplete ? this.parse(dir,'intent') : this.entry(dir).record
     const part = current.parts[role]
     if (!part || JSON.stringify(current) !== JSON.stringify(entry.record)) return fail()
-    return verified(path.join(dir,part.sha),part,true)
+    if (entry.incomplete && current.bundled && role === 'disk' && stat(path.join(dir, part.sha))) {
+      return verified(path.join(dir, part.sha), part, true)
+    }
+    return checkParts(dir, current, role)
   }
 
   verify(entry: RecoveryEntry) {
@@ -232,7 +299,7 @@ export class DocumentRecoveryStore {
     if (entry.incomplete || !directory(dir,false)) return fail()
     const current = this.entry(dir)
     if (current.resolved || JSON.stringify(current.record) !== JSON.stringify(entry.record)) return fail()
-    for (const part of Object.values(current.record.parts)) verified(path.join(dir,part.sha),part)
+    checkParts(dir, current.record)
   }
 
   resolve(entry: RecoveryEntry) {
@@ -241,7 +308,7 @@ export class DocumentRecoveryStore {
     if (entry.incomplete) return fail()
     const current = this.entry(dir)
     if (JSON.stringify(current.record) !== JSON.stringify(entry.record)) return fail()
-    for (const part of Object.values(current.record.parts)) verified(path.join(dir,part.sha),part)
+    checkParts(dir, current.record)
     if (!current.resolved) seal(path.join(dir,'resolved'),digest(JSON.stringify(entry.record)))
   }
 
@@ -251,11 +318,8 @@ export class DocumentRecoveryStore {
     if (!directory(dir,false) || !this.entry(dir).resolved || !entry.resolved) return fail()
     const files = new Set(['intent','record','resolved'])
     if (JSON.stringify(this.parse(dir,'intent')) !== JSON.stringify(entry.record)) return fail()
-    for (const role of Object.keys(entry.record.parts) as Source[]) {
-      const part = entry.record.parts[role]!
-      verified(path.join(dir,part.sha),part)
-      files.add(part.sha)
-    }
+    checkParts(dir, entry.record)
+    for (const name of partFiles(entry.record)) files.add(name)
     if (fs.readdirSync(dir).some(f=>!files.has(f))) return fail()
     const owned = [...files].map(f=>[path.join(dir,f),regular(path.join(dir,f))] as const)
     // Retire the record as a unit. A crash during deletion leaves no active index pointing to missing bytes.
@@ -279,9 +343,9 @@ export class DocumentRecoveryStore {
     for (const entry of records.entries) {
       if (!active()) return
       if (!entry.resolved) continue
-      for (const part of Object.values(entry.record.parts)) {
-        const s = regular(path.join(entry.directory,part.sha)), key = s.dev + ':' + s.ino
-        if (!counted.has(key)) { counted.add(key); used += part.size }
+      for (const name of partFiles(entry.record)) {
+        const s = regular(path.join(entry.directory, name)), key = s.dev + ':' + s.ino
+        if (!counted.has(key)) { counted.add(key); used += Number(s.size) }
       }
       const marker = regular(path.join(entry.directory,'resolved'))
       if (used > budget || Number(marker.mtimeMs) + 30 * 86400000 < now) {

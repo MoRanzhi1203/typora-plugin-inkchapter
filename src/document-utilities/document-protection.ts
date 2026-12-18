@@ -292,7 +292,7 @@ export class DocumentProtection {
       this.block()
       this.epoch++
       this.change('protecting')
-      this.latest = this.store.capture(this.context(lease), { base: base?.bytes, local: lease.markdown, disk: disk?.bytes }, disk?.version, this.latest)
+      this.latest = this.store.capture(this.context(lease), { base: base?.bytes, local: lease.markdown, disk: disk?.bytes }, disk?.version, this.latest, !!this.writing)
       this.verified = true
       this.times.commit = Date.now(); this.times.captures++
       this.fingerprint = fingerprint

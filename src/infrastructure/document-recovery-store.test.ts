@@ -74,3 +74,76 @@ it('keeps the earlier snapshot and rejects a failed private blob flush even afte
   expect(result.interrupted).toBe(1)
   expect(restart.read(first, 'disk').toString()).toBe('outside')
 })
+
+it('recovers a flushed in-flight set without a final index or a live renderer, then retires it under the existing budget', async () => {
+  const { store, ctx, root } = make()
+  const disk = Buffer.from('\ufeff外部\r\n'), local = '本地\n'
+  const saved = store.capture(ctx, { disk, local, base: disk }, undefined, undefined, true)
+  expect(fs.readdirSync(saved.directory).sort()).toEqual(['bundle', 'intent'])
+  const restart = new DocumentRecoveryStore(root)
+  const result = restart.list()
+  expect(result).toMatchObject({ interrupted: 0, damaged: 0, entries: [{ record: saved.record }] })
+  expect(restart.read(saved, 'disk')).toEqual(disk)
+  expect(restart.read(saved, 'local').toString()).toBe(local)
+  expect(restart.read(saved, 'base')).toEqual(disk)
+  restart.resolve(saved)
+  await restart.prune(() => true, Date.now(), 0)
+  expect(restart.list().entries).toEqual([])
+  expect(fs.existsSync(saved.directory)).toBe(false)
+})
+
+it('never publishes a failed bundle flush and keeps the previous outside revision after restart', () => {
+  const { store, ctx, root } = make()
+  const first = store.capture(ctx, { local: 'L', disk: 'D1' }, undefined, undefined, true)
+  const sync = storageIO.fsyncSync
+  const flush = vi.spyOn(storageIO, 'fsyncSync').mockImplementation(fd => {
+    if (fs.fstatSync(fd).size === 3) throw Error('EIO')
+    sync(fd)
+  })
+  expect(() => store.capture(ctx, { local: 'L', disk: 'D2' }, undefined, first, true)).toThrow()
+  flush.mockRestore()
+  const restart = new DocumentRecoveryStore(root)
+  expect(restart.list()).toMatchObject({ interrupted: 1, entries: [{ record: first.record }] })
+  expect(restart.read(first, 'disk').toString()).toBe('D1')
+})
+
+it('quarantines damaged ranges on restart but allows an intact sibling to be exported', () => {
+  const { store, root, ctx } = make()
+  const entry = store.capture(ctx, { disk: '外部', local: 'L', base: 'B' }, undefined, undefined, true)
+  fs.writeFileSync(path.join(entry.directory, 'bundle'), '外部XB')
+  const restart = new DocumentRecoveryStore(root)
+  const { entries, partials, interrupted } = restart.list()
+  expect([entries.length, partials.length, interrupted]).toEqual([0, 1, 1])
+  expect(restart.read(partials[0], 'disk').toString()).toBe('外部')
+  expect(restart.read(partials[0], 'base').toString()).toBe('B')
+  expect(() => restart.read(partials[0], 'local')).toThrow()
+  expect(() => restart.resolve(entry)).toThrow()
+  expect(() => restart.verify(entry)).toThrow()
+})
+
+it('keeps the loose format above the in-flight limit and for ordinary captures', () => {
+  const { store, ctx } = make()
+  for (const [local, inFlight] of [['local', false], ['a'.repeat(1024 * 1024), true]] as const) {
+    const entry = store.capture(ctx, { local, disk: 'D' }, undefined, undefined, inFlight)
+    expect(fs.readdirSync(entry.directory).sort()).toEqual(['intent', 'record', digest(local), digest('D')].sort())
+    expect(store.read(entry, 'local').toString()).toEqual(local)
+  }
+})
+
+it('salvages the disk bytes when only the outside version fits, without granting a verified restore', () => {
+  const { store, ctx, root } = make()
+  const sync = storageIO.fsyncSync
+  const flush = vi.spyOn(storageIO, 'fsyncSync').mockImplementation(fd => {
+    if (fs.fstatSync(fd).size === 5) throw Object.assign(Error('full'), { code: 'ENOSPC' })
+    sync(fd)
+  })
+  expect(() => store.capture(ctx, { local: 'ABC', disk: 'DE' }, undefined, undefined, true)).toThrow()
+  flush.mockRestore()
+  const restart = new DocumentRecoveryStore(root)
+  const result = restart.list()
+  expect(result).toMatchObject({ entries: [], interrupted: 1 })
+  const entry = result.partials[0]
+  expect(restart.read(entry, 'disk').toString()).toBe('DE')
+  expect(() => restart.read(entry, 'local')).toThrow()
+  expect(() => restart.verify(entry)).toThrow()
+})

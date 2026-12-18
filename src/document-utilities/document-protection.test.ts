@@ -275,3 +275,36 @@ it.each(['landed','truncated','second','burst'])('retains versions that arrive d
   expect(versions()).toEqual(expected)
   expect(p.allowsNativeSave(live)).toBe(false)
 })
+
+it('keeps two physical replacements on the outgoing document even if the save settles after a switch', async () => {
+  const { p, live, file, store, guard } = setup()
+  live.markdown += 'draft'
+  expect(p.beforeSave(live)).toBe(true)
+  guard.anticipate(file, live.markdown)
+  let settle!: () => void
+  const pending = new Promise<void>(resolve => { settle = resolve })
+  p.trackNativeSave(pending)
+  function replace(value: string) {
+    fs.writeFileSync(file + '.next', value)
+    fs.renameSync(file + '.next', file)
+  }
+  replace('first')
+  const capture = store.capture.bind(store)
+  vi.spyOn(store, 'capture').mockImplementationOnce((...args) => {
+    const first = capture(...args)
+    replace('second')
+    return first
+  })
+  p.check(true)
+  const other = file + '.other'
+  fs.writeFileSync(other, 'other')
+  live.key = other; live.markdown = 'other'; live.generation++
+  p.bind(other, live.markdown)
+  settle(); await pending
+  expect(p.warning).toBe(false)
+  expect(fs.readFileSync(other, 'utf8')).toBe('other')
+  const versions = store.list().entries
+  expect(versions.map(e => store.read(e, 'disk').toString()).sort()).toEqual(['first', 'second'])
+  expect(new Set(versions.map(e => e.record.physical)).size).toBe(2)
+  expect(versions.every(e => store.read(e, 'local').toString().endsWith('draft'))).toBe(true)
+})

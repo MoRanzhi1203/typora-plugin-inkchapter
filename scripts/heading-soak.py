@@ -13,6 +13,8 @@ import time
 import psutil
 import win32api
 import win32con
+import win32file
+import pywintypes
 import win32gui as gui
 import win32process
 
@@ -70,8 +72,22 @@ def run(vault, cycles, workload=False, duration=0):
             if (vault/'observer-error.txt').exists():
                 raise RuntimeError((vault/'observer-error.txt').read_text(encoding='utf8'))
             sample = vault/'view.json'
-            if sample.exists() and time.time() - sample.stat().st_mtime < 2:
-                state = json.loads(sample.read_bytes())
+            # The observer atomically replaces this file. Share delete access
+            # and retry only a transient open failure, never the command.
+            try:
+                handle = win32file.CreateFile(str(sample), win32file.GENERIC_READ,
+                    win32con.FILE_SHARE_READ | win32con.FILE_SHARE_WRITE | win32con.FILE_SHARE_DELETE,
+                    None, win32file.OPEN_EXISTING, 0, None)
+                try:
+                    state = json.loads(win32file.ReadFile(handle, win32file.GetFileSize(handle))[1])
+                finally:
+                    handle.Close()
+            except pywintypes.error as error:
+                if error.winerror not in (2, 5, 32):
+                    raise
+                time.sleep(.1)
+                continue
+            if time.time() - state['sampledAt'] / 1000 < 2:
                 require(not state['blocked'], 'Protection triggered; inspect the isolated draft')
                 if condition(state):
                     return state
@@ -117,6 +133,7 @@ def run(vault, cycles, workload=False, duration=0):
     with (vault/'samples.jsonl').open('x', encoding='utf8') as samples:
         for i in range(cycles+1):
             if i:
+                window(doc.name)
                 step('switch', doc.name)
                 wait(lambda s: s['name'] == 'Second.md' and s['md'] == SMALL and s['clean'] and s['synced'])
                 if workload or i % 8 == 1:
@@ -151,11 +168,17 @@ def run(vault, cycles, workload=False, duration=0):
                 step('switch')
             wait(ready)
             time.sleep(.6)
-            # Spread the work across the requested wall time. Never send input
-            # after losing foreground ownership, even during a paced interval.
-            while i and time.monotonic() - start < duration * i / cycles:
-                window(doc.name)
-                time.sleep(.5)
+            # Idle measurements do not send input. Require foreground ownership
+            # again at each cycle boundary and immediately before every chord.
+            if i and duration:
+                busy = wait(ready)['metrics']
+                busy.update(cycle=i, elapsed=time.monotonic()-start, handles=owner.num_handles(),
+                            rss=sum(p.memory_info().rss for p in [owner, *owner.children(recursive=True)]))
+                with (vault/'active.jsonl').open('a', encoding='utf8') as active:
+                    print(json.dumps(busy), file=active)
+                remaining = duration * i / cycles - (time.monotonic() - start)
+                if remaining > 0:
+                    time.sleep(remaining)
             state = wait(ready)
             metrics = state['metrics']
             metrics.update(counts=counts, cycle=i, elapsed=round(time.monotonic()-start, 2), handles=owner.num_handles(),

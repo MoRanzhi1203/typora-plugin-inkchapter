@@ -71,7 +71,7 @@ export default class {
         const text = nodes => nodes.map(n => n.innerText)
         const body = JSON.stringify(text(heads)), md = ed.getMarkdown()
         const state = {
-          ack, name, md, clean: !File.changeCounter.isDocumentEdited() && md.replace(/\r/g, '') === fs.readFileSync(file, 'utf8').replace(/\r/g, ''),
+          sampledAt: Date.now(), ack, name, md, clean: !File.changeCounter.isDocumentEdited() && md.replace(/\r/g, '') === fs.readFileSync(file, 'utf8').replace(/\r/g, ''),
           synced: body === JSON.stringify(text(all('#outline-content .outline-label'))) &&
             (!large || body === JSON.stringify(text(all('#write .md-toc-inner')))),
           enabled: p.numberingService.getEffectiveSettings().enabled,
