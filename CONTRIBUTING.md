@@ -5,6 +5,7 @@
 ```sh
 pnpm install --frozen-lockfile
 git config core.hooksPath .githooks
+pnpm run build
 pnpm run test:t3
 pnpm run pack
 pnpm run privacy:history

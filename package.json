@@ -20,7 +20,7 @@
     "test:t0": "node scripts/test-scope.mjs",
     "test:t1": "node scripts/test-scope.mjs",
     "test:t2": "vitest run src/document-utilities src/heading-numbering src/modules src/file-transfer src/image-management src/runtime src/main-save.test.ts src/infrastructure src/navigation src/settings",
-    "test:t3": "pnpm run verify:archive && pnpm run typecheck && vitest run --maxWorkers=4 && pnpm run audit:architecture && pnpm run docs:verify && node scripts/verify-image-privacy.mjs --all",
+    "test:t3": "pnpm run verify:archive && pnpm run typecheck && vitest run --maxWorkers=4 --silent && pnpm run audit:architecture && pnpm run docs:verify && node scripts/verify-image-privacy.mjs --all",
     "test:watch": "vitest",
     "deploy:vault": "node scripts/deploy-test-vault.mjs",
     "open:vault": "node scripts/open-test-vault.mjs",

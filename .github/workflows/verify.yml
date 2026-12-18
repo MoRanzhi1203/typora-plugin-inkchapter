@@ -36,6 +36,15 @@ jobs:
           node-version: 24
       - uses: pnpm/action-setup@v4
       - run: pnpm install --frozen-lockfile
+      - name: Use a canonical Windows path for filesystem tests
+        shell: pwsh
+        run: |
+          $testRoot = Join-Path $env:GITHUB_WORKSPACE 'artifacts/ci-temp'
+          New-Item -ItemType Directory -Force -Path $testRoot | Out-Null
+          $resolved = (Get-Item -LiteralPath $testRoot).FullName
+          "TEMP=$resolved" >> $env:GITHUB_ENV
+          "TMP=$resolved" >> $env:GITHUB_ENV
+      - run: pnpm run build
       - run: pnpm run test:t3
       - run: pnpm run verify:modules
       - run: pnpm run pack
