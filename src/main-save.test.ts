@@ -242,3 +242,51 @@ it('rebinds a same-name Save As without a workspace open event, without trusting
     fs.rmSync(dir, { recursive: true, force: true })
   }
 })
+
+
+it.each(['# Loaded', '\n'])('never binds the transient buffer between will-open and open: %j', async loaded => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inkchapter-open-'))
+  const first = path.join(dir, 'first.md'), next = path.join(dir, 'next.md')
+  host.filePath = first
+  host.text = '# First'
+  fs.writeFileSync(first, host.text)
+  fs.writeFileSync(next, loaded)
+  const plugin = Reflect.construct(InkChapter, [])
+  const events = new Map<string, (file: string) => void>()
+  const on = (name: string, handler: (file: string) => void) => {
+    events.set(name, handler)
+    return () => events.delete(name)
+  }
+  const disposers: Array<() => void> = []
+  Object.assign(plugin, {
+    app: { workspace: { activeFile: first, on }, features: { markdownEditor: { on } } },
+    register: (dispose: () => void) => disposers.push(dispose),
+  })
+  const root = document.createElement('main')
+  root.id = 'write'
+  document.body.append(root)
+  try {
+    plugin.source.listen()()
+    const old = plugin.source.lease()
+    events.get('file:will-open')!(next)
+    host.filePath = plugin.app.workspace.activeFile = next
+    host.text = '\n'
+    expect(() => plugin.source.lease()).toThrow('SOURCE_UNBOUND')
+    events.get('active-leaf:change')!(next)
+    await Promise.resolve()
+    expect(plugin.source.disk.base).toBeUndefined()
+    expect(() => plugin.source.lease()).toThrow('SOURCE_UNBOUND')
+    host.text = loaded
+    events.get('file:open')!(next)
+    await Promise.resolve()
+    expect(plugin.source.lease().markdown).toBe(loaded)
+    expect(plugin.source.disk.base).toBeDefined()
+    expect(plugin.source.isCurrent(old)).toBe(false)
+    expect(fs.readFileSync(next, 'utf8')).toBe(loaded)
+  } finally {
+    plugin.source.dispose()
+    for (const dispose of disposers.reverse()) dispose()
+    root.remove()
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})

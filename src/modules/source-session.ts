@@ -77,6 +77,7 @@ export class SourceSession {
     try { return this.host.locked() !== false } catch { return true }
   }
   private path?: string
+  private opening = false
   generation = 0
   revision = 0
   private saveObservation = 0
@@ -103,7 +104,7 @@ export class SourceSession {
     // Never invoke save ourselves. Ordinary saves and Save As stay native. A disk
     // signal can arrive after the key, so checking only the warning flag is unsafe.
     const guardShortcut = (event: KeyboardEvent) => {
-      if (this.disposed || event.defaultPrevented || !event.cancelable || !service.currentFile ||
+      if (this.disposed || event.defaultPrevented || !event.cancelable || (!service.currentFile && !this.opening) ||
           !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey ||
           !(event.code === 'KeyS' || event.key?.toLowerCase() === 's' || event.keyCode === 83)) return
       try {
@@ -190,7 +191,8 @@ export class SourceSession {
     this.host.clearHints?.()
     this.cancelPending()
     this.tasks.documentChanged()
-    this.protection?.detach()
+    if (this.protection) this.protection.detach()
+    else this.disk.release()
     this.path = undefined
     this.generation++
     this.host.changed?.()
@@ -232,10 +234,13 @@ export class SourceSession {
     })
   }
   binding(): DocumentBinding {
-    return resolveDocumentBinding({
+    // Typora changes both paths before it replaces its transient editor buffer.
+    // Until file:open, even two matching paths do not prove document identity.
+    const binding = resolveDocumentBinding({
       readEditorPath: readEditorBoundFilePath,
       readActivePath: () => resolveActiveDocumentPath(this.app.workspace.activeFile),
     })
+    return this.opening ? { ...binding, mismatch: true } : binding
   }
   /**
    * ONE Ctrl+S transaction for BOTH persistence services.
@@ -387,7 +392,11 @@ export class SourceSession {
       })
     }
 
-    this.register(this.app.workspace.on('file:open' as never, invalidate as never))
+    this.register(this.app.workspace.on('file:will-open', () => { this.opening = true }))
+    this.register(this.app.workspace.on('file:open', () => {
+      this.opening = false
+      invalidate()
+    }))
     this.register(this.app.workspace.on('active-leaf:change' as never, invalidate as never))
     this.register(this.app.features.markdownEditor.on('edit', () => { this.revision++; this.protection?.edited() }) as never)
     // Observe host saves even if one or both numbering services fail to start.
@@ -412,6 +421,7 @@ export class SourceSession {
   dispose() {
     if (this.disposed) return
     this.disposed = true
+    this.opening = false
     this.interaction?.dispose(); this.interaction = undefined
     this.protection?.dispose(); this.protection = undefined
     this.recoveryView?.dispose(); this.recoveryView = undefined
