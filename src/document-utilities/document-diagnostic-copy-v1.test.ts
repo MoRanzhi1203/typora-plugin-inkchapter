@@ -14,8 +14,8 @@ import { buildDiagnosticPresentation } from './document-diagnostic-inline-presen
 
 describe('copy V1 — terminology / text normalization', () => {
   it('strips a leading severity glyph and classification prefix', () => {
-    expect(normalizeDiagnosticText('⚠ 严格模式结构错误：文档必须以一级标题开始 H1 前存在正文内容'))
-      .toBe('严格模式结构错误：文档必须以一级标题开始 H1 前存在正文内容')
+    expect(normalizeDiagnosticText('⚠ 标题结构错误：文档必须以一级标题开始 H1 前存在正文内容'))
+      .toBe('标题结构错误：文档必须以一级标题开始 H1 前存在正文内容')
     expect(normalizeDiagnosticText('警告：文档末尾缺少换行符')).toBe('文档末尾缺少换行符')
   })
 
@@ -123,10 +123,10 @@ describe('copy V1 — the Drawer presentation consumes the copy authority', () =
     const p = buildDiagnosticPresentation({
       code: 'STRICT_FIRST_H1_LEADING_PARAGRAPH',
       severity: 'error',
-      message: '⚠ 严格模式结构错误：文档必须以一级标题开始\nH1 前存在正文内容',
+      message: '⚠ 标题结构错误：文档必须以一级标题开始\nH1 前存在正文内容',
     })
     expect(p.drawerTitle).toBe('H1 前存在正文')
-    expect(p.drawerDetail).toContain('严格模式结构错误')
+    expect(p.drawerDetail).toContain('标题结构错误')
   })
 })
 

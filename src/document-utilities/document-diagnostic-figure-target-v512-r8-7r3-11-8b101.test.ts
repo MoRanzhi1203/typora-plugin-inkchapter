@@ -86,7 +86,7 @@ function inputOf(
   return {
     documentKey: 'doc:r8',
     markdown,
-    strictMode: false,
+    elevateHeadingIssues: false,
     vaultRoot: 'D:/vault',
     headings: [],
     figures: [],

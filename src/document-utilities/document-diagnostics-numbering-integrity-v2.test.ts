@@ -45,7 +45,7 @@ function inputOf(overrides: Partial<DocumentDiagnosticsInput> = {}): DocumentDia
   return {
     documentKey: 'doc:numbering-v2',
     markdown: '正文\n',
-    strictMode: false,
+    elevateHeadingIssues: false,
     vaultRoot: '/vault',
     headings: [],
     h1Facts: [],

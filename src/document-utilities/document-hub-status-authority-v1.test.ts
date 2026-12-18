@@ -23,7 +23,7 @@ function fakeContext(): DocumentUtilitiesContext {
       getActiveFilePath: () => activePath,
       getDocumentKey: () => activeKey,
       getMarkdown: () => '# A\n\nbody',
-      isStrictMode: () => true,
+      getHeadingChecks: () => ({ enabled: true, elevateHeadingIssues: true, requireTitle: true }),
       vaultRoot: '/vault',
       getCanonicalDuplicateIdentities: () => [],
       getCaptionDuplicateNames: () => [],

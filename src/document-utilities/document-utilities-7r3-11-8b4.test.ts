@@ -34,8 +34,8 @@ function makeSemanticState(identity: string, physicalLevel: number): SemanticHea
     logicalOrdinal: null,
     chapterOrdinal: null,
     sectionOrdinal: null,
-    strictBoundaryIdentity: null,
-    strictBoundaryOrdinal: null,
+    titleBoundaryIdentity: null,
+    titleBoundaryOrdinal: null,
     counted: false,
     countingReason: 'test',
     sourceRevision: 1,
@@ -68,7 +68,7 @@ function pureInput(partial: Partial<DocumentDiagnosticsInput> = {}): DocumentDia
   return {
     documentKey: 'doc:a',
     markdown: '# H1\n\n',
-    strictMode: true,
+    elevateHeadingIssues: true,
     vaultRoot: '/vault',
     headings: [],
     figures: [],
@@ -95,7 +95,7 @@ function authorityCtx(docKey = 'doc:a', strict = true): DocumentUtilitiesContext
       getActiveFilePath: () => `/vault/${docKey}.md`,
       getDocumentKey: () => docKey,
       getMarkdown: () => '# H1\n\n## H2\n\n### H3\n\n#### H4\n\n',
-      isStrictMode: () => strict,
+      getHeadingChecks: () => ({ enabled: true, elevateHeadingIssues: strict, requireTitle: strict }),
       vaultRoot: '/vault',
       getCanonicalDuplicateIdentities: () => [],
       getCaptionDuplicateNames: () => [],
@@ -222,7 +222,7 @@ describe('AUTH canonical heading authority', () => {
 // ── SEV: unified severity policy ──────────────────────────────────────
 describe('SEV severity policy', () => {
   const gapInput = (strict: boolean): DocumentDiagnosticsInput => pureInput({
-    strictMode: strict,
+    elevateHeadingIssues: strict,
     markdown: '# H1\n\n### H3\n',
     headings: [
       { level: 1, text: 'H1', element: el() },
@@ -246,7 +246,7 @@ describe('SEV severity policy', () => {
     const emptyH2 = makeEntry('h2-empty', 2, el(''))
     const result = canonicalResultFromEntries([makeEntry('h1', 1, el('H1')), emptyH2])
     const r = computeDocumentDiagnostics(pureInput({
-      strictMode: true,
+      elevateHeadingIssues: true,
       headings: result.headingFacts.map(f => ({ level: f.physicalLevel, text: f.text, stableIdentity: f.stableIdentity, element: f.element })),
     }))
     const item = r.diagnostics.find(d => d.code === 'HEADING_EMPTY_TEXT')
@@ -258,7 +258,7 @@ describe('SEV severity policy', () => {
   it('SEV-4: loose canonical empty H2 → EMPTY_HEADING=WARNING', () => {
     const result = canonicalResultFromEntries([makeEntry('h1', 1, el('H1')), makeEntry('h2-empty', 2, el(''))])
     const r = computeDocumentDiagnostics(pureInput({
-      strictMode: false,
+      elevateHeadingIssues: false,
       headings: result.headingFacts.map(f => ({ level: f.physicalLevel, text: f.text, stableIdentity: f.stableIdentity, element: f.element })),
     }))
     const item = r.diagnostics.find(d => d.code === 'HEADING_EMPTY_TEXT')
@@ -273,14 +273,14 @@ describe('SEV severity policy', () => {
 
   it('SEV-6: code missing name → WARNING in strict AND loose', () => {
     const strictR = computeDocumentDiagnostics(pureInput({ codes: [{ name: null, language: 'ts', element: el() }] }))
-    const looseR = computeDocumentDiagnostics(pureInput({ strictMode: false, codes: [{ name: null, language: 'ts', element: el() }] }))
+    const looseR = computeDocumentDiagnostics(pureInput({ elevateHeadingIssues: false, codes: [{ name: null, language: 'ts', element: el() }] }))
     expect(strictR.diagnostics.find(d => d.code === 'CODE_MISSING_NAME')?.severity).toBe('warning')
     expect(looseR.diagnostics.find(d => d.code === 'CODE_MISSING_NAME')?.severity).toBe('warning')
   })
 
   it('SEV-7: missing terminal newline → WARNING in strict AND loose', () => {
     const strictR = computeDocumentDiagnostics(pureInput({ markdown: 'content' }))
-    const looseR = computeDocumentDiagnostics(pureInput({ strictMode: false, markdown: 'content' }))
+    const looseR = computeDocumentDiagnostics(pureInput({ elevateHeadingIssues: false, markdown: 'content' }))
     expect(strictR.diagnostics.find(d => d.code === 'DOCUMENT_TERMINAL_NEWLINE_MISSING')?.severity).toBe('warning')
     expect(looseR.diagnostics.find(d => d.code === 'DOCUMENT_TERMINAL_NEWLINE_MISSING')?.severity).toBe('warning')
   })
@@ -295,7 +295,7 @@ describe('SEV severity policy', () => {
 describe('GAP forward-gap matrix + backtrack', () => {
   const run = (levels: number[], strict = true): ReturnType<typeof computeDocumentDiagnostics> =>
     computeDocumentDiagnostics(pureInput({
-      strictMode: strict,
+      elevateHeadingIssues: strict,
       headings: levels.map((level, i) => ({ level, text: `H${level}-${i}`, element: el() })),
     }))
 

@@ -30,7 +30,7 @@ let docKeyRef = { current: 'doc:r5' }
 
 function inputOf(markdown: string): DocumentDiagnosticsInput {
   return {
-    documentKey: docKeyRef.current, markdown, strictMode: true, vaultRoot: '/vault',
+    documentKey: docKeyRef.current, markdown, elevateHeadingIssues: true, vaultRoot: '/vault',
     headings: [], figures: [], tables: [], codes: [], formulas: [], links: [],
     canonicalDuplicateIdentities: [], captionDuplicateNames: [], h1Facts: null,
   }
@@ -48,7 +48,7 @@ function fakeContext(): DocumentUtilitiesContext {
       getActiveFilePath: () => '/vault/r5.md',
       getDocumentKey: () => docKeyRef.current,
       getMarkdown: () => mdRef.current,
-      isStrictMode: () => true,
+      getHeadingChecks: () => ({ enabled: true, elevateHeadingIssues: true, requireTitle: true }),
       vaultRoot: '/vault',
       getCanonicalDuplicateIdentities: () => [],
       getCaptionDuplicateNames: () => [],

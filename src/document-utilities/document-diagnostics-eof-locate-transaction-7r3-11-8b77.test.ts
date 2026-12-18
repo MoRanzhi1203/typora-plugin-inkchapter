@@ -30,7 +30,7 @@ function h1Authority(): DiagnosticCanonicalHeadingAuthorityResult {
 
 function inputOf(markdown: string | null): DocumentDiagnosticsInput {
   return {
-    documentKey: 'doc', markdown, strictMode: true, vaultRoot: '/vault',
+    documentKey: 'doc', markdown, elevateHeadingIssues: true, vaultRoot: '/vault',
     headings: [], figures: [], tables: [], codes: [], formulas: [], links: [],
     canonicalDuplicateIdentities: [], captionDuplicateNames: [],
   }
@@ -101,7 +101,7 @@ describe('LOCATE — non-reentrant transaction', () => {
         getActiveFilePath: () => `/vault/${docKey}.md`,
         getDocumentKey: () => docKey,
         getMarkdown: () => '# A\n# B\n# C\n',
-        isStrictMode: () => true,
+        getHeadingChecks: () => ({ enabled: true, elevateHeadingIssues: true, requireTitle: true }),
         vaultRoot: '/vault',
         getCanonicalDuplicateIdentities: () => [],
         getCaptionDuplicateNames: () => [],
@@ -136,7 +136,7 @@ describe('LOCATE — non-reentrant transaction', () => {
       severity: 'error' as const,
       category: 'document' as const,
       code: 'STRICT_SINGLE_H1_MULTIPLE_H1',
-      message: '严格模式要求全文只能包含一个一级标题（H1），当前检测到 3 个。',
+      message: '文档题目规则要求全文只能包含一个一级标题（H1），当前检测到 3 个。',
       targetIdentity: 'single-h1:multiple-h1:H1:idx:0',
       metadata: { ruleId: 'STRICT-SINGLE-H1', h1Count: 3 },
       location: { kind: 'multi-target' as const, targets: [target('B-id'), target('C-id')] },

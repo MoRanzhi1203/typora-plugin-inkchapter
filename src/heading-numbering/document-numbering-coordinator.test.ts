@@ -7,12 +7,12 @@ import type { HeadingDescriptor, HeadingNumberingSettings } from './heading-type
 import { DEFAULT_SETTINGS } from '../settings/default-settings'
 
 const base = DEFAULT_SETTINGS.headingNumberingScopes!.globalDefault
-function settings(mode: 'strict' | 'loose'): HeadingNumberingSettings {
-  return { ...base, levels: { ...base.levels }, headingStructureMode: mode, showLevelOneNumber: mode === 'loose' }
+function settings(mode: 'h2' | 'h1'): HeadingNumberingSettings {
+  return { ...base, levels: { ...base.levels }, numberingStart: mode,}
 }
 function hd(key: string, level: 1 | 2 | 3): HeadingDescriptor { return { key, level, text: key } }
 function snap(revision: number, docKey: string) {
-  return buildHeadingNumberingSnapshotForRevision([hd('c', 2), hd('s', 3)], settings('strict'), undefined, undefined, revision, docKey)
+  return buildHeadingNumberingSnapshotForRevision([hd('c', 2), hd('s', 3)], settings('h2'), undefined, undefined, revision, docKey)
 }
 
 const flush = () => new Promise<void>(r => setTimeout(r, 0))

@@ -1255,14 +1255,7 @@ export interface DocumentUtilitiesOverlayOptions {
    * unrelated DOM mutation). Returns a dispose for the whole subscription.
    */
   onActiveLeafLifecycle?: (onTransition: (reason: ActiveLeafTransitionReason) => void) => () => void
-  /** Phase 7R.3.11.8-B — light diagnostics recompute triggers (frame commit /
-   *  settings/mode change). Called with a recompute() that ONLY refreshes the
-   *  diagnostics snapshot — no geometry / BCR / scroll rebind churn. */
-  /**
-   * Phase 7R.3.11.8-B — external diagnostics trigger subscription (canonical
-   * frame commit / settings/mode change). Phase 7R.3.11.8B.7.1 — the reason
-   * string flows to the PUBLISHED audit (HEADING_STRUCTURE_MODE_CHANGED etc.).
-   */
+  /** Refresh diagnostics on frame commits and settings changes without rebinding geometry. */
   onDiagnosticsTrigger?: (recompute: (reason: string) => void) => void
   /**
    * Empty Workspace UX V1 — optional platform wiring. When present, the host
@@ -4972,6 +4965,12 @@ export class DocumentUtilityOverlayHost {
 
     // Diagnostics subscription → toolbar badge + live drawer re-render.
     this.disposables.push(this.diagnostics.subscribe((snapshot) => {
+      if (!snapshot && this.opts.ctx.authority.getHeadingChecks?.().enabled === false) {
+        this.commitAdmittedSnapshot(null, 'DETECTION_DISABLED')
+        this.clearHeadingDiagnosticMarkers()
+        this.retireDiagnosticSelection()
+        return
+      }
       // Phase 7R.3.11.4 — stale-publish guard: a snapshot whose documentKey no
       // longer matches the active document must be DISCARDED (never rendered).
       const activeKey = this.opts.ctx.authority.getDocumentKey()
@@ -5011,9 +5010,7 @@ export class DocumentUtilityOverlayHost {
     // reconcile path applies the NO_ACTIVE_DOCUMENT state.
     this.reconcileActiveDocument('INITIAL_ACTIVE_DOCUMENT')
 
-    // Phase 7R.3.11.8-B §7 — live diagnostics triggers (frame commit / mode
-    // change) → lightweight recompute only. Phase 7R.3.11.8B.7.1 — the reason
-    // flows through to the PUBLISHED audit (HEADING_STRUCTURE_MODE_CHANGED etc.).
+    // Refresh diagnostics when a frame commits or a check preference changes.
     this.opts.onDiagnosticsTrigger?.((reason) => this.reconcileActiveDocument(reason))
 
     // Phase 7R.3.11.8-B §7 — event-driven editor mutation trigger (rAF-coalesced).
@@ -14798,7 +14795,7 @@ export class DocumentUtilityOverlayHost {
     const diags = buildInternalBlankLineDiagnostics({
       documentKey: base.documentKey,
       markdown,
-      strictMode: this.opts.ctx.authority.isStrictMode(),
+      elevateHeadingIssues: this.opts.ctx.authority.getHeadingChecks?.().elevateHeadingIssues ?? false,
     })
     const others = base.diagnostics.filter(d => d.code !== EXCESSIVE_INTERNAL_BLANK_LINES_CODE)
     const diagnostics = [...others, ...diags]
@@ -24074,7 +24071,7 @@ export class DocumentUtilityOverlayHost {
     // warning stays ONE warning; the list still renders N clickable rows.
     const facts = {
       hasDocument: documentPath != null,
-      diagnosticsEnabled: true,
+      diagnosticsEnabled: this.opts.ctx.authority.getHeadingChecks?.().enabled !== false,
       checking: false,
       structuralVerified: this.snapshot?.statusVerified ?? (this.snapshot?.structuralVerified !== false),
       hasProjection: projection.hasProjection && !noDoc,

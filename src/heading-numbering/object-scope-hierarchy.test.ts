@@ -23,15 +23,14 @@ import {
   formatObjectNumberFromComponents,
   resolveDisplayPrefixScope,
 } from './object-scope-config'
-import type { HeadingStructureMode } from './semantic-heading-types'
+import type { NumberingStart } from './semantic-heading-types'
 
 const hd = (key: string, level: 1 | 2 | 3 | 4 | 5 | 6, text = key): HeadingDescriptor => ({ key, level, text })
 
-function settings(mode: HeadingStructureMode): HeadingNumberingSettings {
+function settings(mode: NumberingStart): HeadingNumberingSettings {
   return {
     enabled: true,
-    headingStructureMode: mode,
-    showLevelOneNumber: mode === 'loose',
+    numberingStart: mode,
     preset: 'decimal-hierarchical',
     maxDepth: 6,
     levels: getPresetLevels('decimal-hierarchical'),
@@ -40,7 +39,7 @@ function settings(mode: HeadingStructureMode): HeadingNumberingSettings {
 
 function snapshot(
   headings: HeadingDescriptor[],
-  mode: HeadingStructureMode,
+  mode: NumberingStart,
   overrideMap?: Map<string, 'numbered' | 'unnumbered'>,
 ) {
   return buildHeadingNumberingSnapshotForRevision(headings, settings(mode), overrideMap, undefined, 1, 'doc.md')
@@ -74,7 +73,7 @@ describe('R12 formula numbering follows the visible heading hierarchy', () => {
   it('keeps the section component when an intermediate heading is unnumbered', () => {
     const snap = snapshot(
       [hd('c', 1, '第一章'), hd('u', 2, '附注'), hd('s', 3, '数据')],
-      'loose',
+      'h1',
       new Map([['u', 'unnumbered']]),
     )
     expect(headingLabel(snap, 's')).toBe('1.1')
@@ -84,7 +83,7 @@ describe('R12 formula numbering follows the visible heading hierarchy', () => {
   })
 
   it('follows a custom continuous (restartAfterLevel=null) section counter', () => {
-    const s = settings('loose')
+    const s = settings('h1')
     s.levels[2] = { ...s.levels[2], restartAfterLevel: null }
     const snap = buildHeadingNumberingSnapshotForRevision(
       [hd('c1', 1), hd('s1', 2), hd('c2', 1), hd('s2', 2)],
@@ -102,7 +101,7 @@ describe('R12 formula numbering follows the visible heading hierarchy', () => {
   })
 
   it('follows a custom startAt under strict structure', () => {
-    const s = settings('strict')
+    const s = settings('h2')
     s.levels[2] = { ...s.levels[2], startAt: 5 }
     const snap = buildHeadingNumberingSnapshotForRevision(
       [hd('t', 1), hd('c', 2), hd('sec', 3)],
@@ -119,7 +118,7 @@ describe('R12 formula numbering follows the visible heading hierarchy', () => {
   })
 
   it('never uses a disabled level as a prefix component', () => {
-    const s = settings('loose')
+    const s = settings('h1')
     s.levels[3] = { ...s.levels[3], enabled: false }
     const snap = buildHeadingNumberingSnapshotForRevision(
       [hd('c', 1), hd('sec', 2), hd('sub', 3)],
@@ -137,7 +136,7 @@ describe('R12 formula numbering follows the visible heading hierarchy', () => {
   })
 
   it('does not invent a section in strict mode when an intermediate level is missing', () => {
-    const snap = snapshot([hd('t', 1, '题目'), hd('c', 2, '第一章'), hd('sub', 4, '数据')], 'strict')
+    const snap = snapshot([hd('t', 1, '题目'), hd('c', 2, '第一章'), hd('sub', 4, '数据')], 'h2')
     expect(headingLabel(snap, 'sub')).toBe('')
     const display = displayNumber(snap, 'sub', 2)
     expect(display.components).toEqual([1])
@@ -147,7 +146,7 @@ describe('R12 formula numbering follows the visible heading hierarchy', () => {
   it('formula planner consumes the display scope instead of semantic depth ordinals', () => {
     const snap = snapshot(
       [hd('c', 1, '第一章'), hd('u', 2, '附注'), hd('s', 3, '数据')],
-      'loose',
+      'h1',
       new Map([['u', 'unnumbered']]),
     )
     const state = snap.semantic.find(s => s.stableIdentity === 's')!

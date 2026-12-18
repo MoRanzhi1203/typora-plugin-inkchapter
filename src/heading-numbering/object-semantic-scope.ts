@@ -6,7 +6,7 @@
  * (chapterOrdinal / sectionOrdinal) with the STRUCTURAL identities that
  * actually define counter grouping:
  *
- *   - strictBoundaryIdentity        (canonical H1 boundary)
+ *   - titleBoundaryIdentity        (canonical H1 boundary)
  *   - structuralChapterIdentity     (canonical H2 chapter)
  *   - structuralSectionIdentity     (canonical H3 section)
  *
@@ -15,12 +15,12 @@
  * sectionOrdinal=1 must therefore produce DIFFERENT scope keys.
  *
  * STRICT scopeKey:
- *   GLOBAL  = objectKind + strictBoundaryIdentity + GLOBAL
- *   CHAPTER = objectKind + strictBoundaryIdentity + structuralChapterIdentity
- *   SECTION = objectKind + strictBoundaryIdentity
+ *   GLOBAL  = objectKind + titleBoundaryIdentity + GLOBAL
+ *   CHAPTER = objectKind + titleBoundaryIdentity + structuralChapterIdentity
+ *   SECTION = objectKind + titleBoundaryIdentity
  *             + structuralChapterIdentity + structuralSectionIdentity
  *
- * Loose mode keeps the previous ordinal-based grouping (strictBoundaryIdentity
+ * Loose mode keeps the previous ordinal-based grouping (titleBoundaryIdentity
  * is null and no boundary exists).
  *
  * Pure functions only — no DOM, no audit, no runtime state.
@@ -28,10 +28,10 @@
 
 import type { CaptionScope } from './semantic-heading-types'
 
-export type ObjectStructureMode = 'strict' | 'loose'
+export type ObjectNumberingStart = 'h2' | 'h1'
 
 export interface ObjectSemanticScopeIdentity {
-  mode: ObjectStructureMode
+  mode: ObjectNumberingStart
   /** Canonical strict H1 boundary identity (null in loose / before first H1). */
   boundaryIdentity: string | null
   effectiveScope: CaptionScope
@@ -42,8 +42,8 @@ export interface ObjectSemanticScopeIdentity {
 }
 
 export interface ObjectScopeIdentityInput {
-  mode: ObjectStructureMode
-  strictBoundaryIdentity: string | null
+  mode: ObjectNumberingStart
+  titleBoundaryIdentity: string | null
   effectiveScope: CaptionScope
   structuralChapterIdentity: string | null
   structuralSectionIdentity: string | null
@@ -55,7 +55,7 @@ export interface ObjectScopeIdentityInput {
 export function buildObjectSemanticScopeIdentity(input: ObjectScopeIdentityInput): ObjectSemanticScopeIdentity {
   return {
     mode: input.mode,
-    boundaryIdentity: input.strictBoundaryIdentity,
+    boundaryIdentity: input.titleBoundaryIdentity,
     effectiveScope: input.effectiveScope,
     structuralChapterIdentity: input.structuralChapterIdentity,
     structuralSectionIdentity: input.structuralSectionIdentity,
@@ -75,7 +75,7 @@ export function buildObjectSemanticScopeIdentity(input: ObjectScopeIdentityInput
  * (document-wide chapter/section sequences without boundaries) is unchanged.
  */
 export function objectScopeKey(kind: string, identity: ObjectSemanticScopeIdentity): string {
-  if (identity.mode === 'strict') {
+  if (identity.mode === 'h2') {
     const b = identity.boundaryIdentity ?? 'no-boundary'
     switch (identity.effectiveScope) {
       case 'global': return `${kind}:${b}:GLOBAL`

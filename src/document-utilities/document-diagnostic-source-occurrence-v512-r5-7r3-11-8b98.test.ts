@@ -71,7 +71,7 @@ function inputOf(markdown: string): DocumentDiagnosticsInput {
   return {
     documentKey: 'doc:r5',
     markdown,
-    strictMode: true,
+    elevateHeadingIssues: true,
     vaultRoot: 'D:/vault',
     headings: [],
     figures: [],
@@ -397,7 +397,7 @@ function makeHost(markdown: string): { h: DocumentUtilityOverlayHost; write: HTM
       getActiveFilePath: () => '/vault/doc.md',
       getDocumentKey: () => 'doc:r5',
       getMarkdown: () => markdown,
-      isStrictMode: () => true,
+      getHeadingChecks: () => ({ enabled: true, elevateHeadingIssues: true, requireTitle: true }),
       vaultRoot: 'D:/vault',
       getCanonicalDuplicateIdentities: () => [],
       getCaptionDuplicateNames: () => [],

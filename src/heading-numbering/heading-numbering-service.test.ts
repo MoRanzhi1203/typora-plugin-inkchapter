@@ -25,12 +25,11 @@ function makeStore(
 
 describe('applyPresetToScope mode preservation', () => {
   it('global strict + apply preset to document scope → document stays strict', () => {
-    const store = makeStore({ headingStructureMode: 'strict' })
+    const store = makeStore({ numberingStart: 'h2' })
     const levels = getPresetLevels('decimal-hierarchical')
     const snapshot: HeadingNumberingSettings = {
       enabled: true,
-      headingStructureMode: 'strict',
-      showLevelOneNumber: false,
+      numberingStart: 'h2',
       preset: 'decimal-hierarchical',
       maxDepth: 6,
       levels,
@@ -39,16 +38,15 @@ describe('applyPresetToScope mode preservation', () => {
     const updated = saveHeadingSettings(store, { scope: 'document', documentKey: 'doc-a', settings: snapshot })
     const ctx = resolveEffectiveSettings(updated, 'doc-a')
     const structure = resolveHeadingStructure(ctx.effectiveSettings)
-    expect(structure.mode).toBe('strict')
+    expect(structure.numberingStart).toBe('h2')
   })
 
   it('global loose + apply preset to document scope → document stays loose', () => {
-    const store = makeStore({ headingStructureMode: 'loose', showLevelOneNumber: true })
+    const store = makeStore({ numberingStart: 'h1',})
     const levels = getPresetLevels('decimal-hierarchical')
     const snapshot: HeadingNumberingSettings = {
       enabled: true,
-      headingStructureMode: 'loose',
-      showLevelOneNumber: true,
+      numberingStart: 'h1',
       preset: 'decimal-hierarchical',
       maxDepth: 6,
       levels,
@@ -56,20 +54,19 @@ describe('applyPresetToScope mode preservation', () => {
     }
     const updated = saveHeadingSettings(store, { scope: 'document', documentKey: 'doc-b', settings: snapshot })
     const ctx = resolveEffectiveSettings(updated, 'doc-b')
-    expect(resolveHeadingStructure(ctx.effectiveSettings).mode).toBe('loose')
+    expect(resolveHeadingStructure(ctx.effectiveSettings).numberingStart).toBe('h1')
   })
 
   it('document strict override + apply preset to global → global stays loose, doc stays strict', () => {
-    const store = makeStore({ headingStructureMode: 'loose', showLevelOneNumber: true })
+    const store = makeStore({ numberingStart: 'h1',})
     // First set doc to strict
-    const docStrict: HeadingNumberingSettings = { ...getDefaultHeadingNumberingSettings(), headingStructureMode: 'strict', showLevelOneNumber: false }
+    const docStrict: HeadingNumberingSettings = { ...getDefaultHeadingNumberingSettings(), numberingStart: 'h2',}
     let updated = saveHeadingSettings(store, { scope: 'document', documentKey: 'doc-c', settings: docStrict })
     // Then apply preset to global (preserving global mode=loose)
     const levels = getPresetLevels('roman-hierarchical')
     const globalSnapshot: HeadingNumberingSettings = {
       enabled: true,
-      headingStructureMode: 'loose',
-      showLevelOneNumber: true,
+      numberingStart: 'h1',
       preset: 'roman-hierarchical',
       maxDepth: 6,
       levels,
@@ -77,18 +74,17 @@ describe('applyPresetToScope mode preservation', () => {
     }
     updated = saveHeadingSettings(updated, { scope: 'global', documentKey: null, settings: globalSnapshot })
     const ctxGlobal = resolveEffectiveSettings(updated, null)
-    expect(resolveHeadingStructure(ctxGlobal.effectiveSettings).mode).toBe('loose')
+    expect(resolveHeadingStructure(ctxGlobal.effectiveSettings).numberingStart).toBe('h1')
     const ctxDoc = resolveEffectiveSettings(updated, 'doc-c')
-    expect(resolveHeadingStructure(ctxDoc.effectiveSettings).mode).toBe('strict')
+    expect(resolveHeadingStructure(ctxDoc.effectiveSettings).numberingStart).toBe('h2')
   })
 
   it('strict + apply roman-hierarchical → stays strict', () => {
-    const store = makeStore({ headingStructureMode: 'strict' })
+    const store = makeStore({ numberingStart: 'h2' })
     const levels = getPresetLevels('roman-hierarchical')
     const snapshot: HeadingNumberingSettings = {
       enabled: true,
-      headingStructureMode: 'strict',
-      showLevelOneNumber: false,
+      numberingStart: 'h2',
       preset: 'roman-hierarchical',
       maxDepth: 6,
       levels,
@@ -96,16 +92,15 @@ describe('applyPresetToScope mode preservation', () => {
     }
     const updated = saveHeadingSettings(store, { scope: 'global', documentKey: null, settings: snapshot })
     const ctx = resolveEffectiveSettings(updated, null)
-    expect(resolveHeadingStructure(ctx.effectiveSettings).mode).toBe('strict')
+    expect(resolveHeadingStructure(ctx.effectiveSettings).numberingStart).toBe('h2')
   })
 
   it('loose + apply roman-hierarchical → stays loose', () => {
-    const store = makeStore({ headingStructureMode: 'loose', showLevelOneNumber: true })
+    const store = makeStore({ numberingStart: 'h1',})
     const levels = getPresetLevels('roman-hierarchical')
     const snapshot: HeadingNumberingSettings = {
       enabled: true,
-      headingStructureMode: 'loose',
-      showLevelOneNumber: true,
+      numberingStart: 'h1',
       preset: 'roman-hierarchical',
       maxDepth: 6,
       levels,
@@ -113,17 +108,16 @@ describe('applyPresetToScope mode preservation', () => {
     }
     const updated = saveHeadingSettings(store, { scope: 'global', documentKey: null, settings: snapshot })
     const ctx = resolveEffectiveSettings(updated, null)
-    expect(resolveHeadingStructure(ctx.effectiveSettings).mode).toBe('loose')
+    expect(resolveHeadingStructure(ctx.effectiveSettings).numberingStart).toBe('h1')
   })
 })
 
 describe('applyFormatToScope mode preservation', () => {
   it('strict doc + apply legacy loose custom format (showLevelOneNumber=true) → stays strict', () => {
-    const store = makeStore({ headingStructureMode: 'strict' })
+    const store = makeStore({ numberingStart: 'h2' })
     const snapshot: HeadingNumberingSettings = {
       enabled: true,
-      headingStructureMode: 'strict',
-      showLevelOneNumber: false,
+      numberingStart: 'h2',
       preset: 'custom',
       maxDepth: 6,
       levels: getPresetLevels('decimal-hierarchical'),
@@ -131,31 +125,29 @@ describe('applyFormatToScope mode preservation', () => {
     }
     const formatSource = { type: 'custom' as const, formatId: 'legacy-loose', version: 1 }
     const updated = saveHeadingSettings(store, { scope: 'document', documentKey: 'doc-d', settings: snapshot, formatSource })
-    expect(resolveHeadingStructure(updated.documentOverrides['doc-d'].settings!).mode).toBe('strict')
+    expect(resolveHeadingStructure(updated.documentOverrides['doc-d'].settings!).numberingStart).toBe('h2')
     expect(updated.documentOverrides['doc-d'].formatSource).toEqual(formatSource)
   })
 
   it('loose doc + apply legacy strict custom format (showLevelOneNumber=false) → stays loose', () => {
-    const store = makeStore({ headingStructureMode: 'loose', showLevelOneNumber: true })
+    const store = makeStore({ numberingStart: 'h1',})
     const snapshot: HeadingNumberingSettings = {
       enabled: true,
-      headingStructureMode: 'loose',
-      showLevelOneNumber: true,
+      numberingStart: 'h1',
       preset: 'custom',
       maxDepth: 6,
       levels: getPresetLevels('decimal-hierarchical'),
       customDefinition: getPresetLevels('decimal-hierarchical'),
     }
     const updated = saveHeadingSettings(store, { scope: 'document', documentKey: 'doc-e', settings: snapshot })
-    expect(resolveHeadingStructure(updated.documentOverrides['doc-e'].settings!).mode).toBe('loose')
+    expect(resolveHeadingStructure(updated.documentOverrides['doc-e'].settings!).numberingStart).toBe('h1')
   })
 
   it('custom format formatSource preserved correctly', () => {
-    const store = makeStore({ headingStructureMode: 'strict' })
+    const store = makeStore({ numberingStart: 'h2' })
     const snapshot: HeadingNumberingSettings = {
       enabled: true,
-      headingStructureMode: 'strict',
-      showLevelOneNumber: false,
+      numberingStart: 'h2',
       preset: 'custom',
       maxDepth: 6,
       levels: getPresetLevels('decimal-hierarchical'),
@@ -172,11 +164,10 @@ describe('applyFormatToScope mode preservation', () => {
   })
 
   it('layoutOverrides preserved when applying format', () => {
-    const store = makeStore({ headingStructureMode: 'strict' })
+    const store = makeStore({ numberingStart: 'h2' })
     const snapshot: HeadingNumberingSettings = {
       enabled: true,
-      headingStructureMode: 'strict',
-      showLevelOneNumber: false,
+      numberingStart: 'h2',
       preset: 'custom',
       maxDepth: 6,
       levels: getPresetLevels('decimal-hierarchical'),

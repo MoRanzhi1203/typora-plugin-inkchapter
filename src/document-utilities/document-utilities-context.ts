@@ -7,7 +7,6 @@
  */
 import type { DocumentDiagnosticsInput } from './document-diagnostics'
 import type {
-  DocumentDiagnosticsSnapshot,
   ObjectEffectiveNumberElementFacts,
   ObjectEffectiveNumberFact,
   ObjectEffectiveNumbersSnapshot,
@@ -36,30 +35,6 @@ export interface StructuralMarkdownSnapshot {
    * see that the block serializer was not used.
    */
   sourceVerified?: boolean
-}
-
-export interface HeadingPolicyActivationState {
-  /** Global heading-numbering feature master switch (enabled ≠ configured). */
-  enabled: boolean
-  /** User EXPLICITLY configured a heading structure policy (never default). */
-  configured: boolean
-  /** Effective structure mode resolved by the numbering authority. */
-  effectiveMode: 'strict' | 'loose' | 'custom' | null
-  /** enabled && configured && effectiveMode === 'strict'. */
-  strictPolicyActive: boolean
-  // ── Phase 7R.3.11.8B.10 authority fields (full audit; stubs may omit) ──
-  /** Stored structure mode (default/legacy seed is JUST a stored value). */
-  storedMode?: 'strict' | 'loose' | 'custom' | null
-  /** storedMode === 'strict' — still NOT activation. */
-  storedStrictRequire?: boolean
-  /** Global scope explicitly activated (write-authority bit). */
-  globalScopeEnabled?: boolean
-  /** Current document carries an explicit override. */
-  documentScopeEnabled?: boolean
-  documentOverride?: 'strict' | 'loose' | null
-  activationSource?: 'none' | 'global-explicit' | 'document-explicit' | 'inherited'
-  effectivePolicyActive?: boolean
-  effectiveStrictRequire?: boolean
 }
 
 export interface DocumentUtilitiesAuthorityContext {
@@ -94,8 +69,7 @@ export interface DocumentUtilitiesAuthorityContext {
    * never be reported as structure-verified.
    */
   getStructuralMarkdown?: () => StructuralMarkdownSnapshot
-  /** Strict heading structure mode (numbering authority). */
-  isStrictMode: () => boolean
+  getHeadingChecks?: () => ReturnType<typeof import('../settings/independent-controls').resolveHeadingChecks>
   /** B2d — sync image evidence for a raw Markdown destination (no IO). */
   getImageEvidenceForDestination?: (destination: string) => {
     format: string | null
@@ -104,22 +78,6 @@ export interface DocumentUtilitiesAuthorityContext {
   } | null
   /** B3 — resolved diagnostic profile provider (general when absent). */
   getDiagnosticProfile?: () => import('./document-diagnostic-profile-v1').ResolvedDiagnosticProfile
-  /**
-   * Phase 7R.3.11.8B.9 — CONDITIONAL strict-policy activation. Only when this
-   * reports strictPolicyActive === true may Document Diagnostics emit
-   * strict-policy rules (must exist H1 / single H1 / start-with-H1 / no pre-H1
-   * body). Optional so pure tests that never exercise the settings pipeline
-   * keep the legacy strictMode boolean semantics.
-   */
-  getHeadingPolicyState?: () => HeadingPolicyActivationState
-  /**
-   * Phase 7R.3.11.8B.7.1 — effective-mode transition revision (increments on
-   * REAL strict<->loose transitions only; idempotent/shielded writes do not).
-   * Optional so tests that never exercise the mode pipeline need no stub.
-   */
-  getEffectiveHeadingModeRevision?: () => number
-  /** Phase 7R.3.11.8B.7.1 — latest PUBLISHED diagnostic snapshot (invariant). */
-  getDiagnosticSnapshot?: () => DocumentDiagnosticsSnapshot | null
   vaultRoot: string | null
   /** Optional canonical heading frame duplicate identities. */
   getCanonicalDuplicateIdentities: () => string[]
@@ -262,10 +220,7 @@ export function collectDiagnosticsInput(
     objectNumberPersistence?: DocumentDiagnosticsInput['objectNumberPersistence']
   },
 ): DocumentDiagnosticsInput {
-  // Phase 7R.3.11.8B.9 — conditional strict-policy activation. When the
-  // provider exists, its three-state policy decides strict-policy rule gating;
-  // without it (pure/legacy consumers) strictMode keeps its old semantics.
-  const policy = ctx.authority.getHeadingPolicyState?.()
+  const checks = ctx.authority.getHeadingChecks?.()
   // R10 Closure §2.2 — ONE structural snapshot per diagnostics transaction.
   // Never falls back silently: when the structural read is unavailable the
   // incremental mirror is used, and that degraded fact is recorded on the input
@@ -321,10 +276,8 @@ export function collectDiagnosticsInput(
       ? {}
       : { structuralVerified, structuralDegradedReason }),
     ...(statusVerified === undefined ? {} : { statusVerified }),
-    strictMode: ctx.authority.isStrictMode(),
-    headingPolicyEnabled: policy?.enabled,
-    headingPolicyConfigured: policy?.configured,
-    strictPolicyActive: policy?.strictPolicyActive,
+    elevateHeadingIssues: checks?.elevateHeadingIssues ?? false,
+    requireTitle: checks?.requireTitle ?? false,
     vaultRoot: ctx.authority.vaultRoot,
     headings: structural.headings,
     h1Facts: structural.h1Facts,
@@ -342,9 +295,9 @@ export function collectDiagnosticsInput(
     canonicalDuplicateIdentities: ctx.authority.getCanonicalDuplicateIdentities(),
     captionDuplicateNames: ctx.authority.getCaptionDuplicateNames(),
     // VNext §24 — manual-number rules run ONLY while the matching automatic
-    // numbering is ON (heading policy + object numbering service).
+    // numbering is ON (heading facts + object numbering service).
     numberingEnabled: {
-      heading: policy?.enabled === true,
+      heading: (structural.headingNumberPersistence?.enabled ?? structural.headingAutoNumbering?.enabled) === true,
       ...(ctx.authority.getObjectNumberingEnabled?.() ?? {}),
     },
     headingAutoNumbering: structural.headingAutoNumbering,

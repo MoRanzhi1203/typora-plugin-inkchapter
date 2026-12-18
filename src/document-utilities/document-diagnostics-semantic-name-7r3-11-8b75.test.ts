@@ -17,7 +17,7 @@ function baseInput(overrides: Partial<DocumentDiagnosticsInput> = {}): DocumentD
   return {
     documentKey: 'doc:key',
     markdown: '# 标题\n\n正文\n\n',
-    strictMode: true,
+    elevateHeadingIssues: true,
     vaultRoot: '/vault',
     headings: [],
     h1Facts: [],
@@ -130,7 +130,7 @@ describe('AUTHORITY — provider(name) drives the diagnostic; dynamic add/remove
         getActiveFilePath: () => '/vault/doc.md',
         getDocumentKey: () => 'doc:key',
         getMarkdown: () => '# 标题\n\n正文\n\n',
-        isStrictMode: () => true,
+        getHeadingChecks: () => ({ enabled: true, elevateHeadingIssues: true, requireTitle: true }),
         vaultRoot: '/vault',
         getCanonicalDuplicateIdentities: () => [],
         getCaptionDuplicateNames: () => [],

@@ -48,7 +48,7 @@ function inputOf(markdown: string, headings: readonly HeadingSpec[]): DocumentDi
   return {
     documentKey: 'doc:section-f',
     markdown,
-    strictMode: true,
+    elevateHeadingIssues: true, requireTitle: true,
     vaultRoot: '/vault',
     headings: facts,
     h1Facts: facts.filter(f => f.level === 1).map(f => ({ stableIdentity: f.stableIdentity, element: f.element, text: f.text })),

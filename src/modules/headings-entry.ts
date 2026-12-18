@@ -1,3 +1,6 @@
+import { OutlineToolbarController } from '../heading-numbering/outline-toolbar-controller'
+import { saveHeadingSettings } from '../heading-numbering/heading-numbering-scope-store'
+import '../heading-numbering/outline-toolbar.scss'
 import { editor } from 'typora'
 import { HeadingDomAdapter } from '../infrastructure/heading-dom-adapter'
 import type { TyporaUndoApi } from '../infrastructure/typora-adapter'
@@ -44,6 +47,7 @@ export const activate: PackageFeature = (host, scope) => {
     const next = document.getElementById('write'), id = key()
     if (bound !== id || root !== next || !current()) clear()
     if (!current() || !id || !next) return
+    if (toolbar.getDocumentKey() !== id) toolbar.setDocumentKey(id)
     root = next; bound = id
     adapter.setEditorRoot(root)
     const { config } = effective()
@@ -105,6 +109,28 @@ export const activate: PackageFeature = (host, scope) => {
   scope.own(protectSourceHeadings(persistence, () => !session.composing && !session.disposed && !session.binding().mismatch && !!key()))
   scope.own(protectHeadingNumbers(el => current() && !session.composing ? managedHeadingPrefix(el, persistence) : null))
   scope.own(() => { if (pending !== undefined) cancelAnimationFrame(pending); clear(); outline.stop() })
+  const toggle = (field: 'enabled' | 'headingNumberingVisible') => {
+    const documentKey = key()
+    if (!current() || !documentKey || bound !== documentKey) return
+    const store = readHeadingStore(settings)
+    const config = effective().config
+    settings.set('headingNumberingScopes', saveHeadingSettings(store, {
+      scope: 'document', documentKey, settings: { ...config, [field]: config[field] === false },
+    }))
+  }
+  const toolbar = new OutlineToolbarController({
+    isNumberingEnabled: () => effective().config.enabled,
+    isNumberingVisible: () => effective().config.headingNumberingVisible !== false,
+    toggleNumbering: () => toggle('enabled'),
+    toggleNumberingVisibility: () => toggle('headingNumberingVisible'),
+    getHeadings: () => outline.getCachedHeadings(),
+  })
+  scope.own(() => toolbar.stop())
+  scope.own(settings.onChange('headingNumberingScopes', () => {
+    toolbar.updateAllButtonStates()
+    persistence.refreshEditor()
+  }))
+  toolbar.start()
   outline.start()
   for (const event of ['file:open','active-leaf:change']) scope.own(app.workspace.on(event as never, (() => { clear(); observe() }) as never))
   const watch = new MutationObserver(records => {

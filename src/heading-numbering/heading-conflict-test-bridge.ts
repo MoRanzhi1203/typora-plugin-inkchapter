@@ -7,14 +7,14 @@
  * lets an external harness (PowerShell) request a REAL configuration transition:
  *
  *   write  <vault>/.typora/inkchapter/heading-conflict-test-bridge.json
- *   { "command": "SET_STRUCTURE_MODE", "arg": "loose", "remaining": 1 }
+ *   { "command": "TOGGLE_ENABLED", "remaining": 1 }
  *
  * Safety contract (HARD, mirrors `empty-special-test-hook.ts`):
  *  - default disabled: no config file → no effect, `remaining <= 0` → no effect
  *  - ONLY armed inside the test vault (`isTestVaultRoot`)
  *  - NEVER writes the settings JSON by hand: every command goes through the
  *    OFFICIAL setter on `HeadingNumberingService`
- *    (`setHeadingStructureMode` / `toggle` / `applyPreset`) — the same authority
+ *    (`toggle` / `applyPreset`) — the same authority
  *    the settings UI and the outline menu use
  *  - one-shot: `remaining` is decremented and the command file is rewritten
  *  - never touches Markdown / Selection / DOM / caret
@@ -24,7 +24,6 @@ import * as path from 'path'
 import { isTestVaultRoot } from './empty-special-test-hook'
 
 export type HeadingConflictBridgeCommand =
-  | 'SET_STRUCTURE_MODE'
   | 'TOGGLE_ENABLED'
   | 'APPLY_PRESET'
   /** §30 F5 — a REAL source edit through the official content authority. */

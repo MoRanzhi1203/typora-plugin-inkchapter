@@ -92,7 +92,7 @@ describe('Capability Matrix V1 §4 — resolvePresentationSeverity', () => {
       for (const code of resolvedRuntimeCodesOf(meta)) {
         const strict = resolveDocumentDiagnosticSeverity(code, true)
         const loose = resolveDocumentDiagnosticSeverity(code, false)
-        if (meta.modeDependent) {
+        if (meta.configurableSeverity) {
           // Mode-dependent families record the LOOSE value.
           expect(meta.internalSeverity, `${meta.familyId}:${code}`).toBe(loose)
         } else {

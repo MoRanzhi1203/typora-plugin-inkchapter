@@ -74,11 +74,9 @@
 ## §3 Document Diagnostics（文档检测）
 
 - **单一 authority**：`DocumentDiagnosticsAuthority` 持有**每个活动文档一份已提交 snapshot**；`computeDocumentDiagnostics` 纯函数消费既有 canonical facts，UI（drawer/toolbar）只读 snapshot，绝不复制 validator 逻辑。
-- **Snapshot 身份契约**：`documentKey + revision + sourceRevision + generatedAt + diagnostics + errorCount + warningCount + infoCount`；内容指纹去重发布（同文档同内容不 re-notify）。自 8B.7.1 起 **effectiveMode/effectiveModeRevision/severity 语义指纹必须纳入 snapshot 与 fingerprint**——`content unchanged + effective mode changed = diagnostics semantics changed = 必须重新计算并发布新 immutable snapshot`；`snapshotMode == effectiveMode == diagnosticsMode`，否则 `FAIL_STALE_DIAGNOSTIC_SNAPSHOT`。
-- **Stale 防线**：`snapshot.documentKey == activeDocumentKey` 才发布/渲染；不一致 → DISCARDED（不显示上一文档瞬时内容）；Drawer 切文档时保持打开并原位刷新（`KEEP_DRAWER_OPEN_ON_DOCUMENT_SWITCH=true`）。8B.7.1：mode transition（`HEADING_STRUCTURE_EFFECTIVE_CHANGED` 单事件，含 documentKey/before/after/effectiveModeRevision/source）驱动一次有界重算，单事务**最多一次** publish（`ONE_MODE_TRANSACTION_MAX_DIAGNOSTIC_PUBLISH_COUNT=1`）；幂等 mode 写入（loose→loose）不 rebuild；dirty draft ≠ effective（未保存不 rebuild）；global 变更只在 effective 改变时 rebuild（override shield 时 `GLOBAL_CHANGE_WITH_SHIELDED_OVERRIDE_DIAGNOSTIC_REBUILD=0`）；重算前 capture（documentKey/documentRevision/canonicalRevision/effectiveMode/effectiveModeRevision），完成后复验，document switch/rapid toggle 的 stale 结果一律 discard（`STALE_DOCUMENT_DIAGNOSTIC_PUBLISH_COUNT=0`）。
+- 快照按活动文档、修订、结构来源及诊断内容去重。切换文档丢弃旧结果，停用检测撤回快照。
 - **诊断模型**：severity(category)/code/message/stableIdentity/targetIdentity/metadata/locator；ERROR=已证明无效/投影失败；WARNING=可疑不完整；INFO=统计；**空文档≠错误**（区分 no-doc/empty/invalid）。
-- **实时触发**：document open/switch、heading snapshot committed（`onCanonicalFrameCommit`）、strict/loose mode change（`onSettingsChanged`）、`#write` MutationObserver（rAF 合并，禁逐 keydown 全文 parse）；全为事件驱动。**Toolbar/Drawer 只订阅已发布 snapshot**（`toolbarObservedDiagnosticRevision == drawerObservedDiagnosticRevision == publishedSnapshotRevision`；drawer 打开时原位替换、不得持有 open-time 拷贝）；手动"重新检查"保留但只是 `requestDiagnosticRecompute(reason)` 之一（MANUAL_RECHECK/DOCUMENT_MUTATION/DOCUMENT_SWITCH/HEADING_STRUCTURE_MODE_CHANGED/CANONICAL_FRAME_CHANGED），不是 mode sync 的必要步骤。
-- 审计：`DOCUMENT-UTILITY-DIAGNOSTIC-SNAPSHOT`（action=PUBLISHED + effectiveMode/effectiveModeRevision/fingerprint）+ 可选 `DOCUMENT-DIAGNOSTIC-SNAPSHOT-DIFF`（仅 mode transition：addedRuleIds/removedRuleIds/severityChangedCount/locationChangedCount）。
+- 打开或切换文档、标题事实变化、源码编辑与检测设置变化触发重算。工具栏和抽屉只订阅已发布结果。
 
 ### 规则集
 
@@ -122,19 +120,8 @@
 
 ### Severity policy（统一 DocumentDiagnosticSeverityPolicy）
 
-- **validator 不得写死 severity**：统一入口输入 `ruleId + documentMode + violationReason` → ERROR/WARNING/HINT/IGNORE。severity 是**独立 policy**，与 location policy、rule authority 分离（同一 rule strict/loose 只变 severity，不得复制两套 validator/locator）。
-- 现行映射：`HEADING_LEVEL_GAP` strict=ERROR/loose=WARNING；`EMPTY_HEADING` strict=ERROR/loose=WARNING；`LATENT_ATX_HEADING_MARKER` strict=WARNING/loose=HINT；`ESCAPED_LITERAL`=IGNORE；`PLAIN_TEXT_HEADING_MARKER`=IGNORE（默认）；命名/格式类（code/table missing name、missing language、EOF 类）全 mode=WARNING。
-- Drawer 计数（errorCount/warningCount/hintCount）必须来自统一 snapshot 且随 mode 切换实时刷新；audit `DOCUMENT-UTILITY-DIAGNOSTIC-SEVERITY`（仅 transition：ruleId/mode/previousSeverity/nextSeverity）。
-
-### strict 标题政策激活与豁免（7R.3.11.8B.9 / 8B.10 / 8B.11）
-
-- **`storedMode = 'strict'` 绝不等于 `strictPolicyActive = true`**。政策权威链（分层）：`stored settings → global heading config → feature activation → scope activation → effective heading policy for current document → diagnostics strict rules`。
-- 有效政策模型 `EffectiveHeadingPolicy{ active, mode: 'strict'|'loose'|'custom'|null, activationSource: 'none'|'global-explicit'|'document-explicit'|'inherited', strictRequireSingleH1?, documentKey }`；`strictPolicyActive = active && effectiveMode==='strict'`（实现见 `heading-policy-activation.ts`）。禁止把"settings 对象存在/mode 非空/typeof==='object'"当 configured（默认初始化会让这些恒真）；unconfigured 不得回退 strict（禁 `mode ?? "strict"`）。
-- **三段门**：`headingFeatureEnabled && headingPolicyConfigured && mode==='strict'` 才允许产 strict 专属诊断；未激活/未配置时 `STRICT_SINGLE_H1 / STRICT_FIRST_H1 / PRE_H1_BODY / STRICT_ZERO_H1 = SKIP`（即使 h1Count=0 或多 H1）。
-- **generic 结构诊断与 policy 无关仍需产出**：跳级等真实标题结构问题在 policy 未启用时继续报（**禁止 `if (!headingFeatureEnabled) return []`** 一刀切关闭所有 heading diagnostics）；loose/custom 不得误用 strict H1 约束，custom 按自身契约、禁止 fallback strict。
-- **唯一内容级豁免 plainBodyOnly**：`plainBodyOnly = headingCount(canonical H1..H6)===0 && hasMeaningfulBodyContent===true`。此时允许"无 H1"（strict 下 SKIP 顶层须 H1/H1 唯一/H1 前无正文一组）；**空文档不豁免**（headingCount=0 且无 meaningful body → 行为保持既有，不因本规则扩展）。`hasMeaningfulBodyContent` 必须用真实文档内容语义（禁 `source.trim()>0` 后把 HTML 注释/空白/插件 metadata/隐藏 marker/caption decoration 当正文）。
-- **一旦出现任何 heading（含 H2..H6）立即恢复全部 strict 契约**：文档选择标题结构后必须顶层为 H1、H1 唯一、H1 前无正文、首标题不得低于 H1、层级不跳级；`strictHeadingRulesActive = strictMode && !plainBodyOnly`（实现见 `document-diagnostics.ts`）。live transition（纯正文→首个 H1→第二个 H1→删光标题回纯正文）必须实时自动更新，禁止依赖"重新检查"。
-- audit：`[HEADING-POLICY-DIAGNOSTIC-AUDIT]`（storedMode/featureEnabled/configured/strictPolicyActive/h1Count/diagnosticCode/decision=EMIT|SKIP/reason=STRICT_POLICY_INACTIVE…）、`[HEADING-POLICY-AUTHORITY-AUDIT]`（activationSource/effectivePolicyActive/effectiveMode/effectiveStrictRequire）、`[STRICT-HEADING-SHAPE-AUDIT]`（headingCount 按 H1..H6 分列/hasMeaningfulBodyContent/plainBodyOnly/firstMeaningfulBlockKind/hasBodyBeforeFirstH1/strictRuleSetDecision=PLAIN_BODY_EXCEPTION|ENFORCE）。
+- 文档检测独立控制严重度。提高标题问题的警告级别时，跳级和空标题为错误，疑似 ATX 标记为警告；否则分别为警告和信息。定位和规则计算共用同一套事实。
+- 检查文档题目只控制首行与唯一 H1。没有真实标题的纯正文豁免；空文档仍按空文档规则处理。关闭维护、隐藏编号或缺少纠错模块不关闭检测。
 
 ### 对象命名 authority 与本地资源诊断（7R.3.11.8B.7.5 / 8B.7.6）
 

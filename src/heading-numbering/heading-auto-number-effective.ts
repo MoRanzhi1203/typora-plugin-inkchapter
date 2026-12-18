@@ -4,7 +4,7 @@
  *
  * §4 — the rule must ask "is auto numbering EFFECTIVE FOR THIS HEADING?", never
  * "is the global heading numbering switch ON?". The effective verdict depends on
- * the FULL existing numbering authority (global enable · strict/loose H1 policy ·
+ * the FULL existing numbering authority (global enable · H1 inclusion policy ·
  * per-level `enabled` · `maxDepth` · zero-fill prohibition · per-heading
  * overrides), so this module does NOT restate any of those rules: it consumes the
  * EXISTING numbering engine (`computeHeadingNumbering`) and reads the label the
@@ -36,7 +36,7 @@ export interface HeadingAutoNumberEffectivenessFacts {
  * the per-level NUMBER FORMAT (`tokenStyle` / parents / prefix / suffix /
  * separator / start / restart).
  *
- * It deliberately EXCLUDES `enabled`, `headingStructureMode`/`showLevelOneNumber`
+ * It deliberately EXCLUDES `enabled`, `numberingStart`
  * and every per-level `enabled` flag: those are the global / H1 CONFIG
  * transitions (classifier priority 1/2). Excluding them is what stops an Auto
  * ON→OFF toggle from being misread as a style switch.
@@ -81,7 +81,7 @@ export function buildHeadingAutoNumberEffectivenessFacts(input: {
 }): HeadingAutoNumberEffectivenessFacts {
   const settings = input.settings
   const enabled = settings?.enabled === true
-  const h1NumberingEnabled = settings ? resolveHeadingStructure(settings).showLevelOneNumber === true : false
+  const h1NumberingEnabled = settings ? resolveHeadingStructure(settings).includesH1 === true : false
   const styleKey = computeHeadingNumberingStyleKey(settings)
   const labelByKey = new Map<string, string>()
   if (enabled && input.headings.length > 0) {

@@ -24,7 +24,7 @@
  * plugin-owned UI/overlays/decorations, and any text nested inside them.
  */
 
-import { classifySemanticBlock, type FirstSemanticBlockType } from './strict-document-validator'
+import { classifySemanticBlock, type FirstSemanticBlockType } from './semantic-block'
 
 export type ParagraphIndentIneligibleReason =
   | 'NOT_ELEMENT'

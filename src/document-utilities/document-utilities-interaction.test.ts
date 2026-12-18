@@ -21,7 +21,7 @@ function fakeContext(key: string | null = 'doc:key'): DocumentUtilitiesContext {
       getActiveFilePath: () => (key ? '/vault/doc.md' : null),
       getDocumentKey: () => key,
       getMarkdown: () => '# 标题\n\n正文',
-      isStrictMode: () => true,
+      getHeadingChecks: () => ({ enabled: true, elevateHeadingIssues: true, requireTitle: true }),
       vaultRoot: '/vault',
       getCanonicalDuplicateIdentities: () => [],
       getCaptionDuplicateNames: () => [],

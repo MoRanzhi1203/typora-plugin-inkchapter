@@ -135,7 +135,7 @@ function fakeContext(markdown = '# t'): DocumentUtilitiesContext {
       getActiveFilePath: () => '/vault/doc.md',
       getDocumentKey: () => 'doc:key',
       getMarkdown: () => markdown,
-      isStrictMode: () => false,
+      getHeadingChecks: () => ({ enabled: true, elevateHeadingIssues: false, requireTitle: false }),
       vaultRoot: '/vault',
       getCanonicalDuplicateIdentities: () => [],
       getCaptionDuplicateNames: () => [],
@@ -307,7 +307,7 @@ describe('Locate V1 — numbering integrity (block-node object → painted carri
     w.place(table, 900, 200)
 
     const out = computeDocumentDiagnostics({
-      documentKey: 'doc:key', markdown: md, strictMode: false, vaultRoot: '/vault',
+      documentKey: 'doc:key', markdown: md, elevateHeadingIssues: false, vaultRoot: '/vault',
       headings: [], h1Facts: [], latentAtxMarkers: [], figures: [],
       tables: [{ name: '1. 数据表', element: table, targetIdentity: 'block:table:0' }],
       codes: [], formulas: [], links: [], canonicalDuplicateIdentities: [], captionDuplicateNames: [],
@@ -354,7 +354,7 @@ describe('Locate V1 — anchor integrity (LINK_LOCAL_ANCHOR_MISSING → inline m
     w.place(anchor, 900, 30)
 
     const out = computeDocumentDiagnostics({
-      documentKey: 'doc:key', markdown: md, strictMode: false, vaultRoot: '/vault',
+      documentKey: 'doc:key', markdown: md, elevateHeadingIssues: false, vaultRoot: '/vault',
       headings: [{ level: 1, text: '标题', stableIdentity: 'H:0', element: heading }],
       h1Facts: [], latentAtxMarkers: [], figures: [], tables: [], codes: [], formulas: [], links: [],
       canonicalDuplicateIdentities: [], captionDuplicateNames: [],
@@ -392,7 +392,7 @@ describe('Locate V1 — heading anchor collision (target-group → heading visib
     w.place(b, 990, 40)
 
     const out = computeDocumentDiagnostics({
-      documentKey: 'doc:key', markdown: md, strictMode: false, vaultRoot: '/vault',
+      documentKey: 'doc:key', markdown: md, elevateHeadingIssues: false, vaultRoot: '/vault',
       headings: [
         { level: 2, text: 'A', stableIdentity: 'H:0', element: a },
         { level: 2, text: 'B', stableIdentity: 'H:1', element: b },

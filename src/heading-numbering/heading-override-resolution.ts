@@ -5,7 +5,7 @@ import { resolveHeadingStructure } from './heading-structure'
 /** Keep only the active ancestor chain (six levels) instead of searching the document for each parent. */
 export function resolveOverrides(headings: readonly HeadingDescriptor[], store: HeadingOverrideStore, settings: HeadingNumberingSettings) {
   const key = store.toDocumentOverrides().documentKey
-  const showH1 = resolveHeadingStructure(settings).showLevelOneNumber
+  const showH1 = resolveHeadingStructure(settings).includesH1
   const ancestors: { level: HeadingLevel; key: string; fingerprint: string }[] = []
   const result = new Map<string, 'numbered' | 'unnumbered'>()
   for (const h of headings) {

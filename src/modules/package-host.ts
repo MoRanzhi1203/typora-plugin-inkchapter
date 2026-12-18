@@ -85,7 +85,7 @@ export function packagePlugin(catalog: ModuleSpec[], installed: string[], featur
       const order = resolveModules(catalog, installed, abi, capabilities)
       const runtime = new ModuleRuntime(order)
       const home = new InkChapterSettingsHome()
-      const prefs = new InkChapterPluginSettings(this.app, this.manifest, SETTINGS_SCHEMA_VERSION)
+      const prefs = new InkChapterPluginSettings(this.app, this.manifest, SETTINGS_SCHEMA_VERSION, installed.includes('headings'))
       const host: PackageHost = { app: this.app, settings: prefs, home }
       const cleanup = () => { home.dispose(); runtime.dispose(); prefs.dispose() }
       this.register(cleanup)

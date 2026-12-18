@@ -9,7 +9,7 @@ function h(key: string, level: 1 | 2 | 3 | 4 | 5 | 6, text = key): PhysicalHeadi
 
 function sem(
   headings: PhysicalHeading[],
-  mode: 'strict' | 'loose',
+  mode: 'h2' | 'h1',
   opts: Partial<SemanticCounterOptions> = {},
 ): SemanticHeadingNumberState[] {
   return computeSemanticHeadingNumbers(headings, mode, {
@@ -21,16 +21,16 @@ function sem(
 }
 
 describe('structural ancestry vs counted path', () => {
-  it('strict: title / chapter / section / subsection carry correct structural identities', () => {
-    const s = sem([h('t', 1), h('c', 2), h('s', 3), h('x', 4)], 'strict')
+  it('h2: title / chapter / section / subsection carry correct structural identities', () => {
+    const s = sem([h('t', 1), h('c', 2), h('s', 3), h('x', 4)], 'h2')
     expect(s[0]).toMatchObject({ semanticRole: 'document-title', structuralParentIdentity: null, structuralChapterIdentity: null, structuralSectionIdentity: null })
     expect(s[1]).toMatchObject({ semanticRole: 'chapter', structuralParentIdentity: null, structuralChapterIdentity: null, structuralSectionIdentity: null })
     expect(s[2]).toMatchObject({ semanticRole: 'section', structuralParentIdentity: 'c', structuralChapterIdentity: 'c', structuralSectionIdentity: null })
     expect(s[3]).toMatchObject({ semanticRole: 'subsection', structuralParentIdentity: 's', structuralChapterIdentity: 'c', structuralSectionIdentity: 's' })
   })
 
-  it('loose: structural chapter/section identity preserved across heterogeneous levels', () => {
-    const s = sem([h('ca', 1), h('sa', 3), h('cb', 1), h('sb', 2)], 'loose')
+  it('h1: structural chapter/section identity preserved across heterogeneous levels', () => {
+    const s = sem([h('ca', 1), h('sa', 3), h('cb', 1), h('sb', 2)], 'h1')
     expect(s[1]).toMatchObject({ semanticRole: 'section', structuralChapterIdentity: 'ca' })
     expect(s[3]).toMatchObject({ semanticRole: 'section', structuralChapterIdentity: 'cb' })
   })
@@ -39,7 +39,7 @@ describe('structural ancestry vs counted path', () => {
 describe('unnumbered skip/consume — section', () => {
   it('P-SKIP-SECTION-1: skip section keeps role, no ordinal, descendant inherits chapter only', () => {
     const overrideMap: HeadingOverrideMap = new Map([['us', 'unnumbered']])
-    const s = sem([h('t', 1), h('c', 2), h('s1', 3), h('us', 3), h('s2', 3)], 'strict', { overrideMap })
+    const s = sem([h('t', 1), h('c', 2), h('s1', 3), h('us', 3), h('s2', 3)], 'h2', { overrideMap })
     // us = unnumbered section
     expect(s[3]).toMatchObject({
       semanticRole: 'section',
@@ -55,7 +55,7 @@ describe('unnumbered skip/consume — section', () => {
 
   it('P-CONSUME-SECTION-1: consume section consumes ordinal and descendants inherit it', () => {
     const overrideMap: HeadingOverrideMap = new Map([['us', 'unnumbered']])
-    const s = sem([h('t', 1), h('c', 2), h('s1', 3), h('us', 3), h('s3', 3)], 'strict', { overrideMap, counterPolicy: 'consume' })
+    const s = sem([h('t', 1), h('c', 2), h('s1', 3), h('us', 3), h('s3', 3)], 'h2', { overrideMap, counterPolicy: 'consume' })
     expect(s[3]).toMatchObject({
       semanticRole: 'section',
       counted: true,
@@ -69,7 +69,7 @@ describe('unnumbered skip/consume — section', () => {
 describe('unnumbered skip/consume — chapter', () => {
   it('P-SKIP-CHAPTER-1: skip chapter keeps role, no ordinal, descendant does not gain chapter', () => {
     const overrideMap: HeadingOverrideMap = new Map([['uc', 'unnumbered']])
-    const s = sem([h('uc', 1), h('s', 2)], 'loose', { overrideMap })
+    const s = sem([h('uc', 1), h('s', 2)], 'h1', { overrideMap })
     expect(s[0]).toMatchObject({
       semanticRole: 'chapter',
       counted: false,
@@ -85,7 +85,7 @@ describe('unnumbered skip/consume — chapter', () => {
 
   it('P-CONSUME-CHAPTER-1: consume chapter consumes ordinal and descendants inherit it', () => {
     const overrideMap: HeadingOverrideMap = new Map([['uc', 'unnumbered']])
-    const s = sem([h('c1', 1), h('uc', 1), h('c3', 1)], 'loose', { overrideMap, counterPolicy: 'consume' })
+    const s = sem([h('c1', 1), h('uc', 1), h('c3', 1)], 'h1', { overrideMap, counterPolicy: 'consume' })
     expect(s[0].chapterOrdinal).toBe(1)
     expect(s[1]).toMatchObject({ counted: true, countingReason: 'UNNUMBERED_CONSUME', chapterOrdinal: 2 })
     expect(s[2].chapterOrdinal).toBe(3)
@@ -93,9 +93,9 @@ describe('unnumbered skip/consume — chapter', () => {
 })
 
 describe('descendant structural ancestry (skip does not erase structure)', () => {
-  it('strict: H1/H2/H3/unnumbered-H3/H4 — H4 keeps structural Section identity', () => {
+  it('h2: H1/H2/H3/unnumbered-H3/H4 — H4 keeps structural Section identity', () => {
     const overrideMap: HeadingOverrideMap = new Map([['us', 'unnumbered']])
-    const s = sem([h('t', 1), h('c', 2), h('s1', 3), h('us', 3), h('x', 4)], 'strict', { overrideMap })
+    const s = sem([h('t', 1), h('c', 2), h('s1', 3), h('us', 3), h('x', 4)], 'h2', { overrideMap })
     const x = s[4]
     expect(x.semanticRole).toBe('subsection')
     expect(x.structuralChapterIdentity).toBe('c')
@@ -104,9 +104,9 @@ describe('descendant structural ancestry (skip does not erase structure)', () =>
     expect(x.sectionOrdinal).toBeNull()
   })
 
-  it('loose: H1/H3/unnumbered-H2/H4 — H4 keeps structural Section identity', () => {
+  it('h1: H1/H3/unnumbered-H2/H4 — H4 keeps structural Section identity', () => {
     const overrideMap: HeadingOverrideMap = new Map([['us', 'unnumbered']])
-    const s = sem([h('c', 1), h('s1', 3), h('us', 2), h('x', 4)], 'loose', { overrideMap })
+    const s = sem([h('c', 1), h('s1', 3), h('us', 2), h('x', 4)], 'h1', { overrideMap })
     const us = s[2]
     const x = s[3]
     expect(us.semanticRole).toBe('section')

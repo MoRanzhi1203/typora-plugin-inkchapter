@@ -406,14 +406,6 @@ export interface DocumentDiagnosticsSnapshot {
   warningCount: number
   infoCount: number
   /**
-   * Phase 7R.3.11.8B.7.1 — Mode provenance. The snapshot is ONLY authoritative
-   * for the effective heading structure mode it was computed with. A mode
-   * change MUST produce a new snapshot even when the content is unchanged.
-   */
-  effectiveMode?: 'strict' | 'loose'
-  /** Effective-mode transition revision (increments on REAL transitions only). */
-  effectiveModeRevision?: number
-  /**
    * R10 Closure §2.2 — whether this snapshot was computed from a VERIFIED
    * structural markdown snapshot. `false` = DEGRADED (incremental mirror).
    * Absent = legacy/pure snapshot (no structural authority was involved).

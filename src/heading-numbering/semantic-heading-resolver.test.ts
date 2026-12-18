@@ -18,7 +18,7 @@ describe('roleFromEffectiveDepth', () => {
 
 describe('resolveSemanticRoles — strict (fixed, no compression)', () => {
   it('H1=title, H2=chapter, H3=section', () => {
-    const roles = resolveSemanticRoles([h('t', 1), h('c', 2), h('s', 3)], 'strict')
+    const roles = resolveSemanticRoles([h('t', 1), h('c', 2), h('s', 3)], 'h2')
     expect(roles.map(r => [r.semanticRole, r.effectiveDepth])).toEqual([
       ['document-title', 0],
       ['chapter', 1],
@@ -27,13 +27,13 @@ describe('resolveSemanticRoles — strict (fixed, no compression)', () => {
   })
 
   it('strict never lets H4 impersonate H3 section', () => {
-    const roles = resolveSemanticRoles([h('t', 1), h('c', 2), h('x', 4)], 'strict')
+    const roles = resolveSemanticRoles([h('t', 1), h('c', 2), h('x', 4)], 'h2')
     expect(roles[2].semanticRole).toBe('subsection')
     expect(roles[2].effectiveDepth).toBe(3)
   })
 
   it('strict H1 is never chapter', () => {
-    const roles = resolveSemanticRoles([h('t', 1), h('c', 2)], 'strict')
+    const roles = resolveSemanticRoles([h('t', 1), h('c', 2)], 'h2')
     expect(roles[0].semanticRole).toBe('document-title')
     expect(roles[1].semanticRole).toBe('chapter')
   })
@@ -41,22 +41,22 @@ describe('resolveSemanticRoles — strict (fixed, no compression)', () => {
 
 describe('resolveSemanticRoles — loose (path-local compression)', () => {
   it('standard H1→H2→H3 = chapter/section/subsection', () => {
-    const roles = resolveSemanticRoles([h('c', 1), h('s', 2), h('ss', 3)], 'loose')
+    const roles = resolveSemanticRoles([h('c', 1), h('s', 2), h('ss', 3)], 'h1')
     expect(roles.map(r => r.semanticRole)).toEqual(['chapter', 'section', 'subsection'])
   })
 
   it('compresses H1→H3 = chapter/section', () => {
-    const roles = resolveSemanticRoles([h('c', 1), h('s', 3)], 'loose')
+    const roles = resolveSemanticRoles([h('c', 1), h('s', 3)], 'h1')
     expect(roles.map(r => r.semanticRole)).toEqual(['chapter', 'section'])
   })
 
   it('compresses H2→H3 without H1 = chapter/section', () => {
-    const roles = resolveSemanticRoles([h('c', 2), h('s', 3)], 'loose')
+    const roles = resolveSemanticRoles([h('c', 2), h('s', 3)], 'h1')
     expect(roles.map(r => r.semanticRole)).toEqual(['chapter', 'section'])
   })
 
   it('compresses H2→H4 = chapter/section', () => {
-    const roles = resolveSemanticRoles([h('c', 2), h('s', 4)], 'loose')
+    const roles = resolveSemanticRoles([h('c', 2), h('s', 4)], 'h1')
     expect(roles.map(r => r.semanticRole)).toEqual(['chapter', 'section'])
   })
 
@@ -64,7 +64,7 @@ describe('resolveSemanticRoles — loose (path-local compression)', () => {
     const roles = resolveSemanticRoles([
       h('ca', 1), h('sa', 2),
       h('cb', 1), h('sb', 3),
-    ], 'loose')
+    ], 'h1')
     expect(roles.map(r => r.semanticRole)).toEqual(['chapter', 'section', 'chapter', 'section'])
   })
 
@@ -72,17 +72,17 @@ describe('resolveSemanticRoles — loose (path-local compression)', () => {
     const roles = resolveSemanticRoles([
       h('rootA', 2), h('childA', 3),
       h('rootB', 1), h('childB', 3),
-    ], 'loose')
+    ], 'h1')
     expect(roles.map(r => r.semanticRole)).toEqual(['chapter', 'section', 'chapter', 'section'])
   })
 
   it('same-chapter heterogeneous section: H1→H3→H2', () => {
-    const roles = resolveSemanticRoles([h('c', 1), h('s1', 3), h('s2', 2)], 'loose')
+    const roles = resolveSemanticRoles([h('c', 1), h('s1', 3), h('s2', 2)], 'h1')
     expect(roles.map(r => r.semanticRole)).toEqual(['chapter', 'section', 'section'])
   })
 
   it('single heading is chapter', () => {
-    const roles = resolveSemanticRoles([h('c', 1)], 'loose')
+    const roles = resolveSemanticRoles([h('c', 1)], 'h1')
     expect(roles[0].semanticRole).toBe('chapter')
     expect(roles[0].effectiveDepth).toBe(1)
   })

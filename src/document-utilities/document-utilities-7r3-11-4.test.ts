@@ -32,7 +32,7 @@ function mutableContext(initialKey: string | null = 'doc:a'): {
       getActiveFilePath: () => (key ? '/vault/doc.md' : null),
       getDocumentKey: () => key,
       getMarkdown: () => (key === 'doc:b' ? '# B\n\n' : '# A\n\n## A2\n\n#### A4\n\n'),
-      isStrictMode: () => true,
+      getHeadingChecks: () => ({ enabled: true, elevateHeadingIssues: true, requireTitle: true }),
       vaultRoot: '/vault',
       getCanonicalDuplicateIdentities: () => [],
       getCaptionDuplicateNames: () => [],
@@ -159,7 +159,7 @@ describe('SNAPSHOT-1 drawer auto-refreshes across document switch', () => {
 describe('HEADING-GAP-1/2 physical level structure lint', () => {
   it('H2→H4 reports HEADING_LEVEL_GAP (missing H3)', () => {
     const r = computeDocumentDiagnostics({
-      documentKey: 'doc:a', markdown: '## H2\n\n#### H4\n', strictMode: false, vaultRoot: '/v',
+      documentKey: 'doc:a', markdown: '## H2\n\n#### H4\n', elevateHeadingIssues: false, vaultRoot: '/v',
       headings: [
         { level: 2, text: 'H2', element: document.createElement('div') },
         { level: 4, text: 'H4', element: document.createElement('div') },
@@ -172,7 +172,7 @@ describe('HEADING-GAP-1/2 physical level structure lint', () => {
 
   it('H2→H3→H4 has no gap', () => {
     const r = computeDocumentDiagnostics({
-      documentKey: 'doc:a', markdown: '## H2\n\n### H3\n\n#### H4\n', strictMode: true, vaultRoot: '/v',
+      documentKey: 'doc:a', markdown: '## H2\n\n### H3\n\n#### H4\n', elevateHeadingIssues: true, vaultRoot: '/v',
       headings: [
         { level: 2, text: 'H2', element: document.createElement('div') },
         { level: 3, text: 'H3', element: document.createElement('div') },

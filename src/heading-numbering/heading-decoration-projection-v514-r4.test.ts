@@ -522,8 +522,7 @@ describe('V5.14-R4 §19/§20/§21 — 08 fixture regression', () => {
   function settings(): HeadingNumberingSettings {
     return {
       enabled: true,
-      headingStructureMode: 'loose',
-      showLevelOneNumber: true,
+      numberingStart: 'h1',
       preset: 'custom' as HeadingNumberingSettings['preset'],
       maxDepth: 6 as HeadingLevel,
       levels: getPresetLevels('decimal-hierarchical'),

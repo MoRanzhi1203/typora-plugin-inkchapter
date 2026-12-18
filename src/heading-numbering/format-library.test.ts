@@ -811,7 +811,7 @@ function makeSpacingTestSettings(spacing: NumberTitleSpacing): import('./heading
   }
   return {
     enabled: true,
-    showLevelOneNumber: true,
+    numberingStart: 'h1',
     preset: 'custom',
     maxDepth: 6 as HeadingLevel,
     levels,
@@ -863,7 +863,7 @@ describe('numberTitleSpacing in label generation', () => {
 
   it('preserves spacing per slot when H1 is off', () => {
     const settings = makeSpacingTestSettings('space')
-    settings.showLevelOneNumber = false
+    settings.numberingStart = 'h2'
     settings.levels[1].numberTitleSpacing = 'space'   // S1 → strict H2 uses this
     settings.levels[2].numberTitleSpacing = 'none'    // S2 → strict H3 uses this
     settings.levels[3].numberTitleSpacing = 'space'   // S3 → strict H4 uses this
@@ -888,7 +888,7 @@ describe('numberTitleSpacing in label generation', () => {
     levels[1].enabled = false
     levels[1].numberTitleSpacing = 'space'
     const settings: import('./heading-types').HeadingNumberingSettings = {
-      enabled: true, showLevelOneNumber: true, preset: 'custom', maxDepth: 6 as HeadingLevel, levels,
+      enabled: true, numberingStart: 'h1', preset: 'custom', maxDepth: 6 as HeadingLevel, levels,
     }
     const headings: HeadingDescriptor[] = [
       makeHeading('Disabled', 1 as HeadingLevel),
@@ -901,7 +901,7 @@ describe('numberTitleSpacing in label generation', () => {
     const levels = makeBlankLevels()
     delete levels[1].numberTitleSpacing
     const settings: import('./heading-types').HeadingNumberingSettings = {
-      enabled: true, showLevelOneNumber: true, preset: 'custom', maxDepth: 6 as HeadingLevel, levels,
+      enabled: true, numberingStart: 'h1', preset: 'custom', maxDepth: 6 as HeadingLevel, levels,
     }
     const headings: HeadingDescriptor[] = [
       makeHeading('H1', 1 as HeadingLevel),

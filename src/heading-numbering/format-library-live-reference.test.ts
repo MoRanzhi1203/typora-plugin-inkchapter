@@ -41,7 +41,7 @@ function makeFormat(id: string, version: number, token: string): CustomNumbering
     updatedAt: 1,
     version,
     basedOn: { type: 'blank' },
-    settings: { levels: makeLevels(token), showLevelOneNumber: true, enabled: true, maxDepth: 6 },
+    settings: { levels: makeLevels(token), numberingStart: 'h1', enabled: true, maxDepth: 6 },
   } as any
 }
 
@@ -56,8 +56,7 @@ function makeStore(opts?: {
 }): HeadingNumberingScopeStore {
   const globalDefault: any = {
     enabled: true,
-    headingStructureMode: 'loose',
-    showLevelOneNumber: true,
+    numberingStart: 'h1',
     preset: 'custom',
     maxDepth: 6,
     levels: makeLevels(opts?.globalToken ?? 'OLD'),
@@ -68,7 +67,7 @@ function makeStore(opts?: {
   for (const [k, v] of Object.entries(opts?.overrides ?? {})) {
     documentOverrides[k] = {
       updatedAt: 1,
-      settings: { enabled: true, headingStructureMode: 'loose', showLevelOneNumber: true, preset: 'custom', maxDepth: 6, levels: makeLevels(v.token ?? 'OLD') },
+      settings: { enabled: true, numberingStart: 'h1', preset: 'custom', maxDepth: 6, levels: makeLevels(v.token ?? 'OLD') },
       formatSource: v.source,
     }
   }

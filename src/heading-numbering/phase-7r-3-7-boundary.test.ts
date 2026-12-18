@@ -30,17 +30,16 @@ function hd(key: string, level: 1 | 2 | 3 | 4 | 5 | 6, text = key): HeadingDescr
   return { key, level, text }
 }
 
-function settings(mode: 'strict' | 'loose'): HeadingNumberingSettings {
+function settings(mode: 'h2' | 'h1'): HeadingNumberingSettings {
   return {
     ...base,
     levels: getPresetLevels('decimal-hierarchical'),
     customDefinition: getPresetLevels('decimal-hierarchical'),
-    headingStructureMode: mode,
-    showLevelOneNumber: mode === 'loose',
+    numberingStart: mode,
   }
 }
 
-function snap(headings: HeadingDescriptor[], mode: 'strict' | 'loose', documentKey = 'doc.md'): HeadingNumberingSnapshot {
+function snap(headings: HeadingDescriptor[], mode: 'h2' | 'h1', documentKey = 'doc.md'): HeadingNumberingSnapshot {
   return buildHeadingNumberingSnapshotForRevision(headings, settings(mode), undefined, undefined, 1, documentKey)
 }
 
@@ -56,8 +55,8 @@ const captionObj = (id: string, kind: 'figure' | 'table' | 'code', heading: stri
   stableIdentity: id,
   objectKind: kind,
   precedingHeadingStableIdentity: heading,
-  structureMode: 'strict',
-  strictBoundaryIdentity: boundary,
+  numberingStart: 'h2',
+  titleBoundaryIdentity: boundary,
   structuralChapterIdentity: chapter,
   structuralSectionIdentity: section,
   chapterOrdinal,
@@ -66,7 +65,7 @@ const captionObj = (id: string, kind: 'figure' | 'table' | 'code', heading: stri
 
 describe('HB — strict H1 heading boundary', () => {
   it('HB-1: H2 chapter ordinal restarts at 1 after every H1 (semantic)', () => {
-    const s = snap([hd('tA', 1, 'Boundary A'), hd('A1', 2), hd('A2', 2), hd('tB', 1, 'Boundary B'), hd('B1', 2)], 'strict')
+    const s = snap([hd('tA', 1, 'Boundary A'), hd('A1', 2), hd('A2', 2), hd('tB', 1, 'Boundary B'), hd('B1', 2)], 'h2')
     const chapter = s.semantic.map(x => x.chapterOrdinal)
     expect(chapter).toEqual([null, 1, 2, null, 1])
     // H2 after Boundary B restarts at 1 — never inherits Boundary A's counter.
@@ -74,10 +73,10 @@ describe('HB — strict H1 heading boundary', () => {
   })
 
   it('HB-2: physical H2 visible labels restart at 一、 after every H1', () => {
-    const s = snap([hd('tA', 1, 'Boundary A'), hd('A1', 2), hd('A2', 2), hd('tB', 1, 'Boundary B'), hd('B1', 2)], 'strict')
+    const s = snap([hd('tA', 1, 'Boundary A'), hd('A1', 2), hd('A2', 2), hd('tB', 1, 'Boundary B'), hd('B1', 2)], 'h2')
     const physical = computeHeadingNumbering(
       [hd('tA', 1, 'Boundary A'), hd('A1', 2), hd('A2', 2), hd('tB', 1, 'Boundary B'), hd('B1', 2)],
-      settings('strict'),
+      settings('h2'),
     )
     // H1s are unnumbered; H2 labels: A1=1, A2=2, B1=1 (boundary-local).
     expect(physical[0].label).toBe('')
@@ -90,7 +89,7 @@ describe('HB — strict H1 heading boundary', () => {
   })
 
   it('HB-3: heading after H1 never inherits the previous boundary chapter ancestry', () => {
-    const s = snap([hd('tA', 1), hd('A1', 2), hd('A1-1', 3), hd('tB', 1), hd('Bsec', 3)], 'strict')
+    const s = snap([hd('tA', 1), hd('A1', 2), hd('A1-1', 3), hd('tB', 1), hd('Bsec', 3)], 'h2')
     const a1 = s.semantic[1]
     const a11 = s.semantic[2]
     const bsec = s.semantic[4]
@@ -102,19 +101,19 @@ describe('HB — strict H1 heading boundary', () => {
     expect(bsec.structuralChapterIdentity).toBeNull()
     expect(bsec.structuralSectionIdentity).toBeNull()
     expect(bsec.chapterOrdinal).toBeNull()
-    expect(bsec.strictBoundaryIdentity).toBe('tB')
-    expect(bsec.strictBoundaryIdentity).not.toBe(a1.strictBoundaryIdentity)
+    expect(bsec.titleBoundaryIdentity).toBe('tB')
+    expect(bsec.titleBoundaryIdentity).not.toBe(a1.titleBoundaryIdentity)
   })
 
-  it('HB-4: strictBoundaryIdentity equals nearest preceding H1 stableIdentity', () => {
-    const s = snap([hd('tA', 1), hd('A1', 2), hd('A1-1', 3), hd('tB', 1), hd('B1', 2), hd('B1-1', 3)], 'strict')
-    expect(s.semantic.map(x => x.strictBoundaryIdentity)).toEqual(['tA', 'tA', 'tA', 'tB', 'tB', 'tB'])
-    expect(s.semantic.map(x => x.strictBoundaryOrdinal)).toEqual([1, 1, 1, 2, 2, 2])
+  it('HB-4: titleBoundaryIdentity equals nearest preceding H1 stableIdentity', () => {
+    const s = snap([hd('tA', 1), hd('A1', 2), hd('A1-1', 3), hd('tB', 1), hd('B1', 2), hd('B1-1', 3)], 'h2')
+    expect(s.semantic.map(x => x.titleBoundaryIdentity)).toEqual(['tA', 'tA', 'tA', 'tB', 'tB', 'tB'])
+    expect(s.semantic.map(x => x.titleBoundaryOrdinal)).toEqual([1, 1, 1, 2, 2, 2])
   })
 
-  it('HB-5: loose mode keeps strictBoundaryIdentity=null and unchanged ordinals', () => {
-    const s = snap([hd('c1', 1), hd('s1', 2), hd('c2', 1), hd('s2', 3)], 'loose')
-    expect(s.semantic.map(x => x.strictBoundaryIdentity)).toEqual([null, null, null, null])
+  it('HB-5: loose mode keeps titleBoundaryIdentity=null and unchanged ordinals', () => {
+    const s = snap([hd('c1', 1), hd('s1', 2), hd('c2', 1), hd('s2', 3)], 'h1')
+    expect(s.semantic.map(x => x.titleBoundaryIdentity)).toEqual([null, null, null, null])
     expect(s.semantic.map(x => x.chapterOrdinal)).toEqual([1, 1, 2, 2])
   })
 })
@@ -123,7 +122,7 @@ describe('ZERO — strict missing-level display (no zero-fill / no gap compressi
   it('ZERO-1: H1/H2/H4 never renders 1.0.1 — H4 label suppressed', () => {
     const physical = computeHeadingNumbering(
       [hd('t', 1), hd('c', 2), hd('x', 4)],
-      settings('strict'),
+      settings('h2'),
     )
     expect(physical[0].label).toBe('')
     expect(physical[1].label).toBe('1')
@@ -133,7 +132,7 @@ describe('ZERO — strict missing-level display (no zero-fill / no gap compressi
   it('ZERO-2: H1/H3 never renders 0.1 / 1.0 — H3 label suppressed', () => {
     const physical = computeHeadingNumbering(
       [hd('t', 1), hd('s', 3)],
-      settings('strict'),
+      settings('h2'),
     )
     expect(physical[0].label).toBe('')
     expect(physical[1].label).toBe('') // no fabricated 0.1 / 1.0
@@ -142,7 +141,7 @@ describe('ZERO — strict missing-level display (no zero-fill / no gap compressi
   it('ZERO-3: loose mode keeps its own (pre-existing) physical display — strict suppression never applies', () => {
     const physical = computeHeadingNumbering(
       [hd('c', 1), hd('s', 3)],
-      settings('loose'),
+      settings('h1'),
     )
     expect(physical[0].label).toBe('1')
     // Loose physical display is unchanged by Phase 7R.3.7 (strict-only policy):
@@ -156,8 +155,8 @@ describe('OBJ-BND — shared boundary scope for Figure/Table/Formula/Code', () =
     return {
       chapterOrdinal: c,
       sectionOrdinal: s,
-      mode: 'strict',
-      strictBoundaryIdentity: boundary,
+      mode: 'h2',
+      titleBoundaryIdentity: boundary,
       structuralChapterIdentity: chapter,
       structuralSectionIdentity: section,
     }
@@ -173,7 +172,7 @@ describe('OBJ-BND — shared boundary scope for Figure/Table/Formula/Code', () =
       captionObj('T1', 'table', heading, boundary, chapter, null, 1, null),
       captionObj('C1', 'code', heading, boundary, chapter, null, 1, null),
     ]
-    const s = snap([hd('tA', 1), hd('A1', 2), hd('tB', 1), hd('B1', 2)], 'strict')
+    const s = snap([hd('tA', 1), hd('A1', 2), hd('tB', 1), hd('B1', 2)], 'h2')
     const states = computeProductionDesiredCaptionStates(s, objects, cfgAll('chapter-dash'))
     // Boundary A / Chapter 1 → 1-1 / 1-2 for figures; 1-1 for table/code.
     const byKind = Object.fromEntries(states.map(x => [`${x.objectKind}@${x.ordinal}`, x.rawNumber]))
@@ -189,7 +188,7 @@ describe('OBJ-BND — shared boundary scope for Figure/Table/Formula/Code', () =
   })
 
   it('OBJ-BND-2: same visible 1.1-1 in two boundaries but scopeKey differs', () => {
-    const s = snap([hd('tA', 1), hd('A1', 2), hd('A1-1', 3), hd('tB', 1), hd('B1', 2), hd('B1-1', 3)], 'strict')
+    const s = snap([hd('tA', 1), hd('A1', 2), hd('A1-1', 3), hd('tB', 1), hd('B1', 2), hd('B1-1', 3)], 'h2')
     const aObj = [captionObj('Fa', 'figure', 'A1-1', 'tA', 'A1', 'A1-1', 1, 1)]
     const bObj = [captionObj('Fb', 'figure', 'B1-1', 'tB', 'B1', 'B1-1', 1, 1)]
     const a = computeProductionDesiredCaptionStates(s, aObj, cfgAll('section-dash'))[0]
@@ -200,7 +199,7 @@ describe('OBJ-BND — shared boundary scope for Figure/Table/Formula/Code', () =
   })
 
   it('OBJ-BND-3: strict GLOBAL is boundary-local (A:1,2 / B:1)', () => {
-    const s = snap([hd('tA', 1), hd('tB', 1)], 'strict')
+    const s = snap([hd('tA', 1), hd('tB', 1)], 'h2')
     const aObjs = [
       captionObj('A1', 'figure', 'tA', 'tA', null, null, null, null),
       captionObj('A2', 'figure', 'tA', 'tA', null, null, null, null),
@@ -215,7 +214,7 @@ describe('OBJ-BND — shared boundary scope for Figure/Table/Formula/Code', () =
   })
 
   it('OBJ-BND-4: H1 A/H2 A1 then H1 B/H3 BSection — object is GLOBAL in B (1), never inherited 1.1-1', () => {
-    const s = snap([hd('tA', 1), hd('A1', 2), hd('tB', 1), hd('Bsec', 3)], 'strict')
+    const s = snap([hd('tA', 1), hd('A1', 2), hd('tB', 1), hd('Bsec', 3)], 'h2')
     const bObj = [captionObj('Fb', 'figure', 'Bsec', 'tB', null, null, null, null)]
     const b = computeProductionDesiredCaptionStates(s, bObj, cfgAll('section-dash'))
     expect(b[0].effectiveScope).toBe('global')
@@ -224,7 +223,7 @@ describe('OBJ-BND — shared boundary scope for Figure/Table/Formula/Code', () =
   })
 
   it('OBJ-BND-5: formula planner uses the same boundary-aware scope key', () => {
-    const s = snap([hd('tA', 1), hd('A1', 2), hd('A1-1', 3), hd('tB', 1), hd('B1', 2), hd('B1-1', 3)], 'strict')
+    const s = snap([hd('tA', 1), hd('A1', 2), hd('A1-1', 3), hd('tB', 1), hd('B1', 2), hd('B1-1', 3)], 'h2')
     const fa = formulaContext('tA', 'A1', 'A1-1', 1, 1)
     const fb = formulaContext('tB', 'B1', 'B1-1', 1, 1)
     const cfgFormula: ObjectNumberingConfig = {
@@ -238,15 +237,15 @@ describe('OBJ-BND — shared boundary scope for Figure/Table/Formula/Code', () =
     expect(plannedA[0].rawNumber).toBe('1.1-1')
     expect(plannedB[0].rawNumber).toBe('1.1-1')
     // The planner exposes the boundary provenance that feeds the projection signature.
-    expect(plannedA[0].strictBoundaryIdentity).toBe('tA')
-    expect(plannedB[0].strictBoundaryIdentity).toBe('tB')
+    expect(plannedA[0].titleBoundaryIdentity).toBe('tA')
+    expect(plannedB[0].titleBoundaryIdentity).toBe('tB')
   })
 })
 
 describe('SCOPE-ID — scope identity + formula signature', () => {
   it('SCOPE-ID-1: two boundaries with chapter=1/section=1 → different scope identities', () => {
     const idA: ObjectSemanticScopeIdentity = {
-      mode: 'strict',
+      mode: 'h2',
       boundaryIdentity: 'tA',
       effectiveScope: 'section',
       structuralChapterIdentity: 'A1',
@@ -255,7 +254,7 @@ describe('SCOPE-ID — scope identity + formula signature', () => {
       sectionOrdinal: 1,
     }
     const idB: ObjectSemanticScopeIdentity = {
-      mode: 'strict',
+      mode: 'h2',
       boundaryIdentity: 'tB',
       effectiveScope: 'section',
       structuralChapterIdentity: 'B1',
@@ -282,12 +281,12 @@ describe('SCOPE-ID — scope identity + formula signature', () => {
       formulaRuntimeKey: 'formula:1',
       authority: 'inkchapter-native-transient',
       formulaMode: 'inkchapter',
-      strictBoundaryIdentity: 'tA',
+      titleBoundaryIdentity: 'tA',
       structuralChapterIdentity: 'A1',
       structuralSectionIdentity: null,
       effectiveScope: 'chapter',
     }
-    const planB: FormulaNativeRenderPlan = { ...planA, formulaRuntimeKey: 'formula:2', strictBoundaryIdentity: 'tB', structuralChapterIdentity: 'B1' }
+    const planB: FormulaNativeRenderPlan = { ...planA, formulaRuntimeKey: 'formula:2', titleBoundaryIdentity: 'tB', structuralChapterIdentity: 'B1' }
     controller.setPlan(hostA, planA)
     controller.setPlan(hostB, planB)
     expect(controller.currentSignatureHash(hostA)).not.toBe(controller.currentSignatureHash(hostB))
@@ -321,7 +320,7 @@ describe('COMMIT-ADOPT — formula durable commit adoption', () => {
       formulaRuntimeKey: 'formula:1',
       authority: 'inkchapter-native-transient',
       formulaMode: 'inkchapter',
-      strictBoundaryIdentity: 'tA',
+      titleBoundaryIdentity: 'tA',
       structuralChapterIdentity: 'A1',
       structuralSectionIdentity: null,
       effectiveScope: 'chapter',
@@ -371,7 +370,7 @@ describe('LINEAGE — formula transition lineage across boundary change', () => 
       formulaRuntimeKey: runtimeKey,
       authority: 'inkchapter-native-transient',
       formulaMode: 'inkchapter',
-      strictBoundaryIdentity: boundary,
+      titleBoundaryIdentity: boundary,
       structuralChapterIdentity: chapter,
       structuralSectionIdentity: null,
       effectiveScope: 'chapter',
@@ -387,7 +386,7 @@ describe('LINEAGE — formula transition lineage across boundary change', () => 
     // lineage: previous activation + previous signature carried (non-null)
     expect(transition.transition!.previousActivationId).toBe(actA.activationId)
     expect(transition.transition!.previousSignatureHash).toBe(actA.signatureHash)
-    expect(transition.transition!.strictBoundaryIdentity).toBe('tB')
+    expect(transition.transition!.titleBoundaryIdentity).toBe('tB')
   })
 
   it('LINEAGE-2: only the FIRST activation may have null previous lineage', () => {
@@ -403,7 +402,7 @@ describe('LINEAGE — formula transition lineage across boundary change', () => 
       formulaRuntimeKey: 'formula:1',
       authority: 'inkchapter-native-transient',
       formulaMode: 'inkchapter',
-      strictBoundaryIdentity: 'tA',
+      titleBoundaryIdentity: 'tA',
       structuralChapterIdentity: 'A1',
       structuralSectionIdentity: null,
       effectiveScope: 'chapter',

@@ -66,7 +66,7 @@ function fakeContext(): DocumentUtilitiesContext {
       getActiveFilePath: () => '/vault/r9.md',
       getDocumentKey: () => 'doc:r9',
       getMarkdown: () => '',
-      isStrictMode: () => true,
+      getHeadingChecks: () => ({ enabled: true, elevateHeadingIssues: true, requireTitle: true }),
       vaultRoot: '/vault',
       getCanonicalDuplicateIdentities: () => [],
       getCaptionDuplicateNames: () => [],
@@ -82,7 +82,7 @@ function hostOf(): Internals {
 
 function diagnosticsOf(markdown: string): DocumentDiagnosticsSnapshot['diagnostics'] {
   const input: DocumentDiagnosticsInput = {
-    documentKey: 'doc:r9', markdown, strictMode: true, vaultRoot: '/vault',
+    documentKey: 'doc:r9', markdown, elevateHeadingIssues: true, vaultRoot: '/vault',
     headings: [], figures: [], tables: [], codes: [], formulas: [], links: [],
     canonicalDuplicateIdentities: [], captionDuplicateNames: [], h1Facts: null,
   }

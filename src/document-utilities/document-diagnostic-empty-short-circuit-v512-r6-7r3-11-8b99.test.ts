@@ -50,7 +50,7 @@ function inputOf(markdown: string | null, overrides: Partial<DocumentDiagnostics
   return {
     documentKey: 'doc:r6',
     markdown,
-    strictMode: true,
+    elevateHeadingIssues: true, requireTitle: true,
     vaultRoot: 'D:/vault',
     headings: [],
     h1Facts: [],
@@ -345,7 +345,7 @@ function makeCtx(model: Model): DocumentUtilitiesContext {
       getActiveFilePath: () => model.file,
       getDocumentKey: () => model.key,
       getMarkdown: () => model.markdown,
-      isStrictMode: () => true,
+      getHeadingChecks: () => ({ enabled: true, elevateHeadingIssues: true, requireTitle: true }),
       vaultRoot: '/root',
       getCanonicalDuplicateIdentities: () => [],
       getCaptionDuplicateNames: () => [],

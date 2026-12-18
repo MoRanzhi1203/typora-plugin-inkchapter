@@ -41,7 +41,7 @@ function h1Authority(): DiagnosticCanonicalHeadingAuthorityResult {
 describe('EOF-NEWLINE — standard file-level newline policy (mutually exclusive)', () => {
   function inputOf(markdown: string | null): DocumentDiagnosticsInput {
     return {
-      documentKey: 'doc', markdown, strictMode: true, vaultRoot: '/vault',
+      documentKey: 'doc', markdown, elevateHeadingIssues: true, vaultRoot: '/vault',
       headings: [], figures: [], tables: [], codes: [], formulas: [], links: [],
       canonicalDuplicateIdentities: [], captionDuplicateNames: [],
     }
@@ -199,7 +199,7 @@ describe('RESOURCE — document-dir base authority (filesystem truth)', () => {
         getActiveFilePath: () => doc,
         getDocumentKey: () => 'phase7',
         getMarkdown: () => '# H1\n\n![boundary](assets/phase7-strict-h1-boundary/boundary-a-figure.png)\n\n',
-        isStrictMode: () => true,
+        getHeadingChecks: () => ({ enabled: true, elevateHeadingIssues: true, requireTitle: true }),
         vaultRoot: path.join(tmp, 'vault'),
         getCanonicalDuplicateIdentities: () => [],
         getCaptionDuplicateNames: () => [],

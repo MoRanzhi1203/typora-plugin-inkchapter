@@ -75,6 +75,9 @@ export const DEFAULT_UI_SETTINGS: InkChapterUiSettings = {
   ribbon: false,
   codeBlockPreviewLines: 10,
   codeBlockAutoExpandOnEdit: true,
+  diagnosticsEnabled: true,
+  requireTitle: false,
+  elevateHeadingIssues: true,
   diagnosticProfile: 'general',
   academicWidthPreset: 'standard',
   academicCustomWidthPx: 820,
@@ -110,6 +113,10 @@ export function resolveUiSettings(
       typeof raw?.codeBlockAutoExpandOnEdit === 'boolean'
         ? raw.codeBlockAutoExpandOnEdit
         : DEFAULT_UI_SETTINGS.codeBlockAutoExpandOnEdit,
+    diagnosticsEnabled: raw?.diagnosticsEnabled !== false,
+    requireTitle: raw?.requireTitle === true,
+    elevateHeadingIssues: raw?.elevateHeadingIssues !== false,
+    headingCheckOverrides: raw?.headingCheckOverrides,
     diagnosticProfile: raw?.diagnosticProfile === 'academic' || raw?.diagnosticProfile === 'lab-report'
       || raw?.diagnosticProfile === 'custom'
       ? raw.diagnosticProfile
@@ -132,20 +139,18 @@ export const DEFAULT_SETTINGS: InkChapterSettings = {
     globalDefault: {
       enabled: true,
       headingNumberingVisible: true,
-      headingStructureMode: 'strict',
-      showLevelOneNumber: false,
+      numberingStart: 'h2',
       preset: 'decimal-hierarchical',
       maxDepth: 6,
       levels: decimalLevels,
       headingLayouts: DEFAULT_LAYOUTS,
-      headingLayoutsByMode: {
-        loose: { h1: { ...DEFAULT_LAYOUT_CONFIG }, h2: { ...DEFAULT_LAYOUT_CONFIG }, h3: { ...DEFAULT_LAYOUT_CONFIG }, h4: { ...DEFAULT_LAYOUT_CONFIG }, h5: { ...DEFAULT_LAYOUT_CONFIG }, h6: { ...DEFAULT_LAYOUT_CONFIG } },
-        strict: { h1: { ...DEFAULT_LAYOUT_CONFIG }, h2: { ...DEFAULT_LAYOUT_CONFIG }, h3: { ...DEFAULT_LAYOUT_CONFIG }, h4: { ...DEFAULT_LAYOUT_CONFIG }, h5: { ...DEFAULT_LAYOUT_CONFIG }, h6: { ...DEFAULT_LAYOUT_CONFIG } },
+      headingLayoutsByStart: {
+        h1: { h1: { ...DEFAULT_LAYOUT_CONFIG }, h2: { ...DEFAULT_LAYOUT_CONFIG }, h3: { ...DEFAULT_LAYOUT_CONFIG }, h4: { ...DEFAULT_LAYOUT_CONFIG }, h5: { ...DEFAULT_LAYOUT_CONFIG }, h6: { ...DEFAULT_LAYOUT_CONFIG } },
+        h2: { h1: { ...DEFAULT_LAYOUT_CONFIG }, h2: { ...DEFAULT_LAYOUT_CONFIG }, h3: { ...DEFAULT_LAYOUT_CONFIG }, h4: { ...DEFAULT_LAYOUT_CONFIG }, h5: { ...DEFAULT_LAYOUT_CONFIG }, h6: { ...DEFAULT_LAYOUT_CONFIG } },
       },
       customDefinition: deepCloneSettings({
         enabled: true,
-        headingStructureMode: 'strict',
-        showLevelOneNumber: false,
+        numberingStart: 'h2',
         preset: 'decimal-hierarchical',
         maxDepth: 6,
         levels: decimalLevels,

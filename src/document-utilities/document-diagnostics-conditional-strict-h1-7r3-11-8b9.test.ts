@@ -22,7 +22,7 @@ function el(tag: string): HTMLElement {
 }
 
 interface ShapeCase {
-  strictMode?: boolean
+  elevateHeadingIssues?: boolean
   markdown: string
   headings?: DocumentDiagnosticsInput['headings']
   h1Facts?: DocumentDiagnosticsInput['h1Facts']
@@ -32,7 +32,7 @@ function compute(cfg: ShapeCase) {
   const input: DocumentDiagnosticsInput = {
     documentKey: 'doc:key',
     markdown: cfg.markdown,
-    strictMode: cfg.strictMode ?? true,
+    elevateHeadingIssues: false, requireTitle: cfg.elevateHeadingIssues ?? true,
     vaultRoot: '/vault',
     headings: cfg.headings ?? [],
     h1Facts: cfg.h1Facts ?? [],
@@ -57,7 +57,7 @@ function hasStrictCode(r: { diagnostics: Array<{ code: string }> }): boolean {
 
 describe('PLAIN-BODY-ONLY exemption — pure matrix', () => {
   it('PLAIN_BODY_EXEMPT: pure body + stored strict mode + no policy → NO strict error', () => {
-    const r = compute({ strictMode: true, markdown: '纯正文。\n第二段。\n' })
+    const r = compute({ elevateHeadingIssues: true, markdown: '纯正文。\n第二段。\n' })
     expect(hasStrictCode(r)).toBe(false)
     expect(r.diagnostics.some(d => d.code === 'STRICT_SINGLE_H1_NO_H1')).toBe(false)
   })
@@ -92,12 +92,12 @@ describe('PLAIN-BODY-ONLY exemption — pure matrix', () => {
 
   it('LOOSE isolation: loose + multi H1 or H2-only → no strict rules', () => {
     const multi = compute({
-      strictMode: false,
+      elevateHeadingIssues: false,
       markdown: '# A\n\n# B\n',
       headings: [h1('A'), h1('B')],
       h1Facts: [{ stableIdentity: 'a', element: el('h1') }, { stableIdentity: 'b', element: el('h1') }],
     })
-    const h2only = compute({ strictMode: false, markdown: '## 小节\n', headings: [h2('小节')], h1Facts: [] })
+    const h2only = compute({ elevateHeadingIssues: false, markdown: '## 小节\n', headings: [h2('小节')], h1Facts: [] })
     expect(hasStrictCode(multi)).toBe(false)
     expect(hasStrictCode(h2only)).toBe(false)
   })

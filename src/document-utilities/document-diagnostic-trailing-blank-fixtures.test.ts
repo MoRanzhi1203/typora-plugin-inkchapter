@@ -43,7 +43,7 @@ describe('原设计要求 B — 尾部多余空行 0/1/2/3 fixture', () => {
 
   it('SOURCE_REVISION_SYNC — 缺末尾换行的诊断记录携带 terminalNewlineCount（视觉层不得读 null）', () => {
     const input = {
-      documentKey: 'doc', markdown: '# T\n\n正文结束。', strictMode: true, vaultRoot: '/vault',
+      documentKey: 'doc', markdown: '# T\n\n正文结束。', elevateHeadingIssues: true, requireTitle: true, vaultRoot: '/vault',
       headings: [], figures: [], tables: [], codes: [], formulas: [], links: [],
       canonicalDuplicateIdentities: [], captionDuplicateNames: [], h1Facts: null,
     }
@@ -95,7 +95,7 @@ describe('原设计要求 B — 尾部多余空行 0/1/2/3 fixture', () => {
  */
 describe('ROOT_EOF_TEXT_SOURCE — EOF 事实读文本镜像，结构仍读结构化快照', () => {
   const base = {
-    documentKey: 'doc', strictMode: true, vaultRoot: '/vault',
+    documentKey: 'doc', elevateHeadingIssues: true, requireTitle: true, vaultRoot: '/vault',
     headings: [], figures: [], tables: [], codes: [], formulas: [], links: [],
     canonicalDuplicateIdentities: [], captionDuplicateNames: [], h1Facts: null,
   }

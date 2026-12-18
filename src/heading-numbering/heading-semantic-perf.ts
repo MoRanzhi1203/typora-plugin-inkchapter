@@ -24,9 +24,9 @@ export interface HeadingSemanticPerfCounters {
   /** Times semantic snapshot subscribers were notified (broadcast per changed commit). */
   semanticSubscriberNotifyCount: number
   /** STRICT-NUMBERING-BOUNDARY-SUMMARY records emitted. */
-  strictBoundarySummaryCount: number
+  titleBoundarySummaryCount: number
   /** Per-heading STRICT-NUMBERING-BOUNDARY detailed records emitted. */
-  strictBoundaryDetailedRecordCount: number
+  titleBoundaryDetailedRecordCount: number
   /** Caption full semantic reconcile executions. */
   captionSemanticReconcileCount: number
   /** Formula semantic plan builds. */
@@ -40,8 +40,8 @@ const zero: HeadingSemanticPerfCounters = {
   semanticRevisionAdvanceCount: 0,
   semanticNoopRevisionAdvanceCount: 0,
   semanticSubscriberNotifyCount: 0,
-  strictBoundarySummaryCount: 0,
-  strictBoundaryDetailedRecordCount: 0,
+  titleBoundarySummaryCount: 0,
+  titleBoundaryDetailedRecordCount: 0,
   captionSemanticReconcileCount: 0,
   formulaSemanticPlanBuildCount: 0,
 }
@@ -71,8 +71,8 @@ export function emitHeadingSemanticPerfSummary(documentKey: string | null): Head
     semanticRevisionAdvanceCount: c.semanticRevisionAdvanceCount,
     semanticNoopRevisionAdvanceCount: c.semanticNoopRevisionAdvanceCount,
     semanticSubscriberNotifyCount: c.semanticSubscriberNotifyCount,
-    strictBoundarySummaryCount: c.strictBoundarySummaryCount,
-    strictBoundaryDetailedRecordCount: c.strictBoundaryDetailedRecordCount,
+    titleBoundarySummaryCount: c.titleBoundarySummaryCount,
+    titleBoundaryDetailedRecordCount: c.titleBoundaryDetailedRecordCount,
     captionSemanticReconcileCount: c.captionSemanticReconcileCount,
     formulaSemanticPlanBuildCount: c.formulaSemanticPlanBuildCount,
     decision: 'REPORTED',

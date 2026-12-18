@@ -1,15 +1,14 @@
 import { HeadingOverrideStore } from '../heading-numbering/heading-override-store'
 import { clampMaxLevel, resolveEffectiveMaxLevel, type HeadingNumberingScopeStore } from '../heading-numbering/heading-types'
-import { sanitizeHeadingNumberingScopeStore, migrateHeadingNumberingToScopeStore, resolveEffectiveSettings, getDefaultHeadingNumberingSettings } from '../heading-numbering/heading-numbering-scope-store'
+import { sanitizeHeadingNumberingScopeStore, resolveEffectiveSettings, getDefaultHeadingNumberingSettings } from '../heading-numbering/heading-numbering-scope-store'
 import type { PackageHost } from './package-host'
 
 type Prefs = PackageHost['settings']
 export function readHeadingStore(prefs: Prefs): HeadingNumberingScopeStore {
-  const current = sanitizeHeadingNumberingScopeStore(prefs.get('headingNumberingScopes'))
+  const raw = prefs.get('headingNumberingScopes')
+  const current = sanitizeHeadingNumberingScopeStore(raw)
   if (current) return current
-  const legacy = prefs.get('headingNumbering')
-  if (legacy?.levels) return migrateHeadingNumberingToScopeStore({ headingNumbering: legacy }).store
-  return { schemaVersion: 1, globalDefault: getDefaultHeadingNumberingSettings(), documentOverrides: {},
+  return { schemaVersion: 1, globalDefault: { ...getDefaultHeadingNumberingSettings(), enabled: raw?.globalDefault?.enabled !== false, headingNumberingVisible: raw?.globalDefault?.headingNumberingVisible !== false, numberingStart: raw?.globalDefault?.numberingStart ?? 'h2' }, documentOverrides: {},
     globalParagraphLayout: { defaultIndent: 'flush', flushAfterDisplayMath: true, indentShortcutEnabled: true } }
 }
 

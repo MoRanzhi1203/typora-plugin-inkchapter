@@ -93,7 +93,7 @@ function inputOf(
   return {
     documentKey: 'doc:conflict',
     markdown,
-    strictMode: true,
+    elevateHeadingIssues: true, requireTitle: true,
     vaultRoot: '/vault',
     headings: facts,
     h1Facts: facts.filter(f => f.level === 1).map(f => ({ stableIdentity: f.stableIdentity, element: f.element, text: f.text })),
@@ -680,8 +680,7 @@ describe('Heading Auto-Number Conflict V1.2 §13 — numbering style key', () =>
   function settings(overrides: Record<string, unknown> = {}): HeadingNumberingSettings {
     return {
       enabled: true,
-      headingStructureMode: 'strict',
-      showLevelOneNumber: false,
+      numberingStart: 'h2',
       preset: 'decimal-hierarchical',
       maxDepth: 6,
       levels: getPresetLevels('decimal-hierarchical'),
@@ -692,8 +691,8 @@ describe('Heading Auto-Number Conflict V1.2 §13 — numbering style key', () =>
   it('§13 — the global enable toggle and the strict/loose switch NEVER move the style key', () => {
     const base = computeHeadingNumberingStyleKey(settings())
     expect(computeHeadingNumberingStyleKey(settings({ enabled: false }))).toBe(base)
-    expect(computeHeadingNumberingStyleKey(settings({ showLevelOneNumber: true }))).toBe(base)
-    expect(computeHeadingNumberingStyleKey(settings({ headingStructureMode: 'loose', showLevelOneNumber: true }))).toBe(base)
+    expect(computeHeadingNumberingStyleKey(settings({ numberingStart: 'h1' }))).toBe(base)
+    expect(computeHeadingNumberingStyleKey(settings({ numberingStart: 'h1',}))).toBe(base)
   })
 
   it('§13 — a REAL preset change moves the style key', () => {

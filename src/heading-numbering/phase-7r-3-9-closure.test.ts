@@ -56,11 +56,10 @@ function failureSig(t: string, count = 8): string {
   return buildCaptionFailureSignature(t, count, 'fp-reasons', 'fp-identities')
 }
 
-function settings(mode: 'strict' | 'loose' = 'strict'): HeadingNumberingSettings {
+function settings(mode: 'h2' | 'h1' = 'h2'): HeadingNumberingSettings {
   return {
     enabled: true,
-    headingStructureMode: mode,
-    showLevelOneNumber: mode === 'loose',
+    numberingStart: mode,
     preset: 'decimal-hierarchical',
     maxDepth: 6,
     levels: getPresetLevels('decimal-hierarchical'),
@@ -77,8 +76,8 @@ function semanticState(key: string, physicalLevel: 1 | 2 | 3 | 4 | 5 | 6): Seman
     structuralParentIdentity: null,
     structuralChapterIdentity: null,
     structuralSectionIdentity: null,
-    strictBoundaryIdentity: null,
-    strictBoundaryOrdinal: null,
+    titleBoundaryIdentity: null,
+    titleBoundaryOrdinal: null,
     ordinalByDepth: [],
     displayCountedPath: [],
     logicalOrdinal: null,

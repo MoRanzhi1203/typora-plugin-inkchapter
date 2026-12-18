@@ -45,7 +45,7 @@ function inputOf(markdown: string): DocumentDiagnosticsInput {
   return {
     documentKey: DOC_KEY,
     markdown,
-    strictMode: false,
+    elevateHeadingIssues: false,
     vaultRoot: 'D:/vault',
     headings: [],
     figures: [],

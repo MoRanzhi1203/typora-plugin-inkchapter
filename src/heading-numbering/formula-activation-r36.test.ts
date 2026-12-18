@@ -44,8 +44,8 @@ function semanticState(overrides: Partial<SemanticHeadingNumberState> = {}): Sem
     structuralParentIdentity: null,
     structuralChapterIdentity: 'h1',
     structuralSectionIdentity: null,
-    strictBoundaryIdentity: 'boundary-a',
-    strictBoundaryOrdinal: 1,
+    titleBoundaryIdentity: 'boundary-a',
+    titleBoundaryOrdinal: 1,
     logicalOrdinal: null,
     chapterOrdinal: 1,
     sectionOrdinal: null,
@@ -243,7 +243,7 @@ describe('Phase 7R.3.6 explicit resolution + candidate coherence — COHERENCE t
     expect(ctx).toEqual({
       chapterOrdinal: null,
       sectionOrdinal: null,
-      strictBoundaryIdentity: null,
+      titleBoundaryIdentity: null,
       structuralChapterIdentity: null,
       structuralSectionIdentity: null,
     })

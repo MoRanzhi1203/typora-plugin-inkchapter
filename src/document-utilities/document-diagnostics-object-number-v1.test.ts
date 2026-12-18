@@ -15,8 +15,7 @@ import type { FixContext } from './document-diagnostic-fix-v1'
 function headingSettings(): HeadingNumberingSettings {
   return {
     enabled: true,
-    headingStructureMode: 'strict',
-    showLevelOneNumber: false,
+    numberingStart: 'h2',
     preset: 'decimal-hierarchical',
     maxDepth: 6,
     levels: getPresetLevels('decimal-hierarchical'),

@@ -43,18 +43,18 @@ describe('V5.14-R5 §4 — the strict H1 / heading inline phrases', () => {
     const presentation = buildDiagnosticPresentation({
       code: 'STRICT_FIRST_H1_LEADING_PARAGRAPH',
       severity: 'error',
-      message: '⚠ 严格模式结构错误：文档必须以一级标题开始\nH1 前存在正文内容',
+      message: '⚠ 标题结构错误：文档必须以一级标题开始\nH1 前存在正文内容',
     })
     expect(presentation.inlineHint).toBe('H1 前有正文')
     expect(presentation.inlineHintSource).toBe('MAPPED')
     // §7 — never the severity glyph, never the classification sentence
     expect(inlineHintHasSeverityPrefix(presentation.inlineHint)).toBe(false)
     expect(inlineHintHasSeverityEmoji(presentation.inlineHint)).toBe(false)
-    expect(presentation.inlineHint).not.toContain('严格模式结构错误')
+    expect(presentation.inlineHint).not.toContain('标题结构错误')
     expect(presentation.inlineHint).not.toContain('文档必须')
     // §8 — the Drawer keeps the FULL explanation
     expect(presentation.drawerTitle).toBe('H1 前存在正文')
-    expect(presentation.drawerDetail).toContain('严格模式结构错误')
+    expect(presentation.drawerDetail).toContain('标题结构错误')
     expect(presentation.drawerDetail).toContain('H1 前存在正文内容')
     expect(presentation.drawerDetail).not.toContain('\n')
   })
@@ -138,7 +138,7 @@ describe('V5.14-R5 §17/§21 — fallback + text safety', () => {
   })
 
   it('the FULL strict message is explicitly rejected as an inline hint', () => {
-    const full = '⚠ 严格模式结构错误：文档必须以一级标题开始\nH1 前存在正文内容'
+    const full = '⚠ 标题结构错误：文档必须以一级标题开始\nH1 前存在正文内容'
     expect(inlineHintIsSafe(full)).toBe(false)
     expect(inlineHintHasSeverityPrefix(full)).toBe(true)
     expect(inlineHintHasSeverityEmoji(full)).toBe(true)
@@ -150,7 +150,7 @@ describe('V5.14-R5 §17/§21 — fallback + text safety', () => {
 describe('V5.14-R5 §9/§10 — the chip width budget', () => {
   it('is intrinsic to the SHORT text and clamped only as a fallback', () => {
     const short = computeInlineChipWidthPx('H1 前有正文')
-    const longMessage = computeInlineChipWidthPx('⚠ 严格模式结构错误：文档必须以一级标题开始 H1 前存在正文内容')
+    const longMessage = computeInlineChipWidthPx('⚠ 标题结构错误：文档必须以一级标题开始 H1 前存在正文内容')
     expect(short).toBeLessThan(longMessage)
     // 3 latin/space advances (7px) + 4 CJK advances (13px) + 2 × 7px padding
     expect(short).toBe(3 * 7 + 4 * 13 + 14)
@@ -234,7 +234,7 @@ function fakeContext(): DocumentUtilitiesContext {
       getActiveFilePath: () => '/vault/doc.md',
       getDocumentKey: () => 'doc:key',
       getMarkdown: () => '# t',
-      isStrictMode: () => true,
+      getHeadingChecks: () => ({ enabled: true, elevateHeadingIssues: true, requireTitle: true }),
       vaultRoot: '/vault',
       getCanonicalDuplicateIdentities: () => [],
       getCaptionDuplicateNames: () => [],
@@ -355,11 +355,11 @@ describe('V5.14-R5 §3/§7/§12/§18 — the in-body chip (host wiring)', () => 
     const w = makeWorld(1)
     host = w.h
     inject(host, [diagFor('E1', 'H-A', 'error', 'STRICT_FIRST_H1_LEADING_PARAGRAPH',
-      '⚠ 严格模式结构错误：文档必须以一级标题开始\nH1 前存在正文内容')])
+      '⚠ 标题结构错误：文档必须以一级标题开始\nH1 前存在正文内容')])
     api().renderHeadingDiagnosticMarkers()
     expect(chipText()).toBe('H1 前有正文')
     expect(chipText()).not.toContain('⚠')
-    expect(chipText()).not.toContain('严格模式结构错误')
+    expect(chipText()).not.toContain('标题结构错误')
     expect(chipText()).not.toContain('\n')
     // V5.14-R8 §4.4 — max-width is the BOUNDED placement width (never larger than
     // the 168px clamp); with plenty of room it equals the short hint's intrinsic width.
@@ -385,7 +385,7 @@ describe('V5.14-R5 §3/§7/§12/§18 — the in-body chip (host wiring)', () => 
     const w = makeWorld(1)
     host = w.h
     inject(host, [diagFor('E1', 'H-A', 'error', 'STRICT_FIRST_H1_LEADING_PARAGRAPH',
-      '⚠ 严格模式结构错误：文档必须以一级标题开始\nH1 前存在正文内容')])
+      '⚠ 标题结构错误：文档必须以一级标题开始\nH1 前存在正文内容')])
     api().renderHeadingDiagnosticMarkers()
     const { fields: audit, raw } = readInlineAudits().pop()!
     expect(audit.diagnosticCode).toBe('STRICT_FIRST_H1_LEADING_PARAGRAPH')
@@ -446,7 +446,7 @@ describe('V5.14-R5 §3/§7/§12/§18 — the in-body chip (host wiring)', () => 
     // a NARROW visible editor (as if the Drawer inset shrank the content column)
     stubRect(write, () => ({ left: 0, top: 0, right: 500, bottom: 3000 }))
     inject(host, [diagFor('E1', 'H-A', 'error', 'STRICT_FIRST_H1_LEADING_PARAGRAPH',
-      '⚠ 严格模式结构错误：文档必须以一级标题开始\nH1 前存在正文内容')])
+      '⚠ 标题结构错误：文档必须以一级标题开始\nH1 前存在正文内容')])
     api().renderHeadingDiagnosticMarkers()
     const chip = document.querySelector('.inkchapter-heading-diagnostic-reason') as HTMLElement
     const left = Number.parseFloat(chip.style.left)
@@ -463,7 +463,7 @@ describe('V5.14-R5 §3/§7/§12/§18 — the in-body chip (host wiring)', () => 
     const write = document.getElementById('write')!
     stubRect(write, () => ({ left: 0, top: 0, right: 480, bottom: 3000 }))
     inject(host, [diagFor('E1', 'H-A', 'error', 'STRICT_FIRST_H1_LEADING_PARAGRAPH',
-      '⚠ 严格模式结构错误：文档必须以一级标题开始\nH1 前存在正文内容')])
+      '⚠ 标题结构错误：文档必须以一级标题开始\nH1 前存在正文内容')])
     api().renderHeadingDiagnosticMarkers()
     const chip = document.querySelector('.inkchapter-heading-diagnostic-reason') as HTMLElement
     expect(Number.parseFloat(chip.style.left)).toBe(100) // the title's left, never 0
@@ -474,7 +474,7 @@ describe('V5.14-R5 §3/§7/§12/§18 — the in-body chip (host wiring)', () => 
     const w = makeWorld(1)
     host = w.h
     inject(host, [diagFor('E1', 'H-A', 'error', 'STRICT_FIRST_H1_LEADING_PARAGRAPH',
-      '⚠ 严格模式结构错误：文档必须以一级标题开始\nH1 前存在正文内容')])
+      '⚠ 标题结构错误：文档必须以一级标题开始\nH1 前存在正文内容')])
     const h = host as unknown as { renderDrawer(): void }
     h.renderDrawer()
     const item = document.querySelector('.inkchapter-doc-drawer__item') as HTMLElement | null
@@ -484,7 +484,7 @@ describe('V5.14-R5 §3/§7/§12/§18 — the in-body chip (host wiring)', () => 
     // the FULL explanation is still present
     const detail = item!.querySelector('.inkchapter-doc-drawer__item-detail')
     expect(detail).not.toBeNull()
-    expect(detail!.textContent).toContain('严格模式结构错误')
+    expect(detail!.textContent).toContain('标题结构错误')
     expect(detail!.textContent).toContain('H1 前存在正文内容')
     expect((detail!.textContent ?? '').length).toBeGreaterThan(10)
   })
@@ -495,7 +495,7 @@ describe('V5.14-R5 §3/§7/§12/§18 — the in-body chip (host wiring)', () => 
     const published: Array<Record<string, unknown>> = []
     ;(host as unknown as { opts: { providers: Record<string, unknown> } }).opts.providers.publishOutlineHeadingDiagnostics =
       (targets: Array<Record<string, unknown>>) => { published.push(...targets) }
-    inject(host, [diagFor('E1', 'H-A', 'error', 'STRICT_FIRST_H1_LEADING_PARAGRAPH', '⚠ 严格模式结构错误：文档必须以一级标题开始\nH1 前存在正文内容')])
+    inject(host, [diagFor('E1', 'H-A', 'error', 'STRICT_FIRST_H1_LEADING_PARAGRAPH', '⚠ 标题结构错误：文档必须以一级标题开始\nH1 前存在正文内容')])
     api().renderHeadingDiagnosticMarkers()
     expect(published.length).toBeGreaterThan(0)
     for (const t of published) {

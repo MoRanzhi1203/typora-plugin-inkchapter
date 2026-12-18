@@ -262,7 +262,6 @@ export class DocumentDiagnosticsAuthority {
     this.conflictBaselineEstablished = false
     this.conflictEvidenceStates.clear()
     this.conflictCoverageTransactions.clear()
-    this.lastSeverityModeByDocument.clear()
     this.lastFigureStructureResults = []
     this.degradedRetryCount = 0
     if (this.retry !== undefined) clearTimeout(this.retry)
@@ -384,6 +383,13 @@ export class DocumentDiagnosticsAuthority {
   /** Recompute from current authorities. Event-driven only. */
   recompute(reason: string = 'AUTO'): void {
     if (this.disposed) return
+    if (this.ctx.authority.getHeadingChecks?.().enabled === false) {
+      if (this.snapshot || this.retry !== undefined) {
+        this.invalidate()
+        this.notify()
+      }
+      return
+    }
     withinDiagnosticScan(() => this.recomputeCurrent(reason))
   }
 
@@ -440,8 +446,6 @@ export class DocumentDiagnosticsAuthority {
         ? 'VERIFIED'
         : (input.structuralVerified === false ? 'DEGRADED' : 'UNVERIFIED_LEGACY'),
     })
-    // Phase 7R.3.11.8B.4 — severity transition log (strict/loose switch only).
-    this.emitHeadingSeverityTransition(input.documentKey, input.strictMode)
     const computed = computeDocumentDiagnostics(input)
     // Phase G §8 — merge the DOM-side caption-integrity diagnostics (when a
     // producer is wired) into the SAME snapshot the Drawer / location contract
@@ -476,11 +480,6 @@ export class DocumentDiagnosticsAuthority {
       this.emitHeadingGapInputIfAny(structural.headings, input.documentKey)
     }
     this.revision++
-    // Phase 7R.3.11.8B.7.1 — mode provenance: the snapshot records the
-    // effective heading structure mode + transition revision it was computed
-    // with. CONTENT UNCHANGED + MODE CHANGED = NEW AUTHORITATIVE SNAPSHOT.
-    const effectiveMode: 'strict' | 'loose' = input.strictMode ? 'strict' : 'loose'
-    const effectiveModeRevision = this.ctx.authority.getEffectiveHeadingModeRevision?.() ?? 0
     const nextSnapshot: DocumentDiagnosticsSnapshot = {
       documentKey: input.documentKey,
       revision: this.revision,
@@ -490,29 +489,24 @@ export class DocumentDiagnosticsAuthority {
       errorCount: merged.errorCount,
       warningCount: merged.warningCount,
       infoCount: merged.infoCount,
-      effectiveMode,
-      effectiveModeRevision,
       ...(input.structuralVerified === undefined ? {} : { structuralVerified: input.structuralVerified }),
       ...(input.statusVerified === undefined ? {} : { statusVerified: input.statusVerified }),
     }
-    // Phase 7R.3.11.8B.7.1 — the semantic fingerprint MUST include the mode
-    // provenance: same content + different mode = different fingerprint.
     // R10 Closure §2.2 — structural provenance joins it too: the same content
     // read from a degraded mirror is NOT the same fact as a verified read.
     // Phase 7R.3.11.8-B §32 — identical-state recomputes do NOT re-publish.
-    const fingerprint = `${nextSnapshot.documentKey ?? ''}|mode:${effectiveMode}:${effectiveModeRevision}|struct:${structuralVerified ? 'V' : 'D'}|${nextSnapshot.diagnostics
+    const fingerprint = `${nextSnapshot.documentKey ?? ''}|struct:${structuralVerified ? 'V' : 'D'}|${nextSnapshot.diagnostics
       .map(d => `${d.severity}:${d.code}:${d.targetIdentity ?? d.stableIdentity ?? ''}${this.diagnosticFactSuffix(d)}`)
       .sort()
       .join(';')}`
     // Phase 7R.3.11.8B.11 — HEADING-DOCUMENT-SHAPE-AUDIT: the shape decision
     // (headingCount across H1..H6 / plainBodyOnly) that drives the ONLY
-    // strict-H1 exemption. Documented so a plain-body doc never double-reports
+    // title-check exemption. Documented so a plain-body doc never double-reports
     // and any heading immediately ends the exemption.
     this.emitHeadingDocumentShapeAudit(input.markdown, structural.headings)
     // Phase 7R.3.11.8B.9 — HEADING-POLICY-DIAGNOSTIC-AUDIT: records the real
     // three-state activation gate behind every strict-policy decision so a
     // DISABLED/UNCONFIGURED doc can never silently emit strict-H1 rules.
-    this.emitHeadingPolicyDiagnosticAudit(nextSnapshot, input, structural.h1Facts, structural.headings)
     // Phase 7R.3.11.8B.7.7+ — DOCUMENT-TRAILING-BLANK-AUDIT: records the REAL
     // source tail observed at recompute time so a DIRECT 0→1 failure can be
     // classified (source authority vs counter vs reconcile/publish vs timing).
@@ -533,7 +527,6 @@ export class DocumentDiagnosticsAuthority {
       return
     }
     this.lastContentFingerprint = fingerprint
-    const previous = this.snapshot
     this.snapshot = nextSnapshot
     this.lastPublishReason = reason
     this.notify()
@@ -545,8 +538,6 @@ export class DocumentDiagnosticsAuthority {
     // only; never per-mutation). Each figure/table/code records its semantic
     // name verdict so a name-bearing object never silently looks missing.
     this.emitObjectCaptionDiagnosticAudit(structural, input.documentKey)
-    // Phase 7R.3.11.8B.7.1 — snapshot diff audit on mode transitions only.
-    this.emitSnapshotDiffIfModeChanged(previous, nextSnapshot)
     // §21/§22 — POST-COMMIT bridge consumption + REPORT_ONLY capture: the
     // committed snapshot is now the authoritative one. Consuming here (never at
     // the start) guarantees every evidence state describes a CONSISTENT snapshot.
@@ -710,8 +701,7 @@ export class DocumentDiagnosticsAuthority {
    * recompute). Exposes the DOCUMENT SHAPE that drives the plain-body-only
    * strict-H1 exemption: headingCount covers H1..H6 (never just h1Count), and
    * plainBodyOnly is true only when the whole doc is ordinary body text.
-   * Any heading (headingCount > 0) ends the exemption → strictRuleSetDecision
-   * becomes STRICT_RULES_ACTIVE (or LOOSE_NO_STRICT_RULES in loose mode).
+   * Any heading ends the exemption when title checks are enabled.
    */
   private emitHeadingDocumentShapeAudit(
     markdown: string | null | undefined,
@@ -735,9 +725,6 @@ export class DocumentDiagnosticsAuthority {
     const firstAtxLine = lines.findIndex(l => /^\s*#{1,6}\s/.test(l))
     const bodyBeforeFirstHeading = firstAtxLine > 0 && lines.slice(0, firstAtxLine).some(l => l.trim() !== '')
     const hasBodyBeforeFirstH1 = bodyBeforeFirstHeading || (firstHeadingLevel != null && firstHeadingLevel !== 1)
-    const strictRuleSetDecision = plainBodyOnly
-      ? 'PLAIN_BODY_ONLY_EXEMPT'
-      : (this.ctx.authority.isStrictMode() ? 'STRICT_RULES_ACTIVE' : 'LOOSE_NO_STRICT_RULES')
     emitRuntimeAudit('HEADING-DOCUMENT-SHAPE-AUDIT', {
       documentKey: docKey,
       headingCount,
@@ -751,108 +738,9 @@ export class DocumentDiagnosticsAuthority {
       plainBodyOnly,
       firstHeadingLevel,
       hasBodyBeforeFirstH1,
-      strictRuleSetDecision,
     })
   }
 
-  /**
-   * Phase 7R.3.11.8B.10 — HEADING-POLICY-AUTHORITY-AUDIT (event-driven, one per
-   * recompute). Records the FULL activation authority for the active document:
-   * stored mode vs effective activation are deliberately separate. The critical
-   * state (storedMode=strict, no user activation) logs:
-   *   featureEnabled/globalScopeEnabled/documentScopeEnabled=false,
-   *   activationSource=none, effectivePolicyActive=false, effectiveMode=null,
-   *   strictDiagnosticsActive=false, decision=SKIP reason=STRICT_POLICY_INACTIVE.
-   */
-  private emitHeadingPolicyDiagnosticAudit(
-    snapshot: DocumentDiagnosticsSnapshot,
-    input: ReturnType<typeof collectDiagnosticsInput>,
-    h1Facts: readonly DiagnosticH1Fact[] | null | undefined,
-    headings: readonly DiagnosticHeadingFact[],
-  ): void {
-    if (!input.documentKey) return
-    const h1Count = h1Facts === undefined || h1Facts === null ? -1 : h1Facts.length
-    const strictCodes = snapshot.diagnostics
-      .filter(d => d.code.startsWith('STRICT_SINGLE_H1_') || d.code.startsWith('STRICT_FIRST_H1_'))
-      .map(d => d.code)
-    // Phase 7R.3.11.8B.11 — activation is SHAPE-driven (plain-body-only
-    // exemption). The activation-authority fields below remain observable but
-    // no longer act as a permanent SKIP gate for heading documents.
-    const hasMeaningfulBody = input.markdown != null && input.markdown.trim() !== ''
-    const plainBodyOnly = headings.length === 0 && hasMeaningfulBody
-    // B1 §B1-04 — the audit must mirror the producer's strict-POLICY gate.
-    const strictPolicyActive = input.strictPolicyActive ?? input.strictMode
-    const strictDiagnosticsActive = strictPolicyActive && !plainBodyOnly
-    const state = this.ctx.authority.getHeadingPolicyState?.()
-    const emitted = strictCodes.length > 0
-    const reason = !strictDiagnosticsActive
-      ? (plainBodyOnly ? 'PLAIN_BODY_ONLY_EXEMPT' : 'MODE_NOT_STRICT')
-      : (emitted ? 'EMIT_STRICT_POLICY' : 'ACTIVE_NO_VIOLATION')
-    emitRuntimeAudit('HEADING-POLICY-AUTHORITY-AUDIT', {
-      documentKey: input.documentKey,
-      storedMode: state?.storedMode ?? null,
-      storedStrictRequire: state?.storedStrictRequire ?? (state?.storedMode === 'strict'),
-      featureEnabled: state?.enabled ?? true,
-      globalScopeEnabled: state?.globalScopeEnabled ?? false,
-      documentScopeEnabled: state?.documentScopeEnabled ?? false,
-      documentOverride: state?.documentOverride ?? null,
-      activationSource: state?.activationSource ?? 'none',
-      effectivePolicyActive: state?.effectivePolicyActive ?? false,
-      effectiveMode: state?.effectiveMode ?? null,
-      effectiveStrictRequire: state?.effectiveStrictRequire ?? false,
-      h1Count,
-      strictDiagnosticsActive,
-      diagnosticCode: strictCodes.length ? strictCodes : null,
-      decision: emitted ? 'EMIT' : 'SKIP',
-      reason,
-    })
-  }
-
-  /**
-   * Phase 7R.3.11.8B.7.1 — DOCUMENT-DIAGNOSTIC-SNAPSHOT-DIFF (mode transition
-   * only): which rules appeared/disappeared/changed severity, and whether any
-   * location moved. Observability only.
-   */
-  private emitSnapshotDiffIfModeChanged(previous: DocumentDiagnosticsSnapshot | null, next: DocumentDiagnosticsSnapshot): void {
-    if (!previous || previous.effectiveMode === next.effectiveMode) return
-    const prevById = new Map(previous.diagnostics.map(d => [d.id, d]))
-    const nextById = new Map(next.diagnostics.map(d => [d.id, d]))
-    const added: string[] = []
-    const removed: string[] = []
-    let severityChanged = 0
-    let locationChanged = 0
-    for (const [id, nd] of nextById) {
-      const pd = prevById.get(id)
-      if (!pd) added.push(getRuleMeta(nd.code)?.ruleId ?? nd.code)
-      else if (pd.severity !== nd.severity) severityChanged++
-    }
-    for (const [id, pd] of prevById) {
-      if (!nextById.has(id)) removed.push(getRuleMeta(pd.code)?.ruleId ?? pd.code)
-    }
-    for (const [id, nd] of nextById) {
-      const pd = prevById.get(id)
-      if (!pd) continue
-      const pk = JSON.stringify(pd.location)
-      const nk = JSON.stringify(nd.location)
-      if (pk !== nk) locationChanged++
-    }
-    emitRuntimeAudit('DOCUMENT-DIAGNOSTIC-SNAPSHOT-DIFF', {
-      documentKey: next.documentKey,
-      previousRevision: previous.revision,
-      nextRevision: next.revision,
-      previousMode: previous.effectiveMode,
-      nextMode: next.effectiveMode,
-      addedRuleIds: added,
-      removedRuleIds: removed,
-      severityChangedCount: severityChanged,
-      locationChangedCount: locationChanged,
-    })
-  }
-
-  /**
-   * Phase 7R.3.11.8B.5 — DOCUMENT-DIAGNOSTIC-RULE-SNAPSHOT. One summary per
-   * committed content change: severity sums + per-record ruleId/location kind.
-   */
   /**
    * V5.15 §16/§17 — the Standalone Object Block Invariant runtime audit.
    *
@@ -1550,7 +1438,7 @@ export class DocumentDiagnosticsAuthority {
     this.emitLatentAtxMarkerLog(
       authority?.documentKey ?? null,
       latentAtxScan.latent,
-      this.ctx.authority.isStrictMode(),
+      this.ctx.authority.getHeadingChecks?.().elevateHeadingIssues ?? false,
     )
 
     if (root) {
@@ -1755,14 +1643,13 @@ export class DocumentDiagnosticsAuthority {
   private emitLatentAtxMarkerLog(
     documentKey: string | null,
     facts: readonly LatentAtxMarkerFact[],
-    strictMode: boolean,
+    elevateHeadingIssues: boolean,
   ): void {
-    const signature = `${documentKey ?? ''}|${strictMode}|${facts.map(f => `${f.line}:${f.markerLevel}:${f.text}`).join(',')}`
+    const signature = `${documentKey ?? ''}|${elevateHeadingIssues}|${facts.map(f => `${f.line}:${f.markerLevel}:${f.text}`).join(',')}`
     if (signature === this.lastLatentAtxSignature) return
     this.lastLatentAtxSignature = signature
     emitRuntimeAudit('DOCUMENT-UTILITY-LATENT-ATX-MARKER', {
       documentKey,
-      mode: strictMode ? 'strict' : 'loose',
       count: facts.length,
       facts: facts.map(f => ({
         line: f.line,
@@ -1771,7 +1658,7 @@ export class DocumentDiagnosticsAuthority {
         markerText: f.markerText,
         escaped: f.escaped,
         canonicalMatch: f.canonicalMatch,
-        severity: strictMode ? 'WARNING' : 'HINT',
+        severity: elevateHeadingIssues ? 'WARNING' : 'HINT',
         decision: 'LATENT_ATX_HEADING_MARKER',
       })),
     })
@@ -1881,30 +1768,6 @@ export class DocumentDiagnosticsAuthority {
       decision: invariant.decision,
       reason: invariant.reason ?? null,
     })
-  }
-
-  /** Phase 7R.3.11.8B.4 §35 — severity transition log (strict/loose switch only). */
-  private lastSeverityModeByDocument = new Map<string, boolean>()
-  private emitHeadingSeverityTransition(documentKey: string | null, strictMode: boolean): void {
-    if (!documentKey) return
-    const prev = this.lastSeverityModeByDocument.get(documentKey)
-    if (prev === undefined) {
-      if (this.lastSeverityModeByDocument.size >= 64) this.lastSeverityModeByDocument.clear()
-      this.lastSeverityModeByDocument.set(documentKey, strictMode)
-      return
-    }
-    if (prev === strictMode) return
-    this.lastSeverityModeByDocument.set(documentKey, strictMode)
-    for (const ruleId of ['HEADING_LEVEL_GAP', 'HEADING_EMPTY_TEXT']) {
-      emitRuntimeAudit('DOCUMENT-UTILITY-DIAGNOSTIC-SEVERITY', {
-        ruleId,
-        documentKey,
-        mode: strictMode ? 'strict' : 'loose',
-        previousSeverity: prev ? 'error' : 'warning',
-        nextSeverity: strictMode ? 'error' : 'warning',
-        reason: 'SEVERITY_TRANSITION',
-      })
-    }
   }
 
   /**

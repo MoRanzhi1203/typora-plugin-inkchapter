@@ -37,7 +37,7 @@
 - [modules/README.md](modules/README.md) — 模块索引。
 - [modules/heading-numbering.md](modules/heading-numbering.md) — 标题自动编号。
 - [modules/numbering-presets.md](modules/numbering-presets.md) / [modules/custom-multilevel-format.md](modules/custom-multilevel-format.md) — 编号预设与自定义多级格式。
-- [modules/strict-loose-heading-structure.md](modules/strict-loose-heading-structure.md) — Strict/Loose 与共享样式槽。
+- [标题编号与独立控制](modules/strict-loose-heading-structure.md) — 起始层级、共享样式槽和旧配置迁移。
 - [modules/heading-range-control.md](modules/heading-range-control.md) / [modules/special-heading-rules.md](modules/special-heading-rules.md) — 级数范围与特殊标题。
 - [modules/heading-layout.md](modules/heading-layout.md) / [modules/outline-numbering.md](modules/outline-numbering.md) — 标题排版与大纲编号。
 - [modules/caption-system.md](modules/caption-system.md) / [modules/formula-numbering.md](modules/formula-numbering.md) — 题注与公式编号。

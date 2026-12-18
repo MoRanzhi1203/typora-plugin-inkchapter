@@ -52,8 +52,7 @@ const SPECS = [
 function settings(): HeadingNumberingSettings {
   return {
     enabled: true,
-    headingStructureMode: 'strict',
-    showLevelOneNumber: false,
+    numberingStart: 'h2',
     preset: 'decimal-hierarchical',
     maxDepth: 6,
     levels: getPresetLevels('decimal-hierarchical'),
@@ -91,7 +90,7 @@ function inputWithDataLine(mode: 'none' | 'zero' | 'one'): DocumentDiagnosticsIn
   return {
     documentKey: 'doc:r38-binding',
     markdown: MARKDOWN,
-    strictMode: true,
+    elevateHeadingIssues: true, requireTitle: true,
     vaultRoot: '/vault',
     headings,
     h1Facts: headings.filter(h => h.level === 1).map(h => ({

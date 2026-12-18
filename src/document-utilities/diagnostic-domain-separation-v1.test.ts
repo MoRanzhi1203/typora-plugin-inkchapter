@@ -65,7 +65,7 @@ function inputOf(markdown: string, headings: readonly HeadingSpec[] = []): Docum
   return {
     documentKey: 'doc:domain-v1',
     markdown,
-    strictMode: true,
+    elevateHeadingIssues: true, requireTitle: true,
     vaultRoot: '/vault',
     headings: facts,
     h1Facts: facts.filter(f => f.level === 1).map(f => ({ stableIdentity: f.stableIdentity, element: f.element, text: f.text })),

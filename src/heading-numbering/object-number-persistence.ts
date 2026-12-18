@@ -16,7 +16,7 @@ import { decodeHtmlEntities, parseMarkdownImageReferences } from '../image-manag
  */
 
 import type { HeadingNumberingSettings, UnnumberedCounterPolicy } from './heading-types'
-import type { HeadingStructureMode, PhysicalHeading, SemanticHeadingNumberState } from './semantic-heading-types'
+import type { NumberingStart, PhysicalHeading, SemanticHeadingNumberState } from './semantic-heading-types'
 import { computeSemanticHeadingNumbers, resolveSemanticStartAt, resolvePhysicalStartAt, computePhysicalHeadingPaths } from './semantic-heading-numbering'
 import { resolveHeadingStructure } from './heading-structure'
 import { normalizeHeadingTitle, parseMarkdownHeadings, type SourceHeadingLine, type SourceOverrideEntry } from './heading-number-persistence'
@@ -412,7 +412,7 @@ export function buildObjectHeadingContext(
   const parsed = parseMarkdownHeadings(markdown)
   const prepared = prepareHeadingKeys(parsed.headings)
   const structure = resolveHeadingStructure(settings)
-  const mode: HeadingStructureMode = structure.showLevelOneNumber ? 'loose' : 'strict'
+  const mode: NumberingStart = structure.numberingStart
   const physical: PhysicalHeading[] = prepared.map(p => ({
     key: p.key,
     level: p.heading.level,

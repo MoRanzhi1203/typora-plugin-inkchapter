@@ -132,7 +132,7 @@ export interface FormulaNativeRenderPlan {
   formulaMode: 'inkchapter'
   sourceNumberPresent?: boolean
   // ── Phase 7R.3.7 boundary provenance (part of the semantic signature) ──
-  strictBoundaryIdentity?: string | null
+  titleBoundaryIdentity?: string | null
   structuralChapterIdentity?: string | null
   structuralSectionIdentity?: string | null
   effectiveScope?: 'global' | 'chapter' | 'section'
@@ -148,7 +148,7 @@ export interface FormulaProjectionSignature {
   formulaMode: 'typora-native' | 'inkchapter'
   // ── Phase 7R.3.7: boundary-aware provenance — the same visible raw number
   //    in two H1 boundaries MUST produce different semantic signatures. ────
-  strictBoundaryIdentity: string | null
+  titleBoundaryIdentity: string | null
   structuralChapterIdentity: string | null
   structuralSectionIdentity: string | null
   effectiveScope: 'global' | 'chapter' | 'section' | null
@@ -187,7 +187,7 @@ export interface FormulaProjectionActivation {
   headingSnapshotRevision: number
   editorStructureEpoch: number
   // ── Phase 7R.3.7 boundary provenance (diagnostics; signature hash owns it) ─
-  strictBoundaryIdentity: string | null
+  titleBoundaryIdentity: string | null
   // ── Durable commit state (Phase 7R.3.6-L) ───────────────────────────
   lastInjectedActivationId: number | null
   lastInjectedSignatureHash: string | null
@@ -209,7 +209,7 @@ export interface FormulaProjectionTransition {
   currentSignatureHash: string
   currentRawNumber: string
   // ── Phase 7R.3.7: boundary provenance carried through every transition ──
-  strictBoundaryIdentity: string | null
+  titleBoundaryIdentity: string | null
   reason:
     | 'NEW_FORMULA'
     | 'SEMANTIC_NUMBER_CHANGED'
@@ -350,7 +350,7 @@ export function normalizeTyporaAutoNumberingPolicy(raw: string | boolean | undef
 export function hashProjectionSignature(sig: FormulaProjectionSignature): string {
   return hashFormulaSource(
     `${sig.documentKey}|${sig.sourceHash}|${sig.rawNumber}|${sig.authority}|${sig.formulaMode}|` +
-    `${sig.strictBoundaryIdentity ?? 'no-boundary'}|${sig.structuralChapterIdentity ?? 'no-chapter'}|` +
+    `${sig.titleBoundaryIdentity ?? 'no-boundary'}|${sig.structuralChapterIdentity ?? 'no-chapter'}|` +
     `${sig.structuralSectionIdentity ?? 'no-section'}|${sig.effectiveScope ?? 'none'}`,
   )
 }
@@ -364,7 +364,7 @@ export function projectionSignatureOf(host: HTMLElement, plan: FormulaNativeRend
     rawNumber: plan.rawNumber,
     authority: plan.authority,
     formulaMode: plan.formulaMode,
-    strictBoundaryIdentity: plan.strictBoundaryIdentity ?? null,
+    titleBoundaryIdentity: plan.titleBoundaryIdentity ?? null,
     structuralChapterIdentity: plan.structuralChapterIdentity ?? null,
     structuralSectionIdentity: plan.structuralSectionIdentity ?? null,
     effectiveScope: plan.effectiveScope ?? null,
@@ -737,7 +737,7 @@ export class FormulaProjectionController {
       currentActivationId: this.nextActivationId(),
       currentSignatureHash: newSig,
       currentRawNumber: newPlan.rawNumber,
-      strictBoundaryIdentity: newPlan.strictBoundaryIdentity ?? null,
+      titleBoundaryIdentity: newPlan.titleBoundaryIdentity ?? null,
       reason: transitionReasonOf(changeReason),
     }
     // Phase 7R.3.6 §11: historical attempts are recorded for DIAGNOSTICS ONLY.
@@ -757,7 +757,7 @@ export class FormulaProjectionController {
       planSetEpoch: options?.planSetEpoch ?? this.planSetEpochValue,
       headingSnapshotRevision: options?.headingSnapshotRevision ?? newPlan.revision,
       editorStructureEpoch: options?.editorStructureEpoch ?? 0,
-      strictBoundaryIdentity: newPlan.strictBoundaryIdentity ?? null,
+      titleBoundaryIdentity: newPlan.titleBoundaryIdentity ?? null,
       lastInjectedActivationId: null,
       lastInjectedSignatureHash: null,
       lastCommittedActivationId: null,
@@ -789,7 +789,7 @@ export class FormulaProjectionController {
       previousSignatureHash: transition.previousSignatureHash,
       currentRawNumber: newPlan.rawNumber,
       previousRawNumber: transition.previousRawNumber,
-      strictBoundaryIdentity: activation.strictBoundaryIdentity,
+      titleBoundaryIdentity: activation.titleBoundaryIdentity,
       planSetEpoch: activation.planSetEpoch,
       headingSnapshotRevision: activation.headingSnapshotRevision,
       editorStructureEpoch: activation.editorStructureEpoch,
@@ -842,7 +842,7 @@ export class FormulaProjectionController {
         currentActivationId: this.nextActivationId(),
         currentSignatureHash: sig,
         currentRawNumber: plan.rawNumber,
-        strictBoundaryIdentity: plan.strictBoundaryIdentity ?? null,
+        titleBoundaryIdentity: plan.titleBoundaryIdentity ?? null,
         reason: transitionReasonOf(act ? 'SEMANTIC_NUMBER_CHANGED' : 'NEW_FORMULA'),
       }
       s.activation = {
@@ -859,7 +859,7 @@ export class FormulaProjectionController {
         planSetEpoch: this.planSetEpochValue,
         headingSnapshotRevision: plan.revision,
         editorStructureEpoch: 0,
-        strictBoundaryIdentity: plan.strictBoundaryIdentity ?? null,
+        titleBoundaryIdentity: plan.titleBoundaryIdentity ?? null,
         lastInjectedActivationId: null,
         lastInjectedSignatureHash: null,
         lastCommittedActivationId: null,
@@ -1172,7 +1172,7 @@ export function classifyPlanChange(old: FormulaNativeRenderPlan | undefined, nex
   // semantic identity — a changed boundary with the SAME rawNumber (e.g.
   // Boundary A 1-1 → Boundary B 1-1) is still a SEMANTIC change that must mint
   // a NEW activation / provenance.
-  if ((old.strictBoundaryIdentity ?? null) !== (next.strictBoundaryIdentity ?? null)) return 'SEMANTIC_NUMBER_CHANGED'
+  if ((old.titleBoundaryIdentity ?? null) !== (next.titleBoundaryIdentity ?? null)) return 'SEMANTIC_NUMBER_CHANGED'
   if ((old.structuralChapterIdentity ?? null) !== (next.structuralChapterIdentity ?? null)) return 'SEMANTIC_NUMBER_CHANGED'
   if ((old.structuralSectionIdentity ?? null) !== (next.structuralSectionIdentity ?? null)) return 'SEMANTIC_NUMBER_CHANGED'
   if ((old.effectiveScope ?? null) !== (next.effectiveScope ?? null)) return 'SEMANTIC_NUMBER_CHANGED'

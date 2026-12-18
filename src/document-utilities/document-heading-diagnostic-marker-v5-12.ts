@@ -322,7 +322,7 @@ export interface HeadingReasonFacts {
  * V5.14-R5 §3/§4/§5/§7 — the inline text is GENERATED from the DiagnosticCode by
  * the ONE presentation authority (`document-diagnostic-inline-presentation-v514-r5`).
  * It is never a slice of the long diagnostic message (the previous fallback sliced
- * the strict validator's own `message`, which starts with `⚠ 严格模式结构错误：…`,
+ * the strict validator's own `message`, which starts with `⚠ 标题结构错误：…`,
  * so the chip leaked both the severity glyph and a full sentence). An unmapped
  * code yields a short CATEGORY label instead.
  */

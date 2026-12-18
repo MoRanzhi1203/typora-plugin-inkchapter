@@ -134,7 +134,7 @@ function inputOf(markdown: string, level = 1): DocumentDiagnosticsInput {
   return {
     documentKey: 'doc:hint-v1',
     markdown,
-    strictMode: true,
+    elevateHeadingIssues: true, requireTitle: true,
     vaultRoot: '/vault',
     headings: facts,
     h1Facts: facts.filter(f => f.level === 1).map(f => ({ stableIdentity: f.stableIdentity, element: f.element, text: f.text })),

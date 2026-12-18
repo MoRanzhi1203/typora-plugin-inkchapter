@@ -105,7 +105,7 @@ describe('WC-T host gesture wiring', () => {
         getActiveFilePath: () => '/vault/doc.md',
         getDocumentKey: () => docKey,
         getMarkdown: () => '# 标题\n\n正文',
-        isStrictMode: () => true,
+        getHeadingChecks: () => ({ enabled: true, elevateHeadingIssues: true, requireTitle: true }),
         vaultRoot: '/vault',
         getCanonicalDuplicateIdentities: () => [],
         getCaptionDuplicateNames: () => [],

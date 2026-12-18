@@ -373,7 +373,7 @@ function inputOf(markdown: string, missing: Set<string>): DocumentDiagnosticsInp
   return {
     documentKey: FIGURE_LOCATOR_V1_FIXTURE_RELATIVE_PATH,
     markdown,
-    strictMode: false,
+    elevateHeadingIssues: false,
     vaultRoot: 'D:/vault',
     headings: [], figures: [],
     figureSourceOccurrences: buildFigureSourceOccurrences({
@@ -410,7 +410,7 @@ function makeHost(markdown: string, missing: Set<string>): {
       getActiveFilePath: () => '/vault/runtime/smoke/Figure-Diagnostic-Locator-V1-Test.md',
       getDocumentKey: () => FIGURE_LOCATOR_V1_FIXTURE_RELATIVE_PATH,
       getMarkdown: () => markdown,
-      isStrictMode: () => false,
+      getHeadingChecks: () => ({ enabled: true, elevateHeadingIssues: false, requireTitle: false }),
       vaultRoot: 'D:/vault',
       getCanonicalDuplicateIdentities: () => [],
       getCaptionDuplicateNames: () => [],

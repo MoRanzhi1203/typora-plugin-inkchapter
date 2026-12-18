@@ -35,18 +35,18 @@ function makeStore(
 // ── Defaults ────────────────────────────────────────
 
 describe('getDefaultHeadingNumberingSettings', () => {
-  it('default headingStructureMode is strict', () => {
+  it('default numberingStart is strict', () => {
     const s = makeDefaults()
-    expect(s.headingStructureMode).toBe('strict')
+    expect(s.numberingStart).toBe('h2')
   })
 
   it('defaults heading-number presentation to visible', () => {
     expect(makeDefaults().headingNumberingVisible).toBe(true)
   })
 
-  it('default showLevelOneNumber is false', () => {
+  it('default numbering starts at H2', () => {
     const s = makeDefaults()
-    expect(s.showLevelOneNumber).toBe(false)
+    expect(s.numberingStart).toBe('h2')
   })
 })
 
@@ -72,7 +72,7 @@ describe('headingNumberingVisible scope and cloning', () => {
 
 // ── Scope: structure mode inheritance ──────────────
 
-describe('headingStructureMode scope inheritance', () => {
+describe('numberingStart scope inheritance', () => {
   it('layout-only override keeps inheriting later global changes', () => {
     let store = makeStore({ maxDepth: 6 })
     store = saveLayoutOverrides(store, 'doc-layout', undefined)
@@ -83,16 +83,16 @@ describe('headingStructureMode scope inheritance', () => {
   })
 
   it('global strict + no doc override → effective strict', () => {
-    const store = makeStore({ headingStructureMode: 'strict' })
+    const store = makeStore({ numberingStart: 'h2' })
     const ctx = resolveEffectiveSettings(store, 'doc-1')
     const structure = resolveHeadingStructure(ctx.effectiveSettings)
-    expect(structure.mode).toBe('strict')
+    expect(structure.numberingStart).toBe('h2')
   })
 
   it('global strict + doc loose → effective loose', () => {
-    const store = makeStore({ headingStructureMode: 'strict' })
+    const store = makeStore({ numberingStart: 'h2' })
     const settings = makeDefaults()
-    settings.headingStructureMode = 'loose'
+    settings.numberingStart = 'h1'
     const updated = saveHeadingSettings(store, {
       scope: 'document',
       documentKey: 'doc-1',
@@ -100,13 +100,13 @@ describe('headingStructureMode scope inheritance', () => {
     })
     const ctx = resolveEffectiveSettings(updated, 'doc-1')
     const structure = resolveHeadingStructure(ctx.effectiveSettings)
-    expect(structure.mode).toBe('loose')
+    expect(structure.numberingStart).toBe('h1')
   })
 
   it('global loose + doc strict → effective strict', () => {
-    const store = makeStore({ headingStructureMode: 'loose' })
+    const store = makeStore({ numberingStart: 'h1' })
     const settings = makeDefaults()
-    settings.headingStructureMode = 'strict'
+    settings.numberingStart = 'h2'
     const updated = saveHeadingSettings(store, {
       scope: 'document',
       documentKey: 'doc-2',
@@ -114,13 +114,13 @@ describe('headingStructureMode scope inheritance', () => {
     })
     const ctx = resolveEffectiveSettings(updated, 'doc-2')
     const structure = resolveHeadingStructure(ctx.effectiveSettings)
-    expect(structure.mode).toBe('strict')
+    expect(structure.numberingStart).toBe('h2')
   })
 
   it('remove document override → back to global strict', () => {
-    const store = makeStore({ headingStructureMode: 'strict' })
+    const store = makeStore({ numberingStart: 'h2' })
     const settings = makeDefaults()
-    settings.headingStructureMode = 'loose'
+    settings.numberingStart = 'h1'
     let updated = saveHeadingSettings(store, {
       scope: 'document',
       documentKey: 'doc-3',
@@ -128,18 +128,18 @@ describe('headingStructureMode scope inheritance', () => {
     })
     // Verify document-level loose
     const ctxDoc = resolveEffectiveSettings(updated, 'doc-3')
-    expect(resolveHeadingStructure(ctxDoc.effectiveSettings).mode).toBe('loose')
+    expect(resolveHeadingStructure(ctxDoc.effectiveSettings).numberingStart).toBe('h1')
 
     // Remove override
     const cleaned = removeDocumentOverride(updated, 'doc-3')
     const ctxBack = resolveEffectiveSettings(cleaned, 'doc-3')
-    expect(resolveHeadingStructure(ctxBack.effectiveSettings).mode).toBe('strict')
+    expect(resolveHeadingStructure(ctxBack.effectiveSettings).numberingStart).toBe('h2')
   })
 
   it('document override preserves formatSource', () => {
-    const store = makeStore({ headingStructureMode: 'loose' })
+    const store = makeStore({ numberingStart: 'h1' })
     const settings = makeDefaults()
-    settings.headingStructureMode = 'strict'
+    settings.numberingStart = 'h2'
     const formatSource = { type: 'custom' as const, formatId: 'fmt-1', version: 3 } as import('./heading-types').NumberingFormatSource
     const updated = saveHeadingSettings(store, {
       scope: 'document',
@@ -158,12 +158,12 @@ describe('headingStructureMode scope inheritance', () => {
 
 // ── Mode change does not affect format version ─────
 
-describe('headingStructureMode version isolation', () => {
+describe('numberingStart version isolation', () => {
   it('switching strict→loose keeps formatSource.version unchanged', () => {
-    const store = makeStore({ headingStructureMode: 'strict' })
+    const store = makeStore({ numberingStart: 'h2' })
     const formatSource = { type: 'custom' as const, formatId: 'fmt-x', version: 5 } as import('./heading-types').NumberingFormatSource
     const initial = makeDefaults()
-    initial.headingStructureMode = 'strict'
+    initial.numberingStart = 'h2'
     let updated = saveHeadingSettings(store, {
       scope: 'document',
       documentKey: 'doc-v',
@@ -172,7 +172,7 @@ describe('headingStructureMode version isolation', () => {
     })
 
     // Switch to loose
-    const loose = { ...makeDefaults(), headingStructureMode: 'loose' as const }
+    const loose = { ...makeDefaults(), numberingStart: 'h1' as const }
     updated = saveHeadingSettings(updated, {
       scope: 'document',
       documentKey: 'doc-v',

@@ -14,7 +14,7 @@ function input(markdown: string | null): DocumentDiagnosticsInput {
   return {
     documentKey: 'doc:leading',
     markdown,
-    strictMode: true,
+    elevateHeadingIssues: true, requireTitle: true,
     vaultRoot: '/vault',
     headings: [],
     h1Facts: [],

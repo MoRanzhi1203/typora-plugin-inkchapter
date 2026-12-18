@@ -6,7 +6,7 @@
  * output) and NEVER rebuilds heading numbering / object scope semantics.
  * No timers, no polling — the caller decides WHEN to compute.
  */
-import { validateStrictFirstH1Topline } from '../heading-numbering/strict-document-validator'
+import { validateFirstH1Topline } from './document-title-check'
 import { normalizeResourcePath, normalizeSourceAnchorText } from './document-diagnostic-location'
 // V5.12-R5 §4 — the SOURCE RANGE IDENTITY authority (pure, no DOM).
 import { buildSourceRangeIdentity, fixMarkdownHash } from './document-diagnostic-source-occurrence-v512-r5'
@@ -370,19 +370,19 @@ export interface LatentAtxMarkerInput {
  * Phase 7R.3.11.8B.4 — Document Diagnostic Severity Policy (single authority).
  *
  * ALL diagnostics severities flow through this entry point. Mode-dependent
- * rules (HEADING_LEVEL_GAP / HEADING_EMPTY_TEXT) resolve by strict/loose;
+ * rules (HEADING_LEVEL_GAP / HEADING_EMPTY_TEXT) resolve by the heading warning preference;
  * constant rules keep their fixed matrix value from Phase 7R.3.11.8-B.
  */
 export function resolveDocumentDiagnosticSeverity(
   code: string,
-  strictMode: boolean,
+  elevateHeadingIssues: boolean,
 ): DocumentDiagnosticSeverity {
   switch (code) {
-    // ── Strict vs Loose mode-dependent rules ──
+    // ── Configurable heading severity ──
     case 'HEADING_LEVEL_GAP':
-      return strictMode ? 'error' : 'warning'
+      return elevateHeadingIssues ? 'error' : 'warning'
     case 'HEADING_EMPTY_TEXT':
-      return strictMode ? 'error' : 'warning'
+      return elevateHeadingIssues ? 'error' : 'warning'
     // ── Constant ERROR rules ──
     case 'STRICT_SINGLE_H1_NO_H1':
     case 'STRICT_SINGLE_H1_MULTIPLE_H1':
@@ -485,7 +485,7 @@ export function resolveDocumentDiagnosticSeverity(
     case 'FIGURE_IMAGE_FORMAT_UNSUPPORTED':
       return 'warning'
     // Internal Blank-Line Policy V1 §2 — 2+ consecutive blank lines INSIDE the
-    // body is a document-FORMAT warning. Fixed across strict and loose mode and
+    // body is a document-FORMAT warning. Fixed at both warning levels and
     // NEVER escalated to an error (a readable document with sloppy spacing).
     case EXCESSIVE_INTERNAL_BLANK_LINES_CODE:
       return 'warning'
@@ -539,7 +539,7 @@ export function resolveDocumentDiagnosticSeverity(
     case 'CB010':
     case 'CB105':
     // V1 §3 — a document that only owns a title is a completeness HINT, never a
-    // syntax error / structural warning. Constant across strict and loose mode:
+    // syntax error / structural warning. Constant at both warning levels:
     // an incomplete document is incomplete in both.
     case DOCUMENT_HEADING_ONLY_NO_BODY_CODE:
       return 'info'
@@ -551,11 +551,11 @@ export function resolveDocumentDiagnosticSeverity(
     case 'LINK_TEXT_EMPTY':
       return 'info'
     default:
-      // Phase 7R.3.11.8B.4.1 — latent source syntax risk: strict=WARNING,
-      // loose=HINT ('info'). Codes are level-suffixed
+      // Phase 7R.3.11.8B.4.1 — latent source syntax risk: elevated=WARNING,
+      // normal=HINT ('info'). Codes are level-suffixed
       // (LATENT_ATX_HEADING_MARKER_LEVEL_2), so match the ruleId prefix.
       // NEVER error — a latent marker is not a current structure defect.
-      if (code.startsWith('LATENT_ATX_HEADING_MARKER')) return strictMode ? 'warning' : 'info'
+      if (code.startsWith('LATENT_ATX_HEADING_MARKER')) return elevateHeadingIssues ? 'warning' : 'info'
       // Phase 7R.3.11.8B.5 — STRICT_FIRST_H1 severity is WARNING (positional
       // naming/format lint, not a structural break).
       return 'warning'
@@ -613,19 +613,8 @@ export interface DocumentDiagnosticsInput {
    * completed check as verified so it reaches the normal blue state.
    */
   statusVerified?: boolean
-  strictMode: boolean
-  /**
-   * Phase 7R.3.11.8B.9 — CONDITIONAL strict-policy activation.
-   * strict-policy rules (must-exist-H1 / exactly-one-H1 / start-with-H1 /
-   * no-pre-H1-body) run ONLY when this is true. Absent (pure/legacy callers)
-   * falls back to the legacy `strictMode` boolean so existing tests keep their
-   * semantics; the runtime authority always supplies the real three-state gate.
-   */
-  strictPolicyActive?: boolean
-  /** Phase 7R.3.11.8B.9 — heading-numbering feature master switch (audit). */
-  headingPolicyEnabled?: boolean
-  /** Phase 7R.3.11.8B.9 — explicit user heading-policy configuration (audit). */
-  headingPolicyConfigured?: boolean
+  elevateHeadingIssues: boolean
+  requireTitle?: boolean
   vaultRoot: string | null
   headings: readonly DiagnosticHeadingFact[]
   /**
@@ -1253,7 +1242,7 @@ function matchesCanonicalHeadingAnchor(
 /** 诊断盖章所需的最小上下文（documentKey + severity 政策输入）。 */
 interface DiagnosticStampContext {
   documentKey: string | null
-  strictMode: boolean
+  elevateHeadingIssues: boolean
 }
 
 function makeDiagnostic(
@@ -1292,7 +1281,7 @@ function makeDiagnostic(
   } = {},
 ): DocumentDiagnostic {
   // Phase 7R.3.11.8B.4 — severity ALWAYS comes from the single policy entry.
-  const severity = resolveDocumentDiagnosticSeverity(code, input.strictMode)
+  const severity = resolveDocumentDiagnosticSeverity(code, input.elevateHeadingIssues)
   const targetIdentity = normalizeIdentity(opts.targetIdentity) || normalizeIdentity(opts.stableIdentity)
   const locator = opts.locator ?? (opts.element
     ? { kind: opts.kind ?? category === 'heading' ? 'heading' : 'object', targetElement: opts.element }
@@ -1337,7 +1326,7 @@ function makeDiagnostic(
 export interface InternalBlankLineDiagnosticInput {
   documentKey: string | null
   markdown: string | null
-  strictMode: boolean
+  elevateHeadingIssues: boolean
 }
 
 /**
@@ -2538,23 +2527,11 @@ export function computeDocumentDiagnostics(
     else infos.push(d)
   }
 
-  // Phase 7R.3.11.8B.11 — PLAIN-BODY-ONLY exemption (the ONLY strict-H1
-  // exemption). Strict heading norms are waived solely when the WHOLE document
-  // is ordinary body text: canonical headingCount (H1..H6) === 0 AND there is
-  // meaningful body content. This is a DOCUMENT SHAPE decision and is
-  // independent of heading-policy enabled/configured/activationSource — a
-  // legacy stored 'strict' mode must NOT keep plain-body docs complaining, and
-  // the moment ANY heading appears (headingCount > 0) the exemption ends and
-  // every strict heading rule resumes.
+  // Ordinary prose with no headings does not need a document title.
   const hasMeaningfulBody = input.markdown != null && input.markdown.trim() !== ''
   const canonicalHeadingCount = input.headings.length
   const plainBodyOnly = canonicalHeadingCount === 0 && hasMeaningfulBody
-  // B1 §B1-04 — strict-POLICY activation is a separate gate from the effective
-  // severity MODE. Legacy/pure callers omit `strictPolicyActive`, so they keep
-  // the historical `strictMode` fallback; the runtime authority supplies the
-  // real three-state gate (feature enabled + configured + effective mode).
-  const strictPolicyActive = input.strictPolicyActive ?? input.strictMode
-  const strictHeadingRulesActive = strictPolicyActive && !plainBodyOnly
+  const checkTitle = input.requireTitle === true && !plainBodyOnly
 
   // ── Document-level ──────────────────────────────────
   if (input.documentKey == null || (input.markdown == null && input.headings.length === 0)) {
@@ -2565,16 +2542,16 @@ export function computeDocumentDiagnostics(
       }),
     )
   } else {
-    // B1 §B1-05 — when the strict first-H1 rule already proves SOURCE_UNAVAILABLE,
+    // B1 §B1-05 — when the first-H1 rule already proves SOURCE_UNAVAILABLE,
     // the generic DOCUMENT_SOURCE_UNAVAILABLE notice would repeat the same root
     // cause. The specific warning owns the fact; the generic notice is emitted
-    // only when no strict rule already reported it.
-    let strictSourceUnavailableEmitted = false
-    // Phase 7R.3.11.8B.11 — first-H1 / pre-H1-body lint runs whenever strict
-    // heading rules are active. It is naturally skipped for plain-body-only
+    // only when no title rule already reported it.
+    let titleSourceUnavailableEmitted = false
+    // Phase 7R.3.11.8B.11 — first-H1 / pre-H1-body lint runs when title checks
+    // are active. It is naturally skipped for plain-body-only
     // docs (exemption above), so a headingless document never double-reports.
-    if (strictHeadingRulesActive) {
-      const topline = validateStrictFirstH1Topline(input.markdown, 'strict')
+    if (checkTitle) {
+      const topline = validateFirstH1Topline(input.markdown)
       if (!topline.skipped && !topline.passed && topline.message) {
         // Phase 7R.3.11.8B.5 — locate the H1 ITSELF (canonical-node when the frame
         // provides a stable identity, source-range from data-line otherwise).
@@ -2590,25 +2567,25 @@ export function computeDocumentDiagnostics(
         }
         push(
           makeDiagnostic(input, 'document', `STRICT_FIRST_H1_${topline.reason}`, topline.message, {
-            detail: topline.documentStartState === 'DOCUMENT_EMPTY' ? '文档为空，无法满足严格模式首行 H1。' : undefined,
+            detail: topline.documentStartState === 'DOCUMENT_EMPTY' ? '文档为空，无法满足首行 H1。' : undefined,
             kind: 'document',
             location: firstH1Location,
           }),
         )
-        if (topline.reason === 'SOURCE_UNAVAILABLE') strictSourceUnavailableEmitted = true
+        if (topline.reason === 'SOURCE_UNAVAILABLE') titleSourceUnavailableEmitted = true
       }
     }
 
-    // ── Phase 7R.3.11.8-B/8B.11 — STRICT-SINGLE-H1 (strict heading rules
+    // ── Phase 7R.3.11.8-B/8B.11 — STRICT-SINGLE-H1 (title checks
     //    active only; canonical frame authority). h1Facts === null means the
     //    heading frame is not committed yet → WAIT, never judge against a
     //    stale/empty frame; h1Facts === [] is a REAL zero-H1 doc.
-    if (strictHeadingRulesActive && input.h1Facts != null) {
+    if (checkTitle && input.h1Facts != null) {
       const h1Count = input.h1Facts.length
       if (h1Count === 0) {
         push(
           makeDiagnostic(input, 'document', 'STRICT_SINGLE_H1_NO_H1',
-            '严格模式要求全文必须且只能包含一个一级标题（H1），当前未检测到 H1。', {
+            '文档题目规则要求全文必须且只能包含一个一级标题（H1），当前未检测到 H1。', {
             detail: '文档必须且只能包含一个一级标题（H1）。',
             kind: 'document',
             targetIdentity: 'single-h1:no-h1',
@@ -2630,7 +2607,7 @@ export function computeDocumentDiagnostics(
         })
         push(
           makeDiagnostic(input, 'document', 'STRICT_SINGLE_H1_MULTIPLE_H1',
-            `严格模式要求全文只能包含一个一级标题（H1），当前检测到 ${h1Count} 个。`, {
+            `文档题目规则要求全文只能包含一个一级标题（H1），当前检测到 ${h1Count} 个。`, {
             detail: '请删除或降级多余的 H1，只保留一个一级标题。',
             kind: 'heading',
             stableIdentity: offendingIdentity ?? undefined,
@@ -2668,8 +2645,8 @@ export function computeDocumentDiagnostics(
     //
     // Scope is deliberately EXACTLY ONE heading (§25): a multi-heading document
     // without body is a different rule and is not emitted here.
-    // Deliberately NOT gated on strictMode (§32): an incomplete document is
-    // equally incomplete in loose mode, and a coexisting higher-severity
+    // Deliberately NOT gated on elevateHeadingIssues (§32): an incomplete document is
+    // incomplete even without title checks, and a coexisting higher-severity
     // strict-H1 diagnostic never swallows this hint.
     if (input.markdown != null && canonicalHeadingCount >= 1) {
       const primaryHeading = input.headings[0]
@@ -3126,7 +3103,7 @@ export function computeDocumentDiagnostics(
       for (const d of buildInternalBlankLineDiagnostics({
         documentKey: input.documentKey,
         markdown: input.markdown,
-        strictMode: input.strictMode,
+        elevateHeadingIssues: input.elevateHeadingIssues,
       })) {
         push(d)
       }
@@ -3135,7 +3112,7 @@ export function computeDocumentDiagnostics(
     // ── Phase 7R.3.11.8B.4.1 — LATENT-ATX-HEADING-MARKER (Source Syntax
     //    Diagnostics). Strictly isolated from structural diagnostics: these
     //    items NEVER affect h1Count / gap / boundary / outline / caption /
-    //    formula scope. severity: strict=WARNING, loose=HINT('info').
+    //    formula scope. severity: elevated=WARNING, normal=HINT('info').
     for (const latent of input.latentAtxMarkers ?? []) {
       const marker = latent.markerText || `#`.repeat(Math.max(1, latent.markerLevel))
       const levelLabel = `H${latent.markerLevel}`
@@ -3184,7 +3161,7 @@ export function computeDocumentDiagnostics(
     // V5.12-R6 — the empty-document notice is published EXCLUSIVELY by the
     // terminal short-circuit at the head of this function; it is deliberately
     // NOT a peer diagnostic here (that was ROOT_R6_1/ROOT_R6_4).
-    if (input.markdown == null && !strictSourceUnavailableEmitted) {
+    if (input.markdown == null && !titleSourceUnavailableEmitted) {
       push(
         makeDiagnostic(input, 'document', SOURCE_UNAVAILABLE_CODE, '无法读取文档源码', {
           detail: '部分源码相关的检查将跳过。',
@@ -3195,7 +3172,7 @@ export function computeDocumentDiagnostics(
   }
 
   // ── Heading diagnostics (from canonical frame facts, NOT re-derived numbering) ──
-  // Multiple H1 in strict mode is a VALID numbering boundary — never an error here.
+  // Multiple H1s can be valid numbering boundaries — never an error here.
   for (const identity of input.canonicalDuplicateIdentities) {
     push(
       makeDiagnostic(input, 'heading', 'HEADING_DUPLICATE_IDENTITY', '标题存在重复的规范身份', {
@@ -3262,7 +3239,7 @@ export function computeDocumentDiagnostics(
     // Forward level gap: nextLevel > previousLevel + 1 (backtracking to any
     // higher heading level is a NORMAL structure close — never a gap).
     // Phase 7R.3.11.4: this is a Markdown STRUCTURE lint and uses PHYSICAL
-    // heading levels regardless of numbering strict mode (HEADING_LEVEL_GAP).
+    // heading levels regardless of numbering start (HEADING_LEVEL_GAP).
     if (input.headings.length > 1) {
       let prevLevel: number | null = null
       for (const h of input.headings) {

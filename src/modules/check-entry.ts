@@ -1,10 +1,13 @@
+import { SettingTab } from '@typora-community-plugin/core'
+import { renderCheckSettings } from '../settings/check-settings'
+import type { InkChapterUiSettings } from '../settings/settings-model'
 import { editor } from 'typora'
 import { documentBinding, documentKeyReader } from './document-context'
 import type { PackageFeature } from './package-host'
 import type { DocumentCheck, RepairActions } from './check-service'
 import type { HeadingNumberPersistenceFacts } from '../document-utilities/document-diagnostics-heading-number-v1'
 import { HeadingDomAdapter } from '../infrastructure/heading-dom-adapter'
-import { resolveHeadingStructure } from '../heading-numbering/heading-structure'
+import { resolveHeadingChecks } from '../settings/independent-controls'
 import { DocumentDiagnosticsAuthority } from '../document-utilities/document-diagnostics-authority'
 import { resolveDiagnosticProfile } from '../document-utilities/document-diagnostic-profile-v1'
 import { readDocumentStructure } from '../document-utilities/document-structure-reader'
@@ -15,8 +18,26 @@ import { extractFormulaVisibleTagTokens, imageLocalPath, resourceBaseDir, linkTa
 import { CheckView } from './check-view'
 import './check.scss'
 
-export const activate: PackageFeature = ({ app, settings }, scope) => {
+export const activate: PackageFeature = ({ app, settings, home }, scope) => {
+  // Snapshot identity must match repair and source-safety. Only preference lookup
+  // preserves the spelling of keys imported from the full package.
   const key = documentKeyReader(app)
+  const preferenceKey = documentKeyReader(app, id => !!settings.get('ui')?.headingCheckOverrides?.[id])
+  class CheckPage extends SettingTab {
+    get name() { return '文档检测' }
+    onshow() {
+      this.containerEl.replaceChildren()
+      renderCheckSettings(this, {
+        read: () => settings.get('ui'), documentKey: preferenceKey, refresh: () => this.onshow(),
+        patch: value => {
+          if (!scope.signal.aborted) settings.set('ui', { ...settings.get('ui'), ...value } as InkChapterUiSettings)
+        },
+      })
+    }
+  }
+  const page = new CheckPage()
+  scope.own(home.addPage({ id: 'check', title: page.name, view: page }))
+  const checksForDocument = () => resolveHeadingChecks(settings.get('ui'), preferenceKey())
   const binding = () => documentBinding(app)
   const file = () => key() ? binding().editorPath : null
   const base = () => resourceBaseDir(file(), app.vault?.path ?? null)
@@ -32,10 +53,7 @@ export const activate: PackageFeature = ({ app, settings }, scope) => {
       getMarkdown: () => active() ? editor.getMarkdown() : null,
       getStructuralMarkdown: () => readDocumentStructure(!active(), file()),
       getDiagnosticProfile: () => resolveDiagnosticProfile(settings.get('ui')?.diagnosticProfile ?? 'general'),
-      isStrictMode: () => {
-        const heading = facts()
-        return !!heading?.enabled && resolveHeadingStructure(heading.settings).mode === 'strict'
-      },
+      getHeadingChecks: checksForDocument,
       getCanonicalDuplicateIdentities: () => [], getCaptionDuplicateNames: () => [], vaultRoot: app.vault?.path ?? null,
     },
   }, {
@@ -60,13 +78,14 @@ export const activate: PackageFeature = ({ app, settings }, scope) => {
   })
   let timer: ReturnType<typeof setTimeout> | undefined
   let repair: RepairActions | undefined, valid = false
-  const snapshot = () => valid && active() && current === key() ? checks.getSnapshot() : null
+  const snapshot = () => valid && checksForDocument().enabled && active() && current === key() ? checks.getSnapshot() : null
   const view = new CheckView(snapshot, () => repair, () => recheck(), identities)
   const render = () => view.render(snapshot())
   const recheck = () => {
     if (timer !== undefined) clearTimeout(timer)
     timer = undefined
     valid = false
+    if (!checksForDocument().enabled) { checks.invalidate(); repair?.cancel(); view.reset(); return }
     bindBlocks()
     if (active()) {
       current = key()
@@ -126,7 +145,7 @@ export const activate: PackageFeature = ({ app, settings }, scope) => {
     preview: panel => view.preview(panel), message: text => view.message(text),
   } satisfies DocumentCheck)
   scope.own(app.commands.register({ id: 'ranzhi.inkchapter:inkchapter.document.check', title: '墨章：检查当前文档', scope: 'global',
-    callback: () => { recheck(); view.open() } }))
+    callback: () => { if (checksForDocument().enabled) { recheck(); view.open() } } }))
   for (const event of ['file:open', 'active-leaf:change']) scope.own(app.workspace.on(event as never, reset as never))
   for (const k of ['ui', 'numberingPersistence', 'headingNumberingScopes', 'moduleEnabled'] as const) scope.own(settings.onChange(k, schedule))
   scope.own(app.features.markdownEditor.on('edit', schedule))

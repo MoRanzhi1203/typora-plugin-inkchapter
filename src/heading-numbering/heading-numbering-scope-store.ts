@@ -8,7 +8,6 @@
  * 4. Deep merge settings (no shared mutable objects)
  */
 
-import { isRuntimeAuditConsoleRequested } from '../core/audit-console'
 import type {
   HeadingNumberingSettings,
   HeadingNumberingScopeStore,
@@ -46,8 +45,7 @@ export function deepCloneSettings(s: HeadingNumberingSettings): HeadingNumbering
   const cloned: HeadingNumberingSettings = {
     enabled: s.enabled,
     headingNumberingVisible: s.headingNumberingVisible !== false,
-    headingStructureMode: s.headingStructureMode,
-    showLevelOneNumber: s.showLevelOneNumber,
+    numberingStart: s.numberingStart,
     preset: s.preset,
     maxDepth: s.maxDepth,
     levels: deepCloneLevels(s.levels),
@@ -56,13 +54,12 @@ export function deepCloneSettings(s: HeadingNumberingSettings): HeadingNumbering
     suffix: s.suffix,
     showTrailingSeparator: s.showTrailingSeparator,
     s6Configured: s.s6Configured,
-    headingStructureConfigured: s.headingStructureConfigured,
   }
   if (s.headingLayouts) {
     cloned.headingLayouts = deepCloneLayouts(s.headingLayouts)
   }
-  if (s.headingLayoutsByMode) {
-    cloned.headingLayoutsByMode = deepCloneLayoutsByMode(s.headingLayoutsByMode)
+  if (s.headingLayoutsByStart) {
+    cloned.headingLayoutsByStart = deepCloneLayoutsByStart(s.headingLayoutsByStart)
   }
   return cloned
 }
@@ -79,11 +76,11 @@ function deepCloneLayouts(l: import('./heading-types').HeadingLayoutSettings): i
 }
 
 /** Deep clone a per-structure-mode layout map (loose/strict independent). */
-function deepCloneLayoutsByMode(
-  l: import('./heading-types').HeadingLayoutsByMode,
-): import('./heading-types').HeadingLayoutsByMode {
-  const out = {} as import('./heading-types').HeadingLayoutsByMode
-  for (const mode of ['loose', 'strict'] as const) {
+function deepCloneLayoutsByStart(
+  l: import('./heading-types').HeadingLayoutsByStart,
+): import('./heading-types').HeadingLayoutsByStart {
+  const out = {} as import('./heading-types').HeadingLayoutsByStart
+  for (const mode of ['h1', 'h2'] as const) {
     if (l[mode]) out[mode] = deepCloneLayouts(l[mode])
   }
   return out
@@ -102,15 +99,15 @@ export const DEFAULT_HEADING_LAYOUTS: import('./heading-types').HeadingLayoutSet
 /**
  * Resolve the effective heading layout for a structure mode, indexed by real
  * physical H1-H6 (NO level shift). Priority:
- *   1. `headingLayoutsByMode[mode]` (authoritative per-mode)
+ *   1. `headingLayoutsByStart[mode]` (authoritative per-mode)
  *   2. legacy shared `headingLayouts`
  *   3. factory default
  */
-export function resolveHeadingLayoutsForMode(
+export function resolveHeadingLayoutsForStart(
   settings: import('./heading-types').HeadingNumberingSettings,
-  mode: 'loose' | 'strict',
+  mode: 'h1' | 'h2',
 ): import('./heading-types').HeadingLayoutSettings {
-  const byMode = settings.headingLayoutsByMode?.[mode]
+  const byMode = settings.headingLayoutsByStart?.[mode]
   if (byMode) return byMode
   if (settings.headingLayouts) return settings.headingLayouts
   return deepCloneLayouts(DEFAULT_HEADING_LAYOUTS)
@@ -266,8 +263,7 @@ export function deepMergeSettings(
   if (override.headingNumberingVisible !== undefined) {
     result.headingNumberingVisible = override.headingNumberingVisible
   }
-  if (override.showLevelOneNumber !== undefined) result.showLevelOneNumber = override.showLevelOneNumber
-  if (override.headingStructureMode !== undefined) result.headingStructureMode = override.headingStructureMode
+  if (override.numberingStart !== undefined) result.numberingStart = override.numberingStart
   if (override.preset !== undefined) result.preset = override.preset
   if (override.maxDepth !== undefined) result.maxDepth = override.maxDepth
   if (override.s6Configured !== undefined) result.s6Configured = override.s6Configured
@@ -329,19 +325,19 @@ export function deepMergeSettings(
     }
   }
 
-  // Merge headingLayoutsByMode (document override wins per-mode, per-level)
-  if (override.headingLayoutsByMode) {
-    if (!result.headingLayoutsByMode) {
-      result.headingLayoutsByMode = deepCloneLayoutsByMode(override.headingLayoutsByMode)
+  // Merge headingLayoutsByStart (document override wins per-mode, per-level)
+  if (override.headingLayoutsByStart) {
+    if (!result.headingLayoutsByStart) {
+      result.headingLayoutsByStart = deepCloneLayoutsByStart(override.headingLayoutsByStart)
     } else {
-      for (const mode of ['loose', 'strict'] as const) {
-        const ovMode = override.headingLayoutsByMode[mode]
+      for (const mode of ['h1', 'h2'] as const) {
+        const ovMode = override.headingLayoutsByStart[mode]
         if (!ovMode) continue
-        if (!result.headingLayoutsByMode[mode]) {
-          result.headingLayoutsByMode[mode] = deepCloneLayouts(ovMode as import('./heading-types').HeadingLayoutSettings)
+        if (!result.headingLayoutsByStart[mode]) {
+          result.headingLayoutsByStart[mode] = deepCloneLayouts(ovMode as import('./heading-types').HeadingLayoutSettings)
         } else {
           for (const key of ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'] as const) {
-            if (ovMode[key]) result.headingLayoutsByMode[mode][key] = { ...ovMode[key]! }
+            if (ovMode[key]) result.headingLayoutsByStart[mode][key] = { ...ovMode[key]! }
           }
         }
       }
@@ -445,41 +441,41 @@ function applyLayoutOverridesToSettings(
   }
 
   // Merge per-mode heading layouts (physical H1-H6, NO level shift).
-  if (overrides.headingLayoutsByMode) {
-    if (!settings.headingLayoutsByMode) {
-      settings.headingLayoutsByMode = {
-        loose: deepCloneLayouts(DEFAULT_HEADING_LAYOUTS),
-        strict: deepCloneLayouts(DEFAULT_HEADING_LAYOUTS),
+  if (overrides.headingLayoutsByStart) {
+    if (!settings.headingLayoutsByStart) {
+      settings.headingLayoutsByStart = {
+        h1: deepCloneLayouts(DEFAULT_HEADING_LAYOUTS),
+        h2: deepCloneLayouts(DEFAULT_HEADING_LAYOUTS),
       }
     }
-    for (const mode of ['loose', 'strict'] as const) {
-      const ovMode = overrides.headingLayoutsByMode[mode]
+    for (const mode of ['h1', 'h2'] as const) {
+      const ovMode = overrides.headingLayoutsByStart[mode]
       if (!ovMode) continue
-      if (!settings.headingLayoutsByMode[mode]) {
-        settings.headingLayoutsByMode[mode] = deepCloneLayouts(DEFAULT_HEADING_LAYOUTS)
+      if (!settings.headingLayoutsByStart[mode]) {
+        settings.headingLayoutsByStart[mode] = deepCloneLayouts(DEFAULT_HEADING_LAYOUTS)
       }
       for (const key of ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'] as const) {
         const cfg = ovMode[key]
-        if (cfg) settings.headingLayoutsByMode[mode]![key] = { ...cfg }
+        if (cfg) settings.headingLayoutsByStart[mode]![key] = { ...cfg }
       }
     }
   }
 
   // Merge numberTitleSpacing — Physical → StyleSlot mapping required.
   // DocumentLayoutOverrides use Physical H1-H6 keys, but settings.levels[]
-  // uses StyleSlot S1-S6 indices. In strict mode, Physical H2→S1, H3→S2, etc.
+  // uses StyleSlot S1-S6 indices. In H2 numbering, Physical H2→S1, H3→S2, etc.
   // Without slot resolution, physical override would write to wrong slot level.
   if (overrides.numberTitleSpacing) {
-    const mode = (settings.headingStructureMode || 'strict') as 'strict' | 'loose'
+    const mode = (settings.numberingStart || 'h2') as 'h2' | 'h1'
     for (const [lvStr, spacing] of Object.entries(overrides.numberTitleSpacing)) {
       const physical = Number(lvStr) as HeadingLevel
       if (physical < 1 || physical > 6) continue
       // Resolve which StyleSlot this physical heading maps to.
-      // strict: H1→null (document title, no slot), H2→S1, H3→S2, ..., H6→S5
-      // loose:  H1→S1, H2→S2, ..., H6→S6
-      const slot = (mode === 'strict' && physical === 1) ? null
-        : mode === 'strict' ? (physical - 1) as HeadingLevel
-        : physical // loose: identity mapping
+      // h2: H1→null (document title, no slot), H2→S1, H3→S2, ..., H6→S5
+      // h1:  H1→S1, H2→S2, ..., H6→S6
+      const slot = (mode === 'h2' && physical === 1) ? null
+        : mode === 'h2' ? (physical - 1) as HeadingLevel
+        : physical // h1: identity mapping
       if (slot !== null && settings.levels[slot]) {
         settings.levels[slot] = {
           ...settings.levels[slot],
@@ -603,26 +599,26 @@ export function hasDocumentOverride(
 
 /**
  * Normalize legacy shared `headingLayouts` into independent per-mode layouts.
- * Idempotent: if `headingLayoutsByMode` already exists, leaves it untouched.
+ * Idempotent: if `headingLayoutsByStart` already exists, leaves it untouched.
  * Deep-clones the legacy shared layout into BOTH loose and strict (no shared ref).
  */
-export function normalizeHeadingLayoutsByMode(
+export function normalizeHeadingLayoutsByStart(
   store: HeadingNumberingScopeStore,
 ): HeadingNumberingScopeStore {
   let changed = false
 
-  const globalDefault = normalizeSettingsLayoutsByMode(store.globalDefault)
+  const globalDefault = normalizeSettingsLayoutsByStart(store.globalDefault)
   if (globalDefault !== store.globalDefault) changed = true
 
   const documentOverrides: Record<string, HeadingNumberingDocumentOverride> = {}
   for (const [key, ov] of Object.entries(store.documentOverrides)) {
     let next = ov
     if (ov.settings) {
-      const settings = normalizeSettingsLayoutsByMode(ov.settings)
+      const settings = normalizeSettingsLayoutsByStart(ov.settings)
       if (settings !== ov.settings) { next = { ...next, settings }; changed = true }
     }
     if (ov.layoutOverrides) {
-      const lo = normalizeLayoutOverridesByMode(ov.layoutOverrides)
+      const lo = normalizeLayoutOverridesByStart(ov.layoutOverrides)
       if (lo !== ov.layoutOverrides) { next = { ...next, layoutOverrides: lo }; changed = true }
     }
     documentOverrides[key] = next
@@ -632,86 +628,30 @@ export function normalizeHeadingLayoutsByMode(
   return { ...store, globalDefault, documentOverrides }
 }
 
-function normalizeSettingsLayoutsByMode(
+function normalizeSettingsLayoutsByStart(
   s: HeadingNumberingSettings,
 ): HeadingNumberingSettings {
-  if (s.headingLayoutsByMode) return s
+  if (s.headingLayoutsByStart) return s
   if (!s.headingLayouts) return s
   return {
     ...s,
-    headingLayoutsByMode: {
-      loose: deepCloneLayouts(s.headingLayouts),
-      strict: deepCloneLayouts(s.headingLayouts),
+    headingLayoutsByStart: {
+      h1: deepCloneLayouts(s.headingLayouts),
+      h2: deepCloneLayouts(s.headingLayouts),
     },
   }
 }
 
-function normalizeLayoutOverridesByMode(
+function normalizeLayoutOverridesByStart(
   lo: import('./heading-types').DocumentLayoutOverrides,
 ): import('./heading-types').DocumentLayoutOverrides {
-  if (lo.headingLayoutsByMode) return lo
+  if (lo.headingLayoutsByStart) return lo
   if (!lo.headingLayouts) return lo
   return {
     ...lo,
-    headingLayoutsByMode: {
-      loose: { ...lo.headingLayouts },
-      strict: { ...lo.headingLayouts },
-    },
-  }
-}
-
-/**
- * Migrate old flat headingNumbering to new scope store.
- * Idempotent — does nothing if already migrated.
- */
-export function migrateHeadingNumberingToScopeStore(
-  data: Record<string, unknown>,
-): {
-  migrated: boolean
-  store: HeadingNumberingScopeStore
-} {
-  // Already migrated?
-  const scopes = data['headingNumberingScopes'] as HeadingNumberingScopeStore | undefined
-  if (scopes?.schemaVersion && scopes.globalDefault) {
-    // Ensure globalParagraphLayout exists (added in a later version)
-    if (!scopes.globalParagraphLayout) {
-      scopes.globalParagraphLayout = { defaultIndent: 'flush', flushAfterDisplayMath: true, indentShortcutEnabled: true }
-    }
-    return { migrated: false, store: normalizeHeadingLayoutsByMode(scopes) }
-  }
-
-  const scopesNew = data['heading_numbering_scopes'] as HeadingNumberingScopeStore | undefined
-  if (scopesNew?.schemaVersion && scopesNew.globalDefault) {
-    if (!scopesNew.globalParagraphLayout) {
-      scopesNew.globalParagraphLayout = { defaultIndent: 'flush', flushAfterDisplayMath: true, indentShortcutEnabled: true }
-    }
-    return { migrated: false, store: normalizeHeadingLayoutsByMode(scopesNew) }
-  }
-
-  // Try to get old headingNumbering
-  const old = data['headingNumbering'] as HeadingNumberingSettings | undefined
-
-  if (old) {
-    isRuntimeAuditConsoleRequested() && console.info('[InkChapter] Migrating headingNumbering to headingNumberingScopes')
-    const store: HeadingNumberingScopeStore = {
-      schemaVersion: 1,
-      globalDefault: deepCloneSettings(old),
-      documentOverrides: {},
-      globalParagraphLayout: { defaultIndent: 'flush', flushAfterDisplayMath: true, indentShortcutEnabled: true },
-    }
-    return { migrated: true, store: normalizeHeadingLayoutsByMode(store) }
-  }
-
-  // No old data — return empty store
-  // (This shouldn't happen; defaults are set by PluginSettings)
-  console.warn('[InkChapter] No headingNumbering or headingNumberingScopes found, using empty store')
-  return {
-    migrated: true,
-    store: {
-      schemaVersion: 1,
-      globalDefault: getDefaultHeadingNumberingSettings(),
-      documentOverrides: {},
-      globalParagraphLayout: { defaultIndent: 'flush', flushAfterDisplayMath: true, indentShortcutEnabled: true },
+    headingLayoutsByStart: {
+      h1: { ...lo.headingLayouts },
+      h2: { ...lo.headingLayouts },
     },
   }
 }
@@ -721,16 +661,15 @@ export function getDefaultHeadingNumberingSettings(): HeadingNumberingSettings {
   return {
     enabled: true,
     headingNumberingVisible: true,
-    headingStructureMode: 'strict',
-    showLevelOneNumber: false,
+    numberingStart: 'h2',
     preset: 'decimal-hierarchical',
     maxDepth: 6,
     levels: getDefaultLevels(),
     customDefinition: undefined,
     s6Configured: false,
-    headingLayoutsByMode: {
-      loose: deepCloneLayouts(DEFAULT_HEADING_LAYOUTS),
-      strict: deepCloneLayouts(DEFAULT_HEADING_LAYOUTS),
+    headingLayoutsByStart: {
+      h1: deepCloneLayouts(DEFAULT_HEADING_LAYOUTS),
+      h2: deepCloneLayouts(DEFAULT_HEADING_LAYOUTS),
     },
   }
 }

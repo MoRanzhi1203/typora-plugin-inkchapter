@@ -15,7 +15,7 @@ function setup() {
   const service = new NumberingPersistenceService({
     settings: { get: () => config, set: (_: string, v: typeof config) => { config = v }, save: async () => {} } as unknown as NumberingPersistenceDeps['settings'],
     getDocumentKey: () => key, getActiveFilePath: () => key, getMarkdown: () => markdown,
-    getHeadingSettings: () => ({ enabled: true, headingStructureMode: 'strict', showLevelOneNumber: false,
+    getHeadingSettings: () => ({ enabled: true, numberingStart: 'h2',
       preset: 'decimal-hierarchical', maxDepth: 6, levels: getPresetLevels('decimal-hierarchical') }),
     getSourceOverrideEntries: () => ({ entries: [], counterPolicy: 'skip' }),
     reloadContentPreservingUndo: next => { markdown = next },

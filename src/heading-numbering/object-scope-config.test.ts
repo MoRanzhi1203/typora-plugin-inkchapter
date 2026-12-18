@@ -30,7 +30,7 @@ function headings(list: Array<[1 | 2 | 3 | 4 | 5 | 6, string]>): PhysicalHeading
 
 function states(
   list: Array<[1 | 2 | 3 | 4 | 5 | 6, string]>,
-  mode: 'strict' | 'loose',
+  mode: 'h2' | 'h1',
   physicalStartAt: number[] = [1, 1, 1, 1, 1, 1],
 ) {
   return computeSemanticHeadingNumbers(headings(list), mode, {
@@ -48,14 +48,14 @@ function scope(overrides: Partial<ObjectNumberingScopeConfig> = {}): ObjectNumbe
 
 describe('R12 physical heading path', () => {
   it('loose mode exposes H1/H2/H3 physical ordinals', () => {
-    const s = states([[1, '第5章'], [2, '5.3 模型'], [3, '5.3.2 参数']], 'loose')
+    const s = states([[1, '第5章'], [2, '5.3 模型'], [3, '5.3.2 参数']], 'h1')
     expect(s[0].physicalPathByLevel).toEqual([1, null, null, null, null, null])
     expect(s[1].physicalPathByLevel).toEqual([1, 1, null, null, null, null])
     expect(s[2].physicalPathByLevel).toEqual([1, 1, 1, null, null, null])
   })
 
   it('strict mode keeps the H1 document title out of the path and opens a new boundary', () => {
-    const s = states([[1, '论文题目'], [2, '第一章'], [3, '1.1 节'], [1, '第二篇'], [2, '第二章']], 'strict')
+    const s = states([[1, '论文题目'], [2, '第一章'], [3, '1.1 节'], [1, '第二篇'], [2, '第二章']], 'h2')
     expect(s[0].physicalPathByLevel).toEqual([null, null, null, null, null, null])
     expect(s[1].physicalPathByLevel).toEqual([null, 1, null, null, null, null])
     expect(s[2].physicalPathByLevel).toEqual([null, 1, 1, null, null, null])
@@ -65,7 +65,7 @@ describe('R12 physical heading path', () => {
 
 describe('R12 explicit scope resolution', () => {
   // H1 starts at 5, H2 at 3 → headings behave like 第5章 / 5.3 / 5.4 / 5.4.1.
-  const list = states([[1, '第5章'], [2, '5.3 模型'], [2, '5.4 评估'], [3, '5.4.1 参数']], 'loose', [5, 3, 1, 1, 1, 1])
+  const list = states([[1, '第5章'], [2, '5.3 模型'], [2, '5.4 评估'], [3, '5.4.1 参数']], 'h1', [5, 3, 1, 1, 1, 1])
   const map = byId(list)
 
   it('returns null for a legacy config without explicit scope', () => {
@@ -135,8 +135,7 @@ describe('R12 reset level and prefix level are INDEPENDENT', () => {
   function looseSettings(): HeadingNumberingSettings {
     return {
       enabled: true,
-      headingStructureMode: 'loose',
-      showLevelOneNumber: true,
+      numberingStart: 'h1',
       preset: 'decimal-hierarchical',
       maxDepth: 6,
       levels: getPresetLevels('decimal-hierarchical'),
@@ -208,7 +207,7 @@ describe('R12 reset level and prefix level are INDEPENDENT', () => {
 
 describe('R12 formula planner consumes the explicit scope', () => {
   it('uses the resolved scope key and prefix instead of degrading SECTION', () => {
-    const list = states([[1, '章'], [2, '节']], 'loose')
+    const list = states([[1, '章'], [2, '节']], 'h1')
     const map = byId(list)
     const resolved = resolveObjectNumberScope('formula', { scope: scope({ resetLevel: 2, prefixLevel: 2 }) }, list[1], map)!
     const entries = planFormulaSemanticNumbers([

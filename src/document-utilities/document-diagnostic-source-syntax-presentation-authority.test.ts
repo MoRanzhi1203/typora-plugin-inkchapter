@@ -32,7 +32,7 @@ function input(partial: Partial<DocumentDiagnosticsInput> = {}): DocumentDiagnos
   return {
     documentKey: 'doc:ss2',
     markdown: '',
-    strictMode: false,
+    elevateHeadingIssues: false,
     vaultRoot: '/vault',
     headings: [], figures: [], tables: [], codes: [], formulas: [], links: [],
     canonicalDuplicateIdentities: [], captionDuplicateNames: [],

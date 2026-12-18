@@ -388,7 +388,7 @@ function fakeContext(): DocumentUtilitiesContext {
       getActiveFilePath: () => 'doc.md',
       getDocumentKey: () => 'doc:gap',
       getMarkdown: () => REGRESSION_SOURCE,
-      isStrictMode: () => true,
+      getHeadingChecks: () => ({ enabled: true, elevateHeadingIssues: true, requireTitle: true }),
       vaultRoot: '/root',
       getCanonicalDuplicateIdentities: () => [],
       getCaptionDuplicateNames: () => [],

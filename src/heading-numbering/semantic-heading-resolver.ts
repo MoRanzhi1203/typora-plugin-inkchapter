@@ -23,7 +23,7 @@
 
 import type {
   HeadingLevel,
-  HeadingStructureMode,
+  NumberingStart,
   PhysicalHeading,
   SemanticHeadingRole,
   SemanticRoleAssignment,
@@ -48,12 +48,12 @@ interface StackEntry {
 /**
  * Resolve semantic roles for physical headings in document order.
  *
- * - strict: effectiveDepth = physicalLevel - 1 (fixed, no compression).
- * - loose: path-local effective depth via ancestor stack.
+ * - h2: effectiveDepth = physicalLevel - 1 (fixed, no compression).
+ * - h1: path-local effective depth via ancestor stack.
  */
 export function resolveSemanticRoles(
   headings: readonly PhysicalHeading[],
-  mode: HeadingStructureMode,
+  mode: NumberingStart,
 ): SemanticRoleAssignment[] {
   // Semantic ancestor stack (document-title is excluded from structural ancestry).
   const stack: StackEntry[] = []
@@ -62,7 +62,7 @@ export function resolveSemanticRoles(
   let currentBoundaryOrdinal = 0
 
   return headings.map(h => {
-    const isTitle = mode === 'strict' && h.level === 1
+    const isTitle = mode === 'h2' && h.level === 1
 
     if (isTitle) {
       stack.length = 0
@@ -76,8 +76,8 @@ export function resolveSemanticRoles(
         structuralParentIdentity: null,
         structuralChapterIdentity: null,
         structuralSectionIdentity: null,
-        strictBoundaryIdentity: currentBoundaryIdentity,
-        strictBoundaryOrdinal: currentBoundaryOrdinal,
+        titleBoundaryIdentity: currentBoundaryIdentity,
+        titleBoundaryOrdinal: currentBoundaryOrdinal,
       }
     }
 
@@ -86,7 +86,7 @@ export function resolveSemanticRoles(
     }
 
     const parent = stack.length > 0 ? stack[stack.length - 1] : null
-    const effectiveDepth = mode === 'strict'
+    const effectiveDepth = mode === 'h2'
       ? h.level - 1
       : (parent ? parent.effectiveDepth + 1 : 1)
     const role = roleFromEffectiveDepth(effectiveDepth)
@@ -105,9 +105,9 @@ export function resolveSemanticRoles(
       structuralChapterIdentity: chapterAncestor?.identity ?? null,
       structuralSectionIdentity: sectionAncestor?.identity ?? null,
       // Phase 7R.3.7: strict mode inherits the current H1 boundary; loose mode
-      // never uses boundaries (strictBoundaryIdentity stays null).
-      strictBoundaryIdentity: mode === 'strict' ? currentBoundaryIdentity : null,
-      strictBoundaryOrdinal: mode === 'strict' ? currentBoundaryOrdinal : null,
+      // never uses boundaries (titleBoundaryIdentity stays null).
+      titleBoundaryIdentity: mode === 'h2' ? currentBoundaryIdentity : null,
+      titleBoundaryOrdinal: mode === 'h2' ? currentBoundaryOrdinal : null,
     }
   })
 }

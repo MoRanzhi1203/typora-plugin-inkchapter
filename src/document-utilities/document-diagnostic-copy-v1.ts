@@ -57,7 +57,7 @@ const SEVERITY_PREFIX_RE = /^\s*(?:[⚠❌⛔🔴🟡]\s*)?(?:错误|警告|提�
 
 /**
  * §1 — normalize ONE piece of diagnostic text for user display:
- *   - strip an embedded severity prefix (`⚠ 严格模式结构错误：` keeps the sentence
+ *   - strip an embedded severity prefix (`⚠ 标题结构错误：` keeps the sentence
  *     but drops the glyph; `警告：` is removed entirely);
  *   - collapse any newline/indent into a single space (Drawer copy is single-line);
  *   - trim.
@@ -296,13 +296,13 @@ export const DOCUMENT_DIAGNOSTIC_COPY_TABLE: Readonly<Record<string, DocumentDia
   DOCUMENT_INACTIVE: { title: '没有活动文档', description: '当前没有正在编辑的 Markdown 文档。', suggestion: '打开一个 Markdown 文档后即可进行检测。' },
   DOCUMENT_SOURCE_UNAVAILABLE: { title: '无法读取文档源码', description: '文档源码暂不可用。', suggestion: '稍后重试；部分源码相关的检查会被跳过。' },
   DOCUMENT_EMPTY: { title: '文档为空', description: '文档没有任何内容。', suggestion: '输入正文内容即可开始检测。' },
-  STRICT_SINGLE_H1_NO_H1: { title: '缺少一级标题', description: '严格模式要求全文必须且只能包含一个一级标题（H1）。', suggestion: '在文档开头添加一个一级标题（H1）。' },
-  STRICT_FIRST_H1_POSITION: { title: '首个内容块必须是一级标题', description: '严格模式要求一级标题（H1）位于文档首行。', suggestion: '将一级标题移动到文档首行，移除其前面的正文内容。' },
-  STRICT_SINGLE_H1_MULTIPLE_H1: { title: '存在多余的一级标题', description: '严格模式要求全文只能包含一个一级标题（H1）。', suggestion: '删除或降级多余的 H1，只保留一个一级标题。' },
+  STRICT_SINGLE_H1_NO_H1: { title: '缺少一级标题', description: '文档题目规则要求全文必须且只能包含一个一级标题（H1）。', suggestion: '在文档开头添加一个一级标题（H1）。' },
+  STRICT_FIRST_H1_POSITION: { title: '首个内容块必须是一级标题', description: '文档题目规则要求一级标题（H1）位于文档首行。', suggestion: '将一级标题移动到文档首行，移除其前面的正文内容。' },
+  STRICT_SINGLE_H1_MULTIPLE_H1: { title: '存在多余的一级标题', description: '文档题目规则要求全文只能包含一个一级标题（H1）。', suggestion: '删除或降级多余的 H1，只保留一个一级标题。' },
   // strict first-H1 top-line family (7 runtime codes of the ONE family)
-  STRICT_FIRST_H1_LEADING_PARAGRAPH: { title: 'H1 前存在正文', description: '一级标题（H1）前存在正文内容，不符合严格模式。', suggestion: '删除 H1 前的正文内容，使 H1 位于文档首行。' },
-  STRICT_FIRST_H1_LEADING_EMPTY_LINE: { title: 'H1 前存在空行', description: '一级标题（H1）前存在空行，不符合严格模式。', suggestion: '删除 H1 前的空行，使 H1 位于文档首行。' },
-  STRICT_FIRST_H1_LEADING_EMPTY_BLOCK: { title: 'H1 前存在空段落', description: '一级标题（H1）前存在空段落，不符合严格模式。', suggestion: '删除 H1 前的空段落，使 H1 位于文档首行。' },
+  STRICT_FIRST_H1_LEADING_PARAGRAPH: { title: 'H1 前存在正文', description: '一级标题（H1）前存在正文内容，不符合首行标题要求。', suggestion: '删除 H1 前的正文内容，使 H1 位于文档首行。' },
+  STRICT_FIRST_H1_LEADING_EMPTY_LINE: { title: 'H1 前存在空行', description: '一级标题（H1）前存在空行，不符合首行标题要求。', suggestion: '删除 H1 前的空行，使 H1 位于文档首行。' },
+  STRICT_FIRST_H1_LEADING_EMPTY_BLOCK: { title: 'H1 前存在空段落', description: '一级标题（H1）前存在空段落，不符合首行标题要求。', suggestion: '删除 H1 前的空段落，使 H1 位于文档首行。' },
   STRICT_FIRST_H1_LEADING_OTHER_HEADING: { title: 'H1 不是文档首项', description: '文档首先出现的是其他级别的标题。', suggestion: '将一级标题（H1）移动到文档最前。' },
   STRICT_FIRST_H1_LEADING_OTHER_BLOCK: { title: 'H1 前存在其他内容', description: '一级标题（H1）前存在其他 Markdown 内容。', suggestion: '删除 H1 前的内容，使 H1 位于文档首行。' },
   STRICT_FIRST_H1_DOCUMENT_EMPTY: { title: '文档缺少 H1', description: '文档没有一级标题（H1）。', suggestion: '在文档开头添加一个一级标题（H1）。' },

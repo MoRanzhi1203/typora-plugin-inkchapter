@@ -118,7 +118,7 @@ function inputOf(
   return {
     documentKey: 'doc:v515',
     markdown,
-    strictMode: false,
+    elevateHeadingIssues: false,
     vaultRoot: 'D:/vault',
     headings: [],
     figures: [],

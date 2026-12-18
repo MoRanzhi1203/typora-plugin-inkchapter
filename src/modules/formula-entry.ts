@@ -139,7 +139,7 @@ export const activate: PackageFeature = (host, scope) => {
   }
   scope.own(() => { watch.disconnect(); clearTimeout(timer); release() })
   scope.own(settings.onChange('captionFormula', bind))
-  for (const name of ['headingNumberingScopes', 'headingNumbering', 'formatLibrary', 'levelRange', 'specialNumbering'] as const) {
+  for (const name of ['headingNumberingScopes', 'formatLibrary', 'levelRange', 'specialNumbering'] as const) {
     scope.own(settings.onChange(name, schedule))
   }
   for (const event of ['file:open','active-leaf:change']) scope.own(app.workspace.on(event as never, bind as never))

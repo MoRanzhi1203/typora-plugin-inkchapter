@@ -13,8 +13,7 @@ import {
 function settings(): HeadingNumberingSettings {
   return {
     enabled: true,
-    headingStructureMode: 'strict',
-    showLevelOneNumber: false,
+    numberingStart: 'h2',
     preset: 'decimal-hierarchical',
     maxDepth: 6,
     levels: getPresetLevels('decimal-hierarchical'),

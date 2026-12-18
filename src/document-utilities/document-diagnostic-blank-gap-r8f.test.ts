@@ -56,7 +56,7 @@ function fakeContext(): DocumentUtilitiesContext {
       getActiveFilePath: () => '/vault/r8f.md',
       getDocumentKey: () => 'doc:r8f',
       getMarkdown: () => '',
-      isStrictMode: () => true,
+      getHeadingChecks: () => ({ enabled: true, elevateHeadingIssues: true, requireTitle: true }),
       vaultRoot: '/vault',
       getCanonicalDuplicateIdentities: () => [],
       getCaptionDuplicateNames: () => [],
@@ -107,7 +107,7 @@ function stubRects(): void {
 
 function diagnosticsOf(markdown: string): DocumentDiagnosticsSnapshot['diagnostics'] {
   const input: DocumentDiagnosticsInput = {
-    documentKey: 'doc:r8f', markdown, strictMode: true, vaultRoot: '/vault',
+    documentKey: 'doc:r8f', markdown, elevateHeadingIssues: true, vaultRoot: '/vault',
     headings: [], figures: [], tables: [], codes: [], formulas: [], links: [],
     canonicalDuplicateIdentities: [], captionDuplicateNames: [], h1Facts: null,
   }

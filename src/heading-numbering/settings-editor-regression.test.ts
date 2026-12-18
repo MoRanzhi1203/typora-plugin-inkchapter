@@ -60,18 +60,18 @@ function makeStyle(tokenStyle = 'arabic' as const): HeadingLevelStyle {
 
 describe('strict physical→slot mapping (Settings Editor data paths)', () => {
   it('strict H2 → S1', () => {
-    expect(resolveStyleSlot('strict', 2)).toBe(1)
-    expect(resolvePhysicalHeadingForStyleSlot('strict', 1)).toBe(2)
+    expect(resolveStyleSlot('h2', 2)).toBe(1)
+    expect(resolvePhysicalHeadingForStyleSlot('h2', 1)).toBe(2)
   })
 
   it('strict H3 → S2', () => {
-    expect(resolveStyleSlot('strict', 3)).toBe(2)
-    expect(resolvePhysicalHeadingForStyleSlot('strict', 2)).toBe(3)
+    expect(resolveStyleSlot('h2', 3)).toBe(2)
+    expect(resolvePhysicalHeadingForStyleSlot('h2', 2)).toBe(3)
   })
 
   it('strict H4 → S3', () => {
-    expect(resolveStyleSlot('strict', 4)).toBe(3)
-    expect(resolvePhysicalHeadingForStyleSlot('strict', 3)).toBe(4)
+    expect(resolveStyleSlot('h2', 4)).toBe(3)
+    expect(resolvePhysicalHeadingForStyleSlot('h2', 3)).toBe(4)
   })
 })
 
@@ -159,16 +159,16 @@ describe('reference selector: stored slot vs displayed physical', () => {
     expect((newFmt[1] as ContextualFormatSegment & { type: 'level-reference' }).level).toBe(1)
   })
 
-  it('strict: S1 displayed as H2, S2→H3, S3→H4', () => {
-    expect(resolvePhysicalHeadingForStyleSlot('strict', 1)).toBe(2) // S1→H2
-    expect(resolvePhysicalHeadingForStyleSlot('strict', 2)).toBe(3) // S2→H3
-    expect(resolvePhysicalHeadingForStyleSlot('strict', 3)).toBe(4) // S3→H4
+  it('h2: S1 displayed as H2, S2→H3, S3→H4', () => {
+    expect(resolvePhysicalHeadingForStyleSlot('h2', 1)).toBe(2) // S1→H2
+    expect(resolvePhysicalHeadingForStyleSlot('h2', 2)).toBe(3) // S2→H3
+    expect(resolvePhysicalHeadingForStyleSlot('h2', 3)).toBe(4) // S3→H4
   })
 
-  it('loose: S1 displayed as H1, S2→H2, S3→H3, S6→H6', () => {
-    expect(resolvePhysicalHeadingForStyleSlot('loose', 1)).toBe(1)
-    expect(resolvePhysicalHeadingForStyleSlot('loose', 2)).toBe(2)
-    expect(resolvePhysicalHeadingForStyleSlot('loose', 6)).toBe(6)
+  it('h1: S1 displayed as H1, S2→H2, S3→H3, S6→H6', () => {
+    expect(resolvePhysicalHeadingForStyleSlot('h1', 1)).toBe(1)
+    expect(resolvePhysicalHeadingForStyleSlot('h1', 2)).toBe(2)
+    expect(resolvePhysicalHeadingForStyleSlot('h1', 6)).toBe(6)
   })
 })
 
@@ -227,8 +227,7 @@ describe('S6 configured semantics', () => {
     // The s6Configured boolean gates S6 activation, not the existence of levels[6]
     const settings: HeadingNumberingSettings = {
       enabled: true,
-      headingStructureMode: 'loose',
-      showLevelOneNumber: true,
+      numberingStart: 'h1',
       preset: 'custom',
       maxDepth: 6 as HeadingLevel,
       s6Configured: false,
@@ -242,8 +241,7 @@ describe('S6 configured semantics', () => {
   it('loose H6: configured=true activates S6', () => {
     const settings: HeadingNumberingSettings = {
       enabled: true,
-      headingStructureMode: 'loose',
-      showLevelOneNumber: true,
+      numberingStart: 'h1',
       preset: 'custom',
       maxDepth: 6 as HeadingLevel,
       s6Configured: true,
@@ -259,8 +257,7 @@ describe('cancel restores settings baseline', () => {
   it('deepCloneSettings produces independent copy', () => {
     const original = getPresetLevels('decimal-hierarchical')
     const settings: HeadingNumberingSettings = {
-      enabled: true, headingStructureMode: 'strict',
-      showLevelOneNumber: false, preset: 'decimal-hierarchical',
+      enabled: true, numberingStart: 'h2', preset: 'decimal-hierarchical',
       maxDepth: 6 as HeadingLevel, s6Configured: false, levels: original,
     }
     const snapshot = deepCloneSettings(settings)
@@ -280,8 +277,7 @@ describe('cancel restores settings baseline', () => {
   it('cancel: re-clone from snapshot restores original order', () => {
     const original = getPresetLevels('decimal-hierarchical')
     const saved = deepCloneSettings({
-      enabled: true, headingStructureMode: 'strict',
-      showLevelOneNumber: false, preset: 'custom', maxDepth: 6 as HeadingLevel,
+      enabled: true, numberingStart: 'h2', preset: 'custom', maxDepth: 6 as HeadingLevel,
       levels: original, s6Configured: false,
     })
 
@@ -306,8 +302,7 @@ describe('render purity — deepCloneSettings does not mutate source', () => {
     const levels = getPresetLevels('decimal-hierarchical')
     const s1Before = JSON.stringify(levels[1])
     const settings: HeadingNumberingSettings = {
-      enabled: true, headingStructureMode: 'strict',
-      showLevelOneNumber: false, preset: 'decimal-hierarchical',
+      enabled: true, numberingStart: 'h2', preset: 'decimal-hierarchical',
       maxDepth: 6 as HeadingLevel, levels,
     }
     const cloned = deepCloneSettings(settings)

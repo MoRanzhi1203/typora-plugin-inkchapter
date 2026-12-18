@@ -220,10 +220,3 @@ export function buildPresetPreview(
     case 'formula': return `(${raw})`
   }
 }
-
-/** Read-only structure-mode description for ordinary object-numbering UI. */
-export function structureModeDescription(mode: 'strict' | 'loose'): string {
-  return mode === 'strict'
-    ? 'H1 文档题目 → H2 章 → H3 节'
-    : '按当前有效标题路径解析章/节'
-}

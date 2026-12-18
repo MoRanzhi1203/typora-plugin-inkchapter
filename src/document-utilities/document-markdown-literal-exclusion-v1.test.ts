@@ -218,7 +218,7 @@ function inputOf(markdown: string, missing: (t: string) => boolean = () => true)
   return {
     documentKey: 'doc:literal',
     markdown,
-    strictMode: false,
+    elevateHeadingIssues: false,
     vaultRoot: 'D:/vault',
     headings: [], figures: [],
     figureSourceOccurrences: buildFigureSourceOccurrences({

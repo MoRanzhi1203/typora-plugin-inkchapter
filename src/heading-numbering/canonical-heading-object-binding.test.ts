@@ -13,8 +13,8 @@ function hd(key: string, level: 1 | 2 | 3 | 4 | 5 | 6, text = key): HeadingDescr
   return { key, level, text }
 }
 
-function settings(mode: 'strict' | 'loose'): HeadingNumberingSettings {
-  return { ...base, levels: { ...base.levels }, headingStructureMode: mode, showLevelOneNumber: mode === 'loose' }
+function settings(mode: 'h2' | 'h1'): HeadingNumberingSettings {
+  return { ...base, levels: { ...base.levels }, numberingStart: mode,}
 }
 
 function config(preset: ObjectNumberingConfig['preset']): ObjectNumberingConfig {
@@ -29,7 +29,7 @@ function configs(preset: ObjectNumberingConfig['preset']): ProductionObjectConfi
   }
 }
 
-function compute(headings: HeadingDescriptor[], mode: 'strict' | 'loose', objects: CaptionObjectEntry[], cfg: ProductionObjectConfigs) {
+function compute(headings: HeadingDescriptor[], mode: 'h2' | 'h1', objects: CaptionObjectEntry[], cfg: ProductionObjectConfigs) {
   const snap = buildHeadingNumberingSnapshotForRevision(headings, settings(mode), undefined, undefined, 1, 'doc.md')
   return computeProductionDesiredCaptionStates(snap, objects, cfg)
 }
@@ -42,7 +42,7 @@ describe('Phase 6.1R bridge identity binding (BRIDGE-BIND)', () => {
   it('BRIDGE-BIND-1: precedingHeadingStableIdentity=SectionA wins even when SectionB is the last semantic entry', () => {
     const r = compute(
       headings,
-      'strict',
+      'h2',
       [{ stableIdentity: 'f1', objectKind: 'table', precedingHeadingStableIdentity: 'sA' }],
       configs('section-dash'),
     )
@@ -55,7 +55,7 @@ describe('Phase 6.1R bridge identity binding (BRIDGE-BIND)', () => {
     // Build the snapshot normally, then reorder ONLY the semantic array while
     // keeping each entry's identity and ordinal values intact. The bridge must
     // resolve Section A by identity regardless of array position.
-    const snap = buildHeadingNumberingSnapshotForRevision(headings, settings('strict'), undefined, undefined, 1, 'doc.md')
+    const snap = buildHeadingNumberingSnapshotForRevision(headings, settings('h2'), undefined, undefined, 1, 'doc.md')
     const reorderedSemantic = [...snap.semantic].reverse()
     const cfg = configs('section-dash')
     const r = computeProductionDesiredCaptionStates(
@@ -71,7 +71,7 @@ describe('Phase 6.1R bridge identity binding (BRIDGE-BIND)', () => {
   it('BRIDGE-BIND-3: unknown heading identity → no guess, no last-entry fallback (resolves via no preceding → GLOBAL)', () => {
     const r = compute(
       headings,
-      'strict',
+      'h2',
       [{ stableIdentity: 'f1', objectKind: 'table', precedingHeadingStableIdentity: 'ghost-heading' }],
       configs('section-dash'),
     )
@@ -84,7 +84,7 @@ describe('Phase 6.1R bridge identity binding (BRIDGE-BIND)', () => {
   it('BRIDGE-BIND-4: no preceding identity → global fallback from no semantic heading', () => {
     const r = compute(
       [hd('t', 1)],
-      'strict',
+      'h2',
       [{ stableIdentity: 'f1', objectKind: 'code', precedingHeadingStableIdentity: null }],
       configs('section-dash'),
     )
@@ -95,7 +95,7 @@ describe('Phase 6.1R bridge identity binding (BRIDGE-BIND)', () => {
   it('BRIDGE-BIND-5: chapter fallback — object under Chapter A only → section-dash degrades to 1-1', () => {
     const r = compute(
       [hd('t', 1), hd('c', 2, 'Chapter A')],
-      'strict',
+      'h2',
       [{ stableIdentity: 'f1', objectKind: 'code', precedingHeadingStableIdentity: 'c' }],
       configs('section-dash'),
     )
@@ -111,7 +111,7 @@ describe('Phase 6.1R bridge identity binding (BRIDGE-BIND)', () => {
       { stableIdentity: 'C1', objectKind: 'code', precedingHeadingStableIdentity: 'sA' },
       { stableIdentity: 'F1', objectKind: 'figure', precedingHeadingStableIdentity: 'sA' },
     ]
-    const r = compute(headings, 'strict', objects, configs('section-dash'))
+    const r = compute(headings, 'h2', objects, configs('section-dash'))
     expect(r.map(x => `${x.objectKind}:${x.rawNumber}`)).toEqual([
       'table:1.1-1',
       'code:1.1-1',

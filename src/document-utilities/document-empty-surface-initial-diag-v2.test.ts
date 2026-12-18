@@ -344,7 +344,7 @@ function makeCtx(model: Model): DocumentUtilitiesContext {
       getActiveFilePath: () => model.file,
       getDocumentKey: () => model.key,
       getMarkdown: () => '# 标题\n\n正文',
-      isStrictMode: () => false,
+      getHeadingChecks: () => ({ enabled: true, elevateHeadingIssues: false, requireTitle: false }),
       vaultRoot: '/root',
       getCanonicalDuplicateIdentities: () => [],
       getCaptionDuplicateNames: () => [],

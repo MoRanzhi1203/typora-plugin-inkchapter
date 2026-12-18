@@ -102,7 +102,7 @@ function inputOf(markdown: string, missing: (t: string) => boolean = () => false
   return {
     documentKey: DOCUMENT_KEY,
     markdown,
-    strictMode: false,
+    elevateHeadingIssues: false,
     vaultRoot: 'D:/vault',
     headings: [], figures: [],
     figureSourceOccurrences: buildFigureSourceOccurrences({
@@ -173,7 +173,7 @@ function makeHost(markdown: string): RemoteHost {
       getActiveFilePath: () => DOCUMENT_PATH,
       getDocumentKey: () => currentDocumentKey,
       getMarkdown: () => currentMarkdown,
-      isStrictMode: () => false,
+      getHeadingChecks: () => ({ enabled: true, elevateHeadingIssues: false, requireTitle: false }),
       vaultRoot: 'D:/vault',
       getCanonicalDuplicateIdentities: () => [],
       getCaptionDuplicateNames: () => [],

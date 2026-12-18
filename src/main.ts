@@ -1,3 +1,4 @@
+import { resolveHeadingChecks } from './settings/independent-controls'
 import { bindHostGuides } from './infrastructure/host-guides'
 import { codeLanguageOf } from './document-utilities/diagnostic-resources'
 import { readDocumentStructure } from './document-utilities/document-structure-reader'
@@ -88,7 +89,6 @@ import { managedHeadingPrefix, protectHeadingNumbers, protectSourceHeadings } fr
 import { HeadingNumberingService } from './heading-numbering/heading-numbering-service'
 import { activateNativeToc, insertTocCommand } from './modules/navigation'
 import type { ServiceContext } from './heading-numbering/heading-numbering-service'
-import { resolveHeadingPolicyActivation } from './heading-numbering/heading-policy-activation'
 import { HeadingDomAdapter } from './infrastructure/heading-dom-adapter'
 import {
   invokeEditorUndo,
@@ -1644,7 +1644,7 @@ export default class extends Plugin<InkChapterSettings> {
     return generateDocumentKey(editorPath, this.vaultRootPath ?? '')
   }
 
-  private activeDocumentKeyForEvidence(): string | null {
+  private activeDocumentKeyForDiagnostics(): string | null {
     try {
       const fp = this.app.workspace.activeFile
       const vr = this.vaultRootPath ?? ''
@@ -1672,7 +1672,7 @@ export default class extends Plugin<InkChapterSettings> {
     sha256: string
     sizeBytes: number
   } | null {
-    if (this.imageEvidenceDocKey !== this.activeDocumentKeyForEvidence()) return null
+    if (this.imageEvidenceDocKey !== this.activeDocumentKeyForDiagnostics()) return null
     const resolved = this.resolveImageDestinationPath(destination)
     if (!resolved) return null
     return this.imageEvidenceRuntime.get(resolved)
@@ -1693,7 +1693,7 @@ export default class extends Plugin<InkChapterSettings> {
    */
   private prewarmImageEvidenceForActiveDocument(): void {
     try {
-      const docKey = this.activeDocumentKeyForEvidence()
+      const docKey = this.activeDocumentKeyForDiagnostics()
       if (!docKey) return
       if (this.imageEvidenceDocKey !== docKey) {
         this.imageEvidenceDocKey = docKey
@@ -1712,7 +1712,7 @@ export default class extends Plugin<InkChapterSettings> {
       const seq = ++this.imageEvidenceWarmSeq
       void this.imageEvidenceRuntime.warm([...unique]).then(appeared => {
         if (!appeared || seq !== this.imageEvidenceWarmSeq) return
-        if (this.imageEvidenceDocKey !== this.activeDocumentKeyForEvidence()) return
+        if (this.imageEvidenceDocKey !== this.activeDocumentKeyForDiagnostics()) return
         this.documentUtilities?.requestDiagnosticsRefresh?.('IMAGE_EVIDENCE_READY')
       }).catch(() => { /* evidence is optional; never break diagnostics */ })
     } catch { /* fail-open */ }
@@ -2188,14 +2188,6 @@ export default class extends Plugin<InkChapterSettings> {
         if (this.source.binding().mismatch) return ''
         return editor.getMarkdown()
       },
-      // R10 Closure §2.2 — the STRUCTURAL snapshot authority for one diagnostics
-      // transaction. buildDocumentDiagnosticsInput calls this exactly once per
-      // reconcile; the returned string then flows through source scanning,
-      // visible-row binding, diagnostic publish and the read-only audit.
-      // `structural=false` means the structural read failed or came back empty
-      // and the caller got the incremental mirror — a DEGRADED fact that must
-      // never be reported as structure-verified.
-      getStructuralMarkdown: readStructuralMarkdown,
       reloadContent: (markdown: string) => {
         this.assertDocumentBinding('reloadContent')
         this.source.commit(markdown, 'numbering')
@@ -2222,10 +2214,6 @@ export default class extends Plugin<InkChapterSettings> {
       setCursorOffset: (offset: number) => {
         try { this.app.features.markdownEditor.selection.setCursor(offset) } catch { /* fail-open */ }
       },
-      // Phase 7R.3.11.8B.7.1 — the SERVICE reads the latest PUBLISHED
-      // diagnostic snapshot for the CONTROL-SURFACE-INVARIANT (closes the
-      // stale-snapshot false PASS).
-      getDiagnosticSnapshot: () => this.documentUtilities?.getSnapshot() ?? null,
       // P0-3 — 结构边界 Delete 被阻止时的即时提示（复用墨章 toast 组件）。
       showTransientHint: (message: string) => this.documentUtilities?.showTransientHint(message),
     }
@@ -2773,12 +2761,7 @@ export default class extends Plugin<InkChapterSettings> {
           },
         },
         getActiveFilePath: () => this.app.workspace.activeFile ?? null,
-        getDocumentKey: () => {
-          const fp = this.app.workspace.activeFile
-          const vr = vaultRoot ?? ''
-          if (!fp || !vr) return null
-          try { return generateDocumentKey(fp, vr) } catch { return null }
-        },
+        getDocumentKey: () => this.activeDocumentKeyForDiagnostics(),
         // V3 — ACTIVE workspace leaf facts (highest authority) + real
         // lifecycle triggers: workspace `active-leaf:change` and workspace-tabs
         // `tab:toggle`. After a TRUE close of the last tab, the leaf state turns
@@ -2804,65 +2787,9 @@ export default class extends Plugin<InkChapterSettings> {
         // snapshot source. Without this forwarding the authority fell back to
         // the incremental mirror while still reporting “verified”.
         getStructuralMarkdown: readStructuralMarkdown,
-        isStrictMode: () => {
-          // Phase 7R.3.11.8B.7.1 — the diagnostics mode input MUST be the
-          // EFFECTIVE mode (document override ?? global), never global-only.
-          try {
-            return this.numberingService?.getEffectiveHeadingMode() === 'strict'
-          } catch { return false }
-        },
+        getHeadingChecks: () => resolveHeadingChecks(this.settings.get('ui'), this.activeDocumentKeyForDiagnostics()),
         getDiagnosticProfile: () => this.readDiagnosticProfile(),
         getImageEvidenceForDestination: (destination) => this.getImageEvidenceForDestination(destination),
-        // Phase 7R.3.11.8B.10 — Heading Policy Activation Authority. Stored
-        // mode ('strict' legacy seed) NEVER implies activation. The resolver
-        // separates featureEnabled / explicit-global / explicit-document and
-        // reports effectiveMode=null while the policy is inactive.
-        getHeadingPolicyState: () => {
-          try {
-            const svc = this.numberingService
-            if (!svc) {
-              return {
-                enabled: false, configured: false, effectiveMode: null, strictPolicyActive: false,
-                storedMode: null, storedStrictRequire: false, globalScopeEnabled: false,
-                documentScopeEnabled: false, documentOverride: null, activationSource: 'none' as const,
-                effectivePolicyActive: false, effectiveStrictRequire: false,
-              }
-            }
-            const store = svc.getScopeStore()
-            const fp = this.app.workspace.activeFile
-            const vr = vaultRoot ?? ''
-            let docKey: string | null = null
-            if (fp && vr) { try { docKey = generateDocumentKey(fp, vr) } catch { docKey = null } }
-            const docOverrideMode = docKey != null
-              ? (store.documentOverrides[docKey]?.settings?.headingStructureMode ?? null)
-              : null
-            const policy = resolveHeadingPolicyActivation(store.globalDefault, docOverrideMode)
-            return {
-              enabled: policy.featureEnabled,
-              configured: policy.globalScopeEnabled || policy.documentScopeEnabled,
-              effectiveMode: policy.effectiveMode,
-              strictPolicyActive: policy.effectivePolicyActive && policy.effectiveMode === 'strict',
-              storedMode: policy.storedMode,
-              storedStrictRequire: policy.storedStrictRequire,
-              globalScopeEnabled: policy.globalScopeEnabled,
-              documentScopeEnabled: policy.documentScopeEnabled,
-              documentOverride: policy.documentOverride,
-              activationSource: policy.activationSource,
-              effectivePolicyActive: policy.effectivePolicyActive,
-              effectiveStrictRequire: policy.effectiveStrictRequire,
-            }
-          } catch {
-            return {
-              enabled: false, configured: false, effectiveMode: null, strictPolicyActive: false,
-              storedMode: null, storedStrictRequire: false, globalScopeEnabled: false,
-              documentScopeEnabled: false, documentOverride: null, activationSource: 'none' as const,
-              effectivePolicyActive: false, effectiveStrictRequire: false,
-            }
-          }
-        },
-        getEffectiveHeadingModeRevision: () => {
-          try { return this.numberingService?.getEffectiveHeadingModeRevision() ?? 0 } catch { return 0 }
-        },
         vaultRoot: vaultRoot ?? null,
         getCanonicalHeadingFrame: () => this.numberingService?.getCanonicalHeadingFrame() ?? null,
         // Phase 7R.3.11.8B.7.5 — unified semantic-name authority: figure →
@@ -3049,6 +2976,7 @@ export default class extends Plugin<InkChapterSettings> {
         },
       })
       this.documentUtilities.mount()
+      this.register(this.settings.onChange('ui', () => this.documentUtilities?.requestDiagnosticsRefresh?.('CHECK_SETTINGS_CHANGED')))
       // ── R06-03 — TEST-VAULT runtime acceptance driver ──────────────────
       // OFF unless INKCHAPTER_BLANK_ACCEPTANCE=1, the active document is the
       // dedicated `test/vault/runtime/acceptance` fixture, and a run token is
@@ -4388,65 +4316,6 @@ export default class extends Plugin<InkChapterSettings> {
       console.error('[InkChapter] 标签关闭按钮增强初始化失败', e)
     }
 
-    // ── Phase 7R.3.11.8B.9 — runtime heading-policy probes ──
-    // Debug/UI-driver hooks only. They reuse the SINGLE write authority +
-    // existing persist/notify pipelines (never bypass), so live diagnostics
-    // refresh exactly as a real settings toggle would.
-    try {
-      const w = window as {
-        __inkchapter_heading_policy_probe__?: unknown
-        __inkchapter_heading_set_global_mode__?: unknown
-        __inkchapter_heading_toggle_enabled__?: unknown
-      }
-      w.__inkchapter_heading_policy_probe__ = () => {
-        try {
-          const svc = this.numberingService
-          if (!svc) return { available: false }
-          const store = svc.getScopeStore()
-          const enabled = store.globalDefault.enabled !== false
-          const fp = this.app.workspace.activeFile
-          const vr = vaultRoot ?? ''
-          let docKey: string | null = null
-          if (fp && vr) { try { docKey = generateDocumentKey(fp, vr) } catch { docKey = null } }
-          const globalConfigured = store.globalDefault.headingStructureConfigured === true
-          const overrideConfigured = docKey != null
-            && store.documentOverrides[docKey]?.settings?.headingStructureMode != null
-          const configured = globalConfigured || overrideConfigured
-          const effectiveMode = svc.getEffectiveHeadingMode()
-          return {
-            available: true,
-            documentKey: docKey,
-            featureEnabled: enabled,
-            configured,
-            globalConfigured,
-            overrideConfigured,
-            effectiveMode,
-            strictPolicyActive: enabled && configured && effectiveMode === 'strict',
-          }
-        } catch (e) {
-          return { error: String((e as Error)?.message ?? e) }
-        }
-      }
-      w.__inkchapter_heading_set_global_mode__ = (mode: 'strict' | 'loose') => {
-        try {
-          this.numberingService?.setHeadingStructureMode({
-            scope: 'global', documentKey: null, mode, source: 'RUNTIME_TEST',
-          })
-          return 'OK'
-        } catch (e) {
-          return String((e as Error)?.message ?? e)
-        }
-      }
-      w.__inkchapter_heading_toggle_enabled__ = () => {
-        try {
-          this.numberingService?.toggle()
-          return 'OK'
-        } catch (e) {
-          return String((e as Error)?.message ?? e)
-        }
-      }
-    } catch { /* probe hooks are best-effort */ }
-
     // One framework route; each installed feature contributes its own section.
     const settingsHome = new InkChapterSettingsHome()
     if (this.numberingService) {
@@ -4463,6 +4332,7 @@ export default class extends Plugin<InkChapterSettings> {
     // Register 界面 / 文件夹树 settings tab (independent of the numbering service)
     try {
       const uiTab = new InkChapterUiSettingTab({
+        diagnosticDocumentKey: () => this.activeDocumentKeyForDiagnostics(),
         documentKey: () => this.tocDocumentKey(),
         read: () => this.readUiSettings(),
         write: (next) => {
@@ -4889,34 +4759,6 @@ export default class extends Plugin<InkChapterSettings> {
       scope: 'global',
       callback: () => {
         if (this.numberingPersistence) this.reportNumberingResult(this.numberingPersistence.repairAll())
-      },
-    })
-
-    // Toggle heading structure mode (strict / loose)
-    this.registerCommand({
-      id: 'inkchapter.heading.toggle-structure-mode',
-      title: '墨章：切换标题结构模式',
-      scope: 'global',
-      callback: () => {
-        this.numberingService?.toggleLevelOneNumber()
-        const scopes = this.numberingService?.getScopeStore()
-        const mode = scopes?.globalDefault?.headingStructureMode
-          ?? (scopes?.globalDefault?.showLevelOneNumber ? 'loose' : 'strict')
-        this.tasks.info(`标题结构：${mode === 'strict' ? '严格模式' : '宽松模式'}`)
-      },
-    })
-
-    // @deprecated — use inkchapter.heading.toggle-structure-mode instead
-    this.registerCommand({
-      id: 'inkchapter.heading.toggle-level-one',
-      title: '墨章：切换标题结构模式（旧版兼容）',
-      scope: 'global',
-      callback: () => {
-        this.numberingService?.toggleLevelOneNumber()
-        const scopes = this.numberingService?.getScopeStore()
-        const mode = scopes?.globalDefault?.headingStructureMode
-          ?? (scopes?.globalDefault?.showLevelOneNumber ? 'loose' : 'strict')
-        this.tasks.info(`标题结构：${mode === 'strict' ? '严格模式' : '宽松模式'}`)
       },
     })
 

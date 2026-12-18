@@ -5,7 +5,6 @@ import {
   formatPresetNumber,
   migrateLegacyTemplateToPreset,
   normalizeObjectNumberingConfig,
-  structureModeDescription,
 } from './object-numbering-presets'
 
 describe('legacy template migration (exact mapping)', () => {
@@ -126,19 +125,5 @@ describe('per-kind independent configuration', () => {
     expect(table.preset).toBe('chapter-dot')
     expect(formula.preset).toBe('global')
     expect(code.preset).toBe('section-dot')
-  })
-})
-
-describe('Strict/Loose structure mode descriptions', () => {
-  it('strict describes H1 title / H2 chapter / H3 section', () => {
-    expect(structureModeDescription('strict')).toContain('H1 文档题目')
-    expect(structureModeDescription('strict')).toContain('H2 章')
-    expect(structureModeDescription('strict')).toContain('H3 节')
-  })
-
-  it('loose describes branch-local semantic path (no H-level claim)', () => {
-    const loose = structureModeDescription('loose')
-    expect(loose).toContain('有效标题路径')
-    expect(loose).not.toMatch(/按 H[123]/)
   })
 })

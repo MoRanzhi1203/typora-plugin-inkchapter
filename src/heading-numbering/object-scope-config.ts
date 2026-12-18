@@ -197,7 +197,7 @@ export function resolveDisplayPrefixScope(
   }
 
   return {
-    scopeKey: `${kind}:display:${state?.strictBoundaryIdentity ?? 'no-boundary'}:${identity}`,
+    scopeKey: `${kind}:display:${state?.titleBoundaryIdentity ?? 'no-boundary'}:${identity}`,
     components,
     style,
     componentCount,

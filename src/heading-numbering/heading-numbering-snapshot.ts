@@ -53,19 +53,19 @@ export function buildHeadingNumberingSnapshotForRevision(
   revision = 1,
   documentKey = '',
 ): HeadingNumberingSnapshot {
-  const structureMode = resolveHeadingStructure(settings).mode
+  const numberingStart = resolveHeadingStructure(settings).numberingStart
 
   const physical = computeHeadingNumbering(headings, settings, overrideMap, counterPolicy)
-  const semantic = computeSemanticHeadingNumbers(headings, structureMode, {
-    startAt: resolveSemanticStartAt(settings, structureMode),
+  const semantic = computeSemanticHeadingNumbers(headings, numberingStart, {
+    startAt: resolveSemanticStartAt(settings, numberingStart),
     physicalStartAt: resolvePhysicalStartAt(settings),
-    physicalPathsByKey: computePhysicalHeadingPaths(headings, settings, structureMode, overrideMap, counterPolicy),
+    physicalPathsByKey: computePhysicalHeadingPaths(headings, settings, numberingStart, overrideMap, counterPolicy),
     sourceRevision: revision,
     overrideMap,
     counterPolicy,
   })
 
-  return { documentKey, revision, structureMode, headings, physical, semantic }
+  return { documentKey, revision, numberingStart, headings, physical, semantic }
 }
 
 /**
@@ -144,7 +144,7 @@ export class HeadingNumberingAuthority {
     this.currentSnapshot = candidate
     this.currentDocumentKey = key
     this.lastCommittedSemanticFingerprint = fingerprint
-    this.emitStrictBoundaryAudit(candidate, fingerprint)
+    this.emitTitleBoundaryAudit(candidate, fingerprint)
     this.notify(candidate, 'COMMITTED')
     incHeadingSemanticPerf('semanticSubscriberNotifyCount')
     return candidate
@@ -158,36 +158,36 @@ export class HeadingNumberingAuthority {
    * FORENSIC_VERBOSE=true. On hard boundary failures, targeted per-heading
    * failure records are emitted so diagnostics are never silently lost.
    */
-  private emitStrictBoundaryAudit(snapshot: HeadingNumberingSnapshot, fingerprint: string): void {
-    if (snapshot.structureMode !== 'strict') return
+  private emitTitleBoundaryAudit(snapshot: HeadingNumberingSnapshot, fingerprint: string): void {
+    if (snapshot.numberingStart !== 'h2') return
     const verbose = forensicVerboseEnabled()
     const boundaryIdentities: string[] = []
     let boundaryCount = 0
     let chapterCount = 0
     let sectionCount = 0
-    let invalidStrictParentCount = 0
+    let invalidTitleParentCount = 0
     let previousBoundaryIdentity: string | null = null
-    const failures: Array<{ stableIdentity: string; physicalLevel: number; strictBoundaryIdentity: string | null; previousBoundaryIdentity: string | null; decision: string }> = []
+    const failures: Array<{ stableIdentity: string; physicalLevel: number; titleBoundaryIdentity: string | null; previousBoundaryIdentity: string | null; decision: string }> = []
 
     for (const s of snapshot.semantic) {
       if (s.physicalLevel === 1) {
         boundaryCount++
-        boundaryIdentities.push(s.strictBoundaryIdentity ?? s.stableIdentity)
-        if (previousBoundaryIdentity !== null && previousBoundaryIdentity === s.strictBoundaryIdentity) {
-          failures.push({ stableIdentity: s.stableIdentity, physicalLevel: 1, strictBoundaryIdentity: s.strictBoundaryIdentity, previousBoundaryIdentity, decision: 'BOUNDARY_IDENTITY_NOT_ADVANCED' })
+        boundaryIdentities.push(s.titleBoundaryIdentity ?? s.stableIdentity)
+        if (previousBoundaryIdentity !== null && previousBoundaryIdentity === s.titleBoundaryIdentity) {
+          failures.push({ stableIdentity: s.stableIdentity, physicalLevel: 1, titleBoundaryIdentity: s.titleBoundaryIdentity, previousBoundaryIdentity, decision: 'BOUNDARY_IDENTITY_NOT_ADVANCED' })
         }
         if (verbose) {
-          incHeadingSemanticPerf('strictBoundaryDetailedRecordCount')
+          incHeadingSemanticPerf('titleBoundaryDetailedRecordCount')
           emitRuntimeAudit('STRICT-NUMBERING-BOUNDARY', {
             documentKey: snapshot.documentKey,
             headingStableIdentity: s.stableIdentity,
             physicalLevel: 1,
-            strictBoundaryIdentity: s.strictBoundaryIdentity,
+            titleBoundaryIdentity: s.titleBoundaryIdentity,
             previousBoundaryIdentity,
             decision: 'OPEN_BOUNDARY',
           })
         }
-        previousBoundaryIdentity = s.strictBoundaryIdentity
+        previousBoundaryIdentity = s.titleBoundaryIdentity
         continue
       }
       if (s.semanticRole === 'chapter') chapterCount++
@@ -201,24 +201,24 @@ export class HeadingNumberingAuthority {
           if (s.ordinalByDepth[i] === null) { missing = true; break }
         }
         if (missing) {
-          invalidStrictParentCount++
-          failures.push({ stableIdentity: s.stableIdentity, physicalLevel: s.physicalLevel, strictBoundaryIdentity: s.strictBoundaryIdentity, previousBoundaryIdentity, decision: 'INVALID_STRICT_PARENT' })
+          invalidTitleParentCount++
+          failures.push({ stableIdentity: s.stableIdentity, physicalLevel: s.physicalLevel, titleBoundaryIdentity: s.titleBoundaryIdentity, previousBoundaryIdentity, decision: 'INVALID_TITLE_PARENT' })
         }
       }
       if (verbose) {
-        incHeadingSemanticPerf('strictBoundaryDetailedRecordCount')
+        incHeadingSemanticPerf('titleBoundaryDetailedRecordCount')
         emitRuntimeAudit('STRICT-NUMBERING-BOUNDARY', {
           documentKey: snapshot.documentKey,
           headingStableIdentity: s.stableIdentity,
           physicalLevel: s.physicalLevel,
-          strictBoundaryIdentity: s.strictBoundaryIdentity,
+          titleBoundaryIdentity: s.titleBoundaryIdentity,
           previousBoundaryIdentity,
           decision: 'CONTINUE_BOUNDARY',
         })
       }
     }
 
-    incHeadingSemanticPerf('strictBoundarySummaryCount')
+    incHeadingSemanticPerf('titleBoundarySummaryCount')
     emitRuntimeAudit('STRICT-NUMBERING-BOUNDARY-SUMMARY', {
       documentKey: snapshot.documentKey,
       semanticRevision: snapshot.revision,
@@ -228,20 +228,20 @@ export class HeadingNumberingAuthority {
       boundaryIdentities,
       chapterCount,
       sectionCount,
-      invalidStrictParentCount,
-      zeroFillSuppressedCount: invalidStrictParentCount,
+      invalidTitleParentCount,
+      zeroFillSuppressedCount: invalidTitleParentCount,
       decision: 'SEMANTIC_CHANGED',
     })
 
     // Hard failure escalation: emit targeted per-heading failure records so
     // failure diagnostics are available even in normal (non-verbose) mode.
     for (const f of failures) {
-      incHeadingSemanticPerf('strictBoundaryDetailedRecordCount')
+      incHeadingSemanticPerf('titleBoundaryDetailedRecordCount')
       emitRuntimeAudit('STRICT-NUMBERING-BOUNDARY', {
         documentKey: snapshot.documentKey,
         headingStableIdentity: f.stableIdentity,
         physicalLevel: f.physicalLevel,
-        strictBoundaryIdentity: f.strictBoundaryIdentity,
+        titleBoundaryIdentity: f.titleBoundaryIdentity,
         previousBoundaryIdentity: f.previousBoundaryIdentity,
         decision: f.decision,
       })

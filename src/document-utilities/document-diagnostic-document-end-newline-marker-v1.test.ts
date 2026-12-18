@@ -193,7 +193,7 @@ function readAudits(spy: InfoSpy, event: string): Array<Record<string, string>> 
 
 function inputOf(markdown: string | null): DocumentDiagnosticsInput {
   return {
-    documentKey: 'doc', markdown, strictMode: true, vaultRoot: '/vault',
+    documentKey: 'doc', markdown, elevateHeadingIssues: true, vaultRoot: '/vault',
     headings: [], figures: [], tables: [], codes: [], formulas: [], links: [],
     canonicalDuplicateIdentities: [], captionDuplicateNames: [],
   }
@@ -371,7 +371,7 @@ function fakeContext(): DocumentUtilitiesContext {
       getActiveFilePath: () => 'doc.md',
       getDocumentKey: () => 'doc:eof',
       getMarkdown: () => 'content',
-      isStrictMode: () => true,
+      getHeadingChecks: () => ({ enabled: true, elevateHeadingIssues: true, requireTitle: true }),
       vaultRoot: '/root',
       getCanonicalDuplicateIdentities: () => [],
       getCaptionDuplicateNames: () => [],

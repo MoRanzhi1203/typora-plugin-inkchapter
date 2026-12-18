@@ -33,7 +33,7 @@ function makeCtx(model: PresenceModel): DocumentUtilitiesContext {
       getActiveFilePath: getFile,
       getDocumentKey: () => model.key,
       getMarkdown: () => '# 标题\n\n正文',
-      isStrictMode: () => false,
+      getHeadingChecks: () => ({ enabled: true, elevateHeadingIssues: false, requireTitle: false }),
       vaultRoot: '/vault',
       getCanonicalDuplicateIdentities: () => [],
       getCaptionDuplicateNames: () => [],

@@ -14,23 +14,19 @@ import { isRuntimeAuditConsoleRequested } from '../core/audit-console'
 import { isRuntimeAuditSinkRequested } from '../core/forensic-log-sink'
 import { clearFileTreeNumberingAttributes } from './outline-numbering-adapter'
 import type { HeadingDescriptor } from './heading-types'
-import type { HeadingStructureMode } from './heading-structure'
 
 export interface OutlineToolbarCallbacks {
   isNumberingEnabled: () => boolean
   toggleNumbering: () => void
   isNumberingVisible: () => boolean
   toggleNumberingVisibility: () => void
-  /** Phase 7R.3.11.8B.7 — EFFECTIVE mode (single authority read). */
-  getEffectiveHeadingMode: () => HeadingStructureMode
-  /** Phase 7R.3.11.8B.7 — toggle via the single document-scope write authority. */
-  toggleHeadingStructureMode: () => void
-  /** @deprecated legacy mirror read (kept for secondary menu bits). */
-  isShowLevelOne: () => boolean
-  /** @deprecated legacy toggle (kept for secondary menu bits). */
-  toggleLevelOneNumber: () => void
   writeDiagnosticFile?: (filename: string, data: string) => void
   getHeadings?: () => readonly HeadingDescriptor[]
+}
+
+// A single document title leaves the chapter rows visible. Multiple H1s are chapters.
+function outlineFoldDepth(headings: readonly HeadingDescriptor[]): 1 | 2 {
+  return headings.filter(h => h.level === 1).length > 1 ? 1 : 2
 }
 
 const ACTIONS_ATTR = 'data-inkchapter-outline-actions'
@@ -526,14 +522,9 @@ export class OutlineToolbarController {
 
     const enabled = this.callbacks.isNumberingEnabled()
     const visible = this.callbacks.isNumberingVisible()
-    // Phase 7R.3.11.8B.7 — the menu label reads EFFECTIVE mode ONLY (never the
-    // legacy H1 flag / global / draft / click cache).
-    const effectiveMode = this.callbacks.getEffectiveHeadingMode()
-
     const items: MenuItem[] = [
       { type: 'checkbox', label: '自动维护标题编号', checked: enabled, action: () => this.callbacks.toggleNumbering() },
       { type: 'checkbox', label: '显示标题编号', checked: visible, action: () => this.callbacks.toggleNumberingVisibility() },
-      { type: 'action', label: enabled ? (effectiveMode === 'strict' ? '切换为宽松模式' : '切换为严格模式') : '标题结构（需先启用编号）', disabled: !enabled, action: () => { if (!enabled) return; this.callbacks.toggleHeadingStructureMode() } },
       { type: 'divider' },
       { type: 'action', label: this.getCollapseLabel(), action: () => { this.executeCollapseExpand() } },
     ]
@@ -653,7 +644,8 @@ export class OutlineToolbarController {
     const root = document.querySelector('#outline-content') as HTMLElement | null
     if (!root) return
 
-    const showL1 = this.callbacks.isShowLevelOne()
+    const headings = this.callbacks.getHeadings?.() ?? []
+    const targetDepth = outlineFoldDepth(headings)
     const state: CollapseState = {
       collapseDepth: this.folded.get(this.currentDocKey)?.collapseDepth ?? null,
       clickCount: ++this.clickCount, lastCommand: 'collapse-expand',
@@ -665,8 +657,6 @@ export class OutlineToolbarController {
       this.folded.delete(this.currentDocKey)
     } else {
       // Use resolved structure: strict→root H2, loose→root H1
-      const targetDepth = showL1 ? 1 : 2
-      const headings = this.callbacks.getHeadings?.() ?? []
       mapOutlineLevels(root, headings)
       this.applyCollapseFilter(root, targetDepth)
       state.collapseDepth = targetDepth
@@ -674,7 +664,7 @@ export class OutlineToolbarController {
     }
 
     if (isRuntimeAuditConsoleRequested() || isRuntimeAuditSinkRequested()) {
-      this.writeRuntimeEvidence(state, showL1, root, countVisibleByLevel(root))
+      this.writeRuntimeEvidence(state, targetDepth, root, countVisibleByLevel(root))
     }
     this.closeMenu('action')
   }
@@ -712,7 +702,7 @@ export class OutlineToolbarController {
 
   private writeRuntimeEvidence(
     state: CollapseState,
-    showL1: boolean,
+    targetDepth: number,
     root: HTMLElement,
     visibleByLevel: Record<number, number>,
   ): void {
@@ -720,10 +710,7 @@ export class OutlineToolbarController {
       clickCount: state.clickCount,
       lastCommand: state.lastCommand,
       documentKey: this.currentDocKey,
-      showLevelOneNumber: showL1,
-      headingStructureMode: showL1 ? 'loose' : 'strict',
-      numberingRootPhysicalLevel: showL1 ? 1 : 2,
-      targetDepth: showL1 ? 1 : 2,
+      targetDepth,
       collapseDepth: state.collapseDepth,
       itemCount: root.querySelectorAll('.outline-item-wrapper').length,
       visibleByLevel,
@@ -738,16 +725,12 @@ export class OutlineToolbarController {
 
   private async runtimeCollapseTest(): Promise<Record<string, unknown>> {
     const root = document.querySelector('#outline-content') as HTMLElement | null
-    const showL1 = this.callbacks.isShowLevelOne()
     const headings = this.callbacks.getHeadings?.() ?? []
     mapOutlineLevels(root!, headings)
     const before = countVisibleByLevel(root!)
 
     const result: Record<string, unknown> = {
-      showLevelOneNumber: showL1,
-      headingStructureMode: showL1 ? 'loose' : 'strict',
       documentKey: this.currentDocKey,
-      numberingRootPhysicalLevel: showL1 ? 1 : 2,
       headingModelCount: headings.length,
       outlineItemCount: root?.querySelectorAll('.outline-item-wrapper').length ?? 0,
       before: {
@@ -756,7 +739,7 @@ export class OutlineToolbarController {
       },
     }
 
-    const targetDepth = showL1 ? 1 : 2
+    const targetDepth = outlineFoldDepth(headings)
     this.applyCollapseFilter(root!, targetDepth)
     await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
     result.afterCollapse = { visibleByLevel: countVisibleByLevel(root!) }

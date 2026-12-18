@@ -16,8 +16,6 @@ beforeEach(() => {
   toolbar = new OutlineToolbarController({
     isNumberingEnabled: () => false, toggleNumbering: vi.fn(),
     isNumberingVisible: () => true, toggleNumberingVisibility: vi.fn(),
-    getEffectiveHeadingMode: () => 'strict',
-    toggleHeadingStructureMode: vi.fn(), isShowLevelOne: () => false, toggleLevelOneNumber: vi.fn(),
   })
   toolbar.setDocumentKey('first')
   toolbar.start()
@@ -44,7 +42,8 @@ it('skips disabled items, returns focus on Escape and leaves an outside input fo
 
 it('exposes maintenance and presentation as separate menu controls', () => {
   trigger().click()
-  expect(items()).toHaveLength(4)
+  expect(items()).toHaveLength(3)
+  expect(items()[1].nextElementSibling?.getAttribute('role')).toBe('separator')
   expect(items()[0].textContent).toContain('自动维护标题编号')
   expect(items()[1].textContent).toContain('显示标题编号')
 })
@@ -53,7 +52,7 @@ it('keeps collapsed native descendants in the numbering inventory and scopes the
   const root = document.getElementById('outline-content')!
   Object.defineProperty(root, 'offsetParent', { get: () => document.body })
   Object.defineProperty(root.querySelector('.outline-label')!, 'offsetParent', { get: () => root })
-  trigger().click(); items()[3].click()
+  trigger().click(); items()[2].click()
   expect(root.dataset.inkchapterCollapseDepth).toBe('2')
   expect(findOutlineTextElements(root).map(row => row.dataset.ref)).toEqual(['n2', 'n3'])
   trigger().click(); toolbar.setDocumentKey('second')

@@ -762,10 +762,10 @@ interface LevelSlot {
  */
 function resolveLevelSlots(settings: HeadingNumberingSettings): Record<HeadingLevel, LevelSlot> {
   const structure = resolveHeadingStructure(settings)
-  const effective: Record<HeadingLevel, HeadingLevelStyle> = structure.showLevelOneNumber
+  const effective: Record<HeadingLevel, HeadingLevelStyle> = structure.includesH1
     ? settings.levels
     : buildStrictEffectiveLevels(settings.levels)
-  const showLevelOne = structure.showLevelOneNumber
+  const showLevelOne = structure.includesH1
 
   const slots = {} as Record<HeadingLevel, LevelSlot>
   for (const level of [1, 2, 3, 4, 5, 6] as HeadingLevel[]) {

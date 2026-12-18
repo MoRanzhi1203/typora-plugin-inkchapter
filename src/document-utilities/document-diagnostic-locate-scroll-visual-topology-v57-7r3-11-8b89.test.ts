@@ -119,7 +119,7 @@ describe('AUDIT-V57 — scroll audit carries topology + six-edge data, gates sta
         getActiveFilePath: () => '/vault/doc.md',
         getDocumentKey: () => 'doc:key',
         getMarkdown: () => '# t\n\nbody',
-        isStrictMode: () => true,
+        getHeadingChecks: () => ({ enabled: true, elevateHeadingIssues: true, requireTitle: true }),
         vaultRoot: '/vault',
         getCanonicalDuplicateIdentities: () => [],
         getCaptionDuplicateNames: () => [],

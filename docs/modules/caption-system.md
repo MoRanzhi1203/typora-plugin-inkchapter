@@ -27,10 +27,10 @@
 ## 编号语义规则
 
 - 主链固定：**标题语义 → 编号作用域 → 对象独立序号 → 格式化**。
-- 严格模式语义：H1=DocumentTitle、H2=Chapter、H3=Section、H4=Subsection、H5/H6=Item；**STRICT: H1 ≠ Chapter**。
-- 宽松模式：标准结构 H1=Chapter/H2=Section/H3=Subsection，强调相对有效层级，允许缺级压缩（H1→H3 可解释为 Chapter→Section）；strict 绝不压缩、不把 H4 冒充 H3。
+- 从 H2 开始：H1 是文档题目和计数边界，H2 是章，H3 是节。
+- 从 H1 开始：按相对有效深度确定章、节，允许分支缺级压缩。
 - `{chapter}`/`{section}` 是语义变量；`{n}` 是 effective scope 内对象顺序序号；禁止以物理 H 层级或已渲染标题文本（"一、"、"1.1"）反解析。
-- strict/loose **都允许 scope 降级**（SECTION→CHAPTER→GLOBAL、CHAPTER→GLOBAL）；两者真正区别是"如何解释标题结构"，不是"是否降级"。
+- 两种起点均允许范围降级（节 → 章 → 全局），由对象配置决定。
 - 四类对象（figure/table/formula/code）独立计数；scope key 包含 objectKind。
 - 对象名称绑定 stableIdentity，编号是动态投影（currentCalculatedNumber）。
 
@@ -161,4 +161,4 @@
 - 不得用图像 URL、alt、表格文本、代码文本本身直接充当唯一 identity
 - 不得把重复内容对象错误合并成同一题注
 - 不得把显示编号回写成 Markdown 源码中的业务身份
-- 不得用渲染 DOM 编号作为生产权威；不得按物理 H 级别推断语义角色；不得自建第二 strict/loose 开关
+- 不得用渲染 DOM 编号作为生产权威；不得按物理 H 级别推断语义角色；不得另设综合开关

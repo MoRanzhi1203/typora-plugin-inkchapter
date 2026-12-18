@@ -1,3 +1,4 @@
+import { migrateIndependentControls } from './independent-controls'
 import { PluginSettings, type App, type PluginManifest } from '@typora-community-plugin/core'
 import type { InkChapterSettings } from './settings-model'
 
@@ -13,7 +14,7 @@ export class InkChapterPluginSettings extends PluginSettings<InkChapterSettings>
   private readonly key: string
   private readonly repository: App['config']
 
-  constructor(private readonly host: App, manifest: PluginManifest, version: number) {
+  constructor(private readonly host: App, manifest: PluginManifest, version: number, modularHeadings?: boolean) {
     super(host, manifest, { version })
     this.repository = host.config
     this.key = JSON.stringify([host.config?.configDir, this.filename])
@@ -30,6 +31,7 @@ export class InkChapterPluginSettings extends PluginSettings<InkChapterSettings>
     this.destination = Object.create(host.config ?? null, {
       configDir: { value: host.config?.configDir },
     })
+    if (this._data && migrateIndependentControls(this._data, modularHeadings && this._data.moduleEnabled?.headings !== false)) this.save()
   }
 
   override save(): void {

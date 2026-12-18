@@ -19,7 +19,7 @@ const settings: HeadingNumberingSettings = DEFAULT_SETTINGS.headingNumberingScop
 
 function sem(
   headings: PhysicalHeading[],
-  mode: 'strict' | 'loose',
+  mode: 'h2' | 'h1',
   opts: Partial<SemanticCounterOptions> = {},
 ): SemanticHeadingNumberState[] {
   return computeSemanticHeadingNumbers(headings, mode, {
@@ -34,7 +34,7 @@ describe('HeadingNumberingAuthority — service revision ownership', () => {
   it('publishes new appendix labels without a structure change and reuses the settled result', () => {
     const authority = new HeadingNumberingAuthority()
     const headings = [hd('title', 1), hd('chapter', 2)]
-    const active = { ...settings, enabled: true, headingStructureMode: 'strict' as const, levels: getPresetLevels('decimal-hierarchical') }
+    const active = { ...settings, enabled: true, numberingStart: 'h2' as const, levels: getPresetLevels('decimal-hierarchical') }
     const first = authority.commit(headings, active)
     expect(first.physical[1].label).toBe('1')
     const appendix = { ...active, preset: 'appendix-hierarchical' as const, levels: getPresetLevels('appendix-hierarchical') }
@@ -96,14 +96,14 @@ describe('HeadingNumberingAuthority — service revision ownership', () => {
 
 describe('ordinalByDepth — positional canonical path', () => {
   it('PATH-1: Chapter 1 -> [1]', () => {
-    const s = sem([h('c', 1)], 'loose')
+    const s = sem([h('c', 1)], 'h1')
     expect(s[0].ordinalByDepth).toEqual([1])
     expect(s[0].chapterOrdinal).toBe(1)
     expect(s[0].sectionOrdinal).toBeNull()
   })
 
   it('PATH-2: Chapter 1 / Section 2 -> [1, 2]', () => {
-    const s = sem([h('c', 1), h('s1', 2), h('s2', 2)], 'loose')
+    const s = sem([h('c', 1), h('s1', 2), h('s2', 2)], 'h1')
     expect(s[2].ordinalByDepth).toEqual([1, 2])
     expect(s[2].chapterOrdinal).toBe(1)
     expect(s[2].sectionOrdinal).toBe(2)
@@ -111,7 +111,7 @@ describe('ordinalByDepth — positional canonical path', () => {
 
   it('PATH-3: Chapter 1 / skipped Section -> [1, null]', () => {
     const overrideMap: HeadingOverrideMap = new Map([['us', 'unnumbered']])
-    const s = sem([h('c', 1), h('us', 2)], 'loose', { overrideMap })
+    const s = sem([h('c', 1), h('us', 2)], 'h1', { overrideMap })
     expect(s[1].ordinalByDepth).toEqual([1, null])
     expect(s[1].chapterOrdinal).toBe(1)
     expect(s[1].sectionOrdinal).toBeNull()
@@ -119,7 +119,7 @@ describe('ordinalByDepth — positional canonical path', () => {
 
   it('PATH-4: skipped Chapter / Section 1 -> [null, 1] and is NOT [1]', () => {
     const overrideMap: HeadingOverrideMap = new Map([['uc', 'unnumbered']])
-    const s = sem([h('uc', 1), h('s', 2)], 'loose', { overrideMap })
+    const s = sem([h('uc', 1), h('s', 2)], 'h1', { overrideMap })
     expect(s[1].ordinalByDepth).toEqual([null, 1])
     expect(s[1].chapterOrdinal).toBeNull()
     expect(s[1].sectionOrdinal).toBe(1)
@@ -129,7 +129,7 @@ describe('ordinalByDepth — positional canonical path', () => {
 
   it('PATH-5: skipped deep level keeps null position (depth >= 3)', () => {
     const overrideMap: HeadingOverrideMap = new Map([['us', 'unnumbered']])
-    const s = sem([h('t', 1), h('c', 2), h('s', 3), h('us', 4)], 'strict', { overrideMap })
+    const s = sem([h('t', 1), h('c', 2), h('s', 3), h('us', 4)], 'h2', { overrideMap })
     expect(s[3].ordinalByDepth).toEqual([1, 1, null])
     expect(s[3].chapterOrdinal).toBe(1)
     expect(s[3].sectionOrdinal).toBe(1)
@@ -138,7 +138,7 @@ describe('ordinalByDepth — positional canonical path', () => {
 
   it('PATH-6: consumed unnumbered heading has a real ordinal slot, not null', () => {
     const overrideMap: HeadingOverrideMap = new Map([['us', 'unnumbered']])
-    const s = sem([h('t', 1), h('c', 2), h('s1', 3), h('us', 3), h('s3', 3)], 'strict', { overrideMap, counterPolicy: 'consume' })
+    const s = sem([h('t', 1), h('c', 2), h('s1', 3), h('us', 3), h('s3', 3)], 'h2', { overrideMap, counterPolicy: 'consume' })
     expect(s[3].ordinalByDepth).toEqual([1, 2])
     expect(s[3].sectionOrdinal).toBe(2)
     expect(s[3].counted).toBe(true)

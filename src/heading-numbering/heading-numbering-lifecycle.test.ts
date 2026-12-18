@@ -130,7 +130,7 @@ describe('LIFE-DISABLED — physical numbering disabled still produces semantic'
   it('LIFE-DISABLED-2: strict → loose produces new revision and new roles', () => {
     const authority = new HeadingNumberingAuthority()
     const strict = authority.commit([hd('t', 1), hd('c', 2), hd('s', 3)], disabled, undefined, undefined, 'A.md')
-    const loose = authority.commit([hd('t', 1), hd('c', 2), hd('s', 3)], settings({ enabled: false, headingStructureMode: 'loose', showLevelOneNumber: true }), undefined, undefined, 'A.md')
+    const loose = authority.commit([hd('t', 1), hd('c', 2), hd('s', 3)], settings({ enabled: false, numberingStart: 'h1',}), undefined, undefined, 'A.md')
     expect(strict.revision).toBe(1)
     expect(loose.revision).toBe(2)
     expect(strict.semantic.map(s => s.semanticRole)).toEqual(['document-title', 'chapter', 'section'])

@@ -11,7 +11,7 @@ function input(partial: Partial<DocumentDiagnosticsInput> = {}): DocumentDiagnos
   return {
     documentKey: 'doc:b2',
     markdown: '# H1\n\n正文\n\n',
-    strictMode: false,
+    elevateHeadingIssues: false,
     vaultRoot: '/vault',
     headings: [],
     figures: [],

@@ -11,7 +11,7 @@ function input(partial: Partial<DocumentDiagnosticsInput> = {}): DocumentDiagnos
   return {
     documentKey: 'doc:b1',
     markdown: '# H1\n\n正文\n\n',
-    strictMode: false,
+    elevateHeadingIssues: false,
     vaultRoot: '/vault',
     headings: [],
     figures: [],
@@ -32,10 +32,10 @@ describe('B1 §B1-04 — strict policy activation is separate from severity mode
   const headings = [{ level: 1, text: 'H1', element: el() }]
   const h1Facts = [{ stableIdentity: 'h1', element: headings[0].element }]
 
-  it('strictMode=true + strictPolicyActive=false does NOT run strict-H1-only rules', () => {
+  it('elevateHeadingIssues=true + requireTitle=false does NOT run strict-H1-only rules', () => {
     const r = computeDocumentDiagnostics(input({
-      strictMode: true,
-      strictPolicyActive: false,
+      elevateHeadingIssues: true,
+      requireTitle: false,
       markdown: '正文\n\n# H1\n',
       headings,
       h1Facts,
@@ -46,10 +46,10 @@ describe('B1 §B1-04 — strict policy activation is separate from severity mode
     expect(found).not.toContain('STRICT_SINGLE_H1_MULTIPLE_H1')
   })
 
-  it('strictPolicyActive=true runs the same strict rule', () => {
+  it('requireTitle=true runs the same strict rule', () => {
     const r = computeDocumentDiagnostics(input({
-      strictMode: true,
-      strictPolicyActive: true,
+      elevateHeadingIssues: true,
+      requireTitle: true,
       markdown: '正文\n\n# H1\n',
       headings,
       h1Facts,
@@ -64,8 +64,8 @@ describe('B1 §B1-05 — SOURCE_UNAVAILABLE has one owner per root cause', () =>
 
   it('strict first-H1 SOURCE_UNAVAILABLE suppresses the generic notice', () => {
     const r = computeDocumentDiagnostics(input({
-      strictMode: true,
-      strictPolicyActive: true,
+      elevateHeadingIssues: true,
+      requireTitle: true,
       markdown: null,
       headings,
       h1Facts,
@@ -77,8 +77,8 @@ describe('B1 §B1-05 — SOURCE_UNAVAILABLE has one owner per root cause', () =>
 
   it('without an active strict policy the generic notice is still emitted', () => {
     const r = computeDocumentDiagnostics(input({
-      strictMode: true,
-      strictPolicyActive: false,
+      elevateHeadingIssues: true,
+      requireTitle: false,
       markdown: null,
       headings,
       h1Facts,

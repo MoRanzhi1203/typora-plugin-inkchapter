@@ -1,7 +1,6 @@
 import { SettingTab } from '@typora-community-plugin/core'
 import type { PackageHost } from './package-host'
 import { PRESET_LIST, getPresetLevels } from '../heading-numbering/presets'
-import { deriveModeMirror, resolveHeadingStructure } from '../heading-numbering/heading-structure'
 import { resolveEffectiveSettings, saveHeadingSettings } from '../heading-numbering/heading-numbering-scope-store'
 import { readHeadingStore } from './heading-scope'
 import { hasExplicitDocumentHeadingFormat } from '../heading-numbering/heading-display-plan'
@@ -46,11 +45,11 @@ export class HeadingPage extends SettingTab {
       value => { this.global = value === 'global'; this.onshow() })
     let enabled!: HTMLInputElement
     this.addSetting(row => {
-      row.addName('标题自动编号')
+      row.addName('自动维护标题编号')
       row.addDescription('生效来源：' + (source === 'document' ? '当前文档' : '全局默认') + '。关闭后保留已有源码编号。')
-      row.addCheckbox(el => { enabled = el; el.checked = values.enabled; el.setAttribute('aria-label', '标题自动编号') })
+      row.addCheckbox(el => { enabled = el; el.checked = values.enabled; el.setAttribute('aria-label', '自动维护标题编号') })
     })
-    const mode = choose('标题结构', [['strict','严格 · 从 H2 开始'],['loose','宽松 · 从 H1 开始']], resolveHeadingStructure(values).mode)
+    const start = choose('编号起始层级', [['h2','从 H2 开始'],['h1','从 H1 开始']], values.numberingStart ?? 'h2')
     const options: [string,string][] = PRESET_LIST.map(p => [p.key,p.name])
     if (values.preset === 'custom') options.unshift(['custom','当前自定义格式'])
     const style = choose('编号格式', options, values.preset)
@@ -63,8 +62,7 @@ export class HeadingPage extends SettingTab {
     const draft = () => {
       const preset = PRESET_LIST.find(p => p.key === style.value && p.key !== values.preset)
       const next = { ...values, enabled: enabled.checked, headingNumberingVisible: visible.value === 'yes' }
-      if (mode.value !== resolveHeadingStructure(values).mode) Object.assign(next,
-        deriveModeMirror(mode.value === 'loose' ? 'loose' : 'strict'), { headingStructureConfigured: true })
+      if (start.value !== (values.numberingStart ?? 'h2')) next.numberingStart = start.value === 'h1' ? 'h1' : 'h2'
       if (preset) {
         next.preset = preset.key; next.levels = getPresetLevels(preset.key); next.customDefinition = next.levels
         next.formatSource = { type: 'built-in' as const, presetId: preset.key }
@@ -82,10 +80,10 @@ export class HeadingPage extends SettingTab {
     }
     const unchanged = () => !this.session.disposed && this.session.generation === generation && id === this.key() && JSON.stringify(readHeadingStore(prefs)) === JSON.stringify(original)
       && JSON.stringify(readPersistence()) === JSON.stringify(initial)
-    const dirty = () => enabled.checked !== values.enabled || style.value !== values.preset || mode.value !== resolveHeadingStructure(values).mode
+    const dirty = () => enabled.checked !== values.enabled || style.value !== values.preset || start.value !== (values.numberingStart ?? 'h2')
       || visibilityChanged() || adaptive.value !== algorithm
     const review = document.createElement('div')
-    for (const control of [enabled, style, mode, visible, adaptive]) control.addEventListener('change', () => {
+    for (const control of [enabled, style, start, visible, adaptive]) control.addEventListener('change', () => {
       review.replaceChildren(); showDraft()
     })
     showDraft()
@@ -117,7 +115,7 @@ export class HeadingPage extends SettingTab {
     }
     control('应用', () => {
       const { preset, next } = draft()
-      if (preset || visibilityChanged() || enabled.checked !== values.enabled || mode.value !== resolveHeadingStructure(values).mode) {
+      if (preset || visibilityChanged() || enabled.checked !== values.enabled || start.value !== (values.numberingStart ?? 'h2')) {
         prefs.set('headingNumberingScopes', saveHeadingSettings(original, { scope, documentKey: local, settings: next,
           formatSource: preset ? next.formatSource : undefined }))
       }

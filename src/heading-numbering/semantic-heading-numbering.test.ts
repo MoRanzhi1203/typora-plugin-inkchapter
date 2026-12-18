@@ -11,7 +11,7 @@ function h(key: string, level: 1 | 2 | 3 | 4 | 5 | 6, text = key): PhysicalHeadi
 
 function sem(
   headings: PhysicalHeading[],
-  mode: 'strict' | 'loose',
+  mode: 'h2' | 'h1',
   opts: Partial<SemanticCounterOptions> = {},
 ): SemanticHeadingNumberState[] {
   return computeSemanticHeadingNumbers(headings, mode, {
@@ -24,7 +24,7 @@ function sem(
 
 describe('computeSemanticHeadingNumbers — strict', () => {
   it('S-AUTH-1: H1 title / H2 chapter / H3 section -> [], [1], [1,1]', () => {
-    const s = sem([h('t', 1), h('c', 2), h('s', 3)], 'strict')
+    const s = sem([h('t', 1), h('c', 2), h('s', 3)], 'h2')
     expect(s.map(x => x.semanticRole)).toEqual(['document-title', 'chapter', 'section'])
     expect(s.map(x => x.ordinalByDepth)).toEqual([[], [1], [1, 1]])
     expect(s.map(x => x.chapterOrdinal)).toEqual([null, 1, 1])
@@ -32,20 +32,20 @@ describe('computeSemanticHeadingNumbers — strict', () => {
   })
 
   it('S-AUTH-2: H2 chapter / H3 section (no title) -> [1], [1,1]', () => {
-    const s = sem([h('c', 2), h('s', 3)], 'strict')
+    const s = sem([h('c', 2), h('s', 3)], 'h2')
     expect(s.map(x => x.ordinalByDepth)).toEqual([[1], [1, 1]])
     expect(s.map(x => x.semanticRole)).toEqual(['chapter', 'section'])
   })
 
   it('S-AUTH-3: H1 / H2 / H4 -> H4 is subsection and does not consume section', () => {
-    const s = sem([h('t', 1), h('c', 2), h('x', 4)], 'strict')
+    const s = sem([h('t', 1), h('c', 2), h('x', 4)], 'h2')
     expect(s.map(x => x.semanticRole)).toEqual(['document-title', 'chapter', 'subsection'])
     expect(s[2].chapterOrdinal).toBe(1)
     expect(s[2].sectionOrdinal).toBeNull()
   })
 
   it('strict H1 never consumes the chapter sequence', () => {
-    const s = sem([h('t', 1), h('c1', 2), h('c2', 2)], 'strict')
+    const s = sem([h('t', 1), h('c1', 2), h('c2', 2)], 'h2')
     expect(s[0].chapterOrdinal).toBeNull()
     expect(s[1].chapterOrdinal).toBe(1)
     expect(s[2].chapterOrdinal).toBe(2)
@@ -54,29 +54,29 @@ describe('computeSemanticHeadingNumbers — strict', () => {
 
 describe('computeSemanticHeadingNumbers — loose branch-local', () => {
   it('L-AUTH-1: H1/H2 then H1/H3 -> chapter 1/section 1, chapter 2/section 1', () => {
-    const s = sem([h('c1', 1), h('s1', 2), h('c2', 1), h('s2', 3)], 'loose')
+    const s = sem([h('c1', 1), h('s1', 2), h('c2', 1), h('s2', 3)], 'h1')
     expect(s.map(x => x.ordinalByDepth)).toEqual([[1], [1, 1], [2], [2, 1]])
   })
 
   it('L-AUTH-2: H2/H3 then H2/H4 -> chapter 1/section 1, chapter 2/section 1', () => {
-    const s = sem([h('c1', 2), h('s1', 3), h('c2', 2), h('s2', 4)], 'loose')
+    const s = sem([h('c1', 2), h('s1', 3), h('c2', 2), h('s2', 4)], 'h1')
     expect(s.map(x => x.ordinalByDepth)).toEqual([[1], [1, 1], [2], [2, 1]])
   })
 
   it('L-AUTH-3: heterogeneous chapter root H2/H3 then H1/H3 -> chapter 1/section 1, chapter 2/section 1', () => {
-    const s = sem([h('c1', 2), h('s1', 3), h('c2', 1), h('s2', 3)], 'loose')
+    const s = sem([h('c1', 2), h('s1', 3), h('c2', 1), h('s2', 3)], 'h1')
     expect(s.map(x => x.semanticRole)).toEqual(['chapter', 'section', 'chapter', 'section'])
     expect(s.map(x => x.ordinalByDepth)).toEqual([[1], [1, 1], [2], [2, 1]])
   })
 
   it('L-AUTH-4: H1/H3/H2 -> chapter 1, section 1, section 2', () => {
-    const s = sem([h('c', 1), h('s1', 3), h('s2', 2)], 'loose')
+    const s = sem([h('c', 1), h('s1', 3), h('s2', 2)], 'h1')
     expect(s.map(x => x.semanticRole)).toEqual(['chapter', 'section', 'section'])
     expect(s.map(x => x.ordinalByDepth)).toEqual([[1], [1, 1], [1, 2]])
   })
 
   it('L-AUTH-5: H1/H4/H2/H5 -> deterministic path after physical level change', () => {
-    const s = sem([h('c', 1), h('s1', 4), h('s2', 2), h('sub', 5)], 'loose')
+    const s = sem([h('c', 1), h('s1', 4), h('s2', 2), h('sub', 5)], 'h1')
     expect(s.map(x => x.semanticRole)).toEqual(['chapter', 'section', 'section', 'subsection'])
     expect(s.map(x => x.ordinalByDepth)).toEqual([[1], [1, 1], [1, 2], [1, 2, 1]])
   })
@@ -84,22 +84,22 @@ describe('computeSemanticHeadingNumbers — loose branch-local', () => {
 
 describe('computeSemanticHeadingNumbers — mutation-as-snapshot', () => {
   it('M-AUTH-1: H1/H3 -> H1/H2 both yield chapter 1/section 1', () => {
-    const before = sem([h('c', 1), h('s', 3)], 'loose')
-    const after = sem([h('c', 1), h('s', 2)], 'loose')
+    const before = sem([h('c', 1), h('s', 3)], 'h1')
+    const after = sem([h('c', 1), h('s', 2)], 'h1')
     expect(before.map(x => x.ordinalByDepth)).toEqual([[1], [1, 1]])
     expect(after.map(x => x.ordinalByDepth)).toEqual([[1], [1, 1]])
   })
 
   it('M-AUTH-2: inserting a chapter shifts later chapter ordinals', () => {
-    const before = sem([h('c1', 1), h('c2', 1)], 'loose')
-    const after = sem([h('c1', 1), h('cNEW', 1), h('c2', 1)], 'loose')
+    const before = sem([h('c1', 1), h('c2', 1)], 'h1')
+    const after = sem([h('c1', 1), h('cNEW', 1), h('c2', 1)], 'h1')
     expect(before.map(x => x.ordinalByDepth)).toEqual([[1], [2]])
     expect(after.map(x => x.ordinalByDepth)).toEqual([[1], [2], [3]])
   })
 
   it('M-AUTH-3: removing a section shifts later sections', () => {
-    const before = sem([h('c', 1), h('s1', 2), h('s2', 2)], 'loose')
-    const after = sem([h('c', 1), h('s2', 2)], 'loose')
+    const before = sem([h('c', 1), h('s1', 2), h('s2', 2)], 'h1')
+    const after = sem([h('c', 1), h('s2', 2)], 'h1')
     expect(before.map(x => x.ordinalByDepth)).toEqual([[1], [1, 1], [1, 2]])
     expect(after.map(x => x.ordinalByDepth)).toEqual([[1], [1, 1]])
   })
@@ -109,7 +109,7 @@ describe('computeSemanticHeadingNumbers — counting policy', () => {
   it('non-default start: chapter start 3, section start 2', () => {
     const s = sem(
       [h('t', 1), h('cA', 2), h('sA', 3), h('sB', 3), h('cB', 2), h('sC', 3)],
-      'strict',
+      'h2',
       { startAt: [3, 2, 1, 1, 1, 1] },
     )
     // chapters: 3, 4; sections: A=2, B=3 (reset on chapter B to 2), C=2
@@ -120,7 +120,7 @@ describe('computeSemanticHeadingNumbers — counting policy', () => {
 
   it('unnumbered skip does not consume the sequence', () => {
     const overrideMap: HeadingOverrideMap = new Map([['skipMe', 'unnumbered']])
-    const s = sem([h('c1', 1), h('skipMe', 1), h('c2', 1)], 'loose', { overrideMap })
+    const s = sem([h('c1', 1), h('skipMe', 1), h('c2', 1)], 'h1', { overrideMap })
     // skipMe does not consume -> c2 is still chapter 2, not chapter 3
     expect(s[0].ordinalByDepth).toEqual([1])
     expect(s[1].ordinalByDepth).toEqual([null])
@@ -130,7 +130,7 @@ describe('computeSemanticHeadingNumbers — counting policy', () => {
 
   it('override numbered + consume policy occupies sequence but marks unnumbered', () => {
     const overrideMap: HeadingOverrideMap = new Map([['hidden', 'unnumbered']])
-    const s = sem([h('c1', 1), h('hidden', 1), h('c2', 1)], 'loose', { overrideMap, counterPolicy: 'consume' })
+    const s = sem([h('c1', 1), h('hidden', 1), h('c2', 1)], 'h1', { overrideMap, counterPolicy: 'consume' })
     expect(s[1].counted).toBe(true)
     expect(s[1].countingReason).toBe('UNNUMBERED_CONSUME')
     expect(s[1].ordinalByDepth).toEqual([2])
@@ -149,9 +149,9 @@ describe('resolveSemanticStartAt', () => {
         3: { ...base.levels[3], startAt: 2 },
       },
     }
-    // strict: chapter→H2(3), section→H3(2), subsection→H4(1), ...
-    expect(resolveSemanticStartAt(settings, 'strict')).toEqual([3, 2, 1, 1, 1, 1])
-    // loose: chapter→H1(1), section→H2(3), subsection→H3(2), ...
-    expect(resolveSemanticStartAt(settings, 'loose')).toEqual([1, 3, 2, 1, 1, 1])
+    // h2: chapter→H2(3), section→H3(2), subsection→H4(1), ...
+    expect(resolveSemanticStartAt(settings, 'h2')).toEqual([3, 2, 1, 1, 1, 1])
+    // h1: chapter→H1(1), section→H2(3), subsection→H3(2), ...
+    expect(resolveSemanticStartAt(settings, 'h1')).toEqual([1, 3, 2, 1, 1, 1])
   })
 })

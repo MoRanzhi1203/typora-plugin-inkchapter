@@ -5,7 +5,6 @@ import {
   formatPresetNumber,
   getPublicPresetOptions,
   normalizeObjectNumberingConfig,
-  structureModeDescription,
   PUBLIC_PRESET_DESCRIPTORS,
 } from './object-numbering-presets'
 import {
@@ -108,10 +107,6 @@ describe('REAL_UI contract', () => {
     expect(labels).not.toMatch(/H1|H2|H3|reset-h|按一|按二|按三/)
   })
 
-  it('UI-PRESET-5/6: strict and loose descriptions are distinct and semantic', () => {
-    expect(structureModeDescription('strict')).toContain('H1 文档题目')
-    expect(structureModeDescription('loose')).not.toMatch(/按 H[123]/)
-  })
 })
 
 describe('PREVIEW — canonical formatter', () => {

@@ -151,15 +151,11 @@ export function computeHeadingNumbering(
 ): NumberedHeading[] {
   const counters: number[] = [0, 0, 0, 0, 0, 0]
   // Use structure resolver for authoritative H1 visibility
-  const structure = settings.headingStructureMode
-    ? { showLevelOneNumber: settings.headingStructureMode === 'loose' }
-    : { showLevelOneNumber: settings.showLevelOneNumber }
-  const isStrict = !structure.showLevelOneNumber
-  const skipH1 = isStrict
+  const skipH1 = settings.numberingStart !== 'h1'
 
   // ── Build effective levels using shared style slot model ──
   const rawLevels = settings.levels
-  const effectiveLevels: Record<HeadingLevel, HeadingLevelStyle> = isStrict
+  const effectiveLevels: Record<HeadingLevel, HeadingLevelStyle> = skipH1
     ? buildStrictEffectiveLevels(rawLevels)
     : rawLevels
 
@@ -210,7 +206,7 @@ export function computeHeadingNumbering(
       // counter (chapter/section/subsection/item) regardless of per-level
       // restartAfterLevel config so the PHYSICAL display matches the canonical
       // SEMANTIC boundary (H2 restarts at 1 after every H1).
-      if (isStrict && h.level === 1) {
+      if (skipH1 && h.level === 1) {
         for (let i = idx + 1; i < 6; i++) {
           const deeperStyle = levelStyles[(i + 1) as HeadingLevel]
           counters[i] = clamp(deeperStyle?.startAt ?? 1, 1, 999) - 1
@@ -250,7 +246,7 @@ export function computeHeadingNumbering(
       }
 
       // Loose H6: check if S6 is configured
-      if (!isStrict && h.level === 6) {
+      if (!skipH1 && h.level === 6) {
         if (!settings.s6Configured) {
           // S6 not configured → native H6, return no label
           return { ...h, counters: [...activeCounters], label: '', labelGap: 'none' }
@@ -1105,7 +1101,7 @@ export function diagnoseHeadingChain(
   settings: HeadingNumberingSettings,
 ): void {
   const result = computeHeadingNumbering(headings, settings)
-  const enabledLevels = getEnabledHeadingLevels(settings.levels, settings.showLevelOneNumber ?? false)
+  const enabledLevels = getEnabledHeadingLevels(settings.levels, settings.numberingStart === 'h1')
 
   const table = result.slice(0, Math.min(6, result.length)).map(h => {
     const depth = getNumberingDepth(h.level as HeadingLevel, enabledLevels)
@@ -1122,7 +1118,7 @@ export function diagnoseHeadingChain(
   console.group('[InkChapter] Heading diagnostic')
   console.table(table)
   console.log('enabledLevels:', enabledLevels)
-  console.log('showLevelOneNumber:', settings.showLevelOneNumber)
+  console.log('showLevelOneNumber:', settings.numberingStart === 'h1')
   console.groupEnd()
 }
 

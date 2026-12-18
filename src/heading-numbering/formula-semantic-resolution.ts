@@ -35,7 +35,7 @@ export type FormulaSemanticResolution =
       headingStableIdentity: string
       chapterOrdinal: number | null
       sectionOrdinal: number | null
-      strictBoundaryIdentity: string | null
+      titleBoundaryIdentity: string | null
       structuralChapterIdentity: string | null
       structuralSectionIdentity: string | null
     }
@@ -44,7 +44,7 @@ export type FormulaSemanticResolution =
       headingStableIdentity: string
       chapterOrdinal: number
       sectionOrdinal: null
-      strictBoundaryIdentity: string | null
+      titleBoundaryIdentity: string | null
       structuralChapterIdentity: string | null
       structuralSectionIdentity: string | null
     }
@@ -53,7 +53,7 @@ export type FormulaSemanticResolution =
       headingStableIdentity: string | null
       chapterOrdinal: null
       sectionOrdinal: null
-      strictBoundaryIdentity: string | null
+      titleBoundaryIdentity: string | null
       structuralChapterIdentity: string | null
       structuralSectionIdentity: string | null
     }
@@ -115,7 +115,7 @@ export function classifyFormulaSemanticResolution(
         headingStableIdentity: null,
         chapterOrdinal: null,
         sectionOrdinal: null,
-        strictBoundaryIdentity: null,
+        titleBoundaryIdentity: null,
         structuralChapterIdentity: null,
         structuralSectionIdentity: null,
       }
@@ -126,7 +126,7 @@ export function classifyFormulaSemanticResolution(
     return { decision: 'TRANSIENT_UNRESOLVED', reason: 'SNAPSHOT_BINDING_REVISION_MISMATCH' }
   }
   const identity = headingStableIdentity ?? semanticState.stableIdentity
-  const boundary = semanticState.strictBoundaryIdentity
+  const boundary = semanticState.titleBoundaryIdentity
   // Phase 7R.3.7: chapter/section scope-grouping identities are self-or-ancestor
   // (a chapter owns its own identity; an object under the first H2 of a boundary
   // still groups by that H2, never by a fabricated "no-chapter").
@@ -138,7 +138,7 @@ export function classifyFormulaSemanticResolution(
       headingStableIdentity: identity,
       chapterOrdinal: semanticState.chapterOrdinal,
       sectionOrdinal: semanticState.sectionOrdinal,
-      strictBoundaryIdentity: boundary,
+      titleBoundaryIdentity: boundary,
       structuralChapterIdentity: chapter,
       structuralSectionIdentity: section,
     }
@@ -149,7 +149,7 @@ export function classifyFormulaSemanticResolution(
       headingStableIdentity: identity,
       chapterOrdinal: semanticState.chapterOrdinal,
       sectionOrdinal: null,
-      strictBoundaryIdentity: boundary,
+      titleBoundaryIdentity: boundary,
       structuralChapterIdentity: chapter,
       structuralSectionIdentity: section,
     }
@@ -160,7 +160,7 @@ export function classifyFormulaSemanticResolution(
     headingStableIdentity: identity,
     chapterOrdinal: null,
     sectionOrdinal: null,
-    strictBoundaryIdentity: boundary,
+    titleBoundaryIdentity: boundary,
     structuralChapterIdentity: chapter,
     structuralSectionIdentity: section,
   }
@@ -176,7 +176,7 @@ export function resolutionToFormulaContext(
 ): {
   chapterOrdinal: number | null
   sectionOrdinal: number | null
-  strictBoundaryIdentity: string | null
+  titleBoundaryIdentity: string | null
   structuralChapterIdentity: string | null
   structuralSectionIdentity: string | null
 } | null {
@@ -184,7 +184,7 @@ export function resolutionToFormulaContext(
   return {
     chapterOrdinal: res.chapterOrdinal,
     sectionOrdinal: res.sectionOrdinal,
-    strictBoundaryIdentity: res.strictBoundaryIdentity,
+    titleBoundaryIdentity: res.titleBoundaryIdentity,
     structuralChapterIdentity: res.structuralChapterIdentity,
     structuralSectionIdentity: res.structuralSectionIdentity,
   }

@@ -46,7 +46,7 @@ export interface DocumentUtilitiesSources {
   getStructuralMarkdown?: () => StructuralMarkdownSnapshot
   /** P0 — editor buffer / active tab binding; a mismatch pauses diagnostics. */
   getDocumentBinding?: () => import('../infrastructure/document-binding').DocumentBinding
-  isStrictMode: () => boolean
+  getHeadingChecks?: () => ReturnType<typeof import('../settings/independent-controls').resolveHeadingChecks>
   /** B2d — sync image evidence for a raw Markdown destination (no IO). */
   getImageEvidenceForDestination?: (destination: string) => {
     format: string | null
@@ -55,15 +55,6 @@ export interface DocumentUtilitiesSources {
   } | null
   /** B3 — resolved diagnostic profile provider (general when absent). */
   getDiagnosticProfile?: () => import('./document-diagnostic-profile-v1').ResolvedDiagnosticProfile
-  /** Phase 7R.3.11.8B.9 — conditional strict-policy activation gate
-   *  (enabled && explicitly-configured && effective strict). Optional so
-   *  legacy/test callers keep the isStrictMode-only semantics. */
-  getHeadingPolicyState?: () => {
-    enabled: boolean
-    configured: boolean
-    effectiveMode: 'strict' | 'loose' | 'custom' | null
-    strictPolicyActive: boolean
-  }
   vaultRoot: string | null
   /** Phase 7R.3.11.8B.1 — the REAL production CanonicalHeadingFrame. Level lives
    *  at entry.semanticState.physicalLevel (never a fake flat physicalLevel). */
@@ -146,10 +137,7 @@ export interface DocumentUtilitiesSources {
   onDocumentSwitch: (cb: () => void) => () => void
   /** Phase 7R.3.11.8-B — canonical heading frame commit subscription (live diagnostics). */
   onCanonicalFrameCommit?: (cb: (frame?: CanonicalFrameSignal) => void) => () => void
-  /** Phase 7R.3.11.8-B — numbering settings/mode change subscription. */
   onSettingsChanged?: (cb: () => void) => () => void
-  /** Phase 7R.3.11.8B.7.1 — effective-mode transition revision (real transitions). */
-  getEffectiveHeadingModeRevision?: () => number
   /**
    * 内容块悬停工具栏（可选）。提供后宿主在**同一个** overlay 根内挂载
    * 代码复制 / 图片复制 / 手动折叠工具栏；缺省时宿主行为完全不变。
@@ -287,11 +275,9 @@ export function createDocumentUtilities(sources: DocumentUtilitiesSources): Docu
       getMarkdown: sources.getMarkdown,
       getStructuralMarkdown: sources.getStructuralMarkdown,
       getDocumentBinding: sources.getDocumentBinding,
-      isStrictMode: sources.isStrictMode,
+      getHeadingChecks: sources.getHeadingChecks,
       getImageEvidenceForDestination: sources.getImageEvidenceForDestination,
       getDiagnosticProfile: sources.getDiagnosticProfile,
-      getHeadingPolicyState: sources.getHeadingPolicyState,
-      getEffectiveHeadingModeRevision: () => sources.getEffectiveHeadingModeRevision?.() ?? 0,
       vaultRoot: sources.vaultRoot,
       getCanonicalDuplicateIdentities: () => {
         const frame = sources.getCanonicalHeadingFrame()
@@ -373,7 +359,7 @@ export function createDocumentUtilities(sources: DocumentUtilitiesSources): Docu
   }
 
   // TRAE §1.3/§4.3 — ONE rAF-coalescing scheduler for the ASYNC diagnostics
-  // triggers (source edit + settings/mode change). They used to hold SEPARATE rAF
+  // triggers (source edit + settings change). They used to hold SEPARATE rAF
   // flags and never merged, so a single user action that both edited the source
   // and flipped a setting ran TWO recomputes of the SAME semantic state (the
   // duplicated `DOCUMENT-TRAILING-BLANK-AUDIT` / `ACTIVE_DOCUMENT_RECONCILE`
@@ -422,7 +408,7 @@ export function createDocumentUtilities(sources: DocumentUtilitiesSources): Docu
     },
     emptyWorkspace: sources.emptyWorkspace,
     // Phase 7R.3.11.8-B — live diagnostics triggers (heading frame commit +
-    // settings/mode change) → lightweight snapshot recompute only.
+    // settings change) → lightweight snapshot recompute only.
     onDiagnosticsTrigger: (recompute) => {
       // TRAE §1.3/§4.3 — the ONE coalescing scheduler (see the state above).
       const scheduleRecompute = (reason: string): void => {
@@ -463,7 +449,7 @@ export function createDocumentUtilities(sources: DocumentUtilitiesSources): Docu
         recompute('CANONICAL_FRAME_CHANGED')
       })
       sources.onSettingsChanged?.(() => {
-        scheduleRecompute('HEADING_STRUCTURE_MODE_CHANGED')
+        scheduleRecompute('HEADING_SETTINGS_CHANGED')
         host.refreshContentBlockToolbar()
       })
       // Phase 7R.3.11.8B.7.7 — Markdown SOURCE change is the live-reconcile

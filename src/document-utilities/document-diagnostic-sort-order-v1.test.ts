@@ -38,7 +38,7 @@ import {
 
 function inputOf(markdown: string): DocumentDiagnosticsInput {
   return {
-    documentKey: 'doc', markdown, strictMode: false, vaultRoot: '/vault',
+    documentKey: 'doc', markdown, elevateHeadingIssues: false, vaultRoot: '/vault',
     headings: [], figures: [], tables: [], codes: [], formulas: [], links: [],
     canonicalDuplicateIdentities: [], captionDuplicateNames: [],
     h1Facts: null,

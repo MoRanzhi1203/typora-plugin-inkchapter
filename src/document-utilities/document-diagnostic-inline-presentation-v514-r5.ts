@@ -4,7 +4,7 @@
  * ROOT_R5_1 = the inline reason chip REUSED the full diagnostic title / message.
  * ROOT_R5_2 = there was no dedicated short semantic label for the INLINE surface.
  * ROOT_R5_3 = the severity prefix / icon was EMBEDDED in the inline text (the
- *   strict validator's own `message` starts with `⚠ 严格模式结构错误：…`, and the
+ *   strict validator's own `message` starts with `⚠ 标题结构错误：…`, and the
  *   unmapped-code fallback sliced that very string).
  * ROOT_R5_4 = the inline label was TRUNCATED from long text instead of being
  *   GENERATED from the DiagnosticCode.
@@ -67,7 +67,7 @@ export const INLINE_HINT_DYNAMIC_MAX_CHARS_V514R5 = 18
  */
 export const INLINE_HINT_FORBIDDEN_TOKENS_V514R5 = [
   '⚠', '❌', '⛔', '🔴', '🟡', '错误', '警告', '提示', 'Error', 'Warning',
-  '严格模式结构错误', '建议', '请', '当前检测到', '当前文档', '文档必须',
+  '标题结构错误', '建议', '请', '当前检测到', '当前文档', '文档必须',
 ] as const
 
 /** §7/§21 — the exact severity prefixes that must never lead an inline hint. */

@@ -245,7 +245,7 @@ function captionRuntime(host: PackageHost, source: ReturnType<typeof requireSour
     cleanups.push(source.bindObjects(persistence))
     persistence.start()
     for (const event of ['file:open', 'active-leaf:change']) cleanups.push(app.workspace.on(event as never, bind as never))
-    for (const setting of ['caption','headingNumberingScopes','headingNumbering','levelRange','specialNumbering','formatLibrary'] as const) {
+    for (const setting of ['caption','headingNumberingScopes','levelRange','specialNumbering','formatLibrary'] as const) {
       cleanups.push(settings.onChange(setting, schedule))
     }
     cleanups.push(app.features.markdownEditor.on('edit', () => {

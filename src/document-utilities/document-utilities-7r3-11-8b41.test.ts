@@ -34,8 +34,8 @@ function makeSemanticState(identity: string, physicalLevel: number): SemanticHea
     logicalOrdinal: null,
     chapterOrdinal: null,
     sectionOrdinal: null,
-    strictBoundaryIdentity: null,
-    strictBoundaryOrdinal: null,
+    titleBoundaryIdentity: null,
+    titleBoundaryOrdinal: null,
     counted: false,
     countingReason: 'test',
     sourceRevision: 1,
@@ -77,7 +77,7 @@ function pureInput(partial: Partial<DocumentDiagnosticsInput> = {}): DocumentDia
   return {
     documentKey: 'doc:a',
     markdown: '# H1\n\n##\n\n',
-    strictMode: true,
+    elevateHeadingIssues: true,
     vaultRoot: '/vault',
     headings: [],
     figures: [],
@@ -98,7 +98,7 @@ function authorityCtx(docKey = 'doc:a', strict = true, markdown = '# H1\n\n##\n\
       getActiveFilePath: () => `/vault/${docKey}.md`,
       getDocumentKey: () => docKey,
       getMarkdown: () => markdown,
-      isStrictMode: () => strict,
+      getHeadingChecks: () => ({ enabled: true, elevateHeadingIssues: strict, requireTitle: strict }),
       vaultRoot: '/vault',
       getCanonicalDuplicateIdentities: () => [],
       getCaptionDuplicateNames: () => [],
@@ -141,7 +141,7 @@ describe('SEV latent severity policy', () => {
   })
 
   it('SEV-2: loose → LATENT_ATX_HEADING_MARKER = HINT (info)', () => {
-    const r = computeDocumentDiagnostics(pureInput({ strictMode: false, latentAtxMarkers: latent }))
+    const r = computeDocumentDiagnostics(pureInput({ elevateHeadingIssues: false, latentAtxMarkers: latent }))
     const item = r.diagnostics.find(d => d.code === 'LATENT_ATX_HEADING_MARKER_LEVEL_2')
     expect(item).toBeTruthy()
     expect(item!.severity).toBe('info')
@@ -149,7 +149,7 @@ describe('SEV latent severity policy', () => {
 
   it('SEV-3: latent is NEVER an error in any mode', () => {
     for (const strict of [true, false]) {
-      const r = computeDocumentDiagnostics(pureInput({ strictMode: strict, latentAtxMarkers: latent }))
+      const r = computeDocumentDiagnostics(pureInput({ elevateHeadingIssues: strict, latentAtxMarkers: latent }))
       expect(r.diagnostics.some(d => d.code.startsWith('LATENT_ATX') && d.severity === 'error')).toBe(false)
     }
   })
@@ -170,7 +170,7 @@ describe('SEV latent severity policy', () => {
     expect(strictR.diagnostics.find(d => d.code === 'HEADING_LEVEL_GAP')?.severity).toBe('error')
     expect(strictR.diagnostics.find(d => d.code === 'LATENT_ATX_HEADING_MARKER_LEVEL_1')?.severity).toBe('warning')
     const looseR = computeDocumentDiagnostics(pureInput({
-      strictMode: false,
+      elevateHeadingIssues: false,
       headings: [
         { level: 2, text: 'H2', element: plainEl() },
         { level: 4, text: 'H4', element: plainEl() },
@@ -310,7 +310,7 @@ describe('LOG latent marker transition log', () => {
     auth.recompute()
     const line = logLines(info, 'DOCUMENT-UTILITY-LATENT-ATX-MARKER')[0]
     expect(line).toContain('documentKey=doc:a')
-    expect(line).toContain('mode=strict')
+    expect(line).not.toContain('mode=')
     expect(line).toContain('"severity":"WARNING"')
     expect(line).toContain('"markerLevel":2')
     expect(line).toContain('"decision":"LATENT_ATX_HEADING_MARKER"')
@@ -347,4 +347,28 @@ describe('REG canonical structure regression with latent present', () => {
     expect(sep).toContain('decision=PASS')
     vi.restoreAllMocks()
   })
+})
+
+it('disabling diagnostics withdraws the published snapshot and suspends source scans until re-enabled', () => {
+  const ctx = authorityCtx()
+  const read = vi.spyOn(ctx.authority, 'getMarkdown')
+  let enabled = true
+  ctx.authority.getHeadingChecks = () => ({ enabled, requireTitle: false, elevateHeadingIssues: true })
+  const authority = new DocumentDiagnosticsAuthority(ctx, authorityProviders(canonicalResult([])))
+  const listener = vi.fn()
+  authority.subscribe(listener)
+  authority.recompute()
+  expect(authority.getSnapshot()).not.toBeNull()
+  read.mockClear()
+  enabled = false
+  authority.recompute()
+  expect(listener).toHaveBeenLastCalledWith(null)
+  expect(authority.getSnapshot()).toBeNull()
+  authority.recompute()
+  expect(read).not.toHaveBeenCalled()
+  enabled = true
+  authority.recompute()
+  expect(read).toHaveBeenCalled()
+  expect(authority.getSnapshot()).not.toBeNull()
+  authority.dispose()
 })

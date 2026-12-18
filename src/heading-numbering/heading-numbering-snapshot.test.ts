@@ -50,10 +50,10 @@ describe('buildHeadingNumberingSnapshotForRevision — pure builder', () => {
   it('structure mode is resolved once and shared', () => {
     const headings = [hd('t', 1), hd('c', 2), hd('s', 3)]
     const strict = buildHeadingNumberingSnapshotForRevision(headings, cloneSettings())
-    const loose = buildHeadingNumberingSnapshotForRevision(headings, { ...cloneSettings(), headingStructureMode: 'loose', showLevelOneNumber: true })
-    expect(strict.structureMode).toBe('strict')
+    const loose = buildHeadingNumberingSnapshotForRevision(headings, { ...cloneSettings(), numberingStart: 'h1',})
+    expect(strict.numberingStart).toBe('h2')
     expect(strict.semantic.map(s => s.semanticRole)).toEqual(['document-title', 'chapter', 'section'])
-    expect(loose.structureMode).toBe('loose')
+    expect(loose.numberingStart).toBe('h1')
     expect(loose.semantic.map(s => s.semanticRole)).toEqual(['chapter', 'section', 'subsection'])
   })
 

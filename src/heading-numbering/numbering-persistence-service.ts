@@ -164,7 +164,7 @@ export class NumberingPersistenceService {
     if (!current()) { this.view.clear(); return }
     if (typeof document !== 'undefined' && document.body.classList.contains('typora-sourceview-on')) { this.view.clear(); return }
     const settings = this.deps.getHeadingSettings()
-    const rules = JSON.stringify([settings.headingStructureMode, settings.showLevelOneNumber, settings.maxDepth, settings.levels])
+    const rules = JSON.stringify([settings.numberingStart, settings.maxDepth, settings.levels])
     const previous = this.baseline
     if (!previous?.current()) {
       const plan = this.planCurrent()

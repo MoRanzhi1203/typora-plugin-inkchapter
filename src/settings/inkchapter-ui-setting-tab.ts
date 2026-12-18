@@ -6,6 +6,7 @@
  */
 import { SettingTab } from '@typora-community-plugin/core'
 import type { InkChapterUiSettings } from './settings-model'
+import { renderCheckSettings } from './check-settings'
 import { renderCodeFoldSettings } from './code-fold-settings'
 import { renderTocPreferences } from './toc-settings'
 import { preserveSettingsScroll } from './settings-scroll'
@@ -14,6 +15,7 @@ import { preserveSettingsScroll } from './settings-scroll'
 export interface InkChapterUiSettingTabHost {
   read(): InkChapterUiSettings
   documentKey?(): string | null
+  diagnosticDocumentKey?(): string | null
   /** 整体写回（调用方负责持久化并立即应用到运行时）。 */
   write(next: InkChapterUiSettings): void
 }
@@ -74,6 +76,10 @@ export class InkChapterUiSettingTab extends SettingTab {
       v => this.patch({ ribbon: v }),
     )
 
+    renderCheckSettings(this, {
+      read: () => this.host.read(), documentKey: () => this.host.diagnosticDocumentKey?.() ?? null,
+      patch: value => this.patch(value), refresh: () => this.render(),
+    })
     this.addSettingTitle('文档诊断 · 学术档案')
     this.addSetting(s => {
       s.addName('诊断档案')

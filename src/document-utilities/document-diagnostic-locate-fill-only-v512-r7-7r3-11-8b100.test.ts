@@ -315,7 +315,7 @@ function makeHost(): DocumentUtilityOverlayHost {
       getActiveFilePath: () => 'doc.md',
       getDocumentKey: () => 'doc:r7',
       getMarkdown: () => '# T\n',
-      isStrictMode: () => true,
+      getHeadingChecks: () => ({ enabled: true, elevateHeadingIssues: true, requireTitle: true }),
       vaultRoot: '/root',
       getCanonicalDuplicateIdentities: () => [],
       getCaptionDuplicateNames: () => [],

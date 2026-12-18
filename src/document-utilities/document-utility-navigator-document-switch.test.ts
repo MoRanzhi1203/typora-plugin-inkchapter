@@ -27,7 +27,7 @@ function makeContext(ws: () => Ws): DocumentUtilitiesContext {
       getActiveFilePath: () => ws().file,
       getDocumentKey: () => ws().key,
       getMarkdown: () => ws().md,
-      isStrictMode: () => true,
+      getHeadingChecks: () => ({ enabled: true, elevateHeadingIssues: true, requireTitle: true }),
       vaultRoot: '/vault',
       getCanonicalDuplicateIdentities: () => [],
       getCaptionDuplicateNames: () => [],

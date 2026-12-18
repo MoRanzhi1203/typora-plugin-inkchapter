@@ -49,7 +49,7 @@ function input(partial: Partial<DocumentDiagnosticsInput> = {}): DocumentDiagnos
   return {
     documentKey: 'doc:v3',
     markdown: '',
-    strictMode: false,
+    elevateHeadingIssues: false,
     vaultRoot: '/vault',
     headings: [],
     figures: [],

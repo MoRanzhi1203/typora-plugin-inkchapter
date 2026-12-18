@@ -253,8 +253,8 @@ export interface DocumentDiagnosticRuleMeta {
   diagnosticKind: DocumentDiagnosticKind
   /** §2/§4 — internal severity (`info` stays internal). */
   internalSeverity: 'error' | 'warning' | 'info'
-  /** §4 — true when the severity depends on strict/loose mode. */
-  modeDependent: boolean
+  /** §4 — true when the severity depends on the heading warning preference. */
+  configurableSeverity: boolean
   /** §2/§4 — the user-visible severity (info → hint). */
   presentationSeverity: DocumentDiagnosticPresentationSeverity
   /** §12 — the reason-chip policy token. */
@@ -331,7 +331,7 @@ const CATEGORY_DEFAULT_CAPABILITY: Readonly<Record<DocumentDiagnosticCategory, D
  * runtime authority `resolveDocumentDiagnosticSeverity` (which lives in the
  * producer module; importing it here would create a cyclic module init with a
  * TDZ hazard). The capability test asserts this table agrees with that authority
- * in BOTH strict and loose mode, so drift is a hard-gate failure.
+ * at both warning levels, so drift is a hard-gate failure.
  */
 const INTERNAL_SEVERITY_BY_RULE_ID: Readonly<Record<string, 'error' | 'warning' | 'info'>> = {
   HEADING_LEVEL_GAP: 'warning',
@@ -431,8 +431,8 @@ const INTERNAL_SEVERITY_BY_RULE_ID: Readonly<Record<string, 'error' | 'warning' 
   LINK_TARGET_EMPTY: 'warning',
 }
 
-/** §2/§4 — rule ids whose severity is strict/loose mode-dependent. */
-const MODE_DEPENDENT_RULE_IDS: ReadonlySet<string> = new Set([
+/** §2/§4 — rule ids whose severity can be elevated. */
+const CONFIGURABLE_SEVERITY_RULE_IDS: ReadonlySet<string> = new Set([
   'HEADING_LEVEL_GAP',
   'HEADING_EMPTY_TEXT',
   'LATENT_ATX_HEADING_MARKER',
@@ -504,7 +504,7 @@ interface DocumentDiagnosticRuleCapabilityExtra {
   capabilityCategory?: DocumentDiagnosticCapabilityCategory
   diagnosticKind?: DocumentDiagnosticKind
   internalSeverity?: 'error' | 'warning' | 'info'
-  modeDependent?: boolean
+  configurableSeverity?: boolean
   reasonChipPolicy?: string
   presentationKind?: string
   suppressionGroup?: string
@@ -577,7 +577,7 @@ function rule(
     capabilityCategory: extra.capabilityCategory ?? CATEGORY_DEFAULT_CAPABILITY[category],
     diagnosticKind: extra.diagnosticKind ?? 'CONTENT_DIAGNOSTIC',
     internalSeverity,
-    modeDependent: extra.modeDependent ?? MODE_DEPENDENT_RULE_IDS.has(ruleId),
+    configurableSeverity: extra.configurableSeverity ?? CONFIGURABLE_SEVERITY_RULE_IDS.has(ruleId),
     presentationSeverity: resolvePresentationSeverity(internalSeverity),
     reasonChipPolicy: extra.reasonChipPolicy ?? (reasonChip ? 'CHIP_ON_TARGET' : 'NO_CHIP'),
     presentationKind: extra.presentationKind ?? derivePresentationKind(locationStrategy, area, scope, reasonChip),

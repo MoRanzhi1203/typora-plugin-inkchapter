@@ -7,8 +7,7 @@ import type { HeadingNumberPersistenceFacts } from '../heading-numbering/heading
 function settings(overrides: Partial<HeadingNumberingSettings> = {}): HeadingNumberingSettings {
   return {
     enabled: true,
-    headingStructureMode: 'strict',
-    showLevelOneNumber: false,
+    numberingStart: 'h2',
     preset: 'decimal-hierarchical',
     maxDepth: 6,
     levels: getPresetLevels('decimal-hierarchical'),

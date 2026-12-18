@@ -50,7 +50,7 @@ function makeCtx(overrides: Partial<DocumentUtilitiesContext['authority']>): Doc
       getActiveFilePath: () => '/vault/doc.md',
       getDocumentKey: () => 'doc:r10',
       getMarkdown: () => '',
-      isStrictMode: () => false,
+      getHeadingChecks: () => ({ enabled: true, elevateHeadingIssues: false, requireTitle: false }),
       vaultRoot: '/vault',
       getCanonicalDuplicateIdentities: () => [],
       getCaptionDuplicateNames: () => [],

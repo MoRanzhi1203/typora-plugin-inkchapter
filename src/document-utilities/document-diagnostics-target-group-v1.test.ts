@@ -70,7 +70,7 @@ function fakeContext(): DocumentUtilitiesContext {
       getActiveFilePath: () => '/vault/doc.md',
       getDocumentKey: () => 'doc:key',
       getMarkdown: () => '# t',
-      isStrictMode: () => true,
+      getHeadingChecks: () => ({ enabled: true, elevateHeadingIssues: true, requireTitle: true }),
       vaultRoot: '/vault',
       getCanonicalDuplicateIdentities: () => [],
       getCaptionDuplicateNames: () => [],
@@ -274,7 +274,7 @@ describe('Target Group V1 §6/§7/§8 — registry, producer and projection auth
       { level: 3, text: 'C', stableIdentity: 'H-C', element: el('h3', 4) },
     ]
     const input = {
-      documentKey: 'doc:key', markdown: '# A\n\n## B\n\n### C\n', strictMode: true, vaultRoot: '/vault',
+      documentKey: 'doc:key', markdown: '# A\n\n## B\n\n### C\n', elevateHeadingIssues: true, vaultRoot: '/vault',
       headings: facts, h1Facts: [], latentAtxMarkers: [], figures: [], tables: [], codes: [], formulas: [], links: [],
       canonicalDuplicateIdentities: [], captionDuplicateNames: [],
     } as unknown as DocumentDiagnosticsInput

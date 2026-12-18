@@ -38,8 +38,8 @@ export interface CaptionObjectEntry {
   name?: string
   // ── Phase 7R.3.7 boundary provenance (optional; falls back to the semantic
   //    snapshot lookup by precedingHeadingStableIdentity) ────────────────
-  structureMode?: 'strict' | 'loose'
-  strictBoundaryIdentity?: string | null
+  numberingStart?: 'h2' | 'h1'
+  titleBoundaryIdentity?: string | null
   structuralChapterIdentity?: string | null
   structuralSectionIdentity?: string | null
   chapterOrdinal?: number | null
@@ -61,7 +61,7 @@ export interface ProductionDesiredCaptionState {
   renderedLabel: string
   resolutionStatus: 'exact' | 'degraded'
   // ── Phase 7R.3.7 boundary provenance ──────────────────────────────────
-  strictBoundaryIdentity: string | null
+  titleBoundaryIdentity: string | null
   structuralChapterIdentity: string | null
   structuralSectionIdentity: string | null
 }
@@ -113,9 +113,9 @@ export function computeProductionDesiredCaptionStates(
     // the canonical semantic snapshot lookup (backward-compatible shape).
     const chapterOrdinal = obj.chapterOrdinal !== undefined ? obj.chapterOrdinal : (precedingHeading?.chapterOrdinal ?? null)
     const sectionOrdinal = obj.sectionOrdinal !== undefined ? obj.sectionOrdinal : (precedingHeading?.sectionOrdinal ?? null)
-    const strictBoundaryIdentity = obj.strictBoundaryIdentity !== undefined
-      ? obj.strictBoundaryIdentity
-      : (precedingHeading?.strictBoundaryIdentity ?? null)
+    const titleBoundaryIdentity = obj.titleBoundaryIdentity !== undefined
+      ? obj.titleBoundaryIdentity
+      : (precedingHeading?.titleBoundaryIdentity ?? null)
     // Phase 7R.3.7: fallback uses self-or-ancestor scope identities so objects
     // under the first H2 of a boundary group by that H2 (not "no-chapter").
     const structuralChapterIdentity = obj.structuralChapterIdentity !== undefined
@@ -124,7 +124,7 @@ export function computeProductionDesiredCaptionStates(
     const structuralSectionIdentity = obj.structuralSectionIdentity !== undefined
       ? obj.structuralSectionIdentity
       : (precedingHeading ? sectionScopeIdentityOf(precedingHeading) : null)
-    const structureMode = obj.structureMode ?? snapshot.structureMode
+    const numberingStart = obj.numberingStart ?? snapshot.numberingStart
 
     // R12: an EXPLICIT scope uses physical heading levels and never degrades
     // silently. When absent, the legacy preset path stays byte-identical.
@@ -156,7 +156,7 @@ export function computeProductionDesiredCaptionStates(
         rawNumber,
         renderedLabel,
         resolutionStatus: explicitScope.missingRequestedLevel ? 'degraded' : 'exact',
-        strictBoundaryIdentity,
+        titleBoundaryIdentity,
         structuralChapterIdentity,
         structuralSectionIdentity,
       })
@@ -197,7 +197,7 @@ export function computeProductionDesiredCaptionStates(
         rawNumber,
         renderedLabel,
         resolutionStatus: displayScope.degraded ? 'degraded' : 'exact',
-        strictBoundaryIdentity,
+        titleBoundaryIdentity,
         structuralChapterIdentity,
         structuralSectionIdentity,
       })
@@ -207,8 +207,8 @@ export function computeProductionDesiredCaptionStates(
     const scope = resolveCaptionScope(requestedScope, chapterOrdinal, sectionOrdinal)
 
     const scopeIdentity = buildObjectSemanticScopeIdentity({
-      mode: structureMode,
-      strictBoundaryIdentity,
+      mode: numberingStart,
+      titleBoundaryIdentity,
       effectiveScope: scope.effectiveScope,
       structuralChapterIdentity,
       structuralSectionIdentity,
@@ -244,7 +244,7 @@ export function computeProductionDesiredCaptionStates(
       effectiveScope: scope.effectiveScope,
       chapterOrdinal: scope.chapter ?? null,
       sectionOrdinal: scope.section ?? null,
-      strictBoundaryIdentity,
+      titleBoundaryIdentity,
       structuralChapterIdentity,
       structuralSectionIdentity,
       scopeKey,
@@ -255,7 +255,7 @@ export function computeProductionDesiredCaptionStates(
     emitRuntimeAudit('OBJECT-SEMANTIC-SCOPE-IDENTITY', {
       objectKind: obj.objectKind,
       runtimeKey: obj.stableIdentity,
-      strictBoundaryIdentity,
+      titleBoundaryIdentity,
       effectiveScope: scope.effectiveScope,
       structuralChapterIdentity,
       structuralSectionIdentity,
@@ -278,7 +278,7 @@ export function computeProductionDesiredCaptionStates(
       rawNumber,
       renderedLabel,
       resolutionStatus: scope.degraded ? 'degraded' : 'exact',
-      strictBoundaryIdentity,
+      titleBoundaryIdentity,
       structuralChapterIdentity,
       structuralSectionIdentity,
     })

@@ -56,7 +56,7 @@ function linkFact(target: string, index: number): DiagnosticLinkFact {
 
 function pureInput(links: DiagnosticLinkFact[], figures: DocumentDiagnosticsInput['figures'] = [], markdown = ''): DocumentDiagnosticsInput {
   return {
-    documentKey: 'doc:v4', markdown, strictMode: true, vaultRoot: 'D:/vault',
+    documentKey: 'doc:v4', markdown, elevateHeadingIssues: true, vaultRoot: 'D:/vault',
     headings: [], figures, tables: [], codes: [], formulas: [], links,
     canonicalDuplicateIdentities: [], captionDuplicateNames: [],
   }
@@ -82,7 +82,7 @@ function authorityRun(markdown: string, existingRel: string[]): { authority: Doc
       getActiveFilePath: () => mdPath,
       getDocumentKey: () => 'doc:v4',
       getMarkdown: () => markdown,
-      isStrictMode: () => true,
+      getHeadingChecks: () => ({ enabled: true, elevateHeadingIssues: true, requireTitle: true }),
       vaultRoot: dir,
       getCanonicalDuplicateIdentities: () => [],
       getCaptionDuplicateNames: () => [],

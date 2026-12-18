@@ -29,7 +29,7 @@ function makeCtx(): DocumentUtilitiesContext {
       getActiveFilePath: () => '/vault/doc.md',
       getDocumentKey: () => 'doc:blank',
       getMarkdown: () => markdown,
-      isStrictMode: () => true,
+      getHeadingChecks: () => ({ enabled: true, elevateHeadingIssues: true, requireTitle: true }),
       vaultRoot: '/vault',
       getCanonicalDuplicateIdentities: () => [],
       getCaptionDuplicateNames: () => [],

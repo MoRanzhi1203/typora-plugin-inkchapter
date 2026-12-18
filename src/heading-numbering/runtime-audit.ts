@@ -153,7 +153,7 @@ export function snapshotHeadingCollection(headings: Array<{ key: string; level: 
 }
 
 export function snapshotNumberingEngine(
-  settings: { showLevelOneNumber?: boolean; preset?: string; maxDepth?: number; levels: Record<number, { enabled: boolean }> },
+  settings: { numberingStart?: 'h1' | 'h2'; preset?: string; maxDepth?: number; levels: Record<number, { enabled: boolean }> },
   engineEntries: NumberingEngineEntry[],
 ): void {
   if (!AUDIT_ENABLED) return
@@ -164,7 +164,7 @@ export function snapshotNumberingEngine(
   }
   recordRuntimeAudit('numbering:engine-input', {
     details: {
-      showLevelOneNumber: settings.showLevelOneNumber,
+      numberingStart: settings.numberingStart,
       preset: settings.preset,
       maxDepth: settings.maxDepth,
       levels: levelCfgs,

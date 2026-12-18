@@ -27,6 +27,10 @@ export interface DocViewMenuItemSettings {
  * 这些开关只控制墨章自己的增强：原生 Typora 的文件树 / 大纲 DOM 与状态永不被改写。
  */
 export interface InkChapterUiSettings {
+  diagnosticsEnabled?: boolean
+  requireTitle?: boolean
+  elevateHeadingIssues?: boolean
+  headingCheckOverrides?: Record<string, Partial<import('./independent-controls').HeadingChecks>>
   /** Show Typora's rendered body `[TOC]` blocks; source and outline are independent. */
   bodyTocVisible: boolean
   /** Missing keys inherit the global display choice; never an export policy. */
@@ -72,8 +76,6 @@ export interface InkChapterSettings {
   /** Schema version for migration. Current: 11 */
   schemaVersion: number
   debug: boolean
-  /** @deprecated Migrated to headingNumberingScopes.globalDefault. Kept for migration compatibility. */
-  headingNumbering?: HeadingNumberingSettings
   /** New scope-aware heading numbering store (schema version >= 10). */
   headingNumberingScopes?: HeadingNumberingScopeStore
   /** User-managed custom format library (schema version >= 11). */

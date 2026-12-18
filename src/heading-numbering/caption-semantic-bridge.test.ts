@@ -13,8 +13,8 @@ function hd(key: string, level: 1 | 2 | 3 | 4 | 5 | 6, text = key): HeadingDescr
   return { key, level, text }
 }
 
-function settings(mode: 'strict' | 'loose'): HeadingNumberingSettings {
-  return { ...base, levels: { ...base.levels }, headingStructureMode: mode, showLevelOneNumber: mode === 'loose' }
+function settings(mode: 'h2' | 'h1'): HeadingNumberingSettings {
+  return { ...base, levels: { ...base.levels }, numberingStart: mode,}
 }
 
 function config(preset: ObjectNumberingConfig['preset'], overrides: Partial<ObjectNumberingConfig> = {}): ObjectNumberingConfig {
@@ -29,7 +29,7 @@ function configs(preset: ObjectNumberingConfig['preset']): ProductionObjectConfi
   }
 }
 
-function compute(headings: HeadingDescriptor[], mode: 'strict' | 'loose', objects: CaptionObjectEntry[], cfg: ProductionObjectConfigs) {
+function compute(headings: HeadingDescriptor[], mode: 'h2' | 'h1', objects: CaptionObjectEntry[], cfg: ProductionObjectConfigs) {
   const snap = buildHeadingNumberingSnapshotForRevision(headings, settings(mode), undefined, undefined, 1, 'doc.md')
   return computeProductionDesiredCaptionStates(snap, objects, cfg)
 }
@@ -38,7 +38,7 @@ describe('6A-AUTH — production Caption consumes heading snapshot (no DOM parse
   it('6A-AUTH-4: strict H2 chapter / H3 section', () => {
     const r = compute(
       [hd('t', 1), hd('c', 2), hd('s', 3)],
-      'strict',
+      'h2',
       [{ stableIdentity: 'f1', objectKind: 'figure', precedingHeadingStableIdentity: 's' }],
       configs('section-dash'),
     )
@@ -51,7 +51,7 @@ describe('6A-AUTH — production Caption consumes heading snapshot (no DOM parse
   it('6A-AUTH-3: strict H1 title is not Chapter', () => {
     const r = compute(
       [hd('t', 1)],
-      'strict',
+      'h2',
       [{ stableIdentity: 'f1', objectKind: 'figure', precedingHeadingStableIdentity: 't' }],
       configs('section-dash'),
     )
@@ -62,7 +62,7 @@ describe('6A-AUTH — production Caption consumes heading snapshot (no DOM parse
   it('6A-AUTH-6: section request falls back SECTION→CHAPTER→GLOBAL', () => {
     const r = compute(
       [hd('t', 1), hd('c', 2)],
-      'strict',
+      'h2',
       [{ stableIdentity: 'f1', objectKind: 'figure', precedingHeadingStableIdentity: 'c' }],
       configs('section-dash'),
     )
@@ -73,7 +73,7 @@ describe('6A-AUTH — production Caption consumes heading snapshot (no DOM parse
   it('6A-AUTH-5: loose branch-local compression (H2→H4 → chapter/section)', () => {
     const r = compute(
       [hd('c', 2), hd('s', 4)],
-      'loose',
+      'h1',
       [{ stableIdentity: 'f1', objectKind: 'figure', precedingHeadingStableIdentity: 's' }],
       configs('section-dash'),
     )
@@ -89,7 +89,7 @@ describe('6A-AUTH — production Caption consumes heading snapshot (no DOM parse
       { stableIdentity: 'F2', objectKind: 'figure', precedingHeadingStableIdentity: 's' },
       { stableIdentity: 'C1', objectKind: 'code', precedingHeadingStableIdentity: 's' },
     ]
-    const r = compute([hd('t', 1), hd('c', 2), hd('s', 3)], 'strict', objects, configs('section-dash'))
+    const r = compute([hd('t', 1), hd('c', 2), hd('s', 3)], 'h2', objects, configs('section-dash'))
     expect(r.map(x => `${x.objectKind}:${x.rawNumber}`)).toEqual([
       'figure:1.1-1',
       'table:1.1-1',
@@ -106,7 +106,7 @@ describe('6A-AUTH — production Caption consumes heading snapshot (no DOM parse
     }
     const r = compute(
       [hd('t', 1), hd('c', 2), hd('s', 3)],
-      'strict',
+      'h2',
       [{ stableIdentity: 'f1', objectKind: 'figure', precedingHeadingStableIdentity: 's' }],
       cfg,
     )
@@ -121,7 +121,7 @@ describe('6A-AUTH — production Caption consumes heading snapshot (no DOM parse
     }
     const r = compute(
       [hd('t', 1), hd('c', 2), hd('s', 3)],
-      'strict',
+      'h2',
       [{ stableIdentity: 'f1', objectKind: 'figure', precedingHeadingStableIdentity: 's' }],
       cfg,
     )
@@ -131,13 +131,13 @@ describe('6A-AUTH — production Caption consumes heading snapshot (no DOM parse
   it('6A-AUTH-2: rendered heading label text does not affect caption number', () => {
     const a = compute(
       [hd('t', 1, '一、'), hd('c', 2, '1.1'), hd('s', 3, '(I)')],
-      'strict',
+      'h2',
       [{ stableIdentity: 'f1', objectKind: 'figure', precedingHeadingStableIdentity: 's' }],
       configs('section-dash'),
     )
     const b = compute(
       [hd('t', 1, 'Document'), hd('c', 2, 'Chapter'), hd('s', 3, 'Section')],
-      'strict',
+      'h2',
       [{ stableIdentity: 'f1', objectKind: 'figure', precedingHeadingStableIdentity: 's' }],
       configs('section-dash'),
     )
@@ -152,7 +152,7 @@ describe('6A-AUTH — production Caption consumes heading snapshot (no DOM parse
     }
     const r = compute(
       [hd('t', 1), hd('c', 2), hd('s', 3)],
-      'strict',
+      'h2',
       [{ stableIdentity: 'f1', objectKind: 'figure', precedingHeadingStableIdentity: 's' }],
       cfg,
     )

@@ -1,42 +1,31 @@
-# Strict/Loose 标题结构模式
+# 标题编号与独立功能控制
 
-## 用户可见功能
+2026-12-18 起，旧综合模式只作为导入来源。保留本文原路径，便于历史链接追溯。验收状态只见 [统一执行台账](../roadmap/core-upgrade.md)。
 
-插件支持两种标题结构模式：**严格模式（strict）** 和 **宽松模式（loose）**，用户在设置页或大纲工具栏切换。两种模式改变标题层级与编号样式的绑定关系。
+## 旧调用链审计（退役前基线 18c9ca3 / JS 948b088dcd98）
 
-## 模式定义
+| 旧路径和实际作用 | 归属与处理 |
+|---|---|
+| 大纲 OutlineToolbarController → toggleHeadingStructureModeFromOutline → setHeadingStructureMode；另有 toggle-structure-mode、toggle-level-one 两条命令、窗口探针和 SET_STRUCTURE_MODE 测试桥 | 删除入口、模式写入计划、镜像同步、草稿状态机、修订号和重新校验监听。菜单只保留维护、显示、分隔线与折展；折叠按标题树确定深度。 |
+| 标题设置页及独立 HeadingPage → 作用域存储 → 槽映射、样式、排版分组、语义树、源码计划 | 有效职责迁到 numberingStart（h2 或 h1），按文档覆盖全局。维护由 enabled 与原有存储、写入策略决定；headingNumberingVisible 只影响原生标题、正文目录和大纲的编号显示。预设与自定义格式不能重开维护或显示。 |
+| 语义快照 → 章节边界、题注和公式规划、对象持久化 | 保留文档题目边界、相对深度和作用域降级。图、表、公式、代码块各自决定启用、格式与编号策略；起始层级不是对象开关。 |
+| 完整包 main → resolveHeadingPolicyActivation、isStrictMode → DocumentDiagnosticsAuthority；标题服务另存首行校验状态、设置页重复显示 | 改由检测服务消费独立规则。首行判断在 document-title-check，唯一 H1 基于权威标题事实，纯正文豁免。删除重复计算、旧快照模式指纹与切换专用审计。保留 STRICT_FIRST_H1、STRICT_SINGLE_H1 诊断码，供定位、提示和修复识别。 |
+| 独立 check-entry 曾以 heading.facts.enabled 和起始层级决定规则 | 检测按自身设置运行；heading.facts 只补充源码编号事实。repair 按需附加修复操作，标题服务不要求安装 check 或 repair。 |
+| 历史样式镜像、按模式的布局桶、旧测试及界面文案 | 迁移后删除旧键；移除只测切换、镜像、假探针或失效 DOM 校验的测试，保留槽位、计数、文档切换、位置、空文档和首行检测回归。Typora 原生 strict_mode 属于行内数学偏好；名称匹配 loose 与空段分类也不是插件模式。 |
 
-### 严格模式
+## 配置迁移与独立优先级
 
-- H1 = 文档题目，不参与编号
-- H2 → S1, H3 → S2, H4 → S3, H5 → S4, H6 → S5
-- H1 数量校验：要求恰好 1 个 H1
+- 完整包与独立包共用 [配置加载器](../../src/settings/inkchapter-plugin-settings.ts)，在注入默认配置前由 [迁移函数](../../src/settings/independent-controls.ts) 处理自有字段。优先使用 headingNumberingScopes，其次为 heading_numbering_scopes 和扁平 headingNumbering。现有有效独立字段优先，旧 headingStructureMode 优先于旧镜像 showLevelOneNumber。strict 对应 h2，loose 对应 h1。两份物理排版分别进入 headingLayoutsByStart；格式库的布尔值只用于示例。
+- 完整包原来仅在全局维护开启、明确设置过结构（headingStructureConfigured 或显式文档覆盖）、有效层级为 H2 时要求题目。默认种子并非启用意图。旧跳级、空标题、疑似标题的严重度独立按旧层级还原。独立包原先仅在可用的标题服务开启维护且从 H2 开始时提高严重度和要求题目。迁移时折算一次，文档差异存入 ui.headingCheckOverrides。
+- ui.diagnosticsEnabled 控制是否运行检测；ui.requireTitle 与 ui.elevateHeadingIssues 分别控制题目规则和严重度。迁移不触发检测、修复或写稿，不改变模块启停与写入策略。完整包「界面与导航」和独立包「文档检测」共用检测设置；当前文档的两项规则可分别恢复「跟随全局设置」。清除历史键后重启不再导入；测试见 [独立配置回归](../../src/settings/independent-controls.test.ts)。
 
-### 宽松模式
+## 起始层级与样式槽
 
-- H1 → S1, H2 → S2, H3 → S3, H4 → S4, H5 → S5
-- H6 → S6（可选扩展样式槽）
-- H1 正常参与编号
+从 H2 开始时，H1 是编号边界，不占槽，H2–H6 使用 S1–S5。从 H1 开始时，H1–H6 对应 S1–S6。两种起点共享 S1–S5。是否需要唯一 H1 独立配置。
 
-## Shared Style Slots（共享样式槽）
+## S6 扩展样式槽（仅从 H1 开始）
 
-定义 5 个核心共享样式槽 S1-S5，strict 和 loose 共用同一套数据：
-
-| Slot | Strict 绑定 | Loose 绑定 |
-|------|------------|-----------|
-| S1   | H2         | H1        |
-| S2   | H3         | H2        |
-| S3   | H4         | H3        |
-| S4   | H5         | H4        |
-| S5   | H6         | H5        |
-
-每个样式槽包含完整标题级样式：编号格式、编号组合、前缀、后缀、起始值、上下级引用、number-title gap、标题对齐、首行缩进。
-
-**关键原则**：模式切换只改变"物理标题层级 → 样式槽"的绑定关系，不复制数据。
-
-## S6 扩展样式槽（仅宽松模式）
-
-Loose H6 默认不生成墨章编号，保持 Typora/主题原始 H6 样式。
+H6 默认不生成墨章编号，保持 Typora/主题原始 H6 样式。
 
 ### S6 三状态
 
@@ -62,164 +51,30 @@ Loose H6 默认不生成墨章编号，保持 Typora/主题原始 H6 样式。
 
 两个核心映射函数：
 
-- `resolveStyleSlot(mode, physicalLevel)` — 正向：物理层级 → 样式槽
-- `resolvePhysicalHeadingForStyleSlot(mode, slot)` — 反向：样式槽 → 物理层级
+- `resolveStyleSlot(start, physicalLevel)` — 正向：物理层级 → 样式槽
+- `resolvePhysicalHeadingForStyleSlot(start, slot)` — 反向：样式槽 → 物理层级
 
-## Canonical Variant
-
-统一使用 `withLevelOne` 作为唯一 canonical variant。`withoutLevelOne` 保留为 legacy 兼容，不再主动使用。所有引擎函数（`computeHeadingNumbering`、`getActiveFormatVariant` 等）统一以 `withLevelOne` 为主路径。
-
-## 格式应用与结构模式解耦
-
-- 格式应用（apply preset/format）不得改变当前 `headingStructureMode`
-- `headingStructureMode` 独立于 `preset`/`customDefinition`
-- Mode 存储于 `HeadingNumberingSettings.headingStructureMode`，随 scope（global/document）持久化
 
 ## Reference Slot 显示映射
 
 格式编辑器中 reference（上级引用）的内部存储与 UI 显示遵循 P/S/R 模型：
 - **存储**：`segment.level` 和 `ReferenceOption.value` 使用 Style Slot 索引
-- **显示**：UI 通过 `resolvePhysicalHeadingForStyleSlot(mode, slot)` 将 S→P 转换为物理层级标签
+- **显示**：UI 通过 `resolvePhysicalHeadingForStyleSlot(start, slot)` 将 S→P 转换为物理层级标签
 
-### 各模式的 Reference 显示
+### 各起点的 Reference 显示
 
-**Strict**:
+**从 H2 开始**:
 - S1→H2, S2→H3, S3→H4, S4→H5, S5→H6
 
-**Loose**:
+**从 H1 开始**:
 - S1→H1, S2→H2, S3→H3, S4→H4, S5→H5, S6→H6
 
 ### 禁止行为
 - 不得为 UI 显示而修改存储的 slot 值
 - 不得在 reference selector 选项生成时对存储值做 +1/-1 offset
 
-## Legacy Canonical Migration（旧数据迁移规则）
+## 历史来源（不再作为运行规则）
 
-### 旧 strict（已废弃 showLevelOneNumber=false）
-迁移路径：
-- old H2→S1, old H3→S2, old H4→S3, old H5→S4, old H6→S5
-- S6.configured=false
-
-### 旧 loose
-迁移路径：
-- old H1→S1, old H2→S2, ..., old H5→S5, old H6→S6
-- 仅在能确认是用户真实配置时 `configured=true`
-
-### 迁移约束
-- 幂等：不因重复 render 或打开设置而反复迁移
-- 不破坏：打开设置页不执行 destructive save
-- `showLevelOneNumber` 仅作为 legacy 输入，不再作为运行时判断依据
-
-## 设计约束
-
-- strict H1 = 文档题目；不编号、不分配 slot
-- 格式编辑器按物理层级显示标签：strict 下 H1 显示"文档题目"，H2-H6 正常显示
-- Markdown 原文不写入专有结构标记
-- `showLevelOneNumber` 仅作为 legacy compatibility 输入
-
-## Effective Heading Settings / 渲染 authority（7R.3.11.8B.4.2，strict 渲染单一权威）
-
-
-- **单一 authority 链**：`SAVED_GLOBAL + SAVED_DOCUMENT_OVERRIDE → Heading Scope Store → resolveEffectiveSettings(documentKey) → Heading Structure Effective Authority → Control Surface Snapshot`；所有 Runtime 消费者（正文 renderer、Outline、Diagnostics、Caption/Formula semantic scope）必须围绕同一个 effective authority，禁止各模块自行推导一套 mapping。
-- `resolveHeadingStructure()` 硬契约：STRICT → mode=strict / showLevelOneNumber=false / numberingRootPhysicalLevel=2 / requiresSingleH1=true；LOOSE → mode=loose / showLevelOneNumber=true / numberingRootPhysicalLevel=1 / requiresSingleH1=false。MODE-3 legacy fallback 仅在 `headingStructureMode` 缺失时按 `showLevelOneNumber` 反向派生一次（false→strict、true→loose）。
-- **Shared Style Slot 映射硬契约**：
-  - strict：H1→null、H2→S1、H3→S2、H4→S3、H5→S4、H6→S5（root physical = H2，第一层正文编号由 physical H2 产生）。
-  - loose：H1→S1、H2→S2、H3→S3、H4→S4、H5→S5、H6→S6/native。
-- **H1 不是「隐藏 S1」**：strict H1 应为 styleSlot=null / numberLabel=null；禁止用 CSS（如 `.strict h1::before{display:none}`）单独隐藏编号当作根修复（否则 H2 仍可能错误绑定 S2）。
-- **strict 文档非法也不降级**：0 H1 / 2+ H1 / heading gap 时 Diagnostics 可以 ERROR，但 structure mode 仍为 strict；strict 下多 H1 全部不编号（正文所有 H1 墨章编号 = NONE）、禁止自动 fallback loose（`STRICT_INVALID_FALLBACK_LOOSE_COUNT=0`），也不能「第二个 H1 开始编号」。
-- **legacy showLevelOneNumber 只是镜像**：strict → 派生 false、loose → 派生 true；显式 mode 一旦存在 legacy 不得覆盖；合法运行时禁止 strict+true / loose+false；preset/custom format（含携带 legacy showLevelOneNumber=true 的 custom）不得改变 mode。
-- **模式切换 = 完整 numbering invalidation**：loose↔strict 一次 transition 必须同时失效 computed labels、counter snapshot、style-slot binding、DOM number projection、outline labels（loose→strict 不能只删 H1 attribute；strict→loose 不能保留 strict H2 label/cache）；document switch A(strict)→B(loose override)→A(strict) 不得 carry over label（`DOCUMENT_MODE_CARRYOVER_COUNT=0`）。
-- 设置页作用域语义：当前文档页显示「当前文档 effective mode + source（globalDefault / documentOverride）」，全局默认页只显示 globalDefault mode；UI 不得在正文实际使用 document override 时只显示 global strict。
-- 审计（state-transition / 低频）：`HEADING-STRUCTURE-EFFECTIVE-AUTHORITY`（decision=COHERENT / PERSISTED_RUNTIME_DIVERGED / EFFECTIVE_RESOLVER_DIVERGED）、`HEADING-NUMBERING-MAPPING-INVARIANT`（decision=PASS / STRICT_H1_NUMBER_VISIBLE / STRICT_SLOT_SHIFT_WRONG / LOOSE_SLOT_SHIFT_WRONG，strict PASS = H1 null 且 visibleH1NumberCount=0）、`HEADING-MODE-TRANSITION-CLEANUP`（from/toMode、removedStaleNumberCount、recomputedLabelCount、visibleH1NumberCountAfter）、`SETTINGS-RUNTIME-PERSISTENCE-PARITY`（decision=MATCH / PERSISTED_RUNTIME_DIVERGED）。
-- **先决纪律（8B.4.2 Branch A）**：此前 Runtime 曾「直接改 persisted JSON 切 strict→loose、测完把文件改回 strict 但运行中的 Typora 仍保留 loose in-memory state」，制造出「设置页 strict、正文 loose」的假象。因此任何严格态验证前必须先做**干净重启**（或走正式 settings API apply），确认 `persisted == live scope store == effective == resolved` 之后再下结论；禁止在 live 状态下直接改回 settings 文件后结束测试。
-- 相关源码（以真实代码为准）：`heading-structure.ts`（`resolveHeadingStructure` / `resolveHeadingStructureMode`，strict numberingRootPhysicalLevel=2）、`heading-structure-audit.ts`（`emitHeadingStructureEffectiveAuthority` 等审计发射）、`heading-numbering-service.ts`（`effectiveModeRevision`、`HEADING-STRUCTURE-MODE-WRITE` 等）、`heading-numbering-setting-tab.ts`（设置页作用域）。聚焦测试：`src/heading-numbering/heading-structure-7r3-11-8b42.test.ts`（MODE-1/2/3、MAP-STRICT/LOOSE、LABEL-S1/S2/S3、TRANS-MODE-1/2/3、SCOPE-1~4 等）。
-
-## 结构模式控制面同步（7R.3.11.8B.7）
-
-
-- **问题**：大纲右上角 `...` 菜单、设置→标题编号→当前文档、设置→全局默认、document override、effective/resolved、headingDraft、legacy showLevelOneNumber 多入口此前可状态分裂（曾出现大纲菜单显示「切换为严格模式」而设置页「当前文档」仍高亮 strict → `CONTROL_SURFACE_STATE_SPLIT=true`）。8B.7 收口目标：ONE SAVED SCOPE MODEL + ONE EFFECTIVE RESOLVER + ONE WRITE AUTHORITY + MULTIPLE READ-ONLY CONTROL SURFACES + ONE EXPLICIT DRAFT LIFECYCLE。
-- **四层状态必须区分**：`SAVED_GLOBAL` / `SAVED_DOCUMENT_OVERRIDE` / `EFFECTIVE·RESOLVED` / `SETTINGS_DRAFT`；禁止用一个模糊的 `mode` 同时表达四种状态。
-- **Global scope**：`globalDefault.headingStructureMode` 合法值 strict / loose（global 本身无 inherit）；历史 persisted 缺字段 → migration/default=strict（日志标注 `source=DEFAULT_FALLBACK`）。
-- **Current Document scope 三态**：INHERIT / STRICT / LOOSE（UI：`[继承全局默认] [严格模式] [宽松模式]`）；documentOverride absent → INHERIT。**禁止**把「继承全局 strict」和「文档 override strict」显示成无法区分的同一状态；设置页须展示「来源：继承全局默认 / 当前文档覆盖 + 当前有效：…」。
-- **Outline Menu**：只按 `effectiveMode` 读取（strict→「切换为宽松模式」、loose→「切换为严格模式」），禁止按 global/draft/legacy/last-click cache 决定文案；写**当前文档 document scope**（例：global=strict、doc=inherit、effective=strict，点「切换为宽松」→ global 仍 strict、doc override=loose、effective=loose），**禁止写 global**。
-- **Single Write Authority**：`setHeadingStructureMode({ scope, documentKey, mode, source })`（scope=global|document；document mode=inherit|strict|loose；source=OUTLINE_MENU / SETTINGS_CURRENT_DOCUMENT / SETTINGS_GLOBAL_DEFAULT / COMMAND / MIGRATION / RUNTIME_TEST）；UI 禁止直接 mutate store internals。一次 mode write = 一次完整业务 transaction：write saved scope → persist → 更新 legacy mirror → invalidate effective cache → recompute effective → **发布一次** effective transition → heading refresh → outline refresh → diagnostics refresh → caption reconcile → formula reconcile（如依赖）→ settings surface notification；idempotent（loose→set loose=NO_OP）；**一次用户操作 = 一次 business transaction**（禁止一次点击触发两次 mode transition / 两次 heading snapshot）。
-- 恢复继承：设置页 Current Document 必须能清除 document override（→inherit global）；Current Document「取消更改」恢复 saved document scope（不能直接恢复 effective 而丢失 inherit/override 区别）。
-- Global 变更只影响继承文档，**不得覆盖 document override**（`GLOBAL_CHANGE_DOES_NOT_OVERWRITE_DOCUMENT_OVERRIDE`；例：A=inherit/B=override strict/C=override loose，global strict→loose → A effective loose、B effective strict、C effective loose）。
-- **preset / custom /「在文档中显示标题编号」开关均不得改变 structure mode**（hide numbering 时 strict 仍 strict、loose 仍 loose）。
-- 审计：`HEADING-STRUCTURE-CONTROL-SNAPSHOT`（savedGlobal / documentOverridePresent / savedDocument / documentScopeState / effective / resolved / legacy / outlineMenuObservedMode / settings 各字段）、`HEADING-STRUCTURE-CONTROL-SURFACE-INVARIANT`（CLEAN：outlineMenu == settingsEffective == effective == resolved == headingRenderer == outlineRenderer == diagnosticsMode；DIRTY 仅允许 settingsDraftMode≠effective 且 UI 明示未保存 → decision=PASS_DRAFT_DIRTY）、`HEADING-STRUCTURE-MODE-WRITE`（before/afterGlobal、before/afterOverride、before/afterEffective、legacyBefore/After、persist/publish decision）。
-- 相关源码：`heading-structure-control-sync.ts`（`resolveEffectiveHeadingMode` / `resolveDocumentScopeState` / `deriveLegacyShowLevelOneNumber` / `planHeadingStructureModeWrite` / draft model）、`heading-numbering-service.ts`、`outline-numbering-controller.ts`、`heading-numbering-setting-tab.ts`。聚焦测试：`src/heading-numbering/heading-structure-control-synchronization-7r3-11-8b7.test.ts`（S1–S27；CASE A–D 作用域矩阵）。
-
-## Draft 生命周期（7R.3.11.8B.7）
-
-> 与上节同属 8B.7 收口；设置草稿与 saved state 可分叉（控制台 `[InkChapter DirtyBreakdown] hasAnyDirty=true sources:['headingDraft=draft differs from saved']`）在用户未保存时是正常状态；8B.7 补齐的是**外部模式变化 → Draft 的 rebase / conflict 规则**。
-
-- headingDraft 绑定 `scopeView + documentKey + baseSavedFingerprint + draftFingerprint`；状态机 **CLEAN / DIRTY / CONFLICTED**。
-- **CLEAN**：draft == 当前 saved scope；外部 authority 改变 → 自动 rebase 到新的 saved state 并 rerender Settings（无需关闭/重开设置页）。
-- **DIRTY**：用户改设置未保存（draft≠saved）；`headingDraft=draft differs from saved` 属合理状态；禁止为清 dirty 而自动保存 / 静默覆盖 draft。
-- **外部变化 + CLEAN** → auto-rebase（saved=loose、draft=loose、draftState=CLEAN、Settings UI 立即显示 loose）。
-- **外部变化 + DIRTY 但结果相同**（saved 被外部写成与 draft 相同的值）→ draftState=CLEAN。
-- **外部变化 + 真冲突**（draft 含未保存设置、base saved 已改变、draft≠new saved）→ draftState=CONFLICTED；禁止 silent overwrite / silent stale；设置页至少明示「当前标题设置已被其它入口更新；你的未保存修改仍保留」。
-- Conflict 操作语义：**取消更改** = 放弃旧 draft、rebase 到最新 saved；**保存并应用** = 用户明确让 draft 覆盖当前 saved；结束后 CLEAN。
-- Settings 订阅 authority：打开 subscribe（收到变化按 CLEAN→REBASE / DIRTY+same→CLEAN / DIRTY+conflict→CONFLICTED 处理），关闭 unsubscribe；**`LISTENER_LEAK_COUNT=0`**。
-- Settings reopen 必须重读 active document / saved global / document override / effective / resolved，禁止把上次窗口残留 headingDraft 当新文档初始化。
-- **Document switch**：A 的 draft 不得应用到 B（`DRAFT_CROSS_DOCUMENT_CARRYOVER=0`）；A 若 DIRTY 需明确 scope boundary，不能静默复用同一 draft 对象。
-- **Current Document ↔ Global Default draft 隔离**：切换页签不得把 Current loose draft 显示到 Global（`CURRENT_DRAFT_GLOBAL_DRAFT_CROSSOVER=0`）。
-- 保存并应用：Current：inherit→clear override、strict→override strict、loose→override loose；Global：strict/loose→write global；成功后 draftState=CLEAN。
-- 审计：`HEADING-STRUCTURE-DRAFT-LIFECYCLE`（只记录 CLEAN→DIRTY→CLEAN、DIRTY→CONFLICTED→CLEAN 转移）。
-- 聚焦测试：`heading-structure-control-synchronization-7r3-11-8b7.test.ts`（S8–S16：DIRTY+external same / conflict / cancel / save / cross-document / cross-scope 等）。
-
-## Diagnostics 快照模式依赖（7R.3.11.8B.7.1）
-
-
-- **Runtime 新失败**：8B.7 已证明 strict→loose 后 mode write / heading renderer / outline renderer / strict validator 输入全部同步（effective=loose、resolved=loose、outlineMenuObservedMode=loose、headingRendererMode=loose、outlineRendererMode=loose、diagnosticsMode=loose），但 Document Diagnostics UI 仍保留切换前的旧快照（revision=11、error=4、warning=9、hint=0）→ Toolbar/Drawer stale；根因族 `DIAGNOSTIC_SNAPSHOT_NOT_REPUBLISHED_ON_EFFECTIVE_MODE_CHANGE`。旧的 `diagnosticsMode` 只能证明「diagnostics 应该用什么 mode」，不能证明「已发布 snapshot 实际由什么 mode 生成」→ 旧 CONTROL-SURFACE-INVARIANT 属 false PASS。
-- **契约**：`effectiveMode` + `effectiveModeRevision` 正式纳入 Diagnostic Snapshot 的 dependency / revision / fingerprint / publish authority / Toolbar & Drawer subscription；快照携带 mode provenance（documentKey、diagnosticRevision、sourceDocumentRevision、effectiveMode、effectiveModeRevision、severity policy revision/指纹、errorCount/warningCount/hintCount、records）。
-- **硬性等式**：`LATEST_EFFECTIVE_MODE == PUBLISHED_DIAGNOSTIC_SNAPSHOT_MODE` 且 `diagnosticSnapshotEffectiveModeRevision == latest effectiveModeRevision`；否则 `decision=FAIL_STALE_DIAGNOSTIC_SNAPSHOT`（不得再 PASS）。
-- 核心语义：**CONTENT UNCHANGED + MODE CHANGED = 语义变化 = 需重建发布**。Dedup 仍需保留但必须包含 mode 维度：同文档同内容同 mode 同 policy 同结果 → suppress；同文档同内容不同 effective mode → MUST recompute/publish。idempotent mode write（loose→loose）不 rebuild（`IDEMPOTENT_MODE_DIAGNOSTIC_REBUILD_COUNT=0`）；dirty draft 未保存不 rebuild（`DIRTY_DRAFT_DIAGNOSTIC_REBUILD_COUNT=0`）；override shield 时 global 变更不 rebuild（`GLOBAL_CHANGE_WITH_SHIELDED_OVERRIDE_DIAGNOSTIC_REBUILD=0`）。
-- 事件驱动单一链：`HEADING_STRUCTURE_EFFECTIVE_CHANGED`（带 documentKey/before/after/effectiveModeRevision/source）→ mark semantic input dirty → schedule 一次 bounded recompute → capture authority（documentKey/documentRevision/canonicalRevision/effectiveMode/effectiveModeRevision）→ 用新 mode 计算 → 复查 authority → publish immutable snapshot → Toolbar+Drawer 更新。禁止 polling / setInterval / 固定 delay refresh；一次 mode transaction 合并为一次最终 publish（`ONE_MODE_TRANSACTION_MAX_DIAGNOSTIC_PUBLISH_COUNT=1`）；stale 结果丢弃（`STALE_DOCUMENT_DIAGNOSTIC_PUBLISH_COUNT=0`）；rapid strict/loose toggle latest wins；不得过早发布「new mode + old canonical」假快照。
-- **Toolbar / Drawer 只订阅 published snapshot**：Toolbar 不得自己跑 validator；Drawer 打开后不得持有 open-time 副本，新快照原位替换列表；Drawer 打开时切 mode 应自动 4/9/0→0/6/6→4/9/0，禁止依赖「重新检查 / 关闭再打开 / 切换文档 / 重启」。
-- mode republish 后每条记录保留 location（`LOCATABLE_DIAGNOSTIC_COUNT == DIAGNOSTIC_COUNT` 在 strict/loose 快照中都成立）；消失的 strict-only 记录其 Locate item 同步消失。Manual「重新检查」保留但语义只是 force recompute（reason=MANUAL_RECHECK），不是 mode sync 必要步骤（`MANUAL_RECHECK_REQUIRED_FOR_MODE_SYNC=false`）。
-- 计数预期（fixture：`test/vault/runtime/smoke/Document-Diagnostics-ATX-Marker-Test.md`；以真实 rule snapshot 为准）：strict 4/9/0 ↔ loose 0/6/6 ↔ strict 4/9/0（STRICT_SINGLE_H1 类 strict-only ERROR→absent；HEADING_LEVEL_GAP strict ERROR→loose WARNING；LATENT_ATX_HEADING_MARKER strict WARNING→loose HINT）。
-- 相关源码：`heading-numbering-service.ts`（`effectiveModeRevision`、Control-Surface-Invariant 中 diagnosticSnapshotMode / diagnosticSnapshotEffectiveModeRevision / fingerprint 字段、snapshot provenance）、`src/document-utilities/diagnostics-types.ts`（snapshot 含 effectiveMode/effectiveModeRevision）、`document-diagnostics-authority.ts` / `document-diagnostics.ts`（recompute/publish）。聚焦测试：`src/document-utilities/document-diagnostic-mode-sync-7r3-11-8b7-1.test.ts`（M1–M20）。
-
-## Strict 政策激活权威模型（policy activation，7R.3.11.8B.8~8B.11 主题之一）
-
-> 2026-09-07 吸收自 `ZCODE-DEEPSEEKV4-CONDITIONAL-STRICT-H1-POLICY-CLOSURE.md`、`ZCODE-DEEPSEEKV4-HEADING-POLICY-ACTIVATION-AUTHORITY-CLOSURE.md`、`ZCODE-DEEPSEEKV4-PLAIN-BODY-ONLY-STRICT-HEADING-EXCEPTION-CLOSURE.md`。
-
-- **核心原则：`storedMode = strict` ≠ `strictPolicyActive = true`**。用户没有显式启用/配置全局标题策略时，普通 Markdown（README、临时笔记、纯正文）不得被当作 strict 强制约束——曾真实产生「文档必须以一级标题开始，H1 前存在正文内容」「严格模式要求全文必须且只能包含一个一级标题（H1），当前未检测到 H1」两条错误诊断。
-- **EffectiveHeadingPolicy 分层**：`stored → global config → feature activation → scope activation → effective（for current document）`；activationSource = none | global-explicit | document-explicit | inherited。禁止把「settings 对象存在 / mode!==undefined / mode!==null / typeof settings.heading==='object'」当作已配置（默认设置初始化后这些恒真）；configured/active 必须来自真实 feature toggle、scope activation、explicit setting、document override、enabled flag。
-- **三段门**：strict-only 规则进入条件 ≈ `headingFeatureEnabled && headingPolicyConfigured && mode==='strict'`（shouldEnforceStrictHeadingPolicy）；未启用/未配置 → `STRICT_SINGLE_H1 / STRICT_FIRST_H1 / PRE_H1_BODY / STRICT_ZERO_H1` 全部 SKIP（reason=STRICT_POLICY_INACTIVE）。诊断规则必须统一走同一 authority gate，禁止各 rule 自己从 settings 重读 mode。
-- 激活后 strict-only 规则（STRICT_H1_MISSING / STRICT_SINGLE_H1 / STRICT_MULTIPLE_H1 / STRICT_FIRST_H1 / PRE_H1_BODY）进入；loose / custom 隔离（custom 按自身 contract，禁止 custom/unconfigured → fallback strict）。
-- **内容级唯一豁免 plainBodyOnly（8B.11 最终语义）**：`plainBodyOnly = headingCount === 0 && hasMeaningfulBodyContent === true`（全文只有实质正文、完全不存在 H1–H6 任意一级）。只有 plainBodyOnly 才允许跳过「必须存在 H1 / 必须由 H1 起始」这组 strict 标题结构要求。
-- **出现任何 heading 立即恢复 strict 契约**：判断依据是 `headingCount > 0`（H1~H6 任一级都算，不能只看 h1Count）；一旦有标题 → plainBodyOnly=false → 恢复既有 strict 规范（正文后出现单个 H1 → 报 H1 前正文/首位置结构；两个 H1 → 报 MULTIPLE_H1/SINGLE_H1；首个标题是 H2/H3 → 报缺 H1/首级错误；删除全部标题回到纯正文 → 错误自动全部消失）。
-- 上一轮「effectivePolicyActive=false → strictDiagnosticsActive=false → 全部 SKIP」的过度豁免 gate 已撤销/收缩（8B.11）：**「全文只有正文且 0 headings」是唯一无 H1 豁免；「出现任何 heading」== 恢复既有 strict 标题规范**。hasMeaningfulBodyContent 须用真实文档内容语义（普通段落算 meaningful；HTML 注释/纯空白/plugin metadata/hidden marker/caption decoration 不算）；空文档（headingCount=0 且无实质正文）不属于 plainBodyOnly 豁免，保持既有行为。
-- **Generic heading structural diagnostics 独立于 strict policy**：即使未启用全局策略，只要文档实际存在标题，仍可检查 H1→H3 跳级等纯结构问题；禁止 `if (!policyActive) return []` / `if (headingCount===0) return` 之类把全部 heading diagnostics 一并关掉。
-- 审计（document-utilities 侧）：`HEADING-POLICY-DIAGNOSTIC-AUDIT`（8B.9：headingFeatureEnabled / headingPolicyConfigured / headingMode / strictPolicyActive / h1Count / diagnosticCode / decision=EMIT|SKIP / reason）、`HEADING-POLICY-AUTHORITY-AUDIT`（8B.10：storedMode → featureEnabled / globalScopeEnabled / documentScopeEnabled / activationSource → effectivePolicyActive / effectiveMode / effectiveStrictRequire → strictDiagnosticsActive 链）、STRICT-HEADING-SHAPE-AUDIT / strictRuleSetDecision（8B.11：headingCount / h1Count~h6Count / hasMeaningfulBodyContent / plainBodyOnly / firstHeadingLevel / hasBodyBeforeFirstH1，decision=PLAIN_BODY_EXCEPTION | ENFORCE）。
-- 相关源码（以真实代码为准）：`src/document-utilities/document-diagnostics-authority.ts`（`plainBodyOnly = headingCount === 0 && hasMeaningfulBodyContent`、HEADING-POLICY-AUTHORITY-AUDIT）、`src/document-utilities/document-diagnostics.ts`（strictHeadingRulesActive = strictMode && !plainBodyOnly）、`document-utilities-context.ts`。聚焦测试（以实际为准）：`src/document-utilities/document-diagnostics-conditional-strict-h1-7r3-11-8b9.test.ts`、`src/heading-numbering/heading-policy-activation-7r3-11-8b10.test.ts`、`src/document-utilities/document-h1-authority-bridge.test.ts`（含 B11 plain-body-only 断言）；`src/document-utilities/document-diagnostics-standard-eof-newline-7r3-11-8b8.test.ts` 属 8B.8 EOF 收口。
-
-## 相关代码
-
-- `src/heading-numbering/heading-structure.ts` — 结构解析 (`resolveHeadingStructure`)、槽位映射 (`resolveStyleSlot`/`resolvePhysicalHeadingForStyleSlot`)
-- `src/heading-numbering/numbering-engine.ts` — 编号引擎（canonical variant、S6 check、buildStrictEffectiveLevels）
-- `src/heading-numbering/heading-types.ts` — `HeadingStructureMode`、`s6Configured`
-- `src/heading-numbering/heading-numbering-scope-store.ts` — deepMergeSettings 含 `s6Configured` 传播
-- `src/settings/heading-numbering-setting-tab.ts` — UI 渲染（S6 控制按钮、物理层级标签、当前文档/全局默认作用域）
-- `src/heading-numbering/outline-toolbar-controller.ts` — 工具栏模式切换
-- `src/heading-numbering/heading-structure-control-sync.ts` — 控制面同步（`resolveEffectiveHeadingMode` / `resolveDocumentScopeState` / `deriveLegacyShowLevelOneNumber` / `planHeadingStructureModeWrite`、draft 模型与 CLEAN/DIRTY/CONFLICTED 判定）
-- `src/heading-numbering/heading-structure-audit.ts` — `HEADING-STRUCTURE-EFFECTIVE-AUTHORITY` / `HEADING-NUMBERING-MAPPING-INVARIANT` / `HEADING-MODE-TRANSITION-CLEANUP` 审计发射、persisted mode 读取
-- `src/heading-numbering/heading-numbering-service.ts` — `effectiveModeRevision`、`HEADING-STRUCTURE-MODE-WRITE`、`HEADING-STRUCTURE-CONTROL-SNAPSHOT` / `-CONTROL-SURFACE-INVARIANT`（含 diagnosticSnapshot mode provenance，8B.7.1）
-- `src/heading-numbering/document-numbering-coordinator.ts` — `DocumentNumberingCoordinator`（文档级编号协调入口）
-- `src/heading-numbering/outline-numbering-controller.ts` — 大纲同步（消费正文 computed labels；8B.4.3 OUTLINE-* 审计 / OUTLINE-STRICT-VERIFY，详见 `outline-numbering.md`）
-
-## 当前状态
-
-已实现但未验收
-
-（2026-09-07 更新：7R.3.11.8B.4.2 / 8B.4.3 / 8B.7 / 8B.7.1 / 8B.8~8B.11 相关代码已提交——git `0fd5de4`（8B.4+8B.4.1）、`194b3fe`（8B.4.2+8B.4.3+8B.4.3.1）、`1f556f5`（8B.7+8B.7.1）、`4729e0f`（8B.8+8B.9+8B.10）、`212481d`（8B.11）；对应 focused 测试已入库；真实 Typora GUI Runtime 视觉/手动验收仍在收尾，见上方各阶段小节。）
-
-## 已知问题
-
-- GUI Runtime 验证证据不足（严格/宽松切换后编号保持性、往返不漂移）
-- 真实 Typora GUI Runtime 视觉/手动验收仍在收尾：8B.4.2 strict 渲染单一权威、8B.7 控制面同步与 Draft 生命周期、8B.7.1 诊断快照模式同步、8B.8~8B.11 policy 激活与纯正文豁免的 Runtime 验收均待执行
 ## 2026-08-19 Cleanup 吸收
 
 

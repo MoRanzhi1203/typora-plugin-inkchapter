@@ -67,7 +67,7 @@ function inputOf(
   return {
     documentKey: 'doc:numbering-anchor',
     markdown,
-    strictMode: false,
+    elevateHeadingIssues: false,
     vaultRoot: '/vault',
     headings: facts,
     h1Facts: facts.filter(f => f.level === 1).map(f => ({ stableIdentity: f.stableIdentity, element: f.element, text: f.text })),

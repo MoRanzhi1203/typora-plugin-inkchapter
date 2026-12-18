@@ -24,8 +24,7 @@ it('removes only InkChapter-owned heading numbers from the settings action', () 
   let markdown = '# 文档\n\n## 墨章管理编号\n\n## 2.5 手工编号\n'
   const headingSettings: HeadingNumberingSettings = {
     enabled: true,
-    headingStructureMode: 'strict',
-    showLevelOneNumber: false,
+    numberingStart: 'h2',
     preset: 'decimal-hierarchical',
     maxDepth: 6,
     levels: getPresetLevels('decimal-hierarchical'),

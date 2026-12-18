@@ -20,7 +20,7 @@ function fakeContext(overrides: Partial<DocumentUtilitiesContext['authority']> =
       getActiveFilePath: () => 'D:/vault/doc.md',
       getDocumentKey: () => 'doc:key',
       getMarkdown: () => '# 标题\n\n```js\nconst a = 1\n```\n',
-      isStrictMode: () => true,
+      getHeadingChecks: () => ({ enabled: true, elevateHeadingIssues: true, requireTitle: true }),
       vaultRoot: 'D:/vault',
       getCanonicalDuplicateIdentities: () => [],
       getCaptionDuplicateNames: () => [],

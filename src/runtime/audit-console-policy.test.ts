@@ -43,8 +43,7 @@ it('keeps outline folding independent from console and diagnostic files', async 
   const controller = new OutlineToolbarController({
     isNumberingEnabled: () => true, toggleNumbering: vi.fn(),
     isNumberingVisible: () => true, toggleNumberingVisibility: vi.fn(),
-    getEffectiveHeadingMode: () => 'strict',
-    toggleHeadingStructureMode: vi.fn(), isShowLevelOne: () => false, toggleLevelOneNumber: vi.fn(), writeDiagnosticFile,
+    writeDiagnosticFile,
   })
   const outline = document.createElement('div')
   outline.id = 'outline-content'

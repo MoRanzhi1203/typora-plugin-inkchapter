@@ -84,7 +84,7 @@ function input(): DocumentDiagnosticsInput {
   return {
     documentKey: 'doc:line-coverage',
     markdown: MARKDOWN,
-    strictMode: false,
+    elevateHeadingIssues: false,
     vaultRoot: 'D:/vault',
     headings,
     figures: [],

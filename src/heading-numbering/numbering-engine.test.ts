@@ -121,13 +121,12 @@ function hd(text: string, level: number, index: number): HeadingDescriptor {
 function makeSettings(
   preset: HeadingNumberingPreset,
   showLevelOneNumber: boolean,
-  headingStructureMode?: string,
+  numberingStart?: string,
 ): HeadingNumberingSettings {
   const levels = getPresetLevels(preset)
   return {
     enabled: true,
-    headingStructureMode: (headingStructureMode ?? (showLevelOneNumber ? 'loose' : 'strict')) as 'strict' | 'loose',
-    showLevelOneNumber,
+    numberingStart: (numberingStart ?? (showLevelOneNumber ? 'h1' : 'h2')) as 'h2' | 'h1',
     preset,
     maxDepth: 6 as HeadingLevel,
     levels,
@@ -276,7 +275,7 @@ function presetName(preset: HeadingNumberingPreset): string {
 describe('decimal-hierarchical preset strict/loose', () => {
   const preset: HeadingNumberingPreset = 'decimal-hierarchical'
 
-  it('strict: H1 unnumbered, H2=1 is first effective level, H2 sibling increments, H3 parent from H2', () => {
+  it('h2: H1 unnumbered, H2=1 is first effective level, H2 sibling increments, H3 parent from H2', () => {
     const r = computeLabels([
       { text: 'Title', level: 1 },
       { text: 'A', level: 2 },
@@ -296,7 +295,7 @@ describe('decimal-hierarchical preset strict/loose', () => {
     expect(r.counters[1][1]).toBeLessThan(r.counters[3][1])
   })
 
-  it('loose: H1=1, full hierarchy', () => {
+  it('h1: H1=1, full hierarchy', () => {
     const r = computeLabels([
       { text: 'Title', level: 1 },
       { text: 'A', level: 2 },
@@ -310,7 +309,7 @@ describe('decimal-hierarchical preset strict/loose', () => {
 describe('chinese-chapter preset strict/loose', () => {
   const preset: HeadingNumberingPreset = 'chinese-chapter'
 
-  it('strict: H1 unnumbered, H2 standalone 第一章, H3 standalone 第一节, H2 siblings increment', () => {
+  it('h2: H1 unnumbered, H2 standalone 第一章, H3 standalone 第一节, H2 siblings increment', () => {
     const r = computeLabels([
       { text: 'Title', level: 1 },
       { text: 'A', level: 2 },
@@ -325,7 +324,7 @@ describe('chinese-chapter preset strict/loose', () => {
     expect(r.counters[1][1]).toBeLessThan(r.counters[3][1])
   })
 
-  it('loose: H1=第一章, H2=第一节, H3=一、', () => {
+  it('h1: H1=第一章, H2=第一节, H3=一、', () => {
     const r = computeLabels([
       { text: 'Title', level: 1 },
       { text: 'A', level: 2 },
@@ -340,7 +339,7 @@ describe('chinese-chapter preset strict/loose', () => {
 describe('chinese-outline preset strict/loose', () => {
   const preset: HeadingNumberingPreset = 'chinese-outline'
 
-  it('strict: H1 unnumbered, H2=一、, H3=（一）, H2 siblings increment', () => {
+  it('h2: H1 unnumbered, H2=一、, H3=（一）, H2 siblings increment', () => {
     const r = computeLabels([
       { text: 'Title', level: 1 },
       { text: 'A', level: 2 },
@@ -355,7 +354,7 @@ describe('chinese-outline preset strict/loose', () => {
     expect(r.counters[1][1]).toBeLessThan(r.counters[3][1])
   })
 
-  it('loose: H1=一、, H2=（一）, H3=1.', () => {
+  it('h1: H1=一、, H2=（一）, H3=1.', () => {
     const r = computeLabels([
       { text: 'Title', level: 1 },
       { text: 'A', level: 2 },
@@ -370,7 +369,7 @@ describe('chinese-outline preset strict/loose', () => {
 describe('academic-paper preset strict/loose', () => {
   const preset: HeadingNumberingPreset = 'academic-paper'
 
-  it('strict: H1 unnumbered, H2 standalone 第一章, H3 hierarchical 1.1, H2 siblings increment', () => {
+  it('h2: H1 unnumbered, H2 standalone 第一章, H3 hierarchical 1.1, H2 siblings increment', () => {
     const r = computeLabels([
       { text: 'Title', level: 1 },
       { text: 'A', level: 2 },
@@ -385,7 +384,7 @@ describe('academic-paper preset strict/loose', () => {
     expect(r.counters[1][1]).toBeLessThan(r.counters[3][1])
   })
 
-  it('loose: H1=第一章, full hierarchy', () => {
+  it('h1: H1=第一章, full hierarchy', () => {
     const r = computeLabels([
       { text: 'Title', level: 1 },
       { text: 'A', level: 2 },
@@ -400,7 +399,7 @@ describe('academic-paper preset strict/loose', () => {
 describe('chapter-section-clause preset strict/loose', () => {
   const preset: HeadingNumberingPreset = 'chapter-section-clause'
 
-  it('strict: H1 unnumbered, H2 standalone 第一章, H3 standalone 第一节, H2 siblings increment', () => {
+  it('h2: H1 unnumbered, H2 standalone 第一章, H3 standalone 第一节, H2 siblings increment', () => {
     const r = computeLabels([
       { text: 'Title', level: 1 },
       { text: 'A', level: 2 },
@@ -415,7 +414,7 @@ describe('chapter-section-clause preset strict/loose', () => {
     expect(r.counters[1][1]).toBeLessThan(r.counters[3][1])
   })
 
-  it('loose: H1=第1章, H2=第1节, H3=第1条', () => {
+  it('h1: H1=第1章, H2=第1节, H3=第1条', () => {
     const r = computeLabels([
       { text: 'Title', level: 1 },
       { text: 'A', level: 2 },
@@ -430,7 +429,7 @@ describe('chapter-section-clause preset strict/loose', () => {
 describe('appendix-hierarchical preset strict/loose', () => {
   const preset: HeadingNumberingPreset = 'appendix-hierarchical'
 
-  it('strict: H1 unnumbered, H2 standalone 附录A, H3 hierarchical A.1, H2 siblings increment', () => {
+  it('h2: H1 unnumbered, H2 standalone 附录A, H3 hierarchical A.1, H2 siblings increment', () => {
     const r = computeLabels([
       { text: 'Title', level: 1 },
       { text: 'A', level: 2 },
@@ -445,7 +444,7 @@ describe('appendix-hierarchical preset strict/loose', () => {
     expect(r.counters[1][1]).toBeLessThan(r.counters[3][1])
   })
 
-  it('loose: H1=附录A, full hierarchy', () => {
+  it('h1: H1=附录A, full hierarchy', () => {
     const r = computeLabels([
       { text: 'Title', level: 1 },
       { text: 'A', level: 2 },
@@ -460,7 +459,7 @@ describe('appendix-hierarchical preset strict/loose', () => {
 describe('roman-hierarchical preset strict/loose', () => {
   const preset: HeadingNumberingPreset = 'roman-hierarchical'
 
-  it('strict: H1 unnumbered, H2=I, H3=I.I, H2 siblings increment', () => {
+  it('h2: H1 unnumbered, H2=I, H3=I.I, H2 siblings increment', () => {
     const r = computeLabels([
       { text: 'Title', level: 1 },
       { text: 'A', level: 2 },
@@ -475,7 +474,7 @@ describe('roman-hierarchical preset strict/loose', () => {
     expect(r.counters[1][1]).toBeLessThan(r.counters[3][1])
   })
 
-  it('loose: H1=I, H2=I.I, H3=I.I.I', () => {
+  it('h1: H1=I, H2=I.I, H3=I.I.I', () => {
     const r = computeLabels([
       { text: 'Title', level: 1 },
       { text: 'A', level: 2 },
@@ -490,7 +489,7 @@ describe('roman-hierarchical preset strict/loose', () => {
 describe('roman-mixed preset strict/loose', () => {
   const preset: HeadingNumberingPreset = 'roman-mixed'
 
-  it('strict: H1 unnumbered, H2 standalone I, H3 hierarchical I.1, H2 siblings increment', () => {
+  it('h2: H1 unnumbered, H2 standalone I, H3 hierarchical I.1, H2 siblings increment', () => {
     const r = computeLabels([
       { text: 'Title', level: 1 },
       { text: 'A', level: 2 },
@@ -505,7 +504,7 @@ describe('roman-mixed preset strict/loose', () => {
     expect(r.counters[1][1]).toBeLessThan(r.counters[3][1])
   })
 
-  it('loose: H1=I, full hierarchy', () => {
+  it('h1: H1=I, full hierarchy', () => {
     const r = computeLabels([
       { text: 'Title', level: 1 },
       { text: 'A', level: 2 },
@@ -520,7 +519,7 @@ describe('roman-mixed preset strict/loose', () => {
 describe('letter-mixed preset strict/loose', () => {
   const preset: HeadingNumberingPreset = 'letter-mixed'
 
-  it('strict: H1 unnumbered, H2 standalone A, H3 hierarchical A.1, H2 siblings increment', () => {
+  it('h2: H1 unnumbered, H2 standalone A, H3 hierarchical A.1, H2 siblings increment', () => {
     const r = computeLabels([
       { text: 'Title', level: 1 },
       { text: 'A', level: 2 },
@@ -535,7 +534,7 @@ describe('letter-mixed preset strict/loose', () => {
     expect(r.counters[1][1]).toBeLessThan(r.counters[3][1])
   })
 
-  it('loose: H1=A, full hierarchy', () => {
+  it('h1: H1=A, full hierarchy', () => {
     const r = computeLabels([
       { text: 'Title', level: 1 },
       { text: 'A', level: 2 },
@@ -553,8 +552,7 @@ describe('custom format strict compatibility', () => {
     const levels = getPresetLevels('decimal-hierarchical')
     const settings: HeadingNumberingSettings = {
       enabled: true,
-      headingStructureMode: 'strict',
-      showLevelOneNumber: false,
+      numberingStart: 'h2',
       preset: 'custom',
       maxDepth: 6,
       levels,
@@ -575,8 +573,7 @@ describe('custom format strict compatibility', () => {
     const levels = getPresetLevels('chinese-chapter')
     const settings: HeadingNumberingSettings = {
       enabled: true,
-      headingStructureMode: 'strict',
-      showLevelOneNumber: false,
+      numberingStart: 'h2',
       preset: 'custom',
       maxDepth: 6,
       levels,
@@ -591,7 +588,7 @@ describe('custom format strict compatibility', () => {
     expect(getLabels(result)).toEqual(['', '第一章', '第二章'])
   })
 
-  it('strict: withoutLevelOne fallback derived from withLevelOne works', () => {
+  it('h2: withoutLevelOne fallback derived from withLevelOne works', () => {
     // Simulate a custom format where user only edited withLevelOne
     // withoutLevelOne should be derived by stripping H1 refs
     const levels = getPresetLevels('decimal-hierarchical')
@@ -607,8 +604,7 @@ describe('custom format strict compatibility', () => {
     }
     const settings: HeadingNumberingSettings = {
       enabled: true,
-      headingStructureMode: 'strict',
-      showLevelOneNumber: false,
+      numberingStart: 'h2',
       preset: 'custom',
       maxDepth: 6,
       levels,
@@ -750,8 +746,7 @@ describe('draft-vs-saved strict S1 preview regression', () => {
     }
     const settings: HeadingNumberingSettings = {
       enabled: true,
-      headingStructureMode: 'strict',
-      showLevelOneNumber: false,
+      numberingStart: 'h2',
       preset: 'custom',
       maxDepth: 6,
       levels,
@@ -777,8 +772,7 @@ describe('draft-vs-saved strict S1 preview regression', () => {
     }
     const settings: HeadingNumberingSettings = {
       enabled: true,
-      headingStructureMode: 'loose',
-      showLevelOneNumber: true,
+      numberingStart: 'h1',
       preset: 'custom',
       maxDepth: 6,
       levels,
@@ -918,8 +912,7 @@ describe('H2→H3 shift regression', () => {
     }
     const settings: HeadingNumberingSettings = {
       enabled: true,
-      headingStructureMode: 'strict',
-      showLevelOneNumber: false,
+      numberingStart: 'h2',
       preset: 'custom',
       maxDepth: 6 as HeadingLevel,
       levels,
@@ -930,7 +923,7 @@ describe('H2→H3 shift regression', () => {
     expect(result[1].label).toBe('一、')
   })
 
-  it('same S1 in loose: H1 produces 一、', () => {
+  it('same S1 in h1: H1 produces 一、', () => {
     const levels = getPresetLevels('decimal-hierarchical')
     levels[1] = {
       ...levels[1],
@@ -945,8 +938,7 @@ describe('H2→H3 shift regression', () => {
     }
     const settings: HeadingNumberingSettings = {
       enabled: true,
-      headingStructureMode: 'loose',
-      showLevelOneNumber: true,
+      numberingStart: 'h1',
       preset: 'custom',
       maxDepth: 6 as HeadingLevel,
       levels,
@@ -978,8 +970,7 @@ describe('canonical variant verification', () => {
     }
     const settings: HeadingNumberingSettings = {
       enabled: true,
-      headingStructureMode: 'strict',
-      showLevelOneNumber: false,
+      numberingStart: 'h2',
       preset: 'custom',
       maxDepth: 6 as HeadingLevel,
       levels,
@@ -1025,8 +1016,7 @@ describe('normalization idempotence', () => {
     // Both should give same effective H2 label
     const s: HeadingNumberingSettings = {
       enabled: true,
-      headingStructureMode: 'strict',
-      showLevelOneNumber: false,
+      numberingStart: 'h2',
       preset: 'custom',
       maxDepth: 6 as HeadingLevel,
       levels,
@@ -1066,7 +1056,7 @@ describe('normalization idempotence', () => {
 })
 
 describe('mode round-trip no drift', () => {
-  it('strict→loose→strict: S1 data unchanged', () => {
+  it('strict→loose→h2: S1 data unchanged', () => {
     const levels = getPresetLevels('decimal-hierarchical')
     const s1Snapshot = JSON.stringify(levels[1])
 
@@ -1137,8 +1127,7 @@ describe('draft vs saved priority', () => {
     }
     const settings: HeadingNumberingSettings = {
       enabled: true,
-      headingStructureMode: 'strict',
-      showLevelOneNumber: false,
+      numberingStart: 'h2',
       preset: 'custom',
       maxDepth: 6 as HeadingLevel,
       levels,
@@ -1197,8 +1186,7 @@ describe('legacy withoutLevelOne compatibility', () => {
     }
     const settings: HeadingNumberingSettings = {
       enabled: true,
-      headingStructureMode: 'strict',
-      showLevelOneNumber: false,
+      numberingStart: 'h2',
       preset: 'custom',
       maxDepth: 6 as HeadingLevel,
       levels,

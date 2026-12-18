@@ -20,7 +20,7 @@ function input(partial: Partial<DocumentDiagnosticsInput> = {}): DocumentDiagnos
   return {
     documentKey: 'doc:a',
     markdown: '# H1\n\n',
-    strictMode: true,
+    elevateHeadingIssues: true, requireTitle: true,
     vaultRoot: '/vault',
     headings: [],
     figures: [],
@@ -81,7 +81,7 @@ describe('DIAG-2 strict heading gap', () => {
   it('reports HEADING_LEVEL_GAP even in loose mode (structure lint uses physical levels)', () => {
     const r = computeDocumentDiagnostics(
       input({
-        strictMode: false,
+        elevateHeadingIssues: false,
         markdown: '## H2\n\n#### H4\n',
         headings: [
           { level: 2, text: 'H2', element: el() },
@@ -303,12 +303,12 @@ describe('SINGLE-H1 strict single-H1 rule', () => {
   })
 
   it('SINGLE-H1-4: loose + zero H1 → SKIP (no STRICT_SINGLE_H1 error)', () => {
-    const r = computeDocumentDiagnostics(input({ strictMode: false, h1Facts: [] }))
+    const r = computeDocumentDiagnostics(input({ elevateHeadingIssues: false, h1Facts: [] }))
     expect(r.diagnostics.some(d => d.code.startsWith('STRICT_SINGLE_H1_'))).toBe(false)
   })
 
   it('SINGLE-H1-5: loose + multiple H1 → SKIP', () => {
-    const r = computeDocumentDiagnostics(input({ strictMode: false, h1Facts: [h1('a'), h1('b')] }))
+    const r = computeDocumentDiagnostics(input({ elevateHeadingIssues: false, h1Facts: [h1('a'), h1('b')] }))
     expect(r.diagnostics.some(d => d.code.startsWith('STRICT_SINGLE_H1_'))).toBe(false)
   })
 
@@ -388,7 +388,7 @@ describe('EOF-NEWLINE standard file-level newline policy', () => {
     expect(r.diagnostics.some(d => d.code === 'DOCUMENT_TERMINAL_NEWLINE_MISSING')).toBe(false)
   })
   it('EOF-NEWLINE-10: loose mode also applies (all Markdown docs)', () => {
-    const r = computeDocumentDiagnostics(input({ strictMode: false, markdown: 'content' }))
+    const r = computeDocumentDiagnostics(input({ elevateHeadingIssues: false, markdown: 'content' }))
     expect(r.diagnostics.some(d => d.code === 'DOCUMENT_TERMINAL_NEWLINE_MISSING')).toBe(true)
   })
 })

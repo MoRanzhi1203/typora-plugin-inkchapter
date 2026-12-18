@@ -13,7 +13,7 @@ export function planSnapshotFormulas(
   const semanticByIdentity = new Map(snap.semantic.map(s => [s.stableIdentity, s]))
   const formulaContexts = resolutions.map(res => {
     const ctx = resolutionToFormulaContext(res)
-    if (!ctx) return { chapterOrdinal: null, sectionOrdinal: null, mode: snap.structureMode }
+    if (!ctx) return { chapterOrdinal: null, sectionOrdinal: null, mode: snap.numberingStart }
     const headingState = res.decision !== 'TRANSIENT_UNRESOLVED' && res.headingStableIdentity
       ? semanticByIdentity.get(res.headingStableIdentity) ?? null
       : null
@@ -21,7 +21,7 @@ export function planSnapshotFormulas(
     const presetSpec = displayPrefixForPreset(cfg.preset ?? 'global')
     return {
       ...ctx,
-      mode: snap.structureMode,
+      mode: snap.numberingStart,
       resolvedScope: resolveObjectNumberScope('formula', cfg, headingState, semanticByIdentity),
       displayScope: presetSpec
         ? resolveDisplayPrefixScope('formula', presetSpec.componentCount, presetSpec.style, headingState, semanticByIdentity)

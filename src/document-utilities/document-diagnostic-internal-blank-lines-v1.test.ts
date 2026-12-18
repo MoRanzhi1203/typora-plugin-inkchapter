@@ -29,7 +29,7 @@ import { classifyDocumentDiagnosticRuleFamily } from './document-diagnostic-empt
 
 function inputOf(markdown: string | null): DocumentDiagnosticsInput {
   return {
-    documentKey: 'doc', markdown, strictMode: true, vaultRoot: '/vault',
+    documentKey: 'doc', markdown, elevateHeadingIssues: true, requireTitle: true, vaultRoot: '/vault',
     headings: [], figures: [], tables: [], codes: [], formulas: [], links: [],
     canonicalDuplicateIdentities: [], captionDuplicateNames: [],
     h1Facts: null,

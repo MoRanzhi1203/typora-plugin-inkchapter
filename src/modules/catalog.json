@@ -190,6 +190,10 @@
     ],
     "activation": "open",
     "settings": [
+      "ui.diagnosticsEnabled",
+      "ui.requireTitle",
+      "ui.elevateHeadingIssues",
+      "ui.headingCheckOverrides",
       "ui.diagnosticProfile"
     ],
     "resources": [

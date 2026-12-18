@@ -20,7 +20,7 @@ function baseInput(overrides: Partial<DocumentDiagnosticsInput> = {}): DocumentD
   return {
     documentKey: 'doc:key',
     markdown: '# 标题\n\n正文',
-    strictMode: true,
+    elevateHeadingIssues: true, requireTitle: true,
     vaultRoot: '/vault',
     headings: [],
     h1Facts: null,
@@ -380,7 +380,7 @@ describe('LOC — highlight + overlay locate interaction', () => {
         getActiveFilePath: () => '/vault/doc.md',
         getDocumentKey: () => 'doc:key',
         getMarkdown: () => '# 标题\n\n正文',
-        isStrictMode: () => true,
+        getHeadingChecks: () => ({ enabled: true, elevateHeadingIssues: true, requireTitle: true }),
         vaultRoot: '/vault',
         getCanonicalDuplicateIdentities: () => [],
         getCaptionDuplicateNames: () => [],

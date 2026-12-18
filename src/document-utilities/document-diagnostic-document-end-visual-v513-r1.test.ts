@@ -128,7 +128,7 @@ function readAudits(spy: InfoSpy, event: string): Array<Record<string, string>> 
 
 function inputOf(markdown: string | null): DocumentDiagnosticsInput {
   return {
-    documentKey: 'doc', markdown, strictMode: true, vaultRoot: '/vault',
+    documentKey: 'doc', markdown, elevateHeadingIssues: true, vaultRoot: '/vault',
     headings: [], figures: [], tables: [], codes: [], formulas: [], links: [],
     canonicalDuplicateIdentities: [], captionDuplicateNames: [],
   }
@@ -433,7 +433,7 @@ function fakeContext(): DocumentUtilitiesContext {
       getActiveFilePath: () => 'doc.md',
       getDocumentKey: () => 'doc:eof',
       getMarkdown: () => 'content\n\n\n\n\n\n',
-      isStrictMode: () => true,
+      getHeadingChecks: () => ({ enabled: true, elevateHeadingIssues: true, requireTitle: true }),
       vaultRoot: '/root',
       getCanonicalDuplicateIdentities: () => [],
       getCaptionDuplicateNames: () => [],
@@ -1272,7 +1272,7 @@ function multiH1Diag(excessIdentities: string[], h1Count: number): Record<string
     severity: 'error',
     category: 'document',
     code: 'STRICT_SINGLE_H1_MULTIPLE_H1',
-    message: '严格模式要求全文只能包含一个一级标题（H1）。',
+    message: '文档题目规则要求全文只能包含一个一级标题（H1）。',
     detail: '',
     stableIdentity: excessIdentities[0],
     metadata: {

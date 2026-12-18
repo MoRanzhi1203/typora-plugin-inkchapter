@@ -1,5 +1,5 @@
 import type { HeadingLevel, HeadingLevelStyle, HeadingNumberingPreset, HeadingNumberingSettings, NumberTokenStyle, NumberFormatSegment, HeadingFormatVariants, MultilevelFormatSegment, MultilevelFormatVariants, HeadingLevelNumberTemplate, ContextualFormatSegment, ContextualFormatVariants, LevelReferenceAppearance } from './heading-types'
-import type { HeadingStructureMode } from './heading-structure'
+import { migratedNumberingStart } from '../settings/independent-controls'
 import {
   HEADING_LEVELS,
   DEFAULT_HEADING_LEVEL_POSITION,
@@ -647,7 +647,7 @@ export function migrateSettings(
     const levelInput: HeadingNumberingSettings = {
       enabled: true,
       headingNumberingVisible: true,
-      showLevelOneNumber: false,
+      numberingStart: 'h2',
       preset: 'decimal-hierarchical',
       maxDepth: 6 as HeadingLevel,
       levels: defaults,
@@ -655,7 +655,7 @@ export function migrateSettings(
     return {
       enabled: true,
       headingNumberingVisible: true,
-      showLevelOneNumber: false,
+      numberingStart: 'h2',
       preset: 'decimal-hierarchical',
       maxDepth: 6 as HeadingLevel,
       levels: deepCloneSettings(levelInput).levels,
@@ -680,16 +680,10 @@ function doMigrate(
   }
 
   const preset = validatePreset(s.preset)
-  const showLevelOneNumber = validateBoolean(s.showLevelOneNumber, false)
   const enabled = validateBoolean(s.enabled, true)
   const headingNumberingVisible = validateBoolean(s.headingNumberingVisible, true)
   const maxDepth = validateMaxDepth(s.maxDepth)
 
-  // Migrate headingStructureMode from legacy showLevelOneNumber
-  const headingStructureMode = migrateHeadingStructureMode(
-    s.headingStructureMode,
-    showLevelOneNumber,
-  )
 
   // Build levels from preset or stored custom
   let levels: Record<HeadingLevel, HeadingLevelStyle>
@@ -787,17 +781,7 @@ function doMigrate(
   return {
     enabled,
     headingNumberingVisible,
-    showLevelOneNumber,
-    headingStructureMode,
-    // Phase 7R.3.11.8B.9 — a LEGACY file that already carried an explicit
-    // structure choice (headingStructureMode or showLevelOneNumber) is
-    // "explicitly configured"; a raw file without those fields is a fresh/
-    // unconfigured install and must NOT inherit strict-policy enforcement.
-    headingStructureConfigured:
-      s.headingStructureMode === 'strict' || s.headingStructureMode === 'loose'
-        || Object.prototype.hasOwnProperty.call(s, 'showLevelOneNumber')
-        ? true
-        : undefined,
+    numberingStart: migratedNumberingStart(s),
     preset,
     maxDepth,
     levels,
@@ -806,18 +790,6 @@ function doMigrate(
     suffix: s.suffix ?? '',
     showTrailingSeparator: s.showTrailingSeparator ?? false,
   }
-}
-
-function migrateHeadingStructureMode(
-  existingMode: unknown,
-  legacyShowLevelOneNumber: boolean,
-): HeadingStructureMode {
-  // If new field already exists with valid value, it takes priority
-  if (existingMode === 'strict' || existingMode === 'loose') {
-    return existingMode
-  }
-  // Legacy migration: false → strict, true → loose
-  return legacyShowLevelOneNumber ? 'loose' : 'strict'
 }
 
 function sanitizeString(val: string, fallback = ''): string {

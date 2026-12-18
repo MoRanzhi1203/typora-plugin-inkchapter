@@ -25,7 +25,7 @@ import { computeHeadingNumbering } from './numbering-engine'
 import { resolveSemanticRoles } from './semantic-heading-resolver'
 import type {
   HeadingLevel,
-  HeadingStructureMode,
+  NumberingStart,
   PhysicalHeading,
   SemanticHeadingNumberState,
 } from './semantic-heading-types'
@@ -74,7 +74,7 @@ function clamp(n: number, min: number, max: number): number {
  */
 export function computeSemanticHeadingNumbers(
   headings: readonly PhysicalHeading[],
-  mode: HeadingStructureMode,
+  mode: NumberingStart,
   options: SemanticCounterOptions,
 ): SemanticHeadingNumberState[] {
   const { startAt, sourceRevision, overrideMap, counterPolicy = 'skip', physicalStartAt, physicalPathsByKey } = options
@@ -120,8 +120,8 @@ export function computeSemanticHeadingNumbers(
         structuralParentIdentity: role.structuralParentIdentity,
         structuralChapterIdentity: role.structuralChapterIdentity,
         structuralSectionIdentity: role.structuralSectionIdentity,
-        strictBoundaryIdentity: role.strictBoundaryIdentity,
-        strictBoundaryOrdinal: role.strictBoundaryOrdinal,
+        titleBoundaryIdentity: role.titleBoundaryIdentity,
+        titleBoundaryOrdinal: role.titleBoundaryOrdinal,
         ordinalByDepth: [],
         displayCountedPath: [],
         physicalPathByLevel: physicalPathsByKey?.get(role.stableIdentity) ?? [...currentPhysical],
@@ -180,8 +180,8 @@ export function computeSemanticHeadingNumbers(
       structuralParentIdentity: role.structuralParentIdentity,
       structuralChapterIdentity: role.structuralChapterIdentity,
       structuralSectionIdentity: role.structuralSectionIdentity,
-      strictBoundaryIdentity: role.strictBoundaryIdentity,
-      strictBoundaryOrdinal: role.strictBoundaryOrdinal,
+      titleBoundaryIdentity: role.titleBoundaryIdentity,
+      titleBoundaryOrdinal: role.titleBoundaryOrdinal,
       ordinalByDepth,
       displayCountedPath,
       physicalPathByLevel: physicalPathsByKey?.get(role.stableIdentity) ?? [...currentPhysical],
@@ -220,7 +220,7 @@ export function computeSemanticHeadingNumbers(
 export function computePhysicalHeadingPaths(
   headings: readonly PhysicalHeading[],
   settings: HeadingNumberingSettings,
-  mode: HeadingStructureMode,
+  mode: NumberingStart,
   overrideMap?: HeadingOverrideMap,
   counterPolicy: UnnumberedCounterPolicy = 'skip',
 ): Map<string, (number | null)[]> {
@@ -251,7 +251,7 @@ export function computePhysicalHeadingPaths(
       }
       if (isUnnumbered) path[level - 1] = null
 
-      if (mode === 'strict') {
+      if (mode === 'h2') {
         // Strict display suppresses a number entirely when an intermediate
         // component is missing; keep only the prefix before the first gap.
         for (let lv = 2; lv <= level; lv++) {
@@ -274,15 +274,15 @@ export function computePhysicalHeadingPaths(
 /** Physical level → whether it contributes to the visible heading number. */
 function physicalLevelVisibility(
   settings: HeadingNumberingSettings,
-  mode: HeadingStructureMode,
+  mode: NumberingStart,
 ): boolean[] {
   const visible: boolean[] = [false, false, false, false, false, false]
   for (let lv = 1; lv <= 6; lv++) {
     if (lv > settings.maxDepth) continue
-    if (mode === 'strict' && lv === 1) continue
-    if (mode === 'loose' && lv === 6 && !settings.s6Configured) continue
+    if (mode === 'h2' && lv === 1) continue
+    if (mode === 'h1' && lv === 6 && !settings.s6Configured) continue
     // Strict H2-H6 consume the shifted slot levels[1..5].
-    const slot = (mode === 'strict' ? lv - 1 : lv) as HeadingLevel
+    const slot = (mode === 'h2' ? lv - 1 : lv) as HeadingLevel
     if (slot < 1) continue
     visible[lv - 1] = settings.levels[slot]?.enabled !== false
   }
@@ -293,9 +293,9 @@ function physicalLevelVisibility(
  * R12: derive semantic start values from heading-numbering settings.
  *
  * Mapping decision (documented, deterministic):
- *   - strict: semantic depth D inherits physical level D+1 (chapter→H2,
+ *   - h2: semantic depth D inherits physical level D+1 (chapter→H2,
  *     section→H3, subsection→H4, ...).
- *   - loose:  semantic depth D inherits physical level D (chapter→H1,
+ *   - h1:  semantic depth D inherits physical level D (chapter→H1,
  *     section→H2, subsection→H3, ...).
  *
  * For heterogeneous loose roots (e.g. a Chapter expressed as H2), the semantic
@@ -305,11 +305,11 @@ function physicalLevelVisibility(
  */
 export function resolveSemanticStartAt(
   settings: HeadingNumberingSettings,
-  mode: HeadingStructureMode,
+  mode: NumberingStart,
 ): number[] {
   const startAt: number[] = []
   for (let depth = 1; depth <= 6; depth++) {
-    const physicalLevel = (mode === 'strict' ? Math.min(depth + 1, 6) : depth) as HeadingLevel
+    const physicalLevel = (mode === 'h2' ? Math.min(depth + 1, 6) : depth) as HeadingLevel
     startAt[depth - 1] = settings.levels[physicalLevel]?.startAt ?? 1
   }
   return startAt

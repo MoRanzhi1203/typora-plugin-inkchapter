@@ -83,8 +83,8 @@ runtime 域（插件自身部署完整性）**不会**进入用户 Drawer（见 
 
 ## 8. Settings / Persistence
 
-- 诊断本身无独立持久化设置；行为受标题编号有效设置、strict/loose 有效模式、caption 设置影响。
-- 有效模式必须取 `numberingService.getEffectiveHeadingMode()`（文档覆盖 ?? 全局），不得只读全局。
+- `ui.diagnosticsEnabled` 控制检测。关闭后撤回快照及警告，重新开启时检查当前文档。
+- `ui.requireTitle` 决定首行及唯一 H1 规则；`ui.elevateHeadingIssues` 决定跳级、空标题和潜在标题标记的严重度。编号服务只提供真实编号事实。
 
 ## 9. Dynamic Refresh / Event Model
 

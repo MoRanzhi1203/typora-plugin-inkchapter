@@ -30,8 +30,8 @@ export function fastHash(input: string): string {
  * Includes EVERY field that can change heading/object numbering semantics:
  *   stableIdentity, physicalLevel, effectiveDepth, semanticRole,
  *   ordinalByDepth, logicalOrdinal, chapterOrdinal, sectionOrdinal,
- *   structuralParent/Chapter/Section identity, strictBoundaryIdentity,
- *   strictBoundaryOrdinal, counted, countingReason.
+ *   structuralParent/Chapter/Section identity, titleBoundaryIdentity,
+ *   titleBoundaryOrdinal, counted, countingReason.
  * Excludes pure publication/provenance fields:
  *   snapshot revision, sourceRevision, timestamps, audit counters,
  *   DOM object identity, debug display strings (displayCountedPath).
@@ -48,11 +48,11 @@ export function computeHeadingSemanticFingerprint(snapshot: HeadingNumberingSnap
       `${s.ordinalByDepth.join(',')}|${s.logicalOrdinal ?? '-'}|` +
       `${s.chapterOrdinal ?? '-'}|${s.sectionOrdinal ?? '-'}|` +
       `${s.structuralParentIdentity ?? '-'}|${s.structuralChapterIdentity ?? '-'}|` +
-      `${s.structuralSectionIdentity ?? '-'}|${s.strictBoundaryIdentity ?? '-'}|` +
-      `${s.strictBoundaryOrdinal ?? '-'}|${s.counted ? 1 : 0}|${s.countingReason}`,
+      `${s.structuralSectionIdentity ?? '-'}|${s.titleBoundaryIdentity ?? '-'}|` +
+      `${s.titleBoundaryOrdinal ?? '-'}|${s.counted ? 1 : 0}|${s.countingReason}`,
     )
   }
-  return fastHash(`${snapshot.documentKey}|${snapshot.structureMode}|${parts.join(';')}`)
+  return fastHash(`${snapshot.documentKey}|${snapshot.numberingStart}|${parts.join(';')}`)
 }
 
 export interface ObjectStructureFingerprintEntry {

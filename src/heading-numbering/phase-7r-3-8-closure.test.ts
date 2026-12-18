@@ -33,11 +33,10 @@ function hd(key: string, level: 1 | 2 | 3 | 4 | 5 | 6, text = key): HeadingDescr
   return { key, level, text }
 }
 
-function settings(mode: 'strict' | 'loose' = 'strict'): HeadingNumberingSettings {
+function settings(mode: 'h2' | 'h1' = 'h2'): HeadingNumberingSettings {
   return {
     enabled: true,
-    headingStructureMode: mode,
-    showLevelOneNumber: mode === 'loose',
+    numberingStart: mode,
     preset: 'decimal-hierarchical',
     maxDepth: 6,
     levels: getPresetLevels('decimal-hierarchical'),
@@ -211,8 +210,8 @@ describe('LOG-BOUNDARY — boundary audit compression', () => {
     expect(auditEvents('STRICT-NUMBERING-BOUNDARY-SUMMARY')).toBe(1)
     expect(auditEvents('STRICT-NUMBERING-BOUNDARY')).toBe(0) // no failure → no detail
     const perf = getHeadingSemanticPerfCounters()
-    expect(perf.strictBoundarySummaryCount).toBe(1)
-    expect(perf.strictBoundaryDetailedRecordCount).toBe(0)
+    expect(perf.titleBoundarySummaryCount).toBe(1)
+    expect(perf.titleBoundaryDetailedRecordCount).toBe(0)
   })
 
   it('LOG-BOUNDARY-2: verbose mode → per-heading detailed records available', () => {
@@ -221,7 +220,7 @@ describe('LOG-BOUNDARY — boundary audit compression', () => {
     a.commit([hd('tA', 1), hd('c1', 2), hd('s1', 3)], settings())
     expect(auditEvents('STRICT-NUMBERING-BOUNDARY-SUMMARY')).toBe(1)
     expect(auditEvents('STRICT-NUMBERING-BOUNDARY')).toBeGreaterThan(0) // OPEN/CONTINUE detail
-    expect(getHeadingSemanticPerfCounters().strictBoundaryDetailedRecordCount).toBeGreaterThan(0)
+    expect(getHeadingSemanticPerfCounters().titleBoundaryDetailedRecordCount).toBeGreaterThan(0)
   })
 
   it('LOG-BOUNDARY-3: normal mode hard boundary failure → affected-heading forensic emitted', () => {
@@ -230,10 +229,10 @@ describe('LOG-BOUNDARY — boundary audit compression', () => {
     a.commit([hd('t', 1), hd('orphan-section', 3)], settings())
     const summary = auditCalls.find(c => c.event === 'STRICT-NUMBERING-BOUNDARY-SUMMARY')
     expect(summary).toBeDefined()
-    expect((summary!.payload as { invalidStrictParentCount: number }).invalidStrictParentCount).toBe(1)
+    expect((summary!.payload as { invalidTitleParentCount: number }).invalidTitleParentCount).toBe(1)
     expect((summary!.payload as { zeroFillSuppressedCount: number }).zeroFillSuppressedCount).toBe(1)
     // affected-heading failure record exists even in normal mode
-    const fail = auditCalls.find(c => c.event === 'STRICT-NUMBERING-BOUNDARY' && (c.payload as { decision: string }).decision === 'INVALID_STRICT_PARENT')
+    const fail = auditCalls.find(c => c.event === 'STRICT-NUMBERING-BOUNDARY' && (c.payload as { decision: string }).decision === 'INVALID_TITLE_PARENT')
     expect(fail).toBeDefined()
   })
 })

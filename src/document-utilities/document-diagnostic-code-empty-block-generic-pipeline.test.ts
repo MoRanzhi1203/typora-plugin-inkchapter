@@ -350,7 +350,7 @@ describe('TRAE rebase §13.2–13.6 — generic code-diagnostic pipeline', () =>
     const code = (name: string | null, language: string | null, ordinal: number) =>
       ({ name, language, element: document.createElement('pre'), targetIdentity: `block:code:${ordinal}` })
     const input = (markdown: string, codes: DocumentDiagnosticsInput['codes']): DocumentDiagnosticsInput => ({
-      documentKey: 'doc:abc', markdown, strictMode: false, vaultRoot: '/vault',
+      documentKey: 'doc:abc', markdown, elevateHeadingIssues: false, vaultRoot: '/vault',
       headings: [], figures: [], tables: [], codes, formulas: [], links: [],
       canonicalDuplicateIdentities: [], captionDuplicateNames: [],
     })
@@ -387,7 +387,7 @@ function fakeCtx(): DocumentUtilitiesContext {
       getActiveFilePath: () => '/vault/doc.md',
       getDocumentKey: () => 'doc:key',
       getMarkdown: () => '```\n```\n',
-      isStrictMode: () => true,
+      getHeadingChecks: () => ({ enabled: true, elevateHeadingIssues: true, requireTitle: true }),
       vaultRoot: '/vault',
       getCanonicalDuplicateIdentities: () => [],
       getCaptionDuplicateNames: () => [],

@@ -29,7 +29,7 @@ const CODE = 'EXCESSIVE_INTERNAL_BLANK_LINES'
 
 function inputOf(markdown: string): DocumentDiagnosticsInput {
   return {
-    documentKey: 'doc:key', markdown, strictMode: true, vaultRoot: '/vault',
+    documentKey: 'doc:key', markdown, elevateHeadingIssues: true, vaultRoot: '/vault',
     headings: [], figures: [], tables: [], codes: [], formulas: [], links: [],
     canonicalDuplicateIdentities: [], captionDuplicateNames: [], h1Facts: null,
   }
@@ -57,7 +57,7 @@ function fakeContext(markdown: string): DocumentUtilitiesContext {
       getActiveFilePath: () => '/vault/doc.md',
       getDocumentKey: () => 'doc:key',
       getMarkdown: () => markdown,
-      isStrictMode: () => true,
+      getHeadingChecks: () => ({ enabled: true, elevateHeadingIssues: true, requireTitle: true }),
       vaultRoot: '/vault',
       getCanonicalDuplicateIdentities: () => [],
       getCaptionDuplicateNames: () => [],

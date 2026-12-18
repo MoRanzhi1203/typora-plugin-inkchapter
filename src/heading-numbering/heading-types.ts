@@ -229,8 +229,8 @@ export interface HeadingLayoutSettings {
  * Per-structure-mode heading layout. Each of loose/strict owns an independent
  * physical H1-H6 layout. Never share a mutable object between modes.
  */
-export type HeadingLayoutsByMode = Record<
-  import('./heading-structure').HeadingStructureMode,
+export type HeadingLayoutsByStart = Record<
+  import('./heading-structure').NumberingStart,
   HeadingLayoutSettings
 >
 
@@ -252,18 +252,8 @@ export interface HeadingNumberingSettings {
    * migrate to `true`.
    */
   headingNumberingVisible?: boolean
-  /**
-   * Authoritative heading structure mode.
-   * strict: H1 as unique document title, not numbered; numbering starts at H2.
-   * loose:  H1 as normal heading, participates in numbering; unlimited H1 count.
-   */
-  headingStructureMode?: import('./heading-structure').HeadingStructureMode
-  /**
-   * @deprecated Legacy compatibility only.
-   * Runtime structure behavior is resolved from `headingStructureMode`.
-   * This field is preserved for backward compat with old configs and custom formats.
-   */
-  showLevelOneNumber: boolean
+  /** First numbered heading level. Independent of document checks and visibility. */
+  numberingStart?: import('./heading-structure').NumberingStart
   preset: HeadingNumberingPreset
   maxDepth: HeadingLevel
   /** Legacy fields kept for migration; not used in current format. */
@@ -276,27 +266,9 @@ export interface HeadingNumberingSettings {
   customDefinition?: Record<HeadingLevel, HeadingLevelStyle>
   /** Per-level heading layout (alignment + indent). Independent of numbering enabled state. */
   headingLayouts?: HeadingLayoutSettings
-  /**
-   * Per-structure-mode heading layout (physical H1-H6, no level shift).
-   * `loose` and `strict` each own an independent H1-H6 layout. Authoritative
-   * when present; `headingLayouts` is the legacy shared fallback (migration source).
-   */
-  headingLayoutsByMode?: HeadingLayoutsByMode
-  /**
-   * Whether the loose-mode H6 extension slot (S6) has been explicitly configured.
-   * When false, loose H6 keeps native/original formatting.
-   * When true, loose H6 uses S6 settings (stored in levels[6]).
-   * Always ignored in strict mode.
-   */
+  headingLayoutsByStart?: HeadingLayoutsByStart
+  /** Only H1-based numbering has a sixth style slot. */
   s6Configured?: boolean
-  /**
-   * Phase 7R.3.11.8B.9 — whether the global heading STRUCTURE policy was
-   * EXPLICITLY configured by the user (settings select / structure write
-   * authority / legacy migration). A fresh/default install stays unconfigured,
-   * so Document Diagnostics never enforces strict-H1 constraints without user
-   * intent. `headingStructureMode` is the legacy default seed, NOT a user choice.
-   */
-  headingStructureConfigured?: boolean
   /**
    * Identity of the format applied to this settings snapshot (global default or
    * document override). Persisted alongside the settings blob; informational —
@@ -625,8 +597,8 @@ export interface DocumentLayoutOverrides {
    * Per-structure-mode heading layout overrides (physical H1-H6, no level shift).
    * `headingLayouts` remains as the legacy shared fallback.
    */
-  headingLayoutsByMode?: Partial<
-    Record<import('./heading-structure').HeadingStructureMode, Partial<Record<string, HeadingLayoutConfig>>>
+  headingLayoutsByStart?: Partial<
+    Record<import('./heading-structure').NumberingStart, Partial<Record<string, HeadingLayoutConfig>>>
   >
   /** Per-level number-to-title spacing overrides. */
   numberTitleSpacing?: Partial<Record<HeadingLevel, NumberTitleSpacing>>

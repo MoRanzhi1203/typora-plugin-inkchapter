@@ -24,7 +24,7 @@ function input(links: DocumentDiagnosticsInput['links']): DocumentDiagnosticsInp
   return {
     documentKey: 'doc:a',
     markdown: '# H1\n\n![a](a.png)\n![a b](a%20b.png)\n![d1](dup.png)\n![d2](dup.png)\n![r](https://example.com/remote%20image.png)\n\n',
-    strictMode: true,
+    elevateHeadingIssues: true, requireTitle: true,
     vaultRoot: VAULT_ROOT,
     headings: [],
     figures: [],

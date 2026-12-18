@@ -19,7 +19,7 @@
  * The semantic layer NEVER parses DOM numbers, visible labels, or sidebar text.
  */
 
-export type HeadingStructureMode = 'strict' | 'loose'
+export type NumberingStart = 'h2' | 'h1'
 
 export type HeadingLevel = 1 | 2 | 3 | 4 | 5 | 6
 
@@ -64,9 +64,9 @@ export interface SemanticRoleAssignment {
    * itself carries its own identity). null in loose mode and before the
    * first H1. NEVER synthesized from visible heading text.
    */
-  strictBoundaryIdentity: string | null
+  titleBoundaryIdentity: string | null
   /** Diagnostic only — MUST NOT become a visible object-number component. */
-  strictBoundaryOrdinal: number | null
+  titleBoundaryOrdinal: number | null
 }
 
 /**
@@ -119,9 +119,9 @@ export interface SemanticHeadingNumberState {
    * In strict mode equals the nearest preceding H1 stableIdentity.
    * null in loose mode and before the first H1.
    */
-  strictBoundaryIdentity: string | null
+  titleBoundaryIdentity: string | null
   /** Diagnostic only — MUST NOT become a visible object-number component. */
-  strictBoundaryOrdinal: number | null
+  titleBoundaryOrdinal: number | null
   /** Whether this heading consumed a semantic sequence position. */
   counted: boolean
   /** Why the heading was counted / skipped (diagnostic only). */

@@ -30,8 +30,8 @@ export interface FormulaSemanticContext {
   chapterOrdinal: number | null
   sectionOrdinal: number | null
   // ── Phase 7R.3.7 boundary provenance (optional; loose default) ────────
-  mode?: 'strict' | 'loose'
-  strictBoundaryIdentity?: string | null
+  mode?: 'h2' | 'h1'
+  titleBoundaryIdentity?: string | null
   structuralChapterIdentity?: string | null
   structuralSectionIdentity?: string | null
   /**
@@ -57,7 +57,7 @@ export interface FormulaSemanticPlanEntry {
   rawNumber: string
   renderedNumber: string
   // ── Phase 7R.3.7 boundary provenance (consumed by projection signature) ─
-  strictBoundaryIdentity: string | null
+  titleBoundaryIdentity: string | null
   structuralChapterIdentity: string | null
   structuralSectionIdentity: string | null
 }
@@ -108,7 +108,7 @@ export function planFormulaSemanticNumbers(
         ordinal,
         rawNumber,
         renderedNumber: `(${rawNumber})`,
-        strictBoundaryIdentity: f.strictBoundaryIdentity ?? null,
+        titleBoundaryIdentity: f.titleBoundaryIdentity ?? null,
         structuralChapterIdentity: f.structuralChapterIdentity ?? null,
         structuralSectionIdentity: f.structuralSectionIdentity ?? null,
       }
@@ -140,22 +140,22 @@ export function planFormulaSemanticNumbers(
         ordinal,
         rawNumber,
         renderedNumber: `(${rawNumber})`,
-        strictBoundaryIdentity: f.strictBoundaryIdentity ?? null,
+        titleBoundaryIdentity: f.titleBoundaryIdentity ?? null,
         structuralChapterIdentity: f.structuralChapterIdentity ?? null,
         structuralSectionIdentity: f.structuralSectionIdentity ?? null,
       }
     }
 
     const scope = resolveCaptionScope(requestedScope, f.chapterOrdinal, f.sectionOrdinal)
-    const mode = f.mode ?? 'loose'
-    const strictBoundaryIdentity = f.strictBoundaryIdentity ?? null
+    const mode = f.mode ?? 'h1'
+    const titleBoundaryIdentity = f.titleBoundaryIdentity ?? null
     const structuralChapterIdentity = f.structuralChapterIdentity ?? null
     const structuralSectionIdentity = f.structuralSectionIdentity ?? null
     // Phase 7R.3.7: shared boundary-aware scope identity — two H1 boundaries
     // with the same visible ordinal produce DIFFERENT scope keys in strict mode.
     const scopeIdentity = buildObjectSemanticScopeIdentity({
       mode,
-      strictBoundaryIdentity,
+      titleBoundaryIdentity,
       effectiveScope: scope.effectiveScope,
       structuralChapterIdentity,
       structuralSectionIdentity,
@@ -182,7 +182,7 @@ export function planFormulaSemanticNumbers(
     emitRuntimeAudit('OBJECT-SEMANTIC-SCOPE-IDENTITY', {
       objectKind: 'formula',
       runtimeKey: `formula:${fi + 1}`,
-      strictBoundaryIdentity,
+      titleBoundaryIdentity,
       effectiveScope: scope.effectiveScope,
       structuralChapterIdentity,
       structuralSectionIdentity,
@@ -201,7 +201,7 @@ export function planFormulaSemanticNumbers(
       // Standard presets: wrapper owns parentheses. legacy-custom: the template
       // already contains the wrapper (e.g. ({chapter}.{section}.{n})) — no extra.
       renderedNumber: preset === 'legacy-custom' ? rawNumber : `(${rawNumber})`,
-      strictBoundaryIdentity,
+      titleBoundaryIdentity,
       structuralChapterIdentity,
       structuralSectionIdentity,
     }

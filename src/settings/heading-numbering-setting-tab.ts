@@ -32,15 +32,8 @@ import {
   clampMaxLevel,
   BUILT_IN_PRESET_IDS,
 } from '../heading-numbering/heading-types'
-import { resolveHeadingStructure, resolveStyleSlot, resolvePhysicalHeadingForStyleSlot, validateHeadingStructure } from '../heading-numbering/heading-structure'
-import type { HeadingStructureMode, StyleSlot } from '../heading-numbering/heading-structure'
-import {
-  computeHeadingDraftState,
-  deriveLegacyShowLevelOneNumber,
-  type DocumentHeadingScopeState,
-  type HeadingDraftState,
-  type HeadingDraftModel,
-} from '../heading-numbering/heading-structure-control-sync'
+import { resolveHeadingStructure, resolveStyleSlot, resolvePhysicalHeadingForStyleSlot } from '../heading-numbering/heading-structure'
+import type { NumberingStart, StyleSlot } from '../heading-numbering/heading-structure'
 import { emitRuntimeAudit } from '../core/forensic-log-sink'
 import type { HeadingNumberingService } from '../heading-numbering/heading-numbering-service'
 import type { NumberingPersistenceService } from '../heading-numbering/numbering-persistence-service'
@@ -176,8 +169,8 @@ interface OpenFormatMenuState {
   triggerElement: HTMLElement
 }
 
-function getLevelLabel(physicalLevel: number, mode: HeadingStructureMode): string {
-  if (physicalLevel === 1 && mode === 'strict') return 'H1 · 文档题目'
+function getLevelLabel(physicalLevel: number, mode: NumberingStart): string {
+  if (physicalLevel === 1 && mode === 'h2') return 'H1 · 文档题目'
   return `H${physicalLevel}`
 }
 
@@ -218,29 +211,8 @@ export class HeadingNumberingSettingTab extends SettingTab {
     return resolveHeadingStructure(s)
   }
 
-  /** Get H1 structure validation for the current document. */
-  private getStructureValidation(s: HeadingNumberingSettings): import('../heading-numbering/heading-structure').HeadingStructureValidation | null {
-    try {
-      const root = document.getElementById('write')
-      if (!root) return null
-      const h1Elements = root.querySelectorAll('h1')
-      const headings = Array.from(h1Elements).map(() => ({ level: 1 }))
-      // Also count H2-H6 for full heading set
-      for (let lv = 2; lv <= 6; lv++) {
-        const els = root.querySelectorAll(`h${lv}`)
-        headings.push(...Array.from(els).map(() => ({ level: lv })))
-      }
-      const structure = resolveHeadingStructure(s)
-      return validateHeadingStructure(headings, structure.mode)
-    } catch { return null }
-  }
-
-  // ── H1 sync ──────────────────────────────────────
-  private globalH1Toggle: HTMLInputElement | null = null
-  private syncingLevelOneUi = false
   private unsubSettings: (() => void) | null = null
   private unsubDocument: (() => void) | null = null
-  private unsubStrictFirstH1: (() => void) | null = null
 
   // ── Drag ─────────────────────────────────────────
   private dragState: DragState | null = null
@@ -259,16 +231,6 @@ export class HeadingNumberingSettingTab extends SettingTab {
   private headingScope: HeadingSettingsScope = 'document'
   private headingDraft: HeadingNumberingSettings | null = null
   private headingDraftOriginal: HeadingNumberingSettings | null = null
-  /**
-   * Phase 7R.3.11.8B.7 — draft scope selection for the CURRENT-document
-   * structure controls (inherit / strict / loose). null = no draft yet.
-   */
-  private headingDraftScopeMode: DocumentHeadingScopeState | null = null
-  /** Phase 7R.3.11.8B.7 — saved scope mode at draft init (lifecycle baseline). */
-  private headingDraftBaseMode: import('../heading-numbering/heading-structure').HeadingStructureMode | null = null
-  /** Phase 7R.3.11.8B.7 — draft lifecycle state (CLEAN/DIRTY/CONFLICTED). */
-  private headingDraftLifecycleState: HeadingDraftState = 'CLEAN'
-
   // ── Heading layout draft (independent of numbering draft) ──
   /** Current in-memory layout draft. null = no unsaved changes. */
   private headingLayoutDraft: HeadingLayoutDraft | null = null
@@ -421,12 +383,6 @@ export class HeadingNumberingSettingTab extends SettingTab {
         this.handleDocumentSwitch()
       })
     }
-    // Subscribe to STRICT-FIRST-H1 runtime state changes for auto-refresh
-    if (!this.unsubStrictFirstH1) {
-      this.unsubStrictFirstH1 = this.numberingService.onStrictFirstH1Changed(() => {
-        this.rerender()
-      })
-    }
     // Initialize draft state from persisted settings
     this.initRangeDraft()
     this.initCaptionDraft()
@@ -454,138 +410,18 @@ export class HeadingNumberingSettingTab extends SettingTab {
       this.unsubDocument()
       this.unsubDocument = null
     }
-    if (this.unsubStrictFirstH1) {
-      this.unsubStrictFirstH1()
-      this.unsubStrictFirstH1 = null
-    }
   }
 
-  // ── H1 visibility: unified entry point ───────────
-
-  /**
-   * Apply level-one numbering visibility change from any source.
-   * This is the single entry point for all H1 toggle operations.
-   */
-  private async applyLevelOneVisibility(
-    enabled: boolean,
-    source: 'global-toggle' | 'h1-panel' | 'command' | 'settings-load',
-  ): Promise<void> {
-    const s = this.headingSettings
-    if (s.showLevelOneNumber === enabled) return // no-op
-
-    // Cancel any active drag on H1 tags
-    this.cancelDrag('h1-visibility-changed')
-
-    // Persist via service (single write)
-    this.numberingService.setShowLevelOneNumber(enabled)
-
-    // Sync UI controls
-    this.syncLevelOneControls(enabled)
-
-    // Update preview and document
-    this.refreshUI()
-  }
-
-  /** Sync both checkboxes and UI state without triggering events. */
-  private syncLevelOneControls(enabled: boolean): void {
-    this.syncingLevelOneUi = true
-    try {
-      if (this.globalH1Toggle) {
-        this.globalH1Toggle.checked = enabled
-      }
-    } finally {
-      this.syncingLevelOneUi = false
-    }
-  }
-
-  /**
-   * Called when settings change externally (menu toggle, F1 command, etc.).
-   * Phase 7R.3.11.8B.7 — CLEAN/DIRTY/CONFLICTED lifecycle:
-   *   CLEAN           → auto-rebase the draft onto the new saved state
-   *   DIRTY + same    → CLEAN (external made the same change)
-   *   DIRTY + differs → CONFLICTED: keep the draft, show an explicit notice,
-   *                     NEVER silently overwrite the draft.
-   */
   private syncFromExternalChange(): void {
-    const effective = this.numberingService.getEffectiveSettings()
-    const savedMode = this.readCurrentSavedScopeMode()
-    const draftIntent = this.readDraftModeIntent()
-
+    const saved = this.headingScope === 'global' ? this.numberingService.getScopeStore().globalDefault
+      : this.numberingService.getEffectiveSettings()
     if (this.headingDraft) {
-      const model: HeadingDraftModel = {
-        scope: this.headingScope,
-        documentKey: this.numberingService.getDocumentKey(),
-        baseSavedModeAtInit: this.headingDraftBaseMode,
-        currentSavedMode: savedMode,
-        draftMode: draftIntent,
-      }
-      const nextState = computeHeadingDraftState(model)
-      if (nextState === 'CONFLICTED') {
-        // Keep the user's unsaved draft; mark CONFLICTED + notify (no overwrite).
-        if (this.headingDraftLifecycleState !== 'CONFLICTED') {
-          this.emitDraftLifecycle(this.headingDraftLifecycleState, 'CONFLICTED')
-          this.headingDraftLifecycleState = 'CONFLICTED'
-        }
-        this.feedback?.info('当前标题设置已被其它入口更新；你的未保存修改仍保留。')
-      } else {
-        // CLEAN / DIRTY-same → rebase the draft mode onto the newest saved state.
-        const nextScopeMode = this.headingScope === 'document' ? this.readSavedDocumentScopeState() : (savedMode as DocumentHeadingScopeState)
-        const prevState = this.headingDraftLifecycleState
-        this.headingDraftScopeMode = nextScopeMode
-        this.headingDraftBaseMode = savedMode
-        this.headingDraft.headingStructureMode = savedMode
-        this.headingDraft.showLevelOneNumber = deriveLegacyShowLevelOneNumber(savedMode)
-        this.headingDraft.enabled = effective.enabled
-        if (this.headingDraftLifecycleState !== 'CLEAN') {
-          this.emitDraftLifecycle(this.headingDraftLifecycleState, 'CLEAN')
-          this.headingDraftLifecycleState = 'CLEAN'
-        }
-        if (prevState !== 'CLEAN') this.rerender()
-      }
+      this.headingDraft.enabled = saved.enabled
+      this.headingDraft.headingNumberingVisible = saved.headingNumberingVisible
     }
     this.cancelDrag('settings-changed')
     this.onshow()
   }
-
-  /** Read the SAVED scope mode for the current view (document override or global). */
-  private readCurrentSavedScopeMode(): HeadingStructureMode {
-    if (this.headingScope === 'global') {
-      const gd = this.numberingService.getScopeStore().globalDefault
-      return gd.headingStructureMode ?? (gd.showLevelOneNumber ? 'loose' : 'strict')
-    }
-    const docKey = this.numberingService.getDocumentKey()
-    const override = docKey ? this.numberingService.getScopeStore().documentOverrides[docKey] : undefined
-    return override?.settings?.headingStructureMode ?? this.numberingService.getScopeStore().globalDefault.headingStructureMode
-      ?? (this.numberingService.getScopeStore().globalDefault.showLevelOneNumber ? 'loose' : 'strict')
-  }
-
-  /** Read the SAVED document scope state (inherit/strict/loose). */
-  private readSavedDocumentScopeState(): DocumentHeadingScopeState {
-    const docKey = this.numberingService.getDocumentKey()
-    const override = docKey ? this.numberingService.getScopeStore().documentOverrides[docKey] : undefined
-    return override?.settings?.headingStructureMode ?? 'inherit'
-  }
-
-  /** Read the user's UNSAVED mode intent from the draft scope selection / draft. */
-  private readDraftModeIntent(): HeadingStructureMode | null {
-    if (this.headingDraftScopeMode && this.headingDraftScopeMode !== 'inherit') {
-      return this.headingDraftScopeMode
-    }
-    return this.headingDraft?.headingStructureMode ?? null
-  }
-
-  /** Phase 7R.3.11.8B.7 — HEADING-STRUCTURE-DRAFT-LIFECYCLE audit (transitions only). */
-  private emitDraftLifecycle(from: HeadingDraftState, to: HeadingDraftState): void {
-    emitRuntimeAudit('HEADING-STRUCTURE-DRAFT-LIFECYCLE', {
-      documentKey: this.numberingService.getDocumentKey(),
-      scope: this.headingScope,
-      fromState: from,
-      toState: to,
-      draftMode: this.headingDraft?.headingStructureMode ?? null,
-      savedMode: this.readCurrentSavedScopeMode(),
-    })
-  }
-
   /**
    * Called when the active document changes (file switch).
    * Clears all document-specific state and re-renders for the new document.
@@ -598,9 +434,6 @@ export class HeadingNumberingSettingTab extends SettingTab {
     this.headingDraft = null
     this.headingDraftOriginal = null
     // Phase 8B7 — never carry the mode draft across documents.
-    this.headingDraftScopeMode = null
-    this.headingDraftBaseMode = null
-    this.headingDraftLifecycleState = 'CLEAN'
     this.formatDraft = null
     this.savedFormatBaseline = null
     this.selectedFormatId = null
@@ -945,14 +778,14 @@ export class HeadingNumberingSettingTab extends SettingTab {
       label.textContent = `H${lv} `
 
       // strict H1: document title, no number
-      if (!structure.showLevelOneNumber && lv === 1) {
+      if (!structure.includesH1 && lv === 1) {
         const token = el('span', 'inkchapter-preview-token', row)
         token.textContent = '文档题目示例'
         continue
       }
 
       // loose H6 unconfigured: native/original
-      if (structure.showLevelOneNumber && lv === 6 && !s.s6Configured) {
+      if (structure.includesH1 && lv === 6 && !s.s6Configured) {
         const token = el('span', 'inkchapter-preview-token', row)
         token.textContent = '未自定义'
         continue
@@ -1207,8 +1040,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
     this.savedFormatBaseline = { ...format }
     // Deep clone settings for the working draft
     const clonedSettings = deepCloneSettings({
-      enabled: format.settings.enabled,
-      showLevelOneNumber: format.settings.showLevelOneNumber,
+      ...this.headingSettings,
       preset: 'custom' as const,
       maxDepth: format.settings.maxDepth,
       levels: format.settings.levels,
@@ -1232,8 +1064,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
     const preset = presetKey as HeadingNumberingPreset
     const presetLevels = getPresetLevels(preset)
     const clonedSettings = deepCloneSettings({
-      enabled: true,
-      showLevelOneNumber: this.headingSettings.showLevelOneNumber,
+      ...this.headingSettings,
       preset: preset,
       maxDepth: 6,
       levels: presetLevels,
@@ -1260,7 +1091,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
       { type: 'built-in', presetId: this.selectedFormatId },
       this.headingDraft.levels,
     )
-    newFormat.settings.showLevelOneNumber = this.headingDraft.showLevelOneNumber
+    newFormat.settings.showLevelOneNumber = this.headingDraft.numberingStart === 'h1'
     newFormat.settings.enabled = this.headingDraft.enabled
     newFormat.settings.maxDepth = this.headingDraft.maxDepth
 
@@ -1477,7 +1308,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
       updatedAt: Date.now(),
       settings: {
         levels: this.headingDraft.levels,
-        showLevelOneNumber: this.headingDraft.showLevelOneNumber,
+        showLevelOneNumber: this.headingDraft.numberingStart === 'h1',
         enabled: this.headingDraft.enabled,
         maxDepth: this.headingDraft.maxDepth,
       },
@@ -1542,7 +1373,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
     const newFormat = copyFormat(this.formatDraft, newName.trim())
     newFormat.settings = {
       levels: this.headingDraft.levels,
-      showLevelOneNumber: this.headingDraft.showLevelOneNumber,
+      showLevelOneNumber: this.headingDraft.numberingStart === 'h1',
       enabled: this.headingDraft.enabled,
       maxDepth: this.headingDraft.maxDepth,
     }
@@ -1565,7 +1396,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
       { type: 'blank' },
       this.headingDraft.levels,
     )
-    newFormat.settings.showLevelOneNumber = this.headingDraft.showLevelOneNumber
+    newFormat.settings.showLevelOneNumber = this.headingDraft.numberingStart === 'h1'
     newFormat.settings.enabled = this.headingDraft.enabled
     newFormat.settings.maxDepth = this.headingDraft.maxDepth
 
@@ -1608,8 +1439,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
         this.formatDraft = { ...latest }
         this.savedFormatBaseline = { ...latest }
         const fmtSettings = deepCloneSettings({
-          enabled: latest.settings.enabled,
-          showLevelOneNumber: latest.settings.showLevelOneNumber,
+          ...this.headingSettings,
           preset: 'custom' as const,
           maxDepth: latest.settings.maxDepth,
           levels: latest.settings.levels,
@@ -1942,9 +1772,9 @@ export class HeadingNumberingSettingTab extends SettingTab {
       }
 
       // Gap: [无间距] [一个空格] — immutable updates on draft
-      // H1 gap is locked to 'none' in strict mode (H1 not numbered)
+      // H1 gap is locked to 'none' in H2 numbering (H1 not numbered)
       const gapGroup = el('div', 'inkchapter-layout-matrix-gap', row)
-      const h1GapLocked = lvNum === 1 && !resolveHeadingStructure(s).showLevelOneNumber
+      const h1GapLocked = lvNum === 1 && !resolveHeadingStructure(s).includesH1
       const effectiveGap = h1GapLocked ? 'none' : currentGap
       for (const opt of [{ v: 'none', lbl: '无间距' }, { v: 'space', lbl: '一个空格' }]) {
         const btn = el('button') as HTMLButtonElement
@@ -1984,8 +1814,8 @@ export class HeadingNumberingSettingTab extends SettingTab {
       const lvNum = parseInt(label.charAt(1), 10) as HeadingLevel
       const current = draft.headingLayouts[key] ?? this.defaultLayoutConfig()
       const rawGap = draft.numberTitleSpacing[lvNum] ?? 'space'
-      // H1 gap is locked to 'none' in strict mode (H1 not numbered)
-      const currentGap = (lvNum === 1 && !resolveHeadingStructure(s).showLevelOneNumber) ? 'none' : rawGap
+      // H1 gap is locked to 'none' in H2 numbering (H1 not numbered)
+      const currentGap = (lvNum === 1 && !resolveHeadingStructure(s).includesH1) ? 'none' : rawGap
       const hasIndent = current.firstLineIndentEm >= 2
       const numberLabel = previewLabels[lvNum] || ''
       const gapChar = currentGap === 'space' ? ' ' : ''
@@ -2039,17 +1869,17 @@ export class HeadingNumberingSettingTab extends SettingTab {
       if (!docKey || !this.headingLayoutDraft) return
 
       const d = this.headingLayoutDraft
-      const mode = resolveHeadingStructure(this.headingSettings).mode
+      const mode = resolveHeadingStructure(this.headingSettings).numberingStart
 
       // Preserve the OTHER mode's layout, update only the current mode.
       const existingByMode = this.numberingService.getScopeStore()
-        .documentOverrides[docKey]?.layoutOverrides?.headingLayoutsByMode
-      const headingLayoutsByMode = { ...(existingByMode ?? {}) } as Record<string, Record<string, import('../heading-numbering/heading-types').HeadingLayoutConfig>>
-      headingLayoutsByMode[mode] = { ...d.headingLayouts }
+        .documentOverrides[docKey]?.layoutOverrides?.headingLayoutsByStart
+      const headingLayoutsByStart = { ...(existingByMode ?? {}) } as Record<string, Record<string, import('../heading-numbering/heading-types').HeadingLayoutConfig>>
+      headingLayoutsByStart[mode] = { ...d.headingLayouts }
 
       // Build layoutOverrides from draft (per-mode physical H1-H6, no level shift)
       const layoutOverrides: import('../heading-numbering/heading-types').DocumentLayoutOverrides = {
-        headingLayoutsByMode: headingLayoutsByMode as import('../heading-numbering/heading-types').DocumentLayoutOverrides['headingLayoutsByMode'],
+        headingLayoutsByStart: headingLayoutsByStart as import('../heading-numbering/heading-types').DocumentLayoutOverrides['headingLayoutsByStart'],
         numberTitleSpacing: { ...d.numberTitleSpacing },
       }
 
@@ -2135,8 +1965,8 @@ export class HeadingNumberingSettingTab extends SettingTab {
       { label: '全部一个空格', action: () => {
         const newSpacing = { ...draft.numberTitleSpacing } as Record<import('../heading-numbering/heading-types').HeadingLevel, import('../heading-numbering/heading-types').NumberTitleSpacing>
         for (let lv = 1; lv <= 6; lv++) newSpacing[lv as import('../heading-numbering/heading-types').HeadingLevel] = 'space'
-        // Skip H1 in strict mode — H1 gap is locked to none
-        if (!resolveHeadingStructure(this.headingSettings).showLevelOneNumber) {
+        // Skip H1 in H2 numbering — H1 gap is locked to none
+        if (!resolveHeadingStructure(this.headingSettings).includesH1) {
           newSpacing[1 as import('../heading-numbering/heading-types').HeadingLevel] = 'none'
         }
         this.headingLayoutDraft = { headingLayouts: { ...draft.headingLayouts }, numberTitleSpacing: newSpacing }
@@ -2149,8 +1979,8 @@ export class HeadingNumberingSettingTab extends SettingTab {
           const baseGap = draft.numberTitleSpacing[al as HeadingLevel] ?? 'space'
           const newLayouts = { ...draft.headingLayouts }
           const newSpacing = { ...draft.numberTitleSpacing }
-          // When strict mode H1 is not numbered, H1 gap is locked to none — skip copying gap
-          const skipGap = al === 1 && !resolveHeadingStructure(this.headingSettings).showLevelOneNumber
+          // When H2 numbering H1 is not numbered, H1 gap is locked to none — skip copying gap
+          const skipGap = al === 1 && !resolveHeadingStructure(this.headingSettings).includesH1
           for (let lv = (al + 1) as HeadingLevel; lv <= 6; lv = (lv + 1) as HeadingLevel) {
             newLayouts[`h${lv}`] = { ...baseCfg }
             if (!skipGap) { newSpacing[lv] = baseGap }
@@ -2225,7 +2055,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
     title.textContent = '二、多级组合格式'
 
     // Get active multilevel format — use resolver for H1 visibility
-    const showL1 = resolveHeadingStructure(s).showLevelOneNumber
+    const showL1 = resolveHeadingStructure(s).includesH1
     const activeFmt = getActiveMultilevelFormatVariant(style, showL1, lv)
 
     // ── Format chips container ───────────────────
@@ -2335,7 +2165,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
     title.textContent = '一、多级组合格式'
 
     // Compute H1 visibility from resolver
-    const showL1 = resolveHeadingStructure(s).showLevelOneNumber
+    const showL1 = resolveHeadingStructure(s).includesH1
 
     // Reset selection when re-rendering
     if (!activeFmt.some(seg => seg.id === this.selectedSegmentId)) {
@@ -2409,7 +2239,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
         const refStyle = s.levels[refLv]
         const refTpl = refStyle?.levelTemplate
         const tplPreview = refTpl ? `${refTpl.prefix}${getSampleToken(refTpl.tokenStyle)}${refTpl.suffix}` : `H${refLv}`
-        const displayLv = resolvePhysicalHeadingForStyleSlot(resolveHeadingStructure(s).mode, refLv as StyleSlot) ?? refLv
+        const displayLv = resolvePhysicalHeadingForStyleSlot(resolveHeadingStructure(s).numberingStart, refLv as StyleSlot) ?? refLv
         opt.textContent = `[H${displayLv}: ${tplPreview}]`
         refSelect.appendChild(opt)
       }
@@ -2449,7 +2279,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
   ): void {
     const chip = el('div', 'inkchapter-format-chip', fmtEl)
     const tplPreview = `${seg.appearance.prefix}${getSampleToken(seg.appearance.tokenStyle)}${seg.appearance.suffix}`
-    const displayLevel = resolvePhysicalHeadingForStyleSlot(resolveHeadingStructure(s).mode, seg.level as StyleSlot) ?? seg.level
+    const displayLevel = resolvePhysicalHeadingForStyleSlot(resolveHeadingStructure(s).numberingStart, seg.level as StyleSlot) ?? seg.level
     chip.textContent = `[H${displayLevel}:${tplPreview}]`
     chip.setAttribute('data-format-index', String(idx))
     chip.setAttribute('data-segment-type', 'level-reference')
@@ -2553,7 +2383,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
     const refLvSpan = el('span', 'inkchapter-custom-col-label', refLvLabel)
     refLvSpan.textContent = '引用级别'
     const levelDisplay = el('span', undefined, refLvLabel)
-    const propertyDisplayLevel = resolvePhysicalHeadingForStyleSlot(resolveHeadingStructure(s).mode, selectedSeg.level as StyleSlot) ?? selectedSeg.level
+    const propertyDisplayLevel = resolvePhysicalHeadingForStyleSlot(resolveHeadingStructure(s).numberingStart, selectedSeg.level as StyleSlot) ?? selectedSeg.level
     levelDisplay.textContent = `H${propertyDisplayLevel}`
     levelDisplay.style.cssText = 'font-weight:600;'
 
@@ -2722,7 +2552,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
     // Enable toggle (skip for H1)
     if (lv > 1) {
       this.addCustomCheckbox(section, '启用本级编号', style.enabled, (checked) => {
-        if (lv === 6 && this.headingDraft) { const st2 = resolveHeadingStructure(this.headingDraft); if (st2.mode === 'loose') this.headingDraft.s6Configured = true }
+        if (lv === 6 && this.headingDraft) { const st2 = resolveHeadingStructure(this.headingDraft); if (st2.numberingStart === 'h1') this.headingDraft.s6Configured = true }
         this.numberingService.updateLevelStyle(lv, { enabled: checked })
         this.onshow()
       })
@@ -2926,7 +2756,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
     }
 
     const s = this.headingSettings
-    const showL1 = resolveHeadingStructure(s).showLevelOneNumber
+    const showL1 = resolveHeadingStructure(s).includesH1
     const before = [...getActiveMultilevelFormatVariant(style, showL1, lv)]
     const draggingIdx = ds.draggingIndex
     const targetIdx = ds.targetIndexAfterRemoval
@@ -3137,7 +2967,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
     for (const item of numbered) {
       const lv = item.level as HeadingLevel
 
-      if (!resolveHeadingStructure(s).showLevelOneNumber && lv === 1) {
+      if (!resolveHeadingStructure(s).includesH1 && lv === 1) {
         const row = el('div', 'inkchapter-preview-row', container)
         const label = el('span', 'inkchapter-preview-label', row)
         label.textContent = `H${lv} `
@@ -3335,26 +3165,19 @@ export class HeadingNumberingSettingTab extends SettingTab {
 
   /**
    * Resolve the style slot level for a physical heading level in the current mode.
-   * In strict mode: H2→1 (S1), H3→2 (S2), etc.
-   * In loose mode:  physical = slot (no change).
+   * In H2 numbering: H2→1 (S1), H3→2 (S2), etc.
+   * In H1 numbering:  physical = slot (no change).
    * Returns null for strict H1 (document title, no slot).
    */
   private resolveSlotLevel(physicalLevel: HeadingLevel): HeadingLevel | null {
     const structure = resolveHeadingStructure(this.headingSettings)
-    return resolveStyleSlot(structure.mode, physicalLevel) as HeadingLevel | null
+    return resolveStyleSlot(structure.numberingStart, physicalLevel) as HeadingLevel | null
   }
 
   private ensureDraft(): void {
     if (this.headingDraft) return
     this.headingDraftOriginal = this.numberingService.getEffectiveSettings()
     this.headingDraft = deepCloneSettings(this.headingDraftOriginal)
-    // Phase 8B7 — init the mode draft baseline + scope selection on first edit.
-    if (this.headingDraftBaseMode == null) {
-      this.headingDraftBaseMode = this.readCurrentSavedScopeMode()
-    }
-    if (this.headingScope === 'document' && this.headingDraftScopeMode == null) {
-      this.headingDraftScopeMode = this.readSavedDocumentScopeState()
-    }
   }
 
   // ── Layout draft (independent of numbering draft) ──
@@ -3388,11 +3211,11 @@ export class HeadingNumberingSettingTab extends SettingTab {
     const docOverride = docKey ? store.documentOverrides[docKey] : undefined
     const lo = docOverride?.layoutOverrides
     const s = this.headingSettings
-    const mode = resolveHeadingStructure(s).mode
+    const mode = resolveHeadingStructure(s).numberingStart
 
     // Apply persisted heading layouts — per-mode physical H1-H6 (no level shift).
-    // Prefer headingLayoutsByMode[mode]; fall back to legacy shared headingLayouts.
-    const modeLayouts = lo?.headingLayoutsByMode?.[mode] ?? lo?.headingLayouts
+    // Prefer headingLayoutsByStart[mode]; fall back to legacy shared headingLayouts.
+    const modeLayouts = lo?.headingLayoutsByStart?.[mode] ?? lo?.headingLayouts
     if (modeLayouts) {
       for (const [key, config] of Object.entries(modeLayouts)) {
         if (config && /^h[1-6]$/.test(key)) {
@@ -3411,8 +3234,8 @@ export class HeadingNumberingSettingTab extends SettingTab {
       }
     }
 
-    // Normalize: in strict mode H1 gap must be locked to none
-    if (!resolveHeadingStructure(s).showLevelOneNumber) {
+    // Normalize: in H2 numbering H1 gap must be locked to none
+    if (!resolveHeadingStructure(s).includesH1) {
       const h1Lv = 1 as import('../heading-numbering/heading-types').HeadingLevel
       draft.numberTitleSpacing[h1Lv] = 'none'
     }
@@ -3447,7 +3270,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
     const slotLv = this.resolveSlotLevel(lv)
     if (slotLv === null) return // strict H1: no slot
     // First edit of loose H6 triggers S6 configured
-    if (lv === 6 && resolveHeadingStructure(s).mode === 'loose') {
+    if (lv === 6 && resolveHeadingStructure(s).numberingStart === 'h1') {
       s.s6Configured = true
     }
     const currentStyle = s.levels[slotLv]
@@ -3487,7 +3310,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
     const slotLv = this.resolveSlotLevel(lv)
     if (slotLv === null) return // strict H1: no slot
     // First edit of loose H6 triggers S6 configured
-    if (lv === 6 && resolveHeadingStructure(s).mode === 'loose') {
+    if (lv === 6 && resolveHeadingStructure(s).numberingStart === 'h1') {
       s.s6Configured = true
     }
     const currentStyle = s.levels[slotLv]
@@ -3515,7 +3338,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
     const slotLv = this.resolveSlotLevel(lv)
     if (slotLv === null) return // strict H1: no slot
     // First edit of loose H6 triggers S6 configured
-    if (lv === 6 && resolveHeadingStructure(s).mode === 'loose') {
+    if (lv === 6 && resolveHeadingStructure(s).numberingStart === 'h1') {
       s.s6Configured = true
     }
     const currentStyle = s.levels[slotLv]
@@ -3639,10 +3462,6 @@ export class HeadingNumberingSettingTab extends SettingTab {
       const newSettings = this.numberingService.getEffectiveSettings()
       this.headingDraft = deepCloneSettings(newSettings)
       this.headingDraftOriginal = deepCloneSettings(newSettings)
-      // Phase 8B7 — re-init the mode draft for the CURRENT-document scope.
-      this.headingDraftScopeMode = this.readSavedDocumentScopeState()
-      this.headingDraftBaseMode = this.readCurrentSavedScopeMode()
-      this.headingDraftLifecycleState = 'CLEAN'
       this.rerender()
     }
 
@@ -3655,10 +3474,6 @@ export class HeadingNumberingSettingTab extends SettingTab {
       const newSettings = this.numberingService.getScopeStore().globalDefault
       this.headingDraft = deepCloneSettings(newSettings)
       this.headingDraftOriginal = deepCloneSettings(newSettings)
-      // Phase 8B7 — global view has no inherit; the mode draft mirrors global.
-      this.headingDraftScopeMode = null
-      this.headingDraftBaseMode = this.readCurrentSavedScopeMode()
-      this.headingDraftLifecycleState = 'CLEAN'
       this.rerender()
     }
 
@@ -3735,141 +3550,19 @@ export class HeadingNumberingSettingTab extends SettingTab {
     visibleLabel.appendChild(visibleCb)
     visibleLabel.appendChild(document.createTextNode(' 显示标题编号'))
 
-    // ── Heading structure mode ──
-    // Phase 7R.3.11.8B.7 — CURRENT-document scope is THREE-state
-    // (继承全局默认 / 严格模式 / 宽松模式); the GLOBAL scope is two-state.
-    const structure = this.resolveStructureFromDraft(s)
-    const isDocumentScope = this.headingScope === 'document'
-    // The DRAFT scope selection wins for the active button; otherwise the
-    // SAVED scope state is shown.
-    const draftScope = this.headingDraftScopeMode ?? (isDocumentScope ? this.readSavedDocumentScopeState() : null)
-    const activeScopeMode: DocumentHeadingScopeState = isDocumentScope
-      ? (draftScope ?? 'inherit')
-      : (structure.mode === 'strict' ? 'strict' : 'loose')
-
-    const structureRow = el('div', '', checksRow.parentElement ?? checksRow)
-    structureRow.style.cssText = 'margin-top:10px;'
-    const structureLabel = el('span', '', structureRow)
-    structureLabel.textContent = '标题结构'
-    structureLabel.style.cssText = 'font-size:13px;font-weight:500;margin-right:8px;'
-
-    const structureControls = el('div', '', structureRow)
-    structureControls.style.cssText = 'display:flex;gap:4px;flex-wrap:wrap;'
-
-    // Phase 8B7 — set the draft scope selection + mode intent (single draft path).
-    const setDraftScopeMode = (next: DocumentHeadingScopeState): void => {
+    const label = el('label', '', body)
+    label.textContent = '编号起始层级 '
+    const start = document.createElement('select')
+    start.add(new Option('从 H2 开始', 'h2'))
+    start.add(new Option('从 H1 开始', 'h1'))
+    start.value = s.numberingStart ?? 'h2'
+    start.onchange = () => {
       this.ensureDraft()
-      if (this.headingDraftLifecycleState === 'CLEAN' && this.headingDraftScopeMode !== next) {
-        this.emitDraftLifecycle('CLEAN', 'DIRTY')
-        this.headingDraftLifecycleState = 'DIRTY'
-      }
-      this.headingDraftScopeMode = next
-      if (next === 'strict') {
-        this.headingDraft!.headingStructureMode = 'strict'
-        this.headingDraft!.showLevelOneNumber = false
-        if (this.expandedLevel === 1) this.expandedLevel = 2
-      } else if (next === 'loose') {
-        this.headingDraft!.headingStructureMode = 'loose'
-        this.headingDraft!.showLevelOneNumber = true
-      }
+      this.headingDraft!.numberingStart = start.value === 'h1' ? 'h1' : 'h2'
+      if (start.value === 'h2' && this.expandedLevel === 1) this.expandedLevel = 2
       this.rerender()
     }
-
-    if (isDocumentScope) {
-      const inheritBtn = el('button', 'inkchapter-range-doc-seg-btn', structureControls) as HTMLButtonElement
-      inheritBtn.textContent = '继承全局默认'
-      inheritBtn.title = '当前文档跟随全局默认；清除文档覆盖'
-      if (activeScopeMode === 'inherit') inheritBtn.classList.add('inkchapter-range-doc-seg-btn--active')
-      inheritBtn.onclick = () => { if (activeScopeMode === 'inherit') return; setDraftScopeMode('inherit') }
-    }
-
-    const strictBtn = el('button', 'inkchapter-range-doc-seg-btn', structureControls) as HTMLButtonElement
-    strictBtn.textContent = '严格模式'
-    strictBtn.title = 'H1 作为唯一文档题目，不参与编号；正文编号从 H2 开始'
-    if (activeScopeMode === 'strict') strictBtn.classList.add('inkchapter-range-doc-seg-btn--active')
-    strictBtn.onclick = () => { if (activeScopeMode === 'strict') return; setDraftScopeMode('strict') }
-
-    const looseBtn = el('button', 'inkchapter-range-doc-seg-btn', structureControls) as HTMLButtonElement
-    looseBtn.textContent = '宽松模式'
-    looseBtn.title = 'H1 作为普通一级标题参与编号；H1 数量不限'
-    if (activeScopeMode === 'loose') looseBtn.classList.add('inkchapter-range-doc-seg-btn--active')
-    looseBtn.onclick = () => { if (activeScopeMode === 'loose') return; setDraftScopeMode('loose') }
-
-    // Phase 8B7 — source summary: scope source + current effective mode.
-    const modeSourceRow = el('div', '', structureRow)
-    modeSourceRow.style.cssText = 'font-size:12px;color:var(--text-muted,#888);margin-top:6px;display:flex;flex-direction:column;gap:2px;'
-    const scopeSourceText = isDocumentScope
-      ? (activeScopeMode === 'inherit' ? '来源：继承全局默认' : `来源：当前文档覆盖（${activeScopeMode === 'strict' ? '严格' : '宽松'}）`)
-      : '来源：全局默认'
-    const modeSourceLine = el('span', '', modeSourceRow)
-    modeSourceLine.textContent = scopeSourceText
-    const modeEffectiveLine = el('span', '', modeSourceRow)
-    modeEffectiveLine.textContent = `当前有效：${structure.mode === 'strict' ? '严格模式' : '宽松模式'}`
-
-    // Phase 8B7 — CONFLICTED draft hint (never stale UI, never silent overwrite).
-    if (this.headingDraftLifecycleState === 'CONFLICTED') {
-      const conflictRow = el('div', '', structureRow)
-      conflictRow.style.cssText = 'margin-top:6px;font-size:12px;color:var(--color-orange,#e65100);'
-      conflictRow.textContent = '当前标题设置已被其它入口更新；你的未保存修改仍保留。'
-    }
-
-    // Mode description
-    const modeDesc = el('div', '', structureRow.parentElement ?? checksRow)
-    modeDesc.style.cssText = 'font-size:12px;color:var(--text-muted,#888);margin-top:4px;'
-    modeDesc.textContent = structure.mode === 'strict'
-      ? '严格模式：H1 作为唯一文档题目，不参与编号；正文编号从 H2 开始。'
-      : '宽松模式：H1 作为普通一级标题参与编号；H1 数量不限。'
-
-    // ── Structure validation status (strict only) ──
-    if (structure.mode === 'strict') {
-      const docKey = this.numberingService.getDocumentKey()
-      if (docKey) {
-        try {
-          const validation = this.getStructureValidation(s)
-          if (validation) {
-            const statusRow = el('div', '', structureRow.parentElement ?? structureRow)
-            statusRow.style.cssText = 'margin-top:6px;font-size:12px;'
-            if (validation.state === 'valid') {
-              statusRow.style.color = 'var(--color-green,#2e7d32)'
-              statusRow.textContent = `✓ 当前结构：正常 · 检测到 ${validation.h1Count} 个 H1`
-            } else if (validation.state === 'missing-title') {
-              statusRow.style.color = 'var(--color-orange,#e65100)'
-              statusRow.textContent = '⚠ 当前结构：缺少文档题目 — 严格模式要求文档包含一个 H1'
-            } else {
-              statusRow.style.color = 'var(--color-orange,#e65100)'
-              statusRow.textContent = `⚠ 当前结构：检测到 ${validation.h1Count} 个 H1 — 严格模式要求仅保留一个 H1`
-            }
-          }
-
-          // ── STRICT-FIRST-H1 top-line: read runtime cached state (UI is a consumer) ──
-          const topline = this.numberingService.getStrictFirstH1ToplineResult?.()
-          const firstH1 = topline?.result ?? null
-          const validationSource = topline?.source ?? 'UI_FALLBACK'
-
-          if (firstH1 && !firstH1.passed) {
-            const firstH1Row = el('div', '', structureRow.parentElement ?? structureRow)
-            firstH1Row.style.cssText = 'margin-top:4px;font-size:12px;color:var(--color-red,#c62828);white-space:pre-line;'
-            firstH1Row.textContent = firstH1.message
-          }
-
-          if (validationSource === 'UI_FALLBACK' && firstH1) {
-            emitRuntimeAudit('STRICT-DOCUMENT-VALIDATION-TRIGGER', {
-              documentKey: docKey,
-              mode: 'strict',
-              trigger: 'UI_FALLBACK',
-              previousDecision: 'NONE',
-              nextDecision: firstH1.decision,
-              documentStartState: firstH1.documentStartState,
-              firstLineRaw: firstH1.firstLineRaw ?? null,
-              firstBlockType: firstH1.firstBlockType ?? null,
-              firstHeadingLevel: firstH1.firstHeadingLevel ?? null,
-              decision: firstH1.decision === 'SKIP' ? 'SKIP' : 'RUN',
-              reason: firstH1.reason,
-            })
-          }
-        } catch { /* validation best-effort */ }
-      }
-    }
+    label.appendChild(start)
   }
 
   // ── Unified format library grid ──────────────────
@@ -5076,22 +4769,22 @@ export class HeadingNumberingSettingTab extends SettingTab {
     if (!style) return
 
     const structureResolved = resolveHeadingStructure(s)
-    const isH1Disabled = physicalLevel === 1 && !structureResolved.showLevelOneNumber
+    const isH1Disabled = physicalLevel === 1 && !structureResolved.includesH1
 
     // ── S6: loose H6 configured state ──
-    const isLooseH6 = structureResolved.showLevelOneNumber && physicalLevel === 6
-    const s6Configured = isLooseH6 && s.s6Configured
+    const isSixthSlot = structureResolved.includesH1 && physicalLevel === 6
+    const s6Configured = isSixthSlot && s.s6Configured
 
     // Dual-column: editor sections + preview
     const dualCol = el('div', 'inkchapter-editor-dual-col', body)
     const editorCol = el('div', 'inkchapter-editor-main', dualCol)
 
     // ── S6 unconfigured: show placeholder ──
-    if (isLooseH6 && !s6Configured) {
+    if (isSixthSlot && !s6Configured) {
       const s6Notice = el('div', 'inkchapter-s6-notice', editorCol)
       s6Notice.style.cssText = 'padding:24px;text-align:center;border:1px dashed #ccc;border-radius:8px;margin:8px 0;'
       const s6Title = el('div', '', s6Notice)
-      s6Title.textContent = 'H6 · 宽松模式'
+      s6Title.textContent = 'H6 · 从 H1 开始'
       s6Title.style.cssText = 'font-weight:600;font-size:14px;margin-bottom:8px;'
       const s6Desc = el('div', '', s6Notice)
       s6Desc.textContent = '当前使用 Typora 原始 H6 样式，未启用墨章自定义格式'
@@ -5115,7 +4808,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
     }
 
     // ── S6 configured: show restore control ──
-    if (isLooseH6 && s6Configured) {
+    if (isSixthSlot && s6Configured) {
       const s6Bar = el('div', '', editorCol)
       s6Bar.style.cssText = 'display:flex;align-items:center;justify-content:space-between;padding:6px 10px;background:#f0f7ff;border-radius:6px;border:1px solid #b3d8ff;margin-bottom:8px;font-size:13px;'
       const s6Label = el('span', '', s6Bar)
@@ -5198,7 +4891,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
     const currentGap = draft.numberTitleSpacing[lvNum] ?? 'space'
     const hasIndent = current.firstLineIndentEm >= 2
     const isCenterOrRight = current.textAlign === 'center' || current.textAlign === 'right'
-    const h1GapLocked = lvNum === 1 && !resolveHeadingStructure(s).showLevelOneNumber
+    const h1GapLocked = lvNum === 1 && !resolveHeadingStructure(s).includesH1
     const effectiveGap = h1GapLocked ? 'none' : currentGap
 
     const grid = el('div', 'inkchapter-layout-config-grid', section)
@@ -5321,12 +5014,12 @@ export class HeadingNumberingSettingTab extends SettingTab {
   ): void {
     const tabs = el('div', 'inkchapter-level-tabs', container)
     const structure = resolveHeadingStructure(s)
-    const h1Visible = structure.showLevelOneNumber
+    const h1Visible = structure.includesH1
     const effectiveMax = this.numberingService.getEffectiveMaxLevel()
 
     for (const lv of HEADING_LEVELS) {
       const tab = el('div', 'inkchapter-level-tab', tabs)
-      tab.textContent = getLevelLabel(lv, structure.mode)
+      tab.textContent = getLevelLabel(lv, structure.numberingStart)
       tab.setAttribute('tabindex', '0')
 
       if (this.expandedLevel === lv) {
@@ -5430,7 +5123,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
           // Allow re-adding current level ref if it was removed
           if (activeFmt.some(s => s.type === 'level-reference' && s.level === refLv)) continue
           const opt = document.createElement('option'); opt.value = String(refLv);
-          const displayLv = resolvePhysicalHeadingForStyleSlot(resolveHeadingStructure(s).mode, refLv as StyleSlot) ?? refLv
+          const displayLv = resolvePhysicalHeadingForStyleSlot(resolveHeadingStructure(s).numberingStart, refLv as StyleSlot) ?? refLv
           opt.textContent = `H${displayLv}`
           refSelect.appendChild(opt)
         }
@@ -5517,7 +5210,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
     // Reference level display
     this.addLabelFormRow(form, '引用级别', () => {
       const span = document.createElement('span')
-      const labelDisplayLevel = resolvePhysicalHeadingForStyleSlot(resolveHeadingStructure(s).mode, selectedSeg.level as StyleSlot) ?? selectedSeg.level
+      const labelDisplayLevel = resolvePhysicalHeadingForStyleSlot(resolveHeadingStructure(s).numberingStart, selectedSeg.level as StyleSlot) ?? selectedSeg.level
       span.textContent = `H${labelDisplayLevel}`; span.style.cssText = 'font-weight:600;'
       return span
     })
@@ -5581,7 +5274,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
     s: HeadingNumberingSettings,
     readonly = false,
   ): void {
-    const isH1Disabled = lv === 1 && !resolveHeadingStructure(s).showLevelOneNumber
+    const isH1Disabled = lv === 1 && !resolveHeadingStructure(s).includesH1
 
     // Compact grid form
     const form = el('div', 'inkchapter-behavior-form', container)
@@ -5593,7 +5286,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
       const cb = document.createElement('input')
       cb.type = 'checkbox'; cb.checked = style.enabled
       if (readonly) cb.disabled = true
-      cb.onchange = () => { if (readonly) return; if (lv === 6 && this.headingDraft) { const st = resolveHeadingStructure(this.headingDraft); if (st.mode === 'loose') this.headingDraft.s6Configured = true } this.numberingService.updateLevelStyle(lv, { enabled: cb.checked }); this.onshow() }
+      cb.onchange = () => { if (readonly) return; if (lv === 6 && this.headingDraft) { const st = resolveHeadingStructure(this.headingDraft); if (st.numberingStart === 'h1') this.headingDraft.s6Configured = true } this.numberingService.updateLevelStyle(lv, { enabled: cb.checked }); this.onshow() }
       cbRow.appendChild(cb)
       const cbLabel = document.createElement('span'); cbLabel.textContent = '启用本级编号'; cbLabel.style.cssText = 'font-size:13px;'
       cbRow.appendChild(cbLabel)
@@ -6407,8 +6100,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
         if (this.formatDraft && this.savedFormatBaseline) {
           this.formatDraft = { ...this.savedFormatBaseline }
           const fmtSettings = deepCloneSettings({
-            enabled: this.savedFormatBaseline.settings.enabled,
-            showLevelOneNumber: this.savedFormatBaseline.settings.showLevelOneNumber,
+            ...this.headingSettings,
             preset: 'custom' as const,
             maxDepth: this.savedFormatBaseline.settings.maxDepth,
             levels: this.savedFormatBaseline.settings.levels,
@@ -6422,13 +6114,6 @@ export class HeadingNumberingSettingTab extends SettingTab {
           this.headingDraft = null
           this.headingDraftOriginal = null
         }
-        // Phase 8B7 — cancel also resets the mode draft lifecycle to CLEAN.
-        if (this.headingDraftLifecycleState !== 'CLEAN') {
-          this.emitDraftLifecycle(this.headingDraftLifecycleState, 'CLEAN')
-          this.headingDraftLifecycleState = 'CLEAN'
-        }
-        this.headingDraftScopeMode = null
-        this.headingDraftBaseMode = null
         cancelled = true
       }
       if (this.headingLayoutDraft && this.savedLayoutDraft) {
@@ -6463,37 +6148,28 @@ export class HeadingNumberingSettingTab extends SettingTab {
       if (this.selectedFormatId && this.selectedFormatType === 'custom' && this.formatDraft && this.headingDraft) {
         this.saveFormatDraft(true) // suppressToast — we'll show one summary toast
       }
-      // Save numbering scope draft if any (skip for system format viewing)
-      if (this.headingDraft && this.selectedFormatType !== 'built-in') {
+      // Previewing a built-in style must not replace the applied format.
+      if (this.headingDraft && numberingDirty) {
         const scope = this.headingScope
         const key = scope === 'document' ? (docKey ?? null) : null
-        // Phase 8B7 — document-scope 'inherit' clears the override through the
-        // SINGLE write authority; strict/loose writes the draft via the scoped
-        // save. Either way the draft lifecycle returns to CLEAN.
-        if (scope === 'document' && key && this.headingDraftScopeMode === 'inherit') {
-          this.numberingService.clearDocumentHeadingStructureOverride({ documentKey: key, source: 'SETTINGS_CURRENT_DOCUMENT' })
-        } else {
-          this.numberingService.saveHeadingNumberingScoped(scope, key, deepCloneSettings(this.headingDraft))
-        }
-        if (this.headingDraftLifecycleState !== 'CLEAN') {
-          this.emitDraftLifecycle(this.headingDraftLifecycleState, 'CLEAN')
-        }
-        this.headingDraftLifecycleState = 'CLEAN'
+        const { enabled, headingNumberingVisible, numberingStart } = this.headingDraft
+        const saved = scope === 'global' ? this.numberingService.getScopeStore().globalDefault : this.numberingService.getEffectiveSettings()
+        const draft = this.selectedFormatType === 'built-in'
+          ? { ...saved, enabled, headingNumberingVisible, numberingStart } : this.headingDraft
+        this.numberingService.saveHeadingNumberingScoped(scope, key, deepCloneSettings(draft))
         this.headingDraft = null
         this.headingDraftOriginal = null
-        this.headingDraftScopeMode = null
-        this.headingDraftBaseMode = null
       }
       // Save layout draft if dirty
       if (this.headingLayoutDraft && docKey && this.hasLayoutDirty()) {
         const d = this.headingLayoutDraft
-        const mode = resolveHeadingStructure(this.headingSettings).mode
+        const mode = resolveHeadingStructure(this.headingSettings).numberingStart
         const existingByMode = this.numberingService.getScopeStore()
-          .documentOverrides[docKey]?.layoutOverrides?.headingLayoutsByMode
-        const headingLayoutsByMode = { ...(existingByMode ?? {}) } as Record<string, Record<string, import('../heading-numbering/heading-types').HeadingLayoutConfig>>
-        headingLayoutsByMode[mode] = { ...d.headingLayouts }
+          .documentOverrides[docKey]?.layoutOverrides?.headingLayoutsByStart
+        const headingLayoutsByStart = { ...(existingByMode ?? {}) } as Record<string, Record<string, import('../heading-numbering/heading-types').HeadingLayoutConfig>>
+        headingLayoutsByStart[mode] = { ...d.headingLayouts }
         const layoutOverrides: import('../heading-numbering/heading-types').DocumentLayoutOverrides = {
-          headingLayoutsByMode: headingLayoutsByMode as import('../heading-numbering/heading-types').DocumentLayoutOverrides['headingLayoutsByMode'],
+          headingLayoutsByStart: headingLayoutsByStart as import('../heading-numbering/heading-types').DocumentLayoutOverrides['headingLayoutsByStart'],
           numberTitleSpacing: { ...d.numberTitleSpacing },
         }
         this.numberingService.saveLayoutOverridesFromDraft(docKey, layoutOverrides)

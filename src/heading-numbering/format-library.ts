@@ -298,7 +298,7 @@ export function migrateOldCustom(
         basedOn: { type: 'blank' },
         settings: {
           levels: deepCloneLevels(oldSettings.customDefinition),
-          showLevelOneNumber: oldSettings.showLevelOneNumber ?? false,
+          showLevelOneNumber: oldSettings.numberingStart === 'h1',
           enabled: oldSettings.enabled ?? true,
           maxDepth: oldSettings.maxDepth ?? 6,
         },

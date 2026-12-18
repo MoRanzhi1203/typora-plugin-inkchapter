@@ -34,8 +34,8 @@ function makeSemanticState(identity: string, physicalLevel: number): SemanticHea
     logicalOrdinal: null,
     chapterOrdinal: null,
     sectionOrdinal: null,
-    strictBoundaryIdentity: null,
-    strictBoundaryOrdinal: null,
+    titleBoundaryIdentity: null,
+    titleBoundaryOrdinal: null,
     counted: false,
     countingReason: 'test',
     sourceRevision: 1,
@@ -67,7 +67,7 @@ function input(partial: Partial<DocumentDiagnosticsInput> = {}): DocumentDiagnos
   return {
     documentKey: 'doc:a',
     markdown: '# H1\n\n',
-    strictMode: true,
+    elevateHeadingIssues: true, requireTitle: true,
     vaultRoot: '/vault',
     headings: [],
     figures: [],
@@ -184,13 +184,13 @@ describe('H1-BRIDGE production bridge', () => {
     const facts = h1FactsFromFrame(frame)
     const strictR = computeDocumentDiagnostics(input({ h1Facts: facts }))
     expect(strictR.diagnostics.some(d => d.code.startsWith('STRICT_SINGLE_H1_'))).toBe(false)
-    const looseR = computeDocumentDiagnostics(input({ strictMode: false, h1Facts: facts }))
+    const looseR = computeDocumentDiagnostics(input({ elevateHeadingIssues: false, requireTitle: false, h1Facts: facts }))
     expect(looseR.diagnostics.some(d => d.code.startsWith('STRICT_SINGLE_H1_'))).toBe(false)
   })
 
   it('H1-BRIDGE-9: loose [1,1,2] → no STRICT-SINGLE-H1 error (no popup source)', () => {
     const frame = makeFrame('doc:a', [makeEntry('h1-a', 1), makeEntry('h1-b', 1), makeEntry('h2', 2)])
-    const r = computeDocumentDiagnostics(input({ strictMode: false, h1Facts: h1FactsFromFrame(frame) }))
+    const r = computeDocumentDiagnostics(input({ elevateHeadingIssues: false, requireTitle: false, h1Facts: h1FactsFromFrame(frame) }))
     expect(r.diagnostics.some(d => d.code.startsWith('STRICT_SINGLE_H1_'))).toBe(false)
   })
 
@@ -240,7 +240,7 @@ function makeInvariantCtx(docKey = 'doc:a'): DocumentUtilitiesContext {
       getActiveFilePath: () => '/vault/doc.md',
       getDocumentKey: () => docKey,
       getMarkdown: () => '# H1\n\n',
-      isStrictMode: () => true,
+      getHeadingChecks: () => ({ enabled: true, elevateHeadingIssues: true, requireTitle: true }),
       vaultRoot: '/vault',
       getCanonicalDuplicateIdentities: () => [],
       getCaptionDuplicateNames: () => [],

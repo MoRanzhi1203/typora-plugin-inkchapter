@@ -63,7 +63,7 @@ function inputOf(
   return {
     documentKey: 'doc:v1',
     markdown,
-    strictMode: true,
+    elevateHeadingIssues: true, requireTitle: true,
     vaultRoot: '/vault',
     headings: facts,
     h1Facts: facts.filter(f => f.level === 1).map(f => ({ stableIdentity: f.stableIdentity, element: f.element, text: f.text })),
@@ -169,7 +169,7 @@ describe('V1 §10/§11/§24-C/D/E — a single heading with no body triggers the
   })
 
   it('§32 — the hint is mode-independent (loose mode still reports it)', () => {
-    expect(hintCount('# 标题\n', [{ level: 1, line: 0 }], { strictMode: false })).toBe(1)
+    expect(hintCount('# 标题\n', [{ level: 1, line: 0 }], { elevateHeadingIssues: false })).toBe(1)
   })
 })
 

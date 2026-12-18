@@ -9,8 +9,7 @@ import {
 function settings(preset: 'decimal-hierarchical' | 'chinese-chapter' = 'decimal-hierarchical'): HeadingNumberingSettings {
   return {
     enabled: true,
-    headingStructureMode: 'strict',
-    showLevelOneNumber: false,
+    numberingStart: 'h2',
     preset,
     maxDepth: 6,
     levels: getPresetLevels(preset),

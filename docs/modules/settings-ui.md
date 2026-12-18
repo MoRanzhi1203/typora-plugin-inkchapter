@@ -23,7 +23,7 @@
 ────────────────────────────────────────────
 schemePanel   = 作用域 + 启用标题编号 + 编号格式库 / 格式库管理
 headingPanel  = H1-H6 自定义格式编辑器 + 实时预览（Custom Editor）
-rulesPanel    = 标题有效级数 + 标题结构 + 正文排版等文档级规则
+rulesPanel    = 标题有效级数 + 编号起始层级 + 正文排版等文档级规则
 objectsPanel  = 图 / 表 / 代码 / 公式 Caption 设置
 ────────────────────────────────────────────
 当前作用域 …                      [取消更改] [保存并应用]      ← 单实例 sticky Bottom Action Bar
@@ -38,7 +38,7 @@ objectsPanel  = 图 / 表 / 代码 / 公式 Caption 设置
 - **activeWorkbenchTab 是纯 UI runtime state**：不持久化、不进 config / schema / document / global / local config；重新打开设置页默认回到 `scheme`；同一打开周期内 rerender 与 scope 切换均保持当前 tab。
 - **Tab 点击禁止 rerender**：只执行 `activateWorkbenchTab(tab)`——切换 panel 显隐 + active class + `aria-selected`（`role=tab/tablist/tabpanel`）；避免重复执行格式库初始化、重复 listener、输入草稿/预览重建、DOM churn、滚动跳动与闪烁。业务设置触发的原有 rerender 后，按 `activeWorkbenchTab` 恢复当前 panel；scope 切换保持 tab。
 - **全部既有 renderer 必须继续执行**（保留 DOM 构造与必要初始化/副作用）：`renderScopeCard` / `renderFormatLibraryCard` / `renderCustomEditorCard` / `renderAdvancedSettingsCard` / `renderCaptionCard`；用 `renderIntoWorkbenchPanel(panel, renderFn)` 差集捕获 renderer 新增的 container **直属 child** 移入对应 panel；禁止移动 body portal / menu layer / modal / tooltip / context menu 等非直属宿主节点。
-- **文档规则 Tab（Current Document）三态切换**：继承全局默认（INHERIT）/ 严格模式（STRICT）/ 宽松模式（LOOSE）——读取当前 effective mode、选择写入 **document scope（不写 global；恢复“继承”即清除文档覆盖）**；global 作用域仍为严格/宽松两态。以上仅移排、**不改语义**：保留既有 scope / config key / 默认值 / 继承逻辑。
+- 编号按当前文档或全局默认选择起始层级。启停、可见性和文档检测分别保存，格式库不写入检测策略。
 - **保存语义区分（仅记录不实现）**：“保存样式（preset/style）”“应用设置（作用到当前文档或全局默认）”“取消更改（丢弃未应用草稿）”语义不同、分属不同语境；正文保存语义重构属 Phase 2-D，本阶段只保留单实例 sticky bottom bar 与既有逻辑，不实现。
 
 ### 相关代码

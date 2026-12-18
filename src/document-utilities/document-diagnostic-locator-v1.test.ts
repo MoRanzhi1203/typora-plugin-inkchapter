@@ -229,7 +229,7 @@ function inputOf(markdown: string, opts: { missing?: (t: string) => boolean } = 
     isLocalFileMissing: d => missing(d),
   })
   return {
-    documentKey: 'doc:v1', markdown, strictMode: false, vaultRoot: 'D:/vault',
+    documentKey: 'doc:v1', markdown, elevateHeadingIssues: false, vaultRoot: 'D:/vault',
     headings: [], figures: [], figureSourceOccurrences, tables: [], codes: [], formulas: [],
     links, canonicalDuplicateIdentities: [], captionDuplicateNames: [],
   }
@@ -364,7 +364,7 @@ function makeHost(markdown: string): { h: DocumentUtilityOverlayHost; write: HTM
       getActiveFilePath: () => '/vault/doc.md',
       getDocumentKey: () => 'doc:v1',
       getMarkdown: () => markdown,
-      isStrictMode: () => false,
+      getHeadingChecks: () => ({ enabled: true, elevateHeadingIssues: false, requireTitle: false }),
       vaultRoot: 'D:/vault',
       getCanonicalDuplicateIdentities: () => [],
       getCaptionDuplicateNames: () => [],

@@ -67,34 +67,7 @@ import { resolveOverrides, sourceOverrides, hasExplicitDocumentHeadingFormat } f
 // R80 — the adaptive default no longer masks/replaces a source number.
 import { HeadingDomAdapter } from '../infrastructure/heading-dom-adapter'
 import { DisposableStore } from '../utils/disposable-store'
-import { migrateSettings } from './config-migration'
-import { resolveHeadingStructure, resolveStyleSlot, deriveModeMirror } from './heading-structure'
-import type { HeadingStructureMode } from './heading-structure'
-import {
-  readPersistedSettingsMode,
-  emitHeadingStructureEffectiveAuthority,
-  emitHeadingNumberingMappingInvariant,
-  emitHeadingModeTransitionCleanup,
-  collectHeadingProjectionFacts,
-} from './heading-structure-audit'
-import type { DocumentDiagnosticsSnapshot } from '../document-utilities/diagnostics-types'
-import type { StructuralMarkdownSnapshot } from '../document-utilities/document-utilities-context'
-import {
-  resolveEffectiveHeadingMode,
-  resolveDocumentScopeState,
-  deriveLegacyShowLevelOneNumber,
-  planHeadingStructureModeWrite,
-  type HeadingStructureModeWriteRequest,
-  type HeadingStructureOverrideClearRequest,
-  type DocumentHeadingScopeState,
-} from './heading-structure-control-sync'
-import {
-  validateStrictFirstH1Topline,
-  computeDocumentStartSignature,
-  shouldRevalidateStrictFirstH1,
-  type StrictFirstH1RuntimeState,
-  type StrictFirstH1ToplineResult,
-} from './strict-document-validator'
+import { resolveHeadingStructure, resolveStyleSlot } from './heading-structure'
 import { getPresetLevels, getPresetPreview } from './presets'
 import { scanHeadingsForRange, convertHeadingsToBold, type HeadingScanResult, type RangeReduceAction } from './level-range-utils'
 import { HeadingLevelRangeEnforcer, type EnforcerCallbacks } from './heading-level-range-enforcer'
@@ -326,11 +299,10 @@ import {
   saveHeadingSettings,
   removeDocumentOverride,
   hasDocumentOverride,
-  migrateHeadingNumberingToScopeStore,
   getDefaultHeadingNumberingSettings,
   saveLayoutOverrides,
   hasLayoutOverrides,
-  resolveHeadingLayoutsForMode,
+  resolveHeadingLayoutsForStart,
   resolveParagraphLayoutSettings,
   sanitizeHeadingNumberingScopeStore,
 } from './heading-numbering-scope-store'
@@ -517,12 +489,6 @@ export interface ServiceContext {
   getActiveFilePath?: () => string | null
   /** Optional: get the raw markdown content of the current editor. */
   getMarkdown?: () => string
-  /**
-   * R10 Closure §2.2 — the ONE immutable STRUCTURAL markdown snapshot for one
-   * diagnostics transaction (see DocumentUtilitiesAuthorityContext's twin).
-   * `structural=false` is a degraded fallback, never a verified structure.
-   */
-  getStructuralMarkdown?: () => StructuralMarkdownSnapshot
   /** P0 — editor buffer / active tab binding; a mismatch pauses generation. */
   getDocumentBinding?: () => import('../infrastructure/document-binding').DocumentBinding
   /** P0 — changes whenever the active editor/document lease changes. */
@@ -555,8 +521,6 @@ export interface ServiceContext {
    * (single-file / non-vault folder) while the plugin still initializes.
    */
   documentContext?: InkChapterDocumentContext
-  /** Phase 7R.3.11.8B.7.1 — latest PUBLISHED diagnostic snapshot (invariant read). */
-  getDiagnosticSnapshot?: () => DocumentDiagnosticsSnapshot | null
   /** 现有即时提示组件（短提示，同一时刻只保留一条，不堆积）。 */
   showTransientHint?: (message: string) => void
 }
@@ -686,11 +650,6 @@ export class HeadingNumberingService {
 
   // ── PF4: Boundary merge pre-keydown intent (single-slot, short-lived) ──
   private pendingBoundaryMergeIntent: PendingBoundaryMergeIntent | null = null
-
-  // ── STRICT-FIRST-H1: reactive runtime validation state ──
-  private strictFirstH1State: StrictFirstH1RuntimeState | null = null
-  private strictFirstH1Signature: string | null = null
-  private strictFirstH1Listeners: Array<() => void> = []
 
   // ── R58.7 Phase A.1: Document Runtime Context (dual gate: business + persistence) ─
   private documentContext: DocumentRuntimeContext = {
@@ -1970,11 +1929,6 @@ export class HeadingNumberingService {
 
   // Settings revision: bumped on save to invalidate caches
   private settingsRevision = 0
-  /** Phase 7R.3.11.8B.7 — control-surface audit fingerprint (state-dedup). */
-  private lastControlSurfaceFingerprint = ''
-  /** Phase 7R.3.11.8B.7.1 — effective-mode transition revision (real transitions only). */
-  private effectiveModeRevision = 0
-
   // Heading Numbering Snapshot authority (Phase 4.10): owns monotonic revision
   // and the current published physical + semantic snapshot.
   private headingAuthority = new HeadingNumberingAuthority()
@@ -2080,16 +2034,6 @@ export class HeadingNumberingService {
       toggleNumbering: () => this.toggle(),
       isNumberingVisible: () => this.isHeadingNumberingVisible(),
       toggleNumberingVisibility: () => this.toggleHeadingNumberingVisible(),
-      // Phase 7R.3.11.8B.7 — the menu reads EFFECTIVE mode, never a legacy flag.
-      getEffectiveHeadingMode: () => this.getEffectiveHeadingMode(),
-      // Phase 7R.3.11.8B.7 — the menu writes DOCUMENT scope via the single
-      // write authority (never global, never legacy direct mutation).
-      toggleHeadingStructureMode: () => this.toggleHeadingStructureModeFromOutline(),
-      isShowLevelOne: () => {
-        const structure = resolveHeadingStructure(this.s)
-        return structure.showLevelOneNumber
-      },
-      toggleLevelOneNumber: () => this.toggleLevelOneFromToolbar(),
       writeDiagnosticFile: (filename, data) => {
         this.ctx.writeDiagnosticFile?.(filename, data)
       },
@@ -2108,7 +2052,6 @@ export class HeadingNumberingService {
     this.initAdapter()
     this.setupMutationObserver()
     this.registerEvents()
-    this.registerSettingsListener()
     this.requestRefresh('initial-load')
 
     // ── PURE OBSERVABILITY: expose the read-only renderer focus probe to the
@@ -2156,25 +2099,12 @@ export class HeadingNumberingService {
       }, 'warn')
     }
 
-    // Try migration from old headingNumbering
-    // Access plugin raw data via settings.get on the legacy key
-    const oldSettings = this.ctx.settings.get('headingNumbering') as HeadingNumberingSettings | undefined
-    if (oldSettings?.preset || oldSettings?.levels) {
-      const migResult = migrateHeadingNumberingToScopeStore(
-        { headingNumbering: oldSettings },
-      )
-      if (migResult.migrated) {
-        logger.info('Migrated headingNumbering → headingNumberingScopes')
-        this.persistScopeStore(migResult.store)
-      }
-      return migResult.store
-    }
-
     // No existing data — use fresh default store
     logger.info('No existing heading numbering data, using defaults')
     return {
       schemaVersion: 1,
-      globalDefault: getDefaultHeadingNumberingSettings(),
+      globalDefault: { ...getDefaultHeadingNumberingSettings(), enabled: raw?.globalDefault?.enabled !== false,
+        headingNumberingVisible: raw?.globalDefault?.headingNumberingVisible !== false, numberingStart: raw?.globalDefault?.numberingStart ?? 'h2' },
       documentOverrides: {},
       globalParagraphLayout: { defaultIndent: 'flush', flushAfterDisplayMath: true, indentShortcutEnabled: true },
     }
@@ -2233,7 +2163,7 @@ export class HeadingNumberingService {
    * It reuses THIS service's EFFECTIVE settings + the canonical heading
    * bindings, and resolves each heading through the numbering engine's own
    * label (`isAutoNumberingEffectiveForHeading`). No second level/config rule
-   * exists: strict/loose H1, per-level `enabled`, `maxDepth` and per-heading
+   * exists: H1 inclusion, per-level `enabled`, `maxDepth` and per-heading
    * overrides all flow through the existing numbering calculation.
    */
   getHeadingAutoNumberingEffectiveFacts(): {
@@ -2322,270 +2252,6 @@ export class HeadingNumberingService {
       }
       this.flushRefresh()
     }
-  }
-
-  // ── Phase 7R.3.11.8B.7 — Single Write Authority ────────────────
-  // Every control surface (outline menu, settings current document, settings
-  // global default, command) writes strict/loose ONLY through this method.
-  // One user action = one business transaction: saved scope → legacy mirror →
-  // persist → ONE effective transition → refresh consumers. Idempotent writes
-  // are NO_OP (no transition, no refresh).
-
-  /** Write heading structure mode (global or current-document scope). */
-  setHeadingStructureMode(req: HeadingStructureModeWriteRequest): void {
-    const store = this.scopeStore
-    const savedGlobal: HeadingStructureMode = store.globalDefault.headingStructureMode
-      ?? (store.globalDefault.showLevelOneNumber ? 'loose' : 'strict')
-    const docOverrideMode: HeadingStructureMode | null = req.documentKey
-      ? (store.documentOverrides[req.documentKey]?.settings?.headingStructureMode ?? null)
-      : null
-    const plan = planHeadingStructureModeWrite(savedGlobal, docOverrideMode, req.scope, req.mode, req.source, req.documentKey)
-
-    if (!plan) {
-      // Phase 7R.3.11.8B.9 — even an IDEMPOTENT global structure write is an
-      // EXPLICIT user choice. When the legacy default already equals the
-      // requested mode (e.g. picking 'strict' while unconfigured defaults to
-      // strict), we must still persist the user-configured bit so Document
-      // Diagnostics can activate the strict policy.
-      if (req.scope === 'global' && store.globalDefault.headingStructureConfigured !== true) {
-        this.persistScopeStore({
-          ...store,
-          globalDefault: { ...store.globalDefault, headingStructureConfigured: true },
-        })
-        this.settingsRevision++
-        this.docContext = resolveEffectiveSettings(this.scopeStore, this.getDocumentKey(), this.getFormatLibrary())
-        this.docContext.settingsRevision = this.settingsRevision
-        this.outlineToolbar.updateAllButtonStates()
-        this.notifySettingsListeners()
-      }
-      // Idempotent NO_OP — no mode transition, no structural refresh.
-      emitRuntimeAudit('HEADING-STRUCTURE-MODE-WRITE', {
-        source: req.source,
-        scope: req.scope,
-        documentKey: req.documentKey,
-        beforeGlobal: savedGlobal,
-        afterGlobal: savedGlobal,
-        beforeDocumentOverride: docOverrideMode,
-        afterDocumentOverride: docOverrideMode,
-        beforeEffective: savedGlobal,
-        afterEffective: savedGlobal,
-        legacyBefore: deriveLegacyShowLevelOneNumber(savedGlobal),
-        legacyAfter: deriveLegacyShowLevelOneNumber(savedGlobal),
-        persistDecision: 'NO_OP',
-        publishDecision: 'NO_OP',
-        decision: 'IDEMPOTENT_NO_OP',
-      })
-      return
-    }
-
-    // ONE transaction: write the saved scope + legacy mirror in the SAME store.
-    const modeSettings = {
-      headingStructureMode: req.mode,
-      showLevelOneNumber: deriveLegacyShowLevelOneNumber(req.mode),
-    }
-    if (req.scope === 'global') {
-      // Phase 7R.3.11.8B.9 — an explicit GLOBAL structure write marks the
-      // heading policy as user-configured (fresh defaults never do). Without
-      // this bit Document Diagnostics must NOT enforce strict-H1 rules.
-      this.persistScopeStore({
-        ...store,
-        globalDefault: { ...store.globalDefault, ...modeSettings, headingStructureConfigured: true },
-      })
-    } else if (req.scope === 'document' && req.documentKey) {
-      const existing = store.documentOverrides[req.documentKey]
-      this.persistScopeStore(saveHeadingSettings(store, {
-        scope: 'document',
-        documentKey: req.documentKey,
-        settings: { ...(existing?.settings ?? deepCloneSettings(store.globalDefault)), ...modeSettings },
-      }))
-    } else {
-      return // document scope without a documentKey — cannot write
-    }
-    this.settingsRevision++
-    // Phase 7R.3.11.8B.7.1 — effective-mode revision increments ONLY on a REAL
-    // effective transition (strict<->loose for the ACTIVE doc). Shielded
-    // global writes (override wins, effective unchanged) do NOT increment.
-    if (plan.beforeEffective !== plan.afterEffective) {
-      this.effectiveModeRevision++
-    }
-
-    // Reload the current document context if affected, then ONE refresh pass.
-    const currentKey = this.getDocumentKey()
-    if (req.scope === 'global' || req.documentKey === currentKey) {
-      const wasEnabled = this.docContext.effectiveSettings.enabled
-      this.docContext = resolveEffectiveSettings(this.scopeStore, currentKey, this.getFormatLibrary())
-      this.docContext.settingsRevision = this.settingsRevision
-      this.lastSnapshot = null
-      this.outlineToolbar.updateAllButtonStates()
-      if (wasEnabled && !this.s.enabled) {
-        this.adapter.clearNumbering()
-        this.outlineController.clearOutlineNumbering()
-      }
-      this.flushRefresh()
-    }
-    this.notifySettingsListeners()
-
-    emitRuntimeAudit('HEADING-STRUCTURE-MODE-WRITE', {
-      ...plan,
-      persistDecision: 'SAVED',
-      publishDecision: 'PUBLISHED',
-      decision: 'COMMITTED',
-    })
-    this.emitHeadingStructureControlSurfaceAudit()
-  }
-
-  /** Clear the current-document override → inherit global (settings Current scope). */
-  clearDocumentHeadingStructureOverride(req: HeadingStructureOverrideClearRequest): void {
-    if (!req.documentKey) return
-    const store = this.scopeStore
-    const savedGlobal: HeadingStructureMode = store.globalDefault.headingStructureMode
-      ?? (store.globalDefault.showLevelOneNumber ? 'loose' : 'strict')
-    const beforeEffective = this.getEffectiveHeadingMode()
-    const overrideBefore = store.documentOverrides[req.documentKey]?.settings?.headingStructureMode ?? null
-    if (!store.documentOverrides[req.documentKey]) {
-      emitRuntimeAudit('HEADING-STRUCTURE-MODE-WRITE', {
-        source: req.source,
-        scope: 'document',
-        documentKey: req.documentKey,
-        beforeGlobal: savedGlobal,
-        afterGlobal: savedGlobal,
-        beforeDocumentOverride: null,
-        afterDocumentOverride: null,
-        beforeEffective,
-        afterEffective: beforeEffective,
-        legacyBefore: deriveLegacyShowLevelOneNumber(beforeEffective),
-        legacyAfter: deriveLegacyShowLevelOneNumber(beforeEffective),
-        persistDecision: 'NO_OP',
-        publishDecision: 'NO_OP',
-        decision: 'IDEMPOTENT_NO_OP',
-      })
-      return
-    }
-    this.restoreInheritGlobal(req.documentKey)
-    const afterEffective = this.getEffectiveHeadingMode()
-    // Phase 7R.3.11.8B.7.1 — a REAL effective transition (override cleared and
-    // global differs) bumps the diagnostic mode revision.
-    if (beforeEffective !== afterEffective) {
-      this.effectiveModeRevision++
-    }
-    emitRuntimeAudit('HEADING-STRUCTURE-MODE-WRITE', {
-      source: req.source,
-      scope: 'document',
-      documentKey: req.documentKey,
-      beforeGlobal: savedGlobal,
-      afterGlobal: savedGlobal,
-      beforeDocumentOverride: overrideBefore,
-      afterDocumentOverride: null,
-      beforeEffective,
-      afterEffective,
-      legacyBefore: deriveLegacyShowLevelOneNumber(beforeEffective),
-      legacyAfter: deriveLegacyShowLevelOneNumber(afterEffective),
-      persistDecision: 'SAVED',
-      publishDecision: 'PUBLISHED',
-      decision: 'OVERRIDE_CLEARED',
-    })
-    this.emitHeadingStructureControlSurfaceAudit()
-  }
-
-  /** Effective heading mode for the CURRENT document (single authority read). */
-  getEffectiveHeadingMode(): HeadingStructureMode {
-    const store = this.scopeStore
-    const savedGlobal: HeadingStructureMode = store.globalDefault.headingStructureMode
-      ?? (store.globalDefault.showLevelOneNumber ? 'loose' : 'strict')
-    const docKey = this.getDocumentKey()
-    const docOverride: HeadingStructureMode | null = docKey
-      ? (store.documentOverrides[docKey]?.settings?.headingStructureMode ?? null)
-      : null
-    return resolveEffectiveHeadingMode(savedGlobal, docOverride)
-  }
-
-  /** Phase 7R.3.11.8B.7.1 — effective-mode transition revision (real transitions). */
-  getEffectiveHeadingModeRevision(): number {
-    return this.effectiveModeRevision
-  }
-
-  /** Current-document scope state: inherit / strict / loose. */
-  getDocumentHeadingScopeState(): DocumentHeadingScopeState {
-    const docKey = this.getDocumentKey()
-    const docOverride = docKey
-      ? (this.scopeStore.documentOverrides[docKey]?.settings?.headingStructureMode ?? null)
-      : null
-    return resolveDocumentScopeState(docOverride)
-  }
-
-  /** Outline menu quick toggle — ALWAYS current-document scope (never global). */
-  toggleHeadingStructureModeFromOutline(): void {
-    const current = this.getEffectiveHeadingMode()
-    const next: HeadingStructureMode = current === 'strict' ? 'loose' : 'strict'
-    this.setHeadingStructureMode({
-      scope: 'document',
-      documentKey: this.getDocumentKey(),
-      mode: next,
-      source: 'OUTLINE_MENU',
-    })
-  }
-
-  /**
-   * Phase 7R.3.11.8B.7 — HEADING-STRUCTURE-CONTROL-SNAPSHOT +
-   * HEADING-STRUCTURE-CONTROL-SURFACE-INVARIANT. State transition only.
-   * CLEAN invariant: outlineMenuObserved == effective == resolved == renderer.
-   */
-  private emitHeadingStructureControlSurfaceAudit(): void {
-    try {
-      const docKey = this.getDocumentKey()
-      const store = this.scopeStore
-      const savedGlobal: HeadingStructureMode = store.globalDefault.headingStructureMode
-        ?? (store.globalDefault.showLevelOneNumber ? 'loose' : 'strict')
-      const override = docKey ? store.documentOverrides[docKey] : undefined
-      const savedDocMode = override?.settings?.headingStructureMode ?? null
-      const effective = this.getEffectiveHeadingMode()
-      const resolved = resolveHeadingStructure(this.s).mode
-      const scopeState = this.getDocumentHeadingScopeState()
-      const legacy = deriveLegacyShowLevelOneNumber(effective)
-      // Phase 7R.3.11.8B.7.1 — the PUBLISHED diagnostic snapshot provenance:
-      // snapshotMode must equal effectiveMode, else FAIL_STALE_DIAGNOSTIC_SNAPSHOT.
-      const snapshot = this.ctx?.getDiagnosticSnapshot?.() ?? null
-      const snapshotMode = snapshot?.effectiveMode ?? null
-      const snapshotEffectiveModeRevision = snapshot?.effectiveModeRevision ?? null
-      const latestEffectiveModeRevision = this.getEffectiveHeadingModeRevision()
-      const snapshotFingerprint = snapshot
-        ? `${snapshot.documentKey ?? ''}|${snapshot.revision}|${snapshot.effectiveMode ?? ''}:${snapshot.effectiveModeRevision ?? ''}|${snapshot.diagnostics.length}`
-        : null
-      const snapshotCoherent = snapshotMode === effective && snapshotEffectiveModeRevision === latestEffectiveModeRevision
-
-      emitRuntimeAudit('HEADING-STRUCTURE-CONTROL-SNAPSHOT', {
-        documentKey: docKey,
-        savedGlobalMode: savedGlobal,
-        documentOverridePresent: !!override,
-        savedDocumentMode: savedDocMode,
-        documentScopeState: scopeState,
-        effectiveMode: effective,
-        resolvedMode: resolved,
-        legacyShowLevelOneNumber: legacy,
-        outlineMenuObservedMode: effective,
-        decision: effective === resolved ? 'COHERENT' : 'EFFECTIVE_RESOLVER_DIVERGED',
-      })
-
-      emitRuntimeAudit('HEADING-STRUCTURE-CONTROL-SURFACE-INVARIANT', {
-        documentKey: docKey,
-        outlineMenuObservedMode: effective,
-        settingsEffectiveMode: effective,
-        effectiveMode: effective,
-        resolvedMode: resolved,
-        headingRendererMode: resolved,
-        outlineRendererMode: resolved,
-        diagnosticsMode: effective,
-        legacyShowLevelOneNumber: legacy,
-        // Phase 7R.3.11.8B.7.1 — snapshot provenance (closes the false PASS).
-        diagnosticSnapshotMode: snapshotMode,
-        diagnosticSnapshotRevision: snapshot?.revision ?? null,
-        diagnosticSnapshotEffectiveModeRevision: snapshotEffectiveModeRevision,
-        diagnosticSnapshotFingerprint: snapshotFingerprint,
-        latestEffectiveModeRevision,
-        decision: snapshotCoherent && effective === resolved ? 'PASS' : snapshotMode === effective ? 'PASS' : 'FAIL_STALE_DIAGNOSTIC_SNAPSHOT',
-        reason: snapshotCoherent ? 'SNAPSHOT_MODE_EQUALS_EFFECTIVE' : 'SNAPSHOT_MODE_DIVERGED_FROM_EFFECTIVE',
-      })
-    } catch { /* observability only */ }
   }
 
   /** Check if current document has a custom override. */
@@ -2896,11 +2562,10 @@ export class HeadingNumberingService {
     documentKey: string | null,
   ): void {
     // Preserve the current scope's structure mode — format must not change it
-    const currentMode = this.resolveScopeStructureMode(scope, documentKey)
+    const current = resolveEffectiveSettings(this.scopeStore, scope === 'global' ? null : documentKey).effectiveSettings
 
     const snapshot: HeadingNumberingSettings = {
-      enabled: format.settings.enabled,
-      ...deriveModeMirror(currentMode),
+      ...current,
       preset: 'custom',
       maxDepth: format.settings.maxDepth,
       levels: format.settings.levels,
@@ -2942,12 +2607,11 @@ export class HeadingNumberingService {
     documentKey: string | null,
   ): void {
     // Preserve the current scope's structure mode — preset must not change it
-    const currentMode = this.resolveScopeStructureMode(scope, documentKey)
+    const current = resolveEffectiveSettings(this.scopeStore, scope === 'global' ? null : documentKey).effectiveSettings
 
     const levels = getPresetLevels(presetId as HeadingNumberingPreset)
     const snapshot: HeadingNumberingSettings = {
-      enabled: true,
-      ...deriveModeMirror(currentMode),
+      ...current,
       preset: presetId as HeadingNumberingPreset,
       maxDepth: 6,
       levels,
@@ -2957,70 +2621,9 @@ export class HeadingNumberingService {
     this.saveHeadingNumberingScoped(scope, documentKey, snapshot, formatSource)
   }
 
-  /** Resolve the effective structure mode for a given scope. */
-  private resolveScopeStructureMode(
-    scope: HeadingSettingsScope,
-    documentKey: string | null,
-  ): import('./heading-structure').HeadingStructureMode {
-    if (scope === 'document' && documentKey) {
-      const override = this.scopeStore.documentOverrides[documentKey]
-      if (override?.settings?.headingStructureMode) {
-        return override.settings.headingStructureMode
-      }
-    }
-    return this.scopeStore.globalDefault.headingStructureMode ?? 'strict'
-  }
-
   // ── Convenience accessor for effective settings ──
   private get s(): HeadingNumberingSettings {
     return this.docContext.effectiveSettings
-  }
-
-  /**
-   * Phase 7R.3.11.8B.4.2 — pure-observability structure authority audits.
-   * Reads the persisted settings file, scope store, effective settings and the
-   * projected DOM; emits state-deduped audits. NEVER mutates any authority and
-   * never throws into the numbering path.
-   */
-  private emitStructureAuthorityAudits(): void {
-    try {
-      const docKey = this.getDocumentKey()
-      const persisted = readPersistedSettingsMode(this.ctx.vaultRoot ?? null)
-      const gd = this.scopeStore.globalDefault
-      const override = docKey ? this.scopeStore.documentOverrides[docKey] : undefined
-      const overrideSettings = override?.settings
-      const rawEffectiveMode = this.s.headingStructureMode ?? 'strict'
-      const resolved = resolveHeadingStructure(this.s)
-      const facts = collectHeadingProjectionFacts(this.adapter.getEditorRoot())
-
-      emitHeadingStructureEffectiveAuthority({
-        documentKey: docKey,
-        persistedGlobalMode: persisted.mode,
-        persistedGlobalLegacyH1: persisted.legacyH1,
-        runtimeGlobalMode: gd.headingStructureMode ?? 'strict',
-        runtimeGlobalLegacyH1: gd.showLevelOneNumber ?? false,
-        documentOverridePresent: !!override,
-        documentOverrideMode: overrideSettings?.headingStructureMode ?? null,
-        documentOverrideLegacyH1: overrideSettings && typeof overrideSettings.showLevelOneNumber === 'boolean'
-          ? overrideSettings.showLevelOneNumber
-          : null,
-        effectiveMode: rawEffectiveMode,
-        effectiveLegacyH1: this.s.showLevelOneNumber ?? false,
-        resolvedMode: resolved.mode,
-        resolvedShowLevelOneNumber: resolved.showLevelOneNumber,
-        numberingRootPhysicalLevel: resolved.numberingRootPhysicalLevel,
-      })
-
-      emitHeadingNumberingMappingInvariant({ documentKey: docKey, mode: resolved.mode, headingElements: facts })
-      emitHeadingModeTransitionCleanup(docKey, resolved.mode, facts)
-      // Phase 7R.3.11.8B.7 — control-surface snapshot/invariant (fingerprint
-      // deduped: emitted only when the committed state actually changed).
-      const fp = `${docKey ?? ''}|${rawEffectiveMode}|${resolved.mode}|${!!override}`
-      if (fp !== this.lastControlSurfaceFingerprint) {
-        this.lastControlSurfaceFingerprint = fp
-        this.emitHeadingStructureControlSurfaceAudit()
-      }
-    } catch { /* observability only — never affects numbering */ }
   }
 
   /** Generate vault-relative document key for the current file. */
@@ -3590,7 +3193,7 @@ export class HeadingNumberingService {
       + ' newKey=' + (docKey ?? '(none)')
       + ' formatSource=' + JSON.stringify(fs ?? null)
       + ' preset=' + this.s.preset
-      + ' showLevelOne=' + this.s.showLevelOneNumber)
+      + ' showLevelOne=' + (this.s.numberingStart === 'h1'))
     // Notify document change listeners when document key changes
     if (docKey !== oldKey) {
       // Typora can recycle #write without delivering compositionend for the old document.
@@ -3654,46 +3257,6 @@ export class HeadingNumberingService {
     this.changeHeadingSwitch('enabled', enabled)
   }
 
-  /** Toggle heading structure mode from outline toolbar — always document scope. */
-  private toggleLevelOneFromToolbar(): void {
-    const s = this.s
-    const currentMode = s.headingStructureMode ?? (s.showLevelOneNumber ? 'loose' : 'strict')
-    const newMode: import('./heading-structure').HeadingStructureMode = currentMode === 'strict' ? 'loose' : 'strict'
-    s.headingStructureMode = newMode
-    s.showLevelOneNumber = newMode === 'loose'
-    const docKey = this.getDocumentKey()
-    if (docKey) {
-      this.saveHeadingNumberingScoped('document', docKey, { ...s })
-    } else {
-      this.saveHeadingNumberingScoped(this.docContext.source, this.getDocumentKey(), s)
-    }
-    this.lastSnapshot = null
-    this.flushRefresh()
-    this.outlineToolbar.updateAllButtonStates()
-    this.notifySettingsListeners()
-  }
-
-  /** Toggle level-one heading numbering on/off. */
-  toggleLevelOneNumber(): void {
-    this.setShowLevelOneNumber(!(this.s.showLevelOneNumber ?? false))
-  }
-
-  /** Set whether level-one heading shows numbering. @deprecated Use setHeadingStructureMode instead. */
-  setShowLevelOneNumber(enabled: boolean): void {
-    if (this.s.showLevelOneNumber === enabled) return
-    const s = this.s
-    s.headingStructureMode = enabled ? 'loose' : 'strict'
-    s.showLevelOneNumber = enabled
-    // Phase 7R.3.11.8B.9 — legacy checkbox is an explicit user policy choice.
-    s.headingStructureConfigured = true
-    this.saveHeadingNumberingScoped(this.docContext.source, this.getDocumentKey(), s)
-    this.lastSnapshot = null
-    this.flushRefresh()
-    this.outlineToolbar.updateAllButtonStates()
-    this.notifySettingsListeners()
-    logger.info(`一级标题编号已${enabled ? '开启' : '关闭'}`)
-  }
-
   /** Apply a preset and update numbering immediately. */
   applyPreset(preset: HeadingNumberingPreset): void {
     const s = this.s
@@ -3742,7 +3305,7 @@ export class HeadingNumberingService {
     }
 
     const currentStyle = this.s.levels[level]
-    const showL1 = resolveHeadingStructure(this.s).showLevelOneNumber
+    const showL1 = resolveHeadingStructure(this.s).includesH1
     const updated = updateActiveFormatVariant(
       currentStyle,
       level,
@@ -3772,7 +3335,7 @@ export class HeadingNumberingService {
     }
 
     const currentStyle = this.s.levels[level]
-    const showL1 = resolveHeadingStructure(this.s).showLevelOneNumber
+    const showL1 = resolveHeadingStructure(this.s).includesH1
     const updated = updateActiveContextualFormatVariant(
       currentStyle,
       level,
@@ -3812,7 +3375,7 @@ export class HeadingNumberingService {
     const active = currentStyle.contextualFormatVariants
     if (!active) return
 
-    const showL1 = resolveHeadingStructure(this.s).showLevelOneNumber
+    const showL1 = resolveHeadingStructure(this.s).includesH1
     const fmt = lv === 1 ? active.withLevelOne : (showL1 ? active.withLevelOne : active.withoutLevelOne)
 
     const nextFmt = fmt.map(seg => {
@@ -3857,7 +3420,7 @@ export class HeadingNumberingService {
     }
 
     const currentStyle = this.s.levels[level]
-    const showL1 = resolveHeadingStructure(this.s).showLevelOneNumber
+    const showL1 = resolveHeadingStructure(this.s).includesH1
     const updated = updateActiveMultilevelFormatVariant(
       currentStyle,
       level,
@@ -4338,24 +3901,6 @@ export class HeadingNumberingService {
   // ── Settings sync ──────────────────────────────────────
 
   /** Listen for external settings changes (e.g. from settings UI) and sync local state. */
-  private registerSettingsListener(): void {
-    const dispose = this.ctx.settings.onChange('headingNumbering', (_key, value) => {
-      // Legacy listener: migrate and reload from scope store
-      if (value != null && !this.scopeStore.schemaVersion) {
-        const migResult = migrateHeadingNumberingToScopeStore({ headingNumbering: value })
-        if (migResult.migrated) {
-          this.persistScopeStore(migResult.store)
-        }
-      }
-      this.loadDocumentContext()
-      this.lastSnapshot = null
-      this.outlineToolbar.updateAllButtonStates()
-      this.flushRefresh()
-      this.notifySettingsListeners()
-    })
-    this.store.add(dispose)
-  }
-
   // ── Scheduler ──────────────────────────────────────────
 
   /** Priority order for refresh reasons (higher = more important). */
@@ -4390,15 +3935,6 @@ export class HeadingNumberingService {
     try {
       let result = 'UNKNOWN_COMMAND'
       switch (command) {
-        case 'SET_STRUCTURE_MODE':
-          this.setHeadingStructureMode({
-            scope: 'global',
-            documentKey: null,
-            mode: arg === 'loose' ? 'loose' : 'strict',
-            source: 'RUNTIME_TEST',
-          })
-          result = `SET_STRUCTURE_MODE:${arg === 'loose' ? 'loose' : 'strict'}`
-          break
         case 'TOGGLE_ENABLED':
           this.toggle()
           result = 'TOGGLE_ENABLED'
@@ -4430,7 +3966,6 @@ export class HeadingNumberingService {
         arg,
         result,
         settingsRevision: this.settingsRevision,
-        effectiveMode: this.getEffectiveHeadingMode(),
         capturePhase: 'DEFERRED_POST_COMMIT',
       })
       return result
@@ -4500,9 +4035,6 @@ export class HeadingNumberingService {
     if (batchDecision.documentSwitch) {
       this.canonicalRegistry.clearDocumentBindings(this.getDocumentKey() ?? '')
       this.releaseOneShotHandoff('document-switch')
-      // STRICT-FIRST-H1: force revalidation on the new document (no stale state/signature).
-      this.strictFirstH1State = null
-      this.strictFirstH1Signature = null
       isRuntimeAuditConsoleRequested() && console.info(
         `[InkChapter] CANONICAL-BINDING-DOCUMENT-SWITCH: reason=${primaryReason} ` +
         `registryRecordCount=${this.canonicalRegistry.recordCount}`,
@@ -4583,111 +4115,6 @@ export class HeadingNumberingService {
     if (this.tailTimer !== null) { clearTimeout(this.tailTimer); this.tailTimer = null }
   }
 
-  // ── STRICT-FIRST-H1 reactive validation ─────────────────────────────
-
-  /** Public cached state (settings UI reads this; never re-validates itself). */
-  getStrictFirstH1State(): StrictFirstH1RuntimeState | null {
-    return this.strictFirstH1State
-  }
-
-  /**
-   * Public accessor for STRICT-FIRST-H1 top-line result (settings UI consumer).
-   * Returns the cached runtime result; if absent, runs a read-only validation
-   * from the live editor markdown buffer (UI_FALLBACK) — never mutates document.
-   */
-  getStrictFirstH1ToplineResult(): { result: StrictFirstH1ToplineResult; source: 'RUNTIME_STATE' | 'UI_FALLBACK' } {
-    if (this.strictFirstH1State?.result) {
-      return { result: this.strictFirstH1State.result, source: 'RUNTIME_STATE' }
-    }
-    const mode = resolveHeadingStructure(this.s).mode
-    const markdown = this.ctx.getMarkdown?.() ?? ''
-    return { result: validateStrictFirstH1Topline(markdown, mode), source: 'UI_FALLBACK' }
-  }
-
-  /** Subscribe to runtime validation state changes (settings UI auto-refresh). */
-  onStrictFirstH1Changed(listener: () => void): () => void {
-    this.strictFirstH1Listeners.push(listener)
-    return () => {
-      const idx = this.strictFirstH1Listeners.indexOf(listener)
-      if (idx >= 0) this.strictFirstH1Listeners.splice(idx, 1)
-    }
-  }
-
-  private notifyStrictFirstH1Changed(): void {
-    for (const listener of this.strictFirstH1Listeners) {
-      try { listener() } catch (e) { logger.error('STRICT-FIRST-H1 状态监听器异常', e) }
-    }
-  }
-
-  /**
-   * Reactive STRICT-FIRST-H1 validation. `validateStrictFirstH1` remains the
-   * single source of truth; this layer only decides WHEN to run, caches the
-   * result, emits audit, and notifies UI. Cheap skip when the first block's
-   * structural signature and the mode are unchanged.
-   */
-  private revalidateStrictFirstH1(trigger: string): void {
-    const structure = resolveHeadingStructure(this.s)
-    const mode = structure.mode
-    const docKey = this.getDocumentKey() ?? null
-    const markdown = this.ctx.getMarkdown?.() ?? ''
-    const signature = computeDocumentStartSignature(markdown)
-
-    const prev = this.strictFirstH1State
-    const prevMode = prev?.mode ?? null
-    const prevSignature = this.strictFirstH1Signature
-    const prevHasResult = prev?.result != null
-    const prevDecision = prev?.result?.decision ?? 'NONE'
-
-    if (!shouldRevalidateStrictFirstH1(prevMode, prevSignature, prevHasResult, mode, signature)) {
-      emitRuntimeAudit('STRICT-DOCUMENT-VALIDATION-TRIGGER', {
-        documentKey: docKey ?? 'none',
-        mode,
-        trigger,
-        previousDecision: prevDecision,
-        nextDecision: prev!.result!.decision,
-        decision: 'SKIP',
-        reason: 'SKIP_REVALIDATION_DOCUMENT_START_UNCHANGED',
-      })
-      return
-    }
-
-    const result = validateStrictFirstH1Topline(markdown, mode)
-    this.strictFirstH1State = { documentKey: docKey, mode, result, updatedAt: Date.now(), trigger }
-    this.strictFirstH1Signature = signature
-
-    emitRuntimeAudit('STRICT-DOCUMENT-VALIDATION-TRIGGER', {
-      documentKey: docKey ?? 'none',
-      mode,
-      trigger,
-      previousDecision: prevDecision,
-      nextDecision: result.decision,
-      sourceKind: 'EDITOR_MARKDOWN',
-      documentStartState: result.documentStartState,
-      firstLineRaw: result.firstLineRaw ?? null,
-      firstBlockType: result.firstBlockType ?? null,
-      firstHeadingLevel: result.firstHeadingLevel ?? null,
-      decision: result.decision === 'SKIP' ? 'SKIP' : 'RUN',
-      reason: result.reason,
-    })
-
-    if (result.decision !== 'SKIP') {
-      emitRuntimeAudit('STRICT-DOCUMENT-VALIDATION', {
-        documentKey: docKey ?? 'none',
-        mode,
-        ruleId: 'STRICT-FIRST-H1',
-        sourceKind: 'EDITOR_MARKDOWN',
-        documentStartState: result.documentStartState,
-        firstLineRaw: result.firstLineRaw ?? null,
-        firstBlockType: result.firstBlockType ?? null,
-        firstHeadingLevel: result.firstHeadingLevel ?? null,
-        decision: result.decision,
-        reason: result.reason,
-      })
-    }
-
-    this.notifyStrictFirstH1Changed()
-  }
-
   // ── Core refresh ───────────────────────────────────────
 
   private doRefresh(reason: RefreshReason, flags?: { hasParagraphCommandMutation?: boolean; forceRefresh?: boolean }): void {
@@ -4744,9 +4171,6 @@ export class HeadingNumberingService {
       // Apply paragraph indent styles (always)
       this.refreshParagraphIndents()
 
-      // ── STRICT-FIRST-H1 reactive validation (runs even when numbering off) ──
-      this.revalidateStrictFirstH1(reason)
-
       // ── SEMANTIC SNAPSHOT RECONCILE (must precede physical numbering gate) ──
       // Phase 7R.3.9: ONE canonical heading collection (binding retains the live
       // element). The semantic snapshot + CanonicalHeadingFrame are built from
@@ -4758,7 +4182,7 @@ export class HeadingNumberingService {
 
       // Snapshot config before computation (diagnostic)
       snapshotConfigSource('pre-compute', {
-        showLevelOneNumber: this.s.showLevelOneNumber,
+        numberingStart: this.s.numberingStart,
         preset: this.s.preset,
         maxDepth: this.s.maxDepth,
         levels: Object.fromEntries(
@@ -4818,7 +4242,6 @@ export class HeadingNumberingService {
       this.adapter.clearNumbering()
       this.outlineController.syncAfterRefresh(key ?? '', headings, headings.map(() => ''))
       this.publishEffectiveHeadingLabels(headingBindings.map(({ element }) => ({ element, label: '' })))
-      this.emitStructureAuthorityAudits()
       if ((reason === 'initial-load' || reason === 'file-open') && isRuntimeAuditConsoleRequested()) {
         try { diagnoseHeadingChain(headings, this.s) } catch { /* diagnostic only */ }
       }
@@ -4835,7 +4258,7 @@ export class HeadingNumberingService {
   /** Apply heading layout to the editor (independent of numbering state). */
   private applyHeadingLayouts(headingEls?: readonly HTMLHeadingElement[]): void {
     const structure = resolveHeadingStructure(this.s)
-    const layouts = this.getEffectiveHeadingLayouts(structure.mode)
+    const layouts = this.getEffectiveHeadingLayouts(structure.numberingStart)
     if (!layouts) {
       this.adapter.clearHeadingLayouts(headingEls)
     } else {
@@ -9781,10 +9204,10 @@ export class HeadingNumberingService {
   }
 
   /** Get the effective heading layouts for the current document (physical H1-H6). */
-  getEffectiveHeadingLayouts(mode?: import('./heading-structure').HeadingStructureMode): import('./heading-types').HeadingLayoutSettings | undefined {
+  getEffectiveHeadingLayouts(mode?: import('./heading-structure').NumberingStart): import('./heading-types').HeadingLayoutSettings | undefined {
     const settings = this.docContext.effectiveSettings
-    const m = mode ?? resolveHeadingStructure(this.s).mode
-    return resolveHeadingLayoutsForMode(settings, m)
+    const m = mode ?? resolveHeadingStructure(this.s).numberingStart
+    return resolveHeadingLayoutsForStart(settings, m)
   }
 
   /**
@@ -9801,10 +9224,10 @@ export class HeadingNumberingService {
 
     const store = this.scopeStore
     const structure = resolveHeadingStructure(this.s)
-    const mode = structure.mode
+    const mode = structure.numberingStart
     const existingLo = store.documentOverrides[docKey]?.layoutOverrides
-    const currentByMode = existingLo?.headingLayoutsByMode
-      ? { ...existingLo.headingLayoutsByMode }
+    const currentByMode = existingLo?.headingLayoutsByStart
+      ? { ...existingLo.headingLayoutsByStart }
       : {}
     const currentGap = existingLo?.numberTitleSpacing ? { ...existingLo.numberTitleSpacing } : {}
 
@@ -9820,7 +9243,7 @@ export class HeadingNumberingService {
     currentByMode[mode] = modeLayouts
 
     const layoutOverrides: import('./heading-types').DocumentLayoutOverrides = {
-      headingLayoutsByMode: currentByMode,
+      headingLayoutsByStart: currentByMode,
       numberTitleSpacing: currentGap,
     }
 
@@ -9843,10 +9266,10 @@ export class HeadingNumberingService {
 
     const store = this.scopeStore
     const structure = resolveHeadingStructure(this.s)
-    const mode = structure.mode
+    const mode = structure.numberingStart
     const existingLo = store.documentOverrides[docKey]?.layoutOverrides
-    const currentByMode = existingLo?.headingLayoutsByMode
-      ? { ...existingLo.headingLayoutsByMode }
+    const currentByMode = existingLo?.headingLayoutsByStart
+      ? { ...existingLo.headingLayoutsByStart }
       : {}
     const currentGap = existingLo?.numberTitleSpacing ? { ...existingLo.numberTitleSpacing } : {}
     const modeLayouts = currentByMode[mode] ? { ...currentByMode[mode] } : {}
@@ -9861,7 +9284,7 @@ export class HeadingNumberingService {
     currentByMode[mode] = modeLayouts
 
     const layoutOverrides: import('./heading-types').DocumentLayoutOverrides = {
-      headingLayoutsByMode: currentByMode,
+      headingLayoutsByStart: currentByMode,
       numberTitleSpacing: currentGap,
     }
 
@@ -9917,7 +9340,7 @@ export class HeadingNumberingService {
     const existingLo = store.documentOverrides[docKey]?.layoutOverrides
     const layoutOverrides: import('./heading-types').DocumentLayoutOverrides = {
       headingLayouts: existingLo?.headingLayouts ? { ...existingLo.headingLayouts } : undefined,
-      headingLayoutsByMode: existingLo?.headingLayoutsByMode ? { ...existingLo.headingLayoutsByMode } : undefined,
+      headingLayoutsByStart: existingLo?.headingLayoutsByStart ? { ...existingLo.headingLayoutsByStart } : undefined,
       numberTitleSpacing: { ...gaps },
     }
 
@@ -13290,7 +12713,7 @@ export class HeadingNumberingService {
 /**
  * NOTE: The previous `buildEffectiveLayouts` level-shift (strict H2→h1) has
  * been removed. Heading layout is now resolved per structure mode via
- * `resolveHeadingLayoutsForMode` and applied with physical H1-H6 keys — real
+ * `resolveHeadingLayoutsForStart` and applied with physical H1-H6 keys — real
  * H2 always uses layout.h2, never layout.h1.
  */
 

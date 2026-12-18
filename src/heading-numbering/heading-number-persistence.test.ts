@@ -8,13 +8,12 @@ import {
 } from './heading-number-persistence'
 
 function settings(
-  mode: 'strict' | 'loose' = 'strict',
+  mode: 'h2' | 'h1' = 'h2',
   overrides: Partial<HeadingNumberingSettings> = {},
 ): HeadingNumberingSettings {
   return {
     enabled: true,
-    headingStructureMode: mode,
-    showLevelOneNumber: mode === 'loose',
+    numberingStart: mode,
     preset: 'decimal-hierarchical',
     maxDepth: 6,
     levels: getPresetLevels('decimal-hierarchical'),
@@ -250,7 +249,7 @@ describe('R08 — heading number persistence planner', () => {
 
   it('disabled numbering never deletes persisted numbers', () => {
     const markdown = ['# 文档', '## 1 研究背景'].join('\n')
-    const result = plan(markdown, {}, settings('strict', { enabled: false }))
+    const result = plan(markdown, {}, settings('h2', { enabled: false }))
     expect(result.nextMarkdown).toBe(markdown)
     expect(result.changed).toBe(false)
     expect(result.writable).toBe(false)
@@ -281,7 +280,7 @@ describe('R08 — heading number persistence planner', () => {
   })
 
   it('loose mode numbers H1 as well', () => {
-    const result = plan(['# 第一章', '## 小节'].join('\n'), {}, settings('loose'))
+    const result = plan(['# 第一章', '## 小节'].join('\n'), {}, settings('h1'))
     expect(result.nextMarkdown).toBe(['# 1. 第一章', '## 1.1 小节'].join('\n'))
   })
 
@@ -361,7 +360,7 @@ it.each([['Chapter 1','Chapter 2'],['Part I','Part II'],['Appendix A','Appendix 
 describe('alphabetic source labels through automatic saves', () => {
   it.each(['appendix-hierarchical','roman-hierarchical','roman-mixed','letter-mixed'] as const)(
     'writes %s once, preserves identity after save, moves and removes only owned prefixes', preset => {
-      const config = settings('strict', { preset, levels: getPresetLevels(preset) })
+      const config = settings('h2', { preset, levels: getPresetLevels(preset) })
       const save = { policy: 'adaptive' as const, autoRepairMismatch: false }
       const original = '# Book\n## First\n### Detail\n#### Work\n##### Subsection\n###### Notes\n## Last\n## 2.5 Manual'
       const first = plan(original, save, config)
@@ -380,7 +379,7 @@ describe('alphabetic source labels through automatic saves', () => {
 
   it('keeps natural English titles unowned even when their initial word matches the expected label', () => {
     for (const [preset, title] of [['roman-hierarchical', 'I think'], ['letter-mixed', 'A study']] as const) {
-      const config = settings('strict', { preset, levels: getPresetLevels(preset) })
+      const config = settings('h2', { preset, levels: getPresetLevels(preset) })
       const save = { policy: 'adaptive' as const, autoRepairMismatch: false }
       const source = '# Book\n## ' + title
       const result = plan(source, save, config)
@@ -392,7 +391,7 @@ describe('alphabetic source labels through automatic saves', () => {
 describe('document style after a confirmed save', () => {
   it.each(['appendix-hierarchical', 'letter-mixed', 'roman-mixed', 'roman-hierarchical'] as const)(
     'does not infer a new delimiter or a different counter from persisted %s labels', preset => {
-      const config = settings('loose', { preset, levels: getPresetLevels(preset) })
+      const config = settings('h1', { preset, levels: getPresetLevels(preset) })
       const save = { policy: 'adaptive' as const, autoRepairMismatch: false, adaptiveDocumentStyle: true }
       const original = Array.from({ length: 29 }, (_, i) =>
         '# ChapterName' + i + '\n## Method' + i + '\n### Detail' + i).join('\n') + '\n## 2.5 Manual'
