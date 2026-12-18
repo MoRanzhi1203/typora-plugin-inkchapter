@@ -83,7 +83,16 @@ def run(vault, cycles):
         tmp = vault/'command.tmp'
         with tmp.open('x', encoding='utf8') as f:
             json.dump(command, f)
-        tmp.replace(vault/'step.json')
+        # A Windows reader can briefly hold the previous command without
+        # FILE_SHARE_DELETE. Only retry the rename, never replay a keystroke.
+        for attempt in range(5):
+            try:
+                tmp.replace(vault/'step.json')
+                break
+            except PermissionError:
+                if attempt == 4:
+                    raise
+                time.sleep(.025)
         wait(lambda s: s.get('ack') == token)
 
     def keys(key, expected, save=False):
