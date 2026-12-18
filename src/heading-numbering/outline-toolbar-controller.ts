@@ -19,6 +19,8 @@ import type { HeadingStructureMode } from './heading-structure'
 export interface OutlineToolbarCallbacks {
   isNumberingEnabled: () => boolean
   toggleNumbering: () => void
+  isNumberingVisible: () => boolean
+  toggleNumberingVisibility: () => void
   /** Phase 7R.3.11.8B.7 — EFFECTIVE mode (single authority read). */
   getEffectiveHeadingMode: () => HeadingStructureMode
   /** Phase 7R.3.11.8B.7 — toggle via the single document-scope write authority. */
@@ -523,12 +525,14 @@ export class OutlineToolbarController {
     menu.setAttribute('aria-label', '大纲操作')
 
     const enabled = this.callbacks.isNumberingEnabled()
+    const visible = this.callbacks.isNumberingVisible()
     // Phase 7R.3.11.8B.7 — the menu label reads EFFECTIVE mode ONLY (never the
     // legacy H1 flag / global / draft / click cache).
     const effectiveMode = this.callbacks.getEffectiveHeadingMode()
 
     const items: MenuItem[] = [
-      { type: 'checkbox', label: '在文档中显示标题编号', checked: enabled, action: () => this.callbacks.toggleNumbering() },
+      { type: 'checkbox', label: '自动维护标题编号', checked: enabled, action: () => this.callbacks.toggleNumbering() },
+      { type: 'checkbox', label: '显示标题编号', checked: visible, action: () => this.callbacks.toggleNumberingVisibility() },
       { type: 'action', label: enabled ? (effectiveMode === 'strict' ? '切换为宽松模式' : '切换为严格模式') : '标题结构（需先启用编号）', disabled: !enabled, action: () => { if (!enabled) return; this.callbacks.toggleHeadingStructureMode() } },
       { type: 'divider' },
       { type: 'action', label: this.getCollapseLabel(), action: () => { this.executeCollapseExpand() } },

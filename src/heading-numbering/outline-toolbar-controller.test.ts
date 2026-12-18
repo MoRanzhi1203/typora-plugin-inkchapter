@@ -14,7 +14,9 @@ beforeEach(() => {
   document.body.innerHTML = '<div id="typora-sidebar"><div class="info-panel-tab-wrapper"><div class="info-panel-tab active">大纲</div></div>'
     + '<div id="outline-content">' + rows + '</div></div><input>'
   toolbar = new OutlineToolbarController({
-    isNumberingEnabled: () => false, toggleNumbering: vi.fn(), getEffectiveHeadingMode: () => 'strict',
+    isNumberingEnabled: () => false, toggleNumbering: vi.fn(),
+    isNumberingVisible: () => true, toggleNumberingVisibility: vi.fn(),
+    getEffectiveHeadingMode: () => 'strict',
     toggleHeadingStructureMode: vi.fn(), isShowLevelOne: () => false, toggleLevelOneNumber: vi.fn(),
   })
   toolbar.setDocumentKey('first')
@@ -27,7 +29,7 @@ it('skips disabled items, returns focus on Escape and leaves an outside input fo
   await new Promise(requestAnimationFrame)
   expect(document.activeElement).toBe(items()[0])
   expect(key('ArrowDown')).toBe(false)
-  expect(document.activeElement).toBe(items()[2])
+  expect(document.activeElement).toBe(items()[1])
   key('ArrowUp')
   expect(document.activeElement).toBe(items()[0])
   key('Escape')
@@ -40,11 +42,18 @@ it('skips disabled items, returns focus on Escape and leaves an outside input fo
   expect(items()).toHaveLength(0)
 })
 
+it('exposes maintenance and presentation as separate menu controls', () => {
+  trigger().click()
+  expect(items()).toHaveLength(4)
+  expect(items()[0].textContent).toContain('自动维护标题编号')
+  expect(items()[1].textContent).toContain('显示标题编号')
+})
+
 it('keeps collapsed native descendants in the numbering inventory and scopes the filter to the current document', async () => {
   const root = document.getElementById('outline-content')!
   Object.defineProperty(root, 'offsetParent', { get: () => document.body })
   Object.defineProperty(root.querySelector('.outline-label')!, 'offsetParent', { get: () => root })
-  trigger().click(); items()[2].click()
+  trigger().click(); items()[3].click()
   expect(root.dataset.inkchapterCollapseDepth).toBe('2')
   expect(findOutlineTextElements(root).map(row => row.dataset.ref)).toEqual(['n2', 'n3'])
   trigger().click(); toolbar.setDocumentKey('second')

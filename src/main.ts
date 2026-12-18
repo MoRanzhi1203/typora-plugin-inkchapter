@@ -4867,6 +4867,13 @@ export default class extends Plugin<InkChapterSettings> {
       callback: () => this.numberingService?.toggle(),
     })
 
+    this.registerCommand({
+      id: 'inkchapter.heading.toggle-visibility',
+      title: '显示/隐藏标题编号',
+      scope: 'global',
+      callback: () => this.numberingService?.toggleHeadingNumberingVisible(),
+    })
+
     // Renumber headings
     this.registerCommand({
       id: 'inkchapter.heading.renumber',

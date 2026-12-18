@@ -2102,6 +2102,8 @@ export class HeadingNumberingService {
     const toolbarCallbacks: OutlineToolbarCallbacks = {
       isNumberingEnabled: () => this.s.enabled,
       toggleNumbering: () => this.toggleNumberingFromToolbar(),
+      isNumberingVisible: () => this.isHeadingNumberingVisible(),
+      toggleNumberingVisibility: () => this.toggleHeadingNumberingVisible(),
       // Phase 7R.3.11.8B.7 — the menu reads EFFECTIVE mode, never a legacy flag.
       getEffectiveHeadingMode: () => this.getEffectiveHeadingMode(),
       // Phase 7R.3.11.8B.7 — the menu writes DOCUMENT scope via the single
