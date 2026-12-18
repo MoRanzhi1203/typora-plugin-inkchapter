@@ -368,14 +368,8 @@ export function formatWordDocument(doc: Document, plan: Plan = [], theme?:WordTh
   }
   for (const p of Array.from(doc.getElementsByTagNameNS(w,'p'))) {
     const original = Array.from(p.children).find(el => el.namespaceURI === w && el.localName === 'pPr')
-    const existing = original?.getElementsByTagNameNS(w,'pStyle')[0]?.getAttributeNS(w,'val')
-    if (theme?.typography && existing && /^(?:Title|Heading[1-6])$/.test(existing)) {
-      // Inherit the paragraph's heading weight; preserve all other run formatting.
-      for (const run of Array.from(p.getElementsByTagNameNS(w, 'r'))) {
-        const properties = Array.from(run.children).find(el => el.namespaceURI === w && el.localName === 'rPr')
-        if (properties) removeProperties(properties, ['b', 'bCs'])
-      }
-    }
+    const style = original?.getElementsByTagNameNS(w,'pStyle')[0]
+    const existing = style?.getAttributeNS(w,'val')
     if (!theme && p.parentElement?.localName==='tc' && existing==='Compact' &&
       !original?.getElementsByTagNameNS(w,'numPr').length) {
       original!.getElementsByTagNameNS(w,'pStyle')[0].setAttributeNS(w,'w:val','InkChapterCell')
@@ -386,7 +380,14 @@ export function formatWordDocument(doc: Document, plan: Plan = [], theme?:WordTh
         p.getElementsByTagNameNS(w,'br').length && p.getElementsByTagNameNS(w,'hyperlink').length>1 &&
         Array.from(p.children).every(el=>el===original || (el.localName==='hyperlink' && el.hasAttributeNS(w,'anchor')) ||
           (el.localName==='r' && !el.textContent?.trim()))) {
-      original.getElementsByTagNameNS(w,'pStyle')[0].setAttributeNS(w,'w:val','InkChapterContents')
+      style?.setAttributeNS(w,'w:val','InkChapterContents')
+    }
+    if (theme?.typography && /^(?:Title|Heading[1-6]|InkChapterContents)$/.test(style?.getAttributeNS(w,'val') ?? '')) {
+      // Inherit the title or contents paragraph's weight; preserve all other run formatting.
+      for (const run of Array.from(p.getElementsByTagNameNS(w, 'r'))) {
+        const properties = Array.from(run.children).find(el => el.namespaceURI === w && el.localName === 'rPr')
+        if (properties) removeProperties(properties, ['b', 'bCs'])
+      }
     }
     if (original && existing && ['ImageCaption','TableCaption','CodeCaption'].includes(existing)) {
       removeProperties(original,['jc','ind','numPr'])

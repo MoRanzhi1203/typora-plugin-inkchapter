@@ -20,6 +20,26 @@ it('inherits heading weight across nested runs but leaves prose and italics inta
   view.close()
 })
 
+it('inherits the generated Word contents weight without stripping ordinary linked prose', () => {
+  const view = new JSDOM().window
+  const ns = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
+  const link = (id: string) => '<w:hyperlink w:anchor="' + id + '"><w:r><w:rPr><w:rStyle w:val="Hyperlink"/>' +
+    '<w:b/><w:bCs/><w:i/></w:rPr><w:t>安装依赖</w:t></w:r></w:hyperlink>'
+  const para = (middle: string) => '<w:p><w:pPr><w:pStyle w:val="BodyText"/></w:pPr>' + link('a') +
+    '<w:r><w:br/>' + middle + '</w:r>' + link('b') + '</w:p>'
+  const doc = new view.DOMParser().parseFromString('<w:document xmlns:w="' + ns + '"><w:body>' +
+    para('') + para('<w:t>正文</w:t>') + '</w:body></w:document>', 'application/xml')
+  formatWordDocument(doc, [], { typography: academic, title: true })
+  const [toc, body] = doc.getElementsByTagNameNS(ns, 'p')
+  expect(toc.getElementsByTagNameNS(ns, 'pStyle')[0].getAttributeNS(ns, 'val')).toBe('InkChapterContents')
+  for (const name of ['b', 'bCs']) {
+    expect(toc.getElementsByTagNameNS(ns, name)).toHaveLength(0)
+    expect(body.getElementsByTagNameNS(ns, name)).toHaveLength(2)
+  }
+  for (const name of ['hyperlink', 'rStyle', 'i']) expect(toc.getElementsByTagNameNS(ns, name)).toHaveLength(2)
+  view.close()
+})
+
 it('restores HTML dimensions only on a matching image, preserving the ratio and exact caption', () => {
   const view = new JSDOM().window
   const ns = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
