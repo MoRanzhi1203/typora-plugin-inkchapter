@@ -1,11 +1,7 @@
 /**
  * R08 — 编号写入与同步（设置页卡片）。
  *
- * One compact card inside the existing 「文档规则」 workbench panel. It owns:
- *   - 存储模式 / 已有编号处理 / 同步时机 / 投影去重;
- *   - the six commands (写入源码、接管、重新同步、移除、冲突检查、导出);
- *   - a live source preview (current line → planned line).
- *
+ * Heading maintenance and visibility are independent; object storage modes remain separate.
  * Visual language: the existing black/white/grey settings surface. No wizard.
  */
 
@@ -22,10 +18,6 @@ import {
 } from '../heading-numbering/heading-number-conflict-check'
 import type {
   AdaptiveNumberingStyle,
-  ExistingHeadingNumberPolicy,
-  HeadingNumberStorageMode,
-  HeadingNumberSyncTiming,
-  NumberingPersistenceSettings,
 } from '../heading-numbering/heading-number-persistence'
 
 export interface NumberingManagementCardDeps {
@@ -38,50 +30,10 @@ export interface NumberingManagementCardDeps {
   notify?: (kind: 'info' | 'warning' | 'error', message: string) => void
 }
 
-const STORAGE_OPTIONS: Array<{ value: HeadingNumberStorageMode; label: string; hint: string }> = [
-  { value: 'render', label: '渲染层编号', hint: '只在正文与大纲显示，不写入 Markdown' },
-  { value: 'source', label: '源码持久化', hint: '同步并保存后，直接分享 Markdown 即可看到编号' },
-  { value: 'export', label: '导出时固化', hint: '编辑时不写入，导出副本带编号' },
-]
-
-const POLICY_OPTIONS: Array<{ value: ExistingHeadingNumberPolicy; label: string; hint: string }> = [
-  { value: 'adaptive', label: '自适应编号（推荐）', hint: '识别已有编号，补全缺号；接管前保留原编号' },
-  { value: 'adopt', label: '接管并同步', hint: '确认的旧编号纳入墨章管理并重算' },
-  { value: 'replace', label: '移除并重新生成', hint: '移除已确认旧编号，按当前方案重算' },
-  { value: 'preserve', label: '保留且不叠加', hint: '保留已有编号，墨章不再投影' },
-  { value: 'detect-only', label: '只检测', hint: '不修改源码，只报告冲突' },
-]
-
-const TIMING_OPTIONS: Array<{ value: HeadingNumberSyncTiming; label: string; hint: string }> = [
-  { value: 'manual', label: '手动同步', hint: '只在执行命令时写入' },
-  { value: 'edit', label: '编辑后自动同步', hint: '标题结构变化时自动同步' },
-  { value: 'save', label: '保存时同步', hint: '保存文档前统一写入' },
-]
-
-const STORAGE_LABEL: Record<HeadingNumberStorageMode, string> = {
-  render: '渲染层编号',
-  source: '源码持久化',
-  export: '导出时固化',
-}
-
 const ADAPTIVE_STYLE_OPTIONS: Array<{ value: AdaptiveNumberingStyle; label: string; hint: string }> = [
   { value: 'plugin', label: '跟随墨章配置', hint: '按当前标题编号配置统一显示编号' },
   { value: 'document', label: '跟随文档已有样式', hint: '识别文档原有编号格式，补全缺失编号' },
 ]
-
-const POLICY_LABEL: Record<ExistingHeadingNumberPolicy, string> = {
-  adaptive: '自适应编号',
-  adopt: '接管并同步',
-  replace: '移除并重新生成',
-  preserve: '保留且不叠加',
-  'detect-only': '只检测',
-}
-
-const TIMING_LABEL: Record<HeadingNumberSyncTiming, string> = {
-  manual: '手动同步',
-  edit: '编辑后自动同步',
-  save: '保存时同步',
-}
 
 export function renderNumberingManagementCard(deps: NumberingManagementCardDeps): void {
   const { container, persistence } = deps
@@ -105,72 +57,17 @@ export function renderNumberingManagementCard(deps: NumberingManagementCardDeps)
 
   const note = document.createElement('div')
   note.style.cssText = 'font-size:12px;color:#777;line-height:1.6;'
-  note.textContent = settings.storageMode === 'source' && settings.syncTiming === 'save'
-    ? '正常保存后，标题编号随 Markdown 文件保存，可直接分享。'
-    : currentHint(settings)
+  note.textContent = '开启自动编号后，标题结构变化会更新 Markdown。关闭后保留已有编号并解除保护。已有错号须手动修复。'
   body.appendChild(note)
-  const config = persistence.getConfig()
-  const documentKey = persistence.getDocumentKey()
-  const origin = documentKey ? config.documentOrigins?.[documentKey] : undefined
-  const override = documentKey ? config.documentOverrides[documentKey] : undefined
-  if (documentKey && (origin === 'UNKNOWN_ORIGIN' || (config.globalOrigin === 'UNKNOWN_ORIGIN'
-    && (!override?.storageMode || !override.syncTiming) && settings.storageMode !== 'export'))) {
-    const choice = document.createElement('div')
-    choice.textContent = '旧版保存偏好来源不明。仅对当前文档：'
-    body.appendChild(choice)
-    addButton(choice, '保存时写入标题编号', () => {
-      persistence.setSettings({ storageMode: 'source', syncTiming: 'save' }, 'document')
-      deps.rerender?.()
-    })
-    addButton(choice, '保留当前方式', () => {
-      persistence.setSettings({ storageMode: settings.storageMode, syncTiming: settings.syncTiming }, 'document')
-      deps.rerender?.()
-    })
-  }
-
   // ── controls ────────────────────────────────────────
   const controls = document.createElement('div')
   controls.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px 16px;'
   body.appendChild(controls)
 
-  addSelect(controls, '编号存储模式', STORAGE_OPTIONS, settings.storageMode, value => {
-    persistence.setSettings({ storageMode: value as HeadingNumberStorageMode }, 'document')
-    deps.rerender?.()
-  })
-  addSelect(controls, '已有编号处理', POLICY_OPTIONS, settings.existingNumberPolicy, value => {
-    persistence.setSettings({ existingNumberPolicy: value as ExistingHeadingNumberPolicy }, 'document')
-    deps.rerender?.()
-  })
-  addSelect(controls, '编号显示样式', ADAPTIVE_STYLE_OPTIONS, settings.adaptiveNumberingStyle, value => {
+  addSelect(controls, '编号格式来源', ADAPTIVE_STYLE_OPTIONS, settings.adaptiveNumberingStyle, value => {
     persistence.setSettings({ adaptiveNumberingStyle: value as AdaptiveNumberingStyle }, 'document')
     deps.rerender?.()
   })
-  addSelect(controls, '同步时机', TIMING_OPTIONS, settings.syncTiming, value => {
-    persistence.setSettings({ syncTiming: value as HeadingNumberSyncTiming }, 'document')
-    deps.rerender?.()
-  })
-  // R132 — adaptive already adopts a reliable source number by contract; this
-  // switch only coordinates legacy / external number sources.
-  addCheckbox(controls, '全局默认：保护已托管的标题编号', config.global.protectManagedNumbers !== false, checked => {
-    persistence.setSettings({ protectManagedNumbers: checked }, 'global')
-    deps.rerender?.()
-  })
-  if (documentKey) addSelect(controls, '当前文档自动编号保护', [
-    { value: 'inherit', label: '跟随全局设置', hint: '只保护由墨章生成或明确接管的编号' },
-    { value: 'on', label: '保护', hint: '防止在正文误删或改写编号，不限制源码编辑' },
-    { value: 'off', label: '不保护', hint: '允许在正文直接编辑编号' },
-  ], override?.protectManagedNumbers == null ? 'inherit' : override.protectManagedNumbers ? 'on' : 'off', value => {
-    if (documentKey === persistence.getDocumentKey()) {
-      persistence.setSettings({ protectManagedNumbers: value === 'inherit' ? undefined : value === 'on' }, 'document')
-    }
-    deps.rerender?.()
-  })
-  addCheckbox(controls, '与外部和历史编号去重', settings.dedupeProjectedNumbers, checked => {
-    persistence.setSettings({ dedupeProjectedNumbers: checked }, 'document')
-    deps.rerender?.()
-  })
-
-
   // R09 — current state at a glance (mode / policy / managed / conflicts).
   const summaryEl = document.createElement('div')
   summaryEl.style.cssText = 'font-size:12px;color:#333;background:#fafafa;border:1px solid #eee;border-radius:4px;padding:6px 8px;line-height:1.6;'
@@ -179,13 +76,10 @@ export function renderNumberingManagementCard(deps: NumberingManagementCardDeps)
   function refreshStatus(): void {
     try {
       const summary = persistence.getStatusSummary()
-      const mode = STORAGE_LABEL[summary.storageMode]
-      const policy = POLICY_LABEL[summary.policy]
-      const timing = TIMING_LABEL[summary.syncTiming]
       const conflict = summary.hasConflicts
         ? `冲突 ${summary.conflictCount}（错误 ${summary.errorCount}）`
         : '无编号冲突'
-      summaryEl.textContent = `${mode} · ${policy} · ${timing} · 已接管 ${summary.adoptedCount} · 墨章管理 ${summary.managedCount} · ${conflict}`
+      summaryEl.textContent = 'Markdown 源码 · ' + conflict
     } catch {
       summaryEl.textContent = ''
     }
@@ -215,13 +109,8 @@ export function renderNumberingManagementCard(deps: NumberingManagementCardDeps)
     status.textContent = describeResult(result.status, result.detail)
     refresh()
   })
-  addButton(actions, '接管已有编号', () => {
-    const result = persistence.adoptExistingNumbers()
-    status.textContent = describeResult(result.status, result.detail)
-    refresh()
-  })
-  addButton(actions, '重新同步全部编号', () => {
-    const result = persistence.resynchronizeAll()
+  addButton(actions, '修复全部标题编号', () => {
+    const result = persistence.repairAll()
     status.textContent = describeResult(result.status, result.detail)
     refresh()
   })
@@ -498,18 +387,6 @@ function renderPreview(
     row.textContent = `L${heading.line}  ${'#'.repeat(heading.level)} ${heading.after}`
     target.appendChild(row)
   }
-}
-
-function currentHint(settings: NumberingPersistenceSettings): string {
-  if (settings.storageMode === 'render') {
-    return '当前：渲染层编号。源码保持原样；已有手工编号会被识别并抑制重复投影。'
-  }
-  if (settings.storageMode === 'export') {
-    return '当前：导出时固化。编辑阶段继续使用渲染层编号，导出命令生成带编号副本。'
-  }
-  if (settings.existingNumberPolicy === 'detect-only') return '只检测：不会自动写入编号。'
-  return settings.syncTiming === 'save' ? '正常保存和自动保存时写入编号，保存后可直接分享 Markdown。'
-    : settings.syncTiming === 'edit' ? '编辑稳定后更新源码，保存后可直接分享。' : '仅主动同步时写入编号，随后请保存文件。'
 }
 
 function describeResult(status: string, detail: string | undefined): string {

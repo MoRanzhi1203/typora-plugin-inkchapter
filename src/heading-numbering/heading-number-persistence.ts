@@ -244,8 +244,6 @@ export interface PlannedHeadingNumber {
   expectedNumber: string
   /** Number the active policy treats as authoritative for this heading. */
   effectiveNumber: string
-  /** Extra number the projection must paint (`null` = none). */
-  projectionNumber: string | null
   /** Number the user actually sees in the stable state. */
   visibleNumber: string | null
   before: string
@@ -291,6 +289,10 @@ export interface HeadingNumberPlanOptions {
   counterPolicy?: UnnumberedCounterPolicy
   /** Remove command: strip ONLY prefixes recorded as plugin-managed. */
   removeManagedOnly?: boolean
+  /** Only validated prefixes from the immediately preceding live document
+   * may move with a structural edit. Never trust historical ownership here. */
+  continuity?: ReadonlySet<string>
+  historicalGaps?: ReadonlySet<string>
   /**
    * R58 — whether an automatic (save/edit) sync may REPLACE a confirmed wrong
    * number. The default diagnose-first flow sets this to false for `adaptive`,
@@ -527,7 +529,6 @@ interface DecideInput {
 function decideHeadingAction(input: DecideInput): PlannedHeadingNumber {
   const { heading, identity, label, writeLabel, labelGap, detected, previous, options } = input
   const invalidSource = input.validation.status === 'MISMATCH'
-  const projectionNumber = detected ? null : (label !== '' ? label : null)
   const base = {
     line: heading.line,
     level: heading.level,
@@ -540,13 +541,13 @@ function decideHeadingAction(input: DecideInput): PlannedHeadingNumber {
     validation: input.validation,
     expectedNumber: label,
     effectiveNumber: detected ? detected.numberText : label,
-    projectionNumber,
-    visibleNumber: detected ? detected.numberText : (label !== '' ? label : null),
+    visibleNumber: detected?.numberText ?? null,
     before: heading.raw,
     after: heading.raw,
   }
 
-  const managed = isManagedPrefix(detected, previous)
+  const continued = options.continuity?.has(heading.text) === true
+  const managed = options.continuity ? continued : isManagedPrefix(detected, previous)
   const canRewrite = (detected === null || managed || isRewritableHeadingNumber(detected))
     && input.extra.every(isRewritableHeadingNumber)
   const sep = writeLabel === '' ? '' : (labelGap === 'space' ? ' ' : '')
@@ -578,6 +579,22 @@ function decideHeadingAction(input: DecideInput): PlannedHeadingNumber {
   // `unresolved`, so the diagnostics panel keeps reporting the real mismatch.
   if (options.mode === 'render' || options.policy === 'detect-only') {
     return keep(invalidSource ? 'unresolved' : resolvePassiveOwnership(detected, previous))
+  }
+
+  if (options.continuity) {
+    // Ambiguity and historical errors require a reviewed repair, even when an
+    // old ownership record claims the line or a setting used to allow replace.
+    if (label === '' || input.extra.length || !heading.text.trim() || options.historicalGaps?.has(heading.text)) {
+      return keep('none', 'preserve')
+    }
+    if (detected && (!continued || input.validation.status === 'VALID')) {
+      return keep(invalidSource ? 'unresolved' : 'user-preserved', 'preserve')
+    }
+    if (detected && continued) {
+      const title = heading.text.slice(detected.raw.length)
+      if (!title || !heading.text.startsWith(detected.raw)) return keep('unresolved', 'preserve')
+      return { ...base, ownership: 'adopted', action: 'update', after: heading.marker + writeLabel + sep + title }
+    }
   }
 
   if (label === '') {

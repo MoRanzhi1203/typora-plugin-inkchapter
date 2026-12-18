@@ -2316,7 +2316,11 @@ def session(reopen=False,expected_resources=None,resume_shared=False):
                     load['mainJsSha256'].upper()==load['resources']['main.js'] and load['pluginId']=='ranzhi.inkchapter','instance identity')
             data['resources'] = load['resources']
         else:
-            require(not receipt.exists() and (ux or suite in ('content-fold-insertion-control','content-fold-native','content-fold-resize-control','content-fold-move-control') or '1. 仅源码编号' in data['heading']),'unexpected plugin or heading')
+            require(not receipt.exists() and not data['loaded'], 'unexpected plugin')
+            if suite == 'no-plugin':
+                first_h2 = next((line[3:] for line in source_before.decode('utf-8-sig').splitlines() if line.startswith('## ')), '')
+                require(first_h2.startswith('1. ') and data['heading'].strip() == first_h2 and data['normalizedBufferMatchesDisk'],
+                        'native heading, buffer or disk does not match the numbered fixture')
         effective = json.loads((vault/'launch-preflight.json').read_bytes())
         math = {k:v for k,v in data.get('mathSettings',{}).items() if type(v) is bool}
         expected_formula = effective['expectedSettings'].get('formula')

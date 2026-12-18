@@ -3720,7 +3720,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
       this.rerender()
     }
     enableLabel.appendChild(enableCb)
-    enableLabel.appendChild(document.createTextNode(' 启用标题编号'))
+    enableLabel.appendChild(document.createTextNode(' 自动维护标题编号'))
 
     const visibleLabel = el('label', '', checksRow)
     const visibleCb = document.createElement('input')

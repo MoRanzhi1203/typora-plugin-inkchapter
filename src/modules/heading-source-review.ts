@@ -14,25 +14,24 @@ export function reviewHeadings(action: Action, session: SourceSession, service: 
   if (!writable()) throw new ReviewError('请先解除锁定、结束输入并返回当前文档的编辑视图。')
   const facts = service.getDiagnosticsFacts()
   const signature = JSON.stringify(facts)
-  if (!facts.enabled && action === 'adopt') throw new ReviewError('请先启用标题编号并应用设置。')
-  const plan = planHeadingNumberPersistence(lease.markdown, facts.settings, {
-    mode: 'source', policy: action === 'adopt' ? 'adopt' : facts.policy,
+  const plan = planHeadingNumberPersistence(lease.markdown, action === 'adopt' ? { ...facts.settings, enabled: true } : facts.settings, {
+    mode: 'source', policy: action === 'adopt' ? 'adaptive' : facts.policy, adaptiveDocumentStyle: facts.adaptiveDocumentStyle,
     removeManagedOnly: action === 'remove', ownership: facts.ownership,
     overrideEntries: facts.overrideEntries, counterPolicy: facts.counterPolicy,
   })
   const count = plan.stats
   if (action === 'remove' && !count.removed) throw new ReviewError('没有可安全移除的托管编号。')
-  if (action === 'adopt' && !count.adopted && !plan.changed) throw new ReviewError('没有需要接管或补齐的编号。')
+  if (action === 'adopt' && !plan.changed) throw new ReviewError('没有需要修复或补齐的编号。')
   const summary = action === 'adopt'
-    ? '将接管 ' + count.adopted + ' 个编号，补齐 ' + count.written + ' 处，调整 ' + count.updated
-      + ' 处，移除 ' + count.removed + ' 处。确认后本稿使用源码接管策略。'
+    ? '将补齐 ' + count.written + ' 处，调整 ' + count.updated
+      + ' 处，移除 ' + count.removed + ' 处。自动编号开关保持不变。'
     : '仅移除 ' + count.removed + ' 个已托管的源码编号。编号开关不变，后续同步可能重新写入。'
   let used = false
   return { summary, patches: plan.patches, apply() {
     if (used || !writable() || JSON.stringify(service.getDiagnosticsFacts()) !== signature
         || !session.disk.allows(lease.key, lease.markdown)) throw new ReviewError('文档、磁盘或设置已变化，请重新预览。')
     used = true
-    return action === 'adopt' ? service.adoptExistingNumbers() : service.removeManagedNumbers()
+    return action === 'adopt' ? service.repairAll() : service.removeManagedNumbers()
   } }
 }
 

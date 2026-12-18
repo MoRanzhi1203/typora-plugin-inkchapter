@@ -84,7 +84,7 @@ import {
   applyRibbonHiddenClass,
   resolveRibbonHidden,
 } from './settings/ribbon-visibility'
-import { managedHeadingPrefix, protectHeadingNumbers } from './heading-numbering/managed-heading-edit'
+import { managedHeadingPrefix, protectHeadingNumbers, protectSourceHeadings } from './heading-numbering/managed-heading-edit'
 import { HeadingNumberingService } from './heading-numbering/heading-numbering-service'
 import { activateNativeToc, insertTocCommand } from './modules/navigation'
 import type { ServiceContext } from './heading-numbering/heading-numbering-service'
@@ -2343,6 +2343,12 @@ export default class extends Plugin<InkChapterSettings> {
       persistence.start()
       this.register(() => persistence.dispose())
       this.numberingPersistence = persistence
+      persistence.bindEditor()
+      if (this.numberingService) {
+        this.register(this.numberingService.onSettingsChanged(persistence.refreshEditor))
+        this.register(this.numberingService.subscribeEffectiveHeadingLabels(persistence.refreshEditor))
+      }
+      this.register(protectSourceHeadings(persistence, () => !this.source.composing && !this.source.disposed && !!boundNumberingFile()))
       this.register(protectHeadingNumbers(heading => {
         if (this.source.composing || this.source.disposed || !boundNumberingFile()) return null
         return managedHeadingPrefix(heading, persistence)
@@ -4881,7 +4887,9 @@ export default class extends Plugin<InkChapterSettings> {
       id: 'inkchapter.heading.renumber',
       title: '重新编号标题',
       scope: 'global',
-      callback: () => this.numberingService?.renumber(),
+      callback: () => {
+        if (this.numberingPersistence) this.reportNumberingResult(this.numberingPersistence.repairAll())
+      },
     })
 
     // Toggle heading structure mode (strict / loose)
@@ -5051,17 +5059,6 @@ export default class extends Plugin<InkChapterSettings> {
         const service = this.numberingPersistence
         if (!service) { this.tasks.error('墨章：编号持久化服务未初始化'); return }
         this.reportNumberingResult(service.fillMissingNumbers())
-      },
-    })
-
-    this.registerCommand({
-      id: 'inkchapter.numbering.adopt',
-      title: '墨章：接管已有编号',
-      scope: 'editor',
-      callback: () => {
-        const service = this.numberingPersistence
-        if (!service) { this.tasks.error('墨章：编号持久化服务未初始化'); return }
-        this.reportNumberingResult(service.adoptExistingNumbers())
       },
     })
 

@@ -254,7 +254,7 @@ export class SourceSession {
     try {
       if (numbering) {
         const settings = numbering.getSettings()
-        if (settings.storageMode === 'source' && settings.syncTiming === 'save') {
+        if (numbering.isEditorBound?.() || (settings.storageMode === 'source' && settings.syncTiming === 'save')) {
           const result = numbering.runSync('save', 'source', undefined, { markdown: next, write: false })
           emitRuntimeAudit('COMBINED-SAVE-HEADING', {
             status: result.status,

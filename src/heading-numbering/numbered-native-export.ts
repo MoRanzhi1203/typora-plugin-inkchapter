@@ -1,13 +1,12 @@
-import { exportHeadingPrefixes } from './export-heading-prefixes'
 import type { ObjectNumberPersistenceService } from './object-number-persistence-service'
 import { htmlTableBindings } from '../infrastructure/word-html-table'
 
 type Materialization = ReturnType<ObjectNumberPersistenceService['materializeNumberedMarkdown']>
 import { markdownColumns } from './export-table-columns'
 export { markdownColumns } from './export-table-columns'
-export function exportNumbers(markdown: string, { headingPlan, objectPlan }: Materialization) {
+export function exportNumbers(markdown: string, { objectPlan }: Materialization) {
   const lines = markdown.split(/\r\n?|\n/)
-  const headings = exportHeadingPrefixes(headingPlan)
+  // Only an explicit numbered Markdown copy may fill a historical gap.
   const binding = (o: Materialization['objectPlan']['objects'][number]) => ({
     caption: o.duplicateCaptionLines.length ? null : o.action === 'write' ? o.after : o.before,
     existing: o.captionLine != null,
@@ -24,7 +23,7 @@ export function exportNumbers(markdown: string, { headingPlan, objectPlan }: Mat
   const htmlTables = typeof document !== 'undefined' && /<table\b/i.test(markdown)
     ? htmlTableBindings(markdown,document) : []
   const imageParagraphs = markdown.match(/^ {0,3}<p(?:[ \t][^>]*)?>[^\r\n]*<img\b[^\r\n]*<\/p>[ \t]*$/gim) ?? []
-  return { imageParagraphs, headings, fences, formulas, figures: captions('figure'), tables: captions('table'), htmlTables, columns:markdownColumns(markdown,objectPlan), styled: true }
+  return { imageParagraphs, headings: [] as import('./export-numbers').ExportNumbers['headings'], fences, formulas, figures: captions('figure'), tables: captions('table'), htmlTables, columns:markdownColumns(markdown,objectPlan), styled: true }
 }
 export type { ExportNumbers } from './export-numbers'
 

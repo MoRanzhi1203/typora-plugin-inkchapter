@@ -437,6 +437,49 @@ describe('R08 — number persistence runtime service', () => {
     expect(harness.markdown()).toBe(original)
   })
 
+  it('binds an unnumbered draft once, without overriding legacy opt-outs or an abandoned session', () => {
+    const draft = '# Title\n## First'
+    const h = createHarness(draft)
+    h.service.bindEditor()
+    expect(h.service.planCurrent()?.headings[1].visibleNumber).toBeNull()
+    vi.advanceTimersByTime(1200)
+    expect(h.writes).toEqual(['# Title\n## 1. First'])
+    const abandoned = createHarness(draft)
+    abandoned.service.bindEditor(); abandoned.setDocumentKey('other')
+    vi.advanceTimersByTime(600)
+    expect(abandoned.writes).toEqual([])
+    for (const storageMode of ['render','source'] as const) {
+      const old = createHarness(draft)
+      old.service.setSettings({ storageMode, syncTiming: 'manual' })
+      old.service.bindEditor(); vi.advanceTimersByTime(600); old.service.runSync('save')
+      expect(old.writes).toEqual([])
+    }
+  })
+
+  it('maintains valid external prefixes through insert, delete, move and level changes in the live editor', () => {
+    const h = createHarness('# Title\n## 1. First\n## 2. Last')
+    h.service.bindEditor()
+    const edit = (md: string) => { h.setMarkdown(md); h.fireEdit(); vi.advanceTimersByTime(600); return h.markdown() }
+    expect(edit('# Title\n## New\n## 1. First\n## 2. Last')).toBe('# Title\n## 1. New\n## 2. First\n## 3. Last')
+    expect(edit('# Title\n## 3. Last\n## 2. First')).toBe('# Title\n## 1. Last\n## 2. First')
+    expect(edit('# Title\n## 1. Last\n### 2. First')).toBe('# Title\n## 1. Last\n### 1.1 First')
+    expect(edit('# Title\n## 1. Last\n### 1.1 Renamed\nbody')).toContain('1.1 Renamed')
+    expect(h.writes).toHaveLength(3)
+  })
+
+  it('does not repair historical gaps or mistakes on edit or save, even after re-enabling', () => {
+    const previous = '# Title\n## 1. First\n## Missing\n## 9. Wrong'
+    const heading = { enabled: true }
+    const h = createHarness(previous, { heading })
+    h.service.bindEditor()
+    h.setMarkdown(previous + '\n## New'); h.fireEdit(); vi.advanceTimersByTime(600)
+    expect(h.markdown()).toBe(previous + '\n## 4. New')
+    heading.enabled = false; h.service.refreshEditor()
+    h.setMarkdown(h.markdown().replace('1. First','7. First')); h.fireEdit(); h.fireSave()
+    heading.enabled = true; h.service.refreshEditor(); vi.advanceTimersByTime(600); h.fireSave()
+    expect(h.markdown()).toBe(previous.replace('1. First','7. First') + '\n## 4. New')
+  })
+
   it('auto-edit sync ignores body-only typing', () => {
     const harness = createHarness(['# 文档', '## 研究背景'].join('\n'))
     harness.service.writeNumbersToSource()
@@ -717,7 +760,8 @@ describe('R08 — number persistence runtime service', () => {
     const plan = harness.service.planCurrent()
     const heading = plan?.headings.find(h => h.title === '占位标题')
     expect(heading?.detected?.numberText).toBe('1')
-    expect(heading?.projectionNumber).toBeNull()
+    expect(heading?.visibleNumber).toBe('1')
+    expect(plan?.patches).toHaveLength(0)
     expect(harness.markdown()).not.toMatch(/1\.\s+1\./)
   })
 })

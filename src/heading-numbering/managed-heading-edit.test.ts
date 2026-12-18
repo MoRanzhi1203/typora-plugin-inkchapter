@@ -19,6 +19,7 @@ function setup() {
     getSourceOverrideEntries: () => ({ entries: [], counterPolicy: 'skip' }),
     reloadContentPreservingUndo: next => { markdown = next },
   })
+  service.bindEditor()
   expect(service.writeNumbersToSource().status).toBe('APPLIED')
   document.body.innerHTML = '<div id="write"><h1>题目</h1><h2><span>1. 背景</span></h2><h2>2. 手写</h2></div>'
   const [owned, manual] = document.querySelectorAll('h2')
@@ -33,10 +34,10 @@ function setup() {
 const key = (key: string) => new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key })
 const input = (inputType: string, isComposing = false) => new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType, isComposing })
 
-it('uses committed ownership, not equal numbering formats or a stale document', () => {
+it('protects valid existing prefixes regardless of author but rejects stale bindings', () => {
   const { owned, manual, service, switchFile } = setup()
   expect(managedHeadingPrefix(owned, service)).toBe('1. ')
-  expect(managedHeadingPrefix(manual, service)).toBeNull()
+  expect(managedHeadingPrefix(manual, service)).toBe('2. ')
   service.setSettings({ protectManagedNumbers: false }, 'global')
   expect(managedHeadingPrefix(owned, service)).toBeNull()
   service.setSettings({ protectManagedNumbers: true }, 'document')

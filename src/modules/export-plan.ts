@@ -1,9 +1,6 @@
 import { markdownColumns } from '../heading-numbering/export-table-columns'
 import type { ModuleScope } from '../core/module-runtime'
-import type { HeadingNumberPersistenceFacts } from '../heading-numbering/heading-number-persistence'
 import type { ExportNumbers } from '../heading-numbering/export-numbers'
-import { planHeadingNumberPersistence } from '../heading-numbering/heading-number-persistence'
-import { exportHeadingPrefixes } from '../heading-numbering/export-heading-prefixes'
 import { scanMarkdownNumberedObjects, type ScannedNumberedObject } from '../heading-numbering/object-number-persistence'
 import { localImageResolver } from '../infrastructure/export-local-image'
 import { documentBinding, documentKeyReader } from './document-context'
@@ -34,11 +31,7 @@ export function exportContext(host: PackageHost, scope: ModuleScope) {
   }
   const equations = () => scope.get<FormulaReader>('formula.facts')?.() ?? []
   const plan = ({ key: file, markdown }: ReturnType<typeof source>): ExportNumbers => {
-    const facts = scope.get<() => HeadingNumberPersistenceFacts | null>('heading.facts')?.()
-    const headings = facts?.enabled ? exportHeadingPrefixes(planHeadingNumberPersistence(markdown, facts.settings, {
-      mode: 'export', policy: 'preserve', ownership: facts.ownership, overrideEntries: facts.overrideEntries,
-      counterPolicy: facts.counterPolicy, adaptiveDocumentStyle: facts.adaptiveDocumentStyle,
-    })) : []
+    // Typora exports the same source headings and TOC it is editing.
     const lines = markdown.split(/\r\n?|\n/)
     const { objects } = scanMarkdownNumberedObjects(markdown)
     // Each installed caption kind exposes the same per-host snapshot. Read it once per export.
@@ -52,7 +45,7 @@ export function exportContext(host: PackageHost, scope: ModuleScope) {
     const of = (kind: ScannedNumberedObject['kind']) => objects.filter(item => item.kind === kind)
     const fences = of('code').map(o => ({ ...binding(o), body: lines.slice(o.startLine, o.endLine - 1).join('\n') }))
     const formulas = equations().map(p => p.sourceNumberPresent ? null : p.renderedNumber)
-    return { headings, fences, formulas, columns: markdownColumns(markdown, { objects }), figures: of('figure').map(binding), tables: of('table').map(binding),
+    return { headings: [], fences, formulas, columns: markdownColumns(markdown, { objects }), figures: of('figure').map(binding), tables: of('table').map(binding),
       styled: true, imageData: localImageResolver(file, markdown) }
   }
   const capture = () => {

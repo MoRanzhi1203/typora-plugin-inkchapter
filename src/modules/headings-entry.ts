@@ -1,15 +1,12 @@
 import { editor } from 'typora'
 import { HeadingDomAdapter } from '../infrastructure/heading-dom-adapter'
 import type { TyporaUndoApi } from '../infrastructure/typora-adapter'
-import { HeadingNumberingAuthority } from '../heading-numbering/heading-numbering-snapshot'
 import { OutlineLabelController } from '../heading-numbering/outline-label-controller'
 import { NumberingPersistenceService } from '../heading-numbering/numbering-persistence-service'
 import { isAdaptiveNumberingStyleExplicit } from '../heading-numbering/numbering-persistence-settings'
-import { resolveDisplayPlan, resolveOverrides, sourceOverrides, hasExplicitDocumentHeadingFormat } from '../heading-numbering/heading-display-plan'
+import { resolveOverrides, sourceOverrides, hasExplicitDocumentHeadingFormat } from '../heading-numbering/heading-display-plan'
 import { readHeadingStore, headingScope } from './heading-scope'
-import { buildAlignedHeadingDecorationProjections } from '../heading-numbering/heading-decoration-projection-v514-r4'
-import { decimalHierarchicalFormatter } from '../heading-numbering/numbering-formatter'
-import { managedHeadingPrefix, protectHeadingNumbers } from '../heading-numbering/managed-heading-edit'
+import { managedHeadingPrefix, protectHeadingNumbers, protectSourceHeadings } from '../heading-numbering/managed-heading-edit'
 import { HEADING_LEVELS, DEFAULT_HEADING_LEVEL_POSITION, type HeadingLevel, type HeadingLevelPosition } from '../heading-numbering/heading-types'
 import { requireSource } from './source-safety-entry'
 import { acquireToc } from './shared-toc'
@@ -25,22 +22,21 @@ export const activate: PackageFeature = (host, scope) => {
   const source = requireSource(scope), { session } = source
   const key = headingDocumentKey(host)
   const adapter = new HeadingDomAdapter(), outline = new OutlineLabelController()
-  const authority = new HeadingNumberingAuthority()
   const toc = acquireToc(host, scope, 'headings')
-  const current = () => !scope.signal.aborted && !session.disposed && !document.body.classList.contains('typora-sourceview-on') && !!key()
+  const boundDocument = () => !scope.signal.aborted && !session.disposed && !session.binding().mismatch && !!key()
+  const current = () => boundDocument() && !document.body.classList.contains('typora-sourceview-on')
   const effective = () => headingScope(settings, key())
-  const policy = () => {
+  const followDocument = () => {
     const config = persistence.getConfig(), prefs = persistence.getSettings(), id = key()
     const adaptive = prefs.existingNumberPolicy === 'adaptive'
-    const followDocument = adaptive && !hasExplicitDocumentHeadingFormat(readHeadingStore(settings), id)
+    return adaptive && !hasExplicitDocumentHeadingFormat(readHeadingStore(settings), id)
       && (!isAdaptiveNumberingStyleExplicit(config, id) || prefs.adaptiveNumberingStyle === 'document')
-    return { adaptive, followDocument, dedupe: prefs.dedupeProjectedNumbers }
   }
   let root: HTMLElement | null = null, bound: string | null = null
   let pending: number | undefined
   const clear = () => {
     adapter.clearNumbering(); adapter.clearHeadingNumberPositions(); adapter.setEditorRoot(null)
-    outline.clearOutlineNumbering(); authority.invalidate(); toc.sync([])
+    outline.clearOutlineNumbering(); toc.sync([])
     bound = root = null
   }
   const refresh = () => {
@@ -50,23 +46,18 @@ export const activate: PackageFeature = (host, scope) => {
     if (!current() || !id || !next) return
     root = next; bound = id
     adapter.setEditorRoot(root)
-    const { config, overrides, counterPolicy } = effective()
-    if (!config.enabled) { clear(); return }
+    persistence.refreshEditor()
+    const { config } = effective()
     const items = adapter.collectHeadingBindings(), elements = items.map(h => h.element)
     const headings = items.map(({ key, text, level }) => ({ key, text, level }))
-    const map = resolveOverrides(headings, overrides, config)
-    const { physical } = authority.commit(headings, config, map, counterPolicy, id)
-    const labels = decimalHierarchicalFormatter.format([...physical], config)
-    const projections = resolveDisplayPlan(headings, buildAlignedHeadingDecorationProjections(headings, [...physical], labels),
-      new Map(physical.map(n => [n.key, n.label])), physical, policy())
     adapter.clearSourceNumberMasks()
-    adapter.reconcileHeadingDecorations(projections, elements)
+    adapter.clearNumbering()
     const positions = {} as Record<HeadingLevel, HeadingLevelPosition>
     for (const level of HEADING_LEVELS) positions[level] = config.levels[level]?.position ?? DEFAULT_HEADING_LEVEL_POSITION
     adapter.applyHeadingNumberPositions(positions, elements)
     outline.syncDocumentContext(id, 'heading-module')
-    outline.syncAfterRefresh(id, headings, projections.map(p => p.label), projections.map(p => p.gap), projections)
-    toc.sync(elements.map((element, i) => ({ element, label: projections[i]?.label ?? '' })))
+    outline.syncAfterRefresh(id, headings, headings.map(() => ''))
+    toc.sync(elements.map(element => ({ element, label: '' })))
   }
   const schedule = () => {
     if (pending !== undefined || scope.signal.aborted) return
@@ -79,11 +70,11 @@ export const activate: PackageFeature = (host, scope) => {
   const persistence: NumberingPersistenceService = new NumberingPersistenceService({
     settings, getDocumentKey: key,
     getMarkdown: () => current() ? editor.getMarkdown() : null,
-    getActiveFilePath: () => current() ? session.binding().editorPath : null,
+    getActiveFilePath: () => boundDocument() ? session.binding().editorPath : null,
     getHeadingSettings: () => effective().config,
-    shouldUseAdaptiveDocumentStyle: () => policy().followDocument,
+    shouldUseAdaptiveDocumentStyle: followDocument,
     getSourceOverrideEntries: () => {
-      if (!current()) throw Error('SOURCE_UNBOUND')
+      if (!boundDocument()) throw Error('SOURCE_UNBOUND')
       const { config, overrides, counterPolicy } = effective()
       const area = document.getElementById('write')
       if (!area) throw Error('SOURCE_UNBOUND')
@@ -94,7 +85,7 @@ export const activate: PackageFeature = (host, scope) => {
     },
     history: () => {
       const undo = (editor as unknown as TyporaUndoApi).undo
-      if (current() && Array.isArray(undo?.commandStack) && typeof undo.index === 'number') {
+      if (boundDocument() && Array.isArray(undo?.commandStack) && typeof undo.index === 'number') {
         return { generation: session.generation, index: undo.index, commandStack: undo.commandStack }
       }
     },
@@ -108,8 +99,10 @@ export const activate: PackageFeature = (host, scope) => {
   })
   scope.own(() => persistence.dispose())
   persistence.start()
+  persistence.bindEditor()
   scope.provide('heading.facts', () => current() ? persistence.getDiagnosticsFacts() : null)
   scope.own(source.bindHeadings({ persistence, reconcile: schedule }))
+  scope.own(protectSourceHeadings(persistence, () => !session.composing && !session.disposed && !session.binding().mismatch && !!key()))
   scope.own(protectHeadingNumbers(el => current() && !session.composing ? managedHeadingPrefix(el, persistence) : null))
   scope.own(() => { if (pending !== undefined) cancelAnimationFrame(pending); clear(); outline.stop() })
   outline.start()

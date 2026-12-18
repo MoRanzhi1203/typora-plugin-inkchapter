@@ -169,13 +169,11 @@ describe('service-path integration assertion (static)', () => {
     const body = src.slice(doRefreshStart)
 
     const commitIdx = body.indexOf('headingAuthority.commit')
-    const disabledGateIdx = body.indexOf('if (!this.s.enabled || this.s.headingNumberingVisible === false)')
-    const structureEarlyIdx = body.indexOf('hasStructureChanged')
-
+    const presentation = body.slice(0, body.indexOf('private applyHeadingLayouts('))
     expect(commitIdx).toBeGreaterThan(-1)
-    expect(disabledGateIdx).toBeGreaterThan(-1)
-    expect(structureEarlyIdx).toBeGreaterThan(-1)
-    expect(commitIdx).toBeLessThan(disabledGateIdx)
-    expect(commitIdx).toBeLessThan(structureEarlyIdx)
+    expect(presentation.indexOf('this.outlineController.syncAfterRefresh')).toBeGreaterThan(commitIdx)
+    expect(presentation.indexOf('this.publishEffectiveHeadingLabels')).toBeGreaterThan(commitIdx)
+    expect(presentation).not.toContain('reconcileHeadingDecorations(')
+    expect(presentation).not.toMatch(/if \(!this\.s\.enabled|if \(this\.s\.headingNumberingVisible/)
   })
 })

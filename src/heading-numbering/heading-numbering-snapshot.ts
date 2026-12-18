@@ -80,6 +80,7 @@ export function buildHeadingNumberingSnapshotForRevision(
  */
 export class HeadingNumberingAuthority {
   private revision = 0
+  private ruleKey = ''
   private currentSnapshot: HeadingNumberingSnapshot | null = null
   private currentDocumentKey: string | null = null
   private listeners = new Set<HeadingSnapshotListener>()
@@ -94,6 +95,18 @@ export class HeadingNumberingAuthority {
     documentKey?: string | null,
   ): HeadingNumberingSnapshot {
     const key = documentKey ?? ''
+    // Text, visibility and TOC changes do not change ordinal paths. Keep the
+    // binding text fresh for diagnostics, without re-entering the counter engine.
+    const { headingNumberingVisible: _visible, ...rules } = settings
+    const input = JSON.stringify([rules, counterPolicy, overrideMap ? Array.from(overrideMap) : []])
+    const cached = this.currentSnapshot
+    if (cached && cached.documentKey === key && input === this.ruleKey && cached.headings.length === headings.length
+      && headings.every((h, i) => h.level === cached.headings[i].level && h.key === cached.headings[i].key)) {
+      incHeadingSemanticPerf('semanticCommitUnchangedCount')
+      if (headings.every((h, i) => h.text === cached.headings[i].text)) return cached
+      const text = new Map(headings.map(h => [h.key, h.text]))
+      return this.currentSnapshot = { ...cached, headings, physical: cached.physical.map(h => ({ ...h, text: text.get(h.key) ?? h.text })) }
+    }
     incHeadingSemanticPerf('semanticRecomputeAttemptCount')
     const candidate = buildHeadingNumberingSnapshotForRevision(
       headings,
@@ -103,6 +116,7 @@ export class HeadingNumberingAuthority {
       this.revision + 1,
       key,
     )
+    this.ruleKey = input
     const fingerprint = computeHeadingSemanticFingerprint(candidate)
     const current = this.currentSnapshot
     // A preset or depth change can change visible labels without changing ordinals.

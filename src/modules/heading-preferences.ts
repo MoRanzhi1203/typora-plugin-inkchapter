@@ -56,27 +56,13 @@ export class HeadingPage extends SettingTab {
     const style = choose('编号格式', options, values.preset)
     const fixed = hasExplicitDocumentHeadingFormat(original, local)
     const configured = isAdaptiveNumberingStyleExplicit(persistence.getConfig(), local)
-    const algorithm = saved.existingNumberPolicy !== 'adaptive' ? 'legacy'
-      : !configured || saved.adaptiveNumberingStyle === 'document' ? 'document' : 'plugin'
-    const choices: [string,string][] = [['document','自动识别文档格式'], ['plugin','按设置格式补齐']]
-    if (algorithm === 'legacy') {
-      const names = { adopt: '接管', replace: '替换', preserve: '保留', 'detect-only': '仅检测', adaptive: '自适应' }
-      choices.unshift(['legacy', '沿用原策略 · ' + names[saved.existingNumberPolicy]])
-    }
-    const adaptive = choose('已有编号', choices, algorithm)
-    const timing = saved.storageMode === 'render' ? 'render' : saved.storageMode === 'export' ? 'export' : saved.syncTiming
-    const timings: [string,string][] = [['render','仅显示'],['save','保存时写入'],['manual','手动写入'],['edit','编辑时同步']]
-    if (timing === 'export') timings.unshift(['export', '仅导出副本'])
-    const write = choose('写入 Markdown', timings, timing)
-    const protectedBy = local ? initial.local?.protectManagedNumbers : initial.global.protectManagedNumbers
-    const protection = protectedBy == null ? 'inherit' : protectedBy ? 'on' : 'off'
-    const protect = choose('保护已托管的标题编号', [
-      ...(local ? [['inherit', '继承全局（' + (initial.global.protectManagedNumbers ? '开启' : '关闭') + '）'] as [string,string]] : []),
-      ['on', '开启'], ['off', '关闭'],
-    ], protection)
+    const algorithm = !configured || saved.adaptiveNumberingStyle === 'document' ? 'document' : 'plugin'
+    const adaptive = choose('已有编号', [['document','自动识别文档格式'], ['plugin','按设置格式补齐']], algorithm)
+    const visible = choose('显示标题编号', [['yes','显示'], ['no','隐藏']], values.headingNumberingVisible === false ? 'no' : 'yes')
+    const visibilityChanged = () => (visible.value === 'yes') !== (values.headingNumberingVisible !== false)
     const draft = () => {
       const preset = PRESET_LIST.find(p => p.key === style.value && p.key !== values.preset)
-      const next = { ...values, enabled: enabled.checked }
+      const next = { ...values, enabled: enabled.checked, headingNumberingVisible: visible.value === 'yes' }
       if (mode.value !== resolveHeadingStructure(values).mode) Object.assign(next,
         deriveModeMirror(mode.value === 'loose' ? 'loose' : 'strict'), { headingStructureConfigured: true })
       if (preset) {
@@ -92,14 +78,14 @@ export class HeadingPage extends SettingTab {
       const example = planHeadingNumberPersistence('# 文档\n## 引言\n### 方法\n## 结论', next, { mode: 'source', policy: 'preserve' })
       const format = next.enabled ? example.headings.map(h => h.after.replace(/^#+\s+/, '')).join('  /  ') : '已关闭'
       const rule = fixed || (local && preset) ? '本稿指定格式优先。' : adaptive.value === 'document' ? '可靠的文档格式优先。' : ''
-      preview.textContent = '格式示例：' + format + '。' + rule + (write.value === 'render' ? '仅显示模式不会把新编号写入原稿。' : '')
+      preview.textContent = '格式示例：' + format + '。' + rule
     }
     const unchanged = () => !this.session.disposed && this.session.generation === generation && id === this.key() && JSON.stringify(readHeadingStore(prefs)) === JSON.stringify(original)
       && JSON.stringify(readPersistence()) === JSON.stringify(initial)
     const dirty = () => enabled.checked !== values.enabled || style.value !== values.preset || mode.value !== resolveHeadingStructure(values).mode
-      || write.value !== timing || protect.value !== protection || adaptive.value !== algorithm
+      || visibilityChanged() || adaptive.value !== algorithm
     const review = document.createElement('div')
-    for (const control of [enabled, style, mode, write, protect, adaptive]) control.addEventListener('change', () => {
+    for (const control of [enabled, style, mode, visible, adaptive]) control.addEventListener('change', () => {
       review.replaceChildren(); showDraft()
     })
     showDraft()
@@ -107,10 +93,9 @@ export class HeadingPage extends SettingTab {
     if (local) {
       const summary = document.createElement('div')
       summary.className = 'ic-heading-summary'
-      const origin = initial.local?.storageMode !== undefined || initial.local?.syncTiming !== undefined ? '当前文档' : '全局默认'
       try {
         const plan = persistence.planCurrent()
-        summary.textContent = '写入来源：' + origin + '。' + (plan ? describeHeadings(plan) : '当前无法读取标题。')
+        summary.textContent = 'Markdown 源码 · ' + (plan ? describeHeadings(plan) : '当前无法读取标题。')
       } catch { summary.textContent = '文档正在切换，请稍后重新打开设置。' }
       this.containerEl.append(summary)
     }
@@ -132,19 +117,13 @@ export class HeadingPage extends SettingTab {
     }
     control('应用', () => {
       const { preset, next } = draft()
-      if (preset || enabled.checked !== values.enabled || mode.value !== resolveHeadingStructure(values).mode) {
+      if (preset || visibilityChanged() || enabled.checked !== values.enabled || mode.value !== resolveHeadingStructure(values).mode) {
         prefs.set('headingNumberingScopes', saveHeadingSettings(original, { scope, documentKey: local, settings: next,
           formatSource: preset ? next.formatSource : undefined }))
       }
-      if (write.value !== timing || protect.value !== protection || adaptive.value !== algorithm) {
-        persistence.setSettings({
-          ...(adaptive.value === algorithm ? {} : { existingNumberPolicy: 'adaptive',
-            adaptiveNumberingStyle: adaptive.value === 'document' ? 'document' : 'plugin' }),
-          ...(write.value === timing ? {} : write.value === 'render'
-            ? { storageMode: 'render', syncTiming: 'manual' }
-            : { storageMode: 'source', syncTiming: write.value === 'save' ? 'save' : write.value === 'edit' ? 'edit' : 'manual' }),
-          ...(protect.value === protection ? {} : { protectManagedNumbers: protect.value === 'inherit' ? undefined : protect.value === 'on' }),
-        }, scope)
+      if (adaptive.value !== algorithm) {
+        persistence.setSettings({ existingNumberPolicy: 'adaptive',
+          adaptiveNumberingStyle: adaptive.value === 'document' ? 'document' : 'plugin' }, scope)
       }
     })
     if (local) control('恢复继承', () => {
@@ -200,7 +179,7 @@ export class HeadingPage extends SettingTab {
           buttons.className = 'ic-heading-actions'
           const ok = document.createElement('button'), back = document.createElement('button')
           ok.type = back.type = 'button'
-          ok.textContent = action === 'adopt' ? '确认接管' : '确认移除'
+          ok.textContent = action === 'adopt' ? '确认修复' : '确认移除'
           back.textContent = '放弃操作'
           back.onclick = () => { review.replaceChildren(); start.focus() }
           ok.onclick = () => {
@@ -219,7 +198,7 @@ export class HeadingPage extends SettingTab {
       }
       actions.append(start)
     }
-    operation('adopt', '接管已有编号…')
+    operation('adopt', '检查并修复编号…')
     operation('remove', '移除托管编号…')
   }
 }

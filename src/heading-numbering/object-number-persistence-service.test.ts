@@ -271,6 +271,7 @@ describe('R10 object number persistence service', () => {
     const md = ['# Book','## Body','','![Sample][asset]','',fence,'','| Name | Amount |','| :--- | ---: |','| A | 3 |','','[asset]: pic.png'].join(eol)
     const h = createHarness(md, true)
     const plan = exportNumbers(md, h.service.materializeNumberedMarkdown(md))
+    expect(plan.headings.some(h => h.prefix)).toBe(false)
     expect(plan.figures).toHaveLength(1)
     expect(plan.fences.map(f => f.body)).toEqual(['one\ntwo'])
     expect(plan.columns).toEqual([['left', 'right']])

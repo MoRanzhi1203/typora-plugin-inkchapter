@@ -1,10 +1,9 @@
 import type { htmlTableBindings } from '../infrastructure/word-html-table'
 import type { Typography } from './document-typography'
-import type { exportHeadingPrefixes } from './export-heading-prefixes'
 
 type Binding = { caption: string | null; below: boolean; existing?: boolean }
 export type ExportNumbers = {
-  headings: ReturnType<typeof exportHeadingPrefixes>
+  headings: { level: number; prefix: string }[]
   formulas?: (string | null)[]
   styled?: boolean
   figures?: Binding[]; tables?: Binding[]; fences: (Binding & { body: string })[]

@@ -25,13 +25,17 @@ export default class {
       const toc = all('#write .md-toc-item[data-ref]')
       const outline = all('#outline-content .outline-label[data-ref]')
       const labels = ['', '1.', '2.', '2.1', '2.1.1', '2.1.1.1', '2.1.1.1.1']
-      const parity = (items, read) => items.length === labels.length && items.every((item, i) =>
-        item.dataset.ref === headings[i]?.getAttribute('cid') && read(item) === labels[i])
+      const editor = File.editor
+      if (!editor || !p) return
+      const source = editor.getMarkdown().split(/\r?\n/).filter(line => /^#{2,6}\s/.test(line))
+      const numbered = (el, i) => !!el && (!i || el.textContent.trimStart().startsWith(labels[i] + ' '))
+      const parity = items => items.length === labels.length && items.every((item, i) =>
+        item.dataset.ref === headings[i]?.getAttribute('cid') && numbered(item, i) && !item.dataset.inkchapterNumber && !item.querySelector('.inkchapter-toc-number'))
       const checks = {
         inline: File.option.enableInlineMath === true && inline.length === 10 && inline.every(visible),
         nativeNumber: File.option.autoNumberingForMath,
         headings: headings.length === labels.length && headings.every((h,i) =>
-          (h.dataset.inkchapterHeadingNumber || '') === labels[i]) &&
+          !h.dataset.inkchapterHeadingNumber && numbered(h, i) && (!i || source[i-1]?.replace(/^#+\s+/, '').startsWith(labels[i] + ' '))) &&
           p?.numberingPersistence?.getSettings().storageMode === 'source' &&
           p.numberingPersistence.getSettings().syncTiming === 'save',
         figure: !!document.querySelector('#write .inkchapter-caption-figure'),
@@ -43,9 +47,7 @@ export default class {
             Array.from(b.querySelectorAll('.MathJax')).some(visible)
         }),
         fold: !!document.querySelector('#write [data-inkchapter-fold-control]'),
-        navigation: !!document.querySelector('.inkchapter-doc-navigator') && parity(toc, item =>
-          Array.from(item.querySelectorAll('.inkchapter-toc-number'), n => n.textContent.trim()).join('|')) &&
-          outline.every(visible) && parity(outline, item => item.dataset.inkchapterNumber || ''),
+        navigation: !!document.querySelector('.inkchapter-doc-navigator') && parity(toc) && outline.every(visible) && parity(outline),
         diagnostics: !!host?.diagnosticFixController?.env.getSnapshot(),
         blankLines: !!host?.internalBlankModeObserver || !!host?.lastInternalBlankLineSourceSignature,
         imageEditor: !!host?.openImageEditor && !!p.activeImageSettings?.enabled,

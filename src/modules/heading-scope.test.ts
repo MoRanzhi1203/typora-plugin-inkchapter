@@ -46,7 +46,7 @@ it('keeps object chapters aligned with a skipped heading, counter changes and th
   expect(chapter('Next.MD')).toEqual([['1', '2'], 2])
 })
 
-it('changes protection independently of save timing, inherits it and refuses stale settings', () => {
+it('changes visibility independently of maintenance, preserves legacy permissions and refuses stale settings', () => {
   const settings = prefs({}), key = () => 'Study.MD'
   const service = new NumberingPersistenceService({ settings, getDocumentKey: key, getMarkdown: () => '',
     getHeadingSettings: getDefaultHeadingNumberingSettings, getSourceOverrideEntries: () => ({ entries: [], counterPolicy: 'skip' }) })
@@ -54,16 +54,16 @@ it('changes protection independently of save timing, inherits it and refuses sta
   service.setSettings({ syncTiming: 'manual', storageMode: 'source' }, 'document')
   const page = new HeadingPage(settings, key, service, new AbortController().signal, {} as SourceSession)
   document.body.append(page.containerEl); page.onshow()
-  const protection = () => page.containerEl.querySelector<HTMLSelectElement>('[aria-label="保护已托管的标题编号"]')!
+  const visibility = () => page.containerEl.querySelector<HTMLSelectElement>('[aria-label="显示标题编号"]')!
+  const enabled = headingScope(settings, key()).config.enabled
   const apply = () => Array.from(page.containerEl.querySelectorAll('button')).find(b => b.textContent === '应用')!.click()
-  expect(protection().value).toBe('inherit')
-  protection().value = 'on'; apply()
-  expect(service.getSettings()).toMatchObject({ protectManagedNumbers: true, syncTiming: 'manual' })
-  protection().value = 'inherit'; apply()
+  visibility().value = 'no'; apply()
+  expect(headingScope(settings, key()).config).toMatchObject({ headingNumberingVisible: false, enabled })
   expect(service.getSettings()).toMatchObject({ protectManagedNumbers: false, syncTiming: 'manual' })
-  protection().value = 'off'
+  visibility().value = 'yes'
   service.setSettings({ protectManagedNumbers: true }, 'document'); apply()
   expect(service.getSettings().protectManagedNumbers).toBe(true)
+  expect(headingScope(settings, key()).config.headingNumberingVisible).toBe(false)
   expect(page.containerEl.querySelector('[role=status]')?.textContent).toContain('已变化')
 })
 
@@ -84,21 +84,21 @@ it('reviews without writing and refuses confirmation after a revision, external 
   const page = new HeadingPage(settings, key, service, new AbortController().signal, session as unknown as SourceSession)
   document.body.append(page.containerEl); page.onshow()
   const click = (label: string) => Array.from(page.containerEl.querySelectorAll('button')).find(b => b.textContent === label)!.click()
-  const review = () => click('接管已有编号…')
+  const review = () => click('检查并修复编号…')
   expect(page.containerEl.textContent).toContain('1 个已有编号')
   review(); expect(page.containerEl.textContent).toContain('## 2. 乙'); click('放弃操作')
-  review(); revision++; click('确认接管')
-  review(); locked = true; click('确认接管'); locked = false
-  review(); disk = false; click('确认接管'); disk = true
-  review(); session.composing = true; click('确认接管'); session.composing = false
-  review(); session.generation++; click('确认接管')
+  review(); revision++; click('确认修复')
+  review(); locked = true; click('确认修复'); locked = false
+  review(); disk = false; click('确认修复'); disk = true
+  review(); session.composing = true; click('确认修复'); session.composing = false
+  review(); session.generation++; click('确认修复')
   expect(page.containerEl.querySelector('[role=status]')?.textContent).toContain('已变化')
   page.onshow()
   expect(writes).toEqual([])
   expect(service.getSettings().existingNumberPolicy).toBe('adaptive')
-  review(); click('确认接管')
+  review(); click('确认修复')
   expect(writes).toEqual([initial.replace('## 乙', '## 2. 乙')])
-  expect(service.getSettings().existingNumberPolicy).toBe('adopt')
+  expect(service.getSettings().existingNumberPolicy).toBe('adaptive')
   click('移除托管编号…'); click('确认移除')
   expect(writes[1]).toBe(initial.replace('1. 甲', '甲'))
 })
