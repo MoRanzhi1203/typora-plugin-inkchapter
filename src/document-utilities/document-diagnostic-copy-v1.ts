@@ -25,7 +25,6 @@
  * Pure contract: no DOM, no host state, no imports from the overlay host.
  */
 
-import { INTERNAL_BLANK_LINE_POLICY } from './document-diagnostic-internal-blank-lines-v1'
 
 // ── §1 — terminology normalization ──────────────────────────────────────────
 

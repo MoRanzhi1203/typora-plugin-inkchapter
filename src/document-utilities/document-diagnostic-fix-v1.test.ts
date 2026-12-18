@@ -5,15 +5,12 @@ import type { DocumentDiagnostic, DocumentDiagnosticsSnapshot } from './diagnost
 import { analyzeInternalBlankLineGaps, internalBlankGapIdentity } from './document-diagnostic-internal-blank-lines-v1'
 import {
   applyPatchesToMarkdown,
-  CODE_LANGUAGE_FIX,
   CODE_NAME_FIX,
   createDefaultDiagnosticFixRegistry,
-  FIGURE_NAME_FIX,
   planAllAutoFixes,
   planDiagnosticFix,
   planManyFixes,
   TABLE_NAME_FIX,
-  TRAILING_BLANK_LINES_FIX,
   createUnavailableFixTransactionAdapter,
   verifyFixOutcome,
   type FixContext,

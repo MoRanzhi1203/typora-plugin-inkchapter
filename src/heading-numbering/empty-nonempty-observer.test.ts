@@ -2,7 +2,6 @@
 import { describe, it, expect } from 'vitest'
 import {
   classifyEmptyNonemptySkipReason,
-  shouldEmitEmptyNonemptyTransition,
   computeFirstGlyphVisualGeometry,
   evaluateEmptyNonemptyProjectionTransition,
   type EmptyNonemptyProjectionBefore,

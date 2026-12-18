@@ -184,10 +184,6 @@ function expectedBadgesForMarker(
   return { visible: set.visible, summaryLabel: set.summary?.label ?? null, allCount: set.all.length }
 }
 
-function domBadgeSignature(badges: readonly BadgeAcceptanceBadgeFact[]): string {
-  return badges.map(b => `${b.kind}:${b.diagnosticId}:${b.text}:${b.severity}`).join('|')
-}
-
 async function runAcceptance(
   deps: DiagnosticBadgeAcceptanceDeps,
   token: string,

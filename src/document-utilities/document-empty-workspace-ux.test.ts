@@ -7,7 +7,7 @@
  * Plus static CSS guards that real Markdown-tab hover/focus-only × and the
  * 20×20 centering block stay untouched.
  */
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { readFileSync } from 'fs'
 import { resolve } from 'path'
 import { EmptyWorkspaceUxController } from './document-empty-workspace-controller'

@@ -26,7 +26,6 @@ import {
   findTreeNodeByExactPath,
   revealPathInFileTree,
   runCloseAllTabs,
-  closeTabViaNativeControl,
   collectRealTabEls,
   buildExplorerSelectArgs,
   countInjectedItems,

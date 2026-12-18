@@ -949,20 +949,6 @@ export function canTriggerIndentShortcut(): boolean {
 }
 
 /**
- * Apply visual indent projection to a paragraph DOM element.
- * Purely visual — does NOT affect semantic state.
- * @deprecated Prefer applyEffectiveParagraphIndent() for unified visual projection.
- */
-function applyParagraphIndent(el: HTMLElement, indentValue: string): void {
-  if (indentValue === '2em') {
-    el.classList.add(EFFECTIVE_INDENT_CLASS)
-  } else {
-    el.classList.remove(EFFECTIVE_INDENT_CLASS)
-    el.style.textIndent = ''
-  }
-}
-
-/**
  * Legacy migration: scan editor DOM for indent marker comments and
  * apply FORCE_INDENT semantic + effective projection to the following paragraph.
  * Returns the count of markers found.
@@ -2441,9 +2427,7 @@ export function anchorConfidenceToRehydrateConfidence(
 // are applied to all rehydrate paths.
 
 import {
-  type ParagraphAnchorCandidate,
   resolveParagraphAnchorCandidates,
-  type AnchorResolveResult,
 } from './paragraph-layout-store'
 
 export interface SafeRehydrateDecision {

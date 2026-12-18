@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'fs'
 import { fileURLToPath } from 'url'
-import { HeadingNumberingAuthority, type HeadingNumberingSnapshot, type HeadingSnapshotChangeReason } from './heading-numbering-snapshot'
+import { HeadingNumberingAuthority, type HeadingSnapshotChangeReason } from './heading-numbering-snapshot'
 import type { HeadingDescriptor, HeadingNumberingSettings } from './heading-types'
 import type { HeadingOverrideMap } from './numbering-engine'
 import { DEFAULT_SETTINGS } from '../settings/default-settings'

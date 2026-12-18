@@ -8,9 +8,6 @@ import {
   PUBLIC_PRESET_DESCRIPTORS,
 } from './object-numbering-presets'
 import {
-  DEFAULT_OBJECT_NUMBERING_CONFIG,
-} from './object-numbering-engine'
-import {
   defaultObjectNumberingSettings,
   migrateObjectNumberingConfig,
   migrateObjectNumberingSettings,

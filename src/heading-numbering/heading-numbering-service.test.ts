@@ -192,7 +192,6 @@ describe('applyFormatToScope mode preservation', () => {
 import type {
   NormalEnterContinuityTransaction,
   StructuralDecision,
-  NormalEnterState,
 } from './normal-enter-continuity'
 
 function makeNormalEnterTxn(overrides?: Partial<NormalEnterContinuityTransaction>): NormalEnterContinuityTransaction {

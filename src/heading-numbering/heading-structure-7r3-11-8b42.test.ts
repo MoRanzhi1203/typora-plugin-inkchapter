@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect } from 'vitest'
 import { resolveHeadingStructure, resolveStyleSlot, resolvePhysicalHeadingForStyleSlot } from './heading-structure'
 import type { NumberingStart } from './heading-structure'
 import { computeHeadingNumbering } from './numbering-engine'

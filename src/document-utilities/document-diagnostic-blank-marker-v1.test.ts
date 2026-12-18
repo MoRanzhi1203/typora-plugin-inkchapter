@@ -205,7 +205,12 @@ describe('blank marker visual contract — three left markers, no filled band / 
     expect(chip).toContain('height: 20px')
     expect(chip).not.toContain('right: 6px')
     expect(HOST).toContain('data-ink-blank-chip-caret-collision')
-    expect(HOST).toContain('markerIntersectsCaret')
+    // Check the live placement path, not the name of an unused helper import.
+    const placement = HOST.slice(HOST.indexOf('private applyBlankMarkerChipPlacement('),
+      HOST.indexOf('this.lastBlankMarkerChipPlacement = { chip, input, result }'))
+    expect(placement).toContain('const result = resolveBlankMarkerChipPlacement({')
+    expect(placement).toContain('caretRect: input.caretRect')
+    expect(placement).toContain("chip.setAttribute('data-ink-blank-chip-caret-collision', result.collidesWithCaret ? '1' : '0')")
   })
 })
 

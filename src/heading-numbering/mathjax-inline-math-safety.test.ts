@@ -9,7 +9,7 @@
  * inline mode — the inline formula then renders blank / as an error.
  */
 
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import {
   ensureMathJaxRenderInputHook,
   getMathJaxHookCallStats,

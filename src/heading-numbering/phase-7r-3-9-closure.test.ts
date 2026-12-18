@@ -24,8 +24,6 @@ import {
   type CanonicalHeadingFrame,
 } from './canonical-heading-frame'
 import type { SemanticHeadingNumberState } from './semantic-heading-types'
-import { HeadingNumberingAuthority } from './heading-numbering-snapshot'
-import { buildHeadingNumberingSnapshotForRevision } from './heading-numbering-snapshot'
 import { getPresetLevels } from './presets'
 import type { HeadingNumberingSettings } from './heading-types'
 
@@ -54,17 +52,6 @@ function token(overrides: Partial<Parameters<typeof buildCaptionReconcileStateTo
 
 function failureSig(t: string, count = 8): string {
   return buildCaptionFailureSignature(t, count, 'fp-reasons', 'fp-identities')
-}
-
-function settings(mode: 'h2' | 'h1' = 'h2'): HeadingNumberingSettings {
-  return {
-    enabled: true,
-    numberingStart: mode,
-    preset: 'decimal-hierarchical',
-    maxDepth: 6,
-    levels: getPresetLevels('decimal-hierarchical'),
-    customDefinition: getPresetLevels('decimal-hierarchical'),
-  } as HeadingNumberingSettings
 }
 
 function semanticState(key: string, physicalLevel: 1 | 2 | 3 | 4 | 5 | 6): SemanticHeadingNumberState {

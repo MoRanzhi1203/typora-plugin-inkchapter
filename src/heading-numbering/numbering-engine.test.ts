@@ -255,21 +255,6 @@ function computeLabels(
   }
 }
 
-function presetName(preset: HeadingNumberingPreset): string {
-  const names: Record<string, string> = {
-    'decimal-hierarchical': '十进制层级',
-    'chinese-chapter': '中文章节',
-    'chinese-outline': '党政公文',
-    'academic-paper': '学术论文',
-    'chapter-section-clause': '章-节-条款',
-    'appendix-hierarchical': '附录层级',
-    'roman-hierarchical': '罗马层级',
-    'roman-mixed': '罗马混合',
-    'letter-mixed': '字母混合',
-  }
-  return names[preset] ?? preset
-}
-
 // ── Per-preset comprehensive tests ───────────────────────
 
 describe('decimal-hierarchical preset strict/loose', () => {

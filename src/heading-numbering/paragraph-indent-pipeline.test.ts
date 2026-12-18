@@ -37,15 +37,11 @@ import {
   evaluateRehydrateSafety,
   anchorConfidenceToRehydrateConfidence,
   resolveSafeRehydrateDecision,
-  type SafeRehydrateDecision,
   type PendingLogicalParagraphState,
   resolvePendingReplacementParagraph,
-  releasePendingCaretIfUserMoved,
   RehydrateMatchStrategy,
   RehydrateConfidence,
   type RehydrateMatchProvenance,
-  type CandidateRecord,
-  type RehydrateConfidenceLevel,
   getUserVisibleParagraphText,
   readParagraphIndentCommand,
   isCaretAtTokenEnd,
@@ -53,18 +49,13 @@ import {
   type InlineCommandResult,
   type ParagraphIndentSemanticMode,
   type MutationClassification,
-  type BackspaceIndentCommandContext,
   type ParagraphEffectiveIndent,
   recordParagraphWrite,
   WriterIds,
   getParagraphWriterHistory,
-  getLastParagraphWriter,
   buildRehydrateOwnershipGroups,
   getElementIdentity,
   type RehydrateResolvedCandidate,
-  type RehydrateOwnershipGroup,
-  type ParagraphRehydratePlan,
-  type CaretWriteResult,
   type OneShotParagraphReplacementHandoff,
   type EnterCommitSuccessFields,
 } from './paragraph-indent-manager'
@@ -821,7 +812,6 @@ import {
   setVaultRootForTesting,
   collectContentParagraphs,
   hashText,
-  type ParagraphAnchor,
   type ParagraphIndentOverrideRecord,
 } from './paragraph-layout-store'
 
@@ -1927,7 +1917,6 @@ describe('resolveCurrentBodyParagraph', () => {
 import {
   identifyNode,
   identifyElement,
-  summarizeElement,
   safeTrace,
   activateNormalEnterTrace,
   deactivateNormalEnterTrace,
@@ -3217,7 +3206,6 @@ describe('AR-10: Observation Multi-Session Isolation', () => {
 
 import {
   resolveParagraphAnchorCandidates,
-  type ParagraphAnchorCandidate,
 } from './paragraph-layout-store'
 
 describe('SG-1: Reconstruct Uses Same Safety Guard', () => {

@@ -1,10 +1,14 @@
-# Changelog
+# 更新记录
 
-本文件记录墨章 InkChapter 面向用户的真实变更。
+## 工程治理分支（未发布）
 
-- 版本号取自 `package.json` / `src/manifest.json`（当前 `0.1.0-alpha.1`）。项目**没有**正式发布版本号；现有 git tag 为基线标记 `formula-render-restored-baseline-20260821` 与本地存档标记 `v5.1-document-status-image-batch-20261106`，因此不虚构 release 版本号。
+精简未使用的私有函数、导入和样式，统一标题布局默认值创建方式，修正分级测试入口。新增[功能索引](docs/features/README.md)、环境与发布说明。保留原预览包及行为边界。
 
-## [Unreleased]
+## [0.1.0-alpha.1](https://github.com/MoRanzhi1203/typora-plugin-inkchapter/releases/tag/v0.1.0-alpha.1) · 阶段性预览
+
+- Windows Typora 1.6.7：标题源码编号、显示和检测独立控制；富文本标题及冗余加粗建议支持可撤销修复。
+- 支持图表代码题注、公式呈现、图片资源工作流及 Word、PDF、PNG、HTML 导出。保存冲突可查看已捕获版本；外部并发写入仍可能覆盖，见[风险与恢复](docs/features/save-protection.md)。
+- 发布来源为 v0.1.0-alpha.1，主包 e48808de8ac8。已接受预览限定风险，未发布稳定版。下列为各历史开发阶段的变更记录，使用入口以当前手册为准。
 
 ### Fixed
 

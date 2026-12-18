@@ -36,14 +36,6 @@ beforeEach(() => {
   })
 })
 
-function flushRaf(): void {
-  if (rafCb) {
-    const cb = rafCb
-    rafCb = null
-    cb(0)
-  }
-}
-
 describe('SCROLL-1 container authority', () => {
   it('computeScrollNavigatorState uses scrollHeight - clientHeight (not window)', () => {
     const container = makeScrollable(10, 1000, 200)

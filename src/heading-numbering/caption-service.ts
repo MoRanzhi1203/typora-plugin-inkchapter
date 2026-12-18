@@ -55,7 +55,6 @@ import {
   DEFAULT_OBJECT_NUMBERING_CONFIG,
   type ObjectNumberingConfig,
   type ObjectNumberingType,
-  type NumberingTarget,
 } from './object-numbering-engine'
 import type { ObjectNumberingConfigs } from './object-number-persistence'
 import { readTyporaAutoNumberingForMath } from '../infrastructure/math-host'
@@ -63,7 +62,7 @@ import { formulaOwnsNumber, normalizeFormulaNumberToken } from './formula-source
 import { migrateObjectNumberingConfig } from './object-numbering-settings'
 import { uninstallMathJaxRenderInputHook } from './mathjax-render-input-hook'
 import { FormulaNumberingAdapter, type FormulaReconcileItem, type FormulaTarget } from './formula-numbering-adapter'
-import { requestedScopeForFormulaPreset, type FormulaSemanticPlanEntry } from './formula-semantic-planner'
+import { requestedScopeForFormulaPreset } from './formula-semantic-planner'
 import { planSnapshotFormulas } from './formula-snapshot-plan'
 import {
   FormulaProjectionController,
@@ -89,14 +88,11 @@ import {
 import {
   DocumentOpenPerfTracker,
   forensicVerboseEnabled,
-  getActivePerfTracker,
   registerActivePerfTracker,
 } from './document-open-perf'
 import {
-  buildObjectStructureFingerprint,
   computeHeadingSemanticFingerprint,
   fastHash,
-  objectStructureFingerprintEqual,
   type ObjectStructureFingerprint,
 } from './numbering-fast-path'
 import {
@@ -108,7 +104,6 @@ import {
   computePlanSetPublish,
   decideFormulaCandidateCoherence,
   type FormulaCandidateCoherenceDecision,
-  type FormulaPlanSetPublishDecision,
 } from './formula-plan-set-coherence'
 import {
   incHeadingSemanticPerf,
@@ -124,13 +119,11 @@ import {
   CaptionHeadingAuthorityGate,
   resolveCaptionHeadingAuthority,
   type CaptionHeadingAuthorityState,
-  type CaptionAuthorityGateDecision,
 } from './caption-heading-authority'
 import type { CanonicalHeadingFrame } from './canonical-heading-frame'
 // V1 — Document Utility Performance Closure: mutation provenance + semantic
 // reconcile routing (presentation writes must never wake the semantic pipeline).
 import {
-  CAPTION_PLAN_DIFF_AUDIT_EVENT,
   DOCUMENT_SEMANTIC_RECONCILE_AUDIT_EVENT,
   DOCUMENT_UTILITY_PERF_COVERAGE_LABELS,
   DOCUMENT_UTILITY_PERF_GATE_LABELS,

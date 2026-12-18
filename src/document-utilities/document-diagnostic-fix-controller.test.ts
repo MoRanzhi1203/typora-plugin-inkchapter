@@ -9,7 +9,7 @@ import {
   type DiagnosticFixUi,
 } from './document-diagnostic-fix-controller'
 import { buildFixPanel } from './document-diagnostic-fix-panel'
-import type { FixPanelHandlers, FixPanelPreviewState, FixPanelState } from './document-diagnostic-fix-panel'
+import type { FixPanelHandlers, FixPanelState } from './document-diagnostic-fix-panel'
 import { analyzeInternalBlankLineGaps, internalBlankGapIdentity } from './document-diagnostic-internal-blank-lines-v1'
 
 function diag(

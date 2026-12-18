@@ -362,27 +362,6 @@ function validatePatches(markdown: string, patches: readonly DiagnosticFixPatch[
   return out
 }
 
-function buildPlanFromV1(
-  plan: FixPlan,
-  capability: FixCapability,
-  requiresInput?: FixInputDescriptor,
-): FixPlanV2 {
-  return {
-    diagnosticId: plan.diagnosticId,
-    code: plan.code,
-    capability,
-    label: plan.label,
-    requiresInput,
-    patches: plan.patches,
-    captionName: null,
-    headingOwnership: false,
-    blockers: plan.blockers,
-    preview: plan.preview,
-    expected: plan.expected,
-    ok: plan.ok,
-  }
-}
-
 const V1_FIXERS: Readonly<Record<string, Fixer>> = Object.freeze({
   HEADING_REDUNDANT_BOLD: headingBoldFix,
   EXCESSIVE_INTERNAL_BLANK_LINES: INTERNAL_BLANK_LINES_FIX,

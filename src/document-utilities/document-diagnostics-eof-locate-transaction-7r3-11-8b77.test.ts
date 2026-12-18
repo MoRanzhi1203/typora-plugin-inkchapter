@@ -13,7 +13,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { computeDocumentDiagnostics, computeEofNewlinePolicy } from './document-diagnostics'
 import type { DocumentDiagnosticsInput, DocumentDiagnosticsComputed } from './document-diagnostics'
-import { DocumentDiagnosticsAuthority, type DocumentDiagnosticsProviders } from './document-diagnostics-authority'
+import { type DocumentDiagnosticsProviders } from './document-diagnostics-authority'
 import { DocumentUtilityOverlayHost } from './document-utility-overlay-host'
 import type { DocumentUtilitiesContext } from './document-utilities-context'
 import type { DiagnosticCanonicalHeadingAuthorityResult } from './document-h1-authority-bridge'

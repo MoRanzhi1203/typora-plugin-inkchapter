@@ -37,7 +37,6 @@ import {
 import {
   resolveBlankMarkerGutter,
   resolveBlankMarkerChipPlacement,
-  markerIntersectsCaret,
   BLANK_MARKER_CHIP_HEIGHT_PX,
   type BlankMarkerChipPlacement,
   type MarkerCaretRect,
@@ -45,7 +44,6 @@ import {
 import type { FixPanelHandlers, FixPanelState } from './document-diagnostic-fix-panel'
 import { buildDocumentStatusView } from './document-status-indicator'
 import { DocumentDiagnosticLocator, prefersReducedMotion, DIAGNOSTIC_HIGHLIGHT_CLASS } from './document-diagnostic-locator'
-import type { DiagnosticLocateResult } from './document-diagnostic-locator'
 import {
   DiagnosticLocateFrameController,
   DIAGNOSTIC_INLINE_FRAGMENT_CLASS,
@@ -60,7 +58,6 @@ import {
   clampRectToClip,
   makeRectSnapshot,
   snapshotDomRect,
-  validateRectInvariants,
   type RectSnapshot,
 } from './document-locate-rect-v4'
 import { measureTextRects, measureTextFragmentRects, countTokenInElement } from './document-locate-visual-geometry-v4'
@@ -158,7 +155,6 @@ import {
 import {
   FIGURE_DIAGNOSTIC_LOCATOR_AUDIT,
   FIGURE_SOURCE_DOM_BLOCK_BINDING_AUDIT,
-  FIGURE_DIAGNOSTIC_LOCATOR_V1_COVERAGE_KEYS,
   buildDomBlockIdentity,
   computeCleanupClosureDecision,
   computeFeatureLocateDecision,
@@ -169,7 +165,6 @@ import {
   formatFigureDiagnosticLocatorV2CoverageReport,
   formatFigureDiagnosticLocatorV2GateReport,
   SOURCE_BLOCK_IDENTITY_AUDIT,
-  buildSourceBlockIdentity,
   classifySourceBlockContainer,
   verifySourceBlockIdentity,
   type FigureDiagnosticLocatorV2Counters,
@@ -217,7 +212,6 @@ import {
 // V1 — Heading Diagnostic Active Persistence (state-derived active projection + target identity).
 import {
   HEADING_ACTIVE_PERSISTENCE_AUDIT_EVENT,
-  HEADING_ACTIVE_PERSISTENCE_V1_COVERAGE_KEYS,
   HEADING_ACTIVE_PERSISTENCE_V1_COVERAGE_LABELS,
   HEADING_ACTIVE_PERSISTENCE_V1_GATE_LABELS,
   HEADING_LEVEL_GAP_SCOPE_AUDIT_EVENT,
@@ -254,7 +248,6 @@ import {
   formatHeadingMultiTargetV2GateReport,
   markerIdentityOfStableIdentity,
   parseCanonicalTargetKeyIdentityV2,
-  parseCanonicalTargetKeyIndexV2,
   resolveCanonicalActiveHeadingTarget,
   type ActiveTargetAuthorityFacts,
   type CanonicalActiveHeadingTarget,
@@ -338,7 +331,6 @@ import {
   DOCUMENT_WORKSPACE_MIN_WIDTH_PX,
   resolveWorkspaceHost,
   sampleWorkspaceWidths,
-  type WorkspaceWidthSample,
   type WorkspaceWidthState,
 } from './document-workspace-width-guard'
 import { deriveDiagnosticsState } from './document-diagnostics'
@@ -398,7 +390,6 @@ import {
   MAX_FINAL_PLACEMENT_CORRECTION,
   computePreferredPlacement,
   createLocatePlacementV510GateCounters,
-  isWithinCenterTolerance,
   placementNumericTolerancePx,
   verifyFinalPlacement,
   type LocatePlacementMode,
@@ -427,7 +418,6 @@ import {
   makeDocumentSpaceRect,
   viewportRectToDocumentLocalRect,
   type DocumentSpaceRect,
-  type LocateDocumentSpaceV511GateKey,
   type LocateLayoutFingerprint,
 } from './document-locate-document-space-v5-11'
 // V5.12-R9 §21 — Heading Diagnostic Marker Surface (SOFT_TEXT_SURFACE + CHIP).
@@ -588,7 +578,6 @@ import {
   formatDocEndCoordinateGateReport,
   projectDocumentLocalToViewport,
   type DocEndCoordinateCounters,
-  type DocEndCoordinateCoverageCounters,
   type DocumentEndCoordinateSpace,
   type DiagnosticClickIsolationCounters,
 } from './document-diagnostic-document-end-coordinate-v2'
@@ -795,7 +784,6 @@ import {
   formatBlockGapCanonicalClosureGateReport,
   type BlockGapVisualV1Counters,
   type BlockGapVisualV1Coverage,
-  type BlockGapCanonicalClosureGateKey,
 } from './document-diagnostic-block-gap-visual-v1'
 // Blank-Space Warning Presentation Policy — the unified FILL_ONLY Warning band
 // shared by every blank-space Warning that has no gap/EOF carrier.
@@ -832,7 +820,6 @@ import {
   HEADING_LABEL_CHIP_GAP_PX,
   HEADING_LABEL_GEOMETRY_AUDIT_EVENT,
   type HeadingLabelGeometryV514R2Counters,
-  type HeadingLabelRect,
 } from './document-heading-label-geometry-v514-r2'
 // V5.14-R2 §P6 — Multi-target VISUAL CLOSURE against the REAL rendered passive markers.
 import {
@@ -856,7 +843,6 @@ import {
   HEADING_EDIT_GEOMETRY_AUDIT_EVENT,
   HEADING_CONTENT_FINGERPRINT_EXCLUDED_SELECTORS,
   PASSIVE_ACTIVE_STATE_AUDIT_EVENT,
-  PASSIVE_ACTIVE_V514R3_GATE_KEYS,
   activeContrastToGateCounters,
   computeHeadingContentFingerprint,
   createPassiveActiveV514R3Counters,
@@ -883,7 +869,6 @@ import {
 // every-click-versioning reducer, owner-scoped retirement + stale-callback drop
 // + the post-settle DOM closure audit.
 import {
-  ACTIVE_STATE_MACHINE_V2_GATE_LABELS,
   DOCUMENT_DIAGNOSTIC_CLICK_DISPATCH_V2,
   DOCUMENT_DIAGNOSTIC_OWNER_RETIRE_V2,
   DOCUMENT_DIAGNOSTIC_POST_SETTLE_CLOSURE_V2,
@@ -938,18 +923,14 @@ import {
 // same-generation commit, live rect drift verification, real drift audit.
 import {
   DOCUMENT_DIAGNOSTIC_VISUAL_REFLOW_AUDIT_EVENT,
-  GEOMETRY_DRIFT_TOLERANCE_PX_V514R4,
-  VISUAL_REFLOW_V514R4_GATE_KEYS,
   buildDiagnosticVisualGeometrySnapshot,
   createVisualReflowV514R4Counters,
   evaluateReasonChipGeometry,
-  evaluateVisualGeometryGenerationConsistency,
   evaluateVisualReflowV514R4Gates,
   formatVisualReflowV514R4GateReport,
   measureGeometryDrift,
   normalizeGeometryRect,
   passiveFillPresentationForActiveTarget,
-  shouldRebuildDiagnosticVisual,
   type DiagnosticVisualGeometrySnapshot,
   type GeometryRect,
   type VisualReflowV514R4Counters,
@@ -958,7 +939,6 @@ import {
 // presentation authority (short in-body label; the Drawer keeps the full copy).
 import {
   DOCUMENT_DIAGNOSTIC_INLINE_PRESENTATION_AUDIT_EVENT,
-  INLINE_PRESENTATION_V514R5_GATE_KEYS,
   buildDiagnosticPresentation,
   computeInlineChipWidthPx,
   createInlinePresentationV514R5Counters,
@@ -976,7 +956,6 @@ import {
 import {
   DOCUMENT_DIAGNOSTIC_HEADING_COVERAGE_AUDIT_EVENT,
   DOCUMENT_DIAGNOSTIC_HEADING_COVERAGE_POLICY_AUDIT_EVENT,
-  HEADING_COVERAGE_V514R6_GATE_KEYS,
   HeadingCoveragePart,
   PASSIVE_ACTIVE_RECT_TOLERANCE_PX_V514R6,
   buildHeadingDiagnosticTargetSnapshot,
@@ -1026,9 +1005,7 @@ import {
 } from './document-diagnostic-heading-visible-label-v1'
 import {
   HEADING_MARKER_AUDIT_EVENT,
-  HEADING_MARKER_ICON_SIZE_PX,
   HEADING_MARKER_MIN_TEXT_GAP_PX,
-  HEADING_MARKER_RAIL_WIDTH_PX,
   buildHeadingLocateReason,
   computeHeadingMarkerGeometry,
   computeHeadingReasonChipPlacement,
@@ -1122,7 +1099,6 @@ import {
   formatInlineDocumentSpaceGateReport,
   measureInlineFragmentPositionDrift,
   projectDocumentLocalRectToViewport,
-  type InlineDocumentSpaceV512R4GateKey,
 } from './document-diagnostic-inline-document-space-v512-r4'
 import { emitRuntimeAudit, emitInkchapterRuntimeAuditSummary } from '../core/forensic-log-sink'
 import {
@@ -1133,14 +1109,12 @@ import {
 } from './document-active-leaf-presence'
 import {
   computeActiveDocumentReadiness,
-  evaluateDiagnosticsCommitGate,
   type ActiveDocumentReadinessState,
 } from './document-active-document-readiness'
 import { EmptyWorkspaceUxController } from './document-empty-workspace-controller'
 import type {
   EmptyWorkspacePresence,
   EmptyWorkspaceSurfaceFacts,
-  EmptyWorkspaceUxControllerOptions,
   EmptyWorkspaceUxPlatform,
 } from './document-empty-workspace-controller'
 

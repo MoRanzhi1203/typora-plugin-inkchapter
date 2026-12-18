@@ -698,10 +698,6 @@ export function evaluateRenderedTextAlignment(input: {
   return { decision: 'FAIL', reason: 'ROW_OR_STRUCTURE_MISMATCH', maxAnchorLeftDelta: maxAnchor, maxRenderedTextLeftDelta: maxText, maxRowHeightDelta: maxH }
 }
 
-function finiteReal(n: number | null | undefined): n is number {
-  return n != null && Number.isFinite(n) && n > 0
-}
-
 function px(v: string): number {
   const n = parseFloat(v)
   return Number.isFinite(n) ? n : 0

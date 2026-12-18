@@ -4,12 +4,7 @@ import {
   resolveStyleSlot,
   resolvePhysicalHeadingForStyleSlot,
 } from './heading-structure'
-import type {
-  NumberingStart,
-  ResolvedHeadingStructure,
-  StyleSlot,
-} from './heading-structure'
-import type { HeadingDescriptor, HeadingLevel } from './heading-types'
+import type { HeadingLevel } from './heading-types'
 
 it('uses H2 unless H1 numbering is selected', () => {
   expect(resolveHeadingStructure({}).numberingRootPhysicalLevel).toBe(2)

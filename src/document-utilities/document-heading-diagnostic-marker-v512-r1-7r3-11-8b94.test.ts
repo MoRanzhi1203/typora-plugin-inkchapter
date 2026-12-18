@@ -14,12 +14,8 @@ import type { DocumentDiagnosticsProviders } from './document-diagnostics-author
 import type { DocumentUtilitiesContext } from './document-utilities-context'
 import type { DocumentDiagnosticsSnapshot } from './diagnostics-types'
 import {
-  HEADING_ACTIVE_FILL_ALPHA,
   HEADING_MARKER_AUDIT_EVENT,
-  HEADING_MARKER_ICON_RAIL_GAP_PX,
-  HEADING_MARKER_ICON_SIZE_PX,
   HEADING_MARKER_MIN_TEXT_GAP_PX,
-  HEADING_MARKER_PREFERRED_TEXT_GAP_PX,
   HEADING_MARKER_RAIL_WIDTH_PX,
   HEADING_MARKER_V512R1_GATE_KEYS,
   buildHeadingLocateReason,

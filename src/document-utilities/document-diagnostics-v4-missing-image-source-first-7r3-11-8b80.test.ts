@@ -50,10 +50,6 @@ function imgFact(target: string, index: number, anchor?: { startLine?: number; s
     rawText: anchor?.rawText,
   }
 }
-function linkFact(target: string, index: number): DiagnosticLinkFact {
-  return { target, element: null, index, resourceKind: 'link' }
-}
-
 function pureInput(links: DiagnosticLinkFact[], figures: DocumentDiagnosticsInput['figures'] = [], markdown = ''): DocumentDiagnosticsInput {
   return {
     documentKey: 'doc:v4', markdown, elevateHeadingIssues: true, vaultRoot: 'D:/vault',

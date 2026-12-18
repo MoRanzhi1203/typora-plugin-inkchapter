@@ -1,6 +1,6 @@
 import { SETTINGS_SCHEMA_VERSION } from '../core/settings-schema'
 import type { InkChapterSettings, InkChapterUiSettings } from './settings-model'
-import type { HeadingLevel, HeadingLevelNumberTemplate, FormatLibrary, ParagraphLayoutSettings } from '../heading-numbering/heading-types'
+import type { HeadingLevel, HeadingLevelNumberTemplate, FormatLibrary } from '../heading-numbering/heading-types'
 import { DEFAULT_HEADING_LEVEL_POSITION, DEFAULT_NAME_CANDIDATES, DEFAULT_PARAGRAPH_LAYOUT } from '../heading-numbering/heading-types'
 import { deepCloneSettings } from '../heading-numbering/heading-numbering-scope-store'
 import { DEFAULT_CAPTION_SETTINGS } from '../heading-numbering/caption-system'
@@ -34,13 +34,15 @@ const DEFAULT_LAYOUT_CONFIG: import('../heading-numbering/heading-types').Headin
   firstLineIndentEm: 0,
 }
 
-const DEFAULT_LAYOUTS: import('../heading-numbering/heading-types').HeadingLayoutSettings = {
-  h1: { ...DEFAULT_LAYOUT_CONFIG },
-  h2: { ...DEFAULT_LAYOUT_CONFIG },
-  h3: { ...DEFAULT_LAYOUT_CONFIG },
-  h4: { ...DEFAULT_LAYOUT_CONFIG },
-  h5: { ...DEFAULT_LAYOUT_CONFIG },
-  h6: { ...DEFAULT_LAYOUT_CONFIG },
+function createDefaultLayouts(): import('../heading-numbering/heading-types').HeadingLayoutSettings {
+  return {
+    h1: { ...DEFAULT_LAYOUT_CONFIG },
+    h2: { ...DEFAULT_LAYOUT_CONFIG },
+    h3: { ...DEFAULT_LAYOUT_CONFIG },
+    h4: { ...DEFAULT_LAYOUT_CONFIG },
+    h5: { ...DEFAULT_LAYOUT_CONFIG },
+    h6: { ...DEFAULT_LAYOUT_CONFIG },
+  }
 }
 
 const DEFAULT_FORMAT_LIBRARY: FormatLibrary = {
@@ -143,10 +145,10 @@ export const DEFAULT_SETTINGS: InkChapterSettings = {
       preset: 'decimal-hierarchical',
       maxDepth: 6,
       levels: decimalLevels,
-      headingLayouts: DEFAULT_LAYOUTS,
+      headingLayouts: createDefaultLayouts(),
       headingLayoutsByStart: {
-        h1: { h1: { ...DEFAULT_LAYOUT_CONFIG }, h2: { ...DEFAULT_LAYOUT_CONFIG }, h3: { ...DEFAULT_LAYOUT_CONFIG }, h4: { ...DEFAULT_LAYOUT_CONFIG }, h5: { ...DEFAULT_LAYOUT_CONFIG }, h6: { ...DEFAULT_LAYOUT_CONFIG } },
-        h2: { h1: { ...DEFAULT_LAYOUT_CONFIG }, h2: { ...DEFAULT_LAYOUT_CONFIG }, h3: { ...DEFAULT_LAYOUT_CONFIG }, h4: { ...DEFAULT_LAYOUT_CONFIG }, h5: { ...DEFAULT_LAYOUT_CONFIG }, h6: { ...DEFAULT_LAYOUT_CONFIG } },
+        h1: createDefaultLayouts(),
+        h2: createDefaultLayouts(),
       },
       customDefinition: deepCloneSettings({
         enabled: true,

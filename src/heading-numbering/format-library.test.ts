@@ -30,7 +30,6 @@ import type {
   FormatLibrary,
   HeadingLevel,
   HeadingLevelStyle,
-  FormatBasedOn,
   BuiltInPresetId,
   ContextualFormatSegment,
 } from './heading-types'

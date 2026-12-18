@@ -32,7 +32,7 @@ import {
   type CanonicalFrameInventory,
   type CanonicalHeadingFrame,
 } from './canonical-heading-frame'
-import { updateActiveFormatVariant, updateActiveMultilevelFormatVariant, updateActiveContextualFormatVariant, diagnoseHeadingChain, computeHeadingNumbering } from './numbering-engine'
+import { updateActiveFormatVariant, updateActiveMultilevelFormatVariant, updateActiveContextualFormatVariant, diagnoseHeadingChain } from './numbering-engine'
 import { armEnterEchoWriteTrace, drainEnterEchoWriteTrace, persistEnterEchoWriteTrace } from '../document-utilities/enter-echo-write-trace'
 import {
   scheduleNavigationPostDefaultAudit,
@@ -47,7 +47,7 @@ import {
 // Heading Auto-Number Conflict Diagnostics V1 §2/§4 — the ONE per-heading
 // auto-numbering EFFECTIVENESS authority (reuses THIS service's effective
 // settings + the numbering engine; never a second level/config rule).
-import type { HeadingDescriptor, NumberedHeading } from './heading-types'
+import type { HeadingDescriptor } from './heading-types'
 import {
   buildHeadingAutoNumberEffectivenessFacts,
   isAutoNumberingEffectiveForHeading,
@@ -67,13 +67,12 @@ import { resolveOverrides, sourceOverrides, hasExplicitDocumentHeadingFormat } f
 // R80 — the adaptive default no longer masks/replaces a source number.
 import { HeadingDomAdapter } from '../infrastructure/heading-dom-adapter'
 import { DisposableStore } from '../utils/disposable-store'
-import { resolveHeadingStructure, resolveStyleSlot } from './heading-structure'
+import { resolveHeadingStructure } from './heading-structure'
 import { getPresetLevels, getPresetPreview } from './presets'
-import { scanHeadingsForRange, convertHeadingsToBold, type HeadingScanResult, type RangeReduceAction } from './level-range-utils'
+import { scanHeadingsForRange, convertHeadingsToBold, type HeadingScanResult } from './level-range-utils'
 import { HeadingLevelRangeEnforcer, type EnforcerCallbacks } from './heading-level-range-enforcer'
 import { decideRefreshBatch, FORCE_REFRESH_REASON_IDS } from './refresh-reason-policy'
 import { HeadingOverrideStore } from './heading-override-store'
-import type { HeadingOverrideMap } from './numbering-engine'
 import { OutlineNumberingController } from './outline-numbering-controller'
 import type { OutlineDiagnosticTargetInput } from '../document-utilities/document-diagnostic-outline-projection-v514-r2'
 import { OutlineToolbarController } from './outline-toolbar-controller'
@@ -83,13 +82,10 @@ import * as logger from '../core/logger'
 import { recordRuntimeAudit, snapshotHeadingCollection, snapshotConfigSource } from './runtime-audit'
 import {
   refreshParagraphIndentStyles,
-  getCurrentParagraphElement,
   isInExcludedContext,
-  canTriggerIndentShortcut,
   isCursorAtEnd,
   setParagraphIndentMode,
   getParagraphIndentMode,
-  writeBlockProbeDiagnostic,
   classifyEditorMutation,
   resolveCurrentBlockFromSelection,
   resolvePreviousBlock,
@@ -116,23 +112,18 @@ import {
   evaluateRehydrateSafety,
   anchorConfidenceToRehydrateConfidence,
   RehydrateConfidence,
-  resolveSafeRehydrateDecision,
-  type SafeRehydrateDecision,
   RehydrateMatchStrategy,
   type RehydrateMatchProvenance,
-  type CandidateRecord,
   isAfterDisplayMath,
   getUserVisibleParagraphText,
   readParagraphIndentCommand,
   isCaretAtTokenEnd,
   isIndentShortcutEditingToken,
   healExplicitSemanticOnTokenText,
-  recordParagraphWrite,
   getLastParagraphWriter,
   getParagraphWriterHistory,
   WriterIds,
   type ParagraphIndentSemanticMode,
-  type BackspaceIndentCommandContext,
   type RehydrateResolvedCandidate,
   type RehydrateOwnershipGroup,
   type ParagraphRehydratePlan,
@@ -141,22 +132,14 @@ import {
   type CaretWriteResult,
   type OneShotParagraphReplacementHandoff,
   type EnterCommitSuccessFields,
-  type CommandParagraphCaretTarget,
   type ParagraphLocalCaretWriteResult,
   resolveSelectionParagraph,
-  type SelectionParagraphResolution,
-  type RuntimeParagraphContinuity,
   type PostTokenSelectionResult,
   type CaretRepairResult,
-  findCaretBearingTextLeaf,
-  writeCaretAtTextLeaf,
   repairCaretAtParagraphLogicalStart,
   type LiveParagraphRecordBinding,
   resolveSelectionTruth,
-  type SelectionTruth,
   type CaretExpectation,
-  type CaretExpectationReason,
-  type CaretVerificationResult,
   verifyCaretExpectation,
   restoreLogicalCaret,
   setPluginSelectionWriteSink,
@@ -188,20 +171,13 @@ import {
   migrateLegacyIndentMarkers,
   injectProductionVaultRoot,
   type ParagraphIndentOverrideRecord,
-  type AnchorResolveResult,
 } from './paragraph-layout-store'
 import {
   ParagraphCanonicalRegistry,
-  validatePersistentResolverEligibility,
-  validateSingleDotCandidate,
   type CanonicalRuntimeState,
   type CanonicalRuntimeMeta,
-  type CanonicalMutationIntent,
-  type CandidateSource,
   type CanonicalBindingTransferResult,
-  type LiveOwnershipProof,
   type LiveReplacementTicket,
-  type ReplacementResolution,
 } from './paragraph-canonical-registry'
 // PF6: Historical empty-paragraph rebind closure — admission authority + sidecar
 // lifecycle + session-scoped Undo recovery ledger.
@@ -213,8 +189,6 @@ import {
   type RehydratePhase,
 } from './paragraph-rehydrate-ownership'
 import {
-  activateNormalEnterTrace,
-  deactivateNormalEnterTrace,
   getTraceState,
   safeTrace,
   traceT1_AfterNormalEnter,
@@ -222,22 +196,17 @@ import {
   traceT3_Classifier,
   traceT4_RequestRefresh,
   traceT5_DoRefresh,
-  traceT6_Rehydrate,
   traceT7_RefreshStyles,
   traceT8_FinalState,
-  identifyElement,
   identifyNode,
   summarizeElement,
   summarizeSelection,
   getComputedIndent,
   type T0Data,
   type T2Record,
-  type T6Data,
 } from './normal-enter-trace'
 import {
   activateForensic,
-  deactivateForensic,
-  isForensicActive,
   safeForensic,
   captureParagraphState,
   captureParentChain,
@@ -266,7 +235,6 @@ import {
   decideEmptyProjectionMode,
   computeEmptyVisualCaretGeometry,
   decideEmptySpecialCommit,
-  shouldEmitEmptyNonemptyTransition,
   evaluateEmptyNonemptyProjectionTransition,
   classifyObserverEmptyEquivalent,
   classifyObserverArmReason,
@@ -290,7 +258,6 @@ import {
 import {
   type NormalEnterContinuityTransaction,
   type StructuralDecision,
-  type NormalEnterState,
 } from './normal-enter-continuity'
 import {
   generateDocumentKey,

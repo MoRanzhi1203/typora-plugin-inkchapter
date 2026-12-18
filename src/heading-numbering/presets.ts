@@ -6,13 +6,11 @@ import type {
   HeadingLevelNumberTemplate,
   ContextualFormatSegment,
   NumberTokenStyle,
-  LevelReferenceAppearance,
 } from './heading-types'
 import {
   HEADING_LEVELS,
   DEFAULT_HEADING_LEVEL_POSITION,
   createDefaultLevelTemplate,
-  createDefaultReferenceAppearance,
   generateStableId,
 } from './heading-types'
 
@@ -113,11 +111,6 @@ function defaultLevelStyle(lv: HeadingLevel, overrides: Partial<HeadingLevelStyl
     position: { ...DEFAULT_HEADING_LEVEL_POSITION },
     ...overrides,
   }
-}
-
-/** Create a literal segment. */
-function lit(value: string): ContextualFormatSegment {
-  return { id: generateStableId(), type: 'literal', value }
 }
 
 /** Create a level-reference segment with given appearance. */
@@ -358,36 +351,6 @@ function makeShiftingLevel(
       contextualFormatVariants: {
         withLevelOne: [selfRefWith],
         withoutLevelOne: [selfRefWithout],
-      },
-    }),
-  }
-}
-
-/**
- * Build a level style where withLevelOne is hierarchical (includes parents)
- * and withoutLevelOne is hierarchical starting from H2 with shifted format.
- * Used for withoutLevelOne in academic-paper and appendix-hierarchical
- * where the first visible level takes a special appearance.
- */
-function makeHierarchicalShifted(
-  lv: HeadingLevel,
-  ownTokenStyle: NumberTokenStyle,
-  ownLevelTpl: HeadingLevelNumberTemplate,
-  ctxWithLevelOne: ContextualFormatSegment[],
-  ctxWithoutLevelOne: ContextualFormatSegment[],
-): HeadingLevelStyle {
-  const mfWith = mfHierarchical(lv, '.')
-  return {
-    ...defaultLevelStyle(lv, {
-      tokenStyle: ownTokenStyle,
-      levelTemplate: { ...ownLevelTpl },
-      multilevelFormatVariants: {
-        withLevelOne: mfWith,
-        withoutLevelOne: stripMfLevelOne(mfWith),
-      },
-      contextualFormatVariants: {
-        withLevelOne: ctxWithLevelOne,
-        withoutLevelOne: ctxWithoutLevelOne,
       },
     }),
   }

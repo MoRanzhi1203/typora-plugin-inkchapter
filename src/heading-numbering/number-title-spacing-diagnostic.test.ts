@@ -6,13 +6,12 @@
  */
 import { describe, it, expect } from 'vitest'
 import { getPresetLevels } from '../heading-numbering/presets'
-import { computeHeadingNumbering, buildStrictEffectiveLevels } from '../heading-numbering/numbering-engine'
+import { computeHeadingNumbering } from '../heading-numbering/numbering-engine'
 import { resolveStyleSlot } from '../heading-numbering/heading-structure'
 import type {
   HeadingDescriptor,
   HeadingLevel,
   HeadingNumberingSettings,
-  NumberTitleSpacing,
 } from '../heading-numbering/heading-types'
 
 /** Shortcut: build a heading descriptor */
@@ -329,7 +328,7 @@ describe('effective settings spacing round-trip', () => {
 
 // ── Physical Layout Override → StyleSlot mapping ───
 
-import { deepMergeSettings, resolveEffectiveSettings } from '../heading-numbering/heading-numbering-scope-store'
+import { resolveEffectiveSettings } from '../heading-numbering/heading-numbering-scope-store'
 import type { HeadingNumberingScopeStore } from '../heading-numbering/heading-types'
 
 function makeStore(mode: 'h2' | 'h1', levels: Record<HeadingLevel, any>): HeadingNumberingScopeStore {

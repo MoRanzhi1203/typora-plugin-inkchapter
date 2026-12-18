@@ -21,7 +21,6 @@ import {
 } from './document-locate-rect-v4'
 import { buildLocateVisualGeometryV4 } from './document-locate-visual-geometry-v4'
 import { DiagnosticLocateFrameController } from './document-diagnostic-locate-frame'
-import type { DiagnosticLocateSeverity } from './document-diagnostic-locate-frame'
 
 const scss = readFileSync(resolve(process.cwd(), 'src/style.scss'), 'utf8')
 

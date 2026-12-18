@@ -22,7 +22,7 @@ import type { DocumentUtilitiesContext } from './document-utilities-context'
 import type { DiagnosticCanonicalHeadingAuthorityResult } from './document-h1-authority-bridge'
 import { DocumentDiagnosticLocator, DIAGNOSTIC_HIGHLIGHT_CLASS } from './document-diagnostic-locator'
 import { resolveDiagnosticLocation } from './document-diagnostic-location'
-import type { DocumentDiagnostic, DiagnosticLocation } from './diagnostics-types'
+import type { DocumentDiagnostic } from './diagnostics-types'
 
 function hasCode(diags: readonly { code: string }[], code: string): boolean {
   return diags.some(d => d.code === code)

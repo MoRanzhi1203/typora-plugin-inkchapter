@@ -2,7 +2,6 @@ import { describe, it, expect } from 'vitest'
 import {
   resolveHeadingLayoutsForStart,
   normalizeHeadingLayoutsByStart,
-  deepMergeSettings,
   deepCloneSettings,
   resolveEffectiveSettings,
   saveHeadingSettings,

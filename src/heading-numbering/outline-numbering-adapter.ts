@@ -11,7 +11,7 @@ import { matchesNativeHeading, nativeHeadingText } from '../infrastructure/nativ
  * 5. outlineRootSelector tracking for diagnostics
  */
 
-import type { HeadingDescriptor, HeadingLevel } from './heading-types'
+import type { HeadingLevel } from './heading-types'
 // V5.14-R4 §12 — the ONE decoration projection authority shared with the body.
 import {
   outlineGapForBodyIndex,

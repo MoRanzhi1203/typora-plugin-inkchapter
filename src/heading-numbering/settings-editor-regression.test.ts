@@ -15,7 +15,6 @@ import { resolveStyleSlot, resolvePhysicalHeadingForStyleSlot } from '../heading
 import {
   ensureCurrentLevelSegment,
   getAvailableContextualReferenceLevels,
-  getActiveContextualFormatVariant,
 } from '../heading-numbering/numbering-engine'
 import {
   moveSegmentToResolvedIndex,
@@ -38,21 +37,6 @@ function makeRef(level: HeadingLevel, id?: string): ContextualFormatSegment {
     type: 'level-reference',
     level,
     appearance: { tokenStyle: 'arabic', prefix: '', suffix: '' },
-  }
-}
-
-function makeStyle(tokenStyle = 'arabic' as const): HeadingLevelStyle {
-  return {
-    enabled: true,
-    tokenStyle,
-    includeParents: false,
-    prefix: '', suffix: '', separator: '',
-    startAt: 1, restartAfterLevel: null,
-    formatVariants: { withLevelOne: [], withoutLevelOne: [] },
-    levelTemplate: { tokenStyle, prefix: '', suffix: '' },
-    multilevelFormatVariants: { withLevelOne: [], withoutLevelOne: [] },
-    contextualFormatVariants: { withLevelOne: [], withoutLevelOne: [] },
-    numberTitleSpacing: 'space',
   }
 }
 

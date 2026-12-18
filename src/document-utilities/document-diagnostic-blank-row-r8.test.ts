@@ -22,7 +22,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import {
   resolveRenderedBlankRows,
-  type RectLike,
 } from './document-diagnostic-rendered-blank-row'
 
 const ROW_TOP0 = 100

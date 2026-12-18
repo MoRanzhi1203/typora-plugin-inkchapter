@@ -5,12 +5,9 @@ import type {
   HeadingNumberingSettings,
   NumberedHeading,
   NumberFormatSegment,
-  HeadingFormatVariants,
   MultilevelFormatSegment,
-  MultilevelFormatVariants,
   HeadingLevelNumberTemplate,
   ContextualFormatSegment,
-  ContextualFormatVariants,
   UnnumberedCounterPolicy,
   NumberTokenStyle,
 } from './heading-types'

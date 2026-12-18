@@ -1,10 +1,9 @@
-import type { HeadingLevel, HeadingLevelStyle, HeadingNumberingPreset, HeadingNumberingSettings, NumberTokenStyle, NumberFormatSegment, HeadingFormatVariants, MultilevelFormatSegment, MultilevelFormatVariants, HeadingLevelNumberTemplate, ContextualFormatSegment, ContextualFormatVariants, LevelReferenceAppearance } from './heading-types'
+import type { HeadingLevel, HeadingLevelStyle, HeadingNumberingPreset, HeadingNumberingSettings, NumberTokenStyle, NumberFormatSegment, HeadingFormatVariants, MultilevelFormatSegment, MultilevelFormatVariants, HeadingLevelNumberTemplate, ContextualFormatSegment, ContextualFormatVariants } from './heading-types'
 import { migratedNumberingStart } from '../settings/independent-controls'
 import {
   HEADING_LEVELS,
   DEFAULT_HEADING_LEVEL_POSITION,
   createDefaultLevelTemplate,
-  createDefaultReferenceAppearance,
   generateStableId,
 } from './heading-types'
 import type { HeadingLevelPosition, NumberAlignment } from './heading-types'
@@ -570,22 +569,6 @@ function normalizeTokenStyle(raw: unknown): NumberTokenStyle {
     return raw as NumberTokenStyle
   }
   return 'arabic'
-}
-
-function inferIncludeParents(format: unknown, currentLevel: HeadingLevel): boolean {
-  if (!Array.isArray(format) || format.length === 0) return true
-  for (const seg of format) {
-    const rec = asRecord(seg)
-    if (!rec || rec.type !== 'level-reference') continue
-    const refLevel = Number(rec.level)
-    if (!isNaN(refLevel) && refLevel < currentLevel) {
-      return true
-    }
-  }
-  return format.every(seg => {
-    const rec = asRecord(seg)
-    return !rec || rec.type !== 'level-reference'
-  })
 }
 
 function migrateLegacyLevels(

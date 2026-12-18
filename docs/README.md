@@ -1,5 +1,7 @@
 # 墨章 InkChapter 文档索引
 
+[安装与快速开始](INKCHAPTER-FEATURE-GUIDE.md) · [全部功能与菜单](features/README.md) · [模块和事务地图](architecture/module-map.md) · [工具环境](operations/environment.md) · [预览发布](operations/release-guide.md) · [历史资料索引](archive/README.md)
+
 正式文档入口。新读者可先阅读 [../README.md](../README.md)、本索引及
 [../CHANGELOG.md](../CHANGELOG.md)。产品规则、当前实现、验收状态和历史证据是不同资料：
 产品行为只以产品基线为准，实现以源码和模块文档为准，进度以统一台账为准，历史证据不自动代表当前构建。
@@ -14,11 +16,11 @@
    [构建与部署](operations/build-and-deploy.md) — 如何产生可接受的验证证据。
 5. [核心升级台账](roadmap/core-upgrade.md) — R01—R40、门禁和当前未完成项。
 6. [9H-R 规则审计](audit/9H-R-RULES-AUDIT.md) — 规则来源、实现差异、配置审计及待确认问题。
-7. [9H-M 架构与文件基线审计](audit/9H-M-ARCHITECTURE-AND-INVENTORY.md) — 当前源码依赖图、文件占用及本轮迁移进度。
+7. [9H-M 架构与文件基线审计](audit/9H-M-ARCHITECTURE-AND-INVENTORY.md) — 该阶段的依赖图与文件占用，非当前统计。
 
 ## 用户文档
 
-- [INKCHAPTER-FEATURE-GUIDE.md](INKCHAPTER-FEATURE-GUIDE.md) — 功能全览与逐步操作指南。
+- [INKCHAPTER-FEATURE-GUIDE.md](INKCHAPTER-FEATURE-GUIDE.md) — 完整包安装、试写、升级及卸载。
 - [COMPATIBILITY.md](COMPATIBILITY.md) — 已验证范围与未验证项。
 - [TROUBLESHOOTING.md](TROUBLESHOOTING.md) — 常见问题与解决方法。
 

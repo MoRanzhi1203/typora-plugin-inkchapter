@@ -87,11 +87,8 @@ export function computeCaptionCueRect(
 }
 
 import {
-  clampRectToClip,
   inflateRectBy,
   makeRectSnapshot,
-  snapshotDomRect,
-  validateRectInvariants,
   type RectSnapshot,
 } from './document-locate-rect-v4'
 import {
@@ -214,15 +211,6 @@ export function classifyDiagnosticLocateElement(el: HTMLElement | null): Diagnos
   return 'inline'
 }
 
-function clampRect(rect: RectLike, clip: RectLike): RectLike | null {
-  const left = Math.max(rect.left, clip.left)
-  const top = Math.max(rect.top, clip.top)
-  const right = Math.min(rect.right, clip.right)
-  const bottom = Math.min(rect.bottom, clip.bottom)
-  if (right <= left || bottom <= top) return null
-  return { left, top, right, bottom, width: right - left, height: bottom - top }
-}
-
 /**
  * V3.1 — outer gap (px) between the overlay frame border and the target box.
  * Table / Code / Figure / Formula = 2px breathing room; general block = 1px;
@@ -232,18 +220,6 @@ export function diagnosticLocateFrameGapFor(kind: DiagnosticLocateTargetKind | n
   if (kind === 'table' || kind === 'code' || kind === 'figure' || kind === 'formula') return 2
   if (kind === 'blockquote' || kind === 'block') return 1
   return 0 // heading + inline (no outer frame)
-}
-
-function inflateRect(rect: RectLike, gap: number): RectLike {
-  if (gap <= 0) return rect
-  return {
-    left: rect.left - gap,
-    top: rect.top - gap,
-    right: rect.right + gap,
-    bottom: rect.bottom + gap,
-    width: rect.width + gap * 2,
-    height: rect.height + gap * 2,
-  }
 }
 
 /** Live anchor BCR as a rect snapshot (zeros on failure). */

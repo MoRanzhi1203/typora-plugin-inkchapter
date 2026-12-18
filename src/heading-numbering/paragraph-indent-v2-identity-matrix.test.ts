@@ -26,11 +26,9 @@ import {
   resolveParagraphAnchor,
   resolveParagraphAnchorCandidates,
   evaluateHistoricalRehydrateIdentity,
-  updateParagraphAnchor,
   loadParagraphLayout,
   saveParagraphLayout,
   setVaultRootForTesting,
-  type ParagraphAnchor,
 } from './paragraph-layout-store'
 import {
   resolveMergeSemantic,

@@ -30,7 +30,6 @@ import { DocumentUtilityOverlayHost } from './document-utility-overlay-host'
 import { DiagnosticLocateFrameController, DIAGNOSTIC_INLINE_FRAGMENT_CLASS } from './document-diagnostic-locate-frame'
 import type { DocumentDiagnosticsProviders } from './document-diagnostics-authority'
 import type { DocumentUtilitiesContext } from './document-utilities-context'
-import type { DocumentDiagnosticsSnapshot } from './diagnostics-types'
 import { viewportRectToDocumentLocalRect } from './document-locate-document-space-v5-11'
 import { canCommitLocateVisual } from './document-diagnostic-visual-closure-v512-r2'
 import { LOCATE_DOCUMENT_SPACE_AUDIT_EVENT } from './document-locate-document-space-v5-11'
@@ -60,16 +59,6 @@ function stubRaf(): void {
   ;(globalThis as { requestAnimationFrame?: unknown }).requestAnimationFrame = raf
   ;(globalThis as { cancelAnimationFrame?: unknown }).cancelAnimationFrame = caf
 }
-async function flushRaf(): Promise<void> {
-  let guard = 0
-  while (rafTasks.size > 0 && guard++ < 400) {
-    const cur = Array.from(rafTasks.values())
-    rafTasks.clear()
-    for (const cb of cur) cb(0)
-    await Promise.resolve()
-  }
-}
-
 type Rect = { left: number; top: number; right: number; bottom: number }
 function stubRect(el: Element, getRect: () => Rect): void {
   Object.defineProperty(el, 'getBoundingClientRect', {

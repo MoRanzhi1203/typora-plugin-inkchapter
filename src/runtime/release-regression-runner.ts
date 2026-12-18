@@ -14,7 +14,6 @@
 import * as fs from 'fs'
 import * as path from 'path'
 import {
-  PASSED_GREEN_RGB,
   headingSourceProjectionDuplicates,
   isPassedGreen,
   isNumberingDiagnosticCode,

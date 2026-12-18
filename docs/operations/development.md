@@ -1,65 +1,21 @@
-# 开发指南
+# 开发入口
 
-## 环境准备
+1. 在独立工作分支检查 Git 状态和 [AGENTS.md](../../AGENTS.md)，保留未提交稿件及验收证据。对照[本机环境与依赖](environment.md)。使用 Node 24、项目锁定的 pnpm 11.15.0，在干净工作区执行 pnpm install --frozen-lockfile。不要用另一个包管理器改写锁文件。
+2. 先从[功能索引](../features/README.md)定位命令、设置和模块，再读[事务与生命周期](../architecture/module-map.md)。编写针对缺陷的断言，用 pnpm test:t1 跟文件或模块路径；切换主题、宿主事件和原生导出需另取实机证据。
+3. 提交前按[测试分级](testing.md)运行类型、全量、架构、模块、文档和隐私检查。以 pnpm run build 生成生产 dist；pnpm run pack 会重新构建再写根 plugin.zip。已经冻结的包按[发布指南](release-guide.md)直接校验和分发。
+4. 确需部署才按[构建与部署](build-and-deploy.md)操作。开发构建可能安装到测试库或启动桌面；生产构建用于独立检查。绝不把个人稿件、图床凭据或本地运行记录作为示例提交。
 
-- **Node.js**: ≥ 16
-- **包管理器**: pnpm（`package.json` 指定 `packageManager: pnpm@11.15.0`）
-- **Typora**: ≥ 1.6.0（Windows）
-- **编辑器**: VS Code（推荐，有 .editorconfig 和 .browserslistrc）
+## 目录职责
 
-```bash
-# 安装依赖
-pnpm install
-```
+|位置|实际职责|
+|---|---|
+|src/main.ts、core、modules、settings|完整包组装、公共运行时、组合入口及用户配置|
+|heading-numbering、navigation|识别、计数、题注、排版、原生大纲和正文目录|
+|document-utilities|检查、修复、定位、编辑保护、工具栏与版本恢复|
+|image-management、file-transfer|图片资产、迁移、远端、文件传递|
+|infrastructure、utils、style.scss|宿主适配、事务、剪贴板、导出与样式|
+|同目录 *.test.ts、test/fixtures、test/mocks|单元、模块和回归测试的源码与夹具|
+|scripts、test/vault、artifacts|工程门禁、宿主样本、隔离配置和本地证据；后两者可能含不可再生内容|
+|docs/specs、architecture、modules、features、operations|产品基线、架构、实现细节、使用说明和开发流程|
 
-## 项目结构
-
-```
-typora-plugin-inkchapter/
-├── src/                    # 源代码
-│   ├── main.ts             # 插件入口
-│   ├── heading-numbering/  # 核心编号引擎
-│   ├── settings/           # 设置模型和 UI
-│   ├── infrastructure/     # Typora 适配层
-│   ├── core/               # 日志等工具
-│   ├── utils/              # 通用工具
-│   └── style.scss          # 全部样式
-├── test/vault/             # 测试环境（Typora vault）
-├── build.js                # 唯一构建 authority（esbuild，`--prod` 生产）
-├── pack.js                 # 打包脚本
-└── package.json
-```
-
-## 构建命令
-
-```bash
-# 开发构建 + 自动部署 + 打开 Typora
-pnpm build:dev
-
-# 生产构建（esbuild + 压缩）
-pnpm run build
-
-# 打包为 zip
-pnpm run pack
-```
-
-## 开发流程
-
-1. 修改 `src/` 下的源代码
-2. 运行 `pnpm build:dev`
-3. Typora 自动打开 test vault，插件重新加载
-4. 在 Typora 中测试功能
-5. 检查 `test/vault/.typora/inkchapter-runtime-load.json` 确认构建标识
-
-## 关键技术
-
-- **Typora 社区插件框架**: 基于 `@typora-community-plugin/core` v2.7.7
-- **构建**: esbuild（唯一构建 authority；`node build.js` 开发 / `node build.js --prod` 生产）
-- **样式**: SCSS，通过 `esbuild-sass-plugin` 编译
-- **类型**: TypeScript + `@types/typora`
-
-## 测试
-
-- 测试 vault: `test/vault/`
-- 模板文档: `test/vault/墨章插件测试/`
-- 手动验证: 在 Typora 中打开模板文档
+清理时运行 pnpm run audit:filesystem，另计 .git，不穿越依赖链接。模块目录要同时核对输入、安装收据、资源哈希和证据引用；不能仅按体积、同名或日期删除。

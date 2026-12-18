@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { TocNumberingController } from './toc-numbering-controller'
 import { startTocNavigation, type TocNavigationSettings } from './toc-numbering-lifecycle'
 

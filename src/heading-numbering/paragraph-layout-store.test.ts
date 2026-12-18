@@ -18,7 +18,6 @@ import {
   updateParagraphAnchor,
   loadParagraphLayout,
   saveParagraphLayout,
-  collectContentParagraphs,
   migrateLegacyIndentMarkers,
   setVaultRootForTesting,
   type ParagraphAnchor,

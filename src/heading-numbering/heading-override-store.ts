@@ -14,10 +14,8 @@ import type {
   HeadingNumberingOverride,
   HeadingNumberingOverrideMode,
   DocumentHeadingNumberingOverrides,
-  UnnumberedCounterPolicy,
 } from './heading-types'
 import { generateHeadingFingerprint } from './heading-types'
-import { resolveHeadingStructure } from './heading-structure'
 
 /** Result of mode resolution including source info. */
 export interface ResolvedMode {

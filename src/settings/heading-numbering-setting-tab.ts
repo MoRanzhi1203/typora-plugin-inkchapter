@@ -16,10 +16,8 @@ import type {
   HeadingSettingsScope,
   CustomNumberingFormat,
   FormatLibrary,
-  NumberingFormatSource,
   FormatBasedOn,
   BuiltInPresetId,
-  HeadingNumberingDocumentOverride,
   NumberTitleSpacing,
   ParagraphLayoutSettings,
   HeadingLevelPosition,
@@ -44,7 +42,7 @@ import { resolveEffectiveParagraphIndent } from '../heading-numbering/paragraph-
 import { promptCaptionTitle } from '../heading-numbering/caption-dialog'
 import { dismissDialog, mountDialog, navigateMenu } from '../utils/ui-interaction'
 import type { CaptionService } from '../heading-numbering/caption-service'
-import { DEFAULT_CAPTION_SETTINGS, type CaptionSettings, type CaptionTargetType } from '../heading-numbering/caption-system'
+import { DEFAULT_CAPTION_SETTINGS, type CaptionSettings } from '../heading-numbering/caption-system'
 import {
   validateNumberTemplate,
   type ObjectNumberingConfig,
@@ -65,34 +63,24 @@ import {
 import {
   moveSegmentToResolvedIndex,
   calculateTargetIndexAfterRemoval,
-  normalizeFormatAfterDrag,
   normalizeMultilevelFormatAfterDrag,
   normalizeContextualFormatAfterDrag,
   createDragState,
-  createDebugLog,
 } from '../heading-numbering/format-drag-utils'
 import type { DragState } from '../heading-numbering/format-drag-utils'
 import {
   computeHeadingNumbering,
-  getAvailableReferenceLevels,
-  getEffectiveFormatForLevel,
-  getActiveFormatVariant,
   getActiveMultilevelFormatVariant,
   getAvailableMultilevelReferenceLevels,
   getActiveContextualFormatVariant,
   getAvailableContextualReferenceLevels,
-  renderLevelTemplate,
-  renderMultilevelFormat,
-  renderContextualLevelReference,
-  renderContextualFormat,
   updateActiveContextualFormatVariant,
   updateActiveMultilevelFormatVariant,
   ensureCurrentLevelSegment,
 } from '../heading-numbering/numbering-engine'
-import { PRESET_LIST, getPresetLevels } from '../heading-numbering/presets'
+import { getPresetLevels } from '../heading-numbering/presets'
 import {
   getFormatPreview,
-  generateFormatId,
   createFormat,
   copyFormat,
   renameFormat,
@@ -100,7 +88,6 @@ import {
   deleteFormat,
   addFormatToLibrary,
   updateFormatInLibrary,
-  findFormat,
   hideBuiltInPreset,
   showBuiltInPreset,
   isBuiltInPresetHidden,

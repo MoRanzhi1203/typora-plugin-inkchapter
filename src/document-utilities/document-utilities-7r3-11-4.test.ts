@@ -10,7 +10,6 @@ import {
   computeBcrVerdict,
   computeOverlayGeometry,
   intersectRects,
-  rectIntersectionArea,
   DocumentUtilityOverlayHost,
   UTILITY_ROOT_IDENTITY_ATTR,
 } from './document-utility-overlay-host'
