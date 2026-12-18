@@ -169,7 +169,7 @@ describe('service-path integration assertion (static)', () => {
     const body = src.slice(doRefreshStart)
 
     const commitIdx = body.indexOf('headingAuthority.commit')
-    const disabledGateIdx = body.indexOf('if (!this.s.enabled)')
+    const disabledGateIdx = body.indexOf('if (!this.s.enabled || this.s.headingNumberingVisible === false)')
     const structureEarlyIdx = body.indexOf('hasStructureChanged')
 
     expect(commitIdx).toBeGreaterThan(-1)

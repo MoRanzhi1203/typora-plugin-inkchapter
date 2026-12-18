@@ -243,6 +243,16 @@ docs/diagnostics/DOCUMENT-DIAGNOSTICS-VNEXT-GAP-LEDGER.md §1）。
 
 PNG 长图拼接按顺序解码单片、经一个 zlib 流输出多个 IDAT，逐块校验 CRC 后写入。保留尺寸、滤镜、像素和失败拒绝约束；输入压缩分片、当前解码片、结果仍有占用。空回调观察 content 也能在侧栏切换时触发布局警告；未屏蔽错误或移除导航依赖。
 
+## 标题编号显示与维护边界（2026-12-18）
+
+标题编号由 `src/heading-numbering` 统一计算，正文、大纲和正文目录消费同一份有效标题结构。自动维护与视觉显示使用独立设置：
+
+- `HeadingNumberingSettings.enabled`：控制源码编号的后续生成、更新和编辑保护；关闭不删除已有 Markdown 编号。
+- `HeadingNumberingSettings.headingNumberingVisible`：控制正文、大纲和正文目录中的墨章编号投影；关闭只清理投影并保留源码与维护策略。
+- `ui.bodyTocVisible`：只控制正文目录节点显示，不改变标题编号或侧边大纲。
+
+显示开关不创建第二套编号引擎，也不接管 Typora 原生保存、折叠或目录状态。配置迁移对缺失的 `headingNumberingVisible` 使用 `true`，文档覆盖可独立修改该字段。
+
 ## 9. 相关文档
 
 - 身份与呈现权威：[identity-presentation-authorities.md](identity-presentation-authorities.md)

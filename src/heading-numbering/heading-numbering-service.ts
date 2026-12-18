@@ -3674,6 +3674,40 @@ export class HeadingNumberingService {
    * override (never the global one) and the caller restores inherit afterwards,
    * so a test can never leave the user's global numbering disabled.
    */
+  /** Whether heading-number decorations are currently visible in the UI. */
+  isHeadingNumberingVisible(): boolean {
+    return this.s.headingNumberingVisible !== false
+  }
+
+  /**
+   * Toggle presentation only. This never changes Markdown source or the
+   * source-maintenance setting.
+   */
+  setHeadingNumberingVisible(visible: boolean): void {
+    if (this.isHeadingNumberingVisible() === visible) return
+    const next = { ...this.s, headingNumberingVisible: visible }
+    this.saveHeadingNumberingScoped(this.docContext.source, this.getDocumentKey(), next)
+    this.lastSnapshot = null
+    this.renderedStates = null
+    this.renderedProjections = null
+    this.renderedGaps = null
+    if (!visible) {
+      this.adapter.clearSourceNumberMasks()
+      this.adapter.clearNumbering()
+      this.outlineController.clearOutlineNumbering()
+      this.publishEffectiveHeadingLabels([])
+    } else {
+      this.flushRefresh()
+    }
+    this.outlineToolbar.updateAllButtonStates()
+    this.notifySettingsListeners()
+  }
+
+  /** Toggle heading-number presentation without affecting source maintenance. */
+  toggleHeadingNumberingVisible(): void {
+    this.setHeadingNumberingVisible(!this.isHeadingNumberingVisible())
+  }
+
   setDocumentNumberingEnabledForAcceptance(enabled: boolean, explicitDocumentKey?: string): void {
     const docKey = explicitDocumentKey ?? this.getDocumentKey()
     if (!docKey) return
@@ -4902,9 +4936,14 @@ export class HeadingNumberingService {
       }
 
       // ── PHYSICAL PROJECTION GATE (semantic already committed) ──
-      if (!this.s.enabled) {
+      // `enabled` controls source maintenance. `headingNumberingVisible` is a
+      // separate presentation switch: hiding numbers must never stop source
+      // persistence, and disabling maintenance must never delete source text.
+      if (!this.s.enabled || this.s.headingNumberingVisible === false) {
         this.lastProjectionTextSignature = null
         this.adapter.clearSourceNumberMasks()
+        this.adapter.clearNumbering()
+        this.outlineController.clearOutlineNumbering()
         this.publishEffectiveHeadingLabels([])
         return
       }

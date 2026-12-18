@@ -646,6 +646,7 @@ export function migrateSettings(
     const defaults = defaultLevelStyle()
     const levelInput: HeadingNumberingSettings = {
       enabled: true,
+      headingNumberingVisible: true,
       showLevelOneNumber: false,
       preset: 'decimal-hierarchical',
       maxDepth: 6 as HeadingLevel,
@@ -653,6 +654,7 @@ export function migrateSettings(
     }
     return {
       enabled: true,
+      headingNumberingVisible: true,
       showLevelOneNumber: false,
       preset: 'decimal-hierarchical',
       maxDepth: 6 as HeadingLevel,
@@ -680,6 +682,7 @@ function doMigrate(
   const preset = validatePreset(s.preset)
   const showLevelOneNumber = validateBoolean(s.showLevelOneNumber, false)
   const enabled = validateBoolean(s.enabled, true)
+  const headingNumberingVisible = validateBoolean(s.headingNumberingVisible, true)
   const maxDepth = validateMaxDepth(s.maxDepth)
 
   // Migrate headingStructureMode from legacy showLevelOneNumber
@@ -783,6 +786,7 @@ function doMigrate(
 
   return {
     enabled,
+    headingNumberingVisible,
     showLevelOneNumber,
     headingStructureMode,
     // Phase 7R.3.11.8B.9 — a LEGACY file that already carried an explicit

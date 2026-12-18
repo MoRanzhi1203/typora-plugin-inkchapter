@@ -41,6 +41,11 @@ describe('DEFAULT_SETTINGS', () => {
     expect(resolveUiSettings({ bodyTocVisible: 'false' as unknown as boolean }).bodyTocVisible).toBe(true)
   })
 
+  it('shows heading numbers by default independently of body TOC visibility', () => {
+    expect(DEFAULT_SETTINGS.headingNumberingScopes!.globalDefault.headingNumberingVisible).toBe(true)
+    expect(DEFAULT_UI_SETTINGS.bodyTocVisible).toBe(true)
+  })
+
   it('uses the historical preview and edit defaults', () => {
     expect(DEFAULT_UI_SETTINGS.codeBlockPreviewLines).toBe(10)
     expect(resolveUiSettings(undefined).codeBlockAutoExpandOnEdit).toBe(true)

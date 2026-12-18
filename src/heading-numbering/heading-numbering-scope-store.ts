@@ -45,6 +45,7 @@ export function getFileNameFromKey(key: string): string {
 export function deepCloneSettings(s: HeadingNumberingSettings): HeadingNumberingSettings {
   const cloned: HeadingNumberingSettings = {
     enabled: s.enabled,
+    headingNumberingVisible: s.headingNumberingVisible !== false,
     headingStructureMode: s.headingStructureMode,
     showLevelOneNumber: s.showLevelOneNumber,
     preset: s.preset,
@@ -262,6 +263,9 @@ export function deepMergeSettings(
 
   // Shallow-merge top-level fields (document override wins)
   if (override.enabled !== undefined) result.enabled = override.enabled
+  if (override.headingNumberingVisible !== undefined) {
+    result.headingNumberingVisible = override.headingNumberingVisible
+  }
   if (override.showLevelOneNumber !== undefined) result.showLevelOneNumber = override.showLevelOneNumber
   if (override.headingStructureMode !== undefined) result.headingStructureMode = override.headingStructureMode
   if (override.preset !== undefined) result.preset = override.preset
@@ -716,6 +720,7 @@ export function migrateHeadingNumberingToScopeStore(
 export function getDefaultHeadingNumberingSettings(): HeadingNumberingSettings {
   return {
     enabled: true,
+    headingNumberingVisible: true,
     headingStructureMode: 'strict',
     showLevelOneNumber: false,
     preset: 'decimal-hierarchical',

@@ -3722,6 +3722,19 @@ export class HeadingNumberingSettingTab extends SettingTab {
     enableLabel.appendChild(enableCb)
     enableLabel.appendChild(document.createTextNode(' 启用标题编号'))
 
+    const visibleLabel = el('label', '', checksRow)
+    const visibleCb = document.createElement('input')
+    visibleCb.type = 'checkbox'
+    visibleCb.checked = s.headingNumberingVisible !== false
+    visibleCb.title = '只控制正文、大纲和正文目录中的编号显示，不修改 Markdown 源码'
+    visibleCb.onclick = () => {
+      this.ensureDraft()
+      this.headingDraft!.headingNumberingVisible = visibleCb.checked
+      this.rerender()
+    }
+    visibleLabel.appendChild(visibleCb)
+    visibleLabel.appendChild(document.createTextNode(' 显示标题编号'))
+
     // ── Heading structure mode ──
     // Phase 7R.3.11.8B.7 — CURRENT-document scope is THREE-state
     // (继承全局默认 / 严格模式 / 宽松模式); the GLOBAL scope is two-state.

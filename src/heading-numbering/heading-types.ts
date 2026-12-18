@@ -237,7 +237,21 @@ export type HeadingLayoutsByMode = Record<
 // ── Settings ─────────────────────────────────────────────
 
 export interface HeadingNumberingSettings {
+  /**
+   * Controls source maintenance only. When false, future automatic source
+   * numbering stops and managed prefix protection is released; existing
+   * Markdown prefixes remain untouched.
+   *
+   * `enabled` is retained as the persisted compatibility field used by older
+   * settings and is the authoritative value for this behavior.
+   */
   enabled: boolean
+  /**
+   * Independent presentation switch for reliable heading numbers. This never
+   * changes Markdown or the source-maintenance policy. Missing legacy values
+   * migrate to `true`.
+   */
+  headingNumberingVisible?: boolean
   /**
    * Authoritative heading structure mode.
    * strict: H1 as unique document title, not numbered; numbering starts at H2.

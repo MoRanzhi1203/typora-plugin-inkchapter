@@ -131,6 +131,7 @@ export const DEFAULT_SETTINGS: InkChapterSettings = {
     schemaVersion: 1,
     globalDefault: {
       enabled: true,
+      headingNumberingVisible: true,
       headingStructureMode: 'strict',
       showLevelOneNumber: false,
       preset: 'decimal-hierarchical',

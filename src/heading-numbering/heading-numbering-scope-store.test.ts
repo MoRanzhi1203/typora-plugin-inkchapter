@@ -40,9 +40,33 @@ describe('getDefaultHeadingNumberingSettings', () => {
     expect(s.headingStructureMode).toBe('strict')
   })
 
+  it('defaults heading-number presentation to visible', () => {
+    expect(makeDefaults().headingNumberingVisible).toBe(true)
+  })
+
   it('default showLevelOneNumber is false', () => {
     const s = makeDefaults()
     expect(s.showLevelOneNumber).toBe(false)
+  })
+})
+
+describe('headingNumberingVisible scope and cloning', () => {
+  it('deepCloneSettings preserves the presentation switch', () => {
+    const source = { ...makeDefaults(), headingNumberingVisible: false }
+    expect(deepCloneSettings(source).headingNumberingVisible).toBe(false)
+  })
+
+  it('document override can independently hide heading numbers', () => {
+    const store = makeStore({ headingNumberingVisible: true })
+    const override = { ...makeDefaults(), headingNumberingVisible: false }
+    const updated = saveHeadingSettings(store, {
+      scope: 'document',
+      documentKey: 'doc-visible',
+      settings: override,
+    })
+    const effective = resolveEffectiveSettings(updated, 'doc-visible').effectiveSettings
+    expect(effective.headingNumberingVisible).toBe(false)
+    expect(resolveEffectiveSettings(updated, 'other-doc').effectiveSettings.headingNumberingVisible).toBe(true)
   })
 })
 
