@@ -8,6 +8,7 @@ import { ModuleRuntime, resolveModules, type ModuleScope, type ModuleSpec } from
 import { SETTINGS_SCHEMA_VERSION } from '../core/settings-schema'
 import { InkChapterPluginSettings } from '../settings/inkchapter-plugin-settings'
 import { InkChapterSettingsHome } from '../settings/inkchapter-settings-home'
+import { registerHostCompatibility } from '../settings/host-compatibility'
 import type { InkChapterSettings } from '../settings/settings-model'
 
 export interface PackageHost {
@@ -101,6 +102,7 @@ export function packagePlugin(catalog: ModuleSpec[], installed: string[], featur
           return [spec.id, (scope: ModuleScope) => features[spec.id](host, scope)]
         })), disabled)
         home.addPage({ id: 'modules', title: '模块管理', view: new ModulePage(runtime, prefs, catalog) })
+        this.register(registerHostCompatibility(home, version))
         this.registerSettingTab(home)
       } catch (error) { cleanup(); throw error }
     }

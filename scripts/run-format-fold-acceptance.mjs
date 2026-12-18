@@ -12,9 +12,8 @@
 import * as fs from 'node:fs/promises'
 import * as crypto from 'node:crypto'
 import * as path from 'node:path'
-import * as child_process from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { openTestVault, resolveTyporaExe, typoraEnv } from './open-test-vault.mjs'
+import { openTestVault, reopenTestDocument } from './open-test-vault.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const VAULT = path.join(ROOT, 'test', 'vault')
@@ -127,8 +126,7 @@ async function main() {
   // activate its tab (same proven step as the numbering acceptance launcher).
   await sleep(4000)
   try {
-    const exe = await resolveTyporaExe()
-    child_process.spawn(exe, [DOCUMENT], { detached: true, stdio: 'ignore', env: typoraEnv() }).unref()
+    await reopenTestDocument(VAULT, DOCUMENT)
     console.log('[format-fold] target document re-opened for tab activation')
   } catch { /* activation is best-effort; polling still applies */ }
 

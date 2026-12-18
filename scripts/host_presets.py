@@ -1,5 +1,7 @@
 """Isolated Typora fixtures. No production defaults or account preferences are written."""
 import hashlib
+import json
+import tempfile
 from copy import deepcopy
 import os
 from pathlib import Path
@@ -43,6 +45,40 @@ def preset(name, scenario=None):
                         codeBlockAutoExpandOnEdit=True, diagnosticProfile='general'))
 
 
+def native_preferences(raw):
+    value = json.loads(bytes.fromhex(raw.decode('ascii')).decode('utf8')) if raw else {}
+    if not isinstance(value, dict):
+        raise ValueError('隔离偏好格式异常')
+    return value
+
+
+def startup_profile(data):
+    """Only before launch, never against the account profile or a redirected file."""
+    root = Path(__file__).resolve().parents[1]/'artifacts'
+    file = data/'profile.data'
+    if (data.parent != root or not data.name.startswith(('profile-inkchapter-preview-', 'profile-hp-', 'profile-test-'))
+            or file.resolve() != file):
+        raise ValueError('仅允许隔离测试配置目录')
+    raw = file.read_bytes() if file.exists() else None
+    prefs = native_preferences(raw)
+    if prefs.get('enableAutoUpdate') is False:
+        return False
+    prefs['enableAutoUpdate'] = False
+    with tempfile.NamedTemporaryFile(dir=data, delete=False) as tmp:
+        tmp.write(json.dumps(prefs, ensure_ascii=False).encode().hex().encode('ascii'))
+    staged = Path(tmp.name)
+    try:
+        if raw is None:
+            staged.rename(file)  # Windows: no replace
+        elif file.read_bytes() == raw:
+            staged.replace(file)
+        else:
+            raise RuntimeError('启动前隔离偏好已变化')
+    finally:
+        staged.unlink(missing_ok=True)
+    return True
+
+
 def consented_seed(source, data, digest):
     # Only the host-created native preferences of a dedicated empty calibration profile.
     # No account data, caches, history or login material is copied from the user's profile.
@@ -54,8 +90,13 @@ def consented_seed(source, data, digest):
     raw = source.read_bytes()
     if not raw or hashlib.sha256(raw).hexdigest() != digest:
         raise ValueError('行内数学配置与校验回执不同；请重新用原生偏好设置校验并重启。')
+    prefs = native_preferences(raw)
+    # Calibration only needs Markdown math and the export executable. Do not clone UUID, skip/cancel, recent files, etc.
+    allowed = ('strict_mode', 'enable_inline_math', 'auto_numbering_for_math', 'pandocPath')
+    seed = {key: prefs[key] for key in allowed if key in prefs}
+    seed['enableAutoUpdate'] = False
     with (data/'profile.data').open('xb') as out:
-        out.write(raw)
+        out.write(json.dumps(seed, sort_keys=True).encode().hex().encode('ascii'))
 
 
 def summary(settings, doc):

@@ -7,6 +7,12 @@
 - T2：pnpm test:t2，覆盖编辑、编号、折叠、资源及宿主入口。改事务、解析、资源身份或跨域配置时，另带受影响的适配器路径，按变更复跑对应主包及宿主场景。
 - T3：pnpm test:t3 全量自动化与静态门禁；冻结候选再按下文核验生产构建、四端身份、隔离 Typora、Word 及四格式。命令本身不启动宿主，不代表发布通过。
 
+## Windows 宿主启动与退出（HU01—HU18）
+
+- 预览、desktop、测试库及 IME 共用 scripts/isolated_host.py 与 host_presets.py。只在 artifacts 直属专用 profile 下启动，禁止改正式账户。首次启动前为十六进制 UTF-8 JSON 的 profile.data 写入 enableAutoUpdate=false。已为 false 不重写，损坏配置保留并停止。完整预览仅导入验证过的数学、Pandoc 配置，不能靠跳过版本或延后日期通过。
+- Windows 依赖 psutil、pywin32；回退需要 comtypes（本轮 1.5.0）。启动参数启用 Chromium 无障碍树。仅在本次新建进程的启动检查中同时核对 PID、创建时间、EXE、命令行、隔离目录、窗口类、原生 URL 及版本、复选框和三按钮；仅取消已勾选项并调用稍后提醒，待窗口消失继续原回执。非本次启动、复用、手动检查、未知控件和重要对话框不代答。
+- 退出必须有当前文档归属、缓冲与磁盘一致、干净标题和可用窗口；异常保留现场，不强退、不点放弃。运行 python -B scripts/test_host_presets.py；冷启动对照还须核对真实正文、宿主版本、五项资源、手动检查和重启，不以字段写入代替验收。最终候选按[唯一台账](../roadmap/core-upgrade.md)复验 HU 和标题编号。
+
 ## 正文图片专项
 
 同一隔离驱动的 image-ui 使用独立进程 100% 倍率和 Night 窄窗，其他图片场次按实际 devicePixelRatio 记证；image-write 检查预设、对齐和撤销，image-custom 检查精确输入和 Esc，image-name / image-ime 分别检查组合事件和真实系统输入法，image-life 核对角点、换稿、卸载。image-source 验证 Ctrl+/ 往返并释放选区；名称、输入法、源码及生命周期样本的第一图使用 310px HTML img。image-guard 在第一图后留空行加「图 1 来源标题」，检查文档锁、名称冲突与内嵌撤销；image-picker 在测试库提供 library/chart.png，核对原生文件框的进程、标题、目标与取消。image-save 改用同一 large.png 的两个独立名称，第二处为「同图第二处」，保存和重开各留一份清理回执。image-assets 只用测试库内文件、library 子目录、回环只读服务及内嵌样本；不向图床写入。image-export 使用 240px 左图、默认小图、120px 右图、内嵌小图和空 out 目录；每种格式前将宽度预览改为 37px，不提交。核对编辑缓冲区与磁盘，另查 Word 行内图、HTML 属性、PDF 页面和 PNG 四图像素边界。脚本只对自建目录运行，检查后关闭测试实例。

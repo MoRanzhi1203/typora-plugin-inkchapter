@@ -24,6 +24,7 @@ import type { HeadingLevelRangeSettings, SpecialHeadingNumberingSettings, Format
 import type { CaptionSettings } from './heading-numbering/caption-system'
 import { DEFAULT_SETTINGS, DEFAULT_UI_SETTINGS, resolveUiSettings } from './settings/default-settings'
 import { InkChapterSettingsHome } from './settings/inkchapter-settings-home'
+import { registerHostCompatibility } from './settings/host-compatibility'
 import { InkChapterUiSettingTab } from './settings/inkchapter-ui-setting-tab'
 import { ImageManagementSettingTab } from './settings/image-management-setting-tab'
 import { resolveImageSettings, type ImageRemoteProfile, type ImageSettings } from './image-management/image-settings'
@@ -4562,6 +4563,7 @@ export default class extends Plugin<InkChapterSettings> {
     }
 
     this.register(() => { settingsHome.dispose(); this.imageSettingsTab = undefined })
+    this.register(registerHostCompatibility(settingsHome, (File as unknown as { option?: { appVersion?: string } }).option?.appVersion))
     this.registerSettingTab(settingsHome)
 
     // 图片资产索引：只解析路径并建立服务，首次使用时才读盘。

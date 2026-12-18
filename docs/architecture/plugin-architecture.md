@@ -145,8 +145,8 @@ docs/diagnostics/DOCUMENT-DIAGNOSTICS-VNEXT-GAP-LEDGER.md §1）。
 
 沿用 6fc799b 的 UI-01—54 编号，按触发入口计数，不按 DOM、提示文案或测试用例计数。M01—M13 为历史分组。路径相对 src。A 为墨章，框架 B 为自注册项，宿主 B 为 Typora 注入项，宿主 C 与系统 C 保留原事件及决定权。归属按原始入口，治理按当前实现。标题、类型与触发列一起表示具体界面。UI-23 由生产 drawer 注入。
 
-- 共 60 类：墨章 41、框架 4、Typora 14、系统 1；统一 30（含历史合并及迁移）、有限样式适配 4、保留 26。本轮未删除独立入口（重复实现移除 0），提取公共样式不算移除。UI-48 与 UI-57 同容器，前者是阶段动画，后者有独立操作。
-- 10 PASS、29 PARTIAL、5 BLOCKED、16 未覆盖。按行内具体交互判定，不是模块或发布签收。40 类有直接宿主证据（含历史、受控注入和部分状态），另 1 类只有结构测试，19 类未列直接证据。未单测不是通过。没有独立旧截图时 B 只表示 9be8396 的本行源码基线，不能推断视觉。— 表示未取得该项直接证据。
+- 共 62 类：墨章 42、框架 4、Typora 15、系统 1；统一 31（含历史合并及迁移）、有限样式适配 4、保留 27。本轮未删除独立入口（重复实现移除 0），提取公共样式不算移除。UI-48 与 UI-57 同容器，前者是阶段动画，后者有独立操作。
+- 12 PASS、29 PARTIAL、5 BLOCKED、16 未覆盖。按行内具体交互判定，不是模块或发布签收。42 类有直接宿主证据（含历史、受控注入和部分状态），另 1 类只有结构测试，19 类未列直接证据。未单测不是通过。没有独立旧截图时 B 只表示 9be8396 的本行源码基线，不能推断视觉。— 表示未取得该项直接证据。
 - 证据相对 artifacts：P/ 为 n13-host-UoSMgI/ui-scope3-n13-名称-dom.json 或该目录同名 PNG；S/ 为 n04-sync-J020Br/ui-名称-dom.json 或同目录截图；U/ 为 ui-host-0uDjIh/ui-名称-dom.json 或该目录同名 PNG；F 为该目录 delivery.json 所指的原生导出和 formats.json 只读对照。N/ 为 modular-T5JQZt/名称-dom.json 或同名 JSON。H/ 为唯一台账 UI13 的 hp-content-fold-ux-c-dQVIWQ 同名截图；image-end、overlap、history-diff 分别对应 vTtfl6、lOe9jN、d6tu0y，其他 H 短名按台账同名夹具（repair、diagnostic、image-ui、image-ime、copy、png-guard）查。T 为 infrastructure/host-guides.test.ts。† 表示注入；Night 为宿主样式加载，非永久改主题。每项限制与操作同列。
 
 |入口|分域|归属|类型|原始文件/适配|触发|风险|形态或问题|生命周期|治理|核验点|修复前|修复后/复用|交互结果与限制|主题/DPI|状态|
@@ -211,6 +211,10 @@ docs/diagnostics/DOCUMENT-DIAGNOSTICS-VNEXT-GAP-LEDGER.md §1）。
 |UI-58|公共|A|模块管理与依赖反馈|`modules/package-host.ts`|尝试先停用前置模块|普通|技术标识不明确|重绘/设置关闭|统一|阻止无效切换|B/模块页|U/check-restored|实际依赖拒绝，非全链异常|浅125|PARTIAL|
 |UI-59|检查|A|独立文档检查|`modules/check-view.ts`|打开设置、切换干净文档|普通|按钮穿透或不恢复|重算/停用|统一|模态让位|U/check-overlap|U/empty、check-restored|设置让位与恢复、无问题切稿|浅125|PASS|
 |UI-60|图库|A|独立图库加载和空状态|`modules/library-entry.ts`|打开已标记的空图库|普通|区分无配置和零结果|异步会话/关闭|保留|零记录|N/library-local|U/empty、N/library-signature|空图库、历史筛选与释放|浅125|PASS|
+|UI-61|公共|A|通用设置 · 宿主兼容|`settings/host-compatibility.ts`|屏蔽启动更新提醒|偏好覆盖|开关、版本、手动检查|启用/关闭/停用|统一|原生优先与三态恢复|—|HU/general-100、final-night-150、verification.json|完整包与纯核心包，限 Windows 1.6.7|浅100/125、深150|PASS|
+|UI-62|公共|宿主C|原生更新窗口|`infrastructure/host-update-reminder.ts`|自动/手动检查|误关重要提示|独立窗口|宿主自行管理|保留|手动检查/隔离启动|HU/before|HU/uia-unchecked、final-manual、fallback-editor|仅 runner 识别自动启动页；不测试下载安装|浅125/150|PASS|
+
+HU/ 为 artifacts/hu-native-wMBQG0/。完整包与模块核心共享通用页。配置由 Typora 主进程 setting.get / setting.put 读写 enableAutoUpdate；手动入口直接调用 updater.checkForUpdates(true)。恢复记录使用该 Electron 配置下 typora://app 的 localStorage（ranzhi.inkchapter.suppressHostStartupUpdateReminder.v1），仅保存三态，Web Locks 串行化墨章的跨窗操作。无定时器、观察器、常驻进程或更新网络代理。普通退出保留原生选择；框架卸载走注册释放，离线删文件不触发回调。只可比对读取时的当前值，无法识别两次读取间改回同值的操作。
 
 框架 Plugin.registerSettingTab → SettingsModal.addTab；只管理自身页，不清空共享 NoticeContainer。Typora 1.6.7 的 EditHelper.showHintOrWarning、导出进度和结果复用 body > content > .md-notification-container > #md-notification；原生类 ty-show-notification 控制显示，铃铛来自伪元素。infrastructure/host-guides.ts 按版本、直属关系及子树模板给原容器加临时标记，shared-chrome.scss 导入主题和屏幕样式。不匹配、富错误、系统确认回退。WeakMap 按容器计数，局部 MutationObserver 只看内容变化，末次释放断开并删标记；不读写偏好，不派发动作，不监听整页。
 

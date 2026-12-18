@@ -12,6 +12,9 @@ export default class {
       const tab = document.getElementById('info-panel-tab-outline')
       if (!this.opened && p && tab && visible(tab) && !document.querySelector('#outline-content .outline-label[data-ref]')?.offsetWidth) {
         this.opened = true
+        // A clean profile no longer inherits the seed's open sidebar.
+        const library = File.editor.library
+        if (!library.isSidebarShown()) library.showSidebar()
         tab.click()
       }
       const inline = all('#write .MathJax').filter(e => !e.closest('.md-toc,.md-math-block,code,pre'))
@@ -52,9 +55,11 @@ export default class {
       }
       if (++this.ticks < 40 && !Object.entries(checks).every(([k,v]) => v === (k !== 'nativeNumber'))) return
       clearInterval(this.timer)
-      fs.writeFileSync(doc + '.checks.json', JSON.stringify({checks, native: {inline: File.option.enableInlineMath,
+      const proof = doc + '.checks.json'
+      fs.writeFileSync(proof + '.tmp', JSON.stringify({checks, native: {inline: File.option.enableInlineMath,
         nativeNumber: File.option.autoNumberingForMath}, clean: editor.getMarkdown().replace(/\r\n/g,'\n').trim() ===
         fs.readFileSync(doc,'utf8').replace(/\r\n/g,'\n').trim()}), {flag:'wx'})
+      fs.renameSync(proof + '.tmp', proof)
     }, 250)
     this.ticks = 0
   }

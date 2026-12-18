@@ -2,6 +2,7 @@
 import ctypes
 import os
 import host_presets as presets
+import isolated_host as isolated
 import hashlib
 import json
 import shutil
@@ -29,9 +30,9 @@ fold_suites = ('content-fold-ux-a','content-fold-ux-b','content-fold-ux-c','cont
 enabled = suite!='content-fold-ux-a' and suite not in ('content-fold-insertion-control','content-fold-native','content-fold-resize-control','content-fold-move-control') and suite in ('export', 'long-png', *fold_suites)
 doc = vault / ({'export': 'Export-Fixture.md', 'long-png': 'Long-PNG.md',
                 **dict.fromkeys(fold_suites, 'Content-Fold.md')}.get(suite, 'NoPlugin.md'))
-launch_args = (['--force-device-scale-factor=1.5'] if ux and (vault/'mode.txt').read_text().strip() in ('dense','image-panel') else []) + (['--force-device-scale-factor=1'] if suite in ('content-fold-image-ui','content-fold-image-write','content-fold-image-ime','content-fold-diagnostic') or (ux and (vault/'mode.txt').read_text().strip()=='visual') else []) + [str(doc)]
+fixture_args = (['--force-device-scale-factor=1.5'] if ux and (vault/'mode.txt').read_text().strip() in ('dense','image-panel') else []) + (['--force-device-scale-factor=1'] if suite in ('content-fold-image-ui','content-fold-image-write','content-fold-image-ime','content-fold-diagnostic') or (ux and (vault/'mode.txt').read_text().strip()=='visual') else []) + [str(doc)]
 if (suite=='content-fold-native' and (vault/'portable.json').is_file()) or (suite=='content-fold-png-guard' and (vault/'external.txt').is_file()):
-    launch_args.insert(0,'--host-resolver-rules=MAP * ~NOTFOUND')
+    fixture_args.insert(0,'--host-resolver-rules=MAP * ~NOTFOUND')
 config = vault / '.typora'
 receipt = config / 'inkchapter-runtime-load.json'
 snapshot = vault / 'observer.json'
@@ -72,7 +73,7 @@ def desktop():
         state=json.loads((other/'windows.json').read_bytes())['open']
         peer=psutil.Process(state['pid'])
         require(peer.create_time()==state['created'] and Path(peer.exe()).samefile(exe) and
-                peer.cmdline()[1:]==[str(other/'Content-Fold.md')] and state['hwnd'] in windows(peer.pid) and
+                peer.cmdline()[1:]==[*isolated.arguments(other), str(other/'Content-Fold.md')] and state['hwnd'] in windows(peer.pid) and
                 state['path']==str(other/'Content-Fold.md') and not (other/'finish.flag').exists(),'peer session')
         group={peer.pid,*(p.pid for p in peer.children(recursive=True))}
         return all(p.pid in group for p in psutil.process_iter(['name']) if p.info['name'].casefold()==exe.name.casefold())
@@ -81,7 +82,7 @@ def desktop():
                    for p in psutil.process_iter(['name']))
 
 
-def cleanup_session(process, owner, born, read_state, source_before):
+def cleanup_session(process, owner, born, read_state, source_before, launch_args):
     """Close only the process launched for this disposable fixture."""
     pid = process.pid
     evidence = {'pid': pid, 'created': born, 'fixture': doc.name, 'mode': 'already-exited'}
@@ -114,89 +115,28 @@ def cleanup_session(process, owner, born, read_state, source_before):
                         diskSha256=hashlib.sha256(disk).hexdigest(),
                         bufferSha256=(state or {}).get('bufferSha256'),
                         normalizedBufferMatchesDisk=(state or {}).get('normalizedBufferMatchesDisk'))
-        if ux or suite.startswith('content-fold-protect') or suite in ('content-fold-copy','content-fold-png-guard','content-fold-reload',
-                'content-fold-image-ui','content-fold-image-write','content-fold-image-ime','content-fold-diagnostic','content-fold-repair'):
-            # Never answer native dialogs. Only retire the unique disposable process after the observation.
-            state=read_state()
-            dialogs=[x for x in windows(pid) if gui.GetWindow(x,4)==h and gui.GetClassName(x)=='#32770']
-            # Move off the fixture controls before enumerating transient tooltip windows.
-            if gui.GetForegroundWindow()==h and gui.IsWindowEnabled(h) and not dialogs:
-                title_point=gui.ClientToScreen(h,(350,16))
-                if gui.GetAncestor(gui.WindowFromPoint(title_point),2)==h:
-                    api.SetCursorPos(title_point);time.sleep(.35)
-            others=[x for x in windows(pid) if x!=h and x not in dialogs and gui.GetClassName(x)!='SoPY_Status' and
-                    gui.GetWindowText(x)!='Developer Tools - typora://app/typemark/window.html']
-            if gui.GetForegroundWindow() not in [h,*dialogs] and not others and same_process():
-                win32com.client.Dispatch('WScript.Shell').AppActivate(pid);time.sleep(.3)
-            require(state and state['path'] in {str(f) for f in owned_docs} and not others and same_process() and
-                    gui.GetForegroundWindow() in [h,*dialogs] and doc.resolve()==doc,'cannot retire unverified fixture')
-            if dialogs or not state['normalizedBufferMatchesDisk'] or '•' in gui.GetWindowText(h):
-                evidence['mode']='isolated-fixture-end-no-dialog-input'
-                owner.terminate()
-            else:
-                evidence['mode']='normal-clean-close'
-                gui.PostMessage(h,c.WM_CLOSE,0,0)
-            process.wait(timeout=10)
-            return
+        evidence['mode'] = 'retained-for-review'
+        others = [x for x in windows(pid) if x != h and gui.GetClassName(x) != 'SoPY_Status']
+        require(state and state['path'] in {str(f) for f in owned_docs} and state['normalizedBufferMatchesDisk']
+                and gui.GetWindowText(h) == Path(state['path']).name+' - Typora' and gui.IsWindowEnabled(h)
+                and not others and same_process(), 'dirty, unverified or blocked fixture retained for review')
         gui.PostMessage(h, c.WM_CLOSE, 0, 0)
-        evidence['mode'] = 'normal-close'
-        deadline = time.monotonic() + 5
-        while process.poll() is None and time.monotonic() < deadline:
-            if not same_process():
-                if process.poll() is not None:
-                    return
-                raise RuntimeError('BLOCKED: test process identity changed while closing')
-            foreground = gui.GetForegroundWindow()
-            if (foreground in windows(pid) and gui.GetWindow(foreground, 4) == h and
-                    gui.GetClassName(foreground) == '#32770'):
-                buttons, captions = [], []
-                def find(child, _):
-                    if not gui.IsWindowVisible(child):
-                        return
-                    caption = gui.GetWindowText(child).replace('&', '').strip()
-                    if gui.GetClassName(child) == 'Static':
-                        captions.append(caption.lower())
-                    if gui.GetClassName(child) == 'Button' and caption.lower() in {
-                            "don't save", 'discard changes', 'discard', '不保存', '放弃更改'}:
-                        buttons.append(child)
-                gui.EnumChildWindows(foreground, find, None)
-                if (len(buttons) == 1 and any('save' in text or '保存' in text for text in captions)
-                        and read_state() and same_process() and foreground == gui.GetForegroundWindow()):
-                    gui.PostMessage(buttons[0], c.BM_CLICK, 0, 0)
-                    evidence['mode'] = 'discard-fixture-changes'
-            time.sleep(.15)
-        if process.poll() is not None:
-            return
-
-        # A dismissed window can leave the renderer flushing files under load.
-        # Wait on our original process handle; this path never kills a process.
-        if not gui.IsWindow(h):
-            try:
-                process.wait(timeout=12)
-                return
-            except subprocess.TimeoutExpired:
-                raise RuntimeError('BLOCKED: closed fixture is still exiting')
-
-        # A minimized last window can survive WM_CLOSE without a save dialog.
-        # Require a recent binding and rule out all other visible document windows.
-        state = read_state()
-        require(same_process() and state and document_windows() == [h],
-                'cannot prove isolated fixture ownership for termination')
-        other = [x for x in windows(pid) if x != h and gui.GetClassName(x) != 'SoPY_Status'
-                 and gui.GetWindowText(x) != 'Developer Tools - typora://app/typemark/window.html']
-        require(not other, 'other windows present; test process retained')
-        evidence['mode'] = 'terminate-verified-fixture'
-        owner.terminate()
-        process.wait(timeout=8)
+        try:
+            process.wait(timeout=12)
+        except subprocess.TimeoutExpired:
+            raise RuntimeError('BLOCKED: fixture still open; check for a native confirmation')
+        evidence['mode'] = 'normal-clean-close'
     finally:
         evidence['processExitCode'] = process.poll()
-        _, remaining = psutil.wait_procs(descendants, timeout=8)
+        exited = process.poll() is not None
+        _, remaining = psutil.wait_procs(descendants, timeout=8 if exited else 0)
         evidence['remainingTyporaChildren'] = [p.pid for p in remaining]
         name = 'cleanup-reopen.json' if (vault/'cleanup.json').exists() else 'cleanup.json'
         if (vault/name).exists():
             name='cleanup-'+str(pid)+'.json'
         (vault/name).write_text(json.dumps(evidence, ensure_ascii=False, indent=2), encoding='utf8')
-        require(not remaining, 'test Typora child processes did not exit')
+        if exited:
+            require(not remaining, 'test Typora child processes did not exit')
 
 
 source_probe = r'''        let proof=null, held=null, previousAuto=null
@@ -2245,6 +2185,11 @@ def verify_reloads():
 
 def session(reopen=False,expected_resources=None,resume_shared=False):
     if not resume_shared: wait(desktop)
+    profile_vault = vault
+    if suite == 'content-fold-window':
+        profile_vault = root/'artifacts'/(vault/'peer-name.txt').read_text().strip()
+    flags = isolated.arguments(profile_vault) if suite == 'content-fold-window' else isolated.initialize(vault)
+    launch_args = [*flags, *fixture_args]
     source_before = doc.read_bytes()
     start = time.time()
     shared=None
@@ -2253,7 +2198,7 @@ def session(reopen=False,expected_resources=None,resume_shared=False):
         require(peer.resolve()==peer and peer.parent==root/'artifacts' and peer.name.startswith('hp-content-fold-peer-'),'peer owner')
         shared=json.loads((peer/'windows.json').read_bytes())['open']
         p=psutil.Process(shared['pid'])
-        require(p.create_time()==shared['created'] and p.cmdline()[1:]==[str(peer/'Content-Fold.md')] and
+        require(p.create_time()==shared['created'] and p.cmdline()[1:]==[*isolated.arguments(peer), str(peer/'Content-Fold.md')] and
                 Path(p.exe()).samefile(exe) and shared['hwnd'] in windows(p.pid),'invalid peer window')
         if resume_shared:
             require((vault/'cleanup.json').is_file() and json.loads((vault/'cleanup.json').read_bytes())['processExitCode']==0,'not forwarded')
@@ -2342,6 +2287,8 @@ def session(reopen=False,expected_resources=None,resume_shared=False):
         else:
             gui.ShowWindow(h,3)
         time.sleep(2)
+        if not shared:
+            isolated.check_startup(owner, exe, launch_args, windows(pid))
         if owned() and current() and gui.GetForegroundWindow()!=h:
             win32com.client.Dispatch('WScript.Shell').AppActivate(gui.GetWindowText(h))
             time.sleep(.6)
@@ -2868,7 +2815,7 @@ def session(reopen=False,expected_resources=None,resume_shared=False):
                     item=vault/'assets'/name
                     require(item.resolve()==item and item.parent==vault/'assets' and hashlib.sha256(item.read_bytes()).hexdigest()==digest,'portable asset mismatch')
                 require(b'https://' not in source_before and b'http://' not in source_before and doc.read_bytes()==source_before,'network dependency')
-                data.update(portable=expected,networkRules=launch_args[:-1],pid=pid,hwnd=h)
+                data.update(portable=expected,networkRules=fixture_args[:-1],pid=pid,hwnd=h)
                 return data
             if b'\r' in source_before and b'\n' not in source_before:
                 require(doc.read_bytes()==source_before,'source changed before native control')
@@ -3917,7 +3864,7 @@ def session(reopen=False,expected_resources=None,resume_shared=False):
                             external.drive!=doc.drive and external.parent.name.startswith('inkchapter-check-') and external.name=='small.png' and
                             external.read_bytes()==(vault/'small.png').read_bytes(),'cross-volume sandbox')
                     cases=['denied','external']
-                    data['networkRules']=launch_args[:-1]
+                    data['networkRules']=fixture_args[:-1]
                 def decide_external(name,accept):
                     prompt=vault/(name+'-consent.json')
                     def locate_prompt():
@@ -5620,12 +5567,12 @@ def session(reopen=False,expected_resources=None,resume_shared=False):
             state=wait(lambda: current(False),5)
             require(owned() and h!=shared['hwnd'] and shared['hwnd'] in windows(pid) and
                     state['path'] in {str(f) for f in owned_docs} and state['normalizedBufferMatchesDisk'] and
-                    gui.GetWindowText(h) in [Path(state['path']).name+suffix for suffix in (' - Typora','\u2022 - Typora')],'shared cleanup identity')
+                    gui.GetWindowText(h) == Path(state['path']).name+' - Typora' and gui.IsWindowEnabled(h),'shared cleanup identity')
             gui.PostMessage(h,c.WM_CLOSE,0,0)
             wait(lambda: not gui.IsWindow(h),10)
             (vault/'shared-cleanup.json').write_text(json.dumps(dict(pid=pid,created=born,hwnd=h,closed=True,peer=shared['hwnd'],path=state['path'])))
         else:
-            cleanup_session(process, owner, born, lambda: current(False), source_before)
+            cleanup_session(process, owner, born, lambda: current(False), source_before, launch_args)
 
 
 if __name__ == '__main__':
@@ -5650,6 +5597,6 @@ if __name__ == '__main__':
             require(set(flags)<={'ic.observer','ranzhi.inkchapter'} and flags.get('ic.observer'),'unexpected plugins')
             flags['ranzhi.inkchapter']=True
             (config/'plugins.json').write_text(json.dumps(flags))
-        if suite=='content-fold-interface':launch_args.insert(0,'--force-device-scale-factor=1')
+        if suite=='content-fold-interface':fixture_args.insert(0,'--force-device-scale-factor=1')
         result['secondSession']=session(True)
     (vault/'host.json').write_text(json.dumps(result,ensure_ascii=False,indent=2), encoding='utf8')

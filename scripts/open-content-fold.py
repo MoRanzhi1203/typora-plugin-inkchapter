@@ -1,4 +1,4 @@
-"""Open one prepared Content-Fold preview on Windows; never answer dialogs or close the editor."""
+"""Open one prepared Content-Fold preview on Windows; only handle verified startup update prompts."""
 import hashlib
 import json
 import os
@@ -17,7 +17,7 @@ import win32api
 import win32event
 import win32gui as gui
 import win32process
-from win32com.shell import shell, shellcon
+from isolated_host import RELEASE_ENV, arguments, dismiss_startup_update, profile
 
 ROOT = Path(__file__).resolve().parents[1]
 EXE = Path(os.environ.get('TYPORA_EXE', shutil.which('Typora.exe') or 'Typora.exe'))
@@ -43,50 +43,6 @@ def inventory(folder):
     return {n: hashlib.sha256(checked(folder/n).read_bytes()).hexdigest().upper() for n in FILES}
 
 
-FRAMEWORK_FILES = ('core.js', 'core.css', 'locales/lang.zh-cn.json', 'locales/lang.en.json', 'locales/lang.de.json')
-RELEASE_ENV = {'PLUGIN_GLOBAL_DIR': '{VAULT}/.typora/no-global-plugins'}
-
-
-def install_framework(source, target):
-    checked(target).mkdir(exist_ok=True)
-    checked(target/'locales').mkdir(exist_ok=True)
-    for item in FRAMEWORK_FILES:
-        src, dst = checked(source/item), checked(target/item)
-        raw = src.read_bytes()
-        if not dst.exists():
-            with dst.open('xb') as stream:
-                stream.write(raw)
-        require(raw == dst.read_bytes(), '隔离框架版本不符，请新建预览库。')
-    require({f.relative_to(target).as_posix() for f in target.rglob('*') if not f.is_dir()} == set(FRAMEWORK_FILES),
-            '框架目录存在额外资源。')
-
-
-def profile(vault):
-    # Electron data is separate from the account's home. Install only the framework bootstrap.
-    data = checked(vault.parent / ('profile-' + vault.name))
-    plugins = checked(data/'plugins')
-    source = Path(shell.SHGetFolderPath(0, shellcon.CSIDL_APPDATA, None, 0))/'Typora/plugins'
-    source = source.resolve(strict=True)
-    require(source == (Path.home()/'.typora/community-plugins').resolve() or
-            source == Path(shell.SHGetFolderPath(0, shellcon.CSIDL_APPDATA, None, 0))/'Typora/plugins',
-            '社区引导目录与预期不符，请核对框架安装位置。')
-    bootstrap = checked(source/'loader.js').read_bytes()
-    version = load(source/'loader.json')['coreVersion']
-    require(re.fullmatch(r'\d+\.\d+\.\d+', version), '框架版本不合法。')
-    release = load(vault/'.typora/env.json') == RELEASE_ENV
-    plugins.mkdir(parents=True, exist_ok=True)
-    if release:
-        install_framework(checked(source/version), checked(plugins/version))
-    require({p.name for p in plugins.iterdir()} <= ({'loader.js', 'loader.json', version} if release else {'loader.js', 'loader.json'}), '预览配置有额外插件，请使用独立目录。')
-    for name, content in [('loader.js', bootstrap), ('loader.json', json.dumps(dict(coreVersion=version, debug=False)).encode())]:
-        target = checked(plugins/name)
-        if not target.exists():
-            with target.open('xb') as out:
-                out.write(content)
-        require(target.read_bytes() == content, '隔离引导器版本不符，请新建预览目录。')
-    return data
-
-
 def matching_process(doc):
     matches = []
     for p in psutil.process_iter(['name']):
@@ -105,7 +61,7 @@ def matching_process(doc):
     return matches[0] if matches else None
 
 
-def inspect_window(pid, doc):
+def inspect_window(pid, doc, startup=None):
     editors, dialogs = [], []
     def visit(hwnd, _):
         if not gui.IsWindowVisible(hwnd):
@@ -114,7 +70,9 @@ def inspect_window(pid, doc):
         if owner != pid:
             return
         title, kind = gui.GetWindowText(hwnd), gui.GetClassName(hwnd)
-        if kind == '#32770' or title == 'Error':
+        if startup and kind == 'Chrome_WidgetWin_1' and title in ('更新', 'Update'):
+            dialogs.append(hwnd)
+        elif kind == '#32770' or title == 'Error':
             numbers = []
             def text(child, _):
                 value = gui.GetWindowText(child).strip()
@@ -125,7 +83,11 @@ def inspect_window(pid, doc):
         elif kind == 'Chrome_WidgetWin_1' and title in (doc.name+' - Typora', doc.name+'• - Typora'):
             editors.append(hwnd)
     gui.EnumWindows(visit, None)
-    require(not dialogs, 'Typora 出现原生对话框：' + '; '.join(dialogs) + '。请保留现场核查，不将数字直接解释为系统错误。')
+    if len(dialogs) == 1 and isinstance(dialogs[0], int):
+        if dismiss_startup_update(startup, EXE, [*arguments(doc.parent), str(doc)], dialogs[0]):
+            return None
+        raise RuntimeError('无法确认更新控件，请保留现场核查。')
+    require(not dialogs, 'Typora 出现原生对话框：' + '; '.join(map(str, dialogs)) + '。请保留现场核查，不将数字直接解释为系统错误。')
     require(len(editors) <= 1, '检测到重复文档窗口，请核对已有窗口。')
     return editors[0] if editors else None
 
@@ -163,7 +125,9 @@ def host_version():
 
 
 def start_host(doc, data, log, extra=()):
-    args = ['--user-data-dir='+str(data), *extra, str(doc)]
+    args = [*arguments(doc.parent), *extra, str(doc)]
+    require(args[0] == '--user-data-dir='+str(data), '隔离目录不符')
+    presets.startup_profile(data)
     env = presets.host_env(args)
     with log.with_suffix('.out').open('xb') as out, log.with_suffix('.err').open('xb') as err:
         return subprocess.Popen([str(EXE), *args], cwd=ROOT, env=env,
@@ -212,6 +176,17 @@ def check_settings(vault, name, evidence=None):
                            actual=(evidence or {}).get('checks'))
 
 
+def check_after_load(vault, name, deadline, evidence=None):
+    # Plugin settings may be mid-flush even after the window receipt is complete.
+    while True:
+        try:
+            return check_settings(vault, name, evidence)
+        except (FileNotFoundError, json.JSONDecodeError):
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(.1)
+
+
 def full_preview(seed, digest, image):
     # Test actual rendering with a disposable twin. Never copy its observer, caches or edited profile.
     global stage
@@ -226,6 +201,7 @@ def full_preview(seed, digest, image):
     (observer/'main.js').write_text(js.replace('__DOCUMENT__', json.dumps(str(doc))), encoding='utf8')
     (cfg/'plugins.json').write_text(json.dumps({PLUGIN: True, 'ic.preview-check': True}), encoding='utf8')
     stage = '检查独立校准窗口'
+    startup_hash = hashlib.sha256(checked(profile(vault)/'profile.data').read_bytes()).hexdigest()
     proc, hwnd, child = preview(vault, calibration=True)
     proof = Path(str(doc)+'.checks.json')
     deadline = time.monotonic()+15
@@ -234,8 +210,9 @@ def full_preview(seed, digest, image):
         time.sleep(.2)
     require(proof.is_file(), '未取得实际渲染回执，请检查行内数学及框架。')
     evidence = load(proof)
-    result = check_settings(vault, presets.FULL, evidence)
-    result.update(pid=proc.pid, born=proc.create_time(), seedSha256=digest, source='isolated-calibration')
+    result = check_after_load(vault, presets.FULL, deadline, evidence)
+    result.update(pid=proc.pid, born=proc.create_time(), seedSha256=digest,
+                  startupSha256=startup_hash, source='isolated-calibration')
     save_receipt(vault/'effective.json', result)
     require(child and proc.is_running() and inspect_window(proc.pid, doc) == hwnd and gui.IsWindowEnabled(hwnd)
             and gui.GetWindowText(hwnd) == doc.name+' - Typora' and evidence.get('clean') is True
@@ -295,7 +272,7 @@ def preview(vault, calibration=False, twin=None):
         stage = '准备独立 Electron 目录和社区引导器'
         data = profile(vault)
         if twin:
-            require(hashlib.sha256(checked(data/'profile.data').read_bytes()).hexdigest() == twin['seedSha256'],
+            require(hashlib.sha256(checked(data/'profile.data').read_bytes()).hexdigest() == twin['startupSha256'],
                     '行内数学偏好已改变。')
         log = data / f'launch-{time.time_ns()}'
         stage = '创建 Typora 进程'
@@ -303,7 +280,7 @@ def preview(vault, calibration=False, twin=None):
         proc = psutil.Process(child.pid)
     started = proc.create_time()
     if calibration or twin:
-        require(Path(proc.exe()).samefile(EXE) and proc.cmdline()[1:] == ['--user-data-dir='+str(data),str(doc)],
+        require(Path(proc.exe()).samefile(EXE) and proc.cmdline()[1:] == [*arguments(vault),str(doc)],
                 '预览命令或进程身份不符。')
     deadline = time.monotonic()+20
     while time.monotonic() < deadline:
@@ -311,13 +288,13 @@ def preview(vault, calibration=False, twin=None):
         if child and child.poll() is not None:
             raise RuntimeError(f'Typora 提前退出，退出码={child.returncode}。请检查单实例转交及启动日志。')
         require(proc.is_running(), '目标进程已退出，请检查宿主日志。')
-        hwnd = inspect_window(proc.pid, doc)
+        hwnd = inspect_window(proc.pid, doc, proc if child else None)
         if hwnd and gui.IsWindowEnabled(hwnd):
             stage = '核对墨章加载与当前文档回执'
             if verify(doc, expected, started, marker.group(1)):
                 if calibration:
                     return proc, hwnd, child
-                post = check_settings(vault, name)
+                post = check_after_load(vault, name, deadline)
                 post.update(pid=proc.pid, born=started, hwnd=hwnd, loaded=True, manualVisualCheck='pending')
                 if twin:
                     require(not post['differences'], '加载后配置出现差异，请保留窗口核查。')

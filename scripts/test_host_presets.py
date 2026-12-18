@@ -1,7 +1,11 @@
 """Negative cases for isolated host setup; no editor or real profile needed."""
+import hashlib
 import json
+import tempfile
 from pathlib import Path
 import unittest
+import sys
+from unittest.mock import patch
 
 import host_presets as hp
 
@@ -54,6 +58,41 @@ class PresetTest(unittest.TestCase):
     def test_reject_official_preferences(self):
         with self.assertRaises(ValueError):
             hp.consented_seed(Path('Typora/profile.data'), Path('other'), 'x')
+
+    def test_native_seed_only_preserves_math_and_no_rewrite(self):
+        root = Path(__file__).resolve().parents[1]/'artifacts'
+        root.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=root, prefix='profile-inkchapter-preview-') as src, \
+                tempfile.TemporaryDirectory(dir=root, prefix='profile-inkchapter-preview-') as dest:
+            seed = Path(src)/'profile.data'
+            data = Path(dest)
+            raw = json.dumps(dict(enableAutoUpdate=True, skipUpdate='other', cancelUpdate='today',
+                                  enable_inline_math=True, uuid='not-for-copy')).encode().hex().encode()
+            seed.write_bytes(raw)
+            hp.consented_seed(seed, data, hashlib.sha256(raw).hexdigest())
+            file = data/'profile.data'
+            self.assertEqual(hp.native_preferences(file.read_bytes()), dict(enableAutoUpdate=False, enable_inline_math=True))
+            self.assertFalse(hp.startup_profile(data))
+            self.assertTrue(hp.startup_profile(Path(src)))
+            self.assertEqual(hp.native_preferences(seed.read_bytes())['uuid'], 'not-for-copy')
+            file.write_bytes(b'invalid')
+            with self.assertRaises(ValueError): hp.startup_profile(data)
+            self.assertEqual(file.read_bytes(), b'invalid')
+        with self.assertRaises(ValueError): hp.startup_profile(root.parent)
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows host')
+    def test_other_windows_never_receive_input(self):
+        import isolated_host as host
+        with patch.object(host.gui, 'GetWindowText', side_effect=['保存', '外部文件修改', '冲突', '导出失败', 'Error', 'HU.md - Typora']), \
+             patch.object(host, 'dismiss_startup_update') as dismiss:
+            host.check_startup(None, None, [], range(6))
+            dismiss.assert_not_called()
+        # Matching words and even a matching filename are insufficient for UIA input.
+        suffix = '?curVersion=1.6.7&newVersion=1.14.18'
+        for page in ['typora://app/typemark/window.html', 'typora://app/typemark/export.html',
+                     'https://app/typemark/updater/updater.html', 'typora://other/typemark/updater/updater.html']:
+            self.assertFalse(host.updater_url(page + suffix))
+        self.assertTrue(host.updater_url('typora://app/typemark/updater/updater.html'+suffix))
 
     def test_launch_environment(self):
         for flag in ('--inspect-brk','--inspect=0','--remote-debugging-pipe','--REMOTE-DEBUGGING-PORT=1234'):

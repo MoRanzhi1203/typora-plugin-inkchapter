@@ -25,7 +25,7 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import { spawn, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { resolveTyporaExe, typoraEnv } from './open-test-vault.mjs'
+import { isolatedArgs, resolveTyporaExe, typoraEnv } from './open-test-vault.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const OUT = path.join(ROOT, 'artifacts', 'verify-compatibility')
@@ -205,8 +205,7 @@ function runDesktop(suite, dir) {
 async function suiteNoPlugin(opts) {
   fs.mkdirSync(OUT, { recursive: true })
   const dir = fs.mkdtempSync(path.join(ROOT, 'artifacts', 'hp-no-plugin-'))
-  const profile = path.join(dir, 'profile')
-  fs.mkdirSync(profile, { recursive: true })
+  const profile = path.join(ROOT, 'artifacts', 'profile-' + path.basename(dir))
   const doc = buildFixture(dir, 'NoPlugin.md', '# 无插件验收\n\n## 1. 仅源码编号\n\n原始正文。\n')
   fs.writeFileSync(path.join(dir, 'icon.png'), ICON_PNG)
 
@@ -224,7 +223,7 @@ async function suiteNoPlugin(opts) {
 
 async function suiteIme(opts) {
   fs.mkdirSync(OUT, { recursive: true })
-  const dir = fs.mkdtempSync(path.join(OUT, 'ime-'))
+  const dir = fs.mkdtempSync(path.join(ROOT, 'artifacts', 'hp-ime-'))
   const doc = buildFixture(dir, 'IME.md', '# 中文输入验收\n\n## 测试标题\n\n正文。\n')
 
   if (opts.dryRun) {
@@ -233,15 +232,19 @@ async function suiteIme(opts) {
   }
 
   requireIsolatedHost()
-  const child = spawn(EXE, [doc], { detached: true, stdio: 'ignore', env: typoraEnv() })
+  const flags = isolatedArgs(dir)
+  const child = spawn(EXE, [...flags, doc], { detached: true, stdio: 'ignore', env: typoraEnv() })
   child.unref()
   // Never send keys by title: another window can have the same basename.
   const check = spawnSync('python', ['-B', '-c', String.raw`
 import sys,time,psutil,win32gui as gui,win32process as wp,win32api as api,win32com.client as com
 from pathlib import Path
 owner = psutil.Process(int(sys.argv[1]))
-if not Path(owner.exe()).samefile(sys.argv[2]) or owner.cmdline()[1:] != [sys.argv[3]]: raise RuntimeError('unexpected IME host')
+if not Path(owner.exe()).samefile(sys.argv[2]) or owner.cmdline()[1:] != sys.argv[3:]: raise RuntimeError('unexpected IME host')
 time.sleep(16)
+sys.path.insert(0, str(Path.cwd()/'scripts'))
+import isolated_host
+isolated_host.check_startup(owner, Path(sys.argv[2]), sys.argv[3:])
 com.Dispatch('WScript.Shell').AppActivate(owner.pid)
 time.sleep(.8)
 h = gui.GetForegroundWindow()
@@ -254,7 +257,7 @@ for keys,delay in [([17,36],.3),([40],.3),([35],.3)]+[([ord(k)],.08) for k in 'S
     for key in keys: api.keybd_event(key,0,0,0)
     for key in reversed(keys): api.keybd_event(key,0,2,0)
     time.sleep(delay)
-`, String(child.pid), EXE, doc], { windowsHide: true, encoding: 'utf8', timeout: 35000 })
+`, String(child.pid), EXE, ...flags, doc], { cwd: ROOT, windowsHide: true, encoding: 'utf8', timeout: 35000 })
   if (check.status !== 0) throw new Error('IME: could not verify the isolated input window. ' + (check.stderr ?? check.error))
   const after = fs.readFileSync(doc, 'utf8')
   const headingLines = after.split(/\r?\n/).filter(line => line.startsWith('## '))

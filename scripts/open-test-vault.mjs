@@ -64,6 +64,17 @@ export async function resolveTyporaExe() {
   return 'Typora'
 }
 
+export function isolatedArgs(vaultDir) {
+  const result = child_process.execFileSync('python', ['-B', '-X', 'utf8', path.join(ROOT, 'scripts', 'isolated_host.py'), vaultDir],
+    { cwd: ROOT, encoding: 'utf8', windowsHide: true })
+  return JSON.parse(result)
+}
+
+export async function reopenTestDocument(vaultDir, docPath) {
+  const exe = await resolveTyporaExe()
+  child_process.spawn(exe, [...isolatedArgs(vaultDir), docPath], { detached: true, stdio: 'ignore', env: typoraEnv() }).unref()
+}
+
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 async function readReceipt() {
@@ -87,26 +98,29 @@ export async function openTestVault(options = {}) {
   const log = options.log ?? ((message) => console.log(message))
 
   const exe = await resolveTyporaExe()
-  const running = isTyporaRunning()
+  const flags = isolatedArgs(vaultDir)
   const before = await readReceipt()
 
   log(`[open] typora: ${exe}`)
   log(`[open] vault:  ${vaultDir}`)
-  child_process.spawn(exe, [vaultDir], { detached: true, stdio: 'ignore', env: typoraEnv() }).unref()
+  const child = child_process.spawn(exe, [...flags, vaultDir], { detached: true, stdio: 'ignore', env: typoraEnv() })
+  child.unref()
 
-  // A vault receipt that is already fresh needs no waiting: re-mounting the
-  // same folder into a running instance keeps the plugin loaded.
-  let loaded = running && before?.loadSource === 'vault'
-  if (!loaded) {
-    const deadline = Date.now() + timeoutMs
-    while (Date.now() < deadline) {
-      await sleep(500)
-      const now = await readReceipt()
-      if (now && now.loadSource === 'vault' && (!before || now.mtimeMs > before.mtimeMs)) {
-        loaded = true
-        break
-      }
+  // Only the newly launched process is eligible for a startup dismissal.
+  let loaded = false
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    await sleep(500)
+    if (child.exitCode === 0 && before?.loadSource === 'vault') { loaded = true; break }
+    const now = await readReceipt()
+    if (now && now.loadSource === 'vault' && (!before || now.mtimeMs > before.mtimeMs)) {
+      loaded = true
+      break
     }
+  }
+  if (child.pid && child.exitCode === null) {
+    child_process.execFileSync('python', ['-B', '-X', 'utf8', path.join(ROOT, 'scripts', 'isolated_host.py'),
+      '--check-startup', String(child.pid), exe, ...flags, vaultDir], { cwd: ROOT, windowsHide: true })
   }
   if (!loaded) {
     log('[open] WARN: vault runtime receipt did not refresh; opening the document anyway.')
@@ -115,7 +129,7 @@ export async function openTestVault(options = {}) {
   }
 
   log(`[open] document: ${docPath}`)
-  child_process.spawn(exe, [docPath], { detached: true, stdio: 'ignore', env: typoraEnv() }).unref()
+  child_process.spawn(exe, [...flags, docPath], { detached: true, stdio: 'ignore', env: typoraEnv() }).unref()
   return loaded
 }
 
