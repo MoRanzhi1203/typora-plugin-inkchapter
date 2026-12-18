@@ -255,7 +255,7 @@ PNG 长图拼接按顺序解码单片、经一个 zlib 流输出多个 IDAT，�
 - `HeadingNumberingSettings.headingNumberingVisible`：控制正文、大纲和正文目录中的墨章编号投影；关闭只清理投影并保留源码与维护策略。
 - `ui.bodyTocVisible`：只控制正文目录节点显示，不改变标题编号或侧边大纲。
 
-显示开关不创建第二套编号引擎，也不接管 Typora 原生保存、折叠或目录状态。大纲工具菜单及全局命令分别调用维护切换和显示切换入口。配置迁移对缺失的 `headingNumberingVisible` 使用 `true`，文档覆盖可独立修改该字段。
+显示开关不创建第二套编号引擎，也不接管 Typora 原生保存、折叠或目录状态。大纲工具菜单和全局命令分别调用维护、显示入口，共用 changeHeadingSwitch。两者仅为当前文档建立覆盖，文档键为空、与有效上下文不符或编辑器绑定冲突时停止；设置页显式全局配置仍独立。作用域保存负责一次刷新，命令不再重复刷新。配置迁移对缺失的 `headingNumberingVisible` 使用 `true`，文档覆盖可独立修改该字段。
 
 ## 9. 相关文档
 

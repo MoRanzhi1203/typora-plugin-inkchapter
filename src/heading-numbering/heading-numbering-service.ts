@@ -2101,7 +2101,7 @@ export class HeadingNumberingService {
     // Outline toolbar controller
     const toolbarCallbacks: OutlineToolbarCallbacks = {
       isNumberingEnabled: () => this.s.enabled,
-      toggleNumbering: () => this.toggleNumberingFromToolbar(),
+      toggleNumbering: () => this.toggle(),
       isNumberingVisible: () => this.isHeadingNumberingVisible(),
       toggleNumberingVisibility: () => this.toggleHeadingNumberingVisible(),
       // Phase 7R.3.11.8B.7 — the menu reads EFFECTIVE mode, never a legacy flag.
@@ -3653,102 +3653,38 @@ export class HeadingNumberingService {
     }
   }
 
-  toggle(): void {
-    const s = this.s
-    s.enabled = !s.enabled
-    this.saveHeadingNumberingScoped(this.docContext.source, this.getDocumentKey(), s)
-
-    if (s.enabled) {
-      this.lastSnapshot = null
-      this.renderedStates = null
-      this.requestRefresh('toggle')
-    } else {
-      this.adapter.clearNumbering()
-      this.outlineController.clearOutlineNumbering()
-    }
-    this.outlineToolbar.updateAllButtonStates()
+  /** Both the command palette and outline act on the bound document. A late
+   * action during a tab switch must never become a write to global defaults. */
+  private changeHeadingSwitch(key: 'enabled' | 'headingNumberingVisible', value: boolean): void {
+    const documentKey = this.getDocumentKey()
+    if (!documentKey || documentKey !== this.docContext.documentKey || this.ctx.getDocumentBinding?.().mismatch) return
+    if ((this.s[key] !== false) === value) return
+    // saveHeadingNumberingScoped invalidates the snapshot, updates the toolbar
+    // and flushes the effective frame once. Do not clear its new projections.
+    this.saveHeadingNumberingScoped('document', documentKey, { ...this.s, [key]: value })
     this.notifySettingsListeners()
-    logger.info(`标题编号已${s.enabled ? '开启' : '关闭'}`)
   }
 
-  /**
-   * R197–R208 — acceptance-only document-scope switch. It writes a DOCUMENT
-   * override (never the global one) and the caller restores inherit afterwards,
-   * so a test can never leave the user's global numbering disabled.
-   */
-  /** Whether heading-number decorations are currently visible in the UI. */
+  toggle(): void {
+    this.changeHeadingSwitch('enabled', !this.s.enabled)
+  }
+
   isHeadingNumberingVisible(): boolean {
     return this.s.headingNumberingVisible !== false
   }
 
-  /**
-   * Toggle presentation only. This never changes Markdown source or the
-   * source-maintenance setting.
-   */
   setHeadingNumberingVisible(visible: boolean): void {
-    if (this.isHeadingNumberingVisible() === visible) return
-    const next = { ...this.s, headingNumberingVisible: visible }
-    this.saveHeadingNumberingScoped(this.docContext.source, this.getDocumentKey(), next)
-    this.lastSnapshot = null
-    this.renderedStates = null
-    this.renderedProjections = null
-    this.renderedGaps = null
-    if (!visible) {
-      this.adapter.clearSourceNumberMasks()
-      this.adapter.clearNumbering()
-      this.outlineController.clearOutlineNumbering()
-      this.publishEffectiveHeadingLabels([])
-    } else {
-      this.flushRefresh()
-    }
-    this.outlineToolbar.updateAllButtonStates()
-    this.notifySettingsListeners()
+    this.changeHeadingSwitch('headingNumberingVisible', visible)
   }
 
-  /** Toggle heading-number presentation without affecting source maintenance. */
   toggleHeadingNumberingVisible(): void {
     this.setHeadingNumberingVisible(!this.isHeadingNumberingVisible())
   }
 
+  /** R197–R208 — an explicit fixture key may arrive after the tab has changed. */
   setDocumentNumberingEnabledForAcceptance(enabled: boolean, explicitDocumentKey?: string): void {
-    const docKey = explicitDocumentKey ?? this.getDocumentKey()
-    if (!docKey) return
-    const next = { ...this.s, enabled }
-    this.saveHeadingNumberingScoped('document', docKey, next)
-    if (enabled) {
-      this.lastSnapshot = null
-      this.renderedStates = null
-      this.requestRefresh('toggle')
-    } else {
-      this.adapter.clearNumbering()
-      this.outlineController.clearOutlineNumbering()
-    }
-    this.outlineToolbar.updateAllButtonStates()
-    this.notifySettingsListeners()
-  }
-
-  /** Toggle numbering from outline toolbar — always document scope. */
-  private toggleNumberingFromToolbar(): void {
-    const s = this.s
-    s.enabled = !s.enabled
-    // Always save to current document (not global)
-    const docKey = this.getDocumentKey()
-    if (docKey) {
-      this.saveHeadingNumberingScoped('document', docKey, { ...s })
-    } else {
-      this.saveHeadingNumberingScoped(this.docContext.source, this.getDocumentKey(), s)
-    }
-
-    if (s.enabled) {
-      this.lastSnapshot = null
-      this.renderedStates = null
-      this.flushRefresh()
-    } else {
-      this.adapter.clearNumbering()
-      this.outlineController.clearOutlineNumbering()
-    }
-    this.outlineToolbar.updateAllButtonStates()
-    this.notifySettingsListeners()
+    if (explicitDocumentKey && explicitDocumentKey !== this.getDocumentKey()) return
+    this.changeHeadingSwitch('enabled', enabled)
   }
 
   /** Toggle heading structure mode from outline toolbar — always document scope. */
