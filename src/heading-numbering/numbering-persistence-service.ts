@@ -56,6 +56,8 @@ const sourceDigest = (text: string) => createHash('sha256').update(text, 'utf16l
 export const NUMBERING_PERSISTENCE_SETTINGS_KEY = 'numberingPersistence'
 
 export interface NumberingPersistenceDeps {
+  /** A handoff invalidates even timers which fire after control has returned. */
+  automaticWriteRevision?: () => number | null
   settings: PluginSettings<InkChapterSettings>
   getDocumentKey: () => string | null
   getMarkdown: () => string | null
@@ -1088,6 +1090,9 @@ export class NumberingPersistenceService {
 
   private scheduleAutoSync(force = false): void {
     if (this.writing) return
+    const revision = this.deps.automaticWriteRevision?.()
+    const blocked = () => revision === null || revision !== this.deps.automaticWriteRevision?.()
+    if (blocked()) { this.cancelEdit(); this.pendingStructure = false; return }
     if (this.live) {
       if (!this.deps.getHeadingSettings().enabled || (typeof document !== 'undefined' && document.body.classList.contains('typora-sourceview-on'))) return
       this.pendingStructure ||= force
@@ -1095,6 +1100,7 @@ export class NumberingPersistenceService {
       const current = this.captureSession()
       this.autoTimer = setTimeout(() => {
         this.autoTimer = null
+        if (blocked()) { this.pendingStructure = false; return }
         if (!current() || !this.deps.getHeadingSettings().enabled || (typeof document !== 'undefined' && document.body.classList.contains('typora-sourceview-on'))) return
         const markdown = this.deps.getMarkdown()
         if (markdown == null) return
@@ -1127,7 +1133,7 @@ export class NumberingPersistenceService {
     const current = this.captureSession()
     this.autoTimer = setTimeout(() => {
       this.autoTimer = null
-      if (current()) this.handleAutoEdit()
+      if (current() && !blocked()) this.handleAutoEdit()
     }, AUTO_SYNC_DEBOUNCE_MS)
   }
 

@@ -2296,6 +2296,7 @@ export default class extends Plugin<InkChapterSettings> {
       ? null : resolveActiveDocumentPath(this.app.workspace.activeFile)
     try {
       const persistence = new NumberingPersistenceService({
+        automaticWriteRevision: () => this.source.automaticWriteRevision,
         settings: this.settings,
         history: () => {
           const undo = (editor as unknown as TyporaUndoApi).undo

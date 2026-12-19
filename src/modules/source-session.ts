@@ -75,9 +75,12 @@ export class SourceSession {
     this.saveObservation++
   }
   private editBarrier?: () => void
+  private handoffRevision = 0
+  get automaticWriteRevision() { return this.delegated ? null : this.handoffRevision }
   get delegated() { return !!this.editBarrier }
   holdEditor(reclaim: () => void) {
     if (this.delegated || this.disposed || this.composing || this.userLocked()) throw Error('SOURCE_WRITE_DENIED')
+    this.handoffRevision++
     this.editBarrier = reclaim
     return () => { if (this.editBarrier === reclaim) this.editBarrier = undefined }
   }

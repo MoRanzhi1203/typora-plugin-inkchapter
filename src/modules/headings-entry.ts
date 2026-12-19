@@ -75,7 +75,7 @@ export const activate: PackageFeature = (host, scope) => {
     session.commit(markdown, 'numbering', session.lease())
   }
   const persistence: NumberingPersistenceService = new NumberingPersistenceService({
-    settings, getDocumentKey: key,
+    settings, getDocumentKey: key, automaticWriteRevision: () => session.automaticWriteRevision,
     getMarkdown: () => current() ? editor.getMarkdown() : null,
     getActiveFilePath: () => boundDocument() ? session.binding().editorPath : null,
     getHeadingSettings: () => effective().config,

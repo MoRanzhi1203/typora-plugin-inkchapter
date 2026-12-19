@@ -40,7 +40,7 @@ interface Harness {
 
 function createHarness(
   initial: string,
-  options: { documentStyle?: boolean; heading?: Partial<HeadingNumberingSettings>; failWrite?: boolean; onWritten?: () => void; history?: { index: number; commandStack: object[]; generation: number } } = {},
+  options: { automaticWriteRevision?: () => number | null; documentStyle?: boolean; heading?: Partial<HeadingNumberingSettings>; failWrite?: boolean; onWritten?: () => void; history?: { index: number; commandStack: object[]; generation: number } } = {},
 ): Harness {
   const store: Record<string, unknown> = {
     numberingPersistence: createDefaultNumberingPersistenceConfig(),
@@ -63,6 +63,7 @@ function createHarness(
 
   const deps: NumberingPersistenceDeps = {
     settings,
+    automaticWriteRevision: options.automaticWriteRevision,
     getDocumentKey: () => documentKey,
     history: () => options.history,
     getMarkdown: () => markdown,
@@ -450,6 +451,27 @@ describe('R08 — number persistence runtime service', () => {
     expect(harness.exported[0].fileName).toBe('doc.numbered.md')
     expect(harness.exported[0].content).toContain('## 1. 研究背景')
     expect(harness.markdown()).toBe(original)
+  })
+
+  it('drops pending and delegated numbering even when control returns before the debounce expires', () => {
+    let revision: number | null = 1
+    const heading = headingSettings()
+    const h = createHarness('# Book\n## First', { heading, automaticWriteRevision: () => revision })
+    h.service.bindEditor()
+    revision = 2 // a complete handoff occurred during the timer
+    vi.advanceTimersByTime(1200)
+    expect(h.writes).toEqual([])
+    revision = null
+    heading.numberingStart = 'h1'
+    h.service.refreshEditor()
+    h.fireEdit()
+    revision = 3
+    vi.advanceTimersByTime(1200)
+    expect(h.writes).toEqual([])
+    h.setMarkdown(h.markdown() + '\n## Second'); h.fireEdit()
+    vi.advanceTimersByTime(1200)
+    expect(h.writes).toHaveLength(1)
+    expect(h.markdown()).toContain('Second')
   })
 
   it('binds an unnumbered draft once, without overriding legacy opt-outs or an abandoned session', () => {
