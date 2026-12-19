@@ -3646,6 +3646,11 @@ export class HeadingNumberingService {
     this.flushRefresh()
   }
 
+  setOutlineFold(key: string, root: HTMLElement, folded: boolean) {
+    if (this.getDocumentKey() !== key) return
+    return this.outlineToolbar.setFolded(key,root,folded)
+  }
+
   currentOutlineFrame() {
     return this.outlineController.currentFrame(this.getDocumentKey(),this.adapter.collectHeadingBindings())
   }

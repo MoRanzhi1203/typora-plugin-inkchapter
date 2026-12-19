@@ -253,7 +253,7 @@ export class DocumentGrant {
       const access = current ? (action: Parameters<Access>[0]) => current() && this.allowView(action) : this.allow
       const result = registry.invoke(args.capabilityId!,args.schemaVersion!,args.generation!,args.input!,access,
         validatedImage ? { markdown: lease.markdown, sections: [], validatedImage } :
-        args.capabilityId === 'section.locate' && current ? { markdown:lease.markdown,sections:this.nodes ?? [] } :
+        (args.capabilityId === 'section.locate' || args.capabilityId === 'section.fold') && current ? { markdown:lease.markdown,sections:this.nodes ?? [] } :
         args.capabilityId === 'image.search' ? { markdown: lease.markdown, sections: [], imageFacts: () => this.port.services!.inspect(lease) } :
         args.capabilityId === 'diagnostic.locate' && current ? { markdown:lease.markdown,sections:[],diagnosticIndex:(handle,snapshot) => {
           if (!current()) return fail('EDIT_OWNERSHIP_REQUIRED')

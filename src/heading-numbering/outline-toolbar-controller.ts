@@ -641,36 +641,34 @@ export class OutlineToolbarController {
   // ── Collapse / Expand (CSS-based depth filter) ────
 
   private executeCollapseExpand(): void {
-    const root = document.querySelector('#outline-content') as HTMLElement | null
+    const root = document.getElementById('outline-content')
     if (!root) return
-
-    const headings = this.callbacks.getHeadings?.() ?? []
-    const targetDepth = outlineFoldDepth(headings)
-    const state: CollapseState = {
-      collapseDepth: this.folded.get(this.currentDocKey)?.collapseDepth ?? null,
-      clickCount: ++this.clickCount, lastCommand: 'collapse-expand',
-    }
-
-    if (state.collapseDepth !== null) {
-      this.removeCollapseFilter()
-      state.collapseDepth = null
-      this.folded.delete(this.currentDocKey)
-    } else {
-      // Use resolved structure: strict→root H2, loose→root H1
-      mapOutlineLevels(root, headings)
-      this.applyCollapseFilter(root, targetDepth)
-      state.collapseDepth = targetDepth
-      this.folded.set(this.currentDocKey, state)
-    }
-
-    if (isRuntimeAuditConsoleRequested() || isRuntimeAuditSinkRequested()) {
-      this.writeRuntimeEvidence(state, targetDepth, root, countVisibleByLevel(root))
-    }
+    this.setFolded(this.currentDocKey,root,!this.folded.has(this.currentDocKey))
     this.closeMenu('action')
   }
 
+  /** Shared with the menu. Explicit state avoids toggling again when a request is repeated. */
+  setFolded(key: string, root: HTMLElement, folded: boolean) {
+    if (this.disposed || key !== this.currentDocKey || root !== document.getElementById('outline-content')) return
+    const headings = this.callbacks.getHeadings?.() ?? [], targetDepth = outlineFoldDepth(headings)
+    const state: CollapseState = { collapseDepth:folded ? targetDepth : null,clickCount:++this.clickCount,lastCommand:'collapse-expand' }
+    if (folded) {
+      mapOutlineLevels(root,headings)
+      this.applyCollapseFilter(root,targetDepth)
+      this.folded.set(key,state)
+    } else {
+      this.removeCollapseFilter()
+      this.folded.delete(key)
+    }
+    if (isRuntimeAuditConsoleRequested() || isRuntimeAuditSinkRequested()) {
+      this.writeRuntimeEvidence(state,targetDepth,root,countVisibleByLevel(root))
+    }
+    return this.folded.get(key)?.collapseDepth ?? 0
+  }
+
   private applyCollapseFilter(root: HTMLElement, depth: number): void {
-    if (root.dataset.inkchapterCollapseDepth === String(depth)) return
+    if (root.dataset.inkchapterCollapseDepth === String(depth) && root.classList.contains('inkchapter-collapse-to-h' + depth) &&
+        !root.classList.contains('inkchapter-collapse-to-h' + (depth === 1 ? 2 : 1))) return
     root.classList.remove('inkchapter-collapse-to-h1', 'inkchapter-collapse-to-h2')
     root.classList.add(depth === 1 ? 'inkchapter-collapse-to-h1' : 'inkchapter-collapse-to-h2')
     root.setAttribute('data-inkchapter-collapse-depth', String(depth))

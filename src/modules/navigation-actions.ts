@@ -1,6 +1,6 @@
 import { CapabilityError, type ActionSource, type Binding, type Input } from '../core/capability-registry'
 import { object, type Shape } from '../core/contract-schema'
-import { isBodyHeading, nativeHeadingText } from '../infrastructure/native-heading-text'
+import { isBodyHeading, matchesNativeHeading, nativeHeadingText } from '../infrastructure/native-heading-text'
 import { parseMarkdownHeadings } from '../infrastructure/markdown-headings'
 import { rotateSections } from '../infrastructure/section-rotation'
 import { sourceBlocks } from '../infrastructure/markdown-source-blocks'
@@ -98,6 +98,69 @@ function sectionPatch(kind: string, input: Input, { markdown, sections }: Action
   return verify(span.start, span.end, rotateSections(markdown,span))
 }
 
+function sectionView(ready: () => boolean,input: Input,source?: ActionSource) {
+  if (!source) return invalid()
+  const sections = source.sections, index = sections.findIndex(h => h.sectionId === input.sectionId)
+  if (index < 0) return invalid()
+  if (sections.length > 10000) throw new CapabilityError('LIMIT_EXCEEDED')
+  const root = document.getElementById('write'), viewport = root?.parentElement
+  if (!root || !viewport) throw new CapabilityError('CAPABILITY_UNAVAILABLE')
+  const clean = (text: string) => text.trim().replace(/\s+/g,' ')
+  const resolve = () => {
+    if (!ready() || root !== document.getElementById('write') || root.parentElement !== viewport) return
+    const live = Array.from(root.querySelectorAll<HTMLHeadingElement>('h1,h2,h3,h4,h5,h6')).filter(isBodyHeading)
+    if (live.length !== sections.length || live.some((element,i) => {
+      const level = Number(element.tagName[1])
+      const text = nativeHeadingText(element,'source')
+      return !element.isConnected || level !== sections[i].level || text == null || clean(text) !== clean(sections[i].title)
+    })) return
+    return live
+  }
+  return { sections,index,viewport,resolve }
+}
+
+/** Typora 1.6.7 exposes a per-branch expander only in collapsible mode. Never switch the user's preference. */
+function sectionFold(ready: () => boolean): Binding {
+  const panel = () => document.querySelector<HTMLElement>('#typora-sidebar #outline-content, .typora-sidebar #outline-content')
+  const active = () => ready() && !!panel()?.offsetParent && !document.querySelector('.no-collapse-outline') &&
+    !panel()?.hasAttribute('data-inkchapter-collapse-depth')
+  return { contract:{ id:'section.fold',title:'折展大纲中的指定章节',description:'用当前大纲的 sectionId 设置原生分支。仅限可折叠模式下可见且有子标题的节点。',
+    schemaVersion:1,target:'document',permissions:['view.control'],effect:'view',editOwnership:'document-exclusive',
+    inputSchema:object({ sectionId:handle,folded:{ type:'boolean' } }),outputSchema:object({ line:offset,level:offset,folded:{ type:'boolean' },changed:{ type:'boolean' } }),
+    idempotency:'none',preview:false,rollback:'none' },ready:active,
+    execute(input,source) {
+      const { sections,index,resolve } = sectionView(active,input,source), root = panel()
+      const branch = () => {
+        const live = resolve()
+        if (!root || root !== panel() || !live || !sections[index + 1] || sections[index + 1].level <= sections[index].level) return
+        const labels = Array.from(root.querySelectorAll<HTMLElement>('.outline-label[data-ref]'))
+        const ids = new Set<string>()
+        if (labels.length !== live.length || labels.some((el,i) => {
+          const cid = live[i].getAttribute('cid'), wrapper = el.closest('.outline-item-wrapper')
+          if (!cid || ids.has(cid) || el.dataset.ref !== cid || !wrapper?.classList.contains('outline-h' + sections[i].level) ||
+              !matchesNativeHeading(live[i],el.textContent?.trim() ?? '','outline')) return true
+          ids.add(cid); return false
+        })) return
+        const row = labels[index].closest<HTMLElement>('.outline-item-wrapper')!
+        const toggle = row.querySelector<HTMLElement>(':scope > .outline-item > .outline-expander')
+        const children = row.querySelector<HTMLElement>(':scope > .outline-children')
+        if (!toggle?.offsetWidth || !toggle.offsetHeight || !children?.contains(labels[index + 1]) ||
+            toggle.closest('a,button,input,[contenteditable=true]') || toggle.tagName !== 'SPAN') return
+        const folded = !row.classList.contains('outline-item-open')
+        if (folded !== (getComputedStyle(children).display === 'none') || folded !== (children.offsetHeight === 0)) return
+        return { row,toggle,children,folded,heading:live[index] }
+      }
+      const before = branch()
+      if (!before) throw new CapabilityError('CAPABILITY_UNAVAILABLE')
+      const changed = before.folded !== input.folded
+      if (changed) before.toggle.click()
+      const after = branch()
+      if (!after || after.row !== before.row || after.toggle !== before.toggle || after.heading !== before.heading ||
+          after.children !== before.children || after.folded !== input.folded) throw new CapabilityError('READBACK_FAILED')
+      return { line:sections[index].line,level:sections[index].level,folded:after.folded,changed }
+    } }
+}
+
 /** Use the position in the complete issued outline, never a text-first lookup. */
 function sectionLocation(ready: () => boolean): Binding {
   return { contract:{ id:'section.locate',title:'定位章节',description:'使用当前大纲的 sectionId 定位标题并复核视口，不移动光标或展开折叠。',
@@ -105,28 +168,12 @@ function sectionLocation(ready: () => boolean): Binding {
       inputSchema:object({ sectionId:handle }), outputSchema:object({ line:offset,level:{ type:'integer',minimum:1,maximum:6 },visible:{ type:'boolean' } }),
       idempotency:'none',preview:false,rollback:'none' },ready,
     execute(input,source) {
-      if (!source) return invalid()
-      const sections = source.sections, index = sections.findIndex(h => h.sectionId === input.sectionId)
-      if (index < 0) return invalid()
-      if (sections.length > 10000) throw new CapabilityError('LIMIT_EXCEEDED')
-      const root = document.getElementById('write'), viewport = root?.parentElement
-      if (!root || !viewport) throw new CapabilityError('CAPABILITY_UNAVAILABLE')
-      const clean = (text: string) => text.trim().replace(/\s+/g,' ')
-      const resolve = () => {
-        if (!ready() || root !== document.getElementById('write') || root.parentElement !== viewport) return
-        const live = Array.from(root.querySelectorAll<HTMLHeadingElement>('h1,h2,h3,h4,h5,h6')).filter(isBodyHeading)
-        if (live.length !== sections.length || live.some((element,i) => {
-          const level = Number(element.tagName[1])
-          const text = nativeHeadingText(element,'source')
-          return !element.isConnected || level !== sections[i].level || text == null || clean(text) !== clean(sections[i].title)
-        })) return
-        return live[index]
-      }
-      const target = resolve()
+      const { sections,index,viewport,resolve } = sectionView(ready,input,source)
+      const target = resolve()?.[index]
       if (!target || !target.getClientRects().length || !target.getBoundingClientRect().height) throw new CapabilityError('CAPABILITY_UNAVAILABLE')
       target.scrollIntoView({ block:'center',behavior:'instant' })
       const rect = target.getBoundingClientRect(), area = viewport.getBoundingClientRect()
-      if (resolve() !== target || rect.width <= 0 || rect.height <= 0 || rect.bottom <= Math.max(area.top,0) ||
+      if (resolve()?.[index] !== target || rect.width <= 0 || rect.height <= 0 || rect.bottom <= Math.max(area.top,0) ||
           rect.top >= Math.min(area.bottom,innerHeight) || rect.right <= Math.max(area.left,0) || rect.left >= Math.min(area.right,innerWidth))
         throw new CapabilityError('READBACK_FAILED')
       return { line:sections[index].line,level:sections[index].level,visible:true }
@@ -145,7 +192,7 @@ export function navigationActions(ready: () => boolean): Binding[] {
       } }
   }
   return [
-    sectionLocation(ready),
+    sectionLocation(ready), sectionFold(ready),
     action('section.move','移动章节','把章节及子树移动到同父同级 anchorId 前或后，生成待审预案。',
       object({ sectionId: handle, anchorId: handle, position: { type: 'string', maxLength: 6, enum: ['before','after'] } })),
     action('section.split','拆分章节','在普通段落、完整代码或公式块（block）、直属子树（subtree）前插入同级标题。line 从全文第 1 行计。',

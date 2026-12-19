@@ -565,6 +565,51 @@ it('locates the issued duplicate section, never a lookalike in a fence or a repl
   } finally { vi.unstubAllGlobals(); dom.window.close() }
 })
 
+it('folds the issued native branch once and refuses flat, ambiguous or unconfirmed changes', async () => {
+  const { JSDOM } = require('jsdom')
+  const dom = new JSDOM('<div id="typora-sidebar"><div id="outline-content"></div></div><main><div id="write"></div></main>')
+  const doc: Document = dom.window.document, tree = doc.getElementById('outline-content')!, write = doc.getElementById('write')!
+  try {
+    for (const [k,v] of Object.entries({ document:doc,Element:dom.window.Element,getComputedStyle:dom.window.getComputedStyle.bind(dom.window) })) vi.stubGlobal(k,v)
+    Object.defineProperty(tree,'offsetParent',{ get:() => doc.body })
+    const nodes = [1,2,1,2].map((level,i) => {
+      write.insertAdjacentHTML('beforeend','<h' + level + ' cid="n' + i + '">Same</h' + level + '>')
+      const row = doc.createElement('div'); row.className = 'outline-item-wrapper outline-h' + level + ' outline-item-open'
+      row.innerHTML = '<div class="outline-item"><span class="outline-expander"></span><span class="outline-label" data-ref="n' + i + '">Same</span></div><ul class="outline-children"></ul>'
+      const toggle = row.querySelector('span')!, children = row.querySelector('ul')!
+      Object.defineProperties(toggle,{ offsetWidth:{ value:16 },offsetHeight:{ value:23 } })
+      Object.defineProperty(children,'offsetHeight',{ get:() => children.style.display === 'none' ? 0 : 58 })
+      const change = vi.fn(() => { children.style.display = row.classList.toggle('outline-item-open') ? 'block' : 'none' })
+      toggle.addEventListener('click',change)
+      return { row,toggle,children,change }
+    })
+    for (const i of [0,2]) { tree.append(nodes[i].row); nodes[i].children.append(nodes[i+1].row) }
+    const actions = new CapabilityRegistry(), c = client('operate',{ actions },false,true)
+    actions.bind({ id:'navigation',version:'1',required:{} },navigationActions(() => true),new AbortController().signal)
+    c.live.markdown = '# Same\n\n## Same\n\n# Same\n\n## Same'
+    const ref = { ...c.ref,version:c.call('get_active_document').data.version }
+    const { items } = c.call('get_outline',ref).data
+    const run = (folded:boolean) => c.call('invoke_action',{ ...ref,ownerEpoch:c.call('get_edit_state').data.ownerEpoch,
+      generation:actions.generation,schemaVersion:1,capabilityId:'section.fold',input:{ sectionId:items[2].sectionId,folded } })
+    expect(await c.sessions.handoff(c.id)).toBe(true)
+    expect(run(true).data).toMatchObject({ status:'VIEW_VERIFIED',result:{ line:5,level:1,folded:true,changed:true } })
+    expect(run(true).data.result.changed).toBe(false); expect(nodes[2].change).toHaveBeenCalledOnce()
+    expect(run(false).data.result.folded).toBe(false)
+    tree.classList.add('no-collapse-outline')
+    expect(run(true).error.code).toBe('CAPABILITY_UNAVAILABLE')
+    tree.classList.remove('no-collapse-outline')
+    const first = nodes[0].row.querySelector<HTMLElement>('.outline-label')!
+    first.dataset.ref = 'n2'
+    expect(await c.sessions.handoff(c.id)).toBe(true)
+    expect(run(true).error.code).toBe('CAPABILITY_UNAVAILABLE')
+    first.dataset.ref = 'n0'
+    nodes[2].toggle.removeEventListener('click',nodes[2].change)
+    expect(await c.sessions.handoff(c.id)).toBe(true)
+    expect(run(true).error.code).toBe('READBACK_FAILED')
+    expect(nodes[0].change).not.toHaveBeenCalled(); expect(c.write).not.toHaveBeenCalled()
+  } finally { vi.unstubAllGlobals(); dom.window.close() }
+})
+
 it('requires the current view handoff for outline sync and stops at an input signal', async () => {
   const frame = vi.fn(() => undefined), actions = new CapabilityRegistry(), stop = new AbortController()
   actions.bind({ id:'headings',version:'1',required:{} },outlineActions(() => true,frame),stop.signal)

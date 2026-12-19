@@ -43,6 +43,7 @@
       "ui.bodyTocOverrides"
     ],
     "resources": [
+      "src/modules/navigation-actions.ts",
       "src/modules/navigation-entry.ts"
     ]
   },
@@ -151,6 +152,7 @@
       "src/modules/heading-preferences.ts",
       "src/modules/heading-preferences.scss",
       "src/modules/heading-source-review.ts",
+      "src/modules/outline-actions.ts",
       "src/modules/heading-source-actions.ts",
       "src/heading-numbering/heading-labels.scss",
       "src/heading-numbering/outline-labels.scss",
@@ -440,6 +442,7 @@
       "src/agent-bridge/input-guard.ts",
       "src/agent-bridge/tasks.ts",
       "src/agent-bridge/export.ts",
+      "src/agent-bridge/numbered-export.ts",
       "src/agent-bridge/local-target.ts",
       "src/agent-bridge/writer.ts",
       "src/agent-bridge/patches.ts",

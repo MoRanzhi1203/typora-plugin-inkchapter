@@ -27,7 +27,7 @@ group('source-safety','document-utilities/document-recovery-view','文档版本�
 group('navigation','modules/navigation','正文目录、侧栏与章节',[
   ['heading.outline','读取大纲',read], ['section.read','读取章节',read], ['section.locate','定位章节',view],
   ['section.move','移动章节',edit], ['section.split','拆分章节',edit], ['section.merge','合并章节',edit],
-  ['section.fold','章节折展',view], ['outline.fold','大纲折展',view],
+  ['section.fold','原生大纲内的章节分支折展',view],
   ['toc.insert','在标题后插入目录',edit,'navigation.insert-toc'], ['toc.settings','目录显示、编号与文档覆盖',config],
 ])
 group('headings','main','大纲菜单、编号设置与命令面板',[
@@ -41,7 +41,7 @@ group('headings','main','大纲菜单、编号设置与命令面板',[
   ['heading.reconcile','核对本稿标题编号归属',resource],
   ['heading.export','导出编号副本',resource,'numbering.export-numbered'],
   ['outline.inspect','诊断大纲编号',read,'outline.probe'], ['outline.dump','导出大纲结构诊断',resource,'outline.dump-dom'],
-  ['outline.sync','同步大纲编号',view,'outline.sync'], ['heading.facts','标题源码、结构和生效编号',read],
+  ['outline.fold','大纲菜单按层级折展',view], ['outline.sync','同步大纲编号',view,'outline.sync'], ['heading.facts','标题源码、结构和生效编号',read],
   ['paragraph.indent','强制缩进、顶格或自动',config,'paragraph.force-indent-current paragraph.force-flush-current paragraph.auto-indent-current'],
 ])
 group('headings','settings/heading-numbering-setting-tab','编号格式库',[

@@ -4498,7 +4498,8 @@ export default class extends Plugin<InkChapterSettings> {
       'code-fold': foldActions(() => this.documentUtilities?.host),
       headings: [...headingActions(() => this.numberingPersistence),
         ...outlineActions(() => !!this.numberingService && !this.source.binding().mismatch && !document.body.classList.contains('typora-sourceview-on'),
-          () => this.numberingService?.currentOutlineFrame()), numberedCopyAction(
+          () => this.numberingService?.currentOutlineFrame(),
+          (key,root,folded) => this.numberingService?.setOutlineFold(key,root,folded)), numberedCopyAction(
         () => !!this.objectNumberingPersistence && !this.source.binding().mismatch && !document.body.classList.contains('typora-sourceview-on'),
         scope => numberedCopy(document,editor,
           () => this.objectNumberingPersistence!.materializeNumberedMarkdown(this.source.lease().markdown).objectPlan.nextMarkdown,scope))],

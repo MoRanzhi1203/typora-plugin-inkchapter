@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.33.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.34.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -190,6 +190,8 @@ get_workflow_status 的 artifacts 每页至多 32 个文件，按 nextOffset 续
 视图控制需要本地额外勾选 viewControl、连续模式、当前交接和明确的原生输入状态。invoke_action 顶层携带 ownerEpoch；code.fold.set 输入 folded，code.fold.block 输入 index、block、folded。VIEW_VERIFIED 表示已读回视图，目标是否达到以实际折叠数或 matched 为准。短代码和受光标保护的代码可以保持展开。服务端另核对文档版本与磁盘基线，活动派发不可转用这项授权。
 
 [大纲](../../src/modules/outline-actions.ts)由 headings 提供，schemaVersion 1。outline.inspect 用空 input 和 document.inspect 读取可见性、匹配数量、编号和间距差异。visible=false 或 settled=false 不能解释为编号一致。outline.dump 沿用事实分页，导出结构而非原始 HTML；不打印控制台、不插入探针标记。最多 4096 项，非原生引用匹配最多 512 项。outline.sync 使用空 input、viewControl 和顶层 ownerEpoch；仅在文档、实时标题、可见根节点和有序映射一致时应用已有投影。逐项回读 label 和 gap，拒绝按下标猜测、跨稿缓存、原生重建或结果不符。
+
+大纲折展均为 schemaVersion 1 的视图动作，须有 viewControl 和当前 ownerEpoch。headings 的 outline.fold 传布尔值 folded，复用工具栏的文档过滤器，多个 H1 时折到 H1，否则到 H2。depth=0 表示解除过滤；filtered 是过滤的行数，visible 计入原生分支折叠后的实际可见行。navigation 的 section.fold 另传当次 get_outline 返回的 sectionId。逐项核对正文标题、原生引用、标题层级和顺序；在可折叠模式且未启用整树过滤时，仅触发可见目标的原生分支控件。按展开标记、子列表样式与高度回读 folded、changed、line、level，不更改宿主偏好。没有原生控件、叶节点或身份不明时拒绝，回读失败须重新检查，不盲目重发。
 
 诊断面板 diagnostic.panel 由 check 提供，沿用 viewControl、ownerEpoch 和 schemaVersion 1。输入 open=true 可加 severity（all/error/warning/info）、type（all/document/heading/figure/table/code/formula/link）、sort（document/severity/type）、grouped（布尔值），省略时为全部、文档顺序、不分组。关闭只传 open=false。不接管修复面板和其他工作台标签。打开后核对挂载的行与目标序号，total 是筛选后的目标行数，rendered 是已加载数量，组合包首批至多 50 行；关闭时两者均为 0。列表分组不改变诊断身份或赋予修复权限。
 

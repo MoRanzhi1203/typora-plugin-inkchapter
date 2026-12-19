@@ -112,7 +112,8 @@ export const activate: PackageFeature = (host, scope) => {
   persistence.bindEditor()
   for (const action of headingActions(() => current() ? persistence : undefined)) scope.expose(action)
   for (const action of outlineActions(current,() => current() && bound === key() && root === document.getElementById('write')
-    ? outline.currentFrame(bound,adapter.collectHeadingBindings()) : undefined)) scope.expose(action)
+    ? outline.currentFrame(bound,adapter.collectHeadingBindings()) : undefined,
+    (id,panel,folded) => toolbar.setFolded(id,panel,folded))) scope.expose(action)
   scope.expose(numberedCopyAction(current, target => numberedCopy(document,editor,() => {
     const markdown = session.lease().markdown
     return source.numberedCopy(markdown) ?? persistence.materializeHeadingCopy(markdown).nextMarkdown
