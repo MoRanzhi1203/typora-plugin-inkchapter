@@ -10,7 +10,7 @@ import type { DocumentDiagnosticsSnapshot } from '../document-utilities/diagnost
 
 type Phase = 'PREVIEW_READY' | 'AWAITING_APPROVAL' | 'APPROVED' | 'APPLYING' | 'BUFFER_VERIFIED' |
   'REJECTED' | 'EXPIRED' | 'CANCELLED' | 'STALE' | 'READBACK_FAILED' | 'FAILED'
-type Context = { rotation?: Rotation; docId: string; version: string; baseline: string; groups: Patch[][]; selected: boolean[]
+type Context = { languageOnly?: boolean; rotation?: Rotation; docId: string; version: string; baseline: string; groups: Patch[][]; selected: boolean[]
   snapshot: DocumentDiagnosticsSnapshot | null; diagnostic: boolean; code?: string; diagnostics?: Args['diagnostics']; mode?: Args['mode']; structure?: Args; effect?: SourceEffect }
 type Operation = { proposalId: string; version: string; summary: string; expiresAt: number; status: Phase; reason?: Code
   adoptions?: readonly number[]; ownershipOnly?: boolean; naming?: boolean
@@ -21,7 +21,7 @@ const structured = (args?: Args) => !!imageOwner(args?.capabilityId) || isHeadin
 const maskImage = <T extends Patch>(p: T) => ({ ...p, before: '[图片原文]', after: '[图片修改]' })
 const large = (patches: Patch[]) => Buffer.byteLength(JSON.stringify(patches)) > 12000
 const flatten = (groups: Patch[][], selected: boolean[]) => groups.filter((_, i) => selected[i]).flat().sort((a, b) => a.start - b.start)
-function prepare(markdown: string, changes: Patch[], ctx: Pick<Context,'structure' | 'effect' | 'diagnostic' | 'rotation'>, port: SourcePort) {
+function prepare(markdown: string, changes: Patch[], ctx: Pick<Context,'structure' | 'effect' | 'diagnostic' | 'rotation' | 'languageOnly'>, port: SourcePort) {
   const claims = isObjectWrite(ctx.structure?.capabilityId) && ctx.effect?.adoptions
   const caption = nameOwner(ctx.structure?.capabilityId) && ctx.effect?.caption
   if (!changes.length && (claims && claims.length || caption)) {
@@ -29,7 +29,7 @@ function prepare(markdown: string, changes: Patch[], ctx: Pick<Context,'structur
     const hash = createHash('sha256').update(JSON.stringify([markdown,ctx.effect!.proof,claims,caption])).digest('hex')
     return { next:markdown, hash }
   }
-  return candidate(markdown,changes,ctx.diagnostic || structured(ctx.structure),port.captions?.(),ctx.rotation)
+  return candidate(markdown,changes,ctx.diagnostic || structured(ctx.structure),port.captions?.(),ctx.rotation,ctx.languageOnly)
 }
 const errorCode = (error: unknown): Code => error instanceof Refusal ? error.code : 'INTERNAL_ERROR'
 
@@ -94,8 +94,9 @@ export class Operations {
       ctx.effect = fresh
     }
     if (ctx.diagnostic) {
-      if (this.port.checked(markdown) !== ctx.snapshot ||
-        JSON.stringify(this.plan(markdown, ctx.snapshot, ctx).groups) !== JSON.stringify(ctx.groups)) throw new Refusal('STALE_DIAGNOSTICS')
+      if (this.port.checked(markdown) !== ctx.snapshot) throw new Refusal('STALE_DIAGNOSTICS')
+      const fresh = this.plan(markdown, ctx.snapshot, ctx)
+      if (fresh.languageOnly !== ctx.languageOnly || JSON.stringify(fresh.groups) !== JSON.stringify(ctx.groups)) throw new Refusal('STALE_DIAGNOSTICS')
     }
     if (disk && this.port.writer!.baseline(lease) !== ctx.baseline) throw new Refusal('SOURCE_DISK_CONFLICT')
     return lease
@@ -138,9 +139,10 @@ export class Operations {
       const selected = groups.map(() => true)
       const changes = diagnostic || structure ? flatten(groups, selected) : args.changes!
       const rotation = structure && this.grant.rotation(structure,lease.markdown.length)
-      const { hash } = prepare(lease.markdown,changes,{ diagnostic,structure,effect,rotation },this.port)
+      const languageOnly = plan?.languageOnly
+      const { hash } = prepare(lease.markdown,changes,{ diagnostic,structure,effect,rotation,languageOnly },this.port)
       this.grant.snapshot(args)
-      const ctx = { rotation, docId: args.docId!, version: args.version!, baseline, groups, selected, snapshot, diagnostic, structure, effect, code: args.code, diagnostics: args.diagnostics, mode: args.mode }
+      const ctx = { languageOnly, rotation, docId: args.docId!, version: args.version!, baseline, groups, selected, snapshot, diagnostic, structure, effect, code: args.code, diagnostics: args.diagnostics, mode: args.mode }
       const op: Operation = { proposalId: opaque(), version: ctx.version, summary: diagnostic ? '墨章诊断修复' : action?.summary ?? args.summary ?? '正文修改',
         expiresAt: this.now() + 120000, status: 'PREVIEW_READY', hash,
         adoptions: effect?.adoptions, naming, ownershipOnly: !changes.length && !naming, count: naming ? 1 : changes.length || effect?.adoptions?.length || 0, skipped: plan?.skipped, context: ctx, revision: opaque() }
@@ -234,7 +236,8 @@ export class Operations {
     const revision = op.revision
     try {
       const lease = this.validate(op)
-      const draft = prepare(lease.markdown,flatten(ctx.groups,ctx.selected),ctx,this.port)
+      const changes = flatten(ctx.groups,ctx.selected)
+      const draft = prepare(lease.markdown,changes,ctx,this.port)
       if (draft.hash !== op.hash || !connected()) throw new Refusal('APPROVAL_EXPIRED')
       const nonce = op.approval = opaque()
       op.status = 'APPROVED'
@@ -246,7 +249,7 @@ export class Operations {
         if (ctx.structure && this.port.actions?.generation !== ctx.structure.generation || ctx.effect && !ctx.effect.current()) return false
         return connected() && op === this.active && revision === op.revision && op.expiresAt > this.now() &&
           original === lease && next === draft.next && op.hash === draft.hash && this.port.writer!.baseline(lease) === ctx.baseline
-      }, delegated, ctx.rotation)
+      }, delegated, ctx.rotation, ctx.languageOnly ? changes : undefined)
       if (op.approval) throw new Refusal('APPROVAL_REQUIRED')
       let reason: Code | undefined
       if (ctx.effect) {

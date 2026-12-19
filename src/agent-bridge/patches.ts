@@ -1,7 +1,7 @@
 import { createHash } from 'crypto'
 import { matchesSectionMove, type Rotation } from '../infrastructure/section-rotation'
 import { proseRows, unsafe } from '../infrastructure/prose-boundaries'
-import { applySourcePatches, preservesLiterals } from '../infrastructure/document-source-transaction'
+import { applySourcePatches, matchesFenceLanguages, preservesLiterals } from '../infrastructure/document-source-transaction'
 import { parseMarkdownHeadings } from '../infrastructure/markdown-headings'
 import { Refusal } from './document'
 import type { Patch } from './protocol'
@@ -9,7 +9,7 @@ import type { Patch } from './protocol'
 const protectedSource = () => { throw new Refusal('PROTECTED_SOURCE') }
 const boundary = (s: string, i: number) => !/^(?:[\uD800-\uDBFF][\uDC00-\uDFFF]|\r\n)$/.test(s.slice(i - 1, i + 1))
 type Prefixes = Parameters<typeof proseRows>[1]
-export function candidate(source: string, changes: readonly Patch[], diagnostic: boolean, prefixes?: Prefixes, rotation?: Rotation) {
+export function candidate(source: string, changes: readonly Patch[], diagnostic: boolean, prefixes?: Prefixes, rotation?: Rotation, languageOnly = false) {
   if (!changes.length || changes.length > 24 || source.length > 512 * 1024 ||
       (rotation ? changes.length !== 1 : Buffer.byteLength(JSON.stringify(changes)) > 12000)) throw new Refusal('LIMIT_EXCEEDED')
   let last = -1, stop = 0, retained = false
@@ -28,7 +28,12 @@ export function candidate(source: string, changes: readonly Patch[], diagnostic:
   }
   if (!diagnostic && !retained && !source.slice(stop).trim()) protectedSource()
   const next = applySourcePatches(source, changes)
-  if (next === source || !next.trim() || (rotation ? !diagnostic || !matchesSectionMove(source,next,rotation) : !preservesLiterals(source, next))) protectedSource()
+  if (next === source || !next.trim()) protectedSource()
+  if (rotation) {
+    if (!diagnostic || languageOnly || !matchesSectionMove(source,next,rotation)) protectedSource()
+  } else if (languageOnly) {
+    if (!diagnostic || !matchesFenceLanguages(source,next,changes)) protectedSource()
+  } else if (!preservesLiterals(source,next)) protectedSource()
   const updated = diagnostic ? undefined : proseRows(next, prefixes)
   let delta = 0
   for (const p of changes) {

@@ -51,7 +51,7 @@ export function preservesLiterals(source: string, next: string): boolean {
 
 /** A confirmed language repair may only insert tokens into empty opening
  * fences. Reconstruct the entire result to exclude edits outside that plan. */
-function matchesFenceLanguages(source: string, next: string, inserts: readonly SourcePatch[]): boolean {
+export function matchesFenceLanguages(source: string, next: string, inserts: readonly SourcePatch[]): boolean {
   if (!inserts.length) return false
   const lines = source.split(/\r\n|\r|\n/)
   const breaks = source.match(/\r\n|\r|\n/g) ?? []
@@ -102,7 +102,7 @@ export function commitSource(lease: SourceLease, action: SourceAction, next: str
   } else if (action === 'migrate-indent') {
     if (host.fenceLanguages || !host.allowIndentMigration?.(lease.markdown, next)) throw Error('PROTECTED_SOURCE')
   } else if (host.fenceLanguages) {
-    if (action !== 'diagnostic' || !matchesFenceLanguages(lease.markdown, next, host.fenceLanguages)) {
+    if ((action !== 'diagnostic' && action !== 'agent') || !matchesFenceLanguages(lease.markdown, next, host.fenceLanguages)) {
       throw Error('PROTECTED_SOURCE')
     }
   } else {

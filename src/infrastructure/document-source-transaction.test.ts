@@ -141,6 +141,10 @@ it('only permits the exact confirmed language insertions into empty, closed, top
   const next = applySourcePatches(source, inserts)
   expect(() => commitSource(lease, 'diagnostic', next, port)).toThrow('PROTECTED_SOURCE')
   expect(() => commitSource(lease, 'numbering', next, grant)).toThrow('PROTECTED_SOURCE')
+  expect(() => commitSource(lease, 'agent', next, grant)).toThrow('APPROVAL_REQUIRED')
+  const approve = vi.fn(() => true)
+  expect(() => commitSource(lease,'agent',next.replace('body','bad'),{ ...grant,authorizeAgent:approve })).toThrow('PROTECTED_SOURCE')
+  expect(approve).not.toHaveBeenCalled()
   for (const tampered of [next + '!', next.replace('x: 1', 'x: 2'), next.replace('body', 'other'),
     next.replace('\na\n', '\nb\n'), next.replace('\r\n', '\n'), next.replace('ts', 'js')]) {
     expect(() => commitSource(lease, 'diagnostic', tampered, grant)).toThrow('PROTECTED_SOURCE')

@@ -55,8 +55,8 @@ function client(scope: 'save' | 'operate' | 'propose' | 'inspect' | 'read' = 'pr
   const port: SourcePort = { read: () => ({ ...live }), checked: () => null, checking: () => false,
     inputClear: async () => true, lockEditor: () => ({ current: () => true, release: () => {} }),
     writer: { identity: () => ['file', 'physical'], baseline: () => disk,
-      commit(lease, next, approve, _delegated, sectionMove) {
-        try { commitSource(lease, 'agent', next, { sectionMove, read: () => error && write.mock.calls.length ? { ...live, markdown: '?' } : port.read(),
+      commit(lease, next, approve, _delegated, sectionMove, fenceLanguages) {
+        try { commitSource(lease, 'agent', next, { sectionMove, fenceLanguages, read: () => error && write.mock.calls.length ? { ...live, markdown: '?' } : port.read(),
           authorized: () => true, authorizeAgent: approve, write }) }
         catch (e) { if (e instanceof Error && e.message === 'SOURCE_READBACK_FAILED') throw new Refusal('READBACK_FAILED'); throw e }
       } } }
@@ -1527,6 +1527,48 @@ describe('exact edits and authority', () => {
     expect(a.call('propose_diagnostic_fixes', { ...ref, diagnostics }).error.code).toBe('INVALID_REQUEST')
     expect(a.write).not.toHaveBeenCalled()
     expect(b.write).not.toHaveBeenCalled()
+  })
+  it('repairs only selected empty opening fences, revalidating a partial review against the same diagnostics', () => {
+    const c = client(), documentKey = c.live.key
+    const markdown = c.live.markdown = '~~~  \r\nfirst\r\n~~~\r\n\r\n' + '```\nsecond\n```'
+    const ref = { ...c.ref,version:c.call('get_active_document').data.version }
+    const rows = [0,1].map(i => ({ code:'CODE_MISSING_LANGUAGE', documentKey, id:String(i), severity:'warning',
+      metadata:{ renderedFenceCount:2 },location:{ kind:'block-node',blockKind:'code',stableIdentity:'block:code:' + i } }))
+    const snap = { documentKey,structuralVerified:true,revision:1,diagnostics:[...rows,
+      { documentKey, id:'2', code:'DOCUMENT_TERMINAL_NEWLINE_MISSING', severity:'warning' }] } as unknown as DocumentDiagnosticsSnapshot
+    c.port.checked = () => snap; c.port.checking = () => true; c.port.planner = () => planAgentFixes
+    const [a,b,tail] = c.call('get_diagnostics',ref).data.items
+    expect(a.repair).toBe('USER_INPUT_REQUIRED')
+    const propose = (...diagnostics: object[]) => c.call('propose_diagnostic_fixes',{ ...ref,diagnostics })
+    const first = { diagnosticId:a.diagnosticId, language:'c++' }, last = { diagnosticId:b.diagnosticId, language:'ts' }
+    expect(propose({ diagnosticId:a.diagnosticId }).error.code).toBe('NEEDS_PARAMETER')
+    expect(propose({ ...first,name:'x' }).error.code).toBe('INVALID_REQUEST')
+    const invalid = client()
+    expect(invalid.call('propose_diagnostic_fixes',{ ...invalid.ref,diagnostics:[{ ...first,language:'ts\n' }] }).error.code).toBe('INVALID_REQUEST')
+    expect(invalid.call('get_active_document').error.code).toBe('AUTH_REQUIRED')
+    expect(invalid.write).not.toHaveBeenCalled()
+    expect(propose(first,{ diagnosticId:tail.diagnosticId }).error.code).toBe('INVALID_REQUEST')
+    expect(propose({ diagnosticId:tail.diagnosticId,language:'ts' }).error.code).toBe('INVALID_REQUEST')
+    const op = { proposalId:propose(last,first).data.proposalId }
+    expect(c.call('preview_edits',op).data.changes).toMatchObject([{ start:3,before:'',after:'c++' },{ before:'',after:'ts' }])
+    c.call('request_apply',op)
+    c.sessions.select(c.id,c.review().revision,1)
+    expect(c.review().selectedChanges).toBe(1)
+    expect(c.write).not.toHaveBeenCalled()
+    c.approve()
+    expect(c.call('get_operation_status',op).data.status).toBe('BUFFER_VERIFIED')
+    expect(c.live.markdown).toBe(markdown.replace('~~~  ','~~~c++  '))
+  })
+  it.each(['~~~ts\nx\n~~~','~~~\nx','> ~~~\n> x\n> ~~~','~~~\nx\n~~~\n~~~\ny\n~~~'])('rejects nonempty, partial, nested or miscounted fences: %s', markdown => {
+    const c = client(), documentKey = c.live.key
+    c.live.markdown = markdown
+    const snap = { documentKey,structuralVerified:true,revision:1,diagnostics:[{ documentKey,id:'d',code:'CODE_MISSING_LANGUAGE',
+      metadata:{ renderedFenceCount:1 },location:{ kind:'block-node',blockKind:'code',stableIdentity:'block:code:0' } }] } as unknown as DocumentDiagnosticsSnapshot
+    c.port.checked = () => snap; c.port.checking = () => true; c.port.planner = () => planAgentFixes
+    const ref = { ...c.ref,version:c.call('get_active_document').data.version }
+    const { diagnosticId } = c.call('get_diagnostics',ref).data.items[0]
+    expect(c.call('propose_diagnostic_fixes',{ ...ref,diagnostics:[{ diagnosticId,language:'js' }] }).error.code).toBe('CAPABILITY_UNAVAILABLE')
+    expect(c.write).not.toHaveBeenCalled()
   })
   it('keeps explicit removals and parameterized names out of automatic repair', () => {
     const c = client(), documentKey = c.live.key

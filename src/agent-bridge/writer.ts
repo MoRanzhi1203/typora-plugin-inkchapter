@@ -92,11 +92,11 @@ export function agentWriter(source: SourceSession, refresh?: () => void, inputBl
         confirm: () => source.disk.confirm(lease.key,lease.markdown),
       })
     },
-    commit(lease, next, approve, delegated, sectionMove) {
+    commit(lease, next, approve, delegated, sectionMove, fenceLanguages) {
       if (source.composing || inputBlocked()) throw new Refusal('IME_ACTIVE')
       if (!document.hasFocus() || document.hidden || (delegated ? !delegated() :
         source.delegated || !document.activeElement?.closest('dialog.inkchapter-agent[open]'))) throw new Refusal('DOCUMENT_LOCKED')
-      try { source.commit(next, 'agent', lease, undefined, undefined, approve, delegated, sectionMove) }
+      try { source.commit(next, 'agent', lease, fenceLanguages, undefined, approve, delegated, sectionMove) }
       catch (e) {
         if (e instanceof Refusal) throw e
         const message = e instanceof Error ? e.message : ''

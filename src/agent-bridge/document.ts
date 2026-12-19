@@ -27,7 +27,7 @@ export interface SourcePort {
     identity(lease: SourceLease): [string, string]
     clean?(lease: SourceLease): boolean
     baseline(lease: SourceLease): string
-    commit(lease: SourceLease, next: string, approve: (lease: SourceLease, next: string) => boolean, delegated?: () => boolean, sectionMove?: Rotation): void
+    commit(lease: SourceLease, next: string, approve: (lease: SourceLease, next: string) => boolean, delegated?: () => boolean, sectionMove?: Rotation, fenceLanguages?: readonly Patch[]): void
   }
   checking(): boolean
   checked(markdown: string, refresh?: boolean): DocumentDiagnosticsSnapshot | null
@@ -130,8 +130,8 @@ export class DocumentGrant {
     const rows = snapshot.diagnostics.filter(d => selected.has(d))
     if (rows.length !== refs.length) return fail('STALE_DIAGNOSTICS')
     return rows.map(row => {
-      const { intent, name } = selected.get(row)!
-      return { row, intent, name }
+      const { intent, name, language } = selected.get(row)!
+      return { row, intent, name, language }
     })
   }
   get name() { return display(this.lease) }

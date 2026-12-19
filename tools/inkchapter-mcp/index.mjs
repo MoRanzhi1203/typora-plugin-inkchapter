@@ -20,7 +20,7 @@ const descriptions = [
   'List same-version diagnostic codes and severity. Verified rows have session-local diagnosticId, optional zero-based startLine and repair classification. Offset counts filtered items. Degraded is not a clean check.',
   'Propose ordered, disjoint exact edits to ordinary prose. UTF-16 [start,end), exact before. Requires local proposal permission. No write.',
   'Review the exact selected patches, validation, hash and expiry. For paged proposals concatenate markdown via nextOffset until null, split at beforeLength (UTF-16); verify candidateHash stays identical. No write.',
-  'Plan only, no write. Choose mode=allSafe (optionally filter by code) or diagnostics: 1-24 distinct diagnosticId handles from this verified snapshot. EXPLICIT_ONLY also requires intent=explicit, FIGURE_MISSING_NAME needs name. Omit mode and diagnostics for legacy safe rules.',
+  'Plan only, no write. Choose mode=allSafe (optionally filter by code) or diagnostics: 1-24 distinct diagnosticId handles from this verified snapshot. EXPLICIT_ONLY also requires intent=explicit, FIGURE_MISSING_NAME needs name. CODE_MISSING_LANGUAGE requires language for each selected fence, in a separate batch from all other fixes. Omit mode and diagnostics for legacy safe rules.',
   'Ask Typora to show a local approval dialog. Poll status. Never retry on transport failure; never saves.',
   'Query the operation in this connection. BUFFER_VERIFIED does not mean saved.',
   'Cancel a pending proposal. Cannot undo an attempted or completed edit.',
