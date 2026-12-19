@@ -13,7 +13,7 @@ type Phase = 'PREVIEW_READY' | 'AWAITING_APPROVAL' | 'APPROVED' | 'APPLYING' | '
 type Context = { languageOnly?: boolean; rotation?: Rotation; docId: string; version: string; baseline: string; groups: Patch[][]; selected: boolean[]
   snapshot: DocumentDiagnosticsSnapshot | null; diagnostic: boolean; code?: string; diagnostics?: Args['diagnostics']; mode?: Args['mode']; structure?: Args; effect?: SourceEffect }
 type Operation = { proposalId: string; version: string; summary: string; expiresAt: number; status: Phase; reason?: Code
-  adoptions?: readonly number[]; ownershipOnly?: boolean; naming?: boolean
+  ledger?: SourceEffect['ledger']; adoptions?: readonly number[]; ownershipOnly?: boolean; naming?: boolean
   hash: string; count: number; skipped?: number; context?: Context; approval?: string; revision: string }
 // A rule extension is a prose planner; it never inherits the structural exemption.
 const structured = (args?: Args) => !!imageOwner(args?.capabilityId) || isHeadingWrite(args?.capabilityId) || isObjectWrite(args?.capabilityId) || structureIds.some(id => id === args?.capabilityId)
@@ -24,9 +24,10 @@ const flatten = (groups: Patch[][], selected: boolean[]) => groups.filter((_, i)
 function prepare(markdown: string, changes: Patch[], ctx: Pick<Context,'structure' | 'effect' | 'diagnostic' | 'rotation' | 'languageOnly'>, port: SourcePort) {
   const claims = isObjectWrite(ctx.structure?.capabilityId) && ctx.effect?.adoptions
   const caption = nameOwner(ctx.structure?.capabilityId) && ctx.effect?.caption
-  if (!changes.length && (claims && claims.length || caption)) {
-    // A verified, already-correct caption can change ownership without a text edit.
-    const hash = createHash('sha256').update(JSON.stringify([markdown,ctx.effect!.proof,claims,caption])).digest('hex')
+  const ledger = ctx.structure?.capabilityId === 'heading.reconcile' && ctx.effect?.ledger
+  if (!changes.length && (claims && claims.length || caption || ledger)) {
+    // Metadata-only changes bind the reviewed scope and the original store version.
+    const hash = createHash('sha256').update(JSON.stringify([markdown,ctx.effect!.proof,claims,caption,ledger])).digest('hex')
     return { next:markdown, hash }
   }
   return candidate(markdown,changes,ctx.diagnostic || structured(ctx.structure),port.captions?.(),ctx.rotation,ctx.languageOnly)
@@ -49,7 +50,8 @@ export class Operations {
     this.active = undefined
     this.record(status, reason ?? 'OK', op.proposalId)
     op.summary = ''
-    if (status === 'BUFFER_VERIFIED' && op.naming) this.port.feedback?.(reason ? '名称保存结果未确认，请先检查题注文件。' : '题注名称已保存并回读，正文未变。',!!reason)
+    if (status === 'BUFFER_VERIFIED' && op.ledger) this.port.feedback?.(reason ? '归属记录未确认，请重新检查。' : '已核对标题编号归属，正文未变。',!!reason)
+    else if (status === 'BUFFER_VERIFIED' && op.naming) this.port.feedback?.(reason ? '名称保存结果未确认，请先检查题注文件。' : '题注名称已保存并回读，正文未变。',!!reason)
     else if (status === 'BUFFER_VERIFIED' && op.ownershipOnly) this.port.feedback?.(reason ? '题注归属未确认，请先检查。' : '已接管题注，正文未变。',!!reason)
     else if (status === 'BUFFER_VERIFIED' && reason) this.port.feedback?.('正文已更新，编号归属未确认。请核对后再操作。',true)
     else if (status === 'BUFFER_VERIFIED') this.port.feedback?.('已应用所选修改，可使用撤销。尚未核实磁盘保存。', false)
@@ -63,6 +65,7 @@ export class Operations {
   }
   private receipt(op: Operation) {
     return { proposalId: op.proposalId, sourceVersion: op.version, status: op.status, reason: op.reason,
+      ...(op.ledger && { ledger:op.ledger,ledgerVerified:op.status === 'BUFFER_VERIFIED' && !op.reason }),
       ...(op.naming && { captionVerified:op.status === 'BUFFER_VERIFIED' && !op.reason }),
       ...(op.context?.effect?.caption && { caption:op.context.effect.caption }),
       ...(op.adoptions?.length && { adoptionLines: op.adoptions, ownershipOnly: !!op.ownershipOnly }),
@@ -88,7 +91,7 @@ export class Operations {
       if (ctx.effect && !ctx.effect.current()) throw new Refusal('STALE_PLAN')
       let fresh: SourceEffect | undefined
       const proposal = this.grant.structure(ctx.structure, effect => { fresh = effect })
-      if (fresh?.proof !== ctx.effect?.proof || JSON.stringify(fresh?.adoptions) !== JSON.stringify(ctx.effect?.adoptions) ||
+      if (fresh?.proof !== ctx.effect?.proof || JSON.stringify(fresh?.ledger) !== JSON.stringify(ctx.effect?.ledger) || JSON.stringify(fresh?.adoptions) !== JSON.stringify(ctx.effect?.adoptions) ||
           JSON.stringify(proposal.patches) !== JSON.stringify(ctx.groups[0]))
         throw new Refusal('STALE_PLAN')
       ctx.effect = fresh
@@ -127,11 +130,13 @@ export class Operations {
       let effect: SourceEffect | undefined
       const action = structure && this.grant.structure(structure, planned => { effect = planned })
       const naming = !!nameOwner(args.capabilityId)
-      const numbered = isHeadingWrite(args.capabilityId) || isObjectWrite(args.capabilityId) || naming
+      const ledger = args.capabilityId === 'heading.reconcile' ? effect?.ledger : undefined
+      if (args.capabilityId === 'heading.reconcile' && (!ledger || action?.patches.length)) throw new Refusal('STALE_PLAN')
+      const numbered = isHeadingWrite(args.capabilityId) || isObjectWrite(args.capabilityId) || naming || !!ledger
       if (naming && (!effect?.caption || action?.patches.length)) throw new Refusal('STALE_PLAN')
       if (action && (numbered || imageOwner(args.capabilityId))) {
         if (numbered && !effect?.current()) throw new Refusal('STALE_PLAN')
-        if (!action.patches.length && !effect?.adoptions?.length && effect?.caption?.before === effect?.caption?.after) return { status: 'UNCHANGED', docId: args.docId, version: args.version,
+        if (!action.patches.length && !(ledger && (ledger.added || ledger.updated || ledger.removed)) && !effect?.adoptions?.length && effect?.caption?.before === effect?.caption?.after) return { status: 'UNCHANGED', docId: args.docId, version: args.version,
           capabilityId: args.capabilityId, schemaVersion: args.schemaVersion, generation: args.generation,
           bufferVerified: false, selectedChanges: 0, result: action }
       }
@@ -145,7 +150,7 @@ export class Operations {
       const ctx = { languageOnly, rotation, docId: args.docId!, version: args.version!, baseline, groups, selected, snapshot, diagnostic, structure, effect, code: args.code, diagnostics: args.diagnostics, mode: args.mode }
       const op: Operation = { proposalId: opaque(), version: ctx.version, summary: diagnostic ? '墨章诊断修复' : action?.summary ?? args.summary ?? '正文修改',
         expiresAt: this.now() + 120000, status: 'PREVIEW_READY', hash,
-        adoptions: effect?.adoptions, naming, ownershipOnly: !changes.length && !naming, count: naming ? 1 : changes.length || effect?.adoptions?.length || 0, skipped: plan?.skipped, context: ctx, revision: opaque() }
+        ledger, adoptions: effect?.adoptions, naming, ownershipOnly: !changes.length && !naming, count: naming || ledger ? 1 : changes.length || effect?.adoptions?.length || 0, skipped: plan?.skipped, context: ctx, revision: opaque() }
       this.active = op
       this.history.set(op.proposalId, op)
       if (this.history.size > 32) this.history.delete(this.history.keys().next().value!)
@@ -205,7 +210,7 @@ export class Operations {
       const chosen = ctx.selected.slice()
       chosen[index] = !chosen[index]
       const changes = flatten(ctx.groups, chosen)
-      op.count = changes.length || (chosen[0] ? op.naming ? 1 : op.adoptions?.length ?? 0 : 0)
+      op.count = changes.length || (chosen[0] ? op.naming || op.ledger ? 1 : op.adoptions?.length ?? 0 : 0)
       op.hash = op.count ? prepare(lease.markdown,changes,ctx,this.port).hash : ''
       op.approval = undefined
       op.revision = opaque()

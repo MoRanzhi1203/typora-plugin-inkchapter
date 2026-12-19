@@ -18,7 +18,22 @@ const commands = [
 ] as const
 
 export function headingActions(service: () => NumberingPersistenceService | undefined): Binding[] {
-  return [...headingFactActions(service),...headingSourceActions(service)]
+  return [...headingFactActions(service),...headingSourceActions(service),ownershipAction(service)]
+}
+function ownershipAction(service: () => NumberingPersistenceService | undefined): Binding {
+  const summary = '按当前全文核对标题编号归属'
+  return { contract:{ id:'heading.reconcile',title:summary,description:'仅校准本稿标题编号归属，不填号、不改正文。可用当前归属冲突 diagnosticId，须明确 intent=explicit。',
+    schemaVersion:1,target:'document',effect:'resource-write',editOwnership:'document-exclusive',permissions:['document.write','heading.ownership'],
+    inputSchema:object({ intent:{ type:'string',maxLength:8,enum:['explicit'] },diagnosticId:{ type:'string',minLength:32,maxLength:32 } },['intent']),
+    outputSchema:object({ summary:{ type:'string',maxLength:80 },patches:{ type:'array',maxItems:0,items:object() },
+      added:offset,updated:offset,removed:offset }),idempotency:'none',preview:true,rollback:'none' },
+    ready:() => !!service()?.isCurrentEditor(),execute(_input,source) {
+      const owner = service(), plan = source && owner?.prepareOwnershipRepair(source.markdown)
+      if (!plan || !source) throw new CapabilityError('CAPABILITY_UNAVAILABLE')
+      source.stage?.({ proof:plan.proof,ledger:plan.counts,current:() => service() === owner && plan.current(),
+        verified:(next,connected) => service() === owner && plan.verified(next,connected) })
+      return { summary,patches:[],...plan.counts }
+    } }
 }
 function headingSourceActions(service: () => NumberingPersistenceService | undefined): Binding[] {
   return commands.map(([command,title,description]) => ({

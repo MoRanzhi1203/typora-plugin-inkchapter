@@ -122,7 +122,8 @@ const outputs = {
   'module.apply-switch': basic({ planId: 'string', generation: 'integer', changed: 'array', status: 'string' }),
   'edit.ownership': basic({ state: 'string', mine: 'boolean', policy: 'string' }),
   'edit.execute': basic({ proposalId: 'string', status: 'string', bufferVerified: 'boolean', version: 'string', docId: 'string' }),
-  'action.list': page, 'action.invoke': basic({ capabilityId: 'string', schemaVersion: 'integer', generation: 'integer', result: 'object' }),
+  'action.list': page, 'action.invoke': { type:'object', oneOf:[basic({ capabilityId:'string',schemaVersion:'integer',generation:'integer',result:'object' }),
+    basic({ capabilityId:'string',schemaVersion:'integer',generation:'integer',proposalId:'string',paged:'boolean' })] },
   operations: basic({ proposalId: 'string', sourceVersion: 'string', status: 'string', bufferVerified: 'boolean' }),
   tasks: basic({ taskId: 'string', status: 'string', done: 'integer', total: 'integer', outputs: 'array' }),
   inbox: basic({ status: 'string' }),
@@ -142,7 +143,7 @@ const partial = {
   'gallery.list': ['gallery.list','Metadata only; no resource selection handles'],
   'share.create': ['share.create','Files and destination can only be selected in the host'],
   'document.replace': ['edit.propose','Only bounded proposals, no explicit whole-document operation'],
-  'diagnostic.fix': ['diagnostic.propose','Selected and automatic source proposals supported; language-only batches and missing-name actions supported; heading ownership needs a dedicated transaction'],
+  'diagnostic.fix': ['diagnostic.propose','Selected and automatic source proposals supported; language-only batches, missing-name actions and heading reconciliation supported; larger automatic batches still pending'],
   'image.convert': ['resource.propose','Copy destinations require local selection'],
   'image.upload': ['resource.propose','Only indexed references, no separate target selection'],
   'image.download': ['resource.propose','Selection of destination requires the host'],
@@ -162,6 +163,8 @@ const actions = inventory.map(row => {
   const settings = !!methods || numbering || ['ui.settings','code.settings','toc.settings','diagnostic.settings'].includes(id)
   const route = routes.get(formats ? 'config.inspect' : settings ? 'config.change' : format ? 'export.document' : incomplete?.[0] ?? id)
   const view = binding?.effect === 'view' && viewOwner(id) === row.moduleId && binding.editOwnership === 'document-exclusive'
+  const ledger = id === 'heading.reconcile' && row.moduleId === 'headings' && binding?.effect === 'resource-write' &&
+    binding.preview && binding.editOwnership === 'document-exclusive' && binding.permissions.join() === 'document.write,heading.ownership'
   const headingWrite = isHeadingWrite(id) && row.moduleId === 'headings' &&
     binding?.effect === 'buffer-write' && binding.preview && binding.editOwnership === 'document-exclusive' && binding.permissions.join() === 'document.write'
   const objectWrite = isObjectWrite(id) && row.moduleId === 'code-caption' && binding?.effect === 'buffer-write' && binding.preview &&
@@ -172,10 +175,10 @@ const actions = inventory.map(row => {
     binding.editOwnership === 'document-exclusive' && binding.permissions.join() === 'document.write,caption.names'
   const navigationWrite = structureIds.includes(id) && row.moduleId === 'navigation' && navigationIds.includes(id) &&
     binding?.effect === 'buffer-write' && binding.preview && binding.editOwnership === 'document-exclusive' && binding.permissions.join() === 'document.write'
-  const callable = !incomplete && (captionName || objectWrite || imageWrite || !!route || binding?.effect === 'read' || view || headingWrite || navigationWrite)
+  const callable = !incomplete && (ledger || captionName || objectWrite || imageWrite || !!route || binding?.effect === 'read' || view || headingWrite || navigationWrite)
   const status = callable ? ['document.selection','code.copy','heading.copy'].includes(id) ? 'UI_ADAPTER' : 'CALLABLE' : 'GAP'
   const imageList = ['image.search','image.locate','image.validate'].includes(id) && row.moduleId === 'image-edit'
-  const tests = id === 'section.locate' ? ['src/agent-bridge/operations.test.ts'] : id === 'diagnostic.panel' ? ['src/modules/diagnostic-actions.test.ts','src/agent-bridge/operations.test.ts'] : id === 'diagnostic.locate' ? ['src/agent-bridge/operations.test.ts'] : captionName ? ['src/heading-numbering/caption-store.test.ts','src/agent-bridge/operations.test.ts'] : objectWrite ? ['src/heading-numbering/object-number-persistence-service.test.ts','src/agent-bridge/operations.test.ts'] : imageList ? ['src/modules/image-list-actions.test.ts','src/agent-bridge/operations.test.ts'] : imageWrite ? ['src/modules/image-actions.test.ts','src/agent-bridge/operations.test.ts'] : headingWrite ? ['src/heading-numbering/numbering-persistence-service.test.ts','src/agent-bridge/operations.test.ts'] : numbering || methods || formats ? [headingRule || methods || formats ? 'src/modules/heading-rules.test.ts' : 'src/modules/object-rules.test.ts','src/agent-bridge/operations.test.ts'] : settings ? ['src/settings/ui-configuration.test.ts','src/agent-bridge/operations.test.ts'] : binding?.effect === 'buffer-write' ? ['src/agent-bridge/operations.test.ts'] : route?.tests ?? (id === 'document.selection' ? ['src/modules/document-selection.test.ts']
+  const tests = id === 'section.locate' ? ['src/agent-bridge/operations.test.ts'] : id === 'diagnostic.panel' ? ['src/modules/diagnostic-actions.test.ts','src/agent-bridge/operations.test.ts'] : id === 'diagnostic.locate' ? ['src/agent-bridge/operations.test.ts'] : captionName ? ['src/heading-numbering/caption-store.test.ts','src/agent-bridge/operations.test.ts'] : objectWrite ? ['src/heading-numbering/object-number-persistence-service.test.ts','src/agent-bridge/operations.test.ts'] : imageList ? ['src/modules/image-list-actions.test.ts','src/agent-bridge/operations.test.ts'] : imageWrite ? ['src/modules/image-actions.test.ts','src/agent-bridge/operations.test.ts'] : ledger || headingWrite ? ['src/heading-numbering/numbering-persistence-service.test.ts','src/agent-bridge/operations.test.ts'] : numbering || methods || formats ? [headingRule || methods || formats ? 'src/modules/heading-rules.test.ts' : 'src/modules/object-rules.test.ts','src/agent-bridge/operations.test.ts'] : settings ? ['src/settings/ui-configuration.test.ts','src/agent-bridge/operations.test.ts'] : binding?.effect === 'buffer-write' ? ['src/agent-bridge/operations.test.ts'] : route?.tests ?? (id === 'document.selection' ? ['src/modules/document-selection.test.ts']
     : view ? ['src/agent-bridge/operations.test.ts','src/document-utilities/content-block-toolbar-controller.test.ts']
     : binding && id.startsWith('module.') ? ['src/core/module-manager.test.ts','src/agent-bridge/session.test.ts']
     : id === 'heading.copy' ? ['src/modules/numbered-copy.test.ts','src/heading-numbering/numbered-selection.test.ts']
@@ -205,6 +208,7 @@ const actions = inventory.map(row => {
     ...((id === 'diagnostic.locate' || id === 'diagnostic.panel') && { service: 'src/modules/diagnostic-actions.ts' }),
     ...(captionName && { service: 'src/modules/caption-name-actions.ts' }),
     ...(objectWrite && { service: 'src/modules/object-source-actions.ts', workflow: id }),
+    ...(ledger && { service:'src/modules/heading-source-actions.ts' }),
     ...(headingWrite && { service: 'src/modules/heading-source-actions.ts', workflow: id }),
     ...(numbering && { fixed: { operation: 'numbering', settings: { kind: id.split('.')[0] } },
       service: id === 'object.rules' ? 'src/modules/object-policies.ts' : exceptions ? 'src/modules/heading-exceptions.ts' : id === 'heading.settings' ? 'src/modules/heading-policies.ts' : headingRule ? 'src/modules/heading-rules.ts' : 'src/modules/object-rules.ts', validator: 'src/core/object-rule-contract.ts', workflow: id }),

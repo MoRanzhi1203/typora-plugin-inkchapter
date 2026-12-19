@@ -1060,15 +1060,16 @@ describe('object source proposals', () => {
 
 function attachHeadings(c: ReturnType<typeof client>, actions: CapabilityRegistry) {
   const stop = new AbortController(), settings: Partial<InkChapterSettings> = {}
+  const commitNumbering = vi.fn((key: string,value:unknown,check:()=>void) => { check(); Object.assign(settings,{ [key]:value }) })
   const service = new NumberingPersistenceService({
-    settings: { get: (key: keyof InkChapterSettings) => settings[key], set: (key: string,value: unknown) => Object.assign(settings,{ [key]: value }) } as never,
+    settings: { commitNumbering,get: (key: keyof InkChapterSettings) => settings[key], set: (key: string,value: unknown) => Object.assign(settings,{ [key]: value }) } as never,
     getDocumentKey: () => 'private-doc', getMarkdown: () => c.live.markdown,
     getHeadingSettings: () => ({ preset: 'decimal-hierarchical', maxDepth: 6, enabled: true, numberingStart: 'h2',
       levels: getPresetLevels('decimal-hierarchical') }),
     getSourceOverrideEntries: () => ({ entries: [], counterPolicy: 'skip' }),
   })
   actions.bind({ id: 'headings', version: '1', required: {} },headingActions(() => service),stop.signal)
-  return { service, settings, stop }
+  return { service, settings, stop, commitNumbering }
 }
 
 it.each(['ok','inline','file','version','module','disconnect','permission','remote','size','invalid','timeout'] as const)(
@@ -1182,6 +1183,60 @@ describe('image source proposals', () => {
     expect(run({ name:'图',line:3 }).error.code).toBe('STALE_PLAN')
     expect(run({ name:'图',src:'a.png' }).error.code).toBe('INVALID_REQUEST')
     expect(run({ border:true,src:'a.png' },true,'image.style').error.code).toBe('INVALID_REQUEST')
+    expect(c.write).not.toHaveBeenCalled()
+  })
+})
+
+describe('heading ownership repair', () => {
+  function open(permission = true) {
+    const actions = new CapabilityRegistry(), c = client('propose',{ actions },false,false,permission ? ['headingOwnership'] : [])
+    c.live.markdown = '# Root\n\n## 1. Existing\n\n## Missing'
+    const { service, settings, stop, commitNumbering } = attachHeadings(c,actions)
+    const old = { identity:'obsolete',ownership:'inkchapter' as const,numberText:'8.',updatedAt:12 }
+    settings.numberingPersistence = { ...service.getConfig(), ownership:{ 'private-doc':{ obsolete:old }, other:{ obsolete:old } } }
+    const snap = { documentKey:c.live.key,structuralVerified:true,revision:1,diagnostics:[{ id:'a',documentKey:c.live.key,
+      code:'HEADING_NUMBER_OWNERSHIP_CONFLICT',category:'heading',severity:'warning' }] } as unknown as DocumentDiagnosticsSnapshot
+    c.port.checked = () => snap; c.port.checking = () => true
+    const ref = { ...c.ref,version:c.call('get_active_document').data.version }
+    const row = c.call('get_diagnostics',ref).data.items[0]
+    const run = (input:object = { diagnosticId:row.diagnosticId,intent:'explicit' },clear=true) => c.call('invoke_action',{
+      ...ref,generation:actions.generation,schemaVersion:1,capabilityId:'heading.reconcile',input },clear)
+    return { c,old,service,settings,stop,commitNumbering,row,run }
+  }
+  it('repairs the ledger alone without adopting manual numbers, filling gaps or touching another document', () => {
+    const { c,old,row,run,service,commitNumbering } = open()
+    expect(row).toMatchObject({ repair:'EXPLICIT_ONLY',repairAction:'heading.reconcile' })
+    expect(run({}).error.code).toBe('INVALID_REQUEST')
+    expect(run({ intent:'explicit',diagnosticId:opaque() }).error.code).toBe('INVALID_REQUEST')
+    const draft = run().data, id = { proposalId:draft.proposalId }
+    expect(draft).toMatchObject({ ledger:{ added:1,updated:0,removed:1 },ledgerVerified:false,selectedChanges:1 })
+    expect(JSON.stringify(draft)).not.toMatch(/private-doc|Existing|obsolete/)
+    c.call('request_apply',id)
+    c.sessions.select(c.id,c.review().revision,0); expect(c.review().selectedChanges).toBe(0)
+    c.sessions.select(c.id,c.review().revision,0); expect(c.review().candidateHash).toBe(draft.candidateHash)
+    expect(commitNumbering).not.toHaveBeenCalled(); c.approve()
+    expect(c.call('get_operation_status',id).data).toMatchObject({ ledgerVerified:true,status:'BUFFER_VERIFIED' })
+    expect(service.getConfig().ownership.other).toEqual({ obsolete:old })
+    expect(Object.values(service.getDiagnosticsFacts().ownership).map(r => r.ownership)).toEqual(['user-preserved'])
+    expect(run({ intent:'explicit' }).data.status).toBe('UNCHANGED')
+    expect(commitNumbering).toHaveBeenCalledTimes(1)
+    expect(c.write).not.toHaveBeenCalled()
+  })
+  it.each(['denied','ime','reconfigured','unloaded','unconfirmed'])('fails closed for %s', event => {
+    const { c,run,row,service,stop,commitNumbering } = open(event !== 'denied')
+    if (event === 'denied') {
+      expect(row.repairAction).toBeUndefined(); expect(run().error.code).toBe('PERMISSION_DENIED')
+    } else if (event === 'ime') expect(run(undefined,false).error.code).toBe('IME_ACTIVE')
+    else {
+      const id = { proposalId:run().data.proposalId }; c.call('request_apply',id)
+      const revision = c.review().revision
+      if (event === 'reconfigured') service.setSettings({ syncTiming:'manual' })
+      if (event === 'unloaded') stop.abort()
+      if (event === 'unconfirmed') commitNumbering.mockImplementationOnce(()=>{})
+      c.approve(revision)
+      expect(c.call('get_operation_status',id).data.ledgerVerified).toBe(false)
+    }
+    expect(commitNumbering).toHaveBeenCalledTimes(event === 'unconfirmed' ? 1 : 0)
     expect(c.write).not.toHaveBeenCalled()
   })
 })

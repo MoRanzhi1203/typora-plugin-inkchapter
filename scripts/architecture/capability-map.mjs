@@ -38,6 +38,7 @@ group('headings','main','大纲菜单、编号设置与命令面板',[
   ['heading.sync','重新同步全部编号',edit,'numbering.resync'], ['heading.remove','移除受管编号',edit,'numbering.remove-managed'],
   ['heading.clear-manual','清除手工编号',edit,'numbering.clear-current-manual-number'], ['heading.conflicts','检查编号冲突',read,'numbering.check-conflicts'],
   ['heading.copy','复制带编号的全文或选区',clip,'numbering.copy-numbered-markdown'],
+  ['heading.reconcile','核对本稿标题编号归属',resource],
   ['heading.export','导出编号副本',resource,'numbering.export-numbered'],
   ['outline.inspect','诊断大纲编号',read,'outline.probe'], ['outline.dump','导出大纲结构诊断',resource,'outline.dump-dom'],
   ['outline.sync','同步大纲编号',view,'outline.sync'], ['heading.facts','标题源码、结构和生效编号',read],

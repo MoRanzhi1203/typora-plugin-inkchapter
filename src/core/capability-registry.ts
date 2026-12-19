@@ -23,6 +23,7 @@ export type Input = Record<string, unknown>
 /** Private transaction companion. Never included in an action result or serialized to clients. */
 export interface SourceEffect {
   readonly proof: string
+  readonly ledger?: { added:number; updated:number; removed:number }
   readonly adoptions?: readonly number[]
   readonly caption?: { kind: 'table' | 'code'; ordinal: number; line: number; before: string; after: string }
   current(): boolean

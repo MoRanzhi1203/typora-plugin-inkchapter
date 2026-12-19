@@ -90,6 +90,7 @@ class AgentPage extends SettingTab {
     }
     if (peer) text(bar,'small',peer.client.name + ' · ' + peer.session.slice(0,8) + ' · ' + peer.document + (peer.canSave ? ' · 可保存' : ' · 不保存正文') +
       (peer.permissions?.includes('moduleManage') ? ' · 可启停本库模块' : '') +
+      (peer.permissions?.includes('headingOwnership') ? ' · 可修复标题归属' : '') +
       (peer.permissions?.includes('captionNames') ? ' · 可改表名和代码名' : '') +
       (peer.permissions?.includes('viewControl') ? ' · 可控制视图' : '') +
       (peer.permissions?.includes('configWrite') ? ' · 可改设置' : '') +
@@ -211,6 +212,10 @@ class AgentPage extends SettingTab {
       text(dialog, 'p', '提案说明：' + review.summary.replace(/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/g, ' ')).className = 'agent-summary'
       const info = review.diagnostics == null ? '原稿诊断未核实' : '原稿诊断 ' + review.diagnostics + ' 条'
       text(dialog, 'p', info + ' · 预检未发现冲突，确认时复核。不主动保存正文。')
+      if (review.ledger) {
+        const { added,updated,removed } = review.ledger
+        text(dialog,'p','核对本稿全部标题归属，新增 ' + added + ' 条、更新 ' + updated + ' 条、移除 ' + removed + ' 条。正文不变，不能通过正文撤销。')
+      }
       if (review.caption) {
         const { line,before,after } = review.caption
         text(dialog,'p','第 ' + line + ' 行 · 仅更新题注文件，不改正文。恢复时需重新设置原名。')
@@ -228,7 +233,7 @@ class AgentPage extends SettingTab {
         box.type = 'checkbox'; box.checked = selected
         box.onchange = e => { if (e.isTrusted) sessions.select(id, revision, index) }
         line.appendChild(box)
-        text(line, 'span', review.caption ? ' 保存题注名称' : !changes.length ? ' 接管所列题注' : ' 第 ' + changes[0].line + ' 行 · ' + (changes[0].section || '正文') + (changes.length > 1 ? '（整组）' : ''))
+        text(line, 'span', review.ledger ? ' 更新本稿归属记录' : review.caption ? ' 保存题注名称' : !changes.length ? ' 接管所列题注' : ' 第 ' + changes[0].line + ' 行 · ' + (changes[0].section || '正文') + (changes.length > 1 ? '（整组）' : ''))
         for (const change of changes) {
           const show = (sign: string, value: string) => {
             const lines = value ? value.split(/\r\n|\n|\r/) : []
@@ -297,7 +302,7 @@ class AgentPage extends SettingTab {
       text(dialog, 'p', '「允许提案」逐次确认。「连续修改正文」另需本人交出编辑权，之后可连续改稿，不含保存。查看模块为只读。管理模块另需勾选，交接后可连续启停，开关保存到本库。普通图片和导出请求逐次审批，连续执行须另选工作流专项授权。')
       text(dialog, 'p', risk)
       const extras = text(dialog, 'details', '') as HTMLDetailsElement
-      text(extras, 'summary', '另行授权题注名称、设置、视图、模块、工作流、接收任务、导出、图片与分享（默认全部关闭）')
+      text(extras, 'summary', '另行授权编号归属、题注名称、设置、视图、模块、工作流、接收任务、导出、图片与分享（默认全部关闭）')
       text(extras, 'p', '“仅接收任务”忽略附加勾选。以下仅对这次配对生效。传输和迁移还需勾选当前稿件图片；上传另需远端新建；分享另需图库与远端新建。工作流连续导出或转换还需勾选运行或管理工作流，并选择连续修改。')
       const grid = text(extras, 'div', '')
       grid.className = 'agent-permissions'

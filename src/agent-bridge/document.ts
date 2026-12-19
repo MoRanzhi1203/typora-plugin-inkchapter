@@ -152,6 +152,8 @@ export class DocumentGrant {
 
   private readonly allowStructure: Access = a => !this.inboxOnly && this.inspect && this.propose &&
     a.target === 'document' && a.preview && a.editOwnership === 'document-exclusive' && (
+    a.id === 'heading.reconcile' ? a.moduleId === 'headings' && this.permissions.includes('headingOwnership') &&
+      a.effect === 'resource-write' && a.permissions.join() === 'document.write,heading.ownership' :
     a.moduleId === nameOwner(a.id) ? this.permissions.includes('captionNames') && a.effect === 'resource-write' &&
       a.permissions.join() === 'document.write,caption.names' :
     (a.moduleId === 'navigation' && structureIds.some(id => id === a.id) ||
@@ -191,6 +193,13 @@ export class DocumentGrant {
     if (!registry) return fail('CAPABILITY_UNAVAILABLE')
     const { markdown } = this.snapshot(args)
     try {
+      const reconcile = args.capabilityId === 'heading.reconcile'
+      if (reconcile && args.input?.diagnosticId !== undefined) {
+        const frame = this.diagnostics, row = this.diagnosticIds.get(String(args.input.diagnosticId))
+        if (!this.permissions.includes('headingOwnership')) return fail('PERMISSION_DENIED')
+        if (!frame?.structuralVerified || this.port.checked(markdown) !== frame) return fail('STALE_DIAGNOSTICS')
+        if (!row || row.code !== 'HEADING_NUMBER_OWNERSHIP_CONFLICT' || !frame.diagnostics.includes(row)) return fail('INVALID_REQUEST')
+      }
       const missingName = (id:string,kind:'table'|'code',title:string) => {
         const frame = this.diagnostics, row = this.diagnosticIds.get(id), planner = this.port.planner?.()
         if (!planner || !this.port.checking()) return fail('CAPABILITY_UNAVAILABLE')
@@ -202,7 +211,7 @@ export class DocumentGrant {
       }
       const result = registry.invoke(args.capabilityId!, args.schemaVersion!, args.generation!, args.input!, this.allowStructure,
         { markdown, sections: this.nodes ?? [], ...(nameOwner(args.capabilityId) && { missingName }),
-          ...((isHeadingWrite(args.capabilityId) || isObjectWrite(args.capabilityId) || nameOwner(args.capabilityId)) && { stage }) })
+          ...((reconcile || isHeadingWrite(args.capabilityId) || isObjectWrite(args.capabilityId) || nameOwner(args.capabilityId)) && { stage }) })
       this.snapshot(args)
       if (registry !== this.port.actions || args.generation !== registry.generation) return fail('STALE_PLAN')
       return result as { patches: Patch[]; summary: string }
@@ -313,6 +322,8 @@ export class DocumentGrant {
         if (this.descriptor(action)?.available) names.set(kind.toUpperCase() + '_MISSING_NAME',action)
       }
     }
+    if (this.permissions.includes('headingOwnership') && this.descriptor('heading.reconcile')?.available)
+      names.set('HEADING_NUMBER_OWNERSHIP_CONFLICT','heading.reconcile')
     const batch = page(items, start, d => {
       const item = { severity: d.severity, code: /^[A-Z0-9_]{1,100}$/.test(d.code) ? d.code : 'DOCUMENT_CHECK', category: d.category }
       if (snap.structuralVerified !== true) return item
@@ -325,7 +336,7 @@ export class DocumentGrant {
       const line = d.location && 'startLine' in d.location ? d.location.startLine : undefined
       const targetCount = d.nonLocatableNotice || !d.location ? 0 : d.location.kind === 'multi-target' ? d.location.targets.length : 1
       const repairAction = names.get(item.code)
-      return { ...item, diagnosticId, targetCount, ...(repairAction && { repairAction }), repair: repairAction ? 'USER_INPUT_REQUIRED' : planner?.describe(item.code) ?? 'UNAVAILABLE', ...(typeof line === 'number' && Number.isSafeInteger(line) && line >= 0 && { startLine: line }) }
+      return { ...item, diagnosticId, targetCount, ...(repairAction && { repairAction }), repair: repairAction === 'heading.reconcile' ? 'EXPLICIT_ONLY' : repairAction ? 'USER_INPUT_REQUIRED' : planner?.describe(item.code) ?? 'UNAVAILABLE', ...(typeof line === 'number' && Number.isSafeInteger(line) && line >= 0 && { startLine: line }) }
     })
     return { version, status: snap.structuralVerified === true ? 'verified' : 'degraded', total: items.length, ...batch }
   }

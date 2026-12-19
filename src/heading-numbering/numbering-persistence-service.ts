@@ -666,6 +666,20 @@ export class NumberingPersistenceService {
     const documentKey = this.deps.getDocumentKey()
     const markdown = this.deps.getMarkdown()
     if (!documentKey || markdown == null) return false
+    const reconciled = this.reconciledRecords(documentKey,markdown)
+    const config = this.getConfig()
+    if (JSON.stringify(getDocumentOwnership(config, documentKey)) !== JSON.stringify(reconciled)) {
+      this.deps.settings.set(
+        NUMBERING_PERSISTENCE_SETTINGS_KEY as keyof InkChapterSettings,
+        withDocumentOwnership(config, documentKey, reconciled) as never,
+      )
+      this.notifyListeners()
+    }
+    this.lastFailure = null
+    return true
+  }
+
+  private reconciledRecords(documentKey: string, markdown: string) {
     const settings = this.getSettings()
     const headingSettings = this.deps.getHeadingSettings()
     const overrides = this.deps.getSourceOverrideEntries()
@@ -703,16 +717,46 @@ export class NumberingPersistenceService {
       }
     }
 
-    const config = this.getConfig()
-    if (JSON.stringify(getDocumentOwnership(config, documentKey)) !== JSON.stringify(reconciled)) {
-      this.deps.settings.set(
-        NUMBERING_PERSISTENCE_SETTINGS_KEY as keyof InkChapterSettings,
-        withDocumentOwnership(config, documentKey, reconciled) as never,
-      )
-      this.notifyListeners()
+    return reconciled
+  }
+
+  /** A ledger-only operation never invokes the automatic fill path. Use the
+   * same reconciliation as the panel, pin its inputs and publish synchronously. */
+  prepareOwnershipRepair(markdown: string) {
+    const active = this.captureSession(), key = this.getDocumentKey()
+    const store = this.deps.settings as PluginSettings<InkChapterSettings> & {
+      commitNumbering?(key:'numberingPersistence', next:NumberingPersistenceConfig, check:()=>void):void
     }
-    this.lastFailure = null
-    return true
+    if (!key || !active() || this.writing || !store.commitNumbering || markdown !== this.deps.getMarkdown()) return null
+    const fingerprint = () => {
+      const f = this.getDiagnosticsFacts()
+      return sourceDigest(JSON.stringify([key,this.getConfig(),f.settings,f.overrideEntries,f.counterPolicy]))
+    }
+    const proof = fingerprint(), previous = getDocumentOwnership(this.getConfig(),key)
+    const next = this.reconciledRecords(key,markdown)
+    let added = 0, updated = 0
+    for (const [id,row] of Object.entries(next)) {
+      const old = previous[id]
+      if (!old) added++
+      else if (old.numberText !== row.numberText || old.ownership !== row.ownership) updated++
+      else next[id] = old
+    }
+    const removed = Object.keys(previous).filter(id => !Object.hasOwn(next,id)).length
+    const counts = { added,updated,removed }
+    const current = () => active() && !this.writing && this.getDocumentKey() === key && this.deps.getMarkdown() === markdown && fingerprint() === proof
+    let used = false
+    return { proof,counts,current,verified:(value:string,connected?:()=>boolean) => {
+      if (used || value !== markdown || !current() || !connected?.() || !(added || updated || removed)) return false
+      used = true
+      const raw = store.get(NUMBERING_PERSISTENCE_SETTINGS_KEY)
+      const config = withDocumentOwnership(raw ?? this.getConfig(),key,next)
+      store.commitNumbering!(NUMBERING_PERSISTENCE_SETTINGS_KEY,config,() => {
+        if (!current() || !connected()) throw Error('CONFIG_CONFLICT')
+      })
+      this.notifyListeners()
+      return active() && this.getDocumentKey() === key && this.deps.getMarkdown() === markdown &&
+        JSON.stringify(getDocumentOwnership(this.getConfig(),key)) === JSON.stringify(next)
+    } }
   }
 
   /**

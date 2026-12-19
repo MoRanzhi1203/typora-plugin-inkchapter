@@ -1,6 +1,6 @@
 /** Shared, closed schemas. No host, SDK or platform imports. */
 export const protocol = '1.4'
-export const connectorVersion = '1.29.0'
+export const connectorVersion = '1.30.0'
 export const frameLimit = 65536
 export const idPattern = /^[a-f0-9]{32}$/
 export type Patch = { start: number; end: number; before: string; after: string }
@@ -13,6 +13,7 @@ export const permissions = {
   formatDelete: '允许删除未引用的自定义编号格式或重置格式库（须同时允许修改设置并交接）',
   configRead: '查看本库界面、目录、检测、标题格式库、标题、题注和公式编号设置及配置模板',
   configWrite: '查看并修改本库模板、标题格式库、题注和公式编号及本库和本文标题编号、界面、目录和检测设置（须选连续修改）',
+  headingOwnership: '核对并修复本稿全部标题编号归属记录（不修改正文，需允许提案或连续修改）',
   captionNames: '查看并更改本稿表名与代码名（写入题注文件，需允许提案或连续修改）',
   viewControl: '控制当前文档视图（章节和图片定位、代码折展、诊断面板和定位，须选连续修改）',
   moduleInspect: '查看模块、依赖及启停影响（只读）',
@@ -155,7 +156,7 @@ export function extensionFix(id: unknown): id is string {
 }
 export function structural(tool: unknown, args: unknown) {
   return tool === 'inkchapter_invoke_action' && isObject(args) &&
-    (structureIds.some(id => id === args.capabilityId) || isHeadingWrite(args.capabilityId) || isObjectWrite(args.capabilityId) || !!imageOwner(args.capabilityId) || !!nameOwner(args.capabilityId) || extensionFix(args.capabilityId))
+    (args.capabilityId === 'heading.reconcile' || structureIds.some(id => id === args.capabilityId) || isHeadingWrite(args.capabilityId) || isObjectWrite(args.capabilityId) || !!imageOwner(args.capabilityId) || !!nameOwner(args.capabilityId) || extensionFix(args.capabilityId))
 }
 export const viewIds = ['code.fold.set','code.fold.block','image.locate','diagnostic.locate','diagnostic.panel','section.locate'] as const
 export const viewOwner = (id: unknown) => id === 'section.locate' ? 'navigation' : id === 'diagnostic.locate' || id === 'diagnostic.panel' ? 'check' : id === 'image.locate' ? 'image-edit' : viewIds.some(key => key === id) ? 'code-fold' : undefined
@@ -163,7 +164,7 @@ export function controlsView(tool: unknown, args: unknown) {
   return tool === 'inkchapter_invoke_action' && isObject(args) && viewIds.some(id => id === args.capabilityId)
 }
 export function usesResources(permission: Permission) {
-  return permission !== 'captionNames' && permission !== 'workflowExport' && permission !== 'workflowImages' && permission !== 'dispatch' && permission !== 'moduleInspect' && permission !== 'moduleManage' && permission !== 'viewControl' &&
+  return permission !== 'headingOwnership' && permission !== 'captionNames' && permission !== 'workflowExport' && permission !== 'workflowImages' && permission !== 'dispatch' && permission !== 'moduleInspect' && permission !== 'moduleManage' && permission !== 'viewControl' &&
     permission !== 'formatDelete' && permission !== 'configRead' && permission !== 'configWrite' && permission !== 'workflowRun' && permission !== 'workflowManage'
 }
 export type Tool = keyof typeof definitions
