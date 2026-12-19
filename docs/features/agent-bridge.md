@@ -63,6 +63,8 @@ enabled = true
 
 客户端先取当前文档的 id 和 version，再以 docId 和 version 调用 `inkchapter_list_actions`。找到可用的 `document.selection` 或 `code.fold.state`，按[动作契约](../architecture/agent-bridge.md)传入动作 ID、接口版本、目录代次和空对象 input。选区每页最多 4096 个 UTF-16 单元；more 为真时把 next 作为下次的 offset，并带回 selection。选区变化后须丢掉旧页。模块启停后重新查目录。
 
+要取得带编号的 Markdown，可要求客户端「只复制我选中的部分，保留标题编号」。客户端使用 heading.copy 的 selection 范围；没有选区时会停止。需要整篇副本时明确指定 document。操作不改原稿，也不占用剪贴板。
+
 要读取代码，可要求客户端「把第二个代码块里的完整代码给我」。客户端用 code.copy 和 index 1 获取内容，长代码按 next 和 block 续读，不会改你的剪贴板。
 
 要改变显示，配对时额外勾选「控制当前文档视图」，选择连续修改并主动交出编辑权。此后可要求「只收起第二个代码块」或「展开全文代码」。客户端应核对实际状态：短代码仍完整显示，选区或光标保护也可能阻止收起。视图控制不保存文稿。

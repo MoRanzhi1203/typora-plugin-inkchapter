@@ -14,6 +14,7 @@ interface SourceCapability {
   session: SourceSession
   reconcileHeadings(): void
   bindHeadings(owner: HeadingOwner): () => void
+  numberedCopy(markdown: string): string | undefined
   bindObjects(service: ObjectNumberPersistenceService): () => void
 }
 
@@ -74,6 +75,9 @@ export const activate: PackageFeature = (host, scope) => {
       if (!owner || scope.signal.aborted) return
       owner.persistence.reconcileOwnership()
       owner.reconcile()
+    },
+    numberedCopy(markdown) {
+      return objects?.materializeNumberedMarkdown(markdown).objectPlan.nextMarkdown
     },
     bindObjects(service) {
       if (scope.signal.aborted || objects) throw Error('重复或已失效的题注持久化服务。')

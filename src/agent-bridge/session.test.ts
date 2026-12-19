@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { CapabilityRegistry } from '../core/capability-registry'
 import { bindModuleQueries } from '../core/module-actions'
 import { ModuleManager } from '../core/module-manager'
+import { numberedCopyAction } from '../modules/numbered-copy'
 import { foldActions } from '../modules/code-fold-actions'
 import { opaque } from './document'
 import type { SourcePort } from './document'
@@ -36,6 +37,19 @@ function fixture() {
 }
 
 describe('scoped actions', () => {
+  it.each([true,false])('only discloses a numbered copy with inspect and an explicit scope: %s', inspect => {
+    const f = fixture(), registry = f.source.actions = new CapabilityRegistry()
+    const stop = new AbortController()
+    registry.bind({ id: 'headings', version: '1', required: {} },[numberedCopyAction(() => true, () => '## 2. Title')],stop.signal)
+    const ref = f.grant(inspect), generation = registry.generation
+    const invoke = (input: object) => f.call('invoke_action',{ ...ref, generation, schemaVersion: 1, capabilityId: 'heading.copy', input })
+    expect(invoke({}).error.code).toBe(inspect ? 'INVALID_REQUEST' : 'PERMISSION_DENIED')
+    const result = invoke({ scope: 'document' })
+    if (inspect) expect(result.data.result.text).toBe('## 2. Title')
+    else expect(result.error.code).toBe('PERMISSION_DENIED')
+    stop.abort()
+    expect(invoke({ scope: 'document' }).error.code).toBe('STALE_PLAN')
+  })
   it.each([true,false])('separates module inspection from document access: %s', modules => {
     const f = fixture(), actions = f.source.actions = new CapabilityRegistry()
     const manager = new ModuleManager([],actions,{ probes: {} },'1',new Set())

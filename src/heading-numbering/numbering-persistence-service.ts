@@ -795,14 +795,10 @@ export class NumberingPersistenceService {
     })
   }
 
-  exportNumberedMarkdown(): NumberingExportResult {
-    const markdown = this.deps.getMarkdown()
-    if (markdown == null) {
-      return { ...this.skipped('command-export', 'NO_MARKDOWN', '无法读取当前文档'), markdown: null, fileName: null }
-    }
+  materializeHeadingCopy(markdown: string) {
     const overrides = this.deps.getSourceOverrideEntries()
     // §18 — export copies fill MISSING numbers and preserve real source numbers.
-    const plan = planHeadingNumberPersistence(markdown, this.deps.getHeadingSettings(), {
+    return planHeadingNumberPersistence(markdown, this.deps.getHeadingSettings(), {
       mode: 'export',
       policy: 'preserve',
       writtenAlphabeticRows: this.writtenAlphabeticRows,
@@ -811,6 +807,14 @@ export class NumberingPersistenceService {
       counterPolicy: overrides.counterPolicy,
       adaptiveDocumentStyle: this.deps.shouldUseAdaptiveDocumentStyle?.() === true,
     })
+  }
+
+  exportNumberedMarkdown(): NumberingExportResult {
+    const markdown = this.deps.getMarkdown()
+    if (markdown == null) {
+      return { ...this.skipped('command-export', 'NO_MARKDOWN', '无法读取当前文档'), markdown: null, fileName: null }
+    }
+    const plan = this.materializeHeadingCopy(markdown)
     const fileName = this.resolveExportFileName()
     const written = this.deps.writeExportFile?.(fileName, plan.nextMarkdown) ?? null
     if (written == null) {

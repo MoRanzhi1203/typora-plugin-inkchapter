@@ -17,7 +17,8 @@ import { editImage, imageAt } from './image-management/image-properties'
 import { buildImageReferencePanel, type ImageSelection } from './image-management/document-image-list'
 import { parseMarkdownImageReferences } from './image-management/image-asset-model'
 import { legacyTag } from './heading-numbering/object-number-persistence'
-import { bindNumberedSelection, copyNumberedMarkdown } from './heading-numbering/numbered-selection'
+import { bindNumberedSelection } from './heading-numbering/numbered-selection'
+import { numberedCopy, numberedCopyAction } from './modules/numbered-copy'
 import { failure } from './core/feedback-issue'
 import { Plugin } from '@typora-community-plugin/core'
 import { InkChapterPluginSettings } from './settings/inkchapter-plugin-settings'
@@ -2609,13 +2610,8 @@ export default class extends Plugin<InkChapterSettings> {
         const service = this.objectNumberingPersistence
         if (!service || this.source.binding().mismatch) return
         try {
-          const op = editor.UserOp as unknown as {
-            prepMarkHtml(html: string, host: typeof editor): { html(): string }
-            getMarkdownSourceFrom(html: string): string
-          }
-          const text = copyNumberedMarkdown(document,
-            () => service.materializeNumberedMarkdown(editor.getMarkdown()).objectPlan.nextMarkdown,
-            contentBlockClipboard.readCodeSource, html => op.getMarkdownSourceFrom(op.prepMarkHtml(html, editor).html()))
+          const text = numberedCopy(document,editor,
+            () => service.materializeNumberedMarkdown(editor.getMarkdown()).objectPlan.nextMarkdown,'auto')
           if (!text) { this.tasks.warning('墨章：未能读取正文选区'); return }
           const copied = await contentBlockClipboard.copyText(text)
           if (!copied.ok) this.tasks.error('墨章：复制失败，请检查剪贴板')
@@ -4483,7 +4479,10 @@ export default class extends Plugin<InkChapterSettings> {
       'source-safety': [selectionAction(() => this.source.lease())],
       navigation: navigationActions(() => !document.body.classList.contains('typora-sourceview-on')),
       'code-fold': foldActions(() => this.documentUtilities?.host),
-      headings: headingActions(() => this.numberingPersistence),
+      headings: [...headingActions(() => this.numberingPersistence), numberedCopyAction(
+        () => !!this.objectNumberingPersistence && !this.source.binding().mismatch && !document.body.classList.contains('typora-sourceview-on'),
+        scope => numberedCopy(document,editor,
+          () => this.objectNumberingPersistence!.materializeNumberedMarkdown(this.source.lease().markdown).objectPlan.nextMarkdown,scope))],
       'figure-caption': captionActions('figure',() => this.objectNumberingPersistence),
       'table-caption': captionActions('table',() => this.objectNumberingPersistence),
       'code-caption': captionActions('code',() => this.objectNumberingPersistence),

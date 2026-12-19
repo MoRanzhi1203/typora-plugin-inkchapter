@@ -80,13 +80,14 @@ const contractFile = path.join(out,'contracts.mjs')
 await build({ stdin: { contents: [
   "import { moduleContracts } from './src/core/module-actions'",
   "import { foldContracts } from './src/modules/code-fold-actions'",
+  "import { numberedCopyAction } from './src/modules/numbered-copy'",
   "import { selectionAction } from './src/modules/document-selection'",
   "import { headingActions, captionActions } from './src/modules/numbering-actions'",
   "import { navigationActions } from './src/modules/navigation-actions'",
   "import { formulaAction } from './src/modules/formula-action'",
   "const absent = () => undefined",
   "const facts = [...navigationActions(absent), ...headingActions(absent), ...['figure','table','code'].flatMap(kind => captionActions(kind,absent)), formulaAction(absent,absent)]",
-  "export const contracts = [...moduleContracts, ...Object.values(foldContracts), selectionAction(absent).contract, ...facts.map(a => a.contract)]",
+  "export const contracts = [...moduleContracts, ...Object.values(foldContracts), selectionAction(absent).contract, numberedCopyAction(absent,absent).contract, ...facts.map(a => a.contract)]",
 ].join('\n'), resolveDir: process.cwd() }, bundle: true, platform: 'node', format: 'esm', outfile: contractFile })
 const { contracts } = await import(pathToFileURL(contractFile))
 const bindings = new Map(contracts.map(contract => [contract.id,contract]))
@@ -144,10 +145,11 @@ const actions = inventory.map(row => {
   const route = routes.get(settings ? 'config.change' : format ? 'export.document' : incomplete?.[0] ?? id)
   const view = binding?.effect === 'view' && viewIds.includes(id) && binding.editOwnership === 'document-exclusive'
   const callable = !incomplete && (!!route || binding?.effect === 'read' || view || id === 'toc.insert' && binding?.effect === 'buffer-write')
-  const status = callable ? ['document.selection','code.copy'].includes(id) ? 'UI_ADAPTER' : 'CALLABLE' : 'GAP'
+  const status = callable ? ['document.selection','code.copy','heading.copy'].includes(id) ? 'UI_ADAPTER' : 'CALLABLE' : 'GAP'
   const tests = settings ? ['src/settings/ui-configuration.test.ts','src/agent-bridge/operations.test.ts'] : binding?.effect === 'buffer-write' ? ['src/agent-bridge/operations.test.ts'] : route?.tests ?? (id === 'document.selection' ? ['src/modules/document-selection.test.ts']
     : view ? ['src/agent-bridge/operations.test.ts','src/document-utilities/content-block-toolbar-controller.test.ts']
     : binding && id.startsWith('module.') ? ['src/core/module-manager.test.ts','src/agent-bridge/session.test.ts']
+    : id === 'heading.copy' ? ['src/modules/numbered-copy.test.ts','src/heading-numbering/numbered-selection.test.ts']
     : id === 'formula.facts' ? ['src/modules/formula-action.test.ts']
     : binding && id.startsWith('heading.') ? ['src/heading-numbering/numbering-persistence-service.test.ts']
     : binding && (id.endsWith('.facts') || id === 'object.conflicts') ? ['src/heading-numbering/object-number-persistence-service.test.ts']
@@ -163,7 +165,7 @@ const actions = inventory.map(row => {
   if (id === 'share.create') permission.push('gallery','remoteWrite')
   if (['image.convert','image.upload','image.download'].includes(id)) permission.push('resources')
   if (id === 'image.upload') permission.push('remoteWrite')
-  return { ...row, ui, status, ...(id === 'code.copy' && { effect: 'read', uiEffect: effect, adapter: 'Return the same source text without changing the system clipboard' }), moduleVersion: mod.version, dependencies: mod.required, lifecycle: mod.activation ?? 'host',
+  return { ...row, ui, status, ...(['code.copy','heading.copy'].includes(id) && { effect: 'read', uiEffect: effect, adapter: 'Return the same source text without changing the system clipboard' }), moduleVersion: mod.version, dependencies: mod.required, lifecycle: mod.activation ?? 'host',
     risk: doc ? 'content' : effect === 'read' || binding?.effect === 'read' ? 'disclosure' : effect === 'view' ? 'focus' : 'external-change',
     tool: route?.tool ?? (callable ? 'inkchapter_invoke_action' : null), ...(format && { fixed: { format } }),
     permissions: binding?.permissions ?? (permission ?? null),
