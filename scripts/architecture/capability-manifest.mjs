@@ -102,6 +102,8 @@ const outputs = {
   'document.read': fragment, 'heading.outline': page, 'section.read': fragment, 'diagnostic.list': page, 'image.references': page,
   'document.save': basic({ clientId: 'string', docId: 'string', version: 'string', status: 'string' }),
   'document.save-status': basic({ clientId: 'string', docId: 'string', version: 'string', status: 'string' }),
+  'module.plan-switch': basic({ planId: 'string', generation: 'integer', steps: 'array', expiresAt: 'integer' }),
+  'module.apply-switch': basic({ planId: 'string', generation: 'integer', changed: 'array', status: 'string' }),
   'edit.ownership': basic({ state: 'string', mine: 'boolean', policy: 'string' }),
   'edit.execute': basic({ proposalId: 'string', status: 'string', bufferVerified: 'boolean', version: 'string', docId: 'string' }),
   'action.list': page, 'action.invoke': basic({ capabilityId: 'string', schemaVersion: 'integer', generation: 'integer', result: 'object' }),
@@ -120,6 +122,7 @@ const routes = new Map(aliases.map(row => [row.id,row]))
 ensure(routes.size === tools.length,'Duplicate protocol id')
 // Partial paths are evidence for reuse, not credit for an equivalent operation.
 const partial = {
+  'module.enable': ['module.apply-switch','Installed business modules only; bridge stop and independent recovery pending'],
   'gallery.list': ['gallery.list','Metadata only; no resource selection handles'],
   'share.create': ['share.create','Files and destination can only be selected in the host'],
   'document.replace': ['edit.propose','Only bounded proposals, no explicit whole-document operation'],

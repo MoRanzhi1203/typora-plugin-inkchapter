@@ -1,6 +1,8 @@
 import { capabilities, display, DocumentGrant, opaque, Refusal, sameDocument } from './document'
 import type { SourcePort } from './document'
 import { LocalGrant } from './authority'
+import { CapabilityError } from '../core/capability-registry'
+import type { ModuleManager } from '../core/module-manager'
 import { EditOwnership, type EditTarget } from './edit-ownership'
 import { Operations } from './operations'
 import { ResourceTasks } from './tasks'
@@ -21,6 +23,8 @@ export interface Transport {
 import type { SaveReceipt } from './save'
 type Saved = SaveReceipt & { clientId: string; docId: string; version: string }
 interface Peer {
+  modulePlan?: { manager: ModuleManager; plan: ReturnType<ModuleManager['plan']>; id: string; version: string;
+    grant: string; expires: number }
   saves: Map<string,Saved>
   client: ReturnType<typeof identify>; inbox?: Inbox
   label: string; session: string; started: number; expires: number; challenge?: string
@@ -69,8 +73,68 @@ export class Sessions {
     const session = this.editing.holder
     this.editing.release()
     for (const peer of this.peers.values()) if (peer.session === session) {
+      peer.modulePlan = undefined
       peer.operations?.cancelPending()
       this.record(peer,'reclaim','OK')
+    }
+  }
+  private modules(id: string, peer: Peer, args: Args, apply: boolean) {
+    const { modules: manager, writer, actions } = this.source, { grant, authority } = peer
+    if (!manager || !writer?.clean || !actions || !grant?.continuous || !authority || !grant.permissions.includes('moduleManage') ||
+        !authority.permits(this.subject(peer),'module.inspect',this.now())) throw new Refusal('PERMISSION_DENIED')
+    if (peer.inbox?.receipt) throw new Refusal('PERMISSION_DENIED')
+    const lease = grant.snapshot(args)
+    const allowed = (enable: boolean, steps: readonly string[]) => {
+      if (this.peers.get(id) !== peer || peer.authority !== authority || this.source.modules !== manager ||
+          !authority.permits(this.subject(peer),enable ? 'module.enable' : 'module.disable',this.now()) ||
+          steps.some(key => key === 'source-safety' || key === 'agent-bridge')) throw new Refusal('PERMISSION_DENIED')
+    }
+    try {
+      if (!apply) {
+        if (args.generation !== actions.generation) throw new Refusal('STALE_PLAN')
+        const plan = manager.plan(args.moduleId!,args.intent === 'enable')
+        allowed(plan.enable,plan.steps)
+        if (plan.reason === 'BUSY') throw new Refusal('TASK_BUSY')
+        if (plan.reason !== 'NONE') throw new Refusal('CAPABILITY_UNAVAILABLE')
+        const planId = opaque(), expiresAt = Math.min(peer.expires,this.now() + 60000)
+        peer.modulePlan = { manager, plan, id: planId, expires: expiresAt, version: args.version!, grant: authority.generation }
+        return { ...plan, planId, expiresAt }
+      }
+      const held = peer.modulePlan
+      if (!held || held.id !== args.planId || held.manager !== manager || held.version !== args.version || held.grant !== authority.generation ||
+          held.plan.generation !== actions.generation || held.expires <= this.now()) throw new Refusal('STALE_PLAN')
+      if (this.saving || [...this.peers.values()].some(p => p.inbox?.receipt || p.tasks?.busy || p.operations?.reviewing || p.reserving)) {
+        throw new Refusal('TASK_BUSY')
+      }
+      const target = this.target(peer)
+      const result = this.editing.transact(args.ownerEpoch!,target,current => {
+        peer.modulePlan = undefined
+        const check = (steps: readonly string[]) => {
+          allowed(held.plan.enable,steps)
+          if (!current() || held.expires <= this.now()) throw new Refusal('EDIT_OWNERSHIP_REQUIRED')
+          const live = grant.current()
+          if (live.revision !== lease.revision || live.markdown !== lease.markdown) throw new Refusal('STALE_SOURCE')
+        }
+        check(held.plan.steps)
+        if (!writer.clean!(lease)) throw new Refusal('SOURCE_DISK_CONFLICT')
+        const baseline = writer.baseline(lease)
+        const applied = manager.apply(held.plan,{ local: false, check: steps => {
+          check(steps)
+          if (writer.baseline(lease) !== baseline) throw new Refusal('SOURCE_DISK_CONFLICT')
+        } })
+        if (applied.changed.length) for (const other of this.peers.values()) {
+          other.modulePlan = undefined
+          other.operations?.cancelPending()
+        }
+        return applied
+      },value => ({ target: this.target(peer), expected: lease.markdown, moduleGeneration: value.generation }))
+      return { ...result, planId: held.id, status: result.changed.length ? 'SETTINGS_VERIFIED' : 'UNCHANGED' }
+    } catch (error) {
+      if (error instanceof Refusal) throw error
+      if (error instanceof CapabilityError) throw new Refusal(error.code)
+      if (error instanceof Error && error.message === 'MODULE_RECOVERY_REQUIRED') throw new Refusal('RECOVERY_REQUIRED')
+      if (error instanceof Error && error.message === 'CONFIG_CONFLICT') throw new Refusal('RESOURCE_CHANGED')
+      throw new Refusal('TASK_FAILED')
     }
   }
   private saving?: object
@@ -261,9 +325,13 @@ export class Sessions {
       else if (choice !== 'deny') {
         const canSave = choice === 'save', continuous = canSave || choice === 'operate', propose = continuous || choice === 'propose'
         if (continuous && (!this.source.lockEditor || !this.source.inputClear)) throw new Refusal('CAPABILITY_UNAVAILABLE')
+        const manage = continuous && permissions.includes('moduleManage')
+        if (permissions.includes('moduleManage') && (!manage || !this.source.modules || !this.source.writer?.clean)) throw new Refusal('PERMISSION_DENIED')
+        if (manage && !permissions.includes('moduleInspect')) permissions = [...permissions,'moduleInspect']
         p.grant = new DocumentGrant(this.source, lease, this.host, choice === 'inspect' || propose, propose, permissions, choice === 'inbox', continuous, canSave)
-        if (continuous) p.authority = new LocalGrant(this.subject(p),'operate','preAuthorized',
-          ['document.read','document.inspect','document.write',...(canSave ? ['document.save' as const] : [])],this.now() + 15 * 60000)
+        if (continuous) p.authority = new LocalGrant(this.subject(p),manage ? 'manage' : 'operate','preAuthorized',
+          ['document.read','document.inspect','document.write',...(canSave ? ['document.save' as const] : []),
+            ...(manage ? ['module.inspect','module.enable','module.disable'] as const : [])],this.now() + 15 * 60000)
         if (permissions.includes('dispatch')) p.inbox = new Inbox(p.grant, p.session, p.client.name, this.now,
           () => this.io.update(), receipt => {
             this.history.unshift(receipt)
@@ -274,7 +342,7 @@ export class Sessions {
           this.record(p, action, result)
           if (key) p.inbox?.settled(key,action,result)
         }
-        if (permissions.some(key => key !== 'dispatch' && key !== 'moduleInspect') && this.source.services) p.tasks = new ResourceTasks(this.source, p.grant, this.now,
+        if (permissions.some(key => key !== 'dispatch' && key !== 'moduleInspect' && key !== 'moduleManage') && this.source.services) p.tasks = new ResourceTasks(this.source, p.grant, this.now,
           () => this.io.update(), () => this.peers.get(id) === p && p.expires > this.now(),
           record)
         if (p.grant.propose) p.operations = new Operations(this.source, p.grant, this.now,
@@ -339,7 +407,9 @@ export class Sessions {
       if (tool === 'inkchapter_get_edit_state' && !p.grant?.propose) throw new Refusal('PERMISSION_DENIED')
       if (this.editing.busy && (tool === 'inkchapter_request_apply' || service === 'tasks' && !value.args.taskId &&
           tool !== 'inkchapter_inspect_resources')) throw new Refusal('TASK_BUSY')
-      const data = tool === 'inkchapter_get_edit_state' ? { ...this.editing.status(p.session), policy: p.authority?.policy ?? 'perOperation' }
+      if (tool === 'inkchapter_get_edit_state' && this.editing.holder === p.session) this.editing.check(this.target(p))
+      const data = tool === 'inkchapter_plan_modules' || tool === 'inkchapter_apply_modules' ? this.modules(id,p,value.args,tool === 'inkchapter_apply_modules')
+        : tool === 'inkchapter_get_edit_state' ? { ...this.editing.status(p.session), policy: p.authority?.policy ?? 'perOperation' }
         : tool === 'inkchapter_save_document' || tool === 'inkchapter_get_save_status' ? this.save(p,value.args,tool === 'inkchapter_get_save_status')
         : tool === 'inkchapter_execute_operation' ? this.execute(id,p,value.args)
         : service === 'inbox' ? p.inbox!.call(tool as CollaborationTool, value.args)

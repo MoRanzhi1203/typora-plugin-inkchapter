@@ -67,7 +67,8 @@ class AgentPage extends SettingTab {
     const status = recovery ? '编辑锁需要恢复' : state === 'AGENT_OWNED' ? '正在连续编辑' :
       state === 'RETURN_REQUESTED' ? '正在收回' : held ? '正在核验，尚未交接' : '你持有编辑权'
     text(bar,'strong',status)
-    if (peer) text(bar,'small',peer.client.name + ' · ' + peer.session.slice(0,8) + ' · ' + peer.document + (peer.canSave ? ' · 可保存' : ' · 仅改正文'))
+    if (peer) text(bar,'small',peer.client.name + ' · ' + peer.session.slice(0,8) + ' · ' + peer.document + (peer.canSave ? ' · 可保存' : ' · 不保存正文') +
+      (peer.permissions?.includes('moduleManage') ? ' · 可启停本库模块' : ''))
     const action = held ? button(bar,recovery ? '重试恢复' : '收回编辑权',() => sessions.reclaim()) :
       button(bar,'已结束输入，交出编辑权',() => { if (peer) void this.giveControl(peer.id) })
     action.onmousedown = e => e.preventDefault()
@@ -251,7 +252,7 @@ class AgentPage extends SettingTab {
       text(dialog, 'p', pending.client.name + ' · ' + pending.label + ' · ' + pending.client.version + '（配置与自报） · 本窗口 · ' + pending.document)
       if (pending.inboxRequested) text(dialog, 'p', '客户端请求接收任务。仅接收任务不会授予全文读取权。')
       text(dialog, 'p', '最长 15 分钟，切稿即失效。正文含全文和链接；检查含大纲、章节与诊断。')
-      text(dialog, 'p', '「允许提案」逐次确认。「连续修改正文」另需本人交出编辑权，之后可连续改稿，不含保存。查看模块为本次只读授权；额外写入操作仍逐次审批。')
+      text(dialog, 'p', '「允许提案」逐次确认。「连续修改正文」另需本人交出编辑权，之后可连续改稿，不含保存。查看模块为只读。管理模块另需勾选，交接后可连续启停，开关保存到本库。图片和导出仍逐次审批。')
       text(dialog, 'p', risk)
       const extras = text(dialog, 'details', '') as HTMLDetailsElement
       text(extras, 'summary', '另行授权查看模块、接收任务、导出、图片与分享（默认全部关闭）')
@@ -260,6 +261,7 @@ class AgentPage extends SettingTab {
       grid.className = 'agent-permissions'
       const selected = new Set<Permission>()
       for (const key of Object.keys(permissions) as Permission[]) {
+        if (key === 'moduleManage' && !this.port.modules) continue
         const label = text(grid, 'label', '')
         const box = document.createElement('input'); box.type = 'checkbox'
         box.onchange = e => { if (e.isTrusted) box.checked ? selected.add(key) : selected.delete(key) }
@@ -273,9 +275,10 @@ class AgentPage extends SettingTab {
         const inbox = button(actions, '仅接收任务', () => sessions.decide(pending.id, 'inbox'))
         inbox.title = '只接收本次预览范围，不叠加勾选项'
       }
-      button(actions, '读取正文', () => sessions.decide(pending.id, 'read', [...selected]))
-      button(actions, '正文及检查', () => sessions.decide(pending.id, 'inspect', [...selected]))
-      button(actions, '允许提案', () => sessions.decide(pending.id, 'propose', [...selected]))
+      const basic = () => [...selected].filter(key => key !== 'moduleManage')
+      button(actions, '读取正文', () => sessions.decide(pending.id, 'read', basic()))
+      button(actions, '正文及检查', () => sessions.decide(pending.id, 'inspect', basic()))
+      button(actions, '允许提案', () => sessions.decide(pending.id, 'propose', basic()))
       button(actions, '连续修改正文', () => sessions.decide(pending.id, 'operate', [...selected]))
       button(actions, '连续修改并允许保存本稿', () => sessions.decide(pending.id, 'save', [...selected]))
       dialog.oncancel = e => { e.preventDefault(); deny() }

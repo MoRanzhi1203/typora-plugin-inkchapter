@@ -83,7 +83,7 @@ export class EditOwnership {
   }
   /** Only short synchronous commits. Never hold the in-flight state over an await. */
   transact<T>(epoch: string, target: EditTarget, work: (current: () => boolean) => T,
-    readback: (result: T) => { target: EditTarget; expected: string }) {
+    readback: (result: T) => { target: EditTarget; expected: string; moduleGeneration?: number }) {
     if (this.state === 'RECOVERY_REQUIRED') return deny('RECOVERY_REQUIRED')
     if (this.state === 'HANDOFF_REQUESTED' || this.state === 'HANDOFF_VALIDATING') return deny('HANDOFF_PENDING')
     if (this.running || !this.owner || this.state !== 'AGENT_OWNED' || this.epoch !== epoch ||
@@ -96,7 +96,17 @@ export class EditOwnership {
     try {
       const result = work(current)
       const after = readback(result)
-      if (!same(target,after.target) || after.target.lease.markdown !== after.expected) return deny('READBACK_FAILED')
+      const next = after.moduleGeneration
+      if (next !== undefined && next !== target.generation) {
+        // Only a verified module transaction may advance the assembly while holding
+        // the same editor. No edit, revision, identity or grant change can ride along.
+        if (next <= target.generation || !exact({ ...target, generation: next },after.target)) return deny('READBACK_FAILED')
+        if (current()) {
+          this.epoch = opaque()
+          epoch = this.epoch
+        }
+      } else if (!same(target,after.target)) return deny('READBACK_FAILED')
+      if (after.target.lease.markdown !== after.expected) return deny('READBACK_FAILED')
       this.owner = after.target
       verified = true
       return result

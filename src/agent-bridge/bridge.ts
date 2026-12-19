@@ -59,7 +59,7 @@ export class Bridge {
         try { owner.receive(id, value, state === 'CLEAR') } catch { owner.drop(id, 'INVALID_REQUEST') }
         pending.shift(); next()
       }
-      if (structural(tool, (value as { args?: unknown } | null)?.args) || typeof tool === 'string' && /^inkchapter_(propose_edits|propose_diagnostic_fixes|execute_operation|save_document|request_apply|apply_resource_transfer|propose_resource_transfer|create_share_manifest|export_document|query_gallery)$/.test(tool)) this.input(deliver)
+      if (structural(tool, (value as { args?: unknown } | null)?.args) || typeof tool === 'string' && /^inkchapter_(propose_edits|propose_diagnostic_fixes|execute_operation|apply_modules|save_document|request_apply|apply_resource_transfer|propose_resource_transfer|create_share_manifest|export_document|query_gallery)$/.test(tool)) this.input(deliver)
       else deliver('CLEAR')
     }
     next()

@@ -10,6 +10,7 @@ import type { Args, Code, Patch, Tool, TaskTool, Permission } from './protocol'
 export const opaque = () => randomBytes(16).toString('hex')
 export interface SourcePort {
   actions?: CapabilityRegistry
+  modules?: import('../core/module-manager').ModuleManager
   services?: TaskServices
   inputClear?(): Promise<boolean>
   lockEditor?(lease: SourceLease, reclaim: () => void): import('./edit-ownership').EditorBarrier
@@ -22,6 +23,7 @@ export interface SourcePort {
   writer?: {
     save?(lease: SourceLease, current: () => boolean): Promise<import('./save').SaveReceipt>
     identity(lease: SourceLease): [string, string]
+    clean?(lease: SourceLease): boolean
     baseline(lease: SourceLease): string
     commit(lease: SourceLease, next: string, approve: (lease: SourceLease, next: string) => boolean, delegated?: () => boolean): void
   }
@@ -75,7 +77,7 @@ export function outline(source: string) {
     return node
   })
 }
-export function capabilities(paired: boolean, inspect = false, check = false, propose = false, repair = false, access?: ReturnType<typeof permitted>, dispatch = false, inboxOnly = false, actions = false, continuous = false, canSave = false) {
+export function capabilities(paired: boolean, inspect = false, check = false, propose = false, repair = false, access?: ReturnType<typeof permitted>, dispatch = false, inboxOnly = false, actions = false, continuous = false, canSave = false, manage = false) {
   const unavailable: Record<string, Code> = {}
   const available = tools.filter(name => {
     if (name === 'inkchapter_get_capabilities') return true
@@ -84,6 +86,7 @@ export function capabilities(paired: boolean, inspect = false, check = false, pr
     else if (name in collaboration) {
       if (!dispatch) unavailable[name] = 'PERMISSION_DENIED'
     } else if (inboxOnly) unavailable[name] = 'PERMISSION_DENIED'
+    else if ((name === 'inkchapter_plan_modules' || name === 'inkchapter_apply_modules') && !manage) unavailable[name] = 'PERMISSION_DENIED'
     else if ((name === 'inkchapter_save_document' || name === 'inkchapter_get_save_status') && !canSave) unavailable[name] = 'PERMISSION_DENIED'
     else if (name === 'inkchapter_get_edit_state' && !propose || name === 'inkchapter_execute_operation' && !continuous) unavailable[name] = 'PERMISSION_DENIED'
     else if ((name === 'inkchapter_list_actions' || name === 'inkchapter_invoke_action') && !actions) unavailable[name] = 'CAPABILITY_UNAVAILABLE'
@@ -186,8 +189,9 @@ export class DocumentGrant {
   call(tool: Tool, args: Args) {
     const live = this.current()
     if (tool === 'inkchapter_get_capabilities') return capabilities(true, this.inspect, this.port.checking(), this.propose, !!this.port.planner?.(),
-      this.permissions.some(p => p !== 'dispatch' && p !== 'moduleInspect') && this.port.services ? permitted(this.permissions, this.port.services) : undefined,
-      this.permissions.includes('dispatch'), this.inboxOnly, !!this.port.actions?.discover(this.visible).items.some(a => a.available), this.continuous, this.canSave && !!this.port.writer?.save)
+      this.permissions.some(p => p !== 'dispatch' && p !== 'moduleInspect' && p !== 'moduleManage') && this.port.services ? permitted(this.permissions, this.port.services) : undefined,
+      this.permissions.includes('dispatch'), this.inboxOnly, !!this.port.actions?.discover(this.visible).items.some(a => a.available), this.continuous, this.canSave && !!this.port.writer?.save,
+      this.continuous && this.permissions.includes('moduleManage') && !!this.port.modules && !!this.port.writer?.clean)
     if (this.inboxOnly) return fail('PERMISSION_DENIED')
     const changed = this.lease.revision !== live.revision || this.lease.markdown !== live.markdown
     if (tool === 'inkchapter_get_active_document') {

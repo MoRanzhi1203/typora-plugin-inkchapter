@@ -1,12 +1,13 @@
 /** Shared, closed schemas. No host, SDK or platform imports. */
 export const protocol = '1.4'
-export const connectorVersion = '1.5.0'
+export const connectorVersion = '1.6.0'
 export const frameLimit = 65536
 export const idPattern = /^[a-f0-9]{32}$/
 export type Patch = { start: number; end: number; before: string; after: string }
 export const permissions = {
   dispatch: '接收墨章任务',
   moduleInspect: '查看模块、依赖及启停影响（只读）',
+  moduleManage: '管理本库已装业务模块（含连带启停、保存开关；须选连续修改）',
   export: '导出文件', resources: '当前稿件图片', gallery: '图库与远端目录', transfer: '传输图片',
   migrate: '转换和迁移引用', remoteWrite: 'GitHub 新建文件', share: '发布分享清单',
 }
@@ -19,6 +20,7 @@ export type Args = { docId?: string; version?: string; offset?: number; sectionI
   capabilityId?: string; schemaVersion?: number; generation?: number; input?: Record<string, unknown>
   workerId?: string; assignmentId?: string; outcome?: 'completed' | 'failed' | 'blocked' | 'cancelled'; result?: string
   ownerEpoch?: string; candidateHash?: string
+  moduleId?: string; intent?: 'enable' | 'disable'; planId?: string
   proposalId?: string; changes?: Patch[]; summary?: string; code?: string; mode?: 'allSafe'
   diagnostics?: { diagnosticId: string; intent?: 'explicit'; name?: string }[]
   format?: Format; taskId?: string; clientId?: string; action?: Transfer; scope?: 'library' | 'github'; targets?: { resourceId: string }[] }
@@ -104,6 +106,9 @@ export const definitions = {
   inkchapter_invoke_action: schema({ ...ref, generation: offset, schemaVersion: offset,
     capabilityId: { type: 'string', maxLength: 96, pattern: '^[a-z][a-z0-9-]*([.][a-z][a-z0-9-]*)+$' },
     input: { type: 'object', additionalProperties: true } }),
+  inkchapter_plan_modules: schema({ ...ref, generation: offset, moduleId: { type: 'string', maxLength: 96, pattern: '^[a-z][a-z0-9-]*$' },
+    intent: { type: 'string', enum: ['enable','disable'] } }),
+  inkchapter_apply_modules: schema({ ...ref, planId: id, ownerEpoch: id }),
   inkchapter_get_edit_state: schema({}),
   inkchapter_save_document: schema({ ...ref, clientId: id, ownerEpoch: id }),
   inkchapter_get_save_status: schema({ clientId: id }),
@@ -145,6 +150,8 @@ export const routes = {
   inkchapter_report_assignment: 'assignment.report',
   inkchapter_list_actions: 'action.list',
   inkchapter_invoke_action: 'action.invoke',
+  inkchapter_plan_modules: 'module.plan-switch',
+  inkchapter_apply_modules: 'module.apply-switch',
   inkchapter_get_edit_state: 'edit.ownership',
   inkchapter_save_document: 'document.save',
   inkchapter_get_save_status: 'document.save-status',

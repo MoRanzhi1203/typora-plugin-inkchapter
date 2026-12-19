@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import { navigationActions } from '../modules/navigation-actions'
 import { planTocInsertion } from '../navigation/insert-toc'
+import { ModuleRuntime, type ModuleSpec } from '../core/module-runtime'
+import { ModuleManager } from '../core/module-manager'
 import { CapabilityRegistry } from '../core/capability-registry'
 import { commitSource } from '../infrastructure/document-source-transaction'
 import type { DocumentDiagnosticsSnapshot } from '../document-utilities/diagnostics-types'
@@ -17,7 +19,7 @@ import { Sessions } from './session'
 const source = '# Draft\r\n\r\nFirst note.\r\n\r\nSecond note.\r\n'
 const replace = (before: string, after: string, input = source) => ({ start: input.indexOf(before), end: input.indexOf(before) + before.length, before, after })
 const changes = [replace('First', 'One'), replace('Second', 'Two')]
-function client(scope: 'save' | 'operate' | 'propose' | 'inspect' | 'read' = 'propose') {
+function client(scope: 'save' | 'operate' | 'propose' | 'inspect' | 'read' = 'propose', modules?: Pick<SourcePort,'actions'|'modules'>, manage = false) {
   const id = opaque(), window = opaque()
   let seq = 0, now = 100, disk = 'base', error = false, delayed = false, done = (_ok: boolean) => {}
   const live = { key: 'fixture/a.md', renderer: window, generation: 1, revision: 3, editor: {}, markdown: source }
@@ -30,6 +32,7 @@ function client(scope: 'save' | 'operate' | 'propose' | 'inspect' | 'read' = 'pr
           authorized: () => true, authorizeAgent: approve, write }) }
         catch (e) { if (e instanceof Error && e.message === 'SOURCE_READBACK_FAILED') throw new Refusal('READBACK_FAILED'); throw e }
       } } }
+  if (modules) { Object.assign(port,modules); port.writer!.clean = () => disk === 'base' }
   let response: any
   const sessions = new Sessions(port, { send(_, m) { response = m }, close() {}, update() {},
     reserve(_, _keys, reply) { if (delayed) done = reply; else reply(true) } }, window, () => now)
@@ -41,7 +44,7 @@ function client(scope: 'save' | 'operate' | 'propose' | 'inspect' | 'read' = 'pr
   }
   const { challenge } = send({ kind: 'hello', label: 'client' })
   send({ kind: 'pair', challenge })
-  sessions.decide(id, scope)
+  sessions.decide(id, scope, manage ? ['moduleManage'] : [])
   const token = response.token
   const call = (tool: string, args = {}, clear = true) => send({ kind: 'call', tool: 'inkchapter_' + tool, args, token }, clear)
   const { id: docId, version } = call('get_active_document').data, ref = { docId, version }
@@ -57,6 +60,66 @@ function client(scope: 'save' | 'operate' | 'propose' | 'inspect' | 'read' = 'pr
     expire() { now += 120000 }, conflict() { disk = 'external' }, corrupt() { error = true },
     delay() { delayed = true }, release() { done(true) } }
 }
+
+describe('managed module switches', () => {
+  function managed(manage = true) {
+    const actions = new CapabilityRegistry(), base: ModuleSpec = { id: 'render', name: 'render', core: '1', version: '1',
+      activation: 'open', optional: [], provides: [], required: {}, host: [], settings: [], resources: [] }
+    const order = [base,{ ...base,id: 'print',required: { render: '1' } },{ ...base,id: 'agent-bridge' }]
+    const runtime = new ModuleRuntime(order,actions), commits: object[] = []
+    runtime.start({ render: () => {}, print: () => {}, 'agent-bridge': () => {} })
+    const modules = new ModuleManager(order,actions,{ runtime, prefs: {
+      commitModules(delta,activate) { activate(); commits.push(delta) },
+    } },'1',new Set())
+    const c = client('operate',{ actions, modules },manage)
+    const plan = (moduleId = 'render', intent = 'disable') => c.call('plan_modules',{ ...c.ref, generation: actions.generation, moduleId, intent })
+    const apply = (planId: string, ownerEpoch: string, clear = true) => c.call('apply_modules',{ ...c.ref, planId, ownerEpoch },clear)
+    const epoch = () => c.call('get_edit_state').data.ownerEpoch
+    return { c, actions, runtime, commits, plan, apply, epoch }
+  }
+  it('does not elevate an operate grant or accept a client-supplied graph', () => {
+    const { c, plan, apply, commits } = managed(false)
+    expect(c.call('get_capabilities').data.available).not.toContain('inkchapter_apply_modules')
+    expect(plan().error.code).toBe('PERMISSION_DENIED')
+    expect(apply(opaque(),opaque()).error.code).toBe('PERMISSION_DENIED')
+    expect(valid('inkchapter_apply_modules',{ ...c.ref, planId: opaque(), ownerEpoch: opaque(), steps: ['render'] })).toBe(false)
+    expect(commits).toHaveLength(0)
+  })
+  it('rotates the epoch after each verified switch under one handoff; rejects replay, IME, self-stop and reclaim', async () => {
+    const { c, plan, apply, epoch, commits } = managed()
+    expect(c.call('get_capabilities').data.available).toContain('inkchapter_apply_modules')
+    expect(plan('agent-bridge').error.code).toBe('PERMISSION_DENIED')
+    const first = plan().data
+    expect(first.steps).toEqual(['print','render'])
+    expect(apply(first.planId,opaque()).error.code).toBe('EDIT_OWNERSHIP_REQUIRED')
+    expect(await c.sessions.handoff(c.id)).toBe(true)
+    const e1 = epoch()
+    expect(apply(first.planId,e1,false).error.code).toBe('IME_ACTIVE')
+    expect(commits).toHaveLength(0)
+    expect(apply(first.planId,e1).data.status).toBe('SETTINGS_VERIFIED')
+    expect(apply(first.planId,e1).error.code).toBe('STALE_PLAN')
+    const second = plan('print','enable').data, e2 = epoch()
+    expect(e2).not.toBe(e1)
+    expect(apply(second.planId,e1).error.code).toBe('EDIT_OWNERSHIP_REQUIRED')
+    expect(apply(second.planId,e2).data.changed).toEqual(['render','print'])
+    const third = plan().data, e3 = epoch()
+    c.sessions.reclaim()
+    expect(apply(third.planId,e3).error.code).toBe('STALE_PLAN')
+    expect(commits).toEqual([{ print: false, render: false },{ render: true, print: true }])
+    expect(c.write).not.toHaveBeenCalled()
+  })
+  it.each(['dirty','expired','generation'])('blocks a %s target before changing runtime or settings', async mode => {
+    const { c, actions, runtime, commits, plan, apply, epoch } = managed()
+    await c.sessions.handoff(c.id)
+    const e = epoch(), first = plan().data
+    if (mode === 'dirty') c.conflict()
+    if (mode === 'expired') c.expire()
+    if (mode === 'generation') actions.invalidate()
+    expect(apply(first.planId,e).error.code).toBe(mode === 'dirty' ? 'SOURCE_DISK_CONFLICT' : 'STALE_PLAN')
+    expect(runtime.state('print')).toBe('active')
+    expect(commits).toHaveLength(0)
+  })
+})
 
 describe('delegated operation sessions', () => {
   const plan = (c: ReturnType<typeof client>, before = 'First', after = 'One') => {

@@ -1,7 +1,8 @@
 import { editor } from 'typora'
 import { DocumentEditGuard } from '../document-utilities/document-edit-guard'
 import { saveOnce } from './save'
-import { digest } from '../infrastructure/document-version-io'
+import { describe, digest } from '../infrastructure/document-version-io'
+import { versionState } from '../core/document-version'
 import type { SourceSession } from '../modules/source-session'
 import { Refusal } from './document'
 import type { SourcePort } from './document'
@@ -67,6 +68,10 @@ export function agentWriter(source: SourceSession, refresh?: () => void, inputBl
       const base = source.disk.base
       if (!base || source.disk.bound !== lease.key) throw new Refusal('SOURCE_DISK_CONFLICT')
       return [base.document, digest(base.physical)]
+    },
+    clean(lease) {
+      this.baseline(lease)
+      return versionState(source.disk.base,describe(lease.markdown),source.disk.sample(lease.key).version) === 'normal'
     },
     baseline(lease) {
       if (source.composing || inputBlocked()) throw new Refusal('IME_ACTIVE')
