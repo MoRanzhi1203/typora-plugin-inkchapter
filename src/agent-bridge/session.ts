@@ -427,6 +427,8 @@ export class Sessions {
         if (configWrite && !continuous) throw new Refusal('PERMISSION_DENIED')
         if (configWrite && !permissions.includes('configRead')) permissions = [...permissions,'configRead']
         const editFlows = permissions.includes('workflowManage')
+        const images = permissions.includes('workflowImages'), exports = permissions.includes('workflowExport')
+        if ((images || exports) && (!continuous || !this.source.services || !editFlows && !permissions.includes('workflowRun'))) throw new Refusal('PERMISSION_DENIED')
         if (editFlows && !continuous) throw new Refusal('PERMISSION_DENIED')
         if (editFlows && !permissions.includes('workflowRun')) permissions = [...permissions,'workflowRun']
         if (permissions.includes('configRead') || permissions.includes('workflowRun')) {
@@ -441,6 +443,7 @@ export class Sessions {
         p.grant = new DocumentGrant(this.source, lease, this.host, choice === 'inspect' || propose, propose, permissions, choice === 'inbox', continuous, canSave)
         if (continuous) p.authority = new LocalGrant(this.subject(p),manage || configWrite || editFlows ? 'manage' : 'operate','preAuthorized',
           ['document.read','document.inspect','document.write',...(canSave ? ['document.save' as const] : []),
+            ...(images ? ['resource.read','resource.transfer'] as const : []), ...(exports ? ['export.create'] as const : []),
             ...(editFlows ? ['workflow.manage'] as const : []), ...(permissions.includes('workflowRun') ? ['workflow.run'] as const : []),
             ...(configWrite ? ['config.read','config.write'] as const : []),
             ...(view ? ['view.control'] as const : []), ...(manage ? ['module.inspect','module.enable','module.disable'] as const : [])],this.now() + 15 * 60000)
@@ -464,6 +467,7 @@ export class Sessions {
           check: epoch => {
             if (this.peers.get(id) !== p || p.expires <= this.now() || p.inbox?.receipt ||
                 p.authority && !p.authority.permits(this.subject(p),'workflow.run',this.now())) throw new Refusal('PERMISSION_DENIED')
+            if (epoch) this.editing.check(this.target(p))
             if (epoch && this.editing.status(p.session).ownerEpoch !== epoch) throw new Refusal('EDIT_OWNERSHIP_REQUIRED')
             if (p.tasks?.busy || p.operations?.reviewing || this.saving) throw new Refusal('TASK_BUSY')
           },
@@ -474,6 +478,28 @@ export class Sessions {
             try { clear = await this.source.inputClear?.() === true } catch { /* native status unknown */ }
             if (!clear && this.editing.status(p.session).ownerEpoch === epoch) this.editing.release(true)
             return clear
+          },
+          authorize: scope => {
+            if (!p.authority?.permits(this.subject(p),scope,this.now())) throw new Refusal('PERMISSION_DENIED')
+          },
+          commitImage: (epoch,lease,baseline,next,verify) => {
+            const target = this.target(p), writer = this.source.writer!
+            this.editing.transact(epoch,target,current => {
+              let used = false
+              const authorized = () => current() && this.peers.get(id) === p && p.authority?.generation === target.grant &&
+                p.authority.permits(this.subject(p),'resource.transfer',this.now()) && p.authority.permits(this.subject(p),'document.write',this.now()) &&
+                (this.source.actions?.generation ?? 0) === target.generation
+              writer.commit(lease,next,(original,candidate) => {
+                if (used || original !== lease || candidate !== next || !authorized()) return false
+                verify()
+                if (writer.baseline(lease) !== baseline) throw new Refusal('SOURCE_DISK_CONFLICT')
+                used = true
+                return authorized()
+              },authorized)
+              if (!used) throw new Refusal('APPROVAL_REQUIRED')
+            },() => ({ target: this.target(p), expected: next }))
+            const active = p.grant!.call('inkchapter_get_active_document',{}) as { version: string }
+            return active.version
           },
           view: args => this.view(p,args), template: args => {
             const result = this.configure(p,args,true,'template')

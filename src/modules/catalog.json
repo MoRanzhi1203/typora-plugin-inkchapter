@@ -433,6 +433,7 @@
       "src/agent-bridge/patches.ts",
       "src/agent-bridge/operations.ts",
       "src/agent-bridge/workflows.ts",
+      "src/agent-bridge/workflow-resources.ts",
       "src/core/workflow.ts",
       "src/core/workflow-run.ts",
       "src/settings/workflow-library.ts",

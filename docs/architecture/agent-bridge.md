@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.10.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.11.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -35,7 +35,7 @@ IPC 是逐行 UTF-8 JSON，Broker 在宿主侧添加独立的连接标识。请�
 |get_workflow|引用、method、可选 name 或 definition|workflowRun；list、inspect、validate、plan|
 |change_workflow|引用、name、method、configVersion、ownerEpoch、可选 definition|workflowManage 和交接；create、update 或 delete|
 |run_workflow|引用、planId、clientId、写流程另带 ownerEpoch|workflowRun 和各步骤的独立授权；异步执行|
-|get_workflow_status|clientId|本会话运行状态、最新文稿版本和步骤结果|
+|get_workflow_status|clientId、可选 offset|本会话运行状态、最新文稿版本和步骤结果|
 |cancel_workflow|clientId|取消后续步骤，终态保留已完成的回执|
 |plan_modules|引用、generation、moduleId、intent|组合包本库业务模块启停计划，intent 取 enable / disable；返回 planId、steps、expiresAt 和 generation|
 |apply_modules|引用、ownerEpoch、planId|启停差量并保存本库开关；SETTINGS_VERIFIED 或 UNCHANGED。切换后重新取编辑权状态与动作目录|
@@ -90,6 +90,22 @@ change_template 的 create / update 使用 definition={schema:1,changes}，chang
 编号事实和冲突、code.fold.state、ext-名称.check 使用空 input。code.copy 传 index，code.fold.block 传 folded 并以 from 引用之前的 code.copy，两者 schemaVersion 为 2。其余为 1。code.fold.set 传 folded；扩展 fix 以 from 引用同一扩展 check 的首条匹配。template.apply 传 name 和模板 revision，使用 change_template 的 apply 事务。diagnostic.fix 只接受 allSafe，复用诊断提案和连续执行事务。步骤会复查实时授权，定义本身没有权限。
 
 plan 绑定本稿版本、定义摘要、模块代次及配置版本，120 秒有效，新计划取代旧计划。run_workflow 每次新任务用新的 32 位小写十六进制 clientId；同一连接内重复同一键和计划只返回原回执，至多保留 32 个任务。用状态工具轮询 RUNNING 或 CANCELLING，终态为 COMPLETED、PARTIAL、FAILED、CANCELLED 或 UNCERTAIN。remaining 为该次检测的问题总数，最后一次成功检测附 issues（按代码计数）；需要具体位置按最新版本分页读取诊断。已提交后复检失败保留 BUFFER_VERIFIED 和失败原因，停止后续步骤。DISK_UNCHANGED 表示无需保存。
+
+[工作流资源步骤](../../src/agent-bridge/workflow-resources.ts)另需独立授权和交接。普通 export、migrate 及 resources 不授予工作流连续执行权。以下步骤可以放在检测之后，按需要在转换后加入 document.save：
+
+```json
+[
+  {"id":"images","action":"image.convert","schemaVersion":1,"input":{"mode":"embed","selection":"allLocal"}},
+  {"id":"word","action":"export.docx","schemaVersion":1,"input":{"target":"document-directory","overwrite":false}},
+  {"id":"pdf","action":"export.pdf","schemaVersion":1,"input":{"target":"document-directory","overwrite":false}},
+  {"id":"web","action":"export.html","schemaVersion":1,"input":{"target":"document-directory","overwrite":false}},
+  {"id":"long","action":"export.png","schemaVersion":1,"input":{"target":"document-directory","overwrite":false}}
+]
+```
+
+workflowImages 限当前文稿的本地图片，embed 内嵌、relative 重写相对路径、extract 提取内嵌图片到稿件目录。不下载远端，缺失、越界、不支持或合格目标超过 24 处时拒绝整步。转换调用原转换器，提交前重新验证图片、文档和输入状态。workflowExport 允许各格式在一个流程内各出现一次，按当前排版在文稿目录下新建随机子目录，不接受客户端路径。原生渲染可能加载文中图片或出现交互提示；切出窗口可能使交接失效。长图每一段分别检查执行状态，核对完成回调和全部分段后才报告 FILE_VERIFIED。
+
+get_workflow_status 的 artifacts 每页至多 32 个文件，按 nextOffset 续页。记录 step、sha256、bytes，导出另有 format 和相对于稿件目录的 relative。新 clientId 和新计划是新任务，会新建导出目录；重复查询原意图只读回执。取消不会删除已生成的文件，未知结果应检查输出目录，禁止盲目重跑。
 
 可复用的客户端 Skill 示例：读取能力与当前文稿，检查上述定义和模板差异，按授权创建或选用现有流程；取得计划后核对范围，等待本人交接，执行一次并轮询。报告每一步的状态、未修复项和保存核验结果。遇到过期先重读，遇到未知结果先调查。此说明由外部客户端解释，墨章只接受结构化定义。
 
@@ -158,7 +174,7 @@ apply_modules 在交接期间复查输入法、独占权、源与磁盘一致性
 
 ## 导出、图片与分享权限矩阵
 
-下表沿用同一前缀。除正文权限外，含 dispatch 在内的附加权限均默认关闭。操作参数“意图”指文档引用加本连接唯一的 32 位小写十六进制 clientId。客户端发现 33 项工具；实际可用范围看配对后的 get_capabilities。组合包按需装配 word、pdf、png、web-render、library 和 image-edit；GitHub 需完整包、已初始化的图床配置和可用的本机认证服务。
+下表沿用同一前缀。除正文权限外，含 dispatch 在内的附加权限均默认关闭。操作参数“意图”指文档引用加本连接唯一的 32 位小写十六进制 clientId。客户端发现 40 项工具；实际可用范围看配对后的 get_capabilities。组合包按需装配 word、pdf、png、web-render、library 和 image-edit；GitHub 需完整包、已初始化的图床配置和可用的本机认证服务。
 
 |工具|参数|附加权限及返回|
 |---|---|---|

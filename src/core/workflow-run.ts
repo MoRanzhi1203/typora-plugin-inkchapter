@@ -95,7 +95,7 @@ export class WorkflowRun {
     return this.finish()
   }
   private finish() {
-    this.state = this.rows.some(r => r.status === 'UNCERTAIN') ? 'UNCERTAIN'
+    this.state = this.rows.some(r => r.status === 'UNCERTAIN' || ['OUTCOME_UNKNOWN','READBACK_FAILED','DISK_UNCONFIRMED'].includes(r.reason ?? '')) ? 'UNCERTAIN'
       : this.controller.signal.aborted ? 'CANCELLED' : !this.reason ? 'COMPLETED'
       : this.rows.some(r => r.completed > 0) ? 'PARTIAL' : 'FAILED'
     this.results.clear()

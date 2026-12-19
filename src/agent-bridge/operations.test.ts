@@ -1,4 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
+import { mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'fs'
+import { join, dirname } from 'path'
+import { tmpdir } from 'os'
+import { createHash } from 'crypto'
+import { editor } from 'typora'
+import { assetServices } from './assets'
+import { convertImageReferences } from '../image-management/image-inline'
 import { UiConfiguration } from '../settings/ui-configuration'
 import { ruleActions } from '../modules/rule-actions'
 import { foldActions } from '../modules/code-fold-actions'
@@ -16,16 +23,16 @@ import { planAgentFixes } from '../document-utilities/agent-fix-plan'
 import { Refusal, opaque } from './document'
 import type { SourcePort } from './document'
 import { candidate } from './patches'
-import { valid, protocol } from './protocol'
+import { valid, protocol, type Permission } from './protocol'
 import { Sessions } from './session'
 
 const source = '# Draft\r\n\r\nFirst note.\r\n\r\nSecond note.\r\n'
 const replace = (before: string, after: string, input = source) => ({ start: input.indexOf(before), end: input.indexOf(before) + before.length, before, after })
 const changes = [replace('First', 'One'), replace('Second', 'Two')]
-function client(scope: 'save' | 'operate' | 'propose' | 'inspect' | 'read' = 'propose', modules?: Pick<SourcePort,'actions'|'modules'|'configuration'>, manage = false, view = false, settings?: 'configRead' | 'configWrite' | 'workflowRun' | 'workflowManage') {
+function client(scope: 'save' | 'operate' | 'propose' | 'inspect' | 'read' = 'propose', modules?: Pick<SourcePort,'actions'|'modules'|'configuration'|'services'>, manage = false, view = false, settings?: Permission | Permission[], key = 'fixture/a.md') {
   const id = opaque(), window = opaque()
   let seq = 0, now = 100, disk = 'base', error = false, delayed = false, done = (_ok: boolean) => {}
-  const live = { key: 'fixture/a.md', renderer: window, generation: 1, revision: 3, editor: {}, markdown: source }
+  const live = { key, renderer: window, generation: 1, revision: 3, editor: {}, markdown: source }
   const write = vi.fn((next: string) => { live.markdown = next; live.revision++ })
   const port: SourcePort = { read: () => ({ ...live }), checked: () => null, checking: () => false,
     inputClear: async () => true, lockEditor: () => ({ current: () => true, release: () => {} }),
@@ -50,7 +57,7 @@ function client(scope: 'save' | 'operate' | 'propose' | 'inspect' | 'read' = 'pr
   }
   const { challenge } = send({ kind: 'hello', label: 'client' })
   send({ kind: 'pair', challenge })
-  sessions.decide(id, scope, manage ? ['moduleManage'] : view ? ['viewControl'] : settings ? [settings] : [])
+  sessions.decide(id, scope, manage ? ['moduleManage'] : view ? ['viewControl'] : Array.isArray(settings) ? settings : settings ? [settings] : [])
   const token = response.token
   const call = (tool: string, args = {}, clear = true) => send({ kind: 'call', tool: 'inkchapter_' + tool, args, token }, clear)
   const { id: docId, version } = call('get_active_document').data, ref = { docId, version }
@@ -73,14 +80,15 @@ describe('session workflows', () => {
     { id: 'fix', action: 'ext-terms.fix', input: {}, schemaVersion: 1, from: 'scan', when: { step: 'scan', count: 'positive' } },
     { id: 'save', action: 'document.save', input: {}, schemaVersion: 1 },
   ] }
-  async function setup(recipe = definition as { schema: number; steps: object[] }, prepare?: (c: ReturnType<typeof client>) => void) {
+  async function setup(recipe = definition as { schema: number; steps: object[] }, prepare?: (c: ReturnType<typeof client>) => void,
+    resources?: { services: NonNullable<SourcePort['services']>; permissions: Permission[]; key?: string }) {
     let data: unknown
     const store = { configurationRevision: 0, storedUi: () => ({}), commitUi: vi.fn(), storedWorkflows: () => data,
       commitWorkflows(next: unknown, check: () => void) { check(); data = next; this.configurationRevision++ } }
     const configuration = () => new UiConfiguration({ store, enabled: () => true, generation: () => 1,
       tocKey: () => 'doc', checkKey: () => 'doc', refresh: vi.fn() })
     const actions = new CapabilityRegistry(), ctrl = new AbortController()
-    const c = client('save',{ configuration, actions },false,false,'workflowManage')
+    const c = client('save',{ configuration, actions, services: resources?.services },false,false,['workflowManage',...resources?.permissions ?? []],resources?.key)
     const spec = { api: 1, kind: 'terms', id: 'ext-terms', name: 'Terms', version: '1.0.0', configVersion: 2,
       rules: [{ from: 'First', to: 'One', boundary: 'word' }] }
     const a = ruleActions(spec,() => true,() => c.live.markdown,() => ({}))
@@ -109,6 +117,61 @@ describe('session workflows', () => {
     }
     return { c, ctrl, configuration, actions, save, plan, args, run, result }
   }
+  const convertStep = { id: 'images', action: 'image.convert', schemaVersion: 1, input: { mode: 'embed', selection: 'allLocal' } }
+  const htmlStep = { id: 'web', action: 'export.html', schemaVersion: 1, input: { target: 'document-directory', overwrite: false } }
+  const services = assetServices({ installed: format => format === 'html', library: () => undefined, convert: () => convertImageReferences })
+  it('does not use per-operation image or export choices as unattended workflow permission', async () => {
+    const { c } = await setup(definition,undefined,{ services, permissions: ['export','resources','migrate'] })
+    for (const step of [convertStep,htmlStep]) {
+      const check = c.call('get_workflow',{ ...c.ref, method: 'validate', definition: { schema: 1, steps: [step] } })
+      expect(check.error.code).toBe('PERMISSION_DENIED')
+    }
+    expect(c.write).not.toHaveBeenCalled()
+  })
+  it.each(['run','ime','reclaim','conflict','cancel','unconfirmed'])('converts a real local image and verifies the new HTML file or stops on %s', async event => {
+    const base = realpathSync(tmpdir()), dir = mkdtempSync(join(base,'ink-workflow-'))
+    const file = join(dir,'paper.md'), image = join(dir,'img.gif')
+    const text = '![fig](img.gif)\n', payload = 'R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=='
+    const html = '<html><body>Paper</body></html>'
+    const render = vi.fn(async () => event === 'unconfirmed' ? 'incomplete' : html)
+    let decoded = () => {}
+    vi.stubGlobal('Image',class { naturalWidth = 1; naturalHeight = 1; async decode() { decoded() } })
+    Object.assign(editor,{ export: { exportToHTML: render }, localSettingBridge: { loadExportOption: () => ({}) } })
+    try {
+      writeFileSync(file,text); writeFileSync(image,new Uint8Array(Buffer.from(payload,'base64')))
+      const { c, run, args, result, save } = await setup({ schema: 1, steps: [convertStep,definition.steps[2],htmlStep] },c => {
+        c.live.markdown = text
+      },{ services, key: file, permissions: ['workflowImages','workflowExport'] })
+      decoded = () => {
+        if (event === 'ime') c.port.inputClear = async () => false
+        if (event === 'reclaim') c.sessions.reclaim()
+        if (event === 'conflict') c.conflict()
+        if (event === 'cancel') c.call('cancel_workflow',{ clientId: args.clientId })
+      }
+      expect(run().data.status).toBe('RUNNING')
+      const done = await result()
+      expect(run().data).toEqual(done)
+      if (event !== 'run' && event !== 'unconfirmed') {
+        expect(done.reason).toBe(({ ime: 'IME_ACTIVE', reclaim: 'EDIT_OWNERSHIP_REQUIRED', conflict: 'SOURCE_DISK_CONFLICT', cancel: 'CANCELLED' } as Record<string,string>)[event])
+        expect(c.write).not.toHaveBeenCalled(); expect(save).not.toHaveBeenCalled(); expect(render).not.toHaveBeenCalled()
+        expect(readdirSync(dir)).toHaveLength(2)
+        return
+      }
+      expect(c.live.markdown).toBe('![fig](data:image/gif;base64,' + payload + ')\n')
+      expect(c.write).toHaveBeenCalledTimes(1); expect(render).toHaveBeenCalledTimes(1)
+      if (event === 'unconfirmed') {
+        expect(done).toMatchObject({ status: 'UNCERTAIN', reason: 'OUTCOME_UNKNOWN', artifacts: [] })
+        return
+      }
+      expect(done).toMatchObject({ status: 'COMPLETED', artifacts: [{ format: 'html', step: 'web', bytes: Buffer.byteLength(html),
+        sha256: createHash('sha256').update(html).digest('hex') }] })
+      expect(readFileSync(join(dir,done.artifacts[0].relative),'utf8')).toBe(html)
+      expect(JSON.stringify(done)).not.toContain(dir)
+    } finally {
+      vi.unstubAllGlobals(); Reflect.deleteProperty(editor,'export'); Reflect.deleteProperty(editor,'localSettingBridge')
+      if (dirname(dir) === base && realpathSync(dir) === dir) rmSync(dir,{ recursive: true })
+    }
+  })
   it.each([false,true])('reads through all pages and preserves the commit when rechecking fails: %s', async fail => {
     const steps = ['document.read','diagnostic.list','diagnostic.fix','document.save'].map((action,i) => ({
       id: 's' + i, action, schemaVersion: 1, input: i === 2 ? { mode: 'allSafe' } : {},

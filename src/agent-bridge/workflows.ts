@@ -9,9 +9,10 @@ import { SettingTemplates } from '../settings/setting-templates'
 import { DocumentGrant, opaque, Refusal, type SourcePort } from './document'
 import type { Operations } from './operations'
 import type { Args, Code, Tool } from './protocol'
+import { resourceAction, runResource, type Artifact, type ResourceHost } from './workflow-resources'
 import type { SaveReceipt } from './save'
 
-interface Host {
+interface Host extends ResourceHost {
   source: SourcePort; grant: DocumentGrant; config: UiConfiguration; operations?: Operations
   now(): number
   check(ownerEpoch?: string): void
@@ -26,7 +27,7 @@ const failure = (e: unknown): Code => e instanceof ConfigurationError || e insta
 const refuse = (code: Code): never => { throw new Refusal(code) }
 type Plan = { planId: string; name: string; ref: { docId: string; version: string }; definition: Workflow; revision: string;
   generation: number; configVersion: string; expiresAt: number; handoff: boolean }
-type Job = { run: WorkflowRun; planId: string; clientId: string; ref: Plan['ref']; revision: string }
+type Job = { files: Artifact[]; run: WorkflowRun; planId: string; clientId: string; ref: Plan['ref']; revision: string }
 
 /** Session-only plans and idempotency. Each side effect still enters its original service. */
 export class Workflows {
@@ -36,9 +37,11 @@ export class Workflows {
   constructor(private host: Host) {}
   get busy() { return !!this.current?.run.busy }
   stop() { this.plan = undefined; this.current?.run.cancel() }
-  private status(job: Job) {
-    const { ref, revision, planId, clientId, run } = job
-    return { ...ref, revision, planId, clientId, ...run.snapshot() }
+  private status(job: Job, offset = 0) {
+    const { ref, revision, planId, clientId, run, files } = job
+    if (offset > files.length) return refuse('INVALID_REQUEST')
+    const artifacts = files.slice(offset,offset + 32).map(file => ({ ...file }))
+    return { ...ref, revision, planId, clientId, ...run.snapshot(), artifacts, nextOffset: offset + 32 < files.length ? offset + 32 : null }
   }
   private template(step: Step) {
     const item = new SettingTemplates(this.host.config).read('preview',String(step.input.name))
@@ -53,7 +56,8 @@ export class Workflows {
       if (policy.effect !== 'read' && !grant.continuous || policy.permission === 'document.inspect' && !grant.inspect ||
           policy.effect === 'settings' && !grant.permissions.includes('configWrite') ||
           policy.effect === 'view' && !grant.permissions.includes('viewControl') || policy.effect === 'save' && !grant.canSave) return refuse('PERMISSION_DENIED')
-      if (action === 'document.save') {
+      if (policy.effect === 'resource' || policy.effect === 'export') resourceAction(this.host,step)
+      else if (action === 'document.save') {
         if (!source.writer?.save) return refuse('CAPABILITY_UNAVAILABLE')
       } else if (action === 'template.apply') this.template(step)
       else if (action === 'diagnostic.fix' || action === 'diagnostic.list') {
@@ -80,7 +84,7 @@ export class Workflows {
       const job = this.jobs.get(args.clientId!)
       if (!job) return refuse('INVALID_REQUEST')
       if (tool === 'inkchapter_cancel_workflow') job.run.cancel()
-      return this.status(job)
+      return this.status(job,args.offset)
     }
     if (tool === 'inkchapter_run_workflow') {
       const existing = this.jobs.get(args.clientId!)
@@ -116,23 +120,26 @@ export class Workflows {
     this.host.check(epoch)
     this.inspect(plan.definition)
     this.plan = undefined
-    const ref = { ...plan.ref }
+    const ref = { ...plan.ref }, files: Artifact[] = []
     const check = () => {
-      this.host.check(epoch)
       if ((source.actions?.generation ?? 0) !== plan.generation || config.inspect().configVersion !== plan.configVersion) refuse('STALE_PLAN')
       grant.snapshot(ref)
+      this.host.check(epoch)
     }
     const run = new WorkflowRun(plan.definition,{ check, failure, invoke: async (step,output,signal) => {
       try {
         if (stepPolicy(step.action).effect !== 'read' && !await this.host.clear()) return refuse('IME_ACTIVE')
         if (signal.aborted) return refuse('CANCELLED')
         check()
-        const result = await this.invoke(plan,ref,step,output,epoch)
+        const effect = stepPolicy(step.action).effect
+        const result = effect === 'export' || effect === 'resource'
+          ? await runResource(this.host,step,ref,epoch!,signal,check,files)
+          : await this.invoke(plan,ref,step,output,epoch)
         this.host.record(step.action,result.followupError as Code | undefined ?? 'OK')
         return result
       } catch (error) { this.host.record(step.action,failure(error)); throw error }
     } })
-    const job = this.current = { run, ref, revision: plan.revision, planId: plan.planId, clientId: args.clientId! }
+    const job = this.current = { run, ref, files, revision: plan.revision, planId: plan.planId, clientId: args.clientId! }
     this.jobs.set(job.clientId,job)
     void run.start()
     return this.status(job)

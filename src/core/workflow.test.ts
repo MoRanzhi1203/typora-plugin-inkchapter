@@ -18,6 +18,14 @@ it('rejects arbitrary commands, output paths, unknown fields, unbounded repeats 
     expect(() => workflow(invalid)).toThrow()
   }
 })
+it('limits automated resources to local transformations and non-overwriting exports', () => {
+  const png = { ...read, action: 'export.png', input: { target: 'document-directory', overwrite: false } }
+  for (const definition of [recipe(png,{ ...png, id: 'again' }),recipe({ ...png, input: { ...png.input, overwrite: true } }),
+    recipe({ ...png, input: { ...png.input, path: 'output' } }),recipe({ ...png, action: 'export.exe' }),
+    ...['upload','absolute','download','migrate'].map(mode => recipe({ ...read, action: 'image.convert', input: { mode, selection: 'allLocal' } }))]) {
+    expect(() => workflow(definition)).toThrow()
+  }
+})
 it('binds only typed handles, pins the input and never exposes intermediate results', async () => {
   const definition = recipe(read,fix,save), handle = { match: 'private-value' }
   const invoke = vi.fn<WorkflowPort['invoke']>(async (step,output) => {

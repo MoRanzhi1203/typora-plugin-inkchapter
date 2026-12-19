@@ -44,13 +44,17 @@ async function exportFile(format: Format, file: string, staged: string, ctx: Tas
     if (fs.existsSync(file)) throw new Refusal('TARGET_UNSAFE')
     return file
   }
+  let pngParts = 0
   if (format === 'html') {
     const html = await host.export.exportToHTML(host.localSettingBridge.loadExportOption(options))
+    if (ctx.beforeEffect) await ctx.beforeEffect()
     fs.writeFileSync(unused(), html, { flag: 'wx' })
   } else if (format === 'png') {
     const loaded = host.localSettingBridge.loadExportOption(options)
     if (!loaded.inkchapterSnapshot) throw new Refusal('CAPABILITY_UNAVAILABLE')
-    const release = withPngDestination(loaded, unused)
+    const release = withPngDestination(loaded, Object.assign(unused,{
+      check, beforePart: ctx.beforeEffect, complete: (count: number) => { pngParts = count },
+    }))
     try { await host.export.exportToImage(loaded) } finally { release() }
   } else {
     // Typora only accepts an explicit path in its repeat-export mode. Keep that
@@ -77,6 +81,7 @@ async function exportFile(format: Format, file: string, staged: string, ctx: Tas
       const before = identity(staged,false,directory)
       const data = readVerified(staged,128 * 1024 * 1024,directory)
       if (!validExport(format,data)) throw new Refusal('OUTCOME_UNKNOWN')
+      if (ctx.beforeEffect) await ctx.beforeEffect()
       fs.writeFileSync(unused(),new Uint8Array(data),{ flag:'wx' })
       if (before !== identity(staged,false,directory)) throw new Refusal('RESOURCE_CHANGED')
       fs.unlinkSync(staged)
@@ -89,12 +94,14 @@ async function exportFile(format: Format, file: string, staged: string, ctx: Tas
   }
   check()
   const files = fs.readdirSync(directory).sort()
+  if (format === 'png' && (files.length !== pngParts || files.some((name,i) => name !==
+      (pngParts === 1 ? 'document.png' : 'document-' + String(i + 1).padStart(3,'0') + '.png')))) throw new Refusal('OUTCOME_UNKNOWN')
   if (!files.length || files.length > 128 || files.some(n => n !== path.basename(file) &&
     !(format === 'png' && /^document-\d{3}\.png$/.test(n)))) throw new Refusal('OUTCOME_UNKNOWN')
   for (const name of files) {
     const data = readVerified(path.join(directory, name), 128 * 1024 * 1024, directory)
     if (!validExport(format, data)) throw new Refusal('OUTCOME_UNKNOWN')
-    ctx.verified({ result: 'FILE_VERIFIED', bytes: data.length, sha256: sha(new Uint8Array(data)) })
+    ctx.verified({ result: 'FILE_VERIFIED', ...(ctx.beforeEffect && { relative: path.basename(directory) + '/' + name }), bytes: data.length, sha256: sha(new Uint8Array(data)) })
   }
 }
 export function exportPlan(format: Format, file: string, enabled: () => boolean): TaskPlan {
@@ -122,7 +129,10 @@ export function exportPlan(format: Format, file: string, enabled: () => boolean)
       if (!folder || identity(folder, true) !== stamp) throw new Refusal('TARGET_UNSAFE')
       running = true
       try {
-        ctx.check(); fs.mkdirSync(path.join(folder, name)); ctx.effect()
+        if (ctx.beforeEffect) await ctx.beforeEffect()
+        ctx.check()
+        if (identity(folder, true) !== stamp) throw new Refusal('TARGET_UNSAFE')
+        fs.mkdirSync(path.join(folder, name)); ctx.effect()
         await exportFile(format, target(), staged(), ctx)
       } finally { running = false }
     },

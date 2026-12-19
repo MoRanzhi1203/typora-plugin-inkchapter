@@ -1,11 +1,13 @@
 /** Shared, closed schemas. No host, SDK or platform imports. */
 export const protocol = '1.4'
-export const connectorVersion = '1.10.0'
+export const connectorVersion = '1.11.0'
 export const frameLimit = 65536
 export const idPattern = /^[a-f0-9]{32}$/
 export type Patch = { start: number; end: number; before: string; after: string }
 export const permissions = {
   dispatch: '接收墨章任务',
+  workflowExport: '工作流连续导出到本稿目录下的新文件夹（可能加载文中图片，不覆盖）',
+  workflowImages: '工作流连续转换本稿目录内图片（内嵌、相对路径、提取至本稿目录，不覆盖）',
   workflowRun: '查看和运行本库工作流（各步骤仍需对应授权）',
   workflowManage: '管理并运行本库工作流（须选连续修改）',
   configRead: '查看本库界面、目录、检测设置及配置模板',
@@ -135,7 +137,7 @@ export const definitions = {
     method: { type: 'string', enum: ['create','update','delete'] }, definition: { type: 'object', additionalProperties: true } },
     [...required,'ownerEpoch','configVersion','method','name']),
   inkchapter_run_workflow: schema({ ...ref, clientId: id, planId: id, ownerEpoch: id },[...required,'clientId','planId']),
-  inkchapter_get_workflow_status: schema({ clientId: id }),
+  inkchapter_get_workflow_status: schema({ clientId: id, offset },['clientId']),
   inkchapter_cancel_workflow: schema({ clientId: id }),
 }
 // Only these built-in planners may propose structural changes. No client-provided source or patches.
@@ -152,7 +154,7 @@ export function controlsView(tool: unknown, args: unknown) {
   return tool === 'inkchapter_invoke_action' && isObject(args) && viewIds.some(id => id === args.capabilityId)
 }
 export function usesResources(permission: Permission) {
-  return permission !== 'dispatch' && permission !== 'moduleInspect' && permission !== 'moduleManage' && permission !== 'viewControl' &&
+  return permission !== 'workflowExport' && permission !== 'workflowImages' && permission !== 'dispatch' && permission !== 'moduleInspect' && permission !== 'moduleManage' && permission !== 'viewControl' &&
     permission !== 'configRead' && permission !== 'configWrite' && permission !== 'workflowRun' && permission !== 'workflowManage'
 }
 export type Tool = keyof typeof definitions

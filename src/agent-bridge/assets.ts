@@ -83,7 +83,7 @@ function conversion(ports: AssetPorts, lease: SourceLease, refs: MarkdownImageRe
       verify(); ctx.check()
       const result = await convert({ markdown: lease.markdown, file: lease.key, action, targets: refs.map(r => r.referenceId),
         current, directory: folder, progress: ctx.progress, validate: validateImageData,
-        beforeCopy: async () => { ctx.effect(); return current() },
+        beforeCopy: async () => { if (ctx.beforeEffect) await ctx.beforeEffect(); ctx.effect(); return current() },
       })
       await result.verifyAssets(); verify(); ctx.check()
       for (const file of result.files) {

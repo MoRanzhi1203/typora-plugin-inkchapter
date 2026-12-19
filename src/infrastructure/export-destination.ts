@@ -1,6 +1,7 @@
 /** Only a scoped, local caller holding the exact options object can set a one-use PNG target. */
-const targets = new WeakMap<object, () => string>()
-export function withPngDestination(options: object, target: () => string) {
+type Target = (() => string) & { beforePart?(): Promise<void>; check?(): void; complete?(count: number): void }
+const targets = new WeakMap<object, Target>()
+export function withPngDestination(options: object, target: Target) {
   targets.set(options, target)
   return () => targets.delete(options)
 }

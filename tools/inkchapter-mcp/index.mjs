@@ -50,7 +50,7 @@ const descriptions = [
   'List workflows or inspect/plan by name. Validate accepts definition={schema:1,steps:[{id,action,schemaVersion,input}]}. Each step needs its own permission. Plans are short-lived and bound to this document and configuration.',
   'Create/update a typed workflow with definition or delete by name. Requires workflow management, ownerEpoch and configVersion. No scripts, file paths or user-defined tools.',
   'Run one exact planId with a fresh 32-hex clientId and current document reference. Include ownerEpoch when handoff is required. Reuse the clientId only to retrieve this same intent.',
-  'Read per-step receipts for a workflow clientId in this session. Never replay unknown effects. Inspect remaining diagnostics.',
+  'Read step receipts and verified artifacts for a workflow clientId. Follow nextOffset with offset. Never replay unknown effects. Inspect remaining diagnostics.',
   'Cancel future steps of a session workflow by clientId. Already committed steps remain in the receipt; poll until terminal.',
 ]
 if (descriptions.length !== tools.length) throw Error('Tool description mismatch')

@@ -6,7 +6,7 @@ import type { SourceLease } from '../infrastructure/document-source-transaction'
 
 export interface ResourceFact { line: number; kind: string; syntax: string; status: string; duplicate?: boolean }
 export interface GalleryFact { kind: string; bytes: number; state: string; group?: number }
-export interface Output { bytes?: number; sha256?: string; result: string }
+export interface Output { relative?: string; bytes?: number; sha256?: string; result: string }
 export type Phase = 'PLANNED' | 'AWAITING_APPROVAL' | 'PREPARING' | 'RUNNING' | 'CANCELLING' |
   'CANCELLED' | 'EXPIRED' | 'REJECTED' | 'FAILED' | 'SUCCEEDED' | 'PARTIAL' | 'UNCERTAIN'
 export interface TaskPreview {
@@ -15,6 +15,7 @@ export interface TaskPreview {
 }
 export interface TaskContext {
   lease: SourceLease; signal: AbortSignal; check(): void; progress(done: number, total: number): void
+  beforeEffect?(): Promise<void>
   effect(): void; verified(output: Output): void; commit(next: string, verify: () => void): Promise<void>
 }
 export interface TaskPlan {

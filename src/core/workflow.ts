@@ -8,10 +8,11 @@ export type Step = {
   repeat?: number; parallel?: string; onFailure?: 'stop' | 'continue'
 }
 export type Workflow = { schema: 1; steps: Step[] }
-export type StepPolicy = { permission: string; effect: 'read' | 'view' | 'settings' | 'write' | 'save'; target: 'document' | 'settings' }
+export type StepPolicy = { permission: string; effect: 'read' | 'view' | 'settings' | 'write' | 'save' | 'resource' | 'export'; target: 'document' | 'settings' | 'document-directory' }
 const policy = (permission: string, effect: StepPolicy['effect'] = 'read'): StepPolicy =>
   ({ permission, effect, target: effect === 'settings' ? 'settings' : 'document' })
 const read = policy('document.inspect')
+const output: StepPolicy = { permission: 'export.create', effect: 'export', target: 'document-directory' }
 const supported: Record<string,StepPolicy> = {
   'document.read': policy('document.read'), 'heading.outline': read, 'diagnostic.list': read,
   'heading.facts': read, 'heading.conflicts': read, 'object.conflicts': read, 'formula.facts': read,
@@ -19,6 +20,8 @@ const supported: Record<string,StepPolicy> = {
   'code.fold.block': policy('view.control','view'), 'code.fold.set': policy('view.control','view'),
   'template.apply': policy('config.write','settings'), 'diagnostic.fix': policy('document.write','write'),
   'document.save': policy('document.save','save'),
+  'image.convert': policy('resource.transfer','resource'),
+  'export.html': output, 'export.docx': output, 'export.pdf': output, 'export.png': output,
 }
 const invalid = (): never => { throw new CapabilityError('INVALID_REQUEST') }
 const slug = (id: unknown): id is string => typeof id === 'string' && /^[a-z][a-z0-9-]{0,39}$/.test(id)
@@ -30,6 +33,9 @@ export function stepPolicy(action: string) {
   return invalid()
 }
 function inputFor(action: string, input: unknown) {
+  if (action === 'image.convert') return closed(input,['mode','selection']) && input.selection === 'allLocal' &&
+    (input.mode === 'embed' || input.mode === 'relative' || input.mode === 'extract')
+  if (action.startsWith('export.')) return closed(input,['target','overwrite']) && input.target === 'document-directory' && input.overwrite === false
   if (action === 'code.copy') return closed(input,['index']) && Number.isSafeInteger(input.index) && Number(input.index) >= 0 && Number(input.index) <= 10000
   if (action === 'code.fold.set' || action === 'code.fold.block') return closed(input,['folded']) && typeof input.folded === 'boolean'
   if (action === 'template.apply') return closed(input,['name','revision']) && slug(input.name) &&
@@ -46,6 +52,7 @@ export function workflow(value: unknown): Workflow {
     if (!closed(s,['id','action','schemaVersion','input'],['from','when','repeat','parallel','onFailure']) || !slug(s.id) || previous.has(s.id) ||
         typeof s.action !== 'string' || s.action.length > 64 || !inputFor(s.action,s.input)) return invalid()
     const { effect } = stepPolicy(s.action)
+    if (effect === 'export' && steps.some(row => row.action === s.action)) return invalid()
     const version = s.action === 'code.copy' || s.action === 'code.fold.block' ? 2 : 1
     if (s.schemaVersion !== version) throw new CapabilityError('VERSION_INCOMPATIBLE')
     if ('repeat' in s && (effect !== 'read' || !Number.isSafeInteger(s.repeat) || Number(s.repeat) < 1 || Number(s.repeat) > 8)) return invalid()
