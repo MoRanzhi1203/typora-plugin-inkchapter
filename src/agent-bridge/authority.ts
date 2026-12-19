@@ -1,0 +1,37 @@
+import { opaque, Refusal } from './document'
+
+export type Policy = 'perOperation' | 'perTask' | 'preAuthorized'
+const read = ['document.read','document.inspect','resource.read','config.read','module.inspect'] as const
+const operate = [...read,'document.write','document.save','document.create','document.delete','view.control',
+  'resource.transfer','resource.overwrite','resource.delete','resource.share','export.create','export.overwrite','workflow.run'] as const
+const manage = [...operate,'config.write','module.install','module.enable','module.disable','module.uninstall','module.update',
+  'module.rollback','workflow.manage'] as const
+const develop = [...manage,'dev.inspect','dev.edit','dev.build','dev.test','dev.deploy'] as const
+export const presets = { read, operate, manage, develop }
+export type Preset = keyof typeof presets
+export type Scope = typeof develop[number]
+export interface Subject { session: string; host: string; docId: string }
+
+/** Local grants hold the intersection of the preset and the user's explicit choices.
+ * A client label, role claim, or editing lease alone confers no authority. */
+export class LocalGrant {
+  readonly generation = opaque()
+  private live = true
+  private readonly allowed: ReadonlySet<Scope>
+  private task?: string
+  constructor(private subject: Subject, readonly preset: Preset, readonly policy: Policy,
+    choices: readonly Scope[], readonly expires: number) {
+    this.subject = { ...subject }
+    const possible: readonly Scope[] = presets[preset]
+    this.allowed = new Set(choices.filter(scope => possible.includes(scope)))
+  }
+  revoke() { this.live = false; this.task = undefined }
+  bindTask(id: string) {
+    if (!this.live || this.policy !== 'perTask' || this.task || !id) throw new Refusal('PERMISSION_DENIED')
+    this.task = id
+  }
+  permits(subject: Subject, scope: Scope, now: number, task?: string) {
+    return this.live && now < this.expires && this.subject.host === subject.host && this.subject.session === subject.session &&
+      this.subject.docId === subject.docId && this.allowed.has(scope) && (this.policy !== 'perTask' || !!task && task === this.task)
+  }
+}

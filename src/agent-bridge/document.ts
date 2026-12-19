@@ -12,6 +12,7 @@ export interface SourcePort {
   actions?: CapabilityRegistry
   services?: TaskServices
   inputClear?(): Promise<boolean>
+  lockEditor?(lease: SourceLease, reclaim: () => void): import('./edit-ownership').EditorBarrier
   read(): SourceLease
   planner?(): typeof import('../document-utilities/agent-fix-plan').planAgentFixes | undefined
   refresh?(): void
@@ -19,9 +20,10 @@ export interface SourcePort {
   observeHistory?(): () => void
   feedback?(message: string, warning: boolean): void
   writer?: {
+    save?(lease: SourceLease, current: () => boolean): Promise<import('./save').SaveReceipt>
     identity(lease: SourceLease): [string, string]
     baseline(lease: SourceLease): string
-    commit(lease: SourceLease, next: string, approve: (lease: SourceLease, next: string) => boolean): void
+    commit(lease: SourceLease, next: string, approve: (lease: SourceLease, next: string) => boolean, delegated?: () => boolean): void
   }
   checking(): boolean
   checked(markdown: string, refresh?: boolean): DocumentDiagnosticsSnapshot | null
@@ -73,7 +75,7 @@ export function outline(source: string) {
     return node
   })
 }
-export function capabilities(paired: boolean, inspect = false, check = false, propose = false, repair = false, access?: ReturnType<typeof permitted>, dispatch = false, inboxOnly = false, actions = false) {
+export function capabilities(paired: boolean, inspect = false, check = false, propose = false, repair = false, access?: ReturnType<typeof permitted>, dispatch = false, inboxOnly = false, actions = false, continuous = false, canSave = false) {
   const unavailable: Record<string, Code> = {}
   const available = tools.filter(name => {
     if (name === 'inkchapter_get_capabilities') return true
@@ -82,6 +84,8 @@ export function capabilities(paired: boolean, inspect = false, check = false, pr
     else if (name in collaboration) {
       if (!dispatch) unavailable[name] = 'PERMISSION_DENIED'
     } else if (inboxOnly) unavailable[name] = 'PERMISSION_DENIED'
+    else if ((name === 'inkchapter_save_document' || name === 'inkchapter_get_save_status') && !canSave) unavailable[name] = 'PERMISSION_DENIED'
+    else if (name === 'inkchapter_get_edit_state' && !propose || name === 'inkchapter_execute_operation' && !continuous) unavailable[name] = 'PERMISSION_DENIED'
     else if ((name === 'inkchapter_list_actions' || name === 'inkchapter_invoke_action') && !actions) unavailable[name] = 'CAPABILITY_UNAVAILABLE'
     else if (name in tasks && (!access || !supports(name as TaskTool, access))) unavailable[name] = 'PERMISSION_DENIED'
     else if (name in edits && !propose) unavailable[name] = 'PERMISSION_DENIED'
@@ -103,7 +107,7 @@ export class DocumentGrant {
   private readonly diagnosticIds = new Map<string,DocumentDiagnosticsSnapshot['diagnostics'][number]>()
   private readonly diagnosticRefs = new WeakMap<DocumentDiagnosticsSnapshot['diagnostics'][number],string>()
   constructor(private port: SourcePort, private lease: SourceLease, readonly hostInstanceId: string, readonly inspect: boolean, readonly propose = false,
-    readonly permissions: readonly Permission[] = [], readonly inboxOnly = false) {}
+    readonly permissions: readonly Permission[] = [], readonly inboxOnly = false, readonly continuous = false, readonly canSave = false) {}
   snapshot(args: Args) {
     const live = this.current()
     if (args.docId !== this.docId) return fail('DOC_NOT_AUTHORIZED')
@@ -179,7 +183,7 @@ export class DocumentGrant {
     const live = this.current()
     if (tool === 'inkchapter_get_capabilities') return capabilities(true, this.inspect, this.port.checking(), this.propose, !!this.port.planner?.(),
       this.permissions.some(p => p !== 'dispatch') && this.port.services ? permitted(this.permissions, this.port.services) : undefined,
-      this.permissions.includes('dispatch'), this.inboxOnly, !!this.port.actions?.discover(this.visible).items.some(a => a.available))
+      this.permissions.includes('dispatch'), this.inboxOnly, !!this.port.actions?.discover(this.visible).items.some(a => a.available), this.continuous, this.canSave && !!this.port.writer?.save)
     if (this.inboxOnly) return fail('PERMISSION_DENIED')
     const changed = this.lease.revision !== live.revision || this.lease.markdown !== live.markdown
     if (tool === 'inkchapter_get_active_document') {

@@ -23,6 +23,7 @@ export const LOCKED_EDITOR_CLASS = 'inkchapter-document-locked'
 
 export interface DocumentEditGuardOptions {
   getDocumentKey?: () => string | null
+  decoration?: 'inkchapter-agent-owned'
 }
 
 const BLOCKED_KEYDOWN_KEYS = new Set(['Backspace', 'Delete', 'Enter'])
@@ -163,7 +164,7 @@ export class DocumentEditGuard {
       root.addEventListener('input', this.onInputCapture, true)
       this.boundInput = true
     }
-    root.classList.add(LOCKED_EDITOR_CLASS)
+    root.classList.add(this.opts.decoration ?? LOCKED_EDITOR_CLASS)
   }
 
   private unbindGuards(root: HTMLElement): void {
@@ -173,7 +174,7 @@ export class DocumentEditGuard {
     root.removeEventListener('cut', this.onCutCapture, true)
     root.removeEventListener('drop', this.onDropCapture, true)
     root.removeEventListener('input', this.onInputCapture, true)
-    root.classList.remove(LOCKED_EDITOR_CLASS)
+    root.classList.remove(this.opts.decoration ?? LOCKED_EDITOR_CLASS)
     this.boundKeys = false
     this.boundBeforeInput = false
     this.boundClipboard = false
@@ -212,6 +213,6 @@ export class DocumentEditGuard {
   /** Dispose: unlock + remove all guards + remove lock decoration. */
   dispose(): void {
     this.unlock()
-    document.querySelectorAll(`.${LOCKED_EDITOR_CLASS}`).forEach(el => el.classList.remove(LOCKED_EDITOR_CLASS))
+    document.querySelectorAll(`.${this.opts.decoration ?? LOCKED_EDITOR_CLASS}`).forEach(el => el.classList.remove(LOCKED_EDITOR_CLASS))
   }
 }

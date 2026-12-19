@@ -5,7 +5,7 @@ import type { SourceSession } from '../modules/source-session'
 import type { SourcePort } from './document'
 import { captureEditorView } from '../infrastructure/typora-adapter'
 import { InputGuard } from './input-guard'
-import { agentWriter, observeHistory } from './writer'
+import { agentWriter, editorBarrier, observeHistory } from './writer'
 import { permissions } from './protocol'
 import type { Permission } from './protocol'
 import { Bridge, installation } from './bridge'
@@ -35,6 +35,44 @@ class AgentPage extends SettingTab {
     super()
     this.bridge = new Bridge(port)
     this.bridge.update = () => this.refresh()
+  }
+  private ownershipBar?: HTMLDivElement
+  private async giveControl(id: string) {
+    const sessions = this.bridge.sessions
+    if (!sessions || sessions.editing.busy || this.blocked() || !document.hasFocus() || document.hidden || this.prompt || this.composer?.dialog.open) return
+    const cancel = (e: Event) => {
+      if (e.isTrusted && (e.type !== 'blur' || e.target === window)) sessions.reclaim()
+    }
+    const events = ['keydown','beforeinput','pointerdown','compositionstart','compositionupdate','wheel','blur']
+    for (const event of events) window.addEventListener(event,cancel,true)
+    try {
+      if (!await sessions.handoff(id) && this.bridge.sessions === sessions) {
+        this.port.feedback?.('未交接。请确认输入已结束、当前文档可编辑且没有其他操作。',true)
+      }
+    } finally { for (const event of events) window.removeEventListener(event,cancel,true) }
+  }
+  private renderOwnership() {
+    const sessions = this.bridge.sessions
+    const peer = sessions?.list().find(p => p.connected && p.continuous && (!sessions.editing.holder || p.session === sessions.editing.holder))
+    const state = sessions?.editing.phase
+    const recovery = state === 'RECOVERY_REQUIRED'
+    const held = sessions?.editing.busy || recovery
+    if (!sessions || !peer && !recovery) { this.ownershipBar?.remove(); this.ownershipBar = undefined; return }
+    const key = [peer?.session,state].join(':')
+    if (this.ownershipBar?.dataset.state === key) return
+    this.ownershipBar?.remove()
+    const bar = this.ownershipBar = document.createElement('div')
+    bar.className = 'inkchapter-agent agent-notice agent-ownership'
+    bar.dataset.state = key
+    const status = recovery ? '编辑锁需要恢复' : state === 'AGENT_OWNED' ? '正在连续编辑' :
+      state === 'RETURN_REQUESTED' ? '正在收回' : held ? '正在核验，尚未交接' : '你持有编辑权'
+    text(bar,'strong',status)
+    if (peer) text(bar,'small',peer.client.name + ' · ' + peer.session.slice(0,8) + ' · ' + peer.document + (peer.canSave ? ' · 可保存' : ' · 仅改正文'))
+    const action = held ? button(bar,recovery ? '重试恢复' : '收回编辑权',() => sessions.reclaim()) :
+      button(bar,'已结束输入，交出编辑权',() => { if (peer) void this.giveControl(peer.id) })
+    action.onmousedown = e => e.preventDefault()
+    if (peer) button(bar,'断开',() => sessions.drop(peer.id)).onmousedown = e => e.preventDefault()
+    document.body.appendChild(bar)
   }
   private disposed = false
   compose(id?: string) {
@@ -67,6 +105,7 @@ class AgentPage extends SettingTab {
     this.bridge.update = () => {}
     clearInterval(this.watch); this.composer?.close()
     this.notice?.remove()
+    this.ownershipBar?.remove()
     this.prompt?.remove()
     this.bridge.stop()
     this.containerEl.replaceChildren()
@@ -85,6 +124,7 @@ class AgentPage extends SettingTab {
     })
   }
   private refresh() {
+    this.renderOwnership()
     const bridge = this.bridge, sessions = bridge.sessions, all = sessions?.list() ?? []
     const reviewPeer = all.find(p => p.review)
     const review = reviewPeer?.review
@@ -211,7 +251,7 @@ class AgentPage extends SettingTab {
       text(dialog, 'p', pending.client.name + ' · ' + pending.label + ' · ' + pending.client.version + '（配置与自报） · 本窗口 · ' + pending.document)
       if (pending.inboxRequested) text(dialog, 'p', '客户端请求接收任务。仅接收任务不会授予全文读取权。')
       text(dialog, 'p', '最长 15 分钟，切稿即失效。正文含全文和链接；检查含大纲、章节与诊断。')
-      text(dialog, 'p', '提案含正文及检查。修改须逐次确认。下方勾选项会叠加到所选权限。')
+      text(dialog, 'p', '「允许提案」逐次确认。「连续修改正文」另需本人交出编辑权，之后可连续改稿，不含保存。勾选的额外操作仍逐次审批。')
       text(dialog, 'p', risk)
       const extras = text(dialog, 'details', '') as HTMLDetailsElement
       text(extras, 'summary', '另行授权接收任务、导出、图片与分享（默认全部关闭）')
@@ -236,6 +276,8 @@ class AgentPage extends SettingTab {
       button(actions, '读取正文', () => sessions.decide(pending.id, 'read', [...selected]))
       button(actions, '正文及检查', () => sessions.decide(pending.id, 'inspect', [...selected]))
       button(actions, '允许提案', () => sessions.decide(pending.id, 'propose', [...selected]))
+      button(actions, '连续修改正文', () => sessions.decide(pending.id, 'operate', [...selected]))
+      button(actions, '连续修改并允许保存本稿', () => sessions.decide(pending.id, 'save', [...selected]))
       dialog.oncancel = e => { e.preventDefault(); deny() }
       document.body.appendChild(dialog)
       dialog.showModal()
@@ -275,7 +317,7 @@ class AgentPage extends SettingTab {
       const row = text(el,'section',''); row.className = 'agent-peer'
       text(row,'strong',peer.client.name + ' · ' + peer.client.version + '（配置与自报） · ' + peer.session.slice(0,8))
       if (!peer.connected) { text(row,'p',peer.pending ? phases.WAITING_AUTH : '已握手，尚未授权'); continue }
-      const access = peer.inboxOnly ? '仅接收任务' : peer.propose ? '正文及检查、逐次提案' : peer.inspect ? '正文及检查' : '正文'
+      const access = peer.canSave ? '本稿正文与原位保存，须主动交接' : peer.continuous ? '本稿正文连续操作，须主动交接' : peer.inboxOnly ? '仅接收任务' : peer.propose ? '正文及检查、逐次提案' : peer.inspect ? '正文及检查' : '正文'
       text(row,'p','已连接 · ' + peer.document + ' · ' + [access,...(peer.permissions ?? []).filter(p => !peer.inboxOnly || p !== 'dispatch').map(p => permissions[p])].join('、'))
       if (peer.assignment) {
         text(row,'p',purposes[peer.assignment.purpose] + ' · ' + phases[peer.assignment.status])
@@ -314,7 +356,7 @@ export function addAgentPage(home: InkChapterSettingsHome, source: SourceSession
   const owned = new DisposableStore()
   owned.add(() => input.dispose())
   try {
-    const page = new AgentPage({ ...facts, writer: agentWriter(source, facts.refresh, blocked),
+    const page = new AgentPage({ ...facts, writer: agentWriter(source, facts.refresh, blocked), lockEditor: editorBarrier(source,blocked),
       captions: () => source.captionPrefixes(),
       observeHistory: () => observeHistory(source),
       feedback: (message, warning) => warning ? source.tasks.warning(message) : source.tasks.info(message),

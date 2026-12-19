@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.4.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.5.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -27,11 +27,15 @@ IPC 是逐行 UTF-8 JSON，Broker 在宿主侧添加独立的连接标识。请�
 |propose_edits|引用、changes、可选 summary|允许提案；返回 proposalId、状态、候选 SHA-256、过期时间|
 |propose_diagnostic_fixes|引用、可选 code 和 mode，或 diagnostics|允许提案及可用修复规划器；只从同版本 verified 诊断生成预案|
 |preview_edits|proposalId|原稿检查状态、已选补丁、行号、章节和候选哈希|
+|get_edit_state|无|提案权限。返回 state、mine 和 policy；仅当前持有者在 AGENT_OWNED 取得 ownerEpoch|
+|execute_operation|引用、ownerEpoch、proposalId、candidateHash|本地连续授权和已交接时执行一个 PREVIEW_READY 候选，返回原回执及新版本|
+|save_document|引用、ownerEpoch、clientId|另需保存本稿授权。返回 SAVE_PENDING，按 clientId 查结果|
+|get_save_status|clientId|只读当前连接保存回执；只有 DISK_VERIFIED 表示磁盘已核实|
 |request_apply|proposalId|请求本地审批；AWAITING_APPROVAL 表示尚未写入|
 |get_operation_status|proposalId|查询本连接的提案、终态、失败原因、缓冲区和保存状态|
 |cancel_operation|proposalId|取消尚未提交的提案，已完成的操作返回原回执|
 
-大纲和诊断每页最多 100 条；超过 512 Ki UTF-16 单元不在渲染线程建立大纲。编号状态不作推断。无直接保存原稿、跨设备或模型调用端点。
+大纲和诊断每页最多 100 条；超过 512 Ki UTF-16 单元不在渲染线程建立大纲。编号状态不作推断。无跨设备或模型调用端点。
 
 ## 动作目录
 
@@ -40,6 +44,14 @@ IPC 是逐行 UTF-8 JSON，Broker 在宿主侧添加独立的连接标识。请�
 [动作注册中心](../../src/core/capability-registry.ts)按作用域注册，同批拒绝重复 ID。schemaVersion 是单个动作的接口版，moduleVersion 是发布者版本，generation 是当前装配代次，version 是文档版本。调用时再次核对文档、服务、权限及封闭参数，结果也必须符合契约。STALE_PLAN 时丢弃所有旧页再发现，VERSION_INCOMPATIBLE 时核对接口，STALE_SOURCE 时重新读取文档版本。决不能自动重放有副作用的调用。切换连接程序或插件版本后须重新连接。
 
 运行 `pnpm run audit:capabilities` 生成 `artifacts/capabilities/manifest.json`。清单含模块目录、设置入口、专用工具输入及最小返回字段、业务动作、命令位置、权限与测试映射。CALLABLE 表示已有调用路径，UI_ADAPTER 表示已有交互等效路径；GAP 表示缺少完整调用路径，未定契约使用 null。静态清单不能证明具体装配的可用性或执行结果。审计会拒绝重复、孤立命令和未识别的命令工厂；新增非命令交互也要更新[语义映射](../../scripts/architecture/capability-map.mjs)。最终交付检查增加 `--require-complete`，存在缺口时失败。
+
+## 本稿连续操作与编辑权
+
+配对只允许提案时沿用 perOperation。选择连续修改为本次连接、本窗口、本稿的 preAuthorized 文档授权，另有明确的允许保存选项。预设里的未选能力不会生效。当前不跨会话续权。客户端声明的名称、版本不能证明身份。编辑权由[本地状态机](../../src/agent-bridge/edit-ownership.ts)单独管理。通过用户主动交接、Broker 文件占用复核、原生输入检查和文档锁后，才进入 AGENT_OWNED。用户交接与收回只在本地，不提供申请或批准交接的 MCP 参数。
+
+执行时使用 get_edit_state 读取本次 ownerEpoch，传入同版预案及候选哈希。持有者、认证连接、授权代次、窗口、文档、物理文件、模块代次、源码版本或输入状态不一致时拒绝操作。一次只处理一个短事务，依次返回新版本。编辑期间的用户交互、切稿、断开和撤销会终止交接；正在执行时先停止接收，再释放编辑锁。重新交接须重新查询 ownerEpoch。未确认写入时核查原 proposalId，不重发。RECOVERY_REQUIRED 时先从交接条恢复锁。
+
+显式保存每连接最多 128 个意图，clientId 为本次新生成的 32 位小写十六进制标识。只经原生保存保护调用当前稿的保存，期间不做额外编号维护。开始保存后查 get_save_status，不自动再次请求。只有实际磁盘稳定回读，内容、编码、换行和文件身份复核通过，才返回 DISK_VERIFIED、sha256、bytes、encoding、eol。DISK_UNCONFIRMED 或 OUTCOME_UNKNOWN 时由用户核实；原生异步写入和外部进程之间仍存在竞态，不能承诺条件写入。
 
 ## 章节与目录预案
 

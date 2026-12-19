@@ -99,6 +99,10 @@ const outputs = {
   'bridge.capabilities': basic({ protocol: 'string', paired: 'boolean', available: 'array', unavailable: 'object', aliases: 'object' }),
   'document.active': basic({ id: 'string', version: 'string', displayName: 'string', hostInstanceId: 'string' }),
   'document.read': fragment, 'heading.outline': page, 'section.read': fragment, 'diagnostic.list': page, 'image.references': page,
+  'document.save': basic({ clientId: 'string', docId: 'string', version: 'string', status: 'string' }),
+  'document.save-status': basic({ clientId: 'string', docId: 'string', version: 'string', status: 'string' }),
+  'edit.ownership': basic({ state: 'string', mine: 'boolean', policy: 'string' }),
+  'edit.execute': basic({ proposalId: 'string', status: 'string', bufferVerified: 'boolean', version: 'string', docId: 'string' }),
   'action.list': page, 'action.invoke': basic({ capabilityId: 'string', schemaVersion: 'integer', generation: 'integer', result: 'object' }),
   operations: basic({ proposalId: 'string', sourceVersion: 'string', status: 'string', bufferVerified: 'boolean' }),
   tasks: basic({ taskId: 'string', status: 'string', done: 'integer', total: 'integer', outputs: 'array' }),
@@ -141,7 +145,7 @@ const actions = inventory.map(row => {
   for (const test of tests) ensure(fs.existsSync(test),'Missing test: ' + test)
   const doc = effect === 'buffer-write' || effect === 'save'
   const ui = row.commands.flatMap(command => commandSites.get(command).map(site => ({ command, ...site })))
-  const permissionKey = format ? 'export' : ({ 'document.active':'document.read','document.read':'document.read',
+  const permissionKey = format ? 'export' : ({ 'document.active':'document.read','document.save':'document.save','document.read':'document.read',
     'heading.outline':'document.inspect','section.read':'document.inspect','diagnostic.list':'document.inspect',
     'diagnostic.propose':'propose','image.references':'resources','gallery.list':'gallery','share.create':'share',
     'document.replace':'propose','diagnostic.fix':'propose','image.convert':'migrate','image.upload':'transfer','image.download':'transfer' })[id]

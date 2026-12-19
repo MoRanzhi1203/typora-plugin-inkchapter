@@ -17,12 +17,13 @@ import { Sessions } from './session'
 const source = '# Draft\r\n\r\nFirst note.\r\n\r\nSecond note.\r\n'
 const replace = (before: string, after: string, input = source) => ({ start: input.indexOf(before), end: input.indexOf(before) + before.length, before, after })
 const changes = [replace('First', 'One'), replace('Second', 'Two')]
-function client(scope: 'propose' | 'inspect' | 'read' = 'propose') {
+function client(scope: 'save' | 'operate' | 'propose' | 'inspect' | 'read' = 'propose') {
   const id = opaque(), window = opaque()
   let seq = 0, now = 100, disk = 'base', error = false, delayed = false, done = (_ok: boolean) => {}
   const live = { key: 'fixture/a.md', renderer: window, generation: 1, revision: 3, editor: {}, markdown: source }
   const write = vi.fn((next: string) => { live.markdown = next; live.revision++ })
   const port: SourcePort = { read: () => ({ ...live }), checked: () => null, checking: () => false,
+    inputClear: async () => true, lockEditor: () => ({ current: () => true, release: () => {} }),
     writer: { identity: () => ['file', 'physical'], baseline: () => disk,
       commit(lease, next, approve) {
         try { commitSource(lease, 'agent', next, { read: () => error && write.mock.calls.length ? { ...live, markdown: '?' } : port.read(),
@@ -56,6 +57,82 @@ function client(scope: 'propose' | 'inspect' | 'read' = 'propose') {
     expire() { now += 120000 }, conflict() { disk = 'external' }, corrupt() { error = true },
     delay() { delayed = true }, release() { done(true) } }
 }
+
+describe('delegated operation sessions', () => {
+  const plan = (c: ReturnType<typeof client>, before = 'First', after = 'One') => {
+    const version = c.call('get_active_document').data.version
+    const ref = { ...c.ref, version }
+    const { proposalId, candidateHash } = c.call('propose_edits',{ ...ref, changes: [replace(before,after,c.live.markdown)] }).data
+    return { ...ref, proposalId, candidateHash }
+  }
+  it('keeps old proposal permissions separate and never acquires control remotely', async () => {
+    const c = client(), proposal = plan(c)
+    expect(c.call('get_capabilities').data.available).not.toContain('inkchapter_execute_operation')
+    expect(await c.sessions.handoff(c.id)).toBe(false)
+    expect(c.call('execute_operation',{ ...proposal, ownerEpoch: opaque() }).error.code).toBe('PERMISSION_DENIED')
+    expect(c.write).not.toHaveBeenCalled()
+  })
+  it('requires a handoff, verifies two writes, refuses replay and stops after reclaim', async () => {
+    const c = client('operate'), proposal = plan(c)
+    const state = () => c.call('get_edit_state').data
+    expect(state()).toEqual({ state: 'USER_OWNED', mine: false, policy: 'preAuthorized' })
+    expect(c.call('execute_operation',{ ...proposal, ownerEpoch: opaque() }).error.code).toBe('EDIT_OWNERSHIP_REQUIRED')
+    expect(await c.sessions.handoff(c.id)).toBe(true)
+    const { ownerEpoch } = state()
+    const first = { ...proposal, ownerEpoch }
+    const r = c.call('execute_operation',first)
+    expect(r.data).toMatchObject({ status: 'BUFFER_VERIFIED', bufferVerified: true, disk: 'DISK_UNCONFIRMED' })
+    expect(r.data.version).not.toBe(proposal.version)
+    expect(c.call('execute_operation',first).error.code).toBe('STALE_SOURCE')
+    const second = { ...plan(c,'Second','Two'), ownerEpoch }
+    expect(c.call('execute_operation',second).data.status).toBe('BUFFER_VERIFIED')
+    const third = { ...plan(c,'One','Three'), ownerEpoch }
+    c.sessions.reclaim()
+    expect(c.call('execute_operation',third).error.code).toBe('EDIT_OWNERSHIP_REQUIRED')
+    expect(c.call('get_operation_status',{ proposalId: third.proposalId }).data.status).toBe('CANCELLED')
+    expect(c.live.markdown).toBe(source.replace('First','One').replace('Second','Two'))
+    expect(c.write).toHaveBeenCalledTimes(2)
+    expect(c.review()).toBeUndefined()
+  })
+  it('requires separate save scope and binds one native dispatch to each intent', async () => {
+    for (const scope of ['operate','save'] as const) {
+      const c = client(scope), save = vi.fn(async () => ({ status: 'DISK_VERIFIED' as const }))
+      c.port.writer!.save = save
+      expect(await c.sessions.handoff(c.id)).toBe(true)
+      const args = { ...c.ref, clientId: opaque(), ownerEpoch: c.call('get_edit_state').data.ownerEpoch }
+      const available = c.call('get_capabilities').data.available
+      if (scope === 'operate') {
+        expect(available).not.toContain('inkchapter_save_document')
+        expect(c.call('save_document',args).error.code).toBe('PERMISSION_DENIED')
+        expect(save).not.toHaveBeenCalled()
+        continue
+      }
+      expect(available).toContain('inkchapter_save_document')
+      expect(c.call('save_document',args).data.status).toBe('SAVE_PENDING')
+      expect(c.call('save_document',{ ...args, clientId: opaque() }).error.code).toBe('TASK_BUSY')
+      await Promise.resolve()
+      expect(c.call('get_save_status',{ clientId: args.clientId }).data.status).toBe('DISK_VERIFIED')
+      expect(c.call('save_document',args).data.status).toBe('DISK_VERIFIED')
+      expect(c.call('save_document',{ ...args, version: opaque() }).error.code).toBe('INVALID_REQUEST')
+      expect(save).toHaveBeenCalledTimes(1)
+    }
+  })
+  it.each(['ime','reclaim','disconnect','input','lock'])('does not finish a handoff after %s', async mode => {
+    const c = client('operate')
+    let finish!: (value: boolean) => void
+    c.port.inputClear = () => new Promise(resolve => { finish = resolve })
+    const result = c.sessions.handoff(c.id)
+    await Promise.resolve()
+    if (mode === 'reclaim') c.sessions.reclaim()
+    if (mode === 'disconnect') c.sessions.drop(c.id)
+    if (mode === 'input') c.live.revision++
+    if (mode === 'lock') c.port.lockEditor = () => { throw Error('locked') }
+    finish(mode !== 'ime')
+    expect(await result).toBe(false)
+    expect(c.sessions.editing.busy).toBe(false)
+    expect(c.write).not.toHaveBeenCalled()
+  })
+})
 
 describe('module-owned structural proposals', () => {
   const body = '# Root\r\n\r\n## Same\r\n\r\nA\r\n\r\nB\r\n\r\n### Child\r\n\r\nKeep\r\n\r\n## Same\r\n\r\nC'

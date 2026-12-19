@@ -46,6 +46,7 @@ export class ResourceTasks {
   private snapshot?: { version: string; ids: string[]; rows: ResourceFact[] }
   constructor(private port: SourcePort, private grant: DocumentGrant, private now: () => number,
     private changed: () => void, private alive: () => boolean, private record: (status: Phase, code: Code | 'OK', id: string) => void) {}
+  get busy() { return !!this.active }
   private get access() { return permitted(this.grant.permissions, this.port.services!) }
   private receipt(j: Job, offset?: number) {
     return { taskId: j.id, status: j.status, reason: j.reason, done: j.done, total: j.total, expiresAt: j.expires,

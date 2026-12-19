@@ -23,6 +23,11 @@
   background: var(--bg-color, white); color: var(--text-color, #222);
   small { display: block; }
 }
+.inkchapter-agent.agent-ownership {
+  top: auto; bottom: 44px; max-width: min(380px, 82vw); overflow-wrap: anywhere;
+  strong { display: block; margin-bottom: 4px; }
+  &[data-state$=":AGENT_OWNED"] { border-color: var(--primary-color, currentColor); }
+}
 dialog.inkchapter-agent {
   max-height: 84vh; overflow-y: auto;
   label { display: block; padding: 4px; cursor: pointer; }

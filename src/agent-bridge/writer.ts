@@ -1,4 +1,6 @@
 import { editor } from 'typora'
+import { DocumentEditGuard } from '../document-utilities/document-edit-guard'
+import { saveOnce } from './save'
 import { digest } from '../infrastructure/document-version-io'
 import type { SourceSession } from '../modules/source-session'
 import { Refusal } from './document'
@@ -29,6 +31,35 @@ export function observeHistory(source: SourceSession) {
   } catch (error) { release(); throw error }
 }
 
+/** Never change focus, commit composition text or change the user's own lock setting.
+ * A trusted interaction returns control before the editor receives that event. */
+export function editorBarrier(source: SourceSession, blocked: () => boolean): NonNullable<SourcePort['lockEditor']> {
+  return (lease, reclaim) => {
+    const root = lease.root
+    if (!root?.isConnected || document.getElementById('write') !== root || blocked() || !document.hasFocus() ||
+        document.hidden || !source.isCurrent(lease)) throw new Refusal('DOCUMENT_LOCKED')
+    const guard = new DocumentEditGuard({ decoration: 'inkchapter-agent-owned' })
+    const unlock = source.holdEditor(reclaim)
+    const events = ['keydown','beforeinput','compositionstart','compositionupdate','pointerdown','paste','cut','drop','wheel','blur']
+    const interrupt = (e: Event) => {
+      if (!e.isTrusted || e.type === 'blur' && e.target !== window) return
+      reclaim()
+    }
+    const release = () => {
+      for (const name of events) window.removeEventListener(name,interrupt,true)
+      guard.unlock()
+      unlock()
+    }
+    try {
+      if (!guard.lock()) throw new Refusal('DOCUMENT_LOCKED')
+      for (const name of events) window.addEventListener(name,interrupt,true)
+      return { release, current: () => source.delegated && !source.disposed && !source.userLocked() && !blocked() &&
+        root.isConnected && document.getElementById('write') === root && guard.isLocked() && document.hasFocus() &&
+        !document.hidden && !document.body.classList.contains('typora-sourceview-on') }
+    } catch (error) { release(); throw error }
+  }
+}
+
 /** The adapter has no save path. Only the existing source authority may touch the editor. */
 export function agentWriter(source: SourceSession, refresh?: () => void, inputBlocked = () => false): NonNullable<SourcePort['writer']> {
   return {
@@ -39,17 +70,28 @@ export function agentWriter(source: SourceSession, refresh?: () => void, inputBl
     },
     baseline(lease) {
       if (source.composing || inputBlocked()) throw new Refusal('IME_ACTIVE')
-      if (source.isSourceWriteBlocked() || document.body.classList.contains('typora-sourceview-on')) throw new Refusal('DOCUMENT_LOCKED')
+      if (source.userLocked() || document.body.classList.contains('typora-sourceview-on')) throw new Refusal('DOCUMENT_LOCKED')
       if (!source.isCurrent(lease) || !lease.root?.isConnected || source.binding().activePath !== lease.key) throw new Refusal('STALE_SOURCE')
       if (!source.protection || !source.disk.allows(lease.key, lease.markdown)) throw new Refusal('SOURCE_DISK_CONFLICT')
       const base = source.disk.base
       if (!base || source.disk.bound !== lease.key) throw new Refusal('SOURCE_DISK_CONFLICT')
       return [base.document, base.physical, base.sha, base.modified].join('/')
     },
-    commit(lease, next, approve) {
+    save(lease, current) {
+      this.baseline(lease)
+      const base = source.disk.base!
+      return saveOnce(lease, { base,
+        current: () => source.isCurrent(lease) && source.binding().activePath === lease.key,
+        start: () => source.saveFromOwner(lease,current),
+        read: () => source.disk.sample(lease.key).version,
+        confirm: () => source.disk.confirm(lease.key,lease.markdown),
+      })
+    },
+    commit(lease, next, approve, delegated) {
       if (source.composing || inputBlocked()) throw new Refusal('IME_ACTIVE')
-      if (!document.hasFocus() || document.hidden || !document.activeElement?.closest('dialog.inkchapter-agent[open]')) throw new Refusal('DOCUMENT_LOCKED')
-      try { source.commit(next, 'agent', lease, undefined, undefined, approve) }
+      if (!document.hasFocus() || document.hidden || (delegated ? !delegated() :
+        source.delegated || !document.activeElement?.closest('dialog.inkchapter-agent[open]'))) throw new Refusal('DOCUMENT_LOCKED')
+      try { source.commit(next, 'agent', lease, undefined, undefined, approve, delegated) }
       catch (e) {
         if (e instanceof Refusal) throw e
         const message = e instanceof Error ? e.message : ''

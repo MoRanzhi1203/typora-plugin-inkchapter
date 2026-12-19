@@ -154,18 +154,34 @@ export class Operations {
       this.changed()
     } catch (error) { this.fail(op, errorCode(error)) }
   }
+  get reviewing() { return this.active?.status === 'AWAITING_APPROVAL' }
+  cancelPending() {
+    if (this.active && this.active.status !== 'APPLYING') this.finish(this.active,'CANCELLED','EDIT_OWNERSHIP_REQUIRED')
+  }
+  execute(args: Args, current: () => boolean) {
+    const op = this.history.get(args.proposalId!)
+    if (!op || args.candidateHash !== op.hash) throw new Refusal('APPROVAL_REQUIRED')
+    if (op !== this.active || op.status !== 'PREVIEW_READY' || !op.context) throw new Refusal('STALE_PLAN')
+    if (op.context.version !== args.version || op.context.docId !== args.docId) throw new Refusal('STALE_SOURCE')
+    const expected = this.commit(op,op.context,current,current)
+    return { receipt: this.receipt(op), expected }
+  }
   decide(revision: string, accept: boolean, connected: () => boolean) {
     const op = this.active, ctx = op?.context
     if (!op || !ctx || op.status !== 'AWAITING_APPROVAL' || op.revision !== revision) return
     if (!accept) return this.finish(op, 'REJECTED', 'APPROVAL_DENIED')
     if (!op.count) return
+    this.commit(op,ctx,connected)
+  }
+  private commit(op: Operation, ctx: Context, connected: () => boolean, delegated?: () => boolean) {
+    const revision = op.revision
     try {
       const lease = this.validate(op)
       const draft = candidate(lease.markdown, flatten(ctx.groups, ctx.selected), ctx.diagnostic || !!ctx.structure, this.port.captions?.())
       if (draft.hash !== op.hash || !connected()) throw new Refusal('APPROVAL_EXPIRED')
       const nonce = op.approval = opaque()
       op.status = 'APPROVED'
-      this.record('approve', 'OK')
+      this.record(delegated ? 'delegated' : 'approve', 'OK')
       op.status = 'APPLYING'
       this.port.writer!.commit(lease, draft.next, (original, next) => {
         if (op.approval !== nonce) return false
@@ -173,9 +189,13 @@ export class Operations {
         if (ctx.structure && this.port.actions?.generation !== ctx.structure.generation) return false
         return connected() && op === this.active && revision === op.revision && op.expiresAt > this.now() &&
           original === lease && next === draft.next && op.hash === draft.hash && this.port.writer!.baseline(lease) === ctx.baseline
-      })
+      }, delegated)
       if (op.approval) throw new Refusal('APPROVAL_REQUIRED')
       this.finish(op, 'BUFFER_VERIFIED')
-    } catch (error) { this.fail(op, errorCode(error)) }
+      return draft.next
+    } catch (error) {
+      this.fail(op, errorCode(error))
+      if (delegated) throw error
+    }
   }
 }

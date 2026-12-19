@@ -1,12 +1,14 @@
 import { capabilities, display, DocumentGrant, opaque, Refusal, sameDocument } from './document'
 import type { SourcePort } from './document'
+import { LocalGrant } from './authority'
+import { EditOwnership, type EditTarget } from './edit-ownership'
 import { Operations } from './operations'
 import { ResourceTasks } from './tasks'
 import { identify } from './agents'
 import { Inbox, prepare } from './assignments'
 import type { Draft, Purpose, Receipt } from './assignments'
 import { route, exact, failure, idPattern, isObject, protocol, structural, valid } from './protocol'
-import type { Code, CollaborationTool, Tool, Permission, TaskTool } from './protocol'
+import type { Args, Code, CollaborationTool, Tool, Permission, TaskTool } from './protocol'
 import type { SourceLease } from '../infrastructure/document-source-transaction'
 
 export type Audit = { time: number; session: string; action: string; result: Code | 'OK'; ms: number }
@@ -16,16 +18,111 @@ export interface Transport {
   update(): void
   reserve?(id: string, keys: [string, string], result: (ok: boolean) => void): void
 }
+import type { SaveReceipt } from './save'
+type Saved = SaveReceipt & { clientId: string; docId: string; version: string }
 interface Peer {
+  saves: Map<string,Saved>
   client: ReturnType<typeof identify>; inbox?: Inbox
   label: string; session: string; started: number; expires: number; challenge?: string
   pending?: { lease: SourceLease; requestId: string; inbox: boolean }
-  reserving?: boolean; operations?: Operations; tasks?: ResourceTasks
+  authority?: LocalGrant; reserving?: boolean; operations?: Operations; tasks?: ResourceTasks
   token?: string; grant?: DocumentGrant; next: number; requests: Set<string>
 }
 const key = (s: unknown): s is string => typeof s === 'string' && idPattern.test(s)
 export class Sessions {
   private peers = new Map<string, Peer>()
+  readonly editing = new EditOwnership(() => this.io.update())
+  private subject(p: Peer) { return { session: p.session, host: this.host, docId: p.grant!.docId } }
+  private target(p: Peer): EditTarget {
+    if (!p.grant?.continuous || !p.authority?.permits(this.subject(p),'document.write',this.now()) ||
+        p.authority.policy !== 'preAuthorized' || !this.source.writer) throw new Refusal('PERMISSION_DENIED')
+    const lease = p.grant.current()
+    return { ...this.subject(p), grant: p.authority.generation, generation: this.source.actions?.generation ?? 0,
+      lease, identity: this.source.writer.identity(lease) }
+  }
+  /** Private host UI only. No MCP method takes a ticket or requests a handoff. */
+  async handoff(id: string) {
+    const peer = this.peers.get(id), source = this.source
+    if (!peer?.grant?.continuous || !source.lockEditor || !source.inputClear || !this.io.reserve || !source.writer ||
+        this.editing.busy || this.saving || peer.reserving || peer.tasks?.busy || peer.inbox?.receipt || peer.operations?.reviewing) return false
+    let ticket: string | undefined
+    try {
+      if ([...this.peers.values()].some(p => p.tasks?.busy || p.operations?.reviewing)) return false
+      const target = this.target(peer)
+      ticket = this.editing.request(target)
+      if (!this.editing.validating(ticket)) return false
+      const reserved = await new Promise<boolean>(resolve => {
+        const timeout = setTimeout(() => resolve(false), 2500)
+        this.io.reserve!(id, [...target.identity], ok => { clearTimeout(timeout); resolve(ok) })
+      })
+      if (!reserved || !this.editing.pending(ticket) || !await source.inputClear() || !this.editing.pending(ticket) ||
+          this.peers.get(id) !== peer || peer.operations?.reviewing || peer.tasks?.busy || peer.inbox?.receipt) return false
+      const now = this.target(peer)
+      source.writer.baseline(now.lease)
+      const accepted = this.editing.accept(ticket, now, () => source.lockEditor!(now.lease,() => this.reclaim()))
+      this.record(peer,'handoff',accepted ? 'OK' : 'EDIT_OWNERSHIP_REQUIRED')
+      return accepted
+    } catch { return false }
+    finally { if (ticket && this.editing.pending(ticket)) this.editing.release(true) }
+  }
+  reclaim() {
+    const session = this.editing.holder
+    this.editing.release()
+    for (const peer of this.peers.values()) if (peer.session === session) {
+      peer.operations?.cancelPending()
+      this.record(peer,'reclaim','OK')
+    }
+  }
+  private saving?: object
+  private save(peer: Peer, args: Args, lookup: boolean) {
+    const clientId = args.clientId!, writer = this.source.writer
+    if (!peer.grant?.canSave || !peer.authority?.permits(this.subject(peer),'document.save',this.now()) || !writer?.save) {
+      throw new Refusal('PERMISSION_DENIED')
+    }
+    const saved = peer.saves.get(clientId)
+    if (lookup || saved) {
+      if (!saved || !lookup && (saved.docId !== args.docId || saved.version !== args.version)) throw new Refusal('INVALID_REQUEST')
+      return { ...saved }
+    }
+    if (peer.saves.size >= 128) throw new Refusal('LIMIT_EXCEEDED')
+    if (this.saving || peer.tasks?.busy || peer.operations?.reviewing || peer.inbox?.receipt) throw new Refusal('TASK_BUSY')
+    const lease = peer.grant.snapshot(args), target = this.target(peer)
+    const receipt: Saved = { docId: target.docId, version: args.version!, clientId, status: 'SAVE_PENDING' }
+    const save = writer.save.bind(writer)
+    const result = this.editing.transact(args.ownerEpoch!,target, current => {
+      const valid = () => current() && peer.authority?.generation === target.grant &&
+        peer.authority.permits(this.subject(peer),'document.save',this.now()) && (this.source.actions?.generation ?? 0) === target.generation
+      if (!valid()) throw new Refusal('PERMISSION_DENIED')
+      const pending = save(lease,valid)
+      this.saving = receipt
+      peer.saves.set(clientId,receipt)
+      const settle = (value: SaveReceipt) => {
+        Object.assign(receipt,value)
+        if (this.saving === receipt) this.saving = undefined
+        if (this.editing.holder === peer.session && value.status !== 'DISK_VERIFIED') this.editing.release(true)
+        this.record(peer,'save',value.status === 'DISK_VERIFIED' ? 'OK' : 'DISK_UNCONFIRMED')
+        this.io.update()
+      }
+      void pending.then(settle,() => settle({ status: 'OUTCOME_UNKNOWN' }))
+      return receipt
+    }, () => ({ target: this.target(peer), expected: lease.markdown }))
+    return { ...result }
+  }
+  private execute(id: string, peer: Peer, args: Args) {
+    if (this.saving) throw new Refusal('TASK_BUSY')
+    if (!peer.operations || !peer.grant?.continuous || peer.tasks?.busy || peer.inbox?.receipt) throw new Refusal('PERMISSION_DENIED')
+    const target = this.target(peer)
+    peer.grant.snapshot(args)
+    const result = this.editing.transact(args.ownerEpoch!,target, current => peer.operations!.execute(args, () =>
+      current() && this.peers.get(id) === peer && peer.authority?.generation === target.grant &&
+      peer.authority.permits(this.subject(peer),'document.write',this.now()) &&
+      (this.source.actions?.generation ?? 0) === target.generation), response => {
+        if (response.expected === undefined) throw new Refusal('READBACK_FAILED')
+        return { target: this.target(peer), expected: response.expected }
+      })
+    const document = peer.grant.call('inkchapter_get_active_document', {}) as { version: string }
+    return { ...result.receipt, docId: target.docId, version: document.version, generation: target.generation }
+  }
   readonly audit: Audit[] = []
   readonly history: Receipt[] = []
   private previews = new Map<string, { draft: Draft; worker: string; revision: string }>()
@@ -43,6 +140,7 @@ export class Sessions {
   }
   discardPreview(id: string) { this.previews.delete(id) }
   dispatch(id: string, revision: string) {
+    if (this.editing.busy) throw new Refusal('TASK_BUSY')
     const peer = this.peers.get(id), preview = this.previews.get(id)
     if (!peer?.inbox || !preview || preview.revision !== revision || peer.expires <= this.now()) throw new Refusal('APPROVAL_REQUIRED')
     this.previews.delete(id)
@@ -51,7 +149,7 @@ export class Sessions {
   constructor(private source: SourcePort, private io: Transport, private host: string, private now = Date.now) {}
   list() {
     return [...this.peers].map(([id, p]) => ({ id, label: p.label, client: p.client, inboxRequested: p.pending?.inbox, inboxOnly: p.grant?.inboxOnly,
-      session: p.session, listening: !!p.inbox?.waiting, assignment: p.inbox?.receipt, started: p.started, inspect: p.grant?.inspect, propose: p.grant?.propose, review: p.operations?.review(),
+      session: p.session, canSave: p.grant?.canSave, continuous: p.grant?.continuous, listening: !!p.inbox?.waiting, assignment: p.inbox?.receipt, started: p.started, inspect: p.grant?.inspect, propose: p.grant?.propose, review: p.operations?.review(),
       permissions: p.grant?.permissions, task: p.tasks?.review(),
       document: p.pending ? display(p.pending.lease) : p.grant ? p.grant.name : '', pending: !!p.pending && !p.reserving, connected: !!p.grant }))
   }
@@ -62,7 +160,9 @@ export class Sessions {
   drop(id: string, reason: Code = 'CANCELLED', remote = false) {
     const peer = this.peers.get(id)
     if (peer) {
+      peer.authority?.revoke()
       this.peers.delete(id)
+      if (this.editing.holder === peer.session) this.editing.release(true)
       this.previews.delete(id)
       peer.inbox?.cancel(remote ? 'HOST_OFFLINE' : reason)
       peer.tasks?.dispose()
@@ -83,6 +183,7 @@ export class Sessions {
           lease ??= this.source.read()
           if (p.pending && !sameDocument(p.pending.lease, lease)) throw new Error()
           p.grant?.current(lease)
+          if (this.editing.holder === p.session) this.editing.check(this.target(p))
           p.inbox?.tick()
           if (!p.inbox?.waiting) this.previews.delete(id)
           p.operations?.tick()
@@ -132,11 +233,11 @@ export class Sessions {
       })
     } catch { this.drop(id, 'DOC_NOT_AUTHORIZED') }
   }
-  decide(id: string, choice: 'deny' | 'read' | 'inspect' | 'propose' | 'inbox', permissions: Permission[] = []) {
+  decide(id: string, choice: 'deny' | 'read' | 'inspect' | 'propose' | 'operate' | 'save' | 'inbox', permissions: Permission[] = []) {
     const peer = this.peers.get(id)
     if (!peer?.pending || peer.reserving) return
     if (choice === 'inbox') return this.complete(id, choice, 'PERMISSION_DENIED', ['dispatch'])
-    if (choice === 'deny' || (choice !== 'propose' && permissions.every(p => p === 'dispatch'))) return this.complete(id, choice, 'PERMISSION_DENIED', permissions)
+    if (choice === 'deny' || (choice !== 'operate' && choice !== 'save' && choice !== 'propose' && permissions.every(p => p === 'dispatch'))) return this.complete(id, choice, 'PERMISSION_DENIED', permissions)
     if (!this.io.reserve || !this.source.writer) return this.complete(id, 'deny')
     try {
       const keys = this.source.writer.identity(peer.pending.lease)
@@ -147,7 +248,7 @@ export class Sessions {
       this.io.update()
     } catch (error) { this.complete(id, 'deny', error instanceof Refusal ? error.code : 'DOCUMENT_UNBOUND') }
   }
-  private complete(id: string, choice: 'deny' | 'read' | 'inspect' | 'propose' | 'inbox', denied: Code = 'PERMISSION_DENIED', permissions: Permission[] = []) {
+  private complete(id: string, choice: 'deny' | 'read' | 'inspect' | 'propose' | 'operate' | 'save' | 'inbox', denied: Code = 'PERMISSION_DENIED', permissions: Permission[] = []) {
     const p = this.peers.get(id)
     if (!p?.pending) return
     const { lease, requestId } = p.pending
@@ -158,7 +259,11 @@ export class Sessions {
       if (p.expires <= this.now()) refusal = 'TIMEOUT'
       else if (!sameDocument(lease, this.source.read())) refusal = 'DOC_NOT_AUTHORIZED'
       else if (choice !== 'deny') {
-        p.grant = new DocumentGrant(this.source, lease, this.host, choice === 'inspect' || choice === 'propose', choice === 'propose', permissions, choice === 'inbox')
+        const canSave = choice === 'save', continuous = canSave || choice === 'operate', propose = continuous || choice === 'propose'
+        if (continuous && (!this.source.lockEditor || !this.source.inputClear)) throw new Refusal('CAPABILITY_UNAVAILABLE')
+        p.grant = new DocumentGrant(this.source, lease, this.host, choice === 'inspect' || propose, propose, permissions, choice === 'inbox', continuous, canSave)
+        if (continuous) p.authority = new LocalGrant(this.subject(p),'operate','preAuthorized',
+          ['document.read','document.inspect','document.write',...(canSave ? ['document.save' as const] : [])],this.now() + 15 * 60000)
         if (permissions.includes('dispatch')) p.inbox = new Inbox(p.grant, p.session, p.client.name, this.now,
           () => this.io.update(), receipt => {
             this.history.unshift(receipt)
@@ -201,7 +306,7 @@ export class Sessions {
           !/^[\w .-]{1,48}$/.test(value.label)) return reject('AUTH_REQUIRED')
       if (this.peers.size >= 8) return reject('LIMIT_EXCEEDED')
       const challenge = opaque()
-      this.peers.set(id, { client: identify(value.label, String(value.version ?? ''), value.profile as 'codex' | 'trae' | undefined), label: value.label, challenge, session: opaque(), started: start, expires: start + 30000,
+      this.peers.set(id, { saves: new Map(), client: identify(value.label, String(value.version ?? ''), value.profile as 'codex' | 'trae' | undefined), label: value.label, challenge, session: opaque(), started: start, expires: start + 30000,
         next: 1, requests: new Set([requestId]) })
       this.io.send(id, { requestId, protocol, challenge })
       return
@@ -231,7 +336,13 @@ export class Sessions {
       if ((value.args.assignmentId || value.args.workerId) && !p.inbox) throw new Refusal('PERMISSION_DENIED')
       const linked = assignable && !!p.inbox?.authorize(tool,value.args,
         !!value.args.clientId && !!p.tasks?.hasIntent(value.args.clientId))
-      const data = service === 'inbox' ? p.inbox!.call(tool as CollaborationTool, value.args)
+      if (tool === 'inkchapter_get_edit_state' && !p.grant?.propose) throw new Refusal('PERMISSION_DENIED')
+      if (this.editing.busy && (tool === 'inkchapter_request_apply' || service === 'tasks' && !value.args.taskId &&
+          tool !== 'inkchapter_inspect_resources')) throw new Refusal('TASK_BUSY')
+      const data = tool === 'inkchapter_get_edit_state' ? { ...this.editing.status(p.session), policy: p.authority?.policy ?? 'perOperation' }
+        : tool === 'inkchapter_save_document' || tool === 'inkchapter_get_save_status' ? this.save(p,value.args,tool === 'inkchapter_get_save_status')
+        : tool === 'inkchapter_execute_operation' ? this.execute(id,p,value.args)
+        : service === 'inbox' ? p.inbox!.call(tool as CollaborationTool, value.args)
         : service === 'tasks' ? p.tasks!.call(tool as TaskTool, value.args)
         : service === 'operations' ? p.operations!.call(tool, value.args)
         : p.grant ? p.grant.call(tool, value.args) : capabilities(false)

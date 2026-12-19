@@ -1,6 +1,6 @@
 /** Shared, closed schemas. No host, SDK or platform imports. */
 export const protocol = '1.4'
-export const connectorVersion = '1.4.0'
+export const connectorVersion = '1.5.0'
 export const frameLimit = 65536
 export const idPattern = /^[a-f0-9]{32}$/
 export type Patch = { start: number; end: number; before: string; after: string }
@@ -17,6 +17,7 @@ export type Transfer = typeof transfers[number]
 export type Args = { docId?: string; version?: string; offset?: number; sectionId?: string; severity?: string
   capabilityId?: string; schemaVersion?: number; generation?: number; input?: Record<string, unknown>
   workerId?: string; assignmentId?: string; outcome?: 'completed' | 'failed' | 'blocked' | 'cancelled'; result?: string
+  ownerEpoch?: string; candidateHash?: string
   proposalId?: string; changes?: Patch[]; summary?: string; code?: string; mode?: 'allSafe'
   diagnostics?: { diagnosticId: string; intent?: 'explicit'; name?: string }[]
   format?: Format; taskId?: string; clientId?: string; action?: Transfer; scope?: 'library' | 'github'; targets?: { resourceId: string }[] }
@@ -102,6 +103,10 @@ export const definitions = {
   inkchapter_invoke_action: schema({ ...ref, generation: offset, schemaVersion: offset,
     capabilityId: { type: 'string', maxLength: 96, pattern: '^[a-z][a-z0-9-]*([.][a-z][a-z0-9-]*)+$' },
     input: { type: 'object', additionalProperties: true } }),
+  inkchapter_get_edit_state: schema({}),
+  inkchapter_save_document: schema({ ...ref, clientId: id, ownerEpoch: id }),
+  inkchapter_get_save_status: schema({ clientId: id }),
+  inkchapter_execute_operation: schema({ ...ref, proposalId: id, ownerEpoch: id, candidateHash: { type: 'string', pattern: '^[a-f0-9]{64}$' } }),
 }
 // Only these built-in planners may propose structural changes. No client-provided source or patches.
 export const structureIds = ['section.move','section.split','section.merge','toc.insert'] as const
@@ -139,6 +144,10 @@ export const routes = {
   inkchapter_report_assignment: 'assignment.report',
   inkchapter_list_actions: 'action.list',
   inkchapter_invoke_action: 'action.invoke',
+  inkchapter_get_edit_state: 'edit.ownership',
+  inkchapter_save_document: 'document.save',
+  inkchapter_get_save_status: 'document.save-status',
+  inkchapter_execute_operation: 'edit.execute',
 } as const satisfies Record<Tool,string>
 export function route(tool: Tool) {
   const service = tool in collaboration ? 'inbox' : tool in tasks ? 'tasks' : tool in edits ? 'operations' : 'document'
@@ -163,6 +172,7 @@ export function valid(name: unknown, args: unknown): args is Args {
   return typeof name === 'string' && tools.includes(name as Tool) && matches(definitions[name as Tool], args)
 }
 export const messages = {
+  EDIT_OWNERSHIP_REQUIRED: '等待用户交出编辑权', HANDOFF_PENDING: '正在验证编辑权交接', RECOVERY_REQUIRED: '需要先恢复编辑器状态',
   NEEDS_PARAMETER: '请补充必要参数', STALE_PLAN: '能力目录已变化，请重新获取', VERSION_INCOMPATIBLE: '能力接口版本不匹配',
   TARGET_UNSAFE: '目标不在允许范围或已存在', RESOURCE_CHANGED: '资源或目标已变化，请重新核对',
   TASK_FAILED: '任务未完成，请在墨章核对结果', OUTCOME_UNKNOWN: '操作已发出，结果未核实，请勿重试',

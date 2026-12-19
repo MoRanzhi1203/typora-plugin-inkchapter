@@ -74,9 +74,17 @@ export class SourceSession {
     this.pendingSave = undefined
     this.saveObservation++
   }
-  isSourceWriteBlocked() {
+  private editBarrier?: () => void
+  get delegated() { return !!this.editBarrier }
+  holdEditor(reclaim: () => void) {
+    if (this.delegated || this.disposed || this.composing || this.userLocked()) throw Error('SOURCE_WRITE_DENIED')
+    this.editBarrier = reclaim
+    return () => { if (this.editBarrier === reclaim) this.editBarrier = undefined }
+  }
+  userLocked() {
     try { return this.host.locked() !== false } catch { return true }
   }
+  isSourceWriteBlocked() { return this.delegated || this.userLocked() }
   private path?: string
   private opening = false
   private outgoing?: SourceLease
@@ -111,7 +119,24 @@ export class SourceSession {
     this.outgoing = undefined
   }
 
+  private delegatedSave?: { lease: SourceLease; current: () => boolean; started: boolean }
+  private protectedSave?: typeof File.saveUseNode
+  saveFromOwner(lease: SourceLease, current: () => boolean): Promise<unknown> {
+    const save = this.protectedSave
+    if (this.delegatedSave || !save || File.saveUseNode !== save || typeof (File as { sync?: unknown }).sync !== 'function' ||
+        !this.delegated || !current() || !this.isCurrent(lease)) throw Error('SOURCE_WRITE_DENIED')
+    this.delegatedSave = { lease, current, started: false }
+    try { return save.call(File, false, false) }
+    finally { this.delegatedSave = undefined }
+  }
   private allowNativeSave(service: DocumentProtection, switching = false, synchronized = false): boolean {
+    if (this.delegated || this.delegatedSave) {
+      const ticket = this.delegatedSave
+      if (!ticket || !this.delegated || switching || ticket.started !== synchronized || this.composing || this.disposed || this.userLocked() ||
+          !ticket.current() || !this.isCurrent(ticket.lease)) return false
+      ticket.started = true
+      return service.allowsNativeSave(ticket.lease)
+    }
     if (this.disposed || (!service.currentFile && !this.opening)) return true
     if (!switching || !this.opening) return service.allowsNativeSave(this.lease())
 
@@ -163,6 +188,7 @@ export class SourceSession {
     const allowSave = (switching = false, synchronized = false) => this.allowNativeSave(service, switching, synchronized)
     const warn = () => this.tasks.warning('已暂停本次保存。请在「文档保护」核对编辑内容与磁盘版本，或选择「另存两个版本」。')
     this.register(guardNativeSave(File, allowSave, warn, result => service.trackNativeSave(result)))
+    this.protectedSave = File.saveUseNode
     const guardShortcut = (event: KeyboardEvent) => {
       if (this.disposed || event.defaultPrevented || !event.cancelable || (!service.currentFile && !this.opening) ||
           !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey ||
@@ -248,6 +274,7 @@ export class SourceSession {
   }
 
   private invalidateSource(): void {
+    this.editBarrier?.()
     this.host.clearHints?.()
     this.cancelPending()
     this.tasks.documentChanged()
@@ -266,7 +293,7 @@ export class SourceSession {
     } catch { return false }
   }
   commit(next: string, action: SourceAction, lease = this.lease(), fenceLanguages?: readonly SourcePatch[], authorizeRecovery?: () => boolean,
-    authorizeAgent?: (lease: SourceLease, next: string) => boolean): void {
+    authorizeAgent?: (lease: SourceLease, next: string) => boolean, delegated?: () => boolean): void {
     if (this.disposed) throw Error('SOURCE_UNBOUND')
     const bound = this.binding()
     if (action !== 'recovery' && !this.disk.allows(bound.editorPath ?? bound.activePath, lease.markdown)) {
@@ -282,7 +309,8 @@ export class SourceSession {
         // unlocked. Services can initialize before DocumentUtilities, and
         // diagnostics/lock setup may fail; source mutations must wait until
         // the owner of the lock state is available.
-        return !this.composing && !this.disposed && !this.isSourceWriteBlocked()
+        return !this.composing && !this.disposed && !this.userLocked() &&
+          (delegated ? action === 'agent' && this.delegated && delegated() : !this.delegated)
       },
       allowIndentMigration: this.host.allowIndentMigration,
       allowTagRemoval: this.host.allowTagRemoval,
@@ -467,6 +495,7 @@ export class SourceSession {
     }
 
     this.register(this.app.workspace.on('file:will-open', () => {
+      this.editBarrier?.()
       this.outgoing = undefined
       if (this.protection?.currentFile && this.path && this.path === this.binding().editorPath) {
         try { this.outgoing = this.lease() } catch { /* unidentified drafts cannot authorize a switch save */ }
@@ -501,6 +530,7 @@ export class SourceSession {
 
   dispose() {
     if (this.disposed) return
+    this.editBarrier?.()
     this.disposed = true
     this.opening = false
     this.outgoing = undefined

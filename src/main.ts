@@ -927,7 +927,7 @@ export default class extends Plugin<InkChapterSettings> {
     app: () => this.app,
     register: dispose => this.register(dispose),
     recoveryCommand: open => this.registerCommand({ id: 'inkchapter.document.recovery', title: '墨章：文档版本与恢复', scope: 'global', callback: open }),
-    locked: () => this.isSourceWriteBlocked(),
+    locked: () => this.userSourceLocked(),
     clearHints: () => this.hints?.clear(),
     changed: () => {
       dismissDialog()
@@ -954,7 +954,8 @@ export default class extends Plugin<InkChapterSettings> {
   private get tasks() { return this.source.tasks }
 
   /** A missing or failing lock authority cannot authorize file or source writes. */
-  private isSourceWriteBlocked(): boolean {
+  private isSourceWriteBlocked(): boolean { return this.source.delegated || this.userSourceLocked() }
+  private userSourceLocked(): boolean {
     const utilities = this.documentUtilities
     if (!utilities) return true
     try { return utilities.host.isSourceLocked() } catch { return true }
