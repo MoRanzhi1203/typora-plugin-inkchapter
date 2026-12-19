@@ -4,6 +4,7 @@ import { CaptionProjection, type CaptionCollector, type CaptionTarget, type Reco
 import { DEFAULT_CAPTION_SETTINGS, resolveCaptionAnchor, type CaptionRecord, type CaptionTargetType as Kind } from '../heading-numbering/caption-system'
 import { loadCaptionStore } from '../heading-numbering/caption-store'
 import { computeProductionDesiredCaptionStates } from '../heading-numbering/caption-semantic-bridge'
+import { objectRules } from './object-rules'
 import { captionActions } from './numbering-actions'
 import { HeadingNumberingAuthority } from '../heading-numbering/heading-numbering-snapshot'
 import { HeadingDomAdapter } from '../infrastructure/heading-dom-adapter'
@@ -272,6 +273,7 @@ export function captionFeature(kind: Kind, title: string, collect: CaptionCollec
       else runtime.dispose()
     })
     for (const action of captionActions(kind, () => scope.signal.aborted ? undefined : runtime.persistence)) scope.expose(action)
+    scope.provide(kind + '.rules',objectRules(kind,host.configuration))
     scope.provide(kind + '.captions', (markdown: string) => scope.signal.aborted ? undefined : runtime.read(markdown))
     if (attach) scope.own(attach())
     const view = new CaptionPage(kind, title, host.settings, scope.signal, runtime)

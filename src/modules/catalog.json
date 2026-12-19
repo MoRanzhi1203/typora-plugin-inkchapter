@@ -54,7 +54,8 @@
     "required": {},
     "optional": [],
     "provides": [
-      "formula.facts"
+      "formula.facts",
+      "formula.rules"
     ],
     "host": [
       "workspace"
@@ -337,7 +338,8 @@
     },
     "optional": [],
     "provides": [
-      "figure.captions"
+      "figure.captions",
+      "figure.rules"
     ],
     "host": [
       "workspace",
@@ -364,7 +366,8 @@
     },
     "optional": [],
     "provides": [
-      "table.captions"
+      "table.captions",
+      "table.rules"
     ],
     "host": [
       "workspace",
@@ -391,7 +394,8 @@
     },
     "optional": [],
     "provides": [
-      "code.captions"
+      "code.captions",
+      "code.rules"
     ],
     "host": [
       "workspace",
@@ -414,7 +418,7 @@
     "version": "1.0.0",
     "core": "1",
     "required": { "source-safety": "1.0.0" },
-    "optional": ["check", "repair", "library", "image-edit", "web-render", "word", "pdf", "png"],
+    "optional": ["check", "repair", "library", "image-edit", "web-render", "word", "pdf", "png", "formula", "figure-caption", "table-caption", "code-caption"],
     "provides": [],
     "host": ["workspace", "editor"],
     "activation": "open",

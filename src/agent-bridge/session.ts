@@ -138,7 +138,8 @@ export class Sessions {
     }
     if (!authority?.permits(this.subject(peer),scope,this.now())) throw new Refusal('PERMISSION_DENIED')
     if (this.saving || [...this.peers.values()].some(p => p.tasks?.busy || p.operations?.reviewing || p.inbox?.receipt)) throw new Refusal('TASK_BUSY')
-    if (args.operation === 'batch' ? !args.settings || !exact(args.settings,['changes']) : args.settings !== undefined) throw new Refusal('INVALID_REQUEST')
+    const fields = args.operation === 'batch' ? ['changes'] : args.operation === 'numbering' ? ['kind','patch'] : null
+    if (fields ? !args.settings || !exact(args.settings,fields) : args.settings !== undefined) throw new Refusal('INVALID_REQUEST')
     const target = this.target(peer)
     try {
       return this.editing.transact(args.ownerEpoch!,target,current => {
@@ -150,7 +151,7 @@ export class Sessions {
         }
         const result = library ? new WorkflowLibrary(configuration).write(args.method!,args.name!,args.configVersion!,args.definition,check)
           : templates ? templates.write(args.method!,args.name!,args.configVersion!,args.definition,check)
-          : configuration.apply(args.configVersion!,args.settings?.changes,args.operation === 'undo',check)
+          : configuration.apply(args.configVersion!,args.settings?.changes,args.operation === 'undo',check,args.operation === 'numbering' ? args.settings : undefined)
         if (result.status !== 'UNCHANGED') for (const other of this.peers.values()) {
           other.modulePlan = undefined
           other.operations?.cancelPending()
@@ -501,8 +502,8 @@ export class Sessions {
             const active = p.grant!.call('inkchapter_get_active_document',{}) as { version: string }
             return active.version
           },
-          view: args => this.view(p,args), template: args => {
-            const result = this.configure(p,args,true,'template')
+          view: args => this.view(p,args), configure: args => {
+            const result = this.configure(p,args,true,args.operation ? 'settings' : 'template')
             if (!('status' in result) || typeof result.status !== 'string') throw new Refusal('READBACK_FAILED')
             return { status: result.status, configVersion: result.configVersion }
           },

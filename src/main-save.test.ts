@@ -11,7 +11,7 @@ vi.mock('@typora-community-plugin/core', () => ({
 }))
 vi.mock('./style.scss', () => ({}))
 
-it.each(['repeat', 'edit-undo', 'reopen', 'locked', 'disk-conflict', 'composition'])('commits only the live combined save: %s', async scenario => {
+it.each(['repeat', 'edit-undo', 'reopen', 'locked', 'disk-conflict', 'composition', 'delegated'])('commits only the live combined save: %s', async scenario => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inkchapter-save-'))
   host.filePath = path.join(dir, 'chapter.md')
   host.text = '# Title\r\n\r\n![test](a.png)\r\n\r\nFigure Test'
@@ -42,6 +42,16 @@ it.each(['repeat', 'edit-undo', 'reopen', 'locked', 'disk-conflict', 'compositio
   disposers.push(() => root.remove())
   vi.useFakeTimers()
   try {
+    if (scenario === 'delegated') {
+      const original = host.text
+      const release = plugin.source.holdEditor(vi.fn())
+      plugin.source.handlePersistenceSave()
+      await vi.advanceTimersByTimeAsync(2600)
+      expect(host.text).toBe(original)
+      expect(host.writes).toBe(0)
+      expect(commits).toEqual([])
+      release()
+    }
     if (scenario === 'composition') {
       const on = () => () => {}
       plugin.app.workspace.on = on
@@ -72,7 +82,7 @@ it.each(['repeat', 'edit-undo', 'reopen', 'locked', 'disk-conflict', 'compositio
     vi.spyOn(fs.promises, 'readFile').mockImplementation(async () => fs.readFileSync(host.filePath, 'utf8'))
     await vi.advanceTimersByTimeAsync(2600)
     expect(host.writes).toBe(1)
-    expect(commits).toEqual(scenario === 'repeat' || scenario === 'composition' ? ['heading', 'caption'] : [])
+    expect(commits).toEqual(scenario === 'repeat' || scenario === 'composition' || scenario === 'delegated' ? ['heading', 'caption'] : [])
   } finally {
     plugin.source.disposed = true
     for (const dispose of disposers.reverse()) dispose()

@@ -1,6 +1,6 @@
 /** Shared, closed schemas. No host, SDK or platform imports. */
 export const protocol = '1.4'
-export const connectorVersion = '1.11.0'
+export const connectorVersion = '1.12.0'
 export const frameLimit = 65536
 export const idPattern = /^[a-f0-9]{32}$/
 export type Patch = { start: number; end: number; before: string; after: string }
@@ -10,8 +10,8 @@ export const permissions = {
   workflowImages: '工作流连续转换本稿目录内图片（内嵌、相对路径、提取至本稿目录，不覆盖）',
   workflowRun: '查看和运行本库工作流（各步骤仍需对应授权）',
   workflowManage: '管理并运行本库工作流（须选连续修改）',
-  configRead: '查看本库界面、目录、检测设置及配置模板',
-  configWrite: '查看并修改本库配置模板及本库和本文界面、目录和检测设置（须选连续修改）',
+  configRead: '查看本库界面、目录、检测、题注和公式编号设置及配置模板',
+  configWrite: '查看并修改本库模板、题注和公式编号及本库和本文界面、目录和检测设置（须选连续修改）',
   viewControl: '控制当前文档视图（代码折展，须选连续修改）',
   moduleInspect: '查看模块、依赖及启停影响（只读）',
   moduleManage: '管理本库已装业务模块（含连带启停、保存开关；须选连续修改）',
@@ -28,7 +28,7 @@ export type Args = { docId?: string; version?: string; offset?: number; sectionI
   workerId?: string; assignmentId?: string; outcome?: 'completed' | 'failed' | 'blocked' | 'cancelled'; result?: string
   ownerEpoch?: string; candidateHash?: string
   method?: string; name?: string; definition?: Record<string,unknown>
-  configVersion?: string; settings?: Record<string,unknown>; operation?: 'batch' | 'undo'
+  configVersion?: string; settings?: Record<string,unknown>; operation?: 'batch' | 'undo' | 'numbering'
   moduleId?: string; intent?: 'enable' | 'disable'; planId?: string
   proposalId?: string; changes?: Patch[]; summary?: string; code?: string; mode?: 'allSafe'
   diagnostics?: { diagnosticId: string; intent?: 'explicit'; name?: string }[]
@@ -118,7 +118,7 @@ export const definitions = {
     input: { type: 'object', additionalProperties: true }, ownerEpoch: id },[...required,'generation','schemaVersion','capabilityId','input']),
   inkchapter_get_settings: schema(ref),
   inkchapter_change_settings: schema({ ...ref, ownerEpoch: id, configVersion: id,
-    operation: { type: 'string', enum: ['batch','undo'] }, settings: { type: 'object', additionalProperties: true } },
+    operation: { type: 'string', enum: ['batch','undo','numbering'] }, settings: { type: 'object', additionalProperties: true } },
     [...required,'ownerEpoch','configVersion','operation']),
   inkchapter_plan_modules: schema({ ...ref, generation: offset, moduleId: { type: 'string', maxLength: 96, pattern: '^[a-z][a-z0-9-]*$' },
     intent: { type: 'string', enum: ['enable','disable'] } }),

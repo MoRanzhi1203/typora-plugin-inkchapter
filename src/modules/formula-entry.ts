@@ -1,3 +1,4 @@
+import { objectRules } from './object-rules'
 import { formulaAction } from './formula-action'
 import { hashFormulaSource } from '../heading-numbering/display-formula-source'
 import type { ExportEquation } from './export-plan'
@@ -53,6 +54,7 @@ class FormulaPage extends SettingTab {
 
 export const activate: PackageFeature = (host, scope) => {
   const { app, settings, home } = host
+  scope.provide('formula.rules',objectRules('formula',host.configuration))
   const key = headingDocumentKey(host)
   const authority = new HeadingNumberingAuthority()
   const read = () => migrateObjectNumberingConfig('formula', settings.get('captionFormula'))

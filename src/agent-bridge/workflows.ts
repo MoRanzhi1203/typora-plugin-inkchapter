@@ -18,7 +18,7 @@ interface Host extends ResourceHost {
   check(ownerEpoch?: string): void
   clear(): Promise<boolean>
   view(args: Args): unknown
-  template(args: Args): { status: string; configVersion: string }
+  configure(args: Args): { status: string; configVersion: string }
   execute(args: Args): { version: string; bufferVerified: boolean; selectedChanges: number }
   save(args: Args, query: boolean): SaveReceipt
   record(action: string, code: Code | 'OK'): void
@@ -57,6 +57,7 @@ export class Workflows {
           policy.effect === 'settings' && !grant.permissions.includes('configWrite') ||
           policy.effect === 'view' && !grant.permissions.includes('viewControl') || policy.effect === 'save' && !grant.canSave) return refuse('PERMISSION_DENIED')
       if (policy.effect === 'resource' || policy.effect === 'export') resourceAction(this.host,step)
+      else if (action.endsWith('.rules')) this.host.config.planRule(action.split('.')[0],step.input)
       else if (action === 'document.save') {
         if (!source.writer?.save) return refuse('CAPABILITY_UNAVAILABLE')
       } else if (action === 'template.apply') this.template(step)
@@ -190,9 +191,15 @@ export class Workflows {
       } while (offset !== null)
       return { status: 'READ', count }
     }
+    if (action.endsWith('.rules')) {
+      const settings = { kind: action.split('.')[0], patch: input }
+      const result = this.host.configure({ ...ref, ownerEpoch, operation: 'numbering', settings, configVersion: plan.configVersion })
+      plan.configVersion = result.configVersion
+      return { status: result.status, count: result.status === 'UNCHANGED' ? 0 : 1 }
+    }
     if (action === 'template.apply') {
       const template = this.template(step)
-      const result = this.host.template({ ...ref, ownerEpoch, method: 'apply', name: String(input.name), configVersion: plan.configVersion })
+      const result = this.host.configure({ ...ref, ownerEpoch, method: 'apply', name: String(input.name), configVersion: plan.configVersion })
       plan.configVersion = result.configVersion
       return { status: result.status, count: template.count }
     }

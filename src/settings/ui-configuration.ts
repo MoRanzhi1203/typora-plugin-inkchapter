@@ -1,3 +1,4 @@
+import { isRuleKind, ruleKinds, type RuleKind, type RulePort, type RestoreRule } from '../core/object-rule-contract'
 import { randomBytes } from 'crypto'
 import { record } from '../core/contract-schema'
 import { DEFAULT_UI_SETTINGS, resolveUiSettings } from './ui-defaults'
@@ -10,6 +11,7 @@ interface Host {
   store: Store
   generation(): number
   enabled(id: Module): boolean
+  numbering?(kind: RuleKind): RulePort | undefined
   moduleVersion?(id: Module): string | undefined
   tocKey(): string | null
   checkKey(): string | null
@@ -84,7 +86,7 @@ function put(ui: Partial<Ui>, { key, value }: Entry, doc: string | null) {
 export class UiConfiguration {
   private version = token()
   private stamp = ''
-  private undo?: Entry[]
+  private undo?: Entry[] | { kind: RuleKind; restore: RestoreRule }
   constructor(private host: Host) {}
   private doc(key: Key) {
     if (!local(key)) return null
@@ -115,7 +117,8 @@ export class UiConfiguration {
         effective: overridden ? localValue : global, source: overridden ? 'document' : valid(key,explicit) ? 'global' : 'default',
         sideEffect: moduleId === 'check' ? 'diagnostics' : 'view' }]
     })
-    return { configVersion: this.version, canUndo: !!this.undo, items }
+    const numbering = ruleKinds.flatMap(kind => this.host.numbering?.(kind)?.inspect() ?? [])
+    return { configVersion: this.version, canUndo: !!this.undo, items, numbering }
   }
   get workflowStore() {
     const { store } = this.host
@@ -164,26 +167,41 @@ export class UiConfiguration {
     this.sync()
     return { configVersion: this.version, diff: this.plan(entries).diff }
   }
-  apply(version: string, changes: unknown, undo: boolean, check: () => void) {
+  planRule(kind: unknown, patch: unknown) {
+    if (!isRuleKind(kind)) return fail('INVALID_REQUEST')
+    const port = this.host.numbering?.(kind)
+    if (!port) return fail('CAPABILITY_UNAVAILABLE')
+    return { kind, ...port.plan(patch) }
+  }
+  apply(version: string, changes: unknown, undo: boolean, check: () => void, rule?: Record<string,unknown>) {
     this.sync()
     if (version !== this.version) return fail('STALE_PLAN')
     if (undo && changes !== undefined) return fail('INVALID_REQUEST')
     const entries = undo ? this.undo : changes
-    const { previous, next } = this.plan(entries)
-    if (!previous.length) return { ...this.inspect(), status: 'UNCHANGED' }
+    const restore = undo && this.undo && !Array.isArray(this.undo) ? this.undo : undefined
+    const planned = rule && this.planRule(rule.kind,rule.patch)
+    if (restore && !this.host.numbering?.(restore.kind)) return fail('CAPABILITY_UNAVAILABLE')
+    const ui = restore || planned ? undefined : this.plan(entries)
+    if (ui && !ui.previous.length || planned && !planned.changed) return { ...this.inspect(), status: 'UNCHANGED' }
     const validate = () => {
       check()
       if (this.identity() !== this.stamp) fail('STALE_PLAN')
     }
     validate()
-    try { this.host.store.commitUi(next,validate) }
+    let inverse: typeof this.undo
+    try {
+      if (restore) restore.restore(validate)
+      else if (planned) inverse = { kind: planned.kind, restore: planned.write(validate) }
+      else if (ui) { this.host.store.commitUi(ui.next,validate); inverse = ui.previous }
+      else return fail('INVALID_REQUEST')
+    }
     catch (error) {
       if (error instanceof Error && error.message === 'CONFIG_CONFLICT') return fail('RESOURCE_CHANGED')
       if (error instanceof Error && error.message === 'CONFIG_UNCONFIRMED') return fail('OUTCOME_UNKNOWN')
       throw error
     }
     this.sync()
-    this.undo = undo ? undefined : previous
+    this.undo = undo ? undefined : inverse
     try { this.host.refresh() } catch { return fail('OUTCOME_UNKNOWN') }
     return { ...this.inspect(), status: 'SETTINGS_VERIFIED' }
   }

@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.11.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.12.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -29,7 +29,7 @@ IPC 是逐行 UTF-8 JSON，Broker 在宿主侧添加独立的连接标识。请�
 |preview_edits|proposalId|原稿检查状态、已选补丁、行号、章节和候选哈希|
 |get_edit_state|无|提案权限。返回 state、mine 和 policy；仅当前持有者在 AGENT_OWNED 取得 ownerEpoch|
 |get_settings|引用|单独的 configRead，返回可用设置、值约束、生效来源、configVersion 和 canUndo|
-|change_settings|引用、ownerEpoch、configVersion、operation、可选 settings|configWrite 与当前交接；batch 批量修改或 undo 撤回最后一次改动|
+|change_settings|引用、ownerEpoch、configVersion、operation、可选 settings|configWrite 与当前交接；batch 批量修改、numbering 修改编号或 undo 撤回上次配置修改|
 |get_template|引用、method、可选 name|configRead；列出、查看或预览本库配置模板|
 |change_template|引用、method、name、configVersion、ownerEpoch、可选 definition|configWrite 与当前交接；创建、更新、应用或删除模板|
 |get_workflow|引用、method、可选 name 或 definition|workflowRun；list、inspect、validate、plan|
@@ -61,6 +61,18 @@ IPC 是逐行 UTF-8 JSON，Broker 在宿主侧添加独立的连接标识。请�
 [配置服务](../../src/settings/ui-configuration.ts)只开放当前装配支持的界面、代码预览、目录和文档检查字段。get_settings 的 items 给出 key、schema、default、global、effective、source、documentScope 和 sideEffect。source 为 default / global / document。configVersion 是本连接的不透明版本，切稿、模块换代、本地设置变化或其他配置提交后须重读。不会返回其他文档的键、路径、图床设置和凭据。
 
 change_settings 使用 operation=batch，settings 只有 changes 一项，包含 1–32 行，仍受单帧上限约束。每行只有 key、scope（global 或 document）与 value；null 删除该层设置。仅 documentScope 为真的键可按本文写入。重复键与范围、未知字段、取值不合法或一项缺失都拒绝整批。operation=undo 不带 settings，使用最新 configVersion，仅撤回当前连接上一批，没有跨连接的历史恢复。核对结果 SETTINGS_VERIFIED 或 UNCHANGED、实际生效来源以及更新的版本。配置回执不证明异步重绘或重新检测已结束。
+
+### 题注和公式编号
+
+get_settings 的 numbering 只包含已装配且启用的规则服务。读取的是本库规则，不替代当前稿件的事实查询。change_settings 使用 operation=numbering，settings 为 {kind,patch}。kind 取 figure、table、code 或 formula。例：
+
+```json
+{"kind":"figure","patch":{"enabled":true,"preset":"chapter-dash","prefix":"图","position":"below"}}
+```
+
+[规则服务](../../src/modules/object-rules.ts)使用与设置页相同的迁移、预设切换和校验。每次只改一种，patch 至少一个字段。enabled 为布尔值；startAt 为 1–999999、minDigits 为 1–6 的整数。preset 取 global、chapter-dot、chapter-dash、section-dot 或 section-dash，显式切换会取消旧 scope。也可单独用 scope={resetLevel,prefixLevel,style,missingLevelPolicy}；前两项为 1–6，或分别使用 document、none；style 为 dot 或 dash，缺级策略为 nearest-ancestor、document 或 diagnostic。只改其他字段保留原层级。
+
+图表和代码另支持 position（above / below）及 prefix（至多 48 个字符，不接受路径分隔符、控制字符、尖括号和冒号）。只有原有 legacy-custom 才可编辑 template，至多 120 个字符，含 {n}，可带 {chapter}、{section}、{type} 和有限标点。公式不接受模板、前缀、位置、实现模式或源码写入参数。旧值不符合可公开规则时不回显该文本。配置回执不表示正文已保存。工作流使用同名动作 figure.rules、table.rules、code.rules、formula.rules，schemaVersion 为 1，input 直接给 patch，不接受自由文本 prefix 或 template。
 
 ### 可复用配置模板
 

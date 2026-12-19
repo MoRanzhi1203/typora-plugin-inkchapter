@@ -7,6 +7,8 @@ import { editor } from 'typora'
 import { assetServices } from './assets'
 import { convertImageReferences } from '../image-management/image-inline'
 import { UiConfiguration } from '../settings/ui-configuration'
+import { objectRules } from '../modules/object-rules'
+import type { InkChapterSettings } from '../settings/settings-model'
 import { ruleActions } from '../modules/rule-actions'
 import { foldActions } from '../modules/code-fold-actions'
 import { navigationActions } from '../modules/navigation-actions'
@@ -81,12 +83,17 @@ describe('session workflows', () => {
     { id: 'save', action: 'document.save', input: {}, schemaVersion: 1 },
   ] }
   async function setup(recipe = definition as { schema: number; steps: object[] }, prepare?: (c: ReturnType<typeof client>) => void,
-    resources?: { services: NonNullable<SourcePort['services']>; permissions: Permission[]; key?: string }) {
+    resources?: { services?: SourcePort['services']; permissions: Permission[]; key?: string }) {
     let data: unknown
+    const settings: Partial<InkChapterSettings> = {}
     const store = { configurationRevision: 0, storedUi: () => ({}), commitUi: vi.fn(), storedWorkflows: () => data,
+      get: <K extends keyof InkChapterSettings>(key: K) => settings[key] as InkChapterSettings[K],
+      commitNumbering<K extends 'caption' | 'captionFormula'>(key: K, value: InkChapterSettings[K], check: () => void) {
+        check(); settings[key] = value; this.configurationRevision++
+      },
       commitWorkflows(next: unknown, check: () => void) { check(); data = next; this.configurationRevision++ } }
     const configuration = () => new UiConfiguration({ store, enabled: () => true, generation: () => 1,
-      tocKey: () => 'doc', checkKey: () => 'doc', refresh: vi.fn() })
+      numbering: kind => objectRules(kind,store), tocKey: () => 'doc', checkKey: () => 'doc', refresh: vi.fn() })
     const actions = new CapabilityRegistry(), ctrl = new AbortController()
     const c = client('save',{ configuration, actions, services: resources?.services },false,false,['workflowManage',...resources?.permissions ?? []],resources?.key)
     const spec = { api: 1, kind: 'terms', id: 'ext-terms', name: 'Terms', version: '1.0.0', configVersion: 2,
@@ -102,7 +109,7 @@ describe('session workflows', () => {
     prepare?.(c)
     Object.assign(c.ref,{ version: c.call('get_active_document').data.version })
     const state = c.call('get_workflow',{ ...c.ref, method: 'list' }).data
-    expect(c.call('get_settings',c.ref).error.code).toBe('PERMISSION_DENIED')
+    if (!resources?.permissions.includes('configWrite')) expect(c.call('get_settings',c.ref).error.code).toBe('PERMISSION_DENIED')
     expect(await c.sessions.handoff(c.id)).toBe(true)
     const ownerEpoch = c.call('get_edit_state').data.ownerEpoch
     const create = { ...c.ref, ownerEpoch, name: 'paper', definition: recipe, method: 'create', configVersion: state.configVersion }
@@ -117,6 +124,26 @@ describe('session workflows', () => {
     }
     return { c, ctrl, configuration, actions, save, plan, args, run, result }
   }
+  it('applies all four numbering rules under the live config grant and reuses the updated version on rerun', async () => {
+    const steps = ['figure','table','code','formula'].map(id => ({ id, action: id + '.rules', schemaVersion: 1,
+      input: { enabled: true, preset: 'section-dash', startAt: 2 } }))
+    const { c, run, args, result, plan } = await setup({ schema: 1, steps },undefined,{ permissions: ['configWrite'] })
+    const before = c.call('get_settings',c.ref).data
+    expect(run().data.status).toBe('RUNNING')
+    expect((await result()).steps.map((s: { status: string }) => s.status)).toEqual(Array(4).fill('SETTINGS_VERIFIED'))
+    const after = c.call('get_settings',c.ref).data
+    expect(after.configVersion).not.toBe(before.configVersion)
+    expect(after.numbering).toMatchObject(steps.map(s => ({ kind: s.id, ...s.input })))
+    const clientId = opaque()
+    expect(run({ ...args, clientId, planId: plan().planId }).data.status).toBe('RUNNING')
+    expect((await result(clientId)).steps.map((s: { status: string }) => s.status)).toEqual(Array(4).fill('UNCHANGED'))
+    const request = { ...c.ref, ownerEpoch: args.ownerEpoch, configVersion: after.configVersion, operation: 'numbering',
+      settings: { kind: 'figure', patch: { prefix: '图示' } } }
+    const changed = c.call('change_settings',request).data
+    expect(changed.numbering[0].prefix).toBe('图示')
+    expect(c.call('change_settings',request).error.code).toBe('STALE_PLAN')
+    expect(c.write).not.toHaveBeenCalled()
+  })
   const convertStep = { id: 'images', action: 'image.convert', schemaVersion: 1, input: { mode: 'embed', selection: 'allLocal' } }
   const htmlStep = { id: 'web', action: 'export.html', schemaVersion: 1, input: { target: 'document-directory', overwrite: false } }
   const services = assetServices({ installed: format => format === 'html', library: () => undefined, convert: () => convertImageReferences })

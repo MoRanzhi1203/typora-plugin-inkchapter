@@ -1,4 +1,5 @@
 import { createHash } from 'crypto'
+import { portableRule } from './object-rule-contract'
 import { record } from './contract-schema'
 import { CapabilityError } from './capability-registry'
 
@@ -18,6 +19,8 @@ const supported: Record<string,StepPolicy> = {
   'heading.facts': read, 'heading.conflicts': read, 'object.conflicts': read, 'formula.facts': read,
   'figure.facts': read, 'table.facts': read, 'code.facts': read, 'code.fold.state': read, 'code.copy': read,
   'code.fold.block': policy('view.control','view'), 'code.fold.set': policy('view.control','view'),
+  'figure.rules': policy('config.write','settings'), 'table.rules': policy('config.write','settings'),
+  'code.rules': policy('config.write','settings'), 'formula.rules': policy('config.write','settings'),
   'template.apply': policy('config.write','settings'), 'diagnostic.fix': policy('document.write','write'),
   'document.save': policy('document.save','save'),
   'image.convert': policy('resource.transfer','resource'),
@@ -33,6 +36,7 @@ export function stepPolicy(action: string) {
   return invalid()
 }
 function inputFor(action: string, input: unknown) {
+  if (action.endsWith('.rules')) return portableRule(input) && !(action === 'formula.rules' && record(input) && 'position' in input)
   if (action === 'image.convert') return closed(input,['mode','selection']) && input.selection === 'allLocal' &&
     (input.mode === 'embed' || input.mode === 'relative' || input.mode === 'extract')
   if (action.startsWith('export.')) return closed(input,['target','overwrite']) && input.target === 'document-directory' && input.overwrite === false

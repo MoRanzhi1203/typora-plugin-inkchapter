@@ -28,6 +28,7 @@ import type { CaptionSettings } from './heading-numbering/caption-system'
 import { DEFAULT_SETTINGS, DEFAULT_UI_SETTINGS, resolveUiSettings } from './settings/default-settings'
 import { planAgentFixes } from './document-utilities/agent-fix-plan'
 import { CapabilityRegistry } from './core/capability-registry'
+import { objectRules } from './modules/object-rules'
 import { UiConfiguration } from './settings/ui-configuration'
 import { ModuleManager } from './core/module-manager'
 import { bindModuleQueries } from './core/module-actions'
@@ -4490,6 +4491,11 @@ export default class extends Plugin<InkChapterSettings> {
     }, () => addAgentPage(settingsHome, this.source, this.app.commands, {
       actions: this.actions,
       configuration: () => new UiConfiguration({ store: pluginSettings, generation: () => this.actions.generation,
+        numbering: kind => this.captionService ? objectRules(kind,pluginSettings,() => {
+          if (!this.captionService) throw Error('CAPABILITY_UNAVAILABLE')
+          if (kind === 'formula') this.captionService.applyFormulaSettings(migrateObjectNumberingConfig('formula',pluginSettings.get('captionFormula')))
+          else this.applyObjectCaptionRenderPolicy()
+        }) : undefined,
         moduleVersion: id => id === 'interface' ? this.manifest.version : manager.catalog.find(m => m.id === id)?.version,
         enabled: id => id === 'interface' || id === 'navigation' || manager.state(id).state === 'ENABLED',
         tocKey: () => this.tocDocumentKey(), checkKey: () => this.activeDocumentKeyForDiagnostics(),
