@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.21.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.22.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -232,6 +232,17 @@ apply_modules 在交接期间复查输入法、独占权、源与磁盘一致性
 |heading.clear-manual|仅接受 {"line":7} 一类一基行号；没有可靠手工前缀则拒绝。|
 
 前五项传 {} 或 {"lines":[3,7]}，行号由 heading.facts 或 get_outline 提供。按全文规划后筛选，单组 1–24 条差异，受原有帧、文档和补丁上限约束。超限时重新读取版本并分批规划。带行号的工作流步骤须在其他正文或资源修改之前。没有差异返回 UNCHANGED，不产生可执行凭据。PREVIEW_READY 只含最小差异，规则、稿件、模块代次、磁盘或归属变化使预案失效。只在正文回读通过后更新受管记录，未修改的手工编号不被接管。BUFFER_VERIFIED 伴随 reason=OUTCOME_UNKNOWN 表示正文已写入但归属未确认，应停止并核对，不能重试原预案。磁盘另行保存。
+
+## 对象编号源码预案
+
+[对象动作](../../src/modules/object-source-actions.ts)由 code-caption 提供，invoke_action，schemaVersion 1，input 为空对象，使用当前正文检查及预案授权。可作为工作流同名步骤。作用范围来自 object.rules，仅包含启用的对象种类，codeOnly=true 时仅代码；公式源码始终不参与。
+
+- object.write 按现有源码策略写入，维护受管编号，不以日常补号为由改写手工代码题注。
+- object.sync 按当前策略完整同步。前两者在非源码模式或 detect-only 下不可写。
+- object.adopt 需当前存储方式为 source、策略为 adopt。新接管题注行以一基 adoptionLines 返回。需要改号时展示源码差异；编号正确、仅更新归属时 ownershipOnly=true，changes 为空，仍须显式授权。候选哈希同时绑定原文、接管列表与规划证据。归属信息不属于编辑器撤销栈。
+- object.remove 仅移除已有归属证明且满足原服务移除条件的题注；手工代码题注不因接管而删除。
+
+整稿单组，至多 24 处源码差异和 24 行新增接管，过限停止。规划不改设置和归属，提交前重算并复验文稿、规则、模块与归属；仅在正文回读一致后登记归属。BUFFER_VERIFIED 表示已核对缓冲区，ownershipOnly 时不会重载正文。若伴随 OUTCOME_UNKNOWN，须停止后续步骤并核查归属，不自动重试。保存正文仍是单独操作。
 
 ## 图片搜索与定位
 

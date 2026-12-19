@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import type { App, PluginManifest } from '@typora-community-plugin/core'
+import { normalizeObjectNumberPersistenceConfig } from '../heading-numbering/object-number-persistence-settings'
 import { normalizeNumberingPersistenceConfig } from '../heading-numbering/numbering-persistence-settings'
 import { InkChapterPluginSettings } from './inkchapter-plugin-settings'
 
@@ -41,6 +42,22 @@ it('allows a workflow to recognize ledger-only revisions without hiding settings
   const other = settings.pinPreferences(normalizeNumberingPersistenceConfig)
   config.configDir = 'another'
   expect(other()).toBe(false)
+})
+
+it('accepts only the object ledger under an object workflow pin', () => {
+  const { settings } = setup()
+  const pin = settings.pinPreferences(value => value,normalizeObjectNumberPersistenceConfig)
+  const before = normalizeObjectNumberPersistenceConfig(undefined)
+  settings.set('objectNumberingPersistence',{ ...before,ownership:{ doc:{} } })
+  expect(pin()).toBe(true)
+  const isolated = setup().settings
+  const heading = normalizeNumberingPersistenceConfig(undefined)
+  isolated.set('numberingPersistence',heading)
+  const onlyObjects = isolated.pinPreferences(value => value,normalizeObjectNumberPersistenceConfig)
+  isolated.set('numberingPersistence',{ ...heading,ownership:{ doc:{} } })
+  expect(onlyObjects()).toBe(false)
+  settings.set('objectNumberingPersistence',{ ...before,global:{ ...before.global,codeOnly:false } })
+  expect(pin()).toBe(false)
 })
 
 it.each(['switch', 'dispose'])('never redirects a pending settings write on %s', async event => {

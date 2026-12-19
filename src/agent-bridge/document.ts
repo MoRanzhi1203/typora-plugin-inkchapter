@@ -4,7 +4,7 @@ import { parseMarkdownHeadings } from '../infrastructure/markdown-headings'
 import type { SourceLease } from '../infrastructure/document-source-transaction'
 import type { DocumentDiagnosticsSnapshot } from '../document-utilities/diagnostics-types'
 import type { TaskServices } from './tasks'
-import { collaboration, edits, permitted, protocol, routes, structureIds, isHeadingWrite, imageOwner, extensionFix, supports, tasks, tools, usesResources, viewOwner } from './protocol'
+import { collaboration, edits, permitted, protocol, routes, structureIds, isHeadingWrite, isObjectWrite, imageOwner, extensionFix, supports, tasks, tools, usesResources, viewOwner } from './protocol'
 import type { Args, Code, Patch, Tool, TaskTool, Permission } from './protocol'
 
 export const opaque = () => randomBytes(16).toString('hex')
@@ -151,7 +151,8 @@ export class DocumentGrant {
 
   private readonly allowStructure: Access = a => !this.inboxOnly && this.inspect && this.propose &&
     (a.moduleId === 'navigation' && structureIds.some(id => id === a.id) ||
-      a.moduleId === 'headings' && isHeadingWrite(a.id) || a.moduleId === imageOwner(a.id) ||
+      a.moduleId === 'headings' && isHeadingWrite(a.id) || a.moduleId === 'code-caption' && isObjectWrite(a.id) ||
+      a.moduleId === imageOwner(a.id) ||
       extensionFix(a.id) && a.id === a.moduleId + '.fix') &&
     a.effect === 'buffer-write' && a.target === 'document' && a.preview &&
     a.editOwnership === 'document-exclusive' && a.permissions.length === 1 && a.permissions[0] === 'document.write'
@@ -174,7 +175,7 @@ export class DocumentGrant {
     const { markdown } = this.snapshot(args)
     try {
       const result = registry.invoke(args.capabilityId!, args.schemaVersion!, args.generation!, args.input!, this.allowStructure,
-        { markdown, sections: this.nodes ?? [], ...(isHeadingWrite(args.capabilityId) && { stage }) })
+        { markdown, sections: this.nodes ?? [], ...((isHeadingWrite(args.capabilityId) || isObjectWrite(args.capabilityId)) && { stage }) })
       this.snapshot(args)
       if (registry !== this.port.actions || args.generation !== registry.generation) return fail('STALE_PLAN')
       return result as { patches: Patch[]; summary: string }

@@ -9,6 +9,9 @@ import { convertImageReferences } from '../image-management/image-inline'
 import { UiConfiguration } from '../settings/ui-configuration'
 import { imageListActions } from '../modules/image-list-actions'
 import { imageEditAction } from '../modules/image-actions'
+import { captionActions } from '../modules/numbering-actions'
+import { ObjectNumberPersistenceService } from '../heading-numbering/object-number-persistence-service'
+import { defaultObjectNumberingSettings } from '../heading-numbering/object-numbering-settings'
 import { headingActions } from '../modules/heading-source-actions'
 import { NumberingPersistenceService } from '../heading-numbering/numbering-persistence-service'
 import { getPresetLevels } from '../heading-numbering/presets'
@@ -141,6 +144,17 @@ describe('session workflows', () => {
     expect(c.call('get_settings',c.ref).data.numbering).toContainEqual(expect.objectContaining({ kind:'object',persistence:expect.objectContaining({
       effective:expect.objectContaining(input.persistence) }) }))
     expect(c.write).not.toHaveBeenCalled()
+  })
+  it('executes object write, idempotent synchronization and save in one handoff', async () => {
+    const steps = ['object.write','object.sync','code.facts','document.save'].map((action,i) => ({ id:'step-'+i,action,input:{},schemaVersion:1 }))
+    const { c,run,result } = await setup({ schema:1,steps },client => {
+      client.live.markdown = '# Book\n## Chapter\n\n~~~js\nx()\n~~~'
+      attachObjects(client,client.port.actions!)
+    })
+    expect(run().data.status).toBe('RUNNING')
+    expect((await result()).steps.map((s: { status: string }) => s.status)).toEqual(['BUFFER_VERIFIED','UNCHANGED','READ','DISK_VERIFIED'])
+    expect(c.write).toHaveBeenCalledTimes(1)
+    expect(c.live.markdown).toContain('代码 1-1\n\n~~~js')
   })
   it('executes a heading workflow once, verifies no-op replay, then saves the same source version', async () => {
     const steps = ['heading.write','heading.fill','heading.facts','document.save'].map((action,index) =>
@@ -687,6 +701,106 @@ describe('delegated operation sessions', () => {
     expect(await result).toBe(false)
     expect(c.sessions.editing.busy).toBe(false)
     expect(c.write).not.toHaveBeenCalled()
+  })
+})
+
+function attachObjects(c: ReturnType<typeof client>, actions: CapabilityRegistry) {
+  const stop = new AbortController(), data: Partial<InkChapterSettings> = {}
+  const service = new ObjectNumberPersistenceService({
+    settings: { get: (key: keyof InkChapterSettings) => data[key], set: (key: string,value: unknown) => Object.assign(data,{ [key]: value }) } as never,
+    getDocumentKey: () => 'private-doc', getMarkdown: () => c.live.markdown,
+    getHeadingSettings: () => ({ preset: 'decimal-hierarchical', maxDepth: 6, enabled:true, numberingStart:'h2', levels:getPresetLevels('decimal-hierarchical') }),
+    getSourceOverrideEntries: () => ({ entries:[],counterPolicy:'skip' }),
+    getObjectNumberingConfigs: () => defaultObjectNumberingSettings().types,
+  })
+  actions.bind({ id:'code-caption',version:'1',required:{} },captionActions('code',() => service),stop.signal)
+  return { service,stop }
+}
+
+describe('object source proposals', () => {
+  const base = '# Book\r\n## Section\r\n\r\n![A](a.png)'
+  const numbered = base + '\r\n\r\n图 1'
+  function open(text: string, kind: 'propose' | 'inspect' | 'operate' = 'propose') {
+    const actions = new CapabilityRegistry(), c = client(kind,{ actions }); c.live.markdown = text
+    const { service,stop } = attachObjects(c,actions)
+    service.setSettings({ storageMode:'source',codeOnly:false,existingCaptionPolicy:'adopt',syncTiming:'manual' })
+    const ref = () => ({ ...c.ref,version:c.call('get_active_document').data.version })
+    const run = (action:string,clear=true) => c.call('invoke_action',{ ...ref(),capabilityId:'object.'+action,
+      generation:actions.generation,schemaVersion:1,input:{} },clear)
+    const request = (p: {proposalId:string}) => {
+      const arg = { proposalId:p.proposalId }
+      expect(c.call('request_apply',arg).data.status).toBe('AWAITING_APPROVAL')
+      return () => c.call('get_operation_status',arg).data
+    }
+    return { c,ref,service,stop,run,request }
+  }
+  it('reviews and adopts a correct caption without a reload, then removes only managed captions', () => {
+    const { c,run,request,service } = open(numbered)
+    const p = run('adopt').data
+    expect(p).toMatchObject({ ownershipOnly:true,adoptionLines:[6],status:'PREVIEW_READY',selectedChanges:1 })
+    expect(c.call('preview_edits',{ proposalId:p.proposalId }).data).toMatchObject({ adoptionLines:[6],changes:[] })
+    const status = request(p)
+    expect(c.review().adoptionLines).toEqual([6])
+    expect(service.getDiagnosticsFacts().ownership).toEqual({})
+    c.sessions.select(c.id,c.review().revision,0)
+    expect(c.review().selectedChanges).toBe(0)
+    c.sessions.select(c.id,c.review().revision,0); c.approve()
+    expect(status()).toMatchObject({ status:'BUFFER_VERIFIED',ownershipOnly:true,reason:undefined })
+    expect(c.write).not.toHaveBeenCalled()
+    expect(run('adopt').data.status).toBe('UNCHANGED')
+    const removed = request(run('remove').data); c.approve()
+    expect(removed().status).toBe('BUFFER_VERIFIED'); expect(c.live.markdown).toBe(base)
+    expect(c.write).toHaveBeenCalledTimes(1)
+  })
+  it('keeps a generated figure title removable without re-adopting it', () => {
+    const { c,run,request,service } = open(base)
+    service.setSettings({ existingCaptionPolicy:'preserve' })
+    const written = request(run('write').data); c.approve()
+    expect(written().reason).toBeUndefined()
+    expect(c.live.markdown).toContain('图 1 A')
+    expect(run('sync').data.status).toBe('UNCHANGED')
+    const removed = request(run('remove').data); c.approve()
+    expect(removed().status).toBe('BUFFER_VERIFIED')
+    expect(c.live.markdown).toBe(base)
+  })
+  it('adopts a mismatched caption only with an explicit preview of its new number', () => {
+    const { run,c,request } = open(numbered + '-1 标题')
+    const p = run('adopt').data
+    expect(p).toMatchObject({ adoptionLines:[6], ownershipOnly:false, selectedChanges:1 })
+    const status = request(p); c.approve()
+    expect(status().reason).toBeUndefined()
+    expect(c.live.markdown).toBe(numbered + ' 标题')
+    expect(run('adopt').data.status).toBe('UNCHANGED')
+  })
+  it('writes a code caption with delegated authority without rewriting the fence or formula', async () => {
+    const tail = '~~~ts\r\nlet x=1\r\n~~~\r\n\r\n$$\r\na+b\r\n$$'
+    const { c,ref,service,run } = open(base+'\r\n\r\n'+tail,'operate')
+    service.setSettings({codeOnly:true,existingCaptionPolicy:'preserve'})
+    expect(await c.sessions.handoff(c.id)).toBe(true)
+    const ownerEpoch = c.call('get_edit_state').data.ownerEpoch
+    const { proposalId,candidateHash } = run('write').data
+    expect(c.call('execute_operation',{ ...ref(),ownerEpoch,proposalId,candidateHash }).data).toMatchObject({ bufferVerified:true, reason:undefined })
+    expect(c.live.markdown).toBe(base+'\r\n\r\n代码 1-1\r\n\r\n'+tail)
+    expect(run('sync').data.status).toBe('UNCHANGED')
+  })
+  it.each(['module','policy','rejected','readback'])('does not publish a ledger after %s', event => {
+    const { c,service,run,request,stop } = open(base)
+    const status = request(run('sync').data), revision = c.review().revision
+    if (event === 'module') stop.abort()
+    if (event === 'policy') service.setSettings({ syncTiming:'edit' })
+    if (event === 'readback') c.corrupt()
+    c.approve(revision,event !== 'rejected')
+    expect(status().status).not.toBe('BUFFER_VERIFIED')
+    expect(service.getDiagnosticsFacts().ownership).toEqual({})
+    expect(c.write).toHaveBeenCalledTimes(event === 'readback' ? 1 : 0)
+  })
+  it('denies absent grants, active IME and implicit policy changes', () => {
+    expect(open(base,'inspect').run('sync').error.code).toBe('PERMISSION_DENIED')
+    const { service,run } = open(numbered)
+    expect(run('adopt',false).error.code).toBe('IME_ACTIVE')
+    service.setSettings({existingCaptionPolicy:'preserve'})
+    expect(run('adopt').error.code).toBe('CAPABILITY_UNAVAILABLE')
+    expect(service.getSettings().existingCaptionPolicy).toBe('preserve')
   })
 })
 

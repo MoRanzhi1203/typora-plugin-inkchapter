@@ -13,12 +13,13 @@ function policies(raw: ObjectNumberPersistenceConfig | undefined) {
       !record(raw.documentOverrides) || !record(raw.ownership))) return
   return normalizeObjectNumberPersistenceConfig(raw && { ...raw, ownership: {} })
 }
-export function objectPolicies(store: Pick<InkChapterPluginSettings,'get' | 'commitNumbering'>, key: () => string | null): RulePort {
+export function objectPolicies(store: Pick<InkChapterPluginSettings,'get' | 'commitNumbering'> & Partial<Pick<InkChapterPluginSettings,'pinPreferences'>>, key: () => string | null): RulePort {
   const current = () => {
     const id = key()
     return id && !['__proto__','constructor','prototype'].includes(id) ? id : null
   }
   return {
+    pinPreferences: () => store.pinPreferences?.(value => value,normalizeObjectNumberPersistenceConfig) ?? (() => false),
     inspect() {
       const config = policies(store.get(section)), id = current()
       return { kind: 'object', persistence: config ? { global: config.global,

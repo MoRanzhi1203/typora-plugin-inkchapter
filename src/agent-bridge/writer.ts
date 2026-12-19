@@ -107,6 +107,7 @@ export function agentWriter(source: SourceSession, refresh?: () => void, inputBl
           default: source.revision++; throw new Refusal('READBACK_FAILED')
         }
       }
+      if (lease.markdown === next) return
       try { source.refreshAfterAgent(); refresh?.() } catch { source.tasks.warning('已写入编辑器，请重新检查大纲和诊断。') }
     },
   }

@@ -88,7 +88,11 @@ export function commitSource(lease: SourceLease, action: SourceAction, next: str
       || current.generation !== lease.generation || (before && current.revision !== lease.revision)
       || current.markdown !== expected) throw Error(before ? 'STALE_SOURCE' : 'SOURCE_READBACK_FAILED')
   }
-  if (lease.markdown === next) { check(next, true); return 'UNCHANGED' }
+  if (lease.markdown === next) {
+    check(next, true)
+    if (action === 'agent' && !host.authorizeAgent?.(lease,next)) throw Error('APPROVAL_REQUIRED')
+    return 'UNCHANGED'
+  }
   if (action === 'recovery') {
     if (host.fenceLanguages || !host.authorizeRecovery) throw Error('SOURCE_WRITE_DENIED')
   } else if (action === 'migrate-indent') {

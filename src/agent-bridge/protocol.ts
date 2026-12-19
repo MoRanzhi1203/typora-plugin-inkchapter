@@ -1,6 +1,6 @@
 /** Shared, closed schemas. No host, SDK or platform imports. */
 export const protocol = '1.4'
-export const connectorVersion = '1.21.0'
+export const connectorVersion = '1.22.0'
 export const frameLimit = 65536
 export const idPattern = /^[a-f0-9]{32}$/
 export type Patch = { start: number; end: number; before: string; after: string }
@@ -142,6 +142,7 @@ export const definitions = {
   inkchapter_cancel_workflow: schema({ clientId: id }),
 }
 // Only these built-in planners may propose structural changes. No client-provided source or patches.
+export const isObjectWrite = (id: unknown) => ['object.write','object.sync','object.adopt','object.remove'].some(key => key === id)
 export const imageOwner = (id: unknown) => id === 'image.style' ? 'image-edit' : id === 'figure.caption' ? 'figure-caption' : undefined
 export const headingWrites = ['heading.write','heading.fill','heading.sync','heading.renumber','heading.remove','heading.clear-manual'] as const
 export const isHeadingWrite = (id: unknown) => headingWrites.some(key => id === key)
@@ -151,7 +152,7 @@ export function extensionFix(id: unknown): id is string {
 }
 export function structural(tool: unknown, args: unknown) {
   return tool === 'inkchapter_invoke_action' && isObject(args) &&
-    (structureIds.some(id => id === args.capabilityId) || isHeadingWrite(args.capabilityId) || !!imageOwner(args.capabilityId) || extensionFix(args.capabilityId))
+    (structureIds.some(id => id === args.capabilityId) || isHeadingWrite(args.capabilityId) || isObjectWrite(args.capabilityId) || !!imageOwner(args.capabilityId) || extensionFix(args.capabilityId))
 }
 export const viewIds = ['code.fold.set','code.fold.block','image.locate'] as const
 export const viewOwner = (id: unknown) => id === 'image.locate' ? 'image-edit' : viewIds.some(key => key === id) ? 'code-fold' : undefined

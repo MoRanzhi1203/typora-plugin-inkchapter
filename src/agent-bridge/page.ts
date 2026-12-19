@@ -209,7 +209,9 @@ class AgentPage extends SettingTab {
       text(dialog, 'p', client.name + ' · ' + reviewPeer.session.slice(0,8) + ' · 本窗口 · ' + new Date(review.expiresAt).toLocaleTimeString() + ' 前有效')
       text(dialog, 'p', '提案说明：' + review.summary.replace(/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/g, ' ')).className = 'agent-summary'
       const info = review.diagnostics == null ? '原稿诊断未核实' : '原稿诊断 ' + review.diagnostics + ' 条'
-      text(dialog, 'p', info + ' · 预检未发现冲突，确认时复核。仅修改编辑器，不主动保存。')
+      text(dialog, 'p', info + ' · 预检未发现冲突，确认时复核。不主动保存正文。')
+      if (review.adoptionLines?.length) text(dialog,'p','接管题注：第 ' + review.adoptionLines.join('、') + ' 行。' +
+        (review.ownershipOnly ? '仅更新归属记录，不改正文。' : '更新归属记录并应用以下差异。'))
       const rows = text(dialog, 'div', '')
       rows.className = 'agent-changes'
       let plus = 0, minus = 0
@@ -220,7 +222,7 @@ class AgentPage extends SettingTab {
         box.type = 'checkbox'; box.checked = selected
         box.onchange = e => { if (e.isTrusted) sessions.select(id, revision, index) }
         line.appendChild(box)
-        text(line, 'span', ' 第 ' + changes[0].line + ' 行 · ' + (changes[0].section || '正文') + (changes.length > 1 ? '（整组）' : ''))
+        text(line, 'span', !changes.length ? ' 接管所列题注' : ' 第 ' + changes[0].line + ' 行 · ' + (changes[0].section || '正文') + (changes.length > 1 ? '（整组）' : ''))
         for (const change of changes) {
           const show = (sign: string, value: string) => {
             const lines = value ? value.split(/\r\n|\n|\r/) : []

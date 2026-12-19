@@ -119,7 +119,7 @@ export interface ParsedNumberedObjects {
 // ── Object scanning ──────────────────────────────────────
 
 import { sourceBlocks } from '../infrastructure/markdown-source-blocks'
-import { editSourceLines } from '../infrastructure/source-patches'
+import { applySourcePatches, planSourceLines, type SourcePatch } from '../infrastructure/source-patches'
 
 const TABLE_DELIMITER = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)+\|?\s*$/
 // A one-column table needs explicit boundaries; a bare underline is a Setext heading.
@@ -544,7 +544,7 @@ export function scanMarkdownNumberedObjects(markdown: string, configs = DEFAULT_
   const resolutions = resolveObjectCaptions(lines, detected.objects, defaults)
   const objects: ScannedNumberedObject[] = detected.objects.map((object, index) => {
     const captionScan = resolutions[index] ?? { caption: null, duplicates: [] }
-    const title = captionScan.caption?.title ?? ''
+    const title = captionScan.caption?.title ?? insertionName(object)
     const base = buildObjectSourceIdentity(object.kind, object.contentSignature, title, 0)
     const occurrence = identityOccurrences.get(base) ?? 0
     identityOccurrences.set(base, occurrence + 1)
@@ -654,6 +654,7 @@ export interface ObjectNumberPersistencePlan {
   policy: ObjectCaptionPolicy
   objects: PlannedObjectNumber[]
   edits: ObjectNumberEdit[]
+  patches: SourcePatch[]
   nextMarkdown: string
   changed: boolean
   writable: boolean
@@ -744,7 +745,8 @@ export function planObjectNumberPersistence(
     const expected = computeExpectedNumber(object, config, headingState, counters, semanticByIdentity)
     const captionScan = captionResolutions[objectIndex] ?? { caption: null, duplicates: [] }
     const caption = captionScan.caption
-    const title = caption?.title ?? ''
+    // A generated figure inherits its alt. Pin the same identity before and after inserting its caption.
+    const title = caption?.title ?? insertionName(object)
     const identityBase = buildObjectSourceIdentity(object.kind, object.contentSignature, title, 0)
     const occurrence = identityOccurrences.get(identityBase) ?? 0
     identityOccurrences.set(identityBase, occurrence + 1)
@@ -832,13 +834,14 @@ export function planObjectNumberPersistence(
   }
   stats.edits = edits.length
 
-  const nextMarkdown = editSourceLines(markdown, replacements, deletions, insertions)
+  const patches = planSourceLines(markdown, replacements, deletions, insertions)
+  const nextMarkdown = applySourcePatches(markdown,patches)
 
   return {
     mode: options.mode,
     policy: options.policy,
     objects: planned,
-    edits,
+    edits, patches,
     nextMarkdown,
     changed: edits.length > 0,
     writable: options.mode === 'source' && (options.configs.code.enabled || options.configs.figure.enabled || options.configs.table.enabled),

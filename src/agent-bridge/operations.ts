@@ -1,8 +1,9 @@
+import { createHash } from 'crypto'
 import type { SourceEffect } from '../core/capability-registry'
 import { opaque, Refusal } from './document'
 import type { DocumentGrant, SourcePort } from './document'
 import { candidate, describeChanges } from './patches'
-import { messages, structural, structureIds, isHeadingWrite, imageOwner } from './protocol'
+import { messages, structural, structureIds, isHeadingWrite, isObjectWrite, imageOwner } from './protocol'
 import type { Args, Code, Patch, Tool } from './protocol'
 import type { DocumentDiagnosticsSnapshot } from '../document-utilities/diagnostics-types'
 
@@ -11,12 +12,22 @@ type Phase = 'PREVIEW_READY' | 'AWAITING_APPROVAL' | 'APPROVED' | 'APPLYING' | '
 type Context = { docId: string; version: string; baseline: string; groups: Patch[][]; selected: boolean[]
   snapshot: DocumentDiagnosticsSnapshot | null; diagnostic: boolean; code?: string; diagnostics?: Args['diagnostics']; mode?: Args['mode']; structure?: Args; effect?: SourceEffect }
 type Operation = { proposalId: string; version: string; summary: string; expiresAt: number; status: Phase; reason?: Code
+  adoptions?: readonly number[]; ownershipOnly?: boolean
   hash: string; count: number; skipped?: number; context?: Context; approval?: string; revision: string }
 // A rule extension is a prose planner; it never inherits the structural exemption.
-const structured = (args?: Args) => !!imageOwner(args?.capabilityId) || isHeadingWrite(args?.capabilityId) || structureIds.some(id => id === args?.capabilityId)
+const structured = (args?: Args) => !!imageOwner(args?.capabilityId) || isHeadingWrite(args?.capabilityId) || isObjectWrite(args?.capabilityId) || structureIds.some(id => id === args?.capabilityId)
 // The local reviewer sees the exact diff; never echo a signed URL, file path or inline payload to MCP.
 const maskImage = <T extends Patch>(p: T) => ({ ...p, before: '[图片原文]', after: '[图片修改]' })
 const flatten = (groups: Patch[][], selected: boolean[]) => groups.filter((_, i) => selected[i]).flat().sort((a, b) => a.start - b.start)
+function prepare(markdown: string, changes: Patch[], ctx: Pick<Context,'structure' | 'effect' | 'diagnostic'>, port: SourcePort) {
+  const claims = isObjectWrite(ctx.structure?.capabilityId) && ctx.effect?.adoptions
+  if (!changes.length && claims && claims.length) {
+    // A verified, already-correct caption can change ownership without a text edit.
+    const hash = createHash('sha256').update(JSON.stringify([markdown,ctx.effect!.proof,claims])).digest('hex')
+    return { next:markdown, hash }
+  }
+  return candidate(markdown,changes,ctx.diagnostic || structured(ctx.structure),port.captions?.())
+}
 const errorCode = (error: unknown): Code => error instanceof Refusal ? error.code : 'INTERNAL_ERROR'
 
 /** Owned by one authenticated connection. Only one pending candidate; retain bounded, text-free terminal receipts. */
@@ -35,7 +46,8 @@ export class Operations {
     this.active = undefined
     this.record(status, reason ?? 'OK', op.proposalId)
     op.summary = ''
-    if (status === 'BUFFER_VERIFIED' && reason) this.port.feedback?.('正文已更新，编号归属未确认。请核对后再操作。',true)
+    if (status === 'BUFFER_VERIFIED' && op.ownershipOnly) this.port.feedback?.(reason ? '题注归属未确认，请先检查。' : '已接管题注，正文未变。',!!reason)
+    else if (status === 'BUFFER_VERIFIED' && reason) this.port.feedback?.('正文已更新，编号归属未确认。请核对后再操作。',true)
     else if (status === 'BUFFER_VERIFIED') this.port.feedback?.('已应用所选修改，可使用撤销。尚未核实磁盘保存。', false)
     else if (reason && status !== 'REJECTED' && status !== 'CANCELLED') this.port.feedback?.(messages[reason], true)
     this.changed()
@@ -47,6 +59,7 @@ export class Operations {
   }
   private receipt(op: Operation) {
     return { proposalId: op.proposalId, sourceVersion: op.version, status: op.status, reason: op.reason,
+      ...(op.adoptions?.length && { adoptionLines: op.adoptions, ownershipOnly: !!op.ownershipOnly }),
       candidateHash: op.hash, selectedChanges: op.count, ...(op.skipped !== undefined && { skippedDiagnostics: op.skipped }), expiresAt: op.expiresAt,
       bufferVerified: op.status === 'BUFFER_VERIFIED', disk: 'DISK_UNCONFIRMED', saveRequested: false }
   }
@@ -69,7 +82,8 @@ export class Operations {
       if (ctx.effect && !ctx.effect.current()) throw new Refusal('STALE_PLAN')
       let fresh: SourceEffect | undefined
       const proposal = this.grant.structure(ctx.structure, effect => { fresh = effect })
-      if (fresh?.proof !== ctx.effect?.proof || JSON.stringify(proposal.patches) !== JSON.stringify(ctx.groups[0]))
+      if (fresh?.proof !== ctx.effect?.proof || JSON.stringify(fresh?.adoptions) !== JSON.stringify(ctx.effect?.adoptions) ||
+          JSON.stringify(proposal.patches) !== JSON.stringify(ctx.groups[0]))
         throw new Refusal('STALE_PLAN')
       ctx.effect = fresh
     }
@@ -105,20 +119,22 @@ export class Operations {
       const plan = diagnostic ? this.plan(lease.markdown, snapshot, args) : undefined
       let effect: SourceEffect | undefined
       const action = structure && this.grant.structure(structure, planned => { effect = planned })
-      if (action && (isHeadingWrite(args.capabilityId) || imageOwner(args.capabilityId))) {
-        if (isHeadingWrite(args.capabilityId) && !effect?.current()) throw new Refusal('STALE_PLAN')
-        if (!action.patches.length) return { status: 'UNCHANGED', docId: args.docId, version: args.version,
+      const numbered = isHeadingWrite(args.capabilityId) || isObjectWrite(args.capabilityId)
+      if (action && (numbered || imageOwner(args.capabilityId))) {
+        if (numbered && !effect?.current()) throw new Refusal('STALE_PLAN')
+        if (!action.patches.length && !effect?.adoptions?.length) return { status: 'UNCHANGED', docId: args.docId, version: args.version,
           capabilityId: args.capabilityId, schemaVersion: args.schemaVersion, generation: args.generation,
           bufferVerified: false, selectedChanges: 0, result: action }
       }
       const groups = action ? [action.patches] : plan?.groups ?? args.changes!.map(p => [p])
       const selected = groups.map(() => true)
       const changes = diagnostic || structure ? flatten(groups, selected) : args.changes!
-      const { hash } = candidate(lease.markdown, changes, diagnostic || structured(structure), this.port.captions?.())
+      const { hash } = prepare(lease.markdown,changes,{ diagnostic,structure,effect },this.port)
       this.grant.snapshot(args)
       const ctx = { docId: args.docId!, version: args.version!, baseline, groups, selected, snapshot, diagnostic, structure, effect, code: args.code, diagnostics: args.diagnostics, mode: args.mode }
       const op: Operation = { proposalId: opaque(), version: ctx.version, summary: diagnostic ? '墨章诊断修复' : action?.summary ?? args.summary ?? '正文修改',
-        expiresAt: this.now() + 120000, status: 'PREVIEW_READY', hash, count: changes.length, skipped: plan?.skipped, context: ctx, revision: opaque() }
+        expiresAt: this.now() + 120000, status: 'PREVIEW_READY', hash,
+        adoptions: effect?.adoptions, ownershipOnly: !changes.length, count: changes.length || effect?.adoptions?.length || 0, skipped: plan?.skipped, context: ctx, revision: opaque() }
       this.active = op
       this.history.set(op.proposalId, op)
       if (this.history.size > 32) this.history.delete(this.history.keys().next().value!)
@@ -165,8 +181,8 @@ export class Operations {
       const chosen = ctx.selected.slice()
       chosen[index] = !chosen[index]
       const changes = flatten(ctx.groups, chosen)
-      op.hash = changes.length ? candidate(lease.markdown, changes, ctx.diagnostic || structured(ctx.structure), this.port.captions?.()).hash : ''
-      op.count = changes.length
+      op.count = changes.length || (chosen[0] ? op.adoptions?.length ?? 0 : 0)
+      op.hash = op.count ? prepare(lease.markdown,changes,ctx,this.port).hash : ''
       op.approval = undefined
       op.revision = opaque()
       ctx.selected = chosen
@@ -196,7 +212,7 @@ export class Operations {
     const revision = op.revision
     try {
       const lease = this.validate(op)
-      const draft = candidate(lease.markdown, flatten(ctx.groups, ctx.selected), ctx.diagnostic || structured(ctx.structure), this.port.captions?.())
+      const draft = prepare(lease.markdown,flatten(ctx.groups,ctx.selected),ctx,this.port)
       if (draft.hash !== op.hash || !connected()) throw new Refusal('APPROVAL_EXPIRED')
       const nonce = op.approval = opaque()
       op.status = 'APPROVED'

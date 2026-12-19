@@ -8,6 +8,7 @@
  * service uses, so Ctrl+Z restores the exact pre-write buffer.
  */
 
+import { createHash } from 'crypto'
 import { captureNumberingDocument } from '../infrastructure/document-binding'
 import type { PluginSettings } from '@typora-community-plugin/core'
 import type { InkChapterSettings } from '../settings/settings-model'
@@ -351,6 +352,37 @@ export class ObjectNumberPersistenceService {
     this.lastResult = result
     this.lastSignature = computeObjectStructureSignature(plan.nextMarkdown)
     return result
+  }
+
+  /** Plan only. Changing storage or adoption policy requires a separate configuration transaction. */
+  prepareSourceCommand(command: 'write' | 'sync' | 'adopt' | 'remove', markdown: string) {
+    const active = captureNumberingDocument(this.deps), id = this.deps.getDocumentKey(), settings = this.getSettings()
+    if (!id || !active() || this.writing || this.deps.getMarkdown() !== markdown) return null
+    const remove = command === 'remove'
+    if (!remove && (settings.storageMode !== 'source' || settings.existingCaptionPolicy === 'detect-only' ||
+        command === 'adopt' && settings.existingCaptionPolicy !== 'adopt')) return null
+    const facts = this.getDiagnosticsFacts(), configs = this.sourceConfigs(settings)
+    const digest = () => createHash('sha256').update(JSON.stringify([id,this.getSettings(),this.getDiagnosticsFacts()]),'utf16le').digest('hex')
+    const proof = digest()
+    const current = () => active() && !this.writing && this.deps.getMarkdown() === markdown && digest() === proof
+    const plan = planObjectNumberPersistence(markdown,{ mode:'source', policy:settings.existingCaptionPolicy, configs,
+      headingSettings:facts.headingSettings, overrideEntries:facts.overrideEntries, counterPolicy:facts.counterPolicy,
+      ownership:facts.ownership, maintainManaged:command === 'write', removeManagedOnly:remove })
+    if (!plan.writable || !current()) return null
+    const adoptions = plan.objects.filter(row => !remove && configs[row.kind].enabled && row.captionLine &&
+      row.ownership === 'adopted' && (facts.ownership[row.identity]?.ownership !== 'adopted' ||
+        facts.ownership[row.identity]?.numberText !== row.detectedNumber)).map(row => row.captionLine!)
+    const verified = (next: string) => {
+      if (next !== plan.nextMarkdown || !active() || this.writing || this.deps.getMarkdown() !== next || digest() !== proof) return false
+      const records = remove ? {} : plan.ownership
+      this.persistOwnership(id,configs,records)
+      const actual = getObjectDocumentOwnership(this.getConfig(),id)
+      const enabled = (ledger: typeof actual) => Object.values(ledger).filter(r => configs[r.kind].enabled)
+      if (!active() || this.deps.getMarkdown() !== next || JSON.stringify(enabled(actual)) !== JSON.stringify(enabled(records))) return false
+      this.markCommitted(next)
+      return true
+    }
+    return { proof, current, verified, adoptions, patches:plan.patches, next:plan.nextMarkdown }
   }
 
   /** Detect-only conflict summary for the settings card and diagnostics. */

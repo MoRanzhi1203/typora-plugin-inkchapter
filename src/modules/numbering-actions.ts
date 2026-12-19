@@ -1,3 +1,4 @@
+import { objectSourceActions } from './object-source-actions'
 import { factPages, index, label } from '../core/fact-pages'
 import { object } from '../core/contract-schema'
 import type { NumberingPersistenceService } from '../heading-numbering/numbering-persistence-service'
@@ -32,5 +33,6 @@ export function captionActions(kind: 'figure' | 'table' | 'code', service: () =>
     () => service()?.planCurrent()?.objects.filter(o => o.kind === kind).map(describe))]
   if (kind === 'code') actions.push(factPages('object.conflicts','检查对象编号冲突','列出章节不匹配或有重复题注的对象。',entry,ready,
     () => service()?.checkConflicts()?.objects.filter(objectConflict).map(describe)))
+  if (kind === 'code') actions.push(...objectSourceActions(service))
   return actions
 }

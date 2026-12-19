@@ -17,6 +17,8 @@ const read = policy('document.inspect')
 const output: StepPolicy = { permission: 'export.create', effect: 'export', target: 'document-directory' }
 const supported: Record<string,StepPolicy> = {
   'document.read': policy('document.read'), 'heading.outline': read, 'diagnostic.list': read,
+  'object.write': policy('document.write','write'), 'object.sync': policy('document.write','write'),
+  'object.adopt': policy('document.write','write'), 'object.remove': policy('document.write','write'),
   'image.style': policy('document.write','write'),
   'heading.write': policy('document.write','write'), 'heading.fill': policy('document.write','write'),
   'heading.sync': policy('document.write','write'), 'heading.renumber': policy('document.write','write'),

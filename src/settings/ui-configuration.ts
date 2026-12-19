@@ -93,8 +93,8 @@ export class UiConfiguration {
     const id = key === 'bodyTocVisible' ? this.host.tocKey() : this.host.checkKey()
     return id && !['__proto__','prototype','constructor'].includes(id) ? id : null
   }
-  pinSourcePreferences() {
-    const check = this.host.numbering?.('heading')?.pinPreferences?.(), identity = this.identity(true)
+  pinSourcePreferences(kind: 'heading' | 'object' = 'heading') {
+    const check = this.host.numbering?.(kind)?.pinPreferences?.(), identity = this.identity(true)
     return () => check?.() === true && identity === this.identity(true)
   }
   private identity(omitRevision = false) {
