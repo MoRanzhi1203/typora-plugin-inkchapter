@@ -4,6 +4,7 @@ import './settings-home.scss'
 export interface SettingsSection {
   id: string
   title: string
+  secondary?: boolean
   view: Pick<SettingTab, 'containerEl' | 'onshow' | 'onhide'>
 }
 
@@ -75,7 +76,9 @@ export class InkChapterSettingsHome extends SettingTab {
   }
 
   private render(): void {
-    const section = this.pages.get(this.selected ?? '') ?? this.pages.values().next().value
+    const section = this.pages.get(this.selected ?? '')
+      ?? [...this.pages.values()].find(page => !page.secondary)
+      ?? this.pages.values().next().value
     const nav = document.createElement('nav')
     nav.className = 'inkchapter-settings-sections'
     nav.setAttribute('aria-label', '墨章设置分类')

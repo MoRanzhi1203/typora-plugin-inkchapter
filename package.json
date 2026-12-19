@@ -7,6 +7,7 @@
   "main": "",
   "scripts": {
     "verify:archive": "node scripts/progress-archive.mjs verify",
+    "build:agent": "node scripts/build-agent.mjs",
     "build:modules": "node scripts/build-modules.mjs",
     "manage:modules": "python -B -X utf8 scripts/module-manager.py",
     "verify:modules": "node scripts/verify-module-installation.mjs",

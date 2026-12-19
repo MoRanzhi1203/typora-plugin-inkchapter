@@ -1,9 +1,10 @@
 # 按任务找功能
 
-以下为 Windows 完整预览包的操作路径。命令名可在社区框架命令面板搜索；独立安装只提供已选模块的界面，不能用完整包菜单推定单装能力。表中 16 项均已有实现，验证范围见[支持范围与已知限制](../roadmap/known-gaps-and-deferred-work.md)。依赖栏先列必需项，括号中为可选项；“—”表示没有对应声明。
+以下为 Windows 完整预览包的操作路径。命令名可在社区框架命令面板搜索；独立安装只提供已选模块的界面，不能用完整包菜单推定单装能力。表中含 16 项原有功能及 1 项可选候选功能，验证范围见[支持范围与已知限制](../roadmap/known-gaps-and-deferred-work.md)。依赖栏先列必需项，括号中为可选项；“—”表示没有对应声明。
 
 |任务与说明|入口|模块源码|依赖|配置键|提供的服务|
 |---|---|---|---|---|---|
+|[Agent 联通（候选）](agent-bridge.md)|设置 → Agent 联通|[agent-bridge](../../src/modules/agent-bridge-entry.ts)|source-safety（check）|仅本次窗口|—|
 |[编辑、保存与恢复](save-protection.md)|文档版本与恢复|[source-safety](../../src/modules/source-safety-entry.ts)|—|—|document.source|
 |[大纲、目录和定位](navigation.md)|侧栏大纲、正文目录|[navigation](../../src/modules/navigation-entry.ts)|source-safety|ui.bodyTocVisible、ui.bodyTocOverrides|—|
 |[独立公式编号](formula-numbering.md)|公式自动编号开关|[formula](../../src/modules/formula-entry.ts)|—|captionFormula|formula.facts|

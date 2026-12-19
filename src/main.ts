@@ -25,6 +25,7 @@ import type { InkChapterSettings, InkChapterUiSettings } from './settings/settin
 import type { HeadingLevelRangeSettings, SpecialHeadingNumberingSettings, FormatLibrary } from './heading-numbering/heading-types'
 import type { CaptionSettings } from './heading-numbering/caption-system'
 import { DEFAULT_SETTINGS, DEFAULT_UI_SETTINGS, resolveUiSettings } from './settings/default-settings'
+import { addAgentPage } from './agent-bridge/page'
 import { InkChapterSettingsHome } from './settings/inkchapter-settings-home'
 import { registerHostCompatibility } from './settings/host-compatibility'
 import { InkChapterUiSettingTab } from './settings/inkchapter-ui-setting-tab'
@@ -4444,6 +4445,10 @@ export default class extends Plugin<InkChapterSettings> {
       console.error('[InkChapter] 图片设置页注册失败', e)
     }
 
+    this.register(addAgentPage(settingsHome, this.source, {
+      checking: () => !!this.documentUtilities?.snapshotFor,
+      checked: (markdown, refresh) => this.documentUtilities?.snapshotFor?.(this.activeDocumentKeyForDiagnostics(), markdown, refresh) ?? null,
+    }))
     this.register(() => { settingsHome.dispose(); this.imageSettingsTab = undefined })
     this.register(registerHostCompatibility(settingsHome, (File as unknown as { option?: { appVersion?: string } }).option?.appVersion))
     this.registerSettingTab(settingsHome)

@@ -267,6 +267,7 @@ export class DocumentDiagnosticsAuthority {
     if (this.retry !== undefined) clearTimeout(this.retry)
     this.retry = undefined
     this.degradedRetryKey = this.lastSourceText = this.lastDocumentKey = null
+    this.checkedSource = this.checkedSnapshot = null
     this.snapshot = null
   }
   /** Phase 7R.3.11.8B.1 — H1 authority bridge audit dedup (state-token). */
@@ -311,6 +312,21 @@ export class DocumentDiagnosticsAuthority {
   ) {
     this.rules.register('markdown.format', computeFormatIntegrityDiagnostics)
     this.rules.register('caption.integrity', input => this.collectCaptionIntegrityDiagnostics(input.documentKey))
+  }
+
+  private checkedSource: string | null = null
+  private checkedSnapshot: DocumentDiagnosticsSnapshot | null = null
+
+  /** Preserve the actual computation even when the panel suppresses a duplicate publish. */
+  snapshotFor(key: string | null, markdown: string, refresh = false): DocumentDiagnosticsSnapshot | null {
+    if (!key || this.disposed || this.ctx.authority.getDocumentKey() !== key) return null
+    if (refresh) {
+      const previous = this.checkedSnapshot
+      this.recompute('READ_ONLY_SNAPSHOT')
+      if (previous === this.checkedSnapshot) return null
+    }
+    return key && this.snapshot && this.checkedSnapshot?.documentKey === key && this.checkedSource === markdown
+      ? this.checkedSnapshot : null
   }
 
   getSnapshot(): DocumentDiagnosticsSnapshot | null {
@@ -510,6 +526,10 @@ export class DocumentDiagnosticsAuthority {
     // Phase 7R.3.11.8B.7.7+ — DOCUMENT-TRAILING-BLANK-AUDIT: records the REAL
     // source tail observed at recompute time so a DIRECT 0→1 failure can be
     // classified (source authority vs counter vs reconcile/publish vs timing).
+    // The structural serializer can omit the final newline. eofMarkdown is the
+    // exact editor mirror captured by this same transaction, not a later read.
+    this.checkedSource = input.eofMarkdown ?? null
+    this.checkedSnapshot = nextSnapshot
     const publishDecision = fingerprint === this.lastContentFingerprint ? 'NOOP' : 'PUBLISHED'
     this.emitTrailingBlankAudit(input.markdown, this.sourceRevision, this.snapshot, nextSnapshot, publishDecision)
     // Capability Matrix V1 §14 — ONE capability audit per recompute (event-driven,

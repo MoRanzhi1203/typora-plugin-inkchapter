@@ -208,6 +208,7 @@ export interface DocumentUtilities {
   refreshContentBlockToolbar: () => void
   setAllCodeFolded: (folded: boolean) => void
   /** Phase 7R.3.11.8B.7.1 — latest PUBLISHED diagnostic snapshot (read-only). */
+  snapshotFor?: (key: string | null, markdown: string, refresh?: boolean) => DocumentDiagnosticsSnapshot | null
   getSnapshot: () => DocumentDiagnosticsSnapshot | null
   /** 即时短提示（复用唯一 toast，重复调用只更新文案，不堆叠）。 */
   showTransientHint: (message: string) => void
@@ -470,6 +471,7 @@ export function createDocumentUtilities(sources: DocumentUtilitiesSources): Docu
     setAllCodeFolded: folded => host.setAllCodeFolded(folded),
     // Phase 7R.3.11.8B.7.1 — latest PUBLISHED diagnostic snapshot (read-only,
     // consumed by the control-surface invariant).
+    snapshotFor: (key, markdown, refresh) => host.diagnostics.snapshotFor(key, markdown, refresh),
     getSnapshot: () => host.getSnapshot(),
     showTransientHint: (message: string) => host.showTransientHint(message),
     requestDiagnosticsRefresh: (reason: string) => host.requestDiagnosticsRecompute(reason),

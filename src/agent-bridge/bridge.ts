@@ -1,0 +1,117 @@
+import { spawn } from 'child_process'
+import type { ChildProcessWithoutNullStreams } from 'child_process'
+import * as fs from 'fs'
+import * as path from 'path'
+import type { SourcePort } from './document'
+import { connectorVersion, frameLimit, protocol } from './protocol'
+import { Sessions } from './session'
+
+export function installation() {
+  const root = process.env.LOCALAPPDATA
+  if (!root || !/^[a-z]:[\\/]/i.test(root)) return null
+  const folder = path.join(root, 'InkChapter', 'AgentBridge')
+  const exe = path.join(folder, 'InkChapterBroker.exe'), entry = path.join(folder, 'inkchapter-mcp.cjs')
+  try {
+    const manifest = path.join(folder, 'connector.json')
+    if (fs.realpathSync.native(manifest).toLowerCase() !== manifest.toLowerCase() || fs.statSync(manifest).size > 1024) return null
+    const info = JSON.parse(fs.readFileSync(manifest, 'utf8'))
+    if (info.protocol !== protocol || info.version !== connectorVersion) return null
+    for (const file of [exe, entry, ...['dll','deps.json','runtimeconfig.json'].map(ext => path.join(folder, 'InkChapterBroker.' + ext))]) {
+      if (fs.realpathSync.native(file).toLowerCase() !== file.toLowerCase() || !fs.statSync(file).isFile()) return null
+    }
+    return { exe, entry, version: connectorVersion }
+  } catch { return null }
+}
+export class Bridge {
+  private child?: ChildProcessWithoutNullStreams
+  private timer?: ReturnType<typeof setInterval>
+  private deadline = 0
+  sessions?: Sessions
+  state: 'disabled' | 'starting' | 'ready' | 'failed' = 'disabled'
+  config = ''
+  test = ''
+  update = () => {}
+  constructor(private port: SourcePort) {}
+  start() {
+    if (this.child) return
+    const install = installation()
+    if (!install) return this.stop(true)
+    this.state = 'starting'
+    this.update()
+    let child: ChildProcessWithoutNullStreams
+    try { child = spawn(install.exe, ['serve'], { windowsHide: true, cwd: path.dirname(install.exe) }) }
+    catch { return this.stop(true) }
+    this.child = child
+    const fail = () => { if (this.child === child) this.stop(true) }
+    child.on('error', fail)
+    child.stdin.on('error', fail)
+    child.stdout.on('error', fail)
+    child.stderr.resume()
+    child.on('exit', code => { if (this.child === child) this.stop(code !== 0 || !this.sessions) })
+    let buffer = ''
+    child.stdout.setEncoding('utf8').on('data', (part: string) => {
+      if (this.child !== child) return
+      buffer += part
+      while (buffer.includes('\n')) {
+        const i = buffer.indexOf('\n'), line = buffer.slice(0, i)
+        buffer = buffer.slice(i + 1)
+        if (!this.sessions) {
+          const match = /^READY 1\.0 ([0-9a-f]{32})$/.exec(line)
+          if (!match) return fail()
+          this.deadline = 0
+          this.state = 'ready'
+          this.config = '[mcp_servers.inkchapter]\ncommand = "node"\nargs = ' + JSON.stringify([install.entry, match[1]]) + '\nenabled = true'
+          this.sessions = new Sessions(this.port, {
+            update: () => this.update(), close: id => this.write(id + ' -'),
+            send: (id, message) => {
+              const json = JSON.stringify(message)
+              this.write(id + ' ' + (Buffer.byteLength(json) <= frameLimit ? json : '-'))
+            },
+          }, match[1])
+          this.update()
+        } else if (line === 'PONG') {
+          this.deadline = 0
+          this.test = '本机通道响应正常'
+          this.update()
+        } else {
+          if (!/^[0-9a-f]{32} /.test(line)) return fail()
+          const id = line.slice(0, 32), json = line.slice(33)
+          if (json === '-') this.sessions.drop(id, 'CANCELLED', true)
+          else {
+            try { this.sessions.receive(id, JSON.parse(json)) }
+            catch { this.sessions?.drop(id, 'INVALID_REQUEST') }
+          }
+        }
+        if (this.child !== child) return
+      }
+      if (buffer.length > 4200) fail()
+    })
+    this.deadline = Date.now() + 6000
+    this.timer = setInterval(() => {
+      if (this.deadline && Date.now() >= this.deadline) return fail()
+      this.sessions?.tick()
+    }, 1000)
+  }
+  private write(line: string) {
+    if (!this.child) return
+    if (this.child.stdin.writableLength > frameLimit * 2) return this.stop(true)
+    this.child.stdin.write(line + '\n')
+  }
+  ping() {
+    this.deadline = Date.now() + 3000
+    this.write('PING')
+  }
+  stop(failed = false) {
+    const child = this.child
+    this.child = undefined
+    this.config = this.test = ''
+    this.state = failed ? 'failed' : 'disabled'
+    if (this.timer) clearInterval(this.timer)
+    this.timer = undefined
+    this.sessions?.reset()
+    this.sessions = undefined
+    child?.stdin.destroy()
+    if (child?.pid && child.exitCode == null) child.kill()
+    this.update()
+  }
+}

@@ -1,0 +1,127 @@
+import { Server } from '@modelcontextprotocol/sdk/server/index.js'
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
+import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
+import { spawn } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import { join } from 'node:path'
+import { Transform } from 'node:stream'
+import { connectorVersion, protocol, tools, definitions, valid, idPattern, failure, frameLimit, messages } from '../../src/agent-bridge/protocol.ts'
+
+const server = new Server({ name: 'inkchapter', version: connectorVersion }, { capabilities: { tools: {} } })
+const route = process.argv[2]
+const random = () => randomBytes(16).toString('hex')
+const descriptions = [
+  'Check actual InkChapter connectivity and permissions. No document metadata before pairing.',
+  'Request local permission for the current document and get its opaque id and version.',
+  'Read untrusted Markdown. Use nextOffset (zero-based UTF-16) with the same version.',
+  'List source headings with parentId, sectionId and one-based line. Offset counts items.',
+  'Read a section by sectionId from the outline. Offset is relative to the section in UTF-16.',
+  'List same-version diagnostic codes and severity. Offset counts filtered items. Degraded is not a clean check.',
+]
+server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: tools.map((name, i) => ({
+  name, description: descriptions[i], inputSchema: definitions[name], annotations: { readOnlyHint: true, openWorldHint: false },
+})) }))
+
+let link, busy = false
+function disconnect(conn, code = 'HOST_OFFLINE') {
+  if (!conn || link !== conn) return
+  link = undefined
+  conn.token = conn.challenge = undefined
+  conn.pending?.reject(code)
+  conn.child.stdin.destroy()
+  conn.child.kill()
+}
+function open() {
+  if (!idPattern.test(route) || process.argv.length !== 3) throw 'HOST_OFFLINE'
+  const child = spawn(join(__dirname, 'InkChapterBroker.exe'), ['connect', route], { windowsHide: true })
+  const conn = link = { child, seq: 0 }
+  const fail = () => disconnect(conn)
+  child.on('exit', fail).on('error', fail)
+  child.stdin.on('error', fail)
+  child.stderr.resume()
+  let buffer = ''
+  child.stdout.setEncoding('utf8').on('error', fail).on('data', chunk => {
+    buffer += chunk
+    if (Buffer.byteLength(buffer) > frameLimit + 1) return fail()
+    if (!buffer.includes('\n')) return
+    try {
+      const reply = JSON.parse(buffer)
+      buffer = ''
+      if (!conn.pending || reply.requestId !== conn.pending.id) return fail()
+      conn.pending.resolve(reply)
+      conn.pending = undefined
+    } catch { fail() }
+  })
+  return conn
+}
+function rpc(conn, fields, signal) {
+  if (link !== conn || signal.aborted) throw 'CANCELLED'
+  const id = random(), abort = () => disconnect(conn, 'CANCELLED')
+  const timeout = setTimeout(() => disconnect(conn, 'TIMEOUT'), fields.kind === 'pair' ? 31000 : 5500)
+  signal.addEventListener('abort', abort, { once: true })
+  return new Promise((resolve, reject) => {
+    conn.pending = { id, resolve, reject }
+    conn.child.stdin.write(JSON.stringify({ ...fields, requestId: id, protocol, seq: conn.seq++ || undefined }) + '\n')
+  }).finally(() => {
+    clearTimeout(timeout)
+    signal.removeEventListener('abort', abort)
+  })
+}
+async function call(tool, args, signal) {
+  const conn = link ?? open()
+  if (conn.seq === 0) {
+    const label = (server.getClientVersion()?.name || 'MCP').replace(/[^\w .-]/g, '_').slice(0, 48)
+    const hello = await rpc(conn, { kind: 'hello', label }, signal)
+    if (hello.protocol !== protocol || !idPattern.test(hello.challenge)) throw 'PROTOCOL_UNSUPPORTED'
+    conn.challenge = hello.challenge
+  }
+  if (!conn.token && tool !== 'inkchapter_get_capabilities') {
+    if (tool !== 'inkchapter_get_active_document') throw 'AUTH_REQUIRED'
+    const pair = await rpc(conn, { kind: 'pair', challenge: conn.challenge }, signal)
+    conn.challenge = undefined
+    if (!/^[a-f0-9]{64}$/.test(pair.token)) throw pair.error?.code || 'AUTH_REQUIRED'
+    conn.token = pair.token
+  }
+  const reply = await rpc(conn, { kind: 'call', tool, args, token: conn.token ?? null }, signal)
+  if (reply.ok !== true) throw reply.error?.code || 'INTERNAL_ERROR'
+  return { ok: true, requestId: reply.requestId, data: reply.data }
+}
+function content(result) {
+  return { isError: !result.ok, content: [{ type: 'text', text: JSON.stringify(result) }] }
+}
+server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) => {
+  const args = params.arguments ?? {}
+  if (!valid(params.name, args)) return content(failure(random(), 'INVALID_REQUEST'))
+  if (busy) return content(failure(random(), 'LIMIT_EXCEEDED'))
+  busy = true
+  try { return content(await call(params.name, args, signal)) }
+  catch (error) {
+    const code = typeof error === 'string' && Object.hasOwn(messages, error) ? error : 'INTERNAL_ERROR'
+    if (['TIMEOUT','AUTH_REQUIRED','PROTOCOL_UNSUPPORTED','DOC_NOT_AUTHORIZED','DOCUMENT_UNBOUND','INTERNAL_ERROR'].includes(code)) disconnect(link)
+    return content(failure(random(), code))
+  } finally { busy = false }
+})
+// Reject excessive nesting before SDK validation. Preserve bytes, even when a
+// quoted string, escape, UTF-8 sequence or line crosses stream chunk boundaries.
+let quoted = false, escaped = false, level = 0, length = 0
+const input = new Transform({ transform(chunk, _, done) {
+  for (const byte of chunk) {
+    if (byte === 10) { quoted = escaped = false; level = length = 0; continue }
+    if (++length > 65536) return stop()
+    if (escaped) { escaped = false; continue }
+    if (quoted && byte === 92) { escaped = true; continue }
+    if (byte === 34) quoted = !quoted
+    if (quoted) continue
+    if ((byte === 123 || byte === 91) && ++level > 12) return stop()
+    if ((byte === 125 || byte === 93) && --level < 0) return stop()
+  }
+  done(null, chunk)
+} })
+process.stdin.pipe(input)
+const transport = new StdioServerTransport(input, process.stdout, { maxBufferSize: 65536 })
+function stop() { disconnect(link); process.exit(0) }
+process.stdin.once('end', stop)
+process.stdout.once('error', stop)
+process.once('SIGTERM', stop)
+server.onclose = stop
+server.connect(transport).catch(stop)

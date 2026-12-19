@@ -1,0 +1,134 @@
+using System.Collections.Concurrent;
+using System.IO.Pipes;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading.Channels;
+
+internal static class Program
+{
+    static readonly ConcurrentDictionary<string, Channel<string>> Clients = new();
+    static readonly UTF8Encoding Utf8 = new(false, true);
+    static readonly SemaphoreSlim Output = new(1);
+    static readonly Stream Host = Console.OpenStandardOutput();
+    static long last = Environment.TickCount64;
+
+    static async Task Publish(string data)
+    {
+        await Output.WaitAsync();
+        try { await Host.WriteAsync(Utf8.GetBytes(data + "\n")); }
+        finally { Output.Release(); }
+    }
+
+    // Bound before decoding; partial reads and multiple frames can share a buffer.
+    static async IAsyncEnumerable<string> Frames(Stream input, int limit)
+    {
+        var buffer = new byte[limit + 1];
+        int count = 0;
+        while (true)
+        {
+            int n = await input.ReadAsync(buffer.AsMemory(count));
+            if (n == 0) yield break;
+            int start = 0;
+            for (int i = count; i < count + n; i++)
+            {
+                if (buffer[i] != 10) continue;
+                if (i == start) throw new IOException();
+                yield return Utf8.GetString(buffer, start, i - start);
+                start = i + 1;
+            }
+            count += n - start;
+            if (count > limit) throw new IOException();
+            Buffer.BlockCopy(buffer, start, buffer, 0, count);
+        }
+    }
+
+    static async Task Receive(Stream pipe, string id)
+    {
+        long tick = 0;
+        int count = 0;
+        await using var frames = Frames(pipe, 4096).GetAsyncEnumerator();
+        // A silent client or a partial first frame must not occupy a slot forever.
+        while (await frames.MoveNextAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(count == 0 ? 6 : 910)))
+        {
+            var frame = frames.Current;
+            if (Environment.TickCount64 - tick >= 1000) { tick = Environment.TickCount64; count = 0; }
+            if (++count > 16 || frame.Contains('\r') || frame.StartsWith('-')) return;
+            await Publish(id + " " + frame);
+        }
+    }
+
+    static async Task Send(Stream pipe, ChannelReader<string> reader)
+    {
+        await foreach (var frame in reader.ReadAllAsync())
+        {
+            if (frame == "-") return;
+            await pipe.WriteAsync(Utf8.GetBytes(frame + "\n")).AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+        }
+    }
+
+    static async Task Serve(NamedPipeServerStream pipe)
+    {
+        using (pipe)
+        {
+            if (Clients.Count >= 8) return;
+            var id = Guid.NewGuid().ToString("N");
+            var queue = Clients[id] = Channel.CreateBounded<string>(4);
+            try { await await Task.WhenAny(Receive(pipe, id), Send(pipe, queue.Reader)); }
+            catch (Exception) { /* disconnect only this client */ }
+            finally
+            {
+                Interlocked.Exchange(ref last, Environment.TickCount64);
+                Clients.TryRemove(id, out _);
+                queue.Writer.TryComplete();
+                await Publish(id + " -");
+            }
+        }
+    }
+
+    static async Task Accept(string route)
+    {
+        var listener = LocalPipe.Listen(route, true);
+        await Publish("READY 1.0 " + route);
+        while (true)
+        {
+            await listener.WaitForConnectionAsync();
+            var connected = listener;
+            listener = LocalPipe.Listen(route, false);
+            _ = Serve(connected);
+        }
+    }
+
+    static async Task Route()
+    {
+        await foreach (var line in Frames(Console.OpenStandardInput(), 65536 + 33))
+        {
+            if (line == "PING") { await Publish("PONG"); continue; }
+            if (line.Length < 34 || line[32] != ' ') return;
+            if (Clients.TryGetValue(line[..32], out var channel) && !channel.Writer.TryWrite(line[33..]))
+                channel.Writer.TryComplete();
+        }
+    }
+
+    static async Task Idle()
+    {
+        while (true)
+        {
+            await Task.Delay(1000);
+            if (Clients.IsEmpty && Environment.TickCount64 - Interlocked.Read(ref last) > 300000) return;
+        }
+    }
+
+    static async Task<int> Main(string[] args)
+    {
+        try
+        {
+            if (args is ["connect", var route] && Regex.IsMatch(route, @"\A[a-f0-9]{32}\z"))
+                await LocalPipe.Connect(route);
+            else if (args is ["serve"])
+                await await Task.WhenAny(Accept(Guid.NewGuid().ToString("N")), Route(), Idle());
+            else return 2;
+            return 0;
+        }
+        catch (Exception) { return 1; }
+    }
+}

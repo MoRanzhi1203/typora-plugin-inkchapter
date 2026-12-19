@@ -403,5 +403,25 @@
       "src/heading-numbering/caption-code-targets.ts",
       "src/heading-numbering/caption-code.scss"
     ]
+  },
+  {
+    "id": "agent-bridge",
+    "name": "Agent 联通",
+    "version": "1.0.0",
+    "core": "1",
+    "required": { "source-safety": "1.0.0" },
+    "optional": ["check"],
+    "provides": [],
+    "host": ["workspace", "editor"],
+    "activation": "open",
+    "settings": [],
+    "resources": [
+      "src/modules/agent-bridge-entry.ts",
+      "src/agent-bridge/protocol.ts",
+      "src/agent-bridge/document.ts",
+      "src/agent-bridge/session.ts",
+      "src/agent-bridge/bridge.ts",
+      "src/agent-bridge/page.ts"
+    ]
   }
 ]

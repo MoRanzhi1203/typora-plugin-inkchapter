@@ -1,0 +1,125 @@
+import { randomBytes } from 'crypto'
+import { parseMarkdownHeadings } from '../heading-numbering/heading-number-persistence'
+import type { SourceLease } from '../infrastructure/document-source-transaction'
+import type { DocumentDiagnosticsSnapshot } from '../document-utilities/diagnostics-types'
+import { protocol, tools } from './protocol'
+import type { Args, Code, Tool } from './protocol'
+
+export const opaque = () => randomBytes(16).toString('hex')
+export interface SourcePort {
+  read(): SourceLease
+  checking(): boolean
+  checked(markdown: string, refresh?: boolean): DocumentDiagnosticsSnapshot | null
+}
+export function sameDocument(a: SourceLease, b: SourceLease) {
+  return a.key === b.key && a.renderer === b.renderer && a.generation === b.generation && a.editor === b.editor && a.root === b.root
+}
+export class Refusal extends Error {
+  constructor(readonly code: Code) { super(code) }
+}
+const fail = (code: Code): never => { throw new Refusal(code) }
+export const display = (lease: SourceLease) => lease.key.split(/[\\/]/).pop()!.replace(/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/g, '')
+const splitPair = (s: string, i: number) => /[\uD800-\uDBFF]/.test(s.charAt(i - 1)) && /[\uDC00-\uDFFF]/.test(s.charAt(i))
+// Budget for JSON escapes and the enclosing MCP text content, not string length.
+function fragment(source: string, start: number) {
+  if (start > source.length || splitPair(source, start)) return fail('INVALID_REQUEST')
+  let end = Math.min(source.length, start + 48000)
+  while (Buffer.byteLength(JSON.stringify(JSON.stringify(source.slice(start, end)))) > 60000) end = start + Math.floor((end - start) / 2)
+  if (splitPair(source, end)) end--
+  return { markdown: source.slice(start, end), offset: start, nextOffset: end < source.length ? end : null, truncated: end < source.length }
+}
+function page<T>(items: T[], start: number) {
+  if (start > items.length) return fail('INVALID_REQUEST')
+  let size = 0, end = start
+  while (end < items.length && end - start < 100) {
+    size += Buffer.byteLength(JSON.stringify(JSON.stringify(items[end]))) + 1
+    if (size > 59000) break
+    end++
+  }
+  if (end === start && start < items.length) return fail('LIMIT_EXCEEDED')
+  return { items: items.slice(start, end), nextOffset: end < items.length ? end : null }
+}
+function outline(source: string) {
+  // Bound synchronous work in the renderer. Text paging remains available above this limit.
+  if (source.length > 512 * 1024) return fail('LIMIT_EXCEEDED')
+  const stack: { level: number; sectionId: string }[] = []
+  const lines = [0]
+  for (const eol of source.matchAll(/\r\n|\r|\n/g)) lines.push(eol.index! + eol[0].length)
+  return parseMarkdownHeadings(source).headings.map(({ level, text, line }) => {
+    while (stack.length && stack[stack.length - 1].level >= level) stack.pop()
+    const parentId = stack[stack.length - 1]?.sectionId ?? null
+    const node = { sectionId: opaque(), level, title: text, line, start: lines[line - 1], parentId }
+    stack.push(node)
+    return node
+  })
+}
+export function capabilities(paired: boolean, inspect = false, check = false) {
+  const unavailable: Record<string, Code> = {}
+  const available = tools.filter(name => {
+    if (name === 'inkchapter_get_capabilities') return true
+    const semantic = name === 'inkchapter_get_diagnostics' || name === 'inkchapter_get_outline' || name === 'inkchapter_read_section'
+    if (!paired) unavailable[name] = 'AUTH_REQUIRED'
+    else if (semantic && !inspect) unavailable[name] = 'PERMISSION_DENIED'
+    else if (name === 'inkchapter_get_diagnostics' && !check) unavailable[name] = 'CAPABILITY_UNAVAILABLE'
+    return !unavailable[name]
+  })
+  if (paired) {
+    unavailable.inkchapter_get_numbering_state = 'CAPABILITY_UNAVAILABLE'
+    unavailable.inkchapter_get_document_resources = 'CAPABILITY_UNAVAILABLE'
+  }
+  return { protocol, paired, available, unavailable }
+}
+
+/** Tokens refer to a retained, exact lease, never a client-supplied hash. */
+export class DocumentGrant {
+  readonly docId = opaque()
+  private version = opaque()
+  private nodes?: ReturnType<typeof outline>
+  private diagnostics?: DocumentDiagnosticsSnapshot
+  constructor(private port: SourcePort, private lease: SourceLease, readonly hostInstanceId: string, readonly inspect: boolean) {}
+  get name() { return display(this.lease) }
+  current(live = this.port.read()) {
+    if (!sameDocument(live, this.lease)) return fail('DOC_NOT_AUTHORIZED')
+    return live
+  }
+  call(tool: Tool, args: Args) {
+    const live = this.current()
+    if (tool === 'inkchapter_get_capabilities') return capabilities(true, this.inspect, this.port.checking())
+    const changed = this.lease.revision !== live.revision || this.lease.markdown !== live.markdown
+    if (tool === 'inkchapter_get_active_document') {
+      if (changed || (this.diagnostics && this.port.checked(live.markdown) !== this.diagnostics)) {
+        this.lease = live
+        this.version = opaque()
+        this.nodes = this.diagnostics = undefined
+      }
+      const checked = this.inspect && this.port.checked(live.markdown)
+      return { id: this.docId, displayName: display(live), hostInstanceId: this.hostInstanceId, version: this.version,
+        dirty: null, sourceState: checked && checked.structuralVerified === true ? 'verified' : 'degraded' }
+    }
+    if (args.docId !== this.docId) return fail('DOC_NOT_AUTHORIZED')
+    if (changed || args.version !== this.version) return fail('STALE_SOURCE')
+    const version = this.version, markdown = live.markdown
+    const start = args.offset ?? 0
+    if (tool === 'inkchapter_read_document') return { version, ...fragment(markdown, start) }
+    if (!this.inspect) return fail('PERMISSION_DENIED')
+    if (tool === 'inkchapter_read_section') {
+      const nodes = this.nodes ?? []
+      const i = nodes.findIndex(h => h.sectionId === args.sectionId)
+      if (i < 0) return fail('INVALID_REQUEST')
+      const first = nodes[i], end = nodes.slice(i + 1).find(h => h.level <= first.level)?.start ?? markdown.length
+      return { version, start: first.start, end, ...fragment(markdown.slice(first.start, end), start) }
+    }
+    if (tool === 'inkchapter_get_outline') return { version, ...page(this.nodes ??= outline(markdown), start) }
+    if (!this.port.checking()) return fail('CAPABILITY_UNAVAILABLE')
+    const snap = this.port.checked(markdown, !this.diagnostics)
+    const after = this.current()
+    if (after.markdown !== markdown || after.revision !== live.revision) return fail('STALE_SOURCE')
+    if (!snap || (this.diagnostics && snap !== this.diagnostics)) return fail('STALE_DIAGNOSTICS')
+    this.diagnostics = snap
+    const items = snap.diagnostics.filter(d => !args.severity || d.severity === args.severity).map(d => ({
+      severity: d.severity, code: /^[A-Z0-9_]{1,100}$/.test(d.code) ? d.code : 'DOCUMENT_CHECK',
+      category: d.category,
+    }))
+    return { version, status: snap.structuralVerified === true ? 'verified' : 'degraded', total: items.length, ...page(items, start) }
+  }
+}

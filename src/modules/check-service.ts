@@ -10,6 +10,7 @@ export interface RepairActions {
 
 /** Public read-only snapshot and optional panel integration. No edit port here. */
 export interface DocumentCheck {
+  snapshotFor?(markdown: string, refresh?: boolean): DocumentDiagnosticsSnapshot | null
   snapshot(): DocumentDiagnosticsSnapshot | null
   register(id: string, rule: DiagnosticRule): () => void
   attach(actions: RepairActions): () => void

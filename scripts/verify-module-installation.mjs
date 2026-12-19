@@ -57,6 +57,12 @@ assert.ok(edit.inputs.includes('src/document-utilities/image-toolbar.scss'))
 assert.ok(edit.inputs.includes('src/modules/image-selection.ts'))
 assert.ok(!edit.inputs.some(f => /library-entry|image-library|object-number-persistence|image-conversion|image-upload|export|src\/main/.test(f)))
 assert.deepEqual(edit.inputs.filter(f => f.startsWith('src/heading-numbering/')), ['src/heading-numbering/caption-line.ts'])
+const agent = await buildSelection(['agent-bridge'])
+assert.deepEqual(agent.ids, ['source-safety', 'agent-bridge'])
+assert.ok(!agent.inputs.some(f => /check-entry|repair-entry|document-diagnostics-authority|modelcontextprotocol|inkchapter-mcp/.test(f)))
+for (const selection of [core, nav, heading]) {
+  assert.ok(!selection.inputs.some(f => /agent-bridge|modelcontextprotocol|inkchapter-mcp/.test(f)))
+}
 const check = await buildSelection(['check'])
 assert.deepEqual(check.ids, ['check'])
 assert.ok(check.inputs.includes('src/document-utilities/document-diagnostics-authority.ts'))
