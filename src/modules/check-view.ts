@@ -82,14 +82,12 @@ export class CheckView {
     }
     append()
   }
-  private locate(item: DocumentDiagnostic, frame: DocumentDiagnosticsSnapshot) {
-    this.locator.clearHighlight()
-    if (this.snapshot() !== frame) { this.recheck(); this.message('正文已更新，请重新选择。'); return }
+  resolveCheckedLocation(item: DocumentDiagnostic, frame: DocumentDiagnosticsSnapshot, targetIndex: number) {
     const area = resolveBusinessContentRoot()
     if (!area) return
     const targets = (kind: string) => Array.from(area.querySelectorAll<HTMLElement>(
       kind === 'figure' ? 'img' : kind === 'table' ? 'table' : kind === 'code' ? 'pre.md-fences' : kind === 'formula' ? '.md-math-block' : 'a[href]'))
-    const hit = resolveDiagnosticLocation(item, item.location, {
+    return resolveDiagnosticLocation(item, item.location, {
       documentKey: frame.documentKey, getRoot: resolveBusinessContentRoot, getSourceRevision: () => frame.sourceRevision,
       resolveHeadingIdentity: id => this.headings.get(id) ?? null,
       resolveSourceLine: line => area.querySelector('[data-line="' + line + '"]'),
@@ -98,9 +96,17 @@ export class CheckView {
         const i = targets(kind).indexOf(el)
         return i < 0 ? null : 'block:' + kind + ':' + i
       },
-    })
+    },targetIndex)
+  }
+  get diagnosticLocator() { return this.locator }
+  private locate(item: DocumentDiagnostic, frame: DocumentDiagnosticsSnapshot) {
+    this.locator.clearHighlight()
+    if (this.snapshot() !== frame) { this.recheck(); this.message('正文已更新，请重新选择。'); return }
+    const area = resolveBusinessContentRoot()
+    if (!area) return
+    const hit = this.resolveCheckedLocation(item,frame,0)
     this.message('')
-    if (hit.decision === 'RESOLVED') {
+    if (hit?.decision === 'RESOLVED') {
       if (hit.scrollAction) {
         const container = resolveEditorScrollContainer()
         if (container) { container.scrollTop = hit.scrollAction === 'GO_TOP' ? 0 : container.scrollHeight; return }

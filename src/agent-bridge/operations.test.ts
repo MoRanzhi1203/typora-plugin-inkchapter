@@ -12,6 +12,9 @@ import { imageEditAction } from '../modules/image-actions'
 import { CaptionDomAdapter } from '../heading-numbering/caption-dom-adapter'
 import { loadCaptionStore } from '../heading-numbering/caption-store'
 import type { CaptionRecord } from '../heading-numbering/caption-system'
+import { diagnosticLocate } from '../modules/diagnostic-actions'
+import { DocumentDiagnosticLocator } from '../document-utilities/document-diagnostic-locator'
+import { resolveDiagnosticLocation } from '../document-utilities/document-diagnostic-location'
 import { captionActions } from '../modules/numbering-actions'
 import { ObjectNumberPersistenceService } from '../heading-numbering/object-number-persistence-service'
 import { defaultObjectNumberingSettings } from '../heading-numbering/object-numbering-settings'
@@ -454,6 +457,55 @@ it('keeps configuration read independent, scopes changes to one approved handoff
     expect(c.call('change_settings',batch).error.code).toBe('STALE_PLAN')
     expect(c.write).not.toHaveBeenCalled()
   }
+})
+
+it('locates only verified diagnostic handles, with exact multi-target indices and viewport readback', async () => {
+  const { JSDOM } = require('jsdom')
+  const dom = new JSDOM('<main><div id="write"><h2>target</h2></div></main>'), doc: Document = dom.window.document
+  const container = doc.querySelector('main')!, heading = doc.querySelector('h2')!, scroll = vi.fn()
+  const rect = { width:100,height:40,left:0,right:100,top:0,bottom:40 } as DOMRect
+  const locator = new DocumentDiagnosticLocator({ getContainer:() => container })
+  try {
+    for (const [k,v] of Object.entries({ document:doc,HTMLElement:dom.window.HTMLElement,innerHeight:200,innerWidth:300 })) vi.stubGlobal(k,v)
+    container.getBoundingClientRect = heading.getBoundingClientRect = () => rect
+    Object.defineProperties(container,{ clientHeight:{ value:100 },scrollHeight:{ value:500 } })
+    heading.getClientRects = () => [rect] as unknown as DOMRectList
+    heading.scrollIntoView = scroll
+    const actions = new CapabilityRegistry(), c = client('operate',{ actions },false,true)
+    let snapshot = { documentKey:c.live.key,structuralVerified:true,revision:1,diagnostics:[{ id:'private',documentKey:c.live.key,
+      code:'HEADING_GAP',severity:'warning',category:'heading',location:{ kind:'multi-target',targets:[{ kind:'document-end' },
+        { kind:'canonical-node',stableIdentity:'private' }] } }] } as unknown as DocumentDiagnosticsSnapshot
+    c.port.checked = () => snapshot; c.port.checking = () => true
+    const action = diagnosticLocate(() => true,() => ({ snapshot,locator,resolve:(item,index) => resolveDiagnosticLocation(item,item.location,{
+      documentKey:c.live.key,getRoot:() => doc.getElementById('write'),resolveHeadingIdentity:k => k === 'private' ? heading : null,
+      resolveSourceLine:() => null,resolveBlockIdentity:() => null },index) }))
+    actions.bind({ id:'check',version:'1',required:{} },[action],new AbortController().signal)
+    const [row] = c.call('get_diagnostics',c.ref).data.items
+    expect(row.targetCount).toBe(2); expect(JSON.stringify(row)).not.toContain('private')
+    expect(await c.sessions.handoff(c.id)).toBe(true)
+    let ownerEpoch = c.call('get_edit_state').data.ownerEpoch
+    const renew = async () => {
+      expect(await c.sessions.handoff(c.id)).toBe(true)
+      ownerEpoch = c.call('get_edit_state').data.ownerEpoch
+    }
+    const run = (targetIndex:number, diagnosticId = row.diagnosticId) => c.call('invoke_action',{ ...c.ref,ownerEpoch,
+      generation:actions.generation,schemaVersion:1,capabilityId:'diagnostic.locate',input:{ diagnosticId,targetIndex } })
+    expect(run(0,opaque()).error.code).toBe('INVALID_REQUEST')
+    expect(run(0).error.code).toBe('EDIT_OWNERSHIP_REQUIRED')
+    await renew()
+    expect(run(2).error.code).toBe('INVALID_REQUEST')
+    await renew()
+    expect(run(0).data.result).toEqual({ targetIndex:0,target:'bottom',visible:true })
+    expect(container.scrollTop).toBe(400)
+    expect(run(1).data).toMatchObject({ status:'VIEW_VERIFIED',result:{ targetIndex:1,target:'element',visible:true } })
+    expect(scroll).toHaveBeenCalledWith({ block:'center',behavior:'instant' })
+    heading.getBoundingClientRect = () => ({ ...rect,top:500,bottom:540 }) as DOMRect
+    expect(run(1).error.code).toBe('READBACK_FAILED')
+    await renew()
+    snapshot = { ...snapshot,revision:2 }
+    expect(run(1).error.code).toBe('STALE_DIAGNOSTICS')
+    expect(scroll).toHaveBeenCalledTimes(2); expect(c.write).not.toHaveBeenCalled()
+  } finally { locator.clearHighlight(); vi.unstubAllGlobals(); dom.window.close() }
 })
 
 it('controls the view only under its own scope, active handoff and a clear input probe', async () => {

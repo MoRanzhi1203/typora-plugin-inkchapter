@@ -27373,62 +27373,15 @@ export class DocumentUtilityOverlayHost {
     }
   }
 
-  /** Executes one locate transaction. Sync failures unlock immediately; async
-   *  scroll-settle completion unlocks inside the settle callback. */
-  private runLocateTransaction(
-    tx: NonNullable<DocumentUtilityOverlayHost['activeLocateTx']>,
-    diagnosticId: string,
-    targetIndexOverride?: number,
-  ): void {
-    const snapshot = this.diagnostics.getSnapshot()
-    let diag = snapshot?.diagnostics.find(d => d.id === diagnosticId) ?? null
-    let refreshed = false
-    if (!diag) {
-      this.diagnostics.recompute('LOCATE_BOUNDED_REFRESH')
-      refreshed = true
-      diag = this.diagnostics.getSnapshot()?.diagnostics.find(d => d.id === diagnosticId) ?? null
-      if (!diag) {
-        this.emitLocateAudit(diagnosticId, null, 'NOT_FOUND', 'DIAGNOSTIC_GONE_AFTER_BOUNDED_REFRESH', 0, null)
-        this.finishLocateTransaction(tx, false, 'DIAGNOSTIC_GONE')
-        return
-      }
-    }
-    const currentKey = this.opts.ctx.authority.getDocumentKey()
-    if (diag.documentKey && currentKey && diag.documentKey !== currentKey) {
-      if (!refreshed) {
-        this.diagnostics.recompute('LOCATE_BOUNDED_REFRESH')
-        diag = this.diagnostics.getSnapshot()?.diagnostics.find(d => d.id === diagnosticId) ?? null
-      }
-      if (!diag || (diag.documentKey && currentKey && diag.documentKey !== currentKey)) {
-        this.emitLocateAudit(diagnosticId, diag, 'WRONG_DOCUMENT', 'DIAGNOSTIC_BELONGS_TO_ANOTHER_DOCUMENT', 0, null)
-        this.finishLocateTransaction(tx, false, 'WRONG_DOCUMENT')
-        return
-      }
-    }
+  /** Resolve the verified snapshot without cycling the drawer or advancing its cursor. */
+  resolveCheckedLocation(diag: DocumentDiagnostic, targetIndex: number) {
+    const key = this.opts.ctx.authority.getDocumentKey()
+    if (!key || this.activeLocateTx) return
+    return resolveDiagnosticLocation(diag,diag.location,this.locationContext(key,diag),targetIndex)
+  }
 
-    // Phase 7R.3.11.8B.7.7 — READ the committed target index; the cursor is
-    // advanced ONLY on successful completion (real scroll settle + highlight).
-    let targetIndex = 0
-    const targetCount = diag.location?.kind === 'multi-target' && diag.location.targets.length > 0
-      ? diag.location.targets.length
-      : 1
-    if (diag.location?.kind === 'multi-target' && targetCount > 0) {
-      // V5.14-R1 §5/§33 — a Drawer occurrence row locates ITS OWN target; only a
-      // row-less (legacy) call falls back to the cycling cursor.
-      targetIndex = targetIndexOverride != null && Number.isFinite(targetIndexOverride)
-        ? Math.max(0, Math.min(targetCount - 1, Math.floor(targetIndexOverride)))
-        : (this.multiTargetCursor.get(diagnosticId) ?? 0) % targetCount
-    }
-    tx.targetIndex = targetIndex
-    tx.targetCount = targetCount
-    this.lastLocateTargetCounts.set(diagnosticId, targetCount)
-    // Target Group V1 §13 — the ONE group locate member index (must stay 0 = the
-    // scroll anchor). Recorded so a divergence from the state owner is provable.
-    if (this.isTargetGroupDiagnostic(diagnosticId)) {
-      this.lastTargetGroupLocateMemberIndex = targetIndex
-    }
-
-    const resolveCtx: DiagnosticLocationResolveContext = {
+  private locationContext(currentKey: string | null, diag: DocumentDiagnostic): DiagnosticLocationResolveContext {
+    return {
       documentKey: currentKey,
       getRoot: () => resolveBusinessContentRoot(),
       // V1 §21 — the CURRENT source generation for the stale-revision guard.
@@ -27488,6 +27441,64 @@ export class DocumentUtilityOverlayHost {
         return element != null ? { element, strategy: 'CANONICAL_GAP_BOUNDARY' } : null
       },
     }
+  }
+
+  /** Executes one locate transaction. Sync failures unlock immediately; async
+   *  scroll-settle completion unlocks inside the settle callback. */
+  private runLocateTransaction(
+    tx: NonNullable<DocumentUtilityOverlayHost['activeLocateTx']>,
+    diagnosticId: string,
+    targetIndexOverride?: number,
+  ): void {
+    const snapshot = this.diagnostics.getSnapshot()
+    let diag = snapshot?.diagnostics.find(d => d.id === diagnosticId) ?? null
+    let refreshed = false
+    if (!diag) {
+      this.diagnostics.recompute('LOCATE_BOUNDED_REFRESH')
+      refreshed = true
+      diag = this.diagnostics.getSnapshot()?.diagnostics.find(d => d.id === diagnosticId) ?? null
+      if (!diag) {
+        this.emitLocateAudit(diagnosticId, null, 'NOT_FOUND', 'DIAGNOSTIC_GONE_AFTER_BOUNDED_REFRESH', 0, null)
+        this.finishLocateTransaction(tx, false, 'DIAGNOSTIC_GONE')
+        return
+      }
+    }
+    const currentKey = this.opts.ctx.authority.getDocumentKey()
+    if (diag.documentKey && currentKey && diag.documentKey !== currentKey) {
+      if (!refreshed) {
+        this.diagnostics.recompute('LOCATE_BOUNDED_REFRESH')
+        diag = this.diagnostics.getSnapshot()?.diagnostics.find(d => d.id === diagnosticId) ?? null
+      }
+      if (!diag || (diag.documentKey && currentKey && diag.documentKey !== currentKey)) {
+        this.emitLocateAudit(diagnosticId, diag, 'WRONG_DOCUMENT', 'DIAGNOSTIC_BELONGS_TO_ANOTHER_DOCUMENT', 0, null)
+        this.finishLocateTransaction(tx, false, 'WRONG_DOCUMENT')
+        return
+      }
+    }
+
+    // Phase 7R.3.11.8B.7.7 — READ the committed target index; the cursor is
+    // advanced ONLY on successful completion (real scroll settle + highlight).
+    let targetIndex = 0
+    const targetCount = diag.location?.kind === 'multi-target' && diag.location.targets.length > 0
+      ? diag.location.targets.length
+      : 1
+    if (diag.location?.kind === 'multi-target' && targetCount > 0) {
+      // V5.14-R1 §5/§33 — a Drawer occurrence row locates ITS OWN target; only a
+      // row-less (legacy) call falls back to the cycling cursor.
+      targetIndex = targetIndexOverride != null && Number.isFinite(targetIndexOverride)
+        ? Math.max(0, Math.min(targetCount - 1, Math.floor(targetIndexOverride)))
+        : (this.multiTargetCursor.get(diagnosticId) ?? 0) % targetCount
+    }
+    tx.targetIndex = targetIndex
+    tx.targetCount = targetCount
+    this.lastLocateTargetCounts.set(diagnosticId, targetCount)
+    // Target Group V1 §13 — the ONE group locate member index (must stay 0 = the
+    // scroll anchor). Recorded so a divergence from the state owner is provable.
+    if (this.isTargetGroupDiagnostic(diagnosticId)) {
+      this.lastTargetGroupLocateMemberIndex = targetIndex
+    }
+
+    const resolveCtx = this.locationContext(currentKey,diag)
     let result = resolveDiagnosticLocation(diag, diag.location, resolveCtx, targetIndex)
 
     if (result.decision === 'RESOLVED') {

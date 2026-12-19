@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.23.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.24.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -188,6 +188,8 @@ get_workflow_status 的 artifacts 每页至多 32 个文件，按 nextOffset 续
 正文及检查可调用 code.copy，输入零基渲染顺序 index，输出与工具栏复制相同的源码和折叠事实。每页至多 4096 个 UTF-16 单元，续页原样传 block 并用 next 作 offset。节点重建、顺序或文本变化须丢弃原定位。此适配不改剪贴板。折叠模块 1.1.0 中，code.copy 和 code.fold.block 使用 schemaVersion 2，新增 hiddenLines，按逻辑行数计算，展开时为 0。旧版本请求需重新发现；code.fold.state 和 code.fold.set 保持版本 1。
 
 视图控制需要本地额外勾选 viewControl、连续模式、当前交接和明确的原生输入状态。invoke_action 顶层携带 ownerEpoch；code.fold.set 输入 folded，code.fold.block 输入 index、block、folded。VIEW_VERIFIED 表示已读回视图，目标是否达到以实际折叠数或 matched 为准。短代码和受光标保护的代码可以保持展开。服务端另核对文档版本与磁盘基线，活动派发不可转用这项授权。
+
+[诊断定位](../../src/modules/diagnostic-actions.ts)由 check 模块提供。对 get_diagnostics 的 verified 结果，targetCount 表示可请求的目标数，0 表示无定位入口。invoke_action 使用 diagnostic.locate、schemaVersion 1、顶层 ownerEpoch 和 input={diagnosticId,targetIndex}，从零计数；多目标不循环，分组只定位到共同锚点。引用仅在签发会话与同一诊断快照有效。复用宿主目标解析，拒绝越界、快照变化及目标失效。仅在回读元素与视口交集或页首尾滚动位置后返回 VIEW_VERIFIED、visible=true、target=element/top/bottom；不移动光标。重新检查后重新读取活动文档版本和诊断项。
 
 ## 模块查询
 

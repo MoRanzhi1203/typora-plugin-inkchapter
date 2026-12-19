@@ -15,6 +15,7 @@ import { mapCanonicalHeadingFrameForDiagnostics } from '../document-utilities/do
 import { parseImageSourceOccurrences, parseLocalLinkTargets } from '../document-utilities/document-resource-scanner'
 import { resolveBusinessContentRoot } from '../document-utilities/document-utilities-context'
 import { extractFormulaVisibleTagTokens, imageLocalPath, resourceBaseDir, linkTargetMissing, codeLanguageOf } from '../document-utilities/diagnostic-resources'
+import { diagnosticLocate } from './diagnostic-actions'
 import { CheckView } from './check-view'
 import './check.scss'
 
@@ -130,6 +131,10 @@ export const activate: PackageFeature = ({ app, settings, home }, scope) => {
     checks.dispose(); view.dispose(); identities.clear()
   })
   scope.own(checks.subscribe(() => { if (valid) render() }))
+  scope.expose(diagnosticLocate(() => !!snapshot(),markdown => {
+    const frame = snapshot() && checks.snapshotFor(key(),markdown)
+    if (frame) return { snapshot:frame, locator:view.diagnosticLocator, resolve:(item,index) => view.resolveCheckedLocation(item,frame,index) }
+  }))
   scope.provide('document.check', {
     snapshot, recheck,
     planner: () => repair?.plan,

@@ -220,7 +220,13 @@ export class DocumentGrant {
       const result = registry.invoke(args.capabilityId!,args.schemaVersion!,args.generation!,args.input!,access,
         validatedImage ? { markdown: lease.markdown, sections: [], validatedImage } :
         args.capabilityId === 'image.search' ? { markdown: lease.markdown, sections: [], imageFacts: () => this.port.services!.inspect(lease) } :
-          args.capabilityId === 'image.locate' ? { markdown: lease.markdown, sections: [] } : undefined)
+        args.capabilityId === 'diagnostic.locate' && current ? { markdown:lease.markdown,sections:[],diagnosticIndex:(handle,snapshot) => {
+          if (!current()) return fail('EDIT_OWNERSHIP_REQUIRED')
+          const frame = this.diagnostics, item = this.diagnosticIds.get(handle)
+          if (!frame?.structuralVerified || frame !== snapshot || this.port.checked(lease.markdown) !== frame) return fail('STALE_DIAGNOSTICS')
+          if (!item || !frame.diagnostics.includes(item)) return fail('INVALID_REQUEST')
+          return frame.diagnostics.indexOf(item)
+        } } : args.capabilityId === 'image.locate' ? { markdown: lease.markdown, sections: [] } : undefined)
       this.snapshot(args)
       if (registry.generation !== base.generation) return fail('STALE_PLAN')
       return { ...base, capabilityId: args.capabilityId, schemaVersion: args.schemaVersion, status: current ? 'VIEW_VERIFIED' : 'read', result }
@@ -284,7 +290,8 @@ export class DocumentGrant {
         this.diagnosticIds.set(diagnosticId,d)
       }
       const line = d.location && 'startLine' in d.location ? d.location.startLine : undefined
-      return { ...item, diagnosticId, repair: planner?.describe(item.code) ?? 'UNAVAILABLE', ...(typeof line === 'number' && Number.isSafeInteger(line) && line >= 0 && { startLine: line }) }
+      const targetCount = d.nonLocatableNotice || !d.location ? 0 : d.location.kind === 'multi-target' ? d.location.targets.length : 1
+      return { ...item, diagnosticId, targetCount, repair: planner?.describe(item.code) ?? 'UNAVAILABLE', ...(typeof line === 'number' && Number.isSafeInteger(line) && line >= 0 && { startLine: line }) }
     })
     return { version, status: snap.structuralVerified === true ? 'verified' : 'degraded', total: items.length, ...batch }
   }
