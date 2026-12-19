@@ -1,6 +1,7 @@
 import { capabilities, display, DocumentGrant, opaque, Refusal, sameDocument } from './document'
 import type { SourcePort } from './document'
-import { exact, failure, idPattern, isObject, protocol, valid } from './protocol'
+import { Operations } from './operations'
+import { edits, exact, failure, idPattern, isObject, protocol, valid } from './protocol'
 import type { Code, Tool } from './protocol'
 import type { SourceLease } from '../infrastructure/document-source-transaction'
 
@@ -9,10 +10,12 @@ export interface Transport {
   send(id: string, body: object): void
   close(id: string): void
   update(): void
+  reserve?(id: string, keys: [string, string], result: (ok: boolean) => void): void
 }
 interface Peer {
   label: string; session: string; started: number; expires: number; challenge?: string
   pending?: { lease: SourceLease; requestId: string }
+  reserving?: boolean; operations?: Operations
   token?: string; grant?: DocumentGrant; next: number; requests: Set<string>
 }
 const key = (s: unknown): s is string => typeof s === 'string' && idPattern.test(s)
@@ -21,8 +24,8 @@ export class Sessions {
   readonly audit: Audit[] = []
   constructor(private source: SourcePort, private io: Transport, private host: string, private now = Date.now) {}
   list() {
-    return [...this.peers].map(([id, p]) => ({ id, label: p.label, started: p.started, inspect: p.grant?.inspect,
-      document: p.pending ? display(p.pending.lease) : p.grant ? p.grant.name : '', pending: !!p.pending, connected: !!p.grant }))
+    return [...this.peers].map(([id, p]) => ({ id, label: p.label, started: p.started, inspect: p.grant?.inspect, propose: p.grant?.propose, review: p.operations?.review(),
+      document: p.pending ? display(p.pending.lease) : p.grant ? p.grant.name : '', pending: !!p.pending && !p.reserving, connected: !!p.grant }))
   }
   private record(p: Peer, action: string, result: Audit['result'], start = this.now()) {
     this.audit.push({ time: this.now(), session: p.session, action, result, ms: this.now() - start })
@@ -48,21 +51,61 @@ export class Sessions {
           lease ??= this.source.read()
           if (p.pending && !sameDocument(p.pending.lease, lease)) throw new Error()
           p.grant?.current(lease)
+          p.operations?.tick()
         } catch { this.drop(id, 'DOC_NOT_AUTHORIZED') }
       }
     }
   }
-  decide(id: string, choice: 'deny' | 'read' | 'inspect') {
+  select(id: string, revision: string, index: number) {
+    this.peers.get(id)?.operations?.select(revision, index)
+  }
+  approve(id: string, revision: string, accept: boolean) {
+    const peer = this.peers.get(id)
+    if (!peer) return
+    const alive = () => this.peers.get(id) === peer && peer.expires > this.now()
+    if (!accept) return peer.operations?.decide(revision, false, alive)
+    if (!this.io.reserve || !peer.grant || !this.source.writer || peer.reserving) return
+    const review = peer.operations?.review()
+    if (!review || review.revision !== revision) return
+    try {
+      const keys = this.source.writer.identity(peer.grant.current())
+      peer.reserving = true
+      this.io.reserve(id, keys, ok => {
+        peer.reserving = false
+        if (!alive()) return
+        if (!ok) return this.drop(id, 'HOST_AMBIGUOUS')
+        peer.operations?.decide(revision, true, alive)
+      })
+    } catch { this.drop(id, 'DOC_NOT_AUTHORIZED') }
+  }
+  decide(id: string, choice: 'deny' | 'read' | 'inspect' | 'propose') {
+    const peer = this.peers.get(id)
+    if (!peer?.pending || peer.reserving) return
+    if (choice !== 'propose') return this.complete(id, choice)
+    if (!this.io.reserve || !this.source.writer) return this.complete(id, 'deny')
+    try {
+      const keys = this.source.writer.identity(peer.pending.lease)
+      peer.reserving = true
+      this.io.reserve(id, keys, ok => {
+        if (this.peers.get(id) === peer) this.complete(id, ok ? 'propose' : 'deny', 'HOST_AMBIGUOUS')
+      })
+      this.io.update()
+    } catch (error) { this.complete(id, 'deny', error instanceof Refusal ? error.code : 'DOCUMENT_UNBOUND') }
+  }
+  private complete(id: string, choice: 'deny' | 'read' | 'inspect' | 'propose', denied: Code = 'PERMISSION_DENIED') {
     const p = this.peers.get(id)
     if (!p?.pending) return
     const { lease, requestId } = p.pending
     p.pending = undefined
-    let refusal: Code = 'PERMISSION_DENIED'
+    p.reserving = false
+    let refusal: Code = denied
     try {
       if (p.expires <= this.now()) refusal = 'TIMEOUT'
       else if (!sameDocument(lease, this.source.read())) refusal = 'DOC_NOT_AUTHORIZED'
       else if (choice !== 'deny') {
-        p.grant = new DocumentGrant(this.source, lease, this.host, choice === 'inspect')
+        p.grant = new DocumentGrant(this.source, lease, this.host, choice !== 'read', choice === 'propose')
+        if (p.grant.propose) p.operations = new Operations(this.source, p.grant, this.now,
+          (action, result) => this.record(p, action, result), () => this.io.update())
         p.expires = this.now() + 15 * 60000
         p.token = opaque() + opaque()
         this.record(p, choice, 'OK')
@@ -108,7 +151,8 @@ export class Sessions {
     const tool = value.tool as Tool
     if (p.grant ? value.token !== p.token : value.token !== null || tool !== 'inkchapter_get_capabilities') return reject('AUTH_REQUIRED')
     try {
-      const data = p.grant ? p.grant.call(tool, value.args) : capabilities(false)
+      if (tool in edits && !p.operations) throw new Refusal('PERMISSION_DENIED')
+      const data = tool in edits ? p.operations!.call(tool, value.args) : p.grant ? p.grant.call(tool, value.args) : capabilities(false)
       this.record(p, tool, 'OK', start)
       this.io.send(id, { ok: true, requestId, data })
     } catch (e) {

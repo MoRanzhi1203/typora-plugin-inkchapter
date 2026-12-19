@@ -132,6 +132,7 @@ export const activate: PackageFeature = ({ app, settings, home }, scope) => {
   scope.own(checks.subscribe(() => { if (valid) render() }))
   scope.provide('document.check', {
     snapshot, recheck,
+    planner: () => repair?.plan,
     snapshotFor: (markdown, refresh) => snapshot() ? checks.snapshotFor(key(), markdown, refresh) : null,
     register(id, rule) {
       const off = checks.rules.register(id, rule)

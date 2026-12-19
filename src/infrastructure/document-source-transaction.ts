@@ -12,7 +12,7 @@ export interface SourceLease {
 }
 import { applySourcePatches, type SourcePatch } from './source-patches'
 export { applySourcePatches, editSourceLines, type SourcePatch } from './source-patches'
-export type SourceAction = 'save' | 'insert-toc' | 'migrate-indent' | 'numbering' | 'remove-owned-tag' | 'diagnostic' | 'image' | 'caption' | 'acceptance' | 'recovery'
+export type SourceAction = 'save' | 'insert-toc' | 'migrate-indent' | 'numbering' | 'remove-owned-tag' | 'diagnostic' | 'image' | 'caption' | 'acceptance' | 'recovery' | 'agent'
 
 /** Observe the host save without issuing our own write or restoring an older buffer. */
 export async function confirmDiskSave(expected: string, current: () => boolean,
@@ -43,6 +43,11 @@ function literals(source: string): string[] {
     source.slice(offsets[block.start], offsets[block.end] + lines[block.end].length))
 }
 
+export function preservesLiterals(source: string, next: string): boolean {
+  const before = literals(source), after = literals(next)
+  return before.length === after.length && before.every((value, i) => value === after[i])
+}
+
 /** A confirmed language repair may only insert tokens into empty opening
  * fences. Reconstruct the entire result to exclude edits outside that plan. */
 function matchesFenceLanguages(source: string, next: string, inserts: readonly SourcePatch[]): boolean {
@@ -69,6 +74,8 @@ export function commitSource(lease: SourceLease, action: SourceAction, next: str
   authorized: () => boolean
   write: (markdown: string) => void
   /** One-shot, byte-verified and user-approved whole-document replacement. */
+  /** Consumed once, after the final live lease check, before entering the host writer. */
+  authorizeAgent?: (lease: SourceLease, next: string) => boolean
   authorizeRecovery?: () => boolean
   fenceLanguages?: readonly SourcePatch[]
   allowIndentMigration?: (before: string, after: string) => boolean
@@ -99,7 +106,13 @@ export function commitSource(lease: SourceLease, action: SourceAction, next: str
     }
   }
   check(lease.markdown, true)
-  host.write(next)
-  check(next, false)
+  if (action === 'agent' && !host.authorizeAgent?.(lease, next)) throw Error('APPROVAL_REQUIRED')
+  try {
+    host.write(next)
+    check(next, false)
+  } catch (error) {
+    if (action === 'agent' && !(error instanceof Error && error.message === 'SOURCE_DISK_CONFLICT')) throw Error('SOURCE_READBACK_FAILED')
+    throw error
+  }
   return 'BUFFER_VERIFIED'
 }

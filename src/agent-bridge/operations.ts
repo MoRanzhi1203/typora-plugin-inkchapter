@@ -1,0 +1,163 @@
+import { opaque, Refusal } from './document'
+import type { DocumentGrant, SourcePort } from './document'
+import { candidate, describeChanges } from './patches'
+import { messages } from './protocol'
+import type { Args, Code, Patch, Tool } from './protocol'
+import type { DocumentDiagnosticsSnapshot } from '../document-utilities/diagnostics-types'
+
+type Phase = 'PREVIEW_READY' | 'AWAITING_APPROVAL' | 'APPROVED' | 'APPLYING' | 'BUFFER_VERIFIED' |
+  'REJECTED' | 'EXPIRED' | 'CANCELLED' | 'STALE' | 'READBACK_FAILED' | 'FAILED'
+type Context = { docId: string; version: string; baseline: string; groups: Patch[][]; selected: boolean[]
+  snapshot: DocumentDiagnosticsSnapshot | null; diagnostic: boolean; code?: string }
+type Operation = { proposalId: string; version: string; summary: string; expiresAt: number; status: Phase; reason?: Code
+  hash: string; count: number; context?: Context; approval?: string; revision: string }
+const flatten = (groups: Patch[][], selected: boolean[]) => groups.filter((_, i) => selected[i]).flat().sort((a, b) => a.start - b.start)
+const errorCode = (error: unknown): Code => error instanceof Refusal ? error.code : 'INTERNAL_ERROR'
+
+/** Owned by one authenticated connection. Only one pending candidate; retain bounded, text-free terminal receipts. */
+export class Operations {
+  private history = new Map<string, Operation>()
+  private active?: Operation
+  constructor(private port: SourcePort, private grant: DocumentGrant, private now: () => number,
+    private record: (action: string, result: Code | 'OK') => void, private changed: () => void) {}
+
+  private finish(op: Operation, status: Phase, reason?: Code) {
+    if (op !== this.active) return
+    op.status = status
+    op.reason = reason
+    op.context = undefined
+    op.approval = undefined
+    this.active = undefined
+    this.record(status, reason ?? 'OK')
+    op.summary = ''
+    if (status === 'BUFFER_VERIFIED') this.port.feedback?.('已应用所选修改，可使用撤销。尚未核实磁盘保存。', false)
+    else if (reason && status !== 'REJECTED' && status !== 'CANCELLED') this.port.feedback?.(messages[reason], true)
+    this.changed()
+  }
+  private fail(op: Operation, code: Code) {
+    const status = code === 'APPROVAL_EXPIRED' ? 'EXPIRED' : code === 'READBACK_FAILED' ? 'READBACK_FAILED' :
+      ['STALE_SOURCE','STALE_DIAGNOSTICS','DOC_NOT_AUTHORIZED','SOURCE_DISK_CONFLICT'].includes(code) ? 'STALE' : 'FAILED'
+    this.finish(op, status, code)
+  }
+  private receipt(op: Operation) {
+    return { proposalId: op.proposalId, sourceVersion: op.version, status: op.status, reason: op.reason,
+      candidateHash: op.hash, selectedChanges: op.count, expiresAt: op.expiresAt,
+      bufferVerified: op.status === 'BUFFER_VERIFIED', disk: 'DISK_UNCONFIRMED', saveRequested: false }
+  }
+  private plan(markdown: string, snapshot: DocumentDiagnosticsSnapshot | null, code?: string) {
+    const planner = this.port.planner?.()
+    if (!planner || !this.port.checking()) throw new Refusal('CAPABILITY_UNAVAILABLE')
+    if (!snapshot || snapshot.structuralVerified !== true) throw new Refusal('STALE_DIAGNOSTICS')
+    const groups = planner(markdown, snapshot, code)
+    if (!groups.length) throw new Refusal('CAPABILITY_UNAVAILABLE')
+    return groups
+  }
+  private validate(op: Operation, disk = true) {
+    const ctx = op.context
+    if (!ctx || op !== this.active || op.expiresAt <= this.now()) throw new Refusal('APPROVAL_EXPIRED')
+    const lease = this.grant.snapshot(ctx), markdown = lease.markdown
+    if (ctx.diagnostic) {
+      if (this.port.checked(markdown) !== ctx.snapshot ||
+        JSON.stringify(this.plan(markdown, ctx.snapshot, ctx.code)) !== JSON.stringify(ctx.groups)) throw new Refusal('STALE_DIAGNOSTICS')
+    }
+    if (disk && this.port.writer!.baseline(lease) !== ctx.baseline) throw new Refusal('SOURCE_DISK_CONFLICT')
+    return lease
+  }
+  tick() {
+    const op = this.active
+    if (!op || op.status === 'APPLYING') return
+    try { this.validate(op, false) } catch (error) { this.fail(op, errorCode(error)) }
+  }
+  call(tool: Tool, args: Args) {
+    if (tool === 'inkchapter_propose_edits' || tool === 'inkchapter_propose_diagnostic_fixes') {
+      this.tick()
+      if (this.active) throw new Refusal('LIMIT_EXCEEDED')
+      const lease = this.grant.snapshot(args)
+      if (lease.markdown.length > 512 * 1024) throw new Refusal('LIMIT_EXCEEDED')
+      const baseline = this.port.writer!.baseline(lease)
+      const diagnostic = tool === 'inkchapter_propose_diagnostic_fixes'
+      const snapshot = this.port.checked(lease.markdown)
+      const groups = diagnostic ? this.plan(lease.markdown, snapshot, args.code) : args.changes!.map(p => [p])
+      const selected = groups.map(() => true)
+      const changes = diagnostic ? flatten(groups, selected) : args.changes!
+      const { hash } = candidate(lease.markdown, changes, diagnostic, this.port.captions?.())
+      this.grant.snapshot(args)
+      const ctx = { docId: args.docId!, version: args.version!, baseline, groups, selected, snapshot, diagnostic, code: args.code }
+      const op: Operation = { proposalId: opaque(), version: ctx.version, summary: diagnostic ? '墨章诊断修复' : args.summary ?? '正文修改',
+        expiresAt: this.now() + 120000, status: 'PREVIEW_READY', hash, count: changes.length, context: ctx, revision: opaque() }
+      this.active = op
+      this.history.set(op.proposalId, op)
+      if (this.history.size > 32) this.history.delete(this.history.keys().next().value!)
+      return { ...this.receipt(op), summary: op.summary }
+    }
+    const op = this.history.get(args.proposalId!)
+    if (!op) throw new Refusal('APPROVAL_REQUIRED')
+    this.tick()
+    if (tool === 'inkchapter_get_operation_status') return this.receipt(op)
+    if (tool === 'inkchapter_cancel_operation') {
+      if (op === this.active && op.status !== 'APPLYING') this.finish(op, 'CANCELLED', 'CANCELLED')
+      return this.receipt(op)
+    }
+    if (op !== this.active || !op.context) return this.receipt(op)
+    const ctx = op.context
+    try {
+      const lease = this.validate(op)
+      if (tool === 'inkchapter_preview_edits') return { ...this.receipt(op), summary: op.summary,
+        protection: 'VERIFIED', diagnostics: ctx.snapshot?.structuralVerified ? 'verified' : 'degraded',
+        changes: describeChanges(lease.markdown, flatten(ctx.groups, ctx.selected)) }
+      if (tool !== 'inkchapter_request_apply') throw new Refusal('INVALID_REQUEST')
+      if (op.status === 'PREVIEW_READY') { op.status = 'AWAITING_APPROVAL'; this.changed() }
+      return this.receipt(op)
+    } catch (error) { this.fail(op, errorCode(error)); throw error }
+  }
+  review() {
+    const op = this.active, ctx = op?.context
+    if (!op || !ctx || op.status !== 'AWAITING_APPROVAL') return
+    let source: string
+    try { source = this.grant.snapshot(ctx).markdown } catch { return }
+    const patches = ctx.groups.flat(), details = describeChanges(source, patches)
+    let index = 0
+    return { ...this.receipt(op), revision: op.revision, summary: op.summary,
+      diagnostics: ctx.snapshot?.structuralVerified ? ctx.snapshot.diagnostics.length : null,
+      groups: ctx.groups.map((group, i) => ({ selected: ctx.selected[i], changes: group.map(() => details[index++]) })) }
+  }
+  select(revision: string, index: number) {
+    const op = this.active, ctx = op?.context
+    if (!op || !ctx || op.revision !== revision || op.status !== 'AWAITING_APPROVAL' || !(index in ctx.selected)) return
+    try {
+      const lease = this.validate(op)
+      const chosen = ctx.selected.slice()
+      chosen[index] = !chosen[index]
+      const changes = flatten(ctx.groups, chosen)
+      op.hash = changes.length ? candidate(lease.markdown, changes, ctx.diagnostic, this.port.captions?.()).hash : ''
+      op.count = changes.length
+      op.approval = undefined
+      op.revision = opaque()
+      ctx.selected = chosen
+      this.changed()
+    } catch (error) { this.fail(op, errorCode(error)) }
+  }
+  decide(revision: string, accept: boolean, connected: () => boolean) {
+    const op = this.active, ctx = op?.context
+    if (!op || !ctx || op.status !== 'AWAITING_APPROVAL' || op.revision !== revision) return
+    if (!accept) return this.finish(op, 'REJECTED', 'APPROVAL_DENIED')
+    if (!op.count) return
+    try {
+      const lease = this.validate(op)
+      const draft = candidate(lease.markdown, flatten(ctx.groups, ctx.selected), ctx.diagnostic, this.port.captions?.())
+      if (draft.hash !== op.hash || !connected()) throw new Refusal('APPROVAL_EXPIRED')
+      const nonce = op.approval = opaque()
+      op.status = 'APPROVED'
+      this.record('approve', 'OK')
+      op.status = 'APPLYING'
+      this.port.writer!.commit(lease, draft.next, (original, next) => {
+        if (op.approval !== nonce) return false
+        op.approval = undefined
+        return connected() && op === this.active && revision === op.revision && op.expiresAt > this.now() &&
+          original === lease && next === draft.next && op.hash === draft.hash && this.port.writer!.baseline(lease) === ctx.baseline
+      })
+      if (op.approval) throw new Refusal('APPROVAL_REQUIRED')
+      this.finish(op, 'BUFFER_VERIFIED')
+    } catch (error) { this.fail(op, errorCode(error)) }
+  }
+}

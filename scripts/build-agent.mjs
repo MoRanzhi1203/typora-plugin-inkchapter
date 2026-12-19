@@ -9,4 +9,4 @@ await mkdir(out, { recursive: true })
 execFileSync('dotnet', ['publish', 'tools/inkchapter-broker', '-c', 'Release', '-o', out], { stdio: 'inherit', windowsHide: true })
 await build({ entryPoints: ['tools/inkchapter-mcp/index.mjs'], bundle: true, platform: 'node', target: 'node20',
   format: 'cjs', outfile: path.join(out, 'inkchapter-mcp.cjs'), legalComments: 'eof' })
-await writeFile(path.join(out, 'connector.json'), JSON.stringify({ version: '1.0.0', protocol: '1.0' }) + '\n')
+await writeFile(path.join(out, 'connector.json'), JSON.stringify({ version: '1.1.0', protocol: '1.1' }) + '\n')

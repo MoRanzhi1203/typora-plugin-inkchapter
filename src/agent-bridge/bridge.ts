@@ -4,6 +4,7 @@ import * as fs from 'fs'
 import * as path from 'path'
 import type { SourcePort } from './document'
 import { connectorVersion, frameLimit, protocol } from './protocol'
+import { opaque } from './document'
 import { Sessions } from './session'
 
 export function installation() {
@@ -23,6 +24,8 @@ export function installation() {
   } catch { return null }
 }
 export class Bridge {
+  private releaseHistory?: () => void
+  private reservations = new Map<string, { id: string; reply: (ok: boolean) => void }>()
   private child?: ChildProcessWithoutNullStreams
   private timer?: ReturnType<typeof setInterval>
   private deadline = 0
@@ -56,19 +59,33 @@ export class Bridge {
         const i = buffer.indexOf('\n'), line = buffer.slice(0, i)
         buffer = buffer.slice(i + 1)
         if (!this.sessions) {
-          const match = /^READY 1\.0 ([0-9a-f]{32})$/.exec(line)
+          const match = /^READY 1\.1 ([0-9a-f]{32})$/.exec(line)
           if (!match) return fail()
           this.deadline = 0
           this.state = 'ready'
           this.config = '[mcp_servers.inkchapter]\ncommand = "node"\nargs = ' + JSON.stringify([install.entry, match[1]]) + '\nenabled = true'
+          try { this.releaseHistory = this.port.observeHistory?.() } catch { return fail() }
           this.sessions = new Sessions(this.port, {
-            update: () => this.update(), close: id => this.write(id + ' -'),
+            update: () => this.update(), close: id => {
+              for (const [key, slot] of this.reservations) if (slot.id === id) this.reservations.delete(key)
+              this.write(id + ' -')
+            },
+            reserve: (id, keys, reply) => {
+              const request = opaque()
+              this.reservations.set(request, { id, reply })
+              this.write(['RESERVE', id, request, ...keys].join(' '))
+            },
             send: (id, message) => {
               const json = JSON.stringify(message)
               this.write(id + ' ' + (Buffer.byteLength(json) <= frameLimit ? json : '-'))
             },
           }, match[1])
           this.update()
+        } else if (line.startsWith('RESERVED ')) {
+          const [, key, status] = line.split(' ')
+          const slot = this.reservations.get(key)
+          this.reservations.delete(key)
+          slot?.reply(status === 'OK')
         } else if (line === 'PONG') {
           this.deadline = 0
           this.test = '本机通道响应正常'
@@ -108,6 +125,9 @@ export class Bridge {
     this.state = failed ? 'failed' : 'disabled'
     if (this.timer) clearInterval(this.timer)
     this.timer = undefined
+    this.releaseHistory?.()
+    this.releaseHistory = undefined
+    this.reservations.clear()
     this.sessions?.reset()
     this.sessions = undefined
     child?.stdin.destroy()

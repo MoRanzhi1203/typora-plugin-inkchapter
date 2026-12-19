@@ -221,6 +221,7 @@
     "settings": [],
     "resources": [
       "src/modules/repair-entry.ts",
+      "src/document-utilities/agent-fix-plan.ts",
       "src/document-utilities/document-diagnostic-fix-controller.ts",
       "src/document-utilities/document-diagnostic-fix-panel.ts",
       "src/document-utilities/repair.scss"
@@ -410,13 +411,16 @@
     "version": "1.0.0",
     "core": "1",
     "required": { "source-safety": "1.0.0" },
-    "optional": ["check"],
+    "optional": ["check", "repair"],
     "provides": [],
     "host": ["workspace", "editor"],
     "activation": "open",
     "settings": [],
     "resources": [
       "src/modules/agent-bridge-entry.ts",
+      "src/agent-bridge/writer.ts",
+      "src/agent-bridge/patches.ts",
+      "src/agent-bridge/operations.ts",
       "src/agent-bridge/protocol.ts",
       "src/agent-bridge/document.ts",
       "src/agent-bridge/session.ts",

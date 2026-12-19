@@ -25,6 +25,7 @@ import type { InkChapterSettings, InkChapterUiSettings } from './settings/settin
 import type { HeadingLevelRangeSettings, SpecialHeadingNumberingSettings, FormatLibrary } from './heading-numbering/heading-types'
 import type { CaptionSettings } from './heading-numbering/caption-system'
 import { DEFAULT_SETTINGS, DEFAULT_UI_SETTINGS, resolveUiSettings } from './settings/default-settings'
+import { planAgentFixes } from './document-utilities/agent-fix-plan'
 import { addAgentPage } from './agent-bridge/page'
 import { InkChapterSettingsHome } from './settings/inkchapter-settings-home'
 import { registerHostCompatibility } from './settings/host-compatibility'
@@ -4446,6 +4447,7 @@ export default class extends Plugin<InkChapterSettings> {
     }
 
     this.register(addAgentPage(settingsHome, this.source, {
+      planner: () => this.documentUtilities ? planAgentFixes : undefined,
       checking: () => !!this.documentUtilities?.snapshotFor,
       checked: (markdown, refresh) => this.documentUtilities?.snapshotFor?.(this.activeDocumentKeyForDiagnostics(), markdown, refresh) ?? null,
     }))

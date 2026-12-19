@@ -1,0 +1,65 @@
+import { editor } from 'typora'
+import { digest } from '../infrastructure/document-version-io'
+import type { SourceSession } from '../modules/source-session'
+import { Refusal } from './document'
+import type { SourcePort } from './document'
+
+/** A native undo and redo can both finish before the debounced edit event.
+ * Observe only while the bridge is open; leave command registration to Typora. */
+export function observeHistory(source: SourceSession) {
+  const manager = (editor as unknown as import('../infrastructure/typora-adapter').TyporaUndoApi).undo
+  if (!manager || !manager.undo || !manager.redo) throw new Refusal('DOCUMENT_UNBOUND')
+  const cleanup: (() => void)[] = []
+  const release = () => { for (const restore of cleanup) restore() }
+  try {
+    for (const key of ['undo', 'redo'] as const) {
+      const original = manager[key]!, descriptor = Object.getOwnPropertyDescriptor(manager, key)
+      const observed = function (this: typeof manager, ...args: [unknown?]) {
+        source.revision++
+        return original.apply(this, args)
+      }
+      manager[key] = observed
+      cleanup.push(() => {
+        if (manager[key] !== observed) return
+        if (descriptor) Object.defineProperty(manager, key, descriptor)
+        else delete manager[key]
+      })
+    }
+    return release
+  } catch (error) { release(); throw error }
+}
+
+/** The adapter has no save path. Only the existing source authority may touch the editor. */
+export function agentWriter(source: SourceSession, refresh?: () => void): NonNullable<SourcePort['writer']> {
+  return {
+    identity(lease) {
+      const base = source.disk.base
+      if (!base || source.disk.bound !== lease.key) throw new Refusal('SOURCE_DISK_CONFLICT')
+      return [base.document, digest(base.physical)]
+    },
+    baseline(lease) {
+      if (source.composing) throw new Refusal('IME_ACTIVE')
+      if (source.isSourceWriteBlocked() || document.body.classList.contains('typora-sourceview-on')) throw new Refusal('DOCUMENT_LOCKED')
+      if (!source.isCurrent(lease) || !lease.root?.isConnected || source.binding().activePath !== lease.key) throw new Refusal('STALE_SOURCE')
+      if (!source.protection || !source.disk.allows(lease.key, lease.markdown)) throw new Refusal('SOURCE_DISK_CONFLICT')
+      const base = source.disk.base
+      if (!base || source.disk.bound !== lease.key) throw new Refusal('SOURCE_DISK_CONFLICT')
+      return [base.document, base.physical, base.sha, base.modified].join('/')
+    },
+    commit(lease, next, approve) {
+      if (!document.hasFocus() || document.hidden) throw new Refusal('DOCUMENT_LOCKED')
+      try { source.commit(next, 'agent', lease, undefined, undefined, approve) }
+      catch (e) {
+        if (e instanceof Refusal) throw e
+        const message = e instanceof Error ? e.message : ''
+        switch (message) {
+          case 'SOURCE_DISK_CONFLICT': case 'STALE_SOURCE': case 'APPROVAL_REQUIRED': case 'PROTECTED_SOURCE': throw new Refusal(message)
+          case 'SOURCE_WRITE_DENIED': throw new Refusal(source.composing ? 'IME_ACTIVE' : 'DOCUMENT_LOCKED')
+          case 'SOURCE_UNBOUND': throw new Refusal('DOCUMENT_UNBOUND')
+          default: source.revision++; throw new Refusal('READBACK_FAILED')
+        }
+      }
+      try { source.refreshAfterAgent(); refresh?.() } catch { source.tasks.warning('已写入编辑器，请重新检查大纲和诊断。') }
+    },
+  }
+}

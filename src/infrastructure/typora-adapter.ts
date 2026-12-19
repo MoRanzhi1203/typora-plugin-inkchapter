@@ -50,6 +50,60 @@ function invokeUndoEntry(
   }
 }
 
+
+/** Preserve an existing editor caret only when the original block and text can be
+ * identified unambiguously after a native reload. Never focus a different tab. */
+export function captureEditorView() {
+  const root = document.getElementById('write'), selection = document.getSelection()
+  const node = selection?.anchorNode, pos = selection?.anchorOffset
+  if (!root || !root.contains(document.activeElement) || !node || !root.contains(node) || !selection?.isCollapsed ||
+      node.nodeType !== Node.TEXT_NODE || pos === undefined) return
+  const block = node.parentElement?.closest('[cid]'), scroller = root.closest('content')
+  if (!block || !root.contains(block)) return
+  const index = Array.from(root.querySelectorAll('[cid]')).indexOf(block)
+  const text = block.textContent, value = node.nodeValue, tag = block.tagName, scroll = scroller?.scrollTop
+  return () => {
+    if (!root.isConnected || !document.hasFocus() || document.hidden || document.querySelector('dialog[open]')) return
+    if (document.activeElement !== document.body && !root.contains(document.activeElement)) return
+    const live = root.querySelectorAll('[cid]')[index]
+    if (!live || live.tagName !== tag || live.textContent !== text) return
+    const walker = document.createTreeWalker(live, NodeFilter.SHOW_TEXT)
+    let target: Node | undefined
+    for (let t = walker.nextNode(); t; t = walker.nextNode()) {
+      if (t.nodeValue !== value) continue
+      if (target) return
+      target = t
+    }
+    if (!target || !target.isConnected) return
+    root.focus({ preventScroll: true })
+    document.getSelection()?.collapse(target, pos)
+    if (scroller && scroll != null) scroller.scrollTop = scroll
+  }
+}
+
+/** Typora 1.6.7 stores blocks in reload commands, but finalNewline is a
+ * separate native option. Bind its two values to this exact reload only. */
+export function captureReloadOptions(file: { finalNewline?: boolean }, api: TyporaUndoApi) {
+  const manager = api.undo as { lastRegisteredOperationCommand?(): {
+    tag?: string; undo: ({ type: string } | null)[]; redo: ({ type: string } | null)[]
+  } | null } | undefined
+  if (typeof manager?.lastRegisteredOperationCommand !== 'function' || typeof file.finalNewline !== 'boolean') {
+    throw Error('SOURCE_WRITE_DENIED')
+  }
+  const previous = manager.lastRegisteredOperationCommand(), before = file.finalNewline
+  return () => {
+    const command = manager.lastRegisteredOperationCommand?.()
+    if (!command || command === previous || command.tag !== 'reload' || !command.undo.some(c => c?.type === 'reload') ||
+        !command.redo.some(c => c?.type === 'reload')) throw Error('SOURCE_READBACK_FAILED')
+    const after = file.finalNewline
+    if (before === after) return
+    const option = (value: boolean) => ({ type: 'option', option: 'finalNewline', value })
+    if (typeof after !== 'boolean') throw Error('SOURCE_READBACK_FAILED')
+    command.undo.push(option(before))
+    command.redo.unshift(option(after))
+  }
+}
+
 /** 调用 Typora 自身的撤销命令（与 Ctrl+Z / 菜单 Undo 同一条命令栈）。 */
 export function invokeEditorUndo(api: TyporaUndoApi | null | undefined): TyporaUndoResult {
   return invokeUndoEntry(api, 'undo')

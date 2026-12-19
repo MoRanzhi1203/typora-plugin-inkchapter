@@ -10,3 +10,16 @@ dialog.inkchapter-agent {
   border: 1px solid var(--window-border, #888); border-radius: 8px; overflow-wrap: anywhere;
   &::backdrop { background: rgba(0,0,0,.28); }
 }
+dialog.inkchapter-agent.agent-review {
+  width: min(680px, 84vw); max-width: 84vw; max-height: 82vh;
+  h3, p { margin: 0 0 10px; }
+  .agent-summary { max-height: 3.5em; overflow: auto; unicode-bidi: isolate; }
+  .agent-changes { max-height: 43vh; overflow: auto; border-block: 1px solid var(--window-border, #888); margin: 12px 0; }
+  .agent-changes > div { padding: 10px 4px; }
+  label { display: block; cursor: pointer; font-weight: 600; }
+  small { opacity: .8; }
+  pre { font: inherit; margin: 3px 0; padding: 5px 8px; border-left: 2px solid currentColor; background: rgba(128,128,128,.09); unicode-bidi: isolate; }
+  .agent-minus { border-left-style: dashed; }
+  .agent-plus { background: rgba(128,128,128,.19); }
+  button:last-child { font-weight: 600; }
+}

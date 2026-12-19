@@ -8,6 +8,37 @@ internal static class Program
 {
     static readonly ConcurrentDictionary<string, Channel<string>> Clients = new();
     static readonly UTF8Encoding Utf8 = new(false, true);
+    // A connection owns both canonical path and physical file identity across window brokers.
+    // Only the parent stdio channel may reserve. Windows closes all handles on a crash.
+    static readonly Dictionary<string, (string[] Keys, List<EventWaitHandle> Handles)> Writers = new();
+    static bool Reserve(string id, string[] keys)
+    {
+        lock (Writers)
+        {
+            if (!Clients.ContainsKey(id)) return false;
+            if (Writers.TryGetValue(id, out var prior)) return prior.Keys.SequenceEqual(keys);
+            var held = new List<EventWaitHandle>();
+            try
+            {
+                foreach (var key in keys)
+                {
+                    var handle = new EventWaitHandle(false, EventResetMode.ManualReset,
+                        @"Local\InkChapter.Edit." + key, out bool created);
+                    held.Add(handle);
+                    if (!created) return false;
+                }
+                Writers.Add(id, (keys, held));
+                return true;
+            }
+            catch { return false; }
+            finally { if (!Writers.ContainsKey(id)) foreach (var handle in held) handle.Dispose(); }
+        }
+    }
+    static void Release(string id)
+    {
+        lock (Writers)
+            if (Writers.Remove(id, out var held)) foreach (var handle in held.Handles) handle.Dispose();
+    }
     static readonly SemaphoreSlim Output = new(1);
     static readonly Stream Host = Console.OpenStandardOutput();
     static long last = Environment.TickCount64;
@@ -79,6 +110,7 @@ internal static class Program
             {
                 Interlocked.Exchange(ref last, Environment.TickCount64);
                 Clients.TryRemove(id, out _);
+                Release(id);
                 queue.Writer.TryComplete();
                 await Publish(id + " -");
             }
@@ -88,7 +120,7 @@ internal static class Program
     static async Task Accept(string route)
     {
         var listener = LocalPipe.Listen(route, true);
-        await Publish("READY 1.0 " + route);
+        await Publish("READY 1.1 " + route);
         while (true)
         {
             await listener.WaitForConnectionAsync();
@@ -103,6 +135,14 @@ internal static class Program
         await foreach (var line in Frames(Console.OpenStandardInput(), 65536 + 33))
         {
             if (line == "PING") { await Publish("PONG"); continue; }
+            if (line.StartsWith("RESERVE ", StringComparison.Ordinal))
+            {
+                var fields = line.Split(' ');
+                if (fields.Length != 5 || fields.Skip(1).Any(s => !Regex.IsMatch(s, @"\A[a-f0-9]{32,64}\z"))) return;
+                bool ok = Reserve(fields[1], fields[3..]);
+                await Publish("RESERVED " + fields[2] + (ok ? " OK" : " DENIED"));
+                continue;
+            }
             if (line.Length < 34 || line[32] != ' ') return;
             if (Clients.TryGetValue(line[..32], out var channel) && !channel.Writer.TryWrite(line[33..]))
                 channel.Writer.TryComplete();

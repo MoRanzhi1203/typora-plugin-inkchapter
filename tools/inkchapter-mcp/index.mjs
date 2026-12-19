@@ -17,9 +17,15 @@ const descriptions = [
   'List source headings with parentId, sectionId and one-based line. Offset counts items.',
   'Read a section by sectionId from the outline. Offset is relative to the section in UTF-16.',
   'List same-version diagnostic codes and severity. Offset counts filtered items. Degraded is not a clean check.',
+  'Propose ordered, disjoint exact edits to ordinary prose. UTF-16 [start,end), exact before. Requires local proposal permission. No write.',
+  'Review the exact selected patches, validation, hash and expiry. No write.',
+  'Plan supported safe same-version diagnostic fixes, optionally filtered by code. No write.',
+  'Ask Typora to show a local approval dialog. Poll status. Never retry on transport failure; never saves.',
+  'Query the operation in this connection. BUFFER_VERIFIED does not mean saved.',
+  'Cancel a pending proposal. Cannot undo an attempted or completed edit.',
 ]
 server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: tools.map((name, i) => ({
-  name, description: descriptions[i], inputSchema: definitions[name], annotations: { readOnlyHint: true, openWorldHint: false },
+  name, description: descriptions[i], inputSchema: definitions[name], annotations: { readOnlyHint: !['inkchapter_request_apply','inkchapter_cancel_operation','inkchapter_propose_edits','inkchapter_propose_diagnostic_fixes'].includes(name), openWorldHint: false, destructiveHint: name === 'inkchapter_request_apply' },
 })) }))
 
 let link, busy = false
@@ -61,7 +67,9 @@ function rpc(conn, fields, signal) {
   signal.addEventListener('abort', abort, { once: true })
   return new Promise((resolve, reject) => {
     conn.pending = { id, resolve, reject }
-    conn.child.stdin.write(JSON.stringify({ ...fields, requestId: id, protocol, seq: conn.seq++ || undefined }) + '\n')
+    const frame = JSON.stringify({ ...fields, requestId: id, protocol, seq: conn.seq++ || undefined })
+    if (Buffer.byteLength(frame) > 4096) return disconnect(conn, 'LIMIT_EXCEEDED')
+    conn.child.stdin.write(frame + '\n')
   }).finally(() => {
     clearTimeout(timeout)
     signal.removeEventListener('abort', abort)

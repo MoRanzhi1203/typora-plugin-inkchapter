@@ -1,7 +1,7 @@
 import type { App } from '@typora-community-plugin/core'
 import type { NumberingPersistenceService } from '../heading-numbering/numbering-persistence-service'
 import type { ObjectNumberPersistenceService } from '../heading-numbering/object-number-persistence-service'
-import { mountPendingFencesSynchronously, type TyporaFenceApi } from '../infrastructure/typora-adapter'
+import { captureReloadOptions, mountPendingFencesSynchronously, type TyporaFenceApi, type TyporaUndoApi } from '../infrastructure/typora-adapter'
 import { emitRuntimeAudit } from '../core/forensic-log-sink'
 import { USER_STORAGE_LAYOUT } from '../runtime/inkchapter-path-authority'
 import { commitSource, confirmDiskSave, type SourceLease, type SourceAction, type SourcePatch } from '../infrastructure/document-source-transaction'
@@ -265,7 +265,8 @@ export class SourceSession {
         live.revision === lease.revision && live.markdown === lease.markdown
     } catch { return false }
   }
-  commit(next: string, action: SourceAction, lease = this.lease(), fenceLanguages?: readonly SourcePatch[], authorizeRecovery?: () => boolean): void {
+  commit(next: string, action: SourceAction, lease = this.lease(), fenceLanguages?: readonly SourcePatch[], authorizeRecovery?: () => boolean,
+    authorizeAgent?: (lease: SourceLease, next: string) => boolean): void {
     if (this.disposed) throw Error('SOURCE_UNBOUND')
     const bound = this.binding()
     if (action !== 'recovery' && !this.disk.allows(bound.editorPath ?? bound.activePath, lease.markdown)) {
@@ -274,7 +275,7 @@ export class SourceSession {
       throw Error('SOURCE_DISK_CONFLICT')
     }
     commitSource(lease, action, next, {
-      fenceLanguages, authorizeRecovery,
+      fenceLanguages, authorizeRecovery, authorizeAgent,
       read: () => this.lease(),
       authorized: () => {
         // A missing lock authority is not evidence that the document is
@@ -287,11 +288,24 @@ export class SourceSession {
       allowTagRemoval: this.host.allowTagRemoval,
       write: markdown => {
         if (action !== 'recovery' && this.protection && !this.disk.allows(lease.key,lease.markdown)) throw Error('SOURCE_DISK_CONFLICT')
+        const bindOptions = action === 'agent' ? captureReloadOptions(File as unknown as { finalNewline?: boolean }, editor as unknown as TyporaUndoApi) : undefined
         ;(File.reloadContent as unknown as (text: string, options: Record<string, unknown>) => void)(markdown, {})
+        bindOptions?.()
         this.stopFences?.()
         this.stopFences = mountPendingFencesSynchronously(editor as unknown as TyporaFenceApi)
       },
     })
+  }
+  captionPrefixes() {
+    const configs = this.host.objects?.()?.getDiagnosticsFacts().configs
+    return configs && { figure: configs.figure.prefix, table: configs.table.prefix, code: configs.code.prefix }
+  }
+  /** Reconcile only after the transaction verified the exact live buffer. Never issue a save. */
+  refreshAfterAgent() {
+    this.revision++
+    this.host.headings?.()?.reconcileOwnership()
+    this.host.reconcile?.()
+    this.host.diagnostics?.('AGENT_BUFFER_VERIFIED')
   }
   binding(): DocumentBinding {
     // Typora changes both paths before it replaces its transient editor buffer.

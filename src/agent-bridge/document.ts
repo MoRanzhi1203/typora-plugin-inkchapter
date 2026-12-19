@@ -2,12 +2,22 @@ import { randomBytes } from 'crypto'
 import { parseMarkdownHeadings } from '../heading-numbering/heading-number-persistence'
 import type { SourceLease } from '../infrastructure/document-source-transaction'
 import type { DocumentDiagnosticsSnapshot } from '../document-utilities/diagnostics-types'
-import { protocol, tools } from './protocol'
+import { edits, protocol, tools } from './protocol'
 import type { Args, Code, Tool } from './protocol'
 
 export const opaque = () => randomBytes(16).toString('hex')
 export interface SourcePort {
   read(): SourceLease
+  planner?(): typeof import('../document-utilities/agent-fix-plan').planAgentFixes | undefined
+  refresh?(): void
+  captions?(): Partial<Record<'figure' | 'table' | 'code', string>> | undefined
+  observeHistory?(): () => void
+  feedback?(message: string, warning: boolean): void
+  writer?: {
+    identity(lease: SourceLease): [string, string]
+    baseline(lease: SourceLease): string
+    commit(lease: SourceLease, next: string, approve: (lease: SourceLease, next: string) => boolean): void
+  }
   checking(): boolean
   checked(markdown: string, refresh?: boolean): DocumentDiagnosticsSnapshot | null
 }
@@ -53,12 +63,14 @@ function outline(source: string) {
     return node
   })
 }
-export function capabilities(paired: boolean, inspect = false, check = false) {
+export function capabilities(paired: boolean, inspect = false, check = false, propose = false, repair = false) {
   const unavailable: Record<string, Code> = {}
   const available = tools.filter(name => {
     if (name === 'inkchapter_get_capabilities') return true
     const semantic = name === 'inkchapter_get_diagnostics' || name === 'inkchapter_get_outline' || name === 'inkchapter_read_section'
     if (!paired) unavailable[name] = 'AUTH_REQUIRED'
+    else if (name in edits && !propose) unavailable[name] = 'PERMISSION_DENIED'
+    else if (name === 'inkchapter_propose_diagnostic_fixes' && (!repair || !check)) unavailable[name] = 'CAPABILITY_UNAVAILABLE'
     else if (semantic && !inspect) unavailable[name] = 'PERMISSION_DENIED'
     else if (name === 'inkchapter_get_diagnostics' && !check) unavailable[name] = 'CAPABILITY_UNAVAILABLE'
     return !unavailable[name]
@@ -76,7 +88,14 @@ export class DocumentGrant {
   private version = opaque()
   private nodes?: ReturnType<typeof outline>
   private diagnostics?: DocumentDiagnosticsSnapshot
-  constructor(private port: SourcePort, private lease: SourceLease, readonly hostInstanceId: string, readonly inspect: boolean) {}
+  constructor(private port: SourcePort, private lease: SourceLease, readonly hostInstanceId: string, readonly inspect: boolean, readonly propose = false) {}
+  snapshot(args: Args) {
+    const live = this.current()
+    if (args.docId !== this.docId) return fail('DOC_NOT_AUTHORIZED')
+    if (this.lease.revision !== live.revision || this.lease.markdown !== live.markdown || this.version !== args.version) return fail('STALE_SOURCE')
+    if (this.diagnostics && this.port.checked(live.markdown) !== this.diagnostics) return fail('STALE_DIAGNOSTICS')
+    return live
+  }
   get name() { return display(this.lease) }
   current(live = this.port.read()) {
     if (!sameDocument(live, this.lease)) return fail('DOC_NOT_AUTHORIZED')
@@ -84,7 +103,7 @@ export class DocumentGrant {
   }
   call(tool: Tool, args: Args) {
     const live = this.current()
-    if (tool === 'inkchapter_get_capabilities') return capabilities(true, this.inspect, this.port.checking())
+    if (tool === 'inkchapter_get_capabilities') return capabilities(true, this.inspect, this.port.checking(), this.propose, !!this.port.planner?.())
     const changed = this.lease.revision !== live.revision || this.lease.markdown !== live.markdown
     if (tool === 'inkchapter_get_active_document') {
       if (changed || (this.diagnostics && this.port.checked(live.markdown) !== this.diagnostics)) {
