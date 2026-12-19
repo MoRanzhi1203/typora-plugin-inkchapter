@@ -4490,6 +4490,7 @@ export default class extends Plugin<InkChapterSettings> {
     }, () => addAgentPage(settingsHome, this.source, this.app.commands, {
       actions: this.actions,
       configuration: () => new UiConfiguration({ store: pluginSettings, generation: () => this.actions.generation,
+        moduleVersion: id => id === 'interface' ? this.manifest.version : manager.catalog.find(m => m.id === id)?.version,
         enabled: id => id === 'interface' || id === 'navigation' || manager.state(id).state === 'ENABLED',
         tocKey: () => this.tocDocumentKey(), checkKey: () => this.activeDocumentKeyForDiagnostics(),
         refresh: () => this.refreshConfiguredUi(),

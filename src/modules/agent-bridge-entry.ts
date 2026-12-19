@@ -12,6 +12,7 @@ export const activate: PackageFeature = ({ home, app, actions, modules, configur
   scope.own(addAgentPage(home, requireSource(scope).session, app.commands, {
     actions, modules,
     configuration: () => new UiConfiguration({ store: configuration, generation: () => actions.generation,
+      moduleVersion: id => modules.catalog.find(m => m.id === id)?.version,
       enabled: id => id !== 'interface' && modules.state(id).state === 'ENABLED',
       tocKey: documentKeyReader(app), checkKey: documentKeyReader(app,id => !!configuration.get('ui')?.headingCheckOverrides?.[id]),
       refresh: () => checks()?.recheck(),

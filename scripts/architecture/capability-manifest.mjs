@@ -102,6 +102,8 @@ const outputs = {
   'document.read': fragment, 'heading.outline': page, 'section.read': fragment, 'diagnostic.list': page, 'image.references': page,
   'document.save': basic({ clientId: 'string', docId: 'string', version: 'string', status: 'string' }),
   'document.save-status': basic({ clientId: 'string', docId: 'string', version: 'string', status: 'string' }),
+  'template.read': basic({ configVersion: 'string', status: 'string' }),
+  'template.change': basic({ configVersion: 'string', status: 'string' }),
   'config.inspect': basic({ configVersion: 'string', items: 'array', canUndo: 'boolean' }),
   'config.change': basic({ configVersion: 'string', items: 'array', canUndo: 'boolean', status: 'string' }),
   'module.plan-switch': basic({ planId: 'string', generation: 'integer', steps: 'array', expiresAt: 'integer' }),
@@ -118,7 +120,7 @@ const aliases = tools.map(tool => {
   const outputSchema = outputs[id] ?? outputs[service]
   ensure(outputSchema && !bindings.has(id),'Missing output or duplicate route: ' + tool)
   const base = { document: 'session', inbox: 'assignments', tasks: 'tasks', operations: 'operations' }[service]
-  return { id, tool, service, inputSchema, outputSchema, tests: ['src/agent-bridge/' + base + '.test.ts'] }
+  return { id, tool, service, inputSchema, outputSchema, tests: id.startsWith('template.') ? ['src/settings/setting-templates.test.ts','src/agent-bridge/operations.test.ts'] : ['src/agent-bridge/' + base + '.test.ts'] }
 })
 const routes = new Map(aliases.map(row => [row.id,row]))
 ensure(routes.size === tools.length,'Duplicate protocol id')

@@ -1,5 +1,6 @@
 import { capabilities, display, DocumentGrant, opaque, Refusal, sameDocument } from './document'
 import type { SourcePort } from './document'
+import { SettingTemplates } from '../settings/setting-templates'
 import { ConfigurationError, type UiConfiguration } from '../settings/ui-configuration'
 import { LocalGrant } from './authority'
 import { CapabilityError } from '../core/capability-registry'
@@ -121,11 +122,15 @@ export class Sessions {
     finally { if (this.watching === epoch) this.watching = undefined }
     if (!clear && this.editing.status(owner).ownerEpoch === epoch) this.editing.release(true)
   }
-  private configure(peer: Peer, args: Args, write: boolean) {
+  private configure(peer: Peer, args: Args, write: boolean, template = false) {
     const { grant, authority, configuration } = peer
     if (!configuration || !grant?.permissions.includes('configRead') || peer.inbox?.receipt) throw new Refusal('PERMISSION_DENIED')
     const lease = grant.snapshot(args)
-    if (!write) return configuration.inspect()
+    const templates = template ? new SettingTemplates(configuration) : undefined
+    if (!write) {
+      try { return templates ? templates.read(args.method!,args.name) : configuration.inspect() }
+      catch (error) { throw new Refusal(error instanceof ConfigurationError ? error.code : 'TASK_FAILED') }
+    }
     if (!authority?.permits(this.subject(peer),'config.write',this.now())) throw new Refusal('PERMISSION_DENIED')
     if (this.saving || [...this.peers.values()].some(p => p.tasks?.busy || p.operations?.reviewing || p.inbox?.receipt)) throw new Refusal('TASK_BUSY')
     if (args.operation === 'batch' ? !args.settings || !exact(args.settings,['changes']) : args.settings !== undefined) throw new Refusal('INVALID_REQUEST')
@@ -138,7 +143,8 @@ export class Sessions {
           grant.snapshot(args)
           if (this.source.writer!.baseline(lease) !== baseline) throw new Refusal('SOURCE_DISK_CONFLICT')
         }
-        const result = configuration.apply(args.configVersion!,args.settings?.changes,args.operation === 'undo',check)
+        const result = templates ? templates.write(args.method!,args.name!,args.configVersion!,args.definition,check)
+          : configuration.apply(args.configVersion!,args.settings?.changes,args.operation === 'undo',check)
         if (result.status !== 'UNCHANGED') for (const other of this.peers.values()) {
           other.modulePlan = undefined
           other.operations?.cancelPending()
@@ -507,6 +513,7 @@ export class Sessions {
           tool !== 'inkchapter_inspect_resources')) throw new Refusal('TASK_BUSY')
       if (tool === 'inkchapter_get_edit_state' && this.editing.holder === p.session) this.editing.check(this.target(p))
       const data = controlsView(tool,value.args) ? this.view(p,value.args)
+        : tool === 'inkchapter_get_template' || tool === 'inkchapter_change_template' ? this.configure(p,value.args,tool === 'inkchapter_change_template',true)
         : tool === 'inkchapter_get_settings' || tool === 'inkchapter_change_settings' ? this.configure(p,value.args,tool === 'inkchapter_change_settings')
         : tool === 'inkchapter_plan_modules' || tool === 'inkchapter_apply_modules' ? this.modules(id,p,value.args,tool === 'inkchapter_apply_modules')
         : tool === 'inkchapter_get_edit_state' ? { ...this.editing.status(p.session), policy: p.authority?.policy ?? 'perOperation' }

@@ -1,13 +1,13 @@
 /** Shared, closed schemas. No host, SDK or platform imports. */
 export const protocol = '1.4'
-export const connectorVersion = '1.8.0'
+export const connectorVersion = '1.9.0'
 export const frameLimit = 65536
 export const idPattern = /^[a-f0-9]{32}$/
 export type Patch = { start: number; end: number; before: string; after: string }
 export const permissions = {
   dispatch: '接收墨章任务',
-  configRead: '查看本库界面、目录和检测设置',
-  configWrite: '查看并修改本库及本文界面、目录和检测设置（须选连续修改）',
+  configRead: '查看本库界面、目录、检测设置及配置模板',
+  configWrite: '查看并修改本库配置模板及本库和本文界面、目录和检测设置（须选连续修改）',
   viewControl: '控制当前文档视图（代码折展，须选连续修改）',
   moduleInspect: '查看模块、依赖及启停影响（只读）',
   moduleManage: '管理本库已装业务模块（含连带启停、保存开关；须选连续修改）',
@@ -23,6 +23,7 @@ export type Args = { docId?: string; version?: string; offset?: number; sectionI
   capabilityId?: string; schemaVersion?: number; generation?: number; input?: Record<string, unknown>
   workerId?: string; assignmentId?: string; outcome?: 'completed' | 'failed' | 'blocked' | 'cancelled'; result?: string
   ownerEpoch?: string; candidateHash?: string
+  method?: string; name?: string; definition?: Record<string,unknown>
   configVersion?: string; settings?: Record<string,unknown>; operation?: 'batch' | 'undo'
   moduleId?: string; intent?: 'enable' | 'disable'; planId?: string
   proposalId?: string; changes?: Patch[]; summary?: string; code?: string; mode?: 'allSafe'
@@ -39,6 +40,7 @@ const offset = { type: 'integer', minimum: 0, maximum: 0x7fffffff }
 const ref = { docId: id, version: id }
 const cursor = { ...ref, offset }
 const required = ['docId', 'version']
+const recipeName = { type: 'string', pattern: '^[a-z][a-z0-9-]{0,39}$' }
 const operation = schema({ proposalId: id })
 // Intent creation can be bound to a claimed assignment without changing ordinary calls.
 const assigned = { assignmentId: id, workerId: id }
@@ -121,6 +123,10 @@ export const definitions = {
   inkchapter_save_document: schema({ ...ref, clientId: id, ownerEpoch: id }),
   inkchapter_get_save_status: schema({ clientId: id }),
   inkchapter_execute_operation: schema({ ...ref, proposalId: id, ownerEpoch: id, candidateHash: { type: 'string', pattern: '^[a-f0-9]{64}$' } }),
+  inkchapter_get_template: schema({ ...ref, method: { type: 'string', enum: ['list','inspect','preview'] }, name: recipeName },[...required,'method']),
+  inkchapter_change_template: schema({ ...ref, ownerEpoch: id, configVersion: id, name: recipeName,
+    method: { type: 'string', enum: ['create','update','apply','delete'] }, definition: { type: 'object', additionalProperties: true } },
+    [...required,'ownerEpoch','configVersion','method','name']),
 }
 // Only these built-in planners may propose structural changes. No client-provided source or patches.
 export const structureIds = ['section.move','section.split','section.merge','toc.insert'] as const
@@ -178,6 +184,8 @@ export const routes = {
   inkchapter_save_document: 'document.save',
   inkchapter_get_save_status: 'document.save-status',
   inkchapter_execute_operation: 'edit.execute',
+  inkchapter_get_template: 'template.read',
+  inkchapter_change_template: 'template.change',
 } as const satisfies Record<Tool,string>
 export function route(tool: Tool) {
   const service = tool in collaboration ? 'inbox' : tool in tasks ? 'tasks' : tool in edits ? 'operations' : 'document'

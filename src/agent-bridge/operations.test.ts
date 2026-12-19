@@ -67,6 +67,41 @@ function client(scope: 'save' | 'operate' | 'propose' | 'inspect' | 'read' = 'pr
     delay() { delayed = true }, release() { done(true) } }
 }
 
+it('keeps template discovery, metadata edits and application inside the configuration and ownership gates', async () => {
+  let templates: unknown, value = {}
+  const store = { configurationRevision: 0, storedUi: () => value, storedTemplates: () => templates,
+    commitUi(next: object, check: () => void) { check(); value = next; this.configurationRevision++ },
+    commitTemplates(next: unknown, check: () => void) { check(); templates = next; this.configurationRevision++ } }
+  const configuration = () => new UiConfiguration({ store, enabled: () => true, generation: () => 1, moduleVersion: () => '1.0.0',
+    tocKey: () => 'doc', checkKey: () => 'doc', refresh: vi.fn() })
+  const blocked = client('read',{ configuration })
+  expect(blocked.call('get_template',{ ...blocked.ref, method: 'list' }).error.code).toBe('PERMISSION_DENIED')
+  const reader = client('inspect',{ configuration },false,false,'configRead')
+  const c = client('operate',{ configuration },false,false,'configWrite')
+  const list = c.call('get_template',{ ...c.ref, method: 'list' }).data
+  const definition = { schema: 1, changes: [{ key: 'codeBlockPreviewLines', scope: 'global', value: 5 }] }
+  const create = { ...c.ref, ownerEpoch: opaque(), configVersion: list.configVersion, name: 'paper', method: 'create', definition }
+  expect(reader.call('change_template',{ ...create, ...reader.ref }).error.code).toBe('PERMISSION_DENIED')
+  expect(c.call('change_template',create).error.code).toBe('EDIT_OWNERSHIP_REQUIRED')
+  expect(await c.sessions.handoff(c.id)).toBe(true)
+  create.ownerEpoch = c.call('get_edit_state').data.ownerEpoch
+  expect(c.call('change_template',create,false).error.code).toBe('IME_ACTIVE')
+  expect(templates).toBeUndefined()
+  expect(await c.sessions.handoff(c.id)).toBe(true)
+  create.ownerEpoch = c.call('get_edit_state').data.ownerEpoch
+  expect(c.call('change_template',create).data.status).toBe('TEMPLATES_VERIFIED')
+  expect(reader.call('get_template',{ ...reader.ref, method: 'inspect', name: 'paper' }).data.definition).toMatchObject(definition)
+  const plan = c.call('get_template',{ ...c.ref, method: 'preview', name: 'paper' }).data
+  expect(plan.diff).toMatchObject([{ before: null, value: 5 }])
+  const apply = { ...c.ref, method: 'apply', name: 'paper', ownerEpoch: create.ownerEpoch, configVersion: plan.configVersion }
+  expect(c.call('change_template',apply).data.status).toBe('SETTINGS_VERIFIED')
+  expect(value).toEqual({ codeBlockPreviewLines: 5 })
+  expect(c.call('change_template',create).error.code).toBe('STALE_PLAN')
+  expect(c.call('change_template',apply).error.code).toBe('EDIT_OWNERSHIP_REQUIRED')
+  expect(store.configurationRevision).toBe(2)
+  expect(c.write).not.toHaveBeenCalled()
+})
+
 it('keeps configuration read independent, scopes changes to one approved handoff and supports one-step undo', async () => {
   for (const settings of [undefined,'configRead','configWrite'] as const) {
     let value = {}

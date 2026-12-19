@@ -87,7 +87,8 @@ export function capabilities(paired: boolean, inspect = false, check = false, pr
     else if (name in collaboration) {
       if (!dispatch) unavailable[name] = 'PERMISSION_DENIED'
     } else if (inboxOnly) unavailable[name] = 'PERMISSION_DENIED'
-    else if (name === 'inkchapter_get_settings' && !configRead || name === 'inkchapter_change_settings' && !configWrite) unavailable[name] = 'PERMISSION_DENIED'
+    else if ((name === 'inkchapter_get_settings' || name === 'inkchapter_get_template') && !configRead ||
+      (name === 'inkchapter_change_settings' || name === 'inkchapter_change_template') && !configWrite) unavailable[name] = 'PERMISSION_DENIED'
     else if ((name === 'inkchapter_plan_modules' || name === 'inkchapter_apply_modules') && !manage) unavailable[name] = 'PERMISSION_DENIED'
     else if ((name === 'inkchapter_save_document' || name === 'inkchapter_get_save_status') && !canSave) unavailable[name] = 'PERMISSION_DENIED'
     else if (name === 'inkchapter_get_edit_state' && !propose || name === 'inkchapter_execute_operation' && !continuous) unavailable[name] = 'PERMISSION_DENIED'

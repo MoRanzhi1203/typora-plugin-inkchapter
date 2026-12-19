@@ -73,6 +73,8 @@ export interface InkChapterUiSettings {
 export interface InkChapterSettings {
   /** Explicit module preferences survive uninstall; an absent key means enabled. */
   moduleEnabled?: Record<string, boolean>
+  /** Versioned public settings recipes. Validate before exposing even when read from disk. */
+  uiTemplates?: unknown
   /** Schema version for migration. Current: 11 */
   schemaVersion: number
   debug: boolean

@@ -4,12 +4,13 @@ import { DEFAULT_UI_SETTINGS, resolveUiSettings } from './ui-defaults'
 import type { InkChapterUiSettings as Ui } from './settings-model'
 import type { InkChapterPluginSettings } from './inkchapter-plugin-settings'
 
-type Store = Pick<InkChapterPluginSettings,'configurationRevision'|'storedUi'|'commitUi'>
+type Store = Pick<InkChapterPluginSettings,'configurationRevision'|'storedUi'|'commitUi'> & Partial<Pick<InkChapterPluginSettings,'storedTemplates'|'commitTemplates'>>
 type Module = 'navigation' | 'headings' | 'code-fold' | 'check' | 'interface'
 interface Host {
   store: Store
   generation(): number
   enabled(id: Module): boolean
+  moduleVersion?(id: Module): string | undefined
   tocKey(): string | null
   checkKey(): string | null
   refresh(): void
@@ -116,27 +117,54 @@ export class UiConfiguration {
     })
     return { configVersion: this.version, canUndo: !!this.undo, items }
   }
-  apply(version: string, changes: unknown, undo: boolean, check: () => void) {
-    this.sync()
-    if (version !== this.version) return fail('STALE_PLAN')
-    if (undo && changes !== undefined) return fail('INVALID_REQUEST')
-    const entries = undo ? this.undo : changes
+  get templateStore() {
+    const { store } = this.host
+    if (!store.storedTemplates || !store.commitTemplates) return fail('CAPABILITY_UNAVAILABLE')
+    return { read: store.storedTemplates.bind(store), write: store.commitTemplates.bind(store) }
+  }
+  moduleVersion(key: Key) {
+    const id = rules[key][0]
+    return { id, version: this.host.moduleVersion?.(id) }
+  }
+  parse(entries: unknown) {
     if (!Array.isArray(entries) || !entries.length || entries.length > 32) return fail('INVALID_REQUEST')
-    const previous: Entry[] = [], seen = new Set<string>(), ui = this.host.store.storedUi(), next = { ...ui }
+    const parsed: Entry[] = [], seen = new Set<string>()
     for (const row of entries) {
       if (!record(row) || Object.keys(row).length !== 3 || !['value','key','scope'].every(k => Object.hasOwn(row,k)) ||
           typeof row.key !== 'string' || !Object.hasOwn(rules,row.key) || (row.scope !== 'document' && row.scope !== 'global')) return fail('INVALID_REQUEST')
       const key = row.key as Key, { scope, value } = row, id = scope + ':' + key
       if (seen.has(id) || value !== null && !valid(key,value)) return fail('INVALID_REQUEST')
       seen.add(id)
+      if (scope === 'document' && !local(key)) return fail('INVALID_REQUEST')
+      parsed.push({ key, scope, value })
+    }
+    return parsed
+  }
+  private plan(entries: unknown) {
+    const previous: Entry[] = [], ui = this.host.store.storedUi(), next = { ...ui }
+    const diff: (Entry & { before: Value | null })[] = []
+    for (const { key, scope, value } of this.parse(entries)) {
       const doc = scope === 'document' ? this.doc(key) : null
       if (!this.host.enabled(rules[key][0]) || scope === 'document' && !doc) return fail('CAPABILITY_UNAVAILABLE')
       const old = raw(ui,key,doc)
       if (old !== undefined && !valid(key,old)) return fail('RESOURCE_CHANGED')
       if (old === value || old === undefined && value === null) continue
       previous.push({ key, scope, value: old ?? null })
+      diff.push({ key, scope, before: old ?? null, value })
       put(next,{ key, scope, value },doc)
     }
+    return { previous, next, diff }
+  }
+  preview(entries: unknown) {
+    this.sync()
+    return { configVersion: this.version, diff: this.plan(entries).diff }
+  }
+  apply(version: string, changes: unknown, undo: boolean, check: () => void) {
+    this.sync()
+    if (version !== this.version) return fail('STALE_PLAN')
+    if (undo && changes !== undefined) return fail('INVALID_REQUEST')
+    const entries = undo ? this.undo : changes
+    const { previous, next } = this.plan(entries)
     if (!previous.length) return { ...this.inspect(), status: 'UNCHANGED' }
     const validate = () => {
       check()

@@ -42,13 +42,15 @@ export class InkChapterPluginSettings extends PluginSettings<InkChapterSettings>
   commitUi(next: Partial<InkChapterUiSettings>, check: () => void) {
     this.commitSection('ui',next as InkChapterUiSettings,check)
   }
+  storedTemplates(): unknown { return Object.hasOwn(this._data,'uiTemplates') ? this._data.uiTemplates : undefined }
+  commitTemplates(next: unknown, check: () => void) { this.commitSection('uiTemplates',next,check) }
   private snapshot() { return JSON.stringify({ version: this.version, settings: this._data }) }
   /** Synchronous, bounded transition for the combination manager only. Neither the
    * debounced framework return nor its error-swallowing write is a disk receipt. */
   commitModules(changes: Record<string,boolean>, activate: () => void) {
     this.commitSection('moduleEnabled',{ ...this.get('moduleEnabled'), ...changes },activate)
   }
-  private commitSection<K extends 'moduleEnabled' | 'ui'>(key: K, next: InkChapterSettings[K], activate: () => void) {
+  private commitSection<K extends 'moduleEnabled' | 'ui' | 'uiTemplates'>(key: K, next: InkChapterSettings[K], activate: () => void) {
     const current = () => !this.closed && this.filename === 'data/ranzhi.inkchapter' && !this.publishing &&
       this.host.config === this.repository && this.repository.configDir === this.destination.configDir &&
       !pending.get(this.repository)?.has(this.key)

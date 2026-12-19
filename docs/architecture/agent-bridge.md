@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.8.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.9.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -30,6 +30,8 @@ IPC 是逐行 UTF-8 JSON，Broker 在宿主侧添加独立的连接标识。请�
 |get_edit_state|无|提案权限。返回 state、mine 和 policy；仅当前持有者在 AGENT_OWNED 取得 ownerEpoch|
 |get_settings|引用|单独的 configRead，返回可用设置、值约束、生效来源、configVersion 和 canUndo|
 |change_settings|引用、ownerEpoch、configVersion、operation、可选 settings|configWrite 与当前交接；batch 批量修改或 undo 撤回最后一次改动|
+|get_template|引用、method、可选 name|configRead；列出、查看或预览本库配置模板|
+|change_template|引用、method、name、configVersion、ownerEpoch、可选 definition|configWrite 与当前交接；创建、更新、应用或删除模板|
 |plan_modules|引用、generation、moduleId、intent|组合包本库业务模块启停计划，intent 取 enable / disable；返回 planId、steps、expiresAt 和 generation|
 |apply_modules|引用、ownerEpoch、planId|启停差量并保存本库开关；SETTINGS_VERIFIED 或 UNCHANGED。切换后重新取编辑权状态与动作目录|
 |execute_operation|引用、ownerEpoch、proposalId、candidateHash|本地连续授权和已交接时执行一个 PREVIEW_READY 候选，返回原回执及新版本|
@@ -54,6 +56,12 @@ IPC 是逐行 UTF-8 JSON，Broker 在宿主侧添加独立的连接标识。请�
 [配置服务](../../src/settings/ui-configuration.ts)只开放当前装配支持的界面、代码预览、目录和文档检查字段。get_settings 的 items 给出 key、schema、default、global、effective、source、documentScope 和 sideEffect。source 为 default / global / document。configVersion 是本连接的不透明版本，切稿、模块换代、本地设置变化或其他配置提交后须重读。不会返回其他文档的键、路径、图床设置和凭据。
 
 change_settings 使用 operation=batch，settings 只有 changes 一项，包含 1–32 行，仍受单帧上限约束。每行只有 key、scope（global 或 document）与 value；null 删除该层设置。仅 documentScope 为真的键可按本文写入。重复键与范围、未知字段、取值不合法或一项缺失都拒绝整批。operation=undo 不带 settings，使用最新 configVersion，仅撤回当前连接上一批，没有跨连接的历史恢复。核对结果 SETTINGS_VERIFIED 或 UNCHANGED、实际生效来源以及更新的版本。配置回执不证明异步重绘或重新检测已结束。
+
+### 可复用配置模板
+
+[模板服务](../../src/settings/setting-templates.ts)使用同一配置版本和设置事务。get_template 的 method=list 不传 name；inspect 和 preview 指定 name（小写字母起始，后接小写字母、数字或短横线，总长不超过 40）。inspect 返回可移植的 definition 与内容 revision；preview 返回按范围比较的 diff，其中 before 或 value 为 null 表示该层没有显式值。模板没有文档路径，document 总是指当前获准的稿件。
+
+change_template 的 create / update 使用 definition={schema:1,changes}，changes 契约同 batch，服务端按模块名排序并记入准确的 requires 版本。也可原样导入 inspect 的 definition。apply / delete 不接受 definition。先预览，再用新 configVersion 应用；模块缺席或版本变动时拒绝应用，允许检查或移除旧模板。最多 24 个模板。TEMPLATES_VERIFIED 是模板库落盘结果，SETTINGS_VERIFIED 表示已应用配置，UNCHANGED 表示没有写入。应用后的设置批次可通过 change_settings 的 undo 撤销；删除模板不撤销已经应用的设置。旧版本请求可能使交接失效，先查编辑权，不自动重试。
 
 ## 代码块视图与复制
 
