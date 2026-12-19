@@ -4,7 +4,7 @@ import { parseMarkdownHeadings } from '../heading-numbering/heading-number-persi
 import type { SourceLease } from '../infrastructure/document-source-transaction'
 import type { DocumentDiagnosticsSnapshot } from '../document-utilities/diagnostics-types'
 import type { TaskServices } from './tasks'
-import { collaboration, edits, permitted, protocol, routes, structureIds, supports, tasks, tools } from './protocol'
+import { collaboration, edits, permitted, protocol, routes, structureIds, supports, tasks, tools, usesResources, viewIds } from './protocol'
 import type { Args, Code, Patch, Tool, TaskTool, Permission } from './protocol'
 
 export const opaque = () => randomBytes(16).toString('hex')
@@ -145,7 +145,14 @@ export class DocumentGrant {
   private readonly allowStructure: Access = a => !this.inboxOnly && this.inspect && this.propose && a.moduleId === 'navigation' &&
     structureIds.some(id => id === a.id) && a.effect === 'buffer-write' && a.target === 'document' && a.preview &&
     a.editOwnership === 'document-exclusive' && a.permissions.length === 1 && a.permissions[0] === 'document.write'
-  private readonly visible: Access = action => this.allow(action) || this.allowStructure(action)
+  private readonly allowView: Access = a => this.continuous && !this.inboxOnly && this.permissions.includes('viewControl') &&
+    a.moduleId === 'code-fold' && viewIds.some(id => id === a.id) && a.target === 'document' && a.effect === 'view' &&
+    a.editOwnership === 'document-exclusive' && a.permissions.length === 1 && a.permissions[0] === 'view.control'
+  private readonly visible: Access = action => this.allow(action) || this.allowStructure(action) || this.allowView(action)
+
+  view(args: Args, current: () => boolean) {
+    return this.action('inkchapter_invoke_action',args,current)
+  }
 
   structure(args: Args) {
     const registry = this.port.actions
@@ -163,7 +170,7 @@ export class DocumentGrant {
     }
   }
 
-  private action(tool: Tool, args: Args) {
+  private action(tool: Tool, args: Args, current?: () => boolean) {
     const registry = this.port.actions
     if (!registry) return fail('CAPABILITY_UNAVAILABLE')
     this.snapshot(args)
@@ -177,10 +184,11 @@ export class DocumentGrant {
       return { ...base, ...page(items,start) }
     }
     try {
-      const result = registry.invoke(args.capabilityId!,args.schemaVersion!,args.generation!,args.input!,this.allow)
+      const access = current ? (action: Parameters<Access>[0]) => current() && this.allowView(action) : this.allow
+      const result = registry.invoke(args.capabilityId!,args.schemaVersion!,args.generation!,args.input!,access)
       this.snapshot(args)
       if (registry.generation !== base.generation) return fail('STALE_PLAN')
-      return { ...base, capabilityId: args.capabilityId, schemaVersion: args.schemaVersion, status: 'read', result }
+      return { ...base, capabilityId: args.capabilityId, schemaVersion: args.schemaVersion, status: current ? 'VIEW_VERIFIED' : 'read', result }
     } catch (error) {
       if (error instanceof Refusal) throw error
       return fail(error instanceof CapabilityError ? error.code : 'INTERNAL_ERROR')
@@ -189,7 +197,7 @@ export class DocumentGrant {
   call(tool: Tool, args: Args) {
     const live = this.current()
     if (tool === 'inkchapter_get_capabilities') return capabilities(true, this.inspect, this.port.checking(), this.propose, !!this.port.planner?.(),
-      this.permissions.some(p => p !== 'dispatch' && p !== 'moduleInspect' && p !== 'moduleManage') && this.port.services ? permitted(this.permissions, this.port.services) : undefined,
+      this.permissions.some(usesResources) && this.port.services ? permitted(this.permissions, this.port.services) : undefined,
       this.permissions.includes('dispatch'), this.inboxOnly, !!this.port.actions?.discover(this.visible).items.some(a => a.available), this.continuous, this.canSave && !!this.port.writer?.save,
       this.continuous && this.permissions.includes('moduleManage') && !!this.port.modules && !!this.port.writer?.clean)
     if (this.inboxOnly) return fail('PERMISSION_DENIED')

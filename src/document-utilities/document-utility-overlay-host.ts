@@ -21142,6 +21142,10 @@ export class DocumentUtilityOverlayHost {
   }
 
   foldState() { return this.disposed ? undefined : this.contentBlockToolbar?.foldState() }
+  codeBlock(index: number) { return this.disposed ? undefined : this.contentBlockToolbar?.codeBlock(index) }
+  setCodeFolded(index: number, fence: HTMLElement, folded: boolean) {
+    return !this.disposed && !!this.contentBlockToolbar?.setCodeFolded(index,fence,folded)
+  }
 
   setAllCodeFolded(folded: boolean): void {
     if (!this.disposed) this.contentBlockToolbar?.setAllCodeFolded(folded)

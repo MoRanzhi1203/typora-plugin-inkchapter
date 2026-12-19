@@ -1,11 +1,12 @@
 /** Shared, closed schemas. No host, SDK or platform imports. */
 export const protocol = '1.4'
-export const connectorVersion = '1.6.0'
+export const connectorVersion = '1.6.1'
 export const frameLimit = 65536
 export const idPattern = /^[a-f0-9]{32}$/
 export type Patch = { start: number; end: number; before: string; after: string }
 export const permissions = {
   dispatch: '接收墨章任务',
+  viewControl: '控制当前文档视图（代码折展，须选连续修改）',
   moduleInspect: '查看模块、依赖及启停影响（只读）',
   moduleManage: '管理本库已装业务模块（含连带启停、保存开关；须选连续修改）',
   export: '导出文件', resources: '当前稿件图片', gallery: '图库与远端目录', transfer: '传输图片',
@@ -105,7 +106,7 @@ export const definitions = {
   inkchapter_list_actions: schema({ ...cursor, generation: offset }, required),
   inkchapter_invoke_action: schema({ ...ref, generation: offset, schemaVersion: offset,
     capabilityId: { type: 'string', maxLength: 96, pattern: '^[a-z][a-z0-9-]*([.][a-z][a-z0-9-]*)+$' },
-    input: { type: 'object', additionalProperties: true } }),
+    input: { type: 'object', additionalProperties: true }, ownerEpoch: id },[...required,'generation','schemaVersion','capabilityId','input']),
   inkchapter_plan_modules: schema({ ...ref, generation: offset, moduleId: { type: 'string', maxLength: 96, pattern: '^[a-z][a-z0-9-]*$' },
     intent: { type: 'string', enum: ['enable','disable'] } }),
   inkchapter_apply_modules: schema({ ...ref, planId: id, ownerEpoch: id }),
@@ -118,6 +119,13 @@ export const definitions = {
 export const structureIds = ['section.move','section.split','section.merge','toc.insert'] as const
 export function structural(tool: unknown, args: unknown) {
   return tool === 'inkchapter_invoke_action' && isObject(args) && structureIds.some(id => id === args.capabilityId)
+}
+export const viewIds = ['code.fold.set','code.fold.block'] as const
+export function controlsView(tool: unknown, args: unknown) {
+  return tool === 'inkchapter_invoke_action' && isObject(args) && viewIds.some(id => id === args.capabilityId)
+}
+export function usesResources(permission: Permission) {
+  return permission !== 'dispatch' && permission !== 'moduleInspect' && permission !== 'moduleManage' && permission !== 'viewControl'
 }
 export type Tool = keyof typeof definitions
 export const tools = Object.keys(definitions) as Tool[]

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { foldActions } from '../modules/code-fold-actions'
 import { navigationActions } from '../modules/navigation-actions'
 import { planTocInsertion } from '../navigation/insert-toc'
 import { ModuleRuntime, type ModuleSpec } from '../core/module-runtime'
@@ -19,7 +20,7 @@ import { Sessions } from './session'
 const source = '# Draft\r\n\r\nFirst note.\r\n\r\nSecond note.\r\n'
 const replace = (before: string, after: string, input = source) => ({ start: input.indexOf(before), end: input.indexOf(before) + before.length, before, after })
 const changes = [replace('First', 'One'), replace('Second', 'Two')]
-function client(scope: 'save' | 'operate' | 'propose' | 'inspect' | 'read' = 'propose', modules?: Pick<SourcePort,'actions'|'modules'>, manage = false) {
+function client(scope: 'save' | 'operate' | 'propose' | 'inspect' | 'read' = 'propose', modules?: Pick<SourcePort,'actions'|'modules'>, manage = false, view = false) {
   const id = opaque(), window = opaque()
   let seq = 0, now = 100, disk = 'base', error = false, delayed = false, done = (_ok: boolean) => {}
   const live = { key: 'fixture/a.md', renderer: window, generation: 1, revision: 3, editor: {}, markdown: source }
@@ -44,7 +45,7 @@ function client(scope: 'save' | 'operate' | 'propose' | 'inspect' | 'read' = 'pr
   }
   const { challenge } = send({ kind: 'hello', label: 'client' })
   send({ kind: 'pair', challenge })
-  sessions.decide(id, scope, manage ? ['moduleManage'] : [])
+  sessions.decide(id, scope, manage ? ['moduleManage'] : view ? ['viewControl'] : [])
   const token = response.token
   const call = (tool: string, args = {}, clear = true) => send({ kind: 'call', tool: 'inkchapter_' + tool, args, token }, clear)
   const { id: docId, version } = call('get_active_document').data, ref = { docId, version }
@@ -60,6 +61,31 @@ function client(scope: 'save' | 'operate' | 'propose' | 'inspect' | 'read' = 'pr
     expire() { now += 120000 }, conflict() { disk = 'external' }, corrupt() { error = true },
     delay() { delayed = true }, release() { done(true) } }
 }
+
+it('controls the view only under its own scope, active handoff and a clear input probe', async () => {
+  for (const view of [false,true]) {
+    const actions = new CapabilityRegistry(), change = vi.fn()
+    actions.bind({ id: 'code-fold', version: '1', required: {} },foldActions(() => ({
+      foldState: () => ({ blocks: 2, folded: change.mock.calls.length }), setAllCodeFolded: change,
+      codeBlock: () => undefined, setCodeFolded: () => false,
+    })),new AbortController().signal)
+    const c = client('operate',{ actions },false,view)
+    const args = { ...c.ref, generation: actions.generation, schemaVersion: 1, capabilityId: 'code.fold.set', input: { folded: true } }
+    const run = (ownerEpoch: string, clear = true) => c.call('invoke_action',{ ...args, ownerEpoch },clear)
+    expect(c.call('list_actions',c.ref).data.items.some((a: { id: string }) => a.id === args.capabilityId)).toBe(view)
+    expect(run(opaque()).error.code).toBe(view ? 'EDIT_OWNERSHIP_REQUIRED' : 'PERMISSION_DENIED')
+    expect(await c.sessions.handoff(c.id)).toBe(true)
+    const epoch = c.call('get_edit_state').data.ownerEpoch
+    expect(run(epoch,false).error.code).toBe('IME_ACTIVE')
+    expect(change).not.toHaveBeenCalled()
+    if (view) expect(run(epoch).data).toMatchObject({ status: 'VIEW_VERIFIED', result: { folded: 1 } })
+    else expect(run(epoch).error.code).toBe('PERMISSION_DENIED')
+    c.sessions.reclaim()
+    expect(run(epoch).ok).toBe(false)
+    expect(change).toHaveBeenCalledTimes(view ? 1 : 0)
+    expect(c.write).not.toHaveBeenCalled()
+  }
+})
 
 describe('managed module switches', () => {
   function managed(manage = true) {

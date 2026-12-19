@@ -305,6 +305,33 @@ export class CodeFenceToolbar {
     return { blocks: blocks.length, folded }
   }
 
+  /** Resolve by rendered ordinal, then retain the node identity for the duration of
+   * one call. Reading a deferred block does not mount controls or move the caret. */
+  codeBlock(index: number) {
+    const root = this.boundRoot
+    if (!root || !this.foldState()) return
+    const fence = root.querySelectorAll<HTMLElement>(CODE_BLOCK_SELECTOR)[index]
+    if (!fence) return
+    const target = resolveContentBlockTargetFromElement(fence,root)
+    if (target?.kind !== 'code') return
+    const text = this.readCodeText(target)
+    if (text == null || !root.contains(fence)) return
+    const folded = fence.classList.contains(CODE_FOLD_CLASS)
+    return { fence, text, folded, lines: countCodeLines(text), preview: this.previewLines() }
+  }
+
+  setCodeFolded(index: number, fence: HTMLElement, folded: boolean) {
+    const root = this.boundRoot
+    if (!root || !this.foldState() || root.querySelectorAll(CODE_BLOCK_SELECTOR)[index] !== fence) return false
+    const target = resolveContentBlockTargetFromElement(fence,root)
+    if (target?.kind !== 'code') return false
+    const view = this.ensureRequestedFence(target)
+    if (!view || view.fence !== fence) return false
+    this.syncViewContent(view,target,this.previewLines())
+    if (view.folded !== folded) this.toggleFold(view,null)
+    return true
+  }
+
   /** Apply the ordinary per-fence interaction, including caret safety, to this document. */
   setAllCodeFolded(folded: boolean): void {
     const root = this.boundRoot

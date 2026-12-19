@@ -9,7 +9,7 @@ import { ResourceTasks } from './tasks'
 import { identify } from './agents'
 import { Inbox, prepare } from './assignments'
 import type { Draft, Purpose, Receipt } from './assignments'
-import { route, exact, failure, idPattern, isObject, protocol, structural, valid } from './protocol'
+import { route, exact, failure, idPattern, isObject, protocol, structural, valid, controlsView, usesResources } from './protocol'
 import type { Args, Code, CollaborationTool, Tool, Permission, TaskTool } from './protocol'
 import type { SourceLease } from '../infrastructure/document-source-transaction'
 
@@ -77,6 +77,17 @@ export class Sessions {
       peer.operations?.cancelPending()
       this.record(peer,'reclaim','OK')
     }
+  }
+  private view(peer: Peer, args: Args) {
+    const { authority, grant } = peer
+    if (!grant || !authority?.permits(this.subject(peer),'view.control',this.now()) || peer.inbox?.receipt) throw new Refusal('PERMISSION_DENIED')
+    if (this.saving || peer.operations?.reviewing || peer.tasks?.busy) throw new Refusal('TASK_BUSY')
+    const target = this.target(peer), lease = grant.snapshot(args)
+    if (target.generation !== args.generation) throw new Refusal('STALE_PLAN')
+    return this.editing.transact(args.ownerEpoch ?? '',target,current => {
+      this.source.writer!.baseline(lease)
+      return grant.view(args,() => current() && authority.permits(this.subject(peer),'view.control',this.now()))
+    },() => ({ target: this.target(peer), expected: lease.markdown }))
   }
   private modules(id: string, peer: Peer, args: Args, apply: boolean) {
     const { modules: manager, writer, actions } = this.source, { grant, authority } = peer
@@ -325,13 +336,15 @@ export class Sessions {
       else if (choice !== 'deny') {
         const canSave = choice === 'save', continuous = canSave || choice === 'operate', propose = continuous || choice === 'propose'
         if (continuous && (!this.source.lockEditor || !this.source.inputClear)) throw new Refusal('CAPABILITY_UNAVAILABLE')
+        const view = permissions.includes('viewControl')
+        if (view && !continuous) throw new Refusal('PERMISSION_DENIED')
         const manage = continuous && permissions.includes('moduleManage')
         if (permissions.includes('moduleManage') && (!manage || !this.source.modules || !this.source.writer?.clean)) throw new Refusal('PERMISSION_DENIED')
         if (manage && !permissions.includes('moduleInspect')) permissions = [...permissions,'moduleInspect']
         p.grant = new DocumentGrant(this.source, lease, this.host, choice === 'inspect' || propose, propose, permissions, choice === 'inbox', continuous, canSave)
         if (continuous) p.authority = new LocalGrant(this.subject(p),manage ? 'manage' : 'operate','preAuthorized',
           ['document.read','document.inspect','document.write',...(canSave ? ['document.save' as const] : []),
-            ...(manage ? ['module.inspect','module.enable','module.disable'] as const : [])],this.now() + 15 * 60000)
+            ...(view ? ['view.control'] as const : []), ...(manage ? ['module.inspect','module.enable','module.disable'] as const : [])],this.now() + 15 * 60000)
         if (permissions.includes('dispatch')) p.inbox = new Inbox(p.grant, p.session, p.client.name, this.now,
           () => this.io.update(), receipt => {
             this.history.unshift(receipt)
@@ -342,7 +355,7 @@ export class Sessions {
           this.record(p, action, result)
           if (key) p.inbox?.settled(key,action,result)
         }
-        if (permissions.some(key => key !== 'dispatch' && key !== 'moduleInspect' && key !== 'moduleManage') && this.source.services) p.tasks = new ResourceTasks(this.source, p.grant, this.now,
+        if (permissions.some(usesResources) && this.source.services) p.tasks = new ResourceTasks(this.source, p.grant, this.now,
           () => this.io.update(), () => this.peers.get(id) === p && p.expires > this.now(),
           record)
         if (p.grant.propose) p.operations = new Operations(this.source, p.grant, this.now,
@@ -408,7 +421,8 @@ export class Sessions {
       if (this.editing.busy && (tool === 'inkchapter_request_apply' || service === 'tasks' && !value.args.taskId &&
           tool !== 'inkchapter_inspect_resources')) throw new Refusal('TASK_BUSY')
       if (tool === 'inkchapter_get_edit_state' && this.editing.holder === p.session) this.editing.check(this.target(p))
-      const data = tool === 'inkchapter_plan_modules' || tool === 'inkchapter_apply_modules' ? this.modules(id,p,value.args,tool === 'inkchapter_apply_modules')
+      const data = controlsView(tool,value.args) ? this.view(p,value.args)
+        : tool === 'inkchapter_plan_modules' || tool === 'inkchapter_apply_modules' ? this.modules(id,p,value.args,tool === 'inkchapter_apply_modules')
         : tool === 'inkchapter_get_edit_state' ? { ...this.editing.status(p.session), policy: p.authority?.policy ?? 'perOperation' }
         : tool === 'inkchapter_save_document' || tool === 'inkchapter_get_save_status' ? this.save(p,value.args,tool === 'inkchapter_get_save_status')
         : tool === 'inkchapter_execute_operation' ? this.execute(id,p,value.args)

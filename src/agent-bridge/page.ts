@@ -68,7 +68,8 @@ class AgentPage extends SettingTab {
       state === 'RETURN_REQUESTED' ? '正在收回' : held ? '正在核验，尚未交接' : '你持有编辑权'
     text(bar,'strong',status)
     if (peer) text(bar,'small',peer.client.name + ' · ' + peer.session.slice(0,8) + ' · ' + peer.document + (peer.canSave ? ' · 可保存' : ' · 不保存正文') +
-      (peer.permissions?.includes('moduleManage') ? ' · 可启停本库模块' : ''))
+      (peer.permissions?.includes('moduleManage') ? ' · 可启停本库模块' : '') +
+      (peer.permissions?.includes('viewControl') ? ' · 可控制视图' : ''))
     const action = held ? button(bar,recovery ? '重试恢复' : '收回编辑权',() => sessions.reclaim()) :
       button(bar,'已结束输入，交出编辑权',() => { if (peer) void this.giveControl(peer.id) })
     action.onmousedown = e => e.preventDefault()
@@ -255,7 +256,7 @@ class AgentPage extends SettingTab {
       text(dialog, 'p', '「允许提案」逐次确认。「连续修改正文」另需本人交出编辑权，之后可连续改稿，不含保存。查看模块为只读。管理模块另需勾选，交接后可连续启停，开关保存到本库。图片和导出仍逐次审批。')
       text(dialog, 'p', risk)
       const extras = text(dialog, 'details', '') as HTMLDetailsElement
-      text(extras, 'summary', '另行授权查看模块、接收任务、导出、图片与分享（默认全部关闭）')
+      text(extras, 'summary', '另行授权控制视图、管理模块、接收任务、导出、图片与分享（默认全部关闭）')
       text(extras, 'p', '“仅接收任务”忽略附加勾选。以下仅对这次配对生效。传输和迁移还需勾选当前稿件图片；上传另需远端新建；分享另需图库与远端新建。')
       const grid = text(extras, 'div', '')
       grid.className = 'agent-permissions'
@@ -275,7 +276,7 @@ class AgentPage extends SettingTab {
         const inbox = button(actions, '仅接收任务', () => sessions.decide(pending.id, 'inbox'))
         inbox.title = '只接收本次预览范围，不叠加勾选项'
       }
-      const basic = () => [...selected].filter(key => key !== 'moduleManage')
+      const basic = () => [...selected].filter(key => key !== 'moduleManage' && key !== 'viewControl')
       button(actions, '读取正文', () => sessions.decide(pending.id, 'read', basic()))
       button(actions, '正文及检查', () => sessions.decide(pending.id, 'inspect', basic()))
       button(actions, '允许提案', () => sessions.decide(pending.id, 'propose', basic()))

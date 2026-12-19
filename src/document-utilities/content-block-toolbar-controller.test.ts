@@ -20,6 +20,8 @@ import {
   imageCopyFailureText,
   type CodeDiagnosticMark,
 } from './content-block-toolbar-controller'
+import { foldActions } from '../modules/code-fold-actions'
+import { CapabilityRegistry } from '../core/capability-registry'
 import { bindNumberedHtml } from '../heading-numbering/numbered-native-export'
 import { academic } from '../heading-numbering/document-typography'
 import { codeContentSignature } from './content-block-toolbar-code-source'
@@ -1007,6 +1009,29 @@ describe('V3 image toolbar (container-bound)', () => {
     expect(nodes.map(n => n.outerHTML)).toEqual(before)
     controller.dispose()
     expect(nodes.map(n => n.outerHTML)).toEqual(before)
+  })
+
+  it('reads the full copy source while folded and rejects a replaced node or changed source', () => {
+    let text = 'q'.repeat(4095) + '😀' + LONG_CODE
+    harness = createHarness({ source: cid => cid === 'long' ? text : SHORT_CODE })
+    const { controller, longFence, copyText } = harness, actions = new CapabilityRegistry()
+    actions.bind({ id: 'code-fold', version: '1', required: {} },foldActions(() => controller),new AbortController().signal)
+    const run = (id: string, input: Record<string,unknown>) => actions.invoke(id,1,actions.generation,input,() => true)
+    const first = run('code.copy',{ index: 0 }), block = first.block
+    expect(first.next).toBe(4095)
+    expect(run('code.fold.block',{ index: 0, block, folded: true })).toMatchObject({ folded: true, matched: true })
+    const second = run('code.copy',{ index: 0, block, offset: first.next })
+    expect(String(first.text) + second.text).toBe(text)
+    expect(copyText).not.toHaveBeenCalled()
+    expect(() => run('code.copy',{ index: 0, block, offset: 4096 })).toThrow('INVALID_REQUEST')
+    const short = run('code.copy',{ index: 1 })
+    expect(run('code.fold.block',{ index: 1, block: short.block, folded: true })).toMatchObject({ folded: false, matched: false })
+    expect(controller.foldState()).toEqual({ blocks: 2, folded: 1 })
+    text += 'x'
+    expect(() => run('code.copy',{ index: 0, block, offset: 4095 })).toThrow('STALE_PLAN')
+    text = text.slice(0,-1)
+    longFence.replaceWith(longFence.cloneNode(true))
+    expect(() => run('code.fold.block',{ index: 0, block, folded: false })).toThrow('STALE_PLAN')
   })
 
   it('applies independent idempotent code commands past the eager toolbar limit', () => {

@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.6.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.6.1）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -18,7 +18,7 @@ IPC 是逐行 UTF-8 JSON，Broker 在宿主侧添加独立的连接标识。请�
 |---|---|---|
 |get_capabilities|无|配对前仅协议和权限状态；之后列明服务缺席或未授权原因；aliases 只列可用的专用工具别名|
 |list_actions|引用、可选 offset 和 generation|返回本窗口允许的模块动作、就绪状态、输入输出约束和目录代次。续页须携带原代次|
-|invoke_action|引用、capabilityId、schemaVersion、generation、input|执行已绑定且获准的动作，返回同一文档、版本、代次、动作标识、状态和 result|
+|invoke_action|引用、capabilityId、schemaVersion、generation、input，控制视图另带 ownerEpoch|执行已绑定且获准的动作，返回同一文档、版本、代次、动作标识、状态和 result|
 |get_active_document|无|触发本地配对；正文授权后返回窗口、文档、版本、显示名、结构状态。dirty 未知时为 null|
 |read_document|引用、可选 offset|正文；零基 UTF-16 分片，不切断代理对|
 |get_outline|引用、可选 offset|正文及检查；按条分页，parentId 表示层级，line 从 1 起，start 从 0 起|
@@ -46,6 +46,12 @@ IPC 是逐行 UTF-8 JSON，Broker 在宿主侧添加独立的连接标识。请�
 [动作注册中心](../../src/core/capability-registry.ts)按作用域注册，同批拒绝重复 ID。schemaVersion 是单个动作的接口版，moduleVersion 是发布者版本，generation 是当前装配代次，version 是文档版本。调用时再次核对文档、服务、权限及封闭参数，结果也必须符合契约。STALE_PLAN 时丢弃所有旧页再发现，VERSION_INCOMPATIBLE 时核对接口，STALE_SOURCE 时重新读取文档版本。决不能自动重放有副作用的调用。切换连接程序或插件版本后须重新连接。
 
 运行 `pnpm run audit:capabilities` 生成 `artifacts/capabilities/manifest.json`。清单含模块目录、设置入口、专用工具输入及最小返回字段、业务动作、命令位置、权限与测试映射。CALLABLE 表示已有调用路径，UI_ADAPTER 表示已有交互等效路径；GAP 表示缺少完整调用路径，未定契约使用 null。静态清单不能证明具体装配的可用性或执行结果。审计会拒绝重复、孤立命令和未识别的命令工厂；新增非命令交互也要更新[语义映射](../../scripts/architecture/capability-map.mjs)。最终交付检查增加 `--require-complete`，存在缺口时失败。
+
+## 代码块视图与复制
+
+正文及检查可调用 code.copy，输入零基渲染顺序 index，输出与工具栏复制相同的源码和折叠事实。每页至多 4096 个 UTF-16 单元，续页原样传 block 并用 next 作 offset。节点重建、顺序或文本变化须丢弃原定位。此适配不改剪贴板。
+
+视图控制需要本地额外勾选 viewControl、连续模式、当前交接和明确的原生输入状态。invoke_action 顶层携带 ownerEpoch；code.fold.set 输入 folded，code.fold.block 输入 index、block、folded。VIEW_VERIFIED 表示已读回视图，目标是否达到以实际折叠数或 matched 为准。短代码和受光标保护的代码可以保持展开。服务端另核对文档版本与磁盘基线，活动派发不可转用这项授权。
 
 ## 模块查询
 

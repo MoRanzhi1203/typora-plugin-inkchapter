@@ -5,7 +5,7 @@ import ts from 'typescript'
 import { build } from 'esbuild'
 import { pathToFileURL } from 'node:url'
 import { inventory } from './capability-map.mjs'
-import { tools, route, protocol } from '../../src/agent-bridge/protocol.ts'
+import { tools, route, protocol, viewIds } from '../../src/agent-bridge/protocol.ts'
 
 const read = file => fs.readFileSync(file,'utf8')
 const catalog = JSON.parse(read('src/modules/catalog.json'))
@@ -139,9 +139,11 @@ const actions = inventory.map(row => {
   const format = id.match(/^export\.(docx|html|pdf|png)$/)?.[1]
   const incomplete = partial[id]
   const route = routes.get(format ? 'export.document' : incomplete?.[0] ?? id)
-  const callable = !incomplete && (!!route || binding?.effect === 'read' || id === 'toc.insert' && binding?.effect === 'buffer-write')
-  const status = callable ? id === 'document.selection' ? 'UI_ADAPTER' : 'CALLABLE' : 'GAP'
+  const view = binding?.effect === 'view' && viewIds.includes(id) && binding.editOwnership === 'document-exclusive'
+  const callable = !incomplete && (!!route || binding?.effect === 'read' || view || id === 'toc.insert' && binding?.effect === 'buffer-write')
+  const status = callable ? ['document.selection','code.copy'].includes(id) ? 'UI_ADAPTER' : 'CALLABLE' : 'GAP'
   const tests = binding?.effect === 'buffer-write' ? ['src/agent-bridge/operations.test.ts'] : route?.tests ?? (id === 'document.selection' ? ['src/modules/document-selection.test.ts']
+    : view ? ['src/agent-bridge/operations.test.ts','src/document-utilities/content-block-toolbar-controller.test.ts']
     : binding && id.startsWith('module.') ? ['src/core/module-manager.test.ts','src/agent-bridge/session.test.ts']
     : id === 'formula.facts' ? ['src/modules/formula-action.test.ts']
     : binding && id.startsWith('heading.') ? ['src/heading-numbering/numbering-persistence-service.test.ts']
@@ -158,8 +160,8 @@ const actions = inventory.map(row => {
   if (id === 'share.create') permission.push('gallery','remoteWrite')
   if (['image.convert','image.upload','image.download'].includes(id)) permission.push('resources')
   if (id === 'image.upload') permission.push('remoteWrite')
-  return { ...row, ui, status, moduleVersion: mod.version, dependencies: mod.required, lifecycle: mod.activation ?? 'host',
-    risk: doc ? 'content' : effect === 'read' ? 'disclosure' : effect === 'view' ? 'focus' : 'external-change',
+  return { ...row, ui, status, ...(id === 'code.copy' && { effect: 'read', uiEffect: effect, adapter: 'Return the same source text without changing the system clipboard' }), moduleVersion: mod.version, dependencies: mod.required, lifecycle: mod.activation ?? 'host',
+    risk: doc ? 'content' : effect === 'read' || binding?.effect === 'read' ? 'disclosure' : effect === 'view' ? 'focus' : 'external-change',
     tool: route?.tool ?? (callable ? 'inkchapter_invoke_action' : null), ...(format && { fixed: { format } }),
     permissions: binding?.permissions ?? (permission ?? null),
     target: binding?.target ?? (effect === 'module-change' ? 'installation' : effect === 'config-write' ? 'user' : 'document'),
