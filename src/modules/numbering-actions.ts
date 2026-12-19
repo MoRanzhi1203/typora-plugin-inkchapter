@@ -7,7 +7,7 @@ import type { PlannedObjectNumber } from '../heading-numbering/object-number-per
 const heading = object({ line: index, level: index, title: { type: 'string', maxLength: 16000 },
   expected: label, source: label, effective: label, ownership: label, action: label })
 const issue = object({ line: index, level: index, code: label, severity: label, fix: label })
-export function headingActions(service: () => NumberingPersistenceService | undefined) {
+export function headingFactActions(service: () => NumberingPersistenceService | undefined) {
   const ready = () => !!service()
   return [
     factPages('heading.facts','标题编号事实','源码行、层级、标题、已有编号、结构预期编号及策略生效值。行号从 1 开始。',heading,ready,

@@ -1,3 +1,4 @@
+import { normalizeNumberingPersistenceConfig } from '../heading-numbering/numbering-persistence-settings'
 import { planException, type HeadingFrame } from './heading-exceptions'
 import { headingPolicies } from './heading-policies'
 import { headingFormats } from './heading-formats'
@@ -10,7 +11,7 @@ import { getDefaultHeadingNumberingSettings, resolveEffectiveSettings, sanitizeH
 import type { HeadingNumberingScopeStore as Scopes, HeadingNumberingSettings as Settings } from '../heading-numbering/heading-types'
 import type { InkChapterPluginSettings } from '../settings/inkchapter-plugin-settings'
 
-type Store = Pick<InkChapterPluginSettings,'get' | 'commitNumbering'>
+type Store = Pick<InkChapterPluginSettings,'get' | 'commitNumbering'> & Partial<Pick<InkChapterPluginSettings,'pinPreferences'>>
 const unavailable = (): never => { throw new CapabilityError('CAPABILITY_UNAVAILABLE') }
 const presets = PRESET_LIST.map(p => p.key)
 function load(raw: Scopes | undefined): Scopes | null {
@@ -49,6 +50,7 @@ export function headingRules(store: Store, key: () => string | null, refresh: ()
   }
   const policies = headingPolicies(store,current,activePath,publish)
   return {
+    pinPreferences: () => store.pinPreferences?.(normalizeNumberingPersistenceConfig) ?? (() => false),
     formats: headingFormats(store,current,() => load(read()) ?? unavailable(),publish),
     inspect() {
       const scope = load(read()), id = current()

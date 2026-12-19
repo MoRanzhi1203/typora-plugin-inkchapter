@@ -20,7 +20,14 @@ export interface Contract {
 export type Descriptor = Contract & { readonly moduleId: string; readonly moduleVersion: string; readonly dependencies: readonly string[] }
 export type Access = (action: Descriptor) => boolean
 export type Input = Record<string, unknown>
+/** Private transaction companion. Never included in an action result or serialized to clients. */
+export interface SourceEffect {
+  readonly proof: string
+  current(): boolean
+  verified(next: string): boolean
+}
 export interface ActionSource {
+  readonly stage?: (effect: SourceEffect) => void
   readonly markdown: string
   readonly sections: readonly { sectionId: string; parentId: string | null; level: number; title: string; line: number; start: number }[]
 }

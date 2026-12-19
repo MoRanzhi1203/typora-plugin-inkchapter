@@ -1,10 +1,10 @@
-import { CapabilityError, type Access, type CapabilityRegistry } from '../core/capability-registry'
+import { CapabilityError, type Access, type CapabilityRegistry, type SourceEffect } from '../core/capability-registry'
 import { randomBytes } from 'crypto'
 import { parseMarkdownHeadings } from '../infrastructure/markdown-headings'
 import type { SourceLease } from '../infrastructure/document-source-transaction'
 import type { DocumentDiagnosticsSnapshot } from '../document-utilities/diagnostics-types'
 import type { TaskServices } from './tasks'
-import { collaboration, edits, permitted, protocol, routes, structureIds, extensionFix, supports, tasks, tools, usesResources, viewIds } from './protocol'
+import { collaboration, edits, permitted, protocol, routes, structureIds, isHeadingWrite, extensionFix, supports, tasks, tools, usesResources, viewIds } from './protocol'
 import type { Args, Code, Patch, Tool, TaskTool, Permission } from './protocol'
 
 export const opaque = () => randomBytes(16).toString('hex')
@@ -147,7 +147,8 @@ export class DocumentGrant {
   }
 
   private readonly allowStructure: Access = a => !this.inboxOnly && this.inspect && this.propose &&
-    (a.moduleId === 'navigation' && structureIds.some(id => id === a.id) || extensionFix(a.id) && a.id === a.moduleId + '.fix') &&
+    (a.moduleId === 'navigation' && structureIds.some(id => id === a.id) ||
+      a.moduleId === 'headings' && isHeadingWrite(a.id) || extensionFix(a.id) && a.id === a.moduleId + '.fix') &&
     a.effect === 'buffer-write' && a.target === 'document' && a.preview &&
     a.editOwnership === 'document-exclusive' && a.permissions.length === 1 && a.permissions[0] === 'document.write'
   private readonly allowView: Access = a => this.continuous && !this.inboxOnly && this.permissions.includes('viewControl') &&
@@ -163,13 +164,13 @@ export class DocumentGrant {
     return this.action('inkchapter_invoke_action',args,current)
   }
 
-  structure(args: Args) {
+  structure(args: Args, stage?: (effect: SourceEffect) => void) {
     const registry = this.port.actions
     if (!registry) return fail('CAPABILITY_UNAVAILABLE')
     const { markdown } = this.snapshot(args)
     try {
       const result = registry.invoke(args.capabilityId!, args.schemaVersion!, args.generation!, args.input!, this.allowStructure,
-        { markdown, sections: this.nodes ?? [] })
+        { markdown, sections: this.nodes ?? [], ...(isHeadingWrite(args.capabilityId) && { stage }) })
       this.snapshot(args)
       if (registry !== this.port.actions || args.generation !== registry.generation) return fail('STALE_PLAN')
       return result as { patches: Patch[]; summary: string }

@@ -151,6 +151,7 @@
       "src/modules/heading-preferences.ts",
       "src/modules/heading-preferences.scss",
       "src/modules/heading-source-review.ts",
+      "src/modules/heading-source-actions.ts",
       "src/heading-numbering/heading-labels.scss",
       "src/heading-numbering/outline-labels.scss",
       "src/heading-numbering/numbering-persistence-service.ts"

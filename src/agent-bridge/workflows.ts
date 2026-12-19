@@ -8,6 +8,7 @@ import { ConfigurationError, type UiConfiguration } from '../settings/ui-configu
 import { SettingTemplates } from '../settings/setting-templates'
 import { DocumentGrant, opaque, Refusal, type SourcePort } from './document'
 import type { Operations } from './operations'
+import { isHeadingWrite } from './protocol'
 import type { Args, Code, Tool } from './protocol'
 import { resourceAction, runResource, type Artifact, type ResourceHost } from './workflow-resources'
 import type { SaveReceipt } from './save'
@@ -19,7 +20,7 @@ interface Host extends ResourceHost {
   clear(): Promise<boolean>
   view(args: Args): unknown
   configure(args: Args): { status: string; configVersion: string }
-  execute(args: Args): { version: string; bufferVerified: boolean; selectedChanges: number }
+  execute(args: Args): { version: string; bufferVerified: boolean; selectedChanges: number; reason?: Code }
   save(args: Args, query: boolean): SaveReceipt
   record(action: string, code: Code | 'OK'): void
 }
@@ -224,12 +225,22 @@ export class Workflows {
     if (stepPolicy(action).effect === 'write') {
       if (!operations) return refuse('PERMISSION_DENIED')
       const proposal = (action === 'diagnostic.fix' ? operations.call('inkchapter_propose_diagnostic_fixes',{ ...ref,mode: 'allSafe' })
-        : operations.call('inkchapter_invoke_action',args)) as { proposalId: string; candidateHash: string }
+        : operations.call('inkchapter_invoke_action',args)) as { proposalId: string; candidateHash: string; status: string }
+      if (proposal.status === 'UNCHANGED') return { status: 'UNCHANGED', count: 0 }
       try {
+        const stable = isHeadingWrite(action) && this.host.config.pinSourcePreferences()
         const result = this.host.execute({ ...ref, ownerEpoch, proposalId: proposal.proposalId, candidateHash: proposal.candidateHash })
         if (!result.bufferVerified) return refuse('READBACK_FAILED')
         ref.version = result.version
         const receipt = { status: 'BUFFER_VERIFIED', count: result.selectedChanges }
+        if (result.reason) return { ...receipt, followupError: result.reason }
+        if (stable) {
+          try {
+            const version = this.host.config.inspect().configVersion
+            if (version !== plan.configVersion && !stable()) return { ...receipt, followupError: 'STALE_PLAN' }
+            plan.configVersion = version
+          } catch { return { ...receipt, followupError: 'OUTCOME_UNKNOWN' } }
+        }
         if (action !== 'diagnostic.fix') return receipt
         try {
           const { remaining, issues } = this.diagnostics(ref)

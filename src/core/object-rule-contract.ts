@@ -55,6 +55,7 @@ export type RestoreRule = (check: () => void) => void
 export interface RulePlan { changed: boolean; receipt?: object; write(check: () => void): RestoreRule }
 export interface RulePort {
   inspect(): object
+  pinPreferences?(): () => boolean
   plan(input: unknown): RulePlan
   formats?: { page(offset: number, formatId?: string, slot?: number): object; plan(input: unknown): RulePlan }
 }

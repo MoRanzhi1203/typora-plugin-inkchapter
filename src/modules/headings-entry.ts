@@ -9,7 +9,7 @@ import { OutlineLabelController } from '../heading-numbering/outline-label-contr
 import { numberedCopy, numberedCopyAction } from './numbered-copy'
 import { headingRules } from './heading-rules'
 import { liveHeadingFrame } from './heading-exceptions'
-import { headingActions } from './numbering-actions'
+import { headingActions } from './heading-source-actions'
 import { NumberingPersistenceService } from '../heading-numbering/numbering-persistence-service'
 import { isAdaptiveNumberingStyleExplicit } from '../heading-numbering/numbering-persistence-settings'
 import { resolveOverrides, sourceOverrides, hasExplicitDocumentHeadingFormat } from '../heading-numbering/heading-display-plan'

@@ -5,7 +5,7 @@ import ts from 'typescript'
 import { build } from 'esbuild'
 import { fileURLToPath } from 'node:url'
 import { inventory } from './capability-map.mjs'
-import { tools, route, protocol, viewIds } from '../../src/agent-bridge/protocol.ts'
+import { tools, route, protocol, viewIds, isHeadingWrite } from '../../src/agent-bridge/protocol.ts'
 
 const read = file => fs.readFileSync(file,'utf8')
 const catalog = JSON.parse(read('src/modules/catalog.json'))
@@ -81,7 +81,8 @@ const compiled = await build({ stdin: { contents: [
   "import { foldContracts } from './src/modules/code-fold-actions'",
   "import { numberedCopyAction } from './src/modules/numbered-copy'",
   "import { selectionAction } from './src/modules/document-selection'",
-  "import { headingActions, captionActions } from './src/modules/numbering-actions'",
+  "import { headingActions } from './src/modules/heading-source-actions'",
+  "import { captionActions } from './src/modules/numbering-actions'",
   "import { navigationActions } from './src/modules/navigation-actions'",
   "import { formulaAction } from './src/modules/formula-action'",
   "const absent = () => undefined",
@@ -159,9 +160,11 @@ const actions = inventory.map(row => {
   const settings = !!methods || numbering || ['ui.settings','code.settings','toc.settings','diagnostic.settings'].includes(id)
   const route = routes.get(formats ? 'config.inspect' : settings ? 'config.change' : format ? 'export.document' : incomplete?.[0] ?? id)
   const view = binding?.effect === 'view' && viewIds.includes(id) && binding.editOwnership === 'document-exclusive'
-  const callable = !incomplete && (!!route || binding?.effect === 'read' || view || id === 'toc.insert' && binding?.effect === 'buffer-write')
+  const headingWrite = isHeadingWrite(id) && row.moduleId === 'headings' &&
+    binding?.effect === 'buffer-write' && binding.preview && binding.editOwnership === 'document-exclusive' && binding.permissions.join() === 'document.write'
+  const callable = !incomplete && (!!route || binding?.effect === 'read' || view || headingWrite || id === 'toc.insert' && binding?.effect === 'buffer-write')
   const status = callable ? ['document.selection','code.copy','heading.copy'].includes(id) ? 'UI_ADAPTER' : 'CALLABLE' : 'GAP'
-  const tests = numbering || methods || formats ? [headingRule || methods || formats ? 'src/modules/heading-rules.test.ts' : 'src/modules/object-rules.test.ts','src/agent-bridge/operations.test.ts'] : settings ? ['src/settings/ui-configuration.test.ts','src/agent-bridge/operations.test.ts'] : binding?.effect === 'buffer-write' ? ['src/agent-bridge/operations.test.ts'] : route?.tests ?? (id === 'document.selection' ? ['src/modules/document-selection.test.ts']
+  const tests = headingWrite ? ['src/heading-numbering/numbering-persistence-service.test.ts','src/agent-bridge/operations.test.ts'] : numbering || methods || formats ? [headingRule || methods || formats ? 'src/modules/heading-rules.test.ts' : 'src/modules/object-rules.test.ts','src/agent-bridge/operations.test.ts'] : settings ? ['src/settings/ui-configuration.test.ts','src/agent-bridge/operations.test.ts'] : binding?.effect === 'buffer-write' ? ['src/agent-bridge/operations.test.ts'] : route?.tests ?? (id === 'document.selection' ? ['src/modules/document-selection.test.ts']
     : view ? ['src/agent-bridge/operations.test.ts','src/document-utilities/content-block-toolbar-controller.test.ts']
     : binding && id.startsWith('module.') ? ['src/core/module-manager.test.ts','src/agent-bridge/session.test.ts']
     : id === 'heading.copy' ? ['src/modules/numbered-copy.test.ts','src/heading-numbering/numbered-selection.test.ts']
@@ -185,6 +188,7 @@ const actions = inventory.map(row => {
     risk: doc ? 'content' : effect === 'read' || binding?.effect === 'read' ? 'disclosure' : effect === 'view' ? 'focus' : 'external-change',
     tool: route?.tool ?? (callable ? 'inkchapter_invoke_action' : null), ...(format && { fixed: { format } }),
     ...((methods || formats) && { service: 'src/modules/heading-formats.ts', fixed: formats ? { formatOffset: 0 } : { operation: 'format' }, methods }),
+    ...(headingWrite && { service: 'src/modules/heading-source-actions.ts', workflow: id }),
     ...(numbering && { fixed: { operation: 'numbering', settings: { kind: id.split('.')[0] } },
       service: exceptions ? 'src/modules/heading-exceptions.ts' : id === 'heading.settings' ? 'src/modules/heading-policies.ts' : headingRule ? 'src/modules/heading-rules.ts' : 'src/modules/object-rules.ts', validator: 'src/core/object-rule-contract.ts', workflow: id }),
     permissions: binding?.permissions ?? (permission ?? null),

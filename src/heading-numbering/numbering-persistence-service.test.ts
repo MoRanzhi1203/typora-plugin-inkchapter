@@ -1,4 +1,4 @@
-import { headingActions } from '../modules/numbering-actions'
+import { headingFactActions } from '../modules/numbering-actions'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { PluginSettings } from '@typora-community-plugin/core'
 import type { InkChapterSettings } from '../settings/settings-model'
@@ -243,7 +243,7 @@ describe('R-new — ownership ledger repair', () => {
 describe('R08 — number persistence runtime service', () => {
   it('pages the same effective heading numbers as the UI and rejects mixed snapshots', () => {
     const h = createHarness('# Title\n' + Array.from({ length: 103 },(_,i) => '## Section ' + i).join('\n'))
-    const [facts, conflicts] = headingActions(() => h.service)
+    const [facts, conflicts] = headingFactActions(() => h.service)
     const page = facts.execute({})
     expect(page).toMatchObject({ more: true, total: 104, next: 100 })
     expect(page.items).toMatchObject(h.service.planCurrent()!.headings.slice(0,100).map(row => ({
@@ -377,6 +377,25 @@ describe('R08 — number persistence runtime service', () => {
     expect(harness.markdown()).toContain('## 2.5 手工编号')
   })
 
+  it('restores only the ownership of the verified heading command on native undo and redo', () => {
+    const history = { generation: 1, index: -1, commandStack: [] as object[] }
+    const original = '# 文稿\n## 1. 甲\n## 乙'
+    const h = createHarness(original,{ history })
+    const plan = h.service.prepareSourceCommand('fill',original)!
+    expect(plan.current()).toBe(true)
+    expect(plan.verified(original)).toBe(false)
+    expect(h.service.getDiagnosticsFacts().ownership).toEqual({})
+    history.commandStack[++history.index] = {}; h.setMarkdown(plan.next)
+    expect(plan.verified(plan.next)).toBe(true)
+    expect(plan.verified(plan.next)).toBe(false)
+    const saved = h.service.getDiagnosticsFacts().ownership
+    expect(Object.values(saved).filter(row => row.ownership === 'inkchapter')).toHaveLength(1)
+    history.index = -1; h.setMarkdown(original); h.service.reconcileClearHistory()
+    expect(h.service.getDiagnosticsFacts().ownership).toEqual({})
+    history.index = 0; h.setMarkdown(plan.next); h.service.reconcileClearHistory()
+    expect(h.service.getDiagnosticsFacts().ownership).toEqual(saved)
+    expect(h.writes).toEqual([])
+  })
   it('replays adoption and clear separately, without claiming the previous manual prefix', () => {
     const history = { generation: 1, index: -1, commandStack: [] as object[] }
     const original = '# 文稿\n## 1. 甲\n## 乙'

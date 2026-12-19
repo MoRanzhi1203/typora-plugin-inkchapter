@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.16.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.17.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -211,6 +211,21 @@ apply_modules 在交接期间复查输入法、独占权、源与磁盘一致性
 正文输入状态由窗口捕获的 compositionstart、compositionupdate、compositionend、isComposing 和 Process 等信号，以及 Broker 对当前 Typora 进程候选窗的观察共同判断。仅在持有编辑权时每秒补查原生状态，每笔有冲突的请求仍独立检查。候选活动、探针超时、状态不明均不可放行，已交接时失效并清理待执行正文及模块计划；迟到的周期检查不能撤销新一轮交接。检测不依赖正文变化，不记录按键或候选词。未确认写入时核查原 proposalId，不重发。RECOVERY_REQUIRED 时先从交接条恢复锁。
 
 显式保存每连接最多 128 个意图，clientId 为本次新生成的 32 位小写十六进制标识。只经原生保存保护调用当前稿的保存，期间不做额外编号维护。开始保存后查 get_save_status，不自动再次请求。只有实际磁盘稳定回读，内容、编码、换行和文件身份复核通过，才返回 DISK_VERIFIED、sha256、bytes、encoding、eol。DISK_UNCONFIRMED 或 OUTCOME_UNKNOWN 时由用户核实；原生异步写入和外部进程之间仍存在竞态，不能承诺条件写入。
+
+## 标题源码预案
+
+[内置标题动作](../../src/modules/heading-source-actions.ts) 走 invoke_action，使用 list_actions 返回的 generation、schemaVersion 1、当前 docId 和 version。仅 headings 注册的白名单动作可进入正文预案，使用 document.write，支持逐次审批和交接后连续执行。工作流使用同名动作与相同输入。
+
+|动作|行为|
+|---|---|
+|heading.write|按当前源码策略写入，保留不受管的已有错号。其他存储模式或只检测策略先单独通过配置事务切换。|
+|heading.fill|只补缺号，不改已有前缀。|
+|heading.sync|按当前源码策略重算。以上三项要求启用编号和源码模式。|
+|heading.renumber|显式自适应修复，不改自动维护开关。|
+|heading.remove|仅移除可证明归属的安全前缀。|
+|heading.clear-manual|仅接受 {"line":7} 一类一基行号；没有可靠手工前缀则拒绝。|
+
+前五项传 {} 或 {"lines":[3,7]}，行号由 heading.facts 或 get_outline 提供。按全文规划后筛选，单组 1–24 条差异，受原有帧、文档和补丁上限约束。超限时重新读取版本并分批规划。带行号的工作流步骤须在其他正文或资源修改之前。没有差异返回 UNCHANGED，不产生可执行凭据。PREVIEW_READY 只含最小差异，规则、稿件、模块代次、磁盘或归属变化使预案失效。只在正文回读通过后更新受管记录，未修改的手工编号不被接管。BUFFER_VERIFIED 伴随 reason=OUTCOME_UNKNOWN 表示正文已写入但归属未确认，应停止并核对，不能重试原预案。磁盘另行保存。
 
 ## 章节与目录预案
 

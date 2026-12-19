@@ -7,6 +7,9 @@ import { editor } from 'typora'
 import { assetServices } from './assets'
 import { convertImageReferences } from '../image-management/image-inline'
 import { UiConfiguration } from '../settings/ui-configuration'
+import { headingActions } from '../modules/heading-source-actions'
+import { NumberingPersistenceService } from '../heading-numbering/numbering-persistence-service'
+import { getPresetLevels } from '../heading-numbering/presets'
 import { headingRules } from '../modules/heading-rules'
 import { objectRules } from '../modules/object-rules'
 import type { NumberingSection, InkChapterSettings } from '../settings/settings-model'
@@ -126,6 +129,18 @@ describe('session workflows', () => {
     }
     return { c, ctrl, configuration, actions, save, plan, args, run, result }
   }
+  it('executes a heading workflow once, verifies no-op replay, then saves the same source version', async () => {
+    const steps = ['heading.write','heading.fill','heading.facts','document.save'].map((action,index) =>
+      ({ action, id: 'step-' + index, schemaVersion: 1, input: {} }))
+    const { run, result, c, save } = await setup({ schema: 1, steps },client => {
+      client.live.markdown = '# Root\n## Intro'
+      attachHeadings(client,client.port.actions!)
+    })
+    expect(run().data.status).toBe('RUNNING')
+    expect((await result()).steps.map((s: { status: string }) => s.status)).toEqual(['BUFFER_VERIFIED','UNCHANGED','READ','DISK_VERIFIED'])
+    expect(c.write).toHaveBeenCalledTimes(1); expect(save).toHaveBeenCalledTimes(1)
+    expect(c.live.markdown).toBe('# Root\n## 1. Intro')
+  })
   it.each([false,true])('keeps format deletion distinct from setting writes (delete grant %s)', async allowed => {
     const { c, args } = await setup(definition,undefined,{ permissions: allowed ? ['configWrite','formatDelete'] : ['configWrite'] })
     const list = () => c.call('get_settings',{ ...c.ref, formatOffset: 0 }).data
@@ -659,6 +674,107 @@ describe('delegated operation sessions', () => {
     expect(await result).toBe(false)
     expect(c.sessions.editing.busy).toBe(false)
     expect(c.write).not.toHaveBeenCalled()
+  })
+})
+
+function attachHeadings(c: ReturnType<typeof client>, actions: CapabilityRegistry) {
+  const stop = new AbortController(), settings: Partial<InkChapterSettings> = {}
+  const service = new NumberingPersistenceService({
+    settings: { get: (key: keyof InkChapterSettings) => settings[key], set: (key: string,value: unknown) => Object.assign(settings,{ [key]: value }) } as never,
+    getDocumentKey: () => 'private-doc', getMarkdown: () => c.live.markdown,
+    getHeadingSettings: () => ({ preset: 'decimal-hierarchical', maxDepth: 6, enabled: true, numberingStart: 'h2',
+      levels: getPresetLevels('decimal-hierarchical') }),
+    getSourceOverrideEntries: () => ({ entries: [], counterPolicy: 'skip' }),
+  })
+  actions.bind({ id: 'headings', version: '1', required: {} },headingActions(() => service),stop.signal)
+  return { service, settings, stop }
+}
+
+describe('heading source proposals', () => {
+  const draft = '# Root\r\n\r\n## Background\r\n\r\nText.\r\n\r\n~~~md\r\n## Ignore\r\n~~~\r\n\r\n## Method'
+  function open(scope: 'inspect' | 'propose' | 'operate' = 'propose', markdown = draft) {
+    const actions = new CapabilityRegistry(), c = client(scope,{ actions })
+    c.live.markdown = markdown
+    const { service, settings, stop } = attachHeadings(c,actions)
+    const ref = () => ({ ...c.ref, version: c.call('get_active_document').data.version })
+    const run = (id: string, input: object = {}, clear = true) => c.call('invoke_action', { ...ref(), capabilityId: 'heading.' + id,
+      input, generation: actions.generation, schemaVersion: 1 },clear)
+    const apply = (p: { proposalId: string }) => {
+      const arg = { proposalId: p.proposalId }
+      expect(c.call('request_apply',arg).data.status).toBe('AWAITING_APPROVAL')
+      c.approve()
+      return c.call('get_operation_status',arg).data
+    }
+    return { c, service, settings, stop, run, apply, ref }
+  }
+  it('writes a protected multiline buffer once, verifies ownership and removes only managed prefixes', () => {
+    const { c, service, run, apply } = open()
+    const p = run('fill').data
+    expect(p).toMatchObject({ status: 'PREVIEW_READY', selectedChanges: 2 })
+    expect(JSON.stringify(p)).not.toMatch(/private-doc|proof|ownership|Background/)
+    expect(service.getDiagnosticsFacts().ownership).toEqual({})
+    expect(c.write).not.toHaveBeenCalled()
+    expect(apply(p)).toMatchObject({ status: 'BUFFER_VERIFIED', bufferVerified: true })
+    expect(c.live.markdown).toBe(draft.replace('## Background','## 1. Background').replace('## Method','## 2. Method'))
+    expect(Object.values(service.getDiagnosticsFacts().ownership).filter(o => o.ownership === 'inkchapter')).toHaveLength(2)
+    expect(run('fill').data.status).toBe('UNCHANGED')
+    expect(apply(run('remove').data).status).toBe('BUFFER_VERIFIED')
+    expect(c.live.markdown).toBe(draft); expect(c.write).toHaveBeenCalledTimes(2)
+  })
+  it('calculates ordinals across a long outline but only claims explicitly selected rows', () => {
+    const doc = '# Book\n' + Array.from({ length: 31 },(_,i) => '## Topic ' + i).join('\n')
+    const { c, run, apply, service } = open('propose',doc)
+    expect(run('fill').error.code).toBe('LIMIT_EXCEEDED')
+    expect(run('fill',{ lines: [3,3] }).error.code).toBe('INVALID_REQUEST')
+    expect(run('fill',{ lines: [3,33] }).error.code).toBe('CAPABILITY_UNAVAILABLE')
+    expect(apply(run('fill',{ lines: [3,32] }).data).selectedChanges).toBe(2)
+    expect(c.live.markdown).toBe(doc.replace('## Topic 1\n','## 2. Topic 1\n').replace('## Topic 30','## 31. Topic 30'))
+    expect(Object.values(service.getDiagnosticsFacts().ownership).filter(r => r.ownership === 'inkchapter')).toHaveLength(2)
+    expect(apply(run('remove',{ lines: [3] }).data).selectedChanges).toBe(1)
+    expect(c.live.markdown).toBe(doc.replace('## Topic 30','## 31. Topic 30'))
+  })
+  it('retains manual ownership on other lines even when an explicit sync matches the existing label', () => {
+    const original = '# Root\n## 1. Existing\n## Missing'
+    const { run, apply, c } = open('propose',original)
+    expect(apply(run('sync').data).status).toBe('BUFFER_VERIFIED')
+    expect(c.live.markdown).toBe(original.replace('## Missing','## 2. Missing'))
+    expect(apply(run('remove').data).status).toBe('BUFFER_VERIFIED')
+    expect(c.live.markdown).toBe(original)
+  })
+  it('reports verified text separately if the host cannot record ownership and refuses replay', async () => {
+    const { c, service, run, ref } = open('operate')
+    expect(await c.sessions.handoff(c.id)).toBe(true)
+    const ownerEpoch = c.call('get_edit_state').data.ownerEpoch
+    const { proposalId, candidateHash } = run('write').data
+    vi.spyOn(service,'reconcileOwnership').mockReturnValue(false)
+    const args = { ...ref(), proposalId, candidateHash, ownerEpoch }
+    const result = c.call('execute_operation',args)
+    expect(result.data).toMatchObject({ status: 'BUFFER_VERIFIED', bufferVerified: true, reason: 'OUTCOME_UNKNOWN' })
+    expect(c.call('execute_operation',args).error.code).toBe('STALE_SOURCE')
+    expect(c.write).toHaveBeenCalledTimes(1)
+  })
+  it('checks the exact manual line, refuses injected fields, malformed targets, IME and missing write permission', () => {
+    const { c, run, apply } = open('propose','# Root\n## 3D模型\n## 2. 说明\n')
+    expect(run('clear-manual',{ line: 2 }).error.code).toBe('CAPABILITY_UNAVAILABLE')
+    expect(run('clear-manual',{ line: 3, after: 'Other' }).error.code).toBe('INVALID_REQUEST')
+    expect(run('clear-manual',{ line: 3 },false).error.code).toBe('IME_ACTIVE')
+    expect(apply(run('clear-manual',{ line: 3 }).data).status).toBe('BUFFER_VERIFIED')
+    expect(c.live.markdown).toBe('# Root\n## 3D模型\n## 说明\n')
+    expect(open('inspect').run('sync').error.code).toBe('PERMISSION_DENIED')
+    expect(open('propose',draft.replace('## Background','## 9. Background')).run('remove').data.status).toBe('UNCHANGED')
+  })
+  it.each(['settings','cancel','unload','readback'] as const)('never claims ownership after %s', reason => {
+    const { c, service, run, stop } = open()
+    const { proposalId } = run('renumber').data
+    expect(c.call('request_apply',{ proposalId }).data.status).toBe('AWAITING_APPROVAL')
+    const revision = c.review().revision
+    if (reason === 'settings') service.setSettings({ syncTiming: 'manual' },'global')
+    if (reason === 'unload') stop.abort()
+    if (reason === 'readback') c.corrupt()
+    c.approve(revision,reason !== 'cancel')
+    expect(c.call('get_operation_status',{ proposalId }).data.status).not.toBe('BUFFER_VERIFIED')
+    expect(c.write).toHaveBeenCalledTimes(reason === 'readback' ? 1 : 0)
+    expect(service.getDiagnosticsFacts().ownership).toEqual({})
   })
 })
 

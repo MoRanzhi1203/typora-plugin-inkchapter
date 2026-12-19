@@ -38,6 +38,17 @@ export class InkChapterPluginSettings extends PluginSettings<InkChapterSettings>
   private publishing?: string
   private revision = 0
   get configurationRevision() { return this.revision }
+  /** A synchronous source commit may reconcile the ownership ledger. Never absorb preference changes. */
+  pinPreferences(project: (value: InkChapterSettings['numberingPersistence'] | undefined) => unknown) {
+    const snapshot = () => {
+      const { numberingPersistence, ...rest } = this._data
+      const preferences = project(numberingPersistence && { ...numberingPersistence, ownership: {} })
+      return JSON.stringify([rest,preferences])
+    }
+    const before = snapshot()
+    return () => !this.closed && this.repository === this.host.config && this.repository.configDir === this.destination.configDir &&
+      before === snapshot()
+  }
   storedUi(): Partial<InkChapterUiSettings> { return Object.hasOwn(this._data,'ui') ? this._data.ui ?? {} : {} }
   commitUi(next: Partial<InkChapterUiSettings>, check: () => void) {
     this.commitSection('ui',next as InkChapterUiSettings,check)

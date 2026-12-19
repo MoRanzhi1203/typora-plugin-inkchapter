@@ -552,6 +552,75 @@ export class NumberingPersistenceService {
 
   // ── commands ───────────────────────────────────────────
 
+
+  /** Plan against a pinned buffer. The caller owns the source transaction, never the ledger. */
+  prepareSourceCommand(command: 'write' | 'fill' | 'sync' | 'renumber' | 'remove' | 'clear-manual', markdown: string, line?: number, lines?: ReadonlySet<number>) {
+    const active = this.captureSession(), id = this.getDocumentKey()
+    if (!id || !active() || this.writing || this.deps.getMarkdown() !== markdown) return null
+    const facts = this.getDiagnosticsFacts()
+    const proofOf = (data: HeadingNumberPersistenceFacts) => sourceDigest(JSON.stringify([
+      id, data.settings, data.storageMode, data.policy, data.syncTiming, data.adaptiveDocumentStyle,
+      data.overrideEntries, data.counterPolicy, data.ownership, [...(data.writtenAlphabeticRows ?? [])],
+    ]))
+    const proof = proofOf(facts)
+    const current = () => active() && !this.writing && id === this.getDocumentKey() && this.deps.getMarkdown() === markdown &&
+      proof === proofOf(this.getDiagnosticsFacts())
+    let plan: HeadingNumberPersistencePlan | undefined
+    let patches: HeadingNumberPatch[], next: string
+    if (command === 'clear-manual') {
+      const target = parseMarkdownHeadings(markdown).headings.find(h => h.line === line)
+      if (!target) return null
+      const after = stripHeadingManualNumberPrefix(target.raw)
+      if (!after) return null
+      patches = [{ line: target.line, before: target.raw, after }]
+      next = editSourceLines(markdown,new Map([[target.line - 1,after]]))
+    } else {
+      const remove = command === 'remove', repair = command === 'renumber'
+      // Changing the storage policy requires a separate settings grant and receipt.
+      if (!remove && !repair && (!facts.enabled || facts.storageMode !== 'source' ||
+          command === 'write' && facts.policy === 'detect-only')) return null
+      plan = planHeadingNumberPersistence(markdown, repair ? { ...facts.settings, enabled: true } : facts.settings, {
+        mode: 'source', policy: repair ? 'adaptive' : command === 'fill' ? 'preserve' : facts.policy,
+        ownership: facts.ownership, overrideEntries: facts.overrideEntries, counterPolicy: facts.counterPolicy,
+        ...(remove ? { removeManagedOnly: true } : { writtenAlphabeticRows: facts.writtenAlphabeticRows,
+          adaptiveDocumentStyle: facts.adaptiveDocumentStyle, autoRepairMismatch: command !== 'write' }),
+      })
+      if (lines && plan.headings.filter(h => lines.has(h.line)).length !== lines.size) return null
+      // Select only after computing counters across the complete outline. Unselected rows confer no ownership.
+      const allowed = new Set(plan.headings.filter(row => (!lines || lines.has(row.line)) &&
+        (command !== 'fill' || row.action === 'write')).map(row => row.line))
+      patches = plan.patches.filter(p => allowed.has(p.line))
+      next = patches.length === plan.patches.length ? plan.nextMarkdown :
+        editSourceLines(markdown,new Map(patches.map(p => [p.line - 1,p.after])))
+      if (patches.length !== plan.patches.length) plan = { ...plan, nextMarkdown: next, patches,
+        headings: plan.headings.map(h => allowed.has(h.line) ? h : { ...h, after: h.before }) }
+    }
+    const record = this.trackOwnership(markdown,next)
+    let used = false
+    return { patches, next, proof, current, verified: (value: string) => {
+      if (used || next === markdown || value !== next || !active() || id !== this.getDocumentKey() || this.deps.getMarkdown() !== next) return false
+      used = true
+      if (plan && command !== 'remove') {
+        // A source edit is not consent to adopt unmodified manual numbers elsewhere.
+        if (!this.reconcileOwnership()) return false
+        const confirmed = getDocumentOwnership(this.getConfig(),id)
+        for (const row of plan.headings) {
+          if (row.before !== row.after && (row.action === 'write' || row.action === 'update'))
+            confirmed[row.identity] = plan.ownership[row.identity]
+        }
+        this.persistOwnership(id,{ ...plan, ownership: confirmed })
+        if (JSON.stringify(getDocumentOwnership(this.getConfig(),id)) !== JSON.stringify(confirmed)) return false
+        if (this.live) this.rememberAlphabeticRows(plan)
+      } else if (!this.reconcileOwnership()) return false
+      record?.()
+      this.remember(next)
+      this.lastWrittenHash = hashMarkdown(next)
+      this.lastSignature = computeHeadingStructureSignature(next)
+      this.lastFailure = null
+      return active() && id === this.getDocumentKey() && this.deps.getMarkdown() === next
+    } }
+  }
+
   writeNumbersToSource(): NumberingSyncResult {
     const policy = this.getSettings().existingNumberPolicy
     return this.explicitWrite('command-write-source', policy === 'detect-only' ? 'adopt' : undefined)

@@ -1,18 +1,19 @@
+import type { SourceEffect } from '../core/capability-registry'
 import { opaque, Refusal } from './document'
 import type { DocumentGrant, SourcePort } from './document'
 import { candidate, describeChanges } from './patches'
-import { messages, structural, structureIds } from './protocol'
+import { messages, structural, structureIds, isHeadingWrite } from './protocol'
 import type { Args, Code, Patch, Tool } from './protocol'
 import type { DocumentDiagnosticsSnapshot } from '../document-utilities/diagnostics-types'
 
 type Phase = 'PREVIEW_READY' | 'AWAITING_APPROVAL' | 'APPROVED' | 'APPLYING' | 'BUFFER_VERIFIED' |
   'REJECTED' | 'EXPIRED' | 'CANCELLED' | 'STALE' | 'READBACK_FAILED' | 'FAILED'
 type Context = { docId: string; version: string; baseline: string; groups: Patch[][]; selected: boolean[]
-  snapshot: DocumentDiagnosticsSnapshot | null; diagnostic: boolean; code?: string; diagnostics?: Args['diagnostics']; mode?: Args['mode']; structure?: Args }
+  snapshot: DocumentDiagnosticsSnapshot | null; diagnostic: boolean; code?: string; diagnostics?: Args['diagnostics']; mode?: Args['mode']; structure?: Args; effect?: SourceEffect }
 type Operation = { proposalId: string; version: string; summary: string; expiresAt: number; status: Phase; reason?: Code
   hash: string; count: number; skipped?: number; context?: Context; approval?: string; revision: string }
 // A rule extension is a prose planner; it never inherits the structural exemption.
-const structured = (args?: Args) => structureIds.some(id => id === args?.capabilityId)
+const structured = (args?: Args) => isHeadingWrite(args?.capabilityId) || structureIds.some(id => id === args?.capabilityId)
 const flatten = (groups: Patch[][], selected: boolean[]) => groups.filter((_, i) => selected[i]).flat().sort((a, b) => a.start - b.start)
 const errorCode = (error: unknown): Code => error instanceof Refusal ? error.code : 'INTERNAL_ERROR'
 
@@ -32,7 +33,8 @@ export class Operations {
     this.active = undefined
     this.record(status, reason ?? 'OK', op.proposalId)
     op.summary = ''
-    if (status === 'BUFFER_VERIFIED') this.port.feedback?.('已应用所选修改，可使用撤销。尚未核实磁盘保存。', false)
+    if (status === 'BUFFER_VERIFIED' && reason) this.port.feedback?.('正文已更新，编号归属未确认。请核对后再操作。',true)
+    else if (status === 'BUFFER_VERIFIED') this.port.feedback?.('已应用所选修改，可使用撤销。尚未核实磁盘保存。', false)
     else if (reason && status !== 'REJECTED' && status !== 'CANCELLED') this.port.feedback?.(messages[reason], true)
     this.changed()
   }
@@ -61,8 +63,13 @@ export class Operations {
     const ctx = op.context
     if (!ctx || op !== this.active || op.expiresAt <= this.now()) throw new Refusal('APPROVAL_EXPIRED')
     const lease = this.grant.snapshot(ctx), markdown = lease.markdown
-    if (ctx.structure && JSON.stringify(this.grant.structure(ctx.structure).patches) !== JSON.stringify(ctx.groups[0])) {
-      throw new Refusal('STALE_PLAN')
+    if (ctx.structure) {
+      if (ctx.effect && !ctx.effect.current()) throw new Refusal('STALE_PLAN')
+      let fresh: SourceEffect | undefined
+      const proposal = this.grant.structure(ctx.structure, effect => { fresh = effect })
+      if (fresh?.proof !== ctx.effect?.proof || JSON.stringify(proposal.patches) !== JSON.stringify(ctx.groups[0]))
+        throw new Refusal('STALE_PLAN')
+      ctx.effect = fresh
     }
     if (ctx.diagnostic) {
       if (this.port.checked(markdown) !== ctx.snapshot ||
@@ -94,13 +101,20 @@ export class Operations {
       const diagnostic = tool === 'inkchapter_propose_diagnostic_fixes'
       const snapshot = this.port.checked(lease.markdown)
       const plan = diagnostic ? this.plan(lease.markdown, snapshot, args) : undefined
-      const action = structure && this.grant.structure(structure)
+      let effect: SourceEffect | undefined
+      const action = structure && this.grant.structure(structure, planned => { effect = planned })
+      if (action && isHeadingWrite(args.capabilityId)) {
+        if (!effect || !effect.current()) throw new Refusal('STALE_PLAN')
+        if (!action.patches.length) return { status: 'UNCHANGED', docId: args.docId, version: args.version,
+          capabilityId: args.capabilityId, schemaVersion: args.schemaVersion, generation: args.generation,
+          bufferVerified: false, selectedChanges: 0, result: action }
+      }
       const groups = action ? [action.patches] : plan?.groups ?? args.changes!.map(p => [p])
       const selected = groups.map(() => true)
       const changes = diagnostic || structure ? flatten(groups, selected) : args.changes!
       const { hash } = candidate(lease.markdown, changes, diagnostic || structured(structure), this.port.captions?.())
       this.grant.snapshot(args)
-      const ctx = { docId: args.docId!, version: args.version!, baseline, groups, selected, snapshot, diagnostic, structure, code: args.code, diagnostics: args.diagnostics, mode: args.mode }
+      const ctx = { docId: args.docId!, version: args.version!, baseline, groups, selected, snapshot, diagnostic, structure, effect, code: args.code, diagnostics: args.diagnostics, mode: args.mode }
       const op: Operation = { proposalId: opaque(), version: ctx.version, summary: diagnostic ? '墨章诊断修复' : action?.summary ?? args.summary ?? '正文修改',
         expiresAt: this.now() + 120000, status: 'PREVIEW_READY', hash, count: changes.length, skipped: plan?.skipped, context: ctx, revision: opaque() }
       this.active = op
@@ -188,12 +202,18 @@ export class Operations {
       this.port.writer!.commit(lease, draft.next, (original, next) => {
         if (op.approval !== nonce) return false
         op.approval = undefined
-        if (ctx.structure && this.port.actions?.generation !== ctx.structure.generation) return false
+        if (ctx.structure && this.port.actions?.generation !== ctx.structure.generation || ctx.effect && !ctx.effect.current()) return false
         return connected() && op === this.active && revision === op.revision && op.expiresAt > this.now() &&
           original === lease && next === draft.next && op.hash === draft.hash && this.port.writer!.baseline(lease) === ctx.baseline
       }, delegated)
       if (op.approval) throw new Refusal('APPROVAL_REQUIRED')
-      this.finish(op, 'BUFFER_VERIFIED')
+      let reason: Code | undefined
+      if (ctx.effect) {
+        try {
+          if (this.port.actions?.generation !== ctx.structure?.generation || !ctx.effect.verified(draft.next)) reason = 'OUTCOME_UNKNOWN'
+        } catch { reason = 'OUTCOME_UNKNOWN' }
+      }
+      this.finish(op, 'BUFFER_VERIFIED',reason)
       return draft.next
     } catch (error) {
       this.fail(op, errorCode(error))

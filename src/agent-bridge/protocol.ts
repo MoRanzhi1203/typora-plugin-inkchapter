@@ -1,6 +1,6 @@
 /** Shared, closed schemas. No host, SDK or platform imports. */
 export const protocol = '1.4'
-export const connectorVersion = '1.16.0'
+export const connectorVersion = '1.17.0'
 export const frameLimit = 65536
 export const idPattern = /^[a-f0-9]{32}$/
 export type Patch = { start: number; end: number; before: string; after: string }
@@ -142,13 +142,15 @@ export const definitions = {
   inkchapter_cancel_workflow: schema({ clientId: id }),
 }
 // Only these built-in planners may propose structural changes. No client-provided source or patches.
+export const headingWrites = ['heading.write','heading.fill','heading.sync','heading.renumber','heading.remove','heading.clear-manual'] as const
+export const isHeadingWrite = (id: unknown) => headingWrites.some(key => id === key)
 export const structureIds = ['section.move','section.split','section.merge','toc.insert'] as const
 export function extensionFix(id: unknown): id is string {
   return typeof id === 'string' && /^ext-[a-z][a-z0-9-]{0,39}\.fix$/.test(id)
 }
 export function structural(tool: unknown, args: unknown) {
   return tool === 'inkchapter_invoke_action' && isObject(args) &&
-    (structureIds.some(id => id === args.capabilityId) || extensionFix(args.capabilityId))
+    (structureIds.some(id => id === args.capabilityId) || isHeadingWrite(args.capabilityId) || extensionFix(args.capabilityId))
 }
 export const viewIds = ['code.fold.set','code.fold.block'] as const
 export function controlsView(tool: unknown, args: unknown) {

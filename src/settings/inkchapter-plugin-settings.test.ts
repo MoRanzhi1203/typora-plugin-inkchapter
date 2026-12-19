@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import type { App, PluginManifest } from '@typora-community-plugin/core'
+import { normalizeNumberingPersistenceConfig } from '../heading-numbering/numbering-persistence-settings'
 import { InkChapterPluginSettings } from './inkchapter-plugin-settings'
 
 vi.mock('@typora-community-plugin/core', () => ({
@@ -26,6 +27,21 @@ function setup() {
   const settings = new InkChapterPluginSettings({ config } as unknown as App, {} as PluginManifest, 1)
   return { settings, config, writes, finish: async () => { release.shift()!(); await Promise.resolve() } }
 }
+
+it('allows a workflow to recognize ledger-only revisions without hiding settings or vault changes', () => {
+  const { settings, config } = setup()
+  const pin = settings.pinPreferences(normalizeNumberingPersistenceConfig)
+  settings.set('numberingPersistence',{ schemaVersion: 1, globalOrigin: 'NEW_DEFAULT',
+    global: { storageMode: 'source', syncTiming: 'save', existingNumberPolicy: 'adaptive', adaptiveNumberingStyle: 'plugin',
+      protectManagedNumbers: true, dedupeProjectedNumbers: true }, documentOverrides: {}, ownership: { doc: {} } })
+  expect(pin()).toBe(true)
+  const current = settings.get('numberingPersistence')
+  settings.set('numberingPersistence',{ ...current, documentOverrides: { doc: { syncTiming: 'manual' } } })
+  expect(pin()).toBe(false)
+  const other = settings.pinPreferences(normalizeNumberingPersistenceConfig)
+  config.configDir = 'another'
+  expect(other()).toBe(false)
+})
 
 it.each(['switch', 'dispose'])('never redirects a pending settings write on %s', async event => {
   const { settings, config, writes, finish } = setup()

@@ -93,8 +93,12 @@ export class UiConfiguration {
     const id = key === 'bodyTocVisible' ? this.host.tocKey() : this.host.checkKey()
     return id && !['__proto__','prototype','constructor'].includes(id) ? id : null
   }
-  private identity() {
-    return JSON.stringify([this.host.generation(),this.host.store.configurationRevision,this.host.tocKey(),this.host.checkKey(),
+  pinSourcePreferences() {
+    const check = this.host.numbering?.('heading')?.pinPreferences?.(), identity = this.identity(true)
+    return () => check?.() === true && identity === this.identity(true)
+  }
+  private identity(omitRevision = false) {
+    return JSON.stringify([this.host.generation(),omitRevision ? null : this.host.store.configurationRevision,this.host.tocKey(),this.host.checkKey(),
       keys.filter(key => this.host.enabled(rules[key][0]))])
   }
   private sync() {
