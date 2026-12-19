@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.18.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.19.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -227,6 +227,13 @@ apply_modules 在交接期间复查输入法、独占权、源与磁盘一致性
 
 前五项传 {} 或 {"lines":[3,7]}，行号由 heading.facts 或 get_outline 提供。按全文规划后筛选，单组 1–24 条差异，受原有帧、文档和补丁上限约束。超限时重新读取版本并分批规划。带行号的工作流步骤须在其他正文或资源修改之前。没有差异返回 UNCHANGED，不产生可执行凭据。PREVIEW_READY 只含最小差异，规则、稿件、模块代次、磁盘或归属变化使预案失效。只在正文回读通过后更新受管记录，未修改的手工编号不被接管。BUFFER_VERIFIED 伴随 reason=OUTCOME_UNKNOWN 表示正文已写入但归属未确认，应停止并核对，不能重试原预案。磁盘另行保存。
 
+## 图片搜索与定位
+
+[图片工作台动作](../../src/modules/image-list-actions.ts)由 image-edit 提供，invoke_action、schemaVersion 1。两项都使用当前文档版本和动作目录代次。
+
+- image.search 要求正文检查与当前稿件图片权限。可选 query（图名或本地文件名，至多 128 字符）、source（local、inline、remote、issue）、format（例如 jpeg、png、svg）、sort（document、name、bytes）。续页带原筛选项、snapshot 和 offset=next。返回原稿的 index 和 line、标题、格式、来源、状态、字节数和已写入的布局；未知大小为 -1，内嵌大小为估计值。本地状态及大小沿用资源目录边界，不访问远端。查询结果改变后丢弃旧分页。
+- image.locate 要求连续修改、viewControl 和顶层 ownerEpoch，输入如 {"index":1,"line":5}。核对目标引用、渲染数量与地址，再滚动到图片中心并读回视口交集。只有成功才返回 VIEW_VERIFIED 和 visible=true。不会移交焦点、改变正文或保存。
+
 ## 图片样式和名称预案
 
 [图片动作](../../src/modules/image-actions.ts)使用 invoke_action、schemaVersion 1，须具备检查和正文预案权限。index 为全文图片引用零基序号（同 inspect_resources 原始顺序，不计代码示例），line 为一基起始行。二者同时匹配当前版本才可规划；输入不接受地址、文件、原始标签或补丁。
@@ -269,7 +276,7 @@ apply_modules 在交接期间复查输入法、独占权、源与磁盘一致性
 |工具|参数|附加权限及返回|
 |---|---|---|
 |export_document|意图、format：docx / pdf / png / html|export，申请导出审批|
-|inspect_resources|引用、可选 offset|resources，行号、引用类型、状态、重复标记和 resourceId；不请求远端|
+|inspect_resources|引用、可选 offset|resources，行号、引用类型、状态、已核实的本地大小、重复标记和 resourceId；不请求远端|
 |query_gallery|意图、scope：library / github|gallery，审批后仅返回分组、类型、字节数和状态|
 |propose_resource_transfer|意图、action、targets（1–24 个各含 resourceId 的对象）|resources 必需；embed / extract / relative / absolute / migrate 另需 migrate；download 另需 transfer；upload 再加 remoteWrite。返回 PLANNED|
 |apply_resource_transfer|taskId|仅将已有方案交至本地审批，无新增参数|

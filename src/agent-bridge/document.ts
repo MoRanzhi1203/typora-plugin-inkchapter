@@ -4,7 +4,7 @@ import { parseMarkdownHeadings } from '../infrastructure/markdown-headings'
 import type { SourceLease } from '../infrastructure/document-source-transaction'
 import type { DocumentDiagnosticsSnapshot } from '../document-utilities/diagnostics-types'
 import type { TaskServices } from './tasks'
-import { collaboration, edits, permitted, protocol, routes, structureIds, isHeadingWrite, imageOwner, extensionFix, supports, tasks, tools, usesResources, viewIds } from './protocol'
+import { collaboration, edits, permitted, protocol, routes, structureIds, isHeadingWrite, imageOwner, extensionFix, supports, tasks, tools, usesResources, viewOwner } from './protocol'
 import type { Args, Code, Patch, Tool, TaskTool, Permission } from './protocol'
 
 export const opaque = () => randomBytes(16).toString('hex')
@@ -141,6 +141,8 @@ export class DocumentGrant {
   // A legacy document grant confers no view, configuration or write authority.
   private readonly allow: Access = action => {
     if (this.inboxOnly || action.effect !== 'read' || action.editOwnership !== 'none') return false
+    if (action.id === 'image.search') return action.moduleId === 'image-edit' && action.target === 'document' &&
+      action.permissions.join() === 'document.inspect,resource.read' && this.inspect && this.permissions.includes('resources') && !!this.port.services
     if (action.target === 'installation') return action.moduleId === 'core' && this.permissions.includes('moduleInspect') &&
       action.permissions.length === 1 && action.permissions[0] === 'module.inspect'
     return action.target === 'document' && action.permissions.every(p => p === 'document.read' || (p === 'document.inspect' && this.inspect))
@@ -153,7 +155,7 @@ export class DocumentGrant {
     a.effect === 'buffer-write' && a.target === 'document' && a.preview &&
     a.editOwnership === 'document-exclusive' && a.permissions.length === 1 && a.permissions[0] === 'document.write'
   private readonly allowView: Access = a => this.continuous && !this.inboxOnly && this.permissions.includes('viewControl') &&
-    a.moduleId === 'code-fold' && viewIds.some(id => id === a.id) && a.target === 'document' && a.effect === 'view' &&
+    a.moduleId === viewOwner(a.id) && a.target === 'document' && a.effect === 'view' &&
     a.editOwnership === 'document-exclusive' && a.permissions.length === 1 && a.permissions[0] === 'view.control'
   private readonly visible: Access = action => this.allow(action) || this.allowStructure(action) || this.allowView(action)
 
@@ -184,7 +186,7 @@ export class DocumentGrant {
   private action(tool: Tool, args: Args, current?: () => boolean) {
     const registry = this.port.actions
     if (!registry) return fail('CAPABILITY_UNAVAILABLE')
-    this.snapshot(args)
+    const lease = this.snapshot(args)
     const base = { docId: this.docId, version: this.version, generation: registry.generation }
     if (tool === 'inkchapter_list_actions') {
       const start = args.offset ?? 0
@@ -196,7 +198,9 @@ export class DocumentGrant {
     }
     try {
       const access = current ? (action: Parameters<Access>[0]) => current() && this.allowView(action) : this.allow
-      const result = registry.invoke(args.capabilityId!,args.schemaVersion!,args.generation!,args.input!,access)
+      const result = registry.invoke(args.capabilityId!,args.schemaVersion!,args.generation!,args.input!,access,
+        args.capabilityId === 'image.search' ? { markdown: lease.markdown, sections: [], imageFacts: () => this.port.services!.inspect(lease) } :
+          args.capabilityId === 'image.locate' ? { markdown: lease.markdown, sections: [] } : undefined)
       this.snapshot(args)
       if (registry.generation !== base.generation) return fail('STALE_PLAN')
       return { ...base, capabilityId: args.capabilityId, schemaVersion: args.schemaVersion, status: current ? 'VIEW_VERIFIED' : 'read', result }

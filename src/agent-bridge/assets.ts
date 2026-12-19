@@ -29,16 +29,17 @@ export function inspectReferences(lease: SourceLease) {
   const seen = new Set<string>()
   return references(lease).map(r => {
     const { kind, fsPath, decoded } = r.resolved
-    let status = 'unsupported'
+    let status = 'unsupported', bytes: number | undefined
     try {
       if (fsPath) {
         const stat = checkedLocal(fsPath, false, path.dirname(lease.key))
+        if (stat.size <= BigInt(Number.MAX_SAFE_INTEGER)) bytes = Number(stat.size)
         status = stat.size > single ? 'oversize' : 'present'
       } else if (kind === 'data') status = /^data:image\/(png|gif|jpeg|webp|svg\+xml);base64,/i.test(decoded) ? 'inline' : 'unsupported'
       else if (kind === 'remote') status = 'remote_unchecked'
     } catch (error) { status = (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'outside_or_unsafe' }
     const duplicate = seen.has(decoded); seen.add(decoded)
-    return { line: r.startLine, syntax: r.syntax, kind, status, duplicate }
+    return { line: r.startLine, syntax: r.syntax, kind, status, duplicate, ...(bytes !== undefined && { bytes }) }
   })
 }
 export function imageAt(lease: SourceLease, r: MarkdownImageReference) {

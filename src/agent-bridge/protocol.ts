@@ -1,6 +1,6 @@
 /** Shared, closed schemas. No host, SDK or platform imports. */
 export const protocol = '1.4'
-export const connectorVersion = '1.18.0'
+export const connectorVersion = '1.19.0'
 export const frameLimit = 65536
 export const idPattern = /^[a-f0-9]{32}$/
 export type Patch = { start: number; end: number; before: string; after: string }
@@ -13,7 +13,7 @@ export const permissions = {
   formatDelete: '允许删除未引用的自定义编号格式或重置格式库（须同时允许修改设置并交接）',
   configRead: '查看本库界面、目录、检测、标题格式库、标题、题注和公式编号设置及配置模板',
   configWrite: '查看并修改本库模板、标题格式库、题注和公式编号及本库和本文标题编号、界面、目录和检测设置（须选连续修改）',
-  viewControl: '控制当前文档视图（代码折展，须选连续修改）',
+  viewControl: '控制当前文档视图（代码折展、图片定位，须选连续修改）',
   moduleInspect: '查看模块、依赖及启停影响（只读）',
   moduleManage: '管理本库已装业务模块（含连带启停、保存开关；须选连续修改）',
   export: '导出文件', resources: '当前稿件图片', gallery: '图库与远端目录', transfer: '传输图片',
@@ -153,7 +153,8 @@ export function structural(tool: unknown, args: unknown) {
   return tool === 'inkchapter_invoke_action' && isObject(args) &&
     (structureIds.some(id => id === args.capabilityId) || isHeadingWrite(args.capabilityId) || !!imageOwner(args.capabilityId) || extensionFix(args.capabilityId))
 }
-export const viewIds = ['code.fold.set','code.fold.block'] as const
+export const viewIds = ['code.fold.set','code.fold.block','image.locate'] as const
+export const viewOwner = (id: unknown) => id === 'image.locate' ? 'image-edit' : viewIds.some(key => key === id) ? 'code-fold' : undefined
 export function controlsView(tool: unknown, args: unknown) {
   return tool === 'inkchapter_invoke_action' && isObject(args) && viewIds.some(id => id === args.capabilityId)
 }

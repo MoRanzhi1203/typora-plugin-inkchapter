@@ -37,6 +37,7 @@ import { bindModuleQueries } from './core/module-actions'
 import * as bundledCatalog from './modules/catalog.json'
 import { bindBuiltins, type ModuleSpec } from './core/module-runtime'
 import { selectionAction } from './modules/document-selection'
+import { imageListActions } from './modules/image-list-actions'
 import { imageEditAction } from './modules/image-actions'
 import { headingActions } from './modules/heading-source-actions'
 import { captionActions, objectConflict } from './modules/numbering-actions'
@@ -4489,7 +4490,7 @@ export default class extends Plugin<InkChapterSettings> {
         () => !!this.objectNumberingPersistence && !this.source.binding().mismatch && !document.body.classList.contains('typora-sourceview-on'),
         scope => numberedCopy(document,editor,
           () => this.objectNumberingPersistence!.materializeNumberedMarkdown(this.source.lease().markdown).objectPlan.nextMarkdown,scope))],
-      'image-edit': [imageEditAction('image.style')],
+      'image-edit': [...imageListActions(), imageEditAction('image.style')],
       'figure-caption': [imageEditAction('figure.caption'), ...captionActions('figure',() => this.objectNumberingPersistence)],
       'table-caption': captionActions('table',() => this.objectNumberingPersistence),
       'code-caption': captionActions('code',() => this.objectNumberingPersistence),

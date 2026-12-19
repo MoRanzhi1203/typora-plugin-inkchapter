@@ -1,23 +1,24 @@
 import { createHash } from 'crypto'
-import { CapabilityError, type Binding, type Input } from './capability-registry'
+import { CapabilityError, type Binding, type Input, type ActionSource } from './capability-registry'
 import { object, type Shape } from './contract-schema'
 
 export const index = { type: 'integer', minimum: 0, maximum: 0x7fffffff } as const
 export const label = { type: 'string', maxLength: 1024 } as const
 const snapshot = { type: 'string', minLength: 64, maxLength: 64 } as const
-const inputSchema = object({ offset: index, snapshot }, [])
 
 /** Only deterministic projections of the authorized revision. No offsets across changes in effective settings. */
 export function factPages(id: string, title: string, description: string, row: Shape,
-  ready: () => boolean, read: () => Input[] | undefined): Binding {
+  ready: () => boolean, read: (input: Input, source?: ActionSource) => Input[] | undefined,
+  filters: Shape['properties'] = {}, permissions: string[] = ['document.inspect']): Binding {
+  const inputSchema = object({ ...filters, offset: index, snapshot }, [])
   return {
-    contract: { id, title, description, target: 'document', schemaVersion: 1, permissions: ['document.inspect'],
+    contract: { id, title, description, target: 'document', schemaVersion: 1, permissions,
       inputSchema, outputSchema: object({ items: { type: 'array', items: row, maxItems: 100 }, total: index,
         offset: index, next: index, more: { type: 'boolean' }, snapshot }),
       effect: 'read', editOwnership: 'none', idempotency: 'read-only', preview: false, rollback: 'none' },
     ready,
-    execute(input) {
-      const rows = read()
+    execute(input,source) {
+      const rows = read(input,source)
       if (!rows) throw new CapabilityError('CAPABILITY_UNAVAILABLE')
       const offset = Number(input.offset ?? 0)
       const key = createHash('sha256').update(id).update(JSON.stringify(rows)).digest('hex')

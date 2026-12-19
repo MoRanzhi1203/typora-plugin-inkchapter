@@ -1,3 +1,4 @@
+import { imageListActions } from './image-list-actions'
 import { imageEditAction } from './image-actions'
 import { convertImageReferences } from '../image-management/image-inline'
 import * as path from 'path'
@@ -46,6 +47,7 @@ export const activate: PackageFeature = ({ app }, scope) => {
   })
   monitor.observe(document.body, { attributes: true, attributeFilter: ['class'] })
   scope.own(() => monitor.disconnect())
+  for (const action of imageListActions()) scope.expose(action)
   scope.expose(imageEditAction('image.style'))
   scope.provide('image.convert', convertImageReferences)
 }

@@ -7,6 +7,7 @@ import { editor } from 'typora'
 import { assetServices } from './assets'
 import { convertImageReferences } from '../image-management/image-inline'
 import { UiConfiguration } from '../settings/ui-configuration'
+import { imageListActions } from '../modules/image-list-actions'
 import { imageEditAction } from '../modules/image-actions'
 import { headingActions } from '../modules/heading-source-actions'
 import { NumberingPersistenceService } from '../heading-numbering/numbering-persistence-service'
@@ -690,6 +691,35 @@ function attachHeadings(c: ReturnType<typeof client>, actions: CapabilityRegistr
   actions.bind({ id: 'headings', version: '1', required: {} },headingActions(() => service),stop.signal)
   return { service, settings, stop }
 }
+
+it('only resolves resource metadata for a scoped image search, never during discovery or an unowned locate', () => {
+  const dir = mkdtempSync(join(realpathSync(tmpdir()),'ink-image-query-')), file = join(dir,'draft.md')
+  const services = assetServices({ installed: () => false, library: () => undefined, convert: () => undefined })
+  const inspect = vi.spyOn(services,'inspect')
+  const text = '![local](pic.png)\n![web](https://example.invalid/image.jpg?signature=private)\n![outside](../outside.png)'
+  try {
+    writeFileSync(file,text); writeFileSync(join(dir,'pic.png'),'sample')
+    const actions = new CapabilityRegistry(), stop = new AbortController()
+    actions.bind({ id:'image-edit', version:'1', required:{} },imageListActions(),stop.signal)
+    for (const allowed of [false,true]) {
+      const c = client('operate',{ actions, services },false,false,allowed ? ['resources','viewControl'] : [],file)
+      c.live.markdown = text
+      const ref = { ...c.ref, version: c.call('get_active_document').data.version }
+      const args = { ...ref,generation:actions.generation,schemaVersion:1,capabilityId:'image.search',input:{} }
+      expect(c.call('list_actions',ref).data.items.some((a: { id: string }) => a.id === args.capabilityId)).toBe(allowed)
+      expect(c.call('invoke_action',{ ...args,capabilityId:'image.locate',input:{ index:0,line:1 },ownerEpoch:opaque() }).error.code)
+        .toBe(allowed ? 'EDIT_OWNERSHIP_REQUIRED' : 'PERMISSION_DENIED')
+      expect(inspect).not.toHaveBeenCalled()
+      const response = c.call('invoke_action',args)
+      if (allowed) {
+        expect(response.data.result.items).toMatchObject([{ index:0,bytes:6 },{ source:'remote', status:'remote_unchecked' },{ status:'outside_or_unsafe' }])
+        expect(JSON.stringify(response)).not.toMatch(/example.invalid|signature|private|outside.png/)
+      } else expect(response.error.code).toBe('PERMISSION_DENIED')
+      expect(c.write).not.toHaveBeenCalled()
+    }
+    expect(inspect).toHaveBeenCalledTimes(1)
+  } finally { rmSync(dir,{ recursive:true,force:true }) }
+})
 
 describe('image source proposals', () => {
   function open(scope: 'inspect' | 'propose' | 'operate' = 'propose', owner = 'figure-caption') {

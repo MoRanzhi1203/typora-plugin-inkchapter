@@ -4,7 +4,7 @@ import { permitted, supports } from './protocol'
 import type { Args, Code, Format, TaskTool, Transfer } from './protocol'
 import type { SourceLease } from '../infrastructure/document-source-transaction'
 
-export interface ResourceFact { line: number; kind: string; syntax: string; status: string; duplicate?: boolean }
+export interface ResourceFact { line: number; kind: string; syntax: string; status: string; duplicate?: boolean; bytes?: number }
 export interface GalleryFact { kind: string; bytes: number; state: string; group?: number }
 export interface Output { relative?: string; bytes?: number; sha256?: string; result: string }
 export type Phase = 'PLANNED' | 'AWAITING_APPROVAL' | 'PREPARING' | 'RUNNING' | 'CANCELLING' |

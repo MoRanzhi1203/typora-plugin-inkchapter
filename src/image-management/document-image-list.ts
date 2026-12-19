@@ -1,8 +1,7 @@
 import * as fs from 'fs'
-import * as path from 'path'
 import type { SourceLease } from '../infrastructure/document-source-transaction'
 import { parseMarkdownImageReferences } from './image-asset-model'
-import { adjacentImageCaption } from './image-properties'
+import { filterImages, imageLabel, renderedImages, renderedTarget } from './image-list-model'
 
 export interface ImageSelection {
   lease: SourceLease
@@ -39,20 +38,11 @@ export function buildImageReferencePanel(input: {
   const ops = root.querySelector<HTMLElement>('.ic-image-ops')!
   const report = (message: string) => { root.querySelector('output')!.textContent = message }
   const live = () => input.current() || (report('文档已变化，请重新打开图片页'), false)
-  const images = () => Array.from(document.querySelectorAll<HTMLImageElement>('#write .md-image img'))
-  const initial = images()
+  const initial = renderedImages()
   const items = refs.map((ref, i) => {
-    const { kind, fsPath, decoded } = ref.resolved
-    const embedded = kind === 'data'
-    const source = embedded ? '内嵌' : fsPath ? '本地' : /^https?:/i.test(decoded) ? '远程' : '异常'
-    const caption = adjacentImageCaption(lease.markdown, ref)
-    const title = caption ? caption.label + caption.before : ref.altText || (fsPath && path.basename(fsPath)) || `图片 ${i + 1}`
-    const mime = embedded ? /^data:image\/([\w+.-]+)/i.exec(decoded)?.[1] : path.extname(decoded.split(/[?#]/)[0]).slice(1)
-    const resolve = (all: HTMLImageElement[]) => {
-      const img = all[i]
-      const raw = img?.closest('.md-image')?.getAttribute('data-src') || img?.getAttribute('src')
-      return all.length === refs.length && raw && (raw === decoded || raw === ref.rawDestination) ? img : undefined
-    }
+    const { fsPath } = ref.resolved
+    const { title, type, mime, source, bytes } = imageLabel(lease.markdown,ref,i)
+    const resolve = (all: HTMLImageElement[]) => renderedTarget(refs,i,all)
     const img = resolve(initial)
     const row = document.createElement('div')
     const check = document.createElement('input')
@@ -69,21 +59,16 @@ export function buildImageReferencePanel(input: {
     locate.title = `定位第 ${ref.startLine} 行`
     locate.onclick = () => {
       if (!live()) return
-      const target = resolve(images())
+      const target = resolve(renderedImages())
       if (!target) return report('无法核对图片位置，请检查源码或刷新')
       target.scrollIntoView({block:'center'})
       target.animate?.([{outline:'2px solid currentColor'}, {outline:'2px solid transparent'}], 1200)
     }
     const info = document.createElement('small')
-    const type = (mime || '未知').toLowerCase().replace(/^jpg$/,'jpeg').replace(/^svg\+xml$/,'svg')
-    const item = { row, ref, source, title, check, type, bytes: -1, missing: !!img?.complete && !img.naturalWidth }
+    const item = { row, ref, source, title, check, type, bytes, missing: !!img?.complete && !img.naturalWidth }
     function describe() {
       info.textContent = [source, mime?.slice(0, 10), img?.naturalWidth ? `${img.naturalWidth}×${img.naturalHeight}` : '',
         item.bytes >= 0 ? `${item.bytes} B` : '', item.missing ? '不可用' : ''].filter(Boolean).join(' · ')
-    }
-    if (embedded) {
-      const payload = decoded.slice(decoded.indexOf(',') + 1)
-      item.bytes = Math.floor(payload.replace(/=+$/, '').length * .75)
     }
     describe()
     row.append(check, thumb, locate, info)
@@ -96,11 +81,7 @@ export function buildImageReferencePanel(input: {
     report(`选中 ${items.filter(({item}) => item.check.checked).length} / ${refs.length} 处引用`)
   }
   function render() {
-    const query = search.value.toLocaleLowerCase()
-    matching = items.filter(({item, file}) => (!format.value || format.value === item.type) && (!filter.value || filter.value === item.source ||
-      (filter.value === '异常' && item.missing)) && `${item.title} ${file ? path.basename(file) : ''}`.toLocaleLowerCase().includes(query))
-    if (sort.selectedIndex === 1) matching.sort((a,b) => a.item.title.localeCompare(b.item.title))
-    if (sort.selectedIndex === 2) matching.sort((a,b) => b.item.bytes - a.item.bytes)
+    matching = filterImages(items,search.value,filter.value,format.value,sort.selectedIndex)
     rows.replaceChildren(...matching.map(({item}) => item.row))
   }
   search.oninput = filter.onchange = sort.onchange = format.onchange = render
@@ -152,7 +133,7 @@ export function buildImageReferencePanel(input: {
   button('复制图片', async () => {
     const selected = items.filter(({item}) => item.check.checked)
     if (selected.length !== 1 || !matching.includes(selected[0])) return report('请在当前列表中只选一张图片')
-    const img = selected[0].resolve(images())
+    const img = selected[0].resolve(renderedImages())
     if (!img) return report('无法核对图片位置，请检查源码或刷新')
     if (!img.complete || !img.naturalWidth || !img.naturalHeight) return report('图片尚未加载或不可用，无法复制')
     try {

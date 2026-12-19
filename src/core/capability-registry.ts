@@ -27,6 +27,7 @@ export interface SourceEffect {
   verified(next: string): boolean
 }
 export interface ActionSource {
+  readonly imageFacts?: () => readonly { line: number; kind: string; syntax: string; status: string; bytes?: number }[]
   readonly stage?: (effect: SourceEffect) => void
   readonly markdown: string
   readonly sections: readonly { sectionId: string; parentId: string | null; level: number; title: string; line: number; start: number }[]
