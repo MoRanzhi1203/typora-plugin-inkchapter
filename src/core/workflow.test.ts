@@ -18,6 +18,13 @@ it('rejects arbitrary commands, output paths, unknown fields, unbounded repeats 
     expect(() => workflow(invalid)).toThrow()
   }
 })
+it('pins image layout to the planned source and never persists names or destinations', () => {
+  const style = { id: 'resize', action: 'image.style', schemaVersion: 1, input: { index: 0, line: 2, width: '70%' } }
+  expect(workflow(recipe(style,save)).steps).toEqual([style,save])
+  for (const invalid of [recipe(read,fix,style),recipe({ ...style, input: { ...style.input, src: 'x' } }),
+    recipe({ ...style, input: { ...style.input, width: '200%' } }),recipe({ ...style, action: 'figure.caption', input: { name: 'text' } })])
+    expect(() => workflow(invalid)).toThrow()
+})
 it('limits automated resources to local transformations and non-overwriting exports', () => {
   const png = { ...read, action: 'export.png', input: { target: 'document-directory', overwrite: false } }
   for (const definition of [recipe(png,{ ...png, id: 'again' }),recipe({ ...png, input: { ...png.input, overwrite: true } }),

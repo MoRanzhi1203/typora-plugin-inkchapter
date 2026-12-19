@@ -5,7 +5,7 @@ import ts from 'typescript'
 import { build } from 'esbuild'
 import { fileURLToPath } from 'node:url'
 import { inventory } from './capability-map.mjs'
-import { tools, route, protocol, viewIds, isHeadingWrite } from '../../src/agent-bridge/protocol.ts'
+import { tools, route, protocol, viewIds, isHeadingWrite, imageOwner } from '../../src/agent-bridge/protocol.ts'
 
 const read = file => fs.readFileSync(file,'utf8')
 const catalog = JSON.parse(read('src/modules/catalog.json'))
@@ -81,12 +81,13 @@ const compiled = await build({ stdin: { contents: [
   "import { foldContracts } from './src/modules/code-fold-actions'",
   "import { numberedCopyAction } from './src/modules/numbered-copy'",
   "import { selectionAction } from './src/modules/document-selection'",
+  "import { imageEditAction } from './src/modules/image-actions'",
   "import { headingActions } from './src/modules/heading-source-actions'",
   "import { captionActions } from './src/modules/numbering-actions'",
   "import { navigationActions } from './src/modules/navigation-actions'",
   "import { formulaAction } from './src/modules/formula-action'",
   "const absent = () => undefined",
-  "const facts = [...navigationActions(absent), ...headingActions(absent), ...['figure','table','code'].flatMap(kind => captionActions(kind,absent)), formulaAction(absent,absent)]",
+  "const facts = [imageEditAction('image.style'), imageEditAction('figure.caption'), ...navigationActions(absent), ...headingActions(absent), ...['figure','table','code'].flatMap(kind => captionActions(kind,absent)), formulaAction(absent,absent)]",
   "export const contracts = [...moduleContracts, ...Object.values(foldContracts), selectionAction(absent).contract, numberedCopyAction(absent,absent).contract, ...facts.map(a => a.contract)]",
 ].join('\n'), resolveDir: process.cwd() }, bundle: true, platform: 'node', format: 'esm', write: false })
 const { contracts } = await import('data:text/javascript;base64,' + Buffer.from(compiled.outputFiles[0].contents).toString('base64'))
@@ -162,9 +163,11 @@ const actions = inventory.map(row => {
   const view = binding?.effect === 'view' && viewIds.includes(id) && binding.editOwnership === 'document-exclusive'
   const headingWrite = isHeadingWrite(id) && row.moduleId === 'headings' &&
     binding?.effect === 'buffer-write' && binding.preview && binding.editOwnership === 'document-exclusive' && binding.permissions.join() === 'document.write'
-  const callable = !incomplete && (!!route || binding?.effect === 'read' || view || headingWrite || id === 'toc.insert' && binding?.effect === 'buffer-write')
+  const imageWrite = imageOwner(id) === row.moduleId && binding?.effect === 'buffer-write' && binding.preview &&
+    binding.editOwnership === 'document-exclusive' && binding.permissions.join() === 'document.write'
+  const callable = !incomplete && (imageWrite || !!route || binding?.effect === 'read' || view || headingWrite || id === 'toc.insert' && binding?.effect === 'buffer-write')
   const status = callable ? ['document.selection','code.copy','heading.copy'].includes(id) ? 'UI_ADAPTER' : 'CALLABLE' : 'GAP'
-  const tests = headingWrite ? ['src/heading-numbering/numbering-persistence-service.test.ts','src/agent-bridge/operations.test.ts'] : numbering || methods || formats ? [headingRule || methods || formats ? 'src/modules/heading-rules.test.ts' : 'src/modules/object-rules.test.ts','src/agent-bridge/operations.test.ts'] : settings ? ['src/settings/ui-configuration.test.ts','src/agent-bridge/operations.test.ts'] : binding?.effect === 'buffer-write' ? ['src/agent-bridge/operations.test.ts'] : route?.tests ?? (id === 'document.selection' ? ['src/modules/document-selection.test.ts']
+  const tests = imageWrite ? ['src/modules/image-actions.test.ts','src/agent-bridge/operations.test.ts'] : headingWrite ? ['src/heading-numbering/numbering-persistence-service.test.ts','src/agent-bridge/operations.test.ts'] : numbering || methods || formats ? [headingRule || methods || formats ? 'src/modules/heading-rules.test.ts' : 'src/modules/object-rules.test.ts','src/agent-bridge/operations.test.ts'] : settings ? ['src/settings/ui-configuration.test.ts','src/agent-bridge/operations.test.ts'] : binding?.effect === 'buffer-write' ? ['src/agent-bridge/operations.test.ts'] : route?.tests ?? (id === 'document.selection' ? ['src/modules/document-selection.test.ts']
     : view ? ['src/agent-bridge/operations.test.ts','src/document-utilities/content-block-toolbar-controller.test.ts']
     : binding && id.startsWith('module.') ? ['src/core/module-manager.test.ts','src/agent-bridge/session.test.ts']
     : id === 'heading.copy' ? ['src/modules/numbered-copy.test.ts','src/heading-numbering/numbered-selection.test.ts']
@@ -188,6 +191,7 @@ const actions = inventory.map(row => {
     risk: doc ? 'content' : effect === 'read' || binding?.effect === 'read' ? 'disclosure' : effect === 'view' ? 'focus' : 'external-change',
     tool: route?.tool ?? (callable ? 'inkchapter_invoke_action' : null), ...(format && { fixed: { format } }),
     ...((methods || formats) && { service: 'src/modules/heading-formats.ts', fixed: formats ? { formatOffset: 0 } : { operation: 'format' }, methods }),
+    ...(imageWrite && { service: 'src/modules/image-actions.ts', ...(id === 'image.style' && { workflow: id }) }),
     ...(headingWrite && { service: 'src/modules/heading-source-actions.ts', workflow: id }),
     ...(numbering && { fixed: { operation: 'numbering', settings: { kind: id.split('.')[0] } },
       service: exceptions ? 'src/modules/heading-exceptions.ts' : id === 'heading.settings' ? 'src/modules/heading-policies.ts' : headingRule ? 'src/modules/heading-rules.ts' : 'src/modules/object-rules.ts', validator: 'src/core/object-rule-contract.ts', workflow: id }),

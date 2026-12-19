@@ -2,7 +2,7 @@ import type { SourceEffect } from '../core/capability-registry'
 import { opaque, Refusal } from './document'
 import type { DocumentGrant, SourcePort } from './document'
 import { candidate, describeChanges } from './patches'
-import { messages, structural, structureIds, isHeadingWrite } from './protocol'
+import { messages, structural, structureIds, isHeadingWrite, imageOwner } from './protocol'
 import type { Args, Code, Patch, Tool } from './protocol'
 import type { DocumentDiagnosticsSnapshot } from '../document-utilities/diagnostics-types'
 
@@ -13,7 +13,9 @@ type Context = { docId: string; version: string; baseline: string; groups: Patch
 type Operation = { proposalId: string; version: string; summary: string; expiresAt: number; status: Phase; reason?: Code
   hash: string; count: number; skipped?: number; context?: Context; approval?: string; revision: string }
 // A rule extension is a prose planner; it never inherits the structural exemption.
-const structured = (args?: Args) => isHeadingWrite(args?.capabilityId) || structureIds.some(id => id === args?.capabilityId)
+const structured = (args?: Args) => !!imageOwner(args?.capabilityId) || isHeadingWrite(args?.capabilityId) || structureIds.some(id => id === args?.capabilityId)
+// The local reviewer sees the exact diff; never echo a signed URL, file path or inline payload to MCP.
+const maskImage = <T extends Patch>(p: T) => ({ ...p, before: '[图片原文]', after: '[图片修改]' })
 const flatten = (groups: Patch[][], selected: boolean[]) => groups.filter((_, i) => selected[i]).flat().sort((a, b) => a.start - b.start)
 const errorCode = (error: unknown): Code => error instanceof Refusal ? error.code : 'INTERNAL_ERROR'
 
@@ -103,8 +105,8 @@ export class Operations {
       const plan = diagnostic ? this.plan(lease.markdown, snapshot, args) : undefined
       let effect: SourceEffect | undefined
       const action = structure && this.grant.structure(structure, planned => { effect = planned })
-      if (action && isHeadingWrite(args.capabilityId)) {
-        if (!effect || !effect.current()) throw new Refusal('STALE_PLAN')
+      if (action && (isHeadingWrite(args.capabilityId) || imageOwner(args.capabilityId))) {
+        if (isHeadingWrite(args.capabilityId) && !effect?.current()) throw new Refusal('STALE_PLAN')
         if (!action.patches.length) return { status: 'UNCHANGED', docId: args.docId, version: args.version,
           capabilityId: args.capabilityId, schemaVersion: args.schemaVersion, generation: args.generation,
           bufferVerified: false, selectedChanges: 0, result: action }
@@ -121,7 +123,7 @@ export class Operations {
       this.history.set(op.proposalId, op)
       if (this.history.size > 32) this.history.delete(this.history.keys().next().value!)
       return { ...this.receipt(op), summary: op.summary, ...(action && { docId: ctx.docId, version: ctx.version,
-        generation: args.generation, capabilityId: args.capabilityId, schemaVersion: args.schemaVersion, result: action }) }
+        generation: args.generation, capabilityId: args.capabilityId, schemaVersion: args.schemaVersion, result: imageOwner(args.capabilityId) ? { summary: action.summary, patches: action.patches.map(maskImage) } : action }) }
     }
     const op = this.history.get(args.proposalId!)
     if (!op) throw new Refusal('APPROVAL_REQUIRED')
@@ -137,7 +139,8 @@ export class Operations {
       const lease = this.validate(op)
       if (tool === 'inkchapter_preview_edits') return { ...this.receipt(op), summary: op.summary,
         protection: 'VERIFIED', diagnostics: ctx.snapshot?.structuralVerified ? 'verified' : 'degraded',
-        changes: describeChanges(lease.markdown, flatten(ctx.groups, ctx.selected)) }
+        changes: describeChanges(lease.markdown, flatten(ctx.groups, ctx.selected)).map(p =>
+          imageOwner(ctx.structure?.capabilityId) ? { ...maskImage(p), section: '' } : p) }
       if (tool !== 'inkchapter_request_apply') throw new Refusal('INVALID_REQUEST')
       if (op.status === 'PREVIEW_READY') { op.status = 'AWAITING_APPROVAL'; this.changed() }
       return this.receipt(op)

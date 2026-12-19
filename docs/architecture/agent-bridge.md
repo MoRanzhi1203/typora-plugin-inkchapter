@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.17.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.18.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -226,6 +226,15 @@ apply_modules 在交接期间复查输入法、独占权、源与磁盘一致性
 |heading.clear-manual|仅接受 {"line":7} 一类一基行号；没有可靠手工前缀则拒绝。|
 
 前五项传 {} 或 {"lines":[3,7]}，行号由 heading.facts 或 get_outline 提供。按全文规划后筛选，单组 1–24 条差异，受原有帧、文档和补丁上限约束。超限时重新读取版本并分批规划。带行号的工作流步骤须在其他正文或资源修改之前。没有差异返回 UNCHANGED，不产生可执行凭据。PREVIEW_READY 只含最小差异，规则、稿件、模块代次、磁盘或归属变化使预案失效。只在正文回读通过后更新受管记录，未修改的手工编号不被接管。BUFFER_VERIFIED 伴随 reason=OUTCOME_UNKNOWN 表示正文已写入但归属未确认，应停止并核对，不能重试原预案。磁盘另行保存。
+
+## 图片样式和名称预案
+
+[图片动作](../../src/modules/image-actions.ts)使用 invoke_action、schemaVersion 1，须具备检查和正文预案权限。index 为全文图片引用零基序号（同 inspect_resources 原始顺序，不计代码示例），line 为一基起始行。二者同时匹配当前版本才可规划；输入不接受地址、文件、原始标签或补丁。
+
+- image-edit 的 image.style：如 {"index":1,"line":5,"width":"55%","align":"center","border":true}。至少传一项样式；宽 1–100% 或 1–9999px，最多两位小数；对齐 left、center、right；宽度和对齐可传空串移除。固定高度等不安全样式拒绝。允许同名工作流步骤，须在其他改稿或资源步骤前执行。
+- figure-caption 的 figure.caption：如 {"index":0,"line":1,"name":"蓝图"}。名称为至多 160 字符的纯文字或空串。可识别的独立编号图题和替代文字同组改变；不把名称保存进工作流。
+
+共用独立模式的图片解析及精确修改服务，再解析并复核每一处目标地址、引用数量、行号、非目标标记和变更属性。沿用正文上限、差异上限、字面区校验、撤销和执行回读。无差异返回 UNCHANGED。调用与 preview_edits 中的 before/after 仅为遮盖标记，不能用作源码；本机审批展示原始差异。执行前按当前版本重新规划。
 
 ## 章节与目录预案
 

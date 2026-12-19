@@ -1,5 +1,6 @@
 import { createHash } from 'crypto'
 import { headingPatch, headingPolicy, headingException, portableRule } from './object-rule-contract'
+import { validImageStyle } from './image-contract'
 import { record } from './contract-schema'
 import { CapabilityError } from './capability-registry'
 
@@ -16,6 +17,7 @@ const read = policy('document.inspect')
 const output: StepPolicy = { permission: 'export.create', effect: 'export', target: 'document-directory' }
 const supported: Record<string,StepPolicy> = {
   'document.read': policy('document.read'), 'heading.outline': read, 'diagnostic.list': read,
+  'image.style': policy('document.write','write'),
   'heading.write': policy('document.write','write'), 'heading.fill': policy('document.write','write'),
   'heading.sync': policy('document.write','write'), 'heading.renumber': policy('document.write','write'),
   'heading.remove': policy('document.write','write'), 'heading.clear-manual': policy('document.write','write'),
@@ -47,6 +49,7 @@ export function numberingStep(action: string) {
 function inputFor(action: string, input: unknown) {
   if (action === 'heading.override' || action === 'heading.clear')
     return headingException(input) && ('clearOverrides' in input) === (action === 'heading.clear')
+  if (action === 'image.style') return validImageStyle(input)
   if (action === 'heading.clear-manual') return closed(input,['line']) && Number.isSafeInteger(input.line) && Number(input.line) >= 1 && Number(input.line) <= 524288
   if (['heading.write','heading.sync','heading.fill','heading.remove','heading.renumber'].includes(action)) {
     return closed(input,[],['lines']) && (!('lines' in input) || Array.isArray(input.lines) && input.lines.length > 0 && input.lines.length <= 24 &&
@@ -78,7 +81,7 @@ export function workflow(value: unknown): Workflow {
         typeof s.action !== 'string' || s.action.length > 64 || !inputFor(s.action,s.input)) return invalid()
     const { effect } = stepPolicy(s.action)
     // Source line targets belong to the planned revision. Re-plan after any source mutation.
-    if ((s.action === 'heading.override' || s.action === 'heading.clear-manual' || record(s.input) && 'lines' in s.input) && steps.some(row => ['write','resource'].includes(stepPolicy(row.action).effect))) return invalid()
+    if ((s.action === 'image.style' || s.action === 'heading.override' || s.action === 'heading.clear-manual' || record(s.input) && 'lines' in s.input) && steps.some(row => ['write','resource'].includes(stepPolicy(row.action).effect))) return invalid()
     if (effect === 'export' && steps.some(row => row.action === s.action)) return invalid()
     const version = s.action === 'code.copy' || s.action === 'code.fold.block' ? 2 : 1
     if (s.schemaVersion !== version) throw new CapabilityError('VERSION_INCOMPATIBLE')

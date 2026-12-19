@@ -7,6 +7,7 @@ import { editor } from 'typora'
 import { assetServices } from './assets'
 import { convertImageReferences } from '../image-management/image-inline'
 import { UiConfiguration } from '../settings/ui-configuration'
+import { imageEditAction } from '../modules/image-actions'
 import { headingActions } from '../modules/heading-source-actions'
 import { NumberingPersistenceService } from '../heading-numbering/numbering-persistence-service'
 import { getPresetLevels } from '../heading-numbering/presets'
@@ -689,6 +690,43 @@ function attachHeadings(c: ReturnType<typeof client>, actions: CapabilityRegistr
   actions.bind({ id: 'headings', version: '1', required: {} },headingActions(() => service),stop.signal)
   return { service, settings, stop }
 }
+
+describe('image source proposals', () => {
+  function open(scope: 'inspect' | 'propose' | 'operate' = 'propose', owner = 'figure-caption') {
+    const actions = new CapabilityRegistry(), stop = new AbortController(), c = client(scope,{ actions })
+    actions.bind({ id: owner, version: '1', required: {} },[imageEditAction('figure.caption')],stop.signal)
+    actions.bind({ id: 'image-edit', version: '1', required: {} },[imageEditAction('image.style')],stop.signal)
+    c.live.markdown = '![old](https://example.invalid/a?private=hidden)\n\n图 1 旧名\n\n~~~\n![old](b.png)\n~~~'
+    const ref = () => ({ ...c.ref, version: c.call('get_active_document').data.version })
+    const run = (input: object, clear = true, capabilityId = 'figure.caption') => c.call('invoke_action',
+      { ...ref(), capabilityId,input: { index: 0,line: 1,...input },generation: actions.generation,schemaVersion: 1 },clear)
+    return { c, stop, ref, run }
+  }
+  it('masks remote diffs, shows exact local changes as a single decision and preserves fenced examples', () => {
+    const { c, run } = open(), original = c.live.markdown
+    const plan = run({ name: '新名' }).data, request = { proposalId: plan.proposalId }
+    expect(plan).toMatchObject({ status: 'PREVIEW_READY', selectedChanges: 2 })
+    expect(JSON.stringify([plan,c.call('preview_edits',request)])).not.toMatch(/hidden|private|example.invalid/)
+    expect(c.call('request_apply',request).data.status).toBe('AWAITING_APPROVAL')
+    expect(c.review().groups).toHaveLength(1)
+    expect(c.review().groups[0].changes[0].after).toContain('![新名](https://example.invalid/a?private=hidden)')
+    expect(c.write).not.toHaveBeenCalled()
+    c.approve()
+    expect(c.call('get_operation_status',request).data.status).toBe('BUFFER_VERIFIED')
+    expect(c.live.markdown).toBe(original.replace('old','新名').replace('旧名','新名'))
+    expect(run({ name: '新名' }).data.status).toBe('UNCHANGED')
+  })
+  it('requires the exact owner and rejects input activity, stale lines and destination changes', () => {
+    const { c,run } = open()
+    expect(open('inspect').run({ name:'图' }).error.code).toBe('PERMISSION_DENIED')
+    expect(open('propose','another').run({ name:'图' }).error.code).toBe('PERMISSION_DENIED')
+    expect(run({ name:'图' },false).error.code).toBe('IME_ACTIVE')
+    expect(run({ name:'图',line:3 }).error.code).toBe('STALE_PLAN')
+    expect(run({ name:'图',src:'a.png' }).error.code).toBe('INVALID_REQUEST')
+    expect(run({ border:true,src:'a.png' },true,'image.style').error.code).toBe('INVALID_REQUEST')
+    expect(c.write).not.toHaveBeenCalled()
+  })
+})
 
 describe('heading source proposals', () => {
   const draft = '# Root\r\n\r\n## Background\r\n\r\nText.\r\n\r\n~~~md\r\n## Ignore\r\n~~~\r\n\r\n## Method'

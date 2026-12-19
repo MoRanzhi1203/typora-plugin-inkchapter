@@ -37,9 +37,13 @@ function attribute(tag: string, name: string, value: string | null) {
 }
 
 export function editImage(source: string, ref: MarkdownImageReference, patch: ImageChange) {
+  return applySourcePatches(source, planImageEdit(source,ref,patch))
+}
+
+export function planImageEdit(source: string, ref: MarkdownImageReference, patch: ImageChange) {
   const before = source.slice(ref.tokenStart, ref.tokenEnd)
   const patches = []
-  if (!Object.keys(patch).length) return source
+  if (!Object.keys(patch).length) return []
   if (patch.alt !== undefined) {
     const caption = adjacentImageCaption(source, ref)
     if (caption) {
@@ -62,10 +66,10 @@ export function editImage(source: string, ref: MarkdownImageReference, patch: Im
     if (ref.syntax === 'markdown-reference') {
       const token = detachedImageToken(source,ref,dest)
       if (!token) throw Error('请先检查图片定义')
-      return applySourcePatches(source,[{start:ref.tokenStart,before,after:token}])
+      return [{start:ref.tokenStart,before,after:token}]
     }
     const wrapped = source[ref.destinationStart-1] === '<' && source[ref.destinationEnd] === '>'
-    return applySourcePatches(source,[{start:ref.destinationStart,before:ref.rawDestination,after:wrapped ? patch.src : dest}])
+    return [{start:ref.destinationStart,before:ref.rawDestination,after:wrapped ? patch.src : dest}]
   }
   let after = before
   if (ref.syntax !== 'html-img' && !layout && !patch.src) {
@@ -110,7 +114,7 @@ export function editImage(source: string, ref: MarkdownImageReference, patch: Im
       after = attribute(after, 'style', parts.length ? parts.join(';') + ';' : null)
     }
   }
-  return applySourcePatches(source, [{ start: ref.tokenStart, before, after }, ...patches])
+  return [{ start: ref.tokenStart, before, after }, ...patches]
 }
 
 export interface ImageLayout { width: string; align: string; border: boolean }
