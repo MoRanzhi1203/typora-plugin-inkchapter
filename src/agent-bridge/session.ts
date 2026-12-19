@@ -28,6 +28,7 @@ export interface Transport {
 import type { SaveReceipt } from './save'
 type Saved = SaveReceipt & { clientId: string; docId: string; version: string }
 interface Peer {
+  imageCheck?: AbortController
   workflows?: Workflows
   configuration?: UiConfiguration
   modulePlan?: { manager: ModuleManager; plan: ReturnType<ModuleManager['plan']>; id: string; version: string;
@@ -330,6 +331,7 @@ export class Sessions {
     if (peer) {
       peer.authority?.revoke()
       peer.workflows?.stop()
+      peer.imageCheck?.abort()
       this.peers.delete(id)
       if (this.editing.holder === peer.session) this.editing.release(true)
       this.previews.delete(id)
@@ -529,6 +531,26 @@ export class Sessions {
     this.io.send(id, failure(requestId, refusal))
     this.drop(id, refusal)
   }
+  private checkImage(id: string, p: Peer, requestId: string, args: Args, start: number) {
+    const grant = p.grant
+    if (!grant || p.inbox?.receipt) throw new Refusal('PERMISSION_DENIED')
+    if (p.imageCheck) throw new Refusal('TASK_BUSY')
+    const controller = p.imageCheck = new AbortController()
+    const timeout = setTimeout(() => { controller.abort(); finish('TIMEOUT') },3500)
+    const finish = (reason?: Code, data?: unknown) => {
+      if (p.imageCheck !== controller) return
+      clearTimeout(timeout)
+      p.imageCheck = undefined
+      if (this.peers.get(id) !== p || grant !== p.grant) return
+      if (p.expires <= this.now()) return this.drop(id,'TIMEOUT')
+      this.record(p,'inkchapter_invoke_action',reason ?? 'OK',start)
+      this.io.send(id,reason ? failure(requestId,reason) : { ok:true, requestId, data })
+      if (reason === 'DOCUMENT_UNBOUND' || reason === 'DOC_NOT_AUTHORIZED') this.drop(id,reason)
+    }
+    void grant.validateImage(args,controller.signal).then(data => finish(undefined,data),
+      error => finish(error instanceof Refusal ? error.code : 'INTERNAL_ERROR'))
+  }
+
   receive(id: string, value: unknown, inputClear = true) {
     const p = this.peers.get(id), start = this.now()
     const reject = (code: Code) => {
@@ -585,6 +607,8 @@ export class Sessions {
       if (p.workflows?.busy && !['inkchapter_get_workflow_status','inkchapter_cancel_workflow','inkchapter_run_workflow',
         'inkchapter_get_edit_state','inkchapter_get_capabilities'].includes(tool)) throw new Refusal('TASK_BUSY')
       if (tool.includes('_workflow') && (!p.workflows || p.inbox?.receipt)) throw new Refusal('PERMISSION_DENIED')
+      if (tool === 'inkchapter_invoke_action' && value.args.capabilityId === 'image.validate')
+        return this.checkImage(id,p,requestId,value.args,start)
       const data = tool === 'inkchapter_change_workflow' ? this.configure(p,value.args,true,'workflow')
         : tool.includes('_workflow') ? p.workflows!.call(tool,value.args)
         : controlsView(tool,value.args) ? this.view(p,value.args)

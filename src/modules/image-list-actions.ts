@@ -64,5 +64,19 @@ export function imageListActions(): Binding[] {
       return { index, line: input.line, visible: true }
     },
   }
-  return [search,locate]
+  const extent = { type: 'integer', minimum: 1, maximum: 40000000 } as const
+  const validate: Binding = {
+    contract: { id: 'image.validate', title: '校验本稿图片', description: '按全文引用序号和行号校验本地或内嵌图片的实际格式、静态 SVG、字节数和解码尺寸。',
+      target: 'document', schemaVersion: 1, permissions: ['document.inspect','resource.read'], inputSchema: object(imageTarget),
+      outputSchema: object({ ...imageTarget, width: extent, height: extent, bytes: { ...extent, maximum: 8388608 },
+        format: { type: 'string', maxLength: 8, enum: ['png','jpeg','gif','webp','svg+xml'] },
+        sha256: { type: 'string', minLength: 64, maxLength: 64 } }), effect: 'read', editOwnership: 'none',
+      idempotency: 'read-only', preview: false, rollback: 'none' },
+    ready: () => true,
+    execute(input,source) {
+      if (!source?.validatedImage) throw new CapabilityError('CAPABILITY_UNAVAILABLE')
+      return { index: input.index, line: input.line, ...source.validatedImage }
+    },
+  }
+  return [search,locate,validate]
 }

@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.19.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.20.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -232,6 +232,7 @@ apply_modules 在交接期间复查输入法、独占权、源与磁盘一致性
 [图片工作台动作](../../src/modules/image-list-actions.ts)由 image-edit 提供，invoke_action、schemaVersion 1。两项都使用当前文档版本和动作目录代次。
 
 - image.search 要求正文检查与当前稿件图片权限。可选 query（图名或本地文件名，至多 128 字符）、source（local、inline、remote、issue）、format（例如 jpeg、png、svg）、sort（document、name、bytes）。续页带原筛选项、snapshot 和 offset=next。返回原稿的 index 和 line、标题、格式、来源、状态、字节数和已写入的布局；未知大小为 -1，内嵌大小为估计值。本地状态及大小沿用资源目录边界，不访问远端。查询结果改变后丢弃旧分页。
+- image.validate 同样要求检查和当前稿件图片权限。输入全文引用 index 和起始 line。仅处理稿件目录内安全的本地文件或内嵌数据，拒绝远程和目录外引用。按内容识别 PNG、JPEG、GIF、WebP 或 svg+xml，静态 SVG 另走白名单检查；限制单图 8 MiB、SVG 2 MiB、解码 4000 万像素。输出实际 format、bytes、width、height、sha256。不回传原图、地址或文件名。每连接同时一张，3500 毫秒超时，断开取消。解码后再核对本地文件哈希、文档版本、权限与模块代次，过期丢弃。
 - image.locate 要求连续修改、viewControl 和顶层 ownerEpoch，输入如 {"index":1,"line":5}。核对目标引用、渲染数量与地址，再滚动到图片中心并读回视口交集。只有成功才返回 VIEW_VERIFIED 和 visible=true。不会移交焦点、改变正文或保存。
 
 ## 图片样式和名称预案

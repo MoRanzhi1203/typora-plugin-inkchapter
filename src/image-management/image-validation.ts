@@ -54,9 +54,19 @@ export function decodeInlineImage(uri: string) {
 }
 
 export async function validateImageData(uri: string) {
+  await decodedDimensions(uri)
+}
+
+export async function decodedDimensions(uri: string, signal?: AbortSignal) {
+  if (signal?.aborted) throw Error('图片校验已取消')
   const img = new Image()
   img.src = uri
+  const cancel = () => img.removeAttribute('src')
+  signal?.addEventListener('abort',cancel,{ once:true })
   try { await img.decode() } catch { throw Error('图片解码失败') }
+  finally { signal?.removeEventListener('abort',cancel) }
+  if (signal?.aborted) throw Error('图片校验已取消')
   if (!img.naturalWidth || !img.naturalHeight || img.naturalWidth * img.naturalHeight > 40000000)
     throw Error('图片像素尺寸异常')
+  return { width: img.naturalWidth, height: img.naturalHeight }
 }

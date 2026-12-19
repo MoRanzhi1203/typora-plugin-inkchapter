@@ -26,7 +26,9 @@ export interface SourceEffect {
   current(): boolean
   verified(next: string): boolean
 }
+export interface ImageValidation { format: string; bytes: number; width: number; height: number; sha256: string }
 export interface ActionSource {
+  readonly validatedImage?: ImageValidation
   readonly imageFacts?: () => readonly { line: number; kind: string; syntax: string; status: string; bytes?: number }[]
   readonly stage?: (effect: SourceEffect) => void
   readonly markdown: string
@@ -97,7 +99,7 @@ export class CapabilityRegistry {
     return { generation: this.generation, items: result }
   }
 
-  invoke(id: string, schemaVersion: number, generation: number, input: Input, allow: Access, source?: ActionSource) {
+  private resolve(id: string, schemaVersion: number, generation: number, input: Input, allow: Access) {
     if (this.generation !== generation) return fail('STALE_PLAN')
     const entry = this.entries.get(id)
     if (!entry) return fail('CAPABILITY_UNAVAILABLE')
@@ -109,6 +111,16 @@ export class CapabilityRegistry {
     try { ready = entry.ready() } catch { /* fail closed */ }
     if (!ready || this.entries.get(id) !== entry) return fail('CAPABILITY_UNAVAILABLE')
     if (this.generation !== generation) return fail('STALE_PLAN')
+    return entry
+  }
+
+  // Gate asynchronous reads before I/O. Invocation repeats the full check after I/O.
+  checkRead(id: string, schemaVersion: number, generation: number, input: Input, allow: Access) {
+    this.resolve(id,schemaVersion,generation,input,a => a.effect === 'read' && a.editOwnership === 'none' && allow(a))
+  }
+
+  invoke(id: string, schemaVersion: number, generation: number, input: Input, allow: Access, source?: ActionSource) {
+    const entry = this.resolve(id,schemaVersion,generation,input,allow), action = entry.descriptor
     const result = entry.execute(input, source)
     if (this.generation !== generation || this.entries.get(id) !== entry) return fail('STALE_PLAN')
     if (!conforms(action.outputSchema,result)) return fail('READBACK_FAILED')

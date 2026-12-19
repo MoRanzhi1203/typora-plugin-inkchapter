@@ -1,4 +1,4 @@
-import { CapabilityError, type Access, type CapabilityRegistry, type SourceEffect } from '../core/capability-registry'
+import { CapabilityError, type Access, type CapabilityRegistry, type ImageValidation, type SourceEffect } from '../core/capability-registry'
 import { randomBytes } from 'crypto'
 import { parseMarkdownHeadings } from '../infrastructure/markdown-headings'
 import type { SourceLease } from '../infrastructure/document-source-transaction'
@@ -141,7 +141,8 @@ export class DocumentGrant {
   // A legacy document grant confers no view, configuration or write authority.
   private readonly allow: Access = action => {
     if (this.inboxOnly || action.effect !== 'read' || action.editOwnership !== 'none') return false
-    if (action.id === 'image.search') return action.moduleId === 'image-edit' && action.target === 'document' &&
+    if (action.id === 'image.search' || action.id === 'image.validate') return (action.id !== 'image.validate' || !!this.port.services?.validateImage) &&
+      action.moduleId === 'image-edit' && action.target === 'document' &&
       action.permissions.join() === 'document.inspect,resource.read' && this.inspect && this.permissions.includes('resources') && !!this.port.services
     if (action.target === 'installation') return action.moduleId === 'core' && this.permissions.includes('moduleInspect') &&
       action.permissions.length === 1 && action.permissions[0] === 'module.inspect'
@@ -183,7 +184,22 @@ export class DocumentGrant {
     }
   }
 
-  private action(tool: Tool, args: Args, current?: () => boolean) {
+  async validateImage(args: Args, signal: AbortSignal) {
+    const registry = this.port.actions, services = this.port.services, lease = this.snapshot(args)
+    if (args.capabilityId !== 'image.validate' || !registry || !services?.validateImage) return fail('CAPABILITY_UNAVAILABLE')
+    try {
+      registry.checkRead(args.capabilityId,args.schemaVersion!,args.generation!,args.input!,this.allow)
+      const verified = await services.validateImage(lease,Number(args.input!.index),Number(args.input!.line),signal)
+      if (signal.aborted) return fail('CANCELLED')
+      if (registry !== this.port.actions || services !== this.port.services) return fail('STALE_PLAN')
+      return this.action('inkchapter_invoke_action',args,undefined,verified)
+    } catch (error) {
+      if (error instanceof Refusal) throw error
+      return fail(error instanceof CapabilityError ? error.code : 'INTERNAL_ERROR')
+    }
+  }
+
+  private action(tool: Tool, args: Args, current?: () => boolean, validatedImage?: ImageValidation) {
     const registry = this.port.actions
     if (!registry) return fail('CAPABILITY_UNAVAILABLE')
     const lease = this.snapshot(args)
@@ -199,6 +215,7 @@ export class DocumentGrant {
     try {
       const access = current ? (action: Parameters<Access>[0]) => current() && this.allowView(action) : this.allow
       const result = registry.invoke(args.capabilityId!,args.schemaVersion!,args.generation!,args.input!,access,
+        validatedImage ? { markdown: lease.markdown, sections: [], validatedImage } :
         args.capabilityId === 'image.search' ? { markdown: lease.markdown, sections: [], imageFacts: () => this.port.services!.inspect(lease) } :
           args.capabilityId === 'image.locate' ? { markdown: lease.markdown, sections: [] } : undefined)
       this.snapshot(args)

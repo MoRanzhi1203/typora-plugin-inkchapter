@@ -1,7 +1,7 @@
 import * as path from 'path'
 import { parseMarkdownImageReferences } from '../image-management/image-asset-model'
 import type { MarkdownImageReference } from '../image-management/image-asset-model'
-import { decodeInlineImage, inspect, single, validateImageData } from '../image-management/image-validation'
+import { decodeInlineImage, decodedDimensions, inspect, single, validateImageData } from '../image-management/image-validation'
 import type { LocalLibrary } from '../image-management/local-library'
 import { pickFolderNative } from '../infrastructure/folder-picker'
 import type { SourceLease } from '../infrastructure/document-source-transaction'
@@ -47,6 +47,21 @@ export function imageAt(lease: SourceLease, r: MarkdownImageReference) {
   if (kind === 'data') return decodeInlineImage(decoded)
   if (!fsPath) throw new Refusal('TARGET_UNSAFE')
   return inspect(readVerified(fsPath, single, path.dirname(lease.key)))
+}
+export async function validateReference(lease: SourceLease, index: number, line: number, signal: AbortSignal) {
+  if (signal.aborted) throw new Refusal('CANCELLED')
+  const ref = references(lease)[index]
+  if (!ref || ref.startLine !== line) throw new Refusal('STALE_PLAN')
+  try {
+    const image = imageAt(lease,ref)
+    const size = await decodedDimensions('data:image/' + image.format + ';base64,' + image.bytes.toString('base64'),signal)
+    if (signal.aborted) throw new Refusal('CANCELLED')
+    if (ref.resolved.fsPath && imageAt(lease,ref).hash !== image.hash) throw new Refusal('RESOURCE_CHANGED')
+    return { ...size, bytes: image.bytes.length, format: image.format, sha256: image.hash }
+  } catch (error) {
+    if (signal.aborted) throw new Refusal('CANCELLED')
+    throw error instanceof Refusal ? error : new Refusal('TARGET_UNSAFE')
+  }
 }
 const titles = { embed: '内嵌图片', extract: '提取图片', relative: '改为相对路径', absolute: '改为绝对路径', migrate: '复制并迁移引用' }
 function conversion(ports: AssetPorts, lease: SourceLease, refs: MarkdownImageReference[], action: keyof typeof titles): TaskPlan {
@@ -100,7 +115,7 @@ function conversion(ports: AssetPorts, lease: SourceLease, refs: MarkdownImageRe
 export function assetServices(ports: AssetPorts): TaskServices {
   const formats = () => availableFormats(ports.installed)
   return {
-    formats, inspect: inspectReferences,
+    formats, inspect: inspectReferences, validateImage: validateReference,
     actions() {
       const result = ports.convert() ? Object.keys(titles) as Transfer[] : []
       const remote = ports.remote?.()

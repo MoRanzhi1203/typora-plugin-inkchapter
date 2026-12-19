@@ -1,3 +1,4 @@
+import type { ImageValidation } from '../core/capability-registry'
 import { opaque, Refusal } from './document'
 import type { DocumentGrant, SourcePort } from './document'
 import { permitted, supports } from './protocol'
@@ -26,6 +27,7 @@ export interface TaskPlan {
 export interface TaskServices {
   formats(): Format[]; actions(): Transfer[]; gallery(): string[]; share(): boolean
   inspect(lease: SourceLease): ResourceFact[]
+  validateImage?(lease: SourceLease, index: number, line: number, signal: AbortSignal): Promise<ImageValidation>
   plan(args: Args, lease: SourceLease, indices: number[]): TaskPlan
 }
 interface Job {

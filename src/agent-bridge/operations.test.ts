@@ -77,7 +77,7 @@ function client(scope: 'save' | 'operate' | 'propose' | 'inspect' | 'read' = 'pr
   }
   const review = () => sessions.list()[0]?.review!
   const approve = (revision = review().revision, accept = true) => sessions.approve(id, revision, accept)
-  return { id, sessions, live, port, ref, call, propose, request, review, approve, write, reserve, unlock,
+  return { id, sessions, live, port, ref, call, propose, request, review, approve, write, reserve, unlock, reply: () => response,
     expire() { now += 120000 }, conflict() { disk = 'external' }, corrupt() { error = true },
     delay() { delayed = true }, release() { done(true) } }
 }
@@ -691,6 +691,55 @@ function attachHeadings(c: ReturnType<typeof client>, actions: CapabilityRegistr
   actions.bind({ id: 'headings', version: '1', required: {} },headingActions(() => service),stop.signal)
   return { service, settings, stop }
 }
+
+it.each(['ok','inline','file','version','module','disconnect','permission','remote','size','invalid','timeout'] as const)(
+  'validates exact authorized bytes and suppresses stale async results: %s', async event => {
+    const dir = mkdtempSync(join(realpathSync(tmpdir()),'ink-decode-')), file = join(dir,'paper.md'), image = join(dir,'pic.gif')
+    const payload = 'R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', bytes = Buffer.from(payload,'base64')
+    const target = event === 'inline' ? 'data:image/gif;base64,' + payload : event === 'remote' ? 'https://example.invalid/private' : 'pic.gif'
+    const stop = new AbortController(), actions = new CapabilityRegistry()
+    const services = assetServices({ installed: () => false, library: () => undefined, convert: () => undefined })
+    const validate = vi.spyOn(services,'validateImage'), remove = vi.fn()
+    const decode = vi.fn(async () => {
+      if (event === 'file') {
+        const other = Buffer.from(payload,'base64'); other[13] ^= 1
+        writeFileSync(image,new Uint8Array(other))
+      }
+      if (event === 'version') c.live.revision++
+      if (event === 'module') stop.abort()
+      if (event === 'disconnect') c.sessions.drop(c.id)
+      if (event === 'timeout') await new Promise<void>(() => {})
+    })
+    vi.stubGlobal('Image',class { naturalWidth = event === 'size' ? 50000000 : 1; naturalHeight = 1; decode = decode; removeAttribute = remove })
+    const c = client('inspect',{ actions,services },false,false,event === 'permission' ? [] : ['resources'],file)
+    try {
+      actions.bind({ id:'image-edit', version:'1', required:{} },imageListActions(),stop.signal)
+      c.live.markdown = '![fig](' + target + ')'
+      writeFileSync(file,c.live.markdown); writeFileSync(image,new Uint8Array(bytes))
+      const args = { ...c.ref,version:c.call('get_active_document').data.version, generation:actions.generation,schemaVersion:1,
+        capabilityId:'image.validate',input:{ index:0,line:1,...(event === 'invalid' && { path:'another.gif' }) } }
+      if (event === 'timeout') vi.useFakeTimers()
+      expect(c.call('invoke_action',args)).toBeNull()
+      if (event === 'timeout') {
+        expect(c.call('invoke_action',args).error.code).toBe('TASK_BUSY')
+        await vi.advanceTimersByTimeAsync(3600)
+        expect(remove).toHaveBeenCalledWith('src')
+      } else if (event === 'disconnect') {
+        await new Promise(resolve => setTimeout(resolve,10))
+        expect(remove).toHaveBeenCalledWith('src')
+        expect(c.reply()).toBeNull(); return
+      } else await vi.waitFor(() => expect(c.reply()).toBeTruthy(),{ interval:5 })
+      if (event === 'ok' || event === 'inline') {
+        expect(c.reply().data.result).toEqual({ index:0,line:1,width:1,height:1,bytes:bytes.length,format:'gif',sha256:createHash('sha256').update(new Uint8Array(bytes)).digest('hex') })
+      } else {
+        expect(c.reply().error.code).toBe(({ file:'RESOURCE_CHANGED', version:'STALE_SOURCE', module:'STALE_PLAN', permission:'PERMISSION_DENIED',
+          remote:'TARGET_UNSAFE', size:'TARGET_UNSAFE', invalid:'INVALID_REQUEST', timeout:'TIMEOUT' } as const)[event])
+      }
+      if (event === 'permission' || event === 'invalid') expect(validate).not.toHaveBeenCalled()
+      if (event === 'remote') expect(decode).not.toHaveBeenCalled()
+      expect(c.write).not.toHaveBeenCalled()
+    } finally { vi.useRealTimers(); vi.unstubAllGlobals(); rmSync(dir,{ recursive:true,force:true }) }
+  })
 
 it('only resolves resource metadata for a scoped image search, never during discovery or an unowned locate', () => {
   const dir = mkdtempSync(join(realpathSync(tmpdir()),'ink-image-query-')), file = join(dir,'draft.md')
