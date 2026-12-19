@@ -2,9 +2,10 @@ import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, readFile, writeFile, realpath, rm, cp } from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
+import { verifyRecovery } from './verify-installation-recovery.mjs'
 import { buildSelection } from './build-modules.mjs'
 import { installSelection, inspectPackage } from './module-installation.mjs'
-import { manage, applyReviewedBuild } from './module-manager.mjs'
+import { manage, applyReviewedBuild, rollbackReviewed } from './module-manager.mjs'
 
 const core = await buildSelection([])
 const nav = await buildSelection(['navigation'])
@@ -119,6 +120,8 @@ for (const bundle of [nav,heading,both]) {
 assert.ok(nav.inputs.includes('src/navigation/toc-numbering-controller.ts'))
 const tmp = await realpath(os.tmpdir())
 const sandbox = await mkdtemp(path.join(tmp, 'ic-verify-'))
+// Keep the installer's account-local records inside this disposable profile as well.
+process.env[process.platform === 'win32' ? 'LOCALAPPDATA' : 'HOME'] = sandbox
 const config = path.join(sandbox, '.typora')
 const untouched = path.join(config, 'data', 'ranzhi.inkchapter.json')
 try {
@@ -128,7 +131,11 @@ try {
   await mkdir(path.dirname(untouched))
   await writeFile(untouched, '{"version":11,"settings":{"custom":true}}')
   const before = await readFile(untouched)
-  const base = await installSelection({ config, source: core.folder, digest: core.digest })
+  const isolated = async dir => {
+    assert.equal(await realpath(dir), config)
+    assert.equal(path.dirname(config), sandbox)
+  }
+  const base = await verifyRecovery(config, core, nav, isolated)
   const upgrade = { config, source: nav.folder, digest: nav.digest, previous: core.digest }
   await assert.rejects(installSelection({ ...upgrade, previous: nav.digest }), /清单摘要/)
   const damaged = path.join(config, 'damaged')
@@ -152,10 +159,6 @@ try {
   await assert.rejects(manage({ ...query, selected: ['headings', 'headings'] }), /重复/)
   await assert.rejects(manage({ ...query, action: 'apply', selected: [], token: preview.token }), /选择已更改/)
   await assert.rejects(manage({ ...query, selected: ['missing'] }), /Missing module/)
-  const isolated = async dir => {
-    assert.equal(await realpath(dir), config)
-    assert.equal(path.dirname(config), sandbox)
-  }
   await assert.rejects(applyReviewedBuild(state, preview, nav, isolated), /与预览不一致/)
   await writeFile(untouched, '{"version":999,"settings":{}}')
   await assert.rejects(applyReviewedBuild(state, preview, heading, isolated), /不兼容/)
@@ -175,8 +178,21 @@ try {
   assert.deepEqual(updated.requested, ['headings'])
   assert.deepEqual(updated.installed.map(m => m.id), ['source-safety', 'headings'])
   await assert.rejects(manage(query), /已变动/)
-  const addNav = await manage({ ...query, revision: updated.revision, selected: ['navigation', 'headings'] })
-  await applyReviewedBuild(updated, addNav, both, isolated)
+  const back = await manage({ action: 'reviewRollback', config, revision: updated.revision })
+  assert.equal(back.digest, core.digest)
+  assert.deepEqual(back.removed, ['source-safety', 'headings'])
+  await assert.rejects(rollbackReviewed(config, updated.revision, preview.token, isolated), /失效/)
+  await rollbackReviewed(config, updated.revision, back.token, isolated)
+  await inspectPackage(base.target, core.digest)
+  const reverted = await open()
+  assert.notEqual(reverted.revision, state.revision)
+  await assert.rejects(manage(query), /已变动/)
+  const forward = await manage({ action: 'reviewRollback', config, revision: reverted.revision })
+  await rollbackReviewed(config, reverted.revision, forward.token, isolated)
+  await assert.rejects(rollbackReviewed(config, updated.revision, back.token, isolated), /已变动/)
+  const refreshed = await open()
+  const addNav = await manage({ ...query, revision: refreshed.revision, selected: ['navigation', 'headings'] })
+  await applyReviewedBuild(refreshed, addNav, both, isolated)
   const joint = await open()
   const onlyNav = await manage({ ...query, revision: joint.revision, selected: ['navigation'] })
   assert.deepEqual(onlyNav.removed, ['headings']) // Do not remove the shared source provider.
@@ -190,7 +206,7 @@ try {
   await assert.rejects(installSelection({ ...upgrade, verify: () => writeFile(path.join(base.target, 'main.js'), 'changed') }), /程序资源摘要/)
   await inspectPackage(base.target, core.digest)
   assert.deepEqual(await readFile(untouched), before)
-  console.log(JSON.stringify({ core: core.digest, navigation: nav.digest, rollback: true, preservedSettings: true, manager: true, headingPackage: path.dirname(heading.folder),
+  console.log(JSON.stringify({ core: core.digest, navigation: nav.digest, rollback: true, processRecovery: true, preservedSettings: true, manager: true, headingPackage: path.dirname(heading.folder),
     captionPackages: [...captionPackages, captions].map(pkg => path.dirname(pkg.folder)) }))
 } finally {
   if (path.dirname(sandbox) !== tmp || await realpath(sandbox) !== sandbox || !path.basename(sandbox).startsWith('ic-verify-')) throw Error('Unexpected verification folder')

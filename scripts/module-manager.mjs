@@ -8,7 +8,8 @@ import { promisify } from 'node:util'
 import { meetsVersion } from '../src/core/module-version.ts'
 import { resolveModules } from '../src/core/module-runtime.ts'
 import { SETTINGS_SCHEMA_VERSION } from '../src/core/settings-schema.ts'
-import { inspectPackage, installSelection } from './module-installation.mjs'
+import { regularBytes, withInstaller } from './installation-journal.mjs'
+import { inspectPackage, installSelection, recoveryStatus, recoverInstallation } from './module-installation.mjs'
 
 const catalog = JSON.parse(await readFile(new URL('../src/modules/catalog.json', import.meta.url), 'utf8'))
 const manifest = JSON.parse(await readFile(new URL('../src/manifest.json', import.meta.url), 'utf8'))
@@ -22,7 +23,7 @@ async function regular(file, directory = false) {
 }
 async function jsonFile(file) {
   await regular(file)
-  const bytes = await readFile(file)
+  const bytes = await regularBytes(file, 16 << 20)
   let data
   try { data = JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/, '')) } catch { throw Error('无法解析 ' + path.basename(file) + '，未修改配置。') }
   if (!isObject(data)) throw Error('配置格式无效：' + path.basename(file))
@@ -40,7 +41,7 @@ async function settingsVersion(config) {
   return hash
 }
 
-async function snapshot(config) {
+async function snapshot(config, head) {
   if (!path.isAbsolute(config) || path.basename(config) !== '.typora' || path.resolve(config) !== config || config.startsWith('\\\\')) {
     throw Error('请选择本机文档库的 .typora 文件夹。')
   }
@@ -73,8 +74,11 @@ async function snapshot(config) {
       if (!meetsVersion(next.version, item.version)) throw Error(next.name + '已安装版本较新或无法识别，已停止更新。')
     }
   }
-  const revision = digest({ config, previous, registry: registry.hash, settings, manifest, catalog })
-  return { config, previous, installed, requested, revision, settings, enabled: registry.data[manifest.id] === true }
+  const revision = digest({ config, previous, registry: registry.hash, settings, manifest, catalog, generation: head?.token })
+  const rollbackAvailable = !!previous && head?.next === previous && head.rollback === true
+    && head.settingsSchema === SETTINGS_SCHEMA_VERSION && !!head.old && head.old !== previous
+  return { config, previous, installed, requested, revision, settings, registry: registry.hash, rollbackAvailable,
+    enabled: registry.data[manifest.id] === true }
 }
 
 export function selectionPlan(state, selection) {
@@ -97,11 +101,49 @@ async function requireOffline() {
   if (stdout.trim() !== '0') throw Error('请先保存文档并退出所有 Typora 实例，再应用更改。')
 }
 
+async function current(config) {
+  return withInstaller(config, async journal => {
+    if (await journal.read()) throw Error('请先恢复尚未完成的安装。')
+    const head = await journal.head()
+    return { state: await snapshot(config, head), head }
+  })
+}
+
+// The caller chooses a reviewed transition, never a folder or a replacement digest.
+async function rollbackPlan(state, head) {
+  if (!state.rollbackAvailable) throw Error('当前安装没有可核验的上一个版本。')
+  const folder = path.join(state.config, head.backup, 'previous')
+  const { index } = await inspectPackage(folder, head.old)
+  const ids = index.modules.map(m => m.id)
+  const plan = selectionPlan(state, index.requested ?? ids)
+  if (digest(ids) !== digest(plan.all)) throw Error('旧包与当前依赖契约不兼容。')
+  const build = { folder, ids, digest: head.old }
+  const preview = { ...plan, rollback: true, version: index.version, digest: head.old,
+    token: digest({ rollback: head.token, plan: plan.token }) }
+  return { plan, build, preview }
+}
+
+export async function rollbackReviewed(config, revision, token, assertOffline) {
+  const { state, head } = await current(config)
+  if (state.revision !== revision) throw Error('安装目录或设置已变动，请重新打开文档库。')
+  const { plan, build, preview } = await rollbackPlan(state, head)
+  if (token !== preview.token) throw Error('回滚方案已失效。')
+  return applyReviewedBuild(state, plan, build, assertOffline)
+}
+
 export async function manage(request) {
   const { action, config } = request
-  const state = await snapshot(config)
+  if (action === 'recover') return recoverInstallation(config, request.token, requireOffline)
+  const pending = await recoveryStatus(config)
+  if (pending) {
+    if (action === 'open') return { config, recovery: pending }
+    throw Error('请先恢复尚未完成的安装。')
+  }
+  if (action === 'rollback') return rollbackReviewed(config, request.revision, request.token, requireOffline)
+  const { state, head } = await current(config)
   if (action === 'open') return { catalog, manifest, ...state }
   if (request.revision !== state.revision) throw Error('安装目录或设置已变动，请重新打开文档库。')
+  if (action === 'reviewRollback') return (await rollbackPlan(state, head)).preview
   const plan = selectionPlan(state, request.selected)
   if (action === 'review') return plan
   if (action !== 'apply' || plan.token !== request.token) throw Error('选择已更改，请重新检查依赖。')
@@ -117,13 +159,13 @@ export async function applyReviewedBuild(state, plan, build, assertOffline) {
   if (selectionPlan(state, plan.requested).token !== plan.token) throw Error('安装方案已失效。')
   if (digest(build.ids) !== digest(plan.all)) throw Error('构建结果与预览不一致，已停止安装。')
   const result = await installSelection({ config, source: build.folder, digest: build.digest, previous: state.previous,
-    async beforeSwap() {
+    async beforeSwap(head) {
       await assertOffline(config)
-      if ((await snapshot(config)).revision !== state.revision) throw Error('安装期间目录或设置发生变化，未换包。')
+      if ((await snapshot(config, head)).revision !== state.revision) throw Error('安装期间目录或设置发生变化，未换包。')
     },
     async verify() {
       const after = await snapshot(config)
-      if (after.settings !== state.settings || after.previous !== build.digest || digest(after.requested) !== digest(plan.requested)) {
+      if (after.settings !== state.settings || after.registry !== state.registry || after.previous !== build.digest || digest(after.requested) !== digest(plan.requested)) {
         throw Error('安装复核失败，已请求回退。')
       }
     },

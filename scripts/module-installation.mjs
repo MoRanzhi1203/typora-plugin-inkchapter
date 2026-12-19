@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
-import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rmdir, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, rename, writeFile } from 'node:fs/promises'
+import { canonical, exists, regularBytes, withInstaller } from './installation-journal.mjs'
 import path from 'node:path'
 import { resolveModules } from '../src/core/module-runtime.ts'
 
@@ -7,10 +8,7 @@ const id = 'ranzhi.inkchapter'
 const assets = ['main.js', 'manifest.json', 'style.css']
 const receipt = 'installation.json'
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
-const exists = file => lstat(file).catch(e => { if (e.code !== 'ENOENT') throw e })
-async function canonical(dir) {
-  if (!path.isAbsolute(dir) || path.resolve(dir) !== dir || await realpath(dir) !== dir || !(await lstat(dir)).isDirectory()) throw Error('安装目录不是规范的本地目录')
-}
+const limits = { 'main.js': 32 << 20, 'style.css': 4 << 20, 'manifest.json': 64 << 10, 'installation.json': 1 << 20 }
 
 /** The digest comes from this build's trusted report, never the supplied package.
  * A closed file set deliberately rejects archives, subdirectories and install hooks. */
@@ -22,8 +20,7 @@ export async function inspectPackage(folder, digest) {
   const data = new Map()
   for (const file of allowed) {
     const target = path.join(folder, file)
-    if (await realpath(target) !== target || !(await lstat(target)).isFile()) throw Error('资源路径异常')
-    data.set(file, await readFile(target))
+    data.set(file, await regularBytes(target, limits[file]))
   }
   if (sha(data.get(receipt)) !== digest) throw Error('安装清单摘要错误')
   const index = JSON.parse(data.get(receipt)), manifest = JSON.parse(data.get('manifest.json'))
@@ -42,16 +39,62 @@ export async function inspectPackage(folder, digest) {
 /** Offline framework profile. The caller owns the stopped profile and the trusted
  * old/new build identities. No recursive removal or writes under data/ or the vault. */
 export async function installSelection(options) {
-  await canonical(options.config)
-  const lock = path.join(options.config, '.inkchapter-install.lock')
-  try { await mkdir(lock) } catch (e) {
-    if (e.code === 'EEXIST') throw Error('另一次安装尚未结束，请检查安装状态。')
-    throw e
-  }
-  try { return await swapPackage(options) } finally { await rmdir(lock) }
+  return withInstaller(options.config, async journal => {
+    if (await journal.read()) throw Error('有未完成的安装，请先恢复。')
+    return swapPackage(options, journal)
+  })
 }
 
-async function swapPackage({ config, source, digest, previous, verify, beforeSwap }) {
+// A crash may occur on either side of any rename, including during a recovery.
+// Infer progress from the directory layout; never execute code from a backup.
+async function probe(config, item) {
+  await canonical(config)
+  const backup = path.join(config, item.backup), plugins = path.join(config, 'plugins')
+  await canonical(backup)
+  await canonical(plugins)
+  const target = path.join(plugins, id), old = path.join(backup, 'previous')
+  const rejected = path.join(backup, 'rejected'), stage = path.join(backup, 'stage')
+  const moved = !!await exists(old), active = !!await exists(target)
+  const staged = !!await exists(stage), withdrawn = !!await exists(rejected)
+  if (staged && withdrawn || moved && !item.old) throw Error('异常安装布局，保留现场。')
+  if (moved) await inspectPackage(old, item.old)
+  if (staged) await inspectPackage(stage, item.next)
+  if (withdrawn) await inspectPackage(rejected, item.next)
+  const original = !!item.old && !moved
+  if (original && !active || (staged || withdrawn) !== (!active || original)) throw Error('安装布局与记录不符，保留现场。')
+  if (active) await inspectPackage(target, original ? item.old : item.next)
+  return { target, old, rejected, moved, withdraw: active && !original,
+    phase: withdrawn ? 'REVERTING' : staged ? moved ? 'PREVIOUS_MOVED' : 'STAGED' : 'UNCONFIRMED' }
+}
+
+export async function recoveryStatus(config) {
+  return withInstaller(config, async journal => {
+    const item = await journal.read()
+    if (!item) return null
+    const { phase } = await probe(config, item)
+    return { phase, token: item.token, previous: item.old, candidate: item.next }
+  })
+}
+
+export async function recoverInstallation(config, token, assertOffline, checkpoint) {
+  return withInstaller(config, async journal => {
+    const item = await journal.read()
+    if (!item || item.token !== token) throw Error('恢复计划已失效。')
+    await assertOffline(config)
+    const { target, old, rejected, withdraw, moved } = await probe(config, item)
+    if (withdraw) {
+      await rename(target, rejected)
+      await checkpoint?.('WITHDRAWN')
+    }
+    if (moved) await rename(old, target)
+    if (item.old) await inspectPackage(target, item.old)
+    else if (await exists(target)) throw Error('首次安装回退复核失败。')
+    await journal.finish(item, 'recovered')
+    return { restored: item.old, restartRequired: true }
+  })
+}
+
+async function swapPackage({ config, source, digest, previous, verify, beforeSwap, checkpoint }, journal) {
   const plugins = path.join(config, 'plugins'), target = path.join(plugins, id)
   await canonical(plugins)
   const { data } = await inspectPackage(source, digest)
@@ -63,35 +106,53 @@ async function swapPackage({ config, source, digest, previous, verify, beforeSwa
     if (entry.isSymbolicLink()) throw Error('插件目录包含链接')
     if (!entry.isDirectory()) continue
     const file = path.join(plugins, entry.name, 'manifest.json')
-    if (await exists(file) && JSON.parse(await readFile(file)).id === id) throw Error('检测到重复墨章安装')
+    if (await exists(file) && JSON.parse(await regularBytes(file, limits['manifest.json'])).id === id) throw Error('检测到重复墨章安装')
   }
   const backup = await mkdtemp(path.join(config, '.inkchapter-install-'))
   const stage = path.join(backup, 'stage'), old = path.join(backup, 'previous')
   await mkdir(stage)
-  for (const [name, bytes] of data) await writeFile(path.join(stage, name), bytes, { flag: 'wx' })
+  for (const [name, bytes] of data) await writeFile(path.join(stage, name), bytes, { flag: 'wx', flush: true })
   await inspectPackage(stage, digest)
-  await beforeSwap?.()
+  await beforeSwap?.(await journal.head())
   await canonical(config)
   await canonical(plugins)
   if (!installed && await exists(target)) throw Error('安装目标已变化，请重新检查')
-  if (installed) {
-    await inspectPackage(target, previous)
-    await rename(target, old)
-  }
-  let swapped = false
+  const item = await journal.begin(backup, previous, digest)
+  let moved = false, swapped = false
   try {
+    await checkpoint?.('STAGED')
+    if (installed) {
+      await inspectPackage(target, previous)
+      await rename(target, old)
+      moved = true
+      await checkpoint?.('PREVIOUS_MOVED')
+    }
     await rename(stage, target)
     swapped = true
+    await checkpoint?.('UNCONFIRMED')
     const { index } = await inspectPackage(target, digest)
     if (verify) {
       await verify(index)
       await inspectPackage(target, digest)
     }
+    await journal.finish(item, 'verified')
     return { target, digest, previous: installed ? old : null }
   } catch (failure) {
     try {
-      if (swapped) await rename(target, path.join(backup, 'rejected'))
-      if (installed) { await rename(old, target); await inspectPackage(target, previous) }
+      if (swapped) {
+        await canonical(target)
+        const rejected = path.join(backup, 'rejected')
+        if (await exists(rejected)) throw Error('暂存目录已占用。')
+        await rename(target, rejected)
+      }
+      if (moved) {
+        await inspectPackage(old, previous)
+        if (await exists(target)) throw Error('安装目标已变化。')
+        await rename(old, target)
+      }
+      if (installed) await inspectPackage(target, previous)
+      else if (await exists(target)) throw Error('首次安装回退复核失败。')
+      await journal.finish(item, 'rejected')
     } catch (rollback) { throw new AggregateError([failure, rollback], '安装回退失败，请从备份恢复：' + backup) }
     throw failure
   }

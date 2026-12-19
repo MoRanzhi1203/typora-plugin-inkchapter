@@ -81,6 +81,8 @@ class Manager:
         self.message = ttk.Label(pane, text='应用前请保存文档并退出 Typora。', anchor='w', justify='left')
         self.message.grid(row=5, column=0, columnspan=2, sticky='ew', pady=(0,px(10)))
         pane.bind('<Configure>', lambda event: [w.configure(wraplength=max(200,event.width-px(40))) for w in (self.message,self.info,self.version)])
+        self.rollback = ttk.Button(pane, text='检查上一版本', command=self.review_rollback)
+        self.rollback.grid(row=6, column=0, sticky='w')
         self.cancel = ttk.Button(pane, text='关闭', command=self.close)
         self.cancel.grid(row=6, column=0, sticky='e', padx=px(8))
         self.apply = ttk.Button(pane, command=self.proceed)
@@ -92,7 +94,13 @@ class Manager:
             widget.configure(state='disabled' if self.busy or not self.state else 'normal')
         for widget in [self.browse,self.cancel]:
             widget.configure(state='disabled' if self.busy else 'normal')
-        self.apply.configure(text='确认并应用' if self.review else '检查安装方案')
+        available = not self.busy and self.state and self.state.get('rollbackAvailable')
+        self.rollback.configure(state='normal' if available else 'disabled')
+        recovery = self.state and self.state.get('recovery')
+        if recovery:
+            for widget in self.presets:
+                widget.configure(state='disabled')
+        self.apply.configure(text='恢复安装前状态' if recovery else '确认并应用' if self.review else '检查安装方案')
 
     def close(self):
         if not self.busy:
@@ -113,7 +121,7 @@ class Manager:
                 completed(future.result())
             except (OSError, RuntimeError, KeyError, ValueError) as error:
                 self.review = None
-                if self.state:
+                if self.state and 'recovery' not in self.state:
                     self.draw()
                 self.message.configure(text='未完成：' + str(error))
             self.controls()
@@ -137,6 +145,13 @@ class Manager:
     def opened(self, state):
         self.state = state
         self.location.xview_moveto(1)
+        if 'recovery' in state:
+            pending = state['recovery']
+            previous = pending['previous'] or '未安装'
+            self.version.configure(text='上次安装中断，程序版本尚未确认。')
+            self.info.configure(text='恢复目标：' + previous)
+            self.message.configure(text='请先保存并退出所有 Typora 窗口。恢复只还原安装前的程序，保留当前设置、文稿和图库。')
+            return
         self.details = {item['id']: item for item in state['catalog']}
         self.names = {k:v['name'] for k,v in self.details.items()}
         manifest = state['manifest']
@@ -204,18 +219,34 @@ class Manager:
         self.message.configure(text=f'已选 {len(self.selected)} 项。检查后显示必要依赖及要卸载的模块。未选择业务模块时仅安装核心。')
         self.controls()
 
+    def review_rollback(self):
+        if not self.busy and self.state and self.state.get('rollbackAvailable'):
+            self.call(dict(config=self.state['config'], revision=self.state['revision'], action='reviewRollback'), self.reviewed)
+
     def proceed(self):
         if self.busy or not self.state:
             return
+        if 'recovery' in self.state:
+            config = self.state['config']
+            self.call(dict(config=config, action='recover', token=self.state['recovery']['token']),
+                      lambda _: self.load(Path(config)))
+            return
         data = dict(config=self.state['config'], revision=self.state['revision'], selected=sorted(self.selected))
         if self.review:
-            self.call(dict(data, action='apply', token=self.review['token']), self.installed)
+            action = 'rollback' if self.review.get('rollback') else 'apply'
+            self.call(dict(data, action=action, token=self.review['token']), self.installed)
         else:
             self.call(dict(data, action='review'), self.reviewed)
 
     def reviewed(self, plan):
         self.review = plan
+        self.selected = set(plan['requested'])
         self.draw()
+        if plan.get('rollback'):
+            self.message.configure(text='回滚到 ' + plan['version'] + '：' + plan['digest'] + '\n恢复组合：核心、' +
+                                   self.names_for(plan['all']) + '。移除：' + self.names_for(plan['removed']) +
+                                   '。保留当前设置和文稿，请退出 Typora 后确认。')
+            return
         self.message.configure(text='目标：' + self.state['config'] + '\n新增：' + self.names_for(plan['added']) +
                                '。自动依赖：' + self.names_for(plan['automatic']) + '。\n卸载：' + self.names_for(plan['removed']) +
                                '。将重装所选组合，保留用户数据。请先退出 Typora，重新启动后生效。')
