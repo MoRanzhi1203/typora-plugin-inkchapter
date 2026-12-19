@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.34.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.35.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -25,8 +25,9 @@ IPC 是逐行 UTF-8 JSON，Broker 在宿主侧添加独立的连接标识。请�
 |read_section|引用、sectionId、可选 offset|正文及检查；先读取大纲，范围到下一同级或上级标题前，offset 相对章节起点|
 |get_diagnostics|引用、可选 severity 和 offset|正文及检查、检测模块；error / warning / info，按过滤后条目分页。verified 附 diagnosticId、repair 和可用时的零基 startLine；degraded 仅含代码、类别和严重程度|
 |propose_edits|引用、changes、可选 summary|允许提案；返回 proposalId、状态、候选 SHA-256、过期时间|
+|propose_replacement|引用、overwrite、offset、totalLength、chunk，续片加 proposalId|允许提案并另授 replaceDocument；先接收，收齐后整稿预案|
 |propose_diagnostic_fixes|引用、可选 code 和 mode，或 diagnostics|允许提案及可用修复规划器；只从同版本 verified 诊断生成预案|
-|preview_edits|proposalId|原稿检查状态、已选补丁、行号、章节和候选哈希|
+|preview_edits|proposalId、可选 offset|原稿检查状态、已选补丁、行号、章节和候选哈希|
 |get_edit_state|无|提案权限。返回 state、mine 和 policy；仅当前持有者在 AGENT_OWNED 取得 ownerEpoch|
 |get_settings|引用|单独的 configRead，返回可用设置、值约束、生效来源、configVersion 和 canUndo|
 |change_settings|引用、ownerEpoch、configVersion、operation、可选 settings|configWrite 与当前交接；batch 批量修改、numbering 修改编号或 undo 撤回上次配置修改|
@@ -307,7 +308,7 @@ apply_modules 在交接期间复查输入法、独占权、源与磁盘一致性
 
 ## 导出、图片与分享权限矩阵
 
-下表沿用同一前缀。除正文权限外，含 dispatch 在内的附加权限均默认关闭。操作参数“意图”指文档引用加本连接唯一的 32 位小写十六进制 clientId。客户端发现 40 项工具；实际可用范围看配对后的 get_capabilities。组合包按需装配 word、pdf、png、web-render、library 和 image-edit；GitHub 需完整包、已初始化的图床配置和可用的本机认证服务。
+下表沿用同一前缀。除正文权限外，含 dispatch 在内的附加权限均默认关闭。操作参数“意图”指文档引用加本连接唯一的 32 位小写十六进制 clientId。客户端发现 41 项工具；实际可用范围看配对后的 get_capabilities。组合包按需装配 word、pdf、png、web-render、library 和 image-edit；GitHub 需完整包、已初始化的图床配置和可用的本机认证服务。
 
 |工具|参数|附加权限及返回|
 |---|---|---|
@@ -335,6 +336,8 @@ apply_modules 在交接期间复查输入法、独占权、源与磁盘一致性
 同一文稿可有多个单独授权的阅读和提案连接。Broker 仅接受宿主标准流上的 RESERVE 和 RELEASE 请求，对规范路径摘要和物理文件标识摘要各持有一个 Windows 会话内命名对象。在交接核验或本机批准执行时取得占用；配对、只读、规划不占用。交接条允许本人选择已授权的连接，不自动移交。
 
 收回或操作结束后，只有文稿与磁盘一致、保存和资源任务均已结束且没有恢复中的编辑锁时才释放。脏稿等待核实，保存结果未知时保持占用并拒绝再次交接，须核对后重新配对。客户端断线或 Broker 退出会释放进程持有的对象，不能替代对其他窗口脏稿的核查。外部程序不受此占用机制约束。构建连接程序后在 Windows 运行 `pnpm run verify:broker`，检查不同进程的路径、物理文件冲突、独立目标和释放。
+
+[显式整稿替换](../../src/agent-bridge/replacement.ts)为 document.replace，仅覆盖当前编辑缓冲区。overwrite 固定 current-buffer。禁止派发代用，不接受路径。文稿和候选各限 524288 UTF-16 单元。首片 offset=0 且不带 proposalId，totalLength 为完整新稿单元数。chunk 非空，不拆代理对，最多 2800 单元、JSON 字符串含引号最多 3000 字节。每次按 RECEIVING 的 nextOffset 原样续传同一 proposalId、引用、覆盖策略和总长，最多 1024 片、5 分钟，不重发。此时只可查询进度或取消，不能预览或应用。连接器限制每 1050 毫秒至多 12 帧，保留代理限流。收齐时核对原始磁盘基线，拒绝空稿、控制字符、字面保护块变化或改动链接、内联标记、原生标签等受保护行。相同内容为 UNCHANGED。PREVIEW_READY 后限时 120 秒，preview_edits 用 nextOffset 分页拼接 markdown，以 beforeLength 分割原稿和新稿。确认整组内容与 candidateHash 后，沿用逐次审批或已交接的 execute_operation；写入前再算散列，通过同一正文事务和回读，保存仍须另行授权。
 
 [补丁校验](../../src/agent-bridge/patches.ts)使用 UTF-16 半开区间。changes 为 1–24 个按位置严格递增、不重叠的 {start,end,before,after}，两段文字各不超过 2400 单元，summary 至多 160 单元，并须符合整个 IPC 帧预算。拒绝拆开代理对或 CRLF、错原文、空操作、整稿替换及受保护区域。正文在原稿与候选两侧都检查，提案文档上限 512 Ki UTF-16 单元。诊断另走[原生修复规划器](../../src/document-utilities/agent-fix-plan.ts)，按计划分组；省略 mode 和 diagnostics 沿用空行、末尾换行、空列表项及标题冗余加粗规则。mode=allSafe 使用检查面板同一个 V2 自动规划器及冲突排序；code 可过滤同类。skippedDiagnostics 计入该范围内规划被拒或重叠的项，不代表提交后的复查结果。候选超过 24 项、补丁超过 24 个或补丁 JSON 超过 12000 字节返回 LIMIT_EXCEEDED，不截取前缀。
 

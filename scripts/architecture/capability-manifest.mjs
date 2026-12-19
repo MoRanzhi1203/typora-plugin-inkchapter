@@ -143,7 +143,6 @@ const partial = {
   'module.enable': ['module.apply-switch','Installed business modules only; bridge stop and independent recovery pending'],
   'gallery.list': ['gallery.list','Metadata only; no resource selection handles'],
   'share.create': ['share.create','Files and destination can only be selected in the host'],
-  'document.replace': ['edit.propose','Only bounded proposals, no explicit whole-document operation'],
   'image.convert': ['resource.propose','Copy destinations require local selection'],
   'image.upload': ['resource.propose','Only indexed references, no separate target selection'],
   'image.download': ['resource.propose','Selection of destination requires the host'],
@@ -157,6 +156,9 @@ const actions = inventory.map(row => {
   const copy = numberedFormat(id)
   if (copy) ensure(row.moduleId === (copy === 'heading-md' ? 'headings' : 'code-caption') &&
     routes.get('export.document')?.inputSchema.properties.format.enum.includes(copy),'Missing numbered export contract: ' + id)
+  const replacement = id === 'document.replace'
+  if (replacement) ensure(routes.get(id)?.inputSchema.properties.overwrite.enum.join() === 'current-buffer' &&
+    routes.get(id).inputSchema.required.includes('totalLength'),'Missing whole-document replacement contract')
   const format = copy ?? id.match(/^export\.(docx|html|pdf|png)$/)?.[1]
   const incomplete = partial[id]
   const exceptions = id === 'heading.override' || id === 'heading.clear'
@@ -199,8 +201,8 @@ const actions = inventory.map(row => {
   const permissionKey = formats ? 'config.read' : settings ? 'config.write' : format ? 'export' : ({ 'document.active':'document.read','document.save':'document.save','document.read':'document.read',
     'heading.outline':'document.inspect','section.read':'document.inspect','diagnostic.list':'document.inspect',
     'diagnostic.propose':'propose','image.references':'resources','gallery.list':'gallery','share.create':'share',
-    'document.replace':'propose','diagnostic.fix':'propose','image.convert':'migrate','image.upload':'transfer','image.download':'transfer' })[id]
-  const permission = permissionKey && [permissionKey]
+    'diagnostic.fix':'propose','image.convert':'migrate','image.upload':'transfer','image.download':'transfer' })[id]
+  const permission = replacement ? ['propose','replaceDocument'] : permissionKey && [permissionKey]
   if (id === 'format.delete' || id === 'format.reset') permission.push('config.delete-format')
   if (id === 'share.create') permission.push('gallery','remoteWrite')
   if (['image.convert','image.upload','image.download'].includes(id)) permission.push('resources')
@@ -212,6 +214,7 @@ const actions = inventory.map(row => {
     ...((methods || formats) && { service: 'src/modules/heading-formats.ts', fixed: formats ? { formatOffset: 0 } : { operation: 'format' }, methods }),
     ...(diagnosticFix && { service:'src/document-utilities/agent-fix-plan.ts',workflow:id,
       repairActions:['table.caption','code.caption','heading.reconcile'],modes:['selected','allSafe','safeBatch'] }),
+    ...(replacement && { service:'src/agent-bridge/replacement.ts',partialEdit:'edit.propose',previewTool:'edit.preview' }),
     ...(outline && { service:'src/modules/outline-actions.ts' }),
     ...(copy && { service: 'src/agent-bridge/numbered-export.ts', workflow: id }),
     ...(imageList && { service: 'src/modules/image-list-actions.ts' }),

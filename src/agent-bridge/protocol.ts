@@ -1,6 +1,6 @@
 /** Shared, closed schemas. No host, SDK or platform imports. */
 export const protocol = '1.4'
-export const connectorVersion = '1.34.0'
+export const connectorVersion = '1.35.0'
 export const frameLimit = 65536
 export const idPattern = /^[a-f0-9]{32}$/
 export type Patch = { start: number; end: number; before: string; after: string }
@@ -13,6 +13,7 @@ export const permissions = {
   formatDelete: '允许删除未引用的自定义编号格式或重置格式库（须同时允许修改设置并交接）',
   configRead: '查看本库界面、目录、检测、标题格式库、标题、题注和公式编号设置及配置模板',
   configWrite: '查看并修改本库模板、标题格式库、题注和公式编号及本库和本文标题编号、界面、目录和检测设置（须选连续修改）',
+  replaceDocument: '允许显式替换整篇正文（需允许提案或连续修改；不含保存）',
   headingOwnership: '核对并修复本稿全部标题编号归属记录（不修改正文，需允许提案或连续修改）',
   captionNames: '查看并更改本稿表名与代码名（写入题注文件，需允许提案或连续修改）',
   viewControl: '控制当前文档视图（章节和图片定位、代码折展、诊断面板和定位、大纲编号同步与整树或单节折展，须选连续修改）',
@@ -43,6 +44,7 @@ export type Args = { docId?: string; version?: string; offset?: number; sectionI
   method?: string; name?: string; definition?: Record<string,unknown>
   formatId?: string; slot?: number; formatOffset?: number; configVersion?: string; settings?: Record<string,unknown>; operation?: 'batch' | 'undo' | 'numbering' | 'format'
   moduleId?: string; intent?: 'enable' | 'disable'; planId?: string
+  chunk?: string; totalLength?: number; overwrite?: 'current-buffer'
   proposalId?: string; changes?: Patch[]; summary?: string; code?: string; mode?: 'allSafe' | 'safeBatch'
   diagnostics?: { diagnosticId: string; intent?: 'explicit'; name?: string; language?: string }[]
   format?: Format; taskId?: string; clientId?: string; action?: Transfer; scope?: 'library' | 'github'; targets?: { resourceId: string }[] }
@@ -66,6 +68,9 @@ export const edits = {
   inkchapter_propose_edits: schema({ ...ref, ...assigned, summary: { type: 'string', maxLength: 160 }, changes: {
     type: 'array', minItems: 1, maxItems: 24, items: schema({ start: offset, end: offset, before: text, after: text }),
   } }, [...required, 'changes']),
+  inkchapter_propose_replacement: schema({ ...cursor, proposalId:id, chunk:{ type:'string',maxLength:2800 },
+    totalLength:{ type:'integer',minimum:1,maximum:524288 },overwrite:{ type:'string',enum:['current-buffer'] } },
+    [...required,'offset','chunk','totalLength','overwrite']),
   inkchapter_preview_edits: schema({ proposalId: id, offset }, ['proposalId']),
   inkchapter_propose_diagnostic_fixes: schema({ ...ref, ...assigned, code: { type: 'string', pattern: '^[A-Z0-9_]{1,100}$' },
     mode: { type: 'string', enum: ['allSafe','safeBatch'] },
@@ -174,7 +179,7 @@ export function controlsView(tool: unknown, args: unknown) {
   return tool === 'inkchapter_invoke_action' && isObject(args) && viewIds.some(id => id === args.capabilityId)
 }
 export function usesResources(permission: Permission) {
-  return permission !== 'headingOwnership' && permission !== 'captionNames' && permission !== 'workflowExport' && permission !== 'workflowImages' && permission !== 'dispatch' && permission !== 'moduleInspect' && permission !== 'moduleManage' && permission !== 'viewControl' &&
+  return permission !== 'replaceDocument' && permission !== 'headingOwnership' && permission !== 'captionNames' && permission !== 'workflowExport' && permission !== 'workflowImages' && permission !== 'dispatch' && permission !== 'moduleInspect' && permission !== 'moduleManage' && permission !== 'viewControl' &&
     permission !== 'formatDelete' && permission !== 'configRead' && permission !== 'configWrite' && permission !== 'workflowRun' && permission !== 'workflowManage'
 }
 export type Tool = keyof typeof definitions
@@ -190,6 +195,7 @@ export const routes = {
   inkchapter_read_section: 'section.read',
   inkchapter_get_diagnostics: 'diagnostic.list',
   inkchapter_propose_edits: 'edit.propose',
+  inkchapter_propose_replacement: 'document.replace',
   inkchapter_preview_edits: 'edit.preview',
   inkchapter_propose_diagnostic_fixes: 'diagnostic.propose',
   inkchapter_request_apply: 'edit.apply',

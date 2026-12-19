@@ -446,6 +446,7 @@
       "src/agent-bridge/local-target.ts",
       "src/agent-bridge/writer.ts",
       "src/agent-bridge/patches.ts",
+      "src/agent-bridge/replacement.ts",
       "src/agent-bridge/operations.ts",
       "src/agent-bridge/workflows.ts",
       "src/agent-bridge/workflow-resources.ts",

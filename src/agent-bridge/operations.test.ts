@@ -791,6 +791,85 @@ describe('managed module switches', () => {
   })
 })
 
+describe('explicit whole-document replacement', () => {
+  const open = (scope:'propose'|'operate' = 'propose') => client(scope,undefined,false,false,['replaceDocument'])
+  const part = (chunk:string,offset = 0,totalLength = chunk.length) => ({ overwrite:'current-buffer',chunk,offset,totalLength })
+  it('does not inherit whole-document authority from ordinary edit or save grants', () => {
+    for (const scope of ['propose','operate','save'] as const) {
+      const c = client(scope), args = { ...c.ref,...part('# New') }
+      expect(c.call('get_capabilities').data.available).not.toContain('inkchapter_propose_replacement')
+      expect(c.call('propose_replacement',args).error.code).toBe('PERMISSION_DENIED')
+      expect(c.call('propose_edits',{ ...c.ref,changes:[{ start:0,end:source.length,before:source,after:'New' }] }).error.code).toBe('PROTECTED_SOURCE')
+      expect(c.write).not.toHaveBeenCalled()
+    }
+    const c = open(), args = { ...c.ref,...part('New') }
+    expect(c.call('get_capabilities').data.aliases['document.replace']).toBe('inkchapter_propose_replacement')
+    for (const invalid of [{ overwrite:'disk' },{ file:'output.md' },{ totalLength:524289 },{ chunk:'\uD800' },{ offset:-1 }]) {
+      const bad = open()
+      expect(bad.call('propose_replacement',{ ...args,...bad.ref,...invalid }).error.code).toBe('INVALID_REQUEST')
+      expect(bad.write).not.toHaveBeenCalled()
+    }
+    expect(c.call('propose_replacement',{ ...c.ref,...part('文'.repeat(1000)) }).error.code).toBe('LIMIT_EXCEEDED')
+    expect(c.call('propose_replacement',{ ...c.ref,...part(source) }).data.status).toBe('UNCHANGED')
+    expect(c.write).not.toHaveBeenCalled()
+  })
+  it('assembles a paged draft, binds the exact hash and commits once under delegated ownership', async () => {
+    const c = open('operate'), literal = '\r\n~~~ts\r\nconst foo = 1\r\n~~~\r\n', original = source + literal
+    c.live.markdown = original
+    const ref = { ...c.ref,version:c.call('get_active_document').data.version }
+    expect(await c.sessions.handoff(c.id)).toBe(true)
+    const ownerEpoch = c.call('get_edit_state').data.ownerEpoch
+    const chunks = ['# 新稿\r\n\r\n',...Array(40).fill('甲乙😀'.repeat(240) + '\r\n'),literal], text = chunks.join('')
+    let data:any, offset = 0
+    for (const chunk of chunks) {
+      const args = { ...ref,...part(chunk,offset,text.length),...(data && { proposalId:data.proposalId }) }
+      expect(Buffer.byteLength(JSON.stringify(args))).toBeLessThan(3500)
+      data = c.call('propose_replacement',args).data
+      offset += chunk.length
+      if (offset < text.length) expect(data).toMatchObject({ status:'RECEIVING',nextOffset:offset,bufferVerified:false })
+    }
+    const { proposalId,candidateHash } = data
+    expect(data).toMatchObject({ status:'PREVIEW_READY',paged:true,candidateHash:createHash('sha256').update(text).digest('hex') })
+    let preview = '', cursor = 0, pages = 0
+    do {
+      const page = c.call('preview_edits',{ proposalId,offset:cursor }).data
+      expect(page).toMatchObject({ beforeLength:original.length,afterLength:text.length,candidateHash })
+      expect(Buffer.byteLength(JSON.stringify(JSON.stringify(page)))).toBeLessThan(65536)
+      preview += page.markdown; cursor = page.nextOffset; pages++
+    } while (cursor != null && pages < 20)
+    expect(pages).toBeGreaterThan(1); expect(preview).toBe(original + text); expect(c.write).not.toHaveBeenCalled()
+    const apply = () => c.call('execute_operation',{ ...ref,proposalId,candidateHash,ownerEpoch })
+    expect(apply().data).toMatchObject({ status:'BUFFER_VERIFIED',saveRequested:false })
+    expect(c.live.markdown).toBe(text); expect(apply().ok).toBe(false); expect(c.write).toHaveBeenCalledOnce()
+  })
+  it.each(['cancel','ime','expire','stale','disk','approve','reject'])('guards incomplete and reviewed drafts: %s', event => {
+    const c = open(), first = { ...c.ref,...part('稿',0,2) }
+    const { proposalId } = c.call('propose_replacement',first).data
+    const next = { ...c.ref,proposalId,...part('件',1,2) }
+    expect(c.call('request_apply',{ proposalId }).error.code).toBe('APPROVAL_REQUIRED')
+    expect(c.call('preview_edits',{ proposalId }).error.code).toBe('APPROVAL_REQUIRED')
+    for (const invalid of [{ offset:0 },{ totalLength:3 },{ chunk:'too much' }])
+      expect(c.call('propose_replacement',{ ...next,...invalid }).error.code).toBe('INVALID_REQUEST')
+    if (event === 'cancel') c.call('cancel_operation',{ proposalId })
+    if (event === 'expire') { c.expire(); c.expire(); c.expire() }
+    if (event === 'stale') c.live.revision++
+    if (event === 'disk') c.conflict()
+    const done = c.call('propose_replacement',next,event !== 'ime')
+    if (event === 'approve' || event === 'reject') {
+      expect(done.data.status).toBe('PREVIEW_READY')
+      expect(c.call('request_apply',{ proposalId }).data.status).toBe('AWAITING_APPROVAL')
+      expect(c.review()).toMatchObject({ replacement:true,groups:[{ changes:[{ before:source,after:'稿件' }] }] })
+      c.approve(c.review().revision,event === 'approve')
+    } else expect(done.error.code).toBe(event === 'ime' ? 'IME_ACTIVE' : event === 'disk' ? 'SOURCE_DISK_CONFLICT' : 'STALE_PLAN')
+    expect(c.write).toHaveBeenCalledTimes(event === 'approve' ? 1 : 0)
+  })
+  it.each(['','\r\n','~~~\nchanged\n~~~','![image](https://example.invalid)','<img src="file">','\u202E'])('rejects protected content or blank drafts: %j', after => {
+    const c = open()
+    expect(c.call('propose_replacement',{ ...c.ref,...part(after,0,after.length || 1) }).error.code).toBe(after ? 'PROTECTED_SOURCE' : 'INVALID_REQUEST')
+    expect(c.write).not.toHaveBeenCalled()
+  })
+})
+
 describe('delegated operation sessions', () => {
   const plan = (c: ReturnType<typeof client>, before = 'First', after = 'One') => {
     const version = c.call('get_active_document').data.version

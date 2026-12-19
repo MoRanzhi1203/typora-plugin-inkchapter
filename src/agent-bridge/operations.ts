@@ -3,16 +3,17 @@ import type { SourceEffect } from '../core/capability-registry'
 import type { Rotation } from '../infrastructure/section-rotation'
 import { fragment, opaque, Refusal } from './document'
 import type { DocumentGrant, SourcePort } from './document'
+import { appendChunk, replacementCandidate, type Assembly } from './replacement'
 import { candidate, describeChanges } from './patches'
 import { messages, structural, structureIds, isHeadingWrite, isObjectWrite, imageOwner, nameOwner } from './protocol'
 import type { Args, Code, Patch, Tool } from './protocol'
 import type { DocumentDiagnosticsSnapshot } from '../document-utilities/diagnostics-types'
 
-type Phase = 'PREVIEW_READY' | 'AWAITING_APPROVAL' | 'APPROVED' | 'APPLYING' | 'BUFFER_VERIFIED' |
+type Phase = 'RECEIVING' | 'UNCHANGED' | 'PREVIEW_READY' | 'AWAITING_APPROVAL' | 'APPROVED' | 'APPLYING' | 'BUFFER_VERIFIED' |
   'REJECTED' | 'EXPIRED' | 'CANCELLED' | 'STALE' | 'READBACK_FAILED' | 'FAILED'
-type Context = { languageOnly?: boolean; rotation?: Rotation; docId: string; version: string; baseline: string; groups: Patch[][]; selected: boolean[]
+type Context = { replacement?: boolean; assembly?: Assembly; languageOnly?: boolean; rotation?: Rotation; docId: string; version: string; baseline: string; groups: Patch[][]; selected: boolean[]
   snapshot: DocumentDiagnosticsSnapshot | null; diagnostic: boolean; code?: string; diagnostics?: Args['diagnostics']; mode?: Args['mode']; structure?: Args; effect?: SourceEffect }
-type Operation = { proposalId: string; version: string; summary: string; expiresAt: number; status: Phase; reason?: Code
+type Operation = { replacement?: boolean; proposalId: string; version: string; summary: string; expiresAt: number; status: Phase; reason?: Code
   ledger?: SourceEffect['ledger']; adoptions?: readonly number[]; ownershipOnly?: boolean; naming?: boolean
   hash: string; count: number; skipped?: number; deferred?: number; context?: Context; approval?: string; revision: string }
 // A rule extension is a prose planner; it never inherits the structural exemption.
@@ -21,7 +22,8 @@ const structured = (args?: Args) => !!imageOwner(args?.capabilityId) || isHeadin
 const maskImage = <T extends Patch>(p: T) => ({ ...p, before: '[图片原文]', after: '[图片修改]' })
 const large = (patches: Patch[]) => Buffer.byteLength(JSON.stringify(patches)) > 12000
 const flatten = (groups: Patch[][], selected: boolean[]) => groups.filter((_, i) => selected[i]).flat().sort((a, b) => a.start - b.start)
-function prepare(markdown: string, changes: Patch[], ctx: Pick<Context,'structure' | 'effect' | 'diagnostic' | 'rotation' | 'languageOnly'>, port: SourcePort) {
+function prepare(markdown: string, changes: Patch[], ctx: Pick<Context,'replacement' | 'structure' | 'effect' | 'diagnostic' | 'rotation' | 'languageOnly'>, port: SourcePort) {
+  if (ctx.replacement) return replacementCandidate(markdown,changes)
   const claims = isObjectWrite(ctx.structure?.capabilityId) && ctx.effect?.adoptions
   const caption = nameOwner(ctx.structure?.capabilityId) && ctx.effect?.caption
   const ledger = ctx.structure?.capabilityId === 'heading.reconcile' && ctx.effect?.ledger
@@ -65,6 +67,8 @@ export class Operations {
   }
   private receipt(op: Operation) {
     return { proposalId: op.proposalId, sourceVersion: op.version, status: op.status, reason: op.reason,
+      ...(op.replacement && { replacement:true }),
+      ...(op.context?.assembly && { nextOffset:op.context.assembly.received,totalLength:op.context.assembly.total }),
       ...(op.ledger && { ledger:op.ledger,ledgerVerified:op.status === 'BUFFER_VERIFIED' && !op.reason }),
       ...(op.naming && { captionVerified:op.status === 'BUFFER_VERIFIED' && !op.reason }),
       ...(op.context?.effect?.caption && { caption:op.context.effect.caption }),
@@ -88,6 +92,7 @@ export class Operations {
     const ctx = op.context
     if (!ctx || op !== this.active || op.expiresAt <= this.now()) throw new Refusal('APPROVAL_EXPIRED')
     const lease = this.grant.snapshot(ctx), markdown = lease.markdown
+    if (ctx.replacement && !this.grant.permissions.includes('replaceDocument')) throw new Refusal('PERMISSION_DENIED')
     if (ctx.structure) {
       if (ctx.effect && !ctx.effect.current()) throw new Refusal('STALE_PLAN')
       let fresh: SourceEffect | undefined
@@ -117,7 +122,44 @@ export class Operations {
     if (!op || op.status === 'APPLYING') return
     try { this.validate(op, false) } catch (error) { this.fail(op, errorCode(error)) }
   }
+  private remember(op: Operation) {
+    this.active = op
+    this.history.set(op.proposalId,op)
+    if (this.history.size > 32) this.history.delete(this.history.keys().next().value!)
+  }
+  private replace(args: Args) {
+    if (!this.grant.propose || this.grant.inboxOnly || !this.grant.permissions.includes('replaceDocument')) throw new Refusal('PERMISSION_DENIED')
+    this.tick()
+    let op = this.active
+    if (!args.proposalId) {
+      if (op) throw new Refusal('TASK_BUSY')
+      if (args.offset !== 0) throw new Refusal('INVALID_REQUEST')
+      const lease = this.grant.snapshot(args)
+      if (lease.markdown.length > 524288) throw new Refusal('LIMIT_EXCEEDED')
+      op = { proposalId:opaque(),version:args.version!,summary:'替换整篇正文（不保存）',status:'RECEIVING',hash:'',count:0,
+        revision:opaque(),expiresAt:this.now() + 300000,replacement:true,
+        context:{ docId:args.docId!,version:args.version!,baseline:this.port.writer!.baseline(lease),groups:[],selected:[],
+          snapshot:null,diagnostic:false,replacement:true,assembly:{ parts:[],received:0,total:args.totalLength! } } }
+    } else if (!op || op.proposalId !== args.proposalId || op.status !== 'RECEIVING') throw new Refusal('STALE_PLAN')
+    const ctx = op.context!, upload = ctx.assembly!
+    if (args.version !== ctx.version || args.docId !== ctx.docId) throw new Refusal('STALE_SOURCE')
+    const complete = appendChunk(upload,args)
+    if (!args.proposalId) this.remember(op)
+    if (!complete) return this.receipt(op)
+    try {
+      const { markdown } = this.validate(op)
+      const after = upload.parts.join('')
+      ctx.assembly = undefined
+      if (after === markdown) { this.finish(op,'UNCHANGED'); return this.receipt(op) }
+      ctx.groups = [[{ start:0,end:markdown.length,before:markdown,after }]]
+      ctx.selected = [true]
+      op.hash = replacementCandidate(markdown,ctx.groups[0]).hash
+      op.status = 'PREVIEW_READY'; op.count = 1; op.expiresAt = this.now() + 120000
+      return { ...this.receipt(op),summary:op.summary,paged:true }
+    } catch (error) { this.fail(op,errorCode(error)); throw error }
+  }
   call(tool: Tool, args: Args) {
+    if (tool === 'inkchapter_propose_replacement') return this.replace(args)
     const structure = structural(tool, args) ? args : undefined
     if (structure || tool === 'inkchapter_propose_edits' || tool === 'inkchapter_propose_diagnostic_fixes') {
       this.tick()
@@ -153,9 +195,7 @@ export class Operations {
         expiresAt: this.now() + 120000, status: 'PREVIEW_READY', hash,
         deferred: args.mode === 'safeBatch' ? plan?.deferred : undefined,
         ledger, adoptions: effect?.adoptions, naming, ownershipOnly: !changes.length && !naming, count: naming || ledger ? 1 : changes.length || effect?.adoptions?.length || 0, skipped: plan?.skipped, context: ctx, revision: opaque() }
-      this.active = op
-      this.history.set(op.proposalId, op)
-      if (this.history.size > 32) this.history.delete(this.history.keys().next().value!)
+      this.remember(op)
       return { ...this.receipt(op), summary: op.summary, ...(action && { docId: ctx.docId, version: ctx.version,
         generation: args.generation, capabilityId: args.capabilityId, schemaVersion: args.schemaVersion,
         ...(rotation && large(changes) ? { paged:true } : { result: imageOwner(args.capabilityId) ? { summary: action.summary, patches: action.patches.map(maskImage) } : action }) }) }
@@ -168,6 +208,7 @@ export class Operations {
       if (op === this.active && op.status !== 'APPLYING') this.finish(op, 'CANCELLED', 'CANCELLED')
       return this.receipt(op)
     }
+    if (op.status === 'RECEIVING') throw new Refusal('APPROVAL_REQUIRED')
     if (op !== this.active || !op.context) return this.receipt(op)
     const ctx = op.context
     try {
@@ -176,7 +217,7 @@ export class Operations {
         const changes = flatten(ctx.groups,ctx.selected)
         const info = { ...this.receipt(op), summary: op.summary, protection: 'VERIFIED',
           diagnostics: ctx.snapshot?.structuralVerified ? 'verified' : 'degraded' }
-        if (ctx.rotation && large(changes)) {
+        if (ctx.replacement && changes.length || ctx.rotation && large(changes)) {
           const { start,end,before,after } = changes[0]
           const page = fragment(before + after,args.offset ?? 0,52000)
           return { ...info, paged:true, start,end, beforeLength:before.length, afterLength:after.length, ...page }

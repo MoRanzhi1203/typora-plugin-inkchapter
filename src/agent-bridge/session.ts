@@ -593,7 +593,7 @@ export class Sessions {
         throw new Refusal('IME_ACTIVE')
       }
       const structure = structural(tool, value.args)
-      if (structure && p.inbox?.receipt) throw new Refusal('PERMISSION_DENIED')
+      if ((structure || tool === 'inkchapter_propose_replacement') && p.inbox?.receipt) throw new Refusal('PERMISSION_DENIED')
       const service = structure ? 'operations' : route(tool).service
       if (service !== 'document' && !p[service]) throw new Refusal('PERMISSION_DENIED')
       const assignable = service === 'tasks' || service === 'operations'

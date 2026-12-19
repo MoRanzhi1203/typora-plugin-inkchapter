@@ -19,6 +19,7 @@ const descriptions = [
   'Read a section by sectionId from the outline. Offset is relative to the section in UTF-16.',
   'List same-version diagnostic codes and severity. Verified rows have session-local diagnosticId, optional zero-based startLine and repair classification. For repairAction invoke the indicated action with diagnosticId plus intent=explicit for heading.reconcile, or nonempty title for a missing caption. Offset counts filtered items. Degraded is not a clean check.',
   'Propose ordered, disjoint exact edits to ordinary prose. UTF-16 [start,end), exact before. Requires local proposal permission. No write.',
+  'Only for explicit whole-document replacement with replaceDocument permission. Send overwrite=current-buffer, docId, version, totalLength and offset in UTF-16 plus chunk (up to 2800 units and 3000 JSON bytes, never split a surrogate pair). Start at 0 without proposalId. During RECEIVING use that proposalId and nextOffset. Keep protected lines and blocks unchanged. Review the paged PREVIEW_READY diff before approval or delegated execution. Never saves.',
   'Review the exact selected patches, validation, hash and expiry. For paged proposals concatenate markdown via nextOffset until null, split at beforeLength (UTF-16); verify candidateHash stays identical. No write.',
   'Plan only, no write. Choose mode=allSafe or mode=safeBatch (one bounded batch; check deferredDiagnostics and skippedDiagnostics, then recheck after commit with the new version; optionally filter by code) or diagnostics: 1-24 distinct diagnosticId handles from this verified snapshot. EXPLICIT_ONLY also requires intent=explicit, FIGURE_MISSING_NAME needs name. CODE_MISSING_LANGUAGE requires language for each selected fence, in a separate batch from all other fixes. Omit mode and diagnostics for legacy safe rules.',
   'Ask Typora to show a local approval dialog. Poll status. Never retry on transport failure; never saves.',
@@ -56,7 +57,7 @@ const descriptions = [
 if (descriptions.length !== tools.length) throw Error('Tool description mismatch')
 server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: tools.map((name, i) => ({
   name, description: descriptions[i] + ('assignmentId' in definitions[name].properties && !name.endsWith('_assignment') ?
-    ' For an assigned action include both workerId and assignmentId from the claim; never reuse an earlier intent.' : ''), inputSchema: definitions[name], annotations: { readOnlyHint: !['inkchapter_change_workflow','inkchapter_run_workflow','inkchapter_cancel_workflow'].includes(name) && name !== 'inkchapter_change_template' && name !== 'inkchapter_change_settings' && name !== 'inkchapter_apply_modules' && name !== 'inkchapter_save_document' && name !== 'inkchapter_execute_operation' && name !== 'inkchapter_invoke_action' && !name.endsWith('_assignment') && (!(name in tasks) || ['inkchapter_inspect_resources','inkchapter_get_task_status'].includes(name)) && !['inkchapter_request_apply','inkchapter_cancel_operation','inkchapter_propose_edits','inkchapter_propose_diagnostic_fixes'].includes(name), openWorldHint: name in tasks && !['inkchapter_inspect_resources','inkchapter_get_task_status','inkchapter_export_document'].includes(name), destructiveHint: ['inkchapter_change_workflow','inkchapter_run_workflow'].includes(name) || name === 'inkchapter_change_template' || name === 'inkchapter_change_settings' || name === 'inkchapter_apply_modules' || name === 'inkchapter_save_document' || name === 'inkchapter_execute_operation' || name === 'inkchapter_invoke_action' || name === 'inkchapter_apply_resource_transfer' || name === 'inkchapter_request_apply' },
+    ' For an assigned action include both workerId and assignmentId from the claim; never reuse an earlier intent.' : ''), inputSchema: definitions[name], annotations: { readOnlyHint: !['inkchapter_change_workflow','inkchapter_run_workflow','inkchapter_cancel_workflow'].includes(name) && name !== 'inkchapter_change_template' && name !== 'inkchapter_change_settings' && name !== 'inkchapter_apply_modules' && name !== 'inkchapter_save_document' && name !== 'inkchapter_execute_operation' && name !== 'inkchapter_invoke_action' && !name.endsWith('_assignment') && (!(name in tasks) || ['inkchapter_inspect_resources','inkchapter_get_task_status'].includes(name)) && !['inkchapter_request_apply','inkchapter_cancel_operation','inkchapter_propose_edits','inkchapter_propose_replacement','inkchapter_propose_diagnostic_fixes'].includes(name), openWorldHint: name in tasks && !['inkchapter_inspect_resources','inkchapter_get_task_status','inkchapter_export_document'].includes(name), destructiveHint: ['inkchapter_change_workflow','inkchapter_run_workflow'].includes(name) || name === 'inkchapter_change_template' || name === 'inkchapter_change_settings' || name === 'inkchapter_apply_modules' || name === 'inkchapter_save_document' || name === 'inkchapter_execute_operation' || name === 'inkchapter_invoke_action' || name === 'inkchapter_apply_resource_transfer' || name === 'inkchapter_request_apply' },
 })) }))
 
 let link, busy = false
@@ -71,7 +72,7 @@ function disconnect(conn, code = 'HOST_OFFLINE') {
 function open() {
   if (!idPattern.test(route) || (process.argv.length !== 3 && !(process.argv.length === 4 && ['--codex','--trae'].includes(process.argv[3])))) throw 'HOST_OFFLINE'
   const child = spawn(join(__dirname, 'InkChapterBroker.exe'), ['connect', route], { windowsHide: true })
-  const conn = link = { child, seq: 0 }
+  const conn = link = { child, seq: 0, sent: [] }
   const fail = () => disconnect(conn)
   child.on('exit', fail).on('error', fail)
   child.stdin.on('error', fail)
@@ -91,8 +92,15 @@ function open() {
   })
   return conn
 }
-function rpc(conn, fields, signal) {
+async function rpc(conn, fields, signal) {
+  // Long drafts and paged previews can exceed the broker's 16 frames per second.
+  // Keep headroom without resending any request or relaxing the broker limit.
+  if (conn.sent.length === 12) {
+    const wait = conn.sent.shift() + 1050 - performance.now()
+    if (wait > 0) await new Promise(resolve => setTimeout(resolve,Math.ceil(wait)))
+  }
   if (link !== conn || signal.aborted) throw 'CANCELLED'
+  conn.sent.push(performance.now())
   const id = random(), abort = () => disconnect(conn, 'CANCELLED')
   const timeout = setTimeout(() => disconnect(conn, 'TIMEOUT'), fields.kind === 'pair' ? 31000 : 5500)
   signal.addEventListener('abort', abort, { once: true })
