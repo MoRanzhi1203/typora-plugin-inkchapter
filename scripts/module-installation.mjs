@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readdir, rename, writeFile } from 'node:fs/promises'
 import { canonical, exists, regularBytes, withInstaller } from './installation-journal.mjs'
 import path from 'node:path'
+import { inspectRules } from './rule-packages.mjs'
 import { resolveModules } from '../src/core/module-runtime.ts'
 
 const id = 'ranzhi.inkchapter'
@@ -30,6 +31,7 @@ export async function inspectPackage(folder, digest) {
   if (!Array.isArray(selected) || selected.some(key => typeof key !== 'string') || new Set(selected).size !== selected.length) {
     throw Error('安装选择无效或重复')
   }
+  inspectRules(index)
   const resolved = resolveModules(index.modules, selected, '1', new Set(['workspace', 'editor']))
   if (resolved.length !== ids.length || resolved.some((item, i) => item.id !== ids[i])) throw Error('安装清单与必要依赖不一致')
   if (Object.keys(index.resources).length !== assets.length || assets.some(file => sha(data.get(file)) !== index.resources[file])) throw Error('程序资源摘要错误')

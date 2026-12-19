@@ -5,6 +5,8 @@ import { lstat, readFile, readdir, realpath } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import { ruleSpec } from '../src/core/rule-extension.ts'
+import { selectedRules, ruleReceipt } from './rule-packages.mjs'
 import { meetsVersion } from '../src/core/module-version.ts'
 import { resolveModules } from '../src/core/module-runtime.ts'
 import { SETTINGS_SCHEMA_VERSION } from '../src/core/settings-schema.ts'
@@ -57,7 +59,7 @@ async function snapshot(config, head) {
     const file = path.join(plugins, entry.name, 'manifest.json')
     if (await stat(file) && (await jsonFile(file)).data.id === manifest.id) throw Error('该库已有其他位置的墨章，请先在框架中核对安装位置。')
   }
-  let previous, installed = [], requested = []
+  let previous, installed = [], requested = [], extensions = []
   if (await stat(target)) {
     await regular(target, true)
     const receipt = path.join(target, 'installation.json')
@@ -68,8 +70,10 @@ async function snapshot(config, head) {
     if (!meetsVersion(manifest.version, index.version)) throw Error('已安装的墨章版本较新或无法识别，请使用匹配的安装管理器。')
     installed = index.modules.map(({ id, version }) => ({ id, version }))
     requested = index.requested ?? installed.map(m => m.id)
+    extensions = index.extensions ?? []
+    const known = catalog.concat(extensions.map(ruleSpec))
     for (const item of installed) {
-      const next = catalog.find(m => m.id === item.id)
+      const next = known.find(m => m.id === item.id)
       if (!next) throw Error('现有安装含此版本未识别的模块，请使用对应版本更新。')
       if (!meetsVersion(next.version, item.version)) throw Error(next.name + '已安装版本较新或无法识别，已停止更新。')
     }
@@ -77,20 +81,21 @@ async function snapshot(config, head) {
   const revision = digest({ config, previous, registry: registry.hash, settings, manifest, catalog, generation: head?.token })
   const rollbackAvailable = !!previous && head?.next === previous && head.rollback === true
     && head.settingsSchema === SETTINGS_SCHEMA_VERSION && !!head.old && head.old !== previous
-  return { config, previous, installed, requested, revision, settings, registry: registry.hash, rollbackAvailable,
+  return { config, previous, installed, requested, extensions, revision, settings, registry: registry.hash, rollbackAvailable,
     enabled: registry.data[manifest.id] === true }
 }
 
-export function selectionPlan(state, selection) {
+export function selectionPlan(state, selection, definitions = state.extensions ?? []) {
   if (!Array.isArray(selection) || selection.some(s => typeof s !== 'string') || new Set(selection).size !== selection.length) {
     throw Error('请选择有效且不重复的模块。')
   }
   const requested = [...selection].sort()
-  const all = resolveModules(catalog, requested, '1', new Set(['workspace', 'editor'])).map(m => m.id)
+  const extensions = selectedRules(requested,definitions.filter(r => requested.includes(r.id)))
+  const all = resolveModules(catalog.concat(extensions.map(ruleSpec)), requested, '1', new Set(['workspace', 'editor'])).map(m => m.id)
   const old = state.installed.map(m => m.id)
   return { requested, all, automatic: all.filter(k => !requested.includes(k)),
     added: all.filter(k => !old.includes(k)), removed: old.filter(k => !all.includes(k)),
-    token: digest({ revision: state.revision, requested, all }) }
+    ...ruleReceipt(extensions), token: digest({ revision: state.revision, requested, all, extensions }) }
 }
 
 async function requireOffline() {
@@ -115,7 +120,7 @@ async function rollbackPlan(state, head) {
   const folder = path.join(state.config, head.backup, 'previous')
   const { index } = await inspectPackage(folder, head.old)
   const ids = index.modules.map(m => m.id)
-  const plan = selectionPlan(state, index.requested ?? ids)
+  const plan = selectionPlan(state, index.requested ?? ids, index.extensions ?? [])
   if (digest(ids) !== digest(plan.all)) throw Error('旧包与当前依赖契约不兼容。')
   const build = { folder, ids, digest: head.old }
   const preview = { ...plan, rollback: true, version: index.version, digest: head.old,
@@ -141,29 +146,41 @@ export async function manage(request) {
   }
   if (action === 'rollback') return rollbackReviewed(config, request.revision, request.token, requireOffline)
   const { state, head } = await current(config)
-  if (action === 'open') return { catalog, manifest, ...state }
+  if (action === 'open') return { catalog: catalog.concat(state.extensions.map(ruleSpec)), manifest, ...state }
   if (request.revision !== state.revision) throw Error('安装目录或设置已变动，请重新打开文档库。')
   if (action === 'reviewRollback') return (await rollbackPlan(state, head)).preview
-  const plan = selectionPlan(state, request.selected)
+  let definitions = state.extensions
+  if (request.extension !== undefined) {
+    // This installer accepts a closed data object only. Rebuild using local trusted code.
+    const [rule] = selectedRules([request.extension?.id], [request.extension])
+    const old = definitions.find(e => e.id === rule.id)
+    if (!Array.isArray(request.selected) || !request.selected.includes(rule.id)) throw Error('请明确选择要安装的扩展。')
+    if (old && (!meetsVersion(rule.version,old.version) || old.version === rule.version && digest(old) !== digest(rule))) {
+      throw Error('扩展更新必须提高版本号，降级请使用已验证的回滚点。')
+    }
+    definitions = [...definitions.filter(e => e.id !== rule.id),rule]
+  }
+  const plan = selectionPlan(state, request.selected, definitions)
   if (action === 'review') return plan
   if (action !== 'apply' || plan.token !== request.token) throw Error('选择已更改，请重新检查依赖。')
   await requireOffline()
   const { buildSelection } = await import('./build-modules.mjs')
-  const build = await buildSelection(plan.requested)
+  const build = await buildSelection(plan.requested,plan.extensions)
   return applyReviewedBuild(state, plan, build, requireOffline)
 }
 
 /** Also used by the isolated installation gate with its own stopped-profile assertion. */
 export async function applyReviewedBuild(state, plan, build, assertOffline) {
   const { config } = state
-  if (selectionPlan(state, plan.requested).token !== plan.token) throw Error('安装方案已失效。')
+  if (selectionPlan(state, plan.requested, plan.extensions ?? []).token !== plan.token) throw Error('安装方案已失效。')
   if (digest(build.ids) !== digest(plan.all)) throw Error('构建结果与预览不一致，已停止安装。')
   const result = await installSelection({ config, source: build.folder, digest: build.digest, previous: state.previous,
     async beforeSwap(head) {
       await assertOffline(config)
       if ((await snapshot(config, head)).revision !== state.revision) throw Error('安装期间目录或设置发生变化，未换包。')
     },
-    async verify() {
+    async verify(index) {
+      if (digest(index.extensions ?? []) !== digest(plan.extensions ?? [])) throw Error('扩展内容与预览不符。')
       const after = await snapshot(config)
       if (after.settings !== state.settings || after.registry !== state.registry || after.previous !== build.digest || digest(after.requested) !== digest(plan.requested)) {
         throw Error('安装复核失败，已请求回退。')

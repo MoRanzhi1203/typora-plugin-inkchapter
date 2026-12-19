@@ -4,7 +4,7 @@ import { parseMarkdownHeadings } from '../infrastructure/markdown-headings'
 import type { SourceLease } from '../infrastructure/document-source-transaction'
 import type { DocumentDiagnosticsSnapshot } from '../document-utilities/diagnostics-types'
 import type { TaskServices } from './tasks'
-import { collaboration, edits, permitted, protocol, routes, structureIds, supports, tasks, tools, usesResources, viewIds } from './protocol'
+import { collaboration, edits, permitted, protocol, routes, structureIds, extensionFix, supports, tasks, tools, usesResources, viewIds } from './protocol'
 import type { Args, Code, Patch, Tool, TaskTool, Permission } from './protocol'
 
 export const opaque = () => randomBytes(16).toString('hex')
@@ -144,8 +144,9 @@ export class DocumentGrant {
     return action.target === 'document' && action.permissions.every(p => p === 'document.read' || (p === 'document.inspect' && this.inspect))
   }
 
-  private readonly allowStructure: Access = a => !this.inboxOnly && this.inspect && this.propose && a.moduleId === 'navigation' &&
-    structureIds.some(id => id === a.id) && a.effect === 'buffer-write' && a.target === 'document' && a.preview &&
+  private readonly allowStructure: Access = a => !this.inboxOnly && this.inspect && this.propose &&
+    (a.moduleId === 'navigation' && structureIds.some(id => id === a.id) || extensionFix(a.id) && a.id === a.moduleId + '.fix') &&
+    a.effect === 'buffer-write' && a.target === 'document' && a.preview &&
     a.editOwnership === 'document-exclusive' && a.permissions.length === 1 && a.permissions[0] === 'document.write'
   private readonly allowView: Access = a => this.continuous && !this.inboxOnly && this.permissions.includes('viewControl') &&
     a.moduleId === 'code-fold' && viewIds.some(id => id === a.id) && a.target === 'document' && a.effect === 'view' &&

@@ -124,8 +124,12 @@ export const definitions = {
 }
 // Only these built-in planners may propose structural changes. No client-provided source or patches.
 export const structureIds = ['section.move','section.split','section.merge','toc.insert'] as const
+export function extensionFix(id: unknown): id is string {
+  return typeof id === 'string' && /^ext-[a-z][a-z0-9-]{0,39}\.fix$/.test(id)
+}
 export function structural(tool: unknown, args: unknown) {
-  return tool === 'inkchapter_invoke_action' && isObject(args) && structureIds.some(id => id === args.capabilityId)
+  return tool === 'inkchapter_invoke_action' && isObject(args) &&
+    (structureIds.some(id => id === args.capabilityId) || extensionFix(args.capabilityId))
 }
 export const viewIds = ['code.fold.set','code.fold.block'] as const
 export function controlsView(tool: unknown, args: unknown) {

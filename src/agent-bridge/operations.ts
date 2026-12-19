@@ -1,7 +1,7 @@
 import { opaque, Refusal } from './document'
 import type { DocumentGrant, SourcePort } from './document'
 import { candidate, describeChanges } from './patches'
-import { messages, structural } from './protocol'
+import { messages, structural, structureIds } from './protocol'
 import type { Args, Code, Patch, Tool } from './protocol'
 import type { DocumentDiagnosticsSnapshot } from '../document-utilities/diagnostics-types'
 
@@ -11,6 +11,8 @@ type Context = { docId: string; version: string; baseline: string; groups: Patch
   snapshot: DocumentDiagnosticsSnapshot | null; diagnostic: boolean; code?: string; diagnostics?: Args['diagnostics']; mode?: Args['mode']; structure?: Args }
 type Operation = { proposalId: string; version: string; summary: string; expiresAt: number; status: Phase; reason?: Code
   hash: string; count: number; skipped?: number; context?: Context; approval?: string; revision: string }
+// A rule extension is a prose planner; it never inherits the structural exemption.
+const structured = (args?: Args) => structureIds.some(id => id === args?.capabilityId)
 const flatten = (groups: Patch[][], selected: boolean[]) => groups.filter((_, i) => selected[i]).flat().sort((a, b) => a.start - b.start)
 const errorCode = (error: unknown): Code => error instanceof Refusal ? error.code : 'INTERNAL_ERROR'
 
@@ -96,7 +98,7 @@ export class Operations {
       const groups = action ? [action.patches] : plan?.groups ?? args.changes!.map(p => [p])
       const selected = groups.map(() => true)
       const changes = diagnostic || structure ? flatten(groups, selected) : args.changes!
-      const { hash } = candidate(lease.markdown, changes, diagnostic || !!structure, this.port.captions?.())
+      const { hash } = candidate(lease.markdown, changes, diagnostic || structured(structure), this.port.captions?.())
       this.grant.snapshot(args)
       const ctx = { docId: args.docId!, version: args.version!, baseline, groups, selected, snapshot, diagnostic, structure, code: args.code, diagnostics: args.diagnostics, mode: args.mode }
       const op: Operation = { proposalId: opaque(), version: ctx.version, summary: diagnostic ? '墨章诊断修复' : action?.summary ?? args.summary ?? '正文修改',
@@ -146,7 +148,7 @@ export class Operations {
       const chosen = ctx.selected.slice()
       chosen[index] = !chosen[index]
       const changes = flatten(ctx.groups, chosen)
-      op.hash = changes.length ? candidate(lease.markdown, changes, ctx.diagnostic || !!ctx.structure, this.port.captions?.()).hash : ''
+      op.hash = changes.length ? candidate(lease.markdown, changes, ctx.diagnostic || structured(ctx.structure), this.port.captions?.()).hash : ''
       op.count = changes.length
       op.approval = undefined
       op.revision = opaque()
@@ -177,7 +179,7 @@ export class Operations {
     const revision = op.revision
     try {
       const lease = this.validate(op)
-      const draft = candidate(lease.markdown, flatten(ctx.groups, ctx.selected), ctx.diagnostic || !!ctx.structure, this.port.captions?.())
+      const draft = candidate(lease.markdown, flatten(ctx.groups, ctx.selected), ctx.diagnostic || structured(ctx.structure), this.port.captions?.())
       if (draft.hash !== op.hash || !connected()) throw new Refusal('APPROVAL_EXPIRED')
       const nonce = op.approval = opaque()
       op.status = 'APPROVED'

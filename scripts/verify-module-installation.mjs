@@ -206,7 +206,46 @@ try {
   await assert.rejects(installSelection({ ...upgrade, verify: () => writeFile(path.join(base.target, 'main.js'), 'changed') }), /程序资源摘要/)
   await inspectPackage(base.target, core.digest)
   assert.deepEqual(await readFile(untouched), before)
-  console.log(JSON.stringify({ core: core.digest, navigation: nav.digest, rollback: true, processRecovery: true, preservedSettings: true, manager: true, headingPackage: path.dirname(heading.folder),
+  // Extension payloads are data. The installer rebuilds only the fixed engine and binds the entire normalized selection.
+  const extension = { api: 1, kind: 'terms', id: 'ext-terms', name: '术语一致性', version: '1.0.0', configVersion: 1,
+    rules: [{ from: '人工智慧', to: '人工智能' }] }
+  const selected = [extension.id]
+  const inspect = async extension => manage({ action: 'review', config, revision: (await open()).revision, selected, extension })
+  await assert.rejects(inspect({ ...extension, entry: 'other.js' }),/INVALID_EXTENSION/)
+  await assert.rejects(buildSelection(selected,[extension,extension]),/不一致/)
+  await assert.rejects(buildSelection([],[extension]),/不一致/)
+  const add = await inspect(extension), initial = await buildSelection(selected,[extension])
+  assert.deepEqual(add.automatic,['source-safety'])
+  assert.ok(initial.inputs.includes('src/modules/rule-extension.ts'))
+  assert.ok(!initial.inputs.some(file => file.startsWith('src/agent-bridge/')))
+  assert.equal(add.extensions[0].rules[0].boundary,'literal')
+  assert.equal(extension.configVersion,1)
+  await applyReviewedBuild(await open(),add,initial,isolated)
+  const present = await open()
+  assert.deepEqual(present.extensions,add.extensions)
+  const changed = { ...extension, configVersion: 2, rules: [{ from: 'colour', to: 'color', boundary: 'word' }] }
+  await assert.rejects(inspect(changed),/版本号/)
+  const upgradeRule = { ...changed, version: '1.1.0' }
+  const update = await inspect(upgradeRule), modern = await buildSelection(selected,[upgradeRule])
+  assert.notEqual(update.token,(await inspect(extension)).token)
+  await assert.rejects(applyReviewedBuild(present,update,initial,isolated),/预览不符/)
+  await inspectPackage(base.target,initial.digest)
+  await applyReviewedBuild(present,update,modern,isolated)
+  await assert.rejects(inspect(extension),/版本号/)
+  const upgraded = await open()
+  const restore = await manage({ action: 'reviewRollback', config, revision: upgraded.revision })
+  await rollbackReviewed(config,upgraded.revision,restore.token,isolated)
+  await inspectPackage(base.target,initial.digest)
+  const withRules = await open()
+  const removeRule = await manage({ action: 'review', config, revision: withRules.revision, selected: [] })
+  await applyReviewedBuild(withRules,removeRule,core,isolated)
+  const gone = await open()
+  assert.deepEqual(gone.extensions,[])
+  const undoRemove = await manage({ action: 'reviewRollback', config, revision: gone.revision })
+  await rollbackReviewed(config,gone.revision,undoRemove.token,isolated)
+  await inspectPackage(base.target,initial.digest)
+  assert.deepEqual(await readFile(untouched),before)
+  console.log(JSON.stringify({ extensions: true, core: core.digest, navigation: nav.digest, rollback: true, processRecovery: true, preservedSettings: true, manager: true, headingPackage: path.dirname(heading.folder),
     captionPackages: [...captionPackages, captions].map(pkg => path.dirname(pkg.folder)) }))
 } finally {
   if (path.dirname(sandbox) !== tmp || await realpath(sandbox) !== sandbox || !path.basename(sandbox).startsWith('ic-verify-')) throw Error('Unexpected verification folder')

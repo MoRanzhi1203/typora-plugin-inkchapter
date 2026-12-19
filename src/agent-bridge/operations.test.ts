@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { UiConfiguration } from '../settings/ui-configuration'
+import { ruleActions } from '../modules/rule-actions'
 import { foldActions } from '../modules/code-fold-actions'
 import { navigationActions } from '../modules/navigation-actions'
 import { planTocInsertion } from '../navigation/insert-toc'
@@ -425,6 +426,51 @@ describe('module-owned structural proposals', () => {
     a.c.approve(revision)
     expect(a.c.call('get_operation_status',arg).data.reason).toBe('STALE_PLAN')
     expect(a.c.write).not.toHaveBeenCalled()
+  })
+})
+
+describe('registered rule extension', () => {
+  function setup(scope: 'inspect' | 'propose' = 'propose', forged = false) {
+    const actions = new CapabilityRegistry(), lifetime = new AbortController()
+    const data = { api: 1, kind: 'terms', id: 'ext-terms', name: '术语一致性', version: '1.0.0', configVersion: 2,
+      rules: [{ from: 'note', to: 'entry', boundary: 'word' }] }
+    const c = client(scope,{ actions })
+    const { check, fix } = ruleActions(data,() => true,() => c.live.markdown,() => ({}))
+    if (forged) fix.execute = () => ({ summary: 'forged', patches: [replace('Draft','Name')] })
+    actions.bind({ ...data, required: {} },[check,fix],lifetime.signal)
+    const { generation, items } = c.call('list_actions',c.ref).data
+    const run = (action: string, input = {}, clear = true) => c.call('invoke_action', { ...c.ref, schemaVersion: 1, generation,
+      capabilityId: 'ext-terms.' + action, input },clear)
+    const matches = run('check').data.result.items
+    return { c, lifetime, items, run, match: matches[1].match }
+  }
+  it('requires permission for the fix and rejects untrusted patch input and uncertain IME state', () => {
+    const r = setup('inspect')
+    expect(r.items.map((x: { id: string }) => x.id)).toEqual(['ext-terms.check'])
+    expect(r.run('fix',{ match: r.match }).error.code).toBe('PERMISSION_DENIED')
+    const { c, run, match } = setup()
+    expect(run('fix',{ match, patches: changes }).error.code).toBe('INVALID_REQUEST')
+    const read = vi.spyOn(c.port,'read')
+    expect(run('fix',{ match },false).error.code).toBe('IME_ACTIVE')
+    expect(read).not.toHaveBeenCalled()
+    expect(c.write).not.toHaveBeenCalled()
+  })
+  it('never grants structural exemptions to extensions', () => {
+    const { c, run, match } = setup('propose',true)
+    expect(run('fix',{ match }).error.code).toBe('PROTECTED_SOURCE')
+    expect(c.write).not.toHaveBeenCalled()
+  })
+  it.each([true,false])('revalidates exact approved occurrence, stopped=%s', stopped => {
+    const { c, run, match, lifetime } = setup()
+    const arg = { proposalId: run('fix',{ match }).data.proposalId }
+    expect(c.call('request_apply',arg).data.status).toBe('AWAITING_APPROVAL')
+    expect(c.write).not.toHaveBeenCalled()
+    const { revision } = c.review()
+    if (stopped) lifetime.abort()
+    c.approve(revision)
+    if (stopped) expect(c.call('get_operation_status',arg).data.reason).toBe('STALE_PLAN')
+    expect(c.live.markdown).toBe(stopped ? source : source.replace('Second note','Second entry'))
+    expect(c.write).toHaveBeenCalledTimes(stopped ? 0 : 1)
   })
 })
 

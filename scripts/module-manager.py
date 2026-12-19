@@ -163,7 +163,7 @@ class Manager:
         self.table.focus_set()
 
     def names_for(self, ids):
-        return '、'.join(self.names[k] for k in ids) or '无'
+        return '、'.join(self.names.get(k, k) for k in ids) or '无'
 
     def preset(self, keys):
         if self.busy or not self.state:
