@@ -5,7 +5,7 @@ import ts from 'typescript'
 import { build } from 'esbuild'
 import { fileURLToPath } from 'node:url'
 import { inventory } from './capability-map.mjs'
-import { tools, route, protocol, viewOwner, isHeadingWrite, isObjectWrite, nameOwner, imageOwner } from '../../src/agent-bridge/protocol.ts'
+import { tools, route, protocol, structureIds, viewOwner, isHeadingWrite, isObjectWrite, nameOwner, imageOwner } from '../../src/agent-bridge/protocol.ts'
 
 const read = file => fs.readFileSync(file,'utf8')
 const catalog = JSON.parse(read('src/modules/catalog.json'))
@@ -89,10 +89,12 @@ const compiled = await build({ stdin: { contents: [
   "import { navigationActions } from './src/modules/navigation-actions'",
   "import { formulaAction } from './src/modules/formula-action'",
   "const absent = () => undefined",
-  "const facts = [diagnosticPanel(() => false,absent), diagnosticLocate(() => false,absent), ...imageListActions(), imageEditAction('image.style'), imageEditAction('figure.caption'), ...navigationActions(absent), ...headingActions(absent), ...['figure','table','code'].flatMap(kind => captionActions(kind,absent)), formulaAction(absent,absent)]",
+  "const navigation = navigationActions(absent)",
+  "export const navigationIds = navigation.map(a => a.contract.id)",
+  "const facts = [diagnosticPanel(() => false,absent), diagnosticLocate(() => false,absent), ...imageListActions(), imageEditAction('image.style'), imageEditAction('figure.caption'), ...navigation, ...headingActions(absent), ...['figure','table','code'].flatMap(kind => captionActions(kind,absent)), formulaAction(absent,absent)]",
   "export const contracts = [...moduleContracts, ...Object.values(foldContracts), selectionAction(absent).contract, numberedCopyAction(absent,absent).contract, ...facts.map(a => a.contract)]",
 ].join('\n'), resolveDir: process.cwd() }, bundle: true, platform: 'node', format: 'esm', write: false })
-const { contracts } = await import('data:text/javascript;base64,' + Buffer.from(compiled.outputFiles[0].contents).toString('base64'))
+const { contracts, navigationIds } = await import('data:text/javascript;base64,' + Buffer.from(compiled.outputFiles[0].contents).toString('base64'))
 const bindings = new Map(contracts.map(contract => [contract.id,contract]))
 ensure(bindings.size === contracts.length,'Duplicate binding')
 for (const id of bindings.keys()) ensure(inventory.some(row => row.id === id),'Orphan binding: ' + id)
@@ -140,9 +142,6 @@ const partial = {
   'gallery.list': ['gallery.list','Metadata only; no resource selection handles'],
   'share.create': ['share.create','Files and destination can only be selected in the host'],
   'document.replace': ['edit.propose','Only bounded proposals, no explicit whole-document operation'],
-  'section.move': ['action.invoke','Bounded sibling movement; protected literal reordering and large sections pending'],
-  'section.split': ['action.invoke','Plain paragraph boundaries only; expanded structure checks pending'],
-  'section.merge': ['action.invoke','Adjacent siblings with plain headings; larger structural operations pending'],
   'diagnostic.fix': ['diagnostic.propose','Selected and automatic source proposals supported; metadata, ownership and language edits need dedicated transactions'],
   'image.convert': ['resource.propose','Copy destinations require local selection'],
   'image.upload': ['resource.propose','Only indexed references, no separate target selection'],
@@ -171,7 +170,9 @@ const actions = inventory.map(row => {
     binding.editOwnership === 'document-exclusive' && binding.permissions.join() === 'document.write'
   const captionName = nameOwner(id) === row.moduleId && binding?.effect === 'resource-write' && binding.preview &&
     binding.editOwnership === 'document-exclusive' && binding.permissions.join() === 'document.write,caption.names'
-  const callable = !incomplete && (captionName || objectWrite || imageWrite || !!route || binding?.effect === 'read' || view || headingWrite || id === 'toc.insert' && binding?.effect === 'buffer-write')
+  const navigationWrite = structureIds.includes(id) && row.moduleId === 'navigation' && navigationIds.includes(id) &&
+    binding?.effect === 'buffer-write' && binding.preview && binding.editOwnership === 'document-exclusive' && binding.permissions.join() === 'document.write'
+  const callable = !incomplete && (captionName || objectWrite || imageWrite || !!route || binding?.effect === 'read' || view || headingWrite || navigationWrite)
   const status = callable ? ['document.selection','code.copy','heading.copy'].includes(id) ? 'UI_ADAPTER' : 'CALLABLE' : 'GAP'
   const imageList = ['image.search','image.locate','image.validate'].includes(id) && row.moduleId === 'image-edit'
   const tests = id === 'section.locate' ? ['src/agent-bridge/operations.test.ts'] : id === 'diagnostic.panel' ? ['src/modules/diagnostic-actions.test.ts','src/agent-bridge/operations.test.ts'] : id === 'diagnostic.locate' ? ['src/agent-bridge/operations.test.ts'] : captionName ? ['src/heading-numbering/caption-store.test.ts','src/agent-bridge/operations.test.ts'] : objectWrite ? ['src/heading-numbering/object-number-persistence-service.test.ts','src/agent-bridge/operations.test.ts'] : imageList ? ['src/modules/image-list-actions.test.ts','src/agent-bridge/operations.test.ts'] : imageWrite ? ['src/modules/image-actions.test.ts','src/agent-bridge/operations.test.ts'] : headingWrite ? ['src/heading-numbering/numbering-persistence-service.test.ts','src/agent-bridge/operations.test.ts'] : numbering || methods || formats ? [headingRule || methods || formats ? 'src/modules/heading-rules.test.ts' : 'src/modules/object-rules.test.ts','src/agent-bridge/operations.test.ts'] : settings ? ['src/settings/ui-configuration.test.ts','src/agent-bridge/operations.test.ts'] : binding?.effect === 'buffer-write' ? ['src/agent-bridge/operations.test.ts'] : route?.tests ?? (id === 'document.selection' ? ['src/modules/document-selection.test.ts']
@@ -200,7 +201,7 @@ const actions = inventory.map(row => {
     ...((methods || formats) && { service: 'src/modules/heading-formats.ts', fixed: formats ? { formatOffset: 0 } : { operation: 'format' }, methods }),
     ...(imageList && { service: 'src/modules/image-list-actions.ts' }),
     ...(imageWrite && { service: 'src/modules/image-actions.ts', ...(id === 'image.style' && { workflow: id }) }),
-    ...(id === 'section.locate' && { service: 'src/modules/navigation-actions.ts' }),
+    ...((id === 'section.locate' || navigationWrite) && { service: 'src/modules/navigation-actions.ts' }),
     ...((id === 'diagnostic.locate' || id === 'diagnostic.panel') && { service: 'src/modules/diagnostic-actions.ts' }),
     ...(captionName && { service: 'src/modules/caption-name-actions.ts' }),
     ...(objectWrite && { service: 'src/modules/object-source-actions.ts', workflow: id }),

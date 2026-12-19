@@ -1,6 +1,7 @@
 import { createHash } from 'crypto'
 import type { SourceEffect } from '../core/capability-registry'
-import { opaque, Refusal } from './document'
+import type { Rotation } from '../infrastructure/section-rotation'
+import { fragment, opaque, Refusal } from './document'
 import type { DocumentGrant, SourcePort } from './document'
 import { candidate, describeChanges } from './patches'
 import { messages, structural, structureIds, isHeadingWrite, isObjectWrite, imageOwner, nameOwner } from './protocol'
@@ -9,7 +10,7 @@ import type { DocumentDiagnosticsSnapshot } from '../document-utilities/diagnost
 
 type Phase = 'PREVIEW_READY' | 'AWAITING_APPROVAL' | 'APPROVED' | 'APPLYING' | 'BUFFER_VERIFIED' |
   'REJECTED' | 'EXPIRED' | 'CANCELLED' | 'STALE' | 'READBACK_FAILED' | 'FAILED'
-type Context = { docId: string; version: string; baseline: string; groups: Patch[][]; selected: boolean[]
+type Context = { rotation?: Rotation; docId: string; version: string; baseline: string; groups: Patch[][]; selected: boolean[]
   snapshot: DocumentDiagnosticsSnapshot | null; diagnostic: boolean; code?: string; diagnostics?: Args['diagnostics']; mode?: Args['mode']; structure?: Args; effect?: SourceEffect }
 type Operation = { proposalId: string; version: string; summary: string; expiresAt: number; status: Phase; reason?: Code
   adoptions?: readonly number[]; ownershipOnly?: boolean; naming?: boolean
@@ -18,8 +19,9 @@ type Operation = { proposalId: string; version: string; summary: string; expires
 const structured = (args?: Args) => !!imageOwner(args?.capabilityId) || isHeadingWrite(args?.capabilityId) || isObjectWrite(args?.capabilityId) || structureIds.some(id => id === args?.capabilityId)
 // The local reviewer sees the exact diff; never echo a signed URL, file path or inline payload to MCP.
 const maskImage = <T extends Patch>(p: T) => ({ ...p, before: '[图片原文]', after: '[图片修改]' })
+const large = (patches: Patch[]) => Buffer.byteLength(JSON.stringify(patches)) > 12000
 const flatten = (groups: Patch[][], selected: boolean[]) => groups.filter((_, i) => selected[i]).flat().sort((a, b) => a.start - b.start)
-function prepare(markdown: string, changes: Patch[], ctx: Pick<Context,'structure' | 'effect' | 'diagnostic'>, port: SourcePort) {
+function prepare(markdown: string, changes: Patch[], ctx: Pick<Context,'structure' | 'effect' | 'diagnostic' | 'rotation'>, port: SourcePort) {
   const claims = isObjectWrite(ctx.structure?.capabilityId) && ctx.effect?.adoptions
   const caption = nameOwner(ctx.structure?.capabilityId) && ctx.effect?.caption
   if (!changes.length && (claims && claims.length || caption)) {
@@ -27,7 +29,7 @@ function prepare(markdown: string, changes: Patch[], ctx: Pick<Context,'structur
     const hash = createHash('sha256').update(JSON.stringify([markdown,ctx.effect!.proof,claims,caption])).digest('hex')
     return { next:markdown, hash }
   }
-  return candidate(markdown,changes,ctx.diagnostic || structured(ctx.structure),port.captions?.())
+  return candidate(markdown,changes,ctx.diagnostic || structured(ctx.structure),port.captions?.(),ctx.rotation)
 }
 const errorCode = (error: unknown): Code => error instanceof Refusal ? error.code : 'INTERNAL_ERROR'
 
@@ -135,9 +137,10 @@ export class Operations {
       const groups = action ? [action.patches] : plan?.groups ?? args.changes!.map(p => [p])
       const selected = groups.map(() => true)
       const changes = diagnostic || structure ? flatten(groups, selected) : args.changes!
-      const { hash } = prepare(lease.markdown,changes,{ diagnostic,structure,effect },this.port)
+      const rotation = structure && this.grant.rotation(structure,lease.markdown.length)
+      const { hash } = prepare(lease.markdown,changes,{ diagnostic,structure,effect,rotation },this.port)
       this.grant.snapshot(args)
-      const ctx = { docId: args.docId!, version: args.version!, baseline, groups, selected, snapshot, diagnostic, structure, effect, code: args.code, diagnostics: args.diagnostics, mode: args.mode }
+      const ctx = { rotation, docId: args.docId!, version: args.version!, baseline, groups, selected, snapshot, diagnostic, structure, effect, code: args.code, diagnostics: args.diagnostics, mode: args.mode }
       const op: Operation = { proposalId: opaque(), version: ctx.version, summary: diagnostic ? '墨章诊断修复' : action?.summary ?? args.summary ?? '正文修改',
         expiresAt: this.now() + 120000, status: 'PREVIEW_READY', hash,
         adoptions: effect?.adoptions, naming, ownershipOnly: !changes.length && !naming, count: naming ? 1 : changes.length || effect?.adoptions?.length || 0, skipped: plan?.skipped, context: ctx, revision: opaque() }
@@ -145,7 +148,8 @@ export class Operations {
       this.history.set(op.proposalId, op)
       if (this.history.size > 32) this.history.delete(this.history.keys().next().value!)
       return { ...this.receipt(op), summary: op.summary, ...(action && { docId: ctx.docId, version: ctx.version,
-        generation: args.generation, capabilityId: args.capabilityId, schemaVersion: args.schemaVersion, result: imageOwner(args.capabilityId) ? { summary: action.summary, patches: action.patches.map(maskImage) } : action }) }
+        generation: args.generation, capabilityId: args.capabilityId, schemaVersion: args.schemaVersion,
+        ...(rotation && large(changes) ? { paged:true } : { result: imageOwner(args.capabilityId) ? { summary: action.summary, patches: action.patches.map(maskImage) } : action }) }) }
     }
     const op = this.history.get(args.proposalId!)
     if (!op) throw new Refusal('APPROVAL_REQUIRED')
@@ -159,14 +163,26 @@ export class Operations {
     const ctx = op.context
     try {
       const lease = this.validate(op)
-      if (tool === 'inkchapter_preview_edits') return { ...this.receipt(op), summary: op.summary,
-        protection: 'VERIFIED', diagnostics: ctx.snapshot?.structuralVerified ? 'verified' : 'degraded',
-        changes: describeChanges(lease.markdown, flatten(ctx.groups, ctx.selected)).map(p =>
+      if (tool === 'inkchapter_preview_edits') {
+        const changes = flatten(ctx.groups,ctx.selected)
+        const info = { ...this.receipt(op), summary: op.summary, protection: 'VERIFIED',
+          diagnostics: ctx.snapshot?.structuralVerified ? 'verified' : 'degraded' }
+        if (ctx.rotation && large(changes)) {
+          const { start,end,before,after } = changes[0]
+          const page = fragment(before + after,args.offset ?? 0,52000)
+          return { ...info, paged:true, start,end, beforeLength:before.length, afterLength:after.length, ...page }
+        }
+        if (args.offset) throw new Refusal('INVALID_REQUEST')
+        return { ...info, changes: describeChanges(lease.markdown,changes).map(p =>
           imageOwner(ctx.structure?.capabilityId) ? { ...maskImage(p), section: '' } : p) }
+      }
       if (tool !== 'inkchapter_request_apply') throw new Refusal('INVALID_REQUEST')
       if (op.status === 'PREVIEW_READY') { op.status = 'AWAITING_APPROVAL'; this.changed() }
       return this.receipt(op)
-    } catch (error) { this.fail(op, errorCode(error)); throw error }
+    } catch (error) {
+      if (tool !== 'inkchapter_preview_edits' || errorCode(error) !== 'INVALID_REQUEST') this.fail(op, errorCode(error))
+      throw error
+    }
   }
   review() {
     const op = this.active, ctx = op?.context
@@ -230,7 +246,7 @@ export class Operations {
         if (ctx.structure && this.port.actions?.generation !== ctx.structure.generation || ctx.effect && !ctx.effect.current()) return false
         return connected() && op === this.active && revision === op.revision && op.expiresAt > this.now() &&
           original === lease && next === draft.next && op.hash === draft.hash && this.port.writer!.baseline(lease) === ctx.baseline
-      }, delegated)
+      }, delegated, ctx.rotation)
       if (op.approval) throw new Refusal('APPROVAL_REQUIRED')
       let reason: Code | undefined
       if (ctx.effect) {

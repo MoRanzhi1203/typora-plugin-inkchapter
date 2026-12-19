@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.26.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.27.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -271,14 +271,16 @@ apply_modules 在交接期间复查输入法、独占权、源与磁盘一致性
 
 [导航动作](../../src/modules/navigation-actions.ts)使用 invoke_action。section.locate 是视图动作，需 viewControl、连续修改及当前交接，输入为 get_outline 中的 sectionId，ownerEpoch 在顶层。按完整标题序列、层级和宿主源码文字核对目标，滚动后核对原节点与视口。成功返回 VIEW_VERIFIED 和 line、level、visible。未展开或无法对齐时拒绝，引用不能跨连接或版本使用。
 
-以下结构预案本地选择允许提案后才能发现和调用，返回顶层 PREVIEW_READY、proposalId、候选哈希和 result 中的 summary、patches。模块只计算计划，无法取得编辑器写入回调。章节标识由同一连接、同一版本的 get_outline 提供。没有导航模块、授权、有效快照或可信输入状态时不能创建预案。传入额外 Markdown、补丁、路径或批准标志均无效。活动派发任务不能调用这些独立动作。
+以下结构动作需在本地选择「允许提案」或更高权限才能发现和调用，返回顶层 PREVIEW_READY、proposalId、候选哈希和 result 中的 summary、patches。模块只计算计划，无法取得编辑器写入回调。章节标识由同一连接、同一版本的 get_outline 提供。没有导航模块、授权、有效快照或可信输入状态时不能创建预案。传入额外 Markdown、补丁、路径或批准标志均无效。活动派发任务不能调用这些独立动作。
 
-- section.move：sectionId、anchorId、position（before 或 after）。同一父级、同一层级，带子树移动，保留分隔符及末尾换行。
-- section.split：sectionId、line（全文一基）、title（1–160 个 UTF-16 单元的单行纯文本）。只在所属正文普通段落前插入同级标题。
-- section.merge：sectionId、anchorId。所选章节紧跟在同级锚点之后。移除所选纯文本标题并保留正文与子树。
+- section.move：sectionId、anchorId、position（before 或 after）。同一父级、同一层级，带子树移动，保留分隔符及末尾换行。连接根据已签发大纲独立求出三个边界。在预案和写入时分别从原文重建整个候选稿，核对原始标题、保护块类型、嵌套、闭合与内容顺序，任一不符即拒绝。
+- section.split：sectionId、line（全文一基）、title（1–160 个 UTF-16 单元的单行纯文本）。boundary 默认 paragraph（本节普通段落），可指定 block（完整、非嵌套的代码或公式块首行）或 subtree（直属子标题行）。必须有前置空行，插入同级标题，后续子树归入新节。
+- section.merge：sectionId、anchorId。所选章节紧跟在同级锚点之后。默认移除所选纯文本标题并保留正文与子树。keepTitle=true 将安全标题保留为独立段落，允许简单强调；可能变成新列表、引用定义等块的标题不接受。
 - toc.insert：空对象。与本地命令共用 [目录补丁](../../src/navigation/insert-toc.ts)。
 
-不移动、拆分或合并一级标题。生成后复核标题序列，仍执行通用字面块完整性检查和补丁大小限制。不能重排多个受保护块。一个结构动作是一个不可拆分的变更组；预览、取消及逐次审批复用原协议。停用或重新装配模块将使旧计划失效。
+不移动、拆分或合并一级标题。除已核验的整节换位外，仍执行通用字面块顺序检查和补丁大小限制。一个结构动作是一个不可拆分的变更组；预览、取消及逐次审批复用原协议。停用或重新装配模块将使旧计划失效。
+
+大章节移动仍受整稿 512 Ki UTF-16 单元限制。补丁 JSON 超过 12000 字节时，提案以 paged=true 代替内联 result。用 proposalId 调用 preview_edits，从 offset=0 开始，逐页检查 candidateHash 不变，按 nextOffset 读取至 null。将各页 markdown 按顺序拼接，以 beforeLength 为 UTF-16 边界切开，得到 [start,end) 原文和完整替换文本；核对 afterLength。无效页码不作废预案。小补丁保留原 changes；本地审阅始终显示完整组。客户端不能提交换位坐标或用普通补丁突破限额。
 
 ## 接收任务与回执
 

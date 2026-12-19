@@ -1,6 +1,6 @@
 /** Shared, closed schemas. No host, SDK or platform imports. */
 export const protocol = '1.4'
-export const connectorVersion = '1.26.0'
+export const connectorVersion = '1.27.0'
 export const frameLimit = 65536
 export const idPattern = /^[a-f0-9]{32}$/
 export type Patch = { start: number; end: number; before: string; after: string }
@@ -55,7 +55,7 @@ export const edits = {
   inkchapter_propose_edits: schema({ ...ref, ...assigned, summary: { type: 'string', maxLength: 160 }, changes: {
     type: 'array', minItems: 1, maxItems: 24, items: schema({ start: offset, end: offset, before: text, after: text }),
   } }, [...required, 'changes']),
-  inkchapter_preview_edits: operation,
+  inkchapter_preview_edits: schema({ proposalId: id, offset }, ['proposalId']),
   inkchapter_propose_diagnostic_fixes: schema({ ...ref, ...assigned, code: { type: 'string', pattern: '^[A-Z0-9_]{1,100}$' },
     mode: { type: 'string', enum: ['allSafe'] },
     diagnostics: { type: 'array', minItems: 1, maxItems: 24, items: schema({ diagnosticId: id,

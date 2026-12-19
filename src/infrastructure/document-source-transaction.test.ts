@@ -32,6 +32,26 @@ it('restricts legacy indent removal to the verified migration, including adjacen
   expect(write).toHaveBeenCalledExactlyOnceWith(next)
 })
 
+it('validates an exact sibling rotation at commit even when a forged draft preserves the same literals', () => {
+  const prefix = '# R\n', a = '## A\n~~~\n## fake\n~~~', b = '## B\n$$\nx\n$$'
+  const markdown = prefix + a + '\n' + b, next = prefix + b + '\n' + a
+  const lease = { key:'a', renderer:'window', editor:{}, generation:1, revision:1, markdown }
+  const sectionMove = { start:prefix.length, middle:markdown.indexOf('## B'), end:markdown.length }
+  const live = { ...lease }, write = vi.fn((s: string) => { live.markdown = s })
+  const host = { read:()=>live, authorized:()=>true, authorizeAgent:vi.fn(()=>true), write, sectionMove }
+  for (const draft of [next + '!',next.replace('fake','new'),next.replace('## B','## A'),next.replace('x','y')]) {
+    expect(() => commitSource(lease,'agent',draft,host)).toThrow('PROTECTED_SOURCE')
+  }
+  expect(() => commitSource(lease,'agent',next,{ ...host,sectionMove:undefined })).toThrow('PROTECTED_SOURCE')
+  expect(() => commitSource(lease,'save',next,host)).toThrow('PROTECTED_SOURCE')
+  expect(() => commitSource(lease,'agent',next,{ ...host,sectionMove:{ ...sectionMove,middle:markdown.indexOf('## fake') } })).toThrow('PROTECTED_SOURCE')
+  expect(host.authorizeAgent).not.toHaveBeenCalled()
+  expect(() => commitSource(lease,'agent',next,{ ...host,authorizeAgent:()=>false })).toThrow('APPROVAL_REQUIRED')
+  expect(write).not.toHaveBeenCalled()
+  expect(commitSource(lease,'agent',next,host)).toBe('BUFFER_VERIFIED')
+  expect(write).toHaveBeenCalledExactlyOnceWith(next)
+})
+
 it('rejects overlapping ranges and wrong before values', () => {
   const p = {start:0,before:'abc',after:'new'}
   expect(()=>applySourcePatches('abc',[p,{start:1,before:'b',after:''}])).toThrow()

@@ -296,7 +296,8 @@ export class SourceSession {
     } catch { return false }
   }
   commit(next: string, action: SourceAction, lease = this.lease(), fenceLanguages?: readonly SourcePatch[], authorizeRecovery?: () => boolean,
-    authorizeAgent?: (lease: SourceLease, next: string) => boolean, delegated?: () => boolean): void {
+    authorizeAgent?: (lease: SourceLease, next: string) => boolean, delegated?: () => boolean,
+    sectionMove?: import('../infrastructure/section-rotation').Rotation): void {
     if (this.disposed) throw Error('SOURCE_UNBOUND')
     const bound = this.binding()
     if (action !== 'recovery' && !this.disk.allows(bound.editorPath ?? bound.activePath, lease.markdown)) {
@@ -305,7 +306,7 @@ export class SourceSession {
       throw Error('SOURCE_DISK_CONFLICT')
     }
     commitSource(lease, action, next, {
-      fenceLanguages, authorizeRecovery, authorizeAgent,
+      fenceLanguages, authorizeRecovery, authorizeAgent, sectionMove,
       read: () => this.lease(),
       authorized: () => {
         // A missing lock authority is not evidence that the document is

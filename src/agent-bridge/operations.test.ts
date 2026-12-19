@@ -55,8 +55,8 @@ function client(scope: 'save' | 'operate' | 'propose' | 'inspect' | 'read' = 'pr
   const port: SourcePort = { read: () => ({ ...live }), checked: () => null, checking: () => false,
     inputClear: async () => true, lockEditor: () => ({ current: () => true, release: () => {} }),
     writer: { identity: () => ['file', 'physical'], baseline: () => disk,
-      commit(lease, next, approve) {
-        try { commitSource(lease, 'agent', next, { read: () => error && write.mock.calls.length ? { ...live, markdown: '?' } : port.read(),
+      commit(lease, next, approve, _delegated, sectionMove) {
+        try { commitSource(lease, 'agent', next, { sectionMove, read: () => error && write.mock.calls.length ? { ...live, markdown: '?' } : port.read(),
           authorized: () => true, authorizeAgent: approve, write }) }
         catch (e) { if (e instanceof Error && e.message === 'SOURCE_READBACK_FAILED') throw new Refusal('READBACK_FAILED'); throw e }
       } } }
@@ -1264,6 +1264,61 @@ describe('module-owned structural proposals', () => {
     const a = open(), b = open()
     expect(a.commit('section.split',{ sectionId: a.id(1), line: 7, title: 'Next' })).toBe(body.replace('B\r\n','## Next\r\n\r\nB\r\n'))
     expect(b.commit('section.merge',{ sectionId: b.id(3), anchorId: b.id(1) })).toBe(body.replace('## Same\r\n\r\nC','C'))
+  })
+  it('pages a large exact rotation without splitting Unicode and preserves protected subtrees and mixed delimiters', () => {
+    const intro = '---\ntitle: x\n---\n# Root\r\n\r\n'
+    const left = '## A\r\n\r\n~~~txt\n## not a heading\n' + '汉😀"\\'.repeat(7000) + '\n~~~\r\n\r\n### Child\n\n<!-- hidden -->'
+    const right = '## B\n\n$$\nx+1\n$$\n\n## C\n\n~~~\nC\n~~~'
+    const sep = '\r\n\r\n', original = left + sep + right, expected = right + sep + left
+    const a = open(intro + original)
+    const p = a.run('section.move',{ sectionId:a.id(1), anchorId:a.id(4), position:'after' })
+    expect(p).toMatchObject({ ok:true, data:{ paged:true, status:'PREVIEW_READY' } })
+    expect(p.data.result).toBeUndefined()
+    const id = { proposalId:p.data.proposalId }
+    expect(a.c.call('preview_edits',{ ...id,offset:original.length * 2 + 1 }).error.code).toBe('INVALID_REQUEST')
+    let raw = '', offset: number | null = 0, pages = 0
+    while (offset !== null) {
+      const page: any = a.c.call('preview_edits',{ ...id,offset }).data
+      expect(page).toMatchObject({ offset, candidateHash:p.data.candidateHash, start:intro.length, beforeLength:original.length, afterLength:expected.length })
+      expect(Buffer.byteLength(JSON.stringify(JSON.stringify(page)))).toBeLessThan(60000)
+      expect(page.markdown).not.toMatch(/[\uD800-\uDFFF]/u)
+      raw += page.markdown; offset = page.nextOffset
+      if (++pages > 30) throw Error('cursor failed to advance')
+    }
+    expect(pages).toBeGreaterThan(1)
+    expect(raw).toBe(original + expected)
+    a.c.call('request_apply',id)
+    expect(a.c.review().groups[0].changes[0]).toMatchObject({ before:original,after:expected })
+    expect(a.c.write).not.toHaveBeenCalled()
+    a.c.approve()
+    expect(a.c.call('get_operation_status',id).data.status).toBe('BUFFER_VERIFIED')
+    expect(a.c.live.markdown).toBe(intro + expected)
+  })
+  it('moves complete protected spans in reverse order and refuses incomplete literals', () => {
+    const x = '## X\n\n~~~\nX\n~~~', y = '## Y\n\n$$\nY\n$$'
+    const a = open(x + '\n\n' + y)
+    expect(a.commit('section.move',{ sectionId:a.id(1), anchorId:a.id(0), position:'before' })).toBe(y + '\n\n' + x)
+    const b = open(x + '\n\n' + y.slice(0,-2))
+    expect(b.run('section.move',{ sectionId:b.id(1),anchorId:b.id(0),position:'before' }).error.code).toBe('PROTECTED_SOURCE')
+    expect(b.c.write).not.toHaveBeenCalled()
+  })
+  it('splits before a whole literal or direct child, rejecting a nested descendant and a fence interior', () => {
+    const input = '## A\n\n~~~\n\nBody\n~~~\n\n### B\n\n#### C\n\n### D\n'
+    const a = open(input), b = open(input)
+    const params = { sectionId:a.id(0), title:'新节' }
+    expect(a.run('section.split',{ ...params,line:5,boundary:'block' }).error.code).toBe('PROTECTED_SOURCE')
+    expect(a.run('section.split',{ ...params,line:10,boundary:'subtree' }).error.code).toBe('PROTECTED_SOURCE')
+    expect(a.commit('section.split',{ ...params,line:3,boundary:'block' })).toBe(input.replace('~~~','## 新节\n\n~~~'))
+    expect(b.commit('section.split',{ ...params,sectionId:b.id(0),line:12,boundary:'subtree' })).toBe(input.replace('### D','## 新节\n\n### D'))
+  })
+  it('keeps formatted titles only as safe paragraphs with explicit intent and preserves compact EOF', () => {
+    const a = open('## A\nfirst\n## **Bold**\nnext'), b = open('## A\nfirst\n## Last')
+    const input = { sectionId:a.id(1),anchorId:a.id(0) }
+    expect(a.run('section.merge',input).error.code).toBe('PROTECTED_SOURCE')
+    expect(a.commit('section.merge',{ ...input,keepTitle:true })).toBe('## A\nfirst\n\n**Bold**\n\nnext')
+    expect(b.commit('section.merge',{ sectionId:b.id(1),anchorId:b.id(0),keepTitle:true })).toBe('## A\nfirst\n\nLast')
+    const c = open('## A\n\n## 1. list')
+    expect(c.run('section.merge',{ sectionId:c.id(1),anchorId:c.id(0),keepTitle:true }).error.code).toBe('PROTECTED_SOURCE')
   })
   it('uses the native TOC computation and rejects a duplicate', () => {
     const text = '---\ntitle: T\n---\n\n# T\n\n~~~\n[TOC]\n~~~\n'

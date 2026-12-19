@@ -1,6 +1,7 @@
 import { CapabilityError, type Access, type CapabilityRegistry, type ImageValidation, type SourceEffect } from '../core/capability-registry'
 import { randomBytes } from 'crypto'
 import { parseMarkdownHeadings } from '../infrastructure/markdown-headings'
+import type { Rotation } from '../infrastructure/section-rotation'
 import type { SourceLease } from '../infrastructure/document-source-transaction'
 import type { DocumentDiagnosticsSnapshot } from '../document-utilities/diagnostics-types'
 import type { TaskServices } from './tasks'
@@ -26,7 +27,7 @@ export interface SourcePort {
     identity(lease: SourceLease): [string, string]
     clean?(lease: SourceLease): boolean
     baseline(lease: SourceLease): string
-    commit(lease: SourceLease, next: string, approve: (lease: SourceLease, next: string) => boolean, delegated?: () => boolean): void
+    commit(lease: SourceLease, next: string, approve: (lease: SourceLease, next: string) => boolean, delegated?: () => boolean, sectionMove?: Rotation): void
   }
   checking(): boolean
   checked(markdown: string, refresh?: boolean): DocumentDiagnosticsSnapshot | null
@@ -171,6 +172,20 @@ export class DocumentGrant {
     return this.action('inkchapter_invoke_action',args,current)
   }
 
+  // Derive all three boundaries independently from the outline issued to this connection.
+  rotation(args: Args, length: number): Rotation | undefined {
+    if (args.capabilityId !== 'section.move') return
+    const nodes = this.nodes ?? [], input = args.input!
+    const i = nodes.findIndex(n => n.sectionId === input.sectionId), j = nodes.findIndex(n => n.sectionId === input.anchorId)
+    if (i < 0 || j < 0 || i === j || nodes[i].level !== nodes[j].level || nodes[i].parentId !== nodes[j].parentId) return fail('INVALID_REQUEST')
+    const end = (k: number) => {
+      let n = k + 1
+      while (n < nodes.length && nodes[n].level > nodes[k].level) n++
+      return nodes[n]?.start ?? length
+    }
+    const a = nodes[i].start, b = end(i), target = input.position === 'before' ? nodes[j].start : end(j)
+    return target < a ? { start:target, middle:a, end:b } : { start:a, middle:b, end:target }
+  }
   structure(args: Args, stage?: (effect: SourceEffect) => void) {
     const registry = this.port.actions
     if (!registry) return fail('CAPABILITY_UNAVAILABLE')

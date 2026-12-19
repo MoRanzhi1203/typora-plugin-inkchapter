@@ -1,3 +1,4 @@
+import { matchesSectionMove, type Rotation } from './section-rotation'
 import { sourceBlocks } from './markdown-source-blocks'
 
 export interface SourceLease {
@@ -77,6 +78,7 @@ export function commitSource(lease: SourceLease, action: SourceAction, next: str
   /** Consumed once, after the final live lease check, before entering the host writer. */
   authorizeAgent?: (lease: SourceLease, next: string) => boolean
   authorizeRecovery?: () => boolean
+  sectionMove?: Rotation
   fenceLanguages?: readonly SourcePatch[]
   allowIndentMigration?: (before: string, after: string) => boolean
   allowTagRemoval?: (before: string, after: string) => boolean
@@ -93,7 +95,9 @@ export function commitSource(lease: SourceLease, action: SourceAction, next: str
     if (action === 'agent' && !host.authorizeAgent?.(lease,next)) throw Error('APPROVAL_REQUIRED')
     return 'UNCHANGED'
   }
-  if (action === 'recovery') {
+  if (host.sectionMove) {
+    if (action !== 'agent' || host.fenceLanguages || !matchesSectionMove(lease.markdown,next,host.sectionMove)) throw Error('PROTECTED_SOURCE')
+  } else if (action === 'recovery') {
     if (host.fenceLanguages || !host.authorizeRecovery) throw Error('SOURCE_WRITE_DENIED')
   } else if (action === 'migrate-indent') {
     if (host.fenceLanguages || !host.allowIndentMigration?.(lease.markdown, next)) throw Error('PROTECTED_SOURCE')

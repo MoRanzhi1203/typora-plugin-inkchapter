@@ -2,6 +2,7 @@ import { CapabilityError, type ActionSource, type Binding, type Input } from '..
 import { object, type Shape } from '../core/contract-schema'
 import { isBodyHeading, nativeHeadingText } from '../infrastructure/native-heading-text'
 import { parseMarkdownHeadings } from '../infrastructure/markdown-headings'
+import { rotateSections } from '../infrastructure/section-rotation'
 import { sourceBlocks } from '../infrastructure/markdown-source-blocks'
 import { planTocPatch } from '../navigation/insert-toc'
 
@@ -39,22 +40,40 @@ function sectionPatch(kind: string, input: Input, { markdown, sections }: Action
   if (kind === 'section.split') {
     const line = Number(input.line), title = String(input.title)
     const lines = markdown.split(eol), target = lines[line - 1]
-    // Split only at the beginning of a plain paragraph in the section's own body.
-    if (line <= first.line + 1 || line >= (sections[index + 1]?.line ?? Infinity) || !target?.trim() || lines[line - 2].trim() ||
-        !plain(title) || /^(?:\s|[#>+*=|<~\x60$\[!-]|\d+[.)]\s)/.test(target) || /\||^\s*(?:=+|-+)\s*$/.test(lines[line] ?? '') ||
-        /^(?:图|表|代码|公式|fig(?:ure)?\.?|table|listing|code)\s*\d/i.test(target)) return protect()
-    for (const block of sourceBlocks(lines).values()) if (block.start <= line - 1 && block.end >= line - 1) return protect()
+    if (line <= first.line + 1 || !target?.trim() || lines[line - 2].trim() || !plain(title)) return protect()
+    let insert = index + 1
+    if (input.boundary === 'subtree') {
+      insert = sections.findIndex(s => s.line === line)
+      if (insert <= index || sections[insert].parentId !== first.sectionId) return protect()
+    } else {
+      if (line >= (sections[index + 1]?.line ?? Infinity)) return protect()
+      const blocks = sourceBlocks(lines)
+      if (input.boundary === 'block') {
+        const block = blocks.get(line - 1)
+        if (!block?.closed || block.nested || !(block.kind === 'code' || block.kind === 'formula')) return protect()
+      } else {
+        if (/^(?:\s|[#>+*=|<~\x60$\[!-]|\d+[.)]\s)/.test(target) || /\||^\s*(?:=+|-+)\s*$/.test(lines[line] ?? '') ||
+            /^(?:图|表|代码|公式|fig(?:ure)?\.?|table|listing|code)\s*\d/i.test(target)) return protect()
+        for (const block of blocks.values()) if (block.start <= line - 1 && block.end >= line - 1) return protect()
+      }
+    }
     const breaks = markdown.match(eol) ?? []
     let start = 0
     for (let i = 0; i < line - 1; i++) start += lines[i].length + breaks[i].length
-    expected.splice(index + 1, 0, [first.level, title])
+    expected.splice(insert, 0, [first.level, title])
     return verify(start, start, '#'.repeat(first.level) + ' ' + title + breaks[line - 2].repeat(2))
   }
   const anchor = sections.findIndex(s => s.sectionId === input.anchorId)
   const other = sections[anchor]
   if (!other || index === anchor || other.level !== first.level || other.parentId !== first.parentId) return invalid()
   if (kind === 'section.merge') {
-    if (endOf(anchor) !== index || !plain(first.title)) return protect()
+    if (endOf(anchor) !== index) return protect()
+    // Never discard formatted titles. Keeping one as a paragraph must not
+    // create a new block, reference definition or list.
+    if (input.keepTitle) {
+      if (!/^(?:[\p{L}\p{N}]|\*{1,2}[\p{L}\p{N}]|_{1,2}[\p{L}\p{N}])/u.test(first.title) ||
+          /^(?:\d+[.)]\s)|[<>\[\]\x60$|\\]/.test(first.title) || first.title.trim() !== first.title) return protect()
+    } else if (!plain(first.title)) return protect()
     const line = markdown.slice(first.start).match(/^[^\r\n]*(?:\r\n|\r|\n|$)/)![0]
     expected.splice(index, 1)
     // Retain a paragraph boundary even in compact Markdown without blank lines.
@@ -62,6 +81,10 @@ function sectionPatch(kind: string, input: Input, { markdown, sections }: Action
     const delimiter = line.match(eol)?.[0] ?? ''
     const beforeBlank = markdown.slice(0, first.start).split(eol).at(-2) === ''
     const nextBlank = /^[\r\n]/.test(markdown.slice(end))
+    if (input.keepTitle) {
+      const br = delimiter || markdown.slice(0,first.start).match(eol)?.at(-1) || '\n'
+      return verify(first.start,end,(beforeBlank ? '' : br) + first.title + delimiter + (!nextBlank && end < markdown.length ? br : ''))
+    }
     const join = !beforeBlank && !nextBlank && end < markdown.length ? delimiter : ''
     const following = beforeBlank && nextBlank ? markdown.slice(end).match(/^(?:\r\n|\r|\n)/)![0].length : 0
     return verify(first.start, end + following, join)
@@ -69,18 +92,10 @@ function sectionPatch(kind: string, input: Input, { markdown, sections }: Action
   const end = endOf(index), destination = input.position === 'before' ? anchor : endOf(anchor)
   if (destination === index || destination === end) return invalid()
   const [lo, mid, hi] = destination < index ? [destination,index,end] : [index,end,destination]
-  const left = markdown.slice(at(lo),at(mid)), right = markdown.slice(at(mid),at(hi))
-  // Rotate the two contiguous spans, retaining the exact boundary and EOF separators in their original slots.
-  const cut = (value: string) => {
-    let i = value.length
-    while (i && (value[i - 1] === '\r' || value[i - 1] === '\n')) i--
-    return value.slice(i)
-  }
-  const a = cut(left), b = cut(right)
-  if (!a) return protect()
+  const span = { start: at(lo), middle: at(mid), end: at(hi) }
   const rotated = expected.slice(mid,hi).concat(expected.slice(lo,mid))
   for (let i = 0; i < rotated.length; i++) expected[lo + i] = rotated[i]
-  return verify(at(lo), at(hi), right.slice(0,right.length-b.length) + a + left.slice(0,left.length-a.length) + b)
+  return verify(span.start, span.end, rotateSections(markdown,span))
 }
 
 /** Use the position in the complete issued outline, never a text-first lookup. */
@@ -133,10 +148,11 @@ export function navigationActions(ready: () => boolean): Binding[] {
     sectionLocation(ready),
     action('section.move','移动章节','把章节及子树移动到同父同级 anchorId 前或后，生成待审预案。',
       object({ sectionId: handle, anchorId: handle, position: { type: 'string', maxLength: 6, enum: ['before','after'] } })),
-    action('section.split','拆分章节','在指定正文段落的第一行前插入同级纯文本标题。line 从全文第 1 行计。',
-      object({ sectionId: handle, line: { ...offset, minimum: 1 }, title: { type: 'string', minLength: 1, maxLength: 160 } })),
-    action('section.merge','合并章节','移除所选章节的纯文本标题，保留正文和子树，合入紧邻的上一同级章节 anchorId。',
-      object({ sectionId: handle, anchorId: handle })),
+    action('section.split','拆分章节','在普通段落、完整代码或公式块（block）、直属子树（subtree）前插入同级标题。line 从全文第 1 行计。',
+      object({ sectionId: handle, line: { ...offset, minimum: 1 }, title: { type: 'string', minLength: 1, maxLength: 160 },
+        boundary: { type:'string', maxLength:9, enum:['paragraph','block','subtree'] } }, ['sectionId','line','title'])),
+    action('section.merge','合并章节','合入紧邻的上一同级章节 anchorId，保留正文和子树。默认移除纯文本标题；keepTitle 将标题保留为段落。',
+      object({ sectionId: handle, anchorId: handle, keepTitle:{ type:'boolean' } },['sectionId','anchorId'])),
     action('toc.insert','插入正文目录','沿用独立模式插入规则，已有正文目录时拒绝重复插入。',object()),
   ]
 }
