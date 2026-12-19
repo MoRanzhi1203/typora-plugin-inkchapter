@@ -13,6 +13,7 @@ import { headingActions } from '../modules/heading-source-actions'
 import { NumberingPersistenceService } from '../heading-numbering/numbering-persistence-service'
 import { getPresetLevels } from '../heading-numbering/presets'
 import { headingRules } from '../modules/heading-rules'
+import { objectPolicies } from '../modules/object-policies'
 import { objectRules } from '../modules/object-rules'
 import type { NumberingSection, InkChapterSettings } from '../settings/settings-model'
 import { ruleActions } from '../modules/rule-actions'
@@ -100,7 +101,7 @@ describe('session workflows', () => {
       commitWorkflows(next: unknown, check: () => void) { check(); data = next; this.configurationRevision++ } }
     const configuration = () => new UiConfiguration({ store, enabled: () => true, generation: () => 1,
       numbering: kind => kind === 'heading' ? headingRules(store,() => 'doc',undefined,undefined,
-        () => ({ markdown: source, headings: [{ key: 'one', level: 1, text: 'Draft' }] })) : objectRules(kind,store), tocKey: () => 'doc', checkKey: () => 'doc', refresh: vi.fn() })
+        () => ({ markdown: source, headings: [{ key: 'one', level: 1, text: 'Draft' }] })) : kind === 'object' ? objectPolicies(store,() => 'doc') : objectRules(kind,store), tocKey: () => 'doc', checkKey: () => 'doc', refresh: vi.fn() })
     const actions = new CapabilityRegistry(), ctrl = new AbortController()
     const c = client('save',{ configuration, actions, services: resources?.services },false,false,['workflowManage',...resources?.permissions ?? []],resources?.key)
     const spec = { api: 1, kind: 'terms', id: 'ext-terms', name: 'Terms', version: '1.0.0', configVersion: 2,
@@ -131,6 +132,16 @@ describe('session workflows', () => {
     }
     return { c, ctrl, configuration, actions, save, plan, args, run, result }
   }
+  it('applies object persistence through the settings grant, without modifying the draft', async () => {
+    const input = { scope:'document', persistence:{ codeOnly:false,storageMode:'source',syncTiming:'manual',existingCaptionPolicy:'preserve' } }
+    const steps = [{ id:'objects',action:'object.rules',schemaVersion:1,input }]
+    const { c, run, result } = await setup({ schema:1,steps },undefined,{ permissions:['configWrite'] })
+    expect(run().data.status).toBe('RUNNING')
+    expect((await result()).steps[0].status).toBe('SETTINGS_VERIFIED')
+    expect(c.call('get_settings',c.ref).data.numbering).toContainEqual(expect.objectContaining({ kind:'object',persistence:expect.objectContaining({
+      effective:expect.objectContaining(input.persistence) }) }))
+    expect(c.write).not.toHaveBeenCalled()
+  })
   it('executes a heading workflow once, verifies no-op replay, then saves the same source version', async () => {
     const steps = ['heading.write','heading.fill','heading.facts','document.save'].map((action,index) =>
       ({ action, id: 'step-' + index, schemaVersion: 1, input: {} }))
@@ -176,9 +187,9 @@ describe('session workflows', () => {
     expect(run().data.status).toBe('RUNNING')
     expect((await result()).steps.map((s: {status: string}) => s.status)).toEqual(['SETTINGS_VERIFIED','SETTINGS_VERIFIED'])
     const after = c.call('get_settings',c.ref).data
-    expect(after.numbering.at(-1).overrideCount).toBe(0)
+    expect(after.numbering.find((row: {kind:string}) => row.kind === 'heading').overrideCount).toBe(0)
     const undo = c.call('change_settings',{ ...c.ref, ownerEpoch: args.ownerEpoch, configVersion: after.configVersion, operation: 'undo' })
-    expect(undo.data.numbering.at(-1).overrideCount).toBe(1)
+    expect(undo.data.numbering.find((row: {kind:string}) => row.kind === 'heading').overrideCount).toBe(1)
     expect(c.write).not.toHaveBeenCalled()
   })
   it('applies heading switches independently and verifies the current scope without editing the document', async () => {
@@ -194,12 +205,12 @@ describe('session workflows', () => {
     expect(run().data.status).toBe('RUNNING')
     expect((await result()).steps.map((s: { status: string }) => s.status)).toEqual(Array(6).fill('SETTINGS_VERIFIED'))
     const after = c.call('get_settings',c.ref).data
-    expect(after.numbering.at(-1)).toMatchObject({ kind: 'heading', source: 'document', global: { enabled: true, headingNumberingVisible: true },
+    expect(after.numbering.find((row: {kind:string}) => row.kind === 'heading')).toMatchObject({ kind: 'heading', source: 'document', global: { enabled: true, headingNumberingVisible: true },
       range: { global: 6, effective: 4 }, unnumberedCounterPolicy: 'consume',
       persistence: { effective: { adaptiveNumberingStyle: 'document' }, adaptiveStyleExplicit: true },
       effective: { preset: 'roman-mixed', numberingStart: 'h1', enabled: false, headingNumberingVisible: false } })
     const undo = c.call('change_settings',{ ...c.ref, ownerEpoch: args.ownerEpoch, configVersion: after.configVersion, operation: 'undo' })
-    expect(undo.data.numbering.at(-1).effective).toMatchObject({ enabled: false, headingNumberingVisible: true })
+    expect(undo.data.numbering.find((row: {kind:string}) => row.kind === 'heading').effective).toMatchObject({ enabled: false, headingNumberingVisible: true })
     expect(c.write).not.toHaveBeenCalled()
   })
   it('applies all four numbering rules under the live config grant and reuses the updated version on rerun', async () => {
@@ -211,7 +222,7 @@ describe('session workflows', () => {
     expect((await result()).steps.map((s: { status: string }) => s.status)).toEqual(Array(4).fill('SETTINGS_VERIFIED'))
     const after = c.call('get_settings',c.ref).data
     expect(after.configVersion).not.toBe(before.configVersion)
-    expect(after.numbering).toMatchObject([...steps.map(s => ({ kind: s.id, ...s.input })),{ kind: 'heading' }])
+    expect(after.numbering).toMatchObject([...steps.map(s => ({ kind: s.id, ...s.input })),{ kind: 'heading' },{ kind:'object',persistence:{effective:{codeOnly:true}} }])
     const clientId = opaque()
     expect(run({ ...args, clientId, planId: plan().planId }).data.status).toBe('RUNNING')
     expect((await result(clientId)).steps.map((s: { status: string }) => s.status)).toEqual(Array(4).fill('UNCHANGED'))

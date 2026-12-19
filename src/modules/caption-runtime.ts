@@ -4,6 +4,7 @@ import { CaptionProjection, type CaptionCollector, type CaptionTarget, type Reco
 import { DEFAULT_CAPTION_SETTINGS, resolveCaptionAnchor, type CaptionRecord, type CaptionTargetType as Kind } from '../heading-numbering/caption-system'
 import { loadCaptionStore } from '../heading-numbering/caption-store'
 import { computeProductionDesiredCaptionStates } from '../heading-numbering/caption-semantic-bridge'
+import { objectPolicies } from './object-policies'
 import { objectRules } from './object-rules'
 import { captionActions } from './numbering-actions'
 import { HeadingNumberingAuthority } from '../heading-numbering/heading-numbering-snapshot'
@@ -119,7 +120,7 @@ function captionRuntime(host: PackageHost, source: ReturnType<typeof requireSour
       formula: { ...migrateObjectNumberingConfig('formula', undefined), enabled: false } }
   }
   const persistence = new ObjectNumberPersistenceService({
-    settings, getDocumentKey: key,
+    settings, getDocumentKey: key, automaticWriteRevision: () => session.automaticWriteRevision,
     getMarkdown: () => current() && chapterKey() && document.getElementById('write') ? editor.getMarkdown() : null,
     getActiveFilePath: () => current() ? session.binding().editorPath : null,
     getHeadingSettings: () => headingScope(settings, chapterKey(), app.workspace.activeFile).config,
@@ -274,6 +275,7 @@ export function captionFeature(kind: Kind, title: string, collect: CaptionCollec
     })
     for (const action of captionActions(kind, () => scope.signal.aborted ? undefined : runtime.persistence)) scope.expose(action)
     scope.provide(kind + '.rules',objectRules(kind,host.configuration))
+    if (kind === 'code') scope.provide('object.rules',objectPolicies(host.configuration,runtime.key))
     scope.provide(kind + '.captions', (markdown: string) => scope.signal.aborted ? undefined : runtime.read(markdown))
     if (attach) scope.own(attach())
     const view = new CaptionPage(kind, title, host.settings, scope.signal, runtime)

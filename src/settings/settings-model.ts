@@ -71,7 +71,7 @@ export interface InkChapterUiSettings {
 }
 
 export type NumberingSection = 'headingNumberingScopes' | 'formatLibrary' | 'caption' | 'captionFormula' |
-  'levelRange' | 'specialNumbering' | 'numberingPersistence'
+  'levelRange' | 'specialNumbering' | 'numberingPersistence' | 'objectNumberingPersistence'
 
 export interface InkChapterSettings {
   /** Explicit module preferences survive uninstall; an absent key means enabled. */

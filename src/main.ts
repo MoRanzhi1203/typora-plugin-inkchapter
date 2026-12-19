@@ -30,6 +30,7 @@ import { planAgentFixes } from './document-utilities/agent-fix-plan'
 import { CapabilityRegistry } from './core/capability-registry'
 import { headingRules } from './modules/heading-rules'
 import { liveHeadingFrame } from './modules/heading-exceptions'
+import { objectPolicies } from './modules/object-policies'
 import { objectRules } from './modules/object-rules'
 import { UiConfiguration } from './settings/ui-configuration'
 import { ModuleManager } from './core/module-manager'
@@ -2386,6 +2387,7 @@ export default class extends Plugin<InkChapterSettings> {
     try {
       const objectPersistence = new ObjectNumberPersistenceService({
         settings: this.settings,
+        automaticWriteRevision: () => this.source.automaticWriteRevision,
         getDocumentKey: () => this.numberingService?.getDocumentKey() ?? null,
         getMarkdown: () => {
           try { return editor.getMarkdown() } catch { return null }
@@ -4504,6 +4506,7 @@ export default class extends Plugin<InkChapterSettings> {
               if (!this.numberingService) throw Error('CAPABILITY_UNAVAILABLE')
               this.numberingService.reloadCommittedScope()
             },() => this.numberingService?.getActiveFilePath() ?? null,() => liveHeadingFrame(this.source.lease().markdown)) : undefined
+          : kind === 'object' ? this.objectNumberingPersistence ? objectPolicies(pluginSettings,() => this.numberingService?.getDocumentKey() ?? null) : undefined
           : this.captionService ? objectRules(kind,pluginSettings,() => {
           if (!this.captionService) throw Error('CAPABILITY_UNAVAILABLE')
           if (kind === 'formula') this.captionService.applyFormulaSettings(migrateObjectNumberingConfig('formula',pluginSettings.get('captionFormula')))

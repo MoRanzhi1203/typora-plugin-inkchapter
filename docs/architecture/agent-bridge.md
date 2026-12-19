@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.20.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.21.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -127,6 +127,12 @@ get_settings 的 numbering 只包含已装配且启用的规则服务。读取�
 [规则服务](../../src/modules/object-rules.ts)使用与设置页相同的迁移、预设切换和校验。每次只改一种，patch 至少一个字段。enabled 为布尔值；startAt 为 1–999999、minDigits 为 1–6 的整数。preset 取 global、chapter-dot、chapter-dash、section-dot 或 section-dash，显式切换会取消旧 scope。也可单独用 scope={resetLevel,prefixLevel,style,missingLevelPolicy}；前两项为 1–6，或分别使用 document、none；style 为 dot 或 dash，缺级策略为 nearest-ancestor、document 或 diagnostic。只改其他字段保留原层级。
 
 图表和代码另支持 position（above / below）及 prefix（至多 48 个字符，不接受路径分隔符、控制字符、尖括号和冒号）。只有原有 legacy-custom 才可编辑 template，至多 120 个字符，含 {n}，可带 {chapter}、{section}、{type} 和有限标点。公式不接受模板、前缀、位置、实现模式或源码写入参数。旧值不符合可公开规则时不回显该文本。配置回执不表示正文已保存。工作流使用同名动作 figure.rules、table.rules、code.rules、formula.rules，schemaVersion 为 1，input 直接给 patch，不接受自由文本 prefix 或 template。
+
+### 对象编号的持久化范围
+
+完整包和启用 code-caption 的组合包通过 [object.rules](../../src/modules/object-policies.ts) 暴露共用持久化策略。get_settings 返回 kind=object 的 persistence.global、effective 及 overridden 字段名。change_settings 传 operation=numbering，settings 如 {"kind":"object","patch":{"scope":"document","persistence":{"codeOnly":false,"syncTiming":"manual","storageMode":"source","existingCaptionPolicy":"preserve"}}}。工作流 object.rules 直接传 patch。须有 configWrite、当前编辑权和有效配置版本。单次配置事务可撤销，不会据此直接改稿。
+
+scope 为 global 或 document，persistence 为非空字段集：storageMode（source、render、export），syncTiming（manual、edit、save），existingCaptionPolicy（preserve、adopt、replace、detect-only），codeOnly 与 dedupeProjectedNumbers 为布尔值。本文传 null 可清除本文这组覆盖，恢复继承。只编辑当前策略，不接受归属、文件路径或公式源码选项。编辑和结构变化触发的延迟自动维护在交接时失效，收回后不会补跑旧任务。
 
 ### 可复用配置模板
 

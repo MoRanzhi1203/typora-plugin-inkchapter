@@ -1,5 +1,5 @@
 import { createHash } from 'crypto'
-import { headingPatch, headingPolicy, headingException, portableRule } from './object-rule-contract'
+import { headingPatch, headingPolicy, headingException, objectPolicy, portableRule } from './object-rule-contract'
 import { validImageStyle } from './image-contract'
 import { record } from './contract-schema'
 import { CapabilityError } from './capability-registry'
@@ -28,6 +28,7 @@ const supported: Record<string,StepPolicy> = {
   'heading.rules': policy('config.write','settings'), 'heading.automatic': policy('config.write','settings'),
   'heading.visibility': policy('config.write','settings'), 'heading.settings': policy('config.write','settings'),
   'figure.rules': policy('config.write','settings'), 'table.rules': policy('config.write','settings'),
+  'object.rules': policy('config.write','settings'),
   'code.rules': policy('config.write','settings'), 'formula.rules': policy('config.write','settings'),
   'template.apply': policy('config.write','settings'), 'diagnostic.fix': policy('document.write','write'),
   'document.save': policy('document.save','save'),
@@ -60,6 +61,7 @@ function inputFor(action: string, input: unknown) {
   if (action === 'heading.automatic' || action === 'heading.visibility') {
     return closed(input,['scope',action === 'heading.automatic' ? 'enabled' : 'headingNumberingVisible']) && headingPatch(input)
   }
+  if (action === 'object.rules') return objectPolicy(input)
   if (action.endsWith('.rules')) return portableRule(input) && !(action === 'formula.rules' && record(input) && 'position' in input)
   if (action === 'image.convert') return closed(input,['mode','selection']) && input.selection === 'allLocal' &&
     (input.mode === 'embed' || input.mode === 'relative' || input.mode === 'extract')

@@ -402,7 +402,8 @@
     "optional": [],
     "provides": [
       "code.captions",
-      "code.rules"
+      "code.rules",
+      "object.rules"
     ],
     "host": [
       "workspace",

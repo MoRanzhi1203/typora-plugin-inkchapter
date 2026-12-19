@@ -157,7 +157,7 @@ const actions = inventory.map(row => {
   const incomplete = partial[id]
   const exceptions = id === 'heading.override' || id === 'heading.clear'
   const headingRule = exceptions || ['heading.automatic','heading.visibility','heading.settings'].includes(id)
-  const numbering = headingRule || /^(figure|table|code|formula)\.rules$/.test(id)
+  const numbering = headingRule || /^(figure|table|code|formula|object)\.rules$/.test(id)
   const methods = formatMethods.get(id), formats = id === 'format.list'
   const settings = !!methods || numbering || ['ui.settings','code.settings','toc.settings','diagnostic.settings'].includes(id)
   const route = routes.get(formats ? 'config.inspect' : settings ? 'config.change' : format ? 'export.document' : incomplete?.[0] ?? id)
@@ -197,7 +197,7 @@ const actions = inventory.map(row => {
     ...(imageWrite && { service: 'src/modules/image-actions.ts', ...(id === 'image.style' && { workflow: id }) }),
     ...(headingWrite && { service: 'src/modules/heading-source-actions.ts', workflow: id }),
     ...(numbering && { fixed: { operation: 'numbering', settings: { kind: id.split('.')[0] } },
-      service: exceptions ? 'src/modules/heading-exceptions.ts' : id === 'heading.settings' ? 'src/modules/heading-policies.ts' : headingRule ? 'src/modules/heading-rules.ts' : 'src/modules/object-rules.ts', validator: 'src/core/object-rule-contract.ts', workflow: id }),
+      service: id === 'object.rules' ? 'src/modules/object-policies.ts' : exceptions ? 'src/modules/heading-exceptions.ts' : id === 'heading.settings' ? 'src/modules/heading-policies.ts' : headingRule ? 'src/modules/heading-rules.ts' : 'src/modules/object-rules.ts', validator: 'src/core/object-rule-contract.ts', workflow: id }),
     permissions: binding?.permissions ?? (permission ?? null),
     target: binding?.target ?? (effect === 'module-change' ? 'installation' : effect === 'config-write' ? 'user' : 'document'),
     editOwnership: binding?.editOwnership ?? (doc || settings ? 'document-exclusive' : 'none'),

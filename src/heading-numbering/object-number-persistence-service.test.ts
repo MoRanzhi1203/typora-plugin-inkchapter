@@ -47,7 +47,7 @@ interface Harness {
   exported: Array<{ fileName: string; content: string }>
 }
 
-function createHarness(initial: string, fresh = false): Harness {
+function createHarness(initial: string, fresh = false, automaticWriteRevision?: () => number | null): Harness {
   const store: Record<string, unknown> = {
     objectNumberingPersistence: fresh ? createDefaultObjectNumberPersistenceConfig() : {
       schemaVersion: 1, global: { storageMode: 'render', syncTiming: 'manual', existingCaptionPolicy: 'detect-only' },
@@ -70,7 +70,7 @@ function createHarness(initial: string, fresh = false): Harness {
   const structureListeners: Array<() => void> = []
 
   const deps: ObjectNumberPersistenceDeps = {
-    settings,
+    settings, automaticWriteRevision,
     getDocumentKey: () => documentKey,
     getMarkdown: () => markdown,
     getHeadingSettings: () => headingSettings(),
@@ -168,6 +168,21 @@ describe('R10 object number persistence service', () => {
     vi.advanceTimersByTime(500)
     expect(h.writes).toHaveLength(1)
     expect(h.markdown()).toContain('图 1-1')
+  })
+
+  it.each(['fireStructure','fireEdit'] as const)('invalidates both pre-handoff and delegated timers: %s', trigger => {
+    let epoch: number | null = 0
+    const h = createHarness('# Book\n## Chapter\n\n![x](x.png)',false,() => epoch)
+    h.service.setSettings({ storageMode:'source',existingCaptionPolicy:'adopt',syncTiming:'edit' },'global')
+    h[trigger](); epoch = 1
+    vi.advanceTimersByTime(500)
+    expect(h.writes).toEqual([])
+    epoch = null; h[trigger](); epoch = 2
+    vi.advanceTimersByTime(500)
+    expect(h.writes).toEqual([])
+    h[trigger]()
+    vi.advanceTimersByTime(500)
+    expect(h.writes).toHaveLength(1)
   })
 
   it('writes captions once and then reports UNCHANGED', () => {

@@ -3,9 +3,9 @@ import { record } from './contract-schema'
 export const ruleKinds = ['figure','table','code','formula'] as const
 export type RuleKind = typeof ruleKinds[number]
 export const isRuleKind = (kind: unknown): kind is RuleKind => ruleKinds.some(k => k === kind)
-export const numberingKinds = [...ruleKinds,'heading'] as const
+export const numberingKinds = [...ruleKinds,'heading','object'] as const
 export type NumberingKind = typeof numberingKinds[number]
-export const isNumberingKind = (k: unknown): k is NumberingKind => k === 'heading' || isRuleKind(k)
+export const isNumberingKind = (k: unknown): k is NumberingKind => k === 'heading' || k === 'object' || isRuleKind(k)
 // Keep the agent-only bundle independent of the heading renderer and format library.
 export const headingPresets = ['decimal-hierarchical','chinese-chapter','chinese-outline','academic-paper',
   'chapter-section-clause','appendix-hierarchical','roman-hierarchical','roman-mixed','letter-mixed'] as const
@@ -40,6 +40,19 @@ export function headingPolicy(input: unknown): input is HeadingPolicy {
   if (p === null) return input.scope === 'document'
   return record(p) && Object.keys(p).length > 0 && Object.entries(p).every(([k,v]) =>
     Object.hasOwn(persistenceOptions,k) && persistenceOptions[k as keyof PersistencePatch].some(option => option === v))
+}
+const objectOptions = {
+  storageMode: persistenceOptions.storageMode, syncTiming: persistenceOptions.syncTiming,
+  existingCaptionPolicy: ['preserve','adopt','replace','detect-only'],
+  codeOnly: [true,false], dedupeProjectedNumbers: [true,false],
+} as const
+type ObjectFields = { [K in keyof typeof objectOptions]?: typeof objectOptions[K][number] }
+export function objectPolicy(input: unknown): input is { scope: Scope; persistence: ObjectFields | null } {
+  if (!record(input) || Object.keys(input).length !== 2 || input.scope !== 'document' && input.scope !== 'global') return false
+  const p = input.persistence
+  if (p === null) return input.scope === 'document'
+  return record(p) && Object.keys(p).length > 0 && Object.entries(p).every(([key,value]) =>
+    Object.hasOwn(objectOptions,key) && objectOptions[key as keyof ObjectFields].some(v => v === value))
 }
 export type HeadingException = { scope: 'document'; clearOverrides: true } |
   { scope: 'document'; line: number; level: number; range: 'self' | 'following' | 'subtree'; mode: 'inherit' | 'numbered' | 'unnumbered' }

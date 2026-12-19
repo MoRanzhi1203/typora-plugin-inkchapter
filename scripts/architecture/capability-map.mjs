@@ -64,6 +64,7 @@ group('formula','modules/formula-entry','公式编号',[
   ['formula.rules','自动编号和样式',config], ['formula.facts','独立公式与编号',read],
 ])
 group('code-caption','heading-numbering/object-number-persistence-service','对象编号与导出',[
+  ['object.rules','持久化范围、同步时机和已有题注策略',config],
   ['object.write','写入对象编号',edit,'object-numbering.write-source'], ['object.adopt','接管已有题注',edit,'object-numbering.adopt'],
   ['object.sync','同步对象编号',edit,'object-numbering.resync'], ['object.remove','移除受管题注',edit,'object-numbering.remove-managed'],
   ['object.conflicts','检查编号冲突',read,'object-numbering.check-conflicts'], ['object.export','导出全编号副本',resource,'object-numbering.export-numbered'],

@@ -57,6 +57,7 @@ export interface ObjectNumberPersistenceDeps {
   reloadContent?: (markdown: string) => void
   writeExportFile?: (fileName: string, content: string) => string | null
   notify?: (kind: 'info' | 'warning' | 'error', message: string) => void
+  automaticWriteRevision?: () => number | null
   onEditorEdit?: (listener: () => void) => () => void
   onBeforeSave?: (listener: () => void) => () => void
   onDocumentSwitch?: (listener: () => void) => () => void
@@ -542,11 +543,16 @@ export class ObjectNumberPersistenceService {
     this.deps.settings.set(OBJECT_NUMBER_PERSISTENCE_SETTINGS_KEY as keyof InkChapterSettings, next as never)
   }
 
+  private captureAutomaticWrite() {
+    const revision = this.deps.automaticWriteRevision?.(), bound = captureNumberingDocument(this.deps)
+    return () => revision !== null && revision === this.deps.automaticWriteRevision?.() && bound()
+  }
+
   private scheduleAutoSync(): void {
     const hot = this.readHotSettings()
     if (hot.storageMode !== 'source' || hot.syncTiming !== 'edit') return
     if (this.autoTimer !== null) clearTimeout(this.autoTimer)
-    const current = captureNumberingDocument(this.deps)
+    const current = this.captureAutomaticWrite()
     this.autoTimer = setTimeout(() => {
       this.autoTimer = null
       if (current()) this.handleAutoEdit()
@@ -578,7 +584,7 @@ export class ObjectNumberPersistenceService {
     if (policy !== 'adopt' && policy !== 'replace') return
     if (this.writing) return
     if (this.structureTimer !== null) clearTimeout(this.structureTimer)
-    const current = captureNumberingDocument(this.deps)
+    const current = this.captureAutomaticWrite()
     this.structureTimer = setTimeout(() => {
       this.structureTimer = null
       if (current()) this.handleStructureRepair()
