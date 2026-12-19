@@ -84,6 +84,7 @@ const compiled = await build({ stdin: { contents: [
   "import { diagnosticLocate, diagnosticPanel } from './src/modules/diagnostic-actions'",
   "import { imageListActions } from './src/modules/image-list-actions'",
   "import { imageEditAction } from './src/modules/image-actions'",
+  "import { outlineActions } from './src/modules/outline-actions'",
   "import { headingActions } from './src/modules/heading-source-actions'",
   "import { captionActions } from './src/modules/numbering-actions'",
   "import { navigationActions } from './src/modules/navigation-actions'",
@@ -91,7 +92,7 @@ const compiled = await build({ stdin: { contents: [
   "const absent = () => undefined",
   "const navigation = navigationActions(absent)",
   "export const navigationIds = navigation.map(a => a.contract.id)",
-  "const facts = [diagnosticPanel(() => false,absent), diagnosticLocate(() => false,absent), ...imageListActions(), imageEditAction('image.style'), imageEditAction('figure.caption'), ...navigation, ...headingActions(absent), ...['figure','table','code'].flatMap(kind => captionActions(kind,absent)), formulaAction(absent,absent)]",
+  "const facts = [...outlineActions(() => false,absent), diagnosticPanel(() => false,absent), diagnosticLocate(() => false,absent), ...imageListActions(), imageEditAction('image.style'), imageEditAction('figure.caption'), ...navigation, ...headingActions(absent), ...['figure','table','code'].flatMap(kind => captionActions(kind,absent)), formulaAction(absent,absent)]",
   "export const contracts = [...moduleContracts, ...Object.values(foldContracts), selectionAction(absent).contract, numberedCopyAction(absent,absent).contract, ...facts.map(a => a.contract)]",
 ].join('\n'), resolveDir: process.cwd() }, bundle: true, platform: 'node', format: 'esm', write: false })
 const { contracts, navigationIds } = await import('data:text/javascript;base64,' + Buffer.from(compiled.outputFiles[0].contents).toString('base64'))
@@ -181,9 +182,10 @@ const actions = inventory.map(row => {
   const navigationWrite = structureIds.includes(id) && row.moduleId === 'navigation' && navigationIds.includes(id) &&
     binding?.effect === 'buffer-write' && binding.preview && binding.editOwnership === 'document-exclusive' && binding.permissions.join() === 'document.write'
   const callable = !incomplete && (ledger || captionName || objectWrite || imageWrite || !!route || binding?.effect === 'read' || view || headingWrite || navigationWrite)
-  const status = callable ? ['document.selection','code.copy','heading.copy'].includes(id) ? 'UI_ADAPTER' : 'CALLABLE' : 'GAP'
+  const status = callable ? ['document.selection','code.copy','heading.copy','outline.inspect','outline.dump'].includes(id) ? 'UI_ADAPTER' : 'CALLABLE' : 'GAP'
   const imageList = ['image.search','image.locate','image.validate'].includes(id) && row.moduleId === 'image-edit'
-  const tests = copy ? ['src/agent-bridge/operations.test.ts','src/agent-bridge/export.test.ts'] : id === 'section.locate' ? ['src/agent-bridge/operations.test.ts'] : id === 'diagnostic.panel' ? ['src/modules/diagnostic-actions.test.ts','src/agent-bridge/operations.test.ts'] : id === 'diagnostic.locate' ? ['src/agent-bridge/operations.test.ts'] : captionName ? ['src/heading-numbering/caption-store.test.ts','src/agent-bridge/operations.test.ts'] : objectWrite ? ['src/heading-numbering/object-number-persistence-service.test.ts','src/agent-bridge/operations.test.ts'] : imageList ? ['src/modules/image-list-actions.test.ts','src/agent-bridge/operations.test.ts'] : imageWrite ? ['src/modules/image-actions.test.ts','src/agent-bridge/operations.test.ts'] : ledger || headingWrite ? ['src/heading-numbering/numbering-persistence-service.test.ts','src/agent-bridge/operations.test.ts'] : numbering || methods || formats ? [headingRule || methods || formats ? 'src/modules/heading-rules.test.ts' : 'src/modules/object-rules.test.ts','src/agent-bridge/operations.test.ts'] : settings ? ['src/settings/ui-configuration.test.ts','src/agent-bridge/operations.test.ts'] : binding?.effect === 'buffer-write' ? ['src/agent-bridge/operations.test.ts'] : route?.tests ?? (id === 'document.selection' ? ['src/modules/document-selection.test.ts']
+  const outline = id.startsWith('outline.') && row.moduleId === 'headings' && binding
+  const tests = outline ? ['src/modules/outline-actions.test.ts','src/agent-bridge/operations.test.ts'] : copy ? ['src/agent-bridge/operations.test.ts','src/agent-bridge/export.test.ts'] : id === 'section.locate' ? ['src/agent-bridge/operations.test.ts'] : id === 'diagnostic.panel' ? ['src/modules/diagnostic-actions.test.ts','src/agent-bridge/operations.test.ts'] : id === 'diagnostic.locate' ? ['src/agent-bridge/operations.test.ts'] : captionName ? ['src/heading-numbering/caption-store.test.ts','src/agent-bridge/operations.test.ts'] : objectWrite ? ['src/heading-numbering/object-number-persistence-service.test.ts','src/agent-bridge/operations.test.ts'] : imageList ? ['src/modules/image-list-actions.test.ts','src/agent-bridge/operations.test.ts'] : imageWrite ? ['src/modules/image-actions.test.ts','src/agent-bridge/operations.test.ts'] : ledger || headingWrite ? ['src/heading-numbering/numbering-persistence-service.test.ts','src/agent-bridge/operations.test.ts'] : numbering || methods || formats ? [headingRule || methods || formats ? 'src/modules/heading-rules.test.ts' : 'src/modules/object-rules.test.ts','src/agent-bridge/operations.test.ts'] : settings ? ['src/settings/ui-configuration.test.ts','src/agent-bridge/operations.test.ts'] : binding?.effect === 'buffer-write' ? ['src/agent-bridge/operations.test.ts'] : route?.tests ?? (id === 'document.selection' ? ['src/modules/document-selection.test.ts']
     : view ? ['src/agent-bridge/operations.test.ts','src/document-utilities/content-block-toolbar-controller.test.ts']
     : binding && id.startsWith('module.') ? ['src/core/module-manager.test.ts','src/agent-bridge/session.test.ts']
     : id === 'heading.copy' ? ['src/modules/numbered-copy.test.ts','src/heading-numbering/numbered-selection.test.ts']
@@ -203,12 +205,14 @@ const actions = inventory.map(row => {
   if (id === 'share.create') permission.push('gallery','remoteWrite')
   if (['image.convert','image.upload','image.download'].includes(id)) permission.push('resources')
   if (id === 'image.upload') permission.push('remoteWrite')
-  return { ...row, ui, status, ...(['code.copy','heading.copy'].includes(id) && { effect: 'read', uiEffect: effect, adapter: 'Return the same source text without changing the system clipboard' }), moduleVersion: mod.version, dependencies: mod.required, lifecycle: mod.activation ?? 'host',
+  return { ...row, ui, status, ...(outline && binding.effect === 'read' && { effect:'read',uiEffect:effect,
+    adapter:'Compare native outline structure with the live heading frame without probe labels or console output' }), ...(['code.copy','heading.copy'].includes(id) && { effect: 'read', uiEffect: effect, adapter: 'Return the same source text without changing the system clipboard' }), moduleVersion: mod.version, dependencies: mod.required, lifecycle: mod.activation ?? 'host',
     risk: doc ? 'content' : effect === 'read' || binding?.effect === 'read' ? 'disclosure' : effect === 'view' ? 'focus' : 'external-change',
     tool: route?.tool ?? (callable ? 'inkchapter_invoke_action' : null), ...(format && { fixed: { format } }),
     ...((methods || formats) && { service: 'src/modules/heading-formats.ts', fixed: formats ? { formatOffset: 0 } : { operation: 'format' }, methods }),
     ...(diagnosticFix && { service:'src/document-utilities/agent-fix-plan.ts',workflow:id,
       repairActions:['table.caption','code.caption','heading.reconcile'],modes:['selected','allSafe','safeBatch'] }),
+    ...(outline && { service:'src/modules/outline-actions.ts' }),
     ...(copy && { service: 'src/agent-bridge/numbered-export.ts', workflow: id }),
     ...(imageList && { service: 'src/modules/image-list-actions.ts' }),
     ...(imageWrite && { service: 'src/modules/image-actions.ts', ...(id === 'image.style' && { workflow: id }) }),

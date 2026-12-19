@@ -9,6 +9,7 @@ import { OutlineLabelController } from '../heading-numbering/outline-label-contr
 import { numberedCopy, numberedCopyAction } from './numbered-copy'
 import { headingRules } from './heading-rules'
 import { liveHeadingFrame } from './heading-exceptions'
+import { outlineActions } from './outline-actions'
 import { headingActions } from './heading-source-actions'
 import { NumberingPersistenceService } from '../heading-numbering/numbering-persistence-service'
 import { isAdaptiveNumberingStyleExplicit } from '../heading-numbering/numbering-persistence-settings'
@@ -110,6 +111,8 @@ export const activate: PackageFeature = (host, scope) => {
   persistence.start()
   persistence.bindEditor()
   for (const action of headingActions(() => current() ? persistence : undefined)) scope.expose(action)
+  for (const action of outlineActions(current,() => current() && bound === key() && root === document.getElementById('write')
+    ? outline.currentFrame(bound,adapter.collectHeadingBindings()) : undefined)) scope.expose(action)
   scope.expose(numberedCopyAction(current, target => numberedCopy(document,editor,() => {
     const markdown = session.lease().markdown
     return source.numberedCopy(markdown) ?? persistence.materializeHeadingCopy(markdown).nextMarkdown

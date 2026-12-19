@@ -18,6 +18,7 @@ import { resolveDiagnosticLocation } from '../document-utilities/document-diagno
 import { captionActions } from '../modules/numbering-actions'
 import { ObjectNumberPersistenceService } from '../heading-numbering/object-number-persistence-service'
 import { defaultObjectNumberingSettings } from '../heading-numbering/object-numbering-settings'
+import { outlineActions } from '../modules/outline-actions'
 import { headingActions } from '../modules/heading-source-actions'
 import { NumberingPersistenceService } from '../heading-numbering/numbering-persistence-service'
 import { getPresetLevels } from '../heading-numbering/presets'
@@ -562,6 +563,24 @@ it('locates the issued duplicate section, never a lookalike in a fence or a repl
     expect(run(items[0].sectionId).error.code).toBe('CAPABILITY_UNAVAILABLE')
     expect(c.write).not.toHaveBeenCalled()
   } finally { vi.unstubAllGlobals(); dom.window.close() }
+})
+
+it('requires the current view handoff for outline sync and stops at an input signal', async () => {
+  const frame = vi.fn(() => undefined), actions = new CapabilityRegistry(), stop = new AbortController()
+  actions.bind({ id:'headings',version:'1',required:{} },outlineActions(() => true,frame),stop.signal)
+  const args = { generation:actions.generation,schemaVersion:1,input:{} }
+  const reader = client('read',{ actions })
+  for (const capabilityId of ['outline.inspect','outline.dump'])
+    expect(reader.call('invoke_action',{ ...reader.ref,...args,capabilityId }).error.code).toBe('PERMISSION_DENIED')
+  const c = client('operate',{ actions },false,true)
+  const run = (ownerEpoch: string, clear=true) => c.call('invoke_action',{ ...c.ref,...args,ownerEpoch,capabilityId:'outline.sync' },clear)
+  expect(run(opaque()).error.code).toBe('EDIT_OWNERSHIP_REQUIRED')
+  expect(await c.sessions.handoff(c.id)).toBe(true)
+  const epoch = c.call('get_edit_state').data.ownerEpoch
+  expect(run(epoch,false).error.code).toBe('IME_ACTIVE')
+  expect(run(epoch).error.code).toBe('EDIT_OWNERSHIP_REQUIRED')
+  expect(frame).not.toHaveBeenCalled(); expect(c.write).not.toHaveBeenCalled()
+  stop.abort()
 })
 
 it('requires an active view grant and current ownership before changing the check panel',async () => {

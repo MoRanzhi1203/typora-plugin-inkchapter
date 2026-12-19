@@ -40,6 +40,7 @@ import { bindBuiltins, type ModuleSpec } from './core/module-runtime'
 import { selectionAction } from './modules/document-selection'
 import { imageListActions } from './modules/image-list-actions'
 import { imageEditAction } from './modules/image-actions'
+import { outlineActions } from './modules/outline-actions'
 import { headingActions } from './modules/heading-source-actions'
 import { diagnosticLocate, diagnosticPanel } from './modules/diagnostic-actions'
 import { captionActions, objectConflict } from './modules/numbering-actions'
@@ -4495,7 +4496,9 @@ export default class extends Plugin<InkChapterSettings> {
           resolve:(item,index) => utilities.host.resolveCheckedLocation(item,index) }
       })],
       'code-fold': foldActions(() => this.documentUtilities?.host),
-      headings: [...headingActions(() => this.numberingPersistence), numberedCopyAction(
+      headings: [...headingActions(() => this.numberingPersistence),
+        ...outlineActions(() => !!this.numberingService && !this.source.binding().mismatch && !document.body.classList.contains('typora-sourceview-on'),
+          () => this.numberingService?.currentOutlineFrame()), numberedCopyAction(
         () => !!this.objectNumberingPersistence && !this.source.binding().mismatch && !document.body.classList.contains('typora-sourceview-on'),
         scope => numberedCopy(document,editor,
           () => this.objectNumberingPersistence!.materializeNumberedMarkdown(this.source.lease().markdown).objectPlan.nextMarkdown,scope))],

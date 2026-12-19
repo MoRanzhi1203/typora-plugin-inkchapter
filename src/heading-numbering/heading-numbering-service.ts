@@ -3646,6 +3646,10 @@ export class HeadingNumberingService {
     this.flushRefresh()
   }
 
+  currentOutlineFrame() {
+    return this.outlineController.currentFrame(this.getDocumentKey(),this.adapter.collectHeadingBindings())
+  }
+
   /** Run outline diagnostic probe. */
   runOutlineProbe(callback: (log: string) => void): void {
     this.outlineController.runProbe(callback)
