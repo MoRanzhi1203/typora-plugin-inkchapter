@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.30.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.31.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -159,7 +159,7 @@ change_template 的 create / update 使用 definition={schema:1,changes}，chang
 
 [定义验证](../../src/core/workflow.ts)限制为 1–24 步，共至多 48 次调用。按顺序执行，同名连续 parallel 组只允许至多 4 个互不依赖的读步骤。串行读可指定 repeat（1–8）。when 只能检查已成功的前序步骤的 count 是 zero 还是 positive。onFailure 默认 stop；仅只读步骤可设 continue，且只有能力不可用、诊断过期可继续尝试下一步，仍须通过下一步版本复核。失败的重复读不提供绑定。没有通用表达式、脚本或文件路径参数。
 
-编号事实和冲突、code.fold.state、ext-名称.check 使用空 input。code.copy 传 index，code.fold.block 传 folded 并以 from 引用之前的 code.copy，两者 schemaVersion 为 2。其余为 1。code.fold.set 传 folded；扩展 fix 以 from 引用同一扩展 check 的首条匹配。template.apply 传 name 和模板 revision，使用 change_template 的 apply 事务。diagnostic.fix 只接受 allSafe，复用诊断提案和连续执行事务。步骤会复查实时授权，定义本身没有权限。
+编号事实和冲突、code.fold.state、ext-名称.check 使用空 input。code.copy 传 index，code.fold.block 传 folded 并以 from 引用之前的 code.copy，两者 schemaVersion 为 2。其余为 1。code.fold.set 传 folded；扩展 fix 以 from 引用同一扩展 check 的首条匹配。template.apply 传 name 和模板 revision，使用 change_template 的 apply 事务。diagnostic.fix 只接受 allSafe，工作流内部用 safeBatch 分批，每次在新版本上重新检测，批间让出事件循环并复核取消、输入状态、配置版本、动作代次与交接。最多 64 批，若自动项没有减少则停止。已提交的修改保留计数，后续不确定或中断时不进入下一步骤。步骤会复查实时授权，定义本身没有权限。
 
 plan 绑定本稿版本、定义摘要、模块代次及配置版本，120 秒有效，新计划取代旧计划。run_workflow 每次新任务用新的 32 位小写十六进制 clientId；同一连接内重复同一键和计划只返回原回执，至多保留 32 个任务。用状态工具轮询 RUNNING 或 CANCELLING，终态为 COMPLETED、PARTIAL、FAILED、CANCELLED 或 UNCERTAIN。remaining 为该次检测的问题总数，最后一次成功检测附 issues（按代码计数）；需要具体位置按最新版本分页读取诊断。已提交后复检失败保留 BUFFER_VERIFIED 和失败原因，停止后续步骤。DISK_UNCHANGED 表示无需保存。
 
@@ -331,6 +331,8 @@ apply_modules 在交接期间复查输入法、独占权、源与磁盘一致性
 收回或操作结束后，只有文稿与磁盘一致、保存和资源任务均已结束且没有恢复中的编辑锁时才释放。脏稿等待核实，保存结果未知时保持占用并拒绝再次交接，须核对后重新配对。客户端断线或 Broker 退出会释放进程持有的对象，不能替代对其他窗口脏稿的核查。外部程序不受此占用机制约束。构建连接程序后在 Windows 运行 `pnpm run verify:broker`，检查不同进程的路径、物理文件冲突、独立目标和释放。
 
 [补丁校验](../../src/agent-bridge/patches.ts)使用 UTF-16 半开区间。changes 为 1–24 个按位置严格递增、不重叠的 {start,end,before,after}，两段文字各不超过 2400 单元，summary 至多 160 单元，并须符合整个 IPC 帧预算。拒绝拆开代理对或 CRLF、错原文、空操作、整稿替换及受保护区域。正文在原稿与候选两侧都检查，提案文档上限 512 Ki UTF-16 单元。诊断另走[原生修复规划器](../../src/document-utilities/agent-fix-plan.ts)，按计划分组；省略 mode 和 diagnostics 沿用空行、末尾换行、空列表项及标题冗余加粗规则。mode=allSafe 使用检查面板同一个 V2 自动规划器及冲突排序；code 可过滤同类。skippedDiagnostics 计入该范围内规划被拒或重叠的项，不代表提交后的复查结果。候选超过 24 项、补丁超过 24 个或补丁 JSON 超过 12000 字节返回 LIMIT_EXCEEDED，不截取前缀。
+
+显式 mode=safeBatch 只生成一批自动修复，可按 code 过滤。先按检查面板的自动修复优先级排序，再选不超过 24 个候选，按完整变更组控制补丁个数与 JSON 字节预算。deferredDiagnostics 是本批外待复查条数，skippedDiagnostics 是本批规划拒绝数。应用后按新版本重检再申请下一批，不能复用旧位置。单组超限仍拒绝。
 
 精确选择传 diagnostics 数组（1–24 项，每项含 diagnosticId，不与 code 或 mode 混用）。引用只对本授权、版本及同一份检测快照有效；重新检测后重新获取文档版本和诊断。重复、跨会话、过期、含无法修复项或补丁冲突的选择整体拒绝。repair 说明规划类别，不授予权限：AUTO_SAFE 可以直接选择；EXPLICIT_ONLY 还需逐项给 intent=explicit；FIGURE_MISSING_NAME 需提供 name（非空单行，至多 200 个 UTF-16 单元），缺失返回 NEEDS_PARAMETER。CODE_MISSING_LANGUAGE 每项需单独指定 language（1–32 个 ASCII 字母、数字或 _+#.-），同批只允许这类诊断。按宿主围栏数量、序号及可用的源码签名核对，只向独立、闭合、无语言的起始围栏插入标记。预案、部分接受和提交都重建整稿校验，不允许夹带其他编辑。表格和代码缺名有权限时另走 repairAction，不能混入普通补丁。标题归属冲突在有授权时提示 heading.reconcile。应用后须重新检测以确认剩余问题。
 

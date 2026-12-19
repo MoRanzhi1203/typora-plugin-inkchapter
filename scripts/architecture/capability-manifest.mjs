@@ -143,7 +143,6 @@ const partial = {
   'gallery.list': ['gallery.list','Metadata only; no resource selection handles'],
   'share.create': ['share.create','Files and destination can only be selected in the host'],
   'document.replace': ['edit.propose','Only bounded proposals, no explicit whole-document operation'],
-  'diagnostic.fix': ['diagnostic.propose','Selected and automatic source proposals supported; language-only batches, missing-name actions and heading reconciliation supported; larger automatic batches still pending'],
   'image.convert': ['resource.propose','Copy destinations require local selection'],
   'image.upload': ['resource.propose','Only indexed references, no separate target selection'],
   'image.download': ['resource.propose','Selection of destination requires the host'],
@@ -161,7 +160,10 @@ const actions = inventory.map(row => {
   const numbering = headingRule || /^(figure|table|code|formula|object)\.rules$/.test(id)
   const methods = formatMethods.get(id), formats = id === 'format.list'
   const settings = !!methods || numbering || ['ui.settings','code.settings','toc.settings','diagnostic.settings'].includes(id)
-  const route = routes.get(formats ? 'config.inspect' : settings ? 'config.change' : format ? 'export.document' : incomplete?.[0] ?? id)
+  const diagnosticFix = id === 'diagnostic.fix' && ['table.caption','code.caption','heading.reconcile'].every(action =>
+    bindings.get(action)?.preview && bindings.get(action)?.effect === 'resource-write') &&
+    routes.get('diagnostic.propose')?.inputSchema.properties.mode.enum.includes('safeBatch')
+  const route = routes.get(diagnosticFix ? 'diagnostic.propose' : formats ? 'config.inspect' : settings ? 'config.change' : format ? 'export.document' : incomplete?.[0] ?? id)
   const view = binding?.effect === 'view' && viewOwner(id) === row.moduleId && binding.editOwnership === 'document-exclusive'
   const ledger = id === 'heading.reconcile' && row.moduleId === 'headings' && binding?.effect === 'resource-write' &&
     binding.preview && binding.editOwnership === 'document-exclusive' && binding.permissions.join() === 'document.write,heading.ownership'
@@ -202,6 +204,8 @@ const actions = inventory.map(row => {
     risk: doc ? 'content' : effect === 'read' || binding?.effect === 'read' ? 'disclosure' : effect === 'view' ? 'focus' : 'external-change',
     tool: route?.tool ?? (callable ? 'inkchapter_invoke_action' : null), ...(format && { fixed: { format } }),
     ...((methods || formats) && { service: 'src/modules/heading-formats.ts', fixed: formats ? { formatOffset: 0 } : { operation: 'format' }, methods }),
+    ...(diagnosticFix && { service:'src/document-utilities/agent-fix-plan.ts',workflow:id,
+      repairActions:['table.caption','code.caption','heading.reconcile'],modes:['selected','allSafe','safeBatch'] }),
     ...(imageList && { service: 'src/modules/image-list-actions.ts' }),
     ...(imageWrite && { service: 'src/modules/image-actions.ts', ...(id === 'image.style' && { workflow: id }) }),
     ...((id === 'section.locate' || navigationWrite) && { service: 'src/modules/navigation-actions.ts' }),

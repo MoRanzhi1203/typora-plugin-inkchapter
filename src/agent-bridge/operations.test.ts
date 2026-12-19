@@ -308,6 +308,42 @@ describe('session workflows', () => {
       if (dirname(dir) === base && realpathSync(dir) === dir) rmSync(dir,{ recursive: true })
     }
   })
+  it.each(['finish','ime','cancel','stale'])('rechecks the live document between bounded automatic batches: %s', async event => {
+    const steps = [{ id:'fix', action:'diagnostic.fix', schemaVersion:1,input:{ mode:'allSafe' } },
+      { id:'save', action:'document.save',schemaVersion:1,input:{} }]
+    const parts = Array.from({ length:28 },(_,i) => 'paragraph ' + i), original = parts.join('\n\n\n\n')
+    let refreshed = 0, cancel = () => {}
+    const { c,args,run,result,save } = await setup({ schema:1,steps },c => {
+      c.live.markdown = original
+      c.port.checking = () => true; c.port.planner = () => planAgentFixes
+      let snap:DocumentDiagnosticsSnapshot | null = null
+      c.port.inputClear = async () => !(event === 'ime' && c.write.mock.calls.length > 0)
+      c.port.checked = (markdown,refresh) => {
+        if (!refresh) return snap
+        refreshed++
+        const documentKey = c.live.key
+        const diagnostics = analyzeInternalBlankLineGaps(event === 'stale' ? original : markdown).map(gap => ({
+          id:'gap-' + gap.firstBlankLine,documentKey,targetIdentity:internalBlankGapIdentity(gap),
+          severity:'warning',category:'document',code:'EXCESSIVE_INTERNAL_BLANK_LINES',
+          location:{ kind:'source-range',startLine:gap.nextBlockStartLine,startColumn:0 },metadata:{ ...gap,passMaxBlankLines:1 } }))
+        if (event === 'cancel' && refreshed === 2) queueMicrotask(() => cancel())
+        return snap = { documentKey,structuralVerified:true,revision:refreshed,diagnostics } as unknown as DocumentDiagnosticsSnapshot
+      }
+    })
+    cancel = () => c.call('cancel_workflow',{ clientId:args.clientId })
+    expect(run().data.status).toBe('RUNNING')
+    const outcome = await result()
+    expect(outcome.steps[0]).toMatchObject({ status:'BUFFER_VERIFIED',count:event === 'finish' ? 27 : 24 })
+    if (event === 'finish') {
+      expect(outcome.status).toBe('COMPLETED'); expect(refreshed).toBe(3)
+      expect(c.live.markdown).toBe(parts.join('\n\n')); expect(save).toHaveBeenCalledTimes(1)
+    } else {
+      expect(outcome.status).toBe(event === 'cancel' ? 'CANCELLED' : 'PARTIAL')
+      expect(outcome.reason).toBe(event === 'cancel' ? 'CANCELLED' : event === 'ime' ? 'IME_ACTIVE' : 'STALE_DIAGNOSTICS')
+      expect(c.write).toHaveBeenCalledTimes(1); expect(save).not.toHaveBeenCalled()
+      expect(analyzeInternalBlankLineGaps(c.live.markdown)).toHaveLength(3)
+    }
+  })
   it.each([false,true])('reads through all pages and preserves the commit when rechecking fails: %s', async fail => {
     const steps = ['document.read','diagnostic.list','diagnostic.fix','document.save'].map((action,i) => ({
       id: 's' + i, action, schemaVersion: 1, input: i === 2 ? { mode: 'allSafe' } : {},
@@ -1699,6 +1735,24 @@ describe('exact edits and authority', () => {
     c.call('request_apply', { proposalId: selected.data.proposalId })
     c.approve()
     expect(c.live.markdown).toBe('Intro\n\n![Blue](blue.png)\n\nLast')
+  })
+  it.each([[27,4,24],[3,2500,2]])('reports deferred groups before crossing either budget: %i gaps of %i lines', (n,lines,selected) => {
+    const c = client(), documentKey = c.live.key
+    c.live.markdown = Array.from({ length:n+1 },(_,i) => 'Paragraph ' + i).join('\n'.repeat(lines))
+    const ref = { ...c.ref,version:c.call('get_active_document').data.version }
+    const diagnostics = analyzeInternalBlankLineGaps(c.live.markdown).map(gap => ({
+      id:'gap-' + gap.firstBlankLine,documentKey,targetIdentity:internalBlankGapIdentity(gap),code:'EXCESSIVE_INTERNAL_BLANK_LINES',
+      location:{ kind:'source-range', startLine:gap.nextBlockStartLine,startColumn:0 },metadata:{ ...gap,passMaxBlankLines:1 } }))
+    const snap = { documentKey,revision:1,structuralVerified:true,diagnostics } as unknown as DocumentDiagnosticsSnapshot
+    c.port.checked = () => snap; c.port.checking = () => true; c.port.planner = () => planAgentFixes
+    const propose = (mode:string) => c.call('propose_diagnostic_fixes',{ ...ref,mode,code:'EXCESSIVE_INTERNAL_BLANK_LINES' })
+    expect(propose('allSafe').error.code).toBe('LIMIT_EXCEEDED')
+    const plan = propose('safeBatch').data
+    expect(plan).toMatchObject({ selectedChanges:selected,skippedDiagnostics:0,deferredDiagnostics:n-selected })
+    const id = { proposalId:plan.proposalId }
+    expect(c.call('preview_edits',id).data.changes).toHaveLength(selected)
+    expect(c.call('cancel_operation',id).data.status).toBe('CANCELLED')
+    expect(c.write).not.toHaveBeenCalled()
   })
   it('refuses an oversized automatic batch without pretending that a prefix is complete', () => {
     const c = client()

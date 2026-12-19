@@ -136,6 +136,7 @@ export class Workflows {
         const effect = stepPolicy(step.action).effect
         const result = effect === 'export' || effect === 'resource'
           ? await runResource(this.host,step,ref,epoch!,signal,check,files)
+          : step.action === 'diagnostic.fix' ? await this.repair(ref,epoch,check,signal)
           : await this.invoke(plan,ref,step,output,epoch)
         this.host.record(step.action,result.followupError as Code | undefined ?? 'OK')
         return result
@@ -165,6 +166,46 @@ export class Workflows {
     if (counts.size > 256) return refuse('LIMIT_EXCEEDED')
     const issues = Array.from(counts,([code,count]) => ({ code, count }))
     return { remaining, automatic, issues }
+  }
+  /** Never carry a source offset or an approval across batches. Each commit
+   * produces a new version, and cancellation preserves the earlier receipts. */
+  private async repair(ref:Plan['ref'],ownerEpoch:string | undefined,check:()=>void,signal:AbortSignal):Promise<StepResult> {
+    const { operations,source } = this.host
+    if (!operations || !source.planner?.()) return refuse('CAPABILITY_UNAVAILABLE')
+    let state = this.diagnostics(ref), count = 0
+    const receipt = (followupError?:Code):StepResult => ({ status:count ? 'BUFFER_VERIFIED' : 'UNCHANGED',count,
+      remaining:state.remaining,issues:state.issues,followupError })
+    try {
+      for (let batch = 0; state.automatic; batch++) {
+        if (batch >= 64) return receipt('LIMIT_EXCEEDED')
+        if (batch) {
+          await new Promise(resolve => setTimeout(resolve,0))
+          if (signal.aborted) return receipt('CANCELLED')
+          if (!await this.host.clear()) return receipt('IME_ACTIVE')
+        }
+        if (signal.aborted) return receipt('CANCELLED')
+        check()
+        const proposal = operations.call('inkchapter_propose_diagnostic_fixes',{ ...ref,mode:'safeBatch' }) as {
+          proposalId:string; candidateHash:string }
+        const { proposalId,candidateHash } = proposal
+        try {
+          const result = this.host.execute({ ...ref,ownerEpoch,proposalId,candidateHash })
+          if (!result.bufferVerified) return refuse('READBACK_FAILED')
+          ref.version = result.version
+          count += result.selectedChanges
+          if (result.reason) return { status:'BUFFER_VERIFIED',count,followupError:result.reason }
+        } finally { operations.call('inkchapter_cancel_operation',{ proposalId }) }
+        const previous = state.automatic
+        try { state = this.diagnostics(ref) }
+        catch (error) { return { status:'BUFFER_VERIFIED',count,followupError:failure(error) } }
+        if (!state.automatic) break
+        if (state.automatic >= previous) return receipt('STALE_DIAGNOSTICS')
+      }
+      return receipt()
+    } catch (error) {
+      if (!count) throw error
+      return receipt(failure(error))
+    }
   }
   private async invoke(plan: Plan, ref: Plan['ref'], step: Step, binding: StepResult['output'], ownerEpoch?: string): Promise<StepResult> {
     const { grant, source, operations } = this.host
@@ -215,17 +256,14 @@ export class Workflows {
       if (result.status !== 'DISK_VERIFIED') return refuse(result.status === 'DISK_UNCONFIRMED' ? 'DISK_UNCONFIRMED' : 'OUTCOME_UNKNOWN')
       return { status: result.status, count: 1, sha256: result.sha256, bytes: result.bytes }
     }
-    if (action === 'diagnostic.list' || action === 'diagnostic.fix') {
-      if (action === 'diagnostic.fix' && !source.planner?.()) return refuse('CAPABILITY_UNAVAILABLE')
-      const { automatic, remaining, issues } = this.diagnostics(ref)
-      if (action === 'diagnostic.list') return { status: 'READ', count: remaining, remaining, issues }
-      if (!automatic) return { status: 'UNCHANGED', count: 0, remaining, issues }
+    if (action === 'diagnostic.list') {
+      const { remaining,issues } = this.diagnostics(ref)
+      return { status:'READ',count:remaining,remaining,issues }
     }
     const args = { ...ref, ownerEpoch, generation: plan.generation, capabilityId: action, schemaVersion, input: { ...input,...binding } }
     if (stepPolicy(action).effect === 'write') {
       if (!operations) return refuse('PERMISSION_DENIED')
-      const proposal = (action === 'diagnostic.fix' ? operations.call('inkchapter_propose_diagnostic_fixes',{ ...ref,mode: 'allSafe' })
-        : operations.call('inkchapter_invoke_action',args)) as { proposalId: string; candidateHash: string; status: string }
+      const proposal = operations.call('inkchapter_invoke_action',args) as { proposalId: string; candidateHash: string; status: string }
       if (proposal.status === 'UNCHANGED') return { status: 'UNCHANGED', count: 0 }
       try {
         const stable = isObjectWrite(action) ? this.host.config.pinSourcePreferences('object') :
@@ -242,11 +280,7 @@ export class Workflows {
             plan.configVersion = version
           } catch { return { ...receipt, followupError: 'OUTCOME_UNKNOWN' } }
         }
-        if (action !== 'diagnostic.fix') return receipt
-        try {
-          const { remaining, issues } = this.diagnostics(ref)
-          return { ...receipt, remaining, issues }
-        } catch (error) { return { ...receipt, followupError: failure(error) } }
+        return receipt
       } finally { operations.call('inkchapter_cancel_operation',{ proposalId: proposal.proposalId }) }
     }
     if (stepPolicy(action).effect === 'view') {

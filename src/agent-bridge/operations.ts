@@ -14,7 +14,7 @@ type Context = { languageOnly?: boolean; rotation?: Rotation; docId: string; ver
   snapshot: DocumentDiagnosticsSnapshot | null; diagnostic: boolean; code?: string; diagnostics?: Args['diagnostics']; mode?: Args['mode']; structure?: Args; effect?: SourceEffect }
 type Operation = { proposalId: string; version: string; summary: string; expiresAt: number; status: Phase; reason?: Code
   ledger?: SourceEffect['ledger']; adoptions?: readonly number[]; ownershipOnly?: boolean; naming?: boolean
-  hash: string; count: number; skipped?: number; context?: Context; approval?: string; revision: string }
+  hash: string; count: number; skipped?: number; deferred?: number; context?: Context; approval?: string; revision: string }
 // A rule extension is a prose planner; it never inherits the structural exemption.
 const structured = (args?: Args) => !!imageOwner(args?.capabilityId) || isHeadingWrite(args?.capabilityId) || isObjectWrite(args?.capabilityId) || structureIds.some(id => id === args?.capabilityId)
 // The local reviewer sees the exact diff; never echo a signed URL, file path or inline payload to MCP.
@@ -69,6 +69,7 @@ export class Operations {
       ...(op.naming && { captionVerified:op.status === 'BUFFER_VERIFIED' && !op.reason }),
       ...(op.context?.effect?.caption && { caption:op.context.effect.caption }),
       ...(op.adoptions?.length && { adoptionLines: op.adoptions, ownershipOnly: !!op.ownershipOnly }),
+      ...(op.deferred !== undefined && { deferredDiagnostics:op.deferred }),
       candidateHash: op.hash, selectedChanges: op.count, ...(op.skipped !== undefined && { skippedDiagnostics: op.skipped }), expiresAt: op.expiresAt,
       bufferVerified: op.status === 'BUFFER_VERIFIED', disk: 'DISK_UNCONFIRMED', saveRequested: false }
   }
@@ -78,7 +79,7 @@ export class Operations {
     if (!snapshot || snapshot.structuralVerified !== true) throw new Refusal('STALE_DIAGNOSTICS')
     if ((code || mode) && diagnostics) throw new Refusal('INVALID_REQUEST')
     const selection = diagnostics && this.grant.selectedDiagnostics(snapshot,diagnostics)
-    const result = planner(markdown, snapshot, code, selection, mode === 'allSafe')
+    const result = planner(markdown, snapshot, code, selection, mode === 'allSafe' || mode === 'safeBatch', mode === 'safeBatch')
     if ('error' in result) throw new Refusal(result.error!)
     if (selection && result.groups.length !== selection.length) throw new Refusal('CAPABILITY_UNAVAILABLE')
     return result
@@ -150,6 +151,7 @@ export class Operations {
       const ctx = { languageOnly, rotation, docId: args.docId!, version: args.version!, baseline, groups, selected, snapshot, diagnostic, structure, effect, code: args.code, diagnostics: args.diagnostics, mode: args.mode }
       const op: Operation = { proposalId: opaque(), version: ctx.version, summary: diagnostic ? '墨章诊断修复' : action?.summary ?? args.summary ?? '正文修改',
         expiresAt: this.now() + 120000, status: 'PREVIEW_READY', hash,
+        deferred: args.mode === 'safeBatch' ? plan?.deferred : undefined,
         ledger, adoptions: effect?.adoptions, naming, ownershipOnly: !changes.length && !naming, count: naming || ledger ? 1 : changes.length || effect?.adoptions?.length || 0, skipped: plan?.skipped, context: ctx, revision: opaque() }
       this.active = op
       this.history.set(op.proposalId, op)

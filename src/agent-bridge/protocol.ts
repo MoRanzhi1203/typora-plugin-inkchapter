@@ -1,6 +1,6 @@
 /** Shared, closed schemas. No host, SDK or platform imports. */
 export const protocol = '1.4'
-export const connectorVersion = '1.30.0'
+export const connectorVersion = '1.31.0'
 export const frameLimit = 65536
 export const idPattern = /^[a-f0-9]{32}$/
 export type Patch = { start: number; end: number; before: string; after: string }
@@ -33,7 +33,7 @@ export type Args = { docId?: string; version?: string; offset?: number; sectionI
   method?: string; name?: string; definition?: Record<string,unknown>
   formatId?: string; slot?: number; formatOffset?: number; configVersion?: string; settings?: Record<string,unknown>; operation?: 'batch' | 'undo' | 'numbering' | 'format'
   moduleId?: string; intent?: 'enable' | 'disable'; planId?: string
-  proposalId?: string; changes?: Patch[]; summary?: string; code?: string; mode?: 'allSafe'
+  proposalId?: string; changes?: Patch[]; summary?: string; code?: string; mode?: 'allSafe' | 'safeBatch'
   diagnostics?: { diagnosticId: string; intent?: 'explicit'; name?: string; language?: string }[]
   format?: Format; taskId?: string; clientId?: string; action?: Transfer; scope?: 'library' | 'github'; targets?: { resourceId: string }[] }
 interface Field { type: string; pattern?: string; minimum?: number; maximum?: number; enum?: string[]; maxLength?: number
@@ -58,7 +58,7 @@ export const edits = {
   } }, [...required, 'changes']),
   inkchapter_preview_edits: schema({ proposalId: id, offset }, ['proposalId']),
   inkchapter_propose_diagnostic_fixes: schema({ ...ref, ...assigned, code: { type: 'string', pattern: '^[A-Z0-9_]{1,100}$' },
-    mode: { type: 'string', enum: ['allSafe'] },
+    mode: { type: 'string', enum: ['allSafe','safeBatch'] },
     diagnostics: { type: 'array', minItems: 1, maxItems: 24, items: schema({ diagnosticId: id,
       intent: { type: 'string', enum: ['explicit'] }, name: { type: 'string', maxLength: 200 },
       language: { type:'string', pattern:'^[A-Za-z0-9_+#.-]{1,32}$' } }, ['diagnosticId']) } }, required),
