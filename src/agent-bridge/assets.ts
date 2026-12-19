@@ -6,7 +6,8 @@ import type { LocalLibrary } from '../image-management/local-library'
 import { pickFolderNative } from '../infrastructure/folder-picker'
 import type { SourceLease } from '../infrastructure/document-source-transaction'
 import type { convertImageReferences } from '../image-management/image-inline'
-import type { Format, Transfer } from './protocol'
+import { isNumbered, numberedFormats, type Format, type NativeFormat, type Transfer } from './protocol'
+import { numberedPlan, type NumberingPorts } from './numbered-export'
 import type { TaskPlan, TaskServices } from './tasks'
 import { availableFormats, exportPlan } from './export'
 import { checkedLocal, identity, readVerified } from './local-target'
@@ -14,7 +15,8 @@ import { Refusal } from './document'
 import type { RemoteServices } from './remote'
 
 export interface AssetPorts {
-  installed(format: Format): boolean
+  copies?: NumberingPorts
+  installed(format: NativeFormat): boolean
   convert(): typeof convertImageReferences | undefined
   library(): { root: string; index: string; list: LocalLibrary['list'] } | undefined
   remote?(): RemoteServices | undefined
@@ -113,7 +115,7 @@ function conversion(ports: AssetPorts, lease: SourceLease, refs: MarkdownImageRe
   }
 }
 export function assetServices(ports: AssetPorts): TaskServices {
-  const formats = () => availableFormats(ports.installed)
+  const formats = (): Format[] => [...availableFormats(ports.installed), ...numberedFormats.filter(f => ports.copies?.numbering(f))]
   return {
     formats, inspect: inspectReferences, validateImage: validateReference,
     actions() {
@@ -126,6 +128,10 @@ export function assetServices(ports: AssetPorts): TaskServices {
     gallery: () => [...(ports.library() ? ['library'] : []), ...(ports.remote?.() ? ['github'] : [])],
     share: () => !!ports.remote?.(),
     plan(args, lease, indices) {
+      if (isNumbered(args.format)) {
+        if (!ports.copies) throw new Refusal('CAPABILITY_UNAVAILABLE')
+        return numberedPlan(args.format,lease,ports.copies)
+      }
       if (args.format) return exportPlan(args.format, lease.key, () => formats().includes(args.format!))
       if (args.scope === 'library') {
         const location = ports.library()

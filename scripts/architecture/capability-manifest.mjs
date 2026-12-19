@@ -5,7 +5,7 @@ import ts from 'typescript'
 import { build } from 'esbuild'
 import { fileURLToPath } from 'node:url'
 import { inventory } from './capability-map.mjs'
-import { tools, route, protocol, structureIds, viewOwner, isHeadingWrite, isObjectWrite, nameOwner, imageOwner } from '../../src/agent-bridge/protocol.ts'
+import { tools, route, protocol, numberedFormat, structureIds, viewOwner, isHeadingWrite, isObjectWrite, nameOwner, imageOwner } from '../../src/agent-bridge/protocol.ts'
 
 const read = file => fs.readFileSync(file,'utf8')
 const catalog = JSON.parse(read('src/modules/catalog.json'))
@@ -153,7 +153,10 @@ const formatMethods = new Map([
 ])
 const actions = inventory.map(row => {
   const { id, effect } = row, mod = modules.get(row.moduleId), binding = bindings.get(id)
-  const format = id.match(/^export\.(docx|html|pdf|png)$/)?.[1]
+  const copy = numberedFormat(id)
+  if (copy) ensure(row.moduleId === (copy === 'heading-md' ? 'headings' : 'code-caption') &&
+    routes.get('export.document')?.inputSchema.properties.format.enum.includes(copy),'Missing numbered export contract: ' + id)
+  const format = copy ?? id.match(/^export\.(docx|html|pdf|png)$/)?.[1]
   const incomplete = partial[id]
   const exceptions = id === 'heading.override' || id === 'heading.clear'
   const headingRule = exceptions || ['heading.automatic','heading.visibility','heading.settings'].includes(id)
@@ -180,7 +183,7 @@ const actions = inventory.map(row => {
   const callable = !incomplete && (ledger || captionName || objectWrite || imageWrite || !!route || binding?.effect === 'read' || view || headingWrite || navigationWrite)
   const status = callable ? ['document.selection','code.copy','heading.copy'].includes(id) ? 'UI_ADAPTER' : 'CALLABLE' : 'GAP'
   const imageList = ['image.search','image.locate','image.validate'].includes(id) && row.moduleId === 'image-edit'
-  const tests = id === 'section.locate' ? ['src/agent-bridge/operations.test.ts'] : id === 'diagnostic.panel' ? ['src/modules/diagnostic-actions.test.ts','src/agent-bridge/operations.test.ts'] : id === 'diagnostic.locate' ? ['src/agent-bridge/operations.test.ts'] : captionName ? ['src/heading-numbering/caption-store.test.ts','src/agent-bridge/operations.test.ts'] : objectWrite ? ['src/heading-numbering/object-number-persistence-service.test.ts','src/agent-bridge/operations.test.ts'] : imageList ? ['src/modules/image-list-actions.test.ts','src/agent-bridge/operations.test.ts'] : imageWrite ? ['src/modules/image-actions.test.ts','src/agent-bridge/operations.test.ts'] : ledger || headingWrite ? ['src/heading-numbering/numbering-persistence-service.test.ts','src/agent-bridge/operations.test.ts'] : numbering || methods || formats ? [headingRule || methods || formats ? 'src/modules/heading-rules.test.ts' : 'src/modules/object-rules.test.ts','src/agent-bridge/operations.test.ts'] : settings ? ['src/settings/ui-configuration.test.ts','src/agent-bridge/operations.test.ts'] : binding?.effect === 'buffer-write' ? ['src/agent-bridge/operations.test.ts'] : route?.tests ?? (id === 'document.selection' ? ['src/modules/document-selection.test.ts']
+  const tests = copy ? ['src/agent-bridge/operations.test.ts','src/agent-bridge/export.test.ts'] : id === 'section.locate' ? ['src/agent-bridge/operations.test.ts'] : id === 'diagnostic.panel' ? ['src/modules/diagnostic-actions.test.ts','src/agent-bridge/operations.test.ts'] : id === 'diagnostic.locate' ? ['src/agent-bridge/operations.test.ts'] : captionName ? ['src/heading-numbering/caption-store.test.ts','src/agent-bridge/operations.test.ts'] : objectWrite ? ['src/heading-numbering/object-number-persistence-service.test.ts','src/agent-bridge/operations.test.ts'] : imageList ? ['src/modules/image-list-actions.test.ts','src/agent-bridge/operations.test.ts'] : imageWrite ? ['src/modules/image-actions.test.ts','src/agent-bridge/operations.test.ts'] : ledger || headingWrite ? ['src/heading-numbering/numbering-persistence-service.test.ts','src/agent-bridge/operations.test.ts'] : numbering || methods || formats ? [headingRule || methods || formats ? 'src/modules/heading-rules.test.ts' : 'src/modules/object-rules.test.ts','src/agent-bridge/operations.test.ts'] : settings ? ['src/settings/ui-configuration.test.ts','src/agent-bridge/operations.test.ts'] : binding?.effect === 'buffer-write' ? ['src/agent-bridge/operations.test.ts'] : route?.tests ?? (id === 'document.selection' ? ['src/modules/document-selection.test.ts']
     : view ? ['src/agent-bridge/operations.test.ts','src/document-utilities/content-block-toolbar-controller.test.ts']
     : binding && id.startsWith('module.') ? ['src/core/module-manager.test.ts','src/agent-bridge/session.test.ts']
     : id === 'heading.copy' ? ['src/modules/numbered-copy.test.ts','src/heading-numbering/numbered-selection.test.ts']
@@ -206,6 +209,7 @@ const actions = inventory.map(row => {
     ...((methods || formats) && { service: 'src/modules/heading-formats.ts', fixed: formats ? { formatOffset: 0 } : { operation: 'format' }, methods }),
     ...(diagnosticFix && { service:'src/document-utilities/agent-fix-plan.ts',workflow:id,
       repairActions:['table.caption','code.caption','heading.reconcile'],modes:['selected','allSafe','safeBatch'] }),
+    ...(copy && { service: 'src/agent-bridge/numbered-export.ts', workflow: id }),
     ...(imageList && { service: 'src/modules/image-list-actions.ts' }),
     ...(imageWrite && { service: 'src/modules/image-actions.ts', ...(id === 'image.style' && { workflow: id }) }),
     ...((id === 'section.locate' || navigationWrite) && { service: 'src/modules/navigation-actions.ts' }),

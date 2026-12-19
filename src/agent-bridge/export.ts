@@ -5,7 +5,7 @@ import { pickFolderNative } from '../infrastructure/folder-picker'
 import { withPngDestination } from '../infrastructure/export-destination'
 import { opaque, Refusal } from './document'
 import { identity, readVerified, sha } from './local-target'
-import type { Format } from './protocol'
+import { nativeFormats, type NativeFormat } from './protocol'
 import type { TaskContext, TaskPlan } from './tasks'
 
 type Options = Record<string, unknown>
@@ -15,12 +15,12 @@ interface NativeExporter {
   localSettingBridge: { loadExportOption(options: Options): Options }
 }
 const commands = () => (window as unknown as { ClientCommand?: { export(options: Options): void } }).ClientCommand
-export function availableFormats(installed: (format: Format) => boolean) {
+export function availableFormats(installed: (format: NativeFormat) => boolean) {
   const host = editor as unknown as NativeExporter
-  return (['html','pdf','png','docx'] as Format[]).filter(f => installed(f) && typeof host?.localSettingBridge?.loadExportOption === 'function' &&
+  return nativeFormats.filter(f => installed(f) && typeof host?.localSettingBridge?.loadExportOption === 'function' &&
     (f === 'html' ? host.export?.exportToHTML : f === 'png' ? host.export?.exportToImage : commands()?.export))
 }
-export function validExport(format: Format, data: Buffer) {
+export function validExport(format: NativeFormat, data: Buffer) {
   switch (format) {
     case 'pdf': return data.toString('ascii', 0, 5) === '%PDF-' && data.subarray(-1024).includes('%%EOF')
     case 'docx': return data.length >= 4 && data.readUInt32LE(0) === 0x04034b50 && data.includes('word/document.xml') &&
@@ -31,7 +31,7 @@ export function validExport(format: Format, data: Buffer) {
   }
 }
 let running = false
-async function exportFile(format: Format, file: string, staged: string, ctx: TaskContext) {
+async function exportFile(format: NativeFormat, file: string, staged: string, ctx: TaskContext) {
   const host = editor as unknown as NativeExporter
   const options = { type: format === 'png' ? 'image' : format, allowPerFileSetting: false }
   const directory = path.dirname(file), stamp = identity(directory, true)
@@ -104,7 +104,7 @@ async function exportFile(format: Format, file: string, staged: string, ctx: Tas
     ctx.verified({ result: 'FILE_VERIFIED', ...(ctx.beforeEffect && { relative: path.basename(directory) + '/' + name }), bytes: data.length, sha256: sha(new Uint8Array(data)) })
   }
 }
-export function exportPlan(format: Format, file: string, enabled: () => boolean): TaskPlan {
+export function exportPlan(format: NativeFormat, file: string, enabled: () => boolean): TaskPlan {
   const name = 'InkChapter-' + opaque().slice(0, 12)
   let folder = '', stamp = ''
   const target = () => path.join(folder, name, 'document.' + format)

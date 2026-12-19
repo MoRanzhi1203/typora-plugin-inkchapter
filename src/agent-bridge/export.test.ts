@@ -1,9 +1,11 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { mkdtempSync, realpathSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { afterEach, expect, it, vi } from 'vitest'
 import { editor } from 'typora'
 import { exportPlan } from './export'
+import { Refusal } from './document'
+import { numberedPlan } from './numbered-export'
 import type { TaskContext } from './tasks'
 import { takePngDestination, withPngDestination } from '../infrastructure/export-destination'
 
@@ -23,6 +25,39 @@ async function setup(format: 'html' | 'pdf' | 'png') {
   Object.assign(editor, { export: host, localSettingBridge: { loadExportOption: () => ({}) } })
   return { plan, ctx, host, dir, original, preview, target: preview[1] }
 }
+it.each(['settings','module','changed','taken','input','corrupt','ok'])('rechecks a reviewed Markdown copy: %s', async event => {
+  const dir = mkdtempSync(join(realpathSync(tmpdir()),'ink-number-')); dirs.push(dir)
+  const key = join(dir,'paper.md'), markdown = '## 原稿', copy = '## 1. 原稿'
+  writeFileSync(key,markdown)
+  let revision = '1', available = true, rendered = copy
+  const owner = {}, ports = { exportRevision: () => revision, numbering: () => available ? { owner, render: () => rendered } : undefined }
+  const lease = { key,markdown } as TaskContext['lease']
+  const plan = numberedPlan('heading-md',lease,ports)
+  const ctx = { lease, check: vi.fn(), verified: vi.fn(), effect: vi.fn(() => {
+    if (event === 'corrupt') writeFileSync(plan.preview().lines[1],'unexpected data beyond the size of the intended copy')
+  }), beforeEffect: async () => {
+    if (event === 'input') throw new Refusal('IME_ACTIVE')
+    if (event === 'settings') revision = '2'
+    if (event === 'changed') rendered = '## 2. 原稿'
+    if (event === 'module') available = false
+  } } as unknown as TaskContext
+  expect(plan.preview().canRun).toBe(false)
+  await plan.configure!('directory',1,ctx)
+  const file = plan.preview().lines[1]
+  if (event === 'taken') writeFileSync(file,'existing')
+  if (event === 'ok') {
+    await plan.run(ctx)
+    expect(readFileSync(file,'utf8')).toBe(copy)
+    expect(ctx.verified).toHaveBeenCalledOnce()
+  } else {
+    await expect(plan.run(ctx)).rejects.toThrow(({ settings:'STALE_PLAN', module:'CAPABILITY_UNAVAILABLE',changed:'STALE_PLAN',
+      taken:'TARGET_UNSAFE', input:'IME_ACTIVE', corrupt:'OUTCOME_UNKNOWN' } as Record<string,string>)[event])
+    expect(ctx.verified).not.toHaveBeenCalled()
+    if (event === 'taken') expect(readFileSync(file,'utf8')).toBe('existing')
+    else if (event !== 'corrupt') expect(readdirSync(dir)).toEqual(['paper.md'])
+  }
+  expect(readFileSync(key,'utf8')).toBe(markdown)
+})
 it('never replaces a file introduced during rendering', async () => {
   const { plan, ctx, target, original, host } = await setup('html')
   host.exportToHTML.mockImplementation(() => { writeFileSync(target, 'other'); return '<html></html>' })

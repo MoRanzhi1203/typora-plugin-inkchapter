@@ -258,11 +258,46 @@ describe('session workflows', () => {
   const services = assetServices({ installed: format => format === 'html', library: () => undefined, convert: () => convertImageReferences })
   it('does not use per-operation image or export choices as unattended workflow permission', async () => {
     const { c } = await setup(definition,undefined,{ services, permissions: ['export','resources','migrate'] })
-    for (const step of [convertStep,htmlStep]) {
+    for (const step of [convertStep,htmlStep,{ ...htmlStep,action:'heading.export' },{ ...htmlStep,action:'object.export' }]) {
       const check = c.call('get_workflow',{ ...c.ref, method: 'validate', definition: { schema: 1, steps: [step] } })
       expect(check.error.code).toBe('PERMISSION_DENIED')
     }
     expect(c.write).not.toHaveBeenCalled()
+  })
+  it('exports both numbered Markdown copies with real planners, preserving links and the draft', async () => {
+    const base = realpathSync(tmpdir()), dir = mkdtempSync(join(base,'ink-copies-')), file = join(dir,'paper.md')
+    const text = ['# 文档','## 第一章','','![示例图片](assets/example.png)','','~~~md','## 围栏','~~~','','## 9. 原编号'].join('\r\n')
+    const steps = ['heading','object'].map(id => ({ ...htmlStep,id,action:id + '.export' }))
+    let headings: NumberingPersistenceService, objects: ObjectNumberPersistenceService
+    const services = assetServices({ installed: () => false, library: () => undefined, convert: () => undefined,
+      copies: { exportRevision: () => '1', numbering: kind => kind === 'heading-md'
+        ? { owner: headings, render: md => headings.materializeHeadingCopy(md).nextMarkdown }
+        : { owner: objects, render: md => objects.materializeNumberedMarkdown(md).objectPlan.nextMarkdown } } })
+    const inspect = vi.spyOn(services,'inspect')
+    try {
+      writeFileSync(file,text)
+      const { c,run,result,save } = await setup({ schema:1,steps },c => {
+        c.live.markdown = text
+        headings = attachHeadings(c,c.port.actions!).service
+        objects = attachObjects(c,c.port.actions!).service
+      },{ services,key:file,permissions:['workflowExport'] })
+      expect(run().data.status).toBe('RUNNING')
+      const done = await result()
+      expect(done).toMatchObject({ status:'COMPLETED',artifacts:[{format:'heading-md'},{format:'object-md'}] })
+      expect(run().data).toEqual(done)
+      for (const row of done.artifacts) {
+        const copy = readFileSync(join(dir,row.relative),'utf8')
+        expect(copy).toContain('## 1. 第一章'); expect(copy).toContain('## 9. 原编号')
+        expect(copy).toContain('](assets/example.png)'); expect(copy).toContain('~~~md\r\n## 围栏\r\n~~~')
+        expect(copy.includes('图 1 示例图片')).toBe(row.format === 'object-md')
+        expect(copy).toBe(row.format === 'object-md' ? objects!.materializeNumberedMarkdown(text).objectPlan.nextMarkdown
+          : headings!.materializeHeadingCopy(text).nextMarkdown)
+        expect(row).toMatchObject({ bytes:Buffer.byteLength(copy),sha256:createHash('sha256').update(copy).digest('hex') })
+      }
+      expect(readdirSync(dir)).toHaveLength(3); expect(readFileSync(file,'utf8')).toBe(text)
+      expect(inspect).not.toHaveBeenCalled(); expect(save).not.toHaveBeenCalled(); expect(c.write).not.toHaveBeenCalled()
+      expect(JSON.stringify(done)).not.toContain(dir); expect(JSON.stringify(done)).not.toContain('第一章')
+    } finally { if (dirname(dir) === base && realpathSync(dir) === dir) rmSync(dir,{ recursive:true }) }
   })
   it.each(['run','ime','reclaim','conflict','cancel','unconfirmed'])('converts a real local image and verifies the new HTML file or stops on %s', async event => {
     const base = realpathSync(tmpdir()), dir = mkdtempSync(join(base,'ink-workflow-'))

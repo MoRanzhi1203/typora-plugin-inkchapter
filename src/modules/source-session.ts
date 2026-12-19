@@ -55,6 +55,15 @@ interface SessionHost {
 /** One observer, disk authority and verified buffer writer per renderer, regardless of installed consumers. */
 export class SourceSession {
   constructor(private readonly host: SessionHost) { this.tasks = host.tasks ?? new TaskStatus() }
+  numberedExport(kind: 'heading-md' | 'object-md') {
+    if (this.disposed) return
+    if (kind === 'heading-md') {
+      const owner = this.host.headings?.()
+      return owner && { owner, render: (md: string) => owner.materializeHeadingCopy(md).nextMarkdown }
+    }
+    const owner = this.host.objects?.()
+    return owner && { owner, render: (md: string) => owner.materializeNumberedMarkdown(md).objectPlan.nextMarkdown }
+  }
   private get app() { return this.host.app() }
   private register(fn: () => void) { this.host.register(fn) }
   private stopFences?: () => void

@@ -1,12 +1,12 @@
 /** Shared, closed schemas. No host, SDK or platform imports. */
 export const protocol = '1.4'
-export const connectorVersion = '1.31.0'
+export const connectorVersion = '1.32.0'
 export const frameLimit = 65536
 export const idPattern = /^[a-f0-9]{32}$/
 export type Patch = { start: number; end: number; before: string; after: string }
 export const permissions = {
   dispatch: '接收墨章任务',
-  workflowExport: '工作流连续导出到本稿目录下的新文件夹（可能加载文中图片，不覆盖）',
+  workflowExport: '工作流连续导出到本稿目录（编号副本同目录，排版文件另建子目录，排版可能加载图片，不覆盖）',
   workflowImages: '工作流连续转换本稿目录内图片（内嵌、相对路径、提取至本稿目录，不覆盖）',
   workflowRun: '查看和运行本库工作流（各步骤仍需对应授权）',
   workflowManage: '管理并运行本库工作流（须选连续修改）',
@@ -22,7 +22,17 @@ export const permissions = {
   migrate: '转换和迁移引用', remoteWrite: 'GitHub 新建文件', share: '发布分享清单',
 }
 export type Permission = keyof typeof permissions
-export const formats = ['docx', 'pdf', 'png', 'html'] as const
+export const nativeFormats = ['docx', 'pdf', 'png', 'html'] as const
+export type NativeFormat = typeof nativeFormats[number]
+export const numberedFormats = ['heading-md', 'object-md'] as const
+export type NumberedFormat = typeof numberedFormats[number]
+export const formats = [...nativeFormats, ...numberedFormats] as const
+export function numberedFormat(id: string): NumberedFormat | undefined {
+  return id === 'heading.export' ? 'heading-md' : id === 'object.export' ? 'object-md' : undefined
+}
+export function isNumbered(format: unknown): format is NumberedFormat {
+  return numberedFormats.some(f => f === format)
+}
 export type Format = typeof formats[number]
 export const transfers = ['embed', 'extract', 'relative', 'absolute', 'migrate', 'upload', 'download'] as const
 export type Transfer = typeof transfers[number]

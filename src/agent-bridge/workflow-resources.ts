@@ -2,7 +2,7 @@ import type { Step } from '../core/workflow'
 import type { StepResult } from '../core/workflow-run'
 import type { SourceLease } from '../infrastructure/document-source-transaction'
 import { Refusal, type DocumentGrant, type SourcePort } from './document'
-import type { Format, Transfer } from './protocol'
+import { isNumbered, nativeFormats, numberedFormat, type Format, type Transfer } from './protocol'
 import type { TaskContext } from './tasks'
 
 export type Artifact = { step: string; bytes: number; sha256: string; relative?: string; format?: Format }
@@ -19,10 +19,15 @@ export function resourceAction(host: ResourceHost, step: Step) {
   host.authorize(image ? 'resource.transfer' : 'export.create')
   if (!services || !writer) throw new Refusal('CAPABILITY_UNAVAILABLE')
   const action = image ? step.input.mode as Transfer : undefined
-  const format = image ? undefined : step.action.slice(7) as Format
+  const format = numberedFormat(step.action) ?? nativeFormats.find(f => step.action === 'export.' + f)
   if (image ? !['embed','extract','relative'].includes(action!) || !services.actions().includes(action!) :
-    !['html','pdf','png','docx'].includes(format!) || !services.formats().includes(format!)) throw new Refusal('CAPABILITY_UNAVAILABLE')
+    !format || !services.formats().includes(format)) throw new Refusal('CAPABILITY_UNAVAILABLE')
   return { action, format, services, writer }
+}
+
+function matchesExport(format: Format, relative: string) {
+  if (isNumbered(format)) return /^InkChapter-[a-f0-9]{12}-(heading|object)\.md$/.test(relative) && relative.endsWith('-' + format.slice(0,-3) + '.md')
+  return /^InkChapter-[a-f0-9]{12}\/document(?:-\d{3}\.png|\.(docx|pdf|html|png))$/.test(relative) && relative.endsWith('.' + format)
 }
 
 /** Reuse the reviewed converter and exporters. No client-supplied path, picker or approval callback. */
@@ -38,7 +43,7 @@ export async function runResource(host: ResourceHost, step: Step, ref: { docId: 
     if (writer.baseline(lease) !== baseline) throw new Refusal('SOURCE_DISK_CONFLICT')
   }
   const indices: number[] = []
-  for (const [i,row] of services.inspect(lease).entries()) {
+  if (!isNumbered(format)) for (const [i,row] of services.inspect(lease).entries()) {
     if (row.kind === 'remote' && row.status === 'remote_unchecked') continue
     if (row.status !== 'inline' && row.status !== 'present') throw new Refusal('TARGET_UNSAFE')
     if (action && (action === 'extract') === (row.status === 'inline')) indices.push(i)
@@ -61,7 +66,7 @@ export async function runResource(host: ResourceHost, step: Step, ref: { docId: 
       if (action && output.result === 'UNCHANGED') { unchanged = true; return }
       const { bytes, sha256, relative } = output
       if (output.result !== 'FILE_VERIFIED' || !bytes || !Number.isSafeInteger(bytes) || bytes < 0 || !sha256 || !/^[a-f0-9]{64}$/.test(sha256)) throw new Refusal('OUTCOME_UNKNOWN')
-      if (format && (!relative || !/^InkChapter-[a-f0-9]{12}\/document(?:-\d{3})?\.(?:docx|pdf|html|png)$/.test(relative) || !relative.endsWith('.' + format))) throw new Refusal('OUTCOME_UNKNOWN')
+      if (format && (!relative || !matchesExport(format,relative) || format !== 'png' && files.length !== start)) throw new Refusal('OUTCOME_UNKNOWN')
       files.push({ step: step.id, bytes, sha256, ...(format && { format, relative }) })
       pending = false
     },

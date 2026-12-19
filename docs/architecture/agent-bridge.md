@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.31.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.32.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -175,9 +175,9 @@ plan 绑定本稿版本、定义摘要、模块代次及配置版本，120 秒�
 ]
 ```
 
-workflowImages 限当前文稿的本地图片，embed 内嵌、relative 重写相对路径、extract 提取内嵌图片到稿件目录。不下载远端，缺失、越界、不支持或合格目标超过 24 处时拒绝整步。转换调用原转换器，提交前重新验证图片、文档和输入状态。workflowExport 允许各格式在一个流程内各出现一次，按当前排版在文稿目录下新建随机子目录，不接受客户端路径。原生渲染可能加载文中图片或出现交互提示；切出窗口可能使交接失效。长图每一段分别检查执行状态，核对完成回调和全部分段后才报告 FILE_VERIFIED。
+workflowImages 限当前文稿的本地图片，embed 内嵌、relative 重写相对路径、extract 提取内嵌图片到稿件目录。不下载远端，缺失、越界、不支持或合格目标超过 24 处时拒绝整步。转换调用原转换器，提交前重新验证图片、文档和输入状态。workflowExport 允许各格式在一个流程内各出现一次，四种排版文件在文稿目录下新建随机子目录，不接受客户端路径。原生渲染可能加载文中图片或出现交互提示；切出窗口可能使交接失效。长图每一段分别检查执行状态，核对完成回调和全部分段后才报告 FILE_VERIFIED。
 
-get_workflow_status 的 artifacts 每页至多 32 个文件，按 nextOffset 续页。记录 step、sha256、bytes，导出另有 format 和相对于稿件目录的 relative。新 clientId 和新计划是新任务，会新建导出目录；重复查询原意图只读回执。取消不会删除已生成的文件，未知结果应检查输出目录，禁止盲目重跑。
+get_workflow_status 的 artifacts 每页至多 32 个文件，按 nextOffset 续页。记录 step、sha256、bytes，导出另有 format 和相对于稿件目录的 relative。新 clientId 和新计划是新任务，会新建输出文件或目录；重复查询原意图只读回执。取消不会删除已生成的文件，未知结果应检查输出目录，禁止盲目重跑。
 
 可复用的客户端 Skill 示例：读取能力与当前文稿，检查上述定义和模板差异，按授权创建或选用现有流程；取得计划后核对范围，等待本人交接，执行一次并轮询。报告每一步的状态、未修复项和保存核验结果。遇到过期先重读，遇到未知结果先调查。此说明由外部客户端解释，墨章只接受结构化定义。
 
@@ -307,7 +307,7 @@ apply_modules 在交接期间复查输入法、独占权、源与磁盘一致性
 
 |工具|参数|附加权限及返回|
 |---|---|---|
-|export_document|意图、format：docx / pdf / png / html|export，申请导出审批|
+|export_document|意图、format：docx / pdf / png / html / heading-md / object-md|export，申请导出审批|
 |inspect_resources|引用、可选 offset|resources，行号、引用类型、状态、已核实的本地大小、重复标记和 resourceId；不请求远端|
 |query_gallery|意图、scope：library / github|gallery，审批后仅返回分组、类型、字节数和状态|
 |propose_resource_transfer|意图、action、targets（1–24 个各含 resourceId 的对象）|resources 必需；embed / extract / relative / absolute / migrate 另需 migrate；download 另需 transfer；upload 再加 remoteWrite。返回 PLANNED|
@@ -317,6 +317,8 @@ apply_modules 在交接期间复查输入法、独占权、源与磁盘一致性
 |cancel_task|taskId|取消本连接未完成任务，终态不会重放|
 
 [资源任务](../../src/agent-bridge/tasks.ts)每连接同时一个，保留最近 16 条；相同意图键与参数返回原记录，参数冲突或记录淘汰后拒绝复用。资源 ID 绑定本连接和稿件版本。预案或审批有效 180 秒，PREPARING 核对目录或仓库，返回 AWAITING_APPROVAL 后需另行确认；RUNNING 自批准起最多 300 秒，取消进入 CANCELLING，等待已发出的操作结束。拒绝、取消、过期、失败分别为 REJECTED、CANCELLED、EXPIRED、FAILED。SUCCEEDED 需回读，done/total 为阶段进度，outputs 列出已核验结果，saveRequested 恒为 false。PARTIAL 表示已核验部分结果；UNCERTAIN / OUTCOME_UNKNOWN 表示可能已有副作用。两者都应先核对目标，不自动重试或清理。断开即撤权，不提供跨连接幂等保证。
+
+[编号副本](../../src/agent-bridge/numbered-export.ts)：heading-md 只补标题，object-md 先处理标题再补图表、代码及公式；复用独立模式的保留策略，不改原稿，不读取或复制图片。工作流动作 heading.export / object.export 使用 schemaVersion 1 和与 export.pdf 相同的 input，须有 workflowExport。默认在原稿目录独占新建 InkChapter-〈12 位随机十六进制〉-heading.md 或 -object.md；单次审批也可另选本地目录，相对链接原样保留。源稿和副本均限 524288 个 UTF-16 码元。执行前核对模块、设置和重新生成的全文，UTF-8 字节回读一致才返回 FILE_VERIFIED、文件名、长度与 SHA-256。
 
 [导出](../../src/agent-bridge/export.ts)复用宿主和墨章现有渲染器。新建独立目录，PNG 目的地绑定本次选项，Word/PDF 在确认前展示随机临时路径，等待原生成功回调并核验格式后独占创建成品。缺少回调时最多等 90 秒，不能推断用户已取消。转换只处理已核准引用；复制后验证内容，正文仍经同一写入适配器。不得把文档授权当作任意文件授权。
 

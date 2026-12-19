@@ -4526,6 +4526,10 @@ export default class extends Plugin<InkChapterSettings> {
       }),
       services: assetServices({
         installed: () => true, convert: () => convertImageReferences,
+        copies: {
+          numbering: kind => this.source.numberedExport(kind),
+          exportRevision: () => this.actions.generation + ':' + pluginSettings.configurationRevision,
+        },
         library: () => {
           const cfg = this.imageSettingsForEditor().globalLibrary
           return cfg.mode !== 'off' && cfg.root && this.imageAssetService

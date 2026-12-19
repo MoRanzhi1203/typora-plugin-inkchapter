@@ -20,6 +20,11 @@ export const activate: PackageFeature = ({ home, app, actions, modules, configur
     }),
     services: assetServices({
       installed: format => !!scope.get(format === 'html' ? 'export.web' : 'export.' + format),
+      copies: {
+        numbering: kind => modules.state(kind === 'heading-md' ? 'headings' : 'code-caption').state === 'ENABLED'
+          ? requireSource(scope).session.numberedExport(kind) : undefined,
+        exportRevision: () => actions.generation + ':' + configuration.configurationRevision,
+      },
       convert: () => scope.get('image.convert'),
       library: () => scope.get<AssetPorts['library']>('library.list')?.(),
     }),

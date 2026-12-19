@@ -35,6 +35,7 @@ const supported: Record<string,StepPolicy> = {
   'template.apply': policy('config.write','settings'), 'diagnostic.fix': policy('document.write','write'),
   'document.save': policy('document.save','save'),
   'image.convert': policy('resource.transfer','resource'),
+  'heading.export': output, 'object.export': output,
   'export.html': output, 'export.docx': output, 'export.pdf': output, 'export.png': output,
 }
 const invalid = (): never => { throw new CapabilityError('INVALID_REQUEST') }
@@ -67,7 +68,7 @@ function inputFor(action: string, input: unknown) {
   if (action.endsWith('.rules')) return portableRule(input) && !(action === 'formula.rules' && record(input) && 'position' in input)
   if (action === 'image.convert') return closed(input,['mode','selection']) && input.selection === 'allLocal' &&
     (input.mode === 'embed' || input.mode === 'relative' || input.mode === 'extract')
-  if (action.startsWith('export.')) return closed(input,['target','overwrite']) && input.target === 'document-directory' && input.overwrite === false
+  if (action.startsWith('export.') || action === 'heading.export' || action === 'object.export') return closed(input,['target','overwrite']) && input.target === 'document-directory' && input.overwrite === false
   if (action === 'code.copy') return closed(input,['index']) && Number.isSafeInteger(input.index) && Number(input.index) >= 0 && Number(input.index) <= 10000
   if (action === 'code.fold.set' || action === 'code.fold.block') return closed(input,['folded']) && typeof input.folded === 'boolean'
   if (action === 'template.apply') return closed(input,['name','revision']) && slug(input.name) &&
