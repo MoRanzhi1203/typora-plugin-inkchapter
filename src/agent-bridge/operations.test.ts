@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import { commitSource } from '../infrastructure/document-source-transaction'
 import type { DocumentDiagnosticsSnapshot } from '../document-utilities/diagnostics-types'
+import { analyzeInternalBlankLineGaps, internalBlankGapIdentity } from '../document-utilities/document-diagnostic-internal-blank-lines-v1'
+import { buildFigureSourceOccurrences, computeDocumentDiagnostics } from '../document-utilities/document-diagnostics'
+import { parseImageSourceOccurrences } from '../document-utilities/document-resource-scanner'
 import { planAgentFixes } from '../document-utilities/agent-fix-plan'
 import { Refusal, opaque } from './document'
 import type { SourcePort } from './document'
@@ -120,6 +123,99 @@ describe('exact edits and authority', () => {
     c.approve(revision)
     expect(c.write).not.toHaveBeenCalled()
     expect(c.live.markdown).toBe(source)
+  })
+  it('selects individual same-code diagnostics, refuses duplicates and never silently drops an unsupported selection', () => {
+    const c = client()
+    c.live.markdown = 'A\n\n\n\nB\n\n\n\nC'
+    const r = c.call('get_active_document').data, ref = { docId: r.id, version: r.version }
+    const rows = analyzeInternalBlankLineGaps(c.live.markdown).map(gap => ({
+      id: 'private-' + gap.firstBlankLine, documentKey: c.live.key, targetIdentity: internalBlankGapIdentity(gap),
+      severity: 'warning', category: 'document', code: 'EXCESSIVE_INTERNAL_BLANK_LINES',
+      location: { kind: 'source-range', startLine: gap.nextBlockStartLine, startColumn: 0, rawText: 'private' },
+      metadata: { ...gap, passMaxBlankLines: 1 } }))
+    const snap = { documentKey: c.live.key, structuralVerified: true, revision: 2,
+      diagnostics: [...rows,{ ...rows[0], id: 'private-extra', code: 'UNSUPPORTED' }] } as unknown as DocumentDiagnosticsSnapshot
+    c.port.checked = () => snap; c.port.checking = () => true; c.port.planner = () => planAgentFixes
+    const items = c.call('get_diagnostics', ref).data.items
+    expect(JSON.stringify(items)).not.toContain('private')
+    const ids = items.map((row: { diagnosticId: string }) => ({ diagnosticId: row.diagnosticId }))
+    expect(c.call('get_diagnostics', { ...ref, severity: 'warning' }).data.items).toEqual(items)
+    const propose = (...indices: number[]) => c.call('propose_diagnostic_fixes', { ...ref, diagnostics: indices.map(i => ids[i]) })
+    expect(propose(0,0).error.code).toBe('INVALID_REQUEST')
+    expect(propose(1,2).error.code).toBe('CAPABILITY_UNAVAILABLE')
+    expect(c.call('propose_diagnostic_fixes',{ ...ref, diagnostics: [{ diagnosticId: opaque() }] }).error.code).toBe('INVALID_REQUEST')
+    const both = propose(1,0)
+    expect(both).toMatchObject({ ok: true, data: { selectedChanges: 2 } })
+    c.call('cancel_operation',{ proposalId: both.data.proposalId })
+    const chosen = propose(1).data
+    expect(chosen.selectedChanges).toBe(1)
+    c.call('request_apply',{ proposalId: chosen.proposalId })
+    c.approve()
+    expect(c.live.markdown).toBe('A\n\n\n\nB\n\nC')
+    expect(c.write).toHaveBeenCalledTimes(1)
+  })
+  it('binds paged references to a grant and rotates them on recheck even when the markdown stays identical', () => {
+    const a = client(), b = client()
+    let snap = { documentKey: a.live.key, structuralVerified: true, revision: 1,
+      diagnostics: Array.from({ length: 101 }, (_, i) => ({ id: 'row-' + i, documentKey: a.live.key,
+        code: 'DOCUMENT_TERMINAL_NEWLINE_MISSING', severity: 'warning', location: { startLine: i } })) } as unknown as DocumentDiagnosticsSnapshot
+    for (const c of [a,b]) {
+      c.port.checked = () => snap; c.port.checking = () => true; c.port.planner = () => planAgentFixes
+    }
+    const page = a.call('get_diagnostics', a.ref).data
+    expect(page).toMatchObject({ total: 101, nextOffset: 100 })
+    const last = a.call('get_diagnostics', { ...a.ref, offset: page.nextOffset }).data
+    expect(last).toMatchObject({ items: [{ startLine: 100 }], nextOffset: null })
+    const diagnostics = [{ diagnosticId: last.items[0].diagnosticId }]
+    expect(b.call('get_diagnostics', { ...b.ref, offset: 100 }).data.items[0].diagnosticId).not.toBe(diagnostics[0].diagnosticId)
+    expect(b.call('propose_diagnostic_fixes', { ...b.ref, diagnostics }).error.code).toBe('INVALID_REQUEST')
+    expect(a.call('propose_diagnostic_fixes', { ...a.ref, diagnostics, code: 'LIST_EMPTY_ITEM' }).error.code).toBe('INVALID_REQUEST')
+    snap = { ...snap, revision: 2 }
+    expect(a.call('propose_diagnostic_fixes', { ...a.ref, diagnostics }).error.code).toBe('STALE_DIAGNOSTICS')
+    const ref = { ...a.ref, version: a.call('get_active_document').data.version }
+    expect(a.call('get_diagnostics', { ...ref, offset: 100 }).data.items[0].diagnosticId).not.toBe(diagnostics[0].diagnosticId)
+    expect(a.call('propose_diagnostic_fixes', { ...ref, diagnostics }).error.code).toBe('INVALID_REQUEST')
+    expect(a.write).not.toHaveBeenCalled()
+    expect(b.write).not.toHaveBeenCalled()
+  })
+  it('keeps explicit removals and parameterized names out of automatic repair', () => {
+    const c = client(), documentKey = c.live.key
+    const markdown = c.live.markdown = 'Intro\n\n![](blue.png)\n\n![]()\n\nLast'
+    const figureSourceOccurrences = buildFigureSourceOccurrences({ scanned: parseImageSourceOccurrences(markdown),
+      documentKey, resolveCanonicalDestination: d => d, isLocalFileMissing: () => false })
+    const snap = { ...computeDocumentDiagnostics({ documentKey, markdown, elevateHeadingIssues: false, vaultRoot: null,
+      headings: [], figures: [], tables: [], codes: [], formulas: [], links: [], figureSourceOccurrences,
+      canonicalDuplicateIdentities: [], captionDuplicateNames: [] }), documentKey, sourceRevision: 1, generatedAt: 1, structuralVerified: true, revision: 1 }
+    c.port.checked = () => snap; c.port.checking = () => true; c.port.planner = () => planAgentFixes
+    const ref = { ...c.ref, version: c.call('get_active_document').data.version }
+    const items = c.call('get_diagnostics', ref).data.items
+    const find = (code: string) => items.find((d: { code: string }) => d.code === code)
+    const empty = find('FIGURE_EMPTY_SOURCE'), missing = find('FIGURE_MISSING_NAME')
+    expect(empty?.repair).toBe('EXPLICIT_ONLY')
+    expect(missing?.repair).toBe('USER_INPUT_REQUIRED')
+    const automatic = c.call('propose_diagnostic_fixes', { ...ref, mode: 'allSafe' }).data
+    const op = { proposalId: automatic.proposalId }
+    expect(c.call('preview_edits', op).data.changes).toMatchObject([{ start: markdown.length, after: '\n' }])
+    c.call('cancel_operation', op)
+    const propose = (...diagnostics: object[]) => c.call('propose_diagnostic_fixes', { ...ref, diagnostics })
+    expect(propose({ diagnosticId: empty.diagnosticId }).error.code).toBe('INVALID_REQUEST')
+    expect(propose({ diagnosticId: missing.diagnosticId }).error.code).toBe('NEEDS_PARAMETER')
+    const selected = propose({ diagnosticId: empty.diagnosticId, intent: 'explicit' }, { diagnosticId: missing.diagnosticId, name: 'Blue' })
+    expect(selected.data?.selectedChanges).toBe(2)
+    c.call('request_apply', { proposalId: selected.data.proposalId })
+    c.approve()
+    expect(c.live.markdown).toBe('Intro\n\n![Blue](blue.png)\n\nLast')
+  })
+  it('refuses an oversized automatic batch without pretending that a prefix is complete', () => {
+    const c = client()
+    const snap = { documentKey: c.live.key, structuralVerified: true, revision: 1,
+      diagnostics: Array.from({ length: 25 }, (_, i) => ({ id: String(i), documentKey: c.live.key,
+        code: 'LIST_EMPTY_ITEM' })) } as unknown as DocumentDiagnosticsSnapshot
+    c.port.checked = () => snap; c.port.checking = () => true; c.port.planner = () => planAgentFixes
+    for (const params of [{}, { code: 'LIST_EMPTY_ITEM' }, { mode: 'allSafe' }]) {
+      expect(c.call('propose_diagnostic_fixes', { ...c.ref, ...params }).error.code).toBe('LIMIT_EXCEEDED')
+    }
+    expect(c.write).not.toHaveBeenCalled()
   })
   it('uses the existing repair planner and refuses a changed diagnostic snapshot', () => {
     const c = client()

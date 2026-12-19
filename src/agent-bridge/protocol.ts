@@ -17,7 +17,8 @@ export type Transfer = typeof transfers[number]
 export type Args = { docId?: string; version?: string; offset?: number; sectionId?: string; severity?: string
   capabilityId?: string; schemaVersion?: number; generation?: number; input?: Record<string, unknown>
   workerId?: string; assignmentId?: string; outcome?: 'completed' | 'failed' | 'blocked' | 'cancelled'; result?: string
-  proposalId?: string; changes?: Patch[]; summary?: string; code?: string
+  proposalId?: string; changes?: Patch[]; summary?: string; code?: string; mode?: 'allSafe'
+  diagnostics?: { diagnosticId: string; intent?: 'explicit'; name?: string }[]
   format?: Format; taskId?: string; clientId?: string; action?: Transfer; scope?: 'library' | 'github'; targets?: { resourceId: string }[] }
 interface Field { type: string; pattern?: string; minimum?: number; maximum?: number; enum?: string[]; maxLength?: number
   additionalProperties?: boolean; minItems?: number; maxItems?: number; items?: Shape }
@@ -39,7 +40,10 @@ export const edits = {
     type: 'array', minItems: 1, maxItems: 24, items: schema({ start: offset, end: offset, before: text, after: text }),
   } }, [...required, 'changes']),
   inkchapter_preview_edits: operation,
-  inkchapter_propose_diagnostic_fixes: schema({ ...ref, ...assigned, code: { type: 'string', pattern: '^[A-Z0-9_]{1,100}$' } }, required),
+  inkchapter_propose_diagnostic_fixes: schema({ ...ref, ...assigned, code: { type: 'string', pattern: '^[A-Z0-9_]{1,100}$' },
+    mode: { type: 'string', enum: ['allSafe'] },
+    diagnostics: { type: 'array', minItems: 1, maxItems: 24, items: schema({ diagnosticId: id,
+      intent: { type: 'string', enum: ['explicit'] }, name: { type: 'string', maxLength: 200 } }, ['diagnosticId']) } }, required),
   inkchapter_request_apply: operation,
   inkchapter_get_operation_status: operation,
   inkchapter_cancel_operation: operation,
@@ -154,7 +158,7 @@ export function valid(name: unknown, args: unknown): args is Args {
   return typeof name === 'string' && tools.includes(name as Tool) && matches(definitions[name as Tool], args)
 }
 export const messages = {
-  STALE_PLAN: '能力目录已变化，请重新获取', VERSION_INCOMPATIBLE: '能力接口版本不匹配',
+  NEEDS_PARAMETER: '请补充必要参数', STALE_PLAN: '能力目录已变化，请重新获取', VERSION_INCOMPATIBLE: '能力接口版本不匹配',
   TARGET_UNSAFE: '目标不在允许范围或已存在', RESOURCE_CHANGED: '资源或目标已变化，请重新核对',
   TASK_FAILED: '任务未完成，请在墨章核对结果', OUTCOME_UNKNOWN: '操作已发出，结果未核实，请勿重试',
   ACCESS_UNVERIFIED: '无法确认访问范围或可见性', TASK_BUSY: '请先结束当前任务',

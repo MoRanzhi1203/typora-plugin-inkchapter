@@ -23,9 +23,9 @@ IPC 是逐行 UTF-8 JSON，Broker 在宿主侧添加独立的连接标识。请�
 |read_document|引用、可选 offset|正文；零基 UTF-16 分片，不切断代理对|
 |get_outline|引用、可选 offset|正文及检查；按条分页，parentId 表示层级，line 从 1 起，start 从 0 起|
 |read_section|引用、sectionId、可选 offset|正文及检查；先读取大纲，范围到下一同级或上级标题前，offset 相对章节起点|
-|get_diagnostics|引用、可选 severity 和 offset|正文及检查、检测模块；error / warning / info，按过滤后条目分页，仅代码、类别和严重程度|
+|get_diagnostics|引用、可选 severity 和 offset|正文及检查、检测模块；error / warning / info，按过滤后条目分页。verified 附 diagnosticId、repair 和可用时的零基 startLine；degraded 仅含代码、类别和严重程度|
 |propose_edits|引用、changes、可选 summary|允许提案；返回 proposalId、状态、候选 SHA-256、过期时间|
-|propose_diagnostic_fixes|引用、可选 code|允许提案及可用修复规划器；只从同版本 verified 诊断生成安全计划|
+|propose_diagnostic_fixes|引用、可选 code 和 mode，或 diagnostics|允许提案及可用修复规划器；只从同版本 verified 诊断生成预案|
 |preview_edits|proposalId|原稿检查状态、已选补丁、行号、章节和候选哈希|
 |request_apply|proposalId|请求本地审批；AWAITING_APPROVAL 表示尚未写入|
 |get_operation_status|proposalId|查询本连接的提案、终态、失败原因、缓冲区和保存状态|
@@ -83,7 +83,9 @@ IPC 是逐行 UTF-8 JSON，Broker 在宿主侧添加独立的连接标识。请�
 
 正文修改工具要求单独的「允许提案」配对。Broker 仅接受宿主标准流上的占用请求，对规范路径摘要和物理文件标识摘要各持有一个 Windows 会话内命名对象，连接结束时释放。明确授权的唯一连接可提交待审候选；同文件另一窗口仍可只读。外部程序不受此占用机制约束。
 
-[补丁校验](../../src/agent-bridge/patches.ts)使用 UTF-16 半开区间。changes 为 1–24 个按位置严格递增、不重叠的 {start,end,before,after}，两段文字各不超过 2400 单元，summary 至多 160 单元，并须符合整个 IPC 帧预算。拒绝拆开代理对或 CRLF、错原文、空操作、整稿替换及受保护区域。正文在原稿与候选两侧都检查，提案文档上限 512 Ki UTF-16 单元。诊断另走[原生修复规划器](../../src/document-utilities/agent-fix-plan.ts)，按计划分组；空行、末尾换行、空列表项及标题冗余加粗仅在规则认可时开放，不获得编号接管或围栏例外。
+[补丁校验](../../src/agent-bridge/patches.ts)使用 UTF-16 半开区间。changes 为 1–24 个按位置严格递增、不重叠的 {start,end,before,after}，两段文字各不超过 2400 单元，summary 至多 160 单元，并须符合整个 IPC 帧预算。拒绝拆开代理对或 CRLF、错原文、空操作、整稿替换及受保护区域。正文在原稿与候选两侧都检查，提案文档上限 512 Ki UTF-16 单元。诊断另走[原生修复规划器](../../src/document-utilities/agent-fix-plan.ts)，按计划分组；省略 mode 和 diagnostics 沿用空行、末尾换行、空列表项及标题冗余加粗规则。mode=allSafe 使用检查面板同一个 V2 自动规划器及冲突排序；code 可过滤同类。skippedDiagnostics 计入该范围内规划被拒或重叠的项，不代表提交后的复查结果。候选超过 24 项、补丁超过 24 个或补丁 JSON 超过 12000 字节返回 LIMIT_EXCEEDED，不截取前缀。
+
+精确选择传 diagnostics 数组（1–24 项，每项含 diagnosticId，不与 code 或 mode 混用）。引用只对本授权、版本及同一份检测快照有效；重新检测后重新获取文档版本和诊断。重复、跨会话、过期、含无法修复项或补丁冲突的选择整体拒绝。repair 说明规划类别，不授予权限：AUTO_SAFE 可以直接选择；EXPLICIT_ONLY 还需逐项给 intent=explicit；FIGURE_MISSING_NAME 需提供 name（非空单行，至多 200 个 UTF-16 单元），缺失返回 NEEDS_PARAMETER。元数据、归属台账、代码围栏等尚无对应事务时返回 UNAVAILABLE，不进入普通补丁。应用后须重新检测以确认剩余问题。
 
 [操作状态机](../../src/agent-bridge/operations.ts)每个连接同时保留一个待审候选和最多 32 条操作记录，终态释放修改内容。两分钟从创建时计算，勾选与轮询不续期。PREVIEW_READY → AWAITING_APPROVAL → 本地选择并重算 → APPROVED → APPLYING → BUFFER_VERIFIED。只响应本地可信点击；审批绑定当前会话、窗口、文档、版本、选择代次与候选哈希，不能作为 MCP 参数传递。原提案重复申请只返回现有状态。拒绝、过期、取消、版本失效和回读异常均为终态。
 

@@ -8,9 +8,9 @@ import type { DocumentDiagnosticsSnapshot } from '../document-utilities/diagnost
 type Phase = 'PREVIEW_READY' | 'AWAITING_APPROVAL' | 'APPROVED' | 'APPLYING' | 'BUFFER_VERIFIED' |
   'REJECTED' | 'EXPIRED' | 'CANCELLED' | 'STALE' | 'READBACK_FAILED' | 'FAILED'
 type Context = { docId: string; version: string; baseline: string; groups: Patch[][]; selected: boolean[]
-  snapshot: DocumentDiagnosticsSnapshot | null; diagnostic: boolean; code?: string }
+  snapshot: DocumentDiagnosticsSnapshot | null; diagnostic: boolean; code?: string; diagnostics?: Args['diagnostics']; mode?: Args['mode'] }
 type Operation = { proposalId: string; version: string; summary: string; expiresAt: number; status: Phase; reason?: Code
-  hash: string; count: number; context?: Context; approval?: string; revision: string }
+  hash: string; count: number; skipped?: number; context?: Context; approval?: string; revision: string }
 const flatten = (groups: Patch[][], selected: boolean[]) => groups.filter((_, i) => selected[i]).flat().sort((a, b) => a.start - b.start)
 const errorCode = (error: unknown): Code => error instanceof Refusal ? error.code : 'INTERNAL_ERROR'
 
@@ -41,16 +41,19 @@ export class Operations {
   }
   private receipt(op: Operation) {
     return { proposalId: op.proposalId, sourceVersion: op.version, status: op.status, reason: op.reason,
-      candidateHash: op.hash, selectedChanges: op.count, expiresAt: op.expiresAt,
+      candidateHash: op.hash, selectedChanges: op.count, ...(op.skipped !== undefined && { skippedDiagnostics: op.skipped }), expiresAt: op.expiresAt,
       bufferVerified: op.status === 'BUFFER_VERIFIED', disk: 'DISK_UNCONFIRMED', saveRequested: false }
   }
-  private plan(markdown: string, snapshot: DocumentDiagnosticsSnapshot | null, code?: string) {
+  private plan(markdown: string, snapshot: DocumentDiagnosticsSnapshot | null, { code, diagnostics, mode }: Args) {
     const planner = this.port.planner?.()
     if (!planner || !this.port.checking()) throw new Refusal('CAPABILITY_UNAVAILABLE')
     if (!snapshot || snapshot.structuralVerified !== true) throw new Refusal('STALE_DIAGNOSTICS')
-    const groups = planner(markdown, snapshot, code)
-    if (!groups.length) throw new Refusal('CAPABILITY_UNAVAILABLE')
-    return groups
+    if ((code || mode) && diagnostics) throw new Refusal('INVALID_REQUEST')
+    const selection = diagnostics && this.grant.selectedDiagnostics(snapshot,diagnostics)
+    const result = planner(markdown, snapshot, code, selection, mode === 'allSafe')
+    if ('error' in result) throw new Refusal(result.error!)
+    if (selection && result.groups.length !== selection.length) throw new Refusal('CAPABILITY_UNAVAILABLE')
+    return result
   }
   private validate(op: Operation, disk = true) {
     const ctx = op.context
@@ -58,7 +61,7 @@ export class Operations {
     const lease = this.grant.snapshot(ctx), markdown = lease.markdown
     if (ctx.diagnostic) {
       if (this.port.checked(markdown) !== ctx.snapshot ||
-        JSON.stringify(this.plan(markdown, ctx.snapshot, ctx.code)) !== JSON.stringify(ctx.groups)) throw new Refusal('STALE_DIAGNOSTICS')
+        JSON.stringify(this.plan(markdown, ctx.snapshot, ctx).groups) !== JSON.stringify(ctx.groups)) throw new Refusal('STALE_DIAGNOSTICS')
     }
     if (disk && this.port.writer!.baseline(lease) !== ctx.baseline) throw new Refusal('SOURCE_DISK_CONFLICT')
     return lease
@@ -84,14 +87,15 @@ export class Operations {
       const baseline = this.port.writer!.baseline(lease)
       const diagnostic = tool === 'inkchapter_propose_diagnostic_fixes'
       const snapshot = this.port.checked(lease.markdown)
-      const groups = diagnostic ? this.plan(lease.markdown, snapshot, args.code) : args.changes!.map(p => [p])
+      const plan = diagnostic ? this.plan(lease.markdown, snapshot, args) : undefined
+      const groups = plan?.groups ?? args.changes!.map(p => [p])
       const selected = groups.map(() => true)
       const changes = diagnostic ? flatten(groups, selected) : args.changes!
       const { hash } = candidate(lease.markdown, changes, diagnostic, this.port.captions?.())
       this.grant.snapshot(args)
-      const ctx = { docId: args.docId!, version: args.version!, baseline, groups, selected, snapshot, diagnostic, code: args.code }
+      const ctx = { docId: args.docId!, version: args.version!, baseline, groups, selected, snapshot, diagnostic, code: args.code, diagnostics: args.diagnostics, mode: args.mode }
       const op: Operation = { proposalId: opaque(), version: ctx.version, summary: diagnostic ? '墨章诊断修复' : args.summary ?? '正文修改',
-        expiresAt: this.now() + 120000, status: 'PREVIEW_READY', hash, count: changes.length, context: ctx, revision: opaque() }
+        expiresAt: this.now() + 120000, status: 'PREVIEW_READY', hash, count: changes.length, skipped: plan?.skipped, context: ctx, revision: opaque() }
       this.active = op
       this.history.set(op.proposalId, op)
       if (this.history.size > 32) this.history.delete(this.history.keys().next().value!)

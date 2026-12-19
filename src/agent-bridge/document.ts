@@ -43,16 +43,21 @@ export function fragment(source: string, start: number, budget = 60000) {
   if (splitPair(source, end)) end--
   return { markdown: source.slice(start, end), offset: start, nextOffset: end < source.length ? end : null, truncated: end < source.length }
 }
-function page<T>(items: T[], start: number) {
+function page<T>(items: readonly T[], start: number): { items: T[]; nextOffset: number | null }
+function page<T,R>(items: readonly T[], start: number, project: (item: T) => R): { items: R[]; nextOffset: number | null }
+function page<T,R>(items: readonly T[], start: number, project?: (item: T) => R) {
   if (start > items.length) return fail('INVALID_REQUEST')
+  const result: (T | R)[] = []
   let size = 0, end = start
   while (end < items.length && end - start < 100) {
-    size += Buffer.byteLength(JSON.stringify(JSON.stringify(items[end]))) + 1
+    const row = project ? project(items[end]) : items[end]
+    size += Buffer.byteLength(JSON.stringify(JSON.stringify(row))) + 1
     if (size > 59000) break
+    result.push(row)
     end++
   }
   if (end === start && start < items.length) return fail('LIMIT_EXCEEDED')
-  return { items: items.slice(start, end), nextOffset: end < items.length ? end : null }
+  return { items: result, nextOffset: end < items.length ? end : null }
 }
 export function outline(source: string) {
   // Bound synchronous work in the renderer. Text paging remains available above this limit.
@@ -95,6 +100,8 @@ export class DocumentGrant {
   private version = opaque()
   private nodes?: ReturnType<typeof outline>
   private diagnostics?: DocumentDiagnosticsSnapshot
+  private readonly diagnosticIds = new Map<string,DocumentDiagnosticsSnapshot['diagnostics'][number]>()
+  private readonly diagnosticRefs = new WeakMap<DocumentDiagnosticsSnapshot['diagnostics'][number],string>()
   constructor(private port: SourcePort, private lease: SourceLease, readonly hostInstanceId: string, readonly inspect: boolean, readonly propose = false,
     readonly permissions: readonly Permission[] = [], readonly inboxOnly = false) {}
   snapshot(args: Args) {
@@ -103,6 +110,17 @@ export class DocumentGrant {
     if (this.lease.revision !== live.revision || this.lease.markdown !== live.markdown || this.version !== args.version) return fail('STALE_SOURCE')
     if (this.diagnostics && this.port.checked(live.markdown) !== this.diagnostics) return fail('STALE_DIAGNOSTICS')
     return live
+  }
+  selectedDiagnostics(snapshot: DocumentDiagnosticsSnapshot, refs: NonNullable<Args['diagnostics']>) {
+    if (!this.inspect || snapshot !== this.diagnostics || !snapshot.structuralVerified) return fail('STALE_DIAGNOSTICS')
+    const selected = new Map(refs.map(ref => [this.diagnosticIds.get(ref.diagnosticId), ref]))
+    if (selected.has(undefined) || selected.size !== refs.length) return fail('INVALID_REQUEST')
+    const rows = snapshot.diagnostics.filter(d => selected.has(d))
+    if (rows.length !== refs.length) return fail('STALE_DIAGNOSTICS')
+    return rows.map(row => {
+      const { intent, name } = selected.get(row)!
+      return { row, intent, name }
+    })
   }
   get name() { return display(this.lease) }
   current(live = this.port.read()) {
@@ -148,6 +166,7 @@ export class DocumentGrant {
         this.lease = live
         this.version = opaque()
         this.nodes = this.diagnostics = undefined
+        this.diagnosticIds.clear()
       }
       const checked = this.inspect && this.port.checked(live.markdown)
       return { id: this.docId, displayName: display(live), hostInstanceId: this.hostInstanceId, version: this.version,
@@ -175,10 +194,20 @@ export class DocumentGrant {
     if (after.markdown !== markdown || after.revision !== live.revision) return fail('STALE_SOURCE')
     if (!snap || (this.diagnostics && snap !== this.diagnostics)) return fail('STALE_DIAGNOSTICS')
     this.diagnostics = snap
-    const items = snap.diagnostics.filter(d => !args.severity || d.severity === args.severity).map(d => ({
-      severity: d.severity, code: /^[A-Z0-9_]{1,100}$/.test(d.code) ? d.code : 'DOCUMENT_CHECK',
-      category: d.category,
-    }))
-    return { version, status: snap.structuralVerified === true ? 'verified' : 'degraded', total: items.length, ...page(items, start) }
+    const items = args.severity ? snap.diagnostics.filter(d => d.severity === args.severity) : snap.diagnostics
+    const planner = this.port.planner?.()
+    const batch = page(items, start, d => {
+      const item = { severity: d.severity, code: /^[A-Z0-9_]{1,100}$/.test(d.code) ? d.code : 'DOCUMENT_CHECK', category: d.category }
+      if (snap.structuralVerified !== true) return item
+      let diagnosticId = this.diagnosticRefs.get(d)
+      if (!diagnosticId || !this.diagnosticIds.has(diagnosticId)) {
+        diagnosticId = opaque()
+        this.diagnosticRefs.set(d,diagnosticId)
+        this.diagnosticIds.set(diagnosticId,d)
+      }
+      const line = d.location && 'startLine' in d.location ? d.location.startLine : undefined
+      return { ...item, diagnosticId, repair: planner?.describe(item.code) ?? 'UNAVAILABLE', ...(typeof line === 'number' && Number.isSafeInteger(line) && line >= 0 && { startLine: line }) }
+    })
+    return { version, status: snap.structuralVerified === true ? 'verified' : 'degraded', total: items.length, ...batch }
   }
 }
