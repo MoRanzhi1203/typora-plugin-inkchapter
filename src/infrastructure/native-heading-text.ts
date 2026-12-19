@@ -1,3 +1,8 @@
+/** A code example or hidden template is not part of the document outline. */
+export function isBodyHeading(el: Element): boolean {
+  return !el.closest('pre, code, .md-codeblock') && !el.closest('[hidden], template')
+}
+
 /** Typora exposes source delimiters and both TeX and MathML in heading.textContent.
  * Its outline may use TeX or the rendered MathJax text. Read only host-owned markup;
  * never strip punctuation from plain headings or rewrite the editable subtree. */

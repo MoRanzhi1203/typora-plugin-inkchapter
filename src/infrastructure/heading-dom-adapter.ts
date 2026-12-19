@@ -1,3 +1,4 @@
+import { isBodyHeading } from './native-heading-text'
 import type {
   HeadingDescriptor,
   HeadingLevel,
@@ -682,8 +683,6 @@ export class HeadingDomAdapter {
   }
 
   private isInsideExcluded(el: HTMLElement): boolean {
-    if (el.closest('pre, code, .md-codeblock')) return true
-    if (el.closest('[hidden], template')) return true
-    return false
+    return !isBodyHeading(el)
   }
 }

@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.25.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.26.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -269,7 +269,9 @@ apply_modules 在交接期间复查输入法、独占权、源与磁盘一致性
 
 ## 章节与目录预案
 
-[导航动作](../../src/modules/navigation-actions.ts)使用 invoke_action。本地选择允许提案后才能发现和调用，返回顶层 PREVIEW_READY、proposalId、候选哈希和 result 中的 summary、patches。模块只计算计划，无法取得编辑器写入回调。章节标识由同一连接、同一版本的 get_outline 提供。没有导航模块、授权、有效快照或可信输入状态时不能创建预案。传入额外 Markdown、补丁、路径或批准标志均无效。活动派发任务不能调用这些独立动作。
+[导航动作](../../src/modules/navigation-actions.ts)使用 invoke_action。section.locate 是视图动作，需 viewControl、连续修改及当前交接，输入为 get_outline 中的 sectionId，ownerEpoch 在顶层。按完整标题序列、层级和宿主源码文字核对目标，滚动后核对原节点与视口。成功返回 VIEW_VERIFIED 和 line、level、visible。未展开或无法对齐时拒绝，引用不能跨连接或版本使用。
+
+以下结构预案本地选择允许提案后才能发现和调用，返回顶层 PREVIEW_READY、proposalId、候选哈希和 result 中的 summary、patches。模块只计算计划，无法取得编辑器写入回调。章节标识由同一连接、同一版本的 get_outline 提供。没有导航模块、授权、有效快照或可信输入状态时不能创建预案。传入额外 Markdown、补丁、路径或批准标志均无效。活动派发任务不能调用这些独立动作。
 
 - section.move：sectionId、anchorId、position（before 或 after）。同一父级、同一层级，带子树移动，保留分隔符及末尾换行。
 - section.split：sectionId、line（全文一基）、title（1–160 个 UTF-16 单元的单行纯文本）。只在所属正文普通段落前插入同级标题。

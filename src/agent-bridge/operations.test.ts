@@ -459,6 +459,40 @@ it('keeps configuration read independent, scopes changes to one approved handoff
   }
 })
 
+it('locates the issued duplicate section, never a lookalike in a fence or a replaced DOM',async () => {
+  const { JSDOM } = require('jsdom')
+  const dom = new JSDOM('<main><div id="write"><h1>Root</h1><h2>Same</h2><pre><h2>Same</h2></pre><h2>Same</h2></div></main>')
+  const doc: Document = dom.window.document, main = doc.querySelector('main')!, headings = doc.querySelectorAll('h2')
+  try {
+    for (const [k,v] of Object.entries({ document:doc,Element:dom.window.Element,innerHeight:500,innerWidth:800 })) vi.stubGlobal(k,v)
+    const rect = { top:10,bottom:80,left:10,right:100,width:90,height:70 } as DOMRect
+    main.getBoundingClientRect = () => rect
+    for (const h of headings) {
+      h.scrollIntoView = vi.fn(); h.getClientRects = () => [rect] as unknown as DOMRectList; h.getBoundingClientRect = () => rect
+    }
+    const actions = new CapabilityRegistry(), c = client('operate',{ actions },false,true)
+    actions.bind({ id:'navigation',version:'1',required:{} },navigationActions(() => true),new AbortController().signal)
+    c.live.markdown = '# Root\n\n## Same\n\n~~~\n## Same\n~~~\n\n## Same'
+    const ref = { ...c.ref,version:c.call('get_active_document').data.version }
+    const { items } = c.call('get_outline',ref).data
+    expect(items).toHaveLength(3)
+    const run = (sectionId:string) => c.call('invoke_action',{ ...ref,ownerEpoch:c.call('get_edit_state').data.ownerEpoch,
+      generation:actions.generation,schemaVersion:1,capabilityId:'section.locate',input:{ sectionId } })
+    expect(await c.sessions.handoff(c.id)).toBe(true)
+    expect(run(items[2].sectionId).data).toMatchObject({ status:'VIEW_VERIFIED',result:{ visible:true,line:9,level:2 } })
+    expect(headings[2].scrollIntoView).toHaveBeenCalledTimes(1)
+    expect(headings[0].scrollIntoView).not.toHaveBeenCalled(); expect(headings[1].scrollIntoView).not.toHaveBeenCalled()
+    expect(run(opaque()).error.code).toBe('INVALID_REQUEST')
+    expect(await c.sessions.handoff(c.id)).toBe(true)
+    headings[2].scrollIntoView = () => headings[2].replaceWith(headings[2].cloneNode(true))
+    expect(run(items[2].sectionId).error.code).toBe('READBACK_FAILED')
+    expect(await c.sessions.handoff(c.id)).toBe(true)
+    headings[0].textContent = 'changed'
+    expect(run(items[0].sectionId).error.code).toBe('CAPABILITY_UNAVAILABLE')
+    expect(c.write).not.toHaveBeenCalled()
+  } finally { vi.unstubAllGlobals(); dom.window.close() }
+})
+
 it('requires an active view grant and current ownership before changing the check panel',async () => {
   const actions = new CapabilityRegistry(), apply = vi.fn((next: Parameters<Parameters<typeof diagnosticPanel>[1]>[0]) => ({ ...next,total:0,rendered:0 }))
   actions.bind({ id:'check',version:'1',required:{} },[diagnosticPanel(() => true,apply)],new AbortController().signal)

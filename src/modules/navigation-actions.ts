@@ -1,5 +1,6 @@
 import { CapabilityError, type ActionSource, type Binding, type Input } from '../core/capability-registry'
 import { object, type Shape } from '../core/contract-schema'
+import { isBodyHeading, nativeHeadingText } from '../infrastructure/native-heading-text'
 import { parseMarkdownHeadings } from '../infrastructure/markdown-headings'
 import { sourceBlocks } from '../infrastructure/markdown-source-blocks'
 import { planTocPatch } from '../navigation/insert-toc'
@@ -82,6 +83,41 @@ function sectionPatch(kind: string, input: Input, { markdown, sections }: Action
   return verify(at(lo), at(hi), right.slice(0,right.length-b.length) + a + left.slice(0,left.length-a.length) + b)
 }
 
+/** Use the position in the complete issued outline, never a text-first lookup. */
+function sectionLocation(ready: () => boolean): Binding {
+  return { contract:{ id:'section.locate',title:'定位章节',description:'使用当前大纲的 sectionId 定位标题并复核视口，不移动光标或展开折叠。',
+      schemaVersion:1,target:'document',permissions:['view.control'],effect:'view',editOwnership:'document-exclusive',
+      inputSchema:object({ sectionId:handle }), outputSchema:object({ line:offset,level:{ type:'integer',minimum:1,maximum:6 },visible:{ type:'boolean' } }),
+      idempotency:'none',preview:false,rollback:'none' },ready,
+    execute(input,source) {
+      if (!source) return invalid()
+      const sections = source.sections, index = sections.findIndex(h => h.sectionId === input.sectionId)
+      if (index < 0) return invalid()
+      if (sections.length > 10000) throw new CapabilityError('LIMIT_EXCEEDED')
+      const root = document.getElementById('write'), viewport = root?.parentElement
+      if (!root || !viewport) throw new CapabilityError('CAPABILITY_UNAVAILABLE')
+      const clean = (text: string) => text.trim().replace(/\s+/g,' ')
+      const resolve = () => {
+        if (!ready() || root !== document.getElementById('write') || root.parentElement !== viewport) return
+        const live = Array.from(root.querySelectorAll<HTMLHeadingElement>('h1,h2,h3,h4,h5,h6')).filter(isBodyHeading)
+        if (live.length !== sections.length || live.some((element,i) => {
+          const level = Number(element.tagName[1])
+          const text = nativeHeadingText(element,'source')
+          return !element.isConnected || level !== sections[i].level || text == null || clean(text) !== clean(sections[i].title)
+        })) return
+        return live[index]
+      }
+      const target = resolve()
+      if (!target || !target.getClientRects().length || !target.getBoundingClientRect().height) throw new CapabilityError('CAPABILITY_UNAVAILABLE')
+      target.scrollIntoView({ block:'center',behavior:'instant' })
+      const rect = target.getBoundingClientRect(), area = viewport.getBoundingClientRect()
+      if (resolve() !== target || rect.width <= 0 || rect.height <= 0 || rect.bottom <= Math.max(area.top,0) ||
+          rect.top >= Math.min(area.bottom,innerHeight) || rect.right <= Math.max(area.left,0) || rect.left >= Math.min(area.right,innerWidth))
+        throw new CapabilityError('READBACK_FAILED')
+      return { line:sections[index].line,level:sections[index].level,visible:true }
+    } }
+}
+
 export function navigationActions(ready: () => boolean): Binding[] {
   function action(id: string, title: string, description: string, inputSchema: Shape): Binding {
     return { contract: { id, title, description, inputSchema, outputSchema, schemaVersion: 1, target: 'document',
@@ -94,6 +130,7 @@ export function navigationActions(ready: () => boolean): Binding[] {
       } }
   }
   return [
+    sectionLocation(ready),
     action('section.move','移动章节','把章节及子树移动到同父同级 anchorId 前或后，生成待审预案。',
       object({ sectionId: handle, anchorId: handle, position: { type: 'string', maxLength: 6, enum: ['before','after'] } })),
     action('section.split','拆分章节','在指定正文段落的第一行前插入同级纯文本标题。line 从全文第 1 行计。',
