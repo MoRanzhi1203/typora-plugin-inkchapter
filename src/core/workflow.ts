@@ -1,0 +1,76 @@
+import { createHash } from 'crypto'
+import { record } from './contract-schema'
+import { CapabilityError } from './capability-registry'
+
+export type Step = {
+  id: string; action: string; schemaVersion: number; input: Record<string,unknown>
+  from?: string; when?: { step: string; count: 'zero' | 'positive' }
+  repeat?: number; parallel?: string; onFailure?: 'stop' | 'continue'
+}
+export type Workflow = { schema: 1; steps: Step[] }
+export type StepPolicy = { permission: string; effect: 'read' | 'view' | 'settings' | 'write' | 'save'; target: 'document' | 'settings' }
+const policy = (permission: string, effect: StepPolicy['effect'] = 'read'): StepPolicy =>
+  ({ permission, effect, target: effect === 'settings' ? 'settings' : 'document' })
+const read = policy('document.inspect')
+const supported: Record<string,StepPolicy> = {
+  'document.read': policy('document.read'), 'heading.outline': read, 'diagnostic.list': read,
+  'heading.facts': read, 'heading.conflicts': read, 'object.conflicts': read, 'formula.facts': read,
+  'figure.facts': read, 'table.facts': read, 'code.facts': read, 'code.fold.state': read, 'code.copy': read,
+  'code.fold.block': policy('view.control','view'), 'code.fold.set': policy('view.control','view'),
+  'template.apply': policy('config.write','settings'), 'diagnostic.fix': policy('document.write','write'),
+  'document.save': policy('document.save','save'),
+}
+const invalid = (): never => { throw new CapabilityError('INVALID_REQUEST') }
+const slug = (id: unknown): id is string => typeof id === 'string' && /^[a-z][a-z0-9-]{0,39}$/.test(id)
+const closed = (data: unknown, required: string[], optional: string[] = []): data is Record<string,unknown> =>
+  record(data) && required.every(k => Object.hasOwn(data,k)) && Object.keys(data).every(k => required.includes(k) || optional.includes(k))
+export function stepPolicy(action: string) {
+  if (Object.hasOwn(supported,action)) return supported[action]
+  if (/^ext-[a-z][a-z0-9-]{0,39}\.(check|fix)$/.test(action)) return action.endsWith('.fix') ? policy('document.write','write') : read
+  return invalid()
+}
+function inputFor(action: string, input: unknown) {
+  if (action === 'code.copy') return closed(input,['index']) && Number.isSafeInteger(input.index) && Number(input.index) >= 0 && Number(input.index) <= 10000
+  if (action === 'code.fold.set' || action === 'code.fold.block') return closed(input,['folded']) && typeof input.folded === 'boolean'
+  if (action === 'template.apply') return closed(input,['name','revision']) && slug(input.name) &&
+    typeof input.revision === 'string' && /^[0-9a-f]{64}$/.test(input.revision)
+  if (action === 'diagnostic.fix') return closed(input,['mode']) && input.mode === 'allSafe'
+  return closed(input,[])
+}
+/** No embedded text, prompts, file names, expressions, tokens or arbitrary action payloads. */
+export function workflow(value: unknown): Workflow {
+  if (!closed(value,['schema','steps']) || value.schema !== 1 || !Array.isArray(value.steps) || !value.steps.length || value.steps.length > 24) return invalid()
+  const steps: Step[] = [], previous = new Map<string,Step>(), groups = new Set<string>()
+  let total = 0, width = 0
+  for (const s of value.steps) {
+    if (!closed(s,['id','action','schemaVersion','input'],['from','when','repeat','parallel','onFailure']) || !slug(s.id) || previous.has(s.id) ||
+        typeof s.action !== 'string' || s.action.length > 64 || !inputFor(s.action,s.input)) return invalid()
+    const { effect } = stepPolicy(s.action)
+    const version = s.action === 'code.copy' || s.action === 'code.fold.block' ? 2 : 1
+    if (s.schemaVersion !== version) throw new CapabilityError('VERSION_INCOMPATIBLE')
+    if ('repeat' in s && (effect !== 'read' || !Number.isSafeInteger(s.repeat) || Number(s.repeat) < 1 || Number(s.repeat) > 8)) return invalid()
+    total += Number(s.repeat ?? 1)
+    if (total > 48) throw new CapabilityError('LIMIT_EXCEEDED')
+    if ('onFailure' in s && s.onFailure !== 'stop' && !(s.onFailure === 'continue' && effect === 'read')) return invalid()
+    if ('parallel' in s) {
+      if (!slug(s.parallel) || effect !== 'read' || s.repeat !== undefined) return invalid()
+      if (steps.at(-1)?.parallel !== s.parallel) {
+        if (groups.has(s.parallel)) return invalid()
+        groups.add(s.parallel); width = 0
+      }
+      if (++width > 4) return invalid()
+    }
+    if ('when' in s) {
+      const c = s.when
+      if (!closed(c,['step','count']) || !slug(c.step) || !previous.has(c.step) ||
+          c.count !== 'positive' && c.count !== 'zero' || s.parallel && previous.get(c.step)?.parallel === s.parallel) return invalid()
+    }
+    const needed = s.action === 'code.fold.block' ? 'code.copy' : s.action.startsWith('ext-') && s.action.endsWith('.fix') ? s.action.slice(0,-3) + 'check' : undefined
+    if (needed ? !slug(s.from) || previous.get(s.from)?.action !== needed : 'from' in s) return invalid()
+    const step = JSON.parse(JSON.stringify(s)) as Step
+    previous.set(step.id,step)
+    steps.push(step)
+  }
+  return { schema: 1, steps }
+}
+export const workflowRevision = (recipe: Workflow) => createHash('sha256').update(JSON.stringify(recipe)).digest('hex')

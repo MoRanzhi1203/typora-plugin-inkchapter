@@ -1,5 +1,7 @@
 import { capabilities, display, DocumentGrant, opaque, Refusal, sameDocument } from './document'
 import type { SourcePort } from './document'
+import { Workflows } from './workflows'
+import { WorkflowLibrary } from '../settings/workflow-library'
 import { SettingTemplates } from '../settings/setting-templates'
 import { ConfigurationError, type UiConfiguration } from '../settings/ui-configuration'
 import { LocalGrant } from './authority'
@@ -26,6 +28,7 @@ export interface Transport {
 import type { SaveReceipt } from './save'
 type Saved = SaveReceipt & { clientId: string; docId: string; version: string }
 interface Peer {
+  workflows?: Workflows
   configuration?: UiConfiguration
   modulePlan?: { manager: ModuleManager; plan: ReturnType<ModuleManager['plan']>; id: string; version: string;
     grant: string; expires: number }
@@ -122,16 +125,18 @@ export class Sessions {
     finally { if (this.watching === epoch) this.watching = undefined }
     if (!clear && this.editing.status(owner).ownerEpoch === epoch) this.editing.release(true)
   }
-  private configure(peer: Peer, args: Args, write: boolean, template = false) {
+  private configure(peer: Peer, args: Args, write: boolean, section: 'settings' | 'template' | 'workflow' = 'settings') {
     const { grant, authority, configuration } = peer
-    if (!configuration || !grant?.permissions.includes('configRead') || peer.inbox?.receipt) throw new Refusal('PERMISSION_DENIED')
+    const library = section === 'workflow'
+    const scope = library ? 'workflow.manage' : 'config.write'
+    if (!configuration || !grant?.permissions.includes(library ? 'workflowManage' : 'configRead') || peer.inbox?.receipt) throw new Refusal('PERMISSION_DENIED')
     const lease = grant.snapshot(args)
-    const templates = template ? new SettingTemplates(configuration) : undefined
+    const templates = section === 'template' ? new SettingTemplates(configuration) : undefined
     if (!write) {
       try { return templates ? templates.read(args.method!,args.name) : configuration.inspect() }
       catch (error) { throw new Refusal(error instanceof ConfigurationError ? error.code : 'TASK_FAILED') }
     }
-    if (!authority?.permits(this.subject(peer),'config.write',this.now())) throw new Refusal('PERMISSION_DENIED')
+    if (!authority?.permits(this.subject(peer),scope,this.now())) throw new Refusal('PERMISSION_DENIED')
     if (this.saving || [...this.peers.values()].some(p => p.tasks?.busy || p.operations?.reviewing || p.inbox?.receipt)) throw new Refusal('TASK_BUSY')
     if (args.operation === 'batch' ? !args.settings || !exact(args.settings,['changes']) : args.settings !== undefined) throw new Refusal('INVALID_REQUEST')
     const target = this.target(peer)
@@ -139,11 +144,12 @@ export class Sessions {
       return this.editing.transact(args.ownerEpoch!,target,current => {
         const baseline = this.source.writer!.baseline(lease)
         const check = () => {
-          if (!current() || !authority.permits(this.subject(peer),'config.write',this.now())) throw new Refusal('EDIT_OWNERSHIP_REQUIRED')
+          if (!current() || !authority.permits(this.subject(peer),scope,this.now())) throw new Refusal('EDIT_OWNERSHIP_REQUIRED')
           grant.snapshot(args)
           if (this.source.writer!.baseline(lease) !== baseline) throw new Refusal('SOURCE_DISK_CONFLICT')
         }
-        const result = templates ? templates.write(args.method!,args.name!,args.configVersion!,args.definition,check)
+        const result = library ? new WorkflowLibrary(configuration).write(args.method!,args.name!,args.configVersion!,args.definition,check)
+          : templates ? templates.write(args.method!,args.name!,args.configVersion!,args.definition,check)
           : configuration.apply(args.configVersion!,args.settings?.changes,args.operation === 'undo',check)
         if (result.status !== 'UNCHANGED') for (const other of this.peers.values()) {
           other.modulePlan = undefined
@@ -153,7 +159,7 @@ export class Sessions {
       },() => ({ target: this.target(peer), expected: lease.markdown }))
     } catch (error) {
       if (error instanceof Refusal) throw error
-      throw new Refusal(error instanceof ConfigurationError ? error.code : 'TASK_FAILED')
+      throw new Refusal(error instanceof ConfigurationError || error instanceof CapabilityError ? error.code : 'TASK_FAILED')
     }
   }
   private view(peer: Peer, args: Args) {
@@ -316,6 +322,7 @@ export class Sessions {
     const peer = this.peers.get(id)
     if (peer) {
       peer.authority?.revoke()
+      peer.workflows?.stop()
       this.peers.delete(id)
       if (this.editing.holder === peer.session) this.editing.release(true)
       this.previews.delete(id)
@@ -419,7 +426,10 @@ export class Sessions {
         const configWrite = permissions.includes('configWrite')
         if (configWrite && !continuous) throw new Refusal('PERMISSION_DENIED')
         if (configWrite && !permissions.includes('configRead')) permissions = [...permissions,'configRead']
-        if (permissions.includes('configRead')) {
+        const editFlows = permissions.includes('workflowManage')
+        if (editFlows && !continuous) throw new Refusal('PERMISSION_DENIED')
+        if (editFlows && !permissions.includes('workflowRun')) permissions = [...permissions,'workflowRun']
+        if (permissions.includes('configRead') || permissions.includes('workflowRun')) {
           p.configuration = this.source.configuration?.()
           if (!p.configuration) throw new Refusal('CAPABILITY_UNAVAILABLE')
         }
@@ -429,8 +439,9 @@ export class Sessions {
         if (permissions.includes('moduleManage') && (!manage || !this.source.modules || !this.source.writer?.clean)) throw new Refusal('PERMISSION_DENIED')
         if (manage && !permissions.includes('moduleInspect')) permissions = [...permissions,'moduleInspect']
         p.grant = new DocumentGrant(this.source, lease, this.host, choice === 'inspect' || propose, propose, permissions, choice === 'inbox', continuous, canSave)
-        if (continuous) p.authority = new LocalGrant(this.subject(p),manage || configWrite ? 'manage' : 'operate','preAuthorized',
+        if (continuous) p.authority = new LocalGrant(this.subject(p),manage || configWrite || editFlows ? 'manage' : 'operate','preAuthorized',
           ['document.read','document.inspect','document.write',...(canSave ? ['document.save' as const] : []),
+            ...(editFlows ? ['workflow.manage'] as const : []), ...(permissions.includes('workflowRun') ? ['workflow.run'] as const : []),
             ...(configWrite ? ['config.read','config.write'] as const : []),
             ...(view ? ['view.control'] as const : []), ...(manage ? ['module.inspect','module.enable','module.disable'] as const : [])],this.now() + 15 * 60000)
         if (permissions.includes('dispatch')) p.inbox = new Inbox(p.grant, p.session, p.client.name, this.now,
@@ -448,6 +459,30 @@ export class Sessions {
           record)
         if (p.grant.propose) p.operations = new Operations(this.source, p.grant, this.now,
           record, () => this.io.update())
+        if (permissions.includes('workflowRun') && p.configuration) p.workflows = new Workflows({
+          grant: p.grant, config: p.configuration, operations: p.operations, source: this.source, now: this.now,
+          check: epoch => {
+            if (this.peers.get(id) !== p || p.expires <= this.now() || p.inbox?.receipt ||
+                p.authority && !p.authority.permits(this.subject(p),'workflow.run',this.now())) throw new Refusal('PERMISSION_DENIED')
+            if (epoch && this.editing.status(p.session).ownerEpoch !== epoch) throw new Refusal('EDIT_OWNERSHIP_REQUIRED')
+            if (p.tasks?.busy || p.operations?.reviewing || this.saving) throw new Refusal('TASK_BUSY')
+          },
+          clear: async () => {
+            const epoch = this.editing.status(p.session).ownerEpoch
+            if (!epoch) return false
+            let clear = false
+            try { clear = await this.source.inputClear?.() === true } catch { /* native status unknown */ }
+            if (!clear && this.editing.status(p.session).ownerEpoch === epoch) this.editing.release(true)
+            return clear
+          },
+          view: args => this.view(p,args), template: args => {
+            const result = this.configure(p,args,true,'template')
+            if (!('status' in result) || typeof result.status !== 'string') throw new Refusal('READBACK_FAILED')
+            return { status: result.status, configVersion: result.configVersion }
+          },
+          save: (args,query) => this.save(p,args,query), execute: args => this.execute(id,p,args),
+          record: (action,code) => this.record(p,'workflow:' + action,code),
+        })
         p.expires = this.now() + 15 * 60000
         p.token = opaque() + opaque()
         this.record(p, choice, 'OK')
@@ -512,8 +547,13 @@ export class Sessions {
       if (this.editing.busy && (tool === 'inkchapter_request_apply' || service === 'tasks' && !value.args.taskId &&
           tool !== 'inkchapter_inspect_resources')) throw new Refusal('TASK_BUSY')
       if (tool === 'inkchapter_get_edit_state' && this.editing.holder === p.session) this.editing.check(this.target(p))
-      const data = controlsView(tool,value.args) ? this.view(p,value.args)
-        : tool === 'inkchapter_get_template' || tool === 'inkchapter_change_template' ? this.configure(p,value.args,tool === 'inkchapter_change_template',true)
+      if (p.workflows?.busy && !['inkchapter_get_workflow_status','inkchapter_cancel_workflow','inkchapter_run_workflow',
+        'inkchapter_get_edit_state','inkchapter_get_capabilities'].includes(tool)) throw new Refusal('TASK_BUSY')
+      if (tool.includes('_workflow') && (!p.workflows || p.inbox?.receipt)) throw new Refusal('PERMISSION_DENIED')
+      const data = tool === 'inkchapter_change_workflow' ? this.configure(p,value.args,true,'workflow')
+        : tool.includes('_workflow') ? p.workflows!.call(tool,value.args)
+        : controlsView(tool,value.args) ? this.view(p,value.args)
+        : tool === 'inkchapter_get_template' || tool === 'inkchapter_change_template' ? this.configure(p,value.args,tool === 'inkchapter_change_template','template')
         : tool === 'inkchapter_get_settings' || tool === 'inkchapter_change_settings' ? this.configure(p,value.args,tool === 'inkchapter_change_settings')
         : tool === 'inkchapter_plan_modules' || tool === 'inkchapter_apply_modules' ? this.modules(id,p,value.args,tool === 'inkchapter_apply_modules')
         : tool === 'inkchapter_get_edit_state' ? { ...this.editing.status(p.session), policy: p.authority?.policy ?? 'perOperation' }

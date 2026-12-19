@@ -42,6 +42,8 @@ export class InkChapterPluginSettings extends PluginSettings<InkChapterSettings>
   commitUi(next: Partial<InkChapterUiSettings>, check: () => void) {
     this.commitSection('ui',next as InkChapterUiSettings,check)
   }
+  storedWorkflows(): unknown { return Object.hasOwn(this._data,'workflows') ? this._data.workflows : undefined }
+  commitWorkflows(next: unknown, check: () => void) { this.commitSection('workflows',next,check) }
   storedTemplates(): unknown { return Object.hasOwn(this._data,'uiTemplates') ? this._data.uiTemplates : undefined }
   commitTemplates(next: unknown, check: () => void) { this.commitSection('uiTemplates',next,check) }
   private snapshot() { return JSON.stringify({ version: this.version, settings: this._data }) }
@@ -50,7 +52,7 @@ export class InkChapterPluginSettings extends PluginSettings<InkChapterSettings>
   commitModules(changes: Record<string,boolean>, activate: () => void) {
     this.commitSection('moduleEnabled',{ ...this.get('moduleEnabled'), ...changes },activate)
   }
-  private commitSection<K extends 'moduleEnabled' | 'ui' | 'uiTemplates'>(key: K, next: InkChapterSettings[K], activate: () => void) {
+  private commitSection<K extends 'moduleEnabled' | 'ui' | 'uiTemplates' | 'workflows'>(key: K, next: InkChapterSettings[K], activate: () => void) {
     const current = () => !this.closed && this.filename === 'data/ranzhi.inkchapter' && !this.publishing &&
       this.host.config === this.repository && this.repository.configDir === this.destination.configDir &&
       !pending.get(this.repository)?.has(this.key)

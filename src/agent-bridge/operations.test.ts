@@ -22,7 +22,7 @@ import { Sessions } from './session'
 const source = '# Draft\r\n\r\nFirst note.\r\n\r\nSecond note.\r\n'
 const replace = (before: string, after: string, input = source) => ({ start: input.indexOf(before), end: input.indexOf(before) + before.length, before, after })
 const changes = [replace('First', 'One'), replace('Second', 'Two')]
-function client(scope: 'save' | 'operate' | 'propose' | 'inspect' | 'read' = 'propose', modules?: Pick<SourcePort,'actions'|'modules'|'configuration'>, manage = false, view = false, settings?: 'configRead' | 'configWrite') {
+function client(scope: 'save' | 'operate' | 'propose' | 'inspect' | 'read' = 'propose', modules?: Pick<SourcePort,'actions'|'modules'|'configuration'>, manage = false, view = false, settings?: 'configRead' | 'configWrite' | 'workflowRun' | 'workflowManage') {
   const id = opaque(), window = opaque()
   let seq = 0, now = 100, disk = 'base', error = false, delayed = false, done = (_ok: boolean) => {}
   const live = { key: 'fixture/a.md', renderer: window, generation: 1, revision: 3, editor: {}, markdown: source }
@@ -66,6 +66,130 @@ function client(scope: 'save' | 'operate' | 'propose' | 'inspect' | 'read' = 'pr
     expire() { now += 120000 }, conflict() { disk = 'external' }, corrupt() { error = true },
     delay() { delayed = true }, release() { done(true) } }
 }
+
+describe('session workflows', () => {
+  const definition = { schema: 1, steps: [
+    { id: 'scan', action: 'ext-terms.check', input: {}, schemaVersion: 1 },
+    { id: 'fix', action: 'ext-terms.fix', input: {}, schemaVersion: 1, from: 'scan', when: { step: 'scan', count: 'positive' } },
+    { id: 'save', action: 'document.save', input: {}, schemaVersion: 1 },
+  ] }
+  async function setup(recipe = definition as { schema: number; steps: object[] }, prepare?: (c: ReturnType<typeof client>) => void) {
+    let data: unknown
+    const store = { configurationRevision: 0, storedUi: () => ({}), commitUi: vi.fn(), storedWorkflows: () => data,
+      commitWorkflows(next: unknown, check: () => void) { check(); data = next; this.configurationRevision++ } }
+    const configuration = () => new UiConfiguration({ store, enabled: () => true, generation: () => 1,
+      tocKey: () => 'doc', checkKey: () => 'doc', refresh: vi.fn() })
+    const actions = new CapabilityRegistry(), ctrl = new AbortController()
+    const c = client('save',{ configuration, actions },false,false,'workflowManage')
+    const spec = { api: 1, kind: 'terms', id: 'ext-terms', name: 'Terms', version: '1.0.0', configVersion: 2,
+      rules: [{ from: 'First', to: 'One', boundary: 'word' }] }
+    const a = ruleActions(spec,() => true,() => c.live.markdown,() => ({}))
+    actions.bind({ ...spec, required: {} },[a.check,a.fix],ctrl.signal)
+    let disk = source
+    c.port.writer!.clean = lease => lease.markdown === disk
+    const save = c.port.writer!.save = vi.fn(async lease => {
+      disk = lease.markdown
+      return { status: 'DISK_VERIFIED' as const, bytes: Buffer.byteLength(disk) }
+    })
+    prepare?.(c)
+    Object.assign(c.ref,{ version: c.call('get_active_document').data.version })
+    const state = c.call('get_workflow',{ ...c.ref, method: 'list' }).data
+    expect(c.call('get_settings',c.ref).error.code).toBe('PERMISSION_DENIED')
+    expect(await c.sessions.handoff(c.id)).toBe(true)
+    const ownerEpoch = c.call('get_edit_state').data.ownerEpoch
+    const create = { ...c.ref, ownerEpoch, name: 'paper', definition: recipe, method: 'create', configVersion: state.configVersion }
+    expect(c.call('change_workflow',create).data.status).toBe('WORKFLOWS_VERIFIED')
+    const plan = (ref = c.ref) => c.call('get_workflow',{ ...ref, name: 'paper', method: 'plan' }).data
+    const args = { ...c.ref, ownerEpoch, planId: plan().planId, clientId: opaque() }
+    const run = (input = args) => c.call('run_workflow',input)
+    const result = async (clientId = args.clientId) => {
+      const check = () => c.call('get_workflow_status',{ clientId }).data
+      await vi.waitFor(() => expect(['RUNNING','CANCELLING']).not.toContain(check().status),{ interval: 10 })
+      return check()
+    }
+    return { c, ctrl, configuration, actions, save, plan, args, run, result }
+  }
+  it.each([false,true])('reads through all pages and preserves the commit when rechecking fails: %s', async fail => {
+    const steps = ['document.read','diagnostic.list','diagnostic.fix','document.save'].map((action,i) => ({
+      id: 's' + i, action, schemaVersion: 1, input: i === 2 ? { mode: 'allSafe' } : {},
+    }))
+    let refreshed = 0
+    const text = '建模📎'.repeat(15000)
+    const { c, run, result, save } = await setup({ schema: 1, steps },c => {
+      c.live.markdown = text
+      let snap: DocumentDiagnosticsSnapshot | null = null
+      c.port.checking = () => true; c.port.planner = () => planAgentFixes
+      c.port.checked = (markdown,refresh) => {
+        if (refresh) {
+          refreshed++
+          if (fail && refreshed > 1) return null
+          const documentKey = c.live.key
+          const codes = Array<string>(101).fill('FIGURE_MISSING_NAME')
+          if (!markdown.endsWith('\n')) codes.push('DOCUMENT_TERMINAL_NEWLINE_MISSING')
+          snap = { documentKey, structuralVerified: true, revision: refreshed,
+            diagnostics: codes.map((code,i) => ({ id: String(i), documentKey, code })) } as unknown as DocumentDiagnosticsSnapshot
+        }
+        return snap
+      }
+    })
+    expect(run().data.status).toBe('RUNNING')
+    const done = await result()
+    expect(done.steps[0].count).toBe(text.length)
+    expect(done.steps[1].count).toBe(102)
+    expect(refreshed).toBe(2)
+    expect(c.write).toHaveBeenCalledTimes(1)
+    expect(c.live.markdown).toBe(text + '\n')
+    expect(done.steps[2]).toMatchObject({ status: 'BUFFER_VERIFIED', completed: 1 })
+    if (fail) {
+      expect(done).toMatchObject({ status: 'PARTIAL', reason: 'STALE_DIAGNOSTICS' })
+      expect(save).not.toHaveBeenCalled()
+    } else {
+      expect(done.status).toBe('COMPLETED')
+      expect(done.steps[2]).toMatchObject({ remaining: 101, issues: [{ code: 'FIGURE_MISSING_NAME', count: 101 }] })
+      expect(save).toHaveBeenCalledTimes(1)
+    }
+  })
+  it('pins the approved version, changes the buffer once, verifies disk, deduplicates and skips a clean rerun', async () => {
+    const { c, args, run, save, result, plan } = await setup()
+    expect(run().data.status).toBe('RUNNING')
+    expect(run().data.status).toBe('RUNNING')
+    const done = await result()
+    expect(done).toMatchObject({ status: 'COMPLETED', steps: [{ count: 1 },{ status: 'BUFFER_VERIFIED' },{ status: 'DISK_VERIFIED' }] })
+    expect(run().data).toEqual(done)
+    expect(c.live.markdown).toBe(source.replace('First','One'))
+    expect(save).toHaveBeenCalledTimes(1)
+    const ref = { ...c.ref, version: done.version }
+    const retry = { ...args, ...ref, planId: plan(ref).planId, clientId: opaque() }
+    expect(run(retry).data.status).toBe('RUNNING')
+    const next = await result(retry.clientId)
+    expect(next.steps[1].status).toBe('SKIPPED')
+    expect(next.steps[2].status).toBe('DISK_UNCHANGED')
+    expect(save).toHaveBeenCalledTimes(1)
+    expect(c.write).toHaveBeenCalledTimes(1)
+  })
+  it.each(['cancel','input','reclaim','disable','stale'] as const)('stops before any write after %s', async event => {
+    const { c, ctrl, args, run, save, result } = await setup()
+    if (event === 'input') c.port.inputClear = async () => false
+    expect(run().data.status).toBe('RUNNING')
+    if (event === 'cancel') c.call('cancel_workflow',{ clientId: args.clientId })
+    if (event === 'reclaim') c.sessions.reclaim()
+    if (event === 'disable') ctrl.abort()
+    if (event === 'stale') c.live.revision++
+    const done = await result()
+    if (event === 'cancel') expect(done.status).toBe('CANCELLED')
+    else expect(done.reason).toBe(({ input: 'IME_ACTIVE', reclaim: 'EDIT_OWNERSHIP_REQUIRED', disable: 'STALE_PLAN', stale: 'STALE_SOURCE' })[event])
+    expect(c.write).not.toHaveBeenCalled()
+    expect(save).not.toHaveBeenCalled()
+  })
+  it('does not let a run-only user manage definitions or inherit stored write permissions', async () => {
+    const { configuration, actions } = await setup()
+    const r = client('inspect',{ configuration, actions },false,false,'workflowRun')
+    const ref = { ...r.ref, name: 'paper' }
+    expect(r.call('get_workflow',{ ...ref, method: 'inspect' }).data.definition).toEqual(definition)
+    expect(r.call('get_workflow',{ ...ref, method: 'plan' }).error.code).toBe('PERMISSION_DENIED')
+    expect(r.call('change_workflow',{ ...ref, method: 'delete', ownerEpoch: opaque(), configVersion: opaque() }).error.code).toBe('PERMISSION_DENIED')
+  })
+})
 
 it('keeps template discovery, metadata edits and application inside the configuration and ownership gates', async () => {
   let templates: unknown, value = {}

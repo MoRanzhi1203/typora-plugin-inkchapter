@@ -75,6 +75,7 @@ export interface InkChapterSettings {
   moduleEnabled?: Record<string, boolean>
   /** Versioned public settings recipes. Validate before exposing even when read from disk. */
   uiTemplates?: unknown
+  workflows?: unknown
   /** Schema version for migration. Current: 11 */
   schemaVersion: number
   debug: boolean

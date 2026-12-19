@@ -1,11 +1,13 @@
 /** Shared, closed schemas. No host, SDK or platform imports. */
 export const protocol = '1.4'
-export const connectorVersion = '1.9.0'
+export const connectorVersion = '1.10.0'
 export const frameLimit = 65536
 export const idPattern = /^[a-f0-9]{32}$/
 export type Patch = { start: number; end: number; before: string; after: string }
 export const permissions = {
   dispatch: '接收墨章任务',
+  workflowRun: '查看和运行本库工作流（各步骤仍需对应授权）',
+  workflowManage: '管理并运行本库工作流（须选连续修改）',
   configRead: '查看本库界面、目录、检测设置及配置模板',
   configWrite: '查看并修改本库配置模板及本库和本文界面、目录和检测设置（须选连续修改）',
   viewControl: '控制当前文档视图（代码折展，须选连续修改）',
@@ -127,6 +129,14 @@ export const definitions = {
   inkchapter_change_template: schema({ ...ref, ownerEpoch: id, configVersion: id, name: recipeName,
     method: { type: 'string', enum: ['create','update','apply','delete'] }, definition: { type: 'object', additionalProperties: true } },
     [...required,'ownerEpoch','configVersion','method','name']),
+  inkchapter_get_workflow: schema({ ...ref, method: { type: 'string', enum: ['list','inspect','validate','plan'] },
+    name: recipeName, definition: { type: 'object', additionalProperties: true } },[...required,'method']),
+  inkchapter_change_workflow: schema({ ...ref, ownerEpoch: id, configVersion: id, name: recipeName,
+    method: { type: 'string', enum: ['create','update','delete'] }, definition: { type: 'object', additionalProperties: true } },
+    [...required,'ownerEpoch','configVersion','method','name']),
+  inkchapter_run_workflow: schema({ ...ref, clientId: id, planId: id, ownerEpoch: id },[...required,'clientId','planId']),
+  inkchapter_get_workflow_status: schema({ clientId: id }),
+  inkchapter_cancel_workflow: schema({ clientId: id }),
 }
 // Only these built-in planners may propose structural changes. No client-provided source or patches.
 export const structureIds = ['section.move','section.split','section.merge','toc.insert'] as const
@@ -143,7 +153,7 @@ export function controlsView(tool: unknown, args: unknown) {
 }
 export function usesResources(permission: Permission) {
   return permission !== 'dispatch' && permission !== 'moduleInspect' && permission !== 'moduleManage' && permission !== 'viewControl' &&
-    permission !== 'configRead' && permission !== 'configWrite'
+    permission !== 'configRead' && permission !== 'configWrite' && permission !== 'workflowRun' && permission !== 'workflowManage'
 }
 export type Tool = keyof typeof definitions
 export const tools = Object.keys(definitions) as Tool[]
@@ -186,6 +196,11 @@ export const routes = {
   inkchapter_execute_operation: 'edit.execute',
   inkchapter_get_template: 'template.read',
   inkchapter_change_template: 'template.change',
+  inkchapter_get_workflow: 'workflow.read',
+  inkchapter_change_workflow: 'workflow.change',
+  inkchapter_run_workflow: 'workflow.run',
+  inkchapter_get_workflow_status: 'workflow.status',
+  inkchapter_cancel_workflow: 'workflow.cancel',
 } as const satisfies Record<Tool,string>
 export function route(tool: Tool) {
   const service = tool in collaboration ? 'inbox' : tool in tasks ? 'tasks' : tool in edits ? 'operations' : 'document'

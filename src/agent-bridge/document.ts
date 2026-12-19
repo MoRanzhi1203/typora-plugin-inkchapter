@@ -78,7 +78,7 @@ export function outline(source: string) {
     return node
   })
 }
-export function capabilities(paired: boolean, inspect = false, check = false, propose = false, repair = false, access?: ReturnType<typeof permitted>, dispatch = false, inboxOnly = false, actions = false, continuous = false, canSave = false, manage = false, configRead = false, configWrite = false) {
+export function capabilities(paired: boolean, inspect = false, check = false, propose = false, repair = false, access?: ReturnType<typeof permitted>, dispatch = false, inboxOnly = false, actions = false, continuous = false, canSave = false, manage = false, configRead = false, configWrite = false, workflows = false, manageWorkflows = false) {
   const unavailable: Record<string, Code> = {}
   const available = tools.filter(name => {
     if (name === 'inkchapter_get_capabilities') return true
@@ -87,6 +87,7 @@ export function capabilities(paired: boolean, inspect = false, check = false, pr
     else if (name in collaboration) {
       if (!dispatch) unavailable[name] = 'PERMISSION_DENIED'
     } else if (inboxOnly) unavailable[name] = 'PERMISSION_DENIED'
+    else if (name.includes('_workflow') && !(name === 'inkchapter_change_workflow' ? manageWorkflows : workflows)) unavailable[name] = 'PERMISSION_DENIED'
     else if ((name === 'inkchapter_get_settings' || name === 'inkchapter_get_template') && !configRead ||
       (name === 'inkchapter_change_settings' || name === 'inkchapter_change_template') && !configWrite) unavailable[name] = 'PERMISSION_DENIED'
     else if ((name === 'inkchapter_plan_modules' || name === 'inkchapter_apply_modules') && !manage) unavailable[name] = 'PERMISSION_DENIED'
@@ -154,6 +155,10 @@ export class DocumentGrant {
     a.editOwnership === 'document-exclusive' && a.permissions.length === 1 && a.permissions[0] === 'view.control'
   private readonly visible: Access = action => this.allow(action) || this.allowStructure(action) || this.allowView(action)
 
+  descriptor(id: string) {
+    return this.port.actions?.discover(action => action.id === id && this.visible(action)).items[0]
+  }
+
   view(args: Args, current: () => boolean) {
     return this.action('inkchapter_invoke_action',args,current)
   }
@@ -204,7 +209,8 @@ export class DocumentGrant {
       this.permissions.some(usesResources) && this.port.services ? permitted(this.permissions, this.port.services) : undefined,
       this.permissions.includes('dispatch'), this.inboxOnly, !!this.port.actions?.discover(this.visible).items.some(a => a.available), this.continuous, this.canSave && !!this.port.writer?.save,
       this.continuous && this.permissions.includes('moduleManage') && !!this.port.modules && !!this.port.writer?.clean,
-      !!this.port.configuration && this.permissions.includes('configRead'), this.continuous && !!this.port.configuration && this.permissions.includes('configWrite'))
+      !!this.port.configuration && this.permissions.includes('configRead'), this.continuous && !!this.port.configuration && this.permissions.includes('configWrite'),
+      !!this.port.configuration && this.permissions.includes('workflowRun'), this.continuous && !!this.port.configuration && this.permissions.includes('workflowManage'))
     if (this.inboxOnly) return fail('PERMISSION_DENIED')
     const changed = this.lease.revision !== live.revision || this.lease.markdown !== live.markdown
     if (tool === 'inkchapter_get_active_document') {

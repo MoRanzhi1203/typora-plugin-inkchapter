@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.9.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.10.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -32,6 +32,11 @@ IPC 是逐行 UTF-8 JSON，Broker 在宿主侧添加独立的连接标识。请�
 |change_settings|引用、ownerEpoch、configVersion、operation、可选 settings|configWrite 与当前交接；batch 批量修改或 undo 撤回最后一次改动|
 |get_template|引用、method、可选 name|configRead；列出、查看或预览本库配置模板|
 |change_template|引用、method、name、configVersion、ownerEpoch、可选 definition|configWrite 与当前交接；创建、更新、应用或删除模板|
+|get_workflow|引用、method、可选 name 或 definition|workflowRun；list、inspect、validate、plan|
+|change_workflow|引用、name、method、configVersion、ownerEpoch、可选 definition|workflowManage 和交接；create、update 或 delete|
+|run_workflow|引用、planId、clientId、写流程另带 ownerEpoch|workflowRun 和各步骤的独立授权；异步执行|
+|get_workflow_status|clientId|本会话运行状态、最新文稿版本和步骤结果|
+|cancel_workflow|clientId|取消后续步骤，终态保留已完成的回执|
 |plan_modules|引用、generation、moduleId、intent|组合包本库业务模块启停计划，intent 取 enable / disable；返回 planId、steps、expiresAt 和 generation|
 |apply_modules|引用、ownerEpoch、planId|启停差量并保存本库开关；SETTINGS_VERIFIED 或 UNCHANGED。切换后重新取编辑权状态与动作目录|
 |execute_operation|引用、ownerEpoch、proposalId、candidateHash|本地连续授权和已交接时执行一个 PREVIEW_READY 候选，返回原回执及新版本|
@@ -62,6 +67,31 @@ change_settings 使用 operation=batch，settings 只有 changes 一项，包含
 [模板服务](../../src/settings/setting-templates.ts)使用同一配置版本和设置事务。get_template 的 method=list 不传 name；inspect 和 preview 指定 name（小写字母起始，后接小写字母、数字或短横线，总长不超过 40）。inspect 返回可移植的 definition 与内容 revision；preview 返回按范围比较的 diff，其中 before 或 value 为 null 表示该层没有显式值。模板没有文档路径，document 总是指当前获准的稿件。
 
 change_template 的 create / update 使用 definition={schema:1,changes}，changes 契约同 batch，服务端按模块名排序并记入准确的 requires 版本。也可原样导入 inspect 的 definition。apply / delete 不接受 definition。先预览，再用新 configVersion 应用；模块缺席或版本变动时拒绝应用，允许检查或移除旧模板。最多 24 个模板。TEMPLATES_VERIFIED 是模板库落盘结果，SETTINGS_VERIFIED 表示已应用配置，UNCHANGED 表示没有写入。应用后的设置批次可通过 change_settings 的 undo 撤销；删除模板不撤销已经应用的设置。旧版本请求可能使交接失效，先查编辑权，不自动重试。
+
+## 工作流与客户端技能
+
+以下是可直接传给 validate 的 definition。list 不传名称，返回 configVersion；inspect 和 plan 按 name 查找。create / update 携带 definition，delete 不带。名称规则同模板，一库最多 24 条。只导出 inspect 的 definition；在目标库 validate 后用当地的名称和版本创建。不要复制文稿、连接资料、提示词、租约或执行记录。遇到不兼容的条目，list 标明 unavailable；保留原数据，换用兼容版本后再编辑。
+
+```json
+{
+  "schema": 1,
+  "steps": [
+    {"id":"read","action":"document.read","schemaVersion":1,"input":{},"parallel":"facts"},
+    {"id":"outline","action":"heading.outline","schemaVersion":1,"input":{},"parallel":"facts"},
+    {"id":"before","action":"diagnostic.list","schemaVersion":1,"input":{}},
+    {"id":"repair","action":"diagnostic.fix","schemaVersion":1,"input":{"mode":"allSafe"},"when":{"step":"before","count":"positive"}},
+    {"id":"save","action":"document.save","schemaVersion":1,"input":{}}
+  ]
+}
+```
+
+[定义验证](../../src/core/workflow.ts)限制为 1–24 步，共至多 48 次调用。按顺序执行，同名连续 parallel 组只允许至多 4 个互不依赖的读步骤。串行读可指定 repeat（1–8）。when 只能检查已成功的前序步骤的 count 是 zero 还是 positive。onFailure 默认 stop；仅只读步骤可设 continue，且只有能力不可用、诊断过期可继续尝试下一步，仍须通过下一步版本复核。失败的重复读不提供绑定。没有通用表达式、脚本或文件路径参数。
+
+编号事实和冲突、code.fold.state、ext-名称.check 使用空 input。code.copy 传 index，code.fold.block 传 folded 并以 from 引用之前的 code.copy，两者 schemaVersion 为 2。其余为 1。code.fold.set 传 folded；扩展 fix 以 from 引用同一扩展 check 的首条匹配。template.apply 传 name 和模板 revision，使用 change_template 的 apply 事务。diagnostic.fix 只接受 allSafe，复用诊断提案和连续执行事务。步骤会复查实时授权，定义本身没有权限。
+
+plan 绑定本稿版本、定义摘要、模块代次及配置版本，120 秒有效，新计划取代旧计划。run_workflow 每次新任务用新的 32 位小写十六进制 clientId；同一连接内重复同一键和计划只返回原回执，至多保留 32 个任务。用状态工具轮询 RUNNING 或 CANCELLING，终态为 COMPLETED、PARTIAL、FAILED、CANCELLED 或 UNCERTAIN。remaining 为该次检测的问题总数，最后一次成功检测附 issues（按代码计数）；需要具体位置按最新版本分页读取诊断。已提交后复检失败保留 BUFFER_VERIFIED 和失败原因，停止后续步骤。DISK_UNCHANGED 表示无需保存。
+
+可复用的客户端 Skill 示例：读取能力与当前文稿，检查上述定义和模板差异，按授权创建或选用现有流程；取得计划后核对范围，等待本人交接，执行一次并轮询。报告每一步的状态、未修复项和保存核验结果。遇到过期先重读，遇到未知结果先调查。此说明由外部客户端解释，墨章只接受结构化定义。
 
 ## 代码块视图与复制
 

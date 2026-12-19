@@ -4,7 +4,7 @@ import { DEFAULT_UI_SETTINGS, resolveUiSettings } from './ui-defaults'
 import type { InkChapterUiSettings as Ui } from './settings-model'
 import type { InkChapterPluginSettings } from './inkchapter-plugin-settings'
 
-type Store = Pick<InkChapterPluginSettings,'configurationRevision'|'storedUi'|'commitUi'> & Partial<Pick<InkChapterPluginSettings,'storedTemplates'|'commitTemplates'>>
+type Store = Pick<InkChapterPluginSettings,'configurationRevision'|'storedUi'|'commitUi'> & Partial<Pick<InkChapterPluginSettings,'storedTemplates'|'commitTemplates'|'storedWorkflows'|'commitWorkflows'>>
 type Module = 'navigation' | 'headings' | 'code-fold' | 'check' | 'interface'
 interface Host {
   store: Store
@@ -116,6 +116,11 @@ export class UiConfiguration {
         sideEffect: moduleId === 'check' ? 'diagnostics' : 'view' }]
     })
     return { configVersion: this.version, canUndo: !!this.undo, items }
+  }
+  get workflowStore() {
+    const { store } = this.host
+    if (!store.storedWorkflows || !store.commitWorkflows) return fail('CAPABILITY_UNAVAILABLE')
+    return { read: store.storedWorkflows.bind(store), write: store.commitWorkflows.bind(store) }
   }
   get templateStore() {
     const { store } = this.host
