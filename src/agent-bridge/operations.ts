@@ -19,7 +19,7 @@ export class Operations {
   private history = new Map<string, Operation>()
   private active?: Operation
   constructor(private port: SourcePort, private grant: DocumentGrant, private now: () => number,
-    private record: (action: string, result: Code | 'OK') => void, private changed: () => void) {}
+    private record: (action: string, result: Code | 'OK', id?: string) => void, private changed: () => void) {}
 
   private finish(op: Operation, status: Phase, reason?: Code) {
     if (op !== this.active) return
@@ -28,7 +28,7 @@ export class Operations {
     op.context = undefined
     op.approval = undefined
     this.active = undefined
-    this.record(status, reason ?? 'OK')
+    this.record(status, reason ?? 'OK', op.proposalId)
     op.summary = ''
     if (status === 'BUFFER_VERIFIED') this.port.feedback?.('已应用所选修改，可使用撤销。尚未核实磁盘保存。', false)
     else if (reason && status !== 'REJECTED' && status !== 'CANCELLED') this.port.feedback?.(messages[reason], true)
@@ -62,6 +62,13 @@ export class Operations {
     }
     if (disk && this.port.writer!.baseline(lease) !== ctx.baseline) throw new Refusal('SOURCE_DISK_CONFLICT')
     return lease
+  }
+  cancelLinked(id: string, reason: Code) {
+    const op = this.active
+    if (op?.proposalId !== id) return false
+    if (op.status === 'APPLYING') return true
+    this.finish(op, 'CANCELLED', reason)
+    return false
   }
   tick() {
     const op = this.active

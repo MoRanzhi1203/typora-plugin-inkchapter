@@ -4448,7 +4448,7 @@ export default class extends Plugin<InkChapterSettings> {
       console.error('[InkChapter] 图片设置页注册失败', e)
     }
 
-    this.register(addAgentPage(settingsHome, this.source, {
+    this.register(addAgentPage(settingsHome, this.source, this.app.commands, {
       services: assetServices({
         installed: () => true, convert: () => convertImageReferences,
         library: () => {

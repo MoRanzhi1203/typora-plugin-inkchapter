@@ -3,7 +3,19 @@
   button { margin: 4px 8px 4px 0; padding: 5px 10px; color: inherit; background: transparent; border: 1px solid currentColor; border-radius: 4px; cursor: pointer; }
   button:disabled { opacity: .5; cursor: default; }
   pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 13em; overflow: auto; user-select: text; }
-  details { margin: 16px 0; }
+  details { margin: 12px 0; }
+  .agent-tabs { margin-top: 12px; }
+  .agent-tabs [aria-pressed=true], .agent-peer strong { color: var(--primary-color, currentColor); font-weight: 600; }
+  .agent-peer { border-top: 1px solid var(--window-border, #888); padding: 12px 0; }
+  .agent-peer p { margin: 5px 0; }
+  &.agent-dispatch {
+    width: min(560px, 82vw); max-width: 82vw;
+    h3, p { margin: 0 0 8px; }
+    label { margin: 4px 0; }
+    .agent-dispatch-actions { position: sticky; bottom: -24px; padding: 6px 0; background: var(--bg-color, white); }
+    textarea, select { width: 100%; margin-top: 5px; padding: 6px; color: inherit; background: var(--bg-color, white); }
+    pre { background: var(--side-bar-bg-color, #eee); padding: 10px; max-height: 22vh; }
+  }
 }
 .inkchapter-agent.agent-notice {
   position: fixed; z-index: 2147483000; top: 52px; right: 18px; max-width: 85vw;
@@ -22,6 +34,7 @@ dialog.inkchapter-agent {
 dialog.inkchapter-agent.agent-pair {
   width: min(560px, 82vw); max-width: 82vw;
   h3, p, details { margin: 0 0 10px; }
+  .agent-pair-actions { position: sticky; bottom: -24px; padding: 6px 0; background: var(--bg-color, white); }
   .agent-permissions { display: grid; grid-template-columns: repeat(auto-fit, minmax(215px, 1fr)); }
 }
 dialog.inkchapter-agent.agent-review {

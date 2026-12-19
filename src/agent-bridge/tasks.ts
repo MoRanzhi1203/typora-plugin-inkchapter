@@ -45,7 +45,7 @@ export class ResourceTasks {
   private active?: Job
   private snapshot?: { version: string; ids: string[]; rows: ResourceFact[] }
   constructor(private port: SourcePort, private grant: DocumentGrant, private now: () => number,
-    private changed: () => void, private alive: () => boolean, private record: (status: Phase, code: Code | 'OK') => void) {}
+    private changed: () => void, private alive: () => boolean, private record: (status: Phase, code: Code | 'OK', id: string) => void) {}
   private get access() { return permitted(this.grant.permissions, this.port.services!) }
   private receipt(j: Job, offset?: number) {
     return { taskId: j.id, status: j.status, reason: j.reason, done: j.done, total: j.total, expiresAt: j.expires,
@@ -54,7 +54,7 @@ export class ResourceTasks {
   private finish(j: Job, status: Phase, reason?: Code) {
     if (j !== this.active) return
     j.status = status; j.reason = reason; j.plan = undefined; this.active = undefined
-    this.record(status, reason ?? 'OK')
+    this.record(status, reason ?? 'OK', j.id)
     if (this.alive()) {
       if (status === 'SUCCEEDED') this.port.feedback?.(j.link ? '分享清单已核验：' + j.link : '任务完成，已核验 ' + j.outputs.length + ' 项结果', false)
       else if (reason && reason !== 'CANCELLED' && reason !== 'APPROVAL_DENIED') this.port.feedback?.(status === 'UNCERTAIN' ? '结果未核实，请检查目标，勿重复执行' : '操作结束：' + reason + '，已核验 ' + j.outputs.length + ' 项', true)
@@ -70,6 +70,13 @@ export class ResourceTasks {
     j.controller.abort(); j.reason = reason
     if (j.status === 'RUNNING' || j.status === 'PREPARING') { j.status = 'CANCELLING'; this.changed() }
     else this.fail(j, reason)
+  }
+  hasIntent(client: string) { return this.used.has(client) }
+  cancelLinked(id: string, reason: Code) {
+    const job = this.active
+    if (job?.id !== id) return false
+    this.cancel(job, reason)
+    return job.effect || job.committed || job.outputs.length > 0 || job.status === 'CANCELLING'
   }
   dispose() { if (this.active) this.cancel(this.active, 'CANCELLED'); this.snapshot = undefined }
   private check(j: Job, disk = true) {
@@ -177,7 +184,7 @@ export class ResourceTasks {
         j.status = 'AWAITING_APPROVAL'; j.revision = opaque(); this.changed()
         return
       }
-      this.record('RUNNING','OK')
+      this.record('RUNNING','OK',j.id)
       const result = await plan.run(ctx)
       if (!j.committed) ctx.check()
       if (j.effect || !j.outputs.length) return denied('OUTCOME_UNKNOWN')

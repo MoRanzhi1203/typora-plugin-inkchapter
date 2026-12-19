@@ -3,7 +3,7 @@ import { parseMarkdownHeadings } from '../heading-numbering/heading-number-persi
 import type { SourceLease } from '../infrastructure/document-source-transaction'
 import type { DocumentDiagnosticsSnapshot } from '../document-utilities/diagnostics-types'
 import type { TaskServices } from './tasks'
-import { edits, permitted, protocol, supports, tasks, tools } from './protocol'
+import { collaboration, edits, permitted, protocol, supports, tasks, tools } from './protocol'
 import type { Args, Code, Tool, TaskTool, Permission } from './protocol'
 
 export const opaque = () => randomBytes(16).toString('hex')
@@ -34,10 +34,10 @@ const fail = (code: Code): never => { throw new Refusal(code) }
 export const display = (lease: SourceLease) => lease.key.split(/[\\/]/).pop()!.replace(/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/g, '')
 const splitPair = (s: string, i: number) => /[\uD800-\uDBFF]/.test(s.charAt(i - 1)) && /[\uDC00-\uDFFF]/.test(s.charAt(i))
 // Budget for JSON escapes and the enclosing MCP text content, not string length.
-function fragment(source: string, start: number) {
+export function fragment(source: string, start: number, budget = 60000) {
   if (start > source.length || splitPair(source, start)) return fail('INVALID_REQUEST')
   let end = Math.min(source.length, start + 48000)
-  while (Buffer.byteLength(JSON.stringify(JSON.stringify(source.slice(start, end)))) > 60000) end = start + Math.floor((end - start) / 2)
+  while (Buffer.byteLength(JSON.stringify(JSON.stringify(source.slice(start, end)))) > budget) end = start + Math.floor((end - start) / 2)
   if (splitPair(source, end)) end--
   return { markdown: source.slice(start, end), offset: start, nextOffset: end < source.length ? end : null, truncated: end < source.length }
 }
@@ -52,7 +52,7 @@ function page<T>(items: T[], start: number) {
   if (end === start && start < items.length) return fail('LIMIT_EXCEEDED')
   return { items: items.slice(start, end), nextOffset: end < items.length ? end : null }
 }
-function outline(source: string) {
+export function outline(source: string) {
   // Bound synchronous work in the renderer. Text paging remains available above this limit.
   if (source.length > 512 * 1024) return fail('LIMIT_EXCEEDED')
   const stack: { level: number; sectionId: string }[] = []
@@ -66,12 +66,15 @@ function outline(source: string) {
     return node
   })
 }
-export function capabilities(paired: boolean, inspect = false, check = false, propose = false, repair = false, access?: ReturnType<typeof permitted>) {
+export function capabilities(paired: boolean, inspect = false, check = false, propose = false, repair = false, access?: ReturnType<typeof permitted>, dispatch = false, inboxOnly = false) {
   const unavailable: Record<string, Code> = {}
   const available = tools.filter(name => {
     if (name === 'inkchapter_get_capabilities') return true
     const semantic = name === 'inkchapter_get_diagnostics' || name === 'inkchapter_get_outline' || name === 'inkchapter_read_section'
     if (!paired) unavailable[name] = 'AUTH_REQUIRED'
+    else if (name in collaboration) {
+      if (!dispatch) unavailable[name] = 'PERMISSION_DENIED'
+    } else if (inboxOnly) unavailable[name] = 'PERMISSION_DENIED'
     else if (name in tasks && (!access || !supports(name as TaskTool, access))) unavailable[name] = 'PERMISSION_DENIED'
     else if (name in edits && !propose) unavailable[name] = 'PERMISSION_DENIED'
     else if (name === 'inkchapter_propose_diagnostic_fixes' && (!repair || !check)) unavailable[name] = 'CAPABILITY_UNAVAILABLE'
@@ -93,7 +96,7 @@ export class DocumentGrant {
   private nodes?: ReturnType<typeof outline>
   private diagnostics?: DocumentDiagnosticsSnapshot
   constructor(private port: SourcePort, private lease: SourceLease, readonly hostInstanceId: string, readonly inspect: boolean, readonly propose = false,
-    readonly permissions: readonly Permission[] = []) {}
+    readonly permissions: readonly Permission[] = [], readonly inboxOnly = false) {}
   snapshot(args: Args) {
     const live = this.current()
     if (args.docId !== this.docId) return fail('DOC_NOT_AUTHORIZED')
@@ -109,7 +112,9 @@ export class DocumentGrant {
   call(tool: Tool, args: Args) {
     const live = this.current()
     if (tool === 'inkchapter_get_capabilities') return capabilities(true, this.inspect, this.port.checking(), this.propose, !!this.port.planner?.(),
-      this.permissions.length && this.port.services ? permitted(this.permissions, this.port.services) : undefined)
+      this.permissions.some(p => p !== 'dispatch') && this.port.services ? permitted(this.permissions, this.port.services) : undefined,
+      this.permissions.includes('dispatch'), this.inboxOnly)
+    if (this.inboxOnly) return fail('PERMISSION_DENIED')
     const changed = this.lease.revision !== live.revision || this.lease.markdown !== live.markdown
     if (tool === 'inkchapter_get_active_document') {
       if (changed || (this.diagnostics && this.port.checked(live.markdown) !== this.diagnostics)) {

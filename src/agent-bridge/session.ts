@@ -2,8 +2,11 @@ import { capabilities, display, DocumentGrant, opaque, Refusal, sameDocument } f
 import type { SourcePort } from './document'
 import { Operations } from './operations'
 import { ResourceTasks } from './tasks'
-import { tasks, edits, exact, failure, idPattern, isObject, protocol, valid } from './protocol'
-import type { Code, Tool, Permission, TaskTool } from './protocol'
+import { identify } from './agents'
+import { Inbox, prepare } from './assignments'
+import type { Draft, Purpose, Receipt } from './assignments'
+import { collaboration, tasks, edits, exact, failure, idPattern, isObject, protocol, valid } from './protocol'
+import type { Code, CollaborationTool, Tool, Permission, TaskTool } from './protocol'
 import type { SourceLease } from '../infrastructure/document-source-transaction'
 
 export type Audit = { time: number; session: string; action: string; result: Code | 'OK'; ms: number }
@@ -14,8 +17,9 @@ export interface Transport {
   reserve?(id: string, keys: [string, string], result: (ok: boolean) => void): void
 }
 interface Peer {
+  client: ReturnType<typeof identify>; inbox?: Inbox
   label: string; session: string; started: number; expires: number; challenge?: string
-  pending?: { lease: SourceLease; requestId: string }
+  pending?: { lease: SourceLease; requestId: string; inbox: boolean }
   reserving?: boolean; operations?: Operations; tasks?: ResourceTasks
   token?: string; grant?: DocumentGrant; next: number; requests: Set<string>
 }
@@ -23,9 +27,31 @@ const key = (s: unknown): s is string => typeof s === 'string' && idPattern.test
 export class Sessions {
   private peers = new Map<string, Peer>()
   readonly audit: Audit[] = []
+  readonly history: Receipt[] = []
+  private previews = new Map<string, { draft: Draft; worker: string; revision: string }>()
+  prepare(id: string, purpose: Purpose, lease: SourceLease, note: string, selection: string, section: number) {
+    const peer = this.peers.get(id), worker = peer?.inbox?.waiting
+    if (!peer?.grant || !worker || peer.expires <= this.now()) throw new Refusal('HOST_OFFLINE')
+    const draft = prepare(this.source,peer.grant,lease,purpose,note,selection,section)
+    const revision = opaque()
+    this.previews.set(id,{ draft, worker, revision })
+    return { revision, payload: draft.payload, note: draft.note }
+  }
+  cancel(id: string, assignmentId: string) {
+    const inbox = this.peers.get(id)?.inbox
+    if (inbox?.receipt?.id === assignmentId) inbox.cancel()
+  }
+  discardPreview(id: string) { this.previews.delete(id) }
+  dispatch(id: string, revision: string) {
+    const peer = this.peers.get(id), preview = this.previews.get(id)
+    if (!peer?.inbox || !preview || preview.revision !== revision || peer.expires <= this.now()) throw new Refusal('APPROVAL_REQUIRED')
+    this.previews.delete(id)
+    return peer.inbox.dispatch(preview.draft,preview.worker)
+  }
   constructor(private source: SourcePort, private io: Transport, private host: string, private now = Date.now) {}
   list() {
-    return [...this.peers].map(([id, p]) => ({ id, label: p.label, started: p.started, inspect: p.grant?.inspect, propose: p.grant?.propose, review: p.operations?.review(),
+    return [...this.peers].map(([id, p]) => ({ id, label: p.label, client: p.client, inboxRequested: p.pending?.inbox, inboxOnly: p.grant?.inboxOnly,
+      session: p.session, listening: !!p.inbox?.waiting, assignment: p.inbox?.receipt, started: p.started, inspect: p.grant?.inspect, propose: p.grant?.propose, review: p.operations?.review(),
       permissions: p.grant?.permissions, task: p.tasks?.review(),
       document: p.pending ? display(p.pending.lease) : p.grant ? p.grant.name : '', pending: !!p.pending && !p.reserving, connected: !!p.grant }))
   }
@@ -37,7 +63,10 @@ export class Sessions {
     const peer = this.peers.get(id)
     if (peer) {
       this.peers.delete(id)
+      this.previews.delete(id)
+      peer.inbox?.cancel(remote ? 'HOST_OFFLINE' : reason)
       peer.tasks?.dispose()
+      for (const r of this.history) if (r.session === peer.session) delete r.result
       this.record(peer, 'disconnect', reason)
       this.io.update()
     }
@@ -54,6 +83,8 @@ export class Sessions {
           lease ??= this.source.read()
           if (p.pending && !sameDocument(p.pending.lease, lease)) throw new Error()
           p.grant?.current(lease)
+          p.inbox?.tick()
+          if (!p.inbox?.waiting) this.previews.delete(id)
           p.operations?.tick()
           p.tasks?.tick()
         } catch { this.drop(id, 'DOC_NOT_AUTHORIZED') }
@@ -71,7 +102,8 @@ export class Sessions {
       peer.reserving = true
       this.io.reserve(id, keys, ok => {
         peer.reserving = false
-        if (this.peers.get(id) !== peer) return
+        if (this.peers.get(id) !== peer || peer.expires <= this.now()) return
+        try { peer.inbox?.tick() } catch { return this.drop(id, 'DOC_NOT_AUTHORIZED') }
         if (!ok) return this.drop(id, 'HOST_AMBIGUOUS')
         decide()
       })
@@ -94,15 +126,17 @@ export class Sessions {
       this.io.reserve(id, keys, ok => {
         peer.reserving = false
         if (!alive()) return
+        try { peer.inbox?.tick() } catch { return this.drop(id, 'DOC_NOT_AUTHORIZED') }
         if (!ok) return this.drop(id, 'HOST_AMBIGUOUS')
         peer.operations?.decide(revision, true, alive)
       })
     } catch { this.drop(id, 'DOC_NOT_AUTHORIZED') }
   }
-  decide(id: string, choice: 'deny' | 'read' | 'inspect' | 'propose', permissions: Permission[] = []) {
+  decide(id: string, choice: 'deny' | 'read' | 'inspect' | 'propose' | 'inbox', permissions: Permission[] = []) {
     const peer = this.peers.get(id)
     if (!peer?.pending || peer.reserving) return
-    if (choice === 'deny' || (choice !== 'propose' && !permissions.length)) return this.complete(id, choice)
+    if (choice === 'inbox') return this.complete(id, choice, 'PERMISSION_DENIED', ['dispatch'])
+    if (choice === 'deny' || (choice !== 'propose' && permissions.every(p => p === 'dispatch'))) return this.complete(id, choice, 'PERMISSION_DENIED', permissions)
     if (!this.io.reserve || !this.source.writer) return this.complete(id, 'deny')
     try {
       const keys = this.source.writer.identity(peer.pending.lease)
@@ -113,7 +147,7 @@ export class Sessions {
       this.io.update()
     } catch (error) { this.complete(id, 'deny', error instanceof Refusal ? error.code : 'DOCUMENT_UNBOUND') }
   }
-  private complete(id: string, choice: 'deny' | 'read' | 'inspect' | 'propose', denied: Code = 'PERMISSION_DENIED', permissions: Permission[] = []) {
+  private complete(id: string, choice: 'deny' | 'read' | 'inspect' | 'propose' | 'inbox', denied: Code = 'PERMISSION_DENIED', permissions: Permission[] = []) {
     const p = this.peers.get(id)
     if (!p?.pending) return
     const { lease, requestId } = p.pending
@@ -124,12 +158,22 @@ export class Sessions {
       if (p.expires <= this.now()) refusal = 'TIMEOUT'
       else if (!sameDocument(lease, this.source.read())) refusal = 'DOC_NOT_AUTHORIZED'
       else if (choice !== 'deny') {
-        p.grant = new DocumentGrant(this.source, lease, this.host, choice !== 'read', choice === 'propose', permissions)
-        if (permissions.length && this.source.services) p.tasks = new ResourceTasks(this.source, p.grant, this.now,
+        p.grant = new DocumentGrant(this.source, lease, this.host, choice === 'inspect' || choice === 'propose', choice === 'propose', permissions, choice === 'inbox')
+        if (permissions.includes('dispatch')) p.inbox = new Inbox(p.grant, p.session, p.client.name, this.now,
+          () => this.io.update(), receipt => {
+            this.history.unshift(receipt)
+            if (this.history.length > 20) this.history.pop()
+            this.record(p,'assignment:' + receipt.status,receipt.reason ?? 'OK')
+          }, (key, reason) => !!(p.operations?.cancelLinked(key,reason) || p.tasks?.cancelLinked(key,reason)))
+        const record = (action: string, result: Code | 'OK', key?: string) => {
+          this.record(p, action, result)
+          if (key) p.inbox?.settled(key,action,result)
+        }
+        if (permissions.some(key => key !== 'dispatch') && this.source.services) p.tasks = new ResourceTasks(this.source, p.grant, this.now,
           () => this.io.update(), () => this.peers.get(id) === p && p.expires > this.now(),
-          (action, result) => this.record(p, action, result))
+          record)
         if (p.grant.propose) p.operations = new Operations(this.source, p.grant, this.now,
-          (action, result) => this.record(p, action, result), () => this.io.update())
+          record, () => this.io.update())
         p.expires = this.now() + 15 * 60000
         p.token = opaque() + opaque()
         this.record(p, choice, 'OK')
@@ -151,11 +195,13 @@ export class Sessions {
     const { requestId, kind } = value
     if (value.protocol !== protocol) return reject('PROTOCOL_UNSUPPORTED')
     if (!p) {
-      if (kind !== 'hello' || !exact(value, ['kind','requestId','protocol','label']) || typeof value.label !== 'string' ||
+      if (kind !== 'hello' || !exact(value, ['kind','requestId','protocol','label',...('profile' in value ? ['profile'] : []),...('version' in value ? ['version'] : [])]) ||
+          ('profile' in value && value.profile !== 'codex' && value.profile !== 'trae') ||
+          ('version' in value && (typeof value.version !== 'string' || !/^[a-zA-Z0-9.+_-]{0,40}$/.test(value.version))) || typeof value.label !== 'string' ||
           !/^[\w .-]{1,48}$/.test(value.label)) return reject('AUTH_REQUIRED')
       if (this.peers.size >= 8) return reject('LIMIT_EXCEEDED')
       const challenge = opaque()
-      this.peers.set(id, { label: value.label, challenge, session: opaque(), started: start, expires: start + 30000,
+      this.peers.set(id, { client: identify(value.label, String(value.version ?? ''), value.profile as 'codex' | 'trae' | undefined), label: value.label, challenge, session: opaque(), started: start, expires: start + 30000,
         next: 1, requests: new Set([requestId]) })
       this.io.send(id, { requestId, protocol, challenge })
       return
@@ -165,9 +211,10 @@ export class Sessions {
     if (p.requests.size >= 4096) return reject('LIMIT_EXCEEDED')
     p.requests.add(requestId)
     if (kind === 'pair') {
-      if (!p.challenge || value.challenge !== p.challenge || !exact(value, ['kind','requestId','protocol','challenge','seq'])) return reject('AUTH_REQUIRED')
+      if (!p.challenge || value.challenge !== p.challenge || !exact(value, ['kind','requestId','protocol','challenge','seq',...('inbox' in value ? ['inbox'] : [])]) ||
+          ('inbox' in value && typeof value.inbox !== 'boolean')) return reject('AUTH_REQUIRED')
       p.challenge = undefined
-      try { p.pending = { requestId, lease: this.source.read() } } catch { return reject('DOCUMENT_UNBOUND') }
+      try { p.pending = { requestId, lease: this.source.read(), inbox: value.inbox === true } } catch { return reject('DOCUMENT_UNBOUND') }
       this.io.update()
       return
     }
@@ -178,8 +225,13 @@ export class Sessions {
       if (!inputClear) throw new Refusal('IME_ACTIVE')
       if (tool in edits && !p.operations) throw new Refusal('PERMISSION_DENIED')
       if (tool in tasks && !p.tasks) throw new Refusal('PERMISSION_DENIED')
-      const data = tool in tasks ? p.tasks!.call(tool as TaskTool, value.args) : tool in edits ? p.operations!.call(tool, value.args) : p.grant ? p.grant.call(tool, value.args) : capabilities(false)
-      this.record(p, tool, 'OK', start)
+      if (tool in collaboration && !p.inbox) throw new Refusal('PERMISSION_DENIED')
+      if ((value.args.assignmentId || value.args.workerId) && !p.inbox) throw new Refusal('PERMISSION_DENIED')
+      const linked = (tool in tasks || tool in edits) && !!p.inbox?.authorize(tool,value.args,
+        !!value.args.clientId && !!p.tasks?.hasIntent(value.args.clientId))
+      const data = tool in collaboration ? p.inbox!.call(tool as CollaborationTool, value.args) : tool in tasks ? p.tasks!.call(tool as TaskTool, value.args) : tool in edits ? p.operations!.call(tool, value.args) : p.grant ? p.grant.call(tool, value.args) : capabilities(false)
+      if (tool in tasks || tool in edits) p.inbox?.link(linked,data)
+      if (tool !== 'inkchapter_wait_for_assignment' || p.inbox?.receipt) this.record(p, tool, 'OK', start)
       this.io.send(id, { ok: true, requestId, data })
     } catch (e) {
       const code = e instanceof Refusal ? e.code : 'DOCUMENT_UNBOUND'

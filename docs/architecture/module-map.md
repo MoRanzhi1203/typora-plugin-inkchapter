@@ -23,4 +23,4 @@ confirmDiskSave 在有限的 100/300/700/1400 ms 等待后比对落盘值；任�
 
 [默认值](../../src/settings/default-settings.ts) 与[独立控制迁移](../../src/settings/independent-controls.ts) 分开。既有 numberingStart 优先，历史 strict/loose 分别映射 H2/H1；旧布局按起始级别迁移，现有独立布局覆盖历史值。文档标题规则用本稿覆盖解析，与编号启停无关。迁移后不再从旧字段推导运行时开关。
 
-开发验证从 module-runtime、independent-controls、config-migration、main-save 和各功能页指向的测试进入；静态环检查不能替代宿主事件测试。后续独立运行和外部联通工作应以这些已存在的服务、可撤销操作和授权边界作为输入。[Agent 联通候选](agent-bridge.md)仅在本机明确开启后使用独立连接程序。检查和修复规划按可选服务提供；批准后的正文修改只经 document.source 的 agent 动作提交。组合包按已安装的导出模块、image-edit 和 library 注册能力；完整包另接 GitHub 图床与跨仓清单。任务审批、传输和远端新建权限见[工具目录](agent-bridge.md)。
+开发验证从 module-runtime、independent-controls、config-migration、main-save 和各功能页指向的测试进入；静态环检查不能替代宿主事件测试。后续独立运行和外部联通工作应以这些已存在的服务、可撤销操作和授权边界作为输入。[Agent 联通候选](agent-bridge.md)仅在本机明确开启后使用独立连接程序。检查和修复规划按可选服务提供；批准后的正文修改只经 document.source 的 agent 动作提交。组合包按已安装的导出模块、image-edit 和 library 注册能力；完整包另接 GitHub 图床与跨仓清单。专用接收会话通过同一连接领取本机确认的范围，回传文字不授予写入权；完整包与组合包共用编辑器命令及取消逻辑。任务审批、传输和远端新建权限见[工具目录](agent-bridge.md)。

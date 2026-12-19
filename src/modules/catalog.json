@@ -418,6 +418,9 @@
     "settings": [],
     "resources": [
       "src/modules/agent-bridge-entry.ts",
+      "src/agent-bridge/agents.ts",
+      "src/agent-bridge/assignments.ts",
+      "src/agent-bridge/dispatch-dialog.ts",
       "src/agent-bridge/assets.ts",
       "src/agent-bridge/input-guard.ts",
       "src/agent-bridge/tasks.ts",

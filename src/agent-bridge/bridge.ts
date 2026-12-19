@@ -6,6 +6,8 @@ import type { SourcePort } from './document'
 import { connectorVersion, frameLimit, protocol } from './protocol'
 import { opaque } from './document'
 import { Sessions } from './session'
+import { configuration } from './agents'
+import type { AgentId } from './agents'
 
 export function installation() {
   const root = process.env.LOCALAPPDATA
@@ -68,7 +70,10 @@ export class Bridge {
   private deadline = 0
   sessions?: Sessions
   state: 'disabled' | 'starting' | 'ready' | 'failed' = 'disabled'
-  config = ''
+  private endpoint?: { entry: string; route: string }
+  configuration(id: AgentId) {
+    return this.endpoint ? configuration(id, this.endpoint.entry, this.endpoint.route) : ''
+  }
   test = ''
   update = () => {}
   constructor(private port: SourcePort) {}
@@ -96,11 +101,11 @@ export class Bridge {
         const i = buffer.indexOf('\n'), line = buffer.slice(0, i)
         buffer = buffer.slice(i + 1)
         if (!this.sessions) {
-          const match = /^READY 1\.2 ([0-9a-f]{32})$/.exec(line)
+          const match = /^READY 1\.3 ([0-9a-f]{32})$/.exec(line)
           if (!match) return fail()
           this.deadline = 0
           this.state = 'ready'
-          this.config = '[mcp_servers.inkchapter]\ncommand = "node"\nargs = ' + JSON.stringify([install.entry, match[1]]) + '\nenabled = true'
+          this.endpoint = { entry: install.entry, route: match[1] }
           try { this.releaseHistory = this.port.observeHistory?.() } catch { return fail() }
           this.sessions = new Sessions({ ...this.port, inputClear: () => new Promise(resolve => this.input(state => resolve(state === 'CLEAR'))) }, {
             update: () => this.update(), close: id => {
@@ -161,7 +166,8 @@ export class Bridge {
   stop(failed = false) {
     const child = this.child
     this.child = undefined
-    this.config = this.test = ''
+    this.endpoint = undefined
+    this.test = ''
     this.state = failed ? 'failed' : 'disabled'
     if (this.timer) clearInterval(this.timer)
     this.timer = undefined

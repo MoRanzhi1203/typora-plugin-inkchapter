@@ -120,7 +120,7 @@ internal static class Program
     static async Task Accept(string route)
     {
         var listener = LocalPipe.Listen(route, true);
-        await Publish("READY 1.2 " + route);
+        await Publish("READY 1.3 " + route);
         while (true)
         {
             await listener.WaitForConnectionAsync();

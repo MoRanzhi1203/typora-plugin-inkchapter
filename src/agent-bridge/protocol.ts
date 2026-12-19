@@ -1,10 +1,11 @@
 /** Shared, closed schemas. No host, SDK or platform imports. */
-export const protocol = '1.2'
-export const connectorVersion = '1.2.0'
+export const protocol = '1.3'
+export const connectorVersion = '1.3.0'
 export const frameLimit = 65536
 export const idPattern = /^[a-f0-9]{32}$/
 export type Patch = { start: number; end: number; before: string; after: string }
 export const permissions = {
+  dispatch: '接收墨章任务',
   export: '导出文件', resources: '当前稿件图片', gallery: '图库与远端目录', transfer: '传输图片',
   migrate: '转换和迁移引用', remoteWrite: 'GitHub 新建文件', share: '发布分享清单',
 }
@@ -14,6 +15,7 @@ export type Format = typeof formats[number]
 export const transfers = ['embed', 'extract', 'relative', 'absolute', 'migrate', 'upload', 'download'] as const
 export type Transfer = typeof transfers[number]
 export type Args = { docId?: string; version?: string; offset?: number; sectionId?: string; severity?: string
+  workerId?: string; assignmentId?: string; outcome?: 'completed' | 'failed' | 'blocked' | 'cancelled'; result?: string
   proposalId?: string; changes?: Patch[]; summary?: string; code?: string
   format?: Format; taskId?: string; clientId?: string; action?: Transfer; scope?: 'library' | 'github'; targets?: { resourceId: string }[] }
 interface Field { type: string; pattern?: string; minimum?: number; maximum?: number; enum?: string[]; maxLength?: number
@@ -28,13 +30,15 @@ const ref = { docId: id, version: id }
 const cursor = { ...ref, offset }
 const required = ['docId', 'version']
 const operation = schema({ proposalId: id })
+// Intent creation can be bound to a claimed assignment without changing ordinary calls.
+const assigned = { assignmentId: id, workerId: id }
 const text = { type: 'string', maxLength: 2400 }
 export const edits = {
-  inkchapter_propose_edits: schema({ ...ref, summary: { type: 'string', maxLength: 160 }, changes: {
+  inkchapter_propose_edits: schema({ ...ref, ...assigned, summary: { type: 'string', maxLength: 160 }, changes: {
     type: 'array', minItems: 1, maxItems: 24, items: schema({ start: offset, end: offset, before: text, after: text }),
   } }, [...required, 'changes']),
   inkchapter_preview_edits: operation,
-  inkchapter_propose_diagnostic_fixes: schema({ ...ref, code: { type: 'string', pattern: '^[A-Z0-9_]{1,100}$' } }, required),
+  inkchapter_propose_diagnostic_fixes: schema({ ...ref, ...assigned, code: { type: 'string', pattern: '^[A-Z0-9_]{1,100}$' } }, required),
   inkchapter_request_apply: operation,
   inkchapter_get_operation_status: operation,
   inkchapter_cancel_operation: operation,
@@ -42,11 +46,11 @@ export const edits = {
 const job = schema({ taskId: id })
 const action = { ...ref, clientId: id }
 export const tasks = {
-  inkchapter_export_document: schema({ ...action, format: { type: 'string', enum: [...formats] } }),
+  inkchapter_export_document: schema({ ...action, ...assigned, format: { type: 'string', enum: [...formats] } }, [...required, 'clientId', 'format']),
   inkchapter_inspect_resources: schema(cursor, required),
   inkchapter_query_gallery: schema({ ...action, scope: { type: 'string', enum: ['library','github'] } }),
-  inkchapter_propose_resource_transfer: schema({ ...action, action: { type: 'string', enum: [...transfers] },
-    targets: { type: 'array', minItems: 1, maxItems: 24, items: schema({ resourceId: id }) } }),
+  inkchapter_propose_resource_transfer: schema({ ...action, ...assigned, action: { type: 'string', enum: [...transfers] },
+    targets: { type: 'array', minItems: 1, maxItems: 24, items: schema({ resourceId: id }) } }, [...required, 'clientId', 'action', 'targets']),
   inkchapter_apply_resource_transfer: job,
   inkchapter_create_share_manifest: schema(action),
   inkchapter_get_task_status: schema({ taskId: id, offset }, ['taskId']),
@@ -72,6 +76,15 @@ export function supports(tool: TaskTool, access: ReturnType<typeof permitted>) {
   }
 }
 
+const worker = { workerId: id }
+const assignment = { ...worker, assignmentId: id }
+export const collaboration = {
+  inkchapter_wait_for_assignment: schema(worker),
+  inkchapter_get_assignment: schema({ ...assignment, offset }, ['workerId', 'assignmentId']),
+  inkchapter_report_assignment: schema({ ...assignment, outcome: { type: 'string', enum: ['completed','failed','blocked','cancelled'] },
+    result: { type: 'string', maxLength: 2400 } }),
+}
+export type CollaborationTool = keyof typeof collaboration
 export const definitions = {
   inkchapter_get_capabilities: schema({}),
   inkchapter_get_active_document: schema({}),
@@ -79,7 +92,7 @@ export const definitions = {
   inkchapter_get_outline: schema(cursor, required),
   inkchapter_read_section: schema({ ...cursor, sectionId: id }, [...required, 'sectionId']),
   inkchapter_get_diagnostics: schema({ ...cursor, severity: { type: 'string', enum: ['error','warning','info'] } }, required),
-  ...edits, ...tasks,
+  ...edits, ...tasks, ...collaboration,
 }
 export type Tool = keyof typeof definitions
 export const tools = Object.keys(definitions) as Tool[]

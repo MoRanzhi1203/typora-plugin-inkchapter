@@ -5,9 +5,9 @@ import type { DocumentCheck } from './check-service'
 import type { PackageFeature } from './package-host'
 import { requireSource } from './source-safety-entry'
 
-export const activate: PackageFeature = ({ home }, scope) => {
+export const activate: PackageFeature = ({ home, app }, scope) => {
   const checks = () => scope.get<DocumentCheck>('document.check')
-  scope.own(addAgentPage(home, requireSource(scope).session, {
+  scope.own(addAgentPage(home, requireSource(scope).session, app.commands, {
     services: assetServices({
       installed: format => !!scope.get(format === 'html' ? 'export.web' : 'export.' + format),
       convert: () => scope.get('image.convert'),
