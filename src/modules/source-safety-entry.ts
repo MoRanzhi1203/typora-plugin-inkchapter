@@ -1,3 +1,4 @@
+import { selectionAction } from './document-selection'
 import { acquireTasks } from './shared-tasks'
 import { DocumentEditGuard } from '../document-utilities/document-edit-guard'
 import type { ObjectNumberPersistenceService } from '../heading-numbering/object-number-persistence-service'
@@ -52,6 +53,7 @@ export const activate: PackageFeature = (host, scope) => {
     reconcile: () => owner?.reconcile(),
   })
   scope.own(() => { owner = undefined; objects = undefined; session.dispose() })
+  scope.expose(selectionAction(() => session.lease()))
   const remember = session.listen()
   session.startProtection()
   remember()

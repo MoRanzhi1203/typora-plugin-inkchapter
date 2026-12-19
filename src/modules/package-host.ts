@@ -3,6 +3,7 @@ import { bindHostGuides } from '../infrastructure/host-guides'
 import { installHints } from '../utils/ui-interaction'
 import '../infrastructure/shared-chrome.scss'
 import { Plugin, SettingTab, type App, type PluginSettings } from '@typora-community-plugin/core'
+import { CapabilityRegistry } from '../core/capability-registry'
 import { requireModuleHost } from '../core/module-version'
 import { ModuleRuntime, resolveModules, type ModuleScope, type ModuleSpec } from '../core/module-runtime'
 import { SETTINGS_SCHEMA_VERSION } from '../core/settings-schema'
@@ -12,6 +13,7 @@ import { registerHostCompatibility } from '../settings/host-compatibility'
 import type { InkChapterSettings } from '../settings/settings-model'
 
 export interface PackageHost {
+  actions: CapabilityRegistry
   app: App
   settings: PluginSettings<InkChapterSettings>
   home: InkChapterSettingsHome
@@ -83,10 +85,11 @@ export function packagePlugin(catalog: ModuleSpec[], installed: string[], featur
       if (this.app.workspace && typeof document !== 'undefined') capabilities.add('workspace')
       if (typeof this.app.features?.markdownEditor?.on === 'function' && typeof this.app.commands?.register === 'function') capabilities.add('editor')
       const order = resolveModules(catalog, installed, abi, capabilities)
-      const runtime = new ModuleRuntime(order)
+      const actions = new CapabilityRegistry()
+      const runtime = new ModuleRuntime(order, actions)
       const home = new InkChapterSettingsHome()
       const prefs = new InkChapterPluginSettings(this.app, this.manifest, SETTINGS_SCHEMA_VERSION, installed.includes('headings'))
-      const host: PackageHost = { app: this.app, settings: prefs, home }
+      const host: PackageHost = { actions, app: this.app, settings: prefs, home }
       const cleanup = () => { home.dispose(); runtime.dispose(); prefs.dispose() }
       this.register(cleanup)
       try {

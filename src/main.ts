@@ -26,6 +26,11 @@ import type { HeadingLevelRangeSettings, SpecialHeadingNumberingSettings, Format
 import type { CaptionSettings } from './heading-numbering/caption-system'
 import { DEFAULT_SETTINGS, DEFAULT_UI_SETTINGS, resolveUiSettings } from './settings/default-settings'
 import { planAgentFixes } from './document-utilities/agent-fix-plan'
+import { CapabilityRegistry } from './core/capability-registry'
+import * as bundledCatalog from './modules/catalog.json'
+import { bindBuiltins, type ModuleSpec } from './core/module-runtime'
+import { selectionAction } from './modules/document-selection'
+import { foldActions, foldCommand } from './modules/code-fold-actions'
 import { addAgentPage } from './agent-bridge/page'
 import { assetServices } from './agent-bridge/assets'
 import { remoteServices } from './agent-bridge/remote'
@@ -914,6 +919,7 @@ export default class extends Plugin<InkChapterSettings> {
   private imageList?: { lease: SourceLease; panel: HTMLElement; locked: boolean }
   private imageProjectMigration?: ImageProjectMigrationController
 
+  private readonly actions = new CapabilityRegistry()
   private readonly source = new SourceSession({
     app: () => this.app,
     register: dispose => this.register(dispose),
@@ -4448,7 +4454,15 @@ export default class extends Plugin<InkChapterSettings> {
       console.error('[InkChapter] 图片设置页注册失败', e)
     }
 
-    this.register(addAgentPage(settingsHome, this.source, this.app.commands, {
+    const catalog = ('default' in bundledCatalog ? bundledCatalog.default : bundledCatalog) as readonly ModuleSpec[]
+    const host = new Set<string>()
+    if (this.app.workspace) host.add('workspace')
+    if (typeof this.app.features?.markdownEditor?.on === 'function' && typeof this.app.commands?.register === 'function') host.add('editor')
+    this.register(bindBuiltins(this.actions,catalog,host,{
+      'source-safety': [selectionAction(() => this.source.lease())],
+      'code-fold': foldActions(() => this.documentUtilities?.host),
+    }, () => addAgentPage(settingsHome, this.source, this.app.commands, {
+      actions: this.actions,
       services: assetServices({
         installed: () => true, convert: () => convertImageReferences,
         library: () => {
@@ -4467,7 +4481,7 @@ export default class extends Plugin<InkChapterSettings> {
       planner: () => this.documentUtilities ? planAgentFixes : undefined,
       checking: () => !!this.documentUtilities?.snapshotFor,
       checked: (markdown, refresh) => this.documentUtilities?.snapshotFor?.(this.activeDocumentKeyForDiagnostics(), markdown, refresh) ?? null,
-    }))
+    })))
     this.register(() => { settingsHome.dispose(); this.imageSettingsTab = undefined })
     this.register(registerHostCompatibility(settingsHome, (File as unknown as { option?: { appVersion?: string } }).option?.appVersion))
     this.registerSettingTab(settingsHome)
@@ -5066,7 +5080,7 @@ export default class extends Plugin<InkChapterSettings> {
         id: folded ? 'inkchapter.code-block.fold-all' : 'inkchapter.code-block.unfold-all',
         title: folded ? '墨章：折叠全部代码块' : '墨章：展开全部代码块',
         scope: 'editor',
-        callback: () => this.documentUtilities?.setAllCodeFolded(folded),
+        callback: () => foldCommand(this.actions,folded),
       })
     }
 

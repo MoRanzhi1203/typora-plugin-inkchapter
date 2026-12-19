@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import { CapabilityRegistry } from '../core/capability-registry'
+import { foldActions } from '../modules/code-fold-actions'
 import { opaque } from './document'
 import type { SourcePort } from './document'
 import type { DocumentDiagnosticsSnapshot } from '../document-utilities/diagnostics-types'
@@ -30,6 +32,45 @@ function fixture() {
   }
   return { id, host, lease, source, sessions, hello, sent, closed, send, pair, call, grant, advance: (ms: number) => { now += ms } }
 }
+
+describe('scoped actions', () => {
+  function setup(inspect: boolean) {
+    const f = fixture(), registry = new CapabilityRegistry(), abort = new AbortController()
+    let folded = 1
+    const actions = foldActions(() => ({ foldState: () => ({ blocks: 3, folded }), setAllCodeFolded: () => { folded = 3 } }))
+    registry.bind({ id: 'code-fold', version: '1', required: {} }, actions, abort.signal)
+    f.source.actions = registry
+    const ref = f.grant(inspect)
+    const args = { ...ref, generation: registry.generation, schemaVersion: 1, capabilityId: 'code.fold.state', input: {} }
+    return { ...f, ref, args, abort }
+  }
+  it('never upgrades a read grant, even if the action name and generation are known', () => {
+    const f = setup(false)
+    expect(f.call('get_capabilities').data.available).not.toContain('inkchapter_list_actions')
+    expect(f.call('list_actions',f.ref).data.items).toEqual([])
+    expect(f.call('invoke_action',f.args).error.code).toBe('PERMISSION_DENIED')
+    expect(f.call('read_document',f.ref).ok).toBe(true)
+  })
+  it('checks both versions, input and authority on every call and invalidates old pages', () => {
+    const f = setup(true)
+    expect(f.call('get_capabilities').data.available).toContain('inkchapter_list_actions')
+    const list = f.call('list_actions',f.ref).data
+    expect(list.items.map((a: { id: string }) => a.id)).toEqual(['code.fold.state'])
+    expect(f.call('list_actions',{ ...f.ref, offset: 1 }).error.code).toBe('STALE_PLAN')
+    const invoke = (extra = {}) => f.call('invoke_action',{ ...f.args, ...extra })
+    expect(invoke({ schemaVersion: 2 }).error.code).toBe('VERSION_INCOMPATIBLE')
+    expect(invoke({ input: { folded: true } }).error.code).toBe('INVALID_REQUEST')
+    expect(invoke({ capabilityId: 'code.fold.set', input: { folded: true } }).error.code).toBe('PERMISSION_DENIED')
+    expect(invoke().data).toMatchObject({ ...f.ref, generation: list.generation, result: { folded: 1, blocks: 3 } })
+    f.abort.abort()
+    expect(invoke().error.code).toBe('STALE_PLAN')
+    expect(f.call('list_actions',{ ...f.ref, offset: 1, generation: list.generation }).error.code).toBe('STALE_PLAN')
+    expect(f.call('get_capabilities').data.available).not.toContain('inkchapter_invoke_action')
+    f.lease.revision++
+    expect(invoke().error.code).toBe('STALE_SOURCE')
+    expect(f.closed).toEqual([])
+  })
+})
 
 describe('connection-bound access', () => {
   it('reveals no document at discovery and accepts no request for permission via tool arguments', () => {

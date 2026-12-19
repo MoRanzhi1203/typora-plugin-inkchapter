@@ -101,7 +101,7 @@ export class Bridge {
         const i = buffer.indexOf('\n'), line = buffer.slice(0, i)
         buffer = buffer.slice(i + 1)
         if (!this.sessions) {
-          const match = /^READY 1\.3 ([0-9a-f]{32})$/.exec(line)
+          const match = /^READY 1\.4 ([0-9a-f]{32})$/.exec(line)
           if (!match) return fail()
           this.deadline = 0
           this.state = 'ready'

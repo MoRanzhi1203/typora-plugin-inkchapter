@@ -1,3 +1,4 @@
+import { selectedText } from '../modules/document-selection'
 import { display, outline, Refusal, sameDocument } from './document'
 import type { SourcePort } from './document'
 import { purposes } from './assignments'
@@ -23,9 +24,7 @@ function option(select: HTMLSelectElement, value: string, label: string) {
 export function dispatchDialog(bridge: Bridge, port: SourcePort, blocked: () => boolean, preferred?: string) {
   const sessions = bridge.sessions
   const ready = sessions?.list().filter(p => p.connected && p.listening) ?? []
-  const lease = port.read(), range = document.getSelection()
-  const selected = lease.root && range?.rangeCount === 1 && !range.isCollapsed &&
-    lease.root.contains(range.getRangeAt(0).commonAncestorContainer) ? range.toString() : ''
+  const lease = port.read(), selected = selectedText(lease)
   const dialog = document.createElement('dialog')
   dialog.className = 'inkchapter-agent agent-dispatch'
   dialog.setAttribute('aria-label', '交给 Agent 分析')

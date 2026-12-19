@@ -1,3 +1,4 @@
+import { DisposableStore } from '../utils/disposable-store'
 import { SettingTab } from '@typora-community-plugin/core'
 import type { InkChapterSettingsHome } from '../settings/inkchapter-settings-home'
 import type { SourceSession } from '../modules/source-session'
@@ -310,18 +311,26 @@ class AgentPage extends SettingTab {
 export function addAgentPage(home: InkChapterSettingsHome, source: SourceSession, commands: App['commands'], facts: Omit<SourcePort, 'read'>) {
   const input = new InputGuard()
   const blocked = () => source.composing || input.blocked
-  const page = new AgentPage({ ...facts, writer: agentWriter(source, facts.refresh, blocked),
-    captions: () => source.captionPrefixes(),
-    observeHistory: () => observeHistory(source),
-    feedback: (message, warning) => warning ? source.tasks.warning(message) : source.tasks.info(message),
-    read() {
-      const b = source.binding()
-      if (!b.activePath || b.activePath !== b.editorPath || b.mismatch) throw Error('DOCUMENT_UNBOUND')
-      const lease = source.lease()
-      if (lease.key !== b.activePath || !lease.root?.isConnected || typeof lease.markdown !== 'string') throw Error('DOCUMENT_UNBOUND')
-      return lease
-    } }, blocked)
-  const remove = home.addPage({ id: 'agent-bridge', title: page.name, secondary: true, view: page })
-  const unregister = commands.register({ id: 'ranzhi.inkchapter:inkchapter.agent.dispatch', title: '墨章：交给 Agent 分析', scope: 'editor', callback: () => page.compose() })
-  return () => { unregister(); page.dispose(); input.dispose(); remove() }
+  const owned = new DisposableStore()
+  owned.add(() => input.dispose())
+  try {
+    const page = new AgentPage({ ...facts, writer: agentWriter(source, facts.refresh, blocked),
+      captions: () => source.captionPrefixes(),
+      observeHistory: () => observeHistory(source),
+      feedback: (message, warning) => warning ? source.tasks.warning(message) : source.tasks.info(message),
+      read() {
+        const b = source.binding()
+        if (!b.activePath || b.activePath !== b.editorPath || b.mismatch) throw Error('DOCUMENT_UNBOUND')
+        const lease = source.lease()
+        if (lease.key !== b.activePath || !lease.root?.isConnected || typeof lease.markdown !== 'string') throw Error('DOCUMENT_UNBOUND')
+        return lease
+      } }, blocked)
+    owned.add(home.addPage({ id: 'agent-bridge', title: page.name, secondary: true, view: page }))
+    owned.add(() => page.dispose())
+    owned.add(commands.register({ id: 'ranzhi.inkchapter:inkchapter.agent.dispatch', title: '墨章：交给 Agent 分析', scope: 'editor', callback: () => page.compose() }))
+    return () => owned.dispose()
+  } catch (error) {
+    owned.dispose()
+    throw error
+  }
 }

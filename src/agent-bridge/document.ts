@@ -1,13 +1,15 @@
+import { CapabilityError, type Access, type CapabilityRegistry } from '../core/capability-registry'
 import { randomBytes } from 'crypto'
 import { parseMarkdownHeadings } from '../heading-numbering/heading-number-persistence'
 import type { SourceLease } from '../infrastructure/document-source-transaction'
 import type { DocumentDiagnosticsSnapshot } from '../document-utilities/diagnostics-types'
 import type { TaskServices } from './tasks'
-import { collaboration, edits, permitted, protocol, supports, tasks, tools } from './protocol'
+import { collaboration, edits, permitted, protocol, routes, supports, tasks, tools } from './protocol'
 import type { Args, Code, Tool, TaskTool, Permission } from './protocol'
 
 export const opaque = () => randomBytes(16).toString('hex')
 export interface SourcePort {
+  actions?: CapabilityRegistry
   services?: TaskServices
   inputClear?(): Promise<boolean>
   read(): SourceLease
@@ -66,7 +68,7 @@ export function outline(source: string) {
     return node
   })
 }
-export function capabilities(paired: boolean, inspect = false, check = false, propose = false, repair = false, access?: ReturnType<typeof permitted>, dispatch = false, inboxOnly = false) {
+export function capabilities(paired: boolean, inspect = false, check = false, propose = false, repair = false, access?: ReturnType<typeof permitted>, dispatch = false, inboxOnly = false, actions = false) {
   const unavailable: Record<string, Code> = {}
   const available = tools.filter(name => {
     if (name === 'inkchapter_get_capabilities') return true
@@ -75,6 +77,7 @@ export function capabilities(paired: boolean, inspect = false, check = false, pr
     else if (name in collaboration) {
       if (!dispatch) unavailable[name] = 'PERMISSION_DENIED'
     } else if (inboxOnly) unavailable[name] = 'PERMISSION_DENIED'
+    else if ((name === 'inkchapter_list_actions' || name === 'inkchapter_invoke_action') && !actions) unavailable[name] = 'CAPABILITY_UNAVAILABLE'
     else if (name in tasks && (!access || !supports(name as TaskTool, access))) unavailable[name] = 'PERMISSION_DENIED'
     else if (name in edits && !propose) unavailable[name] = 'PERMISSION_DENIED'
     else if (name === 'inkchapter_propose_diagnostic_fixes' && (!repair || !check)) unavailable[name] = 'CAPABILITY_UNAVAILABLE'
@@ -86,7 +89,8 @@ export function capabilities(paired: boolean, inspect = false, check = false, pr
     unavailable.inkchapter_get_numbering_state = 'CAPABILITY_UNAVAILABLE'
 
   }
-  return { protocol, paired, available, unavailable, ...(access && { access }) }
+  const aliases = Object.fromEntries(available.map(tool => [routes[tool],tool]))
+  return { protocol, paired, available, unavailable, aliases, ...(access && { access }) }
 }
 
 /** Tokens refer to a retained, exact lease, never a client-supplied hash. */
@@ -109,11 +113,38 @@ export class DocumentGrant {
     if (!sameDocument(live, this.lease)) return fail('DOC_NOT_AUTHORIZED')
     return live
   }
+  // A legacy document grant confers no view, configuration or write authority.
+  private readonly allow: Access = action => !this.inboxOnly && action.target === 'document' && action.effect === 'read' &&
+    action.editOwnership === 'none' && action.permissions.every(p => p === 'document.read' || (p === 'document.inspect' && this.inspect))
+
+  private action(tool: Tool, args: Args) {
+    const registry = this.port.actions
+    if (!registry) return fail('CAPABILITY_UNAVAILABLE')
+    this.snapshot(args)
+    const base = { docId: this.docId, version: this.version, generation: registry.generation }
+    if (tool === 'inkchapter_list_actions') {
+      const start = args.offset ?? 0
+      if ((start || args.generation !== undefined) && args.generation !== base.generation) return fail('STALE_PLAN')
+      const { items } = registry.discover(this.allow)
+      this.snapshot(args)
+      if (registry.generation !== base.generation) return fail('STALE_PLAN')
+      return { ...base, ...page(items,start) }
+    }
+    try {
+      const result = registry.invoke(args.capabilityId!,args.schemaVersion!,args.generation!,args.input!,this.allow)
+      this.snapshot(args)
+      if (registry.generation !== base.generation) return fail('STALE_PLAN')
+      return { ...base, capabilityId: args.capabilityId, schemaVersion: args.schemaVersion, status: 'read', result }
+    } catch (error) {
+      if (error instanceof Refusal) throw error
+      return fail(error instanceof CapabilityError ? error.code : 'INTERNAL_ERROR')
+    }
+  }
   call(tool: Tool, args: Args) {
     const live = this.current()
     if (tool === 'inkchapter_get_capabilities') return capabilities(true, this.inspect, this.port.checking(), this.propose, !!this.port.planner?.(),
       this.permissions.some(p => p !== 'dispatch') && this.port.services ? permitted(this.permissions, this.port.services) : undefined,
-      this.permissions.includes('dispatch'), this.inboxOnly)
+      this.permissions.includes('dispatch'), this.inboxOnly, !!this.port.actions?.discover(this.allow).items.some(a => a.available))
     if (this.inboxOnly) return fail('PERMISSION_DENIED')
     const changed = this.lease.revision !== live.revision || this.lease.markdown !== live.markdown
     if (tool === 'inkchapter_get_active_document') {
@@ -131,6 +162,7 @@ export class DocumentGrant {
     const version = this.version, markdown = live.markdown
     const start = args.offset ?? 0
     if (tool === 'inkchapter_read_document') return { version, ...fragment(markdown, start) }
+    if (tool === 'inkchapter_list_actions' || tool === 'inkchapter_invoke_action') return this.action(tool,args)
     if (!this.inspect) return fail('PERMISSION_DENIED')
     if (tool === 'inkchapter_read_section') {
       const nodes = this.nodes ?? []
@@ -140,6 +172,7 @@ export class DocumentGrant {
       return { version, start: first.start, end, ...fragment(markdown.slice(first.start, end), start) }
     }
     if (tool === 'inkchapter_get_outline') return { version, ...page(this.nodes ??= outline(markdown), start) }
+    if (tool !== 'inkchapter_get_diagnostics') return fail('CAPABILITY_UNAVAILABLE')
     if (!this.port.checking()) return fail('CAPABILITY_UNAVAILABLE')
     const snap = this.port.checked(markdown, !this.diagnostics)
     const after = this.current()

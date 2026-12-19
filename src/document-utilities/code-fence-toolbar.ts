@@ -296,6 +296,15 @@ export class CodeFenceToolbar {
     this.opts.emitAudit?.('CONTENT-BLOCK-TOOLBAR-SESSION-RESET', { reason })
   }
 
+  foldState() {
+    const root = this.boundRoot
+    if (this.disposed || !root?.isConnected || !this.surfaceDocumentKey || this.surfaceDocumentKey !== this.documentKey()) return
+    const blocks = root.querySelectorAll<HTMLElement>(CODE_BLOCK_SELECTOR)
+    let folded = 0
+    for (const block of blocks) if (block.classList.contains(CODE_FOLD_CLASS)) folded++
+    return { blocks: blocks.length, folded }
+  }
+
   /** Apply the ordinary per-fence interaction, including caret safety, to this document. */
   setAllCodeFolded(folded: boolean): void {
     const root = this.boundRoot

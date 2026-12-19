@@ -1,0 +1,102 @@
+import { conforms } from './contract-schema'
+import type { Shape } from './contract-schema'
+
+export type Effect = 'read' | 'view' | 'buffer-write' | 'save' | 'resource-write' | 'config-write' | 'module-change' | 'dev-change'
+export interface Contract {
+  readonly id: string
+  readonly title: string
+  readonly description: string
+  readonly schemaVersion: number
+  readonly inputSchema: Shape
+  readonly outputSchema: Shape
+  readonly permissions: readonly string[]
+  readonly target: 'document' | 'window' | 'library' | 'workspace' | 'installation' | 'user'
+  readonly effect: Effect
+  readonly editOwnership: 'none' | 'document-exclusive'
+  readonly idempotency: 'read-only' | 'request-key' | 'none'
+  readonly preview: boolean
+  readonly rollback: 'none' | 'undo' | 'restore' | 'inverse'
+}
+export type Descriptor = Contract & { readonly moduleId: string; readonly moduleVersion: string; readonly dependencies: readonly string[] }
+export type Access = (action: Descriptor) => boolean
+export type Input = Record<string, unknown>
+export type Failure = 'CAPABILITY_UNAVAILABLE' | 'INVALID_REQUEST' | 'PERMISSION_DENIED' | 'STALE_PLAN' | 'VERSION_INCOMPATIBLE' | 'READBACK_FAILED'
+export class CapabilityError extends Error {
+  readonly code: Failure
+  constructor(code: Failure) { super(code); this.code = code }
+}
+export interface Binding {
+  contract: Contract
+  ready(): boolean
+  execute(input: Input): Input
+}
+interface Owner { id: string; version: string; required: Readonly<Record<string,string>> }
+interface Entry { descriptor: Descriptor; ready(): boolean; execute(input: Input): Input }
+function freeze<T>(data: T): T {
+  if (data && typeof data === 'object') {
+    for (const child of Object.values(data)) freeze(child)
+    Object.freeze(data)
+  }
+  return data
+}
+function fail(code: Failure): never { throw new CapabilityError(code) }
+
+/** Per renderer. Activations publish a complete batch or nothing; no callable escapes discovery. */
+export class CapabilityRegistry {
+  private entries = new Map<string,Entry>()
+  private revision = 1
+  get generation() { return this.revision }
+
+  bind(owner: Owner, bindings: readonly Binding[], signal: AbortSignal) {
+    if (signal.aborted) return fail('CAPABILITY_UNAVAILABLE')
+    const batch = new Map<string,Entry>()
+    for (const { contract, ready, execute } of bindings) {
+      const { id, effect, permissions, schemaVersion } = contract
+      if (!/^[a-z][a-z0-9-]*(?:[.][a-z][a-z0-9-]*)+$/.test(id) || id.length > 96 || this.entries.has(id) || batch.has(id) ||
+          !Number.isSafeInteger(schemaVersion) || schemaVersion < 1 || !permissions.length || typeof ready !== 'function' ||
+          typeof execute !== 'function' || (effect === 'read') !== (contract.idempotency === 'read-only') ||
+          (effect === 'buffer-write' || effect === 'save') && contract.editOwnership !== 'document-exclusive') return fail('INVALID_REQUEST')
+      const descriptor: Descriptor = freeze({ ...contract, moduleId: owner.id, moduleVersion: owner.version, dependencies: Object.keys(owner.required) })
+      batch.set(id, { descriptor, ready: () => !signal.aborted && ready(), execute })
+    }
+    if (!batch.size) return () => {}
+    for (const [id, entry] of batch) this.entries.set(id, entry)
+    this.revision++
+    const release = () => {
+      signal.removeEventListener('abort',release)
+      let changed = false
+      for (const [id, entry] of batch) if (this.entries.get(id) === entry) { this.entries.delete(id); changed = true }
+      if (changed) this.revision++
+    }
+    signal.addEventListener('abort',release,{ once: true })
+    return release
+  }
+
+  discover(allow: Access) {
+    const result = []
+    for (const { descriptor, ready } of this.entries.values()) {
+      if (!allow(descriptor)) continue
+      let available = false
+      try { available = ready() } catch { /* service not initialized */ }
+      result.push({ ...descriptor, available })
+    }
+    return { generation: this.generation, items: result }
+  }
+
+  invoke(id: string, schemaVersion: number, generation: number, input: Input, allow: Access) {
+    if (this.generation !== generation) return fail('STALE_PLAN')
+    const entry = this.entries.get(id)
+    if (!entry) return fail('CAPABILITY_UNAVAILABLE')
+    const action = entry.descriptor
+    if (action.schemaVersion !== schemaVersion) return fail('VERSION_INCOMPATIBLE')
+    if (!allow(action)) return fail('PERMISSION_DENIED')
+    if (!conforms(action.inputSchema,input)) return fail('INVALID_REQUEST')
+    let ready = false
+    try { ready = entry.ready() } catch { /* fail closed */ }
+    if (!ready || this.entries.get(id) !== entry) return fail('CAPABILITY_UNAVAILABLE')
+    if (this.generation !== generation) return fail('STALE_PLAN')
+    const result = entry.execute(input)
+    if (!conforms(action.outputSchema,result)) return fail('READBACK_FAILED')
+    return result
+  }
+}

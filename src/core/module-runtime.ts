@@ -1,3 +1,5 @@
+import type { Binding, CapabilityRegistry } from './capability-registry'
+
 /** Composition only. The Typora framework owns the outer plugin and its routes. */
 export interface ModuleSpec {
   id: string
@@ -43,11 +45,35 @@ export function resolveModules(catalog: readonly ModuleSpec[], selected: readonl
   return result
 }
 
+/** The monolithic plugin already owns its services. Validate their catalog owners with
+ * the same resolver and publish their actions together, without activating them twice. */
+export function bindBuiltins(registry: CapabilityRegistry, catalog: readonly ModuleSpec[], host: ReadonlySet<string>,
+  bindings: Readonly<Record<string,readonly Binding[]>>, mount: () => () => void) {
+  const order = resolveModules(catalog,Object.keys(bindings),'1',host)
+  const lifetime = new AbortController()
+  try {
+    for (const owner of order) {
+      if (!Object.hasOwn(bindings,owner.id)) throw Error('Missing built-in owner: ' + owner.id)
+      registry.bind(owner,bindings[owner.id],lifetime.signal)
+    }
+    const close = mount()
+    return () => {
+      if (lifetime.signal.aborted) return
+      lifetime.abort()
+      close()
+    }
+  } catch (error) {
+    lifetime.abort()
+    throw error
+  }
+}
+
 export type ModuleState = 'installed' | 'enabled' | 'active' | 'busy' | 'disabled' | 'restart' | 'failed' | 'blocked' | 'uninstalled'
 export interface ModuleScope {
   readonly signal: AbortSignal
   run<T>(work: (signal: AbortSignal) => Promise<T>): Promise<T>
   own(dispose: () => void): void
+  expose(binding: Binding): void
   provide(name: string, capability: unknown): void
   get<T>(name: string): T | undefined
 }
@@ -74,7 +100,9 @@ export class ModuleRuntime {
   }
 
   readonly order: readonly ModuleSpec[]
-  constructor(order: readonly ModuleSpec[]) {
+  private readonly actions?: CapabilityRegistry
+  constructor(order: readonly ModuleSpec[], actions?: CapabilityRegistry) {
+    this.actions = actions
     this.order = order
     for (const spec of order) this.states.set(spec.id, 'installed')
   }
@@ -132,7 +160,13 @@ export class ModuleRuntime {
     for (const dep of Object.keys(spec.required)) this.activate(dep)
     const abort = new AbortController(), cleanup: (() => void)[] = []
     const allowed = new Set([...Object.keys(spec.required), ...spec.optional])
+    const actions: Binding[] = []
+    let initializing = true
     const scope: ModuleScope = {
+      expose: binding => {
+        if (!initializing || abort.signal.aborted || !this.actions) throw Error('Cannot publish action: ' + id)
+        actions.push(binding)
+      },
       signal: abort.signal,
       run: work => abort.signal.aborted ? Promise.reject(Error('Module no longer active')) : this.run(id, work),
       own: fn => { if (abort.signal.aborted) fn(); else cleanup.push(fn) },
@@ -153,6 +187,8 @@ export class ModuleRuntime {
     try {
       this.factories.get(id)!(scope)
       if (spec.provides.some(key => !this.bindings.has(key))) throw Error('Missing capability: ' + id)
+      initializing = false
+      if (actions.length) cleanup.push(this.actions!.bind(spec, actions, abort.signal))
       this.states.set(id, 'active')
     } catch (error) {
       this.release(id)

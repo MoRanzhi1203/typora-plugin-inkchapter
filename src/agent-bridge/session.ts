@@ -5,7 +5,7 @@ import { ResourceTasks } from './tasks'
 import { identify } from './agents'
 import { Inbox, prepare } from './assignments'
 import type { Draft, Purpose, Receipt } from './assignments'
-import { collaboration, tasks, edits, exact, failure, idPattern, isObject, protocol, valid } from './protocol'
+import { route, exact, failure, idPattern, isObject, protocol, valid } from './protocol'
 import type { Code, CollaborationTool, Tool, Permission, TaskTool } from './protocol'
 import type { SourceLease } from '../infrastructure/document-source-transaction'
 
@@ -223,14 +223,17 @@ export class Sessions {
     if (p.grant ? value.token !== p.token : value.token !== null || tool !== 'inkchapter_get_capabilities') return reject('AUTH_REQUIRED')
     try {
       if (!inputClear) throw new Refusal('IME_ACTIVE')
-      if (tool in edits && !p.operations) throw new Refusal('PERMISSION_DENIED')
-      if (tool in tasks && !p.tasks) throw new Refusal('PERMISSION_DENIED')
-      if (tool in collaboration && !p.inbox) throw new Refusal('PERMISSION_DENIED')
+      const { service } = route(tool)
+      if (service !== 'document' && !p[service]) throw new Refusal('PERMISSION_DENIED')
+      const assignable = service === 'tasks' || service === 'operations'
       if ((value.args.assignmentId || value.args.workerId) && !p.inbox) throw new Refusal('PERMISSION_DENIED')
-      const linked = (tool in tasks || tool in edits) && !!p.inbox?.authorize(tool,value.args,
+      const linked = assignable && !!p.inbox?.authorize(tool,value.args,
         !!value.args.clientId && !!p.tasks?.hasIntent(value.args.clientId))
-      const data = tool in collaboration ? p.inbox!.call(tool as CollaborationTool, value.args) : tool in tasks ? p.tasks!.call(tool as TaskTool, value.args) : tool in edits ? p.operations!.call(tool, value.args) : p.grant ? p.grant.call(tool, value.args) : capabilities(false)
-      if (tool in tasks || tool in edits) p.inbox?.link(linked,data)
+      const data = service === 'inbox' ? p.inbox!.call(tool as CollaborationTool, value.args)
+        : service === 'tasks' ? p.tasks!.call(tool as TaskTool, value.args)
+        : service === 'operations' ? p.operations!.call(tool, value.args)
+        : p.grant ? p.grant.call(tool, value.args) : capabilities(false)
+      if (assignable) p.inbox?.link(linked,data)
       if (tool !== 'inkchapter_wait_for_assignment' || p.inbox?.receipt) this.record(p, tool, 'OK', start)
       this.io.send(id, { ok: true, requestId, data })
     } catch (e) {

@@ -1,3 +1,4 @@
+import { foldActions, foldCommand } from './code-fold-actions'
 import { editor } from 'typora'
 import { SettingTab } from '@typora-community-plugin/core'
 import { CodeFenceToolbar } from '../document-utilities/code-fence-toolbar'
@@ -10,7 +11,7 @@ import '../document-utilities/toolbar-controls.scss'
 import '../document-utilities/toolbar-motion.scss'
 import '../document-utilities/code-fence-toolbar.scss'
 
-export const activate: PackageFeature = ({ app, settings, home }, scope) => {
+export const activate: PackageFeature = ({ app, settings, home, actions }, scope) => {
   const key = documentKeyReader(app)
   const read = () => settings.get('ui')
   const preview = () => read()?.codeBlockPreviewLines === 5 ? 5 : 10
@@ -35,6 +36,7 @@ export const activate: PackageFeature = ({ app, settings, home }, scope) => {
   })
   scope.own(() => { if (pending !== undefined) cancelAnimationFrame(pending); toolbar.dispose() })
   toolbar.mount()
+  for (const action of foldActions(() => toolbar)) scope.expose(action)
   const rebind = () => {
     toolbar.resetForDocument('FILE_OPEN')
     toolbar.rebindEditorSurface()
@@ -48,7 +50,7 @@ export const activate: PackageFeature = ({ app, settings, home }, scope) => {
     scope.own(app.commands.register({
       id: 'ranzhi.inkchapter:inkchapter.code-block.' + (folded ? 'fold-all' : 'unfold-all'),
       title: folded ? '墨章：折叠全部代码块' : '墨章：展开全部代码块',
-      scope: 'editor', callback: () => toolbar.setAllCodeFolded(folded),
+      scope: 'editor', callback: () => { if (!scope.signal.aborted) foldCommand(actions,folded) },
     }))
   }
   class CodePage extends SettingTab {

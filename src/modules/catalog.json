@@ -17,6 +17,7 @@
     "settings": [],
     "resources": [
       "src/modules/source-safety-entry.ts",
+      "src/modules/document-selection.ts",
       "src/modules/source-session.ts",
       "src/modules/source-safety.scss",
       "src/infrastructure/document-source-transaction.ts",
@@ -86,6 +87,7 @@
     ],
     "resources": [
       "src/modules/code-fold-entry.ts",
+      "src/modules/code-fold-actions.ts",
       "src/document-utilities/code-fence-toolbar.ts",
       "src/document-utilities/code-fence-toolbar.scss"
     ]

@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.3（连接程序 1.3.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.4.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -16,7 +16,9 @@ IPC 是逐行 UTF-8 JSON，Broker 在宿主侧添加独立的连接标识。请�
 
 |工具|参数|授权及返回|
 |---|---|---|
-|get_capabilities|无|配对前仅协议和权限状态；之后列明服务缺席或未授权原因|
+|get_capabilities|无|配对前仅协议和权限状态；之后列明服务缺席或未授权原因；aliases 只列可用的专用工具别名|
+|list_actions|引用、可选 offset 和 generation|返回本窗口允许的模块动作、就绪状态、输入输出约束和目录代次。续页须携带原代次|
+|invoke_action|引用、capabilityId、schemaVersion、generation、input|执行已绑定且获准的动作，返回同一文档、版本、代次、动作标识、状态和 result|
 |get_active_document|无|触发本地配对；正文授权后返回窗口、文档、版本、显示名、结构状态。dirty 未知时为 null|
 |read_document|引用、可选 offset|正文；零基 UTF-16 分片，不切断代理对|
 |get_outline|引用、可选 offset|正文及检查；按条分页，parentId 表示层级，line 从 1 起，start 从 0 起|
@@ -30,6 +32,14 @@ IPC 是逐行 UTF-8 JSON，Broker 在宿主侧添加独立的连接标识。请�
 |cancel_operation|proposalId|取消尚未提交的提案，已完成的操作返回原回执|
 
 大纲和诊断每页最多 100 条；超过 512 Ki UTF-16 单元不在渲染线程建立大纲。编号状态不作推断。无直接保存原稿、跨设备或模型调用端点。
+
+## 动作目录
+
+两层发现分别回答「连接程序能发送哪些请求」和「此刻此文档允许哪些操作」。MCP 工具列表固定；模块启停不改写客户端工具列表，不要求客户端支持增量通知。专用工具通过 aliases 查找，沿用原始参数、权限、任务和回执，不能把别名当成 invoke_action 的后门。模块动作从 list_actions 重新获取；available=false 表示服务尚未就绪，停用或越权动作不会出现。目录只在该连接、窗口和文档授权内有效。
+
+[动作注册中心](../../src/core/capability-registry.ts)按作用域注册，同批拒绝重复 ID。schemaVersion 是单个动作的接口版，moduleVersion 是发布者版本，generation 是当前装配代次，version 是文档版本。调用时再次核对文档、服务、权限及封闭参数，结果也必须符合契约。STALE_PLAN 时丢弃所有旧页再发现，VERSION_INCOMPATIBLE 时核对接口，STALE_SOURCE 时重新读取文档版本。决不能自动重放有副作用的调用。切换连接程序或插件版本后须重新连接。
+
+运行 `pnpm run audit:capabilities` 生成 `artifacts/capabilities/manifest.json`。清单含模块目录、设置入口、专用工具输入及最小返回字段、业务动作、命令位置、权限与测试映射。CALLABLE 表示已有调用路径，UI_ADAPTER 表示已有交互等效路径；GAP 表示缺少完整调用路径，未定契约使用 null。静态清单不能证明具体装配的可用性或执行结果。审计会拒绝重复、孤立命令和未识别的命令工厂；新增非命令交互也要更新[语义映射](../../scripts/architecture/capability-map.mjs)。最终交付检查增加 `--require-complete`，存在缺口时失败。
 
 ## 接收任务与回执
 
@@ -48,7 +58,7 @@ IPC 是逐行 UTF-8 JSON，Broker 在宿主侧添加独立的连接标识。请�
 
 ## 导出、图片与分享权限矩阵
 
-下表沿用同一前缀。除正文权限外，含 dispatch 在内的八项附加权限均默认关闭。操作参数“意图”指文档引用加本连接唯一的 32 位小写十六进制 clientId。客户端发现 23 项工具；实际可用范围看配对后的 get_capabilities。组合包按需装配 word、pdf、png、web-render、library 和 image-edit；GitHub 需完整包、已初始化的图床配置和可用的本机认证服务。
+下表沿用同一前缀。除正文权限外，含 dispatch 在内的八项附加权限均默认关闭。操作参数“意图”指文档引用加本连接唯一的 32 位小写十六进制 clientId。客户端发现 25 项工具（保留原 23 个名称和参数）；实际可用范围看配对后的 get_capabilities。组合包按需装配 word、pdf、png、web-render、library 和 image-edit；GitHub 需完整包、已初始化的图床配置和可用的本机认证服务。
 
 |工具|参数|附加权限及返回|
 |---|---|---|

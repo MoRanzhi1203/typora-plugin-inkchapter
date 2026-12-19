@@ -21141,6 +21141,8 @@ export class DocumentUtilityOverlayHost {
     if (!this.disposed) this.contentBlockToolbar?.openImageEditor(img)
   }
 
+  foldState() { return this.disposed ? undefined : this.contentBlockToolbar?.foldState() }
+
   setAllCodeFolded(folded: boolean): void {
     if (!this.disposed) this.contentBlockToolbar?.setAllCodeFolded(folded)
   }

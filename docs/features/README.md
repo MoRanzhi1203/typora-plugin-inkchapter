@@ -4,7 +4,7 @@
 
 |任务与说明|入口|模块源码|依赖|配置键|提供的服务|
 |---|---|---|---|---|---|
-|[Agent 联通（候选）](agent-bridge.md)|设置 → Agent 联通；F1 → 交给 Agent 分析|[agent-bridge](../../src/modules/agent-bridge-entry.ts)|source-safety（check、repair、library、image-edit、word、web-render、pdf、png）|仅本次窗口|—|
+|[Agent 联通（候选）](agent-bridge.md)|设置 → Agent 联通；F1 → 交给 Agent 分析；读取选区和折叠状态|[agent-bridge](../../src/modules/agent-bridge-entry.ts)|source-safety（check、repair、library、image-edit、word、web-render、pdf、png）|仅本次窗口|—|
 |[编辑、保存与恢复](save-protection.md)|文档版本与恢复|[source-safety](../../src/modules/source-safety-entry.ts)|—|—|document.source|
 |[大纲、目录和定位](navigation.md)|侧栏大纲、正文目录|[navigation](../../src/modules/navigation-entry.ts)|source-safety|ui.bodyTocVisible、ui.bodyTocOverrides|—|
 |[独立公式编号](formula-numbering.md)|公式自动编号开关|[formula](../../src/modules/formula-entry.ts)|—|captionFormula|formula.facts|

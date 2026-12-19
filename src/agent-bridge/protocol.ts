@@ -1,6 +1,6 @@
 /** Shared, closed schemas. No host, SDK or platform imports. */
-export const protocol = '1.3'
-export const connectorVersion = '1.3.0'
+export const protocol = '1.4'
+export const connectorVersion = '1.4.0'
 export const frameLimit = 65536
 export const idPattern = /^[a-f0-9]{32}$/
 export type Patch = { start: number; end: number; before: string; after: string }
@@ -15,11 +15,12 @@ export type Format = typeof formats[number]
 export const transfers = ['embed', 'extract', 'relative', 'absolute', 'migrate', 'upload', 'download'] as const
 export type Transfer = typeof transfers[number]
 export type Args = { docId?: string; version?: string; offset?: number; sectionId?: string; severity?: string
+  capabilityId?: string; schemaVersion?: number; generation?: number; input?: Record<string, unknown>
   workerId?: string; assignmentId?: string; outcome?: 'completed' | 'failed' | 'blocked' | 'cancelled'; result?: string
   proposalId?: string; changes?: Patch[]; summary?: string; code?: string
   format?: Format; taskId?: string; clientId?: string; action?: Transfer; scope?: 'library' | 'github'; targets?: { resourceId: string }[] }
 interface Field { type: string; pattern?: string; minimum?: number; maximum?: number; enum?: string[]; maxLength?: number
-  minItems?: number; maxItems?: number; items?: Shape }
+  additionalProperties?: boolean; minItems?: number; maxItems?: number; items?: Shape }
 interface Shape { type: 'object'; properties: Record<string, Field>; required: string[]; additionalProperties: false }
 function schema(properties: Record<string, Field>, required = Object.keys(properties)): Shape {
   return { type: 'object', properties, required, additionalProperties: false }
@@ -93,9 +94,47 @@ export const definitions = {
   inkchapter_read_section: schema({ ...cursor, sectionId: id }, [...required, 'sectionId']),
   inkchapter_get_diagnostics: schema({ ...cursor, severity: { type: 'string', enum: ['error','warning','info'] } }, required),
   ...edits, ...tasks, ...collaboration,
+  inkchapter_list_actions: schema({ ...cursor, generation: offset }, required),
+  inkchapter_invoke_action: schema({ ...ref, generation: offset, schemaVersion: offset,
+    capabilityId: { type: 'string', maxLength: 96, pattern: '^[a-z][a-z0-9-]*([.][a-z][a-z0-9-]*)+$' },
+    input: { type: 'object', additionalProperties: true } }),
 }
 export type Tool = keyof typeof definitions
 export const tools = Object.keys(definitions) as Tool[]
+
+/** Static MCP aliases keep the existing pairing, assignment and receipt protocols.
+ * They are never accepted as a second entry point through invoke_action. */
+export const routes = {
+  inkchapter_get_capabilities: 'bridge.capabilities',
+  inkchapter_get_active_document: 'document.active',
+  inkchapter_read_document: 'document.read',
+  inkchapter_get_outline: 'heading.outline',
+  inkchapter_read_section: 'section.read',
+  inkchapter_get_diagnostics: 'diagnostic.list',
+  inkchapter_propose_edits: 'edit.propose',
+  inkchapter_preview_edits: 'edit.preview',
+  inkchapter_propose_diagnostic_fixes: 'diagnostic.propose',
+  inkchapter_request_apply: 'edit.apply',
+  inkchapter_get_operation_status: 'edit.status',
+  inkchapter_cancel_operation: 'edit.cancel',
+  inkchapter_export_document: 'export.document',
+  inkchapter_inspect_resources: 'image.references',
+  inkchapter_query_gallery: 'gallery.list',
+  inkchapter_propose_resource_transfer: 'resource.propose',
+  inkchapter_apply_resource_transfer: 'resource.apply',
+  inkchapter_create_share_manifest: 'share.create',
+  inkchapter_get_task_status: 'task.status',
+  inkchapter_cancel_task: 'task.cancel',
+  inkchapter_wait_for_assignment: 'assignment.wait',
+  inkchapter_get_assignment: 'assignment.read',
+  inkchapter_report_assignment: 'assignment.report',
+  inkchapter_list_actions: 'action.list',
+  inkchapter_invoke_action: 'action.invoke',
+} as const satisfies Record<Tool,string>
+export function route(tool: Tool) {
+  const service = tool in collaboration ? 'inbox' : tool in tasks ? 'tasks' : tool in edits ? 'operations' : 'document'
+  return { service, id: routes[tool], inputSchema: definitions[tool] } as const
+}
 export const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 export const exact = (v: Record<string, unknown>, keys: string[]) =>
   Object.keys(v).length === keys.length && keys.every(k => Object.prototype.hasOwnProperty.call(v, k))
@@ -103,6 +142,8 @@ function matches(spec: Shape, args: unknown): boolean {
   return isObject(args) && spec.required.every(k => Object.prototype.hasOwnProperty.call(args, k)) && Object.entries(args).every(([k, v]) => {
     if (!Object.prototype.hasOwnProperty.call(spec.properties, k)) return false
     const field = spec.properties[k]
+    // This envelope contains data only. The live owner enforces its closed schema before execution.
+    if (field.type === 'object') return isObject(v) && Object.keys(v).length <= 64
     if (field.type === 'array') return Array.isArray(v) && v.length >= field.minItems! && v.length <= field.maxItems! && v.every(p => matches(field.items!, p))
     if (field.type === 'integer') return typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= field.maximum!
     return typeof v === 'string' && (!field.pattern || new RegExp(field.pattern).test(v)) && (!field.enum || field.enum.includes(v)) &&
@@ -113,6 +154,7 @@ export function valid(name: unknown, args: unknown): args is Args {
   return typeof name === 'string' && tools.includes(name as Tool) && matches(definitions[name as Tool], args)
 }
 export const messages = {
+  STALE_PLAN: '能力目录已变化，请重新获取', VERSION_INCOMPATIBLE: '能力接口版本不匹配',
   TARGET_UNSAFE: '目标不在允许范围或已存在', RESOURCE_CHANGED: '资源或目标已变化，请重新核对',
   TASK_FAILED: '任务未完成，请在墨章核对结果', OUTCOME_UNKNOWN: '操作已发出，结果未核实，请勿重试',
   ACCESS_UNVERIFIED: '无法确认访问范围或可见性', TASK_BUSY: '请先结束当前任务',
@@ -128,5 +170,5 @@ export const messages = {
 export type Code = keyof typeof messages
 export function failure(requestId: string, code: Code) {
   return { ok: false as const, requestId, error: { code, message: messages[code],
-    retryable: ['HOST_OFFLINE','STALE_SOURCE','STALE_DIAGNOSTICS','TIMEOUT','DOCUMENT_UNBOUND'].includes(code) } }
+    retryable: ['HOST_OFFLINE','STALE_PLAN','STALE_SOURCE','STALE_DIAGNOSTICS','TIMEOUT','DOCUMENT_UNBOUND'].includes(code) } }
 }

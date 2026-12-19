@@ -1,0 +1,161 @@
+/** Inventory source anchors without loading Typora or a user's profile. Run at repository root. */
+import fs from 'node:fs'
+import path from 'node:path'
+import ts from 'typescript'
+import { build } from 'esbuild'
+import { pathToFileURL } from 'node:url'
+import { inventory } from './capability-map.mjs'
+import { tools, route, protocol } from '../../src/agent-bridge/protocol.ts'
+
+const read = file => fs.readFileSync(file,'utf8')
+const catalog = JSON.parse(read('src/modules/catalog.json'))
+const core = { id: 'core', version: JSON.parse(read('src/manifest.json')).version, required: {}, settings: [] }
+const modules = new Map([...catalog,core].map(m => [m.id,m]))
+const out = 'artifacts/capabilities'
+const ensure = (valid, detail) => { if (!valid) throw Error(detail) }
+const commandSites = new Map(), settingsPages = []
+function scan(file) {
+  const text = read(file), tree = ts.createSourceFile(file,text,ts.ScriptTarget.Latest,true)
+  function addCommand(id, anchor) {
+    const name = id.replace(/^(ranzhi\.inkchapter:)?inkchapter\./,'')
+    if (!commandSites.has(name)) commandSites.set(name,[])
+    commandSites.get(name).push(anchor)
+  }
+  function visit(node) {
+    if (ts.isCallExpression(node)) {
+      const callee = node.expression.getText(tree)
+      const first = node.arguments[0]
+      const anchor = { file, line: tree.getLineAndCharacterOfPosition(node.getStart(tree)).line + 1 }
+      if (callee.endsWith('.registerCommand') || /(^|\.)commands\.register$/.test(callee) || callee.endsWith('.addPage')) {
+        const id = first && ts.isObjectLiteralExpression(first) && first.properties.find(p => p.name?.getText(tree) === 'id')?.initializer
+        if (callee.endsWith('.addPage')) {
+          ensure(id,'Unresolved settings page: ' + file)
+          settingsPages.push({ ...anchor, key: id.getText(tree) })
+        } else if (id && ts.isStringLiteralLike(id)) addCommand(id.text,anchor)
+        else if (id && ts.isConditionalExpression(id) && ts.isStringLiteral(id.whenTrue) && ts.isStringLiteral(id.whenFalse)) {
+          for (const option of [id.whenTrue,id.whenFalse]) addCommand(option.text,anchor)
+        } else if (first?.getText(tree).startsWith('insertTocCommand(') || id && id.getText(tree).endsWith('+ insert.id')) {
+          addCommand('navigation.insert-toc',anchor)
+        } else if (id && ts.isTemplateExpression(id) && id.head.text === 'inkchapter.image.') {
+          let loop = node.parent
+          while (loop && !ts.isForOfStatement(loop)) loop = loop.parent
+          const list = loop?.expression
+          const rows = list && ts.isAsExpression(list) ? list.expression : list
+          ensure(rows && ts.isArrayLiteralExpression(rows),'Unknown image command generator')
+          for (const pair of rows.elements) {
+            ensure(ts.isArrayLiteralExpression(pair) && ts.isStringLiteral(pair.elements[0]),'Unknown command variant')
+            addCommand('image.' + pair.elements[0].text,anchor)
+          }
+        } else if (file === 'src/modules/code-fold-entry.ts' && id && id.getText(tree).includes('inkchapter.code-block.')) {
+          for (const match of id.getText(tree).matchAll(/'(unfold-all|fold-all)'/g)) addCommand('code-block.' + match[1],anchor)
+        } else if (!(file === 'src/modules/source-safety-entry.ts' && id && id.getText(tree).endsWith('+ id'))) {
+          throw Error('Unreviewed command factory: ' + file + ':' + anchor.line)
+        }
+      } else if (file === 'src/modules/source-safety-entry.ts' && callee === 'command') {
+        ensure(ts.isStringLiteral(first),'Unresolved document command')
+        addCommand('document.' + first.text,anchor)
+      }
+    }
+    ts.forEachChild(node,visit)
+  }
+  visit(tree)
+}
+for (const name of fs.readdirSync('src',{ recursive: true }).sort()) {
+  if (/\.tsx?$/.test(name) && !/\.(test|d)\.tsx?$/.test(name)) scan('src/' + name.replaceAll('\\','/'))
+}
+const mapped = new Set()
+for (const row of inventory) {
+  ensure(modules.has(row.moduleId) && fs.existsSync(row.service),'Invalid owner/service: ' + row.id)
+  for (const command of row.commands) {
+    ensure(commandSites.has(command) && !mapped.has(command),'Missing or duplicate command: ' + command)
+    mapped.add(command)
+  }
+}
+for (const command of commandSites.keys()) ensure(mapped.has(command),'Orphan command: ' + command)
+for (const mod of catalog) ensure(inventory.some(row => row.moduleId === mod.id),'Unmapped module: ' + mod.id)
+ensure(new Set(inventory.map(row => row.id)).size === inventory.length,'Duplicate business action')
+
+// Bundle only contract factories. Never load the plugin, start services or evaluate client data.
+const contractFile = path.join(out,'contracts.mjs')
+await build({ stdin: { contents: [
+  "import { foldContracts } from './src/modules/code-fold-actions'",
+  "import { selectionAction } from './src/modules/document-selection'",
+  "export const contracts = [...Object.values(foldContracts), selectionAction(() => { throw Error() }).contract]",
+].join('\n'), resolveDir: process.cwd() }, bundle: true, platform: 'node', format: 'esm', outfile: contractFile })
+const { contracts } = await import(pathToFileURL(contractFile))
+const bindings = new Map(contracts.map(contract => [contract.id,contract]))
+ensure(bindings.size === contracts.length,'Duplicate binding')
+for (const id of bindings.keys()) ensure(inventory.some(row => row.id === id),'Orphan binding: ' + id)
+const basic = (fields) => ({ type: 'object', required: Object.keys(fields), properties: Object.fromEntries(
+  Object.entries(fields).map(([name,type]) => [name,{ type }])) })
+const page = basic({ items: 'array', nextOffset: ['integer','null'] })
+const fragment = basic({ version: 'string', markdown: 'string', offset: 'integer', nextOffset: ['integer','null'], truncated: 'boolean' })
+const outputs = {
+  'bridge.capabilities': basic({ protocol: 'string', paired: 'boolean', available: 'array', unavailable: 'object', aliases: 'object' }),
+  'document.active': basic({ id: 'string', version: 'string', displayName: 'string', hostInstanceId: 'string' }),
+  'document.read': fragment, 'heading.outline': page, 'section.read': fragment, 'diagnostic.list': page, 'image.references': page,
+  'action.list': page, 'action.invoke': basic({ capabilityId: 'string', schemaVersion: 'integer', generation: 'integer', result: 'object' }),
+  operations: basic({ proposalId: 'string', sourceVersion: 'string', status: 'string', bufferVerified: 'boolean' }),
+  tasks: basic({ taskId: 'string', status: 'string', done: 'integer', total: 'integer', outputs: 'array' }),
+  inbox: basic({ status: 'string' }),
+}
+const aliases = tools.map(tool => {
+  const { service, id, inputSchema } = route(tool)
+  const outputSchema = outputs[id] ?? outputs[service]
+  ensure(outputSchema && !bindings.has(id),'Missing output or duplicate route: ' + tool)
+  const base = { document: 'session', inbox: 'assignments', tasks: 'tasks', operations: 'operations' }[service]
+  return { id, tool, service, inputSchema, outputSchema, tests: ['src/agent-bridge/' + base + '.test.ts'] }
+})
+const routes = new Map(aliases.map(row => [row.id,row]))
+ensure(routes.size === tools.length,'Duplicate protocol id')
+// Partial paths are evidence for reuse, not credit for an equivalent operation.
+const partial = {
+  'gallery.list': ['gallery.list','Metadata only; no resource selection handles'],
+  'share.create': ['share.create','Files and destination can only be selected in the host'],
+  'document.replace': ['edit.propose','Only bounded proposals, no explicit whole-document operation'],
+  'diagnostic.fix': ['diagnostic.propose','No stable selection of individual diagnostics'],
+  'image.convert': ['resource.propose','Copy destinations require local selection'],
+  'image.upload': ['resource.propose','Only indexed references, no separate target selection'],
+  'image.download': ['resource.propose','Selection of destination requires the host'],
+}
+const actions = inventory.map(row => {
+  const { id, effect } = row, mod = modules.get(row.moduleId), binding = bindings.get(id)
+  const format = id.match(/^export\.(docx|html|pdf|png)$/)?.[1]
+  const incomplete = partial[id]
+  const route = routes.get(format ? 'export.document' : incomplete?.[0] ?? id)
+  const callable = !incomplete && (!!route || binding?.effect === 'read')
+  const status = callable ? id === 'document.selection' ? 'UI_ADAPTER' : 'CALLABLE' : 'GAP'
+  const tests = route?.tests ?? (id === 'document.selection' ? ['src/modules/document-selection.test.ts']
+    : binding ? ['src/agent-bridge/session.test.ts','src/document-utilities/content-block-toolbar-controller.test.ts'] : [])
+  for (const test of tests) ensure(fs.existsSync(test),'Missing test: ' + test)
+  const doc = effect === 'buffer-write' || effect === 'save'
+  const ui = row.commands.flatMap(command => commandSites.get(command).map(site => ({ command, ...site })))
+  const permissionKey = format ? 'export' : ({ 'document.active':'document.read','document.read':'document.read',
+    'heading.outline':'document.inspect','section.read':'document.inspect','diagnostic.list':'document.inspect',
+    'diagnostic.propose':'propose','image.references':'resources','gallery.list':'gallery','share.create':'share',
+    'document.replace':'propose','diagnostic.fix':'propose','image.convert':'migrate','image.upload':'transfer','image.download':'transfer' })[id]
+  const permission = permissionKey && [permissionKey]
+  if (id === 'share.create') permission.push('gallery','remoteWrite')
+  if (['image.convert','image.upload','image.download'].includes(id)) permission.push('resources')
+  if (id === 'image.upload') permission.push('remoteWrite')
+  return { ...row, ui, status, moduleVersion: mod.version, dependencies: mod.required, lifecycle: mod.activation ?? 'host',
+    risk: doc ? 'content' : effect === 'read' ? 'disclosure' : effect === 'view' ? 'focus' : 'external-change',
+    tool: route?.tool ?? (callable ? 'inkchapter_invoke_action' : null), ...(format && { fixed: { format } }),
+    permissions: binding?.permissions ?? (permission ?? null),
+    target: binding?.target ?? (effect === 'module-change' ? 'installation' : effect === 'config-write' ? 'user' : 'document'),
+    editOwnership: binding?.editOwnership ?? (doc ? 'document-exclusive' : 'none'),
+    schemaVersion: binding?.schemaVersion ?? (route ? 1 : null),
+    transport: route ? { protocol, service: route.service } : null,
+    inputSchema: binding?.inputSchema ?? route?.inputSchema ?? null, outputSchema: binding?.outputSchema ?? route?.outputSchema ?? null,
+    preview: binding?.preview ?? (route ? route.service === 'tasks' && id !== 'image.references' || route.service === 'operations' : null),
+    rollback: binding?.rollback ?? (doc ? 'undo' : 'none'),
+    idempotency: binding?.idempotency ?? (route?.inputSchema.properties.clientId ? 'request-key' : effect === 'read' ? 'read-only' : 'none'),
+    tests, ...(status === 'GAP' && { reason: incomplete?.[1] ?? (binding ? 'No authorized remote path' : 'No complete remote contract') }) }
+})
+const gaps = actions.filter(row => row.status === 'GAP').length
+const stats = { actions: actions.length, gaps, commands: mapped.size, settingsPages: settingsPages.length, modules: catalog.length }
+const manifest = { protocol, stats, settingsPages, modules: catalog.map(({ id,version,settings,required,optional }) =>
+  ({ id,version,settings,required,optional })), aliases, actions }
+fs.writeFileSync(path.join(out,'manifest.json'), JSON.stringify(manifest,null,2) + '\n')
+console.log(JSON.stringify(stats))
+if (process.argv.includes('--require-complete')) ensure(!gaps,'Unresolved actions: ' + gaps)
