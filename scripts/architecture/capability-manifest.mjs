@@ -78,6 +78,7 @@ ensure(new Set(inventory.map(row => row.id)).size === inventory.length,'Duplicat
 // Bundle only contract factories. Never load the plugin, start services or evaluate client data.
 const contractFile = path.join(out,'contracts.mjs')
 await build({ stdin: { contents: [
+  "import { moduleContracts } from './src/core/module-actions'",
   "import { foldContracts } from './src/modules/code-fold-actions'",
   "import { selectionAction } from './src/modules/document-selection'",
   "import { headingActions, captionActions } from './src/modules/numbering-actions'",
@@ -85,7 +86,7 @@ await build({ stdin: { contents: [
   "import { formulaAction } from './src/modules/formula-action'",
   "const absent = () => undefined",
   "const facts = [...navigationActions(absent), ...headingActions(absent), ...['figure','table','code'].flatMap(kind => captionActions(kind,absent)), formulaAction(absent,absent)]",
-  "export const contracts = [...Object.values(foldContracts), selectionAction(absent).contract, ...facts.map(a => a.contract)]",
+  "export const contracts = [...moduleContracts, ...Object.values(foldContracts), selectionAction(absent).contract, ...facts.map(a => a.contract)]",
 ].join('\n'), resolveDir: process.cwd() }, bundle: true, platform: 'node', format: 'esm', outfile: contractFile })
 const { contracts } = await import(pathToFileURL(contractFile))
 const bindings = new Map(contracts.map(contract => [contract.id,contract]))
@@ -138,6 +139,7 @@ const actions = inventory.map(row => {
   const callable = !incomplete && (!!route || binding?.effect === 'read' || id === 'toc.insert' && binding?.effect === 'buffer-write')
   const status = callable ? id === 'document.selection' ? 'UI_ADAPTER' : 'CALLABLE' : 'GAP'
   const tests = binding?.effect === 'buffer-write' ? ['src/agent-bridge/operations.test.ts'] : route?.tests ?? (id === 'document.selection' ? ['src/modules/document-selection.test.ts']
+    : binding && id.startsWith('module.') ? ['src/core/module-manager.test.ts','src/agent-bridge/session.test.ts']
     : id === 'formula.facts' ? ['src/modules/formula-action.test.ts']
     : binding && id.startsWith('heading.') ? ['src/heading-numbering/numbering-persistence-service.test.ts']
     : binding && (id.endsWith('.facts') || id === 'object.conflicts') ? ['src/heading-numbering/object-number-persistence-service.test.ts']

@@ -132,8 +132,12 @@ export class DocumentGrant {
     return live
   }
   // A legacy document grant confers no view, configuration or write authority.
-  private readonly allow: Access = action => !this.inboxOnly && action.target === 'document' && action.effect === 'read' &&
-    action.editOwnership === 'none' && action.permissions.every(p => p === 'document.read' || (p === 'document.inspect' && this.inspect))
+  private readonly allow: Access = action => {
+    if (this.inboxOnly || action.effect !== 'read' || action.editOwnership !== 'none') return false
+    if (action.target === 'installation') return action.moduleId === 'core' && this.permissions.includes('moduleInspect') &&
+      action.permissions.length === 1 && action.permissions[0] === 'module.inspect'
+    return action.target === 'document' && action.permissions.every(p => p === 'document.read' || (p === 'document.inspect' && this.inspect))
+  }
 
   private readonly allowStructure: Access = a => !this.inboxOnly && this.inspect && this.propose && a.moduleId === 'navigation' &&
     structureIds.some(id => id === a.id) && a.effect === 'buffer-write' && a.target === 'document' && a.preview &&
@@ -182,7 +186,7 @@ export class DocumentGrant {
   call(tool: Tool, args: Args) {
     const live = this.current()
     if (tool === 'inkchapter_get_capabilities') return capabilities(true, this.inspect, this.port.checking(), this.propose, !!this.port.planner?.(),
-      this.permissions.some(p => p !== 'dispatch') && this.port.services ? permitted(this.permissions, this.port.services) : undefined,
+      this.permissions.some(p => p !== 'dispatch' && p !== 'moduleInspect') && this.port.services ? permitted(this.permissions, this.port.services) : undefined,
       this.permissions.includes('dispatch'), this.inboxOnly, !!this.port.actions?.discover(this.visible).items.some(a => a.available), this.continuous, this.canSave && !!this.port.writer?.save)
     if (this.inboxOnly) return fail('PERMISSION_DENIED')
     const changed = this.lease.revision !== live.revision || this.lease.markdown !== live.markdown

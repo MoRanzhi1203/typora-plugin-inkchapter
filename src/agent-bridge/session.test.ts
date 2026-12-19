@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { CapabilityRegistry } from '../core/capability-registry'
+import { bindModuleQueries } from '../core/module-actions'
+import { ModuleManager } from '../core/module-manager'
 import { foldActions } from '../modules/code-fold-actions'
 import { opaque } from './document'
 import type { SourcePort } from './document'
@@ -23,9 +25,9 @@ function fixture() {
   const pair = () => send({ kind: 'pair', challenge: hello.challenge, seq: seq++ })
   let token: string | null = null
   const call = (name: string, args = {}, overrides = {}) => send({ kind: 'call', tool: 'inkchapter_' + name, args, token, seq: seq++, ...overrides })
-  function grant(inspect = true) {
+  function grant(inspect = true, modules = false) {
     pair()
-    sessions.decide(id, inspect ? 'inspect' : 'read')
+    sessions.decide(id, inspect ? 'inspect' : 'read',modules ? ['moduleInspect'] : [])
     token = sent[sent.length - 1].token
     const result = call('get_active_document').data
     return { docId: result.id, version: result.version }
@@ -34,6 +36,25 @@ function fixture() {
 }
 
 describe('scoped actions', () => {
+  it.each([true,false])('separates module inspection from document access: %s', modules => {
+    const f = fixture(), actions = f.source.actions = new CapabilityRegistry()
+    const manager = new ModuleManager([],actions,{ probes: {} },'1',new Set())
+    const close = bindModuleQueries(actions,manager,'1')
+    const ref = f.grant(!modules,modules)
+    const { items, generation } = f.call('list_actions',ref).data
+    const invoke = (input = {}) => f.call('invoke_action',{ ...ref, generation, schemaVersion: 1, capabilityId: 'module.catalog', input })
+    if (modules) {
+      expect(items).toHaveLength(4)
+      expect(invoke().data.result).toEqual({ assembly: 'full', items: [] })
+      expect(invoke({ grant: 'manage' }).error.code).toBe('INVALID_REQUEST')
+      expect(f.call('get_outline',ref).error.code).toBe('PERMISSION_DENIED')
+      close()
+      expect(invoke().error.code).toBe('STALE_PLAN')
+    } else {
+      expect(items).toEqual([])
+      expect(invoke().error.code).toBe('PERMISSION_DENIED')
+    }
+  })
   function setup(inspect: boolean) {
     const f = fixture(), registry = new CapabilityRegistry(), abort = new AbortController()
     let folded = 1

@@ -27,6 +27,8 @@ import type { CaptionSettings } from './heading-numbering/caption-system'
 import { DEFAULT_SETTINGS, DEFAULT_UI_SETTINGS, resolveUiSettings } from './settings/default-settings'
 import { planAgentFixes } from './document-utilities/agent-fix-plan'
 import { CapabilityRegistry } from './core/capability-registry'
+import { ModuleManager } from './core/module-manager'
+import { bindModuleQueries } from './core/module-actions'
 import * as bundledCatalog from './modules/catalog.json'
 import { bindBuiltins, type ModuleSpec } from './core/module-runtime'
 import { selectionAction } from './modules/document-selection'
@@ -4462,6 +4464,16 @@ export default class extends Plugin<InkChapterSettings> {
     const host = new Set<string>()
     if (this.app.workspace) host.add('workspace')
     if (typeof this.app.features?.markdownEditor?.on === 'function' && typeof this.app.commands?.register === 'function') host.add('editor')
+    const manager = new ModuleManager(catalog,this.actions,{ probes: {
+      'source-safety': () => !this.source.disposed,
+      check: () => !!this.documentUtilities?.snapshotFor,
+      repair: () => !!this.documentUtilities?.snapshotFor && !this.source.disposed,
+      'code-fold': () => !!this.documentUtilities?.host,
+      headings: () => !!this.numberingPersistence,
+      formula: () => !!this.captionService,
+      library: () => !!this.imageAssetService,
+    } },'1',host)
+    this.register(bindModuleQueries(this.actions,manager,this.manifest.version))
     this.register(bindBuiltins(this.actions,catalog,host,{
       'source-safety': [selectionAction(() => this.source.lease())],
       navigation: navigationActions(() => !document.body.classList.contains('typora-sourceview-on')),

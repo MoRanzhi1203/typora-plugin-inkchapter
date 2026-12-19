@@ -6,6 +6,7 @@ export const idPattern = /^[a-f0-9]{32}$/
 export type Patch = { start: number; end: number; before: string; after: string }
 export const permissions = {
   dispatch: '接收墨章任务',
+  moduleInspect: '查看模块、依赖及启停影响（只读）',
   export: '导出文件', resources: '当前稿件图片', gallery: '图库与远端目录', transfer: '传输图片',
   migrate: '转换和迁移引用', remoteWrite: 'GitHub 新建文件', share: '发布分享清单',
 }

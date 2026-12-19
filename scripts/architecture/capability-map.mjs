@@ -144,8 +144,11 @@ group('agent-bridge','agent-bridge/page','任务与回执',[
   ['bridge.audit','查看联通记录',read], ['bridge.clear','清空联通记录',config],
   ['assignment.clear','清除任务结果',config], ['bridge.check','检查连接状态',read],
 ])
-group('core','modules/package-host','管理与安装组合',[
+group('core','core/module-manager','管理与安装组合',[
   ['module.catalog','列出可选模块及依赖',read], ['module.state','查看当前装配和状态',read],
+  ['module.dependencies','查询依赖和影响范围',read], ['module.preview','预览启停顺序及限制',read],
+])
+group('core','modules/package-host','管理与安装组合',[
   ['module.enable','启用或停用模块',manage], ['module.install','安装或调整组合',manage],
   ['module.remove','卸载',manage], ['module.update','更新',manage], ['module.rollback','回滚',manage],
 ])

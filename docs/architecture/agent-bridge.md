@@ -45,6 +45,19 @@ IPC 是逐行 UTF-8 JSON，Broker 在宿主侧添加独立的连接标识。请�
 
 运行 `pnpm run audit:capabilities` 生成 `artifacts/capabilities/manifest.json`。清单含模块目录、设置入口、专用工具输入及最小返回字段、业务动作、命令位置、权限与测试映射。CALLABLE 表示已有调用路径，UI_ADAPTER 表示已有交互等效路径；GAP 表示缺少完整调用路径，未定契约使用 null。静态清单不能证明具体装配的可用性或执行结果。审计会拒绝重复、孤立命令和未识别的命令工厂；新增非命令交互也要更新[语义映射](../../scripts/architecture/capability-map.mjs)。最终交付检查增加 `--require-complete`，存在缺口时失败。
 
+## 模块查询
+
+本地额外勾选 moduleInspect 才允许 core 发布的 installation / read / module.inspect 动作。查询仍需当前连接、文档引用和目录代次，不授予资源、编辑、配置或安装权限。可通过 list_actions 发现以下动作，使用 invoke_action 传入表内 input。
+
+|动作|input|结果|
+|---|---|---|
+|module.catalog|{}|当前窗口组合或完整包、版本、依赖、缺失宿主能力、装配和运行状态|
+|module.state|{id}|指定模块的依赖版本、声明服务、已注册动作和就绪状态。就绪不等于有调用权限|
+|module.dependencies|{id}|正反依赖、可选依赖、安装和停用顺序（含自身）、缺失项及实际受影响的已启用模块|
+|module.preview|{id, enable}|启停差量、忙碌项、断连与整包重启要求。只读预览不能提交执行|
+
+[模块管理器](../../src/core/module-manager.ts)与组合包设置页共用运行时和依赖图。AVAILABLE 仅指目录可选；INSTALLED_DISABLED 通过 runtime 区分依赖被阻塞和显式停用。完整包没有独立运行探针的模块用 BUNDLED 标记。装配是本窗口已加载的版本，不能作为磁盘已验证、升级成功或重启完成的依据。无公开动作的依赖启停也会使旧 generation 失效；忙碌状态须在实际变更时重新检查。
+
 ## 本稿连续操作与编辑权
 
 配对只允许提案时沿用 perOperation。选择连续修改为本次连接、本窗口、本稿的 preAuthorized 文档授权，另有明确的允许保存选项。预设里的未选能力不会生效。当前不跨会话续权。客户端声明的名称、版本不能证明身份。编辑权由[本地状态机](../../src/agent-bridge/edit-ownership.ts)单独管理。通过用户主动交接、Broker 文件占用复核、原生输入检查和文档锁后，才进入 AGENT_OWNED。用户交接与收回只在本地，不提供申请或批准交接的 MCP 参数。

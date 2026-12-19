@@ -1,3 +1,5 @@
+import { ModuleManager } from '../core/module-manager'
+import { bindModuleQueries } from '../core/module-actions'
 import { File } from 'typora'
 import { bindHostGuides } from '../infrastructure/host-guides'
 import { installHints } from '../utils/ui-interaction'
@@ -22,7 +24,7 @@ export type PackageFeature = (host: PackageHost, scope: ModuleScope) => void
 
 class ModulePage extends SettingTab {
   get name() { return '模块管理' }
-  constructor(private runtime: ModuleRuntime, private prefs: PackageHost['settings'], private catalog: ModuleSpec[]) { super() }
+  constructor(private runtime: ModuleRuntime, private prefs: PackageHost['settings'], private manager: ModuleManager) { super() }
   private off?: () => void
   onhide() { this.off?.(); this.off = undefined }
   onshow() {
@@ -36,21 +38,22 @@ class ModulePage extends SettingTab {
       row.addName('安装与更新')
       row.addDescription('下方开关只控制已安装模块。要增加、卸载或更新模块，请在退出 Typora 后使用墨章模块安装管理器。')
     })
-    for (const item of this.catalog) {
+    for (const item of this.manager.catalog) {
       const state = this.runtime.state(item.id)
       const enabled = ['active', 'enabled', 'busy'].includes(state)
-      const status = { installed: '依赖已就绪，待启用', enabled: '已启用', active: '已激活', busy: '任务运行中',
+      const status = { starting: '启动中', stopping: '停止中', installed: '依赖已就绪，待启用', enabled: '已启用', active: '已激活', busy: '任务运行中',
         disabled: '已停用', restart: '等待重启', failed: '启动失败', blocked: '依赖未启用', uninstalled: '未安装' }[state]
-      const names = (ids: readonly string[]) => ids.map(id => this.catalog.find(spec => spec.id === id)?.name ?? id).join('、') || '无'
-      const dependencies = names(Object.keys(item.required))
+      const names = (ids: readonly string[]) => ids.map(id => this.manager.catalog.find(spec => spec.id === id)?.name ?? id).join('、') || '无'
+      const dependencies = this.manager.dependencies(item.id)
       this.addSetting(row => {
         row.addName(item.name)
-        row.addDescription([status, item.version, '核心 ' + item.core, '依赖：' + dependencies,
-          '可选：' + names(item.optional)].join(' · '))
+        row.addDescription([status, item.version, '核心 ' + item.core, '依赖：' + names(dependencies.required),
+          '可选：' + names(dependencies.optional), '依赖本模块：' + names(dependencies.requiredBy),
+          '停用影响：' + names(dependencies.enabledDependents)].join(' · '))
         if (state === 'uninstalled') return
         row.addCheckbox(input => {
           input.checked = enabled
-          input.disabled = state === 'busy'
+          input.disabled = ['busy','starting','stopping'].includes(state)
           input.setAttribute('aria-label', '启用' + item.name)
           input.onchange = () => {
             try {
@@ -87,12 +90,14 @@ export function packagePlugin(catalog: ModuleSpec[], installed: string[], featur
       const order = resolveModules(catalog, installed, abi, capabilities)
       const actions = new CapabilityRegistry()
       const runtime = new ModuleRuntime(order, actions)
+      const manager = new ModuleManager(catalog,actions,{ runtime },abi,capabilities)
       const home = new InkChapterSettingsHome()
       const prefs = new InkChapterPluginSettings(this.app, this.manifest, SETTINGS_SCHEMA_VERSION, installed.includes('headings'))
       const host: PackageHost = { actions, app: this.app, settings: prefs, home }
       const cleanup = () => { home.dispose(); runtime.dispose(); prefs.dispose() }
       this.register(cleanup)
       try {
+        this.register(bindModuleQueries(actions,manager,this.manifest.version))
         this.register(bindHostGuides(version))
         const hints = installHints()
         this.register(() => hints.dispose())
@@ -104,7 +109,7 @@ export function packagePlugin(catalog: ModuleSpec[], installed: string[], featur
           if (!Object.prototype.hasOwnProperty.call(features, spec.id)) throw Error('缺少模块：' + spec.id)
           return [spec.id, (scope: ModuleScope) => features[spec.id](host, scope)]
         })), disabled)
-        home.addPage({ id: 'modules', title: '模块管理', view: new ModulePage(runtime, prefs, catalog) })
+        home.addPage({ id: 'modules', title: '模块管理', view: new ModulePage(runtime, prefs, manager) })
         this.register(registerHostCompatibility(home, version))
         this.registerSettingTab(home)
       } catch (error) { cleanup(); throw error }

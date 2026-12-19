@@ -1,0 +1,60 @@
+import { expect, it } from 'vitest'
+import * as json from '../modules/catalog.json'
+import { CapabilityRegistry } from './capability-registry'
+import { ModuleRuntime, resolveModules, type ModuleSpec } from './module-runtime'
+import { bindModuleQueries } from './module-actions'
+import { ModuleManager } from './module-manager'
+
+const catalog = ('default' in json ? json.default : json) as readonly ModuleSpec[]
+const host = new Set(['workspace','editor'])
+function combination(selected: string[], disabled: string[] = []) {
+  const actions = new CapabilityRegistry(), order = resolveModules(catalog,selected,'1',host)
+  const runtime = new ModuleRuntime(order,actions)
+  const manager = new ModuleManager(catalog,actions,{ runtime },'1',host)
+  bindModuleQueries(actions,manager,'1')
+  runtime.start(Object.fromEntries(order.map(m => [m.id, scope => {
+    for (const service of m.provides) scope.provide(service,{})
+  }])),new Set(disabled))
+  const query = (name: string, input: object, generation = actions.generation) =>
+    actions.invoke('module.' + name,1,generation,{ ...input },() => true)
+  return { manager, actions, runtime, query }
+}
+
+it('distinguishes installed, disabled, missing and optional providers in the shipped catalog', () => {
+  const { query, runtime } = combination(['agent-bridge','repair'],['check'])
+  expect(query('catalog',{}).items).toHaveLength(catalog.length)
+  expect(query('state',{ id: 'repair' })).toMatchObject({ runtime: 'blocked', installed: true, state: 'INSTALLED_DISABLED' })
+  expect(query('state',{ id: 'headings' })).toMatchObject({ state: 'AVAILABLE', installed: false })
+  expect(query('dependencies',{ id: 'check' })).toMatchObject({ optional: ['headings'], requiredBy: ['repair'], optionalFor: ['agent-bridge'] })
+  expect(query('preview',{ id: 'repair', enable: true })).toMatchObject({ steps: ['check','repair'], reason: 'NONE' })
+  expect(query('preview',{ id: 'source-safety', enable: false })).toMatchObject({ reason: 'DISCONNECT' })
+  expect(query('preview',{ id: 'pdf', enable: true })).toMatchObject({ steps: ['web-render','pdf'], reason: 'NOT_INSTALLED' })
+  expect(query('dependencies',{ id: 'pdf' }).missing).toEqual(['web-render','pdf'])
+  expect(runtime.state('repair')).toBe('blocked')
+  expect(() => query('preview',{ id: 'pdf', enable: true, steps: [] })).toThrow('INVALID_REQUEST')
+  expect(() => query('state',{ id: 'constructor' })).toThrow('INVALID_REQUEST')
+})
+
+it('orders shared dependencies once, refuses busy closures and invalidates pages on actionless changes', async () => {
+  const { runtime, manager, query, actions } = combination(['png','pdf'])
+  const old = actions.generation
+  expect(manager.plan('web-render',false).steps).toEqual(['png','pdf','web-render'])
+  await runtime.run('pdf',async () => {
+    expect(manager.plan('web-render',false)).toMatchObject({ busy: ['pdf'], reason: 'BUSY' })
+  })
+  runtime.toggle('png',false)
+  runtime.toggle('png',true)
+  expect(() => query('catalog',{},old)).toThrow('STALE_PLAN')
+  expect(manager.plan('pdf',false).steps).toEqual(['pdf'])
+})
+
+it('does not equate full packaging with a successful activation or an independent switch', () => {
+  const manager = new ModuleManager(catalog,new CapabilityRegistry(),{ probes: {
+    check: () => { throw Error('private detail') }, library: () => true,
+  } },'1',host)
+  expect(manager.state('check').state).toBe('FAILED')
+  expect(manager.state('library').state).toBe('ENABLED')
+  expect(manager.state('word').state).toBe('BUNDLED')
+  expect(manager.plan('word',false)).toMatchObject({ restartRequired: true, reason: 'FULL_PACKAGE' })
+  expect(JSON.stringify(manager.list())).not.toContain('private detail')
+})

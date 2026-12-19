@@ -50,6 +50,8 @@ export class CapabilityRegistry {
   private entries = new Map<string,Entry>()
   private revision = 1
   get generation() { return this.revision }
+  // A provider with no public actions can change the readiness of its consumers.
+  invalidate() { this.revision++ }
 
   bind(owner: Owner, bindings: readonly Binding[], signal: AbortSignal) {
     if (signal.aborted) return fail('CAPABILITY_UNAVAILABLE')

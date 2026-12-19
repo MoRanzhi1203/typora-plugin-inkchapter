@@ -251,10 +251,10 @@ class AgentPage extends SettingTab {
       text(dialog, 'p', pending.client.name + ' · ' + pending.label + ' · ' + pending.client.version + '（配置与自报） · 本窗口 · ' + pending.document)
       if (pending.inboxRequested) text(dialog, 'p', '客户端请求接收任务。仅接收任务不会授予全文读取权。')
       text(dialog, 'p', '最长 15 分钟，切稿即失效。正文含全文和链接；检查含大纲、章节与诊断。')
-      text(dialog, 'p', '「允许提案」逐次确认。「连续修改正文」另需本人交出编辑权，之后可连续改稿，不含保存。勾选的额外操作仍逐次审批。')
+      text(dialog, 'p', '「允许提案」逐次确认。「连续修改正文」另需本人交出编辑权，之后可连续改稿，不含保存。查看模块为本次只读授权；额外写入操作仍逐次审批。')
       text(dialog, 'p', risk)
       const extras = text(dialog, 'details', '') as HTMLDetailsElement
-      text(extras, 'summary', '另行授权接收任务、导出、图片与分享（默认全部关闭）')
+      text(extras, 'summary', '另行授权查看模块、接收任务、导出、图片与分享（默认全部关闭）')
       text(extras, 'p', '“仅接收任务”忽略附加勾选。以下仅对这次配对生效。传输和迁移还需勾选当前稿件图片；上传另需远端新建；分享另需图库与远端新建。')
       const grid = text(extras, 'div', '')
       grid.className = 'agent-permissions'

@@ -237,7 +237,7 @@ export class Sessions {
     const peer = this.peers.get(id)
     if (!peer?.pending || peer.reserving) return
     if (choice === 'inbox') return this.complete(id, choice, 'PERMISSION_DENIED', ['dispatch'])
-    if (choice === 'deny' || (choice !== 'operate' && choice !== 'save' && choice !== 'propose' && permissions.every(p => p === 'dispatch'))) return this.complete(id, choice, 'PERMISSION_DENIED', permissions)
+    if (choice === 'deny' || (choice !== 'operate' && choice !== 'save' && choice !== 'propose' && permissions.every(p => p === 'dispatch' || p === 'moduleInspect'))) return this.complete(id, choice, 'PERMISSION_DENIED', permissions)
     if (!this.io.reserve || !this.source.writer) return this.complete(id, 'deny')
     try {
       const keys = this.source.writer.identity(peer.pending.lease)
@@ -274,7 +274,7 @@ export class Sessions {
           this.record(p, action, result)
           if (key) p.inbox?.settled(key,action,result)
         }
-        if (permissions.some(key => key !== 'dispatch') && this.source.services) p.tasks = new ResourceTasks(this.source, p.grant, this.now,
+        if (permissions.some(key => key !== 'dispatch' && key !== 'moduleInspect') && this.source.services) p.tasks = new ResourceTasks(this.source, p.grant, this.now,
           () => this.io.update(), () => this.peers.get(id) === p && p.expires > this.now(),
           record)
         if (p.grant.propose) p.operations = new Operations(this.source, p.grant, this.now,

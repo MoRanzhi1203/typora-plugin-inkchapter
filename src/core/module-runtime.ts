@@ -68,7 +68,7 @@ export function bindBuiltins(registry: CapabilityRegistry, catalog: readonly Mod
   }
 }
 
-export type ModuleState = 'installed' | 'enabled' | 'active' | 'busy' | 'disabled' | 'restart' | 'failed' | 'blocked' | 'uninstalled'
+export type ModuleState = 'starting' | 'stopping' | 'installed' | 'enabled' | 'active' | 'busy' | 'disabled' | 'restart' | 'failed' | 'blocked' | 'uninstalled'
 export interface ModuleScope {
   readonly signal: AbortSignal
   run<T>(work: (signal: AbortSignal) => Promise<T>): Promise<T>
@@ -115,6 +115,12 @@ export class ModuleRuntime {
     return spec && Object.keys(spec.required).every(key => this.available(key)) ? 'installed' : 'blocked'
   }
 
+  private transition(id: string, next: ModuleState) {
+    if (this.states.get(id) === next) return
+    this.states.set(id, next)
+    this.actions?.invalidate()
+  }
+
   private available(id: string) {
     const state = this.states.get(id)
     return state === 'active' || state === 'enabled' || state === 'busy'
@@ -136,19 +142,19 @@ export class ModuleRuntime {
   toggle(id: string, enable: boolean): void {
     const spec = this.order.find(s => s.id === id)
     if (!spec || this.closing || !this.factories.has(id)) throw Error('模块未安装或已关闭')
-    if (this.state(id) === 'busy') throw Error('请等待任务结束')
+    if (['busy','starting','stopping'].includes(this.state(id))) throw Error('请等待任务结束')
     if (!enable) {
       const consumer = this.order.find(s => Object.hasOwn(s.required, id) && this.available(s.id))
       if (consumer) throw Error('请先停用：' + consumer.name)
       this.release(id)
-      this.states.set(id, 'disabled')
+      this.transition(id, 'disabled')
       return
     }
     if (this.active.has(id)) return
     for (const key of Object.keys(spec.required)) {
       if (!this.available(key)) throw Error('请先启用：' + key)
     }
-    this.states.set(id, 'enabled')
+    this.transition(id, 'enabled')
     if (spec.activation === 'open') this.activate(id)
   }
 
@@ -183,16 +189,17 @@ export class ModuleRuntime {
         return this.bindings.get(key) as T | undefined
       },
     }
+    this.transition(id, 'starting')
     this.active.set(id, { abort, cleanup, tasks: 0 })
     try {
       this.factories.get(id)!(scope)
       if (spec.provides.some(key => !this.bindings.has(key))) throw Error('Missing capability: ' + id)
       initializing = false
       if (actions.length) cleanup.push(this.actions!.bind(spec, actions, abort.signal))
-      this.states.set(id, 'active')
+      this.transition(id, 'active')
     } catch (error) {
       this.release(id)
-      this.states.set(id, 'failed')
+      this.transition(id, 'failed')
       throw error
     }
   }
@@ -216,12 +223,13 @@ export class ModuleRuntime {
   private release(id: string): void {
     const entry = this.active.get(id)
     if (!entry) return
+    this.transition(id, 'stopping')
     this.active.delete(id)
     entry.abort.abort()
     for (const fn of entry.cleanup.splice(0).reverse()) {
       try { fn() } catch (error) { console.error('[InkChapter] Module cleanup failed', id, error) }
     }
-    this.states.set(id, 'disabled')
+    this.transition(id, 'disabled')
   }
 
   dispose(): void {
