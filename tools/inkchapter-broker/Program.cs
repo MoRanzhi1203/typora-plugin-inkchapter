@@ -120,7 +120,7 @@ internal static class Program
     static async Task Accept(string route)
     {
         var listener = LocalPipe.Listen(route, true);
-        await Publish("READY 1.1 " + route);
+        await Publish("READY 1.2 " + route);
         while (true)
         {
             await listener.WaitForConnectionAsync();
@@ -135,6 +135,13 @@ internal static class Program
         await foreach (var line in Frames(Console.OpenStandardInput(), 65536 + 33))
         {
             if (line == "PING") { await Publish("PONG"); continue; }
+            if (line.StartsWith("INPUT ", StringComparison.Ordinal))
+            {
+                var fields = line.Split(' ');
+                if (fields.Length != 3 || !int.TryParse(fields[1], out var pid) || !Regex.IsMatch(fields[2], @"\A[a-f0-9]{32}\z")) return;
+                await Publish("INPUT " + fields[2] + " " + InputState.Check(pid));
+                continue;
+            }
             if (line.StartsWith("RESERVE ", StringComparison.Ordinal))
             {
                 var fields = line.Split(' ');

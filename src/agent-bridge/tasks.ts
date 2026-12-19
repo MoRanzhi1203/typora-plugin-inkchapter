@@ -1,0 +1,188 @@
+import { opaque, Refusal } from './document'
+import type { DocumentGrant, SourcePort } from './document'
+import { permitted, supports } from './protocol'
+import type { Args, Code, Format, TaskTool, Transfer } from './protocol'
+import type { SourceLease } from '../infrastructure/document-source-transaction'
+
+export interface ResourceFact { line: number; kind: string; syntax: string; status: string; duplicate?: boolean }
+export interface GalleryFact { kind: string; bytes: number; state: string; group?: number }
+export interface Output { bytes?: number; sha256?: string; result: string }
+export type Phase = 'PLANNED' | 'AWAITING_APPROVAL' | 'PREPARING' | 'RUNNING' | 'CANCELLING' |
+  'CANCELLED' | 'EXPIRED' | 'REJECTED' | 'FAILED' | 'SUCCEEDED' | 'PARTIAL' | 'UNCERTAIN'
+export interface TaskPreview {
+  revision: string; taskId: string; title: string; lines: string[]; canRun: boolean; choices?: string[]; selected?: boolean[]
+  folder?: boolean; prepare?: string; cli?: boolean; destinations?: string[]; destination?: number; running?: string
+}
+export interface TaskContext {
+  lease: SourceLease; signal: AbortSignal; check(): void; progress(done: number, total: number): void
+  effect(): void; verified(output: Output): void; commit(next: string, verify: () => void): Promise<void>
+}
+export interface TaskPlan {
+  preview(): Omit<TaskPreview, 'revision' | 'running' | 'taskId'>
+  configure?(option: 'directory' | 'destination' | 'prepare' | 'toggle', index: number, ctx: TaskContext): Promise<void>
+  run(ctx: TaskContext): Promise<{ items?: GalleryFact[]; link?: string } | void>
+}
+export interface TaskServices {
+  formats(): Format[]; actions(): Transfer[]; gallery(): string[]; share(): boolean
+  inspect(lease: SourceLease): ResourceFact[]
+  plan(args: Args, lease: SourceLease, indices: number[]): TaskPlan
+}
+interface Job {
+  id: string; client: string; request: string; ref: Args; status: Phase; reason?: Code; revision: string
+  controller: AbortController; expires: number; plan?: TaskPlan; baseline: string; done: number; total: number
+  effect: boolean; outputs: Output[]; items?: GalleryFact[]; link?: string; committed?: boolean
+}
+const denied = (code: Code): never => { throw new Refusal(code) }
+const errorCode = (e: unknown): Code => e instanceof Refusal ? e.code : 'TASK_FAILED'
+const page = <T>(items: T[], offset = 0) => {
+  if (offset > items.length) return denied('INVALID_REQUEST')
+  return { items: items.slice(offset, offset + 64), nextOffset: items.length > offset + 64 ? offset + 64 : null }
+}
+/** Session-local intent keys survive eviction: an old request cannot create a second side effect. */
+export class ResourceTasks {
+  private jobs = new Map<string, Job>()
+  private used = new Set<string>()
+  private active?: Job
+  private snapshot?: { version: string; ids: string[]; rows: ResourceFact[] }
+  constructor(private port: SourcePort, private grant: DocumentGrant, private now: () => number,
+    private changed: () => void, private alive: () => boolean, private record: (status: Phase, code: Code | 'OK') => void) {}
+  private get access() { return permitted(this.grant.permissions, this.port.services!) }
+  private receipt(j: Job, offset?: number) {
+    return { taskId: j.id, status: j.status, reason: j.reason, done: j.done, total: j.total, expiresAt: j.expires,
+      outputs: j.outputs.slice(), ...(j.items && page(j.items, offset)), link: j.link, saveRequested: false }
+  }
+  private finish(j: Job, status: Phase, reason?: Code) {
+    if (j !== this.active) return
+    j.status = status; j.reason = reason; j.plan = undefined; this.active = undefined
+    this.record(status, reason ?? 'OK')
+    if (this.alive()) {
+      if (status === 'SUCCEEDED') this.port.feedback?.(j.link ? '分享清单已核验：' + j.link : '任务完成，已核验 ' + j.outputs.length + ' 项结果', false)
+      else if (reason && reason !== 'CANCELLED' && reason !== 'APPROVAL_DENIED') this.port.feedback?.(status === 'UNCERTAIN' ? '结果未核实，请检查目标，勿重复执行' : '操作结束：' + reason + '，已核验 ' + j.outputs.length + ' 项', true)
+      this.changed()
+    }
+  }
+  private fail(j: Job, code: Code) {
+    this.finish(j, j.effect ? 'UNCERTAIN' : j.outputs.length ? 'PARTIAL' : code === 'CANCELLED' ? 'CANCELLED' :
+      code === 'APPROVAL_EXPIRED' ? 'EXPIRED' : 'FAILED', j.effect ? 'OUTCOME_UNKNOWN' : code)
+  }
+  private cancel(j: Job, reason: Code) {
+    if (j !== this.active || j.controller.signal.aborted) return
+    j.controller.abort(); j.reason = reason
+    if (j.status === 'RUNNING' || j.status === 'PREPARING') { j.status = 'CANCELLING'; this.changed() }
+    else this.fail(j, reason)
+  }
+  dispose() { if (this.active) this.cancel(this.active, 'CANCELLED'); this.snapshot = undefined }
+  private check(j: Job, disk = true) {
+    if (!this.alive() || this.active !== j || j.controller.signal.aborted) return denied(j.reason ?? 'CANCELLED')
+    if (this.now() >= j.expires) return denied('APPROVAL_EXPIRED')
+    const lease = this.grant.snapshot(j.ref)
+    if (disk && this.port.writer!.baseline(lease) !== j.baseline) return denied('SOURCE_DISK_CONFLICT')
+    return lease
+  }
+  tick() {
+    const j = this.active
+    if (!j || j.committed) return
+    try { this.check(j, false) } catch (e) { this.cancel(j, errorCode(e)) }
+  }
+  call(tool: TaskTool, args: Args) {
+    this.tick()
+    if (args.taskId) {
+      const j = this.jobs.get(args.taskId) ?? denied('APPROVAL_REQUIRED')
+      if (tool === 'inkchapter_cancel_task') this.cancel(j, 'CANCELLED')
+      if (tool === 'inkchapter_apply_resource_transfer') {
+        if (!j.ref.action) return denied('INVALID_REQUEST')
+        if (j.status === 'PLANNED') { this.check(j); j.status = 'AWAITING_APPROVAL'; this.changed() }
+      }
+      return this.receipt(j, args.offset)
+    }
+    const access = this.access
+    if (!supports(tool, access)) return denied('PERMISSION_DENIED')
+    if (tool === 'inkchapter_inspect_resources') {
+      const lease = this.grant.snapshot(args)
+      if (this.snapshot?.version !== args.version || !this.snapshot) {
+        const rows = this.port.services!.inspect(lease)
+        this.snapshot = { rows, version: args.version!, ids: rows.map(() => opaque()) }
+      }
+      const { rows, ids } = this.snapshot
+      return page(rows.map((r,i) => ({ ...r, resourceId: ids[i] })), args.offset)
+    }
+    const client = args.clientId!, request = JSON.stringify([tool, args.docId, args.version, args.action, args.targets, args.format, args.scope])
+    if (this.used.has(client)) {
+      const old = [...this.jobs.values()].find(j => j.client === client)
+      return old?.request === request ? this.receipt(old) : denied('INVALID_REQUEST')
+    }
+    if (this.active) return denied('TASK_BUSY')
+    if ((args.format && !access.formats.includes(args.format)) || (args.action && !access.actions.includes(args.action)) ||
+        (args.scope && !access.gallery.includes(args.scope))) return denied('PERMISSION_DENIED')
+    const lease = this.grant.snapshot(args), baseline = this.port.writer!.baseline(lease)
+    const indices = (args.targets ?? []).map(t => this.snapshot && this.snapshot.version === args.version ? this.snapshot.ids.indexOf(t.resourceId) : -1)
+    if (indices.includes(-1) || new Set(indices).size !== indices.length) return denied('INVALID_REQUEST')
+    const plan = this.port.services!.plan(args, lease, indices)
+    const j: Job = { id: opaque(), client, request, plan, ref: args, baseline, status: args.action ? 'PLANNED' : 'AWAITING_APPROVAL',
+      controller: new AbortController(), expires: this.now() + 180000, revision: opaque(), done: 0, total: indices.length || 1, effect: false, outputs: [] }
+    this.active = j; this.used.add(client); this.jobs.set(j.id, j)
+    if (this.jobs.size > 16) this.jobs.delete(this.jobs.keys().next().value!)
+    this.changed()
+    return { ...this.receipt(j), action: args.action, format: args.format, selected: indices.length }
+  }
+  review(): TaskPreview | undefined {
+    const j = this.active
+    if (!j?.plan || j.status === 'PLANNED') return
+    if (j.status === 'AWAITING_APPROVAL') {
+      try { return { ...j.plan.preview(), taskId: j.id, revision: j.revision } }
+      catch (error) { this.fail(j, errorCode(error)); return }
+    }
+    const running = j.status === 'CANCELLING' ? '等待已发出的操作结束' : j.status === 'PREPARING' ? '正在核对目标' : '正在执行'
+    return { taskId: j.id, title: running, lines: [j.done + ' / ' + j.total, '已发出的操作可能已生效，取消不会回滚。'], canRun: false, revision: j.revision, running }
+  }
+  async decide(revision: string, option: 'directory' | 'destination' | 'prepare' | 'toggle' | 'accept' | 'reject', index = 0) {
+    const j = this.active
+    if (!j?.plan || revision !== j.revision) return
+    if (option === 'reject') {
+      if (j.status === 'AWAITING_APPROVAL') this.finish(j, 'REJECTED', 'APPROVAL_DENIED')
+      else this.cancel(j, 'CANCELLED')
+      return
+    }
+    if (j.status !== 'AWAITING_APPROVAL') return
+    try {
+      const lease = this.check(j), plan = j.plan, run = option === 'accept'
+      if (run && !plan.preview().canRun) return
+      j.status = run ? 'RUNNING' : 'PREPARING'; j.revision = opaque()
+      j.done = 0; j.total = j.ref.targets?.length || 1
+      if (run) j.expires = this.now() + 300000
+      this.changed()
+      const ctx: TaskContext = {
+        lease, signal: j.controller.signal, check: () => { this.check(j) },
+        effect: () => { this.check(j); j.effect = true },
+        verified: output => { j.outputs.push(output); j.effect = false },
+        progress: (done, total) => { j.done = done; j.total = total; j.revision = opaque(); this.changed() },
+        commit: async (next, verify) => {
+          if (!await this.port.inputClear?.()) return denied('IME_ACTIVE')
+          this.check(j); verify()
+          if (j.committed || next === lease.markdown) return denied('INVALID_REQUEST')
+          this.check(j)
+          let used = false
+          this.port.writer!.commit(lease, next, (original, candidate) => {
+            if (used || original !== lease || candidate !== next) return false
+            this.check(j); used = true; j.effect = true
+            return true
+          })
+          if (!used) return denied('APPROVAL_REQUIRED')
+          j.committed = true; j.outputs.push({ result: 'BUFFER_VERIFIED' }); j.effect = false
+        },
+      }
+      if (!run) {
+        await plan.configure?.(option, index, ctx)
+        ctx.check(); j.done = 0; j.total = j.ref.targets?.length || 1
+        j.status = 'AWAITING_APPROVAL'; j.revision = opaque(); this.changed()
+        return
+      }
+      this.record('RUNNING','OK')
+      const result = await plan.run(ctx)
+      if (!j.committed) ctx.check()
+      if (j.effect || !j.outputs.length) return denied('OUTCOME_UNKNOWN')
+      j.items = result?.items; j.link = result?.link; j.done = j.total
+      this.finish(j, 'SUCCEEDED')
+    } catch (e) { this.fail(j, j.reason ?? errorCode(e)) }
+  }
+}

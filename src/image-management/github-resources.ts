@@ -1,0 +1,161 @@
+import { cliRequest } from './github-cli-request'
+import { githubContentsRequest } from './github-connection-test'
+import { encodeRepoPath } from './image-remote-index'
+import { resolveCredentialReferenceId } from './image-credential-store'
+import type { ImageCredentialStore } from './image-credential-store'
+import type { ImageRemoteProfile } from './image-settings'
+
+export interface Repository {
+  profile: ImageRemoteProfile; branch: string; private: boolean; commit: string; tree: string; writable: boolean; id: number
+}
+export interface RemoteItem { repo: Repository; path: string; blob: string; size: number; kind: 'image' | 'markdown' }
+const hash = /^[0-9a-f]{40}$/
+const safeSegment = (s: string) => !!s && s !== '.' && s !== '..' && s === s.trim() && !/[\\:?#%\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(s)
+const check = (valid: unknown) => { if (!valid) throw Error('ACCESS_UNVERIFIED') }
+const record = (v: unknown) => {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) throw Error('ACCESS_UNVERIFIED')
+  return v as Record<string, unknown>
+}
+export const repositoryName = (p: ImageRemoteProfile) => p.owner + '/' + p.repository
+export function validProfile(p: ImageRemoteProfile) {
+  return p.enabled && p.provider === 'github' && /^[a-z0-9_-]+$/i.test(p.owner) && /^[a-z0-9._-]+$/i.test(p.repository) &&
+    safeSegment(p.repository) && (!p.branch || p.branch.split('/').every(safeSegment)) &&
+    (!p.remoteDirectory || p.remoteDirectory.split('/').every(safeSegment))
+}
+function allowed(p: ImageRemoteProfile, target: string) {
+  return target.split('/').every(safeSegment) && (!p.remoteDirectory || target.startsWith(p.remoteDirectory + '/'))
+}
+export function permanentLink(repo: Repository, file: string) {
+  check(hash.test(repo.commit) && allowed(repo.profile, file))
+  return 'https://github.com/' + repositoryName(repo.profile) + '/blob/' + repo.commit + '/' + encodeRepoPath(file).replace(/[()]/g, c => c === '(' ? '%28' : '%29')
+}
+export function shareIndex(destination: Repository, files: RemoteItem[]) {
+  check(files.length && files.length <= 64 && destination.writable)
+  const links = files.map((item, i) => {
+    check(!item.repo.private || destination.private)
+    return '- [' + (item.kind === 'image' ? '图片' : '文档') + ' ' + (i + 1) + '](' + permanentLink(item.repo, item.path) + ')'
+  })
+  return '# 墨章分享清单\n\n打开链接仍需原仓库的访问权限。\n\n' + links.join('\n') + '\n'
+}
+
+/** No caller-supplied endpoint, ref or secret. Never follow a redirect or return signed download URLs. */
+export class GitHubResources {
+  constructor(private credentials: ImageCredentialStore, private signal: AbortSignal,
+    private current: () => void, private request = githubContentsRequest, private cli = false) {}
+  private async call(profile: ImageRemoteProfile, suffix: string, create?: { branch: string; content: string; message: string },
+    effect?: () => void, maxBytes?: number) {
+    check(validProfile(profile)); this.current()
+    if (this.cli) {
+      if (this.signal.aborted) throw Error('ACCESS_UNVERIFIED')
+      effect?.()
+      const response = await cliRequest({ path: '/repos/' + repositoryName(profile) + suffix, signal: this.signal, create, maxBytes })
+      this.current()
+      return response
+    }
+    const auth = await this.credentials.read(resolveCredentialReferenceId(profile))
+    if (!auth.ok || this.signal.aborted) throw Error('ACCESS_UNVERIFIED')
+    this.current(); effect?.()
+    const response = await this.request({ token: auth.secret, path: '/repos/' + repositoryName(profile) + suffix,
+      signal: this.signal, create, maxBytes })
+    this.current()
+    return response
+  }
+  async repository(profile: ImageRemoteProfile): Promise<Repository> {
+    const res = await this.call(profile, '')
+    const meta = record(res.json)
+    check(res.status === 200 && typeof meta.private === 'boolean' && Number.isSafeInteger(meta.id) &&
+      String(meta.full_name).toLowerCase() === repositoryName(profile).toLowerCase() &&
+      (meta.private ? meta.visibility === 'private' : meta.visibility === 'public'))
+    const branch = profile.branch || String(meta.default_branch ?? '')
+    check(branch.split('/').every(safeSegment))
+    const head = await this.call(profile, '/branches/' + encodeURIComponent(branch))
+    const data = record(head.json), commit = String(record(data.commit).sha)
+    const tree = String(record(record(record(data.commit).commit).tree).sha)
+    check(head.status === 200 && data.name === branch && hash.test(commit) && hash.test(tree))
+    return { profile, branch, private: meta.private as boolean, id: Number(meta.id), commit, tree,
+      writable: !!meta.permissions && record(meta.permissions).push === true && meta.archived === false }
+  }
+  async recheck(repo: Repository) {
+    const now = await this.repository(repo.profile)
+    check(now.id === repo.id && now.branch === repo.branch && now.private === repo.private)
+    return now
+  }
+  // The Contents API may dereference a symlink. Resolve every segment through the
+  // pinned Git tree and admit only real directories and regular blobs.
+  private trees = new Map<string, Record<string, unknown>[]>()
+  private async tree(repo: Repository, sha: string) {
+    check(hash.test(sha))
+    const key = repo.id + ':' + sha
+    const cached = this.trees.get(key)
+    if (cached) return cached
+    const response = await this.call(repo.profile, '/git/trees/' + sha, undefined, undefined, 4 * 1024 * 1024)
+    const data = record(response.json)
+    if (response.status !== 200 || data.sha !== sha || data.truncated !== false || !Array.isArray(data.tree) || data.tree.length > 4096)
+      throw Error('ACCESS_UNVERIFIED')
+    const entries = data.tree.map(record)
+    this.trees.set(key, entries)
+    return entries
+  }
+  private async directory(repo: Repository, dir: string) {
+    let sha = repo.tree
+    if (dir) for (const part of dir.split('/')) {
+      const entry = (await this.tree(repo, sha)).find(e => e.path === part)
+      if (!entry || entry.type !== 'tree' || entry.mode !== '040000') throw Error('ACCESS_UNVERIFIED')
+      sha = String(entry.sha)
+    }
+    return this.tree(repo,sha)
+  }
+  async list(repo: Repository): Promise<RemoteItem[]> {
+    const pending = [repo.profile.remoteDirectory], results: RemoteItem[] = []
+    for (let i = 0; i < pending.length; i++) {
+      check(pending.length <= 32)
+      const sub = pending[i]
+      for (const entry of await this.directory(repo, sub)) {
+        const name = String(entry.path), file = (sub ? sub + '/' : '') + name
+        if (!safeSegment(name) || name.includes('/') || name.startsWith('.') || !allowed(repo.profile, file)) continue
+        if (entry.type === 'tree' && entry.mode === '040000') { pending.push(file); continue }
+        if (entry.type !== 'blob' || !['100644','100755'].includes(String(entry.mode)) || !hash.test(String(entry.sha)) || !Number.isSafeInteger(entry.size)) continue
+        const kind = /[.](md|mdown|markdown)$/i.test(file) ? 'markdown' : /[.](?:png|jpe?g|gif|webp|svg|bmp)$/i.test(file) ? 'image' : null
+        if (kind) results.push({ repo, path: file, blob: String(entry.sha), size: Number(entry.size), kind })
+        check(results.length <= 512)
+      }
+    }
+    return results
+  }
+  async read(repo: Repository, file: string, expected?: string) {
+    check(allowed(repo.profile,file) && hash.test(repo.commit))
+    const parts = file.split('/'), name = parts.pop()
+    const entry = (await this.directory(repo,parts.join('/'))).find(e => e.path === name)
+    check(entry?.type === 'blob' && ['100644','100755'].includes(String(entry.mode)))
+    const response = await this.call(repo.profile, '/contents/' + encodeRepoPath(file) + '?ref=' + repo.commit, undefined, undefined, 2 * 1024 * 1024)
+    const data = record(response.json), blob = String(data.sha)
+    check(response.status === 200 && data.type === 'file' && data.path === file && entry?.sha === blob && hash.test(blob) && (!expected || expected === blob) && !data.target && !data.submodule_git_url)
+    check(Number.isSafeInteger(data.size) && Number(data.size) > 0 && Number(data.size) <= 8 * 1024 * 1024)
+    let payload = data
+    if (data.encoding !== 'base64' || !data.content) {
+      const raw = await this.call(repo.profile, '/git/blobs/' + blob, undefined, undefined, 13 * 1024 * 1024)
+      payload = record(raw.json); check(raw.status === 200 && payload.sha === blob)
+    }
+    check(payload.encoding === 'base64' && typeof payload.content === 'string')
+    const bytes = Buffer.from(String(payload.content), 'base64')
+    check(bytes.length === data.size)
+    return { bytes, blob }
+  }
+  async create(repo: Repository, file: string, bytes: Buffer, effect: () => void) {
+    const current = await this.recheck(repo)
+    check(current.writable && allowed(current.profile, file) && bytes.length && bytes.length <= 8 * 1024 * 1024)
+    const target = '/contents/' + encodeRepoPath(file)
+    const parts = file.split('/'), name = parts.pop()
+    check(!(await this.directory(current, parts.join('/'))).some(e => e.path === name))
+    const created = await this.call(current.profile, target, { branch: current.branch, message: 'Add InkChapter resource', content: bytes.toString('base64') }, effect)
+    check(created.status === 201)
+    const body = record(created.json), commit = String(record(body.commit).sha), blob = String(record(body.content).sha)
+    check(hash.test(commit) && hash.test(blob))
+    const tree = String(record(record(body.commit).tree).sha)
+    check(hash.test(tree))
+    const saved = { ...current, commit, tree }
+    const result = await this.read(saved, file, blob)
+    check(result.bytes.equals(new Uint8Array(bytes)))
+    return { link: permanentLink(saved, file), blob }
+  }
+}

@@ -1,3 +1,4 @@
+import { convertImageReferences } from '../image-management/image-inline'
 import * as path from 'path'
 import { ImageToolbar } from '../document-utilities/image-toolbar'
 import { requireSource } from './source-safety-entry'
@@ -44,4 +45,5 @@ export const activate: PackageFeature = ({ app }, scope) => {
   })
   monitor.observe(document.body, { attributes: true, attributeFilter: ['class'] })
   scope.own(() => monitor.disconnect())
+  scope.provide('image.convert', convertImageReferences)
 }

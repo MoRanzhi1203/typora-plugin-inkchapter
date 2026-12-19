@@ -30,7 +30,7 @@ export function observeHistory(source: SourceSession) {
 }
 
 /** The adapter has no save path. Only the existing source authority may touch the editor. */
-export function agentWriter(source: SourceSession, refresh?: () => void): NonNullable<SourcePort['writer']> {
+export function agentWriter(source: SourceSession, refresh?: () => void, inputBlocked = () => false): NonNullable<SourcePort['writer']> {
   return {
     identity(lease) {
       const base = source.disk.base
@@ -38,7 +38,7 @@ export function agentWriter(source: SourceSession, refresh?: () => void): NonNul
       return [base.document, digest(base.physical)]
     },
     baseline(lease) {
-      if (source.composing) throw new Refusal('IME_ACTIVE')
+      if (source.composing || inputBlocked()) throw new Refusal('IME_ACTIVE')
       if (source.isSourceWriteBlocked() || document.body.classList.contains('typora-sourceview-on')) throw new Refusal('DOCUMENT_LOCKED')
       if (!source.isCurrent(lease) || !lease.root?.isConnected || source.binding().activePath !== lease.key) throw new Refusal('STALE_SOURCE')
       if (!source.protection || !source.disk.allows(lease.key, lease.markdown)) throw new Refusal('SOURCE_DISK_CONFLICT')
@@ -47,7 +47,8 @@ export function agentWriter(source: SourceSession, refresh?: () => void): NonNul
       return [base.document, base.physical, base.sha, base.modified].join('/')
     },
     commit(lease, next, approve) {
-      if (!document.hasFocus() || document.hidden) throw new Refusal('DOCUMENT_LOCKED')
+      if (source.composing || inputBlocked()) throw new Refusal('IME_ACTIVE')
+      if (!document.hasFocus() || document.hidden || !document.activeElement?.closest('dialog.inkchapter-agent[open]')) throw new Refusal('DOCUMENT_LOCKED')
       try { source.commit(next, 'agent', lease, undefined, undefined, approve) }
       catch (e) {
         if (e instanceof Refusal) throw e

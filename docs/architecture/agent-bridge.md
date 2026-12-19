@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.1
+# Agent 联通：本机文档协议 1.2（连接程序 1.2.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -29,11 +29,34 @@ IPC 是逐行 UTF-8 JSON，Broker 在宿主侧添加独立的连接标识。请�
 |get_operation_status|proposalId|查询本连接的提案、终态、失败原因、缓冲区和保存状态|
 |cancel_operation|proposalId|取消尚未提交的提案，已完成的操作返回原回执|
 
-每页最多 100 条；超过 512 Ki UTF-16 单元不在渲染线程建立大纲。编号状态与资源清单标记为不可用。无磁盘写入、导出、跨设备或模型调用端点。
+大纲和诊断每页最多 100 条；超过 512 Ki UTF-16 单元不在渲染线程建立大纲。编号状态不作推断。无直接保存原稿、跨设备或模型调用端点。
+
+## 导出、图片与分享权限矩阵
+
+下表沿用同一前缀。除正文权限外，七项附加权限均默认关闭。操作参数“意图”指文档引用加本连接唯一的 32 位小写十六进制 clientId。客户端发现 20 项工具；实际可用范围看配对后的 get_capabilities。组合包按需装配 word、pdf、png、web-render、library 和 image-edit；GitHub 需完整包、已初始化的图床配置和可用的本机认证服务。
+
+|工具|参数|附加权限及返回|
+|---|---|---|
+|export_document|意图、format：docx / pdf / png / html|export，申请导出审批|
+|inspect_resources|引用、可选 offset|resources，行号、引用类型、状态、重复标记和 resourceId；不请求远端|
+|query_gallery|意图、scope：library / github|gallery，审批后仅返回分组、类型、字节数和状态|
+|propose_resource_transfer|意图、action、targets（1–24 个各含 resourceId 的对象）|resources 必需；embed / extract / relative / absolute / migrate 另需 migrate；download 另需 transfer；upload 再加 remoteWrite。返回 PLANNED|
+|apply_resource_transfer|taskId|仅将已有方案交至本地审批，无新增参数|
+|create_share_manifest|意图|gallery + share + remoteWrite，本机选择条目及目标；成功仅返回已核验清单链接和回执|
+|get_task_status|taskId、可选 offset|本连接任务状态、进度和结果，列表每页至多 64 项|
+|cancel_task|taskId|取消本连接未完成任务，终态不会重放|
+
+[资源任务](../../src/agent-bridge/tasks.ts)每连接同时一个，保留最近 16 条；相同意图键与参数返回原记录，参数冲突或记录淘汰后拒绝复用。资源 ID 绑定本连接和稿件版本。预案或审批有效 180 秒，PREPARING 核对目录或仓库，返回 AWAITING_APPROVAL 后需另行确认；RUNNING 自批准起最多 300 秒，取消进入 CANCELLING，等待已发出的操作结束。拒绝、取消、过期、失败分别为 REJECTED、CANCELLED、EXPIRED、FAILED。SUCCEEDED 需回读，done/total 为阶段进度，outputs 列出已核验结果，saveRequested 恒为 false。PARTIAL 表示已核验部分结果；UNCERTAIN / OUTCOME_UNKNOWN 表示可能已有副作用。两者都应先核对目标，不自动重试或清理。断开即撤权，不提供跨连接幂等保证。
+
+[导出](../../src/agent-bridge/export.ts)复用宿主和墨章现有渲染器。新建独立目录，PNG 目的地绑定本次选项，Word/PDF 在确认前展示随机临时路径，等待原生成功回调并核验格式后独占创建成品。缺少回调时最多等 90 秒，不能推断用户已取消。转换只处理已核准引用；复制后验证内容，正文仍经同一写入适配器。不得把文档授权当作任意文件授权。
+
+[GitHub 适配器](../../src/image-management/github-resources.ts)仅访问已启用配置的仓库、分支和目录。默认用图床凭据；本机显式选择后也可由已登录的 GitHub CLI 处理认证，不提取或回传令牌。在固定提交逐层检查 Git 树，拒绝符号链接和子模块；重新检查仓库身份、可见性与写权限，创建不发送覆盖 SHA，按新提交回读。分享最多 64 个已选图片或 Markdown 链接，私有来源禁止列入公开清单，链接不赋予读取权。浏览清单的读者及获准客户端能看到链接中的仓库和路径。任务不接受客户端指定路径、URL、凭据或任意目标。正文自身包含的路径仍可被正文读者看到。
+
+审批通知不抢焦点。组合事件、isComposing、Process/229 和 Windows 原生探针共同保护输入。宿主可能合成 compositionend，需后续可信边界；搜狗候选可只出现 SoPY_Comp，常驻状态栏不算候选。原生查询仅在宿主与 Broker 私有通道中返回 ACTIVE / CLEAR / UNKNOWN；未确认、超时或焦点离开审批框时拒绝相关写入。该对照仅覆盖实测 Windows Typora 上的搜狗和微软拼音，不能据此保证所有输入法。
 
 ## 精确提案与本地审批
 
-新工具均要求单独的「允许提案」配对。Broker 仅接受宿主标准流上的占用请求，对规范路径摘要和物理文件标识摘要各持有一个 Windows 会话内命名对象，连接结束时释放。明确授权的唯一连接可提交待审候选；同文件另一窗口仍可只读。外部程序不受此占用机制约束。
+正文修改工具要求单独的「允许提案」配对。Broker 仅接受宿主标准流上的占用请求，对规范路径摘要和物理文件标识摘要各持有一个 Windows 会话内命名对象，连接结束时释放。明确授权的唯一连接可提交待审候选；同文件另一窗口仍可只读。外部程序不受此占用机制约束。
 
 [补丁校验](../../src/agent-bridge/patches.ts)使用 UTF-16 半开区间。changes 为 1–24 个按位置严格递增、不重叠的 {start,end,before,after}，两段文字各不超过 2400 单元，summary 至多 160 单元，并须符合整个 IPC 帧预算。拒绝拆开代理对或 CRLF、错原文、空操作、整稿替换及受保护区域。正文在原稿与候选两侧都检查，提案文档上限 512 Ki UTF-16 单元。诊断另走[原生修复规划器](../../src/document-utilities/agent-fix-plan.ts)，按计划分组；空行、末尾换行、空列表项及标题冗余加粗仅在规则认可时开放，不获得编号接管或围栏例外。
 
@@ -51,4 +74,5 @@ IPC 是逐行 UTF-8 JSON，Broker 在宿主侧添加独立的连接标识。请�
 - HOST_AMBIGUOUS / SOURCE_DISK_CONFLICT：已有提案连接或外部版本不明，请在本机核对。
 - DOCUMENT_LOCKED / IME_ACTIVE / PROTECTED_SOURCE：锁定、组合输入或不可编辑区域，未授权写入。
 - APPROVAL_REQUIRED / APPROVAL_DENIED / APPROVAL_EXPIRED：缺少本次有效审批。READBACK_FAILED 表示写入可能已发生，禁止自动补写、覆盖或重试。
+- TARGET_UNSAFE / RESOURCE_CHANGED / ACCESS_UNVERIFIED：路径、资源或授权已变化或无法核实。TASK_BUSY / TASK_FAILED：已有活动任务或执行失败，请先查已有回执。
 - INVALID_REQUEST / LIMIT_EXCEEDED / TIMEOUT / CANCELLED / INTERNAL_ERROR：参数、容量、时限、取消或内部故障；不返回堆栈。

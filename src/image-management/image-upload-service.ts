@@ -84,6 +84,9 @@ export interface ImageUploadServiceOptions {
 }
 
 export interface UploadLocalFileInput {
+  /** Scoped, create-only destination. No PicGo overwrite, alternate path, or index-only reuse. */
+  createOnly?: { sha256: string; profileId: string; branch: string; remotePath: string
+    put(): Promise<{ link: string; blob: string }> }
   /** Auto-insert actions retain the initiating document's policy and source lease. */
   settings?: ImageSettings
   current?: () => boolean
@@ -385,22 +388,28 @@ export class ImageUploadService {
     const profile = this.resolveRemoteProfile(settings)
     if (!profile) return failure('REMOTE_PROFILE_MISSING')
 
-    const credentials = this.options.credentials
-    if (!credentials || credentials.backend === 'unavailable') {
-      return failure('CREDENTIAL_UNAVAILABLE')
-    }
-    const referenceId = resolveCredentialReferenceId(profile)
-    const credential = await credentials.read(referenceId)
-    if (input.signal?.aborted) return failure('UPLOAD_CANCELLED')
-    if (!credential.ok) {
-      if (credential.code === 'CREDENTIAL_NOT_FOUND') return failure('CREDENTIAL_MISSING')
-      if (credential.code === 'CREDENTIAL_BACKEND_UNAVAILABLE') return failure('CREDENTIAL_UNAVAILABLE')
-      return failure('CREDENTIAL_READ_FAILED')
-    }
+    // A create-only plan owns its authenticated transport and never needs a second credential.
+    let branch = input.createOnly?.branch, token = ''
+    if (!input.createOnly) {
+      const credentials = this.options.credentials
+      if (!credentials || credentials.backend === 'unavailable') {
+        return failure('CREDENTIAL_UNAVAILABLE')
+      }
+      const referenceId = resolveCredentialReferenceId(profile)
+      const credential = await credentials.read(referenceId)
+      if (input.signal?.aborted) return failure('UPLOAD_CANCELLED')
+      if (!credential.ok) {
+        if (credential.code === 'CREDENTIAL_NOT_FOUND') return failure('CREDENTIAL_MISSING')
+        if (credential.code === 'CREDENTIAL_BACKEND_UNAVAILABLE') return failure('CREDENTIAL_UNAVAILABLE')
+        return failure('CREDENTIAL_READ_FAILED')
+      }
 
-    const branch = await this.resolveUploadBranch(profile, credential.secret)
-    if (input.signal?.aborted) return failure('UPLOAD_CANCELLED')
-    if (!branch) return failure('REMOTE_BRANCH_UNRESOLVED')
+      token = credential.secret
+      branch = await this.resolveUploadBranch(profile, token) ?? undefined
+      if (input.signal?.aborted) return failure('UPLOAD_CANCELLED')
+      if (!branch) return failure('REMOTE_BRANCH_UNRESOLVED')
+    }
+    if (!branch || (input.createOnly && branch !== profile.branch)) return failure('REMOTE_BRANCH_UNRESOLVED')
 
     let digest
     try {
@@ -421,12 +430,18 @@ export class ImageUploadService {
     if (!remotePath) return failure('REMOTE_PATH_INVALID')
 
     // 同一内容版本 + 同一目标仓库/分支/路径：并发任务只允许一条真实写入。
+    if (input.createOnly) {
+      const planned = input.createOnly
+      if (planned.sha256 !== digest.sha256 || planned.branch !== branch || planned.profileId !== profile.remoteProfileId ||
+          planned.remotePath !== remotePath || (input.current && !input.current())) return failure('SOURCE_CHANGED')
+      return this.executeUpload({ input, profile, token, branch, digest, originalFilename, fileName, remotePath })
+    }
     const key = JSON.stringify([digest.sha256, this.remoteIndexCacheKey(profile, branch), remotePath])
     const running = this.inFlight.get(key)
     const task = running ?? this.executeUpload({
       input,
       profile,
-      token: credential.secret,
+      token,
       branch,
       digest,
       originalFilename,
@@ -479,6 +494,15 @@ export class ImageUploadService {
         assetId = upserted.asset.assetId
       } catch {
         return failure('INDEX_WRITE_FAILED')
+      }
+
+      if (input.createOnly) {
+        if (input.revalidatePolicy && !await input.revalidatePolicy()) return failure('SOURCE_CHANGED', assetId)
+        const { link, blob } = await input.createOnly.put()
+        await this.options.assets.recordRemoteLocation({ assetId, remoteProfileId: profile.remoteProfileId, branch,
+          remotePath, remoteUrl: link, remoteVersion: blob, availability: 'available' })
+        this.remoteIndexCache.delete(this.remoteIndexCacheKey(profile, branch))
+        return { ok: true, url: link, assetId, remotePath, taskId, resultKind: 'UPLOADED_NEW', uploadTransfers: 1, verification: 'NEW_UPLOAD' }
       }
 
       // D2：先查找目标仓库/分支里是否已有同一内容版本。

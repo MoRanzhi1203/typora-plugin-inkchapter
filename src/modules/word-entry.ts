@@ -28,4 +28,5 @@ export const activate: PackageFeature = (host, scope) => {
       return plan ? { ...plan, htmlTables, imageParagraphs } : null
     }
   }))
+  scope.provide('export.docx', true)
 }

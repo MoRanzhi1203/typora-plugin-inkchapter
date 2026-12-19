@@ -1,0 +1,66 @@
+import { describe, expect, it, vi } from 'vitest'
+import { GitHubResources, permanentLink, shareIndex, validProfile } from './github-resources'
+import type { Repository } from './github-resources'
+import type { ImageCredentialStore } from './image-credential-store'
+import type { githubContentsRequest } from './github-connection-test'
+
+const commit = '1'.repeat(40), tree = '2'.repeat(40), blob = '3'.repeat(40), next = '4'.repeat(40)
+const repo: Repository = { id: 42, branch: 'main', commit, tree, private: true, writable: true,
+  profile: { enabled: true, provider: 'github', owner: 'example', repository: 'demo', branch: 'main', remoteDirectory: 'images',
+    urlStrategy: 'blob', credentialReferenceId: 'test', remoteProfileId: 'test', customUrlBase: '' } }
+const target = 'images/a.png', bytes = Buffer.from('sample')
+const item = { repo, path: target, blob, size: bytes.length, kind: 'image' as const }
+const meta = { private: true, visibility: 'private', id: 42, full_name: 'example/demo', permissions: { push: true }, archived: false }
+function fixture(...responses: unknown[]) {
+  const store = { read: async () => ({ ok: true, secret: 'fixture' }) } as unknown as ImageCredentialStore
+  const request = vi.fn<typeof githubContentsRequest>(async input => {
+    if (!responses.length) throw Error('unexpected request')
+    return { status: input.create ? 201 : 200, json: responses.shift() }
+  })
+  return { request, api: new GitHubResources(store, new AbortController().signal, () => {}, request) }
+}
+const branch = { name: 'main', commit: { sha: commit, commit: { tree: { sha: tree } } } }
+const listing = (sha: string, entries: unknown[]) => ({ sha, truncated: false, tree: entries })
+const folder = { type: 'tree', mode: '040000', path: 'images', sha: next }
+const file = { type: 'blob', mode: '100644', path: 'a.png', sha: blob, size: bytes.length }
+
+describe('pinned GitHub resources', () => {
+  it('never promotes private links or accepts an unreviewed directory', () => {
+    expect(() => shareIndex({ ...repo, private: false }, [item])).toThrow('ACCESS_UNVERIFIED')
+    expect(() => shareIndex({ ...repo, writable: false }, [item])).toThrow()
+    expect(shareIndex(repo, [item])).toContain('/blob/' + commit + '/' + target)
+    for (const path of ['outside/a.png', 'images/../a', 'images/%2e%2e/a', 'images/a?sig=1']) expect(() => permanentLink(repo, path)).toThrow()
+    expect(validProfile({ ...repo.profile, remoteDirectory: '../docs' })).toBe(false)
+  })
+  it.each([{id: 43}, {private: false, visibility: 'public'}, {archived: true}])('rechecks identity, visibility and writability before PUT: %j', async change => {
+    const { api } = fixture({ ...meta, ...change }, branch), effect = vi.fn()
+    await expect(api.create(repo, target, bytes, effect)).rejects.toThrow('ACCESS_UNVERIFIED')
+    expect(effect).not.toHaveBeenCalled()
+  })
+  it.each([['blob','120000'], ['commit','160000']])('refuses redirected trees or blobs (%s %s) before fetching bytes', async (type, mode) => {
+    const root = fixture(listing(tree, [{ ...folder, type, mode }]))
+    await expect(root.api.read(repo, target)).rejects.toThrow('ACCESS_UNVERIFIED')
+    const leaf = fixture(listing(tree,[folder]),listing(next,[{ ...file, type, mode }]))
+    await expect(leaf.api.read(repo, target)).rejects.toThrow('ACCESS_UNVERIFIED')
+    expect(leaf.request).toHaveBeenCalledTimes(2)
+  })
+  it('refuses collisions without writing', async () => {
+    const { api } = fixture(meta, branch, listing(tree,[folder]), listing(next,[file])), effect = vi.fn()
+    await expect(api.create(repo, target, bytes, effect)).rejects.toThrow('ACCESS_UNVERIFIED')
+    expect(effect).not.toHaveBeenCalled()
+  })
+  it.each([true,false])('only creates, verifies the returned commit and compares bytes: %s', async match => {
+    const saved = '5'.repeat(40), child = '6'.repeat(40), revision = '7'.repeat(40)
+    const { api, request } = fixture(meta, branch, listing(tree,[folder]), listing(next,[]),
+      { commit: { sha: revision, tree: { sha: saved } }, content: { sha: blob } },
+      listing(saved,[{ ...folder, sha: child }]), listing(child,[file]), { type: 'file', path: target, sha: blob,
+        size: bytes.length, encoding: 'base64', content: (match ? bytes : Buffer.from('forged')).toString('base64') })
+    const promise = api.create(repo, target, bytes, vi.fn())
+    if (match) expect((await promise).link).toContain('/blob/' + revision + '/')
+    else await expect(promise).rejects.toThrow('ACCESS_UNVERIFIED')
+    const puts = request.mock.calls.filter(([r]) => r.create)
+    expect(puts).toHaveLength(1)
+    expect(puts[0][0].create).not.toHaveProperty('sha')
+    expect(request.mock.calls.at(-1)![0].path).toContain('?ref=' + revision)
+  })
+})

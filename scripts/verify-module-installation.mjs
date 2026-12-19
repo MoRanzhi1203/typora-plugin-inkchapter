@@ -61,6 +61,15 @@ const agent = await buildSelection(['agent-bridge'])
 assert.deepEqual(agent.ids, ['source-safety', 'agent-bridge'])
 assert.ok(!agent.inputs.some(f => /check-entry|repair-entry|document-diagnostics-authority|modelcontextprotocol|inkchapter-mcp/.test(f)))
 assert.ok(!agent.inputs.some(f => /agent-fix-plan|document-diagnostic-fix-v2/.test(f)))
+assert.ok(!agent.inputs.some(f => /local-library|image-inline|image-upload|github-resources|github-cli-request|word-entry|web-render-entry/.test(f)))
+const publishing = await buildSelection(['agent-bridge', 'word', 'web-render', 'pdf', 'png', 'image-edit', 'library'])
+for (const id of ['agent-bridge', 'word', 'web-render', 'pdf', 'png', 'image-edit', 'library']) {
+  assert.ok(publishing.inputs.includes('src/modules/' + id + '-entry.ts'), id)
+}
+for (const file of ['src/image-management/local-library.ts', 'src/image-management/image-inline.ts', 'src/infrastructure/export-destination.ts']) {
+  assert.equal(publishing.inputs.filter(f => f === file).length, 1, file)
+}
+assert.ok(!publishing.inputs.some(f => /modelcontextprotocol|inkchapter-mcp|github-resources|github-cli-request|image-upload-service/.test(f)))
 const editing = await buildSelection(['agent-bridge', 'repair'])
 assert.deepEqual(editing.ids, ['source-safety', 'agent-bridge', 'check', 'repair'])
 for (const file of ['src/agent-bridge/operations.ts', 'src/document-utilities/agent-fix-plan.ts', 'src/modules/source-session.ts']) {

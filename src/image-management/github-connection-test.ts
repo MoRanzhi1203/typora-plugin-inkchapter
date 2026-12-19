@@ -58,15 +58,24 @@ function readJsonBody(raw: string): unknown {
 }
 
 /** 默认请求器：Node https，Token 仅用于请求头。 */
-export const defaultGitHubRequester: GitHubJsonRequester = ({ token, path }) => {
+export const defaultGitHubRequester: GitHubJsonRequester = input => githubContentsRequest(input)
+
+/** Contents creation deliberately has no replacement SHA, custom headers, host or redirect path. */
+export function githubContentsRequest({ token, path, signal, create, maxBytes = MAX_RESPONSE_BYTES }: {
+  token: string; path: string; signal?: AbortSignal; maxBytes?: number
+  create?: { message: string; branch: string; content: string }
+}): Promise<GitHubJsonResponse> {
+  const bodyText = create && JSON.stringify({ message: create.message, branch: create.branch, content: create.content })
   return new Promise((resolve, reject) => {
     const request = https.request(
       {
         hostname: 'api.github.com',
         path,
-        method: 'GET',
+        method: create ? 'PUT' : 'GET',
+        signal,
         headers: {
           Accept: 'application/vnd.github+json',
+          ...(bodyText && { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(bodyText) }),
           Authorization: `Bearer ${token}`,
           'User-Agent': 'InkChapter-Typora-Plugin',
           'X-GitHub-Api-Version': '2022-11-28',
@@ -77,7 +86,7 @@ export const defaultGitHubRequester: GitHubJsonRequester = ({ token, path }) => 
         let body = ''
         response.setEncoding('utf8')
         response.on('data', (chunk: string) => {
-          if (body.length + chunk.length > MAX_RESPONSE_BYTES) {
+          if (body.length + chunk.length > maxBytes) {
             request.destroy(new Error('GITHUB_RESPONSE_TOO_LARGE'))
             return
           }
@@ -91,7 +100,7 @@ export const defaultGitHubRequester: GitHubJsonRequester = ({ token, path }) => 
     request.on('timeout', () => request.destroy(new Error('GITHUB_TIMEOUT')))
     // 网络错误只保留稳定错误码，不把底层 message（可能含 URL）抛给 UI。
     request.on('error', () => reject(new Error('GITHUB_NETWORK_ERROR')))
-    request.end()
+    request.end(bodyText)
   })
 }
 

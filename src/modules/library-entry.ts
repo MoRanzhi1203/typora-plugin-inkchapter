@@ -2,6 +2,8 @@ import { SettingTab } from '@typora-community-plugin/core'
 import { pathToFileURL } from 'url'
 import type { ModuleScope } from '../core/module-runtime'
 import type { PackageFeature, PackageHost } from './package-host'
+import { resolveImageSettings } from '../image-management/image-settings'
+import { resolveImageDataPaths } from '../image-management/image-data-paths'
 import type { LibraryFile, LocalLibrary } from '../image-management/local-library'
 import './library.scss'
 
@@ -14,7 +16,7 @@ function button(title: string, action: () => void) {
   return el
 }
 
-/** Folder I/O, hashing, thumbnails and the local index start only on this page. */
+/** Thumbnails and index updates are confined to this page. */
 class LibraryPage extends SettingTab {
   get name() { return '本地图库' }
   private session?: AbortController
@@ -136,6 +138,17 @@ export const activate: PackageFeature = (host, scope) => {
     const config = host.settings.get('image')?.globalLibrary
     if (scope.signal.aborted || !config || !['archive', 'index'].includes(config.mode)) return
     return config.root
+  })
+  scope.provide('library.list', () => {
+    const cfg = resolveImageSettings(host.settings.get('image'))
+    const { root, mode } = cfg.globalLibrary
+    if (scope.signal.aborted || !root || mode === 'off') return
+    const index = resolveImageDataPaths(host.app.config.dataDir, { settings: cfg }).assetIndexFile
+    return { root, index, async list(signal: AbortSignal) {
+      const { LocalLibrary } = await import('../image-management/local-library')
+      if (scope.signal.aborted || signal.aborted || host.settings.get('image')?.globalLibrary?.root !== root) throw Error('LIBRARY_CHANGED')
+      return new LocalLibrary(root, index).list(signal)
+    } }
   })
   const view = new LibraryPage(host, scope)
   scope.own(host.home.addPage({ id: 'library', title: view.name, view }))

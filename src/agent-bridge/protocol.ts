@@ -1,11 +1,21 @@
 /** Shared, closed schemas. No host, SDK or platform imports. */
-export const protocol = '1.1'
-export const connectorVersion = '1.1.0'
+export const protocol = '1.2'
+export const connectorVersion = '1.2.0'
 export const frameLimit = 65536
 export const idPattern = /^[a-f0-9]{32}$/
 export type Patch = { start: number; end: number; before: string; after: string }
+export const permissions = {
+  export: '导出文件', resources: '当前稿件图片', gallery: '图库与远端目录', transfer: '传输图片',
+  migrate: '转换和迁移引用', remoteWrite: 'GitHub 新建文件', share: '发布分享清单',
+}
+export type Permission = keyof typeof permissions
+export const formats = ['docx', 'pdf', 'png', 'html'] as const
+export type Format = typeof formats[number]
+export const transfers = ['embed', 'extract', 'relative', 'absolute', 'migrate', 'upload', 'download'] as const
+export type Transfer = typeof transfers[number]
 export type Args = { docId?: string; version?: string; offset?: number; sectionId?: string; severity?: string
-  proposalId?: string; changes?: Patch[]; summary?: string; code?: string }
+  proposalId?: string; changes?: Patch[]; summary?: string; code?: string
+  format?: Format; taskId?: string; clientId?: string; action?: Transfer; scope?: 'library' | 'github'; targets?: { resourceId: string }[] }
 interface Field { type: string; pattern?: string; minimum?: number; maximum?: number; enum?: string[]; maxLength?: number
   minItems?: number; maxItems?: number; items?: Shape }
 interface Shape { type: 'object'; properties: Record<string, Field>; required: string[]; additionalProperties: false }
@@ -29,6 +39,39 @@ export const edits = {
   inkchapter_get_operation_status: operation,
   inkchapter_cancel_operation: operation,
 }
+const job = schema({ taskId: id })
+const action = { ...ref, clientId: id }
+export const tasks = {
+  inkchapter_export_document: schema({ ...action, format: { type: 'string', enum: [...formats] } }),
+  inkchapter_inspect_resources: schema(cursor, required),
+  inkchapter_query_gallery: schema({ ...action, scope: { type: 'string', enum: ['library','github'] } }),
+  inkchapter_propose_resource_transfer: schema({ ...action, action: { type: 'string', enum: [...transfers] },
+    targets: { type: 'array', minItems: 1, maxItems: 24, items: schema({ resourceId: id }) } }),
+  inkchapter_apply_resource_transfer: job,
+  inkchapter_create_share_manifest: schema(action),
+  inkchapter_get_task_status: schema({ taskId: id, offset }, ['taskId']),
+  inkchapter_cancel_task: job,
+}
+export type TaskTool = keyof typeof tasks
+export function permitted(permissions: readonly Permission[], service: { formats(): Format[]; actions(): Transfer[]; gallery(): string[]; share(): boolean }) {
+  const has = (p: Permission) => permissions.includes(p)
+  const formats = has('export') ? service.formats() : []
+  const actions = !has('resources') ? [] : service.actions().filter(a => a === 'upload' ? has('transfer') && has('remoteWrite') :
+    a === 'download' ? has('transfer') : has('migrate'))
+  const gallery = has('gallery') ? service.gallery() : []
+  return { formats, actions, gallery, inspect: has('resources'), share: has('share') && has('gallery') && has('remoteWrite') && service.share() }
+}
+export function supports(tool: TaskTool, access: ReturnType<typeof permitted>) {
+  switch (tool) {
+    case 'inkchapter_inspect_resources': return access.inspect
+    case 'inkchapter_export_document': return !!access.formats.length
+    case 'inkchapter_query_gallery': return !!access.gallery.length
+    case 'inkchapter_propose_resource_transfer': case 'inkchapter_apply_resource_transfer': return !!access.actions.length
+    case 'inkchapter_create_share_manifest': return access.share
+    default: return true
+  }
+}
+
 export const definitions = {
   inkchapter_get_capabilities: schema({}),
   inkchapter_get_active_document: schema({}),
@@ -36,7 +79,7 @@ export const definitions = {
   inkchapter_get_outline: schema(cursor, required),
   inkchapter_read_section: schema({ ...cursor, sectionId: id }, [...required, 'sectionId']),
   inkchapter_get_diagnostics: schema({ ...cursor, severity: { type: 'string', enum: ['error','warning','info'] } }, required),
-  ...edits,
+  ...edits, ...tasks,
 }
 export type Tool = keyof typeof definitions
 export const tools = Object.keys(definitions) as Tool[]
@@ -57,6 +100,9 @@ export function valid(name: unknown, args: unknown): args is Args {
   return typeof name === 'string' && tools.includes(name as Tool) && matches(definitions[name as Tool], args)
 }
 export const messages = {
+  TARGET_UNSAFE: '目标不在允许范围或已存在', RESOURCE_CHANGED: '资源或目标已变化，请重新核对',
+  TASK_FAILED: '任务未完成，请在墨章核对结果', OUTCOME_UNKNOWN: '操作已发出，结果未核实，请勿重试',
+  ACCESS_UNVERIFIED: '无法确认访问范围或可见性', TASK_BUSY: '请先结束当前任务',
   SOURCE_DISK_CONFLICT: '磁盘基线已变或无法核实', DOCUMENT_LOCKED: '当前文档不可编辑', IME_ACTIVE: '请先完成输入法组合',
   HOST_AMBIGUOUS: '文档在另一连接中已被占用', PROTECTED_SOURCE: '修改涉及受保护的源码或结构',
   APPROVAL_REQUIRED: '需要本地预览和确认', APPROVAL_DENIED: '已拒绝本次修改', APPROVAL_EXPIRED: '提案或批准已失效',

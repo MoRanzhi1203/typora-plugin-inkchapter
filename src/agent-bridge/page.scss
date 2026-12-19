@@ -5,16 +5,31 @@
   pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 13em; overflow: auto; user-select: text; }
   details { margin: 16px 0; }
 }
+.inkchapter-agent.agent-notice {
+  position: fixed; z-index: 2147483000; top: 52px; right: 18px; max-width: 85vw;
+  padding: 6px 10px; border: 1px solid var(--window-border, #888); border-radius: 6px;
+  background: var(--bg-color, white); color: var(--text-color, #222);
+  small { display: block; }
+}
 dialog.inkchapter-agent {
+  max-height: 84vh; overflow-y: auto;
+  label { display: block; padding: 4px; cursor: pointer; }
+  input[type=checkbox] { margin-right: 8px; }
   max-width: min(420px, 80vw); padding: 24px; background: var(--bg-color, white); color: var(--text-color, #222);
   border: 1px solid var(--window-border, #888); border-radius: 8px; overflow-wrap: anywhere;
   &::backdrop { background: rgba(0,0,0,.28); }
+}
+dialog.inkchapter-agent.agent-pair {
+  width: min(560px, 82vw); max-width: 82vw;
+  h3, p, details { margin: 0 0 10px; }
+  .agent-permissions { display: grid; grid-template-columns: repeat(auto-fit, minmax(215px, 1fr)); }
 }
 dialog.inkchapter-agent.agent-review {
   width: min(680px, 84vw); max-width: 84vw; max-height: 82vh;
   h3, p { margin: 0 0 10px; }
   .agent-summary { max-height: 3.5em; overflow: auto; unicode-bidi: isolate; }
   .agent-changes { max-height: 43vh; overflow: auto; border-block: 1px solid var(--window-border, #888); margin: 12px 0; }
+  .agent-changes .agent-summary { max-height: none; }
   .agent-changes > div { padding: 10px 4px; }
   label { display: block; cursor: pointer; font-weight: 600; }
   small { opacity: .8; }

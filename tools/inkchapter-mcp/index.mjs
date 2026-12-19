@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { join } from 'node:path'
 import { Transform } from 'node:stream'
-import { connectorVersion, protocol, tools, definitions, valid, idPattern, failure, frameLimit, messages } from '../../src/agent-bridge/protocol.ts'
+import { connectorVersion, protocol, tools, definitions, tasks, valid, idPattern, failure, frameLimit, messages } from '../../src/agent-bridge/protocol.ts'
 
 const server = new Server({ name: 'inkchapter', version: connectorVersion }, { capabilities: { tools: {} } })
 const route = process.argv[2]
@@ -23,9 +23,17 @@ const descriptions = [
   'Ask Typora to show a local approval dialog. Poll status. Never retry on transport failure; never saves.',
   'Query the operation in this connection. BUFFER_VERIFIED does not mean saved.',
   'Cancel a pending proposal. Cannot undo an attempted or completed edit.',
+  'Request local export to a new file. Use a fresh 32-hex clientId once per intent. Poll get_task_status; no automatic retry.',
+  'List image reference facts and opaque resource IDs in the current document. No paths, contents or network.',
+  'Ask the user to inspect the configured library or GitHub folders. Poll task status for paged redacted facts. Use a fresh clientId.',
+  'Plan selected document image operations. Use a fresh clientId and resource IDs from inspect_resources. No write.',
+  'Request independent local approval of a prepared transfer. Poll task status. Never retry uncertain effects.',
+  'Ask the user to choose existing GitHub images and Markdown across configured repositories and publish a link index. Use a fresh clientId.',
+  'Read progress and verified outcomes of this session task. Offset counts gallery items. Do not retry unknown effects.',
+  'Stop pending work. In-flight writes may have completed; inspect receipts. Does not undo changes.',
 ]
 server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: tools.map((name, i) => ({
-  name, description: descriptions[i], inputSchema: definitions[name], annotations: { readOnlyHint: !['inkchapter_request_apply','inkchapter_cancel_operation','inkchapter_propose_edits','inkchapter_propose_diagnostic_fixes'].includes(name), openWorldHint: false, destructiveHint: name === 'inkchapter_request_apply' },
+  name, description: descriptions[i], inputSchema: definitions[name], annotations: { readOnlyHint: (!(name in tasks) || ['inkchapter_inspect_resources','inkchapter_get_task_status'].includes(name)) && !['inkchapter_request_apply','inkchapter_cancel_operation','inkchapter_propose_edits','inkchapter_propose_diagnostic_fixes'].includes(name), openWorldHint: name in tasks && !['inkchapter_inspect_resources','inkchapter_get_task_status','inkchapter_export_document'].includes(name), destructiveHint: name === 'inkchapter_apply_resource_transfer' || name === 'inkchapter_request_apply' },
 })) }))
 
 let link, busy = false

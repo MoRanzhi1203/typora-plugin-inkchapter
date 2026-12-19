@@ -1,3 +1,4 @@
+import { takePngDestination } from './export-destination'
 import { consumeExportRedraw, exportMutationQueue, type RedrawHost } from './export-toc-redraw'
 import * as fs from 'fs'
 import * as os from 'os'
@@ -335,7 +336,8 @@ export function bindPngCapture(api: ImageExporter | undefined, source: () => { k
             live.key === initial.key && live.markdown === initial.markdown
         } catch { return false }
       }
-      const filePath = api.showExportDialog
+      const destination = takePngDestination(options)
+      const filePath = destination ? destination() : api.showExportDialog
         ? await api.showExportDialog('png', options, [{name: 'PNG', extensions: ['png']}])
         : await choose!(initial.key)
       if (!filePath) return

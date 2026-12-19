@@ -25,6 +25,43 @@ export function installation() {
 }
 export class Bridge {
   private releaseHistory?: () => void
+  private probes = new Map<string, (state: string) => void>()
+  input(reply: (state: string) => void) {
+    const id = opaque()
+    if (!this.child || !this.sessions || !process.ppid || this.probes.size >= 16) return reply('UNKNOWN')
+    const timer = setTimeout(() => { this.probes.delete(id); reply('UNKNOWN') }, 1500)
+    this.probes.set(id, state => { clearTimeout(timer); this.probes.delete(id); reply(state) })
+    this.write('INPUT ' + process.ppid + ' ' + id)
+  }
+  private inbox = new Map<string, unknown[]>()
+  private forget(id: string) {
+    this.inbox.delete(id)
+    for (const [key, slot] of this.reservations) if (slot.id === id) this.reservations.delete(key)
+  }
+  // A probe may finish after another frame or a disconnect. Keep FIFO order per pipe.
+  private enqueue(owner: Sessions, id: string, message: unknown) {
+    const queue = this.inbox.get(id)
+    if (queue) {
+      if (queue.length >= 16) { this.forget(id); owner.drop(id, 'LIMIT_EXCEEDED') }
+      else queue.push(message)
+      return
+    }
+    const pending = [message]
+    this.inbox.set(id, pending)
+    const next = () => {
+      if (this.inbox.get(id) !== pending || owner !== this.sessions) return
+      if (!pending.length) { this.inbox.delete(id); return }
+      const value = pending[0], tool = (value as { tool?: unknown } | null)?.tool
+      const deliver = (state: string) => {
+        if (this.inbox.get(id) !== pending || owner !== this.sessions) return
+        try { owner.receive(id, value, state === 'CLEAR') } catch { owner.drop(id, 'INVALID_REQUEST') }
+        pending.shift(); next()
+      }
+      if (typeof tool === 'string' && /^inkchapter_(propose_edits|propose_diagnostic_fixes|request_apply|apply_resource_transfer|propose_resource_transfer|create_share_manifest|export_document|query_gallery)$/.test(tool)) this.input(deliver)
+      else deliver('CLEAR')
+    }
+    next()
+  }
   private reservations = new Map<string, { id: string; reply: (ok: boolean) => void }>()
   private child?: ChildProcessWithoutNullStreams
   private timer?: ReturnType<typeof setInterval>
@@ -59,15 +96,15 @@ export class Bridge {
         const i = buffer.indexOf('\n'), line = buffer.slice(0, i)
         buffer = buffer.slice(i + 1)
         if (!this.sessions) {
-          const match = /^READY 1\.1 ([0-9a-f]{32})$/.exec(line)
+          const match = /^READY 1\.2 ([0-9a-f]{32})$/.exec(line)
           if (!match) return fail()
           this.deadline = 0
           this.state = 'ready'
           this.config = '[mcp_servers.inkchapter]\ncommand = "node"\nargs = ' + JSON.stringify([install.entry, match[1]]) + '\nenabled = true'
           try { this.releaseHistory = this.port.observeHistory?.() } catch { return fail() }
-          this.sessions = new Sessions(this.port, {
+          this.sessions = new Sessions({ ...this.port, inputClear: () => new Promise(resolve => this.input(state => resolve(state === 'CLEAR'))) }, {
             update: () => this.update(), close: id => {
-              for (const [key, slot] of this.reservations) if (slot.id === id) this.reservations.delete(key)
+              this.forget(id)
               this.write(id + ' -')
             },
             reserve: (id, keys, reply) => {
@@ -81,6 +118,9 @@ export class Bridge {
             },
           }, match[1])
           this.update()
+        } else if (line.startsWith('INPUT ')) {
+          const [, id, state] = line.split(' ')
+          this.probes.get(id)?.(state)
         } else if (line.startsWith('RESERVED ')) {
           const [, key, status] = line.split(' ')
           const slot = this.reservations.get(key)
@@ -93,9 +133,9 @@ export class Bridge {
         } else {
           if (!/^[0-9a-f]{32} /.test(line)) return fail()
           const id = line.slice(0, 32), json = line.slice(33)
-          if (json === '-') this.sessions.drop(id, 'CANCELLED', true)
+          if (json === '-') { this.forget(id); this.sessions.drop(id, 'CANCELLED', true) }
           else {
-            try { this.sessions.receive(id, JSON.parse(json)) }
+            try { this.enqueue(this.sessions, id, JSON.parse(json)) }
             catch { this.sessions?.drop(id, 'INVALID_REQUEST') }
           }
         }
@@ -127,7 +167,9 @@ export class Bridge {
     this.timer = undefined
     this.releaseHistory?.()
     this.releaseHistory = undefined
+    this.inbox.clear()
     this.reservations.clear()
+    for (const done of this.probes.values()) done('UNKNOWN')
     this.sessions?.reset()
     this.sessions = undefined
     child?.stdin.destroy()

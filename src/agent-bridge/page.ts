@@ -3,7 +3,10 @@ import type { InkChapterSettingsHome } from '../settings/inkchapter-settings-hom
 import type { SourceSession } from '../modules/source-session'
 import type { SourcePort } from './document'
 import { captureEditorView } from '../infrastructure/typora-adapter'
+import { InputGuard } from './input-guard'
 import { agentWriter, observeHistory } from './writer'
+import { permissions } from './protocol'
+import type { Permission } from './protocol'
 import { Bridge, installation } from './bridge'
 import './page.scss'
 
@@ -25,7 +28,10 @@ class AgentPage extends SettingTab {
   private visible = false
   private prompt?: HTMLDialogElement
   private restoreView?: () => void
-  constructor(private bridge: Bridge) {
+  private notice?: HTMLDivElement
+  private opened?: string
+  private selectionScroll = 0
+  constructor(private bridge: Bridge, private blocked: () => boolean) {
     super()
     bridge.update = () => this.refresh()
   }
@@ -33,22 +39,62 @@ class AgentPage extends SettingTab {
   onhide() { this.visible = false }
   dispose() {
     this.bridge.update = () => {}
+    this.notice?.remove()
     this.prompt?.remove()
     this.bridge.stop()
     this.containerEl.replaceChildren()
+  }
+  private whenClear(act: () => void) {
+    const trigger = this.notice ?? this.prompt
+    if (!trigger) return
+    this.bridge.input(state => {
+      if (!trigger.isConnected || trigger !== (this.notice ?? this.prompt)) return
+      if (state !== 'CLEAR' || this.blocked() || !document.hasFocus() || document.hidden) {
+        const help = trigger.querySelector('small.agent-input')
+        if (help) help.textContent = '请结束输入并在当前窗口重试。'
+        return
+      }
+      act()
+    })
   }
   private refresh() {
     const bridge = this.bridge, sessions = bridge.sessions, all = sessions?.list() ?? []
     const reviewPeer = all.find(p => p.review)
     const review = reviewPeer?.review
-    const pending = review ? undefined : all.find(p => p.pending)
-    const target = review?.revision ?? pending?.id
+    const taskPeer = review ? undefined : all.find(p => p.task)
+    const task = taskPeer?.task
+    const pending = review || task ? undefined : all.find(p => p.pending)
+    const target = review?.revision ?? task?.revision ?? pending?.id
+    const handoff = review?.proposalId ?? task?.taskId ?? pending?.id
     const scroll = this.prompt?.querySelector('.agent-changes')?.scrollTop ?? 0
+    if (!task || this.opened !== task.taskId) this.selectionScroll = 0
+    else if (this.prompt?.dataset.selection === task.taskId) this.selectionScroll = scroll
     if (this.prompt && this.prompt.dataset.peer !== target) {
       this.prompt.close()
       this.prompt.remove()
       this.prompt = undefined
-      if (!target) { this.restoreView?.(); this.restoreView = undefined }
+      if (this.opened !== handoff) {
+        if (!this.blocked() && document.hasFocus()) this.restoreView?.()
+        this.restoreView = undefined
+      }
+    }
+    if (!handoff || this.notice?.dataset.target !== handoff || handoff === this.opened) {
+      this.notice?.remove(); this.notice = undefined
+    }
+    if (this.opened !== handoff) this.opened = undefined
+    if (handoff && !this.opened) {
+      if (!this.notice) {
+        const box = this.notice = document.createElement('div')
+        box.dataset.target = handoff
+        box.className = 'inkchapter-agent agent-notice'
+        text(box, 'small', pending ? 'Agent 请求连接' : 'Agent 请求审批').className = 'agent-input'
+        const show = button(box, '已结束输入，查看请求', () => this.whenClear(() => {
+          this.opened = handoff; this.refresh()
+        }))
+        show.onmousedown = e => e.preventDefault()
+        document.body.appendChild(box)
+      }
+      return
     }
     if (sessions && reviewPeer && review && !this.prompt) {
       this.restoreView ??= captureEditorView()
@@ -91,26 +137,72 @@ class AgentPage extends SettingTab {
       const deny = () => sessions.approve(id, revision, false)
       button(actions, '拒绝修改', deny)
       button(actions, '撤销连接', () => sessions.drop(id))
-      button(actions, '确认应用所选', () => sessions.approve(id, revision, true)).disabled = !review.selectedChanges
+      button(actions, '确认应用所选', () => this.whenClear(() => sessions.approve(id, revision, true))).disabled = !review.selectedChanges
       dialog.oncancel = e => { e.preventDefault(); deny() }
       document.body.appendChild(dialog)
       dialog.showModal()
       rows.scrollTop = scroll
     }
+    if (sessions && taskPeer && task && !this.prompt) {
+      this.restoreView ??= captureEditorView()
+      const dialog = this.prompt = document.createElement('dialog')
+      dialog.className = 'inkchapter-agent agent-review'
+      dialog.dataset.peer = task.revision
+      if (!task.running) dialog.dataset.selection = task.taskId
+      dialog.setAttribute('aria-label', task.title)
+      text(dialog, 'h3', task.title)
+      text(dialog, 'p', taskPeer.label + ' · ' + taskPeer.document + ' · 仅本次操作')
+      const rows = text(dialog, 'div', '')
+      rows.className = 'agent-changes'
+      for (const value of task.lines) text(rows, 'p', value).className = 'agent-summary'
+      const act = (op: Parameters<typeof sessions.task>[2], i?: number) => sessions.task(taskPeer.id, task.revision, op, i)
+      task.destinations?.forEach((name, i) => button(rows, (task.destination === i ? '✓ ' : '') + name, () => act('destination', i)))
+      task.choices?.forEach((name, i) => {
+        const label = text(rows, 'label', '')
+        const input = document.createElement('input')
+        input.type = 'checkbox'; input.checked = !!task.selected?.[i]
+        input.onchange = event => { if (event.isTrusted) act('toggle', i) }
+        label.appendChild(input); text(label, 'span', name)
+      })
+      const deny = () => act('reject')
+      button(dialog, task.running ? '取消任务' : '拒绝', deny)
+      if (task.folder) {
+        button(dialog, '使用稿件目录', () => act('directory', 1))
+        button(dialog, '另选目录', () => act('directory'))
+      }
+      if (task.prepare) button(dialog, task.prepare, () => act('prepare'))
+      if (task.cli) button(dialog, '使用 GitHub CLI 查询', () => act('prepare', 1))
+      if (!task.running) button(dialog, '确认执行', () => this.whenClear(() => act('accept'))).disabled = !task.canRun
+      dialog.oncancel = e => { e.preventDefault(); deny() }
+      document.body.appendChild(dialog); dialog.showModal()
+      if (!task.running) rows.scrollTop = this.selectionScroll
+    }
     if (pending && sessions && !this.prompt) {
       const dialog = this.prompt = document.createElement('dialog')
-      dialog.className = 'inkchapter-agent'
+      dialog.className = 'inkchapter-agent agent-pair'
       dialog.dataset.peer = pending.id
       text(dialog, 'h3', '允许本次连接访问当前文档？')
       text(dialog, 'p', pending.label + ' · 本窗口 · ' + pending.document)
-      text(dialog, 'p', '仅本次连接，最长 15 分钟，切稿即失效。正文包含全文及其中的链接。检查包含大纲、章节与诊断。')
-      text(dialog, 'p', '允许提案包含正文及检查。每次修改仍须在此窗口预览并另行确认。')
+      text(dialog, 'p', '最长 15 分钟，切稿即失效。正文含全文和链接；检查含大纲、章节与诊断。')
+      text(dialog, 'p', '提案含正文及检查。修改须逐次确认。下方勾选项会叠加到所选权限。')
       text(dialog, 'p', risk)
+      const extras = text(dialog, 'details', '') as HTMLDetailsElement
+      text(extras, 'summary', '另行授权导出、图片与分享（默认全部关闭）')
+      text(extras, 'p', '以下仅对这次配对生效。传输和迁移还需勾选当前稿件图片；上传另需远端新建；分享另需图库与远端新建。')
+      const grid = text(extras, 'div', '')
+      grid.className = 'agent-permissions'
+      const selected = new Set<Permission>()
+      for (const key of Object.keys(permissions) as Permission[]) {
+        const label = text(grid, 'label', '')
+        const box = document.createElement('input'); box.type = 'checkbox'
+        box.onchange = e => { if (e.isTrusted) box.checked ? selected.add(key) : selected.delete(key) }
+        label.appendChild(box); text(label, 'span', permissions[key])
+      }
       const deny = () => sessions.decide(pending.id, 'deny')
       button(dialog, '拒绝', deny)
-      button(dialog, '仅正文', () => sessions.decide(pending.id, 'read'))
-      button(dialog, '正文及检查', () => sessions.decide(pending.id, 'inspect'))
-      button(dialog, '允许提案', () => sessions.decide(pending.id, 'propose'))
+      button(dialog, '读取正文', () => sessions.decide(pending.id, 'read', [...selected]))
+      button(dialog, '正文及检查', () => sessions.decide(pending.id, 'inspect', [...selected]))
+      button(dialog, '允许提案', () => sessions.decide(pending.id, 'propose', [...selected]))
       dialog.oncancel = e => { e.preventDefault(); deny() }
       document.body.appendChild(dialog)
       dialog.showModal()
@@ -138,6 +230,7 @@ class AgentPage extends SettingTab {
     for (const peer of all.filter(p => p.connected)) {
       const row = text(el, 'p', peer.label + ' · ' + peer.document + (peer.propose ? ' · 可提案，逐次审批' : peer.inspect ? ' · 正文及检查' : ' · 仅正文') +
         ' · 已连接 ' + Math.floor((Date.now() - peer.started) / 1000) + ' 秒 ')
+      if (peer.permissions?.length) text(row, 'span', peer.permissions.map(p => permissions[p]).join('、'))
       button(row, '撤销', () => sessions.drop(peer.id))
     }
     const details = text(el, 'details', '') as HTMLDetailsElement
@@ -152,7 +245,9 @@ class AgentPage extends SettingTab {
 }
 
 export function addAgentPage(home: InkChapterSettingsHome, source: SourceSession, facts: Omit<SourcePort, 'read'>) {
-  const page = new AgentPage(new Bridge({ ...facts, writer: agentWriter(source, facts.refresh),
+  const input = new InputGuard()
+  const blocked = () => source.composing || input.blocked
+  const page = new AgentPage(new Bridge({ ...facts, writer: agentWriter(source, facts.refresh, blocked),
     captions: () => source.captionPrefixes(),
     observeHistory: () => observeHistory(source),
     feedback: (message, warning) => warning ? source.tasks.warning(message) : source.tasks.info(message),
@@ -162,7 +257,7 @@ export function addAgentPage(home: InkChapterSettingsHome, source: SourceSession
       const lease = source.lease()
       if (lease.key !== b.activePath || !lease.root?.isConnected || typeof lease.markdown !== 'string') throw Error('DOCUMENT_UNBOUND')
       return lease
-    } }))
+    } }), blocked)
   const remove = home.addPage({ id: 'agent-bridge', title: page.name, secondary: true, view: page })
-  return () => { page.dispose(); remove() }
+  return () => { page.dispose(); input.dispose(); remove() }
 }

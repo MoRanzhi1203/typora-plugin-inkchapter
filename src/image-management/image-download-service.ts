@@ -42,6 +42,8 @@ export type ImageDownloadErrorCode =
   | 'DOWNLOAD_IN_PROGRESS'
 
 export interface DownloadImageInput {
+  /** An authenticated, immutable GitHub blob. Do not consult other local locations or follow a URL. */
+  verifiedBlob?: { bytes: Uint8Array; sha256: string }
   url: string
   /** 当前文档目录；`project` 目标必须提供。 */
   documentPath?: string | null
@@ -272,7 +274,7 @@ export class ImageDownloadService {
 
     let asset: ImageAssetRecord | null
     try {
-      asset = await this.findAsset(input.assetId, url)
+      asset = input.verifiedBlob ? null : await this.findAsset(input.assetId, url)
     } catch {
       return fail('ASSET_RECORD_FAILED', '资产索引不可读，已取消下载')
     }
@@ -309,10 +311,16 @@ export class ImageDownloadService {
     }
     if (cancelled()) return failed('CANCELLED', '下载已取消')
 
-    let sourceBytes: Uint8Array | null = null
+    let sourceBytes: Uint8Array | null = input.verifiedBlob?.bytes ?? null
     let sourcePath: string | null = null
     let sha256: string | null = null
     let extension: string | null = null
+    if (sourceBytes) {
+      sha256 = createHash('sha256').update(sourceBytes).digest('hex')
+      extension = sniffImageFormat(sourceBytes)
+      if (!extension || sha256 !== input.verifiedBlob?.sha256 || sourceBytes.length > this.maxBytes) return failed('INVALID_IMAGE_BYTES', '图片校验失败')
+      networkTransfers = 1; downloadedBytes = sourceBytes.length
+    }
 
     // 只复用内容校验通过的本地位置：文件被替换或缺失时标记失效，再尝试下一个。
     if (asset) {
@@ -330,7 +338,7 @@ export class ImageDownloadService {
       }
     }
 
-    if (!sourcePath) {
+    if (!sourcePath && !sourceBytes) {
       if (!this.fetchImpl) return failed('NETWORK_ERROR', '当前环境不支持远程下载')
       const configuredRetries = this.options.readMaxTransientRetries?.() ?? 3
       const maxRetries = Number.isFinite(configuredRetries)

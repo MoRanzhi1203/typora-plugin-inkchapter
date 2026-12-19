@@ -98,7 +98,7 @@
     "required": {},
     "optional": [],
     "provides": [
-      "library.folder"
+      "library.folder", "library.list"
     ],
     "host": [
       "workspace"
@@ -157,7 +157,7 @@
     "optional": [
       "library"
     ],
-    "provides": [],
+    "provides": ["image.convert"],
     "host": [
       "workspace"
     ],
@@ -240,7 +240,7 @@
       "table-caption",
       "code-caption"
     ],
-    "provides": [],
+    "provides": ["export.docx"],
     "host": [
       "workspace",
       "editor"
@@ -291,7 +291,7 @@
       "web-render": "1.0.0"
     },
     "optional": [],
-    "provides": [],
+    "provides": ["export.pdf"],
     "host": [
       "workspace",
       "editor"
@@ -311,7 +311,7 @@
       "web-render": "1.0.0"
     },
     "optional": [],
-    "provides": [],
+    "provides": ["export.png"],
     "host": [
       "workspace",
       "editor"
@@ -411,13 +411,18 @@
     "version": "1.0.0",
     "core": "1",
     "required": { "source-safety": "1.0.0" },
-    "optional": ["check", "repair"],
+    "optional": ["check", "repair", "library", "image-edit", "web-render", "word", "pdf", "png"],
     "provides": [],
     "host": ["workspace", "editor"],
     "activation": "open",
     "settings": [],
     "resources": [
       "src/modules/agent-bridge-entry.ts",
+      "src/agent-bridge/assets.ts",
+      "src/agent-bridge/input-guard.ts",
+      "src/agent-bridge/tasks.ts",
+      "src/agent-bridge/export.ts",
+      "src/agent-bridge/local-target.ts",
       "src/agent-bridge/writer.ts",
       "src/agent-bridge/patches.ts",
       "src/agent-bridge/operations.ts",

@@ -1,0 +1,142 @@
+import * as path from 'path'
+import { parseMarkdownImageReferences } from '../image-management/image-asset-model'
+import type { MarkdownImageReference } from '../image-management/image-asset-model'
+import { decodeInlineImage, inspect, single, validateImageData } from '../image-management/image-validation'
+import type { LocalLibrary } from '../image-management/local-library'
+import { pickFolderNative } from '../infrastructure/folder-picker'
+import type { SourceLease } from '../infrastructure/document-source-transaction'
+import type { convertImageReferences } from '../image-management/image-inline'
+import type { Format, Transfer } from './protocol'
+import type { TaskPlan, TaskServices } from './tasks'
+import { availableFormats, exportPlan } from './export'
+import { checkedLocal, identity, readVerified } from './local-target'
+import { Refusal } from './document'
+import type { RemoteServices } from './remote'
+
+export interface AssetPorts {
+  installed(format: Format): boolean
+  convert(): typeof convertImageReferences | undefined
+  library(): { root: string; index: string; list: LocalLibrary['list'] } | undefined
+  remote?(): RemoteServices | undefined
+}
+function references(lease: SourceLease) {
+  if (lease.markdown.length > 8 * 1024 * 1024) throw new Refusal('LIMIT_EXCEEDED')
+  const refs = parseMarkdownImageReferences(lease.markdown, lease.key)
+  if (refs.length > 2048) throw new Refusal('LIMIT_EXCEEDED')
+  return refs
+}
+export function inspectReferences(lease: SourceLease) {
+  const seen = new Set<string>()
+  return references(lease).map(r => {
+    const { kind, fsPath, decoded } = r.resolved
+    let status = 'unsupported'
+    try {
+      if (fsPath) {
+        const stat = checkedLocal(fsPath, false, path.dirname(lease.key))
+        status = stat.size > single ? 'oversize' : 'present'
+      } else if (kind === 'data') status = /^data:image\/(png|gif|jpeg|webp|svg\+xml);base64,/i.test(decoded) ? 'inline' : 'unsupported'
+      else if (kind === 'remote') status = 'remote_unchecked'
+    } catch (error) { status = (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'outside_or_unsafe' }
+    const duplicate = seen.has(decoded); seen.add(decoded)
+    return { line: r.startLine, syntax: r.syntax, kind, status, duplicate }
+  })
+}
+export function imageAt(lease: SourceLease, r: MarkdownImageReference) {
+  const { fsPath, decoded, kind } = r.resolved
+  if (kind === 'data') return decodeInlineImage(decoded)
+  if (!fsPath) throw new Refusal('TARGET_UNSAFE')
+  return inspect(readVerified(fsPath, single, path.dirname(lease.key)))
+}
+const titles = { embed: '内嵌图片', extract: '提取图片', relative: '改为相对路径', absolute: '改为绝对路径', migrate: '复制并迁移引用' }
+function conversion(ports: AssetPorts, lease: SourceLease, refs: MarkdownImageReference[], action: keyof typeof titles): TaskPlan {
+  const copy = action === 'extract' || action === 'migrate'
+  let folder = '', stamp = '', total = 0
+  const images = refs.map(r => {
+    if ((action === 'extract') !== (r.resolved.kind === 'data')) throw new Refusal('INVALID_REQUEST')
+    const image = imageAt(lease, r)
+    total += image.bytes.length
+    if (total > 32 * 1024 * 1024) throw new Refusal('LIMIT_EXCEEDED')
+    return { hash: image.hash, size: image.bytes.length, format: image.format }
+  })
+  const verify = () => {
+    if (copy && (!folder || identity(folder, true) !== stamp)) throw new Refusal('TARGET_UNSAFE')
+    refs.forEach((ref,i) => { if (imageAt(lease, ref).hash !== images[i].hash) throw new Refusal('RESOURCE_CHANGED') })
+  }
+  return {
+    preview: () => ({ title: titles[action], folder: copy, canRun: !copy || !!folder, lines: [
+      '将更新 ' + refs.length + ' 处编辑器引用，不主动保存。' + (copy ? '按内容哈希命名；同内容复用，不覆盖，不删除来源。撤销正文不会删除副本。' : ''),
+      ...(action === 'absolute' ? ['绝对路径会写入正文，可被授予正文权限的客户端读取。'] : []),
+      ...(copy ? ['目标：' + (folder || '请选择目录')] : []),
+      ...refs.map((r,i) => '第 ' + r.startLine + ' 行 · ' + (r.resolved.fsPath || '内嵌') + ' · ' + images[i].size + ' 字节 · ' + images[i].hash.slice(0,12)),
+    ] }),
+    async configure(option, index) {
+      if (option !== 'directory' || !copy) return
+      folder = index === 1 ? path.dirname(path.normalize(lease.key)) : await pickFolderNative({ initialDirectory: path.dirname(lease.key), description: '选择图片目标目录' }) ?? ''
+      stamp = folder ? identity(folder, true) : ''
+    },
+    async run(ctx) {
+      const convert = ports.convert()
+      if (!convert) throw new Refusal('CAPABILITY_UNAVAILABLE')
+      const current = () => {
+        try { ctx.check(); return convert === ports.convert() && (!copy || identity(folder, true) === stamp) } catch { return false }
+      }
+      verify(); ctx.check()
+      const result = await convert({ markdown: lease.markdown, file: lease.key, action, targets: refs.map(r => r.referenceId),
+        current, directory: folder, progress: ctx.progress, validate: validateImageData,
+        beforeCopy: async () => { ctx.effect(); return current() },
+      })
+      await result.verifyAssets(); verify(); ctx.check()
+      for (const file of result.files) {
+        const image = inspect(readVerified(file, single, folder))
+        if (!images.some(i => i.hash === image.hash)) throw new Refusal('RESOURCE_CHANGED')
+        ctx.verified({ result: 'FILE_VERIFIED', bytes: image.bytes.length, sha256: image.hash })
+      }
+      if (result.changed) await ctx.commit(result.markdown, verify)
+      else ctx.verified({ result: 'UNCHANGED' })
+    },
+  }
+}
+export function assetServices(ports: AssetPorts): TaskServices {
+  const formats = () => availableFormats(ports.installed)
+  return {
+    formats, inspect: inspectReferences,
+    actions() {
+      const result = ports.convert() ? Object.keys(titles) as Transfer[] : []
+      const remote = ports.remote?.()
+      if (remote?.upload) result.push('upload')
+      if (remote?.download) result.push('download')
+      return result
+    },
+    gallery: () => [...(ports.library() ? ['library'] : []), ...(ports.remote?.() ? ['github'] : [])],
+    share: () => !!ports.remote?.(),
+    plan(args, lease, indices) {
+      if (args.format) return exportPlan(args.format, lease.key, () => formats().includes(args.format!))
+      if (args.scope === 'library') {
+        const location = ports.library()
+        if (!location) throw new Refusal('CAPABILITY_UNAVAILABLE')
+        return {
+          preview: () => ({ title: '查询本机图库', lines: [location.root, '只返回类型、大小和收录状态，不返回文件名、目录或图片内容。'], canRun: true }),
+          async run(ctx) {
+            const check = () => {
+              ctx.check()
+              if (JSON.stringify(ports.library()) !== JSON.stringify(location)) throw new Refusal('RESOURCE_CHANGED')
+            }
+            check(); checkedLocal(location.root, true)
+            const list = await location.list(ctx.signal)
+            check()
+            if (list.length > 4096) throw new Refusal('LIMIT_EXCEEDED')
+            const items = list.map(r => ({ kind: 'image', bytes: r.bytes, state: r.indexed ? 'indexed' : 'unindexed' }))
+            ctx.verified({ result: 'LIST_VERIFIED' }); return { items }
+          },
+        }
+      }
+      const all = indices.length ? references(lease) : []
+      const refs = indices.map(i => all[i])
+      if (refs.some(r => !r)) throw new Refusal('RESOURCE_CHANGED')
+      if (args.action && args.action !== 'download' && args.action !== 'upload') return conversion(ports, lease, refs, args.action)
+      const remote = ports.remote?.()
+      if (!remote) throw new Refusal('CAPABILITY_UNAVAILABLE')
+      return remote.plan(args, lease, refs, r => imageAt(lease, r))
+    },
+  }
+}

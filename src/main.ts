@@ -27,6 +27,8 @@ import type { CaptionSettings } from './heading-numbering/caption-system'
 import { DEFAULT_SETTINGS, DEFAULT_UI_SETTINGS, resolveUiSettings } from './settings/default-settings'
 import { planAgentFixes } from './document-utilities/agent-fix-plan'
 import { addAgentPage } from './agent-bridge/page'
+import { assetServices } from './agent-bridge/assets'
+import { remoteServices } from './agent-bridge/remote'
 import { InkChapterSettingsHome } from './settings/inkchapter-settings-home'
 import { registerHostCompatibility } from './settings/host-compatibility'
 import { InkChapterUiSettingTab } from './settings/inkchapter-ui-setting-tab'
@@ -4447,6 +4449,21 @@ export default class extends Plugin<InkChapterSettings> {
     }
 
     this.register(addAgentPage(settingsHome, this.source, {
+      services: assetServices({
+        installed: () => true, convert: () => convertImageReferences,
+        library: () => {
+          const cfg = this.imageSettingsForEditor().globalLibrary
+          return cfg.mode !== 'off' && cfg.root && this.imageAssetService
+            ? { root: cfg.root, index: this.imageAssetService.getIndexPath(), async list(signal) {
+              const { LocalLibrary } = await import('./image-management/local-library')
+              return new LocalLibrary(this.root, this.index).list(signal)
+            } } : undefined
+        },
+        remote: () => this.imageCredentialStore ? remoteServices({
+          settings: () => this.imageSettingsForEditor(), ready: () => !!this.imageScopeStore?.isReadyForTransfer(),
+          credentials: this.imageCredentialStore, upload: this.imageUploadService, download: this.imageDownloadService,
+        }) : undefined,
+      }),
       planner: () => this.documentUtilities ? planAgentFixes : undefined,
       checking: () => !!this.documentUtilities?.snapshotFor,
       checked: (markdown, refresh) => this.documentUtilities?.snapshotFor?.(this.activeDocumentKeyForDiagnostics(), markdown, refresh) ?? null,
