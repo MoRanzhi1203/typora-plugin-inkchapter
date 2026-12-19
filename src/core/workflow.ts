@@ -1,5 +1,5 @@
 import { createHash } from 'crypto'
-import { portableRule } from './object-rule-contract'
+import { headingPatch, portableRule } from './object-rule-contract'
 import { record } from './contract-schema'
 import { CapabilityError } from './capability-registry'
 
@@ -19,6 +19,8 @@ const supported: Record<string,StepPolicy> = {
   'heading.facts': read, 'heading.conflicts': read, 'object.conflicts': read, 'formula.facts': read,
   'figure.facts': read, 'table.facts': read, 'code.facts': read, 'code.fold.state': read, 'code.copy': read,
   'code.fold.block': policy('view.control','view'), 'code.fold.set': policy('view.control','view'),
+  'heading.rules': policy('config.write','settings'), 'heading.automatic': policy('config.write','settings'),
+  'heading.visibility': policy('config.write','settings'),
   'figure.rules': policy('config.write','settings'), 'table.rules': policy('config.write','settings'),
   'code.rules': policy('config.write','settings'), 'formula.rules': policy('config.write','settings'),
   'template.apply': policy('config.write','settings'), 'diagnostic.fix': policy('document.write','write'),
@@ -35,7 +37,14 @@ export function stepPolicy(action: string) {
   if (/^ext-[a-z][a-z0-9-]{0,39}\.(check|fix)$/.test(action)) return action.endsWith('.fix') ? policy('document.write','write') : read
   return invalid()
 }
+export function numberingStep(action: string) {
+  return action.endsWith('.rules') || action === 'heading.automatic' || action === 'heading.visibility'
+}
 function inputFor(action: string, input: unknown) {
+  if (action === 'heading.rules') return headingPatch(input)
+  if (action === 'heading.automatic' || action === 'heading.visibility') {
+    return closed(input,['scope',action === 'heading.automatic' ? 'enabled' : 'headingNumberingVisible']) && headingPatch(input)
+  }
   if (action.endsWith('.rules')) return portableRule(input) && !(action === 'formula.rules' && record(input) && 'position' in input)
   if (action === 'image.convert') return closed(input,['mode','selection']) && input.selection === 'allLocal' &&
     (input.mode === 'embed' || input.mode === 'relative' || input.mode === 'extract')

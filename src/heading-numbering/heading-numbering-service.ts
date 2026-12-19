@@ -2178,6 +2178,17 @@ export class HeadingNumberingService {
     }
     const newStore = saveHeadingSettings(this.scopeStore, req)
     this.persistScopeStore(newStore)
+    this.refreshScope(scope,documentKey)
+  }
+
+  /** A verified external commit (or undo) already published the settings. Never save a second time. */
+  reloadCommittedScope(): void {
+    this.scopeStore = this.initScopeStore()
+    this.refreshScope('global',null)
+    this.notifySettingsListeners()
+  }
+
+  private refreshScope(scope: HeadingSettingsScope, documentKey: string | null): void {
     this.settingsRevision++
 
     // Reload document context if current document is affected

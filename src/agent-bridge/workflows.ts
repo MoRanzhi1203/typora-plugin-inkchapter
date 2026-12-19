@@ -1,7 +1,7 @@
 import { createHash } from 'crypto'
 import { conforms, record } from '../core/contract-schema'
 import { CapabilityError } from '../core/capability-registry'
-import { stepPolicy, workflow, workflowRevision, type Step, type Workflow } from '../core/workflow'
+import { numberingStep, stepPolicy, workflow, workflowRevision, type Step, type Workflow } from '../core/workflow'
 import { WorkflowRun, type StepResult } from '../core/workflow-run'
 import { WorkflowLibrary } from '../settings/workflow-library'
 import { ConfigurationError, type UiConfiguration } from '../settings/ui-configuration'
@@ -57,7 +57,7 @@ export class Workflows {
           policy.effect === 'settings' && !grant.permissions.includes('configWrite') ||
           policy.effect === 'view' && !grant.permissions.includes('viewControl') || policy.effect === 'save' && !grant.canSave) return refuse('PERMISSION_DENIED')
       if (policy.effect === 'resource' || policy.effect === 'export') resourceAction(this.host,step)
-      else if (action.endsWith('.rules')) this.host.config.planRule(action.split('.')[0],step.input)
+      else if (numberingStep(action)) this.host.config.planRule(action.split('.')[0],step.input)
       else if (action === 'document.save') {
         if (!source.writer?.save) return refuse('CAPABILITY_UNAVAILABLE')
       } else if (action === 'template.apply') this.template(step)
@@ -191,7 +191,7 @@ export class Workflows {
       } while (offset !== null)
       return { status: 'READ', count }
     }
-    if (action.endsWith('.rules')) {
+    if (numberingStep(action)) {
       const settings = { kind: action.split('.')[0], patch: input }
       const result = this.host.configure({ ...ref, ownerEpoch, operation: 'numbering', settings, configVersion: plan.configVersion })
       plan.configVersion = result.configVersion

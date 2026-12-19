@@ -7,6 +7,7 @@ import { HeadingDomAdapter } from '../infrastructure/heading-dom-adapter'
 import type { TyporaUndoApi } from '../infrastructure/typora-adapter'
 import { OutlineLabelController } from '../heading-numbering/outline-label-controller'
 import { numberedCopy, numberedCopyAction } from './numbered-copy'
+import { headingRules } from './heading-rules'
 import { headingActions } from './numbering-actions'
 import { NumberingPersistenceService } from '../heading-numbering/numbering-persistence-service'
 import { isAdaptiveNumberingStyleExplicit } from '../heading-numbering/numbering-persistence-settings'
@@ -112,6 +113,7 @@ export const activate: PackageFeature = (host, scope) => {
     const markdown = session.lease().markdown
     return source.numberedCopy(markdown) ?? persistence.materializeHeadingCopy(markdown).nextMarkdown
   },target)))
+  scope.provide('heading.rules',headingRules(host.configuration,() => boundDocument() ? key() : null))
   scope.provide('heading.facts', () => current() ? persistence.getDiagnosticsFacts() : null)
   scope.own(source.bindHeadings({ persistence, reconcile: schedule }))
   scope.own(protectSourceHeadings(persistence, () => !session.composing && !session.disposed && !session.binding().mismatch && !!key()))

@@ -28,6 +28,7 @@ import type { CaptionSettings } from './heading-numbering/caption-system'
 import { DEFAULT_SETTINGS, DEFAULT_UI_SETTINGS, resolveUiSettings } from './settings/default-settings'
 import { planAgentFixes } from './document-utilities/agent-fix-plan'
 import { CapabilityRegistry } from './core/capability-registry'
+import { headingRules } from './modules/heading-rules'
 import { objectRules } from './modules/object-rules'
 import { UiConfiguration } from './settings/ui-configuration'
 import { ModuleManager } from './core/module-manager'
@@ -4492,7 +4493,13 @@ export default class extends Plugin<InkChapterSettings> {
     }, () => addAgentPage(settingsHome, this.source, this.app.commands, {
       actions: this.actions,
       configuration: () => new UiConfiguration({ store: pluginSettings, generation: () => this.actions.generation,
-        numbering: kind => this.captionService ? objectRules(kind,pluginSettings,() => {
+        numbering: kind => kind === 'heading'
+          ? this.numberingService && manager.state('headings').state === 'ENABLED'
+            ? headingRules(pluginSettings,() => this.numberingService?.getDocumentKey() ?? null,() => {
+              if (!this.numberingService) throw Error('CAPABILITY_UNAVAILABLE')
+              this.numberingService.reloadCommittedScope()
+            }) : undefined
+          : this.captionService ? objectRules(kind,pluginSettings,() => {
           if (!this.captionService) throw Error('CAPABILITY_UNAVAILABLE')
           if (kind === 'formula') this.captionService.applyFormulaSettings(migrateObjectNumberingConfig('formula',pluginSettings.get('captionFormula')))
           else this.applyObjectCaptionRenderPolicy()

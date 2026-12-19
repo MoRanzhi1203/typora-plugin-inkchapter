@@ -1,4 +1,4 @@
-import { isRuleKind, ruleKinds, type RuleKind, type RulePort, type RestoreRule } from '../core/object-rule-contract'
+import { isNumberingKind, numberingKinds, type NumberingKind, type RulePort, type RestoreRule } from '../core/object-rule-contract'
 import { randomBytes } from 'crypto'
 import { record } from '../core/contract-schema'
 import { DEFAULT_UI_SETTINGS, resolveUiSettings } from './ui-defaults'
@@ -11,7 +11,7 @@ interface Host {
   store: Store
   generation(): number
   enabled(id: Module): boolean
-  numbering?(kind: RuleKind): RulePort | undefined
+  numbering?(kind: NumberingKind): RulePort | undefined
   moduleVersion?(id: Module): string | undefined
   tocKey(): string | null
   checkKey(): string | null
@@ -86,7 +86,7 @@ function put(ui: Partial<Ui>, { key, value }: Entry, doc: string | null) {
 export class UiConfiguration {
   private version = token()
   private stamp = ''
-  private undo?: Entry[] | { kind: RuleKind; restore: RestoreRule }
+  private undo?: Entry[] | { kind: NumberingKind; restore: RestoreRule }
   constructor(private host: Host) {}
   private doc(key: Key) {
     if (!local(key)) return null
@@ -117,7 +117,7 @@ export class UiConfiguration {
         effective: overridden ? localValue : global, source: overridden ? 'document' : valid(key,explicit) ? 'global' : 'default',
         sideEffect: moduleId === 'check' ? 'diagnostics' : 'view' }]
     })
-    const numbering = ruleKinds.flatMap(kind => this.host.numbering?.(kind)?.inspect() ?? [])
+    const numbering = numberingKinds.flatMap(kind => this.host.numbering?.(kind)?.inspect() ?? [])
     return { configVersion: this.version, canUndo: !!this.undo, items, numbering }
   }
   get workflowStore() {
@@ -168,7 +168,7 @@ export class UiConfiguration {
     return { configVersion: this.version, diff: this.plan(entries).diff }
   }
   planRule(kind: unknown, patch: unknown) {
-    if (!isRuleKind(kind)) return fail('INVALID_REQUEST')
+    if (!isNumberingKind(kind)) return fail('INVALID_REQUEST')
     const port = this.host.numbering?.(kind)
     if (!port) return fail('CAPABILITY_UNAVAILABLE')
     return { kind, ...port.plan(patch) }

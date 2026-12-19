@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.12.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.13.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -62,9 +62,21 @@ IPC 是逐行 UTF-8 JSON，Broker 在宿主侧添加独立的连接标识。请�
 
 change_settings 使用 operation=batch，settings 只有 changes 一项，包含 1–32 行，仍受单帧上限约束。每行只有 key、scope（global 或 document）与 value；null 删除该层设置。仅 documentScope 为真的键可按本文写入。重复键与范围、未知字段、取值不合法或一项缺失都拒绝整批。operation=undo 不带 settings，使用最新 configVersion，仅撤回当前连接上一批，没有跨连接的历史恢复。核对结果 SETTINGS_VERIFIED 或 UNCHANGED、实际生效来源以及更新的版本。配置回执不证明异步重绘或重新检测已结束。
 
+### 标题编号
+
+get_settings.numbering 中 kind=heading 提供 presets、global、effective、source、documentScope。只投影开关、起始层级与预设；不发送稿件键、自定义格式内容或其他稿件的覆盖。旧配置损坏时 available=false，服务缺席时省略该项。
+
+change_settings 的 operation=numbering 使用下列 settings。scope 必填，取 global 或 document；其余至少一项。两个开关取布尔值，numberingStart 取 h1 或 h2，preset 只取列表给出的内置格式。显式选择本文预设会固定该格式。configVersion、ownerEpoch、undo 沿用批量配置契约。
+
+```json
+{"kind":"heading","patch":{"scope":"document","enabled":true,"headingNumberingVisible":false,"numberingStart":"h1","preset":"roman-hierarchical"}}
+```
+
+工作流 heading.rules 使用上述 patch；heading.automatic 只接受 scope 和 enabled，heading.visibility 只接受 scope 和 headingNumberingVisible，均为 schemaVersion 1。交接使此前排队的自动维护任务失效，配置回执不表示源码已变更。
+
 ### 题注和公式编号
 
-get_settings 的 numbering 只包含已装配且启用的规则服务。读取的是本库规则，不替代当前稿件的事实查询。change_settings 使用 operation=numbering，settings 为 {kind,patch}。kind 取 figure、table、code 或 formula。例：
+get_settings 的 numbering 只包含已装配且启用的规则服务。读取的是本库规则，不替代当前稿件的事实查询。change_settings 使用 operation=numbering，settings 为 {kind,patch}。题注和公式的 kind 取 figure、table、code 或 formula。例：
 
 ```json
 {"kind":"figure","patch":{"enabled":true,"preset":"chapter-dash","prefix":"图","position":"below"}}

@@ -7,6 +7,7 @@ import { editor } from 'typora'
 import { assetServices } from './assets'
 import { convertImageReferences } from '../image-management/image-inline'
 import { UiConfiguration } from '../settings/ui-configuration'
+import { headingRules } from '../modules/heading-rules'
 import { objectRules } from '../modules/object-rules'
 import type { InkChapterSettings } from '../settings/settings-model'
 import { ruleActions } from '../modules/rule-actions'
@@ -88,12 +89,12 @@ describe('session workflows', () => {
     const settings: Partial<InkChapterSettings> = {}
     const store = { configurationRevision: 0, storedUi: () => ({}), commitUi: vi.fn(), storedWorkflows: () => data,
       get: <K extends keyof InkChapterSettings>(key: K) => settings[key] as InkChapterSettings[K],
-      commitNumbering<K extends 'caption' | 'captionFormula'>(key: K, value: InkChapterSettings[K], check: () => void) {
+      commitNumbering<K extends 'caption' | 'captionFormula' | 'headingNumberingScopes'>(key: K, value: InkChapterSettings[K], check: () => void) {
         check(); settings[key] = value; this.configurationRevision++
       },
       commitWorkflows(next: unknown, check: () => void) { check(); data = next; this.configurationRevision++ } }
     const configuration = () => new UiConfiguration({ store, enabled: () => true, generation: () => 1,
-      numbering: kind => objectRules(kind,store), tocKey: () => 'doc', checkKey: () => 'doc', refresh: vi.fn() })
+      numbering: kind => kind === 'heading' ? headingRules(store,() => 'doc') : objectRules(kind,store), tocKey: () => 'doc', checkKey: () => 'doc', refresh: vi.fn() })
     const actions = new CapabilityRegistry(), ctrl = new AbortController()
     const c = client('save',{ configuration, actions, services: resources?.services },false,false,['workflowManage',...resources?.permissions ?? []],resources?.key)
     const spec = { api: 1, kind: 'terms', id: 'ext-terms', name: 'Terms', version: '1.0.0', configVersion: 2,
@@ -124,6 +125,22 @@ describe('session workflows', () => {
     }
     return { c, ctrl, configuration, actions, save, plan, args, run, result }
   }
+  it('applies heading switches independently and verifies the current scope without editing the document', async () => {
+    const steps = [
+      { id: 'base', action: 'heading.rules', input: { scope: 'global', preset: 'roman-mixed', numberingStart: 'h1' } },
+      { id: 'stop', action: 'heading.automatic', input: { scope: 'document', enabled: false } },
+      { id: 'hide', action: 'heading.visibility', input: { scope: 'document', headingNumberingVisible: false } },
+    ].map(step => ({ ...step, schemaVersion: 1 }))
+    const { c, run, result, args } = await setup({ schema: 1, steps },undefined,{ permissions: ['configWrite'] })
+    expect(run().data.status).toBe('RUNNING')
+    expect((await result()).steps.map((s: { status: string }) => s.status)).toEqual(Array(3).fill('SETTINGS_VERIFIED'))
+    const after = c.call('get_settings',c.ref).data
+    expect(after.numbering.at(-1)).toMatchObject({ kind: 'heading', source: 'document', global: { enabled: true, headingNumberingVisible: true },
+      effective: { preset: 'roman-mixed', numberingStart: 'h1', enabled: false, headingNumberingVisible: false } })
+    const undo = c.call('change_settings',{ ...c.ref, ownerEpoch: args.ownerEpoch, configVersion: after.configVersion, operation: 'undo' })
+    expect(undo.data.numbering.at(-1).effective).toMatchObject({ enabled: false, headingNumberingVisible: true })
+    expect(c.write).not.toHaveBeenCalled()
+  })
   it('applies all four numbering rules under the live config grant and reuses the updated version on rerun', async () => {
     const steps = ['figure','table','code','formula'].map(id => ({ id, action: id + '.rules', schemaVersion: 1,
       input: { enabled: true, preset: 'section-dash', startAt: 2 } }))
@@ -133,7 +150,7 @@ describe('session workflows', () => {
     expect((await result()).steps.map((s: { status: string }) => s.status)).toEqual(Array(4).fill('SETTINGS_VERIFIED'))
     const after = c.call('get_settings',c.ref).data
     expect(after.configVersion).not.toBe(before.configVersion)
-    expect(after.numbering).toMatchObject(steps.map(s => ({ kind: s.id, ...s.input })))
+    expect(after.numbering).toMatchObject([...steps.map(s => ({ kind: s.id, ...s.input })),{ kind: 'heading' }])
     const clientId = opaque()
     expect(run({ ...args, clientId, planId: plan().planId }).data.status).toBe('RUNNING')
     expect((await result(clientId)).steps.map((s: { status: string }) => s.status)).toEqual(Array(4).fill('UNCHANGED'))

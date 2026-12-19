@@ -13,11 +13,11 @@ function setup() {
   const data: Partial<InkChapterSettings> = { caption: structuredClone(DEFAULT_CAPTION_SETTINGS) }
   const store = { storedUi: () => ({}), configurationRevision: 0, commitUi: vi.fn(),
     get: <K extends keyof InkChapterSettings>(key: K) => data[key] as InkChapterSettings[K],
-    commitNumbering<K extends 'caption' | 'captionFormula'>(key: K, value: InkChapterSettings[K], check: () => void) {
+    commitNumbering<K extends 'caption' | 'captionFormula' | 'headingNumberingScopes'>(key: K, value: InkChapterSettings[K], check: () => void) {
       check(); data[key] = value; this.configurationRevision++
     } }
   const config = new UiConfiguration({ store, enabled: () => true, generation: () => 1, refresh: vi.fn(),
-    tocKey: () => 'doc', checkKey: () => 'doc', numbering: kind => active ? objectRules(kind,store) : undefined })
+    tocKey: () => 'doc', checkKey: () => 'doc', numbering: kind => active && kind !== 'heading' ? objectRules(kind,store) : undefined })
   const read = (kind: RuleKind) => kind === 'formula' ? data.captionFormula : data.caption?.types[kind]
   const version = () => config.inspect().configVersion
   const apply = (kind: RuleKind, patch: unknown, check = () => {}) => config.apply(version(),undefined,false,check,{ kind, patch })
