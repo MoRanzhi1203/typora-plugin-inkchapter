@@ -33,7 +33,35 @@ export function commitSettings(root: string, before: string, after: string, acti
   const dir = path.join(root,'data'), name = 'ranzhi.inkchapter.json'
   if (!stat(dir)) fs.mkdirSync(dir,{ mode: 0o700 })
   directory(dir)
-  const file = path.join(dir,name), lock = file + '.lock'
+  publish(path.join(dir,name),after,activate,initial => initial ? JSON.stringify(JSON.parse(initial.text)) === before : !Object.keys(JSON.parse(before).settings).length)
+}
+
+/** Captions are document data, never a caller-selected path. A read cannot create directories. */
+function captionPath(root: string, name: string, create: boolean) {
+  if (!name.endsWith('.json') || /[\\/:*?"<>|\u0000-\u001f]/.test(name) || name === '.json') return fail()
+  directory(root)
+  let dir = root
+  for (const part of ['.typora','inkchapter','captions']) {
+    dir = path.join(dir,part)
+    if (!stat(dir)) {
+      if (!create) return undefined
+      fs.mkdirSync(dir,{ mode:0o700 })
+    }
+    directory(dir)
+  }
+  return path.join(dir,name)
+}
+export function readCaptionFile(root: string, name: string) {
+  const file = captionPath(root,name,false)
+  return file ? read(file) : undefined
+}
+export function commitCaptionFile(root: string, name: string, version: string | undefined, after: string, check: () => void) {
+  const file = captionPath(root,name,true)
+  if (!file) return fail()
+  publish(file,after,check,initial => initial?.key === version)
+}
+function publish(file: string, after: string, activate: () => void, matches: (initial: ReturnType<typeof read>) => boolean) {
+  const dir = path.dirname(file), lock = file + '.lock'
   const payload = JSON.stringify(JSON.parse(after),null,2)
   if (Buffer.byteLength(payload) > limit) return fail()
   const stage = file + '.' + randomBytes(16).toString('hex') + '.tmp'
@@ -42,7 +70,7 @@ export function commitSettings(root: string, before: string, after: string, acti
   let temp: fs.BigIntStats | undefined
   try {
     const initial = read(file)
-    if (initial ? JSON.stringify(JSON.parse(initial.text)) !== before : Object.keys(JSON.parse(before).settings).length) fail()
+    if (!matches(initial)) fail()
     const fd = fs.openSync(stage,'wx',0o600)
     try {
       temp = fs.fstatSync(fd,{ bigint: true })

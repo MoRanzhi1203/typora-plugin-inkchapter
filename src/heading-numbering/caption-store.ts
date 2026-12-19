@@ -13,6 +13,9 @@
  */
 
 import * as fs from 'fs'
+import { readCaptionFile, commitCaptionFile } from '../infrastructure/settings-transaction'
+import { generateDocumentKey } from '../infrastructure/document-key'
+import { fileKey } from '../infrastructure/document-file-watch'
 import * as path from 'path'
 import { emitRuntimeAudit } from '../core/forensic-log-sink'
 import type { CaptionRecord } from './caption-system'
@@ -168,29 +171,29 @@ export function saveCaptionStore(
   documentKey: string,
   documentPath: string,
   captions: CaptionRecord[],
-): void {
+  vault = resolveVaultRoot(),
+): boolean {
   if (!documentKey || documentKey.trim() === '') {
     emitRuntimeAudit('CAPTION-CLEANUP', {
       decision: 'BLOCKED',
       reason: 'empty documentKey — write prevented',
     }, 'warn')
-    return
+    return false
   }
   if (captions.some(record => record.documentKey !== documentKey)) {
     emitRuntimeAudit('CAPTION-SAVE', { decision: 'BLOCKED', reason: 'DOCUMENT_MISMATCH' }, 'warn')
-    return
+    return false
   }
-  const dir = getCaptionSidecarDir()
-  if (!dir) {
+  if (!vault) {
     emitRuntimeAudit('CAPTION-CLEANUP', {
       documentKey,
       decision: 'DISABLED',
       reason: 'vault root unknown — write blocked',
     }, 'warn')
-    return
+    return false
   }
-  const filePath = getCaptionSidecarPath(documentKey)
-  if (!filePath) return
+  const filePath = getCaptionSidecarPath(documentKey,vault)
+  if (!filePath) return false
   const doc: CaptionStoreDocument = {
     schemaVersion: CURRENT_SCHEMA_VERSION,
     documentKey,
@@ -198,23 +201,45 @@ export function saveCaptionStore(
     updatedAt: Date.now(),
     captions,
   }
-  const tmpPath = filePath + '.tmp'
   try {
-    if (!fs.existsSync(dir)) {
-      fs.mkdirSync(dir, { recursive: true })
-    }
-    fs.writeFileSync(tmpPath, JSON.stringify(doc, null, 2), 'utf8')
-    fs.renameSync(tmpPath, filePath)
+    const root = path.resolve(vault), name = path.basename(filePath)
+    const previous = readCaptionFile(root,name)
+    if (previous) parseStoredCaptions(previous.text,documentKey,false)
+    commitCaptionFile(root,name,previous?.key,JSON.stringify(doc),() => {})
+    return true
   } catch (e) {
-    // Keep the previous sidecar intact; a failed write must not interrupt
-    // the reconcile pass that called us.
-    try {
-      fs.unlinkSync(tmpPath)
-    } catch { /* tmp may not exist */ }
-    emitRuntimeAudit('CAPTION-SAVE', {
-      documentKey,
-      decision: 'ERROR',
-      reason: String(e),
-    }, 'error')
+    emitRuntimeAudit('CAPTION-SAVE', { documentKey, decision:'ERROR', reason:String(e) }, 'error')
+    return false
   }
+}
+
+function parseStoredCaptions(text: string, key: string, legacy: boolean) {
+  const data: CaptionStoreDocument = JSON.parse(text)
+  if (!data || data.schemaVersion !== CURRENT_SCHEMA_VERSION || !Array.isArray(data.captions) ||
+      (data.documentKey != null ? data.documentKey !== key : !data.captions.length || !legacy) ||
+      data.captions.length > 2048 || new Set(data.captions.map(r => r.captionId)).size !== data.captions.length ||
+      data.captions.some(r => !isValidCaptionRecord(r) || r.documentKey !== key || r.targetAnchor.type !== r.type ||
+        !['code','figure','table'].includes(r.type) || !Number.isSafeInteger(r.targetAnchor.ordinal) || r.targetAnchor.ordinal < 0)) throw Error('INVALID_CAPTIONS')
+  return data
+}
+
+/** Unlike tolerant projection loading, an edit must never discard invalid or foreign records. */
+export function captionSnapshot(root: string, file: string, key: string) {
+  if (!key || !path.isAbsolute(file) || !path.isAbsolute(root) || generateDocumentKey(file,root) !== key ||
+      path.relative(root,file).split(path.sep).includes('..') || path.isAbsolute(path.relative(root,file)) ||
+      fileKey(fs.realpathSync.native(file)) !== fileKey(file) || !fs.lstatSync(file).isFile()) throw Error('DOCUMENT_MISMATCH')
+  const name = captionSidecarFileName(key) + '.json'
+  const legacy = path.basename(getLegacyCaptionSidecarPath(key,root)!)
+  const current = readCaptionFile(root,name), original = current ?? readCaptionFile(root,legacy)
+  const data = original && parseStoredCaptions(original.text,key,!current)
+  const version = original ? (current ? 'current:' : 'legacy:') + original.key : 'empty'
+  return { version, records:data?.captions ?? [],
+    commit(captions: CaptionRecord[], check: () => void) {
+      if (captions.length > 2048 || captions.some(r => r.documentKey !== key)) throw Error('INVALID_CAPTIONS')
+      const result: CaptionStoreDocument = { ...data, schemaVersion:CURRENT_SCHEMA_VERSION, documentKey:key, documentPath:file, updatedAt:Date.now(), captions }
+      commitCaptionFile(root,name,current?.key,JSON.stringify(result),() => {
+        check()
+        if (captionSnapshot(root,file,key).version !== version) throw Error('STALE_CAPTIONS')
+      })
+    } }
 }

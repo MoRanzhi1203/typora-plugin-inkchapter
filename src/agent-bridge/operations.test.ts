@@ -9,6 +9,9 @@ import { convertImageReferences } from '../image-management/image-inline'
 import { UiConfiguration } from '../settings/ui-configuration'
 import { imageListActions } from '../modules/image-list-actions'
 import { imageEditAction } from '../modules/image-actions'
+import { CaptionDomAdapter } from '../heading-numbering/caption-dom-adapter'
+import { loadCaptionStore } from '../heading-numbering/caption-store'
+import type { CaptionRecord } from '../heading-numbering/caption-system'
 import { captionActions } from '../modules/numbering-actions'
 import { ObjectNumberPersistenceService } from '../heading-numbering/object-number-persistence-service'
 import { defaultObjectNumberingSettings } from '../heading-numbering/object-numbering-settings'
@@ -716,6 +719,103 @@ function attachObjects(c: ReturnType<typeof client>, actions: CapabilityRegistry
   actions.bind({ id:'code-caption',version:'1',required:{} },captionActions('code',() => service),stop.signal)
   return { service,stop }
 }
+
+describe('document-local table and code names', () => {
+  function setup(names = true, continuous = false) {
+    const vault = mkdtempSync(join(realpathSync(tmpdir()),'ink-caption-')), key = 'draft.md', file = join(vault,key)
+    const text = '| A | B |\n| --- | --- |\n| C | D |\n\n~~~js\nx()\n~~~\n'
+    writeFileSync(file,text)
+    const { JSDOM } = require('jsdom')
+    const dom = new JSDOM(), document: Document = dom.window.document
+    const area = document.createElement('div')
+    area.innerHTML = '<table><tr><td>A</td><td>B</td></tr><tr><td>C</td><td>D</td></tr></table><pre class="md-fences">x()</pre>'
+    document.body.append(area)
+    const adapter = new CaptionDomAdapter(() => area), actions = new CapabilityRegistry(), stop = new AbortController()
+    let records: CaptionRecord[] = []
+    const c = client(continuous ? 'operate' : 'propose',{ actions },false,false,names ? ['captionNames'] : [],file)
+    c.live.markdown = text
+    const { service } = attachObjects(c,new CapabilityRegistry())
+    for (const kind of ['table','code'] as const) actions.bind({ id:kind+'-caption',version:'1',required:{} },captionActions(kind,() => service,
+      () => ({ vault,key,file,adapter,records,publish(next) { records = next } })),stop.signal)
+    const ref = () => ({ ...c.ref,version:c.call('get_active_document').data.version })
+    const run = (title:string,kind = 'table',line = kind === 'table' ? 1 : 5) => c.call('invoke_action',{ ...ref(),generation:actions.generation,
+      schemaVersion:1,capabilityId:kind+'.caption',input:{ ordinal:0,line,title } })
+    const request = (title:string,kind = 'table') => {
+      const plan = run(title,kind).data
+      const arg = { proposalId:plan.proposalId }
+      expect(c.call('request_apply',arg).data.status).toBe('AWAITING_APPROVAL')
+      return () => c.call('get_operation_status',arg).data
+    }
+    const clean = () => {
+      area.remove(); dom.window.close()
+      if (dirname(vault) !== realpathSync(tmpdir()) || realpathSync(vault) !== vault) throw Error('boundary')
+      rmSync(vault,{ recursive:true })
+    }
+    return { c,vault,area,stop,run,request,ref,clean,read:() => loadCaptionStore(key,vault) ?? [] }
+  }
+  it('selects a name, edits it in place and clears it independently of code and Markdown', () => {
+    const { c,vault,request,read,run,clean } = setup()
+    try {
+      const check = request('数据列')
+      expect(readdirSync(vault)).toEqual(['draft.md'])
+      expect(c.review().caption).toMatchObject({ line:1,before:'',after:'数据列' })
+      c.sessions.select(c.id,c.review().revision,0); expect(c.review().selectedChanges).toBe(0)
+      c.sessions.select(c.id,c.review().revision,0); c.approve()
+      expect(check()).toMatchObject({ captionVerified:true,status:'BUFFER_VERIFIED' })
+      expect(JSON.stringify(check())).not.toContain('数据列')
+      const id = read()[0].captionId
+      expect(run('数据列').data.status).toBe('UNCHANGED')
+      request('示例','code'); c.approve()
+      request('新表名'); c.approve()
+      expect(read()[0]).toMatchObject({ captionId:id,title:'新表名' })
+      request(''); c.approve()
+      expect(read().map(r => r.title)).toEqual(['示例'])
+      expect(c.write).not.toHaveBeenCalled()
+    } finally { clean() }
+  })
+  it('never overwrites a concurrently changed or corrupt caption store', () => {
+    const { c,vault,run,request,clean } = setup()
+    try {
+      request('original'); c.approve()
+      const dir = join(vault,'.typora','inkchapter','captions'), file = join(dir,readdirSync(dir)[0])
+      const status = request('planned')
+      const external = readFileSync(file,'utf8').replace('original','external')
+      writeFileSync(file,external); c.approve()
+      expect(status()).toMatchObject({ status:'STALE',captionVerified:false })
+      expect(readFileSync(file,'utf8')).toBe(external)
+      writeFileSync(file,'{')
+      expect(run('retry').ok).toBe(false)
+      expect(readFileSync(file,'utf8')).toBe('{')
+    } finally { clean() }
+  })
+  it('binds a delegated name to a single owner epoch and cannot replay it', async () => {
+    const { c,ref,read,run,clean } = setup(true,true)
+    try {
+      expect(await c.sessions.handoff(c.id)).toBe(true)
+      const ownerEpoch = c.call('get_edit_state').data.ownerEpoch
+      const { proposalId,candidateHash } = run('授权名','code').data
+      const apply = () => c.call('execute_operation',{ ...ref(),ownerEpoch,proposalId,candidateHash })
+      expect(apply().data.captionVerified).toBe(true)
+      expect(apply().ok).toBe(false)
+      expect(read().map(r => r.title)).toEqual(['授权名'])
+      expect(c.write).not.toHaveBeenCalled()
+    } finally { clean() }
+  })
+  it('checks separate consent, line, live root, module lifetime and approval', () => {
+    const denied = setup(false)
+    try { expect(denied.run('x').error.code).toBe('PERMISSION_DENIED') } finally { denied.clean() }
+    const { c,area,run,request,read,stop,clean } = setup()
+    try {
+      expect(run('x','table',5).error.code).toBe('STALE_PLAN')
+      expect(run('x\n').error.code).toBe('INVALID_REQUEST')
+      const cancelled = request('a'); c.approve(undefined,false); expect(cancelled().status).toBe('REJECTED')
+      const stale = request('a'), table = area.firstElementChild!
+      table.replaceWith(table.cloneNode(true)); c.approve(); expect(stale().status).toBe('STALE')
+      const expired = request('a'); stop.abort(); c.approve(); expect(expired().captionVerified).toBe(false)
+      expect(read()).toEqual([])
+    } finally { clean() }
+  })
+})
 
 describe('object source proposals', () => {
   const base = '# Book\r\n## Section\r\n\r\n![A](a.png)'

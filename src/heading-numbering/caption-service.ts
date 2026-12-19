@@ -529,6 +529,10 @@ export function decideCaptionPreScanGate(input: {
 
 export class CaptionService {
   private registry = new CaptionRegistry()
+  private storedNames = '[]'
+  private nameState(records: CaptionRecord[]) {
+    return JSON.stringify(records.map(r => [r.captionId,r.type,r.title,r.targetAnchor]))
+  }
   private adapter: CaptionDomAdapter
   private formulaAdapter: FormulaNumberingAdapter
   /** Phase 7R.3: single projection authority arbitrator (native-transient plans). */
@@ -1605,6 +1609,25 @@ export class CaptionService {
   }
 
   // ── User-facing actions ───────────────────────────────────────────
+
+  captionFrame(markdown: string) {
+    const key = this.currentDocumentKey, file = this.ctx.getActiveFilePath?.(), vault = this.ctx.vaultRoot
+    if (!this.started || !file || !key || !vault || key !== this.ctx.getDocumentKey?.() ||
+        document.body.classList.contains('typora-sourceview-on') || this.ctx.getMarkdown?.() !== markdown) return
+    return { key,file,vault,adapter:this.adapter,records:this.registry.serialize(key),
+      publish: (next: CaptionRecord[], root: HTMLElement, id: string) => {
+        if (key !== this.currentDocumentKey || !root.isConnected || this.ctx.getMarkdown?.() !== markdown) throw Error('STALE_PLAN')
+        const record = next.find(r => r.captionId === id)
+        if (record) {
+          if (this.registry.getById(id)) { this.registry.update(id,record.title); this.registry.retarget(id,record.targetAnchor) }
+          else this.registry.create({ ...record,now:record.createdAt })
+          this.boundTargets.set(id,root)
+        } else { this.registry.delete(id); this.boundTargets.delete(id); this.adapter.removeCaption(id) }
+        this.orphanIds.delete(id)
+        this.storedNames = this.nameState(this.registry.serialize(key))
+        this.refresh('caption-name')
+      } }
+  }
 
   setCaption(type: CaptionTargetType, target: CaptionTarget, title: string): CaptionRecord | null {
     const docKey = this.currentDocumentKey
@@ -3933,7 +3956,8 @@ export class CaptionService {
     const docKey = this.currentDocumentKey
     if (!docKey) { this.adapter.clearAllCaptions(); return }
 
-    const records = loadCaptionStore(docKey)
+    const records = loadCaptionStore(docKey,this.ctx.vaultRoot ?? undefined)
+    this.storedNames = this.nameState(records ?? [])
     if (!records || records.length === 0) {
       this.registry.clearDocument(docKey)
       this.boundTargets.clear()
@@ -4032,7 +4056,10 @@ export class CaptionService {
     const docKey = this.currentDocumentKey
     if (!docKey) return
     const path = this.ctx.getActiveFilePath?.() ?? ''
-    saveCaptionStore(docKey, path, this.registry.serialize(docKey))
+    const records = this.registry.serialize(docKey), state = this.nameState(records)
+    // Render passes retarget and timestamp records even when their persisted meaning did not change.
+    if (state === this.storedNames) return
+    if (saveCaptionStore(docKey,path,records,this.ctx.vaultRoot ?? undefined)) this.storedNames = state
   }
 
   // ── Runtime diagnostics (DevTools entry points) ───────────────────

@@ -495,6 +495,20 @@ describe('CaptionService orchestration', () => {
     expect(captionEls(root).map(e => e.textContent)).toEqual(['表 1 架构', '表 2 细节'])
   })
 
+  it('does not replace the name file when projecting identical captions, even without global vault injection', () => {
+    clearCaptionVaultRootForTesting()
+    const root = makeRoot(), table = addTable(root), svc = createService(root,'bound')
+    services.push(svc)
+    const dir = path.join(TEST_VAULT,'.typora','inkchapter','captions')
+    expect(fs.existsSync(dir) ? fs.readdirSync(dir) : []).toEqual([])
+    svc.setCaption('table',svc.resolveTargetForElement(table)!,'保留原名')
+    const file = path.join(dir,fs.readdirSync(dir)[0])
+    const other = fs.readFileSync(file,'utf8').replace('保留原名','另一个窗口')
+    fs.writeFileSync(file,other)
+    svc.refresh('projection')
+    expect(fs.readFileSync(file,'utf8')).toBe(other)
+  })
+
   it('rehydrates table captions across document close/reopen (sidecar)', () => {
     const root1 = makeRoot()
     const tb1 = addTable(root1, '1')

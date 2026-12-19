@@ -24,8 +24,9 @@ export type Input = Record<string, unknown>
 export interface SourceEffect {
   readonly proof: string
   readonly adoptions?: readonly number[]
+  readonly caption?: { kind: 'table' | 'code'; ordinal: number; line: number; before: string; after: string }
   current(): boolean
-  verified(next: string): boolean
+  verified(next: string, connected?: () => boolean): boolean
 }
 export interface ImageValidation { format: string; bytes: number; width: number; height: number; sha256: string }
 export interface ActionSource {

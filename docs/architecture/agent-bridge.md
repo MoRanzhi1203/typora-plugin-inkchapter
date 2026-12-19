@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.22.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.23.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -234,6 +234,8 @@ apply_modules 在交接期间复查输入法、独占权、源与磁盘一致性
 前五项传 {} 或 {"lines":[3,7]}，行号由 heading.facts 或 get_outline 提供。按全文规划后筛选，单组 1–24 条差异，受原有帧、文档和补丁上限约束。超限时重新读取版本并分批规划。带行号的工作流步骤须在其他正文或资源修改之前。没有差异返回 UNCHANGED，不产生可执行凭据。PREVIEW_READY 只含最小差异，规则、稿件、模块代次、磁盘或归属变化使预案失效。只在正文回读通过后更新受管记录，未修改的手工编号不被接管。BUFFER_VERIFIED 伴随 reason=OUTCOME_UNKNOWN 表示正文已写入但归属未确认，应停止并核对，不能重试原预案。磁盘另行保存。
 
 ## 对象编号源码预案
+
+[表名和代码名](../../src/modules/caption-name-actions.ts)：table.caption、code.caption 按 schemaVersion 1 由同类模块提供。配对时须有 captionNames 及提案权限，invoke_action 传 {ordinal,line,title}，序号从零起，行号从一开始，取自相应 facts。名称最多 256 个 UTF-16 单元，不能有首尾空白、控制符或方向覆盖符，空串清除。预览 caption 返回目标与 before/after。相同名称为 UNCHANGED。没有正文补丁，仍需审批或交接后按哈希执行。仅 captionVerified=true 确认已保存、回读题注文件并核对当前记录；BUFFER_VERIFIED 本身只说明正文一致。OUTCOME_UNKNOWN 先核查，不能重放。按原名反向操作恢复，不改变 Markdown 或自动保存正文。工作流不存名称。
 
 [对象动作](../../src/modules/object-source-actions.ts)由 code-caption 提供，invoke_action，schemaVersion 1，input 为空对象，使用当前正文检查及预案授权。可作为工作流同名步骤。作用范围来自 object.rules，仅包含启用的对象种类，codeOnly=true 时仅代码；公式源码始终不参与。
 

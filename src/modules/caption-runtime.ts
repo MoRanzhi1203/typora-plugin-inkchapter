@@ -256,7 +256,16 @@ function captionRuntime(host: PackageHost, source: ReturnType<typeof requireSour
     }))
     bind()
   } catch (e) { dispose(); throw e }
-  return { collectors, schedule, dispose, key, persistence, read: (markdown: string) => {
+  function captionFrame(markdown: string) {
+    const doc = key(), file = app.workspace.activeFile, vault = app.vault?.path
+    if (!current() || !doc || !file || !vault || doc !== bound || root !== document.getElementById('write') || markdown !== editor.getMarkdown()) return
+    return { key:doc,file,vault,adapter,records,publish(next: CaptionRecord[]) {
+      if (!current() || key() !== doc || markdown !== editor.getMarkdown()) throw Error('STALE_PLAN')
+      records = next
+      refresh()
+    } }
+  }
+  return { collectors, schedule, dispose, key, persistence, captionFrame, read: (markdown: string) => {
     if (!current() || markdown !== editor.getMarkdown()) return undefined
     return plan(markdown)?.labels
   } }
@@ -273,7 +282,7 @@ export function captionFeature(kind: Kind, title: string, collect: CaptionCollec
       if (runtime.collectors.size) runtime.schedule()
       else runtime.dispose()
     })
-    for (const action of captionActions(kind, () => scope.signal.aborted ? undefined : runtime.persistence)) scope.expose(action)
+    for (const action of captionActions(kind, () => scope.signal.aborted ? undefined : runtime.persistence,runtime.captionFrame)) scope.expose(action)
     scope.provide(kind + '.rules',objectRules(kind,host.configuration))
     if (kind === 'code') scope.provide('object.rules',objectPolicies(host.configuration,runtime.key))
     scope.provide(kind + '.captions', (markdown: string) => scope.signal.aborted ? undefined : runtime.read(markdown))

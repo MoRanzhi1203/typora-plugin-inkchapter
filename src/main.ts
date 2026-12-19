@@ -4494,8 +4494,8 @@ export default class extends Plugin<InkChapterSettings> {
           () => this.objectNumberingPersistence!.materializeNumberedMarkdown(this.source.lease().markdown).objectPlan.nextMarkdown,scope))],
       'image-edit': [...imageListActions(), imageEditAction('image.style')],
       'figure-caption': [imageEditAction('figure.caption'), ...captionActions('figure',() => this.objectNumberingPersistence)],
-      'table-caption': captionActions('table',() => this.objectNumberingPersistence),
-      'code-caption': captionActions('code',() => this.objectNumberingPersistence),
+      'table-caption': captionActions('table',() => this.objectNumberingPersistence,md => this.captionService?.captionFrame(md)),
+      'code-caption': captionActions('code',() => this.objectNumberingPersistence,md => this.captionService?.captionFrame(md)),
       formula: [formulaAction(() => this.source.lease().markdown, () => this.captionService?.formulaDocxExportPlans())],
     }, () => addAgentPage(settingsHome, this.source, this.app.commands, {
       actions: this.actions,

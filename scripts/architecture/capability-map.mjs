@@ -56,7 +56,7 @@ group('headings','heading-numbering/typography-control','文档排版',[
 ])
 for (const [kind,label] of [['figure','图'],['table','表'],['code','代码']]) {
   group(kind + '-caption','modules/caption-runtime',label + '题注与右键菜单',[
-    [kind + '.caption', '设置、编辑或清除' + label + '名',edit], [kind + '.rules',label + '题注编号规则',config],
+    [kind + '.caption', '设置、编辑或清除' + label + '名',kind === 'figure' ? edit : resource], [kind + '.rules',label + '题注编号规则',config],
     [kind + '.facts',label + '结构与编号',read],
   ])
 }
