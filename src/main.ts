@@ -4498,7 +4498,7 @@ export default class extends Plugin<InkChapterSettings> {
             ? headingRules(pluginSettings,() => this.numberingService?.getDocumentKey() ?? null,() => {
               if (!this.numberingService) throw Error('CAPABILITY_UNAVAILABLE')
               this.numberingService.reloadCommittedScope()
-            }) : undefined
+            },() => this.numberingService?.getActiveFilePath() ?? null) : undefined
           : this.captionService ? objectRules(kind,pluginSettings,() => {
           if (!this.captionService) throw Error('CAPABILITY_UNAVAILABLE')
           if (kind === 'formula') this.captionService.applyFormulaSettings(migrateObjectNumberingConfig('formula',pluginSettings.get('captionFormula')))

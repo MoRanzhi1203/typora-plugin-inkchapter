@@ -9,7 +9,7 @@ import { convertImageReferences } from '../image-management/image-inline'
 import { UiConfiguration } from '../settings/ui-configuration'
 import { headingRules } from '../modules/heading-rules'
 import { objectRules } from '../modules/object-rules'
-import type { InkChapterSettings } from '../settings/settings-model'
+import type { NumberingSection, InkChapterSettings } from '../settings/settings-model'
 import { ruleActions } from '../modules/rule-actions'
 import { foldActions } from '../modules/code-fold-actions'
 import { navigationActions } from '../modules/navigation-actions'
@@ -89,7 +89,7 @@ describe('session workflows', () => {
     const settings: Partial<InkChapterSettings> = {}
     const store = { configurationRevision: 0, storedUi: () => ({}), commitUi: vi.fn(), storedWorkflows: () => data,
       get: <K extends keyof InkChapterSettings>(key: K) => settings[key] as InkChapterSettings[K],
-      commitNumbering<K extends 'caption' | 'captionFormula' | 'headingNumberingScopes' | 'formatLibrary'>(key: K, value: InkChapterSettings[K], check: () => void) {
+      commitNumbering<K extends NumberingSection>(key: K, value: InkChapterSettings[K], check: () => void) {
         check(); settings[key] = value; this.configurationRevision++
       },
       commitWorkflows(next: unknown, check: () => void) { check(); data = next; this.configurationRevision++ } }
@@ -152,14 +152,19 @@ describe('session workflows', () => {
   it('applies heading switches independently and verifies the current scope without editing the document', async () => {
     const steps = [
       { id: 'base', action: 'heading.rules', input: { scope: 'global', preset: 'roman-mixed', numberingStart: 'h1' } },
+      { id: 'range', action: 'heading.settings', input: { scope: 'document', maxLevel: 4 } },
+      { id: 'counter', action: 'heading.settings', input: { scope: 'global', unnumberedCounterPolicy: 'consume' } },
+      { id: 'policy', action: 'heading.settings', input: { scope: 'document', persistence: { adaptiveNumberingStyle: 'document' } } },
       { id: 'stop', action: 'heading.automatic', input: { scope: 'document', enabled: false } },
       { id: 'hide', action: 'heading.visibility', input: { scope: 'document', headingNumberingVisible: false } },
     ].map(step => ({ ...step, schemaVersion: 1 }))
     const { c, run, result, args } = await setup({ schema: 1, steps },undefined,{ permissions: ['configWrite'] })
     expect(run().data.status).toBe('RUNNING')
-    expect((await result()).steps.map((s: { status: string }) => s.status)).toEqual(Array(3).fill('SETTINGS_VERIFIED'))
+    expect((await result()).steps.map((s: { status: string }) => s.status)).toEqual(Array(6).fill('SETTINGS_VERIFIED'))
     const after = c.call('get_settings',c.ref).data
     expect(after.numbering.at(-1)).toMatchObject({ kind: 'heading', source: 'document', global: { enabled: true, headingNumberingVisible: true },
+      range: { global: 6, effective: 4 }, unnumberedCounterPolicy: 'consume',
+      persistence: { effective: { adaptiveNumberingStyle: 'document' }, adaptiveStyleExplicit: true },
       effective: { preset: 'roman-mixed', numberingStart: 'h1', enabled: false, headingNumberingVisible: false } })
     const undo = c.call('change_settings',{ ...c.ref, ownerEpoch: args.ownerEpoch, configVersion: after.configVersion, operation: 'undo' })
     expect(undo.data.numbering.at(-1).effective).toMatchObject({ enabled: false, headingNumberingVisible: true })

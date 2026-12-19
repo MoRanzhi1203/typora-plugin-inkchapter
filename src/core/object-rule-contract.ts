@@ -21,6 +21,26 @@ export function headingPatch(value: unknown): value is HeadingPatch {
     (!('numberingStart' in value) || value.numberingStart === 'h1' || value.numberingStart === 'h2') &&
     (!('preset' in value) || headingPresets.some(p => p === value.preset))
 }
+const persistenceOptions = {
+  storageMode: ['source','render','export'], existingNumberPolicy: ['adaptive','adopt','replace','preserve','detect-only'],
+  syncTiming: ['manual','edit','save'], adaptiveNumberingStyle: ['plugin','document'],
+  dedupeProjectedNumbers: [true,false], protectManagedNumbers: [true,false],
+} as const
+type PersistencePatch = { [K in keyof typeof persistenceOptions]?: typeof persistenceOptions[K][number] }
+type Scope = 'document' | 'global'
+export type HeadingPolicy = { scope: Scope; maxLevel: 2 | 3 | 4 | 5 | 6 | null } |
+  { scope: 'global'; unnumberedCounterPolicy: 'skip' | 'consume' } | { scope: Scope; persistence: PersistencePatch | null }
+export function headingPolicy(input: unknown): input is HeadingPolicy {
+  if (!record(input) || Object.keys(input).length !== 2 || input.scope !== 'document' && input.scope !== 'global') return false
+  if ('maxLevel' in input) return input.maxLevel === null ? input.scope === 'document' :
+    Number.isInteger(input.maxLevel) && Number(input.maxLevel) >= 2 && Number(input.maxLevel) <= 6
+  if ('unnumberedCounterPolicy' in input) return input.scope === 'global' &&
+    (input.unnumberedCounterPolicy === 'skip' || input.unnumberedCounterPolicy === 'consume')
+  const p = input.persistence
+  if (p === null) return input.scope === 'document'
+  return record(p) && Object.keys(p).length > 0 && Object.entries(p).every(([k,v]) =>
+    Object.hasOwn(persistenceOptions,k) && persistenceOptions[k as keyof PersistencePatch].some(option => option === v))
+}
 export type RestoreRule = (check: () => void) => void
 export interface RulePlan { changed: boolean; receipt?: object; write(check: () => void): RestoreRule }
 export interface RulePort {

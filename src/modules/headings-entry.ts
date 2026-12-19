@@ -113,7 +113,7 @@ export const activate: PackageFeature = (host, scope) => {
     const markdown = session.lease().markdown
     return source.numberedCopy(markdown) ?? persistence.materializeHeadingCopy(markdown).nextMarkdown
   },target)))
-  scope.provide('heading.rules',headingRules(host.configuration,() => boundDocument() ? key() : null))
+  scope.provide('heading.rules',headingRules(host.configuration,() => boundDocument() ? key() : null,undefined,() => app.workspace.activeFile ?? null))
   scope.provide('heading.facts', () => current() ? persistence.getDiagnosticsFacts() : null)
   scope.own(source.bindHeadings({ persistence, reconcile: schedule }))
   scope.own(protectSourceHeadings(persistence, () => !session.composing && !session.disposed && !session.binding().mismatch && !!key()))

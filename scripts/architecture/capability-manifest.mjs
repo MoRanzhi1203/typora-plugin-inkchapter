@@ -132,7 +132,6 @@ const routes = new Map(aliases.map(row => [row.id,row]))
 ensure(routes.size === tools.length,'Duplicate protocol id')
 // Partial paths are evidence for reuse, not credit for an equivalent operation.
 const partial = {
-  'heading.settings': ['config.change','H1/H2 and built-in presets available; level range, custom rules and persistence still pending'],
   'module.enable': ['module.apply-switch','Installed business modules only; bridge stop and independent recovery pending'],
   'gallery.list': ['gallery.list','Metadata only; no resource selection handles'],
   'share.create': ['share.create','Files and destination can only be selected in the host'],
@@ -153,7 +152,7 @@ const actions = inventory.map(row => {
   const { id, effect } = row, mod = modules.get(row.moduleId), binding = bindings.get(id)
   const format = id.match(/^export\.(docx|html|pdf|png)$/)?.[1]
   const incomplete = partial[id]
-  const headingRule = id === 'heading.automatic' || id === 'heading.visibility'
+  const headingRule = ['heading.automatic','heading.visibility','heading.settings'].includes(id)
   const numbering = headingRule || /^(figure|table|code|formula)\.rules$/.test(id)
   const methods = formatMethods.get(id), formats = id === 'format.list'
   const settings = !!methods || numbering || ['ui.settings','code.settings','toc.settings','diagnostic.settings'].includes(id)
@@ -186,7 +185,7 @@ const actions = inventory.map(row => {
     tool: route?.tool ?? (callable ? 'inkchapter_invoke_action' : null), ...(format && { fixed: { format } }),
     ...((methods || formats) && { service: 'src/modules/heading-formats.ts', fixed: formats ? { formatOffset: 0 } : { operation: 'format' }, methods }),
     ...(numbering && { fixed: { operation: 'numbering', settings: { kind: id.split('.')[0] } },
-      service: headingRule ? 'src/modules/heading-rules.ts' : 'src/modules/object-rules.ts', validator: 'src/core/object-rule-contract.ts', workflow: id }),
+      service: id === 'heading.settings' ? 'src/modules/heading-policies.ts' : headingRule ? 'src/modules/heading-rules.ts' : 'src/modules/object-rules.ts', validator: 'src/core/object-rule-contract.ts', workflow: id }),
     permissions: binding?.permissions ?? (permission ?? null),
     target: binding?.target ?? (effect === 'module-change' ? 'installation' : effect === 'config-write' ? 'user' : 'document'),
     editOwnership: binding?.editOwnership ?? (doc || settings ? 'document-exclusive' : 'none'),

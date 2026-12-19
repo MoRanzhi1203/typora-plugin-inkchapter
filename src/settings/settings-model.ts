@@ -70,6 +70,9 @@ export interface InkChapterUiSettings {
   academicCustomWidthPx: number
 }
 
+export type NumberingSection = 'headingNumberingScopes' | 'formatLibrary' | 'caption' | 'captionFormula' |
+  'levelRange' | 'specialNumbering' | 'numberingPersistence'
+
 export interface InkChapterSettings {
   /** Explicit module preferences survive uninstall; an absent key means enabled. */
   moduleEnabled?: Record<string, boolean>

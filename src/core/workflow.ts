@@ -1,5 +1,5 @@
 import { createHash } from 'crypto'
-import { headingPatch, portableRule } from './object-rule-contract'
+import { headingPatch, headingPolicy, portableRule } from './object-rule-contract'
 import { record } from './contract-schema'
 import { CapabilityError } from './capability-registry'
 
@@ -20,7 +20,7 @@ const supported: Record<string,StepPolicy> = {
   'figure.facts': read, 'table.facts': read, 'code.facts': read, 'code.fold.state': read, 'code.copy': read,
   'code.fold.block': policy('view.control','view'), 'code.fold.set': policy('view.control','view'),
   'heading.rules': policy('config.write','settings'), 'heading.automatic': policy('config.write','settings'),
-  'heading.visibility': policy('config.write','settings'),
+  'heading.visibility': policy('config.write','settings'), 'heading.settings': policy('config.write','settings'),
   'figure.rules': policy('config.write','settings'), 'table.rules': policy('config.write','settings'),
   'code.rules': policy('config.write','settings'), 'formula.rules': policy('config.write','settings'),
   'template.apply': policy('config.write','settings'), 'diagnostic.fix': policy('document.write','write'),
@@ -38,9 +38,10 @@ export function stepPolicy(action: string) {
   return invalid()
 }
 export function numberingStep(action: string) {
-  return action.endsWith('.rules') || action === 'heading.automatic' || action === 'heading.visibility'
+  return action === 'heading.settings' || action.endsWith('.rules') || action === 'heading.automatic' || action === 'heading.visibility'
 }
 function inputFor(action: string, input: unknown) {
+  if (action === 'heading.settings') return headingPolicy(input)
   if (action === 'heading.rules') return headingPatch(input)
   if (action === 'heading.automatic' || action === 'heading.visibility') {
     return closed(input,['scope',action === 'heading.automatic' ? 'enabled' : 'headingNumberingVisible']) && headingPatch(input)

@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.14.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.15.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -64,7 +64,7 @@ change_settings 使用 operation=batch，settings 只有 changes 一项，包含
 
 ### 标题编号
 
-get_settings.numbering 中 kind=heading 提供 presets、global、effective、source、documentScope。只投影开关、起始层级与预设；不发送稿件键、自定义格式内容或其他稿件的覆盖。旧配置损坏时 available=false，服务缺席时省略该项。
+get_settings.numbering 中 kind=heading 提供 presets、global、effective、source、documentScope。另返回 range（global、effective、source）、unnumberedCounterPolicy 和 persistence（global、effective、overridden 字段名及 adaptiveStyleExplicit）。损坏的范围或持久化配置返回 null；不发送稿件键、自定义格式内容或其他稿件的覆盖。旧配置损坏时 available=false，服务缺席时省略该项。
 
 change_settings 的 operation=numbering 使用下列 settings。scope 必填，取 global 或 document；其余至少一项。两个开关取布尔值，numberingStart 取 h1 或 h2，preset 只取列表给出的内置格式。显式选择本文预设会固定该格式。configVersion、ownerEpoch、undo 沿用批量配置契约。
 
@@ -73,6 +73,18 @@ change_settings 的 operation=numbering 使用下列 settings。scope 必填，�
 ```
 
 工作流 heading.rules 使用上述 patch；heading.automatic 只接受 scope 和 enabled，heading.visibility 只接受 scope 和 headingNumberingVisible，均为 schemaVersion 1。交接使此前排队的自动维护任务失效，配置回执不表示源码已变更。
+
+策略使用同一操作，每次只传 scope 和下列一组，工作流用 heading.settings（schemaVersion 1）。不可混入上面的开关或预设。
+
+- maxLevel：整数 2–6。只限制编号范围，不执行超出范围的标题转正文。
+- unnumberedCounterPolicy：仅 global，skip 跳过、consume 占号。
+- persistence：非空部分配置。storageMode 为 source/render/export，syncTiming 为 manual/edit/save，existingNumberPolicy 为 adaptive/adopt/replace/preserve/detect-only，adaptiveNumberingStyle 为 plugin/document，dedupeProjectedNumbers 和 protectManagedNumbers 为布尔值。设置风格即明确选择，区别于默认填入值。归属记录不读出也不接受写入。
+
+本文可用 maxLevel:null 或 persistence:null 分别恢复继承。示例：
+
+```json
+{"kind":"heading","patch":{"scope":"document","persistence":{"syncTiming":"manual","existingNumberPolicy":"preserve"}}}
+```
 
 ### 标题格式库
 

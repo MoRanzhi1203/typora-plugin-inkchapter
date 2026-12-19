@@ -1,8 +1,9 @@
+import { headingPolicies } from './heading-policies'
 import { headingFormats } from './heading-formats'
-import type { InkChapterSettings } from '../settings/settings-model'
+import type { InkChapterSettings, NumberingSection } from '../settings/settings-model'
 import { CapabilityError } from '../core/capability-registry'
 import { record } from '../core/contract-schema'
-import { headingPatch, type RulePort } from '../core/object-rule-contract'
+import { headingPatch, headingPolicy, type RulePort } from '../core/object-rule-contract'
 import { getPresetLevels, PRESET_LIST } from '../heading-numbering/presets'
 import { getDefaultHeadingNumberingSettings, resolveEffectiveSettings, sanitizeHeadingNumberingScopeStore, saveHeadingSettings } from '../heading-numbering/heading-numbering-scope-store'
 import type { HeadingNumberingScopeStore as Scopes, HeadingNumberingSettings as Settings } from '../heading-numbering/heading-types'
@@ -30,13 +31,14 @@ function view(settings: Settings) {
   return { enabled: settings.enabled !== false, headingNumberingVisible: settings.headingNumberingVisible !== false,
     numberingStart: settings.numberingStart === 'h1' ? 'h1' : 'h2', preset: presets.includes(settings.preset) ? settings.preset : 'custom' }
 }
-export function headingRules(store: Store, key: () => string | null, refresh: () => void = () => {}): RulePort {
+export function headingRules(store: Store, key: () => string | null, refresh: () => void = () => {},
+  activePath: () => string | null = () => null): RulePort {
   const current = () => {
     const id = key()
     return id && !Object.hasOwn(Object.prototype,id) && id !== 'prototype' ? id : null
   }
   const read = () => store.get('headingNumberingScopes')
-  const publish = <K extends 'headingNumberingScopes' | 'formatLibrary'>(section: K, value: InkChapterSettings[K], id: string | null, check: () => void) => {
+  const publish = <K extends NumberingSection>(section: K, value: InkChapterSettings[K], id: string | null, check: () => void) => {
     store.commitNumbering(section,value,() => {
       check()
       if (current() !== id) throw Error('CONFIG_CONFLICT')
@@ -44,16 +46,18 @@ export function headingRules(store: Store, key: () => string | null, refresh: ()
     if (JSON.stringify(store.get(section)) !== JSON.stringify(value)) throw Error('CONFIG_UNCONFIRMED')
     try { refresh() } catch { throw Error('CONFIG_UNCONFIRMED') }
   }
+  const policies = headingPolicies(store,current,activePath,publish)
   return {
     formats: headingFormats(store,current,() => load(read()) ?? unavailable(),publish),
     inspect() {
       const scope = load(read()), id = current()
       if (!scope) return { kind: 'heading', available: false }
       const local = id ? scope.documentOverrides[id]?.settings : undefined
-      return { kind: 'heading', presets: [...presets], global: view(scope.globalDefault), documentScope: !!id,
+      return { kind: 'heading', ...policies.inspect(), presets: [...presets], global: view(scope.globalDefault), documentScope: !!id,
         source: local ? 'document' : 'global', effective: view(resolveEffectiveSettings(scope,id).effectiveSettings) }
     },
     plan(input) {
+      if (headingPolicy(input)) return policies.plan(input)
       if (!headingPatch(input)) throw new CapabilityError('INVALID_REQUEST')
       const before = read(), original = load(before), id = current()
       if (!original || input.scope === 'document' && !id) return unavailable()

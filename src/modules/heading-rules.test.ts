@@ -4,8 +4,9 @@ import { workflow } from '../core/workflow'
 import { getDefaultHeadingNumberingSettings, resolveEffectiveSettings } from '../heading-numbering/heading-numbering-scope-store'
 import type { HeadingNumberingScopeStore } from '../heading-numbering/heading-types'
 import { PRESET_LIST } from '../heading-numbering/presets'
-import type { InkChapterSettings } from '../settings/settings-model'
+import type { NumberingSection, InkChapterSettings } from '../settings/settings-model'
 import { UiConfiguration } from '../settings/ui-configuration'
+import { createDefaultNumberingPersistenceConfig } from '../heading-numbering/numbering-persistence-settings'
 import { headingRules } from './heading-rules'
 
 function fixture() {
@@ -17,10 +18,10 @@ function fixture() {
   const data: Partial<InkChapterSettings> = { headingNumberingScopes: initial }
   const store = { configurationRevision: 0, storedUi: () => ({}), commitUi: vi.fn(),
     get: <K extends keyof InkChapterSettings>(key: K) => data[key] as InkChapterSettings[K],
-    commitNumbering<K extends 'caption' | 'captionFormula' | 'headingNumberingScopes' | 'formatLibrary'>(key: K, value: InkChapterSettings[K], check: () => void) {
+    commitNumbering<K extends NumberingSection>(key: K, value: InkChapterSettings[K], check: () => void) {
       check(); data[key] = value; this.configurationRevision++
     } }
-  const refresh = vi.fn(), service = headingRules(store,() => id,refresh)
+  const refresh = vi.fn(), service = headingRules(store,() => id,refresh,() => 'private-full')
   const config = new UiConfiguration({ store, generation: () => 1, enabled: () => enabled, refresh: vi.fn(),
     tocKey: () => 'fixed', checkKey: () => 'fixed', numbering: kind => enabled && kind === 'heading' ? service : undefined })
   const version = () => config.inspect().configVersion
@@ -31,6 +32,70 @@ function fixture() {
   return { config, change, page, version, initial, store, refresh, apply, undo, inspect: () => config.inspect().numbering, data,
     move(v: string | null) { id = v }, disable() { enabled = false } }
 }
+it('does not rewrite ownership evidence, unrelated preferences or legacy exceptions on scoped policy edits', () => {
+  const h = fixture()
+  const prefs = h.data.numberingPersistence = createDefaultNumberingPersistenceConfig()
+  const record = { identity: 'private-identity', ownership: 'adopted' as const, numberText: 'private-label', updatedAt: 1, extra: true }
+  prefs.ownership['private-doc'] = { key: record }
+  prefs.documentOverrides['private-other'] = { protectManagedNumbers: false, syncTiming: 'manual' }
+  const original = structuredClone(prefs)
+  const persistence = { adaptiveNumberingStyle: 'document', storageMode: 'source', syncTiming: 'save',
+    protectManagedNumbers: true, dedupeProjectedNumbers: false, existingNumberPolicy: 'preserve' }
+  const patch = { scope: 'document', persistence }
+  expect(h.apply(patch).status).toBe('SETTINGS_VERIFIED')
+  expect(h.apply(patch).status).toBe('UNCHANGED')
+  expect(h.inspect()[0]).toMatchObject({ persistence: { effective: persistence, adaptiveStyleExplicit: true } })
+  expect(JSON.stringify(h.inspect())).not.toContain('private-')
+  expect(h.data.numberingPersistence.ownership).toEqual(original.ownership)
+  expect(h.data.numberingPersistence.documentOverrides['private-other']).toEqual(original.documentOverrides['private-other'])
+  h.apply({ scope: 'document', persistence: null })
+  expect(h.data.numberingPersistence.documentOverrides).toEqual(original.documentOverrides)
+  expect(h.data.numberingPersistence.ownership).toEqual(original.ownership)
+  h.undo(); expect(h.inspect()[0]).toMatchObject({ persistence: { effective: persistence } })
+})
+it('keeps inherited timing implicit and distinguishes explicit choices from default-filled fields', () => {
+  const h = fixture(), prefs = h.data.numberingPersistence = createDefaultNumberingPersistenceConfig()
+  prefs.adaptiveNumberingStyleExplicit = false
+  prefs.globalOrigin = 'LEGACY_DEFAULT'
+  prefs.global.storageMode = 'render'; prefs.global.syncTiming = 'manual'
+  const previous = { storageMode: 'render' as const, syncTiming: 'manual' as const, extra: true, protectManagedNumbers: false }
+  prefs.documentOverrides['private-doc'] = previous
+  prefs.documentOrigins!['private-doc'] = 'INHERITED_SETTING'
+  h.apply({ scope: 'document', persistence: { storageMode: 'export' } })
+  expect(h.data.numberingPersistence.documentOverrides['private-doc']).toEqual({ extra: true, storageMode: 'export', protectManagedNumbers: false })
+  expect(h.inspect()[0]).toMatchObject({ persistence: { effective: { storageMode: 'export', syncTiming: 'save' } } })
+  h.apply({ scope: 'global', persistence: { existingNumberPolicy: 'adopt' } })
+  expect(h.data.numberingPersistence).toMatchObject({ globalOrigin: 'LEGACY_DEFAULT', adaptiveNumberingStyleExplicit: false })
+  h.apply({ scope: 'global', persistence: { syncTiming: 'edit' } })
+  expect(h.data.numberingPersistence.global).toMatchObject({ storageMode: 'source', syncTiming: 'edit' })
+  const patch = { scope: 'global', persistence: { adaptiveNumberingStyle: 'plugin' } }
+  expect(h.apply(patch).status).toBe('SETTINGS_VERIFIED')
+  const version = h.version()
+  expect(h.apply(patch).status).toBe('UNCHANGED')
+  expect(h.version()).toBe(version)
+  expect(h.inspect()[0]).toMatchObject({ persistence: { adaptiveStyleExplicit: true } })
+})
+it('preserves the exact legacy range override and does not merge policy controls or expose internal fields', () => {
+  const h = fixture()
+  h.data.levelRange = { defaultMaxLevel: 5, documentOverrides: { 'private-full': { mode: 'custom', maxLevel: 3 } } }
+  h.data.specialNumbering = { unnumberedCounterPolicy: 'skip', nameSettings: { enabled: true, matchMode: 'trim',
+    matchAction: 'prompt', candidates: [{ text: 'private-special', enabled: true }] } }
+  expect(h.inspect()[0]).toMatchObject({ range: { global: 5, effective: 3, source: 'document' } })
+  h.apply({ scope: 'document', maxLevel: 2 })
+  expect(h.data.levelRange.documentOverrides).toEqual({ 'private-full': { mode: 'custom', maxLevel: 2 } })
+  h.apply({ scope: 'document', maxLevel: null })
+  h.apply({ scope: 'global', maxLevel: 4 })
+  h.apply({ scope: 'global', unnumberedCounterPolicy: 'consume' })
+  expect(h.inspect()[0]).toMatchObject({ range: { effective: 4, source: 'global' }, unnumberedCounterPolicy: 'consume' })
+  expect(h.data.specialNumbering.nameSettings.candidates[0].text).toBe('private-special')
+  expect(JSON.stringify(h.inspect())).not.toContain('private-')
+  for (const p of [{ maxLevel: 7 },{ maxLevel: 1 },{ maxLevel: 2, enabled: false },{ unnumberedCounterPolicy: 'skip' },
+    { persistence: {} }, { persistence: { ownership: {} } }, { persistence: { storageMode: 'manual' } },{ persistence: { protectManagedNumbers: 1 } }]) {
+    expect(() => h.apply({ scope: 'document', ...p })).toThrow('INVALID_REQUEST')
+  }
+  h.move(null)
+  expect(() => h.apply({ scope: 'document', persistence: null })).toThrow('CAPABILITY_UNAVAILABLE')
+})
 it('edits a live linked format, preserves segment order and legacy projection, and protects its references', () => {
   const h = fixture()
   h.apply({ scope: 'global', numberingStart: 'h1' })
