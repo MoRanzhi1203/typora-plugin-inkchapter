@@ -128,18 +128,24 @@ export class Sessions {
   private configure(peer: Peer, args: Args, write: boolean, section: 'settings' | 'template' | 'workflow' = 'settings') {
     const { grant, authority, configuration } = peer
     const library = section === 'workflow'
-    const scope = library ? 'workflow.manage' : 'config.write'
+    const format = args.operation === 'format'
+    const deleting = format && (args.settings?.action === 'delete' || args.settings?.action === 'reset')
+    const scope = library ? 'workflow.manage' : deleting ? 'config.delete-format' : 'config.write'
     if (!configuration || !grant?.permissions.includes(library ? 'workflowManage' : 'configRead') || peer.inbox?.receipt) throw new Refusal('PERMISSION_DENIED')
     const lease = grant.snapshot(args)
     const templates = section === 'template' ? new SettingTemplates(configuration) : undefined
     if (!write) {
-      try { return templates ? templates.read(args.method!,args.name) : configuration.inspect() }
-      catch (error) { throw new Refusal(error instanceof ConfigurationError ? error.code : 'TASK_FAILED') }
+      if ((args.configVersion !== undefined || args.formatId !== undefined) && args.formatOffset === undefined ||
+          (args.formatId !== undefined) !== (args.slot !== undefined)) throw new Refusal('INVALID_REQUEST')
+      try {
+        if (args.formatOffset !== undefined) return configuration.formatPage(args.formatOffset,args.configVersion,args.formatId,args.slot)
+        return templates ? templates.read(args.method!,args.name) : configuration.inspect()
+      } catch (error) { throw new Refusal(error instanceof ConfigurationError || error instanceof CapabilityError ? error.code : 'TASK_FAILED') }
     }
     if (!authority?.permits(this.subject(peer),scope,this.now())) throw new Refusal('PERMISSION_DENIED')
     if (this.saving || [...this.peers.values()].some(p => p.tasks?.busy || p.operations?.reviewing || p.inbox?.receipt)) throw new Refusal('TASK_BUSY')
     const fields = args.operation === 'batch' ? ['changes'] : args.operation === 'numbering' ? ['kind','patch'] : null
-    if (fields ? !args.settings || !exact(args.settings,fields) : args.settings !== undefined) throw new Refusal('INVALID_REQUEST')
+    if (format ? !args.settings : fields ? !args.settings || !exact(args.settings,fields) : args.settings !== undefined) throw new Refusal('INVALID_REQUEST')
     const target = this.target(peer)
     try {
       return this.editing.transact(args.ownerEpoch!,target,current => {
@@ -151,7 +157,7 @@ export class Sessions {
         }
         const result = library ? new WorkflowLibrary(configuration).write(args.method!,args.name!,args.configVersion!,args.definition,check)
           : templates ? templates.write(args.method!,args.name!,args.configVersion!,args.definition,check)
-          : configuration.apply(args.configVersion!,args.settings?.changes,args.operation === 'undo',check,args.operation === 'numbering' ? args.settings : undefined)
+          : configuration.apply(args.configVersion!,args.settings?.changes,args.operation === 'undo',check,args.operation === 'numbering' ? args.settings : undefined,format ? args.settings : undefined)
         if (result.status !== 'UNCHANGED') for (const other of this.peers.values()) {
           other.modulePlan = undefined
           other.operations?.cancelPending()
@@ -425,6 +431,7 @@ export class Sessions {
         const canSave = choice === 'save', continuous = canSave || choice === 'operate', propose = continuous || choice === 'propose'
         if (continuous && (!this.source.lockEditor || !this.source.inputClear)) throw new Refusal('CAPABILITY_UNAVAILABLE')
         const configWrite = permissions.includes('configWrite')
+        if (permissions.includes('formatDelete') && !configWrite) throw new Refusal('PERMISSION_DENIED')
         if (configWrite && !continuous) throw new Refusal('PERMISSION_DENIED')
         if (configWrite && !permissions.includes('configRead')) permissions = [...permissions,'configRead']
         const editFlows = permissions.includes('workflowManage')
@@ -447,6 +454,7 @@ export class Sessions {
             ...(images ? ['resource.read','resource.transfer'] as const : []), ...(exports ? ['export.create'] as const : []),
             ...(editFlows ? ['workflow.manage'] as const : []), ...(permissions.includes('workflowRun') ? ['workflow.run'] as const : []),
             ...(configWrite ? ['config.read','config.write'] as const : []),
+            ...(permissions.includes('formatDelete') ? ['config.delete-format'] as const : []),
             ...(view ? ['view.control'] as const : []), ...(manage ? ['module.inspect','module.enable','module.disable'] as const : [])],this.now() + 15 * 60000)
         if (permissions.includes('dispatch')) p.inbox = new Inbox(p.grant, p.session, p.client.name, this.now,
           () => this.io.update(), receipt => {

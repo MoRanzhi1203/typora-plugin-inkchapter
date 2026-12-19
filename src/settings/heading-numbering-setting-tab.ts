@@ -74,13 +74,14 @@ import {
   getAvailableMultilevelReferenceLevels,
   getActiveContextualFormatVariant,
   getAvailableContextualReferenceLevels,
-  updateActiveContextualFormatVariant,
+  setSlotSegments,
   updateActiveMultilevelFormatVariant,
   ensureCurrentLevelSegment,
 } from '../heading-numbering/numbering-engine'
 import { getPresetLevels } from '../heading-numbering/presets'
 import {
   getFormatPreview,
+  blankFormatLevels,
   createFormat,
   copyFormat,
   renameFormat,
@@ -1238,33 +1239,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
 
       if (selectedBase === 'blank') {
         basedOn = { type: 'blank' }
-        // Start with simple current-level-only formats
-        levels = {} as Record<HeadingLevel, HeadingLevelStyle>
-        for (const lv of HEADING_LEVELS) {
-          const soloSeg: ContextualFormatSegment = {
-            id: generateStableId(),
-            type: 'level-reference',
-            level: lv,
-            appearance: { tokenStyle: 'arabic', prefix: '', suffix: '' },
-          }
-          levels[lv] = {
-            enabled: true,
-            tokenStyle: 'arabic',
-            includeParents: false,
-            prefix: '',
-            suffix: '',
-            separator: '.',
-            startAt: 1,
-            restartAfterLevel: lv === 1 ? null : (lv - 1) as HeadingLevel,
-            formatVariants: { withLevelOne: [], withoutLevelOne: [] },
-            levelTemplate: { tokenStyle: 'arabic', prefix: '', suffix: '' },
-            multilevelFormatVariants: { withLevelOne: [], withoutLevelOne: [] },
-            contextualFormatVariants: {
-              withLevelOne: [{ ...soloSeg, id: generateStableId() }],
-              withoutLevelOne: lv === 1 ? [] : [{ ...soloSeg, id: generateStableId() }],
-            },
-          }
-        }
+        levels = blankFormatLevels()
       } else {
         basedOn = { type: 'built-in', presetId: selectedBase }
         levels = getPresetLevels(selectedBase as HeadingNumberingPreset)
@@ -3265,19 +3240,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
     // Use slotLv (not physical lv) for slot-relative reference levels.
     const ensuredFormat = ensureCurrentLevelSegment(slotLv, nextFormat, currentStyle.tokenStyle)
     // Always write to withLevelOne in slot model — withoutLevelOne is legacy.
-    const updated = updateActiveContextualFormatVariant(
-      currentStyle, slotLv, true, ensuredFormat,
-    )
-    // Sync multilevelFormatVariants for backward compat
-    updated.multilevelFormatVariants = {
-      withLevelOne: updated.contextualFormatVariants.withLevelOne.map(seg =>
-        seg.type === 'literal' ? { type: 'literal' as const, value: seg.value } : { type: 'level-template-reference' as const, level: seg.level }
-      ),
-      withoutLevelOne: updated.contextualFormatVariants.withoutLevelOne.map(seg =>
-        seg.type === 'literal' ? { type: 'literal' as const, value: seg.value } : { type: 'level-template-reference' as const, level: seg.level }
-      ),
-    }
-    s.levels = { ...s.levels, [slotLv]: updated }
+    s.levels = { ...s.levels, [slotLv]: setSlotSegments(currentStyle, slotLv, ensuredFormat) }
   }
 
   /**
@@ -3338,17 +3301,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
       return seg
     })
 
-    const updated = updateActiveContextualFormatVariant(currentStyle, slotLv, true, nextFmt)
-    // Sync multilevelFormatVariants for backward compat
-    updated.multilevelFormatVariants = {
-      withLevelOne: updated.contextualFormatVariants.withLevelOne.map(seg =>
-        seg.type === 'literal' ? { type: 'literal' as const, value: seg.value } : { type: 'level-template-reference' as const, level: seg.level }
-      ),
-      withoutLevelOne: updated.contextualFormatVariants.withoutLevelOne.map(seg =>
-        seg.type === 'literal' ? { type: 'literal' as const, value: seg.value } : { type: 'level-template-reference' as const, level: seg.level }
-      ),
-    }
-    s.levels = { ...s.levels, [slotLv]: updated }
+    s.levels = { ...s.levels, [slotLv]: setSlotSegments(currentStyle, slotLv, nextFmt) }
   }
 
   private rerender(): void {

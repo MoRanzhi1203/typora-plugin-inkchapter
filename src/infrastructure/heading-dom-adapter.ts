@@ -488,24 +488,24 @@ export class HeadingDomAdapter {
    * V5.14-R4 — the gap is part of the decoration: leaving it behind after a
    * document switch is exactly the stale-gap the R4 gates forbid.
    */
-  clearNumbering(): void {
+  clearNumbering(mode: 'all' | 'labels' = 'all', headings?: readonly HTMLHeadingElement[]): void {
     if (!this.editorRoot) return
-    const els = this.editorRoot.querySelectorAll<HTMLHeadingElement>(HEADING_SELECTOR)
+    const els = headings ?? this.editorRoot.querySelectorAll<HTMLHeadingElement>(HEADING_SELECTOR)
     for (let i = 0; i < els.length; i++) {
       const el = els[i]
       if (
         !el.classList.contains(NUMBERED_CLASS)
         && !el.hasAttribute(NUMBER_ATTR)
         && !el.hasAttribute(GAP_ATTR)
-        && !el.hasAttribute(WRAP_ALIGN_ATTR)
-        && !el.style.getPropertyValue(NUM_WIDTH_VAR)
-        && !el.style.getPropertyValue(NUM_ALIGN_VAR)
-        && !el.style.getPropertyValue(NUM_GAP_VAR)
+        && (mode === 'labels' || !el.hasAttribute(WRAP_ALIGN_ATTR)
+          && !el.style.getPropertyValue(NUM_WIDTH_VAR)
+          && !el.style.getPropertyValue(NUM_ALIGN_VAR)
+          && !el.style.getPropertyValue(NUM_GAP_VAR))
       ) continue
       el.classList.remove(NUMBERED_CLASS)
       el.removeAttribute(NUMBER_ATTR)
       el.removeAttribute(GAP_ATTR)
-      this.clearPositionVars(el)
+      if (mode === 'all') this.clearPositionVars(el)
     }
   }
 

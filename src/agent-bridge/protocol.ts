@@ -1,6 +1,6 @@
 /** Shared, closed schemas. No host, SDK or platform imports. */
 export const protocol = '1.4'
-export const connectorVersion = '1.13.0'
+export const connectorVersion = '1.14.0'
 export const frameLimit = 65536
 export const idPattern = /^[a-f0-9]{32}$/
 export type Patch = { start: number; end: number; before: string; after: string }
@@ -10,8 +10,9 @@ export const permissions = {
   workflowImages: '工作流连续转换本稿目录内图片（内嵌、相对路径、提取至本稿目录，不覆盖）',
   workflowRun: '查看和运行本库工作流（各步骤仍需对应授权）',
   workflowManage: '管理并运行本库工作流（须选连续修改）',
-  configRead: '查看本库界面、目录、检测、标题、题注和公式编号设置及配置模板',
-  configWrite: '查看并修改本库模板、题注和公式编号及本库和本文标题编号、界面、目录和检测设置（须选连续修改）',
+  formatDelete: '允许删除未引用的自定义编号格式或重置格式库（须同时允许修改设置并交接）',
+  configRead: '查看本库界面、目录、检测、标题格式库、标题、题注和公式编号设置及配置模板',
+  configWrite: '查看并修改本库模板、标题格式库、题注和公式编号及本库和本文标题编号、界面、目录和检测设置（须选连续修改）',
   viewControl: '控制当前文档视图（代码折展，须选连续修改）',
   moduleInspect: '查看模块、依赖及启停影响（只读）',
   moduleManage: '管理本库已装业务模块（含连带启停、保存开关；须选连续修改）',
@@ -28,7 +29,7 @@ export type Args = { docId?: string; version?: string; offset?: number; sectionI
   workerId?: string; assignmentId?: string; outcome?: 'completed' | 'failed' | 'blocked' | 'cancelled'; result?: string
   ownerEpoch?: string; candidateHash?: string
   method?: string; name?: string; definition?: Record<string,unknown>
-  configVersion?: string; settings?: Record<string,unknown>; operation?: 'batch' | 'undo' | 'numbering'
+  formatId?: string; slot?: number; formatOffset?: number; configVersion?: string; settings?: Record<string,unknown>; operation?: 'batch' | 'undo' | 'numbering' | 'format'
   moduleId?: string; intent?: 'enable' | 'disable'; planId?: string
   proposalId?: string; changes?: Patch[]; summary?: string; code?: string; mode?: 'allSafe'
   diagnostics?: { diagnosticId: string; intent?: 'explicit'; name?: string }[]
@@ -116,9 +117,9 @@ export const definitions = {
   inkchapter_invoke_action: schema({ ...ref, generation: offset, schemaVersion: offset,
     capabilityId: { type: 'string', maxLength: 96, pattern: '^[a-z][a-z0-9-]*([.][a-z][a-z0-9-]*)+$' },
     input: { type: 'object', additionalProperties: true }, ownerEpoch: id },[...required,'generation','schemaVersion','capabilityId','input']),
-  inkchapter_get_settings: schema(ref),
+  inkchapter_get_settings: schema({ ...ref, formatOffset: offset, formatId: id, slot: { type: 'integer', minimum: 1, maximum: 6 }, configVersion: id },required),
   inkchapter_change_settings: schema({ ...ref, ownerEpoch: id, configVersion: id,
-    operation: { type: 'string', enum: ['batch','undo','numbering'] }, settings: { type: 'object', additionalProperties: true } },
+    operation: { type: 'string', enum: ['batch','undo','numbering','format'] }, settings: { type: 'object', additionalProperties: true } },
     [...required,'ownerEpoch','configVersion','operation']),
   inkchapter_plan_modules: schema({ ...ref, generation: offset, moduleId: { type: 'string', maxLength: 96, pattern: '^[a-z][a-z0-9-]*$' },
     intent: { type: 'string', enum: ['enable','disable'] } }),
@@ -155,7 +156,7 @@ export function controlsView(tool: unknown, args: unknown) {
 }
 export function usesResources(permission: Permission) {
   return permission !== 'workflowExport' && permission !== 'workflowImages' && permission !== 'dispatch' && permission !== 'moduleInspect' && permission !== 'moduleManage' && permission !== 'viewControl' &&
-    permission !== 'configRead' && permission !== 'configWrite' && permission !== 'workflowRun' && permission !== 'workflowManage'
+    permission !== 'formatDelete' && permission !== 'configRead' && permission !== 'configWrite' && permission !== 'workflowRun' && permission !== 'workflowManage'
 }
 export type Tool = keyof typeof definitions
 export const tools = Object.keys(definitions) as Tool[]
@@ -218,7 +219,7 @@ function matches(spec: Shape, args: unknown): boolean {
     // This envelope contains data only. The live owner enforces its closed schema before execution.
     if (field.type === 'object') return isObject(v) && Object.keys(v).length <= 64
     if (field.type === 'array') return Array.isArray(v) && v.length >= field.minItems! && v.length <= field.maxItems! && v.every(p => matches(field.items!, p))
-    if (field.type === 'integer') return typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= field.maximum!
+    if (field.type === 'integer') return typeof v === 'number' && Number.isInteger(v) && v >= (field.minimum ?? 0) && v <= field.maximum!
     return typeof v === 'string' && (!field.pattern || new RegExp(field.pattern).test(v)) && (!field.enum || field.enum.includes(v)) &&
       (!field.maxLength || v.length <= field.maxLength) && !/[\uD800-\uDFFF]/u.test(v)
   })

@@ -89,7 +89,7 @@ describe('session workflows', () => {
     const settings: Partial<InkChapterSettings> = {}
     const store = { configurationRevision: 0, storedUi: () => ({}), commitUi: vi.fn(), storedWorkflows: () => data,
       get: <K extends keyof InkChapterSettings>(key: K) => settings[key] as InkChapterSettings[K],
-      commitNumbering<K extends 'caption' | 'captionFormula' | 'headingNumberingScopes'>(key: K, value: InkChapterSettings[K], check: () => void) {
+      commitNumbering<K extends 'caption' | 'captionFormula' | 'headingNumberingScopes' | 'formatLibrary'>(key: K, value: InkChapterSettings[K], check: () => void) {
         check(); settings[key] = value; this.configurationRevision++
       },
       commitWorkflows(next: unknown, check: () => void) { check(); data = next; this.configurationRevision++ } }
@@ -125,6 +125,30 @@ describe('session workflows', () => {
     }
     return { c, ctrl, configuration, actions, save, plan, args, run, result }
   }
+  it.each([false,true])('keeps format deletion distinct from setting writes (delete grant %s)', async allowed => {
+    const { c, args } = await setup(definition,undefined,{ permissions: allowed ? ['configWrite','formatDelete'] : ['configWrite'] })
+    const list = () => c.call('get_settings',{ ...c.ref, formatOffset: 0 }).data
+    const modify = (settings: object, configVersion = list().configVersion) => c.call('change_settings',{
+      ...c.ref, ownerEpoch: args.ownerEpoch, configVersion, operation: 'format', settings })
+    const before = list()
+    expect(before).toMatchObject({ total: 0, nextOffset: null })
+    const added = modify({ action: 'create', name: 'Example', base: 'roman-mixed' }).data
+    const id = added.format.id
+    expect(list().items[0]).toMatchObject({ id, name: 'Example', global: false, references: 0 })
+    const remove = modify({ action: 'delete', id })
+    if (allowed) {
+      expect(remove).toMatchObject({ data: { status: 'SETTINGS_VERIFIED' } }); expect(list().total).toBe(0)
+      const undo = c.call('change_settings',{ ...c.ref, operation: 'undo', ownerEpoch: args.ownerEpoch, configVersion: list().configVersion })
+      expect(undo.data.status).toBe('SETTINGS_VERIFIED')
+    } else {
+      expect(remove.error.code).toBe('PERMISSION_DENIED')
+      expect(modify({ action: 'reset', expectedCount: 1 }).error.code).toBe('PERMISSION_DENIED')
+    }
+    expect(modify({ action: 'rename', id, name: 'Another' },before.configVersion).error.code).toBe('STALE_PLAN')
+    expect(c.call('get_edit_state').data).toMatchObject({ state: 'INVALIDATED', mine: false })
+    expect(modify({ action: 'rename', id, name: 'Another' }).error.code).toBe('EDIT_OWNERSHIP_REQUIRED')
+    expect(list().items[0].id).toBe(id); expect(c.write).not.toHaveBeenCalled()
+  })
   it('applies heading switches independently and verifies the current scope without editing the document', async () => {
     const steps = [
       { id: 'base', action: 'heading.rules', input: { scope: 'global', preset: 'roman-mixed', numberingStart: 'h1' } },

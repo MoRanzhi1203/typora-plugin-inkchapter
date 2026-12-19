@@ -59,7 +59,7 @@ export const activate: PackageFeature = (host, scope) => {
     persistence.refreshStructure(items)
     const headings = items.map(({ key, text, level }) => ({ key, text, level }))
     adapter.clearSourceNumberMasks()
-    adapter.clearNumbering()
+    adapter.clearNumbering('labels', elements)
     const positions = {} as Record<HeadingLevel, HeadingLevelPosition>
     for (const level of HEADING_LEVELS) positions[level] = config.levels[level]?.position ?? DEFAULT_HEADING_LEVEL_POSITION
     adapter.applyHeadingNumberPositions(positions, elements)

@@ -120,6 +120,18 @@ export class UiConfiguration {
     const numbering = numberingKinds.flatMap(kind => this.host.numbering?.(kind)?.inspect() ?? [])
     return { configVersion: this.version, canUndo: !!this.undo, items, numbering }
   }
+  formatPage(offset: number, version?: string, id?: string, slot?: number) {
+    this.sync()
+    if ((offset > 0 || id !== undefined || version !== undefined) && this.version !== version) return fail('STALE_PLAN')
+    const port = this.host.numbering?.('heading')?.formats
+    if (!port) return fail('CAPABILITY_UNAVAILABLE')
+    return { configVersion: this.version, ...port.page(offset,id,slot) }
+  }
+  private planFormat(input: unknown) {
+    const port = this.host.numbering?.('heading')?.formats
+    if (!port) return fail('CAPABILITY_UNAVAILABLE')
+    return { kind: 'heading' as const, ...port.plan(input) }
+  }
   get workflowStore() {
     const { store } = this.host
     if (!store.storedWorkflows || !store.commitWorkflows) return fail('CAPABILITY_UNAVAILABLE')
@@ -173,13 +185,14 @@ export class UiConfiguration {
     if (!port) return fail('CAPABILITY_UNAVAILABLE')
     return { kind, ...port.plan(patch) }
   }
-  apply(version: string, changes: unknown, undo: boolean, check: () => void, rule?: Record<string,unknown>) {
+  apply(version: string, changes: unknown, undo: boolean, check: () => void, rule?: Record<string,unknown>, format?: Record<string,unknown>) {
     this.sync()
     if (version !== this.version) return fail('STALE_PLAN')
     if (undo && changes !== undefined) return fail('INVALID_REQUEST')
     const entries = undo ? this.undo : changes
     const restore = undo && this.undo && !Array.isArray(this.undo) ? this.undo : undefined
-    const planned = rule && this.planRule(rule.kind,rule.patch)
+    if (format && (rule || undo || changes !== undefined)) return fail('INVALID_REQUEST')
+    const planned = format ? this.planFormat(format) : rule && this.planRule(rule.kind,rule.patch)
     if (restore && !this.host.numbering?.(restore.kind)) return fail('CAPABILITY_UNAVAILABLE')
     const ui = restore || planned ? undefined : this.plan(entries)
     if (ui && !ui.previous.length || planned && !planned.changed) return { ...this.inspect(), status: 'UNCHANGED' }
@@ -203,6 +216,6 @@ export class UiConfiguration {
     this.sync()
     this.undo = undo ? undefined : inverse
     try { this.host.refresh() } catch { return fail('OUTCOME_UNKNOWN') }
-    return { ...this.inspect(), status: 'SETTINGS_VERIFIED' }
+    return { ...this.inspect(), status: 'SETTINGS_VERIFIED', ...(planned?.receipt && { format: planned.receipt }) }
   }
 }

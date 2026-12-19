@@ -13,7 +13,7 @@ function setup() {
   const data: Partial<InkChapterSettings> = { caption: structuredClone(DEFAULT_CAPTION_SETTINGS) }
   const store = { storedUi: () => ({}), configurationRevision: 0, commitUi: vi.fn(),
     get: <K extends keyof InkChapterSettings>(key: K) => data[key] as InkChapterSettings[K],
-    commitNumbering<K extends 'caption' | 'captionFormula' | 'headingNumberingScopes'>(key: K, value: InkChapterSettings[K], check: () => void) {
+    commitNumbering<K extends 'caption' | 'captionFormula' | 'headingNumberingScopes' | 'formatLibrary'>(key: K, value: InkChapterSettings[K], check: () => void) {
       check(); data[key] = value; this.configurationRevision++
     } }
   const config = new UiConfiguration({ store, enabled: () => true, generation: () => 1, refresh: vi.fn(),

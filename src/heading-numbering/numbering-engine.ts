@@ -696,6 +696,18 @@ export function updateActiveContextualFormatVariant(
   }
 }
 
+/** Slot-based edits publish both the current grammar and its legacy reference list. */
+export function setSlotSegments(style: HeadingLevelStyle, slot: HeadingLevel, segments: readonly ContextualFormatSegment[]) {
+  const updated = updateActiveContextualFormatVariant(style, slot, true, segments)
+  const legacy = (items: ContextualFormatSegment[]): MultilevelFormatSegment[] => items.map(seg => seg.type === 'literal'
+    ? { type: 'literal', value: seg.value } : { type: 'level-template-reference', level: seg.level })
+  updated.multilevelFormatVariants = {
+    withLevelOne: legacy(updated.contextualFormatVariants.withLevelOne),
+    withoutLevelOne: legacy(updated.contextualFormatVariants.withoutLevelOne),
+  }
+  return updated
+}
+
 // ── Contextual format: available reference levels ────
 
 /**

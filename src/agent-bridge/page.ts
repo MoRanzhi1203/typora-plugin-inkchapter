@@ -91,7 +91,8 @@ class AgentPage extends SettingTab {
     if (peer) text(bar,'small',peer.client.name + ' · ' + peer.session.slice(0,8) + ' · ' + peer.document + (peer.canSave ? ' · 可保存' : ' · 不保存正文') +
       (peer.permissions?.includes('moduleManage') ? ' · 可启停本库模块' : '') +
       (peer.permissions?.includes('viewControl') ? ' · 可控制视图' : '') +
-      (peer.permissions?.includes('configWrite') ? ' · 可改设置' : ''))
+      (peer.permissions?.includes('configWrite') ? ' · 可改设置' : '') +
+      (peer.permissions?.includes('formatDelete') ? ' · 可删除编号格式' : ''))
     const action = held ? button(bar,recovery ? '重试恢复' : '收回编辑权',() => sessions.reclaim()) :
       button(bar,'已结束输入，交出编辑权',() => { if (peer) void this.giveControl(peer.id) })
     action.onmousedown = e => e.preventDefault()
@@ -296,7 +297,7 @@ class AgentPage extends SettingTab {
       for (const key of Object.keys(permissions) as Permission[]) {
         if ((key === 'workflowImages' || key === 'workflowExport') && (!this.port.services || !this.port.configuration)) continue
         if (key === 'moduleManage' && !this.port.modules) continue
-        if ((key === 'configRead' || key === 'configWrite' || key === 'workflowRun' || key === 'workflowManage') && !this.port.configuration) continue
+        if ((key === 'formatDelete' || key === 'configRead' || key === 'configWrite' || key === 'workflowRun' || key === 'workflowManage') && !this.port.configuration) continue
         const label = text(grid, 'label', '')
         const box = document.createElement('input'); box.type = 'checkbox'
         box.onchange = e => { if (e.isTrusted) box.checked ? selected.add(key) : selected.delete(key) }
@@ -310,7 +311,7 @@ class AgentPage extends SettingTab {
         const inbox = button(actions, '仅接收任务', () => sessions.decide(pending.id, 'inbox'))
         inbox.title = '只接收本次预览范围，不叠加勾选项'
       }
-      const basic = () => [...selected].filter(key => key !== 'workflowImages' && key !== 'workflowExport' && key !== 'moduleManage' && key !== 'viewControl' && key !== 'configWrite' && key !== 'workflowManage')
+      const basic = () => [...selected].filter(key => key !== 'workflowImages' && key !== 'workflowExport' && key !== 'moduleManage' && key !== 'viewControl' && key !== 'configWrite' && key !== 'formatDelete' && key !== 'workflowManage')
       button(actions, '读取正文', () => sessions.decide(pending.id, 'read', basic()))
       button(actions, '正文及检查', () => sessions.decide(pending.id, 'inspect', basic()))
       button(actions, '允许提案', () => sessions.decide(pending.id, 'propose', basic()))

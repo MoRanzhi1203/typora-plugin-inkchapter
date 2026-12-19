@@ -108,7 +108,9 @@ const outputs = {
   'workflow.cancel': basic({ status: 'string', clientId: 'string', steps: 'array' }),
   'template.read': basic({ configVersion: 'string', status: 'string' }),
   'template.change': basic({ configVersion: 'string', status: 'string' }),
-  'config.inspect': basic({ configVersion: 'string', items: 'array', numbering: 'array', canUndo: 'boolean' }),
+  'config.inspect': { type: 'object', oneOf: [basic({ configVersion: 'string', items: 'array', numbering: 'array', canUndo: 'boolean' }),
+    basic({ configVersion: 'string', items: 'array', presets: 'array', total: 'integer', nextOffset: ['integer','null'] }),
+    basic({ configVersion: 'string', id: 'string', slot: 'integer', style: 'object' })] },
   'config.change': basic({ configVersion: 'string', items: 'array', numbering: 'array', canUndo: 'boolean', status: 'string' }),
   'module.plan-switch': basic({ planId: 'string', generation: 'integer', steps: 'array', expiresAt: 'integer' }),
   'module.apply-switch': basic({ planId: 'string', generation: 'integer', changed: 'array', status: 'string' }),
@@ -131,7 +133,6 @@ ensure(routes.size === tools.length,'Duplicate protocol id')
 // Partial paths are evidence for reuse, not credit for an equivalent operation.
 const partial = {
   'heading.settings': ['config.change','H1/H2 and built-in presets available; level range, custom rules and persistence still pending'],
-  'format.apply': ['config.change','Built-in presets only; applying linked custom formats pending'],
   'module.enable': ['module.apply-switch','Installed business modules only; bridge stop and independent recovery pending'],
   'gallery.list': ['gallery.list','Metadata only; no resource selection handles'],
   'share.create': ['share.create','Files and destination can only be selected in the host'],
@@ -144,18 +145,23 @@ const partial = {
   'image.upload': ['resource.propose','Only indexed references, no separate target selection'],
   'image.download': ['resource.propose','Selection of destination requires the host'],
 }
+const formatMethods = new Map([
+  ['format.apply',['apply']], ['format.create',['create']], ['format.edit',['edit','rename','move']], ['format.delete',['delete']],
+  ['format.detach',['apply','inherit']], ['format.visibility',['visibility','restorePresets']], ['format.reset',['reset']],
+])
 const actions = inventory.map(row => {
   const { id, effect } = row, mod = modules.get(row.moduleId), binding = bindings.get(id)
   const format = id.match(/^export\.(docx|html|pdf|png)$/)?.[1]
   const incomplete = partial[id]
   const headingRule = id === 'heading.automatic' || id === 'heading.visibility'
   const numbering = headingRule || /^(figure|table|code|formula)\.rules$/.test(id)
-  const settings = numbering || ['ui.settings','code.settings','toc.settings','diagnostic.settings'].includes(id)
-  const route = routes.get(settings ? 'config.change' : format ? 'export.document' : incomplete?.[0] ?? id)
+  const methods = formatMethods.get(id), formats = id === 'format.list'
+  const settings = !!methods || numbering || ['ui.settings','code.settings','toc.settings','diagnostic.settings'].includes(id)
+  const route = routes.get(formats ? 'config.inspect' : settings ? 'config.change' : format ? 'export.document' : incomplete?.[0] ?? id)
   const view = binding?.effect === 'view' && viewIds.includes(id) && binding.editOwnership === 'document-exclusive'
   const callable = !incomplete && (!!route || binding?.effect === 'read' || view || id === 'toc.insert' && binding?.effect === 'buffer-write')
   const status = callable ? ['document.selection','code.copy','heading.copy'].includes(id) ? 'UI_ADAPTER' : 'CALLABLE' : 'GAP'
-  const tests = numbering ? [headingRule ? 'src/modules/heading-rules.test.ts' : 'src/modules/object-rules.test.ts','src/agent-bridge/operations.test.ts'] : settings ? ['src/settings/ui-configuration.test.ts','src/agent-bridge/operations.test.ts'] : binding?.effect === 'buffer-write' ? ['src/agent-bridge/operations.test.ts'] : route?.tests ?? (id === 'document.selection' ? ['src/modules/document-selection.test.ts']
+  const tests = numbering || methods || formats ? [headingRule || methods || formats ? 'src/modules/heading-rules.test.ts' : 'src/modules/object-rules.test.ts','src/agent-bridge/operations.test.ts'] : settings ? ['src/settings/ui-configuration.test.ts','src/agent-bridge/operations.test.ts'] : binding?.effect === 'buffer-write' ? ['src/agent-bridge/operations.test.ts'] : route?.tests ?? (id === 'document.selection' ? ['src/modules/document-selection.test.ts']
     : view ? ['src/agent-bridge/operations.test.ts','src/document-utilities/content-block-toolbar-controller.test.ts']
     : binding && id.startsWith('module.') ? ['src/core/module-manager.test.ts','src/agent-bridge/session.test.ts']
     : id === 'heading.copy' ? ['src/modules/numbered-copy.test.ts','src/heading-numbering/numbered-selection.test.ts']
@@ -166,17 +172,19 @@ const actions = inventory.map(row => {
   for (const test of tests) ensure(fs.existsSync(test),'Missing test: ' + test)
   const doc = effect === 'buffer-write' || effect === 'save'
   const ui = row.commands.flatMap(command => commandSites.get(command).map(site => ({ command, ...site })))
-  const permissionKey = settings ? 'config.write' : format ? 'export' : ({ 'document.active':'document.read','document.save':'document.save','document.read':'document.read',
+  const permissionKey = formats ? 'config.read' : settings ? 'config.write' : format ? 'export' : ({ 'document.active':'document.read','document.save':'document.save','document.read':'document.read',
     'heading.outline':'document.inspect','section.read':'document.inspect','diagnostic.list':'document.inspect',
     'diagnostic.propose':'propose','image.references':'resources','gallery.list':'gallery','share.create':'share',
     'document.replace':'propose','diagnostic.fix':'propose','image.convert':'migrate','image.upload':'transfer','image.download':'transfer' })[id]
   const permission = permissionKey && [permissionKey]
+  if (id === 'format.delete' || id === 'format.reset') permission.push('config.delete-format')
   if (id === 'share.create') permission.push('gallery','remoteWrite')
   if (['image.convert','image.upload','image.download'].includes(id)) permission.push('resources')
   if (id === 'image.upload') permission.push('remoteWrite')
   return { ...row, ui, status, ...(['code.copy','heading.copy'].includes(id) && { effect: 'read', uiEffect: effect, adapter: 'Return the same source text without changing the system clipboard' }), moduleVersion: mod.version, dependencies: mod.required, lifecycle: mod.activation ?? 'host',
     risk: doc ? 'content' : effect === 'read' || binding?.effect === 'read' ? 'disclosure' : effect === 'view' ? 'focus' : 'external-change',
     tool: route?.tool ?? (callable ? 'inkchapter_invoke_action' : null), ...(format && { fixed: { format } }),
+    ...((methods || formats) && { service: 'src/modules/heading-formats.ts', fixed: formats ? { formatOffset: 0 } : { operation: 'format' }, methods }),
     ...(numbering && { fixed: { operation: 'numbering', settings: { kind: id.split('.')[0] } },
       service: headingRule ? 'src/modules/heading-rules.ts' : 'src/modules/object-rules.ts', validator: 'src/core/object-rule-contract.ts', workflow: id }),
     permissions: binding?.permissions ?? (permission ?? null),

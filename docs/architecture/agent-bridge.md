@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.13.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.14.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -73,6 +73,28 @@ change_settings 的 operation=numbering 使用下列 settings。scope 必填，�
 ```
 
 工作流 heading.rules 使用上述 patch；heading.automatic 只接受 scope 和 enabled，heading.visibility 只接受 scope 和 headingNumberingVisible，均为 schemaVersion 1。交接使此前排队的自动维护任务失效，配置回执不表示源码已变更。
+
+### 标题格式库
+
+get_settings 增加 formatOffset=0 返回预设、全局与当前引用、按序的自定义格式及 nextOffset（每页 12 项）。续页传 configVersion；按槽查看时传 formatOffset=0、同一 configVersion、formatId 和 slot（1–6）。自定义 id 是不透明句柄；只返回引用数、可展示的名称和预览，不输出稿件键、原始格式 ID、描述或其他稿件内容。旧值中不可展示的文本返回 null。
+
+change_settings 使用 operation=format；settings 只含 action 和表列字段。需要 configWrite、最新 configVersion、ownerEpoch 与文档引用。创建和更新会返回 format.id 与 version。每次修改后重读版本；冲突会使交接失效。撤销使用 operation=undo。
+
+|action|字段与效果|
+|---|---|
+|create|name（唯一，1–30 字符），base 为 blank、current、预设 id 或自定义 id。复制产生独立格式|
+|rename、move|id 和 name，或 id 和从 0 开始的 index|
+|edit|id、slot 和 patch。修改库内定义，已绑定稿件实时解析最新版本|
+|apply|scope 为 global 或 document，id 为预设或自定义格式。保留起始层级、开关及独立排版|
+|inherit|scope=document，取消当前稿件独立编号规则并保留布局、段落和手工例外|
+|visibility、restorePresets|前者传 preset 和布尔值 hidden，后者无其他字段|
+|delete、reset|前者传 id，后者传 expectedCount，需额外 formatDelete（config.delete-format）；仍被本库或稿件引用时拒绝，须先显式切换引用|
+
+样式槽按编号层次计，从 H2 开始编号时，第一槽对应 H2。patch 支持 enabled、startAt（1–999）、restartAfterLevel（较小的槽号或 null）、numberTitleSpacing（none 或 space）、position 与 segments。position 四项齐全：numberAlignment 为 left/center/right，numberBoxWidthEm 为 0–12，numberTextGapEm 为 0–6，两者步长 0.1，alignWrappedLines 为布尔值。segments 按数组顺序重排，最多 24 个片段；文字、前后缀上限 32 字符，不能含路径分隔符、控制符、尖括号或冒号。只引用当前和上级，每级至多一次，必须含本级。示例为第二槽的 patch：
+
+```json
+{"segments":[{"level":1,"tokenStyle":"arabic","prefix":"","suffix":""},{"text":"—"},{"level":2,"tokenStyle":"roman-upper","prefix":"第","suffix":"节"}]}
+```
 
 ### 题注和公式编号
 

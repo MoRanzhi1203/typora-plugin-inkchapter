@@ -22,9 +22,11 @@ export function headingPatch(value: unknown): value is HeadingPatch {
     (!('preset' in value) || headingPresets.some(p => p === value.preset))
 }
 export type RestoreRule = (check: () => void) => void
+export interface RulePlan { changed: boolean; receipt?: object; write(check: () => void): RestoreRule }
 export interface RulePort {
   inspect(): object
-  plan(input: unknown): { changed: boolean; write(check: () => void): RestoreRule }
+  plan(input: unknown): RulePlan
+  formats?: { page(offset: number, formatId?: string, slot?: number): object; plan(input: unknown): RulePlan }
 }
 // Portable workflows deliberately omit free text, even for legacy templates.
 export function portableRule(input: unknown) {

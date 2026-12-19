@@ -1,3 +1,5 @@
+import { headingFormats } from './heading-formats'
+import type { InkChapterSettings } from '../settings/settings-model'
 import { CapabilityError } from '../core/capability-registry'
 import { record } from '../core/contract-schema'
 import { headingPatch, type RulePort } from '../core/object-rule-contract'
@@ -34,15 +36,16 @@ export function headingRules(store: Store, key: () => string | null, refresh: ()
     return id && !Object.hasOwn(Object.prototype,id) && id !== 'prototype' ? id : null
   }
   const read = () => store.get('headingNumberingScopes')
-  const publish = (value: Scopes | undefined, id: string | null, check: () => void) => {
-    store.commitNumbering('headingNumberingScopes',value,() => {
+  const publish = <K extends 'headingNumberingScopes' | 'formatLibrary'>(section: K, value: InkChapterSettings[K], id: string | null, check: () => void) => {
+    store.commitNumbering(section,value,() => {
       check()
       if (current() !== id) throw Error('CONFIG_CONFLICT')
     })
-    if (JSON.stringify(read()) !== JSON.stringify(value)) throw Error('CONFIG_UNCONFIRMED')
+    if (JSON.stringify(store.get(section)) !== JSON.stringify(value)) throw Error('CONFIG_UNCONFIRMED')
     try { refresh() } catch { throw Error('CONFIG_UNCONFIRMED') }
   }
   return {
+    formats: headingFormats(store,current,() => load(read()) ?? unavailable(),publish),
     inspect() {
       const scope = load(read()), id = current()
       if (!scope) return { kind: 'heading', available: false }
@@ -70,8 +73,8 @@ export function headingRules(store: Store, key: () => string | null, refresh: ()
         target._overrides = base._overrides
       }
       return { changed, write(check) {
-        publish(next,id,check)
-        return validate => publish(before,id,validate)
+        publish('headingNumberingScopes',next,id,check)
+        return validate => publish('headingNumberingScopes',before,id,validate)
       } }
     },
   }

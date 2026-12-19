@@ -21,7 +21,7 @@ import type {
   BuiltInPresetId,
   NumberingFormatSource,
 } from './heading-types'
-import { BUILT_IN_PRESET_IDS, DEFAULT_HEADING_LEVEL_POSITION } from './heading-types'
+import { BUILT_IN_PRESET_IDS, DEFAULT_HEADING_LEVEL_POSITION, HEADING_LEVELS, generateStableId, type ContextualFormatSegment } from './heading-types'
 
 // ── ID generation ───────────────────────────────────────
 
@@ -73,6 +73,37 @@ function deepCloneLevelStyle(s: HeadingLevelStyle): HeadingLevelStyle {
     numberTitleSpacing: s.numberTitleSpacing ?? 'space',
     position: s.position ? { ...s.position } : { ...DEFAULT_HEADING_LEVEL_POSITION },
   }
+}
+
+export function blankFormatLevels() {
+  // Start with simple current-level-only formats
+  const levels = {} as Record<HeadingLevel, HeadingLevelStyle>
+  for (const lv of HEADING_LEVELS) {
+    const soloSeg: ContextualFormatSegment = {
+      id: generateStableId(),
+      type: 'level-reference',
+      level: lv,
+      appearance: { tokenStyle: 'arabic', prefix: '', suffix: '' },
+    }
+    levels[lv] = {
+      enabled: true,
+      tokenStyle: 'arabic',
+      includeParents: false,
+      prefix: '',
+      suffix: '',
+      separator: '.',
+      startAt: 1,
+      restartAfterLevel: lv === 1 ? null : (lv - 1) as HeadingLevel,
+      formatVariants: { withLevelOne: [], withoutLevelOne: [] },
+      levelTemplate: { tokenStyle: 'arabic', prefix: '', suffix: '' },
+      multilevelFormatVariants: { withLevelOne: [], withoutLevelOne: [] },
+      contextualFormatVariants: {
+        withLevelOne: [{ ...soloSeg, id: generateStableId() }],
+        withoutLevelOne: lv === 1 ? [] : [{ ...soloSeg, id: generateStableId() }],
+      },
+    }
+  }
+  return levels
 }
 
 // ── Format CRUD ─────────────────────────────────────────

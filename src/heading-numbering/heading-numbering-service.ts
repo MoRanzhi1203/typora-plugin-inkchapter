@@ -264,6 +264,7 @@ import {
   deepCloneSettings,
   resolveEffectiveSettings,
   saveHeadingSettings,
+  inheritHeadingFormat,
   removeDocumentOverride,
   hasDocumentOverride,
   getDefaultHeadingNumberingSettings,
@@ -2211,7 +2212,7 @@ export class HeadingNumberingService {
 
   /** Remove document override and restore inherit global. */
   restoreInheritGlobal(documentKey: string): void {
-    const newStore = removeDocumentOverride(this.scopeStore, documentKey)
+    const newStore = inheritHeadingFormat(this.scopeStore, documentKey)
     this.persistScopeStore(newStore)
     this.settingsRevision++
 
@@ -4217,7 +4218,8 @@ export class HeadingNumberingService {
       // publish a hypothetical engine label, even during a pending transaction.
       this.lastSnapshot = this.adapter.createHeadingSnapshot(headings)
       this.adapter.clearSourceNumberMasks()
-      this.adapter.clearNumbering()
+      // Keep the format layout applied to this same frame; only synthetic labels are obsolete.
+      this.adapter.clearNumbering('labels',headingEls)
       this.outlineController.syncAfterRefresh(key ?? '', headings, headings.map(() => ''))
       this.publishEffectiveHeadingLabels(headingBindings.map(({ element }) => ({ element, label: '' })))
       if ((reason === 'initial-load' || reason === 'file-open') && isRuntimeAuditConsoleRequested()) {
