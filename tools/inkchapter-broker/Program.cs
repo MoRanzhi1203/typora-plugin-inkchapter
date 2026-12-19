@@ -142,6 +142,12 @@ internal static class Program
                 await Publish("INPUT " + fields[2] + " " + InputState.Check(pid));
                 continue;
             }
+            if (line.StartsWith("RELEASE ", StringComparison.Ordinal))
+            {
+                if (!Regex.IsMatch(line, @"\ARELEASE [a-f0-9]{32}\z")) return;
+                Release(line[8..]);
+                continue;
+            }
             if (line.StartsWith("RESERVE ", StringComparison.Ordinal))
             {
                 var fields = line.Split(' ');

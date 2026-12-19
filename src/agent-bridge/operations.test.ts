@@ -36,8 +36,11 @@ function client(scope: 'save' | 'operate' | 'propose' | 'inspect' | 'read' = 'pr
       } } }
   if (modules) { Object.assign(port,modules); port.writer!.clean = () => disk === 'base' }
   let response: any
+  const unlock = vi.fn(), reserve = vi.fn((_id: string, _keys: [string,string], reply: (ok: boolean) => void) => {
+    if (delayed) done = reply; else reply(true)
+  })
   const sessions = new Sessions(port, { send(_, m) { response = m }, close() {}, update() {},
-    reserve(_, _keys, reply) { if (delayed) done = reply; else reply(true) } }, window, () => now)
+    reserve, release: unlock }, window, () => now)
   const send = (data: object, clear = true) => {
     response = null
     sessions.receive(id, { requestId: opaque(), protocol, ...(seq ? { seq } : {}), ...data }, clear)
@@ -58,7 +61,7 @@ function client(scope: 'save' | 'operate' | 'propose' | 'inspect' | 'read' = 'pr
   }
   const review = () => sessions.list()[0]?.review!
   const approve = (revision = review().revision, accept = true) => sessions.approve(id, revision, accept)
-  return { id, sessions, live, port, ref, call, propose, request, review, approve, write,
+  return { id, sessions, live, port, ref, call, propose, request, review, approve, write, reserve, unlock,
     expire() { now += 120000 }, conflict() { disk = 'external' }, corrupt() { error = true },
     delay() { delayed = true }, release() { done(true) } }
 }
@@ -262,6 +265,51 @@ describe('delegated operation sessions', () => {
     finish(false)
     await Promise.resolve()
     expect(c.call('get_edit_state').data.ownerEpoch).toBe(current)
+  })
+  it('reserves only at handoff and retains dirty files until an independent clean readback', async () => {
+    const c = client('operate')
+    let clean = false
+    c.port.writer!.clean = () => clean
+    plan(c)
+    expect(c.reserve).not.toHaveBeenCalled()
+    expect(await c.sessions.handoff(c.id)).toBe(true)
+    c.sessions.reclaim()
+    expect(c.unlock).not.toHaveBeenCalled()
+    c.sessions.tick()
+    expect(c.unlock).not.toHaveBeenCalled()
+    clean = true
+    c.sessions.tick()
+    c.sessions.tick()
+    expect(c.unlock).toHaveBeenCalledExactlyOnceWith(c.id)
+    expect(c.call('get_active_document').data.id).toBe(c.ref.docId)
+  })
+  it('releases a delayed acquisition after local cancellation without granting control', async () => {
+    const c = client('operate')
+    c.port.writer!.clean = () => true
+    c.delay()
+    const pending = c.sessions.handoff(c.id)
+    c.sessions.reclaim()
+    c.release()
+    expect(await pending).toBe(false)
+    expect(c.unlock).toHaveBeenCalledExactlyOnceWith(c.id)
+    expect(c.sessions.editing.busy).toBe(false)
+  })
+  it.each(['DISK_VERIFIED','OUTCOME_UNKNOWN'] as const)('does not release a save in flight until %s', async status => {
+    const c = client('save')
+    let settle!: (v: { status: typeof status }) => void
+    c.port.writer!.clean = () => true
+    c.port.writer!.save = () => new Promise(resolve => { settle = resolve })
+    await c.sessions.handoff(c.id)
+    const args = { ...c.ref, clientId: opaque(), ownerEpoch: c.call('get_edit_state').data.ownerEpoch }
+    expect(c.call('save_document',args).data.status).toBe('SAVE_PENDING')
+    c.sessions.reclaim()
+    c.sessions.tick()
+    expect(c.unlock).not.toHaveBeenCalled()
+    settle({ status })
+    await Promise.resolve()
+    c.sessions.tick()
+    expect(c.unlock).toHaveBeenCalledTimes(status === 'DISK_VERIFIED' ? 1 : 0)
+    expect(await c.sessions.handoff(c.id)).toBe(status === 'DISK_VERIFIED')
   })
   it('requires separate save scope and binds one native dispatch to each intent', async () => {
     for (const scope of ['operate','save'] as const) {

@@ -113,6 +113,7 @@ export class Bridge {
               this.forget(id)
               this.write(id + ' -')
             },
+            release: id => this.write('RELEASE ' + id),
             reserve: (id, keys, reply) => {
               const request = opaque()
               this.reservations.set(request, { id, reply })

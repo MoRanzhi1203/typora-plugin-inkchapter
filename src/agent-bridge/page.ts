@@ -40,6 +40,7 @@ class AgentPage extends SettingTab {
     const sessions = this.bridge.sessions
     if (sessions?.editing.busy) sessions.editing.release(true)
   }
+  private preferredSession?: string
   private ownershipBar?: HTMLDivElement
   private async giveControl(id: string) {
     const sessions = this.bridge.sessions
@@ -51,18 +52,20 @@ class AgentPage extends SettingTab {
     for (const event of events) window.addEventListener(event,cancel,true)
     try {
       if (!await sessions.handoff(id) && this.bridge.sessions === sessions) {
-        this.port.feedback?.('未交接。请确认输入已结束、当前文档可编辑且没有其他操作。',true)
+        this.port.feedback?.('未交接。请确认输入已结束、当前文档可编辑，且其他窗口或连接未占用本稿。',true)
       }
     } finally { for (const event of events) window.removeEventListener(event,cancel,true) }
   }
   private renderOwnership() {
     const sessions = this.bridge.sessions
-    const peer = sessions?.list().find(p => p.connected && p.continuous && (!sessions.editing.holder || p.session === sessions.editing.holder))
+    const choices = sessions?.list().filter(p => p.connected && p.continuous) ?? []
+    const holder = sessions?.editing.holder
+    const peer = choices.find(p => p.session === (holder ?? this.preferredSession)) ?? (!holder ? choices[0] : undefined)
     const state = sessions?.editing.phase
     const recovery = state === 'RECOVERY_REQUIRED'
     const held = sessions?.editing.busy || recovery
     if (!sessions || !peer && !recovery) { this.ownershipBar?.remove(); this.ownershipBar = undefined; return }
-    const key = [peer?.session,state].join(':')
+    const key = [...choices.map(p => p.session),peer?.session,state].join(':')
     if (this.ownershipBar?.dataset.state === key) return
     this.ownershipBar?.remove()
     const bar = this.ownershipBar = document.createElement('div')
@@ -71,6 +74,20 @@ class AgentPage extends SettingTab {
     const status = recovery ? '编辑锁需要恢复' : state === 'AGENT_OWNED' ? '正在连续编辑' :
       state === 'RETURN_REQUESTED' ? '正在收回' : held ? '正在核验，尚未交接' : '你持有编辑权'
     text(bar,'strong',status)
+    if (!held && choices.length > 1) {
+      const select = element(bar,'select')
+      select.setAttribute('aria-label','选择要交接的连接')
+      for (const item of choices) {
+        const entry = element(select,'option',item.client.name + ' · ' + item.session.slice(0,8))
+        entry.value = item.session
+        entry.selected = item.session === peer?.session
+      }
+      select.onchange = event => {
+        if (!event.isTrusted || sessions.editing.busy || this.bridge.sessions !== sessions) return
+        this.preferredSession = select.value
+        this.renderOwnership()
+      }
+    }
     if (peer) text(bar,'small',peer.client.name + ' · ' + peer.session.slice(0,8) + ' · ' + peer.document + (peer.canSave ? ' · 可保存' : ' · 不保存正文') +
       (peer.permissions?.includes('moduleManage') ? ' · 可启停本库模块' : '') +
       (peer.permissions?.includes('viewControl') ? ' · 可控制视图' : '') +
@@ -339,6 +356,10 @@ class AgentPage extends SettingTab {
       if (!peer.connected) { text(row,'p',peer.pending ? phases.WAITING_AUTH : '已握手，尚未授权'); continue }
       const access = peer.canSave ? '本稿正文与原位保存，须主动交接' : peer.continuous ? '本稿正文连续操作，须主动交接' : peer.inboxOnly ? '仅接收任务' : peer.propose ? '正文及检查、逐次提案' : peer.inspect ? '正文及检查' : '正文'
       text(row,'p','已连接 · ' + peer.document + ' · ' + [access,...(peer.permissions ?? []).filter(p => !peer.inboxOnly || p !== 'dispatch').map(p => permissions[p])].join('、'))
+      if (peer.saveUnknown) text(row,'p','保存结果未确认。核对磁盘与编辑器后断开并重新配对。')
+      const held = sessions.editing.holder === peer.session
+      text(row,'small','授权至 ' + new Date(peer.expires).toLocaleTimeString() + ' · ' +
+        (held ? '当前交接对象' : peer.held ? '文档占用待释放' : '未持有编辑权'))
       if (peer.assignment) {
         text(row,'p',purposes[peer.assignment.purpose] + ' · ' + phases[peer.assignment.status])
         const assignmentId = peer.assignment.id

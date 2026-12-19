@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.7.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.8.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -120,7 +120,7 @@ apply_modules 在交接期间复查输入法、独占权、源与磁盘一致性
 
 ## 导出、图片与分享权限矩阵
 
-下表沿用同一前缀。除正文权限外，含 dispatch 在内的八项附加权限均默认关闭。操作参数“意图”指文档引用加本连接唯一的 32 位小写十六进制 clientId。客户端发现 25 项工具（保留原 23 个名称和参数）；实际可用范围看配对后的 get_capabilities。组合包按需装配 word、pdf、png、web-render、library 和 image-edit；GitHub 需完整包、已初始化的图床配置和可用的本机认证服务。
+下表沿用同一前缀。除正文权限外，含 dispatch 在内的附加权限均默认关闭。操作参数“意图”指文档引用加本连接唯一的 32 位小写十六进制 clientId。客户端发现 33 项工具；实际可用范围看配对后的 get_capabilities。组合包按需装配 word、pdf、png、web-render、library 和 image-edit；GitHub 需完整包、已初始化的图床配置和可用的本机认证服务。
 
 |工具|参数|附加权限及返回|
 |---|---|---|
@@ -143,7 +143,9 @@ apply_modules 在交接期间复查输入法、独占权、源与磁盘一致性
 
 ## 精确提案与本地审批
 
-正文修改工具要求单独的「允许提案」配对。Broker 仅接受宿主标准流上的占用请求，对规范路径摘要和物理文件标识摘要各持有一个 Windows 会话内命名对象，连接结束时释放。明确授权的唯一连接可提交待审候选；同文件另一窗口仍可只读。外部程序不受此占用机制约束。
+同一文稿可有多个单独授权的阅读和提案连接。Broker 仅接受宿主标准流上的 RESERVE 和 RELEASE 请求，对规范路径摘要和物理文件标识摘要各持有一个 Windows 会话内命名对象。在交接核验或本机批准执行时取得占用；配对、只读、规划不占用。交接条允许本人选择已授权的连接，不自动移交。
+
+收回或操作结束后，只有文稿与磁盘一致、保存和资源任务均已结束且没有恢复中的编辑锁时才释放。脏稿等待核实，保存结果未知时保持占用并拒绝再次交接，须核对后重新配对。客户端断线或 Broker 退出会释放进程持有的对象，不能替代对其他窗口脏稿的核查。外部程序不受此占用机制约束。构建连接程序后在 Windows 运行 `pnpm run verify:broker`，检查不同进程的路径、物理文件冲突、独立目标和释放。
 
 [补丁校验](../../src/agent-bridge/patches.ts)使用 UTF-16 半开区间。changes 为 1–24 个按位置严格递增、不重叠的 {start,end,before,after}，两段文字各不超过 2400 单元，summary 至多 160 单元，并须符合整个 IPC 帧预算。拒绝拆开代理对或 CRLF、错原文、空操作、整稿替换及受保护区域。正文在原稿与候选两侧都检查，提案文档上限 512 Ki UTF-16 单元。诊断另走[原生修复规划器](../../src/document-utilities/agent-fix-plan.ts)，按计划分组；省略 mode 和 diagnostics 沿用空行、末尾换行、空列表项及标题冗余加粗规则。mode=allSafe 使用检查面板同一个 V2 自动规划器及冲突排序；code 可过滤同类。skippedDiagnostics 计入该范围内规划被拒或重叠的项，不代表提交后的复查结果。候选超过 24 项、补丁超过 24 个或补丁 JSON 超过 12000 字节返回 LIMIT_EXCEEDED，不截取前缀。
 
@@ -160,7 +162,7 @@ apply_modules 在交接期间复查输入法、独占权、源与磁盘一致性
 - HOST_OFFLINE / PROTOCOL_UNSUPPORTED：核实窗口和程序版本。
 - AUTH_REQUIRED / PERMISSION_DENIED / DOC_NOT_AUTHORIZED / DOCUMENT_UNBOUND：无授权或绑定证据不足，停止读取。
 - CAPABILITY_UNAVAILABLE / STALE_SOURCE / STALE_DIAGNOSTICS：服务缺失或版本不符。刷新引用后从头读。
-- HOST_AMBIGUOUS / SOURCE_DISK_CONFLICT：已有提案连接或外部版本不明，请在本机核对。
+- HOST_AMBIGUOUS / SOURCE_DISK_CONFLICT：已有文档占用或外部版本不明，请在本机核对。
 - DOCUMENT_LOCKED / IME_ACTIVE / PROTECTED_SOURCE：锁定、组合输入或不可编辑区域，未授权写入。
 - APPROVAL_REQUIRED / APPROVAL_DENIED / APPROVAL_EXPIRED：缺少本次有效审批。READBACK_FAILED 表示写入可能已发生，禁止自动补写、覆盖或重试。
 - TARGET_UNSAFE / RESOURCE_CHANGED / ACCESS_UNVERIFIED：路径、资源或授权已变化或无法核实。TASK_BUSY / TASK_FAILED：已有活动任务或执行失败，请先查已有回执。

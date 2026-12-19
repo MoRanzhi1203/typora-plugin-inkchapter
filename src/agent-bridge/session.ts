@@ -19,6 +19,7 @@ export interface Transport {
   send(id: string, body: object): void
   close(id: string): void
   update(): void
+  release?(id: string): void
   reserve?(id: string, keys: [string, string], result: (ok: boolean) => void): void
 }
 import type { SaveReceipt } from './save'
@@ -32,17 +33,31 @@ interface Peer {
   label: string; session: string; started: number; expires: number; challenge?: string
   pending?: { lease: SourceLease; requestId: string; inbox: boolean }
   authority?: LocalGrant; reserving?: boolean; operations?: Operations; tasks?: ResourceTasks
+  held?: boolean; saveUnknown?: boolean
   token?: string; grant?: DocumentGrant; next: number; requests: Set<string>
 }
 const key = (s: unknown): s is string => typeof s === 'string' && idPattern.test(s)
 export class Sessions {
   private peers = new Map<string, Peer>()
   readonly editing = new EditOwnership(() => this.io.update(), session => {
-    for (const peer of this.peers.values()) if (peer.session === session) {
+    for (const [id, peer] of this.peers) if (peer.session === session) {
       peer.modulePlan = undefined
       peer.operations?.cancelPending()
+      this.releaseClean(id,peer)
     }
   })
+  // A disconnected peer is handled by the broker. For a live peer, only release a
+  // clean, verified file. A dirty buffer or unsettled native save still needs exclusion.
+  private releaseClean(id: string, peer: Peer) {
+    if (this.editing.phase === 'RECOVERY_REQUIRED' || !peer.held || !this.io.release || this.peers.get(id) !== peer || this.editing.holder === peer.session ||
+        this.saving || peer.saveUnknown || peer.reserving || peer.tasks?.busy || !peer.grant) return
+    try {
+      if (!this.source.writer?.clean?.(peer.grant.current())) return
+      this.io.release(id)
+      peer.held = false
+      this.io.update()
+    } catch { /* Unknown identity or disk state: keep the reservation. */ }
+  }
   private subject(p: Peer) { return { session: p.session, host: this.host, docId: p.grant!.docId } }
   private target(p: Peer): EditTarget {
     if (!p.grant?.continuous || !p.authority?.permits(this.subject(p),'document.write',this.now()) ||
@@ -55,17 +70,22 @@ export class Sessions {
   async handoff(id: string) {
     const peer = this.peers.get(id), source = this.source
     if (!peer?.grant?.continuous || !source.lockEditor || !source.inputClear || !this.io.reserve || !source.writer ||
-        this.editing.busy || this.saving || peer.reserving || peer.tasks?.busy || peer.inbox?.receipt || peer.operations?.reviewing) return false
+        this.editing.busy || this.saving || peer.saveUnknown || peer.reserving || peer.tasks?.busy || peer.inbox?.receipt || peer.operations?.reviewing) return false
     let ticket: string | undefined
     try {
       if ([...this.peers.values()].some(p => p.tasks?.busy || p.operations?.reviewing)) return false
       const target = this.target(peer)
       ticket = this.editing.request(target)
       if (!this.editing.validating(ticket)) return false
+      peer.reserving = true
       const reserved = await new Promise<boolean>(resolve => {
-        const timeout = setTimeout(() => resolve(false), 2500)
-        this.io.reserve!(id, [...target.identity], ok => { clearTimeout(timeout); resolve(ok) })
+        const timeout = setTimeout(() => { this.drop(id,'TIMEOUT'); resolve(false) }, 2500)
+        try {
+          this.io.reserve!(id, [...target.identity], ok => { clearTimeout(timeout); resolve(ok) })
+        } catch { clearTimeout(timeout); resolve(false) }
       })
+      if (reserved) peer.held = true
+      else this.record(peer,'handoff','HOST_AMBIGUOUS')
       if (!reserved || !this.editing.pending(ticket) || !await source.inputClear() || !this.editing.pending(ticket) ||
           this.peers.get(id) !== peer || peer.operations?.reviewing || peer.tasks?.busy || peer.inbox?.receipt) return false
       const now = this.target(peer)
@@ -74,7 +94,13 @@ export class Sessions {
       this.record(peer,'handoff',accepted ? 'OK' : 'EDIT_OWNERSHIP_REQUIRED')
       return accepted
     } catch { return false }
-    finally { if (ticket && this.editing.pending(ticket)) this.editing.release(true) }
+    finally {
+      if (ticket) {
+        peer.reserving = false
+        if (this.editing.pending(ticket)) this.editing.release(true)
+        this.releaseClean(id,peer)
+      }
+    }
   }
   reclaim() {
     const session = this.editing.holder
@@ -219,7 +245,9 @@ export class Sessions {
       peer.saves.set(clientId,receipt)
       const settle = (value: SaveReceipt) => {
         Object.assign(receipt,value)
+        if (value.status !== 'DISK_VERIFIED') peer.saveUnknown = true
         if (this.saving === receipt) this.saving = undefined
+        for (const [id, active] of this.peers) if (peer === active) this.releaseClean(id,peer)
         if (this.editing.holder === peer.session && value.status !== 'DISK_VERIFIED') this.editing.release(true)
         this.record(peer,'save',value.status === 'DISK_VERIFIED' ? 'OK' : 'DISK_UNCONFIRMED')
         this.io.update()
@@ -270,7 +298,7 @@ export class Sessions {
   constructor(private source: SourcePort, private io: Transport, private host: string, private now = Date.now) {}
   list() {
     return [...this.peers].map(([id, p]) => ({ id, label: p.label, client: p.client, inboxRequested: p.pending?.inbox, inboxOnly: p.grant?.inboxOnly,
-      session: p.session, canSave: p.grant?.canSave, continuous: p.grant?.continuous, listening: !!p.inbox?.waiting, assignment: p.inbox?.receipt, started: p.started, inspect: p.grant?.inspect, propose: p.grant?.propose, review: p.operations?.review(),
+      session: p.session, expires: p.expires, held: !!p.held, saveUnknown: !!p.saveUnknown, canSave: p.grant?.canSave, continuous: p.grant?.continuous, listening: !!p.inbox?.waiting, assignment: p.inbox?.receipt, started: p.started, inspect: p.grant?.inspect, propose: p.grant?.propose, review: p.operations?.review(),
       permissions: p.grant?.permissions, task: p.tasks?.review(),
       document: p.pending ? display(p.pending.lease) : p.grant ? p.grant.name : '', pending: !!p.pending && !p.reserving, connected: !!p.grant }))
   }
@@ -310,6 +338,7 @@ export class Sessions {
           if (!p.inbox?.waiting) this.previews.delete(id)
           p.operations?.tick()
           p.tasks?.tick()
+          this.releaseClean(id,p)
         } catch { this.drop(id, 'DOC_NOT_AUTHORIZED') }
       }
     }
@@ -319,7 +348,7 @@ export class Sessions {
     if (!peer?.tasks || peer.reserving) return
     const decide = () => { void peer.tasks?.decide(revision, option, index) }
     if (option !== 'accept') return decide()
-    if (!this.io.reserve || !peer.grant || !this.source.writer || peer.tasks.review()?.revision !== revision) return
+    if (this.editing.busy || this.saving || peer.saveUnknown || !this.io.reserve || !peer.grant || !this.source.writer || peer.tasks.review()?.revision !== revision) return
     try {
       const keys = this.source.writer.identity(peer.grant.current())
       peer.reserving = true
@@ -327,8 +356,10 @@ export class Sessions {
         peer.reserving = false
         if (this.peers.get(id) !== peer || peer.expires <= this.now()) return
         try { peer.inbox?.tick() } catch { return this.drop(id, 'DOC_NOT_AUTHORIZED') }
-        if (!ok) return this.drop(id, 'HOST_AMBIGUOUS')
-        decide()
+        if (!ok) return this.source.feedback?.('其他窗口或连接正在编辑，暂不能执行此任务。',true)
+        peer.held = true
+        if (this.editing.busy || this.saving) return this.releaseClean(id,peer)
+        void peer.tasks!.decide(revision,option,index).finally(() => this.releaseClean(id,peer))
       })
     } catch { this.drop(id, 'DOC_NOT_AUTHORIZED') }
   }
@@ -340,7 +371,7 @@ export class Sessions {
     if (!peer) return
     const alive = () => this.peers.get(id) === peer && peer.expires > this.now()
     if (!accept) return peer.operations?.decide(revision, false, alive)
-    if (!this.io.reserve || !peer.grant || !this.source.writer || peer.reserving) return
+    if (this.editing.busy || this.saving || peer.saveUnknown || !this.io.reserve || !peer.grant || !this.source.writer || peer.reserving) return
     const review = peer.operations?.review()
     if (!review || review.revision !== revision) return
     try {
@@ -350,8 +381,10 @@ export class Sessions {
         peer.reserving = false
         if (!alive()) return
         try { peer.inbox?.tick() } catch { return this.drop(id, 'DOC_NOT_AUTHORIZED') }
-        if (!ok) return this.drop(id, 'HOST_AMBIGUOUS')
-        peer.operations?.decide(revision, true, alive)
+        if (!ok) return this.source.feedback?.('其他窗口或连接正在编辑，暂不能应用此预案。',true)
+        peer.held = true
+        try { if (!this.editing.busy && !this.saving) peer.operations?.decide(revision, true, alive) }
+        finally { this.releaseClean(id,peer) }
       })
     } catch { this.drop(id, 'DOC_NOT_AUTHORIZED') }
   }
@@ -359,16 +392,10 @@ export class Sessions {
     const peer = this.peers.get(id)
     if (!peer?.pending || peer.reserving) return
     if (choice === 'inbox') return this.complete(id, choice, 'PERMISSION_DENIED', ['dispatch'])
-    if (choice === 'deny' || (choice !== 'operate' && choice !== 'save' && choice !== 'propose' && permissions.every(p => p === 'dispatch' || p === 'moduleInspect' || p === 'configRead'))) return this.complete(id, choice, 'PERMISSION_DENIED', permissions)
-    if (!this.io.reserve || !this.source.writer) return this.complete(id, 'deny')
-    try {
-      const keys = this.source.writer.identity(peer.pending.lease)
-      peer.reserving = true
-      this.io.reserve(id, keys, ok => {
-        if (this.peers.get(id) === peer) this.complete(id, ok ? choice : 'deny', 'HOST_AMBIGUOUS', permissions)
-      })
-      this.io.update()
-    } catch (error) { this.complete(id, 'deny', error instanceof Refusal ? error.code : 'DOCUMENT_UNBOUND') }
+    const writable = ['operate','save','propose'].includes(choice) || permissions.some(usesResources)
+    if (writable && (!this.io.reserve || !this.source.writer)) return this.complete(id, 'deny')
+    // Authentication grants the right to plan. Reserve only at a local handoff or approval.
+    this.complete(id,choice,'PERMISSION_DENIED',permissions)
   }
   private complete(id: string, choice: 'deny' | 'read' | 'inspect' | 'propose' | 'operate' | 'save' | 'inbox', denied: Code = 'PERMISSION_DENIED', permissions: Permission[] = []) {
     const p = this.peers.get(id)
