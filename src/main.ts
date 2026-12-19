@@ -30,6 +30,8 @@ import { CapabilityRegistry } from './core/capability-registry'
 import * as bundledCatalog from './modules/catalog.json'
 import { bindBuiltins, type ModuleSpec } from './core/module-runtime'
 import { selectionAction } from './modules/document-selection'
+import { captionActions, headingActions, objectConflict } from './modules/numbering-actions'
+import { formulaAction } from './modules/formula-action'
 import { foldActions, foldCommand } from './modules/code-fold-actions'
 import { addAgentPage } from './agent-bridge/page'
 import { assetServices } from './agent-bridge/assets'
@@ -4461,6 +4463,11 @@ export default class extends Plugin<InkChapterSettings> {
     this.register(bindBuiltins(this.actions,catalog,host,{
       'source-safety': [selectionAction(() => this.source.lease())],
       'code-fold': foldActions(() => this.documentUtilities?.host),
+      headings: headingActions(() => this.numberingPersistence),
+      'figure-caption': captionActions('figure',() => this.objectNumberingPersistence),
+      'table-caption': captionActions('table',() => this.objectNumberingPersistence),
+      'code-caption': captionActions('code',() => this.objectNumberingPersistence),
+      formula: [formulaAction(() => this.source.lease().markdown, () => this.captionService?.formulaDocxExportPlans())],
     }, () => addAgentPage(settingsHome, this.source, this.app.commands, {
       actions: this.actions,
       services: assetServices({
@@ -5139,7 +5146,7 @@ export default class extends Plugin<InkChapterSettings> {
         if (!service) { this.tasks.error('墨章：对象编号持久化服务未初始化'); return }
         const plan = service.checkConflicts()
         if (!plan) { this.tasks.error('墨章：无法读取当前文档'); return }
-        const issues = plan.objects.filter(o => o.chapterMismatch || o.duplicateCaptionLines.length > 0)
+        const issues = plan.objects.filter(objectConflict)
         console.table(issues.map(o => ({
           kind: o.kind,
           line: `L${o.captionLine ?? o.startLine}`,

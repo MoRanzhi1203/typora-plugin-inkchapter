@@ -85,10 +85,6 @@ export function capabilities(paired: boolean, inspect = false, check = false, pr
     else if (name === 'inkchapter_get_diagnostics' && !check) unavailable[name] = 'CAPABILITY_UNAVAILABLE'
     return !unavailable[name]
   })
-  if (paired) {
-    unavailable.inkchapter_get_numbering_state = 'CAPABILITY_UNAVAILABLE'
-
-  }
   const aliases = Object.fromEntries(available.map(tool => [routes[tool],tool]))
   return { protocol, paired, available, unavailable, aliases, ...(access && { access }) }
 }

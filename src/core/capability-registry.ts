@@ -20,7 +20,7 @@ export interface Contract {
 export type Descriptor = Contract & { readonly moduleId: string; readonly moduleVersion: string; readonly dependencies: readonly string[] }
 export type Access = (action: Descriptor) => boolean
 export type Input = Record<string, unknown>
-export type Failure = 'CAPABILITY_UNAVAILABLE' | 'INVALID_REQUEST' | 'PERMISSION_DENIED' | 'STALE_PLAN' | 'VERSION_INCOMPATIBLE' | 'READBACK_FAILED'
+export type Failure = 'LIMIT_EXCEEDED' | 'CAPABILITY_UNAVAILABLE' | 'INVALID_REQUEST' | 'PERMISSION_DENIED' | 'STALE_PLAN' | 'VERSION_INCOMPATIBLE' | 'READBACK_FAILED'
 export class CapabilityError extends Error {
   readonly code: Failure
   constructor(code: Failure) { super(code); this.code = code }

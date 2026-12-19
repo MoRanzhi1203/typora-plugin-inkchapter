@@ -6,6 +6,7 @@ import { editor } from 'typora'
 import { HeadingDomAdapter } from '../infrastructure/heading-dom-adapter'
 import type { TyporaUndoApi } from '../infrastructure/typora-adapter'
 import { OutlineLabelController } from '../heading-numbering/outline-label-controller'
+import { headingActions } from './numbering-actions'
 import { NumberingPersistenceService } from '../heading-numbering/numbering-persistence-service'
 import { isAdaptiveNumberingStyleExplicit } from '../heading-numbering/numbering-persistence-settings'
 import { resolveOverrides, sourceOverrides, hasExplicitDocumentHeadingFormat } from '../heading-numbering/heading-display-plan'
@@ -105,6 +106,7 @@ export const activate: PackageFeature = (host, scope) => {
   scope.own(() => persistence.dispose())
   persistence.start()
   persistence.bindEditor()
+  for (const action of headingActions(() => current() ? persistence : undefined)) scope.expose(action)
   scope.provide('heading.facts', () => current() ? persistence.getDiagnosticsFacts() : null)
   scope.own(source.bindHeadings({ persistence, reconcile: schedule }))
   scope.own(protectSourceHeadings(persistence, () => !session.composing && !session.disposed && !session.binding().mismatch && !!key()))

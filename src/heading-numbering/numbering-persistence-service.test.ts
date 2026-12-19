@@ -1,3 +1,4 @@
+import { headingActions } from '../modules/numbering-actions'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { PluginSettings } from '@typora-community-plugin/core'
 import type { InkChapterSettings } from '../settings/settings-model'
@@ -239,6 +240,21 @@ describe('R-new — ownership ledger repair', () => {
 })
 
 describe('R08 — number persistence runtime service', () => {
+  it('pages the same effective heading numbers as the UI and rejects mixed snapshots', () => {
+    const h = createHarness('# Title\n' + Array.from({ length: 103 },(_,i) => '## Section ' + i).join('\n'))
+    const [facts, conflicts] = headingActions(() => h.service)
+    const page = facts.execute({})
+    expect(page).toMatchObject({ more: true, total: 104, next: 100 })
+    expect(page.items).toMatchObject(h.service.planCurrent()!.headings.slice(0,100).map(row => ({
+      line: row.line, source: row.detected?.numberText ?? '', expected: row.expectedNumber, effective: row.effectiveNumber,
+    })))
+    expect(facts.execute({ offset: page.next, snapshot: page.snapshot }).items).toHaveLength(4)
+    expect(conflicts.execute({}).total).toBe(h.service.checkConflicts()!.issues.length)
+    h.setMarkdown('# Title\n## Different')
+    expect(() => facts.execute({ offset: page.next, snapshot: page.snapshot })).toThrow('STALE_PLAN')
+    expect(h.writes).toEqual([])
+    h.service.dispose()
+  })
   beforeEach(() => { vi.useFakeTimers() })
   afterEach(() => { vi.useRealTimers() })
 

@@ -80,7 +80,11 @@ const contractFile = path.join(out,'contracts.mjs')
 await build({ stdin: { contents: [
   "import { foldContracts } from './src/modules/code-fold-actions'",
   "import { selectionAction } from './src/modules/document-selection'",
-  "export const contracts = [...Object.values(foldContracts), selectionAction(() => { throw Error() }).contract]",
+  "import { headingActions, captionActions } from './src/modules/numbering-actions'",
+  "import { formulaAction } from './src/modules/formula-action'",
+  "const absent = () => undefined",
+  "const facts = [...headingActions(absent), ...['figure','table','code'].flatMap(kind => captionActions(kind,absent)), formulaAction(absent,absent)]",
+  "export const contracts = [...Object.values(foldContracts), selectionAction(absent).contract, ...facts.map(a => a.contract)]",
 ].join('\n'), resolveDir: process.cwd() }, bundle: true, platform: 'node', format: 'esm', outfile: contractFile })
 const { contracts } = await import(pathToFileURL(contractFile))
 const bindings = new Map(contracts.map(contract => [contract.id,contract]))
@@ -126,6 +130,9 @@ const actions = inventory.map(row => {
   const callable = !incomplete && (!!route || binding?.effect === 'read')
   const status = callable ? id === 'document.selection' ? 'UI_ADAPTER' : 'CALLABLE' : 'GAP'
   const tests = route?.tests ?? (id === 'document.selection' ? ['src/modules/document-selection.test.ts']
+    : id === 'formula.facts' ? ['src/modules/formula-action.test.ts']
+    : binding && id.startsWith('heading.') ? ['src/heading-numbering/numbering-persistence-service.test.ts']
+    : binding && (id.endsWith('.facts') || id === 'object.conflicts') ? ['src/heading-numbering/object-number-persistence-service.test.ts']
     : binding ? ['src/agent-bridge/session.test.ts','src/document-utilities/content-block-toolbar-controller.test.ts'] : [])
   for (const test of tests) ensure(fs.existsSync(test),'Missing test: ' + test)
   const doc = effect === 'buffer-write' || effect === 'save'

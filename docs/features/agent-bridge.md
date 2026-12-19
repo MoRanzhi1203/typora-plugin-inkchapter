@@ -38,6 +38,19 @@ enabled = true
 
 客户端先取当前文档的 id 和 version，再以 docId 和 version 调用 `inkchapter_list_actions`。找到可用的 `document.selection` 或 `code.fold.state`，按[动作契约](../architecture/agent-bridge.md)传入动作 ID、接口版本、目录代次和空对象 input。选区每页最多 4096 个 UTF-16 单元；more 为真时把 next 作为下次的 offset，并带回 selection。选区变化后须丢掉旧页。模块启停后重新查目录。
 
+## 查询标题、题注和公式
+
+选择「正文及检查」后，在动作目录中查找以下 ID。首次 input 用空对象。多页结果的 more 为真时，将 next 作为 offset，连同 snapshot 原样带回。编号样式改变也可能让快照过期，此时从第一页重新读取。
+
+|动作|所需模块|返回信息|
+|---|---|---|
+|heading.facts、heading.conflicts|标题编号|行号、层级、源码编号、结构预期值、策略生效值；冲突代码、严重程度与可选修复|
+|figure.facts、table.facts、code.facts|相应题注模块|对象顺序、起止行、题注行、已有名称和编号、持久化预期值。题注行 0 表示没有匹配项|
+|object.conflicts|代码题注中的持久化服务|按同一检查规则列出章节不匹配或重复题注|
+|formula.facts|独立公式编号|按顺序列出独立公式。aligned 为 false 表示没有完整且匹配的渲染计划；不可将空投影解释为公式未编号|
+
+行号从 1 起，同类对象序号从 0 起。查询不写入编号。源码中已有的数字、规划器计算的数字和屏幕上的渲染结果可能不同。
+
 ## 客户端与验证范围
 
 联通页的产品标签用于切换配置。工具列表、安装版本、打开设置页都不等于已连接。先核对当前窗口收到的配对请求和客户端自报名称，再看本地授权、会话短标识和实际可用工具。一个窗口只需要一套连接程序。

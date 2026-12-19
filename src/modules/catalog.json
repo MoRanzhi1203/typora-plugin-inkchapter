@@ -65,6 +65,7 @@
     ],
     "resources": [
       "src/modules/formula-entry.ts",
+      "src/modules/formula-action.ts",
       "src/heading-numbering/formula-presentation.scss",
       "src/heading-numbering/formula-numbering-adapter.ts"
     ]

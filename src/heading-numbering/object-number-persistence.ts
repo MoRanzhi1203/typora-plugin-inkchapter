@@ -121,7 +121,10 @@ export interface ParsedNumberedObjects {
 import { sourceBlocks } from '../infrastructure/markdown-source-blocks'
 import { editSourceLines } from '../infrastructure/source-patches'
 
-const TABLE_DELIMITER = /^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)+\|?\s*$/
+const TABLE_DELIMITER = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)+\|?\s*$/
+// A one-column table needs explicit boundaries; a bare underline is a Setext heading.
+const singleColumn = (header: string, delimiter: string) =>
+  /^ {0,3}\|(?:\\.|[^|\\])+\|[ \t]*$/.test(header) && /^ {0,3}\|[ \t]*:?-+:?[ \t]*\|[ \t]*$/.test(delimiter)
 
 interface InternalObject {
   kind: NumberedObjectKind
@@ -201,7 +204,7 @@ function detectObjects(markdown: string): { objects: InternalObject[]; headings:
     }
 
     // ── GFM table ──────────────────────────────────────
-    if (i + 1 < lines.length && raw.includes('|') && TABLE_DELIMITER.test(lines[i + 1])) {
+    if (i + 1 < lines.length && raw.includes('|') && (TABLE_DELIMITER.test(lines[i + 1]) || singleColumn(raw, lines[i + 1]))) {
       const startLine = i + 1
       let j = i + 2
       while (j < lines.length && !blocks.has(j) && lines[j].trim() !== '' && lines[j].includes('|')) j++

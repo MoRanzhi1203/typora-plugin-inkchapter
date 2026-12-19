@@ -45,6 +45,13 @@ const CHAPTER_ONE = [
 ].join('\n')
 
 describe('R10 object scanning', () => {
+  it('includes bounded single columns but excludes Setext underlines, mismatches and fenced examples', () => {
+    const source = ['Title | subtitle','---','','| a | b |','|---|','','~~~','| a |','|---|','~~~',
+      '','| A |','| :---: |','| 1 |'].join('\n')
+    expect(scanMarkdownNumberedObjects(source).objects.filter(o => o.kind === 'table')).toMatchObject([
+      { startLine: 12, endLine: 14, ordinal: 0 },
+    ])
+  })
   it('binds long, punctuated captions once without claiming an adjacent prose reference', () => {
     const title = '表 2-3 ' + '跨列宽度与段落排版的长表名测试。'.repeat(4)
     const table = '| A | B |\n| --- | --- |\n| 1 | 2 |'

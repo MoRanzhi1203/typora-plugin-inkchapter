@@ -1,3 +1,4 @@
+import { formulaAction } from './formula-action'
 import { hashFormulaSource } from '../heading-numbering/display-formula-source'
 import type { ExportEquation } from './export-plan'
 import { editor } from 'typora'
@@ -61,11 +62,13 @@ export const activate: PackageFeature = (host, scope) => {
   let exported: ExportEquation[] = [], exportedSource = ''
   const invalidate = () => { exported = []; exportedSource = '' }
   const release = () => { invalidate(); authority.invalidate(); adapter.clearAll(); root = null; current = null }
-  scope.provide('formula.facts', () => {
+  const projections = () => {
     if (!root?.isConnected || scope.signal.aborted || !current || key() !== current || !read().enabled ||
         document.body.classList.contains('typora-sourceview-on') || editor.getMarkdown() !== exportedSource) return []
     return exported
-  })
+  }
+  scope.provide('formula.facts', projections)
+  scope.expose(formulaAction(() => key() && !document.body.classList.contains('typora-sourceview-on') ? editor.getMarkdown() : undefined, projections))
   const refresh = () => {
     if (scope.signal.aborted) return
     invalidate()

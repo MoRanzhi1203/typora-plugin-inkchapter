@@ -1,3 +1,4 @@
+import { captionActions } from '../modules/numbering-actions'
 import { exportNumbers } from './numbered-native-export'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { PluginSettings } from '@typora-community-plugin/core'
@@ -128,6 +129,15 @@ function createHarness(initial: string, fresh = false): Harness {
 const BASE = ['# 文档', '## 第一章', '', '![示例图片](assets/example.png)'].join('\n')
 
 describe('R10 object number persistence service', () => {
+  it('keeps the requested caption kind separate and never writes the plan', () => {
+    const h = createHarness(BASE + '\n\n~~~js\n![](ignored.png)\n~~~\n\n| Label |\n|---|\n| Value |')
+    for (const kind of ['figure','table','code'] as const) {
+      const [facts] = captionActions(kind,() => h.service)
+      expect(facts.execute({}).items).toMatchObject([{ kind, ordinal: 0 }])
+    }
+    expect(h.writes).toEqual([])
+    h.service.dispose()
+  })
   it('a fresh save authorizes code only and does not replace user captions', () => {
     const h = createHarness('# Book\n## Body\n\n![](pic.png)\n\n```js\n1\n```\n\ntext\n\nListing 9-9 User\n\n~~~\n2\n~~~', true)
     h.fireSave()
