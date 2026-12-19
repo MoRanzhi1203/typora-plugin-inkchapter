@@ -1,9 +1,10 @@
+import { planException, type HeadingFrame } from './heading-exceptions'
 import { headingPolicies } from './heading-policies'
 import { headingFormats } from './heading-formats'
 import type { InkChapterSettings, NumberingSection } from '../settings/settings-model'
 import { CapabilityError } from '../core/capability-registry'
 import { record } from '../core/contract-schema'
-import { headingPatch, headingPolicy, type RulePort } from '../core/object-rule-contract'
+import { headingPatch, headingPolicy, headingException, type RulePort } from '../core/object-rule-contract'
 import { getPresetLevels, PRESET_LIST } from '../heading-numbering/presets'
 import { getDefaultHeadingNumberingSettings, resolveEffectiveSettings, sanitizeHeadingNumberingScopeStore, saveHeadingSettings } from '../heading-numbering/heading-numbering-scope-store'
 import type { HeadingNumberingScopeStore as Scopes, HeadingNumberingSettings as Settings } from '../heading-numbering/heading-types'
@@ -32,7 +33,7 @@ function view(settings: Settings) {
     numberingStart: settings.numberingStart === 'h1' ? 'h1' : 'h2', preset: presets.includes(settings.preset) ? settings.preset : 'custom' }
 }
 export function headingRules(store: Store, key: () => string | null, refresh: () => void = () => {},
-  activePath: () => string | null = () => null): RulePort {
+  activePath: () => string | null = () => null, frame: () => HeadingFrame | null = () => null): RulePort {
   const current = () => {
     const id = key()
     return id && !Object.hasOwn(Object.prototype,id) && id !== 'prototype' ? id : null
@@ -52,12 +53,21 @@ export function headingRules(store: Store, key: () => string | null, refresh: ()
     inspect() {
       const scope = load(read()), id = current()
       if (!scope) return { kind: 'heading', available: false }
-      const local = id ? scope.documentOverrides[id]?.settings : undefined
-      return { kind: 'heading', ...policies.inspect(), presets: [...presets], global: view(scope.globalDefault), documentScope: !!id,
+      const row = id ? scope.documentOverrides[id] : undefined, local = row?.settings
+      const overrideCount = Object.keys(row?.headingOverrides ?? local?._overrides ?? {}).length
+      return { kind: 'heading', ...policies.inspect(), overrideCount, presets: [...presets], global: view(scope.globalDefault), documentScope: !!id,
         source: local ? 'document' : 'global', effective: view(resolveEffectiveSettings(scope,id).effectiveSettings) }
     },
     plan(input) {
       if (headingPolicy(input)) return policies.plan(input)
+      if (headingException(input)) {
+        const before = read(), original = load(before) ?? unavailable(), id = current() ?? unavailable()
+        const plan = planException(original,id,input,frame)
+        return { changed: plan.changed, write(check) {
+          publish('headingNumberingScopes',plan.next,id,() => { check(); plan.verify() })
+          return validate => publish('headingNumberingScopes',before,id,validate)
+        } }
+      }
       if (!headingPatch(input)) throw new CapabilityError('INVALID_REQUEST')
       const before = read(), original = load(before), id = current()
       if (!original || input.scope === 'document' && !id) return unavailable()

@@ -1,6 +1,6 @@
 /** Shared, closed schemas. No host, SDK or platform imports. */
 export const protocol = '1.4'
-export const connectorVersion = '1.15.0'
+export const connectorVersion = '1.16.0'
 export const frameLimit = 65536
 export const idPattern = /^[a-f0-9]{32}$/
 export type Patch = { start: number; end: number; before: string; after: string }

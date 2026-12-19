@@ -8,8 +8,11 @@ import type { NumberingSection, InkChapterSettings } from '../settings/settings-
 import { UiConfiguration } from '../settings/ui-configuration'
 import { createDefaultNumberingPersistenceConfig } from '../heading-numbering/numbering-persistence-settings'
 import { headingRules } from './heading-rules'
+import { HeadingOverrideStore } from '../heading-numbering/heading-override-store'
+import { resolveOverrides } from '../heading-numbering/heading-override-resolution'
+import type { HeadingFrame } from './heading-exceptions'
 
-function fixture() {
+function fixture(frame?: () => HeadingFrame | null) {
   let id: string | null = 'private-doc', enabled = true
   const initial: HeadingNumberingScopeStore = { schemaVersion: 1, globalDefault: getDefaultHeadingNumberingSettings(),
     globalParagraphLayout: { defaultIndent: 'flush', flushAfterDisplayMath: true, indentShortcutEnabled: true },
@@ -21,7 +24,7 @@ function fixture() {
     commitNumbering<K extends NumberingSection>(key: K, value: InkChapterSettings[K], check: () => void) {
       check(); data[key] = value; this.configurationRevision++
     } }
-  const refresh = vi.fn(), service = headingRules(store,() => id,refresh,() => 'private-full')
+  const refresh = vi.fn(), service = headingRules(store,() => id,refresh,() => 'private-full',frame)
   const config = new UiConfiguration({ store, generation: () => 1, enabled: () => enabled, refresh: vi.fn(),
     tocKey: () => 'fixed', checkKey: () => 'fixed', numbering: kind => enabled && kind === 'heading' ? service : undefined })
   const version = () => config.inspect().configVersion
@@ -32,6 +35,45 @@ function fixture() {
   return { config, change, page, version, initial, store, refresh, apply, undo, inspect: () => config.inspect().numbering, data,
     move(v: string | null) { id = v }, disable() { enabled = false } }
 }
+const exception = { scope: 'document', range: 'self', mode: 'unnumbered', line: 3, level: 2 }
+const frame = () => ({ markdown: '# A\n\n## B\n### C\n## D', headings: [
+  { key: '1', level: 1 as const, text: 'A' }, { key: '2', level: 2 as const, text: 'B' },
+  { key: '3', level: 3 as const, text: 'C' }, { key: '4', level: 2 as const, text: 'D' }] })
+it('shares subtree and following-level resolution with the renderer and restores the exact previous rows', () => {
+  const live = frame(), h = fixture(() => live)
+  const doc = () => h.data.headingNumberingScopes!.documentOverrides['private-doc']
+  const modes = () => resolveOverrides(live.headings,new HeadingOverrideStore('private-doc',doc().headingOverrides),h.initial.globalDefault)
+  const subtree = { ...exception, range: 'subtree' }
+  h.apply(subtree)
+  expect(modes().get('2')).toBe('unnumbered'); expect(modes().get('3')).toBe('unnumbered')
+  expect(modes().has('4')).toBe(false)
+  expect(h.apply(subtree).status).toBe('UNCHANGED')
+  h.apply({ ...exception, line: 4, level: 3, mode: 'numbered' })
+  expect(modes().get('3')).toBe('numbered')
+  h.apply({ ...subtree, mode: 'inherit' }); expect(modes().has('2')).toBe(false)
+  h.apply({ ...exception, range: 'following' })
+  expect(modes().get('4')).toBe('unnumbered'); expect(modes().get('3')).toBe('numbered')
+  const last = structuredClone(doc())
+  const clear = { scope: 'document', clearOverrides: true }
+  h.apply(clear); expect(h.inspect()[0]).toMatchObject({ overrideCount: 0 })
+  expect(doc().layoutOverrides).toEqual({}); expect(h.apply(clear).status).toBe('UNCHANGED')
+  h.undo(); expect(doc()).toEqual(last)
+  expect(h.data.headingNumberingScopes!.documentOverrides['private-other']).toEqual(h.initial.documentOverrides['private-other'])
+  expect(JSON.stringify(h.inspect())).not.toMatch(/private-|hfp-/)
+})
+it('refuses collisions, invalid lines, stale rendering and ambiguous batches without committing a partial override', () => {
+  const live = frame(), h = fixture(() => live)
+  for (const p of [{ level: 1 }, { line: 2 }, { scope: 'global' }, { range: 'following', mode: 'inherit' },
+    { range: 'subtree', mode: 'numbered' }, { clearOverrides: true }]) {
+    expect(() => h.apply({ ...exception, ...p })).toThrow('INVALID_REQUEST')
+  }
+  expect(() => h.apply(exception,() => { live.headings[1].key = 'changed' })).toThrow('STALE_PLAN')
+  live.headings[3].text = 'B'
+  expect(() => h.apply(exception)).toThrow('CAPABILITY_UNAVAILABLE')
+  live.markdown = live.markdown.replace('## D','## B')
+  for (const range of ['self','subtree','following']) expect(() => h.apply({ ...exception, range })).toThrow('CAPABILITY_UNAVAILABLE')
+  expect(h.store.configurationRevision).toBe(0)
+})
 it('does not rewrite ownership evidence, unrelated preferences or legacy exceptions on scoped policy edits', () => {
   const h = fixture()
   const prefs = h.data.numberingPersistence = createDefaultNumberingPersistenceConfig()
@@ -211,10 +253,17 @@ it('refuses unknown fields, corrupted scopes, disabled modules, unbound document
   expect(() => h.apply(patch)).toThrow('CAPABILITY_UNAVAILABLE')
   expect(h.store.configurationRevision).toBe(0)
 })
+it('does not resolve a planned line against a later source revision', () => {
+  const apply = { id: 'set', action: 'heading.override', input: exception, schemaVersion: 1 }
+  const edit = { id: 'fix', action: 'diagnostic.fix', input: { mode: 'allSafe' }, schemaVersion: 1 }
+  expect(() => workflow({ schema: 1, steps: [edit, apply] })).toThrow('INVALID_REQUEST')
+  expect(workflow({ schema: 1, steps: [apply, edit] }).steps).toHaveLength(2)
+})
 it('cannot use narrow workflow switches to perform a different change', () => {
   for (const [action,input] of [['heading.visibility',{ scope: 'global', enabled: false }],
     ['heading.automatic',{ scope: 'document', enabled: true, preset: 'roman-mixed' }],
-    ['heading.rules',{ scope: 'document', preset: 'untrusted' }]]) {
+    ['heading.rules',{ scope: 'document', preset: 'untrusted' }],
+    ['heading.clear',exception], ['heading.override',{ scope: 'document', clearOverrides: true }]]) {
     expect(() => workflow({ schema: 1, steps: [{ id: 'step', action, input, schemaVersion: 1 }] })).toThrow('INVALID_REQUEST')
   }
 })

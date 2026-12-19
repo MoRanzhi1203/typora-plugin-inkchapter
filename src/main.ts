@@ -29,6 +29,7 @@ import { DEFAULT_SETTINGS, DEFAULT_UI_SETTINGS, resolveUiSettings } from './sett
 import { planAgentFixes } from './document-utilities/agent-fix-plan'
 import { CapabilityRegistry } from './core/capability-registry'
 import { headingRules } from './modules/heading-rules'
+import { liveHeadingFrame } from './modules/heading-exceptions'
 import { objectRules } from './modules/object-rules'
 import { UiConfiguration } from './settings/ui-configuration'
 import { ModuleManager } from './core/module-manager'
@@ -4498,7 +4499,7 @@ export default class extends Plugin<InkChapterSettings> {
             ? headingRules(pluginSettings,() => this.numberingService?.getDocumentKey() ?? null,() => {
               if (!this.numberingService) throw Error('CAPABILITY_UNAVAILABLE')
               this.numberingService.reloadCommittedScope()
-            },() => this.numberingService?.getActiveFilePath() ?? null) : undefined
+            },() => this.numberingService?.getActiveFilePath() ?? null,() => liveHeadingFrame(this.source.lease().markdown)) : undefined
           : this.captionService ? objectRules(kind,pluginSettings,() => {
           if (!this.captionService) throw Error('CAPABILITY_UNAVAILABLE')
           if (kind === 'formula') this.captionService.applyFormulaSettings(migrateObjectNumberingConfig('formula',pluginSettings.get('captionFormula')))

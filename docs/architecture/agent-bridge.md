@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.15.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.16.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -85,6 +85,14 @@ change_settings 的 operation=numbering 使用下列 settings。scope 必填，�
 ```json
 {"kind":"heading","patch":{"scope":"document","persistence":{"syncTiming":"manual","existingNumberPolicy":"preserve"}}}
 ```
+
+标题例外使用同一配置事务，get_settings 返回 overrideCount（显式记录数）。工作流 heading.override 取如下 patch，line 是 get_outline 的一基源码行，level 为 1–6。self 允许 numbered、unnumbered、inherit；following 从当前起跨章节选择所有后续同级，只接受 numbered 或 unnumbered；subtree 允许 unnumbered 或 inherit。严格 H1 策略和子级显式选择仍优先。
+
+```json
+{"kind":"heading","patch":{"scope":"document","line":3,"level":2,"range":"subtree","mode":"unnumbered"}}
+```
+
+工作流 heading.clear 仅取 {"scope":"document","clearOverrides":true}，不重置格式与布局。两步 schemaVersion 均为 1。按行操作要求渲染模式，最多 524288 个源码字符和 10000 个标题；源码与渲染标题须按顺序、层级和空白归一后的文本对应。重复标识、无法对应的富文本或宿主切换时停止。正文或资源改写后需重新规划，不能在同一工作流中继续使用旧行号。
 
 ### 标题格式库
 

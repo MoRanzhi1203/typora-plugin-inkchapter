@@ -94,7 +94,8 @@ describe('session workflows', () => {
       },
       commitWorkflows(next: unknown, check: () => void) { check(); data = next; this.configurationRevision++ } }
     const configuration = () => new UiConfiguration({ store, enabled: () => true, generation: () => 1,
-      numbering: kind => kind === 'heading' ? headingRules(store,() => 'doc') : objectRules(kind,store), tocKey: () => 'doc', checkKey: () => 'doc', refresh: vi.fn() })
+      numbering: kind => kind === 'heading' ? headingRules(store,() => 'doc',undefined,undefined,
+        () => ({ markdown: source, headings: [{ key: 'one', level: 1, text: 'Draft' }] })) : objectRules(kind,store), tocKey: () => 'doc', checkKey: () => 'doc', refresh: vi.fn() })
     const actions = new CapabilityRegistry(), ctrl = new AbortController()
     const c = client('save',{ configuration, actions, services: resources?.services },false,false,['workflowManage',...resources?.permissions ?? []],resources?.key)
     const spec = { api: 1, kind: 'terms', id: 'ext-terms', name: 'Terms', version: '1.0.0', configVersion: 2,
@@ -148,6 +149,20 @@ describe('session workflows', () => {
     expect(c.call('get_edit_state').data).toMatchObject({ state: 'INVALIDATED', mine: false })
     expect(modify({ action: 'rename', id, name: 'Another' }).error.code).toBe('EDIT_OWNERSHIP_REQUIRED')
     expect(list().items[0].id).toBe(id); expect(c.write).not.toHaveBeenCalled()
+  })
+  it('binds heading overrides to the planned document, clears only exceptions and supports one-step undo', async () => {
+    const steps = [
+      { id: 'exclude', action: 'heading.override', input: { scope: 'document', line: 1, level: 1, range: 'subtree', mode: 'unnumbered' } },
+      { id: 'reset', action: 'heading.clear', input: { scope: 'document', clearOverrides: true } },
+    ].map(s => ({ ...s, schemaVersion: 1 }))
+    const { c, run, result, args } = await setup({ schema: 1, steps },undefined,{ permissions: ['configWrite'] })
+    expect(run().data.status).toBe('RUNNING')
+    expect((await result()).steps.map((s: {status: string}) => s.status)).toEqual(['SETTINGS_VERIFIED','SETTINGS_VERIFIED'])
+    const after = c.call('get_settings',c.ref).data
+    expect(after.numbering.at(-1).overrideCount).toBe(0)
+    const undo = c.call('change_settings',{ ...c.ref, ownerEpoch: args.ownerEpoch, configVersion: after.configVersion, operation: 'undo' })
+    expect(undo.data.numbering.at(-1).overrideCount).toBe(1)
+    expect(c.write).not.toHaveBeenCalled()
   })
   it('applies heading switches independently and verifies the current scope without editing the document', async () => {
     const steps = [

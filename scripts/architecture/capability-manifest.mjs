@@ -152,7 +152,8 @@ const actions = inventory.map(row => {
   const { id, effect } = row, mod = modules.get(row.moduleId), binding = bindings.get(id)
   const format = id.match(/^export\.(docx|html|pdf|png)$/)?.[1]
   const incomplete = partial[id]
-  const headingRule = ['heading.automatic','heading.visibility','heading.settings'].includes(id)
+  const exceptions = id === 'heading.override' || id === 'heading.clear'
+  const headingRule = exceptions || ['heading.automatic','heading.visibility','heading.settings'].includes(id)
   const numbering = headingRule || /^(figure|table|code|formula)\.rules$/.test(id)
   const methods = formatMethods.get(id), formats = id === 'format.list'
   const settings = !!methods || numbering || ['ui.settings','code.settings','toc.settings','diagnostic.settings'].includes(id)
@@ -185,7 +186,7 @@ const actions = inventory.map(row => {
     tool: route?.tool ?? (callable ? 'inkchapter_invoke_action' : null), ...(format && { fixed: { format } }),
     ...((methods || formats) && { service: 'src/modules/heading-formats.ts', fixed: formats ? { formatOffset: 0 } : { operation: 'format' }, methods }),
     ...(numbering && { fixed: { operation: 'numbering', settings: { kind: id.split('.')[0] } },
-      service: id === 'heading.settings' ? 'src/modules/heading-policies.ts' : headingRule ? 'src/modules/heading-rules.ts' : 'src/modules/object-rules.ts', validator: 'src/core/object-rule-contract.ts', workflow: id }),
+      service: exceptions ? 'src/modules/heading-exceptions.ts' : id === 'heading.settings' ? 'src/modules/heading-policies.ts' : headingRule ? 'src/modules/heading-rules.ts' : 'src/modules/object-rules.ts', validator: 'src/core/object-rule-contract.ts', workflow: id }),
     permissions: binding?.permissions ?? (permission ?? null),
     target: binding?.target ?? (effect === 'module-change' ? 'installation' : effect === 'config-write' ? 'user' : 'document'),
     editOwnership: binding?.editOwnership ?? (doc || settings ? 'document-exclusive' : 'none'),

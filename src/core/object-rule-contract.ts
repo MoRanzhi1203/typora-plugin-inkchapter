@@ -41,6 +41,16 @@ export function headingPolicy(input: unknown): input is HeadingPolicy {
   return record(p) && Object.keys(p).length > 0 && Object.entries(p).every(([k,v]) =>
     Object.hasOwn(persistenceOptions,k) && persistenceOptions[k as keyof PersistencePatch].some(option => option === v))
 }
+export type HeadingException = { scope: 'document'; clearOverrides: true } |
+  { scope: 'document'; line: number; level: number; range: 'self' | 'following' | 'subtree'; mode: 'inherit' | 'numbered' | 'unnumbered' }
+export function headingException(input: unknown): input is HeadingException {
+  if (!record(input) || input.scope !== 'document') return false
+  if ('clearOverrides' in input) return Object.keys(input).length === 2 && input.clearOverrides === true
+  return Object.keys(input).length === 5 && Number.isSafeInteger(input.line) && Number(input.line) > 0 && Number(input.line) <= 524288 &&
+    Number.isInteger(input.level) && Number(input.level) >= 1 && Number(input.level) <= 6 &&
+    (input.range === 'self' || input.range === 'following' || input.range === 'subtree') &&
+    (input.mode === 'unnumbered' || input.mode === 'inherit' && input.range !== 'following' || input.mode === 'numbered' && input.range !== 'subtree')
+}
 export type RestoreRule = (check: () => void) => void
 export interface RulePlan { changed: boolean; receipt?: object; write(check: () => void): RestoreRule }
 export interface RulePort {

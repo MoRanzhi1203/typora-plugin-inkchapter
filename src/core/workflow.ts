@@ -1,5 +1,5 @@
 import { createHash } from 'crypto'
-import { headingPatch, headingPolicy, portableRule } from './object-rule-contract'
+import { headingPatch, headingPolicy, headingException, portableRule } from './object-rule-contract'
 import { record } from './contract-schema'
 import { CapabilityError } from './capability-registry'
 
@@ -19,6 +19,7 @@ const supported: Record<string,StepPolicy> = {
   'heading.facts': read, 'heading.conflicts': read, 'object.conflicts': read, 'formula.facts': read,
   'figure.facts': read, 'table.facts': read, 'code.facts': read, 'code.fold.state': read, 'code.copy': read,
   'code.fold.block': policy('view.control','view'), 'code.fold.set': policy('view.control','view'),
+  'heading.override': policy('config.write','settings'), 'heading.clear': policy('config.write','settings'),
   'heading.rules': policy('config.write','settings'), 'heading.automatic': policy('config.write','settings'),
   'heading.visibility': policy('config.write','settings'), 'heading.settings': policy('config.write','settings'),
   'figure.rules': policy('config.write','settings'), 'table.rules': policy('config.write','settings'),
@@ -38,9 +39,11 @@ export function stepPolicy(action: string) {
   return invalid()
 }
 export function numberingStep(action: string) {
-  return action === 'heading.settings' || action.endsWith('.rules') || action === 'heading.automatic' || action === 'heading.visibility'
+  return action === 'heading.override' || action === 'heading.clear' || action === 'heading.settings' || action.endsWith('.rules') || action === 'heading.automatic' || action === 'heading.visibility'
 }
 function inputFor(action: string, input: unknown) {
+  if (action === 'heading.override' || action === 'heading.clear')
+    return headingException(input) && ('clearOverrides' in input) === (action === 'heading.clear')
   if (action === 'heading.settings') return headingPolicy(input)
   if (action === 'heading.rules') return headingPatch(input)
   if (action === 'heading.automatic' || action === 'heading.visibility') {
@@ -66,6 +69,8 @@ export function workflow(value: unknown): Workflow {
     if (!closed(s,['id','action','schemaVersion','input'],['from','when','repeat','parallel','onFailure']) || !slug(s.id) || previous.has(s.id) ||
         typeof s.action !== 'string' || s.action.length > 64 || !inputFor(s.action,s.input)) return invalid()
     const { effect } = stepPolicy(s.action)
+    // Source line targets belong to the planned revision. Re-plan after any source mutation.
+    if (s.action === 'heading.override' && steps.some(row => ['write','resource'].includes(stepPolicy(row.action).effect))) return invalid()
     if (effect === 'export' && steps.some(row => row.action === s.action)) return invalid()
     const version = s.action === 'code.copy' || s.action === 'code.fold.block' ? 2 : 1
     if (s.schemaVersion !== version) throw new CapabilityError('VERSION_INCOMPATIBLE')

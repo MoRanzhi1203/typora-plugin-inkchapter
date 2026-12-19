@@ -72,6 +72,7 @@ import { getPresetLevels, getPresetPreview } from './presets'
 import { scanHeadingsForRange, convertHeadingsToBold, type HeadingScanResult } from './level-range-utils'
 import { HeadingLevelRangeEnforcer, type EnforcerCallbacks } from './heading-level-range-enforcer'
 import { decideRefreshBatch, FORCE_REFRESH_REASON_IDS } from './refresh-reason-policy'
+import { changeHeadingOverrides } from './heading-override-resolution'
 import { HeadingOverrideStore } from './heading-override-store'
 import { OutlineNumberingController } from './outline-numbering-controller'
 import type { OutlineDiagnosticTargetInput } from '../document-utilities/document-diagnostic-outline-projection-v514-r2'
@@ -2184,6 +2185,7 @@ export class HeadingNumberingService {
 
   /** A verified external commit (or undo) already published the settings. Never save a second time. */
   reloadCommittedScope(): void {
+    this.overrideStore = null
     this.scopeStore = this.initScopeStore()
     this.levelRangeEnforcer.resetNotices()
     this.updateLastEffectiveMaxLevel()
@@ -3580,27 +3582,6 @@ export class HeadingNumberingService {
     return store ? resolveOverrides(headings, store, this.s) : undefined
   }
 
-  private buildParentStructure(
-    headings: readonly import('./heading-types').HeadingDescriptor[],
-    current: import('./heading-types').HeadingDescriptor,
-  ): import('./heading-override-store').ParentStructure {
-    let parentLine: string | null = null
-    const ancestorLevels: import('./heading-types').HeadingLevel[] = []
-    let foundLevel = current.level
-
-    for (let i = headings.indexOf(current) - 1; i >= 0; i--) {
-      const h = headings[i]
-      if (h.level < foundLevel) {
-        if (!parentLine) parentLine = h.key
-        ancestorLevels.unshift(h.level)
-        foundLevel = h.level
-        if (h.level === 1) break
-      }
-    }
-
-    return { parentLine, ancestorLevels }
-  }
-
   /** Get the special numbering settings. */
   getSpecialNumberingSettings(): import('./heading-types').SpecialHeadingNumberingSettings {
     try {
@@ -3626,112 +3607,33 @@ export class HeadingNumberingService {
     return node.parentElement?.closest('h1, h2, h3, h4, h5, h6') ?? null
   }
 
-  /** Set override for the heading at cursor position. */
+  private changeCurrentOverride(range: 'self' | 'following' | 'subtree', mode: 'inherit' | 'numbered' | 'unnumbered') {
+    const store = this.getOverrideStore()
+    if (!store) { this.ctx.notify?.('未检测到打开的文档'); return }
+    const el = this.getCurrentHeadingElement()
+    if (!el) { this.ctx.notify?.('请将光标置于标题中'); return }
+    const headings = this.adapter.collectHeadingBindings()
+    const result = changeHeadingOverrides(headings,store,headings.findIndex(h => h.element === el),range,mode)
+    if (!result) { this.ctx.notify?.('无法唯一区分标题，请核对同级标题名称。'); return }
+    if (result.changed) {
+      this.persistOverrides()
+      this.lastSnapshot = null
+      this.flushRefresh()
+    }
+    const label = range === 'subtree' ? '当前标题及其下级' : range === 'following' ? '当前及后续同级标题（共 ' + result.count + ' 个）' : '当前标题'
+    this.ctx.notify?.(label + '：已' + ({ inherit: '恢复继承', numbered: '启用编号', unnumbered: '取消编号' })[mode])
+  }
+
   setCurrentHeadingOverride(mode: 'inherit' | 'numbered' | 'unnumbered'): void {
-    const store = this.getOverrideStore()
-    if (!store) {
-      this.ctx.notify?.('未检测到打开的文档')
-      return
-    }
-    const el = this.getCurrentHeadingElement()
-    if (!el) {
-      this.ctx.notify?.('请将光标置于标题中')
-      return
-    }
-    const headings = this.adapter.collectHeadingBindings()
-    const heading = headings.find(h => h.element === el)
-    if (!heading) return
-
-    const parentInfo = this.buildParentStructure(headings, heading)
-    const fp = HeadingOverrideStore.fingerprint(
-      store.toDocumentOverrides().documentKey,
-      heading.level,
-      parentInfo,
-      heading.text.replace(/[\s\u00A0]+/g, '').slice(0, 60),
-    )
-
-    if (mode === 'inherit') {
-      store.removeOverride(fp)
-    } else {
-      store.setOverride(fp, mode, 'self', 'manual')
-    }
-    this.persistOverrides()
-    this.lastSnapshot = null
-    this.flushRefresh()
-
-    const labels = { inherit: '恢复继承', numbered: '启用编号', unnumbered: '取消编号' }
-    this.ctx.notify?.(`当前标题：已${labels[mode]}`)
+    this.changeCurrentOverride('self',mode)
   }
 
-  /** Batch override from current heading to end of siblings. */
   batchOverrideFromCurrent(mode: 'numbered' | 'unnumbered'): void {
-    const store = this.getOverrideStore()
-    if (!store) { this.ctx.notify?.('未检测到打开的文档'); return }
-    const el = this.getCurrentHeadingElement()
-    if (!el) { this.ctx.notify?.('请将光标置于标题中'); return }
-    const headings = this.adapter.collectHeadingBindings()
-    const idx = headings.findIndex(h => h.element === el)
-    if (idx < 0) return
-
-    const current = headings[idx]
-    const siblings = headings.slice(idx).filter(h => h.level === current.level)
-    const fps: string[] = []
-    for (const sib of siblings) {
-      const parentInfo = this.buildParentStructure(headings, sib)
-      const fp = HeadingOverrideStore.fingerprint(
-        store.toDocumentOverrides().documentKey,
-        sib.level, parentInfo,
-        sib.text.replace(/[\s\u00A0]+/g, '').slice(0, 60),
-      )
-      fps.push(fp)
-    }
-
-    store.batchSetOverrides(fps, mode, 'self', 'batch')
-    this.persistOverrides()
-    this.lastSnapshot = null
-    this.flushRefresh()
-
-    const action = mode === 'unnumbered' ? '停止' : '启用'
-    this.ctx.notify?.(`已对当前标题及后续 ${siblings.length - 1} 个同级标题${action}编号`)
+    this.changeCurrentOverride('following',mode)
   }
 
-  /** Set subtree override. */
   setSubtreeOverride(mode: 'unnumbered' | 'inherit'): void {
-    const store = this.getOverrideStore()
-    if (!store) { this.ctx.notify?.('未检测到打开的文档'); return }
-    const el = this.getCurrentHeadingElement()
-    if (!el) { this.ctx.notify?.('请将光标置于标题中'); return }
-    const headings = this.adapter.collectHeadingBindings()
-    const idx = headings.findIndex(h => h.element === el)
-    if (idx < 0) return
-
-    const current = headings[idx]
-
-    if (mode === 'inherit') {
-      // Remove subtree override
-      const parentInfo = this.buildParentStructure(headings, current)
-      const fp = HeadingOverrideStore.fingerprint(
-        store.toDocumentOverrides().documentKey,
-        current.level, parentInfo,
-        current.text.replace(/[\s\u00A0]+/g, '').slice(0, 60),
-      )
-      store.removeOverride(fp)
-    } else {
-      const parentInfo = this.buildParentStructure(headings, current)
-      const fp = HeadingOverrideStore.fingerprint(
-        store.toDocumentOverrides().documentKey,
-        current.level, parentInfo,
-        current.text.replace(/[\s\u00A0]+/g, '').slice(0, 60),
-      )
-      store.setOverride(fp, mode, 'subtree', 'manual')
-    }
-
-    this.persistOverrides()
-    this.lastSnapshot = null
-    this.flushRefresh()
-
-    const label = mode === 'unnumbered' ? '已取消当前标题及其下级编号' : '已恢复当前标题及其下级继承'
-    this.ctx.notify?.(label)
+    this.changeCurrentOverride('subtree',mode)
   }
 
   /** Clear all overrides for current document. */
