@@ -9,6 +9,8 @@
     "verify:archive": "node scripts/progress-archive.mjs verify",
     "build:agent": "node scripts/build-agent.mjs",
     "verify:broker": "node scripts/verify-broker-ownership.mjs",
+    "dev": "node scripts/developer.mjs",
+    "verify:developer": "node scripts/verify-developer.mjs",
     "extension": "node scripts/extension.mjs",
     "build:modules": "node scripts/build-modules.mjs",
     "manage:modules": "python -B -X utf8 scripts/module-manager.py",

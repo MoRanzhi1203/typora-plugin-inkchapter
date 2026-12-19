@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import ts from 'typescript'
 import { build } from 'esbuild'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 import { inventory } from './capability-map.mjs'
 import { tools, route, protocol, viewIds } from '../../src/agent-bridge/protocol.ts'
 
@@ -76,8 +76,7 @@ for (const mod of catalog) ensure(inventory.some(row => row.moduleId === mod.id)
 ensure(new Set(inventory.map(row => row.id)).size === inventory.length,'Duplicate business action')
 
 // Bundle only contract factories. Never load the plugin, start services or evaluate client data.
-const contractFile = path.join(out,'contracts.mjs')
-await build({ stdin: { contents: [
+const compiled = await build({ stdin: { contents: [
   "import { moduleContracts } from './src/core/module-actions'",
   "import { foldContracts } from './src/modules/code-fold-actions'",
   "import { numberedCopyAction } from './src/modules/numbered-copy'",
@@ -88,8 +87,8 @@ await build({ stdin: { contents: [
   "const absent = () => undefined",
   "const facts = [...navigationActions(absent), ...headingActions(absent), ...['figure','table','code'].flatMap(kind => captionActions(kind,absent)), formulaAction(absent,absent)]",
   "export const contracts = [...moduleContracts, ...Object.values(foldContracts), selectionAction(absent).contract, numberedCopyAction(absent,absent).contract, ...facts.map(a => a.contract)]",
-].join('\n'), resolveDir: process.cwd() }, bundle: true, platform: 'node', format: 'esm', outfile: contractFile })
-const { contracts } = await import(pathToFileURL(contractFile))
+].join('\n'), resolveDir: process.cwd() }, bundle: true, platform: 'node', format: 'esm', write: false })
+const { contracts } = await import('data:text/javascript;base64,' + Buffer.from(compiled.outputFiles[0].contents).toString('base64'))
 const bindings = new Map(contracts.map(contract => [contract.id,contract]))
 ensure(bindings.size === contracts.length,'Duplicate binding')
 for (const id of bindings.keys()) ensure(inventory.some(row => row.id === id),'Orphan binding: ' + id)
@@ -181,8 +180,17 @@ const actions = inventory.map(row => {
 })
 const gaps = actions.filter(row => row.status === 'GAP').length
 const stats = { actions: actions.length, gaps, commands: mapped.size, settingsPages: settingsPages.length, modules: catalog.length }
-const manifest = { protocol, stats, settingsPages, modules: catalog.map(({ id,version,settings,required,optional }) =>
+export const manifest = { protocol, stats, settingsPages, modules: catalog.map(({ id,version,settings,required,optional }) =>
   ({ id,version,settings,required,optional })), aliases, actions }
-fs.writeFileSync(path.join(out,'manifest.json'), JSON.stringify(manifest,null,2) + '\n')
-console.log(JSON.stringify(stats))
-if (process.argv.includes('--require-complete')) ensure(!gaps,'Unresolved actions: ' + gaps)
+if (path.resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url)) {
+  for (const dir of ['artifacts',out]) {
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir)
+    ensure(fs.realpathSync(dir) === path.resolve(dir) && fs.lstatSync(dir).isDirectory(),'Unexpected audit directory')
+  }
+  const temp = path.join(fs.mkdtempSync(path.join(out,'report-')),'manifest.json')
+  fs.writeFileSync(temp, JSON.stringify(manifest,null,2) + '\n',{ flag: 'wx' })
+  fs.renameSync(temp,path.join(out,'manifest.json'))
+  fs.rmdirSync(path.dirname(temp))
+  console.log(JSON.stringify(stats))
+  if (process.argv.includes('--require-complete')) ensure(!gaps,'Unresolved actions: ' + gaps)
+}

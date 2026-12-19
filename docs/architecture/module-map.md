@@ -2,7 +2,7 @@
 
 完整包在 [main.ts](../../src/main.ts) 建立服务、命令与页面；组合包从 [catalog.json](../../src/modules/catalog.json) 选择能力。各入口、配置键、必需与可选服务见[功能图谱](../features/README.md)。两种安装共享源码，但完整包的工作台、批处理和右键扩展不能从一条注册记录推断为单装已有。
 
-按需扩展的生成、测试、构建、升级和回滚见[声明式扩展 SDK](rule-sdk.md)。
+源码定位、候选构建和专用测试库见[本地开发工具](local-development.md)。按需扩展的生成、测试、构建、升级和回滚见[声明式扩展 SDK](rule-sdk.md)。
 
 ## 装载、启停与退出
 

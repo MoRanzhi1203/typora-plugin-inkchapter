@@ -1,0 +1,35 @@
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { manifest } from './architecture/capability-manifest.mjs'
+import { compatible, locate, workspace } from './development-workspace.mjs'
+
+const w = await workspace()
+for (const row of manifest.actions) {
+  const resolved = await locate(w,row.id)
+  assert.ok(resolved.files.includes(row.service))
+  assert.ok(resolved.entry.endsWith('.ts'))
+  assert.equal(resolved.action.status,row.status)
+  assert.deepEqual(resolved.action.tests,row.tests)
+}
+const fold = await locate(w,'code.fold.set')
+assert.ok(fold.files.includes('src/modules/code-fold-entry.ts'))
+assert.ok(fold.files.includes('src/document-utilities/code-fence-toolbar.ts'))
+assert.ok(fold.files.includes('src/main.ts'))
+assert.ok(fold.settings.includes('ui.codeBlockPreviewLines'))
+await assert.rejects(locate(w,'unknown.operation'),/CAPABILITY_UNAVAILABLE/)
+const args = [w.plugin.minAppVersion,w.plugin.minCoreVersion,w.versions.connectorVersion,w.versions.protocol]
+if (process.platform === 'win32') assert.ok(compatible(w,...args).compatible)
+for (const i of [0,1,2,3]) {
+  const bad = [...args]
+  bad[i] = '0.0.0'
+  assert.throws(() => compatible(w,...bad),/VERSION_INCOMPATIBLE/)
+}
+for (const input of [['constructor'],['workspace_info','extra'],['resolve_capability','../package.json'],
+  ['profile_status','qa-fake'],['stage_candidate','..','qa-123'],['job_status','invalid'],['run','node'],['activate_candidate','cmd']]) {
+  const child = spawnSync(process.execPath,['scripts/developer.mjs',...input],{ encoding: 'utf8', windowsHide: true, timeout: 15000 })
+  assert.equal(child.status,1)
+  const result = JSON.parse(child.stdout)
+  assert.equal(result.code,'INVALID_REQUEST')
+  assert.ok(!child.stdout.includes(w.root) && !child.stderr)
+}
+console.log(JSON.stringify({ located: manifest.actions.length, rejectedInputs: 8, incompatible: 4 }))

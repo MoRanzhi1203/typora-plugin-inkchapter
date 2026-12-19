@@ -136,7 +136,7 @@ export async function rollbackReviewed(config, revision, token, assertOffline) {
   return applyReviewedBuild(state, plan, build, assertOffline)
 }
 
-export async function manage(request) {
+export async function manage(request, verifyBuild) {
   const { action, config } = request
   if (action === 'recover') return recoverInstallation(config, request.token, requireOffline)
   const pending = await recoveryStatus(config)
@@ -166,6 +166,7 @@ export async function manage(request) {
   await requireOffline()
   const { buildSelection } = await import('./build-modules.mjs')
   const build = await buildSelection(plan.requested,plan.extensions)
+  await verifyBuild?.(build)
   return applyReviewedBuild(state, plan, build, requireOffline)
 }
 
