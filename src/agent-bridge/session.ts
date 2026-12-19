@@ -5,7 +5,7 @@ import { ResourceTasks } from './tasks'
 import { identify } from './agents'
 import { Inbox, prepare } from './assignments'
 import type { Draft, Purpose, Receipt } from './assignments'
-import { route, exact, failure, idPattern, isObject, protocol, valid } from './protocol'
+import { route, exact, failure, idPattern, isObject, protocol, structural, valid } from './protocol'
 import type { Code, CollaborationTool, Tool, Permission, TaskTool } from './protocol'
 import type { SourceLease } from '../infrastructure/document-source-transaction'
 
@@ -223,7 +223,9 @@ export class Sessions {
     if (p.grant ? value.token !== p.token : value.token !== null || tool !== 'inkchapter_get_capabilities') return reject('AUTH_REQUIRED')
     try {
       if (!inputClear) throw new Refusal('IME_ACTIVE')
-      const { service } = route(tool)
+      const structure = structural(tool, value.args)
+      if (structure && p.inbox?.receipt) throw new Refusal('PERMISSION_DENIED')
+      const service = structure ? 'operations' : route(tool).service
       if (service !== 'document' && !p[service]) throw new Refusal('PERMISSION_DENIED')
       const assignable = service === 'tasks' || service === 'operations'
       if ((value.args.assignmentId || value.args.workerId) && !p.inbox) throw new Refusal('PERMISSION_DENIED')

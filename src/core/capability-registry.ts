@@ -20,7 +20,11 @@ export interface Contract {
 export type Descriptor = Contract & { readonly moduleId: string; readonly moduleVersion: string; readonly dependencies: readonly string[] }
 export type Access = (action: Descriptor) => boolean
 export type Input = Record<string, unknown>
-export type Failure = 'LIMIT_EXCEEDED' | 'CAPABILITY_UNAVAILABLE' | 'INVALID_REQUEST' | 'PERMISSION_DENIED' | 'STALE_PLAN' | 'VERSION_INCOMPATIBLE' | 'READBACK_FAILED'
+export interface ActionSource {
+  readonly markdown: string
+  readonly sections: readonly { sectionId: string; parentId: string | null; level: number; title: string; line: number; start: number }[]
+}
+export type Failure = 'PROTECTED_SOURCE' | 'LIMIT_EXCEEDED' | 'CAPABILITY_UNAVAILABLE' | 'INVALID_REQUEST' | 'PERMISSION_DENIED' | 'STALE_PLAN' | 'VERSION_INCOMPATIBLE' | 'READBACK_FAILED'
 export class CapabilityError extends Error {
   readonly code: Failure
   constructor(code: Failure) { super(code); this.code = code }
@@ -28,10 +32,10 @@ export class CapabilityError extends Error {
 export interface Binding {
   contract: Contract
   ready(): boolean
-  execute(input: Input): Input
+  execute(input: Input, source?: ActionSource): Input
 }
 interface Owner { id: string; version: string; required: Readonly<Record<string,string>> }
-interface Entry { descriptor: Descriptor; ready(): boolean; execute(input: Input): Input }
+interface Entry { descriptor: Descriptor; ready(): boolean; execute: Binding['execute'] }
 function freeze<T>(data: T): T {
   if (data && typeof data === 'object') {
     for (const child of Object.values(data)) freeze(child)
@@ -83,7 +87,7 @@ export class CapabilityRegistry {
     return { generation: this.generation, items: result }
   }
 
-  invoke(id: string, schemaVersion: number, generation: number, input: Input, allow: Access) {
+  invoke(id: string, schemaVersion: number, generation: number, input: Input, allow: Access, source?: ActionSource) {
     if (this.generation !== generation) return fail('STALE_PLAN')
     const entry = this.entries.get(id)
     if (!entry) return fail('CAPABILITY_UNAVAILABLE')
@@ -95,7 +99,8 @@ export class CapabilityRegistry {
     try { ready = entry.ready() } catch { /* fail closed */ }
     if (!ready || this.entries.get(id) !== entry) return fail('CAPABILITY_UNAVAILABLE')
     if (this.generation !== generation) return fail('STALE_PLAN')
-    const result = entry.execute(input)
+    const result = entry.execute(input, source)
+    if (this.generation !== generation || this.entries.get(id) !== entry) return fail('STALE_PLAN')
     if (!conforms(action.outputSchema,result)) return fail('READBACK_FAILED')
     return result
   }

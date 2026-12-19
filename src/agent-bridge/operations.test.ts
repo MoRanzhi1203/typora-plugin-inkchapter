@@ -1,4 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
+import { navigationActions } from '../modules/navigation-actions'
+import { planTocInsertion } from '../navigation/insert-toc'
+import { CapabilityRegistry } from '../core/capability-registry'
 import { commitSource } from '../infrastructure/document-source-transaction'
 import type { DocumentDiagnosticsSnapshot } from '../document-utilities/diagnostics-types'
 import { analyzeInternalBlankLineGaps, internalBlankGapIdentity } from '../document-utilities/document-diagnostic-internal-blank-lines-v1'
@@ -29,9 +32,9 @@ function client(scope: 'propose' | 'inspect' | 'read' = 'propose') {
   let response: any
   const sessions = new Sessions(port, { send(_, m) { response = m }, close() {}, update() {},
     reserve(_, _keys, reply) { if (delayed) done = reply; else reply(true) } }, window, () => now)
-  const send = (data: object) => {
+  const send = (data: object, clear = true) => {
     response = null
-    sessions.receive(id, { requestId: opaque(), protocol, ...(seq ? { seq } : {}), ...data })
+    sessions.receive(id, { requestId: opaque(), protocol, ...(seq ? { seq } : {}), ...data }, clear)
     seq++
     return response
   }
@@ -39,7 +42,7 @@ function client(scope: 'propose' | 'inspect' | 'read' = 'propose') {
   send({ kind: 'pair', challenge })
   sessions.decide(id, scope)
   const token = response.token
-  const call = (tool: string, args = {}) => send({ kind: 'call', tool: 'inkchapter_' + tool, args, token })
+  const call = (tool: string, args = {}, clear = true) => send({ kind: 'call', tool: 'inkchapter_' + tool, args, token }, clear)
   const { id: docId, version } = call('get_active_document').data, ref = { docId, version }
   const propose = () => call('propose_edits', { ...ref, changes })
   const request = () => {
@@ -53,6 +56,83 @@ function client(scope: 'propose' | 'inspect' | 'read' = 'propose') {
     expire() { now += 120000 }, conflict() { disk = 'external' }, corrupt() { error = true },
     delay() { delayed = true }, release() { done(true) } }
 }
+
+describe('module-owned structural proposals', () => {
+  const body = '# Root\r\n\r\n## Same\r\n\r\nA\r\n\r\nB\r\n\r\n### Child\r\n\r\nKeep\r\n\r\n## Same\r\n\r\nC'
+  function open(markdown = body, scope: 'propose' | 'inspect' = 'propose') {
+    const c = client(scope), actions = new CapabilityRegistry(), lifetime = new AbortController()
+    c.live.markdown = markdown
+    c.port.actions = actions
+    actions.bind({ id: 'navigation', version: '1', required: {} }, navigationActions(() => true), lifetime.signal)
+    const ref = { ...c.ref, version: c.call('get_active_document').data.version }
+    const listed = c.call('list_actions', ref).data, generation = listed.generation
+    const nodes = c.call('get_outline', ref).data.items
+    const run = (capabilityId: string, input: object) => c.call('invoke_action', { ...ref, capabilityId, input, generation, schemaVersion: 1 })
+    const commit = (capabilityId: string, input: object) => {
+      const proposal = run(capabilityId,input)
+      expect(proposal).toMatchObject({ ok: true, data: { status: 'PREVIEW_READY', bufferVerified: false, selectedChanges: 1 } })
+      const arg = { proposalId: proposal.data.proposalId }
+      expect(c.call('preview_edits',arg).data.changes).toMatchObject(proposal.data.result.patches)
+      c.call('request_apply',arg)
+      expect(c.write).not.toHaveBeenCalled()
+      c.approve()
+      expect(c.call('get_operation_status',arg).data.status).toBe('BUFFER_VERIFIED')
+      expect(c.write).toHaveBeenCalledTimes(1)
+      return c.live.markdown
+    }
+    return { c, listed, run, commit, lifetime, id: (i: number) => nodes[i].sectionId }
+  }
+  it('moves an entire duplicate-title subtree, with CRLF and no terminal delimiter, and can reverse it', () => {
+    const a = open()
+    expect(a.listed.items).toHaveLength(4)
+    const moved = a.commit('section.move', { sectionId: a.id(1), anchorId: a.id(3), position: 'after' })
+    expect(moved).toBe('# Root\r\n\r\n## Same\r\n\r\nC\r\n\r\n## Same\r\n\r\nA\r\n\r\nB\r\n\r\n### Child\r\n\r\nKeep')
+    const b = open(moved)
+    expect(b.commit('section.move',{ sectionId: b.id(2), anchorId: b.id(1), position: 'before' })).toBe(body)
+  })
+  it('splits at the requested paragraph and only merges the immediate next sibling', () => {
+    const a = open(), b = open()
+    expect(a.commit('section.split',{ sectionId: a.id(1), line: 7, title: 'Next' })).toBe(body.replace('B\r\n','## Next\r\n\r\nB\r\n'))
+    expect(b.commit('section.merge',{ sectionId: b.id(3), anchorId: b.id(1) })).toBe(body.replace('## Same\r\n\r\nC','C'))
+  })
+  it('uses the native TOC computation and rejects a duplicate', () => {
+    const text = '---\ntitle: T\n---\n\n# T\n\n~~~\n[TOC]\n~~~\n'
+    const next = open(text).commit('toc.insert', {})
+    expect(next).toBe(planTocInsertion(text))
+    expect(open(next).run('toc.insert',{}).error.code).toBe('CAPABILITY_UNAVAILABLE')
+  })
+  it('refuses cross-parent moves, protected splits, arbitrary patches and unverified section references', () => {
+    const a = open('# First\n\n## A\n\n~~~\n\nBody\n~~~\n\n# Second\n\n## B\n')
+    expect(a.run('section.move',{ sectionId: a.id(1), anchorId: a.id(3), position: 'after' }).error.code).toBe('INVALID_REQUEST')
+    expect(a.run('section.split',{ sectionId: a.id(1), line: 7, title: 'Injected' }).error.code).toBe('PROTECTED_SOURCE')
+    expect(a.run('section.split',{ sectionId: a.id(1), line: 5, title: 'Title\n\n![x](file)' }).error.code).toBe('PROTECTED_SOURCE')
+    expect(a.run('toc.insert',{ patches: changes }).error.code).toBe('INVALID_REQUEST')
+    expect(a.run('section.merge',{ sectionId: opaque(), anchorId: a.id(1) }).error.code).toBe('INVALID_REQUEST')
+    expect(a.c.write).not.toHaveBeenCalled()
+  })
+  it('refuses an uncertain native input state before any proposal or source access', () => {
+    const a = open(), read = vi.spyOn(a.c.port, 'read')
+    const doc = a.c.call('get_active_document').data
+    read.mockClear()
+    const r = a.c.call('invoke_action', { docId: doc.id, version: doc.version, generation: a.listed.generation,
+      schemaVersion: 1, capabilityId: 'toc.insert', input: {} }, false)
+    expect(r.error.code).toBe('IME_ACTIVE')
+    expect(read).not.toHaveBeenCalled()
+    expect(a.c.write).not.toHaveBeenCalled()
+  })
+  it('denies read grants and invalidates the approval on module teardown', () => {
+    const reader = open(body,'inspect')
+    expect(reader.listed.items).toHaveLength(0)
+    expect(reader.run('toc.insert',{}).error.code).toBe('PERMISSION_DENIED')
+    const a = open(), arg = { proposalId: a.run('toc.insert',{}).data.proposalId }
+    a.c.call('request_apply',arg)
+    const { revision } = a.c.review()
+    a.lifetime.abort()
+    a.c.approve(revision)
+    expect(a.c.call('get_operation_status',arg).data.reason).toBe('STALE_PLAN')
+    expect(a.c.write).not.toHaveBeenCalled()
+  })
+})
 
 describe('exact edits and authority', () => {
   it.each(['read', 'inspect'] as const)('keeps %s grants read only', scope => {

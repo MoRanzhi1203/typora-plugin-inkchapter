@@ -99,6 +99,7 @@ import {
 } from './settings/ribbon-visibility'
 import { managedHeadingPrefix, protectHeadingNumbers, protectSourceHeadings } from './heading-numbering/managed-heading-edit'
 import { HeadingNumberingService } from './heading-numbering/heading-numbering-service'
+import { navigationActions } from './modules/navigation-actions'
 import { activateNativeToc, insertTocCommand } from './modules/navigation'
 import type { ServiceContext } from './heading-numbering/heading-numbering-service'
 import { HeadingDomAdapter } from './infrastructure/heading-dom-adapter'
@@ -4462,6 +4463,7 @@ export default class extends Plugin<InkChapterSettings> {
     if (typeof this.app.features?.markdownEditor?.on === 'function' && typeof this.app.commands?.register === 'function') host.add('editor')
     this.register(bindBuiltins(this.actions,catalog,host,{
       'source-safety': [selectionAction(() => this.source.lease())],
+      navigation: navigationActions(() => !document.body.classList.contains('typora-sourceview-on')),
       'code-fold': foldActions(() => this.documentUtilities?.host),
       headings: headingActions(() => this.numberingPersistence),
       'figure-caption': captionActions('figure',() => this.objectNumberingPersistence),

@@ -4,8 +4,8 @@ import { parseMarkdownHeadings } from '../heading-numbering/heading-number-persi
 import type { SourceLease } from '../infrastructure/document-source-transaction'
 import type { DocumentDiagnosticsSnapshot } from '../document-utilities/diagnostics-types'
 import type { TaskServices } from './tasks'
-import { collaboration, edits, permitted, protocol, routes, supports, tasks, tools } from './protocol'
-import type { Args, Code, Tool, TaskTool, Permission } from './protocol'
+import { collaboration, edits, permitted, protocol, routes, structureIds, supports, tasks, tools } from './protocol'
+import type { Args, Code, Patch, Tool, TaskTool, Permission } from './protocol'
 
 export const opaque = () => randomBytes(16).toString('hex')
 export interface SourcePort {
@@ -131,6 +131,27 @@ export class DocumentGrant {
   private readonly allow: Access = action => !this.inboxOnly && action.target === 'document' && action.effect === 'read' &&
     action.editOwnership === 'none' && action.permissions.every(p => p === 'document.read' || (p === 'document.inspect' && this.inspect))
 
+  private readonly allowStructure: Access = a => !this.inboxOnly && this.inspect && this.propose && a.moduleId === 'navigation' &&
+    structureIds.some(id => id === a.id) && a.effect === 'buffer-write' && a.target === 'document' && a.preview &&
+    a.editOwnership === 'document-exclusive' && a.permissions.length === 1 && a.permissions[0] === 'document.write'
+  private readonly visible: Access = action => this.allow(action) || this.allowStructure(action)
+
+  structure(args: Args) {
+    const registry = this.port.actions
+    if (!registry) return fail('CAPABILITY_UNAVAILABLE')
+    const { markdown } = this.snapshot(args)
+    try {
+      const result = registry.invoke(args.capabilityId!, args.schemaVersion!, args.generation!, args.input!, this.allowStructure,
+        { markdown, sections: this.nodes ?? [] })
+      this.snapshot(args)
+      if (registry !== this.port.actions || args.generation !== registry.generation) return fail('STALE_PLAN')
+      return result as { patches: Patch[]; summary: string }
+    } catch (error) {
+      if (error instanceof Refusal) throw error
+      return fail(error instanceof CapabilityError ? error.code : 'INTERNAL_ERROR')
+    }
+  }
+
   private action(tool: Tool, args: Args) {
     const registry = this.port.actions
     if (!registry) return fail('CAPABILITY_UNAVAILABLE')
@@ -139,7 +160,7 @@ export class DocumentGrant {
     if (tool === 'inkchapter_list_actions') {
       const start = args.offset ?? 0
       if ((start || args.generation !== undefined) && args.generation !== base.generation) return fail('STALE_PLAN')
-      const { items } = registry.discover(this.allow)
+      const { items } = registry.discover(this.visible)
       this.snapshot(args)
       if (registry.generation !== base.generation) return fail('STALE_PLAN')
       return { ...base, ...page(items,start) }
@@ -158,7 +179,7 @@ export class DocumentGrant {
     const live = this.current()
     if (tool === 'inkchapter_get_capabilities') return capabilities(true, this.inspect, this.port.checking(), this.propose, !!this.port.planner?.(),
       this.permissions.some(p => p !== 'dispatch') && this.port.services ? permitted(this.permissions, this.port.services) : undefined,
-      this.permissions.includes('dispatch'), this.inboxOnly, !!this.port.actions?.discover(this.allow).items.some(a => a.available))
+      this.permissions.includes('dispatch'), this.inboxOnly, !!this.port.actions?.discover(this.visible).items.some(a => a.available))
     if (this.inboxOnly) return fail('PERMISSION_DENIED')
     const changed = this.lease.revision !== live.revision || this.lease.markdown !== live.markdown
     if (tool === 'inkchapter_get_active_document') {

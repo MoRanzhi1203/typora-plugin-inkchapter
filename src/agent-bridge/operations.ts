@@ -1,14 +1,14 @@
 import { opaque, Refusal } from './document'
 import type { DocumentGrant, SourcePort } from './document'
 import { candidate, describeChanges } from './patches'
-import { messages } from './protocol'
+import { messages, structural } from './protocol'
 import type { Args, Code, Patch, Tool } from './protocol'
 import type { DocumentDiagnosticsSnapshot } from '../document-utilities/diagnostics-types'
 
 type Phase = 'PREVIEW_READY' | 'AWAITING_APPROVAL' | 'APPROVED' | 'APPLYING' | 'BUFFER_VERIFIED' |
   'REJECTED' | 'EXPIRED' | 'CANCELLED' | 'STALE' | 'READBACK_FAILED' | 'FAILED'
 type Context = { docId: string; version: string; baseline: string; groups: Patch[][]; selected: boolean[]
-  snapshot: DocumentDiagnosticsSnapshot | null; diagnostic: boolean; code?: string; diagnostics?: Args['diagnostics']; mode?: Args['mode'] }
+  snapshot: DocumentDiagnosticsSnapshot | null; diagnostic: boolean; code?: string; diagnostics?: Args['diagnostics']; mode?: Args['mode']; structure?: Args }
 type Operation = { proposalId: string; version: string; summary: string; expiresAt: number; status: Phase; reason?: Code
   hash: string; count: number; skipped?: number; context?: Context; approval?: string; revision: string }
 const flatten = (groups: Patch[][], selected: boolean[]) => groups.filter((_, i) => selected[i]).flat().sort((a, b) => a.start - b.start)
@@ -36,7 +36,7 @@ export class Operations {
   }
   private fail(op: Operation, code: Code) {
     const status = code === 'APPROVAL_EXPIRED' ? 'EXPIRED' : code === 'READBACK_FAILED' ? 'READBACK_FAILED' :
-      ['STALE_SOURCE','STALE_DIAGNOSTICS','DOC_NOT_AUTHORIZED','SOURCE_DISK_CONFLICT'].includes(code) ? 'STALE' : 'FAILED'
+      ['STALE_SOURCE','STALE_DIAGNOSTICS','STALE_PLAN','DOC_NOT_AUTHORIZED','SOURCE_DISK_CONFLICT'].includes(code) ? 'STALE' : 'FAILED'
     this.finish(op, status, code)
   }
   private receipt(op: Operation) {
@@ -59,6 +59,9 @@ export class Operations {
     const ctx = op.context
     if (!ctx || op !== this.active || op.expiresAt <= this.now()) throw new Refusal('APPROVAL_EXPIRED')
     const lease = this.grant.snapshot(ctx), markdown = lease.markdown
+    if (ctx.structure && JSON.stringify(this.grant.structure(ctx.structure).patches) !== JSON.stringify(ctx.groups[0])) {
+      throw new Refusal('STALE_PLAN')
+    }
     if (ctx.diagnostic) {
       if (this.port.checked(markdown) !== ctx.snapshot ||
         JSON.stringify(this.plan(markdown, ctx.snapshot, ctx).groups) !== JSON.stringify(ctx.groups)) throw new Refusal('STALE_DIAGNOSTICS')
@@ -79,7 +82,8 @@ export class Operations {
     try { this.validate(op, false) } catch (error) { this.fail(op, errorCode(error)) }
   }
   call(tool: Tool, args: Args) {
-    if (tool === 'inkchapter_propose_edits' || tool === 'inkchapter_propose_diagnostic_fixes') {
+    const structure = structural(tool, args) ? args : undefined
+    if (structure || tool === 'inkchapter_propose_edits' || tool === 'inkchapter_propose_diagnostic_fixes') {
       this.tick()
       if (this.active) throw new Refusal('LIMIT_EXCEEDED')
       const lease = this.grant.snapshot(args)
@@ -88,18 +92,20 @@ export class Operations {
       const diagnostic = tool === 'inkchapter_propose_diagnostic_fixes'
       const snapshot = this.port.checked(lease.markdown)
       const plan = diagnostic ? this.plan(lease.markdown, snapshot, args) : undefined
-      const groups = plan?.groups ?? args.changes!.map(p => [p])
+      const action = structure && this.grant.structure(structure)
+      const groups = action ? [action.patches] : plan?.groups ?? args.changes!.map(p => [p])
       const selected = groups.map(() => true)
-      const changes = diagnostic ? flatten(groups, selected) : args.changes!
-      const { hash } = candidate(lease.markdown, changes, diagnostic, this.port.captions?.())
+      const changes = diagnostic || structure ? flatten(groups, selected) : args.changes!
+      const { hash } = candidate(lease.markdown, changes, diagnostic || !!structure, this.port.captions?.())
       this.grant.snapshot(args)
-      const ctx = { docId: args.docId!, version: args.version!, baseline, groups, selected, snapshot, diagnostic, code: args.code, diagnostics: args.diagnostics, mode: args.mode }
-      const op: Operation = { proposalId: opaque(), version: ctx.version, summary: diagnostic ? '墨章诊断修复' : args.summary ?? '正文修改',
+      const ctx = { docId: args.docId!, version: args.version!, baseline, groups, selected, snapshot, diagnostic, structure, code: args.code, diagnostics: args.diagnostics, mode: args.mode }
+      const op: Operation = { proposalId: opaque(), version: ctx.version, summary: diagnostic ? '墨章诊断修复' : action?.summary ?? args.summary ?? '正文修改',
         expiresAt: this.now() + 120000, status: 'PREVIEW_READY', hash, count: changes.length, skipped: plan?.skipped, context: ctx, revision: opaque() }
       this.active = op
       this.history.set(op.proposalId, op)
       if (this.history.size > 32) this.history.delete(this.history.keys().next().value!)
-      return { ...this.receipt(op), summary: op.summary }
+      return { ...this.receipt(op), summary: op.summary, ...(action && { docId: ctx.docId, version: ctx.version,
+        generation: args.generation, capabilityId: args.capabilityId, schemaVersion: args.schemaVersion, result: action }) }
     }
     const op = this.history.get(args.proposalId!)
     if (!op) throw new Refusal('APPROVAL_REQUIRED')
@@ -140,7 +146,7 @@ export class Operations {
       const chosen = ctx.selected.slice()
       chosen[index] = !chosen[index]
       const changes = flatten(ctx.groups, chosen)
-      op.hash = changes.length ? candidate(lease.markdown, changes, ctx.diagnostic, this.port.captions?.()).hash : ''
+      op.hash = changes.length ? candidate(lease.markdown, changes, ctx.diagnostic || !!ctx.structure, this.port.captions?.()).hash : ''
       op.count = changes.length
       op.approval = undefined
       op.revision = opaque()
@@ -155,7 +161,7 @@ export class Operations {
     if (!op.count) return
     try {
       const lease = this.validate(op)
-      const draft = candidate(lease.markdown, flatten(ctx.groups, ctx.selected), ctx.diagnostic, this.port.captions?.())
+      const draft = candidate(lease.markdown, flatten(ctx.groups, ctx.selected), ctx.diagnostic || !!ctx.structure, this.port.captions?.())
       if (draft.hash !== op.hash || !connected()) throw new Refusal('APPROVAL_EXPIRED')
       const nonce = op.approval = opaque()
       op.status = 'APPROVED'
@@ -164,6 +170,7 @@ export class Operations {
       this.port.writer!.commit(lease, draft.next, (original, next) => {
         if (op.approval !== nonce) return false
         op.approval = undefined
+        if (ctx.structure && this.port.actions?.generation !== ctx.structure.generation) return false
         return connected() && op === this.active && revision === op.revision && op.expiresAt > this.now() &&
           original === lease && next === draft.next && op.hash === draft.hash && this.port.writer!.baseline(lease) === ctx.baseline
       })

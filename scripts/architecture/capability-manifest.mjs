@@ -81,9 +81,10 @@ await build({ stdin: { contents: [
   "import { foldContracts } from './src/modules/code-fold-actions'",
   "import { selectionAction } from './src/modules/document-selection'",
   "import { headingActions, captionActions } from './src/modules/numbering-actions'",
+  "import { navigationActions } from './src/modules/navigation-actions'",
   "import { formulaAction } from './src/modules/formula-action'",
   "const absent = () => undefined",
-  "const facts = [...headingActions(absent), ...['figure','table','code'].flatMap(kind => captionActions(kind,absent)), formulaAction(absent,absent)]",
+  "const facts = [...navigationActions(absent), ...headingActions(absent), ...['figure','table','code'].flatMap(kind => captionActions(kind,absent)), formulaAction(absent,absent)]",
   "export const contracts = [...Object.values(foldContracts), selectionAction(absent).contract, ...facts.map(a => a.contract)]",
 ].join('\n'), resolveDir: process.cwd() }, bundle: true, platform: 'node', format: 'esm', outfile: contractFile })
 const { contracts } = await import(pathToFileURL(contractFile))
@@ -117,6 +118,9 @@ const partial = {
   'gallery.list': ['gallery.list','Metadata only; no resource selection handles'],
   'share.create': ['share.create','Files and destination can only be selected in the host'],
   'document.replace': ['edit.propose','Only bounded proposals, no explicit whole-document operation'],
+  'section.move': ['action.invoke','Bounded sibling movement; protected literal reordering and large sections pending'],
+  'section.split': ['action.invoke','Plain paragraph boundaries only; expanded structure checks pending'],
+  'section.merge': ['action.invoke','Adjacent siblings with plain headings; larger structural operations pending'],
   'diagnostic.fix': ['diagnostic.propose','Selected and automatic source proposals supported; metadata, ownership and language edits need dedicated transactions'],
   'image.convert': ['resource.propose','Copy destinations require local selection'],
   'image.upload': ['resource.propose','Only indexed references, no separate target selection'],
@@ -127,9 +131,9 @@ const actions = inventory.map(row => {
   const format = id.match(/^export\.(docx|html|pdf|png)$/)?.[1]
   const incomplete = partial[id]
   const route = routes.get(format ? 'export.document' : incomplete?.[0] ?? id)
-  const callable = !incomplete && (!!route || binding?.effect === 'read')
+  const callable = !incomplete && (!!route || binding?.effect === 'read' || id === 'toc.insert' && binding?.effect === 'buffer-write')
   const status = callable ? id === 'document.selection' ? 'UI_ADAPTER' : 'CALLABLE' : 'GAP'
-  const tests = route?.tests ?? (id === 'document.selection' ? ['src/modules/document-selection.test.ts']
+  const tests = binding?.effect === 'buffer-write' ? ['src/agent-bridge/operations.test.ts'] : route?.tests ?? (id === 'document.selection' ? ['src/modules/document-selection.test.ts']
     : id === 'formula.facts' ? ['src/modules/formula-action.test.ts']
     : binding && id.startsWith('heading.') ? ['src/heading-numbering/numbering-persistence-service.test.ts']
     : binding && (id.endsWith('.facts') || id === 'object.conflicts') ? ['src/heading-numbering/object-number-persistence-service.test.ts']

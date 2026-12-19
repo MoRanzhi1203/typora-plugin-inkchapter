@@ -108,6 +108,8 @@ describe('scoped collaboration', () => {
     const f = setup('propose'), doc = f.call('get_active_document').data, ref = f.start('polish')
     const args = { docId: doc.id,version: doc.version, ...ref, changes: [{ start: 8,end: 14,before: 'Hidden',after: 'Edited' }] }
     expect(valid('inkchapter_propose_edits',args)).toBe(true)
+    expect(f.call('invoke_action',{ docId: doc.id, version: doc.version, generation: 1, schemaVersion: 1,
+      capabilityId: 'toc.insert', input: {} }).error.code).toBe('PERMISSION_DENIED')
     expect(f.call('propose_edits',{ ...args, workerId: opaque() }).error.code).toBe('APPROVAL_REQUIRED')
     const { proposalId } = f.call('propose_edits',args).data
     f.call('request_apply',{ proposalId })

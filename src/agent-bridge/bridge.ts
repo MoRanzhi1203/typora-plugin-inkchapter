@@ -3,7 +3,7 @@ import type { ChildProcessWithoutNullStreams } from 'child_process'
 import * as fs from 'fs'
 import * as path from 'path'
 import type { SourcePort } from './document'
-import { connectorVersion, frameLimit, protocol } from './protocol'
+import { connectorVersion, frameLimit, protocol, structural } from './protocol'
 import { opaque } from './document'
 import { Sessions } from './session'
 import { configuration } from './agents'
@@ -59,7 +59,7 @@ export class Bridge {
         try { owner.receive(id, value, state === 'CLEAR') } catch { owner.drop(id, 'INVALID_REQUEST') }
         pending.shift(); next()
       }
-      if (typeof tool === 'string' && /^inkchapter_(propose_edits|propose_diagnostic_fixes|request_apply|apply_resource_transfer|propose_resource_transfer|create_share_manifest|export_document|query_gallery)$/.test(tool)) this.input(deliver)
+      if (structural(tool, (value as { args?: unknown }).args) || typeof tool === 'string' && /^inkchapter_(propose_edits|propose_diagnostic_fixes|request_apply|apply_resource_transfer|propose_resource_transfer|create_share_manifest|export_document|query_gallery)$/.test(tool)) this.input(deliver)
       else deliver('CLEAR')
     }
     next()

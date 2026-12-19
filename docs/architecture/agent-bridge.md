@@ -41,6 +41,17 @@ IPC 是逐行 UTF-8 JSON，Broker 在宿主侧添加独立的连接标识。请�
 
 运行 `pnpm run audit:capabilities` 生成 `artifacts/capabilities/manifest.json`。清单含模块目录、设置入口、专用工具输入及最小返回字段、业务动作、命令位置、权限与测试映射。CALLABLE 表示已有调用路径，UI_ADAPTER 表示已有交互等效路径；GAP 表示缺少完整调用路径，未定契约使用 null。静态清单不能证明具体装配的可用性或执行结果。审计会拒绝重复、孤立命令和未识别的命令工厂；新增非命令交互也要更新[语义映射](../../scripts/architecture/capability-map.mjs)。最终交付检查增加 `--require-complete`，存在缺口时失败。
 
+## 章节与目录预案
+
+[导航动作](../../src/modules/navigation-actions.ts)使用 invoke_action。本地选择允许提案后才能发现和调用，返回顶层 PREVIEW_READY、proposalId、候选哈希和 result 中的 summary、patches。模块只计算计划，无法取得编辑器写入回调。章节标识由同一连接、同一版本的 get_outline 提供。没有导航模块、授权、有效快照或可信输入状态时不能创建预案。传入额外 Markdown、补丁、路径或批准标志均无效。活动派发任务不能调用这些独立动作。
+
+- section.move：sectionId、anchorId、position（before 或 after）。同一父级、同一层级，带子树移动，保留分隔符及末尾换行。
+- section.split：sectionId、line（全文一基）、title（1–160 个 UTF-16 单元的单行纯文本）。只在所属正文普通段落前插入同级标题。
+- section.merge：sectionId、anchorId。所选章节紧跟在同级锚点之后。移除所选纯文本标题并保留正文与子树。
+- toc.insert：空对象。与本地命令共用 [目录补丁](../../src/navigation/insert-toc.ts)。
+
+不移动、拆分或合并一级标题。生成后复核标题序列，仍执行通用字面块完整性检查和补丁大小限制。不能重排多个受保护块。一个结构动作是一个不可拆分的变更组；预览、取消及逐次审批复用原协议。停用或重新装配模块将使旧计划失效。
+
 ## 接收任务与回执
 
 [客户端注册与配置](../../src/agent-bridge/agents.ts)只负责产品提示和配置格式。hello 携带客户端自报的 label 与可选 version。Codex 和 TRAE CLI 共用 `codex-mcp-client` 自报名，连接程序可由 `--codex` 或 `--trae` 传入对应的 profile 显示提示；缺省保留原名称。三者均不参与权限决策。pair 的 inbox 标志只表示请求接收，授权仍由本机选择。接收端通过 MCP 拉取，不使用聊天窗口、共享任务文件或外部服务。各版本的实测边界见[客户端与验证范围](../features/agent-bridge.md)。

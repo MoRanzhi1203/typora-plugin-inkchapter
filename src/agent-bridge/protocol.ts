@@ -103,6 +103,11 @@ export const definitions = {
     capabilityId: { type: 'string', maxLength: 96, pattern: '^[a-z][a-z0-9-]*([.][a-z][a-z0-9-]*)+$' },
     input: { type: 'object', additionalProperties: true } }),
 }
+// Only these built-in planners may propose structural changes. No client-provided source or patches.
+export const structureIds = ['section.move','section.split','section.merge','toc.insert'] as const
+export function structural(tool: unknown, args: unknown) {
+  return tool === 'inkchapter_invoke_action' && isObject(args) && structureIds.some(id => id === args.capabilityId)
+}
 export type Tool = keyof typeof definitions
 export const tools = Object.keys(definitions) as Tool[]
 
