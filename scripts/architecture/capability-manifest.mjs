@@ -142,7 +142,7 @@ const partial = {
   'gallery.list': ['gallery.list','Metadata only; no resource selection handles'],
   'share.create': ['share.create','Files and destination can only be selected in the host'],
   'document.replace': ['edit.propose','Only bounded proposals, no explicit whole-document operation'],
-  'diagnostic.fix': ['diagnostic.propose','Selected and automatic source proposals supported; language-only batches supported; metadata and ownership need dedicated transactions'],
+  'diagnostic.fix': ['diagnostic.propose','Selected and automatic source proposals supported; language-only batches and missing-name actions supported; heading ownership needs a dedicated transaction'],
   'image.convert': ['resource.propose','Copy destinations require local selection'],
   'image.upload': ['resource.propose','Only indexed references, no separate target selection'],
   'image.download': ['resource.propose','Selection of destination requires the host'],

@@ -21,23 +21,30 @@ export function captionNameAction(kind: 'table' | 'code', service: () => ObjectN
   host?: CaptionHost): Binding {
   const label = kind === 'table' ? '表名' : '代码名'
   return {
-    contract:{ id:kind + '.caption',title:'设置或清除' + label,description:'用同类 facts 的 ordinal 和 line 定位。title 留空清除名称。仅更改本稿题注文件，不修改源码已有题注。',
-      schemaVersion:1, inputSchema:object({ ordinal:{ type:'integer',minimum:0,maximum:524287 },line,title:name }),
+    contract:{ id:kind + '.caption',title:'设置或清除' + label,description:'用同类 facts 的 ordinal 和 line 定位，title 留空清除；或只传缺名诊断 diagnosticId 和非空 title。仅更改本稿题注文件，不修改源码已有题注。',
+      schemaVersion:1, inputSchema:object({ ordinal:{ type:'integer',minimum:0,maximum:524287 },line,title:name,
+        diagnosticId:{ type:'string',minLength:32,maxLength:32 } },['title']),
       outputSchema:object({ summary:{ type:'string',maxLength:80 },patches:{ type:'array',maxItems:0,items:object() },line,before:name,after:name }),
       permissions:['document.write','caption.names'],target:'document',effect:'resource-write',editOwnership:'document-exclusive',
       idempotency:'none',preview:true,rollback:'inverse' },
     ready:() => !!service() && !!host,
     execute(input,source) {
-      const owner = service(), title = input.title as string, ordinal = Number(input.ordinal)
+      const owner = service(), title = input.title as string
       if (!owner || !host || !source) throw new CapabilityError('CAPABILITY_UNAVAILABLE')
       if (unsafe.test(title) || title !== title.trim()) throw new CapabilityError('INVALID_REQUEST')
+      const missing = input.diagnosticId !== undefined
+      if (missing ? !title || input.ordinal !== undefined || input.line !== undefined : input.ordinal === undefined || input.line === undefined)
+        throw new CapabilityError('INVALID_REQUEST')
+      const ordinal = missing ? source.missingName?.(String(input.diagnosticId),kind,title) : Number(input.ordinal)
+      if (ordinal === undefined) throw new CapabilityError('CAPABILITY_UNAVAILABLE')
       const { markdown } = source
       const scan = () => {
         const frame = host(markdown)
         if (!frame || service() !== owner) return stale()
         const { key,vault,file,adapter,records } = frame
         const objects = owner.planCurrent()?.objects.filter(o => o.kind === kind)
-        if (!objects || objects[ordinal]?.startLine !== input.line) return stale()
+        const object = objects?.[ordinal]
+        if (!objects || !object || (missing ? !!object.detectedTitle : object.startLine !== input.line)) return stale()
         adapter.invalidateCollectTargetsCache()
         const targets = adapter.collectTargets().filter(t => t.type === kind), target = targets[ordinal]
         if (!target?.root.isConnected || target.ordinal !== ordinal || targets.length !== objects.length) return stale()
@@ -62,11 +69,12 @@ export function captionNameAction(kind: 'table' | 'code', service: () => ObjectN
         if (existing?.captionId !== find(records)?.captionId) return stale()
         const before = existing?.title ?? ''
         if (before.length > 256 || unsafe.test(before)) throw new CapabilityError('LIMIT_EXCEEDED')
-        const change = { kind,ordinal,line:Number(input.line),before,after:title }
+        const change = { kind,ordinal,line:object.startLine,before,after:title }
         const proof = createHash('sha256').update(JSON.stringify([key,vault,file,anchor,snapshot.version,existing?.captionId,change])).digest('hex')
         return { frame,snapshot,existing,change,proof,anchor,root:target.root }
       }
       const { frame,snapshot,existing,change,proof,anchor,root } = scan()
+      if (missing && change.before) return stale()
       const current = () => {
         try { const fresh = scan(); return fresh.root === root && fresh.frame.adapter === frame.adapter && fresh.proof === proof }
         catch { return false }

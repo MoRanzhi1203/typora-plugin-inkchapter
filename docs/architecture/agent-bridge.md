@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.28.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.29.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -239,7 +239,7 @@ apply_modules 在交接期间复查输入法、独占权、源与磁盘一致性
 
 ## 对象编号源码预案
 
-[表名和代码名](../../src/modules/caption-name-actions.ts)：table.caption、code.caption 按 schemaVersion 1 由同类模块提供。配对时须有 captionNames 及提案权限，invoke_action 传 {ordinal,line,title}，序号从零起，行号从一开始，取自相应 facts。名称最多 256 个 UTF-16 单元，不能有首尾空白、控制符或方向覆盖符，空串清除。预览 caption 返回目标与 before/after。相同名称为 UNCHANGED。没有正文补丁，仍需审批或交接后按哈希执行。仅 captionVerified=true 确认已保存、回读题注文件并核对当前记录；BUFFER_VERIFIED 本身只说明正文一致。OUTCOME_UNKNOWN 先核查，不能重放。按原名反向操作恢复，不改变 Markdown 或自动保存正文。工作流不存名称。
+[表名和代码名](../../src/modules/caption-name-actions.ts)：table.caption、code.caption 按 schemaVersion 1 由同类模块提供。配对时须有 captionNames 及提案权限，invoke_action 传 {ordinal,line,title}，序号从零起，行号从一开始，取自相应 facts。也可对已验证的 TABLE_MISSING_NAME / CODE_MISSING_NAME 使用 get_diagnostics 返回的 repairAction，只传 {diagnosticId,title}，每次一项，不与坐标混用。使用独立模式的诊断解析器和当前强锚点；若已存在名称、重新检查或目标变化，拒绝覆盖。此入口仅补缺，不能清除。名称最多 256 个 UTF-16 单元，不能有首尾空白、控制符或方向覆盖符，空串清除。预览 caption 返回目标与 before/after。相同名称为 UNCHANGED。没有正文补丁，仍需审批或交接后按哈希执行。仅 captionVerified=true 确认已保存、回读题注文件并核对当前记录；BUFFER_VERIFIED 本身只说明正文一致。OUTCOME_UNKNOWN 先核查，不能重放。按原名反向操作恢复，不改变 Markdown 或自动保存正文。工作流不存名称。
 
 [对象动作](../../src/modules/object-source-actions.ts)由 code-caption 提供，invoke_action，schemaVersion 1，input 为空对象，使用当前正文检查及预案授权。可作为工作流同名步骤。作用范围来自 object.rules，仅包含启用的对象种类，codeOnly=true 时仅代码；公式源码始终不参与。
 
@@ -328,7 +328,7 @@ apply_modules 在交接期间复查输入法、独占权、源与磁盘一致性
 
 [补丁校验](../../src/agent-bridge/patches.ts)使用 UTF-16 半开区间。changes 为 1–24 个按位置严格递增、不重叠的 {start,end,before,after}，两段文字各不超过 2400 单元，summary 至多 160 单元，并须符合整个 IPC 帧预算。拒绝拆开代理对或 CRLF、错原文、空操作、整稿替换及受保护区域。正文在原稿与候选两侧都检查，提案文档上限 512 Ki UTF-16 单元。诊断另走[原生修复规划器](../../src/document-utilities/agent-fix-plan.ts)，按计划分组；省略 mode 和 diagnostics 沿用空行、末尾换行、空列表项及标题冗余加粗规则。mode=allSafe 使用检查面板同一个 V2 自动规划器及冲突排序；code 可过滤同类。skippedDiagnostics 计入该范围内规划被拒或重叠的项，不代表提交后的复查结果。候选超过 24 项、补丁超过 24 个或补丁 JSON 超过 12000 字节返回 LIMIT_EXCEEDED，不截取前缀。
 
-精确选择传 diagnostics 数组（1–24 项，每项含 diagnosticId，不与 code 或 mode 混用）。引用只对本授权、版本及同一份检测快照有效；重新检测后重新获取文档版本和诊断。重复、跨会话、过期、含无法修复项或补丁冲突的选择整体拒绝。repair 说明规划类别，不授予权限：AUTO_SAFE 可以直接选择；EXPLICIT_ONLY 还需逐项给 intent=explicit；FIGURE_MISSING_NAME 需提供 name（非空单行，至多 200 个 UTF-16 单元），缺失返回 NEEDS_PARAMETER。CODE_MISSING_LANGUAGE 每项需单独指定 language（1–32 个 ASCII 字母、数字或 _+#.-），同批只允许这类诊断。按宿主围栏数量、序号及可用的源码签名核对，只向独立、闭合、无语言的起始围栏插入标记。预案、部分接受和提交都重建整稿校验，不允许夹带其他编辑。元数据、归属台账等尚无对应事务时返回 UNAVAILABLE，不进入普通补丁。应用后须重新检测以确认剩余问题。
+精确选择传 diagnostics 数组（1–24 项，每项含 diagnosticId，不与 code 或 mode 混用）。引用只对本授权、版本及同一份检测快照有效；重新检测后重新获取文档版本和诊断。重复、跨会话、过期、含无法修复项或补丁冲突的选择整体拒绝。repair 说明规划类别，不授予权限：AUTO_SAFE 可以直接选择；EXPLICIT_ONLY 还需逐项给 intent=explicit；FIGURE_MISSING_NAME 需提供 name（非空单行，至多 200 个 UTF-16 单元），缺失返回 NEEDS_PARAMETER。CODE_MISSING_LANGUAGE 每项需单独指定 language（1–32 个 ASCII 字母、数字或 _+#.-），同批只允许这类诊断。按宿主围栏数量、序号及可用的源码签名核对，只向独立、闭合、无语言的起始围栏插入标记。预案、部分接受和提交都重建整稿校验，不允许夹带其他编辑。表格和代码缺名有权限时另走 repairAction，不能混入普通补丁。归属台账尚无对应事务时返回 UNAVAILABLE。应用后须重新检测以确认剩余问题。
 
 [操作状态机](../../src/agent-bridge/operations.ts)每个连接同时保留一个待审候选和最多 32 条操作记录，终态释放修改内容。两分钟从创建时计算，勾选与轮询不续期。PREVIEW_READY → AWAITING_APPROVAL → 本地选择并重算 → APPROVED → APPLYING → BUFFER_VERIFIED。只响应本地可信点击；审批绑定当前会话、窗口、文档、版本、选择代次与候选哈希，不能作为 MCP 参数传递。原提案重复申请只返回现有状态。拒绝、过期、取消、版本失效和回读异常均为终态。
 

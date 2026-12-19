@@ -860,6 +860,53 @@ describe('document-local table and code names', () => {
     }
     return { c,vault,area,stop,run,request,ref,clean,read:() => loadCaptionStore(key,vault) ?? [] }
   }
+  function missing(names = true) {
+    const h = setup(names), { c, ref } = h
+    const documentKey = c.live.key
+    let snap = { documentKey,structuralVerified:true,revision:1,diagnostics:['table','code'].map(kind => ({
+      id:kind,documentKey,code:kind.toUpperCase()+'_MISSING_NAME',targetIdentity:'block:'+kind+':0',severity:'warning',category:kind,
+      location:{ kind:'block-node',blockKind:kind,stableIdentity:'block:'+kind+':0' } })) } as unknown as DocumentDiagnosticsSnapshot
+    c.port.checked = () => snap; c.port.checking = () => true; c.port.planner = () => planAgentFixes
+    const reference = ref(), list = () => c.call('get_diagnostics',reference).data.items
+    const use = (kind:string,diagnosticId:string,title:string,extra={}) => c.call('invoke_action',{ ...reference,
+      generation:c.port.actions!.generation,schemaVersion:1,capabilityId:kind+'.caption',input:{ diagnosticId,title,...extra } })
+    return { ...h, list, use, recheck:() => { snap = { ...snap,revision:snap.revision + 1 } } }
+  }
+  it.each(['table','code'])('fills exactly one diagnosed missing %s name, never renames through a stale miss', kind => {
+    const { c,list,use,read,clean } = missing()
+    try {
+      const rows = list(), i = kind === 'table' ? 0 : 1, { diagnosticId,repairAction,repair } = rows[i]
+      expect(repair).toBe('USER_INPUT_REQUIRED')
+      expect(repairAction).toBe(kind+'.caption')
+      expect(use(kind,rows[1-i].diagnosticId,'x').error.code).toBe('INVALID_REQUEST')
+      expect(use(kind,diagnosticId,'x',{ ordinal:0 }).error.code).toBe('INVALID_REQUEST')
+      expect(use(kind,diagnosticId,'').error.code).toBe('INVALID_REQUEST')
+      const plan = use(kind,diagnosticId,'补名').data
+      expect(plan.caption).toMatchObject({ kind,ordinal:0,line:i ? 5 : 1,before:'',after:'补名' })
+      const id = { proposalId:plan.proposalId }
+      c.call('request_apply',id); expect(read()).toEqual([]); c.approve()
+      expect(c.call('get_operation_status',id).data.captionVerified).toBe(true)
+      expect(use(kind,diagnosticId,'覆盖').error.code).toBe('STALE_PLAN')
+      expect(read().map(r => [r.type,r.title])).toEqual([[kind,'补名']])
+      expect(c.write).not.toHaveBeenCalled()
+    } finally { clean() }
+  })
+  it('does not disclose unauthorized repair actions or retain a name repair across rechecks', () => {
+    const denied = missing(false), h = missing()
+    try {
+      const other = denied.list()[0]
+      expect(other.repairAction).toBeUndefined()
+      expect(denied.use('table',other.diagnosticId,'x').error.code).toBe('PERMISSION_DENIED')
+      const row = h.list()[0]
+      expect(h.use('table',other.diagnosticId,'x').error.code).toBe('INVALID_REQUEST')
+      const id = { proposalId:h.use('table',row.diagnosticId,'x').data.proposalId }
+      h.c.call('request_apply',id)
+      const revision = h.c.review().revision
+      h.recheck(); expect(h.c.review()).toBeUndefined(); h.c.approve(revision)
+      expect(h.c.call('get_operation_status',id).data.status).toBe('STALE')
+      expect(h.read()).toEqual([])
+    } finally { denied.clean(); h.clean() }
+  })
   it('selects a name, edits it in place and clears it independently of code and Markdown', () => {
     const { c,vault,request,read,run,clean } = setup()
     try {

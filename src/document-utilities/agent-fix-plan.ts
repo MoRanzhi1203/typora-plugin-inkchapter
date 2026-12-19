@@ -50,4 +50,18 @@ function plan(markdown: string, snapshot: DocumentDiagnosticsSnapshot, code?: st
   }
   return { groups, skipped: rejected.length, languageOnly }
 }
-export const planAgentFixes = Object.assign(plan, { describe })
+/** Use the panel's canonical target resolver. A missing-name diagnostic never grants
+ * a general rename, deletion or permission to edit a different object. */
+function captionTarget(markdown:string, snapshot:DocumentDiagnosticsSnapshot, row:DocumentDiagnostic, name:string) {
+  if (!snapshot.documentKey || !snapshot.structuralVerified || !snapshot.diagnostics.includes(row) || !name.trim()) return
+  const repair = planDiagnosticFixV2(row,{ markdown,snapshotMarkdown:markdown,documentKey:snapshot.documentKey,
+    snapshot,locked:false,expectedRevision:snapshot.revision,input:{ name } },{ captionAvailable:true })
+  if (!repair.ok || !repair.captionName || repair.patches.length) return
+  const { targetKind:kind,targetIdentity } = repair.captionName
+  const ordinal = Number(targetIdentity.split(':')[2])
+  if (!Number.isSafeInteger(ordinal) || ordinal < 0 || targetIdentity !== 'block:' + kind + ':' + ordinal) return
+  if (row.location && 'stableIdentity' in row.location && row.location.stableIdentity && row.location.stableIdentity !== targetIdentity) return
+  if (row.targetIdentity && row.targetIdentity !== targetIdentity) return
+  return { kind,ordinal }
+}
+export const planAgentFixes = Object.assign(plan, { describe, captionTarget })

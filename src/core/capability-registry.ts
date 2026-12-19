@@ -31,6 +31,7 @@ export interface SourceEffect {
 export interface ImageValidation { format: string; bytes: number; width: number; height: number; sha256: string }
 export interface ActionSource {
   /** Resolve an opaque, session-local handle against the exact checked snapshot. */
+  readonly missingName?: (id: string, kind: 'table' | 'code', title: string) => number
   readonly diagnosticIndex?: (handle: string, snapshot: object) => number
   readonly validatedImage?: ImageValidation
   readonly imageFacts?: () => readonly { line: number; kind: string; syntax: string; status: string; bytes?: number }[]
