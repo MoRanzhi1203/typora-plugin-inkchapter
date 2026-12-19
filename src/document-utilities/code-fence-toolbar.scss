@@ -56,6 +56,9 @@
 }
 
 .inkchapter-content-toolbar__lines {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: color-mix(in srgb, var(--text-color, #333) 45%, transparent);
   font-size: 11px;
   white-space: nowrap;

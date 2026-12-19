@@ -25,6 +25,7 @@ import {
 } from './content-block-toolbar-target'
 import { codeContentSignature, codeFenceOrdinal, lookupFenceSource, readFenceSourceFromElement } from './content-block-toolbar-code-source'
 import { bindButtonFocusGuard, iconSvg, CONTENT_TOOLBAR_CLASS, CONTENT_TOOLBAR_ATTR, FEEDBACK_RESET_MS, type ContentBlockToolbarCopyResult } from './toolbar-controls'
+const hiddenLines = (folded: boolean, lines: number, preview: number) => folded ? Math.max(0,lines - preview) : 0
 export const CODE_FOLD_CLASS = 'inkchapter-code-folded'
 export const CODE_FOLD_ATTR = 'data-inkchapter-code-folded'
 export const CODE_FOLD_SUMMARY_ATTR = 'data-inkchapter-fold-summary'
@@ -317,7 +318,8 @@ export class CodeFenceToolbar {
     const text = this.readCodeText(target)
     if (text == null || !root.contains(fence)) return
     const folded = fence.classList.contains(CODE_FOLD_CLASS)
-    return { fence, text, folded, lines: countCodeLines(text), preview: this.previewLines() }
+    const lines = countCodeLines(text), preview = this.previewLines()
+    return { fence, text, folded, lines, preview, hiddenLines: hiddenLines(folded,lines,preview) }
   }
 
   setCodeFolded(index: number, fence: HTMLElement, folded: boolean) {
@@ -830,8 +832,6 @@ export class CodeFenceToolbar {
     const total = text != null ? countCodeLines(text) : this.countRenderedLines(target.element)
     view.totalLines = total
     view.previewLines = previewLines
-    const linesLabel = `${total} 行`
-    if (view.lines.textContent !== linesLabel) view.lines.textContent = linesLabel
     this.syncDiagnosticMarks(view, target.element)
 
     if (view.folded && total > previewLines) this.applyFoldProjection(view, previewLines)
@@ -1144,6 +1144,9 @@ export class CodeFenceToolbar {
   private syncFoldControls(view: CodeBlockView): void {
     const folded = view.folded
     const foldable = view.totalLines > view.previewLines
+    const hidden = hiddenLines(folded,view.totalLines,view.previewLines)
+    const linesLabel = hidden ? `${view.totalLines} 行 · 隐藏 ${hidden} 行` : `${view.totalLines} 行`
+    if (view.lines.textContent !== linesLabel) view.lines.textContent = linesLabel
     const label = folded ? '展开全部代码' : `收起至前 ${view.previewLines} 行`
     const signature = `${folded}|${label}`
     if (foldable) view.fence.setAttribute(CODE_FOLD_CONTROL_ATTR, 'true')

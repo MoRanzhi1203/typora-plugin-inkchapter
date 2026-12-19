@@ -59,7 +59,7 @@ change_settings 使用 operation=batch，settings 只有 changes 一项，包含
 
 正文及检查授权下，heading.copy 必填 scope（document 为全文，selection 为当前编辑区选区），返回与复制命令同源的带编号 Markdown。没有有效选区时选区请求失败。每页至多 4096 个 UTF-16 单元，沿用同一 scope、selection 和 next 作为下一页 offset。编号、范围或内容改变后需重新读取。仅返回文本，不写文件或剪贴板。
 
-正文及检查可调用 code.copy，输入零基渲染顺序 index，输出与工具栏复制相同的源码和折叠事实。每页至多 4096 个 UTF-16 单元，续页原样传 block 并用 next 作 offset。节点重建、顺序或文本变化须丢弃原定位。此适配不改剪贴板。
+正文及检查可调用 code.copy，输入零基渲染顺序 index，输出与工具栏复制相同的源码和折叠事实。每页至多 4096 个 UTF-16 单元，续页原样传 block 并用 next 作 offset。节点重建、顺序或文本变化须丢弃原定位。此适配不改剪贴板。折叠模块 1.1.0 中，code.copy 和 code.fold.block 使用 schemaVersion 2，新增 hiddenLines，按逻辑行数计算，展开时为 0。旧版本请求需重新发现；code.fold.state 和 code.fold.set 保持版本 1。
 
 视图控制需要本地额外勾选 viewControl、连续模式、当前交接和明确的原生输入状态。invoke_action 顶层携带 ownerEpoch；code.fold.set 输入 folded，code.fold.block 输入 index、block、folded。VIEW_VERIFIED 表示已读回视图，目标是否达到以实际折叠数或 matched 为准。短代码和受光标保护的代码可以保持展开。服务端另核对文档版本与磁盘基线，活动派发不可转用这项授权。
 
