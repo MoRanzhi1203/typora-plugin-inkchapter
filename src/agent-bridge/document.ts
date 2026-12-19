@@ -1,6 +1,6 @@
 import { CapabilityError, type Access, type CapabilityRegistry } from '../core/capability-registry'
 import { randomBytes } from 'crypto'
-import { parseMarkdownHeadings } from '../heading-numbering/heading-number-persistence'
+import { parseMarkdownHeadings } from '../infrastructure/markdown-headings'
 import type { SourceLease } from '../infrastructure/document-source-transaction'
 import type { DocumentDiagnosticsSnapshot } from '../document-utilities/diagnostics-types'
 import type { TaskServices } from './tasks'

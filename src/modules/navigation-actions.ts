@@ -1,6 +1,6 @@
 import { CapabilityError, type ActionSource, type Binding, type Input } from '../core/capability-registry'
 import { object, type Shape } from '../core/contract-schema'
-import { parseMarkdownHeadings } from '../heading-numbering/heading-number-persistence'
+import { parseMarkdownHeadings } from '../infrastructure/markdown-headings'
 import { sourceBlocks } from '../infrastructure/markdown-source-blocks'
 import { planTocPatch } from '../navigation/insert-toc'
 
