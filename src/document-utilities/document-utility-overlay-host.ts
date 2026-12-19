@@ -1041,6 +1041,7 @@ import {
   type HeadingReasonChipStabilityV2Counters,
   type HeadingVisualDirtyEntry,
 } from './document-diagnostic-heading-reason-chip-stability-v2'
+import { readPanelRows, type PanelRequest, type PanelResult } from './diagnostic-panel'
 import { resolveBusinessContentRoot, type DocumentUtilitiesContext } from './document-utilities-context'
 import {
   isLayoutEpochStale,
@@ -35149,6 +35150,31 @@ export class DocumentUtilityOverlayHost {
     if (nextOpen) this.documentHub?.switchTab('diagnostics')
     else this.documentHub?.close()
     this.scheduleGeometrySync(nextOpen ? 'drawer-open' : 'drawer-close')
+  }
+
+  setDiagnosticPanel(next: PanelRequest): PanelResult | undefined {
+    const hub = this.documentHub, list = this.drawerListEl, key = this.opts.ctx.authority.getDocumentKey()
+    if (!key || this.disposed || !hub || !list || this.snapshot?.documentKey !== key || this.activeLocateTx ||
+        this.diagnosticFixController?.isBusy() || hub.isFixPanelOpen() || (hub.isOpen() && !this.drawerOpen)) return
+    if (!next.open) {
+      if (this.drawerOpen) this.closeDrawer()
+      if (hub.isOpen() || hub.getPanelElement()?.hidden === false) return
+      return { open:false,severity:this.drawerFilter,type:this.drawerTypeFilter,sort:this.drawerSortMode,grouped:this.drawerGrouped,total:0,rendered:0 }
+    }
+    this.drawerTypeFilter = next.type
+    this.drawerSortMode = next.sort
+    this.drawerGrouped = next.grouped
+    this.openDrawer(next.severity)
+    const panel = hub.getPanelElement()
+    if (!panel?.isConnected || panel.hidden || !panel.contains(list) || !this.drawerOpen || hub.isFixPanelOpen() ||
+        key !== this.opts.ctx.authority.getDocumentKey() || this.snapshot?.documentKey !== key) return
+    const state = { open:true,severity:this.drawerFilter,type:this.drawerTypeFilter,sort:this.drawerSortMode,grouped:this.drawerGrouped }
+    if (this.documentDiagnostics().length && (
+      this.drawerFiltersEl?.querySelector('[aria-selected="true"]')?.getAttribute('data-filter') !== state.severity ||
+      this.drawerViewOrderEl?.querySelector<HTMLSelectElement>('[data-sort]')?.value !== state.sort ||
+      this.drawerViewOrderEl?.querySelector<HTMLSelectElement>('[data-type]')?.value !== state.type ||
+      this.drawerViewOrderEl?.querySelector('[data-group-toggle]')?.getAttribute('aria-pressed') !== String(state.grouped))) return
+    return readPanelRows(state,list,filterProjectionsByProblemType(filterProjectionsBySeverity(this.buildDrawerProjections(),state.severity),state.type))
   }
 
   /** V5.1 — explicit intent open. LOCATE_COLLAPSE never blocks a user OPEN:

@@ -41,7 +41,7 @@ import { selectionAction } from './modules/document-selection'
 import { imageListActions } from './modules/image-list-actions'
 import { imageEditAction } from './modules/image-actions'
 import { headingActions } from './modules/heading-source-actions'
-import { diagnosticLocate } from './modules/diagnostic-actions'
+import { diagnosticLocate, diagnosticPanel } from './modules/diagnostic-actions'
 import { captionActions, objectConflict } from './modules/numbering-actions'
 import { formulaAction } from './modules/formula-action'
 import { foldActions, foldCommand } from './modules/code-fold-actions'
@@ -4488,7 +4488,8 @@ export default class extends Plugin<InkChapterSettings> {
     this.register(bindBuiltins(this.actions,catalog,host,{
       'source-safety': [selectionAction(() => this.source.lease())],
       navigation: navigationActions(() => !document.body.classList.contains('typora-sourceview-on')),
-      check: [diagnosticLocate(() => !!this.documentUtilities?.snapshotFor,markdown => {
+      check: [diagnosticPanel(() => !!this.documentUtilities?.getSnapshot(),next => this.documentUtilities?.host.setDiagnosticPanel(next)),
+        diagnosticLocate(() => !!this.documentUtilities?.snapshotFor,markdown => {
         const utilities = this.documentUtilities, snapshot = utilities?.snapshotFor?.(this.activeDocumentKeyForDiagnostics(),markdown)
         if (utilities && snapshot) return { snapshot,locator:utilities.host.locator,
           resolve:(item,index) => utilities.host.resolveCheckedLocation(item,index) }

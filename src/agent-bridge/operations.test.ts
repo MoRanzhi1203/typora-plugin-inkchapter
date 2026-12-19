@@ -12,7 +12,7 @@ import { imageEditAction } from '../modules/image-actions'
 import { CaptionDomAdapter } from '../heading-numbering/caption-dom-adapter'
 import { loadCaptionStore } from '../heading-numbering/caption-store'
 import type { CaptionRecord } from '../heading-numbering/caption-system'
-import { diagnosticLocate } from '../modules/diagnostic-actions'
+import { diagnosticLocate, diagnosticPanel } from '../modules/diagnostic-actions'
 import { DocumentDiagnosticLocator } from '../document-utilities/document-diagnostic-locator'
 import { resolveDiagnosticLocation } from '../document-utilities/document-diagnostic-location'
 import { captionActions } from '../modules/numbering-actions'
@@ -457,6 +457,27 @@ it('keeps configuration read independent, scopes changes to one approved handoff
     expect(c.call('change_settings',batch).error.code).toBe('STALE_PLAN')
     expect(c.write).not.toHaveBeenCalled()
   }
+})
+
+it('requires an active view grant and current ownership before changing the check panel',async () => {
+  const actions = new CapabilityRegistry(), apply = vi.fn((next: Parameters<Parameters<typeof diagnosticPanel>[1]>[0]) => ({ ...next,total:0,rendered:0 }))
+  actions.bind({ id:'check',version:'1',required:{} },[diagnosticPanel(() => true,apply)],new AbortController().signal)
+  for (const allowed of [false,true]) {
+    const c = client('operate',{ actions },false,allowed)
+    const run = (ownerEpoch:string,clear = true) => c.call('invoke_action',{ ...c.ref,ownerEpoch,generation:actions.generation,
+      capabilityId:'diagnostic.panel',schemaVersion:1,input:{ open:true,type:'heading' } },clear)
+    expect(run(opaque()).error.code).toBe(allowed ? 'EDIT_OWNERSHIP_REQUIRED' : 'PERMISSION_DENIED')
+    expect(await c.sessions.handoff(c.id)).toBe(true)
+    const epoch = c.call('get_edit_state').data.ownerEpoch
+    if (!allowed) expect(run(epoch).error.code).toBe('PERMISSION_DENIED')
+    else {
+      expect(run(epoch).data).toMatchObject({ status:'VIEW_VERIFIED',result:{ open:true,type:'heading',severity:'all' } })
+      expect(run(epoch,false).error.code).toBe('IME_ACTIVE')
+      expect(run(epoch).error.code).toBe('EDIT_OWNERSHIP_REQUIRED')
+    }
+    expect(c.write).not.toHaveBeenCalled()
+  }
+  expect(apply).toHaveBeenCalledTimes(1)
 })
 
 it('locates only verified diagnostic handles, with exact multi-target indices and viewport readback', async () => {

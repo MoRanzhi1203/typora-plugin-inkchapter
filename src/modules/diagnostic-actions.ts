@@ -1,9 +1,30 @@
 import { CapabilityError, type Binding } from '../core/capability-registry'
 import { object } from '../core/contract-schema'
+import { defaultPanel, type PanelRequest, type PanelResult } from '../document-utilities/diagnostic-panel'
+import { DIAGNOSTIC_PROBLEM_TYPES, DIAGNOSTIC_SORT_MODES } from '../document-utilities/document-diagnostic-view-order-v1'
 import type { DocumentDiagnostic, DocumentDiagnosticsSnapshot } from '../document-utilities/diagnostics-types'
 import type { DiagnosticLocationResolveResult } from '../document-utilities/document-diagnostic-location'
 import type { DocumentDiagnosticLocator } from '../document-utilities/document-diagnostic-locator'
 import { resolveBusinessContentRoot, resolveEditorScrollContainer } from '../document-utilities/document-utilities-context'
+
+const flag = { type:'boolean' } as const
+const panelFields = { open:flag, grouped:flag, severity:{ type:'string',maxLength:7,enum:['all','error','warning','info'] },
+  sort:{ type:'string',maxLength:8,enum:DIAGNOSTIC_SORT_MODES },type:{ type:'string',maxLength:8,enum:['all',...DIAGNOSTIC_PROBLEM_TYPES] } } as const
+const count = { type:'integer',minimum:0,maximum:2147483647 } as const
+export function diagnosticPanel(ready: () => boolean, apply: (next: PanelRequest) => PanelResult | undefined): Binding {
+  return { contract:{ id:'diagnostic.panel',title:'显示或筛选诊断面板',description:'open=true 时默认显示全部、按文档顺序排列且不分组；关闭只传 open=false。total 为筛选后条目数，rendered 为已加载条目数。',
+    schemaVersion:1,permissions:['view.control'],target:'document',effect:'view',editOwnership:'document-exclusive',idempotency:'none',preview:false,rollback:'none',
+    inputSchema:object(panelFields,['open']),outputSchema:object({ ...panelFields,total:count,rendered:count }) },ready,
+    execute(input) {
+      if (!input.open && Object.keys(input).length !== 1) throw new CapabilityError('INVALID_REQUEST')
+      const next = { ...defaultPanel,...input } as PanelRequest
+      const state = apply(next)
+      if (!state) return unavailable()
+      if (state.open !== next.open || state.open && (state.sort !== next.sort || state.type !== next.type ||
+          state.severity !== next.severity || state.grouped !== next.grouped) || state.rendered > state.total) return failed()
+      return { ...state }
+    } }
+}
 
 interface DiagnosticHost {
   snapshot: DocumentDiagnosticsSnapshot
