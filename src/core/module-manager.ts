@@ -7,7 +7,10 @@ const status = {
   failed: 'FAILED', restart: 'RESTART_REQUIRED', bundled: 'BUNDLED',
 } as const
 export type BuiltinProbe = () => boolean
-export type Assembly = { runtime: ModuleRuntime } | { probes: Readonly<Record<string, BuiltinProbe>> }
+interface ModulePreferences {
+  commitModules(changes: Record<string,boolean>, activate: () => void): void
+}
+export type Assembly = { runtime: ModuleRuntime; prefs?: ModulePreferences } | { probes: Readonly<Record<string, BuiltinProbe>> }
 
 /** The shipped catalog is the source of dependency/version truth. Inventory describes this
  * window's loaded assembly; it does not certify files on disk or a pending replacement. */
@@ -56,6 +59,20 @@ export class ModuleManager {
     return { id, required: Object.keys(spec.required), optional: [...spec.optional], requiredBy, optionalFor,
       installOrder, missing: installOrder.filter(key => this.raw(key) === 'uninstalled'), disableOrder,
       enabledDependents: disableOrder.filter(key => key !== id && status[this.raw(key)] === 'ENABLED') }
+  }
+  apply(plan: ReturnType<ModuleManager['plan']>, access: { local: boolean; check(steps: readonly string[]): void }) {
+    const assembly = this.packageHost
+    const fresh = this.plan(plan.id,plan.enable)
+    if (JSON.stringify(plan) !== JSON.stringify(fresh)) throw new CapabilityError('STALE_PLAN')
+    if (!('runtime' in assembly) || !assembly.prefs || fresh.reason !== 'NONE' && !(fresh.reason === 'DISCONNECT' && access.local)) {
+      throw new CapabilityError('CAPABILITY_UNAVAILABLE')
+    }
+    const { steps, enable } = fresh, prefs = assembly.prefs
+    const check = () => access.check([...steps])
+    check()
+    if (steps.length) assembly.runtime.change(steps,enable,activate =>
+      prefs.commitModules(Object.fromEntries(steps.map(id => [id,enable])),activate),check)
+    return { changed: steps, generation: this.actions.generation }
   }
   plan(id: string, enable: boolean) {
     const { installOrder, disableOrder, missing } = this.dependencies(id)

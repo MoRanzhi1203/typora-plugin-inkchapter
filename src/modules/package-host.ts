@@ -16,6 +16,7 @@ import type { InkChapterSettings } from '../settings/settings-model'
 
 export interface PackageHost {
   actions: CapabilityRegistry
+  modules: ModuleManager
   app: App
   settings: PluginSettings<InkChapterSettings>
   home: InkChapterSettingsHome
@@ -24,7 +25,7 @@ export type PackageFeature = (host: PackageHost, scope: ModuleScope) => void
 
 class ModulePage extends SettingTab {
   get name() { return '模块管理' }
-  constructor(private runtime: ModuleRuntime, private prefs: PackageHost['settings'], private manager: ModuleManager) { super() }
+  constructor(private runtime: ModuleRuntime, private manager: ModuleManager) { super() }
   private off?: () => void
   onhide() { this.off?.(); this.off = undefined }
   onshow() {
@@ -57,8 +58,13 @@ class ModulePage extends SettingTab {
           input.setAttribute('aria-label', '启用' + item.name)
           input.onchange = () => {
             try {
-              this.runtime.toggle(item.id, input.checked)
-              this.prefs.set('moduleEnabled', { ...this.prefs.get('moduleEnabled'), [item.id]: input.checked })
+              const plan = this.manager.plan(item.id,input.checked)
+              if (plan.reason === 'BUSY') throw Error('请等待任务结束')
+              if (plan.steps.length > 1 && !window.confirm('将按顺序' + (plan.enable ? '启用' : '停用') + '：' + names(plan.steps) + '。继续吗？')) {
+                this.render()
+                return
+              }
+              this.manager.apply(plan,{ local: true, check: () => {} })
               this.render()
             } catch (e) {
               this.render()
@@ -67,7 +73,8 @@ class ModulePage extends SettingTab {
               msg.className = 'ic-module-feedback'
               const reason = e instanceof Error && /^(请先[启停]用：|请等待|模块未安装)/.test(e.message)
                 ? e.message.replace(/^(请先启用：)(.+)$/, (_, prefix, id) => prefix + names([id]))
-                : '请检查模块依赖，重新打开设置后再试。'
+                : e instanceof Error && e.message === 'MODULE_RECOVERY_REQUIRED' ? '恢复未确认，请保存文档，退出并检查模块配置。'
+                : '请检查模块依赖及配置文件是否已更改，重新打开设置后再试。'
               msg.textContent = item.name + '未能切换。' + reason
               this.containerEl.prepend(msg)
             }
@@ -90,10 +97,10 @@ export function packagePlugin(catalog: ModuleSpec[], installed: string[], featur
       const order = resolveModules(catalog, installed, abi, capabilities)
       const actions = new CapabilityRegistry()
       const runtime = new ModuleRuntime(order, actions)
-      const manager = new ModuleManager(catalog,actions,{ runtime },abi,capabilities)
       const home = new InkChapterSettingsHome()
       const prefs = new InkChapterPluginSettings(this.app, this.manifest, SETTINGS_SCHEMA_VERSION, installed.includes('headings'))
-      const host: PackageHost = { actions, app: this.app, settings: prefs, home }
+      const manager = new ModuleManager(catalog,actions,{ runtime, prefs },abi,capabilities)
+      const host: PackageHost = { actions, modules: manager, app: this.app, settings: prefs, home }
       const cleanup = () => { home.dispose(); runtime.dispose(); prefs.dispose() }
       this.register(cleanup)
       try {
@@ -109,7 +116,7 @@ export function packagePlugin(catalog: ModuleSpec[], installed: string[], featur
           if (!Object.prototype.hasOwnProperty.call(features, spec.id)) throw Error('缺少模块：' + spec.id)
           return [spec.id, (scope: ModuleScope) => features[spec.id](host, scope)]
         })), disabled)
-        home.addPage({ id: 'modules', title: '模块管理', view: new ModulePage(runtime, prefs, manager) })
+        home.addPage({ id: 'modules', title: '模块管理', view: new ModulePage(runtime, manager) })
         this.register(registerHostCompatibility(home, version))
         this.registerSettingTab(home)
       } catch (error) { cleanup(); throw error }

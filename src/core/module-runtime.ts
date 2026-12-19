@@ -86,6 +86,8 @@ export class ModuleRuntime {
   private readonly bindings = new Map<string, unknown>()
   private readonly factories = new Map<string, Activate>()
   private closing = false
+  private changing = false
+  private cleanupFailed = false
   private readonly listeners = new Set<() => void>()
 
   subscribe(listener: () => void) {
@@ -140,6 +142,52 @@ export class ModuleRuntime {
   }
 
   toggle(id: string, enable: boolean): void {
+    if (this.changing || this.cleanupFailed) throw Error('模块操作尚未完成')
+    this.switchOne(id,enable)
+  }
+
+  /** The manager supplies a fresh, ordered closure. All steps and the final settings
+   * commit are synchronous; callbacks cannot nest another transition. */
+  change(ids: readonly string[], enable: boolean, persist: (activate: () => void) => void, check: () => void) {
+    if (this.changing || this.closing || this.cleanupFailed) throw Error('MODULE_RECOVERY_REQUIRED')
+    const prior = new Map(this.states), changed: string[] = []
+    const verify = () => {
+      if (this.cleanupFailed || this.closing) throw Error('MODULE_RECOVERY_REQUIRED')
+      for (const id of changed) if (this.available(id) !== enable || this.state(id) === 'busy') throw Error('MODULE_CONFLICT')
+      check()
+    }
+    this.changing = true
+    try {
+      verify()
+      persist(() => {
+        if (changed.length) throw Error('MODULE_CONFLICT')
+        for (const id of ids) {
+          verify()
+          if (this.available(id) === enable) throw Error('MODULE_CONFLICT')
+          changed.push(id)
+          this.switchOne(id,enable)
+        }
+        verify()
+      })
+      if (changed.length !== ids.length) throw Error('MODULE_CONFLICT')
+    } catch (error) {
+      let recovery = this.cleanupFailed || this.closing || error instanceof Error && error.message === 'CONFIG_UNCONFIRMED'
+      for (const id of changed.reverse()) {
+        try {
+          if (this.available(id) === enable) this.switchOne(id,!enable)
+          if (this.available(id) === enable) recovery = true
+          else if (enable) this.transition(id,prior.get(id)!)
+        } catch { recovery = true }
+      }
+      if (recovery || this.cleanupFailed) {
+        this.cleanupFailed = true
+        throw Error('MODULE_RECOVERY_REQUIRED')
+      }
+      throw error
+    } finally { this.changing = false; this.publish() }
+  }
+
+  private switchOne(id: string, enable: boolean): void {
     const spec = this.order.find(s => s.id === id)
     if (!spec || this.closing || !this.factories.has(id)) throw Error('模块未安装或已关闭')
     if (['busy','starting','stopping'].includes(this.state(id))) throw Error('请等待任务结束')
@@ -205,6 +253,7 @@ export class ModuleRuntime {
   }
 
   async run<T>(id: string, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    if (this.changing || this.cleanupFailed) throw Error('Module transition in progress')
     this.activate(id)
     const entry = this.active.get(id)!
     entry.tasks++
@@ -227,7 +276,7 @@ export class ModuleRuntime {
     this.active.delete(id)
     entry.abort.abort()
     for (const fn of entry.cleanup.splice(0).reverse()) {
-      try { fn() } catch (error) { console.error('[InkChapter] Module cleanup failed', id, error) }
+      try { fn() } catch (error) { this.cleanupFailed = true; console.error('[InkChapter] Module cleanup failed', id, error) }
     }
     this.transition(id, 'disabled')
   }

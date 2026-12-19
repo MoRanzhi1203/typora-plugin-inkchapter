@@ -1,3 +1,4 @@
+import { commitSettings } from '../infrastructure/settings-transaction'
 import { migrateIndependentControls } from './independent-controls'
 import { PluginSettings, type App, type PluginManifest } from '@typora-community-plugin/core'
 import type { InkChapterSettings } from './settings-model'
@@ -34,13 +35,37 @@ export class InkChapterPluginSettings extends PluginSettings<InkChapterSettings>
     if (this._data && migrateIndependentControls(this._data, modularHeadings && this._data.moduleEnabled?.headings !== false)) this.save()
   }
 
+  private publishing?: string
+  private snapshot() { return JSON.stringify({ version: this.version, settings: this._data }) }
+  /** Synchronous, bounded transition for the combination manager only. Neither the
+   * debounced framework return nor its error-swallowing write is a disk receipt. */
+  commitModules(changes: Record<string,boolean>, activate: () => void) {
+    const current = () => !this.closed && this.filename === 'data/ranzhi.inkchapter' && !this.publishing &&
+      this.host.config === this.repository && this.repository.configDir === this.destination.configDir &&
+      !pending.get(this.repository)?.has(this.key)
+    if (!current()) throw Error('CONFIG_CONFLICT')
+    const before = this.snapshot(), next = { ...this.get('moduleEnabled'), ...changes }
+    const after = JSON.stringify({ version: this.version, settings: { ...this._data, moduleEnabled: next } })
+    commitSettings(this.destination.configDir,before,after,() => {
+      activate()
+      if (!current() || this.snapshot() !== before) throw Error('CONFIG_CONFLICT')
+    })
+    this.publishing = after
+    try {
+      this.set('moduleEnabled',next)
+      if (this.snapshot() !== after) throw Error('CONFIG_UNCONFIRMED')
+    } catch { throw Error('CONFIG_UNCONFIRMED') }
+    finally { this.publishing = undefined }
+  }
+
   override save(): void {
     if (this.closed || !this.destination?.configDir || this.host.config !== this.repository
       || this.host.config.configDir !== this.destination.configDir) return
     // Detach nested objects too. Only changes accepted before a switch may drain.
     let latest: string
     try {
-      latest = JSON.stringify({ version: this.version, settings: this._data })
+      latest = this.snapshot()
+      if (this.publishing === latest) return
     } catch {
       console.error('[InkChapter] 配置序列化失败')
       return
