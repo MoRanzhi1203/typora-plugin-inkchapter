@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { UiConfiguration } from '../settings/ui-configuration'
 import { foldActions } from '../modules/code-fold-actions'
 import { navigationActions } from '../modules/navigation-actions'
 import { planTocInsertion } from '../navigation/insert-toc'
@@ -20,7 +21,7 @@ import { Sessions } from './session'
 const source = '# Draft\r\n\r\nFirst note.\r\n\r\nSecond note.\r\n'
 const replace = (before: string, after: string, input = source) => ({ start: input.indexOf(before), end: input.indexOf(before) + before.length, before, after })
 const changes = [replace('First', 'One'), replace('Second', 'Two')]
-function client(scope: 'save' | 'operate' | 'propose' | 'inspect' | 'read' = 'propose', modules?: Pick<SourcePort,'actions'|'modules'>, manage = false, view = false) {
+function client(scope: 'save' | 'operate' | 'propose' | 'inspect' | 'read' = 'propose', modules?: Pick<SourcePort,'actions'|'modules'|'configuration'>, manage = false, view = false, settings?: 'configRead' | 'configWrite') {
   const id = opaque(), window = opaque()
   let seq = 0, now = 100, disk = 'base', error = false, delayed = false, done = (_ok: boolean) => {}
   const live = { key: 'fixture/a.md', renderer: window, generation: 1, revision: 3, editor: {}, markdown: source }
@@ -45,7 +46,7 @@ function client(scope: 'save' | 'operate' | 'propose' | 'inspect' | 'read' = 'pr
   }
   const { challenge } = send({ kind: 'hello', label: 'client' })
   send({ kind: 'pair', challenge })
-  sessions.decide(id, scope, manage ? ['moduleManage'] : view ? ['viewControl'] : [])
+  sessions.decide(id, scope, manage ? ['moduleManage'] : view ? ['viewControl'] : settings ? [settings] : [])
   const token = response.token
   const call = (tool: string, args = {}, clear = true) => send({ kind: 'call', tool: 'inkchapter_' + tool, args, token }, clear)
   const { id: docId, version } = call('get_active_document').data, ref = { docId, version }
@@ -61,6 +62,36 @@ function client(scope: 'save' | 'operate' | 'propose' | 'inspect' | 'read' = 'pr
     expire() { now += 120000 }, conflict() { disk = 'external' }, corrupt() { error = true },
     delay() { delayed = true }, release() { done(true) } }
 }
+
+it('keeps configuration read independent, scopes changes to one approved handoff and supports one-step undo', async () => {
+  for (const settings of [undefined,'configRead','configWrite'] as const) {
+    let value = {}
+    const store = { configurationRevision: 0, storedUi: () => value,
+      commitUi(next: object, check: () => void) { check(); value = next; this.configurationRevision++ } }
+    const configuration = () => new UiConfiguration({ store, enabled: () => true, generation: () => 1,
+      tocKey: () => 'doc', checkKey: () => 'doc', refresh: vi.fn() })
+    const c = client(settings === 'configRead' ? 'read' : 'operate',{ configuration },false,false,settings)
+    const before = c.call('get_settings',c.ref)
+    if (!settings) { expect(before.error.code).toBe('PERMISSION_DENIED'); continue }
+    expect(before.data.items.length).toBeGreaterThan(0)
+    const batch = { ...c.ref, configVersion: before.data.configVersion, operation: 'batch', ownerEpoch: opaque(),
+      settings: { changes: [{ key: 'bodyTocVisible', scope: 'document', value: false }] } }
+    const denied = c.call('change_settings',batch)
+    if (settings === 'configRead') { expect(denied.error.code).toBe('PERMISSION_DENIED'); continue }
+    expect(denied.error.code).toBe('EDIT_OWNERSHIP_REQUIRED')
+    expect(await c.sessions.handoff(c.id)).toBe(true)
+    batch.ownerEpoch = c.call('get_edit_state').data.ownerEpoch
+    expect(c.call('change_settings',batch,false).error.code).toBe('IME_ACTIVE')
+    const receipt = c.call('change_settings',batch).data
+    expect(receipt.status).toBe('SETTINGS_VERIFIED')
+    expect(value).toEqual({ bodyTocOverrides: { doc: false } })
+    const undo = { ...c.ref, operation: 'undo', ownerEpoch: batch.ownerEpoch, configVersion: receipt.configVersion }
+    expect(c.call('change_settings',undo).data.canUndo).toBe(false)
+    expect(value).toEqual({})
+    expect(c.call('change_settings',batch).error.code).toBe('STALE_PLAN')
+    expect(c.write).not.toHaveBeenCalled()
+  }
+})
 
 it('controls the view only under its own scope, active handoff and a clear input probe', async () => {
   for (const view of [false,true]) {

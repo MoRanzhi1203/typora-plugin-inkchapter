@@ -1,7 +1,7 @@
 import { commitSettings } from '../infrastructure/settings-transaction'
 import { migrateIndependentControls } from './independent-controls'
 import { PluginSettings, type App, type PluginManifest } from '@typora-community-plugin/core'
-import type { InkChapterSettings } from './settings-model'
+import type { InkChapterSettings, InkChapterUiSettings } from './settings-model'
 
 // Only in-flight writes survive an instance. The framework reloads the same
 // module and repository when returning to a vault in the same window.
@@ -36,23 +36,32 @@ export class InkChapterPluginSettings extends PluginSettings<InkChapterSettings>
   }
 
   private publishing?: string
+  private revision = 0
+  get configurationRevision() { return this.revision }
+  storedUi(): Partial<InkChapterUiSettings> { return Object.hasOwn(this._data,'ui') ? this._data.ui ?? {} : {} }
+  commitUi(next: Partial<InkChapterUiSettings>, check: () => void) {
+    this.commitSection('ui',next as InkChapterUiSettings,check)
+  }
   private snapshot() { return JSON.stringify({ version: this.version, settings: this._data }) }
   /** Synchronous, bounded transition for the combination manager only. Neither the
    * debounced framework return nor its error-swallowing write is a disk receipt. */
   commitModules(changes: Record<string,boolean>, activate: () => void) {
+    this.commitSection('moduleEnabled',{ ...this.get('moduleEnabled'), ...changes },activate)
+  }
+  private commitSection<K extends 'moduleEnabled' | 'ui'>(key: K, next: InkChapterSettings[K], activate: () => void) {
     const current = () => !this.closed && this.filename === 'data/ranzhi.inkchapter' && !this.publishing &&
       this.host.config === this.repository && this.repository.configDir === this.destination.configDir &&
       !pending.get(this.repository)?.has(this.key)
     if (!current()) throw Error('CONFIG_CONFLICT')
-    const before = this.snapshot(), next = { ...this.get('moduleEnabled'), ...changes }
-    const after = JSON.stringify({ version: this.version, settings: { ...this._data, moduleEnabled: next } })
+    const before = this.snapshot()
+    const after = JSON.stringify({ version: this.version, settings: { ...this._data, [key]: next } })
     commitSettings(this.destination.configDir,before,after,() => {
       activate()
       if (!current() || this.snapshot() !== before) throw Error('CONFIG_CONFLICT')
     })
     this.publishing = after
     try {
-      this.set('moduleEnabled',next)
+      this.set(key,next)
       if (this.snapshot() !== after) throw Error('CONFIG_UNCONFIRMED')
     } catch { throw Error('CONFIG_UNCONFIRMED') }
     finally { this.publishing = undefined }
@@ -61,6 +70,7 @@ export class InkChapterPluginSettings extends PluginSettings<InkChapterSettings>
   override save(): void {
     if (this.closed || !this.destination?.configDir || this.host.config !== this.repository
       || this.host.config.configDir !== this.destination.configDir) return
+    this.revision++
     // Detach nested objects too. Only changes accepted before a switch may drain.
     let latest: string
     try {

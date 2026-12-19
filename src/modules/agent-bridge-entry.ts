@@ -1,3 +1,5 @@
+import { UiConfiguration } from '../settings/ui-configuration'
+import { documentKeyReader } from './document-context'
 import { assetServices } from '../agent-bridge/assets'
 import type { AssetPorts } from '../agent-bridge/assets'
 import { addAgentPage } from '../agent-bridge/page'
@@ -5,10 +7,15 @@ import type { DocumentCheck } from './check-service'
 import type { PackageFeature } from './package-host'
 import { requireSource } from './source-safety-entry'
 
-export const activate: PackageFeature = ({ home, app, actions, modules }, scope) => {
+export const activate: PackageFeature = ({ home, app, actions, modules, configuration }, scope) => {
   const checks = () => scope.get<DocumentCheck>('document.check')
   scope.own(addAgentPage(home, requireSource(scope).session, app.commands, {
     actions, modules,
+    configuration: () => new UiConfiguration({ store: configuration, generation: () => actions.generation,
+      enabled: id => id !== 'interface' && modules.state(id).state === 'ENABLED',
+      tocKey: documentKeyReader(app), checkKey: documentKeyReader(app,id => !!configuration.get('ui')?.headingCheckOverrides?.[id]),
+      refresh: () => checks()?.recheck(),
+    }),
     services: assetServices({
       installed: format => !!scope.get(format === 'html' ? 'export.web' : 'export.' + format),
       convert: () => scope.get('image.convert'),

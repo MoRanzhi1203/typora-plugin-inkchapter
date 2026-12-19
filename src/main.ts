@@ -27,6 +27,7 @@ import type { CaptionSettings } from './heading-numbering/caption-system'
 import { DEFAULT_SETTINGS, DEFAULT_UI_SETTINGS, resolveUiSettings } from './settings/default-settings'
 import { planAgentFixes } from './document-utilities/agent-fix-plan'
 import { CapabilityRegistry } from './core/capability-registry'
+import { UiConfiguration } from './settings/ui-configuration'
 import { ModuleManager } from './core/module-manager'
 import { bindModuleQueries } from './core/module-actions'
 import * as bundledCatalog from './modules/catalog.json'
@@ -1654,6 +1655,12 @@ export default class extends Plugin<InkChapterSettings> {
   }
 
   // ── B2d — document-scoped async image evidence ───────────────────────────
+
+  private refreshConfiguredUi() {
+    this.applyRibbonVisibility()
+    this.applyAcademicProfile()
+    this.documentUtilities?.refreshContentBlockToolbar()
+  }
 
   private tocDocumentKey(): string | null {
     const { editorPath, activePath, mismatch } = this.source.binding()
@@ -4359,9 +4366,7 @@ export default class extends Plugin<InkChapterSettings> {
         read: () => this.readUiSettings(),
         write: (next) => {
           this.settings.set('ui' as keyof InkChapterSettings, next as never)
-          this.applyRibbonVisibility()
-          this.applyAcademicProfile()
-          this.documentUtilities?.refreshContentBlockToolbar()
+          this.refreshConfiguredUi()
         },
       })
       settingsHome.addPage({ id: 'interface', title: '界面与导航', view: uiTab })
@@ -4485,6 +4490,11 @@ export default class extends Plugin<InkChapterSettings> {
       formula: [formulaAction(() => this.source.lease().markdown, () => this.captionService?.formulaDocxExportPlans())],
     }, () => addAgentPage(settingsHome, this.source, this.app.commands, {
       actions: this.actions,
+      configuration: () => new UiConfiguration({ store: pluginSettings, generation: () => this.actions.generation,
+        enabled: id => id === 'interface' || id === 'navigation' || manager.state(id).state === 'ENABLED',
+        tocKey: () => this.tocDocumentKey(), checkKey: () => this.activeDocumentKeyForDiagnostics(),
+        refresh: () => this.refreshConfiguredUi(),
+      }),
       services: assetServices({
         installed: () => true, convert: () => convertImageReferences,
         library: () => {

@@ -1,11 +1,13 @@
 /** Shared, closed schemas. No host, SDK or platform imports. */
 export const protocol = '1.4'
-export const connectorVersion = '1.6.1'
+export const connectorVersion = '1.7.0'
 export const frameLimit = 65536
 export const idPattern = /^[a-f0-9]{32}$/
 export type Patch = { start: number; end: number; before: string; after: string }
 export const permissions = {
   dispatch: '接收墨章任务',
+  configRead: '查看本库界面、目录和检测设置',
+  configWrite: '查看并修改本库及本文界面、目录和检测设置（须选连续修改）',
   viewControl: '控制当前文档视图（代码折展，须选连续修改）',
   moduleInspect: '查看模块、依赖及启停影响（只读）',
   moduleManage: '管理本库已装业务模块（含连带启停、保存开关；须选连续修改）',
@@ -21,6 +23,7 @@ export type Args = { docId?: string; version?: string; offset?: number; sectionI
   capabilityId?: string; schemaVersion?: number; generation?: number; input?: Record<string, unknown>
   workerId?: string; assignmentId?: string; outcome?: 'completed' | 'failed' | 'blocked' | 'cancelled'; result?: string
   ownerEpoch?: string; candidateHash?: string
+  configVersion?: string; settings?: Record<string,unknown>; operation?: 'batch' | 'undo'
   moduleId?: string; intent?: 'enable' | 'disable'; planId?: string
   proposalId?: string; changes?: Patch[]; summary?: string; code?: string; mode?: 'allSafe'
   diagnostics?: { diagnosticId: string; intent?: 'explicit'; name?: string }[]
@@ -107,6 +110,10 @@ export const definitions = {
   inkchapter_invoke_action: schema({ ...ref, generation: offset, schemaVersion: offset,
     capabilityId: { type: 'string', maxLength: 96, pattern: '^[a-z][a-z0-9-]*([.][a-z][a-z0-9-]*)+$' },
     input: { type: 'object', additionalProperties: true }, ownerEpoch: id },[...required,'generation','schemaVersion','capabilityId','input']),
+  inkchapter_get_settings: schema(ref),
+  inkchapter_change_settings: schema({ ...ref, ownerEpoch: id, configVersion: id,
+    operation: { type: 'string', enum: ['batch','undo'] }, settings: { type: 'object', additionalProperties: true } },
+    [...required,'ownerEpoch','configVersion','operation']),
   inkchapter_plan_modules: schema({ ...ref, generation: offset, moduleId: { type: 'string', maxLength: 96, pattern: '^[a-z][a-z0-9-]*$' },
     intent: { type: 'string', enum: ['enable','disable'] } }),
   inkchapter_apply_modules: schema({ ...ref, planId: id, ownerEpoch: id }),
@@ -125,7 +132,8 @@ export function controlsView(tool: unknown, args: unknown) {
   return tool === 'inkchapter_invoke_action' && isObject(args) && viewIds.some(id => id === args.capabilityId)
 }
 export function usesResources(permission: Permission) {
-  return permission !== 'dispatch' && permission !== 'moduleInspect' && permission !== 'moduleManage' && permission !== 'viewControl'
+  return permission !== 'dispatch' && permission !== 'moduleInspect' && permission !== 'moduleManage' && permission !== 'viewControl' &&
+    permission !== 'configRead' && permission !== 'configWrite'
 }
 export type Tool = keyof typeof definitions
 export const tools = Object.keys(definitions) as Tool[]
@@ -158,6 +166,8 @@ export const routes = {
   inkchapter_report_assignment: 'assignment.report',
   inkchapter_list_actions: 'action.list',
   inkchapter_invoke_action: 'action.invoke',
+  inkchapter_get_settings: 'config.inspect',
+  inkchapter_change_settings: 'config.change',
   inkchapter_plan_modules: 'module.plan-switch',
   inkchapter_apply_modules: 'module.apply-switch',
   inkchapter_get_edit_state: 'edit.ownership',

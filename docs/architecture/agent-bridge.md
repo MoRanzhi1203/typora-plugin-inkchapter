@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.6.1）
+# Agent 联通：本机文档协议 1.4（连接程序 1.7.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -28,6 +28,8 @@ IPC 是逐行 UTF-8 JSON，Broker 在宿主侧添加独立的连接标识。请�
 |propose_diagnostic_fixes|引用、可选 code 和 mode，或 diagnostics|允许提案及可用修复规划器；只从同版本 verified 诊断生成预案|
 |preview_edits|proposalId|原稿检查状态、已选补丁、行号、章节和候选哈希|
 |get_edit_state|无|提案权限。返回 state、mine 和 policy；仅当前持有者在 AGENT_OWNED 取得 ownerEpoch|
+|get_settings|引用|单独的 configRead，返回可用设置、值约束、生效来源、configVersion 和 canUndo|
+|change_settings|引用、ownerEpoch、configVersion、operation、可选 settings|configWrite 与当前交接；batch 批量修改或 undo 撤回最后一次改动|
 |plan_modules|引用、generation、moduleId、intent|组合包本库业务模块启停计划，intent 取 enable / disable；返回 planId、steps、expiresAt 和 generation|
 |apply_modules|引用、ownerEpoch、planId|启停差量并保存本库开关；SETTINGS_VERIFIED 或 UNCHANGED。切换后重新取编辑权状态与动作目录|
 |execute_operation|引用、ownerEpoch、proposalId、candidateHash|本地连续授权和已交接时执行一个 PREVIEW_READY 候选，返回原回执及新版本|
@@ -46,6 +48,12 @@ IPC 是逐行 UTF-8 JSON，Broker 在宿主侧添加独立的连接标识。请�
 [动作注册中心](../../src/core/capability-registry.ts)按作用域注册，同批拒绝重复 ID。schemaVersion 是单个动作的接口版，moduleVersion 是发布者版本，generation 是当前装配代次，version 是文档版本。调用时再次核对文档、服务、权限及封闭参数，结果也必须符合契约。STALE_PLAN 时丢弃所有旧页再发现，VERSION_INCOMPATIBLE 时核对接口，STALE_SOURCE 时重新读取文档版本。决不能自动重放有副作用的调用。切换连接程序或插件版本后须重新连接。
 
 运行 `pnpm run audit:capabilities` 生成 `artifacts/capabilities/manifest.json`。清单含模块目录、设置入口、专用工具输入及最小返回字段、业务动作、命令位置、权限与测试映射。CALLABLE 表示已有调用路径，UI_ADAPTER 表示已有交互等效路径；GAP 表示缺少完整调用路径，未定契约使用 null。静态清单不能证明具体装配的可用性或执行结果。审计会拒绝重复、孤立命令和未识别的命令工厂；新增非命令交互也要更新[语义映射](../../scripts/architecture/capability-map.mjs)。最终交付检查增加 `--require-complete`，存在缺口时失败。
+
+## 界面、目录及诊断配置
+
+[配置服务](../../src/settings/ui-configuration.ts)只开放当前装配支持的界面、代码预览、目录和文档检查字段。get_settings 的 items 给出 key、schema、default、global、effective、source、documentScope 和 sideEffect。source 为 default / global / document。configVersion 是本连接的不透明版本，切稿、模块换代、本地设置变化或其他配置提交后须重读。不会返回其他文档的键、路径、图床设置和凭据。
+
+change_settings 使用 operation=batch，settings 只有 changes 一项，包含 1–32 行，仍受单帧上限约束。每行只有 key、scope（global 或 document）与 value；null 删除该层设置。仅 documentScope 为真的键可按本文写入。重复键与范围、未知字段、取值不合法或一项缺失都拒绝整批。operation=undo 不带 settings，使用最新 configVersion，仅撤回当前连接上一批，没有跨连接的历史恢复。核对结果 SETTINGS_VERIFIED 或 UNCHANGED、实际生效来源以及更新的版本。配置回执不证明异步重绘或重新检测已结束。
 
 ## 代码块视图与复制
 

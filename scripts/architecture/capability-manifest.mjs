@@ -102,6 +102,8 @@ const outputs = {
   'document.read': fragment, 'heading.outline': page, 'section.read': fragment, 'diagnostic.list': page, 'image.references': page,
   'document.save': basic({ clientId: 'string', docId: 'string', version: 'string', status: 'string' }),
   'document.save-status': basic({ clientId: 'string', docId: 'string', version: 'string', status: 'string' }),
+  'config.inspect': basic({ configVersion: 'string', items: 'array', canUndo: 'boolean' }),
+  'config.change': basic({ configVersion: 'string', items: 'array', canUndo: 'boolean', status: 'string' }),
   'module.plan-switch': basic({ planId: 'string', generation: 'integer', steps: 'array', expiresAt: 'integer' }),
   'module.apply-switch': basic({ planId: 'string', generation: 'integer', changed: 'array', status: 'string' }),
   'edit.ownership': basic({ state: 'string', mine: 'boolean', policy: 'string' }),
@@ -138,11 +140,12 @@ const actions = inventory.map(row => {
   const { id, effect } = row, mod = modules.get(row.moduleId), binding = bindings.get(id)
   const format = id.match(/^export\.(docx|html|pdf|png)$/)?.[1]
   const incomplete = partial[id]
-  const route = routes.get(format ? 'export.document' : incomplete?.[0] ?? id)
+  const settings = ['ui.settings','code.settings','toc.settings','diagnostic.settings'].includes(id)
+  const route = routes.get(settings ? 'config.change' : format ? 'export.document' : incomplete?.[0] ?? id)
   const view = binding?.effect === 'view' && viewIds.includes(id) && binding.editOwnership === 'document-exclusive'
   const callable = !incomplete && (!!route || binding?.effect === 'read' || view || id === 'toc.insert' && binding?.effect === 'buffer-write')
   const status = callable ? ['document.selection','code.copy'].includes(id) ? 'UI_ADAPTER' : 'CALLABLE' : 'GAP'
-  const tests = binding?.effect === 'buffer-write' ? ['src/agent-bridge/operations.test.ts'] : route?.tests ?? (id === 'document.selection' ? ['src/modules/document-selection.test.ts']
+  const tests = settings ? ['src/settings/ui-configuration.test.ts','src/agent-bridge/operations.test.ts'] : binding?.effect === 'buffer-write' ? ['src/agent-bridge/operations.test.ts'] : route?.tests ?? (id === 'document.selection' ? ['src/modules/document-selection.test.ts']
     : view ? ['src/agent-bridge/operations.test.ts','src/document-utilities/content-block-toolbar-controller.test.ts']
     : binding && id.startsWith('module.') ? ['src/core/module-manager.test.ts','src/agent-bridge/session.test.ts']
     : id === 'formula.facts' ? ['src/modules/formula-action.test.ts']
@@ -152,7 +155,7 @@ const actions = inventory.map(row => {
   for (const test of tests) ensure(fs.existsSync(test),'Missing test: ' + test)
   const doc = effect === 'buffer-write' || effect === 'save'
   const ui = row.commands.flatMap(command => commandSites.get(command).map(site => ({ command, ...site })))
-  const permissionKey = format ? 'export' : ({ 'document.active':'document.read','document.save':'document.save','document.read':'document.read',
+  const permissionKey = settings ? 'config.write' : format ? 'export' : ({ 'document.active':'document.read','document.save':'document.save','document.read':'document.read',
     'heading.outline':'document.inspect','section.read':'document.inspect','diagnostic.list':'document.inspect',
     'diagnostic.propose':'propose','image.references':'resources','gallery.list':'gallery','share.create':'share',
     'document.replace':'propose','diagnostic.fix':'propose','image.convert':'migrate','image.upload':'transfer','image.download':'transfer' })[id]
@@ -165,12 +168,12 @@ const actions = inventory.map(row => {
     tool: route?.tool ?? (callable ? 'inkchapter_invoke_action' : null), ...(format && { fixed: { format } }),
     permissions: binding?.permissions ?? (permission ?? null),
     target: binding?.target ?? (effect === 'module-change' ? 'installation' : effect === 'config-write' ? 'user' : 'document'),
-    editOwnership: binding?.editOwnership ?? (doc ? 'document-exclusive' : 'none'),
+    editOwnership: binding?.editOwnership ?? (doc || settings ? 'document-exclusive' : 'none'),
     schemaVersion: binding?.schemaVersion ?? (route ? 1 : null),
     transport: route ? { protocol, service: route.service } : null,
     inputSchema: binding?.inputSchema ?? route?.inputSchema ?? null, outputSchema: binding?.outputSchema ?? route?.outputSchema ?? null,
     preview: binding?.preview ?? (route ? route.service === 'tasks' && id !== 'image.references' || route.service === 'operations' : null),
-    rollback: binding?.rollback ?? (doc ? 'undo' : 'none'),
+    rollback: binding?.rollback ?? (doc || settings ? 'undo' : 'none'),
     idempotency: binding?.idempotency ?? (route?.inputSchema.properties.clientId ? 'request-key' : effect === 'read' ? 'read-only' : 'none'),
     tests, ...(status === 'GAP' && { reason: incomplete?.[1] ?? (binding ? 'No authorized remote path' : 'No complete remote contract') }) }
 })

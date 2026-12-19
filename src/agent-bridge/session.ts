@@ -1,5 +1,6 @@
 import { capabilities, display, DocumentGrant, opaque, Refusal, sameDocument } from './document'
 import type { SourcePort } from './document'
+import { ConfigurationError, type UiConfiguration } from '../settings/ui-configuration'
 import { LocalGrant } from './authority'
 import { CapabilityError } from '../core/capability-registry'
 import type { ModuleManager } from '../core/module-manager'
@@ -23,6 +24,7 @@ export interface Transport {
 import type { SaveReceipt } from './save'
 type Saved = SaveReceipt & { clientId: string; docId: string; version: string }
 interface Peer {
+  configuration?: UiConfiguration
   modulePlan?: { manager: ModuleManager; plan: ReturnType<ModuleManager['plan']>; id: string; version: string;
     grant: string; expires: number }
   saves: Map<string,Saved>
@@ -76,6 +78,35 @@ export class Sessions {
       peer.modulePlan = undefined
       peer.operations?.cancelPending()
       this.record(peer,'reclaim','OK')
+    }
+  }
+  private configure(peer: Peer, args: Args, write: boolean) {
+    const { grant, authority, configuration } = peer
+    if (!configuration || !grant?.permissions.includes('configRead') || peer.inbox?.receipt) throw new Refusal('PERMISSION_DENIED')
+    const lease = grant.snapshot(args)
+    if (!write) return configuration.inspect()
+    if (!authority?.permits(this.subject(peer),'config.write',this.now())) throw new Refusal('PERMISSION_DENIED')
+    if (this.saving || [...this.peers.values()].some(p => p.tasks?.busy || p.operations?.reviewing || p.inbox?.receipt)) throw new Refusal('TASK_BUSY')
+    if (args.operation === 'batch' ? !args.settings || !exact(args.settings,['changes']) : args.settings !== undefined) throw new Refusal('INVALID_REQUEST')
+    const target = this.target(peer)
+    try {
+      return this.editing.transact(args.ownerEpoch!,target,current => {
+        const baseline = this.source.writer!.baseline(lease)
+        const check = () => {
+          if (!current() || !authority.permits(this.subject(peer),'config.write',this.now())) throw new Refusal('EDIT_OWNERSHIP_REQUIRED')
+          grant.snapshot(args)
+          if (this.source.writer!.baseline(lease) !== baseline) throw new Refusal('SOURCE_DISK_CONFLICT')
+        }
+        const result = configuration.apply(args.configVersion!,args.settings?.changes,args.operation === 'undo',check)
+        if (result.status !== 'UNCHANGED') for (const other of this.peers.values()) {
+          other.modulePlan = undefined
+          other.operations?.cancelPending()
+        }
+        return result
+      },() => ({ target: this.target(peer), expected: lease.markdown }))
+    } catch (error) {
+      if (error instanceof Refusal) throw error
+      throw new Refusal(error instanceof ConfigurationError ? error.code : 'TASK_FAILED')
     }
   }
   private view(peer: Peer, args: Args) {
@@ -312,7 +343,7 @@ export class Sessions {
     const peer = this.peers.get(id)
     if (!peer?.pending || peer.reserving) return
     if (choice === 'inbox') return this.complete(id, choice, 'PERMISSION_DENIED', ['dispatch'])
-    if (choice === 'deny' || (choice !== 'operate' && choice !== 'save' && choice !== 'propose' && permissions.every(p => p === 'dispatch' || p === 'moduleInspect'))) return this.complete(id, choice, 'PERMISSION_DENIED', permissions)
+    if (choice === 'deny' || (choice !== 'operate' && choice !== 'save' && choice !== 'propose' && permissions.every(p => p === 'dispatch' || p === 'moduleInspect' || p === 'configRead'))) return this.complete(id, choice, 'PERMISSION_DENIED', permissions)
     if (!this.io.reserve || !this.source.writer) return this.complete(id, 'deny')
     try {
       const keys = this.source.writer.identity(peer.pending.lease)
@@ -336,14 +367,22 @@ export class Sessions {
       else if (choice !== 'deny') {
         const canSave = choice === 'save', continuous = canSave || choice === 'operate', propose = continuous || choice === 'propose'
         if (continuous && (!this.source.lockEditor || !this.source.inputClear)) throw new Refusal('CAPABILITY_UNAVAILABLE')
+        const configWrite = permissions.includes('configWrite')
+        if (configWrite && !continuous) throw new Refusal('PERMISSION_DENIED')
+        if (configWrite && !permissions.includes('configRead')) permissions = [...permissions,'configRead']
+        if (permissions.includes('configRead')) {
+          p.configuration = this.source.configuration?.()
+          if (!p.configuration) throw new Refusal('CAPABILITY_UNAVAILABLE')
+        }
         const view = permissions.includes('viewControl')
         if (view && !continuous) throw new Refusal('PERMISSION_DENIED')
         const manage = continuous && permissions.includes('moduleManage')
         if (permissions.includes('moduleManage') && (!manage || !this.source.modules || !this.source.writer?.clean)) throw new Refusal('PERMISSION_DENIED')
         if (manage && !permissions.includes('moduleInspect')) permissions = [...permissions,'moduleInspect']
         p.grant = new DocumentGrant(this.source, lease, this.host, choice === 'inspect' || propose, propose, permissions, choice === 'inbox', continuous, canSave)
-        if (continuous) p.authority = new LocalGrant(this.subject(p),manage ? 'manage' : 'operate','preAuthorized',
+        if (continuous) p.authority = new LocalGrant(this.subject(p),manage || configWrite ? 'manage' : 'operate','preAuthorized',
           ['document.read','document.inspect','document.write',...(canSave ? ['document.save' as const] : []),
+            ...(configWrite ? ['config.read','config.write'] as const : []),
             ...(view ? ['view.control'] as const : []), ...(manage ? ['module.inspect','module.enable','module.disable'] as const : [])],this.now() + 15 * 60000)
         if (permissions.includes('dispatch')) p.inbox = new Inbox(p.grant, p.session, p.client.name, this.now,
           () => this.io.update(), receipt => {
@@ -367,7 +406,7 @@ export class Sessions {
         this.io.update()
         return
       }
-    } catch { refusal = 'DOCUMENT_UNBOUND' }
+    } catch (error) { refusal = error instanceof Refusal ? error.code : 'DOCUMENT_UNBOUND' }
     this.io.send(id, failure(requestId, refusal))
     this.drop(id, refusal)
   }
@@ -422,6 +461,7 @@ export class Sessions {
           tool !== 'inkchapter_inspect_resources')) throw new Refusal('TASK_BUSY')
       if (tool === 'inkchapter_get_edit_state' && this.editing.holder === p.session) this.editing.check(this.target(p))
       const data = controlsView(tool,value.args) ? this.view(p,value.args)
+        : tool === 'inkchapter_get_settings' || tool === 'inkchapter_change_settings' ? this.configure(p,value.args,tool === 'inkchapter_change_settings')
         : tool === 'inkchapter_plan_modules' || tool === 'inkchapter_apply_modules' ? this.modules(id,p,value.args,tool === 'inkchapter_apply_modules')
         : tool === 'inkchapter_get_edit_state' ? { ...this.editing.status(p.session), policy: p.authority?.policy ?? 'perOperation' }
         : tool === 'inkchapter_save_document' || tool === 'inkchapter_get_save_status' ? this.save(p,value.args,tool === 'inkchapter_get_save_status')
