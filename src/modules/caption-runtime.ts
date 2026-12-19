@@ -122,13 +122,13 @@ function captionRuntime(host: PackageHost, source: ReturnType<typeof requireSour
     settings, getDocumentKey: key,
     getMarkdown: () => current() && chapterKey() && document.getElementById('write') ? editor.getMarkdown() : null,
     getActiveFilePath: () => current() ? session.binding().editorPath : null,
-    getHeadingSettings: () => headingScope(settings, chapterKey()).config,
+    getHeadingSettings: () => headingScope(settings, chapterKey(), app.workspace.activeFile).config,
     getObjectNumberingConfigs: configs,
     getSourceOverrideEntries: () => {
       const area = document.getElementById('write'), id = chapterKey()
       if (!area || !id || !current()) throw Error('SOURCE_UNBOUND')
       const headings = new HeadingDomAdapter(); headings.setEditorRoot(area)
-      const items = headings.collectHeadingBindings(), { config, overrides, counterPolicy } = headingScope(settings, id)
+      const items = headings.collectHeadingBindings(), { config, overrides, counterPolicy } = headingScope(settings, id, app.workspace.activeFile)
       return sourceOverrides(items, resolveOverrides(items, overrides, config), counterPolicy)
     },
     reloadContentPreservingUndo: next => {
@@ -156,7 +156,7 @@ function captionRuntime(host: PackageHost, source: ReturnType<typeof requireSour
     const rules = configs()
     const targets = adapter.collectTargets().filter(t => rules[t.type].enabled)
     const sources = scanMarkdownNumberedObjects(markdown, rules).objects
-    const { snapshot, preceding } = readObjectStructure(settings, area, chapter, authority, targets.map(t => t.root))
+    const { snapshot, preceding } = readObjectStructure(settings, area, chapter, authority, targets.map(t => t.root),app.workspace.activeFile)
     const descriptors = adapter.toDescriptors(targets), names = new Map<CaptionTarget, CaptionRecord | null>()
     for (const record of records) {
       if (!collectors.has(record.type) || record.targetAnchor.type !== record.type) continue

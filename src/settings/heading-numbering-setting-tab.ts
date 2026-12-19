@@ -257,7 +257,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
   /** Initialize the draft from persisted settings. */
   private initRangeDraft(): void {
     const rangeSettings = this.numberingService.getLevelRangeSettings()
-    const docPath = this.numberingService.getActiveFilePath()
+    const docPath = this.numberingService.getLevelRangeKey()
     const docOverride = docPath ? rangeSettings.documentOverrides[docPath] : undefined
 
     this.rangeDraft = {
@@ -291,7 +291,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
   /** Revert document draft to persisted state. */
   private revertDocumentDraft(): void {
     const rangeSettings = this.numberingService.getLevelRangeSettings()
-    const docPath = this.numberingService.getActiveFilePath()
+    const docPath = this.numberingService.getLevelRangeKey()
     const docOverride = docPath ? rangeSettings.documentOverrides[docPath] : undefined
     this.rangeDraft.documentMode = docOverride?.mode ?? 'inherit'
     this.rangeDraft.documentMaxLevel = docOverride?.maxLevel ?? rangeSettings.defaultMaxLevel
@@ -1476,6 +1476,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
     docPath: string,
     d: typeof this.rangeDraft,
   ): void {
+    if (this.numberingService.getLevelRangeKey() !== docPath) return
     if (d.documentMode === 'inherit') {
       const rangeSettings = this.numberingService.getLevelRangeSettings()
       const globalMax = rangeSettings.defaultMaxLevel
@@ -1561,6 +1562,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
     limitBtn.title = '保存范围，现有标题保持不变，后续操作最多创建对应级别'
     limitBtn.onclick = () => {
       dismissDialog(overlay,true)
+      if (this.numberingService.getLevelRangeKey() !== docPath) return
       if (targetMode === 'inherit') {
         this.numberingService.setDocumentOverride(docPath, { mode: 'inherit' })
       } else {
@@ -1574,6 +1576,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
     convertBtn.title = '将超出范围的标题转为加粗段落，支持 Ctrl+Z 撤销'
     convertBtn.onclick = () => {
       dismissDialog(overlay,true)
+      if (this.numberingService.getLevelRangeKey() !== docPath) return
       if (targetMode === 'inherit') {
         this.numberingService.setDocumentOverride(docPath, { mode: 'inherit' })
       } else {
@@ -5340,7 +5343,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
     globalCancelBtn.onclick = () => this.handleGlobalCancel(globalSelect)
 
     // ── Document range ──
-    const docPath = this.numberingService.getActiveFilePath()
+    const docPath = this.numberingService.getLevelRangeKey()
     const effectiveMax = this.numberingService.getEffectiveMaxLevel()
 
     const docLabel = el('div', 'inkchapter-range-setting-desc', section)

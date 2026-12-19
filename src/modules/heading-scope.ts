@@ -1,5 +1,5 @@
 import { HeadingOverrideStore } from '../heading-numbering/heading-override-store'
-import { clampMaxLevel, resolveEffectiveMaxLevel, type HeadingNumberingScopeStore } from '../heading-numbering/heading-types'
+import { levelRangeKey, clampMaxLevel, resolveEffectiveMaxLevel, type HeadingNumberingScopeStore } from '../heading-numbering/heading-types'
 import { sanitizeHeadingNumberingScopeStore, resolveEffectiveSettings, getDefaultHeadingNumberingSettings } from '../heading-numbering/heading-numbering-scope-store'
 import type { PackageHost } from './package-host'
 
@@ -13,11 +13,11 @@ export function readHeadingStore(prefs: Prefs): HeadingNumberingScopeStore {
 }
 
 /** Headings and standalone objects must resolve the same document rules, without mounting a settings page. */
-export function headingScope(settings: Prefs, id: string | null) {
+export function headingScope(settings: Prefs, id: string | null, path?: string | null) {
   const store = readHeadingStore(settings)
   const { effectiveSettings: config } = resolveEffectiveSettings(store, id, settings.get('formatLibrary'))
   const range = settings.get('levelRange')
-  config.maxDepth = resolveEffectiveMaxLevel({ defaultMaxLevel: clampMaxLevel(range?.defaultMaxLevel), documentOverrides: range?.documentOverrides ?? {} }, id)
+  config.maxDepth = resolveEffectiveMaxLevel({ defaultMaxLevel: clampMaxLevel(range?.defaultMaxLevel), documentOverrides: range?.documentOverrides ?? {} }, levelRangeKey(range,id,path))
   const local = id ? store.documentOverrides[id] : undefined
   // Resolving moved headings may re-key overrides. Never mutate the persisted record on a read.
   const overrides = new HeadingOverrideStore(id ?? '', { ...(local?.headingOverrides ?? local?.settings?._overrides) })

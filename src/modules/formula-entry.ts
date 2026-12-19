@@ -87,7 +87,7 @@ export const activate: PackageFeature = (host, scope) => {
     const markdown = editor.getMarkdown()
     const sources = scanDisplayFormulas(markdown)
     if (sources.length !== targets.length) { adapter.clearAll(); return }
-    const { snapshot, preceding } = readObjectStructure(settings, root, doc, authority, targets.map(t => t.root))
+    const { snapshot, preceding } = readObjectStructure(settings, root, doc, authority, targets.map(t => t.root),app.workspace.activeFile)
     const resolutions = preceding.map(state => classifyFormulaSemanticResolution(
       !!state, state ? null : 'NO_PRECEDING_HEADING', state?.stableIdentity ?? null, state))
     if (resolutions.some(r => r.decision === 'TRANSIENT_UNRESOLVED')) { adapter.clearAll(); return }

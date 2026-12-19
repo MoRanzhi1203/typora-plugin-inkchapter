@@ -349,6 +349,13 @@ export interface HeadingLevelRangeSettings {
   documentOverrides: Record<string, DocumentHeadingLevelOverride>
 }
 
+/** The original range UI stored an absolute path. Prefer the canonical key if both exist. */
+export function levelRangeKey(range: HeadingLevelRangeSettings | undefined, key: string | null, path?: string | null) {
+  const overrides = range?.documentOverrides
+  if (!key || !path || !overrides || Object.hasOwn(overrides,key)) return key
+  return Object.hasOwn(overrides,path) ? path : key
+}
+
 /** Compute the effective max heading level for a given document. */
 export function resolveEffectiveMaxLevel(
   rangeSettings: HeadingLevelRangeSettings,

@@ -23,7 +23,7 @@ import type {
   NumberingFormatSource,
   BuiltInPresetId,
 } from './heading-types'
-import { resolveEffectiveMaxLevel, clampMaxLevel } from './heading-types'
+import { levelRangeKey, resolveEffectiveMaxLevel, clampMaxLevel } from './heading-types'
 import { HEADING_LEVELS, DEFAULT_HEADING_LEVEL_POSITION, BUILT_IN_PRESET_IDS } from './heading-types'
 import type { HeadingLevelPosition } from './heading-types'
 import { HeadingNumberingAuthority, type HeadingNumberingSnapshot } from './heading-numbering-snapshot'
@@ -2185,6 +2185,8 @@ export class HeadingNumberingService {
   /** A verified external commit (or undo) already published the settings. Never save a second time. */
   reloadCommittedScope(): void {
     this.scopeStore = this.initScopeStore()
+    this.levelRangeEnforcer.resetNotices()
+    this.updateLastEffectiveMaxLevel()
     this.refreshScope('global',null)
     this.notifySettingsListeners()
   }
@@ -3524,9 +3526,11 @@ export class HeadingNumberingService {
   /** Resolve the effective max level for the currently open document. */
   getEffectiveMaxLevel(): HeadingLevel {
     const rangeSettings = this.getLevelRangeSettings()
-    const docKey = this.getDocumentKey()
-    const docPath = this.getActiveFilePath()
-    return resolveEffectiveMaxLevel(rangeSettings, docKey ?? docPath)
+    return resolveEffectiveMaxLevel(rangeSettings, this.getLevelRangeKey())
+  }
+
+  getLevelRangeKey(): string | null {
+    return levelRangeKey(this.getLevelRangeSettings(),this.getDocumentKey(),this.getActiveFilePath())
   }
 
   // ── Heading override store ───────────────────────
@@ -3602,12 +3606,8 @@ export class HeadingNumberingService {
     try {
       const raw = this.ctx.settings.get('specialNumbering') as import('./heading-types').SpecialHeadingNumberingSettings | undefined
       const result = raw ?? { unnumberedCounterPolicy: 'skip' as const, nameSettings: { enabled: false, candidates: [], matchMode: 'trim' as const, matchAction: 'prompt' as const } }
-      // Completely remove name-based unnumbering
-      if (result.nameSettings) {
-        result.nameSettings.enabled = false
-        result.nameSettings.candidates = []
-      }
-      return result
+      // The retired name feature must not mutate persisted preferences on a read.
+      return { ...result, nameSettings: { ...result.nameSettings, enabled: false, candidates: [] } }
     } catch {
       return { unnumberedCounterPolicy: 'skip', nameSettings: { enabled: false, candidates: [], matchMode: 'trim', matchAction: 'prompt' } }
     }

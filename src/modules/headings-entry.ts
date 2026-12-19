@@ -32,7 +32,7 @@ export const activate: PackageFeature = (host, scope) => {
   const toc = acquireToc(host, scope, 'headings')
   const boundDocument = () => !scope.signal.aborted && !session.disposed && !session.binding().mismatch && !!key()
   const current = () => boundDocument() && !document.body.classList.contains('typora-sourceview-on')
-  const effective = () => headingScope(settings, key())
+  const effective = () => headingScope(settings, key(),app.workspace.activeFile)
   const followDocument = () => {
     const config = persistence.getConfig(), prefs = persistence.getSettings(), id = key()
     const adaptive = prefs.existingNumberPolicy === 'adaptive'
