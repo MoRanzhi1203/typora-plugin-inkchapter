@@ -28,7 +28,7 @@ export class EditOwnership {
   private epoch?: string
   private barrier?: EditorBarrier
   private running = false
-  constructor(private changed: () => void) {}
+  constructor(private changed: () => void, private released?: (session: string) => void) {}
   get phase() { return this.state }
   get holder() { return this.owner?.session }
   get busy() { return this.running || !!this.owner }
@@ -75,10 +75,12 @@ export class EditOwnership {
     this.ticket = this.epoch = undefined
     if (this.running) { this.enter('RETURN_REQUESTED'); return }
     if (!this.owner && !this.barrier) return
+    const session = this.holder
     this.owner = undefined
     const barrier = this.barrier
     try { barrier?.release(); this.barrier = undefined }
     catch { this.enter('RECOVERY_REQUIRED'); return }
+    finally { if (session) this.released?.(session) }
     this.enter(invalidated ? 'INVALIDATED' : 'USER_OWNED')
   }
   /** Only short synchronous commits. Never hold the in-flight state over an await. */

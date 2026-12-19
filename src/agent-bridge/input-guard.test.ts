@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { InputGuard } from './input-guard'
 
 it('tracks composition across editor children independently of source changes and untrusted ends', () => {
@@ -23,10 +23,15 @@ it('tracks composition across editor children independently of source changes an
 
 it('guards isComposing without a preceding start and detaches listeners on unload', () => {
   document.body.innerHTML = '<div id="write"></div>'
-  const guard = new InputGuard(), root = document.querySelector('#write')!
+  const stop = vi.fn()
+  const guard = new InputGuard(stop), root = document.querySelector('#write')!
   root.dispatchEvent(new InputEvent('beforeinput', { isComposing: true }))
   expect(guard.blocked).toBe(true)
+  expect(stop).toHaveBeenCalledTimes(1)
+  root.dispatchEvent(new CompositionEvent('compositionupdate'))
+  expect(stop).toHaveBeenCalledTimes(1)
   guard.dispose()
   root.dispatchEvent(new CompositionEvent('compositionstart'))
   expect(guard.blocked).toBe(false)
+  expect(stop).toHaveBeenCalledTimes(1)
 })

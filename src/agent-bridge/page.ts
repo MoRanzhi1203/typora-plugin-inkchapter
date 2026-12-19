@@ -36,6 +36,10 @@ class AgentPage extends SettingTab {
     this.bridge = new Bridge(port)
     this.bridge.update = () => this.refresh()
   }
+  interruptInput() {
+    const sessions = this.bridge.sessions
+    if (sessions?.editing.busy) sessions.editing.release(true)
+  }
   private ownershipBar?: HTMLDivElement
   private async giveControl(id: string) {
     const sessions = this.bridge.sessions
@@ -74,7 +78,17 @@ class AgentPage extends SettingTab {
     const action = held ? button(bar,recovery ? '重试恢复' : '收回编辑权',() => sessions.reclaim()) :
       button(bar,'已结束输入，交出编辑权',() => { if (peer) void this.giveControl(peer.id) })
     action.onmousedown = e => e.preventDefault()
-    if (peer) button(bar,'断开',() => sessions.drop(peer.id)).onmousedown = e => e.preventDefault()
+    if (peer) {
+      const disconnect = () => { if (sessions.list().some(p => p.session === peer.session)) sessions.drop(peer.id) }
+      const stop = button(bar,'断开',disconnect)
+      stop.onmousedown = e => e.preventDefault()
+      // Capture-phase reclaim can replace the whole bar before a click arrives.
+      // The original event still reaches its detached target; only permit revocation here.
+      if (held) {
+        stop.onpointerdown = e => { if (e.isTrusted && e.button === 0 && e.isPrimary) disconnect() }
+        stop.onkeydown = e => { if (e.isTrusted && (e.key === 'Enter' || e.key === ' ')) disconnect() }
+      }
+    }
     document.body.appendChild(bar)
   }
   private disposed = false
@@ -357,12 +371,13 @@ class AgentPage extends SettingTab {
 }
 
 export function addAgentPage(home: InkChapterSettingsHome, source: SourceSession, commands: App['commands'], facts: Omit<SourcePort, 'read'>) {
-  const input = new InputGuard()
+  let page: AgentPage | undefined
+  const input = new InputGuard(() => page?.interruptInput())
   const blocked = () => source.composing || input.blocked
   const owned = new DisposableStore()
   owned.add(() => input.dispose())
   try {
-    const page = new AgentPage({ ...facts, writer: agentWriter(source, facts.refresh, blocked), lockEditor: editorBarrier(source,blocked),
+    page = new AgentPage({ ...facts, writer: agentWriter(source, facts.refresh, blocked), lockEditor: editorBarrier(source,blocked),
       captions: () => source.captionPrefixes(),
       observeHistory: () => observeHistory(source),
       feedback: (message, warning) => warning ? source.tasks.warning(message) : source.tasks.info(message),
@@ -374,8 +389,8 @@ export function addAgentPage(home: InkChapterSettingsHome, source: SourceSession
         return lease
       } }, blocked)
     owned.add(home.addPage({ id: 'agent-bridge', title: page.name, secondary: true, view: page }))
-    owned.add(() => page.dispose())
-    owned.add(commands.register({ id: 'ranzhi.inkchapter:inkchapter.agent.dispatch', title: '墨章：交给 Agent 分析', scope: 'editor', callback: () => page.compose() }))
+    owned.add(() => page?.dispose())
+    owned.add(commands.register({ id: 'ranzhi.inkchapter:inkchapter.agent.dispatch', title: '墨章：交给 Agent 分析', scope: 'editor', callback: () => page?.compose() }))
     return () => owned.dispose()
   } catch (error) {
     owned.dispose()

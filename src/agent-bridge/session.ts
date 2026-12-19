@@ -37,7 +37,12 @@ interface Peer {
 const key = (s: unknown): s is string => typeof s === 'string' && idPattern.test(s)
 export class Sessions {
   private peers = new Map<string, Peer>()
-  readonly editing = new EditOwnership(() => this.io.update())
+  readonly editing = new EditOwnership(() => this.io.update(), session => {
+    for (const peer of this.peers.values()) if (peer.session === session) {
+      peer.modulePlan = undefined
+      peer.operations?.cancelPending()
+    }
+  })
   private subject(p: Peer) { return { session: p.session, host: this.host, docId: p.grant!.docId } }
   private target(p: Peer): EditTarget {
     if (!p.grant?.continuous || !p.authority?.permits(this.subject(p),'document.write',this.now()) ||
@@ -74,11 +79,21 @@ export class Sessions {
   reclaim() {
     const session = this.editing.holder
     this.editing.release()
-    for (const peer of this.peers.values()) if (peer.session === session) {
-      peer.modulePlan = undefined
-      peer.operations?.cancelPending()
-      this.record(peer,'reclaim','OK')
-    }
+    for (const peer of this.peers.values()) if (peer.session === session) this.record(peer,'reclaim','OK')
+  }
+  // Some native candidate windows never reach the DOM. Poll only while delegated;
+  // every individual mutation still requires a separate, fresh native result.
+  private watching?: string
+  private async monitorInput() {
+    const owner = this.editing.holder
+    if (!owner) return
+    const epoch = this.editing.status(owner).ownerEpoch
+    if (!epoch || this.watching === epoch) return
+    this.watching = epoch
+    let clear = false
+    try { clear = await this.source.inputClear?.() === true } catch { /* unknown input state */ }
+    finally { if (this.watching === epoch) this.watching = undefined }
+    if (!clear && this.editing.status(owner).ownerEpoch === epoch) this.editing.release(true)
   }
   private configure(peer: Peer, args: Args, write: boolean) {
     const { grant, authority, configuration } = peer
@@ -280,6 +295,7 @@ export class Sessions {
   }
   reset() { for (const id of this.peers.keys()) this.drop(id) }
   tick() {
+    if (this.editing.phase === 'AGENT_OWNED') void this.monitorInput()
     // Read once per window, not once per session.
     let lease: SourceLease | undefined
     for (const [id, p] of this.peers) {
@@ -447,7 +463,10 @@ export class Sessions {
     const tool = value.tool as Tool
     if (p.grant ? value.token !== p.token : value.token !== null || tool !== 'inkchapter_get_capabilities') return reject('AUTH_REQUIRED')
     try {
-      if (!inputClear) throw new Refusal('IME_ACTIVE')
+      if (!inputClear) {
+        if (this.editing.busy) this.editing.release(true)
+        throw new Refusal('IME_ACTIVE')
+      }
       const structure = structural(tool, value.args)
       if (structure && p.inbox?.receipt) throw new Refusal('PERMISSION_DENIED')
       const service = structure ? 'operations' : route(tool).service

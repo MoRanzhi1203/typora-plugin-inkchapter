@@ -8,6 +8,7 @@ export class InputGuard {
     const root = e.target.closest('#write, #typora-source')
     if (!root) return
     const key = e as KeyboardEvent, input = e as InputEvent
+    const wasPending = this.pending.has(root)
     if (e.type === 'compositionend') {
       if (e.isTrusted) this.pending.delete(root)
       else if (this.pending.has(root)) this.pending.set(root, 'ending')
@@ -17,8 +18,10 @@ export class InputGuard {
       if (!this.pending.has(root)) this.pending.set(root, 'process')
     } else if (e.isTrusted && input.isComposing === false && this.pending.get(root) !== 'active' &&
         (e.type === 'input' || (e.type === 'keyup' && this.pending.get(root) === 'ending'))) this.pending.delete(root)
+    // An isolated isComposing or Process signal can arrive and disappear between two polls.
+    if (!wasPending && this.pending.has(root)) this.onPending?.()
   }
-  constructor() { for (const name of this.names) window.addEventListener(name, this.observe, true) }
+  constructor(private onPending?: () => void) { for (const name of this.names) window.addEventListener(name, this.observe, true) }
   get blocked() {
     for (const root of this.pending.keys()) if (!root.isConnected) this.pending.delete(root)
     return !!this.pending.size

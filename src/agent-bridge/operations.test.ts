@@ -82,6 +82,10 @@ it('keeps configuration read independent, scopes changes to one approved handoff
     expect(await c.sessions.handoff(c.id)).toBe(true)
     batch.ownerEpoch = c.call('get_edit_state').data.ownerEpoch
     expect(c.call('change_settings',batch,false).error.code).toBe('IME_ACTIVE')
+    expect(c.call('change_settings',batch).error.code).toBe('EDIT_OWNERSHIP_REQUIRED')
+    expect(value).toEqual({})
+    expect(await c.sessions.handoff(c.id)).toBe(true)
+    batch.ownerEpoch = c.call('get_edit_state').data.ownerEpoch
     const receipt = c.call('change_settings',batch).data
     expect(receipt.status).toBe('SETTINGS_VERIFIED')
     expect(value).toEqual({ bodyTocOverrides: { doc: false } })
@@ -109,10 +113,14 @@ it('controls the view only under its own scope, active handoff and a clear input
     const epoch = c.call('get_edit_state').data.ownerEpoch
     expect(run(epoch,false).error.code).toBe('IME_ACTIVE')
     expect(change).not.toHaveBeenCalled()
-    if (view) expect(run(epoch).data).toMatchObject({ status: 'VIEW_VERIFIED', result: { folded: 1 } })
-    else expect(run(epoch).error.code).toBe('PERMISSION_DENIED')
+    expect(run(epoch).error.code).toBe(view ? 'EDIT_OWNERSHIP_REQUIRED' : 'PERMISSION_DENIED')
+    expect(await c.sessions.handoff(c.id)).toBe(true)
+    const renewed = c.call('get_edit_state').data.ownerEpoch
+    expect(renewed).not.toBe(epoch)
+    if (view) expect(run(renewed).data).toMatchObject({ status: 'VIEW_VERIFIED', result: { folded: 1 } })
+    else expect(run(renewed).error.code).toBe('PERMISSION_DENIED')
     c.sessions.reclaim()
-    expect(run(epoch).ok).toBe(false)
+    expect(run(renewed).ok).toBe(false)
     expect(change).toHaveBeenCalledTimes(view ? 1 : 0)
     expect(c.write).not.toHaveBeenCalled()
   }
@@ -153,11 +161,15 @@ describe('managed module switches', () => {
     const e1 = epoch()
     expect(apply(first.planId,e1,false).error.code).toBe('IME_ACTIVE')
     expect(commits).toHaveLength(0)
-    expect(apply(first.planId,e1).data.status).toBe('SETTINGS_VERIFIED')
     expect(apply(first.planId,e1).error.code).toBe('STALE_PLAN')
+    expect(await c.sessions.handoff(c.id)).toBe(true)
+    const renewed = plan().data, next = epoch()
+    expect(apply(first.planId,next).error.code).toBe('STALE_PLAN')
+    expect(apply(renewed.planId,next).data.status).toBe('SETTINGS_VERIFIED')
+    expect(apply(renewed.planId,next).error.code).toBe('STALE_PLAN')
     const second = plan('print','enable').data, e2 = epoch()
-    expect(e2).not.toBe(e1)
-    expect(apply(second.planId,e1).error.code).toBe('EDIT_OWNERSHIP_REQUIRED')
+    expect(e2).not.toBe(next)
+    expect(apply(second.planId,next).error.code).toBe('EDIT_OWNERSHIP_REQUIRED')
     expect(apply(second.planId,e2).data.changed).toEqual(['render','print'])
     const third = plan().data, e3 = epoch()
     c.sessions.reclaim()
@@ -213,6 +225,43 @@ describe('delegated operation sessions', () => {
     expect(c.live.markdown).toBe(source.replace('First','One').replace('Second','Two'))
     expect(c.write).toHaveBeenCalledTimes(2)
     expect(c.review()).toBeUndefined()
+  })
+  it.each(['native', 'unknown', 'guard', 'request'])('retires a held epoch and pending edits on %s input uncertainty without a source change', async mode => {
+    const c = client('save'), proposal = plan(c), guard = vi.fn(() => true), release = vi.fn()
+    c.port.lockEditor = () => ({ current: guard, release })
+    const save = c.port.writer!.save = vi.fn(async () => ({ status: 'DISK_VERIFIED' as const }))
+    expect(await c.sessions.handoff(c.id)).toBe(true)
+    const ownerEpoch = c.call('get_edit_state').data.ownerEpoch
+    if (mode === 'request') {
+      expect(c.call('execute_operation',{ ...proposal, ownerEpoch },false).error.code).toBe('IME_ACTIVE')
+    } else {
+      if (mode === 'guard') guard.mockReturnValue(false)
+      c.port.inputClear = async () => { if (mode === 'unknown') throw Error('timeout'); return mode === 'guard' }
+      c.sessions.tick()
+      await Promise.resolve()
+    }
+    expect(release).toHaveBeenCalledTimes(1)
+    expect(c.call('get_edit_state').data).toMatchObject({ state: 'INVALIDATED', mine: false })
+    expect(c.call('get_operation_status',{ proposalId: proposal.proposalId }).data.status).toBe('CANCELLED')
+    expect(c.call('save_document',{ ...c.ref, ownerEpoch, clientId: opaque() }).error.code).toBe('EDIT_OWNERSHIP_REQUIRED')
+    expect(c.call('execute_operation',{ ...proposal, ownerEpoch }).error.code).toBe('EDIT_OWNERSHIP_REQUIRED')
+    expect(c.live.markdown).toBe(source)
+    expect(c.write).not.toHaveBeenCalled()
+    expect(save).not.toHaveBeenCalled()
+  })
+  it('does not let a delayed native failure revoke a subsequent handoff', async () => {
+    const c = client('operate')
+    await c.sessions.handoff(c.id)
+    let finish!: (clear: boolean) => void
+    c.port.inputClear = () => new Promise(resolve => { finish = resolve })
+    c.sessions.tick()
+    c.sessions.reclaim()
+    c.port.inputClear = async () => true
+    expect(await c.sessions.handoff(c.id)).toBe(true)
+    const current = c.call('get_edit_state').data.ownerEpoch
+    finish(false)
+    await Promise.resolve()
+    expect(c.call('get_edit_state').data.ownerEpoch).toBe(current)
   })
   it('requires separate save scope and binds one native dispatch to each intent', async () => {
     for (const scope of ['operate','save'] as const) {
