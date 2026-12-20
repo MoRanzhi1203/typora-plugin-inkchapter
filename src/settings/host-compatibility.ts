@@ -2,6 +2,9 @@ import { SettingTab } from '@typora-community-plugin/core'
 import { hostUpdateReminder, type HostUpdateReminder } from '../infrastructure/host-update-reminder'
 import type { InkChapterSettingsHome } from './inkchapter-settings-home'
 
+const services = new WeakMap<InkChapterSettingsHome, HostUpdateReminder>()
+export const compatibilityFor = (home: InkChapterSettingsHome) => services.get(home)
+
 const label = '屏蔽启动更新提醒'
 class GeneralSettings extends SettingTab {
   get name() { return '通用设置' }
@@ -59,7 +62,9 @@ export function registerHostCompatibility(home: InkChapterSettingsHome, version?
   const updates = hostUpdateReminder(version)
   const view = new GeneralSettings(version, updates)
   home.addPage({ id: 'general', title: view.name, view })
+  if (updates) services.set(home,updates)
   return () => {
+    if (services.get(home) === updates) services.delete(home)
     void updates?.dispose().catch(() => console.error('[InkChapter] 未能恢复 Typora 更新偏好，请检查原生设置。'))
   }
 }

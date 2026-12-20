@@ -1,6 +1,6 @@
 /** Shared, closed schemas. No host, SDK or platform imports. */
 export const protocol = '1.4'
-export const connectorVersion = '1.41.0'
+export const connectorVersion = '1.42.0'
 export const frameLimit = 65536
 export const idPattern = /^[a-f0-9]{32}$/
 export type Patch = { start: number; end: number; before: string; after: string }
@@ -10,6 +10,9 @@ export const permissions = {
   recoveryDelete: '预先允许永久删除本稿指定的已解决恢复记录（须选连续修改，含历史读取，不可撤销）',
   recoveryResolve: '预先允许恢复、保留或合并本稿版本（含历史读取，需连续修改和交接，可能替换正文，不含保存）',
   recoveryRead: '查看当前稿件此路径下的历史恢复版本、同步基线和磁盘内容（含已删除的旧正文）',
+  hostRead: '查看当前 Typora 配置的更新偏好和墨章恢复记录（所有文档库共用）',
+  hostWrite: '允许屏蔽或恢复全部库的 Typora 启动提醒和后台自动检查（含查看，须选连续修改并交接）',
+  hostCheck: '允许手动联网检查 Typora 更新（含查看，可能弹窗，须选连续修改并交接）',
   runtimeRead: '查看当前稿件的插件状态和脱敏运行时诊断（不含正文和路径）',
   runtimeClear: '允许清空当前稿件的内存运行时诊断（含查看，不可撤销）',
   recordsRead: '读取本连接的联通记录和已结束任务结果（任务结果另需接收任务）',
@@ -173,6 +176,9 @@ export const definitions = {
   inkchapter_run_workflow: schema({ ...ref, clientId: id, planId: id, ownerEpoch: id },[...required,'clientId','planId']),
   inkchapter_get_workflow_status: schema({ clientId: id, offset },['clientId']),
   inkchapter_cancel_workflow: schema({ clientId: id }),
+  inkchapter_get_host_settings: schema(ref),
+  inkchapter_plan_host_settings: schema({ ...ref, method:{ type:'string',enum:['suppress','restore','check'] } }),
+  inkchapter_apply_host_settings: schema({ ...ref,planId:id,ownerEpoch:id }),
   inkchapter_runtime_status: schema(ref),
   inkchapter_runtime_snapshot: schema({ ...cursor,recordsVersion:id },required),
   inkchapter_runtime_copy: schema({ ...cursor,recordsVersion:id },required),
@@ -214,7 +220,7 @@ export function controlsView(tool: unknown, args: unknown) {
   return tool === 'inkchapter_invoke_action' && isObject(args) && viewIds.some(id => id === args.capabilityId)
 }
 export function usesResources(permission: Permission) {
-  return permission !== 'runtimeRead' && permission !== 'runtimeClear' && permission !== 'recoveryResolve' && permission !== 'recoveryExport' && permission !== 'recoveryDelete' && permission !== 'recoveryRead' && permission !== 'recordsRead' && permission !== 'recordsClear' && permission !== 'documentHistory' && permission !== 'replaceDocument' && permission !== 'headingOwnership' && permission !== 'captionNames' && permission !== 'workflowExport' && permission !== 'workflowImages' && permission !== 'dispatch' && permission !== 'moduleInspect' && permission !== 'moduleManage' && permission !== 'viewControl' &&
+  return permission !== 'hostRead' && permission !== 'hostWrite' && permission !== 'hostCheck' && permission !== 'runtimeRead' && permission !== 'runtimeClear' && permission !== 'recoveryResolve' && permission !== 'recoveryExport' && permission !== 'recoveryDelete' && permission !== 'recoveryRead' && permission !== 'recordsRead' && permission !== 'recordsClear' && permission !== 'documentHistory' && permission !== 'replaceDocument' && permission !== 'headingOwnership' && permission !== 'captionNames' && permission !== 'workflowExport' && permission !== 'workflowImages' && permission !== 'dispatch' && permission !== 'moduleInspect' && permission !== 'moduleManage' && permission !== 'viewControl' &&
     permission !== 'formatDelete' && permission !== 'configRead' && permission !== 'configWrite' && permission !== 'workflowRun' && permission !== 'workflowManage'
 }
 export type Tool = keyof typeof definitions
@@ -266,6 +272,9 @@ export const routes = {
   inkchapter_run_workflow: 'workflow.run',
   inkchapter_get_workflow_status: 'workflow.status',
   inkchapter_cancel_workflow: 'workflow.cancel',
+  inkchapter_get_host_settings: 'host.inspect',
+  inkchapter_plan_host_settings: 'host.plan',
+  inkchapter_apply_host_settings: 'host.settings',
   inkchapter_runtime_status: 'runtime.status',
   inkchapter_runtime_snapshot: 'runtime.snapshot',
   inkchapter_runtime_copy: 'runtime.copy',

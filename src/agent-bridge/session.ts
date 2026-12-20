@@ -2,6 +2,7 @@ import { capabilities, display, DocumentGrant, opaque, Refusal, sameDocument } f
 import type { SourcePort } from './document'
 import { resolutionTool } from './recovery-resolution'
 import { RecoveryReader } from './recovery'
+import { HostSettings } from './host-settings'
 import { RuntimeDiagnostics } from './runtime-diagnostics'
 import { SessionRecords, type Audit } from './session-records'
 import { Workflows } from './workflows'
@@ -35,6 +36,8 @@ type Saved = SaveReceipt & { clientId: string; docId: string; version: string }
 interface Peer {
   recovery?: RecoveryReader
   pendingResolution?: { version:string; diskHash:string; candidateHash:string }
+  host?: HostSettings
+  hostBusy?: boolean
   runtime?: RuntimeDiagnostics
   records?: SessionRecords
   pingPending?: boolean
@@ -57,6 +60,7 @@ export class Sessions {
   readonly editing = new EditOwnership(() => this.io.update(), session => {
     for (const [id, peer] of this.peers) if (peer.session === session) {
       peer.modulePlan = undefined
+      peer.host?.release()
       peer.grant?.history?.clear()
       peer.pendingResolution = undefined
       peer.recovery?.release()
@@ -490,6 +494,9 @@ export class Sessions {
       else if (choice !== 'deny') {
         const canSave = choice === 'save', continuous = canSave || choice === 'operate', propose = continuous || choice === 'propose'
         if (continuous && (!this.source.lockEditor || !this.source.inputClear)) throw new Refusal('CAPABILITY_UNAVAILABLE')
+        const hostEffects = permissions.includes('hostWrite') || permissions.includes('hostCheck')
+        if (hostEffects && !continuous) throw new Refusal('PERMISSION_DENIED')
+        if (hostEffects && !permissions.includes('hostRead')) permissions = [...permissions,'hostRead']
         const recoveryEffects = permissions.includes('recoveryExport') || permissions.includes('recoveryDelete') || permissions.includes('recoveryResolve')
         if (!continuous && recoveryEffects) throw new Refusal('PERMISSION_DENIED')
         if (permissions.includes('recoveryResolve') && !this.source.writer?.recoveryGate) throw new Refusal('CAPABILITY_UNAVAILABLE')
@@ -521,6 +528,11 @@ export class Sessions {
         if (permissions.includes('moduleManage') && (!manage || !this.source.modules || !this.source.writer?.clean)) throw new Refusal('PERMISSION_DENIED')
         if (manage && !permissions.includes('moduleInspect')) permissions = [...permissions,'moduleInspect']
         p.grant = new DocumentGrant(this.source, lease, this.host, choice === 'inspect' || propose, propose, permissions, choice === 'inbox', continuous, canSave, !!this.io.ping)
+        if (permissions.includes('hostRead')) {
+          const service = this.source.hostUpdates?.()
+          if (!service) throw new Refusal('CAPABILITY_UNAVAILABLE')
+          p.host = new HostSettings(this.source,p.grant,service,this.now)
+        }
         if (permissions.includes('runtimeRead')) {
           const scope = this.source.auditScope?.()
           if (!scope) throw new Refusal('CAPABILITY_UNAVAILABLE')
@@ -531,8 +543,10 @@ export class Sessions {
           if (!protection) throw new Refusal('CAPABILITY_UNAVAILABLE')
           p.recovery = new RecoveryReader(p.grant,protection,this.now)
         }
-        if (continuous) p.authority = new LocalGrant(this.subject(p),manage || configWrite || editFlows ? 'manage' : 'operate','preAuthorized',
+        if (continuous) p.authority = new LocalGrant(this.subject(p),manage || configWrite || editFlows || hostEffects ? 'manage' : 'operate','preAuthorized',
           ['document.read','document.inspect','document.write',...(canSave ? ['document.save' as const] : []),
+            ...(permissions.includes('hostWrite') ? ['host.write'] as const : []),
+            ...(permissions.includes('hostCheck') ? ['host.check'] as const : []),
             ...(history ? ['document.history'] as const : []),
             ...(permissions.includes('recoveryResolve') ? ['recovery.resolve'] as const : []),
             ...(permissions.includes('recoveryDelete') ? ['recovery.delete'] as const : []),
@@ -614,6 +628,36 @@ export class Sessions {
     } catch (error) { refusal = error instanceof Refusal ? error.code : 'DOCUMENT_UNBOUND' }
     this.io.send(id, failure(requestId, refusal))
     this.drop(id, refusal)
+  }
+  private hostSettings(id: string, p: Peer, tool: Tool, requestId: string, args: Args, start: number) {
+    const host = p.host, authority = p.authority
+    if (!host || p.inbox?.receipt) throw new Refusal('PERMISSION_DENIED')
+    if (p.hostBusy) throw new Refusal('TASK_BUSY')
+    p.hostBusy = true
+    let done = false, dispatched = false
+    const finish = (reason?: Code, data?: unknown) => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      p.hostBusy = false
+      if (this.peers.get(id) !== p) return
+      if (reason === 'IME_ACTIVE' && args.ownerEpoch && this.editing.status(p.session).ownerEpoch === args.ownerEpoch) this.editing.release(true)
+      const code = dispatched && reason && reason !== 'READBACK_FAILED' ? 'OUTCOME_UNKNOWN' : reason
+      this.record(p,tool,code ?? 'OK',start)
+      this.io.send(id,code ? failure(requestId,code) : { ok:true,requestId,data })
+      if (reason === 'DOC_NOT_AUTHORIZED' || reason === 'DOCUMENT_UNBOUND' || p.expires <= this.now()) this.drop(id,reason ?? 'TIMEOUT')
+    }
+    const timer = setTimeout(() => finish('TIMEOUT'),3500)
+    void host.call(tool,args,action => {
+      if (done || this.now() >= start + 3500 || p.expires <= this.now()) throw new Refusal('TIMEOUT')
+      if (this.peers.get(id) !== p || p.host !== host || p.inbox?.receipt || action && (authority !== p.authority ||
+          !authority?.permits(this.subject(p),action === 'check' ? 'host.check' : 'host.write',this.now()))) throw new Refusal('PERMISSION_DENIED')
+      if (args.ownerEpoch && !dispatched) {
+        if (this.saving || p.saveUnknown || [...this.peers.values()].some(row => row.tasks?.busy || row.reserving || row.workflows?.busy)) throw new Refusal('TASK_BUSY')
+        this.editing.check(this.target(p))
+        if (this.editing.status(p.session).ownerEpoch !== args.ownerEpoch) throw new Refusal('EDIT_OWNERSHIP_REQUIRED')
+      }
+    },() => { dispatched = true }).then(data => finish(undefined,data),error => finish(error instanceof Refusal ? error.code : 'TASK_FAILED'))
   }
   private checkConnection(id: string, peer: Peer, requestId: string, start: number) {
     if (!peer.grant || peer.grant.inboxOnly) throw new Refusal('PERMISSION_DENIED')
@@ -717,6 +761,7 @@ export class Sessions {
       if (tool.includes('_workflow') && (!p.workflows || p.inbox?.receipt)) throw new Refusal('PERMISSION_DENIED')
       if (tool === 'inkchapter_invoke_action' && value.args.capabilityId === 'image.validate')
         return this.checkImage(id,p,requestId,value.args,start)
+      if (tool.endsWith('_host_settings')) return this.hostSettings(id,p,tool,requestId,value.args,start)
       if (tool === 'inkchapter_check_connection') return this.checkConnection(id,p,requestId,start)
       const recovery = tool.endsWith('_recovery')
       if (recovery && (!p.recovery || p.inbox?.receipt)) throw new Refusal('PERMISSION_DENIED')

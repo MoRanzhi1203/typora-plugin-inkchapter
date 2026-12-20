@@ -117,6 +117,9 @@ const recordList = basic({ status:'string',kind:'string',items:'array' })
 const historyResult = basic({ docId:'string', version:'string', status:'string', direction:'string', bufferVerified:'boolean', disk:'string' })
 const historyRoute = id => id === 'document.undo' || id === 'document.redo'
 const outputs = {
+  'host.inspect':basic({ status:'string',scope:'string',native:['boolean','null'],original:['string','null'],suppressed:'boolean' }),
+  'host.plan':basic({ status:'string',scope:'string',action:'string',planId:'string',expiresAt:'integer',before:'object',network:'boolean',mayOpenDialog:'boolean' }),
+  'host.settings':basic({ status:'string',scope:'string',action:'string',after:'object' }),
   'runtime.status':basic({ status:'string',protocol:'string',connectorVersion:'string',generation:'integer',count:'integer',recording:'boolean',checking:'boolean',protection:'string',watcherFailed:['boolean','null'] }),
   'runtime.snapshot':basic({ status:'string',items:'array',recordsVersion:'string',count:'integer',recording:'boolean',nextOffset:['integer','null'] }),
   'runtime.copy':basic({ status:'string',text:'string',recordsVersion:'string',count:'integer',recording:'boolean',nextOffset:['integer','null'] }),
@@ -162,7 +165,7 @@ const aliases = tools.map(tool => {
   const outputSchema = outputs[id] ?? outputs[service]
   ensure(outputSchema && !bindings.has(id),'Missing output or duplicate route: ' + tool)
   const base = { document: 'session', inbox: 'assignments', tasks: 'tasks', operations: 'operations' }[service]
-  return { id, tool, service, inputSchema, outputSchema, tests: runtimeDiagnostic(id) ? ['src/agent-bridge/runtime-diagnostics.test.ts'] : recoveryResolution(id) ? ['src/agent-bridge/recovery.test.ts','src/document-utilities/document-protection.test.ts'] : recoveryRead(id) || recoveryEffect(id) ? ['src/agent-bridge/recovery.test.ts','src/infrastructure/document-recovery-store.test.ts'] : recordsPermissions[id] ? ['src/agent-bridge/assignments.test.ts'] : historyRoute(id) ? ['src/agent-bridge/operations.test.ts'] : id.startsWith('workflow.') ? ['src/core/workflow.test.ts','src/agent-bridge/operations.test.ts'] : id.startsWith('template.') ? ['src/settings/setting-templates.test.ts','src/agent-bridge/operations.test.ts'] : ['src/agent-bridge/' + base + '.test.ts'] }
+  return { id, tool, service, inputSchema, outputSchema, tests: id.startsWith('host.') ? ['src/agent-bridge/host-settings.test.ts','src/infrastructure/host-update-reminder.test.ts'] : runtimeDiagnostic(id) ? ['src/agent-bridge/runtime-diagnostics.test.ts'] : recoveryResolution(id) ? ['src/agent-bridge/recovery.test.ts','src/document-utilities/document-protection.test.ts'] : recoveryRead(id) || recoveryEffect(id) ? ['src/agent-bridge/recovery.test.ts','src/infrastructure/document-recovery-store.test.ts'] : recordsPermissions[id] ? ['src/agent-bridge/assignments.test.ts'] : historyRoute(id) ? ['src/agent-bridge/operations.test.ts'] : id.startsWith('workflow.') ? ['src/core/workflow.test.ts','src/agent-bridge/operations.test.ts'] : id.startsWith('template.') ? ['src/settings/setting-templates.test.ts','src/agent-bridge/operations.test.ts'] : ['src/agent-bridge/' + base + '.test.ts'] }
 })
 const routes = new Map(aliases.map(row => [row.id,row]))
 ensure(routes.size === tools.length,'Duplicate protocol id')
@@ -184,6 +187,9 @@ const actions = inventory.map(row => {
   const copy = numberedFormat(id)
   if (copy) ensure(row.moduleId === (copy === 'heading-md' ? 'headings' : 'code-caption') &&
     routes.get('export.document')?.inputSchema.properties.format.enum.includes(copy),'Missing numbered export contract: ' + id)
+  const hostSettings = id === 'host.settings'
+  if (hostSettings) ensure(routes.get('host.plan')?.inputSchema.properties.method.enum.join() === 'suppress,restore,check' &&
+    routes.has('host.inspect') && routes.get(id)?.inputSchema.required.includes('ownerEpoch'),'Incomplete host settings contract')
   const replacement = id === 'document.replace'
   if (replacement) ensure(routes.get(id)?.inputSchema.properties.overwrite.enum.join() === 'current-buffer' &&
     routes.get(id).inputSchema.required.includes('totalLength'),'Missing whole-document replacement contract')
@@ -230,7 +236,7 @@ const actions = inventory.map(row => {
     'heading.outline':'document.inspect','section.read':'document.inspect','diagnostic.list':'document.inspect',
     'diagnostic.propose':'propose','image.references':'resources','gallery.list':'gallery','share.create':'share',
     'diagnostic.fix':'propose','image.convert':'migrate','image.upload':'transfer','image.download':'transfer' })[id]
-  const permission = runtimeDiagnostic(id) ? id === 'runtime.clear' ? ['runtimeRead','runtimeClear'] : ['runtimeRead'] : recoveryResolution(id) ? ['document.write','recovery.resolve'] : recoveryEffect(id) ? ['recoveryRead',id] : recoveryRead(id) ? ['document.read','recoveryRead'] : historyRoute(id) ? ['document.write','document.history'] : replacement ? ['propose','replaceDocument'] : permissionKey && [permissionKey]
+  const permission = hostSettings ? ['hostRead','document.write'] : runtimeDiagnostic(id) ? id === 'runtime.clear' ? ['runtimeRead','runtimeClear'] : ['runtimeRead'] : recoveryResolution(id) ? ['document.write','recovery.resolve'] : recoveryEffect(id) ? ['recoveryRead',id] : recoveryRead(id) ? ['document.read','recoveryRead'] : historyRoute(id) ? ['document.write','document.history'] : replacement ? ['propose','replaceDocument'] : permissionKey && [permissionKey]
   if (id === 'format.delete' || id === 'format.reset') permission.push('config.delete-format')
   if (id === 'share.create') permission.push('gallery','remoteWrite')
   if (['image.convert','image.upload','image.download'].includes(id)) permission.push('resources')
@@ -242,6 +248,8 @@ const actions = inventory.map(row => {
     ...((methods || formats) && { service: 'src/modules/heading-formats.ts', fixed: formats ? { formatOffset: 0 } : { operation: 'format' }, methods }),
     ...(diagnosticFix && { service:'src/document-utilities/agent-fix-plan.ts',workflow:id,
       repairActions:['table.caption','code.caption','heading.reconcile'],modes:['selected','allSafe','safeBatch'] }),
+    ...(hostSettings && { service:'src/infrastructure/host-update-reminder.ts',inspectTool:'host.inspect',planTool:'host.plan',
+      methodPermissions:{ suppress:'host.write',restore:'host.write',check:'host.check' } }),
     ...(runtimeDiagnostic(id) && { service:'src/agent-bridge/runtime-diagnostics.ts',target:'document' }),
     ...(['runtime.snapshot','runtime.copy'].includes(id) && { effect:'read',uiEffect:effect,risk:'disclosure',
       adapter:'Return sanitized events for the current document generation without console or clipboard mutation' }),
@@ -264,11 +272,11 @@ const actions = inventory.map(row => {
       service: id === 'object.rules' ? 'src/modules/object-policies.ts' : exceptions ? 'src/modules/heading-exceptions.ts' : id === 'heading.settings' ? 'src/modules/heading-policies.ts' : headingRule ? 'src/modules/heading-rules.ts' : 'src/modules/object-rules.ts', validator: 'src/core/object-rule-contract.ts', workflow: id }),
     permissions: binding?.permissions ?? recordsPermissions[id] ?? (permission ?? null),
     target: binding?.target ?? (runtimeDiagnostic(id) ? 'document' : recordsPermissions[id] ? 'session' : effect === 'module-change' ? 'installation' : effect === 'config-write' ? 'user' : 'document'),
-    editOwnership: binding?.editOwnership ?? (doc || settings || recoveryResolution(id) ? 'document-exclusive' : 'none'),
+    editOwnership: binding?.editOwnership ?? (doc || settings || hostSettings || recoveryResolution(id) ? 'document-exclusive' : 'none'),
     schemaVersion: binding?.schemaVersion ?? (route ? 1 : null),
     transport: route ? { protocol, service: route.service } : null,
     inputSchema: binding?.inputSchema ?? route?.inputSchema ?? null, outputSchema: binding?.outputSchema ?? route?.outputSchema ?? null,
-    preview: binding?.preview ?? (id === 'runtime.clear' || recoveryEffect(id) || recoveryResolution(id) ? true : recordsPermissions[id] ? id.endsWith('.clear') : route ? route.service === 'tasks' && id !== 'image.references' || route.service === 'operations' : null),
+    preview: binding?.preview ?? (hostSettings || id === 'runtime.clear' || recoveryEffect(id) || recoveryResolution(id) ? true : recordsPermissions[id] ? id.endsWith('.clear') : route ? route.service === 'tasks' && id !== 'image.references' || route.service === 'operations' : null),
     rollback: binding?.rollback ?? (doc || settings ? 'undo' : 'none'),
     idempotency: binding?.idempotency ?? (id === 'runtime.copy' ? 'read-only' : route?.inputSchema.properties.clientId ? 'request-key' : effect === 'read' ? 'read-only' : 'none'),
     tests, ...(status === 'GAP' && { reason: incomplete?.[1] ?? (binding ? 'No authorized remote path' : 'No complete remote contract') }) }

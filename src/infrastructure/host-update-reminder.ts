@@ -7,6 +7,8 @@ type NativeValue = boolean | undefined
 type Invoke = (channel: string, ...args: unknown[]) => Promise<unknown>
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 
+export type UpdateAction = 'suppress' | 'restore' | 'check'
+export interface UpdateState { native: boolean | null; original: string | null; suppressed: boolean }
 export class HostUpdateReminder {
   private disposed = false
   constructor(private invoke: Invoke, private store: Store, private locks: Pick<LockManager, 'request'>) {}
@@ -30,29 +32,54 @@ export class HostUpdateReminder {
       if (snapshot === null && !enabled) return false
       const current = await this.read()
       if (this.disposed && !releasing) return false
-      if (snapshot !== null) {
-        if (!['default', 'true', 'false'].includes(snapshot)) throw Error('更新偏好记录无效')
-        // The native UI wins. Never reassert an old choice on startup or unload.
-        if (current !== false) {
-          this.store.removeItem(lease)
-          return false
-        }
-        if (enabled !== false) return true
-        if (snapshot !== 'false') await this.put(snapshot === 'true' ? true : undefined)
+      return this.apply(snapshot,current,enabled)
+    })
+  }
+
+  private async apply(snapshot: string | null, current: NativeValue, enabled?: boolean): Promise<boolean> {
+    if (snapshot === null && !enabled) return false
+    if (snapshot !== null) {
+      if (!['default', 'true', 'false'].includes(snapshot)) throw Error('更新偏好记录无效')
+      // The native UI wins. Never reassert an old choice on startup or unload.
+      if (current !== false) {
         this.store.removeItem(lease)
         return false
       }
-      this.store.setItem(lease, current === undefined ? 'default' : String(current))
-      if (current !== false) {
-        try { await this.put(false) }
-        catch (error) {
-          // A lost IPC acknowledgement may follow a successful native write.
-          if (await this.read() !== false) this.store.removeItem(lease)
-          else return true
-          throw error
-        }
+      if (enabled !== false) return true
+      if (snapshot !== 'false') await this.put(snapshot === 'true' ? true : undefined)
+      this.store.removeItem(lease)
+      return false
+    }
+    this.store.setItem(lease, current === undefined ? 'default' : String(current))
+    if (current !== false) {
+      try { await this.put(false) }
+      catch (error) {
+        // A lost IPC acknowledgement may follow a successful native write.
+        if (await this.read() !== false) this.store.removeItem(lease)
+        else return true
+        throw error
       }
-      return true
+    }
+    return true
+  }
+
+  private async sample(): Promise<UpdateState> {
+    const native = await this.read() ?? null, original = this.store.getItem(lease)
+    if (this.disposed || original !== null && !['default','true','false'].includes(original)) throw Error('无法确认宿主设置')
+    return { native, original, suppressed: original !== null && native === false }
+  }
+  /** A read never reconciles or drops a lease left behind by a native preference edit. */
+  inspect() { return this.locks.request(lease,() => this.sample()) }
+
+  /** One profile lock from the fresh sample through dispatch and native readback. */
+  perform(action: UpdateAction, probe: () => Promise<void>, authorize: (state: UpdateState) => void) {
+    return this.locks.request(lease,async () => {
+      await probe()
+      const state = await this.sample()
+      authorize(state)
+      if (action === 'check') await this.checkManually()
+      else await this.apply(state.original,state.native ?? undefined,action === 'suppress')
+      return this.sample()
     })
   }
 

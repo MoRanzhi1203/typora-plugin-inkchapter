@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.41.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.42.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -305,6 +305,9 @@ apply_modules 在交接期间复查输入法、独占权、源与磁盘一致性
 |delete_recovery|引用、recoveryVersion、recoveryId，可选 planId|独立 recoveryDelete，含 recoveryRead。仅删除本稿已解决且完整的单条记录，核验清单、标记、内容和目录成员，删除后重查。仅 REMOVED 表示删除已验证。|
 |list_recovery|引用，可选 offset、recoveryVersion|recoveryRead。只读当前规范路径，版本绑定实际文件、磁盘内容、保护代次、基线和清单。每页 30 项，最多 4096 条；续页带版本。只返回连接内 recoveryId、角色、大小和状态，不补全 intent。|
 |compare_recovery|引用、recoveryVersion、left、right，可选 recoveryId、pageId|省略 recoveryId 比较当前 local/disk/base，指定时可选该条的 local/disk/base/before/result。逐次核验，比较沿用文档恢复视图；每侧最多 8 MiB。identical 为逐字节一致，左右各含 sha、size、encoding、eol、text。continued 表示下一片直接拼接当前片，再用 nextPageId 请求；收到 null 结束。|
+|get_host_settings|引用|hostRead。当前 Typora 配置共享；native 为布尔或 null（宿主默认），original 为恢复记录 true、false、default 或 null（无记录），suppressed 为墨章屏蔽是否仍生效。读取不会释放恢复记录。|
+|plan_host_settings|引用、method|suppress / restore 需 hostWrite；check 需 hostCheck。返回 before、联网及弹窗影响和有效期 30 秒的 planId。两种授权分别包含 hostRead。|
+|apply_host_settings|引用、planId、ownerEpoch|连续授权和主动交接。锁内复验服务、原生值、恢复记录、权限、版本和输入状态，单次执行。PREFERENCE_VERIFIED 表示读回原生值及恢复记录；CHECK_REQUESTED 仅为检查调用回执。发出后回读失败或超时不得自动重放。|
 |runtime_status|引用|runtimeRead。当前宿主已加载、协议、连接器版本、模块代次、检查服务、保护状态与本稿诊断开关和计数。|
 |runtime_snapshot / runtime_copy|引用、可选 recordsVersion 和 offset|runtimeRead。仅当前文稿代次可归属事件，诊断字段白名单；前者每页 60 条，后者按 UTF-16 分片返回同一 JSON。记录变化报 STALE_PLAN。|
 |runtime_clear|引用、recordsVersion|另需 runtimeClear，60 秒内按序读取全部结构化快照；按事件对象身份复验再清理并回读。|
