@@ -52,9 +52,10 @@ export class SettingTemplates {
     const items = this.book()
     if (method === 'list' && name === undefined) return { configVersion, status: 'LIST',
       items: items.map(({ name,definition }) => ({ name, revision: hash(definition), requires: definition.requires })) }
-    if (method !== 'inspect' && method !== 'preview') return fail()
+    if (method !== 'inspect' && method !== 'preview' && method !== 'export') return fail()
     const item = items.find(row => row.name === nameOf(name))
     if (!item) return fail('CAPABILITY_UNAVAILABLE')
+    if (method === 'export') return { status: 'EXPORTED', configVersion, template:item.definition }
     const result = { ...item, configVersion, revision: hash(item.definition) }
     if (method === 'inspect') return { ...result, status: 'DEFINITION' }
     const { changes } = this.definition(item.definition,false)

@@ -1,6 +1,6 @@
 /** Shared, closed schemas. No host, SDK or platform imports. */
 export const protocol = '1.4'
-export const connectorVersion = '1.84.0'
+export const connectorVersion = '1.85.0'
 export const frameLimit = 65536
 export const idPattern = /^[a-f0-9]{32}$/
 export type Patch = { start: number; end: number; before: string; after: string }
@@ -377,11 +377,11 @@ export const definitions = {
   inkchapter_save_document_as: schema({ ...ref,planId:id,ownerEpoch:id }),
   inkchapter_get_document_file_status: schema({ planId:id }),
   inkchapter_execute_operation: schema({ ...ref, proposalId: id, ownerEpoch: id, candidateHash: { type: 'string', pattern: '^[a-f0-9]{64}$' } }),
-  inkchapter_get_template: schema({ ...ref, method: { type: 'string', enum: ['list','inspect','preview'] }, name: recipeName },[...required,'method']),
+  inkchapter_get_template: schema({ ...ref, method: { type: 'string', enum: ['list','inspect','preview','export'] }, name: recipeName },[...required,'method']),
   inkchapter_change_template: schema({ ...ref, ownerEpoch: id, configVersion: id, name: recipeName,
     method: { type: 'string', enum: ['create','update','apply','delete'] }, definition: { type: 'object', additionalProperties: true } },
     [...required,'ownerEpoch','configVersion','method','name']),
-  inkchapter_get_workflow: schema({ ...ref, method: { type: 'string', enum: ['list','inspect','validate','plan'] },
+  inkchapter_get_workflow: schema({ ...ref, method: { type: 'string', enum: ['list','inspect','validate','plan','export','bind'] },
     name: recipeName, definition: { type: 'object', additionalProperties: true } },[...required,'method']),
   inkchapter_change_workflow: schema({ ...ref, ownerEpoch: id, configVersion: id, name: recipeName,
     method: { type: 'string', enum: ['create','update','delete'] }, definition: { type: 'object', additionalProperties: true } },

@@ -1,4 +1,5 @@
 import { expect, it, vi } from 'vitest'
+import { bindSkill, exportSkill } from './portable-workflow'
 import { workflow } from './workflow'
 import { WorkflowRun, type WorkflowPort } from './workflow-run'
 
@@ -6,6 +7,28 @@ const read = { id: 'scan', action: 'ext-terms.check', schemaVersion: 1, input: {
 const fix = { id: 'fix', action: 'ext-terms.fix', schemaVersion: 1, input: {}, from: 'scan', when: { step: 'scan', count: 'positive' } }
 const save = { id: 'save', action: 'document.save', schemaVersion: 1, input: {} }
 const recipe = (...steps: unknown[]) => ({ schema: 1, steps })
+it('exports private selectors as typed slots and restores references without executing', () => {
+  const original = recipe({ ...read, parallel:'mygroup' },fix,
+    { id:'private', action:'template.apply', schemaVersion:1, input:{ name:'private',revision:'c'.repeat(64) } },
+    { id:'code', action:'code.copy', schemaVersion:2, input:{index:734} })
+  const skill = exportSkill(original)
+  expect(JSON.stringify(skill)).not.toMatch(/ext-terms|scan|mygroup|private|cccc|734/)
+  const bindings = { '@extension1':'ext-local', '@template2':{ name:'paper',revision:'a'.repeat(64) }, '@target3':{index:5} }
+  const result = bindSkill({skill,bindings})
+  expect(result.steps[0]).toMatchObject({ id:'step1',parallel:'group1',action:'ext-local.check' })
+  expect(result.steps[1]).toMatchObject({ from:'step1',when:{ step:'step1',count:'positive' },action:'ext-local.fix' })
+  expect(result.steps[2].input).toEqual(bindings['@template2'])
+  expect(result.steps[3].input).toEqual({index:5})
+  expect(exportSkill(result)).toEqual(skill)
+  for (const bad of [{}, { ...bindings,other:'unused' }, { ...bindings,'@extension1':'../../run' },
+    { ...bindings,'@template2':{name:'paper'} },{ ...bindings,'@target3':{index:5,path:'file'} }]) {
+    expect(() => bindSkill({skill,bindings:bad})).toThrow()
+  }
+  expect(() => bindSkill({skill:original,bindings:{}})).toThrow()
+  expect(() => bindSkill({skill:recipe({...save,input:{shell:'run'}}),bindings:{}})).toThrow()
+  expect(() => bindSkill({skill:recipe({...save,action:'@extension1.exec'}),bindings:{'@extension1':'ext-a'}})).toThrow()
+})
+
 const ok = { status: 'VERIFIED', count: 1 }
 const port = (invoke: WorkflowPort['invoke']): WorkflowPort => ({ invoke, check() {}, failure: e => (e as Error).message })
 

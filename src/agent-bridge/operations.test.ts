@@ -552,6 +552,20 @@ describe('session workflows', () => {
     }
     return { c, ctrl, configuration, actions, save, plan, args, run, result }
   }
+  it('binds a shared skill without changing the draft or invalidating a reviewed plan', async () => {
+    const {c,save,run,result} = await setup()
+    const { skill } = c.call('get_workflow',{ ...c.ref, method:'export',name:'paper' }).data
+    const bind = (bindings:object) => c.call('get_workflow',{ ...c.ref, method:'bind',definition:{skill,bindings} })
+    expect(bind({}).error.code).toBe('INVALID_REQUEST')
+    expect(bind({'@extension1':'ext-missing'}).error.code).toBe('CAPABILITY_UNAVAILABLE')
+    expect(bind({'@extension1':'ext-terms'}).data).toMatchObject({status:'BOUND',definition:{steps:[
+      { action:'ext-terms.check' }, { action:'ext-terms.fix',from:'step1' }, { action:'document.save' }]}})
+    expect(c.write).not.toHaveBeenCalled()
+    expect(save).not.toHaveBeenCalled()
+    expect(run().data.status).toBe('RUNNING')
+    await result()
+    expect(save).toHaveBeenCalledTimes(1)
+  })
   it('applies object persistence through the settings grant, without modifying the draft', async () => {
     const input = { scope:'document', persistence:{ codeOnly:false,storageMode:'source',syncTiming:'manual',existingCaptionPolicy:'preserve' } }
     const steps = [{ id:'objects',action:'object.rules',schemaVersion:1,input }]
@@ -867,6 +881,11 @@ describe('session workflows', () => {
     const r = client('inspect',{ configuration, actions },false,false,'workflowRun')
     const ref = { ...r.ref, name: 'paper' }
     expect(r.call('get_workflow',{ ...ref, method: 'inspect' }).data.definition).toEqual(definition)
+    const exported = r.call('get_workflow',{ ...ref, method:'export' }).data
+    expect(exported.status).toBe('EXPORTED')
+    expect(JSON.stringify(exported.skill)).not.toMatch(/ext-terms|scan|paper/)
+    const portable = { skill:exported.skill, bindings:{ '@extension1':'ext-terms' } }
+    expect(r.call('get_workflow',{ ...r.ref, method:'bind', definition:portable }).error.code).toBe('PERMISSION_DENIED')
     expect(r.call('get_workflow',{ ...ref, method: 'plan' }).error.code).toBe('PERMISSION_DENIED')
     expect(r.call('change_workflow',{ ...ref, method: 'delete', ownerEpoch: opaque(), configVersion: opaque() }).error.code).toBe('PERMISSION_DENIED')
   })
@@ -896,6 +915,9 @@ it('keeps template discovery, metadata edits and application inside the configur
   create.ownerEpoch = c.call('get_edit_state').data.ownerEpoch
   expect(c.call('change_template',create).data.status).toBe('TEMPLATES_VERIFIED')
   expect(reader.call('get_template',{ ...reader.ref, method: 'inspect', name: 'paper' }).data.definition).toMatchObject(definition)
+  const portable = reader.call('get_template',{ ...reader.ref, method:'export',name:'paper' }).data
+  expect(portable.template).toMatchObject(definition)
+  expect(JSON.stringify(portable.template)).not.toMatch(/paper|configVersion|revision|docId/)
   const plan = c.call('get_template',{ ...c.ref, method: 'preview', name: 'paper' }).data
   expect(plan.diff).toMatchObject([{ before: null, value: 5 }])
   const apply = { ...c.ref, method: 'apply', name: 'paper', ownerEpoch: create.ownerEpoch, configVersion: plan.configVersion }

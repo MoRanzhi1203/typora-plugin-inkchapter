@@ -2,6 +2,7 @@ import { createHash } from 'crypto'
 import { conforms, record } from '../core/contract-schema'
 import { CapabilityError } from '../core/capability-registry'
 import { numberingStep, stepPolicy, workflow, workflowRevision, type Step, type Workflow } from '../core/workflow'
+import { bindSkill, exportSkill } from '../core/portable-workflow'
 import { WorkflowRun, type StepResult } from '../core/workflow-run'
 import { WorkflowLibrary } from '../settings/workflow-library'
 import { ConfigurationError, type UiConfiguration } from '../settings/ui-configuration'
@@ -95,13 +96,18 @@ export class Workflows {
     grant.snapshot(args)
     if (tool === 'inkchapter_get_workflow') {
       if (args.method === 'list' && !args.name && !args.definition) return library.list()
+      if (args.method === 'bind' && !args.name && args.definition) {
+        const definition = bindSkill(args.definition)
+        return { status:'BOUND', definition, revision:workflowRevision(definition), steps:this.inspect(definition) }
+      }
       if (args.method === 'validate' && !args.name && args.definition) {
         const definition = workflow(args.definition)
         return { status: 'VALID', revision: workflowRevision(definition), steps: this.inspect(definition) }
       }
-      if (!args.name || args.definition || !['inspect','plan'].includes(args.method!)) return refuse('INVALID_REQUEST')
+      if (!args.name || args.definition || !['inspect','plan','export'].includes(args.method!)) return refuse('INVALID_REQUEST')
       const item = library.inspect(args.name)
       if (args.method === 'inspect') return item
+      if (args.method === 'export') return { status:'EXPORTED',skill:exportSkill(item.definition) }
       const steps = this.inspect(item.definition)
       const { name, definition, revision, configVersion } = item
       const plan = this.plan = { planId: opaque(), name, definition, revision, configVersion,

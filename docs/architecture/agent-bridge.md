@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.84.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.85.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -213,6 +213,10 @@ plan 绑定本稿版本、定义摘要、模块代次及配置版本，120 秒�
 workflowImages 限当前文稿的本地图片，embed 内嵌、relative 重写相对路径、extract 提取内嵌图片到稿件目录。不下载远端，缺失、越界、不支持或合格目标超过 24 处时拒绝整步。转换调用原转换器，提交前重新验证图片、文档和输入状态。workflowExport 允许各格式在一个流程内各出现一次，四种排版文件在文稿目录下新建随机子目录，不接受客户端路径。原生渲染可能加载文中图片或出现交互提示；切出窗口可能使交接失效。长图每一段分别检查执行状态，核对完成回调和全部分段后才报告 FILE_VERIFIED。
 
 get_workflow_status 的 artifacts 每页至多 32 个文件，按 nextOffset 续页。记录 step、sha256、bytes，导出另有 format 和相对于稿件目录的 relative。新 clientId 和新计划是新任务，会新建输出文件或目录；重复查询原意图只读回执。取消不会删除已生成的文件，未知结果应检查输出目录，禁止盲目重跑。
+
+跨库导出只分享响应中的 skill 或 template 对象。inkchapter_get_template 使用 method=export 和 name，保留白名单配置、适用模块及版本，去掉本地名称和当前差异。inkchapter_get_workflow 使用 method=export 和 name，生成 schema 1 的数据型 Skill；步骤和并行组重命名，保留前序依赖。模板、扩展及按具体行或序号定位的输入各自替换为占位符。它不包含外部客户端提示词或脚本。
+
+在目标库用 inkchapter_get_workflow，method=bind，传目标 docId、version 和 definition={skill,bindings}。bindings 须逐一提供导出中出现的槽。例如 @extension1 对应目标模块标识 ext-terms，@template2 对应已在目标库核实的 {name,revision}，@target3 对应针对当前文稿重新选择的完整步骤输入。没有占位符也传空对象。缺少或多给绑定、权限不足、模块缺席或模板过期均会拒绝。BOUND 仅返回经过校验的 definition、版本摘要与影响；需要持久化时继续走 change_workflow 的 create/update，执行前再 plan。模板单独经 change_template 创建，不能从 Skill 带入授权或编辑权。
 
 可复用的客户端 Skill 示例：读取能力与当前文稿，检查上述定义和模板差异，按授权创建或选用现有流程；取得计划后核对范围，等待本人交接，执行一次并轮询。报告每一步的状态、未修复项和保存核验结果。遇到过期先重读，遇到未知结果先调查。此说明由外部客户端解释，墨章只接受结构化定义。
 
