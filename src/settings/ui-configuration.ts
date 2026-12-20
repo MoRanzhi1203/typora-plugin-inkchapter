@@ -5,7 +5,7 @@ import { DEFAULT_UI_SETTINGS, resolveUiSettings } from './ui-defaults'
 import type { InkChapterUiSettings as Ui } from './settings-model'
 import type { InkChapterPluginSettings } from './inkchapter-plugin-settings'
 
-type Store = Pick<InkChapterPluginSettings,'configurationRevision'|'storedUi'|'commitUi'> & Partial<Pick<InkChapterPluginSettings,'storedTemplates'|'commitTemplates'|'storedWorkflows'|'commitWorkflows'>>
+type Store = Pick<InkChapterPluginSettings,'configurationRevision'|'storedUi'|'commitUi'> & Partial<Pick<InkChapterPluginSettings,'configurationReady'|'storedTemplates'|'commitTemplates'|'storedWorkflows'|'commitWorkflows'>>
 type Module = 'navigation' | 'headings' | 'code-fold' | 'check' | 'interface'
 interface Host {
   store: Store
@@ -98,6 +98,7 @@ export class UiConfiguration {
     return () => check?.() === true && identity === this.identity(true)
   }
   private identity(omitRevision = false) {
+    if (this.host.store.configurationReady === false) return fail('RESOURCE_CHANGED')
     return JSON.stringify([this.host.generation(),omitRevision ? null : this.host.store.configurationRevision,this.host.tocKey(),this.host.checkKey(),
       keys.filter(key => this.host.enabled(rules[key][0]))])
   }

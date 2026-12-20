@@ -129,7 +129,7 @@ export function packagePlugin(catalog: ModuleSpec[], installed: string[], featur
         home.addPage({ id: 'modules', title: '模块管理', view: new ModulePage(runtime, manager) })
         this.register(registerHostCompatibility(home, version))
         this.registerSettingTab(home)
-        this.register(watchStartup(this.manifest.dir,runtime))
+        this.register(watchStartup(this.manifest.dir,runtime,() => prefs.configurationReady))
       } catch (error) { cleanup(); throw error }
     }
   }

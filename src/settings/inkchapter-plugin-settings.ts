@@ -1,6 +1,6 @@
 import { commitSettings } from '../infrastructure/settings-transaction'
 import { migrateIndependentControls } from './independent-controls'
-import { PluginSettings, type App, type PluginManifest } from '@typora-community-plugin/core'
+import { Notice, PluginSettings, type App, type PluginManifest } from '@typora-community-plugin/core'
 import type { NumberingSection, InkChapterSettings, InkChapterUiSettings } from './settings-model'
 
 // Only in-flight writes survive an instance. The framework reloads the same
@@ -12,6 +12,8 @@ const pending = new WeakMap<App['config'], Map<string, string>>()
 export class InkChapterPluginSettings extends PluginSettings<InkChapterSettings> {
   private readonly destination: App['config']
   private closed = false
+  private baseline?: string
+  private conflicted = false
   private readonly key: string
   private readonly repository: App['config']
 
@@ -32,11 +34,15 @@ export class InkChapterPluginSettings extends PluginSettings<InkChapterSettings>
     this.destination = Object.create(host.config ?? null, {
       configDir: { value: host.config?.configDir },
     })
+    // Capture the loaded values before the first migration or UI mutation. A stale
+    // renderer must never publish its entire old snapshot over a newer transaction.
+    if (this.filename === 'data/ranzhi.inkchapter' && this._data) this.baseline = this.snapshot()
     if (this._data && migrateIndependentControls(this._data, modularHeadings && this._data.moduleEnabled?.headings !== false)) this.save()
   }
 
   private publishing?: string
   private revision = 0
+  get configurationReady() { return !this.closed && !this.conflicted }
   get configurationRevision() { return this.revision }
   /** A synchronous source commit may reconcile the ownership ledger. Never absorb preference changes. */
   pinPreferences(project: (value: InkChapterSettings['numberingPersistence'] | undefined) => unknown,
@@ -48,7 +54,7 @@ export class InkChapterPluginSettings extends PluginSettings<InkChapterSettings>
       return JSON.stringify([rest,preferences,objects])
     }
     const before = snapshot()
-    return () => !this.closed && this.repository === this.host.config && this.repository.configDir === this.destination.configDir &&
+    return () => !this.closed && !this.conflicted && this.repository === this.host.config && this.repository.configDir === this.destination.configDir &&
       before === snapshot()
   }
   storedUi(): Partial<InkChapterUiSettings> { return Object.hasOwn(this._data,'ui') ? this._data.ui ?? {} : {} }
@@ -70,7 +76,7 @@ export class InkChapterPluginSettings extends PluginSettings<InkChapterSettings>
     this.commitSection('moduleEnabled',{ ...this.get('moduleEnabled'), ...changes },activate)
   }
   private commitSection<K extends NumberingSection | 'image' | 'moduleEnabled' | 'ui' | 'uiTemplates' | 'workflows'>(key: K, next: InkChapterSettings[K], activate: () => void) {
-    const current = () => !this.closed && this.filename === 'data/ranzhi.inkchapter' && !this.publishing &&
+    const current = () => !this.closed && !this.conflicted && this.filename === 'data/ranzhi.inkchapter' && !this.publishing &&
       this.host.config === this.repository && this.repository.configDir === this.destination.configDir &&
       !pending.get(this.repository)?.has(this.key)
     if (!current()) throw Error('CONFIG_CONFLICT')
@@ -80,11 +86,12 @@ export class InkChapterPluginSettings extends PluginSettings<InkChapterSettings>
       activate()
       if (!current() || this.snapshot() !== before) throw Error('CONFIG_CONFLICT')
     })
+    this.baseline = after
     this.publishing = after
     try {
       this.set(key,next)
       if (this.snapshot() !== after) throw Error('CONFIG_UNCONFIRMED')
-    } catch { throw Error('CONFIG_UNCONFIRMED') }
+    } catch { this.conflicted = true; throw Error('CONFIG_UNCONFIRMED') }
     finally { this.publishing = undefined }
   }
 
@@ -99,6 +106,22 @@ export class InkChapterPluginSettings extends PluginSettings<InkChapterSettings>
       if (this.publishing === latest) return
     } catch {
       console.error('[InkChapter] 配置序列化失败')
+      return
+    }
+    if (this.baseline !== undefined) {
+      if (this.conflicted || latest === this.baseline) return
+      try {
+        if (this.publishing) throw Error('CONFIG_CONFLICT')
+        commitSettings(this.destination.configDir,this.baseline,latest,() => {
+          if (this.closed || this.snapshot() !== latest || this.repository !== this.host.config ||
+              this.repository.configDir !== this.destination.configDir) throw Error('CONFIG_CONFLICT')
+        })
+        this.baseline = latest
+      } catch {
+        this.conflicted = true
+        const message = '墨章设置未保存：其他窗口已修改配置，或文件不可写。请重新打开文档库核对设置。'
+        try { Notice.error(message) } catch { console.error('[InkChapter]',message) }
+      }
       return
     }
     let queue = pending.get(this.repository)

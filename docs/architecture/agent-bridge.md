@@ -93,6 +93,8 @@ IPC 是逐行 UTF-8 JSON，Broker 在宿主侧添加独立的连接标识。请�
 
 ## 界面、目录及诊断配置
 
+同库多个窗口共用设置文件。普通界面保存和代理配置事务均在固定目标上比较旧值、加锁、原子替换并回读。另一窗口已经保存时，旧界面会提示未保存并停止写回；代理读取该窗口的配置返回 RESOURCE_CHANGED。请重新打开文档库核对设置，再根据新版本规划。此保护不能阻止同账户其他程序直接重写文件。
+
 [配置服务](../../src/settings/ui-configuration.ts)只开放当前装配支持的界面、代码预览、目录和文档检查字段。get_settings 的 items 给出 key、schema、default、global、effective、source、documentScope 和 sideEffect。source 为 default / global / document。configVersion 是本连接的不透明版本，切稿、模块换代、本地设置变化或其他配置提交后须重读。不会返回其他文档的键、路径、图床设置和凭据。
 
 change_settings 使用 operation=batch，settings 只有 changes 一项，包含 1–32 行，仍受单帧上限约束。每行只有 key、scope（global 或 document）与 value；null 删除该层设置。仅 documentScope 为真的键可按本文写入。重复键与范围、未知字段、取值不合法或一项缺失都拒绝整批。operation=undo 不带 settings，使用最新 configVersion，仅撤回当前连接上一批，没有跨连接的历史恢复。核对结果 SETTINGS_VERIFIED 或 UNCHANGED、实际生效来源以及更新的版本。配置回执不证明异步重绘或重新检测已结束。

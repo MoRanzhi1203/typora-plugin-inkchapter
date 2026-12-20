@@ -47,10 +47,10 @@ export async function observeStartup(folder: string, runtime: Pick<ModuleRuntime
   return true
 }
 
-export function watchStartup(folder: string | undefined,runtime: ModuleRuntime) {
+export function watchStartup(folder: string | undefined,runtime: ModuleRuntime,ready: () => boolean) {
   let live = true
   const timer = setTimeout(() => {
-    if (live && folder) void observeStartup(folder,runtime,() => live).catch(() => { /* leave unconfirmed */ })
+    if (live && folder) void observeStartup(folder,runtime,() => live && ready()).catch(() => { /* leave unconfirmed */ })
   },2500)
   return () => { live = false; clearTimeout(timer) }
 }
