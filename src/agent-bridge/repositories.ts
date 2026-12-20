@@ -5,15 +5,17 @@ import { opaque,Refusal } from './document'
 import { sha } from './local-target'
 import type { Args,TaskTool } from './protocol'
 import type { TaskPlan,TaskServices } from './tasks'
+import { SelectedUpload } from './selected-upload'
 import { RepositoryWrites,type Listed } from './repository-write'
 
 const denied = ():never => { throw new Refusal('ACCESS_UNVERIFIED') }
-export function repositoryTool(tool:string) { return tool === 'inkchapter_plan_repository_create' || tool === 'inkchapter_plan_repository_update' || tool.endsWith('_repository_share') || tool.endsWith('_repositories') || tool.endsWith('_repository') || tool.endsWith('_repository_file') }
+export function repositoryTool(tool:string) { return tool.endsWith('_image_upload') || tool === 'inkchapter_plan_repository_create' || tool === 'inkchapter_plan_repository_update' || tool.endsWith('_repository_share') || tool.endsWith('_repositories') || tool.endsWith('_repository') || tool.endsWith('_repository_file') }
 
 /** Each slot is a local selection, not an index into an arbitrary client list.
  * Expose only approved scopes, filenames and verified, pinned file bytes. */
 export class Repositories {
   private writes:RepositoryWrites
+  readonly uploads:SelectedUpload
   private share?:{ name:string; ids:string[]; choice:RepositoryChoice; repo:Repository; id:string; hash:string;
     expires:number; version:string; generation:number; baseline:string }
   private choices:RepositoryChoice[]
@@ -22,6 +24,7 @@ export class Repositories {
   constructor(private access:()=>RepositoryAccess|undefined,selected:RepositoryChoice[],private now:()=>number) {
     if (!selected.length || selected.length > 12 || new Set(selected.map(c=>c.slot)).size !== selected.length) denied()
     this.choices = selected.map(c => ({ ...c }))
+    this.uploads = new SelectedUpload(()=>this.check(),this.choices,this.now)
     this.writes = new RepositoryWrites(()=>this.check(),this.choices,this.files,this.now)
     this.check()
   }
@@ -32,7 +35,7 @@ export class Repositories {
       return catalog
     } catch { return denied() }
   }
-  release() { this.share = undefined; this.writes.release() }
+  release() { this.share = undefined; this.writes.release(); this.uploads.release() }
   private sharePlan(args:Args,generation:number,baseline:string):TaskPlan {
     const saved = args.planId ? this.share : undefined
     if (args.planId && (!saved || saved.id !== args.planId || saved.generation !== generation || saved.version !== args.version ||
@@ -118,7 +121,7 @@ export class Repositories {
       if (scopes) {
         const items = this.choices.map(c => {
           const p = catalog.resolve(c)
-          return { slot:c.slot,...(c.share && { share:c.share }),...(c.create && { create:c.create }),...(c.update && { update:c.update }),repository:p.owner+'/'+p.repository,branch:p.branch || null,directory:p.remoteDirectory,auth:c.cli ? 'cli' : 'stored' }
+          return { slot:c.slot,...(c.share && { share:c.share }),...(c.create && { create:c.create }),...(c.update && { update:c.update }),...(c.upload && { upload:c.upload }),repository:p.owner+'/'+p.repository,branch:p.branch || null,directory:p.remoteDirectory,auth:c.cli ? 'cli' : 'stored' }
         })
         ctx.verified({ result:'REPOSITORY_SCOPES',details:{ items } })
         return

@@ -12,7 +12,7 @@ type Location = NonNullable<ReturnType<AssetPorts['library']>>
 type Listing = { location:Location;root:string;generation:number;version:string;expires:number;rows:Map<string,LibraryFile> }
 type Review = { listing:Listing;item:LibraryFile;resourceId:string;planId:string;stamp:string;hash:string;expires:number }
 const changed = ():never => { throw new Refusal('RESOURCE_CHANGED') }
-function checkIndex(index:string) {
+export function checkIndex(index:string) {
   const dir = path.dirname(index)
   if (path.basename(index) !== 'image-assets.json' || path.basename(dir) !== 'image') throw new Refusal('TARGET_UNSAFE')
   checkedLocal(path.dirname(dir),true)

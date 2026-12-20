@@ -45,12 +45,12 @@ export interface TaskServices {
   plan(args: Args, lease: SourceLease, indices: number[]): TaskPlan
 }
 export interface ResourceControl {
-  check(epoch:string,generation:number,scope?:'resource.create'|'resource.overwrite'|'resource.share'|'resource.transfer'|'gallery.index'|'image.document'|'image.folder'|'image.global'|'image.locations'|'image.initialize'|'image.adopt'|'image.automation'):void
+  check(epoch:string,generation:number,scope?:'resource.upload'|'resource.create'|'resource.overwrite'|'resource.share'|'resource.transfer'|'gallery.index'|'image.document'|'image.folder'|'image.global'|'image.locations'|'image.initialize'|'image.adopt'|'image.automation'):void
   clear():Promise<boolean>
   commit(epoch:string,lease:SourceLease,baseline:string,next:string,verify:()=>void,dispatch?:()=>void):string
 }
 interface Job {
-  repository?:{ generation:number; epoch?:string; scope?:'resource.share'|'resource.create'|'resource.overwrite' }; chunk?:FileChunk
+  repository?:{ generation:number; epoch?:string; scope?:'resource.upload'|'resource.share'|'resource.create'|'resource.overwrite' }; chunk?:FileChunk
   policy?:PolicyJob
   source?:{ generation:number; copy:boolean }
   storage?:{ generation:number }
@@ -241,10 +241,13 @@ export class ResourceTasks {
     }
     const storage = tool === 'inkchapter_inspect_image_storage' ? this.port.services?.storage?.() : undefined
     if (tool === 'inkchapter_inspect_image_storage' && !storage) return denied('CAPABILITY_UNAVAILABLE')
-    const scope = sharing ? 'resource.share' : tool === 'inkchapter_create_repository_file' || tool === 'inkchapter_plan_repository_create' ? 'resource.create' :
+    const upload = tool.endsWith('_image_upload')
+    const scope = upload ? 'resource.upload' : sharing ? 'resource.share' : tool === 'inkchapter_create_repository_file' || tool === 'inkchapter_plan_repository_create' ? 'resource.create' :
       tool === 'inkchapter_update_repository_file' || tool === 'inkchapter_plan_repository_update' ? 'resource.overwrite' : undefined
     if (scope && args.ownerEpoch) (this.control ?? denied('PERMISSION_DENIED')).check(args.ownerEpoch,generation,scope)
-    const repo = repositoryTool(tool) ? (this.repositories ?? denied('PERMISSION_DENIED')).plan(tool,args,generation,baseline,indices[0],this.port.services?.uploadImage) : undefined
+    const remote = repositoryTool(tool) ? this.repositories ?? denied('PERMISSION_DENIED') : undefined
+    const repo = upload ? remote!.uploads.plan(args,generation,baseline,this.sources ?? denied('STALE_PLAN'),()=>this.port.services?.policy?.()) :
+      remote?.plan(tool,args,generation,baseline,indices[0],this.port.services?.uploadImage)
     let local:TaskPlan|undefined
     const copy = tool === 'inkchapter_copy_image'
     if (sourceTool(tool)) {

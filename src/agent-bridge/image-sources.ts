@@ -31,6 +31,10 @@ export class ImageSources {
     if (item.stamp !== identity(file,false,root)) changed()
     return { file,root,item }
   }
+  expires(id:string,version:string,generation:number) {
+    this.resolve(id,version,generation)
+    return this.listing!.expires
+  }
   read(id:string,version:string,generation:number) {
     const { file,root,item } = this.resolve(id,version,generation)
     const data = inspect(readVerified(file,single,root))

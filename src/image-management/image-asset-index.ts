@@ -182,6 +182,8 @@ export async function sha256File(filePath: string): Promise<FileDigest> {
 }
 
 export interface UpsertLocalFileInput {
+  /** An already verified GitHub location, committed with this exact local digest. */
+  verifiedRemote?:Omit<RecordRemoteLocationInput,'assetId'|'now'|'availability'>
   /** Final synchronous authorization after staging and contention checks. */
   beforePublish?: () => void
   expectedSha256?: string
@@ -527,6 +529,19 @@ export class ImageAssetIndex {
       const existing = this.findBySha256(digest.sha256)
       const now = (input.now ?? new Date()).toISOString()
       const locationType = input.locationType ?? 'project'
+      const save = (asset:ImageAssetRecord) => {
+        const remote = input.verifiedRemote
+        if (remote) {
+          if (!input.expectedSha256 || !remote.remoteVersion) throw new ImageIndexError('缺少版本校验','ASSET_CHANGED')
+          const item = createLocation({ assetId:asset.assetId,sha256:asset.sha256,type:'github',locator:remote.remoteUrl,
+            bindingId:remote.remoteProfileId,relativePath:remote.remotePath,availability:'available',remoteProfileId:remote.remoteProfileId,
+            remoteBranch:remote.branch,remotePath:remote.remotePath,remoteVersion:remote.remoteVersion,now })
+          const pos = asset.locations.findIndex(loc=>loc.locationId === item.locationId)
+          if (pos < 0) asset.locations.push(item)
+          else asset.locations[pos] = { ...item,createdAt:asset.locations[pos].createdAt }
+        }
+        return this.commitAsset(asset,input.beforePublish)
+      }
 
       if (existing) {
         const location = createLocation({
@@ -550,7 +565,7 @@ export class ImageAssetIndex {
           existing.locations.push(location)
         }
         existing.updatedAt = now
-        await this.commitAsset(existing,input.beforePublish)
+        await save(existing)
         return { asset: cloneAsset(existing), created: false }
       }
 
@@ -585,7 +600,7 @@ export class ImageAssetIndex {
         localPath: null,
         remoteLocations: [],
       }
-      await this.commitAsset(record,input.beforePublish)
+      await save(record)
       return { asset: cloneAsset(record), created: true }
     })
   }

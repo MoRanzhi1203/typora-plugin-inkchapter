@@ -1,6 +1,9 @@
 import * as path from 'path'
+import { ImageAssetService } from './image-asset-service'
+import { resolveImageDataPaths } from './image-data-paths'
+import { publishImage,imageDestination,type ControlledImage } from './repository-upload'
 import { githubCli } from './github-cli-request'
-import { GitHubResources,repositoryName,validProfile,shareIndex } from './github-resources'
+import { GitHubResources,repositoryName,validProfile,shareIndex,permanentLink } from './github-resources'
 import { WindowsDpapiCredentialStore,resolveCredentialReferenceId } from './image-credential-store'
 import type { ImageCredentialStore } from './image-credential-store'
 import { resolveImageSettings } from './image-settings'
@@ -8,7 +11,7 @@ import type { ImageSettings,ImageRemoteProfile } from './image-settings'
 import type { githubContentsRequest } from './github-connection-test'
 
 type Visibility = 'private'|'public'
-export interface RepositoryChoice { slot:number; binding:string; cli:boolean; share?:Visibility; create?:Visibility; update?:Visibility }
+export interface RepositoryChoice { slot:number; binding:string; cli:boolean; share?:Visibility; create?:Visibility; update?:Visibility; upload?:Visibility }
 export type RepositoryAccess = ReturnType<typeof repositoryAccess>
 export function repositoryAccess(data:()=>string,read:()=>Partial<ImageSettings>|undefined,
   credential?:()=>ImageCredentialStore|undefined,request?:typeof githubContentsRequest) {
@@ -23,7 +26,12 @@ export function repositoryAccess(data:()=>string,read:()=>Partial<ImageSettings>
     profile.remoteDirectory.length <= 512 && profile.remoteDirectory.split('/').length <= 16 && repositoryName(profile).length <= 160 &&
     !/[\u202a-\u202e\u2066-\u2069\x00-\x1f]/.test(repositoryName(profile) + profile.remoteDirectory + profile.branch)
   return {
-    shareIndex,
+    shareIndex,imageDestination,permanentLink,
+    index:resolveImageDataPaths(root).assetIndexFile,
+    async upload(input:ControlledImage) {
+      const assets = new ImageAssetService(resolveImageDataPaths(root))
+      try { return await publishImage(assets,input) } finally { assets.dispose() }
+    },
     choices() {
       const cli = !!githubCli()
       return snapshot().flatMap((p,slot) => available(p) && store ? [{ slot,binding:binding(p),cli,

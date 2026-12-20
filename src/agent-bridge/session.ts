@@ -575,14 +575,16 @@ export class Sessions {
         if (configWrite && !permissions.includes('configRead')) permissions = [...permissions,'configRead']
         const editFlows = permissions.includes('workflowManage')
         if (permissions.includes('libraryStats') && !this.source.services?.storage?.()) throw new Refusal('CAPABILITY_UNAVAILABLE')
-        const publish = permissions.includes('repositoryShare')
+        const publish = permissions.includes('repositoryShare'), upload = permissions.includes('imageUpload')
+        if (upload && (!continuous || !selected.some(c=>c.upload) || !permissions.includes('sourceImages') || !this.source.services?.policy?.()))
+          throw new Refusal('PERMISSION_DENIED')
         const remoteCreate = permissions.includes('repositoryCreate'), update = permissions.includes('repositoryUpdate')
         if ((publish || remoteCreate || update) && !continuous || publish && !selected.some(c => c.share) ||
           remoteCreate && !selected.some(c => c.create) || update && !selected.some(c => c.update)) throw new Refusal('PERMISSION_DENIED')
-        if ((publish || remoteCreate || update || permissions.includes('repositoryRead')) && !permissions.includes('repositoryList')) permissions = [...permissions,'repositoryList']
+        if ((upload || publish || remoteCreate || update || permissions.includes('repositoryRead')) && !permissions.includes('repositoryList')) permissions = [...permissions,'repositoryList']
         if (permissions.includes('repositoryList') && !permissions.includes('repositoryCheck')) permissions = [...permissions,'repositoryCheck']
         const repositories = permissions.includes('repositoryCheck') ? new Repositories(() => this.source.services?.repositories?.(),
-          selected.map(c => ({ slot:c.slot,binding:c.binding,cli:c.cli,...(publish && { share:c.share }),
+          selected.map(c => ({ slot:c.slot,binding:c.binding,cli:c.cli,...(publish && { share:c.share }),...(upload && { upload:c.upload }),
             ...(remoteCreate && { create:c.create }),...(update && { update:c.update }) })),this.now) : undefined
         const globalImages = permissions.includes('imageGlobal'), locations = permissions.includes('imageLocations')
         const initialize = permissions.includes('imageInitialize'), adopt = permissions.includes('imageAdopt')
@@ -668,7 +670,7 @@ export class Sessions {
             ...(permissions.includes('imageDocument') ? ['image.document'] as const : []),
             ...(permissions.includes('imageFolder') ? ['image.folder'] as const : []),
             ...(permissions.includes('imageAutomation') ? ['image.automation'] as const : []),
-            ...(publish ? ['resource.share'] as const : []),
+            ...(publish ? ['resource.share'] as const : []), ...(upload ? ['resource.upload'] as const : []),
             ...(remoteCreate ? ['resource.create'] as const : []), ...(update ? ['resource.overwrite'] as const : []),
             ...(libraryIndex ? ['gallery.index'] as const : []),
             ...(images || directImages ? ['resource.read','resource.transfer'] as const : []), ...(exports ? ['export.create'] as const : []),
@@ -731,7 +733,7 @@ export class Sessions {
         }
         if (permissions.some(usesResources) && this.source.services) p.tasks = new ResourceTasks(this.source, p.grant, this.now,
           () => this.io.update(), () => this.peers.get(id) === p && p.expires > this.now(),
-          record,directImages || publish || remoteCreate || update || policy || libraryIndex ? control : undefined,directory,repositories)
+          record,directImages || upload || publish || remoteCreate || update || policy || libraryIndex ? control : undefined,directory,repositories)
         if (p.grant.propose) p.operations = new Operations(this.source, p.grant, this.now,
           record, () => this.io.update())
         if (permissions.includes('workflowRun') && p.configuration) p.workflows = new Workflows({

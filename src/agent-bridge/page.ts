@@ -94,6 +94,7 @@ class AgentPage extends SettingTab {
       }
     }
     if (peer) text(bar,'small',peer.client.name + ' · ' + peer.session.slice(0,8) + ' · ' + peer.document + (peer.canSave ? ' · 可保存' : ' · 不原位保存') +
+      (peer.permissions?.includes('imageUpload') ? ' · 可上传来源图片并登记图库' : '') +
       (peer.permissions?.includes('repositoryCreate') ? ' · 可上传新文件' : '') +
       (peer.permissions?.includes('repositoryUpdate') ? ' · 可覆盖受管文件' : '') +
       (peer.permissions?.includes('repositoryShare') ? ' · 可在指定仓库发布清单' : '') +
@@ -345,6 +346,7 @@ class AgentPage extends SettingTab {
       const repos = this.port.services?.repositories?.()?.choices() ?? []
       const selection = new Map<number,import('../image-management/repository-access').RepositoryChoice>()
       for (const key of Object.keys(permissions) as Permission[]) {
+        if (key === 'imageUpload' && (!repos.length || !this.port.services?.policy?.())) continue
         if (key.startsWith('repository') && !repos.length) continue
         if ((key === 'workflowImages' || key === 'workflowExport') && (!this.port.services || !this.port.configuration)) continue
         if (key.startsWith('indent') && !this.port.paragraph?.()) continue
@@ -384,7 +386,7 @@ class AgentPage extends SettingTab {
             if (select.value) selection.set(slot,entry)
             else selection.delete(slot)
           }
-          const allow = (purpose:'share'|'create'|'update',label:string) => {
+          const allow = (purpose:'share'|'create'|'update'|'upload',label:string) => {
             const destination = text(row,'select')
             text(destination,'option','不允许'+label).value = ''
             text(destination,'option','仅私有仓：'+label).value = 'private'
@@ -398,6 +400,7 @@ class AgentPage extends SettingTab {
           }
           allow('share','发布清单')
           allow('create','上传新文件')
+          allow('upload','上传来源目录图片并登记图库')
           allow('update','覆盖指定目录直属文件')
         }
       }

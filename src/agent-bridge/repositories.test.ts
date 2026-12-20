@@ -1,6 +1,12 @@
 import { describe,expect,it,vi } from 'vitest'
 import { createHash } from 'crypto'
-import { EMPTY_IMAGE_REMOTE_PROFILE } from '../image-management/image-settings'
+import { existsSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,rmSync,writeFileSync } from 'fs'
+import { dirname,join } from 'path'
+import { tmpdir } from 'os'
+import { ImageDocumentScopeService } from '../image-management/image-document-scope-service'
+import { ImageScopeStore } from '../image-management/image-scope-store'
+import { policyEditor } from '../image-management/image-policy-edit'
+import { EMPTY_IMAGE_REMOTE_PROFILE,resolveImageSettings } from '../image-management/image-settings'
 import { repositoryAccess } from '../image-management/repository-access'
 import type { ImageCredentialStore } from '../image-management/image-credential-store'
 import { contentsBody,type githubContentsRequest } from '../image-management/github-connection-test'
@@ -9,15 +15,15 @@ import { client } from './session-fixture'
 import { assetServices } from './assets'
 import { opaque } from './document'
 
-function setup(permission:Permission='repositoryRead',destination:'private'|'public'='private') {
+function setup(permission:Permission='repositoryRead',destination:'private'|'public'='private',dir?:string) {
   const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')
   const md = Buffer.from('文档内容'.repeat(4000))
   const profile = { ...EMPTY_IMAGE_REMOTE_PROFILE,owner:'example',repository:'notes',remoteDirectory:'shared',enabled:true,
     credentialReferenceId:'hidden-reference',remoteProfileId:'hidden-profile' }
   const sharing = permission === 'repositoryShare'
   const creating = permission === 'repositoryCreate', updating = permission === 'repositoryUpdate'
-  const writing = creating || updating
-  const state = { mismatch:false,changedBlob:false,executable:false,published:'',created:'',destPrivate:destination === 'private',destCommit:'7'.repeat(40),lost:false,commit:'1'.repeat(40),private:true,configured:true,cancel:false,corrupt:false }
+  const upload = permission === 'imageUpload', writing = creating || updating || upload
+  const state = { existing:'',disabled:false,blockIndex:false,mismatch:false,changedBlob:false,executable:false,published:'',created:'',destPrivate:destination === 'private',destCommit:'7'.repeat(40),lost:false,commit:'1'.repeat(40),private:true,configured:true,cancel:false,corrupt:false }
   const root = '2'.repeat(40), folder = '3'.repeat(40), blob = '4'.repeat(40)
   const credentials = { backend:'windows-dpapi',status:async () => ({ configured:state.configured }),
     read:async () => ({ ok:true,secret:'hidden-secret' }) } as unknown as ImageCredentialStore
@@ -34,6 +40,7 @@ function setup(permission:Permission='repositoryRead',destination:'private'|'pub
       if (!writing && (!other || !suffix.startsWith('/contents/shared/share-'))) throw Error('outside')
       state.published = (input.create ?? input.update)!.content
       state.created = suffix.slice('/contents/shared/'.length)
+      if (state.blockIndex && dir) writeFileSync(join(dir,'image','image-assets.json.tmp'),'busy')
       if (state.lost) throw Error('lost response')
       return { status:input.update ? 200 : 201,json:{ content:{ sha:blob },commit:{ sha:'9'.repeat(40),tree:{ sha:'5'.repeat(40) } } } }
     }
@@ -46,6 +53,7 @@ function setup(permission:Permission='repositoryRead',destination:'private'|'pub
     if (suffix === '/branches/topic') return ok({ name:'topic',commit:{ sha:other ? state.destCommit : state.commit,commit:{ tree:{ sha:root } } } })
     if (suffix === '/git/trees/'+root) return ok({ sha:root,truncated:false,tree:[{ path:'shared',type:'tree',mode:'040000',sha:folder }] })
     if (suffix === '/git/trees/'+folder) return ok({ sha:folder,truncated:false,tree:[
+      ...(state.existing ? [{ path:state.existing,mode:'100644',sha:blob,size:image.length,type:'blob' }] : []),
       { path:'alias.md',mode:'120000',sha:blob,size:4,type:'blob' },
       ...Array.from({ length:66 },(_,i) => ({ path:i === 0 ? 'sample.png' : i+'.md',mode:state.executable ? '100755' : '100644',type:'blob',sha:state.changedBlob ? 'a'.repeat(40) : blob,size:i===0 ? image.length : md.length })) ] })
     const name = suffix.split('?')[0].slice('/contents/'.length), bytes = name.endsWith('png') ? image : md
@@ -53,18 +61,23 @@ function setup(permission:Permission='repositoryRead',destination:'private'|'pub
       content:state.corrupt ? Buffer.alloc(bytes.length).toString('base64') : bytes.toString('base64'),size:bytes.length,download_url:'hidden-signed' })
     throw Error('unexpected')
   })
-  const access = repositoryAccess(() => 'private-path',() => ({ enabled:true,initialized:true,remoteProfiles:[profile,
-    { ...profile,repository:'other',remoteProfileId:'hidden-other' }] }),() => credentials,request)
-  const services = assetServices({ installed:()=>false,convert:()=>undefined,library:()=>undefined,repositories:()=>access })
-  const c = client(sharing || writing ? 'operate' : 'read',{ services },false,false,permission,'fixture/a.md',undefined,undefined,{},[
-    { ...access.choices()[0],cli:false,...(creating && { create:destination }),...(updating && { update:destination }) },...(sharing ? [{ ...access.choices()[1],cli:false,share:destination }] : []) ])
+  const settings = () => resolveImageSettings({ enabled:true,initialized:true,uploadService:state.disabled ? 'none' : 'github',remoteProfiles:[profile,
+    { ...profile,repository:'other',remoteProfileId:'hidden-other' }] })
+  const key = dir ? join(dir,'draft.md') : 'fixture/a.md'
+  const policy = dir ? policyEditor(new ImageDocumentScopeService({ getActiveDocumentPath:()=>key,getGlobalSettings:settings,
+    store:new ImageScopeStore({ dataRoot:join(dir,'image') }) }),()=>{}) : undefined
+  const access = repositoryAccess(() => dir ?? 'private-path',settings,() => credentials,request)
+  const services = assetServices({ installed:()=>false,convert:()=>undefined,library:()=>undefined,repositories:()=>access,policy:()=>policy })
+  const c = client(sharing || writing ? 'operate' : 'read',{ services },false,false,upload ? [permission,'sourceImages'] : permission,key,undefined,undefined,
+    dir ? { sourceRoot:join(dir,'input') } : {},[
+    { ...access.choices()[0],cli:false,...(upload && { upload:destination }),...(creating && { create:destination }),...(updating && { update:destination }) },...(sharing ? [{ ...access.choices()[1],cli:false,share:destination }] : []) ])
   const run = async (tool:string,params:Record<string,unknown>={}) => {
     const args = { ...c.ref,clientId:opaque(),...params }
     const first = c.call(tool,args)
     if (first.error) return first.error
     const { taskId } = first.data
     const status = () => c.call('get_task_status',{ taskId }).data
-    await vi.waitFor(() => expect(['RUNNING','CANCELLING']).not.toContain(status().status),{ interval:5 })
+    await vi.waitFor(() => expect(['RUNNING','CANCELLING']).not.toContain(status().status),{ interval:5,timeout:state.blockIndex ? 3500 : 1000 })
     const receipt = status()
     expect(JSON.stringify(receipt)).not.toMatch(/hidden-|private-path/)
     expect(c.call(tool,args).data.taskId).toBe(taskId)
@@ -72,6 +85,72 @@ function setup(permission:Permission='repositoryRead',destination:'private'|'pub
   }
   return { c,run,profile,request,state,image,md }
 }
+
+describe('authorized local image uploads',()=>{
+  it.each(['new','reuse','collision','relist','changed','policy','visibility','ime','reclaim','busy','lost','corrupt','damagedIndex'])('binds the source, effective policy and verified remote result: %s',async event=>{
+    const base = realpathSync(tmpdir()), dir = mkdtempSync(join(base,'ink-upload-')), input = join(dir,'input')
+    const file = join(input,'private-name.png'), index = join(dir,'image','image-assets.json')
+    try {
+      mkdirSync(input); mkdirSync(join(dir,'image'))
+      const { c,run,request,state,image } = setup('imageUpload','private',dir)
+      writeFileSync(file,new Uint8Array(image))
+      const transfers = () => request.mock.calls.filter(([v])=>v.create || v.update).length
+      const resourceId = (await run('list_image_sources')).items[0].resourceId
+      const params = { resourceId,slot:0,method:event === 'new' ? 'new' : 'reuse-identical' }
+      expect((await run('plan_repository_create',{ slot:0,name:'paper.md',target:'markdown' })).code).toBe('PERMISSION_DENIED')
+      expect((await run('plan_image_upload',{ ...params,slot:1 })).code).toBe('PERMISSION_DENIED')
+      let review = await run('plan_image_upload',params)
+      expect(review.outputs[0]).toMatchObject({ result:'IMAGE_UPLOAD_PLANNED',details:{ willReuse:false,visibility:'private' } })
+      expect(JSON.stringify(review)).not.toMatch(/private-name|ink-upload-/)
+      expect(existsSync(index)).toBe(false)
+      if (event === 'reuse' || event === 'collision') {
+        state.existing = review.outputs[0].details.file.slice('shared/'.length)
+        state.corrupt = event === 'collision'
+        review = await run('plan_image_upload',params)
+        if (state.corrupt) { expect(review.reason).toBe('RESOURCE_CHANGED'); expect(transfers()).toBe(0); return }
+        expect(review.outputs[0].details.willReuse).toBe(true)
+      }
+      expect(transfers()).toBe(0)
+      expect(await c.sessions.handoff(c.id)).toBe(true)
+      const { planId,sha256 } = review.outputs[0]
+      const args = { planId,candidateHash:sha256,ownerEpoch:c.call('get_edit_state').data.ownerEpoch }
+      if (event === 'relist') await run('list_image_sources')
+      if (event === 'changed') writeFileSync(file,'changed')
+      if (event === 'policy') state.disabled = true
+      if (event === 'visibility') state.private = false
+      if (event === 'ime') c.port.inputClear = async()=>false
+      if (event === 'reclaim') c.sessions.reclaim()
+      if (event === 'busy') state.blockIndex = true
+      if (event === 'lost') state.lost = true
+      if (event === 'corrupt') state.mismatch = true
+      if (event === 'damagedIndex') writeFileSync(index,'invalid')
+      const result = await run('execute_image_upload',args)
+      if (event === 'new' || event === 'reuse') {
+        const count = event === 'new' ? 1 : 0
+        expect(result.status).toBe('SUCCEEDED')
+        expect(result.outputs).toMatchObject([{ sha256,details:{ uploadTransfers:count,link:result.link } },{ result:'IMAGE_INDEX_VERIFIED',sha256 }])
+        const disk = JSON.parse(readFileSync(index,'utf8'))
+        expect(disk.assets).toMatchObject([{ sha256,locations:[{ locator:file },{ locator:result.link,remoteBranch:'topic',remoteVersion:'4'.repeat(40) }] }])
+        expect((await run('execute_image_upload',args)).code).toBe('STALE_PLAN')
+        expect(transfers()).toBe(count)
+      } else if (event === 'busy' || event === 'lost' || event === 'corrupt') {
+        expect(transfers()).toBe(1)
+        if (event === 'busy') {
+          expect(result.status).toBe('PARTIAL')
+          expect(result.outputs[0].details.link).toContain('/blob/')
+          expect(readFileSync(index+'.tmp','utf8')).toBe('busy')
+        } else expect(result.status).toBe('UNCERTAIN')
+        expect(existsSync(index)).toBe(false)
+      } else {
+        expect(transfers()).toBe(0)
+        expect(result.code ?? result.reason).toMatch(/STALE_PLAN|RESOURCE_CHANGED|PERMISSION_DENIED|IME_ACTIVE|EDIT_OWNERSHIP_REQUIRED|ACCESS_UNVERIFIED/)
+        if (event === 'damagedIndex') expect(readFileSync(index,'utf8')).toBe('invalid')
+        else expect(existsSync(index)).toBe(false)
+      }
+      expect(c.write).not.toHaveBeenCalled()
+    } finally { if (dirname(dir) === base && realpathSync(dir) === dir) rmSync(dir,{ recursive:true }) }
+  })
+})
 
 describe('scoped GitHub writes',()=>{
   it('never upgrades create to update through an extra field or accepts an invalid condition',()=>{

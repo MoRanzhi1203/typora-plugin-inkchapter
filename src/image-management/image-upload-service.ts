@@ -10,6 +10,7 @@
  */
 
 import * as fs from 'fs/promises'
+import { publishImage } from './repository-upload'
 import { readFileSync } from 'fs'
 import * as os from 'os'
 import * as path from 'path'
@@ -434,7 +435,19 @@ export class ImageUploadService {
       const planned = input.createOnly
       if (planned.sha256 !== digest.sha256 || planned.branch !== branch || planned.profileId !== profile.remoteProfileId ||
           planned.remotePath !== remotePath || (input.current && !input.current())) return failure('SOURCE_CHANGED')
-      return this.executeUpload({ input, profile, token, branch, digest, originalFilename, fileName, remotePath })
+      try {
+        const check = () => {
+          if (input.signal?.aborted || input.current && !input.current()) throw Error('SOURCE_CHANGED')
+        }
+        const result = await publishImage(this.options.assets,{ ...planned,filePath:input.filePath,originalFilename,
+          put:async () => {
+            if (input.revalidatePolicy && !await input.revalidatePolicy()) throw Error('SOURCE_CHANGED')
+            check()
+            return planned.put()
+          },beforePublish:check })
+        this.remoteIndexCache.delete(this.remoteIndexCacheKey(profile, branch))
+        return { ok:true,url:result.link,assetId:result.assetId,remotePath,taskId:null,resultKind:'UPLOADED_NEW',uploadTransfers:1,verification:'NEW_UPLOAD' }
+      } catch (error) { return failure(classifyUploadThrownError(error)) }
     }
     const key = JSON.stringify([digest.sha256, this.remoteIndexCacheKey(profile, branch), remotePath])
     const running = this.inFlight.get(key)
@@ -494,15 +507,6 @@ export class ImageUploadService {
         assetId = upserted.asset.assetId
       } catch {
         return failure('INDEX_WRITE_FAILED')
-      }
-
-      if (input.createOnly) {
-        if (input.revalidatePolicy && !await input.revalidatePolicy()) return failure('SOURCE_CHANGED', assetId)
-        const { link, blob } = await input.createOnly.put()
-        await this.options.assets.recordRemoteLocation({ assetId, remoteProfileId: profile.remoteProfileId, branch,
-          remotePath, remoteUrl: link, remoteVersion: blob, availability: 'available' })
-        this.remoteIndexCache.delete(this.remoteIndexCacheKey(profile, branch))
-        return { ok: true, url: link, assetId, remotePath, taskId, resultKind: 'UPLOADED_NEW', uploadTransfers: 1, verification: 'NEW_UPLOAD' }
       }
 
       // D2：先查找目标仓库/分支里是否已有同一内容版本。

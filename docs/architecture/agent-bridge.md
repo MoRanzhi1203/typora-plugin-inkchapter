@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.61.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.62.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -380,6 +380,14 @@ apply_modules 在交接期间复查输入法、独占权、源与磁盘一致性
 - sourceImages：通过本机配对录入 sourceRoot，按物理身份绑定。inkchapter_list_image_sources 仅列本层普通图片候选，排除重解析路径、多硬链接、隐藏名称和超限文件。inkchapter_read_image_source 只接受本次清单的 resourceId，换稿、换目录、文件身份改变、重列或三分钟到期均须重新获取。
 - copyImages：由 inkchapter_inspect_resources 取得本稿 resourceId。inkchapter_copy_image 的 method=info 返回行列、缩略替代文本和来源等信息，远端仅返回 origin；original 返回本稿目录内或内嵌原图；rendered 复用宿主受限画布，将精确绑定的已加载图像导出为 PNG。不会尝试绕过画布限制、读取任意 URL 或更改系统剪贴板。
 - 三个任务均传 docId、version 和独立 clientId。用 get_task_status 依 nextOffset 分页读取，清单每页最多 64 项，图片每页最多 18432 原始字节，按字节偏移拼接 base64 并校验 sha256。每连接仅保留这两种本机读取中最近一份成功的图片内容，最多三分钟。该组权限不包含传输或写入。
+
+## 来源目录的受控上传
+
+启用 github 模块，授予 sourceImages、imageUpload 和目标仓库的 upload 可见性。需要连续操作权；不会授予 repositoryCreate 或 repositoryUpdate。任务使用 docId、version、独立 clientId，按 get_task_status 查询，支持 cancel_task。
+
+1. inkchapter_plan_image_upload 传来源清单 resourceId、目标 slot、method=new 或 reuse-identical。前者随机命名；后者使用内容派生名称，只复用同路径、同字节的图片。检查当前稿件有效的 GitHub 上传策略、仓库身份、提交、可见性和目录。IMAGE_UPLOAD_PLANNED 返回 planId、sha256、目标及 willReuse，最多 60 秒且不超过来源编号时效。
+2. inkchapter_execute_image_upload 带 ownerEpoch、planId、candidateHash。重新核对授权和内容，发起新建前再查输入状态；复用不发 PUT。REMOTE_IMAGE_VERIFIED 或 REMOTE_IMAGE_REUSED 的 details.link 和 uploadTransfers 单独证明远端结果。随后原子发布两个位置，回读本机索引后报告 IMAGE_INDEX_VERIFIED。
+3. 部分成功保留已经核验的远端链接；结果未知须先核实，不自动重放。原稿图片的逐次审批上传接口沿用原有权限。两条受控路径复用同一发布和索引实现，不触发原生上传器。
 
 ## 单文件新建与条件更新
 
