@@ -3,13 +3,14 @@ import * as path from 'path'
 
 // ── DPAPI 子进程 ─────────────────────────────────────────────────────
 
+const entropy = '$entropy = if ($payload.trust -eq "installer") { [Text.Encoding]::ASCII.GetBytes("InkChapter/InstallationGrant/v1") } elseif ($payload.trust) { [Text.Encoding]::ASCII.GetBytes("InkChapter/ClientTrust/v1") } else { $null }'
 const PROTECT_SCRIPT = [
   "$ErrorActionPreference = 'Stop'",
   '[Console]::InputEncoding = [Text.UTF8Encoding]::new($false)',
   '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)',
   'Add-Type -AssemblyName System.Security',
   '$payload = [Console]::In.ReadToEnd() | ConvertFrom-Json',
-  '$entropy = if ($payload.trust) { [Text.Encoding]::ASCII.GetBytes("InkChapter/ClientTrust/v1") } else { $null }',
+  entropy,
   '$plain = [Text.Encoding]::UTF8.GetBytes([string]$payload.secret)',
   '$cipher = [Security.Cryptography.ProtectedData]::Protect($plain, $entropy, "CurrentUser")',
   '[Console]::Out.Write([Convert]::ToBase64String($cipher))',
@@ -21,7 +22,7 @@ const UNPROTECT_SCRIPT = [
   '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)',
   'Add-Type -AssemblyName System.Security',
   '$payload = [Console]::In.ReadToEnd() | ConvertFrom-Json',
-  '$entropy = if ($payload.trust) { [Text.Encoding]::ASCII.GetBytes("InkChapter/ClientTrust/v1") } else { $null }',
+  entropy,
   '$cipher = [Convert]::FromBase64String([string]$payload.cipher)',
   '$plain = [Security.Cryptography.ProtectedData]::Unprotect($cipher, $entropy, "CurrentUser")',
   '[Console]::Out.Write([Convert]::ToBase64String($plain))',
@@ -112,3 +113,4 @@ function windowsProtection(trust:string):DpapiRunner {
 
 export const defaultDpapiRunner=windowsProtection('')
 export const clientTrustProtection=windowsProtection('client-trust')
+export const installationProtection=windowsProtection('installer')

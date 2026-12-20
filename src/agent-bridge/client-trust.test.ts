@@ -4,7 +4,7 @@ import * as path from 'path'
 import { tmpdir } from 'os'
 import { randomBytes } from 'crypto'
 import { ClientTrust } from './client-trust'
-import type { DpapiRunner } from '../infrastructure/windows-user-protection'
+import { clientTrustProtection,installationProtection,type DpapiRunner } from '../infrastructure/windows-user-protection'
 
 const fake:DpapiRunner={protect:async s=>Buffer.from(s).toString('base64'),unprotect:async s=>Buffer.from(s,'base64').toString()}
 const fp=()=>randomBytes(32).toString('hex')
@@ -16,6 +16,14 @@ async function sample(run:(base:string)=>Promise<void>) {
   }
 }
 describe('host-private trust receipts',()=>{
+  it.runIf(process.platform==='win32')('keeps offline installation grants separate from document trust on the same account',async()=>sample(async base=>{
+    const vault=new ClientTrust(base,installationProtection),key=fp(),value='离线模块-'+fp()
+    const receipt=await vault.save(key,value,()=>true)
+    await expect(new ClientTrust(base,clientTrustProtection).read(key)).rejects.toThrow()
+    expect((await new ClientTrust(base,installationProtection).read(key))?.payload).toBe(value)
+    expect(vault.revoke(receipt)).toBe(true)
+    expect(await vault.read(key)).toBeUndefined()
+  }),45000)
   it.runIf(process.platform==='win32')('protects real Unicode records across instances, revokes and refuses replay',async()=>sample(async base=>{
     const vault=new ClientTrust(base),key=fp(),value='合成任务-'+fp(),file=path.join(base,'ClientTrust',key+'.grant')
     const receipt=await vault.save(key,value,()=>true),bytes=fs.readFileSync(file)

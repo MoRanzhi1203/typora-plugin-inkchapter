@@ -1,7 +1,7 @@
 import * as fs from 'fs'
 import * as path from 'path'
 import { createHash } from 'crypto'
-import { Refusal } from './document'
+import { Refusal } from './refusal.ts'
 
 export const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 export function checkedLocal(file: string, directory = false, root?: string) {

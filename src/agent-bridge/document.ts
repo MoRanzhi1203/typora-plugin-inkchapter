@@ -1,5 +1,6 @@
 import { CapabilityError, type Access, type CapabilityRegistry, type ImageValidation, type SourceEffect } from '../core/capability-registry'
 import { randomBytes } from 'crypto'
+import { Refusal } from './refusal'
 import { parseMarkdownHeadings } from '../infrastructure/markdown-headings'
 import type { Rotation } from '../infrastructure/section-rotation'
 import type { SourceLease } from '../infrastructure/document-source-transaction'
@@ -48,9 +49,7 @@ export interface SourcePort {
 export function sameDocument(a: SourceLease, b: SourceLease) {
   return a.key === b.key && a.renderer === b.renderer && a.generation === b.generation && a.editor === b.editor && a.root === b.root
 }
-export class Refusal extends Error {
-  constructor(readonly code: Code) { super(code) }
-}
+export { Refusal } from './refusal'
 const fail = (code: Code): never => { throw new Refusal(code) }
 export const display = (lease: SourceLease) => lease.key.split(/[\\/]/).pop()!.replace(/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/g, '')
 const splitPair = (s: string, i: number) => /[\uD800-\uDBFF]/.test(s.charAt(i - 1)) && /[\uDC00-\uDFFF]/.test(s.charAt(i))

@@ -1,5 +1,5 @@
 import { createHash,createPublicKey,verify } from 'crypto'
-import { protocol,idPattern } from './protocol'
+import { protocol,idPattern } from './protocol.ts'
 
 export type InstanceHello = { host:string;challenge:string;instance:string;label:string;version:string;profile?:string }
 export function instanceDigest(h:InstanceHello) {

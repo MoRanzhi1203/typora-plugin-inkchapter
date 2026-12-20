@@ -1,9 +1,9 @@
 import * as fs from 'fs'
 import * as path from 'path'
 import { randomUUID } from 'crypto'
-import { clientTrustProtection,type DpapiRunner } from '../infrastructure/windows-user-protection'
-import { identity,readVerified,sha } from './local-target'
-import { connectorVersion,protocol } from './protocol'
+import { clientTrustProtection,type DpapiRunner } from '../infrastructure/windows-user-protection.ts'
+import { identity,readVerified,sha } from './local-target.ts'
+import { connectorVersion,protocol } from './protocol.ts'
 
 const limit=128*1024
 const invalid=():never=>{throw Error('TRUST_UNAVAILABLE')}
@@ -14,7 +14,11 @@ export interface TrustReceipt { fingerprint:string; revision:string }
 export class ClientTrust {
   private readonly folder:string
   private readonly parent:string
-  constructor(private readonly base:string,private readonly protection:DpapiRunner=clientTrustProtection) {
+  private readonly base:string
+  private readonly protection:DpapiRunner
+  constructor(base:string,protection:DpapiRunner=clientTrustProtection) {
+    this.base=base
+    this.protection=protection
     this.parent=identity(base,true)
     this.folder=path.join(base,'ClientTrust')
   }
