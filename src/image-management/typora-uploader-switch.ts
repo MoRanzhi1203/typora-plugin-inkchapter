@@ -8,7 +8,8 @@
  */
 
 import * as fs from 'fs/promises'
-import { existsSync } from 'fs'
+import { existsSync,constants } from 'fs'
+import { randomBytes } from 'crypto'
 import * as path from 'path'
 
 export const TYPORA_CUSTOM_UPLOADER = 'custom'
@@ -152,12 +153,35 @@ export function defaultTyporaProfilePath(env: NodeJS.ProcessEnv = process.env): 
   return appData ? path.join(appData, 'Typora', 'profile.data') : null
 }
 
-async function readProfileFile(profilePath: string): Promise<Record<string, unknown> | null> {
-  try {
-    return decodeTyporaProfileData(await fs.readFile(profilePath, 'utf8'))
-  } catch {
-    return null
+export interface UploaderGuard {
+  beforeEffect(): Promise<void>
+  check(): void
+  dispatch(): void
+}
+
+const fields = ['image_save_location','image_uploader','custom_image_uploader'] as const
+export function restoredUploaderProfile(current:Record<string,unknown>,previous:Record<string,unknown>) {
+  const result = { ...current }
+  for (const key of fields) {
+    if (!Object.hasOwn(previous,key)) delete result[key]
+    else if (typeof previous[key]==='string' || previous[key]===null) result[key] = previous[key]
+    else throw Error('INVALID_UPLOADER_FIELD')
   }
+  return result
+}
+
+async function writeProfile(file:string,before:string,next:Record<string,unknown>,backup:{ file:string; raw:string },guard?:UploaderGuard) {
+  const text = encodeTyporaProfileData(next), temp = file+'.'+randomBytes(12).toString('hex')+'.tmp'
+  await fs.writeFile(temp,text,{encoding:'utf8',flag:'wx',mode:0o600})
+  try {
+    await guard?.beforeEffect()
+    if (await fs.readFile(backup.file,'utf8')!==backup.raw || await fs.readFile(temp,'utf8')!==text ||
+        await fs.readFile(file,'utf8')!==before) throw Error('PROFILE_CHANGED')
+    guard?.check()
+    guard?.dispatch()
+    await fs.rename(temp,file)
+    return await fs.readFile(file,'utf8')===text
+  } finally { await fs.unlink(temp).catch(()=>undefined) }
 }
 
 /**
@@ -169,6 +193,7 @@ export async function switchTyporaUploaderToInkChapter(options: {
   nodeExecutable: string
   cliPath: string
   settingsFile: string
+  guard?: UploaderGuard
   now?: Date
 }): Promise<TyporaUploaderSwitchResult> {
   const profilePath = options.profilePath ?? defaultTyporaProfilePath()
@@ -178,7 +203,8 @@ export async function switchTyporaUploaderToInkChapter(options: {
       command: null, backupPath: null, changed: false, previous: null,
     }
   }
-  const profile = await readProfileFile(profilePath)
+  const before = await fs.readFile(profilePath,'utf8').catch(()=>'')
+  const profile = decodeTyporaProfileData(before)
   if (!profile) {
     return {
       ok: false, code: 'PROFILE_NOT_FOUND', message: 'Typora profile.data 不存在或无法解析',
@@ -220,7 +246,10 @@ export async function switchTyporaUploaderToInkChapter(options: {
   const stamp = (options.now ?? new Date()).toISOString().replace(/[:.]/g, '-')
   const backupPath = `${profilePath}.inkchapter-backup-${stamp}`
   try {
-    await fs.copyFile(profilePath, backupPath)
+    await options.guard?.beforeEffect()
+    options.guard?.check()
+    await fs.copyFile(profilePath,backupPath,constants.COPYFILE_EXCL)
+    if (await fs.readFile(backupPath,'utf8')!==before) throw Error('BACKUP_CHANGED')
   } catch {
     return {
       ok: false, code: 'WRITE_FAILED', message: '无法备份 Typora profile.data，未做修改',
@@ -234,22 +263,15 @@ export async function switchTyporaUploaderToInkChapter(options: {
     image_uploader: TYPORA_CUSTOM_UPLOADER,
     custom_image_uploader: command,
   }
-  const temp = `${profilePath}.${process.pid}.${Date.now()}.tmp`
+  let verified = false
   try {
-    await fs.writeFile(temp, encodeTyporaProfileData(next), 'utf8')
-    await fs.rename(temp, profilePath)
+    verified = await writeProfile(profilePath,before,next,{file:backupPath,raw:before},options.guard)
   } catch {
-    try { await fs.rm(temp, { force: true }) } catch { /* ignore */ }
     return {
       ok: false, code: 'WRITE_FAILED', message: '写入 Typora profile.data 失败',
       command: null, backupPath, changed: false, previous,
     }
   }
-
-  const verify = await readProfileFile(profilePath)
-  const verified = verify
-    && verify.image_uploader === TYPORA_CUSTOM_UPLOADER
-    && verify.custom_image_uploader === command
   if (!verified) {
     return {
       ok: false, code: 'VERIFY_FAILED', message: '写入后校验失败，请从备份恢复',
@@ -265,6 +287,8 @@ export async function switchTyporaUploaderToInkChapter(options: {
 /** 从最新备份恢复 Typora 上传器设置。 */
 export async function restoreTyporaUploaderFromLatestBackup(options: {
   profilePath?: string | null
+  guard?: UploaderGuard
+  expectedBackup?: string
 } = {}): Promise<{
   ok: boolean
   message: string
@@ -292,19 +316,14 @@ export async function restoreTyporaUploaderFromLatestBackup(options: {
     return { ok: false, message: '没有可用的 Typora 上传器备份', restoredFrom: null, state: null }
   }
   const source = path.join(dir, latest)
-  const temp = `${profilePath}.${process.pid}.${Date.now()}.tmp`
   try {
-    await fs.copyFile(source, temp)
-    await fs.rename(temp, profilePath)
+    const before = await fs.readFile(profilePath,'utf8'), raw = await fs.readFile(source,'utf8')
+    const current = decodeTyporaProfileData(before), backup = decodeTyporaProfileData(raw)
+    if (!current || !backup || options.expectedBackup && options.expectedBackup!==source) throw Error('BACKUP_CHANGED')
+    const next = restoredUploaderProfile(current,backup)
+    if (!await writeProfile(profilePath,before,next,{ file:source,raw },options.guard)) throw Error('VERIFY_FAILED')
+    return { ok:true,message:'已恢复 Typora 原生上传器设置',restoredFrom:source,state:readTyporaUploaderState(next) }
   } catch {
-    try { await fs.rm(temp, { force: true }) } catch { /* ignore */ }
-    return { ok: false, message: '恢复 Typora 配置失败', restoredFrom: source, state: null }
-  }
-  const restored = await readProfileFile(profilePath)
-  return {
-    ok: true,
-    message: '已恢复 Typora 原生上传器设置',
-    restoredFrom: source,
-    state: restored ? readTyporaUploaderState(restored) : null,
+    return { ok:false,message:'恢复 Typora 上传器设置失败',restoredFrom:source,state:null }
   }
 }

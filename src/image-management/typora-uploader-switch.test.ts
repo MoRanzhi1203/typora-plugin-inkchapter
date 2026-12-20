@@ -185,3 +185,35 @@ describe('switchTyporaUploaderToInkChapter', () => {
     expect(await fs.readFile(h.profilePath, 'utf8')).toBe(original)
   })
 })
+
+describe('guarded uploader transactions',()=>{
+  it('restores only uploader keys, including absent keys, without losing later native settings',async()=>{
+    const h = await setup()
+    await fs.writeFile(h.profilePath,encodeTyporaProfileData({ image_uploader:'picgo-cli',other:1 }))
+    const applied = await switchTyporaUploaderToInkChapter(h)
+    const current = decodeTyporaProfileData(await fs.readFile(h.profilePath,'utf8'))!
+    await fs.writeFile(h.profilePath,encodeTyporaProfileData({...current,other:2,language:'zh'}))
+    expect((await restoreTyporaUploaderFromLatestBackup({...h,expectedBackup:applied.backupPath!})).ok).toBe(true)
+    expect(decodeTyporaProfileData(await fs.readFile(h.profilePath,'utf8'))).toEqual({ image_uploader:'picgo-cli',other:2,language:'zh' })
+  })
+  it.each(['edit','backup','revoked','collision'])('preserves the active profile on %s',async event=>{
+    const h = await setup(), now = new Date(123456)
+    const backup = h.profilePath+'.inkchapter-backup-'+now.toISOString().replace(/[:.]/g,'-')
+    const original = await fs.readFile(h.profilePath,'utf8')
+    let calls = 0, committed = false
+    if (event==='collision') await fs.writeFile(backup,'existing')
+    const result = await switchTyporaUploaderToInkChapter({...h,now,guard:{
+      beforeEffect:async()=>{
+        if (++calls!==2) return
+        if (event==='edit') await fs.writeFile(h.profilePath,'native')
+        if (event==='backup') await fs.writeFile(backup,'changed')
+      },
+      check:()=>{ if (calls===2 && event==='revoked') throw Error('REVOKED') },
+      dispatch:()=>{ committed=true },
+    }})
+    expect(result.ok).toBe(false); expect(committed).toBe(false)
+    expect(await fs.readFile(h.profilePath,'utf8')).toBe(event==='edit' ? 'native' : original)
+    if (event==='collision') expect(await fs.readFile(backup,'utf8')).toBe('existing')
+    expect((await fs.readdir(h.root)).some(s=>s.endsWith('.tmp'))).toBe(false)
+  })
+})
