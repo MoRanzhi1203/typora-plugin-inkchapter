@@ -92,7 +92,7 @@ export function outline(source: string) {
     return node
   })
 }
-export function capabilities(paired: boolean, inspect = false, check = false, propose = false, repair = false, access?: ReturnType<typeof permitted>, dispatch = false, inboxOnly = false, actions = false, continuous = false, canSave = false, manage = false, configRead = false, configWrite = false, workflows = false, manageWorkflows = false, replaceDocument = false, history = false, records: readonly Permission[] = [], ping = false) {
+export function capabilities(paired: boolean, inspect = false, check = false, propose = false, repair = false, access?: ReturnType<typeof permitted>, dispatch = false, inboxOnly = false, actions = false, continuous = false, canSave = false, manage = false, configRead = false, configWrite = false, workflows = false, manageWorkflows = false, replaceDocument = false, history = false, records: readonly Permission[] = [], ping = false,navigation=false) {
   const unavailable: Record<string, Code> = {}
   const available = tools.filter(name => {
     if (name === 'inkchapter_get_capabilities') return true
@@ -104,6 +104,10 @@ export function capabilities(paired: boolean, inspect = false, check = false, pr
     else if (name.includes('_dispatch') && !records.includes('sendPeer')) unavailable[name] = 'PERMISSION_DENIED'
     else if (name.endsWith('_paragraph_indent') && (!records.includes('indentRead') ||
       name === 'inkchapter_change_paragraph_indent' && !records.includes('indentWrite'))) unavailable[name] = 'PERMISSION_DENIED'
+    else if (name.endsWith('_close_tabs') || name==='inkchapter_reveal_file') {
+      if (!continuous || !records.includes(name==='inkchapter_reveal_file'?'fileReveal':'closeTabs')) unavailable[name]='PERMISSION_DENIED'
+      else if (!navigation) unavailable[name]='CAPABILITY_UNAVAILABLE'
+    }
     else if (name.endsWith('_open_document') && !records.includes('documentOpen')) unavailable[name] = 'PERMISSION_DENIED'
     else if (name.includes('_document_file') && !records.includes('documentCreate') && !records.includes('documentSaveAs') ||
       name === 'inkchapter_create_document' && !records.includes('documentCreate') ||
@@ -336,7 +340,7 @@ export class DocumentGrant {
       this.continuous && this.permissions.includes('moduleManage') && !!this.port.modules && !!this.port.writer?.clean,
       !!this.port.configuration && this.permissions.includes('configRead'), this.continuous && !!this.port.configuration && this.permissions.includes('configWrite'),
       !!this.port.configuration && this.permissions.includes('workflowRun'), this.continuous && !!this.port.configuration && this.permissions.includes('workflowManage'),
-      this.propose && this.permissions.includes('replaceDocument'), !!this.history, this.permissions, this.ping)
+      this.propose && this.permissions.includes('replaceDocument'), !!this.history, this.permissions, this.ping, (this.permissions.includes('closeTabs') || this.permissions.includes('fileReveal')) && !!this.port.services?.navigationFiles?.())
     if (this.inboxOnly) return fail('PERMISSION_DENIED')
     const changed = this.lease.revision !== live.revision || this.lease.markdown !== live.markdown
     if (tool === 'inkchapter_get_active_document') {

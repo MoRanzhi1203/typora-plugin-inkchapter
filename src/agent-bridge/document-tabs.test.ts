@@ -56,6 +56,9 @@ describe('planned native closing',()=>{
       if (event==='missing') tabs[1].remove()
       const ref={...c.ref,generation:0},params={...ref,target:'window',unsaved:'reject'}
       expect(valid('inkchapter_plan_close_tabs',{...params,unsaved:'discard'})).toBe(false)
+      const discovery=c.call('get_capabilities').data
+      expect(discovery.unavailable.inkchapter_reveal_file).toBe('PERMISSION_DENIED')
+      for (const name of ['inkchapter_plan_close_tabs','inkchapter_close_tabs']) expect(discovery.available.includes(name)).toBe(event!=='permission')
       const plan=c.call('plan_close_tabs',params)
       if (['dirty','permission','unknown','untitled','duplicate','missing','recovery','second-editor'].includes(event)) {
         expect(plan.error.code).toBe(event==='dirty'?'SOURCE_DISK_CONFLICT':event==='permission'?'PERMISSION_DENIED':'TARGET_UNSAFE')

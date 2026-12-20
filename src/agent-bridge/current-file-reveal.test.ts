@@ -31,6 +31,10 @@ describe('current document selection',()=>{
       if (event==='reclaim') c.sessions.reclaim()
       if (event==='inactive') active=false
       if (event==='missing') delete args.ownerEpoch
+      const discovery=c.call('get_capabilities').data
+      expect(discovery.available.includes('inkchapter_reveal_file')).toBe(!['permission','inactive'].includes(event))
+      expect(discovery.unavailable.inkchapter_close_tabs).toBe('PERMISSION_DENIED')
+      if (event==='inactive') expect(discovery.unavailable.inkchapter_reveal_file).toBe('CAPABILITY_UNAVAILABLE')
       c.call('reveal_file',args,event!=='input')
       if (event==='busy') expect(c.call('reveal_file',args).error.code).toBe('TASK_BUSY')
       await Promise.resolve()
