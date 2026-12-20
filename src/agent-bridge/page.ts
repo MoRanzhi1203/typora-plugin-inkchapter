@@ -8,6 +8,8 @@ import type { SourcePort } from './document'
 import { captureEditorView } from '../infrastructure/typora-adapter'
 import { InputGuard } from './input-guard'
 import { agentWriter, editorBarrier, observeHistory } from './writer'
+import { directoryRoles } from './image-directories'
+import type { DirectoryChoices,DirectoryRole } from './image-directories'
 import { permissions } from './protocol'
 import type { Permission } from './protocol'
 import { Bridge, installation } from './bridge'
@@ -92,6 +94,8 @@ class AgentPage extends SettingTab {
       }
     }
     if (peer) text(bar,'small',peer.client.name + ' · ' + peer.session.slice(0,8) + ' · ' + peer.document + (peer.canSave ? ' · 可保存' : ' · 不原位保存') +
+      (peer.permissions?.includes('imageGlobal') ? ' · 可改全局图片策略' : '') +
+      (peer.permissions?.includes('imageLocations') ? ' · 可切换授权目录' : '') +
       (peer.permissions?.includes('imageDocument') ? ' · 可改本文档图片策略' : '') +
       (peer.permissions?.includes('imageFolder') ? ' · 可改所在文件夹图片策略' : '') +
       (peer.permissions?.includes('imageAutomation') ? ' · 可改自动传输和远端选择' : '') +
@@ -339,6 +343,7 @@ class AgentPage extends SettingTab {
         if (key.startsWith('typography') && !this.port.typography?.()) continue
         if (key.startsWith('host') && !this.port.hostUpdates?.()) continue
         if (key.startsWith('recovery') && !this.port.recovery?.()) continue
+        if ((key === 'imageGlobal' || key === 'imageLocations') && !this.port.services?.policy?.()?.global) continue
         if (['imageDocument','imageFolder','imageAutomation'].includes(key) && !this.port.services?.policy?.()) continue
         if (key === 'libraryStats' && !this.port.services?.storage?.()) continue
         if ((key === 'libraryRead' || key === 'libraryIndex') && !this.port.services?.library?.()) continue
@@ -352,6 +357,19 @@ class AgentPage extends SettingTab {
         box.onchange = e => { if (e.isTrusted) box.checked ? selected.add(key) : selected.delete(key) }
         label.appendChild(box); text(label, 'span', permissions[key])
       }
+      const directories:DirectoryChoices = {}
+      if (this.port.services?.policy?.()?.global) {
+        const roots = text(extras,'details')
+        text(roots,'summary','选择全局图片策略可用的目录')
+        text(roots,'p','需勾选全局图片策略和切换目录。每项只允许一个现有本地目录，留空不授权新目录。切换图库需要已有墨章标记。')
+        for (const role of Object.keys(directoryRoles) as DirectoryRole[]) {
+          const label = text(roots,'label',directoryRoles[role])
+          const input = text(label,'input')
+          input.type = 'text'; input.maxLength = 512; input.autocomplete = 'off'; input.placeholder = '本机完整目录'
+          input.oninput = event => { if (event.isTrusted) directories[role] = input.value }
+          text(roots,'br')
+        }
+      }
       const deny = () => sessions.decide(pending.id, 'deny')
       const actions = text(dialog, 'div', '')
       actions.className = 'agent-pair-actions'
@@ -364,8 +382,8 @@ class AgentPage extends SettingTab {
       button(actions, '读取正文', () => sessions.decide(pending.id, 'read', basic()))
       button(actions, '正文及检查', () => sessions.decide(pending.id, 'inspect', basic()))
       button(actions, '允许提案', () => sessions.decide(pending.id, 'propose', basic()))
-      button(actions, '连续修改正文', () => sessions.decide(pending.id, 'operate', [...selected]))
-      button(actions, '连续修改并允许保存本稿', () => sessions.decide(pending.id, 'save', [...selected]))
+      button(actions, '连续修改正文', () => sessions.decide(pending.id, 'operate', [...selected],directories))
+      button(actions, '连续修改并允许保存本稿', () => sessions.decide(pending.id, 'save', [...selected],directories))
       dialog.oncancel = e => { e.preventDefault(); deny() }
       document.body.appendChild(dialog)
       dialog.showModal()

@@ -7,7 +7,7 @@ import { Sessions } from './session'
 export const source = '# Draft\r\n\r\nFirst note.\r\n\r\nSecond note.\r\n'
 export const replace = (before: string, after: string, input = source) => ({ start: input.indexOf(before), end: input.indexOf(before) + before.length, before, after })
 export const changes = [replace('First', 'One'), replace('Second', 'Two')]
-export function client(scope: 'save' | 'operate' | 'propose' | 'inspect' | 'read' = 'propose', modules?: Pick<SourcePort,'actions'|'modules'|'configuration'|'services'>, manage = false, view = false, settings?: Permission | Permission[], key = 'fixture/a.md', history?: NonNullable<SourcePort['writer']>['history'], open?: (file:string) => void) {
+export function client(scope: 'save' | 'operate' | 'propose' | 'inspect' | 'read' = 'propose', modules?: Pick<SourcePort,'actions'|'modules'|'configuration'|'services'>, manage = false, view = false, settings?: Permission | Permission[], key = 'fixture/a.md', history?: NonNullable<SourcePort['writer']>['history'], open?: (file:string) => void, directories?:import('./image-directories').DirectoryChoices) {
   const id = opaque(), window = opaque()
   let seq = 0, now = 100, disk = 'base', error = false, delayed = false, done = (_ok: boolean) => {}
   const live = { key, renderer: window, generation: 1, revision: 3, editor: {}, markdown: source }
@@ -36,7 +36,7 @@ export function client(scope: 'save' | 'operate' | 'propose' | 'inspect' | 'read
   }
   const { challenge } = send({ kind: 'hello', label: 'client' })
   send({ kind: 'pair', challenge })
-  sessions.decide(id, scope, manage ? ['moduleManage'] : view ? ['viewControl'] : Array.isArray(settings) ? settings : settings ? [settings] : [])
+  sessions.decide(id, scope, manage ? ['moduleManage'] : view ? ['viewControl'] : Array.isArray(settings) ? settings : settings ? [settings] : [],directories)
   const token = response.token
   const call = (tool: string, args = {}, clear = true) => send({ kind: 'call', tool: 'inkchapter_' + tool, args, token }, clear)
   const { id: docId, version } = call('get_active_document').data, ref = { docId, version }

@@ -58,6 +58,7 @@ export class InkChapterPluginSettings extends PluginSettings<InkChapterSettings>
   commitNumbering<K extends NumberingSection>(key: K, next: InkChapterSettings[K], check: () => void) {
     this.commitSection(key,next,check)
   }
+  commitImage(next: NonNullable<InkChapterSettings['image']>, check: () => void) { this.commitSection('image',next,check) }
   storedWorkflows(): unknown { return Object.hasOwn(this._data,'workflows') ? this._data.workflows : undefined }
   commitWorkflows(next: unknown, check: () => void) { this.commitSection('workflows',next,check) }
   storedTemplates(): unknown { return Object.hasOwn(this._data,'uiTemplates') ? this._data.uiTemplates : undefined }
@@ -68,7 +69,7 @@ export class InkChapterPluginSettings extends PluginSettings<InkChapterSettings>
   commitModules(changes: Record<string,boolean>, activate: () => void) {
     this.commitSection('moduleEnabled',{ ...this.get('moduleEnabled'), ...changes },activate)
   }
-  private commitSection<K extends NumberingSection | 'moduleEnabled' | 'ui' | 'uiTemplates' | 'workflows'>(key: K, next: InkChapterSettings[K], activate: () => void) {
+  private commitSection<K extends NumberingSection | 'image' | 'moduleEnabled' | 'ui' | 'uiTemplates' | 'workflows'>(key: K, next: InkChapterSettings[K], activate: () => void) {
     const current = () => !this.closed && this.filename === 'data/ranzhi.inkchapter' && !this.publishing &&
       this.host.config === this.repository && this.repository.configDir === this.destination.configDir &&
       !pending.get(this.repository)?.has(this.key)

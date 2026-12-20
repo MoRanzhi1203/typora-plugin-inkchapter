@@ -8,8 +8,8 @@ import type { ImageScopeKind,ImageScopeOverrides,ImageScopeOverrideKey } from '.
 const keys = IMAGE_SCOPE_OVERRIDABLE_KEYS
 
 export type PolicyHost = { service:ImageDocumentScopeService; refresh():void }
-export function policyEditor(service:ImageDocumentScopeService,refresh:()=>void) {
-  return { service,review:reviewPolicy,refresh }
+export function policyEditor(service:ImageDocumentScopeService,refresh:()=>void,global?:import('./global-image-policy').GlobalPolicy) {
+  return { service,review:reviewPolicy,refresh,global }
 }
 export type PolicyEditor = ReturnType<typeof policyEditor>
 export interface PolicyReview {
@@ -17,13 +17,33 @@ export interface PolicyReview {
   transfer: boolean
   apply(publication:ScopePublication):Promise<void>
 }
-const sensitive:ImageScopeOverrideKey[] = ['storageMode','referenceMode','uploadService','autoUpload','autoLocalizeOnInsert','defaultRemoteProfileId']
+export const sensitive:ImageScopeOverrideKey[] = ['storageMode','referenceMode','uploadService','autoUpload','autoLocalizeOnInsert','defaultRemoteProfileId']
 const invalid = ():never => { throw Error('INVALID_POLICY_INPUT') }
 function validDirectory(value:unknown) {
   return typeof value === 'string' && value.length <= 512 && value.normalize('NFC') === value &&
     !/[\x00-\x1f\x7f<>:"\\|?*\u202a-\u202e\u2066-\u2069]/.test(value) && !/[\uD800-\uDFFF]/u.test(value) &&
     value.split('/').every(s => s && s.length <= 160 && s.trim() === s && !/[.]$/.test(s) &&
       !/^(?:con|prn|aux|nul|clock\$|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])(?: *\.|$)/i.test(s))
+}
+
+export function policyChanges(before:ImageScopeOverrides,patch:Record<string,unknown>,method:string,
+  profiles:readonly { remoteProfileId:string }[]) {
+  if (method !== 'patch' && method !== 'clear') invalid()
+  const candidate:Record<string,unknown> = method === 'clear' ? {} : { ...before }
+  if ((method === 'clear') !== (Object.keys(patch).length === 0)) invalid()
+  for (const [name,value] of Object.entries(patch)) {
+    if (!keys.some(k => k === name)) invalid()
+    if (value === null) { delete candidate[name]; continue }
+    if (name === 'documentResourceDirectory' && !validDirectory(value)) invalid()
+    if (name === 'defaultRemoteProfileId') {
+      candidate[name] = value === 'none' ? null : typeof value === 'number' && Number.isSafeInteger(value)
+        ? profiles[value]?.remoteProfileId ?? invalid() : invalid()
+    } else candidate[name] = value
+  }
+  const { overrides, problems } = sanitizeImageScopeOverrides(candidate)
+  if (problems.length || keys.some(k => candidate[k] !== overrides[k])) invalid()
+  const changed = keys.filter(k => before[k] !== overrides[k])
+  return { overrides,changed }
 }
 
 /** A review binds the exact UI snapshot, not just a document version. No caller-supplied paths. */
@@ -40,20 +60,7 @@ export async function reviewPolicy(host:PolicyHost, file:string, kind:ImageScope
   const context = await service.editContext(active)
   const before = (kind === 'folder' ? context.folderOverride : context.documentOverride) ?? {}
   const profiles = context.resolved.settings.remoteProfiles
-  const candidate:Record<string,unknown> = method === 'clear' ? {} : { ...before }
-  if ((method === 'clear') !== (Object.keys(patch).length === 0)) invalid()
-  for (const [name,value] of Object.entries(patch)) {
-    if (!keys.some(k => k === name)) invalid()
-    if (value === null) { delete candidate[name]; continue }
-    if (name === 'documentResourceDirectory' && !validDirectory(value)) invalid()
-    if (name === 'defaultRemoteProfileId') {
-      candidate[name] = value === 'none' ? null : typeof value === 'number' && Number.isSafeInteger(value)
-        ? profiles[value]?.remoteProfileId ?? invalid() : invalid()
-    } else candidate[name] = value
-  }
-  const { overrides, problems } = sanitizeImageScopeOverrides(candidate)
-  if (problems.length || keys.some(k => candidate[k] !== overrides[k])) invalid()
-  const changed = keys.filter(k => before[k] !== overrides[k])
+  const { overrides,changed } = policyChanges(before,patch,method,profiles)
   if (!changed.length) invalid()
   const projected = context.preview(kind,overrides)
   // A document override can mask the policy a sibling would inherit. Creating

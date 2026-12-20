@@ -37,7 +37,7 @@ export interface TaskServices {
   plan(args: Args, lease: SourceLease, indices: number[]): TaskPlan
 }
 export interface ResourceControl {
-  check(epoch:string,generation:number,scope?:'resource.transfer'|'gallery.index'|'image.document'|'image.folder'|'image.automation'):void
+  check(epoch:string,generation:number,scope?:'resource.transfer'|'gallery.index'|'image.document'|'image.folder'|'image.global'|'image.locations'|'image.automation'):void
   clear():Promise<boolean>
   commit(epoch:string,lease:SourceLease,baseline:string,next:string,verify:()=>void,dispatch?:()=>void):string
 }
@@ -66,7 +66,7 @@ export class ResourceTasks {
   private snapshot?: { version: string; ids: string[]; rows: ResourceFact[] }
   constructor(private port: SourcePort, private grant: DocumentGrant, private now: () => number,
     private changed: () => void, private alive: () => boolean, private record: (status: Phase, code: Code | 'OK', id: string) => void,
-    private control?:ResourceControl) {}
+    private control?:ResourceControl,private directory?:import('./image-directories').DirectoryResolver) {}
   get busy() { return !!this.active && !(this.active.conversion && this.active.status === 'PLANNED') }
   reclaim() {
     const job = this.active
@@ -109,12 +109,13 @@ export class ResourceTasks {
     return job.effect || job.committed || job.outputs.length > 0 || job.status === 'CANCELLING'
   }
   dispose() { if (this.active) this.cancel(this.active, 'CANCELLED'); this.snapshot = undefined }
-  private checkPolicy({ generation,target,epoch,automation }:PolicyJob) {
+  private checkPolicy({ generation,target,epoch,automation,locations }:PolicyJob) {
     const access = this.access.imageScopes
-    if (!this.control || !access?.[target] || automation && !access.automation || generation !== (this.port.actions?.generation ?? 0))
+    if (!this.control || !access?.[target] || automation && !access.automation || locations && !access.locations || generation !== (this.port.actions?.generation ?? 0))
       return denied('CAPABILITY_UNAVAILABLE')
     if (epoch) {
-      this.control.check(epoch,generation,target === 'folder' ? 'image.folder' : 'image.document')
+      this.control.check(epoch,generation,target === 'global' ? 'image.global' : target === 'folder' ? 'image.folder' : 'image.document')
+      if (locations) this.control.check(epoch,generation,'image.locations')
       if (automation) this.control.check(epoch,generation,'image.automation')
     }
   }
@@ -198,7 +199,7 @@ export class ResourceTasks {
     }
     let policy:ReturnType<PolicyTasks['plan']>|undefined
     if (tool.endsWith('_image_scope')) {
-      this.policy ??= new PolicyTasks(() => this.port.services?.policy?.(),this.now)
+      this.policy ??= new PolicyTasks(() => this.port.services?.policy?.(),this.now,this.directory)
       policy = this.policy.plan(args,generation,baseline,access.imageScopes!)
       this.checkPolicy(policy.job)
     }

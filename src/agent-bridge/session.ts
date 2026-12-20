@@ -14,6 +14,8 @@ import { CapabilityError } from '../core/capability-registry'
 import type { ModuleManager } from '../core/module-manager'
 import { EditOwnership, type EditTarget } from './edit-ownership'
 import { Operations } from './operations'
+import { bindDirectories } from './image-directories'
+import type { DirectoryChoices } from './image-directories'
 import { ResourceTasks,type ResourceControl } from './tasks'
 import { identify } from './agents'
 import { OpenDocument,verifyOpen } from './open-document'
@@ -503,16 +505,16 @@ export class Sessions {
       })
     } catch { this.drop(id, 'DOC_NOT_AUTHORIZED') }
   }
-  decide(id: string, choice: 'deny' | 'read' | 'inspect' | 'propose' | 'operate' | 'save' | 'inbox', permissions: Permission[] = []) {
+  decide(id: string, choice: 'deny' | 'read' | 'inspect' | 'propose' | 'operate' | 'save' | 'inbox', permissions: Permission[] = [], directories:DirectoryChoices = {}) {
     const peer = this.peers.get(id)
     if (!peer?.pending || peer.reserving) return
     if (choice === 'inbox') return this.complete(id, choice, 'PERMISSION_DENIED', ['dispatch'])
     const writable = ['operate','save','propose'].includes(choice) || permissions.some(usesResources)
     if (writable && (!this.io.reserve || !this.source.writer)) return this.complete(id, 'deny')
     // Authentication grants the right to plan. Reserve only at a local handoff or approval.
-    this.complete(id,choice,'PERMISSION_DENIED',permissions)
+    this.complete(id,choice,'PERMISSION_DENIED',permissions,directories)
   }
-  private complete(id: string, choice: 'deny' | 'read' | 'inspect' | 'propose' | 'operate' | 'save' | 'inbox', denied: Code = 'PERMISSION_DENIED', permissions: Permission[] = []) {
+  private complete(id: string, choice: 'deny' | 'read' | 'inspect' | 'propose' | 'operate' | 'save' | 'inbox', denied: Code = 'PERMISSION_DENIED', permissions: Permission[] = [], directories:DirectoryChoices = {}) {
     const p = this.peers.get(id)
     if (!p?.pending) return
     const { lease, requestId } = p.pending
@@ -570,7 +572,11 @@ export class Sessions {
         if (configWrite && !permissions.includes('configRead')) permissions = [...permissions,'configRead']
         const editFlows = permissions.includes('workflowManage')
         if (permissions.includes('libraryStats') && !this.source.services?.storage?.()) throw new Refusal('CAPABILITY_UNAVAILABLE')
-        const policy = permissions.includes('imageDocument') || permissions.includes('imageFolder')
+        const globalImages = permissions.includes('imageGlobal'), locations = permissions.includes('imageLocations')
+        if (locations && !globalImages) throw new Refusal('PERMISSION_DENIED')
+        if (globalImages && !this.source.services?.policy?.()?.global) throw new Refusal('CAPABILITY_UNAVAILABLE')
+        const directory = locations ? bindDirectories(directories) : undefined
+        const policy = globalImages || permissions.includes('imageDocument') || permissions.includes('imageFolder')
         if (policy && !this.source.services?.policy?.()) throw new Refusal('CAPABILITY_UNAVAILABLE')
         if (policy && !continuous || permissions.includes('imageAutomation') && !policy) throw new Refusal('PERMISSION_DENIED')
         const libraryIndex = permissions.includes('libraryIndex')
@@ -641,6 +647,7 @@ export class Sessions {
             ...(permissions.includes('recoveryResolve') ? ['recovery.resolve'] as const : []),
             ...(permissions.includes('recoveryDelete') ? ['recovery.delete'] as const : []),
             ...(permissions.includes('recoveryExport') ? ['recovery.export'] as const : []),
+            ...(globalImages ? ['image.global'] as const : []), ...(locations ? ['image.locations'] as const : []),
             ...(permissions.includes('imageDocument') ? ['image.document'] as const : []),
             ...(permissions.includes('imageFolder') ? ['image.folder'] as const : []),
             ...(permissions.includes('imageAutomation') ? ['image.automation'] as const : []),
@@ -705,7 +712,7 @@ export class Sessions {
         }
         if (permissions.some(usesResources) && this.source.services) p.tasks = new ResourceTasks(this.source, p.grant, this.now,
           () => this.io.update(), () => this.peers.get(id) === p && p.expires > this.now(),
-          record,directImages || policy || libraryIndex ? control : undefined)
+          record,directImages || policy || libraryIndex ? control : undefined,directory)
         if (p.grant.propose) p.operations = new Operations(this.source, p.grant, this.now,
           record, () => this.io.update())
         if (permissions.includes('workflowRun') && p.configuration) p.workflows = new Workflows({

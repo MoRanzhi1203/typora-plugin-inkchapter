@@ -1,7 +1,10 @@
 import { describe,it,expect,vi,afterEach } from 'vitest'
-import { mkdtempSync,realpathSync,existsSync,readFileSync,rmSync } from 'fs'
+import { mkdtempSync,realpathSync,existsSync,readFileSync,rmSync,mkdirSync,writeFileSync,renameSync,readdirSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
+import { commitSettings } from '../infrastructure/settings-transaction'
+import { globalPolicy,type ImagePreferences } from '../image-management/global-image-policy'
+import { IMAGE_LIBRARY_MARKER } from '../image-management/image-library-inspection'
 import { scopePathKey } from '../image-management/image-scope-settings'
 import { client } from './session-fixture'
 import { opaque } from './document'
@@ -14,7 +17,7 @@ import type { Permission } from './protocol'
 
 const dirs:string[] = []
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir,{ recursive:true,force:true }) })
-function setup(permissions:Permission[] = ['imageDocument']) {
+function setup(permissions:Permission[] = ['imageDocument'],nested=false) {
   const root = mkdtempSync(join(realpathSync(tmpdir()),'ink-policy-'))
   dirs.push(root)
   const file = join(root,'notes','private.md'), dataRoot = join(root,'image')
@@ -22,9 +25,21 @@ function setup(permissions:Permission[] = ['imageDocument']) {
     owner:'sample',repository:'sample',remoteDirectory:'images',remoteProfileId:'private-profile',credentialReferenceId:'private-credential' }] })
   const store = new ImageScopeStore({ dataRoot }), refresh = vi.fn()
   const service = new ImageDocumentScopeService({ store,getGlobalSettings:() => global,getActiveDocumentPath:() => file })
-  const editor = policyEditor(service,refresh)
+  const config = join(root,'data','ranzhi.inkchapter.json'), gallery = join(root,'private-gallery'), cache = join(nested ? gallery : root,'private-cache')
+  const payload = (image:typeof global) => JSON.stringify({ version:1,settings:{ other:'unchanged',image } })
+  const prefs:ImagePreferences = { get:() => global,configurationRevision:0,commitImage(next,check) {
+    commitSettings(root,payload(global),payload(next),check)
+    Object.assign(global,next); this.configurationRevision++
+  } }
+  if (permissions.includes('imageGlobal')) {
+    mkdirSync(join(root,'data')); mkdirSync(gallery); mkdirSync(cache)
+    writeFileSync(config,payload(global))
+    writeFileSync(join(gallery,IMAGE_LIBRARY_MARKER),JSON.stringify({ schemaVersion:1,createdBy:'inkchapter' }))
+  }
+  const editor = policyEditor(service,refresh,globalPolicy(prefs,() => join(root,'data')))
   const services = assetServices({ installed:() => false,policy:() => editor,library:() => undefined,convert:() => undefined })
-  const c = client('operate',{ services },false,false,permissions,scopePathKey(file))
+  const c = client('operate',{ services },false,false,permissions,scopePathKey(file),undefined,undefined,
+    { libraryRoot:gallery,cacheRoot:cache })
   const wait = async (taskId:string) => {
     const status = () => c.call('get_task_status',{ taskId }).data
     await vi.waitFor(() => expect(['RUNNING','CANCELLING']).not.toContain(status().status),{ interval:5,timeout:3000 })
@@ -45,8 +60,56 @@ function setup(permissions:Permission[] = ['imageDocument']) {
     expect(c.call('apply_image_scope',args).data.taskId).toBe(receipt.taskId)
     return receipt
   }
-  return { c,file,root,global,refresh,store,service,plan,apply,request,path:store.getFilePath() }
+  return { c,file,root,global,refresh,config,gallery,cache,store,service,plan,apply,request,path:store.getFilePath() }
 }
+
+describe('global image policy and authorized library switches',() => {
+  const choose = { libraryRoot:'authorized',libraryMode:'archive' }
+  const rights:Permission[] = ['imageGlobal','imageLocations','imageAutomation']
+  it('publishes via the host settings transaction without copying files, disclosing paths or deleting unrelated settings',async () => {
+    const { c,plan,apply,gallery,config,cache } = setup(rights)
+    const patch = { compressionMode:'lossless',enabled:true,placement:'preserve',uploadService:'github',defaultRemoteProfileId:0,
+      cacheMode:'manual',cacheMaxSizeMB:1024,cacheRoot:'authorized',maxConcurrentDownloads:6,maxTransientRetries:0 }
+    const review = await plan(patch,'global')
+    expect(review.outputs[0].details.after).toMatchObject({ ...patch,cacheRoot:true })
+    expect(await c.sessions.handoff(c.id)).toBe(true)
+    expect((await apply(review.outputs[0].planId,'global')).status).toBe('SUCCEEDED')
+    const changed = await plan(choose,'global','switch')
+    expect((await apply(changed.outputs[0].planId,'global')).outputs[0].result).toBe('IMAGE_SCOPE_VERIFIED')
+    expect(readdirSync(gallery)).toEqual([IMAGE_LIBRARY_MARKER])
+    const saved = JSON.parse(readFileSync(config,'utf8')).settings
+    expect(saved.other).toBe('unchanged')
+    expect(saved.image).toMatchObject({ enabled:true,initialized:false,cache:{ mode:'manual',root:cache,maxSizeMB:1024 },
+      globalLibrary:{ mode:'archive',root:gallery },limits:{ maxConcurrentDownloads:6,maxTransientRetries:0 },defaultRemoteProfileId:'private-profile' })
+    expect(saved.image.remoteProfiles[0].credentialReferenceId).toBe('private-credential')
+    expect(c.write).not.toHaveBeenCalled()
+  })
+  it('prevents privilege expansion and ignores no unknown or clamped setting',async () => {
+    const ordinary = setup(['imageGlobal'])
+    expect((await ordinary.plan(choose,'global','switch')).code).toBe('PERMISSION_DENIED')
+    expect((await ordinary.plan({ enabled:true },'global')).reason).toBe('PERMISSION_DENIED')
+    const { plan } = setup(rights,true)
+    for (const patch of [{ initialized:true },{ remoteProfiles:[] },{ cacheRoot:'absolute' },{ maxTransientRetries:-1 },
+      { cacheMaxSizeMB:63 },{ autoUpload:'false' },{ databaseRoot:'C:/raw' },{ ...choose,cacheRoot:'authorized' }])
+      expect((await plan(patch,'global')).reason).toBe('INVALID_REQUEST')
+    expect((await plan({ projectRoot:'authorized' },'global')).reason).toBe('PERMISSION_DENIED')
+  })
+  it.each(['folder','marker','disk','ime'])('refuses changed library or authority before configuration publication: %s',async event => {
+    const { c,plan,apply,gallery,config,root } = setup(rights)
+    expect(await c.sessions.handoff(c.id)).toBe(true)
+    const review = await plan(choose,'global','switch')
+    if (event === 'folder') {
+      renameSync(gallery,join(root,'previous')); mkdirSync(gallery)
+      writeFileSync(join(gallery,IMAGE_LIBRARY_MARKER),JSON.stringify({ schemaVersion:1,createdBy:'inkchapter' }))
+    }
+    if (event === 'marker') writeFileSync(join(gallery,IMAGE_LIBRARY_MARKER),'{}')
+    if (event === 'disk') writeFileSync(config,'{"external":true}')
+    if (event === 'ime') c.port.inputClear = async () => false
+    const before = readFileSync(config)
+    expect((await apply(review.outputs[0].planId,'global')).status).toBe('FAILED')
+    expect(readFileSync(config)).toEqual(before)
+  })
+})
 
 describe('scoped image policy publication',() => {
   it('shares the settings store, honors folder masking and inheritance, supports explicit reset and deduplicates publication',async () => {

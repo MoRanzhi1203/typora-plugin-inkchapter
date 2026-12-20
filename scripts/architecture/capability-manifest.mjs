@@ -223,10 +223,12 @@ const actions = inventory.map(row => {
   if (indent) ensure(row.moduleId === 'paragraph' && mod.provides.includes(id) && routes.has('paragraph.inspect') &&
     ['ownerEpoch','index','configVersion'].every(key => routes.get(id)?.inputSchema.required.includes(key)) &&
     routes.get(id)?.inputSchema.properties.method.enum.join() === 'force-indent,force-flush,auto','Incomplete paragraph indent contract')
-  const imageScope = id === 'image.scope'
+  const globalPolicy = id === 'image.settings' || id === 'gallery.switch'
+  const imageScope = id === 'image.scope' || globalPolicy
   if (imageScope) ensure(catalog.find(m => m.id === 'library')?.provides.includes('library.policy') &&
-    ['ownerEpoch','target','planId','version'].every(k => routes.get(id)?.inputSchema.required.includes(k)) &&
-    ['document','folder'].every(k => routes.get('image.scope-plan')?.inputSchema.properties.target.enum.includes(k)), 'Missing scoped image contract')
+    ['ownerEpoch','target','planId','version'].every(k => routes.get('image.scope')?.inputSchema.required.includes(k)) &&
+    ['patch','clear','switch'].every(k => routes.get('image.scope-plan')?.inputSchema.properties.method.enum.includes(k)) &&
+    ['document','folder','global'].every(k => routes.get('image.scope-plan')?.inputSchema.properties.target.enum.includes(k)), 'Missing scoped image contract')
   const overview = ({ 'gallery.summary':'summary','image.usage':'usage','image.effective':'effective' })[id]
   if (overview) ensure(catalog.find(m => m.id === 'library')?.provides.includes('library.overview') &&
     routes.get('gallery.summary')?.inputSchema.properties.method.enum.includes(overview),'Missing storage inspection mode: ' + id)
@@ -270,7 +272,7 @@ const actions = inventory.map(row => {
   const diagnosticFix = id === 'diagnostic.fix' && ['table.caption','code.caption','heading.reconcile'].every(action =>
     bindings.get(action)?.preview && bindings.get(action)?.effect === 'resource-write') &&
     routes.get('diagnostic.propose')?.inputSchema.properties.mode.enum.includes('safeBatch')
-  const route = routes.get(overview ? 'gallery.summary' : diagnosticFix ? 'diagnostic.propose' : formats ? 'config.inspect' : settings ? 'config.change' : format ? 'export.document' : incomplete?.[0] ?? id)
+  const route = routes.get(imageScope ? 'image.scope' : overview ? 'gallery.summary' : diagnosticFix ? 'diagnostic.propose' : formats ? 'config.inspect' : settings ? 'config.change' : format ? 'export.document' : incomplete?.[0] ?? id)
   const view = binding?.effect === 'view' && viewOwner(id) === row.moduleId && binding.editOwnership === 'document-exclusive'
   const ledger = id === 'heading.reconcile' && row.moduleId === 'headings' && binding?.effect === 'resource-write' &&
     binding.preview && binding.editOwnership === 'document-exclusive' && binding.permissions.join() === 'document.write,heading.ownership'
@@ -306,7 +308,7 @@ const actions = inventory.map(row => {
     'heading.outline':'document.inspect','section.read':'document.inspect','diagnostic.list':'document.inspect',
     'diagnostic.propose':'propose','image.references':'resources','gallery.list':'gallery','share.create':'share',
     'diagnostic.fix':'propose','image.upload':'transfer','image.download':'transfer' })[id]
-  const permission = imageScope ? ['document.write'] : overview ? ['libraryStats'] : gallery ? id === 'gallery.verify' ? ['libraryRead'] : ['libraryRead','libraryIndex','document.write'] : conversion ? ['document.write','imageConvert'] : file || open ? ['document.write',id] : windows ? ['configured-window'] : indent ? ['document.write','paragraph.write'] : dispatch ? ['document.read','sendPeer'] : lock ? ['document.lock','document.write'] : print ? ['document.write','print.write'] : typography ? ['document.write',id === 'typography.settings' ? 'typography.write' : 'typography.manage'] : hostSettings ? ['hostRead','document.write'] : runtimeDiagnostic(id) ? id === 'runtime.clear' ? ['runtimeRead','runtimeClear'] : ['runtimeRead'] : recoveryResolution(id) ? ['document.write','recovery.resolve'] : recoveryEffect(id) ? ['recoveryRead',id] : recoveryRead(id) ? ['document.read','recoveryRead'] : historyRoute(id) ? ['document.write','document.history'] : replacement ? ['propose','replaceDocument'] : permissionKey && [permissionKey]
+  const permission = globalPolicy ? ['document.write','imageGlobal',...(id === 'gallery.switch' ? ['imageLocations'] : [])] : imageScope ? ['document.write'] : overview ? ['libraryStats'] : gallery ? id === 'gallery.verify' ? ['libraryRead'] : ['libraryRead','libraryIndex','document.write'] : conversion ? ['document.write','imageConvert'] : file || open ? ['document.write',id] : windows ? ['configured-window'] : indent ? ['document.write','paragraph.write'] : dispatch ? ['document.read','sendPeer'] : lock ? ['document.lock','document.write'] : print ? ['document.write','print.write'] : typography ? ['document.write',id === 'typography.settings' ? 'typography.write' : 'typography.manage'] : hostSettings ? ['hostRead','document.write'] : runtimeDiagnostic(id) ? id === 'runtime.clear' ? ['runtimeRead','runtimeClear'] : ['runtimeRead'] : recoveryResolution(id) ? ['document.write','recovery.resolve'] : recoveryEffect(id) ? ['recoveryRead',id] : recoveryRead(id) ? ['document.read','recoveryRead'] : historyRoute(id) ? ['document.write','document.history'] : replacement ? ['propose','replaceDocument'] : permissionKey && [permissionKey]
   if (id === 'format.delete' || id === 'format.reset') permission.push('config.delete-format')
   if (id === 'share.create') permission.push('gallery','remoteWrite')
   if (['image.upload','image.download'].includes(id)) permission.push('resources')
@@ -321,7 +323,10 @@ const actions = inventory.map(row => {
     ...(dispatch && { service:'src/agent-bridge/outbox.ts',risk:'disclosure',effect:'external-disclosure',uiEffect:effect,
       receiverPermissions:['document.read','dispatch','receivePeer'],planTool:'assignment.plan',previewTool:'assignment.preview',
       statusTool:'assignment.status',cancelTool:'assignment.cancel' }),
-    ...(imageScope && { service:'src/image-management/image-policy-edit.ts',requiresAny:['library'],planTool:'image.scope-plan',
+    ...(globalPolicy && { service:'src/image-management/global-image-policy.ts',requiresAny:['library'],planTool:'image.scope-plan',
+      fixed:{ target:'global' },planMethod:id === 'gallery.switch' ? 'switch' : 'patch',handoffOnly:true,locationPermission:'imageLocations',
+      transferPermission:'imageAutomation',statusTool:'task.status',cancelTool:'task.cancel' }),
+    ...(imageScope && !globalPolicy && { service:'src/image-management/image-policy-edit.ts',requiresAny:['library'],planTool:'image.scope-plan',
       targetPermissions:{ document:'imageDocument',folder:'imageFolder' },transferPermission:'imageAutomation',handoffOnly:true,
       statusTool:'task.status',cancelTool:'task.cancel' }),
     ...(overview && { service:'src/image-management/library-overview.ts',requiresAny:['library'],fixed:{ method:overview },
