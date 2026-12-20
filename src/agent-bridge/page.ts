@@ -110,6 +110,7 @@ class AgentPage extends SettingTab {
       (peer.permissions?.includes('libraryIndex') ? ' · 可收录已校验的图库图片' : '') +
       (peer.permissions?.includes('sourceImages') ? ' · 可读取选定目录的图片' : '') +
       (peer.permissions?.includes('copyImages') ? ' · 可读取本稿原图' : '') +
+      (peer.permissions?.includes('imageShare') ? ' · 可在稿件目录新建单文件分享稿' : '') +
       (peer.permissions?.includes('imagePlace') ? ' · 可从来源目录插入或替换图片' : '') +
       (peer.permissions?.includes('imageConvert') ? ' · 可连续转换本稿图片' : '') +
       (peer.permissions?.includes('documentOpen') ? ' · 可打开同目录稿件，切换后断开' : '') +
@@ -363,6 +364,7 @@ class AgentPage extends SettingTab {
         if (['imageDocument','imageFolder','imageAutomation'].includes(key) && !this.port.services?.policy?.()) continue
         if (key === 'libraryStats' && !this.port.services?.storage?.()) continue
         if ((key === 'libraryRead' || key === 'libraryIndex') && !this.port.services?.library?.()) continue
+        if (key === 'imageShare' && !this.port.services?.inlineShare?.()) continue
         if (key === 'imagePlace' && !this.port.services?.placement?.()) continue
         if (key === 'imageConvert' && !this.port.services?.actions().includes('embed')) continue
         if (key === 'documentOpen' && !this.port.writer?.opener?.()) continue

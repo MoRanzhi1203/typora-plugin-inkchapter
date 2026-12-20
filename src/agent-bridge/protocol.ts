@@ -1,6 +1,6 @@
 /** Shared, closed schemas. No host, SDK or platform imports. */
 export const protocol = '1.4'
-export const connectorVersion = '1.66.0'
+export const connectorVersion = '1.67.0'
 export const frameLimit = 65536
 export const idPattern = /^[a-f0-9]{32}$/
 export type Patch = { start: number; end: number; before: string; after: string }
@@ -56,6 +56,7 @@ export const permissions = {
   copyImages: '复制稿件中图片信息、内嵌 Markdown、已渲染像素或本地与内嵌原图（本地限稿件目录内）',
   libraryRead: '查看已配置本地图库的文件名、大小、收录状态并校验内容摘要',
   libraryIndex: '将已校验的本地图片收录到索引（含查看文件名，需连续修改，保留原文件）',
+  imageShare: '在稿件目录新建含全部编号和内嵌图片的 Markdown 分享副本（仅读取稿件目录内或内嵌图片，需交接）',
   imagePlace: '从已授权图片来源目录插入或替换本稿图片（含引用查询，需交接；绝对路径另需文件路径授权）',
   imageConvert: '连续转换选中的本稿图片（含读取引用、内嵌、相对路径、同目录提取和迁移；绝对路径另需文件路径授权）',
   workflowImages: '工作流连续转换本稿目录内图片（内嵌、相对路径、提取至本稿目录，不覆盖）',
@@ -155,6 +156,8 @@ export const tasks = {
   inkchapter_propose_resource_transfer: schema({ ...action, ...assigned, action: { type: 'string', enum: [...transfers] },
     targets: { type: 'array', minItems: 1, maxItems: 24, items: schema({ resourceId: id }) } }, [...required, 'clientId', 'action', 'targets']),
   inkchapter_apply_resource_transfer: job,
+  inkchapter_plan_inline_share: schema({ ...action,name:{ type:'string',maxLength:160 } }),
+  inkchapter_create_inline_share: verifiedExecution,
   inkchapter_plan_image_insert: schema({ ...placement,index:offset,name:{ type:'string',maxLength:120 } }),
   inkchapter_plan_image_replace: schema({ ...placement,targets:{ type:'array',minItems:1,maxItems:1,items:schema({ resourceId:id }) } }),
   inkchapter_execute_image_placement: verifiedExecution,
@@ -194,7 +197,7 @@ export const tasks = {
   inkchapter_cancel_task: job,
 }
 export type TaskTool = keyof typeof tasks
-export function permitted(permissions: readonly Permission[], service: { formats(): Format[]; actions(): Transfer[]; gallery(): string[]; share(): boolean;placement?():unknown;storage?():unknown;policy?():unknown;repositories?():unknown }) {
+export function permitted(permissions: readonly Permission[], service: { formats(): Format[]; actions(): Transfer[]; gallery(): string[]; share(): boolean;inlineShare?():unknown;placement?():unknown;storage?():unknown;policy?():unknown;repositories?():unknown }) {
   const has = (p: Permission) => permissions.includes(p)
   const formats = has('export') ? service.formats() : []
   const actions = !has('resources') ? [] : service.actions().filter(a => a === 'upload' ? has('transfer') && has('remoteWrite') :
@@ -209,7 +212,7 @@ export function permitted(permissions: readonly Permission[], service: { formats
   const download = has('imageDownload') && has('repositoryRead') && !!service.policy?.()
   const repositories = has('repositoryCheck') && service.repositories?.()
     ? { list:has('repositoryList'),read:has('repositoryRead'),share:has('repositoryShare'),download,localize:download && has('imageLocalize') && !!service.placement?.(),upload:has('imageUpload') && has('sourceImages') && !!service.policy?.(),create:has('repositoryCreate'),update:has('repositoryUpdate') } : undefined
-  return { formats, actions, gallery, ...(place && { placement:{ absolute:has('filePath') } }), ...(has('sourceImages') && { sourceImages:true }), ...(has('copyImages') && { copyImages:true }), ...(repositories && { repositories }), ...(imageScopes && { imageScopes }), ...(has('libraryStats') && service.storage?.() ? { libraryStats:true } : {}), ...(local && { libraryRead:true,libraryIndex:has('libraryIndex') }), ...(conversions && { conversions }), inspect: !!repositories?.download || place || has('resources') || has('copyImages') || has('imageConvert') || !!repositories?.create || !!repositories?.update, share: has('share') && has('gallery') && has('remoteWrite') && service.share() }
+  return { formats, actions, gallery, ...(has('imageShare') && !!service.inlineShare?.() && { inlineShare:true }), ...(place && { placement:{ absolute:has('filePath') } }), ...(has('sourceImages') && { sourceImages:true }), ...(has('copyImages') && { copyImages:true }), ...(repositories && { repositories }), ...(imageScopes && { imageScopes }), ...(has('libraryStats') && service.storage?.() ? { libraryStats:true } : {}), ...(local && { libraryRead:true,libraryIndex:has('libraryIndex') }), ...(conversions && { conversions }), inspect: !!repositories?.download || place || has('resources') || has('copyImages') || has('imageConvert') || !!repositories?.create || !!repositories?.update, share: has('share') && has('gallery') && has('remoteWrite') && service.share() }
 }
 export function supports(tool: TaskTool, access: ReturnType<typeof permitted>) {
   switch (tool) {
@@ -227,6 +230,7 @@ export function supports(tool: TaskTool, access: ReturnType<typeof permitted>) {
     case 'inkchapter_inspect_image_storage': return !!access.libraryStats
     case 'inkchapter_list_library': case 'inkchapter_verify_library': return !!access.libraryRead
     case 'inkchapter_index_library': return !!access.libraryIndex
+    case 'inkchapter_plan_inline_share': case 'inkchapter_create_inline_share': return !!access.inlineShare
     case 'inkchapter_plan_image_insert': case 'inkchapter_plan_image_replace': case 'inkchapter_execute_image_placement': return !!access.placement
     case 'inkchapter_plan_image_conversion': case 'inkchapter_execute_image_conversion': return !!access.conversions?.length
     case 'inkchapter_list_image_sources': case 'inkchapter_read_image_source': return !!access.sourceImages
@@ -400,6 +404,8 @@ export const routes = {
   inkchapter_query_gallery: 'gallery.list',
   inkchapter_propose_resource_transfer: 'resource.propose',
   inkchapter_apply_resource_transfer: 'resource.apply',
+  inkchapter_plan_inline_share:'image.share-plan',
+  inkchapter_create_inline_share:'image.share',
   inkchapter_plan_image_insert:'image.insert-plan',
   inkchapter_plan_image_replace:'image.replace-plan',
   inkchapter_execute_image_placement:'image.place',

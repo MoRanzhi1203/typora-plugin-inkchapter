@@ -186,6 +186,8 @@ export function bindInlineFiles(enabled: () => boolean,
 
 export async function convertImageReferences(input: {
   markdown: string; file: string; action: InlineOperation; directory?: string
+  /** Scoped bridge reads are checked against the document directory on every pass. */
+  readImage?: (file:string) => ReturnType<typeof inspect>
   targets?: readonly string[]
   current: () => boolean; target?: string; progress?: (done: number, count: number) => void
   validate?: (uri: string) => Promise<void>
@@ -231,7 +233,7 @@ export async function convertImageReferences(input: {
       const key = fsPath ?? raw
       let image = assets.get(key)
       if (!image) {
-        image = fsPath ? await readLocal(fsPath) : decodeInlineImage(raw)
+        image = fsPath ? input.readImage?.(fsPath) ?? await readLocal(fsPath) : decodeInlineImage(raw)
         if (fsPath) expectedFiles.set(fsPath, image.hash)
         decoded += image.bytes.length
         if (decoded > total) throw Error('图片总量超过限制，请使用资源包')
@@ -267,7 +269,7 @@ export async function convertImageReferences(input: {
     const identities = new Map<string, nodeFs.BigIntStats>()
     for (const [filePath, digest] of expectedFiles) {
       check()
-      if ((await readLocal(filePath, identities)).hash !== digest) throw Error('图片内容已变化，原引用未修改')
+      if ((input.readImage?.(filePath) ?? await readLocal(filePath, identities)).hash !== digest) throw Error('图片内容已变化，原引用未修改')
     }
     check()
     if (revalidate && !await revalidate()) throw Error('文档或图库配置已变化，原引用未修改')
