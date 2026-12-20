@@ -4,12 +4,29 @@ import { manifest } from './architecture/capability-manifest.mjs'
 import { compatible, locate, workspace } from './development-workspace.mjs'
 
 const w = await workspace()
+const libraryActions = []
 for (const row of manifest.actions) {
   const resolved = await locate(w,row.id)
   assert.ok(resolved.files.includes(row.service))
   assert.ok(resolved.entry.endsWith('.ts'))
   assert.equal(resolved.action.status,row.status)
   assert.deepEqual(resolved.action.tests,row.tests)
+  if (row.approvedLibrary) {
+    libraryActions.push(row.id)
+    const route = row.approvedLibrary
+    assert.equal(row.status,'CALLABLE')
+    assert.equal(row.tool,null)
+    assert.equal(row.transport.protocol,'local-cli/1')
+    assert.equal(row.transport.command,'library_apply')
+    assert.equal(route.preview.command,'library_plan')
+    assert.equal(route.target,'approved-library')
+    assert.ok(row.permissions.includes(route.authority) && resolved.files.includes(route.policy))
+    assert.equal(row.permissions.includes('allowRollback'),row.id === 'module.rollback')
+    assert.equal(route.fixed?.destination === 'rollback',row.id === 'module.rollback')
+    assert.deepEqual(row.inputSchema.required,['grant','instance','destination','token'])
+    assert.equal(row.inputSchema.additionalProperties,false)
+    assert.ok(row.outputSchema.required.includes('verified'))
+  }
   if (row.local) {
     assert.ok(resolved.files.includes(row.local.service) && resolved.files.includes(row.local.entry))
     assert.equal(row.local.target,'isolated-profile')
@@ -18,6 +35,7 @@ for (const row of manifest.actions) {
     assert.ok(!row.local.apply.args.includes('config'))
   }
 }
+assert.deepEqual(libraryActions.sort(),['module.install','module.remove','module.rollback','module.update'])
 const fold = await locate(w,'code.fold.set')
 assert.ok(fold.files.includes('src/modules/code-fold-entry.ts'))
 assert.ok(fold.files.includes('src/document-utilities/code-fence-toolbar.ts'))
@@ -44,6 +62,7 @@ for (const input of rejected) {
   assert.equal(child.status,1)
   const result = JSON.parse(child.stdout)
   assert.equal(result.code,'INVALID_REQUEST')
+  if (input[0].startsWith('library_')) assert.equal(result.target,'approved-library')
   assert.ok(!child.stdout.includes(w.root) && !child.stderr)
 }
 console.log(JSON.stringify({ located: manifest.actions.length, rejectedInputs: rejected.length, incompatible: 4 }))

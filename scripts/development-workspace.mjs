@@ -70,6 +70,7 @@ export async function locate(w,id) {
   tracked ??= new Set(git('ls-files','--','src','scripts').split('\n'))
   const tests = action.tests.map(file => file === 'tests/cases.json' && extension ? 'artifacts/extensions/' + prefix + '/' + file : file)
   const localTools = action.local ? [action.local.entry,action.local.service,'scripts/module-commands.mjs','scripts/development-candidate.mjs'] : []
+  if (action.approvedLibrary) localTools.push(action.approvedLibrary.policy,'scripts/module-installation.mjs','scripts/installation-journal.mjs')
   const files = [...new Set([entry,action.service,...localTools,...(spec?.resources ?? []),...tests,...(extension ? [] : action.ui.map(item => item.file))])]
   for (const file of files) {
     ensure(tracked.has(file) || extension && file === 'artifacts/extensions/' + prefix + '/tests/cases.json','DEVELOPMENT_WORKSPACE_UNAVAILABLE')

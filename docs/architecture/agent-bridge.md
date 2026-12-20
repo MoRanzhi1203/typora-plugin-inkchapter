@@ -87,7 +87,9 @@ IPC 是逐行 UTF-8 JSON，Broker 在宿主侧添加独立的连接标识。请�
 
 [动作注册中心](../../src/core/capability-registry.ts)按作用域注册，同批拒绝重复 ID。schemaVersion 是单个动作的接口版，moduleVersion 是发布者版本，generation 是当前装配代次，version 是文档版本。调用时再次核对文档、服务、权限及封闭参数，结果也必须符合契约。STALE_PLAN 时丢弃所有旧页再发现，VERSION_INCOMPATIBLE 时核对接口，STALE_SOURCE 时重新读取文档版本。决不能自动重放有副作用的调用。切换连接程序或插件版本后须重新连接。
 
-运行 `pnpm run audit:capabilities` 生成 `artifacts/capabilities/manifest.json`。清单含模块目录、设置入口、专用工具输入及最小返回字段、业务动作、命令位置、权限与测试映射。CALLABLE 表示已有调用路径，UI_ADAPTER 表示已有交互等效路径；GAP 表示缺少完整调用路径，未定契约使用 null。静态清单不能证明具体装配的可用性或执行结果。审计会拒绝重复、孤立命令和未识别的命令工厂；新增非命令交互也要更新[语义映射](../../scripts/architecture/capability-map.mjs)。最终交付检查增加 `--require-complete`，存在缺口时失败。
+运行 `pnpm run audit:capabilities` 生成 `artifacts/capabilities/manifest.json`。清单含模块目录、设置入口、专用工具输入及最小返回字段、业务动作、命令位置、权限与测试映射。CALLABLE 表示已有调用路径，UI_ADAPTER 表示已有交互等效路径；GAP 表示缺少完整调用路径，未定契约使用 null。静态清单不能证明具体装配的可用性或执行结果。
+
+安装、卸载、更新和回滚在清单里使用 local-cli/1，tool 为空，不计为 MCP 工具。local 对应开发者隔离库，approvedLibrary 对应[本机单独授权](local-development.md)的已有库。后者按组合切换：选择已核验的目标构建，先检查增删和版本差异，再执行预案；回退还需要单独允许。审计会拒绝重复、孤立命令和未识别的命令工厂；新增非命令交互也要更新[语义映射](../../scripts/architecture/capability-map.mjs)。最终交付检查增加 `--require-complete`，存在缺口时失败。
 
 ## 界面、目录及诊断配置
 
