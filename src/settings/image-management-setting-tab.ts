@@ -9,6 +9,7 @@
 import { SettingTab } from '@typora-community-plugin/core'
 import {
   resolveImageSettings,
+  removeRemoteProfile,
   upsertRemoteProfile,
   validateRemoteProfile,
   type ImageCompressionMode,
@@ -1047,12 +1048,10 @@ export class ImageManagementSettingTab extends SettingTab {
         button.onclick = () => {
           const current = this.host.read()
           if (!profile || profile.remoteProfileId !== this.selectedRemoteProfileId) return
-          const remaining = current.remoteProfiles.filter(item => item.remoteProfileId !== profile.remoteProfileId)
-          if (remaining.length === current.remoteProfiles.length) return
-          this.selectedRemoteProfileId = remaining.find(item => item.remoteProfileId === current.defaultRemoteProfileId)?.remoteProfileId
-            ?? remaining.find(item => item.enabled)?.remoteProfileId ?? remaining[0]?.remoteProfileId ?? null
-          this.write({ ...current, remoteProfiles: remaining, defaultRemoteProfileId: this.selectedRemoteProfileId,
-            uploadService: 'none' })
+          const next = removeRemoteProfile(current,profile.remoteProfileId)
+          if (!next) return
+          this.selectedRemoteProfileId = next.defaultRemoteProfileId
+          this.write(next)
           this.host.notify('已清除当前远程配置，上传服务已关闭。其他配置和本机安全存储中的 Token 仍保留。'
             + '如需删除请使用「删除 Token」，并核对共享范围。')
           this.render()

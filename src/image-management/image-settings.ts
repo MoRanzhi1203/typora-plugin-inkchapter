@@ -421,6 +421,14 @@ export function resolveImageSettings(
   }
 }
 
+/** 清除当前配置时保留其他仓库及凭据，关闭上传服务。 */
+export function removeRemoteProfile(current:ImageSettings,id:string):ImageSettings|null {
+  const remaining = current.remoteProfiles.filter(item=>item.remoteProfileId!==id)
+  if (remaining.length===current.remoteProfiles.length) return null
+  const selected = remaining.find(item=>item.remoteProfileId===current.defaultRemoteProfileId) ?? remaining.find(item=>item.enabled) ?? remaining[0]
+  return { ...current,remoteProfiles:remaining,defaultRemoteProfileId:selected?.remoteProfileId ?? null,uploadService:'none' }
+}
+
 /**
  * 保存远程配置时只替换同一 profile，避免设置页编辑一个图床时丢弃其他配置。
  * 无效 profile 不会改变输入设置。
