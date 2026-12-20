@@ -87,7 +87,10 @@ async function snapshot(config, head) {
   const revision = digest({ config, previous, registry: registry.hash, settings, manifest, catalog, generation: head?.token })
   const verified = !!previous && head?.next === previous && head.settingsSchema === SETTINGS_SCHEMA_VERSION
   const rollbackAvailable = verified && head.rollback === true && !!head.old && head.old !== previous
+  const startup = !verified ? 'UNVERIFIED' : head.started ? 'STARTED' : 'UNCONFIRMED'
+  const protectedRollback = rollbackAvailable && !!head.protectPrevious && !head.started
   return { config, previous, installed, requested, extensions, revision, settings, registry: registry.hash, verified, rollbackAvailable,
+    startup, protectedRollback,
     enabled: registry.data[manifest.id] === true }
 }
 

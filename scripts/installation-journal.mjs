@@ -71,12 +71,22 @@ function journal(config, store, key) {
       return load(current)
     },
     async head() {
-      return await exists(head) ? load(head) : null
+      if (!await exists(head)) return null
+      const item = await load(head)
+      let started = false
+      try {
+        const file = path.join(store,item.token + '.started')
+        const proof = JSON.parse(await regularBytes(file,512))
+        started = proof.schema === 1 && proof.token === item.token && proof.digest === item.next
+      } catch { /* missing, linked or unreadable evidence cannot confirm a startup */ }
+      return { ...item,started }
     },
     async begin(backup, old, next) {
       const prior = await this.head()
       const rollback = !!old && prior?.next === old && prior?.settingsSchema === SETTINGS_SCHEMA_VERSION
-      const item = { schema: 1, key, config: sha(config), backup: path.basename(backup), old: old ?? null, next,
+      // Keep the last observed good package reachable until its successor has started.
+      if (prior?.protectPrevious && !prior.started && (!rollback || prior.old !== next)) throw Error('STARTUP_UNCONFIRMED')
+      const item = { schema: 1, protectPrevious:rollback && prior.started && old !== next, key, config: sha(config), backup: path.basename(backup), old: old ?? null, next,
         rollback, settingsSchema: SETTINGS_SCHEMA_VERSION }
       const temp = path.join(store, key + item.backup + '.tmp')
       await writeFile(temp, JSON.stringify(item), { flag: 'wx', flush: true, mode: 0o600 })

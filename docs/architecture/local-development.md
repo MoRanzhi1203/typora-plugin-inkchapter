@@ -35,6 +35,10 @@ new_profile 在 artifacts/development/profiles 新建专用合成库，返回 pr
 
 stage_candidate 复核包、编辑后的规则与源码、目标设置和模块组合，给出变化与本次 token。退出 Typora 后才能激活。activate_candidate 用受信源码重建并对照候选，再走[安装事务](module-map.md)。只接受本工程生成的隔离库标识。设置变动、提交改变或切换后重放旧 token 均应停止。INSTALLED_RESTART_REQUIRED 仅代表文件校验完成。使用单独的框架配置和用户数据目录打开该库的 Review.md，核对实际版本、模块入口和用户场景，验证源码、磁盘与能力变化，结束后正常退出。
 
+用 profile_status 或重新打开安装管理器核对启动结果。verified 只表示账户安装记录和磁盘资源一致。startup 为 STARTED 表示本代组合加载至少 2.5 秒后，宿主核对了安装清单、主程序和实际模块状态；按需模块可待命，明确停用的模块可不启动。它不保证每个按需功能均已使用，也不替代业务验收。未托管、旧包、启动中断、模块失败或无法核实回执时，不据文件存在推断成功。
+
+从已确认版本换包后，若 protectedRollback 为真且 startup 仍为 UNCONFIRMED，不允许以第三个包覆盖回退点（STARTUP_UNCONFIRMED）。先启动核实，或完全退出 Typora 后用 preview_rollback、rollback_candidate 回到上一组合。回退后需再次核实新代次。启动回执保存在安装账户下，不含文稿内容，也不能授权换包。
+
 ## 离线增量管理
 
 只在已授权终端中操作本工程的隔离库。先用 profile_status 读取 requested（显式选择）及 installed（包含依赖）。以原选择加减一个模块构建并验证候选；例如原选择是 navigation，准备安装 headings 时使用 build_candidate navigation,headings。将已检查的 jobId 传给下面的入口：

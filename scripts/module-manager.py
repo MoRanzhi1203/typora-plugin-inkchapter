@@ -190,7 +190,10 @@ class Manager:
         self.details = {item['id']: item for item in state['catalog']}
         self.names = {k:v['name'] for k,v in self.details.items()}
         manifest = state['manifest']
-        self.version.configure(text=f"墨章 {manifest['version']}   ·   核心 1   ·   Typora ≥ {manifest['minAppVersion']}   ·   社区框架 ≥ {manifest['minCoreVersion']}")
+        health = '宿主已启动' if state.get('startup') == 'STARTED' else '尚无启动回执' if state.get('verified') else '未核验安装'
+        if state.get('protectedRollback'):
+            health = '请先启动验证，或回滚到上次已启动的版本'
+        self.version.configure(text=f"墨章 {manifest['version']}   ·   核心 1   ·   Typora ≥ {manifest['minAppVersion']}   ·   社区框架 ≥ {manifest['minCoreVersion']}   ·   {health}")
         self.preset(None)
         first = self.table.get_children()[0]
         self.table.selection_set(first)

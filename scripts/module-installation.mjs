@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, readdir, rename, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, rename, statfs, writeFile } from 'node:fs/promises'
 import { canonical, exists, regularBytes, withInstaller } from './installation-journal.mjs'
 import path from 'node:path'
 import { inspectRules } from './rule-packages.mjs'
@@ -113,6 +113,11 @@ async function swapPackage({ config, source, digest, previous, verify, beforeSwa
     const file = path.join(plugins, entry.name, 'manifest.json')
     if (await exists(file) && JSON.parse(await regularBytes(file, limits['manifest.json'])).id === id) throw Error('检测到重复墨章安装')
   }
+  const prior = await journal.head()
+  if (prior?.protectPrevious && !prior.started && prior.old !== digest) throw Error('STARTUP_UNCONFIRMED')
+  const disk = await statfs(config,{ bigint:true })
+  const required = [...data.values()].reduce((total,bytes) => total + BigInt(bytes.length),0n)
+  if (disk.bavail * disk.bsize < required + 1048576n) throw Error('INSUFFICIENT_SPACE')
   const backup = await mkdtemp(path.join(config, '.inkchapter-install-'))
   const stage = path.join(backup, 'stage'), old = path.join(backup, 'previous')
   await mkdir(stage)

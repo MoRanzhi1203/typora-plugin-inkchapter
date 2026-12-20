@@ -1,6 +1,7 @@
 import { ModuleManager } from '../core/module-manager'
 import { bindModuleQueries } from '../core/module-actions'
 import { File } from 'typora'
+import { watchStartup } from '../infrastructure/installation-startup'
 import { bindHostGuides } from '../infrastructure/host-guides'
 import { installHints } from '../utils/ui-interaction'
 import '../infrastructure/shared-chrome.scss'
@@ -128,6 +129,7 @@ export function packagePlugin(catalog: ModuleSpec[], installed: string[], featur
         home.addPage({ id: 'modules', title: '模块管理', view: new ModulePage(runtime, manager) })
         this.register(registerHostCompatibility(home, version))
         this.registerSettingTab(home)
+        this.register(watchStartup(this.manifest.dir,runtime))
       } catch (error) { cleanup(); throw error }
     }
   }

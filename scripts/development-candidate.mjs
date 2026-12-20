@@ -134,7 +134,8 @@ export async function profileStatus(_,profile) {
   const result = await manage({ config, action: 'open' })
   if (result.recovery) return { profile, recovery: result.recovery }
   const { revision, installed, requested, previous, enabled, rollbackAvailable, verified } = result
-  return { profile, revision, installed, requested, digest: previous ?? null, enabled, verified, rollbackAvailable }
+  return { profile, revision, installed, requested, digest: previous ?? null, enabled, verified, rollbackAvailable,
+    startup:result.startup,protectedRollback:result.protectedRollback }
 }
 export async function checkedOutput(w,jobId) {
   const { dir,record } = await current(w,jobId)

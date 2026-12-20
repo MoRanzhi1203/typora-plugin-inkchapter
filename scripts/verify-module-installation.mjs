@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, readFile, writeFile, realpath, rm, cp } from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
+import { observeStartup } from '../src/infrastructure/installation-startup.ts'
 import { verifyInstallationScope, verifyLibraryChange } from './verify-installation-grant.mjs'
 import { verifyRecovery } from './verify-installation-recovery.mjs'
 import { buildSelection } from './build-modules.mjs'
@@ -340,8 +341,32 @@ try {
   await inspectPackage(base.target,initial.digest)
   await verifyLibraryChange(config,isolated,initial,modern,core)
   await inspectPackage(base.target,initial.digest)
+  // First boot evidence is per install generation; a failed or disposed host must not
+  // let a third package displace the last confirmed restart target.
+  const installed = await open()
+  assert.equal(installed.startup,'UNCONFIRMED')
+  const {index} = await inspectPackage(base.target,initial.digest)
+  const observed = (state,live=true) => observeStartup(base.target,{order:index.modules,state:() => state},() => live)
+  assert.equal(await observed('failed'),false)
+  assert.equal(await observed('blocked'),false)
+  assert.equal(await observed('active',false),false)
+  assert.equal((await open()).startup,'UNCONFIRMED')
+  assert.equal(await observed('active'),true)
+  assert.equal((await open()).startup,'STARTED')
+  await applyReviewedBuild(await open(),await inspect(upgradeRule),modern,isolated)
+  const unconfirmed = await open()
+  assert.equal(unconfirmed.startup,'UNCONFIRMED')
+  assert.equal(unconfirmed.protectedRollback,true)
+  assert.equal(await observed('active'),false)
+  const displace = await manage({ action:'review',config,revision:unconfirmed.revision,selected:[] })
+  await assert.rejects(applyReviewedBuild(unconfirmed,displace,core,isolated),/STARTUP_UNCONFIRMED/)
+  const rescue = await manage({action:'reviewRollback',config,revision:unconfirmed.revision})
+  await rollbackReviewed(config,unconfirmed.revision,rescue.token,isolated)
+  assert.equal((await open()).startup,'UNCONFIRMED')
+  assert.equal(await observed('active'),true)
+  assert.equal((await open()).startup,'STARTED')
   assert.deepEqual(await readFile(untouched),before)
-  console.log(JSON.stringify({ libraryChanges: true, extensions: true, core: core.digest, navigation: nav.digest, rollback: true, processRecovery: true, preservedSettings: true, manager: true, headingPackage: path.dirname(heading.folder),
+  console.log(JSON.stringify({ startup: true, libraryChanges: true, extensions: true, core: core.digest, navigation: nav.digest, rollback: true, processRecovery: true, preservedSettings: true, manager: true, headingPackage: path.dirname(heading.folder),
     captionPackages: [...captionPackages, captions].map(pkg => path.dirname(pkg.folder)) }))
 } finally {
   if (path.dirname(sandbox) !== tmp || await realpath(sandbox) !== sandbox || !path.basename(sandbox).startsWith('ic-verify-')) throw Error('Unexpected verification folder')
