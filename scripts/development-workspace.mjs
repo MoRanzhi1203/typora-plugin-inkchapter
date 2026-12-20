@@ -67,9 +67,10 @@ export async function locate(w,id) {
   ensure(action,'CAPABILITY_UNAVAILABLE')
   const extension = extensionId(prefix)
   const entry = extension ? action.ui : spec?.resources.find(file => file.endsWith('-entry.ts')) ?? 'src/modules/package-host.ts'
-  tracked ??= new Set(git('ls-files','--','src').split('\n'))
+  tracked ??= new Set(git('ls-files','--','src','scripts').split('\n'))
   const tests = action.tests.map(file => file === 'tests/cases.json' && extension ? 'artifacts/extensions/' + prefix + '/' + file : file)
-  const files = [...new Set([entry,action.service,...(spec?.resources ?? []),...tests,...(extension ? [] : action.ui.map(item => item.file))])]
+  const localTools = action.local ? [action.local.entry,action.local.service,'scripts/module-commands.mjs','scripts/development-candidate.mjs'] : []
+  const files = [...new Set([entry,action.service,...localTools,...(spec?.resources ?? []),...tests,...(extension ? [] : action.ui.map(item => item.file))])]
   for (const file of files) {
     ensure(tracked.has(file) || extension && file === 'artifacts/extensions/' + prefix + '/tests/cases.json','DEVELOPMENT_WORKSPACE_UNAVAILABLE')
     await local(file)

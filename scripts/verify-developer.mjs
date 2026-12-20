@@ -10,6 +10,13 @@ for (const row of manifest.actions) {
   assert.ok(resolved.entry.endsWith('.ts'))
   assert.equal(resolved.action.status,row.status)
   assert.deepEqual(resolved.action.tests,row.tests)
+  if (row.local) {
+    assert.ok(resolved.files.includes(row.local.service) && resolved.files.includes(row.local.entry))
+    assert.equal(row.local.target,'isolated-profile')
+    assert.equal(row.local.apply.inputSchema.additionalProperties,false)
+    assert.ok(row.local.apply.args.includes('token'))
+    assert.ok(!row.local.apply.args.includes('config'))
+  }
 }
 const fold = await locate(w,'code.fold.set')
 assert.ok(fold.files.includes('src/modules/code-fold-entry.ts'))
@@ -24,7 +31,10 @@ for (const i of [0,1,2,3]) {
   bad[i] = '0.0.0'
   assert.throws(() => compatible(w,...bad),/VERSION_INCOMPATIBLE/)
 }
-const rejected = [['constructor'],['workspace_info','extra'],['resolve_capability','../package.json'],
+const profile = 'qa-' + '0'.repeat(36), digest = '0'.repeat(64)
+const rejected = [['switch_plan',profile,'uninstall','headings'],['switch_apply',profile,'disable','headings','x'],
+  ['module_plan',profile,'install','bad.name',digest],['module_plan',profile,'execute','headings',digest],
+  ['constructor'],['workspace_info','extra'],['resolve_capability','../package.json'],
   ['profile_status','qa-fake'],['stage_candidate','..','qa-123'],['job_status','invalid'],['run','node'],['activate_candidate','cmd'],
   ['module_plan','qa-not-a-profile','install','headings','../../candidate'],['module_apply','x','install','navigation','123','none']]
 for (const input of rejected) {

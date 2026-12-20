@@ -13,7 +13,7 @@ pnpm run dev check_compatibility 1.6.7 2.9.0 1.84.0 1.4
 pnpm run verify:developer
 ~~~
 
-workspace_info 返回实际工作区、分支、提交、改动标志、依赖锁摘要、插件及连接程序契约、模块目录和可用命令。resolve_capability 用实时[功能图谱](agent-bridge.md)定位模块、服务、两种装配入口、界面、设置和已登记的测试。没有可用联通路径的操作仍标为 GAP。check_compatibility 依次核对 Typora、社区框架、连接程序和协议的声明版本，不能代替实际宿主运行。找不到工程或客户端无本机权限时，切回授权的本地工作区。
+workspace_info 返回实际工作区、分支、提交、改动标志、依赖锁摘要、插件及连接程序契约、模块目录和可用命令。resolve_capability 用实时[功能图谱](agent-bridge.md)定位模块、服务、两种装配入口、界面、设置和已登记的测试。图谱中的 local 描述本机终端入口、固定参数、预案和执行的输入输出。开发工具使用同一命令表校验动词和参数。仅隔离库可执行的实体安装管理仍标为 GAP，不能据此推断联通会话拥有已有库的换包权限。check_compatibility 依次核对 Typora、社区框架、连接程序和协议的声明版本，不能代替实际宿主运行。找不到工程或客户端无本机权限时，切回授权的本地工作区。
 
 新增术语规则可用 extension_template ext-terms，编辑后运行 check_extension ext-terms 和 resolve_capability ext-terms.fix，详见[扩展 SDK](rule-sdk.md)。要修改已有功能，先保留个人改动，在专用开发分支修改实际服务、界面、测试及文档，完成专项校验并提交。候选阶段不允许脏工作树、分离 HEAD 或主分支。
 
