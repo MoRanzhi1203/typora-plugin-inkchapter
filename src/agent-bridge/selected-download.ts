@@ -1,5 +1,8 @@
 import * as path from 'path'
 import { lstatSync } from 'fs'
+import { boundedImageReferences } from '../image-management/image-asset-model'
+import type { SourceLease } from '../infrastructure/document-source-transaction'
+import type { imagePlacementCandidate } from '../image-management/image-placement-candidate'
 import { inspect,single } from '../image-management/image-validation'
 import { scopePathKey } from '../image-management/image-scope-settings'
 import type { RepositoryAccess } from '../image-management/repository-access'
@@ -12,7 +15,9 @@ import type { Listed } from './repository-write'
 import type { Args } from './protocol'
 import type { TaskPlan } from './tasks'
 
-type Planned = { id:string; ids:string[]; generation:number; baseline:string; version:string; expires:number; hash:string;
+type DocumentSelection = { lease:SourceLease; indices:number[]; place?:typeof imagePlacementCandidate }
+type Match = { index:number; id:string }
+type Planned = { mode:'files'|'document'|'localize'; matches:Match[]; id:string; ids:string[]; generation:number; baseline:string; version:string; expires:number; hash:string;
   target:string; directory:string; policy:string; index:string }
 const changed = ():never => { throw new Refusal('RESOURCE_CHANGED') }
 const stale = ():never => { throw new Refusal('STALE_PLAN') }
@@ -28,11 +33,30 @@ export class SelectedDownload {
   private pending?:Planned
   constructor(private access:()=>RepositoryAccess,private files:Map<string,Listed>,private now:()=>number) {}
   release() { this.pending = undefined }
-  plan(args:Args,generation:number,baseline:string,directory:DirectoryResolver,policy:()=>PolicyEditor|undefined):TaskPlan {
+  private match(doc:DocumentSelection,generation:number) {
+    const catalog = this.access(), refs = boundedImageReferences(doc.lease)
+    if (!refs) throw new Refusal('LIMIT_EXCEEDED')
+    const active = [...this.files.entries()].filter(([,r])=>r.generation === generation && r.expires > this.now() && r.item.kind === 'image')
+    const repos = [...new Set(active.map(([,r])=>r.item.repo))]
+    return doc.indices.map(index=>{
+      const url = refs[index]?.resolved.remoteUrl
+      if (!url) throw new Refusal('TARGET_UNSAFE')
+      try {
+        const { repo,file } = catalog.locateRepositoryImage(url,repos)
+        const rows = active.filter(([,r])=>r.item.repo === repo && r.item.path === file)
+        if (rows.length === 1) return { index,id:rows[0][0] }
+      } catch { /* missing, ambiguous or unapproved URL */ }
+      throw new Refusal('ACCESS_UNVERIFIED')
+    })
+  }
+  plan(args:Args,generation:number,baseline:string,directory:DirectoryResolver,policy:()=>PolicyEditor|undefined,doc?:DocumentSelection):TaskPlan {
+    const mode = doc?.place ? 'localize' : doc ? 'document' : 'files'
     const saved = args.planId ? this.pending : undefined, version = args.version!
-    if (args.planId && (!saved || saved.id !== args.planId || saved.hash !== args.candidateHash || saved.version !== version ||
+    if (args.planId && (!saved || saved.mode !== mode || saved.id !== args.planId || saved.hash !== args.candidateHash || saved.version !== version ||
       saved.generation !== generation || saved.baseline !== baseline || saved.expires <= this.now())) stale()
-    const ids = saved?.ids ?? args.targets!.map(t=>t.resourceId), target = saved?.target ?? args.target!
+    const matches = saved?.matches ?? (doc ? this.match(doc,generation) : [])
+    const ids = saved?.ids ?? (doc ? [...new Set(matches.map(m=>m.id))] : args.targets!.map(t=>t.resourceId))
+    const target = saved?.target ?? (doc?.place ? 'relative' : args.target!)
     if (new Set(ids).size !== ids.length) throw new Refusal('INVALID_REQUEST')
     const rows = ids.map(id=>this.files.get(id) ?? stale())
     if (rows.some(r=>r.item.kind !== 'image')) throw new Refusal('TARGET_UNSAFE')
@@ -71,11 +95,13 @@ export class SelectedDownload {
           check()
           return { image,items:[item],name,file,stamp:state(file,dir,image.hash) }
         }
+        const locations = new Map<string,string>()
         const files = new Map<string,Awaited<ReturnType<typeof load>>>()
         const selections = []
         for (const [i,row] of rows.entries()) {
           ctx.progress(i,rows.length)
           const entry = await load(row), prior = files.get(entry.name)
+          locations.set(ids[i],entry.file)
           if (prior && (prior.image.hash !== entry.image.hash || prior.stamp !== entry.stamp)) changed()
           if (prior) prior.items.push(row.item)
           else files.set(entry.name,entry)
@@ -83,14 +109,29 @@ export class SelectedDownload {
             state:prior ? 'duplicate' : entry.stamp ? 'reuse' : 'create',sha256:entry.image.hash })
         }
         const unique = [...files.values()]
-        const hash = sha(new Uint8Array(Buffer.from(JSON.stringify([target,selections,unique.map(f=>f.stamp)]))))
+        let next = ctx.lease.markdown
+        const destinations = new Map<string,string>()
+        if (doc?.place) {
+          for (const { index,id } of [...matches].sort((a,b)=>b.index-a.index)) {
+            const file = locations.get(id) ?? stale()
+            const result = doc.place({ ...ctx.lease,markdown:next },{ target:'relative',occurrence:index },file,'')
+            if (typeof result === 'string') throw new Refusal(result)
+            if (!result.resolved) changed()
+            destinations.set(file,result.resolved!)
+            next = result.next
+          }
+        }
+        const draftHash = doc?.place ? sha(new Uint8Array(Buffer.from(next))) : undefined
+        const hash = sha(new Uint8Array(Buffer.from(JSON.stringify([mode,matches,draftHash,target,selections,unique.map(f=>f.stamp)]))))
         if (!saved) {
           const id = opaque(), expires = Math.min(this.now()+60000,...rows.map(r=>r.expires))
-          this.pending = { id,ids,generation,baseline,version,expires,hash,target,directory:dir,policy:binding,index }
-          ctx.verified({ result:'IMAGE_DOWNLOAD_PLANNED',planId:id,expiresAt:expires,sha256:hash,details:{ target,files:unique.length,references:ids.length } })
+          this.pending = { mode,matches,id,ids,generation,baseline,version,expires,hash,target,directory:dir,policy:binding,index }
+          ctx.verified({ result:doc?.place ? 'IMAGE_LOCALIZATION_PLANNED' : 'IMAGE_DOWNLOAD_PLANNED',planId:id,expiresAt:expires,sha256:hash,
+            details:{ target,mode,draftHash,files:unique.length,references:doc ? matches.length : ids.length } })
           return { items:selections }
         }
         if (hash !== saved.hash) changed()
+        const written = new Map<string,string>()
         for (const [i,{ items,name,file,stamp,image }] of unique.entries()) {
           ctx.progress(i,unique.length)
           const authorize = async () => {
@@ -113,7 +154,18 @@ export class SelectedDownload {
           },current,ctx.signal)
           check()
           if (!published || state(file,dir,image.hash) !== published) changed()
+          written.set(file,published!)
           ctx.verified({ result:'IMAGE_INDEX_VERIFIED',relative:name,sha256:image.hash,details:{ kind:result } })
+        }
+        if (doc?.place) {
+          if (await settings() !== binding) changed()
+          await ctx.commit(next,()=>{
+            if (this.now() >= saved.expires || location() !== dir || this.access().index !== index || policy()?.service !== editor) stale()
+            for (const { file,image } of unique) {
+              const resolved = destinations.get(file) ?? stale(), stamp = written.get(file) ?? stale()
+              if (state(file,dir,image.hash) !== stamp || resolved !== file && identity(resolved) !== stamp) changed()
+            }
+          })
         }
         ctx.progress(unique.length,unique.length)
       } catch (error) {

@@ -94,6 +94,7 @@ class AgentPage extends SettingTab {
       }
     }
     if (peer) text(bar,'small',peer.client.name + ' · ' + peer.session.slice(0,8) + ' · ' + peer.document + (peer.canSave ? ' · 可保存' : ' · 不原位保存') +
+      (peer.permissions?.includes('imageLocalize') ? ' · 可将选中的仓库引用替换为本地图片' : '') +
       (peer.permissions?.includes('imageDownload') ? ' · 可保存已选仓库图片并登记图库' : '') +
       (peer.permissions?.includes('imageUpload') ? ' · 可上传来源图片并登记图库' : '') +
       (peer.permissions?.includes('repositoryCreate') ? ' · 可上传新文件' : '') +
@@ -348,7 +349,8 @@ class AgentPage extends SettingTab {
       const repos = this.port.services?.repositories?.()?.choices() ?? []
       const selection = new Map<number,import('../image-management/repository-access').RepositoryChoice>()
       for (const key of Object.keys(permissions) as Permission[]) {
-        if ((key === 'imageUpload' || key === 'imageDownload') && (!repos.length || !this.port.services?.policy?.())) continue
+        if (key === 'imageLocalize' && !this.port.services?.placement?.()) continue
+        if ((key === 'imageUpload' || key === 'imageDownload' || key === 'imageLocalize') && (!repos.length || !this.port.services?.policy?.())) continue
         if (key.startsWith('repository') && !repos.length) continue
         if ((key === 'workflowImages' || key === 'workflowExport') && (!this.port.services || !this.port.configuration)) continue
         if (key.startsWith('indent') && !this.port.paragraph?.()) continue

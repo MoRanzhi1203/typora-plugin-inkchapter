@@ -10,7 +10,7 @@ import { SelectedUpload } from './selected-upload'
 import { RepositoryWrites,type Listed } from './repository-write'
 
 const denied = ():never => { throw new Refusal('ACCESS_UNVERIFIED') }
-export function repositoryTool(tool:string) { return tool.endsWith('_image_download') || tool.endsWith('_image_upload') || tool === 'inkchapter_plan_repository_create' || tool === 'inkchapter_plan_repository_update' || tool.endsWith('_repository_share') || tool.endsWith('_repositories') || tool.endsWith('_repository') || tool.endsWith('_repository_file') }
+export function repositoryTool(tool:string) { return tool.endsWith('_image_localization') || tool.endsWith('_image_download') || tool.endsWith('_image_upload') || tool === 'inkchapter_plan_repository_create' || tool === 'inkchapter_plan_repository_update' || tool.endsWith('_repository_share') || tool.endsWith('_repositories') || tool.endsWith('_repository') || tool.endsWith('_repository_file') }
 
 /** Each slot is a local selection, not an index into an arbitrary client list.
  * Expose only approved scopes, filenames and verified, pinned file bytes. */

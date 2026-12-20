@@ -57,7 +57,7 @@ interface Job {
   source?:{ generation:number; copy:boolean }
   storage?:{ generation:number }
   library?: { generation:number;epoch?:string }
-  placement?: { generation:number;epoch?:string;version?:string }
+  placement?: { generation:number;epoch?:string;version?:string;localize?:boolean }
   conversion?: { generation:number;epoch?:string;version?:string }
   id: string; client: string; request: string; ref: Args; status: Phase; reason?: Code; revision: string
   controller: AbortController; expires: number; plan?: TaskPlan; baseline: string; done: number; total: number
@@ -163,8 +163,9 @@ export class ResourceTasks {
       if (j.repository.epoch) this.control!.check(j.repository.epoch,j.repository.generation,j.repository.scope)
     }
     if (j.placement) {
-      if (!this.control || !this.access.placement || j.placement.generation !== (this.port.actions?.generation ?? 0)) return denied('CAPABILITY_UNAVAILABLE')
-      this.checkSource({ generation:j.placement.generation,copy:false })
+      const allowed = j.placement.localize ? this.access.repositories?.localize : this.access.placement
+      if (!this.control || !allowed || j.placement.generation !== (this.port.actions?.generation ?? 0)) return denied('CAPABILITY_UNAVAILABLE')
+      if (!j.placement.localize) this.checkSource({ generation:j.placement.generation,copy:false })
       if (j.placement.epoch) this.control.check(j.placement.epoch,j.placement.generation)
     }
     if (j.source) this.checkSource(j.source)
@@ -231,8 +232,9 @@ export class ResourceTasks {
     if ((args.format && !access.formats.includes(args.format)) || (!direct && args.action && !access.actions.includes(args.action)) ||
         (args.scope && !access.gallery.includes(args.scope))) return denied('PERMISSION_DENIED')
     const lease = this.grant.snapshot(args), baseline = this.port.writer!.baseline(lease)
-    const sharing = tool.endsWith('_repository_share'), download = tool.endsWith('_image_download')
-    const indices = (sharing || download ? [] : args.targets ?? []).map(t => this.snapshot && this.snapshot.version === args.version ? this.snapshot.ids.indexOf(t.resourceId) : -1)
+    const sharing = tool.endsWith('_repository_share'), localize = tool.endsWith('_image_localization')
+    const fromDocument = localize || tool.endsWith('_document_image_download'), download = localize || tool.endsWith('_image_download')
+    const indices = (sharing || download && !fromDocument ? [] : args.targets ?? []).map(t => this.snapshot && this.snapshot.version === args.version ? this.snapshot.ids.indexOf(t.resourceId) : -1)
     if (indices.includes(-1) || new Set(indices).size !== indices.length) return denied('INVALID_REQUEST')
     const method = tool === 'inkchapter_list_library' ? 'list' : tool === 'inkchapter_verify_library' ? 'verify' : tool === 'inkchapter_index_library' ? 'index' : undefined
     const generation = this.port.actions?.generation ?? 0
@@ -257,7 +259,8 @@ export class ResourceTasks {
       tool === 'inkchapter_update_repository_file' || tool === 'inkchapter_plan_repository_update' ? 'resource.overwrite' : undefined
     if (scope && args.ownerEpoch) (this.control ?? denied('PERMISSION_DENIED')).check(args.ownerEpoch,generation,scope)
     const remote = repositoryTool(tool) ? this.repositories ?? denied('PERMISSION_DENIED') : undefined
-    const repo = download ? remote!.downloads.plan(args,generation,baseline,this.directory ?? denied('PERMISSION_DENIED'),()=>this.port.services?.policy?.()) :
+    const repo = download ? remote!.downloads.plan(args,generation,baseline,this.directory ?? denied('PERMISSION_DENIED'),()=>this.port.services?.policy?.(),
+      fromDocument ? { lease,indices,place:localize ? this.port.services?.placement?.() ?? denied('CAPABILITY_UNAVAILABLE') : undefined } : undefined) :
       upload ? remote!.uploads.plan(args,generation,baseline,this.sources ?? denied('STALE_PLAN'),()=>this.port.services?.policy?.()) :
       remote?.plan(tool,args,generation,baseline,indices[0],this.port.services?.uploadImage)
     let placement:TaskPlan|undefined
@@ -287,7 +290,7 @@ export class ResourceTasks {
     } : method ? this.library!.plan(args,method,generation) : this.port.services!.plan(args, lease, indices))
     const j: Job = { ...(direct && { conversion:{ generation:this.port.actions?.generation ?? 0 } }),id: opaque(), client, request, plan, ref: args, baseline, status: args.action ? 'PLANNED' : 'AWAITING_APPROVAL',
       controller: new AbortController(), expires: this.now() + 180000, revision: opaque(), done: 0, total: indices.length || 1, effect: false, outputs: [] }
-    if (placement) j.placement = { generation,epoch:args.ownerEpoch }
+    if (placement || localize) j.placement = { generation,epoch:args.ownerEpoch,localize }
     if (local) j.source = { generation,copy }
     if (repo) j.repository = { generation,scope,epoch:args.ownerEpoch }
     if (policy) j.policy = policy.job

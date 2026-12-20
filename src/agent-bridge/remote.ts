@@ -1,6 +1,6 @@
 import * as path from 'path'
 import { githubCli } from '../image-management/github-cli-request'
-import { GitHubResources, permanentLink, repositoryName, shareIndex, validProfile } from '../image-management/github-resources'
+import { GitHubResources, locateRepositoryImage, permanentLink, repositoryName, shareIndex, validProfile } from '../image-management/github-resources'
 import type { RemoteItem, Repository } from '../image-management/github-resources'
 import { buildUploadFileName, joinRemotePath } from '../image-management/image-upload-naming'
 import type { ImageCredentialStore } from '../image-management/image-credential-store'
@@ -27,23 +27,8 @@ export interface RemoteServices {
 }
 const guard = (condition: unknown) => { if (!condition) throw new Refusal('ACCESS_UNVERIFIED') }
 const describe = (r: Repository) => [repositoryName(r.profile), r.branch, r.profile.remoteDirectory || '/', r.private ? '私有' : '公开'].join(' · ')
-function locate(raw: string, repos: Repository[]) {
-  const url = new URL(raw)
-  guard(url.protocol === 'https:' && !url.username && !url.password && !url.search && !url.hash && !url.port)
-  const matches: { repo: Repository; file: string }[] = []
-  for (const repo of repos) {
-    const prefix = '/' + repositoryName(repo.profile) + (url.hostname === 'github.com' ? '/blob/' : '/')
-    if (!['github.com','raw.githubusercontent.com'].includes(url.hostname) || !url.pathname.startsWith(prefix)) continue
-    const rest = decodeURIComponent(url.pathname.slice(prefix.length))
-    const ref = [repo.branch, repo.commit].find(s => rest.startsWith(s + '/'))
-    if (!ref) continue
-    const file = rest.slice(ref.length + 1)
-    if (repo.profile.remoteDirectory && !file.startsWith(repo.profile.remoteDirectory + '/')) continue
-    permanentLink(repo, file)
-    matches.push({ repo, file })
-  }
-  guard(matches.length === 1)
-  return matches[0]
+function locate(raw:string,repos:Repository[]) {
+  try { return locateRepositoryImage(raw,repos) } catch { throw new Refusal('ACCESS_UNVERIFIED') }
 }
 export function remoteServices(ports: RemotePorts): RemoteServices | undefined {
   if (!ports.ready() || ports.credentials.backend === 'unavailable') return

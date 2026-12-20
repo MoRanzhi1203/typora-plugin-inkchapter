@@ -12,6 +12,7 @@ import type { ImageCredentialStore } from '../image-management/image-credential-
 import { contentsBody,type githubContentsRequest } from '../image-management/github-connection-test'
 import type { Permission } from './protocol'
 import { client } from './session-fixture'
+import { imagePlacementCandidate } from '../image-management/image-placement-candidate'
 import { assetServices } from './assets'
 import { opaque } from './document'
 
@@ -22,7 +23,7 @@ function setup(permission:Permission='repositoryRead',destination:'private'|'pub
     credentialReferenceId:'hidden-reference',remoteProfileId:'hidden-profile' }
   const sharing = permission === 'repositoryShare'
   const creating = permission === 'repositoryCreate', updating = permission === 'repositoryUpdate'
-  const download = permission === 'imageDownload'
+  const localize = permission === 'imageLocalize', download = localize || permission === 'imageDownload'
   const upload = permission === 'imageUpload', writing = creating || updating || upload
   const state = { existing:'',disabled:false,blockIndex:false,mismatch:false,changedBlob:false,executable:false,published:'',created:'',destPrivate:destination === 'private',destCommit:'7'.repeat(40),lost:false,commit:'1'.repeat(40),private:true,configured:true,cancel:false,corrupt:false }
   const root = '2'.repeat(40), folder = '3'.repeat(40), blob = '4'.repeat(40)
@@ -68,8 +69,8 @@ function setup(permission:Permission='repositoryRead',destination:'private'|'pub
   const policy = dir ? policyEditor(new ImageDocumentScopeService({ getActiveDocumentPath:()=>key,getGlobalSettings:settings,
     store:new ImageScopeStore({ dataRoot:join(dir,'image') }) }),()=>{}) : undefined
   const access = repositoryAccess(() => dir ?? 'private-path',settings,() => credentials,request)
-  const services = assetServices({ installed:()=>false,convert:()=>undefined,library:()=>undefined,repositories:()=>access,policy:()=>policy })
-  const grants:Permission[] = download ? [permission,'repositoryRead'] : upload ? [permission,'sourceImages'] : [permission]
+  const services = assetServices({ placement:()=>imagePlacementCandidate,installed:()=>false,convert:()=>undefined,library:()=>undefined,repositories:()=>access,policy:()=>policy })
+  const grants:Permission[] = download ? localize ? ['imageDownload','imageLocalize','repositoryRead'] : [permission,'repositoryRead'] : upload ? [permission,'sourceImages'] : [permission]
   const c = client(sharing || writing || download ? 'operate' : 'read',{ services },false,false,grants,key,undefined,undefined,
     dir ? { sourceRoot:join(dir,'input'),downloadRoot:join(dir,'downloads') } : {},[
     { ...access.choices()[0],cli:false,...(upload && { upload:destination }),...(creating && { create:destination }),...(updating && { update:destination }) },...(sharing ? [{ ...access.choices()[1],cli:false,share:destination }] : []) ])
@@ -87,6 +88,77 @@ function setup(permission:Permission='repositoryRead',destination:'private'|'pub
   }
   return { c,run,profile,request,state,image,md }
 }
+
+describe('document GitHub image selection',()=>{
+  it.each(['only','one','both','foreign','unlisted','query','wrongRef','changed','relist','ime','tamper','readback','malformed','scope'])('matches listed blobs without fetching document URLs: %s',async event=>{
+    const base = realpathSync(tmpdir()), dir = mkdtempSync(join(base,'ink-doc-images-')), folder = join(dir,'downloads')
+    const draft = join(dir,'draft.md'), index = join(dir,'image','image-assets.json')
+    try {
+      mkdirSync(folder); mkdirSync(join(dir,'image'))
+      const { c,run,state,request,image } = setup(event === 'only' ? 'imageDownload' : 'imageLocalize','private',dir)
+      const raw = 'https://raw.githubusercontent.com/example/notes/topic/shared/sample.png'
+      const pin = 'https://github.com/example/notes/blob/'+state.commit+'/shared/sample.png'
+      const url = event === 'foreign' ? raw.replace('/notes/','/elsewhere/') : event === 'query' ? raw+'?token=sensitive' :
+        event === 'wrongRef' ? raw.replace('/topic/','/unknown/') : event === 'malformed' ? raw.replace('/shared/','/shared/%2e%2e/shared/') : pin
+      const body = '![first]('+raw+')\n\n![keep][a] ![rewrite][a]\n\n[a]: '+url+' "title"\n'
+      writeFileSync(draft,body); c.live.markdown = body
+      c.ref.version = c.call('get_active_document').data.version
+      const items = c.call('inspect_resources',c.ref).data.items
+      const targets = (event === 'both' ? [items[0],items[2]] : [items[2]]).map(row=>({ resourceId:row.resourceId }))
+      const download = event === 'only', tool = download ? 'document_image_download' : 'image_localization'
+      const params = { targets,...(download && { target:'authorized' }) }
+      if (event !== 'unlisted') await run('list_repository',{ slot:0 })
+      if (download) expect((await run('plan_image_localization',{ targets })).code).toBe('PERMISSION_DENIED')
+      const before = request.mock.calls.length
+      const plan = await run('plan_'+tool,params)
+      if (['foreign','unlisted','query','wrongRef','malformed'].includes(event)) {
+        expect(plan.code ?? plan.reason).toMatch(/ACCESS_UNVERIFIED|TARGET_UNSAFE/)
+        expect(request.mock.calls).toHaveLength(before); expect(readdirSync(folder)).toEqual([]); return
+      }
+      expect(plan.status).toBe('SUCCEEDED')
+      const output = plan.outputs[0], file = join(folder,plan.items[0].name)
+      expect(output.details).toMatchObject({ files:1,references:targets.length })
+      expect(request.mock.calls.slice(before).filter(([v])=>v.path.includes('/contents/'))).toHaveLength(1)
+      expect(readdirSync(folder)).toEqual([]); expect(c.write).not.toHaveBeenCalled()
+      expect(await c.sessions.handoff(c.id)).toBe(true)
+      const args = { planId:output.planId,candidateHash:output.sha256,ownerEpoch:c.call('get_edit_state').data.ownerEpoch }
+      expect((await run('execute_image_download',args)).code).toBe('STALE_PLAN')
+      if (event === 'scope') expect((await run('execute_document_image_download',args)).code).toBe('STALE_PLAN')
+      if (event === 'changed') state.commit = 'f'.repeat(40)
+      if (event === 'relist') await run('list_repository',{ slot:0 })
+      if (event === 'readback') c.corrupt()
+      if (event === 'ime' || event === 'tamper') c.port.inputClear = async()=>{
+        if (!existsSync(index)) return true
+        if (event === 'ime') return false
+        writeFileSync(file,'external'); return true
+      }
+      const result = await run('execute_'+tool,args)
+      expect(request.mock.calls.every(([v])=>!v.create && !v.update)).toBe(true)
+      expect(readFileSync(draft,'utf8')).toBe(body)
+      if (['changed','relist'].includes(event)) {
+        expect(result.reason ?? result.code).toMatch(/STALE_PLAN|RESOURCE_CHANGED|ACCESS_UNVERIFIED/)
+        expect(readdirSync(folder)).toEqual([]); expect(c.write).not.toHaveBeenCalled(); return
+      }
+      expect(result.outputs.slice(0,2).map((o:{ result:string })=>o.result)).toEqual(['IMAGE_FILE_VERIFIED','IMAGE_INDEX_VERIFIED'])
+      if (event === 'ime' || event === 'tamper') {
+        expect(result.status).toBe('PARTIAL'); expect(c.write).not.toHaveBeenCalled()
+        if (event === 'ime') expect(result.reason).toBe('IME_ACTIVE')
+        else expect(readFileSync(file,'utf8')).toBe('external')
+        return
+      }
+      expect(readFileSync(file).toString('base64')).toBe(image.toString('base64'))
+      if (event === 'readback') { expect(result.status).toBe('UNCERTAIN'); expect(c.write).toHaveBeenCalledTimes(1); return }
+      expect(result.status).toBe('SUCCEEDED')
+      if (download) { expect(c.write).not.toHaveBeenCalled(); expect(c.live.markdown).toBe(body); return }
+      const dest = 'downloads/'+plan.items[0].name
+      const next = body.replace('![rewrite][a]','![rewrite]('+dest+' "title")')
+      expect(c.live.markdown).toBe(event === 'both' ? next.replace(raw,dest) : next)
+      expect(createHash('sha256').update(c.live.markdown).digest('hex')).toBe(output.details.draftHash)
+      expect(result.version).toBe(c.call('get_active_document').data.version)
+      expect(result.outputs[2].result).toBe('BUFFER_VERIFIED'); expect(c.write).toHaveBeenCalledTimes(1)
+    } finally { if (dirname(dir) === base && realpathSync(dir) === dir) rmSync(dir,{ recursive:true }) }
+  })
+})
 
 describe('selected repository image downloads',()=>{
   it.each(['new','reuse','duplicate','later','other','lateLink','folder','branch','relist','ime','reclaim','cancel','imeDuringStaging','busy','corrupt','digest'])('checks both locations and never replaces an unapproved file: %s',async event=>{

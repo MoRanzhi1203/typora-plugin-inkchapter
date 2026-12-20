@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.64.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.65.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -388,6 +388,14 @@ imagePlace 依赖 sourceImages、本人选择的 sourceRoot、图片编辑模块
 - inkchapter_plan_image_insert：传 list_image_sources 的 resourceId、target=relative/absolute/inline、index（1 起独立段落行号，0 文末）、name（纯文本替代说明，可空）。relative 仅稿件目录树，absolute 另需 filePath。
 - inkchapter_plan_image_replace：同一来源和目标格式，改传 targets 数组，唯一元素为 inspect_resources 返回的稿件 resourceId 对象。只分离本次引用，保留共享定义及其他引用。
 - IMAGE_PLACEMENT_PLANNED 返回 planId、sha256（候选全文）、expiresAt 和图片摘要、实际行号与尺寸。每连接保留一份，最长 60 秒且不超过来源清单期限。inkchapter_execute_image_placement 传 planId、candidateHash（上述 sha256）、ownerEpoch。提交前复核权限、代次、文档和磁盘版本、来源身份、输入状态及保护区。BUFFER_VERIFIED 和新 version 表示缓冲区已回读，不主动保存；未知结果先查正文，禁止自动重放。
+
+## 正文 GitHub 图片下载和本地化
+
+在下列仓库下载权限之上，用 list_repository 建立来源快照，再从 inspect_resources 选择稿件的 targets（1–24 个不同的 resourceId 对象）。禁止把仓库文件编号当作稿件引用，或传入任意 URL。只将 HTTPS GitHub blob 或 raw 地址匹配到唯一已列出的分支或固定提交及文件。不跟随正文链接，不向正文地址发送凭据。
+
+- inkchapter_plan_document_image_download 使用 target=authorized/document，inkchapter_execute_document_image_download 只保存并核验本地文件与索引。
+- inkchapter_plan_image_localization 和 inkchapter_execute_image_localization 还需 imageLocalize、图片编辑模块和稿件目录树内的下载目录。IMAGE_LOCALIZATION_PLANNED 给出 draftHash 和文件清单；按引用逆序生成候选，复用相同文件，仅在文件与索引完成后再校验编辑权、IME、文件身份与摘要，一次提交正文。BUFFER_VERIFIED 返回新版本，不保存。
+- 三种下载预案共用单个保留位，操作类型不能互换；执行传同一 docId、version、planId、候选 sha256 作为 candidateHash、ownerEpoch 和新 clientId。中途撤回可能已有文件或索引，按阶段回执核对。写入后回读失败为 UNCERTAIN，禁止盲目重放。
 
 ## 已选仓库图片落盘
 

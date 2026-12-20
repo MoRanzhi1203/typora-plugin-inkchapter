@@ -29,6 +29,26 @@ export function permanentLink(repo: Repository, file: string) {
   check(hash.test(repo.commit) && allowed(repo.profile, file))
   return 'https://github.com/' + repositoryName(repo.profile) + '/blob/' + repo.commit + '/' + encodeRepoPath(file).replace(/[()]/g, c => c === '(' ? '%28' : '%29')
 }
+/** Resolve a document URL only to an already approved branch or pinned commit. Never fetch the URL itself. */
+export function locateRepositoryImage(raw: string, repos: Repository[]) {
+  check(!/[?#\\\x00-\x20]|%2f|%5c|(?:^|\/)(?:\.|%2e){1,2}(?:\/|$)/i.test(raw))
+  const url = new URL(raw)
+  check(url.protocol === 'https:' && !url.username && !url.password && !url.search && !url.hash && !url.port)
+  const matches: { repo: Repository; file: string }[] = []
+  for (const repo of repos) {
+    const prefix = '/' + repositoryName(repo.profile) + (url.hostname === 'github.com' ? '/blob/' : '/')
+    if (!['github.com','raw.githubusercontent.com'].includes(url.hostname) || !url.pathname.startsWith(prefix)) continue
+    const rest = decodeURIComponent(url.pathname.slice(prefix.length))
+    const ref = [repo.branch, repo.commit].find(s => rest.startsWith(s + '/'))
+    if (!ref) continue
+    const file = rest.slice(ref.length + 1)
+    if (repo.profile.remoteDirectory && !file.startsWith(repo.profile.remoteDirectory + '/')) continue
+    permanentLink(repo, file)
+    matches.push({ repo, file })
+  }
+  check(matches.length === 1)
+  return matches[0]
+}
 export function shareIndex(destination: Repository, files: RemoteItem[]) {
   check(files.length && files.length <= 64 && destination.writable)
   const links = files.map((item, i) => {
