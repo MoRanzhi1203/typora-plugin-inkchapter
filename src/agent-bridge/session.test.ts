@@ -123,6 +123,15 @@ describe('connection-bound access', () => {
     expect(f.send({ kind: 'pair', challenge: f.hello.challenge, seq: 1 }, other).error.code).toBe('AUTH_REQUIRED')
     expect(f.closed).toEqual([other])
   })
+  it.each(['timeout','switch'])('replies to the pending pairing before an automatic %s disconnect',event=>{
+    const f=fixture()
+    f.pair()
+    if (event==='timeout') f.advance(30000)
+    else f.lease.generation++
+    f.sessions.tick()
+    expect(f.sent[1].error.code).toBe(event==='timeout'?'TIMEOUT':'DOC_NOT_AUTHORIZED')
+    expect(f.sessions.list()).toEqual([])
+  })
   it('expires pending prompts and never approves an intervening switch', () => {
     for (const timeout of [true, false]) {
       const f = fixture()

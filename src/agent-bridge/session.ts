@@ -25,6 +25,7 @@ import type { DirectoryChoices } from './image-directories'
 import { ResourceTasks,type ResourceControl } from './tasks'
 import { identify } from './agents'
 import { OpenDocument,verifyOpen } from './open-document'
+import { TaskGrant,type TaskBoundary } from './task-grant'
 import { verifyInstance,type InstanceHello } from './instance-proof'
 import { planDocumentTabs } from './document-tabs'
 import { DocumentFiles,documentFolder } from './document-files'
@@ -50,6 +51,8 @@ type Saved = SaveReceipt & { clientId: string; docId: string; version: string }
 type LayoutControl<K extends 'typography'|'exportLayout'|'paragraph'> = NonNullable<ReturnType<NonNullable<SourcePort[K]>>>
 type LayoutPair<K extends 'typography'|'exportLayout'|'paragraph'> = { control:LayoutControl<K>; preferences:ReturnType<LayoutControl<K>['preferences']>; busy:boolean }
 interface Peer {
+  taskGrant?:TaskGrant
+  taskFile?:ReturnType<TaskGrant['bind']>
   proofRequest?:InstanceHello
   fingerprint?:string
   tabs?:ReturnType<typeof planDocumentTabs>
@@ -109,10 +112,10 @@ export class Sessions {
       this.io.update()
     } catch { /* Unknown identity or disk state: keep the reservation. */ }
   }
-  private subject(p: Peer) { return { session: p.session, host: this.host, docId: p.grant!.docId } }
+  private subject(p: Peer) { return { session: p.session, host: this.host, docId: p.grant!.docId,task:p.taskGrant?.id } }
   private target(p: Peer): EditTarget {
     if (!p.grant?.continuous || !p.authority?.permits(this.subject(p),'document.write',this.now()) ||
-        p.authority.policy !== 'preAuthorized' || !this.source.writer) throw new Refusal('PERMISSION_DENIED')
+        p.authority.policy === 'perOperation' || !this.source.writer || !this.checkTask(p)) throw new Refusal('PERMISSION_DENIED')
     const lease = p.grant.current()
     return { ...this.subject(p), grant: p.authority.generation, generation: this.source.actions?.generation ?? 0,
       lease, identity: this.source.writer.identity(lease) }
@@ -420,7 +423,7 @@ export class Sessions {
   }
   constructor(private source: SourcePort, private io: Transport, private host: string, private now = Date.now) {}
   list() {
-    return [...this.peers].map(([id, p]) => ({ id, label: p.label, client: p.client, fingerprint:p.fingerprint, inboxRequested: p.pending?.inbox, inboxOnly: p.grant?.inboxOnly,
+    return [...this.peers].map(([id, p]) => ({ id, label: p.label, client: p.client, fingerprint:p.fingerprint,taskId:p.taskGrant?.id, inboxRequested: p.pending?.inbox, inboxOnly: p.grant?.inboxOnly,
       session: p.session, expires: p.expires, held: !!p.held, saveUnknown: !!p.saveUnknown, canSave: p.grant?.canSave, continuous: p.grant?.continuous, listening: !!p.inbox?.waiting, assignment: p.inbox?.receipt, started: p.started, inspect: p.grant?.inspect, propose: p.grant?.propose, review: p.operations?.review(),
       permissions: p.grant?.permissions, task: p.tasks?.review(),
       document: p.pending ? display(p.pending.lease) : p.grant ? p.grant.name : '', pending: !!p.pending && !p.reserving, connected: !!p.grant }))
@@ -449,26 +452,69 @@ export class Sessions {
     }
     if (!remote) this.io.close(id)
   }
-  reset() { for (const id of this.peers.keys()) this.drop(id) }
+  private readonly taskGrants = new Map<string,TaskGrant>()
+  trustedTasks() {
+    return [...this.taskGrants.values()].filter(task=>task.valid(this.now())).map(task=>task.describe())
+  }
+  endTask(taskId:string) {
+    for (const [fingerprint,task] of this.taskGrants) if (task.id===taskId) {
+      task.revoke()
+      this.taskGrants.delete(fingerprint)
+      for (const [id,p] of this.peers) if (p.taskGrant===task) this.drop(id)
+      this.io.update()
+    }
+  }
+  revoke(id:string) {
+    const task=this.peers.get(id)?.taskGrant
+    if (task) this.endTask(task.id)
+    else this.drop(id)
+  }
+  private restoreTask(id:string,p:Peer) {
+    if (!p.fingerprint || !p.pending || p.pending.inbox) return false
+    const task=this.taskGrants.get(p.fingerprint)
+    if (!task || [...this.peers.values()].some(other=>other!==p && other.taskGrant===task)) return false
+    const access=task.restore(p,p.pending.lease,this.now())
+    if (!access) return false
+    const {choice,permissions,directories,selected}=access
+    this.complete(id,choice,'PERMISSION_DENIED',permissions,directories,selected,task)
+    return true
+  }
+  private checkTask(p:Peer) {
+    return !p.taskGrant || !!p.grant && p.taskFile?.(p.grant.current(),this.now())===true
+  }
+  reset() {
+    for (const task of this.taskGrants.values()) task.revoke()
+    this.taskGrants.clear()
+    for (const id of this.peers.keys()) this.drop(id)
+  }
   tick() {
+    for (const task of this.taskGrants.values()) if (!task.valid(this.now())) this.endTask(task.id)
     if (this.editing.phase === 'AGENT_OWNED') void this.monitorInput()
     // Read once per window, not once per session.
     let lease: SourceLease | undefined
     for (const [id, p] of this.peers) {
-      if (p.expires <= this.now()) { this.drop(id, 'TIMEOUT'); continue }
+      if (p.expires <= this.now()) {
+        if (p.pending) this.io.send(id,failure(p.pending.requestId,'TIMEOUT'))
+        this.drop(id,'TIMEOUT')
+        continue
+      }
       if (this.opening === p) continue
       if (p.pending || p.grant) {
         try {
           lease ??= this.source.read()
           if (p.pending && !sameDocument(p.pending.lease, lease)) throw new Error()
           p.grant?.current(lease)
+          if (p.taskGrant && !p.taskFile?.(lease,this.now())) throw new Refusal('DOC_NOT_AUTHORIZED')
           if (this.editing.holder === p.session) this.editing.check(this.target(p))
           p.inbox?.tick()
           if (!p.inbox?.waiting) this.previews.delete(id)
           p.operations?.tick()
           p.tasks?.tick()
           this.releaseClean(id,p)
-        } catch { this.drop(id, 'DOC_NOT_AUTHORIZED') }
+        } catch {
+          if (p.pending) this.io.send(id,failure(p.pending.requestId,'DOC_NOT_AUTHORIZED'))
+          this.drop(id,'DOC_NOT_AUTHORIZED')
+        }
       }
     }
   }
@@ -517,16 +563,23 @@ export class Sessions {
       })
     } catch { this.drop(id, 'DOC_NOT_AUTHORIZED') }
   }
-  decide(id: string, choice: 'deny' | 'read' | 'inspect' | 'propose' | 'operate' | 'save' | 'inbox', permissions: Permission[] = [], directories:DirectoryChoices = {}, selected:RepositoryChoice[] = []) {
+  decide(id: string, choice: 'deny' | 'read' | 'inspect' | 'propose' | 'operate' | 'save' | 'inbox', permissions: Permission[] = [], directories:DirectoryChoices = {}, selected:RepositoryChoice[] = [],boundary?:TaskBoundary) {
     const peer = this.peers.get(id)
     if (!peer?.pending || peer.reserving) return
     if (choice === 'inbox') return this.complete(id, choice, 'PERMISSION_DENIED', ['dispatch'])
     const writable = ['operate','save','propose'].includes(choice) || permissions.some(usesResources)
     if (writable && (!this.io.reserve || !this.source.writer)) return this.complete(id, 'deny')
     // Authentication grants the right to plan. Reserve only at a local handoff or approval.
-    this.complete(id,choice,'PERMISSION_DENIED',permissions,directories,selected)
+    let task:TaskGrant|undefined
+    if (boundary && choice!=='deny') {
+      if (!peer.fingerprint || peer.pending.inbox || this.taskGrants.has(peer.fingerprint) || this.taskGrants.size>=8)
+        return this.complete(id,'deny')
+      try { task = new TaskGrant(peer,peer.pending.lease,boundary,{choice,permissions,directories,selected},this.now()+15*60000) }
+      catch { return this.complete(id,'deny','TARGET_UNSAFE') }
+    }
+    this.complete(id,choice,'PERMISSION_DENIED',permissions,directories,selected,task)
   }
-  private complete(id: string, choice: 'deny' | 'read' | 'inspect' | 'propose' | 'operate' | 'save' | 'inbox', denied: Code = 'PERMISSION_DENIED', permissions: Permission[] = [], directories:DirectoryChoices = {}, selected:RepositoryChoice[] = []) {
+  private complete(id: string, choice: 'deny' | 'read' | 'inspect' | 'propose' | 'operate' | 'save' | 'inbox', denied: Code = 'PERMISSION_DENIED', permissions: Permission[] = [], directories:DirectoryChoices = {}, selected:RepositoryChoice[] = [],task?:TaskGrant) {
     const p = this.peers.get(id)
     if (!p?.pending) return
     const { lease, requestId } = p.pending
@@ -537,6 +590,9 @@ export class Sessions {
       if (p.expires <= this.now()) refusal = 'TIMEOUT'
       else if (!sameDocument(lease, this.source.read())) refusal = 'DOC_NOT_AUTHORIZED'
       else if (choice !== 'deny') {
+        p.taskFile=task?.bind(p,lease,this.now())
+        p.taskGrant=task
+        const expires=Math.min(this.now()+15*60000,task?.expires ?? Infinity)
         const canSave = choice === 'save', continuous = canSave || choice === 'operate', propose = continuous || choice === 'propose'
         if (continuous && (!this.source.lockEditor || !this.source.inputClear)) throw new Refusal('CAPABILITY_UNAVAILABLE')
         if (permissions.includes('receivePeer') && !permissions.includes('dispatch')) throw new Refusal('PERMISSION_DENIED')
@@ -716,7 +772,7 @@ export class Sessions {
           if (!protection) throw new Refusal('CAPABILITY_UNAVAILABLE')
           p.recovery = new RecoveryReader(p.grant,protection,this.now)
         }
-        if (continuous) p.authority = new LocalGrant(this.subject(p),manage || managingProfiles || uploader || policy || libraryIndex || configWrite || editFlows || hostEffects || typeWrite || printWrite ? 'manage' : 'operate','preAuthorized',
+        if (continuous) p.authority = new LocalGrant(this.subject(p),manage || managingProfiles || uploader || policy || libraryIndex || configWrite || editFlows || hostEffects || typeWrite || printWrite ? 'manage' : 'operate',task ? 'perTask' : 'preAuthorized',
           ['document.read','document.inspect','document.write',...(canSave ? ['document.save' as const] : []),
             ...(tabs ? ['tabs.close'] as const : []),
             ...(reveal ? ['file.reveal'] as const : []),
@@ -749,7 +805,8 @@ export class Sessions {
             ...(editFlows ? ['workflow.manage'] as const : []), ...(permissions.includes('workflowRun') ? ['workflow.run'] as const : []),
             ...(configWrite ? ['config.read','config.write'] as const : []),
             ...(permissions.includes('formatDelete') ? ['config.delete-format'] as const : []),
-            ...(view ? ['view.control'] as const : []), ...(manage ? ['module.inspect','module.enable','module.disable'] as const : [])],this.now() + 15 * 60000)
+            ...(view ? ['view.control'] as const : []), ...(manage ? ['module.inspect','module.enable','module.disable'] as const : [])],expires)
+        if (task && p.authority) p.authority.bindTask(task.id)
         if (permissions.includes('sendPeer')) p.outbox = new Outbox(this.source,p.grant,this.now,
           () => this.peers.get(id) === p && p.expires > this.now(), () => this.dispatchTargets(p))
         if (permissions.includes('dispatch')) p.inbox = new Inbox(p.grant, p.session, p.client.name, this.now,
@@ -830,7 +887,11 @@ export class Sessions {
           save: (args,query) => this.save(p,args,query), execute: args => this.execute(id,p,args),
           record: (action,code) => this.record(p,'workflow:' + action,code),
         })
-        p.expires = this.now() + 15 * 60000
+        if (task) {
+          if (!p.taskFile?.(p.grant.current(),this.now())) throw new Refusal('DOC_NOT_AUTHORIZED')
+          this.taskGrants.set(task.fingerprint,task)
+        }
+        p.expires = expires
         p.token = opaque() + opaque()
         this.record(p, choice, 'OK')
         this.io.send(id, { requestId, token: p.token })
@@ -1252,13 +1313,14 @@ export class Sessions {
           ('inbox' in value && typeof value.inbox !== 'boolean')) return reject('AUTH_REQUIRED')
       p.challenge = undefined
       try { p.pending = { requestId, lease: this.source.read(), inbox: value.inbox === true } } catch { return reject('DOCUMENT_UNBOUND') }
-      this.io.update()
+      if (!this.restoreTask(id,p)) this.io.update()
       return
     }
     if (kind !== 'call' || !exact(value, ['kind','requestId','protocol','seq','tool','args','token']) || !valid(value.tool, value.args)) return reject('INVALID_REQUEST')
     const tool = value.tool as Tool
     if (p.grant ? value.token !== p.token : value.token !== null || tool !== 'inkchapter_get_capabilities') return reject('AUTH_REQUIRED')
     try {
+      if (!this.checkTask(p)) return reject('DOC_NOT_AUTHORIZED')
       if (!inputClear) {
         if (this.editing.busy) this.editing.release(true)
         throw new Refusal('IME_ACTIVE')

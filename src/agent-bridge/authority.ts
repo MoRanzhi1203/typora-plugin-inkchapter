@@ -10,7 +10,7 @@ const develop = [...manage,'dev.inspect','dev.edit','dev.build','dev.test','dev.
 export const presets = { read, operate, manage, develop }
 export type Preset = keyof typeof presets
 export type Scope = typeof develop[number]
-export interface Subject { session: string; host: string; docId: string }
+export interface Subject { session: string; host: string; docId: string; task?:string }
 
 /** Local grants hold the intersection of the preset and the user's explicit choices.
  * A client label, role claim, or editing lease alone confers no authority. */
@@ -30,7 +30,7 @@ export class LocalGrant {
     if (!this.live || this.policy !== 'perTask' || this.task || !id) throw new Refusal('PERMISSION_DENIED')
     this.task = id
   }
-  permits(subject: Subject, scope: Scope, now: number, task?: string) {
+  permits(subject: Subject, scope: Scope, now: number, task: string|undefined = subject.task) {
     return this.live && now < this.expires && this.subject.host === subject.host && this.subject.session === subject.session &&
       this.subject.docId === subject.docId && this.allowed.has(scope) && (this.policy !== 'perTask' || !!task && task === this.task)
   }

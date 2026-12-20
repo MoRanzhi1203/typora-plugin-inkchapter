@@ -1,21 +1,12 @@
 import { describe,it,expect,vi } from 'vitest'
-import { generateKeyPairSync,sign } from 'crypto'
+import { signer } from './instance-fixture'
 import { opaque } from './document'
-import { instanceDigest,verifyInstance,type InstanceHello } from './instance-proof'
+import { verifyInstance } from './instance-proof'
 import { Sessions } from './session'
 import { protocol } from './protocol'
 import { configuration } from './agents'
 import { windowConfig } from './window-routing'
 
-function signer() {
-  const {privateKey,publicKey}=generateKeyPairSync('ec',{namedCurve:'prime256v1'})
-  const pub=publicKey.export({type:'spki',format:'der'}).toString('base64')
-  return (h:InstanceHello)=>{
-    const payload='InkChapter/instance/v1:'+h.instance+':'+instanceDigest(h)
-    const sig=sign('sha256',new TextEncoder().encode(payload),{key:privateKey,dsaEncoding:'ieee-p1363'})
-    return pub+'.'+sig.toString('base64')
-  }
-}
 const hello=()=>({host:opaque(),instance:opaque(),challenge:opaque(),label:'client',profile:'codex',version:'1.0'})
 describe('instance authentication',()=>{
   it('keeps key identity across fresh challenges and separates new keys',()=>{
