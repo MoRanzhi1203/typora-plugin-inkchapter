@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.70.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.71.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -426,6 +426,12 @@ imageDownload 需要 repositoryRead、已选择的仓库、本人绑定到 downl
 - inkchapter_plan_image_download 传 docId、version、clientId、target=authorized 或 document（后者另核对已授权目录就是稿件所在目录）、targets 数组中 1–24 个不同的 list_repository 图片 resourceId。按固定提交校验图片并核对同名文件；单图不超过 8 MiB 和配置上限，整批最多 32 MiB。IMAGE_DOWNLOAD_PLANNED 返回 planId、sha256、过期时间和各目标状态，最多 60 秒且不超过源清单时效。
 - inkchapter_execute_image_download 传相同文档版本、新 clientId、ownerEpoch、planId、candidateHash。重验提交、授权、目录、有效策略及内容摘要。只独占新建或复用同名同内容普通文件。按内容合并物理文件，保留各远端位置，分别返回 IMAGE_FILE_VERIFIED 或 IMAGE_FILE_REUSED 和 IMAGE_INDEX_VERIFIED。收回后拒绝新写入，先前已完成的文件不会自动撤销。
 - 该入口不接受任意 URL、绝对路径或文件名，不改写正文。旧的提案式引用下载保留。
+
+## 正文分页上传
+
+inkchapter_plan_batch_image_upload 传 docId、version、clientId、slot、offset（初始 0）和 method（new 或 reuse-identical）。需先用 list_image_sources 列出受权目录。按正文文件路径去重，四项一页；从 get_task_status 的 details.entries 检查目标和跳过项，以 details.next 续页。没有可执行项返回 UPLOAD_BATCH_INSPECTED。最长 60 秒，每连接仅保留一页。分页 offset 属于幂等键。
+
+inkchapter_execute_batch_image_upload 使用同一文档与版本、新 clientId、ownerEpoch、planId、candidateHash。执行沿用来源身份、同内容比对、可见性和编辑权校验。每次新增后回读 blob，确认新提交唯一父节点为上次核实的提交才能推进版本。其他提交导致停止；未核实副作用返回 UNCERTAIN。每项远端与索引分别回读；cancel_task 不撤回已发出的上传。
 
 ## 来源目录的受控上传
 

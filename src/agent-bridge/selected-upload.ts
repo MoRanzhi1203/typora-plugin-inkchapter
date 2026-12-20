@@ -15,11 +15,13 @@ interface UploadPlan {
 const changed = ():never => { throw new Refusal('RESOURCE_CHANGED') }
 const denied = ():never => { throw new Refusal('PERMISSION_DENIED') }
 
+export interface UploadSequence { head?:Repository; created:Map<string,string> }
 export class SelectedUpload {
   private pending?:UploadPlan
   constructor(private access:()=>RepositoryAccess,private choices:RepositoryChoice[],private now:()=>number) {}
   release() { this.pending = undefined }
-  plan(args:Args,generation:number,baseline:string,sources:ImageSources,policy:()=>PolicyEditor|undefined):TaskPlan {
+  fork() { return new SelectedUpload(this.access,this.choices,this.now) }
+  plan(args:Args,generation:number,baseline:string,sources:ImageSources,policy:()=>PolicyEditor|undefined,sequence?:UploadSequence):TaskPlan {
     const saved = args.planId ? this.pending : undefined, version = args.version!
     if (args.planId && (!saved || saved.id !== args.planId || saved.hash !== args.candidateHash || saved.generation !== generation ||
       saved.version !== version || saved.baseline !== baseline || saved.expires <= this.now())) throw new Refusal('STALE_PLAN')
@@ -51,12 +53,14 @@ export class SelectedUpload {
         const api = catalog.client(choice,ctx.signal,check), profile = catalog.resolve(choice)
         const repo = await api.repository(profile), visibility = repo.private ? 'private' : 'public'
         if (!repo.writable || visibility !== choice.upload) denied()
-        if (saved && (saved.repo.id !== repo.id || saved.repo.branch !== repo.branch || saved.repo.commit !== repo.commit || saved.repo.tree !== repo.tree)) changed()
+        const expected = sequence?.head ?? saved?.repo
+        if (expected && (expected.id !== repo.id || expected.branch !== repo.branch || expected.commit !== repo.commit || expected.tree !== repo.tree)) changed()
+        if (sequence && !sequence.head) sequence.head = repo
         const ext = image.format === 'svg+xml' ? 'svg' : image.format
         const original = saved?.original ?? 'image-'+(reuse ? image.hash.slice(8,24) : opaque().slice(0,16))+'.'+ext
         const file = catalog.imageDestination(profile.remoteDirectory,original,image.hash) ?? denied()
         const existing = reuse ? (await api.list(repo)).find(f=>f.path === file) : undefined
-        if (saved && existing?.blob !== saved.blob) changed()
+        if (saved && existing?.blob !== (sequence?.created.get(file) ?? saved.blob)) changed()
         if (existing) {
           const prior = await api.read(repo,file,existing.blob)
           if (!prior.bytes.equals(new Uint8Array(image.bytes))) changed()
@@ -81,7 +85,9 @@ export class SelectedUpload {
           profileId:profile.remoteProfileId,branch:repo.branch,remotePath:file,
           put:async()=>{
             const outcome = existing ? { link:catalog.permanentLink(repo,file),blob:existing.blob } :
-              await api.create(repo,file,image.bytes,async()=>{ await authorize(); ctx.effect() },true)
+              await api.create(repo,file,image.bytes,async()=>{ await authorize(); ctx.effect() },true,sequence ? (head,blob)=>{
+                sequence.head = head; sequence.created.set(file,blob)
+              } : undefined)
             check()
             ctx.verified({ result:existing ? 'REMOTE_IMAGE_REUSED' : 'REMOTE_IMAGE_VERIFIED',sha256:image.hash,bytes:image.bytes.length,
               details:{ ...details,link:outcome.link,uploadTransfers:existing ? 0 : 1 } })

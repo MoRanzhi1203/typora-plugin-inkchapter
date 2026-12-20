@@ -1,6 +1,6 @@
 /** Shared, closed schemas. No host, SDK or platform imports. */
 export const protocol = '1.4'
-export const connectorVersion = '1.70.0'
+export const connectorVersion = '1.71.0'
 export const frameLimit = 65536
 export const idPattern = /^[a-f0-9]{32}$/
 export type Patch = { start: number; end: number; before: string; after: string }
@@ -182,6 +182,8 @@ export const tasks = {
   inkchapter_execute_batch_image_download: verifiedExecution,
   inkchapter_plan_image_upload: schema({ ...action,resourceId:id,slot:{ type:'integer',minimum:0,maximum:11 },method:{ type:'string',enum:['new','reuse-identical'] } }),
   inkchapter_execute_image_upload: verifiedExecution,
+  inkchapter_plan_batch_image_upload: schema({ ...action,offset,slot:{ type:'integer',minimum:0,maximum:11 },method:{ type:'string',enum:['new','reuse-identical'] } }),
+  inkchapter_execute_batch_image_upload: verifiedExecution,
   inkchapter_plan_repository_create: schema({ ...uploadSource,slot:{ type:'integer',minimum:0,maximum:11 },name:{ type:'string',maxLength:120 } },
     [...required,'clientId','target','slot','name']),
   inkchapter_create_repository_file: verifiedExecution,
@@ -234,6 +236,7 @@ export function supports(tool: TaskTool, access: ReturnType<typeof permitted>) {
     case 'inkchapter_plan_image_localization': case 'inkchapter_execute_image_localization': return !!access.repositories?.localize
     case 'inkchapter_plan_document_image_download': case 'inkchapter_execute_document_image_download':
     case 'inkchapter_plan_image_download': case 'inkchapter_execute_image_download': return !!access.repositories?.download
+    case 'inkchapter_plan_batch_image_upload': case 'inkchapter_execute_batch_image_upload':
     case 'inkchapter_plan_image_upload': case 'inkchapter_execute_image_upload': return !!access.repositories?.upload
     case 'inkchapter_plan_repository_create': case 'inkchapter_create_repository_file': return !!access.repositories?.create
     case 'inkchapter_plan_repository_update': case 'inkchapter_update_repository_file': return !!access.repositories?.update
@@ -441,6 +444,8 @@ export const routes = {
   inkchapter_execute_batch_image_download:'image.batch-download',
   inkchapter_plan_image_upload:'image.upload-plan',
   inkchapter_execute_image_upload:'image.upload',
+  inkchapter_plan_batch_image_upload:'image.batch-upload-plan',
+  inkchapter_execute_batch_image_upload:'image.batch-upload',
   inkchapter_plan_repository_create:'remote.create-plan',
   inkchapter_create_repository_file:'remote.create',
   inkchapter_plan_repository_update:'remote.update-plan',

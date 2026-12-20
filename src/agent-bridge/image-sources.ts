@@ -31,6 +31,16 @@ export class ImageSources {
     if (item.stamp !== identity(file,false,root)) changed()
     return { file,root,item }
   }
+  match(file:string,version:string,generation:number) {
+    this.check(this.listing,version,generation)
+    const root = this.root(), leaf = path.basename(file)
+    if (!path.isAbsolute(file) || path.relative(root,path.dirname(file))) throw new Refusal('TARGET_UNSAFE')
+    const entries = [...this.listing!.entries].filter(([,entry])=>entry.name === leaf)
+    if (entries.length !== 1) throw new Refusal('TARGET_UNSAFE')
+    const id = entries[0][0]
+    if (this.resolve(id,version,generation).file !== file && identity(file,false,root) !== entries[0][1].stamp) changed()
+    return id
+  }
   expires(id:string,version:string,generation:number) {
     this.resolve(id,version,generation)
     return this.listing!.expires

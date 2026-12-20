@@ -165,8 +165,9 @@ export class GitHubResources {
     check(bytes.length === data.size)
     return { bytes, blob }
   }
-  async create(repo: Repository, file: string, bytes: Buffer, effect: () => void | Promise<void>, pinned = false) {
-    return this.put(repo,file,bytes,effect,pinned)
+  async create(repo: Repository, file: string, bytes: Buffer, effect: () => void | Promise<void>, pinned = false,
+    advance?:(saved:Repository,blob:string)=>void) {
+    return this.put(repo,file,bytes,effect,pinned,undefined,advance)
   }
   async update(item:RemoteItem,bytes:Buffer,effect:()=>void|Promise<void>) {
     check(hash.test(item.blob))
@@ -179,7 +180,7 @@ export class GitHubResources {
     if (!expected) return check(!entry)
     check(entry?.type === 'blob' && entry.mode === '100644' && entry.sha === expected.blob && entry.size === expected.size)
   }
-  private async put(repo:Repository,file:string,bytes:Buffer,effect:()=>void|Promise<void>,pinned:boolean,expected?:RemoteItem) {
+  private async put(repo:Repository,file:string,bytes:Buffer,effect:()=>void|Promise<void>,pinned:boolean,expected?:RemoteItem,advance?:(saved:Repository,blob:string)=>void) {
     const current = await this.recheck(repo)
     check((!pinned || current.commit === repo.commit) && current.writable && allowed(current.profile, file) && bytes.length && bytes.length <= 8 * 1024 * 1024)
     const target = '/contents/' + encodeRepoPath(file)
@@ -196,6 +197,11 @@ export class GitHubResources {
     const saved = { ...current, commit, tree }
     const result = await this.read(saved, file, blob)
     check(result.bytes.equals(new Uint8Array(bytes)))
+    if (advance) {
+      const parents = record(body.commit).parents
+      check(pinned && commit !== current.commit && Array.isArray(parents) && parents.length === 1 && record(parents[0]).sha === current.commit)
+      advance(saved,blob)
+    }
     return { link: permanentLink(saved, file), blob }
   }
 }

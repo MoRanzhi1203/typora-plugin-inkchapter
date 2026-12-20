@@ -25,8 +25,10 @@ function setup(permission:Permission='repositoryRead',destination:'private'|'pub
   const creating = permission === 'repositoryCreate', updating = permission === 'repositoryUpdate'
   const localize = permission === 'imageLocalize', download = localize || permission === 'imageDownload'
   const upload = permission === 'imageUpload', writing = creating || updating || upload
-  const state = { existing:'',disabled:false,blockIndex:false,mismatch:false,changedBlob:false,executable:false,published:'',created:'',destPrivate:destination === 'private',destCommit:'7'.repeat(40),lost:false,commit:'1'.repeat(40),private:true,configured:true,cancel:false,corrupt:false }
+  const state = { sequence:'',added:[] as string[],existing:'',disabled:false,blockIndex:false,mismatch:false,changedBlob:false,executable:false,published:'',created:'',destPrivate:destination === 'private',destCommit:'7'.repeat(40),lost:false,commit:'1'.repeat(40),private:true,configured:true,cancel:false,corrupt:false }
   const root = '2'.repeat(40), folder = '3'.repeat(40), blob = '4'.repeat(40)
+  const currentTree = ()=>state.added.length ? (state.added.length===1 ? 'a' : 'b').repeat(40) : root
+  const currentFolder = ()=>state.added.length ? (state.added.length===1 ? 'c' : 'd').repeat(40) : folder
   const credentials = { backend:'windows-dpapi',status:async () => ({ configured:state.configured }),
     read:async () => ({ ok:true,secret:'hidden-secret' }) } as unknown as ImageCredentialStore
   const request = vi.fn<typeof githubContentsRequest>(async input => {
@@ -44,6 +46,13 @@ function setup(permission:Permission='repositoryRead',destination:'private'|'pub
       state.created = suffix.slice('/contents/shared/'.length)
       if (state.blockIndex && dir) writeFileSync(join(dir,'image','image-assets.json.tmp'),'busy')
       if (state.lost) throw Error('lost response')
+      if (state.sequence) {
+        const parent = state.commit, updated = (state.added.length ? '8' : '9').repeat(40)
+        state.added.push(state.created)
+        state.commit = state.sequence === 'external' ? 'd'.repeat(40) : updated
+        return { status:201,json:{ content:{sha:blob},commit:{sha:updated,tree:{sha:currentTree()},
+          parents:[{ sha:state.sequence === 'parent' ? 'e'.repeat(40) : parent }] } } }
+      }
       return { status:input.update ? 200 : 201,json:{ content:{ sha:blob },commit:{ sha:'9'.repeat(40),tree:{ sha:'5'.repeat(40) } } } }
     }
     if (suffix === '/git/trees/'+'5'.repeat(40)) return ok({ sha:'5'.repeat(40),truncated:false,
@@ -52,9 +61,10 @@ function setup(permission:Permission='repositoryRead',destination:'private'|'pub
       tree:[{ path:state.created,type:'blob',mode:'100644',sha:blob,size:Buffer.from(state.published,'base64').length }] })
     if (state.created && suffix === '/contents/shared/'+state.created+'?ref='+'9'.repeat(40)) return ok({ path:'shared/'+state.created,
       type:'file',encoding:'base64',sha:blob,content:state.mismatch ? Buffer.alloc(Buffer.from(state.published,'base64').length).toString('base64') : state.published,size:Buffer.from(state.published,'base64').length })
-    if (suffix === '/branches/topic') return ok({ name:'topic',commit:{ sha:other ? state.destCommit : state.commit,commit:{ tree:{ sha:root } } } })
-    if (suffix === '/git/trees/'+root) return ok({ sha:root,truncated:false,tree:[{ path:'shared',type:'tree',mode:'040000',sha:folder }] })
-    if (suffix === '/git/trees/'+folder) return ok({ sha:folder,truncated:false,tree:[
+    if (suffix === '/branches/topic') return ok({ name:'topic',commit:{ sha:other ? state.destCommit : state.commit,commit:{ tree:{ sha:currentTree() } } } })
+    if (suffix === '/git/trees/'+currentTree()) return ok({ sha:currentTree(),truncated:false,tree:[{ path:'shared',type:'tree',mode:'040000',sha:currentFolder() }] })
+    if (suffix === '/git/trees/'+currentFolder()) return ok({ sha:currentFolder(),truncated:false,tree:[
+      ...state.added.map(path=>({ path,mode:'100644',sha:blob,size:image.length,type:'blob' })),
       ...(state.existing ? [{ path:state.existing,mode:'100644',sha:blob,size:image.length,type:'blob' }] : []),
       { path:'alias.md',mode:'120000',sha:blob,size:4,type:'blob' },
       ...Array.from({ length:66 },(_,i) => ({ path:i === 0 ? 'sample.png' : i+'.md',mode:state.executable ? '100755' : '100644',type:'blob',sha:state.changedBlob ? 'a'.repeat(40) : blob,size:i===0 ? image.length : md.length })) ] })
@@ -116,7 +126,12 @@ describe('paged document downloads',()=>{
       }
       if (event === 'next') {
         expect(output.details).toMatchObject({ next:4,ready:4 }); expect(fetch).toHaveBeenCalledTimes(4)
-        expect((await plan(4)).outputs[0].details).toMatchObject({ offset:4,next:null,ready:2 }); return
+        const args = { ...c.ref,clientId:opaque(),offset:4,target:'authorized' }
+        const start = c.call('plan_batch_image_download',args)
+        expect(start.data.taskId).toBeTruthy()
+        expect(c.call('plan_batch_image_download',{ ...args,offset:0 }).error.code).toBe('INVALID_REQUEST')
+        await vi.waitFor(()=>expect(c.call('get_task_status',{ taskId:start.data.taskId }).data.status).toBe('SUCCEEDED'),{ interval:5 })
+        expect(c.call('get_task_status',{ taskId:start.data.taskId }).data.outputs[0].details).toMatchObject({ offset:4,next:null,ready:2 }); return
       }
       expect(output.details.ready).toBe(event==='partial' || github ? 1 : 2)
       if (event === 'replan') await plan()
@@ -335,6 +350,60 @@ describe('selected repository image downloads',()=>{
       }
       expect(c.write).not.toHaveBeenCalled()
     } finally { if (dirname(dir) === base && realpathSync(dir) === dir) rmSync(dir,{ recursive:true }) }
+  })
+})
+
+describe('paged draft uploads',()=>{
+  it.each(['two','reuse','external','parent','lost','outside','empty','changed','expiry','relist','ime','visibility','reclaim','tamper','next'])('follows only commits from the reviewed page: %s',async event=>{
+    const base = realpathSync(tmpdir()), dir = mkdtempSync(join(base,'ink-publish-')), input = join(dir,'input')
+    const draft = join(dir,'draft.md'), index = join(dir,'image','image-assets.json')
+    try {
+      mkdirSync(input); mkdirSync(join(dir,'image'))
+      const { c,run,request,state,image } = setup('imageUpload','private',dir)
+      state.sequence = event
+      const list = Array.from({ length:event==='next' ? 6 : 2 },(_,i)=>'private-'+i+'.png')
+      for (const file of list) writeFileSync(join(input,file),new Uint8Array(image))
+      writeFileSync(join(dir,'not-approved.png'),new Uint8Array(image))
+      const urls = event === 'empty' ? [] : [...list.map(file=>'input/'+file),'input/'+list[0],...(event === 'outside' ? ['not-approved.png'] : [])]
+      const body = '![remote](https://example.org/p.png)\n\n'+urls.map(url=>'![a]('+url+')').join('\n\n')+'\n'
+      writeFileSync(draft,body); c.live.markdown=body; c.ref.version=c.call('get_active_document').data.version
+      const count = ()=>request.mock.calls.filter(([r])=>r.create || r.update).length
+      await run('list_image_sources')
+      const plan = (offset=0)=>run('plan_batch_image_upload',{ offset,slot:0,method:event==='reuse' ? 'reuse-identical' : 'new' })
+      const preview = await plan(), output = preview.outputs[0]
+      expect(preview.status).toBe('SUCCEEDED'); expect(JSON.stringify(preview)).not.toMatch(/private-0|private-1|ink-publish-|not-approved/)
+      expect(output.details.total).toBe(new Set(urls).size); expect(count()).toBe(0)
+      if (event==='empty') { expect(output.planId).toBeUndefined(); return }
+      if (event==='next') {
+        expect(output.details).toMatchObject({ next:4,ready:4 })
+        expect((await plan(4)).outputs[0].details).toMatchObject({ offset:4,next:null,ready:2 }); return
+      }
+      expect(output.details.ready).toBe(2); expect(await c.sessions.handoff(c.id)).toBe(true)
+      const args = { candidateHash:output.sha256,planId:output.planId,ownerEpoch:c.call('get_edit_state').data.ownerEpoch }
+      if (event==='changed') writeFileSync(join(input,list[0]),'new')
+      if (event==='visibility') state.private = false
+      if (event==='tamper') args.candidateHash = 'a'.repeat(64)
+      if (event==='relist') await run('list_image_sources')
+      if (event==='lost') state.lost = true
+      if (event==='expiry') c.expire()
+      if (event==='ime' || event==='reclaim') c.port.inputClear = async()=>{
+        if (!existsSync(index)) return true
+        if (event==='reclaim') c.sessions.reclaim()
+        return event !== 'ime'
+      }
+      const result = await run('execute_batch_image_upload',args)
+      expect(readFileSync(draft,'utf8')).toBe(body); expect(c.write).not.toHaveBeenCalled()
+      expect(request.mock.calls.some(([r])=>r.update)).toBe(false)
+      if (['changed','expiry','relist','visibility','tamper'].includes(event)) {
+        expect(result.code ?? result.reason).toBeTruthy(); expect(count()).toBe(0); return
+      }
+      if (event === 'parent' || event === 'lost') { expect(count()).toBe(1); expect(result.status).toBe('UNCERTAIN'); return }
+      if (['external','ime','reclaim'].includes(event)) { expect(count()).toBe(1); expect(result.status).toBe('PARTIAL'); return }
+      expect(result.status).toBe(event==='outside' ? 'PARTIAL' : 'SUCCEEDED')
+      expect(count()).toBe(event==='reuse' ? 1 : 2)
+      expect(result.outputs.at(-1).details).toMatchObject({ completed:2,failed:event==='outside' ? 1 : 0 })
+      expect(readFileSync(index,'utf8')).not.toContain('not-approved')
+    } finally { if (dirname(dir)===base && realpathSync(dir)===dir) rmSync(dir,{recursive:true}) }
   })
 })
 
