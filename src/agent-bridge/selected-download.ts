@@ -1,0 +1,125 @@
+import * as path from 'path'
+import { lstatSync } from 'fs'
+import { inspect,single } from '../image-management/image-validation'
+import { scopePathKey } from '../image-management/image-scope-settings'
+import type { RepositoryAccess } from '../image-management/repository-access'
+import type { PolicyEditor } from '../image-management/image-policy-edit'
+import { identity,readVerified,sha } from './local-target'
+import { Refusal,opaque } from './document'
+import { checkIndex } from './gallery'
+import type { DirectoryResolver } from './image-directories'
+import type { Listed } from './repository-write'
+import type { Args } from './protocol'
+import type { TaskPlan } from './tasks'
+
+type Planned = { id:string; ids:string[]; generation:number; baseline:string; version:string; expires:number; hash:string;
+  target:string; directory:string; policy:string; index:string }
+const changed = ():never => { throw new Refusal('RESOURCE_CHANGED') }
+const stale = ():never => { throw new Refusal('STALE_PLAN') }
+function state(file:string,dir:string,digest:string) {
+  if (!lstatSync(file,{ throwIfNoEntry:false })) return null
+  const stamp = identity(file,false,dir)
+  if (sha(new Uint8Array(readVerified(file,single,dir))) !== digest) throw new Refusal('TARGET_UNSAFE')
+  return stamp
+}
+
+/** A destination grant is independent from reading a remote image. No URL or directory argument crosses the bridge. */
+export class SelectedDownload {
+  private pending?:Planned
+  constructor(private access:()=>RepositoryAccess,private files:Map<string,Listed>,private now:()=>number) {}
+  release() { this.pending = undefined }
+  plan(args:Args,generation:number,baseline:string,directory:DirectoryResolver,policy:()=>PolicyEditor|undefined):TaskPlan {
+    const saved = args.planId ? this.pending : undefined, version = args.version!
+    if (args.planId && (!saved || saved.id !== args.planId || saved.hash !== args.candidateHash || saved.version !== version ||
+      saved.generation !== generation || saved.baseline !== baseline || saved.expires <= this.now())) stale()
+    const ids = saved?.ids ?? args.targets!.map(t=>t.resourceId), target = saved?.target ?? args.target!
+    if (new Set(ids).size !== ids.length) throw new Refusal('INVALID_REQUEST')
+    const rows = ids.map(id=>this.files.get(id) ?? stale())
+    if (rows.some(r=>r.item.kind !== 'image')) throw new Refusal('TARGET_UNSAFE')
+    const location = () => directory('downloadRoot'), dir = location(), catalog = this.access(), index = catalog.index
+    const editor = policy()?.service ?? stale()
+    return { preview:()=>({ title:'保存仓库图片',lines:[],canRun:true }),run:async ctx=>{
+      this.release()
+      const check = () => {
+        ctx.check()
+        if (saved && saved.expires <= this.now() || rows.some((r,i)=>r.generation !== generation || r.expires <= this.now() || this.files.get(ids[i]) !== r)) stale()
+        if (policy()?.service !== editor || location() !== dir || this.access().index !== index || saved && (saved.directory !== dir || saved.index !== index)) changed()
+        checkIndex(index)
+      }
+      const current = () => { try { check(); return true } catch { return false } }
+      const settings = async () => {
+        const scope = await editor.editContext(current), cfg = scope.resolved.settings
+        check()
+        if (!cfg.enabled || !cfg.initialized || !scope.documentPath || scopePathKey(scope.documentPath) !== scopePathKey(ctx.lease.key)) changed()
+        if (rows.some(r=>r.item.size <= 0 || r.item.size > Math.min(single,cfg.limits.downloadMaxBytes)) ||
+          rows.reduce((n,r)=>n+r.item.size,0)>32*1024*1024) throw new Refusal('LIMIT_EXCEEDED')
+        return JSON.stringify(cfg)
+      }
+      try {
+        check()
+        if (target === 'document' && path.relative(dir,path.dirname(ctx.lease.key))) throw new Refusal('PERMISSION_DENIED')
+        const binding = await settings()
+        if (saved && saved.policy !== binding) changed()
+        const load = async (row:Listed) => {
+          const { item,choice } = row, api = catalog.client(choice,ctx.signal,check)
+          const fresh = await api.recheck(item.repo)
+          if (fresh.commit !== item.repo.commit || fresh.tree !== item.repo.tree) changed()
+          const { bytes } = await api.read(fresh,item.path,item.blob)
+          if (bytes.length !== item.size) changed()
+          const image = inspect(bytes), ext = image.format === 'svg+xml' ? 'svg' : image.format
+          const name = 'image-'+image.hash.slice(0,24)+'.'+ext, file = path.join(dir,name)
+          check()
+          return { image,items:[item],name,file,stamp:state(file,dir,image.hash) }
+        }
+        const files = new Map<string,Awaited<ReturnType<typeof load>>>()
+        const selections = []
+        for (const [i,row] of rows.entries()) {
+          ctx.progress(i,rows.length)
+          const entry = await load(row), prior = files.get(entry.name)
+          if (prior && (prior.image.hash !== entry.image.hash || prior.stamp !== entry.stamp)) changed()
+          if (prior) prior.items.push(row.item)
+          else files.set(entry.name,entry)
+          selections.push({ resourceId:ids[i],name:entry.name,kind:'image',group:row.choice.slot,bytes:entry.image.bytes.length,
+            state:prior ? 'duplicate' : entry.stamp ? 'reuse' : 'create',sha256:entry.image.hash })
+        }
+        const unique = [...files.values()]
+        const hash = sha(new Uint8Array(Buffer.from(JSON.stringify([target,selections,unique.map(f=>f.stamp)]))))
+        if (!saved) {
+          const id = opaque(), expires = Math.min(this.now()+60000,...rows.map(r=>r.expires))
+          this.pending = { id,ids,generation,baseline,version,expires,hash,target,directory:dir,policy:binding,index }
+          ctx.verified({ result:'IMAGE_DOWNLOAD_PLANNED',planId:id,expiresAt:expires,sha256:hash,details:{ target,files:unique.length,references:ids.length } })
+          return { items:selections }
+        }
+        if (hash !== saved.hash) changed()
+        for (const [i,{ items,name,file,stamp,image }] of unique.entries()) {
+          ctx.progress(i,unique.length)
+          const authorize = async () => {
+            if (await settings() !== binding) changed()
+            await ctx.beforeEffect!(); check()
+          }
+          await authorize()
+          if (state(file,dir,image.hash) !== stamp) changed()
+          let published:string|null = null
+          const result = await catalog.download(items,image.bytes,image.hash,{
+            file,existing:!!stamp,
+            beforeFile:async()=>{ await authorize(); if (state(file,dir,image.hash)) changed(); ctx.effect() },
+            verifyFile:async()=>{
+              check(); published = state(file,dir,image.hash)
+              if (!published || stamp && published !== stamp) changed()
+              ctx.verified({ result:stamp ? 'IMAGE_FILE_REUSED' : 'IMAGE_FILE_VERIFIED',relative:name,sha256:image.hash,bytes:image.bytes.length })
+              await authorize()
+            },
+            beforeIndex:()=>{ check(); if (!published || state(file,dir,image.hash) !== published) changed(); ctx.effect() },
+          },current,ctx.signal)
+          check()
+          if (!published || state(file,dir,image.hash) !== published) changed()
+          ctx.verified({ result:'IMAGE_INDEX_VERIFIED',relative:name,sha256:image.hash,details:{ kind:result } })
+        }
+        ctx.progress(unique.length,unique.length)
+      } catch (error) {
+        if (error instanceof Refusal) throw error
+        check(); throw new Refusal('ACCESS_UNVERIFIED')
+      }
+    } }
+  }
+}

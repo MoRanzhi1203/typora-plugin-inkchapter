@@ -591,8 +591,11 @@ export class Sessions {
         if (adopt && !initialize || initialize && (!locations || !permissions.includes('imageAutomation'))) throw new Refusal('PERMISSION_DENIED')
         if (locations && !globalImages) throw new Refusal('PERMISSION_DENIED')
         if (globalImages && !this.source.services?.policy?.()?.global) throw new Refusal('CAPABILITY_UNAVAILABLE')
-        const sourceImages = permissions.includes('sourceImages')
-        const directory = locations || sourceImages ? bindDirectories({ ...(locations && directories),sourceRoot:sourceImages ? directories.sourceRoot : undefined }) : undefined
+        const sourceImages = permissions.includes('sourceImages'), download = permissions.includes('imageDownload')
+        if (download && (!continuous || !permissions.includes('repositoryRead') || !this.source.services?.policy?.())) throw new Refusal('PERMISSION_DENIED')
+        const directory = locations || sourceImages || download ? bindDirectories({ ...(locations && directories),
+          sourceRoot:sourceImages ? directories.sourceRoot : undefined,downloadRoot:download ? directories.downloadRoot : undefined }) : undefined
+        if (download) directory!('downloadRoot')
         if (sourceImages) directory!('sourceRoot')
         const policy = globalImages || permissions.includes('imageDocument') || permissions.includes('imageFolder')
         if (policy && !this.source.services?.policy?.()) throw new Refusal('CAPABILITY_UNAVAILABLE')
@@ -671,6 +674,7 @@ export class Sessions {
             ...(permissions.includes('imageFolder') ? ['image.folder'] as const : []),
             ...(permissions.includes('imageAutomation') ? ['image.automation'] as const : []),
             ...(publish ? ['resource.share'] as const : []), ...(upload ? ['resource.upload'] as const : []),
+            ...(download ? ['resource.download'] as const : []),
             ...(remoteCreate ? ['resource.create'] as const : []), ...(update ? ['resource.overwrite'] as const : []),
             ...(libraryIndex ? ['gallery.index'] as const : []),
             ...(images || directImages ? ['resource.read','resource.transfer'] as const : []), ...(exports ? ['export.create'] as const : []),
@@ -733,7 +737,7 @@ export class Sessions {
         }
         if (permissions.some(usesResources) && this.source.services) p.tasks = new ResourceTasks(this.source, p.grant, this.now,
           () => this.io.update(), () => this.peers.get(id) === p && p.expires > this.now(),
-          record,directImages || upload || publish || remoteCreate || update || policy || libraryIndex ? control : undefined,directory,repositories)
+          record,directImages || download || upload || publish || remoteCreate || update || policy || libraryIndex ? control : undefined,directory,repositories)
         if (p.grant.propose) p.operations = new Operations(this.source, p.grant, this.now,
           record, () => this.io.update())
         if (permissions.includes('workflowRun') && p.configuration) p.workflows = new Workflows({

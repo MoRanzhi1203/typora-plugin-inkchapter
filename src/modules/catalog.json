@@ -142,6 +142,7 @@
       "src/modules/github-entry.ts",
       "src/image-management/repository-access.ts",
       "src/image-management/repository-upload.ts",
+      "src/image-management/repository-download.ts",
       "src/image-management/github-resources.ts",
       "src/image-management/github-cli-request.ts"
     ]

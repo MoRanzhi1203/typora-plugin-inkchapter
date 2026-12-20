@@ -1,4 +1,5 @@
 import * as path from 'path'
+import { downloadSelected } from './repository-download'
 import { ImageAssetService } from './image-asset-service'
 import { resolveImageDataPaths } from './image-data-paths'
 import { publishImage,imageDestination,type ControlledImage } from './repository-upload'
@@ -26,7 +27,7 @@ export function repositoryAccess(data:()=>string,read:()=>Partial<ImageSettings>
     profile.remoteDirectory.length <= 512 && profile.remoteDirectory.split('/').length <= 16 && repositoryName(profile).length <= 160 &&
     !/[\u202a-\u202e\u2066-\u2069\x00-\x1f]/.test(repositoryName(profile) + profile.remoteDirectory + profile.branch)
   return {
-    shareIndex,imageDestination,permanentLink,
+    shareIndex,imageDestination,permanentLink,download:downloadSelected.bind(undefined,root),
     index:resolveImageDataPaths(root).assetIndexFile,
     async upload(input:ControlledImage) {
       const assets = new ImageAssetService(resolveImageDataPaths(root))

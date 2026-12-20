@@ -183,7 +183,7 @@ export async function sha256File(filePath: string): Promise<FileDigest> {
 
 export interface UpsertLocalFileInput {
   /** An already verified GitHub location, committed with this exact local digest. */
-  verifiedRemote?:Omit<RecordRemoteLocationInput,'assetId'|'now'|'availability'>
+  verifiedRemotes?:ReadonlyArray<Omit<RecordRemoteLocationInput,'assetId'|'now'|'availability'>>
   /** Final synchronous authorization after staging and contention checks. */
   beforePublish?: () => void
   expectedSha256?: string
@@ -530,8 +530,7 @@ export class ImageAssetIndex {
       const now = (input.now ?? new Date()).toISOString()
       const locationType = input.locationType ?? 'project'
       const save = (asset:ImageAssetRecord) => {
-        const remote = input.verifiedRemote
-        if (remote) {
+        for (const remote of input.verifiedRemotes ?? []) {
           if (!input.expectedSha256 || !remote.remoteVersion) throw new ImageIndexError('缺少版本校验','ASSET_CHANGED')
           const item = createLocation({ assetId:asset.assetId,sha256:asset.sha256,type:'github',locator:remote.remoteUrl,
             bindingId:remote.remoteProfileId,relativePath:remote.remotePath,availability:'available',remoteProfileId:remote.remoteProfileId,

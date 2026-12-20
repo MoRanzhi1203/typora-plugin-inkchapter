@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.62.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.63.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -380,6 +380,14 @@ apply_modules 在交接期间复查输入法、独占权、源与磁盘一致性
 - sourceImages：通过本机配对录入 sourceRoot，按物理身份绑定。inkchapter_list_image_sources 仅列本层普通图片候选，排除重解析路径、多硬链接、隐藏名称和超限文件。inkchapter_read_image_source 只接受本次清单的 resourceId，换稿、换目录、文件身份改变、重列或三分钟到期均须重新获取。
 - copyImages：由 inkchapter_inspect_resources 取得本稿 resourceId。inkchapter_copy_image 的 method=info 返回行列、缩略替代文本和来源等信息，远端仅返回 origin；original 返回本稿目录内或内嵌原图；rendered 复用宿主受限画布，将精确绑定的已加载图像导出为 PNG。不会尝试绕过画布限制、读取任意 URL 或更改系统剪贴板。
 - 三个任务均传 docId、version 和独立 clientId。用 get_task_status 依 nextOffset 分页读取，清单每页最多 64 项，图片每页最多 18432 原始字节，按字节偏移拼接 base64 并校验 sha256。每连接仅保留这两种本机读取中最近一份成功的图片内容，最多三分钟。该组权限不包含传输或写入。
+
+## 已选仓库图片落盘
+
+imageDownload 需要 repositoryRead、已选择的仓库、本人绑定到 downloadRoot 的现有物理目录和连续操作。仅限 github 模块；与 sourceRoot、全局目录配置及上传权限独立。通过 get_task_status 轮询，支持 cancel_task。
+
+- inkchapter_plan_image_download 传 docId、version、clientId、target=authorized 或 document（后者另核对已授权目录就是稿件所在目录）、targets 数组中 1–24 个不同的 list_repository 图片 resourceId。按固定提交校验图片并核对同名文件；单图不超过 8 MiB 和配置上限，整批最多 32 MiB。IMAGE_DOWNLOAD_PLANNED 返回 planId、sha256、过期时间和各目标状态，最多 60 秒且不超过源清单时效。
+- inkchapter_execute_image_download 传相同文档版本、新 clientId、ownerEpoch、planId、candidateHash。重验提交、授权、目录、有效策略及内容摘要。只独占新建或复用同名同内容普通文件。按内容合并物理文件，保留各远端位置，分别返回 IMAGE_FILE_VERIFIED 或 IMAGE_FILE_REUSED 和 IMAGE_INDEX_VERIFIED。收回后拒绝新写入，先前已完成的文件不会自动撤销。
+- 该入口不接受任意 URL、绝对路径或文件名，不改写正文。旧的提案式引用下载保留。
 
 ## 来源目录的受控上传
 

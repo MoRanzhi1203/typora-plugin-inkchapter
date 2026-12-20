@@ -1,6 +1,6 @@
 import { describe,expect,it,vi } from 'vitest'
 import { createHash } from 'crypto'
-import { existsSync,mkdirSync,mkdtempSync,readFileSync,realpathSync,rmSync,writeFileSync } from 'fs'
+import { existsSync,linkSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,realpathSync,renameSync,rmSync,writeFileSync } from 'fs'
 import { dirname,join } from 'path'
 import { tmpdir } from 'os'
 import { ImageDocumentScopeService } from '../image-management/image-document-scope-service'
@@ -22,6 +22,7 @@ function setup(permission:Permission='repositoryRead',destination:'private'|'pub
     credentialReferenceId:'hidden-reference',remoteProfileId:'hidden-profile' }
   const sharing = permission === 'repositoryShare'
   const creating = permission === 'repositoryCreate', updating = permission === 'repositoryUpdate'
+  const download = permission === 'imageDownload'
   const upload = permission === 'imageUpload', writing = creating || updating || upload
   const state = { existing:'',disabled:false,blockIndex:false,mismatch:false,changedBlob:false,executable:false,published:'',created:'',destPrivate:destination === 'private',destCommit:'7'.repeat(40),lost:false,commit:'1'.repeat(40),private:true,configured:true,cancel:false,corrupt:false }
   const root = '2'.repeat(40), folder = '3'.repeat(40), blob = '4'.repeat(40)
@@ -68,8 +69,9 @@ function setup(permission:Permission='repositoryRead',destination:'private'|'pub
     store:new ImageScopeStore({ dataRoot:join(dir,'image') }) }),()=>{}) : undefined
   const access = repositoryAccess(() => dir ?? 'private-path',settings,() => credentials,request)
   const services = assetServices({ installed:()=>false,convert:()=>undefined,library:()=>undefined,repositories:()=>access,policy:()=>policy })
-  const c = client(sharing || writing ? 'operate' : 'read',{ services },false,false,upload ? [permission,'sourceImages'] : permission,key,undefined,undefined,
-    dir ? { sourceRoot:join(dir,'input') } : {},[
+  const grants:Permission[] = download ? [permission,'repositoryRead'] : upload ? [permission,'sourceImages'] : [permission]
+  const c = client(sharing || writing || download ? 'operate' : 'read',{ services },false,false,grants,key,undefined,undefined,
+    dir ? { sourceRoot:join(dir,'input'),downloadRoot:join(dir,'downloads') } : {},[
     { ...access.choices()[0],cli:false,...(upload && { upload:destination }),...(creating && { create:destination }),...(updating && { update:destination }) },...(sharing ? [{ ...access.choices()[1],cli:false,share:destination }] : []) ])
   const run = async (tool:string,params:Record<string,unknown>={}) => {
     const args = { ...c.ref,clientId:opaque(),...params }
@@ -85,6 +87,71 @@ function setup(permission:Permission='repositoryRead',destination:'private'|'pub
   }
   return { c,run,profile,request,state,image,md }
 }
+
+describe('selected repository image downloads',()=>{
+  it.each(['new','reuse','duplicate','later','other','lateLink','folder','branch','relist','ime','reclaim','cancel','imeDuringStaging','busy','corrupt','digest'])('checks both locations and never replaces an unapproved file: %s',async event=>{
+    const base = realpathSync(tmpdir()), dir = mkdtempSync(join(base,'ink-download-')), folder = join(dir,'downloads')
+    const index = join(dir,'image','image-assets.json')
+    try {
+      mkdirSync(folder); mkdirSync(join(dir,'image'))
+      const { c,run,request,state,image } = setup('imageDownload','private',dir)
+      if (event === 'duplicate') state.existing = 'second.png'
+      const rows = (await run('list_repository',{ slot:0 })).items
+      const targets = rows.filter((r:{kind:string})=>r.kind === 'image').map((r:{resourceId:string})=>({ resourceId:r.resourceId }))
+      const params = { target:'authorized',targets }
+      expect((await run('plan_image_download',{ target:'document',targets })).reason).toBe('PERMISSION_DENIED')
+      expect((await run('plan_image_download',{ ...params,targets:[{ resourceId:rows.at(-1).resourceId }] })).code).toBe('TARGET_UNSAFE')
+      let review = await run('plan_image_download',params)
+      expect(review.outputs[0]).toMatchObject({ result:'IMAGE_DOWNLOAD_PLANNED',details:{ files:1,references:targets.length } })
+      expect(JSON.stringify(review)).not.toMatch(/ink-download-|private-path|hidden-/)
+      expect(readdirSync(folder)).toEqual([])
+      const file = join(folder,review.items[0].name)
+      if (event === 'reuse') { writeFileSync(file,new Uint8Array(image)); review = await run('plan_image_download',params); expect(review.items[0].state).toBe('reuse') }
+      expect(await c.sessions.handoff(c.id)).toBe(true)
+      const { planId,sha256 } = review.outputs[0]
+      const args = { planId,candidateHash:sha256,ownerEpoch:c.call('get_edit_state').data.ownerEpoch }
+      if (event === 'later') writeFileSync(file,new Uint8Array(image))
+      if (event === 'other') writeFileSync(file,'do not replace')
+      if (event === 'lateLink') { writeFileSync(join(dir,'outside.png'),'private'); linkSync(join(dir,'outside.png'),file) }
+      if (event === 'folder') { renameSync(folder,join(dir,'old')); mkdirSync(folder) }
+      if (event === 'branch') state.commit = '5'.repeat(40)
+      if (event === 'relist') await run('list_repository',{ slot:0 })
+      if (event === 'ime') c.port.inputClear = async()=>false
+      if (event === 'reclaim') c.sessions.reclaim()
+      if (event === 'cancel') c.port.inputClear = async()=>{ c.sessions.reclaim(); return true }
+      if (event === 'imeDuringStaging') c.port.inputClear = async()=>!readdirSync(folder).some(f=>f.endsWith('.tmp'))
+      if (event === 'busy') { state.blockIndex = true; writeFileSync(index+'.tmp','other') }
+      if (event === 'corrupt') state.corrupt = true
+      if (event === 'digest') args.candidateHash = 'a'.repeat(64)
+      const result = await run('execute_image_download',args)
+      expect(request.mock.calls.every(([v])=>!v.create && !v.update)).toBe(true)
+      if (['new','reuse','duplicate','busy'].includes(event)) {
+        expect(readFileSync(file).toString('base64')).toBe(image.toString('base64'))
+        expect(readdirSync(folder)).toEqual([review.items[0].name])
+        expect(result.outputs[0].result).toBe(event === 'reuse' ? 'IMAGE_FILE_REUSED' : 'IMAGE_FILE_VERIFIED')
+        if (event === 'busy') {
+          expect(result.status).toBe('PARTIAL'); expect(existsSync(index)).toBe(false)
+          expect(readFileSync(index+'.tmp','utf8')).toBe('other')
+        } else {
+          expect(result.status).toBe('SUCCEEDED')
+          expect(result.outputs[1].result).toBe('IMAGE_INDEX_VERIFIED')
+          const disk = JSON.parse(readFileSync(index,'utf8'))
+          expect(disk.assets).toHaveLength(1)
+          expect(disk.assets[0].locations).toHaveLength(1+targets.length)
+          expect(disk.assets[0].locations[0].locator).toBe(file)
+        }
+        expect((await run('execute_image_download',args)).code).toBe('STALE_PLAN')
+      } else {
+        expect(result.reason ?? result.code).toMatch(/PERMISSION_DENIED|STALE_PLAN|RESOURCE_CHANGED|IME_ACTIVE|EDIT_OWNERSHIP_REQUIRED|ACCESS_UNVERIFIED|TARGET_UNSAFE/)
+        expect(existsSync(index)).toBe(false)
+        if (event === 'other') expect(readFileSync(file,'utf8')).toBe('do not replace')
+        else if (event === 'lateLink') expect(readFileSync(file,'utf8')).toBe('private')
+        else if (event !== 'later') expect(readdirSync(folder)).toEqual([])
+      }
+      expect(c.write).not.toHaveBeenCalled()
+    } finally { if (dirname(dir) === base && realpathSync(dir) === dir) rmSync(dir,{ recursive:true }) }
+  })
+})
 
 describe('authorized local image uploads',()=>{
   it.each(['new','reuse','collision','relist','changed','policy','visibility','ime','reclaim','busy','lost','corrupt','damagedIndex'])('binds the source, effective policy and verified remote result: %s',async event=>{

@@ -1,6 +1,6 @@
 /** Shared, closed schemas. No host, SDK or platform imports. */
 export const protocol = '1.4'
-export const connectorVersion = '1.62.0'
+export const connectorVersion = '1.63.0'
 export const frameLimit = 65536
 export const idPattern = /^[a-f0-9]{32}$/
 export type Patch = { start: number; end: number; before: string; after: string }
@@ -37,6 +37,7 @@ export const permissions = {
   workflowExport: '工作流连续导出到本稿目录（编号副本同目录，排版文件另建子目录，排版可能加载图片，不覆盖）',
   repositoryCheck: '检查选定 GitHub 仓库的连接、凭据状态、分支、目录和可见性（发送网络请求）',
   repositoryList: '列出选定 GitHub 仓库下的图片和 Markdown 路径及大小（含连接检查）',
+  imageDownload: '在另选的本机目录保存已授权读取的 GitHub 图片并登记图库（需交接）',
   imageUpload: '将授权来源目录的图片上传到另选仓库并登记图库（含目录查询与同名内容比对，需交接）',
   repositoryCreate: '向另选的 GitHub 目录新建文件（当前完整 Markdown 或稿件图片，含资源与目录查询，需交接）',
   repositoryUpdate: '覆盖另选的 GitHub 非根目录直属文档或图片（当前完整 Markdown 或稿件图片，含资源与目录查询，需交接）',
@@ -138,7 +139,7 @@ const job = schema({ taskId: id })
 const action = { ...ref, clientId: id }
 const uploadSource = { ...action,target:{ type:'string',enum:['markdown','image'] },
   targets:{ type:'array',minItems:1,maxItems:1,items:schema({ resourceId:id }) } }
-const uploadExecution = schema({ ...action,ownerEpoch:id,planId:id,candidateHash:{ type:'string',pattern:'^[a-f0-9]{64}$' } })
+const repositoryExecution = schema({ ...action,ownerEpoch:id,planId:id,candidateHash:{ type:'string',pattern:'^[a-f0-9]{64}$' } })
 export const tasks = {
   inkchapter_export_document: schema({ ...action, ...assigned, format: { type: 'string', enum: [...formats] } }, [...required, 'clientId', 'format']),
   inkchapter_inspect_resources: schema(cursor, required),
@@ -153,13 +154,16 @@ export const tasks = {
     target:{ type:'string',enum:['document-directory'] },conflict:{ type:'string',enum:['reject'] },
     targets:{ type:'array',minItems:1,maxItems:24,items:schema({ resourceId:id }) } }),
   inkchapter_execute_image_conversion: schema({ taskId:id,ownerEpoch:id }),
+  inkchapter_plan_image_download: schema({ ...action,target:{ type:'string',enum:['authorized','document'] },
+    targets:{ type:'array',minItems:1,maxItems:24,items:schema({ resourceId:id }) } }),
+  inkchapter_execute_image_download: repositoryExecution,
   inkchapter_plan_image_upload: schema({ ...action,resourceId:id,slot:{ type:'integer',minimum:0,maximum:11 },method:{ type:'string',enum:['new','reuse-identical'] } }),
-  inkchapter_execute_image_upload: uploadExecution,
+  inkchapter_execute_image_upload: repositoryExecution,
   inkchapter_plan_repository_create: schema({ ...uploadSource,slot:{ type:'integer',minimum:0,maximum:11 },name:{ type:'string',maxLength:120 } },
     [...required,'clientId','target','slot','name']),
-  inkchapter_create_repository_file: uploadExecution,
+  inkchapter_create_repository_file: repositoryExecution,
   inkchapter_plan_repository_update: schema({ ...uploadSource,resourceId:id },[...required,'clientId','target','resourceId']),
-  inkchapter_update_repository_file: uploadExecution,
+  inkchapter_update_repository_file: repositoryExecution,
   inkchapter_plan_repository_share: schema({ ...action,slot:{ type:'integer',minimum:0,maximum:11 },
     targets:{ type:'array',minItems:1,maxItems:64,items:schema({ resourceId:id }) } }),
   inkchapter_publish_repository_share: schema({ ...action,ownerEpoch:id,planId:id,candidateHash:{ type:'string',pattern:'^[a-f0-9]{64}$' } }),
@@ -191,11 +195,12 @@ export function permitted(permissions: readonly Permission[], service: { formats
   const imageScopes = (has('imageDocument') || has('imageFolder') || has('imageGlobal')) && service.policy?.()
     ? { document:has('imageDocument'),folder:has('imageFolder'),global:has('imageGlobal'),locations:has('imageLocations'),initialize:has('imageInitialize'),adopt:has('imageAdopt'),automation:has('imageAutomation') } : undefined
   const repositories = has('repositoryCheck') && service.repositories?.()
-    ? { list:has('repositoryList'),read:has('repositoryRead'),share:has('repositoryShare'),upload:has('imageUpload') && has('sourceImages') && !!service.policy?.(),create:has('repositoryCreate'),update:has('repositoryUpdate') } : undefined
+    ? { list:has('repositoryList'),read:has('repositoryRead'),share:has('repositoryShare'),download:has('imageDownload') && has('repositoryRead') && !!service.policy?.(),upload:has('imageUpload') && has('sourceImages') && !!service.policy?.(),create:has('repositoryCreate'),update:has('repositoryUpdate') } : undefined
   return { formats, actions, gallery, ...(has('sourceImages') && { sourceImages:true }), ...(has('copyImages') && { copyImages:true }), ...(repositories && { repositories }), ...(imageScopes && { imageScopes }), ...(has('libraryStats') && service.storage?.() ? { libraryStats:true } : {}), ...(local && { libraryRead:true,libraryIndex:has('libraryIndex') }), ...(conversions && { conversions }), inspect: has('resources') || has('copyImages') || has('imageConvert') || !!repositories?.create || !!repositories?.update, share: has('share') && has('gallery') && has('remoteWrite') && service.share() }
 }
 export function supports(tool: TaskTool, access: ReturnType<typeof permitted>) {
   switch (tool) {
+    case 'inkchapter_plan_image_download': case 'inkchapter_execute_image_download': return !!access.repositories?.download
     case 'inkchapter_plan_image_upload': case 'inkchapter_execute_image_upload': return !!access.repositories?.upload
     case 'inkchapter_plan_repository_create': case 'inkchapter_create_repository_file': return !!access.repositories?.create
     case 'inkchapter_plan_repository_update': case 'inkchapter_update_repository_file': return !!access.repositories?.update
@@ -381,6 +386,8 @@ export const routes = {
   inkchapter_apply_resource_transfer: 'resource.apply',
   inkchapter_plan_image_conversion:'image.convert',
   inkchapter_execute_image_conversion:'image.execute',
+  inkchapter_plan_image_download:'image.download-plan',
+  inkchapter_execute_image_download:'image.download-selected',
   inkchapter_plan_image_upload:'image.upload-plan',
   inkchapter_execute_image_upload:'image.upload',
   inkchapter_plan_repository_create:'remote.create-plan',

@@ -43,7 +43,10 @@ export type ImageDownloadErrorCode =
 
 export interface DownloadImageInput {
   /** An authenticated, immutable GitHub blob. Do not consult other local locations or follow a URL. */
-  verifiedBlob?: { bytes: Uint8Array; sha256: string }
+  verifiedBlob?: { bytes: Uint8Array; sha256: string; destination?:{
+    file:string; existing:boolean; locations:NonNullable<import('./image-asset-index').UpsertLocalFileInput['verifiedRemotes']>
+    beforeFile():Promise<void>; verifyFile():Promise<void>; beforeIndex():void
+  } }
   url: string
   /** 当前文档目录；`project` 目标必须提供。 */
   documentPath?: string | null
@@ -271,6 +274,7 @@ export class ImageDownloadService {
         : '未找到可用的下载目录')
     }
     const dir = path.resolve(destination.dir)
+    const fixed = input.verifiedBlob?.destination
 
     let asset: ImageAssetRecord | null
     try {
@@ -397,12 +401,14 @@ export class ImageDownloadService {
 
     if (await policyCancelled()) return failed('CANCELLED', '下载已取消')
     try {
-      await fs.mkdir(dir, { recursive: true })
+      if (!fixed) await fs.mkdir(dir, { recursive: true })
     } catch {
       return failed('DESTINATION_UNAVAILABLE', '下载目录不可创建或不可写')
     }
 
-    const target = await this.resolveTargetPath(dir, baseName, sha256)
+    if (fixed && (path.join(dir,baseName) !== fixed.file || path.dirname(fixed.file) !== dir)) return failed('PATH_ESCAPE','目标与预案不符')
+    const target = fixed ? { ok:true as const,path:fixed.file,existingSame:fixed.existing,existingSha:sha256 } :
+      await this.resolveTargetPath(dir, baseName, sha256)
     if (!target.ok) return failed('PATH_ESCAPE', '目标路径越过了下载目录')
     if (cancelled()) return failed('CANCELLED', '下载已取消')
 
@@ -439,6 +445,7 @@ export class ImageDownloadService {
           return failed('CANCELLED', '下载已取消')
         }
 
+        if (fixed) await fixed.beforeFile()
         await fs.link(temporary.path, target.path)
         createdTarget = temporary.identity
         await fs.unlink(temporary.path)
@@ -490,7 +497,9 @@ export class ImageDownloadService {
           if (createdTarget) await removeOwnedFile(target.path, createdTarget)
           return failed('CANCELLED', '下载已取消')
         }
+        if (fixed) await fixed.verifyFile()
         const upserted = await this.options.assets.upsertLocalFile({
+          ...(fixed && { beforePublish:fixed.beforeIndex,verifiedRemotes:fixed.locations }),
           filePath: target.path,
           expectedSha256: sha256 ?? undefined,
           filename: path.basename(target.path),
@@ -509,7 +518,7 @@ export class ImageDownloadService {
     }
 
     // 把远程 URL 绑定到同一资产，后续下载可按 URL 找到已有副本。
-    if (asset) {
+    if (asset && !fixed) {
       const hasRemote = asset.locations.some(
         location => location.type === 'github' && location.locator === url,
       )

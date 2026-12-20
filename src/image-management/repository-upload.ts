@@ -18,8 +18,8 @@ export async function publishImage(assets:ImageAssetService,input:ControlledImag
   const { link,blob } = await input.put()
   await input.beforeIndex?.()
   const { asset } = await assets.upsertLocalFile({ filePath:input.filePath,expectedSha256:input.sha256,filename:input.originalFilename,
-    beforePublish:input.beforePublish,verifiedRemote:{ remoteProfileId:input.profileId,branch:input.branch,
-      remotePath:input.remotePath,remoteUrl:link,remoteVersion:blob } })
+    beforePublish:input.beforePublish,verifiedRemotes:[{ remoteProfileId:input.profileId,branch:input.branch,
+      remotePath:input.remotePath,remoteUrl:link,remoteVersion:blob }] })
   const index = new ImageAssetIndex(assets.getIndexPath())
   await index.load()
   const stored = index.findBySha256(input.sha256)
