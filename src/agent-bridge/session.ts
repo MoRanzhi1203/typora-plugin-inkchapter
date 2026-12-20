@@ -16,6 +16,7 @@ import { EditOwnership, type EditTarget } from './edit-ownership'
 import { Operations } from './operations'
 import { ResourceTasks } from './tasks'
 import { identify } from './agents'
+import { Outbox } from './outbox'
 import { Inbox, prepare } from './assignments'
 import type { Draft, Purpose, Receipt } from './assignments'
 import { route, exact, failure, idPattern, isObject, protocol, structural, valid, controlsView, usesResources } from './protocol'
@@ -36,6 +37,7 @@ type Saved = SaveReceipt & { clientId: string; docId: string; version: string }
 type LayoutControl<K extends 'typography'|'exportLayout'> = NonNullable<ReturnType<NonNullable<SourcePort[K]>>>
 type LayoutPair<K extends 'typography'|'exportLayout'> = { control:LayoutControl<K>; preferences:ReturnType<LayoutControl<K>['preferences']>; busy:boolean }
 interface Peer {
+  outbox?: Outbox
   recovery?: RecoveryReader
   pendingResolution?: { version:string; diskHash:string; candidateHash:string }
   lockState?: { stamp:object;generation:number;version:string;token:string }
@@ -373,13 +375,13 @@ export class Sessions {
   }
   readonly audit: Audit[] = []
   readonly history: Receipt[] = []
-  private previews = new Map<string, { draft: Draft; worker: string; revision: string }>()
+  private previews = new Map<string, { draft: Draft; worker: string; listener:number; revision: string }>()
   prepare(id: string, purpose: Purpose, lease: SourceLease, note: string, selection: string, section: number) {
     const peer = this.peers.get(id), worker = peer?.inbox?.waiting
     if (!peer?.grant || !worker || peer.expires <= this.now()) throw new Refusal('HOST_OFFLINE')
     const draft = prepare(this.source,peer.grant,lease,purpose,note,selection,section)
     const revision = opaque()
-    this.previews.set(id,{ draft, worker, revision })
+    this.previews.set(id,{ draft, worker, listener:peer.inbox!.listener!, revision })
     return { revision, payload: draft.payload, note: draft.note }
   }
   cancel(id: string, assignmentId: string) {
@@ -390,7 +392,7 @@ export class Sessions {
   dispatch(id: string, revision: string) {
     if (this.editing.busy) throw new Refusal('TASK_BUSY')
     const peer = this.peers.get(id), preview = this.previews.get(id)
-    if (!peer?.inbox || !preview || preview.revision !== revision || peer.expires <= this.now()) throw new Refusal('APPROVAL_REQUIRED')
+    if (!peer?.inbox || !preview || preview.revision !== revision || peer.inbox.listener !== preview.listener || peer.expires <= this.now()) throw new Refusal('APPROVAL_REQUIRED')
     this.previews.delete(id)
     return peer.inbox.dispatch(preview.draft,preview.worker)
   }
@@ -409,6 +411,7 @@ export class Sessions {
     const peer = this.peers.get(id)
     if (peer) {
       peer.authority?.revoke()
+      peer.outbox?.close()
       peer.grant?.history?.clear()
       peer.workflows?.stop()
       peer.imageCheck?.abort()
@@ -512,6 +515,7 @@ export class Sessions {
       else if (choice !== 'deny') {
         const canSave = choice === 'save', continuous = canSave || choice === 'operate', propose = continuous || choice === 'propose'
         if (continuous && (!this.source.lockEditor || !this.source.inputClear)) throw new Refusal('CAPABILITY_UNAVAILABLE')
+        if (permissions.includes('receivePeer') && !permissions.includes('dispatch')) throw new Refusal('PERMISSION_DENIED')
         if (permissions.includes('lockControl')) {
           if (!continuous || !this.source.writer?.lockBaseline) throw new Refusal('PERMISSION_DENIED')
           if (!permissions.includes('lockRead')) permissions = [...permissions,'lockRead']
@@ -600,6 +604,8 @@ export class Sessions {
             ...(configWrite ? ['config.read','config.write'] as const : []),
             ...(permissions.includes('formatDelete') ? ['config.delete-format'] as const : []),
             ...(view ? ['view.control'] as const : []), ...(manage ? ['module.inspect','module.enable','module.disable'] as const : [])],this.now() + 15 * 60000)
+        if (permissions.includes('sendPeer')) p.outbox = new Outbox(this.source,p.grant,this.now,
+          () => this.peers.get(id) === p && p.expires > this.now(), () => this.dispatchTargets(p))
         if (permissions.includes('dispatch')) p.inbox = new Inbox(p.grant, p.session, p.client.name, this.now,
           () => this.io.update(), receipt => {
             this.history.unshift(receipt)
@@ -672,6 +678,17 @@ export class Sessions {
     } catch (error) { refusal = error instanceof Refusal ? error.code : 'DOCUMENT_UNBOUND' }
     this.io.send(id, failure(requestId, refusal))
     this.drop(id, refusal)
+  }
+  private dispatchTargets(sender:Peer) {
+    const busy = (p:Peer) => p.saveUnknown || p.reserving || p.hostBusy || p.tasks?.busy || p.operations?.reviewing ||
+      p.workflows?.busy || p.inbox?.receipt || p.outbox?.busy || p.print?.busy || p.typography?.busy
+    if (this.editing.busy || this.saving || busy(sender)) throw new Refusal('TASK_BUSY')
+    return [...this.peers.values()].flatMap(p => {
+      const listener = p.inbox?.listener
+      if (p === sender || !listener || !p.inbox || !p.grant || p.grant.inboxOnly || !p.grant.permissions.includes('receivePeer') ||
+          p.expires <= this.now() || busy(p)) return []
+      return [{ inbox:p.inbox,listener,grant:p.grant,name:p.client.name,expires:p.expires }]
+    })
   }
   private documentLock(id:string,p:Peer,args:Args,write:boolean) {
     const grant = p.grant, authority = p.authority, source = this.source
@@ -923,7 +940,9 @@ export class Sessions {
       }
       const recoveryScope = resolutionTool(tool) ? 'recovery.resolve' : tool === 'inkchapter_export_recovery' ? 'recovery.export' : tool === 'inkchapter_delete_recovery' ? 'recovery.delete' : undefined
       if (tool.startsWith('inkchapter_runtime_') && (!p.runtime || p.inbox?.receipt)) throw new Refusal('PERMISSION_DENIED')
-      const data = tool.endsWith('_document_lock') ? this.documentLock(id,p,value.args,tool === 'inkchapter_set_document_lock')
+      if (tool.includes('_dispatch') && !p.outbox) throw new Refusal('PERMISSION_DENIED')
+      const data = tool.includes('_dispatch') ? p.outbox!.call(tool,value.args)
+        : tool.endsWith('_document_lock') ? this.documentLock(id,p,value.args,tool === 'inkchapter_set_document_lock')
         : tool.startsWith('inkchapter_runtime_') ? p.runtime!.call(tool,value.args)
         : tool === 'inkchapter_apply_recovery' ? this.resolveRecovery(id,p,value.args)
         : recovery ? p.recovery!.call(value.args,tool,() => (!recoveryScope || !!p.authority?.permits(this.subject(p),recoveryScope,this.now())) && this.peers.get(id) === p && this.now() < p.expires &&

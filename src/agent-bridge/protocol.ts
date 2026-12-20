@@ -1,11 +1,13 @@
 /** Shared, closed schemas. No host, SDK or platform imports. */
 export const protocol = '1.4'
-export const connectorVersion = '1.46.0'
+export const connectorVersion = '1.47.0'
 export const frameLimit = 65536
 export const idPattern = /^[a-f0-9]{32}$/
 export type Patch = { start: number; end: number; before: string; after: string }
 export const permissions = {
   dispatch: '接收墨章任务',
+  sendPeer: '允许将本稿范围和补充要求交给本窗口另行获准接收的客户端（可能发送全文，名称为自报）',
+  receivePeer: '允许接受本窗口其他获准客户端派发的本稿任务（另勾接收墨章任务；对方可查进度、取消，不可读取答复）',
   recoveryExport: '预先允许将本稿所选恢复内容导出到文稿同目录（须选连续修改，含历史读取，可能扩大可见范围，不覆盖）',
   recoveryDelete: '预先允许永久删除本稿指定的已解决恢复记录（须选连续修改，含历史读取，不可撤销）',
   recoveryResolve: '预先允许恢复、保留或合并本稿版本（含历史读取，需连续修改和交接，可能替换正文，不含保存）',
@@ -61,6 +63,7 @@ export const transfers = ['embed', 'extract', 'relative', 'absolute', 'migrate',
 export type Transfer = typeof transfers[number]
 export type Args = { docId?: string; version?: string; offset?: number; sectionId?: string; severity?: string
   capabilityId?: string; schemaVersion?: number; generation?: number; input?: Record<string, unknown>
+  targetId?: string; dispatchId?: string; purpose?: typeof dispatchPurposes[number]; note?: string
   workerId?: string; assignmentId?: string; outcome?: 'completed' | 'failed' | 'blocked' | 'cancelled'; result?: string
   role?: string; target?: string
   recoveryId?: string; recoveryVersion?: string; left?: string; right?: string; pageId?: string
@@ -149,6 +152,7 @@ export const collaboration = {
 }
 export type CollaborationTool = keyof typeof collaboration
 const recoverySource = { type:'string', enum:['local','base','disk','before','result'] }
+export const dispatchPurposes = ['document','selection','section','structure','diagnostics','polish','resources','delivery'] as const
 export const definitions = {
   inkchapter_get_capabilities: schema({}),
   inkchapter_get_active_document: schema({}),
@@ -221,6 +225,13 @@ export const definitions = {
   inkchapter_list_recovery: schema({ ...cursor,recoveryVersion:id },required),
   inkchapter_compare_recovery: schema({ ...ref,recoveryVersion:id,recoveryId:id,left:recoverySource,right:recoverySource,pageId:id },
     [...required,'recoveryVersion','left','right']),
+  inkchapter_list_dispatch_targets: schema(ref),
+  inkchapter_plan_dispatch: schema({ ...ref,targetId:id,purpose:{ type:'string',enum:[...dispatchPurposes] },
+    note:{ type:'string',maxLength:600 },sectionId:id },[...required,'targetId','purpose']),
+  inkchapter_read_dispatch: schema({ ...ref,planId:id,offset }),
+  inkchapter_dispatch_assignment: schema({ ...ref,planId:id }),
+  inkchapter_get_dispatch_status: schema({ dispatchId:id }),
+  inkchapter_cancel_dispatch: schema({ dispatchId:id }),
 }
 // Only these built-in planners may propose structural changes. No client-provided source or patches.
 export const isObjectWrite = (id: unknown) => ['object.write','object.sync','object.adopt','object.remove'].some(key => key === id)
@@ -242,7 +253,7 @@ export function controlsView(tool: unknown, args: unknown) {
   return tool === 'inkchapter_invoke_action' && isObject(args) && viewIds.some(id => id === args.capabilityId)
 }
 export function usesResources(permission: Permission) {
-  return permission !== 'lockRead' && permission !== 'lockControl' && !permission.startsWith('print') && !permission.startsWith('typography') && permission !== 'filePath' && permission !== 'fileTransferStatus' && permission !== 'hostRead' && permission !== 'hostWrite' && permission !== 'hostCheck' && permission !== 'runtimeRead' && permission !== 'runtimeClear' && permission !== 'recoveryResolve' && permission !== 'recoveryExport' && permission !== 'recoveryDelete' && permission !== 'recoveryRead' && permission !== 'recordsRead' && permission !== 'recordsClear' && permission !== 'documentHistory' && permission !== 'replaceDocument' && permission !== 'headingOwnership' && permission !== 'captionNames' && permission !== 'workflowExport' && permission !== 'workflowImages' && permission !== 'dispatch' && permission !== 'moduleInspect' && permission !== 'moduleManage' && permission !== 'viewControl' &&
+  return permission !== 'sendPeer' && permission !== 'receivePeer' && permission !== 'lockRead' && permission !== 'lockControl' && !permission.startsWith('print') && !permission.startsWith('typography') && permission !== 'filePath' && permission !== 'fileTransferStatus' && permission !== 'hostRead' && permission !== 'hostWrite' && permission !== 'hostCheck' && permission !== 'runtimeRead' && permission !== 'runtimeClear' && permission !== 'recoveryResolve' && permission !== 'recoveryExport' && permission !== 'recoveryDelete' && permission !== 'recoveryRead' && permission !== 'recordsRead' && permission !== 'recordsClear' && permission !== 'documentHistory' && permission !== 'replaceDocument' && permission !== 'headingOwnership' && permission !== 'captionNames' && permission !== 'workflowExport' && permission !== 'workflowImages' && permission !== 'dispatch' && permission !== 'moduleInspect' && permission !== 'moduleManage' && permission !== 'viewControl' &&
     permission !== 'formatDelete' && permission !== 'configRead' && permission !== 'configWrite' && permission !== 'workflowRun' && permission !== 'workflowManage'
 }
 export type Tool = keyof typeof definitions
@@ -321,6 +332,12 @@ export const routes = {
   inkchapter_delete_recovery: 'recovery.delete',
   inkchapter_list_recovery: 'recovery.list',
   inkchapter_compare_recovery: 'recovery.diff',
+  inkchapter_list_dispatch_targets:'assignment.targets',
+  inkchapter_plan_dispatch:'assignment.plan',
+  inkchapter_read_dispatch:'assignment.preview',
+  inkchapter_dispatch_assignment:'assignment.dispatch',
+  inkchapter_get_dispatch_status:'assignment.status',
+  inkchapter_cancel_dispatch:'assignment.cancel',
 } as const satisfies Record<Tool,string>
 export function route(tool: Tool) {
   const service = tool in collaboration ? 'inbox' : tool in tasks ? 'tasks' : tool in edits ? 'operations' : 'document'

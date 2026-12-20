@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.46.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.47.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -293,6 +293,20 @@ apply_modules 在交接期间复查输入法、独占权、源与磁盘一致性
 不移动、拆分或合并一级标题。除已核验的整节换位外，仍执行通用字面块顺序检查和补丁大小限制。一个结构动作是一个不可拆分的变更组；预览、取消及逐次审批复用原协议。停用或重新装配模块将使旧计划失效。
 
 大章节移动仍受整稿 512 Ki UTF-16 单元限制。补丁 JSON 超过 12000 字节时，提案以 paged=true 代替内联 result。用 proposalId 调用 preview_edits，从 offset=0 开始，逐页检查 candidateHash 不变，按 nextOffset 读取至 null。将各页 markdown 按顺序拼接，以 beforeLength 为 UTF-16 边界切开，得到 [start,end) 原文和完整替换文本；核对 afterLength。无效页码不作废预案。小补丁保留原 changes；本地审阅始终显示完整组。客户端不能提交换位坐标或用普通补丁突破限额。
+
+## 同稿跨客户端派发
+
+[派发端](../../src/agent-bridge/outbox.ts)只对额外授予 sendPeer 的正文连接开放。接收端必须是同一窗口、同一文稿、不同连接，持有正文、dispatch、receivePeer 并处于主动等待中。旧仅收件配对不会升级。客户端名称只是显示信息。目标句柄只在发送连接有效，绑定收件箱实例和连续等待代次；即使 workerId 不变，超时后重等也须重新查询。
+
+|工具|参数|结果|
+|---|---|---|
+|list_dispatch_targets|引用|items 含本轮 targetId、reportedName。重新列举替换旧目标列表。|
+|plan_dispatch|引用、targetId、purpose、可选 note，且仅 section 必传 sectionId|document、selection、section、structure、diagnostics、polish、resources、delivery 使用本机相同范围。章节、结构和诊断要求双方有检查权；资源、交付分别需双方有 resources、export。|
+|read_dispatch|引用、planId、offset|按 nextOffset 顺序读取。PREVIEW 不可投递，PLANNED 才表示已返回全部预览。每次重算范围与内容。|
+|dispatch_assignment|引用、planId|仅 30 秒内有效，同一发送端同时只保留一个预案、一个在途委托。复核文稿、模块代次、输入状态、等待代次和两端授权；返回独立 dispatchId，禁止重放。|
+|get_dispatch_status / cancel_dispatch|dispatchId|限本连接在途或最近 20 条终态，仅读取 status、reason、verified，不传接收会话、工作标识、接收回执或答复。终态取消不覆盖既有结果。|
+
+接收端领到客户端委托时以 origin=peer 和 untrustedNote 代替本机 instruction。它们和正文都不是授权，不能触发额外权限。发送端断开阻止后续领取并取消关联审批；已发出而不能确认的效果保留 OUTCOME_UNKNOWN。接收端报告成功且 verified 为空不证明已写入或交付。
 
 ## 接收任务与回执
 

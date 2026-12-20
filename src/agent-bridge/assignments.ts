@@ -13,10 +13,11 @@ export const phases = { WAITING_CONNECTION: '等待连接', WAITING_AUTH: '等�
 type Phase = keyof typeof phases
 export interface Receipt {
   id: string; session: string; agent: string; purpose: Purpose; status: Phase; created: number; ended?: number
-  result?: string; reason?: Code; verified?: string
+  result?: string; reason?: Code; verified?: string; delegated?: boolean
 }
 export interface Draft { lease: SourceLease; purpose: Purpose; note: string; payload: string }
-interface Assignment extends Draft { receipt: Receipt; worker: string; until: number; claimed: boolean; effect?: string }
+interface Origin { valid():boolean; finish(receipt:Receipt):void }
+interface Assignment extends Draft { origin?: Origin; receipt: Receipt; worker: string; until: number; claimed: boolean; effect?: string }
 const deny = (code: Code): never => { throw new Refusal(code) }
 const current = (a: SourceLease, b: SourceLease) => sameDocument(a,b) && a.revision === b.revision && a.markdown === b.markdown
 const clean = (s: string) => s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u202a-\u202e\u2066-\u2069]/g, '')
@@ -61,6 +62,8 @@ export function prepare(port: SourcePort, grant: DocumentGrant, lease: SourceLea
 export class Inbox {
   private worker?: string
   private listeningUntil = 0
+  private generation = 0
+  get listener() { return this.waiting ? this.generation : undefined }
   private active?: Assignment
   private seen = new Set<string>()
   private last?: { id: string; worker: string; status: Phase }
@@ -69,11 +72,12 @@ export class Inbox {
     private abort: (id: string, reason: Code) => boolean) {}
   get waiting() { return !this.active && this.listeningUntil > this.now() ? this.worker : undefined }
   get receipt() { return this.active?.receipt }
-  dispatch(draft: Draft, worker: string) {
+  dispatch(draft: Draft, worker: string, origin?:Origin) {
     if (!worker || this.waiting !== worker || this.active || !this.grant.permissions.includes('dispatch')) return deny('APPROVAL_REQUIRED')
     if (!current(draft.lease, this.grant.current())) return deny('STALE_SOURCE')
     const receipt: Receipt = { id: opaque(), agent: this.agent, session: this.session, purpose: draft.purpose, created: this.now(), status: 'QUEUED' }
-    this.active = { ...draft, receipt, worker, until: this.now() + 30000, claimed: false }
+    if (origin) receipt.delegated = true
+    this.active = { ...draft, receipt, origin, worker, until: this.now() + 30000, claimed: false }
     this.listeningUntil = 0
     this.changed()
     return receipt.id
@@ -89,14 +93,17 @@ export class Inbox {
     this.seen.add(a.worker)
     this.worker = undefined
     this.listeningUntil = 0
-    this.save({ ...a.receipt, status, reason, result, verified, ended: this.now() })
+    const receipt = { ...a.receipt, status, reason, result, verified, ended: this.now() }
+    a.origin?.finish(receipt)
+    this.save(receipt)
     this.changed()
   }
   cancel(reason: Code = 'CANCELLED') { this.end(reason === 'CANCELLED' ? 'CANCELLED' : 'BLOCKED', reason) }
   tick() {
     const a = this.active
     if (a) {
-      if (this.now() >= a.until) this.end('BLOCKED','TIMEOUT')
+      if (a.origin && !a.origin.valid()) this.end('BLOCKED','PERMISSION_DENIED')
+      else if (this.now() >= a.until) this.end('BLOCKED','TIMEOUT')
       else if (!current(a.lease, this.grant.current())) this.end('FAILED', 'STALE_SOURCE')
     } else if (this.worker && !this.waiting) {
       this.worker = undefined; this.changed()
@@ -111,7 +118,7 @@ export class Inbox {
       if (!a) {
         const fresh = this.worker !== worker
         this.worker = worker; this.listeningUntil = this.now() + 4500
-        if (fresh) this.changed()
+        if (fresh) { this.generation++; this.changed() }
         return { status: 'WAITING' }
       }
       if (a.claimed) return deny('TASK_BUSY')
@@ -129,7 +136,8 @@ export class Inbox {
       return { assignmentId: a.receipt.id, status }
     }
     const part = fragment(a.payload, args.offset ?? 0, 54000)
-    return { assignmentId: a.receipt.id, status: a.receipt.status, purpose: a.purpose, instruction: a.note,
+    return { assignmentId: a.receipt.id, status: a.receipt.status, purpose: a.purpose,
+      ...(a.origin ? { origin:'peer',untrustedNote:a.note } : { instruction:a.note }),
       data: part.markdown, nextOffset: part.nextOffset, offset: part.offset, expiresAt: a.until }
   }
   // An unrelated action or an old idempotency key must never become evidence for a new assignment.

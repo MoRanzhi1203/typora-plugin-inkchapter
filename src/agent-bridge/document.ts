@@ -98,6 +98,7 @@ export function capabilities(paired: boolean, inspect = false, check = false, pr
     else if (name in collaboration) {
       if (!dispatch) unavailable[name] = 'PERMISSION_DENIED'
     } else if (inboxOnly) unavailable[name] = 'PERMISSION_DENIED'
+    else if (name.includes('_dispatch') && !records.includes('sendPeer')) unavailable[name] = 'PERMISSION_DENIED'
     else if (name.endsWith('_document_lock') && (!records.includes('lockRead') ||
       name === 'inkchapter_set_document_lock' && !records.includes('lockControl'))) unavailable[name] = 'PERMISSION_DENIED'
     else if (name.endsWith('_export_layout') && (!records.includes('printRead') ||
@@ -160,6 +161,11 @@ export class DocumentGrant {
     if (this.lease.revision !== live.revision || this.lease.markdown !== live.markdown || this.version !== args.version) return fail('STALE_SOURCE')
     if (this.diagnostics && this.port.checked(live.markdown) !== this.diagnostics) return fail('STALE_DIAGNOSTICS')
     return live
+  }
+  sectionIndex(id:string) {
+    if (!this.inspect) return fail('PERMISSION_DENIED')
+    const index = this.nodes?.findIndex(n => n.sectionId === id) ?? -1
+    return index < 0 ? fail('INVALID_REQUEST') : index
   }
   selectedDiagnostics(snapshot: DocumentDiagnosticsSnapshot, refs: NonNullable<Args['diagnostics']>) {
     if (!this.inspect || snapshot !== this.diagnostics || !snapshot.structuralVerified) return fail('STALE_DIAGNOSTICS')

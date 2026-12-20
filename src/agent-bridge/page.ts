@@ -318,7 +318,7 @@ class AgentPage extends SettingTab {
       text(dialog, 'p', '「允许提案」逐次确认。「连续修改正文」另需本人交出编辑权，之后可连续改稿，不含保存。查看模块为只读。管理模块另需勾选，交接后可连续启停，开关保存到本库。普通图片和导出请求逐次审批，连续执行须另选工作流专项授权。')
       text(dialog, 'p', risk)
       const extras = text(dialog, 'details', '') as HTMLDetailsElement
-      text(extras, 'summary', '另行授权文稿编辑锁、导出版式、排版与共享模板、稿件路径、拖放状态、宿主更新设置、运行时诊断、历史版本读取、导出和删除、撤销重做、整稿替换、编号归属、题注名称、设置、视图、模块、工作流、接收任务、查看或清空记录、导出、图片与分享（默认全部关闭）')
+      text(extras, 'summary', '另行授权文稿编辑锁、导出版式、排版与共享模板、稿件路径、拖放状态、宿主更新设置、运行时诊断、历史版本读取、导出和删除、撤销重做、整稿替换、编号归属、题注名称、设置、视图、模块、工作流、接收任务、跨客户端派发与接收、查看或清空记录、导出、图片与分享（默认全部关闭）')
       text(extras, 'p', '“仅接收任务”忽略附加勾选。以下仅对这次配对生效。传输和迁移还需勾选当前稿件图片；上传另需远端新建；分享另需图库与远端新建。工作流连续导出或转换还需勾选运行或管理工作流，并选择连续修改。')
       const grid = text(extras, 'div', '')
       grid.className = 'agent-permissions'
@@ -398,7 +398,7 @@ class AgentPage extends SettingTab {
       text(row,'small','授权至 ' + new Date(peer.expires).toLocaleTimeString() + ' · ' +
         (held ? '当前交接对象' : peer.held ? '文档占用待释放' : '未持有编辑权'))
       if (peer.assignment) {
-        text(row,'p',purposes[peer.assignment.purpose] + ' · ' + phases[peer.assignment.status])
+        text(row,'p',(peer.assignment.delegated ? '客户端委托 · ' : '') + purposes[peer.assignment.purpose] + ' · ' + phases[peer.assignment.status])
         const assignmentId = peer.assignment.id
         button(row,'取消任务',() => sessions.cancel(peer.id,assignmentId))
       } else if (peer.listening) button(row,'发起任务',() => this.compose(peer.id))
@@ -410,7 +410,7 @@ class AgentPage extends SettingTab {
       text(history,'h4','任务结果 · 仅本窗口内存')
       for (const r of sessions.history) {
         const item = text(history,'details','')
-        text(item,'summary',r.agent + ' · ' + r.session.slice(0,8) + ' · ' + purposes[r.purpose] + ' · ' + phases[r.status])
+        text(item,'summary',(r.delegated ? '客户端委托 · ' : '') + r.agent + ' · ' + r.session.slice(0,8) + ' · ' + purposes[r.purpose] + ' · ' + phases[r.status])
         const evidence = r.verified ? '执行回执：' + r.verified : r.reason ?? (r.result ? '客户端回传，不代表已写入或交付' : '回传内容已清除')
         text(item,'p',new Date(r.created).toLocaleTimeString() + ' · ' + evidence)
         if (r.result) text(item,'pre',r.result)
