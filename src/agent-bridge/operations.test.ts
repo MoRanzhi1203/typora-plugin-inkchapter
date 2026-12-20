@@ -96,6 +96,56 @@ function client(scope: 'save' | 'operate' | 'propose' | 'inspect' | 'read' = 'pr
     delay() { delayed = true }, release() { done(true) } }
 }
 
+describe('window transfer facts and current document path',() => {
+  function setup(permissions:Permission[], owner = 'navigation') {
+    const actions = new CapabilityRegistry(), end = new AbortController()
+    let active = 'D:\\Vault\\Sub\\Draft.md', root:string | null = 'D:\\Vault', attached = true
+    const stats = { attached:true,processing:false,externalDropCount:3,copiedCount:2,failedCount:1,
+      lastDestination:'private-directory',highlighted:false,internalDragActive:false }
+    const probe = vi.fn(() => ({ nativeDragOut:'DELEGATED_TO_TYPORA' as const,ipcRendererAvailable:true,platform:'win32',
+      electronReachable:true,sourceCopyGuarantee:'OS_DELEGATED' as const,reason:'private-error',fallback:'private-info' }))
+    actions.bind({ id:owner,version:'1',required:{} },navigationActions(() => true,{
+      root:() => root,active:() => active,bridge:() => ({ probe }),adapter:() => attached ? { getInvariant:() => stats } : undefined,
+    }),end.signal)
+    const c = client('read',{ actions },false,false,permissions,'d:/vault/sub/draft.md')
+    const generation = actions.generation
+    return { run:(capabilityId:string,input = {}) => c.call('invoke_action',{ ...c.ref,capabilityId,input,generation,schemaVersion:1 }),
+      list:() => c.call('list_actions',c.ref).data.items.map((item:any) => item.id),probe,
+      switch:() => { active = 'D:\\Other\\Draft.md' },root:(next:string | null) => { root = next },
+      detach:() => { attached = false },stop:() => end.abort() }
+  }
+  it('does not reveal the path or window counters under plain read or an unrelated owner',() => {
+    for (const f of [setup([]),setup(['filePath','fileTransferStatus'],'ext-fake')]) {
+      expect(f.list()).not.toContain('file.copy-path')
+      expect(f.list()).not.toContain('file.transfer-status')
+      expect(f.run('file.copy-path',{ kind:'absolute' }).error.code).toBe('PERMISSION_DENIED')
+      expect(f.run('file.transfer-status').error.code).toBe('PERMISSION_DENIED')
+      expect(f.probe).not.toHaveBeenCalled()
+    }
+  })
+  it('uses the current tree root, preserves spelling and rejects path substitution or a tab switch',() => {
+    const f = setup(['filePath']), read = (kind:string) => f.run('file.copy-path',{ kind })
+    expect(f.run('file.transfer-status').error.code).toBe('PERMISSION_DENIED')
+    expect(read('absolute').data.result.text).toBe('D:\\Vault\\Sub\\Draft.md')
+    expect(read('relative').data.result).toEqual({ kind:'relative',text:'Sub/Draft.md' })
+    expect(f.run('file.copy-path',{ kind:'absolute',path:'other' }).error.code).toBe('INVALID_REQUEST')
+    for (const root of ['D:\\Vaul',null,'E:\\Vault']) {
+      f.root(root); expect(read('relative').error.code).toBe('CAPABILITY_UNAVAILABLE')
+    }
+    f.switch(); expect(read('absolute').error.code).toBe('CAPABILITY_UNAVAILABLE')
+    f.stop(); expect(read('relative').error.code).toBe('STALE_PLAN')
+  })
+  it('projects only real channel facts and explicitly reports an absent local drop adapter',() => {
+    const f = setup(['fileTransferStatus'])
+    expect(f.run('file.copy-path',{ kind:'relative' }).error.code).toBe('PERMISSION_DENIED')
+    const row = f.run('file.transfer-status').data.result
+    expect(row).toMatchObject({ nativeDragOut:'DELEGATED_TO_TYPORA',ipc:true,adapter:true,dropped:3,copied:2,failed:1 })
+    expect(JSON.stringify(row)).not.toContain('private')
+    f.detach()
+    expect(f.run('file.transfer-status').data.result).toMatchObject({ adapter:false,attached:false,dropped:0 })
+  })
+})
+
 describe('session workflows', () => {
   const definition = { schema: 1, steps: [
     { id: 'scan', action: 'ext-terms.check', input: {}, schemaVersion: 1 },

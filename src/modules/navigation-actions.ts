@@ -4,6 +4,7 @@ import { isBodyHeading, matchesNativeHeading, nativeHeadingText } from '../infra
 import { parseMarkdownHeadings } from '../infrastructure/markdown-headings'
 import { rotateSections } from '../infrastructure/section-rotation'
 import { sourceBlocks } from '../infrastructure/markdown-source-blocks'
+import { fileActions, type FileFacts } from './file-actions'
 import { planTocPatch } from '../navigation/insert-toc'
 
 const handle = { type: 'string', minLength: 32, maxLength: 32 } as const
@@ -180,7 +181,7 @@ function sectionLocation(ready: () => boolean): Binding {
     } }
 }
 
-export function navigationActions(ready: () => boolean): Binding[] {
+export function navigationActions(ready: () => boolean, files?: FileFacts): Binding[] {
   function action(id: string, title: string, description: string, inputSchema: Shape): Binding {
     return { contract: { id, title, description, inputSchema, outputSchema, schemaVersion: 1, target: 'document',
       permissions: ['document.write'], effect: 'buffer-write', editOwnership: 'document-exclusive', idempotency: 'none', preview: true, rollback: 'undo' },
@@ -192,7 +193,7 @@ export function navigationActions(ready: () => boolean): Binding[] {
       } }
   }
   return [
-    sectionLocation(ready), sectionFold(ready),
+    ...fileActions(files), sectionLocation(ready), sectionFold(ready),
     action('section.move','移动章节','把章节及子树移动到同父同级 anchorId 前或后，生成待审预案。',
       object({ sectionId: handle, anchorId: handle, position: { type: 'string', maxLength: 6, enum: ['before','after'] } })),
     action('section.split','拆分章节','在普通段落、完整代码或公式块（block）、直属子树（subtree）前插入同级标题。line 从全文第 1 行计。',

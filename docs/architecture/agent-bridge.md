@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.42.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.43.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -17,6 +17,8 @@ IPC 是逐行 UTF-8 JSON，Broker 在宿主侧添加独立的连接标识。请�
 |工具|参数|授权及返回|
 |---|---|---|
 |get_capabilities|无|配对前仅协议和权限状态；之后列明服务缺席或未授权原因；aliases 只列可用的专用工具别名|
+|invoke_action: file.copy-path|引用、版本与代次、input.kind|navigation；独立 filePath。absolute 返回已授权稿件的路径文本，relative 受当前文件树边界约束。只投递匹配文档键，按菜单规则保留路径拼写，不接受外部路径。|
+|invoke_action: file.transfer-status|引用、版本与代次、空 input|navigation；独立 fileTransferStatus。当前窗口 nativeDragOut、ipc、sourceCopyGuarantee、adapter、attached、processing 及 dropped、copied、failed；不传路径、最近目标或原始消息。|
 |list_actions|引用、可选 offset 和 generation|返回本窗口允许的模块动作、就绪状态、输入输出约束和目录代次。续页须携带原代次|
 |invoke_action|引用、capabilityId、schemaVersion、generation、input，控制视图另带 ownerEpoch|执行已绑定且获准的动作，返回同一文档、版本、代次、动作标识、状态和 result|
 |get_active_document|无|触发本地配对；正文授权后返回窗口、文档、版本、显示名、结构状态。dirty 未知时为 null|

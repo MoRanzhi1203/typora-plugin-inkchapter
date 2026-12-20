@@ -31,6 +31,8 @@ export interface SourceEffect {
 }
 export interface ImageValidation { format: string; bytes: number; width: number; height: number; sha256: string }
 export interface ActionSource {
+  /** Internal comparison key, supplied only to the saved-path binding after explicit disclosure consent. */
+  readonly documentKey?: string
   /** Resolve an opaque, session-local handle against the exact checked snapshot. */
   readonly missingName?: (id: string, kind: 'table' | 'code', title: string) => number
   readonly diagnosticIndex?: (handle: string, snapshot: object) => number

@@ -112,6 +112,7 @@ import {
 } from './settings/ribbon-visibility'
 import { managedHeadingPrefix, protectHeadingNumbers, protectSourceHeadings } from './heading-numbering/managed-heading-edit'
 import { HeadingNumberingService } from './heading-numbering/heading-numbering-service'
+import { transferStatus, treeRoot } from './modules/file-actions'
 import { navigationActions } from './modules/navigation-actions'
 import { activateNativeToc, insertTocCommand } from './modules/navigation'
 import type { ServiceContext } from './heading-numbering/heading-numbering-service'
@@ -3889,14 +3890,7 @@ export default class extends Plugin<InkChapterSettings> {
       const appPlatform = (this.app as { platform?: string }).platform
       const docViewPlatform: DocViewPlatform = {
         isWindows: appPlatform === 'win32',
-        getFileTreeRoot: () => {
-          try {
-            const mf = typeof File.getMountFolder === 'function' ? File.getMountFolder() : ''
-            return mf ? mf : (vaultRoot ?? null)
-          } catch {
-            return vaultRoot ?? null
-          }
-        },
+        getFileTreeRoot: () => treeRoot(() => File.getMountFolder(),vaultRoot),
         fileExists: (p) => {
           try { return fs.existsSync(p) } catch { return false }
         },
@@ -4488,7 +4482,10 @@ export default class extends Plugin<InkChapterSettings> {
     this.register(bindModuleQueries(this.actions,manager,this.manifest.version))
     this.register(bindBuiltins(this.actions,catalog,host,{
       'source-safety': [selectionAction(() => this.source.lease())],
-      navigation: navigationActions(() => !document.body.classList.contains('typora-sourceview-on')),
+      navigation: navigationActions(() => !document.body.classList.contains('typora-sourceview-on'),{
+        active:() => this.app.workspace.activeFile ?? null,root:() => treeRoot(() => File.getMountFolder(),vaultRoot),
+        bridge:() => this.nativeDragBridge,adapter:() => this.fileTreeDragAdapter,
+      }),
       check: [diagnosticPanel(() => !!this.documentUtilities?.getSnapshot(),next => this.documentUtilities?.host.setDiagnosticPanel(next)),
         diagnosticLocate(() => !!this.documentUtilities?.snapshotFor,markdown => {
         const utilities = this.documentUtilities, snapshot = utilities?.snapshotFor?.(this.activeDocumentKeyForDiagnostics(),markdown)
@@ -4837,12 +4834,11 @@ export default class extends Plugin<InkChapterSettings> {
       title: '墨章：文件拖放能力检测',
       scope: 'global',
       callback: () => {
-        const capability = this.nativeDragBridge?.probe()
-        const invariant = this.fileTreeDragAdapter?.getInvariant()
-        const dragOut = capability?.nativeDragOut ?? 'UNAVAILABLE'
-        const ipc = capability?.ipcRendererAvailable ? '可用' : '不可用'
-        const stats = invariant
-          ? `拖入 ${invariant.externalDropCount} 次 / 复制 ${invariant.copiedCount} 个 / 失败 ${invariant.failedCount} 个`
+        const state = transferStatus(this.nativeDragBridge,this.fileTreeDragAdapter)
+        const dragOut = state.nativeDragOut
+        const ipc = state.ipc ? '可用' : '不可用'
+        const stats = state.adapter
+          ? `拖入 ${state.dropped} 次 / 复制 ${state.copied} 个 / 失败 ${state.failed} 个`
           : '适配器未就绪'
         this.tasks.info(
           `文件树拖放：原生拖出=${dragOut}，Electron IPC=${ipc}；${stats}。目标端默认复制，Shift 拖放由系统判定为移动。`,

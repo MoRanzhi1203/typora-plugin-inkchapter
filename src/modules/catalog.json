@@ -44,6 +44,7 @@
     ],
     "resources": [
       "src/modules/navigation-actions.ts",
+      "src/modules/file-actions.ts",
       "src/modules/navigation-entry.ts"
     ]
   },

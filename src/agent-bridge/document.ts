@@ -170,6 +170,10 @@ export class DocumentGrant {
   // A legacy document grant confers no view, configuration or write authority.
   private readonly allow: Access = action => {
     if (this.inboxOnly || action.effect !== 'read' || action.editOwnership !== 'none') return false
+    if (action.id === 'file.copy-path') return action.moduleId === 'navigation' && action.target === 'document' &&
+      action.permissions.join() === 'document.read,file.path' && this.permissions.includes('filePath')
+    if (action.id === 'file.transfer-status') return action.moduleId === 'navigation' && action.target === 'window' &&
+      action.permissions.join() === 'file.transfer-status' && this.permissions.includes('fileTransferStatus')
     if (action.id === 'image.search' || action.id === 'image.validate') return (action.id !== 'image.validate' || !!this.port.services?.validateImage) &&
       action.moduleId === 'image-edit' && action.target === 'document' &&
       action.permissions.join() === 'document.inspect,resource.read' && this.inspect && this.permissions.includes('resources') && !!this.port.services
@@ -280,6 +284,7 @@ export class DocumentGrant {
     try {
       const access = current ? (action: Parameters<Access>[0]) => current() && this.allowView(action) : this.allow
       const result = registry.invoke(args.capabilityId!,args.schemaVersion!,args.generation!,args.input!,access,
+        args.capabilityId === 'file.copy-path' && this.permissions.includes('filePath') ? { markdown:'',sections:[],documentKey:lease.key } :
         validatedImage ? { markdown: lease.markdown, sections: [], validatedImage } :
         (args.capabilityId === 'section.locate' || args.capabilityId === 'section.fold') && current ? { markdown:lease.markdown,sections:this.nodes ?? [] } :
         args.capabilityId === 'image.search' ? { markdown: lease.markdown, sections: [], imageFacts: () => this.port.services!.inspect(lease) } :
