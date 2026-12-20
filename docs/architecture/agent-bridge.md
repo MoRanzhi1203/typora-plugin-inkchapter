@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.59.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.60.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -374,6 +374,14 @@ apply_modules 在交接期间复查输入法、独占权、源与磁盘一致性
 - [收件状态机](../../src/agent-bridge/assignments.ts)每个连接只允许一个等待者和一个活动任务。独立新会话生成随机 32 位小写十六进制 workerId，不能复用已完成标识。等待调用约 20 秒，每秒刷新一次，最近 4.5 秒未刷新即不可发起。等待连接 → 等待授权 → 排队（30 秒）→ 执行（5 分钟）→ 可选本地确认 → 成功、失败、取消或阻塞。客户端应主动轮询；取消无法召回已传出的数据。
 - 仅收件模式只开放能力发现和上表三项。选区、章节、全文和标题结构无需额外读取；诊断需 inspect 和同版核验，资源需 resources，交付需 export。编辑与实际操作仍需各自授权。附带正文授权时，限定派发范围不撤销已授予的读取权。授权绑定到 MCP 连接；同一客户端进程内的聊天不是不同安全主体，需使用独立会话及专用进程。
 - 关联创建 propose_edits、propose_diagnostic_fixes、propose_resource_transfer 或 export_document 时必须同时传 workerId 与 assignmentId，并与任务类型匹配。资源及导出另需全新 clientId。未经关联的旧回执不会被计入。取消、超时、换稿和断线作废未执行审批；已发出的效果无法核实则标记 OUTCOME_UNKNOWN，禁止重试。最近一次任务的重复回传只返回终态。最近 20 条结果仅在本窗口内存中保存；断开去除回传正文，关闭清空。
+
+## 单文件新建与条件更新
+
+需要 github 模块、连续修改及按仓库单独选择的 repositoryCreate 或 repositoryUpdate（隐含 repositoryList、repositoryCheck、稿件引用检查）。每项按实际 private/public 匹配；repositoryShare、remoteWrite 与读取权限均不授予这些写操作。以下工具均传 docId、version 和独立 clientId，轮询 get_task_status，支持 cancel_task。
+
+- inkchapter_plan_repository_create 传 slot、单层 name；inkchapter_plan_repository_update 传 list_repository 签发的 resourceId，限选定非根目录直属的普通 100644 文件，重列失效。两者必传 target：markdown 使用当前完整 UTF-8 文本；image 另传 targets 数组，唯一成员为 inspect_resources 的 {resourceId}，限受控本地引用或内嵌图。校验文件名、类型及 8 MiB 上限，不接受路径、任意上传内容、凭据或端点。
+- REPOSITORY_WRITE_PLANNED 包含 planId、sha256、expiresAt 和目标信息，覆盖同时返回 priorBlob。交接后用 inkchapter_create_repository_file 或 inkchapter_update_repository_file 传 ownerEpoch、planId、candidateHash（即 sha256）。每连接仅保留最近一份文件写入预案，最长 60 秒；收回、到期、执行后失效。
+- 写前复查授权、输入、磁盘基线、资源、分支、仓库身份与可见性。新建不发送 sha，更新发送已列出的旧 blob sha；分支复查不是全仓原子锁。只在固定返回提交回读字节一致后报告 REPOSITORY_CREATED 或 REPOSITORY_UPDATED，与本机保存、修改图片引用或更新图库索引无关。已发出后无法确认则 UNCERTAIN，按原 clientId 查询，勿盲目重放。
 
 ## 跨仓清单的连续发布
 

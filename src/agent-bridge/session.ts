@@ -575,11 +575,14 @@ export class Sessions {
         const editFlows = permissions.includes('workflowManage')
         if (permissions.includes('libraryStats') && !this.source.services?.storage?.()) throw new Refusal('CAPABILITY_UNAVAILABLE')
         const publish = permissions.includes('repositoryShare')
-        if (publish && (!continuous || !selected.some(c => c.share))) throw new Refusal('PERMISSION_DENIED')
-        if ((publish || permissions.includes('repositoryRead')) && !permissions.includes('repositoryList')) permissions = [...permissions,'repositoryList']
+        const remoteCreate = permissions.includes('repositoryCreate'), update = permissions.includes('repositoryUpdate')
+        if ((publish || remoteCreate || update) && !continuous || publish && !selected.some(c => c.share) ||
+          remoteCreate && !selected.some(c => c.create) || update && !selected.some(c => c.update)) throw new Refusal('PERMISSION_DENIED')
+        if ((publish || remoteCreate || update || permissions.includes('repositoryRead')) && !permissions.includes('repositoryList')) permissions = [...permissions,'repositoryList']
         if (permissions.includes('repositoryList') && !permissions.includes('repositoryCheck')) permissions = [...permissions,'repositoryCheck']
         const repositories = permissions.includes('repositoryCheck') ? new Repositories(() => this.source.services?.repositories?.(),
-          publish ? selected : selected.map(({ slot,binding,cli }) => ({ slot,binding,cli })),this.now) : undefined
+          selected.map(c => ({ slot:c.slot,binding:c.binding,cli:c.cli,...(publish && { share:c.share }),
+            ...(remoteCreate && { create:c.create }),...(update && { update:c.update }) })),this.now) : undefined
         const globalImages = permissions.includes('imageGlobal'), locations = permissions.includes('imageLocations')
         const initialize = permissions.includes('imageInitialize'), adopt = permissions.includes('imageAdopt')
         if (adopt && !initialize || initialize && (!locations || !permissions.includes('imageAutomation'))) throw new Refusal('PERMISSION_DENIED')
@@ -663,6 +666,7 @@ export class Sessions {
             ...(permissions.includes('imageFolder') ? ['image.folder'] as const : []),
             ...(permissions.includes('imageAutomation') ? ['image.automation'] as const : []),
             ...(publish ? ['resource.share'] as const : []),
+            ...(remoteCreate ? ['resource.create'] as const : []), ...(update ? ['resource.overwrite'] as const : []),
             ...(libraryIndex ? ['gallery.index'] as const : []),
             ...(images || directImages ? ['resource.read','resource.transfer'] as const : []), ...(exports ? ['export.create'] as const : []),
             ...(editFlows ? ['workflow.manage'] as const : []), ...(permissions.includes('workflowRun') ? ['workflow.run'] as const : []),
@@ -724,7 +728,7 @@ export class Sessions {
         }
         if (permissions.some(usesResources) && this.source.services) p.tasks = new ResourceTasks(this.source, p.grant, this.now,
           () => this.io.update(), () => this.peers.get(id) === p && p.expires > this.now(),
-          record,directImages || publish || policy || libraryIndex ? control : undefined,directory,repositories)
+          record,directImages || publish || remoteCreate || update || policy || libraryIndex ? control : undefined,directory,repositories)
         if (p.grant.propose) p.operations = new Operations(this.source, p.grant, this.now,
           record, () => this.io.update())
         if (permissions.includes('workflowRun') && p.configuration) p.workflows = new Workflows({

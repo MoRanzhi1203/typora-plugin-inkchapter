@@ -7,7 +7,8 @@ import { resolveImageSettings } from './image-settings'
 import type { ImageSettings,ImageRemoteProfile } from './image-settings'
 import type { githubContentsRequest } from './github-connection-test'
 
-export interface RepositoryChoice { slot:number; binding:string; cli:boolean; share?:'private'|'public' }
+type Visibility = 'private'|'public'
+export interface RepositoryChoice { slot:number; binding:string; cli:boolean; share?:Visibility; create?:Visibility; update?:Visibility }
 export type RepositoryAccess = ReturnType<typeof repositoryAccess>
 export function repositoryAccess(data:()=>string,read:()=>Partial<ImageSettings>|undefined,
   credential?:()=>ImageCredentialStore|undefined,request?:typeof githubContentsRequest) {

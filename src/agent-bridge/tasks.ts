@@ -31,6 +31,7 @@ export interface TaskPlan {
   run(ctx: TaskContext): Promise<{ items?: GalleryFact[]; link?: string; chunk?:FileChunk } | void>
 }
 export interface TaskServices {
+  uploadImage?(lease:SourceLease,index:number):{ bytes:Buffer;format:string;hash:string }
   repositories?:AssetPorts['repositories']
   policy?:AssetPorts['policy']
   storage?:AssetPorts['storage']
@@ -41,12 +42,12 @@ export interface TaskServices {
   plan(args: Args, lease: SourceLease, indices: number[]): TaskPlan
 }
 export interface ResourceControl {
-  check(epoch:string,generation:number,scope?:'resource.share'|'resource.transfer'|'gallery.index'|'image.document'|'image.folder'|'image.global'|'image.locations'|'image.initialize'|'image.adopt'|'image.automation'):void
+  check(epoch:string,generation:number,scope?:'resource.create'|'resource.overwrite'|'resource.share'|'resource.transfer'|'gallery.index'|'image.document'|'image.folder'|'image.global'|'image.locations'|'image.initialize'|'image.adopt'|'image.automation'):void
   clear():Promise<boolean>
   commit(epoch:string,lease:SourceLease,baseline:string,next:string,verify:()=>void,dispatch?:()=>void):string
 }
 interface Job {
-  repository?:{ generation:number; epoch?:string; sharing:boolean }; chunk?:FileChunk
+  repository?:{ generation:number; epoch?:string; scope?:'resource.share'|'resource.create'|'resource.overwrite' }; chunk?:FileChunk
   policy?:PolicyJob
   storage?:{ generation:number }
   library?: { generation:number;epoch?:string }
@@ -79,7 +80,7 @@ export class ResourceTasks {
     this.repositories?.release()
     this.policy?.release()
     this.library?.release()
-    if (job && (job.conversion || job.library?.epoch || job.policy || job.repository?.sharing) && !job.committed) this.cancel(job,'EDIT_OWNERSHIP_REQUIRED')
+    if (job && (job.conversion || job.library?.epoch || job.policy || job.repository?.scope) && !job.committed) this.cancel(job,'EDIT_OWNERSHIP_REQUIRED')
   }
   private get access() { return permitted(this.grant.permissions, this.port.services!) }
   private receipt(j: Job, offset?: number) {
@@ -94,7 +95,7 @@ export class ResourceTasks {
     j.status = status; j.reason = reason; j.plan = undefined; this.active = undefined
     this.record(status, reason ?? 'OK', j.id)
     if (this.alive()) {
-      if (status === 'SUCCEEDED') this.port.feedback?.(j.link ? '分享清单已核验：' + j.link : '任务完成，已核验 ' + j.outputs.length + ' 项结果', false)
+      if (status === 'SUCCEEDED') this.port.feedback?.(j.link ? '远端文件已核验：' + j.link : '任务完成，已核验 ' + j.outputs.length + ' 项结果', false)
       else if (reason && reason !== 'CANCELLED' && reason !== 'APPROVAL_DENIED') this.port.feedback?.(status === 'UNCERTAIN' ? '结果未核实，请检查目标，勿重复执行' : '操作结束：' + reason + '，已核验 ' + j.outputs.length + ' 项', true)
       this.changed()
     }
@@ -139,7 +140,7 @@ export class ResourceTasks {
     if (this.now() >= j.expires) return denied('APPROVAL_EXPIRED')
     if (j.repository) {
       this.checkRepository(j.repository.generation)
-      if (j.repository.epoch) this.control!.check(j.repository.epoch,j.repository.generation,'resource.share')
+      if (j.repository.epoch) this.control!.check(j.repository.epoch,j.repository.generation,j.repository.scope)
     }
     if (j.policy) this.checkPolicy(j.policy)
     if (j.storage && (!this.access.libraryStats || j.storage.generation !== (this.port.actions?.generation ?? 0))) return denied('CAPABILITY_UNAVAILABLE')
@@ -193,7 +194,7 @@ export class ResourceTasks {
       const { rows, ids } = this.snapshot
       return page(rows.map((r,i) => ({ ...r, resourceId: ids[i] })), args.offset)
     }
-    const client = args.clientId!, request = JSON.stringify([tool, args.docId, args.version, args.action, args.targets, args.format, args.scope, args.target, args.conflict, args.resourceId,args.planId,args.ownerEpoch,args.method,args.settings,args.slot,args.candidateHash])
+    const client = args.clientId!, request = JSON.stringify([tool, args.docId, args.version, args.action, args.targets, args.format, args.scope, args.target, args.conflict, args.resourceId,args.planId,args.ownerEpoch,args.method,args.settings,args.slot,args.candidateHash,args.name])
     if (this.used.has(client)) {
       const old = [...this.jobs.values()].find(j => j.client === client)
       return old?.request === request ? this.receipt(old) : denied('INVALID_REQUEST')
@@ -225,8 +226,10 @@ export class ResourceTasks {
     }
     const storage = tool === 'inkchapter_inspect_image_storage' ? this.port.services?.storage?.() : undefined
     if (tool === 'inkchapter_inspect_image_storage' && !storage) return denied('CAPABILITY_UNAVAILABLE')
-    if (sharing && args.ownerEpoch) (this.control ?? denied('PERMISSION_DENIED')).check(args.ownerEpoch,generation,'resource.share')
-    const repo = repositoryTool(tool) ? (this.repositories ?? denied('PERMISSION_DENIED')).plan(tool,args,generation,baseline) : undefined
+    const scope = sharing ? 'resource.share' : tool === 'inkchapter_create_repository_file' || tool === 'inkchapter_plan_repository_create' ? 'resource.create' :
+      tool === 'inkchapter_update_repository_file' || tool === 'inkchapter_plan_repository_update' ? 'resource.overwrite' : undefined
+    if (scope && args.ownerEpoch) (this.control ?? denied('PERMISSION_DENIED')).check(args.ownerEpoch,generation,scope)
+    const repo = repositoryTool(tool) ? (this.repositories ?? denied('PERMISSION_DENIED')).plan(tool,args,generation,baseline,indices[0],this.port.services?.uploadImage) : undefined
     const plan:TaskPlan = repo ?? (policy ? policy.plan : storage ? {
       preview:() => ({ title:'图库与图片策略',lines:[],canRun:true }),
       run:async ctx => {
@@ -238,7 +241,7 @@ export class ResourceTasks {
     } : method ? this.library!.plan(args,method,generation) : this.port.services!.plan(args, lease, indices))
     const j: Job = { ...(direct && { conversion:{ generation:this.port.actions?.generation ?? 0 } }),id: opaque(), client, request, plan, ref: args, baseline, status: args.action ? 'PLANNED' : 'AWAITING_APPROVAL',
       controller: new AbortController(), expires: this.now() + 180000, revision: opaque(), done: 0, total: indices.length || 1, effect: false, outputs: [] }
-    if (repo) j.repository = { generation,sharing,epoch:args.ownerEpoch }
+    if (repo) j.repository = { generation,scope,epoch:args.ownerEpoch }
     if (policy) j.policy = policy.job
     if (storage) j.storage = { generation }
     if (method) j.library = { generation,epoch:args.ownerEpoch }

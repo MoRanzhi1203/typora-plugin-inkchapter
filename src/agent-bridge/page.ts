@@ -94,6 +94,8 @@ class AgentPage extends SettingTab {
       }
     }
     if (peer) text(bar,'small',peer.client.name + ' · ' + peer.session.slice(0,8) + ' · ' + peer.document + (peer.canSave ? ' · 可保存' : ' · 不原位保存') +
+      (peer.permissions?.includes('repositoryCreate') ? ' · 可上传新文件' : '') +
+      (peer.permissions?.includes('repositoryUpdate') ? ' · 可覆盖受管文件' : '') +
       (peer.permissions?.includes('repositoryShare') ? ' · 可在指定仓库发布清单' : '') +
       (peer.permissions?.includes('imageGlobal') ? ' · 可改全局图片策略' : '') +
       (peer.permissions?.includes('imageInitialize') ? ' · 可初始化图库' : '') +
@@ -373,18 +375,28 @@ class AgentPage extends SettingTab {
           text(select,'option','不授权').value = ''
           text(select,'option','使用已存凭据').value = 'stored'
           if (cli) text(select,'option','使用本机 GitHub CLI 登录').value = 'cli'
-          const destination = text(row,'select')
-          text(destination,'option','不允许发布清单').value = ''
-          text(destination,'option','仅允许发布到私有仓').value = 'private'
-          text(destination,'option','允许发布到公开仓（任何人可见）').value = 'public'
-          let auth = '',share:''|'private'|'public' = ''
-          select.onchange = destination.onchange = event => {
+          const entry:import('../image-management/repository-access').RepositoryChoice = { slot,binding,cli:false }
+          select.onchange = event => {
             if (!event.isTrusted) return
-            if (event.target === select) auth = select.value
-            else share = destination.value === 'private' || destination.value === 'public' ? destination.value : ''
-            if (auth) selection.set(slot,{ slot,binding,cli:auth === 'cli',...(share && { share }) })
+            entry.cli = select.value === 'cli'
+            if (select.value) selection.set(slot,entry)
             else selection.delete(slot)
           }
+          const allow = (purpose:'share'|'create'|'update',label:string) => {
+            const destination = text(row,'select')
+            text(destination,'option','不允许'+label).value = ''
+            text(destination,'option','仅私有仓：'+label).value = 'private'
+            text(destination,'option','公开仓：'+label+'（任何人可见）').value = 'public'
+            destination.onchange = event => {
+              if (!event.isTrusted) return
+              const value = destination.value
+              if (value === 'private' || value === 'public') entry[purpose] = value
+              else delete entry[purpose]
+            }
+          }
+          allow('share','发布清单')
+          allow('create','上传新文件')
+          allow('update','覆盖指定目录直属文件')
         }
       }
       const directories:DirectoryChoices = {}
@@ -408,7 +420,7 @@ class AgentPage extends SettingTab {
         const inbox = button(actions, '仅接收任务', () => sessions.decide(pending.id, 'inbox'))
         inbox.title = '只接收本次预览范围，不叠加勾选项'
       }
-      const basic = () => [...selected].filter(key => !key.startsWith('image') && key !== 'repositoryShare' && key !== 'libraryIndex' && key !== 'documentOpen' && key !== 'documentCreate' && key !== 'documentSaveAs' && key !== 'lockControl' && key !== 'printWrite' && key !== 'printManage' && key !== 'typographyWrite' && key !== 'typographyManage' && key !== 'hostCheck' && key !== 'hostWrite' && key !== 'recoveryResolve' && key !== 'recoveryExport' && key !== 'recoveryDelete' && key !== 'documentHistory' && key !== 'workflowImages' && key !== 'workflowExport' && key !== 'moduleManage' && key !== 'viewControl' && key !== 'configWrite' && key !== 'formatDelete' && key !== 'workflowManage')
+      const basic = () => [...selected].filter(key => !key.startsWith('image') && key !== 'repositoryShare' && key !== 'repositoryCreate' && key !== 'repositoryUpdate' && key !== 'libraryIndex' && key !== 'documentOpen' && key !== 'documentCreate' && key !== 'documentSaveAs' && key !== 'lockControl' && key !== 'printWrite' && key !== 'printManage' && key !== 'typographyWrite' && key !== 'typographyManage' && key !== 'hostCheck' && key !== 'hostWrite' && key !== 'recoveryResolve' && key !== 'recoveryExport' && key !== 'recoveryDelete' && key !== 'documentHistory' && key !== 'workflowImages' && key !== 'workflowExport' && key !== 'moduleManage' && key !== 'viewControl' && key !== 'configWrite' && key !== 'formatDelete' && key !== 'workflowManage')
       button(actions, '读取正文', () => sessions.decide(pending.id, 'read', basic(),{},[...selection.values()]))
       button(actions, '正文及检查', () => sessions.decide(pending.id, 'inspect', basic(),{},[...selection.values()]))
       button(actions, '允许提案', () => sessions.decide(pending.id, 'propose', basic(),{},[...selection.values()]))

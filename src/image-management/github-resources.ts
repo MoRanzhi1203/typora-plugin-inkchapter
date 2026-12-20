@@ -1,5 +1,5 @@
 import { cliRequest } from './github-cli-request'
-import { githubContentsRequest } from './github-connection-test'
+import { githubContentsRequest,type ContentsWrite } from './github-connection-test'
 import { encodeRepoPath } from './image-remote-index'
 import { resolveCredentialReferenceId } from './image-credential-store'
 import type { ImageCredentialStore } from './image-credential-store'
@@ -42,13 +42,13 @@ export function shareIndex(destination: Repository, files: RemoteItem[]) {
 export class GitHubResources {
   constructor(private credentials: ImageCredentialStore, private signal: AbortSignal,
     private current: () => void, private request = githubContentsRequest, private cli = false) {}
-  private async call(profile: ImageRemoteProfile, suffix: string, create?: { branch: string; content: string; message: string },
+  private async call(profile: ImageRemoteProfile, suffix: string, write:ContentsWrite = {},
     effect?: () => void | Promise<void>, maxBytes?: number) {
     check(validProfile(profile)); this.current()
     if (this.cli) {
       if (this.signal.aborted) throw Error('ACCESS_UNVERIFIED')
       if (effect) { await effect(); this.current() }
-      const response = await cliRequest({ path: '/repos/' + repositoryName(profile) + suffix, signal: this.signal, create, maxBytes })
+      const response = await cliRequest({ path: '/repos/' + repositoryName(profile) + suffix, signal: this.signal, ...write, maxBytes })
       this.current()
       return response
     }
@@ -57,7 +57,7 @@ export class GitHubResources {
     this.current()
     if (effect) { await effect(); this.current() }
     const response = await this.request({ token: auth.secret, path: '/repos/' + repositoryName(profile) + suffix,
-      signal: this.signal, create, maxBytes })
+      signal: this.signal, ...write, maxBytes })
     this.current()
     return response
   }
@@ -146,13 +146,29 @@ export class GitHubResources {
     return { bytes, blob }
   }
   async create(repo: Repository, file: string, bytes: Buffer, effect: () => void | Promise<void>, pinned = false) {
+    return this.put(repo,file,bytes,effect,pinned)
+  }
+  async update(item:RemoteItem,bytes:Buffer,effect:()=>void|Promise<void>) {
+    check(hash.test(item.blob))
+    return this.put(item.repo,item.path,bytes,effect,true,item)
+  }
+  async verifyTarget(repo:Repository,file:string,expected?:RemoteItem) {
+    check(allowed(repo.profile,file))
+    const parts = file.split('/'), name = parts.pop()
+    const entry = (await this.directory(repo,parts.join('/'))).find(e => e.path === name)
+    if (!expected) return check(!entry)
+    check(entry?.type === 'blob' && entry.mode === '100644' && entry.sha === expected.blob && entry.size === expected.size)
+  }
+  private async put(repo:Repository,file:string,bytes:Buffer,effect:()=>void|Promise<void>,pinned:boolean,expected?:RemoteItem) {
     const current = await this.recheck(repo)
     check((!pinned || current.commit === repo.commit) && current.writable && allowed(current.profile, file) && bytes.length && bytes.length <= 8 * 1024 * 1024)
     const target = '/contents/' + encodeRepoPath(file)
-    const parts = file.split('/'), name = parts.pop()
-    check(!(await this.directory(current, parts.join('/'))).some(e => e.path === name))
-    const created = await this.call(current.profile, target, { branch: current.branch, message: 'Add InkChapter resource', content: bytes.toString('base64') }, effect)
-    check(created.status === 201)
+    await this.verifyTarget(current,file,expected)
+    const payload = { branch:current.branch,content:bytes.toString('base64') }
+    const created = await this.call(current.profile,target,expected ?
+      { update:{ ...payload,message:'Update InkChapter resource',sha:expected.blob } } :
+      { create:{ ...payload,message:'Add InkChapter resource' } },effect)
+    check(created.status === (expected ? 200 : 201))
     const body = record(created.json), commit = String(record(body.commit).sha), blob = String(record(body.content).sha)
     check(hash.test(commit) && hash.test(blob))
     const tree = String(record(record(body.commit).tree).sha)

@@ -60,18 +60,25 @@ function readJsonBody(raw: string): unknown {
 /** 默认请求器：Node https，Token 仅用于请求头。 */
 export const defaultGitHubRequester: GitHubJsonRequester = input => githubContentsRequest(input)
 
-/** Contents creation deliberately has no replacement SHA, custom headers, host or redirect path. */
-export function githubContentsRequest({ token, path, signal, create, maxBytes = MAX_RESPONSE_BYTES }: {
+type ContentsBody = { message:string; branch:string; content:string }
+export type ContentsWrite = { create?:ContentsBody; update?:never } | { update:ContentsBody & { sha:string }; create?:never }
+/** Creation must never forward an extra sha supplied at runtime. Both transports use this same whitelist. */
+export function contentsBody({ create,update }:ContentsWrite) {
+  if (update && (create || !/^[0-9a-f]{40}$/.test(update.sha))) throw Error('ACCESS_UNVERIFIED')
+  const data = create ?? update
+  return data && JSON.stringify({ message:data.message,branch:data.branch,content:data.content,...(update && { sha:update.sha }) })
+}
+export function githubContentsRequest(input: {
   token: string; path: string; signal?: AbortSignal; maxBytes?: number
-  create?: { message: string; branch: string; content: string }
-}): Promise<GitHubJsonResponse> {
-  const bodyText = create && JSON.stringify({ message: create.message, branch: create.branch, content: create.content })
+} & ContentsWrite): Promise<GitHubJsonResponse> {
+  const { token,path,signal,maxBytes = MAX_RESPONSE_BYTES } = input
+  const bodyText = contentsBody(input)
   return new Promise((resolve, reject) => {
     const request = https.request(
       {
         hostname: 'api.github.com',
         path,
-        method: create ? 'PUT' : 'GET',
+        method: bodyText ? 'PUT' : 'GET',
         signal,
         headers: {
           Accept: 'application/vnd.github+json',

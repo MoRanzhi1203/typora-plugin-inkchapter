@@ -1,18 +1,19 @@
 import type { RepositoryAccess,RepositoryChoice } from '../image-management/repository-access'
-import type { RemoteItem,Repository } from '../image-management/github-resources'
+import type { Repository } from '../image-management/github-resources'
 import { inspect } from '../image-management/image-validation'
 import { opaque,Refusal } from './document'
 import { sha } from './local-target'
 import type { Args,TaskTool } from './protocol'
-import type { TaskPlan } from './tasks'
+import type { TaskPlan,TaskServices } from './tasks'
+import { RepositoryWrites,type Listed } from './repository-write'
 
-type Listed = { generation:number; expires:number; item:RemoteItem; choice:RepositoryChoice }
 const denied = ():never => { throw new Refusal('ACCESS_UNVERIFIED') }
-export function repositoryTool(tool:string) { return tool.endsWith('_repository_share') || tool.endsWith('_repositories') || tool.endsWith('_repository') || tool.endsWith('_repository_file') }
+export function repositoryTool(tool:string) { return tool === 'inkchapter_plan_repository_create' || tool === 'inkchapter_plan_repository_update' || tool.endsWith('_repository_share') || tool.endsWith('_repositories') || tool.endsWith('_repository') || tool.endsWith('_repository_file') }
 
 /** Each slot is a local selection, not an index into an arbitrary client list.
  * Expose only approved scopes, filenames and verified, pinned file bytes. */
 export class Repositories {
+  private writes:RepositoryWrites
   private share?:{ name:string; ids:string[]; choice:RepositoryChoice; repo:Repository; id:string; hash:string;
     expires:number; version:string; generation:number; baseline:string }
   private choices:RepositoryChoice[]
@@ -21,6 +22,7 @@ export class Repositories {
   constructor(private access:()=>RepositoryAccess|undefined,selected:RepositoryChoice[],private now:()=>number) {
     if (!selected.length || selected.length > 12 || new Set(selected.map(c=>c.slot)).size !== selected.length) denied()
     this.choices = selected.map(c => ({ ...c }))
+    this.writes = new RepositoryWrites(()=>this.check(),this.choices,this.files,this.now)
     this.check()
   }
   check() {
@@ -30,7 +32,7 @@ export class Repositories {
       return catalog
     } catch { return denied() }
   }
-  release() { this.share = undefined }
+  release() { this.share = undefined; this.writes.release() }
   private sharePlan(args:Args,generation:number,baseline:string):TaskPlan {
     const saved = args.planId ? this.share : undefined
     if (args.planId && (!saved || saved.id !== args.planId || saved.generation !== generation || saved.version !== args.version ||
@@ -100,7 +102,9 @@ export class Repositories {
     const end = Math.min(content.bytes.length,offset+18432)
     return { offset,base64:content.bytes.subarray(offset,end).toString('base64'),nextOffset:end < content.bytes.length ? end : null }
   }
-  plan(tool:TaskTool,args:Args,generation:number,baseline:string):TaskPlan {
+  plan(tool:TaskTool,args:Args,generation:number,baseline:string,index?:number,image?:TaskServices['uploadImage']):TaskPlan {
+    if (tool === 'inkchapter_plan_repository_create' || tool === 'inkchapter_create_repository_file') return this.writes.plan('create',args,generation,baseline,index,image)
+    if (tool === 'inkchapter_plan_repository_update' || tool === 'inkchapter_update_repository_file') return this.writes.plan('update',args,generation,baseline,index,image)
     if (tool.endsWith('_repository_share')) return this.sharePlan(args,generation,baseline)
     const catalog = this.check()
     const scopes = tool === 'inkchapter_list_repositories', reading = tool === 'inkchapter_read_repository_file'
@@ -114,7 +118,7 @@ export class Repositories {
       if (scopes) {
         const items = this.choices.map(c => {
           const p = catalog.resolve(c)
-          return { slot:c.slot,...(c.share && { share:c.share }),repository:p.owner+'/'+p.repository,branch:p.branch || null,directory:p.remoteDirectory,auth:c.cli ? 'cli' : 'stored' }
+          return { slot:c.slot,...(c.share && { share:c.share }),...(c.create && { create:c.create }),...(c.update && { update:c.update }),repository:p.owner+'/'+p.repository,branch:p.branch || null,directory:p.remoteDirectory,auth:c.cli ? 'cli' : 'stored' }
         })
         ctx.verified({ result:'REPOSITORY_SCOPES',details:{ items } })
         return

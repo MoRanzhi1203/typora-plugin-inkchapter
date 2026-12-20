@@ -3,7 +3,7 @@ import { createHash } from 'crypto'
 import { EMPTY_IMAGE_REMOTE_PROFILE } from '../image-management/image-settings'
 import { repositoryAccess } from '../image-management/repository-access'
 import type { ImageCredentialStore } from '../image-management/image-credential-store'
-import type { githubContentsRequest } from '../image-management/github-connection-test'
+import { contentsBody,type githubContentsRequest } from '../image-management/github-connection-test'
 import type { Permission } from './protocol'
 import { client } from './session-fixture'
 import { assetServices } from './assets'
@@ -15,7 +15,9 @@ function setup(permission:Permission='repositoryRead',destination:'private'|'pub
   const profile = { ...EMPTY_IMAGE_REMOTE_PROFILE,owner:'example',repository:'notes',remoteDirectory:'shared',enabled:true,
     credentialReferenceId:'hidden-reference',remoteProfileId:'hidden-profile' }
   const sharing = permission === 'repositoryShare'
-  const state = { published:'',created:'',destPrivate:destination === 'private',destCommit:'7'.repeat(40),lost:false,commit:'1'.repeat(40),private:true,configured:true,cancel:false,corrupt:false }
+  const creating = permission === 'repositoryCreate', updating = permission === 'repositoryUpdate'
+  const writing = creating || updating
+  const state = { mismatch:false,changedBlob:false,executable:false,published:'',created:'',destPrivate:destination === 'private',destCommit:'7'.repeat(40),lost:false,commit:'1'.repeat(40),private:true,configured:true,cancel:false,corrupt:false }
   const root = '2'.repeat(40), folder = '3'.repeat(40), blob = '4'.repeat(40)
   const credentials = { backend:'windows-dpapi',status:async () => ({ configured:state.configured }),
     read:async () => ({ ok:true,secret:'hidden-secret' }) } as unknown as ImageCredentialStore
@@ -26,26 +28,26 @@ function setup(permission:Permission='repositoryRead',destination:'private'|'pub
     const suffix = input.path.slice('/repos/example/notes'.length)
     const ok = (json:unknown) => ({ status:200,json })
     if (!suffix) return ok({ full_name:other ? 'example/other' : 'example/notes',id:other ? 73 : 72,archived:false,
-      permissions:{ push:other },private:other ? state.destPrivate : state.private,
+      permissions:{ push:other || writing },private:other ? state.destPrivate : state.private,
       visibility:(other ? state.destPrivate : state.private) ? 'private' : 'public',default_branch:'topic' })
-    if (input.create) {
-      if (!other || !suffix.startsWith('/contents/shared/share-')) throw Error('outside')
-      state.published = input.create.content
+    if (input.create || input.update) {
+      if (!writing && (!other || !suffix.startsWith('/contents/shared/share-'))) throw Error('outside')
+      state.published = (input.create ?? input.update)!.content
       state.created = suffix.slice('/contents/shared/'.length)
       if (state.lost) throw Error('lost response')
-      return { status:201,json:{ content:{ sha:blob },commit:{ sha:'9'.repeat(40),tree:{ sha:'5'.repeat(40) } } } }
+      return { status:input.update ? 200 : 201,json:{ content:{ sha:blob },commit:{ sha:'9'.repeat(40),tree:{ sha:'5'.repeat(40) } } } }
     }
     if (suffix === '/git/trees/'+'5'.repeat(40)) return ok({ sha:'5'.repeat(40),truncated:false,
       tree:[{ path:'shared',type:'tree',mode:'040000',sha:'6'.repeat(40) }] })
     if (suffix === '/git/trees/'+'6'.repeat(40)) return ok({ sha:'6'.repeat(40),truncated:false,
       tree:[{ path:state.created,type:'blob',mode:'100644',sha:blob,size:Buffer.from(state.published,'base64').length }] })
     if (state.created && suffix === '/contents/shared/'+state.created+'?ref='+'9'.repeat(40)) return ok({ path:'shared/'+state.created,
-      type:'file',encoding:'base64',sha:blob,content:state.published,size:Buffer.from(state.published,'base64').length })
+      type:'file',encoding:'base64',sha:blob,content:state.mismatch ? Buffer.alloc(Buffer.from(state.published,'base64').length).toString('base64') : state.published,size:Buffer.from(state.published,'base64').length })
     if (suffix === '/branches/topic') return ok({ name:'topic',commit:{ sha:other ? state.destCommit : state.commit,commit:{ tree:{ sha:root } } } })
     if (suffix === '/git/trees/'+root) return ok({ sha:root,truncated:false,tree:[{ path:'shared',type:'tree',mode:'040000',sha:folder }] })
     if (suffix === '/git/trees/'+folder) return ok({ sha:folder,truncated:false,tree:[
       { path:'alias.md',mode:'120000',sha:blob,size:4,type:'blob' },
-      ...Array.from({ length:66 },(_,i) => ({ path:i === 0 ? 'sample.png' : i+'.md',mode:'100644',type:'blob',sha:blob,size:i===0 ? image.length : md.length })) ] })
+      ...Array.from({ length:66 },(_,i) => ({ path:i === 0 ? 'sample.png' : i+'.md',mode:state.executable ? '100755' : '100644',type:'blob',sha:state.changedBlob ? 'a'.repeat(40) : blob,size:i===0 ? image.length : md.length })) ] })
     const name = suffix.split('?')[0].slice('/contents/'.length), bytes = name.endsWith('png') ? image : md
     if (suffix === '/contents/'+name+'?ref='+state.commit) return ok({ path:name,type:'file',sha:blob,encoding:'base64',
       content:state.corrupt ? Buffer.alloc(bytes.length).toString('base64') : bytes.toString('base64'),size:bytes.length,download_url:'hidden-signed' })
@@ -54,8 +56,8 @@ function setup(permission:Permission='repositoryRead',destination:'private'|'pub
   const access = repositoryAccess(() => 'private-path',() => ({ enabled:true,initialized:true,remoteProfiles:[profile,
     { ...profile,repository:'other',remoteProfileId:'hidden-other' }] }),() => credentials,request)
   const services = assetServices({ installed:()=>false,convert:()=>undefined,library:()=>undefined,repositories:()=>access })
-  const c = client(sharing ? 'operate' : 'read',{ services },false,false,permission,'fixture/a.md',undefined,undefined,{},[
-    { ...access.choices()[0],cli:false },...(sharing ? [{ ...access.choices()[1],cli:false,share:destination }] : []) ])
+  const c = client(sharing || writing ? 'operate' : 'read',{ services },false,false,permission,'fixture/a.md',undefined,undefined,{},[
+    { ...access.choices()[0],cli:false,...(creating && { create:destination }),...(updating && { update:destination }) },...(sharing ? [{ ...access.choices()[1],cli:false,share:destination }] : []) ])
   const run = async (tool:string,params:Record<string,unknown>={}) => {
     const args = { ...c.ref,clientId:opaque(),...params }
     const first = c.call(tool,args)
@@ -70,6 +72,78 @@ function setup(permission:Permission='repositoryRead',destination:'private'|'pub
   }
   return { c,run,profile,request,state,image,md }
 }
+
+describe('scoped GitHub writes',()=>{
+  it('never upgrades create to update through an extra field or accepts an invalid condition',()=>{
+    const body = { message:'x',content:'YQ==',branch:'topic',sha:'4'.repeat(40) }
+    expect(JSON.parse(contentsBody({ create:body })!)).not.toHaveProperty('sha')
+    expect(JSON.parse(contentsBody({ update:body })!)).toEqual(body)
+    expect(()=>contentsBody({ update:{ ...body,sha:'' } })).toThrow()
+  })
+  it.each(['create','update','picture','public','denied','changed','digest','branch','blob','mode','ime','reclaim','relist','lost','mismatch','disk','expired'])('guards and verifies the selected destination: %s',async event=>{
+    const create = ['create','public','picture','denied'].includes(event)
+    const { c,run,state,request,image } = setup(create ? 'repositoryCreate' : 'repositoryUpdate',event === 'public' ? 'public' : 'private')
+    state.private = event !== 'public'
+    const picture = event === 'picture'
+    if (picture) {
+      c.live.markdown = '![a](data:image/png;base64,'+image.toString('base64')+')'
+      c.live.revision++
+      c.ref.version = c.call('get_active_document').data.version
+    }
+    const item = (await run('list_repository',{ slot:0 })).items[1]
+    const source = picture ? { target:'image',targets:[{ resourceId:c.call('inspect_resources',c.ref).data.items[0].resourceId }] } : { target:'markdown' }
+    const plan = create ? 'plan_repository_create' : 'plan_repository_update'
+    const execute = create ? 'create_repository_file' : 'update_repository_file'
+    const destination = create ? { slot:0,name:picture ? 'new.png' : 'new.md' } : { resourceId:item.resourceId }
+    const writes = () => request.mock.calls.map(([v])=>v).filter(v=>v.create || v.update)
+    if (event === 'denied') {
+      expect((await run('plan_repository_update',{ resourceId:item.resourceId,...source })).code).toBe('PERMISSION_DENIED')
+      for (const name of ['../x.md','.git.md','a/b.md','x.png','1.md','alias.md','x.md\n']) {
+        const failed = await run(plan,{ ...source,slot:0,name })
+        expect(failed.code ?? failed.reason).toMatch(/TARGET_UNSAFE|ACCESS_UNVERIFIED/)
+      }
+      expect(writes()).toHaveLength(0); return
+    }
+    const review = await run(plan,{ ...destination,...source })
+    expect(writes()).toHaveLength(0)
+    expect(review.outputs[0]).toMatchObject({ result:'REPOSITORY_WRITE_PLANNED',details:{ slot:0,file:'shared/'+(create ? destination.name : '1.md') } })
+    const { planId,sha256 } = review.outputs[0]
+    const args = { planId,candidateHash:sha256,ownerEpoch:opaque() }
+    expect((await run(execute,args)).code).toBe('EDIT_OWNERSHIP_REQUIRED')
+    expect(await c.sessions.handoff(c.id)).toBe(true)
+    args.ownerEpoch = c.call('get_edit_state').data.ownerEpoch
+    if (event === 'digest') args.candidateHash = '0'.repeat(64)
+    if (event === 'reclaim') c.sessions.reclaim()
+    if (event === 'changed') state.private = false
+    if (event === 'branch') state.commit = '8'.repeat(40)
+    if (event === 'blob') state.changedBlob = true
+    if (event === 'mode') state.executable = true
+    if (event === 'ime') c.port.inputClear = async () => false
+    if (event === 'relist') await run('list_repository',{ slot:0 })
+    if (event === 'lost') state.lost = true
+    if (event === 'mismatch') state.mismatch = true
+    if (event === 'disk') c.conflict()
+    if (event === 'expired') c.expire()
+    const result = await run(execute,args)
+    if (['create','update','picture','public','lost','mismatch'].includes(event)) {
+      expect(writes()).toHaveLength(1)
+      expect(state.published).toEqual((picture ? image : Buffer.from(c.live.markdown)).toString('base64'))
+      if (create) expect(writes()[0].create).not.toHaveProperty('sha')
+      else expect(writes()[0].update).toMatchObject({ sha:'4'.repeat(40),branch:'topic' })
+      if (event === 'lost' || event === 'mismatch') expect(result).toMatchObject({ status:'UNCERTAIN',reason:'OUTCOME_UNKNOWN' })
+      else {
+        expect(result.outputs[0]).toMatchObject({ result:create ? 'REPOSITORY_CREATED' : 'REPOSITORY_UPDATED',sha256 })
+        expect(result.link).toContain('example/notes/blob/'+'9'.repeat(40)+'/shared/')
+      }
+      expect((await run(execute,args)).code).toBe('STALE_PLAN')
+      expect(writes()).toHaveLength(1)
+    } else {
+      expect(writes()).toHaveLength(0)
+      expect(result.reason ?? result.code).toMatch(/RESOURCE_CHANGED|PERMISSION_DENIED|STALE_PLAN|IME_ACTIVE|EDIT_OWNERSHIP_REQUIRED|ACCESS_UNVERIFIED|SOURCE_DISK_CONFLICT|STALE_SOURCE|APPROVAL_EXPIRED/)
+    }
+    expect(c.write).not.toHaveBeenCalled()
+  })
+})
 
 describe('selected repository share manifests',()=>{
   it.each(['success','public','privateLeak','source','dest','visibility','digest','ime','reclaim','lost','relist'])('binds both ends and reports actual effects: %s',async event=>{

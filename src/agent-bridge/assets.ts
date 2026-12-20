@@ -125,6 +125,11 @@ function conversion(ports: AssetPorts, lease: SourceLease, refs: MarkdownImageRe
 export function assetServices(ports: AssetPorts): TaskServices {
   const formats = (): Format[] => [...availableFormats(ports.installed), ...numberedFormats.filter(f => ports.copies?.numbering(f))]
   return {
+    uploadImage(lease,index) {
+      const ref = references(lease)[index]
+      if (!ref) throw new Refusal('STALE_PLAN')
+      return imageAt(lease,ref)
+    },
     repositories:ports.repositories, policy:ports.policy, storage:ports.storage,
     formats, inspect: inspectReferences, validateImage: validateReference, library:() => ports.library(),
     actions() {
