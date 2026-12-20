@@ -458,6 +458,10 @@ export class Sessions {
       else if (choice !== 'deny') {
         const canSave = choice === 'save', continuous = canSave || choice === 'operate', propose = continuous || choice === 'propose'
         if (continuous && (!this.source.lockEditor || !this.source.inputClear)) throw new Refusal('CAPABILITY_UNAVAILABLE')
+        if (!continuous && (permissions.includes('recoveryExport') || permissions.includes('recoveryDelete'))) throw new Refusal('PERMISSION_DENIED')
+        if ((permissions.includes('recoveryExport') || permissions.includes('recoveryDelete')) && !permissions.includes('recoveryRead')) {
+          permissions = [...permissions,'recoveryRead']
+        }
         if (permissions.includes('recordsClear') && !permissions.includes('recordsRead')) permissions = [...permissions,'recordsRead']
         if (permissions.includes('recordsRead')) p.records = new SessionRecords(p.session,permissions,this.audit,this.history,this.now)
         const configWrite = permissions.includes('configWrite')
@@ -485,11 +489,13 @@ export class Sessions {
         if (permissions.includes('recoveryRead')) {
           const protection = this.source.recovery?.()
           if (!protection) throw new Refusal('CAPABILITY_UNAVAILABLE')
-          p.recovery = new RecoveryReader(p.grant,protection)
+          p.recovery = new RecoveryReader(p.grant,protection,this.now)
         }
         if (continuous) p.authority = new LocalGrant(this.subject(p),manage || configWrite || editFlows ? 'manage' : 'operate','preAuthorized',
           ['document.read','document.inspect','document.write',...(canSave ? ['document.save' as const] : []),
             ...(history ? ['document.history'] as const : []),
+            ...(permissions.includes('recoveryDelete') ? ['recovery.delete'] as const : []),
+            ...(permissions.includes('recoveryExport') ? ['recovery.export'] as const : []),
             ...(images ? ['resource.read','resource.transfer'] as const : []), ...(exports ? ['export.create'] as const : []),
             ...(editFlows ? ['workflow.manage'] as const : []), ...(permissions.includes('workflowRun') ? ['workflow.run'] as const : []),
             ...(configWrite ? ['config.read','config.write'] as const : []),
@@ -671,9 +677,14 @@ export class Sessions {
       if (tool === 'inkchapter_invoke_action' && value.args.capabilityId === 'image.validate')
         return this.checkImage(id,p,requestId,value.args,start)
       if (tool === 'inkchapter_check_connection') return this.checkConnection(id,p,requestId,start)
-      const recovery = tool === 'inkchapter_list_recovery' || tool === 'inkchapter_compare_recovery'
+      const recovery = tool.endsWith('_recovery')
       if (recovery && (!p.recovery || p.inbox?.receipt)) throw new Refusal('PERMISSION_DENIED')
-      const data = recovery ? p.recovery!.call(value.args,tool === 'inkchapter_compare_recovery')
+      if (recovery && value.args.planId && (this.saving || p.saveUnknown || [...this.peers.values()].some(row => row.tasks?.busy || row.reserving))) {
+        throw new Refusal('TASK_BUSY')
+      }
+      const recoveryScope = tool === 'inkchapter_export_recovery' ? 'recovery.export' : tool === 'inkchapter_delete_recovery' ? 'recovery.delete' : undefined
+      const data = recovery ? p.recovery!.call(value.args,tool,() => (!recoveryScope || !!p.authority?.permits(this.subject(p),recoveryScope,this.now())) && this.peers.get(id) === p && this.now() < p.expires &&
+        this.source.recovery?.() === p.recovery?.service && !p.inbox?.receipt)
         : tool.endsWith('_bridge_audit') || tool.endsWith('_assignment_results') ? this.records(p,tool,value.args)
         : tool === 'inkchapter_change_workflow' ? this.configure(p,value.args,true,'workflow')
         : tool.includes('_workflow') ? p.workflows!.call(tool,value.args)

@@ -1,10 +1,12 @@
 import { Buffer } from 'buffer'
 import { lstatSync } from 'fs'
+import * as path from 'path'
+import { identity } from './local-target'
 import type { DocumentProtection } from '../document-utilities/document-protection'
 import { diffPage } from '../document-utilities/document-recovery-view'
-import type { RecoveryEntry, Source } from '../infrastructure/document-recovery-store'
+import { exportRecoveryCopy, type RecoveryEntry, type Source } from '../infrastructure/document-recovery-store'
 import { describe, digest, documentId } from '../infrastructure/document-version-io'
-import type { Args } from './protocol'
+import type { Args, Tool } from './protocol'
 import { fragment, opaque, Refusal, sameDocument, type DocumentGrant } from './document'
 
 const limit = 8 * 1024 * 1024
@@ -18,7 +20,9 @@ export class RecoveryReader {
   private index?: Index
   private physical: string
   private session: number
-  constructor(private grant: DocumentGrant, private protection: DocumentProtection) {
+  private plan?: { id:string; key:string; expiresAt:number }
+  get service() { return this.protection }
+  constructor(private grant: DocumentGrant, private protection: DocumentProtection, private now = Date.now) {
     this.session = protection.session
     const sample = this.sample()
     this.physical = sample.disk.version.physical
@@ -33,7 +37,10 @@ export class RecoveryReader {
         preview.disk.version.document !== documentId(live.key) || preview.disk.bytes.length > limit) return stale()
     return preview
   }
-  call(args: Args, compare: boolean) {
+  call(args: Args, tool: Tool, authorized: () => boolean) {
+    const compare = tool === 'inkchapter_compare_recovery', remove = tool === 'inkchapter_delete_recovery'
+    const effect = remove || tool === 'inkchapter_export_recovery'
+    if (!authorized() || effect && !this.grant.permissions.includes(remove ? 'recoveryDelete' : 'recoveryExport')) throw new Refusal('PERMISSION_DENIED')
     const lease = this.grant.snapshot(args)
     try {
       const { disk,epoch } = this.sample(), service = this.protection, base = service.guard.baseBytes
@@ -44,13 +51,26 @@ export class RecoveryReader {
       const signature = digest(JSON.stringify([epoch,disk.version.sha,service.guard.base?.sha,inventory]))
       const from = args.offset ?? 0
       if (from > rows.length) throw new Refusal('INVALID_REQUEST')
-      if (!compare && !from && !args.recoveryVersion) {
+      if (!effect && !compare && !from && !args.recoveryVersion) {
+        this.plan = undefined
         this.index = { id:opaque(), version:args.version!, signature, handles:new Map() }
       }
       const index = this.index
       if (!index || index.signature !== signature || index.version !== args.version ||
-          (compare || from || args.recoveryVersion) && index.id !== args.recoveryVersion) return stale()
-      const result = compare ? this.compare(index,args,rows,{ local:Buffer.from(lease.markdown),disk:disk.bytes,base }) : {
+          (effect || compare || from || args.recoveryVersion) && index.id !== args.recoveryVersion) return stale()
+      const check = () => {
+        this.grant.snapshot(args)
+        if (!authorized()) throw new Refusal('PERMISSION_DENIED')
+        if (service.revision !== epoch || service.session !== this.session) return stale()
+        const verified = this.sample().disk.version
+        if (verified.physical !== this.physical || verified.sha !== disk.version.sha) return stale()
+      }
+      const current = { local:Buffer.from(lease.markdown),disk:disk.bytes,base }
+      if (effect) {
+        if (remove && (inventory.damaged || inventory.interrupted)) return stale()
+        return this.effect(index,args,rows,current,remove,check)
+      }
+      const result = compare ? this.compare(index,args,rows,current) : {
         status:'LIST', recoveryVersion:index.id, damaged:inventory.damaged, interrupted:inventory.interrupted,
         current:{ local:describe(lease.markdown).size, disk:disk.bytes.length, base:base?.length ?? null },
         items:rows.slice(from,from + 30).map(({ record,resolved,incomplete }) => {
@@ -60,12 +80,59 @@ export class RecoveryReader {
             parts:Object.entries(record.parts).map(([role,part]) => ({ role,size:part.size })) }
         }), nextOffset:from + 30 < rows.length ? from + 30 : null,
       }
-      this.grant.snapshot(args)
-      if (service.revision !== epoch || service.session !== this.session) return stale()
-      const verified = this.sample().disk.version
-      if (verified.physical !== this.physical || verified.sha !== disk.version.sha) return stale()
+      check()
       return result
     } catch (error) { if (error instanceof Refusal) throw error; return stale() }
+  }
+  private effect(index: Index, args: Args, rows: RecoveryEntry[], current: Partial<Record<Source,Buffer>>, remove: boolean, check: () => void) {
+    const entry = args.recoveryId ? rows.find(row => index.handles.get(row.record.id) === args.recoveryId) : undefined
+    if (args.recoveryId && !entry) return stale()
+    const roles: Source[] = remove ? [] : args.role === 'both' ? ['local','disk'] : [args.role as Source]
+    const store = this.protection.store
+    if (remove && (!entry?.resolved || entry.incomplete)) throw new Refusal('PERMISSION_DENIED')
+    if (remove && entry) {
+      for (const part of Object.values(entry.record.parts)) if (part.size > limit) throw new Refusal('LIMIT_EXCEEDED')
+      store.verifyResolved(entry)
+    }
+    const folder = path.dirname(this.grant.current().key), stamp = remove ? '' : identity(folder,true)
+    const selected = roles.map(role => {
+      if (entry && (entry.record.parts[role]?.size ?? 0) > limit) throw new Refusal('LIMIT_EXCEEDED')
+      const bytes = entry ? store.read(entry,role) : current[role]
+      if (!bytes) throw new Refusal('CAPABILITY_UNAVAILABLE')
+      if (bytes.length > limit) throw new Refusal('LIMIT_EXCEEDED')
+      return { role,bytes,sha256:digest(bytes) }
+    })
+    const parts = selected.map(({ role,bytes,sha256 }) => ({ role,bytes:bytes.length,sha256 }))
+    const key = digest(JSON.stringify([index.id,args.recoveryId,remove,args.target,parts,stamp]))
+    if (!args.planId) {
+      check()
+      const expiresAt = this.now() + 30000
+      this.plan = { id:opaque(),key,expiresAt }
+      return { status:'PLANNED',planId:this.plan.id,expiresAt,parts,overwrite:false,
+        ...(remove ? { permanent:true,recoveryId:args.recoveryId,created:entry!.record.created } : { target:args.target }) }
+    }
+    const plan = this.plan
+    if (!plan || plan.id !== args.planId || plan.key !== key || plan.expiresAt <= this.now()) throw new Refusal('STALE_PLAN')
+    this.plan = undefined
+    const outputs: { role:Source; relative:string; sha256:string; bytes:number }[] = []
+    check()
+    this.index = undefined
+    try {
+      if (remove) {
+        store.remove(entry!)
+        const remaining = store.inspect(entry!.record.document)
+        if (remaining.damaged || remaining.interrupted || remaining.entries.some(row => row.record.id === entry!.record.id)) throw Error('unverified')
+        return { status:'REMOVED',recoveryId:args.recoveryId }
+      }
+      for (const { role,bytes,sha256 } of selected) {
+        check()
+        if (identity(folder,true) !== stamp) throw Error('directory changed')
+        const file = exportRecoveryCopy(folder,role,bytes)
+        if (identity(folder,true) !== stamp || path.dirname(file) !== folder) throw Error('directory changed')
+        outputs.push({ role,relative:path.basename(file),sha256,bytes:bytes.length })
+      }
+      return { status:'FILE_VERIFIED',outputs }
+    } catch { return { status:'OUTCOME_UNKNOWN',outputs } }
   }
   private compare(index: Index, args: Args, rows: RecoveryEntry[], current: Partial<Record<Source,Buffer>>) {
     const entry = args.recoveryId && rows.find(row => index.handles.get(row.record.id) === args.recoveryId)

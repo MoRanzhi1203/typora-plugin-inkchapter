@@ -1,11 +1,13 @@
 /** Shared, closed schemas. No host, SDK or platform imports. */
 export const protocol = '1.4'
-export const connectorVersion = '1.38.0'
+export const connectorVersion = '1.39.0'
 export const frameLimit = 65536
 export const idPattern = /^[a-f0-9]{32}$/
 export type Patch = { start: number; end: number; before: string; after: string }
 export const permissions = {
   dispatch: '接收墨章任务',
+  recoveryExport: '预先允许将本稿所选恢复内容导出到文稿同目录（须选连续修改，含历史读取，可能扩大可见范围，不覆盖）',
+  recoveryDelete: '预先允许永久删除本稿指定的已解决恢复记录（须选连续修改，含历史读取，不可撤销）',
   recoveryRead: '查看当前稿件此路径下的历史恢复版本、同步基线和磁盘内容（含已删除的旧正文）',
   recordsRead: '读取本连接的联通记录和已结束任务结果（任务结果另需接收任务）',
   recordsClear: '允许清空本连接的联通记录和已结束任务结果（含读取，不可撤销）',
@@ -44,6 +46,7 @@ export type Transfer = typeof transfers[number]
 export type Args = { docId?: string; version?: string; offset?: number; sectionId?: string; severity?: string
   capabilityId?: string; schemaVersion?: number; generation?: number; input?: Record<string, unknown>
   workerId?: string; assignmentId?: string; outcome?: 'completed' | 'failed' | 'blocked' | 'cancelled'; result?: string
+  role?: string; target?: string
   recoveryId?: string; recoveryVersion?: string; left?: string; right?: string; pageId?: string
   receiptId?: string; recordsVersion?: string
   commandId?: string; ownerEpoch?: string; candidateHash?: string
@@ -172,6 +175,9 @@ export const definitions = {
   inkchapter_clear_bridge_audit: schema({ recordsVersion:id }),
   inkchapter_get_assignment_results: schema({ receiptId:id },[]),
   inkchapter_clear_assignment_results: schema({ recordsVersion:id }),
+  inkchapter_export_recovery: schema({ ...ref,recoveryVersion:id,recoveryId:id,role:{ type:'string',enum:[...recoverySource.enum,'both'] },
+    target:{ type:'string',enum:['document-directory'] },planId:id },[...required,'recoveryVersion','role','target']),
+  inkchapter_delete_recovery: schema({ ...ref,recoveryVersion:id,recoveryId:id,planId:id },[...required,'recoveryVersion','recoveryId']),
   inkchapter_list_recovery: schema({ ...cursor,recoveryVersion:id },required),
   inkchapter_compare_recovery: schema({ ...ref,recoveryVersion:id,recoveryId:id,left:recoverySource,right:recoverySource,pageId:id },
     [...required,'recoveryVersion','left','right']),
@@ -196,7 +202,7 @@ export function controlsView(tool: unknown, args: unknown) {
   return tool === 'inkchapter_invoke_action' && isObject(args) && viewIds.some(id => id === args.capabilityId)
 }
 export function usesResources(permission: Permission) {
-  return permission !== 'recoveryRead' && permission !== 'recordsRead' && permission !== 'recordsClear' && permission !== 'documentHistory' && permission !== 'replaceDocument' && permission !== 'headingOwnership' && permission !== 'captionNames' && permission !== 'workflowExport' && permission !== 'workflowImages' && permission !== 'dispatch' && permission !== 'moduleInspect' && permission !== 'moduleManage' && permission !== 'viewControl' &&
+  return permission !== 'recoveryExport' && permission !== 'recoveryDelete' && permission !== 'recoveryRead' && permission !== 'recordsRead' && permission !== 'recordsClear' && permission !== 'documentHistory' && permission !== 'replaceDocument' && permission !== 'headingOwnership' && permission !== 'captionNames' && permission !== 'workflowExport' && permission !== 'workflowImages' && permission !== 'dispatch' && permission !== 'moduleInspect' && permission !== 'moduleManage' && permission !== 'viewControl' &&
     permission !== 'formatDelete' && permission !== 'configRead' && permission !== 'configWrite' && permission !== 'workflowRun' && permission !== 'workflowManage'
 }
 export type Tool = keyof typeof definitions
@@ -253,6 +259,8 @@ export const routes = {
   inkchapter_clear_bridge_audit: 'bridge.clear',
   inkchapter_get_assignment_results: 'assignment.result',
   inkchapter_clear_assignment_results: 'assignment.clear',
+  inkchapter_export_recovery: 'recovery.export',
+  inkchapter_delete_recovery: 'recovery.delete',
   inkchapter_list_recovery: 'recovery.list',
   inkchapter_compare_recovery: 'recovery.diff',
 } as const satisfies Record<Tool,string>

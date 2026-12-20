@@ -1,4 +1,4 @@
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import * as fs from 'fs'
 import * as path from 'path'
 import { tmpdir } from 'os'
@@ -12,7 +12,7 @@ import { protocol } from './protocol'
 
 const dispose: (() => void)[] = []
 afterEach(() => { while (dispose.length) dispose.pop()!() })
-function fixture(allow = true) {
+function fixture(allow = true, effect?: 'recoveryExport' | 'recoveryDelete') {
   const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(tmpdir(),'ink-recovery-'))), key = path.join(dir,'draft.md')
   dispose.push(() => fs.rmSync(dir,{ recursive:true,force:true }))
   fs.writeFileSync(key,'baseline\r\n')
@@ -25,19 +25,84 @@ function fixture(allow = true) {
   const ctx = { document:documentId(key),name:'draft.md',session:'private',generation:1,revision:1 }
   const id = opaque()
   let seq = 0, reply: any
-  const sessions = new Sessions({ read,recovery:() => protection,checking:() => false,checked:() => null },
-    { send:(_,data) => { reply = data },close() {},update() {} },live.renderer)
+  const sessions = new Sessions({ read,recovery:() => protection,checking:() => false,checked:() => null,
+    inputClear:async () => true,lockEditor:() => { throw Error('unexpected handoff') },
+    writer:{ identity:() => ['one','two'],baseline:() => 'base',commit:() => { throw Error('unexpected write') } } },
+    { send:(_,data) => { reply = data },close() {},update() {}, reserve:(_,__,reply) => reply(true) },live.renderer)
   const send = (body: object) => { sessions.receive(id,{ protocol,requestId:opaque(),...body }); return reply }
   const hello = send({ kind:'hello',label:'client' })
   send({ kind:'pair',seq:++seq,challenge:hello.challenge })
-  sessions.decide(id,'read',allow ? ['recoveryRead'] : [])
+  sessions.decide(id,effect ? 'operate' : 'read',effect ? [effect] : allow ? ['recoveryRead'] : [])
   const token = reply.token
   const call = (name: string,args = {}) => send({ kind:'call',tool:'inkchapter_' + name,args,token,seq:++seq })
   const { id:docId,version } = call('get_active_document').data
-  return { key,live,ctx,store,call,list:(args = {}) => call('list_recovery',{ docId,version,...args }),
+  return { key,live,ctx,store,protection,call,ref:{ docId,version },list:(args = {}) => call('list_recovery',{ docId,version,...args }),
     compare:(recoveryVersion: string, args = {}) => call('compare_recovery',{ docId,version,recoveryVersion,left:'local',right:'disk',...args }) }
 }
 
+it('exports both exact versions once and never saves the document or grants deletion', () => {
+  const f = fixture(true,'recoveryExport'), { recoveryVersion } = f.list().data
+  const input = { ...f.ref,recoveryVersion,role:'both',target:'document-directory' }
+  const preview = f.call('export_recovery',input).data
+  expect(preview.status).toBe('PLANNED')
+  expect(fs.readdirSync(path.dirname(f.key))).toEqual(['draft.md'])
+  const args = { ...input,planId:preview.planId }
+  expect(f.call('export_recovery',{ ...args,role:'disk' }).error.code).toBe('STALE_PLAN')
+  const receipt = f.call('export_recovery',args).data
+  expect(receipt.status).toBe('FILE_VERIFIED')
+  expect(receipt.outputs.map((row: { relative:string }) => fs.readFileSync(path.join(path.dirname(f.key),row.relative),'utf8'))).toEqual(['edited\n','baseline\r\n'])
+  expect(f.call('export_recovery',args).error.code).toBe('RESOURCE_CHANGED')
+  expect(fs.readdirSync(path.dirname(f.key))).toHaveLength(3)
+  expect(fs.readFileSync(f.key,'utf8')).toBe('baseline\r\n')
+  expect(f.call('get_capabilities').data.available).not.toContain('inkchapter_delete_recovery')
+})
+it('retains the first verified copy and does not replay after a mid-export version change', () => {
+  const f = fixture(true,'recoveryExport'), { recoveryVersion } = f.list().data
+  const input = { ...f.ref,recoveryVersion,role:'both',target:'document-directory' }
+  const args = { ...input,planId:f.call('export_recovery',input).data.planId }
+  const preview = f.protection.preview.bind(f.protection)
+  vi.spyOn(f.protection,'preview').mockImplementation(() => {
+    if (fs.readdirSync(path.dirname(f.key)).some(name => name.startsWith('InkChapter-local-'))) f.live.revision++
+    return preview()
+  })
+  const receipt = f.call('export_recovery',args).data
+  expect(receipt.status).toBe('OUTCOME_UNKNOWN')
+  expect(receipt.outputs.map((row: { role:string }) => row.role)).toEqual(['local'])
+  expect(f.call('export_recovery',args).ok).toBe(false)
+  expect(fs.readdirSync(path.dirname(f.key))).toHaveLength(2)
+})
+it('keeps an externally changed or unresolved record, then removes only the verified resolved record', () => {
+  const f = fixture(true,'recoveryDelete'), row = f.store.capture(f.ctx,{ local:'earlier' })
+  const select = () => {
+    const { recoveryVersion,items } = f.list().data
+    return { ...f.ref,recoveryVersion,recoveryId:items.find((item: { parts:{ size:number }[] }) => item.parts[0].size === 7).recoveryId }
+  }
+  expect(f.call('delete_recovery',select()).error.code).toBe('PERMISSION_DENIED')
+  f.store.resolve(row)
+  const old = select(), preview = f.call('delete_recovery',old).data
+  expect(preview.permanent).toBe(true)
+  const sibling = f.store.capture(f.ctx,{ local:'other' })
+  expect(f.call('delete_recovery',{ ...old,planId:preview.planId }).error.code).toBe('RESOURCE_CHANGED')
+  const fresh = select(), planId = f.call('delete_recovery',fresh).data.planId
+  expect(f.call('delete_recovery',{ ...fresh,planId }).data.status).toBe('REMOVED')
+  expect(fs.existsSync(row.directory)).toBe(false)
+  expect(f.store.read(sibling,'local').toString()).toBe('other')
+  expect(f.call('delete_recovery',{ ...fresh,planId }).error.code).toBe('RESOURCE_CHANGED')
+})
+it('will not remove a damaged or altered resolved record', () => {
+  const f = fixture(true,'recoveryDelete'), row = f.store.capture(f.ctx,{ local:'earlier' })
+  f.store.resolve(row)
+  const { recoveryVersion,items } = f.list().data, args = { ...f.ref,recoveryVersion,recoveryId:items[0].recoveryId }
+  const { planId } = f.call('delete_recovery',args).data
+  fs.writeFileSync(path.join(row.directory,row.record.parts.local!.sha),'changed')
+  expect(f.call('delete_recovery',{ ...args,planId }).error.code).toBe('RESOURCE_CHANGED')
+  expect(fs.existsSync(row.directory)).toBe(true)
+})
+it('does not let reading snapshots authorize an export or deletion', () => {
+  const f = fixture(), { recoveryVersion } = f.list().data
+  expect(f.call('export_recovery',{ ...f.ref,recoveryVersion,role:'local',target:'document-directory' }).error.code).toBe('PERMISSION_DENIED')
+  expect(f.call('delete_recovery',{ ...f.ref,recoveryVersion,recoveryId:opaque() }).error.code).toBe('PERMISSION_DENIED')
+})
 it('denies ordinary read grants and exposes no unapproved history', () => {
   const f = fixture(false)
   expect(f.call('get_capabilities').data.available).not.toContain('inkchapter_list_recovery')

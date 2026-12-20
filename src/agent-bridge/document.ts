@@ -91,6 +91,8 @@ export function capabilities(paired: boolean, inspect = false, check = false, pr
     else if (name in collaboration) {
       if (!dispatch) unavailable[name] = 'PERMISSION_DENIED'
     } else if (inboxOnly) unavailable[name] = 'PERMISSION_DENIED'
+    else if (name === 'inkchapter_export_recovery' && !records.includes('recoveryExport') ||
+      name === 'inkchapter_delete_recovery' && !records.includes('recoveryDelete')) unavailable[name] = 'PERMISSION_DENIED'
     else if (name.endsWith('_recovery') && !records.includes('recoveryRead')) unavailable[name] = 'PERMISSION_DENIED'
     else if (name === 'inkchapter_check_connection' && !ping) unavailable[name] = 'CAPABILITY_UNAVAILABLE'
     else if ((name.endsWith('_bridge_audit') || name.endsWith('_assignment_results')) && (!records.includes('recordsRead') ||
