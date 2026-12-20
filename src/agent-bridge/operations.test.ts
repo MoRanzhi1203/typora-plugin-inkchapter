@@ -359,7 +359,7 @@ describe('read-only storage inspection',() => {
 
 describe('select and index local library images',() => {
   const bytes = new Uint8Array(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64'))
-  it.each(['index','read','changed','reclaim','input','other','switch','cancel','publish','missing','paged'])('guards the listing and index publication: %s',async event => {
+  it.each(['index','read','changed','reclaim','input','other','switch','cancel','cancel-local','publish','missing','paged'])('guards the listing and index publication: %s',async event => {
     const base = realpathSync(tmpdir()), root = mkdtempSync(join(base,'ink-gallery-')), images = join(root,'images')
     const index = join(root,'image','image-assets.json'), file = join(images,'样图.png')
     let enabled = true
@@ -413,10 +413,16 @@ describe('select and index local library images',() => {
       }
       const { taskId } = run().data
       if (event === 'cancel') c.call('cancel_task',{ taskId })
+      if (event === 'cancel-local') {
+        const session = c.sessions.list()[0].session
+        expect(c.sessions.activity(c.id)).toMatchObject([{kind:'resource',id:taskId,cancellable:true}])
+        expect(c.sessions.cancelActivity(c.id,opaque(),'resource',taskId)).toBe(false)
+        expect(c.sessions.cancelActivity(c.id,session,'resource',taskId)).toBe(true)
+      }
       const result = await wait(taskId)
       expect(c.write).not.toHaveBeenCalled()
       if (event !== 'index') {
-        expect(result.status).toBe(event === 'cancel' ? 'CANCELLED' : 'FAILED')
+        expect(result.status).toBe(event === 'cancel' || event === 'cancel-local' ? 'CANCELLED' : 'FAILED')
         expect(existsSync(index)).toBe(false); expect(existsSync(index+'.tmp')).toBe(false); return
       }
       expect(result.outputs).toEqual([{ result:'INDEX_VERIFIED',bytes:bytes.length,sha256 }])
@@ -552,6 +558,23 @@ describe('session workflows', () => {
     }
     return { c, ctrl, configuration, actions, save, plan, args, run, result }
   }
+  it('limits local progress to counts and cancels only the displayed session and run', async () => {
+    const { c,args,run,result,save } = await setup()
+    const session = c.sessions.list()[0].session
+    expect(run().data.status).toBe('RUNNING')
+    const activity = c.sessions.activity(c.id)
+    expect(activity).toMatchObject([{kind:'workflow',id:args.planId,total:3,done:0,cancellable:true}])
+    expect(JSON.stringify(activity)).not.toContain(args.clientId)
+    expect(JSON.stringify(activity)).not.toMatch(/scan|paper|ext-terms|First/)
+    expect(c.sessions.cancelActivity(c.id,opaque(),'workflow',args.planId)).toBe(false)
+    expect(c.sessions.cancelActivity(c.id,session,'workflow',opaque())).toBe(false)
+    expect(c.sessions.cancelActivity(c.id,session,'workflow',args.planId)).toBe(true)
+    expect(c.sessions.cancelActivity(c.id,session,'workflow',args.planId)).toBe(false)
+    expect((await result()).status).toBe('CANCELLED')
+    expect(c.sessions.activity(c.id)).toMatchObject([{status:'CANCELLED',cancellable:false}])
+    expect(save).not.toHaveBeenCalled()
+    expect(c.write).not.toHaveBeenCalled()
+  })
   it('binds a shared skill without changing the draft or invalidating a reviewed plan', async () => {
     const {c,save,run,result} = await setup()
     const { skill } = c.call('get_workflow',{ ...c.ref, method:'export',name:'paper' }).data

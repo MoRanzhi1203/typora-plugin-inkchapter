@@ -444,6 +444,20 @@ export class Sessions {
     const inbox = this.peers.get(id)?.inbox
     if (inbox?.receipt?.id === assignmentId) inbox.cancel()
   }
+  // These controls are intentionally absent from the protocol dispatch table.
+  activity(id:string) {
+    const peer = this.peers.get(id)
+    return peer?.grant ? [peer.tasks?.activity(),peer.workflows?.activity()].filter(item => !!item) : []
+  }
+  cancelActivity(id:string,session:string,kind:'resource'|'workflow',job:string) {
+    const peer = this.peers.get(id)
+    if (!peer?.grant || peer.session !== session) return false
+    const cancelled = (kind === 'workflow' ? peer.workflows : peer.tasks)?.cancelLocal(job)
+    if (!cancelled) return false
+    this.record(peer,'local.cancel.' + kind,'OK')
+    this.io.update()
+    return true
+  }
   discardPreview(id: string) { this.previews.delete(id) }
   dispatch(id: string, revision: string) {
     if (this.editing.busy) throw new Refusal('TASK_BUSY')

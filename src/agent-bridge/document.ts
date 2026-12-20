@@ -21,6 +21,7 @@ export interface SourcePort {
   recovery?(): import('../document-utilities/document-protection').DocumentProtection | undefined
   actions?: CapabilityRegistry
   modules?: import('../core/module-manager').ModuleManager
+  moduleHealth?(): ReturnType<import('../core/module-manager').ModuleManager['list']>
   configuration?(): import('../settings/ui-configuration').UiConfiguration
   services?: TaskServices
   inputClear?(): Promise<boolean>

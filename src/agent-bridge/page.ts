@@ -36,6 +36,7 @@ class AgentPage extends SettingTab {
   private selectionScroll = 0
   private category: AgentId = 'codex'
   private composer?: ReturnType<typeof dispatchDialog>
+  private statusWatch?: ReturnType<typeof setInterval>
   private watch?: ReturnType<typeof setInterval>
   private bridge: Bridge
   constructor(private port: SourcePort, private blocked: () => boolean) {
@@ -196,9 +197,10 @@ class AgentPage extends SettingTab {
     } catch { this.port.feedback?.('请先打开已保存且已绑定的文稿。', true) }
   }
   onshow() { this.visible = true; this.refresh() }
-  onhide() { this.visible = false }
+  onhide() { this.visible = false; clearInterval(this.statusWatch) }
   dispose() {
     this.disposed = true
+    clearInterval(this.statusWatch)
     this.bridge.update = () => {}
     clearInterval(this.watch); this.composer?.close()
     this.notice?.remove()
@@ -545,6 +547,7 @@ class AgentPage extends SettingTab {
       dialog.showModal()
     }
     if (!this.visible) return
+    clearInterval(this.statusWatch)
     const el = this.containerEl
     el.classList.add('inkchapter-agent')
     el.replaceChildren()
@@ -556,7 +559,29 @@ class AgentPage extends SettingTab {
     if (info) text(el, 'p', '本机连接程序 ' + info.version + ' · 协议兼容 · 本窗口有效')
     else text(el, 'p', '未安装或版本不兼容。请安装 Node.js、.NET 8 和配套连接程序至 %LOCALAPPDATA%\\InkChapter\\AgentBridge。')
     button(el, running ? '关闭联通' : '开启联通', () => running ? bridge.stop() : bridge.start()).disabled = !info && !running
-    if (!sessions) return
+    const statusViews: (() => void)[] = []
+    const manager = this.port.modules
+    const health = this.port.moduleHealth ?? (manager && (() => manager.list()))
+    if (health) {
+      const details = text(el,'details'), title = text(details,'summary'), body = text(details,'div')
+      let previous = ''
+      statusViews.push(() => {
+        const {items} = health()
+        const stamp = JSON.stringify(items.map(item => [item.id,item.version,item.runtime]))
+        if (stamp === previous) return
+        previous = stamp
+        const problems = items.filter(item => item.runtime === 'failed' || item.runtime === 'blocked').length
+        title.textContent = '本窗口模块 · ' + items.filter(item => item.runtime !== 'uninstalled').length + ' 已装配 · ' + problems + ' 异常'
+        body.replaceChildren()
+        for (const item of items) {
+          const state = { active:'已启动',busy:'任务运行中',enabled:'按需待命',disabled:'已停用',failed:'启动失败',
+            blocked:'依赖未就绪',starting:'启动中',stopping:'停止中',installed:'已安装',uninstalled:'未安装',
+            restart:'等待重启',bundled:'完整包内置' }[item.runtime]
+          text(body,'p',item.name + ' · ' + item.version + ' · ' + state)
+        }
+      })
+    }
+    if (!sessions) { for (const paint of statusViews) paint(); return }
     button(el, '测试本机通道', () => bridge.ping())
     if (bridge.test) text(el, 'span', bridge.test)
     const nav = text(el, 'div', '')
@@ -623,6 +648,24 @@ class AgentPage extends SettingTab {
       const held = sessions.editing.holder === peer.session
       text(row,'small','授权至 ' + new Date(peer.expires).toLocaleTimeString() + ' · ' +
         (held ? '当前交接对象' : peer.held ? '文档占用待释放' : '未持有编辑权'))
+      const progress = text(row,'div')
+      let stamp = ''
+      statusViews.push(() => {
+        const jobs = sessions.activity(peer.id), next = JSON.stringify(jobs)
+        if (stamp === next) return
+        stamp = next
+        progress.replaceChildren()
+        for (const job of jobs) {
+          if (!job) continue
+          const name = job.kind === 'workflow' ? '工作流' : '资源任务'
+          const state = { RUNNING:'正在执行',PLANNED:'已规划',PREPARING:'核对目标',AWAITING_APPROVAL:'等待确认',
+            CANCELLING:'正在取消',CANCELLED:'已取消',COMPLETED:'已完成',SUCCEEDED:'成功',PARTIAL:'部分完成',
+            UNCERTAIN:'结果待核实',FAILED:'失败',EXPIRED:'已过期',REJECTED:'已拒绝' }[job.status]
+          text(progress,'p',name + ' · ' + state + (job.total ? ' · ' + job.done + '/' + job.total : '') +
+            (job.verified ? ' · 已核验 ' + job.verified + ' 项' : '') + (job.reason ? ' · ' + job.reason : ''))
+          if (job.cancellable) button(progress,'取消' + name,() => sessions.cancelActivity(peer.id,peer.session,job.kind,job.id))
+        }
+      })
       if (peer.assignment) {
         text(row,'p',(peer.assignment.delegated ? '客户端委托 · ' : '') + purposes[peer.assignment.purpose] + ' · ' + phases[peer.assignment.status])
         const assignmentId = peer.assignment.id
@@ -631,6 +674,9 @@ class AgentPage extends SettingTab {
       else if (peer.permissions?.includes('dispatch')) text(row,'small','等待专用会话接收任务 ')
       button(row,'撤销授权并断开',() => sessions.revoke(peer.id))
     }
+    const paintStatus = () => { for (const paint of statusViews) paint() }
+    paintStatus()
+    if (statusViews.length) this.statusWatch = setInterval(paintStatus,800)
     if (sessions.history.length) {
       const history = text(el,'section','')
       text(history,'h4','任务结果 · 仅本窗口内存')

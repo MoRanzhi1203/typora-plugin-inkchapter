@@ -38,6 +38,20 @@ export class Workflows {
   private current?: Job
   constructor(private host: Host) {}
   get busy() { return !!this.current?.run.busy }
+  // Local dashboard only; never expose workflow inputs, client keys or artifact paths.
+  activity() {
+    const job = this.current
+    if (!job) return
+    const { status,reason,steps } = job.run.snapshot()
+    const done = steps.filter(step => !['NOT_STARTED','RUNNING'].includes(step.status)).length
+    return { kind:'workflow' as const,id:job.planId,status,reason,done,total:steps.length,
+      verified:job.files.length,cancellable:status === 'RUNNING' }
+  }
+  cancelLocal(planId:string) {
+    if (this.current?.planId !== planId || this.activity()?.cancellable !== true) return false
+    this.current.run.cancel()
+    return true
+  }
   stop() { this.plan = undefined; this.current?.run.cancel() }
   private status(job: Job, offset = 0) {
     const { ref, revision, planId, clientId, run, files } = job

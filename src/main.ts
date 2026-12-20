@@ -4521,7 +4521,7 @@ export default class extends Plugin<InkChapterSettings> {
       'code-caption': captionActions('code',() => this.objectNumberingPersistence,md => this.captionService?.captionFrame(md)),
       formula: [formulaAction(() => this.source.lease().markdown, () => this.captionService?.formulaDocxExportPlans())],
     }, () => addAgentPage(settingsHome, this.source, this.app.commands, {
-      actions: this.actions,
+      actions: this.actions, moduleHealth: () => manager.list(),
       documentLock: () => this.documentUtilities?.host.documentLock(),
       exportLayout: () => this.exportLayout?.available() ? this.exportLayout : undefined,
       paragraph: () => manager.state('paragraph').state === 'ENABLED' ? this.numberingService?.paragraphControl : undefined,

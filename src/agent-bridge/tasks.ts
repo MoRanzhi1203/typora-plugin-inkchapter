@@ -173,6 +173,17 @@ export class ResourceTasks {
     if (j.status === 'RUNNING' || j.status === 'PREPARING') { j.status = 'CANCELLING'; this.changed() }
     else this.fail(j, reason)
   }
+  activity() {
+    const job = this.active ?? [...this.jobs.values()].at(-1)
+    if (!job) return
+    return { kind:'resource' as const,id:job.id,status:job.status,reason:job.reason,done:job.done,total:job.total,
+      verified:job.outputs.length,cancellable:this.active === job && !job.controller.signal.aborted }
+  }
+  cancelLocal(id:string) {
+    if (this.active?.id !== id || this.active.controller.signal.aborted) return false
+    this.cancel(this.active,'CANCELLED')
+    return true
+  }
   hasIntent(client: string) { return this.used.has(client) }
   cancelLinked(id: string, reason: Code) {
     const job = this.active
