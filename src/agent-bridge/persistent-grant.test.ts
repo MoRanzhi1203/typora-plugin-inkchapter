@@ -21,6 +21,20 @@ async function fixture(run:(base:string,file:string)=>Promise<void>) {
   }
 }
 describe('direct client policy',()=>{
+  it.runIf(process.platform==='win32')('reopens reviewed Windows paths from the lowercase editor binding',async()=>fixture(async(base,file)=>{
+    const peer={client:{id:'codex',label:'',version:''},fingerprint:opaque()+opaque()}
+    const reviewed=path.join(base,'Reviewed.md')
+    fs.renameSync(file,reviewed)
+    const lease={key:reviewed,markdown:'# Sample'}
+    const task=new TaskGrant(peer,lease,'folder',
+      {preset:'operate',choice:'save',permissions:['export'],directories:{},selected:[]},untilRevoked,
+      'unattended-test',{document:reviewed,exe:'Typora.exe',data:base,binding:opaque()})
+    const live=signedSession(reviewed,new ClientTrust(base,fake),signer()).live
+    const editor={...live,key:reviewed.toLowerCase().replaceAll('\\','/')}
+    const reopened=TaskGrant.reopen(task.serialize(100),peer,editor,101,()=>[])
+    expect(reopened.root).toBe(base)
+    expect(reopened.accepts(peer,editor,102)).toBe(true)
+  }))
   it.each(['manual','auto-when-safe'] as const)('runs the real numbered export plan under %s ownership',async automation=>fixture(async(base,file)=>{
     const key=signer(),store=new ClientTrust(base,fake),a=signedSession(file,store,key)
     const label='codex-mcp-client',hello={host:opaque(),instance:opaque(),challenge:opaque(),label,version:'0.1'}

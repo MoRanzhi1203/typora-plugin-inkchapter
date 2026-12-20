@@ -15,11 +15,14 @@ type Result = { status:'FILE_VERIFIED'|'OUTCOME_UNKNOWN';planId:string;name:stri
 const limit = 8 * 1024 * 1024
 const unsafe = ():never => { throw new Refusal('TARGET_UNSAFE') }
 export function documentFolder(lease:Pick<SourceLease,'key'|'markdown'>) {
-  // SourceSession uses slash-separated keys even on Windows. Convert separators only;
-  // checkedLocal must still see and reject traversal or non-canonical components.
-  const original = lease.key.replaceAll('/',path.sep), folder = path.dirname(original)
+  // Validate the unmodified components before resolving the editor's lowercase Windows key.
+  // Persistent grants and isolated launch targets use the on-disk spelling.
+  const key = lease.key.replaceAll('/',path.sep)
+  const source = checkedLocal(key)
+  const original = process.platform === 'win32' ? fs.realpathSync.native(key) : key
+  if (path.relative(key,original)) return unsafe()
+  const folder = path.dirname(original)
   if (folder === path.parse(folder).root || folder.split(path.sep).some(s => /^\./.test(s))) return unsafe()
-  const source = checkedLocal(original)
   if (source.size > BigInt(limit) || Buffer.byteLength(lease.markdown) > limit) throw new Refusal('LIMIT_EXCEEDED')
   return { original,folder,parent:identity(folder,true) }
 }
