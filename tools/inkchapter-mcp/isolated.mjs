@@ -24,10 +24,17 @@ export function isolatedTarget(base,document,exe) {
   ensure(!fs.existsSync(path.join(config,'no-global-plugins')) && path.basename(exe)==='Typora.exe')
   const folder=path.join(config,'plugins','ranzhi.inkchapter'),receipt=readVerified(path.join(folder,'installation.json'),1<<20)
   const stat=fs.lstatSync(config,{bigint:true}),key=sha(String(stat.dev)+':'+stat.ino)
-  const verified=read(path.join(base,'.inkchapter-installer',key+'.verified')),index=JSON.parse(receipt.toString('utf8'))
+  // Trust is under LOCALAPPDATA/InkChapter, but the journal belongs to the installer account.
+  ensure(path.basename(base)==='InkChapter' && path.dirname(base)===process.env.LOCALAPPDATA)
+  const journal=path.join(path.dirname(base),'.inkchapter-installer')
+  ensure(!fs.existsSync(path.join(journal,key+'.pending')) && !fs.existsSync(path.join(config,'.inkchapter-install.lock')))
+  const verified=read(path.join(journal,key+'.verified')),index=JSON.parse(receipt.toString('utf8'))
   ensure(verified.schema===1 && verified.key===key && verified.config===sha(config) && verified.next===sha(receipt))
   ensure(index.id==='ranzhi.inkchapter' && index.modules.some(m=>m.id==='agent-bridge') &&
-    sha(readVerified(path.join(folder,'main.js'),32<<20))===index.resources['main.js'])
+    read(path.join(config,'plugins.json'))[index.id]===true && Object.hasOwn(index.resources,'main.js'))
+  for (const [name,digest] of Object.entries(index.resources)) {
+    ensure(/^[a-zA-Z0-9_.-]+$/.test(name) && sha(readVerified(path.join(folder,name),32<<20,folder))===digest)
+  }
   const loader=path.join(data,'plugins','loader.js')
   const file=checkedLocal(document)
   const binding=sha(JSON.stringify([identity(vault,true),identity(config,true),identity(data,true),[file.dev,file.ino,file.birthtimeNs].join(':'),
