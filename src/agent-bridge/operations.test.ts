@@ -1,9 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
-import { linkSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, linkSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'fs'
 import { join, dirname } from 'path'
 import { tmpdir } from 'os'
 import { createHash } from 'crypto'
 import { editor } from 'typora'
+import { LocalLibrary } from '../image-management/local-library'
+import { IMAGE_LIBRARY_MARKER } from '../image-management/image-library-inspection'
 import { assetServices } from './assets'
 import { convertImageReferences } from '../image-management/image-inline'
 import { UiConfiguration } from '../settings/ui-configuration'
@@ -298,6 +300,77 @@ describe('window transfer facts and current document path',() => {
     expect(JSON.stringify(row)).not.toContain('private')
     f.detach()
     expect(f.run('file.transfer-status').data.result).toMatchObject({ adapter:false,attached:false,dropped:0 })
+  })
+})
+
+describe('select and index local library images',() => {
+  const bytes = new Uint8Array(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64'))
+  it.each(['index','read','changed','reclaim','input','other','switch','cancel','publish','missing','paged'])('guards the listing and index publication: %s',async event => {
+    const base = realpathSync(tmpdir()), root = mkdtempSync(join(base,'ink-gallery-')), images = join(root,'images')
+    const index = join(root,'image','image-assets.json'), file = join(images,'样图.png')
+    let enabled = true
+    try {
+      mkdirSync(images); writeFileSync(file,bytes)
+      if (event !== 'missing') writeFileSync(join(root,IMAGE_LIBRARY_MARKER),JSON.stringify({ schemaVersion:1,createdBy:'inkchapter' }))
+      if (event === 'paged') for (let i = 0;i < 67;i++) writeFileSync(join(images,'图'+i+'.png'),bytes)
+      const library = new LocalLibrary(root,index)
+      const services = assetServices({ installed:() => false,convert:() => undefined,library:() => enabled ? {
+        root,index,list:signal => library.list(signal),open:async () => library,
+      } : undefined })
+      const c = client(event === 'read' ? 'read' : 'operate',{ services },false,false,event === 'read' ? 'libraryRead' : 'libraryIndex')
+      const other = client('operate',{ services },false,false,'libraryIndex')
+      const old = client('operate',{ services },false,false,'gallery')
+      expect(old.call('list_library',{ ...old.ref,clientId:opaque() }).error.code).toBe('PERMISSION_DENIED')
+      const wait = async (taskId:string) => {
+        const status = () => c.call('get_task_status',{ taskId }).data
+        await vi.waitFor(() => expect(['RUNNING','CANCELLING']).not.toContain(status().status),{ interval:5,timeout:3000 })
+        return status()
+      }
+      const list = async () => wait(c.call('list_library',{ ...c.ref,clientId:opaque() }).data.taskId)
+      const first = await list()
+      if (event === 'missing') { expect(first.status).toBe('FAILED'); return }
+      expect(JSON.stringify(first)).not.toContain(root)
+      if (event === 'paged') {
+        const page = c.call('get_task_status',{ taskId:first.taskId,offset:first.nextOffset }).data
+        expect(first.items.length).toBe(64); expect(page.items.length).toBe(4)
+        expect(new Set([...first.items,...page.items].map(row => row.resourceId)).size).toBe(68); return
+      }
+      const { resourceId } = first.items[0]
+      expect(first.items).toEqual([{ resourceId,name:'样图.png',kind:'image',state:'unindexed',bytes:bytes.length }])
+      expect(other.call('verify_library',{ ...other.ref,clientId:opaque(),resourceId }).error.code).toBe('STALE_PLAN')
+      const verify = async () => wait(c.call('verify_library',{ ...c.ref,clientId:opaque(),resourceId }).data.taskId)
+      const checked = await verify(), { planId,sha256 } = checked.outputs[0]
+      expect(checked.outputs[0]).toMatchObject({ result:'NOT_INDEXED',sha256:createHash('sha256').update(bytes).digest('hex') })
+      expect(existsSync(index)).toBe(false)
+      const req = { ...c.ref,resourceId,planId,clientId:opaque(),ownerEpoch:opaque() }
+      const run = () => c.call('index_library',req)
+      expect(run().error.code).toBe(event === 'read' ? 'PERMISSION_DENIED' : 'EDIT_OWNERSHIP_REQUIRED')
+      if (event === 'read') return
+      expect(await c.sessions.handoff(c.id)).toBe(true)
+      req.ownerEpoch = c.call('get_edit_state').data.ownerEpoch
+      if (event === 'other') { await list(); expect(run().error.code).toBe('STALE_PLAN'); return }
+      if (event === 'switch') { enabled = false; expect(run().error.code).toBe('PERMISSION_DENIED'); return }
+      if (event === 'changed') writeFileSync(file,new Uint8Array([...bytes,0]))
+      if (event === 'reclaim') { c.sessions.reclaim(); expect(run().error.code).toBe('EDIT_OWNERSHIP_REQUIRED'); return }
+      if (event === 'input') c.port.inputClear = async () => false
+      if (event === 'publish') {
+        const verify = library.verifyItem.bind(library)
+        vi.spyOn(library,'verifyItem').mockImplementation((item,add,current,gate) => verify(item,add,current,() => { c.sessions.reclaim(); gate!() }))
+      }
+      const { taskId } = run().data
+      if (event === 'cancel') c.call('cancel_task',{ taskId })
+      const result = await wait(taskId)
+      expect(c.write).not.toHaveBeenCalled()
+      if (event !== 'index') {
+        expect(result.status).toBe(event === 'cancel' ? 'CANCELLED' : 'FAILED')
+        expect(existsSync(index)).toBe(false); expect(existsSync(index+'.tmp')).toBe(false); return
+      }
+      expect(result.outputs).toEqual([{ result:'INDEX_VERIFIED',bytes:bytes.length,sha256 }])
+      expect(JSON.parse(readFileSync(index,'utf8')).assets[0].locations[0]).toMatchObject({ locator:file,type:'library' })
+      expect(run().data).toEqual(result)
+      expect((await verify()).outputs[0].result).toBe('INDEX_VERIFIED')
+      expect((await list()).items[0].state).toBe('indexed'); expect(readFileSync(file)).toEqual(Buffer.from(bytes))
+    } finally { if (dirname(root) === base && realpathSync(root) === root) rmSync(root,{ recursive:true }) }
   })
 })
 

@@ -19,7 +19,7 @@ export interface AssetPorts {
   copies?: NumberingPorts
   installed(format: NativeFormat): boolean
   convert(): typeof convertImageReferences | undefined
-  library(): { root: string; index: string; list: LocalLibrary['list'] } | undefined
+  library(): { root: string; index: string; list: LocalLibrary['list']; open():Promise<LocalLibrary> } | undefined
   remote?(): RemoteServices | undefined
 }
 function references(lease: SourceLease) {
@@ -122,7 +122,7 @@ function conversion(ports: AssetPorts, lease: SourceLease, refs: MarkdownImageRe
 export function assetServices(ports: AssetPorts): TaskServices {
   const formats = (): Format[] => [...availableFormats(ports.installed), ...numberedFormats.filter(f => ports.copies?.numbering(f))]
   return {
-    formats, inspect: inspectReferences, validateImage: validateReference,
+    formats, inspect: inspectReferences, validateImage: validateReference, library:() => ports.library(),
     actions() {
       const result = ports.convert() ? Object.keys(titles) as Transfer[] : []
       const remote = ports.remote?.()

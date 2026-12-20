@@ -1,6 +1,6 @@
 /** Shared, closed schemas. No host, SDK or platform imports. */
 export const protocol = '1.4'
-export const connectorVersion = '1.52.0'
+export const connectorVersion = '1.53.0'
 export const frameLimit = 65536
 export const idPattern = /^[a-f0-9]{32}$/
 export type Patch = { start: number; end: number; before: string; after: string }
@@ -35,6 +35,8 @@ export const permissions = {
   recordsRead: '读取本连接的联通记录和已结束任务结果（任务结果另需接收任务）',
   recordsClear: '允许清空本连接的联通记录和已结束任务结果（含读取，不可撤销）',
   workflowExport: '工作流连续导出到本稿目录（编号副本同目录，排版文件另建子目录，排版可能加载图片，不覆盖）',
+  libraryRead: '查看已配置本地图库的文件名、大小、收录状态并校验内容摘要',
+  libraryIndex: '将已校验的本地图片收录到索引（含查看文件名，需连续修改，保留原文件）',
   imageConvert: '连续转换选中的本稿图片（含读取引用、内嵌、相对路径、同目录提取和迁移；绝对路径另需文件路径授权）',
   workflowImages: '工作流连续转换本稿目录内图片（内嵌、相对路径、提取至本稿目录，不覆盖）',
   workflowRun: '查看和运行本库工作流（各步骤仍需对应授权）',
@@ -71,7 +73,7 @@ export type Args = { docId?: string; version?: string; offset?: number; sectionI
   capabilityId?: string; schemaVersion?: number; generation?: number; input?: Record<string, unknown>
   index?: number; targetId?: string; dispatchId?: string; purpose?: typeof dispatchPurposes[number]; note?: string
   workerId?: string; assignmentId?: string; outcome?: 'completed' | 'failed' | 'blocked' | 'cancelled'; result?: string
-  role?: string; target?: string; conflict?: 'reject'; unsaved?: 'reject'
+  resourceId?:string; role?: string; target?: string; conflict?: 'reject'; unsaved?: 'reject'
   recoveryId?: string; recoveryVersion?: string; left?: string; right?: string; pageId?: string
   receiptId?: string; recordsVersion?: string
   commandId?: string; ownerEpoch?: string; candidateHash?: string
@@ -128,6 +130,9 @@ export const tasks = {
     target:{ type:'string',enum:['document-directory'] },conflict:{ type:'string',enum:['reject'] },
     targets:{ type:'array',minItems:1,maxItems:24,items:schema({ resourceId:id }) } }),
   inkchapter_execute_image_conversion: schema({ taskId:id,ownerEpoch:id }),
+  inkchapter_list_library: schema(action),
+  inkchapter_verify_library: schema({ ...action,resourceId:id }),
+  inkchapter_index_library: schema({ ...action,resourceId:id,planId:id,ownerEpoch:id }),
   inkchapter_create_share_manifest: schema(action),
   inkchapter_get_task_status: schema({ taskId: id, offset }, ['taskId']),
   inkchapter_cancel_task: job,
@@ -141,10 +146,13 @@ export function permitted(permissions: readonly Permission[], service: { formats
   const gallery = has('gallery') ? service.gallery() : []
   const conversions = has('imageConvert') ? service.actions().filter(a => a !== 'download' && a !== 'upload' &&
     (a !== 'absolute' || has('filePath'))) : undefined
-  return { formats, actions, gallery, ...(conversions && { conversions }), inspect: has('resources') || has('imageConvert'), share: has('share') && has('gallery') && has('remoteWrite') && service.share() }
+  const local = has('libraryRead') && service.gallery().includes('library')
+  return { formats, actions, gallery, ...(local && { libraryRead:true,libraryIndex:has('libraryIndex') }), ...(conversions && { conversions }), inspect: has('resources') || has('imageConvert'), share: has('share') && has('gallery') && has('remoteWrite') && service.share() }
 }
 export function supports(tool: TaskTool, access: ReturnType<typeof permitted>) {
   switch (tool) {
+    case 'inkchapter_list_library': case 'inkchapter_verify_library': return !!access.libraryRead
+    case 'inkchapter_index_library': return !!access.libraryIndex
     case 'inkchapter_plan_image_conversion': case 'inkchapter_execute_image_conversion': return !!access.conversions?.length
     case 'inkchapter_inspect_resources': return access.inspect
     case 'inkchapter_export_document': return !!access.formats.length
@@ -314,6 +322,9 @@ export const routes = {
   inkchapter_apply_resource_transfer: 'resource.apply',
   inkchapter_plan_image_conversion:'image.convert',
   inkchapter_execute_image_conversion:'image.execute',
+  inkchapter_list_library:'gallery.local',
+  inkchapter_verify_library:'gallery.verify',
+  inkchapter_index_library:'gallery.index',
   inkchapter_create_share_manifest: 'share.create',
   inkchapter_get_task_status: 'task.status',
   inkchapter_cancel_task: 'task.cancel',

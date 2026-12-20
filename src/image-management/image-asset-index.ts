@@ -182,6 +182,8 @@ export async function sha256File(filePath: string): Promise<FileDigest> {
 }
 
 export interface UpsertLocalFileInput {
+  /** Final synchronous authorization after staging and contention checks. */
+  beforePublish?: () => void
   expectedSha256?: string
   filePath: string
   filename?: string
@@ -548,7 +550,7 @@ export class ImageAssetIndex {
           existing.locations.push(location)
         }
         existing.updatedAt = now
-        await this.commitAsset(existing)
+        await this.commitAsset(existing,input.beforePublish)
         return { asset: cloneAsset(existing), created: false }
       }
 
@@ -583,7 +585,7 @@ export class ImageAssetIndex {
         localPath: null,
         remoteLocations: [],
       }
-      await this.commitAsset(record)
+      await this.commitAsset(record,input.beforePublish)
       return { asset: cloneAsset(record), created: true }
     })
   }
@@ -739,13 +741,13 @@ export class ImageAssetIndex {
   }
 
   // Readers must never observe a location rejected by the on-disk index.
-  private async commitAsset(asset: ImageAssetRecord): Promise<void> {
+  private async commitAsset(asset: ImageAssetRecord, beforePublish?:()=>void): Promise<void> {
     const next = new Map(this.assets).set(asset.assetId, asset)
-    await this.persist(next)
+    await this.persist(next,beforePublish)
     this.assets.set(asset.assetId, asset)
   }
 
-  private async persist(records = this.assets): Promise<void> {
+  private async persist(records = this.assets,beforePublish?:()=>void): Promise<void> {
     const payload = {
       schemaVersion: IMAGE_INDEX_SCHEMA_VERSION,
       assets: Array.from(records.values()).map<PersistedAssetV2>(asset => ({
@@ -783,6 +785,7 @@ export class ImageAssetIndex {
         const current = await this.readIndexText()
         if (current === null && this.revision !== null) throw Error('index removed externally')
         if (current !== null && indexRevision(current) !== this.revision) throw new IndexBusy()
+        beforePublish?.()
         if (current === null) {
           await fs.link(temporary, this.indexPath)
         } else {

@@ -4529,7 +4529,10 @@ export default class extends Plugin<InkChapterSettings> {
         library: () => {
           const cfg = this.imageSettingsForEditor().globalLibrary
           return cfg.mode !== 'off' && cfg.root && this.imageAssetService
-            ? { root: cfg.root, index: this.imageAssetService.getIndexPath(), async list(signal) {
+            ? { root: cfg.root, index: this.imageAssetService.getIndexPath(), async open() {
+              const { LocalLibrary } = await import('./image-management/local-library')
+              return new LocalLibrary(this.root,this.index)
+            }, async list(signal) {
               const { LocalLibrary } = await import('./image-management/local-library')
               return new LocalLibrary(this.root, this.index).list(signal)
             } } : undefined

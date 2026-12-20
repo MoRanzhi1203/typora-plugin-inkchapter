@@ -464,6 +464,7 @@
       "src/agent-bridge/outbox.ts",
       "src/agent-bridge/dispatch-dialog.ts",
       "src/agent-bridge/assets.ts",
+      "src/agent-bridge/gallery.ts",
       "src/agent-bridge/input-guard.ts",
       "src/agent-bridge/tasks.ts",
       "src/agent-bridge/export.ts",

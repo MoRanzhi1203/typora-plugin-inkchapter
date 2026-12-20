@@ -72,15 +72,30 @@ export class LocalLibrary {
   }
 
   /** Explicit indexing only. Never rename, remove, or rewrite an image or a Markdown reference. */
-  async check(item: LibraryFile, add: boolean, current: () => boolean) {
+  async check(item: LibraryFile, add: boolean, current: () => boolean, beforePublish?:()=>void) {
+    const result = await this.verifyItem(item,add,current,beforePublish)
+    return result === 'indexed' ? '已收录' : result === 'known' ? '校验通过' : '尚未收录'
+  }
+
+  async verifyItem(item:LibraryFile,add:boolean,current:()=>boolean,beforePublish?:()=>void) {
     const file = await this.resolve(item)
     const digest = await sha256File(file)
     await this.index.load()
     const known = this.index.findByLocalPath(file)
     if (known && known.sha256 !== digest.sha256) throw Error('文件内容与历史索引不一致，保留原记录。')
     if (await this.resolve(item) !== file || !current()) throw Error('图库已切换。')
-    if (!add) return known ? '校验通过' : '尚未收录'
-    await this.index.upsertLocalFile({ filePath: file, expectedSha256: digest.sha256, locationType: 'library', relativePath: item.name })
-    return '已收录'
+    if (!add) return known ? 'known' : 'unknown'
+    await this.index.upsertLocalFile({ filePath: file, expectedSha256: digest.sha256, locationType: 'library', relativePath: item.name,
+      beforePublish:() => {
+        if (!current()) throw Error('图库已切换。')
+        const latest = this.index.findByLocalPath(file)
+        if (latest && latest.sha256 !== digest.sha256) throw Error('索引已变化。')
+        beforePublish?.()
+      } })
+    await this.index.load()
+    const saved = this.index.findBySha256(digest.sha256)
+    if (!saved?.locations.some(loc => loc.type === 'library' && loc.locator === file) || await this.resolve(item) !== file)
+      throw Error('索引回读失败。')
+    return 'indexed'
   }
 }

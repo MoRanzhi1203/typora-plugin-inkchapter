@@ -144,7 +144,11 @@ export const activate: PackageFeature = (host, scope) => {
     const { root, mode } = cfg.globalLibrary
     if (scope.signal.aborted || !root || mode === 'off') return
     const index = resolveImageDataPaths(host.app.config.dataDir, { settings: cfg }).assetIndexFile
-    return { root, index, async list(signal: AbortSignal) {
+    return { root, index, async open() {
+      const { LocalLibrary } = await import('../image-management/local-library')
+      if (scope.signal.aborted || host.settings.get('image')?.globalLibrary?.root !== root) throw Error('LIBRARY_CHANGED')
+      return new LocalLibrary(root,index)
+    }, async list(signal: AbortSignal) {
       const { LocalLibrary } = await import('../image-management/local-library')
       if (scope.signal.aborted || signal.aborted || host.settings.get('image')?.globalLibrary?.root !== root) throw Error('LIBRARY_CHANGED')
       return new LocalLibrary(root, index).list(signal)

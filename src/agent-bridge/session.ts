@@ -569,6 +569,10 @@ export class Sessions {
         if (configWrite && !continuous) throw new Refusal('PERMISSION_DENIED')
         if (configWrite && !permissions.includes('configRead')) permissions = [...permissions,'configRead']
         const editFlows = permissions.includes('workflowManage')
+        const libraryIndex = permissions.includes('libraryIndex')
+        if (libraryIndex && !continuous) throw new Refusal('PERMISSION_DENIED')
+        if (libraryIndex && !permissions.includes('libraryRead')) permissions = [...permissions,'libraryRead']
+        if (permissions.includes('libraryRead') && !this.source.services?.library?.()) throw new Refusal('CAPABILITY_UNAVAILABLE')
         const directImages = permissions.includes('imageConvert')
         if (directImages && !continuous) throw new Refusal('PERMISSION_DENIED')
         if (directImages && !this.source.services?.actions().includes('embed')) throw new Refusal('CAPABILITY_UNAVAILABLE')
@@ -619,7 +623,7 @@ export class Sessions {
           if (!protection) throw new Refusal('CAPABILITY_UNAVAILABLE')
           p.recovery = new RecoveryReader(p.grant,protection,this.now)
         }
-        if (continuous) p.authority = new LocalGrant(this.subject(p),manage || configWrite || editFlows || hostEffects || typeWrite || printWrite ? 'manage' : 'operate','preAuthorized',
+        if (continuous) p.authority = new LocalGrant(this.subject(p),manage || libraryIndex || configWrite || editFlows || hostEffects || typeWrite || printWrite ? 'manage' : 'operate','preAuthorized',
           ['document.read','document.inspect','document.write',...(canSave ? ['document.save' as const] : []),
             ...(p.open ? ['document.open'] as const : []),
             ...(create ? ['document.create'] as const : []), ...(saveAs ? ['document.save-as'] as const : []),
@@ -633,6 +637,7 @@ export class Sessions {
             ...(permissions.includes('recoveryResolve') ? ['recovery.resolve'] as const : []),
             ...(permissions.includes('recoveryDelete') ? ['recovery.delete'] as const : []),
             ...(permissions.includes('recoveryExport') ? ['recovery.export'] as const : []),
+            ...(libraryIndex ? ['gallery.index'] as const : []),
             ...(images || directImages ? ['resource.read','resource.transfer'] as const : []), ...(exports ? ['export.create'] as const : []),
             ...(editFlows ? ['workflow.manage'] as const : []), ...(permissions.includes('workflowRun') ? ['workflow.run'] as const : []),
             ...(configWrite ? ['config.read','config.write'] as const : []),
@@ -651,8 +656,8 @@ export class Sessions {
           if (key) p.inbox?.settled(key,action,result)
         }
         const conversion:ConversionControl = {
-          check:(epoch,generation) => {
-            if (this.peers.get(id) !== p || p.inbox?.receipt || p.expires <= this.now() || !p.authority?.permits(this.subject(p),'resource.transfer',this.now()))
+          check:(epoch,generation,scope = 'resource.transfer') => {
+            if (this.peers.get(id) !== p || p.inbox?.receipt || p.expires <= this.now() || !p.authority?.permits(this.subject(p),scope,this.now()))
               throw new Refusal('PERMISSION_DENIED')
             if (this.saving || p.saveUnknown || p.reserving || p.operations?.reviewing || p.workflows?.busy || p.hostBusy ||
               p.print?.busy || p.typography?.busy || p.indent?.busy) throw new Refusal('TASK_BUSY')
@@ -693,7 +698,7 @@ export class Sessions {
         }
         if (permissions.some(usesResources) && this.source.services) p.tasks = new ResourceTasks(this.source, p.grant, this.now,
           () => this.io.update(), () => this.peers.get(id) === p && p.expires > this.now(),
-          record,directImages ? conversion : undefined)
+          record,directImages || libraryIndex ? conversion : undefined)
         if (p.grant.propose) p.operations = new Operations(this.source, p.grant, this.now,
           record, () => this.io.update())
         if (permissions.includes('workflowRun') && p.configuration) p.workflows = new Workflows({
@@ -1037,6 +1042,7 @@ export class Sessions {
         throw new Refusal('DOCUMENT_LOCKED')
       }
       const structure = structural(tool, value.args)
+      if (tool.endsWith('_library') && p.inbox?.receipt) throw new Refusal('PERMISSION_DENIED')
       if (tool.endsWith('_image_conversion') && (!p.grant?.permissions.includes('imageConvert') || p.inbox?.receipt)) throw new Refusal('PERMISSION_DENIED')
       if ((structure || tool === 'inkchapter_propose_replacement') && p.inbox?.receipt) throw new Refusal('PERMISSION_DENIED')
       const service = structure ? 'operations' : route(tool).service
@@ -1047,7 +1053,7 @@ export class Sessions {
         !!value.args.clientId && !!p.tasks?.hasIntent(value.args.clientId))
       if (tool === 'inkchapter_get_edit_state' && !p.grant?.propose) throw new Refusal('PERMISSION_DENIED')
       if (this.editing.busy && (tool === 'inkchapter_request_apply' || service === 'tasks' && !value.args.taskId &&
-          tool !== 'inkchapter_inspect_resources' && tool !== 'inkchapter_plan_image_conversion')) throw new Refusal('TASK_BUSY')
+          tool !== 'inkchapter_inspect_resources' && !tool.endsWith('_library') && tool !== 'inkchapter_plan_image_conversion')) throw new Refusal('TASK_BUSY')
       if (tool === 'inkchapter_get_edit_state' && this.editing.holder === p.session) this.editing.check(this.target(p))
       if (p.workflows?.busy && !['inkchapter_get_workflow_status','inkchapter_cancel_workflow','inkchapter_run_workflow',
         'inkchapter_get_edit_state','inkchapter_get_capabilities'].includes(tool)) throw new Refusal('TASK_BUSY')
