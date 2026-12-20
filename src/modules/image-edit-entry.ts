@@ -1,3 +1,4 @@
+import { imagePlacementCandidate } from '../image-management/image-placement-candidate'
 import { imageListActions } from './image-list-actions'
 import { imageEditAction } from './image-actions'
 import { convertImageReferences } from '../image-management/image-inline'
@@ -49,5 +50,6 @@ export const activate: PackageFeature = ({ app }, scope) => {
   scope.own(() => monitor.disconnect())
   for (const action of imageListActions()) scope.expose(action)
   scope.expose(imageEditAction('image.style'))
+  scope.provide('image.placement', imagePlacementCandidate)
   scope.provide('image.convert', convertImageReferences)
 }

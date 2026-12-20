@@ -1,4 +1,5 @@
 import type { ImageValidation } from '../core/capability-registry'
+import { ImagePlacement,placementTool } from './image-placement'
 import { ImageSources,sourceTool } from './image-sources'
 import { repositoryTool } from './repositories'
 import type { Repositories } from './repositories'
@@ -35,6 +36,7 @@ export interface TaskServices {
   renderedImage?(lease:SourceLease,index:number):Promise<{ bytes:Buffer;format:string;hash:string }>
   imageInfo?(lease:SourceLease,index:number):Record<string,unknown>
   uploadImage?(lease:SourceLease,index:number):{ bytes:Buffer;format:string;hash:string }
+  placement?:AssetPorts['placement']
   repositories?:AssetPorts['repositories']
   policy?:AssetPorts['policy']
   storage?:AssetPorts['storage']
@@ -55,6 +57,7 @@ interface Job {
   source?:{ generation:number; copy:boolean }
   storage?:{ generation:number }
   library?: { generation:number;epoch?:string }
+  placement?: { generation:number;epoch?:string;version?:string }
   conversion?: { generation:number;epoch?:string;version?:string }
   id: string; client: string; request: string; ref: Args; status: Phase; reason?: Code; revision: string
   controller: AbortController; expires: number; plan?: TaskPlan; baseline: string; done: number; total: number
@@ -71,6 +74,7 @@ export class ResourceTasks {
   private jobs = new Map<string, Job>()
   private used = new Set<string>()
   private active?: Job
+  private placement?:ImagePlacement
   private sources?:ImageSources
   private policy?:PolicyTasks
   private library?:Gallery
@@ -82,10 +86,11 @@ export class ResourceTasks {
   get busy() { return !!this.active && !(this.active.conversion && this.active.status === 'PLANNED') }
   reclaim() {
     const job = this.active
+    this.placement?.release()
     this.repositories?.release()
     this.policy?.release()
     this.library?.release()
-    if (job && (job.conversion || job.library?.epoch || job.policy || job.repository?.scope) && !job.committed) this.cancel(job,'EDIT_OWNERSHIP_REQUIRED')
+    if (job && (job.conversion || job.placement || job.library?.epoch || job.policy || job.repository?.scope) && !job.committed) this.cancel(job,'EDIT_OWNERSHIP_REQUIRED')
   }
   private get access() { return permitted(this.grant.permissions, this.port.services!) }
   private receipt(j: Job, offset?: number) {
@@ -95,6 +100,7 @@ export class ResourceTasks {
     }
     if (j.repository && j.status === 'SUCCEEDED') this.checkRepository(j.repository.generation)
     return { ...(j.chunk && j.status === 'SUCCEEDED' && j.chunk(offset)),taskId: j.id, status: j.status, reason: j.reason, done: j.done, total: j.total, expiresAt: j.expires,
+      ...(j.placement && { sourceVersion:j.ref.version,version:j.placement.version }),
       ...(j.conversion && { action:j.ref.action,target:j.ref.target,conflict:j.ref.conflict,selected:j.ref.targets?.length,
         sourceVersion:j.ref.version,version:j.conversion.version }),
       outputs: j.outputs.slice(), ...(j.items && page(j.items, offset)), link: j.link, saveRequested: false }
@@ -126,7 +132,7 @@ export class ResourceTasks {
     this.cancel(job, reason)
     return job.effect || job.committed || job.outputs.length > 0 || job.status === 'CANCELLING'
   }
-  dispose() { this.sources?.dispose(); this.repositories?.dispose(); if (this.active) this.cancel(this.active, 'CANCELLED'); this.snapshot = undefined }
+  dispose() { this.placement?.release(); this.sources?.dispose(); this.repositories?.dispose(); if (this.active) this.cancel(this.active, 'CANCELLED'); this.snapshot = undefined }
   private checkRepository(generation:number) {
     if (!this.repositories || !this.access.repositories || generation !== (this.port.actions?.generation ?? 0)) return denied('CAPABILITY_UNAVAILABLE')
     this.repositories.check()
@@ -155,6 +161,11 @@ export class ResourceTasks {
     if (j.repository) {
       this.checkRepository(j.repository.generation)
       if (j.repository.epoch) this.control!.check(j.repository.epoch,j.repository.generation,j.repository.scope)
+    }
+    if (j.placement) {
+      if (!this.control || !this.access.placement || j.placement.generation !== (this.port.actions?.generation ?? 0)) return denied('CAPABILITY_UNAVAILABLE')
+      this.checkSource({ generation:j.placement.generation,copy:false })
+      if (j.placement.epoch) this.control.check(j.placement.epoch,j.placement.generation)
     }
     if (j.source) this.checkSource(j.source)
     if (j.policy) this.checkPolicy(j.policy)
@@ -192,7 +203,7 @@ export class ResourceTasks {
         }
       }
       if (tool === 'inkchapter_apply_resource_transfer') {
-        if (j.conversion) return denied('PERMISSION_DENIED')
+        if (j.conversion || j.placement) return denied('PERMISSION_DENIED')
         if (!j.ref.action) return denied('INVALID_REQUEST')
         if (j.status === 'PLANNED') { this.check(j); j.status = 'AWAITING_APPROVAL'; this.changed() }
       }
@@ -209,7 +220,7 @@ export class ResourceTasks {
       const { rows, ids } = this.snapshot
       return page(rows.map((r,i) => ({ ...r, resourceId: ids[i] })), args.offset)
     }
-    const client = args.clientId!, request = JSON.stringify([tool, args.docId, args.version, args.action, args.targets, args.format, args.scope, args.target, args.conflict, args.resourceId,args.planId,args.ownerEpoch,args.method,args.settings,args.slot,args.candidateHash,args.name])
+    const client = args.clientId!, request = JSON.stringify([tool, args.docId, args.version, args.action, args.targets, args.format, args.scope, args.target, args.conflict, args.resourceId,args.planId,args.ownerEpoch,args.method,args.settings,args.slot,args.candidateHash,args.name,args.index])
     if (this.used.has(client)) {
       const old = [...this.jobs.values()].find(j => j.client === client)
       return old?.request === request ? this.receipt(old) : denied('INVALID_REQUEST')
@@ -249,6 +260,14 @@ export class ResourceTasks {
     const repo = download ? remote!.downloads.plan(args,generation,baseline,this.directory ?? denied('PERMISSION_DENIED'),()=>this.port.services?.policy?.()) :
       upload ? remote!.uploads.plan(args,generation,baseline,this.sources ?? denied('STALE_PLAN'),()=>this.port.services?.policy?.()) :
       remote?.plan(tool,args,generation,baseline,indices[0],this.port.services?.uploadImage)
+    let placement:TaskPlan|undefined
+    if (placementTool(tool)) {
+      if (!this.control || !access.placement) return denied('PERMISSION_DENIED')
+      if (args.ownerEpoch) this.control.check(args.ownerEpoch,generation)
+      this.placement ??= new ImagePlacement(this.now)
+      placement = this.placement.plan(args,generation,baseline,this.sources ?? denied('STALE_PLAN'),access.placement.absolute,
+        this.port.services?.placement?.() ?? denied('CAPABILITY_UNAVAILABLE'),indices[0])
+    }
     let local:TaskPlan|undefined
     const copy = tool === 'inkchapter_copy_image'
     if (sourceTool(tool)) {
@@ -257,7 +276,7 @@ export class ResourceTasks {
       this.sources ??= new ImageSources(this.directory,this.now)
       local = this.sources.plan(args,generation,this.port.services!,copy ? { index,row:this.snapshot!.rows[index] } : undefined)
     }
-    const plan:TaskPlan = local ?? repo ?? (policy ? policy.plan : storage ? {
+    const plan:TaskPlan = placement ?? local ?? repo ?? (policy ? policy.plan : storage ? {
       preview:() => ({ title:'图库与图片策略',lines:[],canRun:true }),
       run:async ctx => {
         ctx.check()
@@ -268,6 +287,7 @@ export class ResourceTasks {
     } : method ? this.library!.plan(args,method,generation) : this.port.services!.plan(args, lease, indices))
     const j: Job = { ...(direct && { conversion:{ generation:this.port.actions?.generation ?? 0 } }),id: opaque(), client, request, plan, ref: args, baseline, status: args.action ? 'PLANNED' : 'AWAITING_APPROVAL',
       controller: new AbortController(), expires: this.now() + 180000, revision: opaque(), done: 0, total: indices.length || 1, effect: false, outputs: [] }
+    if (placement) j.placement = { generation,epoch:args.ownerEpoch }
     if (local) j.source = { generation,copy }
     if (repo) j.repository = { generation,scope,epoch:args.ownerEpoch }
     if (policy) j.policy = policy.job
@@ -275,13 +295,13 @@ export class ResourceTasks {
     if (method) j.library = { generation,epoch:args.ownerEpoch }
     this.active = j; this.used.add(client); this.jobs.set(j.id, j)
     if (this.jobs.size > 16) this.jobs.delete(this.jobs.keys().next().value!)
-    if (method || storage || policy || repo || local) void this.decide(j.revision,'accept')
+    if (method || storage || policy || repo || local || placement) void this.decide(j.revision,'accept')
     else this.changed()
     return { ...this.receipt(j), action: args.action, format: args.format, selected: indices.length }
   }
   review(): TaskPreview | undefined {
     const j = this.active
-    if (!j?.plan || j.source || j.repository || j.policy || j.storage || j.library || j.conversion || j.status === 'PLANNED') return
+    if (!j?.plan || j.placement || j.source || j.repository || j.policy || j.storage || j.library || j.conversion || j.status === 'PLANNED') return
     if (j.status === 'AWAITING_APPROVAL') {
       try { return { ...j.plan.preview(), taskId: j.id, revision: j.revision } }
       catch (error) { this.fail(j, errorCode(error)); return }
@@ -305,9 +325,10 @@ export class ResourceTasks {
       j.done = 0; j.total = j.ref.targets?.length || 1
       if (run) j.expires = this.now() + 300000
       this.changed()
+      const direct = j.conversion ?? j.placement
       const beforeEffect = async () => {
         this.check(j)
-        const clear = j.conversion || j.library?.epoch || j.policy?.epoch || j.repository?.epoch ? await this.control!.clear() : await this.port.inputClear?.()
+        const clear = direct || j.library?.epoch || j.policy?.epoch || j.repository?.epoch ? await this.control!.clear() : await this.port.inputClear?.()
         if (!clear) return denied('IME_ACTIVE')
         this.check(j)
       }
@@ -322,8 +343,9 @@ export class ResourceTasks {
           this.check(j); verify()
           if (j.committed || next === lease.markdown) return denied('INVALID_REQUEST')
           this.check(j)
-          if (j.conversion) {
-            j.conversion.version = this.control!.commit(j.conversion.epoch!,lease,j.baseline,next,verify,() => { j.effect = true })
+          if (direct) {
+            if (!direct.epoch) return denied('EDIT_OWNERSHIP_REQUIRED')
+            direct.version = this.control!.commit(direct.epoch,lease,j.baseline,next,verify,() => { j.effect = true })
             j.committed = true; j.outputs.push({ result:'BUFFER_VERIFIED' }); j.effect = false
             return
           }

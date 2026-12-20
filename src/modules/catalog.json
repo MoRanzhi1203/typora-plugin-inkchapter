@@ -222,7 +222,7 @@
     "optional": [
       "library"
     ],
-    "provides": ["image.convert"],
+    "provides": ["image.convert", "image.placement"],
     "host": [
       "workspace"
     ],

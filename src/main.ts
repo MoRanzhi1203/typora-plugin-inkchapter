@@ -12,6 +12,8 @@ import { writeNumberedCopy } from './infrastructure/exclusive-export'
 import type { SourceLease, SourcePatch } from './infrastructure/document-source-transaction'
 import { SourceSession, inkchapterRendererId } from './modules/source-session'
 import { migrateLegacyIndentMarkers } from './heading-numbering/paragraph-layout-store'
+import { imagePlacementCandidate } from './image-management/image-placement-candidate'
+import { insertImageTokens } from './image-management/image-source-insertion'
 import { bindInlineFiles, imageInsertionPoint, inlineFileTokens, convertImageReferences, insertedLocalImages, inspectImageBytes, validateImageData, type InlineOperation } from './image-management/image-inline'
 import { editImage, imageAt } from './image-management/image-properties'
 import { buildImageReferencePanel, type ImageSelection } from './image-management/document-image-list'
@@ -4530,7 +4532,7 @@ export default class extends Plugin<InkChapterSettings> {
         policy:() => this.imageDocumentScopeService && policyEditor(this.imageDocumentScopeService,
           () => this.refreshActiveImageScope(),globalPolicy(pluginSettings,() => this.imageDataBaseDir)),
         storage:() => storageReader(() => this.imageDataBaseDir,() => this.settings.get('image')),
-        installed: () => true, convert: () => convertImageReferences,
+        installed: () => true, placement: () => imagePlacementCandidate, convert: () => convertImageReferences,
         copies: {
           numbering: kind => this.source.numberedExport(kind),
           exportRevision: () => this.actions.generation + ':' + pluginSettings.configurationRevision,
@@ -4616,10 +4618,7 @@ export default class extends Plugin<InkChapterSettings> {
           paragraph.textContent === text && transfer.current()
         if (!await this.refreshImageTransfer(current)) throw Error('文档或图片设置已变化')
         const tokens = await inlineFileTokens(files,current)
-        const eol = md.slice(offset).match(/^(?:\r\n?|\n)/)?.[0] ?? md.match(/(?:\r\n?|\n)$/)?.[0] ?? md.match(/\r\n?|\n/)?.[0] ?? '\n'
-        const prefix = md.slice(0,offset)
-        const gap = !prefix || prefix.endsWith(eol+eol) ? '' : prefix.endsWith(eol) ? eol : eol+eol
-        const result = prefix + gap + tokens.join(eol+eol) + md.slice(offset)
+        const { markdown:result } = insertImageTokens(md,offset,tokens)
         if (Buffer.byteLength(result) > 32*1024*1024) throw Error('内嵌后文档超过 32 MiB')
         if (!await this.refreshImageTransfer(current) || imageInsertionPoint(md, paragraph) !== offset)
           throw Error('文档或图片设置已变化，已取消插入')

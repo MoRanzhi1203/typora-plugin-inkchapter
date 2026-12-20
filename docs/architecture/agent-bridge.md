@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.63.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.64.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -380,6 +380,14 @@ apply_modules 在交接期间复查输入法、独占权、源与磁盘一致性
 - sourceImages：通过本机配对录入 sourceRoot，按物理身份绑定。inkchapter_list_image_sources 仅列本层普通图片候选，排除重解析路径、多硬链接、隐藏名称和超限文件。inkchapter_read_image_source 只接受本次清单的 resourceId，换稿、换目录、文件身份改变、重列或三分钟到期均须重新获取。
 - copyImages：由 inkchapter_inspect_resources 取得本稿 resourceId。inkchapter_copy_image 的 method=info 返回行列、缩略替代文本和来源等信息，远端仅返回 origin；original 返回本稿目录内或内嵌原图；rendered 复用宿主受限画布，将精确绑定的已加载图像导出为 PNG。不会尝试绕过画布限制、读取任意 URL 或更改系统剪贴板。
 - 三个任务均传 docId、version 和独立 clientId。用 get_task_status 依 nextOffset 分页读取，清单每页最多 64 项，图片每页最多 18432 原始字节，按字节偏移拼接 base64 并校验 sha256。每连接仅保留这两种本机读取中最近一份成功的图片内容，最多三分钟。该组权限不包含传输或写入。
+
+## 图片插入和替换
+
+imagePlace 依赖 sourceImages、本人选择的 sourceRoot、图片编辑模块和连续操作。以下请求均带 docId、version、独立 clientId。用 get_task_status 获取结果，cancel_task 取消。预案和执行复用同一来源清单，均解码并复核摘要。
+
+- inkchapter_plan_image_insert：传 list_image_sources 的 resourceId、target=relative/absolute/inline、index（1 起独立段落行号，0 文末）、name（纯文本替代说明，可空）。relative 仅稿件目录树，absolute 另需 filePath。
+- inkchapter_plan_image_replace：同一来源和目标格式，改传 targets 数组，唯一元素为 inspect_resources 返回的稿件 resourceId 对象。只分离本次引用，保留共享定义及其他引用。
+- IMAGE_PLACEMENT_PLANNED 返回 planId、sha256（候选全文）、expiresAt 和图片摘要、实际行号与尺寸。每连接保留一份，最长 60 秒且不超过来源清单期限。inkchapter_execute_image_placement 传 planId、candidateHash（上述 sha256）、ownerEpoch。提交前复核权限、代次、文档和磁盘版本、来源身份、输入状态及保护区。BUFFER_VERIFIED 和新 version 表示缓冲区已回读，不主动保存；未知结果先查正文，禁止自动重放。
 
 ## 已选仓库图片落盘
 

@@ -29,6 +29,7 @@ export const activate: PackageFeature = ({ home, app, actions, modules, configur
           ? requireSource(scope).session.numberedExport(kind) : undefined,
         exportRevision: () => actions.generation + ':' + configuration.configurationRevision,
       },
+      placement: () => scope.get('image.placement'),
       convert: () => scope.get('image.convert'),
       repositories: () => scope.get('github.repositories'),
       policy: () => scope.get('library.policy'),

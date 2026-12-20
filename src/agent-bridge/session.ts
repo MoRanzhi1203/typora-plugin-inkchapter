@@ -14,6 +14,7 @@ import { CapabilityError } from '../core/capability-registry'
 import type { ModuleManager } from '../core/module-manager'
 import { EditOwnership, type EditTarget } from './edit-ownership'
 import { Operations } from './operations'
+import { placementTool } from './image-placement'
 import { sourceTool } from './image-sources'
 import { Repositories,repositoryTool } from './repositories'
 import type { RepositoryChoice } from '../image-management/repository-access'
@@ -604,9 +605,9 @@ export class Sessions {
         if (libraryIndex && !continuous) throw new Refusal('PERMISSION_DENIED')
         if (libraryIndex && !permissions.includes('libraryRead')) permissions = [...permissions,'libraryRead']
         if (permissions.includes('libraryRead') && !this.source.services?.library?.()) throw new Refusal('CAPABILITY_UNAVAILABLE')
-        const directImages = permissions.includes('imageConvert')
-        if (directImages && !continuous) throw new Refusal('PERMISSION_DENIED')
-        if (directImages && !this.source.services?.actions().includes('embed')) throw new Refusal('CAPABILITY_UNAVAILABLE')
+        const directImages = permissions.includes('imageConvert'), placing = permissions.includes('imagePlace')
+        if (placing && !sourceImages || (placing || directImages) && !continuous) throw new Refusal('PERMISSION_DENIED')
+        if (placing && !this.source.services?.placement?.() || directImages && !this.source.services?.actions().includes('embed')) throw new Refusal('CAPABILITY_UNAVAILABLE')
         const images = permissions.includes('workflowImages'), exports = permissions.includes('workflowExport')
         if ((images || exports) && (!continuous || !this.source.services || !editFlows && !permissions.includes('workflowRun'))) throw new Refusal('PERMISSION_DENIED')
         if (editFlows && !continuous) throw new Refusal('PERMISSION_DENIED')
@@ -677,7 +678,7 @@ export class Sessions {
             ...(download ? ['resource.download'] as const : []),
             ...(remoteCreate ? ['resource.create'] as const : []), ...(update ? ['resource.overwrite'] as const : []),
             ...(libraryIndex ? ['gallery.index'] as const : []),
-            ...(images || directImages ? ['resource.read','resource.transfer'] as const : []), ...(exports ? ['export.create'] as const : []),
+            ...(images || directImages || placing ? ['resource.read','resource.transfer'] as const : []), ...(exports ? ['export.create'] as const : []),
             ...(editFlows ? ['workflow.manage'] as const : []), ...(permissions.includes('workflowRun') ? ['workflow.run'] as const : []),
             ...(configWrite ? ['config.read','config.write'] as const : []),
             ...(permissions.includes('formatDelete') ? ['config.delete-format'] as const : []),
@@ -737,7 +738,7 @@ export class Sessions {
         }
         if (permissions.some(usesResources) && this.source.services) p.tasks = new ResourceTasks(this.source, p.grant, this.now,
           () => this.io.update(), () => this.peers.get(id) === p && p.expires > this.now(),
-          record,directImages || download || upload || publish || remoteCreate || update || policy || libraryIndex ? control : undefined,directory,repositories)
+          record,placing || directImages || download || upload || publish || remoteCreate || update || policy || libraryIndex ? control : undefined,directory,repositories)
         if (p.grant.propose) p.operations = new Operations(this.source, p.grant, this.now,
           record, () => this.io.update())
         if (permissions.includes('workflowRun') && p.configuration) p.workflows = new Workflows({
@@ -1081,7 +1082,7 @@ export class Sessions {
         throw new Refusal('DOCUMENT_LOCKED')
       }
       const structure = structural(tool, value.args)
-      if ((repositoryTool(tool) || sourceTool(tool) || tool.endsWith('_image_scope') || tool.endsWith('_library') || tool === 'inkchapter_inspect_image_storage') && p.inbox?.receipt) throw new Refusal('PERMISSION_DENIED')
+      if ((placementTool(tool) || repositoryTool(tool) || sourceTool(tool) || tool.endsWith('_image_scope') || tool.endsWith('_library') || tool === 'inkchapter_inspect_image_storage') && p.inbox?.receipt) throw new Refusal('PERMISSION_DENIED')
       if (tool.endsWith('_image_conversion') && (!p.grant?.permissions.includes('imageConvert') || p.inbox?.receipt)) throw new Refusal('PERMISSION_DENIED')
       if ((structure || tool === 'inkchapter_propose_replacement') && p.inbox?.receipt) throw new Refusal('PERMISSION_DENIED')
       const service = structure ? 'operations' : route(tool).service
@@ -1092,7 +1093,7 @@ export class Sessions {
         !!value.args.clientId && !!p.tasks?.hasIntent(value.args.clientId))
       if (tool === 'inkchapter_get_edit_state' && !p.grant?.propose) throw new Refusal('PERMISSION_DENIED')
       if (this.editing.busy && (tool === 'inkchapter_request_apply' || service === 'tasks' && !value.args.taskId &&
-          tool !== 'inkchapter_inspect_resources' && !sourceTool(tool) && tool !== 'inkchapter_inspect_image_storage' && !repositoryTool(tool) && !tool.endsWith('_image_scope') && !tool.endsWith('_library') && tool !== 'inkchapter_plan_image_conversion')) throw new Refusal('TASK_BUSY')
+          tool !== 'inkchapter_inspect_resources' && !sourceTool(tool) && tool !== 'inkchapter_inspect_image_storage' && !repositoryTool(tool) && !tool.endsWith('_image_scope') && !tool.endsWith('_library') && !placementTool(tool) && tool !== 'inkchapter_plan_image_conversion')) throw new Refusal('TASK_BUSY')
       if (tool === 'inkchapter_get_edit_state' && this.editing.holder === p.session) this.editing.check(this.target(p))
       if (p.workflows?.busy && !['inkchapter_get_workflow_status','inkchapter_cancel_workflow','inkchapter_run_workflow',
         'inkchapter_get_edit_state','inkchapter_get_capabilities'].includes(tool)) throw new Refusal('TASK_BUSY')

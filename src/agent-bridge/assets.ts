@@ -2,7 +2,7 @@ import * as path from 'path'
 import { rasterizeImageElement } from '../infrastructure/content-block-clipboard'
 import { renderedImages,renderedTarget } from '../image-management/image-list-model'
 import { resolveImageResource } from '../image-management/content-block-image-resource'
-import { parseMarkdownImageReferences } from '../image-management/image-asset-model'
+import { boundedImageReferences } from '../image-management/image-asset-model'
 import type { MarkdownImageReference } from '../image-management/image-asset-model'
 import { decodeInlineImage, decodedDimensions, inspect, single, validateImageData } from '../image-management/image-validation'
 import type { LocalLibrary } from '../image-management/local-library'
@@ -24,14 +24,14 @@ export interface AssetPorts {
   storage?():import('../image-management/library-overview').StorageReader|undefined
   copies?: NumberingPorts
   installed(format: NativeFormat): boolean
+  placement?():typeof import('../image-management/image-placement-candidate').imagePlacementCandidate|undefined
   convert(): typeof convertImageReferences | undefined
   library(): { root: string; index: string; list: LocalLibrary['list']; open():Promise<LocalLibrary> } | undefined
   remote?(): RemoteServices | undefined
 }
 function references(lease: SourceLease) {
-  if (lease.markdown.length > 8 * 1024 * 1024) throw new Refusal('LIMIT_EXCEEDED')
-  const refs = parseMarkdownImageReferences(lease.markdown, lease.key)
-  if (refs.length > 2048) throw new Refusal('LIMIT_EXCEEDED')
+  const refs = boundedImageReferences(lease)
+  if (!refs) throw new Refusal('LIMIT_EXCEEDED')
   return refs
 }
 export function inspectReferences(lease: SourceLease) {
@@ -159,7 +159,7 @@ export function assetServices(ports: AssetPorts): TaskServices {
       if (!ref) throw new Refusal('STALE_PLAN')
       return imageAt(lease,ref)
     },
-    repositories:ports.repositories, policy:ports.policy, storage:ports.storage,
+    placement:ports.placement, repositories:ports.repositories, policy:ports.policy, storage:ports.storage,
     formats, inspect: inspectReferences, validateImage: validateReference, library:() => ports.library(),
     actions() {
       const result = ports.convert() ? Object.keys(titles) as Transfer[] : []

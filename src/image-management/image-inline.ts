@@ -1,6 +1,7 @@
 import * as nodeFs from 'fs'
 import * as path from 'path'
-import { buildLineSpans, computeMarkdownLiteralRanges, isSourceRangeLiteral } from '../document-utilities/document-markdown-literal-exclusion-v1'
+import { buildLineSpans } from '../document-utilities/document-markdown-literal-exclusion-v1'
+import { paragraphEnd } from './image-source-insertion'
 import { single, inspect, decodeInlineImage, validateImageData } from './image-validation'
 export { decodeInlineImage, validateImageData, inspectImageBytes } from './image-validation'
 import { migrationPathExists } from './migration-path-exists'
@@ -147,14 +148,9 @@ export function imageInsertionPoint(markdown: string, paragraph: HTMLElement) {
   const lines = buildLineSpans(markdown)
   const matches = lines.filter(line => line.text === text)
   const line = matches[0]
-  // A single CRLF is one newline. Do not let regexp backtracking split it
-  // into two breaks, or bind a stale paragraph to a continuation line.
-  if (text.trim() && matches.length === 1 && !/^\s*(?:[#>|~`$<]|[-+*]\s|\d+[.)]\s)/.test(text) &&
-      (!line.index || lines[line.index - 1].blank || /^#{1,6}\s/.test(lines[line.index - 1].text)) &&
-      (line.index === lines.length - 1 || lines[line.index + 1].blank) &&
+  if (matches.length === 1 && paragraphEnd(markdown,lines,line.index) !== null &&
       !Array.from(root.children).some(other => other !== paragraph && other.tagName === 'P' &&
-        other.textContent?.replace(/\u200b/g, '') === text) &&
-      !isSourceRangeLiteral(computeMarkdownLiteralRanges(markdown), line.start, line.contentEnd)) return line.contentEnd
+        other.textContent?.replace(/\u200b/g, '') === text)) return line.contentEnd
   throw Error('请在文末空段或独立普通段落末尾插入图片')
 }
 

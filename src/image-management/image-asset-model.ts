@@ -493,6 +493,12 @@ export function parseMarkdownImageReferences(markdown: string, documentPath: str
   })
 }
 
+export function boundedImageReferences(lease:{ markdown:string;key:string }) {
+  if (lease.markdown.length > 8 * 1024 * 1024) return null
+  const refs = parseMarkdownImageReferences(lease.markdown,lease.key)
+  return refs.length <= 2048 ? refs : null
+}
+
 /** 项目可分享清单中的一条资产（只允许相对路径与远程 locator）。 */
 export interface ProjectManifestAssetEntry {
   assetId: string
