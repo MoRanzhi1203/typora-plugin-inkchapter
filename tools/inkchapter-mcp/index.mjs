@@ -5,12 +5,13 @@ import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { join } from 'node:path'
 import { Transform } from 'node:stream'
-import { connectorVersion, protocol, tools, definitions, tasks, valid, idPattern, failure, frameLimit, messages } from '../../src/agent-bridge/protocol.ts'
+import { WindowRouting,windowConfig } from '../../src/agent-bridge/window-routing.ts'
+import { connectorTools,validConnector,connectorVersion, protocol, tools, definitions, tasks, valid, idPattern, failure, frameLimit, messages } from '../../src/agent-bridge/protocol.ts'
 
 const server = new Server({ name: 'inkchapter', version: connectorVersion }, { capabilities: { tools: {} } })
-const route = process.argv[2]
-const profile = ({ '--codex': 'codex', '--trae': 'trae' })[process.argv[3]]
+const { routes,profile } = windowConfig(process.argv.slice(2))
 const random = () => randomBytes(16).toString('hex')
+const windows = new WindowRouting(routes,random,probe)
 const descriptions = [
   'Check actual InkChapter connectivity and permissions. No document metadata before pairing.',
   'Request local permission for the current document and get its opaque id and version.',
@@ -95,21 +96,26 @@ if (descriptions.length !== tools.length) throw Error('Tool description mismatch
 server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: tools.map((name, i) => ({
   name, description: descriptions[i] + ('assignmentId' in definitions[name].properties && !name.endsWith('_assignment') ?
     ' For an assigned action include both workerId and assignmentId from the claim; never reuse an earlier intent.' : ''), inputSchema: definitions[name], annotations: { readOnlyHint: !['inkchapter_change_paragraph_indent','inkchapter_cancel_dispatch','inkchapter_set_document_lock','inkchapter_change_export_layout','inkchapter_change_typography','inkchapter_change_typography_template','inkchapter_apply_host_settings','inkchapter_runtime_clear','inkchapter_apply_recovery','inkchapter_restore_recovery','inkchapter_keep_recovery','inkchapter_merge_recovery','inkchapter_export_recovery','inkchapter_delete_recovery','inkchapter_clear_bridge_audit','inkchapter_clear_assignment_results','inkchapter_undo_document','inkchapter_redo_document','inkchapter_change_workflow','inkchapter_run_workflow','inkchapter_cancel_workflow'].includes(name) && name !== 'inkchapter_change_template' && name !== 'inkchapter_change_settings' && name !== 'inkchapter_apply_modules' && name !== 'inkchapter_save_document' && name !== 'inkchapter_execute_operation' && name !== 'inkchapter_invoke_action' && !name.endsWith('_assignment') && (!(name in tasks) || ['inkchapter_inspect_resources','inkchapter_get_task_status'].includes(name)) && !['inkchapter_request_apply','inkchapter_cancel_operation','inkchapter_propose_edits','inkchapter_propose_replacement','inkchapter_propose_diagnostic_fixes'].includes(name), openWorldHint: name === 'inkchapter_dispatch_assignment' || name === 'inkchapter_apply_host_settings' || name in tasks && !['inkchapter_inspect_resources','inkchapter_get_task_status','inkchapter_export_document'].includes(name), destructiveHint: ['inkchapter_change_paragraph_indent','inkchapter_dispatch_assignment','inkchapter_cancel_dispatch','inkchapter_set_document_lock','inkchapter_change_export_layout','inkchapter_change_typography','inkchapter_change_typography_template','inkchapter_apply_host_settings','inkchapter_runtime_clear','inkchapter_apply_recovery','inkchapter_delete_recovery','inkchapter_clear_bridge_audit','inkchapter_clear_assignment_results','inkchapter_undo_document','inkchapter_redo_document','inkchapter_change_workflow','inkchapter_run_workflow'].includes(name) || name === 'inkchapter_change_template' || name === 'inkchapter_change_settings' || name === 'inkchapter_apply_modules' || name === 'inkchapter_save_document' || name === 'inkchapter_execute_operation' || name === 'inkchapter_invoke_action' || name === 'inkchapter_apply_resource_transfer' || name === 'inkchapter_request_apply' },
-})) }))
+})).concat(Object.entries(connectorTools).map(([name,contract]) => ({
+  name,inputSchema:contract.inputSchema,description:name === 'inkchapter_list_windows'
+    ? 'Probe only explicitly configured windows in configuration slot order. Does not pair or reveal documents. For multiple slots select one before host calls.'
+    : 'Select a configured online window by windowId from list_windows. No focus change. Sessions and grants stay isolated. Check capabilities and refresh document refs after switching. No fallback on failure.',
+  annotations:{ readOnlyHint:name === 'inkchapter_list_windows',openWorldHint:false,destructiveHint:false },
+}))) }))
 
-let link, busy = false
+let busy = false
 function disconnect(conn, code = 'HOST_OFFLINE') {
-  if (!conn || link !== conn) return
-  link = undefined
+  if (!conn || conn.slot.link !== conn) return
+  conn.slot.link = undefined
   conn.token = conn.challenge = undefined
   conn.pending?.reject(code)
   conn.child.stdin.destroy()
   conn.child.kill()
 }
-function open() {
-  if (!idPattern.test(route) || (process.argv.length !== 3 && !(process.argv.length === 4 && ['--codex','--trae'].includes(process.argv[3])))) throw 'HOST_OFFLINE'
+function open(slot) {
+  const { route } = slot
   const child = spawn(join(__dirname, 'InkChapterBroker.exe'), ['connect', route], { windowsHide: true })
-  const conn = link = { child, seq: 0, sent: [] }
+  const conn = slot.link = { slot,child,seq:0,sent:[],started:Date.now() }
   const fail = () => disconnect(conn)
   child.on('exit', fail).on('error', fail)
   child.stdin.on('error', fail)
@@ -136,7 +142,7 @@ async function rpc(conn, fields, signal) {
     const wait = conn.sent.shift() + 1050 - performance.now()
     if (wait > 0) await new Promise(resolve => setTimeout(resolve,Math.ceil(wait)))
   }
-  if (link !== conn || signal.aborted) throw 'CANCELLED'
+  if (conn.slot.link !== conn || signal.aborted) throw 'CANCELLED'
   conn.sent.push(performance.now())
   const id = random(), abort = () => disconnect(conn, 'CANCELLED')
   const timeout = setTimeout(() => disconnect(conn, 'TIMEOUT'), fields.kind === 'pair' ? 31000 : 5500)
@@ -156,8 +162,9 @@ async function rpc(conn, fields, signal) {
     signal.removeEventListener('abort', abort)
   })
 }
-async function call(tool, args, signal) {
-  const conn = link ?? open()
+async function connect(slot,signal) {
+  if (slot.link && !slot.link.token && Date.now() >= slot.link.started + 25000) disconnect(slot.link)
+  const conn = slot.link ?? open(slot)
   if (conn.seq === 0) {
     const label = (server.getClientVersion()?.name || 'MCP').replace(/[^\w .-]/g, '_').slice(0, 48)
     const version = String(server.getClientVersion()?.version ?? '').replace(/[^a-zA-Z0-9.+_-]/g, '_').slice(0, 40)
@@ -165,6 +172,18 @@ async function call(tool, args, signal) {
     if (hello.protocol !== protocol || !idPattern.test(hello.challenge)) throw 'PROTOCOL_UNSUPPORTED'
     conn.challenge = hello.challenge
   }
+  return conn
+}
+async function probe(slot,signal) {
+  try {
+    const conn = await connect(slot,signal)
+    const reply = await rpc(conn,{ kind:'call',tool:'inkchapter_get_capabilities',args:{},token:conn.token ?? null },signal)
+    if (!reply.ok || reply.data?.protocol !== protocol || reply.data.paired !== !!conn.token) throw 'PROTOCOL_UNSUPPORTED'
+    return { paired:!!conn.token }
+  } catch (error) { disconnect(slot.link); throw error }
+}
+async function call(slot,tool,args,signal) {
+  const conn = await connect(slot,signal)
   if (!conn.token && tool !== 'inkchapter_get_capabilities') {
     if (tool !== 'inkchapter_get_active_document' && tool !== 'inkchapter_wait_for_assignment') throw 'AUTH_REQUIRED'
     const pair = await rpc(conn, { kind: 'pair', challenge: conn.challenge, inbox: tool === 'inkchapter_wait_for_assignment' }, signal)
@@ -187,13 +206,21 @@ function content(result) {
 }
 server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) => {
   const args = params.arguments ?? {}
-  if (!valid(params.name, args)) return content(failure(random(), 'INVALID_REQUEST'))
+  const routing = validConnector(params.name,args)
+  if (!routing && !valid(params.name, args)) return content(failure(random(), 'INVALID_REQUEST'))
   if (busy) return content(failure(random(), 'LIMIT_EXCEEDED'))
   busy = true
-  try { return content(await call(params.name, args, signal)) }
-  catch (error) {
+  let slot
+  try {
+    if (routing) {
+      const data = params.name === 'inkchapter_list_windows' ? await windows.list(signal) : await windows.select(args.windowId,signal)
+      return content({ ok:true,requestId:random(),data })
+    }
+    slot = windows.current()
+    return content(await call(slot,params.name,args,signal))
+  } catch (error) {
     const code = typeof error === 'string' && Object.hasOwn(messages, error) ? error : 'INTERNAL_ERROR'
-    if (['TIMEOUT','AUTH_REQUIRED','PROTOCOL_UNSUPPORTED','DOC_NOT_AUTHORIZED','DOCUMENT_UNBOUND','INTERNAL_ERROR'].includes(code)) disconnect(link)
+    if (['TIMEOUT','AUTH_REQUIRED','PROTOCOL_UNSUPPORTED','DOC_NOT_AUTHORIZED','DOCUMENT_UNBOUND','INTERNAL_ERROR'].includes(code)) disconnect(slot?.link)
     return content(failure(random(), code))
   } finally { busy = false }
 })
@@ -215,7 +242,7 @@ const input = new Transform({ transform(chunk, _, done) {
 } })
 process.stdin.pipe(input)
 const transport = new StdioServerTransport(input, process.stdout, { maxBufferSize: 65536 })
-function stop() { disconnect(link); process.exit(0) }
+function stop() { for (const slot of windows.slots) disconnect(slot.link); process.exit(0) }
 process.stdin.once('end', stop)
 process.stdout.once('error', stop)
 process.once('SIGTERM', stop)

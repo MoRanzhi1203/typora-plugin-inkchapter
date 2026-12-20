@@ -1,6 +1,6 @@
 /** Shared, closed schemas. No host, SDK or platform imports. */
 export const protocol = '1.4'
-export const connectorVersion = '1.48.0'
+export const connectorVersion = '1.49.0'
 export const frameLimit = 65536
 export const idPattern = /^[a-f0-9]{32}$/
 export type Patch = { start: number; end: number; before: string; after: string }
@@ -154,6 +154,14 @@ export const collaboration = {
 }
 export type CollaborationTool = keyof typeof collaboration
 const recoverySource = { type:'string', enum:['local','base','disk','before','result'] }
+// Connector-owned tools never enter a renderer, even on an authorized pipe.
+export const connectorTools = {
+  inkchapter_list_windows:{ id:'window.list',inputSchema:schema({}) },
+  inkchapter_select_window:{ id:'window.select',inputSchema:schema({ windowId:id }) },
+} as const
+export function validConnector(name:string,args:unknown) {
+  return Object.hasOwn(connectorTools,name) && matches(connectorTools[name as keyof typeof connectorTools].inputSchema,args)
+}
 export const dispatchPurposes = ['document','selection','section','structure','diagnostics','polish','resources','delivery'] as const
 export const definitions = {
   inkchapter_get_capabilities: schema({}),
@@ -375,6 +383,7 @@ export const messages = {
   TASK_FAILED: '任务未完成，请在墨章核对结果', OUTCOME_UNKNOWN: '操作已发出，结果未核实，请勿重试',
   ACCESS_UNVERIFIED: '无法确认访问范围或可见性', TASK_BUSY: '请先结束当前任务',
   SOURCE_DISK_CONFLICT: '磁盘基线已变或无法核实', DOCUMENT_LOCKED: '当前文档不可编辑', IME_ACTIVE: '请先完成输入法组合',
+  WINDOW_SELECTION_REQUIRED: '请先列出并选择联通窗口',
   HOST_AMBIGUOUS: '文档在另一连接中已被占用', PROTECTED_SOURCE: '修改涉及受保护的源码或结构',
   APPROVAL_REQUIRED: '需要本地预览和确认', APPROVAL_DENIED: '已拒绝本次修改', APPROVAL_EXPIRED: '提案或批准已失效',
   READBACK_FAILED: '可能已写入，回读未通过，请核对编辑器，勿重试', DISK_UNCONFIRMED: '没有确认磁盘保存',

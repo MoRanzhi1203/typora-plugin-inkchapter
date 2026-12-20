@@ -11,7 +11,7 @@ const read = 'read', view = 'view', edit = 'buffer-write', config = 'config-writ
 const save = 'save', manage = 'module-change', clip = 'clipboard-write'
 
 group('source-safety','modules/source-session','正文与文档保护',[
-  ['window.list','枚举可授权窗口',read], ['document.active','当前文档及版本',read],
+  ['document.active','当前文档及版本',read],
   ['document.open','选择并打开文档',view], ['document.create','新建文档',resource],
   ['document.read','读取源码',read], ['document.selection','读取正文选区',read],
   ['document.replace','精确修改或整稿替换',edit], ['document.save','保存并核验',save],
@@ -142,6 +142,9 @@ group('source-safety','main','运行时状态与审计',[
   ['runtime.snapshot','输出运行时审计快照',read,'audit.snapshot'],
   ['runtime.status','检查插件状态',read,'check-status'], ['runtime.copy','复制运行时诊断',clip,'audit.copy'],
   ['runtime.clear','清空运行时日志',config,'audit.clear'],
+])
+group('agent-bridge','agent-bridge/window-routing','窗口路由',[
+  ['window.list','枚举可授权窗口',read],
 ])
 group('agent-bridge','agent-bridge/page','任务与回执',[
   ['assignment.dispatch','选择范围并交给 Agent',view,'agent.dispatch'], ['assignment.result','查看回执',read],

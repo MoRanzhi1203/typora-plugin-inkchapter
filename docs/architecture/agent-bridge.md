@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.48.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.49.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -9,6 +9,15 @@
 开启后，一个窗口持有一个 [Broker](../../tools/inkchapter-broker/Program.cs) 子进程，通过父子专用标准流交换消息，退出或 stdin 关闭即结束。每个客户端使用同目录的连接模式子进程。随机管道名仅用于显式路由，绝不按路径、窗口顺序或客户端名称选择。管道限定当前用户 SID、拒绝网络客户端，首实例独占，连接端校验服务程序映像路径。没有 TCP 监听。信任本机 Windows、当前用户安装目录及宿主；不防御已经能在同一账户运行恶意代码的攻击者。
 
 IPC 是逐行 UTF-8 JSON，Broker 在宿主侧添加独立的连接标识。请求至多 4096 字节，回复至多 65536 字节；每窗至多 8 个客户端，每连接每秒至多 16 帧，队列上限 4。MCP 输入上限 64 KiB、嵌套 12 层；同一适配器一次处理一个调用。错误、异常断线、超时均不重放。hello → 一次性 challenge → pair → 本地决定 → 短期 token。每帧带协议和随机 requestId，握手后序号严格递增。会话最多 4096 个请求，挑战自握手起 30 秒，授权后 15 分钟。token 不进入配置、命令行、MCP 返回或审计。
+
+## 显式多窗口路由
+
+[连接器路由表](../../src/agent-bridge/window-routing.ts)接受一个原有路由、可选客户端提示和零至七个独立的 --window= 后接 32 位小写十六进制路由的参数。非法或重复参数阻止启动。只探测配置的窗口，不扫描管道或窗口列表。连接程序本地处理以下工具，宿主请求协议拒绝同名调用，get_capabilities 仅报告所选宿主的能力。
+
+- list_windows({})：按配置顺序返回 items，只含 slot、windowId、online、paired、selected 和可选失败原因。通过各自 Broker 握手与能力查询核验可达性，无配对弹窗，不返回路径、标题、真实管道或挑战。windowId 随连接器实例生成。
+- select_window({windowId})：重新探测，成功返回 SELECTED、slot、windowId 和 paired。多窗口启动及选择失败后必须显式选择，否则 WINDOW_SELECTION_REQUIRED。选定后断线也不回退至其他窗口。选择只影响此连接器的路由，不是前台焦点或编辑权。
+
+每条管道独立持有挑战、授权、序号、请求、限速和断开处理。切换不撤销其他有效授权；连接程序退出时关闭全部管道。跨窗文档、提案、任务和交接句柄仍须经目标宿主验证。
 
 ## 工具契约
 
