@@ -337,7 +337,10 @@ class AgentPage extends SettingTab {
       const grid = text(extras, 'div', '')
       grid.className = 'agent-permissions'
       const selected = new Set<Permission>()
+      const repos = this.port.services?.repositories?.()?.choices() ?? []
+      const selection = new Map<number,import('../image-management/repository-access').RepositoryChoice>()
       for (const key of Object.keys(permissions) as Permission[]) {
+        if (key.startsWith('repository') && !repos.length) continue
         if ((key === 'workflowImages' || key === 'workflowExport') && (!this.port.services || !this.port.configuration)) continue
         if (key.startsWith('indent') && !this.port.paragraph?.()) continue
         if ((key === 'lockRead' || key === 'lockControl') && !this.port.documentLock?.()) continue
@@ -358,6 +361,23 @@ class AgentPage extends SettingTab {
         const box = document.createElement('input'); box.type = 'checkbox'
         box.onchange = e => { if (e.isTrusted) box.checked ? selected.add(key) : selected.delete(key) }
         label.appendChild(box); text(label, 'span', permissions[key])
+      }
+      if (repos.length) {
+        const choices = text(extras,'details')
+        text(choices,'summary','选择允许访问的 GitHub 仓库与凭据来源')
+        text(choices,'p','只选本次允许访问的仓库、分支和目录。文件内容权限会向客户端披露私有文件。凭据只在本机使用。')
+        for (const { slot,binding,cli,label } of repos) {
+          const row = text(choices,'label',label)
+          const select = text(row,'select')
+          text(select,'option','不授权').value = ''
+          text(select,'option','使用已存凭据').value = 'stored'
+          if (cli) text(select,'option','使用本机 GitHub CLI 登录').value = 'cli'
+          select.onchange = event => {
+            if (!event.isTrusted) return
+            if (select.value) selection.set(slot,{ slot,binding,cli:select.value === 'cli' })
+            else selection.delete(slot)
+          }
+        }
       }
       const directories:DirectoryChoices = {}
       if (this.port.services?.policy?.()?.global) {
@@ -381,11 +401,11 @@ class AgentPage extends SettingTab {
         inbox.title = '只接收本次预览范围，不叠加勾选项'
       }
       const basic = () => [...selected].filter(key => !key.startsWith('image') && key !== 'libraryIndex' && key !== 'documentOpen' && key !== 'documentCreate' && key !== 'documentSaveAs' && key !== 'lockControl' && key !== 'printWrite' && key !== 'printManage' && key !== 'typographyWrite' && key !== 'typographyManage' && key !== 'hostCheck' && key !== 'hostWrite' && key !== 'recoveryResolve' && key !== 'recoveryExport' && key !== 'recoveryDelete' && key !== 'documentHistory' && key !== 'workflowImages' && key !== 'workflowExport' && key !== 'moduleManage' && key !== 'viewControl' && key !== 'configWrite' && key !== 'formatDelete' && key !== 'workflowManage')
-      button(actions, '读取正文', () => sessions.decide(pending.id, 'read', basic()))
-      button(actions, '正文及检查', () => sessions.decide(pending.id, 'inspect', basic()))
-      button(actions, '允许提案', () => sessions.decide(pending.id, 'propose', basic()))
-      button(actions, '连续修改正文', () => sessions.decide(pending.id, 'operate', [...selected],directories))
-      button(actions, '连续修改并允许保存本稿', () => sessions.decide(pending.id, 'save', [...selected],directories))
+      button(actions, '读取正文', () => sessions.decide(pending.id, 'read', basic(),{},[...selection.values()]))
+      button(actions, '正文及检查', () => sessions.decide(pending.id, 'inspect', basic(),{},[...selection.values()]))
+      button(actions, '允许提案', () => sessions.decide(pending.id, 'propose', basic(),{},[...selection.values()]))
+      button(actions, '连续修改正文', () => sessions.decide(pending.id, 'operate', [...selected],directories,[...selection.values()]))
+      button(actions, '连续修改并允许保存本稿', () => sessions.decide(pending.id, 'save', [...selected],directories,[...selection.values()]))
       dialog.oncancel = e => { e.preventDefault(); deny() }
       document.body.appendChild(dialog)
       dialog.showModal()

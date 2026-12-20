@@ -1,0 +1,45 @@
+import * as path from 'path'
+import { githubCli } from './github-cli-request'
+import { GitHubResources,repositoryName,validProfile } from './github-resources'
+import { WindowsDpapiCredentialStore,resolveCredentialReferenceId } from './image-credential-store'
+import type { ImageCredentialStore } from './image-credential-store'
+import { resolveImageSettings } from './image-settings'
+import type { ImageSettings,ImageRemoteProfile } from './image-settings'
+import type { githubContentsRequest } from './github-connection-test'
+
+export interface RepositoryChoice { slot:number; binding:string; cli:boolean }
+export type RepositoryAccess = ReturnType<typeof repositoryAccess>
+export function repositoryAccess(data:()=>string,read:()=>Partial<ImageSettings>|undefined,
+  credential?:()=>ImageCredentialStore|undefined,request?:typeof githubContentsRequest) {
+  const root = data()
+  const store = credential ? credential() : new WindowsDpapiCredentialStore({ rootDir:path.join(root,'image','secrets') })
+  const snapshot = () => {
+    const cfg = resolveImageSettings(read())
+    return data() === root && cfg.enabled && cfg.initialized && cfg.remoteProfiles.length <= 12 ? cfg.remoteProfiles : []
+  }
+  const binding = (profile:ImageRemoteProfile) => JSON.stringify([root,profile])
+  const available = (profile:ImageRemoteProfile) => validProfile(profile) && profile.branch.length <= 255 &&
+    profile.remoteDirectory.length <= 512 && profile.remoteDirectory.split('/').length <= 16 && repositoryName(profile).length <= 160 &&
+    !/[\u202a-\u202e\u2066-\u2069\x00-\x1f]/.test(repositoryName(profile) + profile.remoteDirectory + profile.branch)
+  return {
+    choices() {
+      const cli = !!githubCli()
+      return snapshot().flatMap((p,slot) => available(p) && store ? [{ slot,binding:binding(p),cli,
+        label:[repositoryName(p),p.branch || '仓库默认分支',p.remoteDirectory || '/'].join(' · ') }] : [])
+    },
+    resolve(choice:RepositoryChoice) {
+      const profile = snapshot()[choice.slot]
+      if (!profile || !available(profile) || binding(profile) !== choice.binding || !store ||
+        (choice.cli ? !githubCli() : store.backend === 'unavailable')) throw Error('ACCESS_UNVERIFIED')
+      return profile
+    },
+    async status(choice:RepositoryChoice) {
+      const profile = this.resolve(choice)
+      return choice.cli ? null : (await store!.status(resolveCredentialReferenceId(profile))).configured
+    },
+    client(choice:RepositoryChoice,signal:AbortSignal,check:()=>void) {
+      this.resolve(choice)
+      return new GitHubResources(store!,signal,() => { check(); this.resolve(choice) },request,choice.cli)
+    },
+  }
+}

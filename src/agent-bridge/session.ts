@@ -14,6 +14,8 @@ import { CapabilityError } from '../core/capability-registry'
 import type { ModuleManager } from '../core/module-manager'
 import { EditOwnership, type EditTarget } from './edit-ownership'
 import { Operations } from './operations'
+import { Repositories,repositoryTool } from './repositories'
+import type { RepositoryChoice } from '../image-management/repository-access'
 import { bindDirectories } from './image-directories'
 import type { DirectoryChoices } from './image-directories'
 import { ResourceTasks,type ResourceControl } from './tasks'
@@ -505,16 +507,16 @@ export class Sessions {
       })
     } catch { this.drop(id, 'DOC_NOT_AUTHORIZED') }
   }
-  decide(id: string, choice: 'deny' | 'read' | 'inspect' | 'propose' | 'operate' | 'save' | 'inbox', permissions: Permission[] = [], directories:DirectoryChoices = {}) {
+  decide(id: string, choice: 'deny' | 'read' | 'inspect' | 'propose' | 'operate' | 'save' | 'inbox', permissions: Permission[] = [], directories:DirectoryChoices = {}, selected:RepositoryChoice[] = []) {
     const peer = this.peers.get(id)
     if (!peer?.pending || peer.reserving) return
     if (choice === 'inbox') return this.complete(id, choice, 'PERMISSION_DENIED', ['dispatch'])
     const writable = ['operate','save','propose'].includes(choice) || permissions.some(usesResources)
     if (writable && (!this.io.reserve || !this.source.writer)) return this.complete(id, 'deny')
     // Authentication grants the right to plan. Reserve only at a local handoff or approval.
-    this.complete(id,choice,'PERMISSION_DENIED',permissions,directories)
+    this.complete(id,choice,'PERMISSION_DENIED',permissions,directories,selected)
   }
-  private complete(id: string, choice: 'deny' | 'read' | 'inspect' | 'propose' | 'operate' | 'save' | 'inbox', denied: Code = 'PERMISSION_DENIED', permissions: Permission[] = [], directories:DirectoryChoices = {}) {
+  private complete(id: string, choice: 'deny' | 'read' | 'inspect' | 'propose' | 'operate' | 'save' | 'inbox', denied: Code = 'PERMISSION_DENIED', permissions: Permission[] = [], directories:DirectoryChoices = {}, selected:RepositoryChoice[] = []) {
     const p = this.peers.get(id)
     if (!p?.pending) return
     const { lease, requestId } = p.pending
@@ -572,6 +574,9 @@ export class Sessions {
         if (configWrite && !permissions.includes('configRead')) permissions = [...permissions,'configRead']
         const editFlows = permissions.includes('workflowManage')
         if (permissions.includes('libraryStats') && !this.source.services?.storage?.()) throw new Refusal('CAPABILITY_UNAVAILABLE')
+        if (permissions.includes('repositoryRead') && !permissions.includes('repositoryList')) permissions = [...permissions,'repositoryList']
+        if (permissions.includes('repositoryList') && !permissions.includes('repositoryCheck')) permissions = [...permissions,'repositoryCheck']
+        const repositories = permissions.includes('repositoryCheck') ? new Repositories(() => this.source.services?.repositories?.(),selected,this.now) : undefined
         const globalImages = permissions.includes('imageGlobal'), locations = permissions.includes('imageLocations')
         const initialize = permissions.includes('imageInitialize'), adopt = permissions.includes('imageAdopt')
         if (adopt && !initialize || initialize && (!locations || !permissions.includes('imageAutomation'))) throw new Refusal('PERMISSION_DENIED')
@@ -715,7 +720,7 @@ export class Sessions {
         }
         if (permissions.some(usesResources) && this.source.services) p.tasks = new ResourceTasks(this.source, p.grant, this.now,
           () => this.io.update(), () => this.peers.get(id) === p && p.expires > this.now(),
-          record,directImages || policy || libraryIndex ? control : undefined,directory)
+          record,directImages || policy || libraryIndex ? control : undefined,directory,repositories)
         if (p.grant.propose) p.operations = new Operations(this.source, p.grant, this.now,
           record, () => this.io.update())
         if (permissions.includes('workflowRun') && p.configuration) p.workflows = new Workflows({
@@ -1059,7 +1064,7 @@ export class Sessions {
         throw new Refusal('DOCUMENT_LOCKED')
       }
       const structure = structural(tool, value.args)
-      if ((tool.endsWith('_image_scope') || tool.endsWith('_library') || tool === 'inkchapter_inspect_image_storage') && p.inbox?.receipt) throw new Refusal('PERMISSION_DENIED')
+      if ((repositoryTool(tool) || tool.endsWith('_image_scope') || tool.endsWith('_library') || tool === 'inkchapter_inspect_image_storage') && p.inbox?.receipt) throw new Refusal('PERMISSION_DENIED')
       if (tool.endsWith('_image_conversion') && (!p.grant?.permissions.includes('imageConvert') || p.inbox?.receipt)) throw new Refusal('PERMISSION_DENIED')
       if ((structure || tool === 'inkchapter_propose_replacement') && p.inbox?.receipt) throw new Refusal('PERMISSION_DENIED')
       const service = structure ? 'operations' : route(tool).service
@@ -1070,7 +1075,7 @@ export class Sessions {
         !!value.args.clientId && !!p.tasks?.hasIntent(value.args.clientId))
       if (tool === 'inkchapter_get_edit_state' && !p.grant?.propose) throw new Refusal('PERMISSION_DENIED')
       if (this.editing.busy && (tool === 'inkchapter_request_apply' || service === 'tasks' && !value.args.taskId &&
-          tool !== 'inkchapter_inspect_resources' && tool !== 'inkchapter_inspect_image_storage' && !tool.endsWith('_image_scope') && !tool.endsWith('_library') && tool !== 'inkchapter_plan_image_conversion')) throw new Refusal('TASK_BUSY')
+          tool !== 'inkchapter_inspect_resources' && tool !== 'inkchapter_inspect_image_storage' && !repositoryTool(tool) && !tool.endsWith('_image_scope') && !tool.endsWith('_library') && tool !== 'inkchapter_plan_image_conversion')) throw new Refusal('TASK_BUSY')
       if (tool === 'inkchapter_get_edit_state' && this.editing.holder === p.session) this.editing.check(this.target(p))
       if (p.workflows?.busy && !['inkchapter_get_workflow_status','inkchapter_cancel_workflow','inkchapter_run_workflow',
         'inkchapter_get_edit_state','inkchapter_get_capabilities'].includes(tool)) throw new Refusal('TASK_BUSY')

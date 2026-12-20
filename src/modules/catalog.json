@@ -128,6 +128,24 @@
     ]
   },
   {
+    "id": "github",
+    "name": "GitHub 资源库",
+    "version": "1.0.0",
+    "core": "1",
+    "required": { "library": "1.0.0" },
+    "optional": [],
+    "provides": ["github.repositories"],
+    "host": ["workspace"],
+    "activation": "open",
+    "settings": ["image.remoteProfiles"],
+    "resources": [
+      "src/modules/github-entry.ts",
+      "src/image-management/repository-access.ts",
+      "src/image-management/github-resources.ts",
+      "src/image-management/github-cli-request.ts"
+    ]
+  },
+  {
     "id": "paragraph",
     "name": "段落缩进",
     "version": "1.0.0",
@@ -460,7 +478,7 @@
     "version": "1.0.0",
     "core": "1",
     "required": { "source-safety": "1.0.0" },
-    "optional": ["headings", "paragraph", "check", "repair", "library", "image-edit", "web-render", "word", "pdf", "png", "formula", "figure-caption", "table-caption", "code-caption"],
+    "optional": ["headings", "paragraph", "check", "repair", "library", "github", "image-edit", "web-render", "word", "pdf", "png", "formula", "figure-caption", "table-caption", "code-caption"],
     "provides": [],
     "host": ["workspace", "editor"],
     "activation": "open",
@@ -473,6 +491,9 @@
       "src/agent-bridge/dispatch-dialog.ts",
       "src/agent-bridge/assets.ts",
       "src/agent-bridge/gallery.ts",
+      "src/agent-bridge/repositories.ts",
+      "src/agent-bridge/image-policy.ts",
+      "src/agent-bridge/image-directories.ts",
       "src/agent-bridge/input-guard.ts",
       "src/agent-bridge/tasks.ts",
       "src/agent-bridge/export.ts",

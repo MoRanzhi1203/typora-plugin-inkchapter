@@ -1,4 +1,6 @@
 import type { ImageValidation } from '../core/capability-registry'
+import { repositoryTool } from './repositories'
+import type { Repositories } from './repositories'
 import { PolicyTasks,type PolicyJob } from './image-policy'
 import { Gallery } from './gallery'
 import type { AssetPorts } from './assets'
@@ -22,12 +24,14 @@ export interface TaskContext {
   beforeEffect?(): Promise<void>
   effect(): void; verified(output: Output): void; commit(next: string, verify: () => void): Promise<void>
 }
+type FileChunk = (offset?:number) => { offset:number; base64:string; nextOffset:number|null }
 export interface TaskPlan {
   preview(): Omit<TaskPreview, 'revision' | 'running' | 'taskId'>
   configure?(option: 'directory' | 'destination' | 'prepare' | 'toggle', index: number, ctx: TaskContext): Promise<void>
-  run(ctx: TaskContext): Promise<{ items?: GalleryFact[]; link?: string } | void>
+  run(ctx: TaskContext): Promise<{ items?: GalleryFact[]; link?: string; chunk?:FileChunk } | void>
 }
 export interface TaskServices {
+  repositories?:AssetPorts['repositories']
   policy?:AssetPorts['policy']
   storage?:AssetPorts['storage']
   library?:AssetPorts['library']
@@ -42,6 +46,7 @@ export interface ResourceControl {
   commit(epoch:string,lease:SourceLease,baseline:string,next:string,verify:()=>void,dispatch?:()=>void):string
 }
 interface Job {
+  repository?:{ generation:number }; chunk?:FileChunk
   policy?:PolicyJob
   storage?:{ generation:number }
   library?: { generation:number;epoch?:string }
@@ -66,7 +71,8 @@ export class ResourceTasks {
   private snapshot?: { version: string; ids: string[]; rows: ResourceFact[] }
   constructor(private port: SourcePort, private grant: DocumentGrant, private now: () => number,
     private changed: () => void, private alive: () => boolean, private record: (status: Phase, code: Code | 'OK', id: string) => void,
-    private control?:ResourceControl,private directory?:import('./image-directories').DirectoryResolver) {}
+    private control?:ResourceControl,private directory?:import('./image-directories').DirectoryResolver,
+    private repositories?:Repositories) {}
   get busy() { return !!this.active && !(this.active.conversion && this.active.status === 'PLANNED') }
   reclaim() {
     const job = this.active
@@ -76,7 +82,8 @@ export class ResourceTasks {
   }
   private get access() { return permitted(this.grant.permissions, this.port.services!) }
   private receipt(j: Job, offset?: number) {
-    return { taskId: j.id, status: j.status, reason: j.reason, done: j.done, total: j.total, expiresAt: j.expires,
+    if (j.repository && j.status === 'SUCCEEDED') this.checkRepository(j.repository.generation)
+    return { ...(j.chunk && j.status === 'SUCCEEDED' && j.chunk(offset)),taskId: j.id, status: j.status, reason: j.reason, done: j.done, total: j.total, expiresAt: j.expires,
       ...(j.conversion && { action:j.ref.action,target:j.ref.target,conflict:j.ref.conflict,selected:j.ref.targets?.length,
         sourceVersion:j.ref.version,version:j.conversion.version }),
       outputs: j.outputs.slice(), ...(j.items && page(j.items, offset)), link: j.link, saveRequested: false }
@@ -108,7 +115,11 @@ export class ResourceTasks {
     this.cancel(job, reason)
     return job.effect || job.committed || job.outputs.length > 0 || job.status === 'CANCELLING'
   }
-  dispose() { if (this.active) this.cancel(this.active, 'CANCELLED'); this.snapshot = undefined }
+  dispose() { this.repositories?.dispose(); if (this.active) this.cancel(this.active, 'CANCELLED'); this.snapshot = undefined }
+  private checkRepository(generation:number) {
+    if (!this.repositories || !this.access.repositories || generation !== (this.port.actions?.generation ?? 0)) return denied('CAPABILITY_UNAVAILABLE')
+    this.repositories.check()
+  }
   private checkPolicy({ generation,target,epoch,automation,locations,initialize,adopt }:PolicyJob) {
     const access = this.access.imageScopes
     if (!this.control || !access?.[target] || automation && !access.automation || locations && !access.locations ||
@@ -125,6 +136,7 @@ export class ResourceTasks {
   private check(j: Job, disk = true) {
     if (!this.alive() || this.active !== j || j.controller.signal.aborted) return denied(j.reason ?? 'CANCELLED')
     if (this.now() >= j.expires) return denied('APPROVAL_EXPIRED')
+    if (j.repository) this.checkRepository(j.repository.generation)
     if (j.policy) this.checkPolicy(j.policy)
     if (j.storage && (!this.access.libraryStats || j.storage.generation !== (this.port.actions?.generation ?? 0))) return denied('CAPABILITY_UNAVAILABLE')
     if (j.library) {
@@ -177,7 +189,7 @@ export class ResourceTasks {
       const { rows, ids } = this.snapshot
       return page(rows.map((r,i) => ({ ...r, resourceId: ids[i] })), args.offset)
     }
-    const client = args.clientId!, request = JSON.stringify([tool, args.docId, args.version, args.action, args.targets, args.format, args.scope, args.target, args.conflict, args.resourceId,args.planId,args.ownerEpoch,args.method,args.settings])
+    const client = args.clientId!, request = JSON.stringify([tool, args.docId, args.version, args.action, args.targets, args.format, args.scope, args.target, args.conflict, args.resourceId,args.planId,args.ownerEpoch,args.method,args.settings,args.slot])
     if (this.used.has(client)) {
       const old = [...this.jobs.values()].find(j => j.client === client)
       return old?.request === request ? this.receipt(old) : denied('INVALID_REQUEST')
@@ -208,7 +220,8 @@ export class ResourceTasks {
     }
     const storage = tool === 'inkchapter_inspect_image_storage' ? this.port.services?.storage?.() : undefined
     if (tool === 'inkchapter_inspect_image_storage' && !storage) return denied('CAPABILITY_UNAVAILABLE')
-    const plan:TaskPlan = policy ? policy.plan : storage ? {
+    const repo = repositoryTool(tool) ? (this.repositories ?? denied('PERMISSION_DENIED')).plan(tool,args,generation) : undefined
+    const plan:TaskPlan = repo ?? (policy ? policy.plan : storage ? {
       preview:() => ({ title:'图库与图片策略',lines:[],canRun:true }),
       run:async ctx => {
         ctx.check()
@@ -216,21 +229,22 @@ export class ResourceTasks {
         ctx.check()
         ctx.verified({ result:'STORAGE_INSPECTED',details })
       },
-    } : method ? this.library!.plan(args,method,generation) : this.port.services!.plan(args, lease, indices)
+    } : method ? this.library!.plan(args,method,generation) : this.port.services!.plan(args, lease, indices))
     const j: Job = { ...(direct && { conversion:{ generation:this.port.actions?.generation ?? 0 } }),id: opaque(), client, request, plan, ref: args, baseline, status: args.action ? 'PLANNED' : 'AWAITING_APPROVAL',
       controller: new AbortController(), expires: this.now() + 180000, revision: opaque(), done: 0, total: indices.length || 1, effect: false, outputs: [] }
+    if (repo) j.repository = { generation }
     if (policy) j.policy = policy.job
     if (storage) j.storage = { generation }
     if (method) j.library = { generation,epoch:args.ownerEpoch }
     this.active = j; this.used.add(client); this.jobs.set(j.id, j)
     if (this.jobs.size > 16) this.jobs.delete(this.jobs.keys().next().value!)
-    if (method || storage || policy) void this.decide(j.revision,'accept')
+    if (method || storage || policy || repo) void this.decide(j.revision,'accept')
     else this.changed()
     return { ...this.receipt(j), action: args.action, format: args.format, selected: indices.length }
   }
   review(): TaskPreview | undefined {
     const j = this.active
-    if (!j?.plan || j.policy || j.storage || j.library || j.conversion || j.status === 'PLANNED') return
+    if (!j?.plan || j.repository || j.policy || j.storage || j.library || j.conversion || j.status === 'PLANNED') return
     if (j.status === 'AWAITING_APPROVAL') {
       try { return { ...j.plan.preview(), taskId: j.id, revision: j.revision } }
       catch (error) { this.fail(j, errorCode(error)); return }
@@ -296,7 +310,7 @@ export class ResourceTasks {
       const result = await plan.run(ctx)
       if (!j.committed) ctx.check()
       if (j.effect || !j.outputs.length) return denied('OUTCOME_UNKNOWN')
-      j.items = result?.items; j.link = result?.link; j.done = j.total
+      j.chunk = result?.chunk; j.items = result?.items; j.link = result?.link; j.done = j.total
       this.finish(j, 'SUCCEEDED')
     } catch (e) { this.fail(j, e instanceof Refusal && e.code === 'IME_ACTIVE' ? e.code : j.reason ?? errorCode(e)) }
   }

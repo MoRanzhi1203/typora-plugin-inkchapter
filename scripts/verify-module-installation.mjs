@@ -78,6 +78,13 @@ for (const file of ['src/image-management/local-library.ts', 'src/image-manageme
   assert.equal(publishing.inputs.filter(f => f === file).length, 1, file)
 }
 assert.ok(!publishing.inputs.some(f => /modelcontextprotocol|inkchapter-mcp|github-resources|github-cli-request|image-upload-service/.test(f)))
+const connected = await buildSelection(['agent-bridge','github'])
+assert.deepEqual(new Set(connected.ids),new Set(['source-safety','agent-bridge','library','github']))
+for (const file of ['src/modules/github-entry.ts','src/image-management/github-resources.ts','src/image-management/github-cli-request.ts']) {
+  assert.equal(connected.inputs.filter(f => f === file).length,1,file)
+  assert.ok(!publishing.inputs.includes(file),file)
+}
+assert.ok(!connected.inputs.some(f => /modelcontextprotocol|inkchapter-mcp|image-upload-service/.test(f)))
 const editing = await buildSelection(['agent-bridge', 'repair'])
 assert.deepEqual(editing.ids, ['source-safety', 'agent-bridge', 'check', 'repair'])
 for (const file of ['src/agent-bridge/operations.ts', 'src/document-utilities/agent-fix-plan.ts', 'src/modules/source-session.ts']) {

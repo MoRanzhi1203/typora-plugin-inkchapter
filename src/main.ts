@@ -92,6 +92,7 @@ import {
   restoreTyporaUploaderFromLatestBackup,
   switchTyporaUploaderToInkChapter,
 } from './image-management/typora-uploader-switch'
+import { repositoryAccess } from './image-management/repository-access'
 import { globalPolicy } from './image-management/global-image-policy'
 import { policyEditor } from './image-management/image-policy-edit'
 import { storageReader } from './image-management/library-overview'
@@ -4472,6 +4473,7 @@ export default class extends Plugin<InkChapterSettings> {
       paragraph: () => !!this.numberingService?.paragraphControl,
       formula: () => !!this.captionService,
       library: () => !!this.imageAssetService,
+      github: () => !!this.imageAssetService && !!this.imageCredentialStore,
     } },'1',host)
     this.register(bindModuleQueries(this.actions,manager,this.manifest.version))
     this.register(bindBuiltins(this.actions,catalog,host,{
@@ -4524,6 +4526,7 @@ export default class extends Plugin<InkChapterSettings> {
         refresh: () => this.refreshConfiguredUi(),
       }),
       services: assetServices({
+        repositories:() => repositoryAccess(() => this.imageDataBaseDir,() => this.settings.get('image'),() => this.getOrCreateCredentialStore() ?? undefined),
         policy:() => this.imageDocumentScopeService && policyEditor(this.imageDocumentScopeService,
           () => this.refreshActiveImageScope(),globalPolicy(pluginSettings,() => this.imageDataBaseDir)),
         storage:() => storageReader(() => this.imageDataBaseDir,() => this.settings.get('image')),

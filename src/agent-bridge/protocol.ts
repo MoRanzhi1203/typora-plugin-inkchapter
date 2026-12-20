@@ -1,6 +1,6 @@
 /** Shared, closed schemas. No host, SDK or platform imports. */
 export const protocol = '1.4'
-export const connectorVersion = '1.57.0'
+export const connectorVersion = '1.58.0'
 export const frameLimit = 65536
 export const idPattern = /^[a-f0-9]{32}$/
 export type Patch = { start: number; end: number; before: string; after: string }
@@ -35,6 +35,9 @@ export const permissions = {
   recordsRead: '读取本连接的联通记录和已结束任务结果（任务结果另需接收任务）',
   recordsClear: '允许清空本连接的联通记录和已结束任务结果（含读取，不可撤销）',
   workflowExport: '工作流连续导出到本稿目录（编号副本同目录，排版文件另建子目录，排版可能加载图片，不覆盖）',
+  repositoryCheck: '检查选定 GitHub 仓库的连接、凭据状态、分支、目录和可见性（发送网络请求）',
+  repositoryList: '列出选定 GitHub 仓库下的图片和 Markdown 路径及大小（含连接检查）',
+  repositoryRead: '读取选定目录的图片和 Markdown 文件内容（含私有文件和目录查询）',
   imageDocument: '查看当前图片策略并修改本文档的图片配置覆盖（需连续修改）',
   imageFolder: '查看当前图片策略并修改所在文件夹的图片配置覆盖（影响其他文档，需连续修改）',
   imageGlobal: '查看并修改本库的全局图片策略、缓存及任务限额（影响其他稿件，需连续修改）',
@@ -138,6 +141,10 @@ export const tasks = {
     target:{ type:'string',enum:['document-directory'] },conflict:{ type:'string',enum:['reject'] },
     targets:{ type:'array',minItems:1,maxItems:24,items:schema({ resourceId:id }) } }),
   inkchapter_execute_image_conversion: schema({ taskId:id,ownerEpoch:id }),
+  inkchapter_list_repositories: schema(action),
+  inkchapter_check_repository: schema({ ...action,slot:{ type:'integer',minimum:0,maximum:11 } }),
+  inkchapter_list_repository: schema({ ...action,slot:{ type:'integer',minimum:0,maximum:11 } }),
+  inkchapter_read_repository_file: schema({ ...action,resourceId:id }),
   inkchapter_plan_image_scope: schema({ ...action,target:{ type:'string',enum:['document','folder','global'] },
     method:{ type:'string',enum:['patch','clear','switch','initialize'] },settings:{ type:'object',additionalProperties:true } }),
   inkchapter_apply_image_scope: schema({ ...action,target:{ type:'string',enum:['document','folder','global'] },ownerEpoch:id,planId:id }),
@@ -150,7 +157,7 @@ export const tasks = {
   inkchapter_cancel_task: job,
 }
 export type TaskTool = keyof typeof tasks
-export function permitted(permissions: readonly Permission[], service: { formats(): Format[]; actions(): Transfer[]; gallery(): string[]; share(): boolean;storage?():unknown;policy?():unknown }) {
+export function permitted(permissions: readonly Permission[], service: { formats(): Format[]; actions(): Transfer[]; gallery(): string[]; share(): boolean;storage?():unknown;policy?():unknown;repositories?():unknown }) {
   const has = (p: Permission) => permissions.includes(p)
   const formats = has('export') ? service.formats() : []
   const actions = !has('resources') ? [] : service.actions().filter(a => a === 'upload' ? has('transfer') && has('remoteWrite') :
@@ -161,10 +168,15 @@ export function permitted(permissions: readonly Permission[], service: { formats
   const local = has('libraryRead') && service.gallery().includes('library')
   const imageScopes = (has('imageDocument') || has('imageFolder') || has('imageGlobal')) && service.policy?.()
     ? { document:has('imageDocument'),folder:has('imageFolder'),global:has('imageGlobal'),locations:has('imageLocations'),initialize:has('imageInitialize'),adopt:has('imageAdopt'),automation:has('imageAutomation') } : undefined
-  return { formats, actions, gallery, ...(imageScopes && { imageScopes }), ...(has('libraryStats') && service.storage?.() ? { libraryStats:true } : {}), ...(local && { libraryRead:true,libraryIndex:has('libraryIndex') }), ...(conversions && { conversions }), inspect: has('resources') || has('imageConvert'), share: has('share') && has('gallery') && has('remoteWrite') && service.share() }
+  const repositories = has('repositoryCheck') && service.repositories?.()
+    ? { list:has('repositoryList'),read:has('repositoryRead') } : undefined
+  return { formats, actions, gallery, ...(repositories && { repositories }), ...(imageScopes && { imageScopes }), ...(has('libraryStats') && service.storage?.() ? { libraryStats:true } : {}), ...(local && { libraryRead:true,libraryIndex:has('libraryIndex') }), ...(conversions && { conversions }), inspect: has('resources') || has('imageConvert'), share: has('share') && has('gallery') && has('remoteWrite') && service.share() }
 }
 export function supports(tool: TaskTool, access: ReturnType<typeof permitted>) {
   switch (tool) {
+    case 'inkchapter_list_repositories': case 'inkchapter_check_repository': return !!access.repositories
+    case 'inkchapter_list_repository': return !!access.repositories?.list
+    case 'inkchapter_read_repository_file': return !!access.repositories?.read
     case 'inkchapter_plan_image_scope': case 'inkchapter_apply_image_scope': return !!access.imageScopes
     case 'inkchapter_inspect_image_storage': return !!access.libraryStats
     case 'inkchapter_list_library': case 'inkchapter_verify_library': return !!access.libraryRead
@@ -338,6 +350,10 @@ export const routes = {
   inkchapter_apply_resource_transfer: 'resource.apply',
   inkchapter_plan_image_conversion:'image.convert',
   inkchapter_execute_image_conversion:'image.execute',
+  inkchapter_list_repositories:'remote.scopes',
+  inkchapter_check_repository:'remote.connection',
+  inkchapter_list_repository:'remote.list',
+  inkchapter_read_repository_file:'remote.read',
   inkchapter_plan_image_scope:'image.scope-plan',
   inkchapter_apply_image_scope:'image.scope',
   inkchapter_inspect_image_storage:'gallery.summary',

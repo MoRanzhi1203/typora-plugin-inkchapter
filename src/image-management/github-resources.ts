@@ -105,6 +105,9 @@ export class GitHubResources {
     }
     return this.tree(repo,sha)
   }
+  async checkDirectory(repo: Repository) {
+    await this.directory(repo,repo.profile.remoteDirectory)
+  }
   async list(repo: Repository): Promise<RemoteItem[]> {
     const pending = [repo.profile.remoteDirectory], results: RemoteItem[] = []
     for (let i = 0; i < pending.length; i++) {

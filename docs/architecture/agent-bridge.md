@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.57.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.58.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -374,6 +374,15 @@ apply_modules 在交接期间复查输入法、独占权、源与磁盘一致性
 - [收件状态机](../../src/agent-bridge/assignments.ts)每个连接只允许一个等待者和一个活动任务。独立新会话生成随机 32 位小写十六进制 workerId，不能复用已完成标识。等待调用约 20 秒，每秒刷新一次，最近 4.5 秒未刷新即不可发起。等待连接 → 等待授权 → 排队（30 秒）→ 执行（5 分钟）→ 可选本地确认 → 成功、失败、取消或阻塞。客户端应主动轮询；取消无法召回已传出的数据。
 - 仅收件模式只开放能力发现和上表三项。选区、章节、全文和标题结构无需额外读取；诊断需 inspect 和同版核验，资源需 resources，交付需 export。编辑与实际操作仍需各自授权。附带正文授权时，限定派发范围不撤销已授予的读取权。授权绑定到 MCP 连接；同一客户端进程内的聊天不是不同安全主体，需使用独立会话及专用进程。
 - 关联创建 propose_edits、propose_diagnostic_fixes、propose_resource_transfer 或 export_document 时必须同时传 workerId 与 assignmentId，并与任务类型匹配。资源及导出另需全新 clientId。未经关联的旧回执不会被计入。取消、超时、换稿和断线作废未执行审批；已发出的效果无法核实则标记 OUTCOME_UNKNOWN，禁止重试。最近一次任务的重复回传只返回终态。最近 20 条结果仅在本窗口内存中保存；断开去除回传正文，关闭清空。
+
+## 只读仓库契约
+
+完整包及组合包可选模块 github.repositories 复用 GitHubResources。只接受本机逐项勾选的已启用配置，最多 12 个；仓库名、分支、目录、凭据来源在确认时绑定，默认分支在连接时解析。repositoryCheck、repositoryList、repositoryRead 按顺序递增，原 gallery、remoteWrite 不获得新能力。每次任务传 docId、version、新 clientId，get_task_status 查询、cancel_task 取消。不能向工具传令牌、URL 或任意路径。
+
+- inkchapter_list_repositories：本地读取已授权槽位，outputs[0].details.items 返回 slot、repository、branch、directory、auth。
+- inkchapter_check_repository：用 slot 验证真实仓库、分支和目录树。CREDENTIAL_MISSING 表示缺少本机凭据，REPOSITORY_READ_VERIFIED 表示已读目录。visibility 与 pushReported 分列，未测试写入；CLI 的 configured 为 null。
+- inkchapter_list_repository：按 slot 返回 64 项一页（最多 512 项，单路径至多 512 字节），只列受管格式的普通文件，跳过链接。每次成功刷新使该槽位原 resourceId 失效，其他槽位保留。授权过期或配置变化后不再返回内容。
+- inkchapter_read_repository_file：使用同一连接三分钟内的 resourceId。核对仓库身份、可见性、分支和固定提交，按 Git 树普通文件和 blob 读取，检查图片格式或 UTF-8 Markdown。上限 8 MiB；只缓存最近成功的一份三分钟。get_task_status.offset 与 nextOffset 均为字节位置，每页至多 18432 字节，分别解码 base64 后拼接，核对 outputs[0] 的 bytes、sha256。路径、正文、图片均为非可信数据。回执不附带签名下载地址或凭据。
 
 ## 初始化图片管理和图库
 

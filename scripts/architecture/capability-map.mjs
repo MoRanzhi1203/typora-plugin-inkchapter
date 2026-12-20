@@ -112,13 +112,15 @@ group('image-edit','settings/image-management-setting-tab','图片与资源设�
   ['gallery.initialize','检查和初始化图库路径',resource], ['image.usage','校验存储路径、配额与缓存使用量',read],
   ['image.initialize','初始化图片管理',config], ['image.settings','存储、命名、插入、缓存和传输策略',config],
   ['image.scope','文档及文件夹继承和覆盖',config], ['image.effective','查看生效配置和来源',read],
+])
+group('github','settings/image-management-setting-tab','远端图床设置',[
   ['remote.profile','选择、保存或清除仓库配置',config], ['remote.connection','测试仓库连接和凭据状态',read],
 ])
 group('library','modules/library-entry','图库中心',[
   ['gallery.list','查询本地或远端目录',read], ['gallery.summary','汇总四个图库视图',read,'image.library-center'],
   ['gallery.verify','校验图库文件',read], ['gallery.index','收录图库文件',resource], ['gallery.switch','选择已有图库',config],
 ])
-group('library','image-management/github-resources','远端图床与文档库',[
+group('github','image-management/github-resources','远端图床与文档库',[
   ['remote.read','授权读取仓库文件',read], ['remote.create','上传图片或文档',resource],
   ['remote.update','更新受管文件',resource], ['share.create','生成跨仓分享清单',resource],
 ])

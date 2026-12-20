@@ -16,6 +16,7 @@ import { Refusal } from './document'
 import type { RemoteServices } from './remote'
 
 export interface AssetPorts {
+  repositories?():import('../image-management/repository-access').RepositoryAccess|undefined
   policy?():import('../image-management/image-policy-edit').PolicyEditor|undefined
   storage?():import('../image-management/library-overview').StorageReader|undefined
   copies?: NumberingPorts
@@ -124,7 +125,7 @@ function conversion(ports: AssetPorts, lease: SourceLease, refs: MarkdownImageRe
 export function assetServices(ports: AssetPorts): TaskServices {
   const formats = (): Format[] => [...availableFormats(ports.installed), ...numberedFormats.filter(f => ports.copies?.numbering(f))]
   return {
-    policy:ports.policy, storage:ports.storage,
+    repositories:ports.repositories, policy:ports.policy, storage:ports.storage,
     formats, inspect: inspectReferences, validateImage: validateReference, library:() => ports.library(),
     actions() {
       const result = ports.convert() ? Object.keys(titles) as Transfer[] : []
