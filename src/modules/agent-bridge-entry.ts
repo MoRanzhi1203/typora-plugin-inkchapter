@@ -31,6 +31,7 @@ export const activate: PackageFeature = ({ home, app, actions, modules, configur
       },
       placement: () => scope.get('image.placement'),
       convert: () => scope.get('image.convert'),
+      navigationFiles: () => scope.get('navigation.files'),
       profiles: () => scope.get('github.profiles'),
       uploader: () => scope.get<AssetPorts['uploader']>('image.uploader')?.(),
       project: () => scope.get('library.migration'),

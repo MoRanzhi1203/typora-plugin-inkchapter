@@ -614,6 +614,9 @@ export class Sessions {
         const packages = permissions.includes('packageExport') || permissions.includes('packageReceive')
         if (packages && !continuous) throw new Refusal('PERMISSION_DENIED')
         if (packages && (!this.source.services?.repositories?.()?.packages || !this.source.services?.policy?.())) throw new Refusal('CAPABILITY_UNAVAILABLE')
+        const copyMarkdown = permissions.includes('markdownCopy')
+        if (copyMarkdown && !continuous) throw new Refusal('PERMISSION_DENIED')
+        if (copyMarkdown && (!this.source.services?.navigationFiles?.() || !this.source.services.protectedDocument)) throw new Refusal('CAPABILITY_UNAVAILABLE')
         const managingProfiles = permissions.includes('profileManage'), clearing = permissions.includes('profileClear')
         if (managingProfiles && !continuous || clearing && !managingProfiles) throw new Refusal('PERMISSION_DENIED')
         const profiles = managingProfiles ? this.source.services?.profiles?.() : undefined
@@ -625,11 +628,13 @@ export class Sessions {
         const projects = permissions.includes('projectMigrate'), rollback = permissions.includes('projectRollback'), cleanup = permissions.includes('projectCleanup')
         if ((rollback || cleanup) && !projects || projects && !continuous) throw new Refusal('PERMISSION_DENIED')
         if (projects && (!this.source.services?.project?.() || !this.source.services.protectedDocument)) throw new Refusal('CAPABILITY_UNAVAILABLE')
-        const directory = projects || packages || offline || locations || sourceImages || web || download ? bindDirectories({ ...(locations && directories),
+        const directory = copyMarkdown || projects || packages || offline || locations || sourceImages || web || download ? bindDirectories({ ...(locations && directories),
+          ...(copyMarkdown && { markdownSource:directories.markdownSource,markdownTarget:directories.markdownTarget }),
           ...(projects && { migrationProject:directories.migrationProject,migrationSource:directories.migrationSource,migrationTarget:directories.migrationTarget }),
           packageSource:packages ? directories.packageSource : undefined,packageTarget:packages ? directories.packageTarget : undefined,
           offlineRoot:offline || locations ? directories.offlineRoot : undefined,
           sourceRoot:sourceImages ? directories.sourceRoot : undefined,downloadRoot:web || download ? directories.downloadRoot : undefined }) : undefined
+        if (copyMarkdown) { directory!('markdownSource'); directory!('markdownTarget') }
         if (projects) { directory!('migrationProject'); directory!('migrationSource'); directory!('migrationTarget') }
         if (packages) { directory!('packageSource'); directory!('packageTarget') }
         if (offline) directory!('offlineRoot')
@@ -725,7 +730,7 @@ export class Sessions {
             ...(remoteCreate ? ['resource.create'] as const : []), ...(update ? ['resource.overwrite'] as const : []),
             ...(libraryIndex ? ['gallery.index'] as const : []),
             ...(rollback || cleanup ? ['resource.delete'] as const : []),
-            ...(projects || images || directImages || placing || webLocal || localize ? ['resource.read','resource.transfer'] as const : []), ...(refreshPins ? ['export.overwrite'] as const : []), ...(exports || packages || offline || inlineShare ? ['export.create'] as const : []),
+            ...(copyMarkdown || projects || images || directImages || placing || webLocal || localize ? ['resource.read','resource.transfer'] as const : []), ...(refreshPins ? ['export.overwrite'] as const : []), ...(exports || packages || offline || inlineShare ? ['export.create'] as const : []),
             ...(editFlows ? ['workflow.manage'] as const : []), ...(permissions.includes('workflowRun') ? ['workflow.run'] as const : []),
             ...(configWrite ? ['config.read','config.write'] as const : []),
             ...(permissions.includes('formatDelete') ? ['config.delete-format'] as const : []),
@@ -785,7 +790,7 @@ export class Sessions {
         }
         if (permissions.some(usesResources) && this.source.services) p.tasks = new ResourceTasks(this.source, p.grant, this.now,
           () => this.io.update(), () => this.peers.get(id) === p && p.expires > this.now(),
-          record,managingProfiles || uploader || projects || packages || offline || imageCancel || inlineShare || placing || directImages || web || download || upload || publish || remoteCreate || update || policy || libraryIndex ? control : undefined,directory,repositories,webGrant,profileTasks)
+          record,copyMarkdown || managingProfiles || uploader || projects || packages || offline || imageCancel || inlineShare || placing || directImages || web || download || upload || publish || remoteCreate || update || policy || libraryIndex ? control : undefined,directory,repositories,webGrant,profileTasks)
         if (p.grant.propose) p.operations = new Operations(this.source, p.grant, this.now,
           record, () => this.io.update())
         if (permissions.includes('workflowRun') && p.configuration) p.workflows = new Workflows({
@@ -1143,7 +1148,7 @@ export class Sessions {
         throw new Refusal('DOCUMENT_LOCKED')
       }
       const structure = structural(tool, value.args)
-      if ((tool.endsWith('_remote_profile') || tool.endsWith('_uploader') || projectMethod(tool) || tool.endsWith('_image_package') || tool.endsWith('_image_receive') || tool.includes('_offline_') || tool.endsWith('_window_images') || tool.endsWith('_inline_share') || placementTool(tool) || repositoryTool(tool) || sourceTool(tool) || tool.endsWith('_image_scope') || tool.endsWith('_library') || tool === 'inkchapter_inspect_image_storage') && p.inbox?.receipt) throw new Refusal('PERMISSION_DENIED')
+      if ((tool.endsWith('_markdown_copy') || tool.endsWith('_remote_profile') || tool.endsWith('_uploader') || projectMethod(tool) || tool.endsWith('_image_package') || tool.endsWith('_image_receive') || tool.includes('_offline_') || tool.endsWith('_window_images') || tool.endsWith('_inline_share') || placementTool(tool) || repositoryTool(tool) || sourceTool(tool) || tool.endsWith('_image_scope') || tool.endsWith('_library') || tool === 'inkchapter_inspect_image_storage') && p.inbox?.receipt) throw new Refusal('PERMISSION_DENIED')
       if (tool.endsWith('_image_conversion') && (!p.grant?.permissions.includes('imageConvert') || p.inbox?.receipt)) throw new Refusal('PERMISSION_DENIED')
       if ((structure || tool === 'inkchapter_propose_replacement') && p.inbox?.receipt) throw new Refusal('PERMISSION_DENIED')
       const service = structure ? 'operations' : route(tool).service
@@ -1154,7 +1159,7 @@ export class Sessions {
         !!value.args.clientId && !!p.tasks?.hasIntent(value.args.clientId))
       if (tool === 'inkchapter_get_edit_state' && !p.grant?.propose) throw new Refusal('PERMISSION_DENIED')
       if (this.editing.busy && (tool === 'inkchapter_request_apply' || service === 'tasks' && !value.args.taskId &&
-          tool !== 'inkchapter_inspect_resources' && !sourceTool(tool) && tool !== 'inkchapter_inspect_image_storage' && !repositoryTool(tool) && !tool.endsWith('_remote_profile') && !tool.endsWith('_uploader') && !projectMethod(tool) && !tool.endsWith('_image_package') && !tool.endsWith('_image_receive') && !tool.includes('_offline_') && !tool.endsWith('_image_scope') && !tool.endsWith('_library') && !tool.endsWith('_window_images') && !tool.endsWith('_inline_share') && !placementTool(tool) && tool !== 'inkchapter_plan_image_conversion')) throw new Refusal('TASK_BUSY')
+          tool !== 'inkchapter_inspect_resources' && !sourceTool(tool) && tool !== 'inkchapter_inspect_image_storage' && !repositoryTool(tool) && !tool.endsWith('_markdown_copy') && !tool.endsWith('_remote_profile') && !tool.endsWith('_uploader') && !projectMethod(tool) && !tool.endsWith('_image_package') && !tool.endsWith('_image_receive') && !tool.includes('_offline_') && !tool.endsWith('_image_scope') && !tool.endsWith('_library') && !tool.endsWith('_window_images') && !tool.endsWith('_inline_share') && !placementTool(tool) && tool !== 'inkchapter_plan_image_conversion')) throw new Refusal('TASK_BUSY')
       if (tool === 'inkchapter_get_edit_state' && this.editing.holder === p.session) this.editing.check(this.target(p))
       if (p.workflows?.busy && !['inkchapter_get_workflow_status','inkchapter_cancel_workflow','inkchapter_run_workflow',
         'inkchapter_get_edit_state','inkchapter_get_capabilities'].includes(tool)) throw new Refusal('TASK_BUSY')

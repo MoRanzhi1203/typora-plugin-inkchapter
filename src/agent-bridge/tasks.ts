@@ -4,6 +4,7 @@ import { InlineShare,type shareRenderer } from './inline-share'
 import { ImagePlacement,placementTool } from './image-placement'
 import { ImageSources,sourceTool } from './image-sources'
 import type { ProfileTasks } from './repository-profiles'
+import { MarkdownTransfer } from './markdown-transfer'
 import { UploaderTasks } from './uploader'
 import { ProjectImages,projectMethod,type ProjectMethod } from './project-images'
 import { ImagePackages } from './image-packages'
@@ -52,6 +53,7 @@ export interface TaskServices {
   windowImages?:AssetPorts['windowImages']
   inlineShare?():ReturnType<typeof shareRenderer>
   placement?:AssetPorts['placement']
+  navigationFiles?:AssetPorts['navigationFiles']
   profiles?:AssetPorts['profiles']
   uploader?:AssetPorts['uploader']
   project?:AssetPorts['project']
@@ -75,7 +77,7 @@ interface Job {
   policy?:PolicyJob
   source?:{ generation:number; copy:boolean }
   windowImages?:{ generation:number;epoch?:string;port:NonNullable<TaskServices['windowImages']> }
-  preference?:{ generation:number;epoch?:string;kind:'profiles'|'uploader' }
+  boundTask?:{ generation:number;epoch?:string;kind:'profiles'|'uploader'|'markdownCopy' }
   project?:{ generation:number;epoch?:string;method:ProjectMethod }
   exportCopy?:{ generation:number;epoch?:string;pack?:'export'|'receive';offline?:'copy'|'pin';refresh?:boolean }
   storage?:{ generation:number }
@@ -97,6 +99,7 @@ export class ResourceTasks {
   private jobs = new Map<string, Job>()
   private used = new Set<string>()
   private active?: Job
+  private markdownCopy = new MarkdownTransfer(()=>this.now())
   private uploader = new UploaderTasks(()=>this.now())
   private projects = new ProjectImages(()=>this.now())
   private packages = new ImagePackages(()=>this.now())
@@ -122,6 +125,7 @@ export class ResourceTasks {
     this.windowWork?.release()
     this.sharing?.release()
     this.placement?.release()
+    this.markdownCopy.release()
     this.profileTasks?.release()
     this.uploader.release()
     this.projects.release()
@@ -134,7 +138,7 @@ export class ResourceTasks {
     this.repositories?.release()
     this.policy?.release()
     this.library?.release()
-    if (job && (job.conversion || job.windowImages || job.preference || job.project || job.exportCopy || job.placement || job.library?.epoch || job.policy || job.repository?.scope) && !job.committed) this.cancel(job,'EDIT_OWNERSHIP_REQUIRED')
+    if (job && (job.conversion || job.windowImages || job.boundTask || job.project || job.exportCopy || job.placement || job.library?.epoch || job.policy || job.repository?.scope) && !job.committed) this.cancel(job,'EDIT_OWNERSHIP_REQUIRED')
   }
   private get access() { return permitted(this.grant.permissions, this.port.services!) }
   private receipt(j: Job, offset?: number) {
@@ -176,7 +180,7 @@ export class ResourceTasks {
     this.cancel(job, reason)
     return job.effect || job.committed || job.outputs.length > 0 || job.status === 'CANCELLING'
   }
-  dispose() { this.profileTasks?.release(); this.uploader.dispose(); this.projects.dispose(); this.packages.release(); this.offline.release(); this.dualLinks.release(); this.uploadPages.release(); this.batches.release(); this.webDownloads?.release(); this.windowWork?.release(); this.sharing?.release(); this.placement?.release(); this.sources?.dispose(); this.repositories?.dispose(); if (this.active) this.cancel(this.active, 'CANCELLED'); this.snapshot = undefined }
+  dispose() { this.markdownCopy.release(); this.profileTasks?.release(); this.uploader.dispose(); this.projects.dispose(); this.packages.release(); this.offline.release(); this.dualLinks.release(); this.uploadPages.release(); this.batches.release(); this.webDownloads?.release(); this.windowWork?.release(); this.sharing?.release(); this.placement?.release(); this.sources?.dispose(); this.repositories?.dispose(); if (this.active) this.cancel(this.active, 'CANCELLED'); this.snapshot = undefined }
   private checkRepository(generation:number,web=false) {
     if (web) {
       if (!this.webGrant || !this.access.webDownload || generation !== (this.port.actions?.generation ?? 0)) return denied('CAPABILITY_UNAVAILABLE')
@@ -219,10 +223,10 @@ export class ResourceTasks {
       if (!this.control || !this.access.windowImages || this.port.services?.windowImages !== port || generation !== (this.port.actions?.generation ?? 0)) return denied('CAPABILITY_UNAVAILABLE')
       if (epoch) this.control.check(epoch,generation,'resource.cancel')
     }
-    if (j.preference) {
-      const { generation,epoch,kind } = j.preference
+    if (j.boundTask) {
+      const { generation,epoch,kind } = j.boundTask
       if (!this.control || !this.access[kind] || generation !== (this.port.actions?.generation ?? 0)) return denied('CAPABILITY_UNAVAILABLE')
-      if (epoch) this.control.check(epoch,generation,kind==='profiles' ? 'remote.profiles' : 'host.uploader')
+      if (epoch) this.control.check(epoch,generation,kind==='markdownCopy' ? 'resource.transfer' : kind==='profiles' ? 'remote.profiles' : 'host.uploader')
     }
     if (j.project) {
       const { generation,epoch,method } = j.project
@@ -359,10 +363,11 @@ export class ResourceTasks {
       this.windowWork ??= new WindowImageWork(this.now)
       windowPlan = this.windowWork.plan(args,generation,windowPort)
     }
-    const preference = tool.endsWith('_remote_profile') ? 'profiles' : tool.endsWith('_uploader') ? 'uploader' : undefined
-    if (preference && (!this.control || !access[preference])) return denied('PERMISSION_DENIED')
-    const preferencePlan = preference==='profiles' ? (this.profileTasks ?? denied('PERMISSION_DENIED')).plan(args,generation,baseline,()=>this.port.services?.profiles?.()) :
-      preference==='uploader' ? this.uploader.plan(args,generation,baseline,this.port.services!) : undefined
+    const boundTask = tool.endsWith('_markdown_copy') ? 'markdownCopy' : tool.endsWith('_remote_profile') ? 'profiles' : tool.endsWith('_uploader') ? 'uploader' : undefined
+    if (boundTask && (!this.control || !access[boundTask])) return denied('PERMISSION_DENIED')
+    const boundPlan = boundTask==='markdownCopy' ? this.markdownCopy.plan(args,generation,baseline,this.port.services!,this.directory ?? denied('PERMISSION_DENIED')) :
+      boundTask==='profiles' ? (this.profileTasks ?? denied('PERMISSION_DENIED')).plan(args,generation,baseline,()=>this.port.services?.profiles?.()) :
+      boundTask==='uploader' ? this.uploader.plan(args,generation,baseline,this.port.services!) : undefined
     const project = projectMethod(tool)
     let projectPlan:TaskPlan|undefined
     if (project) {
@@ -407,7 +412,7 @@ export class ResourceTasks {
       this.sources ??= new ImageSources(this.directory,this.now)
       local = this.sources.plan(args,generation,this.port.services!,copy ? { index,row:this.snapshot!.rows[index] } : undefined)
     }
-    const plan:TaskPlan = preferencePlan ?? projectPlan ?? windowPlan ?? inlineShare ?? placement ?? local ?? repo ?? (policy ? policy.plan : storage ? {
+    const plan:TaskPlan = boundPlan ?? projectPlan ?? windowPlan ?? inlineShare ?? placement ?? local ?? repo ?? (policy ? policy.plan : storage ? {
       preview:() => ({ title:'图库与图片策略',lines:[],canRun:true }),
       run:async ctx => {
         ctx.check()
@@ -419,7 +424,7 @@ export class ResourceTasks {
     const j: Job = { ...(direct && { conversion:{ generation:this.port.actions?.generation ?? 0 } }),id: opaque(), client, request, plan, ref: args, baseline, status: args.action ? 'PLANNED' : 'AWAITING_APPROVAL',
       controller: new AbortController(), expires: this.now() + 180000, revision: opaque(), done: 0, total: indices.length || 1, effect: false, outputs: [] }
     if (windowPort) j.windowImages = { generation,epoch:args.ownerEpoch,port:windowPort }
-    if (preference) j.preference = { generation,epoch:args.ownerEpoch,kind:preference }
+    if (boundTask) j.boundTask = { generation,epoch:args.ownerEpoch,kind:boundTask }
     if (project) j.project = { generation,epoch:args.ownerEpoch,method:project }
     if (inlineShare) j.exportCopy = { generation,epoch:args.ownerEpoch,offline,refresh,pack }
     if (placement || localize) j.placement = { generation,epoch:args.ownerEpoch,localize }
@@ -430,13 +435,13 @@ export class ResourceTasks {
     if (method) j.library = { generation,epoch:args.ownerEpoch }
     this.active = j; this.used.add(client); this.jobs.set(j.id, j)
     if (this.jobs.size > 16) this.jobs.delete(this.jobs.keys().next().value!)
-    if (method || storage || policy || repo || local || placement || inlineShare || preferencePlan || projectPlan || windowPlan) void this.decide(j.revision,'accept')
+    if (method || storage || policy || repo || local || placement || inlineShare || boundPlan || projectPlan || windowPlan) void this.decide(j.revision,'accept')
     else this.changed()
     return { ...this.receipt(j), action: args.action, format: args.format, selected: indices.length }
   }
   review(): TaskPreview | undefined {
     const j = this.active
-    if (!j?.plan || j.windowImages || j.preference || j.project || j.exportCopy || j.placement || j.source || j.repository || j.policy || j.storage || j.library || j.conversion || j.status === 'PLANNED') return
+    if (!j?.plan || j.windowImages || j.boundTask || j.project || j.exportCopy || j.placement || j.source || j.repository || j.policy || j.storage || j.library || j.conversion || j.status === 'PLANNED') return
     if (j.status === 'AWAITING_APPROVAL') {
       try { return { ...j.plan.preview(), taskId: j.id, revision: j.revision } }
       catch (error) { this.fail(j, errorCode(error)); return }
@@ -463,12 +468,12 @@ export class ResourceTasks {
       const direct = j.conversion ?? j.placement
       const beforeEffect = async () => {
         this.check(j)
-        const clear = direct || j.windowImages?.epoch || j.preference?.epoch || j.project?.epoch || j.exportCopy?.epoch || j.library?.epoch || j.policy?.epoch || j.repository?.epoch ? await this.control!.clear() : await this.port.inputClear?.()
+        const clear = direct || j.windowImages?.epoch || j.boundTask?.epoch || j.project?.epoch || j.exportCopy?.epoch || j.library?.epoch || j.policy?.epoch || j.repository?.epoch ? await this.control!.clear() : await this.port.inputClear?.()
         if (!clear) return denied('IME_ACTIVE')
         this.check(j)
       }
       const ctx: TaskContext = {
-        ...((j.ref.action || j.windowImages?.epoch || j.preference?.epoch || j.project?.epoch || j.exportCopy?.epoch || j.library?.epoch || j.policy?.epoch || j.repository?.epoch) && { beforeEffect }),
+        ...((j.ref.action || j.windowImages?.epoch || j.boundTask?.epoch || j.project?.epoch || j.exportCopy?.epoch || j.library?.epoch || j.policy?.epoch || j.repository?.epoch) && { beforeEffect }),
         lease, signal: j.controller.signal, check: () => { this.check(j) },
         effect: () => { this.check(j); j.effect = true },
         verified: output => { j.outputs.push(output); j.effect = false },

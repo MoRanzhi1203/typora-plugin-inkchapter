@@ -49,6 +49,8 @@ export interface CopyFileOptions {
   conflictPolicy?: ConflictPolicy
   /** 允许的扩展名（小写），默认 .md / .markdown。 */
   allowedExtensions?: readonly string[]
+  /** Recheck an external grant after filesystem probes, immediately before each copy. */
+  beforeCopy?:(source:string,destination:string)=>Promise<()=>void>
 }
 
 export interface CopyEntry {
@@ -191,11 +193,11 @@ export class FileCopyService {
     }
 
     if (policy === 'rename') {
-      return this.copyWithUniqueName(source, sourcePath, sourceStat.size, destination, fileName, existing !== null)
+      return this.copyWithUniqueName(source, sourcePath, sourceStat.size, destination, fileName, existing !== null,options.beforeCopy)
     }
 
     const overwrite = policy === 'overwrite'
-    return this.copyTo(source, sourcePath, sourceStat.size, directTarget, overwrite, existing !== null)
+    return this.copyTo(source, sourcePath, sourceStat.size, directTarget, overwrite, existing !== null,options.beforeCopy)
   }
 
   private async copyWithUniqueName(
@@ -205,6 +207,7 @@ export class FileCopyService {
     destinationDir: string,
     fileName: string,
     hasConflict: boolean,
+    beforeCopy?:CopyFileOptions['beforeCopy'],
   ): Promise<CopyEntry> {
     let conflict = hasConflict
     for (let index = 1; index <= MAX_RENAME_ATTEMPTS; index++) {
@@ -215,7 +218,7 @@ export class FileCopyService {
         conflict = true
         continue
       }
-      const result = await this.copyTo(source, sourcePath, sourceSize, candidate, false, conflict)
+      const result = await this.copyTo(source, sourcePath, sourceSize, candidate, false, conflict,beforeCopy)
       if (result.status === 'failed' && result.reason === 'COPY_FAILED' && result.detail === 'EEXIST') {
         conflict = true
         continue
@@ -235,8 +238,10 @@ export class FileCopyService {
     destinationPath: string,
     overwrite: boolean,
     conflict: boolean,
+    beforeCopy?:CopyFileOptions['beforeCopy'],
   ): Promise<CopyEntry> {
     const flags = overwrite ? 0 : fs.constants.COPYFILE_EXCL
+    if (beforeCopy) (await beforeCopy(sourcePath,destinationPath))()
     try {
       await fs.promises.copyFile(sourcePath, destinationPath, flags)
       const copiedSize = (await fs.promises.stat(destinationPath)).size

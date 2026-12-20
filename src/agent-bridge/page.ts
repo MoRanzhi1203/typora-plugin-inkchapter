@@ -113,6 +113,7 @@ class AgentPage extends SettingTab {
       (peer.permissions?.includes('sourceImages') ? ' · 可读取选定目录的图片' : '') +
       (peer.permissions?.includes('copyImages') ? ' · 可读取本稿原图' : '') +
       (peer.permissions?.includes('imageCancel') ? ' · 可取消本窗口图片任务' : '') +
+      (peer.permissions?.includes('markdownCopy') ? ' · 可在指定目录间复制 Markdown' : '') +
       (peer.permissions?.includes('profileManage') ? ' · 可管理已选仓库配置' : '') +
       (peer.permissions?.includes('profileClear') ? ' · 可清除已选仓库配置' : '') +
       (peer.permissions?.includes('uploaderSwitch') ? ' · 可切换和恢复原生上传器' : '') +
@@ -365,6 +366,7 @@ class AgentPage extends SettingTab {
       const repos = remoteImages?.choices() ?? []
       const selection = new Map<number,import('../image-management/repository-access').RepositoryChoice>()
       for (const key of Object.keys(permissions) as Permission[]) {
+        if (key==='markdownCopy' && !this.port.services?.navigationFiles?.()) continue
         if (key.startsWith('profile') && !this.port.services?.profiles?.()) continue
         if (key==='uploaderSwitch' && !this.port.services?.uploader?.()) continue
         if (key.startsWith('project') && !this.port.services?.project?.()) continue
@@ -436,6 +438,13 @@ class AgentPage extends SettingTab {
         }
       }
       const directories:DirectoryChoices = {}
+      if (this.port.services?.navigationFiles?.()) {
+        for (const role of ['markdownSource','markdownTarget'] as const) {
+          const label = text(extras,'label',directoryRoles[role]),input = text(label,'input')
+          input.type = 'text'; input.maxLength = 512; input.autocomplete = 'off'; input.placeholder = '仅限此目录下的文件，不含子目录'
+          input.oninput = event => { if (event.isTrusted) directories[role] = input.value }
+        }
+      }
       if (this.port.services?.profiles?.()) {
         const label = text(extras,'label','允许管理本机配置的仓库（最多 12 个 owner/repo，空格分开，含所有分支和子目录，不含联网授权）')
         const input = text(label,'input')
@@ -465,7 +474,7 @@ class AgentPage extends SettingTab {
         text(roots,'p','固定离线图片时，离线副本目录须与当前配置一致。新建工作副本只在该授权目录下创建新文件夹。两项均读取稿件目录内的图片，需另选对应权限。')
         text(roots,'p','修改全局设置时需勾选全局图片策略和切换目录。每项只允许一个现有本地目录，留空不授权新目录。切换图库需要已有墨章标记。初始化还需勾选创建标记和自动传输设置，非空目录另选允许非空初始化。')
         for (const role of Object.keys(directoryRoles) as DirectoryRole[]) {
-          if (role === 'sourceRoot' || role === 'downloadRoot') continue
+          if (role === 'sourceRoot' || role === 'downloadRoot' || role.startsWith('markdown')) continue
           const label = text(roots,'label',directoryRoles[role])
           const input = text(label,'input')
           input.type = 'text'; input.maxLength = 512; input.autocomplete = 'off'; input.placeholder = '本机完整目录'
@@ -481,7 +490,7 @@ class AgentPage extends SettingTab {
         const inbox = button(actions, '仅接收任务', () => sessions.decide(pending.id, 'inbox'))
         inbox.title = '只接收本次预览范围，不叠加勾选项'
       }
-      const basic = () => [...selected].filter(key => !key.startsWith('profile') && key!=='uploaderSwitch' && !key.startsWith('project') && !key.startsWith('image') && key !== 'repositoryShare' && key !== 'repositoryCreate' && key !== 'repositoryUpdate' && key !== 'libraryIndex' && key !== 'documentOpen' && key !== 'documentCreate' && key !== 'documentSaveAs' && key !== 'lockControl' && key !== 'printWrite' && key !== 'printManage' && key !== 'typographyWrite' && key !== 'typographyManage' && key !== 'hostCheck' && key !== 'hostWrite' && key !== 'recoveryResolve' && key !== 'recoveryExport' && key !== 'recoveryDelete' && key !== 'documentHistory' && key !== 'workflowImages' && key !== 'workflowExport' && key !== 'moduleManage' && key !== 'viewControl' && key !== 'configWrite' && key !== 'formatDelete' && key !== 'workflowManage')
+      const basic = () => [...selected].filter(key => key!=='markdownCopy' && !key.startsWith('profile') && key!=='uploaderSwitch' && !key.startsWith('project') && !key.startsWith('image') && key !== 'repositoryShare' && key !== 'repositoryCreate' && key !== 'repositoryUpdate' && key !== 'libraryIndex' && key !== 'documentOpen' && key !== 'documentCreate' && key !== 'documentSaveAs' && key !== 'lockControl' && key !== 'printWrite' && key !== 'printManage' && key !== 'typographyWrite' && key !== 'typographyManage' && key !== 'hostCheck' && key !== 'hostWrite' && key !== 'recoveryResolve' && key !== 'recoveryExport' && key !== 'recoveryDelete' && key !== 'documentHistory' && key !== 'workflowImages' && key !== 'workflowExport' && key !== 'moduleManage' && key !== 'viewControl' && key !== 'configWrite' && key !== 'formatDelete' && key !== 'workflowManage')
       button(actions, '读取正文', () => sessions.decide(pending.id, 'read', basic(),{ sourceRoot:directories.sourceRoot },[...selection.values()]))
       button(actions, '正文及检查', () => sessions.decide(pending.id, 'inspect', basic(),{ sourceRoot:directories.sourceRoot },[...selection.values()]))
       button(actions, '允许提案', () => sessions.decide(pending.id, 'propose', basic(),{ sourceRoot:directories.sourceRoot },[...selection.values()]))

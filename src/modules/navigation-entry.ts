@@ -8,6 +8,7 @@ import type { InkChapterUiSettings } from '../settings/settings-model'
 import type { PackageFeature } from './package-host'
 import { requireSource } from './source-safety-entry'
 import { acquireToc } from './shared-toc'
+import { navigationFiles } from './navigation-files'
 import { navigationActions } from './navigation-actions'
 import { insertTocCommand } from './navigation'
 
@@ -24,6 +25,7 @@ export const activate: PackageFeature = (host, scope) => {
   const { app, settings, home } = host
   const { session } = requireSource(scope)
   const drag = new NativeDragBridge()
+  scope.provide('navigation.files',navigationFiles(app.workspace))
   for (const action of navigationActions(() => !document.body.classList.contains('typora-sourceview-on'),{
     active:() => app.workspace.activeFile ?? null,root:() => treeRoot(() => File.getMountFolder(),app.vault?.path),
     bridge:() => drag,adapter:() => undefined,

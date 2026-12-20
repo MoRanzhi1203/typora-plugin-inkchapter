@@ -33,7 +33,7 @@
       "source-safety": "1.0.0"
     },
     "optional": [],
-    "provides": [],
+    "provides": ["navigation.files"],
     "host": [
       "workspace"
     ],
@@ -45,6 +45,8 @@
     "resources": [
       "src/modules/navigation-actions.ts",
       "src/modules/file-actions.ts",
+      "src/modules/navigation-files.ts",
+      "src/file-transfer/file-copy-service.ts",
       "src/modules/navigation-entry.ts"
     ]
   },
@@ -489,7 +491,7 @@
     "version": "1.0.0",
     "core": "1",
     "required": { "source-safety": "1.0.0" },
-    "optional": ["headings", "paragraph", "check", "repair", "library", "github", "image-edit", "web-render", "word", "pdf", "png", "formula", "figure-caption", "table-caption", "code-caption"],
+    "optional": ["headings", "paragraph", "check", "repair", "navigation", "library", "github", "image-edit", "web-render", "word", "pdf", "png", "formula", "figure-caption", "table-caption", "code-caption"],
     "provides": [],
     "host": ["workspace", "editor"],
     "activation": "open",

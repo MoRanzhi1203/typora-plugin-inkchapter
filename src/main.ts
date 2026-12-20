@@ -212,6 +212,7 @@ import { resolveAcademicWidthModel } from './document-utilities/document-diagnos
 import { writeHeadingConflictBridgeReport, readHeadingConflictBridgeFile, consumeHeadingConflictBridgeFile } from './heading-numbering/heading-conflict-test-bridge'
 import { DocumentViewContextMenu, type DocViewPlatform } from './document-utilities/document-view-context-menu'
 import { TabCloseVisibilityEnhancer, measureTabCloseVisibility, evaluateTabCloseVisibility, measureTabCloseCentering, evaluateTabCloseCentering } from './document-utilities/document-utility-tab-close-visibility'
+import { navigationFiles } from './modules/navigation-files'
 import { FileCopyService } from './file-transfer/file-copy-service'
 import { readTyporaNativeMathSettings } from './infrastructure/typora-native-settings'
 import { normalizeNumberingPersistenceConfig } from './heading-numbering/numbering-persistence-settings'
@@ -505,6 +506,7 @@ export default class extends Plugin<InkChapterSettings> {
   private headingConflictBridgeLastNonce: string | null = null
   private docViewMenu?: DocumentViewContextMenu
   private tabCloseVisibility?: TabCloseVisibilityEnhancer
+  private navigationFiles?:ReturnType<typeof navigationFiles>
   private fileCopyService?: FileCopyService
   private nativeDragBridge?: NativeDragBridge
   private fileTreeDragAdapter?: FileTreeDragAdapter
@@ -3988,6 +3990,7 @@ export default class extends Plugin<InkChapterSettings> {
     // 外部拖入：捕获阶段改「移动」为真实复制；拖出：只观察，保留 Typora 原生 IPC 拖拽。
     try {
       this.fileCopyService = new FileCopyService()
+      this.navigationFiles = navigationFiles(this.app.workspace,this.fileCopyService)
       this.nativeDragBridge = new NativeDragBridge({
         getElectron: () => {
           const globalScope = globalThis as { reqnode?: unknown }
@@ -4551,6 +4554,7 @@ export default class extends Plugin<InkChapterSettings> {
             if (method === 'conversion' && work === this.imageConversion) work.abort()
           } }
         },
+        navigationFiles:() => this.navigationFiles,
         profiles:() => profileSettings,
         uploader:() => this.uploaderPort,
         project:() => this.projectPort,
@@ -5621,6 +5625,7 @@ export default class extends Plugin<InkChapterSettings> {
         this.fileTreeDragAdapter = undefined
       }
     })
+    this.navigationFiles = undefined
     this.fileCopyService = undefined
     this.nativeDragBridge = undefined
     safely('tab-close-visibility', () => {
