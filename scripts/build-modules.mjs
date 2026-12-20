@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
+import { buildUploader } from './build-uploader.mjs'
 import { sassPlugin } from 'esbuild-sass-plugin'
 import typoraPlugin from 'esbuild-plugin-typora'
 import { resolveModules } from '../src/core/module-runtime.ts'
@@ -42,7 +43,9 @@ export async function buildSelection(selected, definitions = []) {
   }
   const factories = ids.map((id, i) => JSON.stringify(id) + ':feature' + i).join(',')
   lines.push('export default packagePlugin(' + JSON.stringify(catalog) + ',' + JSON.stringify(ids) + ',{' + factories + '},' + JSON.stringify(abi) + ')')
+  const uploader = ids.includes('image-edit') && ids.includes('github') ? await buildUploader() : null
   const result = await build({
+    define:{ INKCHAPTER_UPLOAD_CLI_SHA256:JSON.stringify(uploader?.hash ?? '') },
     absWorkingDir: root, stdin: { contents: lines.join('\n'), sourcefile: 'selection.ts', resolveDir: root, loader: 'ts' },
     bundle: true, format: 'esm', minify: true, metafile: true, write: false, outfile: 'main.js',
     // Only the syntax extension is used. The package barrel also imports the
@@ -73,6 +76,7 @@ export async function buildSelection(selected, definitions = []) {
     files.set(name === 'main.css' ? 'style.css' : name, item.contents)
   }
   if (!files.has('main.js') || !files.has('style.css')) throw Error('Missing runtime resource')
+  if (uploader) files.set('upload-cli.cjs',uploader.bytes)
   const resources = Object.fromEntries([...files].map(([name, bytes]) => [name, sha(bytes)]))
   const index = { id: manifest.id, version: manifest.version, abi, requested, modules: order, resources, ...ruleReceipt(rules) }
   const bytes = Buffer.from(JSON.stringify(index, null, 2) + '\n')

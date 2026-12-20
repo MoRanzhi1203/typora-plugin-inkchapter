@@ -6,16 +6,18 @@ import { inspectRules } from './rule-packages.mjs'
 import { resolveModules } from '../src/core/module-runtime.ts'
 
 const id = 'ranzhi.inkchapter'
-const assets = ['main.js', 'manifest.json', 'style.css']
+const baseAssets = ['main.js', 'manifest.json', 'style.css']
 const receipt = 'installation.json'
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
-const limits = { 'main.js': 32 << 20, 'style.css': 4 << 20, 'manifest.json': 64 << 10, 'installation.json': 1 << 20 }
+const limits = { 'upload-cli.cjs': 8 << 20, 'main.js': 32 << 20, 'style.css': 4 << 20, 'manifest.json': 64 << 10, 'installation.json': 1 << 20 }
 
 /** The digest comes from this build's trusted report, never the supplied package.
  * A closed file set deliberately rejects archives, subdirectories and install hooks. */
 export async function inspectPackage(folder, digest) {
   await canonical(folder)
   const files = await readdir(folder, { withFileTypes: true })
+  const uploader = files.some(f => f.name==='upload-cli.cjs')
+  const assets = uploader ? [...baseAssets,'upload-cli.cjs'] : baseAssets
   const allowed = [...assets, receipt]
   if (files.length !== allowed.length || files.some(f => !f.isFile() || !allowed.includes(f.name))) throw Error('安装资源清单不匹配')
   const data = new Map()
@@ -27,6 +29,7 @@ export async function inspectPackage(folder, digest) {
   const index = JSON.parse(data.get(receipt)), manifest = JSON.parse(data.get('manifest.json'))
   if (index.id !== id || manifest.id !== id || index.version !== manifest.version || index.abi !== '1') throw Error('版本或插件标识不一致')
   const ids = index.modules.map(m => m.id)
+  if (uploader && (!ids.includes('image-edit') || !ids.includes('github'))) throw Error('上传适配器缺少模块依赖')
   const selected = index.requested ?? ids // Before explicit selections, preserve every installed module.
   if (!Array.isArray(selected) || selected.some(key => typeof key !== 'string') || new Set(selected).size !== selected.length) {
     throw Error('安装选择无效或重复')

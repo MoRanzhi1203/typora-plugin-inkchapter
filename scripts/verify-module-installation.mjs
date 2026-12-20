@@ -85,6 +85,10 @@ for (const file of ['src/modules/github-entry.ts','src/image-management/github-r
   assert.ok(!publishing.inputs.includes(file),file)
 }
 assert.ok(!connected.inputs.some(f => /modelcontextprotocol|inkchapter-mcp|image-upload-service/.test(f)))
+const adapter = await buildSelection(['image-edit','github'])
+assert.match(adapter.resources['upload-cli.cjs'],/^[a-f0-9]{64}$/)
+await inspectPackage(adapter.folder,adapter.digest)
+for (const bundle of [agent,edit,publishing,connected]) assert.equal(bundle.resources['upload-cli.cjs'],undefined)
 const editing = await buildSelection(['agent-bridge', 'repair'])
 assert.deepEqual(editing.ids, ['source-safety', 'agent-bridge', 'check', 'repair'])
 for (const file of ['src/agent-bridge/operations.ts', 'src/document-utilities/agent-fix-plan.ts', 'src/modules/source-session.ts']) {
@@ -152,6 +156,10 @@ try {
   const base = await verifyRecovery(config, core, nav, isolated)
   const upgrade = { config, source: nav.folder, digest: nav.digest, previous: core.digest }
   await assert.rejects(installSelection({ ...upgrade, previous: nav.digest }), /清单摘要/)
+  const changedAdapter = path.join(config,'changed-adapter')
+  await cp(adapter.folder,changedAdapter,{ recursive:true })
+  await writeFile(path.join(changedAdapter,'upload-cli.cjs'),'modified')
+  await assert.rejects(inspectPackage(changedAdapter,adapter.digest),/程序资源摘要/)
   const damaged = path.join(config, 'damaged')
   await cp(nav.folder, damaged, { recursive: true })
   await writeFile(path.join(damaged, 'main.js'), 'modified')
