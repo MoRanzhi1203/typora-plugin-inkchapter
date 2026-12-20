@@ -71,8 +71,9 @@ async function startIsolated(base,target,signal,allowed) {
   if (JSON.stringify(target)!==JSON.stringify(checked) || !allowed()) throw 'AUTH_REQUIRED'
   const env={...process.env,INKCHAPTER_QA_VAULT:path.dirname(checked.document),INKCHAPTER_QA_DATA:checked.data}
   for (const k of Object.keys(env)) if (/^(NODE_OPTIONS|NODE_INSPECT.*|ELECTRON_.*|VSCODE_INSPECTOR_OPTIONS)$/i.test(k)) delete env[k]
+  // A hidden GUI has no visible editor for the broker's IME check. Only hide the console probe above.
   const child=spawn(checked.exe,['--user-data-dir='+checked.data,'--force-renderer-accessibility',checked.document],
-    {cwd:path.dirname(checked.document),env,windowsHide:true,detached:true,stdio:'ignore'})
+    {cwd:path.dirname(checked.document),env,windowsHide:false,detached:true,stdio:'ignore'})
   await new Promise((resolve,reject)=>{child.once('spawn',resolve);child.once('error',reject)})
   child.unref()
   return true // The caller still has to discover, authenticate and bind the actual window.
