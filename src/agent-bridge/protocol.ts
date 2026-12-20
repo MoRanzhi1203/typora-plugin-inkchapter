@@ -1,6 +1,6 @@
 /** Shared, closed schemas. No host, SDK or platform imports. */
 export const protocol = '1.4'
-export const connectorVersion = '1.69.0'
+export const connectorVersion = '1.70.0'
 export const frameLimit = 65536
 export const idPattern = /^[a-f0-9]{32}$/
 export type Patch = { start: number; end: number; before: string; after: string }
@@ -178,6 +178,8 @@ export const tasks = {
   inkchapter_execute_web_image_download: verifiedExecution,
   inkchapter_plan_web_image_localization: schema({ ...action,targets:downloadSelection }),
   inkchapter_execute_web_image_localization: verifiedExecution,
+  inkchapter_plan_batch_image_download: schema({ ...action,offset,target:{ type:'string',enum:['authorized','document'] } }),
+  inkchapter_execute_batch_image_download: verifiedExecution,
   inkchapter_plan_image_upload: schema({ ...action,resourceId:id,slot:{ type:'integer',minimum:0,maximum:11 },method:{ type:'string',enum:['new','reuse-identical'] } }),
   inkchapter_execute_image_upload: verifiedExecution,
   inkchapter_plan_repository_create: schema({ ...uploadSource,slot:{ type:'integer',minimum:0,maximum:11 },name:{ type:'string',maxLength:120 } },
@@ -226,6 +228,7 @@ export function permitted(permissions: readonly Permission[], service: { formats
 }
 export function supports(tool: TaskTool, access: ReturnType<typeof permitted>) {
   switch (tool) {
+    case 'inkchapter_plan_batch_image_download': case 'inkchapter_execute_batch_image_download': return !!access.webDownload || !!access.repositories?.download
     case 'inkchapter_plan_web_image_download': case 'inkchapter_execute_web_image_download': return !!access.webDownload
     case 'inkchapter_plan_web_image_localization': case 'inkchapter_execute_web_image_localization': return !!access.webLocalize
     case 'inkchapter_plan_image_localization': case 'inkchapter_execute_image_localization': return !!access.repositories?.localize
@@ -434,6 +437,8 @@ export const routes = {
   inkchapter_execute_web_image_download:'image.web-download',
   inkchapter_plan_web_image_localization:'image.web-localize-plan',
   inkchapter_execute_web_image_localization:'image.web-localize',
+  inkchapter_plan_batch_image_download:'image.batch-download-plan',
+  inkchapter_execute_batch_image_download:'image.batch-download',
   inkchapter_plan_image_upload:'image.upload-plan',
   inkchapter_execute_image_upload:'image.upload',
   inkchapter_plan_repository_create:'remote.create-plan',

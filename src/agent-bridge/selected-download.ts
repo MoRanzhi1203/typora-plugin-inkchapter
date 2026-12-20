@@ -34,6 +34,7 @@ export class SelectedDownload {
   private pending?:Planned
   constructor(private access:()=>RepositoryAccess,private files:Map<string,Listed>,private now:()=>number,private webGrant?:(raw:string)=>string) {}
   release() { this.pending = undefined }
+  fork() { return new SelectedDownload(this.access,this.files,this.now,this.webGrant) }
   private match(doc:DocumentSelection,generation:number,args:Args):Match[] {
     const catalog = this.access(), refs = boundedImageReferences(doc.lease)
     if (!refs) throw new Refusal('LIMIT_EXCEEDED')
@@ -62,7 +63,7 @@ export class SelectedDownload {
       throw new Refusal('ACCESS_UNVERIFIED')
     })
   }
-  plan(args:Args,generation:number,baseline:string,directory:DirectoryResolver,policy:()=>PolicyEditor|undefined,doc?:DocumentSelection):TaskPlan {
+  plan(args:Args,generation:number,baseline:string,directory:DirectoryResolver,policy:()=>PolicyEditor|undefined,doc?:DocumentSelection,created?:Map<string,string>):TaskPlan {
     const mode = doc?.place ? 'localize' : doc ? 'document' : 'files'
     const saved = args.planId ? this.pending : undefined, version = args.version!
     if (args.planId && (!saved || saved.mode !== mode || saved.id !== args.planId || saved.hash !== args.candidateHash || saved.version !== version ||
@@ -128,7 +129,7 @@ export class SelectedDownload {
           if (prior) { if ('item' in row) prior.items.push(row.item) }
           else files.set(entry.name,entry)
           selections.push({ resourceId:ids[i],name:entry.name,kind:'image',...('item' in row && { group:row.choice.slot }),bytes:entry.image.bytes.length,
-            state:prior ? 'duplicate' : entry.stamp ? 'reuse' : 'create',sha256:entry.image.hash })
+            state:prior ? 'duplicate' : entry.stamp && created?.get(entry.file) !== entry.stamp ? 'reuse' : 'create',sha256:entry.image.hash })
         }
         const unique = [...files.values()]
         let next = ctx.lease.markdown
@@ -144,7 +145,7 @@ export class SelectedDownload {
           }
         }
         const draftHash = doc?.place ? sha(new Uint8Array(Buffer.from(next))) : undefined
-        const hash = sha(new Uint8Array(Buffer.from(JSON.stringify([mode,matches,draftHash,target,selections,unique.map(f=>f.stamp)]))))
+        const hash = sha(new Uint8Array(Buffer.from(JSON.stringify([mode,matches,draftHash,target,selections,unique.map(f=>created?.get(f.file) === f.stamp ? null : f.stamp)]))))
         if (!saved) {
           const id = opaque(), expires = Math.min(this.now()+60000,...rows.map(r=>r.expires))
           this.pending = { mode,matches,id,ids,generation,baseline,version,expires,hash,target,directory:dir,policy:binding,index }
@@ -177,6 +178,7 @@ export class SelectedDownload {
           check()
           if (!published || state(file,dir,image.hash) !== published) changed()
           written.set(file,published!)
+          if (!stamp) created?.set(file,published!)
           ctx.verified({ result:'IMAGE_INDEX_VERIFIED',relative:name,sha256:image.hash,details:{ kind:result } })
         }
         if (doc?.place) {

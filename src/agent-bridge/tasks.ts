@@ -3,6 +3,7 @@ import { WindowImageWork,type WindowImageMethod } from './window-image-work'
 import { InlineShare,type shareRenderer } from './inline-share'
 import { ImagePlacement,placementTool } from './image-placement'
 import { ImageSources,sourceTool } from './image-sources'
+import { DocumentDownloads } from './document-downloads'
 import { SelectedDownload } from './selected-download'
 import { repositoryTool } from './repositories'
 import type { Repositories } from './repositories'
@@ -83,6 +84,7 @@ export class ResourceTasks {
   private jobs = new Map<string, Job>()
   private used = new Set<string>()
   private active?: Job
+  private batches = new DocumentDownloads(()=>this.now())
   private webDownloads?:SelectedDownload
   private windowWork?:WindowImageWork
   private sharing?:InlineShare
@@ -101,6 +103,7 @@ export class ResourceTasks {
     this.windowWork?.release()
     this.sharing?.release()
     this.placement?.release()
+    this.batches.release()
     this.webDownloads?.release()
     this.repositories?.release()
     this.policy?.release()
@@ -147,7 +150,7 @@ export class ResourceTasks {
     this.cancel(job, reason)
     return job.effect || job.committed || job.outputs.length > 0 || job.status === 'CANCELLING'
   }
-  dispose() { this.webDownloads?.release(); this.windowWork?.release(); this.sharing?.release(); this.placement?.release(); this.sources?.dispose(); this.repositories?.dispose(); if (this.active) this.cancel(this.active, 'CANCELLED'); this.snapshot = undefined }
+  dispose() { this.batches.release(); this.webDownloads?.release(); this.windowWork?.release(); this.sharing?.release(); this.placement?.release(); this.sources?.dispose(); this.repositories?.dispose(); if (this.active) this.cancel(this.active, 'CANCELLED'); this.snapshot = undefined }
   private checkRepository(generation:number,web=false) {
     if (web) {
       if (!this.webGrant || !this.access.webDownload || generation !== (this.port.actions?.generation ?? 0)) return denied('CAPABILITY_UNAVAILABLE')
@@ -261,7 +264,8 @@ export class ResourceTasks {
         (args.scope && !access.gallery.includes(args.scope))) return denied('PERMISSION_DENIED')
     const lease = this.grant.snapshot(args), baseline = this.port.writer!.baseline(lease)
     const sharing = tool.endsWith('_repository_share'), localize = tool.endsWith('_image_localization')
-    const web = tool.endsWith('_web_image_download') || tool.endsWith('_web_image_localization')
+    const batch = tool.endsWith('_batch_image_download')
+    const web = batch ? !!access.webDownload : tool.endsWith('_web_image_download') || tool.endsWith('_web_image_localization')
     const fromDocument = web || localize || tool.endsWith('_document_image_download'), download = localize || tool.endsWith('_image_download')
     const indices = (sharing || download && !fromDocument ? [] : args.targets ?? []).map(t => this.snapshot && this.snapshot.version === args.version ? this.snapshot.ids.indexOf(t.resourceId) : -1)
     if (indices.includes(-1) || new Set(indices).size !== indices.length) return denied('INVALID_REQUEST')
@@ -287,12 +291,13 @@ export class ResourceTasks {
     const scope = download ? 'resource.download' : upload ? 'resource.upload' : sharing ? 'resource.share' : tool === 'inkchapter_create_repository_file' || tool === 'inkchapter_plan_repository_create' ? 'resource.create' :
       tool === 'inkchapter_update_repository_file' || tool === 'inkchapter_plan_repository_update' ? 'resource.overwrite' : undefined
     if (scope && args.ownerEpoch) (this.control ?? denied('PERMISSION_DENIED')).check(args.ownerEpoch,generation,scope)
-    const remote = !web && repositoryTool(tool) ? this.repositories ?? denied('PERMISSION_DENIED') : undefined
+    const remote = (!web || batch && access.repositories?.download) && repositoryTool(tool) ? this.repositories ?? denied('PERMISSION_DENIED') : undefined
     if (web) {
       if (!this.webGrant || !this.control) return denied('PERMISSION_DENIED')
       this.webDownloads ??= new SelectedDownload(()=>this.port.services?.repositories?.() ?? denied('CAPABILITY_UNAVAILABLE'),new Map(),this.now,this.webGrant)
     }
-    const repo = download ? (web ? this.webDownloads! : remote!.downloads).plan(args,generation,baseline,this.directory ?? denied('PERMISSION_DENIED'),()=>this.port.services?.policy?.(),
+    const repo = batch ? this.batches.plan(args,generation,baseline,this.directory ?? denied('PERMISSION_DENIED'),()=>this.port.services?.policy?.(),
+      remote?.downloads,web ? this.webDownloads : undefined) : download ? (web ? this.webDownloads! : remote!.downloads).plan(args,generation,baseline,this.directory ?? denied('PERMISSION_DENIED'),()=>this.port.services?.policy?.(),
       fromDocument ? { lease,indices,place:localize ? this.port.services?.placement?.() ?? denied('CAPABILITY_UNAVAILABLE') : undefined } : undefined) :
       upload ? remote!.uploads.plan(args,generation,baseline,this.sources ?? denied('STALE_PLAN'),()=>this.port.services?.policy?.()) :
       remote?.plan(tool,args,generation,baseline,indices[0],this.port.services?.uploadImage)

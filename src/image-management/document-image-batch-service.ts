@@ -12,7 +12,7 @@ import { verifyLocalLocationContent, type ImageAssetRecord } from './image-asset
 import { isPermanentLocalLocation, parseMarkdownImageReferences } from './image-asset-model'
 import type { ImageSettings } from './image-settings'
 import {
-  buildDocumentImageBatchPreview,
+  buildDocumentImageBatchPreview,distinctTransfers,
   canExecuteDocumentImageBatch,
   type BatchImageReference,
   type BatchReferenceKnowledge,
@@ -192,13 +192,8 @@ export class DocumentImageBatchService {
       return { ...base, blockedReason: verdict.reason }
     }
 
-    const seen = new Set<string>()
-    for (const ref of refs) {
+    for (const ref of distinctTransfers(refs,kind)) {
       if (!current()) return stale()
-      const wanted = kind === 'dual-link' || (kind === 'upload' ? ref.isLocal : ref.isRemote)
-      if (!wanted) continue
-      if (seen.has(ref.rawDestination)) continue
-      seen.add(ref.rawDestination)
       base.attempted++
 
       if (ref.isLocal) {

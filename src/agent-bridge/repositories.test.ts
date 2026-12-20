@@ -16,7 +16,7 @@ import { imagePlacementCandidate } from '../image-management/image-placement-can
 import { assetServices } from './assets'
 import { opaque } from './document'
 
-function setup(permission:Permission='repositoryRead',destination:'private'|'public'='private',dir?:string) {
+function setup(permission:Permission='repositoryRead',destination:'private'|'public'='private',dir?:string,mixed=false) {
   const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')
   const md = Buffer.from('文档内容'.repeat(4000))
   const profile = { ...EMPTY_IMAGE_REMOTE_PROFILE,owner:'example',repository:'notes',remoteDirectory:'shared',enabled:true,
@@ -71,9 +71,9 @@ function setup(permission:Permission='repositoryRead',destination:'private'|'pub
   const access = repositoryAccess(() => dir ?? 'private-path',settings,() => credentials,request)
   const services = assetServices({ placement:()=>imagePlacementCandidate,installed:()=>false,convert:()=>undefined,library:()=>undefined,repositories:()=>access,policy:()=>policy })
   const web = permission === 'webDownload' || permission === 'webLocalize'
-  const grants:Permission[] = web ? (permission === 'webLocalize' ? ['webDownload','webLocalize'] : ['webDownload']) : download ? localize ? ['imageDownload','imageLocalize','repositoryRead'] : [permission,'repositoryRead'] : upload ? [permission,'sourceImages'] : [permission]
+  const grants:Permission[] = mixed ? ['webDownload','imageDownload','repositoryRead'] : web ? (permission === 'webLocalize' ? ['webDownload','webLocalize'] : ['webDownload']) : download ? localize ? ['imageDownload','imageLocalize','repositoryRead'] : [permission,'repositoryRead'] : upload ? [permission,'sourceImages'] : [permission]
   const c = client(sharing || writing || web || download ? 'operate' : 'read',{ services },false,false,grants,key,undefined,undefined,
-    dir ? { sourceRoot:join(dir,'input'),downloadRoot:join(dir,'downloads'),...(web && { webOrigins:'https://img.example.org' }) } : {},web ? [] : [
+    dir ? { sourceRoot:join(dir,'input'),downloadRoot:join(dir,'downloads'),...(web && { webOrigins:'https://img.example.org' }) } : {},web && !mixed ? [] : [
     { ...access.choices()[0],cli:false,...(upload && { upload:destination }),...(creating && { create:destination }),...(updating && { update:destination }) },...(sharing ? [{ ...access.choices()[1],cli:false,share:destination }] : []) ])
   const run = async (tool:string,params:Record<string,unknown>={}) => {
     const args = { ...c.ref,clientId:opaque(),...params }
@@ -89,6 +89,62 @@ function setup(permission:Permission='repositoryRead',destination:'private'|'pub
   }
   return { c,run,profile,request,state,image,md,access }
 }
+
+describe('paged document downloads',()=>{
+  it.each(['web','mixed','duplicate','partial','blocked','unlisted','empty','next','outside','expire','replan','tamper','ime','changed','revoke','repo'])('authorizes each source and preserves verified results: %s',async event=>{
+    const base = realpathSync(tmpdir()), dir = mkdtempSync(join(base,'ink-page-')), folder = join(dir,'downloads')
+    const draft = join(dir,'draft.md'), index = join(dir,'image','image-assets.json')
+    try {
+      mkdirSync(folder); mkdirSync(join(dir,'image'))
+      const mixed = event === 'mixed', github = event === 'repo' || event === 'unlisted'
+      const { c,run,request,image,access } = setup(github ? 'imageDownload' : 'webDownload','private',dir,mixed)
+      const raw = 'https://raw.githubusercontent.com/example/notes/topic/shared/sample.png'
+      const web = 'https://img.example.org/', foreign = 'https://other.example.org/b.png'
+      const fetch = vi.spyOn(access,'fetchAuthorizedImage').mockResolvedValue(image)
+      const urls = event === 'empty' ? [] : event === 'blocked' ? [foreign] : github ? [raw] : mixed ? [raw,web+'b'] :
+        event === 'partial' ? [foreign,web+'a'] : event === 'next' ? Array.from({length:6},(_,i)=>web+i) : [web+'a',web+'a',web+'b']
+      const body = '![local](local.png)\n\n'+urls.map(url=>'![img]('+url+')').join('\n\n')+'\n'
+      writeFileSync(draft,body); c.live.markdown = body; c.ref.version = c.call('get_active_document').data.version
+      if (mixed || event === 'repo') await run('list_repository',{ slot:0 })
+      const plan = (offset=0)=>run('plan_batch_image_download',{ offset,target:'authorized' })
+      if (event === 'outside') { expect((await plan(99)).reason).toBe('INVALID_REQUEST'); return }
+      const preview = await plan(), output = preview.outputs[0]
+      expect(preview.status).toBe('SUCCEEDED'); expect(JSON.stringify(preview)).not.toMatch(/example\.org|githubusercontent/)
+      expect(output.details.total).toBe(new Set(urls).size); expect(readdirSync(folder)).toEqual([])
+      if (['empty','blocked','unlisted'].includes(event)) {
+        expect(output.planId).toBeUndefined(); expect(output.details.ready).toBe(0); expect(fetch).not.toHaveBeenCalled(); return
+      }
+      if (event === 'next') {
+        expect(output.details).toMatchObject({ next:4,ready:4 }); expect(fetch).toHaveBeenCalledTimes(4)
+        expect((await plan(4)).outputs[0].details).toMatchObject({ offset:4,next:null,ready:2 }); return
+      }
+      expect(output.details.ready).toBe(event==='partial' || github ? 1 : 2)
+      if (event === 'replan') await plan()
+      expect(await c.sessions.handoff(c.id)).toBe(true)
+      const args = { planId:output.planId,candidateHash:output.sha256,ownerEpoch:c.call('get_edit_state').data.ownerEpoch }
+      if (event === 'tamper') args.candidateHash = '7'.repeat(64)
+      if (event === 'expire') c.expire()
+      if (event === 'ime') c.port.inputClear = async()=>!existsSync(index)
+      if (event === 'revoke') fetch.mockImplementation(async()=>{ c.sessions.reclaim(); return image })
+      if (event === 'changed') fetch.mockResolvedValueOnce(Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==','base64'))
+      const result = await run('execute_batch_image_download',args)
+      expect(readFileSync(draft,'utf8')).toBe(body); expect(c.write).not.toHaveBeenCalled()
+      expect(request.mock.calls.every(([v])=>!v.create && !v.update)).toBe(true)
+      if (['replan','expire','tamper','revoke'].includes(event)) {
+        expect(result.code ?? result.reason).toMatch(/STALE_PLAN|EDIT_OWNERSHIP_REQUIRED|CANCELLED/)
+        expect(readdirSync(folder)).toEqual([]); return
+      }
+      expect(readdirSync(folder)).toHaveLength(1)
+      if (event === 'ime') { expect(result).toMatchObject({ status:'PARTIAL',reason:'IME_ACTIVE' }); return }
+      const partial = ['partial','changed'].includes(event)
+      expect(result.status).toBe(partial ? 'PARTIAL' : 'SUCCEEDED')
+      expect(result.outputs.at(-1).details).toMatchObject({ failed:partial ? 1 : 0,completed:partial || github ? 1 : 2 })
+      if (!partial && !github) expect(result.outputs.some((o: { result:string })=>o.result==='IMAGE_FILE_REUSED')).toBe(true)
+      if (github || mixed) expect(readFileSync(index,'utf8')).toContain('github')
+      expect(readFileSync(index,'utf8')).not.toContain('example.org')
+    } finally { if (dirname(dir)===base && realpathSync(dir)===dir) rmSync(dir,{ recursive:true }) }
+  })
+})
 
 describe('web image selection independent of repository access',()=>{
   it.each(['only','local','same','foreign','wrongScheme','github','query','changed','ime','reclaim','badBytes','scope','denied','duplicate'])('binds the origin, exact content and document before publication: %s',async event=>{

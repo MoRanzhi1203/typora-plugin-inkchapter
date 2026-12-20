@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.69.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.70.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -398,6 +398,12 @@ imagePlace 依赖 sourceImages、本人选择的 sourceRoot、图片编辑模块
 - inkchapter_plan_image_insert：传 list_image_sources 的 resourceId、target=relative/absolute/inline、index（1 起独立段落行号，0 文末）、name（纯文本替代说明，可空）。relative 仅稿件目录树，absolute 另需 filePath。
 - inkchapter_plan_image_replace：同一来源和目标格式，改传 targets 数组，唯一元素为 inspect_resources 返回的稿件 resourceId 对象。只分离本次引用，保留共享定义及其他引用。
 - IMAGE_PLACEMENT_PLANNED 返回 planId、sha256（候选全文）、expiresAt 和图片摘要、实际行号与尺寸。每连接保留一份，最长 60 秒且不超过来源清单期限。inkchapter_execute_image_placement 传 planId、candidateHash（上述 sha256）、ownerEpoch。提交前复核权限、代次、文档和磁盘版本、来源身份、输入状态及保护区。BUFFER_VERIFIED 和新 version 表示缓冲区已回读，不主动保存；未知结果先查正文，禁止自动重放。
+
+## 全稿分批下载
+
+inkchapter_plan_batch_image_download 传 docId、version、clientId、offset（首批 0）及 target（authorized 或 document）。沿用独立模式的顺序去重，四个不同远端地址一页。通过 get_task_status 读 details.entries、ready、next；next 为 null 表示末页，没有可执行项只返回 IMAGE_BATCH_INSPECTED。来源逐项验证，GitHub 不回退到普通网站。
+
+inkchapter_execute_batch_image_download 传相同文档与版本、新 clientId、ownerEpoch、planId 和 candidateHash。单连接保留一页，最长 60 秒；核对授权和子预案，按原始引用序号回读。仅同页已验证新文件允许复用其新身份。逐项失败可继续，存在跳过或失败时返回 PARTIAL；输入法活动、撤权、取消、目标环境失效或未知副作用中止后续写入。批次使用 cancel_task，不修改正文。
 
 ## 正文网站图片下载和本地化
 
