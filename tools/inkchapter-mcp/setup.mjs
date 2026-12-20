@@ -17,8 +17,8 @@ import { bindDirectories,directoryRoles } from '../../src/agent-bridge/image-dir
 const random=()=>randomBytes(16).toString('hex')
 const ensure=value=>{if (!value) throw Error('INVALID_SETUP')}
 const base=path.join(process.env.LOCALAPPDATA,'InkChapter')
-const exe=path.join(__dirname,'InkChapterBroker.exe')
-const entry=path.join(__dirname,'inkchapter-mcp.cjs')
+const exe=path.join(base,'AgentBridge','InkChapterBroker.exe')
+const entry=path.join(base,'AgentBridge','inkchapter-mcp.cjs')
 const options={encoding:'utf8',windowsHide:true,stdio:['pipe','pipe','ignore'],maxBuffer:1024}
 function review(lines) {
   ensure(lines.every(line=>typeof line==='string' && !/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(line)))
@@ -100,7 +100,21 @@ async function main([command,arg,...extra]) {
     return {revoked:true}
   }
   ensure(command==='setup' || command==='check')
-  const request=JSON.parse(readVerified(arg,16384).toString('utf8'))
+  const item=prepareClient(arg,command==='check')
+  if (command==='check') return item
+  const {lines,fingerprint,payload,current,plan}=item
+  review(lines)
+  const receipt=await store.save(fingerprint,payload,current)
+  try {
+    fs.writeFileSync(path.join(base,fingerprint+'.wake'),fingerprint,{flag:'wx',mode:0o600})
+    return {configured:true,fingerprint,backup:plan.publish()}
+  }
+  catch (error) {store.revoke(receipt);throw error}
+}
+
+// The independent QA installer reuses the same validated plan. This does not grant trust.
+export function prepareClient(arg,checkOnly) {
+  const raw=readVerified(arg,16384),request=JSON.parse(raw.toString('utf8'))
   const {client,boundary,preset,automation,permissions:keys=[],directories={}}=request
   const config=request.config.replaceAll('/',path.sep),document=request.document.replaceAll('/',path.sep)
   ensure(Object.keys(request).every(k=>['client','config','document','boundary','preset','automation','permissions','directories','repositories','typora'].includes(k)))
@@ -119,7 +133,7 @@ async function main([command,arg,...extra]) {
       keys.every(k=>['resources','closeTabs','documentOpen','documentSaveAs','documentCreate','documentHistory','export','moduleInspect','moduleManage','workflowRun','workflowExport','workflowManage','configRead','configWrite'].includes(k)))
   }
   const instance=random(),plan=planConfig(client,config,instance)
-  if (command==='check') {
+  if (checkOnly) {
     ensure(plan.current() && ['document','folder'].includes(boundary))
     identity(document)
     ensure(preset!=='read' || automation==='manual')
@@ -132,19 +146,16 @@ async function main([command,arg,...extra]) {
   const access={choice:preset==='read'?'inspect':'save',preset,permissions:keys,directories,selected}
   const prepare=()=>new TaskGrant(peer,{key:document,markdown:''},boundary,access,untilRevoked,automation,launch())
   const task=prepare(),issued=Date.now(),payload=task.serialize(issued)
-  review(['授权至主动撤销。允许本机签名实例连接、在范围内恢复服务。',client+' · '+fingerprint,
+  const lines=['授权至主动撤销。允许本机签名实例连接、在范围内恢复服务。',client+' · '+fingerprint,
     (plan.migration?'备份并迁移旧临时配置（不继承授权）：':'客户端配置：')+config,'权限：'+preset+' · '+automation+(preset==='read'?' · 读取与检查':' · 读取、修改与保存'),
     (boundary==='folder'?'本层所有 Markdown 文件：':'单个文档：')+task.root,
     ...(task.launch?['允许启动：'+task.launch.exe,'隔离用户目录：'+task.launch.data,'验收稿：'+task.launch.document,...(keys.includes('closeTabs')?['允许仅有已保存验收稿时正常退出隔离窗口，以便重启。']:[])]:[]),
     ...approved.map(row=>row.label),...keys.map(k=>permissions[k]),...Object.entries(directories).map(([k,v])=>directoryRoles[k]+'：'+v),
-    '同一 Windows 用户下可共用实例。获准内容可能发送至外部模型。是否确认？'])
-  const receipt=await store.save(fingerprint,payload,()=>plan.current() && JSON.stringify(approved)===JSON.stringify(repositories(request.repositories??[])) && prepare().serialize(issued)===payload)
-  try {
-    fs.writeFileSync(path.join(base,fingerprint+'.wake'),fingerprint,{flag:'wx',mode:0o600})
-    return {configured:true,fingerprint,backup:plan.publish()}
-  }
-  catch (error) {store.revoke(receipt);throw error}
+    '同一 Windows 用户下可共用实例。获准内容可能发送至外部模型。是否确认？']
+  const current=()=>plan.current() && readVerified(arg,16384).equals(raw) &&
+    JSON.stringify(approved)===JSON.stringify(repositories(request.repositories??[])) && prepare().serialize(issued)===payload
+  return {client,config,document,preset,automation,boundary,instance,fingerprint,payload,lines,current,plan}
 }
-main(process.argv.slice(2)).then(result=>console.log(JSON.stringify(result)),()=>{
+if (require.main===module) main(process.argv.slice(2)).then(result=>console.log(JSON.stringify(result)),()=>{
   console.error('SETUP_NOT_COMPLETED');process.exitCode=1
 })

@@ -1,0 +1,40 @@
+// Pure policy and rollback fixtures. Never click a window, create a key or issue a grant.
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import path from 'node:path'
+import { selection,transaction } from './qa-trust.mjs'
+import { root } from './development-workspace.mjs'
+
+const rows=['codex','trae','dsh'].map((client,i)=>({client,fingerprint:'key'+i,review:{reviewId:'scope'+i}}))
+const answer=rows.map(({fingerprint,review})=>({key:fingerprint,review:review.reviewId,install:false}))
+for (let mask=1;mask<8;mask++) {
+  const selected=answer.filter((_,i)=>mask&(1<<i))
+  for (const install of [false,true]) {
+    const result=selection(rows,selected.map(item=>({...item,install})))
+    assert.deepEqual(result.map(x=>x.client),rows.filter((_,i)=>mask&(1<<i)).map(x=>x.client))
+    assert.ok(result.every(item=>item.install===install))
+  }
+}
+for (const invalid of [[],true,null,[null],[answer[0],answer[0]],answer.concat(answer[1]),
+  [{...answer[0],key:'foreign'}],[{...answer[2],review:answer[1].review}],
+  [{...answer[0],install:'yes'}],[{...answer[0],config:'other'}]]) assert.throws(()=>selection(rows,invalid))
+const undone=[]
+await assert.rejects(transaction(async undo=>{
+  undo.push(()=>undone.push('first'))
+  undo.push(async()=>{undone.push('second');throw Error('REPLACED')})
+  undo.push(()=>undone.push('third'))
+  throw Error('STALE')
+}),/RECOVERY_REQUIRED/)
+assert.deepEqual(undone,['third','second','first'])
+await assert.rejects(transaction(async undo=>{
+  undo.push(()=>undone.push('last'));throw Error('STALE')
+}),/STALE/)
+assert.equal(undone.at(-1),'last')
+assert.equal(await transaction(async undo=>{undo.push(()=>undone.push('unexpected'));return 42}),42)
+assert.ok(!undone.includes('unexpected'))
+const exe=path.join(root,'artifacts','agent-review','InkChapterReview.exe')
+for (const [args,input] of [[['--yes'],'[]'],[[],'[]'],[[],'true'],[[],'[{"Client":"Codex","approved":true}]'],[[],'x'.repeat(65537)]]) {
+  const result=spawnSync(exe,args,{input,encoding:'utf8',windowsHide:true,timeout:5000})
+  assert.equal(result.status,1);assert.equal(result.stdout,'')
+}
+console.log('14 client/installation subsets, 10 invalid selections, 3 transaction outcomes and 5 native rejections passed')

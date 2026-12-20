@@ -32,11 +32,15 @@ pnpm run build:agent
 }
 ~~~
 
-配置路径使用本机规范路径。Codex、TRAE CLI、DSH 的 client 分别是 codex、trae、dsh，配置文件名依次为 config.toml、traecli.toml、cordis.patch.yml。TRAE CLI 也可使用命名配置（如 inkchapter.traecli.toml，启动时选择同名 profile）；仅加载项目设置的客户端可选 mcp.json。每个客户端单独设置，加载客户端配置后先调用 inkchapter_get_capabilities 和 inkchapter_get_active_document。只读选 read 与 manual，操作、管理、开发者分别选 operate、manage、develop；除正文基本权限外只授予列明的权限。folder 限于当前目录的 Markdown 文件。unattended-test 只接受开发工具 new_profile 创建的隔离 QA 库，另传 typora 指向明确核准的 Typora.exe。入口固定为 Review.md，专用 profile-test-加库编号的用户目录须已装独立框架，禁用全局插件，并存在同一安装账户的有效组合包回执。启动前重新核对程序、库、用户目录和包身份；有其他 Typora 进程时不会另起实例。开发安装由独立安装器核验。多窗口时用 inkchapter_list_windows 唤醒并列出符合范围的待机窗口，再用 inkchapter_select_window 选择。未指定窗口时遇到多个目标会要求选择。服务主动关闭后须本人重新开启。未安装连接程序或未加载联通组件时不会自动安装。
+配置路径使用本机规范路径。Codex、TRAE CLI、DSH 的 client 分别是 codex、trae、dsh，配置文件名依次为 config.toml、traecli.toml、cordis.patch.yml。TRAE CLI 也可使用命名配置（如 inkchapter.traecli.toml，启动时选择同名 profile）；仅加载项目设置的客户端可选 mcp.json。普通配置逐端设置，隔离验收也可使用下方统一设置。加载客户端配置后先调用 inkchapter_get_capabilities 和 inkchapter_get_active_document。只读选 read 与 manual，操作、管理、开发者分别选 operate、manage、develop；除正文基本权限外只授予列明的权限。folder 限于当前目录的 Markdown 文件。unattended-test 只接受开发工具 new_profile 创建的隔离 QA 库，另传 typora 指向明确核准的 Typora.exe。入口固定为 Review.md，专用 profile-test-加库编号的用户目录须已装独立框架，禁用全局插件，并存在同一安装账户的有效组合包回执。启动前重新核对程序、库、用户目录和包身份；有其他 Typora 进程时不会另起实例。开发安装由独立安装器核验。多窗口时用 inkchapter_list_windows 唤醒并列出符合范围的待机窗口，再用 inkchapter_select_window 选择。未指定窗口时遇到多个目标会要求选择。服务主动关闭后须本人重新开启。未安装连接程序或未加载联通组件时不会自动安装。
 
 额外目录用 directories 按用途指定，例如 sourceRoot 和 downloadRoot。仓库由 repositories 数组绑定：每项提供 dataRoot（墨章数据目录）、slot（从 0 开始的已启用仓库配置）和 cli（是否使用本机 GitHub CLI）。仓库需已指定分支。分享、新建、更新、上传还要单独设置 share、create、update、upload 的 private 或 public 可见性并具备对应操作权限。确认时核对仓库、分支与目录。配置文件不接受令牌。隔离无人值守策略拒绝额外目录与远端仓库。
 
 自动协作时调用 inkchapter_get_edit_state，传 method=acquire、docId 和 version。获得 ownerEpoch 后立即执行短事务，结束时以 method=release 和 ownerEpoch 归还；最长 30 秒。活动输入或未知状态下暂停。导出传 ownerEpoch、conflict=reject、格式、版本、文档及新 clientId。原生格式和编号副本均自动使用当前文稿目录，独占新建，随后用任务回执核对产物。manual 策略须先手动交接取得 ownerEpoch。连接丢失后先核对产物与当前版本，不能直接重放。直连时，inkchapter_get_capabilities 的 available 和 aliases 排除旧式审批工具。对这些工具的请求返回 INTERACTION_REQUIRED；可从 alternatives 查看当前权限和模块下可用的参数化工具，空列表表示当前没有可用替代。连接令牌到期时间与持久授权分开显示。
+
+**隔离验收的一次性设置**。在配好本地 QA 验收目录后，用该目录的 `node review.cjs check all` 只读预检，`node review.cjs setup all` 打开一个 Windows 窗口。可全选或只勾选所需客户端，切换标签查看各自的指纹、配置文件、开发者权限、隔离文库和自动编辑策略。需要无人值守部署时在同一窗口另勾选持续安装及回退；核对源码分支、起始提交、目标和回退点后，按一次“允许所选客户端”。取消、关闭或超时不授予信任。每个客户端使用独立签名和受保护的记录，撤销一个不会撤销其他客户端。部署授权跟随该端的暂停和撤销，不能跨库或用于正式安装。
+
+此入口仅适用于同一隔离库的全新配置。开发工作区先构建连接程序及 `node scripts/build-qa-review.mjs`（需要 .NET 8 Windows 桌面运行时）。独立安装器入口为 `node scripts/setup-qa.mjs setup <设置文件绝对路径…>`，最多三个文件，需干净的开发分支、已核验的安装及回退点。已有配置不覆盖，部分完成时仅为缺少的客户端提供设置文件。普通单端设置仍可使用。
 
 用 `node inkchapter-setup.cjs status` 列出本机指纹。主动收回后用 `resume <指纹>` 恢复自动策略，或 `revoke <指纹>` 撤销信任，均在独立本机窗口核对。撤销后可以移除对应客户端配置；还原备份前先核对后续其他修改。以下是可选的旧版临时连接方法。
 

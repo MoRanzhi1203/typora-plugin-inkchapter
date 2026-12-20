@@ -84,9 +84,26 @@ export async function issueAuthority(w,request) {
   deny(answer.trim() === review.reviewId)
   const { workspace } = await import('./development-workspace.mjs')
   deny((await reviewAuthority(await workspace(),request)).reviewId === review.reviewId)
+  return saveAuthority(review,request)
+}
+
+// The only batch issuer runs the native review itself. There is no external approval argument.
+export async function issueQaBatch(files,checkOnly=false) {
+  deny(typeof checkOnly==='boolean')
+  const {setupQaBatch}=await import('./qa-trust.mjs')
+  return setupQaBatch(files,checkOnly,async ({review,request},clientReceipt,undo)=>{
+    const { workspace } = await import('./development-workspace.mjs')
+    deny(review.source && review.key===clientReceipt.fingerprint &&
+      (await reviewAuthority(await workspace(),request)).reviewId===review.reviewId)
+    const {grant}=await saveAuthority(review,request,clientReceipt)
+    undo.push(()=>revokeAuthority(grant))
+  })
+}
+
+async function saveAuthority(review,request,clientReceipt) {
   const grant = randomBytes(32).toString('hex'),issued = Date.now(),expires = review.source ? untilRevoked : issued + lifetime
   const {config} = request
-  const record = { ...review,grant,issued,expires,config }
+  const record = { ...review,grant,issued,expires,config,...(clientReceipt && {clientReceipt}) }
   const vault = await store(true)
   // Do not let expired sessions exhaust the private store. Never remove a
   // replacement, an undecodable record or another purpose's data.
@@ -145,7 +162,7 @@ async function bindContinuous(record,w,destination) {
     const check={cwd:root,windowsHide:true,stdio:'ignore',timeout:10000}
     execFileSync('git',['merge-base','--is-ancestor',record.head,head],check)
     // Changes to the trust authority or verification toolchain need a fresh independent review.
-    execFileSync('git',['diff','--quiet',record.head,head,'--','scripts','tools/inkchapter-broker','tools/inkchapter-mcp',
+    execFileSync('git',['diff','--quiet',record.head,head,'--','scripts','tools/inkchapter-broker','tools/inkchapter-review','tools/inkchapter-mcp',
       'package.json','build.js','src/infrastructure/windows-user-protection.ts','src/agent-bridge/client-trust.ts',
       'src/agent-bridge/instance-proof.ts','src/agent-bridge/task-grant.ts','src/agent-bridge/authority.ts','src/agent-bridge/session.ts'],check)
   }
@@ -189,7 +206,9 @@ export async function accessInstallation(grant,instance,w,destination) {
   const record = JSON.parse(saved.payload)
   deny(record.instance === instance)
   const key = await prove(instance,grant)
-  const active=()=>vault.active(saved.receipt)
+  const clients=record.clientReceipt && new ClientTrust(path.join(process.env.LOCALAPPDATA,'InkChapter'))
+  const active=()=>vault.active(saved.receipt) && (!clients || (record.clientReceipt.fingerprint===key &&
+    clients.active(record.clientReceipt) && !clients.paused(record.clientReceipt)))
   const scope=installationScope(record,grant,instance,key,active)
   if (record.purpose!==continuousPurpose) return scope
   const bound=await bindContinuous(record,w,destination)
