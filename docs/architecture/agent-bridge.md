@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.68.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.69.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -398,6 +398,12 @@ imagePlace 依赖 sourceImages、本人选择的 sourceRoot、图片编辑模块
 - inkchapter_plan_image_insert：传 list_image_sources 的 resourceId、target=relative/absolute/inline、index（1 起独立段落行号，0 文末）、name（纯文本替代说明，可空）。relative 仅稿件目录树，absolute 另需 filePath。
 - inkchapter_plan_image_replace：同一来源和目标格式，改传 targets 数组，唯一元素为 inspect_resources 返回的稿件 resourceId 对象。只分离本次引用，保留共享定义及其他引用。
 - IMAGE_PLACEMENT_PLANNED 返回 planId、sha256（候选全文）、expiresAt 和图片摘要、实际行号与尺寸。每连接保留一份，最长 60 秒且不超过来源清单期限。inkchapter_execute_image_placement 传 planId、candidateHash（上述 sha256）、ownerEpoch。提交前复核权限、代次、文档和磁盘版本、来源身份、输入状态及保护区。BUFFER_VERIFIED 和新 version 表示缓冲区已回读，不主动保存；未知结果先查正文，禁止自动重放。
+
+## 正文网站图片下载和本地化
+
+webDownload 绑定本机输入的精确来源和 downloadRoot。inkchapter_plan_web_image_download 以 docId、version、clientId、target（authorized 或 document）及 inspect_resources 的 targets 生成预案；inkchapter_plan_web_image_localization 另需 webLocalize 和 image.placement，不传 target。两者分别对应 inkchapter_execute_web_image_download 和 inkchapter_execute_web_image_localization，执行传新 clientId、相同文档和版本、ownerEpoch、planId、candidateHash。轮询 get_task_status；cancel_task 按连接取消。预案自开始读取起最长 60 秒。
+
+来自资源库模块的网络适配器不读取仓库内容，不使用登录凭据。全部选项先校验来源，再逐一解析公网 IPv4，地址固定，HTTPS 保留原域名校验证书。只接受无跳转、无压缩的图片响应；每次读取限时 15 秒。URL 不进入回执或图库。计划和执行重读内容并比对摘要、策略及目标身份；仅登记本地位置。文件、索引、正文有独立回读，撤销不删除文件。
 
 ## 正文 GitHub 图片下载和本地化
 

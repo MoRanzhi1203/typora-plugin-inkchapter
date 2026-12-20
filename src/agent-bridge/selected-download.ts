@@ -16,7 +16,8 @@ import type { Args } from './protocol'
 import type { TaskPlan } from './tasks'
 
 type DocumentSelection = { lease:SourceLease; indices:number[]; place?:typeof imagePlacementCandidate }
-type Match = { index:number; id:string }
+type Match = { index:number; id:string; web?:string }
+type WebRow = { web:string; expires:number }
 type Planned = { mode:'files'|'document'|'localize'; matches:Match[]; id:string; ids:string[]; generation:number; baseline:string; version:string; expires:number; hash:string;
   target:string; directory:string; policy:string; index:string }
 const changed = ():never => { throw new Refusal('RESOURCE_CHANGED') }
@@ -31,11 +32,23 @@ function state(file:string,dir:string,digest:string) {
 /** A destination grant is independent from reading a remote image. No URL or directory argument crosses the bridge. */
 export class SelectedDownload {
   private pending?:Planned
-  constructor(private access:()=>RepositoryAccess,private files:Map<string,Listed>,private now:()=>number) {}
+  constructor(private access:()=>RepositoryAccess,private files:Map<string,Listed>,private now:()=>number,private webGrant?:(raw:string)=>string) {}
   release() { this.pending = undefined }
-  private match(doc:DocumentSelection,generation:number) {
+  private match(doc:DocumentSelection,generation:number,args:Args):Match[] {
     const catalog = this.access(), refs = boundedImageReferences(doc.lease)
     if (!refs) throw new Refusal('LIMIT_EXCEEDED')
+    if (this.webGrant) {
+      const keys = new Map<string,string>()
+      return doc.indices.map((index,i)=>{
+        const source = refs[index]?.resolved.remoteUrl
+        if (!source) throw new Refusal('TARGET_UNSAFE')
+        try {
+          const web = this.webGrant!(source), id = keys.get(web) ?? args.targets![i].resourceId
+          keys.set(web,id)
+          return { index,id,web }
+        } catch { throw new Refusal('ACCESS_UNVERIFIED') }
+      })
+    }
     const active = [...this.files.entries()].filter(([,r])=>r.generation === generation && r.expires > this.now() && r.item.kind === 'image')
     const repos = [...new Set(active.map(([,r])=>r.item.repo))]
     return doc.indices.map(index=>{
@@ -54,29 +67,31 @@ export class SelectedDownload {
     const saved = args.planId ? this.pending : undefined, version = args.version!
     if (args.planId && (!saved || saved.mode !== mode || saved.id !== args.planId || saved.hash !== args.candidateHash || saved.version !== version ||
       saved.generation !== generation || saved.baseline !== baseline || saved.expires <= this.now())) stale()
-    const matches = saved?.matches ?? (doc ? this.match(doc,generation) : [])
+    const matches = saved?.matches ?? (doc ? this.match(doc,generation,args) : [])
     const ids = saved?.ids ?? (doc ? [...new Set(matches.map(m=>m.id))] : args.targets!.map(t=>t.resourceId))
     const target = saved?.target ?? (doc?.place ? 'relative' : args.target!)
     if (new Set(ids).size !== ids.length) throw new Refusal('INVALID_REQUEST')
-    const rows = ids.map(id=>this.files.get(id) ?? stale())
-    if (rows.some(r=>r.item.kind !== 'image')) throw new Refusal('TARGET_UNSAFE')
+    const rows = ids.map((id):Listed|WebRow=>this.webGrant ? { web:matches.find(m=>m.id===id)?.web ?? stale(),expires:saved?.expires ?? this.now()+60000 } : this.files.get(id) ?? stale())
+    if (rows.some(r=>'item' in r && r.item.kind !== 'image')) throw new Refusal('TARGET_UNSAFE')
     const location = () => directory('downloadRoot'), dir = location(), catalog = this.access(), index = catalog.index
     const editor = policy()?.service ?? stale()
-    return { preview:()=>({ title:'保存仓库图片',lines:[],canRun:true }),run:async ctx=>{
+    return { preview:()=>({ title:this.webGrant ? '保存网站图片' : '保存仓库图片',lines:[],canRun:true }),run:async ctx=>{
       this.release()
       const check = () => {
         ctx.check()
-        if (saved && saved.expires <= this.now() || rows.some((r,i)=>r.generation !== generation || r.expires <= this.now() || this.files.get(ids[i]) !== r)) stale()
+        if (saved && saved.expires <= this.now() || rows.some((r,i)=>r.expires <= this.now() || 'item' in r && (r.generation !== generation || this.files.get(ids[i]) !== r))) stale()
         if (policy()?.service !== editor || location() !== dir || this.access().index !== index || saved && (saved.directory !== dir || saved.index !== index)) changed()
         checkIndex(index)
       }
       const current = () => { try { check(); return true } catch { return false } }
+      let limit = single
       const settings = async () => {
         const scope = await editor.editContext(current), cfg = scope.resolved.settings
         check()
         if (!cfg.enabled || !cfg.initialized || !scope.documentPath || scopePathKey(scope.documentPath) !== scopePathKey(ctx.lease.key)) changed()
-        if (rows.some(r=>r.item.size <= 0 || r.item.size > Math.min(single,cfg.limits.downloadMaxBytes)) ||
-          rows.reduce((n,r)=>n+r.item.size,0)>32*1024*1024) throw new Refusal('LIMIT_EXCEEDED')
+        limit = Math.min(single,cfg.limits.downloadMaxBytes)
+        if (rows.some(r=>'item' in r && (r.item.size <= 0 || r.item.size > limit)) ||
+          rows.reduce((n,r)=>n+('item' in r ? r.item.size : 0),0)>32*1024*1024) throw new Refusal('LIMIT_EXCEEDED')
         return JSON.stringify(cfg)
       }
       try {
@@ -84,16 +99,23 @@ export class SelectedDownload {
         if (target === 'document' && path.relative(dir,path.dirname(ctx.lease.key))) throw new Refusal('PERMISSION_DENIED')
         const binding = await settings()
         if (saved && saved.policy !== binding) changed()
-        const load = async (row:Listed) => {
+        const fromRepository = async (row:Listed) => {
           const { item,choice } = row, api = catalog.client(choice,ctx.signal,check)
           const fresh = await api.recheck(item.repo)
           if (fresh.commit !== item.repo.commit || fresh.tree !== item.repo.tree) changed()
           const { bytes } = await api.read(fresh,item.path,item.blob)
           if (bytes.length !== item.size) changed()
+          return bytes
+        }
+        let remaining = 32*1024*1024
+        const load = async (row:Listed|WebRow) => {
+          if (remaining <= 0) throw new Refusal('LIMIT_EXCEEDED')
+          const bytes = 'web' in row ? await catalog.fetchAuthorizedImage(row.web,this.webGrant!,Math.min(limit,remaining),ctx.signal,check) : await fromRepository(row)
+          if (bytes.length > limit || (remaining -= bytes.length) < 0) throw new Refusal('LIMIT_EXCEEDED')
           const image = inspect(bytes), ext = image.format === 'svg+xml' ? 'svg' : image.format
           const name = 'image-'+image.hash.slice(0,24)+'.'+ext, file = path.join(dir,name)
           check()
-          return { image,items:[item],name,file,stamp:state(file,dir,image.hash) }
+          return { image,items:'item' in row ? [row.item] : [],web:'web' in row ? row.web : undefined,name,file,stamp:state(file,dir,image.hash) }
         }
         const locations = new Map<string,string>()
         const files = new Map<string,Awaited<ReturnType<typeof load>>>()
@@ -103,9 +125,9 @@ export class SelectedDownload {
           const entry = await load(row), prior = files.get(entry.name)
           locations.set(ids[i],entry.file)
           if (prior && (prior.image.hash !== entry.image.hash || prior.stamp !== entry.stamp)) changed()
-          if (prior) prior.items.push(row.item)
+          if (prior) { if ('item' in row) prior.items.push(row.item) }
           else files.set(entry.name,entry)
-          selections.push({ resourceId:ids[i],name:entry.name,kind:'image',group:row.choice.slot,bytes:entry.image.bytes.length,
+          selections.push({ resourceId:ids[i],name:entry.name,kind:'image',...('item' in row && { group:row.choice.slot }),bytes:entry.image.bytes.length,
             state:prior ? 'duplicate' : entry.stamp ? 'reuse' : 'create',sha256:entry.image.hash })
         }
         const unique = [...files.values()]
@@ -132,7 +154,7 @@ export class SelectedDownload {
         }
         if (hash !== saved.hash) changed()
         const written = new Map<string,string>()
-        for (const [i,{ items,name,file,stamp,image }] of unique.entries()) {
+        for (const [i,{ items,name,file,stamp,image,web }] of unique.entries()) {
           ctx.progress(i,unique.length)
           const authorize = async () => {
             if (await settings() !== binding) changed()
@@ -151,7 +173,7 @@ export class SelectedDownload {
               await authorize()
             },
             beforeIndex:()=>{ check(); if (!published || state(file,dir,image.hash) !== published) changed(); ctx.effect() },
-          },current,ctx.signal)
+          },current,ctx.signal,web)
           check()
           if (!published || state(file,dir,image.hash) !== published) changed()
           written.set(file,published!)

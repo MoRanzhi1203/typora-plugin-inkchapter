@@ -94,6 +94,8 @@ class AgentPage extends SettingTab {
       }
     }
     if (peer) text(bar,'small',peer.client.name + ' · ' + peer.session.slice(0,8) + ' · ' + peer.document + (peer.canSave ? ' · 可保存' : ' · 不原位保存') +
+      (peer.permissions?.includes('webDownload') ? ' · 可下载已授权网站图片' : '') +
+      (peer.permissions?.includes('webLocalize') ? ' · 可将网站图片替换为相对路径' : '') +
       (peer.permissions?.includes('imageLocalize') ? ' · 可将选中的仓库引用替换为本地图片' : '') +
       (peer.permissions?.includes('imageDownload') ? ' · 可保存已选仓库图片并登记图库' : '') +
       (peer.permissions?.includes('imageUpload') ? ' · 可上传来源图片并登记图库' : '') +
@@ -348,10 +350,12 @@ class AgentPage extends SettingTab {
       const grid = text(extras, 'div', '')
       grid.className = 'agent-permissions'
       const selected = new Set<Permission>()
-      const repos = this.port.services?.repositories?.()?.choices() ?? []
+      const remoteImages = this.port.services?.repositories?.()
+      const repos = remoteImages?.choices() ?? []
       const selection = new Map<number,import('../image-management/repository-access').RepositoryChoice>()
       for (const key of Object.keys(permissions) as Permission[]) {
-        if (key === 'imageLocalize' && !this.port.services?.placement?.()) continue
+        if ((key === 'webDownload' || key === 'webLocalize') && (!remoteImages || !this.port.services?.policy?.())) continue
+        if ((key === 'imageLocalize' || key === 'webLocalize') && !this.port.services?.placement?.()) continue
         if ((key === 'imageUpload' || key === 'imageDownload' || key === 'imageLocalize') && (!repos.length || !this.port.services?.policy?.())) continue
         if (key.startsWith('repository') && !repos.length) continue
         if ((key === 'workflowImages' || key === 'workflowExport') && (!this.port.services || !this.port.configuration)) continue
@@ -414,8 +418,12 @@ class AgentPage extends SettingTab {
         }
       }
       const directories:DirectoryChoices = {}
-      if (repos.length && this.port.services?.policy?.()) {
-        const label = text(extras,'label','下载图片到（需另选读取仓库内容和保存图片）')
+      if (remoteImages && this.port.services?.policy?.()) {
+        const origins = text(extras,'label','允许下载图片的网站（最多 8 个完整来源，空格分开；HTTP 明文传输）')
+        const sites = text(origins,'input')
+        sites.type = 'text'; sites.maxLength = 1024; sites.autocomplete = 'off'; sites.placeholder = 'https://images.example.org'
+        sites.oninput = event => { if (event.isTrusted) directories.webOrigins = sites.value }
+        const label = text(extras,'label','下载图片到（需另选仓库或网站图片下载权限）')
         const input = text(label,'input')
         input.type = 'text'; input.maxLength = 512; input.autocomplete = 'off'; input.placeholder = '现有本机完整目录'
         input.oninput = event => { if (event.isTrusted) directories.downloadRoot = input.value }

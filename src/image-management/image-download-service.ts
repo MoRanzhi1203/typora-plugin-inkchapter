@@ -42,7 +42,7 @@ export type ImageDownloadErrorCode =
   | 'DOWNLOAD_IN_PROGRESS'
 
 export interface DownloadImageInput {
-  /** An authenticated, immutable GitHub blob. Do not consult other local locations or follow a URL. */
+  /** Bytes checked by an authorized source adapter. Do not consult other local locations or follow a URL. */
   verifiedBlob?: { bytes: Uint8Array; sha256: string; destination?:{
     file:string; existing:boolean; locations:NonNullable<import('./image-asset-index').UpsertLocalFileInput['verifiedRemotes']>
     beforeFile():Promise<void>; verifyFile():Promise<void>; beforeIndex():void

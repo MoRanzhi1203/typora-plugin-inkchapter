@@ -70,9 +70,10 @@ function setup(permission:Permission='repositoryRead',destination:'private'|'pub
     store:new ImageScopeStore({ dataRoot:join(dir,'image') }) }),()=>{}) : undefined
   const access = repositoryAccess(() => dir ?? 'private-path',settings,() => credentials,request)
   const services = assetServices({ placement:()=>imagePlacementCandidate,installed:()=>false,convert:()=>undefined,library:()=>undefined,repositories:()=>access,policy:()=>policy })
-  const grants:Permission[] = download ? localize ? ['imageDownload','imageLocalize','repositoryRead'] : [permission,'repositoryRead'] : upload ? [permission,'sourceImages'] : [permission]
-  const c = client(sharing || writing || download ? 'operate' : 'read',{ services },false,false,grants,key,undefined,undefined,
-    dir ? { sourceRoot:join(dir,'input'),downloadRoot:join(dir,'downloads') } : {},[
+  const web = permission === 'webDownload' || permission === 'webLocalize'
+  const grants:Permission[] = web ? (permission === 'webLocalize' ? ['webDownload','webLocalize'] : ['webDownload']) : download ? localize ? ['imageDownload','imageLocalize','repositoryRead'] : [permission,'repositoryRead'] : upload ? [permission,'sourceImages'] : [permission]
+  const c = client(sharing || writing || web || download ? 'operate' : 'read',{ services },false,false,grants,key,undefined,undefined,
+    dir ? { sourceRoot:join(dir,'input'),downloadRoot:join(dir,'downloads'),...(web && { webOrigins:'https://img.example.org' }) } : {},web ? [] : [
     { ...access.choices()[0],cli:false,...(upload && { upload:destination }),...(creating && { create:destination }),...(updating && { update:destination }) },...(sharing ? [{ ...access.choices()[1],cli:false,share:destination }] : []) ])
   const run = async (tool:string,params:Record<string,unknown>={}) => {
     const args = { ...c.ref,clientId:opaque(),...params }
@@ -86,8 +87,64 @@ function setup(permission:Permission='repositoryRead',destination:'private'|'pub
     expect(c.call(tool,args).data.taskId).toBe(taskId)
     return receipt
   }
-  return { c,run,profile,request,state,image,md }
+  return { c,run,profile,request,state,image,md,access }
 }
+
+describe('web image selection independent of repository access',()=>{
+  it.each(['only','local','same','foreign','wrongScheme','github','query','changed','ime','reclaim','badBytes','scope','denied','duplicate'])('binds the origin, exact content and document before publication: %s',async event=>{
+    const base = realpathSync(tmpdir()), dir = mkdtempSync(join(base,'ink-web-images-')), folder = join(dir,'downloads')
+    const draft = join(dir,'draft.md'), index = join(dir,'image','image-assets.json')
+    try {
+      mkdirSync(folder); mkdirSync(join(dir,'image'))
+      const only = event === 'only'
+      const { c,run,request,image,access } = setup(event === 'denied' ? 'imageDownload' : only ? 'webDownload' : 'webLocalize','private',dir)
+      const fetch = vi.spyOn(access,'fetchAuthorizedImage').mockResolvedValue(event === 'badBytes' ? Buffer.from('not an image') : image)
+      const url = 'https://img.example.org/test.png'
+      const selected = event === 'foreign' ? 'https://other.example.org/test.png' : event === 'wrongScheme' ? url.replace('https','http') :
+        event === 'github' ? 'https://raw.githubusercontent.com/example/docs/main/test.png' : event === 'query' ? url+'?signature=hidden' :
+        event === 'duplicate' ? url+'s' : url
+      const body = '![first]('+url+')\n\n![keep][a] ![rewrite][a]\n\n[a]: '+selected+' "title"\n'
+      writeFileSync(draft,body); c.live.markdown = body; c.ref.version = c.call('get_active_document').data.version
+      const items = c.call('inspect_resources',c.ref).data.items
+      const targets = [items[0],items[2]].map(row=>({ resourceId:row.resourceId }))
+      if (event !== 'denied') expect((await run('list_repository',{ slot:0 })).code).toBe('PERMISSION_DENIED')
+      if (only) expect((await run('plan_web_image_localization',{ targets })).code).toBe('PERMISSION_DENIED')
+      const tool = only ? 'web_image_download' : 'web_image_localization'
+      const plan = await run('plan_'+tool,{ targets,...(only && { target:'authorized' }) })
+      if (['foreign','wrongScheme','github','query','denied','badBytes'].includes(event)) {
+        expect(plan.code ?? plan.reason).toMatch(/ACCESS_UNVERIFIED|PERMISSION_DENIED|TARGET_UNSAFE/)
+        if (event !== 'badBytes') expect(fetch).not.toHaveBeenCalled()
+        expect(readdirSync(folder)).toEqual([]); expect(c.write).not.toHaveBeenCalled(); return
+      }
+      expect(plan.status).toBe('SUCCEEDED'); expect(JSON.stringify(plan)).not.toContain('example.org')
+      expect(fetch).toHaveBeenCalledTimes(event === 'duplicate' ? 2 : 1)
+      const output = plan.outputs[0], file = join(folder,plan.items[0].name)
+      expect(output.details).toMatchObject({ files:1,references:2 })
+      expect(readdirSync(folder)).toEqual([]); expect(request).not.toHaveBeenCalled()
+      expect(await c.sessions.handoff(c.id)).toBe(true)
+      const args = { planId:output.planId,candidateHash:output.sha256,ownerEpoch:c.call('get_edit_state').data.ownerEpoch }
+      if (event === 'scope') expect((await run('execute_web_image_download',args)).code).toBe('STALE_PLAN')
+      if (event === 'changed') fetch.mockResolvedValue(Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==','base64'))
+      if (event === 'ime') c.port.inputClear = async()=>!existsSync(index)
+      if (event === 'reclaim') fetch.mockImplementation(async()=>{ c.sessions.reclaim(); return image })
+      const result = await run('execute_'+tool,args)
+      expect(readFileSync(draft,'utf8')).toBe(body); expect(request).not.toHaveBeenCalled()
+      if (['changed','reclaim'].includes(event)) {
+        expect(result.reason ?? result.code).toMatch(/RESOURCE_CHANGED|EDIT_OWNERSHIP_REQUIRED|CANCELLED/)
+        expect(readdirSync(folder)).toEqual([]); expect(c.write).not.toHaveBeenCalled(); return
+      }
+      expect(result.outputs.slice(0,2).map((o:{ result:string })=>o.result)).toEqual(['IMAGE_FILE_VERIFIED','IMAGE_INDEX_VERIFIED'])
+      expect(readFileSync(index,'utf8')).not.toMatch(/example\.org|github/)
+      expect(readFileSync(file).toString('base64')).toBe(image.toString('base64'))
+      if (event === 'ime') { expect(result).toMatchObject({ status:'PARTIAL',reason:'IME_ACTIVE' }); expect(c.write).not.toHaveBeenCalled(); return }
+      expect(result.status).toBe('SUCCEEDED')
+      if (only) { expect(c.write).not.toHaveBeenCalled(); return }
+      const dest = 'downloads/'+plan.items[0].name
+      expect(c.live.markdown).toBe(body.replace(url,dest).replace('![rewrite][a]','![rewrite]('+dest+' "title")'))
+      expect(result.outputs[2].result).toBe('BUFFER_VERIFIED')
+    } finally { if (dirname(dir) === base && realpathSync(dir) === dir) rmSync(dir,{ recursive:true }) }
+  })
+})
 
 describe('document GitHub image selection',()=>{
   it.each(['only','one','both','foreign','unlisted','query','wrongRef','changed','relist','ime','tamper','readback','malformed','scope'])('matches listed blobs without fetching document URLs: %s',async event=>{

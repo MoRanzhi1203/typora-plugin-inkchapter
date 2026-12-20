@@ -594,12 +594,21 @@ export class Sessions {
         if (globalImages && !this.source.services?.policy?.()?.global) throw new Refusal('CAPABILITY_UNAVAILABLE')
         const sourceImages = permissions.includes('sourceImages'), download = permissions.includes('imageDownload')
         const localize = permissions.includes('imageLocalize')
+        const web = permissions.includes('webDownload'), webLocal = permissions.includes('webLocalize')
+        if (webLocal && !web || web && (!continuous || !this.source.services?.policy?.())) throw new Refusal('PERMISSION_DENIED')
+        if (webLocal && !this.source.services?.placement?.()) throw new Refusal('CAPABILITY_UNAVAILABLE')
+        let webGrant:((raw:string)=>string)|undefined
+        if (web) {
+          try { webGrant = this.source.services?.repositories?.()?.webGrant(directories.webOrigins ?? '') }
+          catch { throw new Refusal('TARGET_UNSAFE') }
+          if (!webGrant) throw new Refusal('CAPABILITY_UNAVAILABLE')
+        }
         if (localize && !download) throw new Refusal('PERMISSION_DENIED')
         if (localize && !this.source.services?.placement?.()) throw new Refusal('CAPABILITY_UNAVAILABLE')
         if (download && (!continuous || !permissions.includes('repositoryRead') || !this.source.services?.policy?.())) throw new Refusal('PERMISSION_DENIED')
-        const directory = locations || sourceImages || download ? bindDirectories({ ...(locations && directories),
-          sourceRoot:sourceImages ? directories.sourceRoot : undefined,downloadRoot:download ? directories.downloadRoot : undefined }) : undefined
-        if (download) directory!('downloadRoot')
+        const directory = locations || sourceImages || web || download ? bindDirectories({ ...(locations && directories),
+          sourceRoot:sourceImages ? directories.sourceRoot : undefined,downloadRoot:web || download ? directories.downloadRoot : undefined }) : undefined
+        if (web || download) directory!('downloadRoot')
         if (sourceImages) directory!('sourceRoot')
         const policy = globalImages || permissions.includes('imageDocument') || permissions.includes('imageFolder')
         if (policy && !this.source.services?.policy?.()) throw new Refusal('CAPABILITY_UNAVAILABLE')
@@ -685,10 +694,10 @@ export class Sessions {
             ...(permissions.includes('imageAutomation') ? ['image.automation'] as const : []),
             ...(publish ? ['resource.share'] as const : []), ...(upload ? ['resource.upload'] as const : []),
             ...(imageCancel ? ['resource.cancel'] as const : []),
-            ...(download ? ['resource.download'] as const : []),
+            ...(web || download ? ['resource.download'] as const : []),
             ...(remoteCreate ? ['resource.create'] as const : []), ...(update ? ['resource.overwrite'] as const : []),
             ...(libraryIndex ? ['gallery.index'] as const : []),
-            ...(images || directImages || placing || localize ? ['resource.read','resource.transfer'] as const : []), ...(exports || inlineShare ? ['export.create'] as const : []),
+            ...(images || directImages || placing || webLocal || localize ? ['resource.read','resource.transfer'] as const : []), ...(exports || inlineShare ? ['export.create'] as const : []),
             ...(editFlows ? ['workflow.manage'] as const : []), ...(permissions.includes('workflowRun') ? ['workflow.run'] as const : []),
             ...(configWrite ? ['config.read','config.write'] as const : []),
             ...(permissions.includes('formatDelete') ? ['config.delete-format'] as const : []),
@@ -748,7 +757,7 @@ export class Sessions {
         }
         if (permissions.some(usesResources) && this.source.services) p.tasks = new ResourceTasks(this.source, p.grant, this.now,
           () => this.io.update(), () => this.peers.get(id) === p && p.expires > this.now(),
-          record,imageCancel || inlineShare || placing || directImages || download || upload || publish || remoteCreate || update || policy || libraryIndex ? control : undefined,directory,repositories)
+          record,imageCancel || inlineShare || placing || directImages || web || download || upload || publish || remoteCreate || update || policy || libraryIndex ? control : undefined,directory,repositories,webGrant)
         if (p.grant.propose) p.operations = new Operations(this.source, p.grant, this.now,
           record, () => this.io.update())
         if (permissions.includes('workflowRun') && p.configuration) p.workflows = new Workflows({

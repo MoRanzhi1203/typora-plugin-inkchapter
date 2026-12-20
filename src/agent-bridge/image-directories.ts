@@ -5,7 +5,7 @@ import { Refusal } from './document'
 export const directoryRoles = { downloadRoot:'下载图片',sourceRoot:'图片来源（只读）',libraryRoot:'本地图库',projectRoot:'项目资源',cacheRoot:'缓存',offlineRoot:'离线副本',
   uploadStagingRoot:'上传暂存',databaseRoot:'数据库' } as const
 export type DirectoryRole = keyof typeof directoryRoles
-export type DirectoryChoices = Partial<Record<DirectoryRole,string>>
+export type DirectoryChoices = Partial<Record<DirectoryRole,string>> & { webOrigins?:string }
 export type DirectoryResolver = (role:DirectoryRole) => string
 
 /** Capture physical identities only from the local pairing dialog. No client path parsing. */

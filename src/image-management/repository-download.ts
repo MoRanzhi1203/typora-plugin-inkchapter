@@ -8,11 +8,12 @@ import { single } from './image-validation'
 
 type Destination = NonNullable<NonNullable<DownloadImageInput['verifiedBlob']>['destination']>
 export async function downloadSelected(root:string,items:RemoteItem[],bytes:Buffer,sha256:string,
-  target:Omit<Destination,'locations'>,current:()=>boolean,signal:AbortSignal) {
+  target:Omit<Destination,'locations'>,current:()=>boolean,signal:AbortSignal,webSource?:string) {
   const paths = resolveImageDataPaths(root), assets = new ImageAssetService(paths)
   const locations = items.map(item=>({ remoteUrl:permanentLink(item.repo,item.path),remoteProfileId:item.repo.profile.remoteProfileId,
     branch:item.repo.branch,remotePath:item.path,remoteVersion:item.blob }))
-  const url = locations[0].remoteUrl
+  if (webSource ? locations.length !== 0 : !locations.length) throw Error('INVALID_IMAGE_SOURCE')
+  const url = webSource ?? locations[0].remoteUrl
   try {
     await assets.ensureLoaded()
     const service = new ImageDownloadService({ paths,assets,maxBytes:single })
