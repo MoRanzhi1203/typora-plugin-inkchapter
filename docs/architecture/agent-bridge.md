@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.74.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.75.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -426,6 +426,12 @@ imageDownload 需要 repositoryRead、已选择的仓库、本人绑定到 downl
 - inkchapter_plan_image_download 传 docId、version、clientId、target=authorized 或 document（后者另核对已授权目录就是稿件所在目录）、targets 数组中 1–24 个不同的 list_repository 图片 resourceId。按固定提交校验图片并核对同名文件；单图不超过 8 MiB 和配置上限，整批最多 32 MiB。IMAGE_DOWNLOAD_PLANNED 返回 planId、sha256、过期时间和各目标状态，最多 60 秒且不超过源清单时效。
 - inkchapter_execute_image_download 传相同文档版本、新 clientId、ownerEpoch、planId、candidateHash。重验提交、授权、目录、有效策略及内容摘要。只独占新建或复用同名同内容普通文件。按内容合并物理文件，保留各远端位置，分别返回 IMAGE_FILE_VERIFIED 或 IMAGE_FILE_REUSED 和 IMAGE_INDEX_VERIFIED。收回后拒绝新写入，先前已完成的文件不会自动撤销。
 - 该入口不接受任意 URL、绝对路径或文件名，不改写正文。旧的提案式引用下载保留。
+
+## 工程图库事务
+
+projectMigrate 绑定 migrationProject、migrationSource、migrationTarget 三个目录的物理身份；projectRollback 和 projectCleanup 另需 resource.delete。由 library.migration 提供与独立模式相同的计划、迁移、回滚和清理服务。inkchapter_plan_project_migrate 要求 method 为 referenced 或 all。inkchapter_plan_project_rollback、inkchapter_plan_project_cleanup 只接收当前连接迁移回执 details.resourceId。每次计划带 docId、version、全新 clientId；60 秒内对应的 inkchapter_execute_project_migrate、inkchapter_execute_project_rollback 或 inkchapter_execute_project_cleanup 使用相同文档版本、新 clientId、ownerEpoch、planId 和预案 sha256 对应的 candidateHash。
+
+后台重扫并绑定目录、文件身份、计划摘要与宿主代次。最多 512 份扫描正文、256 份改写正文、512 个图片操作，同连接保留至多 16 条有效迁移回执。每步重新检查交接、输入状态及恢复保护；拒绝后停止自动恢复写入。操作后比对私有日志的预期字节及状态，协议只返回计数、摘要与不透明编号。未确认的副作用按未知结果处理，不自动重放。完整包沿用工程迁移备份目录，组合包使用用户级 project-migrations 目录。
 
 ## 便携图片包
 

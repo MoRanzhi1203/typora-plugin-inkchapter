@@ -1,3 +1,4 @@
+import { projectAccess } from '../image-management/project-access'
 import { globalPolicy } from '../image-management/global-image-policy'
 import { policyEditor } from '../image-management/image-policy-edit'
 import { ImageDocumentScopeService } from '../image-management/image-document-scope-service'
@@ -145,6 +146,7 @@ export const activate: PackageFeature = (host, scope) => {
     getGlobalSettings:() => resolveImageSettings(host.settings.get('image')),
     store:new ImageScopeStore({ dataRoot:resolveImageDataPaths(dir).dataRoot }),
   })
+  scope.provide('library.migration',projectAccess(host.app.workspace))
   scope.provide('library.policy',policyEditor(service,() => {},globalPolicy(host.configuration,() => host.app.config.dataDir)))
   scope.provide('library.overview',storageReader(() => host.app.config.dataDir,() => host.settings.get('image')))
   scope.provide('library.folder', () => {

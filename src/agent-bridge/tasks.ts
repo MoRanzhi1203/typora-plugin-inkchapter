@@ -3,6 +3,7 @@ import { WindowImageWork,type WindowImageMethod } from './window-image-work'
 import { InlineShare,type shareRenderer } from './inline-share'
 import { ImagePlacement,placementTool } from './image-placement'
 import { ImageSources,sourceTool } from './image-sources'
+import { ProjectImages,projectMethod,type ProjectMethod } from './project-images'
 import { ImagePackages } from './image-packages'
 import { OfflineImages } from './offline-images'
 import { DualLinks } from './dual-links'
@@ -49,6 +50,8 @@ export interface TaskServices {
   windowImages?:AssetPorts['windowImages']
   inlineShare?():ReturnType<typeof shareRenderer>
   placement?:AssetPorts['placement']
+  project?:AssetPorts['project']
+  protectedDocument?:AssetPorts['protectedDocument']
   repositories?:AssetPorts['repositories']
   policy?:AssetPorts['policy']
   storage?:AssetPorts['storage']
@@ -59,7 +62,7 @@ export interface TaskServices {
   plan(args: Args, lease: SourceLease, indices: number[]): TaskPlan
 }
 export interface ResourceControl {
-  check(epoch:string,generation:number,scope?:'resource.cancel'|'export.create'|'export.overwrite'|'resource.download'|'resource.upload'|'resource.create'|'resource.overwrite'|'resource.share'|'resource.transfer'|'gallery.index'|'image.document'|'image.folder'|'image.global'|'image.locations'|'image.initialize'|'image.adopt'|'image.automation'):void
+  check(epoch:string,generation:number,scope?:'resource.delete'|'resource.cancel'|'export.create'|'export.overwrite'|'resource.download'|'resource.upload'|'resource.create'|'resource.overwrite'|'resource.share'|'resource.transfer'|'gallery.index'|'image.document'|'image.folder'|'image.global'|'image.locations'|'image.initialize'|'image.adopt'|'image.automation'):void
   clear():Promise<boolean>
   commit(epoch:string,lease:SourceLease,baseline:string,next:string,verify:()=>void,dispatch?:()=>void):string
 }
@@ -68,6 +71,7 @@ interface Job {
   policy?:PolicyJob
   source?:{ generation:number; copy:boolean }
   windowImages?:{ generation:number;epoch?:string;port:NonNullable<TaskServices['windowImages']> }
+  project?:{ generation:number;epoch?:string;method:ProjectMethod }
   exportCopy?:{ generation:number;epoch?:string;pack?:'export'|'receive';offline?:'copy'|'pin';refresh?:boolean }
   storage?:{ generation:number }
   library?: { generation:number;epoch?:string }
@@ -88,6 +92,7 @@ export class ResourceTasks {
   private jobs = new Map<string, Job>()
   private used = new Set<string>()
   private active?: Job
+  private projects = new ProjectImages(()=>this.now())
   private packages = new ImagePackages(()=>this.now())
   private offline = new OfflineImages(()=>this.now())
   private dualLinks = new DualLinks(()=>this.now())
@@ -111,6 +116,7 @@ export class ResourceTasks {
     this.windowWork?.release()
     this.sharing?.release()
     this.placement?.release()
+    this.projects.release()
     this.packages.release()
     this.offline.release()
     this.dualLinks.release()
@@ -120,7 +126,7 @@ export class ResourceTasks {
     this.repositories?.release()
     this.policy?.release()
     this.library?.release()
-    if (job && (job.conversion || job.windowImages || job.exportCopy || job.placement || job.library?.epoch || job.policy || job.repository?.scope) && !job.committed) this.cancel(job,'EDIT_OWNERSHIP_REQUIRED')
+    if (job && (job.conversion || job.windowImages || job.project || job.exportCopy || job.placement || job.library?.epoch || job.policy || job.repository?.scope) && !job.committed) this.cancel(job,'EDIT_OWNERSHIP_REQUIRED')
   }
   private get access() { return permitted(this.grant.permissions, this.port.services!) }
   private receipt(j: Job, offset?: number) {
@@ -162,7 +168,7 @@ export class ResourceTasks {
     this.cancel(job, reason)
     return job.effect || job.committed || job.outputs.length > 0 || job.status === 'CANCELLING'
   }
-  dispose() { this.packages.release(); this.offline.release(); this.dualLinks.release(); this.uploadPages.release(); this.batches.release(); this.webDownloads?.release(); this.windowWork?.release(); this.sharing?.release(); this.placement?.release(); this.sources?.dispose(); this.repositories?.dispose(); if (this.active) this.cancel(this.active, 'CANCELLED'); this.snapshot = undefined }
+  dispose() { this.projects.dispose(); this.packages.release(); this.offline.release(); this.dualLinks.release(); this.uploadPages.release(); this.batches.release(); this.webDownloads?.release(); this.windowWork?.release(); this.sharing?.release(); this.placement?.release(); this.sources?.dispose(); this.repositories?.dispose(); if (this.active) this.cancel(this.active, 'CANCELLED'); this.snapshot = undefined }
   private checkRepository(generation:number,web=false) {
     if (web) {
       if (!this.webGrant || !this.access.webDownload || generation !== (this.port.actions?.generation ?? 0)) return denied('CAPABILITY_UNAVAILABLE')
@@ -204,6 +210,14 @@ export class ResourceTasks {
       const { port,generation,epoch } = j.windowImages
       if (!this.control || !this.access.windowImages || this.port.services?.windowImages !== port || generation !== (this.port.actions?.generation ?? 0)) return denied('CAPABILITY_UNAVAILABLE')
       if (epoch) this.control.check(epoch,generation,'resource.cancel')
+    }
+    if (j.project) {
+      const { generation,epoch,method } = j.project
+      if (!this.control || !this.access.projects?.[method] || generation !== (this.port.actions?.generation ?? 0)) return denied('CAPABILITY_UNAVAILABLE')
+      if (epoch) {
+        this.control.check(epoch,generation,'resource.transfer')
+        if (method!=='migrate') this.control.check(epoch,generation,'resource.delete')
+      }
     }
     if (j.exportCopy) {
       const { generation,epoch,offline,refresh,pack } = j.exportCopy
@@ -332,6 +346,12 @@ export class ResourceTasks {
       this.windowWork ??= new WindowImageWork(this.now)
       windowPlan = this.windowWork.plan(args,generation,windowPort)
     }
+    const project = projectMethod(tool)
+    let projectPlan:TaskPlan|undefined
+    if (project) {
+      if (!this.control || !access.projects?.[project]) return denied('PERMISSION_DENIED')
+      projectPlan = this.projects.plan(args,project,generation,baseline,this.port.services!,this.directory ?? denied('PERMISSION_DENIED'))
+    }
     const pack = tool==='inkchapter_receive_image_package' || tool==='inkchapter_plan_image_receive' ? 'receive' : tool.endsWith('_image_package') ? 'export' : undefined
     const offline = tool.endsWith('_offline_copy') ? 'copy' : tool.endsWith('_offline_pin') ? 'pin' : undefined
     const refresh = offline==='pin' && !!access.offline?.refresh
@@ -370,7 +390,7 @@ export class ResourceTasks {
       this.sources ??= new ImageSources(this.directory,this.now)
       local = this.sources.plan(args,generation,this.port.services!,copy ? { index,row:this.snapshot!.rows[index] } : undefined)
     }
-    const plan:TaskPlan = windowPlan ?? inlineShare ?? placement ?? local ?? repo ?? (policy ? policy.plan : storage ? {
+    const plan:TaskPlan = projectPlan ?? windowPlan ?? inlineShare ?? placement ?? local ?? repo ?? (policy ? policy.plan : storage ? {
       preview:() => ({ title:'图库与图片策略',lines:[],canRun:true }),
       run:async ctx => {
         ctx.check()
@@ -382,6 +402,7 @@ export class ResourceTasks {
     const j: Job = { ...(direct && { conversion:{ generation:this.port.actions?.generation ?? 0 } }),id: opaque(), client, request, plan, ref: args, baseline, status: args.action ? 'PLANNED' : 'AWAITING_APPROVAL',
       controller: new AbortController(), expires: this.now() + 180000, revision: opaque(), done: 0, total: indices.length || 1, effect: false, outputs: [] }
     if (windowPort) j.windowImages = { generation,epoch:args.ownerEpoch,port:windowPort }
+    if (project) j.project = { generation,epoch:args.ownerEpoch,method:project }
     if (inlineShare) j.exportCopy = { generation,epoch:args.ownerEpoch,offline,refresh,pack }
     if (placement || localize) j.placement = { generation,epoch:args.ownerEpoch,localize }
     if (local) j.source = { generation,copy }
@@ -391,13 +412,13 @@ export class ResourceTasks {
     if (method) j.library = { generation,epoch:args.ownerEpoch }
     this.active = j; this.used.add(client); this.jobs.set(j.id, j)
     if (this.jobs.size > 16) this.jobs.delete(this.jobs.keys().next().value!)
-    if (method || storage || policy || repo || local || placement || inlineShare || windowPlan) void this.decide(j.revision,'accept')
+    if (method || storage || policy || repo || local || placement || inlineShare || projectPlan || windowPlan) void this.decide(j.revision,'accept')
     else this.changed()
     return { ...this.receipt(j), action: args.action, format: args.format, selected: indices.length }
   }
   review(): TaskPreview | undefined {
     const j = this.active
-    if (!j?.plan || j.windowImages || j.exportCopy || j.placement || j.source || j.repository || j.policy || j.storage || j.library || j.conversion || j.status === 'PLANNED') return
+    if (!j?.plan || j.windowImages || j.project || j.exportCopy || j.placement || j.source || j.repository || j.policy || j.storage || j.library || j.conversion || j.status === 'PLANNED') return
     if (j.status === 'AWAITING_APPROVAL') {
       try { return { ...j.plan.preview(), taskId: j.id, revision: j.revision } }
       catch (error) { this.fail(j, errorCode(error)); return }
@@ -424,12 +445,12 @@ export class ResourceTasks {
       const direct = j.conversion ?? j.placement
       const beforeEffect = async () => {
         this.check(j)
-        const clear = direct || j.windowImages?.epoch || j.exportCopy?.epoch || j.library?.epoch || j.policy?.epoch || j.repository?.epoch ? await this.control!.clear() : await this.port.inputClear?.()
+        const clear = direct || j.windowImages?.epoch || j.project?.epoch || j.exportCopy?.epoch || j.library?.epoch || j.policy?.epoch || j.repository?.epoch ? await this.control!.clear() : await this.port.inputClear?.()
         if (!clear) return denied('IME_ACTIVE')
         this.check(j)
       }
       const ctx: TaskContext = {
-        ...((j.ref.action || j.windowImages?.epoch || j.exportCopy?.epoch || j.library?.epoch || j.policy?.epoch || j.repository?.epoch) && { beforeEffect }),
+        ...((j.ref.action || j.windowImages?.epoch || j.project?.epoch || j.exportCopy?.epoch || j.library?.epoch || j.policy?.epoch || j.repository?.epoch) && { beforeEffect }),
         lease, signal: j.controller.signal, check: () => { this.check(j) },
         effect: () => { this.check(j); j.effect = true },
         verified: output => { j.outputs.push(output); j.effect = false },

@@ -48,12 +48,12 @@ describe('project mutation boundaries', () => {
     const {plan,backupDir} = await prepared()
     const {journalPath} = await executeProjectImageMigration(plan,{backupDir})
     const bytes = await fs.readFile(journalPath!)
-    const guard = {journalSha256:createHash('sha256').update(bytes).digest('hex'),prepare:async () => {},
+    const guard = {journalSha256:createHash('sha256').update(new Uint8Array(bytes)).digest('hex'),prepare:async () => {},
       check:() => { throw Error('REVOKED') }}
     const run = () => cleanup ? cleanupProjectImageSources(journalPath!,undefined,guard) : rollbackProjectImageMigration(journalPath!,undefined,guard)
     await fs.appendFile(journalPath!,' ')
     expect(await run()).toMatchObject({ok:false,error:'JOURNAL_CHANGED'})
-    await fs.writeFile(journalPath!,bytes)
+    await fs.writeFile(journalPath!,new Uint8Array(bytes))
     expect(await run()).toMatchObject({ok:false,error:'REVOKED'})
     expect(await fs.readFile(plan.documents[0].absolutePath,'utf8')).toContain('../new/')
     expect(await fs.readFile(plan.operations[0].targetAbsolutePath)).toEqual(await fs.readFile(plan.operations[0].sourceAbsolutePath))

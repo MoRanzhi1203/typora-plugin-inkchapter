@@ -31,6 +31,8 @@ export const activate: PackageFeature = ({ home, app, actions, modules, configur
       },
       placement: () => scope.get('image.placement'),
       convert: () => scope.get('image.convert'),
+      project: () => scope.get('library.migration'),
+      protectedDocument: file => requireSource(scope).session.protection?.hasRecovery(file) !== false,
       repositories: () => scope.get('github.repositories'),
       policy: () => scope.get('library.policy'),
       storage: () => scope.get('library.overview'),

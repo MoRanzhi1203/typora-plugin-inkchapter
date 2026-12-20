@@ -103,6 +103,7 @@ import { buildImageLibraryCenter, type ImageLibraryView } from './image-manageme
 import { findImagePathConflicts, inspectDirectoryUsage, resolveImagePlacement } from './image-management/image-path-policy'
 import { exportSharePackage } from './image-management/image-share-package'
 import { findShareDocument, importSharePackage } from './image-management/image-share-import'
+import { projectAccess } from './image-management/project-access'
 import { ImageProjectMigrationController, collectOpenDocumentSnapshot } from './image-management/image-project-migration-controller'
 import { DocumentImageBatchService, verifiedBatchLocations } from './image-management/document-image-batch-service'
 import {
@@ -950,6 +951,7 @@ export default class extends Plugin<InkChapterSettings> {
   /** 原生图片右键菜单「下载并转为本地引用（墨章）」：复用/下载后只改当前引用。 */
   private imageConversion?: AbortController
   private imageList?: { lease: SourceLease; panel: HTMLElement; locked: boolean }
+  private projectPort?: ReturnType<typeof projectAccess>
   private imageProjectMigration?: ImageProjectMigrationController
 
   private readonly actions = new CapabilityRegistry()
@@ -2123,6 +2125,7 @@ export default class extends Plugin<InkChapterSettings> {
       userHome: (() => { try { return os.homedir() } catch { return null } })(),
       localDotTyporaPresent: vaultRoot ? fs.existsSync(path.join(vaultRoot, '.typora')) : false,
     })
+    this.projectPort = storageRoot ? projectAccess(this.app.workspace,path.join(storageRoot,'.typora','inkchapter','project-migrations')) : undefined
     this.imageProjectMigration = new ImageProjectMigrationController({
       backupRoot: storageRoot ? path.join(storageRoot, '.typora', 'inkchapter', 'project-migrations') : null,
       initialProjectRoot: () => {
@@ -4543,6 +4546,8 @@ export default class extends Plugin<InkChapterSettings> {
             if (method === 'conversion' && work === this.imageConversion) work.abort()
           } }
         },
+        project:() => this.projectPort,
+        protectedDocument:file => this.source.disposed || this.source.protection?.hasRecovery(file) !== false,
         repositories:() => repositoryAccess(() => this.imageDataBaseDir,() => this.settings.get('image'),() => this.getOrCreateCredentialStore() ?? undefined),
         policy:() => this.imageDocumentScopeService && policyEditor(this.imageDocumentScopeService,
           () => this.refreshActiveImageScope(),globalPolicy(pluginSettings,() => this.imageDataBaseDir)),

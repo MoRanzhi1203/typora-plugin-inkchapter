@@ -104,7 +104,7 @@
     "required": {},
     "optional": [],
     "provides": [
-      "library.folder", "library.list", "library.overview", "library.policy"
+      "library.folder", "library.list", "library.overview", "library.policy", "library.migration"
     ],
     "host": [
       "workspace"
@@ -115,6 +115,9 @@
     ],
     "resources": [
       "src/modules/library-entry.ts",
+      "src/image-management/project-access.ts",
+      "src/image-management/image-project-scan.ts",
+      "src/image-management/image-project-migration.ts",
       "src/image-management/local-library.ts",
       "src/image-management/library-overview.ts",
       "src/image-management/image-policy-edit.ts",
@@ -147,7 +150,6 @@
       "src/image-management/image-offline-service.ts",
       "src/image-management/image-share-import.ts",
       "src/image-management/image-share-package.ts",
-      "src/image-management/image-project-scan.ts",
       "src/image-management/github-resources.ts",
       "src/image-management/github-cli-request.ts"
     ]

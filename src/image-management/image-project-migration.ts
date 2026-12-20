@@ -355,7 +355,7 @@ export interface ProjectJournalGuard extends ProjectMigrationGuard {
 async function readProjectJournal(file: string, guard?: ProjectJournalGuard): Promise<ProjectMigrationJournal> {
   await migrationPathExists(file)
   const bytes = await fs.readFile(file)
-  if (guard && createHash('sha256').update(bytes).digest('hex') !== guard.journalSha256) throw Error('JOURNAL_CHANGED')
+  if (guard && createHash('sha256').update(new Uint8Array(bytes)).digest('hex') !== guard.journalSha256) throw Error('JOURNAL_CHANGED')
   return JSON.parse(bytes.toString('utf8'))
 }
 
