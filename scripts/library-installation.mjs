@@ -1,5 +1,6 @@
 /** Bounded, offline, whole-combination changes for an explicitly approved library. */
 import path from 'node:path'
+import { recoverInstallation } from './module-installation.mjs'
 import { accessInstallation } from './installation-grant.mjs'
 import { checkedOutput } from './development-candidate.mjs'
 import { ensure, fingerprint, workspace } from './development-workspace.mjs'
@@ -63,6 +64,18 @@ export async function libraryApply(w,grant,instance,destination,token) {
   })
 }
 
+export async function finishRecovery(access,previous,candidate,token,offline) {
+  const {config}=access
+  const {recovery}=await manage({action:'open',config})
+  ensure(previous && recovery?.token===token && recovery.previous===previous && recovery.candidate===candidate,'RECOVERY_REQUIRED')
+  const result=await recoverInstallation(config,token,async()=>{
+    await offline()
+    access.allow(previous,'rollback',previous)
+  })
+  const after=await manage({action:'open',config})
+  ensure(result.restored===previous && after.verified && after.previous===previous,'RECOVERY_REQUIRED')
+}
+
 export async function commitLibraryChange(item,token,checkOffline) {
   ensure(item.token === token,'STALE_PLAN')
   const { access,state,plan,build,review } = item
@@ -73,8 +86,17 @@ export async function commitLibraryChange(item,token,checkOffline) {
     authorize()
   }
   await offline()
-  const result = build ? await applyReviewedBuild(state,plan,build,offline,authorize) :
-    await rollbackReviewed(access.config,state.revision,plan.token,offline,authorize)
+  let result
+  try {
+    result = build ? await applyReviewedBuild(state,plan,build,offline,authorize) :
+      await rollbackReviewed(access.config,state.revision,plan.token,offline,authorize)
+  } catch (error) {
+    // The primary transaction already tried to unwind. Only finish its own
+    // interrupted journal, never another install or an unconfirmed startup.
+    if (!build || !state.verified || !state.previous || !error.recoveryToken) throw error
+    await finishRecovery(access,state.previous,review.digest,error.recoveryToken,offline)
+    throw Error('INSTALLATION_ROLLED_BACK')
+  }
   const after = await manage({ action:'open',config:access.config })
   ensure(after.verified && after.previous === result.digest && result.digest === review.digest &&
     fingerprint(after.installed) === fingerprint(review.nextModules),'READBACK_FAILED')

@@ -1,10 +1,25 @@
 import { it,expect,describe } from 'vitest'
 import { signedSession } from './instance-fixture'
-import { permitsChoice,resolvePreset } from './access-presets'
-import { permissions,type Permission } from './protocol'
+import { effectivePermissions,permitsChoice,resolvePreset } from './access-presets'
+import { decision, failure, permissions,type Permission } from './protocol'
 import type { Preset } from './authority'
 
 describe('local access presets',()=>{
+  it('keeps repository and workflow boundaries when resolving included permissions',()=>{
+    const granted=effectivePermissions(['repositoryUpdate','workflowManage','printManage','imageConvert'])
+    expect(granted).toEqual(expect.arrayContaining(['repositoryList','repositoryCheck','workflowRun','printRead','printWrite']))
+    for (const key of ['repositoryCreate','repositoryRead','repositoryShare','imageUpload','workflowImages','workflowExport'])
+      expect(granted).not.toContain(key)
+  })
+  it('distinguishes a missing choice from invalid identity, input conflict and unknown effects',()=>{
+    expect(decision()).toBe('ALLOW')
+    expect(decision('PERMISSION_DENIED',['imageConvert'])).toBe('NEEDS_DECISION')
+    expect(decision('PLATFORM_UNSUPPORTED')).toBe('EXTERNAL_BLOCKED')
+    for (const code of ['EDIT_BUSY','IME_ACTIVE','TASK_BUSY']) expect(decision(code)).toBe('WAIT')
+    for (const code of ['PERMISSION_DENIED','AUTH_REQUIRED','TARGET_UNSAFE','CANCELLED','OUTCOME_UNKNOWN','NEW_ERROR'])
+      expect(decision(code)).toBe('DENY')
+    expect(failure('call','TIMEOUT').error.retryable).toBe(false)
+  })
   it('classifies every existing permission without silently granting new ones',()=>{
     for(const key of Object.keys(permissions) as Permission[])expect(permitsChoice('develop',key),key).toBe(true)
     expect(permitsChoice('develop','future' as Permission)).toBe(false)

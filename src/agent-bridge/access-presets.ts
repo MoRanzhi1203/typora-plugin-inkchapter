@@ -2,6 +2,30 @@ import type { Preset } from './authority'
 import type { Permission } from './protocol'
 import type { DocumentChoice } from './task-grant'
 
+// Only rights already included by the reviewed operation. Never infer a write,
+// a new repository/target, or unattended processing from a read or a preset.
+const included: Partial<Record<Permission,Permission>> = {
+  lockControl:'lockRead',indentWrite:'indentRead',printManage:'printWrite',printWrite:'printRead',
+  typographyManage:'typographyWrite',typographyWrite:'typographyRead',hostWrite:'hostRead',hostCheck:'hostRead',
+  recoveryExport:'recoveryRead',recoveryDelete:'recoveryRead',recoveryResolve:'recoveryRead',
+  runtimeClear:'runtimeRead',recordsClear:'recordsRead',configWrite:'configRead',libraryIndex:'libraryRead',
+  workflowManage:'workflowRun',moduleManage:'moduleInspect',imageUpload:'repositoryList',
+  repositoryShare:'repositoryList',repositoryCreate:'repositoryList',repositoryUpdate:'repositoryList',
+  repositoryRead:'repositoryList',repositoryList:'repositoryCheck',
+}
+export function effectivePermissions(keys: readonly Permission[]) {
+  const result = new Set(keys)
+  for (const key of result) {
+    const implied = included[key]
+    if (implied) result.add(implied)
+  }
+  return [...result]
+}
+export function missingPermissions(current: readonly Permission[], requested: readonly Permission[]) {
+  return [...new Set(requested)].filter(key => !current.includes(key) &&
+    !requested.some(other => other !== key && effectivePermissions([other]).includes(key)))
+}
+
 export const presetNames:Record<Preset,string>={read:'只读',operate:'操作',manage:'管理',develop:'开发者'}
 /** Presets suggest a ceiling, never grant a capability on their own. All risks remain opt-in. */
 const read = [

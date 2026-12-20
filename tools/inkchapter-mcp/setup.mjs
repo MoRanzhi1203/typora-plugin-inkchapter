@@ -6,10 +6,10 @@ import { randomBytes } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { resolveImageSettings } from '../../src/image-management/image-settings.ts'
 import { configuration,migrateInvitation } from '../../src/agent-bridge/agents.ts'
-import { ClientTrust } from '../../src/agent-bridge/client-trust.ts'
+import { ClientTrust,isolatedKeys } from '../../src/agent-bridge/client-trust.ts'
 import { identity,readVerified } from '../../src/agent-bridge/local-target.ts'
 import { instanceDigest,verifyInstance } from '../../src/agent-bridge/instance-proof.ts'
-import { resolvePreset } from '../../src/agent-bridge/access-presets.ts'
+import { effectivePermissions,missingPermissions,resolvePreset } from '../../src/agent-bridge/access-presets.ts'
 import { TaskGrant,untilRevoked } from '../../src/agent-bridge/task-grant.ts'
 import { permissions,connectorVersion } from '../../src/agent-bridge/protocol.ts'
 import { bindDirectories,directoryRoles } from '../../src/agent-bridge/image-directories.ts'
@@ -82,10 +82,37 @@ function repositories(items) {
     return {label,choice:{slot,cli,...risks,binding:JSON.stringify([root,profile])}}
   })
 }
+async function extend(store,arg) {
+  const raw=readVerified(arg,16384),request=JSON.parse(raw.toString('utf8'))
+  const {client,instance,permissions:keys}=request
+  ensure(Object.keys(request).sort().join()==='client,instance,permissions' && ['codex','trae','dsh'].includes(client) &&
+    typeof instance==='string' && /^[a-f0-9]{32}$/.test(instance) && Array.isArray(keys) && keys.length &&
+    keys.length<=Object.keys(permissions).length && keys.every(k=>typeof k==='string' && Object.hasOwn(permissions,k)))
+  const hello={host:random(),instance,challenge:random(),label:'local-setup',version:connectorVersion}
+  const fingerprint=verifyInstance(hello,execFileSync(exe,['prove',instance,instanceDigest(hello)],{...options,timeout:5000}))
+  ensure(fingerprint)
+  const saved=await store.document(fingerprint)
+  ensure(saved && !store.paused(saved.receipt))
+  const prior=JSON.parse(saved.payload),missing=missingPermissions(effectivePermissions(prior.permissions),keys)
+  ensure(prior.context===JSON.stringify(['direct-v1',client]) && prior.expires===untilRevoked && prior.choice==='save' &&
+    resolvePreset(prior.choice,[...prior.permissions,...missing],prior.preset) && missing.every(k=>isolatedKeys.includes(k)))
+  if (!missing.length) return {changed:false}
+  const current=()=>readVerified(arg,16384).equals(raw) && (!prior.launch ||
+    JSON.stringify(isolatedTarget(base,prior.launch.document,prior.launch.exe))===JSON.stringify(prior.launch))
+  ensure(current())
+  review(['仅增加下列权限，沿用原有身份及目标，持续至撤销。',client+' · '+fingerprint,
+    prior.preset+' · '+prior.automation+' · '+prior.boundary+' · '+prior.root,...missing.map(key=>permissions[key]),
+    '不改变目录、仓库及部署范围。是否确认？'])
+  await store.addPermissions(saved,missing,current)
+  const after=await store.document(fingerprint)
+  ensure(after && after.receipt.revision===saved.receipt.revision && missing.every(k=>JSON.parse(after.payload).permissions.includes(k)))
+  return {changed:true,added:missing}
+}
 async function main([command,arg,...extra]) {
   ensure(process.platform==='win32' && !extra.length && !path.relative(path.join(base,'AgentBridge'),__dirname))
   identity(exe,false,base);identity(entry,false,base)
   const store=new ClientTrust(base)
+  if (command==='extend') return extend(store,arg)
   if (command==='status' && !arg) return {clients:store.list().map(row=>row.fingerprint)}
   if (command==='revoke' || command==='resume') {
     const row=store.list().find(item=>item.fingerprint===arg)
@@ -130,7 +157,7 @@ export function prepareClient(arg,checkOnly) {
   ensure(request.typora===undefined || automation==='unattended-test')
   if (automation==='unattended-test') {
     ensure(!selected.length && !Object.keys(directories).length &&
-      keys.every(k=>['resources','closeTabs','documentOpen','documentSaveAs','documentCreate','documentHistory','export','moduleInspect','moduleManage','workflowRun','workflowExport','workflowManage','configRead','configWrite'].includes(k)))
+      keys.every(k=>isolatedKeys.includes(k)))
   }
   const instance=random(),plan=planConfig(client,config,instance)
   if (checkOnly) {

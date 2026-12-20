@@ -170,7 +170,10 @@ async function swapPackage({ config, source, digest, previous, verify, beforeSwa
       if (installed) await inspectPackage(target, previous)
       else if (await exists(target)) throw Error('首次安装回退复核失败。')
       await journal.finish(item, 'rejected')
-    } catch (rollback) { throw new AggregateError([failure, rollback], '安装回退失败，请从备份恢复：' + backup) }
+    } catch (rollback) {
+      throw Object.assign(new AggregateError([failure, rollback], '安装回退失败，请从备份恢复：' + backup),
+        { recoveryToken:item.token })
+    }
     throw failure
   }
 }

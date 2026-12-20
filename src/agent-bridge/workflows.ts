@@ -10,7 +10,8 @@ import { SettingTemplates } from '../settings/setting-templates'
 import { DocumentGrant, opaque, Refusal, type SourcePort } from './document'
 import type { Operations } from './operations'
 import { isHeadingWrite, isObjectWrite } from './protocol'
-import type { Args, Code, Tool } from './protocol'
+import { missingPermissions } from './access-presets'
+import type { Args, Code, Permission, Tool } from './protocol'
 import { resourceAction, runResource, type Artifact, type ResourceHost } from './workflow-resources'
 import type { SaveReceipt } from './save'
 
@@ -66,12 +67,21 @@ export class Workflows {
   }
   private inspect(definition: Workflow) {
     const { grant, source } = this.host
+    const required: Permission[] = []
+    for (const step of definition.steps) {
+      const { effect, permission } = stepPolicy(step.action)
+      if (effect !== 'read' && !grant.continuous || permission === 'document.inspect' && !grant.inspect ||
+          effect === 'save' && !grant.canSave) return refuse('PERMISSION_DENIED')
+      if (effect === 'settings') required.push('configWrite')
+      if (effect === 'view') required.push('viewControl')
+      if (effect === 'resource') required.push('workflowImages')
+      if (effect === 'export') required.push('workflowExport')
+    }
+    const missing = missingPermissions(grant.permissions,required)
+    if (missing.length) throw new Refusal('PERMISSION_DENIED',missing)
     return definition.steps.map(step => {
       const policy = stepPolicy(step.action)
       const { action, schemaVersion } = step
-      if (policy.effect !== 'read' && !grant.continuous || policy.permission === 'document.inspect' && !grant.inspect ||
-          policy.effect === 'settings' && !grant.permissions.includes('configWrite') ||
-          policy.effect === 'view' && !grant.permissions.includes('viewControl') || policy.effect === 'save' && !grant.canSave) return refuse('PERMISSION_DENIED')
       if (policy.effect === 'resource' || policy.effect === 'export') resourceAction(this.host,step)
       else if (numberingStep(action)) this.host.config.planRule(action.split('.')[0],step.input)
       else if (action === 'document.save') {
@@ -92,7 +102,10 @@ export class Workflows {
     })
   }
   call(tool: Tool, args: Args) {
-    try { return this.request(tool,args) } catch (error) { return refuse(failure(error)) }
+    try { return this.request(tool,args) } catch (error) {
+      if (error instanceof Refusal) throw error
+      return refuse(failure(error))
+    }
   }
   private request(tool: Tool, args: Args) {
     const { grant, config, source } = this.host

@@ -1,6 +1,9 @@
 /** Shared, closed schemas. No host, SDK or platform imports. */
 export const protocol = '1.4'
 export const connectorVersion = '1.85.0'
+export function connectorLine(version: unknown) {
+  return typeof version === 'string' && /^\d+\.\d+\.\d+$/.test(version) ? version.slice(0,version.lastIndexOf('.')) : undefined
+}
 export const frameLimit = 65536
 export const idPattern = /^[a-f0-9]{32}$/
 export type Patch = { start: number; end: number; before: string; after: string }
@@ -114,6 +117,7 @@ export type Args = { docId?: string; version?: string; offset?: number; sectionI
   workerId?: string; assignmentId?: string; outcome?: 'completed' | 'failed' | 'blocked' | 'cancelled'; result?: string
   resourceId?:string; role?: string; target?: string; conflict?: 'reject'; unsaved?: 'reject'|'verified-copy'; copyPlanId?:string
   recoveryId?: string; recoveryVersion?: string; left?: string; right?: string; pageId?: string
+  requested?: { permission: Permission }[]
   receiptId?: string; recordsVersion?: string
   commandId?: string; ownerEpoch?: string; candidateHash?: string
   method?: string; name?: string; definition?: Record<string,unknown>
@@ -342,7 +346,8 @@ export function validConnector(name:string,args:unknown) {
 }
 export const dispatchPurposes = ['document','selection','section','structure','diagnostics','polish','resources','delivery'] as const
 export const definitions = {
-  inkchapter_get_capabilities: schema({}),
+  inkchapter_get_capabilities: schema({ requested: { type:'array',minItems:1,maxItems:Object.keys(permissions).length,
+    items:schema({ permission:{ type:'string',enum:Object.keys(permissions) } }) } },[]),
   inkchapter_get_active_document: schema({}),
   inkchapter_read_document: schema(cursor, required),
   inkchapter_get_outline: schema(cursor, required),
@@ -460,6 +465,18 @@ export function usesResources(permission: Permission) {
 }
 export type Tool = keyof typeof definitions
 export const tools = Object.keys(definitions) as Tool[]
+// Direct clients cannot drive the legacy review UI. Report only replacements that
+// the same session can actually use; aliases and execution share this policy.
+const transferPlans:Tool[]=['inkchapter_plan_image_conversion','inkchapter_plan_image_upload','inkchapter_plan_image_download']
+const transferExecutors:Tool[]=['inkchapter_execute_image_conversion','inkchapter_execute_image_upload','inkchapter_execute_image_download']
+export const interactiveOnly:Partial<Record<Tool,readonly Tool[]>>={
+  inkchapter_request_apply:['inkchapter_execute_operation'],
+  inkchapter_query_gallery:['inkchapter_list_library','inkchapter_list_repositories','inkchapter_list_repository'],
+  inkchapter_propose_resource_transfer:transferPlans,
+  inkchapter_apply_resource_transfer:transferExecutors,
+  inkchapter_create_share_manifest:['inkchapter_plan_repository_share','inkchapter_publish_repository_share'],
+}
+
 
 /** Static MCP aliases keep the existing pairing, assignment and receipt protocols.
  * They are never accepted as a second entry point through invoke_action. */
@@ -664,7 +681,16 @@ export const messages = {
   INVALID_REQUEST: '请求无效', LIMIT_EXCEEDED: '超出限制', TIMEOUT: '请求超时', CANCELLED: '已取消', INTERNAL_ERROR: '服务异常',
 }
 export type Code = keyof typeof messages
-export function failure(requestId: string, code: Code) {
-  return { ok: false as const, requestId, error: { code, message: messages[code],
-    retryable: ['HOST_OFFLINE','STALE_PLAN','STALE_SOURCE','STALE_DIAGNOSTICS','TIMEOUT','DOCUMENT_UNBOUND'].includes(code) } }
+/** A decision describes admission, never the outcome of an asynchronous effect. */
+export function decision(code?: string, missing: readonly Permission[] = []) {
+  if (code === undefined) return 'ALLOW'
+  if (['IME_ACTIVE','EDIT_BUSY','TASK_BUSY','HANDOFF_PENDING','HOST_AMBIGUOUS','STALE_DIAGNOSTICS','RESOURCE_BUSY','HOST_RUNNING'].includes(code)) return 'WAIT'
+  if (['NEEDS_PARAMETER','WINDOW_SELECTION_REQUIRED','OVERWRITE_POLICY_REQUIRED','INTERACTION_REQUIRED','APPROVAL_REQUIRED'].includes(code) ||
+      code === 'PERMISSION_DENIED' && missing.length) return 'NEEDS_DECISION'
+  if (['PLATFORM_UNSUPPORTED','DEVELOPMENT_WORKSPACE_UNAVAILABLE','PROFILE_REGISTRY_UNREADABLE','HOST_OFFLINE','SANDBOX_UNAVAILABLE'].includes(code)) return 'EXTERNAL_BLOCKED'
+  return 'DENY'
+}
+export function failure(requestId: string, code: Code, missing?: readonly Permission[]) {
+  return { ok: false as const, requestId, error: { code, message: messages[code], ...(missing?.length && { missing }),
+    retryable: ['HOST_OFFLINE','STALE_PLAN','STALE_SOURCE','STALE_DIAGNOSTICS','DOCUMENT_UNBOUND'].includes(code) } }
 }

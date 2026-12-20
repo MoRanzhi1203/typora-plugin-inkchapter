@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { mkdir, realpath } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { protocol, connectorVersion } from '../src/agent-bridge/protocol.ts'
+import { protocol, connectorLine, connectorVersion } from '../src/agent-bridge/protocol.ts'
 import { SETTINGS_SCHEMA_VERSION } from '../src/core/settings-schema.ts'
 import { requireModuleHost } from '../src/core/module-version.ts'
 import { extensionId } from '../src/core/rule-extension.ts'
@@ -48,7 +48,7 @@ export async function workspace() {
 }
 export function compatible(w,typora,framework,bridge,wire) {
   try { requireModuleHost(w.plugin,process.platform,typora,framework) } catch { throw Error('VERSION_INCOMPATIBLE') }
-  ensure(bridge === connectorVersion && wire === protocol,'VERSION_INCOMPATIBLE')
+  ensure(connectorLine(bridge) && connectorLine(bridge) === connectorLine(connectorVersion) && wire === protocol,'VERSION_INCOMPATIBLE')
   return { typora, framework, bridge, wire, compatible: true }
 }
 let tracked

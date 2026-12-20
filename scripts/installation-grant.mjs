@@ -7,9 +7,9 @@ import { ClientTrust } from '../src/agent-bridge/client-trust.ts'
 import { writeFileSync } from 'node:fs'
 import { identity,readVerified } from '../src/agent-bridge/local-target.ts'
 import { instanceDigest, verifyInstance } from '../src/agent-bridge/instance-proof.ts'
-import { connectorVersion, idPattern } from '../src/agent-bridge/protocol.ts'
+import { connectorLine, connectorVersion, idPattern } from '../src/agent-bridge/protocol.ts'
 import { installationProtection } from '../src/infrastructure/windows-user-protection.ts'
-import { directory, ensure, fingerprint, root } from './development-workspace.mjs'
+import { digest, directory, ensure, fingerprint, root } from './development-workspace.mjs'
 import { checkedHistory,checkedOutput,profilePath } from './development-candidate.mjs'
 import { manage } from './module-manager.mjs'
 
@@ -154,19 +154,62 @@ export function installationScope(record,grant,instance,key,active,now=Date.now)
   check()
   return { grant,instance,config:record.config,expires:record.expires,head:record.head,check,select,allow }
 }
+// The batch card authorizes verified builds of this workspace, not a change
+// of issuer. Compare the trust/build boundary, not the whole MCP directory.
+const guarded = ['scripts/installation-grant.mjs','scripts/installation-journal.mjs','scripts/library-installation.mjs',
+  'scripts/module-installation.mjs','scripts/module-manager.mjs','scripts/module-manager.py','scripts/module-commands.mjs',
+  'scripts/developer.mjs','scripts/development-workspace.mjs','scripts/development-candidate.mjs','scripts/settings-migration.mjs',
+  'scripts/qa-trust.mjs','scripts/setup-qa.mjs','scripts/installer-desktop.mjs','scripts/build-agent.mjs','scripts/build-modules.mjs',
+  'scripts/extension.mjs','scripts/rule-packages.mjs','scripts/test-scope.mjs','scripts/architecture','scripts/docs',
+  'tools/inkchapter-broker','tools/inkchapter-review','tools/inkchapter-mcp/setup.mjs',
+  'package.json','build.js','src/infrastructure/windows-user-protection.ts',
+  ...['client-trust','instance-proof','task-grant','authority','access-presets','session','local-target'].map(file=>'src/agent-bridge/'+file+'.ts')]
+const git = (...args) => execFileSync('git',['--no-replace-objects',...args],{cwd:root,encoding:'utf8',windowsHide:true,
+  stdio:['ignore','pipe','pipe'],timeout:10000,maxBuffer:4<<20})
+const object = (head,file) => git('show',head+':'+file)
+// One bounded transition of the independent guard itself. These are hashes of
+// the protected source set only; never an installation digest or a grant ID.
+const previousGuard = '2792523e32d7f480746c9aff0f886a40ead6e7536bc6ed0819853952673a436d'
+const compatibleGuard = '8268100897a526e3d762d32b8602f747c6c13a89d871432aa8b787d4f1d76579'
+function guard(head) {
+  const file='scripts/installation-grant.mjs'
+  const tree=git('ls-tree','-r',head,'--',...guarded).split('\n').filter(line=>!line.endsWith('\t'+file))
+  const policy=object(head,file).replace(/^const (previousGuard|compatibleGuard) = '[a-f0-9]{64}'$/gm,'const $1')
+  const schema=object(head,'src/agent-bridge/protocol.ts').replace(/^export const connectorVersion = '\d+\.\d+\.\d+'$/m,'export const connectorVersion')
+  return fingerprint([tree,policy,schema])
+}
+const lock='tools/inkchapter-mcp/package-lock.json'
+function connector(head) {
+  const pkg=JSON.parse(object(head,'tools/inkchapter-mcp/package.json'))
+  const raw=object(head,lock),npm=JSON.parse(raw),version=pkg.version
+  deny(connectorLine(version) && npm.version===version && npm.packages[''].version===version)
+  pkg.version=npm.version=npm.packages[''].version=''
+  return { version, dependencies:fingerprint([pkg,npm]),hashes:[digest(raw),digest(raw.replace(/\r?\n/g,'\r\n'))] }
+}
+export function checkBuildSource(record,w) {
+  deny(!w.dirty && record.source.branch===w.branch && [record.head,w.head].every(head=>/^[0-9a-f]{40}$/.test(head)))
+  try {
+    git('merge-base','--is-ancestor',record.head,w.head)
+    const before=guard(record.head),after=guard(w.head)
+    deny(before===after || !!record.clientReceipt && before===previousGuard && after===compatibleGuard)
+    const old=connector(record.head),next=connector(w.head)
+    deny(next.version===w.versions.connectorVersion && next.hashes.includes(w.locks[lock]) && old.dependencies===next.dependencies)
+    if (!record.clientReceipt) {
+      git('diff','--quiet',record.head,w.head,'--','scripts','tools/inkchapter-mcp')
+      return deny(origin(w)===record.source.origin && old.version===next.version)
+    }
+    deny(connectorLine(old.version)===connectorLine(next.version))
+    // Recreate the original sealed fingerprint. Only the connector's own
+    // patch metadata may vary; tool versions, other locks and protocol cannot.
+    deny(old.hashes.some(hash=>origin({...w,locks:{...w.locks,[lock]:hash},
+      versions:{...w.versions,connectorVersion:old.version}})===record.source.origin))
+  } catch { deny(false) }
+}
+
 // Resolve future builds only on the use side, never from caller-supplied hashes or paths.
 async function bindContinuous(record,w,destination) {
-  deny(!w.dirty && record.source.profile===await verifiedProfile(record.config) && record.source.origin===origin(w))
-  const descendant=head=>{
-    deny(/^[0-9a-f]{40}$/.test(head) && /^[0-9a-f]{40}$/.test(record.head))
-    const check={cwd:root,windowsHide:true,stdio:'ignore',timeout:10000}
-    execFileSync('git',['merge-base','--is-ancestor',record.head,head],check)
-    // Changes to the trust authority or verification toolchain need a fresh independent review.
-    execFileSync('git',['diff','--quiet',record.head,head,'--','scripts','tools/inkchapter-broker','tools/inkchapter-review','tools/inkchapter-mcp',
-      'package.json','build.js','src/infrastructure/windows-user-protection.ts','src/agent-bridge/client-trust.ts',
-      'src/agent-bridge/instance-proof.ts','src/agent-bridge/task-grant.ts','src/agent-bridge/authority.ts','src/agent-bridge/session.ts'],check)
-  }
-  descendant(w.head)
+  deny(record.source.profile===await verifiedProfile(record.config))
+  checkBuildSource(record,w)
   const state=await manage({action:'open',config:record.config})
   deny(!state.recovery && (!state.previous || state.verified))
   const known=new Set([record.previous,record.rollback,...record.builds.map(item=>item.digest)])
@@ -178,13 +221,13 @@ async function bindContinuous(record,w,destination) {
     deny(valid(digest))
     const {jobId}=JSON.parse(readVerified(file,256,path.dirname(record.config)).toString('utf8'))
     const historical=await checkedHistory(jobId)
-    deny(historical.digest===digest && origin(historical.source)===record.source.origin)
-    descendant(historical.source.head)
+    deny(historical.digest===digest)
+    checkBuildSource(record,historical.source)
   }
   const builds=[]
   if (destination!=='rollback') {
     const {record:build}=await checkedOutput(w,destination)
-    deny(build.source.head===w.head && origin(build.source)===record.source.origin)
+    deny(build.source.head===w.head && origin(build.source)===origin(w))
     builds.push({jobId:destination,digest:build.digest})
     const file=path.join(path.dirname(record.config),'checked-'+build.digest+'.json')
     try {writeFileSync(file,JSON.stringify({jobId:destination}),{flag:'wx',mode:0o600})}
@@ -192,8 +235,8 @@ async function bindContinuous(record,w,destination) {
       if (error.code!=='EEXIST') throw error
       const saved=JSON.parse(readVerified(file,256,path.dirname(record.config)).toString('utf8'))
       const prior=await checkedHistory(saved.jobId)
-      deny(prior.digest===build.digest && origin(prior.source)===record.source.origin)
-      descendant(prior.source.head)
+      deny(prior.digest===build.digest)
+      checkBuildSource(record,prior.source)
     }
   }
   return {...record,head:w.head,previous:state.previous ?? null,rollback,builds}

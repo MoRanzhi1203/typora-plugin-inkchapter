@@ -7,7 +7,7 @@ import type { SourceLease } from '../infrastructure/document-source-transaction'
 import type { DocumentDiagnosticsSnapshot } from '../document-utilities/diagnostics-types'
 import { BufferHistory, type NativeHistory } from './history'
 import type { TaskServices } from './tasks'
-import { collaboration, edits, permitted, protocol, routes, structureIds, isHeadingWrite, isObjectWrite, nameOwner, imageOwner, extensionFix, supports, tasks, tools, usesResources, viewOwner } from './protocol'
+import { interactiveOnly, collaboration, edits, permitted, protocol, routes, structureIds, isHeadingWrite, isObjectWrite, nameOwner, imageOwner, extensionFix, supports, tasks, tools, usesResources, viewOwner } from './protocol'
 import type { Args, Code, Patch, Tool, TaskTool, Permission } from './protocol'
 
 export const opaque = () => randomBytes(16).toString('hex')
@@ -93,17 +93,6 @@ export function outline(source: string) {
     stack.push(node)
     return node
   })
-}
-// Direct clients cannot drive the legacy review UI. Report only replacements that
-// the same session can actually use; aliases and execution share this policy.
-const transferPlans:Tool[]=['inkchapter_plan_image_conversion','inkchapter_plan_image_upload','inkchapter_plan_image_download']
-const transferExecutors:Tool[]=['inkchapter_execute_image_conversion','inkchapter_execute_image_upload','inkchapter_execute_image_download']
-export const interactiveOnly:Partial<Record<Tool,readonly Tool[]>>={
-  inkchapter_request_apply:['inkchapter_execute_operation'],
-  inkchapter_query_gallery:['inkchapter_list_library','inkchapter_list_repositories','inkchapter_list_repository'],
-  inkchapter_propose_resource_transfer:transferPlans,
-  inkchapter_apply_resource_transfer:transferExecutors,
-  inkchapter_create_share_manifest:['inkchapter_plan_repository_share','inkchapter_publish_repository_share'],
 }
 export function capabilities(paired: boolean, inspect = false, check = false, propose = false, repair = false, access?: ReturnType<typeof permitted>, dispatch = false, inboxOnly = false, actions = false, continuous = false, canSave = false, manage = false, configRead = false, configWrite = false, workflows = false, manageWorkflows = false, replaceDocument = false, history = false, records: readonly Permission[] = [], ping = false,navigation=false,direct=false) {
   const unavailable: Record<string, Code> = {}

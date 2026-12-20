@@ -43,7 +43,11 @@ assert.ok(fold.files.includes('src/main.ts'))
 assert.ok(fold.settings.includes('ui.codeBlockPreviewLines'))
 await assert.rejects(locate(w,'unknown.operation'),/CAPABILITY_UNAVAILABLE/)
 const args = [w.plugin.minAppVersion,w.plugin.minCoreVersion,w.versions.connectorVersion,w.versions.protocol]
-if (process.platform === 'win32') assert.ok(compatible(w,...args).compatible)
+if (process.platform === 'win32') {
+  assert.ok(compatible(w,...args).compatible)
+  const patch=args[2].replace(/\d+$/,n=>String(Number(n)+1))
+  assert.ok(compatible(w,args[0],args[1],patch,args[3]).compatible)
+}
 for (const i of [0,1,2,3]) {
   const bad = [...args]
   bad[i] = '0.0.0'
@@ -62,6 +66,7 @@ for (const input of rejected) {
   assert.equal(child.status,1)
   const result = JSON.parse(child.stdout)
   assert.equal(result.code,'INVALID_REQUEST')
+  assert.equal(result.decision,'DENY')
   if (input[0].startsWith('library_')) assert.equal(result.target,'approved-library')
   assert.ok(!child.stdout.includes(w.root) && !child.stderr)
 }

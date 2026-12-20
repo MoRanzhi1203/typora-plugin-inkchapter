@@ -5,7 +5,7 @@ import type { ChildProcessWithoutNullStreams } from 'child_process'
 import * as fs from 'fs'
 import * as path from 'path'
 import type { SourcePort } from './document'
-import { connectorVersion, frameLimit, protocol, structural, controlsView, taskNeedsInputCheck } from './protocol'
+import { connectorLine, connectorVersion, frameLimit, protocol, structural, controlsView, taskNeedsInputCheck } from './protocol'
 import { opaque } from './document'
 import { DirectService } from './direct-service'
 import { ClientTrust } from './client-trust'
@@ -22,11 +22,11 @@ export function installation() {
     const manifest = path.join(folder, 'connector.json')
     if (fs.realpathSync.native(manifest).toLowerCase() !== manifest.toLowerCase() || fs.statSync(manifest).size > 1024) return null
     const info = JSON.parse(fs.readFileSync(manifest, 'utf8'))
-    if (info.protocol !== protocol || info.version !== connectorVersion) return null
+    if (info.protocol !== protocol || !connectorLine(info.version) || connectorLine(info.version) !== connectorLine(connectorVersion)) return null
     for (const file of [exe, entry, ...['dll','deps.json','runtimeconfig.json'].map(ext => path.join(folder, 'InkChapterBroker.' + ext))]) {
       if (fs.realpathSync.native(file).toLowerCase() !== file.toLowerCase() || !fs.statSync(file).isFile()) return null
     }
-    return { exe, entry, version: connectorVersion }
+    return { exe, entry, version: info.version as string }
   } catch { return null }
 }
 export class Bridge {

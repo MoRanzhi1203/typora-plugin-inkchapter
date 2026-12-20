@@ -143,7 +143,7 @@ export async function requireOffline() {
   const ps = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
   const { stdout } = await promisify(execFile)(ps, ['-NoProfile', '-NonInteractive', '-Command',
     "[System.Diagnostics.Process]::GetProcessesByName('Typora').Length"], { windowsHide: true, timeout: 10000 })
-  if (stdout.trim() !== '0') throw Error('请先保存文档并退出所有 Typora 实例，再应用更改。')
+  if (stdout.trim() !== '0') throw Object.assign(Error('请先保存文档并退出所有 Typora 实例，再应用更改。'),{installerCode:'HOST_RUNNING'})
 }
 
 // Recovery uses the installed receipt, not a potentially newer workspace dependency graph.

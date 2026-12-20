@@ -1,16 +1,26 @@
 import * as fs from 'fs'
 import * as path from 'path'
 import { randomUUID } from 'crypto'
-import { clientTrustProtection,type DpapiRunner } from '../infrastructure/windows-user-protection.ts'
+import { clientTrustProtection,installationProtection,type DpapiRunner } from '../infrastructure/windows-user-protection.ts'
 import { identity,readVerified,sha } from './local-target.ts'
-import { connectorVersion,protocol } from './protocol.ts'
+import { connectorLine,connectorVersion,protocol,type Permission } from './protocol.ts'
 
+export const isolatedKeys: readonly Permission[]=['resources','closeTabs','documentOpen','documentSaveAs','documentCreate','documentHistory','export',
+  'moduleInspect','moduleManage','workflowRun','workflowExport','workflowManage','configRead','configWrite','imageConvert','workflowImages']
 const limit=128*1024
 const invalid=():never=>{throw Error('TRUST_UNAVAILABLE')}
 const purpose='InkChapter/client-trust/1'
-// Only document grants opt in to the same protocol and connector compatibility line.
-// Offline installation grants keep exact version binding.
-const compatibility=connectorVersion.split('.').slice(0,2).join('.')
+const compatibility=connectorLine(connectorVersion)
+// Existing desktop batch receipts opted in to future compatible QA builds.
+// Per-build and legacy standalone installation decisions stay version-exact.
+export function compatibleReceipt(data:{version:unknown;compatibility?:unknown;payload:string},protection:DpapiRunner) {
+  if (data.version===connectorVersion) return true
+  if (!compatibility || connectorLine(data.version)!==compatibility) return false
+  if (protection===clientTrustProtection) return data.compatibility===compatibility
+  if (protection!==installationProtection) return false
+  const record=JSON.parse(data.payload)
+  return record?.purpose==='inkchapter-qa-installation/1' && !!record.clientReceipt && !!record.source
+}
 export interface TrustReceipt { fingerprint:string; revision:string }
 
 /** Host-private storage. Never take a directory, filename, cipher or approval from an MCP request. */
@@ -80,10 +90,41 @@ export class ClientTrust {
     const text=await this.protection.unprotect(bytes.toString('utf8'))
     const data=JSON.parse(text)
     if (data?.purpose!==purpose || data.fingerprint!==fingerprint || data.protocol!==protocol ||
-        data.version!==connectorVersion && !(this.protection===clientTrustProtection && data.compatibility===compatibility &&
-          typeof data.version==='string' && /^\d+\.\d+\.\d+$/.test(data.version) && data.version.split('.').slice(0,2).join('.')===compatibility) ||
+        !compatibleReceipt(data,this.protection) ||
         data.base!==this.parent || typeof data.payload!=='string' || !this.active(receipt) || fs.existsSync(marker)) return invalid()
     return {receipt,payload:data.payload as string}
+  }
+  // A permission increment is not a client identity. Seal it in a subordinate
+  // vault keyed by the exact parent revision and preceding payload. No rewrite
+  // of the original receipt (also held by the offline installer) is required.
+  async document(fingerprint:string) {
+    const saved=await this.read(fingerprint)
+    if (!saved) return
+    const {receipt}=saved, data=JSON.parse(saved.payload)
+    if (!data.automation) return saved
+    const increments=new ClientTrust(this.rootFolder(),this.protection)
+    for (let i=0;i<=32;i++) {
+      const key=this.incrementKey(receipt,JSON.stringify(data))
+      const row=await increments.read(key)
+      if (!this.active(receipt)) return invalid()
+      if (!row) return {receipt,payload:JSON.stringify(data)}
+      const extra=JSON.parse(row.payload)
+      if (!Array.isArray(extra) || !extra.length || extra.some(k=>!isolatedKeys.includes(k)||data.permissions.includes(k))) return invalid()
+      data.permissions.push(...extra)
+    }
+    return invalid()
+  }
+  private rootFolder() { this.root();return this.folder }
+  private incrementKey(receipt:TrustReceipt,payload:string) {
+    return sha(Uint8Array.from(Buffer.from(JSON.stringify(['permissions/1',receipt,payload]))))
+  }
+  async addPermissions(saved:{receipt:TrustReceipt;payload:string},keys:readonly Permission[],current:()=>boolean) {
+    const {receipt,payload}=saved
+    const valid=()=>this.active(receipt) && !this.paused(receipt) && current()
+    if (!keys.length || !keys.every(k=>isolatedKeys.includes(k)) || new Set(keys).size!==keys.length ||
+        !valid() || (await this.document(receipt.fingerprint))?.payload!==payload) return invalid()
+    const increments=new ClientTrust(this.rootFolder(),this.protection)
+    await increments.save(this.incrementKey(receipt,payload),JSON.stringify(keys),valid)
   }
   async save(fingerprint:string,payload:string,current:()=>boolean) {
     const file=this.target(fingerprint)

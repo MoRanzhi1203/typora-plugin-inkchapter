@@ -3,8 +3,10 @@ import * as fs from 'fs'
 import * as path from 'path'
 import { tmpdir } from 'os'
 import { randomBytes } from 'crypto'
-import { ClientTrust } from './client-trust'
+import { ClientTrust,compatibleReceipt } from './client-trust'
 import { clientTrustProtection,installationProtection,type DpapiRunner } from '../infrastructure/windows-user-protection'
+
+import { connectorVersion } from './protocol'
 
 const fake:DpapiRunner={protect:async s=>Buffer.from(s).toString('base64'),unprotect:async s=>Buffer.from(s,'base64').toString()}
 const fp=()=>randomBytes(32).toString('hex')
@@ -16,6 +18,28 @@ async function sample(run:(base:string)=>Promise<void>) {
   }
 }
 describe('host-private trust receipts',()=>{
+  it('limits patch compatibility to batch QA receipts; legacy short installs remain exact',()=>{
+    const version=connectorVersion.replace(/\d+$/,n=>String(Number(n)+1))
+    const payload=JSON.stringify({purpose:'inkchapter-qa-installation/1',source:{},clientReceipt:{}})
+    expect(compatibleReceipt({version,payload},installationProtection)).toBe(true)
+    expect(compatibleReceipt({version:'99.0.1',payload},installationProtection)).toBe(false)
+    expect(compatibleReceipt({version,payload:'{}'},installationProtection)).toBe(false)
+    expect(compatibleReceipt({version,payload},clientTrustProtection)).toBe(false)
+  })
+  it('isolates increments by parent revision and refuses stale or paused requests',async()=>sample(async base=>{
+    const vault=new ClientTrust(base,fake),key=fp(),payload=JSON.stringify({automation:'auto-when-safe',permissions:['resources']})
+    const receipt=await vault.save(key,payload,()=>true),saved={receipt,payload}
+    await expect(vault.addPermissions(saved,['repositoryUpdate'],()=>true)).rejects.toThrow()
+    vault.pause(receipt)
+    await expect(vault.addPermissions(saved,['imageConvert'],()=>true)).rejects.toThrow()
+    vault.resume(receipt)
+    await vault.addPermissions(saved,['imageConvert','workflowImages'],()=>true)
+    expect(vault.list()).toEqual([receipt])
+    expect(JSON.parse((await vault.document(key))!.payload).permissions).toEqual(['resources','imageConvert','workflowImages'])
+    await expect(vault.addPermissions(saved,['moduleManage'],()=>true)).rejects.toThrow()
+    expect(vault.revoke(receipt)).toBe(true)
+    expect(await vault.document(key)).toBeUndefined()
+  }))
   it.runIf(process.platform==='win32')('keeps offline installation grants separate from document trust on the same account',async()=>sample(async base=>{
     const vault=new ClientTrust(base,installationProtection),key=fp(),value='离线模块-'+fp()
     const receipt=await vault.save(key,value,()=>true)

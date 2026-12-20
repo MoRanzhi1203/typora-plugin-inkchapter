@@ -1,4 +1,5 @@
 /** Local terminal only. This dispatch table is deliberately separate from the MCP tool surface. */
+import { decision } from '../src/agent-bridge/protocol.ts'
 import { randomUUID } from 'node:crypto'
 import { checkProject, template } from './extension.mjs'
 import { workspace, compatible, locate, ensure } from './development-workspace.mjs'
@@ -24,11 +25,11 @@ try {
   const [arity,run] = commands[name]
   ensure(args.length === arity && validModuleArgs(name,args) && args.every(a => a.length <= 512 && /^[a-zA-Z0-9][a-zA-Z0-9.,-]*$/.test(a)))
   const result = await run(await workspace(),...args)
-  console.log(JSON.stringify({ ...envelope, status: 'OK', result }))
+  console.log(JSON.stringify({ ...envelope, status: 'OK', decision:decision(), result }))
 } catch (error) {
-  const code = error.installerCode === 'PROFILE_REGISTRY_UNREADABLE' ? error.installerCode :
+  const code = ['HOST_RUNNING','PROFILE_REGISTRY_UNREADABLE'].includes(error.installerCode) ? error.installerCode :
     /^[A-Z][A-Z0-9_]{2,63}$/.test(error.message) ? error.message :
     error.code === 'ENOENT' ? 'DEVELOPMENT_WORKSPACE_UNAVAILABLE' : 'TASK_FAILED'
-  console.log(JSON.stringify({ ...envelope, status: 'FAILED', code }))
+  console.log(JSON.stringify({ ...envelope, status: 'FAILED', decision:decision(code), code }))
   process.exitCode = 1
 }

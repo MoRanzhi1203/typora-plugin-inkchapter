@@ -1,4 +1,4 @@
-import { capabilities, display, DocumentGrant, interactiveOnly, opaque, Refusal, sameDocument } from './document'
+import { capabilities, display, DocumentGrant, opaque, Refusal, sameDocument } from './document'
 import type { SourcePort } from './document'
 import { resolutionTool } from './recovery-resolution'
 import { RecoveryReader } from './recovery'
@@ -10,7 +10,7 @@ import { WorkflowLibrary } from '../settings/workflow-library'
 import { SettingTemplates } from '../settings/setting-templates'
 import { ConfigurationError, type UiConfiguration } from '../settings/ui-configuration'
 import { LocalGrant,type Preset } from './authority'
-import { resolvePreset } from './access-presets'
+import { effectivePermissions, missingPermissions, resolvePreset } from './access-presets'
 import { CapabilityError } from '../core/capability-registry'
 import type { ModuleManager } from '../core/module-manager'
 import { EditOwnership, type EditTarget } from './edit-ownership'
@@ -36,7 +36,7 @@ import { identity } from './local-target'
 import { Outbox } from './outbox'
 import { Inbox, prepare } from './assignments'
 import type { Draft, Purpose, Receipt } from './assignments'
-import { route, exact, failure, idPattern, isObject, protocol, structural, valid, controlsView, usesResources } from './protocol'
+import { interactiveOnly, route, exact, failure, idPattern, isObject, protocol, structural, valid, controlsView, usesResources } from './protocol'
 import type { Args, Code, CollaborationTool, Tool, Permission, TaskTool } from './protocol'
 import type { SourceLease } from '../infrastructure/document-source-transaction'
 
@@ -603,7 +603,7 @@ export class Sessions {
     if (!this.savedGrants().some(row=>row.fingerprint===fp)) return false
     p.reserving=true
     const live=()=>this.peers.get(id)===p && p.pending===pending && p.expires>this.now()
-    void store.read(fp).then(saved=>{
+    void store.document(fp).then(saved=>{
       if (!saved || !live() || this.taskGrants.has(fp) || this.invitations.has(fp) || this.taskGrants.size+this.invitations.size>=8 || !sameDocument(pending.lease,this.source.read())) return
       const task=TaskGrant.reopen(saved.payload,p,pending.lease,this.now(),()=>this.source.services?.repositories?.()?.choices() ?? [])
       if (task.automation && !p.direct) {this.complete(id,'deny','AUTH_REQUIRED');return}
@@ -822,6 +822,7 @@ export class Sessions {
       else if (!sameDocument(lease, this.source.read())) refusal = 'DOC_NOT_AUTHORIZED'
       else if (choice !== 'deny') {
         p.preset=resolvePreset(choice,permissions,preset)
+        permissions=effectivePermissions(permissions)
         if (!p.preset || p.preset==='develop' && !p.fingerprint) throw new Refusal('PERMISSION_DENIED')
         p.taskFile=task?.bind(p,lease,this.now())
         p.taskGrant=task
@@ -848,36 +849,23 @@ export class Sessions {
         }
         if (permissions.includes('lockControl')) {
           if (!continuous || !this.source.writer?.lockBaseline) throw new Refusal('PERMISSION_DENIED')
-          if (!permissions.includes('lockRead')) permissions = [...permissions,'lockRead']
         }
         if (permissions.includes('lockRead') && !this.source.documentLock?.()) throw new Refusal('CAPABILITY_UNAVAILABLE')
         const indentWrite = permissions.includes('indentWrite')
         if (indentWrite && !continuous) throw new Refusal('PERMISSION_DENIED')
-        if (indentWrite && !permissions.includes('indentRead')) permissions = [...permissions,'indentRead']
-        const globalPrint = permissions.includes('printManage'), printWrite = globalPrint || permissions.includes('printWrite')
+        const globalPrint = permissions.includes('printManage'), printWrite = permissions.includes('printWrite')
         if (printWrite && !continuous) throw new Refusal('PERMISSION_DENIED')
-        if (printWrite && !permissions.includes('printWrite')) permissions = [...permissions,'printWrite']
-        if (printWrite && !permissions.includes('printRead')) permissions = [...permissions,'printRead']
-        const layout = permissions.includes('typographyManage'), typeWrite = layout || permissions.includes('typographyWrite')
+        const layout = permissions.includes('typographyManage'), typeWrite = permissions.includes('typographyWrite')
         if (typeWrite && !continuous) throw new Refusal('PERMISSION_DENIED')
-        if (typeWrite && !permissions.includes('typographyWrite')) permissions = [...permissions,'typographyWrite']
-        if (typeWrite && !permissions.includes('typographyRead')) permissions = [...permissions,'typographyRead']
         const hostEffects = permissions.includes('hostWrite') || permissions.includes('hostCheck')
         if (hostEffects && !continuous) throw new Refusal('PERMISSION_DENIED')
-        if (hostEffects && !permissions.includes('hostRead')) permissions = [...permissions,'hostRead']
         const recoveryEffects = permissions.includes('recoveryExport') || permissions.includes('recoveryDelete') || permissions.includes('recoveryResolve')
         if (!continuous && recoveryEffects) throw new Refusal('PERMISSION_DENIED')
         if (permissions.includes('recoveryResolve') && !this.source.writer?.recoveryGate) throw new Refusal('CAPABILITY_UNAVAILABLE')
-        if (recoveryEffects && !permissions.includes('recoveryRead')) {
-          permissions = [...permissions,'recoveryRead']
-        }
-        if (permissions.includes('runtimeClear') && !permissions.includes('runtimeRead')) permissions = [...permissions,'runtimeRead']
-        if (permissions.includes('recordsClear') && !permissions.includes('recordsRead')) permissions = [...permissions,'recordsRead']
         if (permissions.includes('recordsRead')) p.records = new SessionRecords(p.session,permissions,this.audit,this.history,this.now)
         const configWrite = permissions.includes('configWrite')
         if (permissions.includes('formatDelete') && !configWrite) throw new Refusal('PERMISSION_DENIED')
         if (configWrite && !continuous) throw new Refusal('PERMISSION_DENIED')
-        if (configWrite && !permissions.includes('configRead')) permissions = [...permissions,'configRead']
         const editFlows = permissions.includes('workflowManage')
         if (permissions.includes('libraryStats') && !this.source.services?.storage?.()) throw new Refusal('CAPABILITY_UNAVAILABLE')
         const publish = permissions.includes('repositoryShare'), upload = permissions.includes('imageUpload')
@@ -886,8 +874,6 @@ export class Sessions {
         const remoteCreate = permissions.includes('repositoryCreate'), update = permissions.includes('repositoryUpdate')
         if ((publish || remoteCreate || update) && !continuous || publish && !selected.some(c => c.share) ||
           remoteCreate && !selected.some(c => c.create) || update && !selected.some(c => c.update)) throw new Refusal('PERMISSION_DENIED')
-        if ((upload || publish || remoteCreate || update || permissions.includes('repositoryRead')) && !permissions.includes('repositoryList')) permissions = [...permissions,'repositoryList']
-        if (permissions.includes('repositoryList') && !permissions.includes('repositoryCheck')) permissions = [...permissions,'repositoryCheck']
         const repositories = permissions.includes('repositoryCheck') ? new Repositories(() => this.source.services?.repositories?.(),
           selected.map(c => ({ slot:c.slot,binding:c.binding,cli:c.cli,...(publish && { share:c.share }),...(upload && { upload:c.upload }),
             ...(remoteCreate && { create:c.create }),...(update && { update:c.update }) })),this.now) : undefined
@@ -947,7 +933,6 @@ export class Sessions {
         if (policy && !continuous || permissions.includes('imageAutomation') && !policy) throw new Refusal('PERMISSION_DENIED')
         const libraryIndex = permissions.includes('libraryIndex')
         if (libraryIndex && !continuous) throw new Refusal('PERMISSION_DENIED')
-        if (libraryIndex && !permissions.includes('libraryRead')) permissions = [...permissions,'libraryRead']
         if (permissions.includes('libraryRead') && !this.source.services?.library?.()) throw new Refusal('CAPABILITY_UNAVAILABLE')
         const imageCancel = permissions.includes('imageCancel')
         if (imageCancel && !continuous) throw new Refusal('PERMISSION_DENIED')
@@ -959,9 +944,8 @@ export class Sessions {
         if (placing && !sourceImages || (placing || directImages) && !continuous) throw new Refusal('PERMISSION_DENIED')
         if (placing && !this.source.services?.placement?.() || directImages && !this.source.services?.actions().includes('embed')) throw new Refusal('CAPABILITY_UNAVAILABLE')
         const images = permissions.includes('workflowImages'), exports = permissions.includes('workflowExport')
-        if ((images || exports) && (!continuous || !this.source.services || !editFlows && !permissions.includes('workflowRun'))) throw new Refusal('PERMISSION_DENIED')
+        if ((images || exports) && (!continuous || !this.source.services || !permissions.includes('workflowRun'))) throw new Refusal('PERMISSION_DENIED')
         if (editFlows && !continuous) throw new Refusal('PERMISSION_DENIED')
-        if (editFlows && !permissions.includes('workflowRun')) permissions = [...permissions,'workflowRun']
         if (permissions.includes('configRead') || permissions.includes('workflowRun')) {
           p.configuration = this.source.configuration?.()
           if (!p.configuration) throw new Refusal('CAPABILITY_UNAVAILABLE')
@@ -974,7 +958,6 @@ export class Sessions {
         const manage = continuous && permissions.includes('moduleManage')
         if (permissions.includes('moduleManage') && (!manage || !this.source.modules || !this.source.writer?.clean)) throw new Refusal('PERMISSION_DENIED')
         if (permissions.includes('moduleDisconnect') && !manage) throw new Refusal('PERMISSION_DENIED')
-        if (manage && !permissions.includes('moduleInspect')) permissions = [...permissions,'moduleInspect']
         p.grant = new DocumentGrant(this.source, lease, this.host, choice === 'inspect' || propose, propose, permissions, choice === 'inbox', continuous, canSave, !!this.io.ping)
         if (permissions.includes('indentRead')) {
           const control = this.source.paragraph?.()
@@ -1641,6 +1624,11 @@ export class Sessions {
       const recoveryScope = resolutionTool(tool) ? 'recovery.resolve' : tool === 'inkchapter_export_recovery' ? 'recovery.export' : tool === 'inkchapter_delete_recovery' ? 'recovery.delete' : undefined
       if (tool.startsWith('inkchapter_runtime_') && (!p.runtime || p.inbox?.receipt)) throw new Refusal('PERMISSION_DENIED')
       if (tool.includes('_dispatch') && !p.outbox) throw new Refusal('PERMISSION_DENIED')
+      if (tool==='inkchapter_get_capabilities' && value.args.requested) {
+        if (!p.grant || !p.direct || !p.taskGrant?.receipt) throw new Refusal('PERMISSION_DENIED')
+        const missing=missingPermissions(p.grant.permissions,value.args.requested.map(row=>row.permission))
+        if (missing.length) throw new Refusal('PERMISSION_DENIED',missing)
+      }
       const data = tool==='inkchapter_get_capabilities' && p.grant ? {
         ...p.grant.call(tool,value.args,p.direct),authorization:{preset:p.preset,policy:p.authority?.policy ?? 'perOperation',
           automation:p.taskGrant?.automation ?? 'manual',canAcquire:this.automatic(p),lifetime:p.taskGrant?.receipt?'remembered':p.taskGrant?'task':'connection',scope:p.taskGrant?.boundary ?? 'document',
@@ -1676,7 +1664,7 @@ export class Sessions {
     } catch (e) {
       const code = e instanceof Refusal ? e.code : 'DOCUMENT_UNBOUND'
       this.record(p, tool, code, start)
-      this.io.send(id, failure(requestId, code))
+      this.io.send(id, failure(requestId, code, p.direct && e instanceof Refusal ? e.missing : undefined))
       if (code === 'DOCUMENT_UNBOUND' || code === 'DOC_NOT_AUTHORIZED') this.drop(id, code)
     }
   }

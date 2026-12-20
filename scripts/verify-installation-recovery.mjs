@@ -4,6 +4,7 @@ import { once } from 'node:events'
 import { link, readFile, realpath, stat, unlink, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { inspectPackage, installSelection, recoverInstallation, recoveryStatus } from './module-installation.mjs'
+import { finishRecovery } from './library-installation.mjs'
 import { manage } from './module-manager.mjs'
 
 // A separate OS process is killed while it still owns the lock. No exception or finally runs there.
@@ -72,7 +73,14 @@ export async function verifyRecovery(config, core, nav, isolated) {
       await interrupt({ config, token: recovery.token, phase: 'WITHDRAWN' })
       assert.equal((await recoveryStatus(config)).phase, 'REVERTING')
     }
-    await recoverInstallation(config, recovery.token, isolated)
+    if (phase==='PREVIOUS_MOVED') {
+      const scope={config,allow:()=>{throw Error('PERMISSION_DENIED')}}
+      const resume=()=>finishRecovery(scope,core.digest,nav.digest,recovery.token,()=>isolated(config))
+      await assert.rejects(resume(),/PERMISSION_DENIED/)
+      scope.allow=(previous,destination,digest)=>assert.deepEqual([previous,destination,digest],[core.digest,'rollback',core.digest])
+      await assert.rejects(finishRecovery(scope,core.digest,core.digest,recovery.token,isolated),/RECOVERY_REQUIRED/)
+      await resume()
+    } else await recoverInstallation(config, recovery.token, isolated)
     await assert.rejects(recoverInstallation(config, recovery.token, isolated), /失效/)
     await inspectPackage(target, core.digest)
     assert.equal(await recoveryStatus(config), null)

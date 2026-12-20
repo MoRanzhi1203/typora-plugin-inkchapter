@@ -140,6 +140,10 @@ describe('direct client policy',()=>{
     const token=p.reply().token,doc=p.call('get_active_document',token).data
     if(event==='lease') {
       const caps=p.call('get_capabilities',token).data
+      const requested=['repositoryRead','repositoryList','repositoryUpdate','imageConvert','imageConvert'].map(permission=>({permission}))
+      expect(p.call('get_capabilities',token,{requested}).error).toMatchObject({code:'PERMISSION_DENIED',
+        missing:['repositoryRead','repositoryUpdate','imageConvert']})
+      expect(p.call('get_capabilities',token).data.available).not.toContain('inkchapter_plan_image_conversion')
       expect(caps.available).toContain('inkchapter_execute_operation')
       expect(caps.available).not.toContain('inkchapter_request_apply')
       expect(caps.aliases['edit.apply']).toBeUndefined()
