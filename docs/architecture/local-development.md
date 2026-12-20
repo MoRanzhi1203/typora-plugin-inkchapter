@@ -35,6 +35,20 @@ new_profile 在 artifacts/development/profiles 新建专用合成库，返回 pr
 
 stage_candidate 复核包、编辑后的规则与源码、目标设置和模块组合，给出变化与本次 token。退出 Typora 后才能激活。activate_candidate 用受信源码重建并对照候选，再走[安装事务](module-map.md)。只接受本工程生成的隔离库标识。设置变动、提交改变或切换后重放旧 token 均应停止。INSTALLED_RESTART_REQUIRED 仅代表文件校验完成。使用单独的框架配置和用户数据目录打开该库的 Review.md，核对实际版本、模块入口和用户场景，验证源码、磁盘与能力变化，结束后正常退出。
 
+## 离线增量管理
+
+只在已授权终端中操作本工程的隔离库。先用 profile_status 读取 requested（显式选择）及 installed（包含依赖）。以原选择加减一个模块构建并验证候选；例如原选择是 navigation，准备安装 headings 时使用 build_candidate navigation,headings。将已检查的 jobId 传给下面的入口：
+
+~~~sh
+pnpm run dev module_plan PROFILE install headings JOBID
+pnpm run dev module_apply PROFILE install headings JOBID TOKEN
+pnpm run dev profile_status PROFILE
+~~~
+
+操作名还可取 uninstall（候选从显式选择去掉该模块）或 update（保留选择，目标模块版本必须提高）。组合包整体替换，stopOrder 是旧包逆依赖顺序，installOrder 是新包顺序。核对 added、removed、automatic、updates、前后摘要和 rollbackPoint。不能移除仍被需要的共享依赖，不允许夹带其他显式选择或其他模块升级。多项变更请单独评审整个 stage_candidate 计划。代码变化但模块版本未提升也应走整包流程。
+
+UPDATE_PENDING 仅为已记录的预案。应用时再次核对源码、构建与配置、旧包账户记录和计划，要求所有 Typora 已退出。verified 表示本账户安装记录与磁盘包相符，不是运行健康证明。UNINSTALLED 仅说明新包已不含目标；配置、文稿和前一版备份保留。即使联通本身已被卸载，仍可从本机终端回退。不要将普通联通会话视为已获本机终端开发权限。
+
 ## 独立回退
 
 ~~~sh

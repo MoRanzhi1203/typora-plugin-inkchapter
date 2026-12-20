@@ -6,7 +6,7 @@ import { buildSelection } from './build-modules.mjs'
 import { checkProject } from './extension.mjs'
 import { inspectPackage } from './module-installation.mjs'
 import { canonical, exists, regularBytes } from './installation-journal.mjs'
-import { manage } from './module-manager.mjs'
+import { manage, moduleTransition } from './module-manager.mjs'
 import { directory, ensure, fingerprint, root, storage, workspace } from './development-workspace.mjs'
 import { extensionId } from '../src/core/rule-extension.ts'
 
@@ -124,8 +124,8 @@ export async function profileStatus(_,profile) {
   const config = await profilePath(profile)
   const result = await manage({ config, action: 'open' })
   if (result.recovery) return { profile, recovery: result.recovery }
-  const { revision, installed, previous, enabled, rollbackAvailable } = result
-  return { profile, revision, installed, digest: previous ?? null, enabled, rollbackAvailable }
+  const { revision, installed, requested, previous, enabled, rollbackAvailable, verified } = result
+  return { profile, revision, installed, requested, digest: previous ?? null, enabled, verified, rollbackAvailable }
 }
 async function prepare(w,jobId,profile) {
   const { dir,record } = await current(w,jobId)
@@ -140,7 +140,7 @@ async function prepare(w,jobId,profile) {
   same(plan.extensions ?? [],record.extensions)
   const stage = { jobId, profile, digest: record.digest, revision: state.revision, plan: plan.token }
   const token = fingerprint(stage)
-  return { dir, request, plan, stage, token }
+  return { dir, request, plan, stage, token, state }
 }
 export async function stageCandidate(w,jobId,profile) {
   const { dir, plan, stage, token } = await prepare(w,jobId,profile)
@@ -162,6 +162,36 @@ export async function activate(w,jobId,profile,token) {
   const status = await profileStatus(w,profile)
   ensure(result.digest === status.digest && result.digest === item.stage.digest,'READBACK_FAILED')
   return { jobId, ...status, state: 'INSTALLED_RESTART_REQUIRED' }
+}
+// The client selects an intent and an already checked local build, never a graph,
+// package directory or profile path. Recompute both the intent and the stage on apply.
+async function transition(w,profile,operation,moduleId,jobId) {
+  const item = await prepare(w,jobId,profile)
+  const { state, plan, stage } = item
+  ensure(!state.previous || state.verified,'UNVERIFIED_INSTALLATION')
+  const impact = moduleTransition(state,plan,operation,moduleId)
+  const review = { ...stage, ...impact, head:w.head, state:'UPDATE_PENDING' }
+  return { item, review, token:fingerprint(review) }
+}
+export async function planModule(w,profile,operation,moduleId,jobId) {
+  const { item,review,token } = await transition(w,profile,operation,moduleId,jobId)
+  const file = token + '.module.json'
+  if (!await exists(path.join(item.dir,file))) await save(item.dir,file,review)
+  same(await load(item.dir,file),review)
+  return { ...review, token }
+}
+export async function applyModule(w,profile,operation,moduleId,jobId,token) {
+  id(token)
+  const current = await transition(w,profile,operation,moduleId,jobId)
+  same(token,current.token)
+  same(await load(current.item.dir,token + '.module.json'),current.review)
+  const staged = await stageCandidate(w,jobId,profile)
+  same(staged.token,current.item.token)
+  const after = await activate(w,jobId,profile,staged.token)
+  same(after.installed.map(m => m.id),current.review.installOrder)
+  ensure(after.verified,'READBACK_FAILED')
+  return { ...after, operation, moduleId, restartRequired:true,
+    diskState:operation === 'uninstall' ? 'UNINSTALLED' : 'RESTART_REQUIRED' }
 }
 export async function previewRollback(_,profile) {
   const config = await profilePath(profile)

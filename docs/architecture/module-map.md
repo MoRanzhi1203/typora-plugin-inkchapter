@@ -4,6 +4,8 @@
 
 源码定位、候选构建和专用测试库见[本地开发工具](local-development.md)。按需扩展的生成、测试、构建、升级和回滚见[声明式扩展 SDK](rule-sdk.md)。
 
+离线安装器和开发工具共用 [module-manager.mjs](../../scripts/module-manager.mjs) 的依赖解析、受审构建安装及独立回退。单模块请求进一步限制整个候选与旧包的差异，不能用一个模块的名称隐藏其他增删或版本变化。旧包摘要必须与安装账户保存的记录一致，首次安装没有回退点。整包替换不编辑用户文稿或配置。
+
 ## 装载、启停与退出
 
 [ModuleRuntime](../../src/core/module-runtime.ts) 的 resolveModules 校验核心 ABI、宿主能力和必需依赖，按依赖序启动。当前目录全部是 open 激活。scope.expose 在初始化期间登记[可调用动作](agent-bridge.md)，成功后批量生效；停用、初始化失败和退出时撤销。完整包使用同一依赖解析器和动作注册中心绑定现有服务。scope.provide 发布声明的能力，get 允许可选服务缺席；own 登记清理，run 向异步工作传入 AbortSignal。组合包通过 [ModuleManager](../../src/core/module-manager.ts) 计算变化并调用运行时 change，启动异常撤销已建立资源；退出按逆序释放，组件内也逆序清理监听、菜单、观察器与订阅。不要从可选消费者反向加载实现，或把一次读取到的编辑器 DOM 当作永久身份。

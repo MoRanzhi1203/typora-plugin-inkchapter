@@ -5,7 +5,7 @@ import os from 'node:os'
 import { verifyRecovery } from './verify-installation-recovery.mjs'
 import { buildSelection } from './build-modules.mjs'
 import { installSelection, inspectPackage } from './module-installation.mjs'
-import { manage, applyReviewedBuild, rollbackReviewed } from './module-manager.mjs'
+import { manage, applyReviewedBuild, rollbackReviewed, moduleTransition } from './module-manager.mjs'
 
 const core = await buildSelection([])
 const nav = await buildSelection(['navigation'])
@@ -184,6 +184,12 @@ try {
   const query = { action: 'review', config, revision: state.revision, selected: ['headings'] }
   const preview = await manage(query)
   assert.deepEqual(preview.automatic, ['source-safety'])
+  const installation = moduleTransition(state,preview,'install','headings')
+  assert.deepEqual(installation.installOrder,['source-safety','headings'])
+  assert.equal(installation.rollbackPoint,core.digest)
+  assert.throws(() => moduleTransition(state,preview,'install','source-safety'),/UNRELATED_SELECTION/)
+  assert.throws(() => moduleTransition(state,preview,'update','headings'),/MODULE_NOT_INSTALLED/)
+  assert.throws(() => moduleTransition(state,preview,'erase','headings'),/INVALID_REQUEST/)
   await assert.rejects(manage({ ...query, selected: ['headings', 'headings'] }), /重复/)
   await assert.rejects(manage({ ...query, action: 'apply', selected: [], token: preview.token }), /选择已更改/)
   await assert.rejects(manage({ ...query, selected: ['missing'] }), /Missing module/)
@@ -224,6 +230,13 @@ try {
   const joint = await open()
   const onlyNav = await manage({ ...query, revision: joint.revision, selected: ['navigation'] })
   assert.deepEqual(onlyNav.removed, ['headings']) // Do not remove the shared source provider.
+  const keep = moduleTransition(joint,onlyNav,'uninstall','headings')
+  assert.deepEqual(keep.removed,['headings'])
+  assert.deepEqual(keep.installOrder,['source-safety','navigation'])
+  assert.equal(keep.rollbackPoint,both.digest)
+  assert.throws(() => moduleTransition(joint,onlyNav,'uninstall','source-safety'),/MODULE_REQUIRED/)
+  const excessive = await manage({ ...query, revision:joint.revision, selected:[] })
+  assert.throws(() => moduleTransition(joint,excessive,'uninstall','headings'),/UNRELATED_SELECTION/)
   await applyReviewedBuild(joint, onlyNav, nav, isolated)
   const single = await open()
   const remove = await manage({ ...query, revision: single.revision, selected: [] })
@@ -255,7 +268,11 @@ try {
   await assert.rejects(inspect(changed),/版本号/)
   const upgradeRule = { ...changed, version: '1.1.0' }
   const update = await inspect(upgradeRule), modern = await buildSelection(selected,[upgradeRule])
-  assert.notEqual(update.token,(await inspect(extension)).token)
+  const unchanged = await inspect(extension)
+  assert.notEqual(update.token,unchanged.token)
+  assert.throws(() => moduleTransition(present,unchanged,'update',extension.id),/VERSION_UNCHANGED/)
+  assert.throws(() => moduleTransition(present,update,'update','source-safety'),/UNRELATED_UPDATE/)
+  assert.deepEqual(moduleTransition(present,update,'update',extension.id).updates,[{ id:extension.id, from:'1.0.0', to:'1.1.0' }])
   await assert.rejects(applyReviewedBuild(present,update,initial,isolated),/预览不符/)
   await inspectPackage(base.target,initial.digest)
   await applyReviewedBuild(present,update,modern,isolated)

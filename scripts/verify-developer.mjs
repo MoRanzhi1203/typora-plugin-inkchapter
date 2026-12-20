@@ -24,12 +24,14 @@ for (const i of [0,1,2,3]) {
   bad[i] = '0.0.0'
   assert.throws(() => compatible(w,...bad),/VERSION_INCOMPATIBLE/)
 }
-for (const input of [['constructor'],['workspace_info','extra'],['resolve_capability','../package.json'],
-  ['profile_status','qa-fake'],['stage_candidate','..','qa-123'],['job_status','invalid'],['run','node'],['activate_candidate','cmd']]) {
+const rejected = [['constructor'],['workspace_info','extra'],['resolve_capability','../package.json'],
+  ['profile_status','qa-fake'],['stage_candidate','..','qa-123'],['job_status','invalid'],['run','node'],['activate_candidate','cmd'],
+  ['module_plan','qa-not-a-profile','install','headings','../../candidate'],['module_apply','x','install','navigation','123','none']]
+for (const input of rejected) {
   const child = spawnSync(process.execPath,['scripts/developer.mjs',...input],{ encoding: 'utf8', windowsHide: true, timeout: 15000 })
   assert.equal(child.status,1)
   const result = JSON.parse(child.stdout)
   assert.equal(result.code,'INVALID_REQUEST')
   assert.ok(!child.stdout.includes(w.root) && !child.stderr)
 }
-console.log(JSON.stringify({ located: manifest.actions.length, rejectedInputs: 8, incompatible: 4 }))
+console.log(JSON.stringify({ located: manifest.actions.length, rejectedInputs: rejected.length, incompatible: 4 }))

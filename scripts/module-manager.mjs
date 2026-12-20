@@ -79,9 +79,9 @@ async function snapshot(config, head) {
     }
   }
   const revision = digest({ config, previous, registry: registry.hash, settings, manifest, catalog, generation: head?.token })
-  const rollbackAvailable = !!previous && head?.next === previous && head.rollback === true
-    && head.settingsSchema === SETTINGS_SCHEMA_VERSION && !!head.old && head.old !== previous
-  return { config, previous, installed, requested, extensions, revision, settings, registry: registry.hash, rollbackAvailable,
+  const verified = !!previous && head?.next === previous && head.settingsSchema === SETTINGS_SCHEMA_VERSION
+  const rollbackAvailable = verified && head.rollback === true && !!head.old && head.old !== previous
+  return { config, previous, installed, requested, extensions, revision, settings, registry: registry.hash, verified, rollbackAvailable,
     enabled: registry.data[manifest.id] === true }
 }
 
@@ -96,6 +96,36 @@ export function selectionPlan(state, selection, definitions = state.extensions ?
   return { requested, all, automatic: all.filter(k => !requested.includes(k)),
     added: all.filter(k => !old.includes(k)), removed: old.filter(k => !all.includes(k)),
     ...ruleReceipt(extensions), token: digest({ revision: state.revision, requested, all, extensions }) }
+}
+
+/** Narrow a complete reviewed bundle delta to one explicit operation. A package
+ * change cannot silently add/remove unrelated selections or update other versions. */
+export function moduleTransition(state, plan, operation, moduleId) {
+  const old = new Map(state.installed.map(m => [m.id,m.version]))
+  const known = catalog.concat((plan.extensions ?? []).map(ruleSpec))
+  const expected = new Set(state.requested)
+  if (!['install','uninstall','update'].includes(operation) || typeof moduleId !== 'string') throw Error('INVALID_REQUEST')
+  if (operation === 'install') {
+    if (old.has(moduleId) || !plan.added.includes(moduleId)) throw Error('MODULE_NOT_ADDED')
+    expected.add(moduleId)
+  } else {
+    if (!old.has(moduleId)) throw Error('MODULE_NOT_INSTALLED')
+    if (operation === 'uninstall') {
+      if (!expected.delete(moduleId) || plan.all.includes(moduleId)) throw Error('MODULE_REQUIRED')
+    }
+  }
+  if (digest([...expected].sort()) !== digest(plan.requested)) throw Error('UNRELATED_SELECTION')
+  const next = resolveModules(known,plan.requested,'1',new Set(['workspace','editor']))
+  if (digest(next.map(m => m.id)) !== digest(plan.all)) throw Error('STALE_PLAN')
+  const updates = next.filter(m => old.has(m.id) && old.get(m.id) !== m.version)
+    .map(m => ({ id:m.id, from:old.get(m.id), to:m.version }))
+  if (updates.some(m => !meetsVersion(m.to,m.from) || operation !== 'update' || m.id !== moduleId)) throw Error('UNRELATED_UPDATE')
+  if (operation === 'update' && !updates.length) throw Error('VERSION_UNCHANGED')
+  if (operation !== 'uninstall' && plan.removed.length || operation === 'uninstall' && plan.added.length) throw Error('UNRELATED_SELECTION')
+  return { operation, moduleId, requested:plan.requested, added:plan.added, automatic:plan.automatic, updates,
+    removed:plan.removed, stopOrder:state.installed.map(m => m.id).reverse(), installOrder:plan.all,
+    previous:state.previous ?? null, rollbackPoint:state.verified ? state.previous : null,
+    restartRequired:true, settings:'PRESERVE', documents:'UNTOUCHED' }
 }
 
 async function requireOffline() {
