@@ -1,4 +1,6 @@
 import * as path from 'path'
+import type { Preset } from './authority'
+import { resolvePreset } from './access-presets'
 import { checkedLocal } from './local-target'
 import { documentFolder } from './document-files'
 import { markdownLeaf } from '../infrastructure/markdown-file'
@@ -12,7 +14,7 @@ import type { RepositoryChoice } from '../image-management/repository-access'
 
 export type TaskBoundary = 'document'|'folder'
 export type DocumentChoice = 'read'|'inspect'|'propose'|'operate'|'save'
-export type ApprovedAccess = {choice:DocumentChoice;permissions:Permission[];directories:DirectoryChoices;selected:RepositoryChoice[]}
+export type ApprovedAccess = {preset?:Preset;choice:DocumentChoice;permissions:Permission[];directories:DirectoryChoices;selected:RepositoryChoice[]}
 export type VerifiedClient = {fingerprint?:string;client:{label:string;version:string;id?:string}}
 const stamp = (file:string,directory=false) => {
   const s = checkedLocal(file,directory)
@@ -20,7 +22,7 @@ const stamp = (file:string,directory=false) => {
   return [s.dev,s.ino,s.birthtimeNs].join(':')
 }
 const context = (peer:VerifiedClient)=>JSON.stringify([peer.client.id,peer.client.label,peer.client.version])
-const clone = (a:ApprovedAccess):ApprovedAccess=>({choice:a.choice,permissions:[...a.permissions],directories:{...a.directories},selected:a.selected.map(item=>({...item}))})
+const clone = (a:ApprovedAccess):ApprovedAccess=>({preset:a.preset,choice:a.choice,permissions:[...a.permissions],directories:{...a.directories},selected:a.selected.map(item=>({...item}))})
 
 /** A local, expiring task may span transport sessions but never transfers an editing lease. */
 export class TaskGrant {
@@ -37,6 +39,8 @@ export class TaskGrant {
     this.fingerprint=peer.fingerprint
     this.context=context(peer)
     this.access=clone(access)
+    this.access.preset=resolvePreset(access.choice,access.permissions,access.preset)
+    if (!this.access.preset) throw new Refusal('PERMISSION_DENIED')
     const {original,folder}=documentFolder(lease)
     if (!markdownLeaf(path.basename(original))) throw new Refusal('TARGET_UNSAFE')
     this.root=boundary==='folder'?folder:original
@@ -61,7 +65,7 @@ export class TaskGrant {
     if (!permissions.includes('webDownload')) delete roots.webOrigins
     if (!permissions.includes('profileManage')) delete roots.profileTargets
     return JSON.stringify({issued,expires,context:this.context,boundary:this.boundary,root:this.root,anchor:this.anchor,
-      resources:[...this.directories],choice,permissions,directories:roots,repositories})
+      resources:[...this.directories],preset:this.access.preset,choice,permissions,directories:roots,repositories})
   }
   static reopen(payload:string,peer:VerifiedClient,lease:SourceLease,now:number,repositories:()=>readonly RepositoryChoice[]) {
     const data=JSON.parse(payload)
@@ -80,7 +84,7 @@ export class TaskGrant {
         throw new Refusal('PERMISSION_DENIED')
       return {slot:item.slot,binding:item.binding,cli:r.cli,share:r.share,create:r.create,update:r.update,upload:r.upload}
     })
-    const task=new TaskGrant(peer,lease,data.boundary as TaskBoundary,{choice:data.choice as DocumentChoice,
+    const task=new TaskGrant(peer,lease,data.boundary as TaskBoundary,{preset:data.preset as Preset,choice:data.choice as DocumentChoice,
       permissions:data.permissions,directories:data.directories,selected},data.expires)
     if (task.serialize(data.issued)!==payload) throw new Refusal('DOC_NOT_AUTHORIZED')
     return task
@@ -88,7 +92,7 @@ export class TaskGrant {
   valid(now:number) { return this.live && now<this.expires && (!this.saved || this.saved.active()) }
   revoke() { this.live=false }
   describe() {
-    return {id:this.id,persistent:!!this.saved,fingerprint:this.fingerprint,root:this.root,boundary:this.boundary,choice:this.access.choice,
+    return {id:this.id,preset:this.access.preset!,persistent:!!this.saved,fingerprint:this.fingerprint,root:this.root,boundary:this.boundary,choice:this.access.choice,
       expires:this.expires,permissions:[...this.access.permissions]}
   }
   accepts(peer:VerifiedClient,lease:SourceLease,now:number) {

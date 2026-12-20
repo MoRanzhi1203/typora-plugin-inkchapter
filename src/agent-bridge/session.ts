@@ -9,7 +9,8 @@ import { Workflows } from './workflows'
 import { WorkflowLibrary } from '../settings/workflow-library'
 import { SettingTemplates } from '../settings/setting-templates'
 import { ConfigurationError, type UiConfiguration } from '../settings/ui-configuration'
-import { LocalGrant } from './authority'
+import { LocalGrant,type Preset } from './authority'
+import { resolvePreset } from './access-presets'
 import { CapabilityError } from '../core/capability-registry'
 import type { ModuleManager } from '../core/module-manager'
 import { EditOwnership, type EditTarget } from './edit-ownership'
@@ -53,6 +54,7 @@ type Saved = SaveReceipt & { clientId: string; docId: string; version: string }
 type LayoutControl<K extends 'typography'|'exportLayout'|'paragraph'> = NonNullable<ReturnType<NonNullable<SourcePort[K]>>>
 type LayoutPair<K extends 'typography'|'exportLayout'|'paragraph'> = { control:LayoutControl<K>; preferences:ReturnType<LayoutControl<K>['preferences']>; busy:boolean }
 interface Peer {
+  preset?:Preset
   taskGrant?:TaskGrant
   taskFile?:ReturnType<TaskGrant['bind']>
   proofRequest?:InstanceHello
@@ -425,7 +427,7 @@ export class Sessions {
   }
   constructor(private source: SourcePort, private io: Transport, private host: string, private now = Date.now) {}
   list() {
-    return [...this.peers].map(([id, p]) => ({ id, label: p.label, client: p.client, fingerprint:p.fingerprint,taskId:p.taskGrant?.id, inboxRequested: p.pending?.inbox, inboxOnly: p.grant?.inboxOnly,
+    return [...this.peers].map(([id, p]) => ({ id, label: p.label, client: p.client, preset:p.preset, fingerprint:p.fingerprint,taskId:p.taskGrant?.id, inboxRequested: p.pending?.inbox, inboxOnly: p.grant?.inboxOnly,
       session: p.session, expires: p.expires, held: !!p.held, saveUnknown: !!p.saveUnknown, canSave: p.grant?.canSave, continuous: p.grant?.continuous, listening: !!p.inbox?.waiting, assignment: p.inbox?.receipt, started: p.started, inspect: p.grant?.inspect, propose: p.grant?.propose, review: p.operations?.review(),
       permissions: p.grant?.permissions, task: p.tasks?.review(),
       document: p.pending ? display(p.pending.lease) : p.grant ? p.grant.name : '', pending: !!p.pending && !p.reserving, connected: !!p.grant }))
@@ -504,7 +506,7 @@ export class Sessions {
       task.attach(store,saved.receipt)
       const access=task.restore(p,pending.lease,this.now())
       if (!access || !live()) return
-      this.complete(id,access.choice,'PERMISSION_DENIED',access.permissions,access.directories,access.selected,task)
+      this.complete(id,access.choice,'PERMISSION_DENIED',access.permissions,access.directories,access.selected,task,access.preset)
     }).catch(()=>{ if (live()) this.trustNotice='已存授权与本次请求不匹配或已失效，请核对后另行决定。' })
       .finally(()=>{if (live()) {p.reserving=false;this.io.update()}})
     return true
@@ -533,8 +535,8 @@ export class Sessions {
     if (!task || [...this.peers.values()].some(other=>other!==p && other.taskGrant===task)) return false
     const access=task.restore(p,p.pending.lease,this.now())
     if (!access) return false
-    const {choice,permissions,directories,selected}=access
-    this.complete(id,choice,'PERMISSION_DENIED',permissions,directories,selected,task)
+    const {choice,permissions,directories,selected,preset}=access
+    this.complete(id,choice,'PERMISSION_DENIED',permissions,directories,selected,task,preset)
     return true
   }
   private checkTask(p:Peer) {
@@ -623,9 +625,11 @@ export class Sessions {
       })
     } catch { this.drop(id, 'DOC_NOT_AUTHORIZED') }
   }
-  decide(id: string, choice: 'deny' | 'read' | 'inspect' | 'propose' | 'operate' | 'save' | 'inbox', permissions: Permission[] = [], directories:DirectoryChoices = {}, selected:RepositoryChoice[] = [],boundary?:TaskBoundary) {
+  decide(id: string, choice: 'deny' | 'read' | 'inspect' | 'propose' | 'operate' | 'save' | 'inbox', permissions: Permission[] = [], directories:DirectoryChoices = {}, selected:RepositoryChoice[] = [],boundary?:TaskBoundary,preset?:Preset) {
     const peer = this.peers.get(id)
     if (!peer?.pending || peer.reserving) return
+    if (choice!=='deny' && (!resolvePreset(choice,permissions,preset) || preset==='develop' && !peer.fingerprint))
+      return this.complete(id,'deny')
     if (choice === 'inbox') return this.complete(id, choice, 'PERMISSION_DENIED', ['dispatch'])
     const writable = ['operate','save','propose'].includes(choice) || permissions.some(usesResources)
     if (writable && (!this.io.reserve || !this.source.writer)) return this.complete(id, 'deny')
@@ -634,12 +638,12 @@ export class Sessions {
     if (boundary && choice!=='deny') {
       if (!peer.fingerprint || peer.pending.inbox || this.taskGrants.has(peer.fingerprint) || this.taskGrants.size>=8)
         return this.complete(id,'deny')
-      try { task = new TaskGrant(peer,peer.pending.lease,boundary,{choice,permissions,directories,selected},this.now()+15*60000) }
+      try { task = new TaskGrant(peer,peer.pending.lease,boundary,{preset,choice,permissions,directories,selected},this.now()+15*60000) }
       catch { return this.complete(id,'deny','TARGET_UNSAFE') }
     }
-    this.complete(id,choice,'PERMISSION_DENIED',permissions,directories,selected,task)
+    this.complete(id,choice,'PERMISSION_DENIED',permissions,directories,selected,task,preset)
   }
-  private complete(id: string, choice: 'deny' | 'read' | 'inspect' | 'propose' | 'operate' | 'save' | 'inbox', denied: Code = 'PERMISSION_DENIED', permissions: Permission[] = [], directories:DirectoryChoices = {}, selected:RepositoryChoice[] = [],task?:TaskGrant) {
+  private complete(id: string, choice: 'deny' | 'read' | 'inspect' | 'propose' | 'operate' | 'save' | 'inbox', denied: Code = 'PERMISSION_DENIED', permissions: Permission[] = [], directories:DirectoryChoices = {}, selected:RepositoryChoice[] = [],task?:TaskGrant,preset?:Preset) {
     const p = this.peers.get(id)
     if (!p?.pending) return
     const { lease, requestId } = p.pending
@@ -650,6 +654,8 @@ export class Sessions {
       if (p.expires <= this.now()) refusal = 'TIMEOUT'
       else if (!sameDocument(lease, this.source.read())) refusal = 'DOC_NOT_AUTHORIZED'
       else if (choice !== 'deny') {
+        p.preset=resolvePreset(choice,permissions,preset)
+        if (!p.preset || p.preset==='develop' && !p.fingerprint) throw new Refusal('PERMISSION_DENIED')
         p.taskFile=task?.bind(p,lease,this.now())
         p.taskGrant=task
         const expires=Math.min(this.now()+15*60000,task?.expires ?? Infinity)
@@ -832,7 +838,8 @@ export class Sessions {
           if (!protection) throw new Refusal('CAPABILITY_UNAVAILABLE')
           p.recovery = new RecoveryReader(p.grant,protection,this.now)
         }
-        if (continuous) p.authority = new LocalGrant(this.subject(p),manage || managingProfiles || uploader || policy || libraryIndex || configWrite || editFlows || hostEffects || typeWrite || printWrite ? 'manage' : 'operate',task && !task.receipt ? 'perTask' : 'preAuthorized',
+        if (!resolvePreset(choice,permissions,p.preset)) throw new Refusal('PERMISSION_DENIED')
+        if (continuous) p.authority = new LocalGrant(this.subject(p),p.preset,task && !task.receipt ? 'perTask' : 'preAuthorized',
           ['document.read','document.inspect','document.write',...(canSave ? ['document.save' as const] : []),
             ...(tabs ? ['tabs.close'] as const : []),
             ...(reveal ? ['file.reveal'] as const : []),
@@ -1422,7 +1429,11 @@ export class Sessions {
       const recoveryScope = resolutionTool(tool) ? 'recovery.resolve' : tool === 'inkchapter_export_recovery' ? 'recovery.export' : tool === 'inkchapter_delete_recovery' ? 'recovery.delete' : undefined
       if (tool.startsWith('inkchapter_runtime_') && (!p.runtime || p.inbox?.receipt)) throw new Refusal('PERMISSION_DENIED')
       if (tool.includes('_dispatch') && !p.outbox) throw new Refusal('PERMISSION_DENIED')
-      const data = tool.includes('_dispatch') ? p.outbox!.call(tool,value.args)
+      const data = tool==='inkchapter_get_capabilities' && p.grant ? {
+        ...p.grant.call(tool,value.args),authorization:{preset:p.preset,policy:p.authority?.policy ?? 'perOperation',
+          lifetime:p.taskGrant?.receipt?'remembered':p.taskGrant?'task':'connection',scope:p.taskGrant?.boundary ?? 'document',
+          expiresAt:p.expires,verifiedInstance:!!p.fingerprint,canSave:p.grant.canSave,continuous:p.grant.continuous}
+      } : tool.includes('_dispatch') ? p.outbox!.call(tool,value.args)
         : tool.includes('_document_file') || tool === 'inkchapter_create_document' || tool === 'inkchapter_save_document_as' ? this.documentFile(id,p,value.args,tool)
         : tool.endsWith('_document_lock') ? this.documentLock(id,p,value.args,tool === 'inkchapter_set_document_lock')
         : tool.startsWith('inkchapter_runtime_') ? p.runtime!.call(tool,value.args)

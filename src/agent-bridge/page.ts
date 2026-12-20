@@ -13,6 +13,8 @@ import type { DirectoryChoices,DirectoryRole } from './image-directories'
 import { permissions } from './protocol'
 import type { Permission } from './protocol'
 import { opaque } from './document'
+import { presetNames,permitsChoice } from './access-presets'
+import type { Preset } from './authority'
 import { Bridge, installation } from './bridge'
 import './page.scss'
 
@@ -360,9 +362,17 @@ class AgentPage extends SettingTab {
       text(dialog, 'p', '最长 15 分钟，切稿即失效。正文含全文和链接；检查含大纲、章节与诊断。')
       text(dialog, 'p', '「允许提案」逐次确认。「连续修改正文」另需本人交出编辑权，之后可连续改稿，不含保存。查看模块为只读。管理模块另需勾选，交接后可连续启停，开关保存到本库。普通图片和导出请求逐次审批，连续执行须另选工作流专项授权。')
       text(dialog, 'p', risk)
+      const presetLabel=text(dialog,'label','权限预设 '),presetSelect=text(presetLabel,'select')
+      let preset:Preset='read'
+      for (const key of Object.keys(presetNames) as Preset[]) {
+        const item=text(presetSelect,'option',presetNames[key]);item.value=key
+        if (key==='develop' && !pending.fingerprint) item.disabled=true
+      }
+      const controls=new Map<Permission,HTMLInputElement>()
+      text(dialog,'p','预设只限定可选范围，具体权限仍需勾选。操作可选择逐次提案或连续修改；管理还可更改配置和模块。开发者需验证实例，源码工作区与构建能力另行授权。')
       const extras = text(dialog, 'details', '') as HTMLDetailsElement
       text(extras, 'summary', '另行授权段落缩进、文稿编辑锁、导出版式、排版与共享模板、稿件路径、拖放状态、宿主更新设置、运行时诊断、历史版本读取、导出和删除、撤销重做、整稿替换、编号归属、题注名称、设置、视图、模块、工作流、接收任务、跨客户端派发与接收、查看或清空记录、导出、图片与分享（默认全部关闭）')
-      text(extras, 'p', '“仅接收任务”忽略附加勾选。以下仅对这次配对生效。传输和迁移还需勾选当前稿件图片；上传另需远端新建；分享另需图库与远端新建。工作流连续导出或转换还需勾选运行或管理工作流，并选择连续修改。')
+      text(extras, 'p', '“仅接收任务”忽略附加勾选。附加权限随所选授权范围生效。传输和迁移还需勾选当前稿件图片；上传另需远端新建；分享另需图库与远端新建。工作流连续导出或转换还需勾选运行或管理工作流，并选择连续修改。')
       const grid = text(extras, 'div', '')
       grid.className = 'agent-permissions'
       const selected = new Set<Permission>()
@@ -401,7 +411,8 @@ class AgentPage extends SettingTab {
         if ((key === 'formatDelete' || key === 'configRead' || key === 'configWrite' || key === 'workflowRun' || key === 'workflowManage') && !this.port.configuration) continue
         const label = text(grid, 'label', '')
         const box = document.createElement('input'); box.type = 'checkbox'
-        box.onchange = e => { if (e.isTrusted) box.checked ? selected.add(key) : selected.delete(key) }
+        controls.set(key,box)
+        box.onchange = e => { if (e.isTrusted && !box.disabled) box.checked ? selected.add(key) : selected.delete(key) }
         label.appendChild(box); text(label, 'span', permissions[key])
         if (key==='uploaderSwitch') {
           const adapter = this.port.services?.uploader?.()
@@ -510,11 +521,24 @@ class AgentPage extends SettingTab {
         inbox.title = '只接收本次预览范围，不叠加勾选项'
       }
       const basic = () => [...selected].filter(key => key!=='markdownCopy' && !key.startsWith('profile') && key!=='uploaderSwitch' && !key.startsWith('project') && !key.startsWith('image') && key !== 'repositoryShare' && key !== 'repositoryCreate' && key !== 'repositoryUpdate' && key !== 'libraryIndex' && key !== 'closeTabs' && key !== 'fileReveal' && key !== 'documentOpen' && key !== 'documentCreate' && key !== 'documentSaveAs' && key !== 'lockControl' && key !== 'printWrite' && key !== 'printManage' && key !== 'typographyWrite' && key !== 'typographyManage' && key !== 'hostCheck' && key !== 'hostWrite' && key !== 'recoveryResolve' && key !== 'recoveryExport' && key !== 'recoveryDelete' && key !== 'documentHistory' && key !== 'workflowImages' && key !== 'workflowExport' && key !== 'moduleManage' && key !== 'viewControl' && key !== 'configWrite' && key !== 'formatDelete' && key !== 'workflowManage')
-      button(actions, '读取正文', () => sessions.decide(pending.id, 'read', basic(),{ sourceRoot:directories.sourceRoot },[...selection.values()],boundary))
-      button(actions, '正文及检查', () => sessions.decide(pending.id, 'inspect', basic(),{ sourceRoot:directories.sourceRoot },[...selection.values()],boundary))
-      button(actions, '允许提案', () => sessions.decide(pending.id, 'propose', basic(),{ sourceRoot:directories.sourceRoot },[...selection.values()],boundary))
-      button(actions, '连续修改正文', () => sessions.decide(pending.id, 'operate', [...selected],directories,[...selection.values()],boundary))
-      const save=button(actions, '连续修改并允许保存本稿', () => sessions.decide(pending.id, 'save', [...selected],directories,[...selection.values()],boundary))
+      button(actions, '读取正文', () => sessions.decide(pending.id, 'read', basic(),{ sourceRoot:directories.sourceRoot },[...selection.values()],boundary,preset))
+      button(actions, '正文及检查', () => sessions.decide(pending.id, 'inspect', basic(),{ sourceRoot:directories.sourceRoot },[...selection.values()],boundary,preset))
+      const propose=button(actions, '允许提案', () => sessions.decide(pending.id, 'propose', basic(),{ sourceRoot:directories.sourceRoot },[...selection.values()],boundary,preset))
+      const operate=button(actions, '连续修改正文', () => sessions.decide(pending.id, 'operate', [...selected],directories,[...selection.values()],boundary,preset))
+      const save=button(actions, '连续修改并允许保存本稿', () => sessions.decide(pending.id, 'save', [...selected],directories,[...selection.values()],boundary,preset))
+      const applyPreset=()=>{
+        for (const [key,box] of controls) {
+          box.disabled=!permitsChoice(preset,key)
+          if (box.disabled) {box.checked=false;selected.delete(key)}
+        }
+        propose.disabled=operate.disabled=save.disabled=preset==='read'
+      }
+      presetSelect.onchange=e=>{
+        if (!e.isTrusted || !Object.prototype.hasOwnProperty.call(presetNames,presetSelect.value)) return
+        preset=presetSelect.value as Preset
+        applyPreset()
+      }
+      applyPreset()
       dialog.oncancel = e => { e.preventDefault(); deny() }
       document.body.appendChild(dialog)
       dialog.showModal()
@@ -573,7 +597,7 @@ class AgentPage extends SettingTab {
       const row=text(el,'section','')
       row.className='agent-peer'
       const access={read:'正文',inspect:'正文与检查',propose:'逐次提案',operate:'连续操作',save:'连续操作及保存'}[task.choice]
-      text(row,'strong','任务授权 · '+(task.boundary==='folder'?'本层目录':'单个文件')+' · '+access)
+      text(row,'strong',presetNames[task.preset]+' · 任务授权 · '+(task.boundary==='folder'?'本层目录':'单个文件')+' · '+access)
       text(row,'p',task.root+' · 指纹 '+task.fingerprint.slice(0,16)+' · 至 '+new Date(task.expires).toLocaleTimeString())
       if (task.permissions.length) text(row,'small',task.permissions.map(key=>permissions[key]).join('、'))
       if (!task.persistent && sessions.trustAvailable && all.some(p=>p.connected && p.taskId===task.id) &&
@@ -591,6 +615,7 @@ class AgentPage extends SettingTab {
       if (peer.fingerprint) text(row,'p','已验证本机实例指纹：' + peer.fingerprint)
       text(row,'strong',peer.client.name + ' · ' + peer.client.version + '（配置与自报） · ' + peer.session.slice(0,8))
       if (!peer.connected) { text(row,'p',peer.pending ? phases.WAITING_AUTH : '已握手，尚未授权'); continue }
+      if (peer.preset) text(row,'small','权限预设：'+presetNames[peer.preset])
       const access = peer.canSave ? '本稿正文与原位保存，须主动交接' : peer.continuous ? '本稿正文连续操作，须主动交接' : peer.inboxOnly ? '仅接收任务' : peer.propose ? '正文及检查、逐次提案' : peer.inspect ? '正文及检查' : '正文'
       text(row,'p','已连接 · ' + peer.document + ' · ' + [access,...(peer.permissions ?? []).filter(p => !peer.inboxOnly || p !== 'dispatch').map(p => permissions[p])].join('、'))
       if (peer.saveUnknown) text(row,'p','保存结果未确认。核对磁盘与编辑器后断开并重新配对。')
