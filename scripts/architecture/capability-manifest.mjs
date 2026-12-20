@@ -125,6 +125,8 @@ const dispatchResult = basic({ dispatchId:'string',status:'string',verified:['st
 const fileReceipt = basic({ status:'string',planId:'string',name:'string',method:'string',sha256:['string','null'],bytes:['integer','null'] })
 const documentFile = id => id === 'document.create' || id === 'document.save-as'
 const outputs = {
+  'document.open-plan':basic({ status:'string',name:'string',planId:'string',target:'string',unsaved:'string',expiresAt:'integer',reconnect:'boolean' }),
+  'document.open':basic({ status:'string',name:'string',planId:'string',reconnect:'boolean' }),
   'document.file-plan':basic({ status:'string',planId:'string',expiresAt:'integer',method:'string',name:'string',target:'string',conflict:'string',
     bytes:'integer',sha256:'string',encoding:'string',eol:'string' }),
   'document.file-status':fileReceipt,'document.create':fileReceipt,'document.save-as':fileReceipt,
@@ -185,7 +187,7 @@ const aliases = tools.map(tool => {
   const outputSchema = outputs[id] ?? outputs[service]
   ensure(outputSchema && !bindings.has(id),'Missing output or duplicate route: ' + tool)
   const base = { document: 'session', inbox: 'assignments', tasks: 'tasks', operations: 'operations' }[service]
-  return { id, tool, service, inputSchema, outputSchema, tests: documentFile(id) || id.startsWith('document.file-') ? ['src/agent-bridge/operations.test.ts'] : id.startsWith('paragraph.') ? ['src/agent-bridge/typography.test.ts','src/heading-numbering/paragraph-indent-v2-eligibility.test.ts','src/heading-numbering/paragraph-layout-store.test.ts'] : tool.includes('_dispatch') ? ['src/agent-bridge/assignments.test.ts'] : id.startsWith('document.lock') ? ['src/agent-bridge/document-lock.test.ts','src/document-utilities/document-edit-guard.test.ts'] : ['export.settings','export.layout-inspect'].includes(id) ? ['src/agent-bridge/typography.test.ts','src/heading-numbering/export-layout.test.ts'] : id.startsWith('typography.') ? ['src/agent-bridge/typography.test.ts','src/heading-numbering/typography-control.test.ts'] : id.startsWith('host.') ? ['src/agent-bridge/host-settings.test.ts','src/infrastructure/host-update-reminder.test.ts'] : runtimeDiagnostic(id) ? ['src/agent-bridge/runtime-diagnostics.test.ts'] : recoveryResolution(id) ? ['src/agent-bridge/recovery.test.ts','src/document-utilities/document-protection.test.ts'] : recoveryRead(id) || recoveryEffect(id) ? ['src/agent-bridge/recovery.test.ts','src/infrastructure/document-recovery-store.test.ts'] : recordsPermissions[id] ? ['src/agent-bridge/assignments.test.ts'] : historyRoute(id) ? ['src/agent-bridge/operations.test.ts'] : id.startsWith('workflow.') ? ['src/core/workflow.test.ts','src/agent-bridge/operations.test.ts'] : id.startsWith('template.') ? ['src/settings/setting-templates.test.ts','src/agent-bridge/operations.test.ts'] : ['src/agent-bridge/' + base + '.test.ts'] }
+  return { id, tool, service, inputSchema, outputSchema, tests: documentFile(id) || id.startsWith('document.open') || id.startsWith('document.file-') ? ['src/agent-bridge/operations.test.ts'] : id.startsWith('paragraph.') ? ['src/agent-bridge/typography.test.ts','src/heading-numbering/paragraph-indent-v2-eligibility.test.ts','src/heading-numbering/paragraph-layout-store.test.ts'] : tool.includes('_dispatch') ? ['src/agent-bridge/assignments.test.ts'] : id.startsWith('document.lock') ? ['src/agent-bridge/document-lock.test.ts','src/document-utilities/document-edit-guard.test.ts'] : ['export.settings','export.layout-inspect'].includes(id) ? ['src/agent-bridge/typography.test.ts','src/heading-numbering/export-layout.test.ts'] : id.startsWith('typography.') ? ['src/agent-bridge/typography.test.ts','src/heading-numbering/typography-control.test.ts'] : id.startsWith('host.') ? ['src/agent-bridge/host-settings.test.ts','src/infrastructure/host-update-reminder.test.ts'] : runtimeDiagnostic(id) ? ['src/agent-bridge/runtime-diagnostics.test.ts'] : recoveryResolution(id) ? ['src/agent-bridge/recovery.test.ts','src/document-utilities/document-protection.test.ts'] : recoveryRead(id) || recoveryEffect(id) ? ['src/agent-bridge/recovery.test.ts','src/infrastructure/document-recovery-store.test.ts'] : recordsPermissions[id] ? ['src/agent-bridge/assignments.test.ts'] : historyRoute(id) ? ['src/agent-bridge/operations.test.ts'] : id.startsWith('workflow.') ? ['src/core/workflow.test.ts','src/agent-bridge/operations.test.ts'] : id.startsWith('template.') ? ['src/settings/setting-templates.test.ts','src/agent-bridge/operations.test.ts'] : ['src/agent-bridge/' + base + '.test.ts'] }
 })
 for (const [tool,{ id,inputSchema }] of Object.entries(connectorTools)) {
   ensure(outputs[id] && !tools.includes(tool) && !bindings.has(id),'Duplicate or incomplete connector route: ' + tool)
@@ -195,8 +197,7 @@ const routes = new Map(aliases.map(row => [row.id,row]))
 ensure(routes.size === tools.length + Object.keys(connectorTools).length,'Duplicate protocol id')
 // Partial paths are evidence for reuse, not credit for an equivalent operation.
 const partial = {
-  'document.create':['document.create','Creates a verified empty file; opening it in the host is pending'],
-  'document.save-as':['document.save-as','Verified same-directory copy only; host switch pending'],
+  'document.save-as':['document.save-as','Verified copy and clean-host switch available; switching a dirty buffer still requires source save'],
   'module.enable': ['module.apply-switch','Installed business modules only; bridge stop and independent recovery pending'],
   'gallery.list': ['gallery.list','Metadata only; no resource selection handles'],
   'share.create': ['share.create','Files and destination can only be selected in the host'],
@@ -223,6 +224,9 @@ const actions = inventory.map(row => {
   if (indent) ensure(row.moduleId === 'paragraph' && mod.provides.includes(id) && routes.has('paragraph.inspect') &&
     ['ownerEpoch','index','configVersion'].every(key => routes.get(id)?.inputSchema.required.includes(key)) &&
     routes.get(id)?.inputSchema.properties.method.enum.join() === 'force-indent,force-flush,auto','Incomplete paragraph indent contract')
+  const open = id === 'document.open'
+  if (open || documentFile(id)) ensure(['planId','ownerEpoch'].every(k => routes.get('document.open')?.inputSchema.required.includes(k)) &&
+    routes.get('document.open-plan')?.inputSchema.properties.unsaved.enum.join() === 'reject','Incomplete native open contract')
   const file = documentFile(id)
   if (file) ensure(['planId','ownerEpoch'].every(k => routes.get(id)?.inputSchema.required.includes(k)) &&
     routes.get('document.file-plan')?.inputSchema.properties.method.enum.join() === 'create,save-as' &&
@@ -289,7 +293,7 @@ const actions = inventory.map(row => {
     'heading.outline':'document.inspect','section.read':'document.inspect','diagnostic.list':'document.inspect',
     'diagnostic.propose':'propose','image.references':'resources','gallery.list':'gallery','share.create':'share',
     'diagnostic.fix':'propose','image.convert':'migrate','image.upload':'transfer','image.download':'transfer' })[id]
-  const permission = file ? ['document.write',id] : windows ? ['configured-window'] : indent ? ['document.write','paragraph.write'] : dispatch ? ['document.read','sendPeer'] : lock ? ['document.lock','document.write'] : print ? ['document.write','print.write'] : typography ? ['document.write',id === 'typography.settings' ? 'typography.write' : 'typography.manage'] : hostSettings ? ['hostRead','document.write'] : runtimeDiagnostic(id) ? id === 'runtime.clear' ? ['runtimeRead','runtimeClear'] : ['runtimeRead'] : recoveryResolution(id) ? ['document.write','recovery.resolve'] : recoveryEffect(id) ? ['recoveryRead',id] : recoveryRead(id) ? ['document.read','recoveryRead'] : historyRoute(id) ? ['document.write','document.history'] : replacement ? ['propose','replaceDocument'] : permissionKey && [permissionKey]
+  const permission = file || open ? ['document.write',id] : windows ? ['configured-window'] : indent ? ['document.write','paragraph.write'] : dispatch ? ['document.read','sendPeer'] : lock ? ['document.lock','document.write'] : print ? ['document.write','print.write'] : typography ? ['document.write',id === 'typography.settings' ? 'typography.write' : 'typography.manage'] : hostSettings ? ['hostRead','document.write'] : runtimeDiagnostic(id) ? id === 'runtime.clear' ? ['runtimeRead','runtimeClear'] : ['runtimeRead'] : recoveryResolution(id) ? ['document.write','recovery.resolve'] : recoveryEffect(id) ? ['recoveryRead',id] : recoveryRead(id) ? ['document.read','recoveryRead'] : historyRoute(id) ? ['document.write','document.history'] : replacement ? ['propose','replaceDocument'] : permissionKey && [permissionKey]
   if (id === 'format.delete' || id === 'format.reset') permission.push('config.delete-format')
   if (id === 'share.create') permission.push('gallery','remoteWrite')
   if (['image.convert','image.upload','image.download'].includes(id)) permission.push('resources')
@@ -304,7 +308,9 @@ const actions = inventory.map(row => {
     ...(dispatch && { service:'src/agent-bridge/outbox.ts',risk:'disclosure',effect:'external-disclosure',uiEffect:effect,
       receiverPermissions:['document.read','dispatch','receivePeer'],planTool:'assignment.plan',previewTool:'assignment.preview',
       statusTool:'assignment.status',cancelTool:'assignment.cancel' }),
-    ...(file && { service:'src/agent-bridge/document-files.ts',planTool:'document.file-plan',statusTool:'document.file-status',
+    ...(open && { service:'src/agent-bridge/open-document.ts',planTool:'document.open-plan',handoffOnly:true,reconnect:true,
+      scope:'document-directory',unsaved:'reject' }),
+    ...(file && { service:'src/agent-bridge/document-files.ts',openTool:'document.open',openPermission:'document.open',planTool:'document.file-plan',statusTool:'document.file-status',
       handoffOnly:true,scope:'document-directory',conflict:'reject',switchesDocument:false }),
     ...(windows && { selectTool:'window.select',scope:'configured-only' }),
     ...(indent && { inspectTool:'paragraph.inspect',handoffOnly:true }),
@@ -338,11 +344,11 @@ const actions = inventory.map(row => {
       service: id === 'object.rules' ? 'src/modules/object-policies.ts' : exceptions ? 'src/modules/heading-exceptions.ts' : id === 'heading.settings' ? 'src/modules/heading-policies.ts' : headingRule ? 'src/modules/heading-rules.ts' : 'src/modules/object-rules.ts', validator: 'src/core/object-rule-contract.ts', workflow: id }),
     permissions: binding?.permissions ?? recordsPermissions[id] ?? (permission ?? null),
     target: binding?.target ?? (windows ? 'window' : indent || runtimeDiagnostic(id) ? 'document' : recordsPermissions[id] ? 'session' : effect === 'module-change' ? 'installation' : effect === 'config-write' ? 'user' : 'document'),
-    editOwnership: binding?.editOwnership ?? (doc || file || indent || lock || settings || print || typography || hostSettings || recoveryResolution(id) ? 'document-exclusive' : 'none'),
+    editOwnership: binding?.editOwnership ?? (doc || file || open || indent || lock || settings || print || typography || hostSettings || recoveryResolution(id) ? 'document-exclusive' : 'none'),
     schemaVersion: binding?.schemaVersion ?? (route ? 1 : null),
     transport: route ? { protocol, service: route.service } : null,
     inputSchema: binding?.inputSchema ?? route?.inputSchema ?? null, outputSchema: binding?.outputSchema ?? route?.outputSchema ?? null,
-    preview: binding?.preview ?? (file || dispatch || hostSettings || id === 'runtime.clear' || recoveryEffect(id) || recoveryResolution(id) ? true : recordsPermissions[id] ? id.endsWith('.clear') : route ? route.service === 'tasks' && id !== 'image.references' || route.service === 'operations' : null),
+    preview: binding?.preview ?? (file || open || dispatch || hostSettings || id === 'runtime.clear' || recoveryEffect(id) || recoveryResolution(id) ? true : recordsPermissions[id] ? id.endsWith('.clear') : route ? route.service === 'tasks' && id !== 'image.references' || route.service === 'operations' : null),
     rollback: binding?.rollback ?? (file ? 'none' : indent || lock ? 'inverse' : doc || settings || typography ? 'undo' : 'none'),
     idempotency: binding?.idempotency ?? (id === 'runtime.copy' ? 'read-only' : route?.inputSchema.properties.clientId ? 'request-key' : effect === 'read' ? 'read-only' : 'none'),
     tests, ...(status === 'GAP' && { reason: incomplete?.[1] ?? (binding ? 'No authorized remote path' : 'No complete remote contract') }) }

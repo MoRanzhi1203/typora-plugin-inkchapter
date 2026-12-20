@@ -1,6 +1,6 @@
 import { editor } from 'typora'
 import type { SourceLease } from '../infrastructure/document-source-transaction'
-import { invokeEditorRedo, invokeEditorUndo, nativeCursor, type TyporaUndoApi } from '../infrastructure/typora-adapter'
+import { markdownOpener, invokeEditorRedo, invokeEditorUndo, nativeCursor, type TyporaUndoApi } from '../infrastructure/typora-adapter'
 import { verifySourceLease } from '../infrastructure/document-source-transaction'
 import { DocumentEditGuard } from '../document-utilities/document-edit-guard'
 import { saveOnce } from './save'
@@ -84,6 +84,7 @@ export function agentWriter(source: SourceSession, refresh?: () => void, inputBl
     return [base.document, base.physical, base.sha, base.modified].join('/')
   }
   const writer: NonNullable<SourcePort['writer']> = {
+    opener: () => markdownOpener(editor),
     history: nativeCursor(api) && {
       snapshot: () => nativeCursor(api),
       apply(lease,direction,expected,current,matches) {

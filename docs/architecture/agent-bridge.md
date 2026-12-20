@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.50.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.51.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -235,6 +235,12 @@ apply_modules 在交接期间复查输入法、独占权、源与磁盘一致性
 
 - get_paragraph_indent：引用、可选 offset 和 configVersion。单独 indentRead，每页扫描 32 个段落，items 只列可操作的 index、mode 和短预览，允许空页。按 nextOffset、原 configVersion 翻页。版本绑定编辑根、段落对象、内容、模式、排版、模块代次和侧文件版本。
 - change_paragraph_indent：引用、index、method、configVersion、ownerEpoch。indentWrite 含读取；需 paragraph.write、连续正文权限及主动交接。force-indent、force-flush 记录覆盖，auto 只删除该段覆盖。等待互斥锁后再验输入法、文稿、磁盘和编辑权，归属不明则拒绝。UNCHANGED 表示无变化；INDENT_VERIFIED 返回 index、mode、before 和新 configVersion。READBACK_FAILED 需核对文件与编辑器，不得盲目重试。
+
+## 原生切稿
+
+单独授权 documentOpen 后，用 inkchapter_plan_open_document 传入 docId、version、name、target=document-directory、unsaved=reject。仅限可核实的同目录其他普通 Markdown 文件。只返回请求的文件名、计划编号、有效期和策略，不返回目标内容或路径。30 秒内使用 inkchapter_open_document 传相同引用、planId 和 ownerEpoch。两步均检查原稿干净，切换前复核目标物理身份、摘要、授权和输入状态。
+
+[切稿核验](../../src/agent-bridge/open-document.ts)调用当前渲染器原生入口后，旧连接只保留本次请求的返回通道。检查同一渲染器中代次前进、编辑器与活动稿绑定、目标正文及两份磁盘文件。核实后返回 OPEN_VERIFIED；超时或歧义为 OUTCOME_UNKNOWN。无论结果，原连接关闭，不继承授权。已修改的原稿只能先另存副本，不会自动切走或丢弃修改。
 
 ## 同目录文稿文件
 

@@ -31,6 +31,7 @@ export interface SourcePort {
   observeHistory?(): () => void
   feedback?(message: string, warning: boolean): void
   writer?: {
+    opener?(): ((file:string) => unknown) | undefined
     history?: NativeHistory
     lockBaseline?(lease:SourceLease):string
     recoveryGate?(lease: SourceLease): void
@@ -102,6 +103,7 @@ export function capabilities(paired: boolean, inspect = false, check = false, pr
     else if (name.includes('_dispatch') && !records.includes('sendPeer')) unavailable[name] = 'PERMISSION_DENIED'
     else if (name.endsWith('_paragraph_indent') && (!records.includes('indentRead') ||
       name === 'inkchapter_change_paragraph_indent' && !records.includes('indentWrite'))) unavailable[name] = 'PERMISSION_DENIED'
+    else if (name.endsWith('_open_document') && !records.includes('documentOpen')) unavailable[name] = 'PERMISSION_DENIED'
     else if (name.includes('_document_file') && !records.includes('documentCreate') && !records.includes('documentSaveAs') ||
       name === 'inkchapter_create_document' && !records.includes('documentCreate') ||
       name === 'inkchapter_save_document_as' && !records.includes('documentSaveAs')) unavailable[name] = 'PERMISSION_DENIED'

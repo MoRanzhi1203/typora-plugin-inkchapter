@@ -51,7 +51,7 @@ import type { SourceSession } from '../modules/source-session'
 const source = '# Draft\r\n\r\nFirst note.\r\n\r\nSecond note.\r\n'
 const replace = (before: string, after: string, input = source) => ({ start: input.indexOf(before), end: input.indexOf(before) + before.length, before, after })
 const changes = [replace('First', 'One'), replace('Second', 'Two')]
-function client(scope: 'save' | 'operate' | 'propose' | 'inspect' | 'read' = 'propose', modules?: Pick<SourcePort,'actions'|'modules'|'configuration'|'services'>, manage = false, view = false, settings?: Permission | Permission[], key = 'fixture/a.md', history?: NonNullable<SourcePort['writer']>['history']) {
+function client(scope: 'save' | 'operate' | 'propose' | 'inspect' | 'read' = 'propose', modules?: Pick<SourcePort,'actions'|'modules'|'configuration'|'services'>, manage = false, view = false, settings?: Permission | Permission[], key = 'fixture/a.md', history?: NonNullable<SourcePort['writer']>['history'], open?: (file:string) => void) {
   const id = opaque(), window = opaque()
   let seq = 0, now = 100, disk = 'base', error = false, delayed = false, done = (_ok: boolean) => {}
   const live = { key, renderer: window, generation: 1, revision: 3, editor: {}, markdown: source }
@@ -59,7 +59,7 @@ function client(scope: 'save' | 'operate' | 'propose' | 'inspect' | 'read' = 'pr
   const write = vi.fn((next: string) => { live.markdown = next; live.revision++ })
   const port: SourcePort = { read: () => ({ ...live }), checked: () => null, checking: () => false,
     inputClear: async () => true, lockEditor: () => ({ current: () => true, release: () => {} }),
-    writer: { history, identity: () => ['file', 'physical'], baseline: () => disk,
+    writer: { history, opener:() => open, identity: () => ['file', 'physical'], baseline: () => disk,
       commit(lease, next, approve, _delegated, sectionMove, fenceLanguages) {
         try { commitSource(lease, 'agent', next, { sectionMove, fenceLanguages, read: () => error && write.mock.calls.length ? { ...live, markdown: '?' } : port.read(),
           authorized: () => true, authorizeAgent: approve, write }) }
@@ -108,6 +108,68 @@ describe('scoped document files',() => {
       rmSync(dir,{ recursive:true })
     }
   }
+  const openArgs = { name:'Next.md',target:'document-directory',unsaved:'reject' }
+  const nextText = '# 新文档\n\nSecond.\n'
+  function openClient(file:string,dir:string) {
+    const next = join(dir,openArgs.name), dispatch = vi.fn((_file:string) => {})
+    writeFileSync(next,nextText)
+    const c = client('operate',{},false,false,'documentOpen',file,undefined,dispatch)
+    c.live.markdown = original.slice(1)
+    const ref = { ...c.ref,version:c.call('get_active_document').data.version }
+    const preview = (name = openArgs.name) => c.call('plan_open_document',{ ...ref,...openArgs,name })
+    return { c,dispatch,ref,next,preview }
+  }
+  it('withholds open permission from existing file grants and rejects non-Markdown and self targets',() => withFile(async (file,dir) => {
+    const old = client('save',{},false,false,['documentSaveAs','documentCreate'],file)
+    expect(old.call('plan_open_document',{ ...old.ref,...openArgs }).error.code).toBe('PERMISSION_DENIED')
+    const { preview,next } = openClient(file,dir)
+    for (const name of ['draft.md','../Next.md','Next.md:stream','x.exe','missing.md']) expect(preview(name).error.code).toBe('TARGET_UNSAFE')
+    writeFileSync(next,'bad\0text')
+    expect(preview().error.code).toBe('TARGET_UNSAFE')
+    expect(valid('inkchapter_plan_open_document',{ ...old.ref,...openArgs,unsaved:'save' })).toBe(false)
+  }))
+  it.each(['input','dirty','changed','reclaimed','expiry'])('refuses to dispatch on %s',event => withFile(async (file,dir) => {
+    const { c,dispatch,ref,next,preview } = openClient(file,dir)
+    const { planId } = preview().data
+    expect(await c.sessions.handoff(c.id)).toBe(true)
+    const ownerEpoch = c.call('get_edit_state').data.ownerEpoch
+    if (event === 'dirty') c.conflict()
+    if (event === 'changed') writeFileSync(next,'replaced')
+    if (event === 'reclaimed') c.sessions.reclaim()
+    if (event === 'expiry') c.expire()
+    const result = c.call('open_document',{ ...ref,planId,ownerEpoch },event !== 'input')
+    expect(result.error.code).toBe(({ input:'IME_ACTIVE',dirty:'SOURCE_DISK_CONFLICT',changed:'RESOURCE_CHANGED',reclaimed:'EDIT_OWNERSHIP_REQUIRED',expiry:'STALE_PLAN' })[event])
+    expect(dispatch).not.toHaveBeenCalled()
+  }))
+  it.each(['verified','old-buffer','wrong-file','changed','exception','disconnect'])('checks fresh renderer binding and ends old access: %s',event => withFile(async (file,dir) => {
+    const { c,dispatch,ref,next,preview } = openClient(file,dir)
+    const plan = preview().data
+    expect(Object.keys(plan).sort()).toEqual(['expiresAt','name','planId','reconnect','status','target','unsaved'])
+    expect(await c.sessions.handoff(c.id)).toBe(true)
+    const ownerEpoch = c.call('get_edit_state').data.ownerEpoch
+    dispatch.mockImplementation(actual => {
+      if (event === 'exception') throw Error('host')
+      c.sessions.reclaim()
+      c.live.key = event === 'wrong-file' ? file : actual
+      c.live.generation++
+      if (event !== 'old-buffer') c.live.markdown = nextText
+      if (event === 'changed') writeFileSync(next,'different')
+      c.sessions.tick()
+    })
+    vi.useFakeTimers()
+    try {
+      c.call('open_document',{ ...ref,ownerEpoch,planId:plan.planId })
+      expect(dispatch).toHaveBeenCalledExactlyOnceWith(next)
+      if (event === 'disconnect') { c.sessions.drop(c.id); await vi.advanceTimersByTimeAsync(4000); expect(c.reply()).toBeNull(); return }
+      if (event !== 'exception') expect(c.call('get_active_document').error.code).toBe('TASK_BUSY')
+      await vi.advanceTimersByTimeAsync(4000)
+      expect(c.reply().data).toEqual({ status:event === 'verified' ? 'OPEN_VERIFIED' : 'OUTCOME_UNKNOWN',name:openArgs.name,planId:plan.planId,reconnect:true })
+      expect(c.sessions.list()).toEqual([])
+      expect(c.call('get_active_document').error.code).toBe('AUTH_REQUIRED')
+      expect(readFileSync(file,'utf8')).toBe(original)
+      expect(c.write).not.toHaveBeenCalled()
+    } finally { vi.useRealTimers() }
+  }))
   it('does not infer file permissions from saving, or saving from file permissions',() => withFile(async file => {
     for (const [allowed,forbidden] of [['documentCreate','save-as'],['documentSaveAs','create'],[undefined,'create']] as const) {
       const c = client('save',{},false,false,allowed,file)

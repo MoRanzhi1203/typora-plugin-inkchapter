@@ -5,6 +5,13 @@
  * 业务模块不得直接散布 DOM 选择器或 Typora 内部调用。
  */
 
+/** Bind only the current renderer's native Markdown opener. Callers verify the resulting binding. */
+export function markdownOpener(editor:unknown) {
+  const library = (editor as { library?:{ openFile?:(file:string) => unknown } })?.library
+  const open = library?.openFile
+  if (library && typeof open === 'function') return (file:string) => open.call(library,file)
+}
+
 /** 已插入但尚未挂载 CodeMirror 的代码块。 */
 const PENDING_FENCE_SELECTOR = 'pre.md-fences.mock-cm'
 

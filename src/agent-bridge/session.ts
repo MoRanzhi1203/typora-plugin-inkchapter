@@ -16,6 +16,7 @@ import { EditOwnership, type EditTarget } from './edit-ownership'
 import { Operations } from './operations'
 import { ResourceTasks } from './tasks'
 import { identify } from './agents'
+import { OpenDocument,verifyOpen } from './open-document'
 import { DocumentFiles } from './document-files'
 import { Outbox } from './outbox'
 import { Inbox, prepare } from './assignments'
@@ -38,6 +39,7 @@ type Saved = SaveReceipt & { clientId: string; docId: string; version: string }
 type LayoutControl<K extends 'typography'|'exportLayout'|'paragraph'> = NonNullable<ReturnType<NonNullable<SourcePort[K]>>>
 type LayoutPair<K extends 'typography'|'exportLayout'|'paragraph'> = { control:LayoutControl<K>; preferences:ReturnType<LayoutControl<K>['preferences']>; busy:boolean }
 interface Peer {
+  open?: OpenDocument
   files?: DocumentFiles
   outbox?: Outbox
   recovery?: RecoveryReader
@@ -70,6 +72,7 @@ export class Sessions {
   readonly editing = new EditOwnership(() => this.io.update(), session => {
     for (const [id, peer] of this.peers) if (peer.session === session) {
       peer.modulePlan = undefined
+      peer.open?.release()
       peer.files?.release()
       peer.host?.release()
       peer.grant?.history?.clear()
@@ -102,7 +105,7 @@ export class Sessions {
   /** Private host UI only. No MCP method takes a ticket or requests a handoff. */
   async handoff(id: string, unlockOnly = false) {
     const peer = this.peers.get(id), source = this.source
-    if (!peer?.grant?.continuous || !source.lockEditor || !source.inputClear || !this.io.reserve || !source.writer ||
+    if (this.opening || !peer?.grant?.continuous || !source.lockEditor || !source.inputClear || !this.io.reserve || !source.writer ||
         this.editing.busy || this.saving || peer.saveUnknown || peer.reserving || peer.tasks?.busy || peer.inbox?.receipt || peer.operations?.reviewing) return false
     let ticket: string | undefined
     try {
@@ -414,6 +417,7 @@ export class Sessions {
   drop(id: string, reason: Code = 'CANCELLED', remote = false) {
     const peer = this.peers.get(id)
     if (peer) {
+      if (this.opening === peer) this.opening = undefined
       peer.authority?.revoke()
       peer.outbox?.close()
       peer.grant?.history?.clear()
@@ -437,6 +441,7 @@ export class Sessions {
     let lease: SourceLease | undefined
     for (const [id, p] of this.peers) {
       if (p.expires <= this.now()) { this.drop(id, 'TIMEOUT'); continue }
+      if (this.opening === p) continue
       if (p.pending || p.grant) {
         try {
           lease ??= this.source.read()
@@ -520,6 +525,11 @@ export class Sessions {
         const canSave = choice === 'save', continuous = canSave || choice === 'operate', propose = continuous || choice === 'propose'
         if (continuous && (!this.source.lockEditor || !this.source.inputClear)) throw new Refusal('CAPABILITY_UNAVAILABLE')
         if (permissions.includes('receivePeer') && !permissions.includes('dispatch')) throw new Refusal('PERMISSION_DENIED')
+        if (permissions.includes('documentOpen')) {
+          if (!continuous) throw new Refusal('PERMISSION_DENIED')
+          if (!this.source.writer?.opener?.() || !this.source.writer.clean) throw new Refusal('CAPABILITY_UNAVAILABLE')
+          p.open = new OpenDocument(this.now)
+        }
         const create = permissions.includes('documentCreate'), saveAs = permissions.includes('documentSaveAs')
         if (create || saveAs) {
           if (!continuous) throw new Refusal('PERMISSION_DENIED')
@@ -607,6 +617,7 @@ export class Sessions {
         }
         if (continuous) p.authority = new LocalGrant(this.subject(p),manage || configWrite || editFlows || hostEffects || typeWrite || printWrite ? 'manage' : 'operate','preAuthorized',
           ['document.read','document.inspect','document.write',...(canSave ? ['document.save' as const] : []),
+            ...(p.open ? ['document.open'] as const : []),
             ...(create ? ['document.create'] as const : []), ...(saveAs ? ['document.save-as'] as const : []),
             ...(permissions.includes('lockControl') ? ['document.lock'] as const : []),
             ...(indentWrite ? ['paragraph.write'] as const : []),
@@ -709,10 +720,59 @@ export class Sessions {
       return [{ inbox:p.inbox,listener,grant:p.grant,name:p.client.name,expires:p.expires }]
     })
   }
+  private opening?: Peer
+  private openDocument(id:string,p:Peer,tool:Tool,requestId:string,args:Args,start:number) {
+    const { grant,authority,open } = p, writer = this.source.writer
+    const allowed = () => this.peers.get(id) === p && p.expires > this.now() && p.authority === authority &&
+      authority?.permits(this.subject(p),'document.open',this.now()) && !p.inbox?.receipt
+    if (!grant || !open || !authority || !allowed()) throw new Refusal('PERMISSION_DENIED')
+    const dispatch = writer?.opener?.()
+    if (!dispatch || !writer?.clean) throw new Refusal('CAPABILITY_UNAVAILABLE')
+    if (this.saving || [...this.peers.values()].some(row => row.reserving || row.tasks?.busy || row.operations?.reviewing ||
+        row.workflows?.busy || row.hostBusy || row.saveUnknown || row.inbox?.receipt || row.outbox?.busy || row.imageCheck ||
+        row.print?.busy || row.typography?.busy || row.indent?.busy || row.pending)) throw new Refusal('TASK_BUSY')
+    const lease = grant.snapshot(args), target = this.target(p)
+    if (!writer.clean(lease)) throw new Refusal('SOURCE_DISK_CONFLICT')
+    if (tool === 'inkchapter_plan_open_document') {
+      const data = open.preview(lease,args,target.generation)
+      this.record(p,tool,'OK',start)
+      return this.io.send(id,{ ok:true,requestId,data })
+    }
+    const plan = this.editing.transact(args.ownerEpoch!,target,current => {
+      const next = open.take(args,target.generation)
+      if (!writer.clean!(grant.snapshot(args))) throw new Refusal('SOURCE_DISK_CONFLICT')
+      if (!current() || !allowed()) throw new Refusal('EDIT_OWNERSHIP_REQUIRED')
+      return next
+    },() => ({ target:this.target(p),expected:lease.markdown }))
+    this.editing.check(this.target(p))
+    if (!allowed() || this.editing.status(p.session).ownerEpoch !== args.ownerEpoch || plan.expiresAt <= this.now())
+      throw new Refusal('STALE_PLAN')
+    // file:will-open may synchronously reclaim. Retain the response channel only;
+    // no other request may use the old grant, even before the next host tick.
+    this.opening = p
+    authority.revoke()
+    const live = () => this.opening === p && this.peers.get(id) === p && p.expires > this.now()
+    const finish = (verified:boolean) => {
+      if (!live()) return
+      const status = verified ? 'OPEN_VERIFIED' : 'OUTCOME_UNKNOWN'
+      this.record(p,tool,verified ? 'OK' : 'OUTCOME_UNKNOWN',start)
+      try { this.io.send(id,{ ok:true,requestId,data:{ status,planId:plan.planId,name:plan.name,reconnect:true } }) }
+      finally { this.drop(id) }
+    }
+    try {
+      const result = dispatch(plan.target.file)
+      void Promise.resolve(result).catch(() => finish(false))
+      void verifyOpen(this.source,lease,plan.target,live).then(finish,() => finish(false))
+    } catch { finish(false) }
+    finally { if (this.editing.holder === p.session) this.editing.release(true) }
+  }
   private documentFile(id:string,p:Peer,args:Args,tool:Tool) {
     const { grant,authority,files } = p, writer = this.source.writer
     if (!grant || !files || !authority || !writer || p.inbox?.receipt) throw new Refusal('PERMISSION_DENIED')
-    if (tool === 'inkchapter_get_document_file_status') return files.status(args.planId!)
+    if (tool === 'inkchapter_get_document_file_status') {
+      grant.current()
+      return files.status(args.planId!)
+    }
     const create = tool === 'inkchapter_create_document' || args.method === 'create'
     const method = create ? 'create' : 'save-as', scope = create ? 'document.create' : 'document.save-as'
     const allowed = () => this.peers.get(id) === p && p.grant === grant && p.authority === authority && p.expires > this.now() &&
@@ -935,6 +995,7 @@ export class Sessions {
     if (p.requests.has(requestId) || value.seq !== p.next++ || p.pending) return reject('INVALID_REQUEST')
     if (p.requests.size >= 4096) return reject('LIMIT_EXCEEDED')
     p.requests.add(requestId)
+    if (this.opening) return this.io.send(id,failure(requestId,'TASK_BUSY'))
     if (kind === 'pair') {
       if (!p.challenge || value.challenge !== p.challenge || !exact(value, ['kind','requestId','protocol','challenge','seq',...('inbox' in value ? ['inbox'] : [])]) ||
           ('inbox' in value && typeof value.inbox !== 'boolean')) return reject('AUTH_REQUIRED')
@@ -972,6 +1033,7 @@ export class Sessions {
       if (tool.includes('_workflow') && (!p.workflows || p.inbox?.receipt)) throw new Refusal('PERMISSION_DENIED')
       if (tool === 'inkchapter_invoke_action' && value.args.capabilityId === 'image.validate')
         return this.checkImage(id,p,requestId,value.args,start)
+      if (tool.endsWith('_open_document')) return this.openDocument(id,p,tool,requestId,value.args,start)
       if (tool.endsWith('_paragraph_indent') || tool.includes('_typography') || tool.endsWith('_export_layout')) return this.layoutSettings(id,p,tool,requestId,value.args,start)
       if (tool.endsWith('_host_settings')) return this.hostSettings(id,p,tool,requestId,value.args,start)
       if (tool === 'inkchapter_check_connection') return this.checkConnection(id,p,requestId,start)

@@ -470,6 +470,7 @@
       "src/agent-bridge/numbered-export.ts",
       "src/agent-bridge/local-target.ts",
       "src/agent-bridge/document-files.ts",
+      "src/agent-bridge/open-document.ts",
       "src/infrastructure/markdown-file.ts",
       "src/agent-bridge/writer.ts",
       "src/agent-bridge/patches.ts",

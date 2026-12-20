@@ -92,6 +92,7 @@ class AgentPage extends SettingTab {
       }
     }
     if (peer) text(bar,'small',peer.client.name + ' · ' + peer.session.slice(0,8) + ' · ' + peer.document + (peer.canSave ? ' · 可保存' : ' · 不原位保存') +
+      (peer.permissions?.includes('documentOpen') ? ' · 可打开同目录稿件，切换后断开' : '') +
       (peer.permissions?.includes('documentCreate') ? ' · 可在同目录新建空稿' : '') +
       (peer.permissions?.includes('documentSaveAs') ? ' · 可在同目录另存正文副本' : '') +
       (peer.permissions?.includes('lockControl') ? ' · 可锁定本稿，解锁需单独交接' : '') +
@@ -333,6 +334,7 @@ class AgentPage extends SettingTab {
         if (key.startsWith('typography') && !this.port.typography?.()) continue
         if (key.startsWith('host') && !this.port.hostUpdates?.()) continue
         if (key.startsWith('recovery') && !this.port.recovery?.()) continue
+        if (key === 'documentOpen' && !this.port.writer?.opener?.()) continue
         if (key === 'documentHistory' && !this.port.writer?.history) continue
         if (key === 'moduleManage' && !this.port.modules) continue
         if ((key === 'formatDelete' || key === 'configRead' || key === 'configWrite' || key === 'workflowRun' || key === 'workflowManage') && !this.port.configuration) continue
@@ -349,7 +351,7 @@ class AgentPage extends SettingTab {
         const inbox = button(actions, '仅接收任务', () => sessions.decide(pending.id, 'inbox'))
         inbox.title = '只接收本次预览范围，不叠加勾选项'
       }
-      const basic = () => [...selected].filter(key => key !== 'documentCreate' && key !== 'documentSaveAs' && key !== 'lockControl' && key !== 'printWrite' && key !== 'printManage' && key !== 'typographyWrite' && key !== 'typographyManage' && key !== 'hostCheck' && key !== 'hostWrite' && key !== 'recoveryResolve' && key !== 'recoveryExport' && key !== 'recoveryDelete' && key !== 'documentHistory' && key !== 'workflowImages' && key !== 'workflowExport' && key !== 'moduleManage' && key !== 'viewControl' && key !== 'configWrite' && key !== 'formatDelete' && key !== 'workflowManage')
+      const basic = () => [...selected].filter(key => key !== 'documentOpen' && key !== 'documentCreate' && key !== 'documentSaveAs' && key !== 'lockControl' && key !== 'printWrite' && key !== 'printManage' && key !== 'typographyWrite' && key !== 'typographyManage' && key !== 'hostCheck' && key !== 'hostWrite' && key !== 'recoveryResolve' && key !== 'recoveryExport' && key !== 'recoveryDelete' && key !== 'documentHistory' && key !== 'workflowImages' && key !== 'workflowExport' && key !== 'moduleManage' && key !== 'viewControl' && key !== 'configWrite' && key !== 'formatDelete' && key !== 'workflowManage')
       button(actions, '读取正文', () => sessions.decide(pending.id, 'read', basic()))
       button(actions, '正文及检查', () => sessions.decide(pending.id, 'inspect', basic()))
       button(actions, '允许提案', () => sessions.decide(pending.id, 'propose', basic()))
