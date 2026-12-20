@@ -33,10 +33,13 @@ export interface Transport {
 }
 import type { SaveReceipt } from './save'
 type Saved = SaveReceipt & { clientId: string; docId: string; version: string }
+type LayoutControl<K extends 'typography'|'exportLayout'> = NonNullable<ReturnType<NonNullable<SourcePort[K]>>>
+type LayoutPair<K extends 'typography'|'exportLayout'> = { control:LayoutControl<K>; preferences:ReturnType<LayoutControl<K>['preferences']>; busy:boolean }
 interface Peer {
   recovery?: RecoveryReader
   pendingResolution?: { version:string; diskHash:string; candidateHash:string }
-  typography?: { control:NonNullable<ReturnType<NonNullable<SourcePort['typography']>>>; preferences:import('../heading-numbering/typography-preferences').TypographyPreferences; busy:boolean }
+  print?: LayoutPair<'exportLayout'>
+  typography?: LayoutPair<'typography'>
   host?: HostSettings
   hostBusy?: boolean
   runtime?: RuntimeDiagnostics
@@ -495,6 +498,10 @@ export class Sessions {
       else if (choice !== 'deny') {
         const canSave = choice === 'save', continuous = canSave || choice === 'operate', propose = continuous || choice === 'propose'
         if (continuous && (!this.source.lockEditor || !this.source.inputClear)) throw new Refusal('CAPABILITY_UNAVAILABLE')
+        const globalPrint = permissions.includes('printManage'), printWrite = globalPrint || permissions.includes('printWrite')
+        if (printWrite && !continuous) throw new Refusal('PERMISSION_DENIED')
+        if (printWrite && !permissions.includes('printWrite')) permissions = [...permissions,'printWrite']
+        if (printWrite && !permissions.includes('printRead')) permissions = [...permissions,'printRead']
         const layout = permissions.includes('typographyManage'), typeWrite = layout || permissions.includes('typographyWrite')
         if (typeWrite && !continuous) throw new Refusal('PERMISSION_DENIED')
         if (typeWrite && !permissions.includes('typographyWrite')) permissions = [...permissions,'typographyWrite']
@@ -533,6 +540,11 @@ export class Sessions {
         if (permissions.includes('moduleManage') && (!manage || !this.source.modules || !this.source.writer?.clean)) throw new Refusal('PERMISSION_DENIED')
         if (manage && !permissions.includes('moduleInspect')) permissions = [...permissions,'moduleInspect']
         p.grant = new DocumentGrant(this.source, lease, this.host, choice === 'inspect' || propose, propose, permissions, choice === 'inbox', continuous, canSave, !!this.io.ping)
+        if (permissions.includes('printRead')) {
+          const control = this.source.exportLayout?.()
+          if (!control?.available()) throw new Refusal('CAPABILITY_UNAVAILABLE')
+          p.print = { control,preferences:control.preferences(),busy:false }
+        }
         if (permissions.includes('typographyRead')) {
           const control = this.source.typography?.()
           if (!control) throw new Refusal('CAPABILITY_UNAVAILABLE')
@@ -553,8 +565,9 @@ export class Sessions {
           if (!protection) throw new Refusal('CAPABILITY_UNAVAILABLE')
           p.recovery = new RecoveryReader(p.grant,protection,this.now)
         }
-        if (continuous) p.authority = new LocalGrant(this.subject(p),manage || configWrite || editFlows || hostEffects || typeWrite ? 'manage' : 'operate','preAuthorized',
+        if (continuous) p.authority = new LocalGrant(this.subject(p),manage || configWrite || editFlows || hostEffects || typeWrite || printWrite ? 'manage' : 'operate','preAuthorized',
           ['document.read','document.inspect','document.write',...(canSave ? ['document.save' as const] : []),
+            ...(printWrite ? ['print.write'] as const : []), ...(globalPrint ? ['print.manage'] as const : []),
             ...(typeWrite ? ['typography.write'] as const : []), ...(layout ? ['typography.manage'] as const : []),
             ...(permissions.includes('hostWrite') ? ['host.write'] as const : []),
             ...(permissions.includes('hostCheck') ? ['host.check'] as const : []),
@@ -640,19 +653,21 @@ export class Sessions {
     this.io.send(id, failure(requestId, refusal))
     this.drop(id, refusal)
   }
-  private typography(id:string,p:Peer,tool:Tool,requestId:string,args:Args,start:number) {
-    const pair = p.typography, grant = p.grant, authority = p.authority, generation = this.source.actions?.generation ?? 0
-    if (!pair || !grant || p.inbox?.receipt || !grant.permissions.includes('typographyRead')) throw new Refusal('PERMISSION_DENIED')
+  private layoutSettings(id:string,p:Peer,tool:Tool,requestId:string,args:Args,start:number) {
+    const print = tool.endsWith('_export_layout')
+    const pair = print ? p.print : p.typography, grant = p.grant, authority = p.authority, generation = this.source.actions?.generation ?? 0
+    if (!pair || !grant || p.inbox?.receipt || !grant.permissions.includes(print ? 'printRead' : 'typographyRead')) throw new Refusal('PERMISSION_DENIED')
     const { control,preferences } = pair
     const sample = () => {
       if (this.peers.get(id) !== p || p.expires <= this.now() || p.inbox?.receipt) throw new Refusal('PERMISSION_DENIED')
-      if (this.source.typography?.() !== control || generation !== (this.source.actions?.generation ?? 0)) throw new Refusal('CAPABILITY_UNAVAILABLE')
+      if ((print ? this.source.exportLayout?.() : this.source.typography?.()) !== control || generation !== (this.source.actions?.generation ?? 0)) throw new Refusal('CAPABILITY_UNAVAILABLE')
       return grant.snapshot(args)
     }
     const lease = sample()
-    if (tool === 'inkchapter_get_typography') {
+    if (tool === 'inkchapter_get_typography' || tool === 'inkchapter_get_export_layout') {
       try {
-        const data = preferences.inspect(lease.key,generation,args.offset,args.configVersion,args.name)
+        const data = print ? p.print!.preferences.inspect(lease.key,generation)
+          : p.typography!.preferences.inspect(lease.key,generation,args.offset,args.configVersion,args.name)
         sample()
         this.record(p,tool,'OK',start)
         this.io.send(id,{ requestId,ok:true,data })
@@ -662,9 +677,10 @@ export class Sessions {
         throw new Refusal(error instanceof CapabilityError ? error.code : 'TASK_FAILED')
       }
     }
-    const shared = grant.permissions.includes('typographyManage')
-    const scope = shared ? 'typography.manage' : 'typography.write'
-    if (!authority || !grant.permissions.includes('typographyWrite') || !shared && (tool.endsWith('_template') || args.target && args.target !== 'doc')) {
+    const shared = grant.permissions.includes(print ? 'printManage' : 'typographyManage')
+    const scope = print ? shared ? 'print.manage' : 'print.write' : shared ? 'typography.manage' : 'typography.write'
+    if (!authority || !grant.permissions.includes(print ? 'printWrite' : 'typographyWrite') ||
+        !shared && (print ? args.target === 'global' : tool.endsWith('_template') || args.target && args.target !== 'doc')) {
       throw new Refusal('PERMISSION_DENIED')
     }
     let done = false
@@ -840,7 +856,7 @@ export class Sessions {
       if (tool.includes('_workflow') && (!p.workflows || p.inbox?.receipt)) throw new Refusal('PERMISSION_DENIED')
       if (tool === 'inkchapter_invoke_action' && value.args.capabilityId === 'image.validate')
         return this.checkImage(id,p,requestId,value.args,start)
-      if (tool.includes('_typography')) return this.typography(id,p,tool,requestId,value.args,start)
+      if (tool.includes('_typography') || tool.endsWith('_export_layout')) return this.layoutSettings(id,p,tool,requestId,value.args,start)
       if (tool.endsWith('_host_settings')) return this.hostSettings(id,p,tool,requestId,value.args,start)
       if (tool === 'inkchapter_check_connection') return this.checkConnection(id,p,requestId,start)
       const recovery = tool.endsWith('_recovery')

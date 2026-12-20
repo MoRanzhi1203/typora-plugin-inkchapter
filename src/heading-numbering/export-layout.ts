@@ -1,3 +1,5 @@
+import { randomBytes } from 'crypto'
+import { CapabilityError } from '../core/capability-registry'
 import { canOpenDialog } from '../utils/ui-interaction'
 type Options = Record<string, unknown>
 interface Bridge { loadExportOption(input: Options): Options }
@@ -19,7 +21,8 @@ export function checkedLayout(input: Layout): Layout {
     const n = value[key as keyof Layout]
     if (typeof n !== 'number' || !Number.isInteger(key==='caption'?n*2:n) || n < min || n > max) throw Error('排版数值超出范围')
   }
-  if (!Object.hasOwn(paperSizes, value.paper) || value.group <= value.gap ||
+  if (typeof value.landscape !== 'boolean' || typeof value.background !== 'string' || !['inherit','light','dark'].includes(value.background) ||
+    typeof value.paper !== 'string' || !Object.hasOwn(paperSizes, value.paper) || value.group <= value.gap ||
     value.width - 2 * value.horizontal < 300 || (value.bodyWidth && value.bodyWidth < 60) ||
     (value.bodyFont && value.bodyFont < 8)) throw Error('请检查纸张、正文宽度及题注间距')
   return value
@@ -57,16 +60,92 @@ export function withLayout(options: Options, settings: Layout): Options {
       : { paper: 'custom', 'paper.custom': size } }
 }
 
+const layoutKey = 'inkchapter.layout'
+const pngOnly = new Set(['width','scale','horizontal','vertical','background'])
+const pdfOnly = new Set(['paper','landscape','margin','bodyWidth','bodyFont'])
+function decode(raw:string | null): Layout | null {
+  if (raw === null) return null
+  try {
+    if (raw.length > 8192) throw Error()
+    const data = JSON.parse(raw)
+    if (!data || typeof data !== 'object' || Array.isArray(data) || Object.keys(data).some(k=>!Object.hasOwn(layoutDefaults,k))) throw Error()
+    return checkedLayout(data)
+  } catch { throw new CapabilityError('CAPABILITY_UNAVAILABLE') }
+}
+
 export class ExportLayout {
   private once?: { key: string; settings: Layout }
   private dialog?: HTMLDialogElement
   constructor(private readonly key: () => string,
     private readonly enabled: (type: string) => boolean = () => true) {}
 
+  private bound?: () => boolean
+  available() { return this.bound?.() === true && (this.enabled('pdf') || this.enabled('image')) }
+  private storageKey(key:string,scope:string) { return scope === 'document' ? layoutKey + ':' + key : layoutKey }
+  private save(key:string,scope:string,settings:Layout | null) {
+    if (scope === 'once') { this.once = settings ? { key,settings } : undefined; return }
+    const target = this.storageKey(key,scope)
+    if (settings) localStorage.setItem(target,JSON.stringify(settings))
+    else localStorage.removeItem(target)
+    this.once = undefined
+  }
+  private raw(key:string) {
+    return { global:localStorage.getItem(layoutKey),document:localStorage.getItem(this.storageKey(key,'document')),
+      once:this.once?.key === key ? this.once : undefined,pdf:this.enabled('pdf'),png:this.enabled('image') }
+  }
+  /** Keep pending one-shot settings private to their original editor. A read never consumes them. */
+  preferences() {
+    let previous: { key:string; generation:number; token:string; state:ReturnType<ExportLayout['raw']> } | undefined
+    const sample = (key:string,generation:number,expected?:string) => {
+      if (!this.available() || !key || key !== this.key()) throw new CapabilityError('CAPABILITY_UNAVAILABLE')
+      const state = this.raw(key), prior = previous?.state
+      if (!previous || previous.key !== key || previous.generation !== generation || prior?.once !== state.once ||
+          prior?.global !== state.global || prior?.document !== state.document || prior?.png !== state.png || prior?.pdf !== state.pdf) {
+        previous = { key,generation,state,token:randomBytes(16).toString('hex') }
+      }
+      if (expected !== undefined && previous.token !== expected) throw new CapabilityError('STALE_PLAN')
+      return previous
+    }
+    const inspect = (key:string,generation:number,expected?:string) => {
+      const { state,token } = sample(key,generation,expected)
+      const global = decode(state.global), doc = decode(state.document), once = state.once?.settings ?? null
+      return { status:'INSPECTED',configVersion:token,png:state.png,pdf:state.pdf,global,document:doc,once,
+        effective:once ?? doc ?? global ?? layoutDefaults,defaults:layoutDefaults,bounds }
+    }
+    return { inspect,async lock<T>(work:()=>Promise<T>) { return navigator.locks.request(layoutKey,work) },
+      commit:(file:string,generation:number,cmd:{ method?:string;target?:string;settings?:Options;configVersion?:string },shared:boolean,guard:()=>void) => {
+        const { method,target,settings,configVersion } = cmd
+        if (!target || !['once','global','document'].includes(target) || !configVersion ||
+            (method === 'patch' ? !settings || !Object.keys(settings).length : method !== 'reset' || settings)) throw new CapabilityError('INVALID_REQUEST')
+        if (target === 'global' && !shared) throw new CapabilityError('PERMISSION_DENIED')
+        const before = inspect(file,generation,configVersion)
+        for (const field of Object.keys(settings ?? {})) {
+          if (!Object.hasOwn(layoutDefaults,field)) throw new CapabilityError('INVALID_REQUEST')
+          if (!before.png && pngOnly.has(field) || !before.pdf && pdfOnly.has(field)) throw new CapabilityError('CAPABILITY_UNAVAILABLE')
+        }
+        const initial = target === 'global' ? before.global : target === 'document' ? before.document ?? before.global : before.effective
+        let next:Layout | null = null
+        if (method === 'patch') {
+          try { next = checkedLayout({ ...layoutDefaults,...initial,...settings }) } catch { throw new CapabilityError('INVALID_REQUEST') }
+        }
+        guard()
+        sample(file,generation,configVersion)
+        if (this.dialog?.open) throw new CapabilityError('CAPABILITY_UNAVAILABLE')
+        try {
+          this.save(file,target,next)
+          guard()
+          const after = inspect(file,generation)
+          if (JSON.stringify(after[target as 'global'|'document'|'once']) !== JSON.stringify(next) ||
+              target !== 'once' && after.once !== null || target !== 'global' && JSON.stringify(after.global) !== JSON.stringify(before.global) ||
+              target !== 'document' && JSON.stringify(after.document) !== JSON.stringify(before.document)) throw Error()
+          return { ...after,status:before.configVersion === after.configVersion ? 'UNCHANGED' : 'PREFERENCE_VERIFIED' }
+        } catch { throw new CapabilityError('READBACK_FAILED') }
+      } }
+  }
+
   current(): Layout | undefined {
     try {
-      const stored = localStorage.getItem('inkchapter.layout:' + this.key()) ?? localStorage.getItem('inkchapter.layout')
-      return stored ? checkedLayout(JSON.parse(stored)) : undefined
+      return decode(localStorage.getItem(this.storageKey(this.key(),'document')) ?? localStorage.getItem(layoutKey)) ?? undefined
     } catch { return undefined }
   }
 
@@ -82,7 +161,9 @@ export class ExportLayout {
       return withLayout(options, settings ?? layoutDefaults)
     }
     bridge.loadExportOption = wrapper
+    this.bound = () => bridge.loadExportOption === wrapper
     return () => {
+      this.bound = undefined
       this.reset()
       if (bridge.loadExportOption !== wrapper) return
       if (own) Object.defineProperty(bridge, 'loadExportOption', own)
@@ -124,6 +205,7 @@ export class ExportLayout {
     if (!this.enabled('pdf')) groups[1].remove()
     const formats = [this.enabled('image') && 'PNG', this.enabled('pdf') && 'PDF'].filter(Boolean)
     form.querySelector('option[value=once]')!.textContent = '下次 ' + formats.join(' 或 ') + ' 导出'
+    const original = this.raw(key)
     const value = this.current() ?? { ...layoutDefaults }
     for (const [name, val] of Object.entries(value)) {
       const input = form.elements.namedItem(name) as HTMLInputElement
@@ -143,9 +225,11 @@ export class ExportLayout {
     }
     form.oninput=dimensions
     dimensions()
-    form.onsubmit = e => {
-      e.preventDefault()
+    const submit = () => {
+      if (!dialog.open || this.dialog !== dialog) return
       try {
+        const now = this.raw(key)
+        if (original.once !== now.once || original.global !== now.global || original.document !== now.document) throw Error('版式已变化，请重新打开设置')
         if (key !== this.key()) throw Error('文档已切换，请重新打开设置')
         for (const [name, val] of Object.entries(value)) {
           const input = form.elements.namedItem(name) as HTMLInputElement
@@ -154,14 +238,16 @@ export class ExportLayout {
         }
         const settings = checkedLayout(value)
         const scope = new FormData(form).get('scope')
-        if (scope === 'once') this.once = { key, settings }
-        else {
-          if (scope === 'document' && !key) throw Error('请先保存文档')
-          localStorage.setItem('inkchapter.layout' + (scope === 'document' ? ':' + key : ''), JSON.stringify(settings))
-          this.once = undefined
-        }
+        if (scope === 'document' && !key) throw Error('请先保存文档')
+        if (typeof scope !== 'string' || !['once','global','document'].includes(scope)) throw Error('请重新选择应用范围')
+        this.save(key,scope,settings)
         dialog.close()
       } catch (err) { form.querySelector('output')!.textContent = (err as Error).message }
+    }
+    form.onsubmit = e => {
+      e.preventDefault()
+      if (navigator.locks) void navigator.locks.request(layoutKey,submit).catch(() => { form.querySelector('output')!.textContent = '无法取得版式写入锁' })
+      else submit()
     }
     form.querySelector('button')!.onclick = () => dialog.close()
     dialog.onclose = () => { dialog.remove(); if (this.dialog === dialog) this.dialog = undefined }

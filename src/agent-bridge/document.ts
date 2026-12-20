@@ -11,6 +11,7 @@ import type { Args, Code, Patch, Tool, TaskTool, Permission } from './protocol'
 
 export const opaque = () => randomBytes(16).toString('hex')
 export interface SourcePort {
+  exportLayout?(): import('../heading-numbering/export-layout').ExportLayout | undefined
   typography?(): import('../heading-numbering/typography-control').TypographyControl | undefined
   hostUpdates?(): import('../infrastructure/host-update-reminder').HostUpdateReminder | undefined
   auditScope?(): object | undefined
@@ -95,6 +96,8 @@ export function capabilities(paired: boolean, inspect = false, check = false, pr
     else if (name in collaboration) {
       if (!dispatch) unavailable[name] = 'PERMISSION_DENIED'
     } else if (inboxOnly) unavailable[name] = 'PERMISSION_DENIED'
+    else if (name.endsWith('_export_layout') && (!records.includes('printRead') ||
+      name === 'inkchapter_change_export_layout' && !records.includes('printWrite'))) unavailable[name] = 'PERMISSION_DENIED'
     else if (name.includes('_typography') && (!records.includes('typographyRead') || name === 'inkchapter_change_typography' &&
       !records.includes('typographyWrite') || name === 'inkchapter_change_typography_template' && !records.includes('typographyManage'))) unavailable[name] = 'PERMISSION_DENIED'
     else if (name.endsWith('_host_settings') && (!records.includes('hostRead') || name !== 'inkchapter_get_host_settings' &&

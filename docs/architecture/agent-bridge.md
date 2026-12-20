@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.44.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.45.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -307,6 +307,8 @@ apply_modules 在交接期间复查输入法、独占权、源与磁盘一致性
 |delete_recovery|引用、recoveryVersion、recoveryId，可选 planId|独立 recoveryDelete，含 recoveryRead。仅删除本稿已解决且完整的单条记录，核验清单、标记、内容和目录成员，删除后重查。仅 REMOVED 表示删除已验证。|
 |list_recovery|引用，可选 offset、recoveryVersion|recoveryRead。只读当前规范路径，版本绑定实际文件、磁盘内容、保护代次、基线和清单。每页 30 项，最多 4096 条；续页带版本。只返回连接内 recoveryId、角色、大小和状态，不补全 intent。|
 |compare_recovery|引用、recoveryVersion、left、right，可选 recoveryId、pageId|省略 recoveryId 比较当前 local/disk/base，指定时可选该条的 local/disk/base/before/result。逐次核验，比较沿用文档恢复视图；每侧最多 8 MiB。identical 为逐字节一致，左右各含 sha、size、encoding、eol、text。continued 表示下一片直接拼接当前片，再用 nextPageId 请求；收到 null 结束。|
+|get_export_layout|引用|printRead。返回 PDF、PNG 可用性，once、document、global、defaults、effective、bounds 和 configVersion。只读原生版式服务，不调用选项加载器。|
+|change_export_layout|引用、configVersion、ownerEpoch、target、method、可选 settings|printWrite 授权 once、document；printManage 另允许 global。patch 修改所选层，reset 清除。仅安装 PNG 时可写 width、scale、horizontal、vertical、background，仅安装 PDF 时可写 paper、landscape、margin、bodyWidth、bodyFont，题注 caption、gap、group 共用。持久写清除单次值。版本绑定包装器、仓储值、模块代次和单次对象。PREFERENCE_VERIFIED 表示回读通过，不代表文件已导出。|
 |get_typography|引用，可选 offset、configVersion 或 name|typographyRead。返回 global、folder、doc、effective、academic、chineseSizes、canUndo 和每页 40 个模板名。续页需版本；按名读取返回 template。|
 |change_typography|引用、ownerEpoch、configVersion、method，可选 target、settings、name|typographyWrite 仅 doc；typographyManage 另允许 folder、global。patch 仅接受 effective 的字段并沿用排版校验（字号还支持中文名），reset 清除此层，academic、apply + name 写入完整预设，undo 不传目标，恢复上一次写入的原始层或模板库。|
 |change_typography_template|引用、ownerEpoch、configVersion、method、name，可选 settings|typographyManage。create 按生效值和可选补丁另存，delete 按名称删除，名称最多 48 字符。共享 Web Lock，锁内重新检测输入与交接、版本及存储，出现对话框或配置变化时拒写。PREFERENCE_VERIFIED 表示存储回读通过，UNCHANGED 无变化。|

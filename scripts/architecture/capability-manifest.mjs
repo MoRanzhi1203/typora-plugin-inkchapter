@@ -118,7 +118,10 @@ const historyResult = basic({ docId:'string', version:'string', status:'string',
 const historyRoute = id => id === 'document.undo' || id === 'document.redo'
 const typographyOutput = basic({ status:'string',configVersion:'string',global:'object',folder:'object',doc:'object',effective:'object',
   academic:'object',chineseSizes:'object',templates:'array',nextOffset:['integer','null'],canUndo:'boolean' })
+const printOutput = basic({ status:'string',configVersion:'string',pdf:'boolean',png:'boolean',defaults:'object',bounds:'object',
+  once:['object','null'],document:['object','null'],global:['object','null'],effective:'object' })
 const outputs = {
+  'export.settings':printOutput,'export.layout-inspect':printOutput,
   'typography.inspect':typographyOutput,'typography.settings':typographyOutput,'typography.template':typographyOutput,
   'host.inspect':basic({ status:'string',scope:'string',native:['boolean','null'],original:['string','null'],suppressed:'boolean' }),
   'host.plan':basic({ status:'string',scope:'string',action:'string',planId:'string',expiresAt:'integer',before:'object',network:'boolean',mayOpenDialog:'boolean' }),
@@ -168,7 +171,7 @@ const aliases = tools.map(tool => {
   const outputSchema = outputs[id] ?? outputs[service]
   ensure(outputSchema && !bindings.has(id),'Missing output or duplicate route: ' + tool)
   const base = { document: 'session', inbox: 'assignments', tasks: 'tasks', operations: 'operations' }[service]
-  return { id, tool, service, inputSchema, outputSchema, tests: id.startsWith('typography.') ? ['src/agent-bridge/typography.test.ts','src/heading-numbering/typography-control.test.ts'] : id.startsWith('host.') ? ['src/agent-bridge/host-settings.test.ts','src/infrastructure/host-update-reminder.test.ts'] : runtimeDiagnostic(id) ? ['src/agent-bridge/runtime-diagnostics.test.ts'] : recoveryResolution(id) ? ['src/agent-bridge/recovery.test.ts','src/document-utilities/document-protection.test.ts'] : recoveryRead(id) || recoveryEffect(id) ? ['src/agent-bridge/recovery.test.ts','src/infrastructure/document-recovery-store.test.ts'] : recordsPermissions[id] ? ['src/agent-bridge/assignments.test.ts'] : historyRoute(id) ? ['src/agent-bridge/operations.test.ts'] : id.startsWith('workflow.') ? ['src/core/workflow.test.ts','src/agent-bridge/operations.test.ts'] : id.startsWith('template.') ? ['src/settings/setting-templates.test.ts','src/agent-bridge/operations.test.ts'] : ['src/agent-bridge/' + base + '.test.ts'] }
+  return { id, tool, service, inputSchema, outputSchema, tests: ['export.settings','export.layout-inspect'].includes(id) ? ['src/agent-bridge/typography.test.ts','src/heading-numbering/export-layout.test.ts'] : id.startsWith('typography.') ? ['src/agent-bridge/typography.test.ts','src/heading-numbering/typography-control.test.ts'] : id.startsWith('host.') ? ['src/agent-bridge/host-settings.test.ts','src/infrastructure/host-update-reminder.test.ts'] : runtimeDiagnostic(id) ? ['src/agent-bridge/runtime-diagnostics.test.ts'] : recoveryResolution(id) ? ['src/agent-bridge/recovery.test.ts','src/document-utilities/document-protection.test.ts'] : recoveryRead(id) || recoveryEffect(id) ? ['src/agent-bridge/recovery.test.ts','src/infrastructure/document-recovery-store.test.ts'] : recordsPermissions[id] ? ['src/agent-bridge/assignments.test.ts'] : historyRoute(id) ? ['src/agent-bridge/operations.test.ts'] : id.startsWith('workflow.') ? ['src/core/workflow.test.ts','src/agent-bridge/operations.test.ts'] : id.startsWith('template.') ? ['src/settings/setting-templates.test.ts','src/agent-bridge/operations.test.ts'] : ['src/agent-bridge/' + base + '.test.ts'] }
 })
 const routes = new Map(aliases.map(row => [row.id,row]))
 ensure(routes.size === tools.length,'Duplicate protocol id')
@@ -190,6 +193,9 @@ const actions = inventory.map(row => {
   const copy = numberedFormat(id)
   if (copy) ensure(row.moduleId === (copy === 'heading-md' ? 'headings' : 'code-caption') &&
     routes.get('export.document')?.inputSchema.properties.format.enum.includes(copy),'Missing numbered export contract: ' + id)
+  const print = id === 'export.settings'
+  if (print) ensure(routes.has('export.layout-inspect') && routes.get(id)?.inputSchema.properties.target.enum.join() === 'once,document,global' &&
+    routes.get(id)?.inputSchema.required.includes('ownerEpoch'),'Incomplete print settings contract')
   const typography = id === 'typography.settings' || id === 'typography.template'
   if (typography) ensure(routes.has('typography.inspect') && routes.get(id)?.inputSchema.required.includes('ownerEpoch') &&
     routes.get(id)?.inputSchema.required.includes('configVersion') && routes.get(id)?.inputSchema.properties.method.enum.join() ===
@@ -246,7 +252,7 @@ const actions = inventory.map(row => {
     'heading.outline':'document.inspect','section.read':'document.inspect','diagnostic.list':'document.inspect',
     'diagnostic.propose':'propose','image.references':'resources','gallery.list':'gallery','share.create':'share',
     'diagnostic.fix':'propose','image.convert':'migrate','image.upload':'transfer','image.download':'transfer' })[id]
-  const permission = typography ? ['document.write',id === 'typography.settings' ? 'typography.write' : 'typography.manage'] : hostSettings ? ['hostRead','document.write'] : runtimeDiagnostic(id) ? id === 'runtime.clear' ? ['runtimeRead','runtimeClear'] : ['runtimeRead'] : recoveryResolution(id) ? ['document.write','recovery.resolve'] : recoveryEffect(id) ? ['recoveryRead',id] : recoveryRead(id) ? ['document.read','recoveryRead'] : historyRoute(id) ? ['document.write','document.history'] : replacement ? ['propose','replaceDocument'] : permissionKey && [permissionKey]
+  const permission = print ? ['document.write','print.write'] : typography ? ['document.write',id === 'typography.settings' ? 'typography.write' : 'typography.manage'] : hostSettings ? ['hostRead','document.write'] : runtimeDiagnostic(id) ? id === 'runtime.clear' ? ['runtimeRead','runtimeClear'] : ['runtimeRead'] : recoveryResolution(id) ? ['document.write','recovery.resolve'] : recoveryEffect(id) ? ['recoveryRead',id] : recoveryRead(id) ? ['document.read','recoveryRead'] : historyRoute(id) ? ['document.write','document.history'] : replacement ? ['propose','replaceDocument'] : permissionKey && [permissionKey]
   if (id === 'format.delete' || id === 'format.reset') permission.push('config.delete-format')
   if (id === 'share.create') permission.push('gallery','remoteWrite')
   if (['image.convert','image.upload','image.download'].includes(id)) permission.push('resources')
@@ -258,6 +264,8 @@ const actions = inventory.map(row => {
     ...((methods || formats) && { service: 'src/modules/heading-formats.ts', fixed: formats ? { formatOffset: 0 } : { operation: 'format' }, methods }),
     ...(diagnosticFix && { service:'src/document-utilities/agent-fix-plan.ts',workflow:id,
       repairActions:['table.caption','code.caption','heading.reconcile'],modes:['selected','allSafe','safeBatch'] }),
+    ...(print && { service:'src/heading-numbering/export-layout.ts',inspectTool:'export.layout-inspect',requiresAny:['pdf','png'],
+      scopes:{ once:'print.write',document:'print.write',global:'print.manage' } }),
     ...(typography && { service:'src/heading-numbering/typography-preferences.ts',inspectTool:'typography.inspect',
       scopes:id === 'typography.settings' ? { doc:'typography.write',folder:'typography.manage',global:'typography.manage' } : { templates:'typography.manage' } }),
     ...(fileRead && { service:'src/modules/file-actions.ts' }),
@@ -285,7 +293,7 @@ const actions = inventory.map(row => {
       service: id === 'object.rules' ? 'src/modules/object-policies.ts' : exceptions ? 'src/modules/heading-exceptions.ts' : id === 'heading.settings' ? 'src/modules/heading-policies.ts' : headingRule ? 'src/modules/heading-rules.ts' : 'src/modules/object-rules.ts', validator: 'src/core/object-rule-contract.ts', workflow: id }),
     permissions: binding?.permissions ?? recordsPermissions[id] ?? (permission ?? null),
     target: binding?.target ?? (runtimeDiagnostic(id) ? 'document' : recordsPermissions[id] ? 'session' : effect === 'module-change' ? 'installation' : effect === 'config-write' ? 'user' : 'document'),
-    editOwnership: binding?.editOwnership ?? (doc || settings || typography || hostSettings || recoveryResolution(id) ? 'document-exclusive' : 'none'),
+    editOwnership: binding?.editOwnership ?? (doc || settings || print || typography || hostSettings || recoveryResolution(id) ? 'document-exclusive' : 'none'),
     schemaVersion: binding?.schemaVersion ?? (route ? 1 : null),
     transport: route ? { protocol, service: route.service } : null,
     inputSchema: binding?.inputSchema ?? route?.inputSchema ?? null, outputSchema: binding?.outputSchema ?? route?.outputSchema ?? null,

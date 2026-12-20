@@ -459,6 +459,7 @@ function describeAutoSync(settings: ImageSettings): string {
 
 export default class extends Plugin<InkChapterSettings> {
 
+  private exportLayout?: ExportLayout
   private typographyControl?: TypographyControl
   private numberingService?: HeadingNumberingService
   private numberingPersistence?: NumberingPersistenceService
@@ -2520,7 +2521,7 @@ export default class extends Plugin<InkChapterSettings> {
       this.captionService.start()
       this.register(bindTableCaptionGap())
       this.register(bindPairedNames(this.source))
-      const layout = new ExportLayout(() => this.source.binding().editorPath ?? '')
+      const layout = this.exportLayout = new ExportLayout(() => this.source.binding().editorPath ?? '')
       const isTitle = isDocumentTitle
       const typography = this.typographyControl = new TypographyControl(() => this.source.binding().editorPath ?? '', isTitle)
       typography.refresh()
@@ -4502,6 +4503,7 @@ export default class extends Plugin<InkChapterSettings> {
       formula: [formulaAction(() => this.source.lease().markdown, () => this.captionService?.formulaDocxExportPlans())],
     }, () => addAgentPage(settingsHome, this.source, this.app.commands, {
       actions: this.actions,
+      exportLayout: () => this.exportLayout?.available() ? this.exportLayout : undefined,
       typography: () => manager.state('headings').state === 'ENABLED' ? this.typographyControl : undefined,
       configuration: () => new UiConfiguration({ store: pluginSettings, generation: () => this.actions.generation,
         numbering: kind => kind === 'heading'

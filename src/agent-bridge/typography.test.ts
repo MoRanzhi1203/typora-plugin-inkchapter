@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach,expect,it,vi } from 'vitest'
+import { ExportLayout } from '../heading-numbering/export-layout'
 import { TypographyControl } from '../heading-numbering/typography-control'
 import { base,templatesKey,targetKey } from '../heading-numbering/typography-preferences'
 import { opaque } from './document'
@@ -8,14 +9,19 @@ import { protocol, type Permission } from './protocol'
 const file = 'd:/library/manuscript.md'
 const dispose:(() => void)[] = []
 afterEach(() => { for (const off of dispose.splice(0)) off(); localStorage.clear(); vi.unstubAllGlobals() })
-async function fixture(permissions:Permission[],installed=true) {
+async function fixture(permissions:Permission[],installed=true,formats=['pdf','image']) {
   let clear = true, seq = 0, path = file, wait:Promise<void> | undefined, unlock!:() => void
   vi.stubGlobal('navigator',{ locks:{ request:async (_:string,fn:() => unknown) => { await wait; return fn() } } })
   const renderer = opaque(), id = opaque(), lease = { renderer,editor:{},key:file,generation:1,revision:1,markdown:'body' }
   const service = new TypographyControl(() => path,() => false)
   dispose.push(() => service.dispose())
+  const print = new ExportLayout(() => path,type => formats.includes(type))
+  const bridge = { loadExportOption:(input:Record<string,unknown>) => input }
+  const unbind = print.bind(bridge)
+  dispose.push(unbind)
   const replies = new Map<string,(answer:any) => void>()
   const sessions = new Sessions({ read:() => ({ ...lease }),checking:() => false,checked:() => null,typography:() => installed ? service : undefined,
+    exportLayout:() => installed ? print : undefined,
     inputClear:async () => clear,lockEditor:() => ({ current:() => true,release() {} }),
     writer:{ baseline:() => 'body',identity:() => ['a','b'],commit() { throw Error('no document changes') } } },
     { send:(_,m:any) => replies.get(m.requestId)?.(m),close() {},update() {},reserve:(_,__,done) => done(true) },renderer,() => 0)
@@ -24,7 +30,7 @@ async function fixture(permissions:Permission[],installed=true) {
   })
   const { challenge } = await send({ kind:'hello',label:'client' })
   const pairing = send({ kind:'pair',seq:++seq,challenge })
-  sessions.decide(id,permissions.some(k => k === 'typographyWrite' || k === 'typographyManage') ? 'operate' : 'read',permissions)
+  sessions.decide(id,permissions.some(k => ['typographyWrite','typographyManage','printWrite','printManage'].includes(k)) ? 'operate' : 'read',permissions)
   const { token,error } = await pairing
   if (error) throw Error(error.code)
   const call = (tool:string,args = {}) => send({ kind:'call',seq:++seq,tool:'inkchapter_' + tool,args,token })
@@ -34,7 +40,10 @@ async function fixture(permissions:Permission[],installed=true) {
   const read = async (arg = {}) => call('get_typography',{ ...ref,...arg })
   const change = (ownerEpoch:string,configVersion:string,method:string,fields = {}) =>
     call('change_typography' + (['create','delete'].includes(method) ? '_template' : ''),{ ...ref,ownerEpoch,configVersion,method,...fields })
-  return { read,change,take,service,call,ref,block:() => { wait = new Promise<void>(resolve => { unlock = resolve }) },unblock:() => unlock(),
+  const layout = async () => call('get_export_layout',ref)
+  const setLayout = (ownerEpoch:string,configVersion:string,target:string,settings?:object) => call('change_export_layout',
+    { ...ref,ownerEpoch,configVersion,target,...(settings ? { method:'patch',settings } : { method:'reset' }) })
+  return { layout,setLayout,unbind,options:(type:string) => bridge.loadExportOption({ type }),read,change,take,service,call,ref,block:() => { wait = new Promise<void>(resolve => { unlock = resolve }) },unblock:() => unlock(),
     reclaim:() => sessions.reclaim(),compose:() => { clear = false },other:() => { path = 'd:/other/manuscript.md' } }
 }
 it('does not grant layout access with ordinary reads or when unavailable',async () => {
@@ -99,4 +108,45 @@ it('pages a versioned template book, refuses stale continuation and preserves ma
   expect((await f.read({ configVersion,offset:nextOffset })).error.code).toBe('STALE_PLAN')
   expect((await f.read()).error.code).toBe('CAPABILITY_UNAVAILABLE')
   expect(localStorage.getItem(templatesKey)).toBe('{')
+})
+
+it('runs the real option wrapper once, without consuming a pending override on read or HTML export',async () => {
+  const f = await fixture(['printManage']), epoch = await f.take()
+  const set = async (target:string,settings?:object) => (await f.setLayout(epoch,(await f.layout()).data.configVersion,target,settings)).data
+  expect((await set('global',{ width:810,scale:3 })).effective.width).toBe(810)
+  await set('document',{ width:980,landscape:true,paper:'A3',bodyFont:11 })
+  const pending = await set('once',{ width:1310,scale:2,caption:84.5 })
+  expect(f.options('html')).toEqual({ type:'html' })
+  expect((await f.layout()).data.once.width).toBe(1310)
+  expect(f.options('image')).toMatchObject({ imageWidth:2620,inkchapterScale:2 })
+  expect((await f.layout()).data.once).toBeNull()
+  expect(f.options('image').imageWidth).toBe(2940)
+  expect(f.options('pdf')['paper.custom']).toEqual([420,297])
+  expect((await f.setLayout(epoch,pending.configVersion,'document',{ width:850 })).error.code).toBe('STALE_PLAN')
+})
+it('limits the target to granted scopes and installed formats; reset restores inheritance',async () => {
+  const f = await fixture(['printWrite'],true,['pdf']), epoch = await f.take(), start = (await f.layout()).data
+  expect(start).toMatchObject({ pdf:true,png:false })
+  expect((await f.setLayout(epoch,start.configVersion,'global',{ margin:30 })).error.code).toBe('PERMISSION_DENIED')
+  const once = (await f.setLayout(epoch,start.configVersion,'once',{ margin:30 })).data
+  expect(f.options('image')).toEqual({ type:'image' })
+  expect((await f.layout()).data.configVersion).toBe(once.configVersion)
+  const cleared = (await f.setLayout(epoch,once.configVersion,'once')).data
+  expect(cleared.once).toBeNull()
+  expect((await f.setLayout(epoch,cleared.configVersion,'document',{ width:640 })).error.code).toBe('CAPABILITY_UNAVAILABLE')
+})
+it.each([{ background:'url(private)' },{ landscape:'yes' },{ caption:72.3 },{ group:8,gap:8 },{ width:400,horizontal:90 },{ extraCss:'raw' }])(
+  'rejects malformed export options %j without updating storage',async settings => {
+    const f = await fixture(['printWrite'])
+    expect((await f.setLayout(await f.take(),(await f.layout()).data.configVersion,'document',settings)).error.code).toBe('INVALID_REQUEST')
+    expect(localStorage.length).toBe(0)
+  })
+it('detects changed native wrappers and does not silently inherit print permissions',async () => {
+  expect((await (await fixture(['typographyManage'])).layout()).error.code).toBe('PERMISSION_DENIED')
+  const f = await fixture(['printWrite']), epoch = await f.take(), start = (await f.layout()).data
+  f.block()
+  const pending = f.setLayout(epoch,start.configVersion,'once',{ margin:17 })
+  f.unbind(); f.unblock()
+  expect((await pending).error.code).toBe('CAPABILITY_UNAVAILABLE')
+  expect(f.options('pdf')).toEqual({ type:'pdf' })
 })

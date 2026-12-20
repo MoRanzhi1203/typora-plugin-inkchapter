@@ -32,5 +32,5 @@ export function acquirePrint(host: PackageHost, scope: ModuleScope, format: 'pdf
     shared.delete(host)
     for (const off of entry.cleanup.reverse()) off()
   })
-  return context
+  return { ...context,layout:entry.layout }
 }
