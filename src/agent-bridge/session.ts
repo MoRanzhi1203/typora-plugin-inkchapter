@@ -25,6 +25,7 @@ import type { DirectoryChoices } from './image-directories'
 import { ResourceTasks,type ResourceControl } from './tasks'
 import { identify } from './agents'
 import { OpenDocument,verifyOpen } from './open-document'
+import { verifyInstance,type InstanceHello } from './instance-proof'
 import { planDocumentTabs } from './document-tabs'
 import { DocumentFiles,documentFolder } from './document-files'
 import { identity } from './local-target'
@@ -49,6 +50,8 @@ type Saved = SaveReceipt & { clientId: string; docId: string; version: string }
 type LayoutControl<K extends 'typography'|'exportLayout'|'paragraph'> = NonNullable<ReturnType<NonNullable<SourcePort[K]>>>
 type LayoutPair<K extends 'typography'|'exportLayout'|'paragraph'> = { control:LayoutControl<K>; preferences:ReturnType<LayoutControl<K>['preferences']>; busy:boolean }
 interface Peer {
+  proofRequest?:InstanceHello
+  fingerprint?:string
   tabs?:ReturnType<typeof planDocumentTabs>
   open?: OpenDocument
   files?: DocumentFiles
@@ -417,7 +420,7 @@ export class Sessions {
   }
   constructor(private source: SourcePort, private io: Transport, private host: string, private now = Date.now) {}
   list() {
-    return [...this.peers].map(([id, p]) => ({ id, label: p.label, client: p.client, inboxRequested: p.pending?.inbox, inboxOnly: p.grant?.inboxOnly,
+    return [...this.peers].map(([id, p]) => ({ id, label: p.label, client: p.client, fingerprint:p.fingerprint, inboxRequested: p.pending?.inbox, inboxOnly: p.grant?.inboxOnly,
       session: p.session, expires: p.expires, held: !!p.held, saveUnknown: !!p.saveUnknown, canSave: p.grant?.canSave, continuous: p.grant?.continuous, listening: !!p.inbox?.waiting, assignment: p.inbox?.receipt, started: p.started, inspect: p.grant?.inspect, propose: p.grant?.propose, review: p.operations?.review(),
       permissions: p.grant?.permissions, task: p.tasks?.review(),
       document: p.pending ? display(p.pending.lease) : p.grant ? p.grant.name : '', pending: !!p.pending && !p.reserving, connected: !!p.grant }))
@@ -1213,15 +1216,18 @@ export class Sessions {
     const { requestId, kind } = value
     if (value.protocol !== protocol) return reject('PROTOCOL_UNSUPPORTED')
     if (!p) {
-      if (kind !== 'hello' || !exact(value, ['kind','requestId','protocol','label',...('profile' in value ? ['profile'] : []),...('version' in value ? ['version'] : [])]) ||
+      if (kind !== 'hello' || !exact(value, ['kind','requestId','protocol','label',...('instance' in value ? ['instance'] : []),...('profile' in value ? ['profile'] : []),...('version' in value ? ['version'] : [])]) ||
+          ('instance' in value && !key(value.instance)) ||
           ('profile' in value && value.profile !== 'codex' && value.profile !== 'trae') ||
           ('version' in value && (typeof value.version !== 'string' || !/^[a-zA-Z0-9.+_-]{0,40}$/.test(value.version))) || typeof value.label !== 'string' ||
           !/^[\w .-]{1,48}$/.test(value.label)) return reject('AUTH_REQUIRED')
       if (this.peers.size >= 8) return reject('LIMIT_EXCEEDED')
       const challenge = opaque()
-      this.peers.set(id, { saves: new Map(), client: identify(value.label, String(value.version ?? ''), value.profile as 'codex' | 'trae' | undefined), label: value.label, challenge, session: opaque(), started: start, expires: start + 30000,
+      const proofRequest = key(value.instance) ? {host:this.host,challenge,instance:value.instance,label:value.label,
+        version:String(value.version ?? ''),profile:value.profile as string|undefined} : undefined
+      this.peers.set(id, { proofRequest, saves: new Map(), client: identify(value.label, String(value.version ?? ''), value.profile as 'codex' | 'trae' | undefined), label: value.label, challenge, session: opaque(), started: start, expires: start + 30000,
         next: 1, requests: new Set([requestId]) })
-      this.io.send(id, { requestId, protocol, challenge })
+      this.io.send(id, { requestId, protocol, challenge,...(proofRequest && {proof:'instance-v1'}) })
       return
     }
     if (p.expires <= start) return reject('TIMEOUT')
@@ -1229,6 +1235,18 @@ export class Sessions {
     if (p.requests.size >= 4096) return reject('LIMIT_EXCEEDED')
     p.requests.add(requestId)
     if (this.opening) return this.io.send(id,failure(requestId,'TASK_BUSY'))
+    if (p.proofRequest) {
+      const hello = p.proofRequest
+      p.proofRequest = undefined
+      if (kind!=='authenticate' || !exact(value,['kind','requestId','protocol','seq','proof'])) return reject('AUTH_REQUIRED')
+      const fingerprint = verifyInstance(hello,value.proof)
+      if (!fingerprint) return reject('AUTH_REQUIRED')
+      p.fingerprint = fingerprint
+      p.challenge = opaque()
+      this.io.send(id,{requestId,protocol,challenge:p.challenge,authenticated:true})
+      this.io.update()
+      return
+    }
     if (kind === 'pair') {
       if (!p.challenge || value.challenge !== p.challenge || !exact(value, ['kind','requestId','protocol','challenge','seq',...('inbox' in value ? ['inbox'] : [])]) ||
           ('inbox' in value && typeof value.inbox !== 'boolean')) return reject('AUTH_REQUIRED')

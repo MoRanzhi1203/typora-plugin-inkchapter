@@ -1,7 +1,9 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
-import { spawn } from 'node:child_process'
+import { spawn,execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { instanceDigest } from '../../src/agent-bridge/instance-proof.ts'
 import { randomBytes } from 'node:crypto'
 import { join } from 'node:path'
 import { Transform } from 'node:stream'
@@ -9,7 +11,7 @@ import { WindowRouting,windowConfig } from '../../src/agent-bridge/window-routin
 import { connectorTools,validConnector,connectorVersion, protocol, tools, definitions, tasks, valid, idPattern, failure, frameLimit, messages } from '../../src/agent-bridge/protocol.ts'
 
 const server = new Server({ name: 'inkchapter', version: connectorVersion }, { capabilities: { tools: {} } })
-const { routes,profile } = windowConfig(process.argv.slice(2))
+const { routes,profile,instance } = windowConfig(process.argv.slice(2))
 const random = () => randomBytes(16).toString('hex')
 const windows = new WindowRouting(routes,random,probe)
 const descriptions = [
@@ -246,9 +248,20 @@ async function connect(slot,signal) {
   if (conn.seq === 0) {
     const label = (server.getClientVersion()?.name || 'MCP').replace(/[^\w .-]/g, '_').slice(0, 48)
     const version = String(server.getClientVersion()?.version ?? '').replace(/[^a-zA-Z0-9.+_-]/g, '_').slice(0, 40)
-    const hello = await rpc(conn, { kind: 'hello', label, version, profile }, signal)
+    const hello = await rpc(conn, { kind: 'hello', label, version, profile, instance }, signal)
     if (hello.protocol !== protocol || !idPattern.test(hello.challenge)) throw 'PROTOCOL_UNSUPPORTED'
     conn.challenge = hello.challenge
+    if (instance) {
+      try {
+        if (hello.proof!=='instance-v1') throw Error()
+        const digest = instanceDigest({host:slot.route,challenge:hello.challenge,instance,label,version,profile})
+        const {stdout:proof} = await promisify(execFile)(join(__dirname,'InkChapterBroker.exe'),['prove',instance,digest],
+          {windowsHide:true,timeout:4500,maxBuffer:512,encoding:'utf8',signal})
+        const reply = await rpc(conn,{kind:'authenticate',proof},signal)
+        if (reply.authenticated!==true || reply.protocol!==protocol || !idPattern.test(reply.challenge) || reply.challenge===hello.challenge) throw Error()
+        conn.challenge = reply.challenge
+      } catch { disconnect(conn,'AUTH_REQUIRED'); throw 'AUTH_REQUIRED' }
+    }
   }
   return conn
 }

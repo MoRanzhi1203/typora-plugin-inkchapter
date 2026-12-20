@@ -4,10 +4,12 @@ import { idPattern } from './protocol'
 export function windowConfig(args:readonly string[]) {
   const [first,...tail] = args
   const hint = tail[0] === '--codex' || tail[0] === '--trae' ? tail.shift()!.slice(2) : undefined
+  const instance = tail[0]?.startsWith('--instance=') ? tail.shift()!.slice(11) : undefined
+  if (instance!==undefined && !idPattern.test(instance)) throw Error('Invalid window configuration')
   const routes = [first,...tail.map(arg => arg.startsWith('--window=') ? arg.slice(9) : '')]
   if (!first || routes.length > 8 || routes.some(route => !idPattern.test(route)) || new Set(routes).size !== routes.length)
     throw Error('Invalid window configuration')
-  return { routes,profile:hint }
+  return { routes,profile:hint,instance }
 }
 export type WindowSlot<T> = { readonly route:string; readonly slot:number; readonly windowId:string; link?:T }
 type Probe = { paired:boolean }

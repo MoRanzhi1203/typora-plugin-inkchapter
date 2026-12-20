@@ -12,6 +12,7 @@ import { directoryRoles } from './image-directories'
 import type { DirectoryChoices,DirectoryRole } from './image-directories'
 import { permissions } from './protocol'
 import type { Permission } from './protocol'
+import { opaque } from './document'
 import { Bridge, installation } from './bridge'
 import './page.scss'
 
@@ -354,6 +355,7 @@ class AgentPage extends SettingTab {
       dialog.dataset.peer = pending.id
       text(dialog, 'h3', '允许本次连接访问当前文档？')
       text(dialog, 'p', pending.client.name + ' · ' + pending.label + ' · ' + pending.client.version + '（配置与自报） · 本窗口 · ' + pending.document)
+      text(dialog,'p',pending.fingerprint ? '已验证本机实例指纹：' + pending.fingerprint : '普通连接，未验证可复用的实例身份。')
       if (pending.inboxRequested) text(dialog, 'p', '客户端请求接收任务。仅接收任务不会授予全文读取权。')
       text(dialog, 'p', '最长 15 分钟，切稿即失效。正文含全文和链接；检查含大纲、章节与诊断。')
       text(dialog, 'p', '「允许提案」逐次确认。「连续修改正文」另需本人交出编辑权，之后可连续改稿，不含保存。查看模块为只读。管理模块另需勾选，交接后可连续启停，开关保存到本库。普通图片和导出请求逐次审批，连续执行须另选工作流专项授权。')
@@ -533,6 +535,13 @@ class AgentPage extends SettingTab {
     if (this.category === 'ide') text(setup,'p','尚未核验 IDE 的调用与回传，无法接收时请复制任务说明。')
     text(setup,'pre',config)
     button(setup,'复制配置',() => navigator.clipboard.writeText(config).then(() => text(setup,'span','已复制'), () => text(setup,'span','请手动复制')))
+    const instanceSetup = text(setup,'details','')
+    text(instanceSetup,'summary','使用独立的本机实例身份（可选）')
+    text(instanceSetup,'p','每个客户端使用各自的配置。首次连接时 Windows 会为此实例创建仅当前用户可用的签名密钥。下次只替换窗口参数，保留 --instance。复制整份配置等于共用身份。验证指纹不等于授权或交接。')
+    button(instanceSetup,'复制新实例配置',()=>{
+      const config = bridge.configuration(this.category,opaque())
+      if (config) void navigator.clipboard.writeText(config).then(()=>text(instanceSetup,'span','已复制新实例配置'),()=>text(instanceSetup,'span','复制失败'))
+    })
     const extraWindow = bridge.additionalWindow
     if (extraWindow) {
       button(setup,'复制为附加窗口参数',() => navigator.clipboard.writeText(extraWindow).then(() => text(setup,'span','已复制，请添加到主窗口配置的 args 末尾'),() => text(setup,'span','复制失败')))
@@ -542,6 +551,7 @@ class AgentPage extends SettingTab {
     if (!all.length) text(el, 'p', '等待客户端发起连接，载入配置后请请求配对。')
     for (const peer of all) {
       const row = text(el,'section',''); row.className = 'agent-peer'
+      if (peer.fingerprint) text(row,'p','已验证本机实例指纹：' + peer.fingerprint)
       text(row,'strong',peer.client.name + ' · ' + peer.client.version + '（配置与自报） · ' + peer.session.slice(0,8))
       if (!peer.connected) { text(row,'p',peer.pending ? phases.WAITING_AUTH : '已握手，尚未授权'); continue }
       const access = peer.canSave ? '本稿正文与原位保存，须主动交接' : peer.continuous ? '本稿正文连续操作，须主动交接' : peer.inboxOnly ? '仅接收任务' : peer.propose ? '正文及检查、逐次提案' : peer.inspect ? '正文及检查' : '正文'

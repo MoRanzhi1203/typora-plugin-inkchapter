@@ -12,9 +12,13 @@ export function identify(label: string, version: string, profile?: 'codex' | 'tr
   const id = /^codex-mcp-client$/i.test(label) ? profile : agentIds.find(key => agents[key].client.test(label))
   return { id, name: id ? agents[id].name : label, label, version: version || '未提供' }
 }
-export function configuration(id: AgentId, entry: string, route: string) {
+export function configuration(id: AgentId, entry: string, route: string, instance?:string) {
   const args = [entry, route]
   if (id === 'trae' || id === 'codex') args.push('--' + id)
+  if (instance!==undefined) {
+    if (!/^[a-f0-9]{32}$/.test(instance)) throw Error('Invalid instance')
+    args.push('--instance='+instance)
+  }
   if (id === 'ide' || id === 'trae') return JSON.stringify({ mcpServers: { inkchapter: { command: 'node', args } } }, null, 2)
   if (id === 'dsh') return [
     '- insert:', '    - id: mcp-inkchapter', "      name: '@deepseek-ai/dsh-mcp-client'",

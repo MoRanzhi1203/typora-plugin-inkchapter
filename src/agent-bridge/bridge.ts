@@ -73,8 +73,8 @@ export class Bridge {
   state: 'disabled' | 'starting' | 'ready' | 'failed' = 'disabled'
   private endpoint?: { entry: string; route: string }
   get additionalWindow() { return this.endpoint && '--window=' + this.endpoint.route }
-  configuration(id: AgentId) {
-    return this.endpoint ? configuration(id, this.endpoint.entry, this.endpoint.route) : ''
+  configuration(id: AgentId,instance?:string) {
+    return this.endpoint ? configuration(id, this.endpoint.entry, this.endpoint.route,instance) : ''
   }
   test = ''
   update = () => {}

@@ -177,6 +177,8 @@ internal static class Program
         {
             if (args is ["connect", var route] && Regex.IsMatch(route, @"\A[a-f0-9]{32}\z"))
                 await LocalPipe.Connect(route);
+            else if (args is ["prove", var instance, var digest])
+                InstanceProof.Write(instance, digest);
             else if (args is ["serve"])
                 await await Task.WhenAny(Accept(Guid.NewGuid().ToString("N")), Route(), Idle());
             else return 2;
