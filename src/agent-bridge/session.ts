@@ -16,6 +16,7 @@ import { EditOwnership, type EditTarget } from './edit-ownership'
 import { Operations } from './operations'
 import { ResourceTasks } from './tasks'
 import { identify } from './agents'
+import { DocumentFiles } from './document-files'
 import { Outbox } from './outbox'
 import { Inbox, prepare } from './assignments'
 import type { Draft, Purpose, Receipt } from './assignments'
@@ -37,6 +38,7 @@ type Saved = SaveReceipt & { clientId: string; docId: string; version: string }
 type LayoutControl<K extends 'typography'|'exportLayout'|'paragraph'> = NonNullable<ReturnType<NonNullable<SourcePort[K]>>>
 type LayoutPair<K extends 'typography'|'exportLayout'|'paragraph'> = { control:LayoutControl<K>; preferences:ReturnType<LayoutControl<K>['preferences']>; busy:boolean }
 interface Peer {
+  files?: DocumentFiles
   outbox?: Outbox
   recovery?: RecoveryReader
   pendingResolution?: { version:string; diskHash:string; candidateHash:string }
@@ -68,6 +70,7 @@ export class Sessions {
   readonly editing = new EditOwnership(() => this.io.update(), session => {
     for (const [id, peer] of this.peers) if (peer.session === session) {
       peer.modulePlan = undefined
+      peer.files?.release()
       peer.host?.release()
       peer.grant?.history?.clear()
       peer.pendingResolution = undefined
@@ -517,6 +520,11 @@ export class Sessions {
         const canSave = choice === 'save', continuous = canSave || choice === 'operate', propose = continuous || choice === 'propose'
         if (continuous && (!this.source.lockEditor || !this.source.inputClear)) throw new Refusal('CAPABILITY_UNAVAILABLE')
         if (permissions.includes('receivePeer') && !permissions.includes('dispatch')) throw new Refusal('PERMISSION_DENIED')
+        const create = permissions.includes('documentCreate'), saveAs = permissions.includes('documentSaveAs')
+        if (create || saveAs) {
+          if (!continuous) throw new Refusal('PERMISSION_DENIED')
+          p.files = new DocumentFiles(this.now)
+        }
         if (permissions.includes('lockControl')) {
           if (!continuous || !this.source.writer?.lockBaseline) throw new Refusal('PERMISSION_DENIED')
           if (!permissions.includes('lockRead')) permissions = [...permissions,'lockRead']
@@ -599,6 +607,7 @@ export class Sessions {
         }
         if (continuous) p.authority = new LocalGrant(this.subject(p),manage || configWrite || editFlows || hostEffects || typeWrite || printWrite ? 'manage' : 'operate','preAuthorized',
           ['document.read','document.inspect','document.write',...(canSave ? ['document.save' as const] : []),
+            ...(create ? ['document.create'] as const : []), ...(saveAs ? ['document.save-as'] as const : []),
             ...(permissions.includes('lockControl') ? ['document.lock'] as const : []),
             ...(indentWrite ? ['paragraph.write'] as const : []),
             ...(printWrite ? ['print.write'] as const : []), ...(globalPrint ? ['print.manage'] as const : []),
@@ -699,6 +708,28 @@ export class Sessions {
           p.expires <= this.now() || busy(p)) return []
       return [{ inbox:p.inbox,listener,grant:p.grant,name:p.client.name,expires:p.expires }]
     })
+  }
+  private documentFile(id:string,p:Peer,args:Args,tool:Tool) {
+    const { grant,authority,files } = p, writer = this.source.writer
+    if (!grant || !files || !authority || !writer || p.inbox?.receipt) throw new Refusal('PERMISSION_DENIED')
+    if (tool === 'inkchapter_get_document_file_status') return files.status(args.planId!)
+    const create = tool === 'inkchapter_create_document' || args.method === 'create'
+    const method = create ? 'create' : 'save-as', scope = create ? 'document.create' : 'document.save-as'
+    const allowed = () => this.peers.get(id) === p && p.grant === grant && p.authority === authority && p.expires > this.now() &&
+      authority.permits(this.subject(p),scope,this.now()) && !p.inbox?.receipt
+    if (!allowed()) throw new Refusal('PERMISSION_DENIED')
+    if (this.saving || [...this.peers.values()].some(row => row.reserving || row.tasks?.busy || row.operations?.reviewing ||
+      row.workflows?.busy || row.hostBusy || row.saveUnknown || row.inbox?.receipt)) throw new Refusal('TASK_BUSY')
+    const lease = grant.snapshot(args), target = this.target(p), baseline = writer.baseline(lease)
+    if (tool === 'inkchapter_plan_document_file') return files.preview(lease,args,method,target.generation)
+    return this.editing.transact(args.ownerEpoch!,target,current => {
+      const result = files.publish(lease,args,method,target.generation,() => {
+        if (!current() || !allowed() || (this.source.actions?.generation ?? 0) !== target.generation) throw new Refusal('STALE_PLAN')
+        if (writer.baseline(grant.snapshot(args)) !== baseline) throw new Refusal('SOURCE_DISK_CONFLICT')
+      })
+      if (result.status === 'OUTCOME_UNKNOWN') this.editing.release(true)
+      return result
+    },() => ({ target:this.target(p),expected:lease.markdown }))
   }
   private documentLock(id:string,p:Peer,args:Args,write:boolean) {
     const grant = p.grant, authority = p.authority, source = this.source
@@ -953,6 +984,7 @@ export class Sessions {
       if (tool.startsWith('inkchapter_runtime_') && (!p.runtime || p.inbox?.receipt)) throw new Refusal('PERMISSION_DENIED')
       if (tool.includes('_dispatch') && !p.outbox) throw new Refusal('PERMISSION_DENIED')
       const data = tool.includes('_dispatch') ? p.outbox!.call(tool,value.args)
+        : tool.includes('_document_file') || tool === 'inkchapter_create_document' || tool === 'inkchapter_save_document_as' ? this.documentFile(id,p,value.args,tool)
         : tool.endsWith('_document_lock') ? this.documentLock(id,p,value.args,tool === 'inkchapter_set_document_lock')
         : tool.startsWith('inkchapter_runtime_') ? p.runtime!.call(tool,value.args)
         : tool === 'inkchapter_apply_recovery' ? this.resolveRecovery(id,p,value.args)

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'fs'
+import { linkSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'fs'
 import { join, dirname } from 'path'
 import { tmpdir } from 'os'
 import { createHash } from 'crypto'
@@ -39,6 +39,7 @@ import { analyzeInternalBlankLineGaps, internalBlankGapIdentity } from '../docum
 import { buildFigureSourceOccurrences, computeDocumentDiagnostics } from '../document-utilities/document-diagnostics'
 import { parseImageSourceOccurrences } from '../document-utilities/document-resource-scanner'
 import { planAgentFixes } from '../document-utilities/agent-fix-plan'
+import { DocumentFiles } from './document-files'
 import { Refusal, opaque } from './document'
 import type { SourcePort } from './document'
 import { candidate } from './patches'
@@ -95,6 +96,98 @@ function client(scope: 'save' | 'operate' | 'propose' | 'inspect' | 'read' = 'pr
     expire() { now += 120000 }, conflict() { disk = 'external' }, corrupt() { error = true },
     delay() { delayed = true }, release() { done(true) } }
 }
+
+describe('scoped document files',() => {
+  const plan = { method:'save-as',name:'副本.md',target:'document-directory',conflict:'reject' }
+  const original = '\uFEFF# Old\r\n正文\r\n'
+  async function withFile(run:(file:string,dir:string) => Promise<void>) {
+    const base = realpathSync(tmpdir()), dir = mkdtempSync(join(base,'ink-document-')), file = join(dir,'draft.md')
+    try { writeFileSync(file,original); await run(file,dir) }
+    finally {
+      if (dirname(dir) !== base || realpathSync(dir) !== dir) throw Error('unexpected fixture')
+      rmSync(dir,{ recursive:true })
+    }
+  }
+  it('does not infer file permissions from saving, or saving from file permissions',() => withFile(async file => {
+    for (const [allowed,forbidden] of [['documentCreate','save-as'],['documentSaveAs','create'],[undefined,'create']] as const) {
+      const c = client('save',{},false,false,allowed,file)
+      expect(c.call('plan_document_file',{ ...c.ref,...plan,method:forbidden }).error.code).toBe('PERMISSION_DENIED')
+      const list = c.call('get_capabilities').data.available
+      expect(list.includes('inkchapter_create_document')).toBe(allowed === 'documentCreate')
+      expect(list.includes('inkchapter_save_document_as')).toBe(allowed === 'documentSaveAs')
+    }
+    const c = client('operate',{},false,false,'documentSaveAs',file)
+    expect(c.call('get_capabilities').data.available).not.toContain('inkchapter_save_document')
+  }))
+  it('saves a dirty buffer with the original BOM and CRLF and creates an empty file, without switching or saving the draft',() => withFile(async (file,dir) => {
+    const key = file.replaceAll('\\','/')
+    const c = client('operate',{},false,false,['documentSaveAs','documentCreate'],key)
+    c.live.markdown = '# 改稿\n\n未保存\n'; c.live.revision++
+    const ref = { ...c.ref,version:c.call('get_active_document').data.version }
+    const preview = c.call('plan_document_file',{ ...ref,...plan }).data
+    expect(preview).toMatchObject({ status:'PLANNED',encoding:'utf8-bom',eol:'CRLF' })
+    expect(JSON.stringify(preview)).not.toContain('未保存')
+    expect(c.call('save_document_as',{ ...ref,planId:preview.planId,ownerEpoch:opaque() }).error.code).toBe('EDIT_OWNERSHIP_REQUIRED')
+    expect(readdirSync(dir)).toEqual(['draft.md'])
+    expect(await c.sessions.handoff(c.id)).toBe(true)
+    const ownerEpoch = c.call('get_edit_state').data.ownerEpoch, args = { ...ref,planId:preview.planId,ownerEpoch }
+    const receipt = c.call('save_document_as',args).data
+    const expected = '\uFEFF# 改稿\r\n\r\n未保存\r\n'
+    expect(receipt).toMatchObject({ status:'FILE_VERIFIED',sha256:createHash('sha256').update(expected).digest('hex'),bytes:Buffer.byteLength(expected) })
+    expect(readFileSync(join(dir,plan.name),'utf8')).toBe(expected)
+    expect(c.call('get_document_file_status',{ planId:args.planId }).data).toEqual(receipt)
+    const other = client('operate',{},false,false,'documentSaveAs',file)
+    expect(other.call('get_document_file_status',{ planId:args.planId }).error.code).toBe('STALE_PLAN')
+    const { planId } = c.call('plan_document_file',{ ...ref,...plan,name:'新稿.markdown',method:'create' }).data
+    expect(c.call('create_document',{ ...ref,planId,ownerEpoch }).data).toMatchObject({ status:'FILE_VERIFIED',bytes:0 })
+    expect(readFileSync(join(dir,'新稿.markdown'))).toHaveLength(0)
+    expect(c.call('create_document',{ ...ref,planId,ownerEpoch }).error.code).toBe('STALE_PLAN')
+    expect(readFileSync(file,'utf8')).toBe(original); expect(c.live.key).toBe(key); expect(c.write).not.toHaveBeenCalled()
+  }))
+  it('rejects traversal, devices, alternate streams, existing files, links and malformed contracts',() => withFile(async (file,dir) => {
+    const c = client('operate',{},false,false,'documentSaveAs',file)
+    for (const name of ['../x.md','a\\b.md','con.md','LPT².md','a:stream.md','draft.md','.hidden.md','file.js','a. .md','z\u202e.md']) {
+      expect(c.call('plan_document_file',{ ...c.ref,...plan,name }).error.code).toBe('TARGET_UNSAFE')
+    }
+    for (const extra of [{ target:'elsewhere' },{ conflict:'overwrite' },{ path:file },{ method:'save' }])
+      expect(valid('inkchapter_plan_document_file',{ ...c.ref,...plan,...extra })).toBe(false)
+    linkSync(file,join(dir,'other.md'))
+    expect(c.call('plan_document_file',{ ...c.ref,...plan }).error.code).toBe('TARGET_UNSAFE')
+    expect(c.call('plan_document_file',{ ...c.ref,...plan,conflict:'overwrite' }).error.code).toBe('INVALID_REQUEST')
+    expect(c.call('get_active_document').error.code).toBe('AUTH_REQUIRED')
+  }))
+  it('never overwrites a late arrival or retries an uncertain result after the file has been created',() => withFile(async (file,dir) => {
+    const c = client('operate',{},false,false,'documentSaveAs',file), files = new DocumentFiles(() => 1)
+    const lease = c.port.read(), args = { ...c.ref,name:plan.name }, name = join(dir,plan.name)
+    const first = files.preview(lease,args,'save-as',1)
+    expect(() => files.publish(lease,{ ...args,planId:first.planId },'save-as',1,() => writeFileSync(name,'winner'))).toThrow('TARGET_UNSAFE')
+    expect(readFileSync(name,'utf8')).toBe('winner')
+    const next = { ...args,name:'second.md' }, { planId } = files.preview(lease,next,'save-as',1)
+    let count = 0
+    const publish = () => files.publish(lease,{ ...next,planId },'save-as',1,() => { if (++count === 2) throw Error() })
+    expect(publish()).toMatchObject({ status:'OUTCOME_UNKNOWN',sha256:null,bytes:null })
+    expect(files.status(planId).status).toBe('OUTCOME_UNKNOWN')
+    expect(publish).toThrow('STALE_PLAN')
+    expect(readFileSync(join(dir,next.name),'utf8')).toBe('\uFEFF' + source)
+  }))
+  it.each(['ime','version','external','reclaim','expiry','occupied','wrong-method','switch'])('blocks publication on %s',event => withFile(async (file,dir) => {
+    const c = client('operate',{},false,false,['documentCreate','documentSaveAs'],file)
+    await c.sessions.handoff(c.id)
+    const ownerEpoch = c.call('get_edit_state').data.ownerEpoch, target = join(dir,plan.name)
+    const { planId } = c.call('plan_document_file',{ ...c.ref,...plan }).data
+    if (event === 'version') c.live.revision++
+    if (event === 'external') writeFileSync(file,'changed')
+    if (event === 'reclaim') c.sessions.reclaim()
+    if (event === 'expiry') c.expire()
+    if (event === 'occupied') writeFileSync(target,'other')
+    if (event === 'switch') c.live.key = target
+    const result = c.call(event === 'wrong-method' ? 'create_document' : 'save_document_as',{ ...c.ref,ownerEpoch,planId },event !== 'ime')
+    expect(result.error.code).toBeTruthy()
+    if (event === 'ime') expect(result.error.code).toBe('IME_ACTIVE')
+    if (event === 'occupied') expect(readFileSync(target,'utf8')).toBe('other')
+    else expect(readdirSync(dir)).toEqual(['draft.md'])
+  }))
+})
 
 describe('window transfer facts and current document path',() => {
   function setup(permissions:Permission[], owner = 'navigation') {

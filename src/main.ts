@@ -211,6 +211,7 @@ import { FileTreeDragAdapter } from './file-transfer/file-tree-drag-adapter'
 import { NativeDragBridge, type ElectronRendererLike } from './file-transfer/native-drag-bridge'
 import { imageCopyFailureText } from './document-utilities/content-block-toolbar-controller'
 import { imageClipboard } from './modules/image-clipboard'
+import { createExclusiveMarkdown } from './infrastructure/markdown-file'
 import type { EmptyWorkspaceSurfaceFacts } from './document-utilities/document-empty-workspace-controller'
 import { describeFixCapability } from './document-utilities/document-diagnostic-fix-v2'
 
@@ -2970,15 +2971,8 @@ export default class extends Plugin<InkChapterSettings> {
               try { return fs.existsSync(absolutePath) } catch { return false }
             },
             createExclusiveMarkdown: (directory, fileName) => {
-              const absolutePath = path.join(directory, fileName)
-              try {
-                const fd = fs.openSync(absolutePath, 'wx')
-                fs.closeSync(fd)
-                return { ok: true, path: absolutePath, code: 'OK' }
-              } catch (e) {
-                const code = (e as NodeJS.ErrnoException)?.code
-                return { ok: false, path: null, code: code === 'EEXIST' ? 'EXISTS' : 'ERROR' }
-              }
+              const result = createExclusiveMarkdown(directory,fileName)
+              return result.ok ? result : { ok:false,path:null,code:result.code === 'EXISTS' ? 'EXISTS' : 'ERROR' }
             },
             openCreatedFile: async (absolutePath) => {
               const appOpen = (this.app as unknown as { openFile?: (fp: string) => Promise<unknown> }).openFile

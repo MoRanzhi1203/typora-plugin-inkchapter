@@ -102,6 +102,9 @@ export function capabilities(paired: boolean, inspect = false, check = false, pr
     else if (name.includes('_dispatch') && !records.includes('sendPeer')) unavailable[name] = 'PERMISSION_DENIED'
     else if (name.endsWith('_paragraph_indent') && (!records.includes('indentRead') ||
       name === 'inkchapter_change_paragraph_indent' && !records.includes('indentWrite'))) unavailable[name] = 'PERMISSION_DENIED'
+    else if (name.includes('_document_file') && !records.includes('documentCreate') && !records.includes('documentSaveAs') ||
+      name === 'inkchapter_create_document' && !records.includes('documentCreate') ||
+      name === 'inkchapter_save_document_as' && !records.includes('documentSaveAs')) unavailable[name] = 'PERMISSION_DENIED'
     else if (name.endsWith('_document_lock') && (!records.includes('lockRead') ||
       name === 'inkchapter_set_document_lock' && !records.includes('lockControl'))) unavailable[name] = 'PERMISSION_DENIED'
     else if (name.endsWith('_export_layout') && (!records.includes('printRead') ||

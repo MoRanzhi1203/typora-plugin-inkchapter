@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.49.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.50.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -235,6 +235,12 @@ apply_modules 在交接期间复查输入法、独占权、源与磁盘一致性
 
 - get_paragraph_indent：引用、可选 offset 和 configVersion。单独 indentRead，每页扫描 32 个段落，items 只列可操作的 index、mode 和短预览，允许空页。按 nextOffset、原 configVersion 翻页。版本绑定编辑根、段落对象、内容、模式、排版、模块代次和侧文件版本。
 - change_paragraph_indent：引用、index、method、configVersion、ownerEpoch。indentWrite 含读取；需 paragraph.write、连续正文权限及主动交接。force-indent、force-flush 记录覆盖，auto 只删除该段覆盖。等待互斥锁后再验输入法、文稿、磁盘和编辑权，归属不明则拒绝。UNCHANGED 表示无变化；INDENT_VERIFIED 返回 index、mode、before 和新 configVersion。READBACK_FAILED 需核对文件与编辑器，不得盲目重试。
+
+## 同目录文稿文件
+
+以下工具统一加 inkchapter_ 前缀。documentCreate 和 documentSaveAs 是连续修改下独立勾选的权限。plan_document_file 需要 docId、version、method（create 或 save-as）、name、target=document-directory 和 conflict=reject。每连接仅一个 30 秒预案，不缓存正文；任一输入保护信号均拒绝。create_document 和 save_document_as 在同一连接使用相同文档引用、planId 和当前 ownerEpoch。预案仅匹配相应方法。每次交接收回废弃待执行预案。
+
+[预案与回执](../../src/agent-bridge/document-files.ts)限定本地普通文件、非隐藏目录、单链接、8 MiB 内及统一换行的 UTF-8 稿件；副本沿用原稿 BOM 和换行，空稿无 BOM。执行前核对源和目录身份、版本、编辑权与授权，在[共享创建入口](../../src/infrastructure/markdown-file.ts)独占创建并同步，核对文件身份及全部字节。只证明文件生成，不声明已打开或原稿已保存。get_document_file_status 按 planId 读取本连接最多 64 个结果，达到上限拒绝新计划。FILE_VERIFIED 返回 bytes、sha256；OUTCOME_UNKNOWN 两者为空，不补写、不删除、不自动重试。与原位保存回执互不替代。
 
 ## 本稿连续操作与编辑权
 
