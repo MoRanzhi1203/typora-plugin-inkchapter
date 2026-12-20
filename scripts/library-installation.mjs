@@ -6,7 +6,7 @@ import { ensure, fingerprint, workspace } from './development-workspace.mjs'
 import { applyReviewedBuild, manage, requireOffline, rollbackReviewed } from './module-manager.mjs'
 
 async function prepare(w,grant,instance,destination) {
-  const access = await accessInstallation(grant,instance)
+  const access = await accessInstallation(grant,instance,w,destination)
   ensure(access.head === w.head && !w.dirty,'STALE_PLAN')
   return reviewLibraryChange(access,destination,async () => {
     const {dir,record} = await checkedOutput(w,destination)

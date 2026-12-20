@@ -14,7 +14,7 @@ try {
   let result
   if (request.action === 'revoke') result = await revokeAuthority(request.grant)
   else if (request.action === 'review') result = await reviewAuthority(await workspace(),request)
-  else if (request.action === 'authorize' && Object.keys(request).sort().join() === 'action,allowRollback,config,instance,jobs') {
+  else if (request.action === 'authorize' && ['action,allowRollback,config,instance,jobs','action,allowRollback,config,future,instance,jobs'].includes(Object.keys(request).sort().join())) {
     result = await issueAuthority(await workspace(),request)
   }
   else throw Error('INVALID_REQUEST')

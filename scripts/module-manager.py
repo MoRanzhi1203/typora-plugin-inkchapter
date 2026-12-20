@@ -150,13 +150,17 @@ class Manager:
         rollback = messagebox.askyesno('回退范围', '允许在已核实的上一版、当前版及本次批准的组合之间回退吗？', default='no', parent=self.root)
         if not jobs.strip() and not rollback:
             return
-        data = dict(config=self.state['config'], instance=instance.strip(), jobs=jobs.strip().replace('，', ',').split(',') if jobs.strip() else [], allowRollback=rollback)
+        future = False
+        if Path(self.state['config']).parent.name.startswith('qa-'):
+            future = messagebox.askyesno('隔离开发', '允许此工作区同一分支的后续已核验构建用于这个隔离库，直至撤销吗？', default='no', parent=self.root)
+        data = dict(config=self.state['config'], instance=instance.strip(), future=future, jobs=jobs.strip().replace('，', ',').split(',') if jobs.strip() else [], allowRollback=rollback)
         data['jobs'] = [job.strip() for job in data['jobs']]
         self.call(dict(data, action='authorize'), self.delegated, desktop=True)
 
     def delegated(self, result):
         self.grant_id = result['grant']
-        self.message.configure(text='已授权 15 分钟。请记录以下标识，撤销时也需要它。')
+        duration = '至主动撤销' if result['expires'] == 8640000000000000 else '15 分钟'
+        self.message.configure(text='已授权' + duration + '。请记录以下标识，撤销时也需要它。')
         simpledialog.askstring('授权标识', '复制此授权标识供获准的本机终端使用。关闭此框不撤销授权。', initialvalue=self.grant_id, parent=self.root)
 
     def revoke(self):
@@ -327,7 +331,13 @@ def confirm_installation(window, result):
         lines.extend(['允许切换到：' + names(item['modules']), '摘要：' + item['digest']])
     if result['allowRollback']:
         lines.append('允许回退；既有恢复点：' + (result['rollback'] or '无'))
-    lines.extend(['授权 15 分钟。允许反复整包安装、替换和移除未选模块。',
+    if result.get('source'):
+        lines.extend(['隔离库：' + result['source']['profile'], '受信工作区：' + str(Path(__file__).resolve().parent.parent),
+                      '分支：' + result['source']['branch'], '来源指纹：' + result['source']['origin'],
+                      '直至主动撤销：允许该分支以当前提交为祖先、工具版本与依赖锁一致的后续已检查候选。'])
+    else:
+        lines.append('授权 15 分钟。')
+    lines.extend(['允许反复整包安装、替换和移除未选模块。',
                   '同一 Windows 账户可共用实例。仅信任已核对的代码与来源。确认允许？'])
     window.title('墨章 · 核对本库的离线授权')
     window.geometry('820x540')
@@ -351,7 +361,7 @@ def confirm_installation(window, result):
     cancel.pack(side='left')
     cancel.focus_set()
     window.bind('<Escape>', lambda _: window.destroy())
-    ttk.Button(pane, text='允许本库离线切换 15 分钟', command=approve).pack(side='right')
+    ttk.Button(pane, text='允许隔离库持续切换' if result.get('source') else '允许本库离线切换 15 分钟', command=approve).pack(side='right')
 
 
 if __name__ == '__main__':

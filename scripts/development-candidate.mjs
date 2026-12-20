@@ -112,7 +112,7 @@ export async function newProfile(w) {
     Array.from({ length: 24 },(_,i) => 'const line' + i + ' = ' + i).join('\n') + '\n~~~\n',{ flag: 'wx' })
   return { profile, dir, config }
 }
-async function profilePath(profile) {
+export async function profilePath(profile) {
   ensure(/^qa-[a-f0-9-]{36}$/.test(profile))
   const dir = await directory(await storage('profiles'),profile)
   same(await load(dir,'profile.json'),{ profile, schema: 1, workspace: fingerprint(root) })
@@ -136,6 +136,13 @@ export async function profileStatus(_,profile) {
   const { revision, installed, requested, previous, enabled, rollbackAvailable, verified } = result
   return { profile, revision, installed, requested, digest: previous ?? null, enabled, verified, rollbackAvailable,
     startup:result.startup,protectedRollback:result.protectedRollback,migrationBackup:result.migrationBackup }
+}
+// Historical verification is only for the installed/rollback digest; a new deployment
+// still requires checkedOutput against the current clean workspace and extension set.
+export async function checkedHistory(jobId) {
+  const {dir,record}=await output(jobId)
+  same(await load(dir,'checks.json'),receipt(jobId))
+  return record
 }
 export async function checkedOutput(w,jobId) {
   const { dir,record } = await current(w,jobId)

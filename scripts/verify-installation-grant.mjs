@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { mkdir,rename } from 'node:fs/promises'
 import path from 'node:path'
-import { installationLocation, installationScope } from './installation-grant.mjs'
+import { installationLocation, installationScope,reviewAuthority } from './installation-grant.mjs'
 
 // Synthetic policy fixtures only: never provision an account or approve a desktop request.
 export async function verifyInstallationScope(config) {
@@ -14,6 +14,11 @@ export async function verifyInstallationScope(config) {
   const record = { purpose:'inkchapter-installation/1',config,binding:installationLocation(config),issued:now,expires:now+900000,
     allowRollback:true,previous,rollback,instance,key,grant,builds:[{jobId,digest}] }
   const scope = (source=record,client=instance,proof=key) => installationScope(source,grant,client,proof,()=>active,()=>now)
+  // Only profiles made by the local developer tool can be opted into future builds.
+  await assert.rejects(reviewAuthority({dirty:false},{config,instance,jobs:[jobId],allowRollback:true,future:true}))
+  assert.throws(()=>scope({...record,expires:8640000000000000}),/PERMISSION_DENIED/)
+  assert.throws(()=>scope({...record,source:{profile:'qa-other'}}),/PERMISSION_DENIED/)
+  assert.throws(()=>scope({...record,purpose:'inkchapter-qa-installation/1',expires:8640000000000000}),/PERMISSION_DENIED/)
   const access = scope()
   access.allow(previous,jobId,digest)
   access.allow(digest,'rollback',previous)

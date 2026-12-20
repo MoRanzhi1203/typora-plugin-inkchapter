@@ -4,16 +4,19 @@ import { randomBytes } from 'node:crypto'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { ClientTrust } from '../src/agent-bridge/client-trust.ts'
-import { identity } from '../src/agent-bridge/local-target.ts'
+import { writeFileSync } from 'node:fs'
+import { identity,readVerified } from '../src/agent-bridge/local-target.ts'
 import { instanceDigest, verifyInstance } from '../src/agent-bridge/instance-proof.ts'
 import { connectorVersion, idPattern } from '../src/agent-bridge/protocol.ts'
 import { installationProtection } from '../src/infrastructure/windows-user-protection.ts'
 import { directory, ensure, fingerprint, root } from './development-workspace.mjs'
-import { checkedOutput } from './development-candidate.mjs'
+import { checkedHistory,checkedOutput,profilePath } from './development-candidate.mjs'
 import { manage } from './module-manager.mjs'
 
 const random = () => randomBytes(16).toString('hex')
 const valid = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)
+const continuousPurpose='inkchapter-qa-installation/1'
+const untilRevoked=8640000000000000
 const lifetime = 15 * 60000
 const purpose = 'inkchapter-installation/1'
 const deny = ok => ensure(ok,'PERMISSION_DENIED')
@@ -41,7 +44,18 @@ export function installationLocation(config) {
 
 // Only the independent local manager invokes these three operations. No remote
 // command accepts a target path, creates a grant, or expands an existing grant.
-export async function reviewAuthority(w,{config,instance,jobs,allowRollback}) {
+function origin(w) {
+  deny(w.branch && !['main','master'].includes(w.branch))
+  return fingerprint([root,w.branch,w.locks,w.versions,w.plugin.id])
+}
+async function verifiedProfile(config) {
+  const profile=path.basename(path.dirname(config))
+  deny(config===await profilePath(profile))
+  return profile
+}
+export async function reviewAuthority(w,{config,instance,jobs,allowRollback,future=false}) {
+  deny(typeof future==='boolean')
+  const source=future?{profile:await verifiedProfile(config),branch:w.branch,origin:origin(w)}:undefined
   ensure(Array.isArray(jobs) && jobs.length <= 8 && (jobs.length || allowRollback) && jobs.every(valid) &&
     new Set(jobs).size === jobs.length && typeof allowRollback === 'boolean')
   ensure(!w.dirty,'CLEAN_DEVELOPMENT_BRANCH_REQUIRED')
@@ -56,7 +70,7 @@ export async function reviewAuthority(w,{config,instance,jobs,allowRollback}) {
     (await manage({action:'reviewRollback',config,revision:state.revision})).digest : null
   ensure(builds.length || rollback,'NO_RECOVERY_POINT')
   const key = await prove(instance,binding)
-  const review = { purpose,binding,instance,key,head:w.head,previous:state.previous ?? null,
+  const review = { purpose:future?continuousPurpose:purpose,...(source && {source}),binding,instance,key,head:w.head,previous:state.previous ?? null,
     revision:state.revision,installed:state.installed,allowRollback,rollback,builds }
   return { ...review,reviewId:fingerprint(review) }
 }
@@ -70,7 +84,7 @@ export async function issueAuthority(w,request) {
   deny(answer.trim() === review.reviewId)
   const { workspace } = await import('./development-workspace.mjs')
   deny((await reviewAuthority(await workspace(),request)).reviewId === review.reviewId)
-  const grant = randomBytes(32).toString('hex'),issued = Date.now(),expires = issued + lifetime
+  const grant = randomBytes(32).toString('hex'),issued = Date.now(),expires = review.source ? untilRevoked : issued + lifetime
   const {config} = request
   const record = { ...review,grant,issued,expires,config }
   const vault = await store(true)
@@ -95,9 +109,11 @@ export async function revokeAuthority(grant) {
 }
 
 export function installationScope(record,grant,instance,key,active,now=Date.now) {
-  deny(record?.purpose === purpose && valid(grant) && record.grant === grant && record.instance === instance &&
+  const future=record?.purpose===continuousPurpose
+  deny((future ? record.expires===untilRevoked && valid(record.source?.origin) && typeof record.source.profile==='string' &&
+      /^qa-[a-f0-9-]{36}$/.test(record.source.profile) : record?.purpose===purpose && !record.source && record.expires-record.issued===lifetime) && valid(grant) && record.grant === grant && record.instance === instance &&
     valid(key) && key === record.key && idPattern.test(instance) && Number.isSafeInteger(record.issued) &&
-    Number.isSafeInteger(record.expires) && record.expires - record.issued === lifetime &&
+    Number.isSafeInteger(record.expires) &&
     typeof record.allowRollback === 'boolean' && (record.previous === null || valid(record.previous)) &&
     (record.rollback === null || record.allowRollback && valid(record.rollback)) &&
     Array.isArray(record.builds) && record.builds.length <= 8 && record.builds.every(b => valid(b?.jobId) && valid(b.digest)) &&
@@ -121,7 +137,51 @@ export function installationScope(record,grant,instance,key,active,now=Date.now)
   check()
   return { grant,instance,config:record.config,expires:record.expires,head:record.head,check,select,allow }
 }
-export async function accessInstallation(grant,instance) {
+// Resolve future builds only on the use side, never from caller-supplied hashes or paths.
+async function bindContinuous(record,w,destination) {
+  deny(!w.dirty && record.source.profile===await verifiedProfile(record.config) && record.source.origin===origin(w))
+  const descendant=head=>{
+    deny(/^[0-9a-f]{40}$/.test(head) && /^[0-9a-f]{40}$/.test(record.head))
+    const check={cwd:root,windowsHide:true,stdio:'ignore',timeout:10000}
+    execFileSync('git',['merge-base','--is-ancestor',record.head,head],check)
+    // Changes to the trust authority or verification toolchain need a fresh independent review.
+    execFileSync('git',['diff','--quiet',record.head,head,'--','scripts','tools/inkchapter-broker','tools/inkchapter-mcp',
+      'package.json','build.js','src/infrastructure/windows-user-protection.ts','src/agent-bridge/client-trust.ts',
+      'src/agent-bridge/instance-proof.ts','src/agent-bridge/task-grant.ts','src/agent-bridge/authority.ts','src/agent-bridge/session.ts'],check)
+  }
+  descendant(w.head)
+  const state=await manage({action:'open',config:record.config})
+  deny(!state.recovery && (!state.previous || state.verified))
+  const known=new Set([record.previous,record.rollback,...record.builds.map(item=>item.digest)])
+  const rollback=record.allowRollback && state.rollbackAvailable ?
+    (await manage({action:'reviewRollback',config:record.config,revision:state.revision})).digest : null
+  for (const digest of [state.previous,rollback]) if (digest && !known.has(digest)) {
+    // The local receipt is a lookup hint. Verify the referenced build, source, tests and bytes again.
+    const file=path.join(path.dirname(record.config),'checked-'+digest+'.json')
+    deny(valid(digest))
+    const {jobId}=JSON.parse(readVerified(file,256,path.dirname(record.config)).toString('utf8'))
+    const historical=await checkedHistory(jobId)
+    deny(historical.digest===digest && origin(historical.source)===record.source.origin)
+    descendant(historical.source.head)
+  }
+  const builds=[]
+  if (destination!=='rollback') {
+    const {record:build}=await checkedOutput(w,destination)
+    deny(build.source.head===w.head && origin(build.source)===record.source.origin)
+    builds.push({jobId:destination,digest:build.digest})
+    const file=path.join(path.dirname(record.config),'checked-'+build.digest+'.json')
+    try {writeFileSync(file,JSON.stringify({jobId:destination}),{flag:'wx',mode:0o600})}
+    catch (error) {
+      if (error.code!=='EEXIST') throw error
+      const saved=JSON.parse(readVerified(file,256,path.dirname(record.config)).toString('utf8'))
+      const prior=await checkedHistory(saved.jobId)
+      deny(prior.digest===build.digest && origin(prior.source)===record.source.origin)
+      descendant(prior.source.head)
+    }
+  }
+  return {...record,head:w.head,previous:state.previous ?? null,rollback,builds}
+}
+export async function accessInstallation(grant,instance,w,destination) {
   ensure(valid(grant) && idPattern.test(instance))
   const vault = await store().catch(() => undefined)
   const saved = await vault?.read(grant).catch(() => undefined)
@@ -129,5 +189,10 @@ export async function accessInstallation(grant,instance) {
   const record = JSON.parse(saved.payload)
   deny(record.instance === instance)
   const key = await prove(instance,grant)
-  return installationScope(record,grant,instance,key,()=>vault.active(saved.receipt))
+  const active=()=>vault.active(saved.receipt)
+  const scope=installationScope(record,grant,instance,key,active)
+  if (record.purpose!==continuousPurpose) return scope
+  const bound=await bindContinuous(record,w,destination)
+  scope.check()
+  return installationScope(bound,grant,instance,key,active)
 }
