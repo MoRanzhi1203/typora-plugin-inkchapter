@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.80.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.81.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -243,6 +243,8 @@ apply_modules 在交接期间复查输入法、独占权、源与磁盘一致性
 [切稿核验](../../src/agent-bridge/open-document.ts)调用当前渲染器原生入口后，旧连接只保留本次请求的返回通道。检查同一渲染器中代次前进、编辑器与活动稿绑定、目标正文及两份磁盘文件。核实后返回 OPEN_VERIFIED；超时或歧义为 OUTCOME_UNKNOWN。无论结果，原连接关闭，不继承授权。未保存稿件仅在 Windows 宿主支持直接加载、同次交接具有 documentSaveAs 和 documentOpen 时，可先另存再切换。使用 unsaved=verified-copy，另传 copyPlanId（FILE_VERIFIED 的另存 planId）。只接受 60 秒内同版本、同基线、同文件身份且与缓冲区同文的最近一次成功另存；不可使用新建回执。新文件预案、交接收回和断线均使凭证失效。核验后由原生加载入口重绑，不触发原稿的自动保存；仍要求代次前进、两盘及正文回读。普通 reject 不得提供 copyPlanId。
 
 ## 文件树复制等效操作
+
+tabs.close 需要 closeTabs 独立授权。预案仅驻留本连接，记录原生工作区、真实标签、文件物理身份和模块代次。仅承认一个可写的核心 Markdown 编辑器和被动视图；逐次复核原生输入状态、恢复保护、磁盘、授权与交接。优先移除非活动标签，当前编辑器最后关闭。独立菜单和联通模式共享标签筛选和移除回读；后者仅调用工作区 removeTab，禁止模拟点击。连接在执行结束后失效。宿主欢迎页可能残留旧路径；审计范围与正文读取还须核实当前叶节点是仍挂载的活动 Markdown 编辑器。
 
 file.reveal 独立授权 fileReveal，仅当前稿件，要求宿主输入状态清晰及有效交接。同步校验会话、版本、模块世代、本地物理文件与编辑事务后调用原生定位；异步阶段只回读，不重新夺取焦点。文件树以唯一活动节点、完整路径和实际可见命中为准。Windows 通过固定只读脚本检查 Explorer 单选项，路径用环境变量传递，不接受脚本参数，不传出目录内容。超过时限、文件替换或服务失效返回 OUTCOME_UNKNOWN。
 

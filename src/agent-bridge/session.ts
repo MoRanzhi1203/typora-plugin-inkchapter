@@ -25,6 +25,7 @@ import type { DirectoryChoices } from './image-directories'
 import { ResourceTasks,type ResourceControl } from './tasks'
 import { identify } from './agents'
 import { OpenDocument,verifyOpen } from './open-document'
+import { planDocumentTabs } from './document-tabs'
 import { DocumentFiles,documentFolder } from './document-files'
 import { identity } from './local-target'
 import { Outbox } from './outbox'
@@ -48,6 +49,7 @@ type Saved = SaveReceipt & { clientId: string; docId: string; version: string }
 type LayoutControl<K extends 'typography'|'exportLayout'|'paragraph'> = NonNullable<ReturnType<NonNullable<SourcePort[K]>>>
 type LayoutPair<K extends 'typography'|'exportLayout'|'paragraph'> = { control:LayoutControl<K>; preferences:ReturnType<LayoutControl<K>['preferences']>; busy:boolean }
 interface Peer {
+  tabs?:ReturnType<typeof planDocumentTabs>
   open?: OpenDocument
   files?: DocumentFiles
   outbox?: Outbox
@@ -535,6 +537,10 @@ export class Sessions {
         const canSave = choice === 'save', continuous = canSave || choice === 'operate', propose = continuous || choice === 'propose'
         if (continuous && (!this.source.lockEditor || !this.source.inputClear)) throw new Refusal('CAPABILITY_UNAVAILABLE')
         if (permissions.includes('receivePeer') && !permissions.includes('dispatch')) throw new Refusal('PERMISSION_DENIED')
+        const tabs = permissions.includes('closeTabs')
+        if (tabs && !continuous) throw new Refusal('PERMISSION_DENIED')
+        if (tabs && (!this.source.writer?.clean || !this.source.services?.navigationFiles?.()?.tabs || !this.source.services.protectedDocument))
+          throw new Refusal('CAPABILITY_UNAVAILABLE')
         const reveal = permissions.includes('fileReveal')
         if (reveal && !continuous) throw new Refusal('PERMISSION_DENIED')
         if (reveal && !this.source.services?.navigationFiles?.()?.reveal) throw new Refusal('CAPABILITY_UNAVAILABLE')
@@ -709,6 +715,7 @@ export class Sessions {
         }
         if (continuous) p.authority = new LocalGrant(this.subject(p),manage || managingProfiles || uploader || policy || libraryIndex || configWrite || editFlows || hostEffects || typeWrite || printWrite ? 'manage' : 'operate','preAuthorized',
           ['document.read','document.inspect','document.write',...(canSave ? ['document.save' as const] : []),
+            ...(tabs ? ['tabs.close'] as const : []),
             ...(reveal ? ['file.reveal'] as const : []),
             ...(p.open ? ['document.open'] as const : []),
             ...(create ? ['document.create'] as const : []), ...(saveAs ? ['document.save-as'] as const : []),
@@ -843,6 +850,54 @@ export class Sessions {
     })
   }
   private opening?: Peer
+  private closeTabs(id:string,p:Peer,tool:Tool,requestId:string,args:Args,start:number) {
+    const {grant,authority} = p, writer = this.source.writer
+    const check = () => {
+      if (!grant || !authority || p.authority!==authority || this.peers.get(id)!==p || p.inbox?.receipt ||
+          !authority.permits(this.subject(p),'tabs.close',this.now()) || p.expires<=this.now()) throw new Refusal('PERMISSION_DENIED')
+      if (this.saving || p.hostBusy || p.operations?.reviewing || p.reserving || p.workflows?.busy || p.tasks?.busy || p.outbox?.busy ||
+          p.imageCheck || p.saveUnknown || p.print?.busy || p.typography?.busy || p.indent?.busy ||
+          [...this.peers.values()].some(other=>other!==p && (other.grant || other.pending))) throw new Refusal('TASK_BUSY')
+      const lease = grant.snapshot(args), target = this.target(p)
+      if (target.generation!==args.generation) throw new Refusal('STALE_PLAN')
+      if (!writer?.clean?.(lease)) throw new Refusal('SOURCE_DISK_CONFLICT')
+      return {lease,target}
+    }
+    const {lease,target} = check()
+    const plan = p.tabs
+    p.tabs = undefined
+    if (tool==='inkchapter_plan_close_tabs') {
+      p.tabs = planDocumentTabs(this.source,lease,args.version!,target.generation,this.now())
+      this.record(p,tool,'OK',start)
+      return this.io.send(id,{ok:true,requestId,data:p.tabs.data})
+    }
+    if (!plan || plan.data.planId!==args.planId || plan.data.expiresAt<=this.now() || plan.version!==args.version ||
+        plan.generation!==target.generation) throw new Refusal('STALE_PLAN')
+    plan.check()
+    const gate = (file?:string) => {
+      const {target:live} = check()
+      this.editing.transact(args.ownerEpoch!,live,current=>{
+        if (file) plan.check(file)
+        if (!current() || plan.data.expiresAt<=this.now()) throw new Refusal('STALE_PLAN')
+      },()=>({target:this.target(p),expected:lease.markdown}))
+      if (this.editing.status(p.session).ownerEpoch!==args.ownerEpoch) throw new Refusal('EDIT_OWNERSHIP_REQUIRED')
+    }
+    gate()
+    this.opening = p
+    const finish = (data?:{status:string;closed:number},reason?:Code) => {
+      if (this.opening!==p || this.peers.get(id)!==p) return
+      this.opening = undefined
+      this.record(p,tool,reason ?? (data?.status==='TABS_CLOSED_VERIFIED' ? 'OK' : 'OUTCOME_UNKNOWN'),start)
+      try { this.io.send(id,reason ? failure(requestId,reason) : {ok:true,requestId,data:{...data,reconnect:true}}) }
+      finally { this.drop(id) }
+    }
+    void plan.close(async file=>{
+      let clear = false
+      try { clear = await this.source.inputClear?.()===true } catch { /* unknown is unsafe */ }
+      if (!clear) throw new Refusal('IME_ACTIVE')
+      return ()=>gate(file)
+    }).then(result=>finish(result),error=>finish(undefined,error instanceof Refusal ? error.code : 'STALE_PLAN'))
+  }
   private revealFile(id:string,p:Peer,tool:Tool,requestId:string,args:Args,start:number) {
     const { grant,authority } = p, api = this.source.services?.navigationFiles?.()
     const allowed = () => this.peers.get(id)===p && p.authority===authority && p.expires>this.now() && !p.inbox?.receipt &&
@@ -1213,6 +1268,7 @@ export class Sessions {
       if (tool.includes('_workflow') && (!p.workflows || p.inbox?.receipt)) throw new Refusal('PERMISSION_DENIED')
       if (tool === 'inkchapter_invoke_action' && value.args.capabilityId === 'image.validate')
         return this.checkImage(id,p,requestId,value.args,start)
+      if (tool.endsWith('_close_tabs')) return this.closeTabs(id,p,tool,requestId,value.args,start)
       if (tool==='inkchapter_reveal_file') return this.revealFile(id,p,tool,requestId,value.args,start)
       if (tool.endsWith('_open_document')) return this.openDocument(id,p,tool,requestId,value.args,start)
       if (tool.endsWith('_paragraph_indent') || tool.includes('_typography') || tool.endsWith('_export_layout')) return this.layoutSettings(id,p,tool,requestId,value.args,start)

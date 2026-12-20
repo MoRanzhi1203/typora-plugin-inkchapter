@@ -11,7 +11,7 @@ import { DocumentRecoveryView } from '../document-utilities/document-recovery-vi
 import { DocumentRecoveryStore } from '../infrastructure/document-recovery-store'
 import { SourceDiskGuard } from '../infrastructure/source-disk-guard'
 import { TaskStatus } from '../document-utilities/task-status'
-import { resolveDocumentBinding, type DocumentBinding } from '../infrastructure/document-binding'
+import { activeMarkdownEditor,resolveDocumentBinding, type DocumentBinding } from '../infrastructure/document-binding'
 import { pickFolderNative } from '../infrastructure/folder-picker'
 import { readEditorBoundFilePath, resolveActiveDocumentPath } from '../infrastructure/typora-document-path'
 import { guardNativeSave } from './native-save-guard'
@@ -350,6 +350,10 @@ export class SourceSession {
     this.host.headings?.()?.reconcileOwnership()
     this.host.reconcile?.()
     this.host.diagnostics?.('AGENT_BUFFER_VERIFIED')
+  }
+  /** core.empty can retain the last file path and hidden editor long after its tab was removed. */
+  activeEditor(key:string) {
+    return activeMarkdownEditor(this.app.workspace.activeLeaf,key)
   }
   binding(): DocumentBinding {
     // Typora changes both paths before it replaces its transient editor buffer.

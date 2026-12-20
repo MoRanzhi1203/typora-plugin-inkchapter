@@ -128,6 +128,7 @@ class AgentPage extends SettingTab {
       (peer.permissions?.includes('imageShare') ? ' · 可在稿件目录新建单文件分享稿' : '') +
       (peer.permissions?.includes('imagePlace') ? ' · 可从来源目录插入或替换图片' : '') +
       (peer.permissions?.includes('imageConvert') ? ' · 可连续转换本稿图片' : '') +
+      (peer.permissions?.includes('closeTabs') ? ' · 可关闭所有已保存的标签' : '') +
       (peer.permissions?.includes('fileReveal') ? ' · 可在文件树或资源管理器定位当前稿件' : '') +
       (peer.permissions?.includes('documentOpen') ? ' · 可打开同目录稿件，切换后断开' : '') +
       (peer.permissions?.includes('documentCreate') ? ' · 可在同目录新建空稿' : '') +
@@ -390,6 +391,7 @@ class AgentPage extends SettingTab {
         if (key === 'imageShare' && !this.port.services?.inlineShare?.()) continue
         if (key === 'imagePlace' && !this.port.services?.placement?.()) continue
         if (key === 'imageConvert' && !this.port.services?.actions().includes('embed')) continue
+        if (key === 'closeTabs' && !this.port.services?.navigationFiles?.()?.tabs) continue
         if (key === 'fileReveal' && !this.port.services?.navigationFiles?.()) continue
         if (key === 'documentOpen' && !this.port.writer?.opener?.()) continue
         if (key === 'documentHistory' && !this.port.writer?.history) continue
@@ -492,7 +494,7 @@ class AgentPage extends SettingTab {
         const inbox = button(actions, '仅接收任务', () => sessions.decide(pending.id, 'inbox'))
         inbox.title = '只接收本次预览范围，不叠加勾选项'
       }
-      const basic = () => [...selected].filter(key => key!=='markdownCopy' && !key.startsWith('profile') && key!=='uploaderSwitch' && !key.startsWith('project') && !key.startsWith('image') && key !== 'repositoryShare' && key !== 'repositoryCreate' && key !== 'repositoryUpdate' && key !== 'libraryIndex' && key !== 'fileReveal' && key !== 'documentOpen' && key !== 'documentCreate' && key !== 'documentSaveAs' && key !== 'lockControl' && key !== 'printWrite' && key !== 'printManage' && key !== 'typographyWrite' && key !== 'typographyManage' && key !== 'hostCheck' && key !== 'hostWrite' && key !== 'recoveryResolve' && key !== 'recoveryExport' && key !== 'recoveryDelete' && key !== 'documentHistory' && key !== 'workflowImages' && key !== 'workflowExport' && key !== 'moduleManage' && key !== 'viewControl' && key !== 'configWrite' && key !== 'formatDelete' && key !== 'workflowManage')
+      const basic = () => [...selected].filter(key => key!=='markdownCopy' && !key.startsWith('profile') && key!=='uploaderSwitch' && !key.startsWith('project') && !key.startsWith('image') && key !== 'repositoryShare' && key !== 'repositoryCreate' && key !== 'repositoryUpdate' && key !== 'libraryIndex' && key !== 'closeTabs' && key !== 'fileReveal' && key !== 'documentOpen' && key !== 'documentCreate' && key !== 'documentSaveAs' && key !== 'lockControl' && key !== 'printWrite' && key !== 'printManage' && key !== 'typographyWrite' && key !== 'typographyManage' && key !== 'hostCheck' && key !== 'hostWrite' && key !== 'recoveryResolve' && key !== 'recoveryExport' && key !== 'recoveryDelete' && key !== 'documentHistory' && key !== 'workflowImages' && key !== 'workflowExport' && key !== 'moduleManage' && key !== 'viewControl' && key !== 'configWrite' && key !== 'formatDelete' && key !== 'workflowManage')
       button(actions, '读取正文', () => sessions.decide(pending.id, 'read', basic(),{ sourceRoot:directories.sourceRoot },[...selection.values()]))
       button(actions, '正文及检查', () => sessions.decide(pending.id, 'inspect', basic(),{ sourceRoot:directories.sourceRoot },[...selection.values()]))
       button(actions, '允许提案', () => sessions.decide(pending.id, 'propose', basic(),{ sourceRoot:directories.sourceRoot },[...selection.values()]))
@@ -589,7 +591,7 @@ export function addAgentPage(home: InkChapterSettingsHome, source: SourceSession
     let active: { key:string; generation:number; scope:object } | undefined
     const auditScope = () => {
       const binding = source.binding(), key = binding.editorPath
-      if (source.disposed || binding.mismatch || !key || binding.activePath !== key || source.disk.bound !== key) return
+      if (source.disposed || binding.mismatch || !key || binding.activePath !== key || source.disk.bound !== key || !source.activeEditor(key)) return
       if (active?.key !== key || active.generation !== source.generation) active = { key,generation:source.generation,scope:{} }
       return active.scope
     }
@@ -601,7 +603,7 @@ export function addAgentPage(home: InkChapterSettingsHome, source: SourceSession
       feedback: (message, warning) => warning ? source.tasks.warning(message) : source.tasks.info(message),
       read() {
         const b = source.binding()
-        if (!b.activePath || b.activePath !== b.editorPath || b.mismatch) throw Error('DOCUMENT_UNBOUND')
+        if (!b.activePath || b.activePath !== b.editorPath || b.mismatch || !source.activeEditor(b.activePath)) throw Error('DOCUMENT_UNBOUND')
         const lease = source.lease()
         if (lease.key !== b.activePath || !lease.root?.isConnected || typeof lease.markdown !== 'string') throw Error('DOCUMENT_UNBOUND')
         return lease

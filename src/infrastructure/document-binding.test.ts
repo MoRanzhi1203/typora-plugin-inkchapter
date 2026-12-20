@@ -1,7 +1,21 @@
 import { describe, expect, it } from 'vitest'
-import { resolveDocumentBinding } from './document-binding'
+import { activeMarkdownEditor,resolveDocumentBinding } from './document-binding'
 
 describe('resolveDocumentBinding', () => {
+  it('rejects a retained path after the editor became passive, detached or was replaced by the welcome page',()=>{
+    const leaf={viewType:'core.markdown',state:{path:'C:\\Notes\\A.md'},containerEl:{isConnected:true},parent:{children:[] as unknown[]},view:{isEditor:()=>true}}
+    leaf.parent.children.push(leaf)
+    const active=()=>activeMarkdownEditor(leaf,'c:/notes/a.md')
+    expect(active()).toBe(true)
+    leaf.viewType='core.empty'
+    expect(active()).toBe(false)
+    leaf.viewType='core.markdown'
+    leaf.view.isEditor=()=>false
+    expect(active()).toBe(false)
+    leaf.view.isEditor=()=>true
+    leaf.parent.children=[]
+    expect(active()).toBe(false)
+  })
   it('treats separator and case differences as the same document', () => {
     const binding = resolveDocumentBinding({
       readEditorPath: () => 'C:\\Notes\\A.md',
