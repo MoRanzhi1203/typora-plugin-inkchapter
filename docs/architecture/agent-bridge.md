@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.39.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.40.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -298,6 +298,9 @@ apply_modules 在交接期间复查输入法、独占权、源与磁盘一致性
 
 |工具|参数|授权及返回|
 |---|---|---|
+|restore_recovery / keep_recovery|引用、recoveryVersion，可选 recoveryId；恢复另需 role|recoveryResolve，含 recoveryRead。省略记录时仅允许恢复当前 disk 或保留编辑版本。选中记录须完整、属于当前路径。只计划，不写备份。|
+|merge_recovery|引用、recoveryVersion、offset、chunk、totalLength；可选 recoveryId，续片带 proposalId|同权限，UTF-16 连续分片，120 秒内收齐，单片最多 2800 单元及 3000 JSON 字节，全文不超过 524288 单元。RECEIVING 不可执行。|
+|apply_recovery|引用、recoveryVersion、planId、candidateHash、ownerEpoch|仅 60 秒内 PLANNED 且交接有效。调用同一个 DocumentProtection 和源码事务，最终回读 BUFFER_VERIFIED，resolution 为 resolved、remaining 或 pending-save；不自动保存。仅同一授权和交接内另获保存权，才可对 pending-save 的原版本再次核实磁盘并调用 save_document。|
 |export_recovery|引用、recoveryVersion、role、target=document-directory，可选 recoveryId、planId|独立 recoveryExport，含 recoveryRead。role 取单一版本名或 both（local 和 disk），同目录独占新建、逐字节回读。仅 FILE_VERIFIED 表示全部成功。|
 |delete_recovery|引用、recoveryVersion、recoveryId，可选 planId|独立 recoveryDelete，含 recoveryRead。仅删除本稿已解决且完整的单条记录，核验清单、标记、内容和目录成员，删除后重查。仅 REMOVED 表示删除已验证。|
 |list_recovery|引用，可选 offset、recoveryVersion|recoveryRead。只读当前规范路径，版本绑定实际文件、磁盘内容、保护代次、基线和清单。每页 30 项，最多 4096 条；续页带版本。只返回连接内 recoveryId、角色、大小和状态，不补全 intent。|
@@ -317,7 +320,7 @@ apply_modules 在交接期间复查输入法、独占权、源与磁盘一致性
 
 ## 导出、图片与分享权限矩阵
 
-下表沿用同一前缀。除正文权限外，含 dispatch 在内的附加权限均默认关闭。操作参数“意图”指文档引用加本连接唯一的 32 位小写十六进制 clientId。客户端发现 52 项工具；实际可用范围看配对后的 get_capabilities。组合包按需装配 word、pdf、png、web-render、library 和 image-edit；GitHub 需完整包、已初始化的图床配置和可用的本机认证服务。
+下表沿用同一前缀。除正文权限外，含 dispatch 在内的附加权限均默认关闭。操作参数“意图”指文档引用加本连接唯一的 32 位小写十六进制 clientId。客户端发现 56 项工具；实际可用范围看配对后的 get_capabilities。组合包按需装配 word、pdf、png、web-render、library 和 image-edit；GitHub 需完整包、已初始化的图床配置和可用的本机认证服务。
 
 |工具|参数|附加权限及返回|
 |---|---|---|

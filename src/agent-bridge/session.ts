@@ -1,5 +1,6 @@
 import { capabilities, display, DocumentGrant, opaque, Refusal, sameDocument } from './document'
 import type { SourcePort } from './document'
+import { resolutionTool } from './recovery-resolution'
 import { RecoveryReader } from './recovery'
 import { SessionRecords, type Audit } from './session-records'
 import { Workflows } from './workflows'
@@ -32,6 +33,7 @@ import type { SaveReceipt } from './save'
 type Saved = SaveReceipt & { clientId: string; docId: string; version: string }
 interface Peer {
   recovery?: RecoveryReader
+  pendingResolution?: { version:string; diskHash:string; candidateHash:string }
   records?: SessionRecords
   pingPending?: boolean
   imageCheck?: AbortController
@@ -54,6 +56,8 @@ export class Sessions {
     for (const [id, peer] of this.peers) if (peer.session === session) {
       peer.modulePlan = undefined
       peer.grant?.history?.clear()
+      peer.pendingResolution = undefined
+      peer.recovery?.release()
       peer.operations?.cancelPending()
       this.releaseClean(id,peer)
     }
@@ -101,7 +105,9 @@ export class Sessions {
       if (!reserved || !this.editing.pending(ticket) || !await source.inputClear() || !this.editing.pending(ticket) ||
           this.peers.get(id) !== peer || peer.operations?.reviewing || peer.tasks?.busy || peer.inbox?.receipt) return false
       const now = this.target(peer)
-      source.writer.baseline(now.lease)
+      if (peer.recovery?.pending(now.generation) && peer.authority?.permits(this.subject(peer),'recovery.resolve',this.now()) &&
+          source.writer.recoveryGate) source.writer.recoveryGate(now.lease)
+      else source.writer.baseline(now.lease)
       const accepted = this.editing.accept(ticket, now, () => source.lockEditor!(now.lease,() => this.reclaim()))
       this.record(peer,'handoff',accepted ? 'OK' : 'EDIT_OWNERSHIP_REQUIRED')
       return accepted
@@ -267,7 +273,10 @@ export class Sessions {
       const valid = () => current() && peer.authority?.generation === target.grant &&
         peer.authority.permits(this.subject(peer),'document.save',this.now()) && (this.source.actions?.generation ?? 0) === target.generation
       if (!valid()) throw new Refusal('PERMISSION_DENIED')
-      const pending = save(lease,valid)
+      const recovery = peer.pendingResolution?.version === args.version && peer.pendingResolution &&
+        peer.authority?.permits(this.subject(peer),'recovery.resolve',this.now()) ? peer.pendingResolution : undefined
+      const pending = save(lease,valid,recovery)
+      peer.pendingResolution = undefined
       this.saving = receipt
       peer.saves.set(clientId,receipt)
       const settle = (value: SaveReceipt) => {
@@ -283,6 +292,27 @@ export class Sessions {
       return receipt
     }, () => ({ target: this.target(peer), expected: lease.markdown }))
     return { ...result }
+  }
+  private resolveRecovery(id: string, peer: Peer, args: Args) {
+    const reader = peer.recovery, grant = peer.grant, gate = this.source.writer?.recoveryGate
+    if (!reader || !grant || !gate || !peer.authority?.permits(this.subject(peer),'recovery.resolve',this.now())) throw new Refusal('PERMISSION_DENIED')
+    const target = this.target(peer), lease = grant.snapshot(args)
+    if (peer.operations?.reviewing || peer.inbox?.receipt || peer.saveUnknown || this.saving) throw new Refusal('TASK_BUSY')
+    const receipt = this.editing.transact(args.ownerEpoch!,target,current => {
+      const authorized = () => current() && this.peers.get(id) === peer && peer.authority?.generation === target.grant &&
+        peer.authority.permits(this.subject(peer),'recovery.resolve',this.now()) && peer.authority.permits(this.subject(peer),'document.write',this.now()) &&
+        this.source.recovery?.() === reader.service && (this.source.actions?.generation ?? 0) === target.generation
+      gate(lease)
+      const result = reader.call(args,'inkchapter_apply_recovery',authorized,target.generation,authorized)
+      if (!('expected' in result) || !authorized()) throw new Refusal('READBACK_FAILED')
+      return result
+    },result => ({ target:this.target(peer),expected:result.expected }))
+    grant.history?.clear()
+    peer.operations?.cancelPending()
+    const { version } = grant.call('inkchapter_get_active_document',{}) as { version:string }
+    peer.pendingResolution = receipt.resolution === 'pending-save' ? { version,diskHash:receipt.diskHash,candidateHash:receipt.candidateHash } : undefined
+    const { expected: _text, ...data } = receipt
+    return { ...data,docId:grant.docId,version }
   }
   private traverse(id: string, peer: Peer, args: Args, direction: 'undo' | 'redo') {
     if (this.saving || peer.saveUnknown || peer.tasks?.busy || peer.operations?.reviewing) throw new Refusal('TASK_BUSY')
@@ -458,8 +488,10 @@ export class Sessions {
       else if (choice !== 'deny') {
         const canSave = choice === 'save', continuous = canSave || choice === 'operate', propose = continuous || choice === 'propose'
         if (continuous && (!this.source.lockEditor || !this.source.inputClear)) throw new Refusal('CAPABILITY_UNAVAILABLE')
-        if (!continuous && (permissions.includes('recoveryExport') || permissions.includes('recoveryDelete'))) throw new Refusal('PERMISSION_DENIED')
-        if ((permissions.includes('recoveryExport') || permissions.includes('recoveryDelete')) && !permissions.includes('recoveryRead')) {
+        const recoveryEffects = permissions.includes('recoveryExport') || permissions.includes('recoveryDelete') || permissions.includes('recoveryResolve')
+        if (!continuous && recoveryEffects) throw new Refusal('PERMISSION_DENIED')
+        if (permissions.includes('recoveryResolve') && !this.source.writer?.recoveryGate) throw new Refusal('CAPABILITY_UNAVAILABLE')
+        if (recoveryEffects && !permissions.includes('recoveryRead')) {
           permissions = [...permissions,'recoveryRead']
         }
         if (permissions.includes('recordsClear') && !permissions.includes('recordsRead')) permissions = [...permissions,'recordsRead']
@@ -494,6 +526,7 @@ export class Sessions {
         if (continuous) p.authority = new LocalGrant(this.subject(p),manage || configWrite || editFlows ? 'manage' : 'operate','preAuthorized',
           ['document.read','document.inspect','document.write',...(canSave ? ['document.save' as const] : []),
             ...(history ? ['document.history'] as const : []),
+            ...(permissions.includes('recoveryResolve') ? ['recovery.resolve'] as const : []),
             ...(permissions.includes('recoveryDelete') ? ['recovery.delete'] as const : []),
             ...(permissions.includes('recoveryExport') ? ['recovery.export'] as const : []),
             ...(images ? ['resource.read','resource.transfer'] as const : []), ...(exports ? ['export.create'] as const : []),
@@ -682,9 +715,10 @@ export class Sessions {
       if (recovery && value.args.planId && (this.saving || p.saveUnknown || [...this.peers.values()].some(row => row.tasks?.busy || row.reserving))) {
         throw new Refusal('TASK_BUSY')
       }
-      const recoveryScope = tool === 'inkchapter_export_recovery' ? 'recovery.export' : tool === 'inkchapter_delete_recovery' ? 'recovery.delete' : undefined
-      const data = recovery ? p.recovery!.call(value.args,tool,() => (!recoveryScope || !!p.authority?.permits(this.subject(p),recoveryScope,this.now())) && this.peers.get(id) === p && this.now() < p.expires &&
-        this.source.recovery?.() === p.recovery?.service && !p.inbox?.receipt)
+      const recoveryScope = resolutionTool(tool) ? 'recovery.resolve' : tool === 'inkchapter_export_recovery' ? 'recovery.export' : tool === 'inkchapter_delete_recovery' ? 'recovery.delete' : undefined
+      const data = tool === 'inkchapter_apply_recovery' ? this.resolveRecovery(id,p,value.args)
+        : recovery ? p.recovery!.call(value.args,tool,() => (!recoveryScope || !!p.authority?.permits(this.subject(p),recoveryScope,this.now())) && this.peers.get(id) === p && this.now() < p.expires &&
+        this.source.recovery?.() === p.recovery?.service && !p.inbox?.receipt,this.source.actions?.generation ?? 0)
         : tool.endsWith('_bridge_audit') || tool.endsWith('_assignment_results') ? this.records(p,tool,value.args)
         : tool === 'inkchapter_change_workflow' ? this.configure(p,value.args,true,'workflow')
         : tool.includes('_workflow') ? p.workflows!.call(tool,value.args)

@@ -185,9 +185,9 @@ export class SourceSession {
     const recovery = new DocumentRecoveryStore(path.join(os.homedir(), USER_STORAGE_LAYOUT, 'recovery-v1'))
     const service = this.protection = new DocumentProtection(this.disk,recovery,{
       read: () => this.lease(),
-      writable: () => !this.disposed && !this.composing && !this.isSourceWriteBlocked() &&
+      writable: owner => !this.disposed && !this.composing && !this.userLocked() && (owner ? this.delegated && owner() : !this.delegated) &&
         !document.body.classList.contains('typora-sourceview-on') && !this.binding().mismatch,
-      commit: (lease,next,validate) => this.commit(next,'recovery',lease,undefined,validate),
+      commit: (lease,next,validate,owner) => this.commit(next,'recovery',lease,undefined,validate,undefined,owner),
       invalidate: () => { this.revision++; this.cancelPending() },
       notify: () => this.recoveryView?.update(),
       refresh: () => {
@@ -323,13 +323,13 @@ export class SourceSession {
         // diagnostics/lock setup may fail; source mutations must wait until
         // the owner of the lock state is available.
         return !this.composing && !this.disposed && !this.userLocked() &&
-          (delegated ? action === 'agent' && this.delegated && delegated() : !this.delegated)
+          (delegated ? (action === 'agent' || action === 'recovery' && !!authorizeRecovery) && this.delegated && delegated() : !this.delegated)
       },
       allowIndentMigration: this.host.allowIndentMigration,
       allowTagRemoval: this.host.allowTagRemoval,
       write: markdown => {
         if (action !== 'recovery' && this.protection && !this.disk.allows(lease.key,lease.markdown)) throw Error('SOURCE_DISK_CONFLICT')
-        const bindOptions = action === 'agent' ? captureReloadOptions(File as unknown as { finalNewline?: boolean }, editor as unknown as TyporaUndoApi) : undefined
+        const bindOptions = action === 'agent' || action === 'recovery' && delegated ? captureReloadOptions(File as unknown as { finalNewline?: boolean }, editor as unknown as TyporaUndoApi) : undefined
         ;(File.reloadContent as unknown as (text: string, options: Record<string, unknown>) => void)(markdown, {})
         bindOptions?.()
         this.stopFences?.()

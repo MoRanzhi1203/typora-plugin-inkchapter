@@ -7,6 +7,7 @@ import { diffPage } from '../document-utilities/document-recovery-view'
 import { exportRecoveryCopy, type RecoveryEntry, type Source } from '../infrastructure/document-recovery-store'
 import { describe, digest, documentId } from '../infrastructure/document-version-io'
 import type { Args, Tool } from './protocol'
+import { RecoveryResolution, resolutionTool } from './recovery-resolution'
 import { fragment, opaque, Refusal, sameDocument, type DocumentGrant } from './document'
 
 const limit = 8 * 1024 * 1024
@@ -18,11 +19,15 @@ interface Index { id: string; version: string; signature: string; handles: Map<s
  * The live file must retain the identity sampled at local approval. No user-supplied paths. */
 export class RecoveryReader {
   private index?: Index
+  private resolution: RecoveryResolution
+  release() { this.resolution.clear() }
+  pending(generation: number) { return !!this.index && this.resolution.ready(this.index.id,generation) }
   private physical: string
   private session: number
   private plan?: { id:string; key:string; expiresAt:number }
   get service() { return this.protection }
   constructor(private grant: DocumentGrant, private protection: DocumentProtection, private now = Date.now) {
+    this.resolution = new RecoveryResolution(now)
     this.session = protection.session
     const sample = this.sample()
     this.physical = sample.disk.version.physical
@@ -37,7 +42,7 @@ export class RecoveryReader {
         preview.disk.version.document !== documentId(live.key) || preview.disk.bytes.length > limit) return stale()
     return preview
   }
-  call(args: Args, tool: Tool, authorized: () => boolean) {
+  call(args: Args, tool: Tool, authorized: () => boolean, generation = 0, owner?: () => boolean) {
     const compare = tool === 'inkchapter_compare_recovery', remove = tool === 'inkchapter_delete_recovery'
     const effect = remove || tool === 'inkchapter_export_recovery'
     if (!authorized() || effect && !this.grant.permissions.includes(remove ? 'recoveryDelete' : 'recoveryExport')) throw new Refusal('PERMISSION_DENIED')
@@ -49,21 +54,37 @@ export class RecoveryReader {
       const rows = [...inventory.partials,...inventory.entries]
       if (rows.length > 4096) throw new Refusal('LIMIT_EXCEEDED')
       const signature = digest(JSON.stringify([epoch,disk.version.sha,service.guard.base?.sha,inventory]))
-      const from = args.offset ?? 0
+      const from = tool === 'inkchapter_list_recovery' ? args.offset ?? 0 : 0
       if (from > rows.length) throw new Refusal('INVALID_REQUEST')
-      if (!effect && !compare && !from && !args.recoveryVersion) {
+      if (tool === 'inkchapter_list_recovery' && !from && !args.recoveryVersion) {
+        this.resolution.clear()
         this.plan = undefined
         this.index = { id:opaque(), version:args.version!, signature, handles:new Map() }
       }
       const index = this.index
       if (!index || index.signature !== signature || index.version !== args.version ||
-          (effect || compare || from || args.recoveryVersion) && index.id !== args.recoveryVersion) return stale()
+          (tool !== 'inkchapter_list_recovery' || from || args.recoveryVersion) && index.id !== args.recoveryVersion) return stale()
       const check = () => {
         this.grant.snapshot(args)
         if (!authorized()) throw new Refusal('PERMISSION_DENIED')
         if (service.revision !== epoch || service.session !== this.session) return stale()
         const verified = this.sample().disk.version
         if (verified.physical !== this.physical || verified.sha !== disk.version.sha) return stale()
+      }
+      if (resolutionTool(tool)) {
+        if (!this.grant.permissions.includes('recoveryResolve')) throw new Refusal('PERMISSION_DENIED')
+        if (inventory.damaged || inventory.interrupted) return stale()
+        check()
+        if (tool === 'inkchapter_apply_recovery') {
+          if (!owner) throw new Refusal('EDIT_OWNERSHIP_REQUIRED')
+          this.index = undefined
+          return this.resolution.apply(service,args,generation,owner)
+        }
+        const selected = args.recoveryId ? rows.find(row => index.handles.get(row.record.id) === args.recoveryId) : undefined
+        if (args.recoveryId && !selected) return stale()
+        const plan = this.resolution.plan(service,args,tool,selected,generation)
+        check()
+        return plan
       }
       const current = { local:Buffer.from(lease.markdown),disk:disk.bytes,base }
       if (effect) {

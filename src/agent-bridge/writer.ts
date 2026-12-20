@@ -94,23 +94,39 @@ export function agentWriter(source: SourceSession, refresh?: () => void, inputBl
       this.baseline(lease)
       return versionState(source.disk.base,describe(lease.markdown),source.disk.sample(lease.key).version) === 'normal'
     },
-    baseline(lease) {
+    recoveryGate(lease) {
       if (source.composing || inputBlocked()) throw new Refusal('IME_ACTIVE')
       if (source.userLocked() || document.body.classList.contains('typora-sourceview-on')) throw new Refusal('DOCUMENT_LOCKED')
       if (!source.isCurrent(lease) || !lease.root?.isConnected || source.binding().activePath !== lease.key) throw new Refusal('STALE_SOURCE')
-      if (!source.protection || !source.disk.allows(lease.key, lease.markdown)) throw new Refusal('SOURCE_DISK_CONFLICT')
+      if (!source.protection || source.disk.bound !== lease.key) throw new Refusal('DOCUMENT_UNBOUND')
+    },
+    baseline(lease) {
+      writer.recoveryGate!(lease)
+      if (!source.disk.allows(lease.key, lease.markdown)) throw new Refusal('SOURCE_DISK_CONFLICT')
       const base = source.disk.base
       if (!base || source.disk.bound !== lease.key) throw new Refusal('SOURCE_DISK_CONFLICT')
       return [base.document, base.physical, base.sha, base.modified].join('/')
     },
-    save(lease, current) {
-      this.baseline(lease)
-      const base = source.disk.base!
+    save(lease, current, recovery) {
+      if (recovery) writer.recoveryGate!(lease)
+      else this.baseline(lease)
+      const service = source.protection
+      const base = recovery ? source.disk.sample(lease.key).version : source.disk.base!
+      if (recovery && (service?.status !== 'pending-save' || !current() || recovery.diskHash !== base.sha ||
+          recovery.candidateHash !== digest(lease.markdown) || source.disk.base?.physical !== base.physical ||
+          !service.allowsNativeSave(lease))) throw new Refusal('SOURCE_DISK_CONFLICT')
       return saveOnce(lease, { base,
         current: () => source.isCurrent(lease) && source.binding().activePath === lease.key,
         start: () => source.saveFromOwner(lease,current),
         read: () => source.disk.sample(lease.key).version,
-        confirm: () => source.disk.confirm(lease.key,lease.markdown),
+        confirm: () => {
+          if (recovery) {
+            if (!service || source.protection !== service) return false
+            service.check()
+            if (service.active || service.warning || !['resolved','normal'].includes(service.status)) return false
+          }
+          return source.disk.confirm(lease.key,lease.markdown)
+        },
       })
     },
     commit(lease, next, approve, delegated, sectionMove, fenceLanguages) {

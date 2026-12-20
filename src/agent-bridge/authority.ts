@@ -2,7 +2,7 @@ import { opaque, Refusal } from './document'
 
 export type Policy = 'perOperation' | 'perTask' | 'preAuthorized'
 const read = ['document.read','document.inspect','resource.read','config.read','module.inspect'] as const
-const operate = [...read,'document.write','document.history','recovery.export','recovery.delete','document.save','document.create','document.delete','view.control',
+const operate = [...read,'document.write','document.history','recovery.export','recovery.delete','recovery.resolve','document.save','document.create','document.delete','view.control',
   'resource.transfer','resource.overwrite','resource.delete','resource.share','export.create','export.overwrite','workflow.run'] as const
 const manage = [...operate,'config.write','config.delete-format','module.install','module.enable','module.disable','module.uninstall','module.update',
   'module.rollback','workflow.manage'] as const

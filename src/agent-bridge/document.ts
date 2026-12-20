@@ -26,7 +26,8 @@ export interface SourcePort {
   feedback?(message: string, warning: boolean): void
   writer?: {
     history?: NativeHistory
-    save?(lease: SourceLease, current: () => boolean): Promise<import('./save').SaveReceipt>
+    recoveryGate?(lease: SourceLease): void
+    save?(lease: SourceLease, current: () => boolean, recovery?: { diskHash:string; candidateHash:string }): Promise<import('./save').SaveReceipt>
     identity(lease: SourceLease): [string, string]
     clean?(lease: SourceLease): boolean
     baseline(lease: SourceLease): string
@@ -91,6 +92,8 @@ export function capabilities(paired: boolean, inspect = false, check = false, pr
     else if (name in collaboration) {
       if (!dispatch) unavailable[name] = 'PERMISSION_DENIED'
     } else if (inboxOnly) unavailable[name] = 'PERMISSION_DENIED'
+    else if (['inkchapter_restore_recovery','inkchapter_keep_recovery','inkchapter_merge_recovery','inkchapter_apply_recovery'].includes(name) &&
+      !records.includes('recoveryResolve')) unavailable[name] = 'PERMISSION_DENIED'
     else if (name === 'inkchapter_export_recovery' && !records.includes('recoveryExport') ||
       name === 'inkchapter_delete_recovery' && !records.includes('recoveryDelete')) unavailable[name] = 'PERMISSION_DENIED'
     else if (name.endsWith('_recovery') && !records.includes('recoveryRead')) unavailable[name] = 'PERMISSION_DENIED'

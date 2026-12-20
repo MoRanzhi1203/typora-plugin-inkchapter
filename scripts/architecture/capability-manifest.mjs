@@ -103,6 +103,8 @@ const basic = (fields) => ({ type: 'object', required: Object.keys(fields), prop
   Object.entries(fields).map(([name,type]) => [name,{ type }])) })
 const page = basic({ items: 'array', nextOffset: ['integer','null'] })
 const fragment = basic({ version: 'string', markdown: 'string', offset: 'integer', nextOffset: ['integer','null'], truncated: 'boolean' })
+const recoveryResolution = id => ['recovery.keep','recovery.restore','recovery.merge','recovery.apply'].includes(id)
+const resolutionPlan = basic({ status:'string',planId:'string',expiresAt:'integer',candidateHash:'string',diskHash:'string',beforeHash:'string',saveRequired:'boolean' })
 const recoveryRead = id => id === 'recovery.list' || id === 'recovery.diff'
 const recoveryEffect = id => id === 'recovery.export' || id === 'recovery.delete'
 const recordsPermissions = {
@@ -114,6 +116,9 @@ const recordList = basic({ status:'string',kind:'string',items:'array' })
 const historyResult = basic({ docId:'string', version:'string', status:'string', direction:'string', bufferVerified:'boolean', disk:'string' })
 const historyRoute = id => id === 'document.undo' || id === 'document.redo'
 const outputs = {
+  'recovery.restore':resolutionPlan, 'recovery.keep':resolutionPlan,
+  'recovery.merge':{ type:'object',oneOf:[resolutionPlan,basic({ status:'string',proposalId:'string',nextOffset:'integer',totalLength:'integer' })] },
+  'recovery.apply':basic({ status:'string',resolution:'string',docId:'string',version:'string',bufferVerified:'boolean',disk:'string' }),
   'recovery.export':{ type:'object',oneOf:[basic({ status:'string',planId:'string',expiresAt:'integer',parts:'array' }),basic({ status:'string',outputs:'array' })] },
   'recovery.delete':{ type:'object',anyOf:[basic({ status:'string',planId:'string',permanent:'boolean' }),basic({ status:'string',recoveryId:'string' }),basic({ status:'string',outputs:'array' })] },
   'recovery.list':basic({ status:'string',recoveryVersion:'string',items:'array',current:'object',damaged:'integer',interrupted:'integer',nextOffset:['integer','null'] }),
@@ -152,7 +157,7 @@ const aliases = tools.map(tool => {
   const outputSchema = outputs[id] ?? outputs[service]
   ensure(outputSchema && !bindings.has(id),'Missing output or duplicate route: ' + tool)
   const base = { document: 'session', inbox: 'assignments', tasks: 'tasks', operations: 'operations' }[service]
-  return { id, tool, service, inputSchema, outputSchema, tests: recoveryRead(id) || recoveryEffect(id) ? ['src/agent-bridge/recovery.test.ts','src/infrastructure/document-recovery-store.test.ts'] : recordsPermissions[id] ? ['src/agent-bridge/assignments.test.ts'] : historyRoute(id) ? ['src/agent-bridge/operations.test.ts'] : id.startsWith('workflow.') ? ['src/core/workflow.test.ts','src/agent-bridge/operations.test.ts'] : id.startsWith('template.') ? ['src/settings/setting-templates.test.ts','src/agent-bridge/operations.test.ts'] : ['src/agent-bridge/' + base + '.test.ts'] }
+  return { id, tool, service, inputSchema, outputSchema, tests: recoveryResolution(id) ? ['src/agent-bridge/recovery.test.ts','src/document-utilities/document-protection.test.ts'] : recoveryRead(id) || recoveryEffect(id) ? ['src/agent-bridge/recovery.test.ts','src/infrastructure/document-recovery-store.test.ts'] : recordsPermissions[id] ? ['src/agent-bridge/assignments.test.ts'] : historyRoute(id) ? ['src/agent-bridge/operations.test.ts'] : id.startsWith('workflow.') ? ['src/core/workflow.test.ts','src/agent-bridge/operations.test.ts'] : id.startsWith('template.') ? ['src/settings/setting-templates.test.ts','src/agent-bridge/operations.test.ts'] : ['src/agent-bridge/' + base + '.test.ts'] }
 })
 const routes = new Map(aliases.map(row => [row.id,row]))
 ensure(routes.size === tools.length,'Duplicate protocol id')
@@ -220,7 +225,7 @@ const actions = inventory.map(row => {
     'heading.outline':'document.inspect','section.read':'document.inspect','diagnostic.list':'document.inspect',
     'diagnostic.propose':'propose','image.references':'resources','gallery.list':'gallery','share.create':'share',
     'diagnostic.fix':'propose','image.convert':'migrate','image.upload':'transfer','image.download':'transfer' })[id]
-  const permission = recoveryEffect(id) ? ['recoveryRead',id] : recoveryRead(id) ? ['document.read','recoveryRead'] : historyRoute(id) ? ['document.write','document.history'] : replacement ? ['propose','replaceDocument'] : permissionKey && [permissionKey]
+  const permission = recoveryResolution(id) ? ['document.write','recovery.resolve'] : recoveryEffect(id) ? ['recoveryRead',id] : recoveryRead(id) ? ['document.read','recoveryRead'] : historyRoute(id) ? ['document.write','document.history'] : replacement ? ['propose','replaceDocument'] : permissionKey && [permissionKey]
   if (id === 'format.delete' || id === 'format.reset') permission.push('config.delete-format')
   if (id === 'share.create') permission.push('gallery','remoteWrite')
   if (['image.convert','image.upload','image.download'].includes(id)) permission.push('resources')
@@ -232,6 +237,7 @@ const actions = inventory.map(row => {
     ...((methods || formats) && { service: 'src/modules/heading-formats.ts', fixed: formats ? { formatOffset: 0 } : { operation: 'format' }, methods }),
     ...(diagnosticFix && { service:'src/document-utilities/agent-fix-plan.ts',workflow:id,
       repairActions:['table.caption','code.caption','heading.reconcile'],modes:['selected','allSafe','safeBatch'] }),
+    ...(recoveryResolution(id) && { service:'src/agent-bridge/recovery-resolution.ts',applyTool:'recovery.apply' }),
     ...((recoveryRead(id) || recoveryEffect(id)) && { service:'src/agent-bridge/recovery.ts' }),
     ...(recordsPermissions[id] && { service:id === 'bridge.check' ? 'src/agent-bridge/bridge.ts' : 'src/agent-bridge/session-records.ts' }),
     ...(historyRoute(id) && { service:'src/agent-bridge/history.ts', handoffOnly:true, commandSource:'edit.ownership' }),
@@ -250,11 +256,11 @@ const actions = inventory.map(row => {
       service: id === 'object.rules' ? 'src/modules/object-policies.ts' : exceptions ? 'src/modules/heading-exceptions.ts' : id === 'heading.settings' ? 'src/modules/heading-policies.ts' : headingRule ? 'src/modules/heading-rules.ts' : 'src/modules/object-rules.ts', validator: 'src/core/object-rule-contract.ts', workflow: id }),
     permissions: binding?.permissions ?? recordsPermissions[id] ?? (permission ?? null),
     target: binding?.target ?? (recordsPermissions[id] ? 'session' : effect === 'module-change' ? 'installation' : effect === 'config-write' ? 'user' : 'document'),
-    editOwnership: binding?.editOwnership ?? (doc || settings ? 'document-exclusive' : 'none'),
+    editOwnership: binding?.editOwnership ?? (doc || settings || recoveryResolution(id) ? 'document-exclusive' : 'none'),
     schemaVersion: binding?.schemaVersion ?? (route ? 1 : null),
     transport: route ? { protocol, service: route.service } : null,
     inputSchema: binding?.inputSchema ?? route?.inputSchema ?? null, outputSchema: binding?.outputSchema ?? route?.outputSchema ?? null,
-    preview: binding?.preview ?? (recoveryEffect(id) ? true : recordsPermissions[id] ? id.endsWith('.clear') : route ? route.service === 'tasks' && id !== 'image.references' || route.service === 'operations' : null),
+    preview: binding?.preview ?? (recoveryEffect(id) || recoveryResolution(id) ? true : recordsPermissions[id] ? id.endsWith('.clear') : route ? route.service === 'tasks' && id !== 'image.references' || route.service === 'operations' : null),
     rollback: binding?.rollback ?? (doc || settings ? 'undo' : 'none'),
     idempotency: binding?.idempotency ?? (route?.inputSchema.properties.clientId ? 'request-key' : effect === 'read' ? 'read-only' : 'none'),
     tests, ...(status === 'GAP' && { reason: incomplete?.[1] ?? (binding ? 'No authorized remote path' : 'No complete remote contract') }) }

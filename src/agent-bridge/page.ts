@@ -90,6 +90,7 @@ class AgentPage extends SettingTab {
     }
     if (peer) text(bar,'small',peer.client.name + ' · ' + peer.session.slice(0,8) + ' · ' + peer.document + (peer.canSave ? ' · 可保存' : ' · 不保存正文') +
       (peer.permissions?.includes('moduleManage') ? ' · 可启停本库模块' : '') +
+      (peer.permissions?.includes('recoveryResolve') ? ' · 可恢复或合并历史版本' : '') +
       (peer.permissions?.includes('documentHistory') ? ' · 可撤销重做本次交接的修改' : '') +
       (peer.propose && peer.permissions?.includes('replaceDocument') ? ' · 可提案替换全文' : '') +
       (peer.permissions?.includes('headingOwnership') ? ' · 可修复标题归属' : '') +
@@ -329,7 +330,7 @@ class AgentPage extends SettingTab {
         const inbox = button(actions, '仅接收任务', () => sessions.decide(pending.id, 'inbox'))
         inbox.title = '只接收本次预览范围，不叠加勾选项'
       }
-      const basic = () => [...selected].filter(key => key !== 'recoveryExport' && key !== 'recoveryDelete' && key !== 'documentHistory' && key !== 'workflowImages' && key !== 'workflowExport' && key !== 'moduleManage' && key !== 'viewControl' && key !== 'configWrite' && key !== 'formatDelete' && key !== 'workflowManage')
+      const basic = () => [...selected].filter(key => key !== 'recoveryResolve' && key !== 'recoveryExport' && key !== 'recoveryDelete' && key !== 'documentHistory' && key !== 'workflowImages' && key !== 'workflowExport' && key !== 'moduleManage' && key !== 'viewControl' && key !== 'configWrite' && key !== 'formatDelete' && key !== 'workflowManage')
       button(actions, '读取正文', () => sessions.decide(pending.id, 'read', basic()))
       button(actions, '正文及检查', () => sessions.decide(pending.id, 'inspect', basic()))
       button(actions, '允许提案', () => sessions.decide(pending.id, 'propose', basic()))
