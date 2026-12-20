@@ -30,6 +30,43 @@ export function validExport(format: NativeFormat, data: Buffer) {
     case 'html': return /<html[\s>]/i.test(data.toString('utf8',0,4096)) && /<\/html>/i.test(data.subarray(-4096).toString())
   }
 }
+// The Windows host supports an explicit path in repeat mode only, which prompts
+// even for a new file. Use Save As and bind only this export's random suggestion.
+// Never answer overwrite prompts or change the host's warning preference.
+function saveAsTarget(format: 'docx' | 'pdf', staged: string, authorize: () => Promise<void>) {
+  type Invoke = (method: string, args?: unknown, ...rest: unknown[]) => unknown
+  const bridge = (window as unknown as { JSBridge?: { invoke: Invoke } }).JSBridge
+  if (!bridge || typeof bridge.invoke !== 'function') throw new Refusal('CAPABILITY_UNAVAILABLE')
+  const original = bridge.invoke, descriptor = Object.getOwnPropertyDescriptor(bridge,'invoke')
+  const nonce = path.join(path.dirname(staged),'.suggest-' + opaque())
+  let live = true, claimed = false, failure: unknown
+  const invoke: Invoke = function(this:unknown,method,args,...rest) {
+    const request = args as { defaultPath?: unknown; filters?: { extensions?: unknown[] }[] } | undefined
+    const suggestion = request?.defaultPath
+    if (!live || method !== 'dialog.showSaveDialog' || typeof suggestion !== 'string' || path.dirname(suggestion) !== nonce)
+      return original.call(this,method,args,...rest)
+    if (claimed || path.extname(suggestion).toLowerCase() !== '.' + format || request?.filters?.[0]?.extensions?.[0] !== format) {
+      failure = new Refusal('TARGET_UNSAFE')
+      return Promise.resolve({ canceled:true })
+    }
+    claimed = true
+    return authorize().then(() => {
+      if (!live || failure) throw new Refusal('TARGET_UNSAFE')
+      return { canceled:false,filePath:staged }
+    }).catch(error => { failure = error; return { canceled:true } })
+  }
+  bridge.invoke = invoke
+  return {
+    suggestion: path.join(nonce,'document.' + format),
+    check() { if (failure) throw failure },
+    release() {
+      live = false
+      if (bridge.invoke !== invoke) return
+      if (descriptor) Object.defineProperty(bridge,'invoke',descriptor)
+      else Reflect.deleteProperty(bridge,'invoke')
+    },
+  }
+}
 let running = false
 async function exportFile(format: NativeFormat, file: string, staged: string, ctx: TaskContext) {
   const host = editor as unknown as NativeExporter
@@ -57,8 +94,7 @@ async function exportFile(format: NativeFormat, file: string, staged: string, ct
     }))
     try { await host.export.exportToImage(loaded) } finally { release() }
   } else {
-    // Typora only accepts an explicit path in its repeat-export mode. Keep that
-    // path private, unpredictable, and separate from the reviewed destination.
+    // Both paths stage into a fresh directory; the reviewed file is always created exclusively.
     const command = commands(), api = host.export, original = api.onExportSuccess
     if (!command || !original) throw new Refusal('CAPABILITY_UNAVAILABLE')
     const descriptor = Object.getOwnPropertyDescriptor(api, 'onExportSuccess')
@@ -68,14 +104,19 @@ async function exportFile(format: NativeFormat, file: string, staged: string, ct
       if (typeof output === 'string' && !path.relative(output,staged) && type === (format === 'docx' ? 'pandoc' : 'pdf')) completed = true
       return result
     }
+    const target = ctx.beforeEffect && saveAsTarget(format,staged,async () => {
+      await ctx.beforeEffect!()
+      unused()
+      if (fs.readdirSync(directory).length) throw new Refusal('TARGET_UNSAFE')
+    })
     try {
       api.onExportSuccess = finish
       unused()
       if (fs.existsSync(staged)) throw new Refusal('TARGET_UNSAFE')
-      command.export({ ...options, path: staged, overwrite: true })
+      command.export({ ...options, path: target?.suggestion ?? staged, overwrite: !target })
       const deadline = Date.now() + 90000
       while (!completed && Date.now() < deadline) {
-        await new Promise(resolve => setTimeout(resolve, 200)); check()
+        await new Promise(resolve => setTimeout(resolve, 200)); target?.check(); check()
       }
       if (!completed) throw new Refusal('OUTCOME_UNKNOWN')
       const before = identity(staged,false,directory)
@@ -86,6 +127,7 @@ async function exportFile(format: NativeFormat, file: string, staged: string, ct
       if (before !== identity(staged,false,directory)) throw new Refusal('RESOURCE_CHANGED')
       fs.unlinkSync(staged)
     } finally {
+      target?.release()
       if (api.onExportSuccess === finish) {
         if (descriptor) Object.defineProperty(api,'onExportSuccess',descriptor)
         else Reflect.deleteProperty(api,'onExportSuccess')

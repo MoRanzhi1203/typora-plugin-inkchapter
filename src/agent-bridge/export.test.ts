@@ -66,6 +66,42 @@ it('never replaces a file introduced during rendering', async () => {
   expect(readFileSync(original, 'utf8')).toBe('original')
   expect(ctx.verified).not.toHaveBeenCalled()
 })
+it.each(['ok','occupied','cancel','wrong-format'])('scopes a delegated Save As to one new output: %s', async fault => {
+  const { plan, ctx, host, target } = await setup('pdf')
+  const other = vi.fn(async (..._args:unknown[]) => ({ filePath:'manual' }))
+  const bridge = { invoke:other as (...args:unknown[]) => Promise<{ filePath?:string }> }
+  let chosen:string|undefined, request:Promise<unknown>|undefined, checks = 0
+  ctx.beforeEffect = async () => {
+    if (++checks === 2 && fault === 'cancel') throw new Refusal('IME_ACTIVE')
+  }
+  const start = async (options:{path:string;overwrite:boolean}) => {
+    expect(options.overwrite).toBe(false)
+    const dialog = 'dialog.showSaveDialog', args = { defaultPath:options.path,filters:[{extensions:[fault === 'wrong-format' ? 'docx' : 'pdf']}] }
+    expect(await bridge.invoke(dialog,{ ...args,defaultPath:target })).toEqual({filePath:'manual'})
+    expect(await bridge.invoke('dialog.showMessageBox',args)).toEqual({filePath:'manual'})
+    if (fault === 'occupied') writeFileSync(target,'manual')
+    chosen = (await bridge.invoke(dialog,args)).filePath
+    if (chosen) {
+      writeFileSync(chosen,'%PDF-1.5\n%%EOF',{flag:'wx'})
+      host.onExportSuccess('pdf',chosen)
+    }
+  }
+  vi.stubGlobal('window',{ JSBridge:bridge,ClientCommand:{export:(options:Parameters<typeof start>[0]) => { request = start(options) }} })
+  const result = plan.run(ctx)
+  if (fault === 'ok') {
+    await result
+    expect(readFileSync(target,'utf8')).toBe('%PDF-1.5\n%%EOF')
+    expect(ctx.verified).toHaveBeenCalledOnce()
+  } else {
+    await expect(result).rejects.toThrow(fault === 'cancel' ? 'IME_ACTIVE' : 'TARGET_UNSAFE')
+    expect(chosen).toBeUndefined()
+    expect(ctx.verified).not.toHaveBeenCalled()
+    if (fault === 'occupied') expect(readFileSync(target,'utf8')).toBe('manual')
+  }
+  await request
+  expect(bridge.invoke).toBe(other)
+  expect(other).toHaveBeenCalledTimes(2)
+})
 it('never counts a missing native callback as a successful PDF export', async () => {
   const { plan, ctx, preview, host, dir } = await setup('pdf')
   const native = vi.fn(), before = host.onExportSuccess
