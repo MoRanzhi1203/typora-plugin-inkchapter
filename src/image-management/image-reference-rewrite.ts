@@ -14,6 +14,11 @@ import {
 } from './image-asset-model'
 import { buildImageDestination } from './image-path-codec'
 
+/** Same text for the standalone clipboard and authorized paged copies. */
+export function inlineImageMarkdown(alt:string,uri:string) {
+  return `![${alt.replace(/[[\]\\]/g, '\\$&')}](${uri})`
+}
+
 export type ReferenceSelectionReason =
   | 'NO_REFERENCE'
   | 'UNSUPPORTED_SYNTAX'

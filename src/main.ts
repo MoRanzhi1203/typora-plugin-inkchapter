@@ -84,6 +84,7 @@ import { downloadDocumentRemoteImages } from './image-management/document-remote
 import { ImageContextMenuDownload } from './image-management/image-context-menu-download'
 import {
   applyReferenceDestination,
+  inlineImageMarkdown,
   relativeMarkdownImagePath,
   selectMarkdownImageReference,
 } from './image-management/image-reference-rewrite'
@@ -1175,7 +1176,7 @@ export default class extends Plugin<InkChapterSettings> {
         if (!current() || !image || imageAt(image,source,file).referenceId !== target) throw Error('图片已变化')
         const ref = parseMarkdownImageReferences(result.markdown, file)[parseMarkdownImageReferences(source,file).findIndex(r => r.referenceId === target)]
         if (ref?.resolved.kind !== 'data') throw Error('未能生成内嵌图片')
-        await navigator.clipboard.writeText(`![${ref.altText.replace(/[[\]\\]/g, '\\$&')}](${ref.resolved.decoded})`)
+        await navigator.clipboard.writeText(inlineImageMarkdown(ref.altText,ref.resolved.decoded))
         feedback.success('墨章：已复制内嵌 Markdown')
         return
       }

@@ -33,6 +33,7 @@ export interface TaskPlan {
   run(ctx: TaskContext): Promise<{ items?: GalleryFact[]; link?: string; chunk?:FileChunk } | void>
 }
 export interface TaskServices {
+  inlineMarkdown?(lease:SourceLease,index:number,signal:AbortSignal):Promise<{ bytes:Buffer;format:string;hash:string }>
   renderedImage?(lease:SourceLease,index:number):Promise<{ bytes:Buffer;format:string;hash:string }>
   imageInfo?(lease:SourceLease,index:number):Record<string,unknown>
   uploadImage?(lease:SourceLease,index:number):{ bytes:Buffer;format:string;hash:string }

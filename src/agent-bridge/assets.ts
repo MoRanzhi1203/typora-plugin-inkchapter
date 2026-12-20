@@ -2,6 +2,7 @@ import * as path from 'path'
 import { rasterizeImageElement } from '../infrastructure/content-block-clipboard'
 import { renderedImages,renderedTarget } from '../image-management/image-list-model'
 import { resolveImageResource } from '../image-management/content-block-image-resource'
+import { inlineImageMarkdown } from '../image-management/image-reference-rewrite'
 import { boundedImageReferences } from '../image-management/image-asset-model'
 import type { MarkdownImageReference } from '../image-management/image-asset-model'
 import { decodeInlineImage, decodedDimensions, inspect, single, validateImageData } from '../image-management/image-validation'
@@ -14,7 +15,7 @@ import { numberedPlan, type NumberingPorts } from './numbered-export'
 import type { TaskPlan, TaskServices } from './tasks'
 import { availableFormats, exportPlan } from './export'
 import { documentFolder } from './document-files'
-import { checkedLocal, identity, readVerified } from './local-target'
+import { checkedLocal, identity, readVerified, sha } from './local-target'
 import { Refusal } from './document'
 import type { RemoteServices } from './remote'
 
@@ -153,6 +154,16 @@ export function assetServices(ports: AssetPorts): TaskServices {
       let origin:string|undefined
       if (url) try { const remote = new URL(url); if (/^https?:$/.test(remote.protocol)) origin = remote.origin } catch { /* unavailable */ }
       return { column:ref.startColumn,alt:Array.from(ref.altText).slice(0,240).join(''),...(origin && { origin }) }
+    },
+    async inlineMarkdown(lease,index,signal) {
+      const ref = references(lease)[index]
+      if (!ref) throw new Refusal('STALE_PLAN')
+      const original = imageAt(lease,ref)
+      const uri = 'data:image/'+original.format+';base64,'+original.bytes.toString('base64')
+      await decodedDimensions(uri,signal)
+      if (signal.aborted || imageAt(lease,ref).hash !== original.hash) throw new Refusal('RESOURCE_CHANGED')
+      const bytes = Buffer.from(inlineImageMarkdown(ref.altText,uri),'utf8')
+      return { bytes,hash:sha(new Uint8Array(bytes)),format:'text/markdown;charset=utf-8' }
     },
     uploadImage(lease,index) {
       const ref = references(lease)[index]

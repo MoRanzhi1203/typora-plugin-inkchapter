@@ -88,13 +88,14 @@ export class ImageSources {
         ctx.verified({ result:'IMAGE_REFERENCE_INFO',details:{ ...ref.row,...details } })
         return
       }
-      const rendered = args.method === 'rendered'
-      const data = source ? this.read(source,version,generation) : rendered ? await services.renderedImage?.(ctx.lease,ref!.index) ?? stale() :
+      const rendered = args.method === 'rendered', inline = args.method === 'inline-markdown'
+      const data = source ? this.read(source,version,generation) : inline ? await services.inlineMarkdown?.(ctx.lease,ref!.index,ctx.signal) ?? stale() :
+        rendered ? await services.renderedImage?.(ctx.lease,ref!.index) ?? stale() :
         services.uploadImage?.(ctx.lease,ref!.index) ?? stale()
       ctx.check()
       const id = opaque(), expires = Math.min(this.now()+180000,source ? this.listing!.expires : Infinity)
       this.content = { id,version,generation,expires,bytes:data.bytes,source }
-      ctx.verified({ result:'IMAGE_BYTES_VERIFIED',sha256:data.hash,bytes:data.bytes.length,expiresAt:expires,details:{ format:data.format,rendered } })
+      ctx.verified({ result:inline ? 'INLINE_MARKDOWN_VERIFIED' : 'IMAGE_BYTES_VERIFIED',sha256:data.hash,bytes:data.bytes.length,expiresAt:expires,details:{ format:data.format,rendered } })
       return { chunk:offset=>this.chunk(id,offset) }
     } }
   }

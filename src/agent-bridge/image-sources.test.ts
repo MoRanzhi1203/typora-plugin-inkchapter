@@ -88,6 +88,32 @@ describe('private local image handles',()=>{
       if (event === 'mismatch' || event === 'detached') expect(draw).not.toHaveBeenCalled()
     } finally { vi.unstubAllGlobals() }
   })
+  it.each(['local','inline','changed','remote','decode'])('copies verified Markdown without touching the clipboard: %s',async event=>{
+    const base = realpathSync(tmpdir()), root = mkdtempSync(join(base,'ink-input-')), file = join(root,'photo.png')
+    try {
+      writeFileSync(file,new Uint8Array(png))
+      const uri = 'data:image/png;base64,'+png.toString('base64')
+      const { c,run } = setup(root,['copyImages'])
+      c.live.markdown = '![原图]('+(event === 'remote' ? 'https://example.org/a.png' : event === 'inline' ? uri : 'photo.png')+')'
+      c.live.revision++; c.ref.version = c.call('get_active_document').data.version
+      vi.stubGlobal('Image',class { naturalWidth=1; naturalHeight=1; async decode(){
+        if (event === 'changed') writeFileSync(file,'replaced')
+        if (event === 'decode') throw Error('invalid')
+      } })
+      const resourceId = c.call('inspect_resources',c.ref).data.items[0].resourceId
+      const result = await run('copy_image',{ method:'inline-markdown',resourceId })
+      if (event === 'local' || event === 'inline') {
+        expect(result.outputs[0]).toMatchObject({ result:'INLINE_MARKDOWN_VERIFIED',details:{ format:'text/markdown;charset=utf-8' } })
+        expect(Buffer.from(result.base64,'base64').toString()).toBe('![原图]('+uri+')')
+      } else {
+        expect(result.status).toBe('FAILED'); expect(result.base64).toBeUndefined()
+      }
+      expect(c.write).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+      if (dirname(root) === base && realpathSync(root) === root) rmSync(root,{ recursive:true })
+    }
+  })
   it('copies only the authorized document image and strips signed query information',async()=>{
     const base = realpathSync(tmpdir()), root = mkdtempSync(join(base,'ink-input-'))
     try {

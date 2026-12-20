@@ -30,7 +30,7 @@ const descriptions = [
   'List image reference facts and opaque resource IDs in the current document. No paths, contents or network.',
   'List direct image files in the locally approved source folder with sourceImages. Poll get_task_status using offset for opaque resourceIds. A fresh list invalidates prior IDs. No recursive access.',
   'Read one listed source image with sourceImages and a fresh clientId. Page verified original base64 via get_task_status byte offsets. No path or URL input.',
-  'Copy a document image using an inspect_resources resourceId and new clientId. With copyImages, method info returns safe reference facts; original pages local or embedded image bytes and rendered returns a PNG of an already loaded exact match via get_task_status. No clipboard mutation or network.',
+  'Copy a document image using an inspect_resources resourceId and new clientId. With copyImages, method info returns safe reference facts; original pages local or embedded image bytes, inline-markdown pages UTF-8 Markdown with the verified original embedded (decode each base64 chunk before joining bytes), and rendered returns a PNG of an already loaded exact match via get_task_status. No clipboard mutation or network.',
   'Ask the user to inspect the configured library or GitHub folders. Poll task status for paged redacted facts. Use a fresh clientId.',
   'Plan selected document image operations. Use a fresh clientId and resource IDs from inspect_resources. No write.',
   'Request independent local approval of a prepared transfer. Poll task status. Never retry uncertain effects.',

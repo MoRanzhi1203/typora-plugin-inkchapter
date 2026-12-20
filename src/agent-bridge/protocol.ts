@@ -1,6 +1,6 @@
 /** Shared, closed schemas. No host, SDK or platform imports. */
 export const protocol = '1.4'
-export const connectorVersion = '1.65.0'
+export const connectorVersion = '1.66.0'
 export const frameLimit = 65536
 export const idPattern = /^[a-f0-9]{32}$/
 export type Patch = { start: number; end: number; before: string; after: string }
@@ -53,7 +53,7 @@ export const permissions = {
   imageAutomation: '允许上述配置更改自动传输、存储、引用和远端选择（可能影响后续上传或下载）',
   libraryStats: '读取图库四视图统计、路径状态、缓存限额和图片策略来源（含相对资源目录，不含绝对路径及凭据）',
   sourceImages: '读取来源目录直属图片的文件名与原始内容（不含子目录）',
-  copyImages: '复制稿件中图片信息、已渲染像素或本地与内嵌原图（本地限稿件目录内）',
+  copyImages: '复制稿件中图片信息、内嵌 Markdown、已渲染像素或本地与内嵌原图（本地限稿件目录内）',
   libraryRead: '查看已配置本地图库的文件名、大小、收录状态并校验内容摘要',
   libraryIndex: '将已校验的本地图片收录到索引（含查看文件名，需连续修改，保留原文件）',
   imagePlace: '从已授权图片来源目录插入或替换本稿图片（含引用查询，需交接；绝对路径另需文件路径授权）',
@@ -150,7 +150,7 @@ export const tasks = {
   inkchapter_inspect_resources: schema(cursor, required),
   inkchapter_list_image_sources: schema(action),
   inkchapter_read_image_source: schema({ ...action,resourceId:id }),
-  inkchapter_copy_image: schema({ ...action,resourceId:id,method:{ type:'string',enum:['original','info','rendered'] } }),
+  inkchapter_copy_image: schema({ ...action,resourceId:id,method:{ type:'string',enum:['original','info','rendered','inline-markdown'] } }),
   inkchapter_query_gallery: schema({ ...action, scope: { type: 'string', enum: ['library','github'] } }),
   inkchapter_propose_resource_transfer: schema({ ...action, ...assigned, action: { type: 'string', enum: [...transfers] },
     targets: { type: 'array', minItems: 1, maxItems: 24, items: schema({ resourceId: id }) } }, [...required, 'clientId', 'action', 'targets']),

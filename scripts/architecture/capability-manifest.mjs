@@ -237,9 +237,9 @@ const actions = inventory.map(row => {
     ['ownerEpoch','candidateHash','planId'].every(k=>routes.get(id)?.inputSchema.required.includes(k)) && routes.has('image.sources') &&
     routes.get('image.upload-plan').inputSchema.properties.method.enum.join() === 'new,reuse-identical' && routes.has('remote.scopes'),
     'Incomplete local image upload contract')
-  const imageCopy = id === 'image.copy'
-  if (imageCopy) ensure(routes.get(id)?.inputSchema.properties.method.enum.join() === 'original,info,rendered' &&
-    routes.get(id).inputSchema.required.includes('resourceId') && routes.has('image.references') && routes.has('image.sources') &&
+  const inlineCopy = id === 'image.copy-inline', imageCopy = inlineCopy || id === 'image.copy'
+  if (imageCopy) ensure(routes.get('image.copy')?.inputSchema.properties.method.enum.join() === 'original,info,rendered,inline-markdown' &&
+    routes.get('image.copy').inputSchema.required.includes('resourceId') && routes.has('image.references') && routes.has('image.sources') &&
     routes.get('image.source-read')?.inputSchema.required.includes('resourceId'),'Incomplete authorized image copy')
   const remoteWrite = id === 'remote.create' || id === 'remote.update'
   if (remoteWrite) {
@@ -312,7 +312,7 @@ const actions = inventory.map(row => {
   const diagnosticFix = id === 'diagnostic.fix' && ['table.caption','code.caption','heading.reconcile'].every(action =>
     bindings.get(action)?.preview && bindings.get(action)?.effect === 'resource-write') &&
     routes.get('diagnostic.propose')?.inputSchema.properties.mode.enum.includes('safeBatch')
-  const route = routes.get(placement ? id+'-plan' : manifestShare ? 'share.publish' : id === 'gallery.list' ? 'remote.list' : imageScope ? 'image.scope' : overview ? 'gallery.summary' : diagnosticFix ? 'diagnostic.propose' : formats ? 'config.inspect' : settings ? 'config.change' : format ? 'export.document' : incomplete?.[0] ?? id)
+  const route = routes.get(inlineCopy ? 'image.copy' : placement ? id+'-plan' : manifestShare ? 'share.publish' : id === 'gallery.list' ? 'remote.list' : imageScope ? 'image.scope' : overview ? 'gallery.summary' : diagnosticFix ? 'diagnostic.propose' : formats ? 'config.inspect' : settings ? 'config.change' : format ? 'export.document' : incomplete?.[0] ?? id)
   const view = binding?.effect === 'view' && viewOwner(id) === row.moduleId && binding.editOwnership === 'document-exclusive'
   const ledger = id === 'heading.reconcile' && row.moduleId === 'headings' && binding?.effect === 'resource-write' &&
     binding.preview && binding.editOwnership === 'document-exclusive' && binding.permissions.join() === 'document.write,heading.ownership'
@@ -327,7 +327,7 @@ const actions = inventory.map(row => {
   const navigationWrite = structureIds.includes(id) && row.moduleId === 'navigation' && navigationIds.includes(id) &&
     binding?.effect === 'buffer-write' && binding.preview && binding.editOwnership === 'document-exclusive' && binding.permissions.join() === 'document.write'
   const callable = !incomplete && (ledger || captionName || objectWrite || imageWrite || !!route || binding?.effect === 'read' || view || headingWrite || navigationWrite)
-  const status = callable ? ['image.copy','runtime.snapshot','runtime.copy','file.copy-path','document.selection','code.copy','heading.copy','outline.inspect','outline.dump'].includes(id) ? 'UI_ADAPTER' : 'CALLABLE' : 'GAP'
+  const status = callable ? ['image.copy','image.copy-inline','runtime.snapshot','runtime.copy','file.copy-path','document.selection','code.copy','heading.copy','outline.inspect','outline.dump'].includes(id) ? 'UI_ADAPTER' : 'CALLABLE' : 'GAP'
   const imageList = ['image.search','image.locate','image.validate'].includes(id) && row.moduleId === 'image-edit'
   const outline = id.startsWith('outline.') && row.moduleId === 'headings' && binding
   const fileRead = id === 'file.copy-path' || id === 'file.transfer-status'
@@ -377,7 +377,7 @@ const actions = inventory.map(row => {
     ...(upload && { service:'src/agent-bridge/selected-upload.ts',requiresAny:['github'],scope:'selected-image-directory',planTool:'image.upload-plan',
       statusTool:'task.status',cancelTool:'task.cancel',listTool:'image.sources',scopesTool:'remote.scopes',handoffOnly:true,
       legacyTool:'resource.propose',legacyPermissions:['transfer','resources','remoteWrite'] }),
-    ...(imageCopy && { service:'src/agent-bridge/image-sources.ts',scope:'document-reference',inspectTool:'image.references',
+    ...(imageCopy && { ...(inlineCopy && { method:'inline-markdown' }),service:'src/agent-bridge/image-sources.ts',scope:'document-reference',inspectTool:'image.references',
       statusTool:'task.status',cancelTool:'task.cancel',delivery:'paged-content',sourcesTool:'image.sources',sourcePermission:'sourceImages' }),
     ...(remoteWrite && { service:'src/agent-bridge/repository-write.ts',requiresAny:['github'],scope:'selected-destination',planTool:id+'-plan',
       statusTool:'task.status',cancelTool:'task.cancel',listTool:'remote.list',sourceTool:'image.references',handoffOnly:true }),

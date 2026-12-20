@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.65.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.66.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -378,7 +378,7 @@ apply_modules 在交接期间复查输入法、独占权、源与磁盘一致性
 ## 本机图片来源与复制
 
 - sourceImages：通过本机配对录入 sourceRoot，按物理身份绑定。inkchapter_list_image_sources 仅列本层普通图片候选，排除重解析路径、多硬链接、隐藏名称和超限文件。inkchapter_read_image_source 只接受本次清单的 resourceId，换稿、换目录、文件身份改变、重列或三分钟到期均须重新获取。
-- copyImages：由 inkchapter_inspect_resources 取得本稿 resourceId。inkchapter_copy_image 的 method=info 返回行列、缩略替代文本和来源等信息，远端仅返回 origin；original 返回本稿目录内或内嵌原图；rendered 复用宿主受限画布，将精确绑定的已加载图像导出为 PNG。不会尝试绕过画布限制、读取任意 URL 或更改系统剪贴板。
+- copyImages：由 inkchapter_inspect_resources 取得本稿 resourceId。inkchapter_copy_image 的 method=info 返回行列、缩略替代文本和来源等信息，远端仅返回 origin；original 返回本稿目录内或内嵌原图；inline-markdown 解码并重验原图后返回 INLINE_MARKDOWN_VERIFIED，按 offset 将每片 base64 先解码再拼接字节，核对 sha256 后按 UTF-8 读取；rendered 复用宿主受限画布，将精确绑定的已加载图像导出为 PNG。不会尝试绕过画布限制、读取任意 URL 或更改系统剪贴板。
 - 三个任务均传 docId、version 和独立 clientId。用 get_task_status 依 nextOffset 分页读取，清单每页最多 64 项，图片每页最多 18432 原始字节，按字节偏移拼接 base64 并校验 sha256。每连接仅保留这两种本机读取中最近一份成功的图片内容，最多三分钟。该组权限不包含传输或写入。
 
 ## 图片插入和替换
