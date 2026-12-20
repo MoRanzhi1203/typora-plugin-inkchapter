@@ -81,13 +81,18 @@ function journal(config, store, key) {
       } catch { /* missing, linked or unreadable evidence cannot confirm a startup */ }
       return { ...item,started }
     },
-    async begin(backup, old, next) {
+    migrationTarget(name) {
+      if (!/^\.inkchapter-install-[a-zA-Z0-9]{6}$/.test(name)) throw Error('INVALID_REQUEST')
+      const scope = sha(JSON.stringify([key,config,name]))
+      return { scope,file:path.join(store,scope + '.migration') }
+    },
+    async begin(backup, old, next, migration) {
       const prior = await this.head()
       const rollback = !!old && prior?.next === old && prior?.settingsSchema === SETTINGS_SCHEMA_VERSION
       // Keep the last observed good package reachable until its successor has started.
       if (prior?.protectPrevious && !prior.started && (!rollback || prior.old !== next)) throw Error('STARTUP_UNCONFIRMED')
       const item = { schema: 1, protectPrevious:rollback && prior.started && old !== next, key, config: sha(config), backup: path.basename(backup), old: old ?? null, next,
-        rollback, settingsSchema: SETTINGS_SCHEMA_VERSION }
+        rollback, migration, settingsSchema: SETTINGS_SCHEMA_VERSION }
       const temp = path.join(store, key + item.backup + '.tmp')
       await writeFile(temp, JSON.stringify(item), { flag: 'wx', flush: true, mode: 0o600 })
       await rename(temp, current)

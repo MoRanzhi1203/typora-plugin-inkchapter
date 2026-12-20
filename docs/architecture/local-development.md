@@ -39,6 +39,19 @@ stage_candidate 复核包、编辑后的规则与源码、目标设置和模块�
 
 从已确认版本换包后，若 protectedRollback 为真且 startup 仍为 UNCONFIRMED，不允许以第三个包覆盖回退点（STARTUP_UNCONFIRMED）。先启动核实，或完全退出 Typora 后用 preview_rollback、rollback_candidate 回到上一组合。回退后需再次核实新代次。启动回执保存在安装账户下，不含文稿内容，也不能授权换包。
 
+## 迁移前设置恢复
+
+安装器检查组合包将使用的旧编号布局和设置版本。如需迁移，换包前把设置原文单独用当前 Windows 账户加密，并解密校验。快照只在安装账户目录内，不跟随程序包或文稿。若备份、账户保护或校验失败，停止换包。普通换包和版本回退不会自动恢复旧设置。首次启动仍由插件按原有规则迁移。
+
+若需要撤销本次迁移，请在再次换包前退出 Typora，在本机安装管理器打开同一库，选「检查迁移前设置…」，核对后恢复。隔离库也可运行：
+
+~~~sh
+pnpm run dev preview_migration PROFILE
+pnpm run dev restore_migration PROFILE TOKEN
+~~~
+
+只允许恢复与本代安装记录匹配、且当前内容恰好是预期迁移结果的设置。SETTINGS_RESTORED 表示设置已写入并回读。接着按需回退程序，再重启；直接运行新版本会再次迁移。MIGRATION_NOT_APPLIED 表示当前仍为原配置。MIGRATION_DIVERGED 表示有其他更改，请保留现状并人工核对，不能强行覆盖。此入口不恢复文稿、图库、客户端授权或编辑权。
+
 ## 离线增量管理
 
 只在已授权终端中操作本工程的隔离库。先用 profile_status 读取 requested（显式选择）及 installed（包含依赖）。以原选择加减一个模块构建并验证候选；例如原选择是 navigation，准备安装 headings 时使用 build_candidate navigation,headings。将已检查的 jobId 传给下面的入口：

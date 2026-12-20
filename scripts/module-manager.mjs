@@ -1,4 +1,5 @@
 /** Local desktop installer. The UI can supply a target and module IDs, never code or a package path. */
+import { backupMigration, restoreMigration } from './settings-migration.mjs'
 import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { lstat, readFile, readdir, realpath } from 'node:fs/promises'
@@ -90,7 +91,7 @@ async function snapshot(config, head) {
   const startup = !verified ? 'UNVERIFIED' : head.started ? 'STARTED' : 'UNCONFIRMED'
   const protectedRollback = rollbackAvailable && !!head.protectPrevious && !head.started
   return { config, previous, installed, requested, extensions, revision, settings, registry: registry.hash, verified, rollbackAvailable,
-    startup, protectedRollback,
+    startup, protectedRollback, migrationBackup:verified && !!head.migration,
     enabled: registry.data[manifest.id] === true }
 }
 
@@ -222,6 +223,11 @@ export async function rollbackReviewed(config, revision, token, assertOffline, a
 export async function manage(request, verifyBuild) {
   const { action, config } = request
   if (action === 'recover') return recoverInstallation(config, request.token, requireOffline)
+  if (action === 'previewMigration') return restoreMigration(config)
+  if (action === 'restoreMigration') {
+    if (typeof request.token !== 'string') throw Error('INVALID_REQUEST')
+    return restoreMigration(config,request.token,requireOffline)
+  }
   const pending = await recoveryStatus(config)
   if (pending) {
     if (action === 'open') return { config, recovery: pending }
@@ -259,6 +265,7 @@ export async function applyReviewedBuild(state, plan, build, assertOffline, auth
   if (selectionPlan(state, plan.requested, plan.extensions ?? []).token !== plan.token) throw Error('安装方案已失效。')
   if (digest(build.ids) !== digest(plan.all)) throw Error('构建结果与预览不一致，已停止安装。')
   const result = await installSelection({ config, source: build.folder, digest: build.digest, previous: state.previous, authorize,
+    backupSettings: checkpoint => backupMigration(config,checkpoint,state.settings,plan.all.includes('headings')),
     async beforeSwap(head) {
       await assertOffline(config)
       if ((await snapshot(config, head)).revision !== state.revision) throw Error('安装期间目录或设置发生变化，未换包。')

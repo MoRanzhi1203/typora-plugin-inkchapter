@@ -1,7 +1,7 @@
 /** Shared by local command dispatch and the public capability inventory. No path,
  * executable, shell fragment, settings object or dependency graph is a valid argument. */
 import { planSwitch, applySwitch, planModule, applyModule, stageCandidate, activate,
-  previewRollback, rollback, recover, profileStatus } from './development-candidate.mjs'
+  previewRollback, rollback, recover, profileStatus, previewMigration, recoverMigration } from './development-candidate.mjs'
 
 import { libraryPlan, libraryApply } from './library-installation.mjs'
 
@@ -30,6 +30,8 @@ export const moduleCommands = {
   module_apply: command(applyModule,{...change,token:digest},{...applied,diskState:'string',operation:'string'}),
   stage_candidate: command(stageCandidate,{jobId:digest,profile},{...review,added:'array',removed:'array'}),
   activate_candidate: command(activate,{jobId:digest,profile,token:digest},applied),
+  preview_migration: command(previewMigration,{profile},{profile:'string',digest:'string',token:'string'}),
+  restore_migration: command(recoverMigration,{profile,token:digest},{profile:'string',state:'string',restartRequired:'boolean'}),
   preview_rollback: command(previewRollback,{profile},{...review,all:'array'}),
   rollback_candidate: command(rollback,{profile,revision:digest,token:digest},applied),
   recover: command(recover,{profile,token:digest},{restored:['string','null'],restartRequired:'boolean'}),

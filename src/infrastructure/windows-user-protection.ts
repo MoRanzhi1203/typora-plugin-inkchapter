@@ -3,7 +3,7 @@ import * as path from 'path'
 
 // ── DPAPI 子进程 ─────────────────────────────────────────────────────
 
-const entropy = '$entropy = if ($payload.trust -eq "installer") { [Text.Encoding]::ASCII.GetBytes("InkChapter/InstallationGrant/v1") } elseif ($payload.trust) { [Text.Encoding]::ASCII.GetBytes("InkChapter/ClientTrust/v1") } else { $null }'
+const entropy = '$entropy = if ($payload.trust -eq "migration") { [Text.Encoding]::ASCII.GetBytes("InkChapter/SettingsMigration/v1") } elseif ($payload.trust -eq "installer") { [Text.Encoding]::ASCII.GetBytes("InkChapter/InstallationGrant/v1") } elseif ($payload.trust) { [Text.Encoding]::ASCII.GetBytes("InkChapter/ClientTrust/v1") } else { $null }'
 const PROTECT_SCRIPT = [
   "$ErrorActionPreference = 'Stop'",
   '[Console]::InputEncoding = [Text.UTF8Encoding]::new($false)',
@@ -64,7 +64,7 @@ function runPowerShell(script: string, payload: Record<string, string>): Promise
     const timer = setTimeout(() => fail(new Error('DPAPI_TIMEOUT')), DPAPI_TIMEOUT_MS)
     child.stdout.setEncoding('utf8')
     child.stdout.on('data', (chunk: string) => {
-      if (stdout.length + chunk.length > MAX_CIPHER_CHARS) {
+      if (stdout.length + chunk.length > (payload.trust === 'migration' ? 12 * 1024 * 1024 : MAX_CIPHER_CHARS)) {
         fail(new Error('DPAPI_OUTPUT_TOO_LARGE'))
         return
       }
@@ -114,3 +114,4 @@ function windowsProtection(trust:string):DpapiRunner {
 export const defaultDpapiRunner=windowsProtection('')
 export const clientTrustProtection=windowsProtection('client-trust')
 export const installationProtection=windowsProtection('installer')
+export const migrationProtection=windowsProtection('migration')

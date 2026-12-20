@@ -91,6 +91,8 @@ class Manager:
         self.apply.grid(row=6, column=1, sticky='ew')
         self.delegate_button = ttk.Button(pane, text='授权离线切换…', command=self.delegate)
         self.delegate_button.grid(row=7,column=0,sticky='w',pady=px(6))
+        self.migration = ttk.Button(pane, text='检查迁移前设置…', command=self.review_migration)
+        self.migration.grid(row=7,column=0,sticky='e',pady=px(6))
         self.revoke_button = ttk.Button(pane, text='撤销授权…', command=self.revoke)
         self.revoke_button.grid(row=7,column=1,sticky='e',pady=px(6))
         self.controls()
@@ -103,6 +105,8 @@ class Manager:
             widget.configure(state='disabled' if self.busy else 'normal')
         available = not self.busy and self.state and self.state.get('rollbackAvailable')
         self.rollback.configure(state='normal' if available else 'disabled')
+        restore = not self.busy and self.state and self.state.get('migrationBackup')
+        self.migration.configure(state='normal' if restore else 'disabled')
         recovery = self.state and self.state.get('recovery')
         if recovery:
             for widget in self.presets:
@@ -256,6 +260,18 @@ class Manager:
         self.draw()
         self.message.configure(text=f'已选 {len(self.selected)} 项。检查后显示必要依赖及要卸载的模块。未选择业务模块时仅安装核心。')
         self.controls()
+
+    def review_migration(self):
+        if self.busy or not self.state or not self.state.get('migrationBackup'):
+            return
+        config = self.state['config']
+        def reviewed(plan):
+            text = (f"将恢复本次安装前的设置（版本 {plan['from']} → {plan['to']}）。\n"
+                    "请先退出 Typora。只恢复设置，不恢复文稿。若准备回退程序，请在重新启动前完成回退。\n" + config)
+            if messagebox.askyesno('恢复迁移前设置', text, default='no', parent=self.root):
+                self.call(dict(config=config, action='restoreMigration', token=plan['token']),
+                          lambda _: self.load(Path(config)))
+        self.call(dict(config=config, action='previewMigration'), reviewed)
 
     def review_rollback(self):
         if not self.busy and self.state and self.state.get('rollbackAvailable'):

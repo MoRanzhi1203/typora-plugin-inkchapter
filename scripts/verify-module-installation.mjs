@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, readFile, writeFile, realpath, rm, cp } from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
+import { migrateIndependentControls } from '../src/settings/independent-controls.ts'
+import { restoreMigration } from './settings-migration.mjs'
 import { observeStartup } from '../src/infrastructure/installation-startup.ts'
 import { verifyInstallationScope, verifyLibraryChange } from './verify-installation-grant.mjs'
 import { verifyRecovery } from './verify-installation-recovery.mjs'
@@ -366,7 +368,37 @@ try {
   assert.equal(await observed('active'),true)
   assert.equal((await open()).startup,'STARTED')
   assert.deepEqual(await readFile(untouched),before)
-  console.log(JSON.stringify({ startup: true, libraryChanges: true, extensions: true, core: core.digest, navigation: nav.digest, rollback: true, processRecovery: true, preservedSettings: true, manager: true, headingPackage: path.dirname(heading.folder),
+  if (process.platform === 'win32') {
+    const historical = { version:11,settings:{ headingNumbering:{ enabled:true,headingStructureMode:'strict' },
+      ui:{ ribbon:false },preserve:'仅限合成旧配置' } }
+    await writeFile(untouched,JSON.stringify(historical))
+    const legacy = await open()
+    const plan = await manage({action:'review',config,revision:legacy.revision,selected:['headings']})
+    await applyReviewedBuild(legacy,plan,heading,isolated)
+    const after = await open()
+    assert.equal(after.migrationBackup,true)
+    assert.deepEqual(JSON.parse(await readFile(untouched)),historical)
+    await assert.rejects(restoreMigration(config),/MIGRATION_NOT_APPLIED/)
+    const migrated = structuredClone(historical)
+    assert.equal(migrateIndependentControls(migrated.settings,true),true)
+    assert.equal(migrated.settings.headingNumberingScopes.globalDefault.numberingStart,'h2')
+    await writeFile(untouched,JSON.stringify(migrated))
+    const undo = await restoreMigration(config)
+    assert.ok(!JSON.stringify(undo).includes(historical.settings.preserve))
+    await assert.rejects(restoreMigration(config,'0'.repeat(64),isolated),/STALE_PLAN/)
+    const edited = structuredClone(migrated)
+    edited.settings.ui.ribbon = true
+    await writeFile(untouched,JSON.stringify(edited))
+    await assert.rejects(restoreMigration(config,undo.token,isolated),/MIGRATION_DIVERGED/)
+    assert.deepEqual(JSON.parse(await readFile(untouched)),edited)
+    await writeFile(untouched,JSON.stringify(migrated))
+    await assert.rejects(restoreMigration(config,undo.token,() => { throw Error('HOST_BUSY') }),/HOST_BUSY/)
+    assert.deepEqual(JSON.parse(await readFile(untouched)),migrated)
+    assert.equal((await restoreMigration(config,undo.token,isolated)).state,'SETTINGS_RESTORED')
+    assert.deepEqual(JSON.parse(await readFile(untouched)),historical)
+    await assert.rejects(restoreMigration(config,undo.token,isolated),/MIGRATION_NOT_APPLIED/)
+  }
+  console.log(JSON.stringify({ settingsRecovery:process.platform === 'win32', startup: true, libraryChanges: true, extensions: true, core: core.digest, navigation: nav.digest, rollback: true, processRecovery: true, preservedSettings: true, manager: true, headingPackage: path.dirname(heading.folder),
     captionPackages: [...captionPackages, captions].map(pkg => path.dirname(pkg.folder)) }))
 } finally {
   if (path.dirname(sandbox) !== tmp || await realpath(sandbox) !== sandbox || !path.basename(sandbox).startsWith('ic-verify-')) throw Error('Unexpected verification folder')

@@ -99,7 +99,7 @@ export async function recoverInstallation(config, token, assertOffline, checkpoi
   })
 }
 
-async function swapPackage({ config, source, digest, previous, verify, beforeSwap, checkpoint, authorize }, journal) {
+async function swapPackage({ config, source, digest, previous, verify, beforeSwap, checkpoint, authorize, backupSettings }, journal) {
   const plugins = path.join(config, 'plugins'), target = path.join(plugins, id)
   await canonical(plugins)
   const { data } = await inspectPackage(source, digest)
@@ -124,10 +124,14 @@ async function swapPackage({ config, source, digest, previous, verify, beforeSwa
   for (const [name, bytes] of data) await writeFile(path.join(stage, name), bytes, { flag: 'wx', flush: true })
   await inspectPackage(stage, digest)
   await beforeSwap?.(await journal.head())
+  const migration = await backupSettings?.(journal.migrationTarget(path.basename(backup)))
+  // A protected checkpoint can require a slow account operation. Check the
+  // stopped host, live grant and configuration again before taking the journal.
+  if (migration) await beforeSwap?.(await journal.head())
   await canonical(config)
   await canonical(plugins)
   if (!installed && await exists(target)) throw Error('安装目标已变化，请重新检查')
-  const item = await journal.begin(backup, previous, digest)
+  const item = await journal.begin(backup, previous, digest, migration)
   let moved = false, swapped = false
   try {
     await checkpoint?.('STAGED')

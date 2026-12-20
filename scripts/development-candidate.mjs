@@ -135,7 +135,7 @@ export async function profileStatus(_,profile) {
   if (result.recovery) return { profile, recovery: result.recovery }
   const { revision, installed, requested, previous, enabled, rollbackAvailable, verified } = result
   return { profile, revision, installed, requested, digest: previous ?? null, enabled, verified, rollbackAvailable,
-    startup:result.startup,protectedRollback:result.protectedRollback }
+    startup:result.startup,protectedRollback:result.protectedRollback,migrationBackup:result.migrationBackup }
 }
 export async function checkedOutput(w,jobId) {
   const { dir,record } = await current(w,jobId)
@@ -206,6 +206,13 @@ export async function applyModule(w,profile,operation,moduleId,jobId,token) {
   ensure(after.verified,'READBACK_FAILED')
   return { ...after, operation, moduleId, restartRequired:true,
     diskState:operation === 'uninstall' ? 'UNINSTALLED' : 'RESTART_REQUIRED' }
+}
+export async function previewMigration(_,profile) {
+  return { profile,...await manage({action:'previewMigration',config:await profilePath(profile)}) }
+}
+export async function recoverMigration(_,profile,token) {
+  id(token)
+  return { profile,...await manage({action:'restoreMigration',config:await profilePath(profile),token}) }
 }
 export async function previewRollback(_,profile) {
   const config = await profilePath(profile)

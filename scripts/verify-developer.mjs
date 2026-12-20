@@ -50,7 +50,7 @@ for (const i of [0,1,2,3]) {
   assert.throws(() => compatible(w,...bad),/VERSION_INCOMPATIBLE/)
 }
 const profile = 'qa-' + '0'.repeat(36), digest = '0'.repeat(64)
-const rejected = [['authorize'],['issueAuthority'],['library_plan',digest,'fake',digest],
+const rejected = [['preview_migration','outside'],['restore_migration',profile,'unsafe'],['authorize'],['issueAuthority'],['library_plan',digest,'fake',digest],
   ['library_plan',digest,'1'.repeat(32),'file.exe'],['library_apply',digest,'1'.repeat(32),'rollback','bad'],
   ['switch_plan',profile,'uninstall','headings'],['switch_apply',profile,'disable','headings','x'],
   ['module_plan',profile,'install','bad.name',digest],['module_plan',profile,'execute','headings',digest],
