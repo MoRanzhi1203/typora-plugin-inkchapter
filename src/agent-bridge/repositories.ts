@@ -1,5 +1,5 @@
 import type { RepositoryAccess,RepositoryChoice } from '../image-management/repository-access'
-import type { RemoteItem } from '../image-management/github-resources'
+import type { RemoteItem,Repository } from '../image-management/github-resources'
 import { inspect } from '../image-management/image-validation'
 import { opaque,Refusal } from './document'
 import { sha } from './local-target'
@@ -8,11 +8,13 @@ import type { TaskPlan } from './tasks'
 
 type Listed = { generation:number; expires:number; item:RemoteItem; choice:RepositoryChoice }
 const denied = ():never => { throw new Refusal('ACCESS_UNVERIFIED') }
-export function repositoryTool(tool:string) { return tool.endsWith('_repositories') || tool.endsWith('_repository') || tool.endsWith('_repository_file') }
+export function repositoryTool(tool:string) { return tool.endsWith('_repository_share') || tool.endsWith('_repositories') || tool.endsWith('_repository') || tool.endsWith('_repository_file') }
 
 /** Each slot is a local selection, not an index into an arbitrary client list.
  * Expose only approved scopes, filenames and verified, pinned file bytes. */
 export class Repositories {
+  private share?:{ name:string; ids:string[]; choice:RepositoryChoice; repo:Repository; id:string; hash:string;
+    expires:number; version:string; generation:number; baseline:string }
   private choices:RepositoryChoice[]
   private files = new Map<string,Listed>()
   private content?:{ bytes:Buffer; id:string; expires:number }
@@ -28,7 +30,69 @@ export class Repositories {
       return catalog
     } catch { return denied() }
   }
-  dispose() { this.files.clear(); this.content = undefined }
+  release() { this.share = undefined }
+  private sharePlan(args:Args,generation:number,baseline:string):TaskPlan {
+    const saved = args.planId ? this.share : undefined
+    if (args.planId && (!saved || saved.id !== args.planId || saved.generation !== generation || saved.version !== args.version ||
+      saved.hash !== args.candidateHash || saved.baseline !== baseline || saved.expires <= this.now())) throw new Refusal('STALE_PLAN')
+    const choice = saved?.choice ?? this.choices.find(c => c.slot === args.slot)
+    if (!choice?.share) throw new Refusal('PERMISSION_DENIED')
+    const ids = saved?.ids ?? args.targets!.map(t => t.resourceId)
+    if (new Set(ids).size !== ids.length) throw new Refusal('INVALID_REQUEST')
+    const rows = ids.map(id => {
+      const row = this.files.get(id)
+      if (!row || row.generation !== generation || row.expires <= this.now()) throw new Refusal('STALE_PLAN')
+      return row
+    })
+    const files = rows.map(row=>row.item)
+    if (new Set(files.map(f=>JSON.stringify([f.repo.id,f.repo.commit,f.path]))).size !== files.length) throw new Refusal('INVALID_REQUEST')
+    if (choice.share === 'public' && files.some(f=>f.repo.private)) throw new Refusal('PERMISSION_DENIED')
+    return { preview:()=>({ title:'跨仓清单',lines:[],canRun:true }),run:async ctx=>{
+      this.release()
+      const check = () => {
+        ctx.check()
+        if (saved && this.now() >= saved.expires || rows.some((r,i)=>r.expires <= this.now() || this.files.get(ids[i]) !== r))
+          throw new Refusal('STALE_PLAN')
+      }
+      const catalog = this.check(), api = catalog.client(choice,ctx.signal,check)
+      try {
+        const dest = await api.repository(catalog.resolve(choice))
+        if (!dest.writable || (dest.private ? 'private' : 'public') !== choice.share) throw new Refusal('PERMISSION_DENIED')
+        if (saved && (dest.id !== saved.repo.id || dest.branch !== saved.repo.branch || dest.commit !== saved.repo.commit))
+          throw new Refusal('RESOURCE_CHANGED')
+        await api.checkDirectory(dest)
+        const sources = new Set(rows.map(r=>r.item.repo))
+        for (const repo of sources) {
+          const row = rows.find(r=>r.item.repo === repo)!
+          const fresh = await catalog.client(row.choice,ctx.signal,check).recheck(repo)
+          if (fresh.commit !== repo.commit) throw new Refusal('RESOURCE_CHANGED')
+        }
+        check()
+        const bytes = Buffer.from(catalog.shareIndex(dest,files),'utf8'), hash = sha(new Uint8Array(bytes))
+        const name = saved?.name ?? 'share-' + opaque() + '.md'
+        const file = [dest.profile.remoteDirectory,name].filter(Boolean).join('/')
+        const details = { slot:choice.slot,branch:dest.branch,visibility:choice.share,name,count:ids.length,sources:sources.size }
+        if (!saved) {
+          const id = opaque(), expires = Math.min(this.now()+60000,...rows.map(r=>r.expires))
+          this.share = { name,ids,choice,repo:dest,id,hash,expires,version:args.version!,generation,baseline }
+          ctx.verified({ result:'SHARE_PLANNED',planId:id,expiresAt:expires,sha256:hash,bytes:bytes.length,details })
+          return { items:rows.map((row,i)=>({ resourceId:ids[i],name:row.item.path,group:row.choice.slot,
+            kind:row.item.kind,bytes:row.item.size,state:row.item.repo.private ? 'private' : 'public' })) }
+        }
+        if (hash !== saved.hash) throw new Refusal('RESOURCE_CHANGED')
+        const result = await api.create(dest,file,bytes,async () => {
+          check(); await ctx.beforeEffect!(); check(); ctx.effect()
+        },true)
+        check()
+        ctx.verified({ result:'MANIFEST_VERIFIED',sha256:hash,bytes:bytes.length,details })
+        return { link:result.link }
+      } catch (error) {
+        if (error instanceof Refusal) throw error
+        check(); return denied()
+      }
+    } }
+  }
+  dispose() { this.release(); this.files.clear(); this.content = undefined }
   private chunk(id:string,offset=0) {
     const content = this.content
     if (!content || id !== content.id || content.expires <= this.now()) throw new Refusal('STALE_PLAN')
@@ -36,7 +100,8 @@ export class Repositories {
     const end = Math.min(content.bytes.length,offset+18432)
     return { offset,base64:content.bytes.subarray(offset,end).toString('base64'),nextOffset:end < content.bytes.length ? end : null }
   }
-  plan(tool:TaskTool,args:Args,generation:number):TaskPlan {
+  plan(tool:TaskTool,args:Args,generation:number,baseline:string):TaskPlan {
+    if (tool.endsWith('_repository_share')) return this.sharePlan(args,generation,baseline)
     const catalog = this.check()
     const scopes = tool === 'inkchapter_list_repositories', reading = tool === 'inkchapter_read_repository_file'
     const selected = reading ? this.files.get(args.resourceId!) : undefined
@@ -49,7 +114,7 @@ export class Repositories {
       if (scopes) {
         const items = this.choices.map(c => {
           const p = catalog.resolve(c)
-          return { slot:c.slot,repository:p.owner+'/'+p.repository,branch:p.branch || null,directory:p.remoteDirectory,auth:c.cli ? 'cli' : 'stored' }
+          return { slot:c.slot,...(c.share && { share:c.share }),repository:p.owner+'/'+p.repository,branch:p.branch || null,directory:p.remoteDirectory,auth:c.cli ? 'cli' : 'stored' }
         })
         ctx.verified({ result:'REPOSITORY_SCOPES',details:{ items } })
         return
@@ -90,6 +155,7 @@ export class Repositories {
         const entries = await api.list(repo)
         check()
         if (entries.length > 512 || entries.some(e => e.size < 0 || Buffer.byteLength(e.path) > 512)) throw new Refusal('LIMIT_EXCEEDED')
+        if (this.share?.ids.some(id=>this.files.get(id)?.choice.slot === auth.slot)) this.release()
         for (const [id,row] of this.files) if (row.choice.slot === auth.slot || row.expires <= this.now()) this.files.delete(id)
         const expires = this.now()+180000
         const items = entries.map(item => {

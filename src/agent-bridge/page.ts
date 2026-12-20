@@ -94,6 +94,7 @@ class AgentPage extends SettingTab {
       }
     }
     if (peer) text(bar,'small',peer.client.name + ' · ' + peer.session.slice(0,8) + ' · ' + peer.document + (peer.canSave ? ' · 可保存' : ' · 不原位保存') +
+      (peer.permissions?.includes('repositoryShare') ? ' · 可在指定仓库发布清单' : '') +
       (peer.permissions?.includes('imageGlobal') ? ' · 可改全局图片策略' : '') +
       (peer.permissions?.includes('imageInitialize') ? ' · 可初始化图库' : '') +
       (peer.permissions?.includes('imageAdopt') ? ' · 可使用非空目录' : '') +
@@ -372,9 +373,16 @@ class AgentPage extends SettingTab {
           text(select,'option','不授权').value = ''
           text(select,'option','使用已存凭据').value = 'stored'
           if (cli) text(select,'option','使用本机 GitHub CLI 登录').value = 'cli'
-          select.onchange = event => {
+          const destination = text(row,'select')
+          text(destination,'option','不允许发布清单').value = ''
+          text(destination,'option','仅允许发布到私有仓').value = 'private'
+          text(destination,'option','允许发布到公开仓（任何人可见）').value = 'public'
+          let auth = '',share:''|'private'|'public' = ''
+          select.onchange = destination.onchange = event => {
             if (!event.isTrusted) return
-            if (select.value) selection.set(slot,{ slot,binding,cli:select.value === 'cli' })
+            if (event.target === select) auth = select.value
+            else share = destination.value === 'private' || destination.value === 'public' ? destination.value : ''
+            if (auth) selection.set(slot,{ slot,binding,cli:auth === 'cli',...(share && { share }) })
             else selection.delete(slot)
           }
         }
@@ -400,7 +408,7 @@ class AgentPage extends SettingTab {
         const inbox = button(actions, '仅接收任务', () => sessions.decide(pending.id, 'inbox'))
         inbox.title = '只接收本次预览范围，不叠加勾选项'
       }
-      const basic = () => [...selected].filter(key => !key.startsWith('image') && key !== 'libraryIndex' && key !== 'documentOpen' && key !== 'documentCreate' && key !== 'documentSaveAs' && key !== 'lockControl' && key !== 'printWrite' && key !== 'printManage' && key !== 'typographyWrite' && key !== 'typographyManage' && key !== 'hostCheck' && key !== 'hostWrite' && key !== 'recoveryResolve' && key !== 'recoveryExport' && key !== 'recoveryDelete' && key !== 'documentHistory' && key !== 'workflowImages' && key !== 'workflowExport' && key !== 'moduleManage' && key !== 'viewControl' && key !== 'configWrite' && key !== 'formatDelete' && key !== 'workflowManage')
+      const basic = () => [...selected].filter(key => !key.startsWith('image') && key !== 'repositoryShare' && key !== 'libraryIndex' && key !== 'documentOpen' && key !== 'documentCreate' && key !== 'documentSaveAs' && key !== 'lockControl' && key !== 'printWrite' && key !== 'printManage' && key !== 'typographyWrite' && key !== 'typographyManage' && key !== 'hostCheck' && key !== 'hostWrite' && key !== 'recoveryResolve' && key !== 'recoveryExport' && key !== 'recoveryDelete' && key !== 'documentHistory' && key !== 'workflowImages' && key !== 'workflowExport' && key !== 'moduleManage' && key !== 'viewControl' && key !== 'configWrite' && key !== 'formatDelete' && key !== 'workflowManage')
       button(actions, '读取正文', () => sessions.decide(pending.id, 'read', basic(),{},[...selection.values()]))
       button(actions, '正文及检查', () => sessions.decide(pending.id, 'inspect', basic(),{},[...selection.values()]))
       button(actions, '允许提案', () => sessions.decide(pending.id, 'propose', basic(),{},[...selection.values()]))

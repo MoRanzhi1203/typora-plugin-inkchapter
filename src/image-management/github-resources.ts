@@ -43,18 +43,19 @@ export class GitHubResources {
   constructor(private credentials: ImageCredentialStore, private signal: AbortSignal,
     private current: () => void, private request = githubContentsRequest, private cli = false) {}
   private async call(profile: ImageRemoteProfile, suffix: string, create?: { branch: string; content: string; message: string },
-    effect?: () => void, maxBytes?: number) {
+    effect?: () => void | Promise<void>, maxBytes?: number) {
     check(validProfile(profile)); this.current()
     if (this.cli) {
       if (this.signal.aborted) throw Error('ACCESS_UNVERIFIED')
-      effect?.()
+      if (effect) { await effect(); this.current() }
       const response = await cliRequest({ path: '/repos/' + repositoryName(profile) + suffix, signal: this.signal, create, maxBytes })
       this.current()
       return response
     }
     const auth = await this.credentials.read(resolveCredentialReferenceId(profile))
     if (!auth.ok || this.signal.aborted) throw Error('ACCESS_UNVERIFIED')
-    this.current(); effect?.()
+    this.current()
+    if (effect) { await effect(); this.current() }
     const response = await this.request({ token: auth.secret, path: '/repos/' + repositoryName(profile) + suffix,
       signal: this.signal, create, maxBytes })
     this.current()
@@ -144,9 +145,9 @@ export class GitHubResources {
     check(bytes.length === data.size)
     return { bytes, blob }
   }
-  async create(repo: Repository, file: string, bytes: Buffer, effect: () => void) {
+  async create(repo: Repository, file: string, bytes: Buffer, effect: () => void | Promise<void>, pinned = false) {
     const current = await this.recheck(repo)
-    check(current.writable && allowed(current.profile, file) && bytes.length && bytes.length <= 8 * 1024 * 1024)
+    check((!pinned || current.commit === repo.commit) && current.writable && allowed(current.profile, file) && bytes.length && bytes.length <= 8 * 1024 * 1024)
     const target = '/contents/' + encodeRepoPath(file)
     const parts = file.split('/'), name = parts.pop()
     check(!(await this.directory(current, parts.join('/'))).some(e => e.path === name))

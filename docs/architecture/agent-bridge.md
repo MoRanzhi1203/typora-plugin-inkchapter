@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.58.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.59.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -374,6 +374,13 @@ apply_modules 在交接期间复查输入法、独占权、源与磁盘一致性
 - [收件状态机](../../src/agent-bridge/assignments.ts)每个连接只允许一个等待者和一个活动任务。独立新会话生成随机 32 位小写十六进制 workerId，不能复用已完成标识。等待调用约 20 秒，每秒刷新一次，最近 4.5 秒未刷新即不可发起。等待连接 → 等待授权 → 排队（30 秒）→ 执行（5 分钟）→ 可选本地确认 → 成功、失败、取消或阻塞。客户端应主动轮询；取消无法召回已传出的数据。
 - 仅收件模式只开放能力发现和上表三项。选区、章节、全文和标题结构无需额外读取；诊断需 inspect 和同版核验，资源需 resources，交付需 export。编辑与实际操作仍需各自授权。附带正文授权时，限定派发范围不撤销已授予的读取权。授权绑定到 MCP 连接；同一客户端进程内的聊天不是不同安全主体，需使用独立会话及专用进程。
 - 关联创建 propose_edits、propose_diagnostic_fixes、propose_resource_transfer 或 export_document 时必须同时传 workerId 与 assignmentId，并与任务类型匹配。资源及导出另需全新 clientId。未经关联的旧回执不会被计入。取消、超时、换稿和断线作废未执行审批；已发出的效果无法核实则标记 OUTCOME_UNKNOWN，禁止重试。最近一次任务的重复回传只返回终态。最近 20 条结果仅在本窗口内存中保存；断开去除回传正文，关闭清空。
+
+## 跨仓清单的连续发布
+
+原 inkchapter_create_share_manifest 的逐次确认保留。新路径需要连续修改、repositoryShare 与本人选定的发布目的地，隐含 repositoryList 和 repositoryCheck，不授予文件内容、任意上传、覆盖或删除。list_repositories 仅对获准目标返回 share=private/public；该值必须与真实可见性相同。
+
+1. 分仓调用 inkchapter_list_repository，再用 inkchapter_plan_repository_share 指定目标 slot 和 targets（1–64 个不同的 {resourceId}）。私有来源不得指向公开目标。预案不写入，get_task_status 返回有序条目、目标、清单名称、planId、sha256 和 expiresAt；有效期不超过 60 秒及最早到期的来源编号。
+2. 交接后用 inkchapter_publish_repository_share 传 planId、candidateHash（上一步 sha256）、ownerEpoch，两个请求各传同一 docId、version 和不同 clientId。逐仓复查身份、分支、可见性与固定提交，目标还须允许新建且文件名未占用。发送前再次检查授权、输入与交接。清单只含固定提交链接，不复制原文件。成功以 MANIFEST_VERIFIED 和写入提交的回读为准；回执 link 为固定版本。若结果不明，核对预览中的文件名，禁止盲重试。发布不会变更仓库可见性或授予读者访问权限。
 
 ## 只读仓库契约
 

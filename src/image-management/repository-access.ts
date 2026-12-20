@@ -1,13 +1,13 @@
 import * as path from 'path'
 import { githubCli } from './github-cli-request'
-import { GitHubResources,repositoryName,validProfile } from './github-resources'
+import { GitHubResources,repositoryName,validProfile,shareIndex } from './github-resources'
 import { WindowsDpapiCredentialStore,resolveCredentialReferenceId } from './image-credential-store'
 import type { ImageCredentialStore } from './image-credential-store'
 import { resolveImageSettings } from './image-settings'
 import type { ImageSettings,ImageRemoteProfile } from './image-settings'
 import type { githubContentsRequest } from './github-connection-test'
 
-export interface RepositoryChoice { slot:number; binding:string; cli:boolean }
+export interface RepositoryChoice { slot:number; binding:string; cli:boolean; share?:'private'|'public' }
 export type RepositoryAccess = ReturnType<typeof repositoryAccess>
 export function repositoryAccess(data:()=>string,read:()=>Partial<ImageSettings>|undefined,
   credential?:()=>ImageCredentialStore|undefined,request?:typeof githubContentsRequest) {
@@ -22,6 +22,7 @@ export function repositoryAccess(data:()=>string,read:()=>Partial<ImageSettings>
     profile.remoteDirectory.length <= 512 && profile.remoteDirectory.split('/').length <= 16 && repositoryName(profile).length <= 160 &&
     !/[\u202a-\u202e\u2066-\u2069\x00-\x1f]/.test(repositoryName(profile) + profile.remoteDirectory + profile.branch)
   return {
+    shareIndex,
     choices() {
       const cli = !!githubCli()
       return snapshot().flatMap((p,slot) => available(p) && store ? [{ slot,binding:binding(p),cli,

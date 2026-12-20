@@ -1,6 +1,6 @@
 /** Shared, closed schemas. No host, SDK or platform imports. */
 export const protocol = '1.4'
-export const connectorVersion = '1.58.0'
+export const connectorVersion = '1.59.0'
 export const frameLimit = 65536
 export const idPattern = /^[a-f0-9]{32}$/
 export type Patch = { start: number; end: number; before: string; after: string }
@@ -37,6 +37,7 @@ export const permissions = {
   workflowExport: '工作流连续导出到本稿目录（编号副本同目录，排版文件另建子目录，排版可能加载图片，不覆盖）',
   repositoryCheck: '检查选定 GitHub 仓库的连接、凭据状态、分支、目录和可见性（发送网络请求）',
   repositoryList: '列出选定 GitHub 仓库下的图片和 Markdown 路径及大小（含连接检查）',
+  repositoryShare: '在另选的 GitHub 目标目录连续新建分享清单（含目录查询、跨仓链接，需交接）',
   repositoryRead: '读取选定目录的图片和 Markdown 文件内容（含私有文件和目录查询）',
   imageDocument: '查看当前图片策略并修改本文档的图片配置覆盖（需连续修改）',
   imageFolder: '查看当前图片策略并修改所在文件夹的图片配置覆盖（影响其他文档，需连续修改）',
@@ -141,6 +142,9 @@ export const tasks = {
     target:{ type:'string',enum:['document-directory'] },conflict:{ type:'string',enum:['reject'] },
     targets:{ type:'array',minItems:1,maxItems:24,items:schema({ resourceId:id }) } }),
   inkchapter_execute_image_conversion: schema({ taskId:id,ownerEpoch:id }),
+  inkchapter_plan_repository_share: schema({ ...action,slot:{ type:'integer',minimum:0,maximum:11 },
+    targets:{ type:'array',minItems:1,maxItems:64,items:schema({ resourceId:id }) } }),
+  inkchapter_publish_repository_share: schema({ ...action,ownerEpoch:id,planId:id,candidateHash:{ type:'string',pattern:'^[a-f0-9]{64}$' } }),
   inkchapter_list_repositories: schema(action),
   inkchapter_check_repository: schema({ ...action,slot:{ type:'integer',minimum:0,maximum:11 } }),
   inkchapter_list_repository: schema({ ...action,slot:{ type:'integer',minimum:0,maximum:11 } }),
@@ -169,11 +173,12 @@ export function permitted(permissions: readonly Permission[], service: { formats
   const imageScopes = (has('imageDocument') || has('imageFolder') || has('imageGlobal')) && service.policy?.()
     ? { document:has('imageDocument'),folder:has('imageFolder'),global:has('imageGlobal'),locations:has('imageLocations'),initialize:has('imageInitialize'),adopt:has('imageAdopt'),automation:has('imageAutomation') } : undefined
   const repositories = has('repositoryCheck') && service.repositories?.()
-    ? { list:has('repositoryList'),read:has('repositoryRead') } : undefined
+    ? { list:has('repositoryList'),read:has('repositoryRead'),share:has('repositoryShare') } : undefined
   return { formats, actions, gallery, ...(repositories && { repositories }), ...(imageScopes && { imageScopes }), ...(has('libraryStats') && service.storage?.() ? { libraryStats:true } : {}), ...(local && { libraryRead:true,libraryIndex:has('libraryIndex') }), ...(conversions && { conversions }), inspect: has('resources') || has('imageConvert'), share: has('share') && has('gallery') && has('remoteWrite') && service.share() }
 }
 export function supports(tool: TaskTool, access: ReturnType<typeof permitted>) {
   switch (tool) {
+    case 'inkchapter_plan_repository_share': case 'inkchapter_publish_repository_share': return !!access.repositories?.share
     case 'inkchapter_list_repositories': case 'inkchapter_check_repository': return !!access.repositories
     case 'inkchapter_list_repository': return !!access.repositories?.list
     case 'inkchapter_read_repository_file': return !!access.repositories?.read
@@ -350,6 +355,8 @@ export const routes = {
   inkchapter_apply_resource_transfer: 'resource.apply',
   inkchapter_plan_image_conversion:'image.convert',
   inkchapter_execute_image_conversion:'image.execute',
+  inkchapter_plan_repository_share:'share.plan',
+  inkchapter_publish_repository_share:'share.publish',
   inkchapter_list_repositories:'remote.scopes',
   inkchapter_check_repository:'remote.connection',
   inkchapter_list_repository:'remote.list',
