@@ -105,6 +105,8 @@ class AgentPage extends SettingTab {
       (peer.permissions?.includes('imageFolder') ? ' · 可改所在文件夹图片策略' : '') +
       (peer.permissions?.includes('imageAutomation') ? ' · 可改自动传输和远端选择' : '') +
       (peer.permissions?.includes('libraryIndex') ? ' · 可收录已校验的图库图片' : '') +
+      (peer.permissions?.includes('sourceImages') ? ' · 可读取选定目录的图片' : '') +
+      (peer.permissions?.includes('copyImages') ? ' · 可读取本稿原图' : '') +
       (peer.permissions?.includes('imageConvert') ? ' · 可连续转换本稿图片' : '') +
       (peer.permissions?.includes('documentOpen') ? ' · 可打开同目录稿件，切换后断开' : '') +
       (peer.permissions?.includes('documentCreate') ? ' · 可在同目录新建空稿' : '') +
@@ -400,11 +402,18 @@ class AgentPage extends SettingTab {
         }
       }
       const directories:DirectoryChoices = {}
+      if (this.port.services) {
+        const label = text(extras,'label','图片来源（只读，仅直属图片，需另选读取来源目录）')
+        const input = text(label,'input')
+        input.type = 'text'; input.maxLength = 512; input.autocomplete = 'off'; input.placeholder = '本机完整目录'
+        input.oninput = event => { if (event.isTrusted) directories.sourceRoot = input.value }
+      }
       if (this.port.services?.policy?.()?.global) {
         const roots = text(extras,'details')
         text(roots,'summary','选择全局图片策略可用的目录')
         text(roots,'p','需勾选全局图片策略和切换目录。每项只允许一个现有本地目录，留空不授权新目录。切换图库需要已有墨章标记。初始化还需勾选创建标记和自动传输设置，非空目录另选允许非空初始化。')
         for (const role of Object.keys(directoryRoles) as DirectoryRole[]) {
+          if (role === 'sourceRoot') continue
           const label = text(roots,'label',directoryRoles[role])
           const input = text(label,'input')
           input.type = 'text'; input.maxLength = 512; input.autocomplete = 'off'; input.placeholder = '本机完整目录'
@@ -421,9 +430,9 @@ class AgentPage extends SettingTab {
         inbox.title = '只接收本次预览范围，不叠加勾选项'
       }
       const basic = () => [...selected].filter(key => !key.startsWith('image') && key !== 'repositoryShare' && key !== 'repositoryCreate' && key !== 'repositoryUpdate' && key !== 'libraryIndex' && key !== 'documentOpen' && key !== 'documentCreate' && key !== 'documentSaveAs' && key !== 'lockControl' && key !== 'printWrite' && key !== 'printManage' && key !== 'typographyWrite' && key !== 'typographyManage' && key !== 'hostCheck' && key !== 'hostWrite' && key !== 'recoveryResolve' && key !== 'recoveryExport' && key !== 'recoveryDelete' && key !== 'documentHistory' && key !== 'workflowImages' && key !== 'workflowExport' && key !== 'moduleManage' && key !== 'viewControl' && key !== 'configWrite' && key !== 'formatDelete' && key !== 'workflowManage')
-      button(actions, '读取正文', () => sessions.decide(pending.id, 'read', basic(),{},[...selection.values()]))
-      button(actions, '正文及检查', () => sessions.decide(pending.id, 'inspect', basic(),{},[...selection.values()]))
-      button(actions, '允许提案', () => sessions.decide(pending.id, 'propose', basic(),{},[...selection.values()]))
+      button(actions, '读取正文', () => sessions.decide(pending.id, 'read', basic(),{ sourceRoot:directories.sourceRoot },[...selection.values()]))
+      button(actions, '正文及检查', () => sessions.decide(pending.id, 'inspect', basic(),{ sourceRoot:directories.sourceRoot },[...selection.values()]))
+      button(actions, '允许提案', () => sessions.decide(pending.id, 'propose', basic(),{ sourceRoot:directories.sourceRoot },[...selection.values()]))
       button(actions, '连续修改正文', () => sessions.decide(pending.id, 'operate', [...selected],directories,[...selection.values()]))
       button(actions, '连续修改并允许保存本稿', () => sessions.decide(pending.id, 'save', [...selected],directories,[...selection.values()]))
       dialog.oncancel = e => { e.preventDefault(); deny() }

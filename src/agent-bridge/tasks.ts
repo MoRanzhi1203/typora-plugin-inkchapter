@@ -1,4 +1,5 @@
 import type { ImageValidation } from '../core/capability-registry'
+import { ImageSources,sourceTool } from './image-sources'
 import { repositoryTool } from './repositories'
 import type { Repositories } from './repositories'
 import { PolicyTasks,type PolicyJob } from './image-policy'
@@ -31,6 +32,8 @@ export interface TaskPlan {
   run(ctx: TaskContext): Promise<{ items?: GalleryFact[]; link?: string; chunk?:FileChunk } | void>
 }
 export interface TaskServices {
+  renderedImage?(lease:SourceLease,index:number):Promise<{ bytes:Buffer;format:string;hash:string }>
+  imageInfo?(lease:SourceLease,index:number):Record<string,unknown>
   uploadImage?(lease:SourceLease,index:number):{ bytes:Buffer;format:string;hash:string }
   repositories?:AssetPorts['repositories']
   policy?:AssetPorts['policy']
@@ -49,6 +52,7 @@ export interface ResourceControl {
 interface Job {
   repository?:{ generation:number; epoch?:string; scope?:'resource.share'|'resource.create'|'resource.overwrite' }; chunk?:FileChunk
   policy?:PolicyJob
+  source?:{ generation:number; copy:boolean }
   storage?:{ generation:number }
   library?: { generation:number;epoch?:string }
   conversion?: { generation:number;epoch?:string;version?:string }
@@ -67,6 +71,7 @@ export class ResourceTasks {
   private jobs = new Map<string, Job>()
   private used = new Set<string>()
   private active?: Job
+  private sources?:ImageSources
   private policy?:PolicyTasks
   private library?:Gallery
   private snapshot?: { version: string; ids: string[]; rows: ResourceFact[] }
@@ -84,6 +89,10 @@ export class ResourceTasks {
   }
   private get access() { return permitted(this.grant.permissions, this.port.services!) }
   private receipt(j: Job, offset?: number) {
+    if (j.source && j.status === 'SUCCEEDED') {
+      this.checkSource(j.source)
+      this.grant.snapshot(j.ref)
+    }
     if (j.repository && j.status === 'SUCCEEDED') this.checkRepository(j.repository.generation)
     return { ...(j.chunk && j.status === 'SUCCEEDED' && j.chunk(offset)),taskId: j.id, status: j.status, reason: j.reason, done: j.done, total: j.total, expiresAt: j.expires,
       ...(j.conversion && { action:j.ref.action,target:j.ref.target,conflict:j.ref.conflict,selected:j.ref.targets?.length,
@@ -117,10 +126,15 @@ export class ResourceTasks {
     this.cancel(job, reason)
     return job.effect || job.committed || job.outputs.length > 0 || job.status === 'CANCELLING'
   }
-  dispose() { this.repositories?.dispose(); if (this.active) this.cancel(this.active, 'CANCELLED'); this.snapshot = undefined }
+  dispose() { this.sources?.dispose(); this.repositories?.dispose(); if (this.active) this.cancel(this.active, 'CANCELLED'); this.snapshot = undefined }
   private checkRepository(generation:number) {
     if (!this.repositories || !this.access.repositories || generation !== (this.port.actions?.generation ?? 0)) return denied('CAPABILITY_UNAVAILABLE')
     this.repositories.check()
+  }
+  private checkSource(source:NonNullable<Job['source']>) {
+    if (source.generation !== (this.port.actions?.generation ?? 0) || !(source.copy ? this.access.copyImages : this.access.sourceImages))
+      return denied('CAPABILITY_UNAVAILABLE')
+    if (!source.copy) (this.directory ?? denied('PERMISSION_DENIED'))('sourceRoot')
   }
   private checkPolicy({ generation,target,epoch,automation,locations,initialize,adopt }:PolicyJob) {
     const access = this.access.imageScopes
@@ -142,6 +156,7 @@ export class ResourceTasks {
       this.checkRepository(j.repository.generation)
       if (j.repository.epoch) this.control!.check(j.repository.epoch,j.repository.generation,j.repository.scope)
     }
+    if (j.source) this.checkSource(j.source)
     if (j.policy) this.checkPolicy(j.policy)
     if (j.storage && (!this.access.libraryStats || j.storage.generation !== (this.port.actions?.generation ?? 0))) return denied('CAPABILITY_UNAVAILABLE')
     if (j.library) {
@@ -230,7 +245,15 @@ export class ResourceTasks {
       tool === 'inkchapter_update_repository_file' || tool === 'inkchapter_plan_repository_update' ? 'resource.overwrite' : undefined
     if (scope && args.ownerEpoch) (this.control ?? denied('PERMISSION_DENIED')).check(args.ownerEpoch,generation,scope)
     const repo = repositoryTool(tool) ? (this.repositories ?? denied('PERMISSION_DENIED')).plan(tool,args,generation,baseline,indices[0],this.port.services?.uploadImage) : undefined
-    const plan:TaskPlan = repo ?? (policy ? policy.plan : storage ? {
+    let local:TaskPlan|undefined
+    const copy = tool === 'inkchapter_copy_image'
+    if (sourceTool(tool)) {
+      const index = copy && this.snapshot?.version === args.version ? this.snapshot!.ids.indexOf(args.resourceId!) : -1
+      if (copy && index < 0) return denied('STALE_PLAN')
+      this.sources ??= new ImageSources(this.directory,this.now)
+      local = this.sources.plan(args,generation,this.port.services!,copy ? { index,row:this.snapshot!.rows[index] } : undefined)
+    }
+    const plan:TaskPlan = local ?? repo ?? (policy ? policy.plan : storage ? {
       preview:() => ({ title:'图库与图片策略',lines:[],canRun:true }),
       run:async ctx => {
         ctx.check()
@@ -241,19 +264,20 @@ export class ResourceTasks {
     } : method ? this.library!.plan(args,method,generation) : this.port.services!.plan(args, lease, indices))
     const j: Job = { ...(direct && { conversion:{ generation:this.port.actions?.generation ?? 0 } }),id: opaque(), client, request, plan, ref: args, baseline, status: args.action ? 'PLANNED' : 'AWAITING_APPROVAL',
       controller: new AbortController(), expires: this.now() + 180000, revision: opaque(), done: 0, total: indices.length || 1, effect: false, outputs: [] }
+    if (local) j.source = { generation,copy }
     if (repo) j.repository = { generation,scope,epoch:args.ownerEpoch }
     if (policy) j.policy = policy.job
     if (storage) j.storage = { generation }
     if (method) j.library = { generation,epoch:args.ownerEpoch }
     this.active = j; this.used.add(client); this.jobs.set(j.id, j)
     if (this.jobs.size > 16) this.jobs.delete(this.jobs.keys().next().value!)
-    if (method || storage || policy || repo) void this.decide(j.revision,'accept')
+    if (method || storage || policy || repo || local) void this.decide(j.revision,'accept')
     else this.changed()
     return { ...this.receipt(j), action: args.action, format: args.format, selected: indices.length }
   }
   review(): TaskPreview | undefined {
     const j = this.active
-    if (!j?.plan || j.repository || j.policy || j.storage || j.library || j.conversion || j.status === 'PLANNED') return
+    if (!j?.plan || j.source || j.repository || j.policy || j.storage || j.library || j.conversion || j.status === 'PLANNED') return
     if (j.status === 'AWAITING_APPROVAL') {
       try { return { ...j.plan.preview(), taskId: j.id, revision: j.revision } }
       catch (error) { this.fail(j, errorCode(error)); return }

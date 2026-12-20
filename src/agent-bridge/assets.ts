@@ -1,4 +1,7 @@
 import * as path from 'path'
+import { rasterizeImageElement } from '../infrastructure/content-block-clipboard'
+import { renderedImages,renderedTarget } from '../image-management/image-list-model'
+import { resolveImageResource } from '../image-management/content-block-image-resource'
 import { parseMarkdownImageReferences } from '../image-management/image-asset-model'
 import type { MarkdownImageReference } from '../image-management/image-asset-model'
 import { decodeInlineImage, decodedDimensions, inspect, single, validateImageData } from '../image-management/image-validation'
@@ -125,6 +128,32 @@ function conversion(ports: AssetPorts, lease: SourceLease, refs: MarkdownImageRe
 export function assetServices(ports: AssetPorts): TaskServices {
   const formats = (): Format[] => [...availableFormats(ports.installed), ...numberedFormats.filter(f => ports.copies?.numbering(f))]
   return {
+    async renderedImage(lease,index) {
+      const refs = references(lease), ref = refs[index], img = renderedTarget(refs,index,renderedImages())
+      if (!img || !img.isConnected || !lease.root?.contains(img) || !img.complete || !img.naturalWidth || !img.naturalHeight)
+        throw new Refusal('CAPABILITY_UNAVAILABLE')
+      const src = img.currentSrc || img.src, baseDir = path.dirname(lease.key)
+      const resource = resolveImageResource({ src,dataSrc:null,baseDir })
+      if (ref.resolved.fsPath) {
+        checkedLocal(ref.resolved.fsPath,false,baseDir)
+        if (!resource?.absolutePath || path.relative(resource.absolutePath,ref.resolved.fsPath)) throw new Refusal('TARGET_UNSAFE')
+      } else if (ref.resolved.remoteUrl) {
+        if (resource?.kind !== 'http' || new URL(src).href !== new URL(ref.resolved.remoteUrl).href) throw new Refusal('TARGET_UNSAFE')
+      } else if (resource?.kind !== 'data' || src !== ref.resolved.decoded) throw new Refusal('TARGET_UNSAFE')
+      let png:string
+      try { png = await rasterizeImageElement(img) } catch { throw new Refusal('ACCESS_UNVERIFIED') }
+      if (!img.isConnected || !lease.root.contains(img) || (img.currentSrc || img.src) !== src || renderedTarget(refs,index,renderedImages()) !== img)
+        throw new Refusal('RESOURCE_CHANGED')
+      return decodeInlineImage(png)
+    },
+    imageInfo(lease,index) {
+      const ref = references(lease)[index]
+      if (!ref) throw new Refusal('STALE_PLAN')
+      const url = ref.resolved.remoteUrl
+      let origin:string|undefined
+      if (url) try { const remote = new URL(url); if (/^https?:$/.test(remote.protocol)) origin = remote.origin } catch { /* unavailable */ }
+      return { column:ref.startColumn,alt:Array.from(ref.altText).slice(0,240).join(''),...(origin && { origin }) }
+    },
     uploadImage(lease,index) {
       const ref = references(lease)[index]
       if (!ref) throw new Refusal('STALE_PLAN')

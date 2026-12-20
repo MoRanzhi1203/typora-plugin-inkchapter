@@ -1,6 +1,6 @@
 /** Shared, closed schemas. No host, SDK or platform imports. */
 export const protocol = '1.4'
-export const connectorVersion = '1.60.0'
+export const connectorVersion = '1.61.0'
 export const frameLimit = 65536
 export const idPattern = /^[a-f0-9]{32}$/
 export type Patch = { start: number; end: number; before: string; after: string }
@@ -49,6 +49,8 @@ export const permissions = {
   imageLocations: '允许全局图片策略切换本机授权目录、图库模式或恢复默认目录（不搬移文件）',
   imageAutomation: '允许上述配置更改自动传输、存储、引用和远端选择（可能影响后续上传或下载）',
   libraryStats: '读取图库四视图统计、路径状态、缓存限额和图片策略来源（含相对资源目录，不含绝对路径及凭据）',
+  sourceImages: '读取来源目录直属图片的文件名与原始内容（不含子目录）',
+  copyImages: '复制稿件中图片信息、已渲染像素或本地与内嵌原图（本地限稿件目录内）',
   libraryRead: '查看已配置本地图库的文件名、大小、收录状态并校验内容摘要',
   libraryIndex: '将已校验的本地图片收录到索引（含查看文件名，需连续修改，保留原文件）',
   imageConvert: '连续转换选中的本稿图片（含读取引用、内嵌、相对路径、同目录提取和迁移；绝对路径另需文件路径授权）',
@@ -139,6 +141,9 @@ const uploadExecution = schema({ ...action,ownerEpoch:id,planId:id,candidateHash
 export const tasks = {
   inkchapter_export_document: schema({ ...action, ...assigned, format: { type: 'string', enum: [...formats] } }, [...required, 'clientId', 'format']),
   inkchapter_inspect_resources: schema(cursor, required),
+  inkchapter_list_image_sources: schema(action),
+  inkchapter_read_image_source: schema({ ...action,resourceId:id }),
+  inkchapter_copy_image: schema({ ...action,resourceId:id,method:{ type:'string',enum:['original','info','rendered'] } }),
   inkchapter_query_gallery: schema({ ...action, scope: { type: 'string', enum: ['library','github'] } }),
   inkchapter_propose_resource_transfer: schema({ ...action, ...assigned, action: { type: 'string', enum: [...transfers] },
     targets: { type: 'array', minItems: 1, maxItems: 24, items: schema({ resourceId: id }) } }, [...required, 'clientId', 'action', 'targets']),
@@ -184,7 +189,7 @@ export function permitted(permissions: readonly Permission[], service: { formats
     ? { document:has('imageDocument'),folder:has('imageFolder'),global:has('imageGlobal'),locations:has('imageLocations'),initialize:has('imageInitialize'),adopt:has('imageAdopt'),automation:has('imageAutomation') } : undefined
   const repositories = has('repositoryCheck') && service.repositories?.()
     ? { list:has('repositoryList'),read:has('repositoryRead'),share:has('repositoryShare'),create:has('repositoryCreate'),update:has('repositoryUpdate') } : undefined
-  return { formats, actions, gallery, ...(repositories && { repositories }), ...(imageScopes && { imageScopes }), ...(has('libraryStats') && service.storage?.() ? { libraryStats:true } : {}), ...(local && { libraryRead:true,libraryIndex:has('libraryIndex') }), ...(conversions && { conversions }), inspect: has('resources') || has('imageConvert') || !!repositories?.create || !!repositories?.update, share: has('share') && has('gallery') && has('remoteWrite') && service.share() }
+  return { formats, actions, gallery, ...(has('sourceImages') && { sourceImages:true }), ...(has('copyImages') && { copyImages:true }), ...(repositories && { repositories }), ...(imageScopes && { imageScopes }), ...(has('libraryStats') && service.storage?.() ? { libraryStats:true } : {}), ...(local && { libraryRead:true,libraryIndex:has('libraryIndex') }), ...(conversions && { conversions }), inspect: has('resources') || has('copyImages') || has('imageConvert') || !!repositories?.create || !!repositories?.update, share: has('share') && has('gallery') && has('remoteWrite') && service.share() }
 }
 export function supports(tool: TaskTool, access: ReturnType<typeof permitted>) {
   switch (tool) {
@@ -199,6 +204,8 @@ export function supports(tool: TaskTool, access: ReturnType<typeof permitted>) {
     case 'inkchapter_list_library': case 'inkchapter_verify_library': return !!access.libraryRead
     case 'inkchapter_index_library': return !!access.libraryIndex
     case 'inkchapter_plan_image_conversion': case 'inkchapter_execute_image_conversion': return !!access.conversions?.length
+    case 'inkchapter_list_image_sources': case 'inkchapter_read_image_source': return !!access.sourceImages
+    case 'inkchapter_copy_image': return !!access.copyImages
     case 'inkchapter_inspect_resources': return access.inspect
     case 'inkchapter_export_document': return !!access.formats.length
     case 'inkchapter_query_gallery': return !!access.gallery.length
@@ -362,6 +369,9 @@ export const routes = {
   inkchapter_cancel_operation: 'edit.cancel',
   inkchapter_export_document: 'export.document',
   inkchapter_inspect_resources: 'image.references',
+  inkchapter_list_image_sources:'image.sources',
+  inkchapter_read_image_source:'image.source-read',
+  inkchapter_copy_image:'image.copy',
   inkchapter_query_gallery: 'gallery.list',
   inkchapter_propose_resource_transfer: 'resource.propose',
   inkchapter_apply_resource_transfer: 'resource.apply',

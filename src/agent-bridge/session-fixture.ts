@@ -7,11 +7,11 @@ import { Sessions } from './session'
 export const source = '# Draft\r\n\r\nFirst note.\r\n\r\nSecond note.\r\n'
 export const replace = (before: string, after: string, input = source) => ({ start: input.indexOf(before), end: input.indexOf(before) + before.length, before, after })
 export const changes = [replace('First', 'One'), replace('Second', 'Two')]
-export function client(scope: 'save' | 'operate' | 'propose' | 'inspect' | 'read' = 'propose', modules?: Pick<SourcePort,'actions'|'modules'|'configuration'|'services'>, manage = false, view = false, settings?: Permission | Permission[], key = 'fixture/a.md', history?: NonNullable<SourcePort['writer']>['history'], open?: (file:string) => void, directories?:import('./image-directories').DirectoryChoices, selected?:import('../image-management/repository-access').RepositoryChoice[]) {
+export function client(scope: 'save' | 'operate' | 'propose' | 'inspect' | 'read' = 'propose', modules?: Pick<SourcePort,'actions'|'modules'|'configuration'|'services'>, manage = false, view = false, settings?: Permission | Permission[], key = 'fixture/a.md', history?: NonNullable<SourcePort['writer']>['history'], open?: (file:string) => void, directories?:import('./image-directories').DirectoryChoices, selected?:import('../image-management/repository-access').RepositoryChoice[],surface?:Element) {
   const id = opaque(), window = opaque()
   let seq = 0, now = 100, disk = 'base', error = false, delayed = false, done = (_ok: boolean) => {}
   const live = { key, renderer: window, generation: 1, revision: 3, editor: {}, markdown: source }
-  if (history) Object.assign(live,{ root:{ isConnected:true } })
+  if (surface || history) Object.assign(live,{ root:surface ?? { isConnected:true } })
   const write = vi.fn((next: string) => { live.markdown = next; live.revision++ })
   const port: SourcePort = { read: () => ({ ...live }), checked: () => null, checking: () => false,
     inputClear: async () => true, lockEditor: () => ({ current: () => true, release: () => {} }),
