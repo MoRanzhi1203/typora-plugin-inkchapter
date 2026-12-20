@@ -2,9 +2,12 @@ import { describe,it,expect,vi } from 'vitest'
 import * as fs from 'fs'
 import * as path from 'path'
 import {tmpdir} from 'os'
+import { DirectService } from './direct-service'
 import { ClientTrust } from './client-trust'
 import { signedSession,signer } from './instance-fixture'
-import { TaskGrant } from './task-grant'
+import { verifyInstance } from './instance-proof'
+import { opaque } from './document'
+import { TaskGrant,untilRevoked } from './task-grant'
 import type { DpapiRunner } from '../infrastructure/windows-user-protection'
 
 const fake:DpapiRunner={protect:async s=>Buffer.from(s).toString('base64'),unprotect:async s=>Buffer.from(s,'base64').toString()}
@@ -15,6 +18,64 @@ async function fixture(run:(base:string,file:string)=>Promise<void>) {
     fs.rmSync(base,{recursive:true})
   }
 }
+describe('direct client policy',()=>{
+  it.runIf(process.platform==='win32')('wakes only a matching enabled desktop scope and refuses revoked records',async()=>fixture(async(base,file)=>{
+    const store=new ClientTrust(base),fp=opaque()+opaque(),now=Date.now(),a=signedSession(file,store)
+    const task=new TaskGrant({client:{id:'codex',label:'codex',version:'1'},fingerprint:fp},a.live,'document',
+      {choice:'inspect',preset:'read',permissions:[],directories:{},selected:[]},untilRevoked,'manual')
+    const receipt=await store.save(fp,task.serialize(now),()=>true)
+    fs.writeFileSync(path.join(base,fp+'.wake'),fp)
+    const start=vi.fn(),service=new DirectService(base,a.source,start,vi.fn())
+    service.toggle(false);await service.check(fp);expect(start).not.toHaveBeenCalled()
+    service.toggle(true);await service.check(fp);expect(start).toHaveBeenCalledTimes(1)
+    a.live.key=path.join(base,'b.md');fs.writeFileSync(a.live.key,'# Other')
+    await service.check(fp);expect(start).toHaveBeenCalledTimes(1)
+    a.live.key=file;store.revoke(receipt);await service.check(fp);expect(start).toHaveBeenCalledTimes(1)
+    service.dispose()
+  }),30000)
+  it.each(['lease','expired-session','input','unknown','paused','revoke','legacy','wrong-client','stale','missing','switch','concurrent'])('checks %s',async event=>fixture(async(base,file)=>{
+    const key=signer(),store=new ClientTrust(base,fake),a=signedSession(file,store,key)
+    const label='codex-mcp-client',hello={host:opaque(),instance:opaque(),challenge:opaque(),label,version:'0.1'}
+    const fingerprint=verifyInstance(hello,key(hello))!
+    const task=new TaskGrant({client:{id:'codex',label,version:'0.1'},fingerprint},a.live,'folder',
+      {preset:'operate',choice:'save',permissions:[],directories:{},selected:[]},untilRevoked,'auto-when-safe')
+    if(event!=='missing') await store.save(fingerprint,task.serialize(100),()=>true)
+    a.advance(86400001)
+    let revision=0
+    a.source.inputRevision=()=>revision
+    a.source.inputClear=async()=>{if(event==='input')revision++;return event!=='unknown'}
+    const p=a.pair({direct:true,label:event==='wrong-client'?'trae':label,legacy:event==='legacy'})
+    await vi.waitFor(()=>expect(p.reply()).toBeDefined())
+    expect(a.sessions.list().some(peer=>peer.pending)).toBe(false)
+    if(['missing','wrong-client','legacy'].includes(event)) return expect(p.reply().error.code).toBe('AUTH_REQUIRED')
+    const token=p.reply().token,doc=p.call('get_active_document',token).data
+    const request={method:'acquire',docId:doc.id,version:event==='stale'?opaque():doc.version}
+    if(event==='switch') a.live.generation++
+    p.call('get_edit_state',token,request)
+    await vi.waitFor(()=>expect(p.reply()).toBeDefined())
+    if(['input','unknown','switch','stale'].includes(event)) {
+      expect(p.reply().ok).not.toBe(true);expect(a.sessions.editing.busy).toBe(false);return
+    }
+    const epoch=p.reply().data.ownerEpoch
+    expect(epoch).toMatch(/^[a-f0-9]{32}$/)
+    if(event==='concurrent') expect(p.call('get_edit_state',token,request).error.code).toBe('TASK_BUSY')
+    if(event==='lease') {
+      expect(p.call('get_edit_state',token,{method:'release',ownerEpoch:opaque()}).ok).toBe(false)
+      expect(p.call('get_edit_state',token,{method:'release',ownerEpoch:epoch}).data.mine).toBe(false)
+    } else if(event==='paused') a.sessions.reclaim()
+    else if(event==='revoke') store.revoke(store.list()[0])
+    else a.advance(event==='expired-session'?900001:30001)
+    a.sessions.tick()
+    expect(a.sessions.editing.busy).toBe(false)
+    a.sessions.drop(p.id)
+    const b=a.pair({direct:true,label})
+    await vi.waitFor(()=>expect(b.reply()).toBeDefined())
+    if(event==='revoke') return expect(b.reply().error.code).toBe('AUTH_REQUIRED')
+    const next=b.reply().token
+    expect(next).not.toBe(token)
+    expect(b.call('get_capabilities',next).data.authorization.canAcquire).toBe(event!=='paused')
+  }))
+})
 async function exercise(event:string,protection?:DpapiRunner) {
   await fixture(async(base,file)=>{
     const key=signer(),store=new ClientTrust(base,protection),a=signedSession(file,store,key),p=a.pair()

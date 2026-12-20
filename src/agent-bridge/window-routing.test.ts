@@ -19,6 +19,21 @@ it('preserves the single explicit route and keeps connector tools out of host ca
 it.each([[],[a,b],[a,'--window='+a],[a,'--codex','--trae'],[a,'--window=../other'],[a,...Array.from({ length:8 },()=> '--window='+opaque())]].map(args=>({ args })))('rejects unknown, duplicate, unbounded or malformed configuration %#',({args}) => {
   expect(() => windowConfig(args)).toThrow('Invalid window configuration')
 })
+it('discovers signed instances without exposing routes or transferring an old handle',async()=>{
+  expect(windowConfig(['--discover','--codex','--instance='+a])).toMatchObject({discover:true,instance:a,routes:[]})
+  expect(()=>windowConfig(['--discover'])).toThrow()
+  expect(()=>windowConfig(['--discover','--instance='+a,'--window='+b])).toThrow()
+  const r=new WindowRouting<string>([],opaque,async()=>({paired:false})),closed:string[]=[]
+  const update=(ids:string[])=>r.refresh(ids,slot=>closed.push(slot.route))
+  expect(()=>r.current()).toThrow('HOST_OFFLINE')
+  update([a,b]);expect(()=>r.current()).toThrow('WINDOW_SELECTION_REQUIRED')
+  const handle=r.slots[0].windowId
+  await r.select(handle,signal);r.current().link='active'
+  update([b,a]);expect(r.current().link).toBe('active')
+  update([b]);expect(closed).toEqual([a]);expect(r.current().link).toBeUndefined()
+  await expect(r.select(handle,signal)).rejects.toBe('STALE_PLAN')
+  expect(()=>update([b,b])).toThrow('LIMIT_EXCEEDED')
+})
 it('only reports liveness in configured order and keeps authorization and request state per slot',async () => {
   const r = new WindowRouting<{ token:string;seq:number }>([a,b],opaque,async slot => ({ paired:!!slot.link?.token }))
   expect(() => r.current()).toThrow('WINDOW_SELECTION_REQUIRED')

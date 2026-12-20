@@ -43,6 +43,7 @@ class AgentPage extends SettingTab {
     super()
     this.bridge = new Bridge(port)
     this.bridge.update = () => this.refresh()
+    this.bridge.listen()
   }
   interruptInput() {
     const sessions = this.bridge.sessions
@@ -67,7 +68,7 @@ class AgentPage extends SettingTab {
   }
   private renderOwnership() {
     const sessions = this.bridge.sessions
-    const choices = sessions?.list().filter(p => p.connected && p.continuous) ?? []
+    const choices = sessions?.list().filter(p => p.connected && p.continuous && (!p.direct || p.automation==='manual' || sessions?.editing.holder===p.session)) ?? []
     const holder = sessions?.editing.holder
     const peer = choices.find(p => p.session === (holder ?? this.preferredSession)) ?? (!holder ? choices[0] : undefined)
     const state = sessions?.editing.phase
@@ -155,12 +156,16 @@ class AgentPage extends SettingTab {
     const action = held ? button(bar,recovery ? '重试恢复' : '收回编辑权',() => sessions.reclaim()) :
       button(bar,'已结束输入，交出编辑权',() => { if (peer) void this.giveControl(peer.id) })
     action.onmousedown = e => e.preventDefault()
+    if (held && peer?.direct) {
+      action.onpointerdown=e=>{if (e.isTrusted && e.button===0 && e.isPrimary) sessions.pause(peer.session)}
+      action.onkeydown=e=>{if(e.isTrusted && (e.key==='Enter'||e.key===' ')) sessions.pause(peer.session)}
+    }
     if (!held && peer?.permissions?.includes('lockControl')) {
       const unlock = button(bar,'已锁稿：仅交接解锁权',() => { void this.giveControl(peer.id,true) })
       unlock.onmousedown = e => e.preventDefault()
     }
     if (peer) {
-      const disconnect = () => { if (sessions.list().some(p => p.session === peer.session)) sessions.drop(peer.id) }
+      const disconnect = () => { if (sessions.list().some(p => p.session === peer.session)) {sessions.pause(peer.session);sessions.drop(peer.id)} }
       const stop = button(bar,'断开',disconnect)
       stop.onmousedown = e => e.preventDefault()
       // Capture-phase reclaim can replace the whole bar before a click arrives.
@@ -206,7 +211,7 @@ class AgentPage extends SettingTab {
     this.notice?.remove()
     this.ownershipBar?.remove()
     this.prompt?.remove()
-    this.bridge.stop()
+    this.bridge.dispose()
     this.containerEl.replaceChildren()
   }
   private whenClear(act: () => void) {
@@ -599,7 +604,7 @@ class AgentPage extends SettingTab {
     text(el, 'p', risk)
     if (info) text(el, 'p', '本机连接程序 ' + info.version + ' · 协议兼容 · 本窗口有效')
     else text(el, 'p', '未安装或版本不兼容。请安装 Node.js、.NET 8 和配套连接程序至 %LOCALAPPDATA%\\InkChapter\\AgentBridge。')
-    button(el, running ? '关闭联通' : '开启联通', () => running ? bridge.stop() : bridge.start()).disabled = !info && !running
+    button(el, running ? '关闭联通' : '开启联通', () => bridge.toggle(!running)).disabled = !info && !running
     const statusViews: (() => void)[] = []
     const manager = this.port.modules
     const health = this.port.moduleHealth ?? (manager && (() => manager.list()))
@@ -632,7 +637,9 @@ class AgentPage extends SettingTab {
       tab.setAttribute('aria-pressed',String(this.category === key))
     }
     const selected = agents[this.category], config = bridge.configuration(this.category)
-    this.collaboration(el,this.category)
+    const legacy=text(el,'details')
+    text(legacy,'summary','临时协作与手动配对（兼容模式）')
+    this.collaboration(legacy,this.category)
     for (const invite of sessions.localInvitations()) {
       const row=text(el,'section')
       row.className='agent-peer'
@@ -641,7 +648,7 @@ class AgentPage extends SettingTab {
       text(row,'small',['读取、检查、修改与保存',...invite.permissions.map(k=>permissions[k])].join('、'))
       button(row,'撤销协作邀请',()=>sessions.cancelInvitation(invite.id))
     }
-    const setup = text(el,'details','')
+    const setup = text(legacy,'details','')
     text(setup,'summary','手动配对 · '+selected.name + ' · ' + selected.config)
     text(setup,'p','在客户端载入当前窗口配置。读取文稿请调用 get_active_document；接收任务请在专用新会话调用 wait_for_assignment。重启后需重新配置。')
     if (this.category === 'trae') text(setup,'p','桌面账号复用模式可能禁用 MCP。请以实际工具调用和本机配对为准。')
@@ -674,7 +681,8 @@ class AgentPage extends SettingTab {
       row.className='agent-peer'
       const access={read:'正文',inspect:'正文与检查',propose:'逐次提案',operate:'连续操作',save:'连续操作及保存'}[task.choice]
       text(row,'strong',presetNames[task.preset]+' · 任务授权 · '+(task.boundary==='folder'?'本层目录':'单个文件')+' · '+access)
-      text(row,'p',task.root+' · 指纹 '+task.fingerprint.slice(0,16)+' · 至 '+new Date(task.expires).toLocaleTimeString())
+      text(row,'p',task.root+' · 指纹 '+task.fingerprint.slice(0,16)+(task.automation?' · 至撤销 · '+
+        ({manual:'手动协作','auto-when-safe':'安全时自动协作','unattended-test':'隔离测试'})[task.automation]:' · 至 '+new Date(task.expires).toLocaleTimeString()))
       if (task.permissions.length) text(row,'small',task.permissions.map(key=>permissions[key]).join('、'))
       if (!task.persistent && sessions.trustAvailable && all.some(p=>p.connected && p.taskId===task.id) &&
           !saved.some(r=>r.fingerprint===task.fingerprint)) {
@@ -685,12 +693,13 @@ class AgentPage extends SettingTab {
       }
       button(row,task.persistent?'结束任务并撤销本机授权':'结束任务并撤销授权',()=>sessions.endTask(task.id))
     }
-    if (!all.length) text(el, 'p', '等待客户端连接。载入协作配置后可直接访问本稿。')
+    if (!all.length) text(el, 'p', '等待已在本机设置信任的客户端连接。')
     for (const peer of all) {
       const row = text(el,'section',''); row.className = 'agent-peer'
       if (peer.fingerprint) text(row,'p','已验证本机实例指纹：' + peer.fingerprint)
       text(row,'strong',peer.client.name + ' · ' + peer.client.version + '（配置与自报） · ' + peer.session.slice(0,8))
       if (!peer.connected) { text(row,'p',peer.pending ? phases.WAITING_AUTH : '已握手，尚未授权'); continue }
+      if (peer.direct && peer.automation && peer.automation!=='manual') button(row,'暂停自动编辑',()=>sessions.pause(peer.session))
       if (peer.preset) text(row,'small','权限预设：'+presetNames[peer.preset])
       const access = peer.canSave ? '本稿正文与原位保存，须主动交接' : peer.continuous ? '本稿正文连续操作，须主动交接' : peer.inboxOnly ? '仅接收任务' : peer.propose ? '正文及检查、逐次提案' : peer.inspect ? '正文及检查' : '正文'
       text(row,'p','已连接 · ' + peer.document + ' · ' + [access,...(peer.permissions ?? []).filter(p => !peer.inboxOnly || p !== 'dispatch').map(p => permissions[p])].join('、'))
@@ -767,7 +776,7 @@ export function addAgentPage(home: InkChapterSettingsHome, source: SourceSession
       return active.scope
     }
     owned.add(bindAuditScope(auditScope))
-    page = new AgentPage({ ...facts, auditScope, hostUpdates: () => compatibilityFor(home), writer: agentWriter(source, facts.refresh, blocked), lockEditor: editorBarrier(source,blocked),
+    page = new AgentPage({ ...facts, auditScope, inputRevision:()=>input.recent ? -1 : input.revision, hostUpdates: () => compatibilityFor(home), writer: agentWriter(source, facts.refresh, blocked), lockEditor: editorBarrier(source,blocked),
       recovery: () => source.protection,
       captions: () => source.captionPrefixes(),
       observeHistory: () => observeHistory(source),

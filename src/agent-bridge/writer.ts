@@ -38,10 +38,10 @@ export function observeHistory(source: SourceSession) {
 /** Never change focus, commit composition text or change the user's own lock setting.
  * A trusted interaction returns control before the editor receives that event. */
 export function editorBarrier(source: SourceSession, blocked: () => boolean): NonNullable<SourcePort['lockEditor']> {
-  return (lease, reclaim, unlockOnly = false) => {
+  return (lease, reclaim, unlockOnly = false, automatic = false) => {
     const root = lease.root
-    if (!root?.isConnected || document.getElementById('write') !== root || blocked() || !document.hasFocus() ||
-        document.hidden || !source.isCurrent(lease)) throw new Refusal('DOCUMENT_LOCKED')
+    if (!root?.isConnected || document.getElementById('write') !== root || blocked() ||
+        !automatic && (!document.hasFocus() || document.hidden) || !source.isCurrent(lease)) throw new Refusal('DOCUMENT_LOCKED')
     const guard = new DocumentEditGuard({ decoration: 'inkchapter-agent-owned' })
     const unlock = source.holdEditor(reclaim,unlockOnly)
     // Switching apps does not transfer ownership. A frozen or unloading renderer cannot maintain the barrier.

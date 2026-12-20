@@ -166,7 +166,7 @@ const downloadSelection = { type:'array',minItems:1,maxItems:24,items:schema({ r
 const downloadRequest = schema({ ...action,target:{ type:'string',enum:['authorized','document'] },targets:downloadSelection })
 const verifiedExecution = schema({ ...action,ownerEpoch:id,planId:id,candidateHash:{ type:'string',pattern:'^[a-f0-9]{64}$' } })
 export const tasks = {
-  inkchapter_export_document: schema({ ...action, ...assigned, format: { type: 'string', enum: [...formats] } }, [...required, 'clientId', 'format']),
+  inkchapter_export_document: schema({ ...action, ...assigned, ownerEpoch:id,conflict:{type:'string',enum:['reject']},format: { type: 'string', enum: [...formats] } }, [...required, 'clientId', 'format']),
   inkchapter_inspect_resources: schema(cursor, required),
   inkchapter_list_image_sources: schema(action),
   inkchapter_read_image_source: schema({ ...action,resourceId:id }),
@@ -360,7 +360,7 @@ export const definitions = {
   inkchapter_plan_modules: schema({ ...ref, generation: offset, moduleId: { type: 'string', maxLength: 96, pattern: '^[a-z][a-z0-9-]*$' },
     intent: { type: 'string', enum: ['enable','disable','reload'] } }),
   inkchapter_apply_modules: schema({ ...ref, planId: id, ownerEpoch: id, receiptId:id },[...required,'planId','ownerEpoch']),
-  inkchapter_get_edit_state: schema({}),
+  inkchapter_get_edit_state: schema({ ...ref,method:{type:'string',enum:['acquire','release']},ownerEpoch:id },[]),
   inkchapter_undo_document: schema({ ...ref, ownerEpoch: id, commandId: id }),
   inkchapter_redo_document: schema({ ...ref, ownerEpoch: id, commandId: id }),
   inkchapter_save_document: schema({ ...ref, clientId: id, ownerEpoch: id }),
@@ -639,11 +639,16 @@ function matches(spec: Shape, args: unknown): boolean {
   })
 }
 export function valid(name: unknown, args: unknown): args is Args {
+  if (name==='inkchapter_export_document' && isObject(args) && (('ownerEpoch' in args)!==('conflict' in args) ||
+      'ownerEpoch' in args && ('assignmentId' in args || 'workerId' in args))) return false
+  if (name==='inkchapter_get_edit_state' && isObject(args) && Object.keys(args).length &&
+      !(args.method==='acquire' && exact(args,['method','docId','version']) || args.method==='release' && exact(args,['method','ownerEpoch']))) return false
   if (name==='inkchapter_plan_open_document' && isObject(args) && (args.unsaved==='verified-copy')!==('copyPlanId' in args)) return false
   return typeof name === 'string' && tools.includes(name as Tool) && matches(definitions[name as Tool], args)
 }
 export const messages = {
-  EDIT_OWNERSHIP_REQUIRED: '等待用户交出编辑权', HANDOFF_PENDING: '正在验证编辑权交接', RECOVERY_REQUIRED: '需要先恢复编辑器状态',
+  EDIT_OWNERSHIP_REQUIRED: '缺少有效编辑租约', HANDOFF_PENDING: '正在验证编辑权交接', RECOVERY_REQUIRED: '需要先恢复编辑器状态',
+  INTERACTION_REQUIRED:'需要在客户端选择参数化操作或补充授权', OVERWRITE_POLICY_REQUIRED:'请指定冲突时拒绝覆盖',
   NEEDS_PARAMETER: '请补充必要参数', STALE_PLAN: '能力目录已变化，请重新获取', VERSION_INCOMPATIBLE: '能力接口版本不匹配',
   TARGET_UNSAFE: '目标不在允许范围或已存在', RESOURCE_CHANGED: '资源或目标已变化，请重新核对',
   TASK_FAILED: '任务未完成，请在墨章核对结果', OUTCOME_UNKNOWN: '操作已发出，结果未核实，请勿重试',
@@ -653,7 +658,7 @@ export const messages = {
   HOST_AMBIGUOUS: '文档在另一连接中已被占用', PROTECTED_SOURCE: '修改涉及受保护的源码或结构',
   APPROVAL_REQUIRED: '需要本地预览和确认', APPROVAL_DENIED: '已拒绝本次修改', APPROVAL_EXPIRED: '提案或批准已失效',
   READBACK_FAILED: '可能已写入，回读未通过，请核对编辑器，勿重试', DISK_UNCONFIRMED: '没有确认磁盘保存',
-  HOST_OFFLINE: '目标窗口未联通', PROTOCOL_UNSUPPORTED: '协议不兼容', AUTH_REQUIRED: '请在墨章中配对',
+  SERVICE_DISABLED:'本机联通已主动关闭', HOST_OFFLINE: '目标窗口未联通', PROTOCOL_UNSUPPORTED: '协议不兼容', AUTH_REQUIRED: '需要有效的本机信任与授权',
   PERMISSION_DENIED: '未获本次授权', DOCUMENT_UNBOUND: '当前文档身份无法确认', DOC_NOT_AUTHORIZED: '文档授权失效',
   STALE_SOURCE: '请重新获取文档版本', STALE_DIAGNOSTICS: '请等待同版本检测结果', CAPABILITY_UNAVAILABLE: '服务不可用',
   INVALID_REQUEST: '请求无效', LIMIT_EXCEEDED: '超出限制', TIMEOUT: '请求超时', CANCELLED: '已取消', INTERNAL_ERROR: '服务异常',

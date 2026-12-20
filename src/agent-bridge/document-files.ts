@@ -14,7 +14,7 @@ type Plan = { method:Method;name:string;version:string;generation:number;expires
 type Result = { status:'FILE_VERIFIED'|'OUTCOME_UNKNOWN';planId:string;name:string;method:Method;sha256:string|null;bytes:number|null }
 const limit = 8 * 1024 * 1024
 const unsafe = ():never => { throw new Refusal('TARGET_UNSAFE') }
-export function documentFolder(lease:SourceLease) {
+export function documentFolder(lease:Pick<SourceLease,'key'|'markdown'>) {
   // SourceSession uses slash-separated keys even on Windows. Convert separators only;
   // checkedLocal must still see and reject traversal or non-canonical components.
   const original = lease.key.replaceAll('/',path.sep), folder = path.dirname(original)

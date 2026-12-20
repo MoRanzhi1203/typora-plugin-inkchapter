@@ -7,6 +7,7 @@ import * as path from 'path'
 import type { SourcePort } from './document'
 import { connectorVersion, frameLimit, protocol, structural, controlsView, taskNeedsInputCheck } from './protocol'
 import { opaque } from './document'
+import { DirectService } from './direct-service'
 import { ClientTrust } from './client-trust'
 import { Sessions } from './session'
 import { configuration } from './agents'
@@ -103,7 +104,25 @@ export class Bridge {
   }
   test = ''
   update = () => {}
+  private service?:DirectService
   constructor(private port: SourcePort) {}
+  listen() {
+    const install=installation()
+    if (!install) return
+    try {
+      this.service=new DirectService(path.dirname(path.dirname(install.exe)),this.port,
+        ()=>{if (!this.child) this.start()},()=>this.stop())
+      this.service.watch()
+    } catch {this.service?.dispose();this.service=undefined}
+  }
+  toggle(enable:boolean) {
+    try {
+      if (!this.service) this.listen()
+      this.service?.toggle(enable)
+      if (enable) this.start();else this.stop()
+    } catch {this.stop(true)}
+  }
+  dispose() {this.service?.dispose();this.stop()}
   async copyAccess(invite:Invitation) {
     const endpoint=this.endpoint,sessions=this.sessions,install=installation()
     if (!endpoint || !sessions || !install || install.entry!==endpoint.entry) return false

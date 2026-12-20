@@ -22,7 +22,7 @@ export function signedSession(file:string,trust?:ClientTrust,signKey=signer()) {
   const source:SourcePort={read:()=>({...live}),checked:()=>null,checking:()=>false,inputClear:async()=>true,
     lockEditor:()=>({current:()=>true,release:()=>{}}),writer:{identity:()=>['file','physical'],baseline:()=>'',clean:()=>true,commit(){throw Error('unexpected write')}}}
   const sessions=new Sessions(source,{trust,send:(id,m)=>sent.set(id,m),close(){},update(){},reserve:(_,__,cb)=>cb(true),release(){}},host,()=>now)
-  function pair(options:{key?:ReturnType<typeof signer>;label?:string;legacy?:boolean;inbox?:boolean}={}) {
+  function pair(options:{key?:ReturnType<typeof signer>;label?:string;legacy?:boolean;inbox?:boolean;direct?:boolean}={}) {
     const id=opaque(),label=options.label??'client',version='1.0',profile='codex'
     let seq=0
     const send=(msg:object)=>{
@@ -36,7 +36,7 @@ export function signedSession(file:string,trust?:ClientTrust,signKey=signer()) {
       const proof=(options.key??sign)({host,instance,challenge,label,version,profile})
       challenge=send({kind:'authenticate',proof}).challenge
     }
-    send({kind:'pair',challenge,inbox:!!options.inbox})
+    send(options.direct?{kind:'resume',challenge}:{kind:'pair',challenge,inbox:!!options.inbox})
     const call=(tool:string,token:string,args={})=>send({kind:'call',tool:'inkchapter_'+tool,token,args})
     return {id,reply:()=>sent.get(id),call}
   }

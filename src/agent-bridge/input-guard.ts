@@ -1,12 +1,16 @@
 /** Supplement SourceSession's document listener. Never store key or composition text.
  * Some hosts synthesize compositionend; require a subsequent native boundary in that case. */
 export class InputGuard {
+  revision=0
+  private lastActivity=0
+  get recent() {return this.lastActivity!==0 && performance.now()-this.lastActivity<900}
   private pending = new Map<Element, 'active' | 'ending' | 'process'>()
-  private names = ['compositionstart','compositionupdate','compositionend','beforeinput','input','keydown','keyup']
+  private names = ['compositionstart','compositionupdate','compositionend','beforeinput','input','keydown','keyup','pointerdown','cut','paste','drop','wheel']
   private observe = (e: Event) => {
     if (!(e.target instanceof Element)) return
     const root = e.target.closest('#write, #typora-source')
     if (!root) return
+    if (e.isTrusted) {this.revision++;this.lastActivity=performance.now()}
     const key = e as KeyboardEvent, input = e as InputEvent
     const wasPending = this.pending.has(root)
     if (e.type === 'compositionend') {

@@ -3,15 +3,17 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 import { spawn,execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { instanceDigest } from '../../src/agent-bridge/instance-proof.ts'
+import { readVerified } from '../../src/agent-bridge/local-target.ts'
+import { instanceDigest,verifyInstance } from '../../src/agent-bridge/instance-proof.ts'
 import { randomBytes } from 'node:crypto'
-import { join } from 'node:path'
+import { readdir,utimes,access } from 'node:fs/promises'
+import { join,dirname } from 'node:path'
 import { Transform } from 'node:stream'
 import { WindowRouting,windowConfig } from '../../src/agent-bridge/window-routing.ts'
 import { connectorTools,validConnector,connectorVersion, protocol, tools, definitions, tasks, valid, idPattern, failure, frameLimit, messages } from '../../src/agent-bridge/protocol.ts'
 
 const server = new Server({ name: 'inkchapter', version: connectorVersion }, { capabilities: { tools: {} } })
-const { routes,profile,instance } = windowConfig(process.argv.slice(2))
+const { routes,profile,instance,discover } = windowConfig(process.argv.slice(2))
 const random = () => randomBytes(16).toString('hex')
 const windows = new WindowRouting(routes,random,probe)
 const descriptions = [
@@ -28,7 +30,7 @@ const descriptions = [
   'Ask Typora to show a local approval dialog. Poll status. Never retry on transport failure; never saves.',
   'Query the operation in this connection. BUFFER_VERIFIED does not mean saved.',
   'Cancel a pending proposal. Cannot undo an attempted or completed edit.',
-  'Request local export to a new file. heading-md fills missing heading numbers; object-md also numbers captions and formulas. Both keep original links and leave the draft untouched. Use a fresh 32-hex clientId once per intent. Poll get_task_status; no automatic retry.',
+  'Export to a fresh file. In direct mode supply ownerEpoch and conflict=reject. No existing output is overwritten. heading-md fills missing heading numbers; object-md also numbers captions and formulas. Both keep original links and leave the draft untouched. Use a fresh 32-hex clientId once per intent. Poll get_task_status; no automatic retry.',
   'List image reference facts and opaque resource IDs in the current document. No paths, contents or network.',
   'List direct image files in the locally approved source folder with sourceImages. Poll get_task_status using offset for opaque resourceIds. A fresh list invalidates prior IDs. No recursive access.',
   'Read one listed source image with sourceImages and a fresh clientId. Page verified original base64 via get_task_status byte offsets. No path or URL input.',
@@ -112,7 +114,7 @@ const descriptions = [
   'Requires settings write scope and current editor handoff. Use configVersion from get_settings. operation=batch with settings={changes:[{key,scope:"global"|"document",value}]} (null resets); operation=numbering uses settings={kind,patch} for figure/table/code/formula rules, or kind=heading with patch scope=global|document and optional enabled, headingNumberingVisible, numberingStart=h1|h2 or listed preset. Separate heading patches take scope and exactly one: maxLevel=2..6, global unnumberedCounterPolicy=skip|consume, or persistence fields from get_settings (global/effective). Document null clears maxLevel or persistence. For a heading exception use patch={scope:"document",line,level,range:"self"|"following"|"subtree",mode:"numbered"|"unnumbered"|"inherit"} from get_outline; following excludes inherit and subtree excludes numbered. To clear all exceptions use {scope:"document",clearOverrides:true}; operation=format takes settings.action create, edit, rename, move, apply, inherit, visibility, restorePresets, delete or reset (last two need formatDelete). operation=undo omits settings. No automatic retry.',
   'Plan enable, disable or in-memory reload of installed business modules on the same document and current action generation. Includes dependent modules. Does not apply or grant control. One pending plan per session.',
   'Apply that exact planId under an active ownerEpoch. Requires explicit module management, handoff and a clean document. Re-read ownership and actions after changes. ACCEPTED_DISCONNECT requires independent local verification. Never replay an uncertain result.',
-  'Read editor ownership for this connection. Only a human can hand off control. Never simulate input or change focus.',
+  'Read ownership with {}. For a direct grant with canAcquire, send method=acquire, docId and version before a short write batch. Use ownerEpoch for commits, then method=release and ownerEpoch immediately on completion. Lease expires in 30 seconds. Never simulate input or change focus.',
   'Undo the current handoff’s own verified buffer edit using history.undo from get_edit_state as commandId. Requires documentHistory, current version and ownerEpoch. Never retry uncertain outcomes. No disk or resource rollback.',
   'Redo using the latest history.redo from get_edit_state as commandId. Requires documentHistory, current version and ownerEpoch. Never retry uncertain outcomes. Does not save.',
   'Save this exact document version through Typora under a current ownerEpoch and separate save grant. Fresh 32-hex clientId per intent. Poll get_save_status. Never replay uncertain saves.',
@@ -173,10 +175,10 @@ const descriptions = [
 if (descriptions.length !== tools.length) throw Error('Tool description mismatch')
 server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: tools.map((name, i) => ({
   name, description: descriptions[i] + ('assignmentId' in definitions[name].properties && !name.endsWith('_assignment') ?
-    ' For an assigned action include both workerId and assignmentId from the claim; never reuse an earlier intent.' : ''), inputSchema: definitions[name], annotations: { readOnlyHint: !['inkchapter_close_tabs','inkchapter_reveal_file','inkchapter_open_document','inkchapter_create_document','inkchapter_save_document_as','inkchapter_change_paragraph_indent','inkchapter_cancel_dispatch','inkchapter_set_document_lock','inkchapter_change_export_layout','inkchapter_change_typography','inkchapter_change_typography_template','inkchapter_apply_host_settings','inkchapter_runtime_clear','inkchapter_apply_recovery','inkchapter_restore_recovery','inkchapter_keep_recovery','inkchapter_merge_recovery','inkchapter_export_recovery','inkchapter_delete_recovery','inkchapter_clear_bridge_audit','inkchapter_clear_assignment_results','inkchapter_undo_document','inkchapter_redo_document','inkchapter_change_workflow','inkchapter_run_workflow','inkchapter_cancel_workflow'].includes(name) && name !== 'inkchapter_change_template' && name !== 'inkchapter_change_settings' && name !== 'inkchapter_apply_modules' && name !== 'inkchapter_save_document' && name !== 'inkchapter_execute_operation' && name !== 'inkchapter_invoke_action' && !name.endsWith('_assignment') && (!(name in tasks) || ['inkchapter_inspect_resources','inkchapter_list_image_sources','inkchapter_read_image_source','inkchapter_copy_image','inkchapter_inspect_window_images','inkchapter_get_task_status','inkchapter_plan_image_download','inkchapter_plan_document_image_download','inkchapter_plan_image_localization','inkchapter_plan_web_image_download','inkchapter_plan_web_image_localization','inkchapter_plan_batch_image_download','inkchapter_plan_image_upload','inkchapter_plan_batch_image_upload','inkchapter_plan_dual_links','inkchapter_plan_offline_pin','inkchapter_plan_offline_copy','inkchapter_plan_markdown_copy','inkchapter_inspect_remote_profile','inkchapter_plan_remote_profile','inkchapter_plan_uploader','inkchapter_plan_project_migrate','inkchapter_plan_project_rollback','inkchapter_plan_project_cleanup','inkchapter_plan_image_package','inkchapter_plan_image_receive','inkchapter_plan_repository_create','inkchapter_plan_repository_update','inkchapter_plan_repository_share','inkchapter_list_repositories','inkchapter_check_repository','inkchapter_list_repository','inkchapter_read_repository_file','inkchapter_inspect_image_storage','inkchapter_list_library','inkchapter_verify_library','inkchapter_plan_image_scope','inkchapter_plan_inline_share','inkchapter_plan_image_insert','inkchapter_plan_image_replace','inkchapter_plan_image_conversion'].includes(name)) && !['inkchapter_request_apply','inkchapter_cancel_operation','inkchapter_propose_edits','inkchapter_propose_replacement','inkchapter_propose_diagnostic_fixes'].includes(name), openWorldHint: name === 'inkchapter_reveal_file' || name === 'inkchapter_dispatch_assignment' || name === 'inkchapter_apply_host_settings' || name in tasks && !['inkchapter_plan_markdown_copy','inkchapter_execute_markdown_copy','inkchapter_inspect_remote_profile','inkchapter_plan_remote_profile','inkchapter_execute_remote_profile','inkchapter_plan_uploader','inkchapter_execute_uploader','inkchapter_plan_project_migrate','inkchapter_execute_project_migrate','inkchapter_plan_project_rollback','inkchapter_execute_project_rollback','inkchapter_plan_project_cleanup','inkchapter_execute_project_cleanup','inkchapter_plan_image_package','inkchapter_export_image_package','inkchapter_plan_image_receive','inkchapter_receive_image_package','inkchapter_inspect_resources','inkchapter_list_image_sources','inkchapter_read_image_source','inkchapter_copy_image','inkchapter_inspect_window_images','inkchapter_cancel_window_images','inkchapter_get_task_status','inkchapter_list_repositories','inkchapter_export_document','inkchapter_inspect_image_storage','inkchapter_list_library','inkchapter_verify_library','inkchapter_plan_image_scope','inkchapter_apply_image_scope','inkchapter_index_library','inkchapter_plan_inline_share','inkchapter_plan_image_insert','inkchapter_plan_image_replace','inkchapter_execute_image_placement','inkchapter_create_inline_share','inkchapter_plan_image_conversion','inkchapter_execute_image_conversion'].includes(name), destructiveHint: ['inkchapter_close_tabs','inkchapter_execute_markdown_copy','inkchapter_execute_remote_profile','inkchapter_execute_uploader','inkchapter_execute_project_migrate','inkchapter_execute_project_rollback','inkchapter_execute_project_cleanup','inkchapter_cancel_window_images','inkchapter_create_inline_share','inkchapter_execute_image_placement','inkchapter_execute_image_download','inkchapter_execute_document_image_download','inkchapter_execute_image_localization','inkchapter_execute_web_image_download','inkchapter_execute_web_image_localization','inkchapter_execute_batch_image_download','inkchapter_execute_image_upload','inkchapter_execute_batch_image_upload','inkchapter_execute_dual_links','inkchapter_execute_offline_pin','inkchapter_execute_offline_copy','inkchapter_export_image_package','inkchapter_receive_image_package','inkchapter_create_repository_file','inkchapter_update_repository_file','inkchapter_publish_repository_share','inkchapter_apply_image_scope','inkchapter_index_library','inkchapter_execute_image_conversion','inkchapter_change_paragraph_indent','inkchapter_dispatch_assignment','inkchapter_cancel_dispatch','inkchapter_set_document_lock','inkchapter_change_export_layout','inkchapter_change_typography','inkchapter_change_typography_template','inkchapter_apply_host_settings','inkchapter_runtime_clear','inkchapter_apply_recovery','inkchapter_delete_recovery','inkchapter_clear_bridge_audit','inkchapter_clear_assignment_results','inkchapter_undo_document','inkchapter_redo_document','inkchapter_change_workflow','inkchapter_run_workflow'].includes(name) || name === 'inkchapter_change_template' || name === 'inkchapter_change_settings' || name === 'inkchapter_apply_modules' || name === 'inkchapter_save_document' || name === 'inkchapter_execute_operation' || name === 'inkchapter_invoke_action' || name === 'inkchapter_apply_resource_transfer' || name === 'inkchapter_request_apply' },
+    ' For an assigned action include both workerId and assignmentId from the claim; never reuse an earlier intent.' : ''), inputSchema: definitions[name], annotations: { readOnlyHint: name !== 'inkchapter_get_edit_state' && !['inkchapter_close_tabs','inkchapter_reveal_file','inkchapter_open_document','inkchapter_create_document','inkchapter_save_document_as','inkchapter_change_paragraph_indent','inkchapter_cancel_dispatch','inkchapter_set_document_lock','inkchapter_change_export_layout','inkchapter_change_typography','inkchapter_change_typography_template','inkchapter_apply_host_settings','inkchapter_runtime_clear','inkchapter_apply_recovery','inkchapter_restore_recovery','inkchapter_keep_recovery','inkchapter_merge_recovery','inkchapter_export_recovery','inkchapter_delete_recovery','inkchapter_clear_bridge_audit','inkchapter_clear_assignment_results','inkchapter_undo_document','inkchapter_redo_document','inkchapter_change_workflow','inkchapter_run_workflow','inkchapter_cancel_workflow'].includes(name) && name !== 'inkchapter_change_template' && name !== 'inkchapter_change_settings' && name !== 'inkchapter_apply_modules' && name !== 'inkchapter_save_document' && name !== 'inkchapter_execute_operation' && name !== 'inkchapter_invoke_action' && !name.endsWith('_assignment') && (!(name in tasks) || ['inkchapter_inspect_resources','inkchapter_list_image_sources','inkchapter_read_image_source','inkchapter_copy_image','inkchapter_inspect_window_images','inkchapter_get_task_status','inkchapter_plan_image_download','inkchapter_plan_document_image_download','inkchapter_plan_image_localization','inkchapter_plan_web_image_download','inkchapter_plan_web_image_localization','inkchapter_plan_batch_image_download','inkchapter_plan_image_upload','inkchapter_plan_batch_image_upload','inkchapter_plan_dual_links','inkchapter_plan_offline_pin','inkchapter_plan_offline_copy','inkchapter_plan_markdown_copy','inkchapter_inspect_remote_profile','inkchapter_plan_remote_profile','inkchapter_plan_uploader','inkchapter_plan_project_migrate','inkchapter_plan_project_rollback','inkchapter_plan_project_cleanup','inkchapter_plan_image_package','inkchapter_plan_image_receive','inkchapter_plan_repository_create','inkchapter_plan_repository_update','inkchapter_plan_repository_share','inkchapter_list_repositories','inkchapter_check_repository','inkchapter_list_repository','inkchapter_read_repository_file','inkchapter_inspect_image_storage','inkchapter_list_library','inkchapter_verify_library','inkchapter_plan_image_scope','inkchapter_plan_inline_share','inkchapter_plan_image_insert','inkchapter_plan_image_replace','inkchapter_plan_image_conversion'].includes(name)) && !['inkchapter_request_apply','inkchapter_cancel_operation','inkchapter_propose_edits','inkchapter_propose_replacement','inkchapter_propose_diagnostic_fixes'].includes(name), openWorldHint: name === 'inkchapter_reveal_file' || name === 'inkchapter_dispatch_assignment' || name === 'inkchapter_apply_host_settings' || name in tasks && !['inkchapter_plan_markdown_copy','inkchapter_execute_markdown_copy','inkchapter_inspect_remote_profile','inkchapter_plan_remote_profile','inkchapter_execute_remote_profile','inkchapter_plan_uploader','inkchapter_execute_uploader','inkchapter_plan_project_migrate','inkchapter_execute_project_migrate','inkchapter_plan_project_rollback','inkchapter_execute_project_rollback','inkchapter_plan_project_cleanup','inkchapter_execute_project_cleanup','inkchapter_plan_image_package','inkchapter_export_image_package','inkchapter_plan_image_receive','inkchapter_receive_image_package','inkchapter_inspect_resources','inkchapter_list_image_sources','inkchapter_read_image_source','inkchapter_copy_image','inkchapter_inspect_window_images','inkchapter_cancel_window_images','inkchapter_get_task_status','inkchapter_list_repositories','inkchapter_export_document','inkchapter_inspect_image_storage','inkchapter_list_library','inkchapter_verify_library','inkchapter_plan_image_scope','inkchapter_apply_image_scope','inkchapter_index_library','inkchapter_plan_inline_share','inkchapter_plan_image_insert','inkchapter_plan_image_replace','inkchapter_execute_image_placement','inkchapter_create_inline_share','inkchapter_plan_image_conversion','inkchapter_execute_image_conversion'].includes(name), destructiveHint: ['inkchapter_close_tabs','inkchapter_execute_markdown_copy','inkchapter_execute_remote_profile','inkchapter_execute_uploader','inkchapter_execute_project_migrate','inkchapter_execute_project_rollback','inkchapter_execute_project_cleanup','inkchapter_cancel_window_images','inkchapter_create_inline_share','inkchapter_execute_image_placement','inkchapter_execute_image_download','inkchapter_execute_document_image_download','inkchapter_execute_image_localization','inkchapter_execute_web_image_download','inkchapter_execute_web_image_localization','inkchapter_execute_batch_image_download','inkchapter_execute_image_upload','inkchapter_execute_batch_image_upload','inkchapter_execute_dual_links','inkchapter_execute_offline_pin','inkchapter_execute_offline_copy','inkchapter_export_image_package','inkchapter_receive_image_package','inkchapter_create_repository_file','inkchapter_update_repository_file','inkchapter_publish_repository_share','inkchapter_apply_image_scope','inkchapter_index_library','inkchapter_execute_image_conversion','inkchapter_change_paragraph_indent','inkchapter_dispatch_assignment','inkchapter_cancel_dispatch','inkchapter_set_document_lock','inkchapter_change_export_layout','inkchapter_change_typography','inkchapter_change_typography_template','inkchapter_apply_host_settings','inkchapter_runtime_clear','inkchapter_apply_recovery','inkchapter_delete_recovery','inkchapter_clear_bridge_audit','inkchapter_clear_assignment_results','inkchapter_undo_document','inkchapter_redo_document','inkchapter_change_workflow','inkchapter_run_workflow'].includes(name) || name === 'inkchapter_change_template' || name === 'inkchapter_change_settings' || name === 'inkchapter_apply_modules' || name === 'inkchapter_save_document' || name === 'inkchapter_execute_operation' || name === 'inkchapter_invoke_action' || name === 'inkchapter_apply_resource_transfer' || name === 'inkchapter_request_apply' },
 })).concat(Object.entries(connectorTools).map(([name,contract]) => ({
   name,inputSchema:contract.inputSchema,description:name === 'inkchapter_list_windows'
-    ? 'Probe only explicitly configured windows in configuration slot order. Does not pair or reveal documents. For multiple slots select one before host calls.'
+    ? 'List configured or discovered local windows. Direct mode authenticates saved scopes without a pairing prompt. For multiple slots select one before host calls.'
     : 'Select a configured online window by windowId from list_windows. No focus change. Sessions and grants stay isolated. Check capabilities and refresh document refs after switching. No fallback on failure.',
   annotations:{ readOnlyHint:name === 'inkchapter_list_windows',openWorldHint:false,destructiveHint:false },
 }))) }))
@@ -243,7 +245,7 @@ async function rpc(conn, fields, signal) {
   })
 }
 async function connect(slot,signal) {
-  if (slot.link && !slot.link.token && Date.now() >= slot.link.started + 25000) disconnect(slot.link)
+  if (slot.link && Date.now() >= (slot.link.expiresAt ?? (slot.link.token ? Infinity : slot.link.started + 25000))) disconnect(slot.link)
   const conn = slot.link ?? open(slot)
   if (conn.seq === 0) {
     const label = (server.getClientVersion()?.name || 'MCP').replace(/[^\w .-]/g, '_').slice(0, 48)
@@ -262,6 +264,16 @@ async function connect(slot,signal) {
         conn.challenge = reply.challenge
       } catch { disconnect(conn,'AUTH_REQUIRED'); throw 'AUTH_REQUIRED' }
     }
+  }
+  if (discover && !conn.token) {
+    const pair=await rpc(conn,{kind:'resume',challenge:conn.challenge},signal)
+    if (!/^[a-f0-9]{64}$/.test(pair.token) || !Number.isSafeInteger(pair.expiresAt) || pair.expiresAt<=Date.now()) {
+      disconnect(conn)
+      throw pair.error?.code || 'AUTH_REQUIRED'
+    }
+    conn.challenge=undefined
+    conn.token=pair.token
+    conn.expiresAt=pair.expiresAt
   }
   return conn
 }
@@ -310,6 +322,38 @@ async function call(slot,tool,args,signal) {
 function content(result) {
   return { isError: !result.ok, content: [{ type: 'text', text: JSON.stringify(result) }] }
 }
+async function discoverRoutes(signal) {
+  const base=dirname(__dirname)
+  const disabled=async()=>{
+    try {await access(join(base,'service.disabled'));return true}
+    catch (err) {if(err.code==='ENOENT')return false;throw 'HOST_OFFLINE'}
+  }
+  const routes=async()=>{
+    const names=await readdir('\\\\.\\pipe\\').catch(()=>{throw 'HOST_OFFLINE'})
+    return names.filter(name=>/^InkChapter-[a-f0-9]{32}$/.test(name)).map(name=>name.slice(11)).sort()
+  }
+  if (await disabled()) throw 'SERVICE_DISABLED'
+  let found=await routes()
+  if (found.length) return found
+  const hello={host:random(),challenge:random(),instance,label:'local-wake',version:connectorVersion}
+  const {stdout}=await promisify(execFile)(join(__dirname,'InkChapterBroker.exe'),['prove',instance,instanceDigest(hello)],
+    {windowsHide:true,timeout:4500,maxBuffer:512,encoding:'utf8',signal})
+  const fingerprint=verifyInstance(hello,stdout)
+  if (!fingerprint) throw 'AUTH_REQUIRED'
+  const file=join(base,fingerprint+'.wake')
+  try {
+    if (readVerified(file,64,base).toString('utf8')!==fingerprint) throw Error()
+    const now=new Date()
+    await utimes(file,now,now)
+  } catch {throw 'AUTH_REQUIRED'}
+  for (let i=0;i<25 && !found.length;i++) {
+    if (signal.aborted) throw 'CANCELLED'
+    await new Promise(done=>setTimeout(done,200))
+    if (await disabled()) throw 'SERVICE_DISABLED'
+    found=await routes()
+  }
+  return found
+}
 server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) => {
   const args = params.arguments ?? {}
   const routing = validConnector(params.name,args)
@@ -318,6 +362,10 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) =
   busy = true
   let slot
   try {
+    if (discover) {
+      // Routes are hints. LocalPipe verifies the server image and the host verifies the signed instance.
+      windows.refresh(await discoverRoutes(signal),slot=>disconnect(slot.link))
+    }
     if (routing) {
       const data = params.name === 'inkchapter_list_windows' ? await windows.list(signal) : await windows.select(args.windowId,signal)
       return content({ ok:true,requestId:random(),data })

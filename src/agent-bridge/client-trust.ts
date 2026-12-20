@@ -48,6 +48,24 @@ export class ClientTrust {
   active(r:TrustReceipt) {
     try {return this.receipt(r.fingerprint).revision===r.revision} catch {return false}
   }
+  private pauseFile(r:TrustReceipt) {
+    if (!this.active(r)) return invalid()
+    return path.join(this.folder,r.fingerprint+'.'+sha(Uint8Array.from(Buffer.from(r.revision)))+'.paused')
+  }
+  paused(r:TrustReceipt) {
+    try {return fs.existsSync(this.pauseFile(r))} catch {return true}
+  }
+  pause(r:TrustReceipt) {
+    const file=this.pauseFile(r)
+    if (!fs.existsSync(file)) fs.writeFileSync(file,'paused',{flag:'wx',mode:0o600})
+    if (!this.paused(r)) invalid()
+  }
+  resume(r:TrustReceipt) {
+    const file=this.pauseFile(r)
+    identity(file,false,this.folder)
+    fs.unlinkSync(file)
+    if (this.paused(r)) invalid()
+  }
   private marker(fingerprint:string,bytes:Buffer) {
     return path.join(this.folder,fingerprint+'.'+sha(Uint8Array.from(bytes))+'.revoked')
   }

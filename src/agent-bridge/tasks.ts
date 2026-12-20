@@ -79,7 +79,7 @@ interface Job {
   windowImages?:{ generation:number;epoch?:string;port:NonNullable<TaskServices['windowImages']> }
   boundTask?:{ generation:number;epoch?:string;kind:'profiles'|'uploader'|'markdownCopy' }
   project?:{ generation:number;epoch?:string;method:ProjectMethod }
-  exportCopy?:{ generation:number;epoch?:string;pack?:'export'|'receive';offline?:'copy'|'pin';refresh?:boolean }
+  exportCopy?:{ generation:number;epoch?:string;document?:boolean;pack?:'export'|'receive';offline?:'copy'|'pin';refresh?:boolean }
   storage?:{ generation:number }
   library?: { generation:number;epoch?:string }
   placement?: { generation:number;epoch?:string;version?:string;localize?:boolean }
@@ -249,7 +249,7 @@ export class ResourceTasks {
     }
     if (j.exportCopy) {
       const { generation,epoch,offline,refresh,pack } = j.exportCopy
-      const available = pack ? this.access.packages?.[pack] : offline ? this.access.offline?.[offline] : this.access.inlineShare
+      const available = j.exportCopy.document ? !!j.ref.format && this.access.formats.includes(j.ref.format) : pack ? this.access.packages?.[pack] : offline ? this.access.offline?.[offline] : this.access.inlineShare
       if (!this.control || !available || generation !== (this.port.actions?.generation ?? 0)) return denied('CAPABILITY_UNAVAILABLE')
       if (epoch) this.control.check(epoch,generation,'export.create')
       if (epoch && refresh) this.control.check(epoch,generation,'export.overwrite')
@@ -333,6 +333,11 @@ export class ResourceTasks {
     if (indices.includes(-1) || new Set(indices).size !== indices.length) return denied('INVALID_REQUEST')
     const method = tool === 'inkchapter_list_library' ? 'list' : tool === 'inkchapter_verify_library' ? 'verify' : tool === 'inkchapter_index_library' ? 'index' : undefined
     const generation = this.port.actions?.generation ?? 0
+    const documentExport=tool==='inkchapter_export_document' && !!args.ownerEpoch
+    if (documentExport) {
+      if (!this.control || args.conflict!=='reject') return denied('PERMISSION_DENIED')
+      this.control.check(args.ownerEpoch!,generation,'export.create')
+    }
     if (method) {
       if (!this.port.services?.library) return denied('CAPABILITY_UNAVAILABLE')
       if (method === 'index') {
@@ -437,6 +442,10 @@ export class ResourceTasks {
     if (windowPort) j.windowImages = { generation,epoch:args.ownerEpoch,port:windowPort }
     if (boundTask) j.boundTask = { generation,epoch:args.ownerEpoch,kind:boundTask }
     if (project) j.project = { generation,epoch:args.ownerEpoch,method:project }
+    if (documentExport) {
+      if (!plan.preview().canRun) return denied('INTERACTION_REQUIRED')
+      j.exportCopy={generation,epoch:args.ownerEpoch,document:true}
+    }
     if (inlineShare) j.exportCopy = { generation,epoch:args.ownerEpoch,offline,refresh,pack }
     if (placement || localize) j.placement = { generation,epoch:args.ownerEpoch,localize }
     if (local) j.source = { generation,copy }
@@ -446,7 +455,7 @@ export class ResourceTasks {
     if (method) j.library = { generation,epoch:args.ownerEpoch }
     this.active = j; this.used.add(client); this.jobs.set(j.id, j)
     if (this.jobs.size > 16) this.jobs.delete(this.jobs.keys().next().value!)
-    if (method || storage || policy || repo || local || placement || inlineShare || boundPlan || projectPlan || windowPlan) void this.decide(j.revision,'accept')
+    if (documentExport || method || storage || policy || repo || local || placement || inlineShare || boundPlan || projectPlan || windowPlan) void this.decide(j.revision,'accept')
     else this.changed()
     return { ...this.receipt(j), action: args.action, format: args.format, selected: indices.length }
   }
@@ -490,6 +499,7 @@ export class ResourceTasks {
         verified: output => { j.outputs.push(output); j.effect = false },
         progress: (done, total) => { j.done = done; j.total = total; j.revision = opaque(); this.changed() },
         commit: async (next, verify) => {
+          if (j.exportCopy?.document) return denied('PERMISSION_DENIED')
           await beforeEffect()
           this.check(j); verify()
           if (j.committed || next === lease.markdown) return denied('INVALID_REQUEST')

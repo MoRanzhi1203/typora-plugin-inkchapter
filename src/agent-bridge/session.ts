@@ -58,6 +58,8 @@ interface Peer {
   preset?:Preset
   taskGrant?:TaskGrant
   taskFile?:ReturnType<TaskGrant['bind']>
+  direct?:boolean
+  leaseUntil?:number
   proofRequest?:InstanceHello
   fingerprint?:string
   tabs?:ReturnType<typeof planDocumentTabs>
@@ -93,6 +95,7 @@ export class Sessions {
   private peers = new Map<string, Peer>()
   readonly editing = new EditOwnership(() => this.io.update(), session => {
     for (const [id, peer] of this.peers) if (peer.session === session) {
+      peer.leaseUntil=undefined
       peer.modulePlan = undefined
       peer.tasks?.reclaim()
       peer.open?.release()
@@ -118,18 +121,25 @@ export class Sessions {
     } catch { /* Unknown identity or disk state: keep the reservation. */ }
   }
   private subject(p: Peer) { return { session: p.session, host: this.host, docId: p.grant!.docId,task:p.taskGrant?.id } }
+  private automatic(p:Peer) {
+    const task=p.taskGrant,receipt=task?.receipt
+    return !!(p.direct && receipt && task.automation && task.automation!=='manual' && this.io.trust &&
+      !this.io.trust.paused(receipt) && task.valid(this.now()))
+  }
   private target(p: Peer): EditTarget {
+    if (p.leaseUntil!==undefined && (this.now()>=p.leaseUntil || !this.automatic(p))) throw new Refusal('EDIT_OWNERSHIP_REQUIRED')
     if (!p.grant?.continuous || !p.authority?.permits(this.subject(p),'document.write',this.now()) ||
         p.authority.policy === 'perOperation' || !this.source.writer || !this.checkTask(p)) throw new Refusal('PERMISSION_DENIED')
     const lease = p.grant.current()
     return { ...this.subject(p), grant: p.authority.generation, generation: this.source.actions?.generation ?? 0,
       lease, identity: this.source.writer.identity(lease) }
   }
-  /** Private host UI only. No MCP method takes a ticket or requests a handoff. */
-  async handoff(id: string, unlockOnly = false) {
+  async handoff(id: string, unlockOnly = false, automatic=false) {
     const peer = this.peers.get(id), source = this.source
     if (this.opening || !peer?.grant?.continuous || !source.lockEditor || !source.inputClear || !this.io.reserve || !source.writer ||
         this.editing.busy || this.saving || peer.saveUnknown || peer.reserving || peer.tasks?.busy || peer.inbox?.receipt || peer.operations?.reviewing) return false
+    const input=source.inputRevision?.()
+    if (automatic && (!this.automatic(peer) || input===undefined || input<0)) return false
     let ticket: string | undefined
     try {
       if ([...this.peers.values()].some(p => p.tasks?.busy || p.operations?.reviewing)) return false
@@ -151,6 +161,7 @@ export class Sessions {
       else this.record(peer,'handoff','HOST_AMBIGUOUS')
       if (!reserved || !this.editing.pending(ticket) || !await source.inputClear() || !this.editing.pending(ticket) ||
           this.peers.get(id) !== peer || peer.operations?.reviewing || peer.tasks?.busy || peer.inbox?.receipt) return false
+      if (automatic && (!this.automatic(peer) || source.inputRevision?.()!==input)) return false
       const now = this.target(peer)
       if (lock && source.documentLock?.()?.stamp !== lock.stamp) return false
       if (unlockOnly) {
@@ -160,12 +171,13 @@ export class Sessions {
           source.writer.recoveryGate) source.writer.recoveryGate(now.lease)
       else source.writer.baseline(now.lease)
       const accepted = this.editing.accept(ticket, now, () => {
-        const barrier = source.lockEditor!(now.lease,() => this.reclaim(),unlockOnly)
+        const barrier = source.lockEditor!(now.lease,() => this.editing.release(true),unlockOnly,automatic)
         if (unlockOnly && !barrier.unlockOnly) { barrier.release(); throw new Refusal('DOCUMENT_LOCKED') }
         return lock ? { unlockOnly,release:() => barrier.release(),
           current:() => barrier.current() && source.documentLock?.()?.stamp === lock.stamp } : barrier
       })
-      this.record(peer,'handoff',accepted ? 'OK' : 'EDIT_OWNERSHIP_REQUIRED')
+      if (accepted && automatic) peer.leaseUntil=Math.min(peer.expires,this.now()+30000)
+      this.record(peer,automatic?'auto-lease':'handoff',accepted ? 'OK' : 'EDIT_OWNERSHIP_REQUIRED')
       return accepted
     } catch { return false }
     finally {
@@ -176,10 +188,46 @@ export class Sessions {
       }
     }
   }
+  pause(session:string) {
+    for (const peer of this.peers.values()) if (peer.session===session && this.automatic(peer)) {
+      const receipt=peer.taskGrant!.receipt!
+      try {this.io.trust!.pause(receipt)} catch {this.forget(receipt)}
+    }
+    if (session===this.editing.holder) this.editing.release()
+    this.io.update()
+  }
   reclaim() {
     const session = this.editing.holder
-    this.editing.release()
+    if (session) this.pause(session)
+    else this.editing.release()
     for (const peer of this.peers.values()) if (peer.session === session) this.record(peer,'reclaim','OK')
+  }
+  private async lease(id:string,p:Peer,requestId:string,args:Args) {
+    const reply=(code?:Code)=>{
+      if (this.peers.get(id)!==p) return
+      this.record(p,'auto-'+args.method,code ?? 'OK')
+      this.io.send(id,code?failure(requestId,code):{ok:true,requestId,data:{...this.editing.status(p.session),leaseUntil:p.leaseUntil}})
+    }
+    try {
+      if (!this.automatic(p) || !p.grant?.continuous || !this.checkTask(p)) return reply('PERMISSION_DENIED')
+      if (args.method==='release') {
+        if (!p.leaseUntil || this.editing.status(p.session).ownerEpoch!==args.ownerEpoch) return reply('EDIT_OWNERSHIP_REQUIRED')
+        this.editing.release()
+        return reply()
+      }
+      if (this.editing.busy) return reply('TASK_BUSY')
+      p.grant.snapshot(args)
+      if (!await this.handoff(id,false,true)) return reply('EDIT_OWNERSHIP_REQUIRED')
+      try {
+        p.grant.snapshot(args)
+        this.editing.check(this.target(p))
+        if (!this.editing.status(p.session).ownerEpoch) return reply('EDIT_OWNERSHIP_REQUIRED')
+      } catch (error) {
+        if (this.editing.holder===p.session) this.editing.release(true)
+        throw error
+      }
+      reply()
+    } catch (error) {reply(error instanceof Refusal ? error.code : 'DOCUMENT_UNBOUND')}
   }
   // Some native candidate windows never reach the DOM. Poll only while delegated;
   // every individual mutation still requires a separate, fresh native result.
@@ -455,6 +503,7 @@ export class Sessions {
     if (!peer?.grant || peer.session !== session) return false
     const cancelled = (kind === 'workflow' ? peer.workflows : peer.tasks)?.cancelLocal(job)
     if (!cancelled) return false
+    this.pause(session)
     this.record(peer,'local.cancel.' + kind,'OK')
     this.io.update()
     return true
@@ -469,10 +518,10 @@ export class Sessions {
   }
   constructor(private source: SourcePort, private io: Transport, private host: string, private now = Date.now) {}
   list() {
-    return [...this.peers].map(([id, p]) => ({ id, label: p.label, client: p.client, preset:p.preset, fingerprint:p.fingerprint,taskId:p.taskGrant?.id, inboxRequested: p.pending?.inbox, inboxOnly: p.grant?.inboxOnly,
+    return [...this.peers].map(([id, p]) => ({ id, label: p.label, client: p.client, preset:p.preset, direct:p.direct,automation:p.taskGrant?.automation, fingerprint:p.fingerprint,taskId:p.taskGrant?.id, inboxRequested: p.pending?.inbox, inboxOnly: p.grant?.inboxOnly,
       session: p.session, expires: p.expires, held: !!p.held, saveUnknown: !!p.saveUnknown, canSave: p.grant?.canSave, continuous: p.grant?.continuous, listening: !!p.inbox?.waiting, assignment: p.inbox?.receipt, started: p.started, inspect: p.grant?.inspect, propose: p.grant?.propose, review: p.operations?.review(),
       permissions: p.grant?.permissions, task: p.tasks?.review(),
-      document: p.pending ? display(p.pending.lease) : p.grant ? p.grant.name : '', pending: !!p.pending && !p.reserving, connected: !!p.grant }))
+      document: p.pending ? display(p.pending.lease) : p.grant ? p.grant.name : '', pending: !!p.pending && !p.reserving && !p.direct, connected: !!p.grant }))
   }
   private record(p: Peer, action: string, result: Audit['result'], start = this.now()) {
     this.audit.push({ time: this.now(), session: p.session, action, result, ms: this.now() - start })
@@ -550,7 +599,11 @@ export class Sessions {
       if (!access || !live()) return
       this.complete(id,access.choice,'PERMISSION_DENIED',access.permissions,access.directories,access.selected,task,access.preset)
     }).catch(()=>{ if (live()) this.trustNotice='已存授权与本次请求不匹配或已失效，请核对后另行决定。' })
-      .finally(()=>{if (live()) {p.reserving=false;this.io.update()}})
+      .finally(()=>{if (live()) {
+        p.reserving=false
+        if (p.direct) this.complete(id,'deny','AUTH_REQUIRED')
+        else this.io.update()
+      }})
     return true
   }
   private invitations=new Map<string,Invitation>()
@@ -653,6 +706,7 @@ export class Sessions {
     // Read once per window, not once per session.
     let lease: SourceLease | undefined
     for (const [id, p] of this.peers) {
+      if (p.leaseUntil!==undefined && this.editing.holder===p.session && (p.leaseUntil<=this.now() || !this.automatic(p))) this.editing.release(true)
       if (p.expires <= this.now()) {
         if (p.pending) this.io.send(id,failure(p.pending.requestId,'TIMEOUT'))
         this.drop(id,'TIMEOUT')
@@ -968,7 +1022,7 @@ export class Sessions {
             ...(remoteCreate ? ['resource.create'] as const : []), ...(update ? ['resource.overwrite'] as const : []),
             ...(libraryIndex ? ['gallery.index'] as const : []),
             ...(rollback || cleanup ? ['resource.delete'] as const : []),
-            ...(copyMarkdown || projects || images || directImages || placing || webLocal || localize ? ['resource.read','resource.transfer'] as const : []), ...(refreshPins ? ['export.overwrite'] as const : []), ...(exports || packages || offline || inlineShare ? ['export.create'] as const : []),
+            ...(copyMarkdown || projects || images || directImages || placing || webLocal || localize ? ['resource.read','resource.transfer'] as const : []), ...(refreshPins ? ['export.overwrite'] as const : []), ...(exports || permissions.includes('export') || packages || offline || inlineShare ? ['export.create'] as const : []),
             ...(editFlows ? ['workflow.manage'] as const : []), ...(permissions.includes('workflowRun') ? ['workflow.run'] as const : []),
             ...(configWrite ? ['config.read','config.write'] as const : []),
             ...(permissions.includes('formatDelete') ? ['config.delete-format'] as const : []),
@@ -1030,7 +1084,7 @@ export class Sessions {
         }
         if (permissions.some(usesResources) && this.source.services) p.tasks = new ResourceTasks(this.source, p.grant, this.now,
           () => this.io.update(), () => this.peers.get(id) === p && p.expires > this.now() && this.checkTask(p),
-          record,copyMarkdown || managingProfiles || uploader || projects || packages || offline || imageCancel || inlineShare || placing || directImages || web || download || upload || publish || remoteCreate || update || policy || libraryIndex ? control : undefined,directory,repositories,webGrant,profileTasks)
+          record,permissions.includes('export') || copyMarkdown || managingProfiles || uploader || projects || packages || offline || imageCancel || inlineShare || placing || directImages || web || download || upload || publish || remoteCreate || update || policy || libraryIndex ? control : undefined,directory,repositories,webGrant,profileTasks)
         if (p.grant.propose) p.operations = new Operations(this.source, p.grant, this.now,
           record, () => this.io.update())
         if (permissions.includes('workflowRun') && p.configuration) p.workflows = new Workflows({
@@ -1062,7 +1116,7 @@ export class Sessions {
         p.expires = expires
         p.token = opaque() + opaque()
         this.record(p, choice, 'OK')
-        this.io.send(id, { requestId, token: p.token })
+        this.io.send(id, { requestId, token: p.token, ...(p.direct && { expiresAt:expires }) })
         this.io.update()
         return
       }
@@ -1476,6 +1530,18 @@ export class Sessions {
       this.io.update()
       return
     }
+    if (kind === 'resume') {
+      // Never convert an unattended reconnect into a UI invitation or consume a temporary grant.
+      if (!p.fingerprint || !p.challenge || value.challenge!==p.challenge ||
+          !exact(value,['kind','requestId','protocol','challenge','seq'])) return reject('AUTH_REQUIRED')
+      p.direct=true
+      p.challenge=undefined
+      try {p.pending={requestId,lease:this.source.read(),inbox:false}} catch {return reject('DOCUMENT_UNBOUND')}
+      const task=this.taskGrants.get(p.fingerprint)
+      if (task?.receipt && this.restoreTask(id,p)) return
+      if (!this.restoreSaved(id,p)) return reject(task?.receipt?'DOC_NOT_AUTHORIZED':'AUTH_REQUIRED')
+      return
+    }
     if (kind === 'pair') {
       if (!p.challenge || value.challenge !== p.challenge || !exact(value, ['kind','requestId','protocol','challenge','seq',...('inbox' in value ? ['inbox'] : [])]) ||
           ('inbox' in value && typeof value.inbox !== 'boolean')) return reject('AUTH_REQUIRED')
@@ -1508,8 +1574,19 @@ export class Sessions {
       const linked = assignable && !!p.inbox?.authorize(tool,value.args,
         !!value.args.clientId && !!p.tasks?.hasIntent(value.args.clientId))
       if (tool === 'inkchapter_get_edit_state' && !p.grant?.propose) throw new Refusal('PERMISSION_DENIED')
-      if (this.editing.busy && (tool === 'inkchapter_request_apply' || service === 'tasks' && !value.args.taskId &&
+      if (tool==='inkchapter_export_document' && value.args.ownerEpoch && !this.automatic(p)) throw new Refusal('PERMISSION_DENIED')
+      if (p.direct) {
+        if (tool==='inkchapter_export_document' && !value.args.ownerEpoch) throw new Refusal('OVERWRITE_POLICY_REQUIRED')
+        if (['inkchapter_request_apply','inkchapter_apply_resource_transfer','inkchapter_propose_resource_transfer',
+            'inkchapter_query_gallery','inkchapter_create_share_manifest'].includes(tool)) throw new Refusal('INTERACTION_REQUIRED')
+      }
+      if (this.editing.busy && (tool === 'inkchapter_request_apply' || service === 'tasks' && !value.args.taskId && !(tool==='inkchapter_export_document' && value.args.ownerEpoch) &&
           tool !== 'inkchapter_inspect_resources' && !sourceTool(tool) && tool !== 'inkchapter_inspect_image_storage' && !repositoryTool(tool) && !tool.endsWith('_markdown_copy') && !tool.endsWith('_remote_profile') && !tool.endsWith('_uploader') && !projectMethod(tool) && !tool.endsWith('_image_package') && !tool.endsWith('_image_receive') && !tool.includes('_offline_') && !tool.endsWith('_image_scope') && !tool.endsWith('_library') && !tool.endsWith('_window_images') && !tool.endsWith('_inline_share') && !placementTool(tool) && tool !== 'inkchapter_plan_image_conversion')) throw new Refusal('TASK_BUSY')
+      if (tool==='inkchapter_get_edit_state' && value.args.method) {
+        if (p.workflows?.busy || p.reserving) throw new Refusal('TASK_BUSY')
+        void this.lease(id,p,requestId,value.args)
+        return
+      }
       if (tool === 'inkchapter_get_edit_state' && this.editing.holder === p.session) this.editing.check(this.target(p))
       if (p.workflows?.busy && !['inkchapter_get_workflow_status','inkchapter_cancel_workflow','inkchapter_run_workflow',
         'inkchapter_get_edit_state','inkchapter_get_capabilities'].includes(tool)) throw new Refusal('TASK_BUSY')
@@ -1532,7 +1609,7 @@ export class Sessions {
       if (tool.includes('_dispatch') && !p.outbox) throw new Refusal('PERMISSION_DENIED')
       const data = tool==='inkchapter_get_capabilities' && p.grant ? {
         ...p.grant.call(tool,value.args),authorization:{preset:p.preset,policy:p.authority?.policy ?? 'perOperation',
-          lifetime:p.taskGrant?.receipt?'remembered':p.taskGrant?'task':'connection',scope:p.taskGrant?.boundary ?? 'document',
+          automation:p.taskGrant?.automation ?? 'manual',canAcquire:this.automatic(p),lifetime:p.taskGrant?.receipt?'remembered':p.taskGrant?'task':'connection',scope:p.taskGrant?.boundary ?? 'document',
           expiresAt:p.expires,verifiedInstance:!!p.fingerprint,canSave:p.grant.canSave,continuous:p.grant.continuous}
       } : tool.includes('_dispatch') ? p.outbox!.call(tool,value.args)
         : tool.includes('_document_file') || tool === 'inkchapter_create_document' || tool === 'inkchapter_save_document_as' ? this.documentFile(id,p,value.args,tool)

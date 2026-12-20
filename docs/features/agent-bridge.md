@@ -14,7 +14,29 @@ npm ci --prefix tools/inkchapter-mcp --ignore-scripts
 pnpm run build:agent
 ~~~
 
-将 `artifacts/agent` 内的六个文件一起复制到上述目录。插件按项目常规方法单独安装。墨章不自动下载程序、修改其他客户端或要求模型密钥。
+将 `artifacts/agent` 内的全部文件一起复制到上述目录。插件按项目常规方法单独安装。墨章不自动下载程序、修改其他客户端或要求模型密钥。
+
+## 从外部客户端直连
+
+在本机连接程序目录执行 `node inkchapter-setup.cjs setup <本机设置文件绝对路径>`。先在本机准备 UTF-8 JSON 文件，替换示例路径。首次设置会在独立窗口显示客户端指纹、文档范围、配置文件、权限与自动策略。核对后再选择允许。配置器会备份已有文件，拒绝覆盖已有墨章项。不要把实例配置分享给其他人。
+
+~~~json
+{
+  "client": "codex",
+  "config": "C:/Example/config.toml",
+  "document": "C:/Example/Review.md",
+  "boundary": "document",
+  "preset": "operate",
+  "automation": "auto-when-safe",
+  "permissions": ["documentHistory", "export", "workflowRun", "workflowExport"]
+}
+~~~
+
+配置路径使用本机规范路径。Codex、TRAE CLI、DSH 的 client 分别是 codex、trae、dsh，配置文件名依次为 config.toml、mcp.json、cordis.patch.yml。每个客户端单独设置，加载客户端配置后先调用 inkchapter_get_capabilities 和 inkchapter_get_active_document。只读选 read 与 manual，操作、管理、开发者分别选 operate、manage、develop；除正文基本权限外只授予列明的权限。folder 限于当前目录的 Markdown 文件。unattended-test 只接受本机墨章 Isolated 下指定的直接子目录中的合成文档；开发安装由独立安装器核验。服务主动关闭后须本人重新开启。未安装连接程序或未加载联通组件时不会自动安装。
+
+自动协作时调用 inkchapter_get_edit_state，传 method=acquire、docId 和 version。获得 ownerEpoch 后立即执行短事务，结束时以 method=release 和 ownerEpoch 归还；最长 30 秒。活动输入或未知状态下暂停。导出传 ownerEpoch、conflict=reject、格式、版本、文档及新 clientId，随后查询任务回执。连接丢失后先核对产物与当前版本，不能直接重放。旧式需要界面选择的操作会返回 INTERACTION_REQUIRED，应改用对应的参数化工具。
+
+用 `node inkchapter-setup.cjs status` 列出本机指纹。主动收回后用 `resume <指纹>` 恢复自动策略，或 `revoke <指纹>` 撤销信任，均在独立本机窗口核对。撤销后可以移除对应客户端配置；还原备份前先核对后续其他修改。以下是可选的旧版临时连接方法。
 
 ## 直接协作当前稿件
 

@@ -3,9 +3,9 @@ import { DocumentGrant, opaque } from './document'
 import type { SourcePort } from './document'
 import { permitted, valid } from './protocol'
 import { ResourceTasks } from './tasks'
-import type { TaskPlan } from './tasks'
+import type { TaskPlan,ResourceControl } from './tasks'
 
-function fixture(run: TaskPlan['run'] = async ctx => { ctx.effect(); ctx.verified({ result: 'FILE_VERIFIED' }) }) {
+function fixture(run: TaskPlan['run'] = async ctx => { ctx.effect(); ctx.verified({ result: 'FILE_VERIFIED' }) },control?:ResourceControl) {
   const lease = { key: 'sample.md', renderer: opaque(), editor: {}, generation: 1, revision: 1, markdown: 'draft' }
   let time = 0, disk = 'base'
   const perform = vi.fn(run)
@@ -17,7 +17,7 @@ function fixture(run: TaskPlan['run'] = async ctx => { ctx.effect(); ctx.verifie
   const grant = new DocumentGrant(port, { ...lease }, opaque(), true, true, ['resources','export','transfer'])
   const info = grant.call('inkchapter_get_active_document', {}) as { id: string; version: string }
   const ref = { docId: info.id, version: info.version }
-  const tasks = new ResourceTasks(port,grant,() => time,vi.fn(),() => true,vi.fn())
+  const tasks = new ResourceTasks(port,grant,() => time,vi.fn(),() => true,vi.fn(),control)
   const args = { ...ref, format: 'html' as const, clientId: opaque() }
   const start = () => tasks.call('inkchapter_export_document',args) as { taskId: string }
   const status = (taskId: string) => tasks.call('inkchapter_get_task_status',{taskId})
@@ -25,6 +25,30 @@ function fixture(run: TaskPlan['run'] = async ctx => { ctx.effect(); ctx.verifie
 }
 
 describe('resource permission and transaction boundary', () => {
+  it.each(['ok','ime','revoked','disk'])('uses a verified lease for a fresh export without a local review: %s',async event=>{
+    const epoch=opaque(),effect=vi.fn()
+    let active=true
+    const f=fixture(async ctx=>{
+      await ctx.beforeEffect!()
+      ctx.effect();effect();ctx.verified({result:'FILE_VERIFIED',bytes:42,sha256:'a'.repeat(64)})
+    },{check(owner,_,scope){
+      expect(owner).toBe(epoch);expect(scope).toBe('export.create')
+      if (!active) throw Error('revoked')
+    },clear:async()=>{
+      if(event==='revoked')active=false
+      if(event==='disk')f.conflict()
+      return event!=='ime'
+    },commit:()=>{throw Error('unexpected write')}})
+    const tool='inkchapter_export_document',args={...f.args,ownerEpoch:epoch,conflict:'reject' as const}
+    expect(valid(tool,args)).toBe(true)
+    expect(valid(tool,{...args,conflict:'overwrite'})).toBe(false)
+    expect(valid(tool,{...f.args,ownerEpoch:epoch})).toBe(false)
+    const job=f.tasks.call(tool,args) as {taskId:string}
+    expect(f.tasks.review()).toBeUndefined()
+    await vi.waitFor(()=>expect(f.status(job.taskId)).toMatchObject({status:event==='ok'?'SUCCEEDED':'FAILED'}))
+    f.tasks.call(tool,args)
+    expect(effect).toHaveBeenCalledTimes(event==='ok'?1:0)
+  })
   it('keeps unrelated grants independent and rejects caller supplied paths or URLs', () => {
     const {port,args} = fixture(), services = port.services!
     expect(permitted([],services)).toEqual({ formats: [], actions: [], gallery: [], inspect: false, share: false })

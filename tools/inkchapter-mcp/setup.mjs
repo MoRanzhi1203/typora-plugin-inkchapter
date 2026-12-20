@@ -1,0 +1,110 @@
+// Bundled separately. No setup method is registered on the MCP server.
+import fs from 'node:fs'
+import path from 'node:path'
+import { randomBytes } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
+import { configuration } from '../../src/agent-bridge/agents.ts'
+import { ClientTrust } from '../../src/agent-bridge/client-trust.ts'
+import { identity,readVerified } from '../../src/agent-bridge/local-target.ts'
+import { instanceDigest,verifyInstance } from '../../src/agent-bridge/instance-proof.ts'
+import { TaskGrant,untilRevoked } from '../../src/agent-bridge/task-grant.ts'
+import { permissions,connectorVersion } from '../../src/agent-bridge/protocol.ts'
+import { bindDirectories,directoryRoles } from '../../src/agent-bridge/image-directories.ts'
+
+const random=()=>randomBytes(16).toString('hex')
+const ensure=value=>{if (!value) throw Error('INVALID_SETUP')}
+const base=path.join(process.env.LOCALAPPDATA,'InkChapter')
+const exe=path.join(__dirname,'InkChapterBroker.exe')
+const entry=path.join(__dirname,'inkchapter-mcp.cjs')
+const options={encoding:'utf8',windowsHide:true,stdio:['pipe','pipe','ignore'],maxBuffer:1024}
+function review(lines) {
+  ensure(lines.every(line=>typeof line==='string' && !/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(line)))
+  execFileSync(exe,['review-local-trust'],{...options,input:lines.join('\n'),timeout:180000})
+}
+function planConfig(client,file,instance) {
+  const name={codex:'config.toml',trae:'mcp.json',dsh:'cordis.patch.yml'}[client]
+  ensure(path.basename(file)===name)
+  const dir=path.dirname(file),parent=identity(dir,true)
+  const previous=fs.existsSync(file)?readVerified(file,1024*1024,dir):null
+  const prior=previous?.toString('utf8') ?? ''
+  ensure(!prior.includes('\uFFFD') && !/inkchapter/i.test(prior))
+  const addition=configuration(client,entry,'--discover',instance)
+  let next=prior+(prior?'\n':'')+addition+'\n'
+  if (client==='trae') {
+    const data=JSON.parse(prior||'{}')
+    ensure(data && typeof data==='object' && !Array.isArray(data))
+    data.mcpServers ??= {}
+    ensure(typeof data.mcpServers==='object' && !Array.isArray(data.mcpServers))
+    Object.assign(data.mcpServers,JSON.parse(addition).mcpServers)
+    next=JSON.stringify(data,null,2)+'\n'
+  }
+  if (client==='dsh' && prior) ensure(/^\s*- /m.test(prior) && !/^\.\.\./m.test(prior))
+  const current=()=>identity(dir,true)===parent && (previous?readVerified(file,1024*1024,dir).equals(previous):!fs.existsSync(file))
+  return {current,publish() {
+    ensure(current())
+    const backup=file+'.before-inkchapter-'+random()
+    if (previous) fs.writeFileSync(backup,previous,{flag:'wx',mode:0o600})
+    const staged=file+'.pending-'+random()
+    fs.writeFileSync(staged,next,{flag:'wx',mode:0o600})
+    ensure(current() && readVerified(staged,2*1024*1024,dir).toString('utf8')===next)
+    if (previous) fs.renameSync(staged,file)
+    else {fs.linkSync(staged,file);fs.unlinkSync(staged)}
+    ensure(readVerified(file,2*1024*1024,dir).toString('utf8')===next)
+    return previous?path.basename(backup):null
+  }}
+}
+async function main([command,arg,...extra]) {
+  ensure(process.platform==='win32' && !extra.length && !path.relative(path.join(base,'AgentBridge'),__dirname))
+  identity(exe,false,base);identity(entry,false,base)
+  const store=new ClientTrust(base)
+  if (command==='status' && !arg) return {clients:store.list().map(row=>row.fingerprint)}
+  if (command==='revoke' || command==='resume') {
+    const row=store.list().find(item=>item.fingerprint===arg)
+    ensure(row)
+    if (command==='resume') {
+      review(['恢复以下客户端的自动编辑策略？',arg])
+      store.resume(row)
+      return {resumed:true}
+    }
+    review(['撤销以下客户端的本机授权？',arg])
+    ensure(store.revoke(row))
+    return {revoked:true}
+  }
+  ensure(command==='setup')
+  const request=JSON.parse(readVerified(arg,16384).toString('utf8'))
+  const {client,boundary,preset,automation,permissions:keys=[],directories={}}=request
+  const config=request.config.replaceAll('/',path.sep),document=request.document.replaceAll('/',path.sep)
+  ensure(Object.keys(request).every(k=>['client','config','document','boundary','preset','automation','permissions','directories'].includes(k)))
+  ensure(['codex','trae','dsh'].includes(client) && ['read','operate','manage','develop'].includes(preset))
+  ensure(['manual','auto-when-safe','unattended-test'].includes(automation))
+  ensure(Array.isArray(keys) && keys.every(key=>typeof key==='string' && Object.hasOwn(permissions,key)) && new Set(keys).size===keys.length)
+  ensure(directories && typeof directories==='object' && !Array.isArray(directories) && Object.keys(directories).every(k=>Object.hasOwn(directoryRoles,k)))
+  bindDirectories(directories)
+  if (automation==='unattended-test') {
+    const isolated=path.join(base,'Isolated')
+    ensure(path.dirname(path.dirname(document))===isolated && !Object.keys(directories).length &&
+      keys.every(k=>['documentOpen','documentSaveAs','documentCreate','documentHistory','export','moduleInspect','moduleManage','workflowRun','workflowExport','workflowManage','configRead','configWrite'].includes(k)))
+  }
+  const instance=random(),plan=planConfig(client,config,instance)
+  const hello={host:random(),instance,challenge:random(),label:'local-setup',version:connectorVersion}
+  const fingerprint=verifyInstance(hello,execFileSync(exe,['prove',instance,instanceDigest(hello)],{...options,timeout:5000}))
+  ensure(fingerprint)
+  const peer={fingerprint,client:{id:client,label:'',version:''}}
+  const access={choice:preset==='read'?'inspect':'save',preset,permissions:keys,directories,selected:[]}
+  const prepare=()=>new TaskGrant(peer,{key:document,markdown:''},boundary,access,untilRevoked,automation)
+  const task=prepare(),issued=Date.now(),payload=task.serialize(issued)
+  review(['授权至主动撤销。允许本机签名实例连接、在范围内恢复服务。',client+' · '+fingerprint,
+    '客户端配置：'+config,'权限：'+preset+' · '+automation+(preset==='read'?' · 读取与检查':' · 读取、修改与保存'),
+    (boundary==='folder'?'本层所有 Markdown 文件：':'单个文档：')+task.root,
+    ...keys.map(k=>permissions[k]),...Object.entries(directories).map(([k,v])=>directoryRoles[k]+'：'+v),
+    '同一 Windows 用户下可共用实例。获准内容可能发送至外部模型。是否确认？'])
+  const receipt=await store.save(fingerprint,payload,()=>plan.current() && prepare().serialize(issued)===payload)
+  try {
+    fs.writeFileSync(path.join(base,fingerprint+'.wake'),fingerprint,{flag:'wx',mode:0o600})
+    return {configured:true,fingerprint,backup:plan.publish()}
+  }
+  catch (error) {store.revoke(receipt);throw error}
+}
+main(process.argv.slice(2)).then(result=>console.log(JSON.stringify(result)),()=>{
+  console.error('SETUP_NOT_COMPLETED');process.exitCode=1
+})

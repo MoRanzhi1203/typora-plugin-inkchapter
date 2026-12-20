@@ -20,7 +20,7 @@ const exact = (a: EditTarget, b: EditTarget) => same(a,b) && a.lease.revision ==
 const deny = (code: Code): never => { throw new Refusal(code) }
 
 /** One per host. The ticket and the owner epoch are different, revocable capabilities.
- * Only the local handoff UI starts validation. A remote request can never start or complete it. */
+ * Sessions verifies the local handoff or a saved automatic policy before requesting a ticket. */
 export class EditOwnership {
   private state: EditState = 'USER_OWNED'
   private owner?: EditTarget

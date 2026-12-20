@@ -6,21 +6,37 @@ export function windowConfig(args:readonly string[]) {
   const hint = tail[0] === '--codex' || tail[0] === '--trae' ? tail.shift()!.slice(2) : undefined
   const instance = tail[0]?.startsWith('--instance=') ? tail.shift()!.slice(11) : undefined
   if (instance!==undefined && !idPattern.test(instance)) throw Error('Invalid window configuration')
+  if (first === '--discover') {
+    if (!instance || tail.length) throw Error('Invalid window configuration')
+    return { routes:[] as string[],profile:hint,instance,discover:true }
+  }
   const routes = [first,...tail.map(arg => arg.startsWith('--window=') ? arg.slice(9) : '')]
   if (!first || routes.length > 8 || routes.some(route => !idPattern.test(route)) || new Set(routes).size !== routes.length)
     throw Error('Invalid window configuration')
   return { routes,profile:hint,instance }
 }
-export type WindowSlot<T> = { readonly route:string; readonly slot:number; readonly windowId:string; link?:T }
+export type WindowSlot<T> = { readonly route:string; slot:number; readonly windowId:string; link?:T }
 type Probe = { paired:boolean }
 export class WindowRouting<T> {
   readonly slots:WindowSlot<T>[]
   private selected?:WindowSlot<T>
-  constructor(routes:readonly string[],random:()=>string,private probe:(slot:WindowSlot<T>,signal:AbortSignal)=>Promise<Probe>) {
+  constructor(routes:readonly string[],private random:()=>string,private probe:(slot:WindowSlot<T>,signal:AbortSignal)=>Promise<Probe>) {
     this.slots = routes.map((route,i) => ({ route,slot:i+1,windowId:random() }))
     if (routes.length === 1) this.selected = this.slots[0]
   }
+  // Keep handles only for unchanged routes. Never carry a selection to a replacement window.
+  refresh(routes:readonly string[],close:(slot:WindowSlot<T>)=>void) {
+    if (routes.length>8 || new Set(routes).size!==routes.length || routes.some(route=>!idPattern.test(route))) throw 'LIMIT_EXCEEDED'
+    const previous = new Map(this.slots.map(slot=>[slot.route,slot]))
+    const next = routes.map((route,i)=>previous.get(route) ?? {route,slot:i+1,windowId:this.random()})
+    for (const slot of this.slots) if (!next.includes(slot)) close(slot)
+    if (this.selected && !next.includes(this.selected)) this.selected=undefined
+    next.forEach((slot,i)=>{slot.slot=i+1})
+    this.slots.splice(0,this.slots.length,...next)
+    if (!this.selected && next.length===1) this.selected=next[0]
+  }
   current() {
+    if (!this.slots.length) throw 'HOST_OFFLINE'
     if (!this.selected) throw 'WINDOW_SELECTION_REQUIRED'
     return this.selected
   }
