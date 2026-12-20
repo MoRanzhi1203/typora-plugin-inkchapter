@@ -4,6 +4,7 @@ import { join, dirname } from 'path'
 import { tmpdir } from 'os'
 import { createHash } from 'crypto'
 import { editor } from 'typora'
+import { storageReader } from '../image-management/library-overview'
 import { LocalLibrary } from '../image-management/local-library'
 import { IMAGE_LIBRARY_MARKER } from '../image-management/image-library-inspection'
 import { assetServices } from './assets'
@@ -300,6 +301,57 @@ describe('window transfer facts and current document path',() => {
     expect(JSON.stringify(row)).not.toContain('private')
     f.detach()
     expect(f.run('file.transfer-status').data.result).toMatchObject({ adapter:false,attached:false,dropped:0 })
+  })
+})
+
+describe('read-only storage inspection',() => {
+  it('counts all rows, computes cache quota and reports scopes without paths, task IDs, profile IDs or raw UI text',async () => {
+    const base = realpathSync(tmpdir()), root = mkdtempSync(join(base,'ink-overview-'))
+    const data = join(root,'image'), file = join(root,'private-notes.md'), cache = join(root,'private-cache')
+    const text = '![private-alt](https://example.invalid/private-image.png)\n'.repeat(110)
+    try {
+      mkdirSync(data); mkdirSync(join(cache,'objects'),{ recursive:true })
+      writeFileSync(join(cache,'objects','private-name'),'sample')
+      writeFileSync(join(data,'image-scopes.json'),JSON.stringify({ schemaVersion:1,entries:[
+        { kind:'folder',path:root,overrides:{ namingStrategy:'original-name',referenceMode:'remote-url' } },
+        { kind:'document',path:file,overrides:{ referenceMode:'inline' } },
+      ] }))
+      const record = { kind:'upload',taskId:'private-task',assetId:'private-id',attempt:0,maxAttempts:3,createdAt:'today',updatedAt:'today' }
+      writeFileSync(join(data,'transfer-tasks.json'),JSON.stringify({ schemaVersion:1,tasks:['running','failed'].map(status => ({ ...record,status })) }))
+      const reader = storageReader(() => root,() => ({ enabled:true,initialized:true,defaultRemoteProfileId:'private-profile',
+        cache:{ root:cache,mode:'smart',maxSizeMB:64 },offline:{ root:join(cache,'offline') } }))
+      const services = assetServices({ storage:() => reader,installed:() => false,library:() => undefined,convert:() => undefined })
+      const c = client('read',{ services },false,false,'libraryStats',file)
+      c.live.markdown = text
+      const ref = { ...c.ref,version:c.call('get_active_document').data.version }
+      const inspect = async (method:string) => {
+        const args = { ...ref,clientId:opaque(),method }, { taskId } = c.call('inspect_image_storage',args).data
+        const status = () => c.call('get_task_status',{ taskId }).data
+        await vi.waitFor(() => expect(status().status).not.toBe('RUNNING'),{ interval:5 })
+        const done = status()
+        expect(c.call('inspect_image_storage',args).data.taskId).toBe(taskId)
+        expect(JSON.stringify(done)).not.toMatch(/private-|example\.invalid|ink-overview-/)
+        return done
+      }
+      const summary = await inspect('summary')
+      expect(summary.outputs[0].details).toMatchObject({ remote:'recorded-only',views:[
+        { id:'document',total:110,unknown:110 },{ id:'local-library',total:0 },{ id:'cloud-library',total:0 },
+        { id:'tasks-diagnostics',total:2,pending:1,failed:1 },
+      ] })
+      const usage = (await inspect('usage')).outputs[0].details
+      expect(usage.cache).toMatchObject({ complete:true,maxBytes:67108864,totalBytes:6,fileCount:1,overLimit:false })
+      expect(usage.conflicts).toContainEqual({ a:'cache',b:'offline',kind:'nested' })
+      const effective = (await inspect('effective')).outputs[0].details
+      expect(effective.fields).toContainEqual({ key:'referenceMode',value:'inline',origin:'document' })
+      expect(effective.fields).toContainEqual({ key:'namingStrategy',value:'original-name',origin:'folder' })
+      expect(c.call('list_library',{ ...ref,clientId:opaque() }).error.code).toBe('PERMISSION_DENIED')
+      const other = client('read',{ services },false,false,'gallery',file)
+      expect(other.call('inspect_image_storage',{ ...other.ref,method:'summary',clientId:opaque() }).error.code).toBe('PERMISSION_DENIED')
+      writeFileSync(join(data,'image-scopes.json'),'bad')
+      expect((await inspect('effective')).status).toBe('FAILED')
+      expect(readdirSync(data).sort()).toEqual(['image-scopes.json','transfer-tasks.json'])
+      expect(c.write).not.toHaveBeenCalled()
+    } finally { if (dirname(root) === base && realpathSync(root) === root) rmSync(root,{ recursive:true }) }
   })
 })
 

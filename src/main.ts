@@ -92,6 +92,7 @@ import {
   restoreTyporaUploaderFromLatestBackup,
   switchTyporaUploaderToInkChapter,
 } from './image-management/typora-uploader-switch'
+import { storageReader } from './image-management/library-overview'
 import { buildImageLibraryCenter, type ImageLibraryView } from './image-management/image-library-center'
 import { findImagePathConflicts, inspectDirectoryUsage, resolveImagePlacement } from './image-management/image-path-policy'
 import { exportSharePackage } from './image-management/image-share-package'
@@ -4521,6 +4522,7 @@ export default class extends Plugin<InkChapterSettings> {
         refresh: () => this.refreshConfiguredUi(),
       }),
       services: assetServices({
+        storage:() => storageReader(() => this.imageDataBaseDir,() => this.settings.get('image')),
         installed: () => true, convert: () => convertImageReferences,
         copies: {
           numbering: kind => this.source.numberedExport(kind),

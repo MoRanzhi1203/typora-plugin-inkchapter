@@ -188,6 +188,7 @@ export interface DirectoryUsage {
 }
 
 export interface InspectDirectoryUsageOptions {
+  signal?:AbortSignal
   maxEntries?: number
   maxDepth?: number
 }
@@ -213,6 +214,7 @@ export async function inspectDirectoryUsage(
   const stack: Array<{ dir: string; depth: number }> = [{ dir: root, depth: 0 }]
   let visited = 0
   while (stack.length > 0) {
+    if (options.signal?.aborted) throw Error('CANCELLED')
     const current = stack.pop() as { dir: string; depth: number }
     let entries
     try {
@@ -222,6 +224,7 @@ export async function inspectDirectoryUsage(
       continue
     }
     for (const entry of entries) {
+      if (options.signal?.aborted) throw Error('CANCELLED')
       visited++
       if (visited > maxEntries) {
         usage.truncated = true

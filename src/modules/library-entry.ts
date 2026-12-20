@@ -1,3 +1,4 @@
+import { storageReader } from '../image-management/library-overview'
 import { SettingTab } from '@typora-community-plugin/core'
 import { pathToFileURL } from 'url'
 import type { ModuleScope } from '../core/module-runtime'
@@ -134,6 +135,7 @@ class LibraryPage extends SettingTab {
 }
 
 export const activate: PackageFeature = (host, scope) => {
+  scope.provide('library.overview',storageReader(() => host.app.config.dataDir,() => host.settings.get('image')))
   scope.provide('library.folder', () => {
     const config = host.settings.get('image')?.globalLibrary
     if (scope.signal.aborted || !config || !['archive', 'index'].includes(config.mode)) return

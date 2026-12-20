@@ -569,6 +569,7 @@ export class Sessions {
         if (configWrite && !continuous) throw new Refusal('PERMISSION_DENIED')
         if (configWrite && !permissions.includes('configRead')) permissions = [...permissions,'configRead']
         const editFlows = permissions.includes('workflowManage')
+        if (permissions.includes('libraryStats') && !this.source.services?.storage?.()) throw new Refusal('CAPABILITY_UNAVAILABLE')
         const libraryIndex = permissions.includes('libraryIndex')
         if (libraryIndex && !continuous) throw new Refusal('PERMISSION_DENIED')
         if (libraryIndex && !permissions.includes('libraryRead')) permissions = [...permissions,'libraryRead']
@@ -1042,7 +1043,7 @@ export class Sessions {
         throw new Refusal('DOCUMENT_LOCKED')
       }
       const structure = structural(tool, value.args)
-      if (tool.endsWith('_library') && p.inbox?.receipt) throw new Refusal('PERMISSION_DENIED')
+      if ((tool.endsWith('_library') || tool === 'inkchapter_inspect_image_storage') && p.inbox?.receipt) throw new Refusal('PERMISSION_DENIED')
       if (tool.endsWith('_image_conversion') && (!p.grant?.permissions.includes('imageConvert') || p.inbox?.receipt)) throw new Refusal('PERMISSION_DENIED')
       if ((structure || tool === 'inkchapter_propose_replacement') && p.inbox?.receipt) throw new Refusal('PERMISSION_DENIED')
       const service = structure ? 'operations' : route(tool).service
@@ -1053,7 +1054,7 @@ export class Sessions {
         !!value.args.clientId && !!p.tasks?.hasIntent(value.args.clientId))
       if (tool === 'inkchapter_get_edit_state' && !p.grant?.propose) throw new Refusal('PERMISSION_DENIED')
       if (this.editing.busy && (tool === 'inkchapter_request_apply' || service === 'tasks' && !value.args.taskId &&
-          tool !== 'inkchapter_inspect_resources' && !tool.endsWith('_library') && tool !== 'inkchapter_plan_image_conversion')) throw new Refusal('TASK_BUSY')
+          tool !== 'inkchapter_inspect_resources' && tool !== 'inkchapter_inspect_image_storage' && !tool.endsWith('_library') && tool !== 'inkchapter_plan_image_conversion')) throw new Refusal('TASK_BUSY')
       if (tool === 'inkchapter_get_edit_state' && this.editing.holder === p.session) this.editing.check(this.target(p))
       if (p.workflows?.busy && !['inkchapter_get_workflow_status','inkchapter_cancel_workflow','inkchapter_run_workflow',
         'inkchapter_get_edit_state','inkchapter_get_capabilities'].includes(tool)) throw new Refusal('TASK_BUSY')

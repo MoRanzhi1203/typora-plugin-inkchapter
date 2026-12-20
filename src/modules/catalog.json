@@ -104,7 +104,7 @@
     "required": {},
     "optional": [],
     "provides": [
-      "library.folder", "library.list"
+      "library.folder", "library.list", "library.overview"
     ],
     "host": [
       "workspace"
@@ -116,6 +116,8 @@
     "resources": [
       "src/modules/library-entry.ts",
       "src/image-management/local-library.ts",
+      "src/image-management/library-overview.ts",
+      "src/image-management/image-library-center.ts",
       "src/modules/library.scss"
     ]
   },

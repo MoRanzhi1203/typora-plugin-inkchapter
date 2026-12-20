@@ -336,6 +336,7 @@ class AgentPage extends SettingTab {
         if (key.startsWith('typography') && !this.port.typography?.()) continue
         if (key.startsWith('host') && !this.port.hostUpdates?.()) continue
         if (key.startsWith('recovery') && !this.port.recovery?.()) continue
+        if (key === 'libraryStats' && !this.port.services?.storage?.()) continue
         if ((key === 'libraryRead' || key === 'libraryIndex') && !this.port.services?.library?.()) continue
         if (key === 'imageConvert' && !this.port.services?.actions().includes('embed')) continue
         if (key === 'documentOpen' && !this.port.writer?.opener?.()) continue

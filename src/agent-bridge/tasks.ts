@@ -9,7 +9,7 @@ import type { SourceLease } from '../infrastructure/document-source-transaction'
 
 export interface ResourceFact { line: number; kind: string; syntax: string; status: string; duplicate?: boolean; bytes?: number }
 export interface GalleryFact { name?:string;resourceId?:string;kind: string; bytes: number; state: string; group?: number }
-export interface Output { planId?:string;expiresAt?:number;relative?: string; bytes?: number; sha256?: string; result: string }
+export interface Output { details?:Record<string,unknown>;planId?:string;expiresAt?:number;relative?: string; bytes?: number; sha256?: string; result: string }
 export type Phase = 'PLANNED' | 'AWAITING_APPROVAL' | 'PREPARING' | 'RUNNING' | 'CANCELLING' |
   'CANCELLED' | 'EXPIRED' | 'REJECTED' | 'FAILED' | 'SUCCEEDED' | 'PARTIAL' | 'UNCERTAIN'
 export interface TaskPreview {
@@ -27,6 +27,7 @@ export interface TaskPlan {
   run(ctx: TaskContext): Promise<{ items?: GalleryFact[]; link?: string } | void>
 }
 export interface TaskServices {
+  storage?:AssetPorts['storage']
   library?:AssetPorts['library']
   formats(): Format[]; actions(): Transfer[]; gallery(): string[]; share(): boolean
   inspect(lease: SourceLease): ResourceFact[]
@@ -39,6 +40,7 @@ export interface ConversionControl {
   commit(epoch:string,lease:SourceLease,baseline:string,next:string,verify:()=>void,dispatch?:()=>void):string
 }
 interface Job {
+  storage?:{ generation:number }
   library?: { generation:number;epoch?:string }
   conversion?: { generation:number;epoch?:string;version?:string }
   id: string; client: string; request: string; ref: Args; status: Phase; reason?: Code; revision: string
@@ -105,6 +107,7 @@ export class ResourceTasks {
   private check(j: Job, disk = true) {
     if (!this.alive() || this.active !== j || j.controller.signal.aborted) return denied(j.reason ?? 'CANCELLED')
     if (this.now() >= j.expires) return denied('APPROVAL_EXPIRED')
+    if (j.storage && (!this.access.libraryStats || j.storage.generation !== (this.port.actions?.generation ?? 0))) return denied('CAPABILITY_UNAVAILABLE')
     if (j.library) {
       if (j.library.generation !== (this.port.actions?.generation ?? 0) || !this.access.libraryRead) return denied('CAPABILITY_UNAVAILABLE')
       if (j.library.epoch) this.conversion!.check(j.library.epoch,j.library.generation,'gallery.index')
@@ -155,7 +158,7 @@ export class ResourceTasks {
       const { rows, ids } = this.snapshot
       return page(rows.map((r,i) => ({ ...r, resourceId: ids[i] })), args.offset)
     }
-    const client = args.clientId!, request = JSON.stringify([tool, args.docId, args.version, args.action, args.targets, args.format, args.scope, args.target, args.conflict, args.resourceId,args.planId,args.ownerEpoch])
+    const client = args.clientId!, request = JSON.stringify([tool, args.docId, args.version, args.action, args.targets, args.format, args.scope, args.target, args.conflict, args.resourceId,args.planId,args.ownerEpoch,args.method])
     if (this.used.has(client)) {
       const old = [...this.jobs.values()].find(j => j.client === client)
       return old?.request === request ? this.receipt(old) : denied('INVALID_REQUEST')
@@ -178,19 +181,30 @@ export class ResourceTasks {
       }
       this.library ??= new Gallery(() => this.port.services?.library?.(),this.now)
     }
-    const plan = method ? this.library!.plan(args,method,generation) : this.port.services!.plan(args, lease, indices)
+    const storage = tool === 'inkchapter_inspect_image_storage' ? this.port.services?.storage?.() : undefined
+    if (tool === 'inkchapter_inspect_image_storage' && !storage) return denied('CAPABILITY_UNAVAILABLE')
+    const plan:TaskPlan = storage ? {
+      preview:() => ({ title:'图库与图片策略',lines:[],canRun:true }),
+      run:async ctx => {
+        ctx.check()
+        const details = await storage(args.method as import('../image-management/library-overview').OverviewMethod,lease,ctx.signal)
+        ctx.check()
+        ctx.verified({ result:'STORAGE_INSPECTED',details })
+      },
+    } : method ? this.library!.plan(args,method,generation) : this.port.services!.plan(args, lease, indices)
     const j: Job = { ...(direct && { conversion:{ generation:this.port.actions?.generation ?? 0 } }),id: opaque(), client, request, plan, ref: args, baseline, status: args.action ? 'PLANNED' : 'AWAITING_APPROVAL',
       controller: new AbortController(), expires: this.now() + 180000, revision: opaque(), done: 0, total: indices.length || 1, effect: false, outputs: [] }
+    if (storage) j.storage = { generation }
     if (method) j.library = { generation,epoch:args.ownerEpoch }
     this.active = j; this.used.add(client); this.jobs.set(j.id, j)
     if (this.jobs.size > 16) this.jobs.delete(this.jobs.keys().next().value!)
-    if (method) void this.decide(j.revision,'accept')
+    if (method || storage) void this.decide(j.revision,'accept')
     else this.changed()
     return { ...this.receipt(j), action: args.action, format: args.format, selected: indices.length }
   }
   review(): TaskPreview | undefined {
     const j = this.active
-    if (!j?.plan || j.library || j.conversion || j.status === 'PLANNED') return
+    if (!j?.plan || j.storage || j.library || j.conversion || j.status === 'PLANNED') return
     if (j.status === 'AWAITING_APPROVAL') {
       try { return { ...j.plan.preview(), taskId: j.id, revision: j.revision } }
       catch (error) { this.fail(j, errorCode(error)); return }

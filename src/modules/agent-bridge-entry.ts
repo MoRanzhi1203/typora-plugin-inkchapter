@@ -30,6 +30,7 @@ export const activate: PackageFeature = ({ home, app, actions, modules, configur
         exportRevision: () => actions.generation + ':' + configuration.configurationRevision,
       },
       convert: () => scope.get('image.convert'),
+      storage: () => scope.get('library.overview'),
       library: () => scope.get<AssetPorts['library']>('library.list')?.(),
     }),
     planner: () => checks()?.planner?.(),

@@ -44,6 +44,7 @@ export interface ImageLibraryView {
   id: ImageLibraryViewId
   title: string
   description: string
+  counts: { total:number;available:number;missing:number;unknown:number } | { total:number;pending:number;failed:number;cancelled:number;succeeded:number }
   summary: string
   emptyMessage: string
   rows: ImageLibraryCenterRow[]
@@ -115,12 +116,18 @@ function withOverflowNote(rows: ImageLibraryCenterRow[], total: number): { rows:
   }
 }
 
+function countLocations(rows:ImageLibraryCenterRow[]) {
+  const total = rows.length, available = rows.filter(row => row.status === 'available').length
+  const missing = rows.filter(row => row.status === 'missing').length
+  return { total,available,missing,unknown:total-available-missing }
+}
+
 function buildDocumentView(input: ImageLibraryCenterInput): ImageLibraryView {
   const definition = IMAGE_LIBRARY_VIEWS[0]
   if (!input.documentPath || input.markdown === null) {
     return {
       ...definition,
-      summary: '未打开可读取的文档',
+      counts:countLocations([]),summary: '未打开可读取的文档',
       emptyMessage: '打开一个 Markdown 文档后，这里会列出它的图片引用。',
       rows: [],
     }
@@ -154,9 +161,9 @@ function buildDocumentView(input: ImageLibraryCenterInput): ImageLibraryView {
     }
   })
   const limited = withOverflowNote(rows, rows.length)
-  const available = rows.filter(row => row.status === 'available').length
+  const counts = countLocations(rows), { available } = counts
   return {
-    ...definition,
+    ...definition,counts,
     summary: `${rows.length} 条引用 · ${available} 条可用${limited.note ? ` · ${limited.note}` : ''}`,
     emptyMessage: '该文档没有图片引用。',
     rows: limited.rows,
@@ -198,6 +205,7 @@ function buildLocationView(
   const limited = withOverflowNote(entries, entries.length)
   return {
     ...definition,
+    counts:countLocations(entries),
     summary: `${entries.length} 个位置${limited.note ? ` · ${limited.note}` : ''}`,
     emptyMessage,
     rows: limited.rows,
@@ -262,6 +270,8 @@ function buildTasksDiagnosticsView(input: ImageLibraryCenterInput): ImageLibrary
   const failed = input.tasks.filter(task => task.status === 'failed').length
   return {
     ...definition,
+    counts:{ total:input.tasks.length,pending,failed,cancelled:input.tasks.filter(t => t.status === 'cancelled').length,
+      succeeded:input.tasks.filter(t => t.status === 'succeeded').length },
     summary: `${pending} 个进行中 · ${failed} 个失败 · ${input.tasks.length} 条任务记录`,
     emptyMessage: '暂无传输任务；诊断信息仍会显示在上方。',
     rows: [...diagnostics, ...taskRows],

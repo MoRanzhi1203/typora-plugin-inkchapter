@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.53.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.54.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -374,6 +374,14 @@ apply_modules 在交接期间复查输入法、独占权、源与磁盘一致性
 - [收件状态机](../../src/agent-bridge/assignments.ts)每个连接只允许一个等待者和一个活动任务。独立新会话生成随机 32 位小写十六进制 workerId，不能复用已完成标识。等待调用约 20 秒，每秒刷新一次，最近 4.5 秒未刷新即不可发起。等待连接 → 等待授权 → 排队（30 秒）→ 执行（5 分钟）→ 可选本地确认 → 成功、失败、取消或阻塞。客户端应主动轮询；取消无法召回已传出的数据。
 - 仅收件模式只开放能力发现和上表三项。选区、章节、全文和标题结构无需额外读取；诊断需 inspect 和同版核验，资源需 resources，交付需 export。编辑与实际操作仍需各自授权。附带正文授权时，限定派发范围不撤销已授予的读取权。授权绑定到 MCP 连接；同一客户端进程内的聊天不是不同安全主体，需使用独立会话及专用进程。
 - 关联创建 propose_edits、propose_diagnostic_fixes、propose_resource_transfer 或 export_document 时必须同时传 workerId 与 assignmentId，并与任务类型匹配。资源及导出另需全新 clientId。未经关联的旧回执不会被计入。取消、超时、换稿和断线作废未执行审批；已发出的效果无法核实则标记 OUTCOME_UNKNOWN，禁止重试。最近一次任务的重复回传只返回终态。最近 20 条结果仅在本窗口内存中保存；断开去除回传正文，关闭清空。
+
+## 图片存储概况
+
+libraryStats 单独授权 inkchapter_inspect_image_storage，传 docId、version、clientId 及 method，用 get_task_status 读取 outputs[0].details，cancel_task 可取消。组合包由 library.overview 提供，缺席时不开放。不附带任何列举文件名或上传下载授权。
+
+- summary：使用[四视图](../../src/image-management/image-library-center.ts)截断前的计数，依次返回当前稿件引用、永久本地位置、云端位置、任务。remote=recorded-only，仅为索引记录。
+- usage：返回目录角色、来源、存在状态、图库标记、冲突、缓存计数、字节及配额。writable=null，不试写；缓存缺失、截断、跳过链接或错误时 overLimit=null。
+- effective：按全局、文件夹、文档顺序解析当前值与来源。资源目录只返回相对配置，默认远端位置仅为当前配置的零基序号或 null。解析失败或检查期间设置变化时拒绝结果。
 
 ## 本地图库编号和收录
 
