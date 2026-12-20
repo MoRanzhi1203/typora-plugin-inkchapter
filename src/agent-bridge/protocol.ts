@@ -1,6 +1,6 @@
 /** Shared, closed schemas. No host, SDK or platform imports. */
 export const protocol = '1.4'
-export const connectorVersion = '1.83.0'
+export const connectorVersion = '1.84.0'
 export const frameLimit = 65536
 export const idPattern = /^[a-f0-9]{32}$/
 export type Patch = { start: number; end: number; before: string; after: string }
@@ -88,6 +88,7 @@ export const permissions = {
   captionNames: '查看并更改本稿表名与代码名（写入题注文件，需允许提案或连续修改）',
   viewControl: '控制当前文档视图（章节和图片定位、代码折展、诊断面板和定位、大纲编号同步与整树或单节折展，须选连续修改）',
   moduleInspect: '查看模块、依赖及启停影响（只读）',
+  moduleDisconnect: '允许关闭本库联通模块（另需勾选管理已装模块，将中断连接，须在本机恢复）',
   moduleManage: '管理本库已装业务模块（含连带启停、重载、保存开关；须选连续修改）',
   export: '导出文件', resources: '当前稿件图片', gallery: '图库与远端目录', transfer: '传输图片',
   migrate: '转换和迁移引用', remoteWrite: 'GitHub 新建文件', share: '发布分享清单',
@@ -358,7 +359,7 @@ export const definitions = {
     [...required,'ownerEpoch','configVersion','operation']),
   inkchapter_plan_modules: schema({ ...ref, generation: offset, moduleId: { type: 'string', maxLength: 96, pattern: '^[a-z][a-z0-9-]*$' },
     intent: { type: 'string', enum: ['enable','disable','reload'] } }),
-  inkchapter_apply_modules: schema({ ...ref, planId: id, ownerEpoch: id }),
+  inkchapter_apply_modules: schema({ ...ref, planId: id, ownerEpoch: id, receiptId:id },[...required,'planId','ownerEpoch']),
   inkchapter_get_edit_state: schema({}),
   inkchapter_undo_document: schema({ ...ref, ownerEpoch: id, commandId: id }),
   inkchapter_redo_document: schema({ ...ref, ownerEpoch: id, commandId: id }),
@@ -454,7 +455,7 @@ export function controlsView(tool: unknown, args: unknown) {
   return tool === 'inkchapter_invoke_action' && isObject(args) && viewIds.some(id => id === args.capabilityId)
 }
 export function usesResources(permission: Permission) {
-  return permission !== 'closeTabs' && permission !== 'fileReveal' && permission !== 'documentOpen' && permission !== 'documentCreate' && permission !== 'documentSaveAs' && permission !== 'indentRead' && permission !== 'indentWrite' && permission !== 'sendPeer' && permission !== 'receivePeer' && permission !== 'lockRead' && permission !== 'lockControl' && !permission.startsWith('print') && !permission.startsWith('typography') && permission !== 'filePath' && permission !== 'fileTransferStatus' && permission !== 'hostRead' && permission !== 'hostWrite' && permission !== 'hostCheck' && permission !== 'runtimeRead' && permission !== 'runtimeClear' && permission !== 'recoveryResolve' && permission !== 'recoveryExport' && permission !== 'recoveryDelete' && permission !== 'recoveryRead' && permission !== 'recordsRead' && permission !== 'recordsClear' && permission !== 'documentHistory' && permission !== 'replaceDocument' && permission !== 'headingOwnership' && permission !== 'captionNames' && permission !== 'workflowExport' && permission !== 'workflowImages' && permission !== 'dispatch' && permission !== 'moduleInspect' && permission !== 'moduleManage' && permission !== 'viewControl' &&
+  return permission !== 'closeTabs' && permission !== 'fileReveal' && permission !== 'documentOpen' && permission !== 'documentCreate' && permission !== 'documentSaveAs' && permission !== 'indentRead' && permission !== 'indentWrite' && permission !== 'sendPeer' && permission !== 'receivePeer' && permission !== 'lockRead' && permission !== 'lockControl' && !permission.startsWith('print') && !permission.startsWith('typography') && permission !== 'filePath' && permission !== 'fileTransferStatus' && permission !== 'hostRead' && permission !== 'hostWrite' && permission !== 'hostCheck' && permission !== 'runtimeRead' && permission !== 'runtimeClear' && permission !== 'recoveryResolve' && permission !== 'recoveryExport' && permission !== 'recoveryDelete' && permission !== 'recoveryRead' && permission !== 'recordsRead' && permission !== 'recordsClear' && permission !== 'documentHistory' && permission !== 'replaceDocument' && permission !== 'headingOwnership' && permission !== 'captionNames' && permission !== 'workflowExport' && permission !== 'workflowImages' && permission !== 'dispatch' && permission !== 'moduleInspect' && permission !== 'moduleManage' && permission !== 'moduleDisconnect' && permission !== 'viewControl' &&
     permission !== 'formatDelete' && permission !== 'configRead' && permission !== 'configWrite' && permission !== 'workflowRun' && permission !== 'workflowManage'
 }
 export type Tool = keyof typeof definitions

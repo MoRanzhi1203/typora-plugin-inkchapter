@@ -111,7 +111,7 @@ const descriptions = [
   'Read enabled heading, caption and formula numbering, display, diagnostics and navigation settings, schema, scope, effective source and opaque configVersion. Use formatOffset=0 to list heading formats, configVersion for further pages, or formatOffset=0, configVersion, formatId and slot=1..6 for one format slot.',
   'Requires settings write scope and current editor handoff. Use configVersion from get_settings. operation=batch with settings={changes:[{key,scope:"global"|"document",value}]} (null resets); operation=numbering uses settings={kind,patch} for figure/table/code/formula rules, or kind=heading with patch scope=global|document and optional enabled, headingNumberingVisible, numberingStart=h1|h2 or listed preset. Separate heading patches take scope and exactly one: maxLevel=2..6, global unnumberedCounterPolicy=skip|consume, or persistence fields from get_settings (global/effective). Document null clears maxLevel or persistence. For a heading exception use patch={scope:"document",line,level,range:"self"|"following"|"subtree",mode:"numbered"|"unnumbered"|"inherit"} from get_outline; following excludes inherit and subtree excludes numbered. To clear all exceptions use {scope:"document",clearOverrides:true}; operation=format takes settings.action create, edit, rename, move, apply, inherit, visibility, restorePresets, delete or reset (last two need formatDelete). operation=undo omits settings. No automatic retry.',
   'Plan enable, disable or in-memory reload of installed business modules on the same document and current action generation. Includes dependent modules. Does not apply or grant control. One pending plan per session.',
-  'Apply that exact planId under an active ownerEpoch. Requires explicit module management, handoff and a clean document. Re-read ownership and actions after changes. Never replay an uncertain result.',
+  'Apply that exact planId under an active ownerEpoch. Requires explicit module management, handoff and a clean document. Re-read ownership and actions after changes. ACCEPTED_DISCONNECT requires independent local verification. Never replay an uncertain result.',
   'Read editor ownership for this connection. Only a human can hand off control. Never simulate input or change focus.',
   'Undo the current handoff’s own verified buffer edit using history.undo from get_edit_state as commandId. Requires documentHistory, current version and ownerEpoch. Never retry uncertain outcomes. No disk or resource rollback.',
   'Redo using the latest history.redo from get_edit_state as commandId. Requires documentHistory, current version and ownerEpoch. Never retry uncertain outcomes. Does not save.',
@@ -286,6 +286,21 @@ async function call(slot,tool,args,signal) {
   for (;;) {
     const reply = await rpc(conn, { kind: 'call', tool, args, token: conn.token ?? null }, signal)
     if (reply.ok !== true) throw reply.error?.code || 'INTERNAL_ERROR'
+    if (tool === 'inkchapter_apply_modules' && reply.data?.status === 'ACCEPTED_DISCONNECT') {
+      const { receiptId, planId, generation } = reply.data
+      if (!idPattern.test(receiptId) || planId !== args.planId || args.receiptId !== undefined) throw 'PROTOCOL_UNSUPPORTED'
+      // Only this authenticated pipe can acknowledge the host's one-use receipt.
+      // EOF following acknowledgement proves neither shutdown nor a settings write.
+      try {
+        const ack = await rpc(conn,{ kind:'call', tool, args:{ ...args,receiptId }, token:conn.token },signal)
+        if (ack.ok !== true) throw ack.error?.code || 'INTERNAL_ERROR'
+        if (ack.data?.planId !== planId || ack.data.status !== 'SETTINGS_VERIFIED') throw 'PROTOCOL_UNSUPPORTED'
+      } catch (error) {
+        if (error !== 'HOST_OFFLINE' && error !== 'TIMEOUT') throw error
+      }
+      return { ok:true, requestId:reply.requestId, data:{ status:'ACCEPTED_DISCONNECT', planId, generation,
+        changed:[], verification:'INDEPENDENT_CHECK_REQUIRED' } }
+    }
     if (tool !== 'inkchapter_wait_for_assignment' || reply.data?.status !== 'WAITING' || Date.now() >= until)
       return { ok: true, requestId: reply.requestId, data: reply.data }
     await new Promise(resolve => setTimeout(resolve, 1000))

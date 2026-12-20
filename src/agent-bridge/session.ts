@@ -78,7 +78,7 @@ interface Peer {
   workflows?: Workflows
   configuration?: UiConfiguration
   modulePlan?: { manager: ModuleManager; plan: ReturnType<ModuleManager['plan']>; id: string; version: string;
-    grant: string; expires: number }
+    grant: string; expires: number; receipt?: { id:string; epoch:string; baseline:string } }
   saves: Map<string,Saved>
   client: ReturnType<typeof identify>; inbox?: Inbox
   label: string; session: string; started: number; expires: number; challenge?: string
@@ -249,16 +249,25 @@ export class Sessions {
       return grant.view(args,() => current() && authority.permits(this.subject(peer),'view.control',this.now()))
     },() => ({ target: this.target(peer), expected: lease.markdown }))
   }
+  private disconnecting = false
+  // Transport teardown is immediate; keep the transaction guard until the synchronous
+  // settings write and readback have returned. This cannot accept another frame.
+  transportClosed() {
+    if (this.disconnecting) queueMicrotask(() => this.reset())
+    else this.reset()
+  }
   private modules(id: string, peer: Peer, args: Args, apply: boolean) {
     const { modules: manager, writer, actions } = this.source, { grant, authority } = peer
     if (!manager || !writer?.clean || !actions || !grant?.continuous || !authority || !grant.permissions.includes('moduleManage') ||
         !authority.permits(this.subject(peer),'module.inspect',this.now())) throw new Refusal('PERMISSION_DENIED')
     if (peer.inbox?.receipt) throw new Refusal('PERMISSION_DENIED')
     const lease = grant.snapshot(args)
+    const mayDisconnect = () => grant.permissions.includes('moduleDisconnect') &&
+      authority.permits(this.subject(peer),'module.disconnect',this.now())
     const allowed = (enable: boolean, steps: readonly string[]) => {
       if (this.peers.get(id) !== peer || peer.authority !== authority || this.source.modules !== manager ||
           !authority.permits(this.subject(peer),enable ? 'module.enable' : 'module.disable',this.now()) ||
-          steps.some(key => key === 'source-safety' || key === 'agent-bridge')) throw new Refusal('PERMISSION_DENIED')
+          steps.some(key => key === 'source-safety' || key === 'agent-bridge' && (enable || steps.length !== 1 || !mayDisconnect()))) throw new Refusal('PERMISSION_DENIED')
     }
     try {
       if (!apply) {
@@ -267,7 +276,7 @@ export class Sessions {
         allowed(plan.enable,plan.steps)
         if (plan.reload) allowed(true,plan.steps)
         if (plan.reason === 'BUSY') throw new Refusal('TASK_BUSY')
-        if (plan.reason !== 'NONE') throw new Refusal('CAPABILITY_UNAVAILABLE')
+        if (plan.reason !== 'NONE' && !(plan.id === 'agent-bridge' && plan.reason === 'DISCONNECT' && mayDisconnect())) throw new Refusal('CAPABILITY_UNAVAILABLE')
         const planId = opaque(), expiresAt = Math.min(peer.expires,this.now() + 60000)
         peer.modulePlan = { manager, plan, id: planId, expires: expiresAt, version: args.version!, grant: authority.generation }
         return { ...plan, planId, expiresAt }
@@ -275,9 +284,12 @@ export class Sessions {
       const held = peer.modulePlan
       if (!held || held.id !== args.planId || held.manager !== manager || held.version !== args.version || held.grant !== authority.generation ||
           held.plan.generation !== actions.generation || held.expires <= this.now()) throw new Refusal('STALE_PLAN')
-      if (this.saving || [...this.peers.values()].some(p => p.inbox?.receipt || p.tasks?.busy || p.operations?.reviewing || p.reserving)) {
-        throw new Refusal('TASK_BUSY')
-      }
+      const disconnect = held.plan.reason === 'DISCONNECT'
+      if (held.receipt?.id !== args.receiptId || held.receipt && held.receipt.epoch !== args.ownerEpoch) throw new Refusal('STALE_PLAN')
+      if (disconnect && (this.peers.size !== 1 || this.savingTrust.size || [...this.taskGrants.values()].some(t => t !== peer.taskGrant)) ||
+          this.saving || [...this.peers.values()].some(p => p.inbox?.receipt || p.tasks?.busy || p.operations?.reviewing || p.reserving ||
+            p.workflows?.busy || p.hostBusy || p.saveUnknown || p.outbox?.busy || p.imageCheck || p.print?.busy || p.typography?.busy ||
+            p.indent?.busy || p.pending)) throw new Refusal('TASK_BUSY')
       const target = this.target(peer)
       const result = this.editing.transact(args.ownerEpoch!,target,current => {
         peer.modulePlan = undefined
@@ -291,16 +303,29 @@ export class Sessions {
         check(held.plan.steps)
         if (!writer.clean!(lease)) throw new Refusal('SOURCE_DISK_CONFLICT')
         const baseline = writer.baseline(lease)
-        const applied = manager.apply(held.plan,{ local: false, check: steps => {
-          check(steps)
-          if (writer.baseline(lease) !== baseline) throw new Refusal('SOURCE_DISK_CONFLICT')
-        } })
+        if (disconnect && !held.receipt) {
+          const receiptId = opaque()
+          held.expires = Math.min(held.expires,this.now()+5000)
+          held.receipt = { id:receiptId, epoch:args.ownerEpoch!, baseline }
+          peer.modulePlan = held
+          return { receiptId, changed:[] as string[], generation:actions.generation }
+        }
+        if (held.receipt && held.receipt.baseline !== baseline) throw new Refusal('SOURCE_DISK_CONFLICT')
+        this.disconnecting = disconnect
+        let applied
+        try {
+          applied = manager.apply(held.plan,{ local:false, disconnect, check: steps => {
+            check(steps)
+            if (writer.baseline(lease) !== baseline) throw new Refusal('SOURCE_DISK_CONFLICT')
+          } })
+        } finally { this.disconnecting = false }
         if (applied.changed.length) for (const other of this.peers.values()) {
           other.modulePlan = undefined
           other.operations?.cancelPending()
         }
         return applied
       },value => ({ target: this.target(peer), expected: lease.markdown, moduleGeneration: value.generation }))
+      if ('receiptId' in result) return { ...result, planId:held.id, status:'ACCEPTED_DISCONNECT' }
       return { ...result, planId: held.id, status: held.plan.reload ? 'RUNTIME_VERIFIED' : result.changed.length ? 'SETTINGS_VERIFIED' : 'UNCHANGED' }
     } catch (error) {
       if (error instanceof Refusal) throw error
@@ -808,6 +833,7 @@ export class Sessions {
         if (view && !continuous) throw new Refusal('PERMISSION_DENIED')
         const manage = continuous && permissions.includes('moduleManage')
         if (permissions.includes('moduleManage') && (!manage || !this.source.modules || !this.source.writer?.clean)) throw new Refusal('PERMISSION_DENIED')
+        if (permissions.includes('moduleDisconnect') && !manage) throw new Refusal('PERMISSION_DENIED')
         if (manage && !permissions.includes('moduleInspect')) permissions = [...permissions,'moduleInspect']
         p.grant = new DocumentGrant(this.source, lease, this.host, choice === 'inspect' || propose, propose, permissions, choice === 'inbox', continuous, canSave, !!this.io.ping)
         if (permissions.includes('indentRead')) {
@@ -874,7 +900,8 @@ export class Sessions {
             ...(editFlows ? ['workflow.manage'] as const : []), ...(permissions.includes('workflowRun') ? ['workflow.run'] as const : []),
             ...(configWrite ? ['config.read','config.write'] as const : []),
             ...(permissions.includes('formatDelete') ? ['config.delete-format'] as const : []),
-            ...(view ? ['view.control'] as const : []), ...(manage ? ['module.inspect','module.enable','module.disable'] as const : [])],expires,()=>!task || task.valid(this.now()))
+            ...(view ? ['view.control'] as const : []), ...(manage ? ['module.inspect','module.enable','module.disable'] as const : []),
+            ...(permissions.includes('moduleDisconnect') ? ['module.disconnect'] as const : [])],expires,()=>!task || task.valid(this.now()))
         if (task && !task.receipt && p.authority) p.authority.bindTask(task.id)
         if (permissions.includes('sendPeer')) p.outbox = new Outbox(this.source,p.grant,this.now,
           () => this.peers.get(id) === p && p.expires > this.now() && this.checkTask(p), () => this.dispatchTargets(p))

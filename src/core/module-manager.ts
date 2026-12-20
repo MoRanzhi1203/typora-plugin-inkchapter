@@ -60,11 +60,12 @@ export class ModuleManager {
       installOrder, missing: installOrder.filter(key => this.raw(key) === 'uninstalled'), disableOrder,
       enabledDependents: disableOrder.filter(key => key !== id && status[this.raw(key)] === 'ENABLED') }
   }
-  apply(plan: ReturnType<ModuleManager['plan']>, access: { local: boolean; check(steps: readonly string[]): void }) {
+  apply(plan: ReturnType<ModuleManager['plan']>, access: { local: boolean; disconnect?: boolean; check(steps: readonly string[]): void }) {
     const assembly = this.packageHost
     const fresh = this.plan(plan.id,plan.reload ? 'reload' : plan.enable)
     if (JSON.stringify(plan) !== JSON.stringify(fresh)) throw new CapabilityError('STALE_PLAN')
-    if (!('runtime' in assembly) || !assembly.prefs || fresh.reason !== 'NONE' && !(fresh.reason === 'DISCONNECT' && access.local)) {
+    const stopSelf = access.disconnect && fresh.id === 'agent-bridge' && !fresh.enable && fresh.steps.length === 1 && fresh.steps[0] === fresh.id
+    if (!('runtime' in assembly) || !assembly.prefs || fresh.reason !== 'NONE' && !(fresh.reason === 'DISCONNECT' && (access.local || stopSelf))) {
       throw new CapabilityError('CAPABILITY_UNAVAILABLE')
     }
     const { steps, enable } = fresh, prefs = assembly.prefs

@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.83.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.84.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -245,7 +245,9 @@ get_workflow_status 的 artifacts 每页至多 32 个文件，按 nextOffset 续
 
 ## 组合包管理授权
 
-在连续模式下显式勾选 moduleManage 才授予本次连接 module.inspect、module.enable、module.disable。适用于当前组合已安装的业务模块及其必要连带项。plan_modules 只保留一份服务端计划，最长 60 秒；绑定本会话授权、窗口、本稿版本和装配代次。客户端不能提交步骤或脚本。完整包、联通自身和文档保护核心的切换不经过此接口。
+在连续模式下显式勾选 moduleManage 才授予本次连接 module.inspect、module.enable、module.disable。适用于当前组合已安装的业务模块及其必要连带项。plan_modules 只保留一份服务端计划，最长 60 秒；绑定本会话授权、窗口、本稿版本和装配代次。客户端不能提交步骤或脚本。完整包和文档保护核心的切换不经过此接口。
+
+联通自身只接受目标 agent-bridge、单步 disable 的 DISCONNECT 计划。另需 moduleDisconnect（module.disconnect），存在其他连接、其他任务授权或活动操作即拒绝。apply_modules 在有效交接下先返回 ACCEPTED_DISCONNECT，不写配置；连接器收到回执后在原授权管道内自动回传一次性 receiptId，最长 5 秒且不超过计划期限。宿主在第二次请求重新复查输入、授权、代次、磁盘基线和编辑权后才进入同步停机事务。收据仅供连接器内部使用，断线或超时不能证明写入成功。客户端看到 INDEPENDENT_CHECK_REQUIRED 后，从独立模块管理页核对配置及重新装配状态；卸载仍走离线安装器。
 
 reload 需要同时具备启用和停用权限，计划中的 reload 为 true，steps 为停止顺序、start 为启动顺序。只重建当前已激活的业务模块和必需使用方的作用域，使用原装配工厂，不重写配置。清理失败时停止重建并返回 RECOVERY_REQUIRED；单次启动失败会尝试恢复原有活动集合，失败请求不算已重载。
 

@@ -142,6 +142,7 @@ class AgentPage extends SettingTab {
       (peer.permissions?.includes('hostWrite') ? ' · 可改所有库的 Typora 更新提醒' : '') +
       (peer.permissions?.includes('hostCheck') ? ' · 可联网检查 Typora 更新' : '') +
       (peer.permissions?.includes('moduleManage') ? ' · 可启停和重载本库模块' : '') +
+      (peer.permissions?.includes('moduleDisconnect') ? ' · 可关闭联通' : '') +
       (peer.permissions?.includes('recoveryResolve') ? ' · 可恢复或合并历史版本' : '') +
       (peer.permissions?.includes('documentHistory') ? ' · 可撤销重做本次交接的修改' : '') +
       (peer.propose && peer.permissions?.includes('replaceDocument') ? ' · 可提案替换全文' : '') +
@@ -407,7 +408,7 @@ class AgentPage extends SettingTab {
         if (key === 'fileReveal' && !this.port.services?.navigationFiles?.()) continue
         if (key === 'documentOpen' && !this.port.writer?.opener?.()) continue
         if (key === 'documentHistory' && !this.port.writer?.history) continue
-        if (key === 'moduleManage' && !this.port.modules) continue
+        if ((key === 'moduleManage' || key === 'moduleDisconnect') && !this.port.modules) continue
         if ((key === 'formatDelete' || key === 'configRead' || key === 'configWrite' || key === 'workflowRun' || key === 'workflowManage') && !this.port.configuration) continue
         const label = text(grid, 'label', '')
         const box = document.createElement('input'); box.type = 'checkbox'
@@ -520,7 +521,7 @@ class AgentPage extends SettingTab {
         const inbox = button(actions, '仅接收任务', () => sessions.decide(pending.id, 'inbox'))
         inbox.title = '只接收本次预览范围，不叠加勾选项'
       }
-      const basic = () => [...selected].filter(key => key!=='markdownCopy' && !key.startsWith('profile') && key!=='uploaderSwitch' && !key.startsWith('project') && !key.startsWith('image') && key !== 'repositoryShare' && key !== 'repositoryCreate' && key !== 'repositoryUpdate' && key !== 'libraryIndex' && key !== 'closeTabs' && key !== 'fileReveal' && key !== 'documentOpen' && key !== 'documentCreate' && key !== 'documentSaveAs' && key !== 'lockControl' && key !== 'printWrite' && key !== 'printManage' && key !== 'typographyWrite' && key !== 'typographyManage' && key !== 'hostCheck' && key !== 'hostWrite' && key !== 'recoveryResolve' && key !== 'recoveryExport' && key !== 'recoveryDelete' && key !== 'documentHistory' && key !== 'workflowImages' && key !== 'workflowExport' && key !== 'moduleManage' && key !== 'viewControl' && key !== 'configWrite' && key !== 'formatDelete' && key !== 'workflowManage')
+      const basic = () => [...selected].filter(key => key!=='markdownCopy' && !key.startsWith('profile') && key!=='uploaderSwitch' && !key.startsWith('project') && !key.startsWith('image') && key !== 'repositoryShare' && key !== 'repositoryCreate' && key !== 'repositoryUpdate' && key !== 'libraryIndex' && key !== 'closeTabs' && key !== 'fileReveal' && key !== 'documentOpen' && key !== 'documentCreate' && key !== 'documentSaveAs' && key !== 'lockControl' && key !== 'printWrite' && key !== 'printManage' && key !== 'typographyWrite' && key !== 'typographyManage' && key !== 'hostCheck' && key !== 'hostWrite' && key !== 'recoveryResolve' && key !== 'recoveryExport' && key !== 'recoveryDelete' && key !== 'documentHistory' && key !== 'workflowImages' && key !== 'workflowExport' && key !== 'moduleManage' && key !== 'moduleDisconnect' && key !== 'viewControl' && key !== 'configWrite' && key !== 'formatDelete' && key !== 'workflowManage')
       button(actions, '读取正文', () => sessions.decide(pending.id, 'read', basic(),{ sourceRoot:directories.sourceRoot },[...selection.values()],boundary,preset))
       button(actions, '正文及检查', () => sessions.decide(pending.id, 'inspect', basic(),{ sourceRoot:directories.sourceRoot },[...selection.values()],boundary,preset))
       const propose=button(actions, '允许提案', () => sessions.decide(pending.id, 'propose', basic(),{ sourceRoot:directories.sourceRoot },[...selection.values()],boundary,preset))

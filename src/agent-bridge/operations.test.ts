@@ -1138,16 +1138,18 @@ it('controls the view only under its own scope, active handoff and a clear input
 })
 
 describe('managed module switches', () => {
-  function managed(manage = true) {
+  function managed(manage = true, disconnect = false) {
     const actions = new CapabilityRegistry(), base: ModuleSpec = { id: 'render', name: 'render', core: '1', version: '1',
       activation: 'open', optional: [], provides: [], required: {}, host: [], settings: [], resources: [] }
     const order = [base,{ ...base,id: 'print',required: { render: '1' } },{ ...base,id: 'agent-bridge' }]
     const runtime = new ModuleRuntime(order,actions), commits: object[] = []
-    runtime.start({ render: () => {}, print: () => {}, 'agent-bridge': () => {} })
+    runtime.start({ render: () => {}, print: () => {}, 'agent-bridge': scope => {
+      scope.own(() => c.sessions.transportClosed())
+    } })
     const modules = new ModuleManager(order,actions,{ runtime, prefs: {
       commitModules(delta,activate) { activate(); commits.push(delta) },
     } },'1',new Set())
-    const c = client('operate',{ actions, modules },manage)
+    const c = client('operate',{ actions, modules },manage && !disconnect,false,disconnect ? ['moduleManage','moduleDisconnect'] : [])
     const plan = (moduleId = 'render', intent = 'disable') => c.call('plan_modules',{ ...c.ref, generation: actions.generation, moduleId, intent })
     const apply = (planId: string, ownerEpoch: string, clear = true) => c.call('apply_modules',{ ...c.ref, planId, ownerEpoch },clear)
     const epoch = () => c.call('get_edit_state').data.ownerEpoch
@@ -1159,6 +1161,43 @@ describe('managed module switches', () => {
     expect(plan().error.code).toBe('PERMISSION_DENIED')
     expect(apply(opaque(),opaque()).error.code).toBe('PERMISSION_DENIED')
     expect(valid('inkchapter_apply_modules',{ ...c.ref, planId: opaque(), ownerEpoch: opaque(), steps: ['render'] })).toBe(false)
+    expect(commits).toHaveLength(0)
+  })
+  it('keeps the bridge alive until receipt delivery, then drains the session after committing the switch', async () => {
+    const { c, runtime, commits, plan, apply, epoch } = managed(true,true)
+    const proposal = plan('agent-bridge').data
+    expect(proposal.reason).toBe('DISCONNECT')
+    expect(await c.sessions.handoff(c.id)).toBe(true)
+    const ownerEpoch = epoch()
+    const accepted = apply(proposal.planId,ownerEpoch).data
+    expect(accepted).toMatchObject({ status:'ACCEPTED_DISCONNECT',changed:[],planId:proposal.planId })
+    expect(accepted.receiptId).toMatch(/^[a-f0-9]{32}$/)
+    expect(runtime.state('agent-bridge')).toBe('active')
+    expect(commits).toHaveLength(0)
+    expect(apply(proposal.planId,ownerEpoch).error.code).toBe('STALE_PLAN')
+    const ack = (receiptId:string) => c.call('apply_modules',{ ...c.ref, planId:proposal.planId, ownerEpoch, receiptId })
+    expect(ack(opaque()).error.code).toBe('STALE_PLAN')
+    expect(commits).toHaveLength(0)
+    expect(ack(accepted.receiptId).data.status).toBe('SETTINGS_VERIFIED')
+    expect(runtime.state('agent-bridge')).toBe('disabled')
+    expect(commits).toEqual([{ 'agent-bridge':false }])
+    await Promise.resolve()
+    expect(c.sessions.list()).toEqual([])
+    expect(c.sessions.editing.busy).toBe(false)
+    expect(c.write).not.toHaveBeenCalled()
+  })
+  it.each(['input','reclaim','disk','version','lost'] as const)('refuses bridge shutdown after %s before acknowledgement',async failure => {
+    const { c, runtime, commits, plan, apply, epoch } = managed(true,true)
+    expect(await c.sessions.handoff(c.id)).toBe(true)
+    const {planId} = plan('agent-bridge').data, ownerEpoch = epoch()
+    const {receiptId} = apply(planId,ownerEpoch).data
+    if (failure === 'reclaim') c.sessions.reclaim()
+    if (failure === 'disk') c.conflict()
+    if (failure === 'version') c.live.revision++
+    if (failure === 'lost') c.sessions.drop(c.id)
+    const reply = c.call('apply_modules',{...c.ref,planId,ownerEpoch,receiptId},failure !== 'input')
+    expect(reply.ok).toBe(false)
+    expect(runtime.state('agent-bridge')).toBe('active')
     expect(commits).toHaveLength(0)
   })
   it('reloads only active dependents under both switch permissions without changing settings', async () => {

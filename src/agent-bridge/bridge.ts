@@ -190,7 +190,7 @@ export class Bridge {
     this.reservations.clear()
     this.pings.length = 0
     for (const done of this.probes.values()) done('UNKNOWN')
-    this.sessions?.reset()
+    this.sessions?.transportClosed()
     this.sessions = undefined
     child?.stdin.destroy()
     if (child?.pid && child.exitCode == null) child.kill()
