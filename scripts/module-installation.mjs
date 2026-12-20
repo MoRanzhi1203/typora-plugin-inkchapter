@@ -99,7 +99,7 @@ export async function recoverInstallation(config, token, assertOffline, checkpoi
   })
 }
 
-async function swapPackage({ config, source, digest, previous, verify, beforeSwap, checkpoint }, journal) {
+async function swapPackage({ config, source, digest, previous, verify, beforeSwap, checkpoint, authorize }, journal) {
   const plugins = path.join(config, 'plugins'), target = path.join(plugins, id)
   await canonical(plugins)
   const { data } = await inspectPackage(source, digest)
@@ -128,10 +128,12 @@ async function swapPackage({ config, source, digest, previous, verify, beforeSwa
     await checkpoint?.('STAGED')
     if (installed) {
       await inspectPackage(target, previous)
+      await authorize?.('withdraw')
       await rename(target, old)
       moved = true
       await checkpoint?.('PREVIOUS_MOVED')
     }
+    await authorize?.('activate')
     await rename(stage, target)
     swapped = true
     await checkpoint?.('UNCONFIRMED')
@@ -140,6 +142,7 @@ async function swapPackage({ config, source, digest, previous, verify, beforeSwa
       await verify(index)
       await inspectPackage(target, digest)
     }
+    await authorize?.('confirm')
     await journal.finish(item, 'verified')
     return { target, digest, previous: installed ? old : null }
   } catch (failure) {

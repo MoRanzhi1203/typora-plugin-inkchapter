@@ -207,6 +207,17 @@ try {
   await assert.rejects(applyReviewedBuild(state, preview, heading, isolated), /不兼容/)
   await inspectPackage(restored.target, core.digest)
   await writeFile(untouched, before)
+  for (const denied of ['withdraw','activate','confirm']) {
+    const checked = []
+    await assert.rejects(applyReviewedBuild(state,preview,heading,isolated,phase => {
+      checked.push(phase)
+      if (phase === denied) throw Error('GRANT_REVOKED')
+    }),/GRANT_REVOKED/)
+    assert.equal(checked.at(-1),denied)
+    assert.equal((await open()).revision,state.revision)
+    await inspectPackage(base.target,core.digest)
+    assert.deepEqual(await readFile(untouched),before)
+  }
   const swapped = await applyReviewedBuild(state, preview, heading, isolated)
   await inspectPackage(swapped.backup, core.digest)
   // Simulate a newer independently versioned consumer. Its dependency and all program bytes still match.
@@ -225,6 +236,10 @@ try {
   assert.equal(back.digest, core.digest)
   assert.deepEqual(back.removed, ['source-safety', 'headings'])
   await assert.rejects(rollbackReviewed(config, updated.revision, preview.token, isolated), /失效/)
+  await assert.rejects(rollbackReviewed(config,updated.revision,back.token,isolated,phase => {
+    if (phase === 'confirm') throw Error('GRANT_REVOKED')
+  }),/GRANT_REVOKED/)
+  await inspectPackage(base.target,heading.digest)
   await rollbackReviewed(config, updated.revision, back.token, isolated)
   await inspectPackage(base.target, core.digest)
   const reverted = await open()

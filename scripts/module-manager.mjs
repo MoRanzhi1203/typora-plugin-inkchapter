@@ -134,7 +134,7 @@ export function moduleTransition(state, plan, operation, moduleId) {
     restartRequired:true, settings:'PRESERVE', documents:'UNTOUCHED' }
 }
 
-async function requireOffline() {
+export async function requireOffline() {
   if (process.platform !== 'win32') throw Error('此安装包仅支持 Windows。')
   const ps = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
   const { stdout } = await promisify(execFile)(ps, ['-NoProfile', '-NonInteractive', '-Command',
@@ -207,12 +207,12 @@ async function rollbackPlan(state, head) {
   return { plan, build, preview }
 }
 
-export async function rollbackReviewed(config, revision, token, assertOffline) {
+export async function rollbackReviewed(config, revision, token, assertOffline, authorize) {
   const { state, head } = await current(config)
   if (state.revision !== revision) throw Error('安装目录或设置已变动，请重新打开文档库。')
   const { plan, build, preview } = await rollbackPlan(state, head)
   if (token !== preview.token) throw Error('回滚方案已失效。')
-  return applyReviewedBuild(state, plan, build, assertOffline)
+  return applyReviewedBuild(state, plan, build, assertOffline, authorize)
 }
 
 export async function manage(request, verifyBuild) {
@@ -250,11 +250,11 @@ export async function manage(request, verifyBuild) {
 }
 
 /** Also used by the isolated installation gate with its own stopped-profile assertion. */
-export async function applyReviewedBuild(state, plan, build, assertOffline) {
+export async function applyReviewedBuild(state, plan, build, assertOffline, authorize) {
   const { config } = state
   if (selectionPlan(state, plan.requested, plan.extensions ?? []).token !== plan.token) throw Error('安装方案已失效。')
   if (digest(build.ids) !== digest(plan.all)) throw Error('构建结果与预览不一致，已停止安装。')
-  const result = await installSelection({ config, source: build.folder, digest: build.digest, previous: state.previous,
+  const result = await installSelection({ config, source: build.folder, digest: build.digest, previous: state.previous, authorize,
     async beforeSwap(head) {
       await assertOffline(config)
       if ((await snapshot(config, head)).revision !== state.revision) throw Error('安装期间目录或设置发生变化，未换包。')
