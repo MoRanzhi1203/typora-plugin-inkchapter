@@ -81,6 +81,21 @@ export let AUDIT_ENABLED = false
 const MAX_EVENTS = 2000
 const events: RuntimeAuditEvent[] = []
 let seqCounter = 0
+const scopes = new WeakMap<RuntimeAuditEvent,object>()
+let scope: (() => object | undefined) | undefined
+
+/** Never infer ownership from a display name or the optional, truncated documentKey. */
+export function bindAuditScope(current: () => object | undefined) {
+  scope = current
+  return () => { if (scope === current) scope = undefined }
+}
+export function scopedAudit(owner: object) { return events.filter(row => scopes.get(row) === owner) }
+export function clearScopedAudit(owner: object, expected: readonly RuntimeAuditEvent[]) {
+  const rows = scopedAudit(owner)
+  if (rows.length !== expected.length || rows.some((row,i) => row !== expected[i])) return false
+  for (let i = events.length - 1; i >= 0; i--) if (scopes.get(events[i]) === owner) events.splice(i,1)
+  return !scopedAudit(owner).length
+}
 
 // ── Public API ───────────────────────────────────
 
@@ -94,13 +109,18 @@ export function recordRuntimeAudit(event: string, payload?: Partial<RuntimeAudit
   if (events.length >= MAX_EVENTS) {
     events.splice(0, 100) // trim oldest
   }
-  events.push({
+  const row = {
     seq: ++seqCounter,
     time: performance.now(),
     isoTime: new Date().toISOString(),
     event,
     ...payload,
-  })
+  }
+  events.push(row)
+  try {
+    const owner = scope?.()
+    if (owner) scopes.set(row,owner)
+  } catch { /* an unbound event stays local */ }
 }
 
 export function clearRuntimeAudit(): void {

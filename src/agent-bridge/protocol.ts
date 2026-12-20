@@ -1,6 +1,6 @@
 /** Shared, closed schemas. No host, SDK or platform imports. */
 export const protocol = '1.4'
-export const connectorVersion = '1.40.0'
+export const connectorVersion = '1.41.0'
 export const frameLimit = 65536
 export const idPattern = /^[a-f0-9]{32}$/
 export type Patch = { start: number; end: number; before: string; after: string }
@@ -10,6 +10,8 @@ export const permissions = {
   recoveryDelete: '预先允许永久删除本稿指定的已解决恢复记录（须选连续修改，含历史读取，不可撤销）',
   recoveryResolve: '预先允许恢复、保留或合并本稿版本（含历史读取，需连续修改和交接，可能替换正文，不含保存）',
   recoveryRead: '查看当前稿件此路径下的历史恢复版本、同步基线和磁盘内容（含已删除的旧正文）',
+  runtimeRead: '查看当前稿件的插件状态和脱敏运行时诊断（不含正文和路径）',
+  runtimeClear: '允许清空当前稿件的内存运行时诊断（含查看，不可撤销）',
   recordsRead: '读取本连接的联通记录和已结束任务结果（任务结果另需接收任务）',
   recordsClear: '允许清空本连接的联通记录和已结束任务结果（含读取，不可撤销）',
   workflowExport: '工作流连续导出到本稿目录（编号副本同目录，排版文件另建子目录，排版可能加载图片，不覆盖）',
@@ -171,6 +173,10 @@ export const definitions = {
   inkchapter_run_workflow: schema({ ...ref, clientId: id, planId: id, ownerEpoch: id },[...required,'clientId','planId']),
   inkchapter_get_workflow_status: schema({ clientId: id, offset },['clientId']),
   inkchapter_cancel_workflow: schema({ clientId: id }),
+  inkchapter_runtime_status: schema(ref),
+  inkchapter_runtime_snapshot: schema({ ...cursor,recordsVersion:id },required),
+  inkchapter_runtime_copy: schema({ ...cursor,recordsVersion:id },required),
+  inkchapter_runtime_clear: schema({ ...ref,recordsVersion:id }),
   inkchapter_check_connection: schema({}),
   inkchapter_get_bridge_audit: schema({}),
   inkchapter_clear_bridge_audit: schema({ recordsVersion:id }),
@@ -208,7 +214,7 @@ export function controlsView(tool: unknown, args: unknown) {
   return tool === 'inkchapter_invoke_action' && isObject(args) && viewIds.some(id => id === args.capabilityId)
 }
 export function usesResources(permission: Permission) {
-  return permission !== 'recoveryResolve' && permission !== 'recoveryExport' && permission !== 'recoveryDelete' && permission !== 'recoveryRead' && permission !== 'recordsRead' && permission !== 'recordsClear' && permission !== 'documentHistory' && permission !== 'replaceDocument' && permission !== 'headingOwnership' && permission !== 'captionNames' && permission !== 'workflowExport' && permission !== 'workflowImages' && permission !== 'dispatch' && permission !== 'moduleInspect' && permission !== 'moduleManage' && permission !== 'viewControl' &&
+  return permission !== 'runtimeRead' && permission !== 'runtimeClear' && permission !== 'recoveryResolve' && permission !== 'recoveryExport' && permission !== 'recoveryDelete' && permission !== 'recoveryRead' && permission !== 'recordsRead' && permission !== 'recordsClear' && permission !== 'documentHistory' && permission !== 'replaceDocument' && permission !== 'headingOwnership' && permission !== 'captionNames' && permission !== 'workflowExport' && permission !== 'workflowImages' && permission !== 'dispatch' && permission !== 'moduleInspect' && permission !== 'moduleManage' && permission !== 'viewControl' &&
     permission !== 'formatDelete' && permission !== 'configRead' && permission !== 'configWrite' && permission !== 'workflowRun' && permission !== 'workflowManage'
 }
 export type Tool = keyof typeof definitions
@@ -260,6 +266,10 @@ export const routes = {
   inkchapter_run_workflow: 'workflow.run',
   inkchapter_get_workflow_status: 'workflow.status',
   inkchapter_cancel_workflow: 'workflow.cancel',
+  inkchapter_runtime_status: 'runtime.status',
+  inkchapter_runtime_snapshot: 'runtime.snapshot',
+  inkchapter_runtime_copy: 'runtime.copy',
+  inkchapter_runtime_clear: 'runtime.clear',
   inkchapter_check_connection: 'bridge.check',
   inkchapter_get_bridge_audit: 'bridge.audit',
   inkchapter_clear_bridge_audit: 'bridge.clear',

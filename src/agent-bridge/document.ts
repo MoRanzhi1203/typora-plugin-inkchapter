@@ -11,6 +11,7 @@ import type { Args, Code, Patch, Tool, TaskTool, Permission } from './protocol'
 
 export const opaque = () => randomBytes(16).toString('hex')
 export interface SourcePort {
+  auditScope?(): object | undefined
   recovery?(): import('../document-utilities/document-protection').DocumentProtection | undefined
   actions?: CapabilityRegistry
   modules?: import('../core/module-manager').ModuleManager
@@ -92,6 +93,8 @@ export function capabilities(paired: boolean, inspect = false, check = false, pr
     else if (name in collaboration) {
       if (!dispatch) unavailable[name] = 'PERMISSION_DENIED'
     } else if (inboxOnly) unavailable[name] = 'PERMISSION_DENIED'
+    else if (name.startsWith('inkchapter_runtime_') && (!records.includes('runtimeRead') ||
+      name === 'inkchapter_runtime_clear' && !records.includes('runtimeClear'))) unavailable[name] = 'PERMISSION_DENIED'
     else if (['inkchapter_restore_recovery','inkchapter_keep_recovery','inkchapter_merge_recovery','inkchapter_apply_recovery'].includes(name) &&
       !records.includes('recoveryResolve')) unavailable[name] = 'PERMISSION_DENIED'
     else if (name === 'inkchapter_export_recovery' && !records.includes('recoveryExport') ||

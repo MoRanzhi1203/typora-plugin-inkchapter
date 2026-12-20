@@ -2,6 +2,7 @@ import { capabilities, display, DocumentGrant, opaque, Refusal, sameDocument } f
 import type { SourcePort } from './document'
 import { resolutionTool } from './recovery-resolution'
 import { RecoveryReader } from './recovery'
+import { RuntimeDiagnostics } from './runtime-diagnostics'
 import { SessionRecords, type Audit } from './session-records'
 import { Workflows } from './workflows'
 import { WorkflowLibrary } from '../settings/workflow-library'
@@ -34,6 +35,7 @@ type Saved = SaveReceipt & { clientId: string; docId: string; version: string }
 interface Peer {
   recovery?: RecoveryReader
   pendingResolution?: { version:string; diskHash:string; candidateHash:string }
+  runtime?: RuntimeDiagnostics
   records?: SessionRecords
   pingPending?: boolean
   imageCheck?: AbortController
@@ -494,6 +496,7 @@ export class Sessions {
         if (recoveryEffects && !permissions.includes('recoveryRead')) {
           permissions = [...permissions,'recoveryRead']
         }
+        if (permissions.includes('runtimeClear') && !permissions.includes('runtimeRead')) permissions = [...permissions,'runtimeRead']
         if (permissions.includes('recordsClear') && !permissions.includes('recordsRead')) permissions = [...permissions,'recordsRead']
         if (permissions.includes('recordsRead')) p.records = new SessionRecords(p.session,permissions,this.audit,this.history,this.now)
         const configWrite = permissions.includes('configWrite')
@@ -518,6 +521,11 @@ export class Sessions {
         if (permissions.includes('moduleManage') && (!manage || !this.source.modules || !this.source.writer?.clean)) throw new Refusal('PERMISSION_DENIED')
         if (manage && !permissions.includes('moduleInspect')) permissions = [...permissions,'moduleInspect']
         p.grant = new DocumentGrant(this.source, lease, this.host, choice === 'inspect' || propose, propose, permissions, choice === 'inbox', continuous, canSave, !!this.io.ping)
+        if (permissions.includes('runtimeRead')) {
+          const scope = this.source.auditScope?.()
+          if (!scope) throw new Refusal('CAPABILITY_UNAVAILABLE')
+          p.runtime = new RuntimeDiagnostics(this.source,p.grant,scope,this.now)
+        }
         if (permissions.includes('recoveryRead')) {
           const protection = this.source.recovery?.()
           if (!protection) throw new Refusal('CAPABILITY_UNAVAILABLE')
@@ -716,7 +724,9 @@ export class Sessions {
         throw new Refusal('TASK_BUSY')
       }
       const recoveryScope = resolutionTool(tool) ? 'recovery.resolve' : tool === 'inkchapter_export_recovery' ? 'recovery.export' : tool === 'inkchapter_delete_recovery' ? 'recovery.delete' : undefined
-      const data = tool === 'inkchapter_apply_recovery' ? this.resolveRecovery(id,p,value.args)
+      if (tool.startsWith('inkchapter_runtime_') && (!p.runtime || p.inbox?.receipt)) throw new Refusal('PERMISSION_DENIED')
+      const data = tool.startsWith('inkchapter_runtime_') ? p.runtime!.call(tool,value.args)
+        : tool === 'inkchapter_apply_recovery' ? this.resolveRecovery(id,p,value.args)
         : recovery ? p.recovery!.call(value.args,tool,() => (!recoveryScope || !!p.authority?.permits(this.subject(p),recoveryScope,this.now())) && this.peers.get(id) === p && this.now() < p.expires &&
         this.source.recovery?.() === p.recovery?.service && !p.inbox?.receipt,this.source.actions?.generation ?? 0)
         : tool.endsWith('_bridge_audit') || tool.endsWith('_assignment_results') ? this.records(p,tool,value.args)

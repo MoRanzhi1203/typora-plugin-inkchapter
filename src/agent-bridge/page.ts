@@ -1,3 +1,4 @@
+import { bindAuditScope } from '../heading-numbering/runtime-audit'
 import { DisposableStore } from '../utils/disposable-store'
 import { SettingTab } from '@typora-community-plugin/core'
 import type { InkChapterSettingsHome } from '../settings/inkchapter-settings-home'
@@ -306,7 +307,7 @@ class AgentPage extends SettingTab {
       text(dialog, 'p', '「允许提案」逐次确认。「连续修改正文」另需本人交出编辑权，之后可连续改稿，不含保存。查看模块为只读。管理模块另需勾选，交接后可连续启停，开关保存到本库。普通图片和导出请求逐次审批，连续执行须另选工作流专项授权。')
       text(dialog, 'p', risk)
       const extras = text(dialog, 'details', '') as HTMLDetailsElement
-      text(extras, 'summary', '另行授权历史版本读取、导出和删除、撤销重做、整稿替换、编号归属、题注名称、设置、视图、模块、工作流、接收任务、查看或清空记录、导出、图片与分享（默认全部关闭）')
+      text(extras, 'summary', '另行授权运行时诊断、历史版本读取、导出和删除、撤销重做、整稿替换、编号归属、题注名称、设置、视图、模块、工作流、接收任务、查看或清空记录、导出、图片与分享（默认全部关闭）')
       text(extras, 'p', '“仅接收任务”忽略附加勾选。以下仅对这次配对生效。传输和迁移还需勾选当前稿件图片；上传另需远端新建；分享另需图库与远端新建。工作流连续导出或转换还需勾选运行或管理工作流，并选择连续修改。')
       const grid = text(extras, 'div', '')
       grid.className = 'agent-permissions'
@@ -419,7 +420,15 @@ export function addAgentPage(home: InkChapterSettingsHome, source: SourceSession
   const owned = new DisposableStore()
   owned.add(() => input.dispose())
   try {
-    page = new AgentPage({ ...facts, writer: agentWriter(source, facts.refresh, blocked), lockEditor: editorBarrier(source,blocked),
+    let active: { key:string; generation:number; scope:object } | undefined
+    const auditScope = () => {
+      const binding = source.binding(), key = binding.editorPath
+      if (source.disposed || binding.mismatch || !key || binding.activePath !== key || source.disk.bound !== key) return
+      if (active?.key !== key || active.generation !== source.generation) active = { key,generation:source.generation,scope:{} }
+      return active.scope
+    }
+    owned.add(bindAuditScope(auditScope))
+    page = new AgentPage({ ...facts, auditScope, writer: agentWriter(source, facts.refresh, blocked), lockEditor: editorBarrier(source,blocked),
       recovery: () => source.protection,
       captions: () => source.captionPrefixes(),
       observeHistory: () => observeHistory(source),

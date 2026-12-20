@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.40.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.41.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -305,6 +305,9 @@ apply_modules 在交接期间复查输入法、独占权、源与磁盘一致性
 |delete_recovery|引用、recoveryVersion、recoveryId，可选 planId|独立 recoveryDelete，含 recoveryRead。仅删除本稿已解决且完整的单条记录，核验清单、标记、内容和目录成员，删除后重查。仅 REMOVED 表示删除已验证。|
 |list_recovery|引用，可选 offset、recoveryVersion|recoveryRead。只读当前规范路径，版本绑定实际文件、磁盘内容、保护代次、基线和清单。每页 30 项，最多 4096 条；续页带版本。只返回连接内 recoveryId、角色、大小和状态，不补全 intent。|
 |compare_recovery|引用、recoveryVersion、left、right，可选 recoveryId、pageId|省略 recoveryId 比较当前 local/disk/base，指定时可选该条的 local/disk/base/before/result。逐次核验，比较沿用文档恢复视图；每侧最多 8 MiB。identical 为逐字节一致，左右各含 sha、size、encoding、eol、text。continued 表示下一片直接拼接当前片，再用 nextPageId 请求；收到 null 结束。|
+|runtime_status|引用|runtimeRead。当前宿主已加载、协议、连接器版本、模块代次、检查服务、保护状态与本稿诊断开关和计数。|
+|runtime_snapshot / runtime_copy|引用、可选 recordsVersion 和 offset|runtimeRead。仅当前文稿代次可归属事件，诊断字段白名单；前者每页 60 条，后者按 UTF-16 分片返回同一 JSON。记录变化报 STALE_PLAN。|
+|runtime_clear|引用、recordsVersion|另需 runtimeClear，60 秒内按序读取全部结构化快照；按事件对象身份复验再清理并回读。|
 |check_connection|无|已配对且非仅收件。主动探测 Windows Broker，同一在途 PING 可合并，收到 PONG 后重验会话、有效期和稿件。返回协议、耗时、到期时间、客户端配置提示、策略、本人编辑权和未确认保存状态。|
 |get_bridge_audit|无|recordsRead。窗口最近 100 条联通事件中属于本连接的字段白名单；不传会话选择器。|
 |get_assignment_results|可选 receiptId|recordsRead + dispatch。窗口最近 20 条结案中的本连接摘要或一项详情；result 为不可信回传文字，verified 为宿主执行证据。|
@@ -320,7 +323,7 @@ apply_modules 在交接期间复查输入法、独占权、源与磁盘一致性
 
 ## 导出、图片与分享权限矩阵
 
-下表沿用同一前缀。除正文权限外，含 dispatch 在内的附加权限均默认关闭。操作参数“意图”指文档引用加本连接唯一的 32 位小写十六进制 clientId。客户端发现 56 项工具；实际可用范围看配对后的 get_capabilities。组合包按需装配 word、pdf、png、web-render、library 和 image-edit；GitHub 需完整包、已初始化的图床配置和可用的本机认证服务。
+下表沿用同一前缀。除正文权限外，含 dispatch 在内的附加权限均默认关闭。操作参数“意图”指文档引用加本连接唯一的 32 位小写十六进制 clientId。客户端发现 60 项工具；实际可用范围看配对后的 get_capabilities。组合包按需装配 word、pdf、png、web-render、library 和 image-edit；GitHub 需完整包、已初始化的图床配置和可用的本机认证服务。
 
 |工具|参数|附加权限及返回|
 |---|---|---|
