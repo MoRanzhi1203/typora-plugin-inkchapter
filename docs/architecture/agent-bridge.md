@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.71.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.72.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -426,6 +426,12 @@ imageDownload 需要 repositoryRead、已选择的仓库、本人绑定到 downl
 - inkchapter_plan_image_download 传 docId、version、clientId、target=authorized 或 document（后者另核对已授权目录就是稿件所在目录）、targets 数组中 1–24 个不同的 list_repository 图片 resourceId。按固定提交校验图片并核对同名文件；单图不超过 8 MiB 和配置上限，整批最多 32 MiB。IMAGE_DOWNLOAD_PLANNED 返回 planId、sha256、过期时间和各目标状态，最多 60 秒且不超过源清单时效。
 - inkchapter_execute_image_download 传相同文档版本、新 clientId、ownerEpoch、planId、candidateHash。重验提交、授权、目录、有效策略及内容摘要。只独占新建或复用同名同内容普通文件。按内容合并物理文件，保留各远端位置，分别返回 IMAGE_FILE_VERIFIED 或 IMAGE_FILE_REUSED 和 IMAGE_INDEX_VERIFIED。收回后拒绝新写入，先前已完成的文件不会自动撤销。
 - 该入口不接受任意 URL、绝对路径或文件名，不改写正文。旧的提案式引用下载保留。
+
+## 双链检查及补齐
+
+inkchapter_plan_dual_links 传 docId、version、clientId、slot 与 offset（从 0 开始）。先列 list_image_sources、list_repository。两个方向各取最多四项，按 details.next 续页；检查 reports、blocked、上传分支及可见性。只有检查结果而无可执行项时返回 DUAL_LINKS_INSPECTED。使用同一文档和版本、新 clientId、ownerEpoch、planId 和 candidateHash 调用 inkchapter_execute_dual_links。以 get_task_status 回读，按 cancel_task 取消。
+
+组合预案取子计划的最短有效期并绑定摘要。先核验下载，再执行 reuse-identical 上传。索引只能提供线索：目标必须在选中仓库、分支和授权目录的现行清单内，且字节一致。每次副作用均复核编辑权、resource.download 与 resource.upload。不能确认结果时中止，分别保留方向、原引用序号及已核实的结果。正文保持原样。
 
 ## 正文分页上传
 

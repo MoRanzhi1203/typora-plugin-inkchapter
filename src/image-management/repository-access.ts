@@ -1,6 +1,7 @@
 import * as path from 'path'
 import { webGrant,fetchAuthorizedImage } from './authorized-web-image'
 import { downloadSelected } from './repository-download'
+import { ImageAssetIndex } from './image-asset-index'
 import { ImageAssetService } from './image-asset-service'
 import { resolveImageDataPaths } from './image-data-paths'
 import { publishImage,imageDestination,type ControlledImage } from './repository-upload'
@@ -30,6 +31,12 @@ export function repositoryAccess(data:()=>string,read:()=>Partial<ImageSettings>
   return {
     webGrant,fetchAuthorizedImage,locateRepositoryImage,shareIndex,imageDestination,permanentLink,download:downloadSelected.bind(undefined,root),
     index:resolveImageDataPaths(root).assetIndexFile,
+    async linkedPaths(sha256:string,profileId:string,branch:string) {
+      const index = new ImageAssetIndex(resolveImageDataPaths(root).assetIndexFile)
+      await index.load()
+      return index.findBySha256(sha256)?.locations.flatMap(l=>l.type === 'github' && l.remoteProfileId === profileId &&
+        l.remoteBranch === branch && l.availability === 'available' && l.remotePath && l.sha256 === sha256 ? [l.remotePath] : []) ?? []
+    },
     async upload(input:ControlledImage) {
       const assets = new ImageAssetService(resolveImageDataPaths(root))
       try { return await publishImage(assets,input) } finally { assets.dispose() }

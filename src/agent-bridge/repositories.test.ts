@@ -81,7 +81,7 @@ function setup(permission:Permission='repositoryRead',destination:'private'|'pub
   const access = repositoryAccess(() => dir ?? 'private-path',settings,() => credentials,request)
   const services = assetServices({ placement:()=>imagePlacementCandidate,installed:()=>false,convert:()=>undefined,library:()=>undefined,repositories:()=>access,policy:()=>policy })
   const web = permission === 'webDownload' || permission === 'webLocalize'
-  const grants:Permission[] = mixed ? ['webDownload','imageDownload','repositoryRead'] : web ? (permission === 'webLocalize' ? ['webDownload','webLocalize'] : ['webDownload']) : download ? localize ? ['imageDownload','imageLocalize','repositoryRead'] : [permission,'repositoryRead'] : upload ? [permission,'sourceImages'] : [permission]
+  const grants:Permission[] = mixed && upload ? ['imageUpload','imageDownload','repositoryRead','sourceImages'] : mixed ? ['webDownload','imageDownload','repositoryRead'] : web ? (permission === 'webLocalize' ? ['webDownload','webLocalize'] : ['webDownload']) : download ? localize ? ['imageDownload','imageLocalize','repositoryRead'] : [permission,'repositoryRead'] : upload ? [permission,'sourceImages'] : [permission]
   const c = client(sharing || writing || web || download ? 'operate' : 'read',{ services },false,false,grants,key,undefined,undefined,
     dir ? { sourceRoot:join(dir,'input'),downloadRoot:join(dir,'downloads'),...(web && { webOrigins:'https://img.example.org' }) } : {},web && !mixed ? [] : [
     { ...access.choices()[0],cli:false,...(upload && { upload:destination }),...(creating && { create:destination }),...(updating && { update:destination }) },...(sharing ? [{ ...access.choices()[1],cli:false,share:destination }] : []) ])
@@ -350,6 +350,63 @@ describe('selected repository image downloads',()=>{
       }
       expect(c.write).not.toHaveBeenCalled()
     } finally { if (dirname(dir) === base && realpathSync(dir) === dir) rmSync(dir,{ recursive:true }) }
+  })
+})
+
+describe('dual image coverage',()=>{
+  it.each(['both','missing','onlyUpload','onlyDownload','none','unknown','revoke','ime','tamper','repeat','next','uploadGrant','downloadGrant'])('binds both directions without crossing source grants: %s',async event=>{
+    const base = realpathSync(tmpdir()), dir = mkdtempSync(join(base,'ink-links-')), input = join(dir,'input'), downloads = join(dir,'downloads')
+    const draft = join(dir,'draft.md'), index = join(dir,'image','image-assets.json')
+    try {
+      mkdirSync(input); mkdirSync(downloads); mkdirSync(join(dir,'image'))
+      const { c,run,request,state,image } = setup(event==='downloadGrant' ? 'imageDownload' : 'imageUpload','private',dir,!event.endsWith('Grant'))
+      state.sequence = event
+      const plan = (offset=0)=>run('plan_dual_links',{ slot:0,offset })
+      if (event.endsWith('Grant')) { expect((await plan()).code).toBe('PERMISSION_DENIED'); return }
+      const local = event==='onlyDownload' || event==='none' ? [] : Array.from({ length:event==='next' ? 5 : 1 },(_,i)=>'private-'+i+'.png')
+      for (const name of local) writeFileSync(join(input,name),new Uint8Array(image))
+      const raw = 'https://raw.githubusercontent.com/example/notes/topic/shared/sample.png'
+      const urls = [...local.map(name=>'input/'+name),...(['onlyUpload','none'].includes(event) ? [] : [raw]),...(event==='missing' ? ['missing.png'] : [])]
+      const body = '# Review\n\n'+urls.map(url=>'![a]('+url+')').join('\n\n')+'\n'
+      writeFileSync(draft,body); c.live.markdown=body; c.ref.version=c.call('get_active_document').data.version
+      const count = ()=>request.mock.calls.filter(([r])=>r.create || r.update).length
+      await run('list_image_sources'); await run('list_repository',{ slot:0 })
+      const preview = await plan(), output = preview.outputs[0]
+      expect(preview.status).toBe('SUCCEEDED'); expect(JSON.stringify(preview)).not.toMatch(/private-0|ink-links-|missing.png/)
+      expect(count()).toBe(0); expect(readdirSync(downloads)).toEqual([])
+      if (event==='none') { expect(output.planId).toBeUndefined(); return }
+      if (event==='next') {
+        expect(output.details.next).toBe(4)
+        expect((await plan(4)).outputs[0].details.reports.map((r:{ ready:number })=>r.ready)).toEqual([0,1]); return
+      }
+      expect(output.result).toBe('DUAL_LINKS_PLANNED')
+      expect(await c.sessions.handoff(c.id)).toBe(true)
+      const args = { planId:output.planId,candidateHash:output.sha256,ownerEpoch:c.call('get_edit_state').data.ownerEpoch }
+      if (event==='tamper') args.candidateHash='0'.repeat(64)
+      if (event==='unknown') state.lost = true
+      if (event==='ime' || event==='revoke') c.port.inputClear = async()=>{
+        if (!existsSync(index)) return true
+        if (event==='revoke') c.sessions.reclaim()
+        return event!=='ime'
+      }
+      const result = await run('execute_dual_links',args)
+      expect(c.write).not.toHaveBeenCalled(); expect(readFileSync(draft,'utf8')).toBe(body)
+      if (event==='tamper') { expect(result.code).toBe('STALE_PLAN'); expect(count()).toBe(0); return }
+      if (event==='ime' || event==='revoke') { expect(result.status).toBe('PARTIAL'); expect(count()).toBe(0); return }
+      if (event==='unknown') { expect(result.status).toBe('UNCERTAIN'); expect(count()).toBe(1); return }
+      expect(result.status).toBe(event==='missing' ? 'PARTIAL' : 'SUCCEEDED')
+      expect(count()).toBe(event==='onlyDownload' ? 0 : 1)
+      expect(readdirSync(downloads)).toHaveLength(event==='onlyUpload' ? 0 : 1)
+      expect(result.outputs.at(-1).result).toBe('DUAL_LINKS_CHECKED')
+      if (event==='repeat') {
+        await run('list_repository',{ slot:0 })
+        const again = (await plan()).outputs[0]
+        expect(again.details.reports[0].entries[0].state).toBe('reuse')
+        expect(again.details.reports[1].entries[0].willReuse).toBe(true)
+        const second = await run('execute_dual_links',{ ...args,planId:again.planId,candidateHash:again.sha256 })
+        expect(second.status).toBe('SUCCEEDED'); expect(count()).toBe(1)
+      }
+    } finally { if (dirname(dir)===base && realpathSync(dir)===dir) rmSync(dir,{recursive:true}) }
   })
 })
 

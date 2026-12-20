@@ -15,7 +15,7 @@ const stale = ():never=>{ throw new Refusal('STALE_PLAN') }
 /** The client selects a repository, never a path. Each file must be referenced by the draft and listed in the approved source root. */
 export class DocumentUploads {
   private pending?:Page
-  constructor(private now:()=>number) {}
+  constructor(private now:()=>number,private useLinks=false) {}
   release() { this.pending = undefined }
   plan(args:Args,generation:number,baseline:string,source:ImageSources,policy:()=>PolicyEditor|undefined,uploads:SelectedUpload):TaskPlan {
     const saved = args.planId ? this.pending : undefined, version = args.version!
@@ -28,9 +28,9 @@ export class DocumentUploads {
         if (!refs) throw new Refusal('LIMIT_EXCEEDED')
         const all = distinctTransfers(refs.flatMap(({ resolved },index)=>resolved.fsPath ? [{ index,rawDestination:resolved.fsPath,isLocal:true,isRemote:false }] : []),'upload')
         const offset = args.offset ?? 0
-        if (offset > all.length) throw new Refusal('INVALID_REQUEST')
+        if (!this.useLinks && offset > all.length) throw new Refusal('INVALID_REQUEST')
         const selected = all.slice(offset,offset+4), next = offset+4 < all.length ? offset+4 : null
-        const sequence:UploadSequence = { created:new Map() }, steps:Step[] = [], entries = []
+        const sequence:UploadSequence = { created:new Map(),useLinks:this.useLinks }, steps:Step[] = [], entries = []
         let expires = this.now()+60000
         for (const { index,rawDestination } of selected) {
           ctx.check(); ctx.progress(steps.length,selected.length)

@@ -10,12 +10,12 @@ import { opaque,Refusal } from './document'
 
 interface UploadPlan {
   id:string; source:string; generation:number; version:string; baseline:string; choice:RepositoryChoice; repo:Repository
-  original:string; hash:string; expires:number; reuse:boolean; blob?:string; policy:string; index:string
+  original:string; file:string; hash:string; expires:number; reuse:boolean; blob?:string; policy:string; index:string
 }
 const changed = ():never => { throw new Refusal('RESOURCE_CHANGED') }
 const denied = ():never => { throw new Refusal('PERMISSION_DENIED') }
 
-export interface UploadSequence { head?:Repository; created:Map<string,string> }
+export interface UploadSequence { head?:Repository; created:Map<string,string>; useLinks?:boolean }
 export class SelectedUpload {
   private pending?:UploadPlan
   constructor(private access:()=>RepositoryAccess,private choices:RepositoryChoice[],private now:()=>number) {}
@@ -58,8 +58,15 @@ export class SelectedUpload {
         if (sequence && !sequence.head) sequence.head = repo
         const ext = image.format === 'svg+xml' ? 'svg' : image.format
         const original = saved?.original ?? 'image-'+(reuse ? image.hash.slice(8,24) : opaque().slice(0,16))+'.'+ext
-        const file = catalog.imageDestination(profile.remoteDirectory,original,image.hash) ?? denied()
-        const existing = reuse ? (await api.list(repo)).find(f=>f.path === file) : undefined
+        let file = saved?.file ?? catalog.imageDestination(profile.remoteDirectory,original,image.hash) ?? denied()
+        const listing = reuse ? await api.list(repo) : []
+        if (!saved && sequence?.useLinks) {
+          const linked = await catalog.linkedPaths(image.hash,profile.remoteProfileId,repo.branch)
+          check()
+          const verified = listing.find(f=>f.kind === 'image' && linked.includes(f.path))
+          if (verified) file = verified.path
+        }
+        const existing = listing.find(f=>f.path === file)
         if (saved && existing?.blob !== (sequence?.created.get(file) ?? saved.blob)) changed()
         if (existing) {
           const prior = await api.read(repo,file,existing.blob)
@@ -69,7 +76,7 @@ export class SelectedUpload {
         const details = { slot:choice.slot,branch:repo.branch,visibility,file,format:image.format,willReuse:!!existing }
         if (!saved) {
           const id = opaque(), expires = Math.min(this.now()+60000,sources.expires(source,version,generation))
-          this.pending = { id,expires,source,generation,version,baseline,choice,repo,hash:image.hash,original,reuse,blob:existing?.blob,policy:binding,index }
+          this.pending = { id,expires,source,generation,version,baseline,choice,repo,hash:image.hash,original,file,reuse,blob:existing?.blob,policy:binding,index }
           ctx.verified({ result:'IMAGE_UPLOAD_PLANNED',planId:id,expiresAt:expires,bytes:image.bytes.length,sha256:image.hash,details })
           return
         }

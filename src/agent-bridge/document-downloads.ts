@@ -18,7 +18,7 @@ const canSkip = (error:unknown):error is Refusal=>error instanceof Refusal &&
 /** Each page owns its child plans. A changed buffer, lost authority, unknown result or IME stops the page immediately. */
 export class DocumentDownloads {
   private pending?:Batch
-  constructor(private now:()=>number) {}
+  constructor(private now:()=>number,private paired=false) {}
   release() { this.pending = undefined }
   plan(args:Args,generation:number,baseline:string,dir:DirectoryResolver,policy:()=>PolicyEditor|undefined,
     repository?:SelectedDownload,web?:SelectedDownload):TaskPlan {
@@ -36,7 +36,7 @@ export class DocumentDownloads {
           return rawDestination && /^https?:\/\//i.test(rawDestination) ? [{ rawDestination,index,isLocal:false,isRemote:true }] : []
         }),'download')
         const offset = args.offset ?? 0
-        if (offset > all.length) throw new Refusal('INVALID_REQUEST')
+        if (!this.paired && offset > all.length) throw new Refusal('INVALID_REQUEST')
         const selected = all.slice(offset,offset+size), next = offset+size < all.length ? offset+size : null
         const rows:Row[] = [], summary = []
         let expires = this.now()+60000
