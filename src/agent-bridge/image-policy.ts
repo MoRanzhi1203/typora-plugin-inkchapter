@@ -1,0 +1,57 @@
+import type { PolicyEditor,PolicyReview } from '../image-management/image-policy-edit'
+import type { Args } from './protocol'
+import type { TaskPlan } from './tasks'
+import { opaque,Refusal } from './document'
+
+type Review = { id:string; target:string; version:string; generation:number; expires:number; baseline:string;
+  editor:PolicyEditor; review:PolicyReview }
+export interface PolicyAccess { document:boolean; folder:boolean; automation:boolean }
+export interface PolicyJob { generation:number; target:'document'|'folder'; epoch?:string; automation:boolean }
+
+/** Only the last reviewed policy in this connection is eligible for publication. */
+export class PolicyTasks {
+  private pending?:Review
+  constructor(private editor:()=>PolicyEditor|undefined,private now:()=>number) {}
+  release() { this.pending = undefined }
+  plan(args:Args,generation:number,baseline:string,access:PolicyAccess):{ job:PolicyJob; plan:TaskPlan } {
+    const target = args.target, editor = this.editor()
+    if (!editor) throw new Refusal('CAPABILITY_UNAVAILABLE')
+    if ((target !== 'document' && target !== 'folder') || !access[target]) throw new Refusal('PERMISSION_DENIED')
+    const applying = !!args.planId, saved = applying ? this.pending : undefined
+    const current = () => this.editor()?.service === editor.service
+    if (applying && (!saved || saved.id !== args.planId || saved.target !== target || saved.version !== args.version ||
+      saved.baseline !== baseline || saved.generation !== generation || saved.expires <= this.now() || saved.editor.service !== editor.service))
+      throw new Refusal('STALE_PLAN')
+    const job:PolicyJob = { generation,target,epoch:args.ownerEpoch,automation:saved?.review.transfer ?? false }
+    const plan:TaskPlan = {
+      preview:() => ({ title:'图片配置',lines:[],canRun:true }),
+      run:async ctx => {
+        this.release()
+        const check = () => {
+          ctx.check()
+          if (!current() || saved && saved.expires <= this.now()) throw new Refusal('STALE_PLAN')
+        }
+        check()
+        try {
+          if (saved) {
+            await saved.review.apply({ prepare:async () => { check(); await ctx.beforeEffect!() },dispatch:() => { check(); ctx.effect() } })
+            check()
+            ctx.verified({ result:'IMAGE_SCOPE_VERIFIED',details:saved.review.details })
+          } else {
+            const review = await editor.review(editor,ctx.lease.key,target,args.method!,args.settings!,current)
+            check()
+            if (review.transfer && !access.automation) throw new Refusal('PERMISSION_DENIED')
+            const id = opaque(), expires = this.now() + 60000
+            this.pending = { id,expires,editor,review,version:args.version!,baseline,generation,target }
+            ctx.verified({ result:'IMAGE_SCOPE_PLANNED',planId:id,expiresAt:expires,details:review.details })
+          }
+        } catch (error) {
+          if (error instanceof Refusal) throw error
+          if (error instanceof Error && error.message === 'INVALID_POLICY_INPUT') throw new Refusal('INVALID_REQUEST')
+          throw new Refusal('RESOURCE_CHANGED')
+        }
+      },
+    }
+    return { plan,job }
+  }
+}

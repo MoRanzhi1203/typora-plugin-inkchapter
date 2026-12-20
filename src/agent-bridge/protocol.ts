@@ -1,6 +1,6 @@
 /** Shared, closed schemas. No host, SDK or platform imports. */
 export const protocol = '1.4'
-export const connectorVersion = '1.54.0'
+export const connectorVersion = '1.55.0'
 export const frameLimit = 65536
 export const idPattern = /^[a-f0-9]{32}$/
 export type Patch = { start: number; end: number; before: string; after: string }
@@ -35,6 +35,9 @@ export const permissions = {
   recordsRead: '读取本连接的联通记录和已结束任务结果（任务结果另需接收任务）',
   recordsClear: '允许清空本连接的联通记录和已结束任务结果（含读取，不可撤销）',
   workflowExport: '工作流连续导出到本稿目录（编号副本同目录，排版文件另建子目录，排版可能加载图片，不覆盖）',
+  imageDocument: '查看当前图片策略并修改本文档的图片配置覆盖（需连续修改）',
+  imageFolder: '查看当前图片策略并修改所在文件夹的图片配置覆盖（影响其他文档，需连续修改）',
+  imageAutomation: '允许上述配置更改自动传输、存储、引用和远端选择（可能影响后续上传或下载）',
   libraryStats: '读取图库四视图统计、路径状态、缓存限额和图片策略来源（含相对资源目录，不含绝对路径及凭据）',
   libraryRead: '查看已配置本地图库的文件名、大小、收录状态并校验内容摘要',
   libraryIndex: '将已校验的本地图片收录到索引（含查看文件名，需连续修改，保留原文件）',
@@ -131,6 +134,9 @@ export const tasks = {
     target:{ type:'string',enum:['document-directory'] },conflict:{ type:'string',enum:['reject'] },
     targets:{ type:'array',minItems:1,maxItems:24,items:schema({ resourceId:id }) } }),
   inkchapter_execute_image_conversion: schema({ taskId:id,ownerEpoch:id }),
+  inkchapter_plan_image_scope: schema({ ...action,target:{ type:'string',enum:['document','folder'] },
+    method:{ type:'string',enum:['patch','clear'] },settings:{ type:'object',additionalProperties:true } }),
+  inkchapter_apply_image_scope: schema({ ...action,target:{ type:'string',enum:['document','folder'] },ownerEpoch:id,planId:id }),
   inkchapter_inspect_image_storage: schema({ ...action,method:{ type:'string',enum:['summary','usage','effective'] } }),
   inkchapter_list_library: schema(action),
   inkchapter_verify_library: schema({ ...action,resourceId:id }),
@@ -140,7 +146,7 @@ export const tasks = {
   inkchapter_cancel_task: job,
 }
 export type TaskTool = keyof typeof tasks
-export function permitted(permissions: readonly Permission[], service: { formats(): Format[]; actions(): Transfer[]; gallery(): string[]; share(): boolean;storage?():unknown }) {
+export function permitted(permissions: readonly Permission[], service: { formats(): Format[]; actions(): Transfer[]; gallery(): string[]; share(): boolean;storage?():unknown;policy?():unknown }) {
   const has = (p: Permission) => permissions.includes(p)
   const formats = has('export') ? service.formats() : []
   const actions = !has('resources') ? [] : service.actions().filter(a => a === 'upload' ? has('transfer') && has('remoteWrite') :
@@ -149,10 +155,13 @@ export function permitted(permissions: readonly Permission[], service: { formats
   const conversions = has('imageConvert') ? service.actions().filter(a => a !== 'download' && a !== 'upload' &&
     (a !== 'absolute' || has('filePath'))) : undefined
   const local = has('libraryRead') && service.gallery().includes('library')
-  return { formats, actions, gallery, ...(has('libraryStats') && service.storage?.() ? { libraryStats:true } : {}), ...(local && { libraryRead:true,libraryIndex:has('libraryIndex') }), ...(conversions && { conversions }), inspect: has('resources') || has('imageConvert'), share: has('share') && has('gallery') && has('remoteWrite') && service.share() }
+  const imageScopes = (has('imageDocument') || has('imageFolder')) && service.policy?.()
+    ? { document:has('imageDocument'),folder:has('imageFolder'),automation:has('imageAutomation') } : undefined
+  return { formats, actions, gallery, ...(imageScopes && { imageScopes }), ...(has('libraryStats') && service.storage?.() ? { libraryStats:true } : {}), ...(local && { libraryRead:true,libraryIndex:has('libraryIndex') }), ...(conversions && { conversions }), inspect: has('resources') || has('imageConvert'), share: has('share') && has('gallery') && has('remoteWrite') && service.share() }
 }
 export function supports(tool: TaskTool, access: ReturnType<typeof permitted>) {
   switch (tool) {
+    case 'inkchapter_plan_image_scope': case 'inkchapter_apply_image_scope': return !!access.imageScopes
     case 'inkchapter_inspect_image_storage': return !!access.libraryStats
     case 'inkchapter_list_library': case 'inkchapter_verify_library': return !!access.libraryRead
     case 'inkchapter_index_library': return !!access.libraryIndex
@@ -325,6 +334,8 @@ export const routes = {
   inkchapter_apply_resource_transfer: 'resource.apply',
   inkchapter_plan_image_conversion:'image.convert',
   inkchapter_execute_image_conversion:'image.execute',
+  inkchapter_plan_image_scope:'image.scope-plan',
+  inkchapter_apply_image_scope:'image.scope',
   inkchapter_inspect_image_storage:'gallery.summary',
   inkchapter_list_library:'gallery.local',
   inkchapter_verify_library:'gallery.verify',

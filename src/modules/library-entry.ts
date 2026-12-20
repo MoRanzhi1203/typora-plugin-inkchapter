@@ -1,3 +1,6 @@
+import { policyEditor } from '../image-management/image-policy-edit'
+import { ImageDocumentScopeService } from '../image-management/image-document-scope-service'
+import { ImageScopeStore } from '../image-management/image-scope-store'
 import { storageReader } from '../image-management/library-overview'
 import { SettingTab } from '@typora-community-plugin/core'
 import { pathToFileURL } from 'url'
@@ -135,6 +138,13 @@ class LibraryPage extends SettingTab {
 }
 
 export const activate: PackageFeature = (host, scope) => {
+  const dir = host.app.config.dataDir
+  const service = new ImageDocumentScopeService({
+    getActiveDocumentPath:() => !scope.signal.aborted && host.app.config.dataDir === dir ? host.app.workspace.activeFile ?? null : null,
+    getGlobalSettings:() => resolveImageSettings(host.settings.get('image')),
+    store:new ImageScopeStore({ dataRoot:resolveImageDataPaths(dir).dataRoot }),
+  })
+  scope.provide('library.policy',policyEditor(service,() => {}))
   scope.provide('library.overview',storageReader(() => host.app.config.dataDir,() => host.settings.get('image')))
   scope.provide('library.folder', () => {
     const config = host.settings.get('image')?.globalLibrary

@@ -26,6 +26,10 @@ import {
   type ResolvedImageScope,
 } from './image-scope-settings'
 
+export interface ScopePublication {
+  prepare(): Promise<void>
+  dispatch(): void
+}
 type ScopeGuard = (entries: readonly ImageScopeEntry[]) => boolean
 
 const FILE_NAME = 'image-scopes.json'
@@ -142,7 +146,7 @@ export class ImageScopeStore {
   }
 
   /** 所有窗口先独占同一个暂存名，再读取磁盘；不能用空回退或旧缓存覆盖用户配置。 */
-  private async update(kind: ImageScopeKind, targetPath: string, overrides: ImageScopeOverrides, guard?: ScopeGuard): Promise<void> {
+  private async update(kind: ImageScopeKind, targetPath: string, overrides: ImageScopeOverrides, guard?: ScopeGuard, publication?: ScopePublication): Promise<void> {
     const normalizedPath = normalizeScopePath(targetPath)
     if (!normalizedPath) throw new Error('EMPTY_SCOPE_PATH')
     const sanitized = sanitizeImageScopeOverrides(overrides)
@@ -176,8 +180,10 @@ export class ImageScopeStore {
       await handle.writeFile(expected, 'utf8')
       await handle.sync()
       await handle.close()
+      if (publication) await publication.prepare()
       if (!await unchangedTemp() || await fs.promises.readFile(tmp, 'utf8') !== expected ||
           await this.readPolicy() !== original || (guard && !guard(store.entries))) throw Error('SCOPE_CHANGED')
+      publication?.dispatch()
       await fs.promises.rename(tmp, this.filePath)
       this.reading = undefined
       this.cache = body
@@ -194,12 +200,12 @@ export class ImageScopeStore {
     }
   }
 
-  async setFolder(folderPath: string, overrides: ImageScopeOverrides, guard?: ScopeGuard): Promise<void> {
-    await this.update('folder', folderPath, overrides, guard)
+  async setFolder(folderPath: string, overrides: ImageScopeOverrides, guard?: ScopeGuard, publication?: ScopePublication): Promise<void> {
+    await this.update('folder', folderPath, overrides, guard, publication)
   }
 
-  async setDocument(documentPath: string, overrides: ImageScopeOverrides, guard?: ScopeGuard): Promise<void> {
-    await this.update('document', documentPath, overrides, guard)
+  async setDocument(documentPath: string, overrides: ImageScopeOverrides, guard?: ScopeGuard, publication?: ScopePublication): Promise<void> {
+    await this.update('document', documentPath, overrides, guard, publication)
   }
 
   async remove(kind: ImageScopeKind, targetPath: string): Promise<void> {

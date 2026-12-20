@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.54.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.55.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -374,6 +374,14 @@ apply_modules 在交接期间复查输入法、独占权、源与磁盘一致性
 - [收件状态机](../../src/agent-bridge/assignments.ts)每个连接只允许一个等待者和一个活动任务。独立新会话生成随机 32 位小写十六进制 workerId，不能复用已完成标识。等待调用约 20 秒，每秒刷新一次，最近 4.5 秒未刷新即不可发起。等待连接 → 等待授权 → 排队（30 秒）→ 执行（5 分钟）→ 可选本地确认 → 成功、失败、取消或阻塞。客户端应主动轮询；取消无法召回已传出的数据。
 - 仅收件模式只开放能力发现和上表三项。选区、章节、全文和标题结构无需额外读取；诊断需 inspect 和同版核验，资源需 resources，交付需 export。编辑与实际操作仍需各自授权。附带正文授权时，限定派发范围不撤销已授予的读取权。授权绑定到 MCP 连接；同一客户端进程内的聊天不是不同安全主体，需使用独立会话及专用进程。
 - 关联创建 propose_edits、propose_diagnostic_fixes、propose_resource_transfer 或 export_document 时必须同时传 workerId 与 assignmentId，并与任务类型匹配。资源及导出另需全新 clientId。未经关联的旧回执不会被计入。取消、超时、换稿和断线作废未执行审批；已发出的效果无法核实则标记 OUTCOME_UNKNOWN，禁止重试。最近一次任务的重复回传只返回终态。最近 20 条结果仅在本窗口内存中保存；断开去除回传正文，关闭清空。
+
+## 文档与文件夹图片配置
+
+完整包和组合包 library.policy 复用 ImageDocumentScopeService。连续操作时另选 imageDocument 或 imageFolder；权限只对应当前文档或其直接父目录。imageAutomation 只附加到上述权限，不提供上传、下载或凭据读写能力。工具发现 access.imageScopes 区分 document、folder、automation。
+
+1. inkchapter_plan_image_scope 输入 docId、version、全新 clientId、target（document/folder）、method（patch/clear）和 settings。patch 要求非空，null 删除该键覆盖；clear 要求空对象。documentResourceDirectory 是规范相对目录；namingStrategy、compressionMode、convertToWebp 使用设置页的枚举或布尔值。storageMode、referenceMode、uploadService、autoUpload、autoLocalizeOnInsert、defaultRemoteProfileId 的变化另需 imageAutomation，含恢复继承和新文件夹遮蔽祖先的间接变化。远端只接受已有配置的零基序号，字符串 none 明确置空。拒绝无变化、未知键和静默修正。
+2. get_task_status 的 outputs[0] 返回 IMAGE_SCOPE_PLANNED、planId、expiresAt、details。before/after 对应当前文档，folderBefore/folderAfter 排除文档覆盖；不返回绝对路径、配置 ID 或凭据。每个会话只保留最近预案，60 秒内有效。
+3. inkchapter_apply_image_scope 使用相同 docId、version、target 及新 clientId、planId 和交接后的 ownerEpoch。提交复核模块、文档、磁盘、全局设置及作用域列表，独占暂存后检查输入状态并在发布前再验权。仅当重新读取覆盖值、实际生效值和来源全部吻合时返回 IMAGE_SCOPE_VERIFIED。取消用 cancel_task，已派发后无法确认返回 UNCERTAIN，先核对设置再决定后续操作。不会保存稿件。
 
 ## 图片存储概况
 

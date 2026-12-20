@@ -6,7 +6,7 @@ import { ImageScopeStore } from './image-scope-store'
 import { ImageTransferTaskStore } from './image-transfer-task-store'
 import { ImageAssetIndex } from './image-asset-index'
 import { buildImageLibraryCenter } from './image-library-center'
-import { IMAGE_SCOPE_OVERRIDABLE_KEYS,scopeOriginOf } from './image-scope-settings'
+import { IMAGE_SCOPE_OVERRIDABLE_KEYS,scopeOriginOf,type ResolvedImageScope } from './image-scope-settings'
 import { findImagePathConflicts,inspectDirectoryUsage } from './image-path-policy'
 import { migrationPathExists } from './migration-path-exists'
 import { checkedLibrary } from './local-library'
@@ -14,7 +14,7 @@ import { checkedLibrary } from './local-library'
 type Source = { key:string;markdown:string }
 export type OverviewMethod = 'summary'|'usage'|'effective'
 export type StorageReader = (method:OverviewMethod,source:Source,signal:AbortSignal) => Promise<Record<string,unknown>>
-async function safeFile(file:string) {
+export async function safeFile(file:string) {
   if (/^[/\\]{2}/.test(file)) throw Error('NON_LOCAL')
   if (!await migrationPathExists(file)) return
   const stat = await fs.lstat(file)
@@ -24,6 +24,14 @@ async function directory(root:string|null) {
   if (!root) return 'off'
   if (/^[/\\]{2}/.test(root)) return 'unverified'
   try { return await migrationPathExists(root,true) ? 'present' : 'missing' } catch { return 'unverified' }
+}
+
+export function effectiveFields(scope:ResolvedImageScope) {
+  const { settings } = scope
+  const profile = settings.remoteProfiles.findIndex(r => r.remoteProfileId === settings.defaultRemoteProfileId)
+  if (settings.documentResourceDirectory.length > 512 || /[:\u0000-\u001f\u007f]/.test(settings.documentResourceDirectory)) throw Error('INVALID_RESOURCE_DIRECTORY')
+  return IMAGE_SCOPE_OVERRIDABLE_KEYS.map(key => ({ key,origin:scopeOriginOf(scope,key),
+    value:key === 'defaultRemoteProfileId' ? profile < 0 ? null : profile : settings[key] }))
 }
 
 /** Read the same stored records and scoped policy as the settings page. Do not
@@ -70,10 +78,7 @@ export function storageReader(data:()=>string,read:()=>Partial<ImageSettings>|un
         cache:{ objects,maxBytes,complete,fileCount:usage?.fileCount ?? null,totalBytes:usage?.totalBytes ?? null,
           overLimit:complete ? usage!.totalBytes > maxBytes : null,truncated:usage?.truncated ?? false,errors:usage?.errors.length ?? 0,skippedLinks:usage?.skippedLinks ?? 0 } }
     } else {
-      const profile = settings.remoteProfiles.findIndex(r => r.remoteProfileId === settings.defaultRemoteProfileId)
-      if (settings.documentResourceDirectory.length > 512 || /[:\u0000-\u001f\u007f]/.test(settings.documentResourceDirectory)) throw Error('INVALID_RESOURCE_DIRECTORY')
-      const fields = IMAGE_SCOPE_OVERRIDABLE_KEYS.map(key => ({ key,origin:scopeOriginOf(scope,key),
-        value:key === 'defaultRemoteProfileId' ? profile < 0 ? null : profile : settings[key] }))
+      const fields = effectiveFields(scope)
       result = { enabled:settings.enabled,initialized:settings.initialized,placement:settings.placement,fields,
         library:settings.globalLibrary.mode,cache:settings.cache.mode,limits:settings.limits }
     }
