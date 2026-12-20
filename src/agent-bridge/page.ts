@@ -246,7 +246,9 @@ class AgentPage extends SettingTab {
     if (port.configuration && port.services) extra('exports','运行工作流、连续导出')
     if (port.modules && port.configuration && port.writer.clean) extra('management','管理本库模块、设置和工作流（含运行）')
     text(box,'small',read?'原只读连接将断开。同一实例下次访问本稿时自动连接。':'仅供本机本人使用，共享配置即共享权限。载入后直接读取本稿，无需再配对。无连接空闲 5 分钟会关闭联通。')
-    const apply=button(box,read?'切换为本稿协作':'复制并允许本稿协作',async()=>{
+    const copied=!read && sessions.localInvitations().find(t=>!t.fromRead && t.client===client)
+    if (copied) text(box,'strong','已复制，等待客户端访问。重新复制将作废上一份未使用的配置。')
+    const apply=button(box,read?'切换为本稿协作':copied?'重新复制并替换邀请':'复制并允许本稿协作',async()=>{
       if (apply.disabled || !box.isConnected || this.bridge.sessions!==sessions) return
       apply.disabled=true
       try {

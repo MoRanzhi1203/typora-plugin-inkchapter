@@ -561,16 +561,20 @@ export class Sessions {
     return invitation(this.source.read(),client,options,this.now())
   }
   localInvitations() {
-    return [...this.invitations].map(([fingerprint,t])=>({fingerprint,id:t.id,client:t.client,root:t.root,
+    return [...this.invitations].map(([fingerprint,t])=>({fingerprint,id:t.id,client:t.client,root:t.root,fromRead:!!t.previous,
       expires:t.expires,permissions:[...t.access.permissions]}))
   }
   cancelInvitation(id:string) {
     for (const [fp,t] of this.invitations) if (t.id===id) {this.invitations.delete(fp);this.io.update();return}
   }
   registerAccess(invite:Invitation,fingerprint:string) {
+    // A second clipboard copy supersedes only an unused setup for this client.
+    // Do not invalidate a live task or a read connection awaiting its signed reconnect.
+    const previous=!invite.previous && [...this.invitations].find(([,t])=>!t.previous && t.client===invite.client)
     if (!/^[a-f0-9]{64}$/.test(fingerprint) || this.invitations.has(fingerprint) || this.taskGrants.has(fingerprint) ||
-        this.invitations.size+this.taskGrants.size>=8 || this.savedGrants().some(t=>t.fingerprint===fingerprint) ||
+        !previous && this.invitations.size+this.taskGrants.size>=8 || this.savedGrants().some(t=>t.fingerprint===fingerprint) ||
         !invite.valid(this.source.read(),this.now())) return false
+    if (previous) this.invitations.delete(previous[0])
     this.invitations.set(fingerprint,invite)
     this.io.update()
     return true

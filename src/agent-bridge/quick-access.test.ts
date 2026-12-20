@@ -54,6 +54,21 @@ describe('local collaboration',()=>{
       expect(pair({label}).reply().token).toBeTruthy()
     }
   }))
+  it('replaces only a pending copy, after validation; an old configuration cannot connect',()=>fixture(({sessions,pair},_,fp)=>{
+    const old=sessions.prepareAccess('codex',basic),other=sessions.prepareAccess('dsh',basic)
+    const second=signer(),h={host:opaque(),instance:opaque(),challenge:opaque(),label:'local-setup',version:'1'}
+    expect(sessions.registerAccess(old,fp)).toBe(true)
+    expect(sessions.registerAccess(other,'b'.repeat(64))).toBe(true)
+    expect(sessions.registerAccess(sessions.prepareAccess('codex',basic),'invalid')).toBe(false)
+    expect(sessions.localInvitations().map(t=>t.id)).toEqual([old.id,other.id])
+    const fresh=sessions.prepareAccess('codex',basic)
+    expect(sessions.registerAccess(fresh,verifyInstance(h,second(h))!)).toBe(true)
+    sessions.cancelInvitation(old.id)
+    expect(sessions.localInvitations().map(t=>t.id)).toEqual([other.id,fresh.id])
+    expect(pair({label}).reply()).toBeUndefined()
+    expect(pair({label,key:second}).reply().token).toBeTruthy()
+    expect(sessions.localInvitations().map(t=>t.id)).toEqual([other.id])
+  }))
   it('retires the read token before the signed reconnect and rejects stale UI',()=>fixture(({sessions,pair})=>{
     const p=pair({label});sessions.decide(p.id,'read')
     const token=p.reply().token,session=sessions.list()[0].session,invite=sessions.prepareAccess('codex',basic)
