@@ -20,7 +20,7 @@ export class LocalGrant {
   private readonly allowed: ReadonlySet<Scope>
   private task?: string
   constructor(private subject: Subject, readonly preset: Preset, readonly policy: Policy,
-    choices: readonly Scope[], readonly expires: number) {
+    choices: readonly Scope[], readonly expires: number,private readonly valid:()=>boolean=()=>true) {
     this.subject = { ...subject }
     const possible: readonly Scope[] = presets[preset]
     this.allowed = new Set(choices.filter(scope => possible.includes(scope)))
@@ -31,7 +31,7 @@ export class LocalGrant {
     this.task = id
   }
   permits(subject: Subject, scope: Scope, now: number, task: string|undefined = subject.task) {
-    return this.live && now < this.expires && this.subject.host === subject.host && this.subject.session === subject.session &&
+    return this.live && now < this.expires && this.valid() && this.subject.host === subject.host && this.subject.session === subject.session &&
       this.subject.docId === subject.docId && this.allowed.has(scope) && (this.policy !== 'perTask' || !!task && task === this.task)
   }
 }

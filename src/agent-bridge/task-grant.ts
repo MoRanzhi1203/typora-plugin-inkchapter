@@ -5,7 +5,9 @@ import { markdownLeaf } from '../infrastructure/markdown-file'
 import { directoryRoles,type DirectoryChoices,type DirectoryRole } from './image-directories'
 import { opaque,Refusal } from './document'
 import type { SourceLease } from '../infrastructure/document-source-transaction'
-import type { Permission } from './protocol'
+import { isObject,permissions,type Permission } from './protocol'
+import { createHash } from 'crypto'
+import type { ClientTrust,TrustReceipt } from './client-trust'
 import type { RepositoryChoice } from '../image-management/repository-access'
 
 export type TaskBoundary = 'document'|'folder'
@@ -44,10 +46,49 @@ export class TaskGrant {
       if (file) this.directories.set(key,stamp(file,true))
     }
   }
-  valid(now:number) { return this.live && now<this.expires }
+  private saved?:{receipt:TrustReceipt;active:()=>boolean}
+  get receipt() {return this.saved?.receipt}
+  attach(store:ClientTrust,receipt:TrustReceipt) {
+    if (this.saved || receipt.fingerprint!==this.fingerprint || !store.active(receipt)) throw new Refusal('PERMISSION_DENIED')
+    this.saved={receipt,active:()=>store.active(receipt)}
+  }
+  /** Persist only a digest of each exact local repository binding; never copy profile material. */
+  serialize(issued:number,expires=issued+86400000) {
+    const {choice,permissions,directories,selected}=this.access
+    const repositories=selected.map(({slot,binding,cli,share,create,update,upload})=>({slot,cli,share,create,update,upload,
+      digest:createHash('sha256').update(binding).digest('hex')}))
+    const roots={...directories}
+    if (!permissions.includes('webDownload')) delete roots.webOrigins
+    if (!permissions.includes('profileManage')) delete roots.profileTargets
+    return JSON.stringify({issued,expires,context:this.context,boundary:this.boundary,root:this.root,anchor:this.anchor,
+      resources:[...this.directories],choice,permissions,directories:roots,repositories})
+  }
+  static reopen(payload:string,peer:VerifiedClient,lease:SourceLease,now:number,repositories:()=>readonly RepositoryChoice[]) {
+    const data=JSON.parse(payload)
+    if (!isObject(data) || typeof data.issued!=='number' || typeof data.expires!=='number' || !Number.isSafeInteger(data.issued) ||
+        data.issued>now || data.expires!==data.issued+86400000 || now>=data.expires || data.context!==context(peer) ||
+        !['document','folder'].includes(String(data.boundary)) || !['read','inspect','propose','operate','save'].includes(String(data.choice)) ||
+        !Array.isArray(data.permissions) || data.permissions.some(p=>typeof p!=='string' || !Object.prototype.hasOwnProperty.call(permissions,p)) ||
+        !isObject(data.directories) || Object.entries(data.directories).some(([key,value])=>typeof value!=='string' ||
+          !Object.prototype.hasOwnProperty.call(directoryRoles,key) && key!=='webOrigins' && key!=='profileTargets') ||
+        !Array.isArray(data.repositories) || data.repositories.length>12) throw new Refusal('PERMISSION_DENIED')
+    const available=data.repositories.length ? repositories() : []
+    const selected=data.repositories.map(r=>{
+      const item=available.find(candidate=>candidate.slot===r.slot && (!r.cli || candidate.cli))
+      if (!item || typeof r.cli!=='boolean' || createHash('sha256').update(item.binding).digest('hex')!==r.digest ||
+          [r.share,r.create,r.update,r.upload].some(value=>value!==undefined && value!=='private' && value!=='public'))
+        throw new Refusal('PERMISSION_DENIED')
+      return {slot:item.slot,binding:item.binding,cli:r.cli,share:r.share,create:r.create,update:r.update,upload:r.upload}
+    })
+    const task=new TaskGrant(peer,lease,data.boundary as TaskBoundary,{choice:data.choice as DocumentChoice,
+      permissions:data.permissions,directories:data.directories,selected},data.expires)
+    if (task.serialize(data.issued)!==payload) throw new Refusal('DOC_NOT_AUTHORIZED')
+    return task
+  }
+  valid(now:number) { return this.live && now<this.expires && (!this.saved || this.saved.active()) }
   revoke() { this.live=false }
   describe() {
-    return {id:this.id,fingerprint:this.fingerprint,root:this.root,boundary:this.boundary,choice:this.access.choice,
+    return {id:this.id,persistent:!!this.saved,fingerprint:this.fingerprint,root:this.root,boundary:this.boundary,choice:this.access.choice,
       expires:this.expires,permissions:[...this.access.permissions]}
   }
   accepts(peer:VerifiedClient,lease:SourceLease,now:number) {

@@ -25,6 +25,7 @@ import type { DirectoryChoices } from './image-directories'
 import { ResourceTasks,type ResourceControl } from './tasks'
 import { identify } from './agents'
 import { OpenDocument,verifyOpen } from './open-document'
+import type { ClientTrust,TrustReceipt } from './client-trust'
 import { TaskGrant,type TaskBoundary } from './task-grant'
 import { verifyInstance,type InstanceHello } from './instance-proof'
 import { planDocumentTabs } from './document-tabs'
@@ -39,6 +40,7 @@ import type { SourceLease } from '../infrastructure/document-source-transaction'
 
 export type { Audit } from './session-records'
 export interface Transport {
+  trust?:ClientTrust
   send(id: string, body: object): void
   close(id: string): void
   ping?(reply: () => void): boolean
@@ -452,12 +454,68 @@ export class Sessions {
     }
     if (!remote) this.io.close(id)
   }
+  private savingTrust=new Set<string>()
+  trustNotice=''
+  savedGrants() {
+    try { return this.io.trust?.list() ?? [] }
+    catch { this.trustNotice='无法核实本机信任记录，请检查本机存储。';return [] }
+  }
+  get trustAvailable() {return !!this.io.trust}
+  async remember(taskId:string) {
+    const store=this.io.trust,task=[...this.taskGrants.values()].find(t=>t.id===taskId)
+    if (!store || !task || task.receipt || this.savingTrust.has(taskId)) return false
+    const owner=[...this.peers.values()].find(p=>p.taskGrant===task)
+    const current=()=>{
+      try {return !!owner && owner.expires>this.now() && [...this.peers.values()].includes(owner) &&
+        this.taskGrants.get(task.fingerprint)===task && this.checkTask(owner) && !task.receipt}
+      catch {return false}
+    }
+    if (!current()) return false
+    this.savingTrust.add(taskId)
+    this.trustNotice='正在保护并核对本机授权…'
+    this.io.update()
+    try {
+      const receipt=await store.save(task.fingerprint,task.serialize(this.now()),current)
+      if (!current()) {store.revoke(receipt);return false}
+      task.attach(store,receipt)
+      this.trustNotice='已在本机保留 24 小时，不含编辑权。'
+      return true
+    } catch { this.trustNotice='未保存新的授权，请检查已有记录和本机保护。';return false }
+    finally {this.savingTrust.delete(taskId);this.io.update()}
+  }
+  forget(receipt:TrustReceipt) {
+    const task=this.taskGrants.get(receipt.fingerprint)
+    let removed=false
+    try { removed=this.io.trust?.revoke(receipt)===true } catch { /* never claim revocation without readback */ }
+    if (task?.receipt?.revision===receipt.revision) this.endTask(task.id,false)
+    this.trustNotice=removed?'已撤销本机授权。':'未能核实撤销，请检查当前记录。'
+    this.io.update()
+    return removed
+  }
+  private restoreSaved(id:string,p:Peer) {
+    const store=this.io.trust,fp=p.fingerprint,pending=p.pending
+    if (!store || !fp || !pending || pending.inbox || this.taskGrants.has(fp) || this.taskGrants.size>=8) return false
+    if (!this.savedGrants().some(row=>row.fingerprint===fp)) return false
+    p.reserving=true
+    const live=()=>this.peers.get(id)===p && p.pending===pending && p.expires>this.now()
+    void store.read(fp).then(saved=>{
+      if (!saved || !live() || this.taskGrants.has(fp) || this.taskGrants.size>=8 || !sameDocument(pending.lease,this.source.read())) return
+      const task=TaskGrant.reopen(saved.payload,p,pending.lease,this.now(),()=>this.source.services?.repositories?.()?.choices() ?? [])
+      task.attach(store,saved.receipt)
+      const access=task.restore(p,pending.lease,this.now())
+      if (!access || !live()) return
+      this.complete(id,access.choice,'PERMISSION_DENIED',access.permissions,access.directories,access.selected,task)
+    }).catch(()=>{ if (live()) this.trustNotice='已存授权与本次请求不匹配或已失效，请核对后另行决定。' })
+      .finally(()=>{if (live()) {p.reserving=false;this.io.update()}})
+    return true
+  }
   private readonly taskGrants = new Map<string,TaskGrant>()
   trustedTasks() {
     return [...this.taskGrants.values()].filter(task=>task.valid(this.now())).map(task=>task.describe())
   }
-  endTask(taskId:string) {
+  endTask(taskId:string,forget=true) {
     for (const [fingerprint,task] of this.taskGrants) if (task.id===taskId) {
+      if (forget && task.receipt) {this.forget(task.receipt);return}
       task.revoke()
       this.taskGrants.delete(fingerprint)
       for (const [id,p] of this.peers) if (p.taskGrant===task) this.drop(id)
@@ -480,7 +538,8 @@ export class Sessions {
     return true
   }
   private checkTask(p:Peer) {
-    return !p.taskGrant || !!p.grant && p.taskFile?.(p.grant.current(),this.now())===true
+    try {return !p.taskGrant || !!p.grant && p.taskFile?.(p.grant.current(),this.now())===true}
+    catch {return false}
   }
   reset() {
     for (const task of this.taskGrants.values()) task.revoke()
@@ -488,7 +547,7 @@ export class Sessions {
     for (const id of this.peers.keys()) this.drop(id)
   }
   tick() {
-    for (const task of this.taskGrants.values()) if (!task.valid(this.now())) this.endTask(task.id)
+    for (const task of this.taskGrants.values()) if (!task.valid(this.now())) this.endTask(task.id,false)
     if (this.editing.phase === 'AGENT_OWNED') void this.monitorInput()
     // Read once per window, not once per session.
     let lease: SourceLease | undefined
@@ -530,6 +589,7 @@ export class Sessions {
       this.io.reserve(id, keys, ok => {
         peer.reserving = false
         if (this.peers.get(id) !== peer || peer.expires <= this.now()) return
+        if (!this.checkTask(peer)) return this.drop(id,'DOC_NOT_AUTHORIZED')
         try { peer.inbox?.tick() } catch { return this.drop(id, 'DOC_NOT_AUTHORIZED') }
         if (!ok) return this.source.feedback?.('其他窗口或连接正在编辑，暂不能执行此任务。',true)
         peer.held = true
@@ -544,7 +604,7 @@ export class Sessions {
   approve(id: string, revision: string, accept: boolean) {
     const peer = this.peers.get(id)
     if (!peer) return
-    const alive = () => this.peers.get(id) === peer && peer.expires > this.now()
+    const alive = () => this.peers.get(id) === peer && peer.expires > this.now() && this.checkTask(peer)
     if (!accept) return peer.operations?.decide(revision, false, alive)
     if (this.editing.busy || this.saving || peer.saveUnknown || !this.io.reserve || !peer.grant || !this.source.writer || peer.reserving) return
     const review = peer.operations?.review()
@@ -772,7 +832,7 @@ export class Sessions {
           if (!protection) throw new Refusal('CAPABILITY_UNAVAILABLE')
           p.recovery = new RecoveryReader(p.grant,protection,this.now)
         }
-        if (continuous) p.authority = new LocalGrant(this.subject(p),manage || managingProfiles || uploader || policy || libraryIndex || configWrite || editFlows || hostEffects || typeWrite || printWrite ? 'manage' : 'operate',task ? 'perTask' : 'preAuthorized',
+        if (continuous) p.authority = new LocalGrant(this.subject(p),manage || managingProfiles || uploader || policy || libraryIndex || configWrite || editFlows || hostEffects || typeWrite || printWrite ? 'manage' : 'operate',task && !task.receipt ? 'perTask' : 'preAuthorized',
           ['document.read','document.inspect','document.write',...(canSave ? ['document.save' as const] : []),
             ...(tabs ? ['tabs.close'] as const : []),
             ...(reveal ? ['file.reveal'] as const : []),
@@ -805,10 +865,10 @@ export class Sessions {
             ...(editFlows ? ['workflow.manage'] as const : []), ...(permissions.includes('workflowRun') ? ['workflow.run'] as const : []),
             ...(configWrite ? ['config.read','config.write'] as const : []),
             ...(permissions.includes('formatDelete') ? ['config.delete-format'] as const : []),
-            ...(view ? ['view.control'] as const : []), ...(manage ? ['module.inspect','module.enable','module.disable'] as const : [])],expires)
-        if (task && p.authority) p.authority.bindTask(task.id)
+            ...(view ? ['view.control'] as const : []), ...(manage ? ['module.inspect','module.enable','module.disable'] as const : [])],expires,()=>!task || task.valid(this.now()))
+        if (task && !task.receipt && p.authority) p.authority.bindTask(task.id)
         if (permissions.includes('sendPeer')) p.outbox = new Outbox(this.source,p.grant,this.now,
-          () => this.peers.get(id) === p && p.expires > this.now(), () => this.dispatchTargets(p))
+          () => this.peers.get(id) === p && p.expires > this.now() && this.checkTask(p), () => this.dispatchTargets(p))
         if (permissions.includes('dispatch')) p.inbox = new Inbox(p.grant, p.session, p.client.name, this.now,
           () => this.io.update(), receipt => {
             this.history.unshift(receipt)
@@ -861,14 +921,14 @@ export class Sessions {
           },
         }
         if (permissions.some(usesResources) && this.source.services) p.tasks = new ResourceTasks(this.source, p.grant, this.now,
-          () => this.io.update(), () => this.peers.get(id) === p && p.expires > this.now(),
+          () => this.io.update(), () => this.peers.get(id) === p && p.expires > this.now() && this.checkTask(p),
           record,copyMarkdown || managingProfiles || uploader || projects || packages || offline || imageCancel || inlineShare || placing || directImages || web || download || upload || publish || remoteCreate || update || policy || libraryIndex ? control : undefined,directory,repositories,webGrant,profileTasks)
         if (p.grant.propose) p.operations = new Operations(this.source, p.grant, this.now,
           record, () => this.io.update())
         if (permissions.includes('workflowRun') && p.configuration) p.workflows = new Workflows({
           grant: p.grant, config: p.configuration, operations: p.operations, source: this.source, now: this.now,
           check: epoch => {
-            if (this.peers.get(id) !== p || p.expires <= this.now() || p.inbox?.receipt ||
+            if (this.peers.get(id) !== p || p.expires <= this.now() || !this.checkTask(p) || p.inbox?.receipt ||
                 p.authority && !p.authority.permits(this.subject(p),'workflow.run',this.now())) throw new Refusal('PERMISSION_DENIED')
             if (epoch) this.editing.check(this.target(p))
             if (epoch && this.editing.status(p.session).ownerEpoch !== epoch) throw new Refusal('EDIT_OWNERSHIP_REQUIRED')
@@ -1313,7 +1373,7 @@ export class Sessions {
           ('inbox' in value && typeof value.inbox !== 'boolean')) return reject('AUTH_REQUIRED')
       p.challenge = undefined
       try { p.pending = { requestId, lease: this.source.read(), inbox: value.inbox === true } } catch { return reject('DOCUMENT_UNBOUND') }
-      if (!this.restoreTask(id,p)) this.io.update()
+      if (!this.restoreTask(id,p) && !this.restoreSaved(id,p)) this.io.update()
       return
     }
     if (kind !== 'call' || !exact(value, ['kind','requestId','protocol','seq','tool','args','token']) || !valid(value.tool, value.args)) return reject('INVALID_REQUEST')

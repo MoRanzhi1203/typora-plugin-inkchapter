@@ -2,6 +2,7 @@ import { generateKeyPairSync,sign } from 'crypto'
 import { opaque,type SourcePort } from './document'
 import { instanceDigest,type InstanceHello } from './instance-proof'
 import { Sessions } from './session'
+import type { ClientTrust } from './client-trust'
 import { protocol } from './protocol'
 
 export function signer() {
@@ -14,13 +15,13 @@ export function signer() {
   }
 }
 
-export function signedSession(file:string) {
-  const host=opaque(),instance=opaque(),sign=signer(),sent=new Map<string,any>()
+export function signedSession(file:string,trust?:ClientTrust,signKey=signer()) {
+  const host=opaque(),instance=opaque(),sign=signKey,sent=new Map<string,any>()
   let now=100
   const live={key:file,renderer:host,editor:{},generation:1,revision:1,markdown:'# Sample'}
   const source:SourcePort={read:()=>({...live}),checked:()=>null,checking:()=>false,inputClear:async()=>true,
     lockEditor:()=>({current:()=>true,release:()=>{}}),writer:{identity:()=>['file','physical'],baseline:()=>'',clean:()=>true,commit(){throw Error('unexpected write')}}}
-  const sessions=new Sessions(source,{send:(id,m)=>sent.set(id,m),close(){},update(){},reserve:(_,__,cb)=>cb(true),release(){}},host,()=>now)
+  const sessions=new Sessions(source,{trust,send:(id,m)=>sent.set(id,m),close(){},update(){},reserve:(_,__,cb)=>cb(true),release(){}},host,()=>now)
   function pair(options:{key?:ReturnType<typeof signer>;label?:string;legacy?:boolean;inbox?:boolean}={}) {
     const id=opaque(),label=options.label??'client',version='1.0',profile='codex'
     let seq=0

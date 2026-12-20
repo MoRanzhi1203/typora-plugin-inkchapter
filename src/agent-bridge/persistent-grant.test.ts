@@ -1,0 +1,92 @@
+import { describe,it,expect,vi } from 'vitest'
+import * as fs from 'fs'
+import * as path from 'path'
+import {tmpdir} from 'os'
+import { ClientTrust } from './client-trust'
+import { signedSession,signer } from './instance-fixture'
+import { TaskGrant } from './task-grant'
+import type { DpapiRunner } from '../infrastructure/windows-user-protection'
+
+const fake:DpapiRunner={protect:async s=>Buffer.from(s).toString('base64'),unprotect:async s=>Buffer.from(s,'base64').toString()}
+async function fixture(run:(base:string,file:string)=>Promise<void>) {
+  const temp=fs.realpathSync(tmpdir()),base=fs.mkdtempSync(path.join(temp,'ink-saved-')),file=path.join(base,'a.md')
+  try {fs.writeFileSync(file,'# Sample');await run(base,file)} finally {
+    if (path.dirname(base)!==temp || fs.realpathSync(base)!==base) throw Error('unexpected fixture')
+    fs.rmSync(base,{recursive:true})
+  }
+}
+async function exercise(event:string,protection?:DpapiRunner) {
+  await fixture(async(base,file)=>{
+    const key=signer(),store=new ClientTrust(base,protection),a=signedSession(file,store,key),p=a.pair()
+    expect(p.reply()).toBeUndefined()
+    a.sessions.decide(p.id,'operate',[],{},[],event==='folder'?'folder':'document')
+    const token=p.reply().token,doc=p.call('get_active_document',token).data
+    expect(store.list()).toHaveLength(0)
+    const task=a.sessions.trustedTasks()[0]
+    const save=a.sessions.remember(task.id)
+    if(event==='disconnect')a.sessions.drop(p.id)
+    if(event==='during-save')a.sessions.endTask(task.id)
+    if(['disconnect','during-save'].includes(event)) {
+      expect(await save).toBe(false)
+      expect(store.list()).toHaveLength(0)
+      return
+    }
+    expect(await save).toBe(true)
+    const receipt=store.list()[0]
+    expect(await a.sessions.remember(task.id)).toBe(false)
+    if(event==='local-revoke')a.sessions.revoke(p.id)
+    a.sessions.reset()
+    const other=path.join(base,'b.md')
+    fs.writeFileSync(other,'# Sample')
+    if(event==='swapped'){fs.renameSync(file,path.join(base,'old.md'));fs.writeFileSync(file,'# Sample')}
+    if(event==='corrupt')fs.writeFileSync(path.join(base,'ClientTrust',receipt.fingerprint+'.grant'),'xxxx')
+    const b=signedSession(['folder','other'].includes(event)?other:file,new ClientTrust(base,protection),event==='different'?signer():key)
+    b.advance(event==='expiry'?86400001:900001)
+    const client=b.pair({label:event==='label'?'other':undefined,inbox:event==='inbox',legacy:event==='legacy'})
+    if(event==='during-read')a.sessions.forget(receipt)
+    if(event==='switch')b.live.generation++
+    if(event==='stop') b.sessions.reset()
+    if(event==='stop') {
+      await new Promise(resolve=>setTimeout(resolve,5))
+      expect(b.sessions.list()).toEqual([])
+      expect(client.reply()).toBeUndefined()
+      return
+    }
+    await vi.waitFor(()=>expect(b.sessions.list().some(peer=>peer.pending || peer.connected)).toBe(true),{timeout:15000,interval:10})
+    if(!['folder','restore','cross-revoke','after-load','grant-expiry'].includes(event)) {
+      expect(client.reply()).toBeUndefined()
+      expect(b.sessions.list()[0]?.pending).toBe(true)
+      return
+    }
+    const fresh=client.reply().token
+    expect(fresh).not.toBe(token)
+    expect(client.call('get_active_document',fresh).data.id).not.toBe(doc.id)
+    expect(client.call('get_edit_state',fresh).data).toMatchObject({state:'USER_OWNED',mine:false,policy:'preAuthorized'})
+    expect(b.sessions.list()[0].canSave).toBe(false)
+    if(event==='grant-expiry') {b.advance(86400000);b.sessions.tick()}
+    else if(event==='cross-revoke') {
+      expect(a.sessions.forget(receipt)).toBe(true)
+      expect(client.call('get_active_document',fresh).error.code).toBe('DOC_NOT_AUTHORIZED')
+    } else if(event==='after-load') {
+      expect(a.sessions.forget(receipt)).toBe(true)
+      b.sessions.tick()
+    } else b.sessions.endTask(b.sessions.trustedTasks()[0].id)
+    expect(b.sessions.list()).toHaveLength(0)
+    if(event!=='grant-expiry')expect(store.list()).toEqual([])
+  })
+}
+describe('remembered local decisions',()=>{
+  it.runIf(process.platform==='win32')('reopens a real DPAPI decision with new session and document tokens',()=>exercise('restore'),30000)
+  it.each(['restore','folder','other','swapped','corrupt','label','different','inbox','legacy','disconnect','during-save','during-read',
+    'switch','stop','expiry','local-revoke','cross-revoke','after-load','grant-expiry'])('limits reauthentication: %s',event=>exercise(event,fake))
+  it('binds repository state by digest without storing configuration material',()=>fixture(async(base,file)=>{
+    const peer={fingerprint:'a'.repeat(64),client:{label:'test',version:'1'}}
+    const lease=signedSession(file).live,repo={slot:0,cli:false,binding:'synthetic profile value',create:'private' as const}
+    const task=new TaskGrant(peer,lease,'document',{choice:'operate',permissions:['repositoryCheck'],directories:{},selected:[repo]},900000)
+    const payload=task.serialize(100)
+    expect(payload).not.toContain(repo.binding)
+    expect(TaskGrant.reopen(payload,peer,lease,110,()=>[repo]).restore(peer,lease,110)?.selected[0].binding).toBe(repo.binding)
+    expect(()=>TaskGrant.reopen(payload,peer,lease,110,()=>[{...repo,binding:'changed'}])).toThrow()
+    expect(()=>TaskGrant.reopen(payload,peer,lease,99,()=>[repo])).toThrow()
+  }))
+})
