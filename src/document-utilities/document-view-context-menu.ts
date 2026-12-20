@@ -26,6 +26,8 @@
  * The module never imports `typora`; every platform touch point is injected by
  * main.ts (see {@link DocViewPlatform}) so the whole module is unit-testable.
  */
+import { findTreeNodeByExactPath,normalizedCompare } from '../infrastructure/file-tree-node'
+export { findTreeNodeByExactPath } from '../infrastructure/file-tree-node'
 import { resolveDocumentViewContext, type DocumentViewContext } from './document-view-context'
 
 export const LABEL_CLOSE_ALL = '关闭全部标签'
@@ -109,10 +111,6 @@ let enhancerInstanceCount = 0
 
 // ── small helpers ───────────────────────────────────────────────────────────
 
-function normalizedCompare(p: string): string {
-  return p.replace(/\\+$/, '').toLowerCase()
-}
-
 function isElement(node: EventTarget | null): node is Element {
   return node instanceof Element
 }
@@ -142,19 +140,6 @@ export function findTabContextMenu(root: ParentNode = document): HTMLUListElemen
 }
 
 // ── file-tree reveal helpers (pure DOM) ────────────────────────────────────
-
-function treeNodes(root: ParentNode): HTMLElement[] {
-  return Array.from(root.querySelectorAll<HTMLElement>('#file-library-tree .file-library-node'))
-}
-
-export function findTreeNodeByExactPath(root: ParentNode, absolutePath: string): HTMLElement | null {
-  const wanted = normalizedCompare(absolutePath)
-  for (const node of treeNodes(root)) {
-    const p = node.getAttribute('data-path')
-    if (p && normalizedCompare(p) === wanted) return node
-  }
-  return null
-}
 
 /**
  * Ancestor directories from `fileTreeRoot` down to the file's parent directory

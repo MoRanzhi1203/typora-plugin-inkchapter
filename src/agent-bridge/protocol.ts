@@ -1,6 +1,6 @@
 /** Shared, closed schemas. No host, SDK or platform imports. */
 export const protocol = '1.4'
-export const connectorVersion = '1.79.0'
+export const connectorVersion = '1.80.0'
 export const frameLimit = 65536
 export const idPattern = /^[a-f0-9]{32}$/
 export type Patch = { start: number; end: number; before: string; after: string }
@@ -14,6 +14,7 @@ export const permissions = {
   recoveryRead: '查看当前稿件此路径下的历史恢复版本、同步基线和磁盘内容（含已删除的旧正文）',
   indentRead: '查看本稿可调整的正文段落及其缩进状态',
   indentWrite: '更改本稿指定段落的缩进记录（含查看，须选连续修改并交接）',
+  fileReveal: '定位当前稿件（文件树或 Windows 资源管理器，可能切换焦点，须选连续修改）',
   documentOpen: '打开同目录 Markdown（须原稿已保存，或另选另存权限后仅切到刚验证的同文副本；切换后断开）',
   documentCreate: '在本稿目录新建空白 Markdown（连续修改，禁止覆盖，不切稿）',
   documentSaveAs: '同目录另存当前正文（禁止覆盖；另选打开权限时可切换至已核验副本）',
@@ -362,6 +363,7 @@ export const definitions = {
   inkchapter_redo_document: schema({ ...ref, ownerEpoch: id, commandId: id }),
   inkchapter_save_document: schema({ ...ref, clientId: id, ownerEpoch: id }),
   inkchapter_get_save_status: schema({ clientId: id }),
+  inkchapter_reveal_file: schema({ ...ref,generation:offset,ownerEpoch:id,target:{ type:'string',enum:['tree','explorer'] } }),
   inkchapter_plan_open_document: schema({ ...ref,name:{ type:'string',maxLength:160 },target:{ type:'string',enum:['document-directory'] },
     unsaved:{ type:'string',enum:['reject','verified-copy'] },copyPlanId:id },[...required,'name','target','unsaved']),
   inkchapter_open_document: schema({ ...ref,planId:id,ownerEpoch:id }),
@@ -449,7 +451,7 @@ export function controlsView(tool: unknown, args: unknown) {
   return tool === 'inkchapter_invoke_action' && isObject(args) && viewIds.some(id => id === args.capabilityId)
 }
 export function usesResources(permission: Permission) {
-  return permission !== 'documentOpen' && permission !== 'documentCreate' && permission !== 'documentSaveAs' && permission !== 'indentRead' && permission !== 'indentWrite' && permission !== 'sendPeer' && permission !== 'receivePeer' && permission !== 'lockRead' && permission !== 'lockControl' && !permission.startsWith('print') && !permission.startsWith('typography') && permission !== 'filePath' && permission !== 'fileTransferStatus' && permission !== 'hostRead' && permission !== 'hostWrite' && permission !== 'hostCheck' && permission !== 'runtimeRead' && permission !== 'runtimeClear' && permission !== 'recoveryResolve' && permission !== 'recoveryExport' && permission !== 'recoveryDelete' && permission !== 'recoveryRead' && permission !== 'recordsRead' && permission !== 'recordsClear' && permission !== 'documentHistory' && permission !== 'replaceDocument' && permission !== 'headingOwnership' && permission !== 'captionNames' && permission !== 'workflowExport' && permission !== 'workflowImages' && permission !== 'dispatch' && permission !== 'moduleInspect' && permission !== 'moduleManage' && permission !== 'viewControl' &&
+  return permission !== 'fileReveal' && permission !== 'documentOpen' && permission !== 'documentCreate' && permission !== 'documentSaveAs' && permission !== 'indentRead' && permission !== 'indentWrite' && permission !== 'sendPeer' && permission !== 'receivePeer' && permission !== 'lockRead' && permission !== 'lockControl' && !permission.startsWith('print') && !permission.startsWith('typography') && permission !== 'filePath' && permission !== 'fileTransferStatus' && permission !== 'hostRead' && permission !== 'hostWrite' && permission !== 'hostCheck' && permission !== 'runtimeRead' && permission !== 'runtimeClear' && permission !== 'recoveryResolve' && permission !== 'recoveryExport' && permission !== 'recoveryDelete' && permission !== 'recoveryRead' && permission !== 'recordsRead' && permission !== 'recordsClear' && permission !== 'documentHistory' && permission !== 'replaceDocument' && permission !== 'headingOwnership' && permission !== 'captionNames' && permission !== 'workflowExport' && permission !== 'workflowImages' && permission !== 'dispatch' && permission !== 'moduleInspect' && permission !== 'moduleManage' && permission !== 'viewControl' &&
     permission !== 'formatDelete' && permission !== 'configRead' && permission !== 'configWrite' && permission !== 'workflowRun' && permission !== 'workflowManage'
 }
 export type Tool = keyof typeof definitions
@@ -560,6 +562,7 @@ export const routes = {
   inkchapter_redo_document: 'document.redo',
   inkchapter_save_document: 'document.save',
   inkchapter_get_save_status: 'document.save-status',
+  inkchapter_reveal_file:'file.reveal',
   inkchapter_plan_open_document:'document.open-plan',
   inkchapter_open_document:'document.open',
   inkchapter_plan_document_file:'document.file-plan',

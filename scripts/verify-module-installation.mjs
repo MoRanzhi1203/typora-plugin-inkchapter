@@ -71,6 +71,7 @@ const navigationManifest = (await inspectPackage(navigationLink.folder,navigatio
 assert.ok(navigationManifest.find(m=>m.id==='agent-bridge').optional.includes('navigation'))
 assert.ok(navigationManifest.find(m=>m.id==='navigation').provides.includes('navigation.files'))
 assert.ok(!agent.inputs.includes('src/file-transfer/file-copy-service.ts'))
+assert.ok(!agent.inputs.includes('src/infrastructure/current-file-reveal.ts'))
 assert.deepEqual(agent.ids, ['source-safety', 'agent-bridge'])
 assert.ok(!agent.inputs.some(f => /check-entry|repair-entry|document-diagnostics-authority|modelcontextprotocol|inkchapter-mcp/.test(f)))
 assert.ok(!agent.inputs.some(f => /agent-fix-plan|document-diagnostic-fix-v2/.test(f)))

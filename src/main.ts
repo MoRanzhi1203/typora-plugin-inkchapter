@@ -3990,7 +3990,7 @@ export default class extends Plugin<InkChapterSettings> {
     // 外部拖入：捕获阶段改「移动」为真实复制；拖出：只观察，保留 Typora 原生 IPC 拖拽。
     try {
       this.fileCopyService = new FileCopyService()
-      this.navigationFiles = navigationFiles(this.app.workspace,this.fileCopyService)
+      this.navigationFiles = navigationFiles(this.app.workspace,this.fileCopyService,editor)
       this.nativeDragBridge = new NativeDragBridge({
         getElectron: () => {
           const globalScope = globalThis as { reqnode?: unknown }

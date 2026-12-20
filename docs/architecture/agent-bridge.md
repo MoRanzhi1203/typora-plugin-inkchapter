@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.79.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.80.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -243,6 +243,8 @@ apply_modules 在交接期间复查输入法、独占权、源与磁盘一致性
 [切稿核验](../../src/agent-bridge/open-document.ts)调用当前渲染器原生入口后，旧连接只保留本次请求的返回通道。检查同一渲染器中代次前进、编辑器与活动稿绑定、目标正文及两份磁盘文件。核实后返回 OPEN_VERIFIED；超时或歧义为 OUTCOME_UNKNOWN。无论结果，原连接关闭，不继承授权。未保存稿件仅在 Windows 宿主支持直接加载、同次交接具有 documentSaveAs 和 documentOpen 时，可先另存再切换。使用 unsaved=verified-copy，另传 copyPlanId（FILE_VERIFIED 的另存 planId）。只接受 60 秒内同版本、同基线、同文件身份且与缓冲区同文的最近一次成功另存；不可使用新建回执。新文件预案、交接收回和断线均使凭证失效。核验后由原生加载入口重绑，不触发原稿的自动保存；仍要求代次前进、两盘及正文回读。普通 reject 不得提供 copyPlanId。
 
 ## 文件树复制等效操作
+
+file.reveal 独立授权 fileReveal，仅当前稿件，要求宿主输入状态清晰及有效交接。同步校验会话、版本、模块世代、本地物理文件与编辑事务后调用原生定位；异步阶段只回读，不重新夺取焦点。文件树以唯一活动节点、完整路径和实际可见命中为准。Windows 通过固定只读脚本检查 Explorer 单选项，路径用环境变量传递，不接受脚本参数，不传出目录内容。超过时限、文件替换或服务失效返回 OUTCOME_UNKNOWN。
 
 markdownCopy 绑定 markdownSource 和 markdownTarget 的本机物理目录。inkchapter_plan_markdown_copy 传 name（不含目录的 Markdown 文件名）、conflict=reject。先核对预案的字节数及 details.sourceSha256；60 秒内交接后调用 inkchapter_execute_markdown_copy，传 ownerEpoch、planId 和预案 sha256 对应的 candidateHash。两次请求都传 docId、version 和新的 clientId。导航模块提供与文件树拖入相同的 FileCopyService。使用排他复制，拒绝链接、目标冲突、未确认的打开状态、未保存的当前稿及恢复记录。回读原文件身份和两端摘要后才报告 FILE_COPY_VERIFIED。
 

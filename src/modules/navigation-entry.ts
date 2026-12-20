@@ -1,5 +1,5 @@
 import { SettingTab } from '@typora-community-plugin/core'
-import { File } from 'typora'
+import { editor, File } from 'typora'
 import { NativeDragBridge } from '../file-transfer/native-drag-bridge'
 import { treeRoot } from './file-actions'
 import { documentKeyReader } from './document-context'
@@ -25,7 +25,7 @@ export const activate: PackageFeature = (host, scope) => {
   const { app, settings, home } = host
   const { session } = requireSource(scope)
   const drag = new NativeDragBridge()
-  scope.provide('navigation.files',navigationFiles(app.workspace))
+  scope.provide('navigation.files',navigationFiles(app.workspace,undefined,editor))
   for (const action of navigationActions(() => !document.body.classList.contains('typora-sourceview-on'),{
     active:() => app.workspace.activeFile ?? null,root:() => treeRoot(() => File.getMountFolder(),app.vault?.path),
     bridge:() => drag,adapter:() => undefined,

@@ -2,7 +2,7 @@ import { opaque, Refusal } from './document'
 
 export type Policy = 'perOperation' | 'perTask' | 'preAuthorized'
 const read = ['document.read','document.inspect','resource.read','config.read','module.inspect'] as const
-const operate = [...read,'document.lock','paragraph.write','document.write','document.history','recovery.export','recovery.delete','recovery.resolve','document.save','document.open','document.create','document.save-as','document.delete','view.control',
+const operate = [...read,'document.lock','paragraph.write','document.write','document.history','recovery.export','recovery.delete','recovery.resolve','document.save','file.reveal','document.open','document.create','document.save-as','document.delete','view.control',
   'resource.transfer','resource.cancel','resource.download','resource.upload','resource.create','resource.overwrite','resource.delete','resource.share','export.create','export.overwrite','workflow.run'] as const
 const manage = [...operate,'image.document','image.folder','image.global','image.locations','image.initialize','image.adopt','image.automation','gallery.index','print.write','print.manage','typography.write','typography.manage','host.write','host.check','host.uploader','remote.profiles','config.write','config.delete-format','module.install','module.enable','module.disable','module.uninstall','module.update',
   'module.rollback','workflow.manage'] as const

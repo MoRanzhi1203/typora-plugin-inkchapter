@@ -25,7 +25,8 @@ import type { DirectoryChoices } from './image-directories'
 import { ResourceTasks,type ResourceControl } from './tasks'
 import { identify } from './agents'
 import { OpenDocument,verifyOpen } from './open-document'
-import { DocumentFiles } from './document-files'
+import { DocumentFiles,documentFolder } from './document-files'
+import { identity } from './local-target'
 import { Outbox } from './outbox'
 import { Inbox, prepare } from './assignments'
 import type { Draft, Purpose, Receipt } from './assignments'
@@ -534,6 +535,9 @@ export class Sessions {
         const canSave = choice === 'save', continuous = canSave || choice === 'operate', propose = continuous || choice === 'propose'
         if (continuous && (!this.source.lockEditor || !this.source.inputClear)) throw new Refusal('CAPABILITY_UNAVAILABLE')
         if (permissions.includes('receivePeer') && !permissions.includes('dispatch')) throw new Refusal('PERMISSION_DENIED')
+        const reveal = permissions.includes('fileReveal')
+        if (reveal && !continuous) throw new Refusal('PERMISSION_DENIED')
+        if (reveal && !this.source.services?.navigationFiles?.()?.reveal) throw new Refusal('CAPABILITY_UNAVAILABLE')
         if (permissions.includes('documentOpen')) {
           if (!continuous) throw new Refusal('PERMISSION_DENIED')
           if (!this.source.writer?.opener?.() || !this.source.writer.clean) throw new Refusal('CAPABILITY_UNAVAILABLE')
@@ -705,6 +709,7 @@ export class Sessions {
         }
         if (continuous) p.authority = new LocalGrant(this.subject(p),manage || managingProfiles || uploader || policy || libraryIndex || configWrite || editFlows || hostEffects || typeWrite || printWrite ? 'manage' : 'operate','preAuthorized',
           ['document.read','document.inspect','document.write',...(canSave ? ['document.save' as const] : []),
+            ...(reveal ? ['file.reveal'] as const : []),
             ...(p.open ? ['document.open'] as const : []),
             ...(create ? ['document.create'] as const : []), ...(saveAs ? ['document.save-as'] as const : []),
             ...(permissions.includes('lockControl') ? ['document.lock'] as const : []),
@@ -838,6 +843,48 @@ export class Sessions {
     })
   }
   private opening?: Peer
+  private revealFile(id:string,p:Peer,tool:Tool,requestId:string,args:Args,start:number) {
+    const { grant,authority } = p, api = this.source.services?.navigationFiles?.()
+    const allowed = () => this.peers.get(id)===p && p.authority===authority && p.expires>this.now() && !p.inbox?.receipt &&
+      authority?.permits(this.subject(p),'file.reveal',this.now())===true
+    if (!grant || !allowed()) throw new Refusal('PERMISSION_DENIED')
+    if (!api?.reveal) throw new Refusal('CAPABILITY_UNAVAILABLE')
+    if (this.saving || [...this.peers.values()].some(row=>row.hostBusy || row.reserving || row.tasks?.busy || row.operations?.reviewing ||
+        row.workflows?.busy || row.saveUnknown || row.inbox?.receipt)) throw new Refusal('TASK_BUSY')
+    const lease = grant.snapshot(args), target = this.target(p)
+    if (target.generation!==args.generation) throw new Refusal('STALE_PLAN')
+    const { original } = documentFolder(lease), key = identity(original)
+    this.editing.transact(args.ownerEpoch!,target,current=>{
+      this.source.writer!.baseline(lease)
+      if (!current() || !allowed()) throw new Refusal('EDIT_OWNERSHIP_REQUIRED')
+    },()=>({ target:this.target(p),expected:lease.markdown }))
+    const unchanged = () => allowed() && api===this.source.services?.navigationFiles?.() && this.target(p).generation===args.generation &&
+      grant.snapshot(args).markdown===lease.markdown && identity(original)===key
+    if (!unchanged() || this.editing.status(p.session).ownerEpoch!==args.ownerEpoch) throw new Refusal('STALE_PLAN')
+    p.hostBusy = true
+    let done = false
+    const finish = (selected:boolean) => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      p.hostBusy = false
+      if (this.peers.get(id)!==p) return
+      let verified = false
+      try { verified = selected && unchanged() } catch { /* result cannot be verified */ }
+      const status = verified ? 'SELECTION_VERIFIED' : 'OUTCOME_UNKNOWN'
+      this.record(p,tool,verified ? 'OK' : 'OUTCOME_UNKNOWN',start)
+      this.io.send(id,{ok:true,requestId,data:{status,target:args.target}})
+    }
+    const timer = setTimeout(()=>finish(false),5200)
+    let result:Promise<boolean>|undefined
+    try { result = api.reveal(original,args.target as 'tree'|'explorer') } catch { return finish(false) }
+    if (!result) {
+      clearTimeout(timer)
+      p.hostBusy = false
+      throw new Refusal('CAPABILITY_UNAVAILABLE')
+    }
+    void result.then(finish,()=>finish(false))
+  }
   private openDocument(id:string,p:Peer,tool:Tool,requestId:string,args:Args,start:number) {
     const { grant,authority,open } = p, writer = this.source.writer
     const allowed = () => this.peers.get(id) === p && p.expires > this.now() && p.authority === authority &&
@@ -1166,6 +1213,7 @@ export class Sessions {
       if (tool.includes('_workflow') && (!p.workflows || p.inbox?.receipt)) throw new Refusal('PERMISSION_DENIED')
       if (tool === 'inkchapter_invoke_action' && value.args.capabilityId === 'image.validate')
         return this.checkImage(id,p,requestId,value.args,start)
+      if (tool==='inkchapter_reveal_file') return this.revealFile(id,p,tool,requestId,value.args,start)
       if (tool.endsWith('_open_document')) return this.openDocument(id,p,tool,requestId,value.args,start)
       if (tool.endsWith('_paragraph_indent') || tool.includes('_typography') || tool.endsWith('_export_layout')) return this.layoutSettings(id,p,tool,requestId,value.args,start)
       if (tool.endsWith('_host_settings')) return this.hostSettings(id,p,tool,requestId,value.args,start)
