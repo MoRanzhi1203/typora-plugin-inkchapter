@@ -141,7 +141,7 @@ class AgentPage extends SettingTab {
       (peer.permissions?.includes('typographyManage') ? ' · 可管理全局排版和模板' : peer.permissions?.includes('typographyWrite') ? ' · 可改本稿排版' : '') +
       (peer.permissions?.includes('hostWrite') ? ' · 可改所有库的 Typora 更新提醒' : '') +
       (peer.permissions?.includes('hostCheck') ? ' · 可联网检查 Typora 更新' : '') +
-      (peer.permissions?.includes('moduleManage') ? ' · 可启停本库模块' : '') +
+      (peer.permissions?.includes('moduleManage') ? ' · 可启停和重载本库模块' : '') +
       (peer.permissions?.includes('recoveryResolve') ? ' · 可恢复或合并历史版本' : '') +
       (peer.permissions?.includes('documentHistory') ? ' · 可撤销重做本次交接的修改' : '') +
       (peer.propose && peer.permissions?.includes('replaceDocument') ? ' · 可提案替换全文' : '') +

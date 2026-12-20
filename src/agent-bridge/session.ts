@@ -263,8 +263,9 @@ export class Sessions {
     try {
       if (!apply) {
         if (args.generation !== actions.generation) throw new Refusal('STALE_PLAN')
-        const plan = manager.plan(args.moduleId!,args.intent === 'enable')
+        const plan = manager.plan(args.moduleId!,args.intent === 'reload' ? 'reload' : args.intent === 'enable')
         allowed(plan.enable,plan.steps)
+        if (plan.reload) allowed(true,plan.steps)
         if (plan.reason === 'BUSY') throw new Refusal('TASK_BUSY')
         if (plan.reason !== 'NONE') throw new Refusal('CAPABILITY_UNAVAILABLE')
         const planId = opaque(), expiresAt = Math.min(peer.expires,this.now() + 60000)
@@ -282,6 +283,7 @@ export class Sessions {
         peer.modulePlan = undefined
         const check = (steps: readonly string[]) => {
           allowed(held.plan.enable,steps)
+          if (held.plan.reload) allowed(true,steps)
           if (!current() || held.expires <= this.now()) throw new Refusal('EDIT_OWNERSHIP_REQUIRED')
           const live = grant.current()
           if (live.revision !== lease.revision || live.markdown !== lease.markdown) throw new Refusal('STALE_SOURCE')
@@ -299,7 +301,7 @@ export class Sessions {
         }
         return applied
       },value => ({ target: this.target(peer), expected: lease.markdown, moduleGeneration: value.generation }))
-      return { ...result, planId: held.id, status: result.changed.length ? 'SETTINGS_VERIFIED' : 'UNCHANGED' }
+      return { ...result, planId: held.id, status: held.plan.reload ? 'RUNTIME_VERIFIED' : result.changed.length ? 'SETTINGS_VERIFIED' : 'UNCHANGED' }
     } catch (error) {
       if (error instanceof Refusal) throw error
       if (error instanceof CapabilityError) throw new Refusal(error.code)

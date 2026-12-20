@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.82.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.83.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -70,8 +70,8 @@ IPC 是逐行 UTF-8 JSON，Broker 在宿主侧添加独立的连接标识。请�
 |run_workflow|引用、planId、clientId、写流程另带 ownerEpoch|workflowRun 和各步骤的独立授权；异步执行|
 |get_workflow_status|clientId、可选 offset|本会话运行状态、最新文稿版本和步骤结果|
 |cancel_workflow|clientId|取消后续步骤，终态保留已完成的回执|
-|plan_modules|引用、generation、moduleId、intent|组合包本库业务模块启停计划，intent 取 enable / disable；返回 planId、steps、expiresAt 和 generation|
-|apply_modules|引用、ownerEpoch、planId|启停差量并保存本库开关；SETTINGS_VERIFIED 或 UNCHANGED。切换后重新取编辑权状态与动作目录|
+|plan_modules|引用、generation、moduleId、intent|组合包本库业务模块启停计划，intent 取 enable / disable / reload；返回 planId、steps、expiresAt 和 generation|
+|apply_modules|引用、ownerEpoch、planId|启停差量并保存本库开关；SETTINGS_VERIFIED、RUNTIME_VERIFIED（重载）或 UNCHANGED。切换后重新取编辑权状态与动作目录|
 |execute_operation|引用、ownerEpoch、proposalId、candidateHash|本地连续授权和已交接时执行一个 PREVIEW_READY 候选，返回原回执及新版本|
 |save_document|引用、ownerEpoch、clientId|另需保存本稿授权。返回 SAVE_PENDING，按 clientId 查结果|
 |get_save_status|clientId|只读当前连接保存回执；只有 DISK_VERIFIED 表示磁盘已核实|
@@ -246,6 +246,8 @@ get_workflow_status 的 artifacts 每页至多 32 个文件，按 nextOffset 续
 ## 组合包管理授权
 
 在连续模式下显式勾选 moduleManage 才授予本次连接 module.inspect、module.enable、module.disable。适用于当前组合已安装的业务模块及其必要连带项。plan_modules 只保留一份服务端计划，最长 60 秒；绑定本会话授权、窗口、本稿版本和装配代次。客户端不能提交步骤或脚本。完整包、联通自身和文档保护核心的切换不经过此接口。
+
+reload 需要同时具备启用和停用权限，计划中的 reload 为 true，steps 为停止顺序、start 为启动顺序。只重建当前已激活的业务模块和必需使用方的作用域，使用原装配工厂，不重写配置。清理失败时停止重建并返回 RECOVERY_REQUIRED；单次启动失败会尝试恢复原有活动集合，失败请求不算已重载。
 
 apply_modules 在交接期间复查输入法、独占权、源与磁盘一致性、任务、依赖顺序和配置原值。失败停止，不盲目重放。开关有变化时使旧计划失效，仅在同一授权、文件、编辑器、修订和正文均未变化且锁仍有效的情况下延续交接，并换发 ownerEpoch。操作后重新查询 get_edit_state 和 list_actions。磁盘回执只指模块配置，不代表保存了文稿；发生 RECOVERY_REQUIRED 时按[恢复说明](module-map.md)核实。
 

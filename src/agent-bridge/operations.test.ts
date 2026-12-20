@@ -1161,6 +1161,25 @@ describe('managed module switches', () => {
     expect(valid('inkchapter_apply_modules',{ ...c.ref, planId: opaque(), ownerEpoch: opaque(), steps: ['render'] })).toBe(false)
     expect(commits).toHaveLength(0)
   })
+  it('reloads only active dependents under both switch permissions without changing settings', async () => {
+    const { c, actions, runtime, commits, plan, apply, epoch } = managed()
+    expect(plan('agent-bridge','reload').error.code).toBe('PERMISSION_DENIED')
+    const reload = plan('render','reload').data
+    expect(reload).toMatchObject({ reload:true, steps:['print','render'], start:['render','print'] })
+    expect(apply(reload.planId,opaque()).error.code).toBe('EDIT_OWNERSHIP_REQUIRED')
+    expect(await c.sessions.handoff(c.id)).toBe(true)
+    const previous = epoch(), generation = actions.generation
+    expect(apply(reload.planId,previous).data).toMatchObject({ status:'RUNTIME_VERIFIED', changed:['print','render'] })
+    expect(epoch()).not.toBe(previous)
+    expect(actions.generation).toBeGreaterThan(generation)
+    expect(apply(reload.planId,epoch()).error.code).toBe('STALE_PLAN')
+    expect(commits).toHaveLength(0)
+    expect(runtime.state('print')).toBe('active')
+    expect(apply(plan('print').data.planId,epoch()).ok).toBe(true)
+    expect(plan('print','reload').error.code).toBe('CAPABILITY_UNAVAILABLE')
+    expect(plan('render','reload').data.steps).toEqual(['render'])
+    expect(c.write).not.toHaveBeenCalled()
+  })
   it('rotates the epoch after each verified switch under one handoff; rejects replay, IME, self-stop and reclaim', async () => {
     const { c, plan, apply, epoch, commits } = managed()
     expect(c.call('get_capabilities').data.available).toContain('inkchapter_apply_modules')

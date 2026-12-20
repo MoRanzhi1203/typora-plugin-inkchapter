@@ -58,3 +58,48 @@ it('does not equate full packaging with a successful activation or an independen
   expect(manager.plan('word',false)).toMatchObject({ restartRequired: true, reason: 'FULL_PACKAGE' })
   expect(JSON.stringify(manager.list())).not.toContain('private detail')
 })
+
+function reloadFixture(failure: 'none' | 'once' | 'always' | 'cleanup') {
+  const actions = new CapabilityRegistry(), order = resolveModules(catalog,['png','pdf'],'1',host)
+  const runtime = new ModuleRuntime(order,actions), log:string[] = [], signals:AbortSignal[] = []
+  let initial = true
+  runtime.start(Object.fromEntries(order.map(m => [m.id, scope => {
+    log.push('+' + m.id)
+    signals.push(scope.signal)
+    scope.own(() => {
+      log.push('-' + m.id)
+      if (failure === 'cleanup' && m.id === 'pdf') throw Error('cannot release')
+    })
+    if (!initial && m.id === 'pdf' && (failure === 'once' || failure === 'always')) {
+      if (failure === 'once') failure = 'none'
+      throw Error('probe')
+    }
+    for (const service of m.provides) scope.provide(service,{})
+  }])))
+  initial = false
+  log.length = 0
+  const manager = new ModuleManager(catalog,actions,{ runtime,prefs:{ commitModules() { throw Error('unexpected write') } } },'1',host)
+  const plan = manager.plan('web-render','reload')
+  const run = (check = () => {}) => manager.apply(plan,{ local:true,check })
+  return { runtime, manager, log, signals, run }
+}
+it('rebuilds in forward order only after all old scopes are released and refuses replay', async () => {
+  const {runtime,manager,signals,log,run} = reloadFixture('none')
+  await runtime.run('png',async () => expect(manager.plan('web-render','reload').reason).toBe('BUSY'))
+  run()
+  expect(log).toEqual(['-png','-pdf','-web-render','+web-render','+pdf','+png'])
+  expect(signals.map(s => s.aborted)).toEqual([true,true,true,false,false,false])
+  expect(run).toThrow('STALE_PLAN')
+})
+it.each(['once','always','cleanup'] as const)('does not certify a failed reload: %s', failure => {
+  const {runtime,log,run} = reloadFixture(failure)
+  expect(run).toThrow(failure === 'once' ? 'probe' : 'MODULE_RECOVERY_REQUIRED')
+  if (failure === 'cleanup') expect(log).toEqual(['-png','-pdf'])
+  if (failure === 'once') expect(runtime.order.map(m => runtime.state(m.id))).toEqual(['active','active','active'])
+  else expect(() => runtime.toggle('png',true)).toThrow()
+})
+it('restores stopped scopes on mid-transition revocation without stopping additional dependents', () => {
+  const {log,run} = reloadFixture('none')
+  expect(() => run(() => { if (log.length) throw Error('revoked') })).toThrow('revoked')
+  expect(log).toEqual(['-png','+png'])
+})

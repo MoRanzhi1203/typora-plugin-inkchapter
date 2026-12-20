@@ -55,33 +55,39 @@ class ModulePage extends SettingTab {
           '可选：' + names(dependencies.optional), '依赖本模块：' + names(dependencies.requiredBy),
           '停用影响：' + names(dependencies.enabledDependents)].join(' · '))
         if (state === 'uninstalled') return
+        const change = (intent: boolean | 'reload') => {
+          try {
+            const plan = this.manager.plan(item.id,intent)
+            if (plan.reason === 'BUSY') throw Error('请等待任务结束')
+            if (plan.steps.length > 1 && !window.confirm('将按顺序' + (plan.reload ? '停用并按相反顺序重新加载' : plan.enable ? '启用' : '停用') + '：' + names(plan.steps) + '。继续吗？')) {
+              this.render()
+              return
+            }
+            this.manager.apply(plan,{ local: true, check: () => {} })
+            this.render()
+          } catch (e) {
+            this.render()
+            const msg = document.createElement('div')
+            msg.setAttribute('role', 'alert')
+            msg.className = 'ic-module-feedback'
+            const reason = e instanceof Error && /^(请先[启停]用：|请等待|模块未安装)/.test(e.message)
+              ? e.message.replace(/^(请先启用：)(.+)$/, (_, prefix, id) => prefix + names([id]))
+              : e instanceof Error && e.message === 'MODULE_RECOVERY_REQUIRED' ? '恢复未确认，请保存文档，退出并检查模块配置。'
+              : '请检查模块依赖及配置文件是否已更改，重新打开设置后再试。'
+            msg.textContent = item.name + '未能切换。' + reason
+            this.containerEl.prepend(msg)
+          }
+        }
         row.addCheckbox(input => {
           input.checked = enabled
           input.disabled = ['busy','starting','stopping'].includes(state)
           input.setAttribute('aria-label', '启用' + item.name)
-          input.onchange = () => {
-            try {
-              const plan = this.manager.plan(item.id,input.checked)
-              if (plan.reason === 'BUSY') throw Error('请等待任务结束')
-              if (plan.steps.length > 1 && !window.confirm('将按顺序' + (plan.enable ? '启用' : '停用') + '：' + names(plan.steps) + '。继续吗？')) {
-                this.render()
-                return
-              }
-              this.manager.apply(plan,{ local: true, check: () => {} })
-              this.render()
-            } catch (e) {
-              this.render()
-              const msg = document.createElement('div')
-              msg.setAttribute('role', 'alert')
-              msg.className = 'ic-module-feedback'
-              const reason = e instanceof Error && /^(请先[启停]用：|请等待|模块未安装)/.test(e.message)
-                ? e.message.replace(/^(请先启用：)(.+)$/, (_, prefix, id) => prefix + names([id]))
-                : e instanceof Error && e.message === 'MODULE_RECOVERY_REQUIRED' ? '恢复未确认，请保存文档，退出并检查模块配置。'
-                : '请检查模块依赖及配置文件是否已更改，重新打开设置后再试。'
-              msg.textContent = item.name + '未能切换。' + reason
-              this.containerEl.prepend(msg)
-            }
-          }
+          input.onchange = () => change(input.checked)
+        })
+        if (state === 'active' && this.manager.plan(item.id,'reload').reason === 'NONE') row.addButton(button => {
+          button.textContent = '重新加载'
+          button.setAttribute('aria-label','重新加载' + item.name)
+          button.onclick = () => change('reload')
         })
       })
     }

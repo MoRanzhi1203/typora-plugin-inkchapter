@@ -62,7 +62,7 @@ export class ModuleManager {
   }
   apply(plan: ReturnType<ModuleManager['plan']>, access: { local: boolean; check(steps: readonly string[]): void }) {
     const assembly = this.packageHost
-    const fresh = this.plan(plan.id,plan.enable)
+    const fresh = this.plan(plan.id,plan.reload ? 'reload' : plan.enable)
     if (JSON.stringify(plan) !== JSON.stringify(fresh)) throw new CapabilityError('STALE_PLAN')
     if (!('runtime' in assembly) || !assembly.prefs || fresh.reason !== 'NONE' && !(fresh.reason === 'DISCONNECT' && access.local)) {
       throw new CapabilityError('CAPABILITY_UNAVAILABLE')
@@ -70,21 +70,25 @@ export class ModuleManager {
     const { steps, enable } = fresh, prefs = assembly.prefs
     const check = () => access.check([...steps])
     check()
-    if (steps.length) assembly.runtime.change(steps,enable,activate =>
+    if (fresh.reload) assembly.runtime.reload(steps,check)
+    else if (steps.length) assembly.runtime.change(steps,enable,activate =>
       prefs.commitModules(Object.fromEntries(steps.map(id => [id,enable])),activate),check)
     return { changed: steps, generation: this.actions.generation }
   }
-  plan(id: string, enable: boolean) {
+  plan(id: string, intent: boolean | 'reload') {
+    const reload = intent === 'reload', enable = intent === true
     const { installOrder, disableOrder, missing } = this.dependencies(id)
     const closure = enable ? installOrder : disableOrder
     const steps = closure.filter(key => {
+      if (reload) return this.raw(key) === 'active'
       const state = status[this.raw(key)]
       return enable ? state !== 'ENABLED' : state === 'ENABLED' || state === 'BUNDLED'
     })
     const busy = closure.filter(key => ['busy','starting','stopping','restart'].includes(this.raw(key)))
     const reason = !('runtime' in this.packageHost) ? 'FULL_PACKAGE' : this.raw(id) === 'uninstalled' || enable && missing.length ?
-      'NOT_INSTALLED' : busy.length ? 'BUSY' : steps.includes('agent-bridge') && !enable ? 'DISCONNECT' : 'NONE'
-    return { id, enable, steps, busy, reason, restartRequired: reason === 'FULL_PACKAGE' || reason === 'NOT_INSTALLED',
+      'NOT_INSTALLED' : busy.length ? 'BUSY' : reload && (!steps.includes(id) || steps.includes('agent-bridge') || steps.includes('source-safety')) ?
+        'RELOAD_UNAVAILABLE' : steps.includes('agent-bridge') && !enable ? 'DISCONNECT' : 'NONE'
+    return { id, enable, ...(reload ? { reload: true as const, start: [...steps].reverse() } : {}), steps, busy, reason, restartRequired: reason === 'FULL_PACKAGE' || reason === 'NOT_INSTALLED',
       generation: this.actions.generation }
   }
 }

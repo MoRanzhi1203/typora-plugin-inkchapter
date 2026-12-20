@@ -187,6 +187,43 @@ export class ModuleRuntime {
     } finally { this.changing = false; this.publish() }
   }
 
+  /** Recreate the currently active scopes only. Never rewrite settings or load new code. */
+  reload(stop: readonly string[], check: () => void) {
+    if (this.changing || this.closing || this.cleanupFailed) throw Error('MODULE_RECOVERY_REQUIRED')
+    if (!stop.length || new Set(stop).size !== stop.length || stop.some(id => this.state(id) !== 'active')) throw Error('MODULE_CONFLICT')
+    const stopped: string[] = []
+    const verify = () => {
+      if (this.cleanupFailed || this.closing) throw Error('MODULE_RECOVERY_REQUIRED')
+      check()
+    }
+    this.changing = true
+    try {
+      for (const id of stop) {
+        verify()
+        this.switchOne(id,false)
+        stopped.unshift(id)
+      }
+      for (const id of stopped) {
+        verify()
+        this.transition(id,'enabled')
+        this.activate(id)
+      }
+      verify()
+    } catch (error) {
+      // Restore previously active consumers in dependency order, even on a revoked request.
+      // Never create a second scope after an unconfirmed disposal.
+      if (!this.cleanupFailed && !this.closing) {
+        for (const id of stopped) {
+          if (this.state(id) === 'active') continue
+          try { this.transition(id,'enabled'); this.activate(id) }
+          catch { this.cleanupFailed = true; break }
+        }
+      }
+      if (this.cleanupFailed || this.closing) throw Error('MODULE_RECOVERY_REQUIRED')
+      throw error
+    } finally { this.changing = false; this.publish() }
+  }
+
   private switchOne(id: string, enable: boolean): void {
     const spec = this.order.find(s => s.id === id)
     if (!spec || this.closing || !this.factories.has(id)) throw Error('模块未安装或已关闭')

@@ -1,6 +1,6 @@
 /** Shared, closed schemas. No host, SDK or platform imports. */
 export const protocol = '1.4'
-export const connectorVersion = '1.82.0'
+export const connectorVersion = '1.83.0'
 export const frameLimit = 65536
 export const idPattern = /^[a-f0-9]{32}$/
 export type Patch = { start: number; end: number; before: string; after: string }
@@ -88,7 +88,7 @@ export const permissions = {
   captionNames: '查看并更改本稿表名与代码名（写入题注文件，需允许提案或连续修改）',
   viewControl: '控制当前文档视图（章节和图片定位、代码折展、诊断面板和定位、大纲编号同步与整树或单节折展，须选连续修改）',
   moduleInspect: '查看模块、依赖及启停影响（只读）',
-  moduleManage: '管理本库已装业务模块（含连带启停、保存开关；须选连续修改）',
+  moduleManage: '管理本库已装业务模块（含连带启停、重载、保存开关；须选连续修改）',
   export: '导出文件', resources: '当前稿件图片', gallery: '图库与远端目录', transfer: '传输图片',
   migrate: '转换和迁移引用', remoteWrite: 'GitHub 新建文件', share: '发布分享清单',
 }
@@ -118,7 +118,7 @@ export type Args = { docId?: string; version?: string; offset?: number; sectionI
   method?: string; name?: string; definition?: Record<string,unknown>
   branch?:string; directory?:string
   formatId?: string; slot?: number; formatOffset?: number; configVersion?: string; settings?: Record<string,unknown>; operation?: 'batch' | 'undo' | 'numbering' | 'format'
-  moduleId?: string; intent?: 'enable' | 'disable'; planId?: string
+  moduleId?: string; intent?: 'enable' | 'disable' | 'reload'; planId?: string
   chunk?: string; totalLength?: number; overwrite?: 'current-buffer'
   proposalId?: string; changes?: Patch[]; summary?: string; code?: string; mode?: 'allSafe' | 'safeBatch'
   diagnostics?: { diagnosticId: string; intent?: 'explicit'; name?: string; language?: string }[]
@@ -357,7 +357,7 @@ export const definitions = {
     operation: { type: 'string', enum: ['batch','undo','numbering','format'] }, settings: { type: 'object', additionalProperties: true } },
     [...required,'ownerEpoch','configVersion','operation']),
   inkchapter_plan_modules: schema({ ...ref, generation: offset, moduleId: { type: 'string', maxLength: 96, pattern: '^[a-z][a-z0-9-]*$' },
-    intent: { type: 'string', enum: ['enable','disable'] } }),
+    intent: { type: 'string', enum: ['enable','disable','reload'] } }),
   inkchapter_apply_modules: schema({ ...ref, planId: id, ownerEpoch: id }),
   inkchapter_get_edit_state: schema({}),
   inkchapter_undo_document: schema({ ...ref, ownerEpoch: id, commandId: id }),
