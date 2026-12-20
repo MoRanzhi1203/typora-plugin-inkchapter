@@ -20,7 +20,8 @@ const command = (run,properties,output) => ({ run,args:Object.keys(properties),
   inputSchema:{type:'object',properties,required:Object.keys(properties),additionalProperties:false},outputSchema:fields(output) })
 export const moduleCommands = {
   library_plan: command(libraryPlan,library,{grant:'string',destination:'string',digest:'string',revision:'string',token:'string',
-    added:'array',removed:'array',installOrder:'array',stopOrder:'array',expires:'integer'}),
+    installed:'array',nextModules:'array',updates:'array',added:'array',removed:'array',
+    installOrder:'array',stopOrder:'array',expires:'integer',restartRequired:'boolean'}),
   library_apply: command(libraryApply,{...library,token:digest},{grant:'string',destination:'string',digest:'string',
     revision:'string',installed:'array',state:'string',verified:'boolean'}),
   switch_plan: command(planSwitch,toggle,{...review,steps:'array',restartRequired:'boolean'}),

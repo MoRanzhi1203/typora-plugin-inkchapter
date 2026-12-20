@@ -17,7 +17,8 @@ const commands = {
 }
 
 const [name,...args] = process.argv.slice(2)
-const envelope = { requestId: randomUUID(), capabilityId: Object.hasOwn(commands,name) ? 'dev.' + name : 'dev', version: 1, target: 'local-workspace' }
+const envelope = { requestId: randomUUID(), capabilityId: Object.hasOwn(commands,name) ? 'dev.' + name : 'dev', version: 1,
+  target: name === 'library_plan' || name === 'library_apply' ? 'approved-library' : 'local-workspace' }
 try {
   ensure(Object.hasOwn(commands,name))
   const [arity,run] = commands[name]

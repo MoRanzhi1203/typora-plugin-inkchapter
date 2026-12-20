@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, readFile, writeFile, realpath, rm, cp } from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
-import { verifyInstallationScope } from './verify-installation-grant.mjs'
+import { verifyInstallationScope, verifyLibraryChange } from './verify-installation-grant.mjs'
 import { verifyRecovery } from './verify-installation-recovery.mjs'
 import { buildSelection } from './build-modules.mjs'
 import { installSelection, inspectPackage } from './module-installation.mjs'
@@ -338,8 +338,10 @@ try {
   const undoRemove = await manage({ action: 'reviewRollback', config, revision: gone.revision })
   await rollbackReviewed(config,gone.revision,undoRemove.token,isolated)
   await inspectPackage(base.target,initial.digest)
+  await verifyLibraryChange(config,isolated,initial,modern,core)
+  await inspectPackage(base.target,initial.digest)
   assert.deepEqual(await readFile(untouched),before)
-  console.log(JSON.stringify({ extensions: true, core: core.digest, navigation: nav.digest, rollback: true, processRecovery: true, preservedSettings: true, manager: true, headingPackage: path.dirname(heading.folder),
+  console.log(JSON.stringify({ libraryChanges: true, extensions: true, core: core.digest, navigation: nav.digest, rollback: true, processRecovery: true, preservedSettings: true, manager: true, headingPackage: path.dirname(heading.folder),
     captionPackages: [...captionPackages, captions].map(pkg => path.dirname(pkg.folder)) }))
 } finally {
   if (path.dirname(sandbox) !== tmp || await realpath(sandbox) !== sandbox || !path.basename(sandbox).startsWith('ic-verify-')) throw Error('Unexpected verification folder')

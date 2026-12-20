@@ -203,6 +203,7 @@ async function rollbackPlan(state, head) {
   if (digest(ids) !== digest(plan.all)) throw Error('旧包与当前依赖契约不兼容。')
   const build = { folder, ids, digest: head.old }
   const preview = { ...plan, rollback: true, version: index.version, digest: head.old,
+    modules: index.modules.map(({ id, version }) => ({ id, version })),
     token: digest({ rollback: head.token, plan: plan.token }) }
   return { plan, build, preview }
 }

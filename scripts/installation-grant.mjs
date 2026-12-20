@@ -96,21 +96,30 @@ export async function revokeAuthority(grant) {
 
 export function installationScope(record,grant,instance,key,active,now=Date.now) {
   deny(record?.purpose === purpose && valid(grant) && record.grant === grant && record.instance === instance &&
-    valid(key) && key === record.key && record.expires - record.issued === lifetime)
+    valid(key) && key === record.key && idPattern.test(instance) && Number.isSafeInteger(record.issued) &&
+    Number.isSafeInteger(record.expires) && record.expires - record.issued === lifetime &&
+    typeof record.allowRollback === 'boolean' && (record.previous === null || valid(record.previous)) &&
+    (record.rollback === null || record.allowRollback && valid(record.rollback)) &&
+    Array.isArray(record.builds) && record.builds.length <= 8 && record.builds.every(b => valid(b?.jobId) && valid(b.digest)) &&
+    new Set(record.builds.map(b => b.jobId)).size === record.builds.length)
   const check = () => {
     const time = now()
     deny(time >= record.issued && time < record.expires && active() && installationLocation(record.config) === record.binding)
   }
   const digests = new Set([record.previous,...record.builds.map(b => b.digest)])
   if (record.allowRollback && record.rollback) digests.add(record.rollback)
-  const allow = (previous,destination,digest) => {
+  const select = destination => {
     check()
+    deny(destination === 'rollback' ? record.allowRollback : record.builds.some(b => b.jobId === destination))
+  }
+  const allow = (previous,destination,digest) => {
+    select(destination)
     deny(digests.has(previous ?? null) && valid(digest))
     if (destination === 'rollback') deny(record.allowRollback && digests.has(digest))
     else deny(record.builds.some(b => b.jobId === destination && b.digest === digest))
   }
   check()
-  return { config:record.config,expires:record.expires,head:record.head,check,allow }
+  return { grant,instance,config:record.config,expires:record.expires,head:record.head,check,select,allow }
 }
 export async function accessInstallation(grant,instance) {
   ensure(valid(grant) && idPattern.test(instance))
