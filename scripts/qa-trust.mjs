@@ -58,7 +58,7 @@ async function reviewQaBatch(files,checkOnly) {
   }
   deny(rows.every(row=>row.vault===rows[0].vault))
   if (checkOnly) return {clients:[...clients],configured:false}
-  const plans= []
+  const plans=[]
   for (const {file,target,client,vault} of rows) {
     const plan=prepareClient(file,false)
     deny(plan.client===client && plan.config===target && plan.document===path.join(vault,'Review.md') &&
@@ -70,7 +70,8 @@ async function reviewQaBatch(files,checkOnly) {
     plans.push({...plan,request,review})
   }
   const input=JSON.stringify(plans.map(plan=>card(plan,w)))
-  const answer=execFileSync(ui,[],{input,encoding:'utf8',windowsHide:true,timeout:300000,maxBuffer:2048,stdio:['pipe','pipe','ignore']})
+  // WinExe has no console. SW_HIDE here also hides its only consent window.
+  const answer=execFileSync(ui,[],{input,encoding:'utf8',windowsHide:false,timeout:300000,maxBuffer:2048,stdio:['pipe','pipe','ignore']})
   const chosen=selection(plans,JSON.parse(answer))
   for (const row of chosen) {
     deny(row.current() && !existsSync(row.config))

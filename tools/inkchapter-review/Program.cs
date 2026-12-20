@@ -31,10 +31,15 @@ internal static class Program
         catch { return 1; }
     }
 
+    sealed class ReviewForm : Form
+    {
+        protected override bool ShowWithoutActivation => true;
+    }
+
     static int Review(Request[] rows)
     {
         var area = Screen.PrimaryScreen!.WorkingArea;
-        using var form = new Form { Text = "墨章 · 隔离验收可信设置", StartPosition = FormStartPosition.CenterScreen,
+        using var form = new ReviewForm { Text = "墨章 · 隔离验收可信设置", StartPosition = FormStartPosition.CenterScreen,
             Size = new Size(Math.Min(area.Width, 920), Math.Min(area.Height, 760)), MinimumSize = new Size(540, 400),
             AutoScaleMode = AutoScaleMode.Dpi, Padding = new Padding(16), Font = new Font("Microsoft YaHei UI", 10) };
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5 };
