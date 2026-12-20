@@ -63,6 +63,15 @@ export function resolveLockGuardTransition(
 
 export class DocumentEditGuard {
   private locked = false
+  private transition = {}
+  /** Bind a short-lived observation to the actual capture listeners, root and user lock state. */
+  observe(expected:boolean) {
+    const root = resolveBusinessContentRoot()
+    if (!root?.isConnected || this.locked !== expected || this.boundRoot !== (expected ? root : null) ||
+        [this.boundKeys,this.boundBeforeInput,this.boundClipboard,this.boundDrop,this.boundInput].some(flag => flag !== expected) ||
+        root.classList.contains(this.opts.decoration ?? LOCKED_EDITOR_CLASS) !== expected) return
+    return { locked:expected,stamp:this.transition,root }
+  }
   /** PA-LOCK-02 — the exact root that bindGuards() attached to. */
   private boundRoot: HTMLElement | null = null
   private boundKeys = false
@@ -194,6 +203,7 @@ export class DocumentEditGuard {
     this.bindGuards(root)
     this.boundRoot = root
     this.locked = true
+    this.transition = {}
     this.audit('LOCK', { eventType: 'transition', decision: 'PASS' })
     return true
   }
@@ -207,6 +217,7 @@ export class DocumentEditGuard {
     this.boundRoot = null
     if (root) this.unbindGuards(root)
     this.locked = false
+    this.transition = {}
     this.audit('UNLOCK', { eventType: 'transition', decision: 'PASS' })
   }
 

@@ -38,6 +38,7 @@ type LayoutPair<K extends 'typography'|'exportLayout'> = { control:LayoutControl
 interface Peer {
   recovery?: RecoveryReader
   pendingResolution?: { version:string; diskHash:string; candidateHash:string }
+  lockState?: { stamp:object;generation:number;version:string;token:string }
   print?: LayoutPair<'exportLayout'>
   typography?: LayoutPair<'typography'>
   host?: HostSettings
@@ -78,7 +79,7 @@ export class Sessions {
     if (this.editing.phase === 'RECOVERY_REQUIRED' || !peer.held || !this.io.release || this.peers.get(id) !== peer || this.editing.holder === peer.session ||
         this.saving || peer.saveUnknown || peer.reserving || peer.tasks?.busy || !peer.grant) return
     try {
-      if (!this.source.writer?.clean?.(peer.grant.current())) return
+      if (!this.source.writer?.clean?.(peer.grant.current(),true)) return
       this.io.release(id)
       peer.held = false
       this.io.update()
@@ -93,7 +94,7 @@ export class Sessions {
       lease, identity: this.source.writer.identity(lease) }
   }
   /** Private host UI only. No MCP method takes a ticket or requests a handoff. */
-  async handoff(id: string) {
+  async handoff(id: string, unlockOnly = false) {
     const peer = this.peers.get(id), source = this.source
     if (!peer?.grant?.continuous || !source.lockEditor || !source.inputClear || !this.io.reserve || !source.writer ||
         this.editing.busy || this.saving || peer.saveUnknown || peer.reserving || peer.tasks?.busy || peer.inbox?.receipt || peer.operations?.reviewing) return false
@@ -101,6 +102,10 @@ export class Sessions {
     try {
       if ([...this.peers.values()].some(p => p.tasks?.busy || p.operations?.reviewing)) return false
       const target = this.target(peer)
+      const lock = source.documentLock?.()
+      if (unlockOnly && (!lock?.locked || lock.root !== target.lease.root || !source.writer.lockBaseline ||
+          !peer.authority?.permits(this.subject(peer),'document.lock',this.now()))) return false
+      if (source.documentLock && (!lock || lock.root !== target.lease.root || lock.locked !== unlockOnly)) return false
       ticket = this.editing.request(target)
       if (!this.editing.validating(ticket)) return false
       peer.reserving = true
@@ -115,10 +120,19 @@ export class Sessions {
       if (!reserved || !this.editing.pending(ticket) || !await source.inputClear() || !this.editing.pending(ticket) ||
           this.peers.get(id) !== peer || peer.operations?.reviewing || peer.tasks?.busy || peer.inbox?.receipt) return false
       const now = this.target(peer)
-      if (peer.recovery?.pending(now.generation) && peer.authority?.permits(this.subject(peer),'recovery.resolve',this.now()) &&
+      if (lock && source.documentLock?.()?.stamp !== lock.stamp) return false
+      if (unlockOnly) {
+        if (!peer.authority?.permits(this.subject(peer),'document.lock',this.now())) return false
+        source.writer.lockBaseline!(now.lease)
+      } else if (peer.recovery?.pending(now.generation) && peer.authority?.permits(this.subject(peer),'recovery.resolve',this.now()) &&
           source.writer.recoveryGate) source.writer.recoveryGate(now.lease)
       else source.writer.baseline(now.lease)
-      const accepted = this.editing.accept(ticket, now, () => source.lockEditor!(now.lease,() => this.reclaim()))
+      const accepted = this.editing.accept(ticket, now, () => {
+        const barrier = source.lockEditor!(now.lease,() => this.reclaim(),unlockOnly)
+        if (unlockOnly && !barrier.unlockOnly) { barrier.release(); throw new Refusal('DOCUMENT_LOCKED') }
+        return lock ? { unlockOnly,release:() => barrier.release(),
+          current:() => barrier.current() && source.documentLock?.()?.stamp === lock.stamp } : barrier
+      })
       this.record(peer,'handoff',accepted ? 'OK' : 'EDIT_OWNERSHIP_REQUIRED')
       return accepted
     } catch { return false }
@@ -498,6 +512,11 @@ export class Sessions {
       else if (choice !== 'deny') {
         const canSave = choice === 'save', continuous = canSave || choice === 'operate', propose = continuous || choice === 'propose'
         if (continuous && (!this.source.lockEditor || !this.source.inputClear)) throw new Refusal('CAPABILITY_UNAVAILABLE')
+        if (permissions.includes('lockControl')) {
+          if (!continuous || !this.source.writer?.lockBaseline) throw new Refusal('PERMISSION_DENIED')
+          if (!permissions.includes('lockRead')) permissions = [...permissions,'lockRead']
+        }
+        if (permissions.includes('lockRead') && !this.source.documentLock?.()) throw new Refusal('CAPABILITY_UNAVAILABLE')
         const globalPrint = permissions.includes('printManage'), printWrite = globalPrint || permissions.includes('printWrite')
         if (printWrite && !continuous) throw new Refusal('PERMISSION_DENIED')
         if (printWrite && !permissions.includes('printWrite')) permissions = [...permissions,'printWrite']
@@ -567,6 +586,7 @@ export class Sessions {
         }
         if (continuous) p.authority = new LocalGrant(this.subject(p),manage || configWrite || editFlows || hostEffects || typeWrite || printWrite ? 'manage' : 'operate','preAuthorized',
           ['document.read','document.inspect','document.write',...(canSave ? ['document.save' as const] : []),
+            ...(permissions.includes('lockControl') ? ['document.lock'] as const : []),
             ...(printWrite ? ['print.write'] as const : []), ...(globalPrint ? ['print.manage'] as const : []),
             ...(typeWrite ? ['typography.write'] as const : []), ...(layout ? ['typography.manage'] as const : []),
             ...(permissions.includes('hostWrite') ? ['host.write'] as const : []),
@@ -652,6 +672,39 @@ export class Sessions {
     } catch (error) { refusal = error instanceof Refusal ? error.code : 'DOCUMENT_UNBOUND' }
     this.io.send(id, failure(requestId, refusal))
     this.drop(id, refusal)
+  }
+  private documentLock(id:string,p:Peer,args:Args,write:boolean) {
+    const grant = p.grant, authority = p.authority, source = this.source
+    if (!grant?.permissions.includes('lockRead') || grant.inboxOnly || p.inbox?.receipt) throw new Refusal('PERMISSION_DENIED')
+    const lease = grant.snapshot(args), state = source.documentLock?.(), generation = source.actions?.generation ?? 0
+    if (!state || state.root !== lease.root || !state.root.isConnected) throw new Refusal('CAPABILITY_UNAVAILABLE')
+    if (!p.lockState || p.lockState.stamp !== state.stamp || p.lockState.generation !== generation || p.lockState.version !== args.version) {
+      p.lockState = { stamp:state.stamp,generation,version:args.version!,token:opaque() }
+    }
+    const configVersion = p.lockState.token
+    if (!write) return { status:'INSPECTED',locked:state.locked,configVersion }
+    const allowed = () => this.peers.get(id) === p && p.authority === authority && p.expires > this.now() &&
+      authority?.permits(this.subject(p),'document.lock',this.now()) && !p.inbox?.receipt
+    if (!grant.permissions.includes('lockControl') || !allowed() || !source.writer?.lockBaseline) throw new Refusal('PERMISSION_DENIED')
+    if (args.configVersion !== configVersion) throw new Refusal('STALE_PLAN')
+    if (this.saving || p.saveUnknown || [...this.peers.values()].some(other => other.tasks?.busy || other.reserving || other.workflows?.busy || other.operations?.reviewing)) throw new Refusal('TASK_BUSY')
+    const locked = args.method === 'lock', target = this.target(p), baseline = source.writer.lockBaseline
+    if (this.editing.unlockOnly !== state.locked) throw new Refusal('EDIT_OWNERSHIP_REQUIRED')
+    return this.editing.transact(args.ownerEpoch!,target,current => {
+      if (locked === state.locked) return { status:'UNCHANGED',locked,configVersion }
+      const disk = baseline(lease)
+      grant.snapshot(args)
+      if (!current() || !allowed() || source.documentLock?.()?.stamp !== state.stamp) throw new Refusal('STALE_PLAN')
+      try {
+        if (!state.set(locked)) throw Error()
+        const after = source.documentLock?.()
+        if (!after || after.locked !== locked || after.root !== state.root || after.stamp === state.stamp ||
+            baseline(grant.snapshot(args)) !== disk || generation !== (source.actions?.generation ?? 0)) throw Error()
+        p.lockState = { stamp:after.stamp,generation,version:args.version!,token:opaque() }
+        this.editing.release()
+        return { status:'LOCK_VERIFIED',locked,configVersion:p.lockState.token }
+      } catch { throw new Refusal('READBACK_FAILED') }
+    },() => ({ target:this.target(p),expected:lease.markdown }),locked ? undefined : 'unlock')
   }
   private layoutSettings(id:string,p:Peer,tool:Tool,requestId:string,args:Args,start:number) {
     const print = tool.endsWith('_export_layout')
@@ -839,6 +892,10 @@ export class Sessions {
         if (this.editing.busy) this.editing.release(true)
         throw new Refusal('IME_ACTIVE')
       }
+      if (this.editing.unlockOnly && this.editing.holder === p.session && !['inkchapter_get_capabilities','inkchapter_get_edit_state',
+        'inkchapter_get_active_document','inkchapter_get_document_lock','inkchapter_set_document_lock','inkchapter_read_document'].includes(tool)) {
+        throw new Refusal('DOCUMENT_LOCKED')
+      }
       const structure = structural(tool, value.args)
       if ((structure || tool === 'inkchapter_propose_replacement') && p.inbox?.receipt) throw new Refusal('PERMISSION_DENIED')
       const service = structure ? 'operations' : route(tool).service
@@ -866,7 +923,8 @@ export class Sessions {
       }
       const recoveryScope = resolutionTool(tool) ? 'recovery.resolve' : tool === 'inkchapter_export_recovery' ? 'recovery.export' : tool === 'inkchapter_delete_recovery' ? 'recovery.delete' : undefined
       if (tool.startsWith('inkchapter_runtime_') && (!p.runtime || p.inbox?.receipt)) throw new Refusal('PERMISSION_DENIED')
-      const data = tool.startsWith('inkchapter_runtime_') ? p.runtime!.call(tool,value.args)
+      const data = tool.endsWith('_document_lock') ? this.documentLock(id,p,value.args,tool === 'inkchapter_set_document_lock')
+        : tool.startsWith('inkchapter_runtime_') ? p.runtime!.call(tool,value.args)
         : tool === 'inkchapter_apply_recovery' ? this.resolveRecovery(id,p,value.args)
         : recovery ? p.recovery!.call(value.args,tool,() => (!recoveryScope || !!p.authority?.permits(this.subject(p),recoveryScope,this.now())) && this.peers.get(id) === p && this.now() < p.expires &&
         this.source.recovery?.() === p.recovery?.service && !p.inbox?.receipt,this.source.actions?.generation ?? 0)

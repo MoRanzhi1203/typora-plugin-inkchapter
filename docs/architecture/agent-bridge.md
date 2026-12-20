@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.45.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.46.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -307,6 +307,8 @@ apply_modules 在交接期间复查输入法、独占权、源与磁盘一致性
 |delete_recovery|引用、recoveryVersion、recoveryId，可选 planId|独立 recoveryDelete，含 recoveryRead。仅删除本稿已解决且完整的单条记录，核验清单、标记、内容和目录成员，删除后重查。仅 REMOVED 表示删除已验证。|
 |list_recovery|引用，可选 offset、recoveryVersion|recoveryRead。只读当前规范路径，版本绑定实际文件、磁盘内容、保护代次、基线和清单。每页 30 项，最多 4096 条；续页带版本。只返回连接内 recoveryId、角色、大小和状态，不补全 intent。|
 |compare_recovery|引用、recoveryVersion、left、right，可选 recoveryId、pageId|省略 recoveryId 比较当前 local/disk/base，指定时可选该条的 local/disk/base/before/result。逐次核验，比较沿用文档恢复视图；每侧最多 8 MiB。identical 为逐字节一致，左右各含 sha、size、encoding、eol、text。continued 表示下一片直接拼接当前片，再用 nextPageId 请求；收到 null 结束。|
+|get_document_lock|引用|lockRead。当前文稿的编辑锁和 configVersion，核对实际编辑根、捕获器和本稿锁记录；不代表编辑权。|
+|set_document_lock|引用、ownerEpoch、configVersion、method|lockControl 与主动交接。lock 用正常编辑权，unlock 解锁已锁稿时仅接受本机专用交接（get_edit_state.unlockOnly）。锁代次、模块、稿件、输入和磁盘重验；状态不变返回 UNCHANGED。LOCK_VERIFIED 表示读回锁状态及原稿一致并请求收回交接；再操作须取得新交接。|
 |get_export_layout|引用|printRead。返回 PDF、PNG 可用性，once、document、global、defaults、effective、bounds 和 configVersion。只读原生版式服务，不调用选项加载器。|
 |change_export_layout|引用、configVersion、ownerEpoch、target、method、可选 settings|printWrite 授权 once、document；printManage 另允许 global。patch 修改所选层，reset 清除。仅安装 PNG 时可写 width、scale、horizontal、vertical、background，仅安装 PDF 时可写 paper、landscape、margin、bodyWidth、bodyFont，题注 caption、gap、group 共用。持久写清除单次值。版本绑定包装器、仓储值、模块代次和单次对象。PREFERENCE_VERIFIED 表示回读通过，不代表文件已导出。|
 |get_typography|引用，可选 offset、configVersion 或 name|typographyRead。返回 global、folder、doc、effective、academic、chineseSizes、canUndo 和每页 40 个模板名。续页需版本；按名读取返回 template。|

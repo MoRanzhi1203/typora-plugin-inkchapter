@@ -12,6 +12,7 @@ import './source-safety.scss'
 interface HeadingOwner { persistence: NumberingPersistenceService; reconcile(): void }
 interface SourceCapability {
   session: SourceSession
+  documentLock(): (NonNullable<ReturnType<DocumentEditGuard['observe']>> & { set(next:boolean):boolean }) | undefined
   reconcileHeadings(): void
   bindHeadings(owner: HeadingOwner): () => void
   numberedCopy(markdown: string): string | undefined
@@ -58,19 +59,32 @@ export const activate: PackageFeature = (host, scope) => {
   const remember = session.listen()
   session.startProtection()
   remember()
+  const setLock = (id:string,next:boolean) => {
+    if (next) locks.add(id)
+    else locks.delete(id)
+    syncLock()
+    return guard.isLocked() === next
+  }
   command('lock', '墨章：锁定或解锁当前文档', () => {
     const id = key()
     if (!id || session.composing || scope.signal.aborted || document.body.classList.contains('typora-sourceview-on')) {
       session.tasks.warning('请在当前文档编辑区就绪后再切换编辑锁。')
       return
     }
-    if (locks.has(id)) locks.delete(id)
-    else locks.add(id)
-    syncLock()
-    if (guard.isLocked() === locks.has(id)) session.tasks.info(guard.isLocked() ? '当前文档已锁定' : '当前文档已解锁')
+    if (setLock(id,!locks.has(id))) session.tasks.info(guard.isLocked() ? '当前文档已锁定' : '当前文档已解锁')
   })
   scope.provide('document.source', {
     session,
+    documentLock() {
+      const id = key()
+      if (!id || scope.signal.aborted || document.body.classList.contains('typora-sourceview-on')) return
+      const state = guard.observe(locks.has(id))
+      if (!state) return
+      return { ...state,set:(next:boolean) => {
+        if (scope.signal.aborted || key() !== id || locks.has(id) !== state.locked || guard.observe(state.locked)?.stamp !== state.stamp) return false
+        return (next === state.locked || setLock(id,next)) && guard.observe(next)?.root === state.root
+      } }
+    },
     reconcileHeadings() {
       if (!owner || scope.signal.aborted) return
       owner.persistence.reconcileOwnership()

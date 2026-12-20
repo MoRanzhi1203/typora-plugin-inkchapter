@@ -1,4 +1,5 @@
 import { editor } from 'typora'
+import type { SourceLease } from '../infrastructure/document-source-transaction'
 import { invokeEditorRedo, invokeEditorUndo, nativeCursor, type TyporaUndoApi } from '../infrastructure/typora-adapter'
 import { verifySourceLease } from '../infrastructure/document-source-transaction'
 import { DocumentEditGuard } from '../document-utilities/document-edit-guard'
@@ -37,12 +38,12 @@ export function observeHistory(source: SourceSession) {
 /** Never change focus, commit composition text or change the user's own lock setting.
  * A trusted interaction returns control before the editor receives that event. */
 export function editorBarrier(source: SourceSession, blocked: () => boolean): NonNullable<SourcePort['lockEditor']> {
-  return (lease, reclaim) => {
+  return (lease, reclaim, unlockOnly = false) => {
     const root = lease.root
     if (!root?.isConnected || document.getElementById('write') !== root || blocked() || !document.hasFocus() ||
         document.hidden || !source.isCurrent(lease)) throw new Refusal('DOCUMENT_LOCKED')
     const guard = new DocumentEditGuard({ decoration: 'inkchapter-agent-owned' })
-    const unlock = source.holdEditor(reclaim)
+    const unlock = source.holdEditor(reclaim,unlockOnly)
     const events = ['keydown','beforeinput','compositionstart','compositionupdate','pointerdown','paste','cut','drop','wheel','blur']
     const interrupt = (e: Event) => {
       if (!e.isTrusted || e.type === 'blur' && e.target !== window) return
@@ -56,7 +57,7 @@ export function editorBarrier(source: SourceSession, blocked: () => boolean): No
     try {
       if (!guard.lock()) throw new Refusal('DOCUMENT_LOCKED')
       for (const name of events) window.addEventListener(name,interrupt,true)
-      return { release, current: () => source.delegated && !source.disposed && !source.userLocked() && !blocked() &&
+      return { release, unlockOnly, current: () => source.delegated && !source.disposed && source.matchesLock(unlockOnly) && !blocked() &&
         root.isConnected && document.getElementById('write') === root && guard.isLocked() && document.hasFocus() &&
         !document.hidden && !document.body.classList.contains('typora-sourceview-on') }
     } catch (error) { release(); throw error }
@@ -68,6 +69,19 @@ export function agentWriter(source: SourceSession, refresh?: () => void, inputBl
   const api = editor as unknown as TyporaUndoApi
   const reconcile = () => {
     try { source.refreshAfterAgent(); refresh?.() } catch { source.tasks.warning('已写入编辑器，请重新检查大纲和诊断。') }
+  }
+  const gate = (lease:SourceLease,allowLocked:boolean) => {
+    if (source.composing || inputBlocked()) throw new Refusal('IME_ACTIVE')
+    if ((!allowLocked && source.userLocked()) || document.body.classList.contains('typora-sourceview-on')) throw new Refusal('DOCUMENT_LOCKED')
+    if (!source.isCurrent(lease) || !lease.root?.isConnected || source.binding().activePath !== lease.key) throw new Refusal('STALE_SOURCE')
+    if (!source.protection || source.disk.bound !== lease.key) throw new Refusal('DOCUMENT_UNBOUND')
+  }
+  const baseline = (lease:SourceLease,allowLocked:boolean) => {
+    gate(lease,allowLocked)
+    if (!source.disk.allows(lease.key, lease.markdown)) throw new Refusal('SOURCE_DISK_CONFLICT')
+    const base = source.disk.base
+    if (!base || source.disk.bound !== lease.key) throw new Refusal('SOURCE_DISK_CONFLICT')
+    return [base.document, base.physical, base.sha, base.modified].join('/')
   }
   const writer: NonNullable<SourcePort['writer']> = {
     history: nativeCursor(api) && {
@@ -90,23 +104,14 @@ export function agentWriter(source: SourceSession, refresh?: () => void, inputBl
       if (!base || source.disk.bound !== lease.key) throw new Refusal('SOURCE_DISK_CONFLICT')
       return [base.document, digest(base.physical)]
     },
-    clean(lease) {
-      this.baseline(lease)
+    clean(lease,releaseOnly) {
+      if (releaseOnly) this.lockBaseline!(lease)
+      else this.baseline(lease)
       return versionState(source.disk.base,describe(lease.markdown),source.disk.sample(lease.key).version) === 'normal'
     },
-    recoveryGate(lease) {
-      if (source.composing || inputBlocked()) throw new Refusal('IME_ACTIVE')
-      if (source.userLocked() || document.body.classList.contains('typora-sourceview-on')) throw new Refusal('DOCUMENT_LOCKED')
-      if (!source.isCurrent(lease) || !lease.root?.isConnected || source.binding().activePath !== lease.key) throw new Refusal('STALE_SOURCE')
-      if (!source.protection || source.disk.bound !== lease.key) throw new Refusal('DOCUMENT_UNBOUND')
-    },
-    baseline(lease) {
-      writer.recoveryGate!(lease)
-      if (!source.disk.allows(lease.key, lease.markdown)) throw new Refusal('SOURCE_DISK_CONFLICT')
-      const base = source.disk.base
-      if (!base || source.disk.bound !== lease.key) throw new Refusal('SOURCE_DISK_CONFLICT')
-      return [base.document, base.physical, base.sha, base.modified].join('/')
-    },
+    recoveryGate: lease => gate(lease,false),
+    baseline: lease => baseline(lease,false),
+    lockBaseline: lease => baseline(lease,true),
     save(lease, current, recovery) {
       if (recovery) writer.recoveryGate!(lease)
       else this.baseline(lease)

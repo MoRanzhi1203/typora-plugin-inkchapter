@@ -24179,6 +24179,19 @@ export class DocumentUtilityOverlayHost {
     }
   }
 
+  documentLock() {
+    const key = this.opts.ctx.authority.getDocumentKey()
+    if (!key || document.body.classList.contains('typora-sourceview-on')) return
+    const state = this.editGuard.observe(this.lockState.get(key) ?? false)
+    if (!state) return
+    return { ...state,set:(next:boolean) => {
+      if (key !== this.opts.ctx.authority.getDocumentKey() || this.editGuard.observe(state.locked)?.stamp !== state.stamp ||
+          (this.lockState.get(key) ?? false) !== state.locked) return false
+      if (state.locked !== next) this.toggleLock()
+      return this.editGuard.observe(next)?.root === state.root && this.lockState.get(key) === next
+    } }
+  }
+
   private toggleLock(): void {
     if (!this.opts.ctx.authority.getDocumentKey()) {
       this.showToast('无活动文档，无法锁定')

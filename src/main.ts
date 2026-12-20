@@ -4503,6 +4503,7 @@ export default class extends Plugin<InkChapterSettings> {
       formula: [formulaAction(() => this.source.lease().markdown, () => this.captionService?.formulaDocxExportPlans())],
     }, () => addAgentPage(settingsHome, this.source, this.app.commands, {
       actions: this.actions,
+      documentLock: () => this.documentUtilities?.host.documentLock(),
       exportLayout: () => this.exportLayout?.available() ? this.exportLayout : undefined,
       typography: () => manager.state('headings').state === 'ENABLED' ? this.typographyControl : undefined,
       configuration: () => new UiConfiguration({ store: pluginSettings, generation: () => this.actions.generation,

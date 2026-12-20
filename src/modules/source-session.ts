@@ -87,11 +87,14 @@ export class SourceSession {
   private handoffRevision = 0
   get automaticWriteRevision() { return this.delegated ? null : this.handoffRevision }
   get delegated() { return !!this.editBarrier }
-  holdEditor(reclaim: () => void) {
-    if (this.delegated || this.disposed || this.composing || this.userLocked()) throw Error('SOURCE_WRITE_DENIED')
+  holdEditor(reclaim: () => void, unlockOnly = false) {
+    if (this.delegated || this.disposed || this.composing || this.host.locked() !== unlockOnly) throw Error('SOURCE_WRITE_DENIED')
     this.handoffRevision++
     this.editBarrier = reclaim
     return () => { if (this.editBarrier === reclaim) this.editBarrier = undefined }
+  }
+  matchesLock(expected:boolean) {
+    try { return this.host.locked() === expected } catch { return false }
   }
   userLocked() {
     try { return this.host.locked() !== false } catch { return true }

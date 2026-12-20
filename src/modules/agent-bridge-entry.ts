@@ -11,6 +11,7 @@ export const activate: PackageFeature = ({ home, app, actions, modules, configur
   const checks = () => scope.get<DocumentCheck>('document.check')
   scope.own(addAgentPage(home, requireSource(scope).session, app.commands, {
     actions, modules,
+    documentLock: () => requireSource(scope).documentLock(),
     exportLayout: () => scope.get<import('../heading-numbering/export-layout').ExportLayout>('export.pdf') ?? scope.get('export.png'),
     typography: () => scope.get('heading.typography'),
     configuration: () => new UiConfiguration({ store: configuration, generation: () => actions.generation,

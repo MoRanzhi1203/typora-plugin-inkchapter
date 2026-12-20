@@ -4,7 +4,7 @@ import type { Code } from './protocol'
 
 export type EditState = 'USER_OWNED' | 'HANDOFF_REQUESTED' | 'HANDOFF_VALIDATING' | 'AGENT_OWNED' |
   'TRANSACTION_IN_FLIGHT' | 'RETURN_REQUESTED' | 'INVALIDATED' | 'RECOVERY_REQUIRED'
-export interface EditorBarrier { current(): boolean; release(): void }
+export interface EditorBarrier { readonly unlockOnly?:boolean; current(): boolean; release(): void }
 export interface EditTarget {
   readonly session: string
   readonly grant: string
@@ -30,12 +30,13 @@ export class EditOwnership {
   private running = false
   constructor(private changed: () => void, private released?: (session: string) => void) {}
   get phase() { return this.state }
+  get unlockOnly() { return !!this.barrier?.unlockOnly }
   get holder() { return this.owner?.session }
   get busy() { return this.running || !!this.owner }
   private enter(state: EditState) { this.state = state; this.changed() }
   status(session: string) {
     const mine = !!this.owner && this.holder === session
-    return { state: this.state, mine, ...(mine && this.state === 'AGENT_OWNED' && { ownerEpoch: this.epoch }) }
+    return { state: this.state, mine, ...(mine && this.unlockOnly && { unlockOnly:true }), ...(mine && this.state === 'AGENT_OWNED' && { ownerEpoch: this.epoch }) }
   }
   request(target: EditTarget) {
     if (this.busy || this.state === 'RECOVERY_REQUIRED') return deny('EDIT_OWNERSHIP_REQUIRED')
@@ -85,7 +86,8 @@ export class EditOwnership {
   }
   /** Only short synchronous commits. Never hold the in-flight state over an await. */
   transact<T>(epoch: string, target: EditTarget, work: (current: () => boolean) => T,
-    readback: (result: T) => { target: EditTarget; expected: string; moduleGeneration?: number }) {
+    readback: (result: T) => { target: EditTarget; expected: string; moduleGeneration?: number }, operation?:'unlock') {
+    if (this.unlockOnly && operation !== 'unlock') return deny('DOCUMENT_LOCKED')
     if (this.state === 'RECOVERY_REQUIRED') return deny('RECOVERY_REQUIRED')
     if (this.state === 'HANDOFF_REQUESTED' || this.state === 'HANDOFF_VALIDATING') return deny('HANDOFF_PENDING')
     if (this.running || !this.owner || this.state !== 'AGENT_OWNED' || this.epoch !== epoch ||

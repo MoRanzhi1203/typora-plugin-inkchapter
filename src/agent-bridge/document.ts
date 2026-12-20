@@ -11,6 +11,7 @@ import type { Args, Code, Patch, Tool, TaskTool, Permission } from './protocol'
 
 export const opaque = () => randomBytes(16).toString('hex')
 export interface SourcePort {
+  documentLock?(): { locked:boolean;stamp:object;root:HTMLElement;set(next:boolean):boolean } | undefined
   exportLayout?(): import('../heading-numbering/export-layout').ExportLayout | undefined
   typography?(): import('../heading-numbering/typography-control').TypographyControl | undefined
   hostUpdates?(): import('../infrastructure/host-update-reminder').HostUpdateReminder | undefined
@@ -21,7 +22,7 @@ export interface SourcePort {
   configuration?(): import('../settings/ui-configuration').UiConfiguration
   services?: TaskServices
   inputClear?(): Promise<boolean>
-  lockEditor?(lease: SourceLease, reclaim: () => void): import('./edit-ownership').EditorBarrier
+  lockEditor?(lease: SourceLease, reclaim: () => void, unlockOnly?:boolean): import('./edit-ownership').EditorBarrier
   read(): SourceLease
   planner?(): typeof import('../document-utilities/agent-fix-plan').planAgentFixes | undefined
   refresh?(): void
@@ -30,10 +31,11 @@ export interface SourcePort {
   feedback?(message: string, warning: boolean): void
   writer?: {
     history?: NativeHistory
+    lockBaseline?(lease:SourceLease):string
     recoveryGate?(lease: SourceLease): void
     save?(lease: SourceLease, current: () => boolean, recovery?: { diskHash:string; candidateHash:string }): Promise<import('./save').SaveReceipt>
     identity(lease: SourceLease): [string, string]
-    clean?(lease: SourceLease): boolean
+    clean?(lease: SourceLease, releaseOnly?:boolean): boolean
     baseline(lease: SourceLease): string
     commit(lease: SourceLease, next: string, approve: (lease: SourceLease, next: string) => boolean, delegated?: () => boolean, sectionMove?: Rotation, fenceLanguages?: readonly Patch[]): void
   }
@@ -96,6 +98,8 @@ export function capabilities(paired: boolean, inspect = false, check = false, pr
     else if (name in collaboration) {
       if (!dispatch) unavailable[name] = 'PERMISSION_DENIED'
     } else if (inboxOnly) unavailable[name] = 'PERMISSION_DENIED'
+    else if (name.endsWith('_document_lock') && (!records.includes('lockRead') ||
+      name === 'inkchapter_set_document_lock' && !records.includes('lockControl'))) unavailable[name] = 'PERMISSION_DENIED'
     else if (name.endsWith('_export_layout') && (!records.includes('printRead') ||
       name === 'inkchapter_change_export_layout' && !records.includes('printWrite'))) unavailable[name] = 'PERMISSION_DENIED'
     else if (name.includes('_typography') && (!records.includes('typographyRead') || name === 'inkchapter_change_typography' &&

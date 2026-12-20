@@ -44,7 +44,7 @@ class AgentPage extends SettingTab {
   }
   private preferredSession?: string
   private ownershipBar?: HTMLDivElement
-  private async giveControl(id: string) {
+  private async giveControl(id: string, unlockOnly = false) {
     const sessions = this.bridge.sessions
     if (!sessions || sessions.editing.busy || this.blocked() || !document.hasFocus() || document.hidden || this.prompt || this.composer?.dialog.open) return
     const cancel = (e: Event) => {
@@ -53,8 +53,9 @@ class AgentPage extends SettingTab {
     const events = ['keydown','beforeinput','pointerdown','compositionstart','compositionupdate','wheel','blur']
     for (const event of events) window.addEventListener(event,cancel,true)
     try {
-      if (!await sessions.handoff(id) && this.bridge.sessions === sessions) {
-        this.port.feedback?.('未交接。请确认输入已结束、当前文档可编辑，且其他窗口或连接未占用本稿。',true)
+      if (!await sessions.handoff(id,unlockOnly) && this.bridge.sessions === sessions) {
+        this.port.feedback?.(unlockOnly ? '未交接。请确认已锁定本稿、输入已结束，其他连接未占用。' :
+          '未交接。请确认输入已结束、当前文档可编辑，且其他窗口或连接未占用本稿。',true)
       }
     } finally { for (const event of events) window.removeEventListener(event,cancel,true) }
   }
@@ -73,7 +74,7 @@ class AgentPage extends SettingTab {
     const bar = this.ownershipBar = document.createElement('div')
     bar.className = 'inkchapter-agent agent-notice agent-ownership'
     bar.dataset.state = key
-    const status = recovery ? '编辑锁需要恢复' : state === 'AGENT_OWNED' ? '正在连续编辑' :
+    const status = recovery ? '编辑锁需要恢复' : state === 'AGENT_OWNED' ? sessions.editing.unlockOnly ? '仅允许解锁本稿' : '正在连续编辑' :
       state === 'RETURN_REQUESTED' ? '正在收回' : held ? '正在核验，尚未交接' : '你持有编辑权'
     text(bar,'strong',status)
     if (!held && choices.length > 1) {
@@ -91,6 +92,7 @@ class AgentPage extends SettingTab {
       }
     }
     if (peer) text(bar,'small',peer.client.name + ' · ' + peer.session.slice(0,8) + ' · ' + peer.document + (peer.canSave ? ' · 可保存' : ' · 不保存正文') +
+      (peer.permissions?.includes('lockControl') ? ' · 可锁定本稿，解锁需单独交接' : '') +
       (peer.permissions?.includes('printManage') ? ' · 可改全局导出版式' : peer.permissions?.includes('printWrite') ? ' · 可改本稿导出版式' : '') +
       (peer.permissions?.includes('typographyManage') ? ' · 可管理全局排版和模板' : peer.permissions?.includes('typographyWrite') ? ' · 可改本稿排版' : '') +
       (peer.permissions?.includes('hostWrite') ? ' · 可改所有库的 Typora 更新提醒' : '') +
@@ -107,6 +109,10 @@ class AgentPage extends SettingTab {
     const action = held ? button(bar,recovery ? '重试恢复' : '收回编辑权',() => sessions.reclaim()) :
       button(bar,'已结束输入，交出编辑权',() => { if (peer) void this.giveControl(peer.id) })
     action.onmousedown = e => e.preventDefault()
+    if (!held && peer?.permissions?.includes('lockControl')) {
+      const unlock = button(bar,'已锁稿：仅交接解锁权',() => { void this.giveControl(peer.id,true) })
+      unlock.onmousedown = e => e.preventDefault()
+    }
     if (peer) {
       const disconnect = () => { if (sessions.list().some(p => p.session === peer.session)) sessions.drop(peer.id) }
       const stop = button(bar,'断开',disconnect)
@@ -312,13 +318,14 @@ class AgentPage extends SettingTab {
       text(dialog, 'p', '「允许提案」逐次确认。「连续修改正文」另需本人交出编辑权，之后可连续改稿，不含保存。查看模块为只读。管理模块另需勾选，交接后可连续启停，开关保存到本库。普通图片和导出请求逐次审批，连续执行须另选工作流专项授权。')
       text(dialog, 'p', risk)
       const extras = text(dialog, 'details', '') as HTMLDetailsElement
-      text(extras, 'summary', '另行授权导出版式、排版与共享模板、稿件路径、拖放状态、宿主更新设置、运行时诊断、历史版本读取、导出和删除、撤销重做、整稿替换、编号归属、题注名称、设置、视图、模块、工作流、接收任务、查看或清空记录、导出、图片与分享（默认全部关闭）')
+      text(extras, 'summary', '另行授权文稿编辑锁、导出版式、排版与共享模板、稿件路径、拖放状态、宿主更新设置、运行时诊断、历史版本读取、导出和删除、撤销重做、整稿替换、编号归属、题注名称、设置、视图、模块、工作流、接收任务、查看或清空记录、导出、图片与分享（默认全部关闭）')
       text(extras, 'p', '“仅接收任务”忽略附加勾选。以下仅对这次配对生效。传输和迁移还需勾选当前稿件图片；上传另需远端新建；分享另需图库与远端新建。工作流连续导出或转换还需勾选运行或管理工作流，并选择连续修改。')
       const grid = text(extras, 'div', '')
       grid.className = 'agent-permissions'
       const selected = new Set<Permission>()
       for (const key of Object.keys(permissions) as Permission[]) {
         if ((key === 'workflowImages' || key === 'workflowExport') && (!this.port.services || !this.port.configuration)) continue
+        if ((key === 'lockRead' || key === 'lockControl') && !this.port.documentLock?.()) continue
         if (key.startsWith('print') && !this.port.exportLayout?.()?.available()) continue
         if (key.startsWith('typography') && !this.port.typography?.()) continue
         if (key.startsWith('host') && !this.port.hostUpdates?.()) continue
@@ -339,7 +346,7 @@ class AgentPage extends SettingTab {
         const inbox = button(actions, '仅接收任务', () => sessions.decide(pending.id, 'inbox'))
         inbox.title = '只接收本次预览范围，不叠加勾选项'
       }
-      const basic = () => [...selected].filter(key => key !== 'printWrite' && key !== 'printManage' && key !== 'typographyWrite' && key !== 'typographyManage' && key !== 'hostCheck' && key !== 'hostWrite' && key !== 'recoveryResolve' && key !== 'recoveryExport' && key !== 'recoveryDelete' && key !== 'documentHistory' && key !== 'workflowImages' && key !== 'workflowExport' && key !== 'moduleManage' && key !== 'viewControl' && key !== 'configWrite' && key !== 'formatDelete' && key !== 'workflowManage')
+      const basic = () => [...selected].filter(key => key !== 'lockControl' && key !== 'printWrite' && key !== 'printManage' && key !== 'typographyWrite' && key !== 'typographyManage' && key !== 'hostCheck' && key !== 'hostWrite' && key !== 'recoveryResolve' && key !== 'recoveryExport' && key !== 'recoveryDelete' && key !== 'documentHistory' && key !== 'workflowImages' && key !== 'workflowExport' && key !== 'moduleManage' && key !== 'viewControl' && key !== 'configWrite' && key !== 'formatDelete' && key !== 'workflowManage')
       button(actions, '读取正文', () => sessions.decide(pending.id, 'read', basic()))
       button(actions, '正文及检查', () => sessions.decide(pending.id, 'inspect', basic()))
       button(actions, '允许提案', () => sessions.decide(pending.id, 'propose', basic()))
