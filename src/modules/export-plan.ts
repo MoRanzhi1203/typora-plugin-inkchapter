@@ -30,6 +30,7 @@ export function exportContext(host: PackageHost, scope: ModuleScope) {
     return { key: bound.editorPath, markdown: editor.getMarkdown(), generation, revision }
   }
   const equations = () => scope.get<FormulaReader>('formula.facts')?.() ?? []
+  const style = () => scope.get<import('../heading-numbering/typography-control').TypographyControl>('heading.typography')?.exportStyle() ?? { typography:undefined,title:false }
   const plan = ({ key: file, markdown }: ReturnType<typeof source>): ExportNumbers => {
     // Typora exports the same source headings and TOC it is editing.
     const lines = markdown.split(/\r\n?|\n/)
@@ -45,16 +46,16 @@ export function exportContext(host: PackageHost, scope: ModuleScope) {
     const of = (kind: ScannedNumberedObject['kind']) => objects.filter(item => item.kind === kind)
     const fences = of('code').map(o => ({ ...binding(o), body: lines.slice(o.startLine, o.endLine - 1).join('\n') }))
     const formulas = equations().map(p => p.sourceNumberPresent ? null : p.renderedNumber)
-    return { headings: [], fences, formulas, columns: markdownColumns(markdown, { objects }), figures: of('figure').map(binding), tables: of('table').map(binding),
+    return { ...style(),headings: [], fences, formulas, columns: markdownColumns(markdown, { objects }), figures: of('figure').map(binding), tables: of('table').map(binding),
       styled: true, imageData: localImageResolver(file, markdown) }
   }
   const capture = () => {
-    const start = source(), value = plan(start)
+    const start = source(), value = plan(start), appearance = JSON.stringify(style())
     return () => {
       const live = source()
       return start.generation === live.generation && start.key === live.key && start.revision === live.revision &&
-        start.markdown === live.markdown ? value : null
+        start.markdown === live.markdown && appearance === JSON.stringify(style()) ? value : null
     }
   }
-  return { source, equations, plan, capture }
+  return { source, equations, plan, capture, style }
 }

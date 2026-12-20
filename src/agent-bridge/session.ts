@@ -36,6 +36,7 @@ type Saved = SaveReceipt & { clientId: string; docId: string; version: string }
 interface Peer {
   recovery?: RecoveryReader
   pendingResolution?: { version:string; diskHash:string; candidateHash:string }
+  typography?: { control:NonNullable<ReturnType<NonNullable<SourcePort['typography']>>>; preferences:import('../heading-numbering/typography-preferences').TypographyPreferences; busy:boolean }
   host?: HostSettings
   hostBusy?: boolean
   runtime?: RuntimeDiagnostics
@@ -494,6 +495,10 @@ export class Sessions {
       else if (choice !== 'deny') {
         const canSave = choice === 'save', continuous = canSave || choice === 'operate', propose = continuous || choice === 'propose'
         if (continuous && (!this.source.lockEditor || !this.source.inputClear)) throw new Refusal('CAPABILITY_UNAVAILABLE')
+        const layout = permissions.includes('typographyManage'), typeWrite = layout || permissions.includes('typographyWrite')
+        if (typeWrite && !continuous) throw new Refusal('PERMISSION_DENIED')
+        if (typeWrite && !permissions.includes('typographyWrite')) permissions = [...permissions,'typographyWrite']
+        if (typeWrite && !permissions.includes('typographyRead')) permissions = [...permissions,'typographyRead']
         const hostEffects = permissions.includes('hostWrite') || permissions.includes('hostCheck')
         if (hostEffects && !continuous) throw new Refusal('PERMISSION_DENIED')
         if (hostEffects && !permissions.includes('hostRead')) permissions = [...permissions,'hostRead']
@@ -528,6 +533,11 @@ export class Sessions {
         if (permissions.includes('moduleManage') && (!manage || !this.source.modules || !this.source.writer?.clean)) throw new Refusal('PERMISSION_DENIED')
         if (manage && !permissions.includes('moduleInspect')) permissions = [...permissions,'moduleInspect']
         p.grant = new DocumentGrant(this.source, lease, this.host, choice === 'inspect' || propose, propose, permissions, choice === 'inbox', continuous, canSave, !!this.io.ping)
+        if (permissions.includes('typographyRead')) {
+          const control = this.source.typography?.()
+          if (!control) throw new Refusal('CAPABILITY_UNAVAILABLE')
+          p.typography = { control,preferences:control.preferences(),busy:false }
+        }
         if (permissions.includes('hostRead')) {
           const service = this.source.hostUpdates?.()
           if (!service) throw new Refusal('CAPABILITY_UNAVAILABLE')
@@ -543,8 +553,9 @@ export class Sessions {
           if (!protection) throw new Refusal('CAPABILITY_UNAVAILABLE')
           p.recovery = new RecoveryReader(p.grant,protection,this.now)
         }
-        if (continuous) p.authority = new LocalGrant(this.subject(p),manage || configWrite || editFlows || hostEffects ? 'manage' : 'operate','preAuthorized',
+        if (continuous) p.authority = new LocalGrant(this.subject(p),manage || configWrite || editFlows || hostEffects || typeWrite ? 'manage' : 'operate','preAuthorized',
           ['document.read','document.inspect','document.write',...(canSave ? ['document.save' as const] : []),
+            ...(typeWrite ? ['typography.write'] as const : []), ...(layout ? ['typography.manage'] as const : []),
             ...(permissions.includes('hostWrite') ? ['host.write'] as const : []),
             ...(permissions.includes('hostCheck') ? ['host.check'] as const : []),
             ...(history ? ['document.history'] as const : []),
@@ -628,6 +639,74 @@ export class Sessions {
     } catch (error) { refusal = error instanceof Refusal ? error.code : 'DOCUMENT_UNBOUND' }
     this.io.send(id, failure(requestId, refusal))
     this.drop(id, refusal)
+  }
+  private typography(id:string,p:Peer,tool:Tool,requestId:string,args:Args,start:number) {
+    const pair = p.typography, grant = p.grant, authority = p.authority, generation = this.source.actions?.generation ?? 0
+    if (!pair || !grant || p.inbox?.receipt || !grant.permissions.includes('typographyRead')) throw new Refusal('PERMISSION_DENIED')
+    const { control,preferences } = pair
+    const sample = () => {
+      if (this.peers.get(id) !== p || p.expires <= this.now() || p.inbox?.receipt) throw new Refusal('PERMISSION_DENIED')
+      if (this.source.typography?.() !== control || generation !== (this.source.actions?.generation ?? 0)) throw new Refusal('CAPABILITY_UNAVAILABLE')
+      return grant.snapshot(args)
+    }
+    const lease = sample()
+    if (tool === 'inkchapter_get_typography') {
+      try {
+        const data = preferences.inspect(lease.key,generation,args.offset,args.configVersion,args.name)
+        sample()
+        this.record(p,tool,'OK',start)
+        this.io.send(id,{ requestId,ok:true,data })
+        return
+      } catch (error) {
+        if (error instanceof Refusal) throw error
+        throw new Refusal(error instanceof CapabilityError ? error.code : 'TASK_FAILED')
+      }
+    }
+    const shared = grant.permissions.includes('typographyManage')
+    const scope = shared ? 'typography.manage' : 'typography.write'
+    if (!authority || !grant.permissions.includes('typographyWrite') || !shared && (tool.endsWith('_template') || args.target && args.target !== 'doc')) {
+      throw new Refusal('PERMISSION_DENIED')
+    }
+    let done = false
+    const guard = () => {
+      if (done || this.now() >= start + 3500) throw new Refusal('TIMEOUT')
+      sample()
+      if (p.authority !== authority || !authority.permits(this.subject(p),scope,this.now())) throw new Refusal('PERMISSION_DENIED')
+      if (this.saving || p.saveUnknown || [...this.peers.values()].some(row => row.tasks?.busy || row.reserving || row.operations?.reviewing || row.workflows?.busy)) throw new Refusal('TASK_BUSY')
+    }
+    guard()
+    if (pair.busy) throw new Refusal('TASK_BUSY')
+    if (this.editing.status(p.session).ownerEpoch !== args.ownerEpoch) throw new Refusal('EDIT_OWNERSHIP_REQUIRED')
+    pair.busy = true
+    const finish = (code?:Code,data?:unknown) => {
+      if (done) return
+      done = true; pair.busy = false; clearTimeout(timer)
+      if (this.peers.get(id) !== p) return
+      if (code === 'IME_ACTIVE' && this.editing.status(p.session).ownerEpoch === args.ownerEpoch) this.editing.release(true)
+      this.record(p,tool,code ?? 'OK',start)
+      this.io.send(id,code ? failure(requestId,code) : { requestId,ok:true,data })
+      if (code === 'DOCUMENT_UNBOUND' || code === 'DOC_NOT_AUTHORIZED') this.drop(id,code)
+    }
+    const timer = setTimeout(() => finish('TIMEOUT'),3500)
+    void preferences.lock(async () => {
+      guard()
+      if (!await this.source.inputClear?.()) throw new Refusal('IME_ACTIVE')
+      guard()
+      return this.editing.transact(args.ownerEpoch!,this.target(p),current => {
+        const baseline = this.source.writer!.baseline(lease)
+        const verify = () => {
+          guard()
+          if (!current()) throw new Refusal('EDIT_OWNERSHIP_REQUIRED')
+          if (this.source.writer!.baseline(lease) !== baseline) throw new Refusal('SOURCE_DISK_CONFLICT')
+        }
+        const result = preferences.commit(lease.key,generation,args,shared,verify)
+        if (result.status !== 'UNCHANGED') for (const other of this.peers.values()) {
+          other.modulePlan = undefined
+          other.operations?.cancelPending()
+        }
+        return result
+      },() => ({ target:this.target(p),expected:lease.markdown }))
+    }).then(data => finish(undefined,data),e => finish(e instanceof CapabilityError || e instanceof Refusal ? e.code : 'TASK_FAILED'))
   }
   private hostSettings(id: string, p: Peer, tool: Tool, requestId: string, args: Args, start: number) {
     const host = p.host, authority = p.authority
@@ -761,6 +840,7 @@ export class Sessions {
       if (tool.includes('_workflow') && (!p.workflows || p.inbox?.receipt)) throw new Refusal('PERMISSION_DENIED')
       if (tool === 'inkchapter_invoke_action' && value.args.capabilityId === 'image.validate')
         return this.checkImage(id,p,requestId,value.args,start)
+      if (tool.includes('_typography')) return this.typography(id,p,tool,requestId,value.args,start)
       if (tool.endsWith('_host_settings')) return this.hostSettings(id,p,tool,requestId,value.args,start)
       if (tool === 'inkchapter_check_connection') return this.checkConnection(id,p,requestId,start)
       const recovery = tool.endsWith('_recovery')

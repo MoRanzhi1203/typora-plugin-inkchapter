@@ -1,3 +1,5 @@
+import { TypographyControl, isDocumentTitle } from '../heading-numbering/typography-control'
+import '../heading-numbering/layout-dialog.scss'
 import { reconcileNativeHeadings } from '../infrastructure/native-heading-history'
 import { OutlineToolbarController } from '../heading-numbering/outline-toolbar-controller'
 import { saveHeadingSettings } from '../heading-numbering/heading-numbering-scope-store'
@@ -29,6 +31,12 @@ import '../heading-numbering/outline-labels.scss'
 export const activate: PackageFeature = (host, scope) => {
   const { app, settings, home } = host
   const source = requireSource(scope), { session } = source
+  const typography = new TypographyControl(() => session.binding().editorPath ?? '',isDocumentTitle)
+  scope.own(() => typography.dispose())
+  typography.refresh()
+  scope.own(app.workspace.on('active-leaf:change',() => typography.refresh()))
+  scope.own(app.commands.register({ id:'ranzhi.inkchapter:inkchapter.document.typography',title:'墨章：文档排版',scope:'editor',callback:() => typography.show() }))
+  scope.provide('heading.typography',typography)
   const key = headingDocumentKey(host)
   const adapter = new HeadingDomAdapter(), outline = new OutlineLabelController()
   const toc = acquireToc(host, scope, 'headings')

@@ -1,6 +1,6 @@
 /** Shared, closed schemas. No host, SDK or platform imports. */
 export const protocol = '1.4'
-export const connectorVersion = '1.43.0'
+export const connectorVersion = '1.44.0'
 export const frameLimit = 65536
 export const idPattern = /^[a-f0-9]{32}$/
 export type Patch = { start: number; end: number; before: string; after: string }
@@ -10,6 +10,9 @@ export const permissions = {
   recoveryDelete: '预先允许永久删除本稿指定的已解决恢复记录（须选连续修改，含历史读取，不可撤销）',
   recoveryResolve: '预先允许恢复、保留或合并本稿版本（含历史读取，需连续修改和交接，可能替换正文，不含保存）',
   recoveryRead: '查看当前稿件此路径下的历史恢复版本、同步基线和磁盘内容（含已删除的旧正文）',
+  typographyRead: '查看当前稿件、所在文件夹、全局排版和排版模板',
+  typographyWrite: '修改当前稿件排版和导出样式（含查看排版和模板，须选连续修改并交接）',
+  typographyManage: '管理本稿、所在文件夹、全局排版，创建或删除共享排版模板（含查看，须选连续修改并交接）',
   filePath: '读取当前稿件的完整路径和文件树相对路径（可能含账户名和目录名）',
   fileTransferStatus: '查看本窗口文件拖放通道、适配器状态和累计计数（所有稿件合计，不含路径）',
   hostRead: '查看当前 Typora 配置的更新偏好和墨章恢复记录（所有文档库共用）',
@@ -178,6 +181,12 @@ export const definitions = {
   inkchapter_run_workflow: schema({ ...ref, clientId: id, planId: id, ownerEpoch: id },[...required,'clientId','planId']),
   inkchapter_get_workflow_status: schema({ clientId: id, offset },['clientId']),
   inkchapter_cancel_workflow: schema({ clientId: id }),
+  inkchapter_get_typography: schema({ ...cursor,configVersion:id,name:{ type:'string',maxLength:48 } },required),
+  inkchapter_change_typography: schema({ ...ref,ownerEpoch:id,configVersion:id,method:{ type:'string',enum:['patch','reset','academic','apply','undo'] },
+    target:{ type:'string',enum:['doc','folder','global'] },name:{ type:'string',maxLength:48 },settings:{ type:'object',additionalProperties:true } },
+    [...required,'ownerEpoch','configVersion','method']),
+  inkchapter_change_typography_template: schema({ ...ref,ownerEpoch:id,configVersion:id,method:{ type:'string',enum:['create','delete'] },
+    name:{ type:'string',maxLength:48 },settings:{ type:'object',additionalProperties:true } },[...required,'ownerEpoch','configVersion','method','name']),
   inkchapter_get_host_settings: schema(ref),
   inkchapter_plan_host_settings: schema({ ...ref, method:{ type:'string',enum:['suppress','restore','check'] } }),
   inkchapter_apply_host_settings: schema({ ...ref,planId:id,ownerEpoch:id }),
@@ -222,7 +231,7 @@ export function controlsView(tool: unknown, args: unknown) {
   return tool === 'inkchapter_invoke_action' && isObject(args) && viewIds.some(id => id === args.capabilityId)
 }
 export function usesResources(permission: Permission) {
-  return permission !== 'filePath' && permission !== 'fileTransferStatus' && permission !== 'hostRead' && permission !== 'hostWrite' && permission !== 'hostCheck' && permission !== 'runtimeRead' && permission !== 'runtimeClear' && permission !== 'recoveryResolve' && permission !== 'recoveryExport' && permission !== 'recoveryDelete' && permission !== 'recoveryRead' && permission !== 'recordsRead' && permission !== 'recordsClear' && permission !== 'documentHistory' && permission !== 'replaceDocument' && permission !== 'headingOwnership' && permission !== 'captionNames' && permission !== 'workflowExport' && permission !== 'workflowImages' && permission !== 'dispatch' && permission !== 'moduleInspect' && permission !== 'moduleManage' && permission !== 'viewControl' &&
+  return !permission.startsWith('typography') && permission !== 'filePath' && permission !== 'fileTransferStatus' && permission !== 'hostRead' && permission !== 'hostWrite' && permission !== 'hostCheck' && permission !== 'runtimeRead' && permission !== 'runtimeClear' && permission !== 'recoveryResolve' && permission !== 'recoveryExport' && permission !== 'recoveryDelete' && permission !== 'recoveryRead' && permission !== 'recordsRead' && permission !== 'recordsClear' && permission !== 'documentHistory' && permission !== 'replaceDocument' && permission !== 'headingOwnership' && permission !== 'captionNames' && permission !== 'workflowExport' && permission !== 'workflowImages' && permission !== 'dispatch' && permission !== 'moduleInspect' && permission !== 'moduleManage' && permission !== 'viewControl' &&
     permission !== 'formatDelete' && permission !== 'configRead' && permission !== 'configWrite' && permission !== 'workflowRun' && permission !== 'workflowManage'
 }
 export type Tool = keyof typeof definitions
@@ -274,6 +283,9 @@ export const routes = {
   inkchapter_run_workflow: 'workflow.run',
   inkchapter_get_workflow_status: 'workflow.status',
   inkchapter_cancel_workflow: 'workflow.cancel',
+  inkchapter_get_typography: 'typography.inspect',
+  inkchapter_change_typography: 'typography.settings',
+  inkchapter_change_typography_template: 'typography.template',
   inkchapter_get_host_settings: 'host.inspect',
   inkchapter_plan_host_settings: 'host.plan',
   inkchapter_apply_host_settings: 'host.settings',

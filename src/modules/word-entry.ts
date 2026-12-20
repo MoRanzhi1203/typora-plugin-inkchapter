@@ -17,7 +17,7 @@ export const activate: PackageFeature = (host, scope) => {
     return wordImagePlan(markdown, key)
   }, () => {
     const { markdown } = context.source()
-    return { typography: undefined, title: false, columns: markdownColumns(markdown, scanMarkdownNumberedObjects(markdown)) }
+    return { ...context.style(), columns: markdownColumns(markdown, scanMarkdownNumberedObjects(markdown)) }
   }))
   scope.own(bindFormulaDocxExport(api, () => [...context.equations()], () => {
     const { markdown } = context.source(), captured = context.capture()

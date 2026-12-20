@@ -130,7 +130,8 @@
     "optional": [],
     "provides": [
       "heading.facts",
-      "heading.rules"
+      "heading.rules",
+      "heading.typography"
     ],
     "host": [
       "workspace"
@@ -145,6 +146,8 @@
     ],
     "resources": [
       "src/modules/headings-entry.ts",
+      "src/heading-numbering/typography-control.ts",
+      "src/heading-numbering/typography-preferences.ts",
       "src/modules/heading-rules.ts",
       "src/modules/heading-policies.ts",
       "src/modules/heading-exceptions.ts",

@@ -1,14 +1,14 @@
 import { canOpenDialog } from '../utils/ui-interaction'
 import { academic, chineseSizes, documentCss, typography, type Typography } from './document-typography'
 
-const base = 'inkchapter.layout.typography'
-const templatesKey = base + '.templates'
-// Keep legacy keys readable. Upgrade only the scope the user explicitly saves.
-export function savedTypography(previous: Partial<Typography>, changes: Partial<Typography>) {
-  const merged: Record<string,unknown> = {...previous,...changes,version:2}
-  for (const key of ['theme','latinBold','eastAsiaBold','westernBold']) delete merged[key]
-  return merged
+import { base, templatesKey, savedTypography, targetKey, capture, equal, exclusiveTypography, TypographyPreferences } from './typography-preferences'
+export { savedTypography } from './typography-preferences'
+export function isDocumentTitle(): boolean {
+  const first = document.querySelector<HTMLElement>('#write > h1')
+  return !!first && !first.dataset.inkchapterHeadingNumber && !/^\s*(?:\d+[.、 ]|第\S+章)/.test(first.textContent ?? '') &&
+    document.querySelectorAll('#write > h1').length === 1
 }
+
 function templates(): Map<string,Typography> {
   const items = new Map<string,Typography>()
   const data = read(templatesKey)
@@ -22,8 +22,7 @@ function read(key:string):Partial<Typography> {
 }
 
 export function documentTypography(path: string) {
-  return typography(read(base),path ? read(base+':'+path.replace(/[\\/][^\\/]+$/,'')) : {},
-    path ? read(base+':'+path) : {})
+  return typography(read(base),path ? read(targetKey(path,'folder')) : {},path ? read(targetKey(path,'doc')) : {})
 }
 
 export function exportTypography(t: Typography) {
@@ -51,6 +50,11 @@ export function typographyControlCss(t: Typography, title: boolean): string {
 }
 
 export class TypographyControl {
+  private disposed = false
+  preferences() {
+    return new TypographyPreferences(() => this.disposed ? '' : this.key(),() => this.refresh(),() => this.disposed || !!this.dialog?.open)
+  }
+  exportStyle() { return { typography:this.forExport(),title:this.title() } }
   private node = document.createElement('style')
   private dialog?: HTMLDialogElement
   private readonly updated = (event:StorageEvent) => {
@@ -73,6 +77,7 @@ export class TypographyControl {
     if (!this.node.isConnected) document.head.append(this.node)
   }
   dispose() {
+    this.disposed = true
     window.removeEventListener('storage',this.updated)
     this.dialog?.remove()
     this.node.remove()
@@ -121,6 +126,7 @@ export class TypographyControl {
       <output></output><footer><button type="button">取消</button><button type="button">恢复继承</button><button type="submit">应用</button></footer></form>`
     const form=dialog.querySelector('form')!
     const input=(k:string)=>form.elements.namedItem(k) as HTMLInputElement
+    let original = capture(key)
     const initial=this.current()
     function fill(values:Typography) {
       for (const [name,value] of Object.entries(values)) {
@@ -157,17 +163,28 @@ export class TypographyControl {
         error.textContent=''
       } catch(e) { error.textContent=(e as Error).message }
     }
-    const apply=(reset:boolean)=>{
+    const write = (work:()=>void) => {
+      const submit = () => {
+        if (this.disposed || this.dialog !== dialog || !dialog.open) return
+        if (key !== this.key() || !equal(original,capture(key))) throw Error('文稿或排版已变动，请重新打开设置')
+        work()
+        original = capture(key)
+      }
+      const failed = (e:unknown) => { error.textContent = (e as Error).message }
+      if (navigator.locks) void exclusiveTypography(submit).catch(failed)
+      else try { submit() } catch(e) { failed(e) }
+    }
+    const apply=(reset:boolean)=>write(()=>{
       try {
         const scope=input('scope').value
         if (key!==this.key() || (!key && scope!=='global')) throw Error('请先保存当前文档并重新打开设置')
-        const target=scope==='global' ? base : base+':'+(scope==='folder' ? key.replace(/[\\/][^\\/]+$/,'') : key)
+        const target=targetKey(key,scope as 'global'|'folder'|'doc')
         if (reset) localStorage.removeItem(target)
         else localStorage.setItem(target,JSON.stringify(savedTypography(read(target),changes())))
         this.refresh()
         dialog.close()
       } catch(e) { error.textContent=(e as Error).message }
-    }
+    })
     form.onsubmit=e=>{e.preventDefault();apply(false)}
     const preset=form.querySelector<HTMLSelectElement>('select[name=preset]')!
     for (const name of templates().keys()) preset.add(new Option(name,'user:'+name))
@@ -178,7 +195,7 @@ export class TypographyControl {
       fill(name ? templates().get(name) ?? initial : preset.value==='default' ? academic : initial)
       form.dispatchEvent(new Event('input'))
     }
-    input('savePreset').onclick=()=>{
+    input('savePreset').onclick=()=>write(()=>{
       try {
         const name=input('templateName').value.trim()
         const items=templates()
@@ -190,8 +207,8 @@ export class TypographyControl {
         input('deletePreset').disabled=false
         error.textContent=''
       } catch(e) { error.textContent=(e as Error).message }
-    }
-    input('deletePreset').onclick=()=>{
+    })
+    input('deletePreset').onclick=()=>write(()=>{
       if (!preset.value.startsWith('user:')) return
       const items=templates()
       items.delete(preset.value.slice(5))
@@ -199,7 +216,7 @@ export class TypographyControl {
       preset.remove(preset.selectedIndex)
       preset.value=''
       preset.dispatchEvent(new Event('change'))
-    }
+    })
     const buttons=form.querySelectorAll<HTMLButtonElement>('footer button')
     buttons[0].onclick=()=>dialog.close()
     buttons[1].onclick=()=>apply(true)

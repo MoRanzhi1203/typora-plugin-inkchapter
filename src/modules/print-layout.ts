@@ -3,7 +3,7 @@ import { ExportLayout } from '../heading-numbering/export-layout'
 import type { ModuleScope } from '../core/module-runtime'
 import type { PackageHost } from './package-host'
 import type { exportContext } from './export-plan'
-import '../heading-numbering/export-layout.scss'
+import '../heading-numbering/layout-dialog.scss'
 
 const shared = new WeakMap<PackageHost, { layout: ExportLayout; formats: Set<string>; cleanup: (() => void)[] }>()
 export function acquirePrint(host: PackageHost, scope: ModuleScope, format: 'pdf' | 'image') {

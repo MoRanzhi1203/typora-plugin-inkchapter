@@ -146,7 +146,7 @@ import { bindFormulaImageExport } from './heading-numbering/formula-native-expor
 import { bindFormulaDocxExport } from './heading-numbering/formula-native-docx'
 import { bindNumberedHtml, exportNumbers, markdownColumns } from './heading-numbering/numbered-native-export'
 import { ExportLayout } from './heading-numbering/export-layout'
-import { TypographyControl, documentTypography, exportTypography } from './heading-numbering/typography-control'
+import { TypographyControl, isDocumentTitle, documentTypography, exportTypography } from './heading-numbering/typography-control'
 import { localImageResolver } from './infrastructure/export-local-image'
 import { bindPngCapture } from './infrastructure/png-capture'
 import { bindWordLayout, wordImagePlan } from './infrastructure/word-layout'
@@ -459,6 +459,7 @@ function describeAutoSync(settings: ImageSettings): string {
 
 export default class extends Plugin<InkChapterSettings> {
 
+  private typographyControl?: TypographyControl
   private numberingService?: HeadingNumberingService
   private numberingPersistence?: NumberingPersistenceService
   private objectNumberingPersistence?: ObjectNumberPersistenceService
@@ -1596,12 +1597,6 @@ export default class extends Plugin<InkChapterSettings> {
     } catch { return }
   }
 
-  private isDocumentTitle(): boolean {
-    const first = document.querySelector<HTMLElement>('#write > h1')
-    return !!first && !first.dataset.inkchapterHeadingNumber && !/^\s*(?:\d+[.、 ]|第\S+章)/.test(first.textContent ?? '') &&
-      document.querySelectorAll('#write > h1').length === 1
-  }
-
   /** P0 — refuse a write while the editor buffer and the active tab disagree. */
   private assertDocumentBinding(action: string): void {
     const binding = this.source.binding()
@@ -1860,7 +1855,7 @@ export default class extends Plugin<InkChapterSettings> {
       if (!file) throw Error('无法确认当前文档路径')
       const data = renderNumberedDocx(pandoc, dir, exported.markdown, objectPlan.objects, {
         typography: exportTypography(documentTypography(editorPath)),
-        title: this.isDocumentTitle(), columns: markdownColumns(exported.markdown, objectPlan),
+        title: isDocumentTitle(), columns: markdownColumns(exported.markdown, objectPlan),
       }, this.exportImageOptions(file, lease.markdown))
       if (!this.source.isCurrent(lease)) throw Error('文档已变化，已取消导出')
       outputName = writeNumberedCopy(dir, exported.fileName.replace(/\.numbered\.md$/i, '.numbered.docx'), data)
@@ -2526,10 +2521,10 @@ export default class extends Plugin<InkChapterSettings> {
       this.register(bindTableCaptionGap())
       this.register(bindPairedNames(this.source))
       const layout = new ExportLayout(() => this.source.binding().editorPath ?? '')
-      const isTitle = () => this.isDocumentTitle()
-      const typography = new TypographyControl(() => this.source.binding().editorPath ?? '', isTitle)
+      const isTitle = isDocumentTitle
+      const typography = this.typographyControl = new TypographyControl(() => this.source.binding().editorPath ?? '', isTitle)
       typography.refresh()
-      this.register(() => typography.dispose())
+      this.register(() => { this.typographyControl = undefined; typography.dispose() })
       this.register(this.app.workspace.on('active-leaf:change', () => typography.refresh()) as never)
       this.registerCommand({id:'inkchapter.document.typography',title:'墨章：文档排版',scope:'editor',callback:()=>typography.show()})
       this.register(bindWordLayout((editor as unknown as { export?: Parameters<typeof bindWordLayout>[0] }).export,
@@ -4507,6 +4502,7 @@ export default class extends Plugin<InkChapterSettings> {
       formula: [formulaAction(() => this.source.lease().markdown, () => this.captionService?.formulaDocxExportPlans())],
     }, () => addAgentPage(settingsHome, this.source, this.app.commands, {
       actions: this.actions,
+      typography: () => manager.state('headings').state === 'ENABLED' ? this.typographyControl : undefined,
       configuration: () => new UiConfiguration({ store: pluginSettings, generation: () => this.actions.generation,
         numbering: kind => kind === 'heading'
           ? this.numberingService && manager.state('headings').state === 'ENABLED'

@@ -11,6 +11,7 @@ export const activate: PackageFeature = ({ home, app, actions, modules, configur
   const checks = () => scope.get<DocumentCheck>('document.check')
   scope.own(addAgentPage(home, requireSource(scope).session, app.commands, {
     actions, modules,
+    typography: () => scope.get('heading.typography'),
     configuration: () => new UiConfiguration({ store: configuration, generation: () => actions.generation,
       numbering: kind => scope.get(kind + '.rules'),
       moduleVersion: id => modules.catalog.find(m => m.id === id)?.version,

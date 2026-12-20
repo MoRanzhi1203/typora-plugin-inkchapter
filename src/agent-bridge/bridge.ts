@@ -60,7 +60,7 @@ export class Bridge {
         pending.shift(); next()
       }
       const args = (value as { args?: unknown } | null)?.args
-      if (structural(tool,args) || controlsView(tool,args) || typeof tool === 'string' && /^inkchapter_(propose_edits|propose_replacement|propose_diagnostic_fixes|execute_operation|undo_document|redo_document|apply_host_settings|apply_modules|change_settings|change_template|change_workflow|save_document|request_apply|apply_resource_transfer|propose_resource_transfer|create_share_manifest|export_document|apply_recovery|export_recovery|delete_recovery|query_gallery)$/.test(tool)) this.input(deliver)
+      if (structural(tool,args) || controlsView(tool,args) || typeof tool === 'string' && /^inkchapter_(propose_edits|propose_replacement|propose_diagnostic_fixes|execute_operation|undo_document|redo_document|change_typography|change_typography_template|apply_host_settings|apply_modules|change_settings|change_template|change_workflow|save_document|request_apply|apply_resource_transfer|propose_resource_transfer|create_share_manifest|export_document|apply_recovery|export_recovery|delete_recovery|query_gallery)$/.test(tool)) this.input(deliver)
       else deliver('CLEAR')
     }
     next()
