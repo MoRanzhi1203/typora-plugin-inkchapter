@@ -103,7 +103,10 @@ const basic = (fields) => ({ type: 'object', required: Object.keys(fields), prop
   Object.entries(fields).map(([name,type]) => [name,{ type }])) })
 const page = basic({ items: 'array', nextOffset: ['integer','null'] })
 const fragment = basic({ version: 'string', markdown: 'string', offset: 'integer', nextOffset: ['integer','null'], truncated: 'boolean' })
+const historyResult = basic({ docId:'string', version:'string', status:'string', direction:'string', bufferVerified:'boolean', disk:'string' })
+const historyRoute = id => id === 'document.undo' || id === 'document.redo'
 const outputs = {
+  'document.undo': historyResult, 'document.redo': historyResult,
   'bridge.capabilities': basic({ protocol: 'string', paired: 'boolean', available: 'array', unavailable: 'object', aliases: 'object' }),
   'document.active': basic({ id: 'string', version: 'string', displayName: 'string', hostInstanceId: 'string' }),
   'document.read': fragment, 'heading.outline': page, 'section.read': fragment, 'diagnostic.list': page, 'image.references': page,
@@ -134,7 +137,7 @@ const aliases = tools.map(tool => {
   const outputSchema = outputs[id] ?? outputs[service]
   ensure(outputSchema && !bindings.has(id),'Missing output or duplicate route: ' + tool)
   const base = { document: 'session', inbox: 'assignments', tasks: 'tasks', operations: 'operations' }[service]
-  return { id, tool, service, inputSchema, outputSchema, tests: id.startsWith('workflow.') ? ['src/core/workflow.test.ts','src/agent-bridge/operations.test.ts'] : id.startsWith('template.') ? ['src/settings/setting-templates.test.ts','src/agent-bridge/operations.test.ts'] : ['src/agent-bridge/' + base + '.test.ts'] }
+  return { id, tool, service, inputSchema, outputSchema, tests: historyRoute(id) ? ['src/agent-bridge/operations.test.ts'] : id.startsWith('workflow.') ? ['src/core/workflow.test.ts','src/agent-bridge/operations.test.ts'] : id.startsWith('template.') ? ['src/settings/setting-templates.test.ts','src/agent-bridge/operations.test.ts'] : ['src/agent-bridge/' + base + '.test.ts'] }
 })
 const routes = new Map(aliases.map(row => [row.id,row]))
 ensure(routes.size === tools.length,'Duplicate protocol id')
@@ -202,7 +205,7 @@ const actions = inventory.map(row => {
     'heading.outline':'document.inspect','section.read':'document.inspect','diagnostic.list':'document.inspect',
     'diagnostic.propose':'propose','image.references':'resources','gallery.list':'gallery','share.create':'share',
     'diagnostic.fix':'propose','image.convert':'migrate','image.upload':'transfer','image.download':'transfer' })[id]
-  const permission = replacement ? ['propose','replaceDocument'] : permissionKey && [permissionKey]
+  const permission = historyRoute(id) ? ['document.write','document.history'] : replacement ? ['propose','replaceDocument'] : permissionKey && [permissionKey]
   if (id === 'format.delete' || id === 'format.reset') permission.push('config.delete-format')
   if (id === 'share.create') permission.push('gallery','remoteWrite')
   if (['image.convert','image.upload','image.download'].includes(id)) permission.push('resources')
@@ -214,6 +217,7 @@ const actions = inventory.map(row => {
     ...((methods || formats) && { service: 'src/modules/heading-formats.ts', fixed: formats ? { formatOffset: 0 } : { operation: 'format' }, methods }),
     ...(diagnosticFix && { service:'src/document-utilities/agent-fix-plan.ts',workflow:id,
       repairActions:['table.caption','code.caption','heading.reconcile'],modes:['selected','allSafe','safeBatch'] }),
+    ...(historyRoute(id) && { service:'src/agent-bridge/history.ts', handoffOnly:true, commandSource:'edit.ownership' }),
     ...(replacement && { service:'src/agent-bridge/replacement.ts',partialEdit:'edit.propose',previewTool:'edit.preview' }),
     ...(outline && { service:'src/modules/outline-actions.ts' }),
     ...(copy && { service: 'src/agent-bridge/numbered-export.ts', workflow: id }),

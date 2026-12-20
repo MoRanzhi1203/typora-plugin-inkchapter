@@ -4,6 +4,7 @@ import { parseMarkdownHeadings } from '../infrastructure/markdown-headings'
 import type { Rotation } from '../infrastructure/section-rotation'
 import type { SourceLease } from '../infrastructure/document-source-transaction'
 import type { DocumentDiagnosticsSnapshot } from '../document-utilities/diagnostics-types'
+import { BufferHistory, type NativeHistory } from './history'
 import type { TaskServices } from './tasks'
 import { collaboration, edits, permitted, protocol, routes, structureIds, isHeadingWrite, isObjectWrite, nameOwner, imageOwner, extensionFix, supports, tasks, tools, usesResources, viewOwner } from './protocol'
 import type { Args, Code, Patch, Tool, TaskTool, Permission } from './protocol'
@@ -23,6 +24,7 @@ export interface SourcePort {
   observeHistory?(): () => void
   feedback?(message: string, warning: boolean): void
   writer?: {
+    history?: NativeHistory
     save?(lease: SourceLease, current: () => boolean): Promise<import('./save').SaveReceipt>
     identity(lease: SourceLease): [string, string]
     clean?(lease: SourceLease): boolean
@@ -79,7 +81,7 @@ export function outline(source: string) {
     return node
   })
 }
-export function capabilities(paired: boolean, inspect = false, check = false, propose = false, repair = false, access?: ReturnType<typeof permitted>, dispatch = false, inboxOnly = false, actions = false, continuous = false, canSave = false, manage = false, configRead = false, configWrite = false, workflows = false, manageWorkflows = false, replaceDocument = false) {
+export function capabilities(paired: boolean, inspect = false, check = false, propose = false, repair = false, access?: ReturnType<typeof permitted>, dispatch = false, inboxOnly = false, actions = false, continuous = false, canSave = false, manage = false, configRead = false, configWrite = false, workflows = false, manageWorkflows = false, replaceDocument = false, history = false) {
   const unavailable: Record<string, Code> = {}
   const available = tools.filter(name => {
     if (name === 'inkchapter_get_capabilities') return true
@@ -93,6 +95,7 @@ export function capabilities(paired: boolean, inspect = false, check = false, pr
       (name === 'inkchapter_change_settings' || name === 'inkchapter_change_template') && !configWrite) unavailable[name] = 'PERMISSION_DENIED'
     else if ((name === 'inkchapter_plan_modules' || name === 'inkchapter_apply_modules') && !manage) unavailable[name] = 'PERMISSION_DENIED'
     else if ((name === 'inkchapter_save_document' || name === 'inkchapter_get_save_status') && !canSave) unavailable[name] = 'PERMISSION_DENIED'
+    else if ((name === 'inkchapter_undo_document' || name === 'inkchapter_redo_document') && !history) unavailable[name] = 'PERMISSION_DENIED'
     else if (name === 'inkchapter_get_edit_state' && !propose || name === 'inkchapter_execute_operation' && !continuous) unavailable[name] = 'PERMISSION_DENIED'
     else if ((name === 'inkchapter_list_actions' || name === 'inkchapter_invoke_action') && !actions) unavailable[name] = 'CAPABILITY_UNAVAILABLE'
     else if (name in tasks && (!access || !supports(name as TaskTool, access))) unavailable[name] = 'PERMISSION_DENIED'
@@ -109,6 +112,7 @@ export function capabilities(paired: boolean, inspect = false, check = false, pr
 
 /** Tokens refer to a retained, exact lease, never a client-supplied hash. */
 export class DocumentGrant {
+  readonly history?: BufferHistory
   readonly docId = opaque()
   private version = opaque()
   private nodes?: ReturnType<typeof outline>
@@ -116,7 +120,14 @@ export class DocumentGrant {
   private readonly diagnosticIds = new Map<string,DocumentDiagnosticsSnapshot['diagnostics'][number]>()
   private readonly diagnosticRefs = new WeakMap<DocumentDiagnosticsSnapshot['diagnostics'][number],string>()
   constructor(private port: SourcePort, private lease: SourceLease, readonly hostInstanceId: string, readonly inspect: boolean, readonly propose = false,
-    readonly permissions: readonly Permission[] = [], readonly inboxOnly = false, readonly continuous = false, readonly canSave = false) {}
+    readonly permissions: readonly Permission[] = [], readonly inboxOnly = false, readonly continuous = false, readonly canSave = false) {
+    if (continuous && permissions.includes('documentHistory') && port.writer?.history) this.history = new BufferHistory(port.writer.history,opaque)
+  }
+  commit(...args: Parameters<NonNullable<SourcePort['writer']>['commit']>) {
+    const write = () => this.port.writer!.commit(...args)
+    if (!this.history || !args[3]) return write()
+    this.history.capture(args[0].markdown,args[1],this.port.actions?.generation ?? 0,write)
+  }
   snapshot(args: Args) {
     const live = this.current()
     if (args.docId !== this.docId) return fail('DOC_NOT_AUTHORIZED')
@@ -279,7 +290,7 @@ export class DocumentGrant {
       this.continuous && this.permissions.includes('moduleManage') && !!this.port.modules && !!this.port.writer?.clean,
       !!this.port.configuration && this.permissions.includes('configRead'), this.continuous && !!this.port.configuration && this.permissions.includes('configWrite'),
       !!this.port.configuration && this.permissions.includes('workflowRun'), this.continuous && !!this.port.configuration && this.permissions.includes('workflowManage'),
-      this.propose && this.permissions.includes('replaceDocument'))
+      this.propose && this.permissions.includes('replaceDocument'), !!this.history)
     if (this.inboxOnly) return fail('PERMISSION_DENIED')
     const changed = this.lease.revision !== live.revision || this.lease.markdown !== live.markdown
     if (tool === 'inkchapter_get_active_document') {

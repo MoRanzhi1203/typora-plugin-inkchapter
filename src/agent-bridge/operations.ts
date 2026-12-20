@@ -291,7 +291,7 @@ export class Operations {
       op.status = 'APPROVED'
       this.record(delegated ? 'delegated' : 'approve', 'OK')
       op.status = 'APPLYING'
-      this.port.writer!.commit(lease, draft.next, (original, next) => {
+      this.grant.commit(lease, draft.next, (original, next) => {
         if (op.approval !== nonce) return false
         op.approval = undefined
         if (ctx.structure && this.port.actions?.generation !== ctx.structure.generation || ctx.effect && !ctx.effect.current()) return false

@@ -47,6 +47,7 @@ export class Sessions {
   readonly editing = new EditOwnership(() => this.io.update(), session => {
     for (const [id, peer] of this.peers) if (peer.session === session) {
       peer.modulePlan = undefined
+      peer.grant?.history?.clear()
       peer.operations?.cancelPending()
       this.releaseClean(id,peer)
     }
@@ -277,6 +278,24 @@ export class Sessions {
     }, () => ({ target: this.target(peer), expected: lease.markdown }))
     return { ...result }
   }
+  private traverse(id: string, peer: Peer, args: Args, direction: 'undo' | 'redo') {
+    if (this.saving || peer.saveUnknown || peer.tasks?.busy || peer.operations?.reviewing) throw new Refusal('TASK_BUSY')
+    const grant = peer.grant, history = grant?.history
+    if (!grant || !history || peer.inbox?.receipt || !peer.authority?.permits(this.subject(peer),'document.history',this.now())) {
+      throw new Refusal('PERMISSION_DENIED')
+    }
+    const target = this.target(peer), lease = grant.snapshot(args)
+    this.editing.transact(args.ownerEpoch!,target,current => {
+      const authorized = () => current() && this.peers.get(id) === peer && peer.authority?.generation === target.grant &&
+        peer.authority.permits(this.subject(peer),'document.history',this.now()) &&
+        peer.authority.permits(this.subject(peer),'document.write',this.now()) && (this.source.actions?.generation ?? 0) === target.generation
+      const expected = history.apply(lease,target.generation,direction,args.commandId!,authorized)
+      if (expected === undefined) throw new Refusal('STALE_PLAN')
+      return expected
+    },expected => ({ target: this.target(peer), expected }))
+    const { version } = grant.call('inkchapter_get_active_document',{}) as { version: string }
+    return { status: 'BUFFER_VERIFIED', bufferVerified: true, disk: 'DISK_UNCONFIRMED', docId: grant.docId, version, direction }
+  }
   private execute(id: string, peer: Peer, args: Args) {
     if (this.saving) throw new Refusal('TASK_BUSY')
     if (!peer.operations || !peer.grant?.continuous || peer.tasks?.busy || peer.inbox?.receipt) throw new Refusal('PERMISSION_DENIED')
@@ -330,6 +349,7 @@ export class Sessions {
     const peer = this.peers.get(id)
     if (peer) {
       peer.authority?.revoke()
+      peer.grant?.history?.clear()
       peer.workflows?.stop()
       peer.imageCheck?.abort()
       this.peers.delete(id)
@@ -445,6 +465,9 @@ export class Sessions {
           p.configuration = this.source.configuration?.()
           if (!p.configuration) throw new Refusal('CAPABILITY_UNAVAILABLE')
         }
+        const history = permissions.includes('documentHistory')
+        if (history && !continuous) throw new Refusal('PERMISSION_DENIED')
+        if (history && !this.source.writer?.history) throw new Refusal('CAPABILITY_UNAVAILABLE')
         const view = permissions.includes('viewControl')
         if (view && !continuous) throw new Refusal('PERMISSION_DENIED')
         const manage = continuous && permissions.includes('moduleManage')
@@ -453,6 +476,7 @@ export class Sessions {
         p.grant = new DocumentGrant(this.source, lease, this.host, choice === 'inspect' || propose, propose, permissions, choice === 'inbox', continuous, canSave)
         if (continuous) p.authority = new LocalGrant(this.subject(p),manage || configWrite || editFlows ? 'manage' : 'operate','preAuthorized',
           ['document.read','document.inspect','document.write',...(canSave ? ['document.save' as const] : []),
+            ...(history ? ['document.history'] as const : []),
             ...(images ? ['resource.read','resource.transfer'] as const : []), ...(exports ? ['export.create'] as const : []),
             ...(editFlows ? ['workflow.manage'] as const : []), ...(permissions.includes('workflowRun') ? ['workflow.run'] as const : []),
             ...(configWrite ? ['config.read','config.write'] as const : []),
@@ -500,7 +524,7 @@ export class Sessions {
               const authorized = () => current() && this.peers.get(id) === p && p.authority?.generation === target.grant &&
                 p.authority.permits(this.subject(p),'resource.transfer',this.now()) && p.authority.permits(this.subject(p),'document.write',this.now()) &&
                 (this.source.actions?.generation ?? 0) === target.generation
-              writer.commit(lease,next,(original,candidate) => {
+              p.grant!.commit(lease,next,(original,candidate) => {
                 if (used || original !== lease || candidate !== next || !authorized()) return false
                 verify()
                 if (writer.baseline(lease) !== baseline) throw new Refusal('SOURCE_DISK_CONFLICT')
@@ -615,7 +639,10 @@ export class Sessions {
         : tool === 'inkchapter_get_template' || tool === 'inkchapter_change_template' ? this.configure(p,value.args,tool === 'inkchapter_change_template','template')
         : tool === 'inkchapter_get_settings' || tool === 'inkchapter_change_settings' ? this.configure(p,value.args,tool === 'inkchapter_change_settings')
         : tool === 'inkchapter_plan_modules' || tool === 'inkchapter_apply_modules' ? this.modules(id,p,value.args,tool === 'inkchapter_apply_modules')
-        : tool === 'inkchapter_get_edit_state' ? { ...this.editing.status(p.session), policy: p.authority?.policy ?? 'perOperation' }
+        : tool === 'inkchapter_get_edit_state' ? { ...this.editing.status(p.session), policy: p.authority?.policy ?? 'perOperation',
+          ...(p.grant?.history && this.editing.status(p.session).ownerEpoch && {
+            history: p.grant.history.state(p.grant.current(),this.source.actions?.generation ?? 0) }) }
+        : tool === 'inkchapter_undo_document' || tool === 'inkchapter_redo_document' ? this.traverse(id,p,value.args,tool === 'inkchapter_undo_document' ? 'undo' : 'redo')
         : tool === 'inkchapter_save_document' || tool === 'inkchapter_get_save_status' ? this.save(p,value.args,tool === 'inkchapter_get_save_status')
         : tool === 'inkchapter_execute_operation' ? this.execute(id,p,value.args)
         : service === 'inbox' ? p.inbox!.call(tool as CollaborationTool, value.args)

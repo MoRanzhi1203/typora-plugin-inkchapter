@@ -1,6 +1,6 @@
 /** Shared, closed schemas. No host, SDK or platform imports. */
 export const protocol = '1.4'
-export const connectorVersion = '1.35.0'
+export const connectorVersion = '1.36.0'
 export const frameLimit = 65536
 export const idPattern = /^[a-f0-9]{32}$/
 export type Patch = { start: number; end: number; before: string; after: string }
@@ -13,6 +13,7 @@ export const permissions = {
   formatDelete: '允许删除未引用的自定义编号格式或重置格式库（须同时允许修改设置并交接）',
   configRead: '查看本库界面、目录、检测、标题格式库、标题、题注和公式编号设置及配置模板',
   configWrite: '查看并修改本库模板、标题格式库、题注和公式编号及本库和本文标题编号、界面、目录和检测设置（须选连续修改）',
+  documentHistory: '撤销或重做本次交接内此连接的正文修改（须选连续修改，不回退磁盘和资源）',
   replaceDocument: '允许显式替换整篇正文（需允许提案或连续修改；不含保存）',
   headingOwnership: '核对并修复本稿全部标题编号归属记录（不修改正文，需允许提案或连续修改）',
   captionNames: '查看并更改本稿表名与代码名（写入题注文件，需允许提案或连续修改）',
@@ -40,7 +41,7 @@ export type Transfer = typeof transfers[number]
 export type Args = { docId?: string; version?: string; offset?: number; sectionId?: string; severity?: string
   capabilityId?: string; schemaVersion?: number; generation?: number; input?: Record<string, unknown>
   workerId?: string; assignmentId?: string; outcome?: 'completed' | 'failed' | 'blocked' | 'cancelled'; result?: string
-  ownerEpoch?: string; candidateHash?: string
+  commandId?: string; ownerEpoch?: string; candidateHash?: string
   method?: string; name?: string; definition?: Record<string,unknown>
   formatId?: string; slot?: number; formatOffset?: number; configVersion?: string; settings?: Record<string,unknown>; operation?: 'batch' | 'undo' | 'numbering' | 'format'
   moduleId?: string; intent?: 'enable' | 'disable'; planId?: string
@@ -143,6 +144,8 @@ export const definitions = {
     intent: { type: 'string', enum: ['enable','disable'] } }),
   inkchapter_apply_modules: schema({ ...ref, planId: id, ownerEpoch: id }),
   inkchapter_get_edit_state: schema({}),
+  inkchapter_undo_document: schema({ ...ref, ownerEpoch: id, commandId: id }),
+  inkchapter_redo_document: schema({ ...ref, ownerEpoch: id, commandId: id }),
   inkchapter_save_document: schema({ ...ref, clientId: id, ownerEpoch: id }),
   inkchapter_get_save_status: schema({ clientId: id }),
   inkchapter_execute_operation: schema({ ...ref, proposalId: id, ownerEpoch: id, candidateHash: { type: 'string', pattern: '^[a-f0-9]{64}$' } }),
@@ -179,7 +182,7 @@ export function controlsView(tool: unknown, args: unknown) {
   return tool === 'inkchapter_invoke_action' && isObject(args) && viewIds.some(id => id === args.capabilityId)
 }
 export function usesResources(permission: Permission) {
-  return permission !== 'replaceDocument' && permission !== 'headingOwnership' && permission !== 'captionNames' && permission !== 'workflowExport' && permission !== 'workflowImages' && permission !== 'dispatch' && permission !== 'moduleInspect' && permission !== 'moduleManage' && permission !== 'viewControl' &&
+  return permission !== 'documentHistory' && permission !== 'replaceDocument' && permission !== 'headingOwnership' && permission !== 'captionNames' && permission !== 'workflowExport' && permission !== 'workflowImages' && permission !== 'dispatch' && permission !== 'moduleInspect' && permission !== 'moduleManage' && permission !== 'viewControl' &&
     permission !== 'formatDelete' && permission !== 'configRead' && permission !== 'configWrite' && permission !== 'workflowRun' && permission !== 'workflowManage'
 }
 export type Tool = keyof typeof definitions
@@ -219,6 +222,8 @@ export const routes = {
   inkchapter_plan_modules: 'module.plan-switch',
   inkchapter_apply_modules: 'module.apply-switch',
   inkchapter_get_edit_state: 'edit.ownership',
+  inkchapter_undo_document: 'document.undo',
+  inkchapter_redo_document: 'document.redo',
   inkchapter_save_document: 'document.save',
   inkchapter_get_save_status: 'document.save-status',
   inkchapter_execute_operation: 'edit.execute',

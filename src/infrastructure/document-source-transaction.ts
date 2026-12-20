@@ -70,6 +70,13 @@ export function matchesFenceLanguages(source: string, next: string, inserts: rea
     && applySourcePatches(source, inserts) === next
 }
 
+/** Shared final checks around a synchronous host edit, including native history traversal. */
+export function verifySourceLease(lease: SourceLease, current: SourceLease, expected: string, before: boolean) {
+  if (current.key !== lease.key || current.renderer !== lease.renderer || current.editor !== lease.editor || current.root !== lease.root
+    || current.generation !== lease.generation || (before && current.revision !== lease.revision)
+    || current.markdown !== expected) throw Error(before ? 'STALE_SOURCE' : 'SOURCE_READBACK_FAILED')
+}
+
 export function commitSource(lease: SourceLease, action: SourceAction, next: string, host: {
   read: () => SourceLease
   authorized: () => boolean
@@ -86,9 +93,7 @@ export function commitSource(lease: SourceLease, action: SourceAction, next: str
   const check = (expected: string, before: boolean) => {
     const current = host.read()
     if (!host.authorized() || (before && action === 'recovery' && !host.authorizeRecovery?.())) throw Error('SOURCE_WRITE_DENIED')
-    if (current.key !== lease.key || current.renderer !== lease.renderer || current.editor !== lease.editor || current.root !== lease.root
-      || current.generation !== lease.generation || (before && current.revision !== lease.revision)
-      || current.markdown !== expected) throw Error(before ? 'STALE_SOURCE' : 'SOURCE_READBACK_FAILED')
+    verifySourceLease(lease,current,expected,before)
   }
   if (lease.markdown === next) {
     check(next, true)

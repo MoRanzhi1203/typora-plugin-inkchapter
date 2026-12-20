@@ -1,4 +1,6 @@
 import { editor } from 'typora'
+import { invokeEditorRedo, invokeEditorUndo, nativeCursor, type TyporaUndoApi } from '../infrastructure/typora-adapter'
+import { verifySourceLease } from '../infrastructure/document-source-transaction'
 import { DocumentEditGuard } from '../document-utilities/document-edit-guard'
 import { saveOnce } from './save'
 import { describe, digest } from '../infrastructure/document-version-io'
@@ -63,7 +65,26 @@ export function editorBarrier(source: SourceSession, blocked: () => boolean): No
 
 /** The adapter has no save path. Only the existing source authority may touch the editor. */
 export function agentWriter(source: SourceSession, refresh?: () => void, inputBlocked = () => false): NonNullable<SourcePort['writer']> {
-  return {
+  const api = editor as unknown as TyporaUndoApi
+  const reconcile = () => {
+    try { source.refreshAfterAgent(); refresh?.() } catch { source.tasks.warning('已写入编辑器，请重新检查大纲和诊断。') }
+  }
+  const writer: NonNullable<SourcePort['writer']> = {
+    history: nativeCursor(api) && {
+      snapshot: () => nativeCursor(api),
+      apply(lease,direction,expected,current,matches) {
+        writer.baseline(lease)
+        if (!source.delegated || !document.hasFocus() || document.hidden || !current()) throw new Refusal('DOCUMENT_LOCKED')
+        try { verifySourceLease(lease,source.lease(),lease.markdown,true) } catch { throw new Refusal('STALE_SOURCE') }
+        if (!matches(false) || !current()) throw new Refusal('STALE_PLAN')
+        try {
+          const result = direction === 'undo' ? invokeEditorUndo(api) : invokeEditorRedo(api)
+          if (!result.ok || !matches(true) || !current()) throw Error('SOURCE_READBACK_FAILED')
+          verifySourceLease(lease,source.lease(),expected,false)
+        } catch { source.revision++; throw new Refusal('READBACK_FAILED') }
+        reconcile()
+      },
+    },
     identity(lease) {
       const base = source.disk.base
       if (!base || source.disk.bound !== lease.key) throw new Refusal('SOURCE_DISK_CONFLICT')
@@ -108,7 +129,8 @@ export function agentWriter(source: SourceSession, refresh?: () => void, inputBl
         }
       }
       if (lease.markdown === next) return
-      try { source.refreshAfterAgent(); refresh?.() } catch { source.tasks.warning('已写入编辑器，请重新检查大纲和诊断。') }
+      reconcile()
     },
   }
+  return writer
 }

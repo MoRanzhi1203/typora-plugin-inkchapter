@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.35.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.36.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -28,7 +28,8 @@ IPC 是逐行 UTF-8 JSON，Broker 在宿主侧添加独立的连接标识。请�
 |propose_replacement|引用、overwrite、offset、totalLength、chunk，续片加 proposalId|允许提案并另授 replaceDocument；先接收，收齐后整稿预案|
 |propose_diagnostic_fixes|引用、可选 code 和 mode，或 diagnostics|允许提案及可用修复规划器；只从同版本 verified 诊断生成预案|
 |preview_edits|proposalId、可选 offset|原稿检查状态、已选补丁、行号、章节和候选哈希|
-|get_edit_state|无|提案权限。返回 state、mine 和 policy；仅当前持有者在 AGENT_OWNED 取得 ownerEpoch|
+|get_edit_state|无|提案权限。返回 state、mine 和 policy；仅当前持有者在 AGENT_OWNED 取得 ownerEpoch；有 documentHistory 时另返 history.undo 和 history.redo（不透明 ID 或 null）|
+|undo_document / redo_document|引用、ownerEpoch、commandId|显式 documentHistory 与连续写入；只遍历当前交接内经验证的原生 reload。核实文档和模块代次、当前版本、输入状态、磁盘基线、栈实例、游标、命令身份及前后全文；最多 16 步且前后文本合计不超过 4194304 个 UTF-16 单元。成功返回 BUFFER_VERIFIED、新版本和 DISK_UNCONFIRMED。收回清空，READBACK_FAILED 禁止重放，不恢复外部副作用。|
 |get_settings|引用|单独的 configRead，返回可用设置、值约束、生效来源、configVersion 和 canUndo|
 |change_settings|引用、ownerEpoch、configVersion、operation、可选 settings|configWrite 与当前交接；batch 批量修改、numbering 修改编号或 undo 撤回上次配置修改|
 |get_template|引用、method、可选 name|configRead；列出、查看或预览本库配置模板|
@@ -308,7 +309,7 @@ apply_modules 在交接期间复查输入法、独占权、源与磁盘一致性
 
 ## 导出、图片与分享权限矩阵
 
-下表沿用同一前缀。除正文权限外，含 dispatch 在内的附加权限均默认关闭。操作参数“意图”指文档引用加本连接唯一的 32 位小写十六进制 clientId。客户端发现 41 项工具；实际可用范围看配对后的 get_capabilities。组合包按需装配 word、pdf、png、web-render、library 和 image-edit；GitHub 需完整包、已初始化的图床配置和可用的本机认证服务。
+下表沿用同一前缀。除正文权限外，含 dispatch 在内的附加权限均默认关闭。操作参数“意图”指文档引用加本连接唯一的 32 位小写十六进制 clientId。客户端发现 43 项工具；实际可用范围看配对后的 get_capabilities。组合包按需装配 word、pdf、png、web-render、library 和 image-edit；GitHub 需完整包、已初始化的图床配置和可用的本机认证服务。
 
 |工具|参数|附加权限及返回|
 |---|---|---|

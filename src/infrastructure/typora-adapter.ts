@@ -104,6 +104,16 @@ export function captureReloadOptions(file: { finalNewline?: boolean }, api: Typo
   }
 }
 
+/** Only live object identities can witness a reload. Serialized snapshots are insufficient. */
+export function nativeCursor(api: TyporaUndoApi) {
+  const manager = api.undo
+  if (!manager?.undo || !manager.redo) return
+  const cursor = Array.isArray(manager.commandStack) ? manager : manager.UndoManager
+  const stack = cursor?.commandStack, index = cursor?.index
+  if (!Array.isArray(stack) || typeof index !== 'number' || !Number.isSafeInteger(index) || index < -1 || index >= stack.length) return
+  return { manager, stack, index }
+}
+
 /** 调用 Typora 自身的撤销命令（与 Ctrl+Z / 菜单 Undo 同一条命令栈）。 */
 export function invokeEditorUndo(api: TyporaUndoApi | null | undefined): TyporaUndoResult {
   return invokeUndoEntry(api, 'undo')

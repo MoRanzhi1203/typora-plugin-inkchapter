@@ -44,18 +44,21 @@ import type { SourcePort } from './document'
 import { candidate } from './patches'
 import { valid, protocol, type Permission } from './protocol'
 import { Sessions } from './session'
+import { agentWriter } from './writer'
+import type { SourceSession } from '../modules/source-session'
 
 const source = '# Draft\r\n\r\nFirst note.\r\n\r\nSecond note.\r\n'
 const replace = (before: string, after: string, input = source) => ({ start: input.indexOf(before), end: input.indexOf(before) + before.length, before, after })
 const changes = [replace('First', 'One'), replace('Second', 'Two')]
-function client(scope: 'save' | 'operate' | 'propose' | 'inspect' | 'read' = 'propose', modules?: Pick<SourcePort,'actions'|'modules'|'configuration'|'services'>, manage = false, view = false, settings?: Permission | Permission[], key = 'fixture/a.md') {
+function client(scope: 'save' | 'operate' | 'propose' | 'inspect' | 'read' = 'propose', modules?: Pick<SourcePort,'actions'|'modules'|'configuration'|'services'>, manage = false, view = false, settings?: Permission | Permission[], key = 'fixture/a.md', history?: NonNullable<SourcePort['writer']>['history']) {
   const id = opaque(), window = opaque()
   let seq = 0, now = 100, disk = 'base', error = false, delayed = false, done = (_ok: boolean) => {}
   const live = { key, renderer: window, generation: 1, revision: 3, editor: {}, markdown: source }
+  if (history) Object.assign(live,{ root:{ isConnected:true } })
   const write = vi.fn((next: string) => { live.markdown = next; live.revision++ })
   const port: SourcePort = { read: () => ({ ...live }), checked: () => null, checking: () => false,
     inputClear: async () => true, lockEditor: () => ({ current: () => true, release: () => {} }),
-    writer: { identity: () => ['file', 'physical'], baseline: () => disk,
+    writer: { history, identity: () => ['file', 'physical'], baseline: () => disk,
       commit(lease, next, approve, _delegated, sectionMove, fenceLanguages) {
         try { commitSource(lease, 'agent', next, { sectionMove, fenceLanguages, read: () => error && write.mock.calls.length ? { ...live, markdown: '?' } : port.read(),
           authorized: () => true, authorizeAgent: approve, write }) }
@@ -877,6 +880,89 @@ describe('delegated operation sessions', () => {
     const { proposalId, candidateHash } = c.call('propose_edits',{ ...ref, changes: [replace(before,after,c.live.markdown)] }).data
     return { ...ref, proposalId, candidateHash }
   }
+  async function nativeHistory(run: (h: {
+    c: ReturnType<typeof client>; stack: { index: number; commandStack: unknown[]; undo: ReturnType<typeof vi.fn> }
+    write: (before?: string,after?: string) => void; state: () => any; args: (direction: 'undo' | 'redo') => any
+    faults: { ime?: boolean; disk?: boolean; wrong?: boolean; stuck?: boolean }
+  }) => void | Promise<void>) {
+    const faults: { ime?: boolean; disk?: boolean; wrong?: boolean; stuck?: boolean } = {}
+    type Step = { tag: string; undo: { type: string }[]; redo: { type: string }[]; before: string; after: string }
+    let c: ReturnType<typeof client>
+    const stack = { commandStack: [{ tag: 'user' }] as Step[], index: 0,
+      undo: vi.fn(() => {
+        const step = stack.commandStack[stack.index]
+        if (!faults.stuck) stack.index--
+        c.write(faults.wrong ? 'wrong' : step.before)
+      }), redo: vi.fn(() => c.write(stack.commandStack[++stack.index].after)) }
+    Object.assign(editor,{ undo: stack })
+    vi.stubGlobal('document',{ hasFocus: () => true, body: { classList: { contains: () => false } } })
+    try {
+      const host = { delegated:true, composing:false, userLocked: () => false, isCurrent: () => true, protection:true,
+        disk: { base: {}, bound:'fixture/a.md', allows: () => !faults.disk }, binding: () => ({ activePath:'fixture/a.md' }),
+        lease: (): unknown => c.port.read(), refreshAfterAgent: () => {} }
+      const native = agentWriter(host as unknown as SourceSession,undefined,() => !!faults.ime).history!
+      c = client('operate',undefined,false,false,'documentHistory','fixture/a.md',native)
+      const commit = c.port.writer!.commit
+      c.port.writer!.commit = (...args) => {
+        commit(...args)
+        stack.commandStack.splice(++stack.index,Infinity,{ tag:'reload',undo:[{ type:'reload' }],redo:[{ type:'reload' }],
+          before:args[0].markdown,after:args[1] })
+      }
+      const state = () => c.call('get_edit_state').data
+      expect(await c.sessions.handoff(c.id)).toBe(true)
+      const { ownerEpoch } = state()
+      const write = (before?: string,after?: string) => {
+        expect(c.call('execute_operation',{ ...plan(c,before,after), ownerEpoch }).data.status).toBe('BUFFER_VERIFIED')
+      }
+      const args = (direction: 'undo' | 'redo') => ({ ...c.ref,version:c.call('get_active_document').data.version,
+        ownerEpoch,commandId:state().history[direction] })
+      await run({ c, stack, write, state, args, faults })
+    } finally { Reflect.deleteProperty(editor,'undo'); vi.unstubAllGlobals() }
+  }
+  it('walks only verified reloads, refuses stale versions and forks redo on a new write', () => nativeHistory(({ c,write,state,args,stack }) => {
+    expect(state().history).toEqual({ undo:null,redo:null })
+    expect(c.call('get_capabilities').data.available).toContain('inkchapter_undo_document')
+    write(); write('Second','Two')
+    const old = args('undo')
+    expect(c.call('undo_document',old).data).toMatchObject({ status:'BUFFER_VERIFIED', disk:'DISK_UNCONFIRMED' })
+    expect(c.call('undo_document',old).error.code).toBe('STALE_SOURCE')
+    expect(c.live.markdown).toBe(source.replace('First','One'))
+    expect(c.call('undo_document',args('undo')).data.version).not.toBe(c.ref.version)
+    expect(c.live.markdown).toBe(source)
+    expect(state().history.undo).toBeNull()
+    expect(stack.index).toBe(0)
+    expect(c.call('redo_document',args('redo')).data.status).toBe('BUFFER_VERIFIED')
+    expect(c.live.markdown).toBe(source.replace('First','One'))
+    write('One','Branch')
+    expect(state().history.redo).toBeNull()
+    expect(c.call('undo_document',{ ...args('undo'),commandId:old.commandId }).error.code).toBe('STALE_PLAN')
+    expect(stack.undo).toHaveBeenCalledTimes(2)
+  }))
+  it.each(['foreign','replaced','ime','disk','unknown','wrong','stuck','reclaim','document'] as const)(
+    'fails closed on native history interference: %s', mode => nativeHistory(async ({ c,write,args,state,stack,faults }) => {
+      write()
+      const request = args('undo')
+      if (mode === 'reclaim') {
+        c.sessions.reclaim()
+        expect(await c.sessions.handoff(c.id)).toBe(true)
+        expect(state().history).toEqual({ undo:null,redo:null })
+      } else if (mode === 'foreign') stack.commandStack[++stack.index] = {}
+      else if (mode === 'replaced') stack.commandStack[stack.index] = { ...(stack.commandStack[stack.index] as object) }
+      else if (mode === 'document') c.live.generation++
+      else if (mode !== 'unknown') faults[mode] = true
+      const result = c.call('undo_document',request,mode !== 'unknown')
+      const issued = mode === 'wrong' || mode === 'stuck'
+      expect(result.error.code).toBe(issued ? 'READBACK_FAILED' : mode === 'disk' ? 'SOURCE_DISK_CONFLICT' :
+        mode === 'unknown' || mode === 'ime' ? 'IME_ACTIVE' : mode === 'reclaim' ? 'EDIT_OWNERSHIP_REQUIRED' :
+        mode === 'document' ? 'DOC_NOT_AUTHORIZED' : 'STALE_PLAN')
+      if (mode !== 'document' && mode !== 'reclaim') expect(state().mine).toBe(false)
+      expect(stack.undo).toHaveBeenCalledTimes(issued ? 1 : 0)
+    }))
+  it('keeps history out of ordinary continuous grants', () => {
+    const c = client('operate')
+    expect(c.call('get_capabilities').data.unavailable.inkchapter_redo_document).toBe('PERMISSION_DENIED')
+    expect(c.call('redo_document',{ ...c.ref,commandId:opaque(),ownerEpoch:opaque() }).error.code).toBe('PERMISSION_DENIED')
+  })
   it('keeps old proposal permissions separate and never acquires control remotely', async () => {
     const c = client(), proposal = plan(c)
     expect(c.call('get_capabilities').data.available).not.toContain('inkchapter_execute_operation')
