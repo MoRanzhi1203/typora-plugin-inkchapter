@@ -31,11 +31,33 @@ export function installation() {
 export class Bridge {
   private releaseHistory?: () => void
   private probes = new Map<string, (state: string) => void>()
-  input(reply: (state: string) => void) {
+  input(reply: (state: string) => void, retry = true) {
     const id = opaque()
     if (!this.child || !this.sessions || !process.ppid || this.probes.size >= 16) return reply('UNKNOWN')
-    const timer = setTimeout(() => { this.probes.delete(id); reply('UNKNOWN') }, 1500)
-    this.probes.set(id, state => { clearTimeout(timer); this.probes.delete(id); reply(state) })
+    // A background timer can be throttled. Check the actual age even if the timeout has not fired.
+    const started = Date.now(), focused = document.hasFocus(), hidden = document.hidden
+    let moved = false
+    const changed = () => { moved = true }
+    window.addEventListener('blur',changed)
+    window.addEventListener('focus',changed)
+    document.addEventListener('visibilitychange',changed)
+    const timer = setTimeout(() => this.probes.get(id)?.('UNKNOWN'), 1500)
+    this.probes.set(id, state => {
+      clearTimeout(timer)
+      this.probes.delete(id)
+      window.removeEventListener('blur',changed)
+      window.removeEventListener('focus',changed)
+      document.removeEventListener('visibilitychange',changed)
+      const age = Date.now() - started
+      if (state !== 'CLEAR') return reply(state)
+      if (age < 0 || age >= 1500) return reply('UNKNOWN')
+      // Never carry a clear result across a focus transition, or retry ACTIVE/UNKNOWN.
+      if (moved || focused !== document.hasFocus() || hidden !== document.hidden) {
+        if (retry) return this.input(reply,false)
+        return reply('UNKNOWN')
+      }
+      reply('CLEAR')
+    })
     this.write('INPUT ' + process.ppid + ' ' + id)
   }
   private inbox = new Map<string, unknown[]>()

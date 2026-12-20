@@ -44,9 +44,14 @@ export function editorBarrier(source: SourceSession, blocked: () => boolean): No
         document.hidden || !source.isCurrent(lease)) throw new Refusal('DOCUMENT_LOCKED')
     const guard = new DocumentEditGuard({ decoration: 'inkchapter-agent-owned' })
     const unlock = source.holdEditor(reclaim,unlockOnly)
-    const events = ['keydown','beforeinput','compositionstart','compositionupdate','pointerdown','paste','cut','drop','wheel','blur']
+    // Switching apps does not transfer ownership. A frozen or unloading renderer cannot maintain the barrier.
+    const events = ['keydown','beforeinput','input','compositionstart','compositionupdate','pointerdown','paste','cut','drop','wheel','pagehide','freeze']
     const interrupt = (e: Event) => {
-      if (!e.isTrusted || e.type === 'blur' && e.target !== window) return
+      if (!e.isTrusted) return
+      if (e.type === 'keydown') {
+        const key = e as KeyboardEvent
+        if (!key.isComposing && key.keyCode !== 229 && (key.key === 'Alt' || key.key === 'Meta' || key.altKey && key.key === 'Tab')) return
+      }
       reclaim()
     }
     const release = () => {
@@ -58,8 +63,8 @@ export function editorBarrier(source: SourceSession, blocked: () => boolean): No
       if (!guard.lock()) throw new Refusal('DOCUMENT_LOCKED')
       for (const name of events) window.addEventListener(name,interrupt,true)
       return { release, unlockOnly, current: () => source.delegated && !source.disposed && source.matchesLock(unlockOnly) && !blocked() &&
-        root.isConnected && document.getElementById('write') === root && guard.isLocked() && document.hasFocus() &&
-        !document.hidden && !document.body.classList.contains('typora-sourceview-on') }
+        guard.observe(true)?.root === root && source.generation === lease.generation && source.activeEditor(lease.key) &&
+        !document.body.classList.contains('typora-sourceview-on') }
     } catch (error) { release(); throw error }
   }
 }
@@ -95,7 +100,7 @@ export function agentWriter(source: SourceSession, refresh?: () => void, inputBl
       snapshot: () => nativeCursor(api),
       apply(lease,direction,expected,current,matches) {
         writer.baseline(lease)
-        if (!source.delegated || !document.hasFocus() || document.hidden || !current()) throw new Refusal('DOCUMENT_LOCKED')
+        if (!source.delegated || !current()) throw new Refusal('DOCUMENT_LOCKED')
         try { verifySourceLease(lease,source.lease(),lease.markdown,true) } catch { throw new Refusal('STALE_SOURCE') }
         if (!matches(false) || !current()) throw new Refusal('STALE_PLAN')
         try {
@@ -143,8 +148,8 @@ export function agentWriter(source: SourceSession, refresh?: () => void, inputBl
     },
     commit(lease, next, approve, delegated, sectionMove, fenceLanguages) {
       if (source.composing || inputBlocked()) throw new Refusal('IME_ACTIVE')
-      if (!document.hasFocus() || document.hidden || (delegated ? !delegated() :
-        source.delegated || !document.activeElement?.closest('dialog.inkchapter-agent[open]'))) throw new Refusal('DOCUMENT_LOCKED')
+      if (delegated ? !source.delegated || !delegated() :
+        source.delegated || !document.hasFocus() || document.hidden || !document.activeElement?.closest('dialog.inkchapter-agent[open]')) throw new Refusal('DOCUMENT_LOCKED')
       try { source.commit(next, 'agent', lease, fenceLanguages, undefined, approve, delegated, sectionMove) }
       catch (e) {
         if (e instanceof Refusal) throw e

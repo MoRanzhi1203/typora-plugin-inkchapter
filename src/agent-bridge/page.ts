@@ -80,7 +80,7 @@ class AgentPage extends SettingTab {
     const bar = this.ownershipBar = document.createElement('div')
     bar.className = 'inkchapter-agent agent-notice agent-ownership'
     bar.dataset.state = key
-    const status = recovery ? '编辑锁需要恢复' : state === 'AGENT_OWNED' ? sessions.editing.unlockOnly ? '仅允许解锁本稿' : '正在连续编辑' :
+    const status = recovery ? '编辑锁需要恢复' : state === 'AGENT_OWNED' ? sessions.editing.unlockOnly ? '仅允许解锁本稿' : '正在连续编辑（切换窗口可继续）' :
       state === 'RETURN_REQUESTED' ? '正在收回' : held ? '正在核验，尚未交接' : '你持有编辑权'
     text(bar,'strong',status)
     if (!held && choices.length > 1) {
