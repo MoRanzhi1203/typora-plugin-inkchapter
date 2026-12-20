@@ -41,9 +41,24 @@ function snapshot(lease:SourceLease,name:string,method:Method) {
 /** A plan can publish exactly one new file. A status lookup never touches the filesystem. */
 export class DocumentFiles {
   private plan?:Plan
+  private copy?:{ plan:Plan; stamp:string; expires:number;baseline:string }
   private receipts = new Map<string,Result>()
   constructor(private now:()=>number) {}
-  release() { this.plan = undefined }
+  release() { this.plan = undefined; this.copy = undefined }
+  /** A successful create or a matching filename is not proof of an exact saved draft. */
+  verifyCopy(lease:SourceLease,receiptId:string,name:string,version:string,generation:number,baseline:string) {
+    const saved = this.copy, p = saved?.plan
+    if (saved && saved.baseline!==baseline) throw new Refusal('SOURCE_DISK_CONFLICT')
+    if (!saved || !p || p.planId!==receiptId || p.name!==name || p.version!==version || p.generation!==generation ||
+        saved.expires<=this.now() || this.receipts.get(receiptId)?.status!=='FILE_VERIFIED') throw new Refusal('STALE_PLAN')
+    try {
+      const {original,folder,parent} = documentFolder(lease), origin = sampleDisk(original).version
+      const file = path.join(folder,name), stamp = identity(file,false,folder), version = sampleDisk(file).version
+      if (file!==p.source.file || parent!==p.source.parent || stamp!==saved.stamp || stamp!==identity(file,false,folder) ||
+          [origin.physical,origin.modified,origin.sha].join(':')!==p.source.source || version.sha!==p.source.format.sha ||
+          !version.text || version.text!==describe(lease.markdown).text) throw Error()
+    } catch { throw new Refusal('RESOURCE_CHANGED') }
+  }
   status(planId:string) {
     const receipt = this.receipts.get(planId)
     if (!receipt) throw new Refusal('STALE_PLAN')
@@ -62,7 +77,7 @@ export class DocumentFiles {
     const { size:bytes,sha:sha256,encoding,eol } = source.format
     return { status:'PLANNED',planId,expiresAt,method,name:args.name!,target:'document-directory',conflict:'reject',bytes,sha256,encoding,eol }
   }
-  publish(lease:SourceLease,args:Args,method:Method,generation:number,guard:()=>void) {
+  publish(lease:SourceLease,args:Args,method:Method,generation:number,guard:()=>void,baseline?:string) {
     const p = this.plan
     if (!p || args.planId !== p.planId || p.method !== method || p.version !== args.version || p.expiresAt <= this.now() ||
       p.generation !== generation) throw new Refusal('STALE_PLAN')
@@ -82,6 +97,7 @@ export class DocumentFiles {
           checkedLocal(now.file,false,now.folder).size !== BigInt(now.format.size)) return this.status(planId)
       const after = sampleDisk(now.file).version
       if (after.physical !== result.version.physical || after.sha !== result.version.sha) return this.status(planId)
+      if (method==='save-as' && baseline) this.copy = { plan:p,baseline,stamp:identity(now.file,false,now.folder),expires:this.now()+60000 }
       Object.assign(receipt,{ status:'FILE_VERIFIED',bytes:after.size,sha256:after.sha })
     } catch { /* Never retry a dispatched filesystem operation. */ }
     return this.status(planId)

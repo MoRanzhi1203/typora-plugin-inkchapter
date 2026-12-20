@@ -197,7 +197,6 @@ const routes = new Map(aliases.map(row => [row.id,row]))
 ensure(routes.size === tools.length + Object.keys(connectorTools).length,'Duplicate protocol id')
 // Partial paths are evidence for reuse, not credit for an equivalent operation.
 const partial = {
-  'document.save-as':['document.save-as','Verified copy and clean-host switch available; switching a dirty buffer still requires source save'],
   'module.enable': ['module.apply-switch','Installed business modules only; bridge stop and independent recovery pending'],
 }
 const formatMethods = new Map([
@@ -324,7 +323,8 @@ const actions = inventory.map(row => {
     routes.get('image.execute')?.inputSchema.required.join() === 'taskId,ownerEpoch' && routes.has('task.cancel') && routes.has('task.status'),'Incomplete image conversion contract')
   const open = id === 'document.open'
   if (open || documentFile(id)) ensure(['planId','ownerEpoch'].every(k => routes.get('document.open')?.inputSchema.required.includes(k)) &&
-    routes.get('document.open-plan')?.inputSchema.properties.unsaved.enum.join() === 'reject','Incomplete native open contract')
+    routes.get('document.open-plan')?.inputSchema.properties.unsaved.enum.join() === 'reject,verified-copy' &&
+    !!routes.get('document.open-plan')?.inputSchema.properties.copyPlanId,'Incomplete native open contract')
   const file = documentFile(id)
   if (file) ensure(['planId','ownerEpoch'].every(k => routes.get(id)?.inputSchema.required.includes(k)) &&
     routes.get('document.file-plan')?.inputSchema.properties.method.enum.join() === 'create,save-as' &&
@@ -464,9 +464,9 @@ const actions = inventory.map(row => {
     ...(conversion && { service:'src/agent-bridge/assets.ts',executeTool:'image.execute',inspectTool:'image.references',scope:'document-directory',
       handoffOnly:true,methodPermissions:{ absolute:'filePath' },statusTool:'task.status',cancelTool:'task.cancel',legacyApproval:'resource.propose' }),
     ...(open && { service:'src/agent-bridge/open-document.ts',planTool:'document.open-plan',handoffOnly:true,reconnect:true,
-      scope:'document-directory',unsaved:'reject' }),
+      scope:'document-directory',unsaved:['reject','verified-copy'],copyPermission:'document.save-as' }),
     ...(file && { service:'src/agent-bridge/document-files.ts',openTool:'document.open',openPermission:'document.open',planTool:'document.file-plan',statusTool:'document.file-status',
-      handoffOnly:true,scope:'document-directory',conflict:'reject',switchesDocument:false }),
+      handoffOnly:true,scope:'document-directory',conflict:'reject',switchesDocument:false,...(id==='document.save-as' && { verifiedSwitch:'document.open-plan',copyReceipt:'copyPlanId' }) }),
     ...(windows && { selectTool:'window.select',scope:'configured-only' }),
     ...(indent && { inspectTool:'paragraph.inspect',handoffOnly:true }),
     ...(lock && { service:'src/document-utilities/document-edit-guard.ts',inspectTool:'document.lock-state',handoffOnly:true }),

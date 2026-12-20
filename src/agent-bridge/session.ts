@@ -844,21 +844,35 @@ export class Sessions {
         row.workflows?.busy || row.hostBusy || row.saveUnknown || row.inbox?.receipt || row.outbox?.busy || row.imageCheck ||
         row.print?.busy || row.typography?.busy || row.indent?.busy || row.pending)) throw new Refusal('TASK_BUSY')
     const lease = grant.snapshot(args), target = this.target(p)
-    if (!writer.clean(lease)) throw new Refusal('SOURCE_DISK_CONFLICT')
+    const validate = (copyPlanId:string|undefined,name:string)=>{
+      const current = grant.snapshot(args)
+      if (!copyPlanId) {
+        if (!writer.clean!(current)) throw new Refusal('SOURCE_DISK_CONFLICT')
+        return
+      }
+      if (!p.files || !authority.permits(this.subject(p),'document.save-as',this.now())) throw new Refusal('PERMISSION_DENIED')
+      if (!writer.savedCopyLoader) throw new Refusal('CAPABILITY_UNAVAILABLE')
+      p.files.verifyCopy(current,copyPlanId,name,args.version!,target.generation,writer.baseline(current))
+    }
     if (tool === 'inkchapter_plan_open_document') {
+      validate(args.copyPlanId,args.name!)
       const data = open.preview(lease,args,target.generation)
       this.record(p,tool,'OK',start)
       return this.io.send(id,{ ok:true,requestId,data })
     }
     const plan = this.editing.transact(args.ownerEpoch!,target,current => {
       const next = open.take(args,target.generation)
-      if (!writer.clean!(grant.snapshot(args))) throw new Refusal('SOURCE_DISK_CONFLICT')
+      validate(next.copyPlanId,next.name)
       if (!current() || !allowed()) throw new Refusal('EDIT_OWNERSHIP_REQUIRED')
       return next
     },() => ({ target:this.target(p),expected:lease.markdown }))
     this.editing.check(this.target(p))
     if (!allowed() || this.editing.status(p.session).ownerEpoch !== args.ownerEpoch || plan.expiresAt <= this.now())
       throw new Refusal('STALE_PLAN')
+    const load = plan.copyPlanId ? writer.savedCopyLoader!(lease,plan.target.file) : dispatch
+    if (!load) throw new Refusal('CAPABILITY_UNAVAILABLE')
+    if (plan.copyPlanId) validate(plan.copyPlanId,plan.name)
+    if (!allowed() || this.editing.status(p.session).ownerEpoch!==args.ownerEpoch || plan.expiresAt<=this.now()) throw new Refusal('STALE_PLAN')
     // file:will-open may synchronously reclaim. Retain the response channel only;
     // no other request may use the old grant, even before the next host tick.
     this.opening = p
@@ -872,7 +886,7 @@ export class Sessions {
       finally { this.drop(id) }
     }
     try {
-      const result = dispatch(plan.target.file)
+      const result = load(plan.target.file)
       void Promise.resolve(result).catch(() => finish(false))
       void verifyOpen(this.source,lease,plan.target,live).then(finish,() => finish(false))
     } catch { finish(false) }
@@ -898,7 +912,7 @@ export class Sessions {
       const result = files.publish(lease,args,method,target.generation,() => {
         if (!current() || !allowed() || (this.source.actions?.generation ?? 0) !== target.generation) throw new Refusal('STALE_PLAN')
         if (writer.baseline(grant.snapshot(args)) !== baseline) throw new Refusal('SOURCE_DISK_CONFLICT')
-      })
+      },baseline)
       if (result.status === 'OUTCOME_UNKNOWN') this.editing.release(true)
       return result
     },() => ({ target:this.target(p),expected:lease.markdown }))

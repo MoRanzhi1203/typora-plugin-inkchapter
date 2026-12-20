@@ -32,6 +32,7 @@ export interface SourcePort {
   feedback?(message: string, warning: boolean): void
   writer?: {
     opener?(): ((file:string) => unknown) | undefined
+    savedCopyLoader?(lease:SourceLease,target:string):((file:string)=>unknown)|undefined
     history?: NativeHistory
     lockBaseline?(lease:SourceLease):string
     recoveryGate?(lease: SourceLease): void

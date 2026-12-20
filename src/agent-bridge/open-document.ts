@@ -32,14 +32,14 @@ function unchanged(t:Target) {
 
 /** No target content, hashes or absolute paths leave the host. A new document needs its own grant. */
 export class OpenDocument {
-  private plan?: { name:string;planId:string;version:string;generation:number;expiresAt:number;target:Target }
+  private plan?: { copyPlanId?:string;name:string;planId:string;version:string;generation:number;expiresAt:number;target:Target }
   constructor(private now:()=>number) {}
   release() { this.plan = undefined }
   preview(lease:SourceLease,args:Args,generation:number) {
     this.release()
     const name = args.name!, target = inspect(lease,name), expiresAt = this.now()+30000, planId = opaque()
-    this.plan = { name,target,expiresAt,planId,version:args.version!,generation }
-    return { name,planId,expiresAt,status:'PLANNED',target:'document-directory',unsaved:'reject',reconnect:true }
+    this.plan = { name,target,expiresAt,planId,version:args.version!,generation,copyPlanId:args.copyPlanId }
+    return { name,planId,expiresAt,status:'PLANNED',target:'document-directory',unsaved:args.unsaved,reconnect:true }
   }
   take(args:Args,generation:number) {
     const p = this.plan

@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.77.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.78.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -240,7 +240,7 @@ apply_modules 在交接期间复查输入法、独占权、源与磁盘一致性
 
 单独授权 documentOpen 后，用 inkchapter_plan_open_document 传入 docId、version、name、target=document-directory、unsaved=reject。仅限可核实的同目录其他普通 Markdown 文件。只返回请求的文件名、计划编号、有效期和策略，不返回目标内容或路径。30 秒内使用 inkchapter_open_document 传相同引用、planId 和 ownerEpoch。两步均检查原稿干净，切换前复核目标物理身份、摘要、授权和输入状态。
 
-[切稿核验](../../src/agent-bridge/open-document.ts)调用当前渲染器原生入口后，旧连接只保留本次请求的返回通道。检查同一渲染器中代次前进、编辑器与活动稿绑定、目标正文及两份磁盘文件。核实后返回 OPEN_VERIFIED；超时或歧义为 OUTCOME_UNKNOWN。无论结果，原连接关闭，不继承授权。已修改的原稿只能先另存副本，不会自动切走或丢弃修改。
+[切稿核验](../../src/agent-bridge/open-document.ts)调用当前渲染器原生入口后，旧连接只保留本次请求的返回通道。检查同一渲染器中代次前进、编辑器与活动稿绑定、目标正文及两份磁盘文件。核实后返回 OPEN_VERIFIED；超时或歧义为 OUTCOME_UNKNOWN。无论结果，原连接关闭，不继承授权。未保存稿件仅在 Windows 宿主支持直接加载、同次交接具有 documentSaveAs 和 documentOpen 时，可先另存再切换。使用 unsaved=verified-copy，另传 copyPlanId（FILE_VERIFIED 的另存 planId）。只接受 60 秒内同版本、同基线、同文件身份且与缓冲区同文的最近一次成功另存；不可使用新建回执。新文件预案、交接收回和断线均使凭证失效。核验后由原生加载入口重绑，不触发原稿的自动保存；仍要求代次前进、两盘及正文回读。普通 reject 不得提供 copyPlanId。
 
 ## 同目录文稿文件
 

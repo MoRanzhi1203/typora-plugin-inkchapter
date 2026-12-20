@@ -113,7 +113,7 @@ const descriptions = [
   'Redo using the latest history.redo from get_edit_state as commandId. Requires documentHistory, current version and ownerEpoch. Never retry uncertain outcomes. Does not save.',
   'Save this exact document version through Typora under a current ownerEpoch and separate save grant. Fresh 32-hex clientId per intent. Poll get_save_status. Never replay uncertain saves.',
   'Read the save receipt for one clientId on this connection. Only DISK_VERIFIED confirms the file.',
-  'Plan opening an existing Markdown leaf in this window. Requires documentOpen, target=document-directory, unsaved=reject, and a clean original. Does not grant access to destination contents.',
+  'Plan opening an existing Markdown leaf in this window. Requires documentOpen and target=document-directory. Use unsaved=reject for a clean original. For an exact FILE_VERIFIED save-as from this handoff use unsaved=verified-copy and its copyPlanId (the save-as planId), same name and version, within 60 seconds. Switching ends access.',
   'Open the exact planned Markdown file under active handoff. Only OPEN_VERIFIED confirms the switch. This connection closes after dispatch; pair again on the new document. Never replay or assume ownership.',
   'Preview one new Markdown leaf beside the current document. Specify method=create (empty) or save-as (current buffer), target=document-directory and conflict=reject. Replaces the previous plan. Never switches documents.',
   'Create the planned empty Markdown file. Requires documentCreate and active handoff. FILE_VERIFIED confirms new bytes only. Never retry on uncertainty; query get_document_file_status.',

@@ -1,6 +1,6 @@
 /** Shared, closed schemas. No host, SDK or platform imports. */
 export const protocol = '1.4'
-export const connectorVersion = '1.77.0'
+export const connectorVersion = '1.78.0'
 export const frameLimit = 65536
 export const idPattern = /^[a-f0-9]{32}$/
 export type Patch = { start: number; end: number; before: string; after: string }
@@ -14,9 +14,9 @@ export const permissions = {
   recoveryRead: '查看当前稿件此路径下的历史恢复版本、同步基线和磁盘内容（含已删除的旧正文）',
   indentRead: '查看本稿可调整的正文段落及其缩进状态',
   indentWrite: '更改本稿指定段落的缩进记录（含查看，须选连续修改并交接）',
-  documentOpen: '允许本窗口打开同目录现有 Markdown（连续修改，须原稿已保存，切换后断开，需重新配对）',
+  documentOpen: '打开同目录 Markdown（须原稿已保存，或另选另存权限后仅切到刚验证的同文副本；切换后断开）',
   documentCreate: '在本稿目录新建空白 Markdown（连续修改，禁止覆盖，不切稿）',
-  documentSaveAs: '把当前正文另存为同目录 Markdown 副本（连续修改，禁止覆盖，不切稿）',
+  documentSaveAs: '同目录另存当前正文（禁止覆盖；另选打开权限时可切换至已核验副本）',
   lockRead: '查看本稿编辑锁（不影响磁盘权限）',
   lockControl: '允许锁定或解锁本稿（含查看，需选择连续修改；已锁稿只能单独交接解锁权，变更后收回）',
   printRead: '查看下一次、本稿及全局 PDF 和 PNG 导出版式',
@@ -108,7 +108,7 @@ export type Args = { docId?: string; version?: string; offset?: number; sectionI
   capabilityId?: string; schemaVersion?: number; generation?: number; input?: Record<string, unknown>
   index?: number; targetId?: string; dispatchId?: string; purpose?: typeof dispatchPurposes[number]; note?: string
   workerId?: string; assignmentId?: string; outcome?: 'completed' | 'failed' | 'blocked' | 'cancelled'; result?: string
-  resourceId?:string; role?: string; target?: string; conflict?: 'reject'; unsaved?: 'reject'
+  resourceId?:string; role?: string; target?: string; conflict?: 'reject'; unsaved?: 'reject'|'verified-copy'; copyPlanId?:string
   recoveryId?: string; recoveryVersion?: string; left?: string; right?: string; pageId?: string
   receiptId?: string; recordsVersion?: string
   commandId?: string; ownerEpoch?: string; candidateHash?: string
@@ -359,7 +359,7 @@ export const definitions = {
   inkchapter_save_document: schema({ ...ref, clientId: id, ownerEpoch: id }),
   inkchapter_get_save_status: schema({ clientId: id }),
   inkchapter_plan_open_document: schema({ ...ref,name:{ type:'string',maxLength:160 },target:{ type:'string',enum:['document-directory'] },
-    unsaved:{ type:'string',enum:['reject'] } }),
+    unsaved:{ type:'string',enum:['reject','verified-copy'] },copyPlanId:id },[...required,'name','target','unsaved']),
   inkchapter_open_document: schema({ ...ref,planId:id,ownerEpoch:id }),
   inkchapter_plan_document_file: schema({ ...ref,name:{ type:'string',maxLength:160 },method:{ type:'string',enum:['create','save-as'] },
     target:{ type:'string',enum:['document-directory'] },conflict:{ type:'string',enum:['reject'] } }),
@@ -624,6 +624,7 @@ function matches(spec: Shape, args: unknown): boolean {
   })
 }
 export function valid(name: unknown, args: unknown): args is Args {
+  if (name==='inkchapter_plan_open_document' && isObject(args) && (args.unsaved==='verified-copy')!==('copyPlanId' in args)) return false
   return typeof name === 'string' && tools.includes(name as Tool) && matches(definitions[name as Tool], args)
 }
 export const messages = {

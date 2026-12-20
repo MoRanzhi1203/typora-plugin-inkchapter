@@ -12,6 +12,24 @@ export function markdownOpener(editor:unknown) {
   if (library && typeof open === 'function') return (file:string) => open.call(library,file)
 }
 
+/** Native Save As already has its bytes on disk here. The normal library opener
+ * may autosave the outgoing draft; the host loader only binds the verified copy.
+ * Never use this for an arbitrary open, a bundle, or while another save is active. */
+export function verifiedCopyLoader(host:unknown) {
+  const file = host as { loadFile?:(name:string,switching:boolean)=>unknown; isNode?:boolean; isWin?:boolean;
+    isTextBundle?:()=>boolean; isFileLoading?:()=>unknown; inSavingProcess?:boolean; _onFileSwitching?:boolean; _onInitParse?:boolean;
+    editor?:{library?:{_onSwitchDocumentTarget?:unknown}};
+    bundle?:{ filePath?:string;unsupported?:boolean;originalPath?:string } }
+  const load = file?.loadFile
+  if (typeof load!=='function' || !file.isNode || !file.isWin || !file.bundle?.filePath || file.bundle.unsupported ||
+      file.bundle.originalPath || file.inSavingProcess || file._onFileSwitching || file._onInitParse || !file.editor?.library ||
+      file.editor.library._onSwitchDocumentTarget || file.isTextBundle?.()!==false || typeof file.isFileLoading!=='function') return
+  // In 1.6.7 the idle expression returns the library's unset switch target.
+  const loading = file.isFileLoading()
+  if (loading!==false && loading!=null) return
+  return (target:string)=>load.call(file,target,true)
+}
+
 /** 已插入但尚未挂载 CodeMirror 的代码块。 */
 const PENDING_FENCE_SELECTOR = 'pre.md-fences.mock-cm'
 

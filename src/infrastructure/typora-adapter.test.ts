@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  verifiedCopyLoader,
   invokeEditorRedo,
   invokeEditorUndo,
   mountPendingFencesSynchronously,
@@ -9,6 +10,21 @@ import {
 
 afterEach(() => {
   document.body.innerHTML = ''
+})
+
+describe('verified copy loading',()=>{
+  const host = () => ({isNode:true,isWin:true,editor:{library:{}},bundle:{filePath:'original.md'},isTextBundle:()=>false,
+    isFileLoading:():unknown=>undefined,loadFile:vi.fn()})
+  it.each([undefined,null,false])('supports idle states from the native switch target: %s',value=>{
+    const file = host();file.isFileLoading=()=>value
+    verifiedCopyLoader(file)!('new.md');expect(file.loadFile).toHaveBeenCalledExactlyOnceWith('new.md',true)
+  })
+  it.each([{isFileLoading:undefined},{isFileLoading:()=>true},{isFileLoading:()=>0},{_onInitParse:true},{editor:undefined},
+    {editor:{library:{_onSwitchDocumentTarget:'pending'}}},{inSavingProcess:true},{_onFileSwitching:true},{isTextBundle:()=>true},
+    {bundle:{filePath:'old.md',unsupported:true}},{bundle:{filePath:'old.md',originalPath:'elsewhere.md'}}])('blocks unsupported or unsettled hosts: %o',patch=>{
+    const file = {...host(),...patch}
+    expect(verifiedCopyLoader(file)).toBeUndefined();expect(file.loadFile).not.toHaveBeenCalled()
+  })
 })
 
 function fakeEditor(addCodeBlock: (cid: string) => void) {

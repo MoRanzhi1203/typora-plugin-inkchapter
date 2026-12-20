@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { existsSync, mkdirSync, linkSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, linkSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'fs'
 import { join, dirname } from 'path'
 import { tmpdir } from 'os'
 import { createHash } from 'crypto'
@@ -75,6 +75,55 @@ describe('scoped document files',() => {
     const preview = (name = openArgs.name) => c.call('plan_open_document',{ ...ref,...openArgs,name })
     return { c,dispatch,ref,next,preview }
   }
+  it.each(['dirty','forged','swapped','original','edited','expired','reclaimed','input','unsupported','bound','missing','other','mismatch','baseline','no-open','no-copy','overwrite'])('only switches an exact verified draft: %s',event=>withFile(async (file,dir)=>{
+    const dispatch = vi.fn(), load = vi.fn((actual:string)=>{
+      c.sessions.reclaim(); c.live.key = actual; c.live.generation++
+      if (event==='mismatch') c.live.markdown='different'
+      c.sessions.tick()
+    })
+    const c = client('operate',{},false,false,event==='no-copy' ? ['documentOpen'] : event==='no-open' ? ['documentSaveAs'] : ['documentSaveAs','documentOpen'],file,undefined,dispatch)
+    const {ref} = c, target = join(dir,plan.name)
+    const writer = c.port.writer!
+    writer.clean = lease=>lease.key!==file
+    writer.savedCopyLoader = ()=>event==='unsupported' ? undefined : load
+    const preview = () => c.call('plan_open_document',{...ref,...openArgs,name:plan.name,unsaved:'verified-copy',copyPlanId:opaque()})
+    if (event==='no-copy') { expect(preview().error.code).toBe('PERMISSION_DENIED');return }
+    const copyPlanId = c.call('plan_document_file',{...ref,...plan}).data.planId
+    expect(await c.sessions.handoff(c.id)).toBe(true)
+    const ownerEpoch = c.call('get_edit_state').data.ownerEpoch
+    const copy = c.call('save_document_as',{...ref,ownerEpoch,planId:copyPlanId}).data
+    expect(copy.status).toBe('FILE_VERIFIED')
+    const args = {...ref,...openArgs,name:plan.name,unsaved:'verified-copy',copyPlanId}
+    if (event==='no-open') { expect(c.call('plan_open_document',args).error.code).toBe('PERMISSION_DENIED');return }
+    expect(c.call('plan_open_document',{...ref,...openArgs,name:plan.name}).error.code).toBe('SOURCE_DISK_CONFLICT')
+    expect(valid('inkchapter_plan_open_document',{...args,unsaved:'reject'})).toBe(false)
+    expect(valid('inkchapter_plan_open_document',{...ref,...openArgs,unsaved:'verified-copy'})).toBe(false)
+    if (event==='forged') { expect(preview().error.code).toBe('STALE_PLAN');return }
+    if (event==='missing') { rmSync(target);expect(c.call('plan_open_document',args).error.code).toBe('RESOURCE_CHANGED');return }
+    if (event==='other') { expect(c.call('plan_open_document',{...args,name:'other.md'}).error.code).toBe('STALE_PLAN');return }
+    if (event==='bound') { c.call('plan_document_file',{...ref,...plan,name:'another.md'});expect(c.call('plan_open_document',args).error.code).toBe('STALE_PLAN');return }
+    if (event==='swapped') { const bytes = readFileSync(target);renameSync(target,target+'.old');writeFileSync(target,new Uint8Array(bytes));expect(c.call('plan_open_document',args).error.code).toBe('RESOURCE_CHANGED');return }
+    const checked = c.call('plan_open_document',args)
+    expect(checked.data?.unsaved,JSON.stringify(checked)).toBe('verified-copy')
+    if (event==='original') writeFileSync(file,'changed')
+    if (event==='edited') c.live.markdown+='changed'
+    if (event==='expired') c.expire()
+    if (event==='reclaimed') c.sessions.reclaim()
+    if (event==='overwrite') writeFileSync(target,'another')
+    if (event==='baseline') c.conflict()
+    vi.useFakeTimers()
+    try {
+      const result = c.call('open_document',{...ref,planId:checked.data.planId,ownerEpoch},event!=='input')
+      expect(dispatch).not.toHaveBeenCalled();expect(c.write).not.toHaveBeenCalled()
+      if (event!=='dirty' && event!=='mismatch') { expect(result?.error?.code).toBeTruthy();expect(load).not.toHaveBeenCalled();return }
+      expect(load).toHaveBeenCalledExactlyOnceWith(target)
+      await vi.advanceTimersByTimeAsync(4000)
+      expect(c.reply().data.status).toBe(event==='dirty'?'OPEN_VERIFIED':'OUTCOME_UNKNOWN')
+      expect(c.call('get_active_document').error.code).toBe('AUTH_REQUIRED')
+      expect(readFileSync(file,'utf8')).toBe(original)
+      expect(readFileSync(target,'utf8')).toBe('\uFEFF'+source)
+    } finally { vi.useRealTimers() }
+  }))
   it('withholds open permission from existing file grants and rejects non-Markdown and self targets',() => withFile(async (file,dir) => {
     const old = client('save',{},false,false,['documentSaveAs','documentCreate'],file)
     expect(old.call('plan_open_document',{ ...old.ref,...openArgs }).error.code).toBe('PERMISSION_DENIED')
