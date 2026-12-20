@@ -1,5 +1,6 @@
 import { capabilities, display, DocumentGrant, opaque, Refusal, sameDocument } from './document'
 import type { SourcePort } from './document'
+import { SessionRecords, type Audit } from './session-records'
 import { Workflows } from './workflows'
 import { WorkflowLibrary } from '../settings/workflow-library'
 import { SettingTemplates } from '../settings/setting-templates'
@@ -17,10 +18,11 @@ import { route, exact, failure, idPattern, isObject, protocol, structural, valid
 import type { Args, Code, CollaborationTool, Tool, Permission, TaskTool } from './protocol'
 import type { SourceLease } from '../infrastructure/document-source-transaction'
 
-export type Audit = { time: number; session: string; action: string; result: Code | 'OK'; ms: number }
+export type { Audit } from './session-records'
 export interface Transport {
   send(id: string, body: object): void
   close(id: string): void
+  ping?(reply: () => void): boolean
   update(): void
   release?(id: string): void
   reserve?(id: string, keys: [string, string], result: (ok: boolean) => void): void
@@ -28,6 +30,8 @@ export interface Transport {
 import type { SaveReceipt } from './save'
 type Saved = SaveReceipt & { clientId: string; docId: string; version: string }
 interface Peer {
+  records?: SessionRecords
+  pingPending?: boolean
   imageCheck?: AbortController
   workflows?: Workflows
   configuration?: UiConfiguration
@@ -452,6 +456,8 @@ export class Sessions {
       else if (choice !== 'deny') {
         const canSave = choice === 'save', continuous = canSave || choice === 'operate', propose = continuous || choice === 'propose'
         if (continuous && (!this.source.lockEditor || !this.source.inputClear)) throw new Refusal('CAPABILITY_UNAVAILABLE')
+        if (permissions.includes('recordsClear') && !permissions.includes('recordsRead')) permissions = [...permissions,'recordsRead']
+        if (permissions.includes('recordsRead')) p.records = new SessionRecords(p.session,permissions,this.audit,this.history,this.now)
         const configWrite = permissions.includes('configWrite')
         if (permissions.includes('formatDelete') && !configWrite) throw new Refusal('PERMISSION_DENIED')
         if (configWrite && !continuous) throw new Refusal('PERMISSION_DENIED')
@@ -473,7 +479,7 @@ export class Sessions {
         const manage = continuous && permissions.includes('moduleManage')
         if (permissions.includes('moduleManage') && (!manage || !this.source.modules || !this.source.writer?.clean)) throw new Refusal('PERMISSION_DENIED')
         if (manage && !permissions.includes('moduleInspect')) permissions = [...permissions,'moduleInspect']
-        p.grant = new DocumentGrant(this.source, lease, this.host, choice === 'inspect' || propose, propose, permissions, choice === 'inbox', continuous, canSave)
+        p.grant = new DocumentGrant(this.source, lease, this.host, choice === 'inspect' || propose, propose, permissions, choice === 'inbox', continuous, canSave, !!this.io.ping)
         if (continuous) p.authority = new LocalGrant(this.subject(p),manage || configWrite || editFlows ? 'manage' : 'operate','preAuthorized',
           ['document.read','document.inspect','document.write',...(canSave ? ['document.save' as const] : []),
             ...(history ? ['document.history'] as const : []),
@@ -555,6 +561,30 @@ export class Sessions {
     this.io.send(id, failure(requestId, refusal))
     this.drop(id, refusal)
   }
+  private checkConnection(id: string, peer: Peer, requestId: string, start: number) {
+    if (!peer.grant || peer.grant.inboxOnly) throw new Refusal('PERMISSION_DENIED')
+    if (!this.io.ping) throw new Refusal('CAPABILITY_UNAVAILABLE')
+    if (peer.pingPending) throw new Refusal('TASK_BUSY')
+    peer.grant.current()
+    peer.pingPending = true
+    if (!this.io.ping(() => {
+      peer.pingPending = false
+      if (this.peers.get(id) !== peer) return
+      if (peer.expires <= this.now()) return this.drop(id,'TIMEOUT')
+      try { peer.grant!.current() } catch { return this.drop(id,'DOC_NOT_AUTHORIZED') }
+      this.record(peer,'inkchapter_check_connection','OK',start)
+      this.io.send(id,{ ok:true, requestId, data:{ status:'PONG', protocol, expires:peer.expires,
+        elapsedMs:Math.max(0,this.now() - start), client:peer.client.id ?? 'unknown', policy:peer.authority?.policy ?? 'perOperation',
+        editing:this.editing.status(peer.session).mine, savingUnconfirmed:!!peer.saveUnknown } })
+    })) { peer.pingPending = false; throw new Refusal('TASK_BUSY') }
+  }
+  private records(peer: Peer, tool: Tool, args: Args) {
+    if (!peer.grant || !peer.records || peer.grant.inboxOnly) throw new Refusal('PERMISSION_DENIED')
+    peer.grant.current()
+    if (peer.inbox?.receipt && tool.startsWith('inkchapter_clear_')) throw new Refusal('TASK_BUSY')
+    if (tool === 'inkchapter_get_bridge_audit') this.record(peer,tool,'OK')
+    return peer.records.call(tool,args)
+  }
   private checkImage(id: string, p: Peer, requestId: string, args: Args, start: number) {
     const grant = p.grant
     if (!grant || p.inbox?.receipt) throw new Refusal('PERMISSION_DENIED')
@@ -633,7 +663,9 @@ export class Sessions {
       if (tool.includes('_workflow') && (!p.workflows || p.inbox?.receipt)) throw new Refusal('PERMISSION_DENIED')
       if (tool === 'inkchapter_invoke_action' && value.args.capabilityId === 'image.validate')
         return this.checkImage(id,p,requestId,value.args,start)
-      const data = tool === 'inkchapter_change_workflow' ? this.configure(p,value.args,true,'workflow')
+      if (tool === 'inkchapter_check_connection') return this.checkConnection(id,p,requestId,start)
+      const data = tool.endsWith('_bridge_audit') || tool.endsWith('_assignment_results') ? this.records(p,tool,value.args)
+        : tool === 'inkchapter_change_workflow' ? this.configure(p,value.args,true,'workflow')
         : tool.includes('_workflow') ? p.workflows!.call(tool,value.args)
         : controlsView(tool,value.args) ? this.view(p,value.args)
         : tool === 'inkchapter_get_template' || tool === 'inkchapter_change_template' ? this.configure(p,value.args,tool === 'inkchapter_change_template','template')
@@ -650,7 +682,8 @@ export class Sessions {
         : service === 'operations' ? p.operations!.call(tool, value.args)
         : p.grant ? p.grant.call(tool, value.args) : capabilities(false)
       if (assignable) p.inbox?.link(linked,data)
-      if (tool !== 'inkchapter_wait_for_assignment' || p.inbox?.receipt) this.record(p, tool, 'OK', start)
+      if (tool !== 'inkchapter_get_bridge_audit' && (tool !== 'inkchapter_wait_for_assignment' || p.inbox?.receipt)) this.record(p, tool, 'OK', start)
+      if (tool === 'inkchapter_clear_bridge_audit' || tool === 'inkchapter_clear_assignment_results') this.io.update()
       this.io.send(id, { ok: true, requestId, data })
     } catch (e) {
       const code = e instanceof Refusal ? e.code : 'DOCUMENT_UNBOUND'

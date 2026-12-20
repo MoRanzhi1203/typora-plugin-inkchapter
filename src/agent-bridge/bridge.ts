@@ -109,6 +109,7 @@ export class Bridge {
           this.endpoint = { entry: install.entry, route: match[1] }
           try { this.releaseHistory = this.port.observeHistory?.() } catch { return fail() }
           this.sessions = new Sessions({ ...this.port, inputClear: () => new Promise(resolve => this.input(state => resolve(state === 'CLEAR'))) }, {
+            ping: reply => this.ping(reply),
             update: () => this.update(), close: id => {
               this.forget(id)
               this.write(id + ' -')
@@ -136,6 +137,7 @@ export class Bridge {
         } else if (line === 'PONG') {
           this.deadline = 0
           this.test = '本机通道响应正常'
+          for (const reply of this.pings.splice(0)) reply()
           this.update()
         } else {
           if (!/^[0-9a-f]{32} /.test(line)) return fail()
@@ -161,9 +163,14 @@ export class Bridge {
     if (this.child.stdin.writableLength > frameLimit * 2) return this.stop(true)
     this.child.stdin.write(line + '\n')
   }
-  ping() {
+  private pings: (() => void)[] = []
+  ping(reply?: () => void) {
+    if (!this.sessions || !this.child || this.pings.length >= 8) return false
+    if (reply) this.pings.push(reply)
+    if (this.deadline) return true
     this.deadline = Date.now() + 3000
     this.write('PING')
+    return true
   }
   stop(failed = false) {
     const child = this.child
@@ -177,6 +184,7 @@ export class Bridge {
     this.releaseHistory = undefined
     this.inbox.clear()
     this.reservations.clear()
+    this.pings.length = 0
     for (const done of this.probes.values()) done('UNKNOWN')
     this.sessions?.reset()
     this.sessions = undefined

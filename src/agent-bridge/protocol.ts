@@ -1,11 +1,13 @@
 /** Shared, closed schemas. No host, SDK or platform imports. */
 export const protocol = '1.4'
-export const connectorVersion = '1.36.0'
+export const connectorVersion = '1.37.0'
 export const frameLimit = 65536
 export const idPattern = /^[a-f0-9]{32}$/
 export type Patch = { start: number; end: number; before: string; after: string }
 export const permissions = {
   dispatch: '接收墨章任务',
+  recordsRead: '读取本连接的联通记录和已结束任务结果（任务结果另需接收任务）',
+  recordsClear: '允许清空本连接的联通记录和已结束任务结果（含读取，不可撤销）',
   workflowExport: '工作流连续导出到本稿目录（编号副本同目录，排版文件另建子目录，排版可能加载图片，不覆盖）',
   workflowImages: '工作流连续转换本稿目录内图片（内嵌、相对路径、提取至本稿目录，不覆盖）',
   workflowRun: '查看和运行本库工作流（各步骤仍需对应授权）',
@@ -41,6 +43,7 @@ export type Transfer = typeof transfers[number]
 export type Args = { docId?: string; version?: string; offset?: number; sectionId?: string; severity?: string
   capabilityId?: string; schemaVersion?: number; generation?: number; input?: Record<string, unknown>
   workerId?: string; assignmentId?: string; outcome?: 'completed' | 'failed' | 'blocked' | 'cancelled'; result?: string
+  receiptId?: string; recordsVersion?: string
   commandId?: string; ownerEpoch?: string; candidateHash?: string
   method?: string; name?: string; definition?: Record<string,unknown>
   formatId?: string; slot?: number; formatOffset?: number; configVersion?: string; settings?: Record<string,unknown>; operation?: 'batch' | 'undo' | 'numbering' | 'format'
@@ -161,6 +164,11 @@ export const definitions = {
   inkchapter_run_workflow: schema({ ...ref, clientId: id, planId: id, ownerEpoch: id },[...required,'clientId','planId']),
   inkchapter_get_workflow_status: schema({ clientId: id, offset },['clientId']),
   inkchapter_cancel_workflow: schema({ clientId: id }),
+  inkchapter_check_connection: schema({}),
+  inkchapter_get_bridge_audit: schema({}),
+  inkchapter_clear_bridge_audit: schema({ recordsVersion:id }),
+  inkchapter_get_assignment_results: schema({ receiptId:id },[]),
+  inkchapter_clear_assignment_results: schema({ recordsVersion:id }),
 }
 // Only these built-in planners may propose structural changes. No client-provided source or patches.
 export const isObjectWrite = (id: unknown) => ['object.write','object.sync','object.adopt','object.remove'].some(key => key === id)
@@ -182,7 +190,7 @@ export function controlsView(tool: unknown, args: unknown) {
   return tool === 'inkchapter_invoke_action' && isObject(args) && viewIds.some(id => id === args.capabilityId)
 }
 export function usesResources(permission: Permission) {
-  return permission !== 'documentHistory' && permission !== 'replaceDocument' && permission !== 'headingOwnership' && permission !== 'captionNames' && permission !== 'workflowExport' && permission !== 'workflowImages' && permission !== 'dispatch' && permission !== 'moduleInspect' && permission !== 'moduleManage' && permission !== 'viewControl' &&
+  return permission !== 'recordsRead' && permission !== 'recordsClear' && permission !== 'documentHistory' && permission !== 'replaceDocument' && permission !== 'headingOwnership' && permission !== 'captionNames' && permission !== 'workflowExport' && permission !== 'workflowImages' && permission !== 'dispatch' && permission !== 'moduleInspect' && permission !== 'moduleManage' && permission !== 'viewControl' &&
     permission !== 'formatDelete' && permission !== 'configRead' && permission !== 'configWrite' && permission !== 'workflowRun' && permission !== 'workflowManage'
 }
 export type Tool = keyof typeof definitions
@@ -234,6 +242,11 @@ export const routes = {
   inkchapter_run_workflow: 'workflow.run',
   inkchapter_get_workflow_status: 'workflow.status',
   inkchapter_cancel_workflow: 'workflow.cancel',
+  inkchapter_check_connection: 'bridge.check',
+  inkchapter_get_bridge_audit: 'bridge.audit',
+  inkchapter_clear_bridge_audit: 'bridge.clear',
+  inkchapter_get_assignment_results: 'assignment.result',
+  inkchapter_clear_assignment_results: 'assignment.clear',
 } as const satisfies Record<Tool,string>
 export function route(tool: Tool) {
   const service = tool in collaboration ? 'inbox' : tool in tasks ? 'tasks' : tool in edits ? 'operations' : 'document'

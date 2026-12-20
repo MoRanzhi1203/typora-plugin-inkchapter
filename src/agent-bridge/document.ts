@@ -81,7 +81,7 @@ export function outline(source: string) {
     return node
   })
 }
-export function capabilities(paired: boolean, inspect = false, check = false, propose = false, repair = false, access?: ReturnType<typeof permitted>, dispatch = false, inboxOnly = false, actions = false, continuous = false, canSave = false, manage = false, configRead = false, configWrite = false, workflows = false, manageWorkflows = false, replaceDocument = false, history = false) {
+export function capabilities(paired: boolean, inspect = false, check = false, propose = false, repair = false, access?: ReturnType<typeof permitted>, dispatch = false, inboxOnly = false, actions = false, continuous = false, canSave = false, manage = false, configRead = false, configWrite = false, workflows = false, manageWorkflows = false, replaceDocument = false, history = false, records: readonly Permission[] = [], ping = false) {
   const unavailable: Record<string, Code> = {}
   const available = tools.filter(name => {
     if (name === 'inkchapter_get_capabilities') return true
@@ -90,6 +90,9 @@ export function capabilities(paired: boolean, inspect = false, check = false, pr
     else if (name in collaboration) {
       if (!dispatch) unavailable[name] = 'PERMISSION_DENIED'
     } else if (inboxOnly) unavailable[name] = 'PERMISSION_DENIED'
+    else if (name === 'inkchapter_check_connection' && !ping) unavailable[name] = 'CAPABILITY_UNAVAILABLE'
+    else if ((name.endsWith('_bridge_audit') || name.endsWith('_assignment_results')) && (!records.includes('recordsRead') ||
+      name.endsWith('_assignment_results') && !dispatch || name.startsWith('inkchapter_clear_') && !records.includes('recordsClear'))) unavailable[name] = 'PERMISSION_DENIED'
     else if (name.includes('_workflow') && !(name === 'inkchapter_change_workflow' ? manageWorkflows : workflows)) unavailable[name] = 'PERMISSION_DENIED'
     else if ((name === 'inkchapter_get_settings' || name === 'inkchapter_get_template') && !configRead ||
       (name === 'inkchapter_change_settings' || name === 'inkchapter_change_template') && !configWrite) unavailable[name] = 'PERMISSION_DENIED'
@@ -120,7 +123,7 @@ export class DocumentGrant {
   private readonly diagnosticIds = new Map<string,DocumentDiagnosticsSnapshot['diagnostics'][number]>()
   private readonly diagnosticRefs = new WeakMap<DocumentDiagnosticsSnapshot['diagnostics'][number],string>()
   constructor(private port: SourcePort, private lease: SourceLease, readonly hostInstanceId: string, readonly inspect: boolean, readonly propose = false,
-    readonly permissions: readonly Permission[] = [], readonly inboxOnly = false, readonly continuous = false, readonly canSave = false) {
+    readonly permissions: readonly Permission[] = [], readonly inboxOnly = false, readonly continuous = false, readonly canSave = false, private ping = false) {
     if (continuous && permissions.includes('documentHistory') && port.writer?.history) this.history = new BufferHistory(port.writer.history,opaque)
   }
   commit(...args: Parameters<NonNullable<SourcePort['writer']>['commit']>) {
@@ -290,7 +293,7 @@ export class DocumentGrant {
       this.continuous && this.permissions.includes('moduleManage') && !!this.port.modules && !!this.port.writer?.clean,
       !!this.port.configuration && this.permissions.includes('configRead'), this.continuous && !!this.port.configuration && this.permissions.includes('configWrite'),
       !!this.port.configuration && this.permissions.includes('workflowRun'), this.continuous && !!this.port.configuration && this.permissions.includes('workflowManage'),
-      this.propose && this.permissions.includes('replaceDocument'), !!this.history)
+      this.propose && this.permissions.includes('replaceDocument'), !!this.history, this.permissions, this.ping)
     if (this.inboxOnly) return fail('PERMISSION_DENIED')
     const changed = this.lease.revision !== live.revision || this.lease.markdown !== live.markdown
     if (tool === 'inkchapter_get_active_document') {

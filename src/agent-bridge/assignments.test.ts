@@ -18,13 +18,15 @@ function setup(choice: 'inbox' | 'read' | 'propose' = 'inbox', extra: Permission
       inspect: () => [{ line: 2, kind: 'local', syntax: 'inline', status: 'known' }],
       plan: () => ({ preview: () => ({ title: 'export', lines: [], canRun: true }), run }) } }
   const id = opaque(), workerId = opaque()
-  const sessions = new Sessions(port, { send: (_,m) => { reply = m }, close() {}, update() {}, reserve: (_,__,done) => done(true) },opaque(),() => now)
+  let pong = () => {}
+  const sessions = new Sessions(port, { ping: done => { pong = done; return true }, send: (_,m) => { reply = m }, close() {}, update() {}, reserve: (_,__,done) => done(true) },opaque(),() => now)
   const send = (args: object) => sessions.receive(id,{ protocol, requestId: opaque(), ...args })
   send({ kind: 'hello', label: 'codex-mcp-client', version: '1.2.3' })
   send({ kind: 'pair', challenge: reply.challenge, seq: ++seq, inbox: true })
   sessions.decide(id,choice,['dispatch',...extra])
   const token = reply.token
   const call = (tool: string, args = {}) => {
+    reply = undefined
     send({ kind: 'call', seq: ++seq, token, tool: 'inkchapter_' + tool, args })
     return reply
   }
@@ -36,9 +38,84 @@ function setup(choice: 'inbox' | 'read' | 'propose' = 'inbox', extra: Permission
     expect(wait().data.assignmentId).toBe(assignmentId)
     return { assignmentId, workerId }
   }
-  return { id, workerId, lease, sessions, port, run, commit, call, wait, preview, start,
+  const second = () => {
+    const peer = opaque()
+    let seq = 0
+    const send = (data: object) => sessions.receive(peer,{ protocol,requestId:opaque(),...data })
+    send({ kind:'hello',label:'second' })
+    send({ kind:'pair',challenge:reply.challenge,seq:++seq })
+    sessions.decide(peer,'read',['dispatch','recordsClear'])
+    const token = reply.token
+    return (name: string,args = {}) => {
+      reply = undefined
+      send({ kind:'call',seq:++seq,token,tool:'inkchapter_' + name,args })
+      return reply
+    }
+  }
+  return { id, workerId, lease, sessions, port, run, commit, call, wait, preview, start, second, pong: () => pong(), last: () => reply,
     advance(ms: number) { now += ms; sessions.tick() } }
 }
+
+describe('local connection and private session records', () => {
+  it('waits for a real pong callback and never delivers a late response to a replaced document', () => {
+    const f = setup('read')
+    expect(f.call('check_connection')).toBeUndefined()
+    expect(f.call('check_connection').error.code).toBe('TASK_BUSY')
+    f.pong()
+    expect(f.last().data).toMatchObject({ status:'PONG',protocol,editing:false })
+    expect(JSON.stringify(f.last())).not.toContain(f.lease.key)
+    expect(f.call('check_connection')).toBeUndefined()
+    f.lease.generation++
+    f.pong()
+    expect(f.last()).toBeUndefined()
+    expect(f.sessions.list()).toHaveLength(0)
+  })
+  it('separates receipt summaries, untrusted result text and verified effects by live session', () => {
+    const f = setup('read',['recordsClear']), other = f.second()
+    const ref = f.start('selection')
+    expect(f.call('report_assignment',{ ...ref,outcome:'completed',result:'private advice' }).data.status).toBe('SUCCEEDED')
+    const list = f.call('get_assignment_results').data
+    expect(list.items).toMatchObject([{ receiptId:ref.assignmentId,hasText:true,status:'SUCCEEDED' }])
+    expect(JSON.stringify(list)).not.toContain('private advice')
+    const detail = { receiptId:ref.assignmentId }
+    expect(other('get_assignment_results').data.items).toHaveLength(0)
+    expect(other('get_assignment_results',detail).error.code).toBe('STALE_PLAN')
+    expect(f.call('get_assignment_results',detail).data).toMatchObject({ result:'private advice',verified:null })
+    const ticket = { recordsVersion:list.recordsVersion }
+    expect(other('clear_assignment_results',ticket).error.code).toBe('STALE_PLAN')
+    expect(f.call('clear_assignment_results',ticket).data).toMatchObject({ status:'CLEARED',removed:1 })
+    expect(f.call('clear_assignment_results',ticket).error.code).toBe('STALE_PLAN')
+    expect(f.call('get_assignment_results',detail).error.code).toBe('STALE_PLAN')
+  })
+  it('keeps concurrent peer activity and clear evidence; rejects stale, expired, foreign and reused previews', () => {
+    const f = setup('read',['recordsClear']), other = f.second()
+    const audit = () => f.call('get_bridge_audit').data
+    const clear = ({ recordsVersion }: { recordsVersion:string }) => f.call('clear_bridge_audit',{ recordsVersion })
+    const old = audit()
+    f.call('get_active_document')
+    expect(clear(old).error.code).toBe('STALE_PLAN')
+    const expired = audit()
+    f.advance(30001)
+    expect(clear(expired).error.code).toBe('STALE_PLAN')
+    const fresh = audit()
+    expect(JSON.stringify(fresh)).not.toMatch(/session|private|Hidden|markdown|token/i)
+    const foreign = other('get_bridge_audit').data
+    expect(foreign.items.some((row: any) => row.action === 'inkchapter_get_active_document')).toBe(false)
+    expect(other('clear_bridge_audit',{ recordsVersion:fresh.recordsVersion }).error.code).toBe('STALE_PLAN')
+    expect(clear(fresh).data.removed).toBe(fresh.items.length)
+    expect(audit().items.map((row: any) => row.action)).toEqual(['inkchapter_clear_bridge_audit','inkchapter_get_bridge_audit'])
+    expect(other('get_bridge_audit').data.items.length).toBeGreaterThan(foreign.items.length)
+  })
+  it('does not silently grant record access, clear authority or task results', () => {
+    const inbox = setup('inbox',['recordsClear']), read = setup('read',['recordsRead']), plain = setup('read')
+    expect(inbox.call('get_bridge_audit').error.code).toBe('PERMISSION_DENIED')
+    expect(plain.call('get_assignment_results').error.code).toBe('PERMISSION_DENIED')
+    expect(read.call('get_bridge_audit').data.recordsVersion).toBeUndefined()
+    expect(read.call('clear_bridge_audit',{ recordsVersion:opaque() }).error.code).toBe('PERMISSION_DENIED')
+    expect(read.call('get_capabilities').data.available).not.toContain('inkchapter_clear_assignment_results')
+    expect(valid('inkchapter_get_bridge_audit',{ session:opaque() })).toBe(false)
+  })
+})
 
 describe('scoped collaboration', () => {
   it('requires a live worker and discloses only the approved slice once', () => {

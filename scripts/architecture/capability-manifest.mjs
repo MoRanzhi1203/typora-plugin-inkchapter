@@ -103,9 +103,18 @@ const basic = (fields) => ({ type: 'object', required: Object.keys(fields), prop
   Object.entries(fields).map(([name,type]) => [name,{ type }])) })
 const page = basic({ items: 'array', nextOffset: ['integer','null'] })
 const fragment = basic({ version: 'string', markdown: 'string', offset: 'integer', nextOffset: ['integer','null'], truncated: 'boolean' })
+const recordsPermissions = {
+  'bridge.check':['document.read'], 'bridge.audit':['recordsRead'], 'bridge.clear':['recordsRead','recordsClear'],
+  'assignment.result':['dispatch','recordsRead'], 'assignment.clear':['dispatch','recordsRead','recordsClear'],
+}
+const cleared = basic({ status:'string',kind:'string',removed:'integer' })
+const recordList = basic({ status:'string',kind:'string',items:'array' })
 const historyResult = basic({ docId:'string', version:'string', status:'string', direction:'string', bufferVerified:'boolean', disk:'string' })
 const historyRoute = id => id === 'document.undo' || id === 'document.redo'
 const outputs = {
+  'bridge.check':basic({ status:'string',protocol:'string',expires:'integer',elapsedMs:'integer',client:'string',policy:'string',editing:'boolean',savingUnconfirmed:'boolean' }),
+  'bridge.audit':recordList, 'bridge.clear':cleared, 'assignment.clear':cleared,
+  'assignment.result':{ type:'object',oneOf:[recordList,basic({ status:'string',receiptId:'string',result:['string','null'],verified:['string','null'] })] },
   'document.undo': historyResult, 'document.redo': historyResult,
   'bridge.capabilities': basic({ protocol: 'string', paired: 'boolean', available: 'array', unavailable: 'object', aliases: 'object' }),
   'document.active': basic({ id: 'string', version: 'string', displayName: 'string', hostInstanceId: 'string' }),
@@ -137,7 +146,7 @@ const aliases = tools.map(tool => {
   const outputSchema = outputs[id] ?? outputs[service]
   ensure(outputSchema && !bindings.has(id),'Missing output or duplicate route: ' + tool)
   const base = { document: 'session', inbox: 'assignments', tasks: 'tasks', operations: 'operations' }[service]
-  return { id, tool, service, inputSchema, outputSchema, tests: historyRoute(id) ? ['src/agent-bridge/operations.test.ts'] : id.startsWith('workflow.') ? ['src/core/workflow.test.ts','src/agent-bridge/operations.test.ts'] : id.startsWith('template.') ? ['src/settings/setting-templates.test.ts','src/agent-bridge/operations.test.ts'] : ['src/agent-bridge/' + base + '.test.ts'] }
+  return { id, tool, service, inputSchema, outputSchema, tests: recordsPermissions[id] ? ['src/agent-bridge/assignments.test.ts'] : historyRoute(id) ? ['src/agent-bridge/operations.test.ts'] : id.startsWith('workflow.') ? ['src/core/workflow.test.ts','src/agent-bridge/operations.test.ts'] : id.startsWith('template.') ? ['src/settings/setting-templates.test.ts','src/agent-bridge/operations.test.ts'] : ['src/agent-bridge/' + base + '.test.ts'] }
 })
 const routes = new Map(aliases.map(row => [row.id,row]))
 ensure(routes.size === tools.length,'Duplicate protocol id')
@@ -217,6 +226,7 @@ const actions = inventory.map(row => {
     ...((methods || formats) && { service: 'src/modules/heading-formats.ts', fixed: formats ? { formatOffset: 0 } : { operation: 'format' }, methods }),
     ...(diagnosticFix && { service:'src/document-utilities/agent-fix-plan.ts',workflow:id,
       repairActions:['table.caption','code.caption','heading.reconcile'],modes:['selected','allSafe','safeBatch'] }),
+    ...(recordsPermissions[id] && { service:id === 'bridge.check' ? 'src/agent-bridge/bridge.ts' : 'src/agent-bridge/session-records.ts' }),
     ...(historyRoute(id) && { service:'src/agent-bridge/history.ts', handoffOnly:true, commandSource:'edit.ownership' }),
     ...(replacement && { service:'src/agent-bridge/replacement.ts',partialEdit:'edit.propose',previewTool:'edit.preview' }),
     ...(outline && { service:'src/modules/outline-actions.ts' }),
@@ -231,13 +241,13 @@ const actions = inventory.map(row => {
     ...(headingWrite && { service: 'src/modules/heading-source-actions.ts', workflow: id }),
     ...(numbering && { fixed: { operation: 'numbering', settings: { kind: id.split('.')[0] } },
       service: id === 'object.rules' ? 'src/modules/object-policies.ts' : exceptions ? 'src/modules/heading-exceptions.ts' : id === 'heading.settings' ? 'src/modules/heading-policies.ts' : headingRule ? 'src/modules/heading-rules.ts' : 'src/modules/object-rules.ts', validator: 'src/core/object-rule-contract.ts', workflow: id }),
-    permissions: binding?.permissions ?? (permission ?? null),
-    target: binding?.target ?? (effect === 'module-change' ? 'installation' : effect === 'config-write' ? 'user' : 'document'),
+    permissions: binding?.permissions ?? recordsPermissions[id] ?? (permission ?? null),
+    target: binding?.target ?? (recordsPermissions[id] ? 'session' : effect === 'module-change' ? 'installation' : effect === 'config-write' ? 'user' : 'document'),
     editOwnership: binding?.editOwnership ?? (doc || settings ? 'document-exclusive' : 'none'),
     schemaVersion: binding?.schemaVersion ?? (route ? 1 : null),
     transport: route ? { protocol, service: route.service } : null,
     inputSchema: binding?.inputSchema ?? route?.inputSchema ?? null, outputSchema: binding?.outputSchema ?? route?.outputSchema ?? null,
-    preview: binding?.preview ?? (route ? route.service === 'tasks' && id !== 'image.references' || route.service === 'operations' : null),
+    preview: binding?.preview ?? (recordsPermissions[id] ? id.endsWith('.clear') : route ? route.service === 'tasks' && id !== 'image.references' || route.service === 'operations' : null),
     rollback: binding?.rollback ?? (doc || settings ? 'undo' : 'none'),
     idempotency: binding?.idempotency ?? (route?.inputSchema.properties.clientId ? 'request-key' : effect === 'read' ? 'read-only' : 'none'),
     tests, ...(status === 'GAP' && { reason: incomplete?.[1] ?? (binding ? 'No authorized remote path' : 'No complete remote contract') }) }
