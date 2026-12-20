@@ -32,7 +32,9 @@ pnpm run build:agent
 }
 ~~~
 
-配置路径使用本机规范路径。Codex、TRAE CLI、DSH 的 client 分别是 codex、trae、dsh，配置文件名依次为 config.toml、mcp.json、cordis.patch.yml。每个客户端单独设置，加载客户端配置后先调用 inkchapter_get_capabilities 和 inkchapter_get_active_document。只读选 read 与 manual，操作、管理、开发者分别选 operate、manage、develop；除正文基本权限外只授予列明的权限。folder 限于当前目录的 Markdown 文件。unattended-test 只接受本机墨章 Isolated 下指定的直接子目录中的合成文档；开发安装由独立安装器核验。服务主动关闭后须本人重新开启。未安装连接程序或未加载联通组件时不会自动安装。
+配置路径使用本机规范路径。Codex、TRAE CLI、DSH 的 client 分别是 codex、trae、dsh，配置文件名依次为 config.toml、traecli.toml、cordis.patch.yml。TRAE CLI 也可使用命名配置（如 inkchapter.traecli.toml，启动时选择同名 profile）；仅加载项目设置的客户端可选 mcp.json。每个客户端单独设置，加载客户端配置后先调用 inkchapter_get_capabilities 和 inkchapter_get_active_document。只读选 read 与 manual，操作、管理、开发者分别选 operate、manage、develop；除正文基本权限外只授予列明的权限。folder 限于当前目录的 Markdown 文件。unattended-test 只接受开发工具 new_profile 创建的隔离 QA 库，另传 typora 指向明确核准的 Typora.exe。入口固定为 Review.md，专用 profile-test-加库编号的用户目录须已装独立框架，禁用全局插件，并存在同一安装账户的有效组合包回执。启动前重新核对程序、库、用户目录和包身份；有其他 Typora 进程时不会另起实例。开发安装由独立安装器核验。服务主动关闭后须本人重新开启。未安装连接程序或未加载联通组件时不会自动安装。
+
+额外目录用 directories 按用途指定，例如 sourceRoot 和 downloadRoot。仓库由 repositories 数组绑定：每项提供 dataRoot（墨章数据目录）、slot（从 0 开始的已启用仓库配置）和 cli（是否使用本机 GitHub CLI）。仓库需已指定分支。分享、新建、更新、上传还要单独设置 share、create、update、upload 的 private 或 public 可见性并具备对应操作权限。确认时核对仓库、分支与目录。配置文件不接受令牌。隔离无人值守策略拒绝额外目录与远端仓库。
 
 自动协作时调用 inkchapter_get_edit_state，传 method=acquire、docId 和 version。获得 ownerEpoch 后立即执行短事务，结束时以 method=release 和 ownerEpoch 归还；最长 30 秒。活动输入或未知状态下暂停。导出传 ownerEpoch、conflict=reject、格式、版本、文档及新 clientId，随后查询任务回执。连接丢失后先核对产物与当前版本，不能直接重放。旧式需要界面选择的操作会返回 INTERACTION_REQUIRED，应改用对应的参数化工具。
 

@@ -136,10 +136,12 @@ export class Sessions {
   }
   async handoff(id: string, unlockOnly = false, automatic=false) {
     const peer = this.peers.get(id), source = this.source
+    if (peer?.direct && peer.taskGrant?.automation && peer.taskGrant.automation!=='manual' && !automatic) return false
     if (this.opening || !peer?.grant?.continuous || !source.lockEditor || !source.inputClear || !this.io.reserve || !source.writer ||
         this.editing.busy || this.saving || peer.saveUnknown || peer.reserving || peer.tasks?.busy || peer.inbox?.receipt || peer.operations?.reviewing) return false
     const input=source.inputRevision?.()
-    if (automatic && (!this.automatic(peer) || input===undefined || input<0)) return false
+    if (automatic && !this.automatic(peer)) throw new Refusal('PERMISSION_DENIED')
+    if (automatic && (input===undefined || input<0)) throw new Refusal('EDIT_BUSY')
     let ticket: string | undefined
     try {
       if ([...this.peers.values()].some(p => p.tasks?.busy || p.operations?.reviewing)) return false
@@ -159,9 +161,16 @@ export class Sessions {
       })
       if (reserved) peer.held = true
       else this.record(peer,'handoff','HOST_AMBIGUOUS')
-      if (!reserved || !this.editing.pending(ticket) || !await source.inputClear() || !this.editing.pending(ticket) ||
+      if (!reserved && automatic) throw new Refusal('HOST_AMBIGUOUS')
+      if (!reserved || !this.editing.pending(ticket)) return false
+      if (!await source.inputClear()) {
+        if (automatic) throw new Refusal('IME_ACTIVE')
+        return false
+      }
+      if (!this.editing.pending(ticket) ||
           this.peers.get(id) !== peer || peer.operations?.reviewing || peer.tasks?.busy || peer.inbox?.receipt) return false
-      if (automatic && (!this.automatic(peer) || source.inputRevision?.()!==input)) return false
+      if (automatic && !this.automatic(peer)) throw new Refusal('PERMISSION_DENIED')
+      if (automatic && source.inputRevision?.()!==input) throw new Refusal('EDIT_BUSY')
       const now = this.target(peer)
       if (lock && source.documentLock?.()?.stamp !== lock.stamp) return false
       if (unlockOnly) {
@@ -179,7 +188,10 @@ export class Sessions {
       if (accepted && automatic) peer.leaseUntil=Math.min(peer.expires,this.now()+30000)
       this.record(peer,automatic?'auto-lease':'handoff',accepted ? 'OK' : 'EDIT_OWNERSHIP_REQUIRED')
       return accepted
-    } catch { return false }
+    } catch (error) {
+      if (automatic && error instanceof Refusal) throw error
+      return false
+    }
     finally {
       if (ticket) {
         peer.reserving = false
@@ -594,6 +606,8 @@ export class Sessions {
     void store.read(fp).then(saved=>{
       if (!saved || !live() || this.taskGrants.has(fp) || this.invitations.has(fp) || this.taskGrants.size+this.invitations.size>=8 || !sameDocument(pending.lease,this.source.read())) return
       const task=TaskGrant.reopen(saved.payload,p,pending.lease,this.now(),()=>this.source.services?.repositories?.()?.choices() ?? [])
+      if (task.automation && !p.direct) {this.complete(id,'deny','AUTH_REQUIRED');return}
+      if (task.automation==='unattended-test' && (!task.launch || process.env.INKCHAPTER_QA_VAULT!==documentFolder(pending.lease).folder)) return
       task.attach(store,saved.receipt)
       const access=task.restore(p,pending.lease,this.now())
       if (!access || !live()) return
@@ -678,7 +692,7 @@ export class Sessions {
   private restoreTask(id:string,p:Peer) {
     if (!p.fingerprint || !p.pending || p.pending.inbox) return false
     const task=this.taskGrants.get(p.fingerprint)
-    if (!task || [...this.peers.values()].some(other=>other!==p && other.taskGrant===task)) return false
+    if (!task || task.automation && !p.direct || [...this.peers.values()].some(other=>other!==p && other.taskGrant===task)) return false
     const access=task.restore(p,p.pending.lease,this.now())
     if (!access) return false
     const {choice,permissions,directories,selected,preset}=access

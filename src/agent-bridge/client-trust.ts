@@ -8,6 +8,9 @@ import { connectorVersion,protocol } from './protocol.ts'
 const limit=128*1024
 const invalid=():never=>{throw Error('TRUST_UNAVAILABLE')}
 const purpose='InkChapter/client-trust/1'
+// Only document grants opt in to the same protocol and connector compatibility line.
+// Offline installation grants keep exact version binding.
+const compatibility=connectorVersion.split('.').slice(0,2).join('.')
 export interface TrustReceipt { fingerprint:string; revision:string }
 
 /** Host-private storage. Never take a directory, filename, cipher or approval from an MCP request. */
@@ -76,14 +79,16 @@ export class ClientTrust {
     if (fs.existsSync(marker)) return invalid()
     const text=await this.protection.unprotect(bytes.toString('utf8'))
     const data=JSON.parse(text)
-    if (data?.purpose!==purpose || data.fingerprint!==fingerprint || data.protocol!==protocol || data.version!==connectorVersion ||
+    if (data?.purpose!==purpose || data.fingerprint!==fingerprint || data.protocol!==protocol ||
+        data.version!==connectorVersion && !(this.protection===clientTrustProtection && data.compatibility===compatibility &&
+          typeof data.version==='string' && /^\d+\.\d+\.\d+$/.test(data.version) && data.version.split('.').slice(0,2).join('.')===compatibility) ||
         data.base!==this.parent || typeof data.payload!=='string' || !this.active(receipt) || fs.existsSync(marker)) return invalid()
     return {receipt,payload:data.payload as string}
   }
   async save(fingerprint:string,payload:string,current:()=>boolean) {
     const file=this.target(fingerprint)
     if (Buffer.byteLength(payload)>48*1024 || !current() || this.list().length>=32 || fs.existsSync(file)) return invalid()
-    const text=JSON.stringify({purpose,protocol,version:connectorVersion,base:this.parent,fingerprint,payload})
+    const text=JSON.stringify({purpose,protocol,version:connectorVersion,...(this.protection===clientTrustProtection && {compatibility}),base:this.parent,fingerprint,payload})
     const cipher=await this.protection.protect(text)
     if (!cipher || cipher.length>limit || !/^[A-Za-z0-9+/]+={0,2}$/.test(cipher) || await this.protection.unprotect(cipher)!==text || !current()) return invalid()
     const folder=this.root(true)

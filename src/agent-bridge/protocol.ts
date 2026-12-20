@@ -647,7 +647,7 @@ export function valid(name: unknown, args: unknown): args is Args {
   return typeof name === 'string' && tools.includes(name as Tool) && matches(definitions[name as Tool], args)
 }
 export const messages = {
-  EDIT_OWNERSHIP_REQUIRED: '缺少有效编辑租约', HANDOFF_PENDING: '正在验证编辑权交接', RECOVERY_REQUIRED: '需要先恢复编辑器状态',
+  EDIT_BUSY:'编辑器正在交互或无法确认安全输入状态', EDIT_OWNERSHIP_REQUIRED: '缺少有效编辑租约', HANDOFF_PENDING: '正在验证编辑权交接', RECOVERY_REQUIRED: '需要先恢复编辑器状态',
   INTERACTION_REQUIRED:'需要在客户端选择参数化操作或补充授权', OVERWRITE_POLICY_REQUIRED:'请指定冲突时拒绝覆盖',
   NEEDS_PARAMETER: '请补充必要参数', STALE_PLAN: '能力目录已变化，请重新获取', VERSION_INCOMPATIBLE: '能力接口版本不匹配',
   TARGET_UNSAFE: '目标不在允许范围或已存在', RESOURCE_CHANGED: '资源或目标已变化，请重新核对',

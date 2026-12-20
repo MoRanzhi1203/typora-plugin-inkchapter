@@ -16,6 +16,10 @@ export class DirectService {
     this.store=new ClientTrust(base)
     this.disabled=path.join(base,'service.disabled')
   }
+  get standby() {
+    try {return this.enabled && this.store.list().some(r=>fs.existsSync(path.join(this.base,r.fingerprint+'.wake')))}
+    catch {return false}
+  }
   get enabled() {return !fs.existsSync(this.disabled)}
   toggle(enable:boolean) {
     this.generation++
@@ -46,6 +50,7 @@ export class DirectService {
       if (kind!=='direct-v1') return
       const peer={fingerprint,client:{id,label:'',version:''}}
       const task=TaskGrant.reopen(saved.payload,peer,this.source.read(),Date.now(),()=>this.source.services?.repositories?.()?.choices() ?? [])
+      if (task.automation==='unattended-test' && (!task.launch || process.env.INKCHAPTER_QA_VAULT!==path.dirname(task.launch.document))) return
       task.attach(this.store,saved.receipt)
       if (task.automation && task.valid(Date.now()) && this.enabled && generation===this.generation) this.start()
     } catch { /* No host, stale document, revoked grant or unsupported environment. */ }

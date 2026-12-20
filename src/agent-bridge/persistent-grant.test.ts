@@ -54,7 +54,9 @@ describe('direct client policy',()=>{
     p.call('get_edit_state',token,request)
     await vi.waitFor(()=>expect(p.reply()).toBeDefined())
     if(['input','unknown','switch','stale'].includes(event)) {
-      expect(p.reply().ok).not.toBe(true);expect(a.sessions.editing.busy).toBe(false);return
+      expect(p.reply().ok).not.toBe(true)
+      if(event==='input'||event==='unknown') expect(p.reply().error.code).toBe(event==='input'?'EDIT_BUSY':'IME_ACTIVE')
+      expect(a.sessions.editing.busy).toBe(false);return
     }
     const epoch=p.reply().data.ownerEpoch
     expect(epoch).toMatch(/^[a-f0-9]{32}$/)

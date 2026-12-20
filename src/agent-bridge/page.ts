@@ -598,13 +598,15 @@ class AgentPage extends SettingTab {
     el.classList.add('inkchapter-agent')
     el.replaceChildren()
     const info = installation(), running = !!sessions || bridge.state === 'starting'
+    const standby=!running && bridge.standby
     const state = pending ? '等待授权' : all.some(p => p.connected) ? '已连接' :
-      ({ ready: '等待连接', disabled: '已关闭', starting: '正在启动', failed: '连接异常，请检查安装和运行环境' })[bridge.state]
+      ({ ready: '等待连接', disabled: standby?'已授权客户端可按需连接':'已关闭', starting: '正在启动', failed: '连接异常，请检查安装和运行环境' })[bridge.state]
     text(el, 'h3', 'Agent 联通 · ' + state)
     text(el, 'p', risk)
     if (info) text(el, 'p', '本机连接程序 ' + info.version + ' · 协议兼容 · 本窗口有效')
     else text(el, 'p', '未安装或版本不兼容。请安装 Node.js、.NET 8 和配套连接程序至 %LOCALAPPDATA%\\InkChapter\\AgentBridge。')
-    button(el, running ? '关闭联通' : '开启联通', () => bridge.toggle(!running)).disabled = !info && !running
+    button(el, running || standby ? '关闭联通' : '开启联通', () => bridge.toggle(!running && !standby)).disabled = !info && !running
+    if (standby) button(el,'立即启动',()=>bridge.toggle(true))
     const statusViews: (() => void)[] = []
     const manager = this.port.modules
     const health = this.port.moduleHealth ?? (manager && (() => manager.list()))

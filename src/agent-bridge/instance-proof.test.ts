@@ -66,6 +66,10 @@ describe('instance authentication',()=>{
   it('takes one local instance option before window arguments, never from MCP fields',()=>{
     const {instance,host}=hello(),extra=opaque(),flag='--instance='+instance
     expect(configuration('codex','connector',host,instance)).toContain(flag)
+    const persistent=configuration('trae','connector','--discover',instance,true)
+    expect(persistent).toContain('[mcp_servers.inkchapter]')
+    expect(persistent).toContain(JSON.stringify(['connector','--discover','--trae',flag]))
+    expect(persistent).not.toContain(host)
     expect(windowConfig([host,'--codex',flag,'--window='+extra])).toEqual({routes:[host,extra],profile:'codex',instance})
     for (const bad of [[flag,flag],['--instance='],['--instance=../key'],['--window='+extra,flag]]) expect(()=>windowConfig([host,...bad])).toThrow()
   })

@@ -46,7 +46,7 @@ export class WindowRouting<T> {
       const { paired } = await this.probe(slot,signal)
       return { ...info,online:true,paired }
     } catch (error) {
-      return { ...info,online:false,paired:false,reason:error === 'PROTOCOL_UNSUPPORTED' ? error : 'HOST_OFFLINE' }
+      return { ...info,online:false,paired:false,reason:error === 'PROTOCOL_UNSUPPORTED' || error==='AUTH_REQUIRED' || error==='DOC_NOT_AUTHORIZED' ? error : 'HOST_OFFLINE' }
     }
   }
   async list(signal:AbortSignal) {

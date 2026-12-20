@@ -115,6 +115,7 @@ export class Bridge {
       this.service.watch()
     } catch {this.service?.dispose();this.service=undefined}
   }
+  get standby() {return this.service?.standby===true}
   toggle(enable:boolean) {
     try {
       if (!this.service) this.listen()

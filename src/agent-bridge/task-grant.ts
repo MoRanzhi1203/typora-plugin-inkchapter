@@ -12,6 +12,7 @@ import { createHash } from 'crypto'
 import type { ClientTrust,TrustReceipt } from './client-trust'
 import type { RepositoryChoice } from '../image-management/repository-access'
 
+type Launch={exe:string;document:string;data:string;binding:string}
 export type Automation = 'manual'|'auto-when-safe'|'unattended-test'
 export const untilRevoked=8640000000000000
 export type TaskBoundary = 'document'|'folder'
@@ -37,7 +38,10 @@ export class TaskGrant {
   private readonly directories=new Map<DirectoryRole,string>()
   private live=true
   constructor(peer:VerifiedClient,lease:Pick<SourceLease,'key'|'markdown'>,readonly boundary:TaskBoundary,access:ApprovedAccess,readonly expires:number,
-      readonly automation?:Automation) {
+      readonly automation?:Automation,readonly launch?:Launch) {
+    if (!launch && automation==='unattended-test') throw new Refusal('PERMISSION_DENIED')
+    if (launch && (automation!=='unattended-test' || ![launch.document,launch.exe,launch.data,launch.binding].every(v=>typeof v==='string' && v.length)))
+      throw new Refusal('PERMISSION_DENIED')
     if (automation!==undefined && (!peer.client.id || !['manual','auto-when-safe','unattended-test'].includes(automation) ||
         expires!==untilRevoked || automation!=='manual' && !['operate','save'].includes(access.choice))) throw new Refusal('PERMISSION_DENIED')
     if (!peer.fingerprint || !/^[0-9a-f]{64}$/.test(peer.fingerprint) || !['document','folder'].includes(boundary)) throw new Refusal('AUTH_REQUIRED')
@@ -49,6 +53,7 @@ export class TaskGrant {
     const {original,folder}=documentFolder(lease)
     if (!markdownLeaf(path.basename(original))) throw new Refusal('TARGET_UNSAFE')
     this.root=boundary==='folder'?folder:original
+    if (launch && path.relative(this.root,boundary==='folder'?path.dirname(launch.document):launch.document)) throw new Refusal('TARGET_UNSAFE')
     this.anchor=stamp(this.root,boundary==='folder')
     for (const key of Object.keys(directoryRoles) as DirectoryRole[]) {
       const file=access.directories[key]
@@ -69,7 +74,7 @@ export class TaskGrant {
     const roots={...directories}
     if (!permissions.includes('webDownload')) delete roots.webOrigins
     if (!permissions.includes('profileManage')) delete roots.profileTargets
-    return JSON.stringify({issued,expires,automation:this.automation,context:this.context,boundary:this.boundary,root:this.root,anchor:this.anchor,
+    return JSON.stringify({issued,expires,automation:this.automation,launch:this.launch,context:this.context,boundary:this.boundary,root:this.root,anchor:this.anchor,
       resources:[...this.directories],preset:this.access.preset,choice,permissions,directories:roots,repositories})
   }
   static reopen(payload:string,peer:VerifiedClient,lease:SourceLease,now:number,repositories:()=>readonly RepositoryChoice[]) {
@@ -91,7 +96,7 @@ export class TaskGrant {
       return {slot:item.slot,binding:item.binding,cli:r.cli,share:r.share,create:r.create,update:r.update,upload:r.upload}
     })
     const task=new TaskGrant(peer,lease,data.boundary as TaskBoundary,{preset:data.preset as Preset,choice:data.choice as DocumentChoice,
-      permissions:data.permissions,directories:data.directories,selected},data.expires,data.automation as Automation|undefined)
+      permissions:data.permissions,directories:data.directories,selected},data.expires,data.automation as Automation|undefined,data.launch as Launch|undefined)
     if (task.serialize(data.issued)!==payload) throw new Refusal('DOC_NOT_AUTHORIZED')
     return task
   }

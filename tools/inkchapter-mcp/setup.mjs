@@ -1,8 +1,10 @@
 // Bundled separately. No setup method is registered on the MCP server.
 import fs from 'node:fs'
+import { isolatedTarget } from './isolated.mjs'
 import path from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
+import { resolveImageSettings } from '../../src/image-management/image-settings.ts'
 import { configuration } from '../../src/agent-bridge/agents.ts'
 import { ClientTrust } from '../../src/agent-bridge/client-trust.ts'
 import { identity,readVerified } from '../../src/agent-bridge/local-target.ts'
@@ -23,14 +25,15 @@ function review(lines) {
 }
 function planConfig(client,file,instance) {
   const name={codex:'config.toml',trae:'mcp.json',dsh:'cordis.patch.yml'}[client]
-  ensure(path.basename(file)===name)
+  const toml=client==='trae' && /^(?:[a-z0-9-]+\.)?traecli\.toml$/i.test(path.basename(file))
+  ensure(toml || path.basename(file)===name)
   const dir=path.dirname(file),parent=identity(dir,true)
   const previous=fs.existsSync(file)?readVerified(file,1024*1024,dir):null
   const prior=previous?.toString('utf8') ?? ''
   ensure(!prior.includes('\uFFFD') && !/inkchapter/i.test(prior))
-  const addition=configuration(client,entry,'--discover',instance)
+  const addition=configuration(client,entry,'--discover',instance,toml)
   let next=prior+(prior?'\n':'')+addition+'\n'
-  if (client==='trae') {
+  if (client==='trae' && !toml) {
     const data=JSON.parse(prior||'{}')
     ensure(data && typeof data==='object' && !Array.isArray(data))
     data.mcpServers ??= {}
@@ -53,6 +56,22 @@ function planConfig(client,file,instance) {
     return previous?path.basename(backup):null
   }}
 }
+function repositories(items) {
+  ensure(Array.isArray(items) && items.length<=12 && new Set(items.map(r=>r.slot)).size===items.length)
+  return items.map(item=>{
+    ensure(Object.keys(item).every(k=>['slot','dataRoot','cli','share','create','update','upload'].includes(k)))
+    const {slot,cli,share,create,update,upload}=item
+    ensure(Number.isInteger(slot) && slot>=0 && slot<12 && typeof cli==='boolean')
+    const root=item.dataRoot.replaceAll('/',path.sep)
+    const raw=JSON.parse(readVerified(path.join(root,'ranzhi.inkchapter.json'),4*1024*1024,root).toString('utf8'))
+    const settings=resolveImageSettings(raw?.settings?.image),profile=settings.remoteProfiles[slot]
+    ensure(settings.enabled && settings.initialized && profile?.enabled && profile.branch && profile.urlStrategy!=='custom')
+    const risks={share,create,update,upload}
+    ensure(Object.values(risks).every(v=>v===undefined || v==='private' || v==='public'))
+    const label=[root,profile.owner+'/'+profile.repository,profile.branch,profile.remoteDirectory||'/',cli?'GitHub CLI':'Windows 凭据',JSON.stringify(risks)].join(' · ')
+    return {label,choice:{slot,cli,...risks,binding:JSON.stringify([root,profile])}}
+  })
+}
 async function main([command,arg,...extra]) {
   ensure(process.platform==='win32' && !extra.length && !path.relative(path.join(base,'AgentBridge'),__dirname))
   identity(exe,false,base);identity(entry,false,base)
@@ -74,15 +93,18 @@ async function main([command,arg,...extra]) {
   const request=JSON.parse(readVerified(arg,16384).toString('utf8'))
   const {client,boundary,preset,automation,permissions:keys=[],directories={}}=request
   const config=request.config.replaceAll('/',path.sep),document=request.document.replaceAll('/',path.sep)
-  ensure(Object.keys(request).every(k=>['client','config','document','boundary','preset','automation','permissions','directories'].includes(k)))
+  ensure(Object.keys(request).every(k=>['client','config','document','boundary','preset','automation','permissions','directories','repositories','typora'].includes(k)))
   ensure(['codex','trae','dsh'].includes(client) && ['read','operate','manage','develop'].includes(preset))
   ensure(['manual','auto-when-safe','unattended-test'].includes(automation))
   ensure(Array.isArray(keys) && keys.every(key=>typeof key==='string' && Object.hasOwn(permissions,key)) && new Set(keys).size===keys.length)
   ensure(directories && typeof directories==='object' && !Array.isArray(directories) && Object.keys(directories).every(k=>Object.hasOwn(directoryRoles,k)))
   bindDirectories(directories)
+  const approved=repositories(request.repositories??[])
+  const selected=approved.map(row=>row.choice)
+  const launch=()=>automation==='unattended-test'?isolatedTarget(base,document,request.typora.replaceAll('/',path.sep)):undefined
+  ensure(request.typora===undefined || automation==='unattended-test')
   if (automation==='unattended-test') {
-    const isolated=path.join(base,'Isolated')
-    ensure(path.dirname(path.dirname(document))===isolated && !Object.keys(directories).length &&
+    ensure(!selected.length && !Object.keys(directories).length &&
       keys.every(k=>['documentOpen','documentSaveAs','documentCreate','documentHistory','export','moduleInspect','moduleManage','workflowRun','workflowExport','workflowManage','configRead','configWrite'].includes(k)))
   }
   const instance=random(),plan=planConfig(client,config,instance)
@@ -90,15 +112,16 @@ async function main([command,arg,...extra]) {
   const fingerprint=verifyInstance(hello,execFileSync(exe,['prove',instance,instanceDigest(hello)],{...options,timeout:5000}))
   ensure(fingerprint)
   const peer={fingerprint,client:{id:client,label:'',version:''}}
-  const access={choice:preset==='read'?'inspect':'save',preset,permissions:keys,directories,selected:[]}
-  const prepare=()=>new TaskGrant(peer,{key:document,markdown:''},boundary,access,untilRevoked,automation)
+  const access={choice:preset==='read'?'inspect':'save',preset,permissions:keys,directories,selected}
+  const prepare=()=>new TaskGrant(peer,{key:document,markdown:''},boundary,access,untilRevoked,automation,launch())
   const task=prepare(),issued=Date.now(),payload=task.serialize(issued)
   review(['授权至主动撤销。允许本机签名实例连接、在范围内恢复服务。',client+' · '+fingerprint,
     '客户端配置：'+config,'权限：'+preset+' · '+automation+(preset==='read'?' · 读取与检查':' · 读取、修改与保存'),
     (boundary==='folder'?'本层所有 Markdown 文件：':'单个文档：')+task.root,
-    ...keys.map(k=>permissions[k]),...Object.entries(directories).map(([k,v])=>directoryRoles[k]+'：'+v),
+    ...(task.launch?['允许启动：'+task.launch.exe,'隔离用户目录：'+task.launch.data,'验收稿：'+task.launch.document]:[]),
+    ...approved.map(row=>row.label),...keys.map(k=>permissions[k]),...Object.entries(directories).map(([k,v])=>directoryRoles[k]+'：'+v),
     '同一 Windows 用户下可共用实例。获准内容可能发送至外部模型。是否确认？'])
-  const receipt=await store.save(fingerprint,payload,()=>plan.current() && prepare().serialize(issued)===payload)
+  const receipt=await store.save(fingerprint,payload,()=>plan.current() && JSON.stringify(approved)===JSON.stringify(repositories(request.repositories??[])) && prepare().serialize(issued)===payload)
   try {
     fs.writeFileSync(path.join(base,fingerprint+'.wake'),fingerprint,{flag:'wx',mode:0o600})
     return {configured:true,fingerprint,backup:plan.publish()}

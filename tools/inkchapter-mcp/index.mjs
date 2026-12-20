@@ -1,3 +1,5 @@
+import { launchApproved } from './isolated.mjs'
+import { identify } from '../../src/agent-bridge/agents.ts'
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
@@ -346,10 +348,14 @@ async function discoverRoutes(signal) {
     const now=new Date()
     await utimes(file,now,now)
   } catch {throw 'AUTH_REQUIRED'}
-  for (let i=0;i<25 && !found.length;i++) {
+  const client=server.getClientVersion()
+  const product=identify(client?.name||'',client?.version||'',profile).id
+  const started=await launchApproved(base,fingerprint,product,signal)
+  for (let i=0;i<(started?85:25) && !found.length;i++) {
     if (signal.aborted) throw 'CANCELLED'
     await new Promise(done=>setTimeout(done,200))
     if (await disabled()) throw 'SERVICE_DISABLED'
+    if (started && i%5===4) {const now=new Date();await utimes(file,now,now)}
     found=await routes()
   }
   return found
