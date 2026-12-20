@@ -27,7 +27,8 @@ try {
   const result = await run(await workspace(),...args)
   console.log(JSON.stringify({ ...envelope, status: 'OK', result }))
 } catch (error) {
-  const code = /^[A-Z][A-Z0-9_]{2,63}$/.test(error.message) ? error.message :
+  const code = error.installerCode === 'PROFILE_REGISTRY_UNREADABLE' ? error.installerCode :
+    /^[A-Z][A-Z0-9_]{2,63}$/.test(error.message) ? error.message :
     error.code === 'ENOENT' ? 'DEVELOPMENT_WORKSPACE_UNAVAILABLE' : 'TASK_FAILED'
   console.log(JSON.stringify({ ...envelope, status: 'FAILED', code }))
   process.exitCode = 1

@@ -58,4 +58,6 @@ pnpm run dev profile_status PROFILE
 pnpm run dev recover PROFILE TOKEN
 ~~~
 
+如收到 PROFILE_REGISTRY_UNREADABLE，说明框架的 plugins.json 缺失、不可读或格式异常。保留原文件和安装记录，确认宿主已完全退出；只用该隔离库已核对的备份恢复注册表，重新检查模块启用项与 profile_status，再重新规划。安装器不会猜测启用项，也不会用空配置覆盖现场。
+
 回滚使用预览返回的 revision 和 token，只还原前一份已核实的程序，重启后再次核验。若 profile_status 提示中断，先保留现场、确认应用已退出，仅使用 recovery.token 调用 recover。恢复后重新查询状态，不能盲目重放。应用确认失败时保留隔离库和记录，使用[独立安装器](../../scripts/module-manager.mjs)排查。开发工具不回滚文稿，不发布、不推送，不部署到正式用户目录。

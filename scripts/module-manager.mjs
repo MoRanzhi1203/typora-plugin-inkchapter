@@ -50,7 +50,11 @@ async function snapshot(config, head) {
   await regular(config, true)
   const plugins = path.join(config, 'plugins'), target = path.join(plugins, manifest.id)
   await regular(plugins, true)
-  const registry = await jsonFile(path.join(config, 'plugins.json'))
+  const registry = await jsonFile(path.join(config, 'plugins.json')).catch(error => {
+    // Keep the local UI diagnostic while returning a path-free, actionable CLI error.
+    error.installerCode = 'PROFILE_REGISTRY_UNREADABLE'
+    throw error
+  })
   const settings = await settingsVersion(config)
   for (const entry of await readdir(plugins, { withFileTypes: true })) {
     if (entry.name === manifest.id) continue

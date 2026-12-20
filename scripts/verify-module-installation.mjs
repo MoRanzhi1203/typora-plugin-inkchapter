@@ -181,6 +181,15 @@ try {
   await inspectPackage(restored.target, core.digest)
   const open = () => manage({ action: 'open', config })
   const state = await open()
+  const registry = path.join(config,'plugins.json')
+  for (const invalid of ['', '{', '[]']) {
+    await writeFile(registry,invalid)
+    await assert.rejects(open(), { installerCode:'PROFILE_REGISTRY_UNREADABLE' })
+    await assert.rejects(manage({ action:'reviewRollback', config, revision:state.revision }), { installerCode:'PROFILE_REGISTRY_UNREADABLE' })
+    assert.equal(await readFile(registry,'utf8'),invalid)
+    await inspectPackage(base.target,core.digest)
+  }
+  await writeFile(registry,'{}')
   const query = { action: 'review', config, revision: state.revision, selected: ['headings'] }
   const preview = await manage(query)
   assert.deepEqual(preview.automatic, ['source-safety'])
