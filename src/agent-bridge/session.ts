@@ -36,7 +36,7 @@ import { identity } from './local-target'
 import { Outbox } from './outbox'
 import { Inbox, prepare } from './assignments'
 import type { Draft, Purpose, Receipt } from './assignments'
-import { interactiveOnly, route, exact, failure, idPattern, isObject, protocol, structural, valid, controlsView, usesResources } from './protocol'
+import { decision, leaseRetryMs, interactiveOnly, route, exact, failure, idPattern, isObject, protocol, structural, valid, controlsView, usesResources } from './protocol'
 import type { Args, Code, CollaborationTool, Tool, Permission, TaskTool } from './protocol'
 import type { SourceLease } from '../infrastructure/document-source-transaction'
 
@@ -87,7 +87,7 @@ interface Peer {
   label: string; session: string; started: number; expires: number; challenge?: string
   pending?: { lease: SourceLease; requestId: string; inbox: boolean }
   authority?: LocalGrant; reserving?: boolean; operations?: Operations; tasks?: ResourceTasks
-  held?: boolean; saveUnknown?: boolean
+  held?: boolean; saveUnknown?: boolean; waitingUntil?: number
   token?: string; grant?: DocumentGrant; next: number; requests: Set<string>
 }
 const key = (s: unknown): s is string => typeof s === 'string' && idPattern.test(s)
@@ -206,10 +206,14 @@ export class Sessions {
       try {this.io.trust!.pause(receipt)} catch {this.forget(receipt)}
     }
     if (session===this.editing.holder) this.editing.release()
+    for (const peer of this.peers.values()) if (peer.session===session) peer.waitingUntil=undefined
     this.io.update()
   }
   reclaim() {
     const session = this.editing.holder
+    // Between two refused reservations there is no holder to reclaim. A user
+    // return must also stop the same window's pending automatic attempts.
+    for (const peer of this.peers.values()) if (peer.waitingUntil && peer.waitingUntil>this.now()) this.pause(peer.session)
     if (session) this.pause(session)
     else this.editing.release()
     for (const peer of this.peers.values()) if (peer.session === session) this.record(peer,'reclaim','OK')
@@ -217,6 +221,7 @@ export class Sessions {
   private async lease(id:string,p:Peer,requestId:string,args:Args) {
     const reply=(code?:Code)=>{
       if (this.peers.get(id)!==p) return
+      if (args.method==='acquire') p.waitingUntil=decision(code)==='WAIT'?this.now()+leaseRetryMs:undefined
       this.record(p,'auto-'+args.method,code ?? 'OK')
       this.io.send(id,code?failure(requestId,code):{ok:true,requestId,data:{...this.editing.status(p.session),leaseUntil:p.leaseUntil}})
     }
@@ -876,7 +881,7 @@ export class Sessions {
           remoteCreate && !selected.some(c => c.create) || update && !selected.some(c => c.update)) throw new Refusal('PERMISSION_DENIED')
         const repositories = permissions.includes('repositoryCheck') ? new Repositories(() => this.source.services?.repositories?.(),
           selected.map(c => ({ slot:c.slot,binding:c.binding,cli:c.cli,...(publish && { share:c.share }),...(upload && { upload:c.upload }),
-            ...(remoteCreate && { create:c.create }),...(update && { update:c.update }) })),this.now) : undefined
+            ...(remoteCreate && { create:c.create }),...(update && { update:c.update }) })),this.now,task?.automation==='unattended-test') : undefined
         const globalImages = permissions.includes('imageGlobal'), locations = permissions.includes('imageLocations')
         const initialize = permissions.includes('imageInitialize'), adopt = permissions.includes('imageAdopt')
         if (adopt && !initialize || initialize && (!locations || !permissions.includes('imageAutomation'))) throw new Refusal('PERMISSION_DENIED')

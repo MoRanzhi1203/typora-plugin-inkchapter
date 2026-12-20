@@ -157,8 +157,12 @@ class AgentPage extends SettingTab {
       button(bar,'已结束输入，交出编辑权',() => { if (peer) void this.giveControl(peer.id) })
     action.onmousedown = e => e.preventDefault()
     if (held && peer?.direct) {
-      action.onpointerdown=e=>{if (e.isTrusted && e.button===0 && e.isPrimary) sessions.pause(peer.session)}
-      action.onkeydown=e=>{if(e.isTrusted && (e.key==='Enter'||e.key===' ')) sessions.pause(peer.session)}
+      const reclaim=()=>{
+        if (sessions.editing.holder===peer.session) sessions.reclaim()
+        else sessions.pause(peer.session)
+      }
+      action.onpointerdown=e=>{if (e.isTrusted && e.button===0 && e.isPrimary) reclaim()}
+      action.onkeydown=e=>{if(e.isTrusted && (e.key==='Enter'||e.key===' ')) reclaim()}
     }
     if (!held && peer?.permissions?.includes('lockControl')) {
       const unlock = button(bar,'已锁稿：仅交接解锁权',() => { void this.giveControl(peer.id,true) })

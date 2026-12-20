@@ -5,7 +5,7 @@ import {tmpdir} from 'os'
 import { navigationFiles } from '../modules/navigation-files'
 import { assetServices } from './assets'
 import { DirectService } from './direct-service'
-import { ClientTrust } from './client-trust'
+import { ClientTrust,qaResourceKeys } from './client-trust'
 import { signedSession,signer } from './instance-fixture'
 import { verifyInstance } from './instance-proof'
 import { opaque } from './document'
@@ -122,6 +122,72 @@ describe('direct client policy',()=>{
     a.live.key=file;store.revoke(receipt);await service.check(fp);expect(start).toHaveBeenCalledTimes(1)
     service.dispose()
   }),30000)
+  it.runIf(process.platform==='win32')('seals a QA resource increment to the original signed scope and revokes only the fixture',async()=>fixture(async(base,file)=>{
+    const store=new ClientTrust(base),peer={client:{id:'codex',label:'',version:''},fingerprint:opaque()+opaque()}
+    const live=signedSession(file).live,launch={document:file,exe:'Typora.exe',data:base,binding:opaque()}
+    const original={preset:'develop' as const,choice:'save' as const,permissions:['workflowRun' as const],directories:{},selected:[]}
+    const payload=new TaskGrant(peer,live,'folder',original,untilRevoked,'unattended-test',launch).serialize(100)
+    const receipt=await store.save(peer.fingerprint,payload,()=>true)
+    const directories={downloadRoot:path.join(base,'QA-Downloads'),sourceRoot:path.join(base,'QA-Images')}
+    for(const dir of Object.values(directories))fs.mkdirSync(dir)
+    const repo={slot:0,binding:'synthetic-private-scope',cli:true,create:'private',update:'private',upload:'private'} as const
+    const next=new TaskGrant(peer,live,'folder',{...original,directories,selected:[repo],permissions:[...original.permissions,...qaResourceKeys]},untilRevoked,'unattended-test',launch).serialize(100)
+    const {repositories,resources}=JSON.parse(next),delta={keys:[...qaResourceKeys],repositories,resources,directories}
+    for(const bad of [{directories:{...directories,sourceRoot:base}},{repositories:[{...repositories[0],create:'public'}]},{keys:[...delta.keys,'repositoryShare' as const]}])
+      await expect(store.addPermissions({receipt,payload},{...delta,...bad},()=>true)).rejects.toThrow()
+    const undo=await store.addPermissions({receipt,payload},delta,()=>true)
+    expect((await store.document(peer.fingerprint))?.payload).toBe(next)
+    expect(TaskGrant.reopen(next,peer,live,200,()=>[repo]).accepts(peer,live,201)).toBe(true)
+    expect(()=>TaskGrant.reopen(next,peer,live,200,()=>[{...repo,binding:'other'}])).toThrow()
+    expect(undo()).toBe(true)
+    expect((await store.document(peer.fingerprint))?.payload).toBe(payload)
+    await store.addPermissions({receipt,payload},delta,()=>true)
+    expect(store.revoke(receipt)).toBe(true)
+    expect(await store.document(peer.fingerprint)).toBeUndefined()
+  }),60000)
+  it.each(['reclaim','stop','revoke','during-check','ime-end','changed'])('protects automatic wait: %s',async event=>fixture(async(base,file)=>{
+    const key=signer(),store=new ClientTrust(base,fake),a=signedSession(file,store,key)
+    const label='codex-mcp-client',hello={host:opaque(),instance:opaque(),challenge:opaque(),label,version:'0.1'}
+    const fingerprint=verifyInstance(hello,key(hello))!
+    const task=new TaskGrant({client:{id:'codex',label,version:'0.1'},fingerprint},a.live,'folder',
+      {preset:'operate',choice:'save',permissions:[],directories:{},selected:[]},untilRevoked,'auto-when-safe')
+    const receipt=await store.save(fingerprint,task.serialize(100),()=>true)
+    a.source.inputRevision=()=>0
+    const p=a.pair({direct:true,label})
+    await vi.waitFor(()=>expect(p.reply()?.token).toBeTruthy())
+    const token=p.reply().token,doc=p.call('get_active_document',token).data
+    const request={method:'acquire',docId:doc.id,version:doc.version}
+    const acquire=async()=>{p.call('get_edit_state',token,request);await vi.waitFor(()=>expect(p.reply()).toBeDefined());return p.reply()}
+    const epoch=(await acquire()).data.ownerEpoch
+    expect(p.call('get_edit_state',token,{method:'release',ownerEpoch:epoch}).data.mine).toBe(false)
+    a.source.inputClear=async()=>false
+    expect((await acquire()).error.code).toBe('IME_ACTIVE')
+    expect(a.sessions.editing.busy).toBe(false)
+    a.source.inputClear=async()=>{if(event==='during-check')a.sessions.reclaim();return true}
+    const session=a.sessions.list()[0].session
+    if(event==='reclaim')a.sessions.reclaim()
+    if(event==='stop'){a.sessions.pause(session);a.sessions.drop(p.id)}
+    if(event==='revoke')expect(a.sessions.forget(receipt)).toBe(true)
+    if(event==='changed')a.live.revision++
+    if(event!=='stop'&&event!=='revoke') {
+      const result=await acquire()
+      if(event==='ime-end') {
+        expect(result.data.ownerEpoch).not.toBe(epoch)
+        expect(p.call('get_edit_state',token,{method:'release',ownerEpoch:epoch}).ok).toBe(false)
+        expect(p.call('get_edit_state',token,{method:'release',ownerEpoch:result.data.ownerEpoch}).ok).toBe(true)
+      } else expect(result.ok).toBe(false)
+      a.sessions.drop(p.id)
+    }
+    expect(a.sessions.editing.busy).toBe(false)
+    expect(fs.readFileSync(file,'utf8')).toBe('# Sample')
+    const b=a.pair({direct:true,label})
+    await vi.waitFor(()=>expect(b.reply()).toBeDefined())
+    if(event==='revoke') return expect(b.reply().error.code).toBe('AUTH_REQUIRED')
+    const next=b.reply().token
+    expect(next).not.toBe(token)
+    expect(b.call('get_capabilities',next).data.authorization.canAcquire).toBe(['ime-end','changed'].includes(event))
+    expect(b.call('get_edit_state',token,request)?.ok).not.toBe(true)
+  }))
   it.each(['lease','expired-session','input','unknown','paused','revoke','legacy','wrong-client','stale','missing','switch','concurrent'])('checks %s',async event=>fixture(async(base,file)=>{
     const key=signer(),store=new ClientTrust(base,fake),a=signedSession(file,store,key)
     const label='codex-mcp-client',hello={host:opaque(),instance:opaque(),challenge:opaque(),label,version:'0.1'}

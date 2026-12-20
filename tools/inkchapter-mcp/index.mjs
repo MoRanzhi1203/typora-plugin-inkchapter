@@ -12,7 +12,7 @@ import { readdir,utimes,access } from 'node:fs/promises'
 import { join,dirname } from 'node:path'
 import { Transform } from 'node:stream'
 import { WindowRouting,windowConfig } from '../../src/agent-bridge/window-routing.ts'
-import { connectorTools,validConnector,connectorVersion, protocol, tools, definitions, tasks, valid, idPattern, failure, frameLimit, messages, decision, permissions, interactiveOnly } from '../../src/agent-bridge/protocol.ts'
+import { connectorTools,validConnector,connectorVersion, protocol, tools, definitions, tasks, valid, idPattern, failure, frameLimit, messages, decision, leaseRetryMs, permissions, interactiveOnly } from '../../src/agent-bridge/protocol.ts'
 
 const server = new Server({ name: 'inkchapter', version: connectorVersion }, { capabilities: { tools: {} } })
 const { routes,profile,instance,discover } = windowConfig(process.argv.slice(2))
@@ -299,14 +299,15 @@ async function call(slot,tool,args,signal) {
   // Retry only a refused reservation, on this same authenticated pipe and version.
   // Never replay an effect, reconnect to claim a lease, or wait through a user stop.
   const acquire = discover && tool === 'inkchapter_get_edit_state' && args.method === 'acquire'
-  const until = Date.now() + (acquire ? 1200 : 20000)
+  const until = Date.now() + (acquire ? leaseRetryMs : 20000)
   for (;;) {
     const reply = await rpc(conn, { kind: 'call', tool, args, token: conn.token ?? null }, signal)
     if (reply.ok !== true) {
       const {code,missing} = reply.error ?? {}
-      if (acquire && decision(code)==='WAIT' && Date.now()<until && conn.expiresAt>Date.now()+500) {
+      if (acquire && decision(code)==='WAIT' && Date.now()+200<until && conn.expiresAt>Date.now()+500) {
         await new Promise(resolve=>setTimeout(resolve,200))
         if (signal.aborted) throw 'CANCELLED'
+        if (Date.now()>=until) throw code
         if (slot.link!==conn || !conn.token) throw 'AUTH_REQUIRED'
         continue
       }

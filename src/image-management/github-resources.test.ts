@@ -25,6 +25,17 @@ const folder = { type: 'tree', mode: '040000', path: 'images', sha: next }
 const file = { type: 'blob', mode: '100644', path: 'a.png', sha: blob, size: bytes.length }
 
 describe('pinned GitHub resources', () => {
+  it('allows first create in a private leaf only, never an absent parent, link, listing or update',async()=>{
+    const scoped={...repo,profile:{...repo.profile,remoteDirectory:'images/qa'}}
+    const path='images/qa/a.png'
+    const api=fixture(listing(tree,[folder]),listing(next,[])).api
+    await expect(api.verifyTarget(scoped,path)).resolves.toBeUndefined()
+    await expect(api.checkDirectory(scoped)).rejects.toThrow()
+    await expect(api.verifyTarget(scoped,path,item)).rejects.toThrow()
+    await expect(api.verifyTarget({...scoped,private:false},path)).rejects.toThrow()
+    await expect(fixture(listing(tree,[])).api.verifyTarget(scoped,path)).rejects.toThrow()
+    await expect(fixture(listing(tree,[folder]),listing(next,[{...file,path:'qa',mode:'120000'}])).api.verifyTarget(scoped,path)).rejects.toThrow()
+  })
   it('never promotes private links or accepts an unreviewed directory', () => {
     expect(() => shareIndex({ ...repo, private: false }, [item])).toThrow('ACCESS_UNVERIFIED')
     expect(() => shareIndex({ ...repo, writable: false }, [item])).toThrow()

@@ -167,10 +167,11 @@ const guarded = ['scripts/installation-grant.mjs','scripts/installation-journal.
 const git = (...args) => execFileSync('git',['--no-replace-objects',...args],{cwd:root,encoding:'utf8',windowsHide:true,
   stdio:['ignore','pipe','pipe'],timeout:10000,maxBuffer:4<<20})
 const object = (head,file) => git('show',head+':'+file)
-// One bounded transition of the independent guard itself. These are hashes of
+// Bounded transitions of the independent guard itself. These are hashes of
 // the protected source set only; never an installation digest or a grant ID.
 const previousGuard = '2792523e32d7f480746c9aff0f886a40ead6e7536bc6ed0819853952673a436d'
-const compatibleGuard = '8268100897a526e3d762d32b8602f747c6c13a89d871432aa8b787d4f1d76579'
+const compatibleGuard = '8bdc1818f4008eccdf7febec01f690bbd4a7e01c9bfab33350c8924fd734e931'
+const directGuard = '8268100897a526e3d762d32b8602f747c6c13a89d871432aa8b787d4f1d76579'
 function guard(head) {
   const file='scripts/installation-grant.mjs'
   const tree=git('ls-tree','-r',head,'--',...guarded).split('\n').filter(line=>!line.endsWith('\t'+file))
@@ -191,7 +192,9 @@ export function checkBuildSource(record,w) {
   try {
     git('merge-base','--is-ancestor',record.head,w.head)
     const before=guard(record.head),after=guard(w.head)
-    deny(before===after || !!record.clientReceipt && before===previousGuard && after===compatibleGuard)
+    deny(before===after || !!record.clientReceipt && (
+      before===previousGuard && after===directGuard ||
+      (before===previousGuard || before===directGuard) && after===compatibleGuard))
     const old=connector(record.head),next=connector(w.head)
     deny(next.version===w.versions.connectorVersion && next.hashes.includes(w.locks[lock]) && old.dependencies===next.dependencies)
     if (!record.clientReceipt) {

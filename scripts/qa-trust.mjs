@@ -5,7 +5,7 @@ import { existsSync,unlinkSync,writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { ClientTrust } from '../src/agent-bridge/client-trust.ts'
 import { identity,readVerified } from '../src/agent-bridge/local-target.ts'
-import { ensure,root,workspace } from './development-workspace.mjs'
+import { ensure,fingerprint,root,workspace } from './development-workspace.mjs'
 import { profilePath } from './development-candidate.mjs'
 import { reviewAuthority } from './installation-grant.mjs'
 
@@ -35,15 +35,53 @@ function card(row,w) {
     Details:details.join('\n'),Deployment:deployment.join('\n')}
 }
 
+function reviewCards(plans,cards) {
+  const ui=path.join(root,'artifacts','agent-review','InkChapterReview.exe')
+  identity(ui,false,root)
+  // WinExe has no console. SW_HIDE here also hides its only consent window.
+  const answer=execFileSync(ui,[],{input:JSON.stringify(cards),encoding:'utf8',windowsHide:false,timeout:300000,maxBuffer:2048,stdio:['pipe','pipe','ignore']})
+  return selection(plans,JSON.parse(answer))
+}
+// A second operation on the same desktop surface. Only new, sealed resource
+// increments are committed; no config publication, new identity or install grant.
+export async function extendQaBatch(files,checkOnly=false) {
+  deny(process.platform==='win32' && files.length>=1 && files.length<=3 && typeof checkOnly==='boolean')
+  const w=await workspace()
+  deny(!w.dirty && w.branch && !['main','master'].includes(w.branch))
+  const planner=path.join(root,'artifacts','agent','inkchapter-setup.cjs')
+  identity(planner,false,root)
+  const {prepareResources}=createRequire(import.meta.url)(planner)
+  const plans=[]
+  for (const file of files) {
+    const row=await prepareResources(file)
+    deny(!plans.some(p=>p.client===row.client || p.fingerprint===row.fingerprint || p.root!==row.root))
+    deny(path.join(row.root,'.typora')===await profilePath(path.basename(row.root)))
+    plans.push({...row,review:{reviewId:fingerprint([row.saved.receipt,row.delta,row.details])}})
+  }
+  const pending=plans.filter(p=>p.changed)
+  if (checkOnly || !pending.length) return {pending:pending.map(p=>p.client),changed:[]}
+  const selected=reviewCards(pending,pending.map(p=>({Client:labels[p.client],Key:p.fingerprint,
+    Review:p.review.reviewId,Details:p.details.join('\n'),Deployment:'',Increment:true})))
+  return transaction(async undo=>{
+    const store=new ClientTrust(path.join(process.env.LOCALAPPDATA,'InkChapter'))
+    for (const row of selected) {
+      deny(!row.install && row.current())
+      const rollback=await store.addPermissions(row.saved,row.delta,row.current)
+      undo.push(()=>deny(rollback()))
+      deny(row.current() && (await store.document(row.fingerprint))?.payload===row.expected)
+    }
+    return {changed:selected.map(p=>p.client)}
+  })
+}
+
 async function reviewQaBatch(files,checkOnly) {
   deny(process.platform==='win32' && Array.isArray(files) && files.length>=1 && files.length<=3)
   const w=await workspace()
   deny(!w.dirty && w.branch && !['main','master'].includes(w.branch))
   const base=path.join(process.env.LOCALAPPDATA,'InkChapter')
   for (const name of ['InkChapterBroker.exe','inkchapter-mcp.cjs']) identity(path.join(base,'AgentBridge',name),false,base)
-  const ui=path.join(root,'artifacts','agent-review','InkChapterReview.exe')
   const planner=path.join(root,'artifacts','agent','inkchapter-setup.cjs')
-  identity(ui,false,root);identity(planner,false,root)
+  identity(planner,false,root)
   const {prepareClient}=createRequire(import.meta.url)(planner)
   const clients=new Set(),targets=new Set(),rows=[]
   for (const file of files) {
@@ -69,10 +107,7 @@ async function reviewQaBatch(files,checkOnly) {
     deny(review.key===plan.fingerprint && review.previous && review.rollback)
     plans.push({...plan,request,review})
   }
-  const input=JSON.stringify(plans.map(plan=>card(plan,w)))
-  // WinExe has no console. SW_HIDE here also hides its only consent window.
-  const answer=execFileSync(ui,[],{input,encoding:'utf8',windowsHide:false,timeout:300000,maxBuffer:2048,stdio:['pipe','pipe','ignore']})
-  const chosen=selection(plans,JSON.parse(answer))
+  const chosen=reviewCards(plans,plans.map(plan=>card(plan,w)))
   for (const row of chosen) {
     deny(row.current() && !existsSync(row.config))
     deny((await reviewAuthority(await workspace(),row.request)).reviewId===row.review.reviewId)

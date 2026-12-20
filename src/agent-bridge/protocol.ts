@@ -5,6 +5,7 @@ export function connectorLine(version: unknown) {
   return typeof version === 'string' && /^\d+\.\d+\.\d+$/.test(version) ? version.slice(0,version.lastIndexOf('.')) : undefined
 }
 export const frameLimit = 65536
+export const leaseRetryMs = 1200
 export const idPattern = /^[a-f0-9]{32}$/
 export type Patch = { start: number; end: number; before: string; after: string }
 export const permissions = {

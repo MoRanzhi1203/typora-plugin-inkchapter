@@ -7,6 +7,31 @@ import { connectorLine,connectorVersion,protocol,type Permission } from './proto
 
 export const isolatedKeys: readonly Permission[]=['resources','closeTabs','documentOpen','documentSaveAs','documentCreate','documentHistory','export',
   'moduleInspect','moduleManage','workflowRun','workflowExport','workflowManage','configRead','configWrite','imageConvert','workflowImages']
+export const qaResourceKeys: readonly Permission[]=['imageConvert','workflowImages','sourceImages','imagePlace',
+  'repositoryRead','repositoryCreate','repositoryUpdate','imageDownload','imageUpload']
+type ResourceDelta = { keys:Permission[]; repositories:{slot:number;cli:true;create:'private';update:'private';upload:'private';digest:string}[];
+  directories:Record<string,string>; resources:[string,string][] }
+// A resource increment can bind one private test target, never replace an existing scope.
+function applyIncrement(data:{permissions:Permission[];automation:string;boundary:string;choice:string;preset:string;root:string;
+    repositories:unknown[];resources:unknown[];directories:Record<string,string>}, extra:Permission[]|ResourceDelta) {
+  const local=Array.isArray(extra), keys=local?extra:extra.keys
+  if (!Array.isArray(keys) || !keys.length || new Set(keys).size!==keys.length ||
+      keys.some(k=>!(local?isolatedKeys:qaResourceKeys).includes(k)||data.permissions.includes(k))) return invalid()
+  if (!local) {
+    const repo=extra.repositories?.[0]
+    if (data.automation!=='unattended-test' || data.boundary!=='folder' || data.choice!=='save' || data.preset!=='develop' ||
+        data.repositories.length || data.resources.length || Object.keys(data.directories).length ||
+        extra.repositories.length!==1 || !repo || repo.slot!==0 || repo.cli!==true || repo.create!=='private' ||
+        repo.update!=='private' || repo.upload!=='private' || !/^[a-f0-9]{64}$/.test(repo.digest) ||
+        Object.keys(repo).sort().join()!=='cli,create,digest,slot,update,upload' ||
+        !qaResourceKeys.every(k=>keys.includes(k)||data.permissions.includes(k)) ||
+        Object.keys(extra.directories).sort().join()!=='downloadRoot,sourceRoot' || extra.resources.length!==2 ||
+        extra.resources.some(([role,stamp],i)=>role!==['downloadRoot','sourceRoot'][i] || !stamp ||
+          extra.directories[role]!==path.join(data.root,role==='sourceRoot'?'QA-Images':'QA-Downloads'))) return invalid()
+    data.repositories=extra.repositories; data.directories=extra.directories; data.resources=extra.resources
+  }
+  data.permissions.push(...keys)
+}
 const limit=128*1024
 const invalid=():never=>{throw Error('TRUST_UNAVAILABLE')}
 const purpose='InkChapter/client-trust/1'
@@ -108,9 +133,7 @@ export class ClientTrust {
       const row=await increments.read(key)
       if (!this.active(receipt)) return invalid()
       if (!row) return {receipt,payload:JSON.stringify(data)}
-      const extra=JSON.parse(row.payload)
-      if (!Array.isArray(extra) || !extra.length || extra.some(k=>!isolatedKeys.includes(k)||data.permissions.includes(k))) return invalid()
-      data.permissions.push(...extra)
+      applyIncrement(data,JSON.parse(row.payload))
     }
     return invalid()
   }
@@ -118,13 +141,14 @@ export class ClientTrust {
   private incrementKey(receipt:TrustReceipt,payload:string) {
     return sha(Uint8Array.from(Buffer.from(JSON.stringify(['permissions/1',receipt,payload]))))
   }
-  async addPermissions(saved:{receipt:TrustReceipt;payload:string},keys:readonly Permission[],current:()=>boolean) {
+  async addPermissions(saved:{receipt:TrustReceipt;payload:string},keys:Permission[]|ResourceDelta,current:()=>boolean) {
     const {receipt,payload}=saved
     const valid=()=>this.active(receipt) && !this.paused(receipt) && current()
-    if (!keys.length || !keys.every(k=>isolatedKeys.includes(k)) || new Set(keys).size!==keys.length ||
-        !valid() || (await this.document(receipt.fingerprint))?.payload!==payload) return invalid()
+    applyIncrement(JSON.parse(payload),keys)
+    if (!valid() || (await this.document(receipt.fingerprint))?.payload!==payload) return invalid()
     const increments=new ClientTrust(this.rootFolder(),this.protection)
-    await increments.save(this.incrementKey(receipt,payload),JSON.stringify(keys),valid)
+    const child=await increments.save(this.incrementKey(receipt,payload),JSON.stringify(keys),valid)
+    return ()=>increments.revoke(child)
   }
   async save(fingerprint:string,payload:string,current:()=>boolean) {
     const file=this.target(fingerprint)

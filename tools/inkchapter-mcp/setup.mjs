@@ -6,7 +6,7 @@ import { randomBytes } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { resolveImageSettings } from '../../src/image-management/image-settings.ts'
 import { configuration,migrateInvitation } from '../../src/agent-bridge/agents.ts'
-import { ClientTrust,isolatedKeys } from '../../src/agent-bridge/client-trust.ts'
+import { ClientTrust,isolatedKeys,qaResourceKeys } from '../../src/agent-bridge/client-trust.ts'
 import { identity,readVerified } from '../../src/agent-bridge/local-target.ts'
 import { instanceDigest,verifyInstance } from '../../src/agent-bridge/instance-proof.ts'
 import { effectivePermissions,missingPermissions,resolvePreset } from '../../src/agent-bridge/access-presets.ts'
@@ -82,20 +82,59 @@ function repositories(items) {
     return {label,choice:{slot,cli,...risks,binding:JSON.stringify([root,profile])}}
   })
 }
+async function existing(store,client,instance) {
+  const hello={host:random(),instance,challenge:random(),label:'local-setup',version:connectorVersion}
+  const fingerprint=verifyInstance(hello,execFileSync(exe,['prove',instance,instanceDigest(hello)],{...options,timeout:5000}))
+  ensure(fingerprint)
+  const saved=await store.document(fingerprint)
+  ensure(saved && !store.paused(saved.receipt))
+  const prior=JSON.parse(saved.payload)
+  ensure(prior.context===JSON.stringify(['direct-v1',client]) && prior.expires===untilRevoked && prior.choice==='save')
+  return {fingerprint,saved,prior}
+}
+// The desktop batch reviewer uses the existing instance and original grant generation.
+export async function prepareResources(file) {
+  const {client,instance}=JSON.parse(readVerified(file,16384).toString('utf8'))
+  ensure(['codex','trae','dsh'].includes(client) && typeof instance==='string' && /^[a-f0-9]{32}$/.test(instance))
+  const store=new ClientTrust(base),{fingerprint,saved,prior}=await existing(store,client,instance)
+  ensure(prior.automation==='unattended-test' && prior.preset==='develop' && prior.boundary==='folder' && prior.launch &&
+    prior.permissions.includes('workflowRun'))
+  const missing=missingPermissions(effectivePermissions(prior.permissions),qaResourceKeys)
+  const dataRoot=path.join(prior.root,'.typora','data'),document=prior.launch.document
+  const directories={downloadRoot:path.join(prior.root,'QA-Downloads'),sourceRoot:path.join(prior.root,'QA-Images')}
+  const compute=()=>{
+    ensure(JSON.stringify(isolatedTarget(base,document,prior.launch.exe))===JSON.stringify(prior.launch))
+    const [item]=repositories([{slot:0,dataRoot,cli:true,create:'private',update:'private',upload:'private'}])
+    const [,profile]=JSON.parse(item.choice.binding)
+    ensure(profile.provider==='github' && /^[a-zA-Z0-9_-]+$/.test(profile.owner) && /^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/.test(profile.repository) &&
+      [profile.branch,profile.remoteDirectory].every(v=>v && v.split('/').every(s=>/^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/.test(s))))
+    const peer={fingerprint,client:{id:client,label:'',version:''}},lease={key:document,markdown:''}
+    const access={choice:'save',preset:'develop',permissions:[...prior.permissions,...missing],directories,selected:[item.choice]}
+    const task=new TaskGrant(peer,lease,'folder',access,untilRevoked,prior.automation,prior.launch)
+    const next=JSON.parse(task.serialize(prior.issued))
+    ensure(prior.anchor===next.anchor && prior.root===next.root)
+    if (!missing.length) ensure(JSON.stringify(next)===saved.payload)
+    else ensure(!prior.repositories.length && !prior.resources.length && !Object.keys(prior.directories).length)
+    const delta={keys:missing,repositories:next.repositories,directories,resources:next.resources}
+    return {delta,next,profile}
+  }
+  const state=compute(),{delta,next,profile}=state
+  const current=()=>JSON.stringify(compute())===JSON.stringify(state) && store.active(saved.receipt) && !store.paused(saved.receipt)
+  const details=['仅新增以下权限，原有身份、编辑策略和安装授权保持不变。','隔离文库：'+prior.root,
+    '仅限私有仓库（GitHub CLI）：'+profile.owner+'/'+profile.repository,'分支：'+profile.branch,'资源子目录：'+profile.remoteDirectory,
+    '允许列举、读取、新建和更新，不允许删除、公开分享或更改可见性。',
+    ...Object.entries(directories).map(([k,v])=>directoryRoles[k]+'：'+v),...missing.map(k=>permissions[k])]
+  return {client,fingerprint,root:prior.root,details,delta,changed:!!missing.length,saved,current,expected:JSON.stringify(next)}
+}
 async function extend(store,arg) {
   const raw=readVerified(arg,16384),request=JSON.parse(raw.toString('utf8'))
   const {client,instance,permissions:keys}=request
   ensure(Object.keys(request).sort().join()==='client,instance,permissions' && ['codex','trae','dsh'].includes(client) &&
     typeof instance==='string' && /^[a-f0-9]{32}$/.test(instance) && Array.isArray(keys) && keys.length &&
     keys.length<=Object.keys(permissions).length && keys.every(k=>typeof k==='string' && Object.hasOwn(permissions,k)))
-  const hello={host:random(),instance,challenge:random(),label:'local-setup',version:connectorVersion}
-  const fingerprint=verifyInstance(hello,execFileSync(exe,['prove',instance,instanceDigest(hello)],{...options,timeout:5000}))
-  ensure(fingerprint)
-  const saved=await store.document(fingerprint)
-  ensure(saved && !store.paused(saved.receipt))
-  const prior=JSON.parse(saved.payload),missing=missingPermissions(effectivePermissions(prior.permissions),keys)
-  ensure(prior.context===JSON.stringify(['direct-v1',client]) && prior.expires===untilRevoked && prior.choice==='save' &&
-    resolvePreset(prior.choice,[...prior.permissions,...missing],prior.preset) && missing.every(k=>isolatedKeys.includes(k)))
+  const {fingerprint,saved,prior}=await existing(store,client,instance)
+  const missing=missingPermissions(effectivePermissions(prior.permissions),keys)
+  ensure(resolvePreset(prior.choice,[...prior.permissions,...missing],prior.preset) && missing.every(k=>isolatedKeys.includes(k)))
   if (!missing.length) return {changed:false}
   const current=()=>readVerified(arg,16384).equals(raw) && (!prior.launch ||
     JSON.stringify(isolatedTarget(base,prior.launch.document,prior.launch.exe))===JSON.stringify(prior.launch))

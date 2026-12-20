@@ -117,10 +117,15 @@ export class GitHubResources {
     this.trees.set(key, entries)
     return entries
   }
-  private async directory(repo: Repository, dir: string) {
+  private async directory(repo: Repository, dir: string, createLeaf = false) {
     let sha = repo.tree
-    if (dir) for (const part of dir.split('/')) {
+    const parts=dir ? dir.split('/') : []
+    for (const [i,part] of parts.entries()) {
       const entry = (await this.tree(repo, sha)).find(e => e.path === part)
+      // Only a pinned, writable private target may start its final subdirectory.
+      // Parents, existing entries, listing and updates still require a real tree.
+      if (!entry && createLeaf && repo.private && repo.writable && dir===repo.profile.remoteDirectory &&
+          i>0 && i===parts.length-1) return []
       if (!entry || entry.type !== 'tree' || entry.mode !== '040000') throw Error('ACCESS_UNVERIFIED')
       sha = String(entry.sha)
     }
@@ -176,7 +181,7 @@ export class GitHubResources {
   async verifyTarget(repo:Repository,file:string,expected?:RemoteItem) {
     check(allowed(repo.profile,file))
     const parts = file.split('/'), name = parts.pop()
-    const entry = (await this.directory(repo,parts.join('/'))).find(e => e.path === name)
+    const entry = (await this.directory(repo,parts.join('/'),!expected)).find(e => e.path === name)
     if (!expected) return check(!entry)
     check(entry?.type === 'blob' && entry.mode === '100644' && entry.sha === expected.blob && entry.size === expected.size)
   }

@@ -23,7 +23,7 @@ export class Repositories {
   private choices:RepositoryChoice[]
   private files = new Map<string,Listed>()
   private content?:{ bytes:Buffer; id:string; expires:number }
-  constructor(private access:()=>RepositoryAccess|undefined,selected:RepositoryChoice[],private now:()=>number) {
+  constructor(private access:()=>RepositoryAccess|undefined,selected:RepositoryChoice[],private now:()=>number,private privateOnly=false) {
     if (!selected.length || selected.length > 12 || new Set(selected.map(c=>c.slot)).size !== selected.length) denied()
     this.choices = selected.map(c => ({ ...c }))
     this.downloads = new SelectedDownload(()=>this.check(),this.files,this.now)
@@ -139,6 +139,7 @@ export class Repositories {
           return
         }
         const repo = await api.repository(profile)
+        if (this.privateOnly && !repo.private) return denied()
         const details = { slot:auth.slot,configured,branch:repo.branch,visibility:repo.private ? 'private' : 'public',
           pushReported:repo.writable,commit:repo.commit }
         if (reading) {
