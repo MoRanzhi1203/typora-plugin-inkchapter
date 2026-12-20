@@ -187,7 +187,7 @@ const aliases = tools.map(tool => {
   const outputSchema = outputs[id] ?? outputs[service]
   ensure(outputSchema && !bindings.has(id),'Missing output or duplicate route: ' + tool)
   const base = { document: 'session', inbox: 'assignments', tasks: 'tasks', operations: 'operations' }[service]
-  return { id, tool, service, inputSchema, outputSchema, tests: documentFile(id) || id.startsWith('document.open') || id.startsWith('document.file-') ? ['src/agent-bridge/operations.test.ts'] : id.startsWith('paragraph.') ? ['src/agent-bridge/typography.test.ts','src/heading-numbering/paragraph-indent-v2-eligibility.test.ts','src/heading-numbering/paragraph-layout-store.test.ts'] : tool.includes('_dispatch') ? ['src/agent-bridge/assignments.test.ts'] : id.startsWith('document.lock') ? ['src/agent-bridge/document-lock.test.ts','src/document-utilities/document-edit-guard.test.ts'] : ['export.settings','export.layout-inspect'].includes(id) ? ['src/agent-bridge/typography.test.ts','src/heading-numbering/export-layout.test.ts'] : id.startsWith('typography.') ? ['src/agent-bridge/typography.test.ts','src/heading-numbering/typography-control.test.ts'] : id.startsWith('host.') ? ['src/agent-bridge/host-settings.test.ts','src/infrastructure/host-update-reminder.test.ts'] : runtimeDiagnostic(id) ? ['src/agent-bridge/runtime-diagnostics.test.ts'] : recoveryResolution(id) ? ['src/agent-bridge/recovery.test.ts','src/document-utilities/document-protection.test.ts'] : recoveryRead(id) || recoveryEffect(id) ? ['src/agent-bridge/recovery.test.ts','src/infrastructure/document-recovery-store.test.ts'] : recordsPermissions[id] ? ['src/agent-bridge/assignments.test.ts'] : historyRoute(id) ? ['src/agent-bridge/operations.test.ts'] : id.startsWith('workflow.') ? ['src/core/workflow.test.ts','src/agent-bridge/operations.test.ts'] : id.startsWith('template.') ? ['src/settings/setting-templates.test.ts','src/agent-bridge/operations.test.ts'] : ['src/agent-bridge/' + base + '.test.ts'] }
+  return { id, tool, service, inputSchema, outputSchema, tests: ['image.convert','image.execute'].includes(id) ? ['src/agent-bridge/operations.test.ts','src/agent-bridge/tasks.test.ts'] : documentFile(id) || id.startsWith('document.open') || id.startsWith('document.file-') ? ['src/agent-bridge/operations.test.ts'] : id.startsWith('paragraph.') ? ['src/agent-bridge/typography.test.ts','src/heading-numbering/paragraph-indent-v2-eligibility.test.ts','src/heading-numbering/paragraph-layout-store.test.ts'] : tool.includes('_dispatch') ? ['src/agent-bridge/assignments.test.ts'] : id.startsWith('document.lock') ? ['src/agent-bridge/document-lock.test.ts','src/document-utilities/document-edit-guard.test.ts'] : ['export.settings','export.layout-inspect'].includes(id) ? ['src/agent-bridge/typography.test.ts','src/heading-numbering/export-layout.test.ts'] : id.startsWith('typography.') ? ['src/agent-bridge/typography.test.ts','src/heading-numbering/typography-control.test.ts'] : id.startsWith('host.') ? ['src/agent-bridge/host-settings.test.ts','src/infrastructure/host-update-reminder.test.ts'] : runtimeDiagnostic(id) ? ['src/agent-bridge/runtime-diagnostics.test.ts'] : recoveryResolution(id) ? ['src/agent-bridge/recovery.test.ts','src/document-utilities/document-protection.test.ts'] : recoveryRead(id) || recoveryEffect(id) ? ['src/agent-bridge/recovery.test.ts','src/infrastructure/document-recovery-store.test.ts'] : recordsPermissions[id] ? ['src/agent-bridge/assignments.test.ts'] : historyRoute(id) ? ['src/agent-bridge/operations.test.ts'] : id.startsWith('workflow.') ? ['src/core/workflow.test.ts','src/agent-bridge/operations.test.ts'] : id.startsWith('template.') ? ['src/settings/setting-templates.test.ts','src/agent-bridge/operations.test.ts'] : ['src/agent-bridge/' + base + '.test.ts'] }
 })
 for (const [tool,{ id,inputSchema }] of Object.entries(connectorTools)) {
   ensure(outputs[id] && !tools.includes(tool) && !bindings.has(id),'Duplicate or incomplete connector route: ' + tool)
@@ -201,7 +201,6 @@ const partial = {
   'module.enable': ['module.apply-switch','Installed business modules only; bridge stop and independent recovery pending'],
   'gallery.list': ['gallery.list','Metadata only; no resource selection handles'],
   'share.create': ['share.create','Files and destination can only be selected in the host'],
-  'image.convert': ['resource.propose','Copy destinations require local selection'],
   'image.upload': ['resource.propose','Only indexed references, no separate target selection'],
   'image.download': ['resource.propose','Selection of destination requires the host'],
 }
@@ -224,6 +223,10 @@ const actions = inventory.map(row => {
   if (indent) ensure(row.moduleId === 'paragraph' && mod.provides.includes(id) && routes.has('paragraph.inspect') &&
     ['ownerEpoch','index','configVersion'].every(key => routes.get(id)?.inputSchema.required.includes(key)) &&
     routes.get(id)?.inputSchema.properties.method.enum.join() === 'force-indent,force-flush,auto','Incomplete paragraph indent contract')
+  const conversion = id === 'image.convert'
+  if (conversion) ensure(mod.provides.includes(id) && routes.get(id)?.inputSchema.properties.action.enum.join() === 'embed,extract,relative,absolute,migrate' &&
+    routes.get(id)?.inputSchema.properties.target.enum.join() === 'document-directory' && routes.get(id)?.inputSchema.properties.conflict.enum.join() === 'reject' &&
+    routes.get('image.execute')?.inputSchema.required.join() === 'taskId,ownerEpoch' && routes.has('task.cancel') && routes.has('task.status'),'Incomplete image conversion contract')
   const open = id === 'document.open'
   if (open || documentFile(id)) ensure(['planId','ownerEpoch'].every(k => routes.get('document.open')?.inputSchema.required.includes(k)) &&
     routes.get('document.open-plan')?.inputSchema.properties.unsaved.enum.join() === 'reject','Incomplete native open contract')
@@ -292,11 +295,11 @@ const actions = inventory.map(row => {
   const permissionKey = formats ? 'config.read' : settings ? 'config.write' : format ? 'export' : ({ 'document.active':'document.read','document.save':'document.save','document.read':'document.read',
     'heading.outline':'document.inspect','section.read':'document.inspect','diagnostic.list':'document.inspect',
     'diagnostic.propose':'propose','image.references':'resources','gallery.list':'gallery','share.create':'share',
-    'diagnostic.fix':'propose','image.convert':'migrate','image.upload':'transfer','image.download':'transfer' })[id]
-  const permission = file || open ? ['document.write',id] : windows ? ['configured-window'] : indent ? ['document.write','paragraph.write'] : dispatch ? ['document.read','sendPeer'] : lock ? ['document.lock','document.write'] : print ? ['document.write','print.write'] : typography ? ['document.write',id === 'typography.settings' ? 'typography.write' : 'typography.manage'] : hostSettings ? ['hostRead','document.write'] : runtimeDiagnostic(id) ? id === 'runtime.clear' ? ['runtimeRead','runtimeClear'] : ['runtimeRead'] : recoveryResolution(id) ? ['document.write','recovery.resolve'] : recoveryEffect(id) ? ['recoveryRead',id] : recoveryRead(id) ? ['document.read','recoveryRead'] : historyRoute(id) ? ['document.write','document.history'] : replacement ? ['propose','replaceDocument'] : permissionKey && [permissionKey]
+    'diagnostic.fix':'propose','image.upload':'transfer','image.download':'transfer' })[id]
+  const permission = conversion ? ['document.write','imageConvert'] : file || open ? ['document.write',id] : windows ? ['configured-window'] : indent ? ['document.write','paragraph.write'] : dispatch ? ['document.read','sendPeer'] : lock ? ['document.lock','document.write'] : print ? ['document.write','print.write'] : typography ? ['document.write',id === 'typography.settings' ? 'typography.write' : 'typography.manage'] : hostSettings ? ['hostRead','document.write'] : runtimeDiagnostic(id) ? id === 'runtime.clear' ? ['runtimeRead','runtimeClear'] : ['runtimeRead'] : recoveryResolution(id) ? ['document.write','recovery.resolve'] : recoveryEffect(id) ? ['recoveryRead',id] : recoveryRead(id) ? ['document.read','recoveryRead'] : historyRoute(id) ? ['document.write','document.history'] : replacement ? ['propose','replaceDocument'] : permissionKey && [permissionKey]
   if (id === 'format.delete' || id === 'format.reset') permission.push('config.delete-format')
   if (id === 'share.create') permission.push('gallery','remoteWrite')
-  if (['image.convert','image.upload','image.download'].includes(id)) permission.push('resources')
+  if (['image.upload','image.download'].includes(id)) permission.push('resources')
   if (id === 'image.upload') permission.push('remoteWrite')
   return { ...row, ui, status, ...(outline && binding.effect === 'read' && { effect:'read',uiEffect:effect,
     adapter:'Compare native outline structure with the live heading frame without probe labels or console output' }), ...(['file.copy-path','code.copy','heading.copy'].includes(id) && { effect: 'read', uiEffect: effect, adapter: 'Return the same source text without changing the system clipboard' }), moduleVersion: mod.version, dependencies: mod.required, lifecycle: mod.activation ?? 'host',
@@ -308,6 +311,8 @@ const actions = inventory.map(row => {
     ...(dispatch && { service:'src/agent-bridge/outbox.ts',risk:'disclosure',effect:'external-disclosure',uiEffect:effect,
       receiverPermissions:['document.read','dispatch','receivePeer'],planTool:'assignment.plan',previewTool:'assignment.preview',
       statusTool:'assignment.status',cancelTool:'assignment.cancel' }),
+    ...(conversion && { service:'src/agent-bridge/assets.ts',executeTool:'image.execute',inspectTool:'image.references',scope:'document-directory',
+      handoffOnly:true,methodPermissions:{ absolute:'filePath' },statusTool:'task.status',cancelTool:'task.cancel',legacyApproval:'resource.propose' }),
     ...(open && { service:'src/agent-bridge/open-document.ts',planTool:'document.open-plan',handoffOnly:true,reconnect:true,
       scope:'document-directory',unsaved:'reject' }),
     ...(file && { service:'src/agent-bridge/document-files.ts',openTool:'document.open',openPermission:'document.open',planTool:'document.file-plan',statusTool:'document.file-status',

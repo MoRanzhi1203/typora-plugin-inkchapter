@@ -30,7 +30,13 @@ export interface TaskServices {
   validateImage?(lease: SourceLease, index: number, line: number, signal: AbortSignal): Promise<ImageValidation>
   plan(args: Args, lease: SourceLease, indices: number[]): TaskPlan
 }
+export interface ConversionControl {
+  check(epoch:string,generation:number):void
+  clear():Promise<boolean>
+  commit(epoch:string,lease:SourceLease,baseline:string,next:string,verify:()=>void,dispatch?:()=>void):string
+}
 interface Job {
+  conversion?: { generation:number;epoch?:string;version?:string }
   id: string; client: string; request: string; ref: Args; status: Phase; reason?: Code; revision: string
   controller: AbortController; expires: number; plan?: TaskPlan; baseline: string; done: number; total: number
   effect: boolean; outputs: Output[]; items?: GalleryFact[]; link?: string; committed?: boolean
@@ -48,11 +54,18 @@ export class ResourceTasks {
   private active?: Job
   private snapshot?: { version: string; ids: string[]; rows: ResourceFact[] }
   constructor(private port: SourcePort, private grant: DocumentGrant, private now: () => number,
-    private changed: () => void, private alive: () => boolean, private record: (status: Phase, code: Code | 'OK', id: string) => void) {}
-  get busy() { return !!this.active }
+    private changed: () => void, private alive: () => boolean, private record: (status: Phase, code: Code | 'OK', id: string) => void,
+    private conversion?:ConversionControl) {}
+  get busy() { return !!this.active && !(this.active.conversion && this.active.status === 'PLANNED') }
+  reclaim() {
+    const job = this.active
+    if (job?.conversion && !job.committed) this.cancel(job,'EDIT_OWNERSHIP_REQUIRED')
+  }
   private get access() { return permitted(this.grant.permissions, this.port.services!) }
   private receipt(j: Job, offset?: number) {
     return { taskId: j.id, status: j.status, reason: j.reason, done: j.done, total: j.total, expiresAt: j.expires,
+      ...(j.conversion && { action:j.ref.action,target:j.ref.target,conflict:j.ref.conflict,selected:j.ref.targets?.length,
+        sourceVersion:j.ref.version,version:j.conversion.version }),
       outputs: j.outputs.slice(), ...(j.items && page(j.items, offset)), link: j.link, saveRequested: false }
   }
   private finish(j: Job, status: Phase, reason?: Code) {
@@ -86,6 +99,11 @@ export class ResourceTasks {
   private check(j: Job, disk = true) {
     if (!this.alive() || this.active !== j || j.controller.signal.aborted) return denied(j.reason ?? 'CANCELLED')
     if (this.now() >= j.expires) return denied('APPROVAL_EXPIRED')
+    if (j.conversion) {
+      if (!this.conversion || (this.port.actions?.generation ?? 0) !== j.conversion.generation ||
+          !this.access.conversions?.some(action => action === j.ref.action)) return denied('CAPABILITY_UNAVAILABLE')
+      if (j.conversion.epoch) this.conversion.check(j.conversion.epoch,j.conversion.generation)
+    }
     const lease = this.grant.snapshot(j.ref)
     if (disk && this.port.writer!.baseline(lease) !== j.baseline) return denied('SOURCE_DISK_CONFLICT')
     return lease
@@ -100,7 +118,17 @@ export class ResourceTasks {
     if (args.taskId) {
       const j = this.jobs.get(args.taskId) ?? denied('APPROVAL_REQUIRED')
       if (tool === 'inkchapter_cancel_task') this.cancel(j, 'CANCELLED')
+      if (tool === 'inkchapter_execute_image_conversion') {
+        if (!j.conversion || !this.conversion) return denied('PERMISSION_DENIED')
+        if (j.status === 'PLANNED') {
+          this.check(j)
+          this.conversion.check(args.ownerEpoch!,j.conversion.generation)
+          j.conversion.epoch = args.ownerEpoch!
+          void this.decide(j.revision,'accept')
+        }
+      }
       if (tool === 'inkchapter_apply_resource_transfer') {
+        if (j.conversion) return denied('PERMISSION_DENIED')
         if (!j.ref.action) return denied('INVALID_REQUEST')
         if (j.status === 'PLANNED') { this.check(j); j.status = 'AWAITING_APPROVAL'; this.changed() }
       }
@@ -117,19 +145,21 @@ export class ResourceTasks {
       const { rows, ids } = this.snapshot
       return page(rows.map((r,i) => ({ ...r, resourceId: ids[i] })), args.offset)
     }
-    const client = args.clientId!, request = JSON.stringify([tool, args.docId, args.version, args.action, args.targets, args.format, args.scope])
+    const client = args.clientId!, request = JSON.stringify([tool, args.docId, args.version, args.action, args.targets, args.format, args.scope, args.target, args.conflict])
     if (this.used.has(client)) {
       const old = [...this.jobs.values()].find(j => j.client === client)
       return old?.request === request ? this.receipt(old) : denied('INVALID_REQUEST')
     }
     if (this.active) return denied('TASK_BUSY')
-    if ((args.format && !access.formats.includes(args.format)) || (args.action && !access.actions.includes(args.action)) ||
+    const direct = tool === 'inkchapter_plan_image_conversion'
+    if (direct && (!this.conversion || !access.conversions?.some(a => a === args.action))) return denied('PERMISSION_DENIED')
+    if ((args.format && !access.formats.includes(args.format)) || (!direct && args.action && !access.actions.includes(args.action)) ||
         (args.scope && !access.gallery.includes(args.scope))) return denied('PERMISSION_DENIED')
     const lease = this.grant.snapshot(args), baseline = this.port.writer!.baseline(lease)
     const indices = (args.targets ?? []).map(t => this.snapshot && this.snapshot.version === args.version ? this.snapshot.ids.indexOf(t.resourceId) : -1)
     if (indices.includes(-1) || new Set(indices).size !== indices.length) return denied('INVALID_REQUEST')
     const plan = this.port.services!.plan(args, lease, indices)
-    const j: Job = { id: opaque(), client, request, plan, ref: args, baseline, status: args.action ? 'PLANNED' : 'AWAITING_APPROVAL',
+    const j: Job = { ...(direct && { conversion:{ generation:this.port.actions?.generation ?? 0 } }),id: opaque(), client, request, plan, ref: args, baseline, status: args.action ? 'PLANNED' : 'AWAITING_APPROVAL',
       controller: new AbortController(), expires: this.now() + 180000, revision: opaque(), done: 0, total: indices.length || 1, effect: false, outputs: [] }
     this.active = j; this.used.add(client); this.jobs.set(j.id, j)
     if (this.jobs.size > 16) this.jobs.delete(this.jobs.keys().next().value!)
@@ -138,7 +168,7 @@ export class ResourceTasks {
   }
   review(): TaskPreview | undefined {
     const j = this.active
-    if (!j?.plan || j.status === 'PLANNED') return
+    if (!j?.plan || j.conversion || j.status === 'PLANNED') return
     if (j.status === 'AWAITING_APPROVAL') {
       try { return { ...j.plan.preview(), taskId: j.id, revision: j.revision } }
       catch (error) { this.fail(j, errorCode(error)); return }
@@ -154,7 +184,7 @@ export class ResourceTasks {
       else this.cancel(j, 'CANCELLED')
       return
     }
-    if (j.status !== 'AWAITING_APPROVAL') return
+    if (j.conversion ? !j.conversion.epoch || option !== 'accept' || j.status !== 'PLANNED' : j.status !== 'AWAITING_APPROVAL') return
     try {
       const lease = this.check(j), plan = j.plan, run = option === 'accept'
       if (run && !plan.preview().canRun) return
@@ -162,16 +192,28 @@ export class ResourceTasks {
       j.done = 0; j.total = j.ref.targets?.length || 1
       if (run) j.expires = this.now() + 300000
       this.changed()
+      const beforeEffect = async () => {
+        this.check(j)
+        const clear = j.conversion ? await this.conversion!.clear() : await this.port.inputClear?.()
+        if (!clear) return denied('IME_ACTIVE')
+        this.check(j)
+      }
       const ctx: TaskContext = {
+        ...(j.ref.action && { beforeEffect }),
         lease, signal: j.controller.signal, check: () => { this.check(j) },
         effect: () => { this.check(j); j.effect = true },
         verified: output => { j.outputs.push(output); j.effect = false },
         progress: (done, total) => { j.done = done; j.total = total; j.revision = opaque(); this.changed() },
         commit: async (next, verify) => {
-          if (!await this.port.inputClear?.()) return denied('IME_ACTIVE')
+          await beforeEffect()
           this.check(j); verify()
           if (j.committed || next === lease.markdown) return denied('INVALID_REQUEST')
           this.check(j)
+          if (j.conversion) {
+            j.conversion.version = this.conversion!.commit(j.conversion.epoch!,lease,j.baseline,next,verify,() => { j.effect = true })
+            j.committed = true; j.outputs.push({ result:'BUFFER_VERIFIED' }); j.effect = false
+            return
+          }
           let used = false
           this.port.writer!.commit(lease, next, (original, candidate) => {
             if (used || original !== lease || candidate !== next) return false
@@ -194,6 +236,6 @@ export class ResourceTasks {
       if (j.effect || !j.outputs.length) return denied('OUTCOME_UNKNOWN')
       j.items = result?.items; j.link = result?.link; j.done = j.total
       this.finish(j, 'SUCCEEDED')
-    } catch (e) { this.fail(j, j.reason ?? errorCode(e)) }
+    } catch (e) { this.fail(j, e instanceof Refusal && e.code === 'IME_ACTIVE' ? e.code : j.reason ?? errorCode(e)) }
   }
 }

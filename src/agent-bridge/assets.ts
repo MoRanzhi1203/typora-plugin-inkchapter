@@ -10,6 +10,7 @@ import { isNumbered, numberedFormats, type Format, type NativeFormat, type Trans
 import { numberedPlan, type NumberingPorts } from './numbered-export'
 import type { TaskPlan, TaskServices } from './tasks'
 import { availableFormats, exportPlan } from './export'
+import { documentFolder } from './document-files'
 import { checkedLocal, identity, readVerified } from './local-target'
 import { Refusal } from './document'
 import type { RemoteServices } from './remote'
@@ -66,9 +67,10 @@ export async function validateReference(lease: SourceLease, index: number, line:
   }
 }
 const titles = { embed: '内嵌图片', extract: '提取图片', relative: '改为相对路径', absolute: '改为绝对路径', migrate: '复制并迁移引用' }
-function conversion(ports: AssetPorts, lease: SourceLease, refs: MarkdownImageReference[], action: keyof typeof titles): TaskPlan {
+function conversion(ports: AssetPorts, lease: SourceLease, refs: MarkdownImageReference[], action: keyof typeof titles, scoped:boolean): TaskPlan {
   const copy = action === 'extract' || action === 'migrate'
-  let folder = '', stamp = '', total = 0
+  const target = scoped && copy ? documentFolder(lease) : undefined
+  let folder = target?.folder ?? '', stamp = target?.parent ?? '', total = 0
   const images = refs.map(r => {
     if ((action === 'extract') !== (r.resolved.kind === 'data')) throw new Refusal('INVALID_REQUEST')
     const image = imageAt(lease, r)
@@ -76,19 +78,21 @@ function conversion(ports: AssetPorts, lease: SourceLease, refs: MarkdownImageRe
     if (total > 32 * 1024 * 1024) throw new Refusal('LIMIT_EXCEEDED')
     return { hash: image.hash, size: image.bytes.length, format: image.format }
   })
+  const copied = new Map<string,string>()
   const verify = () => {
     if (copy && (!folder || identity(folder, true) !== stamp)) throw new Refusal('TARGET_UNSAFE')
     refs.forEach((ref,i) => { if (imageAt(lease, ref).hash !== images[i].hash) throw new Refusal('RESOURCE_CHANGED') })
+    for (const [file,hash] of copied) if (inspect(readVerified(file,single,folder)).hash !== hash) throw new Refusal('RESOURCE_CHANGED')
   }
   return {
-    preview: () => ({ title: titles[action], folder: copy, canRun: !copy || !!folder, lines: [
+    preview: () => ({ title: titles[action], folder: copy && !scoped, canRun: !copy || !!folder, lines: [
       '将更新 ' + refs.length + ' 处编辑器引用，不主动保存。' + (copy ? '按内容哈希命名；同内容复用，不覆盖，不删除来源。撤销正文不会删除副本。' : ''),
       ...(action === 'absolute' ? ['绝对路径会写入正文，可被授予正文权限的客户端读取。'] : []),
       ...(copy ? ['目标：' + (folder || '请选择目录')] : []),
       ...refs.map((r,i) => '第 ' + r.startLine + ' 行 · ' + (r.resolved.fsPath || '内嵌') + ' · ' + images[i].size + ' 字节 · ' + images[i].hash.slice(0,12)),
     ] }),
     async configure(option, index) {
-      if (option !== 'directory' || !copy) return
+      if (scoped || option !== 'directory' || !copy) return
       folder = index === 1 ? path.dirname(path.normalize(lease.key)) : await pickFolderNative({ initialDirectory: path.dirname(lease.key), description: '选择图片目标目录' }) ?? ''
       stamp = folder ? identity(folder, true) : ''
     },
@@ -107,6 +111,7 @@ function conversion(ports: AssetPorts, lease: SourceLease, refs: MarkdownImageRe
       for (const file of result.files) {
         const image = inspect(readVerified(file, single, folder))
         if (!images.some(i => i.hash === image.hash)) throw new Refusal('RESOURCE_CHANGED')
+        copied.set(file,image.hash)
         ctx.verified({ result: 'FILE_VERIFIED', bytes: image.bytes.length, sha256: image.hash })
       }
       if (result.changed) await ctx.commit(result.markdown, verify)
@@ -155,7 +160,7 @@ export function assetServices(ports: AssetPorts): TaskServices {
       const all = indices.length ? references(lease) : []
       const refs = indices.map(i => all[i])
       if (refs.some(r => !r)) throw new Refusal('RESOURCE_CHANGED')
-      if (args.action && args.action !== 'download' && args.action !== 'upload') return conversion(ports, lease, refs, args.action)
+      if (args.action && args.action !== 'download' && args.action !== 'upload') return conversion(ports, lease, refs, args.action, args.target === 'document-directory')
       const remote = ports.remote?.()
       if (!remote) throw new Refusal('CAPABILITY_UNAVAILABLE')
       return remote.plan(args, lease, refs, r => imageAt(lease, r))

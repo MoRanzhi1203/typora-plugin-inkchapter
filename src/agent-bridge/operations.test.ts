@@ -301,6 +301,81 @@ describe('window transfer facts and current document path',() => {
   })
 })
 
+describe('delegated selection of document images',() => {
+  const services = assetServices({ installed:() => false,library:() => undefined,convert:() => convertImageReferences })
+  const policy = { target:'document-directory',conflict:'reject' }
+  const payload = 'R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=='
+  const bytes = new Uint8Array(Buffer.from(payload,'base64')), sha = createHash('sha256').update(bytes).digest('hex')
+  it('does not infer conversion from old grants and rejects arbitrary destinations or remote actions',() => {
+    const c = client('operate',{ services },false,false,['resources','migrate'])
+    const plan = { ...c.ref,...policy,clientId:opaque(),action:'embed',targets:[{ resourceId:opaque() }] }
+    expect(c.call('plan_image_conversion',plan).error.code).toBe('PERMISSION_DENIED')
+    expect(c.call('get_capabilities').data.available).not.toContain('inkchapter_execute_image_conversion')
+    for (const extra of [{ path:'a' },{ target:'elsewhere' },{ action:'upload' },{ conflict:'overwrite' },{ targets:[] }])
+      expect(valid('inkchapter_plan_image_conversion',{ ...plan,...extra })).toBe(false)
+  })
+  it.each(['embed','relative','absolute','extract','migrate','input','cancel','reclaim','conflict','unknown','old','stale'])('converts just the selected occurrence or stops safely: %s',async event => {
+    const base = realpathSync(tmpdir()), dir = mkdtempSync(join(base,'ink-images-')), file = join(dir,'paper.md'), image = join(dir,'pic.gif')
+    const action = ['relative','absolute','extract','migrate'].includes(event) ? event : 'embed'
+    const uri = 'data:image/gif;base64,'+payload, absolute = image.replaceAll('\\','/')
+    const untouched = '![A](pic.gif)\n\n', text = untouched + '![B](' + (action === 'extract' ? uri : action === 'relative' ? absolute : 'pic.gif') + ')\n'
+    let onDecode = () => {}
+    vi.stubGlobal('Image',class { naturalWidth=1; naturalHeight=1; async decode(){ onDecode() } })
+    try {
+      writeFileSync(file,text); writeFileSync(image,bytes)
+      const c = client('operate',{ services },false,false,event === 'absolute' ? ['imageConvert','filePath'] : ['imageConvert'],file)
+      c.live.markdown = text
+      const ref = { ...c.ref,version:c.call('get_active_document').data.version }
+      const ids = c.call('inspect_resources',ref).data.items
+      const request = { ...ref,...policy,clientId:opaque(),action,targets:[{ resourceId:ids[1].resourceId }] }
+      if (event !== 'absolute') expect(c.call('plan_image_conversion',{ ...request,action:'absolute' }).error.code).toBe('PERMISSION_DENIED')
+      const plan = c.call('plan_image_conversion',request).data, taskId = plan.taskId
+      expect(plan).toMatchObject({ status:'PLANNED',selected:1,action,...policy })
+      expect(c.call('apply_resource_transfer',{ taskId }).error.code).toBe('PERMISSION_DENIED')
+      expect(c.call('execute_image_conversion',{ taskId,ownerEpoch:opaque() }).error.code).toBe('EDIT_OWNERSHIP_REQUIRED')
+      expect(await c.sessions.handoff(c.id)).toBe(true)
+      const ownerEpoch = c.call('get_edit_state').data.ownerEpoch, execute = () => c.call('execute_image_conversion',{ taskId,ownerEpoch }).data
+      if (event === 'old') c.sessions.reclaim()
+      if (event === 'stale') writeFileSync(image,'bad')
+      if (event === 'unknown') c.corrupt()
+      onDecode = () => {
+        if (event === 'input') c.port.inputClear = async () => false
+        if (event === 'reclaim') c.sessions.reclaim()
+        if (event === 'cancel') c.call('cancel_task',{ taskId })
+        if (event === 'conflict') c.conflict()
+      }
+      execute()
+      const status = () => c.call('get_task_status',{ taskId }).data
+      await vi.waitFor(() => expect(['PLANNED','RUNNING','CANCELLING']).not.toContain(status().status),{ interval:5 })
+      const done = status()
+      expect(execute()).toEqual(done)
+      expect(JSON.stringify(done)).not.toContain(dir)
+      expect(readFileSync(file,'utf8')).toBe(text)
+      expect(c.sessions.list()[0].task).toBeUndefined()
+      if (event === 'unknown') {
+        expect(done).toMatchObject({ status:'UNCERTAIN',reason:'OUTCOME_UNKNOWN' })
+        expect(c.write).toHaveBeenCalledTimes(1); return
+      }
+      if (action !== event) {
+        expect(done.status).toBe(event === 'cancel' ? 'CANCELLED' : 'FAILED')
+        if (event === 'input') expect(done.reason).toBe('IME_ACTIVE')
+        expect(c.write).not.toHaveBeenCalled(); expect(readdirSync(dir)).toHaveLength(2); return
+      }
+      expect(done.status).toBe('SUCCEEDED'); expect(c.write).toHaveBeenCalledTimes(1)
+      expect(done.version).toBe(c.call('get_active_document').data.version)
+      expect(done.outputs).toContainEqual({ result:'BUFFER_VERIFIED' })
+      expect(c.live.markdown.startsWith(untouched)).toBe(true)
+      if (action === 'extract' || action === 'migrate') {
+        expect(done.outputs).toContainEqual({ result:'FILE_VERIFIED',sha256:sha,bytes:bytes.length })
+        expect(readFileSync(join(dir,sha+'.gif'))).toEqual(Buffer.from(bytes))
+        expect(c.live.markdown).toContain(sha+'.gif')
+      } else if (action === 'embed') expect(c.live.markdown).toContain(uri)
+      else if (action === 'relative') expect(c.live.markdown).toContain('![B](pic.gif)')
+      else expect(c.live.markdown).toContain(absolute)
+    } finally { vi.unstubAllGlobals(); if (dirname(dir) === base && realpathSync(dir) === dir) rmSync(dir,{ recursive:true }) }
+  })
+})
+
 describe('session workflows', () => {
   const definition = { schema: 1, steps: [
     { id: 'scan', action: 'ext-terms.check', input: {}, schemaVersion: 1 },

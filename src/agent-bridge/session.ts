@@ -14,7 +14,7 @@ import { CapabilityError } from '../core/capability-registry'
 import type { ModuleManager } from '../core/module-manager'
 import { EditOwnership, type EditTarget } from './edit-ownership'
 import { Operations } from './operations'
-import { ResourceTasks } from './tasks'
+import { ResourceTasks,type ConversionControl } from './tasks'
 import { identify } from './agents'
 import { OpenDocument,verifyOpen } from './open-document'
 import { DocumentFiles } from './document-files'
@@ -72,6 +72,7 @@ export class Sessions {
   readonly editing = new EditOwnership(() => this.io.update(), session => {
     for (const [id, peer] of this.peers) if (peer.session === session) {
       peer.modulePlan = undefined
+      peer.tasks?.reclaim()
       peer.open?.release()
       peer.files?.release()
       peer.host?.release()
@@ -568,6 +569,9 @@ export class Sessions {
         if (configWrite && !continuous) throw new Refusal('PERMISSION_DENIED')
         if (configWrite && !permissions.includes('configRead')) permissions = [...permissions,'configRead']
         const editFlows = permissions.includes('workflowManage')
+        const directImages = permissions.includes('imageConvert')
+        if (directImages && !continuous) throw new Refusal('PERMISSION_DENIED')
+        if (directImages && !this.source.services?.actions().includes('embed')) throw new Refusal('CAPABILITY_UNAVAILABLE')
         const images = permissions.includes('workflowImages'), exports = permissions.includes('workflowExport')
         if ((images || exports) && (!continuous || !this.source.services || !editFlows && !permissions.includes('workflowRun'))) throw new Refusal('PERMISSION_DENIED')
         if (editFlows && !continuous) throw new Refusal('PERMISSION_DENIED')
@@ -629,7 +633,7 @@ export class Sessions {
             ...(permissions.includes('recoveryResolve') ? ['recovery.resolve'] as const : []),
             ...(permissions.includes('recoveryDelete') ? ['recovery.delete'] as const : []),
             ...(permissions.includes('recoveryExport') ? ['recovery.export'] as const : []),
-            ...(images ? ['resource.read','resource.transfer'] as const : []), ...(exports ? ['export.create'] as const : []),
+            ...(images || directImages ? ['resource.read','resource.transfer'] as const : []), ...(exports ? ['export.create'] as const : []),
             ...(editFlows ? ['workflow.manage'] as const : []), ...(permissions.includes('workflowRun') ? ['workflow.run'] as const : []),
             ...(configWrite ? ['config.read','config.write'] as const : []),
             ...(permissions.includes('formatDelete') ? ['config.delete-format'] as const : []),
@@ -646,9 +650,50 @@ export class Sessions {
           this.record(p, action, result)
           if (key) p.inbox?.settled(key,action,result)
         }
+        const conversion:ConversionControl = {
+          check:(epoch,generation) => {
+            if (this.peers.get(id) !== p || p.inbox?.receipt || p.expires <= this.now() || !p.authority?.permits(this.subject(p),'resource.transfer',this.now()))
+              throw new Refusal('PERMISSION_DENIED')
+            if (this.saving || p.saveUnknown || p.reserving || p.operations?.reviewing || p.workflows?.busy || p.hostBusy ||
+              p.print?.busy || p.typography?.busy || p.indent?.busy) throw new Refusal('TASK_BUSY')
+            const target = this.target(p)
+            this.editing.check(target)
+            if (!epoch || target.generation !== generation || this.editing.status(p.session).ownerEpoch !== epoch || this.editing.unlockOnly)
+              throw new Refusal('EDIT_OWNERSHIP_REQUIRED')
+          },
+          clear: async () => {
+            const epoch = this.editing.status(p.session).ownerEpoch
+            if (!epoch) return false
+            let clear = false
+            try { clear = await this.source.inputClear?.() === true } catch { /* native status unknown */ }
+            if (!clear && this.editing.status(p.session).ownerEpoch === epoch) this.editing.release(true)
+            return clear
+          },
+          commit: (epoch,lease,baseline,next,verify,dispatch = () => {}) => {
+            const target = this.target(p), writer = this.source.writer!
+            this.editing.transact(epoch,target,current => {
+              let used = false
+              const authorized = () => current() && this.peers.get(id) === p && p.authority?.generation === target.grant &&
+                p.authority.permits(this.subject(p),'resource.transfer',this.now()) && p.authority.permits(this.subject(p),'document.write',this.now()) &&
+                (this.source.actions?.generation ?? 0) === target.generation
+              p.grant!.commit(lease,next,(original,candidate) => {
+                if (used || original !== lease || candidate !== next || !authorized()) return false
+                verify()
+                if (writer.baseline(lease) !== baseline) throw new Refusal('SOURCE_DISK_CONFLICT')
+                if (!authorized()) return false
+                used = true
+                dispatch()
+                return true
+              },authorized)
+              if (!used) throw new Refusal('APPROVAL_REQUIRED')
+            },() => ({ target: this.target(p), expected: next }))
+            const active = p.grant!.call('inkchapter_get_active_document',{}) as { version: string }
+            return active.version
+          },
+        }
         if (permissions.some(usesResources) && this.source.services) p.tasks = new ResourceTasks(this.source, p.grant, this.now,
           () => this.io.update(), () => this.peers.get(id) === p && p.expires > this.now(),
-          record)
+          record,directImages ? conversion : undefined)
         if (p.grant.propose) p.operations = new Operations(this.source, p.grant, this.now,
           record, () => this.io.update())
         if (permissions.includes('workflowRun') && p.configuration) p.workflows = new Workflows({
@@ -660,36 +705,11 @@ export class Sessions {
             if (epoch && this.editing.status(p.session).ownerEpoch !== epoch) throw new Refusal('EDIT_OWNERSHIP_REQUIRED')
             if (p.tasks?.busy || p.operations?.reviewing || this.saving) throw new Refusal('TASK_BUSY')
           },
-          clear: async () => {
-            const epoch = this.editing.status(p.session).ownerEpoch
-            if (!epoch) return false
-            let clear = false
-            try { clear = await this.source.inputClear?.() === true } catch { /* native status unknown */ }
-            if (!clear && this.editing.status(p.session).ownerEpoch === epoch) this.editing.release(true)
-            return clear
-          },
+          clear: conversion.clear,
           authorize: scope => {
             if (!p.authority?.permits(this.subject(p),scope,this.now())) throw new Refusal('PERMISSION_DENIED')
           },
-          commitImage: (epoch,lease,baseline,next,verify) => {
-            const target = this.target(p), writer = this.source.writer!
-            this.editing.transact(epoch,target,current => {
-              let used = false
-              const authorized = () => current() && this.peers.get(id) === p && p.authority?.generation === target.grant &&
-                p.authority.permits(this.subject(p),'resource.transfer',this.now()) && p.authority.permits(this.subject(p),'document.write',this.now()) &&
-                (this.source.actions?.generation ?? 0) === target.generation
-              p.grant!.commit(lease,next,(original,candidate) => {
-                if (used || original !== lease || candidate !== next || !authorized()) return false
-                verify()
-                if (writer.baseline(lease) !== baseline) throw new Refusal('SOURCE_DISK_CONFLICT')
-                used = true
-                return authorized()
-              },authorized)
-              if (!used) throw new Refusal('APPROVAL_REQUIRED')
-            },() => ({ target: this.target(p), expected: next }))
-            const active = p.grant!.call('inkchapter_get_active_document',{}) as { version: string }
-            return active.version
-          },
+          commitImage: conversion.commit,
           view: args => this.view(p,args), configure: args => {
             const result = this.configure(p,args,true,args.operation ? 'settings' : 'template')
             if (!('status' in result) || typeof result.status !== 'string') throw new Refusal('READBACK_FAILED')
@@ -1017,6 +1037,7 @@ export class Sessions {
         throw new Refusal('DOCUMENT_LOCKED')
       }
       const structure = structural(tool, value.args)
+      if (tool.endsWith('_image_conversion') && (!p.grant?.permissions.includes('imageConvert') || p.inbox?.receipt)) throw new Refusal('PERMISSION_DENIED')
       if ((structure || tool === 'inkchapter_propose_replacement') && p.inbox?.receipt) throw new Refusal('PERMISSION_DENIED')
       const service = structure ? 'operations' : route(tool).service
       if (service !== 'document' && !p[service]) throw new Refusal('PERMISSION_DENIED')
@@ -1026,7 +1047,7 @@ export class Sessions {
         !!value.args.clientId && !!p.tasks?.hasIntent(value.args.clientId))
       if (tool === 'inkchapter_get_edit_state' && !p.grant?.propose) throw new Refusal('PERMISSION_DENIED')
       if (this.editing.busy && (tool === 'inkchapter_request_apply' || service === 'tasks' && !value.args.taskId &&
-          tool !== 'inkchapter_inspect_resources')) throw new Refusal('TASK_BUSY')
+          tool !== 'inkchapter_inspect_resources' && tool !== 'inkchapter_plan_image_conversion')) throw new Refusal('TASK_BUSY')
       if (tool === 'inkchapter_get_edit_state' && this.editing.holder === p.session) this.editing.check(this.target(p))
       if (p.workflows?.busy && !['inkchapter_get_workflow_status','inkchapter_cancel_workflow','inkchapter_run_workflow',
         'inkchapter_get_edit_state','inkchapter_get_capabilities'].includes(tool)) throw new Refusal('TASK_BUSY')

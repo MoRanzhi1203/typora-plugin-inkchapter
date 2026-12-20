@@ -1,6 +1,6 @@
 /** Shared, closed schemas. No host, SDK or platform imports. */
 export const protocol = '1.4'
-export const connectorVersion = '1.51.0'
+export const connectorVersion = '1.52.0'
 export const frameLimit = 65536
 export const idPattern = /^[a-f0-9]{32}$/
 export type Patch = { start: number; end: number; before: string; after: string }
@@ -35,6 +35,7 @@ export const permissions = {
   recordsRead: '读取本连接的联通记录和已结束任务结果（任务结果另需接收任务）',
   recordsClear: '允许清空本连接的联通记录和已结束任务结果（含读取，不可撤销）',
   workflowExport: '工作流连续导出到本稿目录（编号副本同目录，排版文件另建子目录，排版可能加载图片，不覆盖）',
+  imageConvert: '连续转换选中的本稿图片（含读取引用、内嵌、相对路径、同目录提取和迁移；绝对路径另需文件路径授权）',
   workflowImages: '工作流连续转换本稿目录内图片（内嵌、相对路径、提取至本稿目录，不覆盖）',
   workflowRun: '查看和运行本库工作流（各步骤仍需对应授权）',
   workflowManage: '管理并运行本库工作流（须选连续修改）',
@@ -123,6 +124,10 @@ export const tasks = {
   inkchapter_propose_resource_transfer: schema({ ...action, ...assigned, action: { type: 'string', enum: [...transfers] },
     targets: { type: 'array', minItems: 1, maxItems: 24, items: schema({ resourceId: id }) } }, [...required, 'clientId', 'action', 'targets']),
   inkchapter_apply_resource_transfer: job,
+  inkchapter_plan_image_conversion: schema({ ...action,action:{ type:'string',enum:['embed','extract','relative','absolute','migrate'] },
+    target:{ type:'string',enum:['document-directory'] },conflict:{ type:'string',enum:['reject'] },
+    targets:{ type:'array',minItems:1,maxItems:24,items:schema({ resourceId:id }) } }),
+  inkchapter_execute_image_conversion: schema({ taskId:id,ownerEpoch:id }),
   inkchapter_create_share_manifest: schema(action),
   inkchapter_get_task_status: schema({ taskId: id, offset }, ['taskId']),
   inkchapter_cancel_task: job,
@@ -134,10 +139,13 @@ export function permitted(permissions: readonly Permission[], service: { formats
   const actions = !has('resources') ? [] : service.actions().filter(a => a === 'upload' ? has('transfer') && has('remoteWrite') :
     a === 'download' ? has('transfer') : has('migrate'))
   const gallery = has('gallery') ? service.gallery() : []
-  return { formats, actions, gallery, inspect: has('resources'), share: has('share') && has('gallery') && has('remoteWrite') && service.share() }
+  const conversions = has('imageConvert') ? service.actions().filter(a => a !== 'download' && a !== 'upload' &&
+    (a !== 'absolute' || has('filePath'))) : undefined
+  return { formats, actions, gallery, ...(conversions && { conversions }), inspect: has('resources') || has('imageConvert'), share: has('share') && has('gallery') && has('remoteWrite') && service.share() }
 }
 export function supports(tool: TaskTool, access: ReturnType<typeof permitted>) {
   switch (tool) {
+    case 'inkchapter_plan_image_conversion': case 'inkchapter_execute_image_conversion': return !!access.conversions?.length
     case 'inkchapter_inspect_resources': return access.inspect
     case 'inkchapter_export_document': return !!access.formats.length
     case 'inkchapter_query_gallery': return !!access.gallery.length
@@ -304,6 +312,8 @@ export const routes = {
   inkchapter_query_gallery: 'gallery.list',
   inkchapter_propose_resource_transfer: 'resource.propose',
   inkchapter_apply_resource_transfer: 'resource.apply',
+  inkchapter_plan_image_conversion:'image.convert',
+  inkchapter_execute_image_conversion:'image.execute',
   inkchapter_create_share_manifest: 'share.create',
   inkchapter_get_task_status: 'task.status',
   inkchapter_cancel_task: 'task.cancel',
