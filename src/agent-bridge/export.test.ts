@@ -4,7 +4,10 @@ import { tmpdir } from 'os'
 import { afterEach, expect, it, vi } from 'vitest'
 import { editor } from 'typora'
 import { exportPlan } from './export'
-import { Refusal } from './document'
+import { DocumentGrant,opaque,Refusal } from './document'
+import type { SourcePort } from './document'
+import { assetServices } from './assets'
+import { ResourceTasks } from './tasks'
 import { numberedPlan } from './numbered-export'
 import type { TaskContext } from './tasks'
 import { takePngDestination, withPngDestination } from '../infrastructure/export-destination'
@@ -13,6 +16,40 @@ const dirs: string[] = []
 afterEach(() => {
   vi.useRealTimers(); vi.unstubAllGlobals(); Reflect.deleteProperty(editor, 'export'); Reflect.deleteProperty(editor, 'localSettingBridge')
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+it.each(['ready','reclaimed','disk','ime'])('binds a fresh direct export to the document directory before execution: %s',async event=>{
+  const dir=mkdtempSync(join(realpathSync(tmpdir()),'ink-direct-'));dirs.push(dir)
+  const key=join(dir,'sample.md'),markdown='# Review',epoch=opaque()
+  writeFileSync(key,markdown)
+  const lease={key,markdown,renderer:opaque(),editor:{},generation:1,revision:1}
+  const html='<html><body>Review</body></html>',render=vi.fn(async()=>html)
+  Object.assign(editor,{export:{exportToHTML:render},localSettingBridge:{loadExportOption:()=>({})}})
+  const services=assetServices({installed:f=>f==='html',convert:()=>undefined,library:()=>undefined})
+  let baseline='original'
+  const port:SourcePort={read:()=>({...lease}),checked:()=>null,checking:()=>false,services,
+    writer:{identity:()=>['doc','file'],baseline:()=>baseline,commit(){throw Error('unexpected edit')}}}
+  const grant=new DocumentGrant(port,lease,opaque(),true,true,['export'],false,true,true)
+  const tasks=new ResourceTasks(port,grant,Date.now,vi.fn(),()=>true,vi.fn(),{
+    check(owner,_,scope){expect(owner).toBe(epoch);expect(scope).toBe('export.create')},
+    clear:async()=>event!=='ime',commit(){throw Error('unexpected edit')}})
+  const doc=grant.call('inkchapter_get_active_document',{}) as {id:string;version:string}
+  const args={docId:doc.id,version:doc.version,format:'html' as const,clientId:opaque(),ownerEpoch:epoch,conflict:'reject' as const}
+  const start=()=>tasks.call('inkchapter_export_document',args) as {taskId:string}
+  const {taskId}=start()
+  expect(tasks.review()).toBeUndefined()
+  if(event==='reclaimed')tasks.reclaim()
+  if(event==='disk')baseline='changed'
+  await vi.waitFor(()=>expect(tasks.busy).toBe(false))
+  const receipt=tasks.call('inkchapter_get_task_status',{taskId}) as {status:string;outputs:{relative:string}[]}
+  expect(start().taskId).toBe(taskId)
+  expect(readFileSync(key,'utf8')).toBe(markdown)
+  if(event!=='ready') {
+    expect(receipt.status).not.toBe('SUCCEEDED');expect(render).not.toHaveBeenCalled()
+    expect(readdirSync(dir)).toEqual(['sample.md']);return
+  }
+  expect(receipt.status).toBe('SUCCEEDED');expect(render).toHaveBeenCalledTimes(1)
+  expect(receipt.outputs[0].relative).toMatch(/^InkChapter-[a-f0-9]{12}\/document\.html$/)
+  expect(readFileSync(join(dir,receipt.outputs[0].relative),'utf8')).toBe(html)
 })
 async function setup(format: 'html' | 'pdf' | 'png') {
   const dir = mkdtempSync(join(tmpdir(), 'agent-export-')); dirs.push(dir)

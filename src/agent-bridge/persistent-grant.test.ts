@@ -21,6 +21,40 @@ async function fixture(run:(base:string,file:string)=>Promise<void>) {
   }
 }
 describe('direct client policy',()=>{
+  it.each(['manual','auto-when-safe'] as const)('runs the real numbered export plan under %s ownership',async automation=>fixture(async(base,file)=>{
+    const key=signer(),store=new ClientTrust(base,fake),a=signedSession(file,store,key)
+    const label='codex-mcp-client',hello={host:opaque(),instance:opaque(),challenge:opaque(),label,version:'0.1'}
+    const fingerprint=verifyInstance(hello,key(hello))!
+    const task=new TaskGrant({client:{id:'codex',label,version:'0.1'},fingerprint},a.live,'folder',
+      {preset:'operate',choice:'save',permissions:['export'],directories:{},selected:[]},untilRevoked,automation)
+    await store.save(fingerprint,task.serialize(100),()=>true)
+    const owner={},copy='# 1. Sample'
+    a.source.services=assetServices({installed:()=>false,convert:()=>undefined,library:()=>undefined,
+      copies:{exportRevision:()=>'v1',numbering:()=>({owner,render:()=>copy})}})
+    a.source.inputRevision=()=>0
+    const p=a.pair({direct:true,label})
+    await vi.waitFor(()=>expect(p.reply()?.token).toBeTruthy())
+    const token=p.reply().token,doc=p.call('get_active_document',token).data,ref={docId:doc.id,version:doc.version}
+    const args={...ref,format:'heading-md',clientId:opaque()}
+    expect(p.call('export_document',token,args).error.code).toBe('OVERWRITE_POLICY_REQUIRED')
+    expect(p.call('export_document',token,{...args,ownerEpoch:opaque(),conflict:'reject'}).ok).not.toBe(true)
+    if(automation==='manual') {
+      expect(await a.sessions.handoff(p.id)).toBe(true)
+      p.call('get_edit_state',token)
+    } else p.call('get_edit_state',token,{...ref,method:'acquire'})
+    await vi.waitFor(()=>expect(p.reply()?.data?.ownerEpoch).toBeTruthy())
+    const ownerEpoch=p.reply().data.ownerEpoch
+    const job=p.call('export_document',token,{...args,ownerEpoch,conflict:'reject'})
+    expect(job.error).toBeUndefined()
+    const read=()=>p.call('get_task_status',token,{taskId:job.data.taskId}).data
+    await vi.waitFor(()=>expect(read()?.status).toBe('SUCCEEDED'))
+    const [result]=read().outputs
+    expect(result.result).toBe('FILE_VERIFIED')
+    expect(result.relative).toMatch(/^InkChapter-[a-f0-9]{12}-heading\.md$/)
+    expect(fs.readFileSync(path.join(base,result.relative),'utf8')).toBe(copy)
+    expect(fs.readFileSync(file,'utf8')).toBe('# Sample')
+    a.sessions.drop(p.id);expect(a.sessions.editing.busy).toBe(false)
+  }))
   it.each(['clean','ordinary','new-tab','typing','revoked','dirty','moved'])('limits isolated exit: %s',async event=>fixture(async(base,file)=>{
     const key=signer(),store=new ClientTrust(base,fake),a=signedSession(file,store,key),exit=vi.fn()
     const label='codex-mcp-client',hello={host:opaque(),instance:opaque(),challenge:opaque(),label,version:'0.1'}
@@ -90,6 +124,16 @@ describe('direct client policy',()=>{
     expect(a.sessions.list().some(peer=>peer.pending)).toBe(false)
     if(['missing','wrong-client','legacy'].includes(event)) return expect(p.reply().error.code).toBe('AUTH_REQUIRED')
     const token=p.reply().token,doc=p.call('get_active_document',token).data
+    if(event==='lease') {
+      const caps=p.call('get_capabilities',token).data
+      expect(caps.available).toContain('inkchapter_execute_operation')
+      expect(caps.available).not.toContain('inkchapter_request_apply')
+      expect(caps.aliases['edit.apply']).toBeUndefined()
+      expect(caps.unavailable.inkchapter_request_apply).toBe('INTERACTION_REQUIRED')
+      expect(caps.alternatives.inkchapter_request_apply).toEqual(['inkchapter_execute_operation'])
+      expect(caps.alternatives.inkchapter_query_gallery).toEqual([])
+      expect(p.call('request_apply',token,{proposalId:opaque()}).error.code).toBe('INTERACTION_REQUIRED')
+    }
     const request={method:'acquire',docId:doc.id,version:event==='stale'?opaque():doc.version}
     if(event==='switch') a.live.generation++
     p.call('get_edit_state',token,request)

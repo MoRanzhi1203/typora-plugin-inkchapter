@@ -442,10 +442,7 @@ export class ResourceTasks {
     if (windowPort) j.windowImages = { generation,epoch:args.ownerEpoch,port:windowPort }
     if (boundTask) j.boundTask = { generation,epoch:args.ownerEpoch,kind:boundTask }
     if (project) j.project = { generation,epoch:args.ownerEpoch,method:project }
-    if (documentExport) {
-      if (!plan.preview().canRun) return denied('INTERACTION_REQUIRED')
-      j.exportCopy={generation,epoch:args.ownerEpoch,document:true}
-    }
+    if (documentExport) j.exportCopy={generation,epoch:args.ownerEpoch,document:true}
     if (inlineShare) j.exportCopy = { generation,epoch:args.ownerEpoch,offline,refresh,pack }
     if (placement || localize) j.placement = { generation,epoch:args.ownerEpoch,localize }
     if (local) j.source = { generation,copy }
@@ -480,7 +477,7 @@ export class ResourceTasks {
     if (j.conversion ? !j.conversion.epoch || option !== 'accept' || j.status !== 'PLANNED' : j.status !== 'AWAITING_APPROVAL') return
     try {
       const lease = this.check(j), plan = j.plan, run = option === 'accept'
-      if (run && !plan.preview().canRun) return
+      if (run && !j.exportCopy?.document && !plan.preview().canRun) return
       j.status = run ? 'RUNNING' : 'PREPARING'; j.revision = opaque()
       j.done = 0; j.total = j.ref.targets?.length || 1
       if (run) j.expires = this.now() + 300000
@@ -525,6 +522,13 @@ export class ResourceTasks {
         ctx.check(); j.done = 0; j.total = j.ref.targets?.length || 1
         j.status = 'AWAITING_APPROVAL'; j.revision = opaque(); this.changed()
         return
+      }
+      if (j.exportCopy?.document) {
+        // Both native and numbered exports start without a directory. Index 1 binds only
+        // the existing document directory; never invoke the interactive folder picker.
+        await plan.configure?.('directory',1,ctx)
+        ctx.check()
+        if (!plan.preview().canRun) return denied('INTERACTION_REQUIRED')
       }
       this.record('RUNNING','OK',j.id)
       const result = await plan.run(ctx)

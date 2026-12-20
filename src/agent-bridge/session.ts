@@ -1,4 +1,4 @@
-import { capabilities, display, DocumentGrant, opaque, Refusal, sameDocument } from './document'
+import { capabilities, display, DocumentGrant, interactiveOnly, opaque, Refusal, sameDocument } from './document'
 import type { SourcePort } from './document'
 import { resolutionTool } from './recovery-resolution'
 import { RecoveryReader } from './recovery'
@@ -530,7 +530,7 @@ export class Sessions {
   }
   constructor(private source: SourcePort, private io: Transport, private host: string, private now = Date.now) {}
   list() {
-    return [...this.peers].map(([id, p]) => ({ id, label: p.label, client: p.client, preset:p.preset, direct:p.direct,automation:p.taskGrant?.automation, fingerprint:p.fingerprint,taskId:p.taskGrant?.id, inboxRequested: p.pending?.inbox, inboxOnly: p.grant?.inboxOnly,
+    return [...this.peers].map(([id, p]) => ({ id, label: p.label, client: p.client, preset:p.preset, direct:p.direct,automation:p.taskGrant?.automation,canAcquire:this.automatic(p), fingerprint:p.fingerprint,taskId:p.taskGrant?.id, inboxRequested: p.pending?.inbox, inboxOnly: p.grant?.inboxOnly,
       session: p.session, expires: p.expires, held: !!p.held, saveUnknown: !!p.saveUnknown, canSave: p.grant?.canSave, continuous: p.grant?.continuous, listening: !!p.inbox?.waiting, assignment: p.inbox?.receipt, started: p.started, inspect: p.grant?.inspect, propose: p.grant?.propose, review: p.operations?.review(),
       permissions: p.grant?.permissions, task: p.tasks?.review(),
       document: p.pending ? display(p.pending.lease) : p.grant ? p.grant.name : '', pending: !!p.pending && !p.reserving && !p.direct, connected: !!p.grant }))
@@ -1597,6 +1597,7 @@ export class Sessions {
         'inkchapter_get_active_document','inkchapter_get_document_lock','inkchapter_set_document_lock','inkchapter_read_document'].includes(tool)) {
         throw new Refusal('DOCUMENT_LOCKED')
       }
+      if (p.direct && interactiveOnly[tool]) throw new Refusal('INTERACTION_REQUIRED')
       const structure = structural(tool, value.args)
       if ((tool.endsWith('_markdown_copy') || tool.endsWith('_remote_profile') || tool.endsWith('_uploader') || projectMethod(tool) || tool.endsWith('_image_package') || tool.endsWith('_image_receive') || tool.includes('_offline_') || tool.endsWith('_window_images') || tool.endsWith('_inline_share') || placementTool(tool) || repositoryTool(tool) || sourceTool(tool) || tool.endsWith('_image_scope') || tool.endsWith('_library') || tool === 'inkchapter_inspect_image_storage') && p.inbox?.receipt) throw new Refusal('PERMISSION_DENIED')
       if (tool.endsWith('_image_conversion') && (!p.grant?.permissions.includes('imageConvert') || p.inbox?.receipt)) throw new Refusal('PERMISSION_DENIED')
@@ -1608,11 +1609,10 @@ export class Sessions {
       const linked = assignable && !!p.inbox?.authorize(tool,value.args,
         !!value.args.clientId && !!p.tasks?.hasIntent(value.args.clientId))
       if (tool === 'inkchapter_get_edit_state' && !p.grant?.propose) throw new Refusal('PERMISSION_DENIED')
-      if (tool==='inkchapter_export_document' && value.args.ownerEpoch && !this.automatic(p)) throw new Refusal('PERMISSION_DENIED')
-      if (p.direct) {
-        if (tool==='inkchapter_export_document' && !value.args.ownerEpoch) throw new Refusal('OVERWRITE_POLICY_REQUIRED')
-        if (['inkchapter_request_apply','inkchapter_apply_resource_transfer','inkchapter_propose_resource_transfer',
-            'inkchapter_query_gallery','inkchapter_create_share_manifest'].includes(tool)) throw new Refusal('INTERACTION_REQUIRED')
+      if (tool==='inkchapter_export_document') {
+        if (p.direct && !value.args.ownerEpoch) throw new Refusal('OVERWRITE_POLICY_REQUIRED')
+        if (value.args.ownerEpoch && !this.automatic(p) && !(p.direct && p.taskGrant?.automation==='manual'))
+          throw new Refusal('PERMISSION_DENIED')
       }
       if (this.editing.busy && (tool === 'inkchapter_request_apply' || service === 'tasks' && !value.args.taskId && !(tool==='inkchapter_export_document' && value.args.ownerEpoch) &&
           tool !== 'inkchapter_inspect_resources' && !sourceTool(tool) && tool !== 'inkchapter_inspect_image_storage' && !repositoryTool(tool) && !tool.endsWith('_markdown_copy') && !tool.endsWith('_remote_profile') && !tool.endsWith('_uploader') && !projectMethod(tool) && !tool.endsWith('_image_package') && !tool.endsWith('_image_receive') && !tool.includes('_offline_') && !tool.endsWith('_image_scope') && !tool.endsWith('_library') && !tool.endsWith('_window_images') && !tool.endsWith('_inline_share') && !placementTool(tool) && tool !== 'inkchapter_plan_image_conversion')) throw new Refusal('TASK_BUSY')
@@ -1642,7 +1642,7 @@ export class Sessions {
       if (tool.startsWith('inkchapter_runtime_') && (!p.runtime || p.inbox?.receipt)) throw new Refusal('PERMISSION_DENIED')
       if (tool.includes('_dispatch') && !p.outbox) throw new Refusal('PERMISSION_DENIED')
       const data = tool==='inkchapter_get_capabilities' && p.grant ? {
-        ...p.grant.call(tool,value.args),authorization:{preset:p.preset,policy:p.authority?.policy ?? 'perOperation',
+        ...p.grant.call(tool,value.args,p.direct),authorization:{preset:p.preset,policy:p.authority?.policy ?? 'perOperation',
           automation:p.taskGrant?.automation ?? 'manual',canAcquire:this.automatic(p),lifetime:p.taskGrant?.receipt?'remembered':p.taskGrant?'task':'connection',scope:p.taskGrant?.boundary ?? 'document',
           expiresAt:p.expires,verifiedInstance:!!p.fingerprint,canSave:p.grant.canSave,continuous:p.grant.continuous}
       } : tool.includes('_dispatch') ? p.outbox!.call(tool,value.args)

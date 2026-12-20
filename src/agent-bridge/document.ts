@@ -94,12 +94,24 @@ export function outline(source: string) {
     return node
   })
 }
-export function capabilities(paired: boolean, inspect = false, check = false, propose = false, repair = false, access?: ReturnType<typeof permitted>, dispatch = false, inboxOnly = false, actions = false, continuous = false, canSave = false, manage = false, configRead = false, configWrite = false, workflows = false, manageWorkflows = false, replaceDocument = false, history = false, records: readonly Permission[] = [], ping = false,navigation=false) {
+// Direct clients cannot drive the legacy review UI. Report only replacements that
+// the same session can actually use; aliases and execution share this policy.
+const transferPlans:Tool[]=['inkchapter_plan_image_conversion','inkchapter_plan_image_upload','inkchapter_plan_image_download']
+const transferExecutors:Tool[]=['inkchapter_execute_image_conversion','inkchapter_execute_image_upload','inkchapter_execute_image_download']
+export const interactiveOnly:Partial<Record<Tool,readonly Tool[]>>={
+  inkchapter_request_apply:['inkchapter_execute_operation'],
+  inkchapter_query_gallery:['inkchapter_list_library','inkchapter_list_repositories','inkchapter_list_repository'],
+  inkchapter_propose_resource_transfer:transferPlans,
+  inkchapter_apply_resource_transfer:transferExecutors,
+  inkchapter_create_share_manifest:['inkchapter_plan_repository_share','inkchapter_publish_repository_share'],
+}
+export function capabilities(paired: boolean, inspect = false, check = false, propose = false, repair = false, access?: ReturnType<typeof permitted>, dispatch = false, inboxOnly = false, actions = false, continuous = false, canSave = false, manage = false, configRead = false, configWrite = false, workflows = false, manageWorkflows = false, replaceDocument = false, history = false, records: readonly Permission[] = [], ping = false,navigation=false,direct=false) {
   const unavailable: Record<string, Code> = {}
   const available = tools.filter(name => {
     if (name === 'inkchapter_get_capabilities') return true
     const semantic = name === 'inkchapter_get_diagnostics' || name === 'inkchapter_get_outline' || name === 'inkchapter_read_section'
     if (!paired) unavailable[name] = 'AUTH_REQUIRED'
+    else if (direct && interactiveOnly[name]) unavailable[name]='INTERACTION_REQUIRED'
     else if (name in collaboration) {
       if (!dispatch) unavailable[name] = 'PERMISSION_DENIED'
     } else if (inboxOnly) unavailable[name] = 'PERMISSION_DENIED'
@@ -149,7 +161,10 @@ export function capabilities(paired: boolean, inspect = false, check = false, pr
     return !unavailable[name]
   })
   const aliases = Object.fromEntries(available.map(tool => [routes[tool],tool]))
-  return { protocol, paired, available, unavailable, aliases, ...(access && { access }) }
+  const alternatives=direct ? Object.fromEntries(Object.entries(interactiveOnly).map(([name,candidates])=>
+    [name,candidates.filter(t=>available.includes(t))])) : undefined
+  return { protocol, paired, available, unavailable, aliases, ...(direct && {alternatives}),
+    ...(access && {access:direct?{...access,actions:[],gallery:[],share:false}:access}) }
 }
 
 /** Tokens refer to a retained, exact lease, never a client-supplied hash. */
@@ -334,7 +349,7 @@ export class DocumentGrant {
       return fail(error instanceof CapabilityError ? error.code : 'INTERNAL_ERROR')
     }
   }
-  call(tool: Tool, args: Args) {
+  call(tool: Tool, args: Args, direct=false) {
     const live = this.current()
     if (tool === 'inkchapter_get_capabilities') return capabilities(true, this.inspect, this.port.checking(), this.propose, !!this.port.planner?.(),
       this.permissions.some(usesResources) && this.port.services ? permitted(this.permissions, this.port.services) : undefined,
@@ -342,7 +357,7 @@ export class DocumentGrant {
       this.continuous && this.permissions.includes('moduleManage') && !!this.port.modules && !!this.port.writer?.clean,
       !!this.port.configuration && this.permissions.includes('configRead'), this.continuous && !!this.port.configuration && this.permissions.includes('configWrite'),
       !!this.port.configuration && this.permissions.includes('workflowRun'), this.continuous && !!this.port.configuration && this.permissions.includes('workflowManage'),
-      this.propose && this.permissions.includes('replaceDocument'), !!this.history, this.permissions, this.ping, (this.permissions.includes('closeTabs') || this.permissions.includes('fileReveal')) && !!this.port.services?.navigationFiles?.())
+      this.propose && this.permissions.includes('replaceDocument'), !!this.history, this.permissions, this.ping, (this.permissions.includes('closeTabs') || this.permissions.includes('fileReveal')) && !!this.port.services?.navigationFiles?.(),direct)
     if (this.inboxOnly) return fail('PERMISSION_DENIED')
     const changed = this.lease.revision !== live.revision || this.lease.markdown !== live.markdown
     if (tool === 'inkchapter_get_active_document') {

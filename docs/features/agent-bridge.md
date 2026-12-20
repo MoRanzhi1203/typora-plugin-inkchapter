@@ -36,7 +36,7 @@ pnpm run build:agent
 
 额外目录用 directories 按用途指定，例如 sourceRoot 和 downloadRoot。仓库由 repositories 数组绑定：每项提供 dataRoot（墨章数据目录）、slot（从 0 开始的已启用仓库配置）和 cli（是否使用本机 GitHub CLI）。仓库需已指定分支。分享、新建、更新、上传还要单独设置 share、create、update、upload 的 private 或 public 可见性并具备对应操作权限。确认时核对仓库、分支与目录。配置文件不接受令牌。隔离无人值守策略拒绝额外目录与远端仓库。
 
-自动协作时调用 inkchapter_get_edit_state，传 method=acquire、docId 和 version。获得 ownerEpoch 后立即执行短事务，结束时以 method=release 和 ownerEpoch 归还；最长 30 秒。活动输入或未知状态下暂停。导出传 ownerEpoch、conflict=reject、格式、版本、文档及新 clientId，随后查询任务回执。连接丢失后先核对产物与当前版本，不能直接重放。旧式需要界面选择的操作会返回 INTERACTION_REQUIRED，应改用对应的参数化工具。
+自动协作时调用 inkchapter_get_edit_state，传 method=acquire、docId 和 version。获得 ownerEpoch 后立即执行短事务，结束时以 method=release 和 ownerEpoch 归还；最长 30 秒。活动输入或未知状态下暂停。导出传 ownerEpoch、conflict=reject、格式、版本、文档及新 clientId。原生格式和编号副本均自动使用当前文稿目录，独占新建，随后用任务回执核对产物。manual 策略须先手动交接取得 ownerEpoch。连接丢失后先核对产物与当前版本，不能直接重放。直连时，inkchapter_get_capabilities 的 available 和 aliases 排除旧式审批工具。对这些工具的请求返回 INTERACTION_REQUIRED；可从 alternatives 查看当前权限和模块下可用的参数化工具，空列表表示当前没有可用替代。连接令牌到期时间与持久授权分开显示。
 
 用 `node inkchapter-setup.cjs status` 列出本机指纹。主动收回后用 `resume <指纹>` 恢复自动策略，或 `revoke <指纹>` 撤销信任，均在独立本机窗口核对。撤销后可以移除对应客户端配置；还原备份前先核对后续其他修改。以下是可选的旧版临时连接方法。
 

@@ -701,15 +701,20 @@ class AgentPage extends SettingTab {
       if (peer.fingerprint) text(row,'p','已验证本机实例指纹：' + peer.fingerprint)
       text(row,'strong',peer.client.name + ' · ' + peer.client.version + '（配置与自报） · ' + peer.session.slice(0,8))
       if (!peer.connected) { text(row,'p',peer.pending ? phases.WAITING_AUTH : '已握手，尚未授权'); continue }
-      if (peer.direct && peer.automation && peer.automation!=='manual') button(row,'暂停自动编辑',()=>sessions.pause(peer.session))
+      const automated=peer.direct && peer.automation && peer.automation!=='manual'
+      if (automated) {
+        if (peer.canAcquire) button(row,'暂停自动编辑',()=>sessions.pause(peer.session))
+        else text(row,'small','自动编辑已暂停，需在本机信任管理中恢复。')
+      }
       if (peer.preset) text(row,'small','权限预设：'+presetNames[peer.preset])
-      const access = peer.canSave ? '本稿正文与原位保存，须主动交接' : peer.continuous ? '本稿正文连续操作，须主动交接' : peer.inboxOnly ? '仅接收任务' : peer.propose ? '正文及检查、逐次提案' : peer.inspect ? '正文及检查' : '正文'
+      const mode=automated ? (peer.canAcquire?'安全时自动取得短期编辑权':'自动编辑已暂停') : '须主动交接'
+      const access = peer.canSave ? '本稿正文与原位保存，'+mode : peer.continuous ? '本稿正文连续操作，'+mode : peer.inboxOnly ? '仅接收任务' : peer.propose ? '正文及检查、逐次提案' : peer.inspect ? '正文及检查' : '正文'
       text(row,'p','已连接 · ' + peer.document + ' · ' + [access,...(peer.permissions ?? []).filter(p => !peer.inboxOnly || p !== 'dispatch').map(p => permissions[p])].join('、'))
       if (peer.preset==='read' && peer.fingerprint && peer.client.id && !peer.inboxOnly && !peer.taskId && !peer.permissions?.length)
         this.collaboration(row,peer.client.id,peer)
       if (peer.saveUnknown) text(row,'p','保存结果未确认。核对磁盘与编辑器后断开并重新配对。')
       const held = sessions.editing.holder === peer.session
-      text(row,'small','授权至 ' + new Date(peer.expires).toLocaleTimeString() + ' · ' +
+      text(row,'small',(peer.direct?'本次连接令牌有效至 ':'授权至 ') + new Date(peer.expires).toLocaleTimeString() + ' · ' +
         (held ? '当前交接对象' : peer.held ? '文档占用待释放' : '未持有编辑权'))
       const progress = text(row,'div')
       let stamp = ''
