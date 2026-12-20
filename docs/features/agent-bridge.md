@@ -18,7 +18,7 @@ pnpm run build:agent
 
 ## 从外部客户端直连
 
-在本机连接程序目录执行 `node inkchapter-setup.cjs setup <本机设置文件绝对路径>`。先在本机准备 UTF-8 JSON 文件，替换示例路径。首次设置会在独立窗口显示客户端指纹、文档范围、配置文件、权限与自动策略。核对后再选择允许。配置器会备份已有文件，拒绝覆盖已有墨章项。不要把实例配置分享给其他人。
+在本机连接程序目录执行 `node inkchapter-setup.cjs setup <本机设置文件绝对路径>`。先在本机准备 UTF-8 JSON 文件，替换示例路径。首次设置会在独立窗口显示客户端指纹、文档范围、配置文件、权限与自动策略。核对后再选择允许。可先用 `node inkchapter-setup.cjs check <本机设置文件绝对路径>` 核对配置目标与隔离路径，不创建密钥、写配置或授予信任。配置器先备份已有文件。仅当旧临时连接段与本安装程序生成的内容完全一致时，才会列出迁移并在首次授权后替换；不继承旧授权，已有直连项、重复项或修改过的连接段会被拒绝。不要把实例配置分享给其他人。
 
 ~~~json
 {
@@ -32,7 +32,7 @@ pnpm run build:agent
 }
 ~~~
 
-配置路径使用本机规范路径。Codex、TRAE CLI、DSH 的 client 分别是 codex、trae、dsh，配置文件名依次为 config.toml、traecli.toml、cordis.patch.yml。TRAE CLI 也可使用命名配置（如 inkchapter.traecli.toml，启动时选择同名 profile）；仅加载项目设置的客户端可选 mcp.json。每个客户端单独设置，加载客户端配置后先调用 inkchapter_get_capabilities 和 inkchapter_get_active_document。只读选 read 与 manual，操作、管理、开发者分别选 operate、manage、develop；除正文基本权限外只授予列明的权限。folder 限于当前目录的 Markdown 文件。unattended-test 只接受开发工具 new_profile 创建的隔离 QA 库，另传 typora 指向明确核准的 Typora.exe。入口固定为 Review.md，专用 profile-test-加库编号的用户目录须已装独立框架，禁用全局插件，并存在同一安装账户的有效组合包回执。启动前重新核对程序、库、用户目录和包身份；有其他 Typora 进程时不会另起实例。开发安装由独立安装器核验。服务主动关闭后须本人重新开启。未安装连接程序或未加载联通组件时不会自动安装。
+配置路径使用本机规范路径。Codex、TRAE CLI、DSH 的 client 分别是 codex、trae、dsh，配置文件名依次为 config.toml、traecli.toml、cordis.patch.yml。TRAE CLI 也可使用命名配置（如 inkchapter.traecli.toml，启动时选择同名 profile）；仅加载项目设置的客户端可选 mcp.json。每个客户端单独设置，加载客户端配置后先调用 inkchapter_get_capabilities 和 inkchapter_get_active_document。只读选 read 与 manual，操作、管理、开发者分别选 operate、manage、develop；除正文基本权限外只授予列明的权限。folder 限于当前目录的 Markdown 文件。unattended-test 只接受开发工具 new_profile 创建的隔离 QA 库，另传 typora 指向明确核准的 Typora.exe。入口固定为 Review.md，专用 profile-test-加库编号的用户目录须已装独立框架，禁用全局插件，并存在同一安装账户的有效组合包回执。启动前重新核对程序、库、用户目录和包身份；有其他 Typora 进程时不会另起实例。开发安装由独立安装器核验。多窗口时用 inkchapter_list_windows 唤醒并列出符合范围的待机窗口，再用 inkchapter_select_window 选择。未指定窗口时遇到多个目标会要求选择。服务主动关闭后须本人重新开启。未安装连接程序或未加载联通组件时不会自动安装。
 
 额外目录用 directories 按用途指定，例如 sourceRoot 和 downloadRoot。仓库由 repositories 数组绑定：每项提供 dataRoot（墨章数据目录）、slot（从 0 开始的已启用仓库配置）和 cli（是否使用本机 GitHub CLI）。仓库需已指定分支。分享、新建、更新、上传还要单独设置 share、create、update、upload 的 private 或 public 可见性并具备对应操作权限。确认时核对仓库、分支与目录。配置文件不接受令牌。隔离无人值守策略拒绝额外目录与远端仓库。
 
@@ -307,6 +307,10 @@ OPEN_VERIFIED 表示同一窗口的新文稿已与磁盘核对。原连接在发
 导航模块提供两项独立的只读授权。选“读取当前稿件的完整路径”会向客户端披露目录和可能的账户名。通过 list_actions 发现后用 invoke_action 调用 file.copy-path，kind 为 absolute 或 relative。相对路径以当前文件树根为准，统一使用 /；文件树外的稿件不会回退为完整路径。结果返回文本，不改变剪贴板。
 
 file.transfer-status 只需窗口拖放状态权限。它返回原生拖出通道、墨章拖入适配器状态及当前窗口的累计数量，不包含目标文件夹。组合包未装拖入适配器时 adapter 为 false，计数零不代表已经检测到一次成功拖放。拖出后由系统决定复制还是移动。
+
+## 隔离验收库重启
+
+仅当 unattended-test 设置另选 closeTabs，且由已核验入口启动、当前窗口只含已保存的 Review.md 时，可用下节关闭计划的 target=isolated-exit，unsaved=reject。调用前取得短租约，按返回的 planId 执行。输入活动、标签变化、权限被撤销或存在其他已授权连接时拒绝。EXIT_REQUESTED 仅表示已请求正常退出；须在外部核对原进程已退出，之后才可更新或回退。下一次访问由已授权入口按需启动，重新确认实际包、文档版本和新的编辑权。没有退出证据时停止，不能重试关闭或强行结束进程。
 
 ## 关闭本窗口的全部已保存标签
 

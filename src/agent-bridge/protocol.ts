@@ -365,7 +365,7 @@ export const definitions = {
   inkchapter_redo_document: schema({ ...ref, ownerEpoch: id, commandId: id }),
   inkchapter_save_document: schema({ ...ref, clientId: id, ownerEpoch: id }),
   inkchapter_get_save_status: schema({ clientId: id }),
-  inkchapter_plan_close_tabs: schema({ ...ref,generation:offset,target:{type:'string',enum:['window']},unsaved:{type:'string',enum:['reject']} }),
+  inkchapter_plan_close_tabs: schema({ ...ref,generation:offset,target:{type:'string',enum:['window','isolated-exit']},unsaved:{type:'string',enum:['reject']} }),
   inkchapter_close_tabs: schema({ ...ref,generation:offset,ownerEpoch:id,planId:id }),
   inkchapter_reveal_file: schema({ ...ref,generation:offset,ownerEpoch:id,target:{ type:'string',enum:['tree','explorer'] } }),
   inkchapter_plan_open_document: schema({ ...ref,name:{ type:'string',maxLength:160 },target:{ type:'string',enum:['document-directory'] },

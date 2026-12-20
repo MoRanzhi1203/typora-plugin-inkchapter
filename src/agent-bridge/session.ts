@@ -62,7 +62,7 @@ interface Peer {
   leaseUntil?:number
   proofRequest?:InstanceHello
   fingerprint?:string
-  tabs?:ReturnType<typeof planDocumentTabs>
+  tabs?:ReturnType<typeof planDocumentTabs> & {exit:boolean}
   open?: OpenDocument
   files?: DocumentFiles
   outbox?: Outbox
@@ -1167,7 +1167,12 @@ export class Sessions {
     const plan = p.tabs
     p.tabs = undefined
     if (tool==='inkchapter_plan_close_tabs') {
-      p.tabs = planDocumentTabs(this.source,lease,args.version!,target.generation,this.now())
+      const preview=planDocumentTabs(this.source,lease,args.version!,target.generation,this.now())
+      const exit=args.target==='isolated-exit'
+      if (p.direct && preview.data.count!==1) throw new Refusal('TARGET_UNSAFE')
+      if (exit && (!this.automatic(p) || p.taskGrant?.automation!=='unattended-test' ||
+          p.taskGrant.launch?.document!==documentFolder(lease).original || !this.source.exitIsolated)) throw new Refusal('PERMISSION_DENIED')
+      p.tabs={...preview,exit}
       this.record(p,tool,'OK',start)
       return this.io.send(id,{ok:true,requestId,data:p.tabs.data})
     }
@@ -1190,6 +1195,21 @@ export class Sessions {
       this.record(p,tool,reason ?? (data?.status==='TABS_CLOSED_VERIFIED' ? 'OK' : 'OUTCOME_UNKNOWN'),start)
       try { this.io.send(id,reason ? failure(requestId,reason) : {ok:true,requestId,data:{...data,reconnect:true}}) }
       finally { this.drop(id) }
+    }
+    if (plan.exit) {
+      // Request an ordinary close, never dismiss a prompt or claim the process has exited.
+      const input=this.source.inputRevision?.()
+      void Promise.resolve().then(()=>this.source.inputClear?.()).then(clear=>{
+        const launch=p.taskGrant?.launch
+        if (!clear || input===undefined || input<0 || this.source.inputRevision?.()!==input) throw new Refusal('IME_ACTIVE')
+        if (!launch || !this.automatic(p) || p.taskGrant?.automation!=='unattended-test' || !this.source.exitIsolated ||
+            process.env.INKCHAPTER_QA_VAULT!==documentFolder(lease).folder || launch.document!==documentFolder(lease).original)
+          throw new Refusal('PERMISSION_DENIED')
+        plan.check();gate()
+        this.source.exitIsolated(launch.exe,launch.data)
+        finish({status:'EXIT_REQUESTED',closed:0})
+      }).catch(error=>finish(undefined,error instanceof Refusal?error.code:'OUTCOME_UNKNOWN'))
+      return
     }
     void plan.close(async file=>{
       let clear = false

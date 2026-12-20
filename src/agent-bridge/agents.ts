@@ -28,3 +28,29 @@ export function configuration(id: AgentId, entry: string, route: string, instanc
   ].join('\n')
   return ['[mcp_servers.inkchapter]', 'command = "node"', 'args = ' + JSON.stringify(args), 'enabled = true', 'tool_timeout_sec = 65'].join('\n')
 }
+
+/** Only replace an exact legacy stanza emitted by this installation. No trust is imported. */
+export function migrateInvitation(client:AgentId,entry:string,prior:string,instance:string,toml=false) {
+  const fail=():never=>{throw Error('CONFIG_CONFLICT')}
+  const newline=prior.includes('\r\n')?'\r\n':'\n'
+  const json=client==='trae' && !toml
+  const key=client==='dsh'?/^    - id: mcp-inkchapter\r?$/gm:json?/^    "inkchapter": \{\r?$/gm:/^\[mcp_servers\.inkchapter\]\r?$/gm
+  const matches=[...prior.matchAll(key)]
+  if (matches.length!==1 || /(?:'''|""")/.test(prior)) return fail()
+  const start=matches[0].index!-(client==='dsh'?'- insert:'.length+newline.length:0)
+  const section=prior.slice(start),args=section.match(/(?:args = |args: |"args": )(\[[^\]]*\])/s)
+  if (!args || start<0) return fail()
+  const a=JSON.parse(args[1])
+  if (!Array.isArray(a) || a[0]!==entry || typeof a[1]!=='string' || !/^[a-f0-9]{32}$/.test(a[1])) return fail()
+  const old=a.at(-1)?.startsWith('--instance=')?a.at(-1).slice(11):undefined
+  const stanza=(route:string,id?:string)=>{
+    const text=configuration(client,entry,route,id,toml)
+    return (json?text.split('\n').slice(2,-2).join('\n'):text).replaceAll('\n',newline)
+  }
+  const original=stanza(a[1],old),rest=section.slice(original.length)
+  if (!section.startsWith(original) || /inkchapter/i.test(prior.slice(0,start)+rest)) return fail()
+  if (json) {
+    if (!JSON.parse(prior)?.mcpServers?.inkchapter || !/^\s*[,}]/.test(rest)) return fail()
+  } else if (client==='dsh' ? !/^(?:\s*$|\r?\n(?:\r?\n)*- )/.test(rest) : !/^(?:\s*$|\r?\n(?:\r?\n)*\[)/.test(rest)) return fail()
+  return prior.slice(0,start)+stanza('--discover',instance)+rest
+}

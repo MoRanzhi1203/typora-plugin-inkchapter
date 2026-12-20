@@ -8,7 +8,7 @@ import type { SourcePort } from './document'
 /** A wake event only asks the renderer to revalidate a stored scope. It never grants access. */
 export class DirectService {
   private watcher?:fs.FSWatcher
-  private checking=false
+  private checking=new Set<string>()
   private generation=0
   private readonly store:ClientTrust
   private readonly disabled:string
@@ -38,9 +38,9 @@ export class DirectService {
   }
   dispose() {this.generation++;this.watcher?.close();this.watcher=undefined}
   async check(fingerprint:string) {
-    if (this.checking || !this.enabled) return
+    if (this.checking.has(fingerprint) || this.checking.size>=8 || !this.enabled) return
     const generation=this.generation
-    this.checking=true
+    this.checking.add(fingerprint)
     try {
       if (!/^[a-f0-9]{64}$/.test(fingerprint) || readVerified(path.join(this.base,fingerprint+'.wake'),64,this.base).toString('utf8')!==fingerprint) return
       const saved=await this.store.read(fingerprint)
@@ -54,6 +54,6 @@ export class DirectService {
       task.attach(this.store,saved.receipt)
       if (task.automation && task.valid(Date.now()) && this.enabled && generation===this.generation) this.start()
     } catch { /* No host, stale document, revoked grant or unsupported environment. */ }
-    finally {this.checking=false}
+    finally {this.checking.delete(fingerprint)}
   }
 }

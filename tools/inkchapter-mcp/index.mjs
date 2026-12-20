@@ -121,8 +121,8 @@ const descriptions = [
   'Redo using the latest history.redo from get_edit_state as commandId. Requires documentHistory, current version and ownerEpoch. Never retry uncertain outcomes. Does not save.',
   'Save this exact document version through Typora under a current ownerEpoch and separate save grant. Fresh 32-hex clientId per intent. Poll get_save_status. Never replay uncertain saves.',
   'Read the save receipt for one clientId on this connection. Only DISK_VERIFIED confirms the file.',
-  'Plan closing all saved Markdown tabs in this window. Requires closeTabs, target=window and unsaved=reject. Returns only a count and one-use plan. No saving or discarding.',
-  'Close the planned saved tabs within 30 seconds, active editor last. Requires handoff. Only TABS_CLOSED_VERIFIED confirms all; on PARTIAL or OUTCOME_UNKNOWN do not replay. Reconnect after dispatch.',
+  'Plan closing all saved Markdown tabs in this window. Requires closeTabs, target=window and unsaved=reject. Only for a preapproved unattended QA restart use target=isolated-exit with its single saved Review.md. Returns only a count and one-use plan. No saving or discarding.',
+  'Close the planned saved tabs within 30 seconds, active editor last. Requires handoff. Only TABS_CLOSED_VERIFIED confirms all; on PARTIAL or OUTCOME_UNKNOWN do not replay. For EXIT_REQUESTED verify normal host exit independently before deployment. Reconnect after dispatch.',
   'Reveal only the granted current document in the native tree or Windows explorer. Requires fileReveal, generation and active handoff. May transfer focus. Only SELECTION_VERIFIED confirms selection; do not replay uncertain outcomes.',
   'Plan opening an existing Markdown leaf in this window. Requires documentOpen and target=document-directory. Use unsaved=reject for a clean original. For an exact FILE_VERIFIED save-as from this handoff use unsaved=verified-copy and its copyPlanId (the save-as planId), same name and version, within 60 seconds. Switching ends access.',
   'Open the exact planned Markdown file under active handoff. Only OPEN_VERIFIED confirms the switch. This connection closes after dispatch; pair again on the new document. Never replay or assume ownership.',
@@ -324,7 +324,7 @@ async function call(slot,tool,args,signal) {
 function content(result) {
   return { isError: !result.ok, content: [{ type: 'text', text: JSON.stringify(result) }] }
 }
-async function discoverRoutes(signal) {
+async function discoverRoutes(signal,scanStandby) {
   const base=dirname(__dirname)
   const disabled=async()=>{
     try {await access(join(base,'service.disabled'));return true}
@@ -336,7 +336,7 @@ async function discoverRoutes(signal) {
   }
   if (await disabled()) throw 'SERVICE_DISABLED'
   let found=await routes()
-  if (found.length) return found
+  if (found.length && !scanStandby) return found
   const hello={host:random(),challenge:random(),instance,label:'local-wake',version:connectorVersion}
   const {stdout}=await promisify(execFile)(join(__dirname,'InkChapterBroker.exe'),['prove',instance,instanceDigest(hello)],
     {windowsHide:true,timeout:4500,maxBuffer:512,encoding:'utf8',signal})
@@ -347,7 +347,19 @@ async function discoverRoutes(signal) {
     if (readVerified(file,64,base).toString('utf8')!==fingerprint) throw Error()
     const now=new Date()
     await utimes(file,now,now)
-  } catch {throw 'AUTH_REQUIRED'}
+  } catch {
+    if (found.length) return found // The live host still has to authenticate this instance.
+    throw 'AUTH_REQUIRED'
+  }
+  if (found.length) {
+    // Another window can already be online. Give eligible standby windows a chance to join.
+    for (let i=0;i<8;i++) {
+      if (signal.aborted) throw 'CANCELLED'
+      await new Promise(done=>setTimeout(done,200))
+      if (await disabled()) throw 'SERVICE_DISABLED'
+    }
+    return routes()
+  }
   const client=server.getClientVersion()
   const product=identify(client?.name||'',client?.version||'',profile).id
   const started=await launchApproved(base,fingerprint,product,signal)
@@ -370,7 +382,7 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) =
   try {
     if (discover) {
       // Routes are hints. LocalPipe verifies the server image and the host verifies the signed instance.
-      windows.refresh(await discoverRoutes(signal),slot=>disconnect(slot.link))
+      windows.refresh(await discoverRoutes(signal,!windows.slots.length || params.name==='inkchapter_list_windows'),slot=>disconnect(slot.link))
     }
     if (routing) {
       const data = params.name === 'inkchapter_list_windows' ? await windows.list(signal) : await windows.select(args.windowId,signal)

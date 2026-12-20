@@ -4,7 +4,7 @@ import { opaque } from './document'
 import { verifyInstance } from './instance-proof'
 import { Sessions } from './session'
 import { protocol } from './protocol'
-import { configuration } from './agents'
+import { configuration,migrateInvitation } from './agents'
 import { windowConfig } from './window-routing'
 
 const hello=()=>({host:opaque(),instance:opaque(),challenge:opaque(),label:'client',profile:'codex',version:'1.0'})
@@ -62,6 +62,17 @@ describe('instance authentication',()=>{
       if (event==='replay') expect(send(msg).error).toBeTruthy()
     }
     expect(read).not.toHaveBeenCalled()
+  })
+  it.each(['codex','trae','dsh'] as const)('migrates only the original %s stanza, without reusing its instance',client=>{
+    const {instance,host}=hello(),fresh=opaque(),entry='C:/App/inkchapter-mcp.cjs'
+    for (const toml of client==='trae'?[true,false]:[false]) {
+      const prefix=client==='trae' && !toml?'':client==='dsh'?'- id: earlier\n':'[other]\nkey = 1\n'
+      const text=(route:string,id:string)=>(prefix+configuration(client,entry,route,id,toml)+'\n').replaceAll('\n','\r\n')
+      const old=text(host,instance),next=text('--discover',fresh)
+      const migrate=(prior:string)=>migrateInvitation(client,entry,prior,fresh,toml)
+      expect(migrate(old)).toBe(next)
+      for (const invalid of [next,old+old,old.replace('node','another'),old.replace('/App/','/Other/')]) expect(()=>migrate(invalid)).toThrow()
+    }
   })
   it('takes one local instance option before window arguments, never from MCP fields',()=>{
     const {instance,host}=hello(),extra=opaque(),flag='--instance='+instance

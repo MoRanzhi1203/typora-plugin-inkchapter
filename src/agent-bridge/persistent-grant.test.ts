@@ -2,6 +2,8 @@ import { describe,it,expect,vi } from 'vitest'
 import * as fs from 'fs'
 import * as path from 'path'
 import {tmpdir} from 'os'
+import { navigationFiles } from '../modules/navigation-files'
+import { assetServices } from './assets'
 import { DirectService } from './direct-service'
 import { ClientTrust } from './client-trust'
 import { signedSession,signer } from './instance-fixture'
@@ -19,6 +21,45 @@ async function fixture(run:(base:string,file:string)=>Promise<void>) {
   }
 }
 describe('direct client policy',()=>{
+  it.each(['clean','ordinary','new-tab','typing','revoked','dirty','moved'])('limits isolated exit: %s',async event=>fixture(async(base,file)=>{
+    const key=signer(),store=new ClientTrust(base,fake),a=signedSession(file,store,key),exit=vi.fn()
+    const label='codex-mcp-client',hello={host:opaque(),instance:opaque(),challenge:opaque(),label,version:'0.1'}
+    const fingerprint=verifyInstance(hello,key(hello))!,ordinary=event==='ordinary'
+    const launch={document:file,exe:'Typora.exe',data:base,binding:opaque()}
+    const task=new TaskGrant({client:{id:'codex',label,version:'0.1'},fingerprint},a.live,'folder',
+      {preset:'operate',choice:'save',permissions:['closeTabs'],directories:{},selected:[]},untilRevoked,
+      ordinary?'auto-when-safe':'unattended-test',ordinary?undefined:launch)
+    const receipt=await store.save(fingerprint,task.serialize(100),()=>true)
+    let changed=false,revision=0
+    const api={...navigationFiles({}),tabs:()=>({files:[file],verify(){if(changed) throw Error()},close:async()=>{throw Error()}})}
+    const services=assetServices({installed:()=>false,convert:()=>undefined,library:()=>undefined,navigationFiles:()=>api,protectedDocument:()=>false})
+    a.source.services=services;a.source.exitIsolated=exit;a.source.inputRevision=()=>revision
+    vi.stubEnv('INKCHAPTER_QA_VAULT',base)
+    try {
+      const p=a.pair({direct:true,label})
+      await vi.waitFor(()=>expect(p.reply()).toBeDefined())
+      expect(p.reply().error).toBeUndefined()
+      const token=p.reply().token,doc=p.call('get_active_document',token).data,ref={docId:doc.id,version:doc.version,generation:0}
+      const preview=p.call('plan_close_tabs',token,{...ref,target:'isolated-exit',unsaved:'reject'})
+      if (ordinary) {expect(preview.error.code).toBe('PERMISSION_DENIED');return}
+      expect(preview.data.count).toBe(1)
+      p.call('get_edit_state',token,{method:'acquire',docId:doc.id,version:doc.version})
+      await vi.waitFor(()=>expect(p.reply()?.data.ownerEpoch).toBeTruthy())
+      a.source.inputClear=async()=>{
+        if(event==='new-tab') changed=true
+        if(event==='typing') revision++
+        if(event==='revoked') store.revoke(receipt)
+        if(event==='dirty') a.source.writer!.clean=()=>false
+        if(event==='moved') vi.stubEnv('INKCHAPTER_QA_VAULT','other')
+        return true
+      }
+      p.call('close_tabs',token,{...ref,ownerEpoch:p.reply().data.ownerEpoch,planId:preview.data.planId})
+      await vi.waitFor(()=>expect(p.reply()).toBeDefined())
+      expect(exit).toHaveBeenCalledTimes(event==='clean'?1:0)
+      if(event==='clean') expect(p.reply().data.status).toBe('EXIT_REQUESTED')
+      else expect(p.reply().ok).not.toBe(true)
+    } finally {vi.unstubAllEnvs()}
+  }))
   it.runIf(process.platform==='win32')('wakes only a matching enabled desktop scope and refuses revoked records',async()=>fixture(async(base,file)=>{
     const store=new ClientTrust(base),fp=opaque()+opaque(),now=Date.now(),a=signedSession(file,store)
     const task=new TaskGrant({client:{id:'codex',label:'codex',version:'1'},fingerprint:fp},a.live,'document',

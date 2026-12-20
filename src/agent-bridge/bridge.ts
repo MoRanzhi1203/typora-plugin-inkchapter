@@ -170,7 +170,10 @@ export class Bridge {
           try { this.releaseHistory = this.port.observeHistory?.() } catch { return fail() }
           let trust:ClientTrust|undefined
           try { trust=new ClientTrust(path.dirname(path.dirname(install.exe))) } catch { /* optional local persistence unavailable */ }
-          this.sessions = new Sessions({ ...this.port, inputClear: () => new Promise(resolve => this.input(state => resolve(state === 'CLEAR'))) }, {
+          this.sessions = new Sessions({ ...this.port, exitIsolated:(exe,data)=>{
+            if (path.relative(process.execPath,exe) || process.env.INKCHAPTER_QA_DATA!==data) throw Error('ISOLATION_REQUIRED')
+            window.close()
+          }, inputClear: () => new Promise(resolve => this.input(state => resolve(state === 'CLEAR'))) }, {
             trust,ping: reply => this.ping(reply),
             update: () => this.update(), close: id => {
               this.forget(id)

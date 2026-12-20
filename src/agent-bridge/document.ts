@@ -26,6 +26,7 @@ export interface SourcePort {
   services?: TaskServices
   inputClear?(): Promise<boolean>
   inputRevision?(): number
+  exitIsolated?(exe:string,data:string):void
   lockEditor?(lease: SourceLease, reclaim: () => void, unlockOnly?:boolean,automatic?:boolean): import('./edit-ownership').EditorBarrier
   read(): SourceLease
   planner?(): typeof import('../document-utilities/agent-fix-plan').planAgentFixes | undefined

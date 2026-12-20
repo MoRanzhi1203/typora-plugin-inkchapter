@@ -5,10 +5,11 @@ import path from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { resolveImageSettings } from '../../src/image-management/image-settings.ts'
-import { configuration } from '../../src/agent-bridge/agents.ts'
+import { configuration,migrateInvitation } from '../../src/agent-bridge/agents.ts'
 import { ClientTrust } from '../../src/agent-bridge/client-trust.ts'
 import { identity,readVerified } from '../../src/agent-bridge/local-target.ts'
 import { instanceDigest,verifyInstance } from '../../src/agent-bridge/instance-proof.ts'
+import { resolvePreset } from '../../src/agent-bridge/access-presets.ts'
 import { TaskGrant,untilRevoked } from '../../src/agent-bridge/task-grant.ts'
 import { permissions,connectorVersion } from '../../src/agent-bridge/protocol.ts'
 import { bindDirectories,directoryRoles } from '../../src/agent-bridge/image-directories.ts'
@@ -28,12 +29,21 @@ function planConfig(client,file,instance) {
   const toml=client==='trae' && /^(?:[a-z0-9-]+\.)?traecli\.toml$/i.test(path.basename(file))
   ensure(toml || path.basename(file)===name)
   const dir=path.dirname(file),parent=identity(dir,true)
-  const previous=fs.existsSync(file)?readVerified(file,1024*1024,dir):null
+  const existing=()=>{
+    if (!fs.existsSync(file)) return null
+    const before=identity(file,false,dir)
+    if (fs.lstatSync(file).size) return readVerified(file,1024*1024,dir)
+    ensure(before===identity(file,false,dir))
+    return Buffer.alloc(0)
+  }
+  const previous=existing()
   const prior=previous?.toString('utf8') ?? ''
-  ensure(!prior.includes('\uFFFD') && !/inkchapter/i.test(prior))
+  ensure(!prior.includes('\uFFFD'))
   const addition=configuration(client,entry,'--discover',instance,toml)
   let next=prior+(prior?'\n':'')+addition+'\n'
-  if (client==='trae' && !toml) {
+  const migration=/inkchapter/i.test(prior)
+  if (migration) next=migrateInvitation(client,entry,prior,instance,toml)
+  else if (client==='trae' && !toml) {
     const data=JSON.parse(prior||'{}')
     ensure(data && typeof data==='object' && !Array.isArray(data))
     data.mcpServers ??= {}
@@ -42,8 +52,8 @@ function planConfig(client,file,instance) {
     next=JSON.stringify(data,null,2)+'\n'
   }
   if (client==='dsh' && prior) ensure(/^\s*- /m.test(prior) && !/^\.\.\./m.test(prior))
-  const current=()=>identity(dir,true)===parent && (previous?readVerified(file,1024*1024,dir).equals(previous):!fs.existsSync(file))
-  return {current,publish() {
+  const current=()=>identity(dir,true)===parent && (previous?existing()?.equals(previous):!fs.existsSync(file))
+  return {current,migration,publish() {
     ensure(current())
     const backup=file+'.before-inkchapter-'+random()
     if (previous) fs.writeFileSync(backup,previous,{flag:'wx',mode:0o600})
@@ -89,7 +99,7 @@ async function main([command,arg,...extra]) {
     ensure(store.revoke(row))
     return {revoked:true}
   }
-  ensure(command==='setup')
+  ensure(command==='setup' || command==='check')
   const request=JSON.parse(readVerified(arg,16384).toString('utf8'))
   const {client,boundary,preset,automation,permissions:keys=[],directories={}}=request
   const config=request.config.replaceAll('/',path.sep),document=request.document.replaceAll('/',path.sep)
@@ -98,6 +108,7 @@ async function main([command,arg,...extra]) {
   ensure(['manual','auto-when-safe','unattended-test'].includes(automation))
   ensure(Array.isArray(keys) && keys.every(key=>typeof key==='string' && Object.hasOwn(permissions,key)) && new Set(keys).size===keys.length)
   ensure(directories && typeof directories==='object' && !Array.isArray(directories) && Object.keys(directories).every(k=>Object.hasOwn(directoryRoles,k)))
+  ensure(resolvePreset(preset==='read'?'inspect':'save',keys,preset) && (preset!=='read' || automation==='manual'))
   bindDirectories(directories)
   const approved=repositories(request.repositories??[])
   const selected=approved.map(row=>row.choice)
@@ -105,9 +116,15 @@ async function main([command,arg,...extra]) {
   ensure(request.typora===undefined || automation==='unattended-test')
   if (automation==='unattended-test') {
     ensure(!selected.length && !Object.keys(directories).length &&
-      keys.every(k=>['documentOpen','documentSaveAs','documentCreate','documentHistory','export','moduleInspect','moduleManage','workflowRun','workflowExport','workflowManage','configRead','configWrite'].includes(k)))
+      keys.every(k=>['resources','closeTabs','documentOpen','documentSaveAs','documentCreate','documentHistory','export','moduleInspect','moduleManage','workflowRun','workflowExport','workflowManage','configRead','configWrite'].includes(k)))
   }
   const instance=random(),plan=planConfig(client,config,instance)
+  if (command==='check') {
+    ensure(plan.current() && ['document','folder'].includes(boundary))
+    identity(document)
+    ensure(preset!=='read' || automation==='manual')
+    return {client,preset,automation,boundary,migration:plan.migration,isolated:!!launch(),configured:false}
+  }
   const hello={host:random(),instance,challenge:random(),label:'local-setup',version:connectorVersion}
   const fingerprint=verifyInstance(hello,execFileSync(exe,['prove',instance,instanceDigest(hello)],{...options,timeout:5000}))
   ensure(fingerprint)
@@ -116,9 +133,9 @@ async function main([command,arg,...extra]) {
   const prepare=()=>new TaskGrant(peer,{key:document,markdown:''},boundary,access,untilRevoked,automation,launch())
   const task=prepare(),issued=Date.now(),payload=task.serialize(issued)
   review(['授权至主动撤销。允许本机签名实例连接、在范围内恢复服务。',client+' · '+fingerprint,
-    '客户端配置：'+config,'权限：'+preset+' · '+automation+(preset==='read'?' · 读取与检查':' · 读取、修改与保存'),
+    (plan.migration?'备份并迁移旧临时配置（不继承授权）：':'客户端配置：')+config,'权限：'+preset+' · '+automation+(preset==='read'?' · 读取与检查':' · 读取、修改与保存'),
     (boundary==='folder'?'本层所有 Markdown 文件：':'单个文档：')+task.root,
-    ...(task.launch?['允许启动：'+task.launch.exe,'隔离用户目录：'+task.launch.data,'验收稿：'+task.launch.document]:[]),
+    ...(task.launch?['允许启动：'+task.launch.exe,'隔离用户目录：'+task.launch.data,'验收稿：'+task.launch.document,...(keys.includes('closeTabs')?['允许仅有已保存验收稿时正常退出隔离窗口，以便重启。']:[])]:[]),
     ...approved.map(row=>row.label),...keys.map(k=>permissions[k]),...Object.entries(directories).map(([k,v])=>directoryRoles[k]+'：'+v),
     '同一 Windows 用户下可共用实例。获准内容可能发送至外部模型。是否确认？'])
   const receipt=await store.save(fingerprint,payload,()=>plan.current() && JSON.stringify(approved)===JSON.stringify(repositories(request.repositories??[])) && prepare().serialize(issued)===payload)

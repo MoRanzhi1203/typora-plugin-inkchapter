@@ -34,6 +34,13 @@ it('discovers signed instances without exposing routes or transferring an old ha
   await expect(r.select(handle,signal)).rejects.toBe('STALE_PLAN')
   expect(()=>update([b,b])).toThrow('LIMIT_EXCEEDED')
 })
+it('requires a choice when another standby window wakes, preserving only an explicit selection',async()=>{
+  const r=new WindowRouting([],opaque,async()=>({paired:true}))
+  const refresh=(routes:string[])=>r.refresh(routes,()=>{})
+  refresh([a]);const first=r.current().windowId
+  refresh([a,b]);expect(()=>r.current()).toThrow('WINDOW_SELECTION_REQUIRED')
+  await r.select(first,signal);refresh([a]);refresh([b,a]);expect(r.current().windowId).toBe(first)
+})
 it('only reports liveness in configured order and keeps authorization and request state per slot',async () => {
   const r = new WindowRouting<{ token:string;seq:number }>([a,b],opaque,async slot => ({ paired:!!slot.link?.token }))
   expect(() => r.current()).toThrow('WINDOW_SELECTION_REQUIRED')
