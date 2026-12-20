@@ -136,10 +136,14 @@ export async function profileStatus(_,profile) {
   const { revision, installed, requested, previous, enabled, rollbackAvailable, verified } = result
   return { profile, revision, installed, requested, digest: previous ?? null, enabled, verified, rollbackAvailable }
 }
-async function prepare(w,jobId,profile) {
+export async function checkedOutput(w,jobId) {
   const { dir,record } = await current(w,jobId)
   ensure(await exists(path.join(dir,'checks.json')),'CHECK_REQUIRED')
   same(await load(dir,'checks.json'),receipt(jobId))
+  return { dir,record }
+}
+async function prepare(w,jobId,profile) {
+  const { dir,record } = await checkedOutput(w,jobId)
   const config = await profilePath(profile)
   const state = await manage({ config, action: 'open' })
   ensure(!state.recovery,'RECOVERY_REQUIRED')

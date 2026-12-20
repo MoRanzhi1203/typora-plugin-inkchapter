@@ -3,15 +3,17 @@ import ctypes
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tkinter as tk
 from concurrent.futures import ThreadPoolExecutor
-from tkinter import filedialog, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 
 BACKEND = Path(__file__).resolve().with_suffix('.mjs')
 
 
-def request(payload):
-    run = subprocess.run(['node', str(BACKEND)], input=json.dumps(payload), encoding='utf-8',
+def request(payload, desktop=False):
+    service = BACKEND.with_name('installer-desktop.mjs') if desktop else BACKEND
+    run = subprocess.run(['node', str(service)], input=json.dumps(payload), encoding='utf-8',
                          capture_output=True, cwd=BACKEND.parent.parent,
                          creationflags=subprocess.CREATE_NO_WINDOW)
     try:
@@ -87,12 +89,17 @@ class Manager:
         self.cancel.grid(row=6, column=0, sticky='e', padx=px(8))
         self.apply = ttk.Button(pane, command=self.proceed)
         self.apply.grid(row=6, column=1, sticky='ew')
+        self.delegate_button = ttk.Button(pane, text='授权离线切换…', command=self.delegate)
+        self.delegate_button.grid(row=7,column=0,sticky='w',pady=px(6))
+        self.revoke_button = ttk.Button(pane, text='撤销授权…', command=self.revoke)
+        self.revoke_button.grid(row=7,column=1,sticky='e',pady=px(6))
         self.controls()
 
     def controls(self):
         for widget in [self.apply, *self.presets]:
             widget.configure(state='disabled' if self.busy or not self.state else 'normal')
-        for widget in [self.browse,self.cancel]:
+        self.delegate_button.configure(state='normal' if self.state and not self.busy and 'recovery' not in self.state else 'disabled')
+        for widget in [self.browse,self.cancel,self.revoke_button]:
             widget.configure(state='disabled' if self.busy else 'normal')
         available = not self.busy and self.state and self.state.get('rollbackAvailable')
         self.rollback.configure(state='normal' if available else 'disabled')
@@ -107,11 +114,11 @@ class Manager:
             self.pool.shutdown(wait=False)
             self.root.destroy()
 
-    def call(self, payload, completed):
+    def call(self, payload, completed, desktop=False):
         self.busy = True
         self.controls()
         self.message.configure(text='正在构建和校验，请保持 Typora 关闭…' if payload['action']=='apply' else '正在核对…')
-        future = self.pool.submit(request, payload)
+        future = self.pool.submit(request, payload, desktop)
         def poll():
             if not future.done():
                 self.root.after(60, poll)
@@ -126,6 +133,34 @@ class Manager:
                 self.message.configure(text='未完成：' + str(error))
             self.controls()
         poll()
+
+    def delegate(self):
+        if self.busy or not self.state or 'recovery' in self.state:
+            return
+        instance = simpledialog.askstring('本机离线授权', '输入客户端的实例标识（32 位小写十六进制），只授权本人信任的本机客户端。', parent=self.root)
+        if not instance:
+            return
+        jobs = simpledialog.askstring('允许的组合', '输入本工作区已检查的构建编号，多个用逗号分隔，最多 8 个。仅回滚可留空。', parent=self.root)
+        if jobs is None:
+            return
+        rollback = messagebox.askyesno('回退范围', '允许在已核实的上一版、当前版及本次批准的组合之间回退吗？', default='no', parent=self.root)
+        if not jobs.strip() and not rollback:
+            return
+        data = dict(config=self.state['config'], instance=instance.strip(), jobs=jobs.strip().replace('，', ',').split(',') if jobs.strip() else [], allowRollback=rollback)
+        data['jobs'] = [job.strip() for job in data['jobs']]
+        self.call(dict(data, action='authorize'), self.delegated, desktop=True)
+
+    def delegated(self, result):
+        self.grant_id = result['grant']
+        self.message.configure(text='已授权 15 分钟。请记录以下标识，撤销时也需要它。')
+        simpledialog.askstring('授权标识', '复制此授权标识供获准的本机终端使用。关闭此框不撤销授权。', initialvalue=self.grant_id, parent=self.root)
+
+    def revoke(self):
+        if self.busy:
+            return
+        grant = simpledialog.askstring('撤销离线授权', '输入要撤销的授权标识：', initialvalue=getattr(self,'grant_id',''), parent=self.root)
+        if grant:
+            self.call(dict(action='revoke',grant=grant.strip()), lambda _: self.message.configure(text='该项离线授权已撤销。'), desktop=True)
 
     def choose(self):
         target = filedialog.askdirectory(parent=self.root, title='选择文档库或其中的 .typora 文件夹', mustexist=True)
@@ -263,8 +298,48 @@ class Manager:
         self.message.configure(text='程序资源校验通过。' + hint + backup)
 
 
+def confirm_installation(window, result):
+    def names(modules):
+        return '、'.join(m['id'] + '@' + m['version'] for m in modules) or '仅核心'
+    lines = [result['config'], '实例：' + result['instance'], '本机公钥指纹：' + result['key'],
+             '源提交：' + result['head'], '当前：' + names(result['installed']),
+             '当前摘要：' + (result['previous'] or '未安装')]
+    for item in result['builds']:
+        lines.extend(['允许切换到：' + names(item['modules']), '摘要：' + item['digest']])
+    if result['allowRollback']:
+        lines.append('允许回退；既有恢复点：' + (result['rollback'] or '无'))
+    lines.extend(['授权 15 分钟。允许反复整包安装、替换和移除未选模块。',
+                  '同一 Windows 账户可共用实例。仅信任已核对的代码与来源。确认允许？'])
+    window.title('墨章 · 核对本库的离线授权')
+    window.geometry('820x540')
+    window.minsize(520, 320)
+    pane = ttk.Frame(window, padding=16)
+    pane.pack(fill='both', expand=True)
+    ttk.Label(pane, text='核对操作范围后再决定是否授权；拒绝不会改变安装。').pack(anchor='w')
+    frame = ttk.Frame(pane)
+    frame.pack(fill='both', expand=True, pady=12)
+    text = tk.Text(frame, wrap='char', width=1, height=1, padx=12, pady=8)
+    bar = ttk.Scrollbar(frame, command=text.yview)
+    text.configure(yscrollcommand=bar.set)
+    bar.pack(side='right', fill='y')
+    text.pack(fill='both', expand=True)
+    text.insert('1.0', '\n\n'.join(lines))
+    text.configure(state='disabled')
+    def approve():
+        print(result['reviewId'], flush=True)
+        window.destroy()
+    cancel = ttk.Button(pane, text='拒绝', command=window.destroy)
+    cancel.pack(side='left')
+    cancel.focus_set()
+    window.bind('<Escape>', lambda _: window.destroy())
+    ttk.Button(pane, text='允许本库离线切换 15 分钟', command=approve).pack(side='right')
+
+
 if __name__ == '__main__':
     ctypes.windll.user32.SetProcessDPIAware()
     window = tk.Tk()
-    Manager(window)
+    if sys.argv[1:] == ['--confirm-installation']:
+        confirm_installation(window, json.load(sys.stdin))
+    else:
+        Manager(window)
     window.mainloop()

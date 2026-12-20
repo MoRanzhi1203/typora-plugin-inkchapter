@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, readFile, writeFile, realpath, rm, cp } from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
+import { verifyInstallationScope } from './verify-installation-grant.mjs'
 import { verifyRecovery } from './verify-installation-recovery.mjs'
 import { buildSelection } from './build-modules.mjs'
 import { installSelection, inspectPackage } from './module-installation.mjs'
@@ -159,6 +160,8 @@ try {
     assert.equal(await realpath(dir), config)
     assert.equal(path.dirname(config), sandbox)
   }
+  await isolated(config)
+  await verifyInstallationScope(config)
   const base = await verifyRecovery(config, core, nav, isolated)
   const upgrade = { config, source: nav.folder, digest: nav.digest, previous: core.digest }
   await assert.rejects(installSelection({ ...upgrade, previous: nav.digest }), /清单摘要/)

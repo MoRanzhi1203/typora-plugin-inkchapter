@@ -3,8 +3,12 @@
 import { planSwitch, applySwitch, planModule, applyModule, stageCandidate, activate,
   previewRollback, rollback, recover, profileStatus } from './development-candidate.mjs'
 
+import { libraryPlan, libraryApply } from './library-installation.mjs'
+
 const profile = { type:'string',pattern:'^qa-[a-f0-9-]{36}$' }
 const digest = { type:'string',pattern:'^[a-f0-9]{64}$' }
+const library = { grant:digest, instance:{type:'string',pattern:'^[a-f0-9]{32}$'},
+  destination:{type:'string',pattern:'^(?:[a-f0-9]{64}|rollback)$'} }
 const moduleId = { type:'string',pattern:'^[a-z][a-z0-9-]{0,95}$' }
 const change = { profile,operation:{ type:'string',enum:['install','uninstall','update'] },moduleId,jobId:digest }
 const toggle = { profile,operation:{ type:'string',enum:['enable','disable'] },moduleId }
@@ -15,6 +19,10 @@ const applied = { profile:'string',digest:'string',state:'string',installed:'arr
 const command = (run,properties,output) => ({ run,args:Object.keys(properties),
   inputSchema:{type:'object',properties,required:Object.keys(properties),additionalProperties:false},outputSchema:fields(output) })
 export const moduleCommands = {
+  library_plan: command(libraryPlan,library,{grant:'string',destination:'string',digest:'string',revision:'string',token:'string',
+    added:'array',removed:'array',installOrder:'array',stopOrder:'array',expires:'integer'}),
+  library_apply: command(libraryApply,{...library,token:digest},{grant:'string',destination:'string',digest:'string',
+    revision:'string',installed:'array',state:'string',verified:'boolean'}),
   switch_plan: command(planSwitch,toggle,{...review,steps:'array',restartRequired:'boolean'}),
   switch_apply: command(applySwitch,{...toggle,token:digest},{...review,steps:'array',state:'string'}),
   module_plan: command(planModule,change,{...review,installOrder:'array',stopOrder:'array',added:'array',removed:'array',updates:'array'}),

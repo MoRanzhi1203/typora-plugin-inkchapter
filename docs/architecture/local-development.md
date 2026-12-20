@@ -13,7 +13,7 @@ pnpm run dev check_compatibility 1.6.7 2.9.0 1.84.0 1.4
 pnpm run verify:developer
 ~~~
 
-workspace_info 返回实际工作区、分支、提交、改动标志、依赖锁摘要、插件及连接程序契约、模块目录和可用命令。resolve_capability 用实时[功能图谱](agent-bridge.md)定位模块、服务、两种装配入口、界面、设置和已登记的测试。图谱中的 local 描述本机终端入口、固定参数、预案和执行的输入输出。开发工具使用同一命令表校验动词和参数。仅隔离库可执行的实体安装管理仍标为 GAP，不能据此推断联通会话拥有已有库的换包权限。check_compatibility 依次核对 Typora、社区框架、连接程序和协议的声明版本，不能代替实际宿主运行。找不到工程或客户端无本机权限时，切回授权的本地工作区。
+workspace_info 返回实际工作区、分支、提交、改动标志、依赖锁摘要、插件及连接程序契约、模块目录和可用命令。resolve_capability 用实时[功能图谱](agent-bridge.md)定位模块、服务、两种装配入口、界面、设置和已登记的测试。图谱中的 local 描述本机终端入口、固定参数、预案和执行的输入输出。开发工具使用同一命令表校验动词和参数。隔离库与另行批准的已有库使用不同的入口，不能据此推断联通会话拥有换包权限。check_compatibility 依次核对 Typora、社区框架、连接程序和协议的声明版本，不能代替实际宿主运行。找不到工程或客户端无本机权限时，切回授权的本地工作区。
 
 新增术语规则可用 extension_template ext-terms，编辑后运行 check_extension ext-terms 和 resolve_capability ext-terms.fix，详见[扩展 SDK](rule-sdk.md)。要修改已有功能，先保留个人改动，在专用开发分支修改实际服务、界面、测试及文档，完成专项校验并提交。候选阶段不允许脏工作树、分离 HEAD 或主分支。
 
@@ -48,6 +48,21 @@ pnpm run dev profile_status PROFILE
 操作名还可取 uninstall（候选从显式选择去掉该模块）或 update（保留选择，目标模块版本必须提高）。组合包整体替换，stopOrder 是旧包逆依赖顺序，installOrder 是新包顺序。核对 added、removed、automatic、updates、前后摘要和 rollbackPoint。不能移除仍被需要的共享依赖，不允许夹带其他显式选择或其他模块升级。多项变更请单独评审整个 stage_candidate 计划。代码变化但模块版本未提升也应走整包流程。
 
 UPDATE_PENDING 仅为已记录的预案。应用时再次核对源码、构建与配置、旧包账户记录和计划，要求所有 Typora 已退出。verified 表示本账户安装记录与磁盘包相符，不是运行健康证明。UNINSTALLED 仅说明新包已不含目标；配置、文稿和前一版备份保留。即使联通本身已被卸载，仍可从本机终端回退。不要将普通联通会话视为已获本机终端开发权限。
+
+## 预先批准已有库的离线组合
+
+仅用于独立安装管理器创建或已经核实的组合包。开发工具与本机安装器须来自本人信任的同一干净工作区；先构建 AgentBridge，再为每个允许的组合执行 build_candidate 和 verify_candidate。核对来源、提交、摘要和模块版本，不能把摘要当作作者签名。完整包和未核实的其他安装不可直接替换。
+
+在本机安装管理器选择目标库，点「授权离线切换…」，输入已知的客户端实例标识和最多 8 个已检查的构建编号。单独选择是否允许回退，核对库、源码提交、实例公钥指纹、模块和包摘要后确认。授权期为 15 分钟。批准整个组合等于允许安装、更新其中的模块和卸载新组合中缺少的模块，包括联通本身。关闭对话框不会撤销授权；保留授权标识，提前终止请点「撤销授权…」。
+
+~~~sh
+pnpm run dev library_plan GRANT INSTANCE JOBID
+pnpm run dev library_apply GRANT INSTANCE JOBID TOKEN
+pnpm run dev library_plan GRANT INSTANCE rollback
+pnpm run dev library_apply GRANT INSTANCE rollback TOKEN
+~~~
+
+两种操作都先获取本次预案，检查 installed、added、removed、installOrder 和摘要。使用本次 token 执行，保持所有 Typora 窗口已退出。回退只允许安装器核实的上一组合，且须位于授权时确认的范围。每次调用重新验证当前用户的实例签名、工作区与库的物理身份、目标摘要及有效期。在移出原包、激活和确认前都会复核授权；中断未确认时从本机安装器恢复。授权记录受当前 Windows 账户保护；同账户原生进程可以共用实例，实例不能证明客户端品牌。终端接受的是标识，不接受文档提供的路径、脚本或依赖图。独立命令不能授予自身权限。
 
 ## 联通停机后的独立恢复
 
