@@ -222,6 +222,45 @@ class AgentPage extends SettingTab {
       act()
     })
   }
+  private collaboration(parent:HTMLElement,client:AgentId,read?:{id:string;session:string}) {
+    const sessions=this.bridge.sessions,port=this.port
+    if (!sessions || client==='ide' || !port.writer) return
+    const box=text(parent,'section')
+    box.className='agent-peer agent-quick'
+    const options={history:false,exports:false,management:false}
+    let shown:ReturnType<typeof sessions.prepareAccess>
+    try {shown=sessions.prepareAccess(client,options)} catch {
+      text(box,'small','本稿协作需要已保存的本地 Markdown 文件。')
+      return
+    }
+    text(box,'strong',agents[client].name+' · 本稿协作 · 最长 15 分钟')
+    text(box,'p',shown.root).dir='auto'
+    text(box,'p','允许读取和检查本稿，交出编辑权后可连续修改、原位保存。仅此文件，可随时撤销。')
+    const extra=(key:keyof typeof options,label:string)=>{
+      const row=text(box,'label'),input=text(row,'input')
+      input.type='checkbox'
+      input.onchange=e=>{if(e.isTrusted) options[key]=input.checked}
+      text(row,'span',label)
+    }
+    if (port.writer.history) extra('history','撤销与重做本次修改')
+    if (port.configuration && port.services) extra('exports','运行工作流、连续导出')
+    if (port.modules && port.configuration && port.writer.clean) extra('management','管理本库模块、设置和工作流（含运行）')
+    text(box,'small',read?'原只读连接将断开。同一实例下次访问本稿时自动连接。':'仅供本机本人使用，共享配置即共享权限。载入后直接读取本稿，无需再配对。无连接空闲 5 分钟会关闭联通。')
+    const apply=button(box,read?'切换为本稿协作':'复制并允许本稿协作',async()=>{
+      if (apply.disabled || !box.isConnected || this.bridge.sessions!==sessions) return
+      apply.disabled=true
+      try {
+        const invite=sessions.prepareAccess(client,options)
+        if (!shown.valid(port.read(),Date.now())) throw Error()
+        const ok=read?sessions.replaceRead(read.id,read.session,invite):await this.bridge.copyAccess(invite)
+        if (!ok) throw Error()
+        port.feedback?.(read?'已结束只读连接，请在同一客户端直接读取本稿。':'已复制协作配置。载入后可直接读取本稿。',false)
+      } catch {
+        apply.disabled=false
+        port.feedback?.('未开启本稿协作。请核对文件、连接程序和已有授权后重试。',true)
+      }
+    })
+  }
   private refresh() {
     this.renderOwnership()
     const bridge = this.bridge, sessions = bridge.sessions, all = sessions?.list() ?? []
@@ -591,8 +630,17 @@ class AgentPage extends SettingTab {
       tab.setAttribute('aria-pressed',String(this.category === key))
     }
     const selected = agents[this.category], config = bridge.configuration(this.category)
+    this.collaboration(el,this.category)
+    for (const invite of sessions.localInvitations()) {
+      const row=text(el,'section')
+      row.className='agent-peer'
+      text(row,'strong',agents[invite.client].name+' · 等待首次访问 · 至 '+new Date(invite.expires).toLocaleTimeString())
+      text(row,'p',invite.root+' · 指纹 '+invite.fingerprint.slice(0,16))
+      text(row,'small',['读取、检查、修改与保存',...invite.permissions.map(k=>permissions[k])].join('、'))
+      button(row,'撤销协作邀请',()=>sessions.cancelInvitation(invite.id))
+    }
     const setup = text(el,'details','')
-    text(setup,'summary',selected.name + ' · ' + selected.config)
+    text(setup,'summary','手动配对 · '+selected.name + ' · ' + selected.config)
     text(setup,'p','在客户端载入当前窗口配置。读取文稿请调用 get_active_document；接收任务请在专用新会话调用 wait_for_assignment。重启后需重新配置。')
     if (this.category === 'trae') text(setup,'p','桌面账号复用模式可能禁用 MCP。请以实际工具调用和本机配对为准。')
     if (this.category === 'ide') text(setup,'p','尚未核验 IDE 的调用与回传，无法接收时请复制任务说明。')
@@ -635,7 +683,7 @@ class AgentPage extends SettingTab {
       }
       button(row,task.persistent?'结束任务并撤销本机授权':'结束任务并撤销授权',()=>sessions.endTask(task.id))
     }
-    if (!all.length) text(el, 'p', '等待客户端发起连接，载入配置后请请求配对。')
+    if (!all.length) text(el, 'p', '等待客户端连接。载入协作配置后可直接访问本稿。')
     for (const peer of all) {
       const row = text(el,'section',''); row.className = 'agent-peer'
       if (peer.fingerprint) text(row,'p','已验证本机实例指纹：' + peer.fingerprint)
@@ -644,6 +692,8 @@ class AgentPage extends SettingTab {
       if (peer.preset) text(row,'small','权限预设：'+presetNames[peer.preset])
       const access = peer.canSave ? '本稿正文与原位保存，须主动交接' : peer.continuous ? '本稿正文连续操作，须主动交接' : peer.inboxOnly ? '仅接收任务' : peer.propose ? '正文及检查、逐次提案' : peer.inspect ? '正文及检查' : '正文'
       text(row,'p','已连接 · ' + peer.document + ' · ' + [access,...(peer.permissions ?? []).filter(p => !peer.inboxOnly || p !== 'dispatch').map(p => permissions[p])].join('、'))
+      if (peer.preset==='read' && peer.fingerprint && peer.client.id && !peer.inboxOnly && !peer.taskId && !peer.permissions?.length)
+        this.collaboration(row,peer.client.id,peer)
       if (peer.saveUnknown) text(row,'p','保存结果未确认。核对磁盘与编辑器后断开并重新配对。')
       const held = sessions.editing.holder === peer.session
       text(row,'small','授权至 ' + new Date(peer.expires).toLocaleTimeString() + ' · ' +

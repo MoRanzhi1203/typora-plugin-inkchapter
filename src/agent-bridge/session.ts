@@ -24,7 +24,8 @@ import type { RepositoryChoice } from '../image-management/repository-access'
 import { bindDirectories } from './image-directories'
 import type { DirectoryChoices } from './image-directories'
 import { ResourceTasks,type ResourceControl } from './tasks'
-import { identify } from './agents'
+import { identify,type AgentId } from './agents'
+import { invitation,acceptInvitation,type Collaboration,type Invitation } from './quick-access'
 import { OpenDocument,verifyOpen } from './open-document'
 import type { ClientTrust,TrustReceipt } from './client-trust'
 import { TaskGrant,type TaskBoundary } from './task-grant'
@@ -537,12 +538,12 @@ export class Sessions {
   }
   private restoreSaved(id:string,p:Peer) {
     const store=this.io.trust,fp=p.fingerprint,pending=p.pending
-    if (!store || !fp || !pending || pending.inbox || this.taskGrants.has(fp) || this.taskGrants.size>=8) return false
+    if (!store || !fp || !pending || pending.inbox || this.taskGrants.has(fp) || this.invitations.has(fp) || this.taskGrants.size+this.invitations.size>=8) return false
     if (!this.savedGrants().some(row=>row.fingerprint===fp)) return false
     p.reserving=true
     const live=()=>this.peers.get(id)===p && p.pending===pending && p.expires>this.now()
     void store.read(fp).then(saved=>{
-      if (!saved || !live() || this.taskGrants.has(fp) || this.taskGrants.size>=8 || !sameDocument(pending.lease,this.source.read())) return
+      if (!saved || !live() || this.taskGrants.has(fp) || this.invitations.has(fp) || this.taskGrants.size+this.invitations.size>=8 || !sameDocument(pending.lease,this.source.read())) return
       const task=TaskGrant.reopen(saved.payload,p,pending.lease,this.now(),()=>this.source.services?.repositories?.()?.choices() ?? [])
       task.attach(store,saved.receipt)
       const access=task.restore(p,pending.lease,this.now())
@@ -551,6 +552,53 @@ export class Sessions {
     }).catch(()=>{ if (live()) this.trustNotice='已存授权与本次请求不匹配或已失效，请核对后另行决定。' })
       .finally(()=>{if (live()) {p.reserving=false;this.io.update()}})
     return true
+  }
+  private invitations=new Map<string,Invitation>()
+  prepareAccess(client:AgentId,options:Collaboration) {
+    if (!this.io.reserve || !this.source.writer || !this.source.lockEditor || !this.source.inputClear ||
+        options.history && !this.source.writer.history || options.exports && (!this.source.services || !this.source.configuration) ||
+        options.management && (!this.source.modules || !this.source.configuration || !this.source.writer.clean)) throw new Refusal('CAPABILITY_UNAVAILABLE')
+    return invitation(this.source.read(),client,options,this.now())
+  }
+  localInvitations() {
+    return [...this.invitations].map(([fingerprint,t])=>({fingerprint,id:t.id,client:t.client,root:t.root,
+      expires:t.expires,permissions:[...t.access.permissions]}))
+  }
+  cancelInvitation(id:string) {
+    for (const [fp,t] of this.invitations) if (t.id===id) {this.invitations.delete(fp);this.io.update();return}
+  }
+  registerAccess(invite:Invitation,fingerprint:string) {
+    if (!/^[a-f0-9]{64}$/.test(fingerprint) || this.invitations.has(fingerprint) || this.taskGrants.has(fingerprint) ||
+        this.invitations.size+this.taskGrants.size>=8 || this.savedGrants().some(t=>t.fingerprint===fingerprint) ||
+        !invite.valid(this.source.read(),this.now())) return false
+    this.invitations.set(fingerprint,invite)
+    this.io.update()
+    return true
+  }
+  // Only the local UI may replace a bare read connection. Never add rights to its session token.
+  replaceRead(id:string,session:string,invite:Invitation) {
+    const p=this.peers.get(id)
+    if (!p?.fingerprint || p.session!==session || p.client.id!==invite.client || p.expires<=this.now() ||
+        p.preset!=='read' || !p.grant || p.grant.inboxOnly || p.taskGrant || p.grant.permissions.length ||
+        p.held || p.saveUnknown || p.reserving || this.opening || this.saving || this.editing.busy ||
+        !invite.valid(p.grant.current(),this.now())) return false
+    if (!this.registerAccess({...invite,previous:p.client},p.fingerprint)) return false
+    this.drop(id)
+    return true
+  }
+  private restoreInvitation(id:string,p:Peer) {
+    const fp=p.fingerprint,pending=p.pending
+    if (!fp || !pending || pending.inbox || this.taskGrants.has(fp) || this.taskGrants.size>=8) return false
+    const invite=this.invitations.get(fp)
+    if (!invite || invite.client!==p.client.id) return false
+    this.invitations.delete(fp)
+    try {
+      const task=acceptInvitation(invite,p,pending.lease,this.now())
+      if (!task) return false
+      const a=invite.access
+      this.complete(id,a.choice,'PERMISSION_DENIED',a.permissions,a.directories,a.selected,task,a.preset)
+      return true
+    } catch {return false}
   }
   private readonly taskGrants = new Map<string,TaskGrant>()
   trustedTasks() {
@@ -585,11 +633,17 @@ export class Sessions {
     catch {return false}
   }
   reset() {
+    this.invitations.clear()
     for (const task of this.taskGrants.values()) task.revoke()
     this.taskGrants.clear()
     for (const id of this.peers.keys()) this.drop(id)
   }
   tick() {
+    for (const [fp,t] of this.invitations) {
+      try { if (t.valid(this.source.read(),this.now())) continue } catch { /* file unavailable */ }
+      this.invitations.delete(fp)
+      this.io.update()
+    }
     for (const task of this.taskGrants.values()) if (!task.valid(this.now())) this.endTask(task.id,false)
     if (this.editing.phase === 'AGENT_OWNED') void this.monitorInput()
     // Read once per window, not once per session.
@@ -677,7 +731,7 @@ export class Sessions {
     // Authentication grants the right to plan. Reserve only at a local handoff or approval.
     let task:TaskGrant|undefined
     if (boundary && choice!=='deny') {
-      if (!peer.fingerprint || peer.pending.inbox || this.taskGrants.has(peer.fingerprint) || this.taskGrants.size>=8)
+      if (!peer.fingerprint || peer.pending.inbox || this.taskGrants.has(peer.fingerprint) || this.invitations.has(peer.fingerprint) || this.taskGrants.size+this.invitations.size>=8)
         return this.complete(id,'deny')
       try { task = new TaskGrant(peer,peer.pending.lease,boundary,{preset,choice,permissions,directories,selected},this.now()+15*60000) }
       catch { return this.complete(id,'deny','TARGET_UNSAFE') }
@@ -1423,7 +1477,7 @@ export class Sessions {
           ('inbox' in value && typeof value.inbox !== 'boolean')) return reject('AUTH_REQUIRED')
       p.challenge = undefined
       try { p.pending = { requestId, lease: this.source.read(), inbox: value.inbox === true } } catch { return reject('DOCUMENT_UNBOUND') }
-      if (!this.restoreTask(id,p) && !this.restoreSaved(id,p)) this.io.update()
+      if (!this.restoreTask(id,p) && !this.restoreInvitation(id,p) && !this.restoreSaved(id,p)) this.io.update()
       return
     }
     if (kind !== 'call' || !exact(value, ['kind','requestId','protocol','seq','tool','args','token']) || !valid(value.tool, value.args)) return reject('INVALID_REQUEST')

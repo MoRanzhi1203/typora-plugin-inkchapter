@@ -8,6 +8,12 @@
   .agent-tabs [aria-pressed=true], .agent-peer strong { color: var(--primary-color, currentColor); font-weight: 600; }
   .agent-peer { border-top: 1px solid var(--window-border, #888); padding: 12px 0; }
   .agent-peer p { margin: 5px 0; }
+  .agent-quick {
+    overflow-wrap: anywhere;
+    label, small { display: block; margin: 6px 0; }
+    input { margin-inline-end: 6px; }
+    button { color: var(--primary-color, currentColor); font-weight: 600; }
+  }
   &.agent-dispatch {
     width: min(560px, 82vw); max-width: 82vw;
     h3, p { margin: 0 0 8px; }

@@ -1,4 +1,6 @@
-import { spawn } from 'child_process'
+import { execFile,spawn } from 'child_process'
+import { instanceDigest,verifyInstance } from './instance-proof'
+import type { Invitation } from './quick-access'
 import type { ChildProcessWithoutNullStreams } from 'child_process'
 import * as fs from 'fs'
 import * as path from 'path'
@@ -80,6 +82,20 @@ export class Bridge {
   test = ''
   update = () => {}
   constructor(private port: SourcePort) {}
+  async copyAccess(invite:Invitation) {
+    const endpoint=this.endpoint,sessions=this.sessions,install=installation()
+    if (!endpoint || !sessions || !install || install.entry!==endpoint.entry) return false
+    const instance=opaque(),hello={host:endpoint.route,instance,challenge:opaque(),label:'local-setup',version:install.version}
+    const proof=await new Promise<string>(resolve=>{
+      execFile(install.exe,['prove',instance,instanceDigest(hello)],
+        {windowsHide:true,cwd:path.dirname(install.exe),timeout:5000,maxBuffer:1024,encoding:'utf8'},
+        (err,stdout)=>resolve(err?'':stdout))
+    })
+    const fingerprint=verifyInstance(hello,proof)
+    if (!fingerprint || this.sessions!==sessions || this.endpoint!==endpoint) return false
+    await navigator.clipboard.writeText(configuration(invite.client,endpoint.entry,endpoint.route,instance))
+    return this.sessions===sessions && this.endpoint===endpoint && sessions.registerAccess(invite,fingerprint)
+  }
   start() {
     if (this.child) return
     const install = installation()
