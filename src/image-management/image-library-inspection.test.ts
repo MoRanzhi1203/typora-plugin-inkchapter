@@ -6,6 +6,7 @@ import {
   IMAGE_LIBRARY_MARKER,
   inspectImageLibraryTarget,
   initializeImageLibrary,
+  createLibraryMarker,
   parsePowerShellFreeBytes,
 } from './image-library-inspection'
 import { parseFolderPickerOutput } from '../infrastructure/folder-picker'
@@ -73,6 +74,14 @@ describe('inspectImageLibraryTarget', () => {
 })
 
 describe('initializeImageLibrary', () => {
+  it('allows exactly one competing publisher and never replaces an existing marker',async () => {
+    const results = await Promise.allSettled([1,2].map(day => createLibraryMarker(root,new Date(Date.UTC(2026,0,day)))))
+    expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1)
+    const target = path.join(root,IMAGE_LIBRARY_MARKER), bytes = await fs.readFile(target)
+    await expect(createLibraryMarker(root,new Date())).rejects.toMatchObject({ code:'EEXIST' })
+    expect(await fs.readFile(target)).toEqual(bytes)
+  })
+
   it('creates a missing directory and writes the marker', async () => {
     const target = path.join(root, 'new-library')
     const result = await initializeImageLibrary(target, { now: new Date('2026-01-01T00:00:00Z') })

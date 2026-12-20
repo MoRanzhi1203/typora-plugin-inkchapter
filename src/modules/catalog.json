@@ -119,6 +119,8 @@
       "src/image-management/library-overview.ts",
       "src/image-management/image-policy-edit.ts",
       "src/image-management/global-image-policy.ts",
+      "src/image-management/library-initialization.ts",
+      "src/image-management/image-library-inspection.ts",
       "src/image-management/image-document-scope-service.ts",
       "src/image-management/image-scope-store.ts",
       "src/image-management/image-library-center.ts",

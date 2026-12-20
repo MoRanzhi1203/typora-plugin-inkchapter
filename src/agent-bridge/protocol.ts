@@ -1,6 +1,6 @@
 /** Shared, closed schemas. No host, SDK or platform imports. */
 export const protocol = '1.4'
-export const connectorVersion = '1.56.0'
+export const connectorVersion = '1.57.0'
 export const frameLimit = 65536
 export const idPattern = /^[a-f0-9]{32}$/
 export type Patch = { start: number; end: number; before: string; after: string }
@@ -38,6 +38,8 @@ export const permissions = {
   imageDocument: '查看当前图片策略并修改本文档的图片配置覆盖（需连续修改）',
   imageFolder: '查看当前图片策略并修改所在文件夹的图片配置覆盖（影响其他文档，需连续修改）',
   imageGlobal: '查看并修改本库的全局图片策略、缓存及任务限额（影响其他稿件，需连续修改）',
+  imageInitialize: '在授权图库目录创建墨章标记或新建一级子目录，并启用全局图片管理',
+  imageAdopt: '允许在已有其他文件且未标记的授权目录初始化图库（保留原文件）',
   imageLocations: '允许全局图片策略切换本机授权目录、图库模式或恢复默认目录（不搬移文件）',
   imageAutomation: '允许上述配置更改自动传输、存储、引用和远端选择（可能影响后续上传或下载）',
   libraryStats: '读取图库四视图统计、路径状态、缓存限额和图片策略来源（含相对资源目录，不含绝对路径及凭据）',
@@ -137,7 +139,7 @@ export const tasks = {
     targets:{ type:'array',minItems:1,maxItems:24,items:schema({ resourceId:id }) } }),
   inkchapter_execute_image_conversion: schema({ taskId:id,ownerEpoch:id }),
   inkchapter_plan_image_scope: schema({ ...action,target:{ type:'string',enum:['document','folder','global'] },
-    method:{ type:'string',enum:['patch','clear','switch'] },settings:{ type:'object',additionalProperties:true } }),
+    method:{ type:'string',enum:['patch','clear','switch','initialize'] },settings:{ type:'object',additionalProperties:true } }),
   inkchapter_apply_image_scope: schema({ ...action,target:{ type:'string',enum:['document','folder','global'] },ownerEpoch:id,planId:id }),
   inkchapter_inspect_image_storage: schema({ ...action,method:{ type:'string',enum:['summary','usage','effective'] } }),
   inkchapter_list_library: schema(action),
@@ -158,7 +160,7 @@ export function permitted(permissions: readonly Permission[], service: { formats
     (a !== 'absolute' || has('filePath'))) : undefined
   const local = has('libraryRead') && service.gallery().includes('library')
   const imageScopes = (has('imageDocument') || has('imageFolder') || has('imageGlobal')) && service.policy?.()
-    ? { document:has('imageDocument'),folder:has('imageFolder'),global:has('imageGlobal'),locations:has('imageLocations'),automation:has('imageAutomation') } : undefined
+    ? { document:has('imageDocument'),folder:has('imageFolder'),global:has('imageGlobal'),locations:has('imageLocations'),initialize:has('imageInitialize'),adopt:has('imageAdopt'),automation:has('imageAutomation') } : undefined
   return { formats, actions, gallery, ...(imageScopes && { imageScopes }), ...(has('libraryStats') && service.storage?.() ? { libraryStats:true } : {}), ...(local && { libraryRead:true,libraryIndex:has('libraryIndex') }), ...(conversions && { conversions }), inspect: has('resources') || has('imageConvert'), share: has('share') && has('gallery') && has('remoteWrite') && service.share() }
 }
 export function supports(tool: TaskTool, access: ReturnType<typeof permitted>) {

@@ -573,6 +573,8 @@ export class Sessions {
         const editFlows = permissions.includes('workflowManage')
         if (permissions.includes('libraryStats') && !this.source.services?.storage?.()) throw new Refusal('CAPABILITY_UNAVAILABLE')
         const globalImages = permissions.includes('imageGlobal'), locations = permissions.includes('imageLocations')
+        const initialize = permissions.includes('imageInitialize'), adopt = permissions.includes('imageAdopt')
+        if (adopt && !initialize || initialize && (!locations || !permissions.includes('imageAutomation'))) throw new Refusal('PERMISSION_DENIED')
         if (locations && !globalImages) throw new Refusal('PERMISSION_DENIED')
         if (globalImages && !this.source.services?.policy?.()?.global) throw new Refusal('CAPABILITY_UNAVAILABLE')
         const directory = locations ? bindDirectories(directories) : undefined
@@ -647,6 +649,7 @@ export class Sessions {
             ...(permissions.includes('recoveryResolve') ? ['recovery.resolve'] as const : []),
             ...(permissions.includes('recoveryDelete') ? ['recovery.delete'] as const : []),
             ...(permissions.includes('recoveryExport') ? ['recovery.export'] as const : []),
+            ...(initialize ? ['image.initialize'] as const : []), ...(adopt ? ['image.adopt'] as const : []),
             ...(globalImages ? ['image.global'] as const : []), ...(locations ? ['image.locations'] as const : []),
             ...(permissions.includes('imageDocument') ? ['image.document'] as const : []),
             ...(permissions.includes('imageFolder') ? ['image.folder'] as const : []),

@@ -17,7 +17,7 @@ import type { Permission } from './protocol'
 
 const dirs:string[] = []
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir,{ recursive:true,force:true }) })
-function setup(permissions:Permission[] = ['imageDocument'],nested=false) {
+function setup(permissions:Permission[] = ['imageDocument'],nested=false,marked=true) {
   const root = mkdtempSync(join(realpathSync(tmpdir()),'ink-policy-'))
   dirs.push(root)
   const file = join(root,'notes','private.md'), dataRoot = join(root,'image')
@@ -34,7 +34,7 @@ function setup(permissions:Permission[] = ['imageDocument'],nested=false) {
   if (permissions.includes('imageGlobal')) {
     mkdirSync(join(root,'data')); mkdirSync(gallery); mkdirSync(cache)
     writeFileSync(config,payload(global))
-    writeFileSync(join(gallery,IMAGE_LIBRARY_MARKER),JSON.stringify({ schemaVersion:1,createdBy:'inkchapter' }))
+    if (marked) writeFileSync(join(gallery,IMAGE_LIBRARY_MARKER),JSON.stringify({ schemaVersion:1,createdBy:'inkchapter' }))
   }
   const editor = policyEditor(service,refresh,globalPolicy(prefs,() => join(root,'data')))
   const services = assetServices({ installed:() => false,policy:() => editor,library:() => undefined,convert:() => undefined })
@@ -62,6 +62,62 @@ function setup(permissions:Permission[] = ['imageDocument'],nested=false) {
   }
   return { c,file,root,global,refresh,config,gallery,cache,store,service,plan,apply,request,path:store.getFilePath() }
 }
+
+describe('reviewed library initialization',() => {
+  const rights:Permission[] = ['imageGlobal','imageLocations','imageAutomation','imageInitialize']
+  const init = { libraryRoot:'authorized',child:'',allowNonEmpty:false }
+  it.each(['empty','child','nonempty','marked','partial','conflict','raced','ime'])('verifies each effect separately: %s',async event => {
+    const adopt = event === 'nonempty'
+    const { plan,apply,gallery,c,config } = setup(adopt ? [...rights,'imageAdopt'] : rights,false,event === 'marked')
+    const child = event === 'child' || event === 'partial' ? 'new' : ''
+    const root = join(gallery,child), marker = join(root,IMAGE_LIBRARY_MARKER)
+    if (adopt) writeFileSync(join(root,'keep.txt'),'unchanged')
+    const before = readFileSync(config)
+    const planned = await plan({ ...init,child,allowNonEmpty:adopt },'global','initialize')
+    expect(planned.status).toBe('SUCCEEDED')
+    expect(planned.outputs[0].details.initialization).toMatchObject({ existingMarker:event === 'marked',createDirectory:!!child,adopt })
+    expect(existsSync(marker)).toBe(event === 'marked')
+    if (child) expect(existsSync(root)).toBe(false)
+    expect(await c.sessions.handoff(c.id)).toBe(true)
+    if (event === 'conflict') writeFileSync(config,'{"external":true}')
+    if (event === 'raced') writeFileSync(marker,'unrelated')
+    if (event === 'ime') c.port.inputClear = async () => false
+    if (event === 'partial') c.port.inputClear = async () => !existsSync(root)
+    const receipt = await apply(planned.outputs[0].planId,'global')
+    const outcomes = receipt.outputs.map((v:{ result:string }) => v.result)
+    if (event === 'raced' || event === 'ime') {
+      expect(receipt.status).toBe('FAILED')
+      if (event === 'raced') expect(readFileSync(marker,'utf8')).toBe('unrelated')
+      else expect(existsSync(marker)).toBe(false)
+      expect(readFileSync(config)).toEqual(before)
+      return
+    }
+    if (event === 'partial' || event === 'conflict') {
+      expect(receipt.status).toBe('PARTIAL')
+      expect(outcomes).toEqual([event === 'partial' ? 'LIBRARY_DIRECTORY_VERIFIED' : 'LIBRARY_MARKER_VERIFIED'])
+      if (event === 'partial') { expect(readdirSync(root)).toEqual([]); expect(readFileSync(config)).toEqual(before) }
+      else expect(JSON.parse(readFileSync(config,'utf8'))).toEqual({ external:true })
+      return
+    }
+    expect(receipt.status).toBe('SUCCEEDED')
+    expect(outcomes).toEqual([...(child ? ['LIBRARY_DIRECTORY_VERIFIED'] : []),
+      ...(event !== 'marked' ? ['LIBRARY_MARKER_VERIFIED'] : []),'IMAGE_SCOPE_VERIFIED'])
+    expect(JSON.parse(readFileSync(marker,'utf8')).createdBy).toBe('inkchapter')
+    expect(JSON.parse(readFileSync(config,'utf8')).settings.image).toMatchObject({ initialized:true,enabled:true,globalLibrary:{ mode:'archive',root } })
+    if (adopt) expect(readFileSync(join(root,'keep.txt'),'utf8')).toBe('unchanged')
+  })
+  it('requires explicit adoption, blocks unsafe child names, and does not upgrade a location grant',async () => {
+    const { gallery,plan } = setup(rights,false,false)
+    writeFileSync(join(gallery,'existing'),'keep')
+    expect((await plan(init,'global','initialize')).reason).toBe('PERMISSION_DENIED')
+    expect((await plan({ ...init,allowNonEmpty:true },'global','initialize')).code).toBe('PERMISSION_DENIED')
+    const other = setup(['imageGlobal','imageLocations','imageAutomation'])
+    expect((await other.plan(init,'global','initialize')).code).toBe('PERMISSION_DENIED')
+    for (const child of ['..','../outside','AUX','foo/bar','.hidden','file:stream'])
+      expect((await plan({ ...init,child },'global','initialize')).reason).toBe('INVALID_REQUEST')
+    expect(readdirSync(gallery)).toEqual(['existing'])
+  })
+})
 
 describe('global image policy and authorized library switches',() => {
   const choose = { libraryRoot:'authorized',libraryMode:'archive' }

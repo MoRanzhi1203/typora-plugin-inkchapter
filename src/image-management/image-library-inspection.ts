@@ -214,6 +214,22 @@ function markerPayload(now: Date): string {
   }, null, 2)
 }
 
+/** Publish only a new marker. Never replace another window's marker, even
+ * if it appeared after inspection. Verify both identity and bytes. */
+export async function createLibraryMarker(root:string,now:Date,dispatch?:()=>void) {
+  const target = path.join(root,IMAGE_LIBRARY_MARKER), payload = markerPayload(now)
+  dispatch?.()
+  const handle = await fs.open(target,'wx',0o600)
+  try {
+    const original = await handle.stat({ bigint:true })
+    await handle.writeFile(payload,'utf8')
+    await handle.sync()
+    const current = await fs.lstat(target,{ bigint:true })
+    if (!current.isFile() || current.nlink !== 1n || current.dev !== original.dev || current.ino !== original.ino ||
+      await fs.readFile(target,'utf8') !== payload) throw Error('MARKER_UNCONFIRMED')
+  } finally { await handle.close() }
+}
+
 /** 显式初始化图库：创建目录、写入标记；非空目录必须显式允许。 */
 export async function initializeImageLibrary(
   rawPath: string,
@@ -255,13 +271,9 @@ export async function initializeImageLibrary(
     return { ok: true, inspection: current, markerCreated: false }
   }
 
-  const target = path.join(current.normalizedPath as string, IMAGE_LIBRARY_MARKER)
-  const temporary = `${target}.${process.pid}.${Date.now()}.tmp`
   try {
-    await fs.writeFile(temporary, markerPayload(options.now ?? new Date()), 'utf8')
-    await fs.rename(temporary, target)
+    await createLibraryMarker(normalizedPath,options.now ?? new Date())
   } catch (error) {
-    try { await fs.unlink(temporary) } catch { /* 临时文件不存在时忽略 */ }
     const code = (error as NodeJS.ErrnoException | null)?.code ?? 'MARKER_WRITE_FAILED'
     return { ok: false, inspection: current, markerCreated: false, error: code }
   }

@@ -15,11 +15,11 @@ export type PolicyEditor = ReturnType<typeof policyEditor>
 export interface PolicyReview {
   details: Record<string,unknown>
   transfer: boolean
-  apply(publication:ScopePublication):Promise<void>
+  apply(publication:ScopePublication & { verified?(result:string):void }):Promise<void>
 }
 export const sensitive:ImageScopeOverrideKey[] = ['storageMode','referenceMode','uploadService','autoUpload','autoLocalizeOnInsert','defaultRemoteProfileId']
 const invalid = ():never => { throw Error('INVALID_POLICY_INPUT') }
-function validDirectory(value:unknown) {
+export function validDirectory(value:unknown) {
   return typeof value === 'string' && value.length <= 512 && value.normalize('NFC') === value &&
     !/[\x00-\x1f\x7f<>:"\\|?*\u202a-\u202e\u2066-\u2069]/.test(value) && !/[\uD800-\uDFFF]/u.test(value) &&
     value.split('/').every(s => s && s.length <= 160 && s.trim() === s && !/[.]$/.test(s) &&

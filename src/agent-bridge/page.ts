@@ -95,6 +95,8 @@ class AgentPage extends SettingTab {
     }
     if (peer) text(bar,'small',peer.client.name + ' · ' + peer.session.slice(0,8) + ' · ' + peer.document + (peer.canSave ? ' · 可保存' : ' · 不原位保存') +
       (peer.permissions?.includes('imageGlobal') ? ' · 可改全局图片策略' : '') +
+      (peer.permissions?.includes('imageInitialize') ? ' · 可初始化图库' : '') +
+      (peer.permissions?.includes('imageAdopt') ? ' · 可使用非空目录' : '') +
       (peer.permissions?.includes('imageLocations') ? ' · 可切换授权目录' : '') +
       (peer.permissions?.includes('imageDocument') ? ' · 可改本文档图片策略' : '') +
       (peer.permissions?.includes('imageFolder') ? ' · 可改所在文件夹图片策略' : '') +
@@ -343,7 +345,7 @@ class AgentPage extends SettingTab {
         if (key.startsWith('typography') && !this.port.typography?.()) continue
         if (key.startsWith('host') && !this.port.hostUpdates?.()) continue
         if (key.startsWith('recovery') && !this.port.recovery?.()) continue
-        if ((key === 'imageGlobal' || key === 'imageLocations') && !this.port.services?.policy?.()?.global) continue
+        if (['imageGlobal','imageLocations','imageInitialize','imageAdopt'].includes(key) && !this.port.services?.policy?.()?.global) continue
         if (['imageDocument','imageFolder','imageAutomation'].includes(key) && !this.port.services?.policy?.()) continue
         if (key === 'libraryStats' && !this.port.services?.storage?.()) continue
         if ((key === 'libraryRead' || key === 'libraryIndex') && !this.port.services?.library?.()) continue
@@ -361,7 +363,7 @@ class AgentPage extends SettingTab {
       if (this.port.services?.policy?.()?.global) {
         const roots = text(extras,'details')
         text(roots,'summary','选择全局图片策略可用的目录')
-        text(roots,'p','需勾选全局图片策略和切换目录。每项只允许一个现有本地目录，留空不授权新目录。切换图库需要已有墨章标记。')
+        text(roots,'p','需勾选全局图片策略和切换目录。每项只允许一个现有本地目录，留空不授权新目录。切换图库需要已有墨章标记。初始化还需勾选创建标记和自动传输设置，非空目录另选允许非空初始化。')
         for (const role of Object.keys(directoryRoles) as DirectoryRole[]) {
           const label = text(roots,'label',directoryRoles[role])
           const input = text(label,'input')

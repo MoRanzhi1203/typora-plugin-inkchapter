@@ -37,7 +37,7 @@ export interface TaskServices {
   plan(args: Args, lease: SourceLease, indices: number[]): TaskPlan
 }
 export interface ResourceControl {
-  check(epoch:string,generation:number,scope?:'resource.transfer'|'gallery.index'|'image.document'|'image.folder'|'image.global'|'image.locations'|'image.automation'):void
+  check(epoch:string,generation:number,scope?:'resource.transfer'|'gallery.index'|'image.document'|'image.folder'|'image.global'|'image.locations'|'image.initialize'|'image.adopt'|'image.automation'):void
   clear():Promise<boolean>
   commit(epoch:string,lease:SourceLease,baseline:string,next:string,verify:()=>void,dispatch?:()=>void):string
 }
@@ -109,12 +109,15 @@ export class ResourceTasks {
     return job.effect || job.committed || job.outputs.length > 0 || job.status === 'CANCELLING'
   }
   dispose() { if (this.active) this.cancel(this.active, 'CANCELLED'); this.snapshot = undefined }
-  private checkPolicy({ generation,target,epoch,automation,locations }:PolicyJob) {
+  private checkPolicy({ generation,target,epoch,automation,locations,initialize,adopt }:PolicyJob) {
     const access = this.access.imageScopes
-    if (!this.control || !access?.[target] || automation && !access.automation || locations && !access.locations || generation !== (this.port.actions?.generation ?? 0))
+    if (!this.control || !access?.[target] || automation && !access.automation || locations && !access.locations ||
+      initialize && !access.initialize || adopt && !access.adopt || generation !== (this.port.actions?.generation ?? 0))
       return denied('CAPABILITY_UNAVAILABLE')
     if (epoch) {
       this.control.check(epoch,generation,target === 'global' ? 'image.global' : target === 'folder' ? 'image.folder' : 'image.document')
+      if (initialize) this.control.check(epoch,generation,'image.initialize')
+      if (adopt) this.control.check(epoch,generation,'image.adopt')
       if (locations) this.control.check(epoch,generation,'image.locations')
       if (automation) this.control.check(epoch,generation,'image.automation')
     }
