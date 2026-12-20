@@ -2,8 +2,8 @@ import * as fs from 'fs'
 import * as path from 'path'
 import { randomBytes } from 'crypto'
 import { Buffer } from 'buffer'
-import { fileKey } from './document-file-watch'
-import { sampleDisk } from './document-version-io'
+import { fileKey } from './document-file-watch.ts'
+import { sampleDisk } from './document-version-io.ts'
 
 const limit = 4 * 1024 * 1024
 const fail = (): never => { throw Error('CONFIG_CONFLICT') }

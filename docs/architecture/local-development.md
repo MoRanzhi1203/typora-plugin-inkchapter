@@ -49,6 +49,17 @@ pnpm run dev profile_status PROFILE
 
 UPDATE_PENDING 仅为已记录的预案。应用时再次核对源码、构建与配置、旧包账户记录和计划，要求所有 Typora 已退出。verified 表示本账户安装记录与磁盘包相符，不是运行健康证明。UNINSTALLED 仅说明新包已不含目标；配置、文稿和前一版备份保留。即使联通本身已被卸载，仍可从本机终端回退。不要将普通联通会话视为已获本机终端开发权限。
 
+## 联通停机后的独立恢复
+
+先用 profile_status 确认目标是本工作区创建的隔离库，且 verified 为真。以下命令不依赖已关闭的管道；用当前安装包自己的清单计算启停顺序，不执行候选中的脚本。
+
+~~~sh
+pnpm run dev switch_plan PROFILE enable agent-bridge
+pnpm run dev switch_apply PROFILE enable agent-bridge TOKEN
+~~~
+
+先核对摘要和 steps。enable 只恢复所需依赖，disable 按反向顺序连带停用本库中的必需使用方。退出所有 Typora 后再应用；更换配置文件、换包或使用其他目标的 token 都会被拒绝。遇到 SETTINGS_MIGRATION_REQUIRED，请先用匹配的版本核对并迁移配置。SETTINGS_VERIFIED_RESTART_REQUIRED 表示开关已写入并回读，UNCHANGED 表示当前配置没有差量。插件框架启用位 pluginEnabled 不属于模块开关；禁用整个插件后须从框架管理页恢复。重启后在模块管理页核对运行状态，联通服务仍需主动开启、重新配对和交接。
+
 ## 独立回退
 
 ~~~sh

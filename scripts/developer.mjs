@@ -4,10 +4,11 @@ import { checkProject, template } from './extension.mjs'
 import { workspace, compatible, locate, ensure } from './development-workspace.mjs'
 
 import { buildCandidate, verifyCandidate, jobStatus, newProfile, profileStatus, stageCandidate,
-  activate, previewRollback, rollback, recover, planModule, applyModule } from './development-candidate.mjs'
+  activate, previewRollback, rollback, recover, planModule, applyModule, planSwitch, applySwitch } from './development-candidate.mjs'
 
 const commands = {
   build_candidate: [1,buildCandidate], verify_candidate: [1,verifyCandidate], job_status: [1,jobStatus],
+  switch_plan: [3,planSwitch], switch_apply: [4,applySwitch],
   module_plan: [4,planModule], module_apply: [5,applyModule],
   new_profile: [0,newProfile], profile_status: [1,profileStatus], stage_candidate: [2,stageCandidate],
   activate_candidate: [3,activate], preview_rollback: [1,previewRollback], rollback_candidate: [3,rollback], recover: [2,recover],

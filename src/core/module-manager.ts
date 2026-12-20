@@ -1,5 +1,5 @@
 import { CapabilityError, type CapabilityRegistry } from './capability-registry'
-import { resolveModules, type ModuleRuntime, type ModuleSpec, type ModuleState } from './module-runtime'
+import { moduleImpact, resolveModules, type ModuleRuntime, type ModuleSpec, type ModuleState } from './module-runtime'
 
 const status = {
   uninstalled: 'AVAILABLE', installed: 'INSTALLED_DISABLED', blocked: 'INSTALLED_DISABLED', disabled: 'INSTALLED_DISABLED',
@@ -48,14 +48,8 @@ export class ModuleManager {
       actions: registered.map(({ id, available }) => ({ id, available })) }
   }
   dependencies(id: string) {
-    const spec = this.spec(id), needs = new Set([id]), affected = new Set([id])
-    const reverse = [...this.order].reverse()
-    for (const m of reverse) if (needs.has(m.id)) for (const key of Object.keys(m.required)) needs.add(key)
-    for (const m of this.order) if (Object.keys(m.required).some(key => affected.has(key))) affected.add(m.id)
-    const requiredBy = this.order.filter(m => Object.hasOwn(m.required,id)).map(m => m.id)
-    const optionalFor = this.order.filter(m => m.optional.includes(id)).map(m => m.id)
-    const installOrder = this.order.filter(m => needs.has(m.id)).map(m => m.id)
-    const disableOrder = reverse.filter(m => affected.has(m.id)).map(m => m.id)
+    const spec = this.spec(id)
+    const { requiredBy, optionalFor, installOrder, disableOrder } = moduleImpact(this.order,id)
     return { id, required: Object.keys(spec.required), optional: [...spec.optional], requiredBy, optionalFor,
       installOrder, missing: installOrder.filter(key => this.raw(key) === 'uninstalled'), disableOrder,
       enabledDependents: disableOrder.filter(key => key !== id && status[this.raw(key)] === 'ENABLED') }

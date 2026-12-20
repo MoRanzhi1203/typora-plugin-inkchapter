@@ -5,7 +5,7 @@ import os from 'node:os'
 import { verifyRecovery } from './verify-installation-recovery.mjs'
 import { buildSelection } from './build-modules.mjs'
 import { installSelection, inspectPackage } from './module-installation.mjs'
-import { manage, applyReviewedBuild, rollbackReviewed, moduleTransition } from './module-manager.mjs'
+import { manage, applyReviewedBuild, rollbackReviewed, moduleTransition, switchInstalled } from './module-manager.mjs'
 
 const core = await buildSelection([])
 const nav = await buildSelection(['navigation'])
@@ -237,6 +237,28 @@ try {
   const addNav = await manage({ ...query, revision: refreshed.revision, selected: ['navigation', 'headings'] })
   await applyReviewedBuild(refreshed, addNav, both, isolated)
   const joint = await open()
+  const reviewSwitch = (id,op,token) => switchInstalled(config,id,op,token,isolated)
+  const stop = await reviewSwitch('source-safety','disable')
+  assert.deepEqual(stop.steps,[...joint.installed.map(m => m.id)].reverse())
+  assert.ok(!JSON.stringify(stop).includes('custom'))
+  await assert.rejects(reviewSwitch('pdf','enable'),/MODULE_NOT_INSTALLED/)
+  await assert.rejects(reviewSwitch('headings','disable',stop.token),/STALE_PLAN/)
+  await assert.rejects(switchInstalled(config,'source-safety','disable',stop.token,() => { throw Error('busy') }),/busy/)
+  assert.deepEqual(await readFile(untouched),before)
+  const off = await reviewSwitch('source-safety','disable',stop.token)
+  assert.equal(off.state,'SETTINGS_VERIFIED_RESTART_REQUIRED')
+  await assert.rejects(reviewSwitch('source-safety','disable',stop.token),/STALE_PLAN/)
+  const restoreHeading = await reviewSwitch('headings','enable')
+  assert.deepEqual(restoreHeading.steps,['source-safety','headings'])
+  await reviewSwitch('headings','enable',restoreHeading.token)
+  const preserved = JSON.parse(await readFile(untouched,'utf8')).settings
+  assert.equal(preserved.custom,true)
+  assert.deepEqual(preserved.moduleEnabled,{ navigation:false,headings:true,'source-safety':true })
+  const restoreNav = await reviewSwitch('navigation','enable')
+  await writeFile(untouched,JSON.stringify({version:11,settings:{custom:false}}))
+  await assert.rejects(reviewSwitch('navigation','enable',restoreNav.token),/STALE_PLAN/)
+  await writeFile(untouched,before)
+  await assert.rejects(reviewSwitch('source-safety','disable',stop.token),/STALE_PLAN/)
   const onlyNav = await manage({ ...query, revision: joint.revision, selected: ['navigation'] })
   assert.deepEqual(onlyNav.removed, ['headings']) // Do not remove the shared source provider.
   const keep = moduleTransition(joint,onlyNav,'uninstall','headings')

@@ -15,6 +15,19 @@ export interface ModuleSpec {
   resources: readonly string[]
 }
 
+/** The runtime uses the catalog order; offline recovery uses the verified installed order. */
+export function moduleImpact(order: readonly ModuleSpec[], id: string) {
+  const needs = new Set([id]), affected = new Set([id])
+  const reverse = [...order].reverse()
+  for (const m of reverse) if (needs.has(m.id)) for (const key of Object.keys(m.required)) needs.add(key)
+  for (const m of order) if (Object.keys(m.required).some(key => affected.has(key))) affected.add(m.id)
+  const requiredBy = order.filter(m => Object.hasOwn(m.required,id)).map(m => m.id)
+  const optionalFor = order.filter(m => m.optional.includes(id)).map(m => m.id)
+  const installOrder = order.filter(m => needs.has(m.id)).map(m => m.id)
+  const disableOrder = reverse.filter(m => affected.has(m.id)).map(m => m.id)
+  return { requiredBy, optionalFor, installOrder, disableOrder }
+}
+
 /** Local packages use an exact ABI. No implicit upgrade or untrusted discovery. */
 export function resolveModules(catalog: readonly ModuleSpec[], selected: readonly string[], abi: string, host: ReadonlySet<string>): ModuleSpec[] {
   const available = new Map<string, ModuleSpec>()

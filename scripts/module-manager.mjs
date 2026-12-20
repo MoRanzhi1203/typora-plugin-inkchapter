@@ -8,7 +8,9 @@ import { promisify } from 'node:util'
 import { ruleSpec } from '../src/core/rule-extension.ts'
 import { selectedRules, ruleReceipt } from './rule-packages.mjs'
 import { meetsVersion } from '../src/core/module-version.ts'
-import { resolveModules } from '../src/core/module-runtime.ts'
+import { moduleImpact, resolveModules } from '../src/core/module-runtime.ts'
+import { commitSettings } from '../src/infrastructure/settings-transaction.ts'
+import { sampleDisk } from '../src/infrastructure/document-version-io.ts'
 import { SETTINGS_SCHEMA_VERSION } from '../src/core/settings-schema.ts'
 import { regularBytes, withInstaller } from './installation-journal.mjs'
 import { inspectPackage, installSelection, recoveryStatus, recoverInstallation } from './module-installation.mjs'
@@ -138,6 +140,49 @@ async function requireOffline() {
   const { stdout } = await promisify(execFile)(ps, ['-NoProfile', '-NonInteractive', '-Command',
     "[System.Diagnostics.Process]::GetProcessesByName('Typora').Length"], { windowsHide: true, timeout: 10000 })
   if (stdout.trim() !== '0') throw Error('请先保存文档并退出所有 Typora 实例，再应用更改。')
+}
+
+// Recovery uses the installed receipt, not a potentially newer workspace dependency graph.
+// Do not expose raw settings in the review, including on malformed configurations.
+async function switchReview(config,head,moduleId,operation) {
+  const state = await snapshot(config,head)
+  if (!state.verified) throw Error('UNVERIFIED_INSTALLATION')
+  if (!['enable','disable'].includes(operation)) throw Error('INVALID_REQUEST')
+  const { index } = await inspectPackage(path.join(config,'plugins',manifest.id),state.previous)
+  if (!index.modules.some(m => m.id === moduleId)) throw Error('MODULE_NOT_INSTALLED')
+  const file = path.join(config,'data',manifest.id + '.json')
+  const sample = state.settings ? sampleDisk(file) : null
+  if (sample && (sample.version.sha !== state.settings || sample.version.encoding !== 'utf8')) throw Error('CONFIG_CONFLICT')
+  const raw = sample ? JSON.parse(sample.bytes.toString('utf8')) : { version:SETTINGS_SCHEMA_VERSION,settings:{} }
+  if (raw.version !== SETTINGS_SCHEMA_VERSION) throw Error('SETTINGS_MIGRATION_REQUIRED')
+  const flags = raw.settings.moduleEnabled === undefined ? {} : raw.settings.moduleEnabled
+  if (!isObject(flags) || Object.values(flags).some(value => typeof value !== 'boolean')) throw Error('CONFIG_CONFLICT')
+  const { installOrder,disableOrder } = moduleImpact(index.modules,moduleId)
+  const enable = operation === 'enable'
+  const steps = (enable ? installOrder : disableOrder).filter(key => (flags[key] !== false) !== enable)
+  const review = { operation,moduleId,steps,revision:state.revision,digest:state.previous,restartRequired:true,
+    pluginEnabled:state.enabled,source:'verified-installation' }
+  const token = digest({ review,version:sample?.version ?? null })
+  const next = { ...raw,settings:{ ...raw.settings,moduleEnabled:{ ...flags,...Object.fromEntries(steps.map(key => [key,enable])) } } }
+  return { plan:{...review,token}, before:JSON.stringify(raw), after:JSON.stringify(next) }
+}
+
+export async function switchInstalled(config,moduleId,operation,token,assertOffline = requireOffline) {
+  return withInstaller(config,async journal => {
+    if (await journal.read()) throw Error('RECOVERY_REQUIRED')
+    const head = await journal.head()
+    const { plan,before,after } = await switchReview(config,head,moduleId,operation)
+    if (token === undefined) return plan
+    if (token !== plan.token) throw Error('STALE_PLAN')
+    if (!plan.steps.length) return { ...plan,state:'UNCHANGED' }
+    await assertOffline(config)
+    const fresh = await switchReview(config,await journal.head(),moduleId,operation)
+    if (fresh.plan.token !== token) throw Error('STALE_PLAN')
+    commitSettings(config,before,after,() => {})
+    const result = await switchReview(config,await journal.head(),moduleId,operation)
+    if (result.plan.steps.length || result.plan.digest !== plan.digest || result.before !== after) throw Error('CONFIG_UNCONFIRMED')
+    return { ...plan,state:'SETTINGS_VERIFIED_RESTART_REQUIRED',nextRevision:result.plan.revision }
+  })
 }
 
 async function current(config) {

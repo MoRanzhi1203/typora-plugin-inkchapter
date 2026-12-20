@@ -6,7 +6,7 @@ import { buildSelection } from './build-modules.mjs'
 import { checkProject } from './extension.mjs'
 import { inspectPackage } from './module-installation.mjs'
 import { canonical, exists, regularBytes } from './installation-journal.mjs'
-import { manage, moduleTransition } from './module-manager.mjs'
+import { manage, moduleTransition, switchInstalled } from './module-manager.mjs'
 import { directory, ensure, fingerprint, root, storage, workspace } from './development-workspace.mjs'
 import { extensionId } from '../src/core/rule-extension.ts'
 
@@ -119,6 +119,15 @@ async function profilePath(profile) {
   const config = path.join(dir,'.typora')
   await canonical(config)
   return config
+}
+export async function planSwitch(_,profile,operation,moduleId) {
+  const plan = await switchInstalled(await profilePath(profile),moduleId,operation)
+  return { profile,...plan }
+}
+export async function applySwitch(_,profile,operation,moduleId,token) {
+  id(token)
+  const result = await switchInstalled(await profilePath(profile),moduleId,operation,token)
+  return { profile,...result }
 }
 export async function profileStatus(_,profile) {
   const config = await profilePath(profile)

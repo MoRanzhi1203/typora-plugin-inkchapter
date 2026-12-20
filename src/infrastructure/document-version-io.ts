@@ -3,7 +3,7 @@ import { createHash } from 'crypto'
 import * as fs from 'fs'
 import * as path from 'path'
 import type { ContentVersion, FileVersion } from '../core/document-version'
-import { fileKey } from './document-file-watch'
+import { fileKey } from './document-file-watch.ts'
 
 export const asBytes = (data: Buffer) => new Uint8Array(data.buffer,data.byteOffset,data.byteLength)
 export const digest = (data: string | Buffer) => createHash('sha256').update(typeof data === 'string' ? data : asBytes(data)).digest('hex')
