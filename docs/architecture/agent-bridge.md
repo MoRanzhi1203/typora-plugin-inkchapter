@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.73.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.74.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -426,6 +426,12 @@ imageDownload 需要 repositoryRead、已选择的仓库、本人绑定到 downl
 - inkchapter_plan_image_download 传 docId、version、clientId、target=authorized 或 document（后者另核对已授权目录就是稿件所在目录）、targets 数组中 1–24 个不同的 list_repository 图片 resourceId。按固定提交校验图片并核对同名文件；单图不超过 8 MiB 和配置上限，整批最多 32 MiB。IMAGE_DOWNLOAD_PLANNED 返回 planId、sha256、过期时间和各目标状态，最多 60 秒且不超过源清单时效。
 - inkchapter_execute_image_download 传相同文档版本、新 clientId、ownerEpoch、planId、candidateHash。重验提交、授权、目录、有效策略及内容摘要。只独占新建或复用同名同内容普通文件。按内容合并物理文件，保留各远端位置，分别返回 IMAGE_FILE_VERIFIED 或 IMAGE_FILE_REUSED 和 IMAGE_INDEX_VERIFIED。收回后拒绝新写入，先前已完成的文件不会自动撤销。
 - 该入口不接受任意 URL、绝对路径或文件名，不改写正文。旧的提案式引用下载保留。
+
+## 便携图片包
+
+packageExport、packageReceive 独立绑定 packageSource 与 packageTarget。inkchapter_plan_image_package 传 docId、version、clientId、name 和 method（folder 或 zip），inkchapter_plan_image_receive 不传 method。每个 name 只表示新子目录叶名。预案最多 60 秒，128 处图片、单张 8 MiB、本地合计 32 MiB。inkchapter_export_image_package 与 inkchapter_receive_image_package 传同一文档和版本、新 clientId、ownerEpoch、planId、candidateHash。使用 get_task_status 和 cancel_task。
+
+复用 exportSharePackage 与 importSharePackage。导出核对当前已保存正文、设置与项目根；接收要求已解压目录、唯一 Markdown，清单存在时逐项核对。始终保留远端引用，不开启下载和上传。执行验证源文件身份和授权目录，逐处比较成品图片摘要。导出还对照暂存目录中的摘要回读所有发布文件，包括可选 ZIP。接收只创建新项目，不切换文档。
 
 ## 离线清单与工作副本
 

@@ -2,7 +2,10 @@ import * as path from 'path'
 import { webGrant,fetchAuthorizedImage } from './authorized-web-image'
 import { downloadSelected } from './repository-download'
 import { ImageOfflineService } from './image-offline-service'
-import { findImagePathConflicts } from './image-path-policy'
+import { importSharePackage,findShareDocument } from './image-share-import'
+import { exportSharePackage,SHARE_MANIFEST_FILENAME } from './image-share-package'
+import { decodeProjectMarkdown } from './image-project-scan'
+import { findImagePathConflicts,resolveImagePlacement } from './image-path-policy'
 import type { FetchLike } from './image-remote-fetch'
 import { ImageAssetIndex } from './image-asset-index'
 import { ImageAssetService } from './image-asset-service'
@@ -32,6 +35,7 @@ export function repositoryAccess(data:()=>string,read:()=>Partial<ImageSettings>
     profile.remoteDirectory.length <= 512 && profile.remoteDirectory.split('/').length <= 16 && repositoryName(profile).length <= 160 &&
     !/[\u202a-\u202e\u2066-\u2069\x00-\x1f]/.test(repositoryName(profile) + profile.remoteDirectory + profile.branch)
   return {
+    packages:{ importSharePackage,findShareDocument,exportSharePackage,manifestName:SHARE_MANIFEST_FILENAME,decodeProjectMarkdown,resolveImagePlacement },
     webGrant,fetchAuthorizedImage,locateRepositoryImage,shareIndex,imageDestination,permanentLink,download:downloadSelected.bind(undefined,root),
     index:resolveImageDataPaths(root).assetIndexFile,
     offline(settings:ImageSettings,fetchImpl:FetchLike) {

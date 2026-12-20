@@ -10,7 +10,7 @@ import { EMPTY_IMAGE_REMOTE_PROFILE,resolveImageSettings } from '../image-manage
 import { repositoryAccess } from '../image-management/repository-access'
 import type { ImageCredentialStore } from '../image-management/image-credential-store'
 import { contentsBody,type githubContentsRequest } from '../image-management/github-connection-test'
-import type { Permission } from './protocol'
+import { taskNeedsInputCheck,type Permission } from './protocol'
 import { client } from './session-fixture'
 import { imagePlacementCandidate } from '../image-management/image-placement-candidate'
 import { assetServices } from './assets'
@@ -73,6 +73,7 @@ function setup(permission:Permission='repositoryRead',destination:'private'|'pub
       content:state.corrupt ? Buffer.alloc(bytes.length).toString('base64') : bytes.toString('base64'),size:bytes.length,download_url:'hidden-signed' })
     throw Error('unexpected')
   })
+  const packages = permission.startsWith('package')
   const offline = permission.startsWith('offline')
   const settings = () => resolveImageSettings({ enabled:true,initialized:true,...(offline && dir && { offline:{ root:join(dir,'pins') } }),uploadService:state.disabled ? 'none' : 'github',remoteProfiles:[profile,
     { ...profile,repository:'other',remoteProfileId:'hidden-other' }] })
@@ -83,8 +84,8 @@ function setup(permission:Permission='repositoryRead',destination:'private'|'pub
   const services = assetServices({ placement:()=>imagePlacementCandidate,installed:()=>false,convert:()=>undefined,library:()=>undefined,repositories:()=>access,policy:()=>policy })
   const web = permission === 'webDownload' || permission === 'webLocalize'
   const grants:Permission[] = offline ? [...(permission==='offlineRefresh' ? ['offlineRefresh','offlinePin'] as const : [permission]),...(mixed ? ['repositoryRead'] as const : [])] : mixed && upload ? ['imageUpload','imageDownload','repositoryRead','sourceImages'] : mixed ? ['webDownload','imageDownload','repositoryRead'] : web ? (permission === 'webLocalize' ? ['webDownload','webLocalize'] : ['webDownload']) : download ? localize ? ['imageDownload','imageLocalize','repositoryRead'] : [permission,'repositoryRead'] : upload ? [permission,'sourceImages'] : [permission]
-  const c = client(offline || sharing || writing || web || download ? 'operate' : 'read',{ services },false,false,grants,key,undefined,undefined,
-    dir ? { sourceRoot:join(dir,'input'),downloadRoot:join(dir,'downloads'),...(offline && { offlineRoot:join(dir,'pins') }),...(web && { webOrigins:'https://img.example.org' }) } : {},web && !mixed ? [] : [
+  const c = client(packages || offline || sharing || writing || web || download ? 'operate' : 'read',{ services },false,false,grants,key,undefined,undefined,
+    dir ? { ...(packages && { packageSource:permission==='packageReceive' ? join(dirname(dir),'out','bundle') : dir,packageTarget:join(dirname(dir),permission==='packageReceive' ? 'received' : 'out') }),sourceRoot:join(dir,'input'),downloadRoot:join(dir,'downloads'),...(offline && { offlineRoot:join(dir,'pins') }),...(web && { webOrigins:'https://img.example.org' }) } : {},web && !mixed ? [] : [
     { ...access.choices()[0],cli:false,...(upload && { upload:destination }),...(creating && { create:destination }),...(updating && { update:destination }) },...(sharing ? [{ ...access.choices()[1],cli:false,share:destination }] : []) ])
   const run = async (tool:string,params:Record<string,unknown>={}) => {
     const args = { ...c.ref,clientId:opaque(),...params }
@@ -351,6 +352,79 @@ describe('selected repository image downloads',()=>{
       }
       expect(c.write).not.toHaveBeenCalled()
     } finally { if (dirname(dir) === base && realpathSync(dir) === dir) rmSync(dir,{ recursive:true }) }
+  })
+})
+
+describe('portable image projects',()=>{
+  it('requires native IME clearance before handoff requests but keeps status and cancellation usable',()=>{
+    for (const suffix of ['export_image_package','receive_image_package','execute_offline_pin','execute_offline_copy','execute_dual_links',
+      'execute_batch_image_download','execute_batch_image_upload','execute_web_image_download','execute_web_image_localization'])
+      expect(taskNeedsInputCheck('inkchapter_'+suffix),suffix).toBe(true)
+    for (const suffix of ['get_task_status','cancel_task','inspect_resources','get_edit_state','plan_image_package','plan_dual_links'])
+      expect(taskNeedsInputCheck('inkchapter_'+suffix),suffix).toBe(false)
+    expect(taskNeedsInputCheck('__proto__')).toBe(false)
+  })
+  it.each(['folder','zip','receive','plain','manifest','ambiguous','stale','dirty','ime','revoke','race','outside','name','tamper','timeout','remote','renamed','swapZip'])('verifies the exact package without external connections: %s',async event=>{
+    const base = realpathSync(tmpdir()), temp = mkdtempSync(join(base,'ink-package-')), dir = join(temp,'project')
+    const file = join(dir,'assets','images','pic.png'), draft = join(dir,'draft.md'), target = join(temp,'out','bundle')
+    const received = join(temp,'received','copy')
+    try {
+      mkdirSync(join(dir,'assets','images'),{recursive:true}); mkdirSync(join(temp,'out')); mkdirSync(join(temp,'received'))
+      const { c,run,request,image,access } = setup('packageExport','private',dir)
+      const body = '# Draft\n\n![1](assets/images/pic.png)\n\n![2](assets/images/pic.png)\n\n![3](https://img.example.org/link.png)\n'
+      writeFileSync(draft,event==='dirty' ? 'earlier' : body); writeFileSync(file,new Uint8Array(image))
+      c.live.markdown=body; c.ref.version=c.call('get_active_document').data.version
+      const zip = event==='zip' || event==='swapZip'
+      if (event==='outside') writeFileSync(file,'not an image')
+      if (event==='swapZip') {
+        const actual = access.packages.exportSharePackage
+        vi.spyOn(access.packages,'exportSharePackage').mockImplementation(async options=>{
+          const result = await actual(options)
+          if (result.zipPath) writeFileSync(result.zipPath,'other')
+          return result
+        })
+      }
+      const plan = await run('plan_image_package',{ name:event==='name' ? '../bundle' : 'bundle',method:zip ? 'zip' : 'folder' })
+      expect(existsSync(target)).toBe(false); expect(request).not.toHaveBeenCalled()
+      if (['dirty','outside','name'].includes(event)) { expect(plan.reason ?? plan.code).toBeTruthy(); return }
+      expect(plan.status,JSON.stringify(plan)).toBe('SUCCEEDED')
+      expect(plan.outputs[0].details).toMatchObject({ images:1,references:3,remote:1,zip })
+      expect(await c.sessions.handoff(c.id)).toBe(true)
+      const args = { ownerEpoch:c.call('get_edit_state').data.ownerEpoch,planId:plan.outputs[0].planId,candidateHash:plan.outputs[0].sha256 }
+      if (event==='ime') c.port.inputClear = async()=>false
+      if (event==='revoke') c.port.inputClear = async()=>{c.sessions.reclaim();return true}
+      if (event==='timeout') c.expire()
+      if (event==='tamper') args.candidateHash='a'.repeat(64)
+      if (event==='stale') writeFileSync(file,'other')
+      if (event==='race') mkdirSync(target)
+      const result = await run('export_image_package',args)
+      expect(c.write).not.toHaveBeenCalled(); expect(request).not.toHaveBeenCalled(); expect(readFileSync(draft,'utf8')).toBe(body)
+      if (event==='swapZip') { expect(result.status).toBe('UNCERTAIN'); return }
+      if (['stale','race','ime','revoke','tamper','timeout'].includes(event)) {
+        expect(result.reason ?? result.code).toBeTruthy(); expect(existsSync(target)).toBe(event==='race'); return
+      }
+      expect(result.status,JSON.stringify(result)).toBe('SUCCEEDED')
+      const manifest = join(target,'inkchapter-images.json')
+      expect(result.outputs[0].details.manifestSha256).toBe(createHash('sha256').update(new Uint8Array(readFileSync(manifest))).digest('hex'))
+      if (zip) expect(result.outputs[0].details.zipSha256).toBe(createHash('sha256').update(new Uint8Array(readFileSync(join(target,'draft.zip')))).digest('hex'))
+      if (['zip','folder'].includes(event)) return
+      if (event==='plain') renameSync(manifest,join(target,'no-manifest.json'))
+      if (event==='ambiguous') writeFileSync(join(target,'foreign.md'),'other')
+      if (event==='manifest') writeFileSync(manifest,'{}')
+      const peer = setup('packageReceive','private',dir)
+      const review = await peer.run('plan_image_receive',{ name:'copy' })
+      if (event==='ambiguous' || event==='manifest') { expect(review.reason ?? review.code).toBeTruthy(); expect(existsSync(received)).toBe(false); return }
+      expect(review.status,JSON.stringify(review)).toBe('SUCCEEDED')
+      expect(await peer.c.sessions.handoff(peer.c.id)).toBe(true)
+      if (event==='renamed') renameSync(join(target,'draft.md'),join(target,'changed.md'))
+      const outcome = await peer.run('receive_image_package',{ planId:review.outputs[0].planId,candidateHash:review.outputs[0].sha256,
+        ownerEpoch:peer.c.call('get_edit_state').data.ownerEpoch })
+      expect(peer.request).not.toHaveBeenCalled(); expect(peer.c.write).not.toHaveBeenCalled()
+      if (event==='renamed') { expect(outcome.reason ?? outcome.code).toBeTruthy(); expect(existsSync(received)).toBe(false); return }
+      expect(outcome.status,JSON.stringify(outcome)).toBe('SUCCEEDED')
+      expect(readFileSync(join(received,'draft.md'),'utf8')).toContain('https://img.example.org/link.png')
+      expect(outcome.outputs[0].details).toMatchObject({ remote:1,references:3,images:1 })
+    } finally { if (dirname(temp)===base && realpathSync(temp)===temp) rmSync(temp,{recursive:true}) }
   })
 })
 

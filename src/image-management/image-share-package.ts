@@ -31,6 +31,7 @@ export interface SharePackageOptions {
   /** 目标文件名覆盖；默认保留原文件名。 */
   documentName?: string
   /** Interactive exports must match the saved editor snapshot and remain in the same document. */
+  beforePublish?:(files:ReadonlyMap<string,string>)=>void
   snapshot?: { markdown: string; current: () => boolean; revalidatePolicy?: () => Promise<boolean> }
   now?: Date
 }
@@ -316,6 +317,10 @@ export async function exportSharePackage(options: SharePackageOptions): Promise<
     }
     if (await migrationPathExists(outDir,true)) throw Error('TARGET_EXISTS')
     await checkSnapshot()
+    if (options.beforePublish) {
+      const folder = stage
+      options.beforePublish(new Map([...owned].map(([file,hash])=>[path.relative(folder,file),hash])))
+    }
     await fs.rename(stage,outDir)
     stage = undefined
 

@@ -609,9 +609,14 @@ export class Sessions {
         const offline = permissions.includes('offlinePin') || permissions.includes('offlineCopy'), refreshPins = permissions.includes('offlineRefresh')
         if (refreshPins && !permissions.includes('offlinePin') || offline && !continuous) throw new Refusal('PERMISSION_DENIED')
         if (offline && (!this.source.services?.repositories?.()?.offline || !this.source.services?.policy?.())) throw new Refusal('CAPABILITY_UNAVAILABLE')
-        const directory = offline || locations || sourceImages || web || download ? bindDirectories({ ...(locations && directories),
+        const packages = permissions.includes('packageExport') || permissions.includes('packageReceive')
+        if (packages && !continuous) throw new Refusal('PERMISSION_DENIED')
+        if (packages && (!this.source.services?.repositories?.()?.packages || !this.source.services?.policy?.())) throw new Refusal('CAPABILITY_UNAVAILABLE')
+        const directory = packages || offline || locations || sourceImages || web || download ? bindDirectories({ ...(locations && directories),
+          packageSource:packages ? directories.packageSource : undefined,packageTarget:packages ? directories.packageTarget : undefined,
           offlineRoot:offline || locations ? directories.offlineRoot : undefined,
           sourceRoot:sourceImages ? directories.sourceRoot : undefined,downloadRoot:web || download ? directories.downloadRoot : undefined }) : undefined
+        if (packages) { directory!('packageSource'); directory!('packageTarget') }
         if (offline) directory!('offlineRoot')
         if (web || download) directory!('downloadRoot')
         if (sourceImages) directory!('sourceRoot')
@@ -702,7 +707,7 @@ export class Sessions {
             ...(web || download ? ['resource.download'] as const : []),
             ...(remoteCreate ? ['resource.create'] as const : []), ...(update ? ['resource.overwrite'] as const : []),
             ...(libraryIndex ? ['gallery.index'] as const : []),
-            ...(images || directImages || placing || webLocal || localize ? ['resource.read','resource.transfer'] as const : []), ...(refreshPins ? ['export.overwrite'] as const : []), ...(exports || offline || inlineShare ? ['export.create'] as const : []),
+            ...(images || directImages || placing || webLocal || localize ? ['resource.read','resource.transfer'] as const : []), ...(refreshPins ? ['export.overwrite'] as const : []), ...(exports || packages || offline || inlineShare ? ['export.create'] as const : []),
             ...(editFlows ? ['workflow.manage'] as const : []), ...(permissions.includes('workflowRun') ? ['workflow.run'] as const : []),
             ...(configWrite ? ['config.read','config.write'] as const : []),
             ...(permissions.includes('formatDelete') ? ['config.delete-format'] as const : []),
@@ -762,7 +767,7 @@ export class Sessions {
         }
         if (permissions.some(usesResources) && this.source.services) p.tasks = new ResourceTasks(this.source, p.grant, this.now,
           () => this.io.update(), () => this.peers.get(id) === p && p.expires > this.now(),
-          record,offline || imageCancel || inlineShare || placing || directImages || web || download || upload || publish || remoteCreate || update || policy || libraryIndex ? control : undefined,directory,repositories,webGrant)
+          record,packages || offline || imageCancel || inlineShare || placing || directImages || web || download || upload || publish || remoteCreate || update || policy || libraryIndex ? control : undefined,directory,repositories,webGrant)
         if (p.grant.propose) p.operations = new Operations(this.source, p.grant, this.now,
           record, () => this.io.update())
         if (permissions.includes('workflowRun') && p.configuration) p.workflows = new Workflows({
@@ -1106,7 +1111,7 @@ export class Sessions {
         throw new Refusal('DOCUMENT_LOCKED')
       }
       const structure = structural(tool, value.args)
-      if ((tool.includes('_offline_') || tool.endsWith('_window_images') || tool.endsWith('_inline_share') || placementTool(tool) || repositoryTool(tool) || sourceTool(tool) || tool.endsWith('_image_scope') || tool.endsWith('_library') || tool === 'inkchapter_inspect_image_storage') && p.inbox?.receipt) throw new Refusal('PERMISSION_DENIED')
+      if ((tool.endsWith('_image_package') || tool.endsWith('_image_receive') || tool.includes('_offline_') || tool.endsWith('_window_images') || tool.endsWith('_inline_share') || placementTool(tool) || repositoryTool(tool) || sourceTool(tool) || tool.endsWith('_image_scope') || tool.endsWith('_library') || tool === 'inkchapter_inspect_image_storage') && p.inbox?.receipt) throw new Refusal('PERMISSION_DENIED')
       if (tool.endsWith('_image_conversion') && (!p.grant?.permissions.includes('imageConvert') || p.inbox?.receipt)) throw new Refusal('PERMISSION_DENIED')
       if ((structure || tool === 'inkchapter_propose_replacement') && p.inbox?.receipt) throw new Refusal('PERMISSION_DENIED')
       const service = structure ? 'operations' : route(tool).service
@@ -1117,7 +1122,7 @@ export class Sessions {
         !!value.args.clientId && !!p.tasks?.hasIntent(value.args.clientId))
       if (tool === 'inkchapter_get_edit_state' && !p.grant?.propose) throw new Refusal('PERMISSION_DENIED')
       if (this.editing.busy && (tool === 'inkchapter_request_apply' || service === 'tasks' && !value.args.taskId &&
-          tool !== 'inkchapter_inspect_resources' && !sourceTool(tool) && tool !== 'inkchapter_inspect_image_storage' && !repositoryTool(tool) && !tool.includes('_offline_') && !tool.endsWith('_image_scope') && !tool.endsWith('_library') && !tool.endsWith('_window_images') && !tool.endsWith('_inline_share') && !placementTool(tool) && tool !== 'inkchapter_plan_image_conversion')) throw new Refusal('TASK_BUSY')
+          tool !== 'inkchapter_inspect_resources' && !sourceTool(tool) && tool !== 'inkchapter_inspect_image_storage' && !repositoryTool(tool) && !tool.endsWith('_image_package') && !tool.endsWith('_image_receive') && !tool.includes('_offline_') && !tool.endsWith('_image_scope') && !tool.endsWith('_library') && !tool.endsWith('_window_images') && !tool.endsWith('_inline_share') && !placementTool(tool) && tool !== 'inkchapter_plan_image_conversion')) throw new Refusal('TASK_BUSY')
       if (tool === 'inkchapter_get_edit_state' && this.editing.holder === p.session) this.editing.check(this.target(p))
       if (p.workflows?.busy && !['inkchapter_get_workflow_status','inkchapter_cancel_workflow','inkchapter_run_workflow',
         'inkchapter_get_edit_state','inkchapter_get_capabilities'].includes(tool)) throw new Refusal('TASK_BUSY')

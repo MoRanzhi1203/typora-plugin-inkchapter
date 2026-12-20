@@ -1,6 +1,6 @@
 /** Shared, closed schemas. No host, SDK or platform imports. */
 export const protocol = '1.4'
-export const connectorVersion = '1.73.0'
+export const connectorVersion = '1.74.0'
 export const frameLimit = 65536
 export const idPattern = /^[a-f0-9]{32}$/
 export type Patch = { start: number; end: number; before: string; after: string }
@@ -59,6 +59,8 @@ export const permissions = {
   libraryRead: '查看已配置本地图库的文件名、大小、收录状态并校验内容摘要',
   libraryIndex: '将已校验的本地图片收录到索引（含查看文件名，需连续修改，保留原文件）',
   imageCancel: '取消本窗口独立模式的待上传图片、下载或转换（包括用户启动的任务；需交接，已发送的请求无法撤回）',
+  packageExport: '扫描授权项目并新建本稿图片分享包（保留远程链接，需交接）',
+  packageReceive: '读取授权的分享包并接收到新建子目录（不联网，需交接）',
   offlinePin: '固定已保存稿件的离线图片并新建清单（仅配置的离线目录；需交接）',
   offlineRefresh: '允许更新当前稿件已有的离线清单（需固定权限）',
   offlineCopy: '在授权目录内新建离线工作副本（可读取当前稿件已固定的图片；需交接）',
@@ -193,6 +195,10 @@ export const tasks = {
   inkchapter_execute_offline_pin: verifiedExecution,
   inkchapter_plan_offline_copy: schema({ ...action,name:{ type:'string',maxLength:96 } }),
   inkchapter_execute_offline_copy: verifiedExecution,
+  inkchapter_plan_image_package: schema({ ...action,name:{ type:'string',maxLength:96 },method:{ type:'string',enum:['folder','zip'] } }),
+  inkchapter_export_image_package: verifiedExecution,
+  inkchapter_plan_image_receive: schema({ ...action,name:{ type:'string',maxLength:96 } }),
+  inkchapter_receive_image_package: verifiedExecution,
   inkchapter_plan_repository_create: schema({ ...uploadSource,slot:{ type:'integer',minimum:0,maximum:11 },name:{ type:'string',maxLength:120 } },
     [...required,'clientId','target','slot','name']),
   inkchapter_create_repository_file: verifiedExecution,
@@ -219,6 +225,11 @@ export const tasks = {
   inkchapter_cancel_task: job,
 }
 export type TaskTool = keyof typeof tasks
+/** New task contracts with an edit epoch must check native IME state before even accepting the request. */
+export function taskNeedsInputCheck(tool:unknown) {
+  return typeof tool === 'string' && Object.prototype.hasOwnProperty.call(tasks,tool) &&
+    Object.prototype.hasOwnProperty.call(tasks[tool as TaskTool].properties,'ownerEpoch')
+}
 export function permitted(permissions: readonly Permission[], service: { formats(): Format[]; actions(): Transfer[]; gallery(): string[]; share(): boolean;windowImages?:unknown;inlineShare?():unknown;placement?():unknown;storage?():unknown;policy?():unknown;repositories?():unknown }) {
   const has = (p: Permission) => permissions.includes(p)
   const formats = has('export') ? service.formats() : []
@@ -231,12 +242,13 @@ export function permitted(permissions: readonly Permission[], service: { formats
   const local = has('libraryRead') && service.gallery().includes('library')
   const imageScopes = (has('imageDocument') || has('imageFolder') || has('imageGlobal')) && service.policy?.()
     ? { document:has('imageDocument'),folder:has('imageFolder'),global:has('imageGlobal'),locations:has('imageLocations'),initialize:has('imageInitialize'),adopt:has('imageAdopt'),automation:has('imageAutomation') } : undefined
+  const packages = (has('packageExport') || has('packageReceive')) && !!service.repositories?.() && !!service.policy?.()
   const offline = (has('offlinePin') || has('offlineCopy')) && !!service.repositories?.() && !!service.policy?.()
   const webDownload = has('webDownload') && !!service.repositories?.() && !!service.policy?.()
   const download = has('imageDownload') && has('repositoryRead') && !!service.policy?.()
   const repositories = has('repositoryCheck') && service.repositories?.()
     ? { list:has('repositoryList'),read:has('repositoryRead'),share:has('repositoryShare'),download,localize:download && has('imageLocalize') && !!service.placement?.(),upload:has('imageUpload') && has('sourceImages') && !!service.policy?.(),create:has('repositoryCreate'),update:has('repositoryUpdate') } : undefined
-  return { formats, actions, gallery, ...(offline && { offline:{ pin:has('offlinePin'),copy:has('offlineCopy'),refresh:has('offlineRefresh') } }), ...(webDownload && { webDownload:true,webLocalize:has('webLocalize') && !!service.placement?.() }), ...(has('imageCancel') && !!service.windowImages && { windowImages:true }), ...(has('imageShare') && !!service.inlineShare?.() && { inlineShare:true }), ...(place && { placement:{ absolute:has('filePath') } }), ...(has('sourceImages') && { sourceImages:true }), ...(has('copyImages') && { copyImages:true }), ...(repositories && { repositories }), ...(imageScopes && { imageScopes }), ...(has('libraryStats') && service.storage?.() ? { libraryStats:true } : {}), ...(local && { libraryRead:true,libraryIndex:has('libraryIndex') }), ...(conversions && { conversions }), inspect: webDownload || !!repositories?.download || place || has('resources') || has('copyImages') || has('imageConvert') || !!repositories?.create || !!repositories?.update, share: has('share') && has('gallery') && has('remoteWrite') && service.share() }
+  return { formats, actions, gallery, ...(packages && { packages:{ export:has('packageExport'),receive:has('packageReceive') } }), ...(offline && { offline:{ pin:has('offlinePin'),copy:has('offlineCopy'),refresh:has('offlineRefresh') } }), ...(webDownload && { webDownload:true,webLocalize:has('webLocalize') && !!service.placement?.() }), ...(has('imageCancel') && !!service.windowImages && { windowImages:true }), ...(has('imageShare') && !!service.inlineShare?.() && { inlineShare:true }), ...(place && { placement:{ absolute:has('filePath') } }), ...(has('sourceImages') && { sourceImages:true }), ...(has('copyImages') && { copyImages:true }), ...(repositories && { repositories }), ...(imageScopes && { imageScopes }), ...(has('libraryStats') && service.storage?.() ? { libraryStats:true } : {}), ...(local && { libraryRead:true,libraryIndex:has('libraryIndex') }), ...(conversions && { conversions }), inspect: webDownload || !!repositories?.download || place || has('resources') || has('copyImages') || has('imageConvert') || !!repositories?.create || !!repositories?.update, share: has('share') && has('gallery') && has('remoteWrite') && service.share() }
 }
 export function supports(tool: TaskTool, access: ReturnType<typeof permitted>) {
   switch (tool) {
@@ -246,6 +258,8 @@ export function supports(tool: TaskTool, access: ReturnType<typeof permitted>) {
     case 'inkchapter_plan_image_localization': case 'inkchapter_execute_image_localization': return !!access.repositories?.localize
     case 'inkchapter_plan_document_image_download': case 'inkchapter_execute_document_image_download':
     case 'inkchapter_plan_image_download': case 'inkchapter_execute_image_download': return !!access.repositories?.download
+    case 'inkchapter_plan_image_package': case 'inkchapter_export_image_package': return !!access.packages?.export
+    case 'inkchapter_plan_image_receive': case 'inkchapter_receive_image_package': return !!access.packages?.receive
     case 'inkchapter_plan_offline_pin': case 'inkchapter_execute_offline_pin': return !!access.offline?.pin
     case 'inkchapter_plan_offline_copy': case 'inkchapter_execute_offline_copy': return !!access.offline?.copy
     case 'inkchapter_plan_dual_links': case 'inkchapter_execute_dual_links': return !!access.repositories?.upload && !!access.repositories.download
@@ -465,6 +479,10 @@ export const routes = {
   inkchapter_execute_offline_pin:'image.pin',
   inkchapter_plan_offline_copy:'image.offline-copy-plan',
   inkchapter_execute_offline_copy:'image.offline-copy',
+  inkchapter_plan_image_package:'image.package-plan',
+  inkchapter_export_image_package:'image.package',
+  inkchapter_plan_image_receive:'image.receive-plan',
+  inkchapter_receive_image_package:'image.receive',
   inkchapter_plan_repository_create:'remote.create-plan',
   inkchapter_create_repository_file:'remote.create',
   inkchapter_plan_repository_update:'remote.update-plan',

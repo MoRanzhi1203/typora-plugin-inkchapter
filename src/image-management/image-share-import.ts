@@ -71,6 +71,7 @@ export interface ImportSharePackageOptions {
   current?: () => boolean
   signal?: AbortSignal
   /** Interactive receipt only: confirm the actual document and reserve an unused project folder. */
+  beforePublish?:()=>Promise<void>
   confirmNewProject?: (document: string, references: number, verifiedManifest: boolean) => boolean
   /** 是否下载远程图片到接收者资源根；默认 false（保留远程 URL）。 */
   downloadRemote?: boolean
@@ -249,6 +250,8 @@ export async function importSharePackage(options: ImportSharePackageOptions): Pr
     if (existingDocument || !isInside(targetProjectRoot, targetAssetRoot) ||
         await migrationPathExists(targetProjectRoot, true)) return reject('TARGET_PROJECT_EXISTS')
     if (!current() || !newProject(sourceDocument, references.length, manifestUsed) || !current()) return reject('IMPORT_CANCELLED')
+    await options.beforePublish?.()
+    if (!current()) return reject('IMPORT_CANCELLED')
     try { await fs.mkdir(targetProjectRoot) } catch { return reject('TARGET_PROJECT_UNAVAILABLE') }
   }
   const replacements = new Map<string, string>()
@@ -284,6 +287,8 @@ export async function importSharePackage(options: ImportSharePackageOptions): Pr
     const reused = await migrationPathExists(target)
     if (reused) await checkMigrationFile(target,digest.sha256,'TARGET_CONFLICT')
     else {
+      await options.beforePublish?.()
+      if (!current()) throw Error('IMPORT_CANCELLED')
       await copyMigrationFile(sourcePath,target,digest.sha256)
       copied++
     }
@@ -477,6 +482,8 @@ export async function importSharePackage(options: ImportSharePackageOptions): Pr
       const [start,end] = key.split(':').map(Number)
       return {start,before:content.slice(start,end),after}
     }))
+    await options.beforePublish?.()
+    if (!current()) throw Error('IMPORT_CANCELLED')
     await fs.mkdir(path.dirname(outputDocumentPath),{recursive:true})
     await migrationPathExists(path.dirname(outputDocumentPath),true)
     for (const [file,digest] of sources) await checkMigrationFile(file, digest, 'PACKAGE_IMAGE_CHANGED')
@@ -492,6 +499,8 @@ export async function importSharePackage(options: ImportSharePackageOptions): Pr
       try { await handle.writeFile(output) } finally { await handle.close() }
       await checkMigrationFile(temporary, createHash('sha256').update(output).digest('hex'), 'STAGING_CHANGED')
       if (original) await checkMigrationFile(outputDocumentPath,original,'TARGET_DOCUMENT_CHANGED')
+      if (!current()) throw Error('IMPORT_CANCELLED')
+      await options.beforePublish?.()
       if (!current()) throw Error('IMPORT_CANCELLED')
       if (original) await fs.rename(temporary, outputDocumentPath)
       else await fs.link(temporary, outputDocumentPath) // publish complete bytes without replacing a concurrent document
