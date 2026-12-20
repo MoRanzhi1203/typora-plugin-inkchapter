@@ -1,5 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach,expect,it,vi } from 'vitest'
+import { mkdtempSync,rmSync,realpathSync } from 'fs'
+import { join,dirname } from 'path'
+import { tmpdir } from 'os'
+import { ParagraphControl } from '../heading-numbering/paragraph-control'
+import { DEFAULT_PARAGRAPH_LAYOUT } from '../heading-numbering/heading-types'
+import { loadParagraphLayout,saveParagraphLayout,setVaultRootForTesting } from '../heading-numbering/paragraph-layout-store'
 import { ExportLayout } from '../heading-numbering/export-layout'
 import { TypographyControl } from '../heading-numbering/typography-control'
 import { base,templatesKey,targetKey } from '../heading-numbering/typography-preferences'
@@ -9,7 +15,7 @@ import { protocol, type Permission } from './protocol'
 const file = 'd:/library/manuscript.md'
 const dispose:(() => void)[] = []
 afterEach(() => { for (const off of dispose.splice(0)) off(); localStorage.clear(); vi.unstubAllGlobals() })
-async function fixture(permissions:Permission[],installed=true,formats=['pdf','image']) {
+async function fixture(permissions:Permission[],installed=true,formats=['pdf','image'],paragraph?:ParagraphControl) {
   let clear = true, seq = 0, path = file, wait:Promise<void> | undefined, unlock!:() => void
   vi.stubGlobal('navigator',{ locks:{ request:async (_:string,fn:() => unknown) => { await wait; return fn() } } })
   const renderer = opaque(), id = opaque(), lease = { renderer,editor:{},key:file,generation:1,revision:1,markdown:'body' }
@@ -21,6 +27,7 @@ async function fixture(permissions:Permission[],installed=true,formats=['pdf','i
   dispose.push(unbind)
   const replies = new Map<string,(answer:any) => void>()
   const sessions = new Sessions({ read:() => ({ ...lease }),checking:() => false,checked:() => null,typography:() => installed ? service : undefined,
+    paragraph:() => installed ? paragraph : undefined,
     exportLayout:() => installed ? print : undefined,
     inputClear:async () => clear,lockEditor:() => ({ current:() => true,release() {} }),
     writer:{ baseline:() => 'body',identity:() => ['a','b'],commit() { throw Error('no document changes') } } },
@@ -30,7 +37,7 @@ async function fixture(permissions:Permission[],installed=true,formats=['pdf','i
   })
   const { challenge } = await send({ kind:'hello',label:'client' })
   const pairing = send({ kind:'pair',seq:++seq,challenge })
-  sessions.decide(id,permissions.some(k => ['typographyWrite','typographyManage','printWrite','printManage'].includes(k)) ? 'operate' : 'read',permissions)
+  sessions.decide(id,permissions.some(k => ['typographyWrite','typographyManage','printWrite','printManage','indentWrite'].includes(k)) ? 'operate' : 'read',permissions)
   const { token,error } = await pairing
   if (error) throw Error(error.code)
   const call = (tool:string,args = {}) => send({ kind:'call',seq:++seq,tool:'inkchapter_' + tool,args,token })
@@ -46,6 +53,76 @@ async function fixture(permissions:Permission[],installed=true,formats=['pdf','i
   return { layout,setLayout,unbind,options:(type:string) => bridge.loadExportOption({ type }),read,change,take,service,call,ref,block:() => { wait = new Promise<void>(resolve => { unlock = resolve }) },unblock:() => unlock(),
     reclaim:() => sessions.reclaim(),compose:() => { clear = false },other:() => { path = 'd:/other/manuscript.md' } }
 }
+async function paragraphs(permissions:Permission[] = ['indentWrite']) {
+  const parent = realpathSync(tmpdir()), vault = mkdtempSync(join(parent,'ink-indent-'))
+  setVaultRootForTesting(vault)
+  const root = document.createElement('div')
+  root.id = 'write'; root.innerHTML = '<h1>Title</h1><p>first</p><p><img></p><p>first</p><p></p>'
+  document.body.append(root)
+  dispose.push(() => {
+    root.remove(); setVaultRootForTesting('')
+    if (realpathSync(vault) !== vault || dirname(vault) !== parent) throw Error('Unexpected test root')
+    rmSync(vault,{ recursive:true })
+  })
+  const key = file
+  const control = new ParagraphControl(() => ({ key,path:file,root,settings:DEFAULT_PARAGRAPH_LAYOUT }))
+  const f = await fixture(permissions,true,[],control)
+  const read = async () => f.call('get_paragraph_indent',f.ref)
+  const set = (ownerEpoch:string,configVersion:string,index:number,method:string) =>
+    f.call('change_paragraph_indent',{ ...f.ref,ownerEpoch,configVersion,index,method })
+  return { ...f,read,set,root,control,key,rows:() => loadParagraphLayout(key)?.paragraphOverrides }
+}
+it('uses the same paragraph service for UI and handoff, preserving the repeated text identity across reopen',async () => {
+  const f = await paragraphs(), target = f.root.querySelectorAll('p')[2]
+  document.getSelection()!.selectAllChildren(target)
+  expect(f.control.current('force-indent')).toBe(true)
+  const rows = f.rows()!
+  expect(rows).toMatchObject([{ mode:'force-indent',anchor:{ lastKnownOrdinal:2,occurrence:2 } }])
+  target.replaceWith(document.createElement('p'))
+  const again = f.root.querySelectorAll('p')[2]; again.textContent = 'first'
+  f.control.restore()
+  expect(again.classList.contains('inkchapter-paragraph-effective-indent-2')).toBe(true)
+  expect(f.root.querySelector('p')!.className).toBe('')
+  const current = (await f.read()).data
+  expect(current.items.map((p:any) => p.index)).toEqual([0,2,3])
+  const rejected = await f.take()
+  expect((await f.set(rejected,current.configVersion,1,'force-indent')).error.code).toBe('INVALID_REQUEST')
+  expect((await f.set(rejected,current.configVersion,2,'force-indent')).error.code).toBe('EDIT_OWNERSHIP_REQUIRED')
+  const epoch = await f.take()
+  const flush = (await f.set(epoch,current.configVersion,2,'force-flush')).data
+  expect(flush).toMatchObject({ status:'INDENT_VERIFIED',before:'force-indent',mode:'force-flush' })
+  expect(f.rows()).toMatchObject([{ id:rows[0].id,mode:'force-flush' }])
+  expect((await f.set(epoch,flush.configVersion,2,'force-flush')).data.status).toBe('UNCHANGED')
+  const reset = (await f.set(epoch,flush.configVersion,2,'auto')).data
+  expect(f.rows()).toEqual([])
+  expect(again.hasAttribute('data-inkchapter-indent-mode')).toBe(false)
+  expect((await f.set(epoch,reset.configVersion,3,'force-indent')).data.status).toBe('INDENT_VERIFIED')
+  expect((await f.set(epoch,current.configVersion,2,'auto')).error.code).toBe('STALE_PLAN')
+  expect(f.rows()).toMatchObject([{ temporary:true }])
+  expect(f.root.querySelectorAll('p')[3].childNodes.length).toBe(0)
+})
+it('requires a separate grant, installed service and current owner epoch',async () => {
+  await expect(fixture(['indentWrite'])).rejects.toThrow('CAPABILITY_UNAVAILABLE')
+  const f = await paragraphs(['indentRead'])
+  expect((await f.set(opaque(),(await f.read()).data.configVersion,0,'auto')).error.code).toBe('PERMISSION_DENIED')
+  const missing = await fixture([])
+  expect((await missing.call('get_paragraph_indent',missing.ref)).error.code).toBe('PERMISSION_DENIED')
+})
+it.each(['reclaim','compose','remount','disk'] as const)('rejects a paragraph update after %s while queued',async event => {
+  const f = await paragraphs(), version = (await f.read()).data.configVersion
+  expect((await f.set(opaque(),version,0,'force-indent')).error.code).toBe('EDIT_OWNERSHIP_REQUIRED')
+  const epoch = await f.take()
+  f.block()
+  const pending = f.set(epoch,version,0,'force-indent')
+  if (event === 'remount') f.root.innerHTML = f.root.innerHTML
+  else if (event === 'disk') expect(saveParagraphLayout(f.key,file,[])).toBe(true)
+  else f[event]()
+  f.unblock()
+  expect((await pending).error.code).toBe(event === 'compose' ? 'IME_ACTIVE' : event === 'reclaim' ? 'EDIT_OWNERSHIP_REQUIRED' : 'STALE_PLAN')
+  expect(f.rows() ?? []).toEqual([])
+  expect(f.root.querySelector('[data-inkchapter-indent-mode]')).toBeNull()
+})
+
 it('does not grant layout access with ordinary reads or when unavailable',async () => {
   await expect(fixture(['typographyRead'],false)).rejects.toThrow('CAPABILITY_UNAVAILABLE')
   expect((await (await fixture([])).read()).error.code).toBe('PERMISSION_DENIED')

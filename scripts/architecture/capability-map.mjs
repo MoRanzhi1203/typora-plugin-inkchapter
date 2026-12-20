@@ -42,6 +42,8 @@ group('headings','main','大纲菜单、编号设置与命令面板',[
   ['heading.export','导出编号副本',resource,'numbering.export-numbered'],
   ['outline.inspect','诊断大纲编号',read,'outline.probe'], ['outline.dump','导出大纲结构诊断',resource,'outline.dump-dom'],
   ['outline.fold','大纲菜单按层级折展',view], ['outline.sync','同步大纲编号',view,'outline.sync'], ['heading.facts','标题源码、结构和生效编号',read],
+])
+group('paragraph','heading-numbering/paragraph-control','段落缩进',[
   ['paragraph.indent','强制缩进、顶格或自动',config,'paragraph.force-indent-current paragraph.force-flush-current paragraph.auto-indent-current'],
 ])
 group('headings','settings/heading-numbering-setting-tab','编号格式库',[

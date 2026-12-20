@@ -31,9 +31,9 @@ import {
   INDENT_MARKER_ATTR,
 } from './paragraph-indent-manager'
 
-const scss = readFileSync(join(process.cwd(), 'src', 'style.scss'), 'utf8')
+const scss = readFileSync(join(process.cwd(), 'src', 'heading-numbering', 'paragraph-projection.scss'), 'utf8')
 const blockStart = scss.indexOf('/* ── Two-character first-line indent marker')
-const blockEnd = scss.indexOf('/* ── Settings page: live preview', blockStart)
+const blockEnd = scss.length
 const markerBlock = blockStart >= 0 && blockEnd > blockStart ? scss.slice(blockStart, blockEnd) : ''
 
 /** Marker rules only — comments name the forbidden properties by design. */

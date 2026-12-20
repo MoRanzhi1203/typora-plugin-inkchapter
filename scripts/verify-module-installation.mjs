@@ -26,6 +26,13 @@ assert.ok(heading.inputs.includes('src/navigation/toc-numbering-controller.ts'))
 const fencedTokenizer = /(?:^|\/)node_modules\/micromark-core-commonmark\/lib\/code-fenced\.js$/
 assert.ok(!heading.inputs.some(f => !fencedTokenizer.test(f) &&
   /navigation-entry|insert-toc|image-management|document-diagnostic-|heading-redundant-bold|code-fence|paragraph-layout|caption-service|formula-|export|src\/main/.test(f)))
+const paragraph = await buildSelection(['paragraph'])
+assert.deepEqual(paragraph.ids,['source-safety','paragraph'])
+for (const file of ['paragraph-control.ts','paragraph-layout-store.ts','paragraph-projection.scss']) {
+  assert.ok(paragraph.inputs.includes('src/heading-numbering/' + file))
+  assert.ok(!heading.inputs.includes('src/heading-numbering/' + file))
+}
+assert.ok(!paragraph.inputs.some(file => /headings-entry|heading-numbering-service|agent-bridge|src\/main/.test(file)))
 const formula = await buildSelection(['formula'])
 assert.deepEqual(formula.ids, ['formula'])
 for (const input of ['src/modules/heading-scope.ts', 'src/heading-numbering/heading-override-resolution.ts']) {

@@ -120,6 +120,26 @@
     ]
   },
   {
+    "id": "paragraph",
+    "name": "段落缩进",
+    "version": "1.0.0",
+    "core": "1",
+    "required": { "source-safety": "1.0.0" },
+    "optional": [],
+    "provides": ["paragraph.indent"],
+    "host": ["workspace", "editor"],
+    "activation": "open",
+    "settings": [],
+    "resources": [
+      "src/modules/paragraph-entry.ts",
+      "src/heading-numbering/paragraph-control.ts",
+      "src/heading-numbering/paragraph-layout-store.ts",
+      "src/heading-numbering/paragraph-indent-manager.ts",
+      "src/heading-numbering/paragraph-indent-eligibility.ts",
+      "src/heading-numbering/paragraph-projection.scss"
+    ]
+  },
+  {
     "id": "headings",
     "name": "标题编号",
     "version": "1.0.0",
@@ -432,7 +452,7 @@
     "version": "1.0.0",
     "core": "1",
     "required": { "source-safety": "1.0.0" },
-    "optional": ["headings", "check", "repair", "library", "image-edit", "web-render", "word", "pdf", "png", "formula", "figure-caption", "table-caption", "code-caption"],
+    "optional": ["headings", "paragraph", "check", "repair", "library", "image-edit", "web-render", "word", "pdf", "png", "formula", "figure-caption", "table-caption", "code-caption"],
     "provides": [],
     "host": ["workspace", "editor"],
     "activation": "open",
@@ -441,6 +461,7 @@
       "src/modules/agent-bridge-entry.ts",
       "src/agent-bridge/agents.ts",
       "src/agent-bridge/assignments.ts",
+      "src/agent-bridge/outbox.ts",
       "src/agent-bridge/dispatch-dialog.ts",
       "src/agent-bridge/assets.ts",
       "src/agent-bridge/input-guard.ts",

@@ -161,6 +161,8 @@ import {
   type PostTextInputCancelReason,
   type PostTextInputAcceptance,
 } from './post-text-input-observation'
+import { ParagraphControl } from './paragraph-control'
+import { CapabilityError } from '../core/capability-registry'
 import {
   loadParagraphLayout,
   paragraphLayoutRevision,
@@ -9088,11 +9090,42 @@ export class HeadingNumberingService {
       return false
     }
 
-    // Use unified entry point — handles both runtime semantic and sidecar persistence
+    if (this.isInComposition) return false
+    if (this.documentContext.persistenceReady) {
+      if (this.sidecarWritePending) this.flushSidecarWrite()
+      try { return this.paragraphControl.current(mode) } catch { return false }
+    }
     this.applyParagraphIndentOverride(block, mode)
 
     return true
   }
+
+  readonly paragraphControl = new ParagraphControl(() => {
+    const key = this.getDocumentKey(), path = this.getActiveFilePath(), root = this.adapter.detectEditorRoot()
+    const ctx = this.documentContext
+    if (!key || !path || !root || this.adapter.getEditorRoot() !== root || !ctx.persistenceReady || ctx.persistenceKey !== key ||
+      this.ctx.getDocumentBinding?.().mismatch || this.isInComposition || this.sidecarWritePending) return
+    return { key,path,root,settings:this.getParagraphLayoutSettings(),
+      validate:(el,rows,previous) => {
+        const current = this.inMemoryOverrides.get(key) ?? []
+        const live = this.canonicalRegistry.resolveExactLiveRecord(el)
+        if (JSON.stringify(current) !== JSON.stringify(rows) || live && live.recordId !== previous?.id ||
+          previous && this.canonicalRegistry.getRuntimeMeta(previous.id)?.state === 'CURRENT_LIVE' && !live) throw new CapabilityError('STALE_PLAN')
+      },
+      publish:(el,rows,previous,next) => {
+        if (previous) {
+          this.canonicalRegistry.deleteRecord(previous.id)
+          this.liveBindings.delete(previous.id)
+          this.elementToBindingRecordId.delete(el)
+        }
+        this.inMemoryOverrides.set(key,rows)
+        if (next) {
+          this.canonicalRegistry.registerCurrentSessionRecord(next,key,el,this.getParagraphRuntimeId(el),!!next.temporary,ctx.scopeId ?? key,key)
+          this.upsertLiveBinding(next.id,'paragraph-command',el,!!next.temporary,key)
+        }
+      },
+    }
+  })
 
   /** Get the effective heading layouts for the current document (physical H1-H6). */
   getEffectiveHeadingLayouts(mode?: import('./heading-structure').NumberingStart): import('./heading-types').HeadingLayoutSettings | undefined {

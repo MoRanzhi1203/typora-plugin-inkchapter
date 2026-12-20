@@ -1,0 +1,134 @@
+/* ── Paragraph indent ───────────────────────────────── */
+/* Effective visual indent-2 projection class.
+   This is PURELY visual — NOT a semantic force-indent marker.
+   Semantic mode is stored in data-inkchapter-indent-mode only. */
+
+#write p.inkchapter-paragraph-effective-indent-2 {
+  text-indent: 2em;
+}
+
+/* Explicit flush — ensures computed 0 even with parent inheritance. */
+#write p.inkchapter-paragraph-effective-flush {
+  text-indent: 0;
+}
+
+/* Native-empty + force-indent: a truly empty <p></p> has no text/inline caret
+   host, so text-indent cannot move the collapsed caret. Use padding-inline-start
+   instead (padding shifts the content box and therefore the caret). `:empty`
+   removes the projection the moment the first real character/child appears, which
+   avoids a 64px double-indent after the empty→text transition. */
+#write p.inkchapter-paragraph-effective-indent-2:empty {
+  text-indent: 0;
+  padding-inline-start: 2em;
+}
+
+/* ── Two-character first-line indent marker ───────────────────────────
+   Two light, dashed square placeholders drawn strictly inside the EXISTING
+   first-line indent whitespace of a paragraph that carries a two-character
+   first-line indent (explicit `..`/`。。` override, or inherited default when
+   the optional toggle is ON; including the editable empty paragraph).
+
+   Decorative only: no text node, no fake glyph, no extra `text-indent`
+   (never a double indent), not selectable, not serialized to Markdown, and
+   classified as plugin-presentation by the mutation provenance authority.
+   Sizes use `em` so they follow the real font metrics under zoom / font /
+   line-height / theme changes; positions derive from the 2em indent band.
+
+   EMPTY PARAGRAPHS (real-GUI root cause, D-06/D-07/D-08):
+   A native empty `<p class="md-p">` has NO children. Typora gives it its only
+   line box through its own pseudo element
+       #write .md-p:empty:after { content: '\200B' }   (base-control.css)
+   The marker below targets the SAME `::after`; as soon as it made that pseudo
+   element `position: absolute` the in-flow content vanished and the paragraph
+   collapsed to `rect.height = 0` (measured: rectHeight 0, lineHeight 25.6px,
+   afterContent "\200B", afterPosition absolute). Zero-height rows is what made
+   the next line overlap and one Enter look like two.
+   Therefore the marker NEVER touches `::after` on an `:empty` paragraph — the
+   line box host stays Typora's — and both boxes are drawn by a single masked
+   `::before` stencil (two dashed squares, absolutely positioned, so no layout,
+   no text flow, no selection and no extra node). */
+#write p[data-inkchapter-indent-marker] {
+  position: relative;
+}
+
+#write p[data-inkchapter-indent-marker]:not(:empty)::before,
+#write p[data-inkchapter-indent-marker]:not(:empty)::after {
+  content: '';
+  position: absolute;
+  top: 0.3em;
+  width: 0.72em;
+  height: 0.72em;
+  box-sizing: border-box;
+  border: 1px dashed currentColor;
+  border-radius: 1px;
+  opacity: 0.3;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  z-index: 0;
+}
+
+#write p[data-inkchapter-indent-marker]:not(:empty)::before {
+  inset-inline-start: 0.18em;
+}
+
+#write p[data-inkchapter-indent-marker]:not(:empty)::after {
+  inset-inline-start: 1.04em;
+}
+
+/* Empty paragraph: both boxes from ONE `::before`, painted through a mask so
+   `::after` stays free for Typora's `\200B` line box. Geometry mirrors the
+   two non-empty boxes (.18em / 1.04em, .72em square, 1px dashed). */
+#write p[data-inkchapter-indent-marker]:empty::before {
+  content: '';
+  position: absolute;
+  top: 0.3em;
+  inset-inline-start: 0.18em;
+  width: 1.58em;
+  height: 0.72em;
+  background-color: currentColor;
+  opacity: 0.3;
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%20158%2072'%20preserveAspectRatio='none'%3E%3Crect%20x='3'%20y='3'%20width='66'%20height='66'%20fill='none'%20stroke='%23000'%20stroke-width='6'%20stroke-dasharray='12%2010'/%3E%3Crect%20x='89'%20y='3'%20width='66'%20height='66'%20fill='none'%20stroke='%23000'%20stroke-width='6'%20stroke-dasharray='12%2010'/%3E%3C/svg%3E");
+  -webkit-mask-size: 1.58em 0.72em;
+  -webkit-mask-repeat: no-repeat;
+  mask-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%20158%2072'%20preserveAspectRatio='none'%3E%3Crect%20x='3'%20y='3'%20width='66'%20height='66'%20fill='none'%20stroke='%23000'%20stroke-width='6'%20stroke-dasharray='12%2010'/%3E%3Crect%20x='89'%20y='3'%20width='66'%20height='66'%20fill='none'%20stroke='%23000'%20stroke-width='6'%20stroke-dasharray='12%2010'/%3E%3C/svg%3E");
+  mask-size: 1.58em 0.72em;
+  mask-repeat: no-repeat;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  z-index: 0;
+}
+
+/* Inherited (document/global default) indent: same geometry, slightly lighter
+   so an inherited indent is still distinguishable from an explicit override. */
+#write p[data-inkchapter-indent-marker="inherited-2"]:not(:empty)::before,
+#write p[data-inkchapter-indent-marker="inherited-2"]:not(:empty)::after {
+  opacity: 0.2;
+}
+
+#write p[data-inkchapter-indent-marker="inherited-2"]:empty::before {
+  opacity: 0.2;
+}
+
+/* Source-code mode: no WYSIWYG first line — hide the boxes, keep the indent. */
+body.typora-sourceview-on #write p[data-inkchapter-indent-marker]::before,
+body.typora-sourceview-on #write p[data-inkchapter-indent-marker]::after {
+  display: none;
+}
+
+/* Locked (plugin read-only / preview) document: viewing mode only, so the
+   editing aid disappears while the first-line indent is untouched (the indent
+   is owned by the effective-indent class, not by these pseudo elements). */
+#write.inkchapter-document-locked p[data-inkchapter-indent-marker]::before,
+#write.inkchapter-document-locked p[data-inkchapter-indent-marker]::after {
+  display: none;
+}
+
+/* Read-only / preview / print / export: no marker objects in the artifact. */
+@media print {
+  #write p[data-inkchapter-indent-marker]::before,
+  #write p[data-inkchapter-indent-marker]::after {
+    display: none;
+  }
+}

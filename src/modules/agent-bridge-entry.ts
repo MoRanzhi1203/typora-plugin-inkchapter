@@ -13,6 +13,7 @@ export const activate: PackageFeature = ({ home, app, actions, modules, configur
     actions, modules,
     documentLock: () => requireSource(scope).documentLock(),
     exportLayout: () => scope.get<import('../heading-numbering/export-layout').ExportLayout>('export.pdf') ?? scope.get('export.png'),
+    paragraph: () => scope.get('paragraph.indent'),
     typography: () => scope.get('heading.typography'),
     configuration: () => new UiConfiguration({ store: configuration, generation: () => actions.generation,
       numbering: kind => scope.get(kind + '.rules'),

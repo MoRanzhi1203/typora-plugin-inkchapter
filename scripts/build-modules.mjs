@@ -15,6 +15,10 @@ const sha = bytes => createHash('sha256').update(bytes).digest('hex')
 const abi = '1'
 const load = async name => JSON.parse(await readFile(path.join(root, name), 'utf8'))
 
+// esbuild reports the two byte-identical embedded CSS masks as url-token imports.
+// Pin their full bytes, output, kind and count. Never accept a URL or arbitrary data URI.
+const emptyParagraphMask = '7fcd7ab73742e2a4794fdb751b30290b56629ba0ab130fc11738f44551ed12dc'
+
 /** Local, immutable packages only. Never import paths supplied on the command line. */
 export async function buildSelection(selected, definitions = []) {
   const catalog = await load('src/modules/catalog.json')
@@ -53,9 +57,15 @@ export async function buildSelection(selected, definitions = []) {
       if (inputs.includes(file) !== ids.includes(spec.id)) throw Error('Resource closure mismatch: ' + file)
     }
   }
-  for (const output of Object.values(result.metafile.outputs)) {
-    if (output.imports.length) throw Error('Unresolved package import')
+  let masks = 0
+  for (const [name,output] of Object.entries(result.metafile.outputs)) {
+    for (const item of output.imports) {
+      if (path.basename(name) !== 'main.css' || item.kind !== 'url-token' || sha(item.path) !== emptyParagraphMask)
+        throw Error('Unresolved package import')
+      masks++
+    }
   }
+  if (masks !== (ids.includes('paragraph') ? 2 : 0)) throw Error('Unexpected paragraph masks')
   const files = new Map([['manifest.json', Buffer.from(JSON.stringify(manifest, null, 2) + '\n')]])
   for (const item of result.outputFiles) {
     const name = path.basename(item.path)

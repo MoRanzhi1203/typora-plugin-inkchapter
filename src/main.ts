@@ -4472,6 +4472,7 @@ export default class extends Plugin<InkChapterSettings> {
       repair: () => !!this.documentUtilities?.snapshotFor && !this.source.disposed,
       'code-fold': () => !!this.documentUtilities?.host,
       headings: () => !!this.numberingPersistence,
+      paragraph: () => !!this.numberingService?.paragraphControl,
       formula: () => !!this.captionService,
       library: () => !!this.imageAssetService,
     } },'1',host)
@@ -4505,6 +4506,7 @@ export default class extends Plugin<InkChapterSettings> {
       actions: this.actions,
       documentLock: () => this.documentUtilities?.host.documentLock(),
       exportLayout: () => this.exportLayout?.available() ? this.exportLayout : undefined,
+      paragraph: () => manager.state('paragraph').state === 'ENABLED' ? this.numberingService?.paragraphControl : undefined,
       typography: () => manager.state('headings').state === 'ENABLED' ? this.typographyControl : undefined,
       configuration: () => new UiConfiguration({ store: pluginSettings, generation: () => this.actions.generation,
         numbering: kind => kind === 'heading'

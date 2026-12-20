@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.47.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.48.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -219,6 +219,13 @@ get_workflow_status 的 artifacts 每页至多 32 个文件，按 nextOffset 续
 在连续模式下显式勾选 moduleManage 才授予本次连接 module.inspect、module.enable、module.disable。适用于当前组合已安装的业务模块及其必要连带项。plan_modules 只保留一份服务端计划，最长 60 秒；绑定本会话授权、窗口、本稿版本和装配代次。客户端不能提交步骤或脚本。完整包、联通自身和文档保护核心的切换不经过此接口。
 
 apply_modules 在交接期间复查输入法、独占权、源与磁盘一致性、任务、依赖顺序和配置原值。失败停止，不盲目重放。开关有变化时使旧计划失效，仅在同一授权、文件、编辑器、修订和正文均未变化且锁仍有效的情况下延续交接，并换发 ownerEpoch。操作后重新查询 get_edit_state 和 list_actions。磁盘回执只指模块配置，不代表保存了文稿；发生 RECOVERY_REQUIRED 时按[恢复说明](module-map.md)核实。
+
+## 按段落更改缩进
+
+[逐段服务](../../src/heading-numbering/paragraph-control.ts)由完整包的编号服务或组合包 paragraph 模块供给，依赖 source-safety。手动命令和 Agent 操作共用段落资格判定、锚点、侧文件条件写入和单段投影。仅在正文视图中服务已绑定的稿件。树重建后相同文字不复用旧目标。
+
+- get_paragraph_indent：引用、可选 offset 和 configVersion。单独 indentRead，每页扫描 32 个段落，items 只列可操作的 index、mode 和短预览，允许空页。按 nextOffset、原 configVersion 翻页。版本绑定编辑根、段落对象、内容、模式、排版、模块代次和侧文件版本。
+- change_paragraph_indent：引用、index、method、configVersion、ownerEpoch。indentWrite 含读取；需 paragraph.write、连续正文权限及主动交接。force-indent、force-flush 记录覆盖，auto 只删除该段覆盖。等待互斥锁后再验输入法、文稿、磁盘和编辑权，归属不明则拒绝。UNCHANGED 表示无变化；INDENT_VERIFIED 返回 index、mode、before 和新 configVersion。READBACK_FAILED 需核对文件与编辑器，不得盲目重试。
 
 ## 本稿连续操作与编辑权
 

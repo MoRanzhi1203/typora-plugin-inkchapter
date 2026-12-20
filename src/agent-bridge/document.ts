@@ -11,6 +11,7 @@ import type { Args, Code, Patch, Tool, TaskTool, Permission } from './protocol'
 
 export const opaque = () => randomBytes(16).toString('hex')
 export interface SourcePort {
+  paragraph?(): import('../heading-numbering/paragraph-control').ParagraphControl | undefined
   documentLock?(): { locked:boolean;stamp:object;root:HTMLElement;set(next:boolean):boolean } | undefined
   exportLayout?(): import('../heading-numbering/export-layout').ExportLayout | undefined
   typography?(): import('../heading-numbering/typography-control').TypographyControl | undefined
@@ -99,6 +100,8 @@ export function capabilities(paired: boolean, inspect = false, check = false, pr
       if (!dispatch) unavailable[name] = 'PERMISSION_DENIED'
     } else if (inboxOnly) unavailable[name] = 'PERMISSION_DENIED'
     else if (name.includes('_dispatch') && !records.includes('sendPeer')) unavailable[name] = 'PERMISSION_DENIED'
+    else if (name.endsWith('_paragraph_indent') && (!records.includes('indentRead') ||
+      name === 'inkchapter_change_paragraph_indent' && !records.includes('indentWrite'))) unavailable[name] = 'PERMISSION_DENIED'
     else if (name.endsWith('_document_lock') && (!records.includes('lockRead') ||
       name === 'inkchapter_set_document_lock' && !records.includes('lockControl'))) unavailable[name] = 'PERMISSION_DENIED'
     else if (name.endsWith('_export_layout') && (!records.includes('printRead') ||

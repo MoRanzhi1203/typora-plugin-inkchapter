@@ -34,13 +34,14 @@ export interface Transport {
 }
 import type { SaveReceipt } from './save'
 type Saved = SaveReceipt & { clientId: string; docId: string; version: string }
-type LayoutControl<K extends 'typography'|'exportLayout'> = NonNullable<ReturnType<NonNullable<SourcePort[K]>>>
-type LayoutPair<K extends 'typography'|'exportLayout'> = { control:LayoutControl<K>; preferences:ReturnType<LayoutControl<K>['preferences']>; busy:boolean }
+type LayoutControl<K extends 'typography'|'exportLayout'|'paragraph'> = NonNullable<ReturnType<NonNullable<SourcePort[K]>>>
+type LayoutPair<K extends 'typography'|'exportLayout'|'paragraph'> = { control:LayoutControl<K>; preferences:ReturnType<LayoutControl<K>['preferences']>; busy:boolean }
 interface Peer {
   outbox?: Outbox
   recovery?: RecoveryReader
   pendingResolution?: { version:string; diskHash:string; candidateHash:string }
   lockState?: { stamp:object;generation:number;version:string;token:string }
+  indent?: LayoutPair<'paragraph'>
   print?: LayoutPair<'exportLayout'>
   typography?: LayoutPair<'typography'>
   host?: HostSettings
@@ -521,6 +522,9 @@ export class Sessions {
           if (!permissions.includes('lockRead')) permissions = [...permissions,'lockRead']
         }
         if (permissions.includes('lockRead') && !this.source.documentLock?.()) throw new Refusal('CAPABILITY_UNAVAILABLE')
+        const indentWrite = permissions.includes('indentWrite')
+        if (indentWrite && !continuous) throw new Refusal('PERMISSION_DENIED')
+        if (indentWrite && !permissions.includes('indentRead')) permissions = [...permissions,'indentRead']
         const globalPrint = permissions.includes('printManage'), printWrite = globalPrint || permissions.includes('printWrite')
         if (printWrite && !continuous) throw new Refusal('PERMISSION_DENIED')
         if (printWrite && !permissions.includes('printWrite')) permissions = [...permissions,'printWrite']
@@ -563,6 +567,11 @@ export class Sessions {
         if (permissions.includes('moduleManage') && (!manage || !this.source.modules || !this.source.writer?.clean)) throw new Refusal('PERMISSION_DENIED')
         if (manage && !permissions.includes('moduleInspect')) permissions = [...permissions,'moduleInspect']
         p.grant = new DocumentGrant(this.source, lease, this.host, choice === 'inspect' || propose, propose, permissions, choice === 'inbox', continuous, canSave, !!this.io.ping)
+        if (permissions.includes('indentRead')) {
+          const control = this.source.paragraph?.()
+          if (!control) throw new Refusal('CAPABILITY_UNAVAILABLE')
+          p.indent = { control,preferences:control.preferences(),busy:false }
+        }
         if (permissions.includes('printRead')) {
           const control = this.source.exportLayout?.()
           if (!control?.available()) throw new Refusal('CAPABILITY_UNAVAILABLE')
@@ -591,6 +600,7 @@ export class Sessions {
         if (continuous) p.authority = new LocalGrant(this.subject(p),manage || configWrite || editFlows || hostEffects || typeWrite || printWrite ? 'manage' : 'operate','preAuthorized',
           ['document.read','document.inspect','document.write',...(canSave ? ['document.save' as const] : []),
             ...(permissions.includes('lockControl') ? ['document.lock'] as const : []),
+            ...(indentWrite ? ['paragraph.write'] as const : []),
             ...(printWrite ? ['print.write'] as const : []), ...(globalPrint ? ['print.manage'] as const : []),
             ...(typeWrite ? ['typography.write'] as const : []), ...(layout ? ['typography.manage'] as const : []),
             ...(permissions.includes('hostWrite') ? ['host.write'] as const : []),
@@ -681,7 +691,7 @@ export class Sessions {
   }
   private dispatchTargets(sender:Peer) {
     const busy = (p:Peer) => p.saveUnknown || p.reserving || p.hostBusy || p.tasks?.busy || p.operations?.reviewing ||
-      p.workflows?.busy || p.inbox?.receipt || p.outbox?.busy || p.print?.busy || p.typography?.busy
+      p.workflows?.busy || p.inbox?.receipt || p.outbox?.busy || p.indent?.busy || p.print?.busy || p.typography?.busy
     if (this.editing.busy || this.saving || busy(sender)) throw new Refusal('TASK_BUSY')
     return [...this.peers.values()].flatMap(p => {
       const listener = p.inbox?.listener
@@ -724,19 +734,20 @@ export class Sessions {
     },() => ({ target:this.target(p),expected:lease.markdown }),locked ? undefined : 'unlock')
   }
   private layoutSettings(id:string,p:Peer,tool:Tool,requestId:string,args:Args,start:number) {
-    const print = tool.endsWith('_export_layout')
-    const pair = print ? p.print : p.typography, grant = p.grant, authority = p.authority, generation = this.source.actions?.generation ?? 0
-    if (!pair || !grant || p.inbox?.receipt || !grant.permissions.includes(print ? 'printRead' : 'typographyRead')) throw new Refusal('PERMISSION_DENIED')
+    const print = tool.endsWith('_export_layout'), indent = tool.endsWith('_paragraph_indent')
+    const pair = indent ? p.indent : print ? p.print : p.typography, grant = p.grant, authority = p.authority, generation = this.source.actions?.generation ?? 0
+    if (!pair || !grant || p.inbox?.receipt || !grant.permissions.includes(indent ? 'indentRead' : print ? 'printRead' : 'typographyRead')) throw new Refusal('PERMISSION_DENIED')
     const { control,preferences } = pair
     const sample = () => {
       if (this.peers.get(id) !== p || p.expires <= this.now() || p.inbox?.receipt) throw new Refusal('PERMISSION_DENIED')
-      if ((print ? this.source.exportLayout?.() : this.source.typography?.()) !== control || generation !== (this.source.actions?.generation ?? 0)) throw new Refusal('CAPABILITY_UNAVAILABLE')
+      if ((indent ? this.source.paragraph?.() : print ? this.source.exportLayout?.() : this.source.typography?.()) !== control || generation !== (this.source.actions?.generation ?? 0)) throw new Refusal('CAPABILITY_UNAVAILABLE')
       return grant.snapshot(args)
     }
     const lease = sample()
-    if (tool === 'inkchapter_get_typography' || tool === 'inkchapter_get_export_layout') {
+    if (tool === 'inkchapter_get_paragraph_indent' || tool === 'inkchapter_get_typography' || tool === 'inkchapter_get_export_layout') {
       try {
-        const data = print ? p.print!.preferences.inspect(lease.key,generation)
+        const data = indent ? p.indent!.preferences.inspect(lease.key,generation,args.offset,args.configVersion)
+          : print ? p.print!.preferences.inspect(lease.key,generation)
           : p.typography!.preferences.inspect(lease.key,generation,args.offset,args.configVersion,args.name)
         sample()
         this.record(p,tool,'OK',start)
@@ -747,9 +758,9 @@ export class Sessions {
         throw new Refusal(error instanceof CapabilityError ? error.code : 'TASK_FAILED')
       }
     }
-    const shared = grant.permissions.includes(print ? 'printManage' : 'typographyManage')
-    const scope = print ? shared ? 'print.manage' : 'print.write' : shared ? 'typography.manage' : 'typography.write'
-    if (!authority || !grant.permissions.includes(print ? 'printWrite' : 'typographyWrite') ||
+    const shared = !indent && grant.permissions.includes(print ? 'printManage' : 'typographyManage')
+    const scope = indent ? 'paragraph.write' : print ? shared ? 'print.manage' : 'print.write' : shared ? 'typography.manage' : 'typography.write'
+    if (!authority || !grant.permissions.includes(indent ? 'indentWrite' : print ? 'printWrite' : 'typographyWrite') ||
         !shared && (print ? args.target === 'global' : tool.endsWith('_template') || args.target && args.target !== 'doc')) {
       throw new Refusal('PERMISSION_DENIED')
     }
@@ -930,7 +941,7 @@ export class Sessions {
       if (tool.includes('_workflow') && (!p.workflows || p.inbox?.receipt)) throw new Refusal('PERMISSION_DENIED')
       if (tool === 'inkchapter_invoke_action' && value.args.capabilityId === 'image.validate')
         return this.checkImage(id,p,requestId,value.args,start)
-      if (tool.includes('_typography') || tool.endsWith('_export_layout')) return this.layoutSettings(id,p,tool,requestId,value.args,start)
+      if (tool.endsWith('_paragraph_indent') || tool.includes('_typography') || tool.endsWith('_export_layout')) return this.layoutSettings(id,p,tool,requestId,value.args,start)
       if (tool.endsWith('_host_settings')) return this.hostSettings(id,p,tool,requestId,value.args,start)
       if (tool === 'inkchapter_check_connection') return this.checkConnection(id,p,requestId,start)
       const recovery = tool.endsWith('_recovery')
