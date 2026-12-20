@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.67.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.68.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -386,6 +386,10 @@ apply_modules 在交接期间复查输入法、独占权、源与磁盘一致性
 imageShare 独立于仓库清单分享和工作流导出。要求连续操作、image.convert 和 object-md。inkchapter_plan_inline_share 传 docId、version、clientId、name（同目录 Markdown 叶名）；轮询 get_task_status 取得 INLINE_SHARE_PLANNED、planId、sha256、图片数量与字节数。inkchapter_create_inline_share 使用同一文档及版本、新 clientId、ownerEpoch、planId 和 candidateHash。预案最长 60 秒、每连接一份；支持 cancel_task。
 
 复用编号服务与 share 转换；仅读稿件目录内的物理图片和内嵌图片，不联网。原稿最多 8 MiB，副本最多 32 MiB。执行重算候选，核验磁盘、编辑权、输入状态、目录、原图身份和配置。以排他方式创建，文件回读通过才返回 FILE_VERIFIED，目标不明时先核实磁盘，不得重放。
+
+## 独立窗口图片任务取消
+
+完整包提供 windowImages 端口时，连续授权 imageCancel。inkchapter_inspect_window_images 传 docId、version、clientId，经 get_task_status 取 items。upload 表示队列代次，download、conversion 表示当前任务。inkchapter_cancel_window_images 另传 method、resourceId、新 clientId 和交接后的 ownerEpoch。连接内句柄有效 30 秒，重新列举即失效。检查 resource.cancel、文档版本、模块代次和输入状态，执行前再次比对 AbortSignal 身份；只在读回 aborted 后报告 CANCELLATION_REQUESTED，无法确认则报告 UNCERTAIN。已提交的远端操作不回滚。没有独立窗口控制器的组合包不开放本权限；连接内任务仍用 cancel_task。
 
 ## 图片插入和替换
 

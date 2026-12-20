@@ -1,6 +1,6 @@
 /** Shared, closed schemas. No host, SDK or platform imports. */
 export const protocol = '1.4'
-export const connectorVersion = '1.67.0'
+export const connectorVersion = '1.68.0'
 export const frameLimit = 65536
 export const idPattern = /^[a-f0-9]{32}$/
 export type Patch = { start: number; end: number; before: string; after: string }
@@ -56,6 +56,7 @@ export const permissions = {
   copyImages: '复制稿件中图片信息、内嵌 Markdown、已渲染像素或本地与内嵌原图（本地限稿件目录内）',
   libraryRead: '查看已配置本地图库的文件名、大小、收录状态并校验内容摘要',
   libraryIndex: '将已校验的本地图片收录到索引（含查看文件名，需连续修改，保留原文件）',
+  imageCancel: '取消本窗口独立模式的待上传图片、下载或转换（包括用户启动的任务；需交接，已发送的请求无法撤回）',
   imageShare: '在稿件目录新建含全部编号和内嵌图片的 Markdown 分享副本（仅读取稿件目录内或内嵌图片，需交接）',
   imagePlace: '从已授权图片来源目录插入或替换本稿图片（含引用查询，需交接；绝对路径另需文件路径授权）',
   imageConvert: '连续转换选中的本稿图片（含读取引用、内嵌、相对路径、同目录提取和迁移；绝对路径另需文件路径授权）',
@@ -193,11 +194,13 @@ export const tasks = {
   inkchapter_verify_library: schema({ ...action,resourceId:id }),
   inkchapter_index_library: schema({ ...action,resourceId:id,planId:id,ownerEpoch:id }),
   inkchapter_create_share_manifest: schema(action),
+  inkchapter_inspect_window_images: schema(action),
+  inkchapter_cancel_window_images: schema({ ...action,method:{ type:'string',enum:['upload','download','conversion'] },resourceId:id,ownerEpoch:id }),
   inkchapter_get_task_status: schema({ taskId: id, offset }, ['taskId']),
   inkchapter_cancel_task: job,
 }
 export type TaskTool = keyof typeof tasks
-export function permitted(permissions: readonly Permission[], service: { formats(): Format[]; actions(): Transfer[]; gallery(): string[]; share(): boolean;inlineShare?():unknown;placement?():unknown;storage?():unknown;policy?():unknown;repositories?():unknown }) {
+export function permitted(permissions: readonly Permission[], service: { formats(): Format[]; actions(): Transfer[]; gallery(): string[]; share(): boolean;windowImages?:unknown;inlineShare?():unknown;placement?():unknown;storage?():unknown;policy?():unknown;repositories?():unknown }) {
   const has = (p: Permission) => permissions.includes(p)
   const formats = has('export') ? service.formats() : []
   const actions = !has('resources') ? [] : service.actions().filter(a => a === 'upload' ? has('transfer') && has('remoteWrite') :
@@ -212,7 +215,7 @@ export function permitted(permissions: readonly Permission[], service: { formats
   const download = has('imageDownload') && has('repositoryRead') && !!service.policy?.()
   const repositories = has('repositoryCheck') && service.repositories?.()
     ? { list:has('repositoryList'),read:has('repositoryRead'),share:has('repositoryShare'),download,localize:download && has('imageLocalize') && !!service.placement?.(),upload:has('imageUpload') && has('sourceImages') && !!service.policy?.(),create:has('repositoryCreate'),update:has('repositoryUpdate') } : undefined
-  return { formats, actions, gallery, ...(has('imageShare') && !!service.inlineShare?.() && { inlineShare:true }), ...(place && { placement:{ absolute:has('filePath') } }), ...(has('sourceImages') && { sourceImages:true }), ...(has('copyImages') && { copyImages:true }), ...(repositories && { repositories }), ...(imageScopes && { imageScopes }), ...(has('libraryStats') && service.storage?.() ? { libraryStats:true } : {}), ...(local && { libraryRead:true,libraryIndex:has('libraryIndex') }), ...(conversions && { conversions }), inspect: !!repositories?.download || place || has('resources') || has('copyImages') || has('imageConvert') || !!repositories?.create || !!repositories?.update, share: has('share') && has('gallery') && has('remoteWrite') && service.share() }
+  return { formats, actions, gallery, ...(has('imageCancel') && !!service.windowImages && { windowImages:true }), ...(has('imageShare') && !!service.inlineShare?.() && { inlineShare:true }), ...(place && { placement:{ absolute:has('filePath') } }), ...(has('sourceImages') && { sourceImages:true }), ...(has('copyImages') && { copyImages:true }), ...(repositories && { repositories }), ...(imageScopes && { imageScopes }), ...(has('libraryStats') && service.storage?.() ? { libraryStats:true } : {}), ...(local && { libraryRead:true,libraryIndex:has('libraryIndex') }), ...(conversions && { conversions }), inspect: !!repositories?.download || place || has('resources') || has('copyImages') || has('imageConvert') || !!repositories?.create || !!repositories?.update, share: has('share') && has('gallery') && has('remoteWrite') && service.share() }
 }
 export function supports(tool: TaskTool, access: ReturnType<typeof permitted>) {
   switch (tool) {
@@ -239,6 +242,7 @@ export function supports(tool: TaskTool, access: ReturnType<typeof permitted>) {
     case 'inkchapter_export_document': return !!access.formats.length
     case 'inkchapter_query_gallery': return !!access.gallery.length
     case 'inkchapter_propose_resource_transfer': case 'inkchapter_apply_resource_transfer': return !!access.actions.length
+    case 'inkchapter_inspect_window_images': case 'inkchapter_cancel_window_images': return !!access.windowImages
     case 'inkchapter_create_share_manifest': return access.share
     default: return true
   }
@@ -436,6 +440,8 @@ export const routes = {
   inkchapter_verify_library:'gallery.verify',
   inkchapter_index_library:'gallery.index',
   inkchapter_create_share_manifest: 'share.create',
+  inkchapter_inspect_window_images:'image.window-work',
+  inkchapter_cancel_window_images:'image.cancel',
   inkchapter_get_task_status: 'task.status',
   inkchapter_cancel_task: 'task.cancel',
   inkchapter_wait_for_assignment: 'assignment.wait',

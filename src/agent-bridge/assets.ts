@@ -21,6 +21,7 @@ import { Refusal } from './document'
 import type { RemoteServices } from './remote'
 
 export interface AssetPorts {
+  windowImages?:import('./window-image-work').WindowImagePort
   repositories?():import('../image-management/repository-access').RepositoryAccess|undefined
   policy?():import('../image-management/image-policy-edit').PolicyEditor|undefined
   storage?():import('../image-management/library-overview').StorageReader|undefined
@@ -171,7 +172,7 @@ export function assetServices(ports: AssetPorts): TaskServices {
       if (!ref) throw new Refusal('STALE_PLAN')
       return imageAt(lease,ref)
     },
-    inlineShare:()=>shareRenderer(ports),placement:ports.placement, repositories:ports.repositories, policy:ports.policy, storage:ports.storage,
+    windowImages:ports.windowImages,inlineShare:()=>shareRenderer(ports),placement:ports.placement, repositories:ports.repositories, policy:ports.policy, storage:ports.storage,
     formats, inspect: inspectReferences, validateImage: validateReference, library:() => ports.library(),
     actions() {
       const result = ports.convert() ? Object.keys(titles) as Transfer[] : []

@@ -833,6 +833,12 @@ export default class extends Plugin<InkChapterSettings> {
     if (this.imageDownloadController === controller) this.imageDownloadController = undefined
   }
 
+  private stopImageUpload() {
+    const previous = this.imageUploadController
+    this.imageUploadController = new AbortController()
+    previous.abort()
+  }
+
   private cancelImageDownload(): void {
     if (!this.imageDownloadController) {
       this.tasks.info('墨章：当前没有正在运行的图片下载')
@@ -1450,8 +1456,7 @@ export default class extends Plugin<InkChapterSettings> {
       title: '墨章：取消本窗口待上传图片及后续处理',
       scope: 'global',
       callback: () => {
-        this.imageUploadController.abort()
-        this.imageUploadController = new AbortController()
+        this.stopImageUpload()
         this.tasks.info('墨章：已请求取消本窗口后续上传。已发给 PicGo 的请求无法撤回，请核对传输记录。')
       },
     })
@@ -4529,6 +4534,15 @@ export default class extends Plugin<InkChapterSettings> {
         refresh: () => this.refreshConfiguredUi(),
       }),
       services: assetServices({
+        windowImages:method=>{
+          const work = method === 'upload' ? this.imageUploadController : method === 'download' ? this.imageDownloadController : this.imageConversion
+          if (!work || work.signal.aborted) return
+          return { signal:work.signal,stop:()=>{
+            if (method === 'upload' && work === this.imageUploadController) this.stopImageUpload()
+            if (method === 'download' && work === this.imageDownloadController) this.cancelImageDownload()
+            if (method === 'conversion' && work === this.imageConversion) work.abort()
+          } }
+        },
         repositories:() => repositoryAccess(() => this.imageDataBaseDir,() => this.settings.get('image'),() => this.getOrCreateCredentialStore() ?? undefined),
         policy:() => this.imageDocumentScopeService && policyEditor(this.imageDocumentScopeService,
           () => this.refreshActiveImageScope(),globalPolicy(pluginSettings,() => this.imageDataBaseDir)),
