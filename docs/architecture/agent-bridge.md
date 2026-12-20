@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.72.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.73.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -426,6 +426,12 @@ imageDownload 需要 repositoryRead、已选择的仓库、本人绑定到 downl
 - inkchapter_plan_image_download 传 docId、version、clientId、target=authorized 或 document（后者另核对已授权目录就是稿件所在目录）、targets 数组中 1–24 个不同的 list_repository 图片 resourceId。按固定提交校验图片并核对同名文件；单图不超过 8 MiB 和配置上限，整批最多 32 MiB。IMAGE_DOWNLOAD_PLANNED 返回 planId、sha256、过期时间和各目标状态，最多 60 秒且不超过源清单时效。
 - inkchapter_execute_image_download 传相同文档版本、新 clientId、ownerEpoch、planId、candidateHash。重验提交、授权、目录、有效策略及内容摘要。只独占新建或复用同名同内容普通文件。按内容合并物理文件，保留各远端位置，分别返回 IMAGE_FILE_VERIFIED 或 IMAGE_FILE_REUSED 和 IMAGE_INDEX_VERIFIED。收回后拒绝新写入，先前已完成的文件不会自动撤销。
 - 该入口不接受任意 URL、绝对路径或文件名，不改写正文。旧的提案式引用下载保留。
+
+## 离线清单与工作副本
+
+inkchapter_plan_offline_pin 传 docId、version、clientId，inkchapter_plan_offline_copy 另传 name（新建子目录叶名）。配对绑定 offlineRoot；offlinePin 只允许配置根，已有清单需 offlineRefresh 与 export.overwrite。offlineCopy 只允许新目录。两者要求已保存稿件、连续授权、交接与 export.create。inkchapter_execute_offline_pin 和 inkchapter_execute_offline_copy 分别传同一文档及版本、新 clientId、ownerEpoch、planId、candidateHash。预案最长 60 秒。轮询 get_task_status，取消使用 cancel_task。
+
+复用 ImageOfflineService，远端来源只允许已明确授权且清单可匹配的仓库文件、授权的网站图片或本稿已固定对象。预案哈希绑定源文件、离线根、设置、原清单摘要和图片内容。清单采用条件发布，逐对象回读后再次验证最终清单。工作副本逐条重解析目标并比较摘要；不自动打开、保存或切换原稿。任何未核实副作用都不能按成功处理。
 
 ## 双链检查及补齐
 

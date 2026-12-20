@@ -35,6 +35,27 @@ export class SelectedDownload {
   constructor(private access:()=>RepositoryAccess,private files:Map<string,Listed>,private now:()=>number,private webGrant?:(raw:string)=>string) {}
   release() { this.pending = undefined }
   fork() { return new SelectedDownload(this.access,this.files,this.now,this.webGrant) }
+  private async readListed(row:Listed,signal:AbortSignal,check:()=>void) {
+    const { item,choice } = row, api = this.access().client(choice,signal,check)
+    const fresh = await api.recheck(item.repo)
+    if (fresh.commit !== item.repo.commit || fresh.tree !== item.repo.tree) changed()
+    const { bytes } = await api.read(fresh,item.path,item.blob)
+    if (bytes.length !== item.size) changed()
+    return bytes
+  }
+  async readDocumentImage(lease:SourceLease,index:number,generation:number,max:number,signal:AbortSignal,check:()=>void) {
+    const [{ id }] = this.match({ lease,indices:[index] },generation,{})
+    const row = this.files.get(id) ?? stale()
+    if (row.item.size <= 0 || row.item.size > max) throw new Refusal('LIMIT_EXCEEDED')
+    const current = ()=>{
+      check()
+      if (row.expires <= this.now() || this.files.get(id)!==row || row.generation!==generation) stale()
+    }
+    current()
+    const bytes = await this.readListed(row,signal,current)
+    current()
+    return bytes
+  }
   private match(doc:DocumentSelection,generation:number,args:Args):Match[] {
     const catalog = this.access(), refs = boundedImageReferences(doc.lease)
     if (!refs) throw new Refusal('LIMIT_EXCEEDED')
@@ -100,18 +121,10 @@ export class SelectedDownload {
         if (target === 'document' && path.relative(dir,path.dirname(ctx.lease.key))) throw new Refusal('PERMISSION_DENIED')
         const binding = await settings()
         if (saved && saved.policy !== binding) changed()
-        const fromRepository = async (row:Listed) => {
-          const { item,choice } = row, api = catalog.client(choice,ctx.signal,check)
-          const fresh = await api.recheck(item.repo)
-          if (fresh.commit !== item.repo.commit || fresh.tree !== item.repo.tree) changed()
-          const { bytes } = await api.read(fresh,item.path,item.blob)
-          if (bytes.length !== item.size) changed()
-          return bytes
-        }
         let remaining = 32*1024*1024
         const load = async (row:Listed|WebRow) => {
           if (remaining <= 0) throw new Refusal('LIMIT_EXCEEDED')
-          const bytes = 'web' in row ? await catalog.fetchAuthorizedImage(row.web,this.webGrant!,Math.min(limit,remaining),ctx.signal,check) : await fromRepository(row)
+          const bytes = 'web' in row ? await catalog.fetchAuthorizedImage(row.web,this.webGrant!,Math.min(limit,remaining),ctx.signal,check) : await this.readListed(row,ctx.signal,check)
           if (bytes.length > limit || (remaining -= bytes.length) < 0) throw new Refusal('LIMIT_EXCEEDED')
           const image = inspect(bytes), ext = image.format === 'svg+xml' ? 'svg' : image.format
           const name = 'image-'+image.hash.slice(0,24)+'.'+ext, file = path.join(dir,name)

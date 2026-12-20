@@ -52,6 +52,10 @@ export interface OfflineManifest {
 export interface PrepareDocumentOfflineInput {
   markdown: string
   documentPath: string
+  /** An authorized caller can pin the exact manifest baseline and observe verified object writes. */
+  expectedManifest?:string|null
+  onObject?:(file:string,digest:string)=>void
+  beforePublish?:()=>void
   cache?: ImageCacheService
   assetRoot?: string | null
   current?: () => boolean
@@ -130,6 +134,7 @@ export class ImageOfflineService {
     }
     const manifestPath = this.manifestPathFor(input.documentPath)
     const previous = await migrationPathExists(manifestPath) ? (await sha256File(manifestPath)).sha256 : null
+    if (input.expectedManifest !== undefined && previous !== input.expectedManifest) throw Error('MANIFEST_CHANGED')
     if (previous && !await this.readManifest(input.documentPath)) throw Error('INVALID_MANIFEST')
     const pinned = new Map<string, OfflineManifestEntry>()
     const unavailable = new Map<string, OfflineManifestEntry>()
@@ -226,7 +231,8 @@ export class ImageOfflineService {
         const objectName = buildOfflineAssetName(cached.sha256, cached.extension, entries.length)
         const target = path.join(this.options.paths.offlineObjectsDir, objectName)
         await revalidate()
-        await this.storePin(target, new Uint8Array(bytes), cached.sha256, current)
+        await this.storePin(target, new Uint8Array(bytes), cached.sha256, current,input.beforePublish)
+        input.onObject?.(target,cached.sha256)
         entries.push({
           source: remoteKey(reference.resolved.remoteUrl ?? reference.rawDestination),
           status: 'reused-cache',
@@ -259,7 +265,8 @@ export class ImageOfflineService {
       const objectName = buildOfflineAssetName(fetched.sha256, extension, entries.length)
       const target = path.join(this.options.paths.offlineObjectsDir, objectName)
       await revalidate()
-      await this.storePin(target, fetched.bytes, fetched.sha256, current)
+      await this.storePin(target, fetched.bytes, fetched.sha256, current,input.beforePublish)
+      input.onObject?.(target,fetched.sha256)
       entries.push({
         source: remoteKey(reference.resolved.remoteUrl ?? reference.rawDestination),
         status: 'downloaded',
@@ -286,6 +293,8 @@ export class ImageOfflineService {
       for (const pin of pinned.values()) {
         await checkMigrationFile(path.join(this.options.paths.offlineRoot, pin.objectRelativePath!), pin.sha256!, 'PIN_CHANGED')
       }
+      await revalidate()
+      input.beforePublish?.()
       await this.writeManifest(manifestPath, manifest, previous, revalidate, current)
     } catch (error) {
       return {
@@ -403,6 +412,8 @@ export class ImageOfflineService {
     markdown: string
     documentPath: string
     outDir: string
+    usePins?:boolean
+    beforePublish?:()=>void
     assetRoot?: string | null
     current?: () => boolean
     revalidatePolicy?: () => Promise<boolean>
@@ -434,6 +445,7 @@ export class ImageOfflineService {
     const mkdir = async (dir: string) => {
       if (await migrationPathExists(dir, true)) throw Error('DIRECTORY_EXISTS')
       assertCurrent()
+      input.beforePublish?.()
       await fs.mkdir(dir)
       directories.set(dir, await fs.lstat(dir, { bigint: true }))
     }
@@ -441,6 +453,7 @@ export class ImageOfflineService {
       const hash = createHash('sha256').update(bytes).digest('hex')
       if (await migrationPathExists(file)) throw Error('FILE_EXISTS')
       assertCurrent()
+      input.beforePublish?.()
       const handle = await fs.open(file, 'wx')
       try {
         const { dev, ino } = await handle.stat({ bigint: true })
@@ -464,7 +477,7 @@ export class ImageOfflineService {
       if (!path.isAbsolute(input.documentPath) || !path.isAbsolute(input.outDir)) throw Error('EXPECTED_ABSOLUTE_PATH')
       await revalidate()
       await mkdir(input.outDir)
-      const pins = references.some(r => r.resolved.kind === 'remote') ? await this.readManifest(input.documentPath) : null
+      const pins = input.usePins !== false && references.some(r => r.resolved.kind === 'remote') ? await this.readManifest(input.documentPath) : null
       for (const ref of references) {
         assertCurrent()
         if (ref.resolved.kind === 'data') continue
@@ -561,10 +574,11 @@ export class ImageOfflineService {
     }
   }
 
-  private async storePin(target: string, bytes: Uint8Array, digest: string, current: () => boolean): Promise<void> {
+  private async storePin(target: string, bytes: Uint8Array, digest: string, current: () => boolean,beforePublish?:()=>void): Promise<void> {
     if (createHash('sha256').update(bytes).digest('hex') !== digest) throw Error('INVALID_IMAGE')
     if (!await migrationPathExists(target)) {
       if (!current()) throw Error('CANCELLED')
+      beforePublish?.()
       await fs.mkdir(path.dirname(target), { recursive: true })
       await migrationPathExists(path.dirname(target), true)
       if (!current()) throw Error('CANCELLED')

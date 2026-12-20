@@ -113,6 +113,9 @@ class AgentPage extends SettingTab {
       (peer.permissions?.includes('sourceImages') ? ' · 可读取选定目录的图片' : '') +
       (peer.permissions?.includes('copyImages') ? ' · 可读取本稿原图' : '') +
       (peer.permissions?.includes('imageCancel') ? ' · 可取消本窗口图片任务' : '') +
+      (peer.permissions?.includes('offlinePin') ? ' · 可固定离线图片' : '') +
+      (peer.permissions?.includes('offlineRefresh') ? ' · 可更新离线清单' : '') +
+      (peer.permissions?.includes('offlineCopy') ? ' · 可新建离线工作副本' : '') +
       (peer.permissions?.includes('imageShare') ? ' · 可在稿件目录新建单文件分享稿' : '') +
       (peer.permissions?.includes('imagePlace') ? ' · 可从来源目录插入或替换图片' : '') +
       (peer.permissions?.includes('imageConvert') ? ' · 可连续转换本稿图片' : '') +
@@ -354,7 +357,7 @@ class AgentPage extends SettingTab {
       const repos = remoteImages?.choices() ?? []
       const selection = new Map<number,import('../image-management/repository-access').RepositoryChoice>()
       for (const key of Object.keys(permissions) as Permission[]) {
-        if ((key === 'webDownload' || key === 'webLocalize') && (!remoteImages || !this.port.services?.policy?.())) continue
+        if ((key.startsWith('offline') || key === 'webDownload' || key === 'webLocalize') && (!remoteImages || !this.port.services?.policy?.())) continue
         if ((key === 'imageLocalize' || key === 'webLocalize') && !this.port.services?.placement?.()) continue
         if ((key === 'imageUpload' || key === 'imageDownload' || key === 'imageLocalize') && (!repos.length || !this.port.services?.policy?.())) continue
         if (key.startsWith('repository') && !repos.length) continue
@@ -436,8 +439,9 @@ class AgentPage extends SettingTab {
       }
       if (this.port.services?.policy?.()?.global) {
         const roots = text(extras,'details')
-        text(roots,'summary','选择全局图片策略可用的目录')
-        text(roots,'p','需勾选全局图片策略和切换目录。每项只允许一个现有本地目录，留空不授权新目录。切换图库需要已有墨章标记。初始化还需勾选创建标记和自动传输设置，非空目录另选允许非空初始化。')
+        text(roots,'summary','离线图片及全局图片策略可用的目录')
+        text(roots,'p','固定离线图片时，离线副本目录须与当前配置一致。新建工作副本只在该授权目录下创建新文件夹。两项均读取稿件目录内的图片，需另选对应权限。')
+        text(roots,'p','修改全局设置时需勾选全局图片策略和切换目录。每项只允许一个现有本地目录，留空不授权新目录。切换图库需要已有墨章标记。初始化还需勾选创建标记和自动传输设置，非空目录另选允许非空初始化。')
         for (const role of Object.keys(directoryRoles) as DirectoryRole[]) {
           if (role === 'sourceRoot' || role === 'downloadRoot') continue
           const label = text(roots,'label',directoryRoles[role])

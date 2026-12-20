@@ -1,6 +1,9 @@
 import * as path from 'path'
 import { webGrant,fetchAuthorizedImage } from './authorized-web-image'
 import { downloadSelected } from './repository-download'
+import { ImageOfflineService } from './image-offline-service'
+import { findImagePathConflicts } from './image-path-policy'
+import type { FetchLike } from './image-remote-fetch'
 import { ImageAssetIndex } from './image-asset-index'
 import { ImageAssetService } from './image-asset-service'
 import { resolveImageDataPaths } from './image-data-paths'
@@ -31,6 +34,11 @@ export function repositoryAccess(data:()=>string,read:()=>Partial<ImageSettings>
   return {
     webGrant,fetchAuthorizedImage,locateRepositoryImage,shareIndex,imageDestination,permanentLink,download:downloadSelected.bind(undefined,root),
     index:resolveImageDataPaths(root).assetIndexFile,
+    offline(settings:ImageSettings,fetchImpl:FetchLike) {
+      const paths = resolveImageDataPaths(root,{ settings })
+      if (findImagePathConflicts(paths).some(pair=>pair.a==='offline' || pair.b==='offline')) throw Error('OFFLINE_CONFLICT')
+      return { paths,service:new ImageOfflineService({ paths,fetchImpl,maxDownloadBytes:Math.min(8*1024*1024,settings.limits.downloadMaxBytes) }) }
+    },
     async linkedPaths(sha256:string,profileId:string,branch:string) {
       const index = new ImageAssetIndex(resolveImageDataPaths(root).assetIndexFile)
       await index.load()

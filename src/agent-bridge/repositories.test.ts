@@ -73,7 +73,8 @@ function setup(permission:Permission='repositoryRead',destination:'private'|'pub
       content:state.corrupt ? Buffer.alloc(bytes.length).toString('base64') : bytes.toString('base64'),size:bytes.length,download_url:'hidden-signed' })
     throw Error('unexpected')
   })
-  const settings = () => resolveImageSettings({ enabled:true,initialized:true,uploadService:state.disabled ? 'none' : 'github',remoteProfiles:[profile,
+  const offline = permission.startsWith('offline')
+  const settings = () => resolveImageSettings({ enabled:true,initialized:true,...(offline && dir && { offline:{ root:join(dir,'pins') } }),uploadService:state.disabled ? 'none' : 'github',remoteProfiles:[profile,
     { ...profile,repository:'other',remoteProfileId:'hidden-other' }] })
   const key = dir ? join(dir,'draft.md') : 'fixture/a.md'
   const policy = dir ? policyEditor(new ImageDocumentScopeService({ getActiveDocumentPath:()=>key,getGlobalSettings:settings,
@@ -81,9 +82,9 @@ function setup(permission:Permission='repositoryRead',destination:'private'|'pub
   const access = repositoryAccess(() => dir ?? 'private-path',settings,() => credentials,request)
   const services = assetServices({ placement:()=>imagePlacementCandidate,installed:()=>false,convert:()=>undefined,library:()=>undefined,repositories:()=>access,policy:()=>policy })
   const web = permission === 'webDownload' || permission === 'webLocalize'
-  const grants:Permission[] = mixed && upload ? ['imageUpload','imageDownload','repositoryRead','sourceImages'] : mixed ? ['webDownload','imageDownload','repositoryRead'] : web ? (permission === 'webLocalize' ? ['webDownload','webLocalize'] : ['webDownload']) : download ? localize ? ['imageDownload','imageLocalize','repositoryRead'] : [permission,'repositoryRead'] : upload ? [permission,'sourceImages'] : [permission]
-  const c = client(sharing || writing || web || download ? 'operate' : 'read',{ services },false,false,grants,key,undefined,undefined,
-    dir ? { sourceRoot:join(dir,'input'),downloadRoot:join(dir,'downloads'),...(web && { webOrigins:'https://img.example.org' }) } : {},web && !mixed ? [] : [
+  const grants:Permission[] = offline ? [...(permission==='offlineRefresh' ? ['offlineRefresh','offlinePin'] as const : [permission]),...(mixed ? ['repositoryRead'] as const : [])] : mixed && upload ? ['imageUpload','imageDownload','repositoryRead','sourceImages'] : mixed ? ['webDownload','imageDownload','repositoryRead'] : web ? (permission === 'webLocalize' ? ['webDownload','webLocalize'] : ['webDownload']) : download ? localize ? ['imageDownload','imageLocalize','repositoryRead'] : [permission,'repositoryRead'] : upload ? [permission,'sourceImages'] : [permission]
+  const c = client(offline || sharing || writing || web || download ? 'operate' : 'read',{ services },false,false,grants,key,undefined,undefined,
+    dir ? { sourceRoot:join(dir,'input'),downloadRoot:join(dir,'downloads'),...(offline && { offlineRoot:join(dir,'pins') }),...(web && { webOrigins:'https://img.example.org' }) } : {},web && !mixed ? [] : [
     { ...access.choices()[0],cli:false,...(upload && { upload:destination }),...(creating && { create:destination }),...(updating && { update:destination }) },...(sharing ? [{ ...access.choices()[1],cli:false,share:destination }] : []) ])
   const run = async (tool:string,params:Record<string,unknown>={}) => {
     const args = { ...c.ref,clientId:opaque(),...params }
@@ -350,6 +351,76 @@ describe('selected repository image downloads',()=>{
       }
       expect(c.write).not.toHaveBeenCalled()
     } finally { if (dirname(dir) === base && realpathSync(dir) === dir) rmSync(dir,{ recursive:true }) }
+  })
+})
+
+describe('authorized offline evidence',()=>{
+  it.each(['local','copy','pin','copyRemote','reuse','replace','refresh','foreign','unlisted','changed','dirty','outside','exists','race','ime','reclaim','expire','tamper','mismatch','corrupt','aliases'])('keeps copies and manifests within the reviewed root: %s',async event=>{
+    const base = realpathSync(tmpdir()), dir = mkdtempSync(join(base,'ink-offline-')), root = join(dir,'pins')
+    const draft = join(dir,'draft.md'), local = join(dir,'sample.png'), copy = join(root,'readable')
+    const raw = 'https://raw.githubusercontent.com/example/notes/topic/shared/sample.png'
+    const remote = ['pin','copyRemote','reuse','replace','refresh','foreign','unlisted','corrupt','mismatch'].includes(event)
+    const work = ['copy','copyRemote','outside','exists','race','aliases'].includes(event)
+    try {
+      mkdirSync(root); mkdirSync(join(dir,'image'))
+      const { c,run,request,image,state } = setup(work ? 'offlineCopy' : event==='refresh' ? 'offlineRefresh' : 'offlinePin','private',dir,remote)
+      const url = event==='foreign' ? 'https://img.example.org/a.png' : remote ? raw : event==='outside' ? '../outside.png' : 'sample.png'
+      const body = '# Test\n\n![a]('+url+')\n\n![b][r]\n\n[r]: '+url+' "title"\n'
+      writeFileSync(draft,event==='dirty' ? 'old' : body); c.live.markdown=body
+      writeFileSync(local,new Uint8Array(image)); c.ref.version=c.call('get_active_document').data.version
+      if (remote && event!=='unlisted') await run('list_repository',{slot:0})
+      const params = work ? {name:event==='aliases' ? '../other' : 'readable'} : {}
+      const tool = work ? 'offline_copy' : 'offline_pin'
+      if (event==='exists') mkdirSync(copy)
+      const review = await run('plan_'+tool,params)
+      if (['outside','exists','aliases','dirty','foreign','unlisted'].includes(event)) {
+        expect(review.code ?? review.reason).toBeTruthy(); expect(readdirSync(root)).toHaveLength(event==='exists' ? 1 : 0); return
+      }
+      expect(review.status,JSON.stringify(review)).toBe('SUCCEEDED'); expect(JSON.stringify(review)).not.toMatch(/sample.png|githubusercontent|ink-offline-/)
+      expect(readdirSync(root)).toEqual([])
+      expect(await c.sessions.handoff(c.id)).toBe(true)
+      const execute = (plan:typeof review)=>run('execute_'+tool,{planId:plan.outputs[0].planId,candidateHash:event==='tamper' ? 'a'.repeat(64) : plan.outputs[0].sha256,ownerEpoch:c.call('get_edit_state').data.ownerEpoch})
+      if (event==='changed') writeFileSync(local,'external')
+      if (event==='race') mkdirSync(copy)
+      if (event==='ime') c.port.inputClear = async()=>false
+      if (event==='reclaim') c.port.inputClear = async()=>{ c.sessions.reclaim(); return true }
+      if (event==='expire') c.expire()
+      if (event==='mismatch') state.commit='d'.repeat(40)
+      if (event==='corrupt') state.corrupt=true
+      const result = await execute(review)
+      expect(c.write).not.toHaveBeenCalled(); expect(readFileSync(draft,'utf8')).toBe(body)
+      expect(request.mock.calls.some(([r])=>r.create || r.update)).toBe(false)
+      if (['changed','race','ime','reclaim','expire','tamper','mismatch','corrupt'].includes(event)) {
+        expect(result.reason ?? result.code).toBeTruthy(); expect(readdirSync(root)).toHaveLength(event==='race' ? 1 : 0); return
+      }
+      expect(result.status,JSON.stringify(result)).toBe('SUCCEEDED')
+      if (work) {
+        const markdown = readFileSync(join(copy,'draft.offline.md'),'utf8')
+        expect(markdown.match(/\]\(assets\//g)).toHaveLength(2)
+        expect(readdirSync(join(copy,'assets'))).toHaveLength(1)
+        expect(result.outputs[0].result).toBe('OFFLINE_COPY_VERIFIED'); return
+      }
+      expect(result.outputs.at(-1).result).toBe('OFFLINE_MANIFEST_VERIFIED')
+      const manifest = join(root,'manifests',readdirSync(join(root,'manifests'))[0])
+      const text = readFileSync(manifest,'utf8')
+      expect(text).not.toMatch(/githubusercontent|ink-offline-/)
+      if (event==='replace') { expect((await run('plan_offline_pin')).reason).toBe('PERMISSION_DENIED'); expect(readFileSync(manifest,'utf8')).toBe(text) }
+      if (event==='refresh') {
+        const update = await run('plan_offline_pin')
+        expect(update.outputs[0].details.replace).toBe(true)
+        expect((await execute(update)).status).toBe('SUCCEEDED')
+      }
+      if (event==='reuse') {
+        const other = setup('offlineCopy','private',dir)
+        other.c.live.markdown = body; other.c.ref.version=other.c.call('get_active_document').data.version
+        const offline = await other.run('plan_offline_copy',{name:'readable'})
+        expect(offline.outputs[0].details.reused).toBe(1)
+        expect(await other.c.sessions.handoff(other.c.id)).toBe(true)
+        const receipt = await other.run('execute_offline_copy',{planId:offline.outputs[0].planId,candidateHash:offline.outputs[0].sha256,
+          ownerEpoch:other.c.call('get_edit_state').data.ownerEpoch})
+        expect(receipt.status).toBe('SUCCEEDED'); expect(other.request).not.toHaveBeenCalled()
+      }
+    } finally { if (dirname(dir)===base && realpathSync(dir)===dir) rmSync(dir,{recursive:true}) }
   })
 })
 

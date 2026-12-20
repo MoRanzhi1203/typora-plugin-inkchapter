@@ -144,6 +144,7 @@
       "src/image-management/repository-upload.ts",
       "src/image-management/repository-download.ts",
       "src/image-management/authorized-web-image.ts",
+      "src/image-management/image-offline-service.ts",
       "src/image-management/github-resources.ts",
       "src/image-management/github-cli-request.ts"
     ]

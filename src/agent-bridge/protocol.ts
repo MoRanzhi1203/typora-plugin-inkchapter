@@ -1,6 +1,6 @@
 /** Shared, closed schemas. No host, SDK or platform imports. */
 export const protocol = '1.4'
-export const connectorVersion = '1.72.0'
+export const connectorVersion = '1.73.0'
 export const frameLimit = 65536
 export const idPattern = /^[a-f0-9]{32}$/
 export type Patch = { start: number; end: number; before: string; after: string }
@@ -59,6 +59,9 @@ export const permissions = {
   libraryRead: '查看已配置本地图库的文件名、大小、收录状态并校验内容摘要',
   libraryIndex: '将已校验的本地图片收录到索引（含查看文件名，需连续修改，保留原文件）',
   imageCancel: '取消本窗口独立模式的待上传图片、下载或转换（包括用户启动的任务；需交接，已发送的请求无法撤回）',
+  offlinePin: '固定已保存稿件的离线图片并新建清单（仅配置的离线目录；需交接）',
+  offlineRefresh: '允许更新当前稿件已有的离线清单（需固定权限）',
+  offlineCopy: '在授权目录内新建离线工作副本（可读取当前稿件已固定的图片；需交接）',
   imageShare: '在稿件目录新建含全部编号和内嵌图片的 Markdown 分享副本（仅读取稿件目录内或内嵌图片，需交接）',
   imagePlace: '从已授权图片来源目录插入或替换本稿图片（含引用查询，需交接；绝对路径另需文件路径授权）',
   imageConvert: '连续转换选中的本稿图片（含读取引用、内嵌、相对路径、同目录提取和迁移；绝对路径另需文件路径授权）',
@@ -186,6 +189,10 @@ export const tasks = {
   inkchapter_execute_batch_image_upload: verifiedExecution,
   inkchapter_plan_dual_links: schema({ ...action,offset,slot:{ type:'integer',minimum:0,maximum:11 } }),
   inkchapter_execute_dual_links: verifiedExecution,
+  inkchapter_plan_offline_pin: schema(action),
+  inkchapter_execute_offline_pin: verifiedExecution,
+  inkchapter_plan_offline_copy: schema({ ...action,name:{ type:'string',maxLength:96 } }),
+  inkchapter_execute_offline_copy: verifiedExecution,
   inkchapter_plan_repository_create: schema({ ...uploadSource,slot:{ type:'integer',minimum:0,maximum:11 },name:{ type:'string',maxLength:120 } },
     [...required,'clientId','target','slot','name']),
   inkchapter_create_repository_file: verifiedExecution,
@@ -224,11 +231,12 @@ export function permitted(permissions: readonly Permission[], service: { formats
   const local = has('libraryRead') && service.gallery().includes('library')
   const imageScopes = (has('imageDocument') || has('imageFolder') || has('imageGlobal')) && service.policy?.()
     ? { document:has('imageDocument'),folder:has('imageFolder'),global:has('imageGlobal'),locations:has('imageLocations'),initialize:has('imageInitialize'),adopt:has('imageAdopt'),automation:has('imageAutomation') } : undefined
+  const offline = (has('offlinePin') || has('offlineCopy')) && !!service.repositories?.() && !!service.policy?.()
   const webDownload = has('webDownload') && !!service.repositories?.() && !!service.policy?.()
   const download = has('imageDownload') && has('repositoryRead') && !!service.policy?.()
   const repositories = has('repositoryCheck') && service.repositories?.()
     ? { list:has('repositoryList'),read:has('repositoryRead'),share:has('repositoryShare'),download,localize:download && has('imageLocalize') && !!service.placement?.(),upload:has('imageUpload') && has('sourceImages') && !!service.policy?.(),create:has('repositoryCreate'),update:has('repositoryUpdate') } : undefined
-  return { formats, actions, gallery, ...(webDownload && { webDownload:true,webLocalize:has('webLocalize') && !!service.placement?.() }), ...(has('imageCancel') && !!service.windowImages && { windowImages:true }), ...(has('imageShare') && !!service.inlineShare?.() && { inlineShare:true }), ...(place && { placement:{ absolute:has('filePath') } }), ...(has('sourceImages') && { sourceImages:true }), ...(has('copyImages') && { copyImages:true }), ...(repositories && { repositories }), ...(imageScopes && { imageScopes }), ...(has('libraryStats') && service.storage?.() ? { libraryStats:true } : {}), ...(local && { libraryRead:true,libraryIndex:has('libraryIndex') }), ...(conversions && { conversions }), inspect: webDownload || !!repositories?.download || place || has('resources') || has('copyImages') || has('imageConvert') || !!repositories?.create || !!repositories?.update, share: has('share') && has('gallery') && has('remoteWrite') && service.share() }
+  return { formats, actions, gallery, ...(offline && { offline:{ pin:has('offlinePin'),copy:has('offlineCopy'),refresh:has('offlineRefresh') } }), ...(webDownload && { webDownload:true,webLocalize:has('webLocalize') && !!service.placement?.() }), ...(has('imageCancel') && !!service.windowImages && { windowImages:true }), ...(has('imageShare') && !!service.inlineShare?.() && { inlineShare:true }), ...(place && { placement:{ absolute:has('filePath') } }), ...(has('sourceImages') && { sourceImages:true }), ...(has('copyImages') && { copyImages:true }), ...(repositories && { repositories }), ...(imageScopes && { imageScopes }), ...(has('libraryStats') && service.storage?.() ? { libraryStats:true } : {}), ...(local && { libraryRead:true,libraryIndex:has('libraryIndex') }), ...(conversions && { conversions }), inspect: webDownload || !!repositories?.download || place || has('resources') || has('copyImages') || has('imageConvert') || !!repositories?.create || !!repositories?.update, share: has('share') && has('gallery') && has('remoteWrite') && service.share() }
 }
 export function supports(tool: TaskTool, access: ReturnType<typeof permitted>) {
   switch (tool) {
@@ -238,6 +246,8 @@ export function supports(tool: TaskTool, access: ReturnType<typeof permitted>) {
     case 'inkchapter_plan_image_localization': case 'inkchapter_execute_image_localization': return !!access.repositories?.localize
     case 'inkchapter_plan_document_image_download': case 'inkchapter_execute_document_image_download':
     case 'inkchapter_plan_image_download': case 'inkchapter_execute_image_download': return !!access.repositories?.download
+    case 'inkchapter_plan_offline_pin': case 'inkchapter_execute_offline_pin': return !!access.offline?.pin
+    case 'inkchapter_plan_offline_copy': case 'inkchapter_execute_offline_copy': return !!access.offline?.copy
     case 'inkchapter_plan_dual_links': case 'inkchapter_execute_dual_links': return !!access.repositories?.upload && !!access.repositories.download
     case 'inkchapter_plan_batch_image_upload': case 'inkchapter_execute_batch_image_upload':
     case 'inkchapter_plan_image_upload': case 'inkchapter_execute_image_upload': return !!access.repositories?.upload
@@ -451,6 +461,10 @@ export const routes = {
   inkchapter_execute_batch_image_upload:'image.batch-upload',
   inkchapter_plan_dual_links:'image.dual-link-plan',
   inkchapter_execute_dual_links:'image.dual-link',
+  inkchapter_plan_offline_pin:'image.pin-plan',
+  inkchapter_execute_offline_pin:'image.pin',
+  inkchapter_plan_offline_copy:'image.offline-copy-plan',
+  inkchapter_execute_offline_copy:'image.offline-copy',
   inkchapter_plan_repository_create:'remote.create-plan',
   inkchapter_create_repository_file:'remote.create',
   inkchapter_plan_repository_update:'remote.update-plan',
