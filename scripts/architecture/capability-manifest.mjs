@@ -103,6 +103,7 @@ const basic = (fields) => ({ type: 'object', required: Object.keys(fields), prop
   Object.entries(fields).map(([name,type]) => [name,{ type }])) })
 const page = basic({ items: 'array', nextOffset: ['integer','null'] })
 const fragment = basic({ version: 'string', markdown: 'string', offset: 'integer', nextOffset: ['integer','null'], truncated: 'boolean' })
+const recoveryRead = id => id === 'recovery.list' || id === 'recovery.diff'
 const recordsPermissions = {
   'bridge.check':['document.read'], 'bridge.audit':['recordsRead'], 'bridge.clear':['recordsRead','recordsClear'],
   'assignment.result':['dispatch','recordsRead'], 'assignment.clear':['dispatch','recordsRead','recordsClear'],
@@ -112,6 +113,8 @@ const recordList = basic({ status:'string',kind:'string',items:'array' })
 const historyResult = basic({ docId:'string', version:'string', status:'string', direction:'string', bufferVerified:'boolean', disk:'string' })
 const historyRoute = id => id === 'document.undo' || id === 'document.redo'
 const outputs = {
+  'recovery.list':basic({ status:'string',recoveryVersion:'string',items:'array',current:'object',damaged:'integer',interrupted:'integer',nextOffset:['integer','null'] }),
+  'recovery.diff':basic({ status:'string',recoveryVersion:'string',left:'object',right:'object',identical:'boolean',continued:'boolean',nextPageId:['string','null'] }),
   'bridge.check':basic({ status:'string',protocol:'string',expires:'integer',elapsedMs:'integer',client:'string',policy:'string',editing:'boolean',savingUnconfirmed:'boolean' }),
   'bridge.audit':recordList, 'bridge.clear':cleared, 'assignment.clear':cleared,
   'assignment.result':{ type:'object',oneOf:[recordList,basic({ status:'string',receiptId:'string',result:['string','null'],verified:['string','null'] })] },
@@ -146,7 +149,7 @@ const aliases = tools.map(tool => {
   const outputSchema = outputs[id] ?? outputs[service]
   ensure(outputSchema && !bindings.has(id),'Missing output or duplicate route: ' + tool)
   const base = { document: 'session', inbox: 'assignments', tasks: 'tasks', operations: 'operations' }[service]
-  return { id, tool, service, inputSchema, outputSchema, tests: recordsPermissions[id] ? ['src/agent-bridge/assignments.test.ts'] : historyRoute(id) ? ['src/agent-bridge/operations.test.ts'] : id.startsWith('workflow.') ? ['src/core/workflow.test.ts','src/agent-bridge/operations.test.ts'] : id.startsWith('template.') ? ['src/settings/setting-templates.test.ts','src/agent-bridge/operations.test.ts'] : ['src/agent-bridge/' + base + '.test.ts'] }
+  return { id, tool, service, inputSchema, outputSchema, tests: recoveryRead(id) ? ['src/agent-bridge/recovery.test.ts','src/infrastructure/document-recovery-store.test.ts'] : recordsPermissions[id] ? ['src/agent-bridge/assignments.test.ts'] : historyRoute(id) ? ['src/agent-bridge/operations.test.ts'] : id.startsWith('workflow.') ? ['src/core/workflow.test.ts','src/agent-bridge/operations.test.ts'] : id.startsWith('template.') ? ['src/settings/setting-templates.test.ts','src/agent-bridge/operations.test.ts'] : ['src/agent-bridge/' + base + '.test.ts'] }
 })
 const routes = new Map(aliases.map(row => [row.id,row]))
 ensure(routes.size === tools.length,'Duplicate protocol id')
@@ -214,7 +217,7 @@ const actions = inventory.map(row => {
     'heading.outline':'document.inspect','section.read':'document.inspect','diagnostic.list':'document.inspect',
     'diagnostic.propose':'propose','image.references':'resources','gallery.list':'gallery','share.create':'share',
     'diagnostic.fix':'propose','image.convert':'migrate','image.upload':'transfer','image.download':'transfer' })[id]
-  const permission = historyRoute(id) ? ['document.write','document.history'] : replacement ? ['propose','replaceDocument'] : permissionKey && [permissionKey]
+  const permission = recoveryRead(id) ? ['document.read','recoveryRead'] : historyRoute(id) ? ['document.write','document.history'] : replacement ? ['propose','replaceDocument'] : permissionKey && [permissionKey]
   if (id === 'format.delete' || id === 'format.reset') permission.push('config.delete-format')
   if (id === 'share.create') permission.push('gallery','remoteWrite')
   if (['image.convert','image.upload','image.download'].includes(id)) permission.push('resources')
@@ -226,6 +229,7 @@ const actions = inventory.map(row => {
     ...((methods || formats) && { service: 'src/modules/heading-formats.ts', fixed: formats ? { formatOffset: 0 } : { operation: 'format' }, methods }),
     ...(diagnosticFix && { service:'src/document-utilities/agent-fix-plan.ts',workflow:id,
       repairActions:['table.caption','code.caption','heading.reconcile'],modes:['selected','allSafe','safeBatch'] }),
+    ...(recoveryRead(id) && { service:'src/agent-bridge/recovery.ts' }),
     ...(recordsPermissions[id] && { service:id === 'bridge.check' ? 'src/agent-bridge/bridge.ts' : 'src/agent-bridge/session-records.ts' }),
     ...(historyRoute(id) && { service:'src/agent-bridge/history.ts', handoffOnly:true, commandSource:'edit.ownership' }),
     ...(replacement && { service:'src/agent-bridge/replacement.ts',partialEdit:'edit.propose',previewTool:'edit.preview' }),

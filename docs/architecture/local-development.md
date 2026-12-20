@@ -9,7 +9,7 @@
 ~~~sh
 pnpm run dev workspace_info
 pnpm run dev resolve_capability code.fold.set
-pnpm run dev check_compatibility 1.6.7 2.9.0 1.37.0 1.4
+pnpm run dev check_compatibility 1.6.7 2.9.0 1.38.0 1.4
 pnpm run verify:developer
 ~~~
 

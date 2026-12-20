@@ -165,7 +165,10 @@ export class DocumentRecoveryStore {
     return { record, resolved, directory: dir }
   }
 
-  list(document?: string): RecoveryInventory {
+  /** A remote inspection must not promote a recoverable intent to a committed record. */
+  inspect(document: string): RecoveryInventory { return this.inventory(document,false) }
+  list(document?: string): RecoveryInventory { return this.inventory(document,true) }
+  private inventory(document: string | undefined, repair: boolean): RecoveryInventory {
     const result: RecoveryInventory = { entries: [], partials: [], damaged: 0, interrupted: 0 }
     if (!directory(this.root, false)) return result
     const docs = document ? [document] : fs.readdirSync(this.root).filter(isHash)
@@ -180,6 +183,11 @@ export class DocumentRecoveryStore {
           if (!stat(path.join(dir,'record'))) {
             if (!stat(path.join(dir,'intent'))) { result.interrupted++; continue }
             const r = this.parse(dir, 'intent')
+            if (!repair) {
+              result.interrupted++
+              result.partials.push({ record:r, directory:dir, resolved:false, incomplete:true })
+              continue
+            }
             try {
               checkParts(dir, r)
               if (!stat(path.join(dir,'record'))) seal(path.join(dir,'record'), r)

@@ -1,5 +1,6 @@
 import { capabilities, display, DocumentGrant, opaque, Refusal, sameDocument } from './document'
 import type { SourcePort } from './document'
+import { RecoveryReader } from './recovery'
 import { SessionRecords, type Audit } from './session-records'
 import { Workflows } from './workflows'
 import { WorkflowLibrary } from '../settings/workflow-library'
@@ -30,6 +31,7 @@ export interface Transport {
 import type { SaveReceipt } from './save'
 type Saved = SaveReceipt & { clientId: string; docId: string; version: string }
 interface Peer {
+  recovery?: RecoveryReader
   records?: SessionRecords
   pingPending?: boolean
   imageCheck?: AbortController
@@ -480,6 +482,11 @@ export class Sessions {
         if (permissions.includes('moduleManage') && (!manage || !this.source.modules || !this.source.writer?.clean)) throw new Refusal('PERMISSION_DENIED')
         if (manage && !permissions.includes('moduleInspect')) permissions = [...permissions,'moduleInspect']
         p.grant = new DocumentGrant(this.source, lease, this.host, choice === 'inspect' || propose, propose, permissions, choice === 'inbox', continuous, canSave, !!this.io.ping)
+        if (permissions.includes('recoveryRead')) {
+          const protection = this.source.recovery?.()
+          if (!protection) throw new Refusal('CAPABILITY_UNAVAILABLE')
+          p.recovery = new RecoveryReader(p.grant,protection)
+        }
         if (continuous) p.authority = new LocalGrant(this.subject(p),manage || configWrite || editFlows ? 'manage' : 'operate','preAuthorized',
           ['document.read','document.inspect','document.write',...(canSave ? ['document.save' as const] : []),
             ...(history ? ['document.history'] as const : []),
@@ -664,7 +671,10 @@ export class Sessions {
       if (tool === 'inkchapter_invoke_action' && value.args.capabilityId === 'image.validate')
         return this.checkImage(id,p,requestId,value.args,start)
       if (tool === 'inkchapter_check_connection') return this.checkConnection(id,p,requestId,start)
-      const data = tool.endsWith('_bridge_audit') || tool.endsWith('_assignment_results') ? this.records(p,tool,value.args)
+      const recovery = tool === 'inkchapter_list_recovery' || tool === 'inkchapter_compare_recovery'
+      if (recovery && (!p.recovery || p.inbox?.receipt)) throw new Refusal('PERMISSION_DENIED')
+      const data = recovery ? p.recovery!.call(value.args,tool === 'inkchapter_compare_recovery')
+        : tool.endsWith('_bridge_audit') || tool.endsWith('_assignment_results') ? this.records(p,tool,value.args)
         : tool === 'inkchapter_change_workflow' ? this.configure(p,value.args,true,'workflow')
         : tool.includes('_workflow') ? p.workflows!.call(tool,value.args)
         : controlsView(tool,value.args) ? this.view(p,value.args)
