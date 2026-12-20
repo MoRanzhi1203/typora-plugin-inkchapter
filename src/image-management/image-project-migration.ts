@@ -342,7 +342,25 @@ export interface ProjectMigrationJournal {
   documents: ProjectMigrationJournalDocument[]
 }
 
+/** Refresh asynchronous input state, then recheck the live grant at the actual mutation. */
+export interface ProjectMigrationGuard {
+  prepare: (step:'start'|'backup'|'copy'|'rewrite'|'restore'|'remove') => Promise<void>
+  check: () => void
+}
+
+export interface ProjectJournalGuard extends ProjectMigrationGuard {
+  journalSha256: string
+}
+
+async function readProjectJournal(file: string, guard?: ProjectJournalGuard): Promise<ProjectMigrationJournal> {
+  await migrationPathExists(file)
+  const bytes = await fs.readFile(file)
+  if (guard && createHash('sha256').update(bytes).digest('hex') !== guard.journalSha256) throw Error('JOURNAL_CHANGED')
+  return JSON.parse(bytes.toString('utf8'))
+}
+
 export interface ExecuteProjectMigrationOptions {
+  guard?: ProjectMigrationGuard
   backupDir: string
   /** 可选：由运行时提供，阻止迁移仍在编辑器中打开的文档。 */
   isDocumentOpen?: (absolutePath: string) => boolean
@@ -401,14 +419,16 @@ function applyDocumentChanges(content: string, document: ProjectMigrationDocumen
 
 function documentHash(text: string) { return createHash('sha256').update(text).digest('hex') }
 
-async function replaceProjectDocument(file: string, before: string, content: string, open?: (file:string)=>boolean) {
+async function replaceProjectDocument(file: string, before: string, content: string, open?: (file:string)=>boolean, guard?: ProjectMigrationGuard) {
   const temp = file+'.inkchapter-tmp-'+randomBytes(12).toString('hex')
   await migrationPathExists(file)
+  guard?.check()
   await fs.writeFile(temp,content,{encoding:'utf8',flag:'wx'})
   try {
     await checkMigrationFile(temp,documentHash(content),'STAGING_CHANGED')
     await checkMigrationFile(file,before,'DOCUMENT_CHANGED')
     if (open && open(file) !== false) throw Error('DOCUMENT_OPEN')
+    guard?.check()
     await fs.rename(temp,file)
   } finally { await fs.unlink(temp).catch(()=>undefined) }
 }
@@ -476,6 +496,13 @@ export async function executeProjectImageMigration(
     })),
   }
   if (!validJournal(journal,journalPath)) return {ok:false,journal:null,journalPath:null,error:'INVALID_PLAN'}
+  const guard = options.guard
+  try {
+    await guard?.prepare('start')
+    guard?.check()
+  } catch (error) {
+    return {ok:false,journal:null,journalPath:null,error:error instanceof Error ? error.message : 'DENIED'}
+  }
   await writeJournal(journalPath, journal)
 
   try {
@@ -487,7 +514,8 @@ export async function executeProjectImageMigration(
 
     // 2. 备份文档。
     for (const document of journal.documents) {
-      await copyMigrationFile(document.absolutePath, document.backupPath, document.originalHash)
+      await guard?.prepare('backup')
+      await copyMigrationFile(document.absolutePath, document.backupPath, document.originalHash, guard?.check)
     }
     await writeJournal(journalPath, journal)
 
@@ -502,7 +530,8 @@ export async function executeProjectImageMigration(
         record.state = 'skipped'
         continue
       }
-      await copyMigrationFile(operation.sourceAbsolutePath,operation.targetAbsolutePath,operation.sha256)
+      await guard?.prepare('copy')
+      await copyMigrationFile(operation.sourceAbsolutePath,operation.targetAbsolutePath,operation.sha256,guard?.check)
       record.state = 'copied'
     }
     await writeJournal(journalPath, journal)
@@ -521,7 +550,8 @@ export async function executeProjectImageMigration(
       const current = await fs.readFile(record.backupPath, 'utf8')
       if (documentHash(current) !== record.originalHash) throw Error('BACKUP_CHANGED:'+record.relativePath)
       const output = applyDocumentChanges(current, documentPlan, targets)
-      await replaceProjectDocument(record.absolutePath,record.originalHash,output,options.isDocumentOpen)
+      await guard?.prepare('rewrite')
+      await replaceProjectDocument(record.absolutePath,record.originalHash,output,options.isDocumentOpen,guard)
       record.state = 'written'
       record.writtenHash = documentHash(output)
       await checkMigrationFile(record.absolutePath,record.writtenHash,'DOCUMENT_WRITE_FAILED')
@@ -547,7 +577,7 @@ export async function executeProjectImageMigration(
     await writeJournal(journalPath, journal)
     return { ok: true, journal, journalPath }
   } catch (error) {
-    const recovery = await restoreProject(journal,journalPath,options.isDocumentOpen)
+    const recovery = await restoreProject(journal,journalPath,options.isDocumentOpen,guard)
     if (!recovery.ok) journal.status = 'failed'
     journal.error = error instanceof Error ? error.message : String(error)
     await writeJournal(journalPath, journal)
@@ -622,7 +652,7 @@ async function checkRemovalReferences(journal: ProjectMigrationJournal, paths: s
   }
 }
 
-async function restoreProject(journal: ProjectMigrationJournal, journalPath:string, open?: (file:string)=>boolean) {
+async function restoreProject(journal: ProjectMigrationJournal, journalPath:string, open?: (file:string)=>boolean, guard?: ProjectMigrationGuard) {
   let restoredDocuments = 0, removedTargets = 0
   try {
     await checkProjectDocuments(journal,open)
@@ -636,14 +666,16 @@ async function restoreProject(journal: ProjectMigrationJournal, journalPath:stri
     await checkRemovalReferences(journal, copied, true, open)
     for (const file of assets) {
       if (!await migrationPathExists(file.sourceAbsolutePath)) {
-        await copyMigrationFile(file.targetAbsolutePath,file.sourceAbsolutePath,file.sha256)
+        await guard?.prepare('restore')
+        await copyMigrationFile(file.targetAbsolutePath,file.sourceAbsolutePath,file.sha256,guard?.check)
       }
     }
     for (const doc of journal.documents) {
       if (doc.state !== 'written' || !doc.writtenHash) continue
       const content = await fs.readFile(doc.backupPath,'utf8')
       if (documentHash(content) !== doc.originalHash) throw Error('BACKUP_CHANGED:'+doc.relativePath)
-      await replaceProjectDocument(doc.absolutePath,doc.writtenHash,content,open)
+      await guard?.prepare('restore')
+      await replaceProjectDocument(doc.absolutePath,doc.writtenHash,content,open,guard)
       await checkMigrationFile(doc.absolutePath,doc.originalHash,'RESTORE_FAILED:'+doc.relativePath)
       doc.state = 'restored'
       restoredDocuments++
@@ -652,8 +684,10 @@ async function restoreProject(journal: ProjectMigrationJournal, journalPath:stri
     if (restoredDocuments) await checkRemovalReferences(journal, copied, false, open)
     for (const file of assets) {
       if (file.state !== 'copied') continue
+      await guard?.prepare('remove')
       await checkMigrationFile(file.sourceAbsolutePath,file.sha256,'SOURCE_CHANGED')
       await checkMigrationFile(file.targetAbsolutePath,file.sha256,'TARGET_CHANGED')
+      guard?.check()
       await fs.unlink(file.targetAbsolutePath)
       file.state = 'failed'
       removedTargets++
@@ -667,13 +701,12 @@ async function restoreProject(journal: ProjectMigrationJournal, journalPath:stri
   }
 }
 
-export async function rollbackProjectImageMigration(journalPath: string, isDocumentOpen?: (file:string)=>boolean): Promise<RollbackProjectMigrationResult> {
+export async function rollbackProjectImageMigration(journalPath: string, isDocumentOpen?: (file:string)=>boolean, guard?: ProjectJournalGuard): Promise<RollbackProjectMigrationResult> {
   try {
-    await migrationPathExists(journalPath)
-    const journal: ProjectMigrationJournal = JSON.parse(await fs.readFile(journalPath,'utf8'))
+    const journal = await readProjectJournal(journalPath,guard)
     if (!validJournal(journal,journalPath) || journal.status !== 'applied' ||
         journal.documents.some(doc=>doc.state !== 'written') || journal.files.some(f=>!['copied','skipped'].includes(f.state))) throw Error('INVALID_JOURNAL')
-    return await restoreProject(journal,journalPath,isDocumentOpen)
+    return await restoreProject(journal,journalPath,isDocumentOpen,guard)
   } catch (error) {
     return {ok:false,restoredDocuments:0,removedTargets:0,error:error instanceof Error ? error.message : String(error)}
   }
@@ -690,11 +723,10 @@ export interface CleanupProjectSourcesResult {
  * 显式清理迁移前的旧文件：只有目标存在且哈希一致才删除源文件。
  * 必须在迁移成功且用户确认后调用。
  */
-export async function cleanupProjectImageSources(journalPath: string, isDocumentOpen?: (file:string)=>boolean): Promise<CleanupProjectSourcesResult> {
+export async function cleanupProjectImageSources(journalPath: string, isDocumentOpen?: (file:string)=>boolean, guard?: ProjectJournalGuard): Promise<CleanupProjectSourcesResult> {
   let removed = 0, skipped = 0
   try {
-    await migrationPathExists(journalPath)
-    const journal: ProjectMigrationJournal = JSON.parse(await fs.readFile(journalPath,'utf8'))
+    const journal = await readProjectJournal(journalPath,guard)
     if (!validJournal(journal,journalPath) || journal.status !== 'applied' || journal.documents.some(d=>d.state !== 'written') ||
         journal.files.some(f=>!['copied','skipped'].includes(f.state))) throw Error('JOURNAL_NOT_APPLIED')
     if (journal.sourcesCleaned) return {ok:true,removed,skipped:journal.files.length}
@@ -708,8 +740,10 @@ export async function cleanupProjectImageSources(journalPath: string, isDocument
     }
     await checkRemovalReferences(journal, originals.map(file => file.sourceAbsolutePath), false, isDocumentOpen)
     for (const file of originals) {
+      await guard?.prepare('remove')
       await checkMigrationFile(file.targetAbsolutePath,file.sha256,'TARGET_CHANGED')
       await checkMigrationFile(file.sourceAbsolutePath,file.sha256,'SOURCE_CHANGED')
+      guard?.check()
       await fs.unlink(file.sourceAbsolutePath)
       removed++
     }

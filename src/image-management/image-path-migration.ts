@@ -31,11 +31,13 @@ export async function checkMigrationFile(file: string, expected: string, error: 
 
 /** No check-then-rename over a concurrently created target. Leave a conflicting
  * copy intact if another writer changes it during verification. */
-export async function copyMigrationFile(source: string, target: string, digest: string) {
+export async function copyMigrationFile(source: string, target: string, digest: string, check?: () => void) {
   await checkMigrationFile(source,digest,'SOURCE_CHANGED')
   if (await migrationPathExists(target)) throw Error('TARGET_CONFLICT')
+  check?.()
   await fs.mkdir(path.dirname(target),{recursive:true})
   await migrationPathExists(path.dirname(target),true)
+  check?.()
   await fs.copyFile(source,target,constants.COPYFILE_EXCL)
   await checkMigrationFile(target,digest,'COPY_VERIFY_FAILED')
 }
