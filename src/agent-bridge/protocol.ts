@@ -1,6 +1,6 @@
 /** Shared, closed schemas. No host, SDK or platform imports. */
 export const protocol = '1.4'
-export const connectorVersion = '1.76.0'
+export const connectorVersion = '1.77.0'
 export const frameLimit = 65536
 export const idPattern = /^[a-f0-9]{32}$/
 export type Patch = { start: number; end: number; before: string; after: string }
@@ -59,6 +59,8 @@ export const permissions = {
   libraryRead: '查看已配置本地图库的文件名、大小、收录状态并校验内容摘要',
   libraryIndex: '将已校验的本地图片收录到索引（含查看文件名，需连续修改，保留原文件）',
   imageCancel: '取消本窗口独立模式的待上传图片、下载或转换（包括用户启动的任务；需交接，已发送的请求无法撤回）',
+  profileManage: '列出、创建、修改及选择指定仓库的本机配置，修改时关闭上传服务和自动上传（需交接）',
+  profileClear: '清除指定仓库的本机配置（须另选仓库配置管理；保留安全存储的凭据）',
   uploaderSwitch: '切换所有库共用的 Typora 原生上传器至当前墨章，或恢复本连接备份（以后使用上传按钮可能联网，需交接）',
   projectMigrate: '复制工程图片并改写已关闭的 Markdown（保留原图和备份，需交接）',
   projectRollback: '恢复本次连接迁移前的正文和原图，删除本次创建的副本（需交接）',
@@ -111,6 +113,7 @@ export type Args = { docId?: string; version?: string; offset?: number; sectionI
   receiptId?: string; recordsVersion?: string
   commandId?: string; ownerEpoch?: string; candidateHash?: string
   method?: string; name?: string; definition?: Record<string,unknown>
+  branch?:string; directory?:string
   formatId?: string; slot?: number; formatOffset?: number; configVersion?: string; settings?: Record<string,unknown>; operation?: 'batch' | 'undo' | 'numbering' | 'format'
   moduleId?: string; intent?: 'enable' | 'disable'; planId?: string
   chunk?: string; totalLength?: number; overwrite?: 'current-buffer'
@@ -199,6 +202,10 @@ export const tasks = {
   inkchapter_execute_offline_pin: verifiedExecution,
   inkchapter_plan_offline_copy: schema({ ...action,name:{ type:'string',maxLength:96 } }),
   inkchapter_execute_offline_copy: verifiedExecution,
+  inkchapter_inspect_remote_profile: schema(action),
+  inkchapter_plan_remote_profile: schema({ ...action,slot:{type:'integer',minimum:0,maximum:11},method:{type:'string',enum:['create','save','select','clear']},
+    branch:{type:'string',maxLength:255},directory:{type:'string',maxLength:512} },[...required,'clientId','slot','method']),
+  inkchapter_execute_remote_profile: verifiedExecution,
   inkchapter_plan_uploader: schema({ ...action,method:{ type:'string',enum:['select','restore'] } }),
   inkchapter_execute_uploader: verifiedExecution,
   inkchapter_plan_project_migrate: schema({ ...action,method:{ type:'string',enum:['referenced','all'] } }),
@@ -242,7 +249,7 @@ export function taskNeedsInputCheck(tool:unknown) {
   return typeof tool === 'string' && Object.prototype.hasOwnProperty.call(tasks,tool) &&
     Object.prototype.hasOwnProperty.call(tasks[tool as TaskTool].properties,'ownerEpoch')
 }
-export function permitted(permissions: readonly Permission[], service: { formats(): Format[]; actions(): Transfer[]; gallery(): string[]; share(): boolean;windowImages?:unknown;inlineShare?():unknown;placement?():unknown;storage?():unknown;policy?():unknown;repositories?():unknown;uploader?():unknown;project?():unknown;protectedDocument?(file:string):boolean }) {
+export function permitted(permissions: readonly Permission[], service: { formats(): Format[]; actions(): Transfer[]; gallery(): string[]; share(): boolean;windowImages?:unknown;inlineShare?():unknown;placement?():unknown;storage?():unknown;policy?():unknown;repositories?():unknown;profiles?():unknown;uploader?():unknown;project?():unknown;protectedDocument?(file:string):boolean }) {
   const has = (p: Permission) => permissions.includes(p)
   const formats = has('export') ? service.formats() : []
   const actions = !has('resources') ? [] : service.actions().filter(a => a === 'upload' ? has('transfer') && has('remoteWrite') :
@@ -261,7 +268,7 @@ export function permitted(permissions: readonly Permission[], service: { formats
   const download = has('imageDownload') && has('repositoryRead') && !!service.policy?.()
   const repositories = has('repositoryCheck') && service.repositories?.()
     ? { list:has('repositoryList'),read:has('repositoryRead'),share:has('repositoryShare'),download,localize:download && has('imageLocalize') && !!service.placement?.(),upload:has('imageUpload') && has('sourceImages') && !!service.policy?.(),create:has('repositoryCreate'),update:has('repositoryUpdate') } : undefined
-  return { formats, actions, gallery, ...(has('uploaderSwitch') && !!service.uploader?.() && { uploader:true }), ...(projects && { projects:{ migrate:has('projectMigrate'),rollback:has('projectRollback'),cleanup:has('projectCleanup') } }), ...(packages && { packages:{ export:has('packageExport'),receive:has('packageReceive') } }), ...(offline && { offline:{ pin:has('offlinePin'),copy:has('offlineCopy'),refresh:has('offlineRefresh') } }), ...(webDownload && { webDownload:true,webLocalize:has('webLocalize') && !!service.placement?.() }), ...(has('imageCancel') && !!service.windowImages && { windowImages:true }), ...(has('imageShare') && !!service.inlineShare?.() && { inlineShare:true }), ...(place && { placement:{ absolute:has('filePath') } }), ...(has('sourceImages') && { sourceImages:true }), ...(has('copyImages') && { copyImages:true }), ...(repositories && { repositories }), ...(imageScopes && { imageScopes }), ...(has('libraryStats') && service.storage?.() ? { libraryStats:true } : {}), ...(local && { libraryRead:true,libraryIndex:has('libraryIndex') }), ...(conversions && { conversions }), inspect: webDownload || !!repositories?.download || place || has('resources') || has('copyImages') || has('imageConvert') || !!repositories?.create || !!repositories?.update, share: has('share') && has('gallery') && has('remoteWrite') && service.share() }
+  return { formats, actions, gallery, ...(has('profileManage') && !!service.profiles?.() && { profiles:{ clear:has('profileClear') } }), ...(has('uploaderSwitch') && !!service.uploader?.() && { uploader:true }), ...(projects && { projects:{ migrate:has('projectMigrate'),rollback:has('projectRollback'),cleanup:has('projectCleanup') } }), ...(packages && { packages:{ export:has('packageExport'),receive:has('packageReceive') } }), ...(offline && { offline:{ pin:has('offlinePin'),copy:has('offlineCopy'),refresh:has('offlineRefresh') } }), ...(webDownload && { webDownload:true,webLocalize:has('webLocalize') && !!service.placement?.() }), ...(has('imageCancel') && !!service.windowImages && { windowImages:true }), ...(has('imageShare') && !!service.inlineShare?.() && { inlineShare:true }), ...(place && { placement:{ absolute:has('filePath') } }), ...(has('sourceImages') && { sourceImages:true }), ...(has('copyImages') && { copyImages:true }), ...(repositories && { repositories }), ...(imageScopes && { imageScopes }), ...(has('libraryStats') && service.storage?.() ? { libraryStats:true } : {}), ...(local && { libraryRead:true,libraryIndex:has('libraryIndex') }), ...(conversions && { conversions }), inspect: webDownload || !!repositories?.download || place || has('resources') || has('copyImages') || has('imageConvert') || !!repositories?.create || !!repositories?.update, share: has('share') && has('gallery') && has('remoteWrite') && service.share() }
 }
 export function supports(tool: TaskTool, access: ReturnType<typeof permitted>) {
   switch (tool) {
@@ -271,6 +278,7 @@ export function supports(tool: TaskTool, access: ReturnType<typeof permitted>) {
     case 'inkchapter_plan_image_localization': case 'inkchapter_execute_image_localization': return !!access.repositories?.localize
     case 'inkchapter_plan_document_image_download': case 'inkchapter_execute_document_image_download':
     case 'inkchapter_plan_image_download': case 'inkchapter_execute_image_download': return !!access.repositories?.download
+    case 'inkchapter_inspect_remote_profile': case 'inkchapter_plan_remote_profile': case 'inkchapter_execute_remote_profile': return !!access.profiles
     case 'inkchapter_plan_uploader': case 'inkchapter_execute_uploader': return !!access.uploader
     case 'inkchapter_plan_project_migrate': case 'inkchapter_execute_project_migrate': return !!access.projects?.migrate
     case 'inkchapter_plan_project_rollback': case 'inkchapter_execute_project_rollback': return !!access.projects?.rollback
@@ -496,6 +504,9 @@ export const routes = {
   inkchapter_execute_offline_pin:'image.pin',
   inkchapter_plan_offline_copy:'image.offline-copy-plan',
   inkchapter_execute_offline_copy:'image.offline-copy',
+  inkchapter_inspect_remote_profile:'remote.profile-inspect',
+  inkchapter_plan_remote_profile:'remote.profile-plan',
+  inkchapter_execute_remote_profile:'remote.profile',
   inkchapter_plan_uploader:'uploader.plan',
   inkchapter_execute_uploader:'uploader.switch',
   inkchapter_plan_project_migrate:'project.migrate-plan',

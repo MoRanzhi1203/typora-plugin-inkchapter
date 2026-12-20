@@ -17,6 +17,7 @@ import { Operations } from './operations'
 import { projectMethod } from './project-images'
 import { placementTool } from './image-placement'
 import { sourceTool } from './image-sources'
+import { ProfileTasks } from './repository-profiles'
 import { Repositories,repositoryTool } from './repositories'
 import type { RepositoryChoice } from '../image-management/repository-access'
 import { bindDirectories } from './image-directories'
@@ -613,6 +614,11 @@ export class Sessions {
         const packages = permissions.includes('packageExport') || permissions.includes('packageReceive')
         if (packages && !continuous) throw new Refusal('PERMISSION_DENIED')
         if (packages && (!this.source.services?.repositories?.()?.packages || !this.source.services?.policy?.())) throw new Refusal('CAPABILITY_UNAVAILABLE')
+        const managingProfiles = permissions.includes('profileManage'), clearing = permissions.includes('profileClear')
+        if (managingProfiles && !continuous || clearing && !managingProfiles) throw new Refusal('PERMISSION_DENIED')
+        const profiles = managingProfiles ? this.source.services?.profiles?.() : undefined
+        if (managingProfiles && !profiles) throw new Refusal('CAPABILITY_UNAVAILABLE')
+        const profileTasks = profiles ? new ProfileTasks(profiles,directories.profileTargets ?? '',clearing,this.now) : undefined
         const uploader = permissions.includes('uploaderSwitch')
         if (uploader && !continuous) throw new Refusal('PERMISSION_DENIED')
         if (uploader && !this.source.services?.uploader?.()) throw new Refusal('CAPABILITY_UNAVAILABLE')
@@ -692,7 +698,7 @@ export class Sessions {
           if (!protection) throw new Refusal('CAPABILITY_UNAVAILABLE')
           p.recovery = new RecoveryReader(p.grant,protection,this.now)
         }
-        if (continuous) p.authority = new LocalGrant(this.subject(p),manage || uploader || policy || libraryIndex || configWrite || editFlows || hostEffects || typeWrite || printWrite ? 'manage' : 'operate','preAuthorized',
+        if (continuous) p.authority = new LocalGrant(this.subject(p),manage || managingProfiles || uploader || policy || libraryIndex || configWrite || editFlows || hostEffects || typeWrite || printWrite ? 'manage' : 'operate','preAuthorized',
           ['document.read','document.inspect','document.write',...(canSave ? ['document.save' as const] : []),
             ...(p.open ? ['document.open'] as const : []),
             ...(create ? ['document.create'] as const : []), ...(saveAs ? ['document.save-as'] as const : []),
@@ -700,6 +706,7 @@ export class Sessions {
             ...(indentWrite ? ['paragraph.write'] as const : []),
             ...(printWrite ? ['print.write'] as const : []), ...(globalPrint ? ['print.manage'] as const : []),
             ...(typeWrite ? ['typography.write'] as const : []), ...(layout ? ['typography.manage'] as const : []),
+            ...(managingProfiles ? ['remote.profiles'] as const : []),
             ...(uploader ? ['host.uploader'] as const : []),
             ...(permissions.includes('hostWrite') ? ['host.write'] as const : []),
             ...(permissions.includes('hostCheck') ? ['host.check'] as const : []),
@@ -778,7 +785,7 @@ export class Sessions {
         }
         if (permissions.some(usesResources) && this.source.services) p.tasks = new ResourceTasks(this.source, p.grant, this.now,
           () => this.io.update(), () => this.peers.get(id) === p && p.expires > this.now(),
-          record,uploader || projects || packages || offline || imageCancel || inlineShare || placing || directImages || web || download || upload || publish || remoteCreate || update || policy || libraryIndex ? control : undefined,directory,repositories,webGrant)
+          record,managingProfiles || uploader || projects || packages || offline || imageCancel || inlineShare || placing || directImages || web || download || upload || publish || remoteCreate || update || policy || libraryIndex ? control : undefined,directory,repositories,webGrant,profileTasks)
         if (p.grant.propose) p.operations = new Operations(this.source, p.grant, this.now,
           record, () => this.io.update())
         if (permissions.includes('workflowRun') && p.configuration) p.workflows = new Workflows({
@@ -1122,7 +1129,7 @@ export class Sessions {
         throw new Refusal('DOCUMENT_LOCKED')
       }
       const structure = structural(tool, value.args)
-      if ((tool.endsWith('_uploader') || projectMethod(tool) || tool.endsWith('_image_package') || tool.endsWith('_image_receive') || tool.includes('_offline_') || tool.endsWith('_window_images') || tool.endsWith('_inline_share') || placementTool(tool) || repositoryTool(tool) || sourceTool(tool) || tool.endsWith('_image_scope') || tool.endsWith('_library') || tool === 'inkchapter_inspect_image_storage') && p.inbox?.receipt) throw new Refusal('PERMISSION_DENIED')
+      if ((tool.endsWith('_remote_profile') || tool.endsWith('_uploader') || projectMethod(tool) || tool.endsWith('_image_package') || tool.endsWith('_image_receive') || tool.includes('_offline_') || tool.endsWith('_window_images') || tool.endsWith('_inline_share') || placementTool(tool) || repositoryTool(tool) || sourceTool(tool) || tool.endsWith('_image_scope') || tool.endsWith('_library') || tool === 'inkchapter_inspect_image_storage') && p.inbox?.receipt) throw new Refusal('PERMISSION_DENIED')
       if (tool.endsWith('_image_conversion') && (!p.grant?.permissions.includes('imageConvert') || p.inbox?.receipt)) throw new Refusal('PERMISSION_DENIED')
       if ((structure || tool === 'inkchapter_propose_replacement') && p.inbox?.receipt) throw new Refusal('PERMISSION_DENIED')
       const service = structure ? 'operations' : route(tool).service
@@ -1133,7 +1140,7 @@ export class Sessions {
         !!value.args.clientId && !!p.tasks?.hasIntent(value.args.clientId))
       if (tool === 'inkchapter_get_edit_state' && !p.grant?.propose) throw new Refusal('PERMISSION_DENIED')
       if (this.editing.busy && (tool === 'inkchapter_request_apply' || service === 'tasks' && !value.args.taskId &&
-          tool !== 'inkchapter_inspect_resources' && !sourceTool(tool) && tool !== 'inkchapter_inspect_image_storage' && !repositoryTool(tool) && !tool.endsWith('_uploader') && !projectMethod(tool) && !tool.endsWith('_image_package') && !tool.endsWith('_image_receive') && !tool.includes('_offline_') && !tool.endsWith('_image_scope') && !tool.endsWith('_library') && !tool.endsWith('_window_images') && !tool.endsWith('_inline_share') && !placementTool(tool) && tool !== 'inkchapter_plan_image_conversion')) throw new Refusal('TASK_BUSY')
+          tool !== 'inkchapter_inspect_resources' && !sourceTool(tool) && tool !== 'inkchapter_inspect_image_storage' && !repositoryTool(tool) && !tool.endsWith('_remote_profile') && !tool.endsWith('_uploader') && !projectMethod(tool) && !tool.endsWith('_image_package') && !tool.endsWith('_image_receive') && !tool.includes('_offline_') && !tool.endsWith('_image_scope') && !tool.endsWith('_library') && !tool.endsWith('_window_images') && !tool.endsWith('_inline_share') && !placementTool(tool) && tool !== 'inkchapter_plan_image_conversion')) throw new Refusal('TASK_BUSY')
       if (tool === 'inkchapter_get_edit_state' && this.editing.holder === p.session) this.editing.check(this.target(p))
       if (p.workflows?.busy && !['inkchapter_get_workflow_status','inkchapter_cancel_workflow','inkchapter_run_workflow',
         'inkchapter_get_edit_state','inkchapter_get_capabilities'].includes(tool)) throw new Refusal('TASK_BUSY')

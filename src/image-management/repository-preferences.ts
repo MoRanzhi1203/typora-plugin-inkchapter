@@ -23,8 +23,9 @@ export function repositoryPreferences(store:ImagePreferences,refresh:()=>void) {
     }
     const allowed = (p:ImageRemoteProfile)=>targets.some(t=>t.toLowerCase()===repository(p).toLowerCase())
     const snapshot = ()=>{
-      const raw = store.get('image'), cfg = resolveImageSettings(raw)
-      if (!raw || !Array.isArray(raw.remoteProfiles) || cfg.remoteProfiles.length!==raw.remoteProfiles.length ||
+      const persisted = store.get('image'), cfg = resolveImageSettings(persisted)
+      const raw = persisted?.remoteProfiles===undefined ? { ...cfg,...persisted,remoteProfiles:[] } : persisted
+      if (!Array.isArray(raw.remoteProfiles) || cfg.remoteProfiles.length!==raw.remoteProfiles.length ||
           cfg.remoteProfiles.length>12 || cfg.remoteProfiles.some(p=>allowed(p) && (!safeText(p.branch+p.remoteDirectory) ||
           p.branch.length>255 || p.remoteDirectory.length>512))) return refuse()
       return { raw,cfg }
@@ -35,7 +36,7 @@ export function repositoryPreferences(store:ImagePreferences,refresh:()=>void) {
     return {
       inspect:()=>visible(snapshot().cfg),
       review({method,slot,branch,directory}:ProfileChange) {
-        const { raw,cfg } = snapshot(), revision = store.configurationRevision, before = JSON.stringify(raw)
+        const { raw,cfg } = snapshot(), revision = store.configurationRevision, before = JSON.stringify(store.get('image'))
         const creating = method==='create', prior = creating ? undefined : cfg.remoteProfiles[slot]
         if (!creating && (!prior || !allowed(prior))) refuse()
         let next:ImageSettings

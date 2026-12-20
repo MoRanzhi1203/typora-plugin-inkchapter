@@ -95,6 +95,7 @@ import {
   restoreTyporaUploaderFromLatestBackup,
   switchTyporaUploaderToInkChapter,
 } from './image-management/typora-uploader-switch'
+import { repositoryPreferences } from './image-management/repository-preferences'
 import { repositoryAccess } from './image-management/repository-access'
 import { globalPolicy } from './image-management/global-image-policy'
 import { policyEditor } from './image-management/image-policy-edit'
@@ -1998,6 +1999,7 @@ export default class extends Plugin<InkChapterSettings> {
     // Runtime audit: disabled (uncomment enableRuntimeAudit() for diagnostics)
     // Register settings (must succeed for plugin to function)
     const pluginSettings = new InkChapterPluginSettings(this.app, this.manifest, DEFAULT_SETTINGS.schemaVersion)
+    const profileSettings = repositoryPreferences(pluginSettings,()=>this.refreshActiveImageScope())
     try { this.registerSettings(pluginSettings) } catch (error) {
       // The already registered save observer must still guard the original version on partial startup.
       rememberDisk()
@@ -4549,6 +4551,7 @@ export default class extends Plugin<InkChapterSettings> {
             if (method === 'conversion' && work === this.imageConversion) work.abort()
           } }
         },
+        profiles:() => profileSettings,
         uploader:() => this.uploaderPort,
         project:() => this.projectPort,
         protectedDocument:file => this.source.disposed || this.source.protection?.hasRecovery(file) !== false,

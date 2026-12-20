@@ -113,6 +113,8 @@ class AgentPage extends SettingTab {
       (peer.permissions?.includes('sourceImages') ? ' · 可读取选定目录的图片' : '') +
       (peer.permissions?.includes('copyImages') ? ' · 可读取本稿原图' : '') +
       (peer.permissions?.includes('imageCancel') ? ' · 可取消本窗口图片任务' : '') +
+      (peer.permissions?.includes('profileManage') ? ' · 可管理已选仓库配置' : '') +
+      (peer.permissions?.includes('profileClear') ? ' · 可清除已选仓库配置' : '') +
       (peer.permissions?.includes('uploaderSwitch') ? ' · 可切换和恢复原生上传器' : '') +
       (peer.permissions?.includes('projectMigrate') ? ' · 可迁移工程图库并改写关闭的正文' : '') +
       (peer.permissions?.includes('projectRollback') ? ' · 可回滚本次迁移' : '') +
@@ -363,6 +365,7 @@ class AgentPage extends SettingTab {
       const repos = remoteImages?.choices() ?? []
       const selection = new Map<number,import('../image-management/repository-access').RepositoryChoice>()
       for (const key of Object.keys(permissions) as Permission[]) {
+        if (key.startsWith('profile') && !this.port.services?.profiles?.()) continue
         if (key==='uploaderSwitch' && !this.port.services?.uploader?.()) continue
         if (key.startsWith('project') && !this.port.services?.project?.()) continue
         if ((key.startsWith('package') || key.startsWith('offline') || key === 'webDownload' || key === 'webLocalize') && (!remoteImages || !this.port.services?.policy?.())) continue
@@ -433,6 +436,12 @@ class AgentPage extends SettingTab {
         }
       }
       const directories:DirectoryChoices = {}
+      if (this.port.services?.profiles?.()) {
+        const label = text(extras,'label','允许管理本机配置的仓库（最多 12 个 owner/repo，空格分开，含所有分支和子目录，不含联网授权）')
+        const input = text(label,'input')
+        input.type = 'text'; input.maxLength = 1800; input.autocomplete = 'off'; input.placeholder = 'owner/repo'
+        input.oninput = event => { if (event.isTrusted) directories.profileTargets = input.value }
+      }
       if (remoteImages && this.port.services?.policy?.()) {
         const origins = text(extras,'label','允许下载图片的网站（最多 8 个完整来源，空格分开；HTTP 明文传输）')
         const sites = text(origins,'input')
@@ -472,7 +481,7 @@ class AgentPage extends SettingTab {
         const inbox = button(actions, '仅接收任务', () => sessions.decide(pending.id, 'inbox'))
         inbox.title = '只接收本次预览范围，不叠加勾选项'
       }
-      const basic = () => [...selected].filter(key => key!=='uploaderSwitch' && !key.startsWith('project') && !key.startsWith('image') && key !== 'repositoryShare' && key !== 'repositoryCreate' && key !== 'repositoryUpdate' && key !== 'libraryIndex' && key !== 'documentOpen' && key !== 'documentCreate' && key !== 'documentSaveAs' && key !== 'lockControl' && key !== 'printWrite' && key !== 'printManage' && key !== 'typographyWrite' && key !== 'typographyManage' && key !== 'hostCheck' && key !== 'hostWrite' && key !== 'recoveryResolve' && key !== 'recoveryExport' && key !== 'recoveryDelete' && key !== 'documentHistory' && key !== 'workflowImages' && key !== 'workflowExport' && key !== 'moduleManage' && key !== 'viewControl' && key !== 'configWrite' && key !== 'formatDelete' && key !== 'workflowManage')
+      const basic = () => [...selected].filter(key => !key.startsWith('profile') && key!=='uploaderSwitch' && !key.startsWith('project') && !key.startsWith('image') && key !== 'repositoryShare' && key !== 'repositoryCreate' && key !== 'repositoryUpdate' && key !== 'libraryIndex' && key !== 'documentOpen' && key !== 'documentCreate' && key !== 'documentSaveAs' && key !== 'lockControl' && key !== 'printWrite' && key !== 'printManage' && key !== 'typographyWrite' && key !== 'typographyManage' && key !== 'hostCheck' && key !== 'hostWrite' && key !== 'recoveryResolve' && key !== 'recoveryExport' && key !== 'recoveryDelete' && key !== 'documentHistory' && key !== 'workflowImages' && key !== 'workflowExport' && key !== 'moduleManage' && key !== 'viewControl' && key !== 'configWrite' && key !== 'formatDelete' && key !== 'workflowManage')
       button(actions, '读取正文', () => sessions.decide(pending.id, 'read', basic(),{ sourceRoot:directories.sourceRoot },[...selection.values()]))
       button(actions, '正文及检查', () => sessions.decide(pending.id, 'inspect', basic(),{ sourceRoot:directories.sourceRoot },[...selection.values()]))
       button(actions, '允许提案', () => sessions.decide(pending.id, 'propose', basic(),{ sourceRoot:directories.sourceRoot },[...selection.values()]))

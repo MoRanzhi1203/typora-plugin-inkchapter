@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.76.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.77.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -426,6 +426,12 @@ imageDownload 需要 repositoryRead、已选择的仓库、本人绑定到 downl
 - inkchapter_plan_image_download 传 docId、version、clientId、target=authorized 或 document（后者另核对已授权目录就是稿件所在目录）、targets 数组中 1–24 个不同的 list_repository 图片 resourceId。按固定提交校验图片并核对同名文件；单图不超过 8 MiB 和配置上限，整批最多 32 MiB。IMAGE_DOWNLOAD_PLANNED 返回 planId、sha256、过期时间和各目标状态，最多 60 秒且不超过源清单时效。
 - inkchapter_execute_image_download 传相同文档版本、新 clientId、ownerEpoch、planId、candidateHash。重验提交、授权、目录、有效策略及内容摘要。只独占新建或复用同名同内容普通文件。按内容合并物理文件，保留各远端位置，分别返回 IMAGE_FILE_VERIFIED 或 IMAGE_FILE_REUSED 和 IMAGE_INDEX_VERIFIED。收回后拒绝新写入，先前已完成的文件不会自动撤销。
 - 该入口不接受任意 URL、绝对路径或文件名，不改写正文。旧的提案式引用下载保留。
+
+## 本机仓库配置
+
+profileManage 和 remote.profiles 限定本次配对填写的仓库集合。inkchapter_inspect_remote_profile 返回 targets 与 profiles。inkchapter_plan_remote_profile 用 method 和 slot 选择操作：create 以 targets 的零基索引为目标；save、select、clear 取 profiles 中的 slot。create、save 必须提供 branch 和 directory，空串分别表示仓库默认分支与根目录。select、clear 不接收这两个字段；clear 另需 profileClear。
+
+各调用传 docId、version 和新 clientId。预案 60 秒有效，交接后 inkchapter_execute_remote_profile 另传 ownerEpoch、planId、预案 sha256 对应的 candidateHash。检查与应用都返回过滤后的当前列表。使用原子设置提交，绑定前态、设置修订、文档版次、模块及授权，写入后刷新图片设置并回读。配置修改不会向外部服务发请求，也不会扩大现有传输授权；旧绑定与新配置不一致时失效。
 
 ## 原生上传器
 

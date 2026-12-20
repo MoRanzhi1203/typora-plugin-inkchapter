@@ -22,6 +22,7 @@ import type { RemoteServices } from './remote'
 
 export interface AssetPorts {
   windowImages?:import('./window-image-work').WindowImagePort
+  profiles?():import('../image-management/repository-preferences').RepositoryPreferences|undefined
   uploader?():import('../image-management/uploader-access').UploaderAccess|undefined
   project?():import('../image-management/project-access').ProjectAccess|undefined
   protectedDocument?(file:string):boolean
@@ -175,7 +176,7 @@ export function assetServices(ports: AssetPorts): TaskServices {
       if (!ref) throw new Refusal('STALE_PLAN')
       return imageAt(lease,ref)
     },
-    uploader:ports.uploader,project:ports.project,protectedDocument:ports.protectedDocument,
+    profiles:ports.profiles,uploader:ports.uploader,project:ports.project,protectedDocument:ports.protectedDocument,
     windowImages:ports.windowImages,inlineShare:()=>shareRenderer(ports),placement:ports.placement, repositories:ports.repositories, policy:ports.policy, storage:ports.storage,
     formats, inspect: inspectReferences, validateImage: validateReference, library:() => ports.library(),
     actions() {
