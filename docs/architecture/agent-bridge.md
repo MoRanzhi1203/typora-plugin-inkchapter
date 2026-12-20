@@ -1,4 +1,4 @@
-# Agent 联通：本机文档协议 1.4（连接程序 1.75.0）
+# Agent 联通：本机文档协议 1.4（连接程序 1.76.0）
 
 [使用说明](../features/agent-bridge.md) · [共享 JSON Schema 和错误码](../../src/agent-bridge/protocol.ts) · [授权状态机](../../src/agent-bridge/session.ts) · [文档投影](../../src/agent-bridge/document.ts)
 
@@ -426,6 +426,12 @@ imageDownload 需要 repositoryRead、已选择的仓库、本人绑定到 downl
 - inkchapter_plan_image_download 传 docId、version、clientId、target=authorized 或 document（后者另核对已授权目录就是稿件所在目录）、targets 数组中 1–24 个不同的 list_repository 图片 resourceId。按固定提交校验图片并核对同名文件；单图不超过 8 MiB 和配置上限，整批最多 32 MiB。IMAGE_DOWNLOAD_PLANNED 返回 planId、sha256、过期时间和各目标状态，最多 60 秒且不超过源清单时效。
 - inkchapter_execute_image_download 传相同文档版本、新 clientId、ownerEpoch、planId、candidateHash。重验提交、授权、目录、有效策略及内容摘要。只独占新建或复用同名同内容普通文件。按内容合并物理文件，保留各远端位置，分别返回 IMAGE_FILE_VERIFIED 或 IMAGE_FILE_REUSED 和 IMAGE_INDEX_VERIFIED。收回后拒绝新写入，先前已完成的文件不会自动撤销。
 - 该入口不接受任意 URL、绝对路径或文件名，不改写正文。旧的提案式引用下载保留。
+
+## 原生上传器
+
+uploaderSwitch 与 host.uploader 仅用于本机 Typora 上传偏好。inkchapter_plan_uploader 需要 docId、version、clientId 和 method（select 或 restore）。预案 30 秒内有效。交接后用 inkchapter_execute_uploader 提交相同文档版本、新 clientId、ownerEpoch、planId 与预案 sha256 对应的 candidateHash。两步都通过任务状态查询。runtimeVerified 指当前窗口运行参数已回读；restartRequired 指尚需重启。
+
+绑定本地 Node、当前安装配置、构建时内嵌的 upload-cli.cjs 摘要及宿主偏好文件。禁止传入路径、命令或备份。通过 Web Locks 串行化，在写入备份、替换和同步运行参数之前重新检查授权。恢复限本次连接成功切换生成的备份，同时核验物理身份、摘要、最新备份和当前适配器。仅恢复 image_save_location、image_uploader 和 custom_image_uploader。回执不包含命令、偏好或路径。
 
 ## 工程图库事务
 

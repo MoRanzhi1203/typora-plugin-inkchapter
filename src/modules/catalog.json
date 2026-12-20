@@ -229,7 +229,7 @@
     "optional": [
       "library"
     ],
-    "provides": ["image.convert", "image.placement"],
+    "provides": ["image.convert", "image.placement", "image.uploader"],
     "host": [
       "workspace"
     ],
@@ -237,6 +237,7 @@
     "settings": [],
     "resources": [
       "src/modules/image-edit-entry.ts",
+      "src/image-management/uploader-access.ts",
       "src/modules/image-selection.ts",
       "src/modules/image-clipboard.ts",
       "src/document-utilities/image-toolbar.scss",

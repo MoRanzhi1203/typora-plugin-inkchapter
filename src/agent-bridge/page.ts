@@ -113,6 +113,7 @@ class AgentPage extends SettingTab {
       (peer.permissions?.includes('sourceImages') ? ' · 可读取选定目录的图片' : '') +
       (peer.permissions?.includes('copyImages') ? ' · 可读取本稿原图' : '') +
       (peer.permissions?.includes('imageCancel') ? ' · 可取消本窗口图片任务' : '') +
+      (peer.permissions?.includes('uploaderSwitch') ? ' · 可切换和恢复原生上传器' : '') +
       (peer.permissions?.includes('projectMigrate') ? ' · 可迁移工程图库并改写关闭的正文' : '') +
       (peer.permissions?.includes('projectRollback') ? ' · 可回滚本次迁移' : '') +
       (peer.permissions?.includes('projectCleanup') ? ' · 可删除迁移原图' : '') +
@@ -362,6 +363,7 @@ class AgentPage extends SettingTab {
       const repos = remoteImages?.choices() ?? []
       const selection = new Map<number,import('../image-management/repository-access').RepositoryChoice>()
       for (const key of Object.keys(permissions) as Permission[]) {
+        if (key==='uploaderSwitch' && !this.port.services?.uploader?.()) continue
         if (key.startsWith('project') && !this.port.services?.project?.()) continue
         if ((key.startsWith('package') || key.startsWith('offline') || key === 'webDownload' || key === 'webLocalize') && (!remoteImages || !this.port.services?.policy?.())) continue
         if ((key === 'imageLocalize' || key === 'webLocalize') && !this.port.services?.placement?.()) continue
@@ -390,6 +392,10 @@ class AgentPage extends SettingTab {
         const box = document.createElement('input'); box.type = 'checkbox'
         box.onchange = e => { if (e.isTrusted) box.checked ? selected.add(key) : selected.delete(key) }
         label.appendChild(box); text(label, 'span', permissions[key])
+        if (key==='uploaderSwitch') {
+          const adapter = this.port.services?.uploader?.()
+          if (adapter) text(label,'span','配置文件：'+adapter.profilePath+'；程序：'+adapter.nodeExecutable+'；适配器：'+adapter.cliPath)
+        }
       }
       if (repos.length) {
         const choices = text(extras,'details')
@@ -466,7 +472,7 @@ class AgentPage extends SettingTab {
         const inbox = button(actions, '仅接收任务', () => sessions.decide(pending.id, 'inbox'))
         inbox.title = '只接收本次预览范围，不叠加勾选项'
       }
-      const basic = () => [...selected].filter(key => !key.startsWith('project') && !key.startsWith('image') && key !== 'repositoryShare' && key !== 'repositoryCreate' && key !== 'repositoryUpdate' && key !== 'libraryIndex' && key !== 'documentOpen' && key !== 'documentCreate' && key !== 'documentSaveAs' && key !== 'lockControl' && key !== 'printWrite' && key !== 'printManage' && key !== 'typographyWrite' && key !== 'typographyManage' && key !== 'hostCheck' && key !== 'hostWrite' && key !== 'recoveryResolve' && key !== 'recoveryExport' && key !== 'recoveryDelete' && key !== 'documentHistory' && key !== 'workflowImages' && key !== 'workflowExport' && key !== 'moduleManage' && key !== 'viewControl' && key !== 'configWrite' && key !== 'formatDelete' && key !== 'workflowManage')
+      const basic = () => [...selected].filter(key => key!=='uploaderSwitch' && !key.startsWith('project') && !key.startsWith('image') && key !== 'repositoryShare' && key !== 'repositoryCreate' && key !== 'repositoryUpdate' && key !== 'libraryIndex' && key !== 'documentOpen' && key !== 'documentCreate' && key !== 'documentSaveAs' && key !== 'lockControl' && key !== 'printWrite' && key !== 'printManage' && key !== 'typographyWrite' && key !== 'typographyManage' && key !== 'hostCheck' && key !== 'hostWrite' && key !== 'recoveryResolve' && key !== 'recoveryExport' && key !== 'recoveryDelete' && key !== 'documentHistory' && key !== 'workflowImages' && key !== 'workflowExport' && key !== 'moduleManage' && key !== 'viewControl' && key !== 'configWrite' && key !== 'formatDelete' && key !== 'workflowManage')
       button(actions, '读取正文', () => sessions.decide(pending.id, 'read', basic(),{ sourceRoot:directories.sourceRoot },[...selection.values()]))
       button(actions, '正文及检查', () => sessions.decide(pending.id, 'inspect', basic(),{ sourceRoot:directories.sourceRoot },[...selection.values()]))
       button(actions, '允许提案', () => sessions.decide(pending.id, 'propose', basic(),{ sourceRoot:directories.sourceRoot },[...selection.values()]))

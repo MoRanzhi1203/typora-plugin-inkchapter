@@ -15,6 +15,8 @@ import { registerHostCompatibility } from '../settings/host-compatibility'
 import type { InkChapterSettings } from '../settings/settings-model'
 
 export interface PackageHost {
+  pluginDir?:string
+  settingsFile?:string
   actions: CapabilityRegistry
   modules: ModuleManager
   configuration: InkChapterPluginSettings
@@ -101,7 +103,7 @@ export function packagePlugin(catalog: ModuleSpec[], installed: string[], featur
       const home = new InkChapterSettingsHome()
       const prefs = new InkChapterPluginSettings(this.app, this.manifest, SETTINGS_SCHEMA_VERSION, installed.includes('headings'))
       const manager = new ModuleManager(catalog,actions,{ runtime, prefs },abi,capabilities)
-      const host: PackageHost = { actions, modules: manager, configuration: prefs, app: this.app, settings: prefs, home }
+      const host: PackageHost = { pluginDir:this.manifest.dir,settingsFile:this.dataPath,actions, modules: manager, configuration: prefs, app: this.app, settings: prefs, home }
       const cleanup = () => { home.dispose(); runtime.dispose(); prefs.dispose() }
       this.register(cleanup)
       try {

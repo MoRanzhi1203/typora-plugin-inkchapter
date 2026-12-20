@@ -1,3 +1,4 @@
+import { installedUploader } from '../image-management/uploader-access'
 import { imagePlacementCandidate } from '../image-management/image-placement-candidate'
 import { imageListActions } from './image-list-actions'
 import { imageEditAction } from './image-actions'
@@ -13,7 +14,9 @@ import '../document-utilities/toolbar-controls.scss'
 import '../document-utilities/image-toolbar.scss'
 import '../document-utilities/toolbar-motion.scss'
 
-export const activate: PackageFeature = ({ app }, scope) => {
+export const activate: PackageFeature = ({ app,pluginDir,settingsFile }, scope) => {
+  const uploader = installedUploader(pluginDir,settingsFile ?? '')
+  scope.provide('image.uploader',()=>uploader)
   const { session } = requireSource(scope)
   const key = documentKeyReader(app)
   const file = () => key() ? session.binding().editorPath : null
