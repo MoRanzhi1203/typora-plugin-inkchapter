@@ -2,6 +2,15 @@
   margin-top: 0;
 }
 @media screen {
+  // Let clicks through the transparent middle reach the caption, while
+  // retaining native button groups and their menus on both sides.
+  #write > .table-figure:has(.inkchapter-caption-table[data-inkchapter-caption] ~ table),
+  #write > .inkchapter-source-caption-table + .table-figure {
+    .md-table-edit {
+      pointer-events: none;
+      > * { pointer-events: auto; }
+    }
+  }
   #write > .table-figure[style*="--ic-table-gap"] .inkchapter-caption-table[data-inkchapter-caption]:has(~ table) {
     margin-bottom: calc(var(--ic-caption-gap, 6px) + var(--ic-table-gap));
   }

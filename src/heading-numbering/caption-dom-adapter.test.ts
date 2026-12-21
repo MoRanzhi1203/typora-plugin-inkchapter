@@ -580,3 +580,42 @@ it('keeps the native table toolbar clear of an auto caption inside the figure on
     expect(gap()).toBe(0)
   } finally { dispose(); vi.useRealTimers(); root.remove() }
 })
+
+it('keeps the table still when the caption fits between toolbar buttons, including after a resize', () => {
+  const root = makeRoot()
+  root.innerHTML = '<figure class="table-figure"><div class="inkchapter-caption-table" data-inkchapter-caption="true">表 1</div>' +
+    '<div class="md-table-edit"><button>对齐</button><button>删除</button></div><table><tr><td>cell</td></tr></table></figure>'
+  const figure = root.querySelector('figure')!
+  const bar = root.querySelector<HTMLElement>('.md-table-edit')!
+  const caption = root.querySelector<HTMLElement>('.inkchapter-caption-table')!
+  const gap = () => parseFloat(figure.style.getPropertyValue('--ic-table-gap')) || 0
+  Object.defineProperty(bar, 'offsetHeight', { value: 25 })
+  bar.getBoundingClientRect = () => new DOMRect(0, 214 + gap(), 400, 25)
+  caption.getBoundingClientRect = () => new DOMRect(0, 209, 400, 24)
+  const [left, right] = bar.querySelectorAll('button')
+  left.getBoundingClientRect = () => new DOMRect(0, 215 + gap(), 92, 22)
+  right.getBoundingClientRect = () => new DOMRect(360, 215 + gap(), 40, 22)
+  let lines = [new DOMRect(180, 211, 40, 20)]
+  const range = document.createRange()
+  range.getClientRects = () => lines as unknown as DOMRectList
+  vi.useFakeTimers()
+  const dispose = bindTableCaptionGap()
+  const refresh = () => { window.dispatchEvent(new Event('resize')); vi.advanceTimersByTime(400) }
+  try {
+    window.getSelection()!.collapse(root.querySelector('td')!, 0)
+    const spy = vi.spyOn(document, 'createRange').mockReturnValue(range)
+    try {
+      refresh(); refresh()
+      expect(gap()).toBe(0)
+      lines = [new DOMRect(0, 188, 400, 20), new DOMRect(180, 211, 40, 20)]
+      refresh()
+      expect(gap()).toBe(0)
+      lines = [new DOMRect(60, 211, 280, 20)]
+      refresh()
+      expect(left.getBoundingClientRect().top).toBeGreaterThan(lines[0].bottom)
+      lines = [new DOMRect(180, 211, 40, 20)]
+      refresh()
+      expect(gap()).toBe(0)
+    } finally { spy.mockRestore() }
+  } finally { dispose(); vi.useRealTimers(); root.remove() }
+})
