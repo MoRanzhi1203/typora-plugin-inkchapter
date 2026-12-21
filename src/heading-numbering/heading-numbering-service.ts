@@ -48,6 +48,7 @@ import {
 // auto-numbering EFFECTIVENESS authority (reuses THIS service's effective
 // settings + the numbering engine; never a second level/config rule).
 import type { HeadingDescriptor } from './heading-types'
+import type { HeadingDecorationProjection } from './heading-decoration-projection-v514-r4'
 import {
   buildHeadingAutoNumberEffectivenessFacts,
   isAutoNumberingEffectiveForHeading,
@@ -465,6 +466,7 @@ export interface ServiceContext {
   /** P0 — changes whenever the active editor/document lease changes. */
   getDocumentEpoch?: () => string | number
   getSourceRevision?: () => number
+  pendingHeadingDecorations?: (snapshot: HeadingNumberingSnapshot) => HeadingDecorationProjection[] | undefined
   reconcileClearHistory?: (root: Element, changes: readonly MutationRecord[]) => void
   /** Optional: replace editor content with undo support. */
   reloadContent?: (markdown: string) => void
@@ -4081,18 +4083,18 @@ export class HeadingNumberingService {
         this.emitCanonicalBindingDrift(frameBuild.inventory)
       }
 
-      // Native body, outline and TOC already contain the source prefix. Never
-      // publish a hypothetical engine label, even during a pending transaction.
       this.lastSnapshot = this.adapter.createHeadingSnapshot(headings)
       this.adapter.clearSourceNumberMasks()
-      // Keep the format layout applied to this same frame; only synthetic labels are obsolete.
-      this.adapter.clearNumbering('labels',headingEls)
-      this.outlineController.syncAfterRefresh(key ?? '', headings, headings.map(() => ''))
-      this.publishEffectiveHeadingLabels(headingBindings.map(({ element }) => ({ element, label: '' })))
+      const pending = this.ctx.pendingHeadingDecorations?.(numberingSnapshot)
+      const labels = pending?.map(p => p.label) ?? headings.map(() => '')
+      if (pending) this.adapter.reconcileHeadingDecorations(pending, headingEls)
+      else this.adapter.clearNumbering('labels', headingEls)
+      this.outlineController.syncAfterRefresh(key ?? '', headings, labels, pending?.map(p => p.gap), pending)
+      this.publishEffectiveHeadingLabels(headingBindings.map(({ element }, i) => ({ element, label: labels[i], gap: pending?.[i].gap })))
       if ((reason === 'initial-load' || reason === 'file-open') && isRuntimeAuditConsoleRequested()) {
         try { diagnoseHeadingChain(headings, this.s) } catch { /* diagnostic only */ }
       }
-      recordRuntimeAudit('doRefresh:end', { headingCount: headings.length, labelCount: 0, refreshReason: reason, renderVersion: this.renderVersion })
+      recordRuntimeAudit('doRefresh:end', { headingCount: headings.length, labelCount: labels.filter(Boolean).length, refreshReason: reason, renderVersion: this.renderVersion })
       this.captureTraceEndOfDoRefresh(root)
     } catch (e) {
       logger.error('标题编号刷新失败', e)

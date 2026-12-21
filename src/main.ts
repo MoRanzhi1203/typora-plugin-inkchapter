@@ -2223,6 +2223,7 @@ export default class extends Plugin<InkChapterSettings> {
       // effective policy into a newly active editor.
       getDocumentEpoch: () => this.source.generation,
       getSourceRevision: () => this.source.revision,
+      pendingHeadingDecorations: snapshot => this.numberingPersistence?.pendingDecorations(snapshot.headings, snapshot),
       reconcileClearHistory: (root, changes) => {
         this.numberingPersistence?.reconcileClearHistory()
         if (!this.source.disposed && !this.source.composing && !this.source.binding().mismatch) {

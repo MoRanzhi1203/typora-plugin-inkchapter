@@ -69,13 +69,16 @@ export const activate: PackageFeature = (host, scope) => {
     persistence.refreshStructure(items)
     const headings = items.map(({ key, text, level }) => ({ key, text, level }))
     adapter.clearSourceNumberMasks()
-    adapter.clearNumbering('labels', elements)
+    const pendingLabels = persistence.pendingDecorations(headings)
+    const labels = pendingLabels?.map(p => p.label) ?? headings.map(() => '')
+    if (pendingLabels) adapter.reconcileHeadingDecorations(pendingLabels, elements)
+    else adapter.clearNumbering('labels', elements)
     const positions = {} as Record<HeadingLevel, HeadingLevelPosition>
     for (const level of HEADING_LEVELS) positions[level] = config.levels[level]?.position ?? DEFAULT_HEADING_LEVEL_POSITION
     adapter.applyHeadingNumberPositions(positions, elements)
     outline.syncDocumentContext(id, 'heading-module')
-    outline.syncAfterRefresh(id, headings, headings.map(() => ''))
-    toc.sync(elements.map(element => ({ element, label: '' })))
+    outline.syncAfterRefresh(id, headings, labels, pendingLabels?.map(p => p.gap), pendingLabels)
+    toc.sync(elements.map((element, i) => ({ element, label: labels[i], gap: pendingLabels?.[i].gap })))
   }
   const schedule = () => {
     if (pending !== undefined || scope.signal.aborted) return

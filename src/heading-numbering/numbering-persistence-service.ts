@@ -12,6 +12,7 @@
  *   - feature-off never deletes persisted numbers.
  */
 
+import { buildHeadingDecorationProjections, type HeadingDecorationProjection } from './heading-decoration-projection-v514-r4'
 import { SourceHeadingView, captureHeadingCaret } from './source-heading-view'
 import { createHash } from 'crypto'
 import { captureNumberingDocument } from '../infrastructure/document-binding'
@@ -125,7 +126,10 @@ export class NumberingPersistenceService {
   private writing = false
   private live = false
   private readonly view = new SourceHeadingView()
-  private baseline?: { current: () => boolean; plan: HeadingNumberPersistencePlan; enabled: boolean; rules: string }
+  private baseline?: {
+    current: () => boolean; plan: HeadingNumberPersistencePlan; enabled: boolean; rules: string
+    preview?: { snapshot: object; decorations: HeadingDecorationProjection[] }
+  }
   private undoTarget?: {
     before: string; after: string; index: number; command: unknown
     generation: number; caret?: () => void; undone: boolean
@@ -432,6 +436,32 @@ export class NumberingPersistenceService {
   }
 
   // ── planning / preview ─────────────────────────────────
+
+  /** Project only prefixes that automatic maintenance would add to a clean draft.
+   * A mixed document may have deliberate historical gaps. Never cover its source. */
+  pendingDecorations(headings: readonly { key: string; level: number }[], snapshot?: object) {
+    const settings = this.deps.getHeadingSettings()
+    const base = this.baseline
+    if (!this.live || this.writing || !base?.current() || !settings.enabled || settings.headingNumberingVisible === false
+      || !headings.length || base.plan.headings.some(h => h.detected) || !this.permitsMaintenance(this.getSettings())
+      || (typeof document !== 'undefined' && document.body.classList.contains('typora-sourceview-on'))) return undefined
+
+    // The heading authority reuses its snapshot only while titles, keys and rules
+    // are unchanged. Ordinary body edits need no Markdown serialization or replan.
+    if (snapshot && base.preview?.snapshot === snapshot) return base.preview.decorations
+
+    // Use the live source and current per-heading exclusions, not the last editor frame.
+    const plan = this.planCurrent()
+    if (!plan || !base.current() || plan.headings.length !== headings.length
+      || plan.headings.some((h, i) => h.detected || h.level !== headings[i].level)) return undefined
+    const decorations = buildHeadingDecorationProjections(plan.headings.map((h, i) => ({
+      key: headings[i].key,
+      label: h.action === 'write' && h.title.trim() ? plan.ownership[h.identity].numberText : '',
+      labelGap: h.labelGap,
+    })))
+    if (snapshot) base.preview = { snapshot, decorations }
+    return decorations
+  }
 
   planCurrent(markdownOverride?: string): HeadingNumberPersistencePlan | null {
     const markdown = markdownOverride ?? this.deps.getMarkdown()

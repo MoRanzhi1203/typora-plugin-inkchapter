@@ -516,6 +516,51 @@ describe('R08 — number persistence runtime service', () => {
     expect(h.writes).toEqual(['# Next\n## 1. Other\n## 2. Added'])
   })
 
+  it('previews the same hierarchy that save writes, without editing or double numbering', () => {
+    const draft = '# Title\n## First\n### Nested\n## Second'
+    const h = createHarness(draft)
+    const rows = [1, 2, 3, 2].map((level, i) => ({ key: 'h' + i, level }))
+    h.service.bindEditor()
+    const preview = h.service.pendingDecorations(rows)
+    expect(preview?.map(p => p.label)).toEqual(['', '1.', '1.1', '2.'])
+    expect(preview?.map(p => p.gap)).toEqual(['none', 'space', 'space', 'space'])
+    expect(h.service.pendingDecorations(rows.slice(1))).toBeUndefined()
+    expect(h.service.pendingDecorations([...rows].reverse())).toBeUndefined()
+    expect(h.markdown()).toBe(draft)
+    expect(h.writes).toEqual([])
+    h.fireSave()
+    expect(h.writes).toEqual(['# Title\n## 1. First\n### 1.1 Nested\n## 2. Second'])
+    expect(h.service.pendingDecorations(rows)).toBeUndefined()
+  })
+
+  it('never projects over source prefixes, historical gaps, opt-outs or a stale document', () => {
+    const rows = [{ key: 'a', level: 2 }, { key: 'b', level: 2 }]
+    const draft = '## First\n## Next'
+    for (const prefix of ['1.', '9.', '1. 1.']) {
+      const h = createHarness('## ' + prefix + ' First\n## Next')
+      h.service.bindEditor()
+      expect(h.service.pendingDecorations(rows)).toBeUndefined()
+    }
+    for (const heading of [{ enabled: false }, { headingNumberingVisible: false }]) {
+      const h = createHarness(draft, { heading })
+      h.service.bindEditor()
+      expect(h.service.pendingDecorations(rows)).toBeUndefined()
+    }
+    const h = createHarness(draft)
+    h.service.bindEditor()
+    h.service.setSettings({ syncTiming: 'manual' })
+    expect(h.service.pendingDecorations(rows)).toBeUndefined()
+    h.service.setSettings({ syncTiming: 'save', existingNumberPolicy: 'detect-only' })
+    expect(h.service.pendingDecorations(rows)).toBeUndefined()
+    h.service.setSettings({ existingNumberPolicy: 'adaptive' })
+    expect(h.service.pendingDecorations(rows)?.[1].label).toBe('2.')
+    h.setMarkdown('## 1. First\n## Next')
+    expect(h.service.pendingDecorations(rows)).toBeUndefined()
+    h.setMarkdown(draft); h.setDocumentKey('other.md')
+    expect(h.service.pendingDecorations(rows)).toBeUndefined()
+    expect(h.writes).toEqual([])
+  })
+
   it('numbers an unnumbered draft on save, respecting opt-outs and abandoned sessions', () => {
     const draft = '# Title\n## First'
     const h = createHarness(draft)
