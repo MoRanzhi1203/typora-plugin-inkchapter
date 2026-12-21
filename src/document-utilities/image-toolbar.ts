@@ -387,6 +387,12 @@ export class ImageToolbar {
     const viewportWidth = window.innerWidth || rawEditor.right || 1024
     const viewportHeight = window.innerHeight || rawEditor.bottom || 768
     const editorRect = clipEditorRect(rawEditor, viewportWidth, viewportHeight)
+    // The preview can cross placement and compact-layout thresholds mid-drag.
+    // Keep the controls anchored; only the selection follows the image.
+    if (this.imageEditor?.slidingWidth) {
+      this.imageEditor.position(imageRect,editorRect)
+      return
+    }
     const offscreen = imageRect.bottom < editorRect.top || imageRect.top > editorRect.bottom
     this.imageBar.style.visibility = offscreen ? 'hidden' : ''
     if (offscreen) return

@@ -1443,6 +1443,33 @@ describe('V3 image toolbar (container-bound)', () => {
     expect(session.commit.mock.calls.map(c=>c[0])).toEqual([{width:'488px'}])
   })
 
+  it('holds the toolbar and slider still while the image preview moves, then releases on cancel', () => {
+    const {session,bar,click,harness} = openEditor()
+    const {img,write,controller} = harness
+    stubRect(write,0,0,960,700)
+    stubRect(img,80,100,800,400)
+    click('显示宽度')
+    controller.syncGeometry()
+    const panel = bar.querySelector<HTMLElement>('.ic-image-panel')!
+    const range = panel.querySelector<HTMLInputElement>('[type=range]')!
+    const placement = () => [bar.style.left, bar.style.top, bar.dataset.placement, bar.dataset.compact, panel.style.left, panel.style.top]
+    const initial = placement()
+    range.dispatchEvent(pointerDown())
+    range.value = '30'
+    range.dispatchEvent(new Event('input'))
+    stubRect(img,360,140,240,120)
+    stubRect(bar,607,140,220,32)
+    controller.syncGeometry()
+    expect(placement()).toEqual(initial)
+    expect(panel.querySelector<HTMLInputElement>('[name=width]')!.value).toBe('30')
+    expect(bar.querySelector<HTMLElement>('.ic-image-selection')!.style.width).toBe('240px')
+    range.dispatchEvent(new Event('pointercancel'))
+    controller.syncGeometry()
+    expect(panel.hidden).toBe(true)
+    expect(bar.style.left).not.toBe(initial[0])
+    expect(session.commit).not.toHaveBeenCalled()
+  })
+
   it('does not convert default Markdown or submit illegal inputs; rejects a stale lease', () => {
     const {session,bar,click,harness} = openEditor()
     click('显示宽度'); click('自适应'); click('显示宽度')

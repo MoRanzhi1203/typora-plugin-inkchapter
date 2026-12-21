@@ -72,6 +72,7 @@ export class ImageEditSurface {
   private preview?: Animation
   private draft?: ImageChange
   private dragging = false
+  private sliding = false
   private composing = false
   private busy = false
   private disposed = false
@@ -141,11 +142,14 @@ export class ImageEditSurface {
     if (text !== this.widthButton.textContent) this.widthButton.textContent = text
   }
 
+  get slidingWidth(): boolean { return this.sliding }
+
   private paint(width:string) {
     this.preview?.cancel()
     this.preview = undefined
     this.draft = { width }
-    this.readout(width)
+    // The panel's width field stays live; resizing the toolbar label would shift its buttons.
+    if (!this.sliding) this.readout(width)
     if (width && this.img.animate) {
       const value = {width, height:'auto', maxWidth:'100%'}
       this.preview = this.img.animate([value,value], {duration:1,fill:'both'})
@@ -214,7 +218,7 @@ export class ImageEditSurface {
   close() {
     this.epoch++
     this.preview?.cancel(); this.preview = undefined
-    this.dragging = this.invalid = this.composing = this.busy = false
+    this.sliding = this.dragging = this.invalid = this.composing = this.busy = false
     this.grip.onpointermove = this.grip.onpointerup = null
     this.grip.onpointercancel = this.grip.onlostpointercapture = null
     this.draft = this.mode = this.caption = undefined
@@ -319,11 +323,20 @@ export class ImageEditSurface {
       const width = numberText(+value) + unit
       sync(width,false); this.paint(width)
     }
+    const releaseSlider = () => {
+      if (!this.sliding) return
+      this.sliding = false
+      this.readout(this.draft?.width)
+      this.reposition()
+    }
     range.oninput = () => {
+      this.sliding = true
       const width = unit==='%' ? range.value+'%' : Math.max(1,Math.round(basisOf(this.img)*Number(range.value)/100))+'px'
       sync(width); this.paint(width)
     }
-    range.onchange = () => this.finish()
+    // Returning to the starting value can end the drag without a change event.
+    range.onpointerup = range.onlostpointercapture = releaseSlider
+    range.onchange = () => { releaseSlider(); this.finish() }
     range.onpointercancel = () => this.close()
     this.panel.append(row,range,presets); sync(this.session.layout.width)
   }
@@ -406,7 +419,7 @@ export class ImageEditSurface {
     grip.hidden = !this.img.naturalWidth || !this.session.writable() || x < left || x > right || rect.bottom < top || rect.bottom > bottom
     grip.style.left = (x-6)+'px'; grip.style.top = (rect.bottom-6)+'px'
     grip.style.cursor = reverse ? 'nesw-resize' : 'nwse-resize'
-    if (this.mode) positionImagePanel(this.panel,this.caption?.isConnected ? this.caption : this.bar,editor,!!this.caption)
+    if (this.mode && !this.sliding) positionImagePanel(this.panel,this.caption?.isConnected ? this.caption : this.bar,editor,!!this.caption)
   }
 }
 
