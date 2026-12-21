@@ -148,8 +148,7 @@ export class ImageEditSurface {
     this.preview?.cancel()
     this.preview = undefined
     this.draft = { width }
-    // The panel's width field stays live; resizing the toolbar label would shift its buttons.
-    if (!this.sliding) this.readout(width)
+    this.readout(width)
     if (width && this.img.animate) {
       const value = {width, height:'auto', maxWidth:'100%'}
       this.preview = this.img.animate([value,value], {duration:1,fill:'both'})
@@ -289,18 +288,24 @@ export class ImageEditSurface {
     field.name = 'width'; field.inputMode = 'decimal'; field.setAttribute('aria-label','宽度数值')
     field.placeholder = '自适应'
     const range = document.createElement('input'); range.type = 'range'; range.min = '1'; range.max = '100'
+    range.step = 'any' // Preserve fractional typed widths; drag in whole percentages.
     range.setAttribute('aria-label','按正文宽度缩放')
+    const position = (value:number) => (value - Number(range.min)) / (Number(range.max) - Number(range.min)) * 100 + '%'
+    const adaptive = button('自适应',()=>this.apply({width:''}))
+    adaptive.dataset.width = ''
     const presets = document.createElement('div'); presets.className = 'ic-image-row ic-image-presets'
     let unit: Unit = this.session.layout.width.endsWith('px') ? 'px' : '%'
     const sync = (width:string, writeField = true) => {
       this.invalid = false; this.error.textContent = ''
       if (writeField) field.value = width.replace(/(px|%)$/,'')
       for (const b of Array.from(row.querySelectorAll<HTMLButtonElement>('button[data-unit]'))) b.setAttribute('aria-pressed', String(b.dataset.unit === unit))
+      adaptive.setAttribute('aria-pressed',String(!width))
       for (const b of Array.from(presets.querySelectorAll('button'))) b.setAttribute('aria-pressed',String(b.dataset.width === width))
       const basis = basisOf(this.img)
       range.value = width.endsWith('%') ? width.slice(0,-1) : String(basis ? (width.endsWith('px') ? parseFloat(width) : this.img.getBoundingClientRect().width) * 100 / basis : 100)
+      range.style.setProperty('--ic-progress',position(range.valueAsNumber))
     }
-    row.append(field)
+    row.append(adaptive,field)
     for (const next of ['%','px'] as const) {
       const b = button(next,()=>{
         if (next === unit || this.invalid) return
@@ -312,8 +317,12 @@ export class ImageEditSurface {
       }); b.dataset.unit = next; row.append(b)
     }
     row.append(button('确定',()=>this.finish()))
-    for (const width of ['25%','50%','75%','100%','']) {
-      const b = button(width || '自适应',()=>this.apply({width})); b.dataset.width = width; presets.append(b)
+    for (const percent of [1,25,50,75,100]) {
+      const width = percent + '%'
+      const b = button(width,()=>this.apply({width}))
+      b.dataset.width = width
+      b.style.left = position(percent)
+      presets.append(b)
     }
     field.oninput = () => {
       const value = field.value.trim()
@@ -326,12 +335,12 @@ export class ImageEditSurface {
     const releaseSlider = () => {
       if (!this.sliding) return
       this.sliding = false
-      this.readout(this.draft?.width)
       this.reposition()
     }
     range.oninput = () => {
       this.sliding = true
-      const width = unit==='%' ? range.value+'%' : Math.max(1,Math.round(basisOf(this.img)*Number(range.value)/100))+'px'
+      const percent = Math.round(range.valueAsNumber)
+      const width = unit==='%' ? percent+'%' : Math.max(1,Math.round(basisOf(this.img)*percent/100))+'px'
       sync(width); this.paint(width)
     }
     // Returning to the starting value can end the drag without a change event.

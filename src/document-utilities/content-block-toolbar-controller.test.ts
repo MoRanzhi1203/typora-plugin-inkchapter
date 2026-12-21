@@ -1430,6 +1430,7 @@ describe('V3 image toolbar (container-bound)', () => {
     const field = bar.querySelector<HTMLInputElement>('[name=width]')!
     field.value = '35.5'; field.dispatchEvent(new Event('input'))
     expect(bar.querySelector('[data-action=image-width]')?.textContent).toBe('35.5%')
+    expect(bar.querySelector<HTMLInputElement>('[type=range]')!.valueAsNumber).toBe(35.5)
     expect(bar.querySelector('[data-width][aria-pressed=true]')).toBeNull()
     expect(harness.img.getAttribute('style')).toBeNull()
     field.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))
@@ -1437,7 +1438,9 @@ describe('V3 image toolbar (container-bound)', () => {
     click('显示宽度'); click('px')
     expect(bar.querySelector<HTMLInputElement>('[name=width]')!.value).toBe('400')
     const range=bar.querySelector<HTMLInputElement>('[type=range]')!
+    expect(range.valueAsNumber).toBe(50)
     for (const n of ['28','40','61']) { range.value=n; range.dispatchEvent(new Event('input')) }
+    expect(bar.querySelector('[data-action=image-width]')?.textContent).toBe('488px')
     expect(session.commit).not.toHaveBeenCalled()
     range.dispatchEvent(new Event('change'))
     expect(session.commit.mock.calls.map(c=>c[0])).toEqual([{width:'488px'}])
@@ -1462,12 +1465,26 @@ describe('V3 image toolbar (container-bound)', () => {
     controller.syncGeometry()
     expect(placement()).toEqual(initial)
     expect(panel.querySelector<HTMLInputElement>('[name=width]')!.value).toBe('30')
+    expect(bar.querySelector('[data-action=image-width]')?.textContent).toBe('30%')
     expect(bar.querySelector<HTMLElement>('.ic-image-selection')!.style.width).toBe('240px')
     range.dispatchEvent(new Event('pointercancel'))
     controller.syncGeometry()
     expect(panel.hidden).toBe(true)
     expect(bar.style.left).not.toBe(initial[0])
     expect(session.commit).not.toHaveBeenCalled()
+  })
+
+  it('keeps the percentage readout in sync while dragging and applies a clicked scale mark', () => {
+    const {session,bar,click} = openEditor()
+    click('显示宽度')
+    const range = bar.querySelector<HTMLInputElement>('[type=range]')!
+    range.value = '90.92'; range.dispatchEvent(new Event('input'))
+    expect(range.valueAsNumber).toBe(91)
+    expect(bar.querySelector<HTMLInputElement>('[name=width]')!.value).toBe('91')
+    expect(bar.querySelector('[data-action=image-width]')?.textContent).toBe('91%')
+    range.dispatchEvent(new Event('pointerup'))
+    click('75%')
+    expect(session.commit.mock.calls.map(c=>c[0])).toEqual([{width:'75%'}])
   })
 
   it('does not convert default Markdown or submit illegal inputs; rejects a stale lease', () => {
