@@ -1317,6 +1317,34 @@ describe('V3 image toolbar (container-bound)', () => {
     expect(harness.write.textContent).not.toContain('复制本地路径')
   })
 
+  it.each([false, true])('shows the toolbar on the first image click and leaves link text editable (expanded: %s)', expanded => {
+    harness = createHarness()
+    const {img, controller} = harness
+    const wrapper = img.closest('.md-image')!
+    const link = document.createElement('span')
+    link.className = 'md-url'
+    link.textContent = './a.png'
+    wrapper.prepend(link)
+    wrapper.classList.toggle('md-expand', expanded)
+    Object.defineProperty(img, 'naturalWidth', {configurable:true, value:400})
+    selectImage(img)
+    img.dispatchEvent(new MouseEvent('click', {bubbles:true, cancelable:true, detail:1}))
+    const bar = imageBar()!
+    expect(bar?.getAttribute(IMAGE_BAR_VISIBLE_ATTR)).toBe('true')
+    wrapper.classList.toggle('md-expand', !expanded)
+    controller.syncGeometry()
+    expect(imageBar()).toBe(bar)
+    wrapper.classList.add('md-expand')
+    controller.syncGeometry()
+    bar.querySelector<HTMLButtonElement>('[data-action="more-image-actions"]')!.click()
+    expect(bar.isConnected).toBe(true)
+    expect(bar.querySelector('[role="menu"]')?.hasAttribute('hidden')).toBe(false)
+    const press = pointerDown()
+    link.dispatchEvent(press)
+    expect(press.defaultPrevented).toBe(false)
+    expect(imageBar()).toBeNull()
+  })
+
   it('keeps the bar visible for a selected image until another click', () => {
     harness = createHarness()
     const wrapper = harness.img.closest<HTMLElement>('.md-image')!
@@ -1439,11 +1467,6 @@ describe('V3 image toolbar (container-bound)', () => {
     harness.write.append(caption)
     const wrapper = harness.img.closest('.md-image')!
     wrapper.classList.toggle('md-expand', expanded)
-    if (expanded) {
-      const press = pointerDown()
-      harness.img.dispatchEvent(press)
-      expect(press.defaultPrevented).toBe(false)
-    }
     const doubleClick = () => caption.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true,detail:2}))
     const rightClick = () => {
       caption.dispatchEvent(new MouseEvent('pointerdown',{button:2,bubbles:true,cancelable:true}))
