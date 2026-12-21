@@ -354,7 +354,6 @@ import {
   evaluatePanelPaintRelation,
   rectsIntersect,
   resolveNameSlotPresentation,
-  resolveProblemsControlAction,
   type DrawerPresentationMode,
   type LocateDrawerRecoveryLease,
   type SimpleRect,
@@ -444,13 +443,10 @@ import {
   DOCUMENT_TEXT_COLUMN_SOURCE,
   EOF_ACCENT_MAX_WIDTH_PX,
   EOF_ACCENT_MIN_WIDTH_PX,
-  EOF_ACCENT_WIDTH_PX,
   EOF_BOTTOM_ALIGNED_FALLBACK_REASON,
   EOF_COORDINATE_SPACE,
   EOF_FILL_EMPHASIS_CLASS_LOW,
   EOF_MARKER_KIND_DOCUMENT_END_WARNING,
-  DOCUMENT_END_REAL_GEOMETRY_V513R5_GATE_KEYS,
-  DOCUMENT_END_REAL_GEOMETRY_V513R5_GATE_LABELS,
   EOF_BLANK_LINE_HEIGHT_SOURCE_ACTUAL_BLANK_NODE,
   EOF_BLANK_LINE_HEIGHT_SOURCE_EDITOR_BASE,
   EOF_BLANK_LINE_HEIGHT_SOURCE_NONE,
@@ -485,7 +481,6 @@ import {
   formatDocumentEndTextColumnV513R3GateReport,
   formatDocumentEndVisualV513R1GateReport,
   formatDocumentEndVisualV513R2GateReport,
-  isDocumentEndTrailingBlankDiagnostic,
   isDrawerRightEdgeAuthority,
   isFalseNativePaddingCoverage,
   isTextColumnCandidate,
@@ -500,9 +495,7 @@ import {
   DOCUMENT_END_TRAILING_CHIP_POSITION,
   type DocumentEndExcessCoverageV513R4Counters,
   type DocumentEndRealGeometryV513R5Counters,
-  type DocumentEndTextColumnV513R3Counters,
   type DocumentEndVisualV513R1Counters,
-  type DocumentEndVisualV513R2Counters,
   type StrictMultiH1VisualV513R5Counters,
   type SyntheticEofGeometry,
 } from './document-diagnostic-document-end-visual-v513-r1'
@@ -11425,15 +11418,6 @@ export class DocumentUtilityOverlayHost {
       excessiveCoverageRatio: v.excessiveCoverageRatio ?? 0,
       requiredBlankPainted: v.requiredBlankPainted === true,
     }
-  }
-
-  private ensureHeadingChild(parent: HTMLElement, className: string): HTMLElement {
-    const found = parent.querySelector(`.${className}`) as HTMLElement | null
-    if (found) return found
-    const el = document.createElement('div')
-    el.className = className
-    parent.appendChild(el)
-    return el
   }
 
   private ensureHeadingMarkerLayer(): HTMLElement | null {
@@ -26460,19 +26444,6 @@ export class DocumentUtilityOverlayHost {
   }
 
   /**
-   * §6 — the lease release is OWNER-GUARDED: an old owner's late release must
-   * never release the NEW owner's lease. Returns true when the release applied.
-   */
-  private releaseActiveLocateVisualLeaseForOwner(owner: DiagnosticVisualOwnerV2 | null, reason: string): boolean {
-    if (!this.isOwnerCurrentV2(owner)) {
-      this.dropStaleCallbackV2('releaseActiveLocateVisualLease', owner)
-      return false
-    }
-    this.releaseActiveLocateVisualLease(reason)
-    return true
-  }
-
-  /**
    * §7.3 — a HARD reset (document switch / dispose / hard cancellation). Unlike a
    * click DEACTIVATE it is not user-driven, but it STILL advances the version so
    * every callback captured by the previous owner is stale.
@@ -35129,21 +35100,6 @@ export class DocumentUtilityOverlayHost {
     // §10 — the trusted activation fact travels in the audit row (`eventIsTrusted`);
     // the provenance authority stays a side-channel audit, never a carrier gate.
     this.locateDiagnostic(p.diagnosticId, p.targetIndex)
-  }
-
-  /** V5.1 — EXPLICIT Problems-Control toggle (no blind `visible = !visible`).
-   *  From LOCATE_COLLAPSE the same click is REOPEN, never CLOSE. */
-  private toggleDrawer(): void {
-    const action = resolveProblemsControlAction(this.getDrawerPresentationMode(), this.drawerOpen)
-    if (action === 'REOPEN') {
-      this.releaseDrawerRecoveryLease('TOOLBAR_REOPEN')
-      if (this.drawerCollapseActive) this.setDrawerCollapseForLocate(false)
-      if (!this.drawerOpen) this.openDrawer(this.drawerFilter)
-    } else if (action === 'CLOSE') {
-      this.closeDrawer()
-    } else {
-      this.openDrawer(this.drawerFilter)
-    }
   }
 
   /**

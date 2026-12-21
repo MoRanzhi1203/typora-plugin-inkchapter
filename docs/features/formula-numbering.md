@@ -11,3 +11,7 @@
 编号供正文和导出使用，不向原稿添加 `\tag`、编号段落或隐藏编号。关闭插件后普通 Markdown 只保留原式。PDF、PNG 和 HTML 为排版结果；[Word](word-export.md) 使用原生数学对象和 SEQ 域。旧版公式策略仅用于兼容，不需要切换原生或接管模式。
 
 技术入口：formula 模块发布 formula.facts；formula-projection-controller 按配置、原生能力和作者标签确定呈现，formula-native-export 处理交付。切换文件、重排或卸载时须撤掉旧投影，不把结果回写为公式源码。回归使用公式投影测试及 accept:formula-numbering 隔离样本。
+
+## 组合安装与排障
+
+可单独启用。设置页的公式规则保存在 `captionFormula`；只安装导出模块不会自动开启编号。用于分章的稿件应分别检查第一章末尾和第二章第一条公式。看到双号时先比较公式源码中的作者标签与宿主数学编号设置，在副本中关闭墨章编号复查；不要直接删掉作者标签。需要可编辑交付时另装 Word 导出。

@@ -117,8 +117,6 @@ import {
 } from './caption-reconcile-retry'
 import {
   CaptionHeadingAuthorityGate,
-  resolveCaptionHeadingAuthority,
-  type CaptionHeadingAuthorityState,
 } from './caption-heading-authority'
 import type { CanonicalHeadingFrame } from './canonical-heading-frame'
 // V1 — Document Utility Performance Closure: mutation provenance + semantic
@@ -1259,17 +1257,6 @@ export class CaptionService {
   }
 
   /**
-   * Phase 7R.3.9R: current heading-authority readiness for the ACTIVE document.
-   * READY ⇔ committed CanonicalHeadingFrame exists AND frame.documentKey matches
-   * the active document. A committed empty frame (0 headings) is READY.
-   */
-  private resolveCaptionHeadingAuthorityReadiness(): CaptionHeadingAuthorityState {
-    const docKey = this.currentDocumentKey ?? null
-    const frame = this.ctx.getCanonicalHeadingFrame?.() ?? null
-    return resolveCaptionHeadingAuthority(docKey, frame)
-  }
-
-  /**
    * Phase 7R.3.9R: canonical frame COMMIT is the single release authority.
    * WAITING_FOR_HEADING_AUTHORITY → READY → ONE coalesced current-state reconcile.
    */
@@ -1583,12 +1570,6 @@ export class CaptionService {
     })
     this.emitVisibleProjectionForensic(snapshot, this.lastFormulaTargets, items, 'inkchapter')
     this.perfTracker.incFormulaVisibleVerify()
-  }
-
-  private scheduleRefresh(): void {
-    // Phase 7R.3.4-B: legacy alias — all scheduling funnels through the single
-    // coalescing authority (microtask, no debounce).
-    this.requestNumberingReconcile({ reason: this.lastRefreshReason || 'schedule-refresh', invalidation: ['HEADING_SEMANTICS_CHANGED', 'OBJECT_STRUCTURE_CHANGED'] })
   }
 
   dispose(): void {

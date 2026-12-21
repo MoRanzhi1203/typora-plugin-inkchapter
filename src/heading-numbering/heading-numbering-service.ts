@@ -1018,11 +1018,6 @@ export class HeadingNumberingService {
     return token
   }
 
-  /** Backward-compat: advance user intent epoch (used by SPECIAL_COMMAND path). */
-  private advanceUserIntent(source: string): void {
-    this.beginTrustedUserIntent(source as UserIntentSource, 'keydown', 'Enter')
-  }
-
   /** R58.7: Close active NormalEnter transaction. */
   private closeNormalEnterTxn(reason: string): void {
     const txn = this.activeNormalEnterTxn
@@ -1631,34 +1626,6 @@ export class HeadingNumberingService {
     )
   }
 
-  /** Gate: business context must be ready for live business mutations. */
-  private assertBusinessContextReady(caller: string): boolean {
-    if (this.documentContext.businessReady) {
-      // R58.7 Phase A.1.2: Trace ALLOW for key transaction entries
-      const isKeyCaller = caller === 'special-command' || caller === 'backspace' || caller === 'mutation-observer' || caller === 'promotion'
-      if (isKeyCaller) {
-        isRuntimeAuditConsoleRequested() && console.info(
-          `[InkChapter] DOCUMENT-BUSINESS-GATE: ` +
-          `caller=${caller} ` +
-          `mode=${this.documentContext.mode} ` +
-          `scopeId=${this.documentContext.scopeId ?? 'null'} ` +
-          `businessReady=true ` +
-          `decision=ALLOW`,
-        )
-      }
-      return true
-    }
-    isRuntimeAuditConsoleRequested() && console.info(
-      `[InkChapter] DOCUMENT-BUSINESS-GATE: ` +
-      `caller=${caller} ` +
-      `mode=${this.documentContext.mode} ` +
-      `businessReady=false ` +
-      `reason=${this.documentContext.businessReason} ` +
-      `decision=NO_OP`,
-    )
-    return false
-  }
-
   /** Gate: persistence context must be ready for sidecar / rehydrate. */
   private assertPersistenceContextReady(caller: string): boolean {
     if (this.documentContext.persistenceReady) return true
@@ -1849,19 +1816,6 @@ export class HeadingNumberingService {
       return null
     }
     return binding
-  }
-
-  /** Resolve a live binding by record ID. */
-  private resolveLiveBindingByRecordId(recordId: string): LiveParagraphRecordBinding | null {
-    const binding = this.liveBindings.get(recordId)
-    if (!binding) return null
-    if (!binding.currentElement.isConnected) return null
-    return binding
-  }
-
-  /** Clear all live bindings for a document (on document switch). */
-  private clearLiveBindings(): void {
-    this.liveBindings.clear()
   }
 
   // ── In-memory Override Registry ──────────────────────
@@ -9296,14 +9250,6 @@ export class HeadingNumberingService {
         this.adapter.applyHeadingLayouts(effectiveLayouts)
       }
     }
-  }
-
-  private defaultLayouts(): import('./heading-types').HeadingLayoutSettings {
-    const def: import('./heading-types').HeadingLayoutConfig = {
-      textAlign: 'left',
-      firstLineIndentEm: 0,
-    }
-    return { h1: { ...def }, h2: { ...def }, h3: { ...def }, h4: { ...def }, h5: { ...def }, h6: { ...def } }
   }
 
   private publishEffectiveHeadingLabels(

@@ -1,33 +1,34 @@
 # 按任务找功能
 
-以下为 Windows 完整预览包的操作路径。命令名可在社区框架命令面板搜索；独立安装只提供已选模块的界面，不能用完整包菜单推定单装能力。表中含 16 项原有功能及 1 项可选候选功能，验证范围见[支持范围与已知限制](../roadmap/known-gaps-and-deferred-work.md)。依赖栏先列必需项，括号中为可选项；“—”表示没有对应声明。
+[安装与升级](../INKCHAPTER-FEATURE-GUIDE.md)后，先在命令面板搜索下表中的功能，或在设置中打开墨章。完整包包含综合工作台；组合包只装所选功能和必需依赖，服务模块不一定增加菜单。要用外部客户端，从 [Agent 联通](agent-bridge.md)开始。日常独立写作无需安装连接器。
+
+下表按[模块目录](../../src/modules/catalog.json)列出 19 项。依赖栏括号内是可选模块；配置栏“—”表示没有独占的模块配置键，共享排版、文档范围或本机授权可能仍会影响结果。选装模块后先检查依赖和启用状态；停用前查看受影响的使用方。点击左侧名称看操作与排障，源码链接供开发者追踪。
 
 |任务与说明|入口|模块源码|依赖|配置键|提供的服务|
 |---|---|---|---|---|---|
-|[Agent 联通（候选）](agent-bridge.md)|设置 → Agent 联通；F1 → 交给 Agent 分析；读取选区和折叠状态|[agent-bridge](../../src/modules/agent-bridge-entry.ts)|source-safety（check、repair、library、image-edit、word、web-render、pdf、png）|仅本次窗口|—|
-|[编辑、保存与恢复](save-protection.md)|文档版本与恢复|[source-safety](../../src/modules/source-safety-entry.ts)|—|—|document.source|
-|[大纲、目录和定位](navigation.md)|侧栏大纲、正文目录|[navigation](../../src/modules/navigation-entry.ts)|source-safety|ui.bodyTocVisible、ui.bodyTocOverrides|—|
-|[独立公式编号](formula-numbering.md)|公式自动编号开关|[formula](../../src/modules/formula-entry.ts)|—|captionFormula|formula.facts|
-|[长代码折叠](content-folding.md)|代码块、全部折展命令|[code-fold](../../src/modules/code-fold-entry.ts)|—|ui.codeBlockPreviewLines、ui.codeBlockAutoExpandOnEdit|—|
-|[集中图库与迁移](image-library.md)|图片图库中心|[library](../../src/modules/library-entry.ts)|—|image.globalLibrary|library.folder|
-|[标题编号与持久化](heading-numbering.md)|大纲菜单、编号与排版|[headings](../../src/modules/headings-entry.ts)|source-safety|headingNumberingScopes、numberingPersistence、levelRange、specialNumbering、formatLibrary|heading.facts|
-|[图片编辑与转换](image-management.md)|图片右键、图片与资源|[image-edit](../../src/modules/image-edit-entry.ts)|source-safety（library）|—|—|
-|[检查、定位和徽章](document-inspection.md)|状态方块 → 检测|[check](../../src/modules/check-entry.ts)|—（headings）|ui.diagnosticsEnabled、ui.requireTitle、ui.elevateHeadingIssues、ui.headingCheckOverrides、ui.diagnosticProfile|document.check|
-|[预览、单项和批量纠错](document-correction.md)|检测列表 → 修复|[repair](../../src/modules/repair-entry.ts)|source-safety、check|—|—|
-|[可编辑 Word](word-export.md)|文件 → 导出 → Word|[word](../../src/modules/word-entry.ts)|—（headings、formula、figure-caption、table-caption、code-caption）|—|—|
-|[网页输出与共享渲染](html-export.md)|文件 → 导出 → HTML|[web-render](../../src/modules/web-render-entry.ts)|—（headings、formula、figure-caption、table-caption、code-caption）|—|export.web|
-|[分页 PDF](pdf-export.md)|文件 → 导出 → PDF|[pdf](../../src/modules/pdf-entry.ts)|web-render|—|—|
-|[PNG 长图](png-export.md)|文件 → 导出 → 图像|[png](../../src/modules/png-entry.ts)|web-render|—|—|
-|[图名与图号](object-captions.md)|图片工具栏|[figure-caption](../../src/modules/figure-caption-entry.ts)|source-safety|caption.types.figure|figure.captions|
-|[表名与表号](object-captions.md)|表格工具栏|[table-caption](../../src/modules/table-caption-entry.ts)|source-safety|caption.types.table|table.captions|
-|[代码名与编号](object-captions.md)|代码块工具栏|[code-caption](../../src/modules/code-caption-entry.ts)|source-safety|caption.types.code、objectNumberingPersistence|code.captions|
+|[文档保护与安全写入](save-protection.md)|文档版本与恢复、锁定或解锁当前文档|[source-safety](../../src/modules/source-safety-entry.ts)|—|—|document.source|
+|[目录与导航](navigation.md)|大纲、正文目录、在文档标题后插入正文目录|[navigation](../../src/modules/navigation-entry.ts)|source-safety|ui.bodyTocVisible、ui.bodyTocOverrides|navigation.files|
+|[公式编号](formula-numbering.md)|公式自动编号|[formula](../../src/modules/formula-entry.ts)|—|captionFormula|formula.facts、formula.rules|
+|[代码块折叠](content-folding.md)|代码块工具栏、折叠或展开全部代码块|[code-fold](../../src/modules/code-fold-entry.ts)|—|ui.codeBlockPreviewLines、ui.codeBlockAutoExpandOnEdit|—|
+|[本地图库](image-library.md)|本地图库、选择已有图库|[library](../../src/modules/library-entry.ts)|—|image.globalLibrary|library.folder、library.list、library.overview、library.policy、library.migration|
+|[GitHub 资源库](remote-storage.md)|图片与资源 → GitHub；组合包提供仓库服务|[github](../../src/modules/github-entry.ts)|library|image.remoteProfiles|github.repositories、github.profiles|
+|[段落缩进](paragraph.md)|命令面板 → 强制首行缩进当前段落|[paragraph](../../src/modules/paragraph-entry.ts)|source-safety|—|paragraph.indent|
+|[标题编号](heading-numbering.md)|编号与排版、标题编号写入命令|[headings](../../src/modules/headings-entry.ts)|source-safety|headingNumberingScopes、numberingPersistence、levelRange、specialNumbering、formatLibrary|heading.facts、heading.rules、heading.typography|
+|[图片编辑](image-management.md)|图片工具栏、图片与资源|[image-edit](../../src/modules/image-edit-entry.ts)|source-safety（library）|—|image.convert、image.placement、image.uploader|
+|[文档检查](document-inspection.md)|检测、检查当前文档|[check](../../src/modules/check-entry.ts)|—（headings）|ui.diagnosticsEnabled、ui.requireTitle、ui.elevateHeadingIssues、ui.headingCheckOverrides、ui.diagnosticProfile|document.check|
+|[文档纠错](document-correction.md)|检测结果 → 修复|[repair](../../src/modules/repair-entry.ts)|source-safety、check|—|—|
+|[Word 导出](word-export.md)|文件 → 导出 → Word|[word](../../src/modules/word-entry.ts)|—（headings、formula、figure-caption、table-caption、code-caption）|—|export.docx|
+|[HTML 导出与网页渲染](html-export.md)|文件 → 导出 → HTML|[web-render](../../src/modules/web-render-entry.ts)|—（headings、formula、figure-caption、table-caption、code-caption）|—|export.web|
+|[PDF 导出](pdf-export.md)|文件 → 导出 → PDF|[pdf](../../src/modules/pdf-entry.ts)|web-render|—|export.pdf|
+|[PNG 长图导出](png-export.md)|文件 → 导出 → 图像|[png](../../src/modules/png-entry.ts)|web-render|—|export.png|
+|[图片题注](object-captions.md)|图片工具栏 → 图名|[figure-caption](../../src/modules/figure-caption-entry.ts)|source-safety|caption.types.figure|figure.captions、figure.rules|
+|[表格题注](object-captions.md)|表格工具栏 → 表名|[table-caption](../../src/modules/table-caption-entry.ts)|source-safety|caption.types.table|table.captions、table.rules|
+|[代码编号](object-captions.md)|代码块工具栏 → 名称|[code-caption](../../src/modules/code-caption-entry.ts)|source-safety|caption.types.code、objectNumberingPersistence|code.captions、code.rules、object.rules|
+|[Agent 联通](agent-bridge.md)|外部客户端直连；设置 → Agent 联通|[agent-bridge](../../src/modules/agent-bridge-entry.ts)|source-safety（headings、paragraph、check、repair、navigation、library、github、image-edit、web-render、word、pdf、png、formula、figure-caption、table-caption、code-caption）|—|—|
 
-完整包还通过 [main.ts](../../src/main.ts) 组装以下能力。它们没有一一对应的独立安装项：
+完整包另有下列跨模块入口：
 
-- [统一排版与阅读宽度](document-formatting.md)：命令“文档排版”、检测方案及导出版式，区分编辑与交付设置。
-- [剪贴板、文件与工作区](clipboard.md)：复制 Markdown、图片、文件路径，文件树和空工作区操作。
-- [远程图片与离线副本](remote-storage.md)：图片与资源 → 存储和上传；真实远端回链尚未签收。
-- [单文件和资源包](resource-sharing.md)：本地副本、接收与迁移。在线协作平台未交付。
-- [安装、升级、卸载与配置](../INKCHAPTER-FEATURE-GUIDE.md) · [排障](../TROUBLESHOOTING.md) · [模块生命周期与技术入口](../architecture/module-map.md)
-
-查实现时从[注册目录](../../src/modules/catalog.json)的 resources 和对应入口往下读。相同服务在不同安装组合中可能缺席；可选的章节、题注和公式事实不能作为打开文稿的前提。
+- [统一排版与阅读宽度](document-formatting.md)：区别编辑视图与正式导出样式。只改单段时用[段落缩进](paragraph.md)。
+- [剪贴板、文件与工作区](clipboard.md)：复制 Markdown、图片和文件路径，使用文件树与空工作区。
+- [单文件和资源包](resource-sharing.md)：制作本地副本、接收与迁移。
+- [排障](../TROUBLESHOOTING.md) · [模块生命周期](../architecture/module-map.md) · [本机开发与恢复](../architecture/local-development.md) · [扩展 SDK](../architecture/rule-sdk.md)

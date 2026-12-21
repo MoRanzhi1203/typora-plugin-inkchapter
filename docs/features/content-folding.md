@@ -7,3 +7,7 @@
 折叠是当前视图状态，不写围栏、不增加撤销记录，也不是删除。切稿、编辑或宿主重建块时以当前块身份为准；不要指望跨设备保留折叠位置。四格式导出应保留完整代码。图片、表格、公式有各自的编辑或复制能力，没有交付同等的块折叠；大纲收展见[导航](navigation.md)。
 
 技术入口：code-fold 无必需业务模块；code-fence-toolbar 在原生预格式块上挂工具栏，以属性与 CSS 控制预览，不改 CodeMirror 文本；code-fold-settings 持有两项偏好。检查 code-fence 相关测试和 verify-desktop 的 content-fold-export 场景；卸载时释放工具栏与绑定。
+
+## 只改变阅读视图
+
+组合包在代码块折叠页设置 `ui.codeBlockPreviewLines`（预览行数）和 `ui.codeBlockAutoExpandOnEdit`（进入编辑是否展开）。阅读日志时可先全部折叠，再逐块展开核对内容。若输入后立即展开，检查第二项；若箭头消失，核对实际换行数和围栏闭合状态。它不需要代码题注，想给示例编号请另选[代码编号](object-captions.md)。

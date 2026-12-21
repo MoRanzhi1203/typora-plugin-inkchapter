@@ -6,8 +6,8 @@
 
 ## 2. 当前实现状态
 
-- 已实现：`RUNTIME-IDENTITY-FINAL` 身份快照、`inkchapter-runtime-load.json` 落盘、JSONL forensic 日志 sink、结构化运行时验证脚本。
-- 原则：**`启动命令成功 ≠ Runtime Identity PASS`**。只有通过验证脚本的 15 项检查才允许表述"已启动/已加载"。
+- 已实现：`RUNTIME-IDENTITY-FINAL` 身份快照、`inkchapter-runtime-load.json` 落盘、JSONL forensic 日志 sink、运行时证据采集。
+- 原则：**`启动命令成功 ≠ Runtime Identity PASS`**。只有按[运行时指南](../operations/runtime-verification.md)核对进程、安装副本及本次加载事件才允许表述"已启动/已加载"。
 
 ## 3. Production Entry Points
 
@@ -22,7 +22,7 @@
 
 ## 4. Authority / Source of Truth
 
-- **Build marker**：`INKCHAPTER_BUILD_ID`（业务构建标识）；运行时另有 `RUNTIME_AUDIT_BUILD_MARKER`（审计专用，二者分离）。
+- **Build marker**：`INKCHAPTER_BUILD_ID`（业务构建标识），应与本次部署文件摘要和启动时间一起核对。
 - **Deployed artifact SHA**：`main.ts` 分别计算 project dist 与部署副本的 SHA256，`shaMatch` 用于识别陈旧部署。
 - **Fresh Runtime Identity**：以 `initializationCount`、进程 identity、vault 真实性共同判定，而非只看命令返回码。
 

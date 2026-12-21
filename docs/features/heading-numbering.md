@@ -23,3 +23,11 @@
 先看实际 Markdown，确认文件、起始级别、覆盖项及最近一次保存。标题中的强调、链接和行内代码不应因维护被清除；冗余强调交给[纠错](document-correction.md)。折叠不是删除，切稿或撤销后按当前文档重新投影。复杂混排、歧义前缀或过期文档不适合强制接管。
 
 实现：heading-numbering 下的 heading-number-source-scanner、numbering-engine、heading-numbering-scope-store 和 numbering-persistence-service 负责识别、计算、合并及提交；heading.facts 提供给可选消费者。测试从 numbering-engine.test.ts、heading-numbering-scope-store.test.ts 和 main-save.test.ts 查起。
+
+## 选定格式后如何核对
+
+完整包进入“编号与排版”，在格式库先选文档范围，再选一张内置或自定义格式卡片。分别核对两个同级标题和一个子标题。只给新稿设默认时用卡片菜单的“设为全局默认”，不要逐篇改写。组合包在标题编号页调整，确需写入时搜索“墨章：将缺失标题编号写入正文”。写入前检查重复手工号，写入后用源码视图核对。
+
+- `headingNumberingScopes` 区分全局和单稿，`formatLibrary` 管理可复用格式；单稿覆盖会使全局修改看似未生效。
+- `levelRange` 控制层级范围，`specialNumbering` 处理特殊标题，`numberingPersistence` 决定显示与源码同步。仅改变显示不会自动补写所有旧稿。
+- 必需文档保护服务。目录显示不一致时先核对实际标题级别和单稿设置；大纲与目录操作另见[目录与导航](navigation.md)。

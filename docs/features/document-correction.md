@@ -14,3 +14,7 @@
 **提交后**核对数量、标记和实际文本。源码批处理合成一次编辑事务，Ctrl+Z 撤销、Ctrl+Y 重做，确认后保存。切换文档、原文变化、补丁重叠或保护拦截时重新检测，不复用旧坐标；不要把磁盘文件操作当作可撤销的编辑。
 
 开发定位：check 提供 document.check，repair 依赖它和 document.source。document-diagnostic-fix-v2 按能力编制计划，document-diagnostic-fix-controller 校验目标后提交并复检，document-source-transaction 复核原片段。回归看 heading-redundant-bold、document-diagnostic-fix 及诊断面板验收脚本。
+
+## 组合安装与排障
+
+需同时启用文档保护和文档检查。纠错没有独立规则开关，哪些问题会出现由[检查方案](document-inspection.md)决定。编辑长文时先处理一条，复检匹配后再批量处理同类项。若预览后按钮失效，返回当前稿重新检查，等输入结束再生成计划；若只剩提示，查看是否缺少名称、明确选择或相关模块能力。

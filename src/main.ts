@@ -186,24 +186,13 @@ import {
   type InkChapterDocumentContext,
 } from './runtime/inkchapter-path-authority'
 import { recordInkChapterBootstrap } from './runtime/inkchapter-bootstrap-audit'
-import { installGuiCaretAudit } from './runtime/gui-caret-audit'
 // Unified Diagnostics Domain V1 §6/§37 — the plugin's OWN runtime integrity is
 // the `runtime` domain; it is adapted here and never enters the user Drawer.
 import { refreshRuntimeIntegrity, runtimeIntegrityFindingsFromIdentity } from './document-utilities/diagnostic-domain-v1'
 import { createDocumentUtilities, extractFormulaVisibleTagTokens, type DocumentUtilities } from './document-utilities/document-utilities'
-// R06-03 — TEST-VAULT ONLY runtime acceptance (env opt-in + path gate + token).
-import { installBlankLineAcceptanceRunner } from './runtime/blank-line-acceptance-runner'
-import { installNumberingAcceptanceRunner } from './runtime/numbering-acceptance-runner'
 import type { NumberingAcceptanceDeps } from './runtime/numbering-acceptance-runner'
-import { installReleaseRegressionRunner } from './runtime/release-regression-runner'
-import { installUserRuntimeRunner } from './runtime/user-runtime-runner'
-import { installFormatFoldAcceptanceRunner, type OutlineFoldFacts } from './runtime/format-fold-acceptance-runner'
-import { installObjectNumberAcceptanceRunner } from './runtime/object-number-acceptance-runner'
-import { installFormulaNumberingAcceptanceRunner, FORMULA_NUMBER_TEXT_PATTERN } from './runtime/formula-numbering-acceptance-runner'
-import {
-  installDiagnosticBadgeAcceptanceRunner,
-  type BadgeAcceptanceDomFacts,
-} from './runtime/diagnostic-badge-acceptance-runner'
+import type { OutlineFoldFacts } from './runtime/format-fold-acceptance-runner'
+import type { BadgeAcceptanceDomFacts } from './runtime/diagnostic-badge-acceptance-runner'
 import { createImageEvidenceRuntime } from './image-management/image-evidence-runtime'
 import { createNodeImageEvidenceProvider } from './image-management/image-evidence-provider'
 import { resolveDiagnosticProfile, type ResolvedDiagnosticProfile } from './document-utilities/document-diagnostic-profile-v1'
@@ -226,8 +215,8 @@ import { createExclusiveMarkdown } from './infrastructure/markdown-file'
 import type { EmptyWorkspaceSurfaceFacts } from './document-utilities/document-empty-workspace-controller'
 import { describeFixCapability } from './document-utilities/document-diagnostic-fix-v2'
 
-/** Runtime audit marker — separate from INKCHAPTER_BUILD_ID. */
-const RUNTIME_AUDIT_BUILD_MARKER = 'inkchapter-runtime-audit-h2-outline-v2'
+// esbuild resolves NODE_ENV at build time; exclude the fixture code itself from production.
+const testVault = process.env.NODE_ENV === 'production' ? null : await import('./runtime/test-vault-drivers')
 
 console.log('[InkChapter] INKCHAPTER-BOOT-MODULE-LOAD')
 
@@ -3031,7 +3020,7 @@ export default class extends Plugin<InkChapterSettings> {
       // dedicated `test/vault/runtime/acceptance` fixture, and a run token is
       // present. It calls the SAME fix entries the 检测 panel uses, then proves
       // the buffer / re-diagnosis / Typora Undo+Redo. No production exposure.
-      this.register(installBlankLineAcceptanceRunner({
+      if (testVault) this.register(testVault.installBlankLineAcceptanceRunner({
         vaultRoot: vaultRoot ?? null,
         getActiveFilePath: () => this.app.workspace.activeFile ?? null,
         runAcceptance: (options) => this.documentUtilities?.runBlankLineAcceptance?.(options)
@@ -3044,7 +3033,7 @@ export default class extends Plugin<InkChapterSettings> {
       // in the acceptance folder), the dedicated fixture is active, and the
       // token is new. It drives the REAL persistence entries, then proves the
       // source, the body decoration and Typora Undo/Redo.
-      if (this.numberingPersistence) {
+      if (testVault && this.numberingPersistence) {
         const persistence = this.numberingPersistence
         const numberingAcceptanceDeps: NumberingAcceptanceDeps = {
           vaultRoot: vaultRoot ?? null,
@@ -3357,15 +3346,15 @@ export default class extends Plugin<InkChapterSettings> {
           subscribeFileOpen: (callback) => this.app.workspace.on('file:open' as never, (() => callback()) as never),
           log: (message) => console.info(`[InkChapter] ${message}`),
         }
-        this.register(installNumberingAcceptanceRunner(numberingAcceptanceDeps))
+        this.register(testVault.installNumberingAcceptanceRunner(numberingAcceptanceDeps))
         // R125/R126 — the continuous release gate shares the SAME deps/business
         // entries; it never creates a second numbering or fix implementation.
-        this.register(installReleaseRegressionRunner(numberingAcceptanceDeps))
+        this.register(testVault.installReleaseRegressionRunner(numberingAcceptanceDeps))
         // R137 — REAL user-runtime gate: read-only, no settings/content changes.
-        this.register(installUserRuntimeRunner(numberingAcceptanceDeps))
+        this.register(testVault.installUserRuntimeRunner(numberingAcceptanceDeps))
         // R221–R236 — Chinese format generation/recognition + native outline
         // folding acceptance. Shares the SAME DOM/diagnostic/status authority.
-        this.register(installFormatFoldAcceptanceRunner({
+        this.register(testVault.installFormatFoldAcceptanceRunner({
           vaultRoot: vaultRoot ?? null,
           getVaultRoot: () => this.vaultRootPath ?? storageRoot
             ?? findDotTyporaAncestor(resolveActiveDocumentPath(this.app.workspace.activeFile)),
@@ -3402,9 +3391,9 @@ export default class extends Plugin<InkChapterSettings> {
       // ── R10 — TEST-VAULT object-number runtime acceptance driver ────────
       // OFF unless INKCHAPTER_OBJECT_NUMBER_ACCEPTANCE=1 (or a request token
       // exists), the dedicated fixture is active, and the token is new.
-      if (this.objectNumberingPersistence) {
+      if (testVault && this.objectNumberingPersistence) {
         const objectPersistence = this.objectNumberingPersistence
-        this.register(installObjectNumberAcceptanceRunner({
+        this.register(testVault.installObjectNumberAcceptanceRunner({
           vaultRoot: vaultRoot ?? null,
           getActiveFilePath: () => resolveActiveDocumentPath(this.app.workspace.activeFile),
           getMarkdown: () => {
@@ -3505,7 +3494,7 @@ export default class extends Plugin<InkChapterSettings> {
       // ── R11 — TEST-VAULT Formula numbering runtime acceptance driver ────
       // DOM-FIRST: proves the REAL formula host, MathJax output, visible number
       // node, alignment and dedupe — never just the planner's returned number.
-      if (this.captionService) {
+      if (testVault && this.captionService) {
         const captionService = this.captionService
         const objectPersistence = this.objectNumberingPersistence
         const readDom = () => {
@@ -3560,7 +3549,7 @@ export default class extends Plugin<InkChapterSettings> {
             if (candidates.length === 0) {
               for (const el of Array.from(host.querySelectorAll<HTMLElement>('*'))) {
                 if (el.children.length !== 0) continue
-                if (FORMULA_NUMBER_TEXT_PATTERN.test((el.textContent ?? '').trim())) candidates.push(el)
+                if (testVault.FORMULA_NUMBER_TEXT_PATTERN.test((el.textContent ?? '').trim())) candidates.push(el)
               }
             }
             const visibleCandidates = candidates.filter(el => visibleRect(el) != null)
@@ -3569,7 +3558,7 @@ export default class extends Plugin<InkChapterSettings> {
               .filter((rect): rect is NonNullable<typeof rect> => rect != null)
             const visibleNumberTexts = visibleCandidates
               .map(el => (el.textContent ?? '').trim())
-              .filter(text => FORMULA_NUMBER_TEXT_PATTERN.test(text))
+              .filter(text => testVault.FORMULA_NUMBER_TEXT_PATTERN.test(text))
             const hostRect = visibleRect(host)
             // Right-alignment = the number starts AT/after the formula body's
             // right edge. MathJax's container/svg spans the whole block (and its
@@ -3608,7 +3597,7 @@ export default class extends Plugin<InkChapterSettings> {
             }
           })
           const sourceNumberParagraphCount = Array.from(rootEl.querySelectorAll<HTMLElement>('p'))
-            .filter(p => FORMULA_NUMBER_TEXT_PATTERN.test((p.textContent ?? '').trim())).length
+            .filter(p => testVault.FORMULA_NUMBER_TEXT_PATTERN.test((p.textContent ?? '').trim())).length
           const headings = Array.from(rootEl.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6')).map(h => ({
             level: Number(h.tagName.slice(1)),
             text: (h.textContent ?? '').trim().slice(0, 80),
@@ -3639,7 +3628,7 @@ export default class extends Plugin<InkChapterSettings> {
             const numberTexts = Array.from(host.querySelectorAll<HTMLElement>('mjx-math *'))
               .filter(node => node.children.length === 0)
               .map(node => (node.textContent ?? '').trim())
-              .filter(text => FORMULA_NUMBER_TEXT_PATTERN.test(text))
+              .filter(text => testVault.FORMULA_NUMBER_TEXT_PATTERN.test(text))
             return {
               text: (host.textContent ?? '').trim().slice(0, 80),
               hasMathJax: host.querySelector('mjx-container, .MathJax') != null,
@@ -3659,7 +3648,7 @@ export default class extends Plugin<InkChapterSettings> {
             sourceNumberParagraphCount,
           }
         }
-        this.register(installFormulaNumberingAcceptanceRunner({
+        this.register(testVault.installFormulaNumberingAcceptanceRunner({
           windowIdentity: () => ({rendererId:inkchapterRendererId, editorInstanceId:this.editorIdentity(),
             focused: document.hasFocus() && document.visibilityState === 'visible', boundPath:this.source.binding().editorPath}),
           vaultRoot: storageRoot?.replace(/\\/g, '/').endsWith('/test/vault') ? storageRoot : vaultRoot ?? null,
@@ -3766,7 +3755,7 @@ export default class extends Plugin<InkChapterSettings> {
       // OFF unless INKCHAPTER_DIAGNOSTIC_BADGE_ACCEPTANCE=1 and the dedicated
       // acceptance document is active. It reads the SAME published diagnostics
       // and clicks the REAL badge DOM (no second detection, no synthetic DOM).
-      this.register(installDiagnosticBadgeAcceptanceRunner({
+      if (testVault) this.register(testVault.installDiagnosticBadgeAcceptanceRunner({
         vaultRoot: vaultRoot ?? null,
         getActiveFilePath: () => this.app.workspace.activeFile ?? null,
         getMarkdown: () => {
@@ -3872,7 +3861,7 @@ export default class extends Plugin<InkChapterSettings> {
         subscribeFileOpen: (callback) => this.app.workspace.on('file:open' as never, (() => callback()) as never),
         log: (message) => console.info(`[InkChapter] ${message}`),
       }))
-    this.prewarmImageEvidenceForActiveDocument()
+      this.prewarmImageEvidenceForActiveDocument()
       console.log('[InkChapter] document utilities mounted')
     } catch (e) {
       console.error('[InkChapter] 文档工具初始化失败，诊断/锁定/滚动功能不可用', e)
@@ -3883,7 +3872,7 @@ export default class extends Plugin<InkChapterSettings> {
     // so the GUI driver cannot otherwise prove which paragraph owns the caret
     // BEFORE sending a destructive key. Off unless explicitly requested.
     try {
-      this.register(installGuiCaretAudit({
+      if (testVault) this.register(testVault.installGuiCaretAudit({
         getDocumentKey: () => {
           const fp = this.app.workspace.activeFile
           const vr = vaultRoot ?? ''

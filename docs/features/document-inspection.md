@@ -24,3 +24,9 @@
 代码专项分开报告：CB001–003 为开头、结尾、正文空行；004 行末空白、005 混合缩进、006 不可见字符、007 混合换行、008 长行、009 空代码带题注、010 缺语言；101–105 为全角括号、逗号或分号、冒号、运算符或智能引号、其他全角标点。CB008 和 CB010 规则默认关闭；缺语言另有独立的输入修复。对字符串和示例代码先核实用途，不能一键替换整段。
 
 开发定位：document-diagnostic-location 注册类别和定位，document-diagnostic-profile-v1 处理继承，document-diagnostics 发布当前结果；document-hub-controller 和 document-utility-overlay-host 共用快照。132 个规则键包括条件规则和兼容项。跨文件锚点核对、图/表/公式交叉引用目标核对这四项仍为计划项，不是已交付检查。测试看 document-diagnostic-blank-marker-v1、heading-redundant-bold 和诊断徽章宿主用例。
+
+## 组合包和诊断配置
+
+在命令面板运行“墨章：检查当前文档”，待检测完成再打开结果。适合提交前排查结构和格式问题。检查不要求纠错模块；标题编号事实由可选的标题模块补充。空稿、切换中或编辑器未就绪时先回到已保存的目标稿，等界面稳定再查。
+
+`ui.diagnosticsEnabled` 控制检测，`ui.requireTitle` 控制文档题目要求，`ui.elevateHeadingIssues` 调整标题问题等级，`ui.headingCheckOverrides` 记录单稿例外，`ui.diagnosticProfile` 选择检测方案。结果与另一份稿件不同，先比较单稿例外和方案，再检查标题模块是否启用。

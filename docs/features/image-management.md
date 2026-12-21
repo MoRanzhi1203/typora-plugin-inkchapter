@@ -10,3 +10,9 @@
 无法操作时，先解锁，核对所选图片仍在当前稿件、路径可读、设置已生效。内嵌资源见[分享](resource-sharing.md)，目录搬迁见[图库](image-library.md)，远程图片见[网络](remote-storage.md)。编辑事务可撤销引用修改，但不删除产生的文件。
 
 技术入口：image-edit-surface 捕获当前编辑会话，image-properties 解析 Markdown、引用式和 HTML 图片后生成范围补丁；image-selection 校验替换，image-edit 使用 document.source，可选 library.folder。回归看 image-properties、image-selection 和图片工具栏测试。
+
+## 组合安装与排障
+
+此模块依赖文档保护，可选本地图库；没有专属模块设置键。完整包“图片与资源”中的保存位置和引用策略仍决定新资源去向。要给别人发一份没有外部依赖的稿件，先另存副本，选取一张本地图片转为内嵌，检查结果和文档体积，再批量处理。需要适配器上传时还要选 GitHub。
+
+**为什么只有部分图片可转换？** 检查目标是否仍是刚选中的引用、相对路径是否可解析、图片是否已是目标形式。先解除文件占用并重新读取当前文档，不按上次列表序号强行替换。

@@ -443,12 +443,6 @@ export class ImageManagementSettingTab extends SettingTab {
     return '继承：全局默认'
   }
 
-  private currentDocumentValue(key: keyof ImageScopeOverrides): unknown {
-    const override = this.scopeContext?.documentOverride
-    if (override && override[key] !== undefined) return override[key]
-    return this.scopeContext?.resolved?.settings[key]
-  }
-
   private documentOverrideValue(key: keyof ImageScopeOverrides): unknown {
     return this.scopeContext?.documentOverride?.[key]
   }

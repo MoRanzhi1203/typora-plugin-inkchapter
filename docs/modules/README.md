@@ -1,9 +1,11 @@
-# 功能文档索引
+# 实现与维护索引
+
+使用方法、配置、依赖与排障见[功能图谱](../features/README.md)。下表按实现专题组织，多个专题可能属于同一个安装模块。
 
 | 功能模块 | 简述 |
 |---|---|
 | [heading-numbering](heading-numbering.md) | 基础标题自动编号（H1-H6），开启/关闭切换，H1 可见性控制 |
-| [numbering-presets](numbering-presets.md) | 四种预设编号样式：十进制层级、中文章节、中文大纲、罗马数字 |
+| [numbering-presets](numbering-presets.md) | 九种预设编号样式及切换方法 |
 | [custom-multilevel-format](custom-multilevel-format.md) | 自定义多级组合格式编辑器，支持拖拽格式片段和当前级别引用 |
 | [document-scoped-settings](document-scoped-settings.md) | 每个文档独立的标题编号设置，全局默认 + 文档级覆盖 |
 | [heading-layout](heading-layout.md) | 标题排版对齐、缩进、标题-编号间距，段落缩进快捷指令 |
