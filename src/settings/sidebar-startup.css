@@ -1,0 +1,32 @@
+/* InkChapter: native sidebar during Typora startup. Load from base.user.css,
+   before the community framework imports main.js and appends style.css. */
+@keyframes inkchapter-sidebar-startup {
+  from, to { --inkchapter-sidebar-boot: native; }
+}
+
+/* A constant flag, not a visual tween. Start once per core stylesheet, never
+   on a tab switch. If the plugin fails or is disabled, release after 3s. */
+@layer inkchapter-startup {
+  html:has(> head > link#typora-plugin-core) {
+    animation: inkchapter-sidebar-startup 3s step-end;
+  }
+}
+
+@container style(--inkchapter-sidebar-boot: native) {
+  /* The plugin stylesheet and ui.ribbon take over in the same frame. */
+  head:not(:has(> style[id="typora-plugin:ranzhi.inkchapter"])) + body.typora-node.typ-ribbon--enable {
+    --typ-ribbon-width: 0px !important;
+  }
+  head:not(:has(> style[id="typora-plugin:ranzhi.inkchapter"])) + body.typora-node.typ-ribbon--enable .typ-ribbon {
+    display: none !important;
+  }
+  head:not(:has(> style[id="typora-plugin:ranzhi.inkchapter"])) + body.typora-node.typ-ribbon--enable #typora-sidebar .info-panel-tab-wrapper {
+    display: flex !important;
+  }
+  head:not(:has(> style[id="typora-plugin:ranzhi.inkchapter"])) + body.typora-node.typ-ribbon--enable #typora-sidebar .sidebar-content {
+    top: 64px !important;
+  }
+  head:not(:has(> style[id="typora-plugin:ranzhi.inkchapter"])) + body.typora-node.typ-ribbon--enable.native-window #typora-sidebar .sidebar-content {
+    top: 54px !important;
+  }
+}
