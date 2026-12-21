@@ -644,6 +644,19 @@ export class CaptionProjection {
     placement.parent.insertBefore(el, anchor)
   }
 
+  // Clicking below a final image inserts Typora's typing line before the
+  // projected caption. Move only our label, never the paragraph holding the caret.
+  restoreTrailingFigureCaption(root: HTMLElement, records: MutationRecord[]): void {
+    const caption = root.lastElementChild
+    if (!(caption instanceof HTMLElement) || !this.owned.has(caption)
+      || getCanonicalCaptionKind(caption) !== 'figure') return
+    const line = caption.previousElementSibling
+    if (!line?.matches('p.md-p:empty') || line.previousElementSibling !== this.captionOwnerRoots.get(caption)) return
+    if (records.some(r => r.target === root && r.addedNodes.length === 1 && r.addedNodes[0] === line)) {
+      root.insertBefore(caption, line)
+    }
+  }
+
   /** Whether a caption element already sits at the resolved placement. */
   isCorrectlyPlaced(el: HTMLElement, placement: CaptionPlacement): boolean {
     if (el.parentElement !== placement.parent) return false

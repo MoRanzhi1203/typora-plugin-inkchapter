@@ -274,6 +274,29 @@ describe('CaptionService orchestration', () => {
     } finally { svc.dispose(); root.remove() }
   })
 
+  it('keeps the last figure caption above Typora’s new typing line without disturbing the caret', async () => {
+    const root = makeRoot()
+    const image = addImage(root)
+    const svc = createService(root, 'trailing-figure')
+    services.push(svc)
+    // Let the initial render and its observer delivery settle before the click.
+    await new Promise(resolve => setTimeout(resolve, 0))
+    const [caption] = captionEls(root)
+    const line = document.createElement('p')
+    line.className = 'md-end-block md-p unholdable md-focus'
+    line.setAttribute('contenteditable', 'true')
+    caption.before(line)
+    window.getSelection()!.collapse(line, 0)
+    await Promise.resolve()
+    expect(image.parentElement!.nextElementSibling).toBe(caption)
+    expect(root.lastElementChild).toBe(line)
+    expect(window.getSelection()!.anchorNode).toBe(line)
+    line.textContent = '继续写作'
+    await Promise.resolve()
+    expect(captionEls(root)).toEqual([caption])
+    expect(line.textContent).toBe('继续写作')
+  })
+
   it('sets table/figure/code captions with independent numbering and positions', () => {
     const root = makeRoot()
     const tb = addTable(root)

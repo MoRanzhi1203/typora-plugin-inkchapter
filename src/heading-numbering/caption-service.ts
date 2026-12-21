@@ -1056,6 +1056,7 @@ export class CaptionService {
     this.disconnectObserver()
     this.mutationObserver = new MutationObserver((records) => {
       if (this.rendering || root !== this.currentEditorRoot) return
+      this.adapter.restoreTrailingFigureCaption(root, records)
       this.restoreFormulaPresentation(records, root)
       records = records.filter(record => record.type !== 'attributes')
       if (!records.length) return
