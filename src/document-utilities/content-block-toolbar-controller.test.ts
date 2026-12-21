@@ -1430,7 +1430,7 @@ describe('V3 image toolbar (container-bound)', () => {
     expect(harness.write.querySelector('.inkchapter-image-actions-selected')).toBeNull()
   })
 
-  it('edits a caption only on a plain left double-click and preserves the draft on another double-click', async () => {
+  it('toggles the caption editor with either gesture and cancels unconfirmed changes', async () => {
     const session = editSession()
     const caption = document.createElement('div')
     caption.className = 'inkchapter-caption-figure'
@@ -1438,28 +1438,37 @@ describe('V3 image toolbar (container-bound)', () => {
     harness = createHarness({imageAssetActions:{begin, captionImage: node => node === caption ? harness!.img : null}})
     harness.write.append(caption)
     const doubleClick = () => caption.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true,detail:2}))
+    const rightClick = () => {
+      caption.dispatchEvent(new MouseEvent('pointerdown',{button:2,bubbles:true,cancelable:true}))
+      const right = new MouseEvent('contextmenu',{button:2,bubbles:true,cancelable:true})
+      caption.dispatchEvent(right)
+      expect(right.defaultPrevented).toBe(true)
+      // A second host menu event for the same press must not toggle again.
+      caption.dispatchEvent(new MouseEvent('contextmenu',{button:2,bubbles:true,cancelable:true}))
+    }
     caption.dispatchEvent(pointerDown())
     caption.click()
-    caption.dispatchEvent(new MouseEvent('pointerdown',{button:2,bubbles:true}))
-    const right = new MouseEvent('contextmenu',{button:2,bubbles:true,cancelable:true})
-    caption.dispatchEvent(right)
-    expect(right.defaultPrevented).toBe(false)
     caption.dispatchEvent(new MouseEvent('dblclick',{ctrlKey:true,bubbles:true}))
     caption.dispatchEvent(new MouseEvent('dblclick',{button:2,bubbles:true}))
     expect(begin).not.toHaveBeenCalled()
-    doubleClick()
-    const field = imageBar()!.querySelector<HTMLInputElement>('[name=alt]')!
-    field.value = '未完成'
-    field.dispatchEvent(new Event('input'))
-    caption.dispatchEvent(pointerDown())
-    doubleClick()
-    expect(document.activeElement).toBe(field)
-    expect(field.value).toBe('未完成')
+    const input = () => imageBar()?.querySelector<HTMLInputElement>('[name=alt]')
+    for (const [open, cancel] of [[doubleClick, rightClick], [rightClick, doubleClick], [doubleClick, doubleClick], [rightClick, rightClick]]) {
+      open()
+      const field = input()!
+      expect(document.activeElement).toBe(field)
+      expect(field.value).toBe('原图')
+      field.value = '未完成'
+      field.dispatchEvent(new Event('input'))
+      caption.dispatchEvent(pointerDown())
+      caption.click()
+      expect(input()).toBe(field)
+      cancel()
+      expect(input()).toBeFalsy()
+      expect(session.commit).not.toHaveBeenCalled()
+    }
     expect(begin).toHaveBeenCalledOnce()
-    expect(session.commit).not.toHaveBeenCalled()
-    imageBar()!.querySelector<HTMLButtonElement>('[aria-label="取消"]')!.click()
-    doubleClick()
-    expect(imageBar()!.querySelector<HTMLInputElement>('[name=alt]')!.value).toBe('原图')
+    rightClick()
+    expect(input()!.value).toBe('原图')
     imageBar()!.querySelector<HTMLButtonElement>('[aria-label="清除名称"]')!.click()
     await flushMicrotasks()
     expect(session.commit.mock.calls.map(call=>call[0])).toEqual([{alt:''}])

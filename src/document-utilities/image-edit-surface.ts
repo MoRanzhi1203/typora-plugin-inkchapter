@@ -242,7 +242,8 @@ export class ImageEditSurface {
   open(mode: Panel, caption?: HTMLElement) {
     if (this.composing || this.busy) return
     if (mode === 'name' && this.mode === 'name') {
-      this.panel.querySelector('input')?.focus({preventScroll:true})
+      if (caption) this.close()
+      else this.panel.querySelector('input')?.focus({preventScroll:true})
       return
     }
     const same = this.mode === mode

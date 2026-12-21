@@ -172,7 +172,8 @@ export class ImageToolbar {
     if (this.mounted || this.disposed) return
     this.mounted = true
     document.addEventListener('pointerdown',this.onPointerDown,true)
-    document.addEventListener('dblclick',this.onCaptionDoubleClick,true)
+    document.addEventListener('dblclick',this.onCaptionActivate,true)
+    document.addEventListener('contextmenu',this.onCaptionActivate,true)
     document.addEventListener('mousedown',this.onNativeImageClick,true)
     document.addEventListener('click',this.onNativeImageClick,true)
     document.addEventListener('keydown',this.onImageKey,true)
@@ -187,7 +188,8 @@ export class ImageToolbar {
     this.disposed = true
     this.mounted = false
     document.removeEventListener('pointerdown',this.onPointerDown,true)
-    document.removeEventListener('dblclick',this.onCaptionDoubleClick,true)
+    document.removeEventListener('dblclick',this.onCaptionActivate,true)
+    document.removeEventListener('contextmenu',this.onCaptionActivate,true)
     document.removeEventListener('mousedown',this.onNativeImageClick,true)
     document.removeEventListener('click',this.onNativeImageClick,true)
     document.removeEventListener('keydown',this.onImageKey,true)
@@ -732,8 +734,10 @@ export class ImageToolbar {
     if ((e.target as HTMLImageElement).naturalWidth) { e.preventDefault(); e.stopPropagation() }
   }
 
-  private readonly onCaptionDoubleClick = (event: MouseEvent) => {
-    if (event.target instanceof Element && isPlainLeftClick(event)) this.handleCaption(event, event.target)
+  private readonly onCaptionActivate = (event: MouseEvent) => {
+    if (!(event.target instanceof Element)) return
+    if (event.type === 'contextmenu' ? event.button !== 2 : !isPlainLeftClick(event)) return
+    this.handleCaption(event, event.target)
   }
 
   private handleCaption(event: MouseEvent, el: Element): boolean {
@@ -741,10 +745,13 @@ export class ImageToolbar {
     if (!caption || !this.boundRoot?.contains(caption)) return false
     const image = this.opts.imageAssetActions?.captionImage?.(caption)
     if (!image) return false
-    // Keep Typora from expanding the image source between the two presses.
+    // Typora can deliver multiple contextmenu events for one right press.
+    // Toggle on the press only; consume the menu without toggling again.
     event.preventDefault()
     event.stopPropagation()
-    if (event.type === 'dblclick') this.openImageEditor(image, caption)
+    if (event.type === 'dblclick' || (event.type === 'pointerdown' && event.button === 2)) {
+      this.openImageEditor(image, caption)
+    }
     return true
   }
 
@@ -760,7 +767,7 @@ export class ImageToolbar {
       return
     }
     const plain = isPlainLeftClick(e)
-    if (plain && this.handleCaption(e, el)) return
+    if ((plain || e.button === 2) && this.handleCaption(e, el)) return
     if (this.imageEditor && !this.imageEditor.finish()) {
       e.preventDefault(); e.stopPropagation(); return
     }
