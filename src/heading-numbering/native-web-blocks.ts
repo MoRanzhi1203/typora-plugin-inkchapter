@@ -1,3 +1,5 @@
+import { ObjectExportError } from './export-object-links'
+import { bindWebObjects } from './web-object-links'
 import type { ExportNumbers } from './export-numbers'
 import { documentCss } from './document-typography'
 import { ExportImageError } from '../infrastructure/export-local-image'
@@ -68,7 +70,7 @@ export function bindNumberedHtml(api: Exporter | undefined, resolve: () => Expor
       const plan = resolve()
       if (plan) return numberHtmlFragment(document, html, plan)
     } catch (error) {
-      if (error instanceof ExportImageError) {
+      if (error instanceof ExportImageError || error instanceof ObjectExportError) {
         report?.(error.message)
         throw error
       }
@@ -126,7 +128,7 @@ export function numberHtmlFragment(doc: Document, html: string, plan: ExportNumb
   const blocks = Array.from(root.children)
   function styleCaption(p: Element, below: boolean, target: Element) {
     const code = target.matches('pre')
-    if (plan.typography) p.setAttribute('data-caption-kind',code ? 'code' : target.querySelector('img') ? 'figure' : 'table')
+    if (plan.typography) p.setAttribute('data-caption-kind',code ? 'code' : target.matches('.md-math-block,[mdtype=math_block]') ? 'formula' : target.querySelector('img') ? 'figure' : 'table')
     p.setAttribute('role', 'caption')
     const style = (p as HTMLElement).style
     const follows = !style.textAlign && !p.hasAttribute('align')
@@ -279,6 +281,8 @@ export function numberHtmlFragment(doc: Document, html: string, plan: ExportNumb
       pre.replaceChildren(code)
     }
   })
+  if (plan.links) bindWebObjects(root, plan.links, { figure:pictures, table:normalTables, code:fences, formula:math }, styleCaption)
+  root.querySelectorAll('pre.md-fences .CodeMirror textarea').forEach(el => el.remove())
   root.querySelectorAll('[data-inkchapter-toolbar],button[class*="inkchapter-"],.inkchapter-content-block-toolbar').forEach(el => el.remove())
   root.querySelectorAll('*').forEach(el => {
     if (el.hasAttribute('style')) (el as HTMLElement).style?.removeProperty('--ic-table-gap')

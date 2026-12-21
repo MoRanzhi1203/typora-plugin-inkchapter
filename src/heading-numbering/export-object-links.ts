@@ -1,0 +1,50 @@
+import { resolveObjectReferences, type ObjectMode, type ReferenceTarget, type ResolvedReference } from './object-links'
+import { visibleCaption, type ParsedNumberedObjects } from './object-number-persistence'
+
+export class ObjectExportError extends Error {
+  constructor() { super('题注或交叉引用与文档不一致，请检查文档对象后再导出') }
+}
+
+export interface ExportDefinition extends ReferenceTarget {
+  id: string
+  role: string
+  mode: ObjectMode
+  ordinal: number
+  text: string
+  caption: string
+}
+export interface ExportObjectLinks {
+  definitions: readonly ExportDefinition[]
+  references: readonly ResolvedReference[]
+}
+
+/** Typora 1.6.7 collapses non-heading destinations to '#'. Preserve identity before serialization. */
+export function exportObjectLinks(scan: ParsedNumberedObjects, formulas: (string | null)[],
+  resolved?: ResolvedReference[]): ExportObjectLinks | undefined {
+  const { links } = scan
+  if (!links.definitions.size && !links.references.length && !links.issues.length) return
+  const definitions: ExportDefinition[] = []
+  const targets = new Map<string, ExportDefinition>()
+  scan.objects.forEach((item, index) => {
+    const { definition, kind, ordinal, caption } = item
+    if (!definition) return
+    if (item.blocked || item.duplicateCaptions.length) throw new ObjectExportError()
+    const { id, text, mode } = definition
+    const role = 'ic:' + (kind === 'formula' ? 'equation' : kind) + (mode === 'auto' ? '' : ':' + mode)
+    const target = { id, text, role, mode, kind, ordinal, index, caption:visibleCaption(item)!,
+      prefix:caption?.prefix ?? '', number:caption?.numberText ?? (kind === 'formula' ? formulas[ordinal]?.slice(1,-1) ?? '' : ''),
+      name:kind === 'formula' ? text : caption?.title || item.figureAlt?.trim() || '' }
+    definitions.push(target)
+    if (id) targets.set(id, target)
+  })
+  const references = resolved ?? resolveObjectReferences(links, targets)
+  if (links.issues.some(issue => issue.code !== 'stale') || definitions.length !== links.definitions.size ||
+      references.some(ref => !ref.expectedText || targets.get(ref.id)?.index !== ref.targetIndex)) throw new ObjectExportError()
+  return { definitions, references }
+}
+
+export function matchesObjectLink(text: string, href: string | null, title: string | null,
+  item: ExportDefinition | ResolvedReference): boolean {
+  const role = 'role' in item ? item.role : 'ic:' + item.display
+  return title === role && text === item.text && (href === '#' || href === '#' + item.id)
+}

@@ -1,3 +1,4 @@
+import { exportObjectLinks } from '../heading-numbering/export-object-links'
 import { markdownColumns } from '../heading-numbering/export-table-columns'
 import type { ModuleScope } from '../core/module-runtime'
 import type { ExportNumbers } from '../heading-numbering/export-numbers'
@@ -34,7 +35,8 @@ export function exportContext(host: PackageHost, scope: ModuleScope) {
   const plan = ({ key: file, markdown }: ReturnType<typeof source>): ExportNumbers => {
     // Typora exports the same source headings and TOC it is editing.
     const lines = markdown.split(/\r\n?|\n/)
-    const { objects } = scanMarkdownNumberedObjects(markdown)
+    const scan = scanMarkdownNumberedObjects(markdown)
+    const { objects } = scan
     // Each installed caption kind exposes the same per-host snapshot. Read it once per export.
     const captions = scope.get<CaptionReader>('figure.captions') ?? scope.get<CaptionReader>('table.captions')
       ?? scope.get<CaptionReader>('code.captions')
@@ -46,7 +48,7 @@ export function exportContext(host: PackageHost, scope: ModuleScope) {
     const of = (kind: ScannedNumberedObject['kind']) => objects.filter(item => item.kind === kind)
     const fences = of('code').map(o => ({ ...binding(o), body: lines.slice(o.startLine, o.endLine - 1).join('\n') }))
     const formulas = equations().map(p => p.sourceNumberPresent ? null : p.renderedNumber)
-    return { ...style(),headings: [], fences, formulas, columns: markdownColumns(markdown, { objects }), figures: of('figure').map(binding), tables: of('table').map(binding),
+    return { ...style(),links:exportObjectLinks(scan, formulas),headings: [], fences, formulas, columns: markdownColumns(markdown, { objects }), figures: of('figure').map(binding), tables: of('table').map(binding),
       styled: true, imageData: localImageResolver(file, markdown) }
   }
   const capture = () => {

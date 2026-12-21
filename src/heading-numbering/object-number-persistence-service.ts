@@ -15,6 +15,7 @@ import type { PluginSettings } from '@typora-community-plugin/core'
 import type { InkChapterSettings } from '../settings/settings-model'
 import type { HeadingNumberingSettings, UnnumberedCounterPolicy } from './heading-types'
 import {
+  analyzeObjectNumbers,
   computeObjectStructureSignature,
   planObjectNumberPersistence,
   type NumberedObjectKind,
@@ -433,7 +434,7 @@ export class ObjectNumberPersistenceService {
       counterPolicy: overrides.counterPolicy,
       adaptiveDocumentStyle: this.deps.shouldUseAdaptiveDocumentStyle?.() === true,
     })
-    const objectPlan = planObjectNumberPersistence(headingPlan.nextMarkdown, {
+    const { plan:objectPlan, scan, references } = analyzeObjectNumbers(headingPlan.nextMarkdown, {
       mode: 'export',
       policy: 'preserve',
       configs: this.deps.getObjectNumberingConfigs(),
@@ -442,7 +443,7 @@ export class ObjectNumberPersistenceService {
       counterPolicy: overrides.counterPolicy,
       // A copy preserves existing source numbers, even if the owner is known.
     })
-    return { headingPlan, objectPlan }
+    return { headingPlan, objectPlan, scan, references }
   }
 
   exportNumberedMarkdown(): ObjectNumberExportResult {

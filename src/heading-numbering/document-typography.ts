@@ -95,7 +95,9 @@ export function documentCss(t: Typography, root:string, title:boolean, editing=f
       ${root} img{max-width:100%}` :
       rule('> p',s.body) + rule('li',s.list) + rule('blockquote',s.quote)) +
     rule('> pre',s.source) + rule('[data-code-group] pre',s.source) +
-    rule('[data-code-group] p[role=caption]',s.code) + rule('> .md-math-block',s.math) +
+    rule('[data-code-group] [role=caption]',s.code) + rule('> .md-math-block',s.math) +
+    (editing ? '' : rule('> figure > .md-math-block',s.math) + rule('> figure > [data-document-picture]',s.picture) +
+      rule('> figure > figcaption:is([data-caption-kind=figure],[data-caption-kind=formula])',s.figure)) +
     rule('> p[role=caption]',s.table) + rule('> p[data-caption-kind=code]',s.code) +
     rule('> p[data-caption-kind=figure]',s.figure) +
     rule('> [data-document-picture]',s.picture) +
@@ -110,7 +112,7 @@ export function documentCss(t: Typography, root:string, title:boolean, editing=f
     // At a page edge Chromium can paint the ascenders of a single-spaced CJK
     // caption on the preceding sheet. Keep part of its existing gap inside
     // the caption box; the code itself must remain free to span pages.
-    `@media print{${root} [data-code-group] > p[role=caption]{padding-top:1.5pt;margin-top:${s.code.before-1.5}pt}}` +
+    `@media print{${root} [data-code-group] > [role=caption]{padding-top:1.5pt;margin-top:${s.code.before-1.5}pt}}` +
     rule('.md-toc-item',s.toc) + rule('.footnotes',s.note) +
     rule('[data-document-role=abstract-heading]',s.abstract) +
     rule('[data-document-role=keywords]',s.keywords) +

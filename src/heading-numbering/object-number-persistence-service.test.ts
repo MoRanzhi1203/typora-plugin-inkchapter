@@ -1,5 +1,5 @@
 import { captionActions } from '../modules/numbering-actions'
-import { exportNumbers } from './numbered-native-export'
+import { exportNumbers, numberHtmlFragment } from './numbered-native-export'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { PluginSettings } from '@typora-community-plugin/core'
 import type { InkChapterSettings } from '../settings/settings-model'
@@ -424,6 +424,34 @@ describe('R10 object number persistence service', () => {
     const saved = h.markdown()
     h.fireSave()
     expect(h.markdown()).toBe(saved)
+  })
+
+  it('restores lost object destinations only from a verified full export, keeping ordinary links intact', () => {
+    const md = ['# Book','## 1. Body','[图 1-1](#fig-a "ic:ref") 和 [结果](#fig-a "ic:name")',
+      '![说明](x.png)','[图 1-1 结果](#fig-a "ic:figure")', '[表 17 参数](#tab-b "ic:table:manual")',
+      '| A | B |\n|---|---|\n| 1 | 2 |','[流程](#lst-c "ic:code:none")','~~~js\nx()\n~~~',
+      '$$\nx=1\n$$','[模型](#eq-d "ic:equation")'].join('\n\n')
+    const h = createHarness(md)
+    const plan = exportNumbers(md, h.service.materializeNumberedMarkdown(md))
+    const doc = new (require('jsdom').JSDOM)().window.document as Document
+    const link = (title: string, text: string) => '<a href="#" title="ic:' + title + '"><span>' + text + '</span></a>'
+    const html = '<p>' + link('ref','图 1-1') + ' 和 ' + link('name','结果') + '<a href="#keep">手写</a></p>' +
+      '<p><img src="x.png" alt="说明"></p><p>' + link('figure','图 1-1 结果') + '</p><p>' + link('table:manual','表 17 参数') +
+      '</p><figure class="table-figure"><table></table></figure><p>' + link('code:none','流程') +
+      '</p><pre lang="js">x()</pre><div class="md-math-block">x=1</div><p>' + link('equation','模型') + '</p>'
+    const result = doc.createElement('div')
+    result.innerHTML = numberHtmlFragment(doc, html, plan)
+    expect(result.querySelector('figure#fig-a > figcaption')?.textContent).toBe('图 1-1 结果')
+    expect(result.querySelector('table#tab-b > caption')?.textContent).toBe('表 17 参数')
+    expect(result.querySelector('figure#lst-c > figcaption + pre')?.textContent).toBe('x()')
+    expect(result.querySelector('#eq-d [data-equation-number]')?.textContent).toBe('(1-1)')
+    expect(result.querySelectorAll('a[href="#fig-a"]')).toHaveLength(2)
+    expect(result.querySelector('a[href="#keep"]')?.textContent).toBe('手写')
+    expect(result.innerHTML).not.toContain('ic:')
+    expect(() => numberHtmlFragment(doc, html.replace('图 1-1 结果','不同的对象'), plan)).toThrow()
+    expect(() => numberHtmlFragment(doc, '<h2 id="fig-a">冲突</h2>' + html, plan)).toThrow()
+    expect(h.markdown()).toBe(md)
+    expect(h.writes).toHaveLength(0)
   })
 
   it('keeps document overrides isolated per document', () => {
