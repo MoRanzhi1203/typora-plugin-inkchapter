@@ -477,6 +477,7 @@ describe('R08 — number persistence runtime service', () => {
     const heading = headingSettings()
     const h = createHarness('# Book\n## First', { heading, automaticWriteRevision: () => revision })
     h.service.bindEditor()
+    h.setMarkdown(h.markdown() + '\n## Pending'); h.fireEdit()
     revision = 2 // a complete handoff occurred during the timer
     vi.advanceTimersByTime(1200)
     expect(h.writes).toEqual([])
@@ -493,15 +494,40 @@ describe('R08 — number persistence runtime service', () => {
     expect(h.markdown()).toContain('Second')
   })
 
-  it('binds an unnumbered draft once, without overriding legacy opt-outs or an abandoned session', () => {
+  it.each(['save', 'edit'] as const)('keeps an unnumbered draft clean on open, remount and switch (%s)', syncTiming => {
+    const draft = '# Title\r\n\r\n## First\r\n\r\n~~~md\r\n## Example\r\n~~~\r\n'
+    const h = createHarness(draft)
+    h.service.setSettings({ syncTiming }, 'global')
+    h.service.bindEditor()
+    vi.advanceTimersByTime(1200)
+    expect(h.writes).toEqual([])
+    h.service.refreshStructure([])
+    h.service.sourceViewChanged(true); h.service.sourceViewChanged(false)
+    h.fireEdit() // host notification without a change to Markdown
+    vi.advanceTimersByTime(1200)
+    expect(h.markdown()).toBe(draft)
+    h.setDocumentKey('next.md'); h.setFilePath('D:/vault/next.md')
+    h.setMarkdown('# Next\n## Other'); h.fireSwitch(); h.service.refreshEditor()
+    vi.advanceTimersByTime(1200)
+    expect(h.writes).toEqual([])
+    expect(h.sourceWriteInvalidations()).toBe(0)
+    h.setMarkdown(h.markdown() + '\n## Added'); h.fireEdit()
+    vi.advanceTimersByTime(600)
+    expect(h.writes).toEqual(['# Next\n## 1. Other\n## 2. Added'])
+  })
+
+  it('numbers an unnumbered draft on save, respecting opt-outs and abandoned sessions', () => {
     const draft = '# Title\n## First'
     const h = createHarness(draft)
     h.service.bindEditor()
     expect(h.service.planCurrent()?.headings[1].visibleNumber).toBeNull()
     vi.advanceTimersByTime(1200)
+    expect(h.writes).toEqual([])
+    h.fireSave()
     expect(h.writes).toEqual(['# Title\n## 1. First'])
     const abandoned = createHarness(draft)
-    abandoned.service.bindEditor(); abandoned.setDocumentKey('other')
+    abandoned.service.bindEditor()
+    abandoned.setMarkdown(draft + '\n## Pending'); abandoned.fireEdit(); abandoned.setDocumentKey('other')
     vi.advanceTimersByTime(600)
     expect(abandoned.writes).toEqual([])
     for (const storageMode of ['render','source'] as const) {
@@ -517,9 +543,8 @@ describe('R08 — number persistence runtime service', () => {
     const h = createHarness('# Book\n## Intro\n### Detail\n## Method', { heading })
     h.service.setSettings({ existingNumberPolicy: 'replace' })
     h.service.bindEditor()
-    vi.advanceTimersByTime(600)
-    expect(h.markdown()).toBe('# Book\n## I Intro\n### I.I Detail\n## II Method')
     h.fireSave()
+    expect(h.markdown()).toBe('# Book\n## I Intro\n### I.I Detail\n## II Method')
     heading.preset = 'appendix-hierarchical'
     heading.levels = getPresetLevels(heading.preset)
     const expected = '# Book\n## 附录A Intro\n### A.1 Detail\n## 附录B Method'
@@ -534,7 +559,7 @@ describe('R08 — number persistence runtime service', () => {
     const heading = headingSettings({ preset: 'roman-hierarchical', levels: getPresetLevels('roman-hierarchical') })
     const h = createHarness('# Book\n## think', { heading })
     h.service.bindEditor()
-    vi.advanceTimersByTime(600)
+    h.fireSave()
     expect(h.markdown()).toBe('# Book\n## I think')
     if (kind === 'switch') { h.setDocumentKey('other'); h.fireSwitch() }
     if (kind === 'disable') { heading.enabled = false; h.service.refreshEditor(); heading.enabled = true }

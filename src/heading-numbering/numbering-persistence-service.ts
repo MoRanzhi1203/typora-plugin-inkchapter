@@ -195,10 +195,9 @@ export class NumberingPersistenceService {
     if (!previous?.current()) {
       const plan = this.planCurrent()
       if (plan && current()) {
+        // Opening or rebinding a draft establishes the comparison baseline only.
+        // Even a fully unnumbered draft must stay clean until a structural edit or save.
         this.baseline = { current, plan, enabled: settings.enabled, rules }
-        if (settings.enabled && plan.changed && !plan.headings.some(h => h.detected) && !this.undoTarget) {
-          this.scheduleAutoSync(true)
-        }
       }
     } else if (!settings.enabled) {
       this.writtenRows = undefined
