@@ -128,6 +128,80 @@ function createHarness(initial: string, fresh = false, automaticWriteRevision?: 
 
 const BASE = ['# 文档', '## 第一章', '', '![示例图片](assets/example.png)'].join('\n')
 
+describe('document object registry', () => {
+  it('resolves repeated resources by token, not by name, hash or line, across mixed line breaks', () => {
+    const image = '![🌲](same.png "title")'
+    const md = '# 标题\r\n\r\n' + image + '  ' + image + '  \r\n\n正文 ![行内](same.png)\r\n\r\n![尾图](\r\nsame.png)'
+    const h = createHarness(md)
+    const view = h.service.getObjectRegistry()!
+    const [first, second, last] = view.objects
+    expect(view.objects).toHaveLength(3)
+    expect(first.runtimeKey).not.toBe(second.runtimeKey)
+    expect(view.at(md.indexOf(image))).toBe(first)
+    expect(view.at(first.sourceRange.end)).toBeUndefined()
+    expect(view.at(md.lastIndexOf(image))).toBe(second)
+    expect(view.at(md.indexOf('行内'))).toBeUndefined()
+    expect(md.slice(second.sourceRange.start, second.sourceRange.end)).toBe(image)
+    expect(md.slice(last.sourceRange.start, last.sourceRange.end)).toBe('![尾图](\r\nsame.png)')
+    expect(last.sourceRange.endLine).toBe(last.sourceRange.startLine + 1)
+    expect(h.writes).toEqual([])
+    h.service.dispose()
+  })
+
+  it('keeps stale numbers bound across blank lines without crossing another paragraph', () => {
+    const table = '| A |\r\n| --- |\r\n| B |'
+    const md = '# Book\r\n## Intro\n\n表 9-8  名称  \r\n \r\n\n\n' + table + '\n\n表 9-9 不跨越\n\n正文\n\n' + table
+    const h = createHarness(md)
+    const view = h.service.getObjectRegistry()!
+    const [first, second] = view.objects
+    expect(first).toMatchObject({ name:'名称', binding:'candidate', headingLine:2,
+      effectiveNumber:'9-8', proposedCaption:'表 1-1  名称  ', numbering:{ chapterMismatch:true } })
+    expect(view.at(md.indexOf('名称'))).toBe(first)
+    expect(view.at(md.indexOf(table))).toBe(first)
+    expect(second.captionRange).toBeUndefined()
+    expect(view.at(md.indexOf('正文'))).toBeUndefined()
+    expect(h.markdown()).toBe(md)
+    h.service.dispose()
+  })
+
+  it('counts a diagram once in the code sequence and keeps author math untouched', () => {
+    const md = ['# Book','## Intro','~~~mermaid\ngraph TD; A-->B\n~~~','~~~js\n![example](x)\n~~~',
+      '$$\nx \\tag{42}\n$$', '![实际](x)'].join('\n\n')
+    const h = createHarness(md)
+    const view = h.service.getObjectRegistry()!
+    expect(view.objects.map(o => o.kind)).toEqual(['diagram','code','formula','figure'])
+    expect(view.objects.map(o => o.numbering.expected?.numberText)).toEqual(['1-1','1-2','1-1','1-1'])
+    expect(view.objects[2]).toMatchObject({ binding:'author-tag', effectiveNumber:'42' })
+    expect(view.objects[2].proposedCaption).toBeUndefined()
+    expect(h.service.getStatusSummary().objectsByKind).toEqual({code:2, formula:1, figure:1, table:0})
+    expect(h.writes).toEqual([])
+    h.service.dispose()
+  })
+
+  it('rejects stale lookups after edits, undo, silent buffer changes, switches and disposal', () => {
+    const h = createHarness(BASE)
+    const view = h.service.getObjectRegistry()!
+    const [item] = view.objects
+    const source = { documentKey:'docs/doc.md', sourceRevision:0, markdown:BASE }
+    expect(view.resolve(item.runtimeKey, source)).toBe(item)
+    expect(view.resolve(item.runtimeKey, { ...source, sourceRevision:1 })).toBeUndefined()
+    expect(view.resolve(item.runtimeKey, { ...source, markdown:BASE + 'x' })).toBeUndefined()
+    expect(view.resolve(item.runtimeKey, { ...source, documentKey:'other' })).toBeUndefined()
+    expect(h.service.getObjectRegistry()).toBe(view)
+    h.setMarkdown(BASE + 'x'); h.fireEdit(); h.setMarkdown(BASE); h.fireEdit()
+    const restored = h.service.getObjectRegistry()!
+    expect(restored.objects[0].runtimeKey).not.toBe(item.runtimeKey)
+    h.setMarkdown(BASE + '\n\n![](b)')
+    const fresh = h.service.getObjectRegistry()!
+    expect(fresh.objects).toHaveLength(2)
+    h.setDocumentKey('docs/other.md')
+    expect(h.service.getObjectRegistry()).not.toBe(fresh)
+    h.service.dispose()
+    expect(h.service.getObjectRegistry()).toBeNull()
+    expect(h.writes).toEqual([])
+  })
+})
+
 describe('R10 object number persistence service', () => {
   it('keeps the requested caption kind separate and never writes the plan', () => {
     const h = createHarness(BASE + '\n\n~~~js\n![](ignored.png)\n~~~\n\n| Label |\n|---|\n| Value |')
@@ -429,4 +503,18 @@ it('does not commit ownership when only planning a save', () => {
   expect(h.service.runSync('save-object','source',{write:false}).status).toBe('APPLIED')
   expect(h.service.getConfig().ownership).toEqual(before)
   expect(h.writes).toEqual([])
+})
+
+
+it('refreshes only explicit equation references on save, with no formula ownership or math edits', () => {
+  const md = ['## A', '$$\nx=1\n$$', '$$\ny=2\n$$', '[模型](#eq-model "ic:equation")',
+    '见 [(9)](#eq-model "ic:eqref") 和 [自写](#eq-model)。'].join('\n\n')
+  const h = createHarness(md)
+  h.service.setSettings({ storageMode:'source', existingCaptionPolicy:'preserve', codeOnly:true })
+  expect(h.service.runSync('save-object').patchCount).toBe(0)
+  h.service.setSettings({ codeOnly:false })
+  expect(h.service.runSync('save-object').patchCount).toBe(1)
+  expect(h.writes).toEqual([md.replace('(9)', '(1-2)')])
+  expect(Object.values(h.service.getConfig().ownership['docs/doc.md'] ?? {})).toEqual([])
+  expect(h.service.runSync('save-object').patchCount).toBe(0)
 })

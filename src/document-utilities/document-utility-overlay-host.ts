@@ -1211,6 +1211,7 @@ export interface DocumentUtilitiesOverlayOptions {
     downloadAll: () => void
     checkDualLink: () => void
     openImageSettings: () => void
+    openObjects?: () => void
     getHint?: () => string | null
     recovery?: () => HTMLElement
   }
@@ -23743,6 +23744,7 @@ export class DocumentUtilityOverlayHost {
         downloadAll: () => { this.opts.documentHub?.downloadAll() },
         dualLink: () => { this.opts.documentHub?.checkDualLink() },
         openImageSettings: () => { this.opts.documentHub?.openImageSettings() },
+        openObjects: this.opts.documentHub?.openObjects,
         locateDiagnostic: (diagnosticId) => this.locateDiagnostic(diagnosticId),
         fixDiagnostic: (diagnosticId) => this.diagnosticFixController?.startDiagnostic(diagnosticId),
         fixAllAuto: () => this.diagnosticFixController?.startAllAuto(),

@@ -122,7 +122,7 @@ export function collectObjectNumberingEvidence(markdown: string): Record<ObjectN
   const parsed = scanMarkdownNumberedObjects(markdown)
   for (const object of parsed.objects) {
     const caption = object.caption
-    if (!caption) continue
+    if (!caption || object.blocked || object.definition?.mode === 'manual') continue
     if (caption.numberText.trim() === '') continue
     evidence[object.kind].push(caption.numberText)
   }

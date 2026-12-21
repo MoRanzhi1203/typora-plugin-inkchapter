@@ -211,6 +211,18 @@ describe('R10 figure caption persistence', () => {
     expect(plan.nextMarkdown).toBe(md)
   })
 
+  it('does not adopt, replace or clean up competing titles even when the first number is stale', () => {
+    const md = CHAPTER_ONE + '\n\n图 9-1 初稿\n\n \n\n图 9-1 对照稿'
+    for (const policy of ['adopt', 'replace', 'preserve'] as const) {
+      const plan = planObjectNumberPersistence(md, {
+        mode:'source', policy, configs:configs(), headingSettings:headingSettings(), removeDuplicateCaptions:true,
+      })
+      expect(plan.stats.duplicateCaptions).toBe(1)
+      expect(plan.patches).toEqual([])
+      expect(plan.nextMarkdown).toBe(md)
+    }
+  })
+
   it('removes duplicate captions and reports them', () => {
     const md = [
       '# 文档',

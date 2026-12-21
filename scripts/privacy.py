@@ -42,6 +42,7 @@ hits = set()
 count = 0
 # Reviewed crops of the isolated sample document. A replacement needs its own review.
 GUIDE_SCREENSHOTS = {
+    'docs/illustrations/object-manager.png': 'ed3651a729104385a5fad138da199b17ab393292fb4c8ce36249e6250b9537c4',
     'docs/illustrations/image-width-axis.png': '3173bc00b79d022eeb3b9cf6eb4d9e2417627f8afa9d43efed4536b640fe5302',
     'docs/illustrations/editor-outline.png': 'cfe9b9c0842e711f17e2ab28a7105d17ab9201b5b068be9fa743a64b8499b905',
     'docs/illustrations/outline-menu.png': '20e8b44a14afeedf58fb2c49179bdec9ca404fb089d8ec84ae43f5bc667e60d3',

@@ -29,8 +29,14 @@ const HEADING_LINE = /^( {0,3})(#{1,6})([ \t]+)(.*)$/
 export function parseMarkdownHeadings(markdown: string): ParsedMarkdownHeadings {
   const eol = markdown.match(/\r\n|\r|\n/)?.[0] ?? '\n'
   const lines = markdown.split(/\r\n|\r|\n/)
+  return parseHeadingLines(lines, sourceBlocks(lines), eol)
+}
+
+/** Reuse the object scanner's literal boundaries when both views are needed. */
+export function parseHeadingLines(
+  lines: readonly string[], blocks: ReadonlyMap<number, { end: number }>, eol: string,
+): ParsedMarkdownHeadings {
   const headings: SourceHeadingLine[] = []
-  const blocks = sourceBlocks(lines)
   for (let i = 0; i < lines.length; i++) {
     const raw = lines[i]
     const block = blocks.get(i)

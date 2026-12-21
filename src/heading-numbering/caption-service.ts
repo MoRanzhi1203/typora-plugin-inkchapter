@@ -216,6 +216,8 @@ export interface CaptionServiceContext {
     title: string
     /** True when the Markdown source already carries a caption paragraph. */
     hasCaptionLine?: boolean
+    fixedNumber?: string
+    explicit?: boolean
   }>
   /** Phase 6: authoritative heading snapshot consumed for Figure/Table/Code numbering. */
   getHeadingNumberingSnapshot?: () => HeadingNumberingSnapshot | null
@@ -2833,12 +2835,16 @@ export class CaptionService {
     this.captionDeferredRetry.markComplete()
     this.captionReconcileInitialCount++
 
+    const rows = this.ctx.getSourceCaptionNames?.() ?? []
+    const sourceByTarget = new Map(rows.map(row => [row.type + ':' + row.ordinal, row]))
+    const sourceTitle = (target: CaptionTarget) => sourceByTarget.get(target.type + ':' + target.ordinal)
     const objectEntries: CaptionObjectEntry[] = numberingTargets.map((target, i) => {
       const res = captionResolutions[i]
       const resolved = res.decision !== 'TRANSIENT_UNRESOLVED'
       return {
         stableIdentity: this.runtimeKeyForTarget(target, targets),
         objectKind: target.type as CaptionObjectEntry['objectKind'],
+        fixedNumber: sourceTitle(target)?.fixedNumber,
         precedingHeadingStableIdentity: resolved ? res.headingStableIdentity : null,
         numberingStart: snapshot?.numberingStart ?? 'h1',
         titleBoundaryIdentity: resolved ? res.titleBoundaryIdentity : null,
@@ -2962,7 +2968,8 @@ export class CaptionService {
       this.adapter.decorateSourceCaptions(
         numberingTargets
           .filter(t => this.hasSourceCaptionLine(t.type, t.ordinal) || this.adapter.hasHtmlTableCaption(t))
-          .map(t => ({ target: t, position: resolveCaptionTypeSettings(this.captionSettings, t.type).position })),
+          .map(t => ({ target: t, explicit: sourceTitle(t)?.explicit, position: sourceTitle(t)?.explicit
+            ? t.type === 'figure' ? 'below' : 'above' : resolveCaptionTypeSettings(this.captionSettings, t.type).position })),
         disabledTypes,
       )
 

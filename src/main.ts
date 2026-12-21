@@ -156,6 +156,12 @@ import { bindFormulaImageExport } from './heading-numbering/formula-native-expor
 import { bindFormulaDocxExport } from './heading-numbering/formula-native-docx'
 import { bindNumberedHtml, exportNumbers, markdownColumns } from './heading-numbering/numbered-native-export'
 import { ExportLayout } from './heading-numbering/export-layout'
+import { openObjectManager } from './heading-numbering/object-manager-dialog'
+import { writePlainText, readClipboardHost } from './infrastructure/text-clipboard'
+import { copyObjectMarkdown, planObjectChange } from './heading-numbering/object-management'
+import type { DocumentObject } from './heading-numbering/document-object-registry'
+import { bindReferenceNavigation, objectLinkLocations, openReferenceDialog, referenceCaret } from './heading-numbering/object-reference-dialog'
+import { planReferenceInsertion } from './heading-numbering/object-reference-edit'
 import { TypographyControl, isDocumentTitle, documentTypography, exportTypography } from './heading-numbering/typography-control'
 import { localImageResolver } from './infrastructure/export-local-image'
 import { bindPngCapture } from './infrastructure/png-capture'
@@ -466,11 +472,12 @@ export default class extends Plugin<InkChapterSettings> {
   private numberingService?: HeadingNumberingService
   private numberingPersistence?: NumberingPersistenceService
   private objectNumberingPersistence?: ObjectNumberPersistenceService
+  private openDocumentObjects?: () => void
   private captionService?: CaptionService
   /** R61 — per-markdown cache of source caption names (table/code). */
   private sourceCaptionNameCache: {
     markdown: string
-    rows: Array<{ type: 'figure' | 'table' | 'code'; ordinal: number; title: string; hasCaptionLine: boolean }>
+    rows: Array<{ type: 'figure' | 'table' | 'code'; ordinal: number; title: string; hasCaptionLine: boolean; fixedNumber?: string; explicit?: boolean }>
   } | null = null
   /**
    * R11 acceptance-only Formula config override. It is applied to the runtime
@@ -2444,6 +2451,69 @@ export default class extends Plugin<InkChapterSettings> {
       objectPersistence.start()
       this.register(() => objectPersistence.dispose())
       this.objectNumberingPersistence = objectPersistence
+      this.register(bindReferenceNavigation(() => objectPersistence.getObjectRegistry()))
+      let referenceDialog: HTMLDialogElement | undefined
+      this.register(() => { referenceDialog?.remove(); this.openDocumentObjects = undefined })
+      const open = (manage:boolean) => {
+        if (referenceDialog?.open) { referenceDialog.focus(); return }
+        try {
+          const lease = this.source.lease()
+          const { markdown } = lease
+          const view = objectPersistence.getObjectRegistry()
+          if (!view?.objects.length) { this.tasks.info('当前文档没有可管理的独立对象。'); return }
+          const current = () => this.source.isCurrent(lease) && objectPersistence.getObjectRegistry() === view
+          let offset:number | undefined
+          try { offset = referenceCaret(markdown, imageInsertionPoint) } catch { /* browsing needs no caret */ }
+          const track = (dialog?: HTMLDialogElement) => {
+            referenceDialog = dialog
+            dialog?.addEventListener('close', () => { if (referenceDialog === dialog) referenceDialog = undefined }, { once:true })
+          }
+          const apply = (next:string) => {
+            if (!current()) throw Error('STALE_OBJECT')
+            this.source.commit(next, 'caption', lease)
+          }
+          const insert = (initial?:DocumentObject) => {
+            if (offset == null || !current()) { this.tasks.warning('请将光标放在能唯一定位的普通正文段落中，再插入交叉引用。'); return }
+            const point = offset
+            track(openReferenceDialog(view, (item, display, name) => {
+              if (!current()) throw Error('STALE_OBJECT')
+              apply(planReferenceInsertion(view,item,markdown,objectPersistence.getDiagnosticsFacts(),point,display,name).next)
+            },initial))
+          }
+          if (!manage) return insert()
+          track(openObjectManager(view, {
+            insert: offset == null ? undefined : insert, apply,
+            copy: async (item,scope) => {
+              if (!current()) throw Error('STALE_OBJECT')
+              const text = copyObjectMarkdown(view,markdown,item,scope)
+              const result = await writePlainText(text, { getEditor:() => editor, getElectron:readClipboardHost })
+              if (!result.ok) throw Error('COPY_FAILED')
+              return result.verified
+            },
+            preview: (items,change) => {
+              if (!current()) throw Error('STALE_OBJECT')
+              return planObjectChange(view,markdown,objectPersistence.getDiagnosticsFacts(),items,change)
+            },
+            locate: (item,index) => {
+              if (!current()) return false
+              const links = objectLinkLocations(item)
+              let target:HTMLElement | undefined = index == null ? links?.target : links?.refs[index]
+              if (!item.persistentId && index == null) {
+                const { kind,ordinal } = item.numbering
+                const roots = kind === 'formula' ? Array.from(document.querySelectorAll<HTMLElement>('#write > .md-math-block'))
+                  : this.captionService?.captionFrame(markdown)?.adapter.collectTargets().filter(o => o.type === kind).map(o => o.root)
+                if (roots?.length === view.objects.filter(o => o.numbering.kind === kind).length) target = roots[ordinal]
+              }
+              if (!target?.getClientRects().length) return false
+              target.scrollIntoView({ block:'center', inline:'nearest' })
+              return true
+            },
+          }))
+        } catch { this.tasks.warning('无法读取当前文档，请检查编辑状态。') }
+      }
+      this.openDocumentObjects = () => open(true)
+      this.registerCommand({ id:'inkchapter.object.manage', title:'墨章：文档对象', scope:'editor', callback:this.openDocumentObjects })
+      this.registerCommand({ id:'inkchapter.object.insert-reference', title:'墨章：插入交叉引用', scope:'editor', callback:() => open(false) })
     } catch (e) {
       console.error('[InkChapter] 对象编号持久化服务初始化失败，图表与代码编号不可用', e)
     }
@@ -2496,10 +2566,12 @@ export default class extends Plugin<InkChapterSettings> {
             if (this.sourceCaptionNameCache?.markdown === markdown) {
               return this.sourceCaptionNameCache.rows
             }
-            const plan = this.objectNumberingPersistence?.planCurrent(markdown)
-            const rows = (plan?.objects ?? [])
-              .filter(o => o.kind !== 'formula' && o.captionLine != null)
-              .map(o => ({
+            const view = this.objectNumberingPersistence?.getObjectRegistry()
+            const rows = (view?.objects ?? [])
+              .filter(({ numbering:o }) => o.kind !== 'formula' && o.captionLine != null)
+              .map(({ numbering:o, mode, metadataRange }) => ({
+                fixedNumber: mode === 'auto' ? undefined : o.detectedNumber,
+                explicit: !!metadataRange,
                 type: o.kind as 'figure' | 'table' | 'code',
                 ordinal: o.ordinal,
                 title: o.detectedTitle.trim(),
@@ -2684,6 +2756,7 @@ export default class extends Plugin<InkChapterSettings> {
           checkDualLink: () => { void this.getDocumentImageBatchService().run('dual-link') },
           openImageSettings: () => this.openImageSettingsEntry(),
           getHint: () => this.documentHubHint(),
+          openObjects: this.openDocumentObjects,
           recovery: () => this.source.recoveryView!.hub(),
         },
         // F0 — the ONLY production diagnostic-fix write bridge.

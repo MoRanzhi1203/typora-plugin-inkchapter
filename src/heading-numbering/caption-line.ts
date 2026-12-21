@@ -19,6 +19,7 @@ export function parseCaptionLine(
   kind: NumberedObjectKind,
   raw: string,
   configuredPrefix?: string,
+  explicit = false,
 ): { prefix: string; numberText: string; title: string } | null {
   if (/^(?: {4}| {0,3}\t)/.test(raw)) return null
   const text = raw.trim()
@@ -36,7 +37,7 @@ export function parseCaptionLine(
     const title = (match[2] ?? '').trim()
     // A reference predicates something of the object. Sentence punctuation
     // alone is not evidence: scientific legends routinely span several sentences.
-    if (/^(?:(?:中|里|上|下)?(?:展示了|显示了|说明了|列出了|给出了|描绘了|表明了|所示|可见|可以看出|可以发现|为我们)|(?:shows?|illustrates?|presents?|demonstrates?|depicts?|lists?|summari[sz]es?)\b)/i.test(title)) return null
+    if (!explicit && /^(?:(?:中|里|上|下)?(?:展示了|显示了|说明了|列出了|给出了|描绘了|表明了|所示|可见|可以看出|可以发现|为我们)|(?:shows?|illustrates?|presents?|demonstrates?|depicts?|lists?|summari[sz]es?)\b)/i.test(title)) return null
     return { prefix, numberText: match[1], title }
   }
   return null

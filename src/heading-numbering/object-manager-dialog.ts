@@ -1,0 +1,155 @@
+import { canOpenDialog } from '../utils/ui-interaction'
+import type { DocumentObject, DocumentObjectRegistry } from './document-object-registry'
+import type { ObjectChange, ObjectCopy } from './object-management'
+import type { ObjectMode } from './object-links'
+import { objectKinds } from './object-reference-dialog'
+import type { SourcePatch } from '../infrastructure/source-patches'
+
+interface ManagerActions {
+  copy(item:DocumentObject, scope:ObjectCopy):Promise<boolean>
+  locate(item:DocumentObject, reference?:number):boolean
+  insert?(item:DocumentObject):void
+  preview(items:DocumentObject[], change:ObjectChange):{ next:string; patches:SourcePatch[] }
+  apply(next:string):void
+}
+const status = { explicit:'已绑定', candidate:'历史题名', unbound:'未绑定', managed:'已接管', ambiguous:'绑定冲突', 'author-tag':'作者编号' }
+const errors: Record<string,string> = {
+  REFERENCED:'该操作会使现有引用失效，请先处理引用。', RICH_CAPTION:'题名含其他格式，请先核对原文。',
+  UNSAFE_CAPTION:'仅能接管相邻的纯文本题名，请检查所选对象。', NUMBER_REQUIRED:'请输入有效编号，如 2-1。',
+  FORMULA_NAME_REQUIRED:'公式需使用非空可见名称，原有作者编号受保护。', NAME_REQUIRED:'无编号时需要填写名称。',
+  IMAGE_ALT:'图片原有替代文字保持不变，请为可见题名填写独立名称。',
+}
+
+export function openObjectManager(view:DocumentObjectRegistry, actions:ManagerActions) {
+  if (!canOpenDialog()) return
+  const dialog = document.createElement('dialog')
+  dialog.className = 'inkchapter-layout-dialog inkchapter-reference-dialog inkchapter-object-manager'
+  dialog.dataset.inkchapterUiRoot = 'true'
+  dialog.setAttribute('aria-label','文档对象')
+  dialog.innerHTML = '<form><h3>文档对象</h3><div class="ic-obj-filter">' +
+    '<input type="search" aria-label="搜索对象" placeholder="搜索名称或编号" autofocus>' +
+    '<select name="kind" aria-label="类型"><option value="">全部类型</option></select>' +
+    '<select name="heading" aria-label="章节"><option value="">全部章节</option></select></div>' +
+    '<select name="items" multiple size="7" aria-label="对象列表，可按 Ctrl 或 Shift 多选"></select>' +
+    '<div class="ic-obj-links"><button type="button" name="locate">定位</button>' +
+    '<button type="button" name="insert">插入引用</button><select name="refs" aria-label="引用位置"></select>' +
+    '<select name="copy" aria-label="复制 Markdown"><option value="">复制…</option><option value="reference">复制引用</option>' +
+    '<option value="object">复制对象</option><option value="section">复制所在章节</option></select></div>' +
+    '<fieldset><label>可见题名<input name="title" maxlength="256"></label>' +
+    '<label>编号模式<select name="mode"><option value="auto">自动编号</option><option value="manual">固定编号</option>' +
+    '<option value="none">无编号</option></select></label><label>固定编号<input name="number" maxlength="40"></label></fieldset>' +
+    '<div class="ic-obj-tools"><button type="button" name="edit">修改题名和编号</button><button type="button" name="repair">修复编号与引用</button>' +
+    '<button type="button" name="adopt">接管历史题名</button><button type="button" name="release">解除绑定</button></div>' +
+    '<pre hidden></pre><output role="status"></output><footer><button type="button" name="cancel">关闭</button>' +
+    '<button type="submit" disabled>应用预览</button></footer></form>'
+  const form = dialog.querySelector('form')!
+  const select = (key:string) => form.elements.namedItem(key) as HTMLSelectElement
+  const button = (key:string) => form.elements.namedItem(key) as HTMLButtonElement
+  const input = (key:string) => form.elements.namedItem(key) as HTMLInputElement
+  const list = select('items'), kind = select('kind'), heading = select('heading'), refs = select('refs'), mode = select('mode')
+  const search = form.querySelector('input')!, name = input('title'), number = input('number')
+  const preview = form.querySelector('pre')!, output = form.querySelector('output')!
+  const apply = form.querySelector<HTMLButtonElement>('[type=submit]')!
+  const selected = () => Array.from(list.selectedOptions, o => view.objects[Number(o.value)])
+  let draft:ReturnType<ManagerActions['preview']> | undefined
+  let composing = false
+  const reset = () => {
+    draft = undefined; apply.disabled = true; apply.textContent = '应用预览'; output.textContent = ''; preview.hidden = true; preview.textContent = ''
+    number.parentElement!.hidden = mode.value !== 'manual'
+  }
+  const update = () => {
+    const items = selected(), one = items.length === 1 ? items[0] : undefined
+    const protectedItem = items.some(item => item.binding === 'ambiguous' || item.binding === 'author-tag')
+    form.querySelector('fieldset')!.hidden = !one || protectedItem
+    name.value = one?.kind === 'figure' && !one.captionRange ? '' : one?.name ?? ''
+    mode.value = one?.mode ?? 'auto'; mode.parentElement!.hidden = one?.kind === 'formula'
+    number.value = one?.effectiveNumber ?? ''
+    refs.replaceChildren(new Option('引用位置（' + (one?.references.length ?? 0) + '）',''))
+    one?.references.forEach((ref,i) => refs.add(new Option('第 ' + (ref.range.startLine + 1) + ' 行 · ' + ref.text,String(i))))
+    refs.disabled = !one?.references.length
+    const copy = select('copy')
+    copy.disabled = !one || one.binding === 'ambiguous'
+    copy.options[1].disabled = !one?.persistentId
+    copy.options[3].disabled = !one?.headingLine
+    button('locate').disabled = !one
+    button('insert').disabled = !one || !actions.insert || protectedItem
+    button('insert').title = actions.insert ? '' : '先将光标放在可唯一定位的普通正文段落中'
+    button('edit').disabled = !one || protectedItem
+    button('repair').disabled = protectedItem || !items.some(i => i.proposedCaption || i.references.some(ref => ref.state === 'stale'))
+    button('adopt').disabled = !items.length || protectedItem || !items.every(i => i.captionRange && !i.metadataRange && i.kind !== 'formula')
+    button('release').disabled = !items.length || protectedItem || !items.every(i => i.metadataRange)
+    reset()
+  }
+  for (const [id,label] of Object.entries(objectKinds)) kind.add(new Option(label,id))
+  const chapters = new Map(view.objects.map(o => [String(o.headingLine ?? 0),o.headingTitle || '无标题']))
+  for (const [line,label] of chapters) heading.add(new Option(label,line))
+  const filter = () => {
+    const query = search.value.trim().toLowerCase()
+    const choices = document.createDocumentFragment()
+    view.objects.forEach((o,i) => {
+      if (kind.value && kind.value !== o.kind || heading.value && heading.value !== String(o.headingLine ?? 0)) return
+      const label = [objectKinds[o.kind],o.effectiveNumber,o.name,o.headingTitle,status[o.binding],
+        o.proposedCaption ? '编号待修复' : '',o.references.length + ' 处引用','第 ' + o.numbering.startLine + ' 行'].filter(Boolean).join(' · ')
+      if (!query || label.toLowerCase().includes(query)) choices.append(new Option(label,String(i)))
+    })
+    list.replaceChildren(choices)
+    list.selectedIndex = list.options.length ? 0 : -1
+    update()
+    if (!list.options.length) output.textContent = '没有匹配的对象。'
+  }
+  function locate(index?:number) {
+    const [item] = selected()
+    if (item && actions.locate(item,index)) dialog.close()
+    else output.textContent = '目标已变化、未展开或无法唯一定位。'
+    refs.value = ''
+  }
+  search.oninput = kind.onchange = heading.onchange = filter
+  list.onchange = update
+  name.oninput = number.oninput = mode.onchange = reset
+  button('locate').onclick = () => locate()
+  refs.onchange = () => { if (refs.value) locate(Number(refs.value)) }
+  select('copy').onchange = async () => {
+    const menu = select('copy'), scope = menu.value as ObjectCopy, [item] = selected()
+    menu.value = ''
+    if (!item || !scope || composing) return
+    try {
+      const verified = await actions.copy(item,scope)
+      output.textContent = verified ? '已复制并核对 Markdown。' : '已写入剪贴板，当前环境不支持回读。'
+    } catch { output.textContent = '无法核实复制范围、对象归属或剪贴板内容。' }
+  }
+  button('insert').onclick = () => {
+    const [item] = selected()
+    if (item && actions.insert) { dialog.close(); actions.insert(item) }
+  }
+  for (const action of ['edit','repair','adopt','release'] as const) {
+    button(action).onclick = () => {
+      reset()
+      if (composing) return
+      try {
+        const change:ObjectChange = action === 'edit' ? {action,name:name.value,mode:mode.value as ObjectMode,number:number.value} : {action}
+        const result = actions.preview(selected(),change)
+        if (!result.patches.length) { output.textContent = '无需修改。'; return }
+        draft = result
+        preview.textContent = result.patches.map(p => (p.before || '新增') + ' → ' + p.after).join('\n')
+        preview.hidden = false; apply.disabled = false
+        apply.textContent = '应用 ' + result.patches.length + ' 处修改'
+        preview.scrollIntoView({ block:'nearest' })
+      } catch (error) { output.textContent = errors[(error as Error).message] ?? '无法验证题名或位置，请核对原文。' }
+    }
+  }
+  form.oninput = () => { if (draft) reset() }
+  form.addEventListener('compositionstart', () => { composing = true; reset() })
+  form.addEventListener('compositionend', () => { composing = false })
+  form.onsubmit = event => {
+    event.preventDefault()
+    if (!draft || composing || apply.disabled) return
+    try { actions.apply(draft.next); dialog.close() }
+    catch { reset(); output.textContent = '文档、设置或编辑权已变，请重新打开。' }
+  }
+  button('cancel').onclick = () => dialog.close()
+  dialog.onclose = () => dialog.remove()
+  filter()
+  document.body.append(dialog)
+  dialog.showModal()
+  return dialog
+}

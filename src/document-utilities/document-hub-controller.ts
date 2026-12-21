@@ -39,6 +39,7 @@ export interface DocumentHubActions {
   downloadAll(): void
   dualLink(): void
   openImageSettings(): void
+  openObjects?(): void
   locateDiagnostic?(diagnosticId: string, targetIndex?: number): void
   /** 行内「修复/处理」：打开真实修复预览（同类修复在预览内切换）。 */
   fixDiagnostic?(diagnosticId: string): void
@@ -640,6 +641,12 @@ export class DocumentHubController {
 
     const actions = document.createElement('div')
     actions.className = 'inkchapter-doc-expand__overview-actions'
+    if (this.options.actions.openObjects) {
+      const objects = this.buildButton('对象', !model.fixBusy, this.options.actions.openObjects, '正在修复', false, 'link')
+      objects.title = '管理文档对象与交叉引用'
+      objects.addEventListener('mousedown', event => event.preventDefault())
+      actions.append(objects)
+    }
     if (!this.options.diagnosticList) actions.append(this.buildSortButton(), this.buildFilterButton())
     actions.appendChild(this.buildIconButton(
       '重新检测',

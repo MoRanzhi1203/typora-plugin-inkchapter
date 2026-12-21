@@ -17,3 +17,24 @@
   footer { justify-content: flex-end; margin-top: 16px; }
   output { color: #c95038; }
 }
+
+.inkchapter-reference-dialog {
+  form > select, input, label select { min-width: 0; width: 72%; }
+  form > select { width: 100%; padding: 4px; }
+  option { padding: 4px; color: inherit; background: var(--bg-color, Canvas); }
+  label[hidden] { display: none; }
+  p { overflow-wrap: anywhere; margin-block: 10px 0; }
+  button:disabled { opacity: .5; }
+}
+
+.inkchapter-object-manager {
+  width: min(660px, 92vw);
+  .ic-obj-filter, .ic-obj-links, .ic-obj-tools { display: flex; align-items: center; gap: 8px; margin-block: 10px; }
+  .ic-obj-filter > *, .ic-obj-links select { min-width: 0; flex: 1; }
+  .ic-obj-tools, .ic-obj-links { flex-wrap: wrap; }
+  .ic-obj-links select { flex-basis: 115px; }
+  select[multiple] option:checked { background: Highlight; color: HighlightText; }
+  select[multiple]:not(:focus) option:checked { background: #8883; color: inherit; }
+  fieldset[hidden], pre[hidden] { display: none; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 18vh; overflow: auto; padding: 8px; background: #8881; }
+}

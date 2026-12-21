@@ -159,15 +159,7 @@ export interface DocumentUtilitiesSources {
    * V5.1 — 文档管理中心图片区（状态方块点击后的面板）。
    * 缺省时面板只显示检测/锁定，不出现图片操作。
    */
-  documentHub?: {
-    getImageSummary: () => import('./document-hub-model').DocumentHubImageSummary | null
-    uploadAll: () => void
-    downloadAll: () => void
-    checkDualLink: () => void
-    openImageSettings: () => void
-    getHint?: () => string | null
-    recovery?: () => HTMLElement
-  }
+  documentHub?: import('./document-utility-overlay-host').DocumentUtilitiesOverlayOptions['documentHub']
   /**
    * F0 — the REAL editor write bridge (verified Typora transaction + existing
    * caption/numbering service). Absent ⇒ the fix panel never offers a write.

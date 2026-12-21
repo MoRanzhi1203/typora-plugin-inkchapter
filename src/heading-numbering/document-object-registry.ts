@@ -1,0 +1,181 @@
+import { canonicalNumberLabel } from './heading-number-source-scanner'
+import { objectLinkText, referenceLabel, type ObjectLinkIssue, type ObjectMode, type ResolvedReference } from './object-links'
+import type { SourcePatch } from '../infrastructure/source-patches'
+import { parseLineSpans, type SourceRange } from '../infrastructure/markdown-source-lines'
+import type { SourceHeadingLine } from '../infrastructure/markdown-headings'
+import {
+  analyzeObjectNumbers, renumberCaption,
+  type NumberedObjectKind, type ObjectNumberPersistenceFacts, type PlannedObjectNumber,
+} from './object-number-persistence'
+
+export interface ObjectSourceVersion {
+  documentKey: string | null
+  sourceRevision?: number | null
+  markdown: string
+}
+
+/** A symbol is local to one snapshot. It cannot be serialized into the ownership ledger. */
+export interface DocumentObject {
+  readonly runtimeKey: symbol
+  readonly kind: NumberedObjectKind | 'diagram'
+  readonly persistentId?: string
+  readonly mode: ObjectMode
+  readonly references: readonly ResolvedReference[]
+  readonly metadataRange?: Readonly<SourceRange>
+  readonly definitionText?: string
+  readonly numberRange?: Readonly<SourceRange>
+  readonly name: string
+  readonly sourceRange: Readonly<SourceRange>
+  readonly captionRange?: Readonly<SourceRange>
+  readonly headingLine: number | null
+  readonly headingTitle: string
+  readonly prefix: string
+  readonly binding: 'unbound' | 'explicit' | 'candidate' | 'managed' | 'ambiguous' | 'author-tag'
+  readonly numbering: Readonly<PlannedObjectNumber>
+  readonly effectiveNumber: string
+  readonly proposedCaption?: string
+}
+
+/** Read-only source view. Neither stale numbers nor repeated content identify a persistent object. */
+export class DocumentObjectRegistry {
+  readonly objects: readonly DocumentObject[]
+  readonly references: readonly ResolvedReference[]
+  readonly issues: readonly ObjectLinkIssue[]
+  private readonly byId = new Map<string, DocumentObject>()
+  private readonly byKey = new Map<symbol, DocumentObject>()
+  private readonly locations: { range: Readonly<SourceRange>; object: DocumentObject }[] = []
+  private readonly version: ObjectSourceVersion
+  private readonly headings: readonly SourceHeadingLine[]
+
+  constructor(source: ObjectSourceVersion, facts: ObjectNumberPersistenceFacts) {
+    const { markdown, documentKey, sourceRevision } = source
+    this.version = { markdown, documentKey, sourceRevision }
+    const { scan, plan, references } = analyzeObjectNumbers(markdown, { ...facts, mode: 'render', policy: 'detect-only' })
+    this.headings = scan.headings
+    const headingNames = new Map(scan.headings.map(h => [h.line, h.text]))
+    const inbound = new Map<number, ResolvedReference[]>()
+    for (const ref of references) {
+      Object.freeze(ref.label); Object.freeze(ref.range); Object.freeze(ref)
+      if (ref.targetIndex == null) continue
+      const group = inbound.get(ref.targetIndex) ?? []
+      group.push(ref)
+      inbound.set(ref.targetIndex, group)
+    }
+    this.references = Object.freeze(references)
+
+    this.objects = Object.freeze(scan.objects.map((item, index) => {
+      const numbering = plan.objects[index]
+      const { caption, sourceRange, captionRange } = item
+      const enabled = facts.configs[item.kind].enabled === true
+      const expected = enabled ? numbering.expected?.numberText ?? '' : ''
+      const managed = numbering.ownership === 'inkchapter' || numbering.ownership === 'adopted'
+      const { definition } = item
+      const mode = definition?.mode ?? 'auto'
+      const binding = item.blocked || item.duplicateCaptions.length ? 'ambiguous' : definition ? 'explicit' : !caption ? 'unbound'
+        : caption.placement === 'tag' ? 'author-tag' : managed ? 'managed' : 'candidate'
+      const proposed = mode === 'auto' && caption && expected && item.kind !== 'formula' && binding !== 'ambiguous'
+        ? renumberCaption(caption, expected) : undefined
+      // Diagrams retain the code counter and ordinal, never an extra figure counter.
+      const kind = item.kind === 'code' && /^mermaid(?:\s|$)/i.test(item.fenceInfo ?? '') ? 'diagram' : item.kind
+      if (numbering.expected) Object.freeze(numbering.expected)
+      Object.freeze(numbering.duplicateCaptionLines)
+      const object: DocumentObject = Object.freeze({
+        runtimeKey: Symbol(kind), kind, mode, persistentId: definition?.id || undefined, definitionText: definition?.text,
+        metadataRange: definition && Object.freeze(definition.range), references: Object.freeze(inbound.get(index) ?? []),
+        numberRange: captionRange && caption?.numberOffset != null && caption.numberText ? Object.freeze({ ...captionRange,
+          start: captionRange.start + caption.numberOffset, end: captionRange.start + caption.numberOffset + caption.numberText.length,
+        }) : undefined,
+        name: definition && kind === 'formula' ? definition.text : caption?.title || item.figureAlt?.trim() || '',
+        sourceRange: Object.freeze(sourceRange), captionRange: captionRange && Object.freeze(captionRange),
+        headingLine: item.headingLine, headingTitle: headingNames.get(item.headingLine ?? 0) ?? '',
+        prefix: caption?.prefix || facts.configs[item.kind].prefix.trim(), binding, numbering: Object.freeze(numbering),
+        effectiveNumber: numbering.detectedNumber || expected,
+        proposedCaption: proposed !== caption?.raw ? proposed : undefined,
+      })
+      if (object.persistentId && binding === 'explicit') this.byId.set(object.persistentId, object)
+      this.byKey.set(object.runtimeKey, object)
+      this.locations.push({ range: sourceRange, object })
+      const title = captionRange ?? definition?.range
+      if (title) this.locations.push({ range: title, object })
+      return object
+    }))
+    if (this.objects.some(o => o.mode === 'manual')) {
+      const used = new Map<string, number>()
+      const key = (o: DocumentObject) => o.numbering.kind + ':' + o.numbering.expected?.scopeKey + ':' + canonicalNumberLabel(o.effectiveNumber)
+      for (const o of this.objects) {
+        if (!o.effectiveNumber || o.binding === 'ambiguous') continue
+        const id = key(o)
+        used.set(id, (used.get(id) ?? 0) + 1)
+      }
+      for (const o of this.objects) {
+        if (o.mode === 'manual' && o.metadataRange && (used.get(key(o)) ?? 0) > 1) {
+          scan.links.issues.push({ code:'number-conflict', range:o.metadataRange })
+        }
+      }
+    }
+    this.issues = Object.freeze(scan.links.issues.map(issue => Object.freeze({ ...issue, range:Object.freeze(issue.range) })))
+    this.locations.sort((a, b) => a.range.start - b.range.start)
+  }
+
+  /** Repair a typed number together with just its dependent labels, in original coordinates. */
+  numberRepair(item: DocumentObject) {
+    const expected = item.numbering.expected?.numberText
+    if (!expected || !item.numberRange || !item.proposedCaption || this.byKey.get(item.runtimeKey) !== item) return []
+    const result = [this.replacement(item.numberRange, expected)]
+    for (const ref of item.references) {
+      if (ref.display === 'name' || ref.state === 'unavailable') continue
+      const label = referenceLabel({ kind:item.numbering.kind, number:expected, prefix:item.prefix,
+        name:item.name, index:item.numbering.ordinal }, ref.display)
+      if (label && label !== ref.text) result.push(this.replacement(ref.label, objectLinkText(label)))
+    }
+    return result
+  }
+
+  referenceRepair(ref: ResolvedReference) {
+    if (ref.state !== 'stale' || !ref.expectedText || ref.targetIndex == null) return
+    const target = this.objects[ref.targetIndex]
+    if (!target?.references.includes(ref) || (target.proposedCaption && ref.display !== 'name')) return
+    return this.replacement(ref.label, objectLinkText(ref.expectedText))
+  }
+
+  private replacement(range: SourceRange, after: string): SourcePatch & { line: number } {
+    return { start:range.start, before:this.version.markdown.slice(range.start, range.end), after, line:range.startLine }
+  }
+
+  /** Bound a section by its ATX heading and the next peer or ancestor, never a text search. */
+  sectionOf(item: DocumentObject) {
+    if (item.headingLine == null || this.byKey.get(item.runtimeKey) !== item) return
+    const heading = this.headings.find(h => h.line === item.headingLine)
+    if (!heading) return
+    const next = this.headings.find(h => h.line > heading.line && h.level <= heading.level)
+    const lines = parseLineSpans(this.version.markdown)
+    return { start:lines[heading.line - 1].start, end:next ? lines[next.line - 1].start : this.version.markdown.length }
+  }
+
+  getById(id: string): DocumentObject | undefined { return this.byId.get(id) }
+
+  owns(item: DocumentObject, markdown: string): boolean {
+    return this.version.markdown === markdown && this.byKey.get(item.runtimeKey) === item
+  }
+
+  matches(source: ObjectSourceVersion): boolean {
+    return this.version.documentKey === source.documentKey && this.version.sourceRevision === source.sourceRevision
+      && this.version.markdown === source.markdown
+  }
+
+  resolve(key: symbol, current: ObjectSourceVersion): DocumentObject | undefined {
+    return this.matches(current) ? this.byKey.get(key) : undefined
+  }
+
+  at(offset: number): DocumentObject | undefined {
+    if (!Number.isSafeInteger(offset) || offset < 0) return undefined
+    let lo = 0, hi = this.locations.length
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1
+      const { range, object } = this.locations[mid]
+      if (offset < range.start) hi = mid
+      else if (offset >= range.end) lo = mid + 1
+      else return object
+    }
+  }
+}

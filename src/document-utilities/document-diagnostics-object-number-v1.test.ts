@@ -10,6 +10,7 @@ import {
   OBJECT_SOURCE_RENDER_CONFLICT_CODE,
 } from './document-diagnostics-object-number-v1'
 import { OBJECT_NUMBER_FIXERS } from './document-diagnostic-object-number-fix-v2'
+import { applySourcePatches } from '../infrastructure/source-patches'
 import type { FixContext } from './document-diagnostic-fix-v1'
 
 function headingSettings(): HeadingNumberingSettings {
@@ -74,6 +75,54 @@ describe('R10 object number diagnostics', () => {
     const md = ['# 文档', '## 第一章', '', '![图片](a.png)', '', '图 1-1 用户题注'].join('\n')
     const out = computeObjectNumberDiagnosticFacts({ markdown: md, documentKey: 'doc.md', facts: facts('source') })
     expect(out.filter(d => d.category === 'figure')).toHaveLength(0)
+  })
+
+  it('locates stale and missing references individually and never flags fixed numbers as stale captions', () => {
+    const md = ['[表 17 名称](#tab-fixed "ic:table:manual")', '| A |\n|---|\n| B |',
+      '参见 [表 3](#tab-fixed "ic:ref")、[说明](#tab-x "ic:name") 和 [手写](#tab-fixed)'].join('\r\n\r\n')
+    const issues = computeObjectNumberDiagnosticFacts({ markdown:md, documentKey:'a', facts:facts() })
+    expect(issues.map(i => i.code)).toEqual(['OBJECT_REFERENCE_STALE','OBJECT_REFERENCE_MISSING'])
+    expect(issues[0].location).toMatchObject({ startLine:6, startColumn:3, rawText:'[表 3](#tab-fixed "ic:ref")' })
+    expect(issues[1].location).toMatchObject({ startLine:6, startColumn:md.split('\n').at(-1)!.indexOf('[说明]') })
+  })
+
+  it('repairs only the typed number and its dependent references, even before the object on the same line', () => {
+    const md = ['# 文档','## 第一章','见 [表 9-1](#tab-one "ic:ref")、[4](#tab-one "ic:number") 和 [自写](#tab-one)。',
+      '[表 9-1  样本 &#91;甲&#93;](#tab-one "ic:table")','| A |\n|---|\n| B |'].join('\r\n\r\n')
+    const diagnose = (markdown: string) => computeObjectNumberDiagnosticFacts({ markdown, documentKey:'doc.md', facts:facts() })
+    const issues = diagnose(md)
+    expect(issues.map(x => x.code)).toEqual([OBJECT_NUMBER_CHAPTER_MISMATCH_CODE])
+    const plan = OBJECT_NUMBER_FIXERS[issues[0].code].build(issues[0], fixContext(md))
+    expect(plan.patches?.map(p => p.before)).toEqual(['表 9-1','4','9-1'])
+    const next = applySourcePatches(md, plan.patches!)
+    expect(next).toBe(md.replaceAll('9-1','1-1').replace('[4]', '[1-1]'))
+    expect(diagnose(next)).toEqual([])
+  })
+
+  it('repairs only stale managed name labels, rejecting a changed source', () => {
+    const md = ['[表 17 名称 &#91;新&#93;](#tab-fixed "ic:table:manual")','| A |\n|---|\n| B |',
+      '参见 [旧](#tab-fixed "ic:name") 和 [旧](#tab-fixed)'].join('\r\n\r\n')
+    const [d] = computeObjectNumberDiagnosticFacts({ markdown:md, documentKey:'doc.md', facts:facts() })
+    expect(d.code).toBe('OBJECT_REFERENCE_STALE')
+    const fixer = OBJECT_NUMBER_FIXERS[d.code]
+    expect(applySourcePatches(md, fixer.build(d, fixContext(md)).patches!)).toBe(md.replace('[旧]', '[名称 &#91;新&#93;]'))
+    expect(fixer.build(d, fixContext(md + ' ')).blockers?.[0].code).toBe('STALE_SOURCE')
+  })
+
+  it('reports a fixed number that collides with the next automatic object without proposing to overwrite it', () => {
+    const table = '| A |\n|---|\n| B |'
+    const md = ['[表 2 固定](#tab-fixed "ic:table:manual")',table,table].join('\n\n')
+    const issues = computeObjectNumberDiagnosticFacts({ markdown:md, documentKey:'a', facts:facts() })
+    expect(issues.map(i => i.code)).toEqual(['OBJECT_FIXED_NUMBER_CONFLICT'])
+    expect(issues[0].metadata?.objectNumberingAfter).toBeUndefined()
+  })
+
+  it('prioritizes competing titles over a stale chapter and offers no destructive correction', () => {
+    const md = ['# 书', '## 章', '![图](a.png)', '图 9-5 原名', '图 9-5 不同名称'].join('\r\n\r\n')
+    const issues = computeObjectNumberDiagnosticFacts({ markdown:md, documentKey:'doc.md', facts:facts() })
+    expect(issues.map(issue => issue.code)).toEqual([OBJECT_DUPLICATE_CAPTION_CODE])
+    expect(issues[0].metadata?.objectNumberingAfter).toBe('')
+    expect(OBJECT_NUMBER_FIXERS[OBJECT_DUPLICATE_CAPTION_CODE].build(issues[0], fixContext(md)).patches).toBeUndefined()
   })
 
   it('reports duplicate caption paragraphs', () => {

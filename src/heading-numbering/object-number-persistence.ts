@@ -83,6 +83,8 @@ export interface ObjectNumberPersistenceFacts {
 }
 
 export interface CaptionCandidate {
+  /** Relative to the original caption line; only this span may be renumbered. */
+  numberOffset?: number
   /** 1-based caption line. */
   line: number
   prefix: string
@@ -94,7 +96,14 @@ export interface CaptionCandidate {
 }
 
 export interface ScannedNumberedObject {
+  definition?: ObjectDefinition
+  blocked?: boolean
+  /** Legacy caption ownership key, never a persistent object ID. */
   identity: string
+  sourceRange: SourceRange
+  captionRange?: SourceRange
+  figureAlt?: string
+  fenceInfo?: string
   kind: NumberedObjectKind
   /** 0-based ordinal among same-kind objects in document order. */
   ordinal: number
@@ -110,6 +119,7 @@ export interface ScannedNumberedObject {
 }
 
 export interface ParsedNumberedObjects {
+  links: ObjectLinks
   objects: ScannedNumberedObject[]
   headings: SourceHeadingLine[]
   lineCount: number
@@ -118,6 +128,12 @@ export interface ParsedNumberedObjects {
 
 // ── Object scanning ──────────────────────────────────────
 
+import { parseHeadingLines, type ParsedMarkdownHeadings } from '../infrastructure/markdown-headings'
+import { parseLineSpans, type SourceRange } from '../infrastructure/markdown-source-lines'
+import {
+  objectLinkText, resolveObjectReferences, scanObjectLinks,
+  type ObjectDefinition, type ObjectLinks, type ReferenceTarget,
+} from './object-links'
 import { sourceBlocks } from '../infrastructure/markdown-source-blocks'
 import { applySourcePatches, planSourceLines, type SourcePatch } from '../infrastructure/source-patches'
 
@@ -127,6 +143,8 @@ const singleColumn = (header: string, delimiter: string) =>
   /^ {0,3}\|(?:\\.|[^|\\])+\|[ \t]*$/.test(header) && /^ {0,3}\|[ \t]*:?-+:?[ \t]*\|[ \t]*$/.test(delimiter)
 
 interface InternalObject {
+  sourceRange: SourceRange
+  fenceInfo?: string
   kind: NumberedObjectKind
   ordinal: number
   startLine: number
@@ -138,10 +156,14 @@ interface InternalObject {
   figureAlt?: string
 }
 
-function detectObjects(markdown: string): { objects: InternalObject[]; headings: SourceHeadingLine[]; lineCount: number; eol: string } {
-  const parsed = parseMarkdownHeadings(markdown)
-  const eol = parsed.eol
-  const lines = markdown.split(/\r\n?|\n/)
+function detectObjects(markdown: string) {
+  const rows = parseLineSpans(markdown)
+  const lines = rows.map(row => row.text)
+  const blocks = sourceBlocks(lines)
+  const parsed = parseHeadingLines(lines, blocks, markdown.slice(rows[0].contentEnd, rows[0].end) || '\n')
+  const range = (first: number, last: number): SourceRange => ({
+    start: rows[first - 1].start, end: rows[last - 1].contentEnd, startLine: first - 1, endLine: last - 1,
+  })
   const objects: InternalObject[] = []
   const ordinals: Record<NumberedObjectKind, number> = { figure: 0, table: 0, code: 0, formula: 0 }
 
@@ -152,8 +174,16 @@ function detectObjects(markdown: string): { objects: InternalObject[]; headings:
     contentSignature: string,
     tagLine: number | null = null,
     figureAlt?: string,
+    tokenRange?: SourceRange,
   ): void => {
-    objects.push({ kind, ordinal: ordinals[kind]++, startLine, endLine, contentSignature, tagLine, figureAlt })
+    const sourceRange = tokenRange ?? range(startLine, endLine)
+    if (kind === 'figure' && !tokenRange) {
+      const raw = lines[startLine - 1]
+      sourceRange.start += raw.length - raw.trimStart().length
+      sourceRange.end -= raw.length - raw.trimEnd().length
+    }
+    const fenceInfo = kind === 'code' ? blocks.get(startLine - 1)?.fence?.info : undefined
+    objects.push({ kind, ordinal: ordinals[kind]++, startLine, endLine, contentSignature, tagLine, figureAlt, sourceRange, fenceInfo })
   }
 
   const references = new Map<number, string>()
@@ -164,7 +194,6 @@ function detectObjects(markdown: string): { objects: InternalObject[]; headings:
       if (lines[line].trim() === markdown.slice(ref.tokenStart, ref.tokenEnd)) references.set(line, ref.altText)
     }
   }
-  const blocks = sourceBlocks(lines)
   let i = 0
   while (i < lines.length) {
     const raw = lines[i]
@@ -219,14 +248,20 @@ function detectObjects(markdown: string): { objects: InternalObject[]; headings:
     if (trimmed !== '') {
       let j = i
       while (j < lines.length && !blocks.has(j) && lines[j].trim() !== '') j++
-      const blockText = lines.slice(i, j).join('\n')
+      const base = rows[i].start
+      const blockText = markdown.slice(base, rows[j - 1].contentEnd)
       const tokens = parseMarkdownImageTokens(blockText)
       if (tokens.length > 0 && stripImageTokens(blockText, tokens).trim() === '') {
+        let row = i
         for (const token of tokens) {
-          const lineOffset = countNewlines(blockText, token.start)
+          const start = base + token.start, end = base + token.end
+          while (row < j - 1 && start >= rows[row].end) row++
+          const startLine = row
+          while (row < j - 1 && end > rows[row].end) row++
           const alt = token.altRaw.replace(/\\([[\]\\])/g, '$1')
           const destination = token.destinationRaw
-          push('figure', i + lineOffset + 1, i + lineOffset + 1, `figure:${hashString(`${alt}\u0000${destination}`)}`, null, alt)
+          push('figure', startLine + 1, row + 1, `figure:${hashString(`${alt}\u0000${destination}`)}`, null, alt,
+            { start, end, startLine, endLine: row })
         }
         i = j
         continue
@@ -238,7 +273,7 @@ function detectObjects(markdown: string): { objects: InternalObject[]; headings:
     i++
   }
 
-  return { objects, headings: parsed.headings, lineCount: lines.length, eol }
+  return { objects, lines, range, blocks, markdown, ...parsed }
 }
 
 function stripImageTokens(text: string, tokens: readonly MarkdownImageToken[]): string {
@@ -295,6 +330,8 @@ function parseTagLine(raw: string): string | null {
 }
 
 interface ObjectCaptionResolution {
+  definition?: ObjectDefinition
+  blocked?: boolean
   caption: CaptionCandidate | null
   duplicates: CaptionCandidate[]
 }
@@ -313,6 +350,7 @@ function resolveObjectCaptions(
   lines: readonly string[],
   objects: readonly InternalObject[],
   configs: ObjectNumberingConfigs,
+  links: ObjectLinks,
 ): ObjectCaptionResolution[] {
   const results: ObjectCaptionResolution[] = objects.map(() => ({ caption: null, duplicates: [] }))
   const claimed = new Set<number>()
@@ -328,8 +366,69 @@ function resolveObjectCaptions(
     claimed.add(object.tagLine)
   })
 
+  // A typed title has a single, fixed side. Do not jump to a later matching object
+  // or borrow the opposite neighbour when a block is moved or deleted.
+  const invalid = new Set(links.issues.map(issue => issue.range.startLine + 1))
+  const single = new Set<number>()
+  const repeated = new Set<number>()
+  for (const object of objects) {
+    if (single.has(object.endLine)) repeated.add(object.endLine)
+    single.add(object.endLine)
+  }
+  objects.forEach((object, index) => {
+    const above = object.kind === 'table' || object.kind === 'code'
+    const line = above ? adjacentLineAbove(lines, object.startLine) : adjacentLineBelow(lines, object.endLine)
+    if (line == null) return
+    const definition = links.definitions.get(line)
+    const result = results[index]
+    if (!definition) {
+      if (invalid.has(line) && lines[line - 1].includes('"ic:')) result.blocked = true
+      return
+    }
+    if (definition.kind !== object.kind) {
+      // A figure's valid lower title may sit above the next table (and vice versa).
+      const sameSide = above === (definition.kind === 'table' || definition.kind === 'code')
+      if (sameSide) {
+        result.blocked = true
+        links.issues.push({ code:'type', range:definition.range })
+        claimed.add(line)
+      }
+      return
+    }
+    const raw = lines[line - 1]
+    if (!isStandaloneParagraph(lines, line - 1) || repeated.has(object.endLine) || claimed.has(line)) {
+      result.blocked = true
+      return
+    }
+    claimed.add(line)
+    result.definition = definition
+    if (links.duplicates.has(definition.id)) result.blocked = true
+    const outside = above ? adjacentLineAbove(lines,line) : adjacentLineBelow(lines,line)
+    const other = outside == null ? undefined : links.definitions.get(outside)
+    if (other?.kind === object.kind) {
+      result.blocked = true
+      links.issues.push({ code:'competing', range:definition.range })
+    }
+    if (object.kind === 'formula') return // name outside the equation, never a source number
+    const parsed = definition.mode === 'none' ? { prefix: '', numberText: '', title: definition.text }
+      : parseCaptionLine(object.kind, definition.text, configs[object.kind].prefix, true)
+    const offset = raw.indexOf('[') + 1
+    const head = parsed && raw.slice(offset).match(/^\s*/)?.[0].length || 0
+    const afterPrefix = offset + head + (parsed?.prefix.length ?? 0)
+    const numberOffset = afterPrefix + (raw.slice(afterPrefix).match(/^\s*/)?.[0].length ?? 0)
+    if (!parsed || raw.slice(offset + head, afterPrefix) !== parsed.prefix || !raw.startsWith(parsed.numberText, numberOffset)) {
+      result.blocked = true
+      links.issues.push({ code: 'invalid', range: definition.range })
+      return
+    }
+    result.caption = { ...parsed, line, raw, placement: above ? 'above' : 'below', numberOffset }
+  })
+  for (const [line, definition] of links.definitions) {
+    if (!claimed.has(line)) links.issues.push({ code: 'orphan', range: definition.range })
+  }
+
   const tryAssign = (index: number, placement: 'above' | 'below'): boolean => {
-    if (results[index].caption) return false
+    if (results[index].caption || results[index].blocked) return false
     const object = objects[index]
     const line = placement === 'below'
       ? adjacentLineBelow(lines, object.endLine)
@@ -362,8 +461,9 @@ function resolveObjectCaptions(
     let cursor = first.line // 0-based index of the line after the caption
     for (;;) {
       if (cursor >= lines.length || lines[cursor].trim() !== '') break
-      const next = cursor + 1
-      if (next >= lines.length) break
+      const line = adjacentLineBelow(lines, cursor)
+      if (line == null) break
+      const next = line - 1
       if (claimed.has(next + 1)) break
       if (!isStandaloneParagraph(lines, next)) break
       const parsed = parseCaptionLine(object.kind, lines[next], configs[object.kind].prefix)
@@ -379,16 +479,14 @@ function resolveObjectCaptions(
 
 function adjacentLineBelow(lines: readonly string[], endLine: number): number | null {
   let index = endLine // 0-based line after the object
-  if (index >= lines.length) return null
-  if (lines[index].trim() === '') index++
+  while (index < lines.length && lines[index].trim() === '') index++
   if (index >= lines.length) return null
   return index + 1
 }
 
 function adjacentLineAbove(lines: readonly string[], startLine: number): number | null {
   let index = startLine - 2 // 0-based line before the object
-  if (index < 0) return null
-  if (lines[index].trim() === '') index--
+  while (index >= 0 && lines[index].trim() === '') index--
   if (index < 0) return null
   return index + 1
 }
@@ -412,7 +510,13 @@ export function buildObjectHeadingContext(
   overrideEntries: readonly SourceOverrideEntry[] = [],
   counterPolicy: UnnumberedCounterPolicy = 'skip',
 ): ObjectHeadingContext {
-  const parsed = parseMarkdownHeadings(markdown)
+  return headingContext(parseMarkdownHeadings(markdown), settings, overrideEntries, counterPolicy)
+}
+
+function headingContext(
+  parsed: ParsedMarkdownHeadings, settings: HeadingNumberingSettings,
+  overrideEntries: readonly SourceOverrideEntry[], counterPolicy: UnnumberedCounterPolicy,
+): ObjectHeadingContext {
   const prepared = prepareHeadingKeys(parsed.headings)
   const structure = resolveHeadingStructure(settings)
   const mode: NumberingStart = structure.numberingStart
@@ -537,13 +641,17 @@ function resetGroupKey(config: ObjectNumberingConfig, chapter: number | null, se
  * the same scanner with the user's real config.
  */
 export function scanMarkdownNumberedObjects(markdown: string, configs = DEFAULT_OBJECT_CONFIG): ParsedNumberedObjects {
-  const detected = detectObjects(markdown)
-  const lines = markdown.split(/\r\n?|\n/)
+  return scanObjects(detectObjects(markdown), configs)
+}
+
+function scanObjects(detected: ReturnType<typeof detectObjects>, configs: ObjectNumberingConfigs): ParsedNumberedObjects {
   const identityOccurrences = new Map<string, number>()
-  const defaults = configs
-  const resolutions = resolveObjectCaptions(lines, detected.objects, defaults)
+  const links = scanObjectLinks(detected.markdown, detected.blocks)
+  const resolutions = resolveObjectCaptions(detected.lines, detected.objects, configs, links)
+  let headingIndex = 0
   const objects: ScannedNumberedObject[] = detected.objects.map((object, index) => {
-    const captionScan = resolutions[index] ?? { caption: null, duplicates: [] }
+    while (headingIndex < detected.headings.length && detected.headings[headingIndex].line < object.startLine) headingIndex++
+    const captionScan = resolutions[index]
     const title = captionScan.caption?.title ?? insertionName(object)
     const base = buildObjectSourceIdentity(object.kind, object.contentSignature, title, 0)
     const occurrence = identityOccurrences.get(base) ?? 0
@@ -555,13 +663,20 @@ export function scanMarkdownNumberedObjects(markdown: string, configs = DEFAULT_
       startLine: object.startLine,
       endLine: object.endLine,
       contentSignature: object.contentSignature,
-      headingLine: precedingHeadingLine(detected.headings, object.startLine),
+      definition: captionScan.definition,
+      blocked: captionScan.blocked,
+      sourceRange: object.sourceRange,
+      figureAlt: object.figureAlt,
+      fenceInfo: object.fenceInfo,
+      captionRange: captionScan.caption && captionScan.caption.placement !== 'tag'
+        ? detected.range(captionScan.caption.line, captionScan.caption.line) : undefined,
+      headingLine: detected.headings[headingIndex - 1]?.line ?? null,
       caption: captionScan.caption,
       duplicateCaptions: captionScan.duplicates,
     }
   })
   return {
-    objects,
+    objects, links,
     headings: detected.headings,
     lineCount: detected.lineCount,
     eol: detected.eol,
@@ -587,15 +702,6 @@ const DEFAULT_OBJECT_CONFIG: ObjectNumberingConfigs = {
   },
 }
 
-function precedingHeadingLine(headings: readonly SourceHeadingLine[], objectStartLine: number): number | null {
-  let result: number | null = null
-  for (const heading of headings) {
-    if (heading.line >= objectStartLine) break
-    result = heading.line
-  }
-  return result
-}
-
 // ── Plan model ───────────────────────────────────────────
 
 export type ObjectNumberAction = 'write' | 'update' | 'remove' | 'preserve' | 'skip'
@@ -612,6 +718,8 @@ export interface PlannedObjectNumber {
   detectedNumber: string
   detectedTitle: string
   expected: ExpectedObjectNumber | null
+  /** Preview only; an unnumbered object does not advance the counter. */
+  resumeNumber?: string
   ownership: ObjectNumberOwnership
   action: ObjectNumberAction
   before: string | null
@@ -691,28 +799,29 @@ export function planObjectNumberPersistence(
   markdown: string,
   options: ObjectNumberPlanOptions,
 ): ObjectNumberPersistencePlan {
+  return analyzeObjectNumbers(markdown, options).plan
+}
+
+/** Expose the very same source records used for numbering, never a second scan. */
+export function analyzeObjectNumbers(markdown: string, options: ObjectNumberPlanOptions) {
   const detected = detectObjects(markdown)
-  const context = buildObjectHeadingContext(
-    markdown,
-    options.headingSettings,
-    options.overrideEntries ?? [],
-    options.counterPolicy ?? 'skip',
-  )
-  const lines = markdown.split(/\r\n?|\n/)
-  const captionResolutions = resolveObjectCaptions(lines, detected.objects, options.configs)
+  const scan = scanObjects(detected, options.configs)
+  const { lines } = detected
+  const { objects } = scan
+  const context = headingContext(scan, options.headingSettings, options.overrideEntries ?? [], options.counterPolicy ?? 'skip')
   const codeClaims = new Map<string, number>()
-  for (const [i, object] of detected.objects.entries()) {
-    const number = captionResolutions[i]?.caption?.numberText
+  for (const object of objects) {
+    const number = object.caption?.numberText
     if (object.kind !== 'code' || !number) continue
     const key = object.contentSignature + ':' + canonicalNumberLabel(number)
     codeClaims.set(key, (codeClaims.get(key) ?? 0) + 1)
   }
   const counters = new Map<string, number>()
-  const identityOccurrences = new Map<string, number>()
-  // R12: canonical semantic state index for explicit scope resolution.
   const semanticByIdentity = new Map<string, SemanticHeadingNumberState>()
   for (const state of context.stateByLine.values()) semanticByIdentity.set(state.stableIdentity, state)
 
+  const targets = new Map<string, ReferenceTarget>()
+  const typedNumbers: (SourcePatch & { line: number })[] = []
   const planned: PlannedObjectNumber[] = []
   const ownership: Record<string, ObjectNumberOwnershipRecord> = {}
   const replacements = new Map<number, string>()
@@ -721,7 +830,7 @@ export function planObjectNumberPersistence(
   const now = options.now ?? Date.now()
 
   const stats: ObjectNumberPlanStats = {
-    scanned: detected.objects.length,
+    scanned: objects.length,
     figures: 0,
     tables: 0,
     codes: 0,
@@ -738,22 +847,18 @@ export function planObjectNumberPersistence(
     edits: 0,
   }
 
-  for (let objectIndex = 0; objectIndex < detected.objects.length; objectIndex++) {
-    const object = detected.objects[objectIndex]
+  for (const object of objects) {
     const config = options.configs[object.kind]
-    const headingState = precedingHeadingState(context, object.startLine)
-    const expected = computeExpectedNumber(object, config, headingState, counters, semanticByIdentity)
-    const captionScan = captionResolutions[objectIndex] ?? { caption: null, duplicates: [] }
-    const caption = captionScan.caption
-    // A generated figure inherits its alt. Pin the same identity before and after inserting its caption.
+    const state = object.headingLine == null ? null : context.stateByLine.get(object.headingLine) ?? null
+    const mode = object.definition?.mode ?? 'auto'
+    // Fixed numbers reserve one position. Unnumbered titles do not consume a counter.
+    const slot = computeExpectedNumber(object, config, state, counters, semanticByIdentity)
+    const expected = mode === 'none' ? null : slot
+    const { caption, identity, duplicateCaptions } = object
     const title = caption?.title ?? insertionName(object)
-    const identityBase = buildObjectSourceIdentity(object.kind, object.contentSignature, title, 0)
-    const occurrence = identityOccurrences.get(identityBase) ?? 0
-    identityOccurrences.set(identityBase, occurrence + 1)
-    const identity = buildObjectSourceIdentity(object.kind, object.contentSignature, title, occurrence)
-
     const previous = resolveObjectOwnershipRecord(options.ownership, identity, object.kind, title, caption?.numberText ?? '')
-    const managed = isManagedObjectCaption(caption, previous)
+    const managed = (!!object.definition && !object.blocked && !!caption && options.mode === 'source')
+      || isManagedObjectCaption(caption, previous)
       && (object.kind !== 'code' || codeClaims.get(object.contentSignature + ':' + canonicalNumberLabel(caption!.numberText)) === 1)
       && (caption?.placement !== 'tag' || (previous?.identity === identity && previous.ownership === 'inkchapter'
         && previous.numberText === caption.numberText))
@@ -762,18 +867,17 @@ export function planObjectNumberPersistence(
 
     // Formula source, including historical tags and standalone numbers, is
     // read-only even for explicit adoption, replacement and cleanup commands.
-    const kindEnabled = config.enabled === true && (object.kind !== 'formula'
+    const kindEnabled = !object.blocked && mode === 'auto' && config.enabled === true
+      && !(object.definition && options.removeManagedOnly) && (object.kind !== 'formula'
       || (options.mode === 'export' && !caption && !options.removeManagedOnly))
 
-    const chapterMismatch = caption != null && expected != null && isChapterMismatch(caption.numberText, expected)
-    if (chapterMismatch) stats.chapterMismatch++
-    if (captionScan.duplicates.length > 0) stats.duplicateCaptions += captionScan.duplicates.length
+    stats.duplicateCaptions += duplicateCaptions.length
 
     const plan = decideObjectAction({
       object,
       config,
       caption,
-      duplicates: captionScan.duplicates,
+      duplicates: duplicateCaptions,
       managed,
       previous,
       expected,
@@ -784,7 +888,19 @@ export function planObjectNumberPersistence(
       lines,
     })
     plan.entry.identity = identity
+    if (mode === 'none' && config.enabled) plan.entry.resumeNumber = slot?.numberText
+    if (plan.entry.chapterMismatch) stats.chapterMismatch++
 
+    const definition = object.definition
+    if (definition?.id && !object.blocked && !duplicateCaptions.length) {
+      const number = mode === 'none' ? '' : plan.entry.action === 'update' ? expectedNumber
+        : caption?.numberText || (config.enabled ? expectedNumber : '')
+      targets.set(definition.id, {
+        index: planned.length, kind: object.kind, number,
+        prefix: caption?.prefix || config.prefix.trim(),
+        name: object.kind === 'formula' ? definition.text : caption?.title || insertionName(object),
+      })
+    }
     planned.push(plan.entry)
     ownership[identity] = {
       identity,
@@ -797,7 +913,9 @@ export function planObjectNumberPersistence(
       updatedAt: now,
     }
 
-    if (plan.replacement) replacements.set(plan.replacement.line - 1, plan.replacement.after)
+    if (plan.replacement && object.captionRange && caption?.numberOffset != null) {
+      typedNumbers.push({ line: caption.line, start: object.captionRange.start + caption.numberOffset, before: caption.numberText, after: expectedNumber })
+    } else if (plan.replacement) replacements.set(plan.replacement.line - 1, plan.replacement.after)
     if (plan.deletion) {
       for (const line of plan.deletion.lines) deletions.add(line - 1)
     }
@@ -832,26 +950,53 @@ export function planObjectNumberPersistence(
   for (const [index, inserted] of insertions) {
     edits.push({ kind: 'insert', index, lines: inserted })
   }
+  const references = resolveObjectReferences(scan.links, targets)
+  const patches = edits.length ? planSourceLines(markdown, replacements, deletions, insertions) : []
+  // Inline references and typed numbers replace ONLY their text. Multiple references
+  // on a single line always use offsets from the same unmodified document.
+  for (const { line, ...patch } of typedNumbers) {
+    patches.push(patch)
+    edits.push({ kind:'replace', line, before:patch.before, after:patch.after })
+  }
+  for (const { label, targetIndex, expectedText, state } of references) {
+    if (state !== 'stale' || targetIndex == null || !expectedText || options.removeManagedOnly
+      || options.mode !== 'source' || options.policy === 'detect-only' || !options.configs[objects[targetIndex].kind].enabled) continue
+    const before = markdown.slice(label.start, label.end), after = objectLinkText(expectedText)
+    patches.push({ start: label.start, before, after })
+    edits.push({ kind:'replace', line:label.startLine + 1, before, after })
+  }
   stats.edits = edits.length
+  patches.sort((a, b) => a.start - b.start)
+  const nextMarkdown = patches.length ? applySourcePatches(markdown, patches) : markdown
 
-  const patches = planSourceLines(markdown, replacements, deletions, insertions)
-  const nextMarkdown = applySourcePatches(markdown,patches)
-
-  return {
+  const plan: ObjectNumberPersistencePlan = {
     mode: options.mode,
     policy: options.policy,
     objects: planned,
     edits, patches,
     nextMarkdown,
     changed: edits.length > 0,
-    writable: options.mode === 'source' && (options.configs.code.enabled || options.configs.figure.enabled || options.configs.table.enabled),
+    writable: options.mode === 'source' && (options.configs.code.enabled || options.configs.figure.enabled || options.configs.table.enabled
+      || (options.configs.formula.enabled && references.some(ref => ref.targetIndex != null && objects[ref.targetIndex].kind === 'formula'))),
     ownership,
     stats,
   }
+  return { scan, plan, references }
+}
+
+/** The diagnosis preview and the writer must agree down to punctuation and spacing. */
+export function renumberCaption(caption: CaptionCandidate, expectedNumber: string): string {
+  if (caption.placement === 'tag' || !caption.prefix || !expectedNumber) return caption.raw
+  if (caption.numberOffset != null) {
+    if (!new RegExp('^' + NUMBER_TOKEN + '$').test(expectedNumber)) return caption.raw
+    return caption.raw.slice(0, caption.numberOffset) + expectedNumber + caption.raw.slice(caption.numberOffset + caption.numberText.length)
+  }
+  return caption.raw.replace(new RegExp('^([\\s]*' + escapeRegExp(caption.prefix) + '\\s*)' + NUMBER_TOKEN),
+    (_, prefix: string) => prefix + expectedNumber)
 }
 
 interface DecideObjectInput {
-  object: InternalObject
+  object: ScannedNumberedObject
   config: ObjectNumberingConfig
   caption: CaptionCandidate | null
   duplicates: CaptionCandidate[]
@@ -897,7 +1042,11 @@ function decideObjectAction(input: DecideObjectInput): DecideObjectResult {
     chapterMismatch: false,
   }
 
-  if (!kindEnabled) {
+  // A different adjacent title may belong to the author. Only an explicit cleanup
+  // of byte-identical duplicates has a unique survivor; otherwise leave both intact.
+  const ambiguous = duplicates.length > 0 && (!options.removeDuplicateCaptions
+    || duplicates.some(duplicate => duplicate.raw !== caption?.raw))
+  if (!kindEnabled || ambiguous) {
     entry.ownership = previous?.ownership ?? (caption ? 'user-preserved' : 'none')
     entry.action = 'preserve'
     return { entry: finalizeEntry(entry, input) }
@@ -956,10 +1105,7 @@ function decideObjectAction(input: DecideObjectInput): DecideObjectResult {
       entry.action = 'preserve'
       return { entry: finalizeEntry(entry, input) }
     }
-    const normalizedUpdated = object.kind === 'formula'
-      ? buildCaptionLine(object.kind, config.prefix, expectedNumber, caption.title)
-      : caption.raw.replace(new RegExp('^([\\s]*' + escapeRegExp(caption.prefix) + '\\s*)' + NUMBER_TOKEN),
-        (_, prefix: string) => prefix + expectedNumber)
+    const normalizedUpdated = renumberCaption(caption, expectedNumber)
     if (normalizedUpdated === caption.raw) {
       entry.ownership = managed ? (previous?.ownership ?? 'adopted') : 'adopted'
       entry.action = 'skip'
@@ -990,12 +1136,13 @@ function decideObjectAction(input: DecideObjectInput): DecideObjectResult {
 }
 
 /** The figure name source for a GENERATED caption: the Markdown alt text. */
-function insertionName(object: InternalObject): string {
+function insertionName(object: Pick<InternalObject, 'kind' | 'figureAlt'>): string {
   return object.kind === 'figure' ? (object.figureAlt ?? '').trim() : ''
 }
 
 function finalizeEntry(entry: PlannedObjectNumber, input: DecideObjectInput): PlannedObjectNumber {
-  entry.chapterMismatch = input.caption != null && input.expected != null
+  entry.chapterMismatch = !input.object.blocked && input.object.definition?.mode !== 'manual'
+    && input.caption != null && input.expected != null
     && isChapterMismatch(input.caption.numberText, input.expected)
   return entry
 }
@@ -1061,7 +1208,7 @@ export function resolveObjectOwnershipRecord(
 
 function planCaptionInsertion(
   lines: readonly string[],
-  object: InternalObject,
+  object: ScannedNumberedObject,
   caption: string,
   position: 'above' | 'below',
 ): { index: number; lines: string[]; caption: string } {
@@ -1105,18 +1252,8 @@ function planCaptionRemoval(
 
 // ── Expected number computation (reuses canonical formatters) ──
 
-function precedingHeadingState(context: ObjectHeadingContext, objectStartLine: number): SemanticHeadingNumberState | null {
-  let result: SemanticHeadingNumberState | null = null
-  for (const heading of context.headings) {
-    if (heading.line >= objectStartLine) break
-    const state = context.stateByLine.get(heading.line)
-    if (state) result = state
-  }
-  return result
-}
-
 function computeExpectedNumber(
-  object: InternalObject,
+  object: ScannedNumberedObject,
   config: ObjectNumberingConfig,
   state: SemanticHeadingNumberState | null,
   counters: Map<string, number>,
@@ -1127,7 +1264,7 @@ function computeExpectedNumber(
   const explicitScope = resolveObjectNumberScope(object.kind, config, state, semanticByIdentity)
   if (explicitScope) {
     const ordinal = (counters.get(explicitScope.scopeKey) ?? 0) + 1
-    counters.set(explicitScope.scopeKey, ordinal)
+    if (object.definition?.mode !== 'none') counters.set(explicitScope.scopeKey, ordinal)
     const minDigits = Math.max(1, config.minDigits ?? 1)
     const effectiveOrdinal = (config.startAt ?? 1) + ordinal - 1
     const rawNumber = formatObjectScopeNumber(explicitScope, effectiveOrdinal, minDigits)
@@ -1156,7 +1293,7 @@ function computeExpectedNumber(
     : null
   if (displayScope) {
     const ordinal = (counters.get(displayScope.scopeKey) ?? 0) + 1
-    counters.set(displayScope.scopeKey, ordinal)
+    if (object.definition?.mode !== 'none') counters.set(displayScope.scopeKey, ordinal)
     const minDigits = Math.max(1, config.minDigits ?? 1)
     const effectiveOrdinal = (config.startAt ?? 1) + ordinal - 1
     const rawNumber = formatObjectNumberFromComponents(displayScope.components, displayScope.style, effectiveOrdinal, minDigits)
@@ -1186,7 +1323,7 @@ function computeExpectedNumber(
   const reset = resetGroupKey(config, scope.chapter, scope.section)
   const scopeKey = `${object.kind}:${scope.effectiveScope}:${scope.chapter ?? 0}:${scope.section ?? 0}:${reset}`
   const ordinal = (counters.get(scopeKey) ?? 0) + 1
-  counters.set(scopeKey, ordinal)
+  if (object.definition?.mode !== 'none') counters.set(scopeKey, ordinal)
 
   const minDigits = Math.max(1, config.minDigits ?? 1)
   const effectiveOrdinal = (config.startAt ?? 1) + ordinal - 1
@@ -1237,14 +1374,15 @@ export function formatObjectNumberForPrefix(
   return buildCaptionLine(kind, prefix, numberText, title)
 }
 
-/** Stable structure signature: headings + object kinds/content + caption presence. */
+/** Plain captions remain excluded. Explicit IDs, modes and managed labels affect reference updates. */
 export function computeObjectStructureSignature(markdown: string): string {
   const detected = detectObjects(markdown)
-  const headingPart = parseMarkdownHeadings(markdown).headings
+  const headingPart = detected.headings
     .map(h => `${h.level}:${normalizeHeadingTitle(stripHeadingNumber(h.text))}`)
     .join('\n')
   const objectPart = detected.objects
     .map(o => `${o.kind}:${o.contentSignature}`)
     .join('\n')
-  return `${headingPart}\n--\n${objectPart}`
+  const links = markdown.includes('"ic:') ? detected.lines.filter(line => line.includes('"ic:')).join('\n') : ''
+  return `${headingPart}\n--\n${objectPart}\n--\n${links}`
 }

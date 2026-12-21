@@ -167,14 +167,17 @@ function captionRuntime(host: PackageHost, source: ReturnType<typeof requireSour
       if (target) names.set(target, names.has(target) ? null : record)
     }
     const indices = new Map(targets.map((target, index) => [target, index]))
+    const fixed = new Map(sources.filter(s => s.definition && s.definition.mode !== 'auto')
+      .map(s => [s.kind + ':' + s.ordinal, s.caption?.numberText]))
     const entries = targets.map((target, i) => ({
       stableIdentity: target.type + ':' + target.ordinal, objectKind: target.type,
+      fixedNumber: fixed.get(target.type + ':' + target.ordinal),
       precedingHeadingStableIdentity: preceding[i]?.stableIdentity ?? null,
       name: target.alt?.trim() || names.get(target)?.title || '',
     }))
     const states = computeProductionDesiredCaptionStates(snapshot, entries, rules)
     const desired: ReconcileItem[] = []
-    const styled: { target: CaptionTarget; position: Position; prefix: string }[] = []
+    const styled: { target: CaptionTarget; position: Position; prefix: string; explicit?: boolean }[] = []
     const labels = new Map<Kind, Label[]>()
     for (const kind of collectors.keys()) {
       if (!rules[kind].enabled) continue
@@ -190,7 +193,7 @@ function captionRuntime(host: PackageHost, source: ReturnType<typeof requireSour
         const position = caption?.placement ?? rule.position
         const side = position === 'below' ? 'below' : 'above'
         const existing = !!caption || adapter.hasHtmlTableCaption(target)
-        if (existing) styled.push({ target, position: side, prefix: rule.prefix })
+        if (existing) styled.push({ target, position: side, prefix: rule.prefix, explicit: !!obj.definition })
         else desired.push({ target, title: entry.name, label: state.renderedLabel, position: side,
           captionId: names.get(target)?.captionId ?? 'auto-' + kind + '-' + target.ordinal })
         exported.push({ caption: obj.duplicateCaptions.length ? null : caption?.raw ?? (existing ? null : state.renderedLabel),

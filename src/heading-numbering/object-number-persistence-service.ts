@@ -9,6 +9,7 @@
  */
 
 import { createHash } from 'crypto'
+import { DocumentObjectRegistry } from './document-object-registry'
 import { captureNumberingDocument } from '../infrastructure/document-binding'
 import type { PluginSettings } from '@typora-community-plugin/core'
 import type { InkChapterSettings } from '../settings/settings-model'
@@ -114,6 +115,9 @@ export interface ObjectNumberPreviewRow {
 export class ObjectNumberPersistenceService {
   private static readonly EXPORT_SUFFIX = '.numbered.md'
 
+  private registry?: { view: DocumentObjectRegistry; settingsKey: string }
+  private revision = 0
+  private disposed = false
   private writing = false
   private lastWrittenHash: number | null = null
   private lastSignature: string | null = null
@@ -128,6 +132,7 @@ export class ObjectNumberPersistenceService {
   constructor(private readonly deps: ObjectNumberPersistenceDeps) {}
 
   start(): void {
+    this.disposed = false
     if (this.deps.onEditorEdit) this.disposers.push(this.deps.onEditorEdit(() => this.scheduleAutoSync()))
     if (this.deps.onBeforeSave) this.disposers.push(this.deps.onBeforeSave(() => this.handleBeforeSave()))
     if (this.deps.onDocumentSwitch) this.disposers.push(this.deps.onDocumentSwitch(() => this.resetDocumentState()))
@@ -138,6 +143,8 @@ export class ObjectNumberPersistenceService {
   }
 
   dispose(): void {
+    this.disposed = true
+    this.invalidateRegistry()
     if (this.autoTimer !== null) {
       clearTimeout(this.autoTimer)
       this.autoTimer = null
@@ -184,7 +191,8 @@ export class ObjectNumberPersistenceService {
 
   private sourceConfigs(settings: ObjectNumberPersistenceSettings): ObjectNumberingConfigs {
     const configs = this.deps.getObjectNumberingConfigs()
-    if (!settings.codeOnly) return { ...configs, formula: { ...configs.formula, enabled: false } }
+    // The planner can refresh opted-in references without writing a math block.
+    if (!settings.codeOnly) return configs
     return { code: configs.code, figure: { ...configs.figure, enabled: false },
       table: { ...configs.table, enabled: false }, formula: { ...configs.formula, enabled: false } }
   }
@@ -240,14 +248,39 @@ export class ObjectNumberPersistenceService {
     }
   }
 
+  private invalidateRegistry(): void {
+    this.registry = undefined
+    this.revision++
+  }
+
+  /** Only the active buffer is retained; editing invalidates without scanning on the input path. */
+  getObjectRegistry(): DocumentObjectRegistry | null {
+    if (this.disposed) return null
+    const documentKey = this.deps.getDocumentKey()
+    const markdown = this.deps.getMarkdown()
+    if (markdown == null) { this.invalidateRegistry(); return null }
+    // Unsaved buffers without a document key must not share runtime identities.
+    if (!documentKey) this.invalidateRegistry()
+    const source = { documentKey, markdown, sourceRevision: this.revision }
+    const facts = this.getDiagnosticsFacts()
+    const settingsKey = JSON.stringify(facts)
+    if (this.registry?.settingsKey === settingsKey && this.registry.view.matches(source)) return this.registry.view
+    const view = new DocumentObjectRegistry(source, facts)
+    this.registry = { view, settingsKey }
+    return view
+  }
+
   getStatusSummary(): ObjectNumberStatusSummary {
     const settings = this.getSettings()
-    const plan = this.planCurrent()
+    const registry = this.getObjectRegistry()
     const ownership = Object.values(getObjectDocumentOwnership(this.getConfig(), this.deps.getDocumentKey()))
     const objectsByKind: Record<NumberedObjectKind, number> = { figure: 0, table: 0, code: 0, formula: 0 }
     let captionedCount = 0
     let missingCaptionCount = 0
-    for (const object of plan?.objects ?? []) {
+    let duplicateCaptionCount = 0, chapterMismatchCount = 0
+    for (const { numbering: object } of registry?.objects ?? []) {
+      duplicateCaptionCount += object.duplicateCaptionLines.length
+      if (object.chapterMismatch) chapterMismatchCount++
       objectsByKind[object.kind]++
       if (object.captionLine != null) captionedCount++
       else missingCaptionCount++
@@ -260,8 +293,7 @@ export class ObjectNumberPersistenceService {
       captionedCount,
       managedCount: ownership.filter(r => r.ownership === 'inkchapter' || r.ownership === 'adopted').length,
       adoptedCount: ownership.filter(r => r.ownership === 'adopted' || r.ownership === 'user-preserved').length,
-      duplicateCaptionCount: plan?.stats.duplicateCaptions ?? 0,
-      chapterMismatchCount: plan?.stats.chapterMismatch ?? 0,
+      duplicateCaptionCount, chapterMismatchCount,
       missingCaptionCount,
     }
   }
@@ -377,7 +409,7 @@ export class ObjectNumberPersistenceService {
       const records = remove ? {} : plan.ownership
       this.persistOwnership(id,configs,records)
       const actual = getObjectDocumentOwnership(this.getConfig(),id)
-      const enabled = (ledger: typeof actual) => Object.values(ledger).filter(r => configs[r.kind].enabled)
+      const enabled = (ledger: typeof actual) => Object.values(ledger).filter(r => r.kind !== 'formula' && configs[r.kind].enabled)
       if (!active() || this.deps.getMarkdown() !== next || JSON.stringify(enabled(actual)) !== JSON.stringify(enabled(records))) return false
       this.markCommitted(next)
       return true
@@ -535,7 +567,8 @@ export class ObjectNumberPersistenceService {
 
   private isAnyKindEnabled(): boolean {
     const configs = this.sourceConfigs(this.getSettings())
-    return Object.values(configs).some(config => config.enabled === true)
+    return configs.figure.enabled || configs.table.enabled || configs.code.enabled
+      || (configs.formula.enabled && this.deps.getMarkdown()?.includes('"ic:equation"') === true)
   }
 
   private writeMarkdown(markdown: string, removeOwned = false): boolean {
@@ -566,7 +599,7 @@ export class ObjectNumberPersistenceService {
     const current = getObjectDocumentOwnership(config, documentKey)
     const active = this.sourceConfigs(resolveObjectNumberPersistenceSettings(config, documentKey))
     // A combined save may finish after settings changed. Never replace another module's records.
-    const writable = (kind: NumberedObjectKind) => planned[kind]?.enabled && active[kind]?.enabled
+    const writable = (kind: NumberedObjectKind) => kind !== 'formula' && planned[kind]?.enabled && active[kind]?.enabled
     const merged = { ...current }
     for (const [id, record] of Object.entries(current)) if (writable(record.kind)) delete merged[id]
     for (const [id, record] of Object.entries(records)) if (writable(record.kind)) merged[id] = record
@@ -581,6 +614,7 @@ export class ObjectNumberPersistenceService {
   }
 
   private scheduleAutoSync(): void {
+    this.invalidateRegistry()
     const hot = this.readHotSettings()
     if (hot.storageMode !== 'source' || hot.syncTiming !== 'edit') return
     if (this.autoTimer !== null) clearTimeout(this.autoTimer)
@@ -610,6 +644,7 @@ export class ObjectNumberPersistenceService {
 
   /** A structure event is an edit, never a save or manual authorization. */
   private scheduleStructureRepair(): void {
+    this.invalidateRegistry()
     const hot = this.readHotSettings()
     if (hot.storageMode !== 'source' || hot.syncTiming !== 'edit') return
     const policy = this.getSettings().existingCaptionPolicy
@@ -656,6 +691,7 @@ export class ObjectNumberPersistenceService {
   }
 
   private resetDocumentState(): void {
+    this.invalidateRegistry()
     if (this.autoTimer !== null) {
       clearTimeout(this.autoTimer)
       this.autoTimer = null
@@ -704,6 +740,7 @@ export class ObjectNumberPersistenceService {
   }
 
   private notifyListeners(): void {
+    this.invalidateRegistry()
     for (const listener of Array.from(this.listeners)) {
       try { listener() } catch { /* UI listener errors must not break a write */ }
     }

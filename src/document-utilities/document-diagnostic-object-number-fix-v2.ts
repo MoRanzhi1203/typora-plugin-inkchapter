@@ -33,6 +33,7 @@ import {
   OBJECT_SOURCE_RENDER_CONFLICT_CODE,
   OBJECT_DUPLICATE_CAPTION_CODE,
   OBJECT_NUMBER_SCOPE_MISSING_LEVEL_CODE,
+  OBJECT_REFERENCE_STALE_CODE,
 } from './document-diagnostics-object-number-v1'
 
 export interface ObjectNumberFixCapability {
@@ -41,6 +42,7 @@ export interface ObjectNumberFixCapability {
 }
 
 export const OBJECT_NUMBER_FIX_CAPABILITIES: Readonly<Record<string, ObjectNumberFixCapability>> = {
+  [OBJECT_REFERENCE_STALE_CODE]: { capability: 'AUTO_SAFE', label: '同步引用' },
   [OBJECT_NUMBER_CHAPTER_MISMATCH_CODE]: { capability: 'AUTO_SAFE', label: '修复编号' },
   [OBJECT_SOURCE_RENDER_CONFLICT_CODE]: { capability: 'EXPLICIT_ONLY', label: '修复编号' },
   [FIGURE_CAPTION_UNMANAGED_CODE]: { capability: 'EXPLICIT_ONLY', label: '接管图题' },
@@ -143,6 +145,23 @@ function buildObjectNumberFix(
   }
   if (diagnostic.code === OBJECT_DUPLICATE_CAPTION_CODE) {
     return buildDuplicateCaptionFix(diagnostic, ctx)
+  }
+  const edits = diagnostic.metadata?.objectEdits
+  if (edits !== undefined || diagnostic.code === OBJECT_REFERENCE_STALE_CODE) {
+    const invalid = { blockers:[{ code:'INVALID_FACT' as const, message:'无法核实题注和引用范围，请重新检测。' }] }
+    if (!Array.isArray(edits) || !edits.length) return invalid
+    const patches: DiagnosticFixPatch[] = []
+    const lines = splitFixLines(ctx.markdown)
+    for (const edit of edits) {
+      if (!edit || !Number.isSafeInteger(edit.start) || !Number.isSafeInteger(edit.line)
+          || typeof edit.before !== 'string' || !edit.before || typeof edit.after !== 'string' || !edit.after
+          || /[\r\n]/.test(edit.after)) return invalid
+      const { start, before, after, line } = edit
+      const end = start + before.length, row = lines[line]
+      if (!row || start < row.start || end > row.start + row.text.length || ctx.markdown.slice(start, end) !== before) return invalid
+      patches.push({ start, end, before, after, lineStart:line, lineEnd:line, kind:'replace-block' })
+    }
+    return { patches:patches.sort((a, b) => a.start - b.start) }
   }
   return buildCaptionLineFix(diagnostic, ctx)
 }

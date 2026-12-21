@@ -942,13 +942,13 @@ export class CaptionProjection {
   }
 
   decorateSourceCaptions(
-    items: readonly { target: CaptionTarget; position: 'above' | 'below'; prefix?: string }[],
+    items: readonly { target: CaptionTarget; position: 'above' | 'below'; prefix?: string; explicit?: boolean }[],
     disabledTypes?: ReadonlySet<CaptionTargetType>,
   ): void {
     const next = new Set<HTMLElement>()
     for (const item of items) {
       if (disabledTypes?.has(item.target.type)) continue
-      const el = this.findSourceCaptionParagraph(item.target, item.position, item.prefix)
+      const el = this.findSourceCaptionParagraph(item.target, item.position, item.prefix, item.explicit)
       if (!el) continue
       el.classList.add(SOURCE_CAPTION_CLASS, `${SOURCE_CAPTION_CLASS}-${item.target.type}`)
       el.setAttribute(SOURCE_CAPTION_ATTR, 'true')
@@ -973,7 +973,7 @@ export class CaptionProjection {
   }
 
   /** Locate the standalone source caption paragraph adjacent to a target. */
-  findSourceCaptionParagraph(target: CaptionTarget, position: 'above' | 'below', prefix?: string): HTMLElement | null {
+  findSourceCaptionParagraph(target: CaptionTarget, position: 'above' | 'below', prefix?: string, explicit = false): HTMLElement | null {
     const host = target.type === 'figure'
       ? (target.root.closest('p') ?? target.root)
       : (target.root.closest<HTMLElement>('.md-htmlblock') ?? target.root)
@@ -982,6 +982,11 @@ export class CaptionProjection {
       : [nextElementSibling(host), host.parentElement ? nextElementSibling(host.parentElement) : null]
     for (const candidate of candidates) {
       if (!(candidate instanceof HTMLElement) || candidate.tagName !== 'P') continue
+      if (explicit) {
+        const title = candidate.querySelector('a.md-inner-link')?.getAttribute('title')
+        if (title?.split(':', 2).join(':') === 'ic:' + target.type) return candidate
+        continue
+      }
       const text = (candidate.textContent ?? '').trim()
       if (!parseCaptionLine(target.type,text,prefix)) continue
       return candidate
