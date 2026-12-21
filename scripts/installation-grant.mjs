@@ -209,10 +209,112 @@ export function checkBuildSource(record,w) {
   } catch { deny(false) }
 }
 
+
+// A source receipt is subordinate to the original deployment and client revisions.
+// It cannot select a destination, create an installation grant or change its scope.
+const migrationPurpose='inkchapter-qa-protected-source/1'
+const migrationKey=(binding,boundary)=>fingerprint([migrationPurpose,binding,boundary])
+const parentId=(saved,record)=>fingerprint([saved.receipt,record.clientReceipt,saved.payload])
+const migrations=()=>new ClientTrust(path.join(process.env.LOCALAPPDATA,'inkchapter-install-grants','ClientTrust'),installationProtection)
+
+async function sourcePlan(jobId) {
+  const {workspace}=await import('./development-workspace.mjs')
+  const w=await workspace(), {record:build}=await checkedOutput(w,jobId)
+  const vault=await store(), clients=new ClientTrust(path.join(process.env.LOCALAPPDATA,'InkChapter'))
+  const rows=[]
+  for (const receipt of vault.list()) {
+    const saved=await vault.read(receipt.fingerprint),record=JSON.parse(saved.payload)
+    if (record.purpose!==continuousPurpose || !record.clientReceipt) continue
+    const {clientReceipt,config,instance,binding,key}=record
+    const active=()=>vault.active(saved.receipt) && clients.active(clientReceipt) && !clients.paused(clientReceipt)
+    const scope=installationScope(record,receipt.fingerprint,instance,await prove(instance,receipt.fingerprint),active)
+    deny(key===clientReceipt.fingerprint && record.source.profile===await verifiedProfile(config) && record.allowRollback)
+    const data=JSON.parse((await clients.document(key)).payload),[version,client]=JSON.parse(data.context)
+    deny(version==='direct-v1' && ['codex','trae','dsh'].includes(client) && data.automation==='unattended-test' &&
+      data.preset==='develop' && data.root===path.dirname(config) && data.launch.document===path.join(data.root,'Review.md') &&
+      !rows.some(row=>row.client===client || row.key===key || row.binding!==binding || row.config!==config))
+    rows.push({client,key,config,binding,record,parent:parentId(saved,record),check:scope.check})
+  }
+  deny(rows.length===3)
+  rows.sort((a,b)=>a.client.localeCompare(b.client))
+  const {config,binding}=rows[0],state=await manage({action:'open',config})
+  deny(!state.recovery && state.verified && valid(state.previous) && state.rollbackAvailable)
+  const rollback=await manage({action:'reviewRollback',config,revision:state.revision})
+  const folder=path.dirname(config),file=path.join(folder,'checked-'+state.previous+'.json')
+  const old=await checkedHistory(JSON.parse(readVerified(file,256,folder).toString('utf8')).jobId)
+  deny(old.digest===state.previous && origin(old.source)===origin(w))
+  for (const row of rows) checkBuildSource(row.record,old.source)
+  const base=old.source.head,head=w.head,boundary=guard(head)
+  git('merge-base','--is-ancestor',base,head)
+  const files=git('diff','--no-renames','--name-only',base,head,'--').trim().split('\n')
+  const session='src/agent-bridge/session.ts'
+  deny(files.includes(session) && files.every(name=>[session,'src/agent-bridge/persistent-grant.test.ts',
+    'scripts/installation-grant.mjs','scripts/qa-trust.mjs','scripts/setup-qa.mjs','scripts/verify-qa-trust.mjs',
+    'tools/inkchapter-review/Program.cs'].includes(name)) && guard(base)!==boundary)
+  const changes=files.map(name=>({name,before:digest(object(base,name)),after:digest(object(head,name))}))
+  const plan={purpose:migrationPurpose,base,head,boundary,changes,binding,branch:w.branch,origin:origin(w),
+    jobId,digest:build.digest,previous:state.previous,revision:state.revision,rollback:rollback.digest,
+    parents:rows.map(({client,parent})=>({client,parent}))}
+  const key=migrationKey(binding,boundary),storehouse=migrations()
+  deny(!await storehouse.read(key))
+  const current=()=>{
+    for (const row of rows) row.check()
+    return git('rev-parse','HEAD').trim()===head && git('branch','--show-current').trim()===w.branch &&
+      !git('status','--porcelain=v1','--untracked-files=all').trim()
+  }
+  deny(current())
+  return {plan,rows,key,storehouse,current,config}
+}
+
+// Only the independent desktop command can issue this single atomic batch receipt.
+export async function migrateQaSource(jobId,checkOnly=false) {
+  deny(typeof checkOnly==='boolean' && valid(jobId))
+  const {reviewSource,transaction}=await import('./qa-trust.mjs')
+  const {plan,rows,config}=await sourcePlan(jobId)
+  const summary={head:plan.head,base:plan.base,boundary:plan.boundary,changes:plan.changes,
+    digest:plan.digest,clients:rows.map(row=>row.client)}
+  if (checkOnly) return {...summary,state:'REVIEW_REQUIRED'}
+  reviewSource(rows,plan,config)
+  const {plan:next,key,storehouse,current}=await sourcePlan(jobId)
+  deny(fingerprint(plan)===fingerprint(next))
+  return transaction(async undo=>{
+    const payload=JSON.stringify(plan),receipt=await storehouse.save(key,payload,current)
+    undo.push(()=>deny(storehouse.revoke(receipt)))
+    deny((await storehouse.read(key))?.payload===payload && current())
+    return {...summary,state:'SOURCE_REVIEWED'}
+  })
+}
+
+// Resolve only a sealed source baseline. Retain the original policy for historical
+// builds; both baselines go through the same unmodified source checks.
+async function sourceVerifier(saved,record,checks) {
+  if (!record.clientReceipt) return source=>checkBuildSource(record,source)
+  const vault=migrations(),cache=new Map()
+  return async source=>{
+    deny(/^[a-f0-9]{40}$/.test(source.head))
+    const boundary=guard(source.head),key=migrationKey(record.binding,boundary)
+    if (!cache.has(key)) {
+      const signed=await vault.read(key)
+      let baseline=record
+      if (signed) {
+        const plan=JSON.parse(signed.payload)
+        deny(plan.purpose===migrationPurpose && plan.binding===record.binding && plan.boundary===boundary &&
+          plan.branch===record.source.branch && plan.parents.some(row=>row.parent===parentId(saved,record)) &&
+          valid(plan.origin) && /^[a-f0-9]{40}$/.test(plan.head) && guard(plan.head)===boundary)
+        git('merge-base','--is-ancestor',record.head,plan.head)
+        checks.push(()=>vault.active(signed.receipt))
+        baseline={...record,head:plan.head,source:{...record.source,origin:plan.origin}}
+      }
+      cache.set(key,baseline)
+    }
+    checkBuildSource(cache.get(key),source)
+  }
+}
+
 // Resolve future builds only on the use side, never from caller-supplied hashes or paths.
-async function bindContinuous(record,w,destination) {
+async function bindContinuous(record,w,destination,verifySource) {
   deny(record.source.profile===await verifiedProfile(record.config))
-  checkBuildSource(record,w)
+  await verifySource(w)
   const state=await manage({action:'open',config:record.config})
   deny(!state.recovery && (!state.previous || state.verified))
   const known=new Set([record.previous,record.rollback,...record.builds.map(item=>item.digest)])
@@ -225,7 +327,7 @@ async function bindContinuous(record,w,destination) {
     const {jobId}=JSON.parse(readVerified(file,256,path.dirname(record.config)).toString('utf8'))
     const historical=await checkedHistory(jobId)
     deny(historical.digest===digest)
-    checkBuildSource(record,historical.source)
+    await verifySource(historical.source)
   }
   const builds=[]
   if (destination!=='rollback') {
@@ -239,7 +341,7 @@ async function bindContinuous(record,w,destination) {
       const saved=JSON.parse(readVerified(file,256,path.dirname(record.config)).toString('utf8'))
       const prior=await checkedHistory(saved.jobId)
       deny(prior.digest===build.digest)
-      checkBuildSource(record,prior.source)
+      await verifySource(prior.source)
     }
   }
   return {...record,head:w.head,previous:state.previous ?? null,rollback,builds}
@@ -253,11 +355,12 @@ export async function accessInstallation(grant,instance,w,destination) {
   deny(record.instance === instance)
   const key = await prove(instance,grant)
   const clients=record.clientReceipt && new ClientTrust(path.join(process.env.LOCALAPPDATA,'InkChapter'))
-  const active=()=>vault.active(saved.receipt) && (!clients || (record.clientReceipt.fingerprint===key &&
+  const checks=[]
+  const active=()=>checks.every(check=>check()) && vault.active(saved.receipt) && (!clients || (record.clientReceipt.fingerprint===key &&
     clients.active(record.clientReceipt) && !clients.paused(record.clientReceipt)))
   const scope=installationScope(record,grant,instance,key,active)
   if (record.purpose!==continuousPurpose) return scope
-  const bound=await bindContinuous(record,w,destination)
+  const bound=await bindContinuous(record,w,destination,await sourceVerifier(saved,record,checks))
   scope.check()
   return installationScope(bound,grant,instance,key,active)
 }

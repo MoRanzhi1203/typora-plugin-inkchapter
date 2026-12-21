@@ -33,8 +33,15 @@ assert.equal(undone.at(-1),'last')
 assert.equal(await transaction(async undo=>{undo.push(()=>undone.push('unexpected'));return 42}),42)
 assert.ok(!undone.includes('unexpected'))
 const exe=path.join(root,'artifacts','agent-review','InkChapterReview.exe')
+const migration=rows.map(({client},i)=>({Client:['Codex','TRAE','DSH'][i],Key:String(i).repeat(64),
+  Review:String(i+4).repeat(64),Details:client,Deployment:'',Migration:true}))
+for (const invalid of [migration.slice(0,2),migration.map((r,i)=>({...r,Migration:i!==0})),
+  migration.map(r=>({...r,Increment:true})),migration.map(r=>({...r,Deployment:'unexpected'}))]) {
+  const result=spawnSync(exe,[],{input:JSON.stringify(invalid),encoding:'utf8',windowsHide:true,timeout:5000})
+  assert.equal(result.status,1);assert.equal(result.stdout,'')
+}
 for (const [args,input] of [[['--yes'],'[]'],[[],'[]'],[[],'true'],[[],'[{"Client":"Codex","approved":true}]'],[[],'x'.repeat(65537)]]) {
   const result=spawnSync(exe,args,{input,encoding:'utf8',windowsHide:true,timeout:5000})
   assert.equal(result.status,1);assert.equal(result.stdout,'')
 }
-console.log('14 client/installation subsets, 10 invalid selections, 3 transaction outcomes and 5 native rejections passed')
+console.log('14 client/installation subsets, 10 invalid selections, 3 transaction outcomes and 9 native rejections passed')

@@ -42,6 +42,23 @@ function reviewCards(plans,cards) {
   const answer=execFileSync(ui,[],{input:JSON.stringify(cards),encoding:'utf8',windowsHide:false,timeout:300000,maxBuffer:2048,stdio:['pipe','pipe','ignore']})
   return selection(plans,JSON.parse(answer))
 }
+
+// One decision for a common protected source, never a client or deployment grant.
+export function reviewSource(rows,plan,config) {
+  const details=['受保护源码迁移 · 仅原隔离目标，保留原权限、撤销及回退。',
+    'session.ts：自动取权遇到保存、资源任务或审阅忙时等待，重试仍需核验授权与输入状态。',
+    '本机管理器：新增三端统一源码审阅及附属签收；不修改既有客户端或安装授权。',
+    '工作区：'+root,'分支：'+plan.branch,'隔离目标：'+config,'已验证基线：'+plan.base,'新提交：'+plan.head,
+    '受保护集合 SHA-256：'+plan.boundary,'候选 SHA-256：'+plan.digest,
+    '仅此提交及其受保护集合相同、验证通过的兼容后继。原回执停用或撤销即不可用。',
+    '全部文件变化（Git 内容 SHA-256）：',...plan.changes.flatMap(file=>[file.name,'旧 '+file.before,'新 '+file.after])]
+  deny(details.every(line=>!/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(line)))
+  const plans=rows.map(row=>({client:row.client,fingerprint:row.key,review:{reviewId:fingerprint([plan,row.parent])}}))
+  const chosen=reviewCards(plans,plans.map(row=>({Client:labels[row.client],Key:row.fingerprint,Review:row.review.reviewId,
+    Details:details.join('\n'),Deployment:'',Migration:true})))
+  deny(chosen.length===3 && chosen.every(row=>!row.install))
+}
+
 // A second operation on the same desktop surface. Only new, sealed resource
 // increments are committed; no config publication, new identity or install grant.
 export async function extendQaBatch(files,checkOnly=false) {
