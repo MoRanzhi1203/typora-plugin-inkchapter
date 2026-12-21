@@ -215,7 +215,8 @@ import { createExclusiveMarkdown } from './infrastructure/markdown-file'
 import type { EmptyWorkspaceSurfaceFacts } from './document-utilities/document-empty-workspace-controller'
 import { describeFixCapability } from './document-utilities/document-diagnostic-fix-v2'
 
-// esbuild resolves NODE_ENV at build time; exclude the fixture code itself from production.
+// esbuild folds NODE_ENV at the import and each registration. A null check alone
+// leaves the large fixture callbacks in the production bundle.
 const testVault = process.env.NODE_ENV === 'production' ? null : await import('./runtime/test-vault-drivers')
 
 console.log('[InkChapter] INKCHAPTER-BOOT-MODULE-LOAD')
@@ -3020,7 +3021,7 @@ export default class extends Plugin<InkChapterSettings> {
       // dedicated `test/vault/runtime/acceptance` fixture, and a run token is
       // present. It calls the SAME fix entries the 检测 panel uses, then proves
       // the buffer / re-diagnosis / Typora Undo+Redo. No production exposure.
-      if (testVault) this.register(testVault.installBlankLineAcceptanceRunner({
+      if (process.env.NODE_ENV !== 'production' && testVault) this.register(testVault.installBlankLineAcceptanceRunner({
         vaultRoot: vaultRoot ?? null,
         getActiveFilePath: () => this.app.workspace.activeFile ?? null,
         runAcceptance: (options) => this.documentUtilities?.runBlankLineAcceptance?.(options)
@@ -3033,7 +3034,7 @@ export default class extends Plugin<InkChapterSettings> {
       // in the acceptance folder), the dedicated fixture is active, and the
       // token is new. It drives the REAL persistence entries, then proves the
       // source, the body decoration and Typora Undo/Redo.
-      if (testVault && this.numberingPersistence) {
+      if (process.env.NODE_ENV !== 'production' && testVault && this.numberingPersistence) {
         const persistence = this.numberingPersistence
         const numberingAcceptanceDeps: NumberingAcceptanceDeps = {
           vaultRoot: vaultRoot ?? null,
@@ -3391,7 +3392,7 @@ export default class extends Plugin<InkChapterSettings> {
       // ── R10 — TEST-VAULT object-number runtime acceptance driver ────────
       // OFF unless INKCHAPTER_OBJECT_NUMBER_ACCEPTANCE=1 (or a request token
       // exists), the dedicated fixture is active, and the token is new.
-      if (testVault && this.objectNumberingPersistence) {
+      if (process.env.NODE_ENV !== 'production' && testVault && this.objectNumberingPersistence) {
         const objectPersistence = this.objectNumberingPersistence
         this.register(testVault.installObjectNumberAcceptanceRunner({
           vaultRoot: vaultRoot ?? null,
@@ -3494,7 +3495,7 @@ export default class extends Plugin<InkChapterSettings> {
       // ── R11 — TEST-VAULT Formula numbering runtime acceptance driver ────
       // DOM-FIRST: proves the REAL formula host, MathJax output, visible number
       // node, alignment and dedupe — never just the planner's returned number.
-      if (testVault && this.captionService) {
+      if (process.env.NODE_ENV !== 'production' && testVault && this.captionService) {
         const captionService = this.captionService
         const objectPersistence = this.objectNumberingPersistence
         const readDom = () => {
@@ -3755,7 +3756,7 @@ export default class extends Plugin<InkChapterSettings> {
       // OFF unless INKCHAPTER_DIAGNOSTIC_BADGE_ACCEPTANCE=1 and the dedicated
       // acceptance document is active. It reads the SAME published diagnostics
       // and clicks the REAL badge DOM (no second detection, no synthetic DOM).
-      if (testVault) this.register(testVault.installDiagnosticBadgeAcceptanceRunner({
+      if (process.env.NODE_ENV !== 'production' && testVault) this.register(testVault.installDiagnosticBadgeAcceptanceRunner({
         vaultRoot: vaultRoot ?? null,
         getActiveFilePath: () => this.app.workspace.activeFile ?? null,
         getMarkdown: () => {
@@ -3872,7 +3873,7 @@ export default class extends Plugin<InkChapterSettings> {
     // so the GUI driver cannot otherwise prove which paragraph owns the caret
     // BEFORE sending a destructive key. Off unless explicitly requested.
     try {
-      if (testVault) this.register(testVault.installGuiCaretAudit({
+      if (process.env.NODE_ENV !== 'production' && testVault) this.register(testVault.installGuiCaretAudit({
         getDocumentKey: () => {
           const fp = this.app.workspace.activeFile
           const vr = vaultRoot ?? ''
