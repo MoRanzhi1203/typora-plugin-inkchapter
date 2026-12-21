@@ -26,6 +26,7 @@ export const activate: PackageFeature = ({ app,pluginDir,settingsFile }, scope) 
     getDocumentDir: () => { const current = file(); return current ? path.dirname(current) : null },
     actions: clipboard,
     imageAssetActions: {
+      captionImage: el => scope.get<{ image?(el: HTMLElement): HTMLImageElement | null }>('figure.captions')?.image?.(el) ?? null,
       begin: img => beginImageEdit(session, img, {
         active: () => !scope.signal.aborted && !!key(),
         libraryRoot: () => scope.get<() => string | undefined>('library.folder')?.(),
@@ -51,7 +52,7 @@ export const activate: PackageFeature = ({ app,pluginDir,settingsFile }, scope) 
   })
   monitor.observe(document.body, { attributes: true, attributeFilter: ['class'] })
   scope.own(() => monitor.disconnect())
-  for (const action of imageListActions()) scope.expose(action)
+  for (const action of imageListActions(() => session.objectConfigs())) scope.expose(action)
   scope.expose(imageEditAction('image.style'))
   scope.provide('image.placement', imagePlacementCandidate)
   scope.provide('image.convert', convertImageReferences)

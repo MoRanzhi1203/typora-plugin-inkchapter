@@ -1,7 +1,7 @@
 import { markdownColumns } from '../heading-numbering/export-table-columns'
 import type { ModuleScope } from '../core/module-runtime'
 import type { ExportNumbers } from '../heading-numbering/export-numbers'
-import { scanMarkdownNumberedObjects, type ScannedNumberedObject } from '../heading-numbering/object-number-persistence'
+import { scanMarkdownNumberedObjects, visibleCaption, type ScannedNumberedObject } from '../heading-numbering/object-number-persistence'
 import { localImageResolver } from '../infrastructure/export-local-image'
 import { documentBinding, documentKeyReader } from './document-context'
 import type { CaptionReader } from './caption-runtime'
@@ -40,7 +40,7 @@ export function exportContext(host: PackageHost, scope: ModuleScope) {
       ?? scope.get<CaptionReader>('code.captions')
     const labels = captions?.(markdown)
     const binding = (obj: ScannedNumberedObject) => labels?.get(obj.kind)?.[obj.ordinal] ?? ({
-      caption: obj.duplicateCaptions.length ? null : obj.caption?.raw ?? null,
+      caption: obj.duplicateCaptions.length ? null : visibleCaption(obj) ?? null,
       existing: !!obj.caption, below: obj.caption?.placement === 'below',
     })
     const of = (kind: ScannedNumberedObject['kind']) => objects.filter(item => item.kind === kind)

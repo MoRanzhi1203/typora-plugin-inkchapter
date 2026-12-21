@@ -204,3 +204,16 @@ it('copies only the selected object or section and remaps its internal links in 
   expect(copyObjectMarkdown(v,md,item,'reference')).toBe('[表 1](#tab-a "ic:ref")')
   expect(() => copyObjectMarkdown(v,md+' ',item,'object')).toThrow('STALE_OBJECT')
 })
+
+it('retains one copy of the alt when changing the figure number and restoring the original name', () => {
+  const md = join('![说明](a.png "悬停")','[图 1](#fig-a "ic:figure")','[说明](#fig-a "ic:name")')
+  const change = (src:string,name:string) => {
+    const v = view(src)
+    return planObjectChange(v,src,facts,v.objects,{action:'edit',mode:'manual',number:'7',name}).next
+  }
+  const numbered = md.replace('图 1','图 7').replace('ic:figure','ic:figure:manual')
+  expect(change(md,'说明')).toBe(numbered)
+  const renamed = change(numbered,'可见名称')
+  expect(renamed).toBe(numbered.replace('图 7','图 7 可见名称').replace('[说明](#','[可见名称](#'))
+  expect(change(renamed,'')).toBe(numbered)
+})

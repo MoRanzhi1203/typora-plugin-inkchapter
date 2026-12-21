@@ -546,11 +546,13 @@ export class CaptionProjection {
    * never guessing from adjacent DOM.
    */
   resolveCaptionOwnerRoot(captionEl: HTMLElement): { type: CaptionTargetType; targetKey: string; root: HTMLElement } | null {
-    const type = (captionEl.getAttribute(CAPTION_TYPE_ATTR) ?? '') as CaptionTargetType | ''
+    const sourceFigure = this.sourceCaptionEls.has(captionEl) && captionEl.classList.contains('inkchapter-source-caption-figure')
+    const type = sourceFigure ? 'figure' : (captionEl.getAttribute(CAPTION_TYPE_ATTR) ?? '') as CaptionTargetType | ''
     if (type !== 'table' && type !== 'figure' && type !== 'code') return null
     const targetKey = captionEl.getAttribute(CAPTION_TARGET_KEY_ATTR) ?? ''
     const owner = this.captionOwnerRoots.get(captionEl) ?? null
     if (!owner || !owner.isConnected) return null
+    if (sourceFigure && (!captionEl.isConnected || nextElementSibling(owner.closest('.md-htmlblock') ?? owner) !== captionEl)) return null
     return { type, targetKey, root: owner }
   }
 
@@ -942,7 +944,7 @@ export class CaptionProjection {
   }
 
   decorateSourceCaptions(
-    items: readonly { target: CaptionTarget; position: 'above' | 'below'; prefix?: string; explicit?: boolean }[],
+    items: readonly { target: CaptionTarget; position: 'above' | 'below'; prefix?: string; explicit?: boolean; fallback?: string }[],
     disabledTypes?: ReadonlySet<CaptionTargetType>,
   ): void {
     const next = new Set<HTMLElement>()
@@ -952,24 +954,33 @@ export class CaptionProjection {
       if (!el) continue
       el.classList.add(SOURCE_CAPTION_CLASS, `${SOURCE_CAPTION_CLASS}-${item.target.type}`)
       el.setAttribute(SOURCE_CAPTION_ATTR, 'true')
+      const figure = item.explicit && item.target.type === 'figure'
+      if (figure) this.bindOwner(el, item.target.root, '')
+      else this.unbindOwner(el)
+      this.decorateFigureFallback(el, figure ? item.fallback : undefined)
       next.add(el)
     }
+    this.clearSourceCaptionDecorations(next)
+  }
+
+  private decorateFigureFallback(el: HTMLElement, text?: string): void {
+    const attr = 'data-inkchapter-figure-fallback'
+    const link = el.querySelector('a.md-inner-link')
+    if (text && link) {
+      if (link.getAttribute(attr) !== text) link.setAttribute(attr, text)
+    } else link?.removeAttribute(attr)
+  }
+
+  private clearSourceCaptionDecorations(next = new Set<HTMLElement>()): void {
     for (const el of this.sourceCaptionEls) {
       if (next.has(el)) continue
       el.classList.remove(SOURCE_CAPTION_CLASS)
-      for (const type of ['table', 'figure', 'code'] as const) el.classList.remove(`${SOURCE_CAPTION_CLASS}-${type}`)
+      for (const type of ['table', 'figure', 'code'] as const) el.classList.remove(SOURCE_CAPTION_CLASS + '-' + type)
       el.removeAttribute(SOURCE_CAPTION_ATTR)
+      this.decorateFigureFallback(el)
+      this.unbindOwner(el)
     }
     this.sourceCaptionEls = next
-  }
-
-  private clearSourceCaptionDecorations(): void {
-    for (const el of this.sourceCaptionEls) {
-      el.classList.remove(SOURCE_CAPTION_CLASS)
-      for (const type of ['table', 'figure', 'code'] as const) el.classList.remove(`${SOURCE_CAPTION_CLASS}-${type}`)
-      el.removeAttribute(SOURCE_CAPTION_ATTR)
-    }
-    this.sourceCaptionEls = new Set()
   }
 
   /** Locate the standalone source caption paragraph adjacent to a target. */

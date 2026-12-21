@@ -218,6 +218,7 @@ export interface CaptionServiceContext {
     hasCaptionLine?: boolean
     fixedNumber?: string
     explicit?: boolean
+    fallback?: string
   }>
   /** Phase 6: authoritative heading snapshot consumed for Figure/Table/Code numbering. */
   getHeadingNumberingSnapshot?: () => HeadingNumberingSnapshot | null
@@ -2121,9 +2122,9 @@ export class CaptionService {
     let recordId: string | null = null
     let currentName: string | undefined
     if (target.type === 'figure') {
-      // Figure name source = Markdown alt; a legacy sidecar-only name stays
+      // Prefer the explicit figure title, then Markdown alt; a legacy sidecar-only name stays
       // PENDING and is still shown (read-only) until the user migrates it.
-      const alt = (target.alt ?? '').trim()
+      const alt = this.sourceCaptionTitle('figure', target.ordinal) ?? (target.alt ?? '').trim()
       if (alt !== '') {
         currentName = alt
       } else {
@@ -2186,7 +2187,7 @@ export class CaptionService {
     let recordId: string | null = null
     let currentName: string | undefined
     if (target.type === 'figure') {
-      const alt = (target.alt ?? '').trim()
+      const alt = this.sourceCaptionTitle('figure', target.ordinal) ?? (target.alt ?? '').trim()
       if (alt !== '') {
         currentName = alt
       } else {
@@ -2278,7 +2279,7 @@ export class CaptionService {
     const target = this.adapter.resolveTargetForElement(el)
     if (!target) return null
     if (target.type === 'figure') {
-      const alt = (target.alt ?? '').trim()
+      const alt = this.sourceCaptionTitle('figure', target.ordinal) ?? (target.alt ?? '').trim()
       if (alt !== '') return alt
       return this.pendingFigureName(target.root)?.title ?? null
     }
@@ -2297,28 +2298,12 @@ export class CaptionService {
     type: CaptionTargetType,
     ordinal: number,
   ): string | null {
-    if (type !== 'table' && type !== 'code') return null
     try {
       const rows = this.ctx.getSourceCaptionNames?.() ?? []
       const hit = rows.find(row =>
-        row.type === type && row.ordinal === ordinal && row.title.trim() !== '')
+        row.type === type && row.ordinal === ordinal && (type !== 'figure' || row.explicit) && row.title.trim() !== '')
       return hit?.title.trim() ?? null
     } catch { return null }
-  }
-
-  /**
-   * R73/R74 — the Markdown source ALREADY renders this caption paragraph. The
-   * plugin must not paint a second decoration on top of it (that produced
-   * `代码 2-1 数据读取` twice). The source paragraph stays the visible authority.
-   */
-  private hasSourceCaptionLine(type: CaptionTargetType, ordinal: number): boolean {
-    try {
-      const rows = this.ctx.getSourceCaptionNames?.() ?? []
-      return rows.some(row =>
-        row.type === type
-        && row.ordinal === ordinal
-        && (row.hasCaptionLine === true || row.title.trim() !== ''))
-    } catch { return false }
   }
 
   /**
@@ -2520,6 +2505,13 @@ export class CaptionService {
       name: string | undefined
       recordId: string | null
     }
+    const rows = this.ctx.getSourceCaptionNames?.() ?? []
+    const sourceByTarget = new Map(rows.map(row => [row.type + ':' + row.ordinal, row]))
+    const sourceTitle = (target: CaptionTarget) => sourceByTarget.get(target.type + ':' + target.ordinal)
+    const existingCaption = (target: CaptionTarget) => {
+      const row = sourceTitle(target)
+      return row?.hasCaptionLine || !!row?.title.trim() || this.adapter.hasHtmlTableCaption(target)
+    }
     const plan: PlanItem[] = []
     const targetCounts: Record<CaptionTargetType, number> = { table: 0, figure: 0, code: 0 }
     const eligibleCounts: Record<CaptionTargetType, number> = { table: 0, figure: 0, code: 0 }
@@ -2535,11 +2527,12 @@ export class CaptionService {
       let recordId: string | null
       let name: string | undefined
       if (type === 'figure') {
-        // Figure name source of truth = Markdown image alt (target.alt projection).
+        // Explicit figure titles take precedence over the legacy alt projection.
         // A legacy sidecar-only name is PENDING: still rendered from the sidecar
         // (read-only) without rewriting the document on open.
         const rawAlt = target.alt ?? ''
-        const alt = rawAlt.trim()
+        const source = sourceTitle(target)
+        const alt = (source?.explicit && source.title.trim()) || rawAlt.trim()
         const pending = alt === '' ? this.pendingFigureName(target.root) : null
         name = alt !== '' ? alt : pending?.title
         recordId = alt === '' ? (pending?.recordId ?? null) : null
@@ -2558,7 +2551,7 @@ export class CaptionService {
         const record = recordId ? this.registry.getById(recordId) : null
         name = record && record.title.trim() !== ''
           ? record.title
-          : (this.sourceCaptionTitle(type, ordinal) ?? undefined)
+          : (sourceTitle(target)?.title.trim() || undefined)
       }
       const hasCaptionRecord = !!recordId
       const hasName = !!name
@@ -2569,7 +2562,7 @@ export class CaptionService {
       else if (!target.root.isConnected) { decision = 'SKIP'; reason = 'TARGET_DISCONNECTED' }
       // R73 — an existing source caption paragraph is already visible; a second
       // decoration would duplicate it. The source line remains authoritative.
-      else if (this.hasSourceCaptionLine(type, ordinal) || this.adapter.hasHtmlTableCaption(target)) { decision = 'SKIP'; reason = 'SOURCE_CAPTION_PRESENT' }
+      else if (existingCaption(target)) { decision = 'SKIP'; reason = 'SOURCE_CAPTION_PRESENT' }
       else { decision = 'RENDER'; reason = 'ENABLED_LIVE_TARGET' }
 
       // Phase 7R.3.9: per-target success detail is VERBOSE-ONLY (large documents
@@ -2835,9 +2828,6 @@ export class CaptionService {
     this.captionDeferredRetry.markComplete()
     this.captionReconcileInitialCount++
 
-    const rows = this.ctx.getSourceCaptionNames?.() ?? []
-    const sourceByTarget = new Map(rows.map(row => [row.type + ':' + row.ordinal, row]))
-    const sourceTitle = (target: CaptionTarget) => sourceByTarget.get(target.type + ':' + target.ordinal)
     const objectEntries: CaptionObjectEntry[] = numberingTargets.map((target, i) => {
       const res = captionResolutions[i]
       const resolved = res.decision !== 'TRANSIENT_UNRESOLVED'
@@ -2967,8 +2957,8 @@ export class CaptionService {
       // second node, but it must share the SAME typography as a generated one.
       this.adapter.decorateSourceCaptions(
         numberingTargets
-          .filter(t => this.hasSourceCaptionLine(t.type, t.ordinal) || this.adapter.hasHtmlTableCaption(t))
-          .map(t => ({ target: t, explicit: sourceTitle(t)?.explicit, position: sourceTitle(t)?.explicit
+          .filter(existingCaption)
+          .map(t => ({ target: t, explicit: sourceTitle(t)?.explicit, fallback: sourceTitle(t)?.fallback, position: sourceTitle(t)?.explicit
             ? t.type === 'figure' ? 'below' : 'above' : resolveCaptionTypeSettings(this.captionSettings, t.type).position })),
         disabledTypes,
       )

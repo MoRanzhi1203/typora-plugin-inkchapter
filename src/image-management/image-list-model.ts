@@ -1,13 +1,14 @@
 import * as path from 'path'
 import type { MarkdownImageReference } from './image-asset-model'
-import { adjacentImageCaption } from './image-caption'
+import { adjacentImageCaption, type figureBindings } from './image-caption'
 
-export function imageLabel(markdown: string, ref: MarkdownImageReference, i: number) {
+export function imageLabel(markdown: string, ref: MarkdownImageReference, i: number, lookup: ReturnType<typeof figureBindings>) {
   const { kind, fsPath, decoded } = ref.resolved
   const embedded = kind === 'data'
   const source = embedded ? '内嵌' : fsPath ? '本地' : /^https?:/i.test(decoded) ? '远程' : '异常'
-  const caption = adjacentImageCaption(markdown, ref)
-  const title = caption ? caption.label + caption.before : ref.altText || (fsPath && path.basename(fsPath)) || `图片 ${i + 1}`
+  const managed = lookup(ref)
+  const caption = !managed && adjacentImageCaption(markdown, ref)
+  const title = managed && !managed.blocked ? managed.label : caption ? caption.label + caption.before : ref.altText || (fsPath && path.basename(fsPath)) || `图片 ${i + 1}`
   const mime = embedded ? /^data:image\/([\w+.-]+)/i.exec(decoded)?.[1] : path.extname(decoded.split(/[?#]/)[0]).slice(1)
   const type = (mime || '未知').toLowerCase().replace(/^jpg$/,'jpeg').replace(/^svg\+xml$/,'svg')
   let bytes = -1

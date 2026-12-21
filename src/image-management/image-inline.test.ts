@@ -5,9 +5,50 @@ import * as path from 'path'
 import * as fs from 'fs'
 import { convertImageReferences, decodeInlineImage, imageInsertionPoint } from './image-inline'
 import { parseMarkdownImageReferences } from './image-asset-model'
+import { rewriteReferenceDestination } from './image-reference-rewrite'
+import { editImage } from './image-properties'
+import { figureBindings } from './image-caption'
 
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='
 const uri = 'data:image/png;base64,' + png
+
+it('keeps both figure identities and links across path conversion, embedding, extraction, migration and replacement', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ic-managed-'))
+  const file = path.join(dir,'sample.md'), src = path.join(dir,'same.png')
+  const data = Buffer.from(png,'base64')
+  const original = ['![说明一](same.png "提示一")','[图 1 一](#fig-first "ic:figure")',
+    '![说明二](same.png "提示二")','[图 2 二](#fig-second "ic:figure")',
+    '见[一](#fig-first "ic:name")和[二](#fig-second "ic:name")。'].join('\r\n\r\n')
+  const refs = (md:string) => parseMarkdownImageReferences(md,file)
+  const verify = (md:string) => {
+    const lookup = figureBindings(md)
+    expect(refs(md).map(ref => lookup(ref))).toMatchObject([
+      {id:'fig-first',name:'一',fallback:'说明一'},{id:'fig-second',name:'二',fallback:'说明二'},
+    ])
+    expect(md.slice(md.indexOf('[图 2'))).toBe(original.slice(original.indexOf('[图 2')))
+    expect(md.split('\r\n').slice(0,4)).toEqual(original.split('\r\n').slice(0,4))
+  }
+  try {
+    fs.writeFileSync(src,new Uint8Array(data))
+    let markdown = original
+    for (const action of ['absolute','relative','embed','extract','migrate'] as const) {
+      const result = await convertImageReferences({file,markdown,action,current:()=>true,
+        target:refs(markdown)[1].referenceId,directory:path.join(dir,action)})
+      await result.verifyAssets()
+      expect(result.markdown).not.toBe(markdown)
+      verify(markdown = result.markdown)
+      if (action === 'embed') expect(markdown).toContain(uri)
+      if (action === 'relative') expect(markdown).toBe(original)
+      if (action === 'extract' || action === 'migrate') expect(fs.readFileSync(result.files[0])).toEqual(data)
+    }
+    for (const dest of ['https://example.invalid/album/new.png','same.png']) {
+      markdown = rewriteReferenceDestination(markdown,refs(markdown)[1],dest)!
+      expect(refs(markdown)[1].rawDestination).toBe(dest)
+      verify(markdown)
+    }
+    verify(editImage(markdown,refs(markdown)[1],{width:'91%',align:'center',border:true,src:'other.png'}))
+  } finally { fs.rmSync(dir,{recursive:true,force:true}) }
+})
 
 it('keeps the original file and literal examples intact across embedding and extraction', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ic-inline-'))

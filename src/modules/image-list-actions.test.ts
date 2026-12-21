@@ -38,3 +38,10 @@ it('requires exact DOM correspondence and visible readback without focusing the 
   expect(() => locate.execute(target,doc)).toThrow('CAPABILITY_UNAVAILABLE')
   expect(img.scrollIntoView).toHaveBeenCalledTimes(2)
 })
+
+it('distinguishes managed names for repeated assets and projects the legacy alt exactly once', () => {
+  const doc = source(['![第一张](a.png)','[图 1](#fig-one "ic:figure")',
+    '![替代](a.png)','[图 2 独立名称](#fig-two "ic:figure")'].join('\n\n'))
+  expect(search.execute({},doc)).toMatchObject({total:2, items:[{title:'图 1 第一张'},{title:'图 2 独立名称'}]})
+  expect(search.execute({query:'独立名称'},doc)).toMatchObject({total:1,items:[{index:1,line:5}]})
+})

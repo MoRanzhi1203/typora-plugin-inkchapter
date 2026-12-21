@@ -22,12 +22,13 @@ function editTitle(item: DocumentObject, md: string, change: Extract<ObjectChang
   const name = change.name.trim()
   const mode = change.mode
   if (kind === 'formula' && (mode !== 'auto' || !name || item.captionRange)) throw Error('FORMULA_NAME_REQUIRED')
-  if (kind === 'figure' && !item.definitionText && !item.captionRange && name === item.name && name) throw Error('IMAGE_ALT')
   const number = mode === 'manual' ? change.number.trim() : item.numbering.expected?.numberText || item.numbering.resumeNumber || item.effectiveNumber
   const numbered = kind !== 'formula' && mode !== 'none'
   if (numbered && (!item.prefix || !new RegExp('^' + NUMBER_TOKEN + '$').test(number))) throw Error('NUMBER_REQUIRED')
   if (!numbered && !name) throw Error('NAME_REQUIRED')
-  const label = numbered ? [item.prefix,number,name].filter(Boolean).join(' ') : name
+  // A number-only link inherits the original alt; do not duplicate it when changing modes.
+  const titleName = kind === 'figure' && name === item.figureAlt && name !== item.numbering.detectedTitle ? '' : name
+  const label = numbered ? [item.prefix,number,titleName].filter(Boolean).join(' ') : name
   const title = objectDefinition(kind, label, item.persistentId, mode)
   if (item.metadataRange) {
     const { start, end } = item.metadataRange
@@ -73,7 +74,7 @@ export function planObjectChange(view: DocumentObjectRegistry, md:string, facts:
           if (!selected.has(old)) return old.binding !== o.binding || o.persistentId !== old.persistentId || old.name !== o.name
           if (change.action === 'release') return !!o.metadataRange || o.binding === 'ambiguous'
           if (o.persistentId !== old.persistentId || o.binding === 'ambiguous') return true
-          if (change.action === 'edit') return !o.metadataRange || o.mode !== change.mode || o.name !== change.name.trim()
+          if (change.action === 'edit') return !o.metadataRange || o.mode !== change.mode || o.name !== (change.name.trim() || old.figureAlt || '')
           return old.name !== o.name || (change.action === 'adopt' && !o.metadataRange)
         })) throw Error('OBJECT_CHANGE_MISMATCH')
     return after

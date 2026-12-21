@@ -25,6 +25,7 @@ export interface DocumentObject {
   readonly definitionText?: string
   readonly numberRange?: Readonly<SourceRange>
   readonly name: string
+  readonly figureAlt?: string
   readonly sourceRange: Readonly<SourceRange>
   readonly captionRange?: Readonly<SourceRange>
   readonly headingLine: number | null
@@ -85,6 +86,7 @@ export class DocumentObjectRegistry {
         numberRange: captionRange && caption?.numberOffset != null && caption.numberText ? Object.freeze({ ...captionRange,
           start: captionRange.start + caption.numberOffset, end: captionRange.start + caption.numberOffset + caption.numberText.length,
         }) : undefined,
+        figureAlt: item.figureAlt?.trim(),
         name: definition && kind === 'formula' ? definition.text : caption?.title || item.figureAlt?.trim() || '',
         sourceRange: Object.freeze(sourceRange), captionRange: captionRange && Object.freeze(captionRange),
         headingLine: item.headingLine, headingTitle: headingNames.get(item.headingLine ?? 0) ?? '',

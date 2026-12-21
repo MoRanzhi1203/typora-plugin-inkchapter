@@ -14,7 +14,7 @@ import { migrateObjectNumberingConfig } from '../heading-numbering/object-number
 import { getPublicPresetOptions, selectObjectPreset } from '../heading-numbering/object-numbering-presets'
 import type { ObjectNumberingConfig } from '../heading-numbering/object-numbering-engine'
 import { ObjectNumberPersistenceService } from '../heading-numbering/object-number-persistence-service'
-import { scanMarkdownNumberedObjects, type ObjectNumberingConfigs } from '../heading-numbering/object-number-persistence'
+import { scanMarkdownNumberedObjects, visibleCaption, type ObjectNumberingConfigs } from '../heading-numbering/object-number-persistence'
 import { headingDocumentKey, documentKeyReader } from './document-context'
 import { readObjectStructure } from './structure-snapshot'
 import { headingScope } from './heading-scope'
@@ -177,7 +177,7 @@ function captionRuntime(host: PackageHost, source: ReturnType<typeof requireSour
     }))
     const states = computeProductionDesiredCaptionStates(snapshot, entries, rules)
     const desired: ReconcileItem[] = []
-    const styled: { target: CaptionTarget; position: Position; prefix: string; explicit?: boolean }[] = []
+    const styled: { target: CaptionTarget; position: Position; prefix: string; explicit?: boolean; fallback?: string }[] = []
     const labels = new Map<Kind, Label[]>()
     for (const kind of collectors.keys()) {
       if (!rules[kind].enabled) continue
@@ -193,10 +193,11 @@ function captionRuntime(host: PackageHost, source: ReturnType<typeof requireSour
         const position = caption?.placement ?? rule.position
         const side = position === 'below' ? 'below' : 'above'
         const existing = !!caption || adapter.hasHtmlTableCaption(target)
-        if (existing) styled.push({ target, position: side, prefix: rule.prefix, explicit: !!obj.definition })
+        if (existing) styled.push({ target, position: side, prefix: rule.prefix, explicit: !!obj.definition,
+          fallback: !caption?.title ? obj.figureAlt?.trim() : undefined })
         else desired.push({ target, title: entry.name, label: state.renderedLabel, position: side,
           captionId: names.get(target)?.captionId ?? 'auto-' + kind + '-' + target.ordinal })
-        exported.push({ caption: obj.duplicateCaptions.length ? null : caption?.raw ?? (existing ? null : state.renderedLabel),
+        exported.push({ caption: obj.duplicateCaptions.length ? null : visibleCaption(obj) ?? (existing ? null : state.renderedLabel),
           below: side === 'below', existing })
       }
     }
@@ -268,7 +269,13 @@ function captionRuntime(host: PackageHost, source: ReturnType<typeof requireSour
       refresh()
     } }
   }
-  return { collectors, schedule, dispose, key, persistence, captionFrame, read: (markdown: string) => {
+  const image = (el: HTMLElement) => {
+    if (!current() || !root?.contains(el)) return null
+    const owner = adapter.resolveCaptionOwnerRoot(el)
+    if (owner?.type !== 'figure' || !root.contains(owner.root)) return null
+    return owner.root instanceof HTMLImageElement ? owner.root : owner.root.querySelector('img')
+  }
+  return { collectors, schedule, dispose, key, persistence, captionFrame, image, read: (markdown: string) => {
     if (!current() || markdown !== editor.getMarkdown()) return undefined
     return plan(markdown)?.labels
   } }
@@ -288,7 +295,8 @@ export function captionFeature(kind: Kind, title: string, collect: CaptionCollec
     for (const action of captionActions(kind, () => scope.signal.aborted ? undefined : runtime.persistence,runtime.captionFrame)) scope.expose(action)
     scope.provide(kind + '.rules',objectRules(kind,host.configuration))
     if (kind === 'code') scope.provide('object.rules',objectPolicies(host.configuration,runtime.key))
-    scope.provide(kind + '.captions', (markdown: string) => scope.signal.aborted ? undefined : runtime.read(markdown))
+    const read: CaptionReader = markdown => scope.signal.aborted ? undefined : runtime.read(markdown)
+    scope.provide(kind + '.captions', kind === 'figure' ? Object.assign(read,{ image:runtime.image }) : read)
     if (attach) scope.own(attach())
     const view = new CaptionPage(kind, title, host.settings, scope.signal, runtime)
     scope.own(host.home.addPage({ id: kind + '-caption', title, view }))

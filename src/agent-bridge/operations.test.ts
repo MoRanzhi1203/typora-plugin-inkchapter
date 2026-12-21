@@ -1985,6 +1985,27 @@ describe('image source proposals', () => {
     expect(c.live.markdown).toBe(original.replace('old','新名').replace('旧名','新名'))
     expect(run({ name: '新名' }).data.status).toBe('UNCHANGED')
   })
+  it('reviews a managed figure title and all its name references as one change and rechecks the source', () => {
+    const original = ['[旧名](#fig-a "ic:name")','![说明](same.png "提示")','[图 1 旧名](#fig-a "ic:figure")',
+      '[旧名](#fig-a "ic:name") 和 [自定义](#fig-a)'].join('\n\n')
+    for (const stale of [true,false]) {
+      const { c,run } = open()
+      c.live.markdown = original
+      expect(run({name:'新名',line:3},false).error.code).toBe('IME_ACTIVE')
+      const plan = run({name:'新名',line:3}).data
+      expect(plan).toMatchObject({status:'PREVIEW_READY',selectedChanges:3})
+      const request = {proposalId:plan.proposalId}
+      expect(c.call('request_apply',request).data.status).toBe('AWAITING_APPROVAL')
+      expect(c.review().groups).toHaveLength(1)
+      expect(c.review().groups[0].changes).toHaveLength(3)
+      expect(c.write).not.toHaveBeenCalled()
+      const revision = c.review().revision
+      if (stale) c.live.markdown += '!'
+      c.approve(revision)
+      expect(c.live.markdown).toBe(stale ? original + '!' : original.replaceAll('旧名','新名'))
+      expect(c.write).toHaveBeenCalledTimes(stale ? 0 : 1)
+    }
+  })
   it('requires the exact owner and rejects input activity, stale lines and destination changes', () => {
     const { c,run } = open()
     expect(open('inspect').run({ name:'图' }).error.code).toBe('PERMISSION_DENIED')

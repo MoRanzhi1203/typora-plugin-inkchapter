@@ -1,4 +1,6 @@
 import * as fs from 'fs'
+import { figureBindings } from './image-caption'
+import type { ObjectNumberingConfigs } from '../heading-numbering/object-number-persistence'
 import type { SourceLease } from '../infrastructure/document-source-transaction'
 import { parseMarkdownImageReferences } from './image-asset-model'
 import { filterImages, imageLabel, renderedImages, renderedTarget } from './image-list-model'
@@ -11,6 +13,7 @@ export interface ImageSelection {
 
 export function buildImageReferencePanel(input: {
   lease: SourceLease
+  configs?: ObjectNumberingConfigs
   locked: boolean
   current(): boolean
   copyImage(img: HTMLImageElement): Promise<string>
@@ -39,9 +42,10 @@ export function buildImageReferencePanel(input: {
   const report = (message: string) => { root.querySelector('output')!.textContent = message }
   const live = () => input.current() || (report('文档已变化，请重新打开图片页'), false)
   const initial = renderedImages()
+  const lookup = figureBindings(lease.markdown,input.configs)
   const items = refs.map((ref, i) => {
     const { fsPath } = ref.resolved
-    const { title, type, mime, source, bytes } = imageLabel(lease.markdown,ref,i)
+    const { title, type, mime, source, bytes } = imageLabel(lease.markdown,ref,i,lookup)
     const resolve = (all: HTMLImageElement[]) => renderedTarget(refs,i,all)
     const img = resolve(initial)
     const row = document.createElement('div')

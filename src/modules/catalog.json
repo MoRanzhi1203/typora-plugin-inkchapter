@@ -230,7 +230,7 @@
       "source-safety": "1.0.0"
     },
     "optional": [
-      "library"
+      "library", "figure-caption"
     ],
     "provides": ["image.convert", "image.placement", "image.uploader"],
     "host": [

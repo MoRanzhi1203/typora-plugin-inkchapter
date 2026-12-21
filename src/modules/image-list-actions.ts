@@ -4,6 +4,8 @@ import { imageTarget } from '../core/image-contract'
 import { factPages, index, label } from '../core/fact-pages'
 import { parseMarkdownImageReferences } from '../image-management/image-asset-model'
 import { filterImages, imageLabel, renderedImages, renderedTarget } from '../image-management/image-list-model'
+import { figureBindings } from '../image-management/image-caption'
+import type { ObjectNumberingConfigs } from '../heading-numbering/object-number-persistence'
 import { readImageLayout } from '../image-management/image-properties'
 
 const kinds = { local: '本地', remote: '远程', inline: '内嵌', issue: '异常' }
@@ -20,16 +22,17 @@ function references(source: ActionSource) {
   if (refs.length > 2048) throw new CapabilityError('LIMIT_EXCEEDED')
   return refs
 }
-export function imageListActions(): Binding[] {
+export function imageListActions(configs?: () => ObjectNumberingConfigs | undefined): Binding[] {
   const search = factPages('image.search','筛选本稿图片','按图名、文件名、来源、格式和体积查询，返回全文零基序号、一基行号及版式。未知体积为 -1。',row,
     () => true,(input,source) => {
       if (!source?.imageFacts) throw new CapabilityError('CAPABILITY_UNAVAILABLE')
       const refs = references(source), facts = source.imageFacts()
       if (facts.length !== refs.length) throw new CapabilityError('STALE_PLAN')
+      const lookup = figureBindings(source.markdown,source.markdown.includes('"ic:figure') ? configs?.() : undefined)
       const rows = refs.map((ref,index) => {
         const fact = facts[index], line = ref.startLine
         if (line !== fact.line || ref.syntax !== fact.syntax || ref.resolved.kind !== fact.kind) throw new CapabilityError('STALE_PLAN')
-        const meta = imageLabel(source.markdown,ref,index)
+        const meta = imageLabel(source.markdown,ref,index,lookup)
         const missing = ['missing','outside_or_unsafe','unsupported'].includes(fact.status)
         return { item: { ...meta, bytes: fact.bytes ?? meta.bytes, missing }, file: ref.resolved.fsPath, ref, index, line, status: fact.status }
       })

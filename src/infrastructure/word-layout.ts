@@ -2,7 +2,7 @@ import { deflateRawSync, inflateRawSync } from 'zlib'
 import * as fs from 'fs'
 import * as path from 'path'
 import { parseMarkdownImageReferences } from '../image-management/image-asset-model'
-import { adjacentImageCaption } from '../image-management/image-caption'
+import { adjacentImageCaption, figureBindings } from '../image-management/image-caption'
 import { wordCaptionStyle } from './word-captions'
 import { formatEquationLayout } from './word-equation-layout'
 import { ensureChapterStyle, formatTable, syncTableWidths, wordPage, wordStyles } from './word-typography'
@@ -10,6 +10,7 @@ import { academic, type Typography } from '../heading-numbering/document-typogra
 
 export function wordImagePlan(source: string, file: string) {
   const refs = parseMarkdownImageReferences(source, file)
+  const lookup = figureBindings(source)
   const images = typeof document==='undefined' ? [] : Array.from(document.querySelectorAll<HTMLImageElement>('#write .md-image img,#write .md-htmlblock img'))
   return refs.map((ref,index): {
     name:string; htmlSource?:string; markdownSource?:string; embedded?:string; ratio?:number; description?:string; asset?:string; caption:string | undefined; alt?:string; align?:string | null; width:string
@@ -18,8 +19,9 @@ export function wordImagePlan(source: string, file: string) {
     const src = image?.closest('.md-image')?.getAttribute('data-src') || image?.getAttribute('src')
     const ratio = image?.naturalHeight && image.naturalWidth && (src === ref.rawDestination || src === ref.resolved.decoded)
       ? image.naturalHeight / image.naturalWidth : undefined
+    const bound = lookup(ref)
     const adjacent = adjacentImageCaption(source, ref)
-    const caption = adjacent && adjacent.label + adjacent.before
+    const caption = bound && !bound.blocked ? bound.label : adjacent && adjacent.label + adjacent.before
     const asset = ref.resolved.fsPath || ref.resolved.raw
     const name = /^(data:image\/|https?:)/i.test(ref.resolved.raw) ? 'Image'
       : path.basename(ref.resolved.fsPath || ref.rawDestination)

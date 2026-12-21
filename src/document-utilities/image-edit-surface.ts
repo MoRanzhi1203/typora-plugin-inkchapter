@@ -5,6 +5,7 @@ export interface ImageEditSession {
   layout: ImageLayout
   name: string
   caption?: string
+  fallback?: string
   markdown: string
   current(): boolean
   writable(): boolean
@@ -380,7 +381,9 @@ export class ImageEditSurface {
         this.panel.append(conflict)
         actions.append(button('使用引用名称',()=>this.apply({alt:this.session.name})),button('使用题注',()=>this.apply({alt:caption})))
       }
-      if (this.session.name || caption) actions.append(button('清除名称',()=>this.apply({alt:''})))
+      if (this.session.fallback) {
+        if (this.session.name !== this.session.fallback) actions.append(button('恢复替代文字',()=>this.apply({alt:''})))
+      } else if (this.session.name || caption) actions.append(button('清除名称',()=>this.apply({alt:''})))
     } else {
       const pick = async (library:boolean) => {
         if (this.busy) return

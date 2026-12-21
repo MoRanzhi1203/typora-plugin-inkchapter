@@ -37,3 +37,39 @@ it('rejects mismatched references, invalid styles, markup and line breaks', () =
   for (const input of [{},{ width: '0%' },{ width: '100.1%' },{ width: '1px;top:3' },{ name: 'x\n# header' },{ name: '![a](b)' },{ name: 'a|b' }])
     expect(() => change(md,input)).toThrow('INVALID_REQUEST')
 })
+
+it('renames only a bound figure and its name links, never its alt, title or another use of the same file', () => {
+  const md = ['见 [旧名](#fig-two "ic:name") 和 [手写](#fig-two)',
+    '![首图描述](same.png "悬停一")','[图 1 首图](#fig-one "ic:figure")',
+    '![无障碍描述](same.png "悬停二")','[图 17   旧名](#fig-two "ic:figure:manual")',
+    '[旧名](#fig-two "ic:name") 与 [图 17](#fig-two "ic:ref")','~~~md\r\n[旧名](#fig-two "ic:name")\r\n~~~'].join('\r\n\r\n')
+  const expected = md.replaceAll('旧名','折线图').replace('~~~md\r\n[折线图]', '~~~md\r\n[旧名]')
+  const ref = parseMarkdownImageReferences(md,'d.md')[1]
+  expect(editImage(md,ref,{alt:'折线图'})).toBe(expected)
+  expect(change(md,{name:'折线图'},1,7)).toBe(expected)
+  const styled = change(expected,{width:'91%',align:'right',border:true},1,7)
+  expect(styled).toContain('alt="无障碍描述" title="悬停二"')
+  expect(change(styled,{name:'换名'},1,7)).toBe(styled.replaceAll('折线图','换名'))
+})
+
+it('refuses to guess a duplicate identity, a missing name target or a competing caption', () => {
+  const img = '![alt](a.png)', cap = '[图 1 甲](#fig-x "ic:figure")'
+  for (const md of [[img,cap,img,cap],[img,cap,'[图 2 乙](#fig-y "ic:figure")']].map(parts=>parts.join('\n\n'))) {
+    expect(() => change(md,{name:'新图'})).toThrow('PROTECTED_SOURCE')
+  }
+  const named = '![](a.png)\n\n' + cap + '\n\n[甲](#fig-x "ic:name")'
+  expect(() => change(named,{name:''})).toThrow('PROTECTED_SOURCE')
+})
+
+it('preserves a title without a number and safely encodes literal punctuation', () => {
+  const md = '![说明](a.png)\n\n[旧名](#fig-a "ic:figure:none")\n\n[旧名](#fig-a "ic:name")'
+  const ref = parseMarkdownImageReferences(md,'d.md')[0]
+  expect(editImage(md,ref,{alt:'A [B] & <C>'})).toBe(md.replaceAll('旧名','A &#91;B&#93; &#38; &#60;C&#62;'))
+  expect(() => editImage(md,ref,{alt:''})).toThrow(/无编号/)
+  expect(() => editImage(md,ref,{alt:'恶意\n插入'})).toThrow()
+})
+
+it('does not silently truncate a linked rename beyond the proposal budget', () => {
+  const md = '![说明](a.png)\n\n[图 1 原名](#fig-a "ic:figure")\n\n' + '[原名](#fig-a "ic:name") '.repeat(24)
+  expect(() => change(md,{name:'新名'})).toThrow('LIMIT_EXCEEDED')
+})

@@ -477,7 +477,7 @@ export default class extends Plugin<InkChapterSettings> {
   /** R61 — per-markdown cache of source caption names (table/code). */
   private sourceCaptionNameCache: {
     markdown: string
-    rows: Array<{ type: 'figure' | 'table' | 'code'; ordinal: number; title: string; hasCaptionLine: boolean; fixedNumber?: string; explicit?: boolean }>
+    rows: Array<{ type: 'figure' | 'table' | 'code'; ordinal: number; title: string; hasCaptionLine: boolean; fixedNumber?: string; explicit?: boolean; fallback?: string }>
   } | null = null
   /**
    * R11 acceptance-only Formula config override. It is applied to the runtime
@@ -1003,7 +1003,7 @@ export default class extends Plugin<InkChapterSettings> {
       const lease = this.source.lease()
       if (!path.isAbsolute(lease.key) || !this.source.isCurrent(lease)) return
       const panel = buildImageReferencePanel({
-        lease, locked,
+        lease, locked, configs: lease.markdown.includes('"ic:figure') ? this.resolveEffectiveObjectNumberingConfigs() : undefined,
         current: () => this.source.isCurrent(lease),
         copyImage: async img => {
           const result = await copyImage(img)
@@ -2553,7 +2553,7 @@ export default class extends Plugin<InkChapterSettings> {
             if (!file || !img?.isConnected) throw Error('请重新选择图片')
             const lease = this.source.lease()
             const ref = imageAt(img,lease.markdown,file)
-            const next = editImage(lease.markdown,ref,{alt:name})
+            const next = editImage(lease.markdown,ref,{alt:name},this.resolveEffectiveObjectNumberingConfigs())
             if (next !== lease.markdown) this.source.commit(next,'image',lease)
           } catch (error) { this.tasks.issue(failure('IMG','rename','图名未能更新',error,'请检查文档锁定状态并重新选择图片。')) }
         },
@@ -2569,12 +2569,13 @@ export default class extends Plugin<InkChapterSettings> {
             const view = this.objectNumberingPersistence?.getObjectRegistry()
             const rows = (view?.objects ?? [])
               .filter(({ numbering:o }) => o.kind !== 'formula' && o.captionLine != null)
-              .map(({ numbering:o, mode, metadataRange }) => ({
+              .map(({ numbering:o, mode, metadataRange, name }) => ({
                 fixedNumber: mode === 'auto' ? undefined : o.detectedNumber,
                 explicit: !!metadataRange,
                 type: o.kind as 'figure' | 'table' | 'code',
                 ordinal: o.ordinal,
                 title: o.detectedTitle.trim(),
+                fallback: o.kind === 'figure' && metadataRange && !o.detectedTitle.trim() ? name : undefined,
                 hasCaptionLine: true,
               }))
             this.sourceCaptionNameCache = { markdown, rows }
@@ -4579,8 +4580,8 @@ export default class extends Plugin<InkChapterSettings> {
         () => !!this.objectNumberingPersistence && !this.source.binding().mismatch && !document.body.classList.contains('typora-sourceview-on'),
         scope => numberedCopy(document,editor,
           () => this.objectNumberingPersistence!.materializeNumberedMarkdown(this.source.lease().markdown).objectPlan.nextMarkdown,scope))],
-      'image-edit': [...imageListActions(), imageEditAction('image.style')],
-      'figure-caption': [imageEditAction('figure.caption'), ...captionActions('figure',() => this.objectNumberingPersistence)],
+      'image-edit': [...imageListActions(() => this.resolveEffectiveObjectNumberingConfigs()), imageEditAction('image.style')],
+      'figure-caption': [imageEditAction('figure.caption',() => this.resolveEffectiveObjectNumberingConfigs()), ...captionActions('figure',() => this.objectNumberingPersistence)],
       'table-caption': captionActions('table',() => this.objectNumberingPersistence,md => this.captionService?.captionFrame(md)),
       'code-caption': captionActions('code',() => this.objectNumberingPersistence,md => this.captionService?.captionFrame(md)),
       formula: [formulaAction(() => this.source.lease().markdown, () => this.captionService?.formulaDocxExportPlans())],

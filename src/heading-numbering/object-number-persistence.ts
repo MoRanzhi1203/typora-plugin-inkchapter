@@ -118,6 +118,13 @@ export interface ScannedNumberedObject {
   duplicateCaptions: CaptionCandidate[]
 }
 
+/** Visible label only: a managed link's Markdown syntax is never a caption. */
+export function visibleCaption(item: ScannedNumberedObject): string | undefined {
+  if (!item.definition) return item.caption?.raw
+  const fallback = item.kind === 'figure' && !item.caption?.title && item.figureAlt?.trim()
+  return item.definition.text + (fallback ? ' ' + fallback : '')
+}
+
 export interface ParsedNumberedObjects {
   links: ObjectLinks
   objects: ScannedNumberedObject[]

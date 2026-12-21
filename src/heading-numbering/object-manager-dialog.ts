@@ -17,7 +17,6 @@ const errors: Record<string,string> = {
   REFERENCED:'该操作会使现有引用失效，请先处理引用。', RICH_CAPTION:'题名含其他格式，请先核对原文。',
   UNSAFE_CAPTION:'仅能接管相邻的纯文本题名，请检查所选对象。', NUMBER_REQUIRED:'请输入有效编号，如 2-1。',
   FORMULA_NAME_REQUIRED:'公式需使用非空可见名称，原有作者编号受保护。', NAME_REQUIRED:'无编号时需要填写名称。',
-  IMAGE_ALT:'图片原有替代文字保持不变，请为可见题名填写独立名称。',
 }
 
 export function openObjectManager(view:DocumentObjectRegistry, actions:ManagerActions) {
@@ -61,7 +60,8 @@ export function openObjectManager(view:DocumentObjectRegistry, actions:ManagerAc
     const items = selected(), one = items.length === 1 ? items[0] : undefined
     const protectedItem = items.some(item => item.binding === 'ambiguous' || item.binding === 'author-tag')
     form.querySelector('fieldset')!.hidden = !one || protectedItem
-    name.value = one?.kind === 'figure' && !one.captionRange ? '' : one?.name ?? ''
+    name.value = one?.kind === 'figure' ? one.numbering.detectedTitle : one?.name ?? ''
+    name.placeholder = one?.figureAlt ? '留空沿用：' + one.figureAlt : ''
     mode.value = one?.mode ?? 'auto'; mode.parentElement!.hidden = one?.kind === 'formula'
     number.value = one?.effectiveNumber ?? ''
     refs.replaceChildren(new Option('引用位置（' + (one?.references.length ?? 0) + '）',''))

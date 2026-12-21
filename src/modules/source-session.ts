@@ -340,8 +340,11 @@ export class SourceSession {
       },
     })
   }
+  objectConfigs() {
+    return this.host.objects?.()?.getDiagnosticsFacts().configs
+  }
   captionPrefixes() {
-    const configs = this.host.objects?.()?.getDiagnosticsFacts().configs
+    const configs = this.objectConfigs()
     return configs && { figure: configs.figure.prefix, table: configs.table.prefix, code: configs.code.prefix }
   }
   /** Reconcile only after the transaction verified the exact live buffer. Never issue a save. */

@@ -1556,6 +1556,26 @@ describe('V3 image toolbar (container-bound)', () => {
     expect(native.defaultPrevented).toBe(false)
   })
 
+  it('opens the managed figure name only on the visible label, leaving native link editing alone', () => {
+    const caption = document.createElement('p')
+    caption.className = 'inkchapter-source-caption-figure'
+    caption.innerHTML = '<a class="md-inner-link" title="ic:figure:manual"><span>图 17 甲</span></a><span class="md-url">#fig-a</span>'
+    const session = editSession(), begin = vi.fn(() => session)
+    harness = createHarness({imageAssetActions:{begin, captionImage: node => node === caption ? harness!.img : null}})
+    harness.write.append(caption)
+    const label = caption.querySelector('a span')!
+    const click = (el:Element, ctrlKey=false) => el.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true,detail:2,ctrlKey}))
+    expect(click(caption)).toBe(true)
+    expect(click(caption.querySelector('.md-url')!)).toBe(true)
+    expect(click(label,true)).toBe(true)
+    expect(begin).not.toHaveBeenCalled()
+    expect(click(label)).toBe(false)
+    expect(imageBar()?.querySelector('[name=alt]')).toBeTruthy()
+    label.dispatchEvent(new MouseEvent('pointerdown',{button:2,bubbles:true,cancelable:true}))
+    expect(imageBar()?.querySelector('[name=alt]')).toBeFalsy()
+    expect(session.commit).not.toHaveBeenCalled()
+  })
+
   it('preserves an IME composition and invalidates delayed commits on unload', () => {
     const {session,bar,click,harness} = openEditor()
     click('更多图片操作'); click('编辑图片名称')

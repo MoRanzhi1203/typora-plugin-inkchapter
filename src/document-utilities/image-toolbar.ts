@@ -747,7 +747,11 @@ export class ImageToolbar {
   }
 
   private handleCaption(event: MouseEvent, el: Element): boolean {
-    const caption = el.closest<HTMLElement>('.inkchapter-caption-figure')
+    if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return false
+    const link = el.closest('a.md-inner-link')
+    const caption = el.closest<HTMLElement>('.inkchapter-caption-figure') ??
+      (link?.getAttribute('title')?.split(':',2).join(':') === 'ic:figure'
+        ? link.closest<HTMLElement>('.inkchapter-source-caption-figure') : null)
     if (!caption || !this.boundRoot?.contains(caption)) return false
     const image = this.opts.imageAssetActions?.captionImage?.(caption)
     if (!image) return false

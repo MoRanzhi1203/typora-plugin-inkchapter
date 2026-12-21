@@ -1,4 +1,4 @@
-import { applySourcePatches } from '../infrastructure/document-source-transaction'
+import { applySourcePatches, type SourcePatch } from '../infrastructure/source-patches'
 import { parseMarkdownImageReferences, type MarkdownImageReference } from './image-asset-model'
 import { referenceTitle, detachedImageToken } from './image-reference-rewrite'
 
@@ -12,7 +12,8 @@ export interface ImageChange {
   border?: boolean
 }
 
-import { adjacentImageCaption } from './image-caption'
+import type { ObjectNumberingConfigs } from '../heading-numbering/object-number-persistence'
+import { adjacentImageCaption, figureBindings } from './image-caption'
 export { adjacentImageCaption }
 
 export function imageAt(img: HTMLImageElement, source: string, file: string) {
@@ -36,11 +37,26 @@ function attribute(tag: string, name: string, value: string | null) {
     : tag.replace(/(\s*\/?>)$/, end => replacement + end)
 }
 
-export function editImage(source: string, ref: MarkdownImageReference, patch: ImageChange) {
-  return applySourcePatches(source, planImageEdit(source,ref,patch))
+export function editImage(source: string, ref: MarkdownImageReference, patch: ImageChange, configs?:ObjectNumberingConfigs) {
+  return applySourcePatches(source, planImageEdit(source,ref,patch,configs))
 }
 
-export function planImageEdit(source: string, ref: MarkdownImageReference, patch: ImageChange) {
+export function planImageEdit(source: string, ref: MarkdownImageReference, patch: ImageChange, configs?:ObjectNumberingConfigs,
+  bound = patch.alt === undefined ? undefined : figureBindings(source,configs)(ref)): SourcePatch[] {
+  if (patch.alt !== undefined) {
+    if (bound?.blocked) throw Error('无法核实图名归属，请先检查文档对象。')
+    if (bound) {
+      const { alt, ...other } = patch
+      const edits = [...bound.rename(alt), ...planImageEdit(source,ref,other,configs)]
+      const next = applySourcePatches(source,edits)
+      const index = parseMarkdownImageReferences(source,'').findIndex(r => r.tokenStart === ref.tokenStart && r.tokenEnd === ref.tokenEnd)
+      const image = parseMarkdownImageReferences(next,'')[index]
+      const after = image && figureBindings(next,configs)(image)
+      if (!after || after.blocked || after.id !== bound.id || after.mode !== bound.mode || image.altText !== ref.altText
+          || after.name !== (alt.trim() || bound.fallback)) throw Error('图名或引用校验失败。')
+      return edits
+    }
+  }
   const before = source.slice(ref.tokenStart, ref.tokenEnd)
   const patches = []
   if (!Object.keys(patch).length) return []
