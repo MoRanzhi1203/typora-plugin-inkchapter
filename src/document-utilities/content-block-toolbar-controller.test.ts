@@ -1430,13 +1430,20 @@ describe('V3 image toolbar (container-bound)', () => {
     expect(harness.write.querySelector('.inkchapter-image-actions-selected')).toBeNull()
   })
 
-  it('toggles the caption editor with either gesture and cancels unconfirmed changes', async () => {
+  it.each([false, true])('toggles the caption editor without committing drafts (image link expanded: %s)', async expanded => {
     const session = editSession()
     const caption = document.createElement('div')
     caption.className = 'inkchapter-caption-figure'
     const begin = vi.fn(() => session)
     harness = createHarness({imageAssetActions:{begin, captionImage: node => node === caption ? harness!.img : null}})
     harness.write.append(caption)
+    const wrapper = harness.img.closest('.md-image')!
+    wrapper.classList.toggle('md-expand', expanded)
+    if (expanded) {
+      const press = pointerDown()
+      harness.img.dispatchEvent(press)
+      expect(press.defaultPrevented).toBe(false)
+    }
     const doubleClick = () => caption.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true,detail:2}))
     const rightClick = () => {
       caption.dispatchEvent(new MouseEvent('pointerdown',{button:2,bubbles:true,cancelable:true}))
@@ -1459,6 +1466,11 @@ describe('V3 image toolbar (container-bound)', () => {
       expect(field.value).toBe('原图')
       field.value = '未完成'
       field.dispatchEvent(new Event('input'))
+      wrapper.classList.toggle('md-expand', !expanded)
+      harness.controller.syncGeometry()
+      wrapper.classList.toggle('md-expand', expanded)
+      harness.controller.syncGeometry()
+      expect(input()?.value).toBe('未完成')
       caption.dispatchEvent(pointerDown())
       caption.click()
       expect(input()).toBe(field)

@@ -336,7 +336,7 @@ export class ImageToolbar {
     } catch { this.showImageFeedback('error','无法确认此引用，仅可复制') }
   }
 
-  private showImageBar(target: ContentBlockTarget): void {
+  private showImageBar(target: ContentBlockTarget, fromCaption = false): void {
     const anchor = this.resolveImageAnchor(target)
     if (this.imageAnchorEl !== anchor) {
       this.releaseImageAnchor()
@@ -354,7 +354,7 @@ export class ImageToolbar {
     this.updateImageBarState(target.element as HTMLImageElement)
     this.watchImageSize(target.element as HTMLImageElement)
     // 先按图片真实边界定位，再显示，避免出现“先显示在块右侧再跳回”的闪烁。
-    this.positionImageBar()
+    this.positionImageBar(fromCaption)
     this.imageBar.setAttribute(IMAGE_BAR_VISIBLE_ATTR, 'true')
   }
 
@@ -363,7 +363,7 @@ export class ImageToolbar {
    * overlay 根是 position:fixed;inset:0 的全视口层，因此 left/top 即视口坐标；
    * 滚动时由 onEditorScroll 以单帧 rAF 重新定位，不使用轮询。
    */
-  private positionImageBar(): void {
+  private positionImageBar(openingName = false): void {
     const target = this.imageTarget
     const anchor = this.imageAnchorEl
     if (!target || !anchor || !this.imageBar.isConnected) return
@@ -375,7 +375,10 @@ export class ImageToolbar {
       this.dropImageBar()
       return
     }
-    if (document.body.classList.contains('typora-sourceview-on') || img.closest('.md-expand') || (this.imageSession && !this.imageSession.current())) {
+    // The first layout runs before the name field opens. Later layouts must
+    // keep its draft even when Typora expands or collapses the inline link.
+    const editingLink = !openingName && !this.imageEditor?.editingName && img.closest('.md-expand')
+    if (document.body.classList.contains('typora-sourceview-on') || editingLink || (this.imageSession && !this.imageSession.current())) {
       this.dropImageBar()
       return
     }
@@ -704,7 +707,7 @@ export class ImageToolbar {
     if (this.imageTarget?.element !== img) {
       if (this.imageEditor && !this.imageEditor.finish()) return
       this.dropImageBar()
-      this.showImageBar(target)
+      this.showImageBar(target, !!caption)
     }
     this.closeImageMenu()
     if (caption) this.imageEditor?.open('name',caption)
