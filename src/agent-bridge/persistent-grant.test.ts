@@ -4,6 +4,7 @@ import * as path from 'path'
 import {tmpdir} from 'os'
 import { navigationFiles } from '../modules/navigation-files'
 import { assetServices } from './assets'
+import { ResourceTasks } from './tasks'
 import { DirectService } from './direct-service'
 import { ClientTrust,qaResourceKeys } from './client-trust'
 import { signedSession,signer } from './instance-fixture'
@@ -55,7 +56,16 @@ describe('direct client policy',()=>{
     if(automation==='manual') {
       expect(await a.sessions.handoff(p.id)).toBe(true)
       p.call('get_edit_state',token)
-    } else p.call('get_edit_state',token,{...ref,method:'acquire'})
+    } else {
+      const acquire=()=>p.call('get_edit_state',token,{...ref,method:'acquire'})
+      const busy=vi.spyOn(ResourceTasks.prototype,'busy','get').mockReturnValue(true)
+      try {
+        acquire()
+        await vi.waitFor(()=>expect(p.reply()?.error?.code).toBe('TASK_BUSY'))
+        expect(a.sessions.editing.busy).toBe(false)
+      } finally { busy.mockRestore() }
+      acquire()
+    }
     await vi.waitFor(()=>expect(p.reply()?.data?.ownerEpoch).toBeTruthy())
     const ownerEpoch=p.reply().data.ownerEpoch
     const job=p.call('export_document',token,{...args,ownerEpoch,conflict:'reject'})

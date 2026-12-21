@@ -138,13 +138,16 @@ export class Sessions {
     const peer = this.peers.get(id), source = this.source
     if (peer?.direct && peer.taskGrant?.automation && peer.taskGrant.automation!=='manual' && !automatic) return false
     if (this.opening || !peer?.grant?.continuous || !source.lockEditor || !source.inputClear || !this.io.reserve || !source.writer ||
-        this.editing.busy || this.saving || peer.saveUnknown || peer.reserving || peer.tasks?.busy || peer.inbox?.receipt || peer.operations?.reviewing) return false
+        this.editing.busy || peer.saveUnknown || peer.reserving || peer.inbox?.receipt) return false
     const input=source.inputRevision?.()
     if (automatic && !this.automatic(peer)) throw new Refusal('PERMISSION_DENIED')
     if (automatic && (input===undefined || input<0)) throw new Refusal('EDIT_BUSY')
     let ticket: string | undefined
     try {
-      if ([...this.peers.values()].some(p => p.tasks?.busy || p.operations?.reviewing)) return false
+      if (this.saving || [...this.peers.values()].some(p => p.tasks?.busy || p.operations?.reviewing)) {
+        if (automatic) throw new Refusal('TASK_BUSY')
+        return false
+      }
       const target = this.target(peer)
       const lock = source.documentLock?.()
       if (unlockOnly && (!lock?.locked || lock.root !== target.lease.root || !source.writer.lockBaseline ||
