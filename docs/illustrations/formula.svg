@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="367" viewBox="0 0 960 367" role="img" aria-labelledby="title" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif">
+<title id="title">只给独立公式块排号</title>
+<rect x="1" y="1" width="958" height="365" rx="18" fill="#fbfcfc" stroke="#c7d8de"/>
+<rect x="31" y="28" width="6" height="27" rx="3" fill="#007365" stroke="none"/>
+<text x="53" y="51" font-size="27" font-weight="700" fill="#162e40" text-anchor="start">只给独立公式块排号</text>
+<text x="925" y="49" font-size="18" font-weight="500" fill="#415c6d" text-anchor="end">呈现示意</text>
+<path d="M32 74H928" stroke="#c7d8de" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<rect x="35" y="98" width="350" height="196" rx="10" fill="#e7effd" stroke="none"/>
+<text x="58" y="137" font-size="21" font-weight="700" fill="#2957a3" text-anchor="start">Markdown 源码</text>
+<text x="64" y="182" font-size="24" font-weight="400" fill="#162e40" text-anchor="start">$$</text>
+<text x="64" y="222" font-size="25" font-weight="400" fill="#162e40" text-anchor="start">E = mc^2</text>
+<text x="64" y="262" font-size="24" font-weight="400" fill="#162e40" text-anchor="start">$$</text>
+<path d="M409 195H469m-8 -7 8 7-8 7" stroke="#007365" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<rect x="494" y="98" width="430" height="196" rx="10" fill="white" stroke="#c7d8de"/>
+<text x="516" y="137" font-size="21" font-weight="700" fill="#007365" text-anchor="start">启用公式自动编号后</text>
+<text x="700" y="218" font-size="36" font-weight="600" fill="#162e40" text-anchor="middle">E = mc²</text>
+<text x="894" y="216" font-size="24" font-weight="600" fill="#007365" text-anchor="end">(1)</text>
+<text x="480" y="338" font-size="21" font-weight="400" fill="#415c6d" text-anchor="middle">公式号显示在右侧，原式不需要另加标签。行内公式不参与计数。</text>
+</svg>

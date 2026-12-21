@@ -1,5 +1,7 @@
 # 常见问题
 
+![入口或效果不对时，从哪里查起](illustrations/troubleshoot.svg)
+
 ## 为什么控制台不再显示逐次诊断
 
 正常使用保留加载、卸载、警告及错误。需要复现时，仅在测试文档所在窗口的开发者工具设置 `globalThis.__inkchapter_audit_console__ = true`，完成后设为 `false`。也可在启动前设置 `INKCHAPTER_AUDIT_CONSOLE=1`；窗口布尔值优先。主动执行诊断命令仍会按命令输出。详细记录可能含标题、题注、源码、路径或几何数据，分享前先脱敏。

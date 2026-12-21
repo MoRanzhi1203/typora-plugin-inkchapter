@@ -2,6 +2,8 @@
 
 在[开发环境](docs/operations/environment.md)中从最新 `main` 创建分支。先用合成文档复现问题，说明预期行为，保留原有断言。涉及宿主特性的变更注明 Windows、Typora 和框架版本，以及实际验证范围。
 
+![一次修改从复现到交付](docs/illustrations/development.svg)
+
 ```sh
 pnpm install --frozen-lockfile
 git config core.hooksPath .githooks

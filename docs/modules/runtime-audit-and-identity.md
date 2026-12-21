@@ -4,6 +4,8 @@
 
 面向开发者/自动化：提供"这次加载到底是不是**这一次**构建、**这一个** vault、**这一个**进程"的可验证证据。用户不可见。
 
+![如何证明运行的是刚构建的版本？](../illustrations/runtime.svg)
+
 ## 2. 当前实现状态
 
 - 已实现：`RUNTIME-IDENTITY-FINAL` 身份快照、`inkchapter-runtime-load.json` 落盘、JSONL forensic 日志 sink、运行时证据采集。

@@ -15,6 +15,8 @@ The format library allows users to create, edit, and apply custom numbering form
 
 **Three distinct concepts with separate storage:**
 
+![A library edit does not reapply a format](../illustrations/version-adr.svg)
+
 ### 1. Format Definition (in FormatLibrary)
 - The canonical source of a format's current definition
 - Stored in `settings.formatLibrary.formats[]`

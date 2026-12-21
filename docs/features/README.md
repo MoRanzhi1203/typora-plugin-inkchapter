@@ -2,6 +2,8 @@
 
 [安装与升级](../INKCHAPTER-FEATURE-GUIDE.md)后，先在命令面板搜索下表中的功能，或在设置中打开墨章。完整包包含综合工作台；组合包只装所选功能和必需依赖，服务模块不一定增加菜单。要用外部客户端，从 [Agent 联通](agent-bridge.md)开始。日常独立写作无需安装连接器。
 
+![从手头的任务找到功能](../illustrations/tasks.svg)
+
 下表按[模块目录](../../src/modules/catalog.json)列出 19 项。依赖栏括号内是可选模块；配置栏“—”表示没有独占的模块配置键，共享排版、文档范围或本机授权可能仍会影响结果。选装模块后先检查依赖和启用状态；停用前查看受影响的使用方。点击左侧名称看操作与排障，源码链接供开发者追踪。
 
 |任务与说明|入口|模块源码|依赖|配置键|提供的服务|
@@ -25,6 +27,8 @@
 |[表格题注](object-captions.md)|表格工具栏 → 表名|[table-caption](../../src/modules/table-caption-entry.ts)|source-safety|caption.types.table|table.captions、table.rules|
 |[代码编号](object-captions.md)|代码块工具栏 → 名称|[code-caption](../../src/modules/code-caption-entry.ts)|source-safety|caption.types.code、objectNumberingPersistence|code.captions、code.rules、object.rules|
 |[Agent 联通](agent-bridge.md)|外部客户端直连；设置 → Agent 联通|[agent-bridge](../../src/modules/agent-bridge-entry.ts)|source-safety（headings、paragraph、check、repair、navigation、library、github、image-edit、web-render、word、pdf、png、formula、figure-caption、table-caption、code-caption）|—|—|
+
+![Word 适合修订，PDF 固定分页，PNG 适合长图，HTML 随窗口重排](../illustrations/export-choice.svg)
 
 完整包另有下列跨模块入口：
 

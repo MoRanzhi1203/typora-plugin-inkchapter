@@ -7,6 +7,8 @@
 - T2：pnpm test:t2，覆盖编辑、编号、折叠、资源及宿主入口。改事务、解析、资源身份或跨域配置时，另带受影响的适配器路径，按变更复跑对应主包及宿主场景。
 - T3：pnpm test:t3 全量自动化与静态门禁；冻结候选再按下文核验生产构建、四端身份、隔离 Typora、Word 及四格式。命令本身不启动宿主，不代表发布通过。
 
+![根据变更范围选择回归层级](../illustrations/testing.svg)
+
 ## Windows 宿主启动与退出（HU01—HU18）
 
 - 预览、desktop、测试库及 IME 共用 scripts/isolated_host.py 与 host_presets.py。只在 artifacts 直属专用 profile 下启动，禁止改正式账户。首次启动前为十六进制 UTF-8 JSON 的 profile.data 写入 enableAutoUpdate=false。已为 false 不重写，损坏配置保留并停止。完整预览仅导入验证过的数学、Pandoc 配置，不能靠跳过版本或延后日期通过。

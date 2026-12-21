@@ -12,6 +12,8 @@ MCP 和本地开发命令的 decision 只描述请求准入。ALLOW 不代表保
 
 ## 直连与恢复
 
+![先确定协作方式，再选择入口](../illustrations/agent-modes.svg)
+
 独立设置程序和 MCP 分别打包。签名实例配置使用 `--discover` 替代临时窗口。枚举仅匹配本机墨章管道；路由不是权限。连接仍由 LocalPipe 验证服务端进程映像，再对新挑战验签。resume 只能恢复已有持久记录，失败不进入配对。初始授权通过独立本机桌面确认；旧记录仍按原有客户端上下文和 24 小时期限制约。旧版邀请配置只迁移可逐字复核的同一入口，换用新实例，迁移本身不授予权限。发现时若已有其他管道，初次探测和显式列窗仍会通知待机窗口；隐式单窗口选择在发现多个目标时失效。隔离重启复用关闭计划与输入保护，只有独立设置明确授予 closeTabs 的隔离启动实例允许对唯一的已保存验收稿请求正常退出，调用方须独立核实退出结果。新记录将已验签指纹与客户端类型和实际文档或目录身份绑定。同一用户的本机进程不是安全沙箱。
 
 服务空闲退出不清除授权。没有在线管道时，连接程序用已签名身份更新对应唤醒标记。仅已加载联通组件、当前文稿匹配且本机服务未禁用的宿主可以按需启动；唤醒不授予权限。断线或令牌到期后下一次调用重新认证，旧文档标识、操作计划、回执和租约不迁移。多窗口先 list_windows，再按本次返回的 windowId 选择。禁止重放未知结果。
@@ -203,6 +205,8 @@ change_template 的 create / update 使用 definition={schema:1,changes}，chang
 
 ## 工作流与客户端技能
 
+![一次工作流中，各步骤如何使用已有授权？](../illustrations/workflow.svg)
+
 以下是可直接传给 validate 的 definition。list 不传名称，返回 configVersion；inspect 和 plan 按 name 查找。create / update 携带 definition，delete 不带。名称规则同模板，一库最多 24 条。只导出 inspect 的 definition；在目标库 validate 后用当地的名称和版本创建。不要复制文稿、连接资料、提示词、租约或执行记录。遇到不兼容的条目，list 标明 unavailable；保留原数据，换用兼容版本后再编辑。
 
 ```json
@@ -313,6 +317,8 @@ markdownCopy 绑定 markdownSource 和 markdownTarget 的本机物理目录。in
 [预案与回执](../../src/agent-bridge/document-files.ts)限定本地普通文件、非隐藏目录、单链接、8 MiB 内及统一换行的 UTF-8 稿件；副本沿用原稿 BOM 和换行，空稿无 BOM。执行前核对源和目录身份、版本、编辑权与授权，在[共享创建入口](../../src/infrastructure/markdown-file.ts)独占创建并同步，核对文件身份及全部字节。只证明文件生成，不声明已打开或原稿已保存。get_document_file_status 按 planId 读取本连接最多 64 个结果，达到上限拒绝新计划。FILE_VERIFIED 返回 bytes、sha256；OUTCOME_UNKNOWN 两者为空，不补写、不删除、不自动重试。与原位保存回执互不替代。
 
 ## 本稿连续操作与编辑权
+
+![先核对文稿和权限，临时冲突时等待，提交前重验并在完成后释放编辑权](../illustrations/agent-write.svg)
 
 配对只允许提案时沿用 perOperation。选择连续修改为本次连接、本窗口、本稿的 preAuthorized 文档授权，另有明确的允许保存选项。预设里的未选能力不会生效。当前不跨会话续权。客户端声明的名称、版本不能证明身份。编辑权由[本地状态机](../../src/agent-bridge/edit-ownership.ts)单独管理。通过用户主动交接、Broker 文件占用复核、原生输入检查和文档锁后，才进入 AGENT_OWNED。用户交接与收回只在本地，不提供申请或批准交接的 MCP 参数。
 
@@ -606,6 +612,8 @@ imageConvert 是独立勾选项，授权后从 get_capabilities 的 access.conve
 交接后用 inkchapter_execute_image_conversion 传 taskId、ownerEpoch。get_task_status 查询进度和回读，cancel_task 停止剩余工作。共用[图片转换器](../../src/agent-bridge/assets.ts)和[资源任务](../../src/agent-bridge/tasks.ts)。每次复制与正文提交前核验输入状态、编辑权和磁盘基线，提交前再核对副本。FILE_VERIFIED 只代表图片文件，BUFFER_VERIFIED 只代表正文缓冲，均不代表原稿已保存。收回即取消，已产生文件不回滚。旧提案和连续预案不能相互升级。
 
 ## 导出、图片与分享权限矩阵
+
+![判断一个客户端能否操作当前文稿](../illustrations/permissions.svg)
 
 下表沿用同一前缀。除正文权限外，含 dispatch 在内的附加权限均默认关闭。操作参数“意图”指文档引用加本连接唯一的 32 位小写十六进制 clientId。客户端发现 60 项工具；实际可用范围看配对后的 get_capabilities。组合包按需装配 word、pdf、png、web-render、library 和 image-edit；GitHub 需完整包、已初始化的图床配置和可用的本机认证服务。
 

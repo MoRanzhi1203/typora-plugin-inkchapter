@@ -2,6 +2,8 @@
 
 完整包在 [main.ts](../../src/main.ts) 建立服务、命令与页面；组合包从 [catalog.json](../../src/modules/catalog.json) 选择能力。各入口、配置键、必需与可选服务见[功能图谱](../features/README.md)。两种安装共享源码，但完整包的工作台、批处理和右键扩展不能从一条注册记录推断为单装已有。
 
+![从用户操作追踪到代码入口](../illustrations/modules.svg)
+
 源码定位、候选构建和专用测试库见[本地开发工具](local-development.md)。按需扩展的生成、测试、构建、升级和回滚见[声明式扩展 SDK](rule-sdk.md)。
 
 离线安装器和开发工具共用 [module-manager.mjs](../../scripts/module-manager.mjs) 的依赖解析、受审构建安装及独立回退。单模块请求进一步限制整个候选与旧包的差异，不能用一个模块的名称隐藏其他增删或版本变化。旧包摘要必须与安装账户保存的记录一致，首次安装没有回退点。整包替换不编辑用户文稿或配置。

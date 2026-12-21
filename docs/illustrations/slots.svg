@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="334" viewBox="0 0 960 334" role="img" aria-labelledby="title" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif">
+<title id="title">同一个编号样式槽，在两种起始层级下对应哪个标题？</title>
+<rect x="1" y="1" width="958" height="332" rx="18" fill="#fbfcfc" stroke="#c7d8de"/>
+<rect x="31" y="28" width="6" height="27" rx="3" fill="#007365" stroke="none"/>
+<text x="53" y="51" font-size="27" font-weight="700" fill="#162e40" text-anchor="start">同一个编号样式槽，在两种起始层级下对应哪个标题？</text>
+<text x="925" y="49" font-size="18" font-weight="500" fill="#415c6d" text-anchor="end">层级映射</text>
+<path d="M32 74H928" stroke="#c7d8de" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<rect x="34" y="96" width="170" height="48" rx="6" fill="#162e40" stroke="#c7d8de"/>
+<text x="119" y="128" font-size="21" font-weight="600" fill="white" text-anchor="middle">物理级别</text>
+<rect x="213" y="96" width="111" height="48" rx="6" fill="#e7effd" stroke="#c7d8de"/>
+<text x="268" y="128" font-size="21" font-weight="600" fill="#162e40" text-anchor="middle">H1</text>
+<rect x="333" y="96" width="111" height="48" rx="6" fill="#e7effd" stroke="#c7d8de"/>
+<text x="388" y="128" font-size="21" font-weight="600" fill="#162e40" text-anchor="middle">H2</text>
+<rect x="453" y="96" width="111" height="48" rx="6" fill="#e7effd" stroke="#c7d8de"/>
+<text x="508" y="128" font-size="21" font-weight="600" fill="#162e40" text-anchor="middle">H3</text>
+<rect x="573" y="96" width="111" height="48" rx="6" fill="#e7effd" stroke="#c7d8de"/>
+<text x="628" y="128" font-size="21" font-weight="600" fill="#162e40" text-anchor="middle">H4</text>
+<rect x="693" y="96" width="111" height="48" rx="6" fill="#e7effd" stroke="#c7d8de"/>
+<text x="748" y="128" font-size="21" font-weight="600" fill="#162e40" text-anchor="middle">H5</text>
+<rect x="813" y="96" width="111" height="48" rx="6" fill="#e7effd" stroke="#c7d8de"/>
+<text x="868" y="128" font-size="21" font-weight="600" fill="#162e40" text-anchor="middle">H6</text>
+<rect x="34" y="153" width="170" height="48" rx="6" fill="#162e40" stroke="#c7d8de"/>
+<text x="119" y="185" font-size="21" font-weight="600" fill="white" text-anchor="middle">从 H2 开始</text>
+<rect x="213" y="153" width="111" height="48" rx="6" fill="white" stroke="#c7d8de"/>
+<text x="268" y="185" font-size="21" font-weight="600" fill="#162e40" text-anchor="middle">题名</text>
+<rect x="333" y="153" width="111" height="48" rx="6" fill="#dff3eb" stroke="#c7d8de"/>
+<text x="388" y="185" font-size="21" font-weight="600" fill="#007365" text-anchor="middle">S1</text>
+<rect x="453" y="153" width="111" height="48" rx="6" fill="white" stroke="#c7d8de"/>
+<text x="508" y="185" font-size="21" font-weight="600" fill="#162e40" text-anchor="middle">S2</text>
+<rect x="573" y="153" width="111" height="48" rx="6" fill="white" stroke="#c7d8de"/>
+<text x="628" y="185" font-size="21" font-weight="600" fill="#162e40" text-anchor="middle">S3</text>
+<rect x="693" y="153" width="111" height="48" rx="6" fill="white" stroke="#c7d8de"/>
+<text x="748" y="185" font-size="21" font-weight="600" fill="#162e40" text-anchor="middle">S4</text>
+<rect x="813" y="153" width="111" height="48" rx="6" fill="white" stroke="#c7d8de"/>
+<text x="868" y="185" font-size="21" font-weight="600" fill="#162e40" text-anchor="middle">S5</text>
+<rect x="34" y="210" width="170" height="48" rx="6" fill="#162e40" stroke="#c7d8de"/>
+<text x="119" y="242" font-size="21" font-weight="600" fill="white" text-anchor="middle">从 H1 开始</text>
+<rect x="213" y="210" width="111" height="48" rx="6" fill="#dff3eb" stroke="#c7d8de"/>
+<text x="268" y="242" font-size="21" font-weight="600" fill="#007365" text-anchor="middle">S1</text>
+<rect x="333" y="210" width="111" height="48" rx="6" fill="white" stroke="#c7d8de"/>
+<text x="388" y="242" font-size="21" font-weight="600" fill="#162e40" text-anchor="middle">S2</text>
+<rect x="453" y="210" width="111" height="48" rx="6" fill="white" stroke="#c7d8de"/>
+<text x="508" y="242" font-size="21" font-weight="600" fill="#162e40" text-anchor="middle">S3</text>
+<rect x="573" y="210" width="111" height="48" rx="6" fill="white" stroke="#c7d8de"/>
+<text x="628" y="242" font-size="21" font-weight="600" fill="#162e40" text-anchor="middle">S4</text>
+<rect x="693" y="210" width="111" height="48" rx="6" fill="white" stroke="#c7d8de"/>
+<text x="748" y="242" font-size="21" font-weight="600" fill="#162e40" text-anchor="middle">S5</text>
+<rect x="813" y="210" width="111" height="48" rx="6" fill="white" stroke="#c7d8de"/>
+<text x="868" y="242" font-size="21" font-weight="600" fill="#162e40" text-anchor="middle">S6*</text>
+<text x="36" y="306" font-size="21" font-weight="400" fill="#415c6d" text-anchor="start">S1 对应第一个编号层级。* S6 是从 H1 开始时的可选扩展槽。</text>
+</svg>

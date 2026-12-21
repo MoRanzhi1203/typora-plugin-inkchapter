@@ -2,6 +2,8 @@
 
 使用方法、配置、依赖与排障见[功能图谱](../features/README.md)。下表按实现专题组织，多个专题可能属于同一个安装模块。
 
+![从用户操作追踪到代码入口](../illustrations/modules.svg)
+
 | 功能模块 | 简述 |
 |---|---|
 | [heading-numbering](heading-numbering.md) | 基础标题自动编号（H1-H6），开启/关闭切换，H1 可见性控制 |

@@ -7,6 +7,8 @@
 3. “编辑图片名称”填写不含编号的单行替代文字；有相邻图题时核对引用名称和题注，可选用其一并同步。复杂替代文字请在源码编辑。通过“替换当前图片…”选本地文件、可用图库或输入 HTTP(S) 地址，替换目标是当前引用，不覆盖源图。图片无法解码时保留原引用。
 4. 右键可按来源选择相对/绝对路径转换、迁移至当前图库、内嵌或提取。批量处理从右上角 → 图片或命令面板进入，先看数量和目标目录。取消转换、下载和待上传各有独立命令；取消不能撤销已完成的网络请求或文件复制。
 
+![同一张图按正文宽度的 100% 显示，或缩为 60% 并居中](../illustrations/image-size.svg)
+
 无法操作时，先解锁，核对所选图片仍在当前稿件、路径可读、设置已生效。内嵌资源见[分享](resource-sharing.md)，目录搬迁见[图库](image-library.md)，远程图片见[网络](remote-storage.md)。编辑事务可撤销引用修改，但不删除产生的文件。
 
 技术入口：image-edit-surface 捕获当前编辑会话，image-properties 解析 Markdown、引用式和 HTML 图片后生成范围补丁；image-selection 校验替换，image-edit 使用 document.source，可选 library.folder。回归看 image-properties、image-selection 和图片工具栏测试。

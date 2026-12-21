@@ -2,6 +2,8 @@
 
 外部开发者在已获授权的本机 Git 工作区使用自己的终端和编辑器。以下命令需要 Windows、Node.js 24、工程指定的包管理器以及按锁文件准备的受信依赖。它们不提供远程 Shell，也不从正文、扩展说明或普通联通请求取得执行权限。离线开发权限由终端宿主控制；同一系统账户下的程序并未互相隔离。
 
+![在隔离目标验证一次本机构建](../illustrations/candidate.svg)
+
 ## 查找实现
 
 在工程根目录运行，参数按顺序传递。脚本的标准输出是带 requestId、capabilityId、version、target、status 的 JSON，正常返回 result，错误返回 code 和非零退出码。直接使用 node scripts/developer.mjs 可避开包管理器额外输出。

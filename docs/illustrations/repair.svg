@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="265" viewBox="0 0 960 265" role="img" aria-labelledby="title" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif">
+<title id="title">移除标题中多余的加粗标记</title>
+<rect x="1" y="1" width="958" height="263" rx="18" fill="#fbfcfc" stroke="#c7d8de"/>
+<rect x="31" y="28" width="6" height="27" rx="3" fill="#007365" stroke="none"/>
+<text x="53" y="51" font-size="27" font-weight="700" fill="#162e40" text-anchor="start">移除标题中多余的加粗标记</text>
+<text x="925" y="49" font-size="18" font-weight="500" fill="#415c6d" text-anchor="end">修改对照</text>
+<path d="M32 74H928" stroke="#c7d8de" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<rect x="32" y="97" width="440" height="142" rx="12" fill="#dff3eb" stroke="none"/>
+<text x="53" y="135" font-size="23" font-weight="700" fill="#007365" text-anchor="start">修改前</text>
+<text x="53" y="179" font-size="21" font-weight="400" fill="#162e40" text-anchor="start">## 2. **方法** 与 __样本__ *A*</text>
+<text x="53" y="219" font-size="21" font-weight="400" fill="#162e40" text-anchor="start">标题已经加粗，内部又套了强调。</text>
+<rect x="488" y="97" width="440" height="142" rx="12" fill="#e7effd" stroke="none"/>
+<text x="509" y="135" font-size="23" font-weight="700" fill="#2957a3" text-anchor="start">修改后</text>
+<text x="509" y="179" font-size="21" font-weight="400" fill="#162e40" text-anchor="start">## 2. 方法 与 样本 *A*</text>
+<text x="509" y="219" font-size="21" font-weight="400" fill="#162e40" text-anchor="start">编号、标题内容和斜体保持不变。</text>
+</svg>

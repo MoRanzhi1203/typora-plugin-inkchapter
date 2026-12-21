@@ -4,6 +4,8 @@
 
 格式库提供九种内置预设，可按当前文档或全局范围应用。已隐藏的系统格式不会出现在常用列表。操作步骤见[标题编号](../features/heading-numbering.md)。
 
+![同一份内容，按任务选择编号风格](../illustrations/styles.svg)
+
 九个系统预设：
 1. 十进制层级（decimal-hierarchical）
 2. 中文章节（chinese-chapter）

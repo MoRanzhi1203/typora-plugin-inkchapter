@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="404" viewBox="0 0 960 404" role="img" aria-labelledby="title" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif">
+<title id="title">同一份文稿，四种交付方式</title>
+<rect x="1" y="1" width="958" height="402" rx="18" fill="#fbfcfc" stroke="#c7d8de"/>
+<rect x="31" y="28" width="6" height="27" rx="3" fill="#007365" stroke="none"/>
+<text x="53" y="51" font-size="27" font-weight="700" fill="#162e40" text-anchor="start">同一份文稿，四种交付方式</text>
+<text x="925" y="49" font-size="18" font-weight="500" fill="#415c6d" text-anchor="end">格式选择</text>
+<path d="M32 74H928" stroke="#c7d8de" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<rect x="30" y="203" width="222" height="70" rx="12" fill="#162e40" stroke="none"/>
+<text x="141" y="246" font-size="23" font-weight="600" fill="white" text-anchor="middle">文件 → 导出</text>
+<path d="M252 238H290V127M290 238V349" stroke="#86a4ae" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<path d="M290 127H325m-8 -7 8 7-8 7" stroke="#86a4ae" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<rect x="338" y="101" width="204" height="52" rx="9" fill="#dff3eb" stroke="none"/>
+<text x="440" y="135" font-size="21" font-weight="700" fill="#007365" text-anchor="middle">Word</text>
+<text x="562" y="134" font-size="20" font-weight="400" fill="#162e40" text-anchor="start">继续修订文字、表格或数学公式</text>
+<path d="M290 201H325m-8 -7 8 7-8 7" stroke="#86a4ae" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<rect x="338" y="175" width="204" height="52" rx="9" fill="#e7effd" stroke="none"/>
+<text x="440" y="209" font-size="21" font-weight="700" fill="#2957a3" text-anchor="middle">PDF</text>
+<text x="562" y="208" font-size="20" font-weight="400" fill="#162e40" text-anchor="start">固定纸张和分页，用于打印或定稿</text>
+<path d="M290 275H325m-8 -7 8 7-8 7" stroke="#86a4ae" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<rect x="338" y="249" width="204" height="52" rx="9" fill="#ffefdf" stroke="none"/>
+<text x="440" y="283" font-size="21" font-weight="700" fill="#a34b20" text-anchor="middle">图像（PNG）</text>
+<text x="562" y="282" font-size="20" font-weight="400" fill="#162e40" text-anchor="start">作为长图分享，不能直接编辑文字</text>
+<path d="M290 349H325m-8 -7 8 7-8 7" stroke="#86a4ae" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<rect x="338" y="323" width="204" height="52" rx="9" fill="#dff3eb" stroke="none"/>
+<text x="440" y="357" font-size="21" font-weight="700" fill="#007365" text-anchor="middle">HTML</text>
+<text x="562" y="356" font-size="20" font-weight="400" fill="#162e40" text-anchor="start">在浏览器阅读，内容随窗口重排</text>
+</svg>

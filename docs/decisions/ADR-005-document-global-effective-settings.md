@@ -12,6 +12,8 @@ InkChapter needs per-document heading numbering settings that override global de
 
 **Three-layer settings model with explicit scope separation:**
 
+![How document settings inherit global defaults](../illustrations/settings-adr.svg)
+
 ### Layer 1: Global Default
 - `HeadingNumberingScopeStore.globalDefault` — the baseline for all documents
 - Single source of truth for "no document override" behavior

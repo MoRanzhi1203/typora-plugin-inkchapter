@@ -4,6 +4,10 @@
 
 **[0.1.0-alpha.1 阶段性预览](https://github.com/MoRanzhi1203/typora-plugin-inkchapter/releases/tag/v0.1.0-alpha.1)** · Windows · 实测 Typora 1.6.7 · 社区框架 core ≥ 2.9.0 · [MIT](LICENSE.md)。这是预览版，主线构建不替换发布附件。
 
+![同一篇示例中的左侧大纲、正文目录和带编号的标题](docs/illustrations/editor-outline.png)
+
+*对照“采样设备”：大纲、正文目录和正文标题都显示 1.1。*
+
 ## 开始使用
 
 1. 安装社区框架，从上方预览页下载 plugin.zip。按[安装与回退说明](docs/INKCHAPTER-FEATURE-GUIDE.md)启用完整包，先打开一份副本。

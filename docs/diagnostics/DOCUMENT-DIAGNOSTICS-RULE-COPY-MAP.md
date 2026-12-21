@@ -5,6 +5,8 @@
 > `DOCUMENT_DIAGNOSTIC_RULE_REGISTRY` + `DOCUMENT_DIAGNOSTIC_COPY_TABLE`
 > + `INLINE_HINT_BY_CODE_V514R5`.
 
+![Each rule maps to a panel title, guidance and an optional short inline hint](../illustrations/diagnostic-copy.svg)
+
 ## Summary
 
 ```text

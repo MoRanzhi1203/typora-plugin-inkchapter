@@ -5,6 +5,8 @@
 3. 提交前按[测试分级](testing.md)运行类型、全量、架构、模块、文档和隐私检查。以 pnpm run build 生成生产 dist；pnpm run pack 会重新构建再写根 plugin.zip。已经冻结的包按[发布指南](release-guide.md)直接校验和分发。
 4. 确需部署才按[构建与部署](build-and-deploy.md)操作。开发构建可能安装到测试库或启动桌面；生产构建用于独立检查。绝不把个人稿件、图床凭据或本地运行记录作为示例提交。
 
+![一次修改从复现到交付](../illustrations/development.svg)
+
 ## 目录职责
 
 |位置|实际职责|

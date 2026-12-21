@@ -4,6 +4,8 @@
 > Do NOT edit by hand — every fact derives from `DOCUMENT_DIAGNOSTIC_RULE_REGISTRY`
 > + the Runtime Code Resolver + the Static Test Manifest + the Runtime Evidence Manifest.
 
+![Rule families, resolved runtime codes and user-visible issues use different counting units](../illustrations/diagnostic-map.svg)
+
 ## Capability Summary
 
 ```text

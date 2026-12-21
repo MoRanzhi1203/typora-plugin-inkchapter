@@ -16,6 +16,8 @@ The shared style slot architecture introduced three overlapping coordinate space
 - **S (Style Slot)**: S1-S6 — what is stored in `levels[key]` and `segment.level`
 - **R (Reference Role)**: SELF, PARENT_1, PARENT_2, ... — what references point to
 
+![Physical headings and stored reference slots](../illustrations/coordinates.svg)
+
 Core conversion functions:
 - `resolveStyleSlot(mode, physicalLevel)` → slot index (P→S)
 - `resolvePhysicalHeadingForStyleSlot(mode, slot)` → physical level (S→P)
