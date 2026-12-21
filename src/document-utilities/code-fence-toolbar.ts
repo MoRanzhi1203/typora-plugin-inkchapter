@@ -306,6 +306,33 @@ export class CodeFenceToolbar {
     return { blocks: blocks.length, folded }
   }
 
+  /** Object edits preserve fence order, but Typora may rebuild every PRE and CID. */
+  captureObjectEditFolds() {
+    const root = this.boundRoot, key = this.surfaceDocumentKey
+    if (!root || !key || this.disposed || key !== this.documentKey() || !this.getFoldKeys().length) return
+    const before = root.querySelectorAll<HTMLElement>(CODE_BLOCK_SELECTOR)
+    const folds = Array.from(before).flatMap((fence,index) => {
+      if (!fence.classList.contains(CODE_FOLD_CLASS)) return []
+      const target = resolveContentBlockTargetFromElement(fence,root)
+      const text = target?.kind === 'code' ? this.readCodeText(target) : null
+      return text == null ? [] : [{ index, text, language:resolveLanguage(fence) }]
+    })
+    return (next:string) => {
+      if (this.disposed || this.boundRoot !== root || !root.isConnected || key !== this.surfaceDocumentKey ||
+          key !== this.documentKey() || this.opts.getMarkdown() !== next) return
+      const after = root.querySelectorAll<HTMLElement>(CODE_BLOCK_SELECTOR)
+      if (after.length !== before.length) return
+      for (const { index, text, language } of folds) {
+        const fence = after[index]
+        if (fence === before[index] || resolveLanguage(fence) !== language) continue
+        const target = resolveContentBlockTargetFromElement(fence,root)
+        if (target?.kind !== 'code' || this.readCodeText(target) !== text) continue
+        const view = this.ensureRequestedFence(target)
+        if (view && !view.folded) this.toggleFold(view,null)
+      }
+    }
+  }
+
   /** Resolve by rendered ordinal, then retain the node identity for the duration of
    * one call. Reading a deferred block does not mount controls or move the caret. */
   codeBlock(index: number) {

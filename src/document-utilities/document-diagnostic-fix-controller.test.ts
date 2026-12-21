@@ -452,6 +452,29 @@ describe('fix controller — interactive input fixes', () => {
     expect(h.notify).toHaveBeenLastCalledWith('已修复 1 项（Ctrl+Z 可撤销）', 'info')
   })
 
+  it('previews missing names as source edits, rejects a changed base and never falls back to sidecar writes', () => {
+    const d = diag('CODE_MISSING_NAME', {}, undefined, 'c1', 'block:code:0')
+    const markdown = '~~~js\na\n~~~\n'
+    const title = '[代码 1 初始化](# "ic:code")\n\n'
+    for (const scenario of ['apply','stale','unresolved']) {
+      const h = createHarness({markdown,diagnostics:[d]})
+      h.env.planCaptionName = (request,source) => scenario !== 'unresolved' && request.name === '初始化' && source === markdown
+        ? [{start:0,before:'',after:title}] : undefined
+      h.controller.startDiagnostic(d.id)
+      h.ui.handlers?.onConfirm('初始化')
+      expect(h.state.writes).toEqual([])
+      if (scenario === 'unresolved') expect(h.ui.state?.phase).toBe('input')
+      else {
+        expect(h.ui.state).toMatchObject({phase:'preview',metadataOnly:false})
+        expect(JSON.stringify(h.ui.state)).toContain('代码 1 初始化')
+        if (scenario === 'stale') h.state.markdown += '正文'
+        confirmPreview(h)
+      }
+      expect(h.state.writes).toEqual(scenario === 'apply' ? [title + markdown] : [])
+      expect(h.state.captions).toEqual([])
+    }
+  })
+
   it('writes a code caption name through the caption service, never the Markdown', async () => {
     const d = diag('CODE_MISSING_NAME', {}, undefined, 'c1', 'block:code:0')
     const h = createHarness({

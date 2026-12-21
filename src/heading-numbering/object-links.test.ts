@@ -217,3 +217,44 @@ it('retains one copy of the alt when changing the figure number and restoring th
   expect(renamed).toBe(numbered.replace('图 7','图 7 可见名称').replace('[说明](#','[可见名称](#'))
   expect(change(renamed,'')).toBe(numbered)
 })
+
+it('changes only names, leaving stale numbers, unusual spacing, custom links and math intact', () => {
+  const md = join('[表 9    甲](#tab-old "ic:table")',table,'[甲](#tab-old "ic:name") 和 [自写](#tab-old)',
+    '$$\r\nx=1\r\n$$','[定义](#eq-one "ic:equation")','[定义](#eq-one "ic:name")')
+  const initial = view(md)
+  const tableEdit = planObjectChange(initial,md,facts,[initial.objects[0]],{action:'edit',name:'乙',mode:'auto',number:''})
+  expect(tableEdit.next).toBe(md.replaceAll('甲','乙'))
+  expect(tableEdit.patches.map(p=>[p.before,p.after])).toEqual([['甲','乙'],['甲','乙']])
+  const mathEdit = planObjectChange(initial,md,facts,[initial.objects[1]],{action:'edit',name:'模型',mode:'auto',number:''})
+  expect(mathEdit.next).toBe(md.replaceAll('定义','模型'))
+  expect(mathEdit.patches.map(p=>p.before)).toEqual(['定义','定义'])
+})
+
+it('does not bind across ordinary text, headings, other containers, fences or math, even if numbers match', () => {
+  const label = '[表 1 结果](#tab-results "ic:table")'
+  for (const gap of ['说明','## 标题','~~~js\nx\n~~~','$$\nx=0\n$$','> 引用','- 列表']) {
+    const source = join(label,gap,table,'[表 1](#tab-results "ic:ref")')
+    const v = view(source)
+    expect(v.getById('tab-results')).toBeUndefined()
+    expect(v.references[0].state).toBe('missing')
+    expect(v.issues.some(i=>i.code === 'orphan' || i.code === 'type')).toBe(true)
+  }
+  for (const prefix of ['> ','- ']) {
+    const src = join(prefix+label,table)
+    expect(view(src).getById('tab-results')).toBeUndefined()
+  }
+  const v = view(join(label,'',table,table))
+  expect(v.getById('tab-results')).toBe(v.objects[0])
+  expect(v.objects[1].persistentId).toBeUndefined()
+})
+
+it('limits fixed-number edits to the digit and does not repair unrelated stale references', () => {
+  const md = join('[表 7    甲](#tab-a "ic:table:manual")',table,'[旧名](#tab-a "ic:name")、[表 7](#tab-a "ic:ref")')
+  const v = view(md)
+  const result = planObjectChange(v,md,facts,v.objects,{action:'edit',name:'甲',mode:'manual',number:'8'})
+  expect(result.next).toBe(md.replaceAll('表 7','表 8'))
+  expect(result.patches.map(p=>p.before)).toEqual(['7','表 7'])
+  const bare = join('[说明](#tab-a "ic:table:none")',table,'[说明](#tab-a "ic:name")')
+  const v2 = view(bare)
+  expect(planObjectChange(v2,bare,facts,v2.objects,{action:'edit',name:'注记',mode:'none',number:''}).next).toBe(bare.replaceAll('说明','注记'))
+})

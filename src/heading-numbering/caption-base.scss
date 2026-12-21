@@ -42,3 +42,9 @@
   color: var(--inkchapter-object-caption-color);
   letter-spacing: var(--inkchapter-object-caption-letter-spacing);
 }
+
+// The title is editable Markdown; keep link affordances on hover and in source editing.
+#write .inkchapter-source-caption:not(:has(.md-expand)) a.md-inner-link:is([title^="ic:table"], [title^="ic:code"], [title^="ic:figure"]):not(:hover) {
+  color: inherit;
+  text-decoration: none;
+}

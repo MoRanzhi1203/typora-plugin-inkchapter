@@ -173,7 +173,8 @@ export interface DocumentUtilitiesSources {
      */
     readMarkdownExact?(): string | null
     getSourceVersion?(): string | null
-    setCaptionName(request: import('./document-diagnostic-fix-controller').CaptionNameRequest): {
+    planCaptionName?: import('./document-diagnostic-fix-controller').DiagnosticFixEnvironment['planCaptionName']
+    setCaptionName?(request: import('./document-diagnostic-fix-controller').CaptionNameRequest): {
       ok: boolean
       reason?: string
     }

@@ -22,6 +22,7 @@ export interface DocumentObject {
   readonly mode: ObjectMode
   readonly references: readonly ResolvedReference[]
   readonly metadataRange?: Readonly<SourceRange>
+  readonly labelRange?: Readonly<SourceRange>
   readonly definitionText?: string
   readonly numberRange?: Readonly<SourceRange>
   readonly name: string
@@ -82,6 +83,7 @@ export class DocumentObjectRegistry {
       Object.freeze(numbering.duplicateCaptionLines)
       const object: DocumentObject = Object.freeze({
         runtimeKey: Symbol(kind), kind, mode, persistentId: definition?.id || undefined, definitionText: definition?.text,
+        labelRange: definition && Object.freeze(definition.label),
         metadataRange: definition && Object.freeze(definition.range), references: Object.freeze(inbound.get(index) ?? []),
         numberRange: captionRange && caption?.numberOffset != null && caption.numberText ? Object.freeze({ ...captionRange,
           start: captionRange.start + caption.numberOffset, end: captionRange.start + caption.numberOffset + caption.numberText.length,

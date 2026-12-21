@@ -1,5 +1,5 @@
 import { scanMarkdownNumberedObjects, visibleCaption, type ObjectNumberingConfigs } from '../heading-numbering/object-number-persistence'
-import { objectLinkText } from '../heading-numbering/object-links'
+import { objectLinkText, renameObjectLabel } from '../heading-numbering/object-links'
 import type { SourcePatch } from '../infrastructure/source-patches'
 import type { MarkdownImageReference } from './image-asset-model'
 import { parseCaptionLine } from '../heading-numbering/caption-line'
@@ -36,13 +36,10 @@ export function figureBindings(source:string, configs?:ObjectNumberingConfigs) {
         const title = value.trim()
         if (!title && definition.mode === 'none') throw Error('无编号图题需要名称，请在文档对象中解除绑定。')
         if (title === name) return []
-        const raw = source.slice(titleStart,definition.label.end)
         const numbered = definition.mode !== 'none'
-        const gap = numbered ? raw.match(/^[ \t]*/)?.[0] || ' ' : ''
-        const start = numbered ? titleStart : definition.label.start
-        const before = source.slice(start,definition.label.end)
-        const after = title && (!numbered || title !== fallback) ? gap + objectLinkText(title) : ''
-        const patches = before === after ? [] : [{start,before,after}]
+        const patch = renameObjectLabel(source,definition.label,numbered ? titleStart : undefined,
+          numbered && title === fallback ? '' : title)
+        const patches = patch.before === patch.after ? [] : [patch]
         const nextName = title || fallback
         for (const link of links.references) {
           if (link.id !== definition.id || link.display !== 'name' || link.text === nextName) continue

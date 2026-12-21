@@ -45,6 +45,18 @@ export function objectLinkText(value: string): string {
   return value.replace(/[&<>\[\]\\*_~$|\x60]/g, ch => '&#' + ch.charCodeAt(0) + ';')
 }
 
+/** Keep the raw prefix, number and separator when only a caption name changes. */
+export function renameObjectLabel(md:string, label:Readonly<SourceRange>, numberEnd:number | undefined, name:string) {
+  let start = numberEnd ?? label.start
+  let gap = ''
+  if (numberEnd != null && name) {
+    const spaces = md.slice(start,label.end).match(/^[ \t]*/)![0]
+    start += spaces.length
+    if (!spaces) gap = ' '
+  }
+  return { start, before:md.slice(start,label.end), after:name ? gap + objectLinkText(name) : '' }
+}
+
 export function objectDefinition(kind: NumberedObjectKind, text: string, id = '', mode: ObjectMode = 'auto'): string {
   if (id && (!idPattern.test(id) || !id.startsWith(objectPrefixes[kind]))) throw Error('INVALID_OBJECT_ID')
   if (kind === 'formula' && mode !== 'auto') throw Error('INVALID_FORMULA_MODE')

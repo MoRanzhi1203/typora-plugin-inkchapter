@@ -1264,15 +1264,15 @@ export interface DocumentUtilitiesOverlayOptions {
    *
    * `applyMarkdown` MUST be the verified Typora transaction
    * (`File.reloadContent`, one undo entry) — never disk IO / `#write` writes.
-   * `setCaptionName` is the existing caption/numbering service entry
-   * (`CaptionService.setCaption`), not a second naming system.
+   * Use the shared object planner for source names; older hosts may supply a local writer.
    */
   diagnosticFix?: {
     applyMarkdown: import('./document-diagnostic-fix-v2').MarkdownEditPort['applyMarkdown']
     /** READBACK — the EXACT text mirror (the structural serializer drops the terminal newline). */
     readMarkdownExact?(): string | null
     getSourceVersion?(): string | null
-    setCaptionName(request: import('./document-diagnostic-fix-controller').CaptionNameRequest): {
+    planCaptionName?: import('./document-diagnostic-fix-controller').DiagnosticFixEnvironment['planCaptionName']
+    setCaptionName?(request: import('./document-diagnostic-fix-controller').CaptionNameRequest): {
       ok: boolean
       reason?: string
     }
@@ -3573,11 +3573,8 @@ export class DocumentUtilityOverlayHost {
           if (!port) return { ok: false, reason: 'NO_EDITOR_PORT' }
           return port.applyMarkdown(next, expectedBefore, fenceLanguages)
         },
-        setCaptionName: (request) => {
-          const port = this.opts.diagnosticFix
-          if (!port) return { ok: false, reason: 'NO_CAPTION_PORT' }
-          return port.setCaptionName(request)
-        },
+        planCaptionName: opts.diagnosticFix?.planCaptionName,
+        setCaptionName: opts.diagnosticFix?.setCaptionName,
         repairHeadingOwnership: () => {
           const port = this.opts.diagnosticFix
           return port?.repairHeadingOwnership ? port.repairHeadingOwnership() : false
@@ -3588,6 +3585,8 @@ export class DocumentUtilityOverlayHost {
           this.diagnosticAuthoritativeRecheck = true
           try {
             this.diagnostics.recompute('DIAGNOSTIC_FIX_APPLIED')
+            // The reload can publish while busy; a matching recheck emits no second event.
+            this.admitCurrentDiagnostics('DIAGNOSTIC_FIX_APPLIED')
           } finally {
             this.diagnosticAuthoritativeRecheck = false
           }
@@ -3952,6 +3951,13 @@ export class DocumentUtilityOverlayHost {
   /** EN-11 test seam — run parked presentation intents now. */
   flushPresentationPaintNow(): void {
     this.paintCoordinator?.flushNow()
+  }
+
+  private admitCurrentDiagnostics(source:string): void {
+    const current = this.diagnostics.getSnapshot()
+    if (this.admitDiagnosticsSnapshot(current,source).decision === 'ADMITTED') {
+      this.commitAdmittedSnapshot(current,source === 'ACTIVE_DOCUMENT_RECONCILE' ? 'RECONCILE' : source)
+    }
   }
 
   private commitAdmittedSnapshot(snapshot: DocumentDiagnosticsSnapshot | null, source: string): void {
@@ -21127,6 +21133,7 @@ export class DocumentUtilityOverlayHost {
     if (!this.disposed) this.contentBlockToolbar?.openImageEditor(img)
   }
 
+  captureObjectEditFolds() { return this.disposed ? undefined : this.contentBlockToolbar?.captureObjectEditFolds() }
   foldState() { return this.disposed ? undefined : this.contentBlockToolbar?.foldState() }
   codeBlock(index: number) { return this.disposed ? undefined : this.contentBlockToolbar?.codeBlock(index) }
   setCodeFolded(index: number, fence: HTMLElement, folded: boolean) {
@@ -21717,13 +21724,7 @@ export class DocumentUtilityOverlayHost {
       // to the consumer NOW, even when the producer deduped (NOOP) and would
       // never emit another publish. Consumer dedupe (ALREADY_ADMITTED) keeps
       // this idempotent.
-      {
-        const authoritative = this.diagnostics.getSnapshot()
-        const admission = this.admitDiagnosticsSnapshot(authoritative, 'ACTIVE_DOCUMENT_RECONCILE')
-        if (admission.decision === 'ADMITTED') {
-          this.commitAdmittedSnapshot(authoritative, 'RECONCILE')
-        }
-      }
+      this.admitCurrentDiagnostics('ACTIVE_DOCUMENT_RECONCILE')
       this.renderLockButton()
       // V4 BUG-A — never reuse the stale EMPTY `suppressed` presentation after
       // EMPTY→ACTIVE: recompute it now (geometry pass refines width later).
@@ -23989,7 +23990,7 @@ export class DocumentUtilityOverlayHost {
       flattenDiagnosticsToProjections(snapshotDiagnostics, this.buildDocumentPositionContext()),
     )
     const captionPortAvailable = this.opts.diagnosticFix != null
-      && typeof this.opts.diagnosticFix.setCaptionName === 'function'
+      && !!(this.opts.diagnosticFix.planCaptionName || this.opts.diagnosticFix.setCaptionName)
       && typeof this.opts.diagnosticFix.applyMarkdown === 'function'
     const diagnostics = projections.map((projection) => {
       const diagnostic = diagnosticsById.get(projection.diagnosticId)

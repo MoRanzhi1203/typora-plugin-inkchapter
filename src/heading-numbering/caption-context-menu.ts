@@ -26,6 +26,7 @@ export interface CaptionMenuLabels {
 }
 
 type MenuKind = 'table' | 'code'
+export interface CaptionMenuItem { label: string; action(): void }
 
 export function captionMenuLabels(type: MenuKind): CaptionMenuLabels {
   if (type === 'table') return { set: '设置表名…', edit: '编辑表名…', clear: '清除表名' }
@@ -42,10 +43,16 @@ export class CaptionContextMenu {
   private disposers: Array<() => void> = []
   private actionConsumed = false
 
-  constructor(private service: CaptionService) {}
+  constructor(private service: CaptionService, private objectItems?: (el: Element) => CaptionMenuItem[]) {}
 
   attach(getRoot: () => HTMLElement | null): () => void {
     const handler = (e: MouseEvent) => {
+      if (e.defaultPrevented || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return
+      if (this.objectItems && e.target instanceof Element) {
+        const items = this.objectItems(e.target)
+        if (items.length) this.show(e,items)
+        return
+      }
       // Caption branch first: if the event path touches an InkChapter caption,
       // resolve via its owner map (not the nearest img/table/code).
       const captionEl = this.findCaptionFromPath(e)
@@ -61,11 +68,7 @@ export class CaptionContextMenu {
       // ImageToolbar owns the figure label; Typora owns the image itself.
       if (target.type === 'figure') return
 
-      e.preventDefault()
-      e.stopPropagation()
-      this.close()
-      this.actionConsumed = false
-      this.openMenu(e.clientX, e.clientY, target, target.type)
+      this.show(e,this.legacyItems(target,target.type),target)
     }
 
     const root = getRoot()
@@ -99,7 +102,26 @@ export class CaptionContextMenu {
     if (!(event.target instanceof Node && this.currentMenu?.contains(event.target))) this.close()
   }
 
-  private openMenu(x: number, y: number, target: CaptionNamingTarget, kind: MenuKind): void {
+  private legacyItems(target: CaptionNamingTarget, kind: MenuKind): CaptionMenuItem[] {
+    const labels = captionMenuLabels(kind)
+
+    const items: Array<{ label: string; action: () => void }> = []
+    if (target.currentName) {
+      items.push({ label: labels.edit, action: () => void this.promptName(target, kind, 'edit') })
+      items.push({ label: labels.clear, action: () => this.clearName(target) })
+    } else {
+      items.push({ label: labels.set, action: () => void this.promptName(target, kind, 'set') })
+    }
+
+    return items
+  }
+
+  private show(event: MouseEvent, items: CaptionMenuItem[], target?: CaptionNamingTarget): void {
+    event.preventDefault()
+    event.stopPropagation()
+    this.close()
+    this.actionConsumed = false
+    const { clientX:x, clientY:y } = event
     const menu = document.createElement('div')
     menu.className = MENU_CLASS
     menu.setAttribute('data-inkchapter-caption-menu', 'true')
@@ -111,16 +133,6 @@ export class CaptionContextMenu {
     menu.addEventListener('pointerdown', (e) => e.stopPropagation())
     menu.addEventListener('mousedown', (e) => e.stopPropagation())
 
-    const labels = captionMenuLabels(kind)
-
-    const items: Array<{ label: string; action: () => void }> = []
-    if (target.currentName) {
-      items.push({ label: labels.edit, action: () => void this.promptName(target, kind, 'edit') })
-      items.push({ label: labels.clear, action: () => this.clearName(target) })
-    } else {
-      items.push({ label: labels.set, action: () => void this.promptName(target, kind, 'set') })
-    }
-
     for (const item of items) {
       const el = document.createElement('div')
       el.className = MENU_ITEM_CLASS
@@ -130,15 +142,15 @@ export class CaptionContextMenu {
 
       el.addEventListener('pointerdown', (e) => {
         e.stopPropagation()
-        this.logItemEvent('NAME-MENU-ITEM-POINTERDOWN', e, target)
+        if (target) this.logItemEvent('NAME-MENU-ITEM-POINTERDOWN', e, target)
       })
       el.addEventListener('mousedown', (e) => {
         e.stopPropagation()
-        this.logItemEvent('NAME-MENU-ITEM-MOUSEDOWN', e, target)
+        if (target) this.logItemEvent('NAME-MENU-ITEM-MOUSEDOWN', e, target)
       })
       el.addEventListener('click', (e) => {
         e.stopPropagation()
-        this.logItemEvent('NAME-MENU-ITEM-CLICK', e, target)
+        if (target) this.logItemEvent('NAME-MENU-ITEM-CLICK', e, target)
         if (this.actionConsumed) return
         this.actionConsumed = true
         this.close()
@@ -162,7 +174,7 @@ export class CaptionContextMenu {
     window.addEventListener('resize',this.dismissOnMove)
     document.addEventListener('scroll',this.dismissOnMove,true)
     const activeEl = document.activeElement
-    isRuntimeAuditConsoleRequested() && console.info(
+    if (target) isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter Caption] NAME-MENU-OPEN type=${target.type} runtimeKey=${target.runtimeKey} ` +
       `number=${target.currentNumber} hasName=${!!target.currentName} ` +
       `menuConnected=${menu.isConnected} menuParent=${menu.parentElement ? menu.parentElement.tagName : 'null'} ` +

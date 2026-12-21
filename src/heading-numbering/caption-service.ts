@@ -1628,6 +1628,8 @@ export class CaptionService {
       return null
     }
 
+    // A sidecar write cannot change an existing Markdown caption.
+    if (this.sourceCaptionTitle(type,target.ordinal) != null) return null
     // Empty name === clear name: keep the numbered caption, drop name metadata.
     if (trimmed === '') {
       const existingId = this.captionIdForRoot(target.root)
@@ -2268,7 +2270,7 @@ export class CaptionService {
    * source for Rendered Caption AND Document Diagnostics).
    *
    *   figure → Markdown alt (trimmed; alt is the canonical figure name)
-   *   table/code → CaptionRegistry record title (name-only, never "表 3 x")
+   *   table/code → source title, or a legacy record only when no source caption exists
    *
    * Returns null when the element is not a caption target or has NO semantic
    * name. The rendered "type + number" prefix (e.g. `图 1.1-1`) is NEVER a
@@ -2283,11 +2285,10 @@ export class CaptionService {
       if (alt !== '') return alt
       return this.pendingFigureName(target.root)?.title ?? null
     }
+    const source = this.sourceCaptionTitle(target.type, target.ordinal)
+    if (source != null) return source || null
     const id = this.captionIdForRoot(target.root)
-    const record = id ? this.registry.getById(id) : null
-    const title = record && record.title.trim() !== '' ? record.title : null
-    if (title != null) return title
-    return this.sourceCaptionTitle(target.type, target.ordinal)
+    return id && this.registry.getById(id)?.title.trim() || null
   }
 
   /**
@@ -2301,7 +2302,7 @@ export class CaptionService {
     try {
       const rows = this.ctx.getSourceCaptionNames?.() ?? []
       const hit = rows.find(row =>
-        row.type === type && row.ordinal === ordinal && (type !== 'figure' || row.explicit) && row.title.trim() !== '')
+        row.type === type && row.ordinal === ordinal && (type === 'figure' ? row.explicit && !!row.title.trim() : row.hasCaptionLine || !!row.title.trim()))
       return hit?.title.trim() ?? null
     } catch { return null }
   }
@@ -2549,9 +2550,8 @@ export class CaptionService {
       } else {
         recordId = this.captionIdForRoot(target.root)
         const record = recordId ? this.registry.getById(recordId) : null
-        name = record && record.title.trim() !== ''
-          ? record.title
-          : (sourceTitle(target)?.title.trim() || undefined)
+        const row = sourceTitle(target)
+        name = (row?.hasCaptionLine || row?.title.trim() ? row.title.trim() : record?.title.trim()) || undefined
       }
       const hasCaptionRecord = !!recordId
       const hasName = !!name

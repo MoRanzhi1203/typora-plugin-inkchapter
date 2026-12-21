@@ -156,11 +156,11 @@ import { bindFormulaImageExport } from './heading-numbering/formula-native-expor
 import { bindFormulaDocxExport } from './heading-numbering/formula-native-docx'
 import { bindNumberedHtml, exportNumbers, markdownColumns } from './heading-numbering/numbered-native-export'
 import { ExportLayout } from './heading-numbering/export-layout'
-import { openObjectManager } from './heading-numbering/object-manager-dialog'
+import { openObjectManager, type ObjectSelection } from './heading-numbering/object-manager-dialog'
 import { writePlainText, readClipboardHost } from './infrastructure/text-clipboard'
-import { copyObjectMarkdown, planObjectChange } from './heading-numbering/object-management'
+import { copyObjectMarkdown, planObjectChange, type ObjectCopy } from './heading-numbering/object-management'
 import type { DocumentObject } from './heading-numbering/document-object-registry'
-import { bindReferenceNavigation, objectLinkLocations, openReferenceDialog, referenceCaret } from './heading-numbering/object-reference-dialog'
+import { bindReferenceNavigation, objectContextTarget, objectLinkLocations, openReferenceDialog, referenceCaret } from './heading-numbering/object-reference-dialog'
 import { planReferenceInsertion } from './heading-numbering/object-reference-edit'
 import { TypographyControl, isDocumentTitle, documentTypography, exportTypography } from './heading-numbering/typography-control'
 import { localImageResolver } from './infrastructure/export-local-image'
@@ -169,7 +169,7 @@ import { bindWordLayout, wordImagePlan } from './infrastructure/word-layout'
 import type { CaptionServiceContext } from './heading-numbering/caption-service'
 import { getMathJaxHookCallStats } from './heading-numbering/mathjax-render-input-hook'
 import { DocumentNumberingCoordinator } from './heading-numbering/document-numbering-coordinator'
-import { CaptionContextMenu } from './heading-numbering/caption-context-menu'
+import { CaptionContextMenu, type CaptionMenuItem } from './heading-numbering/caption-context-menu'
 import { generateDocumentKey } from './infrastructure/document-key'
 import { readEditorBoundFilePath, resolveActiveDocumentPath } from './infrastructure/typora-document-path'
 import { editor, File } from 'typora'
@@ -2404,6 +2404,7 @@ export default class extends Plugin<InkChapterSettings> {
     }
 
     // ── R10 — figure / table / code / formula caption source persistence ──
+    let objectMenu: ((el:Element) => CaptionMenuItem[]) | undefined
     try {
       const objectPersistence = new ObjectNumberPersistenceService({
         settings: this.settings,
@@ -2454,7 +2455,7 @@ export default class extends Plugin<InkChapterSettings> {
       this.register(bindReferenceNavigation(() => objectPersistence.getObjectRegistry()))
       let referenceDialog: HTMLDialogElement | undefined
       this.register(() => { referenceDialog?.remove(); this.openDocumentObjects = undefined })
-      const open = (manage:boolean) => {
+      const open = (manage:boolean, initial?:ObjectSelection) => {
         if (referenceDialog?.open) { referenceDialog.focus(); return }
         try {
           const lease = this.source.lease()
@@ -2462,6 +2463,7 @@ export default class extends Plugin<InkChapterSettings> {
           const view = objectPersistence.getObjectRegistry()
           if (!view?.objects.length) { this.tasks.info('当前文档没有可管理的独立对象。'); return }
           const current = () => this.source.isCurrent(lease) && objectPersistence.getObjectRegistry() === view
+          if (initial && (!view.owns(initial.item,markdown) || !current())) { this.tasks.warning('对象已变化，请重新选择。'); return }
           let offset:number | undefined
           try { offset = referenceCaret(markdown, imageInsertionPoint) } catch { /* browsing needs no caret */ }
           const track = (dialog?: HTMLDialogElement) => {
@@ -2470,7 +2472,9 @@ export default class extends Plugin<InkChapterSettings> {
           }
           const apply = (next:string) => {
             if (!current()) throw Error('STALE_OBJECT')
+            const restore = this.documentUtilities?.host.captureObjectEditFolds()
             this.source.commit(next, 'caption', lease)
+            if (restore) requestAnimationFrame(() => restore(next))
           }
           const insert = (initial?:DocumentObject) => {
             if (offset == null || !current()) { this.tasks.warning('请将光标放在能唯一定位的普通正文段落中，再插入交叉引用。'); return }
@@ -2480,16 +2484,21 @@ export default class extends Plugin<InkChapterSettings> {
               apply(planReferenceInsertion(view,item,markdown,objectPersistence.getDiagnosticsFacts(),point,display,name).next)
             },initial))
           }
-          if (!manage) return insert()
+          if (!manage) return insert(initial?.item)
+          const copy = async (item:DocumentObject,scope:ObjectCopy) => {
+            if (!current()) throw Error('STALE_OBJECT')
+            const text = copyObjectMarkdown(view,markdown,item,scope)
+            const result = await writePlainText(text, { getEditor:() => editor, getElectron:readClipboardHost })
+            if (!result.ok) throw Error('COPY_FAILED')
+            return result.verified
+          }
+          if (initial?.focus === 'copy') {
+            void copy(initial.item,'reference').then(verified => this.tasks.info(verified ? '已复制并核对对象引用。' : '已写入剪贴板，当前环境不支持回读。'),
+              () => this.tasks.warning('对象引用未能复制，请检查目标和剪贴板。'))
+            return
+          }
           track(openObjectManager(view, {
-            insert: offset == null ? undefined : insert, apply,
-            copy: async (item,scope) => {
-              if (!current()) throw Error('STALE_OBJECT')
-              const text = copyObjectMarkdown(view,markdown,item,scope)
-              const result = await writePlainText(text, { getEditor:() => editor, getElectron:readClipboardHost })
-              if (!result.ok) throw Error('COPY_FAILED')
-              return result.verified
-            },
+            insert: offset == null ? undefined : insert, apply, copy,
             preview: (items,change) => {
               if (!current()) throw Error('STALE_OBJECT')
               return planObjectChange(view,markdown,objectPersistence.getDiagnosticsFacts(),items,change)
@@ -2508,8 +2517,23 @@ export default class extends Plugin<InkChapterSettings> {
               target.scrollIntoView({ block:'center', inline:'nearest' })
               return true
             },
-          }))
+          },initial))
         } catch { this.tasks.warning('无法读取当前文档，请检查编辑状态。') }
+      }
+      objectMenu = el => {
+        if (this.source.composing || !el.closest('table.md-table, pre.md-fences, .md-math-block, [data-inkchapter-caption], .inkchapter-source-caption, a.md-inner-link')) return []
+        let item:DocumentObject | undefined
+        try {
+          const view = objectPersistence.getObjectRegistry()
+          if (view) item = objectContextTarget(view,el)
+        } catch { return [] }
+        if (!item) return []
+        const legacyName = !item.captionRange && !item.metadataRange ? this.captionService?.getSemanticNameForElement(el) ?? undefined : undefined
+        const title = item.kind === 'formula' ? '公式名称' : item.kind === 'table' ? '表名和编号' : item.kind === 'diagram' ? '图形片段名和编号' : '代码片段名和编号'
+        const items:CaptionMenuItem[] = [{ label:(item.name || legacyName ? '编辑' : '设置') + title + '…', action:() => open(true,{item,focus:'name',legacyName}) }]
+        if (item.persistentId) items.push({label:'复制对象引用',action:() => open(true,{item,focus:'copy'})})
+        if (item.references.length) items.push({label:'查看引用位置（' + item.references.length + '）',action:() => open(true,{item,focus:'refs'})})
+        return items
       }
       this.openDocumentObjects = () => open(true)
       this.registerCommand({ id:'inkchapter.object.manage', title:'墨章：文档对象', scope:'editor', callback:this.openDocumentObjects })
@@ -2667,7 +2691,7 @@ export default class extends Plugin<InkChapterSettings> {
         onSnapshotInvalidate: (cb) => this.numberingService?.subscribeHeadingNumberingSnapshot((_s, reason) => { if (reason.startsWith('INVALIDATED')) cb() }) ?? (() => {}),
       })
       this.register(() => this.numberingCoordinator?.dispose())
-      this.captionContextMenu = new CaptionContextMenu(this.captionService)
+      this.captionContextMenu = new CaptionContextMenu(this.captionService,objectMenu)
       this.captionContextMenu.attach(() => document.getElementById('write') as HTMLElement | null)
       // Apply persisted caption settings to the runtime service (enabled/position/prefix).
       try {
@@ -2854,31 +2878,20 @@ export default class extends Plugin<InkChapterSettings> {
           undo: () => invokeEditorUndo(editor as unknown as TyporaUndoApi),
           redo: () => invokeEditorRedo(editor as unknown as TyporaUndoApi),
           readUndoStackLength: () => readEditorUndoStackLength(editor as unknown as TyporaUndoApi),
-          setCaptionName: (request) => {
-            try {
-              if (this.isSourceWriteBlocked()) {
-                return { ok: false, reason: 'DOCUMENT_LOCKED_OR_LOCK_AUTHORITY_UNAVAILABLE' }
-              }
-              this.assertDocumentBinding('setCaptionName')
-              const service = this.captionService
-              if (!service) return { ok: false, reason: 'CAPTION_SERVICE_UNAVAILABLE' }
-              const element = request.element && request.element.isConnected
-                ? request.element
-                : this.resolveCaptionElementByCanonicalOrdinal(request.kind, request.targetIdentity)
-              if (!element) return { ok: false, reason: 'TARGET_ELEMENT_MISSING' }
-              const naming = service.resolveCaptionNamingTarget(element)
-              if (!naming) return { ok: false, reason: 'TARGET_NOT_A_CAPTION' }
-              // Kind mismatch means the diagnostic identity moved: refuse rather
-              // than naming an unrelated object.
-              if (naming.type !== request.kind) return { ok: false, reason: 'TARGET_KIND_MISMATCH' }
-              const record = service.setCaption(naming.type, naming.target, request.name)
-              if (!record) return { ok: false, reason: 'NAME_NOT_SAVED' }
-              this.documentUtilities?.requestDiagnosticsRefresh?.('CAPTION_NAME_APPLIED')
-              return { ok: true }
-            } catch (error) {
-              console.error('[InkChapter] caption name fix failed', error)
-              return { ok: false, reason: error instanceof Error ? error.message : 'CAPTION_WRITE_THREW' }
-            }
+          planCaptionName: (request,markdown) => {
+            if (this.isSourceWriteBlocked() || this.source.composing) return
+            this.assertDocumentBinding('planCaptionName')
+            const service = this.objectNumberingPersistence, view = service?.getObjectRegistry()
+            if (!service || !view) return
+            const element = request.element ?? this.resolveCaptionElementByCanonicalOrdinal(request.kind,request.targetIdentity)
+            if (!element?.isConnected) return
+            const item = objectContextTarget(view,element)
+            if (!item || item.name || item.numbering.kind !== request.kind ||
+                request.targetIdentity !== 'block:' + request.kind + ':' + item.numbering.ordinal ||
+                this.captionService?.getSemanticNameForElement(element)) return
+            return planObjectChange(view,markdown,service.getDiagnosticsFacts(),[item],{
+              action:'edit',name:request.name,mode:item.mode,number:item.effectiveNumber,
+            }).patches
           },
         },
         getActiveFilePath: () => this.app.workspace.activeFile ?? null,

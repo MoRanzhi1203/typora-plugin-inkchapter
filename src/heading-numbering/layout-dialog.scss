@@ -33,6 +33,9 @@
   .ic-obj-filter > *, .ic-obj-links select { min-width: 0; flex: 1; }
   .ic-obj-tools, .ic-obj-links { flex-wrap: wrap; }
   .ic-obj-links select { flex-basis: 115px; }
+  select[multiple] { max-height: 21vh; }
+  footer { position: sticky; bottom: 0; background: var(--ic-surface, var(--bg-color, white)); padding-block: 6px; }
+  output:empty { display: none; }
   select[multiple] option:checked { background: Highlight; color: HighlightText; }
   select[multiple]:not(:focus) option:checked { background: #8883; color: inherit; }
   fieldset[hidden], pre[hidden] { display: none; }

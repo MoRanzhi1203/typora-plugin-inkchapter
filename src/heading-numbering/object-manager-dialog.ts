@@ -19,7 +19,14 @@ const errors: Record<string,string> = {
   FORMULA_NAME_REQUIRED:'公式需使用非空可见名称，原有作者编号受保护。', NAME_REQUIRED:'无编号时需要填写名称。',
 }
 
-export function openObjectManager(view:DocumentObjectRegistry, actions:ManagerActions) {
+export interface ObjectSelection {
+  item: DocumentObject
+  focus: 'name' | 'refs' | 'copy'
+  legacyName?: string
+}
+
+export function openObjectManager(view:DocumentObjectRegistry, actions:ManagerActions, initial?:ObjectSelection) {
+  if (initial && !view.objects.includes(initial.item)) throw Error('STALE_OBJECT')
   if (!canOpenDialog()) return
   const dialog = document.createElement('dialog')
   dialog.className = 'inkchapter-layout-dialog inkchapter-reference-dialog inkchapter-object-manager'
@@ -34,7 +41,7 @@ export function openObjectManager(view:DocumentObjectRegistry, actions:ManagerAc
     '<button type="button" name="insert">插入引用</button><select name="refs" aria-label="引用位置"></select>' +
     '<select name="copy" aria-label="复制 Markdown"><option value="">复制…</option><option value="reference">复制引用</option>' +
     '<option value="object">复制对象</option><option value="section">复制所在章节</option></select></div>' +
-    '<fieldset><label>可见题名<input name="title" maxlength="256"></label>' +
+    '<fieldset><legend></legend><label>可见题名<input name="title" maxlength="256"></label>' +
     '<label>编号模式<select name="mode"><option value="auto">自动编号</option><option value="manual">固定编号</option>' +
     '<option value="none">无编号</option></select></label><label>固定编号<input name="number" maxlength="40"></label></fieldset>' +
     '<div class="ic-obj-tools"><button type="button" name="edit">修改题名和编号</button><button type="button" name="repair">修复编号与引用</button>' +
@@ -49,7 +56,7 @@ export function openObjectManager(view:DocumentObjectRegistry, actions:ManagerAc
   const search = form.querySelector('input')!, name = input('title'), number = input('number')
   const preview = form.querySelector('pre')!, output = form.querySelector('output')!
   const apply = form.querySelector<HTMLButtonElement>('[type=submit]')!
-  const selected = () => Array.from(list.selectedOptions, o => view.objects[Number(o.value)])
+  const selected = () => Array.from(list.options).filter(o => o.selected).map(o => view.objects[Number(o.value)])
   let draft:ReturnType<ManagerActions['preview']> | undefined
   let composing = false
   const reset = () => {
@@ -61,6 +68,11 @@ export function openObjectManager(view:DocumentObjectRegistry, actions:ManagerAc
     const protectedItem = items.some(item => item.binding === 'ambiguous' || item.binding === 'author-tag')
     form.querySelector('fieldset')!.hidden = !one || protectedItem
     name.value = one?.kind === 'figure' ? one.numbering.detectedTitle : one?.name ?? ''
+    if (one) {
+      const position = one.numbering.captionPlacement ?? (one.kind === 'figure' || one.kind === 'formula' ? 'below' : 'above')
+      const numberLabel = one.effectiveNumber ? ' · 当前编号 ' + one.effectiveNumber : ' · 无编号'
+      form.querySelector('legend')!.textContent = objectKinds[one.kind] + numberLabel + (position === 'above' ? ' · 题名在上方' : ' · 题名在下方')
+    }
     name.placeholder = one?.figureAlt ? '留空沿用：' + one.figureAlt : ''
     mode.value = one?.mode ?? 'auto'; mode.parentElement!.hidden = one?.kind === 'formula'
     number.value = one?.effectiveNumber ?? ''
@@ -93,6 +105,7 @@ export function openObjectManager(view:DocumentObjectRegistry, actions:ManagerAc
       if (!query || label.toLowerCase().includes(query)) choices.append(new Option(label,String(i)))
     })
     list.replaceChildren(choices)
+    list.size = Math.min(7,Math.max(2,list.options.length))
     list.selectedIndex = list.options.length ? 0 : -1
     update()
     if (!list.options.length) output.textContent = '没有匹配的对象。'
@@ -133,7 +146,7 @@ export function openObjectManager(view:DocumentObjectRegistry, actions:ManagerAc
         preview.textContent = result.patches.map(p => (p.before || '新增') + ' → ' + p.after).join('\n')
         preview.hidden = false; apply.disabled = false
         apply.textContent = '应用 ' + result.patches.length + ' 处修改'
-        preview.scrollIntoView({ block:'nearest' })
+        apply.scrollIntoView({ block:'nearest' })
       } catch (error) { output.textContent = errors[(error as Error).message] ?? '无法验证题名或位置，请核对原文。' }
     }
   }
@@ -149,7 +162,18 @@ export function openObjectManager(view:DocumentObjectRegistry, actions:ManagerAc
   button('cancel').onclick = () => dialog.close()
   dialog.onclose = () => dialog.remove()
   filter()
+  if (initial) {
+    list.selectedIndex = view.objects.indexOf(initial.item)
+    if (selected()[0] !== initial.item) throw Error('STALE_OBJECT')
+    update()
+    if (!name.value && initial.legacyName) name.value = initial.legacyName
+  }
   document.body.append(dialog)
   dialog.showModal()
+  if (initial) {
+    list.options[list.selectedIndex]?.scrollIntoView?.({block:'nearest'})
+    if (initial.focus === 'refs') refs.focus()
+    else if (initial.focus === 'name') { name.focus(); name.select() }
+  }
   return dialog
 }

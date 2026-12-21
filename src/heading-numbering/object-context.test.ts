@@ -1,0 +1,63 @@
+// @vitest-environment jsdom
+import { afterEach, expect, it, vi } from 'vitest'
+import { objectContextTarget } from './object-reference-dialog'
+import { openObjectManager } from './object-manager-dialog'
+import { DocumentObjectRegistry } from './document-object-registry'
+import { getPresetLevels } from './presets'
+import { defaultObjectNumberingSettings } from './object-numbering-settings'
+
+const table = '| A | B |\n|---|---|\n| 1 | 2 |'
+const native = '<figure class="md-table-fig"><table class="md-table"><tr><td>1</td></tr></table></figure>'
+const title = (text:string,id:string,key:string) => '<p class="md-p"><span class="md-link"><a class="md-inner-link" href="#' + id + '" title="ic:' + key + '"><span>' + text + '</span></a></span></p>'
+function context(md:string, html:string) {
+  const view = new DocumentObjectRegistry({markdown:md,documentKey:'fixture'}, {
+    enabled:true, storageMode:'source', policy:'preserve', dedupeProjectedNumbers:true,
+    configs:defaultObjectNumberingSettings().types,
+    headingSettings:{enabled:true,numberingStart:'h2',preset:'decimal-hierarchical',maxDepth:6,levels:getPresetLevels('decimal-hierarchical')},
+    overrideEntries:[], counterPolicy:'skip', ownership:{},
+  })
+  document.body.innerHTML = '<div id="write">' + html + '</div>'
+  return {view, get:(selector:string,index=0) => objectContextTarget(view,document.querySelectorAll(selector)[index])}
+}
+afterEach(() => { document.body.replaceChildren(); vi.restoreAllMocks() })
+
+it('selects the clicked occurrence even when two tables share content and a stale number', () => {
+  const md = ['[表 8 甲](#tab-a "ic:table")',table,'[表 8 乙](#tab-b "ic:table")',table,'[乙](#tab-b "ic:name")'].join('\n\n')
+  const {view,get} = context(md,title('表 8 甲','tab-a','table') + native + title('表 8 乙','tab-b','table') + '<p class="md-p"></p>' + native + title('乙','tab-b','name'))
+  const second = view.getById('tab-b')!
+  expect(get('td',1)).toBe(second)
+  expect(get('a span',1)).toBe(second)
+  expect(get('a span',2)).toBeUndefined()
+  const proto = HTMLDialogElement.prototype
+  const saved = Object.getOwnPropertyDescriptor(proto,'showModal')
+  Object.defineProperty(proto,'showModal',{value:function(this:HTMLDialogElement){this.open = true}, configurable:true})
+  try {
+    const actions = {apply:vi.fn(), copy:vi.fn(), locate:vi.fn(), preview:vi.fn()}
+    const dialog = openObjectManager(view,actions,{item:second,focus:'name'})!
+    expect(dialog.querySelector<HTMLInputElement>('[name=title]')!.value).toBe('乙')
+    expect(dialog.querySelector<HTMLSelectElement>('[name=items]')!.selectedIndex).toBe(1)
+    expect(dialog.querySelector('legend')!.textContent).toContain('当前编号 8')
+    expect(actions.apply).not.toHaveBeenCalled()
+  } finally {
+    if (saved) Object.defineProperty(proto,'showModal',saved)
+    else Reflect.deleteProperty(proto,'showModal')
+  }
+  document.querySelectorAll('a')[1].href = '#tab-a'
+  expect(get('td',1)).toBeUndefined()
+  document.querySelectorAll('figure')[0].remove()
+  expect(get('td')).toBeUndefined()
+})
+
+it('recognizes only the correct side of a named equation and a folded code block, not editor internals', () => {
+  const md = ['$$\nx=1\n$$','[模型](#eq-a "ic:equation")','[代码 2 计算](#lst-a "ic:code:manual")','~~~js\nx=1\n~~~'].join('\n\n')
+  const {view,get} = context(md,'<div class="md-math-block"><mjx-container></mjx-container><div class="CodeMirror"></div></div>' +
+    title('模型','eq-a','equation') + title('代码 2 计算','lst-a','code:manual') + '<pre class="md-fences" data-inkchapter-code-folded="true"><span>code</span></pre>')
+  expect(get('mjx-container')).toBe(view.getById('eq-a'))
+  expect(get('a span')).toBe(view.getById('eq-a'))
+  expect(get('.CodeMirror')).toBeUndefined()
+  expect(get('pre span')).toBe(view.getById('lst-a'))
+  expect(get('a span',1)).toBe(view.getById('lst-a'))
+  document.querySelector('pre')!.insertAdjacentHTML('beforebegin','<p>正文</p>')
+  expect(get('a span',1)).toBeUndefined()
+  expect(get('pre')).toBeUndefined()
+})

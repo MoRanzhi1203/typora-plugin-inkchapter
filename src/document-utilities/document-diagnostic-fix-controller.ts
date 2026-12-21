@@ -31,7 +31,9 @@ import {
   type FixPlanV2,
 } from './document-diagnostic-fix-v2'
 import type { FixPanelHandlers, FixPanelPreviewState, FixPanelState } from './document-diagnostic-fix-panel'
-import type { FixContext } from './document-diagnostic-fix-v1'
+import { buildFixPreview, type FixContext, type DiagnosticFixPatch } from './document-diagnostic-fix-v1'
+import { buildSourceLineSpans, lineIndexOfOffset } from './document-source-syntax-authority'
+import type { SourcePatch } from '../infrastructure/source-patches'
 
 export interface CaptionNameRequest {
   kind: 'code' | 'table'
@@ -49,6 +51,7 @@ export interface DiagnosticFixEnvironment {
   getSnapshot(): DocumentDiagnosticsSnapshot | null
   isLocked(): boolean
   applyMarkdown: import('./document-diagnostic-fix-v2').MarkdownEditPort['applyMarkdown']
+  planCaptionName?(request: CaptionNameRequest, markdown:string): readonly SourcePatch[] | undefined
   setCaptionName?(request: CaptionNameRequest): { ok: boolean; reason?: string }
   /**
    * Ledger-only repair: reconcile the heading ownership records with the LIVE
@@ -245,7 +248,7 @@ export class DiagnosticFixController {
 
   private captionAvailable(): boolean {
     try {
-      return typeof this.env.setCaptionName === 'function'
+      return !!this.env.planCaptionName || typeof this.env.setCaptionName === 'function'
     } catch {
       return false
     }
@@ -350,14 +353,30 @@ export class DiagnosticFixController {
     const ctx = this.buildContext(markdown, snapshot, documentKey)
     const options = { captionAvailable: this.captionAvailable() }
     const request = prepared.request
-    if (request.kind === 'one') {
-      const diagnostic = snapshot.diagnostics.find(d => d.id === request.diagnosticId) ?? null
-      return [planDiagnosticFixV2(diagnostic, ctx, options)]
-    }
-    if (request.kind === 'rule') {
-      return planFixesForRuleV2(request.code, ctx, options)
-    }
-    return planAllAutoFixesV2(ctx, options)
+    if (request.kind === 'all') return planAllAutoFixesV2(ctx, options)
+    const plans = request.kind === 'rule' ? planFixesForRuleV2(request.code, ctx, options)
+      : [planDiagnosticFixV2(snapshot.diagnostics.find(d => d.id === request.diagnosticId) ?? null, ctx, options)]
+    if (!this.env.planCaptionName || !plans.some(p => p.captionName)) return plans
+    const lines = buildSourceLineSpans(markdown)
+    return plans.map((plan):FixPlanV2 => {
+      if (!plan.ok || !plan.captionName) return plan
+      const { targetKind:kind,targetIdentity } = plan.captionName
+      const diagnostic = snapshot.diagnostics.find(d => d.id === plan.diagnosticId)
+      try {
+        const edits = diagnostic && this.env.planCaptionName?.({ kind,targetIdentity,name:prepared.inputValue,
+          element:this.env.getCaptionElement?.(diagnostic) ?? null },markdown)
+        if (!edits?.length) throw Error('STALE_OBJECT')
+        const patches = edits.map(({start,before,after}):DiagnosticFixPatch => {
+          const end = start + before.length
+          if (start < 0 || end > markdown.length || markdown.slice(start,end) !== before) throw Error('STALE_OBJECT')
+          return { start,end,before,after,kind:'replace-block',lineStart:lineIndexOfOffset(lines,start),
+            lineEnd:lineIndexOfOffset(lines,Math.max(start,end-1)) }
+        })
+        return { ...plan,captionName:null,patches,preview:buildFixPreview(markdown,patches) }
+      } catch {
+        return { ...plan,ok:false,blockers:[{ code:'STALE_SOURCE',message:'无法核对当前题名，请在文档对象中检查绑定。' }] }
+      }
+    })
   }
 
   /** R06-02 — a stale target is the ONLY reason a bounded automatic retry runs. */

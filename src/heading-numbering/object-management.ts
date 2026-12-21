@@ -1,7 +1,7 @@
 import { applySourcePatches, type SourcePatch } from '../infrastructure/source-patches'
 import { DocumentObjectRegistry, type DocumentObject } from './document-object-registry'
 import { adoptTitle, insertTitle, newObjectId, referencePreview } from './object-reference-edit'
-import { objectDefinition, objectReference, type ObjectMode } from './object-links'
+import { objectDefinition, objectReference, renameObjectLabel, type ObjectMode } from './object-links'
 import { NUMBER_TOKEN } from './caption-line'
 import type { ObjectNumberPersistenceFacts } from './object-number-persistence'
 
@@ -28,6 +28,18 @@ function editTitle(item: DocumentObject, md: string, change: Extract<ObjectChang
   if (!numbered && !name) throw Error('NAME_REQUIRED')
   // A number-only link inherits the original alt; do not duplicate it when changing modes.
   const titleName = kind === 'figure' && name === item.figureAlt && name !== item.numbering.detectedTitle ? '' : name
+  if (item.labelRange && item.mode === mode) {
+    const title = numbered ? titleName : name
+    const unchanged = title === (numbered ? item.numbering.detectedTitle : item.name)
+    if (mode !== 'manual' || number === item.effectiveNumber) {
+      if (unchanged) return { start:item.labelRange.start, before:'', after:'' }
+      return renameObjectLabel(md,item.labelRange,item.numberRange?.end,title)
+    }
+    if (unchanged && item.numberRange) {
+      const { start,end } = item.numberRange
+      return { start, before:md.slice(start,end), after:number }
+    }
+  }
   const label = numbered ? [item.prefix,number,titleName].filter(Boolean).join(' ') : name
   const title = objectDefinition(kind, label, item.persistentId, mode)
   if (item.metadataRange) {
@@ -98,8 +110,10 @@ export function planObjectChange(view: DocumentObjectRegistry, md:string, facts:
       })
     }
     target.references.forEach((ref,i) => {
+      const previous = items[0].references[i]
+      if (previous.expectedText === ref.expectedText && previous.state === ref.state) return
       if (ref.state === 'unavailable') throw Error('REFERENCED')
-      const repair = after.referenceRepair(ref), previous = items[0].references[i]
+      const repair = after.referenceRepair(ref)
       if (repair) patches.push({ ...repair, start:previous.label.start })
     })
   }

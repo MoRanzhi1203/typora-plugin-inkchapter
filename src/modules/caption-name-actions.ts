@@ -44,7 +44,7 @@ export function captionNameAction(kind: 'table' | 'code', service: () => ObjectN
         const { key,vault,file,adapter,records } = frame
         const objects = owner.planCurrent()?.objects.filter(o => o.kind === kind)
         const object = objects?.[ordinal]
-        if (!objects || !object || (missing ? !!object.detectedTitle : object.startLine !== input.line)) return stale()
+        if (!objects || !object || object.captionLine != null || (missing ? !!object.detectedTitle : object.startLine !== input.line)) return stale()
         adapter.invalidateCollectTargetsCache()
         const targets = adapter.collectTargets().filter(t => t.type === kind), target = targets[ordinal]
         if (!target?.root.isConnected || target.ordinal !== ordinal || targets.length !== objects.length) return stale()

@@ -73,6 +73,7 @@ function createHarness(overrides: {
   source?: (cid: string) => string | null
   documentDir?: string | null
   documentKey?: string | null
+  markdown?: string
   imageAssetActions?: import('./content-block-toolbar-controller').ContentBlockToolbarImageAssetActions
 } = {}): Harness {
   const longLines = Array.from({ length: 20 }, () => '<div class="CodeMirror-line"><span>code</span></div>').join('')
@@ -106,7 +107,7 @@ function createHarness(overrides: {
 
   const controller = new ContentBlockToolbarController(overlay, {
     getEditorRoot: () => document.getElementById('write') as HTMLElement | null,
-    getMarkdown: () => null,
+    getMarkdown: () => overrides.markdown ?? null,
     getDocumentKey: () => overrides.documentKey === undefined ? 'test-document' : overrides.documentKey,
     actions: {
       readCodeSource: (fence) => source(fence.getAttribute('cid') ?? ''),
@@ -1044,6 +1045,27 @@ describe('V3 image toolbar (container-bound)', () => {
     text = text.slice(0,-1)
     longFence.replaceWith(longFence.cloneNode(true))
     expect(() => run('code.fold.block',{ index: 0, block, folded: false })).toThrow('STALE_PLAN')
+  })
+
+  it.each(['same','language','text','document','revision'])('restores a rebuilt fold only for the validated caption edit (%s)', scenario => {
+    const state = { markdown:'before', documentKey:'one', source: (cid:string) => cid === 'short' ? SHORT_CODE : LONG_CODE }
+    harness = createHarness(state)
+    const { controller,longFence } = harness
+    controller.setAllCodeFolded(true)
+    const restore = controller.captureObjectEditFolds()!
+    const rebuilt = document.createElement('pre')
+    rebuilt.className = 'md-fences'
+    rebuilt.setAttribute('cid','new')
+    rebuilt.setAttribute('lang',scenario === 'language' ? 'python' : 'javascript')
+    stubRect(rebuilt,100,100,400,420)
+    longFence.replaceWith(rebuilt)
+    state.markdown = scenario === 'revision' ? 'late' : 'after'
+    if (scenario === 'document') state.documentKey = 'two'
+    if (scenario === 'text') rebuilt.innerHTML = '<div class="CodeMirror"></div>'
+    if (scenario === 'text') Object.assign(rebuilt.firstChild!,{CodeMirror:{getValue:()=>LONG_CODE+'x'}})
+    controller.syncGeometry()
+    restore('after')
+    expect(controller.foldState()?.folded).toBe(scenario === 'same' ? 1 : 0)
   })
 
   it('applies independent idempotent code commands past the eager toolbar limit', () => {
