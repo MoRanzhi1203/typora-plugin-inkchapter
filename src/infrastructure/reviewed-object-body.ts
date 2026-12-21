@@ -1,6 +1,5 @@
-import { parseLineSpans } from './markdown-source-lines'
+import { parseLineSpans, unsafeSourceText } from './markdown-source-lines'
 import { sourceBlocks } from './markdown-source-blocks'
-import { unsafe } from './prose-boundaries'
 
 /** Internal witness for one locally reviewed body. Never accepted as a wire argument. */
 export interface ReviewedBody { readonly line:number; readonly kind:'code' | 'formula' }
@@ -14,7 +13,7 @@ export function bodyRange(markdown:string, target:ReviewedBody) {
   } else if (block.kind !== 'formula' || lines[block.start].trim() !== '$$') return
   const start = rows[block.start].end, end = rows[block.end-1].contentEnd
   const text = markdown.slice(start,end)
-  if (unsafe.test(text) || block.kind === 'formula' && (/\$\$|\\(?:tag|label|href|url|html\w*|includegraphics|require|class|style|cssId)\b/i.test(text) || /[<>]/.test(text))) return
+  if (unsafeSourceText.test(text) || block.kind === 'formula' && (/\$\$|\\(?:tag|label|href|url|html\w*|includegraphics|require|class|style|cssId)\b/i.test(text) || /[<>]/.test(text))) return
   return { start,end,text,eol:markdown.slice(rows[block.start].contentEnd,start) }
 }
 

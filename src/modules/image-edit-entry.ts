@@ -1,3 +1,4 @@
+import { unboundFigures, type FigureLookup } from '../image-management/image-caption'
 import { installedUploader } from '../image-management/uploader-access'
 import { imagePlacementCandidate } from '../image-management/image-placement-candidate'
 import { imageListActions } from './image-list-actions'
@@ -21,6 +22,7 @@ export const activate: PackageFeature = ({ app,pluginDir,settingsFile }, scope) 
   const key = documentKeyReader(app)
   const file = () => key() ? session.binding().editorPath : null
   const clipboard = imageClipboard(file)
+  const bindings:FigureLookup = text => (scope.get<{bindings:FigureLookup}>('figure.captions')?.bindings ?? unboundFigures)(text)
   const toolbar = new ImageToolbar(document.body, {
     getEditorRoot: () => document.getElementById('write'), getDocumentKey: key,
     getDocumentDir: () => { const current = file(); return current ? path.dirname(current) : null },
@@ -28,7 +30,7 @@ export const activate: PackageFeature = ({ app,pluginDir,settingsFile }, scope) 
     imageAssetActions: {
       captionImage: el => scope.get<{ image?(el: HTMLElement): HTMLImageElement | null }>('figure.captions')?.image?.(el) ?? null,
       begin: img => beginImageEdit(session, img, {
-        active: () => !scope.signal.aborted && !!key(),
+        bindings, active: () => !scope.signal.aborted && !!key(),
         libraryRoot: () => scope.get<() => string | undefined>('library.folder')?.(),
       }),
     },
@@ -52,7 +54,7 @@ export const activate: PackageFeature = ({ app,pluginDir,settingsFile }, scope) 
   })
   monitor.observe(document.body, { attributes: true, attributeFilter: ['class'] })
   scope.own(() => monitor.disconnect())
-  for (const action of imageListActions(() => session.objectConfigs())) scope.expose(action)
+  for (const action of imageListActions(bindings)) scope.expose(action)
   scope.expose(imageEditAction('image.style'))
   scope.provide('image.placement', imagePlacementCandidate)
   scope.provide('image.convert', convertImageReferences)

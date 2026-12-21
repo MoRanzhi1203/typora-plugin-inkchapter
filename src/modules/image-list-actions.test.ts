@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { expect, it, vi } from 'vitest'
+import { figureBindings } from '../image-management/managed-figure'
 import { imageListActions } from './image-list-actions'
 import { parseMarkdownImageReferences } from '../image-management/image-asset-model'
 
-const [search,locate] = imageListActions()
+const [search,locate] = imageListActions(figureBindings)
 function source(markdown: string, size = 12) {
   const imageFacts = () => parseMarkdownImageReferences(markdown,'demo.md').map(({ startLine, syntax, resolved },i) =>
     ({ line: startLine, syntax, kind: resolved.kind, status: i ? 'present' : 'missing', bytes: i ? size + i : undefined }))

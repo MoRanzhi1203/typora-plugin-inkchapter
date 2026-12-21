@@ -7,7 +7,7 @@ import { convertImageReferences, decodeInlineImage, imageInsertionPoint } from '
 import { parseMarkdownImageReferences } from './image-asset-model'
 import { rewriteReferenceDestination } from './image-reference-rewrite'
 import { editImage } from './image-properties'
-import { figureBindings } from './image-caption'
+import { figureBindings } from './managed-figure'
 
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='
 const uri = 'data:image/png;base64,' + png

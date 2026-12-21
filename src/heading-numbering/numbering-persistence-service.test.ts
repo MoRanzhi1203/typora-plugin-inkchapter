@@ -1,4 +1,4 @@
-import { headingFactActions } from '../modules/numbering-actions'
+import { headingFactActions } from '../modules/heading-source-actions'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { PluginSettings } from '@typora-community-plugin/core'
 import type { InkChapterSettings } from '../settings/settings-model'

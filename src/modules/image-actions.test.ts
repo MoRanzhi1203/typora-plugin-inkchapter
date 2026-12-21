@@ -1,12 +1,13 @@
 // @vitest-environment jsdom
 import { expect, it } from 'vitest'
+import { figureBindings } from '../image-management/managed-figure'
 import { imageEditAction } from './image-actions'
 import { applySourcePatches, type SourcePatch } from '../infrastructure/source-patches'
 import { parseMarkdownImageReferences } from '../image-management/image-asset-model'
 import { editImage } from '../image-management/image-properties'
 
 const change = (markdown: string, input: Record<string,unknown>, index = 0, line = 1) => {
-  const action = imageEditAction('name' in input ? 'figure.caption' : 'image.style')
+  const action = imageEditAction('name' in input ? 'figure.caption' : 'image.style',figureBindings)
   const result = action.execute({ index,line,...input },{ markdown, sections: [] })
   return applySourcePatches(markdown,result.patches as SourcePatch[])
 }
@@ -45,7 +46,7 @@ it('renames only a bound figure and its name links, never its alt, title or anot
     '[旧名](#fig-two "ic:name") 与 [图 17](#fig-two "ic:ref")','~~~md\r\n[旧名](#fig-two "ic:name")\r\n~~~'].join('\r\n\r\n')
   const expected = md.replaceAll('旧名','折线图').replace('~~~md\r\n[折线图]', '~~~md\r\n[旧名]')
   const ref = parseMarkdownImageReferences(md,'d.md')[1]
-  expect(editImage(md,ref,{alt:'折线图'})).toBe(expected)
+  expect(editImage(md,ref,{alt:'折线图'},figureBindings)).toBe(expected)
   expect(change(md,{name:'折线图'},1,7)).toBe(expected)
   const styled = change(expected,{width:'91%',align:'right',border:true},1,7)
   expect(styled).toContain('alt="无障碍描述" title="悬停二"')
@@ -64,12 +65,22 @@ it('refuses to guess a duplicate identity, a missing name target or a competing 
 it('preserves a title without a number and safely encodes literal punctuation', () => {
   const md = '![说明](a.png)\n\n[旧名](#fig-a "ic:figure:none")\n\n[旧名](#fig-a "ic:name")'
   const ref = parseMarkdownImageReferences(md,'d.md')[0]
-  expect(editImage(md,ref,{alt:'A [B] & <C>'})).toBe(md.replaceAll('旧名','A &#91;B&#93; &#38; &#60;C&#62;'))
-  expect(() => editImage(md,ref,{alt:''})).toThrow(/无编号/)
-  expect(() => editImage(md,ref,{alt:'恶意\n插入'})).toThrow()
+  expect(editImage(md,ref,{alt:'A [B] & <C>'},figureBindings)).toBe(md.replaceAll('旧名','A &#91;B&#93; &#38; &#60;C&#62;'))
+  expect(() => editImage(md,ref,{alt:''},figureBindings)).toThrow(/无编号/)
+  expect(() => editImage(md,ref,{alt:'恶意\n插入'},figureBindings)).toThrow()
 })
 
 it('does not silently truncate a linked rename beyond the proposal budget', () => {
   const md = '![说明](a.png)\n\n[图 1 原名](#fig-a "ic:figure")\n\n' + '[原名](#fig-a "ic:name") '.repeat(24)
   expect(() => change(md,{name:'新名'})).toThrow('LIMIT_EXCEEDED')
+})
+
+it('keeps standalone scaling available but refuses to rewrite a managed name as alt text', () => {
+  const text = '![说明](a.png)\n\n[图 1 标题](#fig-a "ic:figure")'
+  const ref = parseMarkdownImageReferences(text,'d.md')[0]
+  expect(() => editImage(text,ref,{alt:'替换'})).toThrow(/归属/)
+  const scaled = editImage(text,ref,{width:'91%'})
+  expect(scaled).toContain('width:91%')
+  expect(scaled).toContain('alt="说明"')
+  expect(scaled).toContain('[图 1 标题](#fig-a "ic:figure")')
 })

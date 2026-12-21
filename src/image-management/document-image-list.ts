@@ -1,5 +1,5 @@
 import * as fs from 'fs'
-import { figureBindings } from './image-caption'
+import { figureBindings } from './managed-figure'
 import type { ObjectNumberingConfigs } from '../heading-numbering/object-number-persistence'
 import type { SourceLease } from '../infrastructure/document-source-transaction'
 import { parseMarkdownImageReferences } from './image-asset-model'

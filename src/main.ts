@@ -15,6 +15,7 @@ import { migrateLegacyIndentMarkers } from './heading-numbering/paragraph-layout
 import { imagePlacementCandidate } from './image-management/image-placement-candidate'
 import { insertImageTokens } from './image-management/image-source-insertion'
 import { bindInlineFiles, imageInsertionPoint, inlineFileTokens, convertImageReferences, insertedLocalImages, inspectImageBytes, validateImageData, type InlineOperation } from './image-management/image-inline'
+import { figureBindings } from './image-management/managed-figure'
 import { editImage, imageAt } from './image-management/image-properties'
 import { buildImageReferencePanel, type ImageSelection } from './image-management/document-image-list'
 import { parseMarkdownImageReferences } from './image-management/image-asset-model'
@@ -1223,8 +1224,11 @@ export default class extends Plugin<InkChapterSettings> {
     }
   }
 
+  private readonly figureLookup = (text:string) => figureBindings(text,text.includes('"ic:figure') ? this.resolveEffectiveObjectNumberingConfigs() : undefined)
+
   private beginImageEdit(img: HTMLImageElement) {
     return beginImageEdit(this.source, img, {
+      bindings:this.figureLookup,
       active: () => !this.source.disposed,
       libraryRoot: () => {
         const library = this.imageSettingsForEditor().globalLibrary
@@ -2586,7 +2590,7 @@ export default class extends Plugin<InkChapterSettings> {
             if (!file || !img?.isConnected) throw Error('请重新选择图片')
             const lease = this.source.lease()
             const ref = imageAt(img,lease.markdown,file)
-            const next = editImage(lease.markdown,ref,{alt:name},this.resolveEffectiveObjectNumberingConfigs())
+            const next = editImage(lease.markdown,ref,{alt:name},this.figureLookup)
             if (next !== lease.markdown) this.source.commit(next,'image',lease)
           } catch (error) { this.tasks.issue(failure('IMG','rename','图名未能更新',error,'请检查文档锁定状态并重新选择图片。')) }
         },
@@ -4605,8 +4609,8 @@ export default class extends Plugin<InkChapterSettings> {
         () => !!this.objectNumberingPersistence && !this.source.binding().mismatch && !document.body.classList.contains('typora-sourceview-on'),
         scope => numberedCopy(document,editor,
           () => this.objectNumberingPersistence!.materializeNumberedMarkdown(this.source.lease().markdown).objectPlan.nextMarkdown,scope))],
-      'image-edit': [...imageListActions(() => this.resolveEffectiveObjectNumberingConfigs()), imageEditAction('image.style')],
-      'figure-caption': [imageEditAction('figure.caption',() => this.resolveEffectiveObjectNumberingConfigs()), ...captionActions('figure',() => this.objectNumberingPersistence)],
+      'image-edit': [...imageListActions(this.figureLookup), imageEditAction('image.style')],
+      'figure-caption': [imageEditAction('figure.caption',this.figureLookup), ...captionActions('figure',() => this.objectNumberingPersistence)],
       'table-caption': captionActions('table',() => this.objectNumberingPersistence,md => this.captionService?.captionFrame(md)),
       'code-caption': captionActions('code',() => this.objectNumberingPersistence,md => this.captionService?.captionFrame(md)),
       formula: [formulaAction(() => this.source.lease().markdown, () => this.captionService?.formulaDocxExportPlans())],

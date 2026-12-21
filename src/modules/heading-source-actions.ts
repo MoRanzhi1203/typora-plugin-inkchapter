@@ -1,8 +1,23 @@
-import { headingFactActions } from './numbering-actions'
+import { factPages, index, label } from '../core/fact-pages'
 import { CapabilityError, type Binding } from '../core/capability-registry'
 import { object } from '../core/contract-schema'
 import type { NumberingPersistenceService } from '../heading-numbering/numbering-persistence-service'
 import { applySourcePatches } from '../infrastructure/source-patches'
+
+const heading = object({ line: index, level: index, title: { type: 'string', maxLength: 16000 },
+  expected: label, source: label, effective: label, ownership: label, action: label })
+const issue = object({ line: index, level: index, code: label, severity: label, fix: label })
+export function headingFactActions(service: () => NumberingPersistenceService | undefined) {
+  const ready = () => !!service()
+  return [
+    factPages('heading.facts','标题编号事实','源码行、层级、标题、已有编号、结构预期编号及策略生效值。行号从 1 开始。',heading,ready,
+      () => service()?.planCurrent()?.headings.map(h => ({ line: h.line, level: h.level, title: h.title,
+        expected: h.expectedNumber, source: h.detected?.numberText ?? '', effective: h.effectiveNumber,
+        ownership: h.ownership, action: h.action }))),
+    factPages('heading.conflicts','检查编号冲突','沿用设置页的当前同步时机和冲突规则。',issue,ready,
+      () => service()?.checkConflicts()?.issues.map(({ line, level, code, severity, fix }) => ({ line, level, code, severity, fix }))),
+  ]
+}
 
 const offset = { type: 'integer', minimum: 0, maximum: 524288 } as const
 const fragment = { type: 'string', maxLength: 12000 } as const

@@ -1,6 +1,4 @@
-import { scanMarkdownNumberedObjects, visibleCaption, type ObjectNumberingConfigs } from '../heading-numbering/object-number-persistence'
-import { objectLinkText, renameObjectLabel } from '../heading-numbering/object-links'
-import type { SourcePatch } from '../infrastructure/source-patches'
+import type { figureBindings } from './managed-figure'
 import type { MarkdownImageReference } from './image-asset-model'
 import { parseCaptionLine } from '../heading-numbering/caption-line'
 
@@ -15,39 +13,10 @@ export function adjacentImageCaption(source: string, ref: MarkdownImageReference
   return { start: ref.tokenEnd + match[0].length - match[3].length, before: match[3], label: match[1]+match[2] }
 }
 
-/** One source scan for the whole list, keyed by the exact occurrence rather than the asset. */
-export function figureBindings(source:string, configs?:ObjectNumberingConfigs) {
+export type FigureLookup = (source:string) => ReturnType<typeof figureBindings>
+
+/** A standalone image editor must not treat a managed name as alt text. */
+export const unboundFigures: FigureLookup = source => {
   if (!source.includes('"ic:figure')) return () => undefined
-  const { objects, links } = scanMarkdownNumberedObjects(source,configs)
-  const figures = new Map(objects.filter(o => o.kind === 'figure').map(o => [o.sourceRange.start,o]))
-  return (ref:MarkdownImageReference) => {
-    const object = figures.get(ref.tokenStart)
-    if (!object || object.sourceRange.end !== ref.tokenEnd) return
-    const { definition, caption } = object
-    if (object.blocked || object.duplicateCaptions.length && definition) return { blocked:true as const }
-    if (!definition || !caption || !object.captionRange) return
-    const fallback = object.figureAlt?.trim() ?? ''
-    const name = caption.title || fallback
-    const label = visibleCaption(object)!
-    const titleStart = object.captionRange.start + (caption.numberOffset ?? 0) + caption.numberText.length
-    return {
-      blocked:false as const, name, label, id:definition.id, fallback, mode:definition.mode,
-      rename(value:string):SourcePatch[] {
-        const title = value.trim()
-        if (!title && definition.mode === 'none') throw Error('无编号图题需要名称，请在文档对象中解除绑定。')
-        if (title === name) return []
-        const numbered = definition.mode !== 'none'
-        const patch = renameObjectLabel(source,definition.label,numbered ? titleStart : undefined,
-          numbered && title === fallback ? '' : title)
-        const patches = patch.before === patch.after ? [] : [patch]
-        const nextName = title || fallback
-        for (const link of links.references) {
-          if (link.id !== definition.id || link.display !== 'name' || link.text === nextName) continue
-          if (!nextName) throw Error('仍有名称引用，不能清空图名。')
-          patches.push({ start:link.label.start, before:source.slice(link.label.start,link.label.end), after:objectLinkText(nextName) })
-        }
-        return patches
-      },
-    }
-  }
+  return ref => /^\s*\[[^\r\n]*\]\(#.*"ic:figure/.test(source.slice(ref.tokenEnd)) ? { blocked:true } : undefined
 }

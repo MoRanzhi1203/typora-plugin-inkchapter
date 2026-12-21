@@ -1,8 +1,8 @@
 import * as path from 'path'
 import type { MarkdownImageReference } from './image-asset-model'
-import { adjacentImageCaption, type figureBindings } from './image-caption'
+import { adjacentImageCaption, type FigureLookup } from './image-caption'
 
-export function imageLabel(markdown: string, ref: MarkdownImageReference, i: number, lookup: ReturnType<typeof figureBindings>) {
+export function imageLabel(markdown: string, ref: MarkdownImageReference, i: number, lookup: ReturnType<FigureLookup>) {
   const { kind, fsPath, decoded } = ref.resolved
   const embedded = kind === 'data'
   const source = embedded ? '内嵌' : fsPath ? '本地' : /^https?:/i.test(decoded) ? '远程' : '异常'

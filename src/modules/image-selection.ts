@@ -4,13 +4,14 @@ import * as fs from 'fs'
 import { execFile } from 'child_process'
 import { pathToFileURL } from 'url'
 import { pairedImageEdit, adjacentImageCaption, editImage, imageAt, readImageLayout } from '../image-management/image-properties'
-import { figureBindings } from '../image-management/image-caption'
+import { unboundFigures, type FigureLookup } from '../image-management/image-caption'
 import { pickImageFileNative } from '../image-management/image-file-picker'
 import type { ImageEditSession } from '../document-utilities/image-edit-surface'
 import type { SourceSession } from './source-session'
 
 type Conversion = ImageEditSession['conversions'][number]
 interface SelectionOptions {
+  bindings?: FigureLookup
   active(): boolean
   libraryRoot?(): string | undefined
   conversions?(input: { inline: boolean; local: boolean; absolute: boolean; file: string }): Conversion[]
@@ -22,8 +23,8 @@ export function beginImageEdit(source: SourceSession, img: HTMLImageElement, opt
   if (!path.isAbsolute(file) || !source.isCurrent(lease)) throw Error('请先保存当前文档')
   const ref = imageAt(img, lease.markdown, file)
   const layout = readImageLayout(lease.markdown, ref)
-  const configs = lease.markdown.includes('"ic:figure') ? source.objectConfigs() : undefined
-  const figure = figureBindings(lease.markdown, configs)(ref)
+  const lookup = options.bindings ?? unboundFigures
+  const figure = lookup(lease.markdown)(ref)
   const name = figure && !figure.blocked ? figure.name : ref.altText
   const caption = figure ? undefined : adjacentImageCaption(lease.markdown, ref)?.before
   const bound = img.closest('.md-image')
@@ -82,7 +83,7 @@ export function beginImageEdit(source: SourceSession, img: HTMLImageElement, opt
       if (!active() || !writable()) throw Error('图片不可编辑')
       check()
       const local = patch.src && !/^https?:\/\//i.test(patch.src)
-      const next = editImage(lease.markdown,ref,local ? {...patch,src:patch.src!.replace(/\\/g,'/').replace(/[%#?]/g,c=>encodeURIComponent(c))} : patch,configs)
+      const next = editImage(lease.markdown,ref,local ? {...patch,src:patch.src!.replace(/\\/g,'/').replace(/[%#?]/g,c=>encodeURIComponent(c))} : patch,lookup)
       if (next === lease.markdown) return
       if (patch.src) {
         const probe = new Image()

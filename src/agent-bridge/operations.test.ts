@@ -11,6 +11,7 @@ import { assetServices } from './assets'
 import { convertImageReferences } from '../image-management/image-inline'
 import { UiConfiguration } from '../settings/ui-configuration'
 import { imageListActions } from '../modules/image-list-actions'
+import { figureBindings } from '../image-management/managed-figure'
 import { imageEditAction } from '../modules/image-actions'
 import { CaptionDomAdapter } from '../heading-numbering/caption-dom-adapter'
 import { loadCaptionStore } from '../heading-numbering/caption-store'
@@ -2120,7 +2121,7 @@ it('only resolves resource metadata for a scoped image search, never during disc
 describe('image source proposals', () => {
   function open(scope: 'inspect' | 'propose' | 'operate' = 'propose', owner = 'figure-caption') {
     const actions = new CapabilityRegistry(), stop = new AbortController(), c = client(scope,{ actions })
-    actions.bind({ id: owner, version: '1', required: {} },[imageEditAction('figure.caption')],stop.signal)
+    actions.bind({ id: owner, version: '1', required: {} },[imageEditAction('figure.caption',figureBindings)],stop.signal)
     actions.bind({ id: 'image-edit', version: '1', required: {} },[imageEditAction('image.style')],stop.signal)
     c.live.markdown = '![old](https://example.invalid/a?private=hidden)\n\n图 1 旧名\n\n~~~\n![old](b.png)\n~~~'
     const ref = () => ({ ...c.ref, version: c.call('get_active_document').data.version })

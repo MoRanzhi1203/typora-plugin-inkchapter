@@ -1,7 +1,8 @@
 import { parseCaptionLine } from '../heading-numbering/caption-line'
 import { sourceBlocks, standaloneFormulaNumber } from './markdown-source-blocks'
+import { unsafeSourceText } from './markdown-source-lines'
 
-export const unsafe = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff\uD800-\uDFFF]/u
+export const unsafe = unsafeSourceText
 // Editing is deliberately limited to ordinary prose. Check the complete affected
 // lines on BOTH sides: punctuation split between two patches can form markup.
 type Prefixes = Partial<Record<'figure' | 'table' | 'code', string>>

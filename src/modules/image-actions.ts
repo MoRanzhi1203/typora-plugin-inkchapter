@@ -3,8 +3,7 @@ import { object } from '../core/contract-schema'
 import { imageStyleInput, imageTarget, validImageStyle } from '../core/image-contract'
 import { applySourcePatches } from '../infrastructure/source-patches'
 import { parseMarkdownImageReferences } from '../image-management/image-asset-model'
-import type { ObjectNumberingConfigs } from '../heading-numbering/object-number-persistence'
-import { figureBindings } from '../image-management/image-caption'
+import { unboundFigures, type FigureLookup } from '../image-management/image-caption'
 import { adjacentImageCaption, planImageEdit, readImageLayout, type ImageChange } from '../image-management/image-properties'
 
 const offset = { type: 'integer', minimum: 0, maximum: 524288 } as const
@@ -28,7 +27,7 @@ function changeFor(style: boolean, input: Record<string,unknown>): ImageChange {
   return { alt }
 }
 
-export function imageEditAction(id: 'image.style' | 'figure.caption', getConfigs?: () => ObjectNumberingConfigs | undefined): Binding {
+export function imageEditAction(id: 'image.style' | 'figure.caption', lookup:FigureLookup = unboundFigures): Binding {
   const style = id === 'image.style', title = style ? '修改图片样式' : '编辑图片名称'
   return {
     contract: { id, title, schemaVersion: 1, target: 'document',
@@ -43,14 +42,13 @@ export function imageEditAction(id: 'image.style' | 'figure.caption', getConfigs
       if (refs.length > 2048) throw new CapabilityError('LIMIT_EXCEEDED')
       if (!ref || ref.startLine !== input.line) throw new CapabilityError('STALE_PLAN')
       const change = changeFor(style,input), summary = title + ' · 第 ' + ref.startLine + ' 行'
-      const configs = !style && text.includes('"ic:figure') ? getConfigs?.() : undefined
-      const bound = style ? undefined : figureBindings(text,configs)(ref)
+      const bound = style ? undefined : lookup(text)(ref)
       if (bound?.blocked) throw new CapabilityError('PROTECTED_SOURCE')
       const caption = !bound && adjacentImageCaption(text,ref)
       if (style && ref.syntax !== 'html-img' && !change.width && !change.align && !change.border ||
           !style && !bound && ref.altText === change.alt && (!caption || caption.before === change.alt)) return { summary, patches: [] }
       try {
-        const patches = planImageEdit(text,ref,change,configs,bound).filter(p => p.before !== p.after)
+        const patches = planImageEdit(text,ref,change,lookup,bound).filter(p => p.before !== p.after)
           .map(p => ({ ...p, end: p.start + p.before.length }))
         if (patches.length > (style ? 2 : 24)) throw new CapabilityError('LIMIT_EXCEEDED')
         const next = applySourcePatches(text,patches), after = parse(next), target = after[index]
