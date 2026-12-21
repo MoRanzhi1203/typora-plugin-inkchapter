@@ -16,6 +16,7 @@
  * Pure contract: no DOM, no host state.
  */
 
+import { objectLinkIssues, linkRules } from './object-link-diagnostics'
 import { createHash } from 'crypto'
 import { buildLineSpans } from './document-markdown-literal-exclusion-v1'
 import type { DocumentDiagnostic, DiagnosticLocation } from './diagnostics-types'
@@ -32,22 +33,10 @@ export const OBJECT_DUPLICATE_CAPTION_CODE = 'OBJECT_DUPLICATE_CAPTION'
 /** R12 — explicit scope requested a heading level that does not exist. */
 export const OBJECT_NUMBER_SCOPE_MISSING_LEVEL_CODE = 'OBJECT_NUMBER_SCOPE_MISSING_LEVEL'
 
-export const OBJECT_REFERENCE_STALE_CODE = 'OBJECT_REFERENCE_STALE'
-const LINK_ISSUES = {
-  invalid: ['OBJECT_METADATA_INVALID','对象链接格式不完整，请检查类型、标识和文字。'],
-  type: ['OBJECT_LINK_TYPE_MISMATCH','对象类型与目标标识不一致。'],
-  competing: ['OBJECT_CAPTION_COMPETING','相邻题名可能指向同一对象，请先确认归属。'],
-  orphan: ['OBJECT_CAPTION_ORPHAN','题名旁没有匹配的独立对象，请检查相邻正文或容器。'],
-  duplicate: ['OBJECT_ID_DUPLICATE','多个对象声明了同一标识，请先确认各自的引用归属。'],
-  missing: ['OBJECT_REFERENCE_MISSING','引用目标不存在或题名已脱离对象。'],
-  ambiguous: ['OBJECT_REFERENCE_AMBIGUOUS','引用目标不唯一，已暂停此引用的更新。'],
-  unavailable: ['OBJECT_REFERENCE_UNAVAILABLE','目标没有可供此引用使用的名称或编号。'],
-  stale: [OBJECT_REFERENCE_STALE_CODE,'引用文字与目标的当前名称或编号不一致。'],
-  'number-conflict': ['OBJECT_FIXED_NUMBER_CONFLICT','固定编号与同类对象的编号重复。'],
-} as const
+export const OBJECT_REFERENCE_STALE_CODE = objectLinkIssues.stale.code
 
 export const OBJECT_NUMBER_DIAGNOSTIC_CODES: readonly string[] = [
-  ...Object.values(LINK_ISSUES).map(([code]) => code),
+  ...linkRules.map(r => r.code),
   FIGURE_CAPTION_UNMANAGED_CODE,
   TABLE_CAPTION_UNMANAGED_CODE,
   CODE_CAPTION_UNMANAGED_CODE,
@@ -100,13 +89,13 @@ export function computeObjectNumberDiagnosticFacts(
     const repair = ref && registry.referenceRepair(ref)
     // A pending number repair already owns this label. Never offer a competing edit to the old number.
     if (ref && !repair) continue
-    const [code, message] = LINK_ISSUES[reason]
+    const { code, description: message, severity } = objectLinkIssues[reason]
     const start = range.start
     const startColumn = start - sourceLines[range.startLine].start
     out.push(makeDiagnostic(input, {
       code, kind: 'link', identity: 'object-link:' + start, message, detail: message,
       location: { kind: 'source-range', startLine: range.startLine, startColumn, rawText: markdown.slice(start, range.end) },
-      metadata: { reason, objectSourceHash: revision, ...(repair && { objectEdits:[repair] }) }, severity: reason === 'stale' ? 'warning' : 'error',
+      metadata: { reason, objectSourceHash: revision, ...(repair && { objectEdits:[repair] }) }, severity,
     }))
   }
   for (const item of registry.objects) {

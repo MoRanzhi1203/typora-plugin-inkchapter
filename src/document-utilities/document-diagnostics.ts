@@ -6,6 +6,7 @@
  * output) and NEVER rebuilds heading numbering / object scope semantics.
  * No timers, no polling — the caller decides WHEN to compute.
  */
+import { linkSeverity } from './object-link-diagnostics'
 import { validateFirstH1Topline } from './document-title-check'
 import { normalizeResourcePath, normalizeSourceAnchorText } from './document-diagnostic-location'
 // V5.12-R5 §4 — the SOURCE RANGE IDENTITY authority (pure, no DOM).
@@ -379,6 +380,8 @@ export function resolveDocumentDiagnosticSeverity(
   code: string,
   elevateHeadingIssues: boolean,
 ): DocumentDiagnosticSeverity {
+  const severity = linkSeverity.get(code)
+  if (severity) return severity
   switch (code) {
     // ── Configurable heading severity ──
     case 'HEADING_LEVEL_GAP':
@@ -576,7 +579,7 @@ export interface DocumentDiagnosticsInput {
   markdown: string | null
   /**
    * ROOT_EOF_TEXT_SOURCE — the TEXT-LEVEL buffer source for the document-end
-   * (EOF) facts only.
+   * (EOF) facts and fixes that require exact source offsets.
    *
    * The structural serializer is BLOCK-level: it joins blocks and therefore
    * drops the file's terminal line break in WYSIWYG (`# T\n\n正文。\n` →
@@ -2632,6 +2635,20 @@ export function computeDocumentDiagnostics(
       }
     }
 
+    // ── R10 — figure/table/code/formula caption lifecycle ────────────────
+    // Object edits bind offsets and a hash to the exact editor mirror. The
+    // structural serializer can normalize CRLF, tables and the final newline.
+    if (input.markdown != null && input.objectNumberPersistence) {
+      for (const diagnostic of computeObjectNumberDiagnosticFacts({
+        markdown: input.eofMarkdown ?? input.markdown,
+        documentKey: input.documentKey,
+        sourceRevision: input.sourceRevision,
+        facts: input.objectNumberPersistence,
+      })) {
+        push(diagnostic)
+      }
+    }
+
     // ── V1 §5/§10..§13 — DOCUMENT_HEADING_ONLY_NO_BODY (severity = hint) ─────
     // Document SHAPE hint: the document owns EXACTLY ONE canonical heading and
     // no substantive non-heading content whatsoever.
@@ -2831,20 +2848,6 @@ export function computeDocumentDiagnostics(
           })
         : null
       const headingNumberAuthorityActive = input.headingNumberPersistence != null
-
-      // ── R10 — figure/table/code/formula caption lifecycle ────────────────
-      // Same snapshot, same line authority: the producer reads the R10 planner
-      // (single numbering calculation) and pushes source-range diagnostics.
-      if (input.objectNumberPersistence) {
-        for (const diagnostic of computeObjectNumberDiagnosticFacts({
-          markdown: input.markdown,
-          documentKey: input.documentKey,
-          sourceRevision: input.sourceRevision,
-          facts: input.objectNumberPersistence,
-        })) {
-          push(diagnostic)
-        }
-      }
 
       // ── Heading Auto-Number Conflict V1 §1/§2/§3/§5/§12/§13/§17/§18/§19 ───
       // ONE Error per heading:

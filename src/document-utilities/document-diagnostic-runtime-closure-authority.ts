@@ -212,14 +212,15 @@ export const DOCUMENT_DIAGNOSTIC_BASELINE = {
   // R10 adds the SEVEN object-caption lifecycle families (+7 implemented).
   // R12 adds the object numbering scope family (+1 implemented, produced).
   // Heading formatting: one visible, implemented suggestion, independent of numbering.
-  registeredRuleFamilyCount: 132,
-  resolvedDiagnosticCodeCount: 138,
-  userVisibleDiagnosticTypeCount: 128,
-  implementedFamilyCount: 128,
+  // Object bindings and references: nine errors and one repairable stale-label warning.
+  registeredRuleFamilyCount: 142,
+  resolvedDiagnosticCodeCount: 148,
+  userVisibleDiagnosticTypeCount: 138,
+  implementedFamilyCount: 138,
   deferredFamilyCount: 4,
   plannedFamilyCount: 0,
   stateGuardCodeCount: 5,
-  contentDiagnosticCodeCount: 133,
+  contentDiagnosticCodeCount: 143,
 } as const
 
 // ── Internal authorities ────────────────────────────────────────────────────

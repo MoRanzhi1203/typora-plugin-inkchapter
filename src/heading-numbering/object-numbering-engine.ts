@@ -280,6 +280,16 @@ export function buildObjectNumberingLabel(prefix: string, renderedNumber: string
   return parts.join(' ')
 }
 
+/** A legacy alt may already start with this exact label. Keep the source and editor title intact. */
+export function projectedCaptionLabel(prefix: string, number: string, name: string): string {
+  const label = buildObjectNumberingLabel(prefix, number, '')
+  const title = name.trim()
+  if (prefix.trim() && number && title.startsWith(label) && (title === label || /\s/.test(title[label.length]))) {
+    return title
+  }
+  return buildObjectNumberingLabel(prefix, number, title)
+}
+
 /** Render a preview label from an explicit sample context (for the settings UI). */
 export function renderNumberingPreview(
   type: ObjectNumberingType,

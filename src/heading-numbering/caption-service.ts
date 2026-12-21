@@ -50,7 +50,7 @@ import {
 } from './figure-token-locator'
 import {
   computeObjectNumbers,
-  buildObjectNumberingLabel,
+  projectedCaptionLabel,
   renderNumberingPreview,
   DEFAULT_OBJECT_NUMBERING_CONFIG,
   type ObjectNumberingConfig,
@@ -2935,7 +2935,7 @@ export class CaptionService {
         isRuntimeAuditConsoleRequested() && console.info(
           `[InkChapter Numbering] NUMBERING-RESULT type=${item.type} mode=${cfg.numberingMode ?? 'continuous'} ` +
           `startAt=${cfg.startAt ?? 1} numberStyle=${cfg.numberStyle ?? 'arabic'} template=${cfg.template ?? '{n}'} ` +
-          `sequenceValue=${item.number} renderedNumber=${item.renderedNumber} labelJson=${JSON.stringify(buildObjectNumberingLabel(cfg.prefix, item.renderedNumber, item.name ?? ''))}`,
+          `sequenceValue=${item.number} renderedNumber=${item.renderedNumber} labelJson=${JSON.stringify(projectedCaptionLabel(cfg.prefix, item.renderedNumber, item.name ?? ''))}`,
         )
       }
     }
@@ -2967,7 +2967,7 @@ export class CaptionService {
       const labelById = new Map<string, string>()
       for (const item of numbered) {
         const cfg = resolveCaptionTypeSettings(this.captionSettings, item.type)
-        const label = buildObjectNumberingLabel(cfg.prefix, item.renderedNumber, item.name ?? '')
+        const label = projectedCaptionLabel(cfg.prefix, item.renderedNumber, item.name ?? '')
         const captionId = item.recordId ?? `auto-${item.type}-${item.ordinal}`
         const insertParentTag = cfg.position === 'above'
           ? (item.target.root.parentElement?.tagName ?? 'null')

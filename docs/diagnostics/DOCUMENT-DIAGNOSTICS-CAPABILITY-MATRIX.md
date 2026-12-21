@@ -9,40 +9,44 @@
 ## Capability Summary
 
 ```text
-92 Registered Families
-98 Resolved Runtime Codes
-87 User-visible Diagnostic Types
+142 Registered Families
+148 Resolved Runtime Codes
+138 User-visible Diagnostic Types
 
-87 Implemented Families
-5 Deferred Families
+138 Implemented Families
+4 Deferred Families
 
 0 Runtime Closed
 0 Runtime Partial
-87 Runtime Unverified
-5 Deferred
+138 Runtime Unverified
+4 Deferred
 
 5 State Guard Codes
-93 Content Diagnostic Codes
+143 Content Diagnostic Codes
 ```
 
 ## Machine-readable Summary
 
 ```text
-REGISTERED_RULE_FAMILY_COUNT=92
-RESOLVED_DIAGNOSTIC_CODE_COUNT=98
-USER_VISIBLE_DIAGNOSTIC_TYPE_COUNT=87
-IMPLEMENTED_FAMILY_COUNT=87
-DEFERRED_FAMILY_COUNT=5
+REGISTERED_RULE_FAMILY_COUNT=142
+RESOLVED_DIAGNOSTIC_CODE_COUNT=148
+USER_VISIBLE_DIAGNOSTIC_TYPE_COUNT=138
+IMPLEMENTED_FAMILY_COUNT=138
+DEFERRED_FAMILY_COUNT=4
 PLANNED_FAMILY_COUNT=0
 STATE_GUARD_CODE_COUNT=5
-CONTENT_DIAGNOSTIC_CODE_COUNT=93
-ERROR_FAMILY_COUNT=12
-WARNING_FAMILY_COUNT=56
-HINT_FAMILY_COUNT=24
+CONTENT_DIAGNOSTIC_CODE_COUNT=143
+ERROR_FAMILY_COUNT=38
+WARNING_FAMILY_COUNT=79
+HINT_FAMILY_COUNT=25
 CLOSED_FAMILY_COUNT=0
 PARTIAL_FAMILY_COUNT=0
-UNVERIFIED_FAMILY_COUNT=87
-DEFERRED_CLOSURE_FAMILY_COUNT=5
+UNVERIFIED_FAMILY_COUNT=138
+DEFERRED_CLOSURE_FAMILY_COUNT=4
+DEFAULT_ENABLED_FAMILY_COUNT=138
+DEFAULT_DISABLED_FAMILY_COUNT=4
+RUNTIME_REACHABLE_CODE_COUNT=144
+RUNTIME_UNREACHABLE_CODE_COUNT=5
 ```
 
 | Family | Runtime Code | Kind | Category | Internal Severity | UI Severity | Scope | Producer | Stable Identity | Suppression | Dynamic Refresh | Location | Presentation | Interaction | Static Test | Runtime Evidence | Closure |
@@ -64,63 +68,86 @@ DEFERRED_CLOSURE_FAMILY_COUNT=5
 | CB104 | CB104 | CONTENT_DIAGNOSTIC | code | warning | warning | object | computeDocumentDiagnostics | block-identity | none | runtime-recompute | block-node | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
 | CB105 | CB105 | CONTENT_DIAGNOSTIC | code | info | hint | object | computeDocumentDiagnostics | block-identity | none | runtime-recompute | block-node | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
 | CODE_CAPTION_FORMAT_INVALID | CODE_CAPTION_FORMAT_INVALID | CONTENT_DIAGNOSTIC | code | warning | warning | object | computeCaptionIntegrityDiagnostics | caption-projection-identity | caption-integrity | runtime-recompute | caption-projection | caption-slot | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
-| CODE_DUPLICATE_NAME | CODE_DUPLICATE_NAME | CONTENT_DIAGNOSTIC | code | warning | warning | object | computeDocumentDiagnostics | multi-target-identity | none | runtime-recompute | multi-target | reason-chip | ORDINARY_MULTI_TARGET | NONE | NONE | UNVERIFIED |
+| CODE_CAPTION_UNMANAGED | CODE_CAPTION_UNMANAGED | CONTENT_DIAGNOSTIC | code | warning | warning | object | computeDocumentDiagnostics | source-range-identity | none | runtime-recompute | source-range | reason-chip | SINGLE_TARGET | NONE | NONE | UNVERIFIED |
+| CODE_DUPLICATE_NAME | CODE_DUPLICATE_NAME | CONTENT_DIAGNOSTIC | code | warning | warning | object | computeDocumentDiagnostics | multi-target-identity | none | runtime-recompute | multi-target | reason-chip | ORDINARY_MULTI_TARGET | TARGETED | NONE | UNVERIFIED |
 | CODE_EMPTY_BLOCK | CODE_EMPTY_BLOCK | CONTENT_DIAGNOSTIC | code | info | hint | object | computeDocumentDiagnostics | block-identity | none | runtime-recompute | block-node | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
 | CODE_FENCE_UNCLOSED | CODE_FENCE_UNCLOSED | CONTENT_DIAGNOSTIC | code | error | error | source-syntax | computeDocumentDiagnostics | source-syntax-opener-identity | none | runtime-recompute | source-syntax-opener | source-syntax-error | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
 | CODE_MANUAL_NUMBER_PREFIX | CODE_MANUAL_NUMBER_PREFIX | CONTENT_DIAGNOSTIC | code | warning | warning | object | computeDocumentDiagnostics | block-identity | numbering-integrity | runtime-recompute | block-node | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
 | CODE_MISSING_LANGUAGE | CODE_MISSING_LANGUAGE | CONTENT_DIAGNOSTIC | code | warning | warning | object | computeDocumentDiagnostics | block-identity | none | runtime-recompute | block-node | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
 | CODE_MISSING_NAME | CODE_MISSING_NAME | CONTENT_DIAGNOSTIC | code | warning | warning | object | computeDocumentDiagnostics | block-identity | none | runtime-recompute | block-node | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
 | CODE_MULTIPLE_CAPTIONS | CODE_MULTIPLE_CAPTIONS | CONTENT_DIAGNOSTIC | code | warning | warning | object | computeCaptionIntegrityDiagnostics | target-group-identity | caption-integrity | runtime-recompute | target-group | target-group | TARGET_GROUP | TARGETED | NONE | UNVERIFIED |
-| CODE_NUMBER_DUPLICATE | CODE_NUMBER_DUPLICATE | CONTENT_DIAGNOSTIC | code | warning | warning | object | computeDocumentDiagnostics | block-identity | numbering-integrity | runtime-recompute | block-node | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
+| CODE_NUMBER_DUPLICATE | CODE_NUMBER_DUPLICATE | CONTENT_DIAGNOSTIC | code | warning | warning | object | computeDocumentDiagnostics | target-group-identity | numbering-integrity | runtime-recompute | target-group | target-group | TARGET_GROUP | TARGETED | NONE | UNVERIFIED |
 | CODE_NUMBER_ORDER_INVALID | CODE_NUMBER_ORDER_INVALID | CONTENT_DIAGNOSTIC | code | warning | warning | object | computeDocumentDiagnostics | block-identity | numbering-integrity | runtime-recompute | block-node | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
 | CODE_ORPHAN_CAPTION | CODE_ORPHAN_CAPTION | CONTENT_DIAGNOSTIC | code | warning | warning | object | computeCaptionIntegrityDiagnostics | caption-projection-identity | caption-integrity | runtime-recompute | caption-projection | caption-slot | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
 | DOCUMENT_EMPTY | DOCUMENT_EMPTY | STATE_GUARD | document | info | hint | document | computeDocumentDiagnostics | document-boundary | none | runtime-recompute | document-start | none | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
 | DOCUMENT_HEADINGS_ONLY_NO_BODY | DOCUMENT_HEADINGS_ONLY_NO_BODY | CONTENT_DIAGNOSTIC | document | info | hint | document | computeDocumentDiagnostics | target-group-identity | section-completeness | runtime-recompute | target-group | target-group | TARGET_GROUP | TARGETED | NONE | UNVERIFIED |
 | DOCUMENT_HEADING_ONLY_NO_BODY | DOCUMENT_HEADING_ONLY_NO_BODY | CONTENT_DIAGNOSTIC | document | info | hint | document | computeDocumentDiagnostics | heading-stable-identity | section-completeness | runtime-recompute | canonical-node | none | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
 | DOCUMENT_INACTIVE | DOCUMENT_INACTIVE | STATE_GUARD | document | info | hint | document | computeDocumentDiagnostics | document-boundary | none | runtime-recompute | document-start | none | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
+| DOCUMENT_LEADING_BLANK_LINES_EXCESSIVE | DOCUMENT_LEADING_BLANK_LINES_EXCESSIVE | CONTENT_DIAGNOSTIC | document | warning | warning | document | computeDocumentDiagnostics | document-boundary | none | runtime-recompute | document-start | none | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
 | DOCUMENT_SOURCE_UNAVAILABLE | DOCUMENT_SOURCE_UNAVAILABLE | STATE_GUARD | document | info | hint | document | computeDocumentDiagnostics | document-boundary | none | runtime-recompute | document-start | none | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
 | DOCUMENT_TERMINAL_NEWLINE_MISSING | DOCUMENT_TERMINAL_NEWLINE_MISSING | CONTENT_DIAGNOSTIC | document | warning | warning | document | computeDocumentDiagnostics | document-boundary | none | runtime-recompute | document-end | synthetic-eof | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
 | DOCUMENT_TRAILING_BLANK_LINES_EXCESSIVE | DOCUMENT_TRAILING_BLANK_LINES_EXCESSIVE | CONTENT_DIAGNOSTIC | document | warning | warning | document | computeDocumentDiagnostics | document-boundary | none | runtime-recompute | document-end | synthetic-eof | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
 | EXCESSIVE_INTERNAL_BLANK_LINES | EXCESSIVE_INTERNAL_BLANK_LINES | CONTENT_DIAGNOSTIC | document | warning | warning | block | computeDocumentDiagnostics | source-range-identity | none | runtime-recompute | source-range | blank-space-warning | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
-| FIGURE_IN_HEADING | FIGURE_IN_HEADING | CONTENT_DIAGNOSTIC | figure | error | error | object | computeDocumentDiagnostics | owning-block-identity | none | runtime-recompute | source-block | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
-| FIGURE_EMPTY_SOURCE | FIGURE_EMPTY_SOURCE | CONTENT_DIAGNOSTIC | figure | error | error | object | computeDocumentDiagnostics | source-range-identity | none | runtime-recompute | source-range | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
 | FIGURE_BLOCK_STRUCTURE_INVALID | FIGURE_BLOCK_STRUCTURE_INVALID | CONTENT_DIAGNOSTIC | figure | error | error | object | computeDocumentDiagnostics | owning-block-identity | none | runtime-recompute | source-block | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
+| FIGURE_CAPTION_FORMAT_INVALID | FIGURE_CAPTION_FORMAT_INVALID | CONTENT_DIAGNOSTIC | figure | warning | warning | object | computeCaptionIntegrityDiagnostics | caption-projection-identity | caption-integrity | runtime-recompute | caption-projection | caption-slot | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
+| FIGURE_CAPTION_UNMANAGED | FIGURE_CAPTION_UNMANAGED | CONTENT_DIAGNOSTIC | figure | warning | warning | object | computeDocumentDiagnostics | source-range-identity | none | runtime-recompute | source-range | reason-chip | SINGLE_TARGET | NONE | NONE | UNVERIFIED |
+| FIGURE_DUPLICATE_NAME | FIGURE_DUPLICATE_NAME | CONTENT_DIAGNOSTIC | figure | warning | warning | object | computeDocumentDiagnostics | multi-target-identity | none | runtime-recompute | multi-target | reason-chip | ORDINARY_MULTI_TARGET | TARGETED | NONE | UNVERIFIED |
+| FIGURE_EMPTY_SOURCE | FIGURE_EMPTY_SOURCE | CONTENT_DIAGNOSTIC | figure | error | error | object | computeDocumentDiagnostics | source-range-identity | none | runtime-recompute | source-range | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
+| FIGURE_IMAGE_FORMAT_UNSUPPORTED | FIGURE_IMAGE_FORMAT_UNSUPPORTED | CONTENT_DIAGNOSTIC | figure | warning | warning | object | computeDocumentDiagnostics | source-range-identity | none | runtime-recompute | source-range | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
+| FIGURE_INLINE_FORMAT | FIGURE_INLINE_FORMAT | CONTENT_DIAGNOSTIC | figure | warning | warning | object | computeDocumentDiagnostics | owning-block-identity | none | runtime-recompute | source-block | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
+| FIGURE_INVALID_DESTINATION | FIGURE_INVALID_DESTINATION | CONTENT_DIAGNOSTIC | figure | error | error | object | computeDocumentDiagnostics | source-range-identity | none | runtime-recompute | source-range | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
+| FIGURE_IN_HEADING | FIGURE_IN_HEADING | CONTENT_DIAGNOSTIC | figure | error | error | object | computeDocumentDiagnostics | owning-block-identity | none | runtime-recompute | source-block | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
 | FIGURE_IN_LIST | FIGURE_IN_LIST | CONTENT_DIAGNOSTIC | figure | error | error | object | computeDocumentDiagnostics | owning-block-identity | none | runtime-recompute | source-block | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
 | FIGURE_IN_QUOTE | FIGURE_IN_QUOTE | CONTENT_DIAGNOSTIC | figure | error | error | object | computeDocumentDiagnostics | owning-block-identity | none | runtime-recompute | source-block | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
 | FIGURE_IN_TABLE | FIGURE_IN_TABLE | CONTENT_DIAGNOSTIC | figure | error | error | object | computeDocumentDiagnostics | owning-block-identity | none | runtime-recompute | source-block | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
-| FIGURE_MULTIPLE_SAME_BLOCK | FIGURE_MULTIPLE_SAME_BLOCK | CONTENT_DIAGNOSTIC | figure | error | error | object | computeDocumentDiagnostics | owning-block-identity | none | runtime-recompute | source-block | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
-| FIGURE_TEXT_MIXED | FIGURE_TEXT_MIXED | CONTENT_DIAGNOSTIC | figure | warning | warning | object | computeDocumentDiagnostics | owning-block-identity | none | runtime-recompute | source-block | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
-| FIGURE_INLINE_FORMAT | FIGURE_INLINE_FORMAT | CONTENT_DIAGNOSTIC | figure | warning | warning | object | computeDocumentDiagnostics | owning-block-identity | none | runtime-recompute | source-block | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
-| FIGURE_CAPTION_FORMAT_INVALID | FIGURE_CAPTION_FORMAT_INVALID | CONTENT_DIAGNOSTIC | figure | warning | warning | object | computeCaptionIntegrityDiagnostics | caption-projection-identity | caption-integrity | runtime-recompute | caption-projection | caption-slot | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
-| FIGURE_DUPLICATE_NAME | FIGURE_DUPLICATE_NAME | CONTENT_DIAGNOSTIC | figure | warning | warning | object | computeDocumentDiagnostics | multi-target-identity | none | runtime-recompute | multi-target | reason-chip | ORDINARY_MULTI_TARGET | TARGETED | NONE | UNVERIFIED |
 | FIGURE_LOCAL_IMAGE_MISSING | FIGURE_LOCAL_IMAGE_MISSING | CONTENT_DIAGNOSTIC | figure | warning | warning | object | computeDocumentDiagnostics | figure-occurrence-identity | none | runtime-recompute | figure-occurrence | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
+| FIGURE_MALFORMED_SYNTAX | FIGURE_MALFORMED_SYNTAX | CONTENT_DIAGNOSTIC | figure | error | error | object | computeDocumentDiagnostics | source-range-identity | none | runtime-recompute | source-range | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
 | FIGURE_MANUAL_NUMBER_PREFIX | FIGURE_MANUAL_NUMBER_PREFIX | CONTENT_DIAGNOSTIC | figure | warning | warning | object | computeDocumentDiagnostics | figure-occurrence-identity | none | runtime-recompute | figure-occurrence | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
 | FIGURE_MISSING_NAME | FIGURE_MISSING_NAME | CONTENT_DIAGNOSTIC | figure | warning | warning | object | computeDocumentDiagnostics | figure-occurrence-identity | none | runtime-recompute | figure-occurrence | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
 | FIGURE_MULTIPLE_CAPTIONS | FIGURE_MULTIPLE_CAPTIONS | CONTENT_DIAGNOSTIC | figure | warning | warning | object | computeCaptionIntegrityDiagnostics | target-group-identity | caption-integrity | runtime-recompute | target-group | target-group | TARGET_GROUP | TARGETED | NONE | UNVERIFIED |
-| FIGURE_NUMBER_DUPLICATE | FIGURE_NUMBER_DUPLICATE | CONTENT_DIAGNOSTIC | figure | warning | warning | object | computeDocumentDiagnostics | figure-occurrence-identity | numbering-integrity | runtime-recompute | figure-occurrence | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
-| FIGURE_NUMBER_ORDER_INVALID | FIGURE_NUMBER_ORDER_INVALID | CONTENT_DIAGNOSTIC | figure | warning | warning | object | computeDocumentDiagnostics | figure-occurrence-identity | numbering-integrity | runtime-recompute | figure-occurrence | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
+| FIGURE_MULTIPLE_SAME_BLOCK | FIGURE_MULTIPLE_SAME_BLOCK | CONTENT_DIAGNOSTIC | figure | error | error | object | computeDocumentDiagnostics | owning-block-identity | none | runtime-recompute | source-block | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
+| FIGURE_NUMBER_DUPLICATE | FIGURE_NUMBER_DUPLICATE | CONTENT_DIAGNOSTIC | figure | warning | warning | object | computeDocumentDiagnostics | target-group-identity | numbering-integrity | runtime-recompute | target-group | target-group | TARGET_GROUP | TARGETED | NONE | UNVERIFIED |
+| FIGURE_NUMBER_ORDER_INVALID | FIGURE_NUMBER_ORDER_INVALID | CONTENT_DIAGNOSTIC | figure | warning | warning | object | computeDocumentDiagnostics | block-identity | numbering-integrity | runtime-recompute | block-node | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
 | FIGURE_ORPHAN_CAPTION | FIGURE_ORPHAN_CAPTION | CONTENT_DIAGNOSTIC | figure | warning | warning | object | computeCaptionIntegrityDiagnostics | caption-projection-identity | caption-integrity | runtime-recompute | caption-projection | caption-slot | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
 | FIGURE_REFERENCE_TARGET_MISSING | FIGURE_REFERENCE_TARGET_MISSING | CONTENT_DIAGNOSTIC | reference | warning | warning | inline | NONE | source-range-identity | cross-reference | none | source-range | reason-chip | NONE | NONE | NONE | DEFERRED |
+| FIGURE_SYNTAX_IN_HEADING | FIGURE_SYNTAX_IN_HEADING | CONTENT_DIAGNOSTIC | figure | error | error | object | computeDocumentDiagnostics | owning-block-identity | none | runtime-recompute | source-block | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
+| FIGURE_TEXT_MIXED | FIGURE_TEXT_MIXED | CONTENT_DIAGNOSTIC | figure | warning | warning | object | computeDocumentDiagnostics | owning-block-identity | none | runtime-recompute | source-block | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
+| FIGURE_UNCLOSED_ALT | FIGURE_UNCLOSED_ALT | CONTENT_DIAGNOSTIC | figure | error | error | object | computeDocumentDiagnostics | source-range-identity | none | runtime-recompute | source-range | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
+| FIGURE_UNCLOSED_DESTINATION | FIGURE_UNCLOSED_DESTINATION | CONTENT_DIAGNOSTIC | figure | error | error | object | computeDocumentDiagnostics | source-range-identity | none | runtime-recompute | source-range | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
 | FOOTNOTE_DEFINITION_DUPLICATE | FOOTNOTE_DEFINITION_DUPLICATE | CONTENT_DIAGNOSTIC | reference | error | error | block | computeDocumentDiagnostics | target-group-identity | footnote-integrity | runtime-recompute | target-group | target-group | TARGET_GROUP | TARGETED | NONE | UNVERIFIED |
 | FOOTNOTE_DEFINITION_EMPTY | FOOTNOTE_DEFINITION_EMPTY | CONTENT_DIAGNOSTIC | reference | info | hint | block | computeDocumentDiagnostics | source-range-identity | footnote-integrity | runtime-recompute | source-range | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
 | FOOTNOTE_DEFINITION_UNUSED | FOOTNOTE_DEFINITION_UNUSED | CONTENT_DIAGNOSTIC | reference | info | hint | block | computeDocumentDiagnostics | source-range-identity | footnote-integrity | runtime-recompute | source-range | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
 | FOOTNOTE_REFERENCE_TARGET_MISSING | FOOTNOTE_REFERENCE_TARGET_MISSING | CONTENT_DIAGNOSTIC | reference | warning | warning | inline | computeDocumentDiagnostics | target-group-identity | footnote-integrity | runtime-recompute | target-group | target-group | TARGET_GROUP | TARGETED | NONE | UNVERIFIED |
 | FORMULA_BLOCK_STRUCTURE_INVALID | FORMULA_BLOCK_STRUCTURE_INVALID | CONTENT_DIAGNOSTIC | formula | error | error | object | computeDocumentDiagnostics | source-range-identity | none | runtime-recompute | source-range | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
 | FORMULA_BLOCK_UNCLOSED | FORMULA_BLOCK_UNCLOSED | CONTENT_DIAGNOSTIC | formula | error | error | source-syntax | computeDocumentDiagnostics | source-syntax-opener-identity | none | runtime-recompute | source-syntax-opener | source-syntax-error | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
+| FORMULA_CAPTION_UNMANAGED | FORMULA_CAPTION_UNMANAGED | CONTENT_DIAGNOSTIC | formula | warning | warning | object | computeDocumentDiagnostics | source-range-identity | none | runtime-recompute | source-range | reason-chip | SINGLE_TARGET | NONE | NONE | UNVERIFIED |
 | FORMULA_DUPLICATE_VISIBLE_TAG | FORMULA_DUPLICATE_VISIBLE_TAG | CONTENT_DIAGNOSTIC | formula | error | error | object | computeDocumentDiagnostics | block-identity | none | runtime-recompute | block-node | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
 | FORMULA_EMPTY_CONTENT | FORMULA_EMPTY_CONTENT | CONTENT_DIAGNOSTIC | formula | info | hint | object | computeDocumentDiagnostics | source-range-identity | none | runtime-recompute | source-range | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
+| FORMULA_LATEX_RENDER_FAILED | FORMULA_LATEX_RENDER_FAILED | CONTENT_DIAGNOSTIC | formula | error | error | object | computeDocumentDiagnostics | block-identity | none | runtime-recompute | block-node | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
 | FORMULA_NUMBER_ORDER_INVALID | FORMULA_NUMBER_ORDER_INVALID | CONTENT_DIAGNOSTIC | formula | warning | warning | object | computeDocumentDiagnostics | block-identity | numbering-integrity | runtime-recompute | block-node | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
 | FORMULA_NUMBER_SECTION_MISMATCH | FORMULA_NUMBER_SECTION_MISMATCH | CONTENT_DIAGNOSTIC | formula | warning | warning | object | computeDocumentDiagnostics | block-identity | numbering-integrity | runtime-recompute | block-node | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
 | FORMULA_REFERENCE_TARGET_MISSING | FORMULA_REFERENCE_TARGET_MISSING | CONTENT_DIAGNOSTIC | reference | warning | warning | inline | NONE | source-range-identity | cross-reference | none | source-range | reason-chip | NONE | NONE | NONE | DEFERRED |
-| FRONTMATTER_MALFORMED | FRONTMATTER_MALFORMED | CONTENT_DIAGNOSTIC | document | warning | warning | document | NONE | source-range-identity | parent:FRONTMATTER_UNCLOSED | none | source-range | none | NONE | NONE | NONE | DEFERRED |
+| FORMULA_RENDER_WIDTH_OVERFLOW | FORMULA_RENDER_WIDTH_OVERFLOW | CONTENT_DIAGNOSTIC | formula | warning | warning | object | computeDocumentDiagnostics | block-identity | none | runtime-recompute | block-node | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
+| FORMULA_SINGLE_LINE_BLOCK | FORMULA_SINGLE_LINE_BLOCK | CONTENT_DIAGNOSTIC | formula | warning | warning | object | computeDocumentDiagnostics | source-range-identity | none | runtime-recompute | source-range | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
+| FORMULA_SOURCE_LENGTH_EXCEEDING | FORMULA_SOURCE_LENGTH_EXCEEDING | CONTENT_DIAGNOSTIC | formula | warning | warning | object | computeDocumentDiagnostics | source-range-identity | none | runtime-recompute | source-range | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
+| FORMULA_SOURCE_LINE_TOO_LONG | FORMULA_SOURCE_LINE_TOO_LONG | CONTENT_DIAGNOSTIC | formula | warning | warning | object | computeDocumentDiagnostics | source-range-identity | none | runtime-recompute | source-range | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
+| FRONTMATTER_MALFORMED | FRONTMATTER_MALFORMED | CONTENT_DIAGNOSTIC | document | warning | warning | source-syntax | computeDocumentDiagnostics | source-range-identity | parent:FRONTMATTER_UNCLOSED | runtime-recompute | source-range | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
 | FRONTMATTER_UNCLOSED | FRONTMATTER_UNCLOSED | CONTENT_DIAGNOSTIC | document | error | error | source-syntax | computeDocumentDiagnostics | source-syntax-opener-identity | frontmatter-integrity | runtime-recompute | source-syntax-opener | source-syntax-error | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
 | HEADING_ANCHOR_COLLISION | HEADING_ANCHOR_COLLISION | CONTENT_DIAGNOSTIC | heading | warning | warning | heading | computeDocumentDiagnostics | target-group-identity | anchor-integrity | runtime-recompute | target-group | target-group | TARGET_GROUP | TARGETED | NONE | UNVERIFIED |
 | HEADING_AUTO_NUMBER_CONFLICT | HEADING_AUTO_NUMBER_CONFLICT | CONTENT_DIAGNOSTIC | heading | error | error | heading | computeDocumentDiagnostics | heading-stable-identity | none | runtime-recompute | canonical-node | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
+| HEADING_DOUBLE_NUMBER_PREFIX | HEADING_DOUBLE_NUMBER_PREFIX | CONTENT_DIAGNOSTIC | heading | error | error | heading | computeDocumentDiagnostics | heading-stable-identity | none | runtime-recompute | canonical-node | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
 | HEADING_DUPLICATE_IDENTITY | HEADING_DUPLICATE_IDENTITY | CONTENT_DIAGNOSTIC | heading | error | error | heading | computeDocumentDiagnostics | heading-stable-identity | none | runtime-recompute | canonical-node | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
 | HEADING_DUPLICATE_TEXT | HEADING_DUPLICATE_TEXT | CONTENT_DIAGNOSTIC | heading | warning | warning | heading | computeDocumentDiagnostics | multi-target-identity | none | runtime-recompute | multi-target | reason-chip | ORDINARY_MULTI_TARGET | TARGETED | NONE | UNVERIFIED |
 | HEADING_EMPTY_TEXT | HEADING_EMPTY_TEXT | CONTENT_DIAGNOSTIC | heading | warning | warning | heading | computeDocumentDiagnostics | heading-stable-identity | none | runtime-recompute | canonical-node | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
 | HEADING_LEVEL_GAP | HEADING_LEVEL_GAP | CONTENT_DIAGNOSTIC | heading | warning | warning | heading | computeDocumentDiagnostics | heading-stable-identity | none | runtime-recompute | canonical-node | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
 | HEADING_MANUAL_NUMBER_PREFIX | HEADING_MANUAL_NUMBER_PREFIX | CONTENT_DIAGNOSTIC | heading | warning | warning | heading | computeDocumentDiagnostics | heading-stable-identity | none | runtime-recompute | canonical-node | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
+| HEADING_NUMBER_FORMAT_INCONSISTENT | HEADING_NUMBER_FORMAT_INCONSISTENT | CONTENT_DIAGNOSTIC | heading | warning | warning | heading | computeDocumentDiagnostics | heading-stable-identity | none | runtime-recompute | canonical-node | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
+| HEADING_NUMBER_MISMATCH | HEADING_NUMBER_MISMATCH | CONTENT_DIAGNOSTIC | heading | error | error | heading | computeDocumentDiagnostics | heading-stable-identity | none | runtime-recompute | canonical-node | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
+| HEADING_NUMBER_MISSING | HEADING_NUMBER_MISSING | CONTENT_DIAGNOSTIC | heading | warning | warning | heading | computeDocumentDiagnostics | heading-stable-identity | none | runtime-recompute | canonical-node | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
+| HEADING_NUMBER_ORDER_ANOMALY | HEADING_NUMBER_ORDER_ANOMALY | CONTENT_DIAGNOSTIC | heading | error | error | heading | computeDocumentDiagnostics | heading-stable-identity | none | runtime-recompute | canonical-node | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
+| HEADING_NUMBER_OWNERSHIP_CONFLICT | HEADING_NUMBER_OWNERSHIP_CONFLICT | CONTENT_DIAGNOSTIC | heading | warning | warning | heading | computeDocumentDiagnostics | heading-stable-identity | none | runtime-recompute | canonical-node | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
+| HEADING_NUMBER_SEQUENCE_INVALID | HEADING_NUMBER_SEQUENCE_INVALID | CONTENT_DIAGNOSTIC | heading | warning | warning | heading | computeDocumentDiagnostics | heading-stable-identity | none | runtime-recompute | canonical-node | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
+| HEADING_REDUNDANT_BOLD | HEADING_REDUNDANT_BOLD | CONTENT_DIAGNOSTIC | heading | info | hint | heading | computeDocumentDiagnostics | heading-stable-identity | none | runtime-recompute | canonical-node | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
 | LATENT_ATX_HEADING_MARKER | LATENT_ATX_HEADING_MARKER_* | CONTENT_DIAGNOSTIC | heading | info | hint | heading | computeDocumentDiagnostics | source-range-identity | none | runtime-recompute | source-range | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
 | LINK_LOCAL_ANCHOR_MISSING | LINK_LOCAL_ANCHOR_MISSING | CONTENT_DIAGNOSTIC | link | warning | warning | inline | computeDocumentDiagnostics | source-range-identity | anchor-integrity | runtime-recompute | source-range | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
 | LINK_LOCAL_FILE_ANCHOR_MISSING | LINK_LOCAL_FILE_ANCHOR_MISSING | CONTENT_DIAGNOSTIC | link | warning | warning | inline | NONE | source-range-identity | anchor-integrity | none | source-range | reason-chip | NONE | NONE | NONE | DEFERRED |
@@ -129,6 +156,22 @@ DEFERRED_CLOSURE_FAMILY_COUNT=5
 | LINK_REFERENCE_DEFINITION_MISSING | LINK_REFERENCE_DEFINITION_MISSING | CONTENT_DIAGNOSTIC | reference | warning | warning | inline | computeDocumentDiagnostics | target-group-identity | reference-link-integrity | runtime-recompute | target-group | target-group | TARGET_GROUP | TARGETED | NONE | UNVERIFIED |
 | LINK_TARGET_EMPTY | LINK_TARGET_EMPTY | CONTENT_DIAGNOSTIC | link | warning | warning | inline | computeDocumentDiagnostics | source-range-identity | none | runtime-recompute | source-range | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
 | LINK_TEXT_EMPTY | LINK_TEXT_EMPTY | CONTENT_DIAGNOSTIC | link | info | hint | inline | computeDocumentDiagnostics | source-range-identity | none | runtime-recompute | source-range | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
+| LIST_EMPTY_ITEM | LIST_EMPTY_ITEM | CONTENT_DIAGNOSTIC | document | warning | warning | document | computeDocumentDiagnostics | source-range-identity | none | runtime-recompute | source-range | none | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
+| LIST_INDENTATION_INVALID | LIST_INDENTATION_INVALID | CONTENT_DIAGNOSTIC | document | warning | warning | block | computeDocumentDiagnostics | source-range-identity | none | runtime-recompute | source-range | blank-space-warning | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
+| OBJECT_CAPTION_COMPETING | OBJECT_CAPTION_COMPETING | CONTENT_DIAGNOSTIC | link | error | error | object | computeDocumentDiagnostics | source-range-identity | none | runtime-recompute | source-range | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
+| OBJECT_CAPTION_ORPHAN | OBJECT_CAPTION_ORPHAN | CONTENT_DIAGNOSTIC | link | error | error | object | computeDocumentDiagnostics | source-range-identity | none | runtime-recompute | source-range | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
+| OBJECT_DUPLICATE_CAPTION | OBJECT_DUPLICATE_CAPTION | CONTENT_DIAGNOSTIC | figure | warning | warning | object | computeDocumentDiagnostics | source-range-identity | none | runtime-recompute | source-range | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
+| OBJECT_FIXED_NUMBER_CONFLICT | OBJECT_FIXED_NUMBER_CONFLICT | CONTENT_DIAGNOSTIC | link | error | error | object | computeDocumentDiagnostics | source-range-identity | none | runtime-recompute | source-range | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
+| OBJECT_ID_DUPLICATE | OBJECT_ID_DUPLICATE | CONTENT_DIAGNOSTIC | link | error | error | object | computeDocumentDiagnostics | source-range-identity | none | runtime-recompute | source-range | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
+| OBJECT_LINK_TYPE_MISMATCH | OBJECT_LINK_TYPE_MISMATCH | CONTENT_DIAGNOSTIC | link | error | error | object | computeDocumentDiagnostics | source-range-identity | none | runtime-recompute | source-range | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
+| OBJECT_METADATA_INVALID | OBJECT_METADATA_INVALID | CONTENT_DIAGNOSTIC | link | error | error | object | computeDocumentDiagnostics | source-range-identity | none | runtime-recompute | source-range | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
+| OBJECT_NUMBER_CHAPTER_MISMATCH | OBJECT_NUMBER_CHAPTER_MISMATCH | CONTENT_DIAGNOSTIC | figure | error | error | object | computeDocumentDiagnostics | source-range-identity | none | runtime-recompute | source-range | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
+| OBJECT_NUMBER_SCOPE_MISSING_LEVEL | OBJECT_NUMBER_SCOPE_MISSING_LEVEL | CONTENT_DIAGNOSTIC | figure | warning | warning | object | computeDocumentDiagnostics | source-range-identity | none | runtime-recompute | source-range | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
+| OBJECT_REFERENCE_AMBIGUOUS | OBJECT_REFERENCE_AMBIGUOUS | CONTENT_DIAGNOSTIC | link | error | error | object | computeDocumentDiagnostics | source-range-identity | none | runtime-recompute | source-range | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
+| OBJECT_REFERENCE_MISSING | OBJECT_REFERENCE_MISSING | CONTENT_DIAGNOSTIC | link | error | error | object | computeDocumentDiagnostics | source-range-identity | none | runtime-recompute | source-range | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
+| OBJECT_REFERENCE_STALE | OBJECT_REFERENCE_STALE | CONTENT_DIAGNOSTIC | link | warning | warning | object | computeDocumentDiagnostics | source-range-identity | none | runtime-recompute | source-range | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
+| OBJECT_REFERENCE_UNAVAILABLE | OBJECT_REFERENCE_UNAVAILABLE | CONTENT_DIAGNOSTIC | link | error | error | object | computeDocumentDiagnostics | source-range-identity | none | runtime-recompute | source-range | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
+| OBJECT_SOURCE_RENDER_CONFLICT | OBJECT_SOURCE_RENDER_CONFLICT | CONTENT_DIAGNOSTIC | figure | error | error | object | computeDocumentDiagnostics | source-range-identity | none | runtime-recompute | source-range | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
 | SECTION_EMPTY | SECTION_EMPTY | CONTENT_DIAGNOSTIC | heading | info | hint | heading | computeDocumentDiagnostics | heading-stable-identity | parent:DOCUMENT_HEADINGS_ONLY_NO_BODY | runtime-recompute | canonical-node | heading-visible-label | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
 | SECTION_ONLY_SUBHEADINGS | SECTION_ONLY_SUBHEADINGS | CONTENT_DIAGNOSTIC | heading | info | hint | heading | computeDocumentDiagnostics | heading-stable-identity | parent:DOCUMENT_HEADINGS_ONLY_NO_BODY | runtime-recompute | canonical-node | heading-visible-label | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
 | STRICT_FIRST_H1 | STRICT_FIRST_H1_DOCUMENT_EMPTY | CONTENT_DIAGNOSTIC | document | warning | warning | heading | computeDocumentDiagnostics | heading-stable-identity | none | runtime-recompute | canonical-node | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
@@ -140,16 +183,19 @@ DEFERRED_CLOSURE_FAMILY_COUNT=5
 | STRICT_FIRST_H1 | STRICT_FIRST_H1_SOURCE_UNAVAILABLE | CONTENT_DIAGNOSTIC | document | warning | warning | heading | computeDocumentDiagnostics | heading-stable-identity | none | runtime-recompute | canonical-node | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
 | STRICT_SINGLE_H1_MULTIPLE_H1 | STRICT_SINGLE_H1_MULTIPLE_H1 | CONTENT_DIAGNOSTIC | document | error | error | heading | computeDocumentDiagnostics | multi-target-identity | none | runtime-recompute | multi-target | reason-chip | ORDINARY_MULTI_TARGET | TARGETED | NONE | UNVERIFIED |
 | STRICT_SINGLE_H1_NO_H1 | STRICT_SINGLE_H1_NO_H1 | CONTENT_DIAGNOSTIC | document | error | error | document | computeDocumentDiagnostics | document-boundary | none | runtime-recompute | document-start | none | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
+| TABLE_ALIGNMENT_INVALID | TABLE_ALIGNMENT_INVALID | CONTENT_DIAGNOSTIC | table | warning | warning | object | computeDocumentDiagnostics | source-range-identity | none | runtime-recompute | source-range | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
 | TABLE_BLOCK_STRUCTURE_INVALID | TABLE_BLOCK_STRUCTURE_INVALID | CONTENT_DIAGNOSTIC | table | error | error | object | computeDocumentDiagnostics | source-range-identity | none | runtime-recompute | source-range | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
 | TABLE_CAPTION_FORMAT_INVALID | TABLE_CAPTION_FORMAT_INVALID | CONTENT_DIAGNOSTIC | table | warning | warning | object | computeCaptionIntegrityDiagnostics | caption-projection-identity | caption-integrity | runtime-recompute | caption-projection | caption-slot | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
-| TABLE_DUPLICATE_NAME | TABLE_DUPLICATE_NAME | CONTENT_DIAGNOSTIC | table | warning | warning | object | computeDocumentDiagnostics | multi-target-identity | none | runtime-recompute | multi-target | reason-chip | ORDINARY_MULTI_TARGET | NONE | NONE | UNVERIFIED |
+| TABLE_CAPTION_UNMANAGED | TABLE_CAPTION_UNMANAGED | CONTENT_DIAGNOSTIC | table | warning | warning | object | computeDocumentDiagnostics | source-range-identity | none | runtime-recompute | source-range | reason-chip | SINGLE_TARGET | NONE | NONE | UNVERIFIED |
+| TABLE_COLUMN_COUNT_MISMATCH | TABLE_COLUMN_COUNT_MISMATCH | CONTENT_DIAGNOSTIC | table | warning | warning | object | computeDocumentDiagnostics | source-range-identity | none | runtime-recompute | source-range | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
+| TABLE_DUPLICATE_NAME | TABLE_DUPLICATE_NAME | CONTENT_DIAGNOSTIC | table | warning | warning | object | computeDocumentDiagnostics | multi-target-identity | none | runtime-recompute | multi-target | reason-chip | ORDINARY_MULTI_TARGET | TARGETED | NONE | UNVERIFIED |
 | TABLE_EMPTY_CONTENT | TABLE_EMPTY_CONTENT | CONTENT_DIAGNOSTIC | table | info | hint | object | computeDocumentDiagnostics | source-range-identity | none | runtime-recompute | source-range | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
 | TABLE_HEADER_DUPLICATE | TABLE_HEADER_DUPLICATE | CONTENT_DIAGNOSTIC | table | warning | warning | object | computeDocumentDiagnostics | target-group-identity | none | runtime-recompute | target-group | target-group | TARGET_GROUP | TARGETED | NONE | UNVERIFIED |
 | TABLE_HEADER_EMPTY | TABLE_HEADER_EMPTY | CONTENT_DIAGNOSTIC | table | info | hint | object | computeDocumentDiagnostics | target-group-identity | none | runtime-recompute | target-group | target-group | TARGET_GROUP | TARGETED | NONE | UNVERIFIED |
 | TABLE_MANUAL_NUMBER_PREFIX | TABLE_MANUAL_NUMBER_PREFIX | CONTENT_DIAGNOSTIC | table | warning | warning | object | computeDocumentDiagnostics | block-identity | numbering-integrity | runtime-recompute | block-node | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
 | TABLE_MISSING_NAME | TABLE_MISSING_NAME | CONTENT_DIAGNOSTIC | table | warning | warning | object | computeDocumentDiagnostics | block-identity | none | runtime-recompute | block-node | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
 | TABLE_MULTIPLE_CAPTIONS | TABLE_MULTIPLE_CAPTIONS | CONTENT_DIAGNOSTIC | table | warning | warning | object | computeCaptionIntegrityDiagnostics | target-group-identity | caption-integrity | runtime-recompute | target-group | target-group | TARGET_GROUP | TARGETED | NONE | UNVERIFIED |
-| TABLE_NUMBER_DUPLICATE | TABLE_NUMBER_DUPLICATE | CONTENT_DIAGNOSTIC | table | warning | warning | object | computeDocumentDiagnostics | block-identity | numbering-integrity | runtime-recompute | block-node | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
+| TABLE_NUMBER_DUPLICATE | TABLE_NUMBER_DUPLICATE | CONTENT_DIAGNOSTIC | table | warning | warning | object | computeDocumentDiagnostics | target-group-identity | numbering-integrity | runtime-recompute | target-group | target-group | TARGET_GROUP | TARGETED | NONE | UNVERIFIED |
 | TABLE_NUMBER_ORDER_INVALID | TABLE_NUMBER_ORDER_INVALID | CONTENT_DIAGNOSTIC | table | warning | warning | object | computeDocumentDiagnostics | block-identity | numbering-integrity | runtime-recompute | block-node | reason-chip | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
 | TABLE_ORPHAN_CAPTION | TABLE_ORPHAN_CAPTION | CONTENT_DIAGNOSTIC | table | warning | warning | object | computeCaptionIntegrityDiagnostics | caption-projection-identity | caption-integrity | runtime-recompute | caption-projection | caption-slot | SINGLE_TARGET | TARGETED | NONE | UNVERIFIED |
 | TABLE_REFERENCE_TARGET_MISSING | TABLE_REFERENCE_TARGET_MISSING | CONTENT_DIAGNOSTIC | reference | warning | warning | inline | NONE | source-range-identity | cross-reference | none | source-range | reason-chip | NONE | NONE | NONE | DEFERRED |

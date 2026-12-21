@@ -10,11 +10,11 @@
 ## Summary
 
 ```text
-REGISTERED_RULE_FAMILY_COUNT=92
-RESOLVED_RUNTIME_CODE_COUNT=98
-ERROR_FAMILY_COUNT=12
-WARNING_FAMILY_COUNT=56
-HINT_FAMILY_COUNT=24
+REGISTERED_RULE_FAMILY_COUNT=142
+RESOLVED_RUNTIME_CODE_COUNT=148
+ERROR_FAMILY_COUNT=38
+WARNING_FAMILY_COUNT=79
+HINT_FAMILY_COUNT=25
 ```
 
 ## Rule map
@@ -38,6 +38,7 @@ HINT_FAMILY_COUNT=24
 | `CB104` | CB104 | 警告 | 是 | block-node | SINGLE_TARGET | 全角运算符 | 代码使用全角运算符 | 代码中出现了全角运算符或智能引号。 | 将全角运算符与智能引号替换为半角符号。 |
 | `CB105` | CB105 | 提示 | 是 | block-node | SINGLE_TARGET | 全角标点 | 代码含全角标点 | 代码中疑似出现了输入法误输入的全角标点。 | 检查并替换为对应的半角标点。 |
 | `CODE_CAPTION_FORMAT_INVALID` | CODE_CAPTION_FORMAT_INVALID | 警告 | 是 | caption-projection | SINGLE_TARGET | （无映射/动态） | 代码块题注格式不规范 | 题注文字不符合规范格式「代码块 编号 名称」。 | 按「代码块 编号 名称」格式修改题注。 |
+| `CODE_CAPTION_UNMANAGED` | CODE_CAPTION_UNMANAGED | 警告 | 是 | source-range | SINGLE_TARGET | 代码题注未接管 | 代码题注尚未接管 | 源码中已有代码题注编号，但墨章尚未接管，章节变化时不会同步。 | 接管该代码题注并纳入编号管理。 |
 | `CODE_DUPLICATE_NAME` | CODE_DUPLICATE_NAME | 警告 | 是 | multi-target | ORDINARY_MULTI_TARGET | 重复代码名 | （动态：沿用规则事实标题） | 多个代码块使用了相同名称。 | 修改代码块名称以互相区分。 |
 | `CODE_EMPTY_BLOCK` | CODE_EMPTY_BLOCK | 提示 | 是 | block-node | SINGLE_TARGET | （无映射/动态） | 代码块为空 | 代码块没有任何内容。 | 补充代码内容，或删除空代码块。 |
 | `CODE_FENCE_UNCLOSED` | CODE_FENCE_UNCLOSED | 错误 | 是 | source-syntax-opener | SINGLE_TARGET | （无映射/动态） | 代码围栏未闭合 | 未闭合的代码围栏会把后续所有内容视为代码。 | 补全代码围栏的结束标记。 |
@@ -45,61 +46,78 @@ HINT_FAMILY_COUNT=24
 | `CODE_MISSING_LANGUAGE` | CODE_MISSING_LANGUAGE | 警告 | 是 | block-node | SINGLE_TARGET | 缺少代码语言 | 代码块缺少语言标识 | 代码块未指定语言。 | 为代码围栏补充语言标识（如 python / ts）。 |
 | `CODE_MISSING_NAME` | CODE_MISSING_NAME | 警告 | 是 | block-node | SINGLE_TARGET | 缺少代码名 | 代码块缺少名称 | 代码块没有名称。 | 为代码块补充名称。 |
 | `CODE_MULTIPLE_CAPTIONS` | CODE_MULTIPLE_CAPTIONS | 警告 | 是 | target-group | TARGET_GROUP | （无映射/动态） | 代码块存在多个题注 | 同一个代码块对象绑定了多个题注。 | 只保留唯一一个题注。 |
-| `CODE_NUMBER_DUPLICATE` | CODE_NUMBER_DUPLICATE | 警告 | 是 | block-node | SINGLE_TARGET | （无映射/动态） | 代码块编号重复 | 多个代码块解析出相同的有效编号，编号应当唯一。 | 调整编号顺序或命名，使代码块编号唯一。 |
+| `CODE_NUMBER_DUPLICATE` | CODE_NUMBER_DUPLICATE | 警告 | 是 | target-group | TARGET_GROUP | （无映射/动态） | 代码块编号重复 | 多个代码块解析出相同的有效编号，编号应当唯一。 | 调整编号顺序或命名，使代码块编号唯一。 |
 | `CODE_NUMBER_ORDER_INVALID` | CODE_NUMBER_ORDER_INVALID | 警告 | 是 | block-node | SINGLE_TARGET | （无映射/动态） | 代码块编号顺序异常 | 代码块的有效编号在文档顺序中不是严格递增的。 | 按文档顺序调整代码块编号。 |
 | `CODE_ORPHAN_CAPTION` | CODE_ORPHAN_CAPTION | 警告 | 是 | caption-projection | SINGLE_TARGET | （无映射/动态） | 代码块题注没有对应对象 | 存在一个代码块题注，但无法绑定到唯一的代码块对象。 | 将题注紧邻对应代码块，或删除孤立题注。 |
 | `DOCUMENT_EMPTY` | DOCUMENT_EMPTY | 提示 | 是 | document-start | SINGLE_TARGET | （无映射/动态） | 文档为空 | 文档没有任何内容。 | 输入正文内容即可开始检测。 |
 | `DOCUMENT_HEADINGS_ONLY_NO_BODY` | DOCUMENT_HEADINGS_ONLY_NO_BODY | 提示 | 是 | target-group | TARGET_GROUP | （无映射/动态） | 文档仅包含标题结构 | 当前文档包含多个标题，但尚无正文内容。 | 为各级标题补充正文内容。 |
 | `DOCUMENT_HEADING_ONLY_NO_BODY` | DOCUMENT_HEADING_ONLY_NO_BODY | 提示 | 是 | canonical-node | SINGLE_TARGET | 仅有标题 | 文档仅包含标题 | 当前文档只有一个标题，尚无正文内容。 | 补充标题下的正文内容。 |
 | `DOCUMENT_INACTIVE` | DOCUMENT_INACTIVE | 提示 | 是 | document-start | SINGLE_TARGET | 无活动文档 | 没有活动文档 | 当前没有正在编辑的 Markdown 文档。 | 打开一个 Markdown 文档后即可进行检测。 |
+| `DOCUMENT_LEADING_BLANK_LINES_EXCESSIVE` | DOCUMENT_LEADING_BLANK_LINES_EXCESSIVE | 警告 | 是 | document-start | SINGLE_TARGET | （无映射/动态） | 文档开头空行过多 | 文档开头存在多余空行，正文前应保持 0 个额外空行。 | 删除文档开头的多余空行，使首个内容块位于第一行。 |
 | `DOCUMENT_SOURCE_UNAVAILABLE` | DOCUMENT_SOURCE_UNAVAILABLE | 提示 | 是 | document-start | SINGLE_TARGET | （无映射/动态） | 无法读取文档源码 | 文档源码暂不可用。 | 稍后重试；部分源码相关的检查会被跳过。 |
 | `DOCUMENT_TERMINAL_NEWLINE_MISSING` | DOCUMENT_TERMINAL_NEWLINE_MISSING | 警告 | 是 | document-end | SINGLE_TARGET | 末尾缺少换行 | 文档末尾缺少换行符 | Markdown 文档应以一个换行符结束。 | 在文档末尾补充一个换行符。 |
 | `DOCUMENT_TRAILING_BLANK_LINES_EXCESSIVE` | DOCUMENT_TRAILING_BLANK_LINES_EXCESSIVE | 警告 | 是 | document-end | SINGLE_TARGET | 尾部空行过多 | 文档末尾空行过多 | 文档末尾存在多个连续空行。 | 删除文档末尾多余的空行，仅保留一个换行符。 |
-| `EXCESSIVE_INTERNAL_BLANK_LINES` | EXCESSIVE_INTERNAL_BLANK_LINES | 警告 | 是 | source-range | SINGLE_TARGET | 连续空行过多 | 连续空行过多 | 两个内容块之间存在 2 个及以上连续空行。 | 删除多余的连续空行，块之间保留一个空行即可。 |
-| `FIGURE_IN_HEADING` | FIGURE_IN_HEADING | 错误 | 是 | source-block | SINGLE_TARGET | （无映射/动态） | 图片被插入标题 | 标题中包含图片，图片必须移出标题并作为独立段落。 | 将图片移出标题后作为独立图片段落，保留标题层级与原有文字。 |
-| `FIGURE_SYNTAX_IN_HEADING` | FIGURE_SYNTAX_IN_HEADING | 错误 | 是 | source-block | SINGLE_TARGET | （无映射/动态） | 标题中包含图片链接语法 | 标题中残留未完成的图片链接语法，图片语法必须移出标题。 | 将图片链接语法移出标题并作为独立段落，保留标题层级与原有文字。 |
-| `FIGURE_UNCLOSED_DESTINATION` | FIGURE_UNCLOSED_DESTINATION | 错误 | 是 | source-range | SINGLE_TARGET | （无映射/动态） | 图片链接括号未闭合 | 图片语法的目标路径缺少右圆括号，Typora 无法把它渲染成图片。 | 在语法结尾补全 `)`；仅在段落结尾且无其他未闭合结构时自动修复，URL 内容保持不变。 |
-| `FIGURE_UNCLOSED_ALT` | FIGURE_UNCLOSED_ALT | 错误 | 是 | source-range | SINGLE_TARGET | （无映射/动态） | 图片描述方括号未闭合 | 图片描述的方括号 `]` 未闭合，无法区分描述与路径。 | 在描述结束处补全 `]`；边界存在歧义时请手动修复。 |
-| `FIGURE_MALFORMED_SYNTAX` | FIGURE_MALFORMED_SYNTAX | 错误 | 是 | source-range | SINGLE_TARGET | （无映射/动态） | 图片链接语法不完整 | 图片链接语法不完整或描述与路径之间的分隔结构不合法。 | 按 `![描述](路径)` 的完整结构手动补全缺失符号。 |
-| `FIGURE_INVALID_DESTINATION` | FIGURE_INVALID_DESTINATION | 错误 | 是 | source-range | SINGLE_TARGET | （无映射/动态） | 图片路径语法不合法 | 图片路径无法解析为有效目标（例如尖括号路径缺少 `>` 或路径后存在无法解析的内容）。 | 修正图片路径语法，或重新插入图片。 |
-| `FIGURE_EMPTY_SOURCE` | FIGURE_EMPTY_SOURCE | 错误 | 是 | source-range | SINGLE_TARGET | （无映射/动态） | 图片路径为空 | 图片语法没有目标路径，无法显示图片。请补充路径，或明确选择删除空图片占位符。 | 补充图片路径，或点击「处理」明确删除空图片占位符；一键修复不会自动删除。 |
+| `EXCESSIVE_INTERNAL_BLANK_LINES` | EXCESSIVE_INTERNAL_BLANK_LINES | 警告 | 是 | source-range | SINGLE_TARGET | 连续空行过多 | 连续空行过多 | 相邻内容块之间存在超过规范允许数量的额外空行：正文之间最多保留 1 个，其余块之间应为 0 个。 | 删除多余的连续空行，并保留 Markdown 必需的结构分隔。 |
 | `FIGURE_BLOCK_STRUCTURE_INVALID` | FIGURE_BLOCK_STRUCTURE_INVALID | 错误 | 是 | source-block | SINGLE_TARGET | （无映射/动态） | 图片独立块结构异常 | 图片块不满足独立块结构要求。 | 将图片拆成独立段落：文字一段、每张图片各一段，前后保留空行。 |
-| `FIGURE_MULTIPLE_SAME_BLOCK` | FIGURE_MULTIPLE_SAME_BLOCK | 错误 | 是 | source-block | SINGLE_TARGET | （无映射/动态） | 多张图片位于同一段落 | 同一段落中存在多张图片，图片块只能包含一张图片。 | 将每张图片拆分为独立的图片段落，按原顺序排列并保留前后空行。 |
-| `FIGURE_TEXT_MIXED` | FIGURE_TEXT_MIXED | 警告 | 是 | source-block | SINGLE_TARGET | （无映射/动态） | 图片与正文位于同一段落 | 同一段落中同时存在图片和正文内容。 | 将图片从段落中拆出为独立图片段落，正文保留原位置。 |
-| `FIGURE_IN_LIST` | FIGURE_IN_LIST | 错误 | 是 | source-block | SINGLE_TARGET | （无映射/动态） | 图片被设置为列表项 | 图片位于列表项中，图片不能作为列表内容。 | 原位移除图片所在列表项（含任务列表）的列表标记，图片留在原位置并成为独立段落。 |
-| `FIGURE_IN_QUOTE` | FIGURE_IN_QUOTE | 错误 | 是 | source-block | SINGLE_TARGET | （无映射/动态） | 图片被设置为引用块 | 图片位于引用块中，图片不能作为引用内容。 | 原位移除图片行的全部引用层级；前后引用文字保持引用属性。 |
-| `FIGURE_IN_TABLE` | FIGURE_IN_TABLE | 错误 | 是 | source-block | SINGLE_TARGET | （无映射/动态） | 图片嵌入表格单元格 | 图片位于表格单元格中，表格结构不允许独立图片块。 | 手动将图片移出表格并作为独立段落插入，保持表格其余单元格不变。 |
-| `FIGURE_INLINE_FORMAT` | FIGURE_INLINE_FORMAT | 警告 | 是 | source-block | SINGLE_TARGET | （无映射/动态） | 图片包含不允许的行内格式 | 图片被加粗、斜体或删除线等行内格式包裹。 | 移除图片外层的行内格式标记，并将图片独立成块。 |
 | `FIGURE_CAPTION_FORMAT_INVALID` | FIGURE_CAPTION_FORMAT_INVALID | 警告 | 是 | caption-projection | SINGLE_TARGET | （无映射/动态） | 图片题注格式不规范 | 题注文字不符合规范格式「图片 编号 名称」。 | 按「图片 编号 名称」格式修改题注。 |
+| `FIGURE_CAPTION_UNMANAGED` | FIGURE_CAPTION_UNMANAGED | 警告 | 是 | source-range | SINGLE_TARGET | 图题未接管 | 图片题注尚未接管 | 源码中已有图题编号，但墨章尚未接管，章节变化时不会同步。 | 接管该图题并纳入编号管理。 |
 | `FIGURE_DUPLICATE_NAME` | FIGURE_DUPLICATE_NAME | 警告 | 是 | multi-target | ORDINARY_MULTI_TARGET | 重复图名 | （动态：沿用规则事实标题） | 多张图片使用了相同的图名。 | 修改图名以互相区分。 |
+| `FIGURE_EMPTY_SOURCE` | FIGURE_EMPTY_SOURCE | 错误 | 是 | source-range | SINGLE_TARGET | （无映射/动态） | 图片路径为空 | 图片语法没有目标路径，无法显示图片。请补充路径，或明确选择删除空图片占位符。 | 补充图片路径，或点击「处理」明确删除空图片占位符；一键修复不会自动删除。 |
+| `FIGURE_IMAGE_FORMAT_UNSUPPORTED` | FIGURE_IMAGE_FORMAT_UNSUPPORTED | 警告 | 是 | source-range | SINGLE_TARGET | （无映射/动态） | 图片格式不支持 | 图片语法引用的文件扩展名明确不是图片格式。 | 改为 png/jpg/gif/svg/webp 等图片文件，或修正引用路径。 |
+| `FIGURE_INLINE_FORMAT` | FIGURE_INLINE_FORMAT | 警告 | 是 | source-block | SINGLE_TARGET | （无映射/动态） | 图片包含不允许的行内格式 | 图片被加粗、斜体或删除线等行内格式包裹。 | 移除图片外层的行内格式标记，并将图片独立成块。 |
+| `FIGURE_INVALID_DESTINATION` | FIGURE_INVALID_DESTINATION | 错误 | 是 | source-range | SINGLE_TARGET | （无映射/动态） | 图片路径语法不合法 | 图片路径无法解析为有效目标（例如尖括号路径缺少 `>` 或路径后存在无法解析的内容）。 | 修正图片路径语法，或重新插入图片。 |
+| `FIGURE_IN_HEADING` | FIGURE_IN_HEADING | 错误 | 是 | source-block | SINGLE_TARGET | （无映射/动态） | 图片被插入标题 | 标题中包含图片，图片必须移出标题并作为独立段落。 | 将图片移出标题后作为独立图片段落，保留标题层级与原有文字。 |
+| `FIGURE_IN_LIST` | FIGURE_IN_LIST | 错误 | 是 | source-block | SINGLE_TARGET | （无映射/动态） | 图片被设置为列表项 | 图片位于列表项中，图片不能作为列表内容。 | 移除图片所在列表项（含任务列表）的列表标记，使图片成为独立段落。 |
+| `FIGURE_IN_QUOTE` | FIGURE_IN_QUOTE | 错误 | 是 | source-block | SINGLE_TARGET | （无映射/动态） | 图片被设置为引用块 | 图片位于引用块中，图片不能作为引用内容。 | 移除图片所在段落的全部引用层级，使图片成为独立段落。 |
+| `FIGURE_IN_TABLE` | FIGURE_IN_TABLE | 错误 | 是 | source-block | SINGLE_TARGET | （无映射/动态） | 图片嵌入表格单元格 | 图片位于表格单元格中，表格结构不允许独立图片块。 | 手动将图片移出表格并作为独立段落插入，保持表格其余单元格不变。 |
 | `FIGURE_LOCAL_IMAGE_MISSING` | FIGURE_LOCAL_IMAGE_MISSING | 警告 | 是 | figure-occurrence | SINGLE_TARGET | 图片不存在 | （动态：沿用规则事实标题） | 图片引用的本地文件无法解析。 | 检查图片路径，或将图片重新插入文档。 |
+| `FIGURE_MALFORMED_SYNTAX` | FIGURE_MALFORMED_SYNTAX | 错误 | 是 | source-range | SINGLE_TARGET | （无映射/动态） | 图片链接语法不完整 | 图片链接语法不完整或描述与路径之间的分隔结构不合法。 | 按 `![描述](路径)` 的完整结构手动补全缺失符号。 |
 | `FIGURE_MANUAL_NUMBER_PREFIX` | FIGURE_MANUAL_NUMBER_PREFIX | 警告 | 是 | figure-occurrence | SINGLE_TARGET | （无映射/动态） | 图名包含手工编号 | 图片已开启自动编号，图名中仍带有手工编号。 | 删除图名中的手工编号。 |
 | `FIGURE_MISSING_NAME` | FIGURE_MISSING_NAME | 警告 | 是 | figure-occurrence | SINGLE_TARGET | 缺少图名 | 图片缺少图名 | 图片没有名称。 | 为图片补充图名。 |
 | `FIGURE_MULTIPLE_CAPTIONS` | FIGURE_MULTIPLE_CAPTIONS | 警告 | 是 | target-group | TARGET_GROUP | （无映射/动态） | 图片存在多个题注 | 同一个图片对象绑定了多个题注。 | 只保留唯一一个题注。 |
-| `FIGURE_NUMBER_DUPLICATE` | FIGURE_NUMBER_DUPLICATE | 警告 | 是 | figure-occurrence | SINGLE_TARGET | （无映射/动态） | 图片编号重复 | 多个图片解析出相同的有效编号，编号应当唯一。 | 调整编号顺序或命名，使图片编号唯一。 |
-| `FIGURE_NUMBER_ORDER_INVALID` | FIGURE_NUMBER_ORDER_INVALID | 警告 | 是 | figure-occurrence | SINGLE_TARGET | （无映射/动态） | 图片编号顺序异常 | 图片的有效编号在文档顺序中不是严格递增的。 | 按文档顺序调整图片编号。 |
+| `FIGURE_MULTIPLE_SAME_BLOCK` | FIGURE_MULTIPLE_SAME_BLOCK | 错误 | 是 | source-block | SINGLE_TARGET | （无映射/动态） | 多张图片位于同一段落 | 同一段落中存在多张图片，图片块只能包含一张图片。 | 将每张图片拆分为独立的图片段落，按原顺序排列并保留前后空行。 |
+| `FIGURE_NUMBER_DUPLICATE` | FIGURE_NUMBER_DUPLICATE | 警告 | 是 | target-group | TARGET_GROUP | （无映射/动态） | 图片编号重复 | 多个图片解析出相同的有效编号，编号应当唯一。 | 调整编号顺序或命名，使图片编号唯一。 |
+| `FIGURE_NUMBER_ORDER_INVALID` | FIGURE_NUMBER_ORDER_INVALID | 警告 | 是 | block-node | SINGLE_TARGET | （无映射/动态） | 图片编号顺序异常 | 图片的有效编号在文档顺序中不是严格递增的。 | 按文档顺序调整图片编号。 |
 | `FIGURE_ORPHAN_CAPTION` | FIGURE_ORPHAN_CAPTION | 警告 | 是 | caption-projection | SINGLE_TARGET | （无映射/动态） | 图片题注没有对应对象 | 存在一个图片题注，但无法绑定到唯一的图片对象。 | 将题注紧邻对应图片，或删除孤立题注。 |
 | `FIGURE_REFERENCE_TARGET_MISSING` | FIGURE_REFERENCE_TARGET_MISSING | 警告 | 否（未实现） | source-range | NONE | （无映射/动态） | 图片引用目标缺失 | 正文引用的图片编号不存在。 | 检查引用编号是否与某个图片编号一致。 |
+| `FIGURE_SYNTAX_IN_HEADING` | FIGURE_SYNTAX_IN_HEADING | 错误 | 是 | source-block | SINGLE_TARGET | （无映射/动态） | 标题中包含图片链接语法 | 标题中残留未完成的图片链接语法，图片语法必须移出标题。 | 将图片链接语法移出标题并作为独立段落，保留标题层级与原有文字。 |
+| `FIGURE_TEXT_MIXED` | FIGURE_TEXT_MIXED | 警告 | 是 | source-block | SINGLE_TARGET | （无映射/动态） | 图片与正文位于同一段落 | 同一段落中同时存在图片和正文内容。 | 将图片从段落中拆出为独立图片段落，正文保留原位置。 |
+| `FIGURE_UNCLOSED_ALT` | FIGURE_UNCLOSED_ALT | 错误 | 是 | source-range | SINGLE_TARGET | （无映射/动态） | 图片描述方括号未闭合 | 图片描述的方括号 `]` 未闭合，无法区分描述与路径。 | 在描述结束处补全 `]`；边界存在歧义时请手动修复。 |
+| `FIGURE_UNCLOSED_DESTINATION` | FIGURE_UNCLOSED_DESTINATION | 错误 | 是 | source-range | SINGLE_TARGET | （无映射/动态） | 图片链接括号未闭合 | 图片语法的目标路径缺少右圆括号，Typora 无法把它渲染成图片。 | 在语法结尾补全 `)`；仅在段落结尾且无其他未闭合结构时自动修复，URL 内容保持不变。 |
 | `FOOTNOTE_DEFINITION_DUPLICATE` | FOOTNOTE_DEFINITION_DUPLICATE | 错误 | 是 | target-group | TARGET_GROUP | （无映射/动态） | （动态：沿用规则事实标题） | 同一个脚注标签存在多个定义。 | 保留唯一一个脚注定义。 |
 | `FOOTNOTE_DEFINITION_EMPTY` | FOOTNOTE_DEFINITION_EMPTY | 提示 | 是 | source-range | SINGLE_TARGET | （无映射/动态） | （动态：沿用规则事实标题） | 该脚注定义没有任何内容（含续行）。 | 补充脚注内容，或删除空定义。 |
 | `FOOTNOTE_DEFINITION_UNUSED` | FOOTNOTE_DEFINITION_UNUSED | 提示 | 是 | source-range | SINGLE_TARGET | （无映射/动态） | （动态：沿用规则事实标题） | 该脚注定义没有对应的正文引用。 | 删除未使用的脚注定义，或在正文中引用它。 |
 | `FOOTNOTE_REFERENCE_TARGET_MISSING` | FOOTNOTE_REFERENCE_TARGET_MISSING | 警告 | 是 | target-group | TARGET_GROUP | （无映射/动态） | （动态：沿用规则事实标题） | 存在脚注引用，但没有对应的脚注定义。 | 补充 `[^label]: 内容` 脚注定义。 |
 | `FORMULA_BLOCK_STRUCTURE_INVALID` | FORMULA_BLOCK_STRUCTURE_INVALID | 错误 | 是 | source-range | SINGLE_TARGET | （无映射/动态） | 公式必须作为独立块插入 | 独立公式不能放在列表项或引用块中。 | 将公式移动到独立段落。 |
 | `FORMULA_BLOCK_UNCLOSED` | FORMULA_BLOCK_UNCLOSED | 错误 | 是 | source-syntax-opener | SINGLE_TARGET | （无映射/动态） | 公式块未闭合 | 未闭合的 $$ 公式块会把后续内容视为公式。 | 补全 $$ 公式块的结束标记。 |
+| `FORMULA_CAPTION_UNMANAGED` | FORMULA_CAPTION_UNMANAGED | 警告 | 是 | source-range | SINGLE_TARGET | 公式编号未接管 | 公式编号尚未接管 | 源码中已有公式编号，但墨章尚未接管，章节变化时不会同步。 | 接管该公式编号并纳入编号管理。 |
 | `FORMULA_DUPLICATE_VISIBLE_TAG` | FORMULA_DUPLICATE_VISIBLE_TAG | 错误 | 是 | block-node | SINGLE_TARGET | 重复公式编号 | 公式编号重复 | 同一公式宿主内检测到重复的可见编号标签。 | 删除重复的公式编号标签。 |
 | `FORMULA_EMPTY_CONTENT` | FORMULA_EMPTY_CONTENT | 提示 | 是 | source-range | SINGLE_TARGET | （无映射/动态） | 公式为空 | 独立公式没有任何内容。 | 补充公式内容，或删除空公式。 |
+| `FORMULA_LATEX_RENDER_FAILED` | FORMULA_LATEX_RENDER_FAILED | 错误 | 是 | block-node | SINGLE_TARGET | （无映射/动态） | 公式渲染失败 | 数学渲染器明确返回失败，公式无法可靠渲染。 | 检查 LaTeX 源码语法并修正。 |
 | `FORMULA_NUMBER_ORDER_INVALID` | FORMULA_NUMBER_ORDER_INVALID | 警告 | 是 | block-node | SINGLE_TARGET | （无映射/动态） | 公式编号顺序异常 | 公式的有效编号在文档顺序中不是严格递增的。 | 按文档顺序调整公式编号。 |
 | `FORMULA_NUMBER_SECTION_MISMATCH` | FORMULA_NUMBER_SECTION_MISMATCH | 警告 | 是 | block-node | SINGLE_TARGET | （无映射/动态） | 公式编号章节不一致 | 公式编号所使用的章节号与该公式实际所在章节不一致。 | 修正公式编号的章节号，或将其移动到对应章节。 |
 | `FORMULA_REFERENCE_TARGET_MISSING` | FORMULA_REFERENCE_TARGET_MISSING | 警告 | 否（未实现） | source-range | NONE | （无映射/动态） | 公式引用目标缺失 | 正文引用的公式编号不存在。 | 检查引用编号是否与某个公式编号一致。 |
-| `FRONTMATTER_MALFORMED` | FRONTMATTER_MALFORMED | 警告 | 否（未实现） | source-range | NONE | （无映射/动态） | Front Matter 格式不规范 | Front Matter 内容不符合 YAML 格式。 | 检查并修正 Front Matter 的键值对格式。 |
+| `FORMULA_RENDER_WIDTH_OVERFLOW` | FORMULA_RENDER_WIDTH_OVERFLOW | 警告 | 是 | block-node | SINGLE_TARGET | （无映射/动态） | 公式渲染超宽 | 公式渲染后的自然宽度超过可用宽度。 | 拆分公式、缩小字号或调整版心/编辑器宽度。 |
+| `FORMULA_SINGLE_LINE_BLOCK` | FORMULA_SINGLE_LINE_BLOCK | 警告 | 是 | source-range | SINGLE_TARGET | （无映射/动态） | 单行公式不会被渲染 | 独立公式写在一行内（$$…$$），Typora 会把它当作普通文字。 | 拆成 $$、公式、$$ 三行。 |
+| `FORMULA_SOURCE_LENGTH_EXCEEDING` | FORMULA_SOURCE_LENGTH_EXCEEDING | 警告 | 是 | source-range | SINGLE_TARGET | （无映射/动态） | 公式源码过长 | 公式源码超出当前配置的长度上限。 | 拆分公式或精简源码。 |
+| `FORMULA_SOURCE_LINE_TOO_LONG` | FORMULA_SOURCE_LINE_TOO_LONG | 警告 | 是 | source-range | SINGLE_TARGET | （无映射/动态） | 公式单行过长 | 公式源码的某一行超出当前配置的单行长度上限。 | 在公式源码中换行，避免单行过长。 |
+| `FRONTMATTER_MALFORMED` | FRONTMATTER_MALFORMED | 警告 | 是 | source-range | SINGLE_TARGET | （无映射/动态） | Front Matter 格式不规范 | Front Matter 内容不符合 YAML 格式。 | 检查并修正 Front Matter 的键值对格式。 |
 | `FRONTMATTER_UNCLOSED` | FRONTMATTER_UNCLOSED | 错误 | 是 | source-syntax-opener | SINGLE_TARGET | （无映射/动态） | Front Matter 未闭合 | 文档开头的 `---` 缺少结束分隔符，无法解析 Front Matter。 | 在 Front Matter 末尾补全 `---` 分隔符。 |
 | `HEADING_ANCHOR_COLLISION` | HEADING_ANCHOR_COLLISION | 警告 | 是 | target-group | TARGET_GROUP | （无映射/动态） | 标题锚点重复 | 多个标题生成了相同的锚点，文档内跳转将无法定位到唯一标题。 | 修改标题文字，使生成的锚点唯一。 |
 | `HEADING_AUTO_NUMBER_CONFLICT` | HEADING_AUTO_NUMBER_CONFLICT | 错误 | 是 | canonical-node | SINGLE_TARGET | 编号冲突 | 标题编号冲突 | 标题的自动编号已生效，Markdown 源码中仍带有手工编号。 | 删除标题中的手工编号，或关闭该标题级别的自动编号。 |
+| `HEADING_DOUBLE_NUMBER_PREFIX` | HEADING_DOUBLE_NUMBER_PREFIX | 错误 | 是 | canonical-node | SINGLE_TARGET | 重复编号 | 标题存在重复编号 | 标题开头出现了两套编号，通常来自旧编号与墨章编号叠加。 | 移除重复编号，只保留一套。 |
 | `HEADING_DUPLICATE_IDENTITY` | HEADING_DUPLICATE_IDENTITY | 错误 | 是 | canonical-node | SINGLE_TARGET | 重复标题身份 | 标题规范身份重复 | 规范身份出现多次，可能导致编号与定位不稳定。 | 修改或删除重复的标题，使每个标题身份唯一。 |
 | `HEADING_DUPLICATE_TEXT` | HEADING_DUPLICATE_TEXT | 警告 | 是 | multi-target | ORDINARY_MULTI_TARGET | 重复标题 | （动态：沿用规则事实标题） | 多个标题使用相同文字，容易混淆。 | 修改标题文字以互相区分。 |
 | `HEADING_EMPTY_TEXT` | HEADING_EMPTY_TEXT | 警告 | 是 | canonical-node | SINGLE_TARGET | 空标题 | 标题为空 | 标题没有文字内容。 | 为标题补充文字，或删除该空标题。 |
 | `HEADING_LEVEL_GAP` | HEADING_LEVEL_GAP | 警告 | 是 | canonical-node | SINGLE_TARGET | （无映射/动态） | （动态：沿用规则事实标题） | 标题层级出现跳级，中间缺少的层级未出现。 | 补充缺失的中间层级标题，或调整当前标题级别。 |
 | `HEADING_MANUAL_NUMBER_PREFIX` | HEADING_MANUAL_NUMBER_PREFIX | 警告 | 是 | canonical-node | SINGLE_TARGET | （无映射/动态） | 标题包含手工编号 | 标题目录已开启自动编号，标题文字中仍带有手工编号。 | 删除标题中的手工编号，或关闭该层级的自动编号。 |
+| `HEADING_NUMBER_FORMAT_INCONSISTENT` | HEADING_NUMBER_FORMAT_INCONSISTENT | 警告 | 是 | canonical-node | SINGLE_TARGET | 编号格式不一致 | 标题编号格式不一致 | 该标题的编号格式与文档中的主流编号格式不同。 | 转换为当前方案的编号格式。 |
+| `HEADING_NUMBER_MISMATCH` | HEADING_NUMBER_MISMATCH | 错误 | 是 | canonical-node | SINGLE_TARGET | 编号不一致 | 标题编号与当前方案不一致 | 源码中的标题编号与当前编号方案计算出的结果不同。 | 按当前方案同步该标题编号。 |
+| `HEADING_NUMBER_MISSING` | HEADING_NUMBER_MISSING | 警告 | 是 | canonical-node | SINGLE_TARGET | 缺少编号 | 标题缺少规定编号 | 源码持久化已开启，但该标题没有写入当前方案规定的编号。 | 补齐该标题编号。 |
+| `HEADING_NUMBER_ORDER_ANOMALY` | HEADING_NUMBER_ORDER_ANOMALY | 错误 | 是 | canonical-node | SINGLE_TARGET | 编号错序 | 标题编号顺序异常 | 标题编号重复或顺序与文档结构不一致。 | 按当前方案重新编号。 |
+| `HEADING_NUMBER_OWNERSHIP_CONFLICT` | HEADING_NUMBER_OWNERSHIP_CONFLICT | 警告 | 是 | canonical-node | SINGLE_TARGET | 编号归属异常 | 标题编号管理状态异常 | 编号归属记录与源码中的实际编号不一致。 | 重新同步编号以修正归属。 |
+| `HEADING_NUMBER_SEQUENCE_INVALID` | HEADING_NUMBER_SEQUENCE_INVALID | 警告 | 是 | canonical-node | SINGLE_TARGET | （无映射/动态） | 标题编号序列异常 | 标题的有效显示编号在文档顺序中出现跳号或重复。 | 检查标题自动编号/手工编号，使同级编号连续。 |
+| `HEADING_REDUNDANT_BOLD` | HEADING_REDUNDANT_BOLD | 提示 | 是 | canonical-node | SINGLE_TARGET | 标题存在冗余加粗 | 标题存在冗余加粗 | 此标题已使用粗体。 | 移除重复的加粗标记。 |
 | `LATENT_ATX_HEADING_MARKER` | LATENT_ATX_HEADING_MARKER_* | 提示 | 是 | source-range | SINGLE_TARGET | （无映射/动态） | （动态：沿用规则事实标题） | 该行尚未被识别为标题，但后续重新解析时可能成为标题。 | 如需始终作为普通文本，请使用反斜杠转义该标记。 |
 | `LINK_LOCAL_ANCHOR_MISSING` | LINK_LOCAL_ANCHOR_MISSING | 警告 | 是 | source-range | SINGLE_TARGET | （无映射/动态） | （动态：沿用规则事实标题） | 链接指向的文档内锚点无法解析到任何标题。 | 检查锚点名称是否与某个标题一致。 |
 | `LINK_LOCAL_FILE_ANCHOR_MISSING` | LINK_LOCAL_FILE_ANCHOR_MISSING | 警告 | 否（未实现） | source-range | NONE | （无映射/动态） | （动态：沿用规则事实标题） | 链接指向其他文件中的锚点，暂无法校验。 | 确认目标文件及其中的锚点存在。 |
@@ -108,13 +126,32 @@ HINT_FAMILY_COUNT=24
 | `LINK_REFERENCE_DEFINITION_MISSING` | LINK_REFERENCE_DEFINITION_MISSING | 警告 | 是 | target-group | TARGET_GROUP | （无映射/动态） | （动态：沿用规则事实标题） | 存在引用式链接引用，但没有对应的定义。 | 补充 `[label]: 目标` 链接定义。 |
 | `LINK_TARGET_EMPTY` | LINK_TARGET_EMPTY | 警告 | 是 | source-range | SINGLE_TARGET | （无映射/动态） | 链接目标为空 | 链接没有目标地址。 | 为链接补充目标地址，或删除该链接。 |
 | `LINK_TEXT_EMPTY` | LINK_TEXT_EMPTY | 提示 | 是 | source-range | SINGLE_TARGET | （无映射/动态） | 链接文字为空 | 链接没有可见的文字。 | 为链接补充可见文字。 |
+| `LIST_EMPTY_ITEM` | LIST_EMPTY_ITEM | 警告 | 是 | source-range | SINGLE_TARGET | （无映射/动态） | 列表项为空 | 这一行只有列表标记，没有任何内容。 | 删除空的列表项，或补上内容。 |
+| `LIST_INDENTATION_INVALID` | LIST_INDENTATION_INVALID | 警告 | 是 | source-range | SINGLE_TARGET | （无映射/动态） | 列表缩进不一致 | 列表项缩进与当前父级或同级缩进不一致。 | 按同一层级统一缩进，避免悬空缩进。 |
+| `OBJECT_CAPTION_COMPETING` | OBJECT_CAPTION_COMPETING | 错误 | 是 | source-range | SINGLE_TARGET | 题名归属不明 | 题名归属不明 | 相邻题名可能指向同一对象。 | 将题名移到对应对象旁边，再逐项核对。 |
+| `OBJECT_CAPTION_ORPHAN` | OBJECT_CAPTION_ORPHAN | 错误 | 是 | source-range | SINGLE_TARGET | 题名缺少对象 | 题名缺少对象 | 题名旁没有匹配的独立对象。 | 检查对象是否已移动、删除或位于其他容器。 |
+| `OBJECT_DUPLICATE_CAPTION` | OBJECT_DUPLICATE_CAPTION | 警告 | 是 | source-range | SINGLE_TARGET | 重复题注 | 同一对象存在重复题注 | 同一个图/表/代码/公式对象绑定了多条题注段落。 | 删除多余的题注，只保留一条。 |
+| `OBJECT_FIXED_NUMBER_CONFLICT` | OBJECT_FIXED_NUMBER_CONFLICT | 错误 | 是 | source-range | SINGLE_TARGET | 固定编号冲突 | 固定编号冲突 | 固定编号与同类对象的编号重复。 | 检查同类对象的编号，调整固定编号或改用自动编号。 |
+| `OBJECT_ID_DUPLICATE` | OBJECT_ID_DUPLICATE | 错误 | 是 | source-range | SINGLE_TARGET | 对象标识重复 | 对象标识重复 | 多个对象使用了同一标识。 | 先核对引用归属，再为副本设置独立标识。 |
+| `OBJECT_LINK_TYPE_MISMATCH` | OBJECT_LINK_TYPE_MISMATCH | 错误 | 是 | source-range | SINGLE_TARGET | 对象类型不匹配 | 对象类型不匹配 | 链接标识与目标对象的类型不同。 | 核对图、表、代码或公式类型，再选择目标。 |
+| `OBJECT_METADATA_INVALID` | OBJECT_METADATA_INVALID | 错误 | 是 | source-range | SINGLE_TARGET | 对象链接格式异常 | 对象链接格式异常 | 对象链接缺少可识别的类型、标识或文字。 | 检查题名链接格式，或重新插入引用。 |
+| `OBJECT_NUMBER_CHAPTER_MISMATCH` | OBJECT_NUMBER_CHAPTER_MISMATCH | 错误 | 是 | source-range | SINGLE_TARGET | 章节编号不一致 | 对象编号与所在章节不一致 | 图/表/代码/公式题注中的章节号与标题编号计算结果不一致。 | 按当前章节重新同步该题注编号。 |
+| `OBJECT_NUMBER_SCOPE_MISSING_LEVEL` | OBJECT_NUMBER_SCOPE_MISSING_LEVEL | 警告 | 是 | source-range | SINGLE_TARGET | 编号层级缺失 | 对象编号作用域缺少标题层级 | 对象编号配置的前缀层级在当前标题路径中不存在，已按缺失层级策略回退。 | 补齐对应层级标题，或改用最近上级/全文连续的前缀层级。 |
+| `OBJECT_REFERENCE_AMBIGUOUS` | OBJECT_REFERENCE_AMBIGUOUS | 错误 | 是 | source-range | SINGLE_TARGET | 引用目标不唯一 | 引用目标不唯一 | 多个对象与此引用匹配，已暂停更新。 | 先解决标识冲突，再检查引用目标。 |
+| `OBJECT_REFERENCE_MISSING` | OBJECT_REFERENCE_MISSING | 错误 | 是 | source-range | SINGLE_TARGET | 引用目标缺失 | 引用目标缺失 | 目标已删除或题名已脱离对象。 | 恢复原对象，或重新选择引用目标。 |
+| `OBJECT_REFERENCE_STALE` | OBJECT_REFERENCE_STALE | 警告 | 是 | source-range | SINGLE_TARGET | 引用文字已过期 | 引用文字已过期 | 引用文字与目标的当前名称或编号不一致。 | 核对目标，预览并同步引用文字。 |
+| `OBJECT_REFERENCE_UNAVAILABLE` | OBJECT_REFERENCE_UNAVAILABLE | 错误 | 是 | source-range | SINGLE_TARGET | 引用内容不可用 | 引用内容不可用 | 目标没有可供此引用使用的名称或编号。 | 补齐名称或编号，或改用其他引用形式。 |
+| `OBJECT_SOURCE_RENDER_CONFLICT` | OBJECT_SOURCE_RENDER_CONFLICT | 错误 | 是 | source-range | SINGLE_TARGET | 源码渲染冲突 | 题注编号不一致 | 源码题注编号与当前编号方案计算出的编号不同。 | 按当前方案修复该题注编号。 |
 | `SECTION_EMPTY` | SECTION_EMPTY | 提示 | 是 | canonical-node | SINGLE_TARGET | （无映射/动态） | 章节没有正文 | 当前标题到下一个同级或更高级标题之间没有正文内容。 | 补充该章节的正文内容。 |
 | `SECTION_ONLY_SUBHEADINGS` | SECTION_ONLY_SUBHEADINGS | 提示 | 是 | canonical-node | SINGLE_TARGET | （无映射/动态） | 章节仅包含子标题 | 当前章节下只有子标题，尚未包含正文内容。 | 补充该章节的正文内容。 |
-| `STRICT_FIRST_H1` | STRICT_FIRST_H1_DOCUMENT_EMPTY<br>STRICT_FIRST_H1_LEADING_EMPTY_BLOCK<br>STRICT_FIRST_H1_LEADING_EMPTY_LINE<br>STRICT_FIRST_H1_LEADING_OTHER_BLOCK<br>STRICT_FIRST_H1_LEADING_OTHER_HEADING<br>STRICT_FIRST_H1_LEADING_PARAGRAPH<br>STRICT_FIRST_H1_SOURCE_UNAVAILABLE | 警告 | 是 | canonical-node | SINGLE_TARGET | （无映射/动态） | 首个内容块必须是一级标题 | 严格模式要求一级标题（H1）位于文档首行。 | 将一级标题移动到文档首行，移除其前面的正文内容。 |
-| `STRICT_SINGLE_H1_MULTIPLE_H1` | STRICT_SINGLE_H1_MULTIPLE_H1 | 错误 | 是 | multi-target | ORDINARY_MULTI_TARGET | 多余 H1 | 存在多余的一级标题 | 严格模式要求全文只能包含一个一级标题（H1）。 | 删除或降级多余的 H1，只保留一个一级标题。 |
-| `STRICT_SINGLE_H1_NO_H1` | STRICT_SINGLE_H1_NO_H1 | 错误 | 是 | document-start | SINGLE_TARGET | 缺少 H1 | 缺少一级标题 | 严格模式要求全文必须且只能包含一个一级标题（H1）。 | 在文档开头添加一个一级标题（H1）。 |
+| `STRICT_FIRST_H1` | STRICT_FIRST_H1_DOCUMENT_EMPTY<br>STRICT_FIRST_H1_LEADING_EMPTY_BLOCK<br>STRICT_FIRST_H1_LEADING_EMPTY_LINE<br>STRICT_FIRST_H1_LEADING_OTHER_BLOCK<br>STRICT_FIRST_H1_LEADING_OTHER_HEADING<br>STRICT_FIRST_H1_LEADING_PARAGRAPH<br>STRICT_FIRST_H1_SOURCE_UNAVAILABLE | 警告 | 是 | canonical-node | SINGLE_TARGET | （无映射/动态） | 首个内容块必须是一级标题 | 文档题目规则要求一级标题（H1）位于文档首行。 | 将一级标题移动到文档首行，移除其前面的正文内容。 |
+| `STRICT_SINGLE_H1_MULTIPLE_H1` | STRICT_SINGLE_H1_MULTIPLE_H1 | 错误 | 是 | multi-target | ORDINARY_MULTI_TARGET | 多余 H1 | 存在多余的一级标题 | 文档题目规则要求全文只能包含一个一级标题（H1）。 | 删除或降级多余的 H1，只保留一个一级标题。 |
+| `STRICT_SINGLE_H1_NO_H1` | STRICT_SINGLE_H1_NO_H1 | 错误 | 是 | document-start | SINGLE_TARGET | 缺少 H1 | 缺少一级标题 | 文档题目规则要求全文必须且只能包含一个一级标题（H1）。 | 在文档开头添加一个一级标题（H1）。 |
+| `TABLE_ALIGNMENT_INVALID` | TABLE_ALIGNMENT_INVALID | 警告 | 是 | source-range | SINGLE_TARGET | （无映射/动态） | 表格对齐标记非法 | 表格分隔行中的某个单元格不是合法的 GFM 对齐标记。 | 使用 ---、:---、---: 或 :---: 作为分隔单元格。 |
 | `TABLE_BLOCK_STRUCTURE_INVALID` | TABLE_BLOCK_STRUCTURE_INVALID | 错误 | 是 | source-range | SINGLE_TARGET | （无映射/动态） | 表格必须作为独立块插入 | 表格不能放在列表项或引用块中。 | 将表格移动到独立段落。 |
 | `TABLE_CAPTION_FORMAT_INVALID` | TABLE_CAPTION_FORMAT_INVALID | 警告 | 是 | caption-projection | SINGLE_TARGET | （无映射/动态） | 表格题注格式不规范 | 题注文字不符合规范格式「表格 编号 名称」。 | 按「表格 编号 名称」格式修改题注。 |
+| `TABLE_CAPTION_UNMANAGED` | TABLE_CAPTION_UNMANAGED | 警告 | 是 | source-range | SINGLE_TARGET | 表题未接管 | 表格题注尚未接管 | 源码中已有表题编号，但墨章尚未接管，章节变化时不会同步。 | 接管该表题并纳入编号管理。 |
+| `TABLE_COLUMN_COUNT_MISMATCH` | TABLE_COLUMN_COUNT_MISMATCH | 警告 | 是 | source-range | SINGLE_TARGET | （无映射/动态） | 表格列数不一致 | 表头、分隔行或数据行的列数不一致。 | 补齐或删除多余单元格，使每行列数一致。 |
 | `TABLE_DUPLICATE_NAME` | TABLE_DUPLICATE_NAME | 警告 | 是 | multi-target | ORDINARY_MULTI_TARGET | 重复表名 | （动态：沿用规则事实标题） | 多张表格使用了相同的表名。 | 修改表名以互相区分。 |
 | `TABLE_EMPTY_CONTENT` | TABLE_EMPTY_CONTENT | 提示 | 是 | source-range | SINGLE_TARGET | （无映射/动态） | 表格没有数据行 | 当前表格只有表头，没有数据行。 | 为表格补充数据行，或删除空表格。 |
 | `TABLE_HEADER_DUPLICATE` | TABLE_HEADER_DUPLICATE | 警告 | 是 | target-group | TARGET_GROUP | （无映射/动态） | 表头重复 | 同一表头文字在表格中出现多次。 | 重命名重复的表头以区分列。 |
@@ -122,7 +159,7 @@ HINT_FAMILY_COUNT=24
 | `TABLE_MANUAL_NUMBER_PREFIX` | TABLE_MANUAL_NUMBER_PREFIX | 警告 | 是 | block-node | SINGLE_TARGET | （无映射/动态） | 表名包含手工编号 | 表格已开启自动编号，表名中仍带有手工编号。 | 删除表名中的手工编号。 |
 | `TABLE_MISSING_NAME` | TABLE_MISSING_NAME | 警告 | 是 | block-node | SINGLE_TARGET | 缺少表名 | 表格缺少表名 | 表格没有名称。 | 为表格补充表名。 |
 | `TABLE_MULTIPLE_CAPTIONS` | TABLE_MULTIPLE_CAPTIONS | 警告 | 是 | target-group | TARGET_GROUP | （无映射/动态） | 表格存在多个题注 | 同一个表格对象绑定了多个题注。 | 只保留唯一一个题注。 |
-| `TABLE_NUMBER_DUPLICATE` | TABLE_NUMBER_DUPLICATE | 警告 | 是 | block-node | SINGLE_TARGET | （无映射/动态） | 表格编号重复 | 多个表格解析出相同的有效编号，编号应当唯一。 | 调整编号顺序或命名，使表格编号唯一。 |
+| `TABLE_NUMBER_DUPLICATE` | TABLE_NUMBER_DUPLICATE | 警告 | 是 | target-group | TARGET_GROUP | （无映射/动态） | 表格编号重复 | 多个表格解析出相同的有效编号，编号应当唯一。 | 调整编号顺序或命名，使表格编号唯一。 |
 | `TABLE_NUMBER_ORDER_INVALID` | TABLE_NUMBER_ORDER_INVALID | 警告 | 是 | block-node | SINGLE_TARGET | （无映射/动态） | 表格编号顺序异常 | 表格的有效编号在文档顺序中不是严格递增的。 | 按文档顺序调整表格编号。 |
 | `TABLE_ORPHAN_CAPTION` | TABLE_ORPHAN_CAPTION | 警告 | 是 | caption-projection | SINGLE_TARGET | （无映射/动态） | 表格题注没有对应对象 | 存在一个表格题注，但无法绑定到唯一的表格对象。 | 将题注紧邻对应表格，或删除孤立题注。 |
 | `TABLE_REFERENCE_TARGET_MISSING` | TABLE_REFERENCE_TARGET_MISSING | 警告 | 否（未实现） | source-range | NONE | （无映射/动态） | 表格引用目标缺失 | 正文引用的表格编号不存在。 | 检查引用编号是否与某个表格编号一致。 |

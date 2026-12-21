@@ -7,6 +7,7 @@ import {
   computeObjectNumbers,
   renderNumberingPreview,
   buildObjectNumberingLabel,
+  projectedCaptionLabel,
   type ObjectNumberingConfig,
   type ObjectNumberingType,
 } from './object-numbering-engine'
@@ -171,6 +172,13 @@ describe('name decoupling', () => {
 })
 
 describe('buildObjectNumberingLabel / renderNumberingPreview', () => {
+  it('deduplicates only the complete projected prefix and number, never the authored source', () => {
+    expect(projectedCaptionLabel('图', '1-1', '图 1-1 曲线')).toBe('图 1-1 曲线')
+    expect(projectedCaptionLabel('图', '1', '图 1')).toBe('图 1')
+    expect(projectedCaptionLabel('图', '1', '图 10 的对比')).toBe('图 1 图 10 的对比')
+    expect(projectedCaptionLabel('', '1', '1 号样本')).toBe('1 1 号样本')
+    expect(buildObjectNumberingLabel('图', '1', '图 1 说明')).toBe('图 1 图 1 说明')
+  })
   it('builds label with single structural spaces', () => {
     expect(buildObjectNumberingLabel('图', '2-3', '系统架构')).toBe('图 2-3 系统架构')
     expect(buildObjectNumberingLabel('图', '2-3', '')).toBe('图 2-3')

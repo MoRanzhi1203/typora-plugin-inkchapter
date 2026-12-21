@@ -21,6 +21,7 @@
  * Pure contract: no DOM, no host state.
  */
 
+import { linkHints } from './object-link-diagnostics'
 import { normalizeDiagnosticText, resolveDiagnosticCopy } from './document-diagnostic-copy-v1'
 import { resolveMismatchFullTitle, resolveMismatchShortLabel } from '../heading-numbering/heading-number-validation'
 
@@ -112,6 +113,7 @@ export const INLINE_HINT_BY_CODE_V514R5: Readonly<Record<string, string>> = {
   // objects
   OBJECT_NUMBER_CHAPTER_MISMATCH: '章节编号不一致',
   OBJECT_SOURCE_RENDER_CONFLICT: '源码渲染冲突',
+  ...linkHints,
   OBJECT_NUMBER_SCOPE_MISSING_LEVEL: '编号层级缺失',
   OBJECT_DUPLICATE_CAPTION: '重复题注',
   FIGURE_CAPTION_UNMANAGED: '图题未接管',

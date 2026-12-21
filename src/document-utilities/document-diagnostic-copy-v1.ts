@@ -25,6 +25,7 @@
  * Pure contract: no DOM, no host state, no imports from the overlay host.
  */
 
+import { linkRules } from './object-link-diagnostics'
 
 // ── §1 — terminology normalization ──────────────────────────────────────────
 
@@ -146,6 +147,7 @@ export const DOCUMENT_DIAGNOSTIC_RULE_PRIORITY: Readonly<Record<string, number>>
   TABLE_CAPTION_UNMANAGED: 451,
   CODE_CAPTION_UNMANAGED: 452,
   FORMULA_CAPTION_UNMANAGED: 453,
+  ...Object.fromEntries(linkRules.map(({ code }, i) => [code, 460 + i])),
   // ── figure ────────────────────────────────────────────────────────────────
   FIGURE_MISSING_NAME: 500,
   FIGURE_DUPLICATE_NAME: 510,
@@ -346,6 +348,7 @@ export const DOCUMENT_DIAGNOSTIC_COPY_TABLE: Readonly<Record<string, DocumentDia
   FORMULA_NUMBER_ORDER_INVALID: { title: '公式编号顺序异常', description: '公式的有效编号在文档顺序中不是严格递增的。', suggestion: '按文档顺序调整公式编号。' },
   FORMULA_NUMBER_SECTION_MISMATCH: { title: '公式编号章节不一致', description: '公式编号所使用的章节号与该公式实际所在章节不一致。', suggestion: '修正公式编号的章节号，或将其移动到对应章节。' },
   // ── R10 — source caption lifecycle ───────────────────────────────────────
+  ...Object.fromEntries(linkRules.map(({ code, title, description, suggestion }) => [code, { title, description, suggestion }])),
   OBJECT_NUMBER_CHAPTER_MISMATCH: { title: '对象编号与所在章节不一致', description: '图/表/代码/公式题注中的章节号与标题编号计算结果不一致。', suggestion: '按当前章节重新同步该题注编号。' },
   OBJECT_SOURCE_RENDER_CONFLICT: { title: '题注编号不一致', description: '源码题注编号与当前编号方案计算出的编号不同。', suggestion: '按当前方案修复该题注编号。' },
   OBJECT_NUMBER_SCOPE_MISSING_LEVEL: { title: '对象编号作用域缺少标题层级', description: '对象编号配置的前缀层级在当前标题路径中不存在，已按缺失层级策略回退。', suggestion: '补齐对应层级标题，或改用最近上级/全文连续的前缀层级。' },

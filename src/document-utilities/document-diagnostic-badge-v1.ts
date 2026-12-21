@@ -12,6 +12,7 @@
  * 修复状态），本模块只做展示层映射。
  */
 
+import { linkHints } from './object-link-diagnostics'
 import { buildDiagnosticPresentation, inlineHintIsSafe, resolveInlineHint } from './document-diagnostic-inline-presentation-v514-r5'
 import { resolveMismatchShortLabel } from '../heading-numbering/heading-number-validation'
 
@@ -137,6 +138,7 @@ const STATIC_LABEL_BY_CODE: Readonly<Record<string, string | null>> = {
   HEADING_NUMBER_OWNERSHIP_CONFLICT: '编号归属异常',
   HEADING_ANCHOR_COLLISION: '标题锚点冲突',
   LATENT_ATX_HEADING_MARKER: '潜在标题标记',
+  ...linkHints,
   OBJECT_NUMBER_SCOPE_MISSING_LEVEL: '编号作用域缺层级',
   DOCUMENT_HEADING_ONLY_NO_BODY: '章节无正文',
   DOCUMENT_HEADINGS_ONLY_NO_BODY: '章节无正文',

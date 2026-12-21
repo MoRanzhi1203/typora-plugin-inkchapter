@@ -15,7 +15,7 @@
 import type { HeadingNumberingSnapshot } from './heading-numbering-snapshot'
 import { resolveCaptionScope } from './caption-scope-resolver'
 import { formatObjectNumber, presetToScopeStyle, type NumberingPreset, type ObjectNumberingPreset } from './numbering-preset-formatter'
-import { buildObjectNumberingLabel, renderNumberTemplate, type ObjectNumberingConfig } from './object-numbering-engine'
+import { projectedCaptionLabel, renderNumberTemplate, type ObjectNumberingConfig } from './object-numbering-engine'
 import { buildObjectSemanticScopeIdentity, objectScopeKey } from './object-semantic-scope'
 import {
   displayPrefixForPreset,
@@ -140,7 +140,7 @@ export function computeProductionDesiredCaptionStates(
       const ordinal = advance(explicitScope.scopeKey, obj)
       const effectiveOrdinal = (config.startAt ?? 1) + ordinal - 1
       const rawNumber = obj.fixedNumber ?? formatObjectScopeNumber(explicitScope, effectiveOrdinal, config.minDigits ?? 1)
-      const renderedLabel = rawNumber === '' ? obj.name ?? '' : buildObjectNumberingLabel(config.prefix, rawNumber, obj.name ?? '')
+      const renderedLabel = rawNumber === '' ? obj.name ?? '' : projectedCaptionLabel(config.prefix, rawNumber, obj.name ?? '')
       const chapterOrdinal = explicitScope.prefixComponents[0] ?? null
       const sectionOrdinal = explicitScope.prefixComponents.length > 1
         ? explicitScope.prefixComponents[explicitScope.prefixComponents.length - 1]
@@ -184,7 +184,7 @@ export function computeProductionDesiredCaptionStates(
         effectiveOrdinal,
         config.minDigits ?? 1,
       )
-      const renderedLabel = rawNumber === '' ? obj.name ?? '' : buildObjectNumberingLabel(config.prefix, rawNumber, obj.name ?? '')
+      const renderedLabel = rawNumber === '' ? obj.name ?? '' : projectedCaptionLabel(config.prefix, rawNumber, obj.name ?? '')
       const componentCount = displayScope.components.length
       results.push({
         documentKey: snapshot.documentKey,
@@ -235,7 +235,7 @@ export function computeProductionDesiredCaptionStates(
       rawNumber = formatObjectNumber(scope.effectiveScope, style, scope.chapter, scope.section, effectiveOrdinal, config.minDigits ?? 1)
     }
 
-    const renderedLabel = rawNumber === '' ? obj.name ?? '' : buildObjectNumberingLabel(config.prefix, rawNumber, obj.name ?? '')
+    const renderedLabel = rawNumber === '' ? obj.name ?? '' : projectedCaptionLabel(config.prefix, rawNumber, obj.name ?? '')
 
     emitRuntimeAudit('RUNTIME-CODEPATH', {
       site: 'CAPTION_SEMANTIC_BRIDGE',

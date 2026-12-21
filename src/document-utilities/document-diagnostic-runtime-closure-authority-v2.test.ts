@@ -45,8 +45,8 @@ const DEFAULT_INPUT: DocumentDiagnosticClosureAuthorityInput = {}
 // ── §21 — single registry authority ─────────────────────────────────────────
 
 describe('Capability Matrix V2 §21 — single registry authority', () => {
-  it('there is exactly ONE registry and it has the frozen 132 families', () => {
-    expect(Object.keys(DOCUMENT_DIAGNOSTIC_RULE_REGISTRY)).toHaveLength(132)
+  it('there is exactly ONE registry and it has the frozen 142 families', () => {
+    expect(Object.keys(DOCUMENT_DIAGNOSTIC_RULE_REGISTRY)).toHaveLength(142)
     const gates = computeDocumentDiagnosticMetadataGates()
     expect(gates.DUPLICATE_RULE_METADATA_AUTHORITY_COUNT).toBe(0)
     expect(gates.DUPLICATE_RULE_FAMILY_ID_COUNT).toBe(0)
@@ -62,19 +62,19 @@ describe('Capability Matrix V2 §21 — single registry authority', () => {
 // ── §21 — count authority (family layer vs code layer) ──────────────────────
 
 describe('Capability Matrix V2 §21 — count authority', () => {
-  it('family layer: 128 + 4 = 132; code layer: 5 + 133 = 138', () => {
+  it('family layer: 138 + 4 = 142; code layer: 5 + 143 = 148', () => {
     const s = resolveDocumentDiagnosticCapabilitySummary()
-    expect(s.implementedFamilyCount).toBe(128)
+    expect(s.implementedFamilyCount).toBe(138)
     expect(s.deferredFamilyCount).toBe(4)
     expect(s.plannedFamilyCount).toBe(0)
-    expect(s.implementedFamilyCount + s.deferredFamilyCount).toBe(132)
-    expect(s.registeredRuleFamilyCount).toBe(132)
+    expect(s.implementedFamilyCount + s.deferredFamilyCount).toBe(142)
+    expect(s.registeredRuleFamilyCount).toBe(142)
 
     expect(s.stateGuardCodeCount).toBe(5)
-    expect(s.contentDiagnosticCodeCount).toBe(133)
-    expect(s.stateGuardCodeCount + s.contentDiagnosticCodeCount).toBe(138)
-    expect(s.resolvedDiagnosticCodeCount).toBe(138)
-    expect(s.userVisibleDiagnosticTypeCount).toBe(128)
+    expect(s.contentDiagnosticCodeCount).toBe(143)
+    expect(s.stateGuardCodeCount + s.contentDiagnosticCodeCount).toBe(148)
+    expect(s.resolvedDiagnosticCodeCount).toBe(148)
+    expect(s.userVisibleDiagnosticTypeCount).toBe(138)
     expect(computeDocumentDiagnosticMetadataGates().DIAGNOSTIC_RULE_COUNT_AUTHORITY_MISMATCH_COUNT).toBe(0)
   })
 
@@ -144,8 +144,8 @@ describe('Capability Matrix V2 §6 — Runtime Code Resolver', () => {
       [1, 2, 3, 4, 5, 6].map(n => resolveRuntimeCodeFamilyId(`${DOCUMENT_DIAGNOSTIC_LATENT_ATX_CODE_PREFIX}_LEVEL_${n}`)),
     )
     expect(familiesFromLevels.size).toBe(1)
-    // Solving the resolver over the whole registry yields the frozen 132 families.
-    expect(new Set(Object.values(DOCUMENT_DIAGNOSTIC_RULE_REGISTRY).map(m => m.familyId)).size).toBe(132)
+    // Solving the resolver over the whole registry yields the frozen 142 families.
+    expect(new Set(Object.values(DOCUMENT_DIAGNOSTIC_RULE_REGISTRY).map(m => m.familyId)).size).toBe(142)
   })
 
   it('UNRESOLVED_DYNAMIC_RUNTIME_CODE_COUNT is 0', () => {
@@ -199,14 +199,14 @@ describe('Capability Matrix V2 §6 — Static Test Manifest', () => {
 // ── §31 — XX + YY + ZZ + 4 = 63 ─────────────────────────────────────────────
 
 describe('Capability Matrix V2 §31 — summary identity', () => {
-  it('closed + partial + unverified + deferred == 132', () => {
+  it('closed + partial + unverified + deferred == 142', () => {
     const s = resolveDocumentDiagnosticCapabilitySummary()
-    expect(s.closedFamilyCount + s.partialFamilyCount + s.unverifiedFamilyCount + s.deferredClosureFamilyCount).toBe(132)
+    expect(s.closedFamilyCount + s.partialFamilyCount + s.unverifiedFamilyCount + s.deferredClosureFamilyCount).toBe(142)
     expect(s.deferredClosureFamilyCount).toBe(4)
     // With NO runtime evidence nothing is CLOSED and every implemented family is
     // honestly UNVERIFIED.
     expect(s.closedFamilyCount).toBe(0)
-    expect(s.unverifiedFamilyCount).toBe(128)
+    expect(s.unverifiedFamilyCount).toBe(138)
   })
 })
 
