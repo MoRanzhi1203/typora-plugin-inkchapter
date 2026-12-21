@@ -1,5 +1,3 @@
-import { markdownColumns } from '../heading-numbering/export-table-columns'
-import { scanMarkdownNumberedObjects } from '../heading-numbering/object-number-persistence'
 import { editor } from 'typora'
 import { bindFormulaDocxExport } from '../heading-numbering/formula-native-docx'
 import { bindWordLayout, wordImagePlan } from '../infrastructure/word-layout'
@@ -16,8 +14,8 @@ export const activate: PackageFeature = (host, scope) => {
     const { markdown, key } = context.source()
     return wordImagePlan(markdown, key)
   }, () => {
-    const { markdown } = context.source()
-    return { ...context.style(), columns: markdownColumns(markdown, scanMarkdownNumberedObjects(markdown)) }
+    const { typography, title, columns, links } = context.plan(context.source())
+    return { typography, title:!!title, columns, links }
   }))
   scope.own(bindFormulaDocxExport(api, () => [...context.equations()], () => {
     const { markdown } = context.source(), captured = context.capture()

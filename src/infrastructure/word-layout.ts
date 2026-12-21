@@ -4,7 +4,8 @@ import * as path from 'path'
 import { parseMarkdownImageReferences } from '../image-management/image-asset-model'
 import { adjacentImageCaption, figureBindings } from '../image-management/image-caption'
 import { wordCaptionStyle } from './word-captions'
-import { formatEquationLayout } from './word-equation-layout'
+import { formatWordObjects } from './word-object-fields'
+import type { ExportObjectLinks } from '../heading-numbering/export-object-links'
 import { ensureChapterStyle, formatTable, syncTableWidths, wordPage, wordStyles } from './word-typography'
 import { academic, type Typography } from '../heading-numbering/document-typography'
 
@@ -116,7 +117,7 @@ function webpRelationships(entries: PackageEntry[], parser: DOMParser) {
 }
 
 /** Only handle classic single-disk Pandoc packages. Never unpack paths to disk. */
-export type WordTheme = { typography: Typography | undefined; title: boolean; columns?:string[][] }
+export type WordTheme = { typography: Typography | undefined; title: boolean; columns?:string[][]; links?:ExportObjectLinks }
 export function formatWordPackage(input: Buffer, parser = new DOMParser(), serializer = new XMLSerializer(), plan: Plan = [],
   theme: WordTheme = {typography:academic,title:false}) {
   const end = input.length - 22
@@ -343,7 +344,7 @@ export function formatWordDocument(doc: Document, plan: Plan = [], theme?:WordTh
     }
   }
   centerDataTables(doc)
-  formatEquationLayout(doc)
+  formatWordObjects(doc, theme?.links)
   const pictures = Array.from(doc.getElementsByTagNameNS(w,'drawing'))
   const byDrawing = bindPictures(pictures, plan)
   for (const el of Array.from(doc.getElementsByTagName('*'))) {
@@ -492,7 +493,7 @@ export function bindWordLayout(api: WordHost | undefined, warn: (message: string
           fs.rmSync(temp,{force:true})
           fs.rmdirSync(dir)
         }
-      } catch { warn('Word 图片排版未完成，请检查导出文件') }
+      } catch { warn(job.theme?.links ? 'Word 题注与交叉引用未完成，请检查导出文件' : 'Word 图片排版未完成，请检查导出文件') }
     }
     return success.call(api, type, file, ...rest)
   }

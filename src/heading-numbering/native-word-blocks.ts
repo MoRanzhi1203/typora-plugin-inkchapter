@@ -1,3 +1,4 @@
+import { nativeWordLinks } from '../infrastructure/word-object-links'
 import type { ExportNumbers } from './export-numbers'
 import { captionOpenXml, wordCaptionStyle, type CaptionKind } from '../infrastructure/word-captions'
 import { restoreHtmlTables } from '../infrastructure/word-html-table'
@@ -110,5 +111,5 @@ export function numberNativeBlocks(native: string, plan: ExportNumbers, doc = gl
       return prefix ? `${match}Str ${JSON.stringify(prefix)},` : match
     })
   }
-  return native
+  return plan.links ? nativeWordLinks(native, plan.links) : native
 }

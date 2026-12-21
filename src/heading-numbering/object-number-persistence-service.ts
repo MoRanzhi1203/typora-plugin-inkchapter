@@ -88,6 +88,7 @@ export interface ObjectNumberSyncResult {
 }
 
 export interface ObjectNumberExportResult extends ObjectNumberSyncResult {
+  materialization?: ReturnType<ObjectNumberPersistenceService['materializeNumberedMarkdown']>
   markdown: string | null
   fileName: string | null
 }
@@ -451,7 +452,8 @@ export class ObjectNumberPersistenceService {
     if (markdown == null) {
       return { ...this.skipped('command-object-export', 'NO_MARKDOWN', '无法读取当前文档'), markdown: null, fileName: null }
     }
-    const { headingPlan, objectPlan } = this.materializeNumberedMarkdown(markdown)
+    const materialization = this.materializeNumberedMarkdown(markdown)
+    const { headingPlan, objectPlan } = materialization
     const fileName = this.resolveExportFileName()
     const written = this.deps.writeExportFile?.(fileName, objectPlan.nextMarkdown) ?? null
     if (written == null) {
@@ -477,7 +479,7 @@ export class ObjectNumberPersistenceService {
       fileName: written,
     }
     this.lastResult = result
-    return result
+    return { ...result, materialization }
   }
 
   runSync(

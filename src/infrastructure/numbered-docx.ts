@@ -1,5 +1,6 @@
 import { ExportImageError, localImageResolver } from './export-local-image'
 import { spawnSync } from 'child_process'
+import { jsonWordLinks } from './word-object-links'
 import { styleWordCaptions } from './word-captions'
 import { formatWordPackage, wordImagePlan, type WordTheme } from './word-layout'
 import { materializeFormulaTagNumbers } from '../heading-numbering/formula-tag-materialization'
@@ -94,6 +95,7 @@ export function renderNumberedDocx(pandoc: string, cwd: string, markdown: string
   const plan = wordImagePlan(markdown, file)
   embedWordImages(ast.blocks, plan, localImageResolver(file, markdown, images))
   ast.blocks = applyEquationFields(ast.blocks)
+  if (theme.links) jsonWordLinks(ast.blocks,theme.links)
   styleWordCaptions(ast.blocks, bindings)
   return formatWordPackage(convert(JSON.stringify(ast), 'json', 'docx'), undefined, undefined,
     plan, theme)

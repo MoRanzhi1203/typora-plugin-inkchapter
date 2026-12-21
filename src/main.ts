@@ -154,7 +154,7 @@ import { formatNumberingConflictSummary } from './heading-numbering/heading-numb
 import { CaptionService } from './heading-numbering/caption-service'
 import { bindFormulaImageExport } from './heading-numbering/formula-native-export'
 import { bindFormulaDocxExport } from './heading-numbering/formula-native-docx'
-import { bindNumberedHtml, exportNumbers, markdownColumns } from './heading-numbering/numbered-native-export'
+import { bindNumberedHtml, exportNumbers } from './heading-numbering/numbered-native-export'
 import { ExportLayout } from './heading-numbering/export-layout'
 import { openObjectManager, type ObjectSelection } from './heading-numbering/object-manager-dialog'
 import { writePlainText, readClipboardHost } from './infrastructure/text-clipboard'
@@ -1849,7 +1849,7 @@ export default class extends Plugin<InkChapterSettings> {
     const active = this.app.workspace.activeFile
     if (!active) { this.tasks.error('墨章：未找到当前文档路径'); return }
     const exported = service.exportNumberedMarkdown()
-    if (!exported.ok || !exported.fileName) {
+    if (!exported.ok || !exported.fileName || !exported.materialization) {
       this.tasks.error(`墨章：${exported.detail ?? '导出编号副本失败'}`)
       return
     }
@@ -1864,16 +1864,24 @@ export default class extends Plugin<InkChapterSettings> {
     const feedback = this.tasks.begin('导出带编号的 Word')
     let outputName: string
     try {
-      const { objectPlan } = service.materializeNumberedMarkdown(exported.markdown)
+      // The copy inserts standalone equation numbers. Resolve identities against the original
+      // snapshot, before those transient paragraphs separate a formula from its linked name.
+      const { objectPlan, headingPlan } = exported.materialization
+      const { links, figures, tables, fences, columns } = exportNumbers(headingPlan.nextMarkdown, exported.materialization)
+      const byKind = { figure:figures, table:tables, code:fences }
       const { editorPath, mismatch } = this.source.binding()
       if (mismatch || !editorPath || this.app.workspace.activeFile !== active) throw Error('文档已切换')
       const lease = this.source.lease()
       // The document binding is a normalized identity, not the host's file path.
       const file = readEditorBoundFilePath()
       if (!file) throw Error('无法确认当前文档路径')
-      const data = renderNumberedDocx(pandoc, dir, exported.markdown, objectPlan.objects, {
-        typography: exportTypography(documentTypography(editorPath)),
-        title: isDocumentTitle(), columns: markdownColumns(exported.markdown, objectPlan),
+      const bindings = objectPlan.objects.map(o => {
+        if (o.kind === 'formula' || o.action !== 'write') return o
+        const label = byKind[o.kind][o.ordinal]
+        return { ...o, before:label.caption, captionPlacement:label.below ? 'below' : 'above' }
+      })
+      const data = renderNumberedDocx(pandoc, dir, exported.markdown, bindings, {
+        links, columns, typography:exportTypography(documentTypography(editorPath)), title:isDocumentTitle(),
       }, this.exportImageOptions(file, lease.markdown))
       if (!this.source.isCurrent(lease)) throw Error('文档已变化，已取消导出')
       outputName = writeNumberedCopy(dir, exported.fileName.replace(/\.numbered\.md$/i, '.numbered.docx'), data)
@@ -2643,7 +2651,10 @@ export default class extends Plugin<InkChapterSettings> {
       this.register(bindWordLayout((editor as unknown as { export?: Parameters<typeof bindWordLayout>[0] }).export,
         message => this.tasks.error(`墨章：${message}`),
         () => wordImagePlan(editor.getMarkdown(), this.source.binding().editorPath ?? ''),
-        () => ({typography:typography.forExport(),title:isTitle(),columns:resolveExportNumbers()?.columns})))
+        () => {
+          const plan = resolveExportNumbers()
+          return { typography:typography.forExport(), title:isTitle(), columns:plan?.columns, links:plan?.links }
+        }))
       this.register(bindPngCapture((editor as unknown as { export?: Parameters<typeof bindPngCapture>[0] }).export,
         () => {
           this.assertDocumentBinding('image-export')
