@@ -85,7 +85,7 @@ export class InkChapterPluginSettings extends PluginSettings<InkChapterSettings>
     commitSettings(this.destination.configDir,before,after,() => {
       activate()
       if (!current() || this.snapshot() !== before) throw Error('CONFIG_CONFLICT')
-    })
+    },this.repository.isUsingGlobalConfig)
     this.baseline = after
     this.publishing = after
     try {
@@ -115,7 +115,7 @@ export class InkChapterPluginSettings extends PluginSettings<InkChapterSettings>
         commitSettings(this.destination.configDir,this.baseline,latest,() => {
           if (this.closed || this.snapshot() !== latest || this.repository !== this.host.config ||
               this.repository.configDir !== this.destination.configDir) throw Error('CONFIG_CONFLICT')
-        })
+        },this.repository.isUsingGlobalConfig)
         this.baseline = latest
       } catch {
         this.conflicted = true

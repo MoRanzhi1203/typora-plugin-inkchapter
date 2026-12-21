@@ -40,6 +40,47 @@ it('rejects stale settings, nested changes, replaced files and hard links withou
   expect(activate).not.toHaveBeenCalled()
 })
 
+it.runIf(process.platform === 'win32')('pins only the framework global junction and refuses a redirected settings commit', () => {
+  const home = fs.mkdtempSync(path.join(temporary,'ic-modules-'))
+  dirs.push(home)
+  const roaming = path.join(home,'AppData','Roaming')
+  const link = path.join(roaming,'Typora','plugins')
+  const target = path.join(home,'.typora','community-plugins')
+  const root = path.join(link,'settings')
+  const data = path.join(target,'settings','data')
+  const file = path.join(data,'ranzhi.inkchapter.json')
+  const other = path.join(home,'other')
+  fs.mkdirSync(path.dirname(link),{ recursive:true })
+  fs.mkdirSync(data,{ recursive:true })
+  fs.mkdirSync(path.join(other,'settings'),{ recursive:true })
+  const original = JSON.stringify({ version:11, settings:{ numberingPersistence:{} } })
+  const next = JSON.stringify({ version:11, settings:{ numberingPersistence:{ persistenceRevision:2 } } })
+  fs.writeFileSync(file,original)
+  fs.symlinkSync(target,link,'junction')
+  vi.stubEnv('USERPROFILE',home)
+  vi.stubEnv('APPDATA',roaming)
+  try {
+    const apply = vi.fn()
+    expect(() => commitSettings(root,original,next,apply)).toThrow('CONFIG_CONFLICT')
+    commitSettings(root,original,next,apply,true)
+    expect(apply).toHaveBeenCalledTimes(1)
+    expect(JSON.parse(fs.readFileSync(file,'utf8'))).toEqual(JSON.parse(next))
+    expect(() => commitSettings(root,original,next,apply,true)).toThrow('CONFIG_CONFLICT')
+    expect(() => commitSettings(root,next,original,() => {
+      fs.unlinkSync(link)
+      fs.symlinkSync(other,link,'junction')
+    },true)).toThrow('CONFIG_CONFLICT')
+    expect(() => commitSettings(root,next,original,apply,true)).toThrow('CONFIG_CONFLICT')
+    expect(apply).toHaveBeenCalledTimes(1)
+    expect(fs.readdirSync(path.join(other,'settings'))).toEqual([])
+    expect(fs.readdirSync(data)).toEqual([path.basename(file)])
+    expect(JSON.parse(fs.readFileSync(file,'utf8'))).toEqual(JSON.parse(next))
+  } finally {
+    vi.unstubAllEnvs()
+    if (fs.lstatSync(link,{ throwIfNoEntry:false })?.isSymbolicLink()) fs.unlinkSync(link)
+  }
+})
+
 function setup() {
   const { root, file, original } = fixture(), actions = new CapabilityRegistry()
   const base: ModuleSpec = { id: 'engine', name: 'engine', core: '1', version: '1', host: [], required: {},
