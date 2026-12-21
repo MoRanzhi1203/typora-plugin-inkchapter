@@ -1,10 +1,10 @@
 import type { App } from '@typora-community-plugin/core'
 import type { NumberingPersistenceService } from '../heading-numbering/numbering-persistence-service'
 import type { ObjectNumberPersistenceService } from '../heading-numbering/object-number-persistence-service'
-import { captureReloadOptions, mountPendingFencesSynchronously, type TyporaFenceApi, type TyporaUndoApi } from '../infrastructure/typora-adapter'
+import { captureReloadRollback, captureReloadOptions, mountPendingFencesSynchronously, type TyporaFenceApi, type TyporaUndoApi } from '../infrastructure/typora-adapter'
 import { emitRuntimeAudit } from '../core/forensic-log-sink'
 import { USER_STORAGE_LAYOUT } from '../runtime/inkchapter-path-authority'
-import { commitSource, confirmDiskSave, type SourceLease, type SourceAction, type SourcePatch } from '../infrastructure/document-source-transaction'
+import { commitSource, confirmDiskSave, verifySourceLease, type SourceLease, type SourceAction, type SourcePatch } from '../infrastructure/document-source-transaction'
 import { DocumentProtection } from '../document-utilities/document-protection'
 import { ProtectionInteraction } from '../document-utilities/document-protection-interaction'
 import { DocumentRecoveryView } from '../document-utilities/document-recovery-view'
@@ -333,12 +333,29 @@ export class SourceSession {
       write: markdown => {
         if (action !== 'recovery' && this.protection && !this.disk.allows(lease.key,lease.markdown)) throw Error('SOURCE_DISK_CONFLICT')
         const bindOptions = action === 'agent' || action === 'recovery' && delegated ? captureReloadOptions(File as unknown as { finalNewline?: boolean }, editor as unknown as TyporaUndoApi) : undefined
-        ;(File.reloadContent as unknown as (text: string, options: Record<string, unknown>) => void)(markdown, {})
-        bindOptions?.()
-        this.stopFences?.()
-        this.stopFences = mountPendingFencesSynchronously(editor as unknown as TyporaFenceApi)
+        const rollback = action === 'caption' ? captureReloadRollback(editor as unknown as TyporaUndoApi) : undefined
+        const handoff = this.handoffRevision
+        try {
+          ;(File.reloadContent as unknown as (text: string, options: Record<string, unknown>) => void)(markdown, {})
+          bindOptions?.()
+          this.stopFences?.()
+          this.stopFences = mountPendingFencesSynchronously(editor as unknown as TyporaFenceApi)
+        } catch (error) {
+          if (rollback) this.rollbackCaption(lease,markdown,handoff,rollback)
+          throw error
+        }
       },
     })
+  }
+  private rollbackCaption(lease: SourceLease, next: string, handoff: number, rollback: () => boolean) {
+    try {
+      const live = this.lease()
+      verifySourceLease(lease,live,next,false)
+      if (!this.disk.allows(lease.key,lease.markdown) || !this.isCurrent(live) || this.composing ||
+          this.isSourceWriteBlocked() || this.handoffRevision !== handoff || !rollback()) return
+      verifySourceLease(lease,this.lease(),lease.markdown,false)
+      emitRuntimeAudit('CAPTION_RELOAD_ROLLBACK', { decision:'RESTORED' })
+    } catch { /* Preserve the original host error. Never retry or overwrite an unverified buffer. */ }
   }
   objectConfigs() {
     return this.host.objects?.()?.getDiagnosticsFacts().configs

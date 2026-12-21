@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  captureReloadRollback,
   verifiedCopyLoader,
   invokeEditorRedo,
   invokeEditorUndo,
@@ -10,6 +11,27 @@ import {
 
 afterEach(() => {
   document.body.innerHTML = ''
+})
+
+describe('failed caption reload', () => {
+  it.each(['own','unchanged','old redo','second edit','different stack','typing','no reverse','undo failed'])('checks the native history witness: %s', reason => {
+    const reload = () => ({ tag:'reload', undo:[{ type:'reload' }], redo:[{ type:'reload' }] })
+    const prior = reload(), redo = reload()
+    const manager = { commandStack:[prior,redo], index:0, redo:vi.fn(), undo:vi.fn(() => {
+      if (reason === 'undo failed') throw Error('host busy')
+      manager.index--
+    }) }
+    const restore = captureReloadRollback({ undo:manager })!
+    if (reason !== 'unchanged') manager.index++
+    if (reason !== 'old redo') manager.commandStack[1] = reload()
+    if (reason === 'different stack') manager.commandStack = manager.commandStack.slice()
+    if (reason === 'second edit') { manager.commandStack.push(reload()); manager.index++ }
+    if (reason === 'typing') manager.commandStack[1].tag = 'typing'
+    if (reason === 'no reverse') manager.commandStack[1].undo = []
+    expect(restore()).toBe(reason === 'own')
+    expect(manager.undo).toHaveBeenCalledTimes(reason === 'own' || reason === 'undo failed' ? 1 : 0)
+    expect(manager.commandStack[0]).toBe(prior)
+  })
 })
 
 describe('verified copy loading',()=>{

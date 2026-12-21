@@ -139,6 +139,26 @@ export function nativeCursor(api: TyporaUndoApi) {
   return { manager, stack, index }
 }
 
+/** A failed synchronous reload may already have landed. Only undo that one
+ * new native reload, never a previous command, intervening edit or old redo. */
+export function captureReloadRollback(api: TyporaUndoApi) {
+  const before = nativeCursor(api)
+  if (!before) return
+  const redo = before.stack[before.index + 1]
+  return () => {
+    const now = nativeCursor(api)
+    if (!now || now.manager !== before.manager || now.stack !== before.stack ||
+        now.index !== before.index + 1 || now.index !== now.stack.length - 1) return false
+    const command = now.stack[now.index] as { tag?:string; undo?:unknown[]; redo?:unknown[] } | undefined
+    const reload = (ops:unknown) => Array.isArray(ops) && ops.some(op => op?.type === 'reload')
+    if (!command || command === redo || command.tag !== 'reload' || !reload(command.undo) || !reload(command.redo)) return false
+    if (!invokeEditorUndo(api).ok) return false
+    const after = nativeCursor(api)
+    return after?.manager === before.manager && after.stack === before.stack && after.index === before.index &&
+      after.stack[now.index] === command
+  }
+}
+
 /** 调用 Typora 自身的撤销命令（与 Ctrl+Z / 菜单 Undo 同一条命令栈）。 */
 export function invokeEditorUndo(api: TyporaUndoApi | null | undefined): TyporaUndoResult {
   return invokeUndoEntry(api, 'undo')
