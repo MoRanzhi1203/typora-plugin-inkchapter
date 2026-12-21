@@ -17,6 +17,10 @@ const IMAGE_BAR_FALLBACK_WIDTH = 64
 const IMAGE_BAR_FALLBACK_HEIGHT = 32
 export type ImageAssetMenuDestination = 'project' | 'library' | 'offline' | 'custom'
 
+function isPlainLeftClick(event: MouseEvent): boolean {
+  return !event.button && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
+}
+
 /** 图片资产扩展动作（图名 + 下载）；缺省时保持原有复制菜单。 */
 export interface ContentBlockToolbarImageAssetActions {
   begin?: (img: HTMLImageElement) => ImageEditSession
@@ -168,7 +172,7 @@ export class ImageToolbar {
     if (this.mounted || this.disposed) return
     this.mounted = true
     document.addEventListener('pointerdown',this.onPointerDown,true)
-    document.addEventListener('contextmenu',this.onCaptionContext,true)
+    document.addEventListener('dblclick',this.onCaptionDoubleClick,true)
     document.addEventListener('mousedown',this.onNativeImageClick,true)
     document.addEventListener('click',this.onNativeImageClick,true)
     document.addEventListener('keydown',this.onImageKey,true)
@@ -183,7 +187,7 @@ export class ImageToolbar {
     this.disposed = true
     this.mounted = false
     document.removeEventListener('pointerdown',this.onPointerDown,true)
-    document.removeEventListener('contextmenu',this.onCaptionContext,true)
+    document.removeEventListener('dblclick',this.onCaptionDoubleClick,true)
     document.removeEventListener('mousedown',this.onNativeImageClick,true)
     document.removeEventListener('click',this.onNativeImageClick,true)
     document.removeEventListener('keydown',this.onImageKey,true)
@@ -723,23 +727,24 @@ export class ImageToolbar {
   }
 
   private readonly onNativeImageClick = (e: MouseEvent) => {
-    if (e.target !== this.imageTarget?.element || e.button || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !e.detail) return
+    if (e.target !== this.imageTarget?.element || !isPlainLeftClick(e) || !e.detail) return
     if (e.detail > 1) { this.dropImageBar(); return }
     if ((e.target as HTMLImageElement).naturalWidth) { e.preventDefault(); e.stopPropagation() }
   }
 
-  private readonly onCaptionContext = (event: MouseEvent) => {
-    if (event.target instanceof Element) this.openCaption(event, event.target)
+  private readonly onCaptionDoubleClick = (event: MouseEvent) => {
+    if (event.target instanceof Element && isPlainLeftClick(event)) this.handleCaption(event, event.target)
   }
 
-  private openCaption(event: MouseEvent, el: Element): boolean {
+  private handleCaption(event: MouseEvent, el: Element): boolean {
     const caption = el.closest<HTMLElement>('.inkchapter-caption-figure')
     if (!caption || !this.boundRoot?.contains(caption)) return false
     const image = this.opts.imageAssetActions?.captionImage?.(caption)
     if (!image) return false
+    // Keep Typora from expanding the image source between the two presses.
     event.preventDefault()
     event.stopPropagation()
-    this.openImageEditor(image, caption)
+    if (event.type === 'dblclick') this.openImageEditor(image, caption)
     return true
   }
 
@@ -754,11 +759,8 @@ export class ImageToolbar {
       }
       return
     }
-    // A secondary pointerdown is followed by contextmenu. Keep any in-progress
-    // draft until that event, including when the menu key is used instead.
-    if (e.button === 2 && el.closest('.inkchapter-caption-figure')) return
-    const plain = !e.button && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey
-    if (plain && this.openCaption(e, el)) return
+    const plain = isPlainLeftClick(e)
+    if (plain && this.handleCaption(e, el)) return
     if (this.imageEditor && !this.imageEditor.finish()) {
       e.preventDefault(); e.stopPropagation(); return
     }

@@ -1430,27 +1430,35 @@ describe('V3 image toolbar (container-bound)', () => {
     expect(harness.write.querySelector('.inkchapter-image-actions-selected')).toBeNull()
   })
 
-  it('uses one draft for left click and right click on a caption, then clears the bound name once', async () => {
+  it('edits a caption only on a plain left double-click and preserves the draft on another double-click', async () => {
     const session = editSession()
     const caption = document.createElement('div')
     caption.className = 'inkchapter-caption-figure'
     const begin = vi.fn(() => session)
     harness = createHarness({imageAssetActions:{begin, captionImage: node => node === caption ? harness!.img : null}})
     harness.write.append(caption)
+    const doubleClick = () => caption.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true,detail:2}))
     caption.dispatchEvent(pointerDown())
-    const field = imageBar()!.querySelector<HTMLInputElement>('[name=alt]')!
-    field.value = '未完成'
-    field.dispatchEvent(new Event('input'))
+    caption.click()
     caption.dispatchEvent(new MouseEvent('pointerdown',{button:2,bubbles:true}))
     const right = new MouseEvent('contextmenu',{button:2,bubbles:true,cancelable:true})
     caption.dispatchEvent(right)
-    expect(right.defaultPrevented).toBe(true)
+    expect(right.defaultPrevented).toBe(false)
+    caption.dispatchEvent(new MouseEvent('dblclick',{ctrlKey:true,bubbles:true}))
+    caption.dispatchEvent(new MouseEvent('dblclick',{button:2,bubbles:true}))
+    expect(begin).not.toHaveBeenCalled()
+    doubleClick()
+    const field = imageBar()!.querySelector<HTMLInputElement>('[name=alt]')!
+    field.value = '未完成'
+    field.dispatchEvent(new Event('input'))
+    caption.dispatchEvent(pointerDown())
+    doubleClick()
     expect(document.activeElement).toBe(field)
     expect(field.value).toBe('未完成')
     expect(begin).toHaveBeenCalledOnce()
     expect(session.commit).not.toHaveBeenCalled()
     imageBar()!.querySelector<HTMLButtonElement>('[aria-label="取消"]')!.click()
-    caption.dispatchEvent(new MouseEvent('contextmenu',{button:2,bubbles:true,cancelable:true}))
+    doubleClick()
     expect(imageBar()!.querySelector<HTMLInputElement>('[name=alt]')!.value).toBe('原图')
     imageBar()!.querySelector<HTMLButtonElement>('[aria-label="清除名称"]')!.click()
     await flushMicrotasks()
