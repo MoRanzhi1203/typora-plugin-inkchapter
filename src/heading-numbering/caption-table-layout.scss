@@ -2,6 +2,12 @@
   margin-top: 0;
 }
 @media screen {
+  // The scrollable figure already supplies the outer spacing. A nested
+  // caption's top margin cannot collapse through that scroll container.
+  #write > .table-figure > .inkchapter-caption-table[data-inkchapter-caption]:has(~ table) {
+    margin-block-start: 0;
+  }
+
   // Let clicks through the transparent middle reach the caption, while
   // retaining native button groups and their menus on both sides.
   #write > .table-figure:has(.inkchapter-caption-table[data-inkchapter-caption] ~ table),

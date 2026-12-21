@@ -791,6 +791,7 @@ interface_probe = r'''        let proof={},oldType,styleKey
             lines:ui.codeBlockPreviewLines,expand:ui.codeBlockAutoExpandOnEdit,table:box(table),caption:box(cap),text:cap?.innerText,align:cap&&getComputedStyle(cap).textAlign,
             captionLines:cap?[...label.getClientRects()].filter(r=>r.width&&r.height).map(r=>[r.left,r.top,r.right,r.bottom]):[],
             captionHit:hit(cap),controls:controls.map(el=>[box(el),hit(el)]),
+            figure:box(table?.closest('.table-figure')),
             gap:table?.closest('figure')?.style.getPropertyValue('--ic-table-gap'),has:CSS.supports('selector(:has(*))'),
             parent:cap?.parentElement.className,children:[...cap?.parentElement.children||[]].map(n=>[n.tagName,n.className,getComputedStyle(n).marginBottom]),
             selected:getSelection().anchorNode?.parentElement?.closest('figure')?.className,barStyle:document.querySelector('.md-table-edit')?.getAttribute('style'),
@@ -4381,6 +4382,8 @@ def session(reopen=False,expected_resources=None,resume_shared=False):
                         cap=layout['caption']
                         bar=next(t for t in layout['tools'] if 'md-table-edit' in t[0])
                         require(layout['style'] and layout['align']=='center' and abs(cap[0]+cap[2]/2-layout['table'][0]-layout['table'][2]/2)<1,'table alignment')
+                        for state in (cell['interface'],layout):
+                            require(abs(state['caption'][1]-state['figure'][1])<1,'extra space above nested table caption')
                         require(layout['captionHit'] and layout['captionLines'] and layout['controls'] and
                                 bar[1][1]+bar[1][3]<=layout['table'][1]+1,'table toolbar or caption unavailable')
                         for (x,y,w,h),clickable in layout['controls']:
