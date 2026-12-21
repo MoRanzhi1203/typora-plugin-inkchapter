@@ -1,4 +1,5 @@
 import { matchesSectionMove, type Rotation } from './section-rotation'
+import { matchesReviewedBody, type ReviewedBody } from './reviewed-object-body'
 import { sourceBlocks } from './markdown-source-blocks'
 
 export interface SourceLease {
@@ -86,6 +87,7 @@ export function commitSource(lease: SourceLease, action: SourceAction, next: str
   authorizeAgent?: (lease: SourceLease, next: string) => boolean
   authorizeRecovery?: () => boolean
   sectionMove?: Rotation
+  reviewedBody?: ReviewedBody
   fenceLanguages?: readonly SourcePatch[]
   allowIndentMigration?: (before: string, after: string) => boolean
   allowTagRemoval?: (before: string, after: string) => boolean
@@ -100,7 +102,10 @@ export function commitSource(lease: SourceLease, action: SourceAction, next: str
     if (action === 'agent' && !host.authorizeAgent?.(lease,next)) throw Error('APPROVAL_REQUIRED')
     return 'UNCHANGED'
   }
-  if (host.sectionMove) {
+  if (host.reviewedBody) {
+    if (action !== 'agent' || !host.authorizeAgent || host.sectionMove || host.fenceLanguages ||
+        !matchesReviewedBody(lease.markdown,next,host.reviewedBody)) throw Error('PROTECTED_SOURCE')
+  } else if (host.sectionMove) {
     if (action !== 'agent' || host.fenceLanguages || !matchesSectionMove(lease.markdown,next,host.sectionMove)) throw Error('PROTECTED_SOURCE')
   } else if (action === 'recovery') {
     if (host.fenceLanguages || !host.authorizeRecovery) throw Error('SOURCE_WRITE_DENIED')

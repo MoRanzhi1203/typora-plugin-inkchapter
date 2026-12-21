@@ -35,12 +35,12 @@ export function adoptTitle(item: DocumentObject, markdown: string, id = ''): Sou
 /** One user-initiated edit: bind the chosen occurrence if needed, then insert its first reference. */
 export function planReferenceInsertion(
   view: DocumentObjectRegistry, item: DocumentObject, markdown: string, facts: ObjectNumberPersistenceFacts,
-  offset: number, display: ReferenceDisplay, formulaName = '',
+  offset: number, display: ReferenceDisplay, formulaName = '', allocate = newObjectId,
 ) {
   if (!view.owns(item, markdown) || item.binding === 'ambiguous' || !Number.isSafeInteger(offset)
     || offset < 0 || offset > markdown.length || view.at(offset) || (offset && view.at(offset - 1))) throw Error('STALE_OBJECT')
   const { kind, ordinal } = item.numbering
-  const id = item.persistentId || newObjectId(kind)
+  const id = item.persistentId || allocate(kind)
   const text = referencePreview(item, display, formulaName)
   if (!text || (display === 'eqref' && kind !== 'formula')) throw Error('UNAVAILABLE_REFERENCE')
   const token = objectReference(id, text, display)

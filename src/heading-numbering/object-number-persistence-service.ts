@@ -251,11 +251,12 @@ export class ObjectNumberPersistenceService {
   }
 
   /** Only the active buffer is retained; editing invalidates without scanning on the input path. */
-  getObjectRegistry(): DocumentObjectRegistry | null {
+  getObjectRegistry(expectedMarkdown?: string): DocumentObjectRegistry | null {
     if (this.disposed) return null
     const documentKey = this.deps.getDocumentKey()
     const markdown = this.deps.getMarkdown()
     if (markdown == null) { this.invalidateRegistry(); return null }
+    if (expectedMarkdown !== undefined && markdown !== expectedMarkdown) return null
     // Unsaved buffers without a document key must not share runtime identities.
     if (!documentKey) this.invalidateRegistry()
     const source = { documentKey, markdown, sourceRevision: this.revision }

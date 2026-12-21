@@ -23,6 +23,7 @@ export type Input = Record<string, unknown>
 /** Private transaction companion. Never included in an action result or serialized to clients. */
 export interface SourceEffect {
   readonly proof: string
+  readonly body?: import('../infrastructure/reviewed-object-body').ReviewedBody
   readonly ledger?: { added:number; updated:number; removed:number }
   readonly adoptions?: readonly number[]
   readonly caption?: { kind: 'table' | 'code'; ordinal: number; line: number; before: string; after: string }
@@ -33,6 +34,8 @@ export interface ImageValidation { format: string; bytes: number; width: number;
 export interface ActionSource {
   /** Internal comparison key, supplied only to the saved-path binding after explicit disclosure consent. */
   readonly documentKey?: string
+  /** Per-grant, per-revision scope for opaque object handles. */
+  readonly objectHandles?: WeakMap<object,string>
   /** Resolve an opaque, session-local handle against the exact checked snapshot. */
   readonly missingName?: (id: string, kind: 'table' | 'code', title: string) => number
   readonly diagnosticIndex?: (handle: string, snapshot: object) => number

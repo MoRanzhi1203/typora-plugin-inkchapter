@@ -1,4 +1,5 @@
 import { captionNameAction, type CaptionHost } from './caption-name-actions'
+import { documentObjectActions } from './document-object-actions'
 import { objectSourceActions } from './object-source-actions'
 import { factPages, index, label } from '../core/fact-pages'
 import { object } from '../core/contract-schema'
@@ -35,6 +36,6 @@ export function captionActions(kind: 'figure' | 'table' | 'code', service: () =>
   if (kind === 'code') actions.push(factPages('object.conflicts','检查对象编号冲突','列出章节不匹配或有重复题注的对象。',entry,ready,
     () => service()?.checkConflicts()?.objects.filter(objectConflict).map(describe)))
   if (kind !== 'figure') actions.push(captionNameAction(kind,service,host))
-  if (kind === 'code') actions.push(...objectSourceActions(service))
+  if (kind === 'code') actions.push(...documentObjectActions(service), ...objectSourceActions(service))
   return actions
 }

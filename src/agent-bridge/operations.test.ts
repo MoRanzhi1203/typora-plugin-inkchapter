@@ -1637,6 +1637,163 @@ function attachObjects(c: ReturnType<typeof client>, actions: CapabilityRegistry
   return { service,stop }
 }
 
+describe('versioned document object queries', () => {
+  const source = ['# Draft','## Results','见[图 1](#fig-a "ic:ref")。另见[旧表](#tab-lost "ic:ref")。',
+    '![说明](sample.svg)','[图 1 信号](#fig-a "ic:figure")','[表 2 参数](#tab-a "ic:table")',
+    '| A | B |\r\n| :--- | ---: |\r\n| 1 | 2 |','~~~js\r\nx()\r\n~~~','$$\r\nx=1\r\n$$'].join('\r\n\r\n')
+  function setup(scope: 'read' | 'inspect' | 'propose' | 'operate' = 'inspect', text = source, images = false) {
+    const actions = new CapabilityRegistry(), c = client(scope,{ actions },false,false,images ? ['resources'] : [])
+    c.live.markdown = text
+    const { stop } = attachObjects(c,actions)
+    const ref = { ...c.ref, version:c.call('get_active_document').data.version }
+    const call = (id:string,input = {}, clear = true) => c.call('invoke_action',{
+      ...ref, generation:actions.generation, schemaVersion:1, capabilityId:'object.'+id, input },clear)
+    return { c, call, ref, stop }
+  }
+  it('queries the same four objects, source boundaries, references and diagnostics without a write', () => {
+    const { c,call } = setup()
+    const list = call('list').data.result.items
+    expect(list.map((x:{kind:string}) => x.kind)).toEqual(['figure','table','code','formula'])
+    expect(call('list',{ name:'信',kind:'figure',number:'1',id:'fig-a' }).data.result.items).toEqual([list[0]])
+    expect(list[0]).toMatchObject({ heading:'Results', references:1, name:'信号' })
+    expect(call('read',{ id:'tab-a' }).data.result.items[0]).toMatchObject({ rows:1,alignment:'left|right',markdown:source.split('\r\n\r\n')[6] })
+    for (const [i,block] of [[0,3],[2,7],[3,8]]) expect(call('read',{handle:list[i].handle}).data.result.items[0].markdown).toBe(source.split('\r\n\r\n')[block])
+    expect(call('links',{ id:'fig-a' }).data.result.items[0]).toMatchObject({ text:'图 1',state:'current' })
+    expect(call('links',{ issues:true }).data.result.items).toContainEqual(expect.objectContaining({state:'missing'}))
+    expect(JSON.stringify(list)).not.toContain('private-doc')
+    expect(c.write).not.toHaveBeenCalled()
+  })
+  it('refuses plain read grants, stale versions, other grants, input activity and unavailable modules', () => {
+    expect(setup('read').call('list').error.code).toBe('PERMISSION_DENIED')
+    const { c,call,ref,stop } = setup()
+    const handle = call('list').data.result.items[0].handle
+    expect(setup().call('read',{handle}).error.code).toBe('STALE_PLAN')
+    expect(call('list',{path:'other.md'}).error.code).toBe('INVALID_REQUEST')
+    expect(call('read',{handle,id:'fig-a'}).error.code).toBe('INVALID_REQUEST')
+    expect(call('list',{},false).error.code).toBe('IME_ACTIVE')
+    c.live.revision++
+    expect(call('read',{handle}).error.code).toBe('STALE_SOURCE')
+    ref.version = c.call('get_active_document').data.version
+    expect(call('read',{handle}).error.code).toBe('STALE_PLAN')
+    stop.abort()
+    expect(call('list').error.code).toBe('CAPABILITY_UNAVAILABLE')
+    expect(c.write).not.toHaveBeenCalled()
+  })
+  it('binds a new ID once for a reviewed reference, even after preview revalidation', () => {
+    const text = '结果见。\r\n\r\n![样本](a.png)'
+    const { c,call } = setup('propose',text)
+    const handle = call('list').data.result.items[0].handle
+    const p = call('insert-reference',{handle,at:3,display:'ref'}).data
+    expect(p).toMatchObject({status:'PREVIEW_READY',selectedChanges:2})
+    const key = {proposalId:p.proposalId}
+    expect(c.call('preview_edits',key).data.candidateHash).toBe(p.candidateHash)
+    expect(c.call('request_apply',key).data.status).toBe('AWAITING_APPROVAL')
+    expect(c.review().groups).toHaveLength(1)
+    expect(c.live.markdown).toBe(text)
+    c.approve()
+    expect(c.call('get_operation_status',key).data).toMatchObject({status:'BUFFER_VERIFIED',saveRequested:false,reason:undefined})
+    const ids = c.live.markdown.match(/#fig-[0-9a-f]{24}/g)
+    expect(ids).toHaveLength(2)
+    expect(ids![0]).toBe(ids![1])
+    expect(c.write).toHaveBeenCalledTimes(1)
+  })
+  it('reviews title and linked text together and invalidates an edit after a source revision', () => {
+    const text = source.replace('[图 1](#fig-a "ic:ref")','[信号](#fig-a "ic:name")')
+    const { c,call } = setup('propose',text)
+    const preview = call('edit-caption',{id:'fig-a',name:'电流',mode:'auto'})
+    expect(preview.error).toBeUndefined()
+    const p = preview.data
+    expect(p).toMatchObject({status:'PREVIEW_READY',selectedChanges:2})
+    c.call('request_apply',{proposalId:p.proposalId}); c.approve()
+    expect(c.live.markdown).toBe(text.replaceAll('信号','电流'))
+    const stale = setup('propose',text)
+    const edit = stale.call('edit-caption',{id:'fig-a',name:'电压',mode:'manual',number:'8'}).data
+    stale.c.call('request_apply',{proposalId:edit.proposalId})
+    const revision = stale.c.review().revision
+    stale.c.live.revision++
+    stale.c.approve(revision)
+    expect(stale.c.write).not.toHaveBeenCalled()
+  })
+  it('refuses non-proposers, foreign handles, protected offsets, arbitrary patches and direct execution', async () => {
+    expect(setup().call('repair',{id:'fig-a'}).error.code).toBe('PERMISSION_DENIED')
+    const { c,call,ref } = setup('operate')
+    const handle = setup().call('list').data.result.items[0].handle
+    expect(call('repair',{handle}).error.code).toBe('STALE_PLAN')
+    expect(call('repair',{id:'fig-a',patches:[]}).error.code).toBe('INVALID_REQUEST')
+    expect(call('insert-reference',{id:'fig-a',at:source.indexOf('x()'),display:'ref'}).error.code).toBe('PROTECTED_SOURCE')
+    expect(await c.sessions.handoff(c.id)).toBe(true)
+    const ownerEpoch = c.call('get_edit_state').data.ownerEpoch
+    const repair = call('repair',{id:'tab-a'})
+    expect(repair.error).toBeUndefined()
+    const {proposalId,candidateHash} = repair.data
+    expect(c.call('execute_operation',{...ref,ownerEpoch,proposalId,candidateHash}).error.code).toBe('APPROVAL_REQUIRED')
+    expect(c.write).not.toHaveBeenCalled()
+  })
+  it.each([
+    ['code','x()','f()\ng()'],['formula','x=1','x=2'],['table','| 1 | 2 |','| 1 | 9 |'],
+  ])('previews and applies just one %s body or cell with local consent', (kind,before,after) => {
+    const { c,call } = setup('propose')
+    const handle = call('list',{kind}).data.result.items[0].handle
+    const preview = kind === 'table' ? call('edit-cell',{handle,row:1,column:1,text:'9'}) : call('edit-body',{handle,text:after})
+    expect(preview.error).toBeUndefined()
+    expect(preview.data).toMatchObject({status:'PREVIEW_READY',selectedChanges:1})
+    const key = { proposalId:preview.data.proposalId }
+    expect(c.call('request_apply',key).data.status).toBe('AWAITING_APPROVAL')
+    expect(c.write).not.toHaveBeenCalled()
+    c.approve()
+    expect(c.call('get_operation_status',key).data).toMatchObject({status:'BUFFER_VERIFIED',reason:undefined,saveRequested:false})
+    expect(c.live.markdown).toBe(source.replace(before,() => after.replace(/\n/g,'\r\n')))
+    expect(c.write).toHaveBeenCalledTimes(1)
+  })
+  it('keeps delimiters, protected metadata, cell structure and delegated body writes out of reach', async () => {
+    const { c,call,ref } = setup('operate')
+    const list = call('list').data.result.items
+    const code = list[2].handle, formula = list[3].handle
+    for (const [handle,text] of [[code,'~~~\nother\n~~~'],[formula,'x\\tag{1}'],[formula,'x\\label{eq-a}'],[formula,'a\n$$\n\n$$\nb']]) {
+      expect(call('edit-body',{handle,text}).error.code).toBe('PROTECTED_SOURCE')
+    }
+    for (const text of ['2 | 3','<img src=x>','x\ny','[a](#b)'])
+      expect(call('edit-cell',{id:'tab-a',row:1,column:1,text}).error.code).toBe('PROTECTED_SOURCE')
+    expect(await c.sessions.handoff(c.id)).toBe(true)
+    const ownerEpoch = c.call('get_edit_state').data.ownerEpoch
+    const {proposalId,candidateHash} = call('edit-body',{handle:code,text:'y()'}).data
+    expect(c.call('execute_operation',{...ref,ownerEpoch,proposalId,candidateHash}).error.code).toBe('APPROVAL_REQUIRED')
+    expect(c.write).not.toHaveBeenCalled()
+  })
+  it('reuses only an authorized local occurrence and keeps alt text, caption and links', () => {
+    const text = source + '\r\n\r\n![备用](images/other.png)'
+    const denied = setup('propose',text)
+    const fromHandle = denied.call('list',{kind:'figure'}).data.result.items[1].handle
+    expect(denied.call('reuse-image',{id:'fig-a',fromHandle}).error.code).toBe('PERMISSION_DENIED')
+    const { c,call } = setup('propose',text,true)
+    const donor = call('list',{kind:'figure'}).data.result.items[1].handle
+    expect(call('reuse-image',{id:'fig-a',fromHandle}).error.code).toBe('STALE_PLAN')
+    expect(call('reuse-image',{id:'fig-a',fromHandle:donor,path:'other.png'}).error.code).toBe('INVALID_REQUEST')
+    const preview = call('reuse-image',{id:'fig-a',fromHandle:donor})
+    expect(preview.error).toBeUndefined()
+    expect(JSON.stringify(preview.data)).not.toContain('other.png')
+    const key = {proposalId:preview.data.proposalId}
+    expect(JSON.stringify(c.call('preview_edits',key).data)).not.toContain('other.png')
+    c.call('request_apply',key)
+    expect(c.review().groups[0].changes[0]).toMatchObject({before:'sample.svg',after:'images/other.png'})
+    c.approve()
+    expect(c.live.markdown).toBe(text.replace('sample.svg','images/other.png'))
+    const external = setup('propose',text.replace('images/other.png','../other.png'),true)
+    const foreign = external.call('list',{kind:'figure'}).data.result.items[1].handle
+    expect(external.call('reuse-image',{id:'fig-a',fromHandle:foreign}).error.code).toBe('PROTECTED_SOURCE')
+  })
+  it('pages long code without splitting surrogate pairs or including the next paragraph', () => {
+    const fence = '~~~js\n' + 'a'.repeat(5993) + '🌐'.repeat(18000) + '\n~~~'
+    const { call } = setup('inspect',fence+'\n\nAfter')
+    const handle = call('list').data.result.items[0].handle
+    const first = call('read',{handle}).data.result
+    expect(first.more).toBe(true)
+    expect(call('read',{handle,offset:first.next}).error.code).toBe('STALE_PLAN')
+    const last = call('read',{handle,offset:first.next,snapshot:first.snapshot}).data.result
+    expect([...first.items,...last.items].map(p => p.markdown).join('')).toBe(fence)
+  })
+})
+
 describe('document-local table and code names', () => {
   function setup(names = true, continuous = false) {
     const vault = mkdtempSync(join(realpathSync(tmpdir()),'ink-caption-')), key = 'draft.md', file = join(vault,key)

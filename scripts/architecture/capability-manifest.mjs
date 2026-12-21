@@ -6,7 +6,7 @@ import { build } from 'esbuild'
 import { fileURLToPath } from 'node:url'
 import { inventory } from './capability-map.mjs'
 import { moduleCommands } from '../module-commands.mjs'
-import { tools, connectorTools, route, protocol, numberedFormat, structureIds, viewOwner, isHeadingWrite, isObjectWrite, nameOwner, imageOwner } from '../../src/agent-bridge/protocol.ts'
+import { tools, connectorTools, route, protocol, numberedFormat, structureIds, viewOwner, isHeadingWrite, isObjectWrite, isObjectProposal, nameOwner, imageOwner } from '../../src/agent-bridge/protocol.ts'
 
 const read = file => fs.readFileSync(file,'utf8')
 const catalog = JSON.parse(read('src/modules/catalog.json'))
@@ -412,7 +412,7 @@ const actions = inventory.map(row => {
   const headingWrite = isHeadingWrite(id) && row.moduleId === 'headings' &&
     binding?.effect === 'buffer-write' && binding.preview && binding.editOwnership === 'document-exclusive' && binding.permissions.join() === 'document.write'
   const objectWrite = isObjectWrite(id) && row.moduleId === 'code-caption' && binding?.effect === 'buffer-write' && binding.preview &&
-    binding.editOwnership === 'document-exclusive' && binding.permissions.join() === 'document.write'
+    binding.editOwnership === 'document-exclusive' && binding.permissions.join() === (id === 'object.reuse-image' ? 'document.write,resource.read' : 'document.write')
   const imageWrite = imageOwner(id) === row.moduleId && binding?.effect === 'buffer-write' && binding.preview &&
     binding.editOwnership === 'document-exclusive' && binding.permissions.join() === 'document.write'
   const captionName = nameOwner(id) === row.moduleId && binding?.effect === 'resource-write' && binding.preview &&
@@ -433,6 +433,7 @@ const actions = inventory.map(row => {
     : id === 'heading.copy' ? ['src/modules/numbered-copy.test.ts','src/heading-numbering/numbered-selection.test.ts']
     : id === 'formula.facts' ? ['src/modules/formula-action.test.ts']
     : binding && id.startsWith('heading.') ? ['src/heading-numbering/numbering-persistence-service.test.ts']
+    : ['object.list','object.read','object.links'].includes(id) ? ['src/agent-bridge/operations.test.ts']
     : binding && (id.endsWith('.facts') || id === 'object.conflicts') ? ['src/heading-numbering/object-number-persistence-service.test.ts']
     : binding ? ['src/agent-bridge/session.test.ts','src/document-utilities/content-block-toolbar-controller.test.ts'] : [])
   for (const test of tests) ensure(fs.existsSync(test),'Missing test: ' + test)
@@ -547,7 +548,7 @@ const actions = inventory.map(row => {
     ...((id === 'section.locate' || id === 'section.fold' || navigationWrite) && { service: 'src/modules/navigation-actions.ts' }),
     ...((id === 'diagnostic.locate' || id === 'diagnostic.panel') && { service: 'src/modules/diagnostic-actions.ts' }),
     ...(captionName && { service: 'src/modules/caption-name-actions.ts' }),
-    ...(objectWrite && { service: 'src/modules/object-source-actions.ts', workflow: id }),
+    ...(objectWrite && (isObjectProposal(id) ? { service:'src/modules/document-object-actions.ts' } : { service:'src/modules/object-source-actions.ts', workflow:id })),
     ...(ledger && { service:'src/modules/heading-source-actions.ts' }),
     ...(headingWrite && { service: 'src/modules/heading-source-actions.ts', workflow: id }),
     ...(numbering && { fixed: { operation: 'numbering', settings: { kind: id.split('.')[0] } },

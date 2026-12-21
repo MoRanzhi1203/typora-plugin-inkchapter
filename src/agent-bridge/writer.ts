@@ -146,11 +146,12 @@ export function agentWriter(source: SourceSession, refresh?: () => void, inputBl
         },
       })
     },
-    commit(lease, next, approve, delegated, sectionMove, fenceLanguages) {
+    commit(lease, next, approve, delegated, sectionMove, fenceLanguages, reviewedBody) {
+      if (delegated && reviewedBody) throw new Refusal('APPROVAL_REQUIRED')
       if (source.composing || inputBlocked()) throw new Refusal('IME_ACTIVE')
       if (delegated ? !source.delegated || !delegated() :
         source.delegated || !document.hasFocus() || document.hidden || !document.activeElement?.closest('dialog.inkchapter-agent[open]')) throw new Refusal('DOCUMENT_LOCKED')
-      try { source.commit(next, 'agent', lease, fenceLanguages, undefined, approve, delegated, sectionMove) }
+      try { source.commit(next, 'agent', lease, fenceLanguages, undefined, approve, delegated, sectionMove, reviewedBody) }
       catch (e) {
         if (e instanceof Refusal) throw e
         const message = e instanceof Error ? e.message : ''

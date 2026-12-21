@@ -17,6 +17,23 @@ it.each(['locked','switch','revision','unload','editor','readback','literal','ma
   expect(write).toHaveBeenCalledTimes(reason === 'readback' ? 1 : 0)
 })
 
+it('binds a locally reviewed body to one closed block at the final writer', () => {
+  const markdown = '# Title\r\n~~~js\r\na()\r\n~~~\r\n$$\r\nx\r\n$$'
+  const lease = { key:'a', renderer:'window', editor:{}, generation:1, revision:1, markdown }
+  const live = { ...lease }, write = vi.fn((text:string) => { live.markdown = text })
+  const host = { read:() => live,authorized:() => true,authorizeAgent:vi.fn(() => true),write,reviewedBody:{line:1,kind:'code' as const} }
+  const next = markdown.replace('a()','b()')
+  for (const changed of [next+'!',next.replace('js','ts'),next.replace('x','y'),next.replace('b()','~~~\r\nnew\r\n~~~'),next.replace('b()','b()\nc()')])
+    expect(() => commitSource(lease,'agent',changed,host)).toThrow('PROTECTED_SOURCE')
+  expect(() => commitSource(lease,'agent',next,{...host,reviewedBody:undefined})).toThrow('PROTECTED_SOURCE')
+  expect(() => commitSource(lease,'save',next,host)).toThrow('PROTECTED_SOURCE')
+  expect(host.authorizeAgent).not.toHaveBeenCalled()
+  expect(() => commitSource(lease,'agent',next,{...host,authorizeAgent:() => false})).toThrow('APPROVAL_REQUIRED')
+  expect(write).not.toHaveBeenCalled()
+  expect(commitSource(lease,'agent',next,host)).toBe('BUFFER_VERIFIED')
+  expect(write).toHaveBeenCalledExactlyOnceWith(next)
+})
+
 it('restricts legacy indent removal to the verified migration, including adjacent protected text', () => {
   const marker = '<!-- inkchapter:paragraph-indent=2 -->'
   const next = 'body  \r\n~~~\n' + marker + 'example\n~~~'

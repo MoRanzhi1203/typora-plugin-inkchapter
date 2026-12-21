@@ -16,8 +16,8 @@ export function client(scope: 'save' | 'operate' | 'propose' | 'inspect' | 'read
   const port: SourcePort = { read: () => ({ ...live }), checked: () => null, checking: () => false,
     inputClear: async () => true, lockEditor: () => ({ current: () => true, release: () => {} }),
     writer: { history, opener:() => open, identity: () => ['file', 'physical'], baseline: () => disk,
-      commit(lease, next, approve, _delegated, sectionMove, fenceLanguages) {
-        try { commitSource(lease, 'agent', next, { sectionMove, fenceLanguages, read: () => error && write.mock.calls.length ? { ...live, markdown: '?' } : port.read(),
+      commit(lease, next, approve, _delegated, sectionMove, fenceLanguages, reviewedBody) {
+        try { commitSource(lease, 'agent', next, { sectionMove, fenceLanguages, reviewedBody, read: () => error && write.mock.calls.length ? { ...live, markdown: '?' } : port.read(),
           authorized: () => true, authorizeAgent: approve, write }) }
         catch (e) { if (e instanceof Error && e.message === 'SOURCE_READBACK_FAILED') throw new Refusal('READBACK_FAILED'); throw e }
       } } }

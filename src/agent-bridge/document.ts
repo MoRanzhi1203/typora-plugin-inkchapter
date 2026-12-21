@@ -7,9 +7,10 @@ import type { SourceLease } from '../infrastructure/document-source-transaction'
 import type { DocumentDiagnosticsSnapshot } from '../document-utilities/diagnostics-types'
 import { BufferHistory, type NativeHistory } from './history'
 import type { TaskServices } from './tasks'
-import { interactiveOnly, collaboration, edits, permitted, protocol, routes, structureIds, isHeadingWrite, isObjectWrite, nameOwner, imageOwner, extensionFix, supports, tasks, tools, usesResources, viewOwner } from './protocol'
+import { interactiveOnly, collaboration, edits, permitted, protocol, routes, structureIds, isHeadingWrite, isObjectWrite, isObjectProposal, nameOwner, imageOwner, extensionFix, supports, tasks, tools, usesResources, viewOwner } from './protocol'
 import type { Args, Code, Patch, Tool, TaskTool, Permission } from './protocol'
 
+const objectReads = new Set(['object.list','object.read','object.links'])
 export const opaque = () => randomBytes(16).toString('hex')
 export interface SourcePort {
   paragraph?(): import('../heading-numbering/paragraph-control').ParagraphControl | undefined
@@ -44,7 +45,7 @@ export interface SourcePort {
     identity(lease: SourceLease): [string, string]
     clean?(lease: SourceLease, releaseOnly?:boolean): boolean
     baseline(lease: SourceLease): string
-    commit(lease: SourceLease, next: string, approve: (lease: SourceLease, next: string) => boolean, delegated?: () => boolean, sectionMove?: Rotation, fenceLanguages?: readonly Patch[]): void
+    commit(lease: SourceLease, next: string, approve: (lease: SourceLease, next: string) => boolean, delegated?: () => boolean, sectionMove?: Rotation, fenceLanguages?: readonly Patch[], reviewedBody?: SourceEffect['body']): void
   }
   checking(): boolean
   checked(markdown: string, refresh?: boolean): DocumentDiagnosticsSnapshot | null
@@ -161,6 +162,7 @@ export class DocumentGrant {
   readonly history?: BufferHistory
   readonly docId = opaque()
   private version = opaque()
+  private objectHandles = new WeakMap<object,string>()
   private nodes?: ReturnType<typeof outline>
   private diagnostics?: DocumentDiagnosticsSnapshot
   private readonly diagnosticIds = new Map<string,DocumentDiagnosticsSnapshot['diagnostics'][number]>()
@@ -205,6 +207,8 @@ export class DocumentGrant {
   // A legacy document grant confers no view, configuration or write authority.
   private readonly allow: Access = action => {
     if (this.inboxOnly || action.effect !== 'read' || action.editOwnership !== 'none') return false
+    if (objectReads.has(action.id)) return this.inspect && action.moduleId === 'code-caption' &&
+      action.target === 'document' && action.permissions.join() === 'document.inspect'
     if (action.id === 'file.copy-path') return action.moduleId === 'navigation' && action.target === 'document' &&
       action.permissions.join() === 'document.read,file.path' && this.permissions.includes('filePath')
     if (action.id === 'file.transfer-status') return action.moduleId === 'navigation' && action.target === 'window' &&
@@ -219,6 +223,8 @@ export class DocumentGrant {
 
   private readonly allowStructure: Access = a => !this.inboxOnly && this.inspect && this.propose &&
     a.target === 'document' && a.preview && a.editOwnership === 'document-exclusive' && (
+    a.id === 'object.reuse-image' ? a.moduleId === 'code-caption' && this.permissions.includes('resources') &&
+      a.effect === 'buffer-write' && a.permissions.join() === 'document.write,resource.read' :
     a.id === 'heading.reconcile' ? a.moduleId === 'headings' && this.permissions.includes('headingOwnership') &&
       a.effect === 'resource-write' && a.permissions.join() === 'document.write,heading.ownership' :
     a.moduleId === nameOwner(a.id) ? this.permissions.includes('captionNames') && a.effect === 'resource-write' &&
@@ -277,7 +283,8 @@ export class DocumentGrant {
         return target.ordinal
       }
       const result = registry.invoke(args.capabilityId!, args.schemaVersion!, args.generation!, args.input!, this.allowStructure,
-        { markdown, sections: this.nodes ?? [], ...(nameOwner(args.capabilityId) && { missingName }),
+        { markdown, sections: this.nodes ?? [], ...(isObjectProposal(args.capabilityId) && { objectHandles:this.objectHandles }),
+          ...(nameOwner(args.capabilityId) && { missingName }),
           ...((reconcile || isHeadingWrite(args.capabilityId) || isObjectWrite(args.capabilityId) || nameOwner(args.capabilityId)) && { stage }) })
       this.snapshot(args)
       if (registry !== this.port.actions || args.generation !== registry.generation) return fail('STALE_PLAN')
@@ -320,6 +327,7 @@ export class DocumentGrant {
       const access = current ? (action: Parameters<Access>[0]) => current() && this.allowView(action) : this.allow
       const result = registry.invoke(args.capabilityId!,args.schemaVersion!,args.generation!,args.input!,access,
         args.capabilityId === 'file.copy-path' && this.permissions.includes('filePath') ? { markdown:'',sections:[],documentKey:lease.key } :
+        objectReads.has(args.capabilityId!) ? { markdown:lease.markdown, sections:[], objectHandles:this.objectHandles } :
         validatedImage ? { markdown: lease.markdown, sections: [], validatedImage } :
         (args.capabilityId === 'section.locate' || args.capabilityId === 'section.fold') && current ? { markdown:lease.markdown,sections:this.nodes ?? [] } :
         args.capabilityId === 'image.search' ? { markdown: lease.markdown, sections: [], imageFacts: () => this.port.services!.inspect(lease) } :
@@ -353,6 +361,7 @@ export class DocumentGrant {
       if (changed || (this.diagnostics && this.port.checked(live.markdown) !== this.diagnostics)) {
         this.lease = live
         this.version = opaque()
+        this.objectHandles = new WeakMap<object,string>()
         this.nodes = this.diagnostics = undefined
         this.diagnosticIds.clear()
       }

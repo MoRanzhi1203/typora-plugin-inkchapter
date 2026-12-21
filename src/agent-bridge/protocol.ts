@@ -442,7 +442,8 @@ export const definitions = {
     method:{ type:'string',enum:['force-indent','force-flush','auto'] } }),
 }
 // Only these built-in planners may propose structural changes. No client-provided source or patches.
-export const isObjectWrite = (id: unknown) => ['object.write','object.sync','object.adopt','object.remove'].some(key => key === id)
+export const isObjectProposal = (id: unknown) => ['object.edit-caption','object.insert-reference','object.repair','object.edit-body','object.edit-cell','object.reuse-image'].some(key => key === id)
+export const isObjectWrite = (id: unknown) => isObjectProposal(id) || ['object.write','object.sync','object.adopt','object.remove'].some(key => key === id)
 export const nameOwner = (id: unknown) => id === 'table.caption' ? 'table-caption' : id === 'code.caption' ? 'code-caption' : undefined
 export const imageOwner = (id: unknown) => id === 'image.style' ? 'image-edit' : id === 'figure.caption' ? 'figure-caption' : undefined
 export const headingWrites = ['heading.write','heading.fill','heading.sync','heading.renumber','heading.remove','heading.clear-manual'] as const

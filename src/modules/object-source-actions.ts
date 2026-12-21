@@ -5,13 +5,13 @@ import { applySourcePatches } from '../infrastructure/source-patches'
 
 const offset = { type: 'integer', minimum: 0, maximum: 524288 } as const
 const fragment = { type: 'string', maxLength: 12000 } as const
-const outputSchema = object({ summary: { type:'string', maxLength:80 }, patches: { type:'array', maxItems:24,
+export const objectPatchSchema = object({ summary: { type:'string', maxLength:80 }, patches: { type:'array', maxItems:24,
   items:object({ start:offset, end:offset, before:fragment, after:fragment }) } })
 const commands = { write:'写入对象编号', sync:'同步对象编号', adopt:'接管已有题注', remove:'移除受管题注' } as const
 export function objectSourceActions(service: () => ObjectNumberPersistenceService | undefined): Binding[] {
   return (Object.keys(commands) as (keyof typeof commands)[]).map(command => ({
     contract: { id:'object.' + command, title:commands[command], description:'按当前作用范围和持久化策略规划整稿题注，不改公式源码。接管需先设为 adopt。',
-      schemaVersion:1, inputSchema:object(), outputSchema, permissions:['document.write'], target:'document',
+      schemaVersion:1, inputSchema:object(), outputSchema:objectPatchSchema, permissions:['document.write'], target:'document',
       effect:'buffer-write', editOwnership:'document-exclusive', idempotency:'none', preview:true, rollback:'undo' },
     ready: () => !!service(),
     execute(_,source) {

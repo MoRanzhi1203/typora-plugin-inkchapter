@@ -67,6 +67,12 @@ group('formula','modules/formula-entry','公式编号',[
   ['formula.rules','自动编号和样式',config], ['formula.facts','独立公式与编号',read],
 ])
 group('code-caption','heading-numbering/object-number-persistence-service','对象编号与导出',[
+  ['object.list','按编号、名称和标识查询对象',read,'object.manage'], ['object.read','读取对象正文和表格结构',read],
+  ['object.links','反查对象引用和诊断',read],
+  ['object.reuse-image','以本稿已有图片替换当前图片',edit],
+  ['object.edit-body','修改单个代码块或公式正文',edit], ['object.edit-cell','修改单个表格单元格',edit],
+  ['object.edit-caption','修改对象题注与编号',edit], ['object.repair','修复对象编号和已有引用',edit],
+  ['object.insert-reference','插入交叉引用',edit,'object.insert-reference'],
   ['object.rules','持久化范围、同步时机和已有题注策略',config],
   ['object.write','写入对象编号',edit,'object-numbering.write-source'], ['object.adopt','接管已有题注',edit,'object-numbering.adopt'],
   ['object.sync','同步对象编号',edit,'object-numbering.resync'], ['object.remove','移除受管题注',edit,'object-numbering.remove-managed'],
