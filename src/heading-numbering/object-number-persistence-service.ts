@@ -127,6 +127,7 @@ export class ObjectNumberPersistenceService {
   private listeners = new Set<() => void>()
   private disposers: Array<() => void> = []
   private sourceUnavailable = false
+  private sourceEdit?: { before:string; current:() => boolean }
   private lastResult: ObjectNumberSyncResult | null = null
 
   constructor(private readonly deps: ObjectNumberPersistenceDeps) {}
@@ -144,15 +145,9 @@ export class ObjectNumberPersistenceService {
 
   dispose(): void {
     this.disposed = true
+    this.sourceEdit = undefined
     this.invalidateRegistry()
-    if (this.autoTimer !== null) {
-      clearTimeout(this.autoTimer)
-      this.autoTimer = null
-    }
-    if (this.structureTimer !== null) {
-      clearTimeout(this.structureTimer)
-      this.structureTimer = null
-    }
+    this.cancelPendingSync()
     for (const dispose of this.disposers.splice(0)) dispose()
     this.listeners.clear()
   }
@@ -613,15 +608,33 @@ export class ObjectNumberPersistenceService {
     return () => revision !== null && revision === this.deps.automaticWriteRevision?.() && bound()
   }
 
-  private scheduleAutoSync(): void {
+  /** A source-mode edit may not emit an editor edit when Typora remounts #write. */
+  sourceViewChanged(source:boolean): void {
+    if (this.disposed) return
     this.invalidateRegistry()
+    const previous = this.sourceEdit
+    this.sourceEdit = undefined
+    if (!source) {
+      if (previous?.current()) this.scheduleAutoSync(previous.before)
+      return
+    }
+    this.cancelPendingSync()
+    const hot = this.readHotSettings()
+    if (hot.storageMode !== 'source' || hot.syncTiming !== 'edit') return
+    const before = this.deps.getMarkdown()
+    if (before != null) this.sourceEdit = { before, current:this.captureAutomaticWrite() }
+  }
+
+  private scheduleAutoSync(before?:string): void {
+    this.invalidateRegistry()
+    if (this.sourceEdit) return
     const hot = this.readHotSettings()
     if (hot.storageMode !== 'source' || hot.syncTiming !== 'edit') return
     if (this.autoTimer !== null) clearTimeout(this.autoTimer)
     const current = this.captureAutomaticWrite()
     this.autoTimer = setTimeout(() => {
       this.autoTimer = null
-      if (current()) this.handleAutoEdit()
+      if (current() && (before == null || this.deps.getMarkdown() !== before)) this.handleAutoEdit()
     }, AUTO_SYNC_DEBOUNCE_MS)
   }
 
@@ -645,6 +658,7 @@ export class ObjectNumberPersistenceService {
   /** A structure event is an edit, never a save or manual authorization. */
   private scheduleStructureRepair(): void {
     this.invalidateRegistry()
+    if (this.sourceEdit) return
     const hot = this.readHotSettings()
     if (hot.storageMode !== 'source' || hot.syncTiming !== 'edit') return
     const policy = this.getSettings().existingCaptionPolicy
@@ -690,8 +704,7 @@ export class ObjectNumberPersistenceService {
     }
   }
 
-  private resetDocumentState(): void {
-    this.invalidateRegistry()
+  private cancelPendingSync(): void {
     if (this.autoTimer !== null) {
       clearTimeout(this.autoTimer)
       this.autoTimer = null
@@ -700,6 +713,12 @@ export class ObjectNumberPersistenceService {
       clearTimeout(this.structureTimer)
       this.structureTimer = null
     }
+  }
+
+  private resetDocumentState(): void {
+    this.invalidateRegistry()
+    this.sourceEdit = undefined
+    this.cancelPendingSync()
     this.writing = false
     this.lastWrittenHash = null
     this.lastSignature = null

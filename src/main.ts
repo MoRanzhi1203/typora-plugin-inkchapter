@@ -2394,7 +2394,8 @@ export default class extends Plugin<InkChapterSettings> {
         this.register(this.numberingService.onSettingsChanged(persistence.refreshEditor))
         this.register(this.numberingService.subscribeEffectiveHeadingLabels(persistence.refreshStructure))
       }
-      this.register(protectSourceHeadings(persistence, () => !this.source.composing && !this.source.disposed && !!boundNumberingFile()))
+      this.register(protectSourceHeadings(persistence, () => !this.source.composing && !this.source.disposed && !!boundNumberingFile(),
+        source => this.objectNumberingPersistence?.sourceViewChanged(source)))
       this.register(protectHeadingNumbers(heading => {
         if (this.source.composing || this.source.disposed || !boundNumberingFile()) return null
         return managedHeadingPrefix(heading, persistence)

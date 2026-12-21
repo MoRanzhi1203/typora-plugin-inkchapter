@@ -150,6 +150,8 @@ const singleColumn = (header: string, delimiter: string) =>
   /^ {0,3}\|(?:\\.|[^|\\])+\|[ \t]*$/.test(header) && /^ {0,3}\|[ \t]*:?-+:?[ \t]*\|[ \t]*$/.test(delimiter)
 
 interface InternalObject {
+  /** Number of preceding headings, independent of body line and caption edits. */
+  headingIndex: number
   sourceRange: SourceRange
   fenceInfo?: string
   kind: NumberedObjectKind
@@ -172,6 +174,7 @@ function detectObjects(markdown: string) {
     start: rows[first - 1].start, end: rows[last - 1].contentEnd, startLine: first - 1, endLine: last - 1,
   })
   const objects: InternalObject[] = []
+  let headingIndex = 0
   const ordinals: Record<NumberedObjectKind, number> = { figure: 0, table: 0, code: 0, formula: 0 }
 
   const push = (
@@ -190,7 +193,8 @@ function detectObjects(markdown: string) {
       sourceRange.end -= raw.length - raw.trimEnd().length
     }
     const fenceInfo = kind === 'code' ? blocks.get(startLine - 1)?.fence?.info : undefined
-    objects.push({ kind, ordinal: ordinals[kind]++, startLine, endLine, contentSignature, tagLine, figureAlt, sourceRange, fenceInfo })
+    while (headingIndex < parsed.headings.length && parsed.headings[headingIndex].line < startLine) headingIndex++
+    objects.push({ kind, headingIndex, ordinal: ordinals[kind]++, startLine, endLine, contentSignature, tagLine, figureAlt, sourceRange, fenceInfo })
   }
 
   const references = new Map<number, string>()
@@ -655,9 +659,7 @@ function scanObjects(detected: ReturnType<typeof detectObjects>, configs: Object
   const identityOccurrences = new Map<string, number>()
   const links = scanObjectLinks(detected.markdown, detected.blocks)
   const resolutions = resolveObjectCaptions(detected.lines, detected.objects, configs, links)
-  let headingIndex = 0
   const objects: ScannedNumberedObject[] = detected.objects.map((object, index) => {
-    while (headingIndex < detected.headings.length && detected.headings[headingIndex].line < object.startLine) headingIndex++
     const captionScan = resolutions[index]
     const title = captionScan.caption?.title ?? insertionName(object)
     const base = buildObjectSourceIdentity(object.kind, object.contentSignature, title, 0)
@@ -677,7 +679,7 @@ function scanObjects(detected: ReturnType<typeof detectObjects>, configs: Object
       fenceInfo: object.fenceInfo,
       captionRange: captionScan.caption && captionScan.caption.placement !== 'tag'
         ? detected.range(captionScan.caption.line, captionScan.caption.line) : undefined,
-      headingLine: detected.headings[headingIndex - 1]?.line ?? null,
+      headingLine: detected.headings[object.headingIndex - 1]?.line ?? null,
       caption: captionScan.caption,
       duplicateCaptions: captionScan.duplicates,
     }
@@ -1388,7 +1390,7 @@ export function computeObjectStructureSignature(markdown: string): string {
     .map(h => `${h.level}:${normalizeHeadingTitle(stripHeadingNumber(h.text))}`)
     .join('\n')
   const objectPart = detected.objects
-    .map(o => `${o.kind}:${o.contentSignature}`)
+    .map(o => `${o.headingIndex}:${o.kind}:${o.contentSignature}`)
     .join('\n')
   const links = markdown.includes('"ic:') ? detected.lines.filter(line => line.includes('"ic:')).join('\n') : ''
   return `${headingPart}\n--\n${objectPart}\n--\n${links}`

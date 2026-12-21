@@ -259,6 +259,49 @@ describe('R10 object number persistence service', () => {
     expect(h.writes).toHaveLength(1)
   })
 
+  it('recalculates the same ordered objects moved past an unchanged chapter boundary once', () => {
+    const group = ['![说明](pic.png)','[图 1-1 结果](#fig-a "ic:figure")',
+      '[表 1-1 参数](#tab-a "ic:table")','| A | B |\n| --- | --- |\n| 1 | 2 |',
+      '[代码 1-1 流程](#lst-a "ic:code")','~~~js\nx()\n~~~',
+      '$$\nx=1\n$$','[模型](#eq-a "ic:equation")'].join('\n\n')
+    const intro = '## Alpha\n\n[图 1-1](#fig-a "ic:ref")、[1-1](#tab-a "ic:number")、[代码 1-1](#lst-a "ic:ref")、[(1-1)](#eq-a "ic:eqref")、[自写](#tab-a)'
+    const before = [intro,group,'## Beta','正文'].join('\n\n')
+    const moved = [intro,'## Beta',group,'正文'].join('\n\n')
+    const h = createHarness(before)
+    h.service.setSettings({ storageMode:'source',existingCaptionPolicy:'preserve',syncTiming:'edit',codeOnly:false })
+    h.service.markCommitted(before)
+    h.setMarkdown(moved)
+    h.fireEdit()
+    vi.advanceTimersByTime(1400)
+    expect(h.writes).toEqual([moved.replaceAll('1-1','2-1')])
+    h.setMarkdown(h.markdown().replace('正文','新正文'))
+    h.fireEdit()
+    vi.advanceTimersByTime(1000)
+    expect(h.writes).toHaveLength(1)
+    h.service.dispose()
+  })
+
+  it.each(['changed','unchanged','handoff','document','manual','save','disposed'])('validates source-mode exit: %s', scenario => {
+    const before = '## Alpha\n\n[代码 9 示例](#lst-a "ic:code")\n\n~~~js\nx()\n~~~'
+    let epoch = 1
+    const h = createHarness(before,false,() => epoch)
+    h.service.setSettings({storageMode:'source',existingCaptionPolicy:'preserve',syncTiming:
+      scenario === 'manual' || scenario === 'save' ? scenario : 'edit'},'global')
+    h.service.sourceViewChanged(true)
+    const moved = before.replace('[代码','## Beta\n\n[代码')
+    if (scenario !== 'unchanged') h.setMarkdown(moved)
+    h.fireEdit()
+    vi.advanceTimersByTime(800)
+    expect(h.writes).toEqual([])
+    if (scenario === 'handoff') epoch++
+    if (scenario === 'document') h.setDocumentKey('another.md')
+    if (scenario === 'disposed') h.service.dispose()
+    h.service.sourceViewChanged(false)
+    vi.advanceTimersByTime(950)
+    expect(h.writes).toEqual(scenario === 'changed' ? [moved.replace('代码 9','代码 2-1')] : [])
+    h.service.dispose()
+  })
+
   it('writes captions once and then reports UNCHANGED', () => {
     const harness = createHarness(BASE)
     const first = harness.service.writeObjectNumbersToSource()

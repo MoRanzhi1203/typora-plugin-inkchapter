@@ -44,7 +44,8 @@ interface SourceEditor {
 
 /** Bind only to the active native source editor. Never handle undo, IME,
  * multi-line changes, fenced CodeMirror instances or programmatic reloads. */
-export function protectSourceHeadings(service: NumberingPersistenceService, allowed: () => boolean) {
+export function protectSourceHeadings(service: NumberingPersistenceService, allowed: () => boolean,
+  onSourceMode?: (source:boolean) => void) {
   let current: SourceEditor | undefined
   let wrapper: HTMLElement | undefined
   const limitFor = (cm: SourceEditor, from: Point, to: Point) => {
@@ -105,6 +106,7 @@ export function protectSourceHeadings(service: NumberingPersistenceService, allo
     source = next
     attach()
     service.sourceViewChanged(source)
+    onSourceMode?.(source)
   })
   mode.observe(document.body, { attributes: true, attributeFilter: ['class'] })
   document.addEventListener('focusin', attach, true)
