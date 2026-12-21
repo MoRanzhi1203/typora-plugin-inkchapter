@@ -241,6 +241,10 @@ export class ImageEditSurface {
 
   open(mode: Panel, caption?: HTMLElement) {
     if (this.composing || this.busy) return
+    if (mode === 'name' && this.mode === 'name') {
+      this.panel.querySelector('input')?.focus({preventScroll:true})
+      return
+    }
     const same = this.mode === mode
     if (!this.finish() || same) return
     if (mode !== 'info' && !this.session.writable()) { this.feedback('图片暂不可编辑'); return }
@@ -341,7 +345,10 @@ export class ImageEditSurface {
         e.preventDefault(); this.showError('请选择文件，不要粘贴内嵌数据')
       }
     }
-    row.append(field,button('确定',()=>{change(); this.finish()})); this.panel.append(row)
+    const confirm = button('确定',()=>{change(); this.finish()})
+    row.append(field)
+    if (!name) row.append(confirm)
+    this.panel.append(row)
     const actions = document.createElement('div'); actions.className='ic-image-row'
     if (name) {
       const caption = this.session.caption
@@ -350,7 +357,7 @@ export class ImageEditSurface {
         this.panel.append(conflict)
         actions.append(button('使用引用名称',()=>this.apply({alt:this.session.name})),button('使用题注',()=>this.apply({alt:caption})))
       }
-      actions.append(button('清除名称',()=>this.apply({alt:''})))
+      if (this.session.name || caption) actions.append(button('清除名称',()=>this.apply({alt:''})))
     } else {
       const pick = async (library:boolean) => {
         if (this.busy) return
@@ -367,7 +374,9 @@ export class ImageEditSurface {
       actions.append(button('选择本地图片…',()=>void pick(false)))
       if (this.session.resource().canPickLibrary) actions.append(button('从图库选择…',()=>void pick(true)))
     }
-    actions.append(button('取消',()=>this.close())); this.panel.append(actions)
+    actions.append(button('取消',()=>this.close()))
+    if (name) actions.append(confirm)
+    this.panel.append(actions)
   }
 
   menu(add:(label:string,run:()=>void,icon:string,checked?:boolean)=>void) {
@@ -412,7 +421,7 @@ export function positionImagePanel(panel: HTMLElement, anchor: HTMLElement,
   panel.style.maxHeight = Math.max(1,side || inline ? bottom-top : Math.max(above,below))+'px'
   const h = panel.offsetHeight
   const x = inline ? r.left+(r.width-w)/2 : side ? (right-r.right>=w+6 ? r.right+5 : r.left-w-5) : r.right-w
-  const y = inline ? r.top : side ? r.top : (below>=h || below>=above) ? r.bottom+5 : r.top-h-5
+  const y = side && !inline ? r.top : (below>=h || below>=above) ? r.bottom+5 : r.top-h-5
   panel.style.left = Math.round(Math.max(left,Math.min(right-w,x)))+'px'
   panel.style.top = Math.round(Math.max(top,Math.min(bottom-h,y)))+'px'
 }

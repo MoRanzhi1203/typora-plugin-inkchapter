@@ -168,6 +168,7 @@ export class ImageToolbar {
     if (this.mounted || this.disposed) return
     this.mounted = true
     document.addEventListener('pointerdown',this.onPointerDown,true)
+    document.addEventListener('contextmenu',this.onCaptionContext,true)
     document.addEventListener('mousedown',this.onNativeImageClick,true)
     document.addEventListener('click',this.onNativeImageClick,true)
     document.addEventListener('keydown',this.onImageKey,true)
@@ -182,6 +183,7 @@ export class ImageToolbar {
     this.disposed = true
     this.mounted = false
     document.removeEventListener('pointerdown',this.onPointerDown,true)
+    document.removeEventListener('contextmenu',this.onCaptionContext,true)
     document.removeEventListener('mousedown',this.onNativeImageClick,true)
     document.removeEventListener('click',this.onNativeImageClick,true)
     document.removeEventListener('keydown',this.onImageKey,true)
@@ -726,6 +728,21 @@ export class ImageToolbar {
     if ((e.target as HTMLImageElement).naturalWidth) { e.preventDefault(); e.stopPropagation() }
   }
 
+  private readonly onCaptionContext = (event: MouseEvent) => {
+    if (event.target instanceof Element) this.openCaption(event, event.target)
+  }
+
+  private openCaption(event: MouseEvent, el: Element): boolean {
+    const caption = el.closest<HTMLElement>('.inkchapter-caption-figure')
+    if (!caption || !this.boundRoot?.contains(caption)) return false
+    const image = this.opts.imageAssetActions?.captionImage?.(caption)
+    if (!image) return false
+    event.preventDefault()
+    event.stopPropagation()
+    this.openImageEditor(image, caption)
+    return true
+  }
+
   private handlePointerDown(ev: Event): void {
     const e = ev as PointerEvent
     const el = e.target
@@ -737,17 +754,16 @@ export class ImageToolbar {
       }
       return
     }
+    // A secondary pointerdown is followed by contextmenu. Keep any in-progress
+    // draft until that event, including when the menu key is used instead.
+    if (e.button === 2 && el.closest('.inkchapter-caption-figure')) return
+    const plain = !e.button && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey
+    if (plain && this.openCaption(e, el)) return
     if (this.imageEditor && !this.imageEditor.finish()) {
       e.preventDefault(); e.stopPropagation(); return
     }
     this.dropImageBar()
-    if (e.button || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || el.closest('a,.md-expand,dialog,[data-inkchapter-ui-root]')) return
-    const caption = el.closest<HTMLElement>('.inkchapter-caption-figure')
-    if (caption && this.boundRoot?.contains(caption)) {
-      const image = this.opts.imageAssetActions?.captionImage?.(caption)
-      if (image) { e.preventDefault(); e.stopPropagation(); this.openImageEditor(image,caption) }
-      return
-    }
+    if (!plain || el.closest('a,.md-expand,dialog,[data-inkchapter-ui-root]')) return
     if (!(el instanceof HTMLImageElement) || !this.boundRoot?.contains(el)) return
     const target = resolveContentBlockTarget(el, this.boundRoot)
     if (target?.kind !== 'image') return

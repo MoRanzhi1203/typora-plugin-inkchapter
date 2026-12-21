@@ -1,6 +1,6 @@
 import { navigateMenu } from '../utils/ui-interaction'
 /**
- * Caption Context Menu — right-click entry point for Caption System V1 naming.
+ * Caption Context Menu — right-click entry point for table and code naming.
  *
  * Event-chain guarantee:
  * - The menu and its items are marked with data-inkchapter-ui.
@@ -13,7 +13,6 @@ import { navigateMenu } from '../utils/ui-interaction'
 
 import { isRuntimeAuditConsoleRequested } from '../core/audit-console'
 import type { CaptionService, CaptionNamingTarget } from './caption-service'
-import type { CaptionTargetType } from './caption-system'
 import { CAPTION_TYPE_CONFIG } from './caption-system'
 import { promptCaptionTitle } from './caption-dialog'
 
@@ -26,15 +25,15 @@ export interface CaptionMenuLabels {
   clear: string
 }
 
-export function captionMenuLabels(type: CaptionTargetType): CaptionMenuLabels {
+type MenuKind = 'table' | 'code'
+
+export function captionMenuLabels(type: MenuKind): CaptionMenuLabels {
   if (type === 'table') return { set: '设置表名…', edit: '编辑表名…', clear: '清除表名' }
-  if (type === 'figure') return { set: '设置图名…', edit: '编辑图名…', clear: '清除图片名称' }
   return { set: '设置代码片段名称…', edit: '编辑代码片段名称…', clear: '清除代码片段名称' }
 }
 
-function typeLabel(type: CaptionTargetType): string {
+function typeLabel(type: MenuKind): string {
   if (type === 'table') return '表名'
-  if (type === 'figure') return '图名'
   return '代码片段名'
 }
 
@@ -59,17 +58,14 @@ export class CaptionContextMenu {
       }
       if (!target) return
 
-      // Image compatibility: right-clicking the image itself belongs to Typora's
-      // native menu (open / copy / upload / zoom / save as). Only InkChapter's own
-      // caption decoration keeps the naming menu on right-click; the image's
-      // naming actions live in the墨章 toolbar "more" menu instead.
-      if (!captionEl && target.type === 'figure') return
+      // ImageToolbar owns the figure label; Typora owns the image itself.
+      if (target.type === 'figure') return
 
       e.preventDefault()
       e.stopPropagation()
       this.close()
       this.actionConsumed = false
-      this.openMenu(e.clientX, e.clientY, target)
+      this.openMenu(e.clientX, e.clientY, target, target.type)
     }
 
     const root = getRoot()
@@ -93,22 +89,6 @@ export class CaptionContextMenu {
     return null
   }
 
-  /**
-   * Toolbar entry: open naming for a figure/code/table element without stealing
-   * the native context menu. Returns false when the element has no naming target.
-   */
-  requestNamingForElement(el: Element, mode: 'set' | 'edit' | 'clear'): boolean {
-    const target = this.service.resolveCaptionNamingTarget(el)
-    if (!target) return false
-    if (mode === 'clear') {
-      return this.service.clearCaptionName(target.type, target.target)
-    }
-    if (!this.validateBeforeDialog(target)) return false
-    if (mode === 'set') void this.setName(target)
-    else void this.editName(target)
-    return true
-  }
-
   dispose(): void {
     this.close()
     for (const d of this.disposers) { try { d() } catch { /* ignore */ } }
@@ -119,7 +99,7 @@ export class CaptionContextMenu {
     if (!(event.target instanceof Node && this.currentMenu?.contains(event.target))) this.close()
   }
 
-  private openMenu(x: number, y: number, target: CaptionNamingTarget): void {
+  private openMenu(x: number, y: number, target: CaptionNamingTarget, kind: MenuKind): void {
     const menu = document.createElement('div')
     menu.className = MENU_CLASS
     menu.setAttribute('data-inkchapter-caption-menu', 'true')
@@ -131,14 +111,14 @@ export class CaptionContextMenu {
     menu.addEventListener('pointerdown', (e) => e.stopPropagation())
     menu.addEventListener('mousedown', (e) => e.stopPropagation())
 
-    const labels = captionMenuLabels(target.type)
+    const labels = captionMenuLabels(kind)
 
     const items: Array<{ label: string; action: () => void }> = []
     if (target.currentName) {
-      items.push({ label: labels.edit, action: () => void this.editName(target) })
+      items.push({ label: labels.edit, action: () => void this.promptName(target, kind, 'edit') })
       items.push({ label: labels.clear, action: () => this.clearName(target) })
     } else {
-      items.push({ label: labels.set, action: () => void this.setName(target) })
+      items.push({ label: labels.set, action: () => void this.promptName(target, kind, 'set') })
     }
 
     for (const item of items) {
@@ -211,55 +191,22 @@ export class CaptionContextMenu {
     )
   }
 
-  private async setName(target: CaptionNamingTarget): Promise<void> {
+  private async promptName(target: CaptionNamingTarget, kind: MenuKind, action: 'set' | 'edit'): Promise<void> {
     if (!this.validateBeforeDialog(target)) return
-    this.emitDialogOpenRequest(target, 'set')
-    const prefix = CAPTION_TYPE_CONFIG[target.type].prefix
-    const currentLabel = `${prefix} ${target.currentNumber}`
+    this.emitDialogOpenRequest(target, action)
     const title = await promptCaptionTitle({
-      typeLabel: `设置${typeLabel(target.type)}`,
-      currentLabel,
-    })
-    if (title === null || !this.validateBeforeDialog(target)) return
-    if (target.type === 'figure') {
-      isRuntimeAuditConsoleRequested() && console.info(
-        `[InkChapter Caption] FAW stage=FAW2 decision=PASS reason=DIALOG_CONFIRMED ` +
-        `type=figure runtimeKey=${target.runtimeKey} nameLength=${title.trim().length}`,
-      )
-    }
-    const trimmed = title.trim()
-    if (trimmed === '') return
-    this.service.setCaption(target.type, target.target, trimmed)
-  }
-
-  private async editName(target: CaptionNamingTarget): Promise<void> {
-    if (!this.validateBeforeDialog(target)) return
-    this.emitDialogOpenRequest(target, 'edit')
-    const prefix = CAPTION_TYPE_CONFIG[target.type].prefix
-    const currentLabel = `${prefix} ${target.currentNumber}`
-    const title = await promptCaptionTitle({
-      typeLabel: `编辑${typeLabel(target.type)}`,
-      currentLabel,
+      typeLabel: (action === 'set' ? '设置' : '编辑') + typeLabel(kind),
+      currentLabel: CAPTION_TYPE_CONFIG[kind].prefix + ' ' + target.currentNumber,
       initialTitle: target.currentName ?? '',
     })
     if (title === null || !this.validateBeforeDialog(target)) return
-    if (target.type === 'figure') {
-      isRuntimeAuditConsoleRequested() && console.info(
-        `[InkChapter Caption] FAW stage=FAW2 decision=PASS reason=DIALOG_CONFIRMED ` +
-        `type=figure runtimeKey=${target.runtimeKey} nameLength=${title.trim().length}`,
-      )
-    }
     const trimmed = title.trim()
-    if (trimmed === '') {
-      this.service.clearCaptionName(target.type, target.target)
-      return
-    }
-    if (target.type === 'figure') {
-      this.service.setCaption('figure', target.target, trimmed)
-    } else if (target.recordId) {
+    if (!trimmed) {
+      if (action === 'edit') this.service.clearCaptionName(kind, target.target)
+    } else if (action === 'edit' && target.recordId) {
       this.service.editCaption(target.recordId, trimmed)
     } else {
-      this.service.setCaption(target.type, target.target, trimmed)
+      this.service.setCaption(kind, target.target, trimmed)
     }
   }
 

@@ -49,6 +49,14 @@
   }
   [aria-checked=true]::after { background: radial-gradient(circle at 16px center, var(--ic-paper) 4px, transparent 4.5px) var(--ic-ink); }
   .ic-image-panel { width: 284px; padding: 9px; gap: 7px; }
+  .ic-image-panel[data-panel=name] {
+    width: 380px; padding: 10px; gap: 8px;
+    input { width: 100%; height: 32px; font-size: 13px; }
+    .ic-image-row { gap: 6px; }
+    button { padding-inline: 9px; }
+    button[aria-label='清除名称'] { margin-right: auto; }
+    button:last-child { background: var(--ic-ink); color: var(--ic-paper); }
+  }
   [data-panel=align] { width: 140px; gap: 1px; padding: 4px; }
   [data-panel=info] button, .ic-image-panel > div:not(.ic-image-row) {
     display: block; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; text-align: left; padding: 0 4px;
