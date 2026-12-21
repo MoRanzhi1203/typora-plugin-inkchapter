@@ -20,11 +20,12 @@ import type { NumberingStart, PhysicalHeading, SemanticHeadingNumberState } from
 import { computeSemanticHeadingNumbers, resolveSemanticStartAt, resolvePhysicalStartAt, computePhysicalHeadingPaths } from './semantic-heading-numbering'
 import { resolveHeadingStructure } from './heading-structure'
 import { normalizeHeadingTitle, parseMarkdownHeadings, type SourceHeadingLine, type SourceOverrideEntry } from './heading-number-persistence'
+import { appendixMarker } from './heading-number-style-detection'
 import { canonicalNumberLabel, scanHeadingNumber } from './heading-number-source-scanner'
 import { parseMarkdownImageTokens, type MarkdownImageToken } from './figure-token-locator'
 import { resolveCaptionScope } from './caption-scope-resolver'
 import { formatObjectNumber, presetToScopeStyle, type NumberingPreset } from './numbering-preset-formatter'
-import { formatObjectNumberFromComponents, formatObjectScopeNumber, displayPrefixForPreset, resolveDisplayPrefixScope, resolveObjectNumberScope } from './object-scope-config'
+import { formatObjectScopeNumber, displayPrefixForPreset, resolveDisplayPrefixScope, resolveObjectNumberScope } from './object-scope-config'
 import {
   buildObjectNumberingLabel,
   renderNumberTemplate,
@@ -534,10 +535,11 @@ function headingContext(
   const physical: PhysicalHeading[] = prepared.map(p => ({
     key: p.key,
     level: p.heading.level,
-    text: p.title,
+    text: p.heading.text,
   }))
   const overrideMap = buildOverrideMap(prepared, overrideEntries)
   const states = computeSemanticHeadingNumbers(physical, mode, {
+    appendixPreset: settings.preset === 'appendix-hierarchical',
     startAt: resolveSemanticStartAt(settings, mode),
     physicalStartAt: resolvePhysicalStartAt(settings),
     physicalPathsByKey: computePhysicalHeadingPaths(physical, settings, mode, overrideMap, counterPolicy),
@@ -1305,7 +1307,7 @@ function computeExpectedNumber(
     if (object.definition?.mode !== 'none') counters.set(displayScope.scopeKey, ordinal)
     const minDigits = Math.max(1, config.minDigits ?? 1)
     const effectiveOrdinal = (config.startAt ?? 1) + ordinal - 1
-    const rawNumber = formatObjectNumberFromComponents(displayScope.components, displayScope.style, effectiveOrdinal, minDigits)
+    const rawNumber = formatObjectScopeNumber(displayScope, effectiveOrdinal, minDigits)
     const componentCount = displayScope.components.length
     return {
       rawNumber,
@@ -1387,7 +1389,7 @@ export function formatObjectNumberForPrefix(
 export function computeObjectStructureSignature(markdown: string): string {
   const detected = detectObjects(markdown)
   const headingPart = detected.headings
-    .map(h => `${h.level}:${normalizeHeadingTitle(stripHeadingNumber(h.text))}`)
+    .map(h => `${h.level}:${appendixMarker(h.text)?.[2] ?? ''}:${normalizeHeadingTitle(stripHeadingNumber(h.text))}`)
     .join('\n')
   const objectPart = detected.objects
     .map(o => `${o.headingIndex}:${o.kind}:${o.contentSignature}`)

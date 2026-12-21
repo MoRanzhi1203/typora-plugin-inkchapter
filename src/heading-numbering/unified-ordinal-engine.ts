@@ -29,7 +29,6 @@ import { resolveCaptionScope } from './caption-scope-resolver'
 import { formatObjectNumber, presetToScopeStyle, type NumberingPreset } from './numbering-preset-formatter'
 import {
   displayPrefixForPreset,
-  formatObjectNumberFromComponents,
   formatObjectScopeNumber,
   resolveDisplayPrefixScope,
   resolveObjectNumberScope,
@@ -172,7 +171,7 @@ export function computeDesiredNumberState(
         scopeKey: displayScope.scopeKey,
         ordinal,
         numberingStyle: displayScope.style,
-        formattedNumber: formatObjectNumberFromComponents(displayScope.components, displayScope.style, ordinal),
+        formattedNumber: formatObjectScopeNumber(displayScope, ordinal),
         resolutionStatus: displayScope.degraded ? 'degraded' : 'exact',
         revision,
       })

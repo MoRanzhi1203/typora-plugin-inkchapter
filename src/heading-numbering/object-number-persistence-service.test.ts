@@ -454,6 +454,41 @@ describe('R10 object number persistence service', () => {
     expect(h.writes).toHaveLength(0)
   })
 
+  it('refreshes all object references when only the appendix letter changes', () => {
+    const before = ['# Book','## Body','## 附录 A 数据','[图 A-1](#fig-a "ic:ref") 和 [(A-1)](#eq-a "ic:eqref")',
+      '![说明](x.png)','[图 A-1 结果](#fig-a "ic:figure")','[表 A-1 参数](#tab-a "ic:table")',
+      '| X | Y |\n|---|---|\n| 1 | 2 |','[代码 A-1 求解](#lst-a "ic:code")','~~~js\nx()\n~~~',
+      '$$\nx=1\n$$','[模型](#eq-a "ic:equation")'].join('\n\n')
+    const h = createHarness(before)
+    h.service.setSettings({ storageMode:'source',existingCaptionPolicy:'preserve',syncTiming:'edit',codeOnly:false })
+    h.service.markCommitted(before)
+    const after = before.replace('附录 A','附录 B')
+    h.setMarkdown(after)
+    h.fireEdit()
+    vi.advanceTimersByTime(1400)
+    expect(h.writes).toEqual([after.replaceAll('A-1','B-1')])
+    const plan = exportNumbers(h.markdown(),h.service.materializeNumberedMarkdown(h.markdown()))
+    expect(plan.formulas).toEqual(['(B-1)'])
+    expect(plan.links?.definitions.map(item => item.number)).toEqual(Array(4).fill('B-1'))
+    h.service.dispose()
+  })
+
+  it('restores only the matching duplicate-heading suffix emitted for numeric object ids', () => {
+    const md = ['## Body','[图 1-1](#fig-2 "ic:ref")','![说明](x.png)','[图 1-1 结果](#fig-2 "ic:figure")'].join('\n\n')
+    const h = createHarness(md)
+    const plan = exportNumbers(md,h.service.materializeNumberedMarkdown(md))
+    const doc = new (require('jsdom').JSDOM)().window.document as Document
+    const html = '<p><a href="#-2" title="ic:ref">图 1-1</a><a href="#-2">普通</a></p>' +
+      '<p><img src="x.png"></p><p><a href="#-2" title="ic:figure">图 1-1 结果</a></p>'
+    const result = doc.createElement('div')
+    result.innerHTML = numberHtmlFragment(doc,html,plan)
+    expect(result.querySelector('a[href="#fig-2"]')?.textContent).toBe('图 1-1')
+    expect(result.querySelector('a[href="#-2"]')?.textContent).toBe('普通')
+    expect(() => numberHtmlFragment(doc,html.replace('#-2','#-3'),plan)).toThrow()
+    expect(() => numberHtmlFragment(doc,html.replace('#-2','#fig-12'),plan)).toThrow()
+    h.service.dispose()
+  })
+
   it('keeps document overrides isolated per document', () => {
     const harness = createHarness(BASE)
     harness.service.setSettings({ storageMode: 'source' }, 'document')

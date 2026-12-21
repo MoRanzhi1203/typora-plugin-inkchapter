@@ -293,7 +293,15 @@ export function numberHtmlFragment(doc: Document, html: string, plan: ExportNumb
     // Keep each leading label inside its printable object. A native caption
     // can move with the first table row without making a long table unbreakable.
     for (const target of tables) {
-      const table=target.matches('table')?target:target.querySelector('table')
+      const table = target.closest('table') ?? target.querySelector('table')
+      // Chromium otherwise wraps a long caption at the intrinsic width of
+      // two tiny cells, sometimes putting only a few characters on each line.
+      if (table && plan.typography.tableMode === 'auto' && plan.typography.tableStyle !== 'inherit' &&
+          !table.hasAttribute('width') && !table.style.width && !table.style.minWidth && !table.style.minInlineSize) {
+        const length = table.caption?.querySelector('p[role=caption]')?.textContent?.trim().length ?? 0
+        // The PNG viewport resets minimum widths. This bounded minimum is safe even there.
+        if (length > 18) table.style.setProperty('min-inline-size', 'min(100%, ' + Math.min(length, 34) + 'em)', 'important')
+      }
       const label=target.previousElementSibling
       if (!table || table.querySelector('caption') || !label?.matches('p[data-caption-kind=table]')) continue
       const caption=doc.createElement('caption')

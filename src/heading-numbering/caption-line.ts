@@ -8,7 +8,7 @@ const DEFAULT_PREFIX: Readonly<Record<NumberedObjectKind, string>> = {
   formula: '式',
 }
 
-export const NUMBER_TOKEN = '(?:[A-Z][.\\-]|[0-9０-９])[0-9A-Za-z０-９.\\-－]*'
+export const NUMBER_TOKEN = '(?:[A-Z][.\\-]|[A-Z]{2,}[.\\-](?=[0-9０-９])|[0-9０-９])[0-9A-Za-z０-９.\\-－]*'
 
 export function escapeRegExp(input: string): string {
   return input.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')

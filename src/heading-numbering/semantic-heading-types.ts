@@ -83,6 +83,8 @@ export interface SemanticRoleAssignment {
  * display; no canonical consumer may treat its indices as Chapter/Section.
  */
 export interface SemanticHeadingNumberState {
+  /** Display only: the numeric path and the reset identity remain authoritative. */
+  appendixLetter?: string
   stableIdentity: string
   physicalLevel: HeadingLevel
   effectiveDepth: number

@@ -46,5 +46,9 @@ export function exportObjectLinks(scan: ParsedNumberedObjects, formulas: (string
 export function matchesObjectLink(text: string, href: string | null, title: string | null,
   item: ExportDefinition | ResolvedReference): boolean {
   const role = 'role' in item ? item.role : 'ic:' + item.display
-  return title === role && text === item.text && (href === '#' || href === '#' + item.id)
+  if (title !== role || text !== item.text) return false
+  if (href === '#' || href === '#' + item.id) return true
+  // Typora 1.6.7 treats a trailing duplicate-heading suffix as part of
+  // the collapsed anchor (#fig-2 → #-2). Never accept a different suffix.
+  return !!href && /^#-(?:[2-9]|[1-9]\d+)$/.test(href) && item.id.endsWith(href.slice(1))
 }

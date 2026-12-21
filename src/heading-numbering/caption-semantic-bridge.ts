@@ -19,7 +19,6 @@ import { buildObjectNumberingLabel, renderNumberTemplate, type ObjectNumberingCo
 import { buildObjectSemanticScopeIdentity, objectScopeKey } from './object-semantic-scope'
 import {
   displayPrefixForPreset,
-  formatObjectNumberFromComponents,
   formatObjectScopeNumber,
   resolveDisplayPrefixScope,
   resolveObjectNumberScope,
@@ -181,9 +180,7 @@ export function computeProductionDesiredCaptionStates(
     if (displayScope) {
       const ordinal = advance(displayScope.scopeKey, obj)
       const effectiveOrdinal = (config.startAt ?? 1) + ordinal - 1
-      const rawNumber = obj.fixedNumber ?? formatObjectNumberFromComponents(
-        displayScope.components,
-        displayScope.style,
+      const rawNumber = obj.fixedNumber ?? formatObjectScopeNumber(displayScope,
         effectiveOrdinal,
         config.minDigits ?? 1,
       )

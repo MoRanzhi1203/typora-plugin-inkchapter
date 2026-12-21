@@ -21,6 +21,7 @@ import { computeHeadingNumbering, type HeadingOverrideMap } from './numbering-en
 import { resolveHeadingStructure } from './heading-structure'
 import { computeSemanticHeadingNumbers, resolveSemanticStartAt, resolvePhysicalStartAt, computePhysicalHeadingPaths } from './semantic-heading-numbering'
 import type { HeadingNumberingSnapshot } from './heading-snapshot-contract'
+import { appendixMarker } from './heading-number-style-detection'
 import { computeHeadingSemanticFingerprint } from './numbering-fast-path'
 import { emitRuntimeAudit } from '../core/forensic-log-sink'
 import { forensicVerboseEnabled } from './document-open-perf'
@@ -57,6 +58,7 @@ export function buildHeadingNumberingSnapshotForRevision(
 
   const physical = computeHeadingNumbering(headings, settings, overrideMap, counterPolicy)
   const semantic = computeSemanticHeadingNumbers(headings, numberingStart, {
+    appendixPreset: settings.preset === 'appendix-hierarchical',
     startAt: resolveSemanticStartAt(settings, numberingStart),
     physicalStartAt: resolvePhysicalStartAt(settings),
     physicalPathsByKey: computePhysicalHeadingPaths(headings, settings, numberingStart, overrideMap, counterPolicy),
@@ -95,13 +97,14 @@ export class HeadingNumberingAuthority {
     documentKey?: string | null,
   ): HeadingNumberingSnapshot {
     const key = documentKey ?? ''
-    // Text, visibility and TOC changes do not change ordinal paths. Keep the
+    // Ordinary edits leave ordinal paths intact. A changed appendix marker affects object labels. Keep the
     // binding text fresh for diagnostics, without re-entering the counter engine.
     const { headingNumberingVisible: _visible, ...rules } = settings
     const input = JSON.stringify([rules, counterPolicy, overrideMap ? Array.from(overrideMap) : []])
     const cached = this.currentSnapshot
     if (cached && cached.documentKey === key && input === this.ruleKey && cached.headings.length === headings.length
-      && headings.every((h, i) => h.level === cached.headings[i].level && h.key === cached.headings[i].key)) {
+      && headings.every((h, i) => h.level === cached.headings[i].level && h.key === cached.headings[i].key &&
+        (h.text === cached.headings[i].text || appendixMarker(h.text)?.[2] === appendixMarker(cached.headings[i].text)?.[2]))) {
       incHeadingSemanticPerf('semanticCommitUnchangedCount')
       if (headings.every((h, i) => h.text === cached.headings[i].text)) return cached
       const text = new Map(headings.map(h => [h.key, h.text]))
