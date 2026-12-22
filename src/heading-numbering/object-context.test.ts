@@ -21,6 +21,41 @@ function context(md:string, html:string) {
 }
 afterEach(() => { document.body.replaceChildren(); vi.restoreAllMocks() })
 
+function withDialog(run:() => void) {
+  const proto = HTMLDialogElement.prototype
+  const saved = Object.getOwnPropertyDescriptor(proto,'showModal')
+  Object.defineProperty(proto,'showModal',{value:function(this:HTMLDialogElement){this.open = true}, configurable:true})
+  try {
+    run()
+  } finally {
+    if (saved) Object.defineProperty(proto,'showModal',saved)
+    else Reflect.deleteProperty(proto,'showModal')
+  }
+}
+
+it('discards a pending preview on text focus even when the IME sends nothing until commit', () => {
+  const {view} = context('[表 8 甲](#tab-a "ic:table")\n\n' + table, '')
+  withDialog(() => {
+    const apply = vi.fn(), preview = vi.fn(() => ({next:'updated', patches:[{start:0,before:'8',after:'1'}]}))
+    const dialog = openObjectManager(view,{apply,preview,copy:vi.fn(),locate:vi.fn()})!
+    const form = dialog.querySelector('form')!, submit = form.querySelector<HTMLButtonElement>('[type=submit]')!
+    const repair = form.querySelector<HTMLButtonElement>('[name=repair]')!
+    submit.scrollIntoView = vi.fn()
+    repair.focus(); repair.click()
+    expect(submit.disabled).toBe(false)
+    form.querySelector<HTMLInputElement>('[name=title]')!.focus()
+    expect(submit.disabled).toBe(true)
+    form.dispatchEvent(new Event('submit',{cancelable:true}))
+    expect(apply).not.toHaveBeenCalled()
+    form.dispatchEvent(new CompositionEvent('compositionstart'))
+    repair.click()
+    expect(preview).toHaveBeenCalledTimes(1)
+    form.dispatchEvent(new CompositionEvent('compositionend'))
+    repair.focus(); repair.click()
+    expect(submit.disabled).toBe(false)
+  })
+})
+
 it('selects the clicked occurrence even when two tables share content and a stale number', () => {
   const md = ['[表 8 甲](#tab-a "ic:table")',table,'[表 8 乙](#tab-b "ic:table")',table,'[乙](#tab-b "ic:name")'].join('\n\n')
   const {view,get} = context(md,title('表 8 甲','tab-a','table') + native + title('表 8 乙','tab-b','table') + '<p class="md-p"></p>' + native + title('乙','tab-b','name'))
@@ -28,20 +63,14 @@ it('selects the clicked occurrence even when two tables share content and a stal
   expect(get('td',1)).toBe(second)
   expect(get('a span',1)).toBe(second)
   expect(get('a span',2)).toBeUndefined()
-  const proto = HTMLDialogElement.prototype
-  const saved = Object.getOwnPropertyDescriptor(proto,'showModal')
-  Object.defineProperty(proto,'showModal',{value:function(this:HTMLDialogElement){this.open = true}, configurable:true})
-  try {
+  withDialog(() => {
     const actions = {apply:vi.fn(), copy:vi.fn(), locate:vi.fn(), preview:vi.fn()}
     const dialog = openObjectManager(view,actions,{item:second,focus:'name'})!
     expect(dialog.querySelector<HTMLInputElement>('[name=title]')!.value).toBe('乙')
     expect(dialog.querySelector<HTMLSelectElement>('[name=items]')!.selectedIndex).toBe(1)
     expect(dialog.querySelector('legend')!.textContent).toContain('当前编号 8')
     expect(actions.apply).not.toHaveBeenCalled()
-  } finally {
-    if (saved) Object.defineProperty(proto,'showModal',saved)
-    else Reflect.deleteProperty(proto,'showModal')
-  }
+  })
   document.querySelectorAll('a')[1].href = '#tab-a'
   expect(get('td',1)).toBeUndefined()
   document.querySelectorAll('figure')[0].remove()

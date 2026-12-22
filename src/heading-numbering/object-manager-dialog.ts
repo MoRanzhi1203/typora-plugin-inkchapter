@@ -150,6 +150,10 @@ export function openObjectManager(view:DocumentObjectRegistry, actions:ManagerAc
       } catch (error) { output.textContent = errors[(error as Error).message] ?? '无法验证题名或位置，请核对原文。' }
     }
   }
+  // Some IMEs emit no composition or input events until the candidate is committed.
+  form.addEventListener('focusin', event => {
+    if (draft && event.target instanceof HTMLInputElement) reset()
+  })
   form.oninput = () => { if (draft) reset() }
   form.addEventListener('compositionstart', () => { composing = true; reset() })
   form.addEventListener('compositionend', () => { composing = false })
