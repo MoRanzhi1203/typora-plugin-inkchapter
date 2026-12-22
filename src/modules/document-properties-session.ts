@@ -24,30 +24,24 @@ export class DocumentPropertiesSession {
         changed()
       })
     }
-    const content = new MutationObserver(request)
-    const parent = new MutationObserver(()=>{
-      if (root?.querySelector(':scope > .md-meta-block') !== block) request()
+    const observer = new MutationObserver(records=>{
+      if (records.some(record=>record.target!==root) || root?.querySelector(':scope > .md-meta-block') !== block) request()
     })
     const bind = () => {
       const next = document.getElementById('write')
-      if (root !== next) {
-        root = next
-        parent.disconnect()
-        if (root) parent.observe(root,{childList:true})
-      }
-      const node = root?.querySelector(':scope > .md-meta-block') ?? null
-      if (node !== block) {
-        block = node
-        content.disconnect()
-        if (block) content.observe(block,{childList:true,subtree:true,characterData:true})
-      }
+      const node = next?.querySelector(':scope > .md-meta-block') ?? null
+      if (next===root && node===block) return
+      observer.disconnect()
+      root = next; block = node
+      if (root) observer.observe(root,{childList:true})
+      if (block) observer.observe(block,{childList:true,subtree:true,characterData:true})
     }
     bind()
     this.committed = request
     return { request, dispose:()=>{
       this.committed = undefined
       cancelAnimationFrame(frame)
-      parent.disconnect();content.disconnect();this.clear()
+      observer.disconnect();this.clear()
     } }
   }
   private committed?:()=>void

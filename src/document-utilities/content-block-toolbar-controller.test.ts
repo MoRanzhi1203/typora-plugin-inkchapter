@@ -184,6 +184,21 @@ function pointerDown(x = 120, y = 150): MouseEvent {
   })
 }
 
+it('shares fallback Markdown within a pass but refreshes both ordinals on the next edit',()=>{
+  let text = '~~~js\na\n~~~\n\n~~~py\nb\nc\n~~~'
+  const read = vi.fn(()=>text)
+  harness = createHarness({source:()=>null, get markdown(){return read()} })
+  read.mockClear()
+  harness.controller.syncGeometry()
+  expect(read).toHaveBeenCalledTimes(1)
+  expect(harness.barFor('long')?.textContent).toContain('1 行')
+  expect(harness.barFor('short')?.textContent).toContain('2 行')
+  text = text.replace('a\n','a\nb\nc\n')
+  harness.controller.syncGeometry()
+  expect(read).toHaveBeenCalledTimes(2)
+  expect(harness.barFor('long')?.textContent).toContain('3 行')
+})
+
 let harness: Harness | null = null
 
 beforeEach(() => {
