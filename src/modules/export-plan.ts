@@ -1,5 +1,4 @@
-import { exportObjectLinks } from '../heading-numbering/export-object-links'
-import { markdownColumns } from '../heading-numbering/export-table-columns'
+import { exportBlocks } from '../heading-numbering/export-object-links'
 import type { ModuleScope } from '../core/module-runtime'
 import type { ExportNumbers } from '../heading-numbering/export-numbers'
 import { scanMarkdownNumberedObjects, visibleCaption, type ScannedNumberedObject } from '../heading-numbering/object-number-persistence'
@@ -34,25 +33,21 @@ export function exportContext(host: PackageHost, scope: ModuleScope) {
   const style = () => scope.get<import('../heading-numbering/typography-control').TypographyControl>('heading.typography')?.exportStyle() ?? { typography:undefined,title:false }
   const plan = ({ key: file, markdown }: ReturnType<typeof source>): ExportNumbers => {
     // Typora exports the same source headings and TOC it is editing.
-    const lines = markdown.split(/\r\n?|\n/)
-    const scan = scanMarkdownNumberedObjects(markdown)
-    const { objects } = scan
     // Each installed caption kind exposes the same per-host snapshot. Read it once per export.
     const captions = scope.get<CaptionReader>('figure.captions') ?? scope.get<CaptionReader>('table.captions')
       ?? scope.get<CaptionReader>('code.captions')
-    const labels = captions?.(markdown)
-    const binding = (obj: ScannedNumberedObject) => labels?.get(obj.kind)?.[obj.ordinal] ?? ({
+    const frame = captions?.(markdown)
+    const scan = frame?.scan ?? scanMarkdownNumberedObjects(markdown)
+    const binding = (obj: ScannedNumberedObject) => frame?.labels.get(obj.kind)?.[obj.ordinal] ?? ({
       caption: obj.duplicateCaptions.length ? null : visibleCaption(obj) ?? null,
       existing: !!obj.caption, below: obj.caption?.placement === 'below',
     })
-    const of = (kind: ScannedNumberedObject['kind']) => objects.filter(item => item.kind === kind)
-    const fences = of('code').map(o => ({ ...binding(o), body: lines.slice(o.startLine, o.endLine - 1).join('\n') }))
     const formulas = equations().map(p => p.sourceNumberPresent ? null : p.renderedNumber)
-    return { ...style(),links:exportObjectLinks(scan, formulas),headings: [], fences, formulas, columns: markdownColumns(markdown, { objects }), figures: of('figure').map(binding), tables: of('table').map(binding),
-      styled: true, imageData: localImageResolver(file, markdown) }
+    return { ...style(), ...exportBlocks(markdown,scan,scan.objects,formulas,binding), headings:[],
+      imageData: localImageResolver(file, markdown) }
   }
-  const capture = () => {
-    const start = source(), value = plan(start), appearance = JSON.stringify(style())
+  const capture = (start = source()) => {
+    const value = plan(start), appearance = JSON.stringify(style())
     return () => {
       const live = source()
       return start.generation === live.generation && start.key === live.key && start.revision === live.revision &&

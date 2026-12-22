@@ -1,5 +1,23 @@
+import { markdownColumns } from './export-table-columns'
+import type { ExportNumbers } from './export-numbers'
 import { resolveObjectReferences, type ObjectMode, type ReferenceTarget, type ResolvedReference } from './object-links'
 import { visibleCaption, type ParsedNumberedObjects } from './object-number-persistence'
+
+/** Both packages project the same coordinates; only caption ownership differs. */
+export function exportBlocks<T extends { kind:string; startLine:number; endLine:number }>(
+  markdown:string, scan:ParsedNumberedObjects, objects:readonly T[], formulas:(string|null)[],
+  binding:(object:T)=>NonNullable<ExportNumbers['figures']>[number], references?:ResolvedReference[],
+) {
+  const lines = markdown.split(/\r\n?|\n/)
+  const fences:ExportNumbers['fences'] = [], figures:NonNullable<ExportNumbers['figures']> = [], tables:typeof figures = []
+  for (const item of objects) {
+    if (item.kind === 'code') fences.push({ ...binding(item), body:lines.slice(item.startLine,item.endLine-1).join('\n') })
+    else if (item.kind === 'figure') figures.push(binding(item))
+    else if (item.kind === 'table') tables.push(binding(item))
+  }
+  return { links:exportObjectLinks(scan,formulas,references), fences, formulas, figures, tables,
+    columns:markdownColumns(lines,{ objects }), styled:true }
+}
 
 export class ObjectExportError extends Error {
   constructor() { super('题注或交叉引用与文档不一致，请检查文档对象后再导出') }

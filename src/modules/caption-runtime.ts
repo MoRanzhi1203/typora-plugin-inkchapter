@@ -15,7 +15,7 @@ import { captionNumberControls, migrateObjectNumberingConfig } from '../heading-
 import { getPublicPresetOptions, selectObjectPreset } from '../heading-numbering/object-numbering-presets'
 import type { ObjectNumberingConfig } from '../heading-numbering/object-numbering-engine'
 import { ObjectNumberPersistenceService } from '../heading-numbering/object-number-persistence-service'
-import { scanMarkdownNumberedObjects, visibleCaption, type ObjectNumberingConfigs } from '../heading-numbering/object-number-persistence'
+import { scanMarkdownNumberedObjects, visibleCaption, type ObjectNumberingConfigs, type ParsedNumberedObjects } from '../heading-numbering/object-number-persistence'
 import { headingDocumentKey, documentKeyReader } from './document-context'
 import { readObjectStructure } from './structure-snapshot'
 import { headingScope } from './heading-scope'
@@ -26,7 +26,7 @@ import '../heading-numbering/caption-layout.scss'
 
 type Position = 'above' | 'below'
 interface Label { caption: string | null; existing: boolean; below: boolean }
-export type CaptionReader = (markdown: string) => ReadonlyMap<string, readonly Label[]> | undefined
+export type CaptionReader = (markdown: string) => { scan:ParsedNumberedObjects; labels:ReadonlyMap<string, readonly Label[]> } | undefined
 
 class CaptionPage extends SettingTab {
   constructor(private kind: Kind, private title: string, private settings: PackageHost['settings'], private signal: AbortSignal,
@@ -169,7 +169,8 @@ function captionRuntime(host: PackageHost, source: ReturnType<typeof requireSour
     }
     const rules = configs()
     const targets = adapter.collectTargets().filter(t => rules[t.type].enabled)
-    const sources = scanMarkdownNumberedObjects(markdown, rules).objects
+    const scan = scanMarkdownNumberedObjects(markdown, rules)
+    const sources = scan.objects
     const { snapshot, preceding } = readObjectStructure(settings, area, chapter, authority, targets.map(t => t.root),app.workspace.activeFile)
     const descriptors = adapter.toDescriptors(targets), names = new Map<CaptionTarget, CaptionRecord | null>()
     for (const record of records) {
@@ -222,7 +223,7 @@ function captionRuntime(host: PackageHost, source: ReturnType<typeof requireSour
       }
     }
     if (doc !== key() || chapter !== chapterKey() || !area.isConnected || !current()) { clear(); return }
-    return { labels, styled, desired, semanticNames }
+    return { scan, labels, styled, desired, semanticNames }
   }
   const refresh = () => {
     if (!current()) { clear(); return }
@@ -302,7 +303,8 @@ function captionRuntime(host: PackageHost, source: ReturnType<typeof requireSour
   }
   return { collectors, schedule, dispose, key, persistence, captionFrame, image, semanticName, read: (markdown: string) => {
     if (!current() || markdown !== editor.getMarkdown()) return undefined
-    return plan(markdown)?.labels
+    const result = plan(markdown)
+    return result && { scan:result.scan, labels:result.labels }
   } }
 }
 
