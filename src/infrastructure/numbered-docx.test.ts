@@ -173,3 +173,24 @@ it.runIf(pandoc)('applies the same gallery approval to Markdown, shared links an
     expect(approve).toHaveBeenCalledOnce()
   } finally { vi.unstubAllGlobals(); view.close() }
 })
+
+it.runIf(pandoc)('keeps real H1 anchors and distinct title/author metadata through the DOCX writer', () => {
+  const view = new JSDOM().window
+  vi.stubGlobal('DOMParser',view.DOMParser)
+  vi.stubGlobal('XMLSerializer',view.XMLSerializer)
+  vi.stubGlobal('document',view.document)
+  try {
+    const roundTrip = (title:string) => {
+      const source = '---\ntitle: '+title+'\nauthor: Editor\ninkchapter:\n  version: 1\n---\n\n# An example\n\nText'
+      const data = renderNumberedDocx(pandoc!,process.cwd(),source,[],{typography:academic,title:true})
+      const json = spawnSync(pandoc!,['-f','docx','-t','json'],{input:new Uint8Array(data),windowsHide:true,timeout:15000})
+      expect(json.status).toBe(0)
+      return JSON.parse(json.stdout.toString())
+    }
+    const single = roundTrip('An example')
+    expect(single.meta.title).toBeUndefined()
+    expect(JSON.stringify(single.meta.author)).toContain('Editor')
+    expect(single.blocks[0]).toMatchObject({t:'Header',c:[1,['an-example',[],[]],[{t:'Str',c:'An'},{t:'Space'},{t:'Str',c:'example'}]]})
+    expect(JSON.stringify(roundTrip('Preface').meta.title)).toContain('Preface')
+  } finally { vi.unstubAllGlobals(); view.close() }
+})

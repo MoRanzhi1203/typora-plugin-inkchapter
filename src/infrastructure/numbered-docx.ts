@@ -93,6 +93,12 @@ export function renderNumberedDocx(pandoc: string, cwd: string, markdown: string
   const ast = JSON.parse(convert(materializeFormulaTagNumbers(markdown), 'gfm+tex_math_dollars', 'json').toString('utf8'))
   // Internal properties have no role in the writer or template metadata.
   if (ast.meta) delete ast.meta.inkchapter
+  const first = ast.blocks[0]
+  const title = ast.meta?.title
+  if (theme.typography && first?.t === 'Header' && first.c[0] === 1 && title?.t === 'MetaInlines' &&
+    title.c.every((i: Inline) => i.t === 'Str' || i.t === 'Space') && JSON.stringify(title.c) === JSON.stringify(first.c[2])) {
+    delete ast.meta.title
+  }
   const file = cwd + '/document.md'
   const plan = wordImagePlan(markdown, file)
   embedWordImages(ast.blocks, plan, localImageResolver(file, markdown, images))

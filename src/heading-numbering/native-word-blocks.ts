@@ -39,12 +39,51 @@ function restoreImageParagraphs(parts:string[], plan:ExportNumbers, doc?:Documen
   }
 }
 
+// Typora serializes metadata as a Haskell list. Split only its outer pairs:
+// commas and keys inside quoted text, arrays or nested MetaMaps are data.
+function wordMetadata(source: string, first: string | undefined, professional: boolean) {
+  const meta = /^(Pandoc \(Meta \{unMeta = fromList \[)(.*)(\]\}\))$/.exec(source)
+  if (!meta || !meta[2]) return source
+  const heading = professional && first && /^\[Header 1 \("(?:[^"\\]|\\.)*", \[\], \[\]\) (\[.*?\])\]?$/.exec(first)
+  const entries: string[] = []
+  const stack: string[] = []
+  let quoted = false, start = 0
+  for (let i = 0; i < meta[2].length; i++) {
+    const c = meta[2][i]
+    if (quoted && c === '\\') { i++; continue }
+    if (c === '"') quoted = !quoted
+    else if (!quoted) {
+      if (c === '(') stack.push(')')
+      else if (c === '[') stack.push(']')
+      else if (c === '{') stack.push('}')
+      else if (c === ')' || c === ']' || c === '}') {
+        if (stack.pop() !== c) return source
+      } else if (c === ',' && !stack.length) {
+        entries.push(meta[2].slice(start,i))
+        start = i + 1
+      }
+    }
+  }
+  if (quoted || stack.length) return source
+  entries.push(meta[2].slice(start))
+  // Keep the real heading (and its anchor). Unknown or rich titles stay intact.
+  const kept = entries.filter(entry => {
+    if (/^\s*\("inkchapter",/.test(entry)) return false
+    if (!heading) return true
+    const title = /^\s*\("title",\s*MetaInlines (\[.*\])\)\s*$/.exec(entry)
+    return !title || !/^\[\s*Str "(?:[^"\\]|\\.)*"(?:,\s*(?:Space|Str "(?:[^"\\]|\\.)*"))*\]$/.test(title[1]) ||
+      title[1].replace(/^\[\s*/, '[') !== heading[1].replace(/^\[\s*/, '[')
+  })
+  return meta[1] + kept.join(',') + meta[3]
+}
+
 /** Typora separates top-level Pandoc blocks with a newline and comma. */
 export function numberNativeBlocks(native: string, plan: ExportNumbers, doc = globalThis.document): string {
   if (!native.startsWith('Pandoc (Meta ')) return native
   // Pandoc's writer separates top-level blocks at column two. Keep nested
   // table cells and code strings opaque; do not guess when counts differ.
   const parts = native.split(/\n (?=[\[,])/)
+  parts[0] = wordMetadata(parts[0], parts[1], !!plan.typography)
   const paragraph = (kind: CaptionKind, value: string, text: string, below: boolean) => {
     if (!plan.styled) return value
     if (kind !== 'code' && /^Para \[(?:Str "(?:[^"\\]|\\.)*"|Space|,\s*)+\]$/.test(value))
