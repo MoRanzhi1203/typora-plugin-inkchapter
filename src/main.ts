@@ -2756,9 +2756,10 @@ export default class extends Plugin<InkChapterSettings> {
         if (!service || this.source.binding().mismatch) return null
         const markdown = editor.getMarkdown()
         const file = readEditorBoundFilePath() ?? ''
-        return { ...exportNumbers(markdown, service.materializeNumberedMarkdown(markdown)),
+        const style = typography.forExport()
+        return { ...exportNumbers(markdown, service.materializeNumberedMarkdown(markdown),style ? 'professional' : 'source'),
           imageData:localImageResolver(file, markdown, this.exportImageOptions(file, markdown)),
-          typography: typography.forExport(), title: isTitle() }
+          typography:style, title:isTitle() }
       }
       this.register(bindNumberedHtml((editor as unknown as { export?: Parameters<typeof bindNumberedHtml>[0] }).export,
         resolveExportNumbers, message => this.tasks.error(message), () => this.tasks.begin('准备导出内容')))

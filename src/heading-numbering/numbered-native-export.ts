@@ -5,7 +5,16 @@ import { htmlTableBindings } from '../infrastructure/word-html-table'
 type Materialization = ReturnType<ObjectNumberPersistenceService['materializeNumberedMarkdown']>
 import { markdownColumns } from './export-table-columns'
 export { markdownColumns } from './export-table-columns'
-export function exportNumbers(markdown: string, { objectPlan, scan, references }: Materialization) {
+export function exportNumbers(markdown: string, { objectPlan, scan, references, headingPlan, showHeadingNumbers }: Materialization,
+  presentation:'source'|'professional' = 'source') {
+  // The detached professional copy fills only absent prefixes. Preserve manual and already-saved numbers.
+  const headings = presentation === 'professional' && showHeadingNumbers ? headingPlan.headings.map(item=>{
+    const { level,before,after,title,action,detected } = item
+    const marker = /^ {0,3}#{1,6}[ \t]+/.exec(before)?.[0]
+    const insert = action === 'write' && !detected && marker && title && before === marker+title &&
+      after.startsWith(marker) && after.endsWith(title)
+    return { level,prefix:insert ? after.slice(marker.length,after.length-title.length) : '' }
+  }) : []
   const lines = markdown.split(/\r\n?|\n/)
   // Only an explicit numbered Markdown copy may fill a historical gap.
   const binding = (o: Materialization['objectPlan']['objects'][number]) => ({
@@ -24,7 +33,7 @@ export function exportNumbers(markdown: string, { objectPlan, scan, references }
   const htmlTables = typeof document !== 'undefined' && /<table\b/i.test(markdown)
     ? htmlTableBindings(markdown,document) : []
   const imageParagraphs = markdown.match(/^ {0,3}<p(?:[ \t][^>]*)?>[^\r\n]*<img\b[^\r\n]*<\/p>[ \t]*$/gim) ?? []
-  return { links:exportObjectLinks(scan, formulas, references), imageParagraphs, headings: [] as import('./export-numbers').ExportNumbers['headings'], fences, formulas, figures: captions('figure'), tables: captions('table'), htmlTables, columns:markdownColumns(markdown,objectPlan), styled: true }
+  return { links:exportObjectLinks(scan, formulas, references), imageParagraphs, headings, fences, formulas, figures: captions('figure'), tables: captions('table'), htmlTables, columns:markdownColumns(markdown,objectPlan), styled: true }
 }
 export type { ExportNumbers } from './export-numbers'
 

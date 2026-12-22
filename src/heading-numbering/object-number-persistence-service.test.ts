@@ -673,3 +673,17 @@ it('synchronizes a native equation label and exports only the original math with
   expect(result.innerHTML).not.toContain('ic:eqref')
   h.service.dispose()
 })
+
+it('shares missing professional prefixes between web and Word while leaving source mode and saved labels intact',()=>{
+  const md='# Book\n\n## Body\n\n## 2. Existing\n'
+  const h=createHarness(md)
+  const snapshot=h.service.materializeNumberedMarkdown(md)
+  const plan=exportNumbers(md,snapshot,'professional')
+  expect(plan.headings.map(h=>h.prefix)).toEqual(['','1. ',''])
+  const doc=new (require('jsdom').JSDOM)().window.document as Document
+  const html='<h1>Book</h1><h2>Body</h2><h2>2. Existing</h2>'
+  expect(numberHtmlFragment(doc,html,plan)).toBe('<h1>Book</h1><h2>1. Body</h2><h2>2. Existing</h2>')
+  expect(numberHtmlFragment(doc,html,exportNumbers(md,snapshot))).toBe(html)
+  expect(exportNumbers(md,{...snapshot,showHeadingNumbers:false},'professional').headings).toEqual([])
+  expect(h.markdown()).toBe(md)
+})

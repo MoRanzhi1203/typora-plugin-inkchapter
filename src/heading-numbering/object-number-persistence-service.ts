@@ -433,7 +433,8 @@ export class ObjectNumberPersistenceService {
     const overrides = this.deps.getSourceOverrideEntries()
     // §18 — the export copy fills MISSING numbers and preserves REAL source
     // numbers. It never silently repairs a wrong number the user has not fixed.
-    const headingPlan = planHeadingNumberPersistence(markdown, this.deps.getHeadingSettings(), {
+    const headingSettings = this.deps.getHeadingSettings()
+    const headingPlan = planHeadingNumberPersistence(markdown, headingSettings, {
       mode: 'export',
       policy: 'preserve',
       overrideEntries: overrides.entries,
@@ -444,12 +445,12 @@ export class ObjectNumberPersistenceService {
       mode: 'export',
       policy: 'preserve',
       configs: this.deps.getObjectNumberingConfigs(),
-      headingSettings: this.deps.getHeadingSettings(),
+      headingSettings,
       overrideEntries: overrides.entries,
       counterPolicy: overrides.counterPolicy,
       // A copy preserves existing source numbers, even if the owner is known.
     })
-    return { headingPlan, objectPlan, scan, references }
+    return { headingPlan, objectPlan, scan, references, showHeadingNumbers:headingSettings.headingNumberingVisible !== false }
   }
 
   exportNumberedMarkdown(): ObjectNumberExportResult {
