@@ -204,12 +204,15 @@ function captionRuntime(host: PackageHost, source: ReturnType<typeof requireSour
         const index = indices.get(target)!, state = states[index], entry = entries[index]
         if (!state || state.stableIdentity !== entry.stableIdentity) throw Error('题注对象未能匹配')
         const obj = objects[target.ordinal], caption = obj.caption
-        const name = caption?.title?.trim() || (!caption || kind === 'figure' ? entry.name : '')
+        const embedded = !!obj.definition?.imageTitle
+        const name = embedded ? caption?.title ?? '' : caption?.title?.trim() || (!caption || kind === 'figure' ? entry.name : '')
         if (name && !obj.blocked && !obj.duplicateCaptions.length) semanticNames.set(target.root, name)
         const position = caption?.placement ?? rule.position
         const side = position === 'below' ? 'below' : 'above'
         const existing = !!caption || adapter.hasHtmlTableCaption(target)
-        if (existing) styled.push({ target, position: side, prefix: rule.prefix, explicit: !!obj.definition, title: caption?.title, showNumbering: rule.showNumbering,
+        if (embedded) desired.push({ target, title:name, label:obj.definition!.mode === 'none' ? name : obj.definition!.text,
+          position:'below', showNumbering:rule.showNumbering, prefix:rule.prefix, captionId:'auto-figure-' + target.ordinal })
+        else if (existing) styled.push({ target, position: side, prefix: rule.prefix, explicit: !!obj.definition, title: caption?.title, showNumbering: rule.showNumbering,
           fallback: !caption?.title ? obj.figureAlt?.trim() : undefined })
         else desired.push({ target, title: entry.name, label: state.renderedLabel, position: side,
           showNumbering: rule.showNumbering, prefix: rule.prefix,

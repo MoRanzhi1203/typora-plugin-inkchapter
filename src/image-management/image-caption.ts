@@ -17,6 +17,6 @@ export type FigureLookup = (source:string) => ReturnType<typeof figureBindings>
 
 /** A standalone image editor must not treat a managed name as alt text. */
 export const unboundFigures: FigureLookup = source => {
-  if (!source.includes('"ic:figure')) return () => undefined
-  return ref => /^\s*\[[^\r\n]*\]\(#.*"ic:figure/.test(source.slice(ref.tokenEnd)) ? { blocked:true } : undefined
+  if (!source.includes('ic:figure')) return () => undefined
+  return ref => source.slice(ref.tokenStart,ref.tokenEnd).includes('ic:figure') || /^\s*\[[^\r\n]*\]\(#.*"ic:figure/.test(source.slice(ref.tokenEnd)) ? { blocked:true } : undefined
 }

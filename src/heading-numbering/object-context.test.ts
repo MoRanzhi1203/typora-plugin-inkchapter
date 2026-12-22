@@ -131,3 +131,17 @@ it('uses one anchored editor, ignores unfinished IME and cancels on an outside p
   expect(document.querySelector('[data-inkchapter-caption-dialog]')).toBeNull()
   expect(apply).toHaveBeenCalledTimes(1)
 })
+
+it('suppresses only the verified image protocol on hover, restoring titles on dispose', () => {
+  const {view,get} = context('![图 1 甲](a.png "ic:figure#fig-a")\n\n![乙](b.png "作者说明")',
+    '<p><span class="md-image"><img title="ic:figure#fig-a"></span></p><p><span class="md-image"><img title="作者说明"></span></p>')
+  const nav = bindReferenceNavigation(()=>view)
+  const [a,b] = Array.from(document.querySelectorAll('img'))
+  b.dispatchEvent(new Event('pointerover'))
+  expect(b.title).toBe('作者说明')
+  a.dispatchEvent(new Event('pointerover'))
+  expect(a.hasAttribute('title')).toBe(false)
+  expect(get('img')?.persistentId).toBe('fig-a')
+  nav.dispose()
+  expect(a.title).toBe('ic:figure#fig-a')
+})

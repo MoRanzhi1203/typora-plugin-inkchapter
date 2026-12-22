@@ -46,12 +46,19 @@ export function planImageEdit(source: string, ref: MarkdownImageReference, patch
     if (bound?.blocked) throw Error('无法核实图名归属，请先检查文档对象。')
     if (bound) {
       const { alt, ...other } = patch
-      const edits = [...bound.rename(alt), ...planImageEdit(source,ref,other,lookup)]
+      const edits = bound.rename(alt)
+      if (bound.embedded && edits.length && Object.keys(other).length) {
+        // Both changes own the same token. Compose them before adding the reference patches.
+        const first = edits[0]
+        const [renamed] = parseMarkdownImageReferences(first.after,'')
+        if (!renamed || renamed.tokenStart !== 0 || renamed.tokenEnd !== first.after.length) throw Error('图片属性无法核对。')
+        first.after = editImage(first.after,renamed,other,lookup)
+      } else edits.push(...planImageEdit(source,ref,other,lookup))
       const next = applySourcePatches(source,edits)
       const index = parseMarkdownImageReferences(source,'').findIndex(r => r.tokenStart === ref.tokenStart && r.tokenEnd === ref.tokenEnd)
       const image = parseMarkdownImageReferences(next,'')[index]
       const after = image && lookup(next)(image)
-      if (!after || after.blocked || after.id !== bound.id || after.mode !== bound.mode || image.altText !== ref.altText
+      if (!after || after.blocked || after.id !== bound.id || after.mode !== bound.mode || (!bound.embedded && image.altText !== ref.altText)
           || after.name !== (alt.trim() || bound.fallback)) throw Error('图名或引用校验失败。')
       return edits
     }
@@ -102,7 +109,9 @@ export function planImageEdit(source: string, ref: MarkdownImageReference, patch
       if (title == null || (title && !/^(?:"[^"\r\n]*"|'[^'\r\n]*'|\([^()\r\n]*\))$/.test(title)))
         throw Error('请先将复杂标题图片转为直接引用')
       if (!before.startsWith('![') || /[\r\n]/.test(before)) throw Error('无法识别原始图片标记')
-      after = `<img src="${escape(ref.rawDestination.replace(/^<([^<>]*)>$/,'$1'))}" alt="${escape(ref.altText)}"${title ? ` title="${escape(title.slice(1,-1))}"` : ''}>`
+      const encoded = escape(ref.altText)
+      const alt = /^['"]ic:figure(?::manual|:none)?#/.test(title) ? encoded.replace(/&amp;#(\d{1,3});/g,'&#$1;') : encoded
+      after = `<img src="${escape(ref.rawDestination.replace(/^<([^<>]*)>$/,'$1'))}" alt="${alt}"${title ? ` title="${escape(title.slice(1,-1))}"` : ''}>`
     }
     if (patch.alt !== undefined) after = attribute(after, 'alt', patch.alt)
     if (patch.src !== undefined) after = attribute(after, 'src', patch.src)

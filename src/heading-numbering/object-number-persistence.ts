@@ -7,10 +7,9 @@ import { decodeHtmlEntities, parseMarkdownImageReferences } from '../image-manag
  * authority the body/outline renderer consumes — so a heading renumber can never
  * leave `图 1-3` behind under chapter 2.
  *
- * The planner only ever writes the caption LINE (or the `\tag{…}` token for a
- * formula). It never touches the image URL, the table structure, the code fence
- * or the LaTeX body. Every rule is idempotent: computing the plan twice against
- * its own output produces zero edits.
+ * Managed images own their label; tables and code own a separate caption.
+ * Never write an automatic number into math source or change a resource path.
+ * Reapplying a completed plan must yield zero edits.
  *
  * Pure contract: no DOM, no host state, no I/O.
  */
@@ -980,6 +979,14 @@ export function analyzeObjectNumbers(markdown: string, options: ObjectNumberPlan
         name: object.kind === 'formula' ? definition?.text ?? '' : caption?.title || insertionName(object),
       })
     }
+    if (plan.entry.action === 'write' && object.kind === 'figure' && options.mode === 'source') {
+      // Never create a second source paragraph. Occupied titles and complex expressions stay untouched.
+      const range = object.sourceRange, raw = markdown.slice(range.start,range.end), f = figureFields(raw)
+      if (f && f.title == null && lines[range.startLine].trim() === raw && isStandaloneParagraph(lines,range.startLine)
+          && !/[&\\<>[\]]/.test(raw.slice(f.a,f.b))) {
+        typedNumbers.push({line:object.startLine,...figurePatch(markdown,range,plan.entry.after!,'','auto')})
+      } else { plan.entry.action = 'preserve'; plan.entry.after = null; plan.entry.ownership = 'none' }
+    }
     planned.push(plan.entry)
     ownership[identity] = {
       identity,
@@ -992,15 +999,6 @@ export function analyzeObjectNumbers(markdown: string, options: ObjectNumberPlan
       updatedAt: now,
     }
 
-    if (plan.insertion && object.kind === 'figure' && options.mode === 'source') {
-      // Never create a second source paragraph. Occupied titles and complex expressions stay untouched.
-      const range = object.sourceRange, raw = markdown.slice(range.start,range.end), f = figureFields(raw)
-      if (f && f.title == null && lines[range.startLine].trim() === raw && isStandaloneParagraph(lines,range.startLine)
-          && !/[&\\<>[\]]/.test(raw.slice(f.a,f.b))) {
-        typedNumbers.push({line:object.startLine,...figurePatch(markdown,range,plan.entry.after!,'','auto')})
-      } else { plan.entry.action = 'preserve'; plan.entry.after = null; plan.entry.ownership = 'none' }
-      plan.insertion = undefined
-    }
     if (plan.replacement && object.captionRange && caption?.numberOffset != null) {
       typedNumbers.push({ line: caption.line, start: object.captionRange.start + caption.numberOffset, before: caption.numberText, after: expectedNumber })
     } else if (plan.replacement) replacements.set(plan.replacement.line - 1, plan.replacement.after)
@@ -1173,17 +1171,10 @@ function decideObjectAction(input: DecideObjectInput): DecideObjectResult {
   }
 
   // ── preserve policy: never rewrite an existing caption ──
-  if ((options.policy === 'preserve' || (object.kind === 'code' && options.maintainManaged)) && !managed) {
-    if (caption) {
-      entry.ownership = 'user-preserved'
-      entry.action = 'preserve'
-      return { entry: finalizeEntry(entry, input) }
-    }
-    const insertion = planCaptionInsertion(input.lines, object, buildCaptionLine(object.kind, config.prefix, expectedNumber, insertionName(object)), normalizedPosition(object.kind, config))
-    entry.ownership = 'inkchapter'
-    entry.action = 'write'
-    entry.after = insertion.caption
-    return { entry: finalizeEntry(entry, input), insertion: { index: insertion.index, lines: insertion.lines } }
+  if (caption && (options.policy === 'preserve' || (object.kind === 'code' && options.maintainManaged)) && !managed) {
+    entry.ownership = 'user-preserved'
+    entry.action = 'preserve'
+    return { entry: finalizeEntry(entry, input) }
   }
 
   // ── adopt / replace ─────────────────────────────────────
@@ -1216,10 +1207,11 @@ function decideObjectAction(input: DecideObjectInput): DecideObjectResult {
     return result
   }
 
-  const insertion = planCaptionInsertion(input.lines, object, buildCaptionLine(object.kind, config.prefix, expectedNumber, insertionName(object)), normalizedPosition(object.kind, config))
   entry.ownership = 'inkchapter'
   entry.action = 'write'
-  entry.after = insertion.caption
+  entry.after = buildCaptionLine(object.kind, config.prefix, expectedNumber, insertionName(object))
+  if (object.kind === 'figure' && options.mode === 'source') return {entry:finalizeEntry(entry,input)}
+  const insertion = planCaptionInsertion(input.lines,object,entry.after,normalizedPosition(object.kind,config))
   return { entry: finalizeEntry(entry, input), insertion: { index: insertion.index, lines: insertion.lines } }
 }
 

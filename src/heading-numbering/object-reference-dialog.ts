@@ -108,6 +108,8 @@ function definitionRole(item: DocumentObject) {
   return 'ic:' + role + (item.mode === 'auto' ? '' : ':' + item.mode)
 }
 
+// Suppress only a verified protocol tooltip while the pointer is over its image.
+const hoveredTitles = new WeakMap<HTMLImageElement,string>()
 const hosts = { figure:':is(p:has(.md-image img), .md-htmlblock:has(img))', table: 'figure.md-table-fig', code:'pre.md-fences', formula:'.md-math-block' }
 
 function step(block: Element, above: boolean) {
@@ -156,7 +158,7 @@ export function objectContextTarget(view: DocumentObjectRegistry, el: Element): 
   if (kind === 'figure' && block.querySelectorAll('img').length !== 1) return
   if (item.imageTitle) {
     const image = block.querySelector('img')
-    if (row || image?.getAttribute('title') !== item.imageTitle) return
+    if (row || !image || (image.getAttribute('title') ?? hoveredTitles.get(image)) !== item.imageTitle) return
   } else if (item.metadataRange) {
     const title = step(block,kind === 'table' || kind === 'code')
     const anchor = title?.querySelector<HTMLAnchorElement>('.md-link > a.md-inner-link')
@@ -261,8 +263,31 @@ export function bindReferenceNavigation(current: () => DocumentObjectRegistry | 
     highlighted.dataset.inkchapterObjectTarget = 'true'
     timer = setTimeout(clear,1100)
   }
+  let hovered:HTMLImageElement | undefined
+  const restoreTitle = () => {
+    if (!hovered) return
+    const title = hoveredTitles.get(hovered)
+    if (title && !hovered.hasAttribute('title')) hovered.title = title
+    hoveredTitles.delete(hovered)
+    hovered = undefined
+  }
+  const hover = (event:Event) => {
+    const img = event.target
+    if (!(img instanceof HTMLImageElement) || !img.title.startsWith('ic:figure') || !img.closest('#write')) return
+    const view = current()
+    if (!view || objectContextTarget(view,img)?.imageTitle !== img.title) return
+    restoreTitle()
+    hovered = img
+    hoveredTitles.set(img,img.title)
+    img.removeAttribute('title')
+  }
+  window.addEventListener('pointerover',hover,true)
+  window.addEventListener('pointerout',restoreTitle,true)
   window.addEventListener('click', follow, true)
   return { refresh, dispose:() => {
+    window.removeEventListener('pointerover',hover,true)
+    window.removeEventListener('pointerout',restoreTitle,true)
+    restoreTitle()
     window.removeEventListener('click', follow, true)
     for (const a of previous) a.removeAttribute('data-inkchapter-object-link')
     for (const {restore} of protectedRows.values()) restore()

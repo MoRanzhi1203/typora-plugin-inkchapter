@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 import { parseMarkdownImageReferences } from './image-asset-model'
+import { figureBindings } from './managed-figure'
 import { insertedLocalImages } from './image-inline'
 import { editImage, pairedImageEdit } from './image-properties'
 
@@ -98,4 +99,14 @@ it('never re-encodes inline bytes and refuses a fixed height that would distort 
   const changed=editImage(md,a,{width:'50%',border:true})
   expect(parseMarkdownImageReferences(changed,file)[0].rawDestination).toBe(data)
   expect(()=>editImage(md,b,{width:'90px'})).toThrow(/固定高度/)
+})
+
+it('composes a figure name and layout in one token while preserving the reference and ID', () => {
+  const md = '![图 1 甲](a.png "ic:figure#fig-a")\n\n[甲](#fig-a "ic:name")'
+  const [image] = parseMarkdownImageReferences(md,file)
+  expect(()=>editImage(md,image,{alt:'覆盖'})).toThrow(/归属/)
+  const next = editImage(md,image,{alt:'乙 "A"',align:'right',border:true,width:'33%'},figureBindings)
+  expect(next).toContain('alt="图 1 乙 &#34;A&#34;" title="ic:figure#fig-a"')
+  expect(next).toContain('margin-left:auto;margin-right:0;border:1px solid #888;')
+  expect(next).toContain('[乙 "A"](#fig-a "ic:name")')
 })

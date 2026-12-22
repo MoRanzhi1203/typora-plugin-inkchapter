@@ -1,4 +1,5 @@
 import { scanMarkdownNumberedObjects, visibleCaption, type ObjectNumberingConfigs } from '../heading-numbering/object-number-persistence'
+import { figurePatch } from '../heading-numbering/figure-expression'
 import { objectLinkText, renameObjectLabel } from '../heading-numbering/object-links'
 import type { SourcePatch } from '../infrastructure/source-patches'
 import type { MarkdownImageReference } from './image-asset-model'
@@ -19,14 +20,16 @@ export function figureBindings(source:string, configs?:ObjectNumberingConfigs) {
     const label = visibleCaption(object)!
     const titleStart = object.captionRange.start + (caption.numberOffset ?? 0) + caption.numberText.length
     return {
-      blocked:false as const, name, label, id:definition.id, fallback, mode:definition.mode,
+      blocked:false as const, embedded:!!definition.imageTitle, name, label, id:definition.id, fallback, mode:definition.mode,
       rename(value:string):SourcePatch[] {
         const title = value.trim()
         if (!title && definition.mode === 'none') throw Error('无编号图题需要名称，请在文档对象中解除绑定。')
         if (title === name) return []
         const numbered = definition.mode !== 'none'
-        const patch = renameObjectLabel(source,definition.label,numbered ? titleStart : undefined,
-          numbered && title === fallback ? '' : title)
+        const patch = definition.imageTitle
+          ? figurePatch(source,object.sourceRange,numbered ? [caption.prefix,caption.numberText,title].filter(Boolean).join(' ') : title,
+            definition.id,definition.mode,definition.imageTitle)
+          : renameObjectLabel(source,definition.label,numbered ? titleStart : undefined,numbered && title === fallback ? '' : title)
         const patches = patch.before === patch.after ? [] : [patch]
         const nextName = title || fallback
         for (const link of links.references) {
