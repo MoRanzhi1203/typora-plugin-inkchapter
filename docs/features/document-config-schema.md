@@ -1,0 +1,51 @@
+# 文档属性与 ICME v1
+
+在完整包的命令面板运行“墨章：文档属性”。先保存新建稿件以建立文档身份。展开分组查看有效值，选择单项继承或修改数值，核对下方 YAML 预览，再点“应用到文档”。操作进入当前编辑器，可用 Ctrl+Z、Ctrl+Y 撤销和重做。按 Ctrl+S 才请求宿主保存。文档在预览后发生变化时，请重新打开面板。
+
+## 可携带的设置
+
+普通文稿不因打开而产生 YAML。墨章仅读取文件开头的文档头。示例中标题编号停止自动维护，仍显示可识别编号，检测保持开启；PNG 布局宽度 1200，输出倍率 2，目标宽度 2400 像素。
+
+~~~yaml
+---
+title: 实验报告
+inkchapter:
+  version: 1
+  heading:
+    enabled: false
+    headingNumberingVisible: true
+    numberingStart: h2
+  checks:
+    enabled: true
+    requireTitle: false
+  typography:
+    editorMode: professional
+    eastAsia: 仿宋
+    latin: Times New Roman
+    indent: 0
+  export:
+    width: 1200
+    scale: 2
+---
+~~~
+
+|组|覆盖项与适用范围|
+|---|---|
+|heading|enabled 控制维护，headingNumberingVisible 控制显示，numberingStart 取 h1 或 h2。逐标题例外仍走原有规则。|
+|checks|enabled 控制检测；requireTitle 检查题目，elevateHeadingIssues 提高标题问题等级。|
+|figure、table、code|enabled、maintainNumbering、showNumbering、checkNumbering，以及 prefix、startAt、minDigits、numberStyle、numberingMode。自动、固定和无编号仍由[对象](document-objects.md)决定。|
+|formula|仅 enabled，行内数学不计数。公式不带题注。|
+|typography|[文档排版](document-formatting.md)中的编辑和导出样式、字体、字号、行距、缩进、颜色、表格与目录。|
+|export|[PNG](png-export.md) 的 width、scale、horizontal、vertical、background，[PDF](pdf-export.md) 的 paper、landscape、margin、bodyWidth、bodyFont，及 caption、gap、group。单次导出选择先于文档默认值。|
+
+只固化上表可表示的有效设置，不复制设备路径、所有权记录、访问授权、命令、过滤器或用户模板库。单项修改只写相应覆盖；“固化当前文档设置”生成批量预览。“恢复全部继承”移除已知字段，保留版本和未知项。正文对象的显式选择不因固化而改变。
+
+## 从旧稿迁移
+
+先在原路径打开旧稿，选择“预览旧设置迁移”。检查标题、检测、排版和版式的差异。已有 YAML 与旧值冲突时保留 YAML，只补全缺项。应用后保存，关闭并重开，再复制到其他目录对照。旧路径记录仍保留，删除 YAML 覆盖后可能再次生效。文件夹排版和全局设置在其后继承。文档属性不会读取或转移其他设备的 Agent 信任。
+
+若出现版本未知、重复键、标签、锚点、别名、结构过深、文档头超过 128 KiB 或字段越界，请在源码模式修正文档头。此时不应用该组文档头的设置，也不覆盖原文。YAML 灰色区域沿用 Typora 原生显示。现阶段使用完整包命令；组合安装和旧联通偏好接口不可视作已具备全部 YAML 编辑功能。
+
+## Markdown 兼容性
+
+ICME 按四层解释：L1 为 CommonMark 的段落、标题、链接、图片与围栏，L2 为 GFM 表格等，L3 为宿主支持的 YAML、数学及脚注，L4 才是上述命名空间、[对象标识和引用](document-objects.md)、[题注](object-captions.md)及[编号](heading-numbering.md)。不用墨章时，链接和图名仍可读；普通阅读器不一定折叠元数据、解析数学、更新编号或支持跳转。旧纯文本题名先预览接管；版本变化不得通过打开或保存暗中迁移。
