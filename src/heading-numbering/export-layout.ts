@@ -1,32 +1,12 @@
+import type { DocumentPropertiesSession } from '../modules/document-properties-session'
 import { randomBytes } from 'crypto'
 import { CapabilityError } from '../core/capability-registry'
 import { canOpenDialog } from '../utils/ui-interaction'
 type Options = Record<string, unknown>
 interface Bridge { loadExportOption(input: Options): Options }
-export const layoutDefaults = {
-  width: 1200, scale: 2, horizontal: 48, vertical: 40, paper: 'A4', landscape: false,
-  margin: 25, background: 'inherit', caption: 87.5, gap: 6, group: 16,
-  bodyWidth: 0, bodyFont: 0,
-}
-export type Layout = typeof layoutDefaults
-const paperSizes: Record<string, number[]> = { A4: [210, 297], A3: [297, 420], Letter: [215.9, 279.4] }
-const bounds = {
-  width: [400, 3200], scale: [1, 3], horizontal: [0, 160], vertical: [0, 240], margin: [5, 60],
-  caption: [70, 120], gap: [0, 24], group: [8, 64],
-  bodyWidth: [0, 390], bodyFont: [0, 24],
-}
-export function checkedLayout(input: Layout): Layout {
-  const value = { ...layoutDefaults, ...input }
-  for (const [key, [min, max]] of Object.entries(bounds)) {
-    const n = value[key as keyof Layout]
-    if (typeof n !== 'number' || !Number.isInteger(key==='caption'?n*2:n) || n < min || n > max) throw Error('排版数值超出范围')
-  }
-  if (typeof value.landscape !== 'boolean' || typeof value.background !== 'string' || !['inherit','light','dark'].includes(value.background) ||
-    typeof value.paper !== 'string' || !Object.hasOwn(paperSizes, value.paper) || value.group <= value.gap ||
-    value.width - 2 * value.horizontal < 300 || (value.bodyWidth && value.bodyWidth < 60) ||
-    (value.bodyFont && value.bodyFont < 8)) throw Error('请检查纸张、正文宽度及题注间距')
-  return value
-}
+import { layoutDefaults, checkedLayout, bounds, paperSizes } from './layout-options'
+import type { Layout } from './layout-options'
+export { layoutDefaults, checkedLayout, type Layout } from './layout-options'
 
 export function withLayout(options: Options, settings: Layout): Options {
   const p = checkedLayout(settings)
@@ -77,7 +57,7 @@ export class ExportLayout {
   private once?: { key: string; settings: Layout }
   private dialog?: HTMLDialogElement
   constructor(private readonly key: () => string,
-    private readonly enabled: (type: string) => boolean = () => true) {}
+    private readonly enabled: (type: string) => boolean = () => true, private properties?:DocumentPropertiesSession) {}
 
   private bound?: () => boolean
   available() { return this.bound?.() === true && (this.enabled('pdf') || this.enabled('image')) }
@@ -145,7 +125,10 @@ export class ExportLayout {
 
   current(): Layout | undefined {
     try {
-      return decode(localStorage.getItem(this.storageKey(this.key(),'document')) ?? localStorage.getItem(layoutKey)) ?? undefined
+      const stored = decode(localStorage.getItem(this.storageKey(this.key(),'document')) ?? localStorage.getItem(layoutKey)) ?? undefined
+      const local = this.properties?.current().export
+      if (!local) return stored
+      try { return checkedLayout({...layoutDefaults,...stored,...local}) } catch { return stored }
     } catch { return undefined }
   }
 
@@ -206,7 +189,9 @@ export class ExportLayout {
     const formats = [this.enabled('image') && 'PNG', this.enabled('pdf') && 'PDF'].filter(Boolean)
     form.querySelector('option[value=once]')!.textContent = '下次 ' + formats.join(' 或 ') + ' 导出'
     const original = this.raw(key)
+    const documentEdit = key ? this.properties?.capture() : undefined
     const value = this.current() ?? { ...layoutDefaults }
+    const initial = { ...value }
     for (const [name, val] of Object.entries(value)) {
       const input = form.elements.namedItem(name) as HTMLInputElement
       if (!input) continue
@@ -240,7 +225,10 @@ export class ExportLayout {
         const scope = new FormData(form).get('scope')
         if (scope === 'document' && !key) throw Error('请先保存文档')
         if (typeof scope !== 'string' || !['once','global','document'].includes(scope)) throw Error('请重新选择应用范围')
-        this.save(key,scope,settings)
+        if (scope === 'document' && documentEdit) {
+          documentEdit.apply({export:Object.fromEntries(Object.entries(settings).filter(([k,v]) => initial[k as keyof Layout] !== v))})
+          this.once = undefined
+        } else this.save(key,scope,settings)
         dialog.close()
       } catch (err) { form.querySelector('output')!.textContent = (err as Error).message }
     }

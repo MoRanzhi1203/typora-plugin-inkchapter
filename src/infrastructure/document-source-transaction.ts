@@ -14,7 +14,7 @@ export interface SourceLease {
 }
 import { applySourcePatches, type SourcePatch } from './source-patches'
 export { applySourcePatches, editSourceLines, type SourcePatch } from './source-patches'
-export type SourceAction = 'save' | 'insert-toc' | 'migrate-indent' | 'numbering' | 'remove-owned-tag' | 'diagnostic' | 'image' | 'caption' | 'acceptance' | 'recovery' | 'agent'
+export type SourceAction = 'save' | 'properties' | 'insert-toc' | 'migrate-indent' | 'numbering' | 'remove-owned-tag' | 'diagnostic' | 'image' | 'caption' | 'acceptance' | 'recovery' | 'agent'
 
 /** Observe the host save without issuing our own write or restoring an older buffer. */
 export async function confirmDiskSave(expected: string, current: () => boolean,
@@ -89,6 +89,7 @@ export function commitSource(lease: SourceLease, action: SourceAction, next: str
   sectionMove?: Rotation
   reviewedBody?: ReviewedBody
   fenceLanguages?: readonly SourcePatch[]
+  allowProperties?: (before: string, after: string) => boolean
   allowIndentMigration?: (before: string, after: string) => boolean
   allowTagRemoval?: (before: string, after: string) => boolean
 }): 'UNCHANGED' | 'BUFFER_VERIFIED' {
@@ -110,6 +111,8 @@ export function commitSource(lease: SourceLease, action: SourceAction, next: str
     if (action !== 'agent' || host.fenceLanguages || !matchesSectionMove(lease.markdown,next,host.sectionMove)) throw Error('PROTECTED_SOURCE')
   } else if (action === 'recovery') {
     if (host.fenceLanguages || !host.authorizeRecovery) throw Error('SOURCE_WRITE_DENIED')
+  } else if (action === 'properties') {
+    if (host.fenceLanguages || !host.allowProperties?.(lease.markdown,next)) throw Error('PROTECTED_SOURCE')
   } else if (action === 'migrate-indent') {
     if (host.fenceLanguages || !host.allowIndentMigration?.(lease.markdown, next)) throw Error('PROTECTED_SOURCE')
   } else if (host.fenceLanguages) {

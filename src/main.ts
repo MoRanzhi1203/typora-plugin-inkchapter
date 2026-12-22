@@ -1,4 +1,5 @@
 import { reconcileNativeHeadings } from './infrastructure/native-heading-history'
+import { DocumentPropertiesSession } from './modules/document-properties-session'
 import { resolveHeadingChecks } from './settings/independent-controls'
 import { bindHostGuides } from './infrastructure/host-guides'
 import { codeLanguageOf } from './document-utilities/diagnostic-resources'
@@ -962,13 +963,14 @@ export default class extends Plugin<InkChapterSettings> {
   private imageProjectMigration?: ImageProjectMigrationController
 
   private readonly actions = new CapabilityRegistry()
-  private readonly source = new SourceSession({
+  private readonly source:SourceSession = new SourceSession({
     app: () => this.app,
     register: dispose => this.register(dispose),
     recoveryCommand: open => this.registerCommand({ id: 'inkchapter.document.recovery', title: '墨章：文档版本与恢复', scope: 'global', callback: open }),
     locked: () => this.userSourceLocked(),
     clearHints: () => this.hints?.clear(),
     changed: () => {
+      this.properties.clear()
       dismissDialog()
       this.cancelDiagnosticRefresh()
       this.documentHubAssetKnowledge.clear()
@@ -980,6 +982,7 @@ export default class extends Plugin<InkChapterSettings> {
     objects: () => this.objectNumberingPersistence,
     reconcile: () => this.numberingService?.reconcileAfterSourceWrite(),
     diagnostics: reason => this.documentUtilities?.requestDiagnosticsRefresh?.(reason),
+    allowProperties: (before,after) => this.properties.allows(before,after),
     allowIndentMigration: (before, after) => {
       const plan = migrateLegacyIndentMarkers(before)
       return plan.migrated && plan.overrides.length > 0 && plan.cleanMarkdown === after
@@ -990,6 +993,7 @@ export default class extends Plugin<InkChapterSettings> {
       return !!tag && before.slice(0, tag.start) + before.slice(tag.end) === after
     },
   })
+  private readonly properties = new DocumentPropertiesSession(this.source)
   private get tasks() { return this.source.tasks }
 
   /** A missing or failing lock authority cannot authorize file or source writes. */
@@ -1891,7 +1895,7 @@ export default class extends Plugin<InkChapterSettings> {
         return { ...o, before:label.caption, captionPlacement:label.below ? 'below' : 'above' }
       })
       const data = renderNumberedDocx(pandoc, dir, exported.markdown, bindings, {
-        links, columns, typography:exportTypography(documentTypography(editorPath)), title:isDocumentTitle(),
+        links, columns, typography:this.typographyControl ? this.typographyControl.forExport() : exportTypography(documentTypography(editorPath)), title:isDocumentTitle(),
       }, this.exportImageOptions(file, lease.markdown))
       if (!this.source.isCurrent(lease)) throw Error('文档已变化，已取消导出')
       outputName = writeNumberedCopy(dir, exported.fileName.replace(/\.numbered\.md$/i, '.numbered.docx'), data)
@@ -1947,6 +1951,10 @@ export default class extends Plugin<InkChapterSettings> {
       formula: this.hasExplicitObjectNumberingFormat('formula', rawFormula),
     }
     const adapted = adaptObjectNumberingConfigsFromSource(base, markdown, explicit)
+    const local = this.properties.current()
+    for (const kind of ['figure','table','code','formula'] as const) {
+      if (local[kind]) adapted.configs[kind] = { ...adapted.configs[kind], ...local[kind] }
+    }
     this.effectiveObjectNumberingCache = { markdown, captionRef: rawCaption, formulaRef: rawFormula, configs: adapted.configs }
     return adapted.configs
   }
@@ -1975,9 +1983,14 @@ export default class extends Plugin<InkChapterSettings> {
         { schemaVersion?: number; types?: Record<string, { enabled?: boolean }> } | null | undefined
       if (!rawCaption?.types) return
       this.sourceCaptionNameCache = null
-      service.applySettings(rawCaption as never)
+      const local = this.properties.current()
+      const types = { ...rawCaption.types }
+      for (const kind of ['figure','table','code'] as const) {
+        if (local[kind]) types[kind] = { ...types[kind], ...local[kind] }
+      }
+      service.applySettings({ ...rawCaption,types } as never)
       const rawFormula = this.formulaAcceptanceOverride ?? this.settings.get('captionFormula' as keyof InkChapterSettings)
-      if (rawFormula) service.applyFormulaSettings(migrateObjectNumberingConfig('formula', rawFormula) as never)
+      if (rawFormula || local.formula) service.applyFormulaSettings({ ...migrateObjectNumberingConfig('formula',rawFormula),...local.formula } as never)
     } catch { /* presentation-only policy must never break startup */ }
   }
 
@@ -2248,6 +2261,7 @@ export default class extends Plugin<InkChapterSettings> {
       // effective policy into a newly active editor.
       getDocumentEpoch: () => this.source.generation,
       getSourceRevision: () => this.source.revision,
+      documentHeading: () => this.properties.current().heading,
       pendingHeadingDecorations: snapshot => this.numberingPersistence?.pendingDecorations(snapshot.headings, snapshot),
       reconcileClearHistory: (root, changes) => {
         this.numberingPersistence?.reconcileClearHistory()
@@ -2683,10 +2697,23 @@ export default class extends Plugin<InkChapterSettings> {
       this.captionService.start()
       this.register(bindTableCaptionGap())
       this.register(bindPairedNames(this.source))
-      const layout = this.exportLayout = new ExportLayout(() => this.source.binding().editorPath ?? '')
+      const layout = this.exportLayout = new ExportLayout(() => this.source.binding().editorPath ?? '',undefined,this.properties)
       const isTitle = isDocumentTitle
-      const typography = this.typographyControl = new TypographyControl(() => this.source.binding().editorPath ?? '', isTitle)
+      const typography = this.typographyControl = new TypographyControl(() => this.source.binding().editorPath ?? '', isTitle,this.properties)
       typography.refresh()
+      let prior = this.properties.current()
+      const refreshProperties = () => {
+        const next = this.properties.current()
+        if (next === prior) return
+        prior = next
+        this.effectiveObjectNumberingCache = null
+        this.applyObjectCaptionRenderPolicy()
+        typography.refresh()
+        this.numberingService?.reconcileAfterSourceWrite()
+        this.documentUtilities?.requestDiagnosticsRefresh?.('DOCUMENT_PROPERTIES')
+      }
+      this.register(this.app.features.markdownEditor.on('edit', refreshProperties) as never)
+      this.register(this.app.workspace.on('file:open', refreshProperties as never))
       this.register(() => { this.typographyControl = undefined; typography.dispose() })
       this.register(this.app.workspace.on('active-leaf:change', () => typography.refresh()) as never)
       this.registerCommand({id:'inkchapter.document.typography',title:'墨章：文档排版',scope:'editor',callback:()=>typography.show()})
@@ -2980,7 +3007,7 @@ export default class extends Plugin<InkChapterSettings> {
         // snapshot source. Without this forwarding the authority fell back to
         // the incremental mirror while still reporting “verified”.
         getStructuralMarkdown: readStructuralMarkdown,
-        getHeadingChecks: () => resolveHeadingChecks(this.settings.get('ui'), this.activeDocumentKeyForDiagnostics()),
+        getHeadingChecks: () => ({...resolveHeadingChecks(this.settings.get('ui'), this.activeDocumentKeyForDiagnostics()), ...this.properties.current().checks}),
         getDiagnosticProfile: () => this.readDiagnosticProfile(),
         getImageEvidenceForDestination: (destination) => this.getImageEvidenceForDestination(destination),
         vaultRoot: vaultRoot ?? null,

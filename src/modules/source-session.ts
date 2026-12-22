@@ -48,6 +48,7 @@ interface SessionHost {
   objects?(): ObjectNumberPersistenceService | undefined
   reconcile?(): void
   diagnostics?(reason: string): void
+  allowProperties?(before:string, after:string):boolean
   allowIndentMigration?(before: string, after: string): boolean
   allowTagRemoval?(before: string, after: string): boolean
 }
@@ -330,12 +331,13 @@ export class SourceSession {
         return !this.composing && !this.disposed && !this.userLocked() &&
           (delegated ? (action === 'agent' || action === 'recovery' && !!authorizeRecovery) && this.delegated && delegated() : !this.delegated)
       },
+      allowProperties: this.host.allowProperties,
       allowIndentMigration: this.host.allowIndentMigration,
       allowTagRemoval: this.host.allowTagRemoval,
       write: markdown => {
         if (action !== 'recovery' && this.protection && !this.disk.allows(lease.key,lease.markdown)) throw Error('SOURCE_DISK_CONFLICT')
         const bindOptions = action === 'agent' || action === 'recovery' && delegated ? captureReloadOptions(File as unknown as { finalNewline?: boolean }, editor as unknown as TyporaUndoApi) : undefined
-        const rollback = action === 'caption' ? captureReloadRollback(editor as unknown as TyporaUndoApi) : undefined
+        const rollback = action === 'caption' || action === 'properties' ? captureReloadRollback(editor as unknown as TyporaUndoApi) : undefined
         const handoff = this.handoffRevision
         try {
           ;(File.reloadContent as unknown as (text: string, options: Record<string, unknown>) => void)(markdown, {})

@@ -460,6 +460,7 @@ export interface ServiceContext {
   /** Optional: get the currently open file path (for document-level overrides). */
   getActiveFilePath?: () => string | null
   /** Optional: get the raw markdown content of the current editor. */
+  documentHeading?: () => Partial<HeadingNumberingSettings> | undefined
   getMarkdown?: () => string
   /** P0 — editor buffer / active tab binding; a mismatch pauses generation. */
   getDocumentBinding?: () => import('../infrastructure/document-binding').DocumentBinding
@@ -2062,7 +2063,7 @@ export class HeadingNumberingService {
   }
 
   getEffectiveSettings(): HeadingNumberingSettings {
-    return deepCloneSettings(this.docContext.effectiveSettings)
+    return deepCloneSettings(this.s)
   }
 
   /**
@@ -2564,7 +2565,8 @@ export class HeadingNumberingService {
 
   // ── Convenience accessor for effective settings ──
   private get s(): HeadingNumberingSettings {
-    return this.docContext.effectiveSettings
+    const local = this.ctx.documentHeading?.()
+    return local ? { ...this.docContext.effectiveSettings,...local } : this.docContext.effectiveSettings
   }
 
   /** Generate vault-relative document key for the current file. */
@@ -9085,7 +9087,7 @@ export class HeadingNumberingService {
 
   /** Get the effective heading layouts for the current document (physical H1-H6). */
   getEffectiveHeadingLayouts(mode?: import('./heading-structure').NumberingStart): import('./heading-types').HeadingLayoutSettings | undefined {
-    const settings = this.docContext.effectiveSettings
+    const settings = this.s
     const m = mode ?? resolveHeadingStructure(this.s).numberingStart
     return resolveHeadingLayoutsForStart(settings, m)
   }

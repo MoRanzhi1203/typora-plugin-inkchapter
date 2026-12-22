@@ -1,3 +1,4 @@
+import type { DocumentPropertiesSession } from '../modules/document-properties-session'
 import { canOpenDialog } from '../utils/ui-interaction'
 import { academic, chineseSizes, documentCss, typography, type Typography } from './document-typography'
 
@@ -60,11 +61,11 @@ export class TypographyControl {
   private readonly updated = (event:StorageEvent) => {
     if (!event.key || event.key===base || event.key.startsWith(base+':')) this.refresh()
   }
-  constructor(private key:()=>string, private title:()=>boolean) {
+  constructor(private key:()=>string, private title:()=>boolean, private properties?:DocumentPropertiesSession) {
     window.addEventListener('storage',this.updated)
   }
   current() {
-    return documentTypography(this.key())
+    return typography(documentTypography(this.key()),this.properties?.current().typography ?? {})
   }
   forExport() {
     return exportTypography(this.current())
@@ -87,6 +88,7 @@ export class TypographyControl {
     if (!canOpenDialog()) return
     this.dialog?.remove()
     const key = this.key()
+    const documentEdit = key ? this.properties?.capture() : undefined
     const dialog = this.dialog = document.createElement('dialog')
     dialog.className = 'inkchapter-layout-dialog'
     dialog.dataset.inkchapterUiRoot = 'true'
@@ -179,7 +181,8 @@ export class TypographyControl {
         const scope=input('scope').value
         if (key!==this.key() || (!key && scope!=='global')) throw Error('请先保存当前文档并重新打开设置')
         const target=targetKey(key,scope as 'global'|'folder'|'doc')
-        if (reset) localStorage.removeItem(target)
+        if (scope==='doc' && documentEdit) documentEdit.apply({typography:reset ? null : changes()})
+        else if (reset) localStorage.removeItem(target)
         else localStorage.setItem(target,JSON.stringify(savedTypography(read(target),changes())))
         this.refresh()
         dialog.close()
