@@ -62,6 +62,14 @@ it('refuses to guess a duplicate identity, a missing name target or a competing 
   expect(() => change(named,{name:''})).toThrow('PROTECTED_SOURCE')
 })
 
+it('keeps a single-quoted HTML figure bound even if no other protocol occurs', () => {
+  const md = "<img src='photo.svg' alt='图 7 旧名' title='ic:figure:manual#fig-x' width='80'>"
+  const next = change(md,{name:'修改'})
+  expect(next).toContain("alt='图 7 修改'")
+  expect(next).toContain('ic:figure:manual#fig-x')
+  expect(next).toContain("width='80'")
+})
+
 it('preserves a title without a number and safely encodes literal punctuation', () => {
   const md = '![说明](a.png)\n\n[旧名](#fig-a "ic:figure:none")\n\n[旧名](#fig-a "ic:name")'
   const ref = parseMarkdownImageReferences(md,'d.md')[0]

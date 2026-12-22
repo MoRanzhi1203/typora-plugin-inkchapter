@@ -359,8 +359,11 @@ export class SourceSession {
       emitRuntimeAudit('CAPTION_RELOAD_ROLLBACK', { decision:'RESTORED' })
     } catch { /* Preserve the original host error. Never retry or overwrite an unverified buffer. */ }
   }
+  objectOwner() {
+    return this.disposed ? undefined : this.host.objects?.()
+  }
   objectConfigs() {
-    return this.host.objects?.()?.getDiagnosticsFacts().configs
+    return this.objectOwner()?.getDiagnosticsFacts().configs
   }
   captionPrefixes() {
     const configs = this.objectConfigs()

@@ -6,7 +6,7 @@ import { loadCaptionStore } from '../heading-numbering/caption-store'
 import { computeProductionDesiredCaptionStates } from '../heading-numbering/caption-semantic-bridge'
 import { objectPolicies } from './object-policies'
 import { objectRules } from './object-rules'
-import { figureBindings } from '../image-management/managed-figure'
+import { figureBindings, firstFigureName } from '../image-management/managed-figure'
 import { captionActions } from './numbering-actions'
 import { HeadingNumberingAuthority } from '../heading-numbering/heading-numbering-snapshot'
 import { HeadingDomAdapter } from '../infrastructure/heading-dom-adapter'
@@ -324,7 +324,10 @@ export function captionFeature(kind: Kind, title: string, collect: CaptionCollec
     scope.provide(kind + '.captions', Object.assign(read, {
       facts: () => scope.signal.aborted ? null : runtime.persistence.getDiagnosticsFacts(),
       semanticName: runtime.semanticName,
-      ...(kind === 'figure' && { image: runtime.image, bindings: (text: string) => figureBindings(text, runtime.persistence.getDiagnosticsFacts().configs) }),
+      ...(kind === 'figure' && {
+        image: runtime.image, bindings: (text: string) => figureBindings(text, runtime.persistence.getDiagnosticsFacts().configs),
+        firstName: firstFigureName.bind(null,runtime.persistence),
+      }),
     }))
     if (attach) scope.own(attach())
     const view = new CaptionPage(kind, title, host.settings, scope.signal, runtime)

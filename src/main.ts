@@ -15,7 +15,8 @@ import { migrateLegacyIndentMarkers } from './heading-numbering/paragraph-layout
 import { imagePlacementCandidate } from './image-management/image-placement-candidate'
 import { insertImageTokens } from './image-management/image-source-insertion'
 import { bindInlineFiles, imageInsertionPoint, inlineFileTokens, convertImageReferences, insertedLocalImages, inspectImageBytes, validateImageData, type InlineOperation } from './image-management/image-inline'
-import { figureBindings } from './image-management/managed-figure'
+import { figureBindings, firstFigureName } from './image-management/managed-figure'
+import type { FirstFigureName } from './image-management/image-caption'
 import { editImage, imageAt } from './image-management/image-properties'
 import { buildImageReferencePanel, type ImageSelection } from './image-management/document-image-list'
 import { parseMarkdownImageReferences } from './image-management/image-asset-model'
@@ -1007,7 +1008,7 @@ export default class extends Plugin<InkChapterSettings> {
       const lease = this.source.lease()
       if (!path.isAbsolute(lease.key) || !this.source.isCurrent(lease)) return
       const panel = buildImageReferencePanel({
-        lease, locked, configs: lease.markdown.includes('"ic:figure') ? this.resolveEffectiveObjectNumberingConfigs() : undefined,
+        lease, locked, configs: lease.markdown.includes('ic:figure') ? this.resolveEffectiveObjectNumberingConfigs() : undefined,
         current: () => this.source.isCurrent(lease),
         copyImage: async img => {
           const result = await copyImage(img)
@@ -1227,11 +1228,13 @@ export default class extends Plugin<InkChapterSettings> {
     }
   }
 
-  private readonly figureLookup = (text:string) => figureBindings(text,text.includes('"ic:figure') ? this.resolveEffectiveObjectNumberingConfigs() : undefined)
+  private readonly figureLookup = (text:string) => figureBindings(text,text.includes('ic:figure') ? this.resolveEffectiveObjectNumberingConfigs() : undefined)
+
+  private readonly firstFigureName: FirstFigureName = (text,ref,name) => firstFigureName(this.objectNumberingPersistence,text,ref,name)
 
   private beginImageEdit(img: HTMLImageElement) {
     return beginImageEdit(this.source, img, {
-      bindings:this.figureLookup,
+      bindings:this.figureLookup, firstName:this.firstFigureName,
       active: () => !this.source.disposed,
       libraryRoot: () => {
         const library = this.imageSettingsForEditor().globalLibrary
@@ -2625,7 +2628,7 @@ export default class extends Plugin<InkChapterSettings> {
             if (!file || !img?.isConnected) throw Error('请重新选择图片')
             const lease = this.source.lease()
             const ref = imageAt(img,lease.markdown,file)
-            const next = editImage(lease.markdown,ref,{alt:name},this.figureLookup)
+            const next = this.firstFigureName(lease.markdown,ref,name)?.next ?? editImage(lease.markdown,ref,{alt:name},this.figureLookup)
             if (next !== lease.markdown) this.source.commit(next,'image',lease)
           } catch (error) { this.tasks.issue(failure('IMG','rename','图名未能更新',error,'请检查文档锁定状态并重新选择图片。')) }
         },
@@ -4652,7 +4655,7 @@ export default class extends Plugin<InkChapterSettings> {
         scope => numberedCopy(document,editor,
           () => this.objectNumberingPersistence!.materializeNumberedMarkdown(this.source.lease().markdown).objectPlan.nextMarkdown,scope))],
       'image-edit': [...imageListActions(this.figureLookup), imageEditAction('image.style')],
-      'figure-caption': [imageEditAction('figure.caption',this.figureLookup), ...captionActions('figure',() => this.objectNumberingPersistence)],
+      'figure-caption': [imageEditAction('figure.caption',this.figureLookup,this.firstFigureName), ...captionActions('figure',() => this.objectNumberingPersistence)],
       'table-caption': captionActions('table',() => this.objectNumberingPersistence,md => this.captionService?.captionFrame(md)),
       'code-caption': captionActions('code',() => this.objectNumberingPersistence,md => this.captionService?.captionFrame(md)),
       formula: [formulaAction(() => this.source.lease().markdown, () => this.captionService?.formulaDocxExportPlans())],

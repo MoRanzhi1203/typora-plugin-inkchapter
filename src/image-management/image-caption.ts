@@ -13,6 +13,7 @@ export function adjacentImageCaption(source: string, ref: MarkdownImageReference
   return { start: ref.tokenEnd + match[0].length - match[3].length, before: match[3], label: match[1]+match[2] }
 }
 
+export type FirstFigureName = (source:string, ref:MarkdownImageReference, name:string) => ReturnType<typeof import('./managed-figure').firstFigureName>
 export type FigureLookup = (source:string) => ReturnType<typeof figureBindings>
 
 /** A standalone image editor must not treat a managed name as alt text. */

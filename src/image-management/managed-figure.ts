@@ -1,12 +1,30 @@
 import { scanMarkdownNumberedObjects, visibleCaption, type ObjectNumberingConfigs } from '../heading-numbering/object-number-persistence'
-import { figurePatch } from '../heading-numbering/figure-expression'
+import { figureFields, figurePatch } from '../heading-numbering/figure-expression'
+import { planObjectChange } from '../heading-numbering/object-management'
+import type { ObjectNumberPersistenceService } from '../heading-numbering/object-number-persistence-service'
 import { objectLinkText, renameObjectLabel } from '../heading-numbering/object-links'
 import type { SourcePatch } from '../infrastructure/source-patches'
 import type { MarkdownImageReference } from './image-asset-model'
 
+/** Explicit naming only. A read, style edit or inline illustration must never create a binding. */
+export function firstFigureName(owner: ObjectNumberPersistenceService | undefined, source:string, ref:MarkdownImageReference, name:string) {
+  if (!owner || !name.trim() || ref.syntax === 'markdown-reference') return
+  const view = owner.getObjectRegistry(source)
+  if (!view) throw Error('图片已变化，请重新选择。')
+  const item = view.at(ref.tokenStart)
+  if (!item || item.kind !== 'figure' || item.captionRange || item.sourceRange.start !== ref.tokenStart || item.sourceRange.end !== ref.tokenEnd) return
+  if (item.binding !== 'unbound') throw Error('无法核实图名归属。')
+  const raw = source.slice(ref.tokenStart,ref.tokenEnd)
+  if (!figureFields(raw) || source.slice(source.lastIndexOf('\n',ref.tokenStart-1)+1,ref.tokenStart).trim() ||
+      !/^[ \t]*(?:\r?\n|$)/.test(source.slice(ref.tokenEnd))) return
+  const facts = owner.getDiagnosticsFacts()
+  if (!facts.configs.figure.enabled) return
+  return planObjectChange(view,source,facts,[item],{action:'edit',mode:'auto',number:'',name})
+}
+
 /** One source scan for the whole list, keyed by the exact occurrence rather than the asset. */
 export function figureBindings(source:string, configs?:ObjectNumberingConfigs) {
-  if (!source.includes('"ic:figure')) return () => undefined
+  if (!source.includes('ic:figure')) return () => undefined
   const { objects, links } = scanMarkdownNumberedObjects(source,configs)
   const figures = new Map(objects.filter(o => o.kind === 'figure').map(o => [o.sourceRange.start,o]))
   return (ref:MarkdownImageReference) => {

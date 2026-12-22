@@ -1,4 +1,4 @@
-import { unboundFigures, type FigureLookup } from '../image-management/image-caption'
+import { unboundFigures, type FigureLookup, type FirstFigureName } from '../image-management/image-caption'
 import { installedUploader } from '../image-management/uploader-access'
 import { imagePlacementCandidate } from '../image-management/image-placement-candidate'
 import { imageListActions } from './image-list-actions'
@@ -30,6 +30,7 @@ export const activate: PackageFeature = ({ app,pluginDir,settingsFile }, scope) 
     imageAssetActions: {
       captionImage: el => scope.get<{ image?(el: HTMLElement): HTMLImageElement | null }>('figure.captions')?.image?.(el) ?? null,
       begin: img => beginImageEdit(session, img, {
+        firstName: (text,ref,name) => scope.get<{firstName?:FirstFigureName}>('figure.captions')?.firstName?.(text,ref,name),
         bindings, active: () => !scope.signal.aborted && !!key(),
         libraryRoot: () => scope.get<() => string | undefined>('library.folder')?.(),
       }),

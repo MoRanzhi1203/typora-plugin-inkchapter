@@ -11,7 +11,7 @@ import { assetServices } from './assets'
 import { convertImageReferences } from '../image-management/image-inline'
 import { UiConfiguration } from '../settings/ui-configuration'
 import { imageListActions } from '../modules/image-list-actions'
-import { figureBindings } from '../image-management/managed-figure'
+import { figureBindings, firstFigureName } from '../image-management/managed-figure'
 import { imageEditAction } from '../modules/image-actions'
 import { CaptionDomAdapter } from '../heading-numbering/caption-dom-adapter'
 import { loadCaptionStore } from '../heading-numbering/caption-store'
@@ -2121,7 +2121,8 @@ it('only resolves resource metadata for a scoped image search, never during disc
 describe('image source proposals', () => {
   function open(scope: 'inspect' | 'propose' | 'operate' = 'propose', owner = 'figure-caption') {
     const actions = new CapabilityRegistry(), stop = new AbortController(), c = client(scope,{ actions })
-    actions.bind({ id: owner, version: '1', required: {} },[imageEditAction('figure.caption',figureBindings)],stop.signal)
+    const { service } = attachObjects(c,new CapabilityRegistry())
+    actions.bind({ id: owner, version: '1', required: {} },[imageEditAction('figure.caption',figureBindings,firstFigureName.bind(null,service))],stop.signal)
     actions.bind({ id: 'image-edit', version: '1', required: {} },[imageEditAction('image.style')],stop.signal)
     c.live.markdown = '![old](https://example.invalid/a?private=hidden)\n\n图 1 旧名\n\n~~~\n![old](b.png)\n~~~'
     const ref = () => ({ ...c.ref, version: c.call('get_active_document').data.version })
@@ -2129,6 +2130,24 @@ describe('image source proposals', () => {
       { ...ref(), capabilityId,input: { index: 0,line: 1,...input },generation: actions.generation,schemaVersion: 1 },clear)
     return { c, stop, ref, run }
   }
+  it.each([
+    ['![原名](photo.svg)', '![图 1 新名](photo.svg "ic:figure#")'],
+    ['![新名](photo.svg)', '![图 1 新名](photo.svg "ic:figure#")'],
+    ['<img src="photo.svg" alt="原名" width="90">', '<img src="photo.svg" alt="图 1 新名" width="90" title="ic:figure#">'],
+    ['![说明](photo.svg "作者标题")', '![说明](photo.svg "作者标题")\n\n[图 1 新名](# "ic:figure")'],
+  ])('binds the first name through the registry without replacing a native title: %s', (before,after) => {
+    const {c,run} = open()
+    const rest = '\n\n![另图](photo.svg)'
+    c.live.markdown = before + rest
+    const plan = run({name:'新名'})
+    expect(plan.data).toMatchObject({status:'PREVIEW_READY',selectedChanges:1})
+    const request = {proposalId:plan.data.proposalId}
+    expect(c.call('request_apply',request).data.status).toBe('AWAITING_APPROVAL')
+    expect(c.live.markdown).toBe(before + rest)
+    c.approve()
+    expect(c.live.markdown).toBe(after + rest)
+    expect(run({name:'新名'}).data.status).toBe('UNCHANGED')
+  })
   it('masks remote diffs, shows exact local changes as a single decision and preserves fenced examples', () => {
     const { c, run } = open(), original = c.live.markdown
     const plan = run({ name: '新名' }).data, request = { proposalId: plan.proposalId }
@@ -2142,6 +2161,22 @@ describe('image source proposals', () => {
     expect(c.call('get_operation_status',request).data.status).toBe('BUFFER_VERIFIED')
     expect(c.live.markdown).toBe(original.replace('old','新名').replace('旧名','新名'))
     expect(run({ name: '新名' }).data.status).toBe('UNCHANGED')
+  })
+  it.each([
+    '![图 1 旧名](same.png "ic:figure#fig-a")',
+    '<img src="same.png" alt="图 1 旧名" title="ic:figure#fig-a" style="width:50%;height:auto;">',
+  ])('previews and applies an embedded image name and its references together: %s', image => {
+    const { c,run } = open()
+    const original = c.live.markdown = image + '\n\n[旧名](#fig-a "ic:name") 与 [图 1](#fig-a "ic:ref")'
+    const result = run({ name:'新名' })
+    expect(result.data).toMatchObject({status:'PREVIEW_READY',selectedChanges:2})
+    const request = {proposalId:result.data.proposalId}
+    expect(c.call('request_apply',request).data.status).toBe('AWAITING_APPROVAL')
+    expect(c.live.markdown).toBe(original)
+    c.approve()
+    expect(c.call('get_operation_status',request).data.status).toBe('BUFFER_VERIFIED')
+    expect(c.live.markdown).toBe(original.replaceAll('旧名','新名'))
+    expect(run({ name:'新名' }).data.status).toBe('UNCHANGED')
   })
   it('reviews a managed figure title and all its name references as one change and rechecks the source', () => {
     const original = ['[旧名](#fig-a "ic:name")','![说明](same.png "提示")','[图 1 旧名](#fig-a "ic:figure")',
