@@ -363,7 +363,16 @@ it.each(['# Loaded', '\n'])('never binds the transient buffer between will-open 
   try {
     plugin.source.listen()()
     const old = plugin.source.lease()
+    const language = loaded === '# Loaded'
+    root.innerHTML = '<pre class="md-fences"><span tabindex="0" class="'+(language ? 'ty-cm-lang-input' : 'other')+'"></span></pre>'
+    const field = root.querySelector('span')!
+    const blurred = vi.fn(() => plugin.source.lease().key)
+    field.addEventListener('blur', blurred)
+    field.focus()
     events.get('file:will-open')!(next)
+    if (language) expect(blurred).toHaveReturnedWith(old.key)
+    else expect(document.activeElement).toBe(field)
+    field.removeEventListener('blur', blurred)
     host.filePath = plugin.app.workspace.activeFile = next
     host.text = '\n'
     expect(() => plugin.source.lease()).toThrow('SOURCE_UNBOUND')

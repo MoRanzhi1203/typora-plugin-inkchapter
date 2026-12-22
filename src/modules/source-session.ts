@@ -11,9 +11,9 @@ import { DocumentRecoveryView } from '../document-utilities/document-recovery-vi
 import { DocumentRecoveryStore } from '../infrastructure/document-recovery-store'
 import { SourceDiskGuard } from '../infrastructure/source-disk-guard'
 import { TaskStatus } from '../document-utilities/task-status'
-import { activeMarkdownEditor,resolveDocumentBinding, type DocumentBinding } from '../infrastructure/document-binding'
+import { activeMarkdownEditor, type DocumentBinding } from '../infrastructure/document-binding'
 import { pickFolderNative } from '../infrastructure/folder-picker'
-import { readEditorBoundFilePath, resolveActiveDocumentPath } from '../infrastructure/typora-document-path'
+import { documentBinding, finishFenceLanguageEdit } from './document-context'
 import { guardNativeSave } from './native-save-guard'
 import { editor, File } from 'typora'
 import * as fs from 'fs'
@@ -385,10 +385,7 @@ export class SourceSession {
   binding(): DocumentBinding {
     // Typora changes both paths before it replaces its transient editor buffer.
     // Until file:open, even two matching paths do not prove document identity.
-    const binding = resolveDocumentBinding({
-      readEditorPath: readEditorBoundFilePath,
-      readActivePath: () => resolveActiveDocumentPath(this.app.workspace.activeFile),
-    })
+    const binding = documentBinding(this.app)
     return this.opening ? { ...binding, mismatch: true } : binding
   }
   /**
@@ -542,6 +539,7 @@ export class SourceSession {
     }
 
     this.register(this.app.workspace.on('file:will-open', () => {
+      if (!this.opening) finishFenceLanguageEdit(this.app)
       this.editBarrier?.()
       this.outgoing = undefined
       if (this.protection?.currentFile && this.path && this.path === this.binding().editorPath) {

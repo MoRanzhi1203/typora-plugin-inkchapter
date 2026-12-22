@@ -5,7 +5,7 @@ import { CodeFenceToolbar } from '../document-utilities/code-fence-toolbar'
 import { readCodeSourceFromCodeMirror, writePlainText, readClipboardHost } from '../infrastructure/text-clipboard'
 import { renderCodeFoldSettings } from '../settings/code-fold-settings'
 import type { InkChapterUiSettings } from '../settings/settings-model'
-import { documentKeyReader } from './document-context'
+import { documentKeyReader, finishFenceLanguageEdit } from './document-context'
 import type { PackageFeature } from './package-host'
 import '../document-utilities/toolbar-controls.scss'
 import '../document-utilities/toolbar-motion.scss'
@@ -35,6 +35,8 @@ export const activate: PackageFeature = ({ app, settings, home, actions }, scope
     onLayoutInvalidated: schedule,
   })
   scope.own(() => { if (pending !== undefined) cancelAnimationFrame(pending); toolbar.dispose() })
+  // This feature can run without source-safety. A previously blurred field is a no-op.
+  scope.own(app.workspace.on('file:will-open', () => finishFenceLanguageEdit(app)))
   toolbar.mount()
   for (const action of foldActions(() => toolbar)) scope.expose(action)
   const rebind = () => {
