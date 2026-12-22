@@ -1,12 +1,14 @@
+import type { ReviewedBody } from '../infrastructure/reviewed-object-body'
 import { applySourcePatches, type SourcePatch } from '../infrastructure/source-patches'
 import { DocumentObjectRegistry, type DocumentObject } from './document-object-registry'
 import { adoptTitle, insertTitle, newObjectId, referencePreview } from './object-reference-edit'
-import { objectDefinition, objectReference, renameObjectLabel, type ObjectMode } from './object-links'
+import { objectDefinition, objectLinkText, objectReference, renameObjectLabel, type ObjectMode } from './object-links'
 import { detachFigure, figureFields, figurePatch } from './figure-expression'
 import { NUMBER_TOKEN } from './caption-line'
 import type { ObjectNumberPersistenceFacts } from './object-number-persistence'
 
 export type ObjectChange = { action:'adopt' | 'release' | 'remove' | 'repair' }
+  | { action:'delete'; references:'keep'|'unlink'|DocumentObject }
   | { action:'edit'; name:string; mode:ObjectMode; number:string }
 
 /** A detached caption stays readable. Never turn an entity into active Markdown. */
@@ -84,10 +86,79 @@ function editTitle(item: DocumentObject, md: string, change: Extract<ObjectChang
   return insertTitle(item, md, title)
 }
 
+/** Delete one explicitly identified object, never an inferred caption or a resource file.
+ * All patch offsets refer to the previewed source, including references after the deletion. */
+function planRemoval(view:DocumentObjectRegistry, md:string, facts:ObjectNumberPersistenceFacts,
+  item:DocumentObject, choice:'keep'|'unlink'|DocumentObject) {
+  const id = item.persistentId
+  if (!view.owns(item,md) || !id || view.getById(id)!==item || item.binding!=='explicit' || view.duplicateIds.has(id)) throw Error('STALE_OBJECT')
+  const target = typeof choice==='object' ? choice : undefined
+  if (target && (target===item || !target.persistentId || view.getById(target.persistentId)!==target ||
+      target.numbering.kind!==item.numbering.kind || target.binding!=='explicit')) throw Error('INVALID_SELECTION')
+  if (!target && choice!=='keep' && choice!=='unlink') throw Error('INVALID_SELECTION')
+  const block = item.sourceRange, title = item.metadataRange
+  if ((!title && !item.equationIdRange) || item.captionRange && !title || item.numbering.duplicateCaptionLines.length) throw Error('UNSAFE_CAPTION')
+  const start = Math.min(block.start,title?.start ?? block.start), end = Math.max(block.end,title?.end ?? block.end)
+  if (title && (title.end <= block.start ? md.slice(title.end,block.start) : md.slice(block.end,title.start)).trim()) throw Error('UNSAFE_CAPTION')
+  const deletion = {start,before:md.slice(start,end),after:''}
+  const patches:SourcePatch[] = [deletion]
+  const rest = view.objects.filter(o=>o!==item)
+  const inspect = (text:string) => {
+    const after = new DocumentObjectRegistry({markdown:text,documentKey:null},facts)
+    if (after.objects.length !== rest.length || after.objects.some((o,i)=>{
+      const prev = rest[i]
+      if (prev.kind!==o.kind || prev.persistentId!==o.persistentId || prev.name!==o.name || prev.binding!==o.binding) return true
+      if (o.imageTitle && prev.imageTitle) return figureFields(text.slice(o.sourceRange.start,o.sourceRange.end))?.src !==
+        figureFields(md.slice(prev.sourceRange.start,prev.sourceRange.end))?.src
+      return prev.numbering.contentSignature!==o.numbering.contentSignature
+    })) throw Error('OBJECT_CHANGE_MISMATCH')
+    return after
+  }
+  const remaining = inspect(applySourcePatches(md,patches))
+  const original = (patch:SourcePatch) => ({...patch,start:patch.start<start ? patch.start : patch.start+end-start})
+  for (const [i,o] of remaining.objects.entries()) {
+    if (o.binding!=='explicit' || o.mode!=='auto' || o.numbering.expected?.numberText===rest[i].numbering.expected?.numberText) continue
+    const number = remaining.numberRepair(o)
+    if (number.length) patches.push(...number.map(original))
+    else for (const ref of o.references) {
+      const patch = remaining.referenceRepair(ref)
+      if (patch) patches.push(original(patch))
+    }
+  }
+  const renumbered = patches.length>1 ? inspect(applySourcePatches(md,patches)) : remaining
+  const replacement = target?.persistentId ? renumbered.getById(target.persistentId) : undefined
+  if (target && !replacement) throw Error('INVALID_SELECTION')
+  if (choice!=='keep') for (const ref of item.references) {
+    const {start,end}=ref.range
+    const text = replacement && referencePreview(replacement,ref.display)
+    if (replacement && !text) throw Error('REFERENCED')
+    const after = replacement ? objectReference(replacement.persistentId!,text!,ref.display)
+      : objectLinkText(ref.text).replace(/^[#>+!=-]|^\d+[.)]/, s=>s.slice(0,-1)+'&#'+s.charCodeAt(s.length-1)+';')
+    patches.push({start,before:md.slice(start,end),after})
+  }
+  const next=applySourcePatches(md,patches)
+  const verified=inspect(next)
+  const expected=view.references.filter(r=>choice!=='unlink'||r.id!==id)
+  if (verified.references.length!==expected.length || verified.references.some((r,i)=>{
+    const before=expected[i]
+    if (r.display!==before.display) return true
+    if (before.id!==id) return r.id!==before.id
+    return replacement ? r.id!==replacement.persistentId || r.state!=='current' : r.id!==id || r.state!=='missing'
+  })) throw Error('OBJECT_CHANGE_MISMATCH')
+  const kind=item.numbering.kind
+  const witness:ReviewedBody|undefined=kind==='code'||kind==='formula'
+    ? {kind,line:block.startLine,removal:{start:block.start,end:block.end}} : undefined
+  return { next, patches, witness }
+}
+
 /** One snapshot and one preview for a selection. Reject a partial migration or a guessed binding. */
 export function planObjectChange(view: DocumentObjectRegistry, md:string, facts:ObjectNumberPersistenceFacts,
-  items: readonly DocumentObject[], change:ObjectChange) {
+  items: readonly DocumentObject[], change:ObjectChange):{ next:string; patches:SourcePatch[]; witness?:ReviewedBody } {
   if (!items.length || new Set(items).size !== items.length || (change.action === 'edit' && items.length !== 1)) throw Error('INVALID_SELECTION')
+  if (change.action==='delete') {
+    if (items.length!==1) throw Error('INVALID_SELECTION')
+    return planRemoval(view,md,facts,items[0],change.references)
+  }
   const selected = new Set(items)
   const patches: SourcePatch[] = []
   for (const item of items) {

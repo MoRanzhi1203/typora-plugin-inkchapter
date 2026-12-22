@@ -1,5 +1,6 @@
 import { matchesSectionMove, type Rotation } from './section-rotation'
 import { matchesReviewedBody, type ReviewedBody } from './reviewed-object-body'
+import { parseLineSpans } from './markdown-source-lines'
 import { sourceBlocks } from './markdown-source-blocks'
 
 export interface SourceLease {
@@ -48,6 +49,17 @@ function literals(source: string): string[] {
 export function preservesLiterals(source: string, next: string): boolean {
   const before = literals(source), after = literals(next)
   return before.length === after.length && before.every((value, i) => value === after[i])
+}
+
+/** Only omit one closed, top-level literal from protection after an explicit local deletion. */
+function matchesRemoval(source:string, next:string, target:ReviewedBody) {
+  const rows = parseLineSpans(source)
+  const block = sourceBlocks(rows.map(r=>r.text)).get(target.line)
+  if (!target.removal || target.binding || !block?.closed || block.nested || block.kind !== target.kind ||
+      (block.kind !== 'formula' && (block.kind !== 'code' || !block.fence))) return false
+  const {start,end} = target.removal
+  if (rows[block.start].start !== start || rows[block.end].contentEnd !== end) return false
+  return preservesLiterals(source.slice(0,start)+source.slice(end),next)
 }
 
 /** A confirmed language repair may only insert tokens into empty opening
@@ -103,7 +115,11 @@ export function commitSource(lease: SourceLease, action: SourceAction, next: str
     if (action === 'agent' && !host.authorizeAgent?.(lease,next)) throw Error('APPROVAL_REQUIRED')
     return 'UNCHANGED'
   }
-  if (host.reviewedBody) {
+  if (host.reviewedBody?.removal) {
+    if (action !== 'caption' || host.sectionMove || host.fenceLanguages || !matchesRemoval(lease.markdown,next,host.reviewedBody)) {
+      throw Error('PROTECTED_SOURCE')
+    }
+  } else if (host.reviewedBody) {
     const explicit = action === 'caption' && host.reviewedBody.binding
     if ((!explicit && (action !== 'agent' || !host.authorizeAgent)) || host.sectionMove || host.fenceLanguages ||
         !matchesReviewedBody(lease.markdown,next,host.reviewedBody)) throw Error('PROTECTED_SOURCE')

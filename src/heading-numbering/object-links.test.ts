@@ -1,3 +1,4 @@
+import { commitSource } from '../infrastructure/document-source-transaction'
 import { matchesReviewedBody } from '../infrastructure/reviewed-object-body'
 import { copyObjectMarkdown, planObjectChange } from './object-management'
 import { planReferenceInsertion } from './object-reference-edit'
@@ -339,4 +340,48 @@ it('rebuilds the referring section and bounded context from source, excluding fe
   expect(second.referenceContext(ref)).toBeUndefined()
   expect(second.referenceContext(second.references[0])?.heading).toBe('另一节')
   expect(view(join(md,'[表 2 其他](#tab-a "ic:table")',table)).duplicateIds.has('tab-a')).toBe(true)
+})
+
+describe('explicit object deletion',()=>{
+  const first='[表 1 甲](#tab-first "ic:table")', second='[表 2 乙](#tab-second "ic:table")'
+  const refs='见[表 1](#tab-first "ic:ref")和[甲](#tab-first "ic:name")；普通[表 1](#tab-first)。'
+  const literal='~~~md\n[表 1](#tab-first "ic:ref")\n~~~'
+  const md=join(refs,first,table,second,table,'引用[表 2](#tab-second "ic:ref")。',literal)
+  it('previews all three dispositions without guessing plain mentions or touching unrelated code',()=>{
+    const registry=view(md), [a,b]=registry.objects
+    expect(a.references).toHaveLength(2)
+    const remove=(references:'keep'|'unlink'|typeof b)=>planObjectChange(registry,md,facts,[a],{action:'delete',references}).next
+    const keep=remove('keep')
+    expect(keep).toContain(refs)
+    expect(view(keep).references.map(r=>r.state)).toEqual(['missing','missing','current'])
+    const text=remove('unlink')
+    expect(text).toContain('见表 1和甲；普通[表 1](#tab-first)。')
+    expect(text.endsWith(literal)).toBe(true)
+    expect(text).toContain('[表 1 乙](#tab-second "ic:table")')
+    const rebound=remove(b)
+    expect(rebound).toContain('见[表 1](#tab-second "ic:ref")和[乙](#tab-second "ic:name")')
+    expect(view(rebound).objects[0].references).toHaveLength(3)
+    expect(()=>remove(a)).toThrow()
+    expect(()=>remove(view(md).objects[1])).toThrow()
+  })
+  it('removes the single image expression only and keeps literal entity text inert',()=>{
+    const source=join('![图 1 A](a.png "ic:figure#fig-a")','[&#60;tag&#62;](#fig-a "ic:name")','Other')
+    const registry=view(source)
+    const result=planObjectChange(registry,source,facts,registry.objects,{action:'delete',references:'unlink'})
+    expect(result.next).toBe(join('','&#60;tag&#62;','Other'))
+  })
+  it.each([['[代码 1 A](#lst-a "ic:code")\r\n\r\n~~~js\r\nx()\r\n~~~','lst-a'],
+    ['$$\r\nx^2\r\n\\label{eq-ic-a}\r\n$$','eq-ic-a']])('only authorizes the selected closed literal: %s',(object,id)=>{
+    const source=join('# Title',object,'See [1](#'+id+' "ic:number")!',literal)
+    const registry=view(source)
+    const result=planObjectChange(registry,source,facts,[registry.objects[0]],{action:'delete',references:'unlink'})
+    expect(result.next).toContain('See 1!')
+    const lease={key:'a',renderer:'w',editor:{},generation:1,revision:1,markdown:source}
+    let live={...lease}
+    const port={read:()=>live,authorized:()=>true,write:(markdown:string)=>{live={...live,markdown}},reviewedBody:result.witness}
+    expect(()=>commitSource(lease,'agent',result.next,{...port,authorizeAgent:()=>true})).toThrow('PROTECTED_SOURCE')
+    expect(()=>commitSource(lease,'caption',result.next.replace(literal,''),port)).toThrow('PROTECTED_SOURCE')
+    expect(commitSource(lease,'caption',result.next,port)).toBe('BUFFER_VERIFIED')
+    expect(live.markdown.endsWith(literal)).toBe(true)
+  })
 })

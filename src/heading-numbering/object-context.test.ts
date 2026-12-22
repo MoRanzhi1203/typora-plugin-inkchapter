@@ -145,3 +145,27 @@ it('suppresses only the verified image protocol on hover, restoring titles on di
   nav.dispose()
   expect(a.title).toBe('ic:figure#fig-a')
 })
+
+it('requires a reference decision and invalidates the deletion preview when the choice changes',()=>{
+  const {view}=context(['[表 1 甲](#tab-a "ic:table")',table,'正文[表 1](#tab-a "ic:ref")。',
+    '[表 2 乙](#tab-b "ic:table")',table].join('\n\n'),'')
+  withDialog(()=>{
+    const apply=vi.fn(), preview=vi.fn(()=>({next:'new',patches:[{start:0,before:'table',after:''}]}))
+    const dialog=openObjectManager(view,{apply,preview,copy:vi.fn(),locate:vi.fn()})!
+    const removal=dialog.querySelector<HTMLDetailsElement>('.ic-obj-delete')!
+    const button=dialog.querySelector<HTMLButtonElement>('[name=delete]')!
+    const select=dialog.querySelector<HTMLSelectElement>('[name=disposition]')!
+    const submit=dialog.querySelector<HTMLButtonElement>('[type=submit]')!
+    submit.scrollIntoView=vi.fn()
+    removal.open=true;button.click()
+    expect(preview).not.toHaveBeenCalled()
+    expect(removal.textContent).toContain('影响 1 处引用')
+    select.value='1';select.dispatchEvent(new Event('change'));button.click()
+    expect(preview).toHaveBeenCalledWith([view.objects[0]],{action:'delete',references:view.objects[1]})
+    expect(dialog.querySelector('pre')?.textContent).toContain('正文表 1。')
+    expect(submit.disabled).toBe(false)
+    select.value='keep';select.dispatchEvent(new Event('change'))
+    expect(submit.disabled).toBe(true)
+    expect(apply).not.toHaveBeenCalled()
+  })
+})

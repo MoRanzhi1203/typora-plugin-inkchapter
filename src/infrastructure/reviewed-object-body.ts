@@ -6,6 +6,8 @@ import { sourceBlocks } from './markdown-source-blocks'
 export interface ReviewedBody {
   readonly line:number
   readonly kind:'code' | 'formula'
+  /** Local object manager only. The transaction rechecks the complete closed block. */
+  readonly removal?: {start:number;end:number}
   /** Generated internally for an explicit first reference, never accepted from a client. */
   readonly binding?: { id:string; reference?: { at:number; token:string } }
 }
@@ -54,6 +56,7 @@ export function bodyRange(markdown:string, target:ReviewedBody) {
 
 /** Reparse both buffers. Even one changed fence character or byte outside the body fails. */
 export function matchesReviewedBody(source:string,next:string,target:ReviewedBody) {
+  if (target.removal) return false
   if (target.binding) return matchesBinding(source,next,target)
   const a = bodyRange(source,target), b = bodyRange(next,target)
   return !!a && !!b && !!b.text.trim() && a.text !== b.text && a.text.length + b.text.length <= 12000 &&

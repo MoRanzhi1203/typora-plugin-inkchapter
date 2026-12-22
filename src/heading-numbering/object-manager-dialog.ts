@@ -3,14 +3,15 @@ import type { DocumentObject, DocumentObjectRegistry } from './document-object-r
 import type { ObjectChange, ObjectCopy } from './object-management'
 import type { ObjectMode } from './object-links'
 import { objectKinds } from './object-reference-dialog'
+import type { ReviewedBody } from '../infrastructure/reviewed-object-body'
 import type { SourcePatch } from '../infrastructure/source-patches'
 
 interface ManagerActions {
   copy(item:DocumentObject, scope:ObjectCopy):Promise<boolean>
   locate(item:DocumentObject, reference?:number):boolean
   insert?(item:DocumentObject):void
-  preview(items:DocumentObject[], change:ObjectChange):{ next:string; patches:SourcePatch[] }
-  apply(next:string):void
+  preview(items:DocumentObject[], change:ObjectChange):{ next:string; patches:SourcePatch[]; witness?:ReviewedBody }
+  apply(next:string,witness?:ReviewedBody):void
 }
 const status = { explicit:'已绑定', candidate:'历史题名', unbound:'未绑定', managed:'已接管', ambiguous:'绑定冲突', 'author-tag':'作者编号' }
 const errors: Record<string,string> = {
@@ -50,6 +51,8 @@ export function openObjectManager(view:DocumentObjectRegistry, actions:ManagerAc
     '<option value="none">无编号</option></select></label><label>固定编号<input name="number" maxlength="40"></label></fieldset>' +
     '<div class="ic-obj-tools"><button type="button" name="edit">修改题名和编号</button><button type="button" name="repair">修复编号与引用</button>' +
     '<button type="button" name="adopt">接管历史题名</button><button type="button" name="remove">移除图注</button><button type="button" name="release">解除绑定</button></div>' +
+    '<details class="ic-obj-delete"><summary>删除对象…</summary><p></p><select name="disposition" aria-label="删除后如何处理引用"></select>' +
+    '<button type="button" name="delete">预览删除</button></details>' +
     '<pre hidden></pre><output role="status"></output><footer><button type="button" name="cancel">关闭</button>' +
     '<button type="submit" disabled>应用预览</button></footer></form>'
   const form = dialog.querySelector('form')!
@@ -59,6 +62,7 @@ export function openObjectManager(view:DocumentObjectRegistry, actions:ManagerAc
   const list = select('items'), kind = select('kind'), heading = select('heading'), refs = select('refs'), mode = select('mode')
   const search = form.querySelector('input')!, name = input('title'), number = input('number')
   const preview = form.querySelector('pre')!, output = form.querySelector('output')!
+  const removal = form.querySelector<HTMLDetailsElement>('.ic-obj-delete')!, disposition=select('disposition')
   const apply = form.querySelector<HTMLButtonElement>('[type=submit]')!
   const selected = () => Array.from(list.options).filter(o => o.selected).map(o => view.objects[Number(o.value)])
   let draft:ReturnType<ManagerActions['preview']> | undefined
@@ -102,8 +106,26 @@ export function openObjectManager(view:DocumentObjectRegistry, actions:ManagerAc
     button('repair').disabled = protectedItem || !items.some(i => i.proposedCaption || i.references.some(ref => ref.state === 'stale'))
     button('adopt').disabled = !items.length || protectedItem || !items.every(i => i.captionRange && (!i.metadataRange || (i.kind === 'figure' && !i.imageTitle)) && i.kind !== 'formula')
     button('release').disabled = !items.length || protectedItem || !items.every(i => i.metadataRange)
+    removal.open=false
+    removal.hidden=!one?.persistentId || protectedItem || one.binding!=='explicit'
+    disposition.replaceChildren(new Option('请选择引用处理方式',''))
+    if (one && !removal.hidden) {
+      const count=one.references.length
+      removal.querySelector('p')!.textContent='删除所选对象及其绑定题名，影响 '+count+' 处引用。保留资源文件。'
+      disposition.hidden=!count
+      disposition.add(new Option('保留失效引用','keep'))
+      disposition.add(new Option('解除绑定，保留文字','unlink'))
+      if (count) for (const [i,o] of view.objects.entries()) {
+        if (o!==one && o.persistentId && o.binding==='explicit' && o.numbering.kind===one.numbering.kind) {
+          disposition.add(new Option('改绑至第 '+o.numbering.startLine+' 行 · '+[o.prefix,o.effectiveNumber,o.name].join(' '),String(i)))
+        }
+      }
+      button('delete').disabled=!!count
+    }
     reset()
   }
+  disposition.onchange=()=>{ reset();button('delete').disabled=!disposition.value }
+  removal.ontoggle=()=>{ if (!removal.open && draft && apply.textContent?.startsWith('确认删除')) reset() }
   for (const [id,label] of Object.entries(objectKinds)) kind.add(new Option(label,id))
   const chapters = new Map(view.objects.map(o => [String(o.headingLine ?? 0),o.headingTitle || '无标题']))
   for (const [line,label] of chapters) heading.add(new Option(label,line))
@@ -151,18 +173,30 @@ export function openObjectManager(view:DocumentObjectRegistry, actions:ManagerAc
     const [item] = selected()
     if (item && actions.insert) { dialog.close(); actions.insert(item) }
   }
-  for (const action of ['edit','repair','adopt','remove','release'] as const) {
+  for (const action of ['edit','repair','adopt','remove','release','delete'] as const) {
     button(action).onclick = () => {
       reset()
       if (composing) return
       try {
-        const change:ObjectChange = action === 'edit' ? {action,name:name.value,mode:mode.value as ObjectMode,number:number.value} : {action}
-        const result = actions.preview(selected(),change)
+        const items=selected()
+        let change:ObjectChange
+        if (action==='delete') {
+          if (!removal.open || removal.hidden || items.length!==1) return
+          const choice=items[0].references.length ? disposition.value : 'keep'
+          if (!choice) return
+          change={action,references:choice==='keep'||choice==='unlink' ? choice : view.objects[Number(choice)]}
+        } else change = action === 'edit' ? {action,name:name.value,mode:mode.value as ObjectMode,number:number.value} : {action}
+        const result = actions.preview(items,change)
         if (!result.patches.length) { output.textContent = '无需修改。'; return }
         draft = result
-        preview.textContent = result.patches.map(p => (p.before || '新增') + ' → ' + p.after).join('\n')
+        const excerpt=(s:string)=>s.length>360 ? s.slice(0,210)+'…（共 '+s.length+' 字符）…'+s.slice(-100) : s
+        const impact=action==='delete' ? items[0].references.map(ref=>{
+          const ctx=view.referenceContext(ref)!
+          return '第 '+ctx.line+' 行 · '+ctx.excerpt
+        }) : []
+        preview.textContent = [...impact,...result.patches.map(p => excerpt(p.before || '新增') + ' → ' + excerpt(p.after || '删除'))].join('\n')
         preview.hidden = false; apply.disabled = false
-        apply.textContent = '应用 ' + result.patches.length + ' 处修改'
+        apply.textContent = (action==='delete'?'确认删除并应用 ':'应用 ') + result.patches.length + ' 处修改'
         apply.scrollIntoView({ block:'nearest' })
       } catch (error) { output.textContent = errors[(error as Error).message] ?? '无法验证题名或位置，请核对原文。' }
     }
@@ -177,7 +211,7 @@ export function openObjectManager(view:DocumentObjectRegistry, actions:ManagerAc
   form.onsubmit = event => {
     event.preventDefault()
     if (!draft || composing || apply.disabled) return
-    try { actions.apply(draft.next); dialog.close() }
+    try { actions.apply(draft.next,draft.witness); dialog.close() }
     catch { reset(); output.textContent = '文档、设置或编辑权已变，请重新打开。' }
   }
   button('cancel').onclick = () => dialog.close()
