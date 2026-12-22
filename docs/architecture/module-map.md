@@ -53,7 +53,7 @@ confirmDiskSave 在有限的 100/300/700/1400 ms 等待后比对落盘值；任�
 |[check](../../src/modules/check-entry.ts)|已实现／SIMPLIFY|核心：层级、编号、题注、引用、ID、图片、YAML、渲染空行/文末、列表与围栏|DocumentDiagnosticsAuthority → resolveDiagnosticProfile|无|事件合并；结果只在内存|同稿快照供修复定位，不能用源码行数代替渲染统计|无效配置报行，代码与元数据不触发正文规则|
 |[repair](../../src/modules/repair-entry.ts)|已实现／KEEP|核心：单项与批量修复、预览和撤销|DiagnosticFixController / planAgentFixes|原生撤销|请求时；仅确认的源码|共用事务和规则，去掉检查会误修旧稿|预览单选/批量差异，冲突拒绝，撤销核对原稿|
 |[word](../../src/modules/word-entry.ts)|已实现／MERGE|核心：学术 DOCX、纸张、边距|exportContext → bindFormulaDocxExport / bindWordLayout|Pandoc 转换；原生导出部分|请求时；本机 Pandoc、输出文件|共享题注与引用；保留 OMML、SEQ、REF 和模板分节|两条入口共享语义；核对标题、域更新、媒体与隐私|
-|[web-render](../../src/modules/web-render-entry.ts)|已实现／MERGE|核心：HTML 链接、锚点与版式|exportContext → bindNumberedHtml|原生 HTML；Pandoc 可转换|请求时；输出文件|共用编号和链接；格式专属 DOM 仍需保留|完整包和组合包各自生成计划；离线检查锚点与公式|
+|[web-render](../../src/modules/web-render-entry.ts)|已实现／MERGE|核心：HTML 链接、锚点与版式|exportContext → bindNumberedHtml|原生 HTML；Pandoc 可转换|请求时；输出文件|共用编号和链接；格式专属 DOM 仍需保留|两包按各自可用能力准备输入；离线检查共用块、锚点与公式|
 |[pdf](../../src/modules/pdf-entry.ts)|已实现／KEEP|核心：PDF 分页|acquirePrint → 宿主打印|原生打印；Pandoc 转换非等价|请求时；输出文件|复用 HTML，保留分页边界适配|分页底边、跨页长表、短代码和题注同页|
 |[png](../../src/modules/png-entry.ts)|已实现／KEEP|核心：连续长图|bindPngCapture / bindFormulaImageExport|原生渲染|请求时；输出文件|复用 HTML，移除分片处理会裁切|按宽度逐段检查长图接缝、末行和独立公式号|
 |[figure-caption](../../src/modules/figure-caption-entry.ts)|已实现／KEEP|核心：图号和图名|collectFigures / figureBindings → captionFeature|原生插图／Pandoc 题注部分|启用时；正文链接|共享 captionFeature，保留图下布局|单图表达式，剪切和移动前后只有一个图名|

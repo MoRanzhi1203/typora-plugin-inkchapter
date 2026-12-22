@@ -25,7 +25,7 @@
 
 缺图先检查原文件、相对目录、图库授权与远程可读性。若未出现保存对话框，先确认 Pandoc 路径和宿主焦点，核对目标是否已经存在再重试。不同字体与 Word 版本可能重新分页。
 
-开发定位：word 可选消费编号和题注事实；word-layout、word-typography、word-captions、word-equation-fields 转换样式和域。验证看 word 相关测试、解包的 document.xml 与 Word 实开结果。
+开发定位：完整包的 [exportNumbers](../../src/heading-numbering/numbered-native-export.ts) 与组合包的 [exportContext](../../src/modules/export-plan.ts) 共用 [exportBlocks](../../src/heading-numbering/export-object-links.ts) 处理围栏、题注、表格列和引用。组合包有题注服务时直接使用同一次扫描，缺少服务时从源码读取，保留已有标题；完整包专业导出只在副本中补缺失标题编号。word 可选消费编号和题注事实；word-layout、word-typography、word-captions、word-equation-fields 转换样式和域。验证看 word 相关测试、解包的 document.xml 与 Word 实开结果。
 
 ## 组合安装与排障
 

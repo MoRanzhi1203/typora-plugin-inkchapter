@@ -2,7 +2,7 @@
 
 [安装与升级](../INKCHAPTER-FEATURE-GUIDE.md)后，先在命令面板搜索下表中的功能，或在设置中打开墨章。完整包包含综合工作台；组合包只装所选功能和必需依赖，服务模块不一定增加菜单。要用外部客户端，从 [Agent 联通](agent-bridge.md)开始。日常独立写作无需安装连接器。
 
-想把编号、检测和排版设置随稿携带，见[文档属性与 Markdown 兼容性](document-config-schema.md)。
+完整包的“文档属性”支持六种静态[排版预设](document-formatting.md)。想把编号、检测和排版设置随稿携带，或在保存重开后清理已迁移的旧值，见[文档属性与 Markdown 兼容性](document-config-schema.md)。
 
 需要按章节查找图表、修改固定编号或从正文插入引用，见[文档对象和交叉引用](document-objects.md)。
 

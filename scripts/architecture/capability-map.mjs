@@ -18,6 +18,10 @@ group('source-safety','modules/source-session','正文与文档保护',[
   ['document.save-as','另存并核验',save], ['document.lock','锁定或解锁',view,'document.lock'],
   ['document.undo','撤销',edit], ['document.redo','重做',edit],
 ])
+group('source-safety','modules/document-properties-dialog','文档属性与迁移',[
+  ['document.properties','预览和写入文档属性、固化及恢复继承',edit,'document.properties'],
+  ['document.retire-layout','核验并清理已迁移的旧排版或导出版式',config],
+])
 group('source-safety','document-utilities/document-recovery-view','文档版本与恢复',[
   ['recovery.list','核验恢复记录',read,'document.recovery'], ['recovery.diff','比较编辑、磁盘和基线',read],
   ['recovery.export','导出选定版本或双方副本',resource], ['recovery.restore','载入磁盘或恢复版本',edit],

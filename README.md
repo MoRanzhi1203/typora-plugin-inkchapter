@@ -1,6 +1,8 @@
 # 墨章 InkChapter
 
-在 Typora 中写长文、论文和技术报告。墨章把受管理的标题编号保存在 Markdown 中，帮助你检查格式、管理图片，并把同一份文稿交付为 Word、PDF、PNG 或 HTML。
+墨章是 Typora 的轻量 Markdown 编辑增强插件。用原生编辑器、大纲和目录写作，在同一份文稿里维护标题、图表、代码、公式编号和交叉引用。结构检测、图片资源管理和学术排版共用这份文稿，导出支持 Word、PDF、PNG 和 HTML。需要协作时可连接已有的外部 Agent。
+
+当前开发版完整包支持[随稿保存设置](docs/features/document-config-schema.md)和[单稿对象及双向定位](docs/features/document-objects.md)。普通跨稿链接仍使用 Markdown。安装前请区分开发候选与下方已发布预览的功能。
 
 **[0.1.0-alpha.1 阶段性预览](https://github.com/MoRanzhi1203/typora-plugin-inkchapter/releases/tag/v0.1.0-alpha.1)** · Windows · 实测 Typora 1.6.7 · 社区框架 core ≥ 2.9.0 · [MIT](LICENSE.md)。这是预览版，主线构建不替换发布附件。
 
