@@ -18,8 +18,8 @@
 |[GitHub 资源库](remote-storage.md)|图片与资源 → GitHub；组合包提供仓库服务|[github](../../src/modules/github-entry.ts)|library|image.remoteProfiles|github.repositories、github.profiles|
 |[段落缩进](paragraph.md)|命令面板 → 强制首行缩进当前段落|[paragraph](../../src/modules/paragraph-entry.ts)|source-safety|—|paragraph.indent|
 |[标题编号](heading-numbering.md)|编号与排版、标题编号写入命令|[headings](../../src/modules/headings-entry.ts)|source-safety|headingNumberingScopes、numberingPersistence、levelRange、specialNumbering、formatLibrary|heading.facts、heading.rules、heading.typography|
-|[图片编辑](image-management.md)|图片工具栏、图片与资源|[image-edit](../../src/modules/image-edit-entry.ts)|source-safety（library）|—|image.convert、image.placement、image.uploader|
-|[文档检查](document-inspection.md)|检测、检查当前文档|[check](../../src/modules/check-entry.ts)|—（headings）|ui.diagnosticsEnabled、ui.requireTitle、ui.elevateHeadingIssues、ui.headingCheckOverrides、ui.diagnosticProfile|document.check|
+|[图片编辑](image-management.md)|图片工具栏、图片与资源|[image-edit](../../src/modules/image-edit-entry.ts)|source-safety（library、figure-caption）|—|image.convert、image.placement、image.uploader|
+|[文档检查](document-inspection.md)|检测、检查当前文档|[check](../../src/modules/check-entry.ts)|—（headings、figure-caption、table-caption、code-caption）|ui.diagnosticsEnabled、ui.requireTitle、ui.elevateHeadingIssues、ui.headingCheckOverrides、ui.diagnosticProfile|document.check|
 |[文档纠错](document-correction.md)|检测结果 → 修复|[repair](../../src/modules/repair-entry.ts)|source-safety、check|—|—|
 |[Word 导出](word-export.md)|文件 → 导出 → Word|[word](../../src/modules/word-entry.ts)|—（headings、formula、figure-caption、table-caption、code-caption）|—|export.docx|
 |[HTML 导出与网页渲染](html-export.md)|文件 → 导出 → HTML|[web-render](../../src/modules/web-render-entry.ts)|—（headings、formula、figure-caption、table-caption、code-caption）|—|export.web|
