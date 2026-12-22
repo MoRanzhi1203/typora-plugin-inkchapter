@@ -4,6 +4,7 @@ export const layoutDefaults = {
   bodyWidth: 0, bodyFont: 0,
 }
 export type Layout = typeof layoutDefaults
+export type PageLayout = Partial<Pick<Layout,'paper'|'landscape'|'margin'>>
 export const paperSizes: Record<string, number[]> = { A4: [210, 297], A3: [297, 420], Letter: [215.9, 279.4] }
 export const bounds = {
   width: [400, 3200], scale: [1, 3], horizontal: [0, 160], vertical: [0, 240], margin: [5, 60],

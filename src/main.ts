@@ -1898,7 +1898,7 @@ export default class extends Plugin<InkChapterSettings> {
         return { ...o, before:label.caption, captionPlacement:label.below ? 'below' : 'above' }
       })
       const data = renderNumberedDocx(pandoc, dir, exported.markdown, bindings, {
-        links, columns, typography:this.typographyControl ? this.typographyControl.forExport() : exportTypography(documentTypography(editorPath)), title:isDocumentTitle(),
+        links, columns, page:this.properties.current().export, typography:this.typographyControl ? this.typographyControl.forExport() : exportTypography(documentTypography(editorPath)), title:isDocumentTitle(),
       }, this.exportImageOptions(file, lease.markdown))
       if (!this.source.isCurrent(lease)) throw Error('文档已变化，已取消导出')
       outputName = writeNumberedCopy(dir, exported.fileName.replace(/\.numbered\.md$/i, '.numbered.docx'), data)
@@ -2744,7 +2744,7 @@ export default class extends Plugin<InkChapterSettings> {
         () => wordImagePlan(editor.getMarkdown(), this.source.binding().editorPath ?? ''),
         () => {
           const plan = resolveExportNumbers()
-          return { typography:typography.forExport(), title:isTitle(), columns:plan?.columns, links:plan?.links }
+          return { ...typography.exportStyle(), columns:plan?.columns, links:plan?.links }
         }))
       this.register(bindPngCapture((editor as unknown as { export?: Parameters<typeof bindPngCapture>[0] }).export,
         () => {

@@ -4,7 +4,7 @@
 
 ![检查 Word 导航、可编辑公式、右侧编号和表格宽度](../illustrations/word.svg)
 
-- 专业样式按[统一模板](document-formatting.md)设置正文和 Heading：默认仿宋/Times New Roman 小四。Word 使用文档节的纸张和页边距计算可用宽度；缺省宽度计算按 Letter、左右各 1.25 英寸回退。PNG/PDF 面板不设置 DOCX 纸张。需要 A4 时在 Word 布局中检查并重新分页。
+- 专业样式按[统一模板](document-formatting.md)设置正文和 Heading：默认仿宋/Times New Roman 小四。Word 使用文档节的纸张和页边距计算可用宽度；缺省宽度计算按 Letter、左右各 1.25 英寸回退。专业导出在空白单节中采用文档 YAML 的 `export.paper`、`landscape`、`margin`（毫米），未指定时为 A4 纵向、四边 25 mm。已有分节设置或多个节时保留模板。单次 PNG/PDF 临时设置不影响 Word。
 - 打开导航窗格核对标题顺序和已有编号，目录与正文比较；必要时在副本中更新域再检查页码。标题文本编号不等于可任意重排的 Word 多级列表。目录一级粗体，一二级 12 pt，较深层级 10.5 pt。
 - 原生可编辑数学对象为 OMML。启用公式编号时，检查公式旁 SEQ eq 域及缓存值，不能把编号直接敲进公式。示例：双击第二个公式验证可编辑，显示域代码确认编号与公式分开。
 - 图、表、代码题注使用 Image Caption、Table Caption、Code Caption 样式；有语义样式不等于每条都是 SEQ 域。表格支持网格、三线等样式以及重复表头。折叠代码应含最后一行，复杂 HTML 表、跨页大图要逐页看。

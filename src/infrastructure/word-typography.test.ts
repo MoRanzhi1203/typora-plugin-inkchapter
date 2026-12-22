@@ -2,11 +2,28 @@ import { it, expect } from 'vitest'
 import { academic, typography, documentStyles, chineseSizes } from '../heading-numbering/document-typography'
 import { formatWordDocument } from './word-layout'
 import { htmlTableBindings, restoreHtmlTables } from './word-html-table'
-import { wordStyles } from './word-typography'
+import { wordPage, wordStyles } from './word-typography'
 import { captionOpenXml } from './word-captions'
 import { numberHtmlFragment } from '../heading-numbering/numbered-native-export'
 const { JSDOM } = require('jsdom')
 const w='http://schemas.openxmlformats.org/wordprocessingml/2006/main'
+
+it('uses portable paper and margins only for a blank single section',()=>{
+  const parser = new (new JSDOM().window.DOMParser)()
+  const page = {paper:'Letter',landscape:true,margin:20}
+  const doc = parser.parseFromString(`<w:document xmlns:w="${w}"><w:body><w:sectPr/></w:body></w:document>`,'application/xml')
+  wordPage(doc,page)
+  const size = doc.getElementsByTagNameNS(w,'pgSz')[0]
+  expect(['w','h','orient'].map(k=>size.getAttributeNS(w,k))).toEqual(['15840','12240','landscape'])
+  const margin = doc.getElementsByTagNameNS(w,'pgMar')[0]
+  for (const edge of ['top','left','right','bottom']) expect(margin.getAttributeNS(w,edge)).toBe('1134')
+  const saved = doc.documentElement.outerHTML
+  wordPage(doc,{paper:'A3',margin:5})
+  expect(doc.documentElement.outerHTML).toBe(saved)
+  const sections = parser.parseFromString(`<w:body xmlns:w="${w}"><w:sectPr/><w:sectPr/></w:body>`,'application/xml')
+  wordPage(sections,page)
+  expect(sections.getElementsByTagNameNS(w,'pgSz')).toHaveLength(0)
+})
 
 it('cancels template italics and leaves explicit emphasis runs alone',()=>{
   const parser=new (new JSDOM().window.DOMParser)()

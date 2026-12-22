@@ -118,7 +118,7 @@ function webpRelationships(entries: PackageEntry[], parser: DOMParser) {
 }
 
 /** Only handle classic single-disk Pandoc packages. Never unpack paths to disk. */
-export type WordTheme = { typography: Typography | undefined; title: boolean; columns?:string[][]; links?:ExportObjectLinks }
+export type WordTheme = { page?: import('../heading-numbering/layout-options').PageLayout; typography: Typography | undefined; title: boolean; columns?:string[][]; links?:ExportObjectLinks }
 export function formatWordPackage(input: Buffer, parser = new DOMParser(), serializer = new XMLSerializer(), plan: Plan = [],
   theme: WordTheme = {typography:academic,title:false}) {
   const end = input.length - 22
@@ -155,7 +155,7 @@ export function formatWordPackage(input: Buffer, parser = new DOMParser(), seria
       if (doc.querySelector('parsererror')) throw Error('DOCX_XML')
       if (name === 'word/document.xml') {
         found = true
-        if (theme.typography) wordPage(doc)
+        if (theme.typography) wordPage(doc,theme.page)
         formatWordDocument(doc, plan, theme, ratios)
       } else {
         formatCaptionStyles(doc)

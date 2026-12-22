@@ -36,7 +36,7 @@ inkchapter:
 |figure、table、code|enabled、maintainNumbering、showNumbering、checkNumbering，以及 prefix、startAt、minDigits、numberStyle、numberingMode、preset 和可选 scope。自动、固定和无编号仍由[对象](document-objects.md)决定。|
 |formula|单一开关 enabled，编号格式用 preset 和可选 scope。行内数学不计数。公式不带题注。|
 |typography|[文档排版](document-formatting.md)中的编辑和导出样式、字体、字号、行距、缩进、颜色、表格与目录。|
-|export|[PNG](png-export.md) 的 width、scale、horizontal、vertical、background，[PDF](pdf-export.md) 的 paper、landscape、margin、bodyWidth、bodyFont，及 caption、gap、group。单次导出选择先于文档默认值。|
+|export|[PNG](png-export.md) 的 width、scale、horizontal、vertical、background，[PDF](pdf-export.md) 和[专业 Word 空白单节](word-export.md) 共用的 paper、landscape、margin，PDF 的 bodyWidth、bodyFont，及 caption、gap、group。单次导出选择先于文档默认值。|
 
 图、表、代码和独立公式可选 global、chapter-dot、chapter-dash、section-dot、section-dash 五种编号预设。需要按实际标题层级计数时，显式 scope 优先于预设。例如在 figure 下写入以下字段，按 H2 重新计数，在序号前加 H2 编号，缺层时使用最近祖先：
 

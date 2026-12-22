@@ -9,6 +9,7 @@ export type ExportNumbers = {
   styled?: boolean
   figures?: Binding[]; tables?: Binding[]; fences: (Binding & { body: string })[]
   typography?: Typography; title?: boolean
+  page?: import('./layout-options').PageLayout
   htmlTables?: ReturnType<typeof htmlTableBindings>
   imageParagraphs?: string[]
   imageData?: (src:string)=>string | undefined

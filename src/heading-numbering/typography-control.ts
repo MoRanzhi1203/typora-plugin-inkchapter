@@ -55,7 +55,7 @@ export class TypographyControl {
   preferences() {
     return new TypographyPreferences(() => this.disposed ? '' : this.key(),() => this.refresh(),() => this.disposed || !!this.dialog?.open)
   }
-  exportStyle() { return { typography:this.forExport(),title:this.title() } }
+  exportStyle() { return { typography:this.forExport(),title:this.title(),page:this.properties?.current().export } }
   private node = document.createElement('style')
   private dialog?: HTMLDialogElement
   private readonly updated = (event:StorageEvent) => {

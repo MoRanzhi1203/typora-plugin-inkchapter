@@ -1,4 +1,5 @@
 import { documentStyles, type Typography, type ParagraphStyle } from '../heading-numbering/document-typography'
+import { checkedLayout, layoutDefaults, paperSizes, type PageLayout } from '../heading-numbering/layout-options'
 
 const w='http://schemas.openxmlformats.org/wordprocessingml/2006/main'
 const direct=(el:Element,key:string)=>Array.from(el.children).filter(c=>c.namespaceURI===w && c.localName===key)
@@ -139,12 +140,15 @@ export function formatTable(table:Element,t:Typography,alignments?:string[]) {
   for (const el of Array.from(props.children).sort((a,b)=>rank(a)-rank(b))) props.appendChild(el)
 }
 
-export function wordPage(doc:Document) {
+export function wordPage(doc:Document, page:PageLayout = {}) {
   const sections=doc.getElementsByTagNameNS(w,'sectPr')
   if (sections.length!==1 || sections[0].children.length) return
   const mm=(n:number)=>Math.round(n*1440/25.4)
-  set(sections[0],'pgSz',{w:mm(210),h:mm(297)})
-  set(sections[0],'pgMar',{top:mm(25),bottom:mm(25),left:mm(25),right:mm(25),header:mm(15),footer:mm(15),gutter:0})
+  const { paper,landscape,margin } = checkedLayout({...layoutDefaults,...page})
+  const [width,height] = paperSizes[paper]
+  const edge = mm(margin), inset = mm(Math.min(15,margin))
+  set(sections[0],'pgSz',landscape ? {w:mm(height),h:mm(width),orient:'landscape'} : {w:mm(width),h:mm(height)})
+  set(sections[0],'pgMar',{top:edge,bottom:edge,left:edge,right:edge,header:inset,footer:inset,gutter:0})
 }
 
 function sectionWidth(table:Element) {
