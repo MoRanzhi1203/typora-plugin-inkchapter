@@ -4,7 +4,7 @@ import { buildLineSpans } from '../document-utilities/document-markdown-literal-
 import { preservesLiterals,type SourceLease } from '../infrastructure/document-source-transaction'
 import { isPathInside,boundedImageReferences } from './image-asset-model'
 import { applyReferenceDestination,encodeImageFilePath,relativeMarkdownImagePath } from './image-reference-rewrite'
-import { insertImageTokens,paragraphEnd } from './image-source-insertion'
+import { inlineDocumentIssue,insertImageTokens,paragraphEnd } from './image-source-insertion'
 
 export interface ImagePlacementSelection { target:string; line?:number; name?:string; occurrence?:number }
 /** Pure preview: no directory access, host mutation or network requests. */
@@ -29,6 +29,7 @@ export function imagePlacementCandidate(lease:SourceLease,selection:ImagePlaceme
     const result = insertImageTokens(markdown,offset,['!['+name+']('+destination+')'])
     next = result.markdown; start = result.start
   }
+  if (target === 'inline' && inlineDocumentIssue(next,[start])) return 'LIMIT_EXCEEDED' as const
   if (!preservesLiterals(markdown,next)) return 'PROTECTED_SOURCE' as const
   const after = boundedImageReferences({ ...lease,markdown:next })
   if (!after) return 'LIMIT_EXCEEDED' as const

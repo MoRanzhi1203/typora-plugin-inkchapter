@@ -16,3 +16,21 @@ export function insertImageTokens(md:string,offset:number,tokens:readonly string
   const gap = !prefix || prefix.endsWith(eol+eol) ? '' : prefix.endsWith(eol) ? eol : eol+eol
   return { markdown:prefix + gap + tokens.join(eol+eol) + md.slice(offset), start:prefix.length + gap.length }
 }
+
+/** Typora 1.6.7 refuses files over 2,000,000 bytes and shows a paragraph
+ * over 100,000 characters as text. Check only generated inline paragraphs;
+ * never block reading, extracting or repairing an existing document. */
+export function inlineDocumentIssue(markdown:string, positions:readonly number[]) {
+  if (markdown.length <= 100_000) return
+  if (Buffer.byteLength(markdown) > 2_000_000) return '内嵌后超过 Typora 可打开的 2,000,000 字节，请使用可移植图片副本'
+  const blank = /(?:\r\n|\r(?!\n)|\n)[ \t]*(?:\r\n?|\n)/g
+  let start = 0, end = blank.exec(markdown)
+  for (const pos of positions) {
+    while (end && end.index < pos) {
+      start = blank.lastIndex
+      end = blank.exec(markdown)
+    }
+    if ((end?.index ?? markdown.length) - start > 100_000)
+      return '内嵌图片所在段落超过 100,000 字符，Typora 无法显示，请缩小图片或使用可移植图片副本'
+  }
+}

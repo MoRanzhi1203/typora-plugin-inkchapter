@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import { expect, it } from 'vitest'
+import { inlineDocumentIssue } from './image-source-insertion'
+import { inspect } from './image-validation'
 import * as os from 'os'
 import * as path from 'path'
 import * as fs from 'fs'
@@ -11,6 +13,33 @@ import { figureBindings } from './managed-figure'
 
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='
 const uri = 'data:image/png;base64,' + png
+
+
+it('keeps Typora file bytes separate from soft-wrapped inline paragraph length', () => {
+  const prefix = '中'.repeat(666666)
+  expect(inlineDocumentIssue(prefix+'ab',[])).toBeUndefined()
+  expect(inlineDocumentIssue(prefix+'abc',[])).toMatch(/2,000,000/)
+  const group = 'a'.repeat(49999)+'\r\n'+'b'.repeat(49999)
+  expect(inlineDocumentIssue(group+'\r\n\r\nend',[0])).toBeUndefined()
+  expect(inlineDocumentIssue(group+'x',[0])).toMatch(/100,000/)
+  expect(inlineDocumentIssue(group+'x\r\n\r\nend',[group.length+5])).toBeUndefined()
+})
+
+it('checks the final paragraph after all image replacements, not just each file', async () => {
+  const payload = Buffer.from(png,'base64')
+  const bytes = Buffer.alloc(payload.length+42000)
+  bytes.set(new Uint8Array(payload.subarray(0,-12)))
+  bytes.set(new Uint8Array(payload.subarray(-12)),bytes.length-12)
+  const input = {file:path.resolve('local.md'),current:()=>true,readImage:()=>inspect(bytes)}
+  const token = '![图](file.png)'
+  for (const action of ['embed','share'] as const) {
+    await expect(convertImageReferences({...input,action,markdown:token+'\n'+token})).rejects.toThrow(/100,000/)
+    const split = await convertImageReferences({...input,action,markdown:token+'\n\n'+token})
+    expect(split.changed).toBe(2)
+  }
+  const ref = '![图][logo]\n\n[logo]: data:image/png;base64,'+bytes.toString('base64')
+  expect((await convertImageReferences({...input,action:'share',markdown:ref})).markdown).toBe(ref)
+})
 
 it('keeps both figure identities and links across path conversion, embedding, extraction, migration and replacement', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ic-managed-'))

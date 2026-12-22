@@ -1,7 +1,7 @@
 import * as nodeFs from 'fs'
 import * as path from 'path'
 import { buildLineSpans } from '../document-utilities/document-markdown-literal-exclusion-v1'
-import { paragraphEnd } from './image-source-insertion'
+import { inlineDocumentIssue, paragraphEnd } from './image-source-insertion'
 import { single, inspect, decodeInlineImage, validateImageData } from './image-validation'
 export { decodeInlineImage, validateImageData, inspectImageBytes } from './image-validation'
 import { migrationPathExists } from './migration-path-exists'
@@ -131,7 +131,10 @@ export async function inlineFileTokens(files: readonly File[], current: () => bo
     await validate(uri)
     if (!current()) throw Error('文档已变化，已取消插入')
     const name = file.name.replace(/\.[^.]*$/, '').replace(/[\r\n[\]\\<>]/g,' ').trim()
-    tokens.push(`![${name || '图片'}](${uri})`)
+    const token = `![${name || '图片'}](${uri})`
+    const issue = inlineDocumentIssue(token,[0])
+    if (issue) throw Error(issue)
+    tokens.push(token)
   }
   return tokens
 }
@@ -248,7 +251,7 @@ export async function convertImageReferences(input: {
         const value = action === 'relative' ? path.relative(path.dirname(file), fsPath) : fsPath
         if (action === 'relative' && path.isAbsolute(value)) throw Error('跨卷无法使用相对路径')
         replace(ref, encodeImageFilePath(value))
-      } else if (kind !== 'data' || ref.syntax === 'markdown-reference') replace(ref, outputs.get(image.hash)!)
+      } else if (kind !== 'data' || (ref.syntax === 'markdown-reference' && action !== 'share')) replace(ref, outputs.get(image.hash)!)
     } catch (e) {
       const reason = (e as NodeJS.ErrnoException).code ? '文件无法读取' : (e as Error).message
       errors.push(`第 ${ref.startLine} 行：${reason}`)
@@ -321,8 +324,21 @@ export async function convertImageReferences(input: {
     }
     await verifyAssets()
   }
+  if (action === 'embed' && patches.length && result.length > 100_000) {
+    // The parsed references are in source order. An indirect image is detached
+    // at its own token, never at a shared definition elsewhere in the document.
+    let shift = 0
+    const issue = inlineDocumentIssue(result,patches.map(p => {
+      const offset = p.start + shift
+      shift += p.after.length - p.before.length
+      return offset
+    }))
+    if (issue) throw Error(issue)
+  }
   if (action === 'share') {
     const after = parseMarkdownImageReferences(result, file)
+    const issue = inlineDocumentIssue(result,after.map(r => r.tokenStart))
+    if (issue) throw Error(issue)
     if (after.length !== refs.length || after.some(r => r.resolved.kind !== 'data')) throw Error('分享副本仍有外部图片')
   }
   return { markdown: result, verifyAssets, count: selected.length, changed: patches.length, files: [...files.values()],
