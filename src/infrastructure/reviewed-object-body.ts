@@ -7,6 +7,7 @@ export interface ReviewedBody {
   readonly line:number
   readonly kind:'code' | 'formula'
   /** Local object manager only. The transaction rechecks the complete closed block. */
+  readonly identities?: readonly import('./source-patches').SourcePatch[]
   readonly removal?: {start:number;end:number}
   /** Generated internally for an explicit first reference, never accepted from a client. */
   readonly binding?: { id:string; reference?: { at:number; token:string } }
@@ -22,6 +23,30 @@ export function equationLabelPatch(markdown:string, line:number, id:string) {
   const eol = raw.match(/\r\n?|\n/)?.[0] ?? markdown.match(/\r\n?|\n/)?.[0] ?? '\n'
   const separate = /[\r\n]$/.test(raw.slice(0,last)) ? '' : eol
   return { start:rows[line].start + last, before:'', after:separate + '\\label{' + id + '}' + eol }
+}
+
+/** Only replace duplicate standalone managed labels; preserve every equation byte around them. */
+function matchesIdentities(source:string,next:string,target:ReviewedBody) {
+  if (target.kind!=='formula' || target.binding || target.removal || !target.identities?.length) return false
+  const rows=parseLineSpans(source), blocks=sourceBlocks(rows.map(r=>r.text))
+  const original=target.identities[0].before
+  if (!/^eq-ic-[a-z0-9_-]{1,57}$/.test(original)) return false
+  const locations=new Set<number>()
+  let retained=false
+  for (const block of blocks.values()) {
+    if (block.kind!=='formula' || !block.closed || block.nested) continue
+    const labels=rows.slice(block.start,block.end+1).filter(row=>row.text.includes('\\label{'))
+    if (labels.length!==1 || labels[0].text.trim()!=='\\label{'+original+'}') continue
+    if (block.start===target.line) retained=true
+    else locations.add(labels[0].start+labels[0].text.indexOf(original))
+  }
+  const ids=new Set<string>()
+  if (!retained || locations.size!==target.identities.length) return false
+  for (const {start,before,after} of target.identities) {
+    if (before!==original || !locations.delete(start) || !/^eq-ic-[a-f0-9]{24}$/.test(after) || ids.has(after) || source.includes(after)) return false
+    ids.add(after)
+  }
+  return applySourcePatches(source,target.identities)===next
 }
 
 function matchesBinding(source:string,next:string,target:ReviewedBody) {
@@ -57,6 +82,7 @@ export function bodyRange(markdown:string, target:ReviewedBody) {
 /** Reparse both buffers. Even one changed fence character or byte outside the body fails. */
 export function matchesReviewedBody(source:string,next:string,target:ReviewedBody) {
   if (target.removal) return false
+  if (target.identities) return matchesIdentities(source,next,target)
   if (target.binding) return matchesBinding(source,next,target)
   const a = bodyRange(source,target), b = bodyRange(next,target)
   return !!a && !!b && !!b.text.trim() && a.text !== b.text && a.text.length + b.text.length <= 12000 &&

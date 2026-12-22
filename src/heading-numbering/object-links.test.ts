@@ -385,3 +385,51 @@ describe('explicit object deletion',()=>{
     expect(live.markdown.endsWith(literal)).toBe(true)
   })
 })
+
+describe('explicit identity conflict resolution',()=>{
+  const a='[表 1 甲](#tab-one "ic:table:manual")',b='[表 2 乙](#tab-one "ic:table:manual")'
+  const refs='[表 1](#tab-one "ic:ref")与[甲](#tab-one "ic:name")，普通[甲](#tab-one)。'
+  it('keeps the chosen occurrence, never moves references implicitly, and lets the author rebind one later',()=>{
+    const md=join(a,table,b,table,refs), registry=view(md)
+    const plan=planObjectChange(registry,md,facts,[registry.objects[1]],{action:'retain'})
+    expect(plan.next.endsWith(refs)).toBe(true)
+    const next=view(plan.next), [first,second]=next.objects
+    expect(second.persistentId).toBe('tab-one')
+    expect(second.references).toHaveLength(2)
+    expect(first.persistentId).toMatch(/^tab-[a-f0-9]{24}$/)
+    const result=planObjectChange(next,plan.next,facts,[first],{action:'rebind',reference:second.references[1]})
+    const checked=view(result.next)
+    expect(checked.objects.map(o=>o.references.length)).toEqual([1,1])
+    expect(result.next).toContain('普通[甲](#tab-one)')
+    expect(()=>planObjectChange(next,plan.next,facts,[first],{action:'rebind',reference:registry.references[0]})).toThrow()
+  })
+  it('repairs only the chosen missing link, rejects cross-kind and unconfirmed targets',()=>{
+    const md=join(a,table,'[表 9](#tab-gone "ic:ref") [图 9](#fig-gone "ic:ref")')
+    const registry=view(md)
+    const result=planObjectChange(registry,md,facts,registry.objects,{action:'rebind',reference:registry.references[0]})
+    expect(result.next).toBe(md.replace('表 9](#tab-gone','表 1](#tab-one'))
+    expect(()=>planObjectChange(registry,md,facts,registry.objects,{action:'rebind',reference:registry.references[1]})).toThrow()
+  })
+  it('preserves image title attributes while separating duplicate managed identities',()=>{
+    const image='<img src="a.png" width="90" alt="图 1 样本" title="ic:figure#fig-one">'
+    const md=join(image,image), registry=view(md)
+    const result=planObjectChange(registry,md,facts,[registry.objects[0]],{action:'retain'})
+    expect(result.next.replace(/fig-[a-f0-9]{24}/,'fig-one')).toBe(md)
+  })
+  it('verifies the retained equation and the complete set of generated labels at the final transaction',()=>{
+    const eq='$$\r\nx^2\r\n\\label{eq-ic-a}\r\n$$'
+    const md=join(eq,eq,eq,'[(1)](#eq-ic-a "ic:eqref")'), registry=view(md)
+    const plan=planObjectChange(registry,md,facts,[registry.objects[1]],{action:'retain'})
+    expect(plan.patches.length).toBe(2)
+    expect(view(plan.next).objects[1].references).toHaveLength(1)
+    expect(matchesReviewedBody(md,plan.next,plan.witness!)).toBe(true)
+    expect(matchesReviewedBody(md,plan.next.replace('x^2','x^3'),plan.witness!)).toBe(false)
+    expect(matchesReviewedBody(md,plan.next,{...plan.witness!,line:0})).toBe(false)
+  })
+})
+
+it('keeps adjacent raw destinations out of each other’s context on a single line',()=>{
+  const md='见[表 1](#tab-good "ic:ref")，另见[表 2](#tab-missing "ic:ref")。'
+  const registry=view(md)
+  expect(registry.references.map(r=>registry.referenceContext(r)?.excerpt)).toEqual(['见表 1，另见','，另见表 2。'])
+})

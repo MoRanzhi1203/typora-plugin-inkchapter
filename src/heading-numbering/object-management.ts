@@ -2,12 +2,14 @@ import type { ReviewedBody } from '../infrastructure/reviewed-object-body'
 import { applySourcePatches, type SourcePatch } from '../infrastructure/source-patches'
 import { DocumentObjectRegistry, type DocumentObject } from './document-object-registry'
 import { adoptTitle, insertTitle, newObjectId, referencePreview } from './object-reference-edit'
-import { objectDefinition, objectLinkText, objectReference, renameObjectLabel, type ObjectMode } from './object-links'
+import { objectDefinition, objectPrefixes, type ResolvedReference, objectLinkText, objectReference, renameObjectLabel, type ObjectMode } from './object-links'
 import { detachFigure, figureFields, figurePatch } from './figure-expression'
 import { NUMBER_TOKEN } from './caption-line'
 import type { ObjectNumberPersistenceFacts } from './object-number-persistence'
 
 export type ObjectChange = { action:'adopt' | 'release' | 'remove' | 'repair' }
+  | { action:'retain' }
+  | { action:'rebind'; reference:ResolvedReference }
   | { action:'delete'; references:'keep'|'unlink'|DocumentObject }
   | { action:'edit'; name:string; mode:ObjectMode; number:string }
 
@@ -86,6 +88,66 @@ function editTitle(item: DocumentObject, md: string, change: Extract<ObjectChang
   return insertTitle(item, md, title)
 }
 
+function identityPatch(md:string,item:DocumentObject,after:string):SourcePatch {
+  const before=item.persistentId
+  if (!before) throw Error('UNBOUND')
+  if (item.equationIdRange) return {start:item.equationIdRange.start,before,after}
+  const range=item.metadataRange
+  if (!range) throw Error('NOT_MANAGED')
+  const raw=md.slice(range.start,range.end)
+  if (item.imageTitle) {
+    const fields=figureFields(raw)
+    if (fields?.title!==item.imageTitle) throw Error('FIGURE_TITLE')
+    return {start:range.start+fields.end-1-before.length,before,after}
+  }
+  const at=raw.lastIndexOf('](#'+before+' "ic:')
+  if (at<0) throw Error('UNSAFE_CAPTION')
+  return {start:range.start+at+3,before,after}
+}
+
+/** The user chooses which occurrence retains the old ID. Never assign references by proximity. */
+function resolveIdentity(view:DocumentObjectRegistry,md:string,facts:ObjectNumberPersistenceFacts,
+  item:DocumentObject,change:Extract<ObjectChange,{action:'retain'|'rebind'}>) {
+  const id=item.persistentId
+  if (!id || !view.owns(item,md)) throw Error('STALE_OBJECT')
+  const patches:SourcePatch[]=[]
+  let witness:ReviewedBody|undefined
+  if (change.action==='retain') {
+    const matches=view.objects.filter(o=>o.persistentId===id)
+    if (!view.duplicateIds.has(id) || matches.length<2) throw Error('INVALID_SELECTION')
+    for (const other of matches) {
+      if (other!==item) patches.push(identityPatch(md,other,newObjectId(other.numbering.kind)))
+    }
+    if (matches.some(o=>o.equationIdRange)) {
+      if (!matches.every(o=>o.equationIdRange)) throw Error('INVALID_SELECTION')
+      witness={kind:'formula',line:item.sourceRange.startLine,identities:patches}
+    }
+  } else {
+    const ref=change.reference
+    if (view.getById(id)!==item || !view.references.includes(ref) || ref.id===id ||
+        !ref.id.startsWith(objectPrefixes[item.numbering.kind])) throw Error('INVALID_SELECTION')
+    const label=referencePreview(item,ref.display)
+    if (!label) throw Error('REFERENCED')
+    patches.push({start:ref.range.start,before:md.slice(ref.range.start,ref.range.end),after:objectReference(id,label,ref.display)})
+  }
+  const next=applySourcePatches(md,patches)
+  const after=new DocumentObjectRegistry({markdown:next,documentKey:null},facts)
+  const selected=after.objects[view.objects.indexOf(item)]
+  if (after.getById(id)!==selected || !selected || after.objects.length!==view.objects.length ||
+      after.references.length!==view.references.length || after.objects.some((o,i)=>{
+        const old=view.objects[i]
+        if (old.kind!==o.kind || old.mode!==o.mode || old.name!==o.name) return true
+        if (old.persistentId!==id || old===item) return old.persistentId!==o.persistentId
+        return !o.persistentId || o.persistentId===id || after.getById(o.persistentId)!==o
+      }) || after.references.some((ref,i)=>{
+        const old=view.references[i]
+        if (change.action==='rebind' && old===change.reference) return ref.id!==id || ref.state!=='current'
+        return old.id!==ref.id || old.text!==ref.text || old.display!==ref.display ||
+          old.id===id && ref.targetIndex!==view.objects.indexOf(item)
+      })) throw Error('OBJECT_CHANGE_MISMATCH')
+  return {next,patches,witness}
+}
+
 /** Delete one explicitly identified object, never an inferred caption or a resource file.
  * All patch offsets refer to the previewed source, including references after the deletion. */
 function planRemoval(view:DocumentObjectRegistry, md:string, facts:ObjectNumberPersistenceFacts,
@@ -155,6 +217,10 @@ function planRemoval(view:DocumentObjectRegistry, md:string, facts:ObjectNumberP
 export function planObjectChange(view: DocumentObjectRegistry, md:string, facts:ObjectNumberPersistenceFacts,
   items: readonly DocumentObject[], change:ObjectChange):{ next:string; patches:SourcePatch[]; witness?:ReviewedBody } {
   if (!items.length || new Set(items).size !== items.length || (change.action === 'edit' && items.length !== 1)) throw Error('INVALID_SELECTION')
+  if (change.action==='retain' || change.action==='rebind') {
+    if (items.length!==1) throw Error('INVALID_SELECTION')
+    return resolveIdentity(view,md,facts,items[0],change)
+  }
   if (change.action==='delete') {
     if (items.length!==1) throw Error('INVALID_SELECTION')
     return planRemoval(view,md,facts,items[0],change.references)
@@ -264,20 +330,11 @@ export function copyObjectMarkdown(view:DocumentObjectRegistry, md:string, item:
   }
   for (const target of view.objects) {
     if (!inside(target.sourceRange) || !target.persistentId) continue
-    if (target.equationIdRange) {
-      const id = newObjectId('formula')
-      ids.set(target.persistentId,id)
-      patches.push({ start:target.equationIdRange.start - span.start, before:target.persistentId, after:id })
-      continue
-    }
-    if (!target.metadataRange || !inside(target.metadataRange) || target.binding !== 'explicit') throw Error('UNSAFE_COPY')
+    if (target.binding!=='explicit' || !target.equationIdRange && (!target.metadataRange || !inside(target.metadataRange))) throw Error('UNSAFE_COPY')
     const id = newObjectId(target.numbering.kind)
     ids.set(target.persistentId,id)
-    if (target.imageTitle) {
-      const range = target.sourceRange, fields = figureFields(md.slice(range.start,range.end))
-      if (fields?.title !== target.imageTitle) throw Error('UNSAFE_COPY')
-      patches.push({start:range.start - span.start + fields.end - 1 - target.persistentId.length, before:target.persistentId, after:id})
-    } else replace(target.metadataRange,target.persistentId,id)
+    const patch = identityPatch(md,target,id)
+    patches.push({...patch,start:patch.start-span.start})
   }
   for (const ref of view.references) {
     if (!inside(ref.range)) continue

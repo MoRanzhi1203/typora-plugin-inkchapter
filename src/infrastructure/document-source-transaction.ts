@@ -55,7 +55,7 @@ export function preservesLiterals(source: string, next: string): boolean {
 function matchesRemoval(source:string, next:string, target:ReviewedBody) {
   const rows = parseLineSpans(source)
   const block = sourceBlocks(rows.map(r=>r.text)).get(target.line)
-  if (!target.removal || target.binding || !block?.closed || block.nested || block.kind !== target.kind ||
+  if (!target.removal || target.binding || target.identities || !block?.closed || block.nested || block.kind !== target.kind ||
       (block.kind !== 'formula' && (block.kind !== 'code' || !block.fence))) return false
   const {start,end} = target.removal
   if (rows[block.start].start !== start || rows[block.end].contentEnd !== end) return false
@@ -120,8 +120,8 @@ export function commitSource(lease: SourceLease, action: SourceAction, next: str
       throw Error('PROTECTED_SOURCE')
     }
   } else if (host.reviewedBody) {
-    const explicit = action === 'caption' && host.reviewedBody.binding
-    if ((!explicit && (action !== 'agent' || !host.authorizeAgent)) || host.sectionMove || host.fenceLanguages ||
+    const explicit = action === 'caption' && (host.reviewedBody.binding || host.reviewedBody.identities)
+    if (host.reviewedBody.identities && !explicit || (!explicit && (action !== 'agent' || !host.authorizeAgent)) || host.sectionMove || host.fenceLanguages ||
         !matchesReviewedBody(lease.markdown,next,host.reviewedBody)) throw Error('PROTECTED_SOURCE')
   } else if (host.sectionMove) {
     if (action !== 'agent' || host.fenceLanguages || !matchesSectionMove(lease.markdown,next,host.sectionMove)) throw Error('PROTECTED_SOURCE')

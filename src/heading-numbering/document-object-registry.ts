@@ -50,7 +50,7 @@ export class DocumentObjectRegistry {
   private readonly locations: { range: Readonly<SourceRange>; object: DocumentObject }[] = []
   private readonly version: ObjectSourceVersion
   private readonly headings: readonly SourceHeadingLine[]
-  private readonly referenceSet = new Set<ResolvedReference>()
+  private readonly referenceIndex = new Map<ResolvedReference,number>()
   readonly duplicateIds:ReadonlySet<string>
 
   constructor(source: ObjectSourceVersion, facts: ObjectNumberPersistenceFacts) {
@@ -62,7 +62,7 @@ export class DocumentObjectRegistry {
     const headingNames = new Map(scan.headings.map(h => [h.line, h.text]))
     const inbound = new Map<number, ResolvedReference[]>()
     for (const ref of references) {
-      this.referenceSet.add(ref)
+      this.referenceIndex.set(ref,this.referenceIndex.size)
       Object.freeze(ref.label); Object.freeze(ref.range); Object.freeze(ref)
       if (ref.targetIndex == null) continue
       const group = inbound.get(ref.targetIndex) ?? []
@@ -130,7 +130,8 @@ export class DocumentObjectRegistry {
 
   /** Locate the referring section, not the target section. Bound work even on Base64 lines. */
   referenceContext(ref:ResolvedReference) {
-    if (!this.referenceSet.has(ref)) return
+    const index=this.referenceIndex.get(ref)
+    if (index==null) return
     const { start, end, startLine } = ref.range
     const { markdown } = this.version
     let lo = 0, hi = this.headings.length
@@ -139,8 +140,11 @@ export class DocumentObjectRegistry {
       if (this.headings[mid].line <= startLine+1) lo = mid+1
       else hi = mid
     }
-    const before = markdown.slice(Math.max(0,start-42),start).split(/\r?\n/).pop() ?? ''
-    const after = markdown.slice(end,end+42).split(/\r?\n/)[0]
+    // Do not show another link's raw destination as context for this target.
+    const left=this.references[index-1]?.range.end ?? 0
+    const right=this.references[index+1]?.range.start ?? markdown.length
+    const before = markdown.slice(Math.max(left,start-42),start).split(/\r?\n/).pop() ?? ''
+    const after = markdown.slice(end,Math.min(right,end+42)).split(/\r?\n/)[0]
     return { line:startLine+1, heading:this.headings[lo-1]?.text ?? '',
       excerpt:(before+ref.text.slice(0,80)+after).trim() }
   }
