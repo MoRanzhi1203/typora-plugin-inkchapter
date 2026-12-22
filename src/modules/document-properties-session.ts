@@ -53,8 +53,16 @@ export class DocumentPropertiesSession {
   private committed?:()=>void
   current():DocumentProperties {
     const { generation,revision } = this.source
-    if (this.last && this.last.generation === generation && this.last.revision === revision) return this.last.data.values
-    try { return this.index(this.source.lease()).values } catch { return {} }
+    if (this.source.disposed) return {}
+    try {
+      if (this.last && this.last.generation === generation && this.last.revision === revision) {
+        // Save As need not emit either an edit or file:open. Check identity without reading the body.
+        const binding = this.source.binding()
+        if (binding.mismatch) return {}
+        if (binding.editorPath === this.last.key) return this.last.data.values
+      }
+      return this.index(this.source.lease()).values
+    } catch { return {} }
   }
   index(lease:SourceLease) {
     const { key,generation,revision,markdown } = lease

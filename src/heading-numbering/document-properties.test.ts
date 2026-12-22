@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { editProperties, readProperties, portableFields, migrationPlan } from './document-properties'
+import { frozenProperties, groups, propertyDefaults, editProperties, readProperties, portableFields, migrationPlan } from './document-properties'
 
 describe('portable document properties', () => {
   it.each(['\n','\r\n'])('retains the BOM, other namespaces, unknown keys, comments and body (%j)', eol => {
@@ -51,4 +51,40 @@ it('never freezes ownership, access tokens or paths and keeps conflicting docume
   const md=editProperties('---\ntitle: test\ninkchapter:\n  version: 1\n  heading: {enabled: false}\n---\n# X',patch)
   expect(readProperties(md).values.heading).toEqual({enabled:false,numberingStart:'h1'})
   expect(md).not.toMatch(/token|ownership|path|private/)
+})
+
+it('freezes effective defaults, not just explicit or previously saved fields',()=>{
+  const body = '# Report\n\n~~~yaml\ninkchapter: 42\n~~~'
+  const changes = frozenProperties({ checks:{enabled:false}, typography:{indent:0,token:'private'},
+    figure:{prefix:'',preset:'chapter-dot'}, formula:{enabled:true} },{formula:{enabled:false}})
+  const md = editProperties(body,changes)
+  const read = readProperties(md)
+  expect(read.problem).toBeUndefined()
+  for (const group of groups) expect(Object.keys(read.values[group]!).sort()).toEqual(Object.keys(propertyDefaults[group]).sort())
+  expect(read.values).toMatchObject({checks:{enabled:false},typography:{indent:0},formula:{enabled:false},
+    export:{paper:'A4',scale:2},figure:{prefix:'',preset:'chapter-dot',showNumbering:true}})
+  expect(md).not.toContain('private')
+  expect(editProperties(md,changes)).toBe(md)
+  const reset = editProperties(md,Object.fromEntries(groups.map(group=>[group,null])))
+  expect(reset.endsWith(body)).toBe(true)
+  expect(readProperties(reset).values).toEqual({})
+  expect(()=>editProperties(body,{formula:{preset:'other'}})).toThrow()
+})
+
+it('carries an explicit physical H2 scope without degrading it to semantic chapter numbering',()=>{
+  const scope = {resetLevel:2,prefixLevel:2,style:'dash',missingLevelPolicy:'nearest-ancestor'}
+  const md = editProperties('# Document',frozenProperties({figure:{preset:'chapter-dash',scope},formula:{scope}},{}))
+  const read = readProperties(md)
+  expect(read.problem).toBeUndefined()
+  expect(read.values.figure?.scope).toEqual(scope)
+  expect(read.values.formula?.scope).toEqual(scope)
+  expect(editProperties(md,{figure:{scope}})).toBe(md)
+  const next = editProperties(md.replace('resetLevel: 2','resetLevel: 2 # anchor'),{figure:{scope:{...scope,resetLevel:3}}})
+  expect(next).toContain('resetLevel: 3 # anchor')
+  const preset = editProperties(next,{figure:{preset:'global',scope:null},formula:null})
+  expect(readProperties(preset).values.figure?.scope).toBeUndefined()
+  expect(readProperties(preset).values.formula).toBeUndefined()
+  for(const invalid of [{...scope,resetLevel:8},{...scope,unknown:'x'},{prefixLevel:2},['bad']]) {
+    expect(()=>editProperties(md,{table:{scope:invalid}})).toThrow()
+  }
 })

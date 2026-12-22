@@ -33,10 +33,22 @@ inkchapter:
 |---|---|
 |heading|enabled 控制维护，headingNumberingVisible 控制显示，numberingStart 取 h1 或 h2。逐标题例外仍走原有规则。|
 |checks|enabled 控制检测；requireTitle 检查题目，elevateHeadingIssues 提高标题问题等级。|
-|figure、table、code|enabled、maintainNumbering、showNumbering、checkNumbering，以及 prefix、startAt、minDigits、numberStyle、numberingMode。自动、固定和无编号仍由[对象](document-objects.md)决定。|
-|formula|仅 enabled，行内数学不计数。公式不带题注。|
+|figure、table、code|enabled、maintainNumbering、showNumbering、checkNumbering，以及 prefix、startAt、minDigits、numberStyle、numberingMode、preset 和可选 scope。自动、固定和无编号仍由[对象](document-objects.md)决定。|
+|formula|单一开关 enabled，编号格式用 preset 和可选 scope。行内数学不计数。公式不带题注。|
 |typography|[文档排版](document-formatting.md)中的编辑和导出样式、字体、字号、行距、缩进、颜色、表格与目录。|
 |export|[PNG](png-export.md) 的 width、scale、horizontal、vertical、background，[PDF](pdf-export.md) 的 paper、landscape、margin、bodyWidth、bodyFont，及 caption、gap、group。单次导出选择先于文档默认值。|
+
+图、表、代码和独立公式可选 global、chapter-dot、chapter-dash、section-dot、section-dash 五种编号预设。需要按实际标题层级计数时，显式 scope 优先于预设。例如在 figure 下写入以下字段，按 H2 重新计数，在序号前加 H2 编号，缺层时使用最近祖先：
+
+~~~yaml
+scope:
+  resetLevel: 2
+  prefixLevel: 2
+  style: dash
+  missingLevelPolicy: nearest-ancestor
+~~~
+
+resetLevel 可为 document 或 1–6，prefixLevel 可为 none 或 1–6，style 取 dot 或 dash，missingLevelPolicy 可为 nearest-ancestor、document 或 diagnostic。四项须齐全。属性面板改用标准预设时会移除本稿对应的显式作用域，先检查预览。不能映射为标准预设的历史自定义表达式不自动改写。
 
 只固化上表可表示的有效设置，不复制设备路径、所有权记录、访问授权、命令、过滤器或用户模板库。单项修改只写相应覆盖；“固化当前文档设置”生成批量预览。“恢复全部继承”移除已知字段，保留版本和未知项。正文对象的显式选择不因固化而改变。
 

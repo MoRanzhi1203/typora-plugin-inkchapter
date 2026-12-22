@@ -11,11 +11,11 @@ const sample = () => {
   const port = { read:()=>({...live}),authorized:()=>true,write,
     allowProperties:(a:string,b:string):boolean => session.allows(a,b) }
   const source = { get generation() { return live.generation },get revision(){ return live.revision },
-    lease:port.read, isCurrent:(before:SourceLease)=>before.markdown===live.markdown && before.key===live.key && before.revision===live.revision,
+    binding:()=>({editorPath:live.key,mismatch:!live.key}),lease:vi.fn(port.read), isCurrent:(before:SourceLease)=>before.markdown===live.markdown && before.key===live.key && before.revision===live.revision,
     commit:(next:string,action:'properties',lease:SourceLease)=>commitSource(lease,action,next,port),
     refreshAfterAgent:()=>live.revision++ }
   const session = new DocumentPropertiesSession(source as unknown as SourceSession)
-  return { live,session,port,body,write }
+  return { live,session,port,body,write,source }
 }
 it('rejects unplanned metadata edits including a changed body and expires the reviewed edit',()=>{
   const {session,body,live,port,write} = sample()
@@ -45,4 +45,16 @@ it('does not reuse a snapshot across editors or generations',()=>{
   b.session.capture().apply({heading:{enabled:true}})
   expect(a.session.current()).toEqual({})
   expect(a.write).not.toHaveBeenCalled()
+})
+
+it('checks Save As and transient binding even if generation and revision stay unchanged',()=>{
+  const {session,source,live,body}=sample()
+  live.markdown='---\ninkchapter: {version: 1, checks: {enabled: false}}\n---\n'+body
+  for(let i=0;i<20;i++) expect(session.current().checks?.enabled).toBe(false)
+  expect(source.lease).toHaveBeenCalledTimes(1)
+  live.key=''
+  expect(session.current()).toEqual({})
+  live.key='copy';live.markdown=body
+  expect(session.current()).toEqual({})
+  expect(source.lease).toHaveBeenCalledTimes(2)
 })

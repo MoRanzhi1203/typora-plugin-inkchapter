@@ -123,13 +123,23 @@ export class ExportLayout {
       } }
   }
 
-  previousDocument() { return decode(localStorage.getItem(this.storageKey(this.key(),'document'))) }
+  previousDocument() {
+    const raw = localStorage.getItem(this.storageKey(this.key(),'document'))
+    if (raw === null) return null
+    decode(raw) // Validate without turning absent fields into migration overrides.
+    return JSON.parse(raw)
+  }
   current(): Layout | undefined {
     try {
-      const stored = decode(localStorage.getItem(this.storageKey(this.key(),'document')) ?? localStorage.getItem(layoutKey)) ?? undefined
       const local = this.properties?.current().export
+      let stored: Layout | undefined
+      for (const key of [this.storageKey(this.key(),'document'),layoutKey]) {
+        try { stored=decode(localStorage.getItem(key)) ?? undefined } catch { continue }
+        if (stored) break
+      }
       if (!local) return stored
-      try { return checkedLayout({...layoutDefaults,...stored,...local}) } catch { return stored }
+      try { return checkedLayout({...layoutDefaults,...stored,...local}) }
+      catch { return checkedLayout({...layoutDefaults,...local}) }
     } catch { return undefined }
   }
 

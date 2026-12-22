@@ -1,5 +1,5 @@
-import { expect, it } from 'vitest'
-import { layoutDefaults, withLayout } from './export-layout'
+import { expect, it, vi } from 'vitest'
+import { ExportLayout, layoutDefaults, withLayout } from './export-layout'
 
 it('keeps PDF typography, content width and paper independent', () => {
   const narrow = withLayout({type:'pdf'}, {...layoutDefaults,bodyWidth:140,bodyFont:11})
@@ -28,4 +28,20 @@ it('rotates custom physical paper without changing the print area of unrelated f
   expect(pdf.extraCss).toContain('margin:15mm')
   const other = {type:'docx'}
   expect(withLayout(other, layoutDefaults)).toBe(other)
+})
+
+it('migrates only present layout keys and refuses to let invalid cache data suppress valid YAML',()=>{
+  const values = new Map([['inkchapter.layout:a','{"width":960}'],['inkchapter.layout','{"scale":3}']])
+  vi.stubGlobal('localStorage',{getItem:(key:string)=>values.get(key) ?? null})
+  try {
+    const layout = new ExportLayout(()=>'a',undefined,{current:()=>({export:{margin:18}})} as never)
+    expect(layout.previousDocument()).toEqual({width:960})
+    values.set('inkchapter.layout:a','{bad')
+    expect(()=>layout.previousDocument()).toThrow()
+    expect(layout.current()).toMatchObject({scale:3,margin:18})
+    expect(values.get('inkchapter.layout:a')).toBe('{bad')
+    values.set('inkchapter.layout:a','{"gap":14,"group":16}')
+    const conflict = new ExportLayout(()=>'a',undefined,{current:()=>({export:{group:10}})} as never)
+    expect(conflict.current()).toMatchObject({gap:6,group:10})
+  } finally {vi.unstubAllGlobals()}
 })

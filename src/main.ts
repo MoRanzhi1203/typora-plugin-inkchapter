@@ -146,6 +146,7 @@ import {
   ObjectNumberPersistenceService,
   type ObjectNumberSyncResult,
 } from './heading-numbering/object-number-persistence-service'
+import { selectObjectPreset } from './heading-numbering/object-numbering-presets'
 import { migrateObjectNumberingConfig } from './heading-numbering/object-numbering-settings'
 import {
   adaptObjectNumberingConfigsFromSource,
@@ -972,6 +973,7 @@ export default class extends Plugin<InkChapterSettings> {
     clearHints: () => this.hints?.clear(),
     changed: () => {
       this.properties.clear()
+      this.effectiveObjectNumberingCache = null
       dismissDialog()
       this.cancelDiagnosticRefresh()
       this.documentHubAssetKnowledge.clear()
@@ -1954,7 +1956,9 @@ export default class extends Plugin<InkChapterSettings> {
     const adapted = adaptObjectNumberingConfigsFromSource(base, markdown, explicit)
     const local = this.properties.current()
     for (const kind of ['figure','table','code','formula'] as const) {
-      if (local[kind]) adapted.configs[kind] = { ...adapted.configs[kind], ...local[kind] }
+      const fields = local[kind]
+      if (fields) adapted.configs[kind] = { ...adapted.configs[kind], ...fields,
+        ...fields.preset && !fields.scope && selectObjectPreset(fields.preset) }
     }
     this.effectiveObjectNumberingCache = { markdown, captionRef: rawCaption, formulaRef: rawFormula, configs: adapted.configs }
     return adapted.configs
@@ -1987,11 +1991,13 @@ export default class extends Plugin<InkChapterSettings> {
       const local = this.properties.current()
       const types = { ...rawCaption.types }
       for (const kind of ['figure','table','code'] as const) {
-        if (local[kind]) types[kind] = { ...types[kind], ...local[kind] }
+        const fields = local[kind]
+        if (fields) types[kind] = { ...types[kind], ...fields, ...fields.preset && !fields.scope && selectObjectPreset(fields.preset) }
       }
       service.applySettings({ ...rawCaption,types } as never)
       const rawFormula = this.formulaAcceptanceOverride ?? this.settings.get('captionFormula' as keyof InkChapterSettings)
-      if (rawFormula || local.formula) service.applyFormulaSettings({ ...migrateObjectNumberingConfig('formula',rawFormula),...local.formula } as never)
+      if (rawFormula || local.formula) service.applyFormulaSettings({ ...migrateObjectNumberingConfig('formula',rawFormula),...local.formula,
+        ...local.formula?.preset && !local.formula.scope && selectObjectPreset(local.formula.preset) } as never)
     } catch { /* presentation-only policy must never break startup */ }
   }
 
@@ -2707,9 +2713,9 @@ export default class extends Plugin<InkChapterSettings> {
         return { effective:{ heading:this.numberingService?.getEffectiveSettings(),
           checks:{ ...resolveHeadingChecks(ui,key), ...this.properties.current().checks },
           ...this.resolveEffectiveObjectNumberingConfigs(), typography:typography.current(), export:layout.current() },
-          legacy:{ heading:key ? this.numberingService?.getScopeStore().documentOverrides[key]?.settings : undefined,
+          legacy:()=>({ heading:key ? this.numberingService?.getScopeStore().documentOverrides[key]?.settings : undefined,
             checks:key ? ui?.headingCheckOverrides?.[key] : undefined,
-            typography:typography.previousDocument(),export:layout.previousDocument() } }
+            typography:typography.previousDocument(),export:layout.previousDocument() }) }
       })
       this.register(properties.dispose)
       this.registerCommand({id:'inkchapter.document.properties',title:'墨章：文档属性',scope:'editor',callback:()=>{
