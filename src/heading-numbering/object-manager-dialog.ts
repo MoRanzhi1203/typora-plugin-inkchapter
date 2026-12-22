@@ -37,7 +37,9 @@ export function openObjectManager(view:DocumentObjectRegistry, actions:ManagerAc
   dialog.innerHTML = '<form><h3>文档对象</h3><div class="ic-obj-filter">' +
     '<input type="search" aria-label="搜索对象" placeholder="搜索名称或编号" autofocus>' +
     '<select name="kind" aria-label="类型"><option value="">全部类型</option></select>' +
-    '<select name="heading" aria-label="章节"><option value="">全部章节</option></select></div>' +
+    '<select name="heading" aria-label="章节"><option value="">全部章节</option></select>' +
+    '<select name="relation" aria-label="引用状态"><option value="">全部状态</option><option value="unused">未引用</option>' +
+    '<option value="used">已引用</option><option value="duplicate">标识重复</option><option value="stale">引用待更新</option></select></div>' +
     '<select name="items" multiple size="7" aria-label="对象列表，可按 Ctrl 或 Shift 多选"></select>' +
     '<div class="ic-obj-links"><button type="button" name="locate">定位</button>' +
     '<button type="button" name="insert">插入引用</button><select name="refs" aria-label="引用位置"></select>' +
@@ -83,7 +85,11 @@ export function openObjectManager(view:DocumentObjectRegistry, actions:ManagerAc
     mode.value = one?.mode ?? 'auto'
     number.value = one?.effectiveNumber ?? ''
     refs.replaceChildren(new Option('引用位置（' + (one?.references.length ?? 0) + '）',''))
-    one?.references.forEach((ref,i) => refs.add(new Option('第 ' + (ref.range.startLine + 1) + ' 行 · ' + ref.text,String(i))))
+    one?.references.forEach((ref,i) => {
+      const context = view.referenceContext(ref)!
+      const text = ['第 '+context.line+' 行',context.heading,context.excerpt].filter(Boolean).join(' · ')
+      const option = new Option(text,String(i)); option.title = text; refs.add(option)
+    })
     refs.disabled = !one?.references.length
     const copy = select('copy')
     copy.disabled = !one || one.binding === 'ambiguous'
@@ -103,9 +109,14 @@ export function openObjectManager(view:DocumentObjectRegistry, actions:ManagerAc
   for (const [line,label] of chapters) heading.add(new Option(label,line))
   const filter = () => {
     const query = search.value.trim().toLowerCase()
+    const relation = select('relation').value
     const choices = document.createDocumentFragment()
     view.objects.forEach((o,i) => {
       if (kind.value && kind.value !== o.kind || heading.value && heading.value !== String(o.headingLine ?? 0)) return
+      const duplicate = !!o.persistentId && view.duplicateIds.has(o.persistentId)
+      if (relation === 'unused' && (duplicate || o.references.length || o.binding === 'ambiguous') ||
+          relation === 'used' && !o.references.length || relation === 'duplicate' && !duplicate ||
+          relation === 'stale' && !o.references.some(ref=>ref.state==='stale')) return
       const label = [objectKinds[o.kind],o.effectiveNumber,o.name,o.headingTitle,status[o.binding],
         o.proposedCaption ? '编号待修复' : '',o.references.length + ' 处引用','第 ' + o.numbering.startLine + ' 行'].filter(Boolean).join(' · ')
       if (!query || label.toLowerCase().includes(query)) choices.append(new Option(label,String(i)))
@@ -122,7 +133,7 @@ export function openObjectManager(view:DocumentObjectRegistry, actions:ManagerAc
     else output.textContent = '目标已变化、未展开或无法唯一定位。'
     refs.value = ''
   }
-  search.oninput = kind.onchange = heading.onchange = filter
+  search.oninput = kind.onchange = heading.onchange = select('relation').onchange = filter
   list.onchange = update
   name.oninput = number.oninput = mode.onchange = reset
   button('locate').onclick = () => locate()

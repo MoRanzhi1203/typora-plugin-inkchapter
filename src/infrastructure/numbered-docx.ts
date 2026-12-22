@@ -91,6 +91,8 @@ export function renderNumberedDocx(pandoc: string, cwd: string, markdown: string
     return result.stdout
   }
   const ast = JSON.parse(convert(materializeFormulaTagNumbers(markdown), 'gfm+tex_math_dollars', 'json').toString('utf8'))
+  // Internal properties have no role in the writer or template metadata.
+  if (ast.meta) delete ast.meta.inkchapter
   const file = cwd + '/document.md'
   const plan = wordImagePlan(markdown, file)
   embedWordImages(ast.blocks, plan, localImageResolver(file, markdown, images))

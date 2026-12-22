@@ -50,15 +50,19 @@ export class DocumentObjectRegistry {
   private readonly locations: { range: Readonly<SourceRange>; object: DocumentObject }[] = []
   private readonly version: ObjectSourceVersion
   private readonly headings: readonly SourceHeadingLine[]
+  private readonly referenceSet = new Set<ResolvedReference>()
+  readonly duplicateIds:ReadonlySet<string>
 
   constructor(source: ObjectSourceVersion, facts: ObjectNumberPersistenceFacts) {
     const { markdown, documentKey, sourceRevision } = source
     this.version = { markdown, documentKey, sourceRevision }
     const { scan, plan, references } = analyzeObjectNumbers(markdown, { ...facts, mode: 'render', policy: 'detect-only' })
     this.headings = scan.headings
+    this.duplicateIds = scan.links.duplicates
     const headingNames = new Map(scan.headings.map(h => [h.line, h.text]))
     const inbound = new Map<number, ResolvedReference[]>()
     for (const ref of references) {
+      this.referenceSet.add(ref)
       Object.freeze(ref.label); Object.freeze(ref.range); Object.freeze(ref)
       if (ref.targetIndex == null) continue
       const group = inbound.get(ref.targetIndex) ?? []
@@ -122,6 +126,23 @@ export class DocumentObjectRegistry {
     }
     this.issues = Object.freeze(scan.links.issues.map(issue => Object.freeze({ ...issue, range:Object.freeze(issue.range) })))
     this.locations.sort((a, b) => a.range.start - b.range.start)
+  }
+
+  /** Locate the referring section, not the target section. Bound work even on Base64 lines. */
+  referenceContext(ref:ResolvedReference) {
+    if (!this.referenceSet.has(ref)) return
+    const { start, end, startLine } = ref.range
+    const { markdown } = this.version
+    let lo = 0, hi = this.headings.length
+    while (lo < hi) {
+      const mid = (lo+hi) >>> 1
+      if (this.headings[mid].line <= startLine+1) lo = mid+1
+      else hi = mid
+    }
+    const before = markdown.slice(Math.max(0,start-42),start).split(/\r?\n/).pop() ?? ''
+    const after = markdown.slice(end,end+42).split(/\r?\n/)[0]
+    return { line:startLine+1, heading:this.headings[lo-1]?.text ?? '',
+      excerpt:(before+ref.text.slice(0,80)+after).trim() }
   }
 
   /** Repair a typed number together with just its dependent labels, in original coordinates. */

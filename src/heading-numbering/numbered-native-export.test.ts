@@ -143,3 +143,12 @@ it.each(['md-toc', 'table-of-contents'])('replaces only stale editor labels in a
   result.innerHTML = numberHtmlFragment(doc, saved, { ...plan, headings: [{level:2, prefix:''}] })
   expect(result.querySelector('a')?.innerHTML).toBe('<em>4. Intro</em>')
 })
+
+it('excludes host metadata from detached exports but preserves literal YAML and ordinary classes',()=>{
+  const doc=new JSDOM().window.document
+  const example='<pre class="md-fences"><code>inkchapter: example</code></pre><p class="md-meta-block">ordinary</p>'
+  const html=numberHtmlFragment(doc,'<pre class="md-meta-block">inkchapter: private</pre>'+example,{headings:[],fences:[]})
+  expect(html).not.toContain('private')
+  expect(html).toContain('inkchapter: example')
+  expect(html).toContain('ordinary')
+})

@@ -26,6 +26,9 @@ interface Exporter {
 // Strip only editor projection, including the actual language bar (whose
 // text would otherwise become code). This does not need a numbering plan.
 function removeEditorProjection(root: DocumentFragment): void {
+  // Only Typora's leading metadata block is non-body. Fenced examples stay visible.
+  const first = root.firstElementChild
+  if (first?.matches('pre.md-meta-block, [mdtype="meta_block"].md-meta-block')) first.remove()
   // The HTML/PDF path clones the equation host. PNG can return only the
   // MathJax container, with Typora's selection still painted on its SVG.
   for (const host of root.querySelectorAll('.md-math-block[mdtype="math_block"], .md-math-block.mathjax-block')) {
@@ -51,7 +54,7 @@ function removeEditorProjection(root: DocumentFragment): void {
 }
 
 function withoutEditorProjection(html: string): string {
-  if (!/inkchapter-(?:content-toolbar|code-folded|fold-|langbar|toc-number|toc-hidden)|in-text-selection|md-focus/.test(html)) return html
+  if (!/inkchapter-(?:content-toolbar|code-folded|fold-|langbar|toc-number|toc-hidden)|in-text-selection|md-focus|md-meta-block/.test(html)) return html
   const template = document.createElement('template')
   template.innerHTML = html
   removeEditorProjection(template.content)

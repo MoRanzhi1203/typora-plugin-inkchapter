@@ -328,3 +328,15 @@ describe('single-expression figures', () => {
     expect(view(join(a,a,r)).references[0].state).toBe('ambiguous')
   })
 })
+
+it('rebuilds the referring section and bounded context from source, excluding fenced examples and stale identities',()=>{
+  const link = '[表 1](#tab-a "ic:ref")'
+  const md = join('## 输入','[表 1 结果](#tab-a "ic:table")',table,'## 讨论','证据见'+link+'，已复验。','~~~md',link,'~~~')
+  const first = view(md), ref = first.objects[0].references[0]
+  expect(first.references).toHaveLength(1)
+  expect(first.referenceContext(ref)).toEqual({heading:'讨论',line:11,excerpt:'证据见表 1，已复验。'})
+  const second = view(md.replace('## 讨论','## 另一节'))
+  expect(second.referenceContext(ref)).toBeUndefined()
+  expect(second.referenceContext(second.references[0])?.heading).toBe('另一节')
+  expect(view(join(md,'[表 2 其他](#tab-a "ic:table")',table)).duplicateIds.has('tab-a')).toBe(true)
+})

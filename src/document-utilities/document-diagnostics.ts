@@ -6,6 +6,7 @@
  * output) and NEVER rebuilds heading numbering / object scope semantics.
  * No timers, no polling — the caller decides WHEN to compute.
  */
+import { readProperties } from '../heading-numbering/document-properties'
 import { linkSeverity } from './object-link-diagnostics'
 import { validateFirstH1Topline } from './document-title-check'
 import { normalizeResourcePath, normalizeSourceAnchorText } from './document-diagnostic-location'
@@ -2361,6 +2362,11 @@ function emitSourceSyntaxIntegrity(  input: DocumentDiagnosticsInput,
     // B2 §B2-01 — conservative YAML subset validation. Unclosed front matter
     // owns its own ERROR and suppresses this warning by construction.
     const issues = analyzeFrontMatterBody(fm.body.replace(/^\r?\n/, ''))
+    if (!issues.length && fm.body.includes('inkchapter')) {
+      const problem = readProperties(markdown).problem
+      const bodyLine = fm.body.replace(/^\r?\n/,'').split(/\r?\n/).findIndex(line=>/^(?:inkchapter|['"]inkchapter['"])\s*:/.test(line))
+      if (problem && bodyLine >= 0) issues.push({ code:'INKCHAPTER_CONFIG',bodyLine,message:problem })
+    }
     for (const issue of issues) {
       const line = fm.openLine + 1 + issue.bodyLine
       const rawText = markdown.split(/\r\n?|\n/)[line] ?? ''

@@ -314,3 +314,12 @@ describe('B3 §B3-01/03 — profile wiring', () => {  it('academic profile enabl
     expect(codes(d)).toContain('FORMULA_RENDER_WIDTH_OVERFLOW')
   })
 })
+
+it('reports a document property conflict at its namespace and clears it on repair',()=>{
+  const yaml='---\r\ntitle: demo\r\ninkchapter:\r\n  version: 2\r\n  formula: {enabled: false}\r\n---\r\n'
+  const body='~~~yaml\ninkchapter: {version: 9}\n~~~'
+  const warnings=(markdown:string)=>run({markdown}).filter(d=>d.code==='FRONTMATTER_MALFORMED')
+  expect(warnings(yaml+body)).toMatchObject([{severity:'warning',location:{kind:'source-range',startLine:2}}])
+  expect(warnings(yaml.replace('version: 2','version: 1')+body)).toHaveLength(0)
+  expect(warnings(yaml.replace('version: 2','version: 1\r\n  version: 1')+body)).toHaveLength(1)
+})
