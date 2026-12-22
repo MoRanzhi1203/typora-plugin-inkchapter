@@ -123,6 +123,7 @@ export class ExportLayout {
       } }
   }
 
+  previousDocument() { return decode(localStorage.getItem(this.storageKey(this.key(),'document'))) }
   current(): Layout | undefined {
     try {
       const stored = decode(localStorage.getItem(this.storageKey(this.key(),'document')) ?? localStorage.getItem(layoutKey)) ?? undefined

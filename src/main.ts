@@ -1,4 +1,5 @@
 import { reconcileNativeHeadings } from './infrastructure/native-heading-history'
+import { documentPropertiesDialog } from './modules/document-properties-dialog'
 import { DocumentPropertiesSession } from './modules/document-properties-session'
 import { resolveHeadingChecks } from './settings/independent-controls'
 import { bindHostGuides } from './infrastructure/host-guides'
@@ -2700,6 +2701,20 @@ export default class extends Plugin<InkChapterSettings> {
       const layout = this.exportLayout = new ExportLayout(() => this.source.binding().editorPath ?? '',undefined,this.properties)
       const isTitle = isDocumentTitle
       const typography = this.typographyControl = new TypographyControl(() => this.source.binding().editorPath ?? '', isTitle,this.properties)
+      const properties = documentPropertiesDialog(this.properties,()=>{
+        const key = this.activeDocumentKeyForDiagnostics()
+        const ui = this.settings.get('ui')
+        return { effective:{ heading:this.numberingService?.getEffectiveSettings(),
+          checks:{ ...resolveHeadingChecks(ui,key), ...this.properties.current().checks },
+          ...this.resolveEffectiveObjectNumberingConfigs(), typography:typography.current(), export:layout.current() },
+          legacy:{ heading:key ? this.numberingService?.getScopeStore().documentOverrides[key]?.settings : undefined,
+            checks:key ? ui?.headingCheckOverrides?.[key] : undefined,
+            typography:typography.previousDocument(),export:layout.previousDocument() } }
+      })
+      this.register(properties.dispose)
+      this.registerCommand({id:'inkchapter.document.properties',title:'墨章：文档属性',scope:'editor',callback:()=>{
+        try { properties.open() } catch (err) { this.tasks.warning('墨章：无法读取文档属性。'+(err as Error).message) }
+      }})
       typography.refresh()
       let prior = this.properties.current()
       const refreshProperties = () => {
@@ -2712,8 +2727,9 @@ export default class extends Plugin<InkChapterSettings> {
         this.numberingService?.reconcileAfterSourceWrite()
         this.documentUtilities?.requestDiagnosticsRefresh?.('DOCUMENT_PROPERTIES')
       }
-      this.register(this.app.features.markdownEditor.on('edit', refreshProperties) as never)
-      this.register(this.app.workspace.on('file:open', refreshProperties as never))
+      const metadata = this.properties.observe(refreshProperties)
+      this.register(metadata.dispose)
+      this.register(this.app.workspace.on('file:open', metadata.request as never))
       this.register(() => { this.typographyControl = undefined; typography.dispose() })
       this.register(this.app.workspace.on('active-leaf:change', () => typography.refresh()) as never)
       this.registerCommand({id:'inkchapter.document.typography',title:'墨章：文档排版',scope:'editor',callback:()=>typography.show()})

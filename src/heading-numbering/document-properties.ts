@@ -144,3 +144,36 @@ export function editProperties(md:string, changes:PropertyChanges) {
   if (JSON.stringify(verified.doc.toJS({maxAliasCount:0})) !== JSON.stringify(doc.toJS({maxAliasCount:0}))) return invalid('YAML 写入校验失败')
   return next
 }
+
+/** Project only fields owned by this protocol. Never serialize whole settings or ownership ledgers. */
+export function portableFields(input:Partial<Record<PropertyGroup,unknown>>):PropertyChanges {
+  const result:PropertyChanges = {}
+  for (const group of groups) {
+    const layer = input[group]
+    if (!layer || typeof layer !== 'object') continue
+    const values:Record<string,unknown> = {}
+    for (const key of Object.keys(propertyDefaults[group])) {
+      if (!own(layer,key)) continue
+      const value = (layer as Record<string,unknown>)[key]
+      if (value === undefined) continue
+      validate(group,key,value)
+      values[key] = value
+    }
+    if (Object.keys(values).length) result[group] = values
+  }
+  return result
+}
+
+export function migrationPlan(current:DocumentProperties, legacy:PropertyChanges) {
+  const patch:PropertyChanges = {}
+  const conflicts:string[] = []
+  for (const group of groups) {
+    const existing:Record<string,unknown> = current[group] ?? {}
+    for (const [key,value] of Object.entries(legacy[group] ?? {})) {
+      if (own(existing,key)) {
+        if (existing[key] !== value) conflicts.push(group+'.'+key)
+      } else (patch[group] ??= {})[key] = value
+    }
+  }
+  return {patch,conflicts}
+}

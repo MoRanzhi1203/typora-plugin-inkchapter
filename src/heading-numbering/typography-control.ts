@@ -64,6 +64,11 @@ export class TypographyControl {
   constructor(private key:()=>string, private title:()=>boolean, private properties?:DocumentPropertiesSession) {
     window.addEventListener('storage',this.updated)
   }
+  previousDocument() {
+    const raw = localStorage.getItem(targetKey(this.key(),'doc'))
+    if (!raw) return {}
+    try { return JSON.parse(raw) } catch { throw Error('旧排版设置无效，已保留原记录') }
+  }
   current() {
     return typography(documentTypography(this.key()),this.properties?.current().typography ?? {})
   }

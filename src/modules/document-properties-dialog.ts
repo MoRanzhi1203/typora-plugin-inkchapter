@@ -1,0 +1,87 @@
+import { groups, migrationPlan, portableFields, propertyDefaults, readProperties } from '../heading-numbering/document-properties'
+import type { PropertyChanges, PropertyGroup } from '../heading-numbering/document-properties'
+import type { DocumentPropertiesSession } from './document-properties-session'
+import { canOpenDialog } from '../utils/ui-interaction'
+
+const labels = { heading:'标题编号', checks:'文档检测', figure:'图片', table:'表格', code:'代码块', formula:'独立公式', typography:'文档排版', export:'导出版式' }
+const names:Record<string,string> = {
+  enabled:'启用',headingNumberingVisible:'显示编号',numberingStart:'起始层级',requireTitle:'检查题目',elevateHeadingIssues:'提高警告级别',
+  maintainNumbering:'维护编号',showNumbering:'显示编号',checkNumbering:'检测编号',prefix:'前缀',startAt:'起始值',minDigits:'最少位数',
+  numberStyle:'数字样式',numberingMode:'计数方式',editorMode:'编辑模式',exportMode:'导出模式',eastAsia:'中文字体',latin:'西文字体',
+  heading:'标题字体',size:'字号',line:'行距',indent:'首行缩进',color:'颜色',tableStyle:'表格样式',tableMode:'表宽方式',tablePercent:'表宽百分比',
+  tablePoints:'表宽磅值',cellSize:'单元格字号',cellLine:'单元格行距',cellX:'水平内边距',cellY:'垂直内边距',striped:'隔行底色',repeatHeader:'重复表头',
+  tocDepth:'目录深度',tocTitle:'题目进入目录',width:'布局宽度',scale:'输出倍率',horizontal:'左右边距',vertical:'上下边距',paper:'纸张',
+  landscape:'横向',margin:'页边距',background:'背景',caption:'题注字号比例',gap:'对象间距',group:'组间距',bodyWidth:'正文宽度',bodyFont:'正文字号',
+}
+type Layers = Partial<Record<PropertyGroup,unknown>>
+export function documentPropertiesDialog(session:DocumentPropertiesSession, layers:()=>{effective:Layers;legacy:Layers}) {
+  let dialog:HTMLDialogElement | undefined
+  const dispose = () => { dialog?.remove(); dialog = undefined }
+  const open = () => {
+    if (dialog?.open) return dialog.focus()
+    if (!canOpenDialog()) return
+    const edit = session.capture(), {data} = edit
+    const el = document.createElement('dialog')
+    el.className = 'inkchapter-layout-dialog ic-document-properties'
+    el.dataset.inkchapterUiRoot = 'true'
+    el.innerHTML = '<form><h3>文档属性</h3><p>查看当前值与来源。应用后可撤销，保存后随文档携带。</p>' +
+      '<section></section><footer><button type="button">取消</button><button type="submit">应用到文档</button></footer></form>'
+    const form=el.querySelector('form')!, section=el.querySelector('section')!
+    const submit=form.querySelector<HTMLButtonElement>('[type=submit]')!
+    const preview=document.createElement('pre'), message=document.createElement('output')
+    const actions=document.createElement('div')
+    let pending:PropertyChanges = {}
+    const button=(title:string,run:()=>void) => {
+      const btn=document.createElement('button'); btn.type='button'; btn.textContent=title; btn.onclick=run; return btn
+    }
+    const render=(patch:PropertyChanges,note='')=>{
+      submit.disabled=true
+      try {
+        const next=edit.preview(patch)
+        const text=readProperties(next).source
+        preview.textContent=text || '当前文档没有 YAML 文档头'
+        message.textContent=note
+        pending=patch
+        submit.disabled=text===data.source
+      } catch(e) {preview.textContent=data.source;message.textContent=(e as Error).message}
+    }
+    const {effective,legacy}=layers()
+    const values=portableFields(effective), cached=portableFields(legacy)
+    const plan=migrationPlan(data.values,cached)
+    for (const group of groups) {
+      const details=document.createElement('details'), summary=document.createElement('summary')
+      summary.textContent=labels[group]; details.append(summary)
+      const doc:Record<string,unknown>=data.values[group] ?? {}
+      for (const [field,fallback] of Object.entries(propertyDefaults[group])) {
+        const override=Object.hasOwn(doc,field)
+        const value=doc[field] ?? values[group]?.[field] ?? fallback
+        const line=document.createElement('label'), name=document.createElement('span')
+        name.textContent=(group==='heading' && field==='enabled'?'维护编号':names[field])+' · '+(override?'文档':cached[group]?.[field]!==undefined?'旧设置':'继承')
+        const control=document.createElement(typeof fallback==='boolean'?'select':'input')
+        if (control instanceof HTMLSelectElement) {
+          control.add(new Option('开启','true'));control.add(new Option('关闭','false'))
+        }
+        else if (typeof fallback==='number') { control.type='number'; control.step='any' }
+        control.value=String(value)
+        const change=(v:unknown)=>render({...pending,[group]:{...pending[group],[field]:v}})
+        control.onchange=()=>change(typeof fallback==='boolean'?control.value==='true':typeof fallback==='number'?Number(control.value):control.value)
+        const reset=button('继承',()=>change(null));reset.disabled=!override
+        line.append(name,control,reset);details.append(line)
+      }
+      section.append(details)
+    }
+    actions.append(button('查看原始 YAML',()=>render({})),button('固化当前文档设置',()=>render(values)),
+      button('恢复全部继承',()=>render(Object.fromEntries(groups.map(g=>[g,null])))),
+      button('预览旧设置迁移',()=>render(plan.patch,plan.conflicts.length ? '保留文档中的冲突项：'+plan.conflicts.join('、') : '只补充缺失项，保留原记录。')))
+    section.append(actions,message,preview)
+    form.querySelector<HTMLButtonElement>('footer button')!.onclick=()=>el.close()
+    form.onsubmit=e=>{
+      e.preventDefault()
+      if (submit.disabled) return
+      try { edit.apply(pending); el.close() } catch(err) { message.textContent=(err as Error).message }
+    }
+    dialog=el;el.onclose=()=>{el.remove();if(dialog===el)dialog=undefined}
+    document.body.append(el);el.showModal();render({})
+  }
+  return { open,dispose }
+}

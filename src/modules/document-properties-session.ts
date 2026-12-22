@@ -9,6 +9,48 @@ export class DocumentPropertiesSession {
   private writing?: { lease:SourceLease; next:string }
   constructor(private readonly source:SourceSession) {}
   clear() { this.last = undefined }
+  /** Typora can replace an entire metadata block on undo without changing node count.
+   * Observe that block and its direct parent only, never the document subtree. */
+  observe(changed:()=>void) {
+    let frame = 0
+    let root:Element | null = null, block:Element | null = null
+    const request = () => {
+      if (frame) return
+      frame = requestAnimationFrame(()=>{
+        frame = 0
+        bind()
+        if (this.source.disposed) return
+        try { this.index(this.source.lease()) } catch { return }
+        changed()
+      })
+    }
+    const content = new MutationObserver(request)
+    const parent = new MutationObserver(()=>{
+      if (root?.querySelector(':scope > .md-meta-block') !== block) request()
+    })
+    const bind = () => {
+      const next = document.getElementById('write')
+      if (root !== next) {
+        root = next
+        parent.disconnect()
+        if (root) parent.observe(root,{childList:true})
+      }
+      const node = root?.querySelector(':scope > .md-meta-block') ?? null
+      if (node !== block) {
+        block = node
+        content.disconnect()
+        if (block) content.observe(block,{childList:true,subtree:true,characterData:true})
+      }
+    }
+    bind()
+    this.committed = request
+    return { request, dispose:()=>{
+      this.committed = undefined
+      cancelAnimationFrame(frame)
+      parent.disconnect();content.disconnect();this.clear()
+    } }
+  }
+  private committed?:()=>void
   current():DocumentProperties {
     const { generation,revision } = this.source
     if (this.last && this.last.generation === generation && this.last.revision === revision) return this.last.data.values
@@ -39,6 +81,7 @@ export class DocumentPropertiesSession {
       try { this.source.commit(next,'properties',lease) }
       finally { this.writing = undefined; this.clear() }
       this.source.refreshAfterAgent()
+      this.committed?.()
     } }
   }
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { editProperties, readProperties } from './document-properties'
+import { editProperties, readProperties, portableFields, migrationPlan } from './document-properties'
 
 describe('portable document properties', () => {
   it.each(['\n','\r\n'])('retains the BOM, other namespaces, unknown keys, comments and body (%j)', eol => {
@@ -40,4 +40,15 @@ describe('portable document properties', () => {
     expect(()=>editProperties(md,{typography:{token:'X'}})).toThrow()
     expect(()=>editProperties(md,{agent:{enabled:true}} as never)).toThrow()
   })
+})
+
+it('never freezes ownership, access tokens or paths and keeps conflicting document settings',()=>{
+  const old = portableFields({ heading:{enabled:true,token:'private',ownership:{},numberingStart:'h1'},
+    typography:{indent:0,path:'local'}, formula:{enabled:false, name:'ignored'} })
+  const {patch,conflicts}=migrationPlan({heading:{enabled:false}},old)
+  expect(conflicts).toEqual(['heading.enabled'])
+  expect(patch).toEqual({heading:{numberingStart:'h1'},typography:{indent:0},formula:{enabled:false}})
+  const md=editProperties('---\ntitle: test\ninkchapter:\n  version: 1\n  heading: {enabled: false}\n---\n# X',patch)
+  expect(readProperties(md).values.heading).toEqual({enabled:false,numberingStart:'h1'})
+  expect(md).not.toMatch(/token|ownership|path|private/)
 })
