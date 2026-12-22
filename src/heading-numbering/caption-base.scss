@@ -48,3 +48,15 @@
   color: inherit;
   text-decoration: none;
 }
+
+// The original label stays in the DOM. Editing the native paragraph reveals its exact source.
+#write .inkchapter-caption[data-inkchapter-name-only],
+#write .inkchapter-source-caption[data-inkchapter-name-only]:not(.md-focus, :focus-within, :has(.md-expand)),
+#write .inkchapter-source-caption:not(.md-focus, :focus-within, :has(.md-expand)) a.md-inner-link[data-inkchapter-name-only] {
+  > span:only-child { display: none; }
+  &::before { content: attr(data-inkchapter-name-only); }
+  &::after { content: none; }
+}
+#write pre.md-fences[data-inkchapter-caption='true'][data-inkchapter-name-only]::before {
+  content: attr(data-inkchapter-name-only);
+}

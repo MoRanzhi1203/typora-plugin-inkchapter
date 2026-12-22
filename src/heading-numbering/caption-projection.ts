@@ -42,6 +42,7 @@ const CAPTION_ATTR = 'data-inkchapter-caption'
 /** Marks a REAL source caption paragraph styled with the shared typography. */
 import { parseCaptionLine } from './caption-line'
 const SOURCE_CAPTION_ATTR = 'data-inkchapter-source-caption'
+const NAME_ONLY = 'data-inkchapter-name-only'
 /**
  * A DISTINCT class (never CAPTION_CLASS): the adapter matches projections by
  * `data-inkchapter-caption-id`, and treating a real Markdown paragraph as a
@@ -188,6 +189,8 @@ export interface ReconcileItem {
   target: CaptionTarget
   label: string
   title: string
+  showNumbering?: boolean
+  prefix?: string
   captionId: string
   position: 'above' | 'below'
 }
@@ -762,8 +765,24 @@ export class CaptionProjection {
     el.removeAttribute(CAPTION_TYPE_ATTR)
     el.removeAttribute(CAPTION_TITLE_ATTR)
     el.removeAttribute(CAPTION_TARGET_KEY_ATTR)
+    el.removeAttribute(NAME_ONLY)
     el.removeAttribute(CODE_CAPTION_LABEL_ATTR)
     el.removeAttribute(CAPTION_POSITION_ATTR)
+  }
+
+  /** Keep the canonical label available to diagnostics and export, including on a native PRE. */
+  private showCaptionName(el: HTMLElement, name?: string): void {
+    if (el.getAttribute(NAME_ONLY) === (name ?? null)) return
+    if (name == null) el.removeAttribute(NAME_ONLY)
+    else el.setAttribute(NAME_ONLY, name)
+    if (el.tagName === 'PRE') return
+    const label = el.textContent ?? ''
+    if (name == null) el.textContent = label
+    else {
+      const full = document.createElement('span')
+      full.textContent = label
+      el.replaceChildren(full)
+    }
   }
 
   /**
@@ -803,6 +822,10 @@ export class CaptionProjection {
     }
 
     for (const item of items) {
+      const name = item.showNumbering === false
+        ? (item.title.trim() === item.label ? parseCaptionLine(item.target.type, item.label, item.prefix, true)?.title : undefined) ?? item.title.trim()
+        : undefined
+      if (name === '') continue // Do not leave an empty projection or reserve space on a fence.
       let existingEl = existingById.get(item.captionId)
       if (existingEl && (item.target.type === 'code' ? existingEl !== item.target.root : existingEl.tagName === 'PRE')) {
         this.releaseProjection(existingEl)
@@ -810,7 +833,8 @@ export class CaptionProjection {
       }
       if (!existingEl || !existingEl.isConnected) {
         // Creation is tracked by renderCaption, outside the existing set.
-        this.renderCaption(item.target, item.label, item.title, item.captionId, item.position)
+        const el = this.renderCaption(item.target, item.label, item.title, item.captionId, item.position)
+        this.showCaptionName(el, name)
         stats.createCount++
         createdIds.push(item.captionId)
         isRuntimeAuditConsoleRequested() && console.info(
@@ -821,6 +845,7 @@ export class CaptionProjection {
       }
 
       retained.add(existingEl)
+      this.showCaptionName(existingEl, name)
       if (item.target.type === 'code') {
         const labelBefore = existingEl.getAttribute(CODE_CAPTION_LABEL_ATTR) ?? ''
         const titleBefore = existingEl.getAttribute(CAPTION_TITLE_ATTR)
@@ -869,7 +894,8 @@ export class CaptionProjection {
         this.insertCaption(existingEl, placement)
       }
       if (labelChanged || titleChanged) {
-        existingEl.textContent = item.label
+        const text = name == null ? existingEl : existingEl.firstElementChild ?? existingEl
+        text.textContent = item.label
         existingEl.setAttribute(CAPTION_TITLE_ATTR, item.title)
       }
       if (typeChanged) {
@@ -944,7 +970,7 @@ export class CaptionProjection {
   }
 
   decorateSourceCaptions(
-    items: readonly { target: CaptionTarget; position: 'above' | 'below'; prefix?: string; explicit?: boolean; fallback?: string }[],
+    items: readonly { target: CaptionTarget; position: 'above' | 'below'; prefix?: string; explicit?: boolean; fallback?: string; showNumbering?: boolean; title?: string }[],
     disabledTypes?: ReadonlySet<CaptionTargetType>,
   ): void {
     const next = new Set<HTMLElement>()
@@ -958,6 +984,18 @@ export class CaptionProjection {
       if (figure) this.bindOwner(el, item.target.root, '')
       else this.unbindOwner(el)
       this.decorateFigureFallback(el, figure ? item.fallback : undefined)
+      // Only replace a verified plain label in reading view. Never conceal rich inline content.
+      const link = el.querySelector('a.md-inner-link')
+      const host = item.explicit ? link : el
+      const plain = host?.firstElementChild
+      const parsed = item.showNumbering === false && host?.childNodes.length === 1 && plain?.matches('[md-inline="plain"]')
+        && !plain.childElementCount ? parseCaptionLine(item.target.type, plain.textContent ?? '', item.prefix, item.explicit) : null
+      const name = parsed && parsed.title === item.title ? parsed.title || item.fallback || '' : null
+      for (const node of [el, link]) {
+        if (!node) continue
+        if (node !== host || name == null) node.removeAttribute(NAME_ONLY)
+        else if (node.getAttribute(NAME_ONLY) !== name) node.setAttribute(NAME_ONLY, name)
+      }
       next.add(el)
     }
     this.clearSourceCaptionDecorations(next)
@@ -977,6 +1015,8 @@ export class CaptionProjection {
       el.classList.remove(SOURCE_CAPTION_CLASS)
       for (const type of ['table', 'figure', 'code'] as const) el.classList.remove(SOURCE_CAPTION_CLASS + '-' + type)
       el.removeAttribute(SOURCE_CAPTION_ATTR)
+      el.removeAttribute(NAME_ONLY)
+      el.querySelector('a.md-inner-link')?.removeAttribute(NAME_ONLY)
       this.decorateFigureFallback(el)
       this.unbindOwner(el)
     }

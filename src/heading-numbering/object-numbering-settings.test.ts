@@ -19,6 +19,16 @@ describe('migrateObjectNumberingConfig', () => {
     expect(cfg.template).toBe('{n}')
   })
 
+  it('keeps independent caption choices across migration without introducing formula switches', () => {
+    const choices = { enabled:true, maintainNumbering:false, showNumbering:true, checkNumbering:false }
+    const config = migrateObjectNumberingConfig('code', choices)
+    expect(config).toMatchObject(choices)
+    expect(migrateObjectNumberingConfig('code', config)).toEqual(config)
+    expect(migrateObjectNumberingConfig('formula', choices)).toEqual(migrateObjectNumberingConfig('formula', { enabled:true }))
+    expect(migrateObjectNumberingConfig('figure', { enabled:false, maintainNumbering:'true' })).toEqual(
+      migrateObjectNumberingConfig('figure', { enabled:false }))
+  })
+
   it('preserves V2 overrides', () => {
     const cfg = migrateObjectNumberingConfig('figure', {
       numberingMode: 'chapter-linked', numberStyle: 'chinese', startAt: 3, minDigits: 2, template: '{chapter}-{n}',

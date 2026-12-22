@@ -25,7 +25,11 @@ it('distinguishes installed, disabled, missing and optional providers in the shi
   expect(query('catalog',{}).items).toHaveLength(catalog.length)
   expect(query('state',{ id: 'repair' })).toMatchObject({ runtime: 'blocked', installed: true, state: 'INSTALLED_DISABLED' })
   expect(query('state',{ id: 'headings' })).toMatchObject({ state: 'AVAILABLE', installed: false })
-  expect(query('dependencies',{ id: 'check' })).toMatchObject({ optional: ['headings'], requiredBy: ['repair'], optionalFor: ['agent-bridge'] })
+  expect(query('dependencies',{ id: 'check' })).toMatchObject({
+    required: [], optional: ['headings', 'figure-caption', 'table-caption', 'code-caption'],
+    requiredBy: ['repair'], optionalFor: ['agent-bridge'],
+  })
+  expect(query('preview',{ id: 'check', enable: true })).toMatchObject({ steps: ['check'], reason: 'NONE' })
   expect(query('preview',{ id: 'repair', enable: true })).toMatchObject({ steps: ['check','repair'], reason: 'NONE' })
   expect(query('preview',{ id: 'source-safety', enable: false })).toMatchObject({ reason: 'DISCONNECT' })
   expect(query('preview',{ id: 'pdf', enable: true })).toMatchObject({ steps: ['web-render','pdf'], reason: 'NOT_INSTALLED' })

@@ -32,7 +32,14 @@ export type NumberStyle =
 
 export type ObjectPosition = 'above' | 'below' | 'left' | 'right'
 
-export interface ObjectNumberingConfig {
+/** Optional restrictions under the existing per-kind switch. Absent means legacy behavior. */
+export interface CaptionNumberControls {
+  maintainNumbering?: boolean
+  showNumbering?: boolean
+  checkNumbering?: boolean
+}
+
+export interface ObjectNumberingConfig extends CaptionNumberControls {
   enabled: boolean
   prefix: string
   position: ObjectPosition

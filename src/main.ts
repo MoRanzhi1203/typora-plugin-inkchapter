@@ -3119,7 +3119,9 @@ export default class extends Plugin<InkChapterSettings> {
         },
       })
       this.documentUtilities.mount()
-      this.register(this.settings.onChange('ui', () => this.documentUtilities?.requestDiagnosticsRefresh?.('CHECK_SETTINGS_CHANGED')))
+      for (const key of ['ui', 'caption'] as const) {
+        this.register(this.settings.onChange(key, () => this.documentUtilities?.requestDiagnosticsRefresh?.('CHECK_SETTINGS_CHANGED')))
+      }
       // ── R06-03 — TEST-VAULT runtime acceptance driver ──────────────────
       // OFF unless INKCHAPTER_BLANK_ACCEPTANCE=1, the active document is the
       // dedicated `test/vault/runtime/acceptance` fixture, and a run token is

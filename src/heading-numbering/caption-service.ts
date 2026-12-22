@@ -2958,7 +2958,9 @@ export class CaptionService {
       this.adapter.decorateSourceCaptions(
         numberingTargets
           .filter(existingCaption)
-          .map(t => ({ target: t, explicit: sourceTitle(t)?.explicit, fallback: sourceTitle(t)?.fallback, position: sourceTitle(t)?.explicit
+          .map(t => ({ target: t, explicit: sourceTitle(t)?.explicit, fallback: sourceTitle(t)?.fallback,
+            title: sourceTitle(t)?.title, prefix: productionConfigs[t.type].prefix, showNumbering: productionConfigs[t.type].showNumbering,
+            position: sourceTitle(t)?.explicit
             ? t.type === 'figure' ? 'below' : 'above' : resolveCaptionTypeSettings(this.captionSettings, t.type).position })),
         disabledTypes,
       )
@@ -2979,7 +2981,8 @@ export class CaptionService {
           `targetClass=${(item.target.root.className || '').slice(0, 40)} insertParentTag=${insertParentTag} ` +
           `position=${cfg.position}`,
         )
-        desired.push({ target: item.target, label, title: item.name ?? '', captionId, position: cfg.position })
+        desired.push({ target: item.target, label, title: item.name ?? '', captionId, position: cfg.position,
+          showNumbering: cfg.showNumbering, prefix: cfg.prefix })
         labelById.set(captionId, label)
       }
 

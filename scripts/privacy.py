@@ -43,6 +43,7 @@ count = 0
 # Reviewed crops of the isolated sample document. A replacement needs its own review.
 GUIDE_SCREENSHOTS = {
     'docs/illustrations/object-reference-check.png': 'bd48505f6626ec1813f1c551da113c93d45f96a8d3075e51160b7736a2cf4510',
+    'docs/illustrations/object-number-preview.png': 'e0d49717e1c5f3467046284518b0b5c3de50fc390a5241ca3d5ed30d0840650d',
     'docs/illustrations/object-manager.png': 'ed3651a729104385a5fad138da199b17ab393292fb4c8ce36249e6250b9537c4',
     'docs/illustrations/image-width-axis.png': '3173bc00b79d022eeb3b9cf6eb4d9e2417627f8afa9d43efed4536b640fe5302',
     'docs/illustrations/editor-outline.png': 'cfe9b9c0842e711f17e2ab28a7105d17ab9201b5b068be9fa743a64b8499b905',

@@ -47,7 +47,7 @@ interface Harness {
   exported: Array<{ fileName: string; content: string }>
 }
 
-function createHarness(initial: string, fresh = false, automaticWriteRevision?: () => number | null): Harness {
+function createHarness(initial: string, fresh = false, automaticWriteRevision?: () => number | null, configs = objectConfigs()): Harness {
   const store: Record<string, unknown> = {
     objectNumberingPersistence: fresh ? createDefaultObjectNumberPersistenceConfig() : {
       schemaVersion: 1, global: { storageMode: 'render', syncTiming: 'manual', existingCaptionPolicy: 'detect-only' },
@@ -75,7 +75,7 @@ function createHarness(initial: string, fresh = false, automaticWriteRevision?: 
     getMarkdown: () => markdown,
     getHeadingSettings: () => headingSettings(),
     getSourceOverrideEntries: () => ({ entries: [], counterPolicy: 'skip' }),
-    getObjectNumberingConfigs: () => objectConfigs(),
+    getObjectNumberingConfigs: () => configs,
     getActiveFilePath: () => filePath,
     reloadContentPreservingUndo: (next: string) => {
       writes.push(next)
@@ -127,6 +127,37 @@ function createHarness(initial: string, fresh = false, automaticWriteRevision?: 
 }
 
 const BASE = ['# 文档', '## 第一章', '', '![示例图片](assets/example.png)'].join('\n')
+
+describe('per-kind automatic maintenance', () => {
+  const md = ['# Book','## Alpha', '[图 9-1](#fig-a "ic:ref")、[表 8-1](#tab-a "ic:ref")',
+    '![说明](pic.png)','[图 9-1 结果](#fig-a "ic:figure")',
+    '[表 8-1 参数](#tab-a "ic:table")','| A | B |\n| --- | --- |\n| 1 | 2 |'].join('\r\n\r\n')
+  it.each([0,1,2,3,4,5,6,7])('preserves the exact inactive ranges and plans the other kind (mask %i)', mask => {
+    const configs = objectConfigs()
+    Object.assign(configs.figure, { maintainNumbering: !!(mask & 1), showNumbering: !!(mask & 2), checkNumbering: !!(mask & 4) })
+    const h = createHarness(md, false, undefined, configs)
+    h.service.setSettings({ storageMode:'source', existingCaptionPolicy:'preserve', syncTiming:'save', codeOnly:false })
+    expect(h.service.getObjectRegistry()!.objects[0].proposedCaption).toContain('1-1')
+    h.fireSave()
+    const next = md.replaceAll('8-1','1-1')
+    expect(h.writes).toEqual([mask & 1 ? next.replaceAll('9-1','1-1') : next])
+    h.fireSave()
+    expect(h.writes).toHaveLength(1)
+    h.service.dispose()
+  })
+  it('does not activate a disabled kind or bypass code-only writes', () => {
+    const configs = objectConfigs()
+    Object.assign(configs.figure, { enabled:false, maintainNumbering:true })
+    const h = createHarness(md, false, undefined, configs)
+    h.service.setSettings({ storageMode:'source', existingCaptionPolicy:'preserve', syncTiming:'save', codeOnly:true })
+    h.fireSave()
+    expect(h.writes).toEqual([])
+    h.service.setSettings({ codeOnly:false })
+    h.fireSave()
+    expect(h.writes).toEqual([md.replaceAll('8-1','1-1')])
+    h.service.dispose()
+  })
+})
 
 describe('document object registry', () => {
   it('resolves repeated resources by token, not by name, hash or line, across mixed line breaks', () => {

@@ -83,9 +83,13 @@ export function computeObjectNumberDiagnosticFacts(
   const out: DocumentDiagnostic[] = []
   const revision = createHash('sha256').update(markdown).digest('hex')
   const sourceLines = buildLineSpans(markdown)
+  const checksNumber = (kind: NumberedObjectKind) => kind === 'formula' || facts.configs[kind]?.checkNumbering !== false
   const stale = new Map(registry.references.filter(ref => ref.state === 'stale').map(ref => [ref.range.start, ref]))
   for (const { code: reason, range } of registry.issues) {
     const ref = reason === 'stale' && stale.get(range.start)
+    const target = ref && ref.targetIndex != null ? registry.objects[ref.targetIndex]
+      : reason === 'number-conflict' ? registry.at(range.start) : undefined
+    if (target && (!ref || ref.display !== 'name') && !checksNumber(target.numbering.kind)) continue
     const repair = ref && registry.referenceRepair(ref)
     // A pending number repair already owns this label. Never offer a competing edit to the old number.
     if (ref && !repair) continue
@@ -149,6 +153,7 @@ export function computeObjectNumberDiagnosticFacts(
       continue
     }
 
+    if (!checksNumber(object.kind)) continue
     if (object.chapterMismatch) {
       out.push(makeDiagnostic(input, {
         code: OBJECT_NUMBER_CHAPTER_MISMATCH_CODE,

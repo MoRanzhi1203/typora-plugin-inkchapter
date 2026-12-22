@@ -186,12 +186,16 @@ export class ObjectNumberPersistenceService {
     return this.lastResult
   }
 
-  private sourceConfigs(settings: ObjectNumberPersistenceSettings): ObjectNumberingConfigs {
+  private sourceConfigs(settings: ObjectNumberPersistenceSettings, automatic = false): ObjectNumberingConfigs {
     const configs = this.deps.getObjectNumberingConfigs()
-    // The planner can refresh opted-in references without writing a math block.
-    if (!settings.codeOnly) return configs
-    return { code: configs.code, figure: { ...configs.figure, enabled: false },
-      table: { ...configs.table, enabled: false }, formula: { ...configs.formula, enabled: false } }
+    const writable = (kind: NumberedObjectKind) => {
+      const rule = configs[kind]
+      if ((settings.codeOnly && kind !== 'code') || (automatic && kind !== 'formula' && rule.maintainNumbering === false)) {
+        return { ...rule, enabled: false }
+      }
+      return rule
+    }
+    return { code: writable('code'), figure: writable('figure'), table: writable('table'), formula: writable('formula') }
   }
 
   /** R10 combined-save transaction: record the final Markdown written once. */
@@ -494,11 +498,12 @@ export class ObjectNumberPersistenceService {
     const settings = this.getSettings()
     const mode = modeOverride ?? settings.storageMode
     if (mode !== 'source') return this.skipped(reason, 'NOT_SOURCE_MODE', '当前存储模式不写入源码')
-    if (!this.isAnyKindEnabled()) return this.skipped(reason, 'NUMBERING_DISABLED', '图表与代码编号均已关闭，源码保持不变')
+    const automatic = ['save-object', 'auto-edit-object', 'auto-structure-stale-repair'].includes(reason)
+    const configs = this.sourceConfigs(settings, automatic)
+    if (!this.isAnyKindEnabled(configs)) return this.skipped(reason, 'NUMBERING_DISABLED', '图表与代码编号均已关闭，源码保持不变')
 
     const overrides = this.deps.getSourceOverrideEntries()
     const documentKey = this.deps.getDocumentKey()
-    const configs = this.sourceConfigs(settings)
     const plan = planObjectNumberPersistence(markdown, {
       mode: 'source',
       policy: settings.existingCaptionPolicy,
@@ -507,12 +512,12 @@ export class ObjectNumberPersistenceService {
       overrideEntries: overrides.entries,
       counterPolicy: overrides.counterPolicy,
       ownership: getObjectDocumentOwnership(this.getConfig(), documentKey),
-      maintainManaged: ['save-object', 'auto-edit-object', 'auto-structure-stale-repair', 'command-write-object-source'].includes(reason),
+      maintainManaged: automatic || reason === 'command-write-object-source',
       removeDuplicateCaptions: false,
     })
     const commitOwnership = (verifiedMarkdown: string) => {
       if (documentKey === this.deps.getDocumentKey() && verifiedMarkdown === this.deps.getMarkdown()) {
-        this.persistOwnership(documentKey, configs, plan.ownership)
+        this.persistOwnership(documentKey, configs, plan.ownership, automatic)
       }
     }
 
@@ -564,8 +569,7 @@ export class ObjectNumberPersistenceService {
 
   // ── internals ──────────────────────────────────────────
 
-  private isAnyKindEnabled(): boolean {
-    const configs = this.sourceConfigs(this.getSettings())
+  private isAnyKindEnabled(configs = this.sourceConfigs(this.getSettings())): boolean {
     return configs.figure.enabled || configs.table.enabled || configs.code.enabled
       || (configs.formula.enabled && this.deps.getMarkdown()?.includes('"ic:equation"') === true)
   }
@@ -592,11 +596,12 @@ export class ObjectNumberPersistenceService {
     documentKey: string | null,
     planned: ObjectNumberingConfigs,
     records: ObjectNumberPersistencePlan['ownership'],
+    automatic = false,
   ): void {
     if (!documentKey || documentKey !== this.deps.getDocumentKey()) return
     const config = this.getConfig()
     const current = getObjectDocumentOwnership(config, documentKey)
-    const active = this.sourceConfigs(resolveObjectNumberPersistenceSettings(config, documentKey))
+    const active = this.sourceConfigs(resolveObjectNumberPersistenceSettings(config, documentKey), automatic)
     // A combined save may finish after settings changed. Never replace another module's records.
     const writable = (kind: NumberedObjectKind) => kind !== 'formula' && planned[kind]?.enabled && active[kind]?.enabled
     const merged = { ...current }

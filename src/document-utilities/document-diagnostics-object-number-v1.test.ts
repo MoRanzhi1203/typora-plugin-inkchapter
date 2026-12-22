@@ -131,6 +131,17 @@ describe('R10 object number diagnostics', () => {
     expect(out.filter(d => d.category === 'figure')).toHaveLength(0)
   })
 
+  it('can mute number issues without suppressing stale names, missing targets or another kind', () => {
+    const md = ['# Book','## Alpha',named,table,named.replace('tab-a','tab-b'),table,reference,
+      '[旧](#tab-a "ic:name")、[未知](#tab-x "ic:ref")','![甲](pic.png)','[图 9-1 甲](#fig-a "ic:figure")'].join('\n\n')
+    const input = facts()
+    input.configs.table.checkNumbering = false
+    input.configs.figure.maintainNumbering = input.configs.figure.showNumbering = false
+    const issues = computeObjectNumberDiagnosticFacts({ markdown:md, documentKey:'a', facts:input })
+    expect(issues.map(i => i.code)).toEqual(['OBJECT_REFERENCE_STALE','OBJECT_REFERENCE_MISSING',OBJECT_NUMBER_CHAPTER_MISMATCH_CODE])
+    expect(issues[0].location).toMatchObject({ rawText:'[旧](#tab-a "ic:name")' })
+  })
+
   it('locates stale and missing references individually and never flags fixed numbers as stale captions', () => {
     const md = ['[表 17 名称](#tab-fixed "ic:table:manual")', '| A |\n|---|\n| B |',
       '参见 [表 3](#tab-fixed "ic:ref")、[说明](#tab-x "ic:name") 和 [手写](#tab-fixed)'].join('\r\n\r\n')

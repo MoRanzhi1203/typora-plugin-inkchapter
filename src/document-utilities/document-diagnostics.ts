@@ -1474,6 +1474,13 @@ function deriveDefaultLocation(
 
 // ── Numbering Integrity V2 (spec §9/§21) — pure effective-number helpers ─────
 
+/** Manual prefixes require positive activation; an existing effective snapshot is otherwise sufficient. */
+function checksObjectNumber(input: DocumentDiagnosticsInput, kind: 'figure' | 'table' | 'code', manualPrefix = false): boolean {
+  const config = input.objectNumberPersistence?.configs[kind]
+  const active = input.numberingEnabled?.[kind] ?? config?.enabled
+  return config?.checkNumbering !== false && (manualPrefix ? active === true : active !== false)
+}
+
 /** ONE object's canonical effective-number fact, keyed by its SOURCE identity. */
 interface ObjectNumberEntry {
   sourceIdentity: string
@@ -1630,17 +1637,17 @@ function emitObjectNumberIntegrity(
   }
 
   const figureScan = collect(input.figures)
-  if (figureScan.entries.length > 0) {
+  if (checksObjectNumber(input, 'figure') && figureScan.entries.length > 0) {
     emitDuplicates('figure', figureScan.entries)
     emitOrder('figure', FIGURE_NUMBER_ORDER_INVALID_CODE, OBJECT_NUMBER_KIND_META.figure.label, figureScan.entries, figureScan.complete)
   }
   const tableScan = collect(input.tables)
-  if (tableScan.entries.length > 0) {
+  if (checksObjectNumber(input, 'table') && tableScan.entries.length > 0) {
     emitDuplicates('table', tableScan.entries)
     emitOrder('table', TABLE_NUMBER_ORDER_INVALID_CODE, OBJECT_NUMBER_KIND_META.table.label, tableScan.entries, tableScan.complete)
   }
   const codeScan = collect(input.codes)
-  if (codeScan.entries.length > 0) {
+  if (checksObjectNumber(input, 'code') && codeScan.entries.length > 0) {
     emitDuplicates('code', codeScan.entries)
     emitOrder('code', CODE_NUMBER_ORDER_INVALID_CODE, OBJECT_NUMBER_KIND_META.code.label, codeScan.entries, codeScan.complete)
   }
@@ -4094,7 +4101,7 @@ export function computeDocumentDiagnostics(
   // The figure NAME is the Markdown image alt (the user's own source), so a
   // manual number inside it is a DOCUMENT-domain defect — but only while figure
   // auto-numbering is ON (otherwise it is plain text).
-  if (sourceFigureOccurrences && input.numberingEnabled?.figure === true) {
+  if (sourceFigureOccurrences && checksObjectNumber(input, 'figure', true)) {
     for (const occ of sourceFigureOccurrences) {
       const match = detectManualNumberPrefix(occ.altText)
       if (!match) continue
@@ -4396,7 +4403,7 @@ export function computeDocumentDiagnostics(
   // `detectManualNumberPrefix` authority — no second regex. The diagnostic
   // identity derives from the object's SOURCE identity (block ordinal), never
   // from any generated number (style switches therefore never churn the id).
-  if (input.numberingEnabled?.table === true) {
+  if (checksObjectNumber(input, 'table', true)) {
     for (const t of input.tables) {
       const match = detectManualNumberPrefix(t.name)
       if (!match) continue
@@ -4420,7 +4427,7 @@ export function computeDocumentDiagnostics(
       )
     }
   }
-  if (input.numberingEnabled?.code === true) {
+  if (checksObjectNumber(input, 'code', true)) {
     for (const c of input.codes) {
       const match = detectManualNumberPrefix(c.name)
       if (!match) continue

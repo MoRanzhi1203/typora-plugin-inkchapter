@@ -45,7 +45,7 @@ import {
   type ObjectNumberingType,
   type ObjectPosition,
 } from '../heading-numbering/object-numbering-engine'
-import { migrateObjectNumberingConfig } from '../heading-numbering/object-numbering-settings'
+import { captionNumberControls, migrateObjectNumberingConfig } from '../heading-numbering/object-numbering-settings'
 import {
   buildPresetPreview,
   getPublicPresetOptions, selectObjectPreset,
@@ -4190,8 +4190,8 @@ export class HeadingNumberingSettingTab extends SettingTab {
       console.warn('[InkChapter Caption] SETTINGS-SAVE-BLOCKED', errors)
       return
     }
-    this.settings.set('caption', this.captionDraft)
-    this.savedCaptionBaseline = {
+    // Keep subsequent unsaved checkbox edits out of the live settings and cached plan.
+    const saved = {
       schemaVersion: this.captionDraft.schemaVersion,
       types: {
         table: { ...this.captionDraft.types.table },
@@ -4199,11 +4199,13 @@ export class HeadingNumberingSettingTab extends SettingTab {
         code: { ...this.captionDraft.types.code },
       },
     }
+    this.settings.set('caption', saved)
+    this.savedCaptionBaseline = saved
     if (this.captionFormulaDraft) {
-      this.settings.set('captionFormula', this.captionFormulaDraft)
+      this.settings.set('captionFormula', { ...this.captionFormulaDraft })
       this.savedCaptionFormulaBaseline = { ...this.captionFormulaDraft }
     }
-    this.captionService?.applySettings(this.captionDraft)
+    this.captionService?.applySettings(saved)
     if (this.captionFormulaDraft) {
       this.captionService?.applyFormulaSettings(this.captionFormulaDraft)
     }
@@ -4290,7 +4292,21 @@ export class HeadingNumberingSettingTab extends SettingTab {
     const enabledInput = document.createElement('input')
     enabledInput.type = 'checkbox'
     enabledInput.checked = !!get().enabled
-    enabledInput.addEventListener('change', () => { apply({ enabled: enabledInput.checked }) })
+    const switches = captionNumberControls.map(({ key, label, detail }) => {
+      const control = el('label', 'inkchapter-caption-setting-control', controls)
+      control.title = detail
+      const input = document.createElement('input')
+      input.type = 'checkbox'
+      input.checked = get()[key] !== false
+      input.disabled = !enabledInput.checked
+      input.onchange = () => apply({ [key]: input.checked })
+      control.append(input, ' ' + label)
+      return input
+    })
+    enabledInput.addEventListener('change', () => {
+      apply({ enabled: enabledInput.checked })
+      for (const input of switches) input.disabled = !enabledInput.checked
+    })
     enabledLabel.appendChild(enabledInput)
     enabledLabel.appendChild(document.createTextNode(' 启用'))
 

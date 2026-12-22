@@ -5,6 +5,7 @@ import { editor } from 'typora'
 import { documentBinding, documentKeyReader } from './document-context'
 import type { PackageFeature } from './package-host'
 import type { DocumentCheck, RepairActions } from './check-service'
+import type { ObjectNumberPersistenceFacts } from '../heading-numbering/object-number-persistence'
 import type { HeadingNumberPersistenceFacts } from '../document-utilities/document-diagnostics-heading-number-v1'
 import { HeadingDomAdapter } from '../infrastructure/heading-dom-adapter'
 import { resolveHeadingChecks } from '../settings/independent-controls'
@@ -47,6 +48,10 @@ export const activate: PackageFeature = ({ app, settings, home }, scope) => {
   const identities = new Map<string, HTMLElement>()
   let revision = 0, current: string | null = null
   const facts = () => scope.get<() => HeadingNumberPersistenceFacts | null>('heading.facts')?.() ?? null
+  const captions = (kind: string) => scope.get<{
+    facts?: () => ObjectNumberPersistenceFacts | null
+    semanticName?: (el: HTMLElement) => string | undefined
+  }>(kind + '.captions')
   const checks = new DocumentDiagnosticsAuthority({
     hasActiveDocument: active,
     authority: {
@@ -72,8 +77,18 @@ export const activate: PackageFeature = ({ app, settings, home }, scope) => {
     },
     getHeadingIdentity: el => { for (const [id, node] of identities) if (node === el) return id; return null },
     getHeadingNumberPersistenceFacts: facts,
+    getObjectNumberPersistenceFacts() {
+      // The active caption modules share one persistence service and one set of collectors.
+      for (const kind of ['figure', 'table', 'code']) {
+        const snapshot = captions(kind)?.facts?.()
+        if (snapshot) return snapshot
+      }
+      return null
+    },
     getFormulaVisibleTagTokens: extractFormulaVisibleTagTokens,
-    getFigureName: el => el.getAttribute('alt'), getTableName: () => null, getCodeName: () => null,
+    getFigureName: el => captions('figure')?.semanticName?.(el) ?? el.getAttribute('alt'),
+    getTableName: el => captions('table')?.semanticName?.(el) ?? null,
+    getCodeName: el => captions('code')?.semanticName?.(el) ?? null,
     getCodeLanguage: codeLanguageOf, resolveImageLocalPath: img => ({ localPath: imageLocalPath(img, base()) }),
     isLinkTargetMissing: target => linkTargetMissing(target, base()), parseImageSourceOccurrences, parseLocalLinkTargets,
   })
@@ -155,7 +170,7 @@ export const activate: PackageFeature = ({ app, settings, home }, scope) => {
   scope.own(app.commands.register({ id: 'ranzhi.inkchapter:inkchapter.document.check', title: '墨章：检查当前文档', scope: 'global',
     callback: () => { if (checksForDocument().enabled) { recheck(); view.open() } } }))
   for (const event of ['file:open', 'active-leaf:change']) scope.own(app.workspace.on(event as never, reset as never))
-  for (const k of ['ui', 'numberingPersistence', 'headingNumberingScopes', 'moduleEnabled'] as const) scope.own(settings.onChange(k, schedule))
+  for (const k of ['ui', 'numberingPersistence', 'headingNumberingScopes', 'moduleEnabled', 'caption', 'objectNumberingPersistence'] as const) scope.own(settings.onChange(k, schedule))
   scope.own(app.features.markdownEditor.on('edit', schedule))
   let source = document.body.classList.contains('typora-sourceview-on')
   const monitor = new MutationObserver(() => {

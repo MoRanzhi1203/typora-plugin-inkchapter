@@ -255,7 +255,7 @@
     "core": "1",
     "required": {},
     "optional": [
-      "headings"
+      "headings", "figure-caption", "table-caption", "code-caption"
     ],
     "provides": [
       "document.check"

@@ -11,7 +11,7 @@ import { captionActions } from './numbering-actions'
 import { HeadingNumberingAuthority } from '../heading-numbering/heading-numbering-snapshot'
 import { HeadingDomAdapter } from '../infrastructure/heading-dom-adapter'
 import { resolveOverrides, sourceOverrides } from '../heading-numbering/heading-display-plan'
-import { migrateObjectNumberingConfig } from '../heading-numbering/object-numbering-settings'
+import { captionNumberControls, migrateObjectNumberingConfig } from '../heading-numbering/object-numbering-settings'
 import { getPublicPresetOptions, selectObjectPreset } from '../heading-numbering/object-numbering-presets'
 import type { ObjectNumberingConfig } from '../heading-numbering/object-numbering-engine'
 import { ObjectNumberPersistenceService } from '../heading-numbering/object-number-persistence-service'
@@ -49,7 +49,17 @@ class CaptionPage extends SettingTab {
       row.addDescription('关闭时保留 Markdown 中已有的题注。')
       row.addCheckbox(input => {
         input.checked = current.enabled; input.setAttribute('aria-label', this.name)
-        input.onchange = () => patch({ enabled: input.checked })
+        input.onchange = () => { patch({ enabled: input.checked }); this.onshow() }
+      })
+    })
+    for (const { key, label, detail } of captionNumberControls) this.addSetting(row => {
+      row.addName(label)
+      row.addDescription(detail)
+      row.addCheckbox(input => {
+        input.setAttribute('aria-label', this.name + label)
+        input.checked = current[key] !== false
+        input.disabled = !current.enabled
+        input.onchange = () => patch({ [key]: input.checked })
       })
     })
     this.addSetting(row => {
@@ -108,6 +118,7 @@ function captionRuntime(host: PackageHost, source: ReturnType<typeof requireSour
   const authority = new HeadingNumberingAuthority()
   let root: HTMLElement | null = null, bound: string | null = null, disposed = false
   let records: CaptionRecord[] = []
+  let projectedNames = new WeakMap<HTMLElement, string>()
   let pending: number | undefined
   const adapter = new CaptionProjection(() => root, { [Symbol.iterator]: () => collectors.values() })
   const current = () => !disposed && !session.disposed && !document.body.classList.contains('typora-sourceview-on') && !!key()
@@ -145,6 +156,7 @@ function captionRuntime(host: PackageHost, source: ReturnType<typeof requireSour
   })
   const clear = () => {
     adapter.releaseOwnedCaptions(); authority.invalidate(); records = []; root = null; bound = null
+    projectedNames = new WeakMap()
   }
   function plan(markdown: string) {
     const doc = key(), chapter = chapterKey(), area = document.getElementById('write')
@@ -178,8 +190,9 @@ function captionRuntime(host: PackageHost, source: ReturnType<typeof requireSour
     }))
     const states = computeProductionDesiredCaptionStates(snapshot, entries, rules)
     const desired: ReconcileItem[] = []
-    const styled: { target: CaptionTarget; position: Position; prefix: string; explicit?: boolean; fallback?: string }[] = []
+    const styled: { target: CaptionTarget; position: Position; prefix: string; explicit?: boolean; fallback?: string; showNumbering?: boolean; title?: string }[] = []
     const labels = new Map<Kind, Label[]>()
+    const semanticNames = new WeakMap<HTMLElement, string>()
     for (const kind of collectors.keys()) {
       if (!rules[kind].enabled) continue
       const objects = sources.filter(s => s.kind === kind), live = targets.filter(t => t.type === kind)
@@ -191,24 +204,28 @@ function captionRuntime(host: PackageHost, source: ReturnType<typeof requireSour
         const index = indices.get(target)!, state = states[index], entry = entries[index]
         if (!state || state.stableIdentity !== entry.stableIdentity) throw Error('题注对象未能匹配')
         const obj = objects[target.ordinal], caption = obj.caption
+        const name = caption?.title?.trim() || (!caption || kind === 'figure' ? entry.name : '')
+        if (name && !obj.blocked && !obj.duplicateCaptions.length) semanticNames.set(target.root, name)
         const position = caption?.placement ?? rule.position
         const side = position === 'below' ? 'below' : 'above'
         const existing = !!caption || adapter.hasHtmlTableCaption(target)
-        if (existing) styled.push({ target, position: side, prefix: rule.prefix, explicit: !!obj.definition,
+        if (existing) styled.push({ target, position: side, prefix: rule.prefix, explicit: !!obj.definition, title: caption?.title, showNumbering: rule.showNumbering,
           fallback: !caption?.title ? obj.figureAlt?.trim() : undefined })
         else desired.push({ target, title: entry.name, label: state.renderedLabel, position: side,
+          showNumbering: rule.showNumbering, prefix: rule.prefix,
           captionId: names.get(target)?.captionId ?? 'auto-' + kind + '-' + target.ordinal })
         exported.push({ caption: obj.duplicateCaptions.length ? null : visibleCaption(obj) ?? (existing ? null : state.renderedLabel),
           below: side === 'below', existing })
       }
     }
     if (doc !== key() || chapter !== chapterKey() || !area.isConnected || !current()) { clear(); return }
-    return { labels, styled, desired }
+    return { labels, styled, desired, semanticNames }
   }
   const refresh = () => {
     if (!current()) { clear(); return }
     const result = plan(editor.getMarkdown())
     if (!result) return
+    projectedNames = result.semanticNames
     adapter.decorateSourceCaptions(result.styled)
     adapter.reconcileCaptions(result.desired)
   }
@@ -276,7 +293,11 @@ function captionRuntime(host: PackageHost, source: ReturnType<typeof requireSour
     if (owner?.type !== 'figure' || !root.contains(owner.root)) return null
     return owner.root instanceof HTMLImageElement ? owner.root : owner.root.querySelector('img')
   }
-  return { collectors, schedule, dispose, key, persistence, captionFrame, image, read: (markdown: string) => {
+  const semanticName = (el: HTMLElement) => {
+    const owner = el.tagName === 'IMG' ? el.closest<HTMLElement>('p, figure') ?? el : el
+    return bound && root?.contains(owner) ? projectedNames.get(owner) : undefined
+  }
+  return { collectors, schedule, dispose, key, persistence, captionFrame, image, semanticName, read: (markdown: string) => {
     if (!current() || markdown !== editor.getMarkdown()) return undefined
     return plan(markdown)?.labels
   } }
@@ -297,7 +318,11 @@ export function captionFeature(kind: Kind, title: string, collect: CaptionCollec
     scope.provide(kind + '.rules',objectRules(kind,host.configuration))
     if (kind === 'code') scope.provide('object.rules',objectPolicies(host.configuration,runtime.key))
     const read: CaptionReader = markdown => scope.signal.aborted ? undefined : runtime.read(markdown)
-    scope.provide(kind + '.captions', kind === 'figure' ? Object.assign(read,{ image:runtime.image, bindings:(text:string) => figureBindings(text,runtime.persistence.getDiagnosticsFacts().configs) }) : read)
+    scope.provide(kind + '.captions', Object.assign(read, {
+      facts: () => scope.signal.aborted ? null : runtime.persistence.getDiagnosticsFacts(),
+      semanticName: runtime.semanticName,
+      ...(kind === 'figure' && { image: runtime.image, bindings: (text: string) => figureBindings(text, runtime.persistence.getDiagnosticsFacts().configs) }),
+    }))
     if (attach) scope.own(attach())
     const view = new CaptionPage(kind, title, host.settings, scope.signal, runtime)
     scope.own(host.home.addPage({ id: kind + '-caption', title, view }))
