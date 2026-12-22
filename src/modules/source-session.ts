@@ -243,10 +243,17 @@ export class SourceSession {
     this.host.recoveryCommand(() => this.recoveryView?.open())
   }
 
+  private openedVersion?: typeof this.disk.base
+  verifiedOpening(lease:SourceLease) {
+    return !!this.openedVersion && this.disk.bound === lease.key && this.disk.base === this.openedVersion &&
+      !!this.protection && !this.protection.warning && this.isCurrent(lease) && this.protection.revalidate() &&
+      this.protection.status === 'normal' && !this.protection.warning && this.disk.base === this.openedVersion
+  }
   private bindSource(file: string, markdown: string) {
     this.path = file
     if (this.protection) this.protection.bind(file,markdown)
     else this.disk.open(file,markdown)
+    this.openedVersion = this.disk.base
   }
   tasks: TaskStatus
   disposed = false
@@ -296,6 +303,7 @@ export class SourceSession {
     this.tasks.documentChanged()
     if (this.protection) this.protection.detach()
     else this.disk.release()
+    this.openedVersion = undefined
     this.path = undefined
     this.generation++
     this.host.changed?.()
@@ -583,6 +591,7 @@ export class SourceSession {
     this.protection?.dispose(); this.protection = undefined
     this.recoveryView?.dispose(); this.recoveryView = undefined
     this.disk.release()
+    this.openedVersion = undefined
     this.path = undefined
     this.cancelPending()
     if (!this.host.tasks) this.tasks.dispose()

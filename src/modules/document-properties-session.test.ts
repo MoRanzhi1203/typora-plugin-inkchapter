@@ -1,3 +1,5 @@
+import { duplicateLayout } from './document-properties-dialog'
+import { layoutDefaults } from '../heading-numbering/layout-options'
 import { expect, it, vi } from 'vitest'
 import { DocumentPropertiesSession } from './document-properties-session'
 import type { SourceSession } from './source-session'
@@ -57,4 +59,15 @@ it('checks Save As and transient binding even if generation and revision stay un
   live.key='copy';live.markdown=body
   expect(session.current()).toEqual({})
   expect(source.lease).toHaveBeenCalledTimes(2)
+})
+
+it('retires only entire equivalent records without exposing a previously masked export default',()=>{
+  const record = JSON.stringify({version:2,size:14,indent:0})
+  expect(duplicateLayout('typography',record,{size:14,indent:0})).toBe(true)
+  for (const raw of ['{','null','[]','{"size":16}', '{"size":20,"size":14}', '{"version":3,"size":14}', '{"size":14,"note":"mine"}']) {
+    expect(duplicateLayout('typography',raw,{size:14})).toBe(false)
+  }
+  expect(duplicateLayout('typography',record,{size:14})).toBe(false)
+  expect(duplicateLayout('export','{"margin":25}',{margin:25})).toBe(false)
+  expect(duplicateLayout('export','{"margin":25}',layoutDefaults)).toBe(true)
 })

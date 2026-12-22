@@ -387,6 +387,18 @@ it.each(['# Loaded', '\n'])('never binds the transient buffer between will-open 
     expect(plugin.source.disk.base).toBeDefined()
     expect(plugin.source.isCurrent(old)).toBe(false)
     expect(fs.readFileSync(next, 'utf8')).toBe(loaded)
+    const reopened = plugin.source.lease()
+    plugin.source.protection = { status:'dirty', dispose() {}, revalidate() {
+      this.status = plugin.source.disk.inspect(reopened.key,host.text).state
+      return true
+    } }
+    expect(plugin.source.verifiedOpening(old)).toBe(false)
+    expect(plugin.source.verifiedOpening(reopened)).toBe(true)
+    fs.writeFileSync(next,'# External')
+    expect(plugin.source.verifiedOpening(reopened)).toBe(false)
+    host.text = '# External'
+    expect(plugin.source.disk.confirm(reopened.key,host.text)).toBe(true)
+    expect(plugin.source.verifiedOpening(plugin.source.lease())).toBe(false)
   } finally {
     plugin.source.dispose()
     for (const dispose of disposers.reverse()) dispose()

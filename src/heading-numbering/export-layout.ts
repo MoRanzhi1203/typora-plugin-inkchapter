@@ -40,7 +40,7 @@ export function withLayout(options: Options, settings: Layout): Options {
       : { paper: 'custom', 'paper.custom': size } }
 }
 
-const layoutKey = 'inkchapter.layout'
+export const layoutKey = 'inkchapter.layout'
 const pngOnly = new Set(['width','scale','horizontal','vertical','background'])
 const pdfOnly = new Set(['paper','landscape','margin','bodyWidth','bodyFont'])
 function decode(raw:string | null): Layout | null {

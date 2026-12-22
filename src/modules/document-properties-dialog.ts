@@ -1,4 +1,6 @@
 import { documentPresets, presetProperties } from '../heading-numbering/document-presets'
+import { base, targetKey } from '../heading-numbering/typography-preferences'
+import { layoutKey } from '../heading-numbering/export-layout'
 import { templates } from '../heading-numbering/typography-control'
 import type { ObjectNumberingScopeConfig } from '../heading-numbering/object-scope-config'
 import { getPublicPresetOptions } from '../heading-numbering/object-numbering-presets'
@@ -17,6 +19,19 @@ const names:Record<string,string> = {
   tocDepth:'目录深度',tocTitle:'题目进入目录',width:'布局宽度',scale:'输出倍率',horizontal:'左右边距',vertical:'上下边距',paper:'纸张',
   landscape:'横向',margin:'页边距',background:'背景',caption:'题注字号比例',gap:'对象间距',group:'组间距',bodyWidth:'正文宽度',bodyFont:'正文字号',
 }
+/** Only retire whole, exactly represented records; mixed or unknown stores remain authoritative. */
+export function duplicateLayout(group:'typography'|'export', raw:string|null, fields:Record<string,unknown> | undefined) {
+  if (!raw || !fields || raw.length>8192) return false
+  try {
+    const old = JSON.parse(raw)
+    if (!old || Array.isArray(old) || typeof old!=='object' || JSON.stringify(old)!==raw) return false
+    // A legacy export record masks global values even for absent fields.
+    if (group==='export' && !Object.keys(propertyDefaults.export).every(k=>Object.hasOwn(fields,k))) return false
+    const keys = Object.keys(old).filter(k=>!(group==='typography' && k==='version' && old.version===2))
+    return keys.length>0 && keys.every(k=>Object.hasOwn(propertyDefaults[group],k) && Object.hasOwn(fields,k) && old[k]===fields[k])
+  } catch { return false }
+}
+
 type Layers = Partial<Record<PropertyGroup,unknown>>
 export function documentPropertiesDialog(session:DocumentPropertiesSession, layers:()=>{effective:Layers;legacy:()=>Layers}) {
   let dialog:HTMLDialogElement | undefined
@@ -129,6 +144,27 @@ export function documentPropertiesDialog(session:DocumentPropertiesSession, laye
     actions.append(button('查看原始 YAML',()=>render({})),button('固化当前文档设置',freeze),
       button('恢复全部继承',()=>render(Object.fromEntries(groups.map(g=>[g,null])))),
       button('预览旧设置迁移',()=>migrationError ? render({},migrationError) : render(plan.patch,plan.conflicts.length ? '保留文档中的冲突项：'+plan.conflicts.join('、') : '只补充缺失项，保留原记录。')))
+    if (!data.problem && !migrationError && navigator.locks) {
+      for (const group of ['typography','export'] as const) {
+        const lock=group==='typography' ? base : layoutKey
+        const key=group==='typography' ? targetKey(edit.key,'doc') : layoutKey+':'+edit.key
+        let raw:string|null
+        try { raw=localStorage.getItem(key) } catch { continue }
+        if (!duplicateLayout(group,raw,data.values[group])) continue
+        const retire=button('清理已迁移的旧'+labels[group],()=>{
+          retire.disabled=true
+          void navigator.locks.request(lock,()=>{
+            if (!el.open || !edit.verifiedOpening() || localStorage.getItem(key)!==raw) {
+              message.textContent='请保存并重新打开原稿，核对旧设置后重试。'; return
+            }
+            localStorage.removeItem(key)
+            if (localStorage.getItem(key)!==null) throw Error('STALE_SETTINGS')
+            el.close()
+          }).catch(()=>{message.textContent='无法确认清理结果，请重新打开文档属性核对。'})
+        })
+        actions.append(retire)
+      }
+    }
     actions.addEventListener('click',()=>{picker.value=''})
     section.append(actions,message,preview)
     form.querySelector<HTMLButtonElement>('footer button')!.onclick=()=>el.close()
