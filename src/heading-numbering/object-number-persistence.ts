@@ -22,6 +22,7 @@ import { resolveHeadingStructure } from './heading-structure'
 import { normalizeHeadingTitle, parseMarkdownHeadings, type SourceHeadingLine, type SourceOverrideEntry } from './heading-number-persistence'
 import { appendixMarker } from './heading-number-style-detection'
 import { canonicalNumberLabel, scanHeadingNumber } from './heading-number-source-scanner'
+import { detachFigure, figureFields, figurePatch } from './figure-expression'
 import { parseMarkdownImageTokens, type MarkdownImageToken } from './figure-token-locator'
 import { resolveCaptionScope } from './caption-scope-resolver'
 import { formatObjectNumber, presetToScopeStyle, type NumberingPreset } from './numbering-preset-formatter'
@@ -97,6 +98,7 @@ export interface CaptionCandidate {
 }
 
 export interface ScannedNumberedObject {
+  equationId?: { id:string; range:SourceRange }
   definition?: ObjectDefinition
   blocked?: boolean
   /** Legacy caption ownership key, never a persistent object ID. */
@@ -139,7 +141,7 @@ export interface ParsedNumberedObjects {
 import { parseHeadingLines, type ParsedMarkdownHeadings } from '../infrastructure/markdown-headings'
 import { parseLineSpans, type SourceRange } from '../infrastructure/markdown-source-lines'
 import {
-  objectLinkText, resolveObjectReferences, scanObjectLinks,
+  figureRole, objectLinkText, resolveObjectReferences, scanObjectLinks,
   type ObjectDefinition, type ObjectLinks, type ReferenceTarget,
 } from './object-links'
 import { sourceBlocks } from '../infrastructure/markdown-source-blocks'
@@ -389,10 +391,14 @@ function resolveObjectCaptions(
   }
   objects.forEach((object, index) => {
     const above = object.kind === 'table' || object.kind === 'code'
-    const line = above ? adjacentLineAbove(lines, object.startLine) : adjacentLineBelow(lines, object.endLine)
+    const adjacent = above ? adjacentLineAbove(lines, object.startLine) : adjacentLineBelow(lines, object.endLine)
+    const own = object.kind === 'figure' && links.definitions.get(object.startLine)?.imageTitle
+    const line = own ? object.startLine : adjacent
+    const result = results[index]
+    if (object.kind === 'figure' && invalid.has(object.startLine)) result.blocked = true
     if (line == null) return
     const definition = links.definitions.get(line)
-    const result = results[index]
+    if (!own && definition?.imageTitle) return
     if (!definition) {
       if (invalid.has(line) && lines[line - 1].includes('"ic:')) result.blocked = true
       return
@@ -417,14 +423,14 @@ function resolveObjectCaptions(
     if (links.duplicates.has(definition.id)) result.blocked = true
     const outside = above ? adjacentLineAbove(lines,line) : adjacentLineBelow(lines,line)
     const other = outside == null ? undefined : links.definitions.get(outside)
-    if (other?.kind === object.kind) {
+    if (other?.kind === object.kind && !other.imageTitle) {
       result.blocked = true
       links.issues.push({ code:'competing', range:definition.range })
     }
-    if (object.kind === 'formula') return // name outside the equation, never a source number
+    if (object.kind === 'formula') return // legacy link only, never a source number
     const parsed = definition.mode === 'none' ? { prefix: '', numberText: '', title: definition.text }
       : parseCaptionLine(object.kind, definition.text, configs[object.kind].prefix, true)
-    const offset = raw.indexOf('[') + 1
+    const offset = definition.imageTitle ? definition.label.start - definition.range.start + raw.length - raw.trimStart().length : raw.indexOf('[') + 1
     const head = parsed && raw.slice(offset).match(/^\s*/)?.[0].length || 0
     const afterPrefix = offset + head + (parsed?.prefix.length ?? 0)
     const numberOffset = afterPrefix + (raw.slice(afterPrefix).match(/^\s*/)?.[0].length ?? 0)
@@ -660,7 +666,59 @@ export function scanMarkdownNumberedObjects(markdown: string, configs = DEFAULT_
 function scanObjects(detected: ReturnType<typeof detectObjects>, configs: ObjectNumberingConfigs): ParsedNumberedObjects {
   const identityOccurrences = new Map<string, number>()
   const links = scanObjectLinks(detected.markdown, detected.blocks)
+  // Only the block scanner can promote an image: never code, an inline illustration or a link wrapper.
+  if (detected.markdown.includes('ic:figure')) {
+    const seen = new Map([...links.definitions.values()].filter(d=>d.id).map(d=>[d.id,d.range]))
+    for (const obj of detected.objects) {
+      if (obj.kind !== 'figure') continue
+      const range = obj.sourceRange, raw = detected.markdown.slice(range.start,range.end)
+      if (!raw.includes('ic:figure')) continue
+      const f = figureFields(raw)
+      if (!f?.title?.startsWith('ic:figure')) continue
+      const parsed = figureRole(f.title)
+      const text = raw.slice(f.a,f.b).replace(/&#(\d{1,3});/g,(s,n)=>Number(n)<128 ? String.fromCharCode(Number(n)) : s)
+      if (!parsed || !text.trim() || text.length>1024 || /[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(text) ||
+          detected.lines[range.startLine].trim() !== raw || !isStandaloneParagraph(detected.lines,range.startLine)) {
+        links.issues.push({code:'invalid',range}); continue
+      }
+      const label = {...range,start:range.start+f.a,end:range.start+f.b}
+      links.definitions.set(obj.startLine,{...parsed,range,label,text,imageTitle:f.title})
+      obj.figureAlt = undefined // the alt is the entire label, never a second fallback name
+      const prior = seen.get(parsed.id)
+      if (parsed.id && prior) {
+        if (!links.duplicates.has(parsed.id)) links.issues.push({code:'duplicate',range:prior})
+        links.duplicates.add(parsed.id); links.issues.push({code:'duplicate',range})
+      }
+      if (parsed.id) seen.set(parsed.id,range)
+    }
+  }
   const resolutions = resolveObjectCaptions(detected.lines, detected.objects, configs, links)
+  // Only native display math can own a managed TeX label. Keep arbitrary author labels opaque.
+  const equations = new Map<number, NonNullable<ScannedNumberedObject['equationId']>>()
+  const ids = new Map([...links.definitions.values()].filter(d => d.id).map(d => [d.id,d.range]))
+  detected.objects.forEach((o,i) => {
+    if (o.kind !== 'formula') return
+    const raw = detected.markdown.slice(o.sourceRange.start,o.sourceRange.end)
+    if (!raw.includes('\\label{eq-ic-')) return
+    const matches = Array.from(raw.matchAll(/^[ \t]*\\label\{(eq-ic-[a-z0-9_-]{1,57})\}[ \t]*$/gm))
+    if (matches.length !== 1 || resolutions[i].definition || raw.split('\\label{').length !== 2) {
+      resolutions[i].blocked = true
+      links.issues.push({ code:'competing', range:o.sourceRange })
+      return
+    }
+    const id = matches[0][1], pos = raw.indexOf(id,matches[0].index)
+    const line = o.sourceRange.startLine + raw.slice(0,pos).split(/\r\n?|\n/).length - 1
+    const start = o.sourceRange.start + pos
+    const range = { start, end:start+id.length, startLine:line, endLine:line }
+    equations.set(i,{id,range})
+    const prior = ids.get(id)
+    if (prior) {
+      if (!links.duplicates.has(id)) links.issues.push({ code:'duplicate', range:prior })
+      links.duplicates.add(id)
+      links.issues.push({ code:'duplicate',range })
+    }
+    ids.set(id,range)
+  })
   const objects: ScannedNumberedObject[] = detected.objects.map((object, index) => {
     const captionScan = resolutions[index]
     const title = captionScan.caption?.title ?? insertionName(object)
@@ -675,7 +733,8 @@ function scanObjects(detected: ReturnType<typeof detectObjects>, configs: Object
       endLine: object.endLine,
       contentSignature: object.contentSignature,
       definition: captionScan.definition,
-      blocked: captionScan.blocked,
+      equationId: equations.get(index),
+      blocked: captionScan.blocked || links.duplicates.has(equations.get(index)?.id ?? captionScan.definition?.id ?? ''),
       sourceRange: object.sourceRange,
       figureAlt: object.figureAlt,
       fenceInfo: object.fenceInfo,
@@ -898,18 +957,27 @@ export function analyzeObjectNumbers(markdown: string, options: ObjectNumberPlan
       options,
       lines,
     })
+    if (options.removeManagedOnly && options.mode === 'source' && config.enabled && mode === 'auto' &&
+        !object.blocked && !duplicateCaptions.length && object.definition?.imageTitle && !object.definition.id && caption) {
+      const patch = detachFigure(markdown,object.sourceRange,object.definition.imageTitle,caption.title)
+      typedNumbers.push({line:object.startLine,...patch})
+      plan.entry.action = 'remove'
+      plan.entry.after = patch.after
+      plan.entry.ownership = 'none'
+    }
     plan.entry.identity = identity
     if (mode === 'none' && config.enabled) plan.entry.resumeNumber = slot?.numberText
     if (plan.entry.chapterMismatch) stats.chapterMismatch++
 
     const definition = object.definition
-    if (definition?.id && !object.blocked && !duplicateCaptions.length) {
+    const targetId = object.equationId?.id || definition?.id
+    if (targetId && !object.blocked && !duplicateCaptions.length) {
       const number = mode === 'none' ? '' : plan.entry.action === 'update' ? expectedNumber
         : caption?.numberText || (config.enabled ? expectedNumber : '')
-      targets.set(definition.id, {
+      targets.set(targetId, {
         index: planned.length, kind: object.kind, number,
         prefix: caption?.prefix || config.prefix.trim(),
-        name: object.kind === 'formula' ? definition.text : caption?.title || insertionName(object),
+        name: object.kind === 'formula' ? definition?.text ?? '' : caption?.title || insertionName(object),
       })
     }
     planned.push(plan.entry)
@@ -924,6 +992,15 @@ export function analyzeObjectNumbers(markdown: string, options: ObjectNumberPlan
       updatedAt: now,
     }
 
+    if (plan.insertion && object.kind === 'figure' && options.mode === 'source') {
+      // Never create a second source paragraph. Occupied titles and complex expressions stay untouched.
+      const range = object.sourceRange, raw = markdown.slice(range.start,range.end), f = figureFields(raw)
+      if (f && f.title == null && lines[range.startLine].trim() === raw && isStandaloneParagraph(lines,range.startLine)
+          && !/[&\\<>[\]]/.test(raw.slice(f.a,f.b))) {
+        typedNumbers.push({line:object.startLine,...figurePatch(markdown,range,plan.entry.after!,'','auto')})
+      } else { plan.entry.action = 'preserve'; plan.entry.after = null; plan.entry.ownership = 'none' }
+      plan.insertion = undefined
+    }
     if (plan.replacement && object.captionRange && caption?.numberOffset != null) {
       typedNumbers.push({ line: caption.line, start: object.captionRange.start + caption.numberOffset, before: caption.numberText, after: expectedNumber })
     } else if (plan.replacement) replacements.set(plan.replacement.line - 1, plan.replacement.after)

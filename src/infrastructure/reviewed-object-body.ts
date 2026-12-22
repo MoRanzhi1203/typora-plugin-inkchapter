@@ -1,8 +1,43 @@
 import { parseLineSpans, unsafeSourceText } from './markdown-source-lines'
+import { applySourcePatches } from './source-patches'
 import { sourceBlocks } from './markdown-source-blocks'
 
 /** Internal witness for one locally reviewed body. Never accepted as a wire argument. */
-export interface ReviewedBody { readonly line:number; readonly kind:'code' | 'formula' }
+export interface ReviewedBody {
+  readonly line:number
+  readonly kind:'code' | 'formula'
+  /** Generated internally for an explicit first reference, never accepted from a client. */
+  readonly binding?: { id:string; reference?: { at:number; token:string } }
+}
+
+export function equationLabelPatch(markdown:string, line:number, id:string) {
+  const rows = parseLineSpans(markdown), block = sourceBlocks(rows.map(row => row.text)).get(line)
+  if (!block?.closed || block.nested || block.kind !== 'formula' || !/^eq-ic-[a-f0-9]{24}$/.test(id)) throw Error('UNSAFE_OBJECT_METADATA')
+  const raw = markdown.slice(rows[line].start,rows[block.end].contentEnd)
+  if (/\\(?:label|tag)\b/.test(raw) || markdown.includes(id)) throw Error('UNSAFE_OBJECT_METADATA')
+  const last = raw.lastIndexOf('$$')
+  if (last < 2) throw Error('UNSAFE_OBJECT_METADATA')
+  const eol = raw.match(/\r\n?|\n/)?.[0] ?? markdown.match(/\r\n?|\n/)?.[0] ?? '\n'
+  const separate = /[\r\n]$/.test(raw.slice(0,last)) ? '' : eol
+  return { start:rows[line].start + last, before:'', after:separate + '\\label{' + id + '}' + eol }
+}
+
+function matchesBinding(source:string,next:string,target:ReviewedBody) {
+  if (target.kind !== 'formula' || !target.binding) return false
+  try {
+    const {id,reference} = target.binding
+    const patches = [equationLabelPatch(source,target.line,id)]
+    if (reference) {
+      const {at,token} = reference
+      const match = /^\[([^\[\]<>\r\n\\]{1,1024})\]\(#(eq-ic-[a-f0-9]{24}) "ic:(?:ref|eqref|number)"\)$/.exec(token)
+      if (!match || match[2] !== id || unsafeSourceText.test(token) || !Number.isSafeInteger(at) || at<0 || at>source.length) return false
+      const rows = parseLineSpans(source)
+      if (Array.from(sourceBlocks(rows.map(r => r.text)).values()).some(b => at >= rows[b.start].start && at <= rows[b.end].contentEnd)) return false
+      patches.push({ start:at,before:'',after:token })
+    }
+    return applySourcePatches(source,patches.sort((a,b) => a.start-b.start)) === next
+  } catch { return false }
+}
 
 export function bodyRange(markdown:string, target:ReviewedBody) {
   const rows = parseLineSpans(markdown), lines = rows.map(row => row.text)
@@ -19,6 +54,7 @@ export function bodyRange(markdown:string, target:ReviewedBody) {
 
 /** Reparse both buffers. Even one changed fence character or byte outside the body fails. */
 export function matchesReviewedBody(source:string,next:string,target:ReviewedBody) {
+  if (target.binding) return matchesBinding(source,next,target)
   const a = bodyRange(source,target), b = bodyRange(next,target)
   return !!a && !!b && !!b.text.trim() && a.text !== b.text && a.text.length + b.text.length <= 12000 &&
     source.slice(0,a.start) === next.slice(0,b.start) && source.slice(a.end) === next.slice(b.end) &&

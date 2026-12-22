@@ -15,7 +15,7 @@ export function wordImagePlan(source: string, file: string) {
   const lookup = figureBindings(source)
   const images = typeof document==='undefined' ? [] : Array.from(document.querySelectorAll<HTMLImageElement>('#write .md-image img,#write .md-htmlblock img'))
   return refs.map((ref,index): {
-    name:string; htmlSource?:string; markdownSource?:string; embedded?:string; ratio?:number; description?:string; asset?:string; caption:string | undefined; alt?:string; align?:string | null; width:string
+    name:string; border?:string; htmlSource?:string; markdownSource?:string; embedded?:string; ratio?:number; description?:string; asset?:string; caption:string | undefined; alt?:string; align?:string | null; width:string
   } | null => {
     const image = images.length === refs.length ? images[index] : undefined
     const src = image?.closest('.md-image')?.getAttribute('data-src') || image?.getAttribute('src')
@@ -44,7 +44,7 @@ export function wordImagePlan(source: string, file: string) {
       : left === '0px' && right === 'auto' ? 'left' : img.getAttribute('align')?.trim().toLowerCase()
     return {
       alt: img.alt, htmlSource: img.getAttribute('src') ?? undefined, name, ratio, description:ref.altText, asset, caption,
-      align, width: style.width || img.getAttribute('width') || '',
+      align, border: style.borderStyle === 'solid' ? style.borderColor : undefined, width: style.width || img.getAttribute('width') || '',
     }
   })
 }
@@ -258,6 +258,21 @@ function applyPictureSize(doc: Document, drawing: Element, width: string, ratio?
   }
 }
 
+function pictureBorder(drawing: Element, color:string) {
+  const rgb = /^rgb\((\d+),\s*(\d+),\s*(\d+)\)$/.exec(color)
+  const props = drawing.getElementsByTagNameNS('*','spPr')[0]
+  if (!props || !rgb) return
+  const a = 'http://schemas.openxmlformats.org/drawingml/2006/main'
+  const make = (name:string) => drawing.ownerDocument.createElementNS(a,'a:' + name)
+  const line = props.getElementsByTagNameNS(a,'ln')[0] ?? make('ln')
+  line.setAttribute('w','9525') // 1 CSS px, the editor's border option
+  const fill = make('solidFill'), value = make('srgbClr')
+  value.setAttribute('val',rgb.slice(1).map(n => Number(n).toString(16).padStart(2,'0')).join('').toUpperCase())
+  fill.append(value)
+  line.replaceChildren(fill)
+  if (!line.parentNode) props.append(line)
+}
+
 function centerDataTables(doc: Document) {
   const body = doc.getElementsByTagNameNS(w,'body')[0]
   if (!body) return
@@ -368,6 +383,7 @@ export function formatWordDocument(doc: Document, plan: Plan = [], theme?:WordTh
       applyPictureSize(doc, drawing, item?.width ?? '', item?.ratio, ratio)
       sized.add(drawing)
     }
+    if (item?.border) pictureBorder(drawing,item.border)
     if (item?.description) drawing.getElementsByTagNameNS('*','docPr')[0]?.setAttribute('descr',item.description)
   }
   for (const p of Array.from(doc.getElementsByTagNameNS(w,'p'))) {

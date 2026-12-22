@@ -11,9 +11,11 @@ export interface ExportDefinition extends ReferenceTarget {
   mode: ObjectMode
   ordinal: number
   text: string
+  imageTitle?: string
   caption: string
 }
 export interface ExportObjectLinks {
+  equations?: readonly (ReferenceTarget & { id:string; ordinal:number; sequence:number })[]
   definitions: readonly ExportDefinition[]
   references: readonly ResolvedReference[]
 }
@@ -22,16 +24,26 @@ export interface ExportObjectLinks {
 export function exportObjectLinks(scan: ParsedNumberedObjects, formulas: (string | null)[],
   resolved?: ResolvedReference[]): ExportObjectLinks | undefined {
   const { links } = scan
-  if (!links.definitions.size && !links.references.length && !links.issues.length) return
+  const equations: NonNullable<ExportObjectLinks['equations']>[number][] = []
+  if (!scan.objects.some(o => o.equationId) && !links.definitions.size && !links.references.length && !links.issues.length) return
   const definitions: ExportDefinition[] = []
-  const targets = new Map<string, ExportDefinition>()
+  const targets = new Map<string, ReferenceTarget>()
+  let sequence = 0
   scan.objects.forEach((item, index) => {
     const { definition, kind, ordinal, caption } = item
+    if (kind === 'formula' && formulas[ordinal]) sequence++
+    if (item.equationId) {
+      if (item.blocked || item.duplicateCaptions.length) throw new ObjectExportError()
+      const target = { id:item.equationId.id, index, kind, ordinal, sequence:sequence-1,
+        prefix:'公式', name:'', number:formulas[ordinal]?.slice(1,-1) ?? '' }
+      equations.push(target)
+      targets.set(target.id,target)
+    }
     if (!definition) return
     if (item.blocked || item.duplicateCaptions.length) throw new ObjectExportError()
     const { id, text, mode } = definition
     const role = 'ic:' + (kind === 'formula' ? 'equation' : kind) + (mode === 'auto' ? '' : ':' + mode)
-    const target = { id, text, role, mode, kind, ordinal, index, caption:visibleCaption(item)!,
+    const target = { id, text, role, mode, kind, ordinal, index, imageTitle:definition.imageTitle, caption:visibleCaption(item)!,
       prefix:caption?.prefix ?? '', number:caption?.numberText ?? (kind === 'formula' ? formulas[ordinal]?.slice(1,-1) ?? '' : ''),
       name:kind === 'formula' ? text : caption?.title || item.figureAlt?.trim() || '' }
     definitions.push(target)
@@ -40,7 +52,7 @@ export function exportObjectLinks(scan: ParsedNumberedObjects, formulas: (string
   const references = resolved ?? resolveObjectReferences(links, targets)
   if (links.issues.some(issue => issue.code !== 'stale') || definitions.length !== links.definitions.size ||
       references.some(ref => !ref.expectedText || targets.get(ref.id)?.index !== ref.targetIndex)) throw new ObjectExportError()
-  return { definitions, references }
+  return { definitions, references, equations }
 }
 
 export function matchesObjectLink(text: string, href: string | null, title: string | null,

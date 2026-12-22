@@ -16,6 +16,7 @@ export interface ObjectSourceVersion {
 
 /** A symbol is local to one snapshot. It cannot be serialized into the ownership ledger. */
 export interface DocumentObject {
+  readonly equationIdRange?: Readonly<SourceRange>
   readonly runtimeKey: symbol
   readonly kind: NumberedObjectKind | 'diagram'
   readonly persistentId?: string
@@ -24,6 +25,7 @@ export interface DocumentObject {
   readonly metadataRange?: Readonly<SourceRange>
   readonly labelRange?: Readonly<SourceRange>
   readonly definitionText?: string
+  readonly imageTitle?: string
   readonly numberRange?: Readonly<SourceRange>
   readonly name: string
   readonly figureAlt?: string
@@ -73,7 +75,7 @@ export class DocumentObjectRegistry {
       const managed = numbering.ownership === 'inkchapter' || numbering.ownership === 'adopted'
       const { definition } = item
       const mode = definition?.mode ?? 'auto'
-      const binding = item.blocked || item.duplicateCaptions.length ? 'ambiguous' : definition ? 'explicit' : !caption ? 'unbound'
+      const binding = item.blocked || item.duplicateCaptions.length ? 'ambiguous' : definition || item.equationId ? 'explicit' : !caption ? 'unbound'
         : caption.placement === 'tag' ? 'author-tag' : managed ? 'managed' : 'candidate'
       const proposed = mode === 'auto' && caption && expected && item.kind !== 'formula' && binding !== 'ambiguous'
         ? renumberCaption(caption, expected) : undefined
@@ -82,14 +84,15 @@ export class DocumentObjectRegistry {
       if (numbering.expected) Object.freeze(numbering.expected)
       Object.freeze(numbering.duplicateCaptionLines)
       const object: DocumentObject = Object.freeze({
-        runtimeKey: Symbol(kind), kind, mode, persistentId: definition?.id || undefined, definitionText: definition?.text,
+        runtimeKey: Symbol(kind), kind, mode, persistentId: item.equationId?.id || definition?.id || undefined, definitionText: definition?.text, imageTitle:definition?.imageTitle,
+        equationIdRange: item.equationId && Object.freeze(item.equationId.range),
         labelRange: definition && Object.freeze(definition.label),
         metadataRange: definition && Object.freeze(definition.range), references: Object.freeze(inbound.get(index) ?? []),
         numberRange: captionRange && caption?.numberOffset != null && caption.numberText ? Object.freeze({ ...captionRange,
           start: captionRange.start + caption.numberOffset, end: captionRange.start + caption.numberOffset + caption.numberText.length,
         }) : undefined,
         figureAlt: item.figureAlt?.trim(),
-        name: definition && kind === 'formula' ? definition.text : caption?.title || item.figureAlt?.trim() || '',
+        name: kind === 'formula' ? '' : caption?.title || item.figureAlt?.trim() || '',
         sourceRange: Object.freeze(sourceRange), captionRange: captionRange && Object.freeze(captionRange),
         headingLine: item.headingLine, headingTitle: headingNames.get(item.headingLine ?? 0) ?? '',
         prefix: caption?.prefix || facts.configs[item.kind].prefix.trim(), binding, numbering: Object.freeze(numbering),

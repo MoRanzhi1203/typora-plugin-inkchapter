@@ -1,3 +1,4 @@
+import { matchesReviewedBody } from '../infrastructure/reviewed-object-body'
 import { copyObjectMarkdown, planObjectChange } from './object-management'
 import { planReferenceInsertion } from './object-reference-edit'
 import { describe, expect, it } from 'vitest'
@@ -113,21 +114,38 @@ describe('reference insertion', () => {
     expect(() => planReferenceInsertion(next,firstObject,change.next,facts,2,'name')).toThrow('STALE_OBJECT')
   })
 
-  it('creates a visible name outside math only on request; refuses literal or ambiguous insertions', () => {
+  it('binds native math without a title, preserves CRLF, and rejects literal or ambiguous insertions', () => {
     const math = '$$\r\na = b\r\n$$'
     const md = join(math, '正文。','~~~md\n正文。\n~~~')
     const doc = view(md)
     const offset = md.indexOf('。')
-    const plan = (at:number, name?:string) => planReferenceInsertion(doc,doc.objects[0],md,facts,at,'eqref',name)
-    expect(() => plan(offset)).toThrow('FORMULA_NAME_REQUIRED')
-    expect(() => plan(md.lastIndexOf('。'),'实验')).toThrow('STALE_OBJECT')
-    const { next, id } = plan(offset,'实验')
-    expect(next).toBe(join(math,'[实验](#'+id+' "ic:equation")','正文[(1)](#'+id+' "ic:eqref")。','~~~md\n正文。\n~~~'))
+    const plan = (at:number) => planReferenceInsertion(doc,doc.objects[0],md,facts,at,'eqref')
+    expect(() => plan(md.lastIndexOf('。'))).toThrow('STALE_OBJECT')
+    const { next, id, witness } = plan(offset)
+    expect(matchesReviewedBody(md,next,witness!)).toBe(true)
+    for (const corrupt of [next.replace('a = b','a = c'), next.replace('~~~md','~~~js'), next.replace('正文','其他正文'), next.replace(id,'eq-ic-000')]) {
+      expect(matchesReviewedBody(md,corrupt,witness!)).toBe(false)
+    }
+    const labeled = '$$\r\na = b\r\n\\label{' + id + '}\r\n$$'
+    expect(next).toBe(join(labeled,'正文[(1)](#'+id+' "ic:eqref")。','~~~md\n正文。\n~~~'))
+    const bound = view(next), item = bound.getById(id)!
+    expect(item.captionRange).toBeUndefined()
+    expect(item.name).toBe('')
+    expect(item.references[0].state).toBe('current')
+    expect(view(join(labeled,next)).getById(id)).toBeUndefined()
+    expect(copyObjectMarkdown(bound,next,item,'object')).not.toContain(id)
+    expect(() => planReferenceInsertion(bound,item,next,facts,next.indexOf('正文'),'name')).toThrow('UNAVAILABLE_REFERENCE')
   })
 })
 
 
 describe('managed selection', () => {
+  it('rejects a new manual collision and preserves both targets', () => {
+    const md = join('[表 1 一](#tab-a "ic:table")',table,'[表 2 二](#tab-b "ic:table")',table)
+    const v = view(md)
+    expect(() => planObjectChange(v,md,facts,[v.objects[1]],{action:'edit',mode:'manual',name:'二',number:'1'})).toThrow('NUMBER_CONFLICT')
+    expect(v.getById('tab-b')?.effectiveNumber).toBe('2')
+  })
   it('previews adoption, skips already bound titles, and detaches without deleting content', () => {
     const md = join('表 1 甲',table,'表 2 乙',table)
     const apply = (src:string, action:'release'|'adopt') => {
@@ -157,7 +175,7 @@ describe('managed selection', () => {
     const v = view(md)
     const edit = (i:number) => planObjectChange(v,md,facts,[v.objects[i]],{action:'edit',name:'测试',mode:'auto',number:''}).next
     expect(edit(0)).toBe(join('[表 1 测试](# "ic:table")',table,math))
-    expect(edit(1)).toBe(join(table,math,'[测试](# "ic:equation")'))
+    expect(() => edit(1)).toThrow('NOT_CAPTION_OBJECT')
   })
 })
 
@@ -225,9 +243,8 @@ it('changes only names, leaving stale numbers, unusual spacing, custom links and
   const tableEdit = planObjectChange(initial,md,facts,[initial.objects[0]],{action:'edit',name:'乙',mode:'auto',number:''})
   expect(tableEdit.next).toBe(md.replaceAll('甲','乙'))
   expect(tableEdit.patches.map(p=>[p.before,p.after])).toEqual([['甲','乙'],['甲','乙']])
-  const mathEdit = planObjectChange(initial,md,facts,[initial.objects[1]],{action:'edit',name:'模型',mode:'auto',number:''})
-  expect(mathEdit.next).toBe(md.replaceAll('定义','模型'))
-  expect(mathEdit.patches.map(p=>p.before)).toEqual(['定义','定义'])
+  expect(() => planObjectChange(initial,md,facts,[initial.objects[1]],{action:'edit',name:'模型',mode:'auto',number:''})).toThrow('NOT_CAPTION_OBJECT')
+  expect(initial.getById('eq-one')?.name).toBe('')
 })
 
 it('does not bind across ordinary text, headings, other containers, fences or math, even if numbers match', () => {
@@ -257,4 +274,57 @@ it('limits fixed-number edits to the digit and does not repair unrelated stale r
   const bare = join('[说明](#tab-a "ic:table:none")',table,'[说明](#tab-a "ic:name")')
   const v2 = view(bare)
   expect(planObjectChange(v2,bare,facts,v2.objects,{action:'edit',name:'注记',mode:'none',number:''}).next).toBe(bare.replaceAll('说明','注记'))
+})
+
+describe('single-expression figures', () => {
+  const change = (md:string, action:'adopt'|'release'|'remove'|'edit', name='', mode:'manual'|'auto'|'none'='auto') => {
+    const v = view(md)
+    return planObjectChange(v, md, facts, [v.objects[0]], action === 'edit'
+      ? { action, name, mode, number:'7' } : {action})
+  }
+  const legacy = '[图 1 结果](#fig-a "ic:figure")'
+  const ref = '[结果](#fig-a "ic:name")'
+  it.each(['![结果](a(b).svg)', '<img style="width: 41%; border: 1px solid;" align="left" src="a.svg" alt="结果" />'])('binds and edits in place: %s', raw => {
+    const md = join('参见。',raw), v = view(md)
+    const bound = planReferenceInsertion(v,v.objects[0],md,facts,2,'name',()=> 'fig-a')
+    const expected = raw.replace('结果','图 1 结果').replace(/(\)| \/>)$/,raw.startsWith('!') ? ' "ic:figure#fig-a"$1' : ' title="ic:figure#fig-a"$1')
+    expect(bound.next).toBe(join('参见'+ref+'。',expected))
+    const renamed = change(bound.next,'edit','甲 [乙] "名"').next
+    expect(view(renamed).getById('fig-a')?.name).toBe('甲 [乙] "名"')
+    expect(view(renamed).references[0].state).toBe('current')
+    expect(change(renamed,'edit','结果').next).toBe(bound.next)
+    const copy = view(bound.next)
+    const duplicate = copyObjectMarkdown(copy,bound.next,copy.objects[0],'object')
+    expect(duplicate.replace(/fig-[a-f0-9]{24}/,'fig-a')).toBe(expected)
+    expect(duplicate).not.toBe(expected)
+    expect(change(expected,'remove').next).toBe(raw)
+    expect(change(expected,'release').next).toBe(raw.replace('结果','图 1 结果'))
+    expect(view(change(expected,'edit','').next).getById('fig-a')?.name).toBe('')
+  })
+  it('merges only by explicit preview; keeps modes, references and literal source intact', () => {
+    const raw = '![结果](chart.svg)', fence = '~~~md\r\n'+legacy+'\r\n~~~'
+    const md = join(raw,legacy,ref,fence)
+    expect(sync(join(raw,legacy,ref)).plan.nextMarkdown).toBe(join(raw,legacy,ref))
+    const next = change(md,'adopt').next
+    expect(next).toBe(join('![图 1 结果](chart.svg "ic:figure#fig-a")',ref,fence))
+    expect(change(next,'adopt').patches).toEqual([])
+    expect(change(next,'edit','结果','manual').next).toContain('![图 7 结果](chart.svg "ic:figure:manual#fig-a")')
+    expect(change(next,'edit','结果','none').next).toContain('![结果](chart.svg "ic:figure:none#fig-a")')
+    expect(()=>change(next,'remove')).toThrow('REFERENCED')
+    expect(()=>change(next,'release')).toThrow('REFERENCED')
+  })
+  it('protects native titles and distinct accessible descriptions', () => {
+    const native = '![结果](a.svg "用户说明")'
+    expect(()=>change(join(native,legacy),'adopt')).toThrow('FIGURE_TITLE')
+    expect(()=>change(join('![趋势图](a.svg)',legacy),'adopt')).toThrow('FIGURE_ALT')
+    expect(change(native,'edit','新题名').next).toBe(native+'\n\n[图 1 新题名](# "ic:figure")')
+    expect(sync(native).plan.nextMarkdown).toBe(native)
+  })
+  it('maintains stable targets after a move, refuses duplicate identities and reports deletions', () => {
+    const a = '![图 1 结果](a.svg "ic:figure#fig-a")', b = '![图 2 数据](b.svg "ic:figure#fig-b")'
+    const r = '[图 1](#fig-a "ic:ref")'
+    expect(sync(join(b,a,r)).plan.nextMarkdown).toBe(join(b.replace('图 2','图 1'),a.replace('图 1','图 2'),r.replace('图 1','图 2')))
+    expect(view(join(b,r)).references[0].state).toBe('missing')
+    expect(view(join(a,a,r)).references[0].state).toBe('ambiguous')
+  })
 })

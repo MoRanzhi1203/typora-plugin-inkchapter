@@ -2,30 +2,64 @@ import { applySourcePatches, type SourcePatch } from '../infrastructure/source-p
 import { DocumentObjectRegistry, type DocumentObject } from './document-object-registry'
 import { adoptTitle, insertTitle, newObjectId, referencePreview } from './object-reference-edit'
 import { objectDefinition, objectReference, renameObjectLabel, type ObjectMode } from './object-links'
+import { detachFigure, figureFields, figurePatch } from './figure-expression'
 import { NUMBER_TOKEN } from './caption-line'
 import type { ObjectNumberPersistenceFacts } from './object-number-persistence'
 
-export type ObjectChange = { action:'adopt' | 'release' | 'repair' }
+export type ObjectChange = { action:'adopt' | 'release' | 'remove' | 'repair' }
   | { action:'edit'; name:string; mode:ObjectMode; number:string }
 
 /** A detached caption stays readable. Never turn an entity into active Markdown. */
-function release(item: DocumentObject, md: string) {
+function release(item: DocumentObject, md: string, remove:boolean) {
   if (item.references.length) throw Error('REFERENCED')
   if (!item.metadataRange) throw Error('NOT_MANAGED')
+  if (item.imageTitle) return detachFigure(md,item.sourceRange,item.imageTitle,remove ? item.name : undefined)
+  if (remove) {
+    if (item.kind !== 'figure') throw Error('NOT_CAPTION_OBJECT')
+    return removeFigureRow(item,md)
+  }
   const { start, end } = item.metadataRange
   const before = md.slice(start, end)
   return { start, before, after:before.slice(1, before.lastIndexOf('](#')) }
+}
+
+function removeFigureRow(item:DocumentObject, md:string):SourcePatch {
+  const row = item.captionRange!, image = item.sourceRange
+  const start = row.start < image.start ? row.start : image.end
+  const end = row.start < image.start ? image.start : row.end
+  const gap = row.start < image.start ? md.slice(row.end,image.start) : md.slice(image.end,row.start)
+  if (!/^\s+$/.test(gap)) throw Error('UNSAFE_CAPTION')
+  return {start,before:md.slice(start,end),after:''}
+}
+
+function migrateFigure(item:DocumentObject, md:string) {
+  if (item.imageTitle) return []
+  if (!item.captionRange) throw Error('UNSAFE_CAPTION')
+  if (!item.metadataRange) adoptTitle(item,md) // validate legacy plain text before removing it
+  const alt = item.figureAlt, name = item.numbering.detectedTitle
+  if (alt && name && alt !== name) throw Error('FIGURE_ALT')
+  const label = item.definitionText ?? md.slice(item.captionRange.start,item.captionRange.end).trim()
+  const patch = figurePatch(md,item.sourceRange,alt && !name ? label + ' ' + alt : label,
+    item.persistentId ?? '',item.mode)
+  return [patch,removeFigureRow(item,md)]
 }
 
 function editTitle(item: DocumentObject, md: string, change: Extract<ObjectChange,{ action:'edit' }>) {
   const { kind } = item.numbering
   const name = change.name.trim()
   const mode = change.mode
-  if (kind === 'formula' && (mode !== 'auto' || !name || item.captionRange)) throw Error('FORMULA_NAME_REQUIRED')
+  if (kind === 'formula') throw Error('NOT_CAPTION_OBJECT')
   const number = mode === 'manual' ? change.number.trim() : item.numbering.expected?.numberText || item.numbering.resumeNumber || item.effectiveNumber
-  const numbered = kind !== 'formula' && mode !== 'none'
+  const numbered = mode !== 'none'
   if (numbered && (!item.prefix || !new RegExp('^' + NUMBER_TOKEN + '$').test(number))) throw Error('NUMBER_REQUIRED')
   if (!numbered && !name) throw Error('NAME_REQUIRED')
+  if (kind === 'figure' && (item.imageTitle || !item.captionRange)) {
+    const range = item.sourceRange, fields = figureFields(md.slice(range.start,range.end))
+    if (item.imageTitle || fields?.title == null) {
+      const label = numbered ? [item.prefix,number,name].filter(Boolean).join(' ') : name
+      return figurePatch(md,range,label,item.persistentId ?? '',mode,item.imageTitle)
+    }
+  }
   // A number-only link inherits the original alt; do not duplicate it when changing modes.
   const titleName = kind === 'figure' && name === item.figureAlt && name !== item.numbering.detectedTitle ? '' : name
   if (item.labelRange && item.mode === mode) {
@@ -58,10 +92,12 @@ export function planObjectChange(view: DocumentObjectRegistry, md:string, facts:
   const patches: SourcePatch[] = []
   for (const item of items) {
     if (!view.owns(item,md) || item.binding === 'ambiguous' || item.binding === 'author-tag') throw Error('STALE_OBJECT')
+    if (item.kind === 'formula' && change.action !== 'repair') throw Error('NOT_CAPTION_OBJECT')
     if (change.action === 'adopt') {
-      if (!item.metadataRange) patches.push(adoptTitle(item,md))
-    } else if (change.action === 'release') {
-      if (item.metadataRange) patches.push(release(item,md))
+      if (item.kind === 'figure') patches.push(...migrateFigure(item,md))
+      else if (!item.metadataRange) patches.push(adoptTitle(item,md))
+    } else if (change.action === 'release' || change.action === 'remove') {
+      if (item.metadataRange) patches.push(release(item,md,change.action === 'remove'))
     } else if (change.action === 'repair') {
       if (item.proposedCaption && item.captionRange && !item.metadataRange) {
         const { start,end } = item.captionRange
@@ -81,14 +117,21 @@ export function planObjectChange(view: DocumentObjectRegistry, md:string, facts:
     if (after.objects.length !== view.objects.length || after.references.length !== view.references.length ||
         after.objects.some((o,i) => {
           const old = view.objects[i]
-          if (o.kind !== old.kind || o.numbering.contentSignature !== old.numbering.contentSignature ||
+          const changedImage = o.kind === 'figure' && (old.imageTitle || o.imageTitle)
+          const resource = (obj:DocumentObject, src:string) => figureFields(src.slice(obj.sourceRange.start,obj.sourceRange.end))?.src
+          if (o.kind !== old.kind || (changedImage ? resource(o,text) !== resource(old,md)
+            : o.numbering.contentSignature !== old.numbering.contentSignature) ||
               o.references.length !== old.references.length) return true
           if (!selected.has(old)) return old.binding !== o.binding || o.persistentId !== old.persistentId || old.name !== o.name
-          if (change.action === 'release') return !!o.metadataRange || o.binding === 'ambiguous'
+          if (change.action === 'release' || change.action === 'remove') return !!o.metadataRange || o.binding === 'ambiguous'
           if (o.persistentId !== old.persistentId || o.binding === 'ambiguous') return true
-          if (change.action === 'edit') return !o.metadataRange || o.mode !== change.mode || o.name !== (change.name.trim() || old.figureAlt || '')
+          if (change.action === 'edit') return !o.metadataRange || o.mode !== change.mode || o.name !== (change.name.trim() || (o.imageTitle ? '' : old.figureAlt) || '')
           return old.name !== o.name || (change.action === 'adopt' && !o.metadataRange)
         })) throw Error('OBJECT_CHANGE_MISMATCH')
+    if (change.action === 'edit' && change.mode === 'manual' &&
+        after.issues.some(issue => issue.code === 'number-conflict' && issue.range === after.objects[view.objects.indexOf(items[0])].metadataRange)) {
+      throw Error('NUMBER_CONFLICT')
+    }
     return after
   }
   const initial = applySourcePatches(md,patches)
@@ -150,10 +193,20 @@ export function copyObjectMarkdown(view:DocumentObjectRegistry, md:string, item:
   }
   for (const target of view.objects) {
     if (!inside(target.sourceRange) || !target.persistentId) continue
+    if (target.equationIdRange) {
+      const id = newObjectId('formula')
+      ids.set(target.persistentId,id)
+      patches.push({ start:target.equationIdRange.start - span.start, before:target.persistentId, after:id })
+      continue
+    }
     if (!target.metadataRange || !inside(target.metadataRange) || target.binding !== 'explicit') throw Error('UNSAFE_COPY')
     const id = newObjectId(target.numbering.kind)
     ids.set(target.persistentId,id)
-    replace(target.metadataRange,target.persistentId,id)
+    if (target.imageTitle) {
+      const range = target.sourceRange, fields = figureFields(md.slice(range.start,range.end))
+      if (fields?.title !== target.imageTitle) throw Error('UNSAFE_COPY')
+      patches.push({start:range.start - span.start + fields.end - 1 - target.persistentId.length, before:target.persistentId, after:id})
+    } else replace(target.metadataRange,target.persistentId,id)
   }
   for (const ref of view.references) {
     if (!inside(ref.range)) continue

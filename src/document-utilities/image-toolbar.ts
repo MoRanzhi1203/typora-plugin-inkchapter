@@ -24,6 +24,7 @@ function isPlainLeftClick(event: MouseEvent): boolean {
 /** 图片资产扩展动作（图名 + 下载）；缺省时保持原有复制菜单。 */
 export interface ContentBlockToolbarImageAssetActions {
   begin?: (img: HTMLImageElement) => ImageEditSession
+  managedCaptions?: boolean
   captionImage?: (caption: HTMLElement) => HTMLImageElement | null
   /** 当前可用的下载目标；用于决定菜单项显隐。 */
   downloadTargets?: () => ImageAssetMenuDestination[]
@@ -747,7 +748,7 @@ export class ImageToolbar {
   }
 
   private handleCaption(event: MouseEvent, el: Element): boolean {
-    if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return false
+    if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey || this.opts.imageAssetActions?.managedCaptions) return false
     const link = el.closest('a.md-inner-link')
     const caption = el.closest<HTMLElement>('.inkchapter-caption-figure') ??
       (link?.getAttribute('title')?.split(':',2).join(':') === 'ic:figure'

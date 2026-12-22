@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest'
-import { objectContextTarget } from './object-reference-dialog'
+import { CaptionPopover } from './caption-popover'
+import { bindReferenceNavigation, objectContextTarget } from './object-reference-dialog'
 import { openObjectManager } from './object-manager-dialog'
 import { DocumentObjectRegistry } from './document-object-registry'
 import { getPresetLevels } from './presets'
@@ -89,4 +90,44 @@ it('recognizes only the correct side of a named equation and a folded code block
   document.querySelector('pre')!.insertAdjacentHTML('beforebegin','<p>正文</p>')
   expect(get('a span',1)).toBeUndefined()
   expect(get('pre')).toBeUndefined()
+})
+
+it('protects only a uniquely bound caption and restores the original editable state on teardown', () => {
+  const { view } = context('[表 1 甲](#tab-a "ic:table")\n\n'+table+'\n\n[表 1](#tab-a "ic:ref")',
+    title('表 1 甲','tab-a','table') + native + title('表 1','tab-a','ref') + '<p><a href="#tab-a">自写</a></p>')
+  const row = document.querySelector('p')!
+  row.classList.add('inkchapter-source-caption-table'); row.setAttribute('contenteditable','true')
+  const original = row.outerHTML
+  const navigation = bindReferenceNavigation(() => view)
+  try {
+    navigation.refresh(); navigation.refresh()
+    expect(row.dataset.inkchapterObjectLink).toBe('caption')
+    expect(document.querySelectorAll('a[data-inkchapter-object-link]')).toHaveLength(1)
+    expect(document.querySelector('a:not([title])')?.outerHTML).toBe('<a href="#tab-a">自写</a>')
+    row.querySelector('a')!.setAttribute('href','#tab-b')
+    navigation.refresh()
+    expect(row.dataset.inkchapterObjectLink).toBeUndefined()
+    row.querySelector('a')!.setAttribute('href','#tab-a')
+    navigation.refresh()
+  } finally { navigation.dispose() }
+  expect(row.outerHTML).toBe(original)
+})
+
+it('uses one anchored editor, ignores unfinished IME and cancels on an outside press', () => {
+  const anchor = document.createElement('p'); document.body.append(anchor)
+  const popover = new CaptionPopover(), apply = vi.fn()
+  const open = () => popover.open({anchor,kind:'table',mode:'auto',name:'样本',number:'1',current:()=>true,apply})
+  open(); open()
+  expect(document.querySelectorAll('[data-inkchapter-caption-dialog]')).toHaveLength(1)
+  const field = document.querySelector('input')!
+  expect(document.activeElement).toBe(field)
+  const enter = () => field.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))
+  field.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true})); enter()
+  expect(apply).not.toHaveBeenCalled()
+  field.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true})); field.value = '结果'; enter(); enter()
+  expect(apply).toHaveBeenCalledTimes(1)
+  expect(apply).toHaveBeenCalledWith({action:'edit',name:'结果',mode:'auto',number:'1'})
+  open(); anchor.dispatchEvent(new Event('pointerdown',{bubbles:true}))
+  expect(document.querySelector('[data-inkchapter-caption-dialog]')).toBeNull()
+  expect(apply).toHaveBeenCalledTimes(1)
 })

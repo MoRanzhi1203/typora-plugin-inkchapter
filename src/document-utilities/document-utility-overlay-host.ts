@@ -21129,6 +21129,8 @@ export class DocumentUtilityOverlayHost {
     this.contentBlockToolbar?.syncGeometry()
   }
 
+  closeImageEditor(): void { this.contentBlockToolbar?.dropImageBar() }
+
   openImageEditor(img: HTMLImageElement): void {
     if (!this.disposed) this.contentBlockToolbar?.openImageEditor(img)
   }

@@ -2,6 +2,7 @@ import type { ImageChange, ImageLayout } from '../image-management/image-propert
 
 /** One selection, one source lease. Nothing in this view serializes editor DOM. */
 export interface ImageEditSession {
+  editCaption?(): boolean
   layout: ImageLayout
   name: string
   caption?: string
@@ -245,6 +246,7 @@ export class ImageEditSurface {
 
   open(mode: Panel, caption?: HTMLElement) {
     if (this.composing || this.busy) return
+    if (mode === 'name' && this.session.editCaption?.()) return
     if (mode === 'name' && this.mode === 'name') {
       if (caption) this.close()
       else this.panel.querySelector('input')?.focus({preventScroll:true})

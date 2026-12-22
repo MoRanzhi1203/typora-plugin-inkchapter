@@ -120,13 +120,16 @@ export function documentObjectActions(service: () => ObjectNumberPersistenceServ
           if (action === 'insert-reference') {
             const at = Number(input.at), rows = proseRows(markdown)
             if (at > markdown.length || !rows.allows(at,at) || !rows.lines[rows.at(at)].trim()) throw new CapabilityError('PROTECTED_SOURCE')
-            return planReferenceInsertion(view,item,markdown,facts,at,input.display as ReferenceDisplay,String(input.formulaName ?? ''),kind => {
+            const insertion = planReferenceInsertion(view,item,markdown,facts,at,input.display as ReferenceDisplay,kind => {
               const allocated = allocations.get(input) ?? newObjectId(kind)
               allocations.set(input,allocated)
               return allocated
             })
+            body = insertion.witness
+            return insertion
           }
           if (action === 'repair') return planObjectChange(view,markdown,facts,[item],{ action:'repair' })
+          if (item.kind === 'formula') throw new CapabilityError('PROTECTED_SOURCE')
           if ((input.mode === 'manual') !== !!input.number) throw new CapabilityError('INVALID_REQUEST')
           return planObjectChange(view,markdown,facts,[item],{ action:'edit',name:String(input.name),mode:input.mode as ObjectMode,number:String(input.number ?? '') })
         }
@@ -189,7 +192,7 @@ export function documentObjectActions(service: () => ObjectNumberPersistenceServ
     proposal('edit-body','修改代码块或独立公式正文',object({id,handle,text:{type:'string',minLength:1,maxLength:6000}},['text']),'text 仅为完整块的内部正文，不含围栏或公式定界符。'),
     proposal('edit-cell','修改表格纯文本单元格',object({id,handle,row:index,column:index,text:label},['row','column','text']),'行列从 0 开始，表头为第 0 行，不计分隔行。'),
     proposal('edit-caption','修改对象题注与编号',object({id,handle,name:label,mode:{...label,enum:['auto','manual','none']},number:label},['name','mode'])),
-    proposal('insert-reference','插入交叉引用',object({id,handle,at:index,display:{...label,enum:['ref','eqref','number','name']},formulaName:label},['at','display']),'at 为普通正文的 UTF-16 偏移。'),
+    proposal('insert-reference','插入交叉引用',object({id,handle,at:index,display:{...label,enum:['ref','eqref','number','name']}},['at','display']),'at 为普通正文的 UTF-16 偏移。'),
     proposal('repair','修复对象编号和已有引用',object({id,handle},[])),
   ]
 }

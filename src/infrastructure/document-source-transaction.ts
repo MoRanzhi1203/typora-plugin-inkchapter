@@ -103,7 +103,8 @@ export function commitSource(lease: SourceLease, action: SourceAction, next: str
     return 'UNCHANGED'
   }
   if (host.reviewedBody) {
-    if (action !== 'agent' || !host.authorizeAgent || host.sectionMove || host.fenceLanguages ||
+    const explicit = action === 'caption' && host.reviewedBody.binding
+    if ((!explicit && (action !== 'agent' || !host.authorizeAgent)) || host.sectionMove || host.fenceLanguages ||
         !matchesReviewedBody(lease.markdown,next,host.reviewedBody)) throw Error('PROTECTED_SOURCE')
   } else if (host.sectionMove) {
     if (action !== 'agent' || host.fenceLanguages || !matchesSectionMove(lease.markdown,next,host.sectionMove)) throw Error('PROTECTED_SOURCE')

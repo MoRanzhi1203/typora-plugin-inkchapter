@@ -34,7 +34,8 @@ function prepare(markdown: string, changes: Patch[], ctx: Pick<Context,'replacem
     return { next:markdown, hash }
   }
   const body = ctx.effect?.body
-  if (body && ctx.structure?.capabilityId !== 'object.edit-body') throw new Refusal('PROTECTED_SOURCE')
+  if (body && (body.binding ? !body.binding.reference || ctx.structure?.capabilityId !== 'object.insert-reference'
+    : ctx.structure?.capabilityId !== 'object.edit-body')) throw new Refusal('PROTECTED_SOURCE')
   return candidate(markdown,changes,ctx.diagnostic || structured(ctx.structure),port.captions?.(),ctx.rotation,ctx.languageOnly,body)
 }
 const errorCode = (error: unknown): Code => error instanceof Refusal ? error.code : 'INTERNAL_ERROR'

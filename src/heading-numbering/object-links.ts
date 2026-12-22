@@ -23,6 +23,8 @@ export interface ObjectLink {
 export interface ObjectDefinition extends ObjectLink {
   kind: NumberedObjectKind
   mode: ObjectMode
+  /** The label is the image alt itself, not a neighbouring paragraph. */
+  imageTitle?: string
 }
 export interface ObjectReference extends ObjectLink {
   display: ReferenceDisplay
@@ -59,8 +61,8 @@ export function renameObjectLabel(md:string, label:Readonly<SourceRange>, number
 
 export function objectDefinition(kind: NumberedObjectKind, text: string, id = '', mode: ObjectMode = 'auto'): string {
   if (id && (!idPattern.test(id) || !id.startsWith(objectPrefixes[kind]))) throw Error('INVALID_OBJECT_ID')
-  if (kind === 'formula' && mode !== 'auto') throw Error('INVALID_FORMULA_MODE')
-  const title = kind === 'formula' ? 'equation' : kind
+  if (kind === 'formula') throw Error('NOT_CAPTION_OBJECT')
+  const title = kind
   return '[' + objectLinkText(text) + '](#' + id + ' "ic:' + title + (mode === 'auto' ? '' : ':' + mode) + '")'
 }
 
@@ -70,6 +72,20 @@ export function objectReference(id: string, text: string, display: ReferenceDisp
 }
 
 type Inline = Extract<ReturnType<typeof fromMarkdown>['children'][number], { type: 'paragraph' }>['children'][number]
+
+export function definitionKind(role:string) {
+  const match = /^(figure|table|code|equation)(?::(manual|none))?$/.exec(role)
+  if (!match || match[1] === 'equation' && match[2]) return
+  return { kind:kinds[match[1] as keyof typeof kinds], mode:(match[2] ?? 'auto') as ObjectMode }
+}
+
+export function figureRole(title:string) {
+  const split = title.indexOf('#')
+  if (!title.startsWith('ic:figure') || split < 0) return
+  const parsed = definitionKind(title.slice(3,split)), id = title.slice(split+1)
+  if (parsed?.kind !== 'figure' || id && (!idPattern.test(id) || !id.startsWith(objectPrefixes.figure))) return
+  return { ...parsed,id }
+}
 
 /** No AST work on ordinary documents. The Markdown parser owns escapes and literal exclusion. */
 export function scanObjectLinks(markdown: string, blocks: ReadonlyMap<number, SourceBlock>): ObjectLinks {
@@ -103,14 +119,13 @@ export function scanObjectLinks(markdown: string, blocks: ReadonlyMap<number, So
       result.references.push({ ...link, display: role })
       return
     }
-    const match = /^(figure|table|code|equation)(?::(manual|none))?$/.exec(role)
-    if (!match || !standalone) return fail('invalid')
-    const kind = kinds[match[1] as keyof typeof kinds]
+    const parsed = definitionKind(role)
+    if (!parsed || !standalone) return fail('invalid')
+    const { kind, mode } = parsed
     if (id && !id.startsWith(objectPrefixes[kind])) return fail('type')
-    if (kind === 'formula' && match[2]) return fail('invalid')
     if (id && ids.has(id)) result.duplicates.add(id)
     if (id) ids.add(id)
-    result.definitions.set(start.line, { ...link, kind, mode: (match[2] ?? 'auto') as ObjectMode })
+    result.definitions.set(start.line, { ...link, kind, mode })
   }
   const tree = fromMarkdown(markdown, { extensions: [math()], mdastExtensions: [mathFromMarkdown()] })
   for (const block of tree.children) {
@@ -139,7 +154,7 @@ export interface ReferenceTarget {
 }
 
 export function referenceLabel(target: ReferenceTarget, display: ReferenceDisplay): string {
-  if (display === 'name') return target.name
+  if (display === 'name') return target.name // historical name references are read-only for equations
   if (!target.number || display === 'number') return target.number
   if (display === 'eqref') return target.kind === 'formula' ? '(' + target.number + ')' : ''
   if (target.kind === 'formula') return (target.prefix || '公式') + ' (' + target.number + ')'

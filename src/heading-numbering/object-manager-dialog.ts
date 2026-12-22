@@ -14,9 +14,11 @@ interface ManagerActions {
 }
 const status = { explicit:'已绑定', candidate:'历史题名', unbound:'未绑定', managed:'已接管', ambiguous:'绑定冲突', 'author-tag':'作者编号' }
 const errors: Record<string,string> = {
+  FIGURE_ALT:'替代文字与图名不同，已保留原图及历史题注。', FIGURE_TITLE:'图片已有原生 title，已保留原图及历史题注。',
+  FIGURE_ATTRIBUTES:'无法无损修改图片属性，请核对图片原文。',
   REFERENCED:'该操作会使现有引用失效，请先处理引用。', RICH_CAPTION:'题名含其他格式，请先核对原文。',
   UNSAFE_CAPTION:'仅能接管相邻的纯文本题名，请检查所选对象。', NUMBER_REQUIRED:'请输入有效编号，如 2-1。',
-  FORMULA_NAME_REQUIRED:'公式需使用非空可见名称，原有作者编号受保护。', NAME_REQUIRED:'无编号时需要填写名称。',
+  NAME_REQUIRED:'无编号时需要填写名称。',
 }
 
 export interface ObjectSelection {
@@ -45,7 +47,7 @@ export function openObjectManager(view:DocumentObjectRegistry, actions:ManagerAc
     '<label>编号模式<select name="mode"><option value="auto">自动编号</option><option value="manual">固定编号</option>' +
     '<option value="none">无编号</option></select></label><label>固定编号<input name="number" maxlength="40"></label></fieldset>' +
     '<div class="ic-obj-tools"><button type="button" name="edit">修改题名和编号</button><button type="button" name="repair">修复编号与引用</button>' +
-    '<button type="button" name="adopt">接管历史题名</button><button type="button" name="release">解除绑定</button></div>' +
+    '<button type="button" name="adopt">接管历史题名</button><button type="button" name="remove">移除图注</button><button type="button" name="release">解除绑定</button></div>' +
     '<pre hidden></pre><output role="status"></output><footer><button type="button" name="cancel">关闭</button>' +
     '<button type="submit" disabled>应用预览</button></footer></form>'
   const form = dialog.querySelector('form')!
@@ -66,15 +68,19 @@ export function openObjectManager(view:DocumentObjectRegistry, actions:ManagerAc
   const update = () => {
     const items = selected(), one = items.length === 1 ? items[0] : undefined
     const protectedItem = items.some(item => item.binding === 'ambiguous' || item.binding === 'author-tag')
-    form.querySelector('fieldset')!.hidden = !one || protectedItem
-    name.value = one?.kind === 'figure' ? one.numbering.detectedTitle : one?.name ?? ''
+    const math = items.some(item => item.kind === 'formula')
+    form.querySelector('fieldset')!.hidden = !one || protectedItem || math
+    for (const action of ['edit','adopt','release']) button(action).hidden = math
+    button('remove').hidden = !one || one.kind !== 'figure' || !one.metadataRange
+    button('remove').disabled = protectedItem
+    name.value = one?.name ?? ''
     if (one) {
       const position = one.numbering.captionPlacement ?? (one.kind === 'figure' || one.kind === 'formula' ? 'below' : 'above')
       const numberLabel = one.effectiveNumber ? ' · 当前编号 ' + one.effectiveNumber : ' · 无编号'
       form.querySelector('legend')!.textContent = objectKinds[one.kind] + numberLabel + (position === 'above' ? ' · 题名在上方' : ' · 题名在下方')
     }
-    name.placeholder = one?.figureAlt ? '留空沿用：' + one.figureAlt : ''
-    mode.value = one?.mode ?? 'auto'; mode.parentElement!.hidden = one?.kind === 'formula'
+    name.placeholder = one?.captionRange && one.figureAlt ? '留空沿用：' + one.figureAlt : ''
+    mode.value = one?.mode ?? 'auto'
     number.value = one?.effectiveNumber ?? ''
     refs.replaceChildren(new Option('引用位置（' + (one?.references.length ?? 0) + '）',''))
     one?.references.forEach((ref,i) => refs.add(new Option('第 ' + (ref.range.startLine + 1) + ' 行 · ' + ref.text,String(i))))
@@ -86,9 +92,9 @@ export function openObjectManager(view:DocumentObjectRegistry, actions:ManagerAc
     button('locate').disabled = !one
     button('insert').disabled = !one || !actions.insert || protectedItem
     button('insert').title = actions.insert ? '' : '先将光标放在可唯一定位的普通正文段落中'
-    button('edit').disabled = !one || protectedItem
+    button('edit').disabled = !one || protectedItem || math
     button('repair').disabled = protectedItem || !items.some(i => i.proposedCaption || i.references.some(ref => ref.state === 'stale'))
-    button('adopt').disabled = !items.length || protectedItem || !items.every(i => i.captionRange && !i.metadataRange && i.kind !== 'formula')
+    button('adopt').disabled = !items.length || protectedItem || !items.every(i => i.captionRange && (!i.metadataRange || (i.kind === 'figure' && !i.imageTitle)) && i.kind !== 'formula')
     button('release').disabled = !items.length || protectedItem || !items.every(i => i.metadataRange)
     reset()
   }
@@ -134,7 +140,7 @@ export function openObjectManager(view:DocumentObjectRegistry, actions:ManagerAc
     const [item] = selected()
     if (item && actions.insert) { dialog.close(); actions.insert(item) }
   }
-  for (const action of ['edit','repair','adopt','release'] as const) {
+  for (const action of ['edit','repair','adopt','remove','release'] as const) {
     button(action).onclick = () => {
       reset()
       if (composing) return

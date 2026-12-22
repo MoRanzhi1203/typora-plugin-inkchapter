@@ -655,3 +655,21 @@ it('refreshes only explicit equation references on save, with no formula ownersh
   expect(Object.values(h.service.getConfig().ownership['docs/doc.md'] ?? {})).toEqual([])
   expect(h.service.runSync('save-object').patchCount).toBe(0)
 })
+
+it('synchronizes a native equation label and exports only the original math with a working anchor', () => {
+  const md = ['## A','见 [(9)](#eq-ic-first "ic:eqref")。','$$\nx=1\n\\label{eq-ic-first}\n$$'].join('\n\n')
+  const h = createHarness(md)
+  h.service.setSettings({storageMode:'source',existingCaptionPolicy:'preserve',codeOnly:false})
+  expect(h.service.runSync('save-object').patchCount).toBe(1)
+  expect(h.writes).toEqual([md.replace('(9)','(1-1)')])
+  const plan = exportNumbers(h.markdown(),h.service.materializeNumberedMarkdown(h.markdown()))
+  const doc = new (require('jsdom').JSDOM)().window.document as Document
+  const html = '<p><a href="#" title="ic:eqref">(1-1)</a></p><div class="md-math-block" id="mathjax-n2">x=1</div>'
+  const result = doc.createElement('div')
+  result.innerHTML = numberHtmlFragment(doc,html,plan)
+  expect(result.querySelector('#eq-ic-first > #mathjax-n2 [data-equation-number]')?.textContent).toBe('(1-1)')
+  expect(result.querySelector('a')?.getAttribute('href')).toBe('#eq-ic-first')
+  expect(result.querySelector('figcaption,caption,[role=caption]')).toBeNull()
+  expect(result.innerHTML).not.toContain('ic:eqref')
+  h.service.dispose()
+})

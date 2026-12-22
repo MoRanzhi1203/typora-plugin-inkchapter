@@ -26,7 +26,7 @@ export interface CaptionMenuLabels {
 }
 
 type MenuKind = 'table' | 'code'
-export interface CaptionMenuItem { label: string; action(): void }
+export interface CaptionMenuItem { label: string; action(): void; edit?:boolean; disabled?:boolean }
 
 export function captionMenuLabels(type: MenuKind): CaptionMenuLabels {
   if (type === 'table') return { set: '设置表名…', edit: '编辑表名…', clear: '清除表名' }
@@ -49,6 +49,7 @@ export class CaptionContextMenu {
     const handler = (e: MouseEvent) => {
       if (e.defaultPrevented || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return
       if (this.objectItems && e.target instanceof Element) {
+        if (e.target.closest('img')) return // append to Typora's native image menu instead
         const items = this.objectItems(e.target)
         if (items.length) this.show(e,items)
         return
@@ -72,8 +73,26 @@ export class CaptionContextMenu {
     }
 
     const root = getRoot()
+    const route = (e:MouseEvent) => {
+      if (!this.objectItems || !(e.target instanceof Element) || e.button !== 0 || document.body.classList.contains('typora-sourceview-on')) return
+      const row = e.target.closest<HTMLElement>('[data-inkchapter-object-link="caption"], .inkchapter-caption, .inkchapter-source-caption')
+      if (!row || !root?.contains(row)) return
+      if (e.type === 'dblclick' && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
+        const edit = this.objectItems(row).find(item => item.edit)
+        if (!edit) return
+        e.preventDefault(); e.stopImmediatePropagation(); edit.action()
+      } else if (row.dataset.inkchapterObjectLink === 'caption') {
+        // Do not let Typora expand the native link or run its first-use prompt.
+        if (e.type === 'click' || e.ctrlKey || e.metaKey) e.preventDefault()
+        e.stopImmediatePropagation()
+        if (e.type === 'mousedown' && !e.shiftKey) row.focus({preventScroll:true})
+      }
+    }
+    const mouse = ['mousedown','mouseup','click','dblclick'] as const
+    if (this.objectItems) for (const type of mouse) window.addEventListener(type,route,true)
     if (root) root.addEventListener('contextmenu', handler as EventListener)
     const dispose = () => {
+      for (const type of mouse) window.removeEventListener(type,route,true)
       if (root) root.removeEventListener('contextmenu', handler as EventListener)
     }
     this.disposers.push(dispose)
@@ -139,6 +158,8 @@ export class CaptionContextMenu {
       el.setAttribute('role','menuitem'); el.tabIndex = -1
       el.setAttribute('data-inkchapter-ui', 'true')
       el.textContent = item.label
+      if (item.disabled) el.setAttribute('aria-disabled','true')
+      if (item.edit) el.style.borderBottom = '1px solid color-mix(in srgb,currentColor 16%,transparent)'
 
       el.addEventListener('pointerdown', (e) => {
         e.stopPropagation()
@@ -151,7 +172,7 @@ export class CaptionContextMenu {
       el.addEventListener('click', (e) => {
         e.stopPropagation()
         if (target) this.logItemEvent('NAME-MENU-ITEM-CLICK', e, target)
-        if (this.actionConsumed) return
+        if (this.actionConsumed || item.disabled) return
         this.actionConsumed = true
         this.close()
         item.action()
@@ -246,7 +267,7 @@ export class CaptionContextMenu {
     )
   }
 
-  private close(): void {
+  close(): void {
     if (this.currentMenu) {
       isRuntimeAuditConsoleRequested() && console.info('[InkChapter Caption] NAME-MENU-CLOSE decision=CLOSED')
     }

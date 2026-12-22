@@ -571,7 +571,7 @@ export class ObjectNumberPersistenceService {
 
   private isAnyKindEnabled(configs = this.sourceConfigs(this.getSettings())): boolean {
     return configs.figure.enabled || configs.table.enabled || configs.code.enabled
-      || (configs.formula.enabled && this.deps.getMarkdown()?.includes('"ic:equation"') === true)
+      || (configs.formula.enabled && /(?:"ic:equation"|\\label\{eq-ic-)/.test(this.deps.getMarkdown() ?? ''))
   }
 
   private writeMarkdown(markdown: string, removeOwned = false): boolean {

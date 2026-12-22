@@ -162,7 +162,7 @@ import { writePlainText, readClipboardHost } from './infrastructure/text-clipboa
 import { copyObjectMarkdown, planObjectChange, type ObjectCopy } from './heading-numbering/object-management'
 import type { DocumentObject } from './heading-numbering/document-object-registry'
 import { bindReferenceNavigation, objectContextTarget, objectLinkLocations, openReferenceDialog, referenceCaret } from './heading-numbering/object-reference-dialog'
-import { planReferenceInsertion } from './heading-numbering/object-reference-edit'
+import { bindReferenceTarget, planReferenceInsertion } from './heading-numbering/object-reference-edit'
 import { TypographyControl, isDocumentTitle, documentTypography, exportTypography } from './heading-numbering/typography-control'
 import { localImageResolver } from './infrastructure/export-local-image'
 import { bindPngCapture } from './infrastructure/png-capture'
@@ -170,6 +170,7 @@ import { bindWordLayout, wordImagePlan } from './infrastructure/word-layout'
 import type { CaptionServiceContext } from './heading-numbering/caption-service'
 import { getMathJaxHookCallStats } from './heading-numbering/mathjax-render-input-hook'
 import { DocumentNumberingCoordinator } from './heading-numbering/document-numbering-coordinator'
+import { CaptionPopover, captionTitles } from './heading-numbering/caption-popover'
 import { CaptionContextMenu, type CaptionMenuItem } from './heading-numbering/caption-context-menu'
 import { generateDocumentKey } from './infrastructure/document-key'
 import { readEditorBoundFilePath, resolveActiveDocumentPath } from './infrastructure/typora-document-path'
@@ -473,6 +474,8 @@ export default class extends Plugin<InkChapterSettings> {
   private numberingService?: HeadingNumberingService
   private numberingPersistence?: NumberingPersistenceService
   private objectNumberingPersistence?: ObjectNumberPersistenceService
+  private readonly captionPopover = new CaptionPopover()
+  private objectMenu?: (el:Element) => CaptionMenuItem[]
   private openDocumentObjects?: () => void
   private captionService?: CaptionService
   /** R61 — per-markdown cache of source caption names (table/code). */
@@ -2417,7 +2420,7 @@ export default class extends Plugin<InkChapterSettings> {
     }
 
     // ── R10 — figure / table / code / formula caption source persistence ──
-    let objectMenu: ((el:Element) => CaptionMenuItem[]) | undefined
+    let refreshObjectLinks: (() => void) | undefined
     try {
       const objectPersistence = new ObjectNumberPersistenceService({
         settings: this.settings,
@@ -2465,10 +2468,16 @@ export default class extends Plugin<InkChapterSettings> {
       objectPersistence.start()
       this.register(() => objectPersistence.dispose())
       this.objectNumberingPersistence = objectPersistence
-      this.register(bindReferenceNavigation(() => objectPersistence.getObjectRegistry()))
+      const navigation = bindReferenceNavigation(() => objectPersistence.getObjectRegistry())
+      refreshObjectLinks = navigation.refresh
+      this.register(navigation.dispose)
+      const dismiss = () => { this.captionPopover.close(); this.captionContextMenu?.close() }
+      this.register(this.app.workspace.on('active-leaf:change' as never,dismiss as never))
+      this.register(this.app.workspace.on('file:open' as never,dismiss as never))
+      this.register(() => { dismiss(); this.objectMenu = undefined })
       let referenceDialog: HTMLDialogElement | undefined
       this.register(() => { referenceDialog?.remove(); this.openDocumentObjects = undefined })
-      const open = (manage:boolean, initial?:ObjectSelection) => {
+      const open = (manage:boolean, initial?:ObjectSelection, anchor?:HTMLElement) => {
         if (referenceDialog?.open) { referenceDialog.focus(); return }
         try {
           const lease = this.source.lease()
@@ -2483,24 +2492,45 @@ export default class extends Plugin<InkChapterSettings> {
             referenceDialog = dialog
             dialog?.addEventListener('close', () => { if (referenceDialog === dialog) referenceDialog = undefined }, { once:true })
           }
-          const apply = (next:string) => {
+          const apply = (next:string, witness?:import('./infrastructure/reviewed-object-body').ReviewedBody) => {
             if (!current()) throw Error('STALE_OBJECT')
             const restore = this.documentUtilities?.host.captureObjectEditFolds()
-            this.source.commit(next, 'caption', lease)
+            this.source.commit(next, 'caption', lease,undefined,undefined,undefined,undefined,undefined,witness)
             if (restore) requestAnimationFrame(() => restore(next))
+          }
+          if (initial?.focus === 'name' && anchor) {
+            const { item } = initial
+            const kind = item.numbering.kind
+            if (kind === 'formula' || this.isSourceWriteBlocked()) return
+            this.documentUtilities?.host.closeImageEditor()
+            this.captionContextMenu?.close()
+            this.captionPopover.open({ anchor, kind, current, name:item.name || initial.legacyName || '',
+              mode:item.mode, number:item.effectiveNumber,
+              apply:change => {
+                if (!current()) throw Error('STALE_OBJECT')
+                if (item.metadataRange && change.name === item.name && change.mode === item.mode && (change.mode !== 'manual' || change.number === item.effectiveNumber)) return
+                const next = planObjectChange(view,markdown,objectPersistence.getDiagnosticsFacts(),[item],change).next
+                if (next !== markdown) apply(next)
+              },
+            })
+            return
           }
           const insert = (initial?:DocumentObject) => {
             if (offset == null || !current()) { this.tasks.warning('请将光标放在能唯一定位的普通正文段落中，再插入交叉引用。'); return }
             const point = offset
-            track(openReferenceDialog(view, (item, display, name) => {
+            track(openReferenceDialog(view, (item, display) => {
               if (!current()) throw Error('STALE_OBJECT')
-              apply(planReferenceInsertion(view,item,markdown,objectPersistence.getDiagnosticsFacts(),point,display,name).next)
+              const insertion = planReferenceInsertion(view,item,markdown,objectPersistence.getDiagnosticsFacts(),point,display)
+              apply(insertion.next,insertion.witness)
             },initial))
           }
           if (!manage) return insert(initial?.item)
           const copy = async (item:DocumentObject,scope:ObjectCopy) => {
             if (!current()) throw Error('STALE_OBJECT')
-            const text = copyObjectMarkdown(view,markdown,item,scope)
+            const binding = scope === 'reference' && !item.persistentId
+              ? bindReferenceTarget(view,item,markdown,objectPersistence.getDiagnosticsFacts()) : undefined
+            const text = binding ? copyObjectMarkdown(binding.after,binding.next,binding.target,scope) : copyObjectMarkdown(view,markdown,item,scope)
+            if (binding) apply(binding.next,binding.witness)
             const result = await writePlainText(text, { getEditor:() => editor, getElectron:readClipboardHost })
             if (!result.ok) throw Error('COPY_FAILED')
             return result.verified
@@ -2518,7 +2548,7 @@ export default class extends Plugin<InkChapterSettings> {
             },
             locate: (item,index) => {
               if (!current()) return false
-              const links = objectLinkLocations(item)
+              const links = objectLinkLocations(item,view)
               let target:HTMLElement | undefined = index == null ? links?.target : links?.refs[index]
               if (!item.persistentId && index == null) {
                 const { kind,ordinal } = item.numbering
@@ -2533,8 +2563,8 @@ export default class extends Plugin<InkChapterSettings> {
           },initial))
         } catch { this.tasks.warning('无法读取当前文档，请检查编辑状态。') }
       }
-      objectMenu = el => {
-        if (this.source.composing || !el.closest('table.md-table, pre.md-fences, .md-math-block, [data-inkchapter-caption], .inkchapter-source-caption, a.md-inner-link')) return []
+      this.objectMenu = el => {
+        if (this.source.composing || !el.closest('img, table.md-table, pre.md-fences, .md-math-block, [data-inkchapter-caption], .inkchapter-source-caption, a.md-inner-link')) return []
         let item:DocumentObject | undefined
         try {
           const view = objectPersistence.getObjectRegistry()
@@ -2542,10 +2572,14 @@ export default class extends Plugin<InkChapterSettings> {
         } catch { return [] }
         if (!item) return []
         const legacyName = !item.captionRange && !item.metadataRange ? this.captionService?.getSemanticNameForElement(el) ?? undefined : undefined
-        const title = item.kind === 'formula' ? '公式名称' : item.kind === 'table' ? '表名和编号' : item.kind === 'diagram' ? '图形片段名和编号' : '代码片段名和编号'
-        const items:CaptionMenuItem[] = [{ label:(item.name || legacyName ? '编辑' : '设置') + title + '…', action:() => open(true,{item,focus:'name',legacyName}) }]
-        if (item.persistentId) items.push({label:'复制对象引用',action:() => open(true,{item,focus:'copy'})})
-        if (item.references.length) items.push({label:'查看引用位置（' + item.references.length + '）',action:() => open(true,{item,focus:'refs'})})
+        const kind = item.numbering.kind
+        const anchor = el.closest<HTMLElement>('.inkchapter-source-caption, .inkchapter-caption, img, table.md-table, pre.md-fences, .md-math-block')
+        if (!anchor) return []
+        const items:CaptionMenuItem[] = []
+        if (kind !== 'formula') items.push({ label:captionTitles[kind] + '…', edit:true,
+          action:() => open(true,{item,focus:'name',legacyName},anchor) })
+        items.push({label:'复制引用',disabled:!item.effectiveNumber && !item.name,action:() => open(true,{item,focus:'copy'})})
+        items.push({label:'查看引用（' + item.references.length + '）',disabled:!item.references.length,action:() => open(true,{item,focus:'refs'})})
         return items
       }
       this.openDocumentObjects = () => open(true)
@@ -2558,6 +2592,7 @@ export default class extends Plugin<InkChapterSettings> {
     // Init caption system (table/figure/code caption naming + numbering)
     try {
       const captionCtx: CaptionServiceContext = {
+        refreshObjectLinks,
         vaultRoot,
         getActiveFilePath: () => this.app.workspace.activeFile ?? null,
         getDocumentKey: () => {
@@ -2606,14 +2641,14 @@ export default class extends Plugin<InkChapterSettings> {
             const view = this.objectNumberingPersistence?.getObjectRegistry()
             const rows = (view?.objects ?? [])
               .filter(({ numbering:o }) => o.kind !== 'formula' && o.captionLine != null)
-              .map(({ numbering:o, mode, metadataRange, name }) => ({
+              .map(({ numbering:o, mode, metadataRange, imageTitle, name }) => ({
                 fixedNumber: mode === 'auto' ? undefined : o.detectedNumber,
                 explicit: !!metadataRange,
                 type: o.kind as 'figure' | 'table' | 'code',
                 ordinal: o.ordinal,
                 title: o.detectedTitle.trim(),
                 fallback: o.kind === 'figure' && metadataRange && !o.detectedTitle.trim() ? name : undefined,
-                hasCaptionLine: true,
+                hasCaptionLine: !imageTitle,
               }))
             this.sourceCaptionNameCache = { markdown, rows }
             return rows
@@ -2707,7 +2742,7 @@ export default class extends Plugin<InkChapterSettings> {
         onSnapshotInvalidate: (cb) => this.numberingService?.subscribeHeadingNumberingSnapshot((_s, reason) => { if (reason.startsWith('INVALIDATED')) cb() }) ?? (() => {}),
       })
       this.register(() => this.numberingCoordinator?.dispose())
-      this.captionContextMenu = new CaptionContextMenu(this.captionService,objectMenu)
+      this.captionContextMenu = new CaptionContextMenu(this.captionService,this.objectMenu)
       this.captionContextMenu.attach(() => document.getElementById('write') as HTMLElement | null)
       // Apply persisted caption settings to the runtime service (enabled/position/prefix).
       try {
@@ -2776,7 +2811,12 @@ export default class extends Plugin<InkChapterSettings> {
             return filePath ? path.dirname(filePath) : null
           },
           imageAssetActions: {
-            begin: img => this.beginImageEdit(img),
+            managedCaptions: !!this.objectMenu,
+            begin: img => ({...this.beginImageEdit(img),editCaption:() => {
+              const edit = this.objectMenu?.(img).find(i => i.edit)
+              if (!edit) return false
+              edit.action(); return true
+            }}),
             captionImage: el => {
               const target = this.captionService?.resolveCaptionOwner(el)
               if (target?.type !== 'figure') return null
@@ -4724,6 +4764,7 @@ export default class extends Plugin<InkChapterSettings> {
       })
       this.imageContextMenuDownload = new ImageContextMenuDownload({
         actions: img => this.isSourceWriteBlocked() ? [] : [
+          ...(this.objectMenu?.(img) ?? []).filter(i => !i.disabled).map(i => ({label:i.label,run:i.action})),
           { label:'图片排版与资源…', run:()=>this.documentUtilities?.host.openImageEditor(img) },
         ],
         download: image => { void this.downloadImageFromContextMenu(image) },

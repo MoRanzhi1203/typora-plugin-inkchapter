@@ -48,7 +48,25 @@ function collect(doc: Document, links: ExportObjectLinks) {
     return el
   }
   const prefixes = new Map<Element,string>()
+  const pictures = Array.from(elements(doc,'body')[0].children).filter(p =>
+    p.localName === 'p' && elements(p,'drawing').length === 1 && !elements(p,'t').some(t=>t.textContent?.trim()))
   const definitions = links.definitions.map(item => {
+    if (item.imageTitle) {
+      const target = pictures[item.ordinal]
+      if (item.kind !== 'figure' || !target) throw new ObjectExportError()
+      for (const prop of Array.from(target.getElementsByTagNameNS('*','docPr'))) {
+        // Typora's native Pandoc route puts image title in descr; JSON uses the alt.
+        const alt = prop.getAttribute('descr')
+        if (alt && alt !== item.imageTitle && alt !== item.text) throw new ObjectExportError()
+        prop.setAttribute('descr',item.text)
+        if (prop.getAttribute('title') === item.imageTitle || prop.getAttribute('title') === 'fig:') prop.removeAttribute('title')
+      }
+      const p = doc.createElementNS(w,'w:p')
+      target.after(p)
+      const chapter = serial.exec(item.number)?.[1]
+      if (chapter && item.mode === 'auto') prefixes.set(p,chapter)
+      return {item,p,target}
+    }
     const node = take(destination(item), item.text), p = node.parentElement!
     const { kind } = item
     const target = kind === 'figure' || kind === 'formula' ? p.previousElementSibling : p.nextElementSibling
@@ -84,7 +102,7 @@ function bookmarks(doc: Document) {
 
 // A REF to the entire OMML delimiter copies a second equation into the prose and
 // changes '-' to a minus sign in Word. Reference its numeric fields separately.
-function equation(target: Element, item: ExportDefinition, mark: ReturnType<typeof bookmarks>) {
+function equation(target: Element, item: { id:string; number:string }, mark: ReturnType<typeof bookmarks>) {
   const label = serial.exec(item.number)
   if (!label) throw new ObjectExportError()
   const [, chapter, separator, value] = label
@@ -114,19 +132,35 @@ export function formatWordObjects(doc: Document, links?: ExportObjectLinks) {
     if (scope.headings.has(p)) active = scope.headings.get(p)!
     else if (prefixes.has(p) && active === prefixes.get(p)) chapters.set(p,active)
   }
-  const targets = new Map<string, ExportDefinition>()
+  const targets = new Map<string, { id:string; number:string; name:string }>()
   const equations = new Map<string,ReturnType<typeof equation>>()
+  if (links.equations?.length) {
+    const paragraphs = Array.from(elements(doc,'body')[0].children).filter(p => style(p) === 'InkChapterMath')
+    for (const item of links.equations) {
+      if (!item.number) continue
+      const math = paragraphs[item.sequence]
+      if (!math) throw new ObjectExportError()
+      targets.set(item.id,item)
+      equations.set(item.id,equation(math,item,mark))
+    }
+  }
   const previous = new Map<string,{ prefix:string; value:number }>()
   for (const { item, p, target } of definitions) {
     const { kind, mode, id, name, number } = item
     if (id) targets.set(id,item)
-    p.replaceChildren()
-    const props = element(p,'pPr')
-    const label = wordCaptionStyle[kind === 'formula' ? 'figure' : kind].replace(/ /g,'')
-    element(props,'pStyle',{val:label})
     if (kind === 'formula') {
       if (id && number) equations.set(id,equation(target,item,mark))
-    } else if (number) {
+      // Old documents can contain a named link. Preserve its prose and any legacy REF.
+      p.replaceChildren()
+      if (name && id) mark(bookmark(item,'name'),p,() => text(p,name))
+      else text(p,item.text)
+      continue
+    }
+    p.replaceChildren()
+    const props = element(p,'pPr')
+    const label = wordCaptionStyle[kind].replace(/ /g,'')
+    element(props,'pStyle',{val:label})
+    if (number) {
       const start = item.caption.indexOf(number,item.prefix.length)
       if (start < 0) throw new ObjectExportError()
       text(p,item.caption.slice(0,start))

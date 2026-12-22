@@ -131,7 +131,7 @@ describe('R10 object scanning', () => {
 })
 
 describe('R10 figure caption persistence', () => {
-  it('writes a figure caption below the image and is idempotent', () => {
+  it('stores a single numbered image expression and is idempotent', () => {
     const plan = planObjectNumberPersistence(CHAPTER_ONE, {
       mode: 'source',
       policy: 'adopt',
@@ -139,8 +139,8 @@ describe('R10 figure caption persistence', () => {
       headingSettings: headingSettings(),
     })
     expect(plan.changed).toBe(true)
-    expect(plan.nextMarkdown).toContain('![示例图片](assets/example.png)')
-    expect(plan.nextMarkdown).toContain('\n\n图 1-1')
+    expect(plan.nextMarkdown).toBe(CHAPTER_ONE.replace('![示例图片](assets/example.png)',
+      '![图 1-1 示例图片](assets/example.png "ic:figure#")'))
 
     const second = planObjectNumberPersistence(plan.nextMarkdown, {
       mode: 'source',

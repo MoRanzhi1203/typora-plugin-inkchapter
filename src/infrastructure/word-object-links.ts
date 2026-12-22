@@ -6,7 +6,7 @@ import type { Block, Inline } from './word-equation-fields'
 export type WordLink = ExportDefinition | ResolvedReference
 
 /** Word limits bookmark names to 40 characters and compares them case-insensitively. */
-export function bookmark(item: WordLink, part: string) {
+export function bookmark(item: { id:string; index?:number }, part: string) {
   const key = item.id || ('index' in item ? ':' + item.index : '')
   return 'IC_' + part + '_' + createHash('sha256').update(key).digest('hex').slice(0,24)
 }
@@ -17,15 +17,16 @@ export function destination(item: WordLink) {
 
 // Both Pandoc routes must retain exactly the reserved links from the checked snapshot.
 function linkCursor(links: ExportObjectLinks) {
+  const definitions = links.definitions.filter(item => !item.imageTitle)
   let ref = 0, title = 0
   return {
     take(text: string, href: string, role: string) {
-      const item = /^ic:(?:ref|number|name|eqref)$/.test(role) ? links.references[ref++] : links.definitions[title++]
+      const item = /^ic:(?:ref|number|name|eqref)$/.test(role) ? links.references[ref++] : definitions[title++]
       if (!item || !matchesObjectLink(text,href,role,item)) throw new ObjectExportError()
       return '#' + destination(item)
     },
     finish() {
-      if (ref !== links.references.length || title !== links.definitions.length) throw new ObjectExportError()
+      if (ref !== links.references.length || title !== definitions.length) throw new ObjectExportError()
     },
   }
 }

@@ -31,7 +31,7 @@ export function candidate(source: string, changes: readonly Patch[], diagnostic:
   const next = applySourcePatches(source, changes)
   if (next === source || !next.trim()) protectedSource()
   if (body) {
-    if (!diagnostic || rotation || languageOnly || changes.length !== 1 || !matchesReviewedBody(source,next,body)) protectedSource()
+    if (!diagnostic || rotation || languageOnly || changes.length !== (body.binding?.reference ? 2 : 1) || !matchesReviewedBody(source,next,body)) protectedSource()
   } else if (rotation) {
     if (!diagnostic || languageOnly || !matchesSectionMove(source,next,rotation)) protectedSource()
   } else if (languageOnly) {

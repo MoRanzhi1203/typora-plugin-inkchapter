@@ -9,6 +9,20 @@ function sample() {
   return { doc, range, text: doc.querySelector('span')!.firstChild! }
 }
 describe('projected selection', () => {
+  it('flattens only verified links in rich copies and leaves the source and Markdown copy untouched', () => {
+    const {doc,range} = sample()
+    const root = doc.getElementById('write')!
+    root.innerHTML = '<p data-inkchapter-object-link="caption"><span class="md-link"><a class="md-inner-link" title="ic:table" href="#tab-x">表 1 甲</a><span class="md-url">#tab-x</span></span></p>' +
+      '<p>见<span class="md-link"><a data-inkchapter-object-link="ref" title="ic:ref">表 1</a><span class="md-link-title">ic:ref</span></span><a href="#custom">更多</a></p>'
+    range.selectNodeContents(root)
+    const original = root.innerHTML
+    const rich = numberedFragment(range,()=>null)!
+    expect(rich.text).toBe('表 1 甲\n见表 1更多')
+    expect(rich.html).not.toMatch(/tab-x|ic:ref|ic:table/)
+    expect(rich.html).toContain('href="#custom"')
+    expect(numberedFragment(range,()=>null,true)?.html).toBe(original)
+    expect(root.innerHTML).toBe(original)
+  })
   it('copies visible math labels without requiring a heading or retaining overlay controls', () => {
     const { doc, range } = sample()
     const root = doc.getElementById('write')!

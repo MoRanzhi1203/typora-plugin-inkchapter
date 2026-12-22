@@ -198,6 +198,7 @@ export type CaptionCandidateCoherenceDecision =
   | 'DEFER_TRANSIENT_UNRESOLVED'
 
 export interface CaptionServiceContext {
+  refreshObjectLinks?: () => void
   vaultRoot?: string | null
   getActiveFilePath?: () => string | null
   getDocumentKey?: () => string | null
@@ -2302,7 +2303,7 @@ export class CaptionService {
     try {
       const rows = this.ctx.getSourceCaptionNames?.() ?? []
       const hit = rows.find(row =>
-        row.type === type && row.ordinal === ordinal && (type === 'figure' ? row.explicit && !!row.title.trim() : row.hasCaptionLine || !!row.title.trim()))
+        row.type === type && row.ordinal === ordinal && (type === 'figure' ? row.explicit && (row.hasCaptionLine === false || !!row.title.trim()) : row.hasCaptionLine || !!row.title.trim()))
       return hit?.title.trim() ?? null
     } catch { return null }
   }
@@ -2511,7 +2512,7 @@ export class CaptionService {
     const sourceTitle = (target: CaptionTarget) => sourceByTarget.get(target.type + ':' + target.ordinal)
     const existingCaption = (target: CaptionTarget) => {
       const row = sourceTitle(target)
-      return row?.hasCaptionLine || !!row?.title.trim() || this.adapter.hasHtmlTableCaption(target)
+      return (row?.hasCaptionLine ?? !!row?.title.trim()) || this.adapter.hasHtmlTableCaption(target)
     }
     const plan: PlanItem[] = []
     const targetCounts: Record<CaptionTargetType, number> = { table: 0, figure: 0, code: 0 }
@@ -2533,8 +2534,8 @@ export class CaptionService {
         // (read-only) without rewriting the document on open.
         const rawAlt = target.alt ?? ''
         const source = sourceTitle(target)
-        const alt = (source?.explicit && source.title.trim()) || rawAlt.trim()
-        const pending = alt === '' ? this.pendingFigureName(target.root) : null
+        const alt = source?.explicit ? source.title.trim() || source.fallback || '' : rawAlt.trim()
+        const pending = !source?.explicit && alt === '' ? this.pendingFigureName(target.root) : null
         name = alt !== '' ? alt : pending?.title
         recordId = alt === '' ? (pending?.recordId ?? null) : null
         isRuntimeAuditConsoleRequested() && console.info(
@@ -2964,12 +2965,14 @@ export class CaptionService {
             ? t.type === 'figure' ? 'below' : 'above' : resolveCaptionTypeSettings(this.captionSettings, t.type).position })),
         disabledTypes,
       )
+      this.ctx.refreshObjectLinks?.()
 
       const desired: ReconcileItem[] = []
       const labelById = new Map<string, string>()
       for (const item of numbered) {
         const cfg = resolveCaptionTypeSettings(this.captionSettings, item.type)
-        const label = projectedCaptionLabel(cfg.prefix, item.renderedNumber, item.name ?? '')
+        const label = sourceTitle(item.target)?.fixedNumber === '' ? item.name ?? ''
+          : projectedCaptionLabel(cfg.prefix, item.renderedNumber, item.name ?? '')
         const captionId = item.recordId ?? `auto-${item.type}-${item.ordinal}`
         const insertParentTag = cfg.position === 'above'
           ? (item.target.root.parentElement?.tagName ?? 'null')
