@@ -55,6 +55,19 @@ class PresetTest(unittest.TestCase):
         del self.files['style.css']
         self.assertFalse(self.receipt(self.receipt()['expected'])['fullPreviewAllowed'])
 
+    def test_inline_math_default_and_explicit_off(self):
+        root = Path(__file__).resolve().parents[1]/'artifacts'
+        root.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=root, prefix='profile-inkchapter-preview-') as tmp:
+            data = Path(tmp)
+            self.assertTrue(hp.startup_profile(data))
+            file = data/'profile.data'
+            self.assertIs(hp.native_preferences(file.read_bytes())['enable_inline_math'], True)
+            file.write_bytes(json.dumps({'enable_inline_math': False}).encode().hex().encode())
+            self.assertTrue(hp.startup_profile(data))
+            self.assertIs(hp.native_preferences(file.read_bytes())['enable_inline_math'], False)
+            self.assertFalse(hp.startup_profile(data))
+
     def test_reject_official_preferences(self):
         with self.assertRaises(ValueError):
             hp.consented_seed(Path('Typora/profile.data'), Path('other'), 'x')
