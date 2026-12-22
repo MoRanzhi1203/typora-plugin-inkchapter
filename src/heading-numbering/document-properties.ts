@@ -54,7 +54,7 @@ function validate(group:PropertyGroup, key:string, value:unknown) {
 }
 
 /** Only consider the document prefix. Never feed the body or large data URLs to YAML. */
-function header(md:string) {
+export function propertyHeader(md:string) {
   const opening = /^\uFEFF?---[ \t]*\r?\n/.exec(md)
   if (!opening) return
   const start = opening[0].length
@@ -102,7 +102,7 @@ function parse(source:string) {
 export function readProperties(md:string, previous?:PropertyRead):PropertyRead {
   let source = ''
   try {
-    source = header(md)?.source ?? ''
+    source = propertyHeader(md)?.source ?? ''
     if (previous && previous.source === source && !previous.problem) return previous
     return { source, line:2, values:source ? parse(source).values : {} }
   } catch (e) {
@@ -112,7 +112,7 @@ export function readProperties(md:string, previous?:PropertyRead):PropertyRead {
 
 /** Apply a sparse patch to known fields only. Null removes an override, never an unknown key. */
 export function editProperties(md:string, changes:PropertyChanges) {
-  const head = header(md)
+  const head = propertyHeader(md)
   const source = head?.source ?? ''
   const { doc, ns } = parse(source)
   const eol = md.match(/\r?\n/)?.[0] ?? '\n'
@@ -165,7 +165,7 @@ export function editProperties(md:string, changes:PropertyChanges) {
   const bom = md.startsWith('\uFEFF') ? '\uFEFF' : ''
   const next = head ? md.slice(0,head.start)+body+md.slice(head.end)
     : bom+'---'+eol+body+'---'+eol+md.slice(bom.length)
-  const after = header(next)
+  const after = propertyHeader(next)
   if (!after || after.source!==body) return invalid()
   const verified = parse(body)
   if (JSON.stringify(verified.doc.toJS({maxAliasCount:0})) !== JSON.stringify(doc.toJS({maxAliasCount:0}))) return invalid('YAML 写入校验失败')

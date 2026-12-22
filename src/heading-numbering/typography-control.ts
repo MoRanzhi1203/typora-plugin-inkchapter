@@ -1,4 +1,5 @@
 import type { DocumentPropertiesSession } from '../modules/document-properties-session'
+import { documentPresets } from './document-presets'
 import { canOpenDialog } from '../utils/ui-interaction'
 import { academic, chineseSizes, documentCss, typography, type Typography } from './document-typography'
 
@@ -10,7 +11,7 @@ export function isDocumentTitle(): boolean {
     document.querySelectorAll('#write > h1').length === 1
 }
 
-function templates(): Map<string,Typography> {
+export function templates(): Map<string,Typography> {
   const items = new Map<string,Typography>()
   const data = read(templatesKey)
   for (const [name,value] of Object.entries(data)) {
@@ -102,7 +103,7 @@ export class TypographyControl {
       <label>正式导出样式<select name="exportMode"><option value="inherit">跟随 Markdown 编辑样式</option><option value="native">Typora 原生样式</option><option value="professional">墨章专业排版</option></select></label>
       <details class="professional"><summary>专业排版设置</summary>
       <fieldset><legend>模板</legend>
-      <label>排版模板<select name="preset"><option value="">当前配置</option><option value="default">中文学术文档</option></select></label>
+      <label>排版模板<select name="preset"><option value="">当前配置</option></select></label>
       <label>模板名称<input name="templateName" maxlength="48"></label>
       <button name="savePreset" type="button">另存模板</button>
       <button name="deletePreset" type="button" disabled>删除模板</button></fieldset>
@@ -195,12 +196,14 @@ export class TypographyControl {
     })
     form.onsubmit=e=>{e.preventDefault();apply(false)}
     const preset=form.querySelector<HTMLSelectElement>('select[name=preset]')!
+    for (const {id,label} of documentPresets) preset.add(new Option(label,id))
     for (const name of templates().keys()) preset.add(new Option(name,'user:'+name))
     preset.onchange=()=>{
       const name=preset.value.startsWith('user:') ? preset.value.slice(5) : ''
       input('templateName').value=name
       input('deletePreset').disabled=!name
-      fill(name ? templates().get(name) ?? initial : preset.value==='default' ? academic : initial)
+      const item=documentPresets.find(p=>p.id===preset.value)
+      fill(name ? templates().get(name) ?? initial : item ? typography(item.type) : initial)
       form.dispatchEvent(new Event('input'))
     }
     input('savePreset').onclick=()=>write(()=>{

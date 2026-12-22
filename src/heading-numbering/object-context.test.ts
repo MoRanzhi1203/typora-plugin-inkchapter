@@ -157,7 +157,8 @@ it('requires a reference decision and invalidates the deletion preview when the 
     const select=dialog.querySelector<HTMLSelectElement>('[name=disposition]')!
     const submit=dialog.querySelector<HTMLButtonElement>('[type=submit]')!
     submit.scrollIntoView=vi.fn()
-    removal.open=true;button.click()
+    expect(select.querySelector('[value="1"]')).toBeNull()
+    removal.open=true;removal.dispatchEvent(new Event('toggle'));button.click()
     expect(preview).not.toHaveBeenCalled()
     expect(removal.textContent).toContain('影响 1 处引用')
     select.value='1';select.dispatchEvent(new Event('change'));button.click()

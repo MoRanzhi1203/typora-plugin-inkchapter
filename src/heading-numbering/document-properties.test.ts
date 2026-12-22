@@ -1,3 +1,5 @@
+import { documentPresets, presetProperties } from './document-presets'
+import { academic } from './document-typography'
 import { describe, expect, it } from 'vitest'
 import { frozenProperties, groups, propertyDefaults, editProperties, readProperties, portableFields, migrationPlan } from './document-properties'
 
@@ -87,4 +89,26 @@ it('carries an explicit physical H2 scope without degrading it to semantic chapt
   for(const invalid of [{...scope,resetLevel:8},{...scope,unknown:'x'},{prefixLevel:2},['bad']]) {
     expect(()=>editProperties(md,{table:{scope:invalid}})).toThrow()
   }
+})
+
+it.each(documentPresets)('embeds $label without a template dependency or changes to maintenance switches',item=>{
+  const body = '# Title\n\n[Table 4](#tab-a "ic:ref")'
+  const scope = {resetLevel:2,prefixLevel:2,style:'dash',missingLevelPolicy:'document'}
+  const before = editProperties('---\ntitle: Project # mine\n---\n'+body,{
+    figure:{scope,enabled:false}, checks:{requireTitle:true},formula:{enabled:true,scope},heading:{enabled:false},
+  })
+  const patch=presetProperties(item)
+  const result=editProperties(before,patch)
+  const read=readProperties(result)
+  expect(read.problem).toBeUndefined()
+  expect(read.values).toMatchObject({figure:{enabled:false},checks:{requireTitle:true},formula:{enabled:true},heading:{enabled:false},
+    typography:{...academic,...item.type},export:{width:1200,scale:2,...item.page}})
+  for(const kind of ['figure','table','code','formula'] as const) {
+    expect(read.values[kind]?.scope).toBeUndefined()
+    expect(read.values[kind]?.preset).toBe(item.numbering)
+  }
+  expect(result).toContain('title: Project # mine')
+  expect(result.endsWith(body)).toBe(true)
+  expect(editProperties(result,patch)).toBe(result)
+  expect(result).not.toContain(item.label)
 })

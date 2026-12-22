@@ -50,7 +50,6 @@ export class DocumentObjectRegistry {
   private readonly locations: { range: Readonly<SourceRange>; object: DocumentObject }[] = []
   private readonly version: ObjectSourceVersion
   private readonly headings: readonly SourceHeadingLine[]
-  private readonly referenceIndex = new Map<ResolvedReference,number>()
   readonly duplicateIds:ReadonlySet<string>
 
   constructor(source: ObjectSourceVersion, facts: ObjectNumberPersistenceFacts) {
@@ -62,7 +61,6 @@ export class DocumentObjectRegistry {
     const headingNames = new Map(scan.headings.map(h => [h.line, h.text]))
     const inbound = new Map<number, ResolvedReference[]>()
     for (const ref of references) {
-      this.referenceIndex.set(ref,this.referenceIndex.size)
       Object.freeze(ref.label); Object.freeze(ref.range); Object.freeze(ref)
       if (ref.targetIndex == null) continue
       const group = inbound.get(ref.targetIndex) ?? []
@@ -130,9 +128,15 @@ export class DocumentObjectRegistry {
 
   /** Locate the referring section, not the target section. Bound work even on Base64 lines. */
   referenceContext(ref:ResolvedReference) {
-    const index=this.referenceIndex.get(ref)
-    if (index==null) return
     const { start, end, startLine } = ref.range
+    // The Markdown walk already emits references in source order. Reject other snapshots.
+    let index = 0, limit = this.references.length
+    while (index < limit) {
+      const mid = (index+limit) >>> 1
+      if (this.references[mid].range.start < start) index = mid+1
+      else limit = mid
+    }
+    if (this.references[index] !== ref) return
     const { markdown } = this.version
     let lo = 0, hi = this.headings.length
     while (lo < hi) {

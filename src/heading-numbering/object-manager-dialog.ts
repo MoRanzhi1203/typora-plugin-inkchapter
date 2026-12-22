@@ -126,11 +126,6 @@ export function openObjectManager(view:DocumentObjectRegistry, actions:ManagerAc
       disposition.hidden=!count
       disposition.add(new Option('保留失效引用','keep'))
       disposition.add(new Option('解除绑定，保留文字','unlink'))
-      if (count) for (const [i,o] of view.objects.entries()) {
-        if (o!==one && o.persistentId && o.binding==='explicit' && o.numbering.kind===one.numbering.kind) {
-          disposition.add(new Option('改绑至第 '+o.numbering.startLine+' 行 · '+[o.prefix,o.effectiveNumber,o.name].join(' '),String(i)))
-        }
-      }
       button('delete').disabled=!!count
     }
     reset()
@@ -152,7 +147,20 @@ export function openObjectManager(view:DocumentObjectRegistry, actions:ManagerAc
   }
   incoming.onchange=()=>{ reset();button('rebind').disabled=!incoming.value }
   disposition.onchange=()=>{ reset();button('delete').disabled=!disposition.value }
-  removal.ontoggle=()=>{ if (!removal.open && draft && apply.textContent?.startsWith('确认删除')) reset() }
+  removal.ontoggle=()=>{
+    if (!removal.open) {
+      if (draft && apply.textContent?.startsWith('确认删除')) reset()
+      return
+    }
+    if (removal.hidden || disposition.hidden || disposition.options.length > 3) return
+    const [one] = selected()
+    if (!one) return
+    for (const [i,o] of view.objects.entries()) {
+      if (o!==one && o.persistentId && o.binding==='explicit' && o.numbering.kind===one.numbering.kind) {
+        disposition.add(new Option('改绑至第 '+o.numbering.startLine+' 行 · '+[o.prefix,o.effectiveNumber,o.name].join(' '),String(i)))
+      }
+    }
+  }
   for (const [id,label] of Object.entries(objectKinds)) kind.add(new Option(label,id))
   const chapters = new Map(view.objects.map(o => [String(o.headingLine ?? 0),o.headingTitle || '无标题']))
   for (const [line,label] of chapters) heading.add(new Option(label,line))

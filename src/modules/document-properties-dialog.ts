@@ -1,6 +1,8 @@
+import { documentPresets, presetProperties } from '../heading-numbering/document-presets'
+import { templates } from '../heading-numbering/typography-control'
 import type { ObjectNumberingScopeConfig } from '../heading-numbering/object-scope-config'
 import { getPublicPresetOptions } from '../heading-numbering/object-numbering-presets'
-import { frozenProperties, groups, migrationPlan, portableFields, propertyDefaults, readProperties } from '../heading-numbering/document-properties'
+import { frozenProperties, groups, migrationPlan, portableFields, propertyDefaults, propertyHeader } from '../heading-numbering/document-properties'
 import type { PropertyChanges, PropertyGroup } from '../heading-numbering/document-properties'
 import type { DocumentPropertiesSession } from './document-properties-session'
 import { canOpenDialog } from '../utils/ui-interaction'
@@ -33,6 +35,7 @@ export function documentPropertiesDialog(session:DocumentPropertiesSession, laye
     const preview=document.createElement('pre'), message=document.createElement('output')
     const actions=document.createElement('div')
     let pending:PropertyChanges = {}
+    const sync:((patch:PropertyChanges)=>void)[]=[]
     const button=(title:string,run:()=>void) => {
       const btn=document.createElement('button'); btn.type='button'; btn.textContent=title; btn.onclick=run; return btn
     }
@@ -40,10 +43,11 @@ export function documentPropertiesDialog(session:DocumentPropertiesSession, laye
       submit.disabled=true
       try {
         const next=edit.preview(patch)
-        const text=readProperties(next).source
+        const text=propertyHeader(next)?.source ?? ''
         preview.textContent=text || '当前文档没有 YAML 文档头'
         message.textContent=note
         pending=patch
+        for (const update of sync) update(patch)
         submit.disabled=text===data.source
       } catch(e) {preview.textContent=data.source;message.textContent=(e as Error).message}
     }
@@ -57,6 +61,19 @@ export function documentPropertiesDialog(session:DocumentPropertiesSession, laye
       } catch(e) { render({},(e as Error).message) }
     }
     const plan=migrationPlan(data.values,cached)
+    const picker=document.createElement('select'), row=document.createElement('label')
+    row.textContent='文档预设'; row.append(picker); section.append(row)
+    picker.add(new Option('当前文档',''))
+    for (const {id,label} of documentPresets) picker.add(new Option(label,id))
+    const custom=templates()
+    for (const name of custom.keys()) picker.add(new Option('排版 · '+name,'user:'+name))
+    picker.onchange=()=>{
+      const item=documentPresets.find(p=>p.id===picker.value)
+      const user=picker.value.startsWith('user:') && custom.get(picker.value.slice(5))
+      if (item) render(presetProperties(item),'预览排版、导出版式及编号格式。保留编号开关、检测设置和对象级属性。')
+      else if (user) render({typography:user},'仅替换排版，保留编号及导出版式。')
+      else render({})
+    }
     for (const group of groups) {
       const details=document.createElement('details'), summary=document.createElement('summary')
       summary.textContent=labels[group]; details.append(summary)
@@ -83,7 +100,8 @@ export function documentPropertiesDialog(session:DocumentPropertiesSession, laye
         else if (typeof fallback==='number') { control.type='number'; control.step='any' }
         control.value=scope ? 'scope' : String(value)
         const change=(v:unknown)=>{
-          const fields={...pending[group],[field]:v}
+          const before=pending[group]===null ? Object.fromEntries(Object.keys(doc).map(k=>[k,null])) : pending[group]
+          const fields={...before,[field]:v}
           if (field==='preset') {
             fields.scope=null
             if (v==='scope' || v==='legacy-custom') {
@@ -95,6 +113,15 @@ export function documentPropertiesDialog(session:DocumentPropertiesSession, laye
         }
         control.onchange=()=>change(typeof fallback==='boolean'?control.value==='true':typeof fallback==='number'?Number(control.value):control.value)
         const reset=button('继承',()=>change(null));reset.disabled=!override
+        const original=control.value, source=name.textContent
+        sync.push(patch=>{
+          const changes=patch[group]
+          const cleared=changes===null || changes?.[field]===null
+          const next=changes?.[field]
+          control.value=cleared ? '' : next===undefined ? original : String(next)
+          name.textContent=cleared ? source.split(' · ')[0]+' · 恢复继承' : next!==undefined ? source.split(' · ')[0]+' · 待应用' : source
+          reset.disabled=cleared || !override && next===undefined
+        })
         line.append(name,control,reset);details.append(line)
       }
       section.append(details)
@@ -102,6 +129,7 @@ export function documentPropertiesDialog(session:DocumentPropertiesSession, laye
     actions.append(button('查看原始 YAML',()=>render({})),button('固化当前文档设置',freeze),
       button('恢复全部继承',()=>render(Object.fromEntries(groups.map(g=>[g,null])))),
       button('预览旧设置迁移',()=>migrationError ? render({},migrationError) : render(plan.patch,plan.conflicts.length ? '保留文档中的冲突项：'+plan.conflicts.join('、') : '只补充缺失项，保留原记录。')))
+    actions.addEventListener('click',()=>{picker.value=''})
     section.append(actions,message,preview)
     form.querySelector<HTMLButtonElement>('footer button')!.onclick=()=>el.close()
     form.onsubmit=e=>{
