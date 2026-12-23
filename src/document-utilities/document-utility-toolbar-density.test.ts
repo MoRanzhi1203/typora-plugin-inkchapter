@@ -101,7 +101,8 @@ function injectCounts(h: DocumentUtilityOverlayHost, errors: number, warnings: n
     infoCount: 0,
   } as unknown as DocumentDiagnosticsSnapshot
   ;(h as unknown as { snapshot: DocumentDiagnosticsSnapshot | null }).snapshot = snapshot
-  ;(h as unknown as { renderDiagnosticsButton: () => void }).renderDiagnosticsButton()
+  // Replay the production toolbar projection, including the visible square.
+  ;(h as unknown as { replayCurrentProblemsProjection: () => void }).replayCurrentProblemsProjection()
 }
 
 beforeEach(() => {

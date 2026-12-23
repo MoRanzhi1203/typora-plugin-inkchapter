@@ -4951,7 +4951,7 @@ body.ink-console-docked::after {
 
 .inkchapter-doc-expand__panel .inkchapter-object-manager {
   display: block; width: 100%; min-width: 0; overflow-y: auto; overscroll-behavior: contain;
-  [hidden] { display: none; }
+  & [hidden] { display: none; }
   form { margin: 0; }
   select, input, button { font: inherit; color: inherit; max-width: 100%; border: 1px solid var(--ic-border); border-radius: 4px; background: var(--ic-secondary); padding: 4px; }
   button { cursor: pointer; }
