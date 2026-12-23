@@ -3033,7 +3033,8 @@ export class DocumentUtilityOverlayHost {
   /** PERFORMANCE — debounced semantic recompute (mutation bursts collapse). */
   private diagnosticsRecomputeTimer: ReturnType<typeof setTimeout> | null = null
   private diagnosticsRecomputeReason = 'DOCUMENT_MUTATION'
-  private diagnosticsRecomputeRealContentMutation = false
+  // false: source only; Element: one prose candidate; true: mixed or structural.
+  private diagnosticsRecomputeRealContentMutation: boolean | Element = false
   private diagnosticsRecomputeMaxWaitAt: number | null = null
   private snapshot: DocumentDiagnosticsSnapshot | null = null
   /** R98 — bounded first-check retry when the panel opens before reconcile committed. */
@@ -5036,8 +5037,11 @@ export class DocumentUtilityOverlayHost {
         // characterData that is not ours) means the diagnostic targets may have
         // MOVED, so the visual geometry must be invalidated even when the
         // diagnostics snapshot itself does not change (ROOT_R4_2).
-        if (records.some(r => !this.isPluginOverlayMutationRecord(r))) {
-          this.pendingRealContentMutation = true
+        for (const r of records) {
+          if (this.pendingRealContentMutation === true) break
+          if (this.isPluginOverlayMutationRecord(r)) continue
+          const p = r.type === 'characterData' && r.target.parentElement?.closest('#write > p')
+          this.pendingRealContentMutation = p && (!this.pendingRealContentMutation || this.pendingRealContentMutation === p) ? p : true
         }
         // Phase 7R.3.11.8B.3 — content mutation also re-measures navigator
         // visibility (event-driven, rAF-coalesced; never a timer/poll).
@@ -5080,12 +5084,10 @@ export class DocumentUtilityOverlayHost {
               // V2 §5.3 — 视觉 patch 就在本 rAF 内完成，诊断重算排在其后。
               // Editing text inside a non-empty paragraph cannot move a blank row
               // boundary. Keep active gap painting and block changes on the fast path.
-              if (this.activeGapGroup || records.some(record => {
-                const target = record.target.nodeType === 1 ? record.target as Element : record.target.parentElement
-                const paragraph = target?.closest('#write > p')
-                return !paragraph || !paragraph.textContent?.trim()
-              })) this.queueBlankFastRecompute(records, { visualNow: true })
-              this.scheduleDiagnosticsRecompute('DOCUMENT_MUTATION', true)
+              if (this.activeGapGroup || realContentMutation === true || !realContentMutation.textContent?.trim()) {
+                this.queueBlankFastRecompute(records, { visualNow: true })
+              }
+              this.scheduleDiagnosticsRecompute('DOCUMENT_MUTATION', realContentMutation)
             }
             this.scheduleGeometrySync('content-mutation')
           })
@@ -6747,7 +6749,7 @@ export class DocumentUtilityOverlayHost {
   /** §16 — the pending invalidation reason (the ONE dirty flag per frame). */
   private diagnosticVisualDirtyReason: string | null = null
   /** §7 — did the CURRENT mutation batch contain a real (non-overlay) edit? */
-  private pendingRealContentMutation = false
+  private pendingRealContentMutation: boolean | Element = false
   /** §11 — re-entrancy guard for the passive-presentation restore. */
   private restoringPassivePresentation = false
   /** §16 — the audit's "before" facts for the frame currently being reconciled. */
@@ -21130,7 +21132,7 @@ export class DocumentUtilityOverlayHost {
     return !this.disposed && !authority.isComposing?.() && authority.getHeadingChecks?.().enabled !== false
   }
 
-  private scheduleDiagnosticsRecompute(reason: string, realContentMutation: boolean): void {
+  private scheduleDiagnosticsRecompute(reason: string, realContentMutation: boolean | Element): void {
     if (!this.liveChecksEnabled()) return
     const authority = this.opts.ctx.authority
     const key = authority.getDocumentKey()
@@ -21143,7 +21145,10 @@ export class DocumentUtilityOverlayHost {
     }
     const first = this.diagnosticsRecomputeTimer === null
     this.diagnosticsRecomputeReason = reason
-    if (realContentMutation) this.diagnosticsRecomputeRealContentMutation = true
+    if (realContentMutation) {
+      const pending = this.diagnosticsRecomputeRealContentMutation
+      this.diagnosticsRecomputeRealContentMutation = pending && pending !== realContentMutation ? true : realContentMutation
+    }
 
     const now = Date.now()
     if (this.diagnosticsRecomputeMaxWaitAt === null) {
@@ -21165,6 +21170,11 @@ export class DocumentUtilityOverlayHost {
       const realContent = this.diagnosticsRecomputeRealContentMutation
       this.diagnosticsRecomputeRealContentMutation = false
       try {
+        if (realContent && realContent !== true && realContent.isConnected && realContent.matches('#write > p') &&
+            this.diagnostics.acceptPlainParagraph(realContent.textContent ?? '')) {
+          this.refreshDocumentHub()
+          return
+        }
         this.diagnostics.recompute(pendingReason)
       } catch { /* fail-open: observability must never break the editor */ }
       // ── V5.14-R3 §P11 §10 — the stale fill width / chip anchor is rebuilt

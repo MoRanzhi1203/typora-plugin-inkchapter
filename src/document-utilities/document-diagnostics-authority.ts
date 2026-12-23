@@ -317,6 +317,28 @@ export class DocumentDiagnosticsAuthority {
   private checkedSource: string | null = null
   private checkedSnapshot: DocumentDiagnosticsSnapshot | null = null
 
+  /** Fast path only for a clean, isolated paragraph whose entire surrounding
+   * source is unchanged. No location to shift, syntax to parse or rule to extend. */
+  acceptPlainParagraph(line: string): boolean {
+    const previous = this.checkedSnapshot, before = this.checkedSource
+    const ctx = this.ctx.authority
+    if (this.disposed || !previous?.documentKey || previous.documentKey !== ctx.getDocumentKey() ||
+        previous.diagnostics.length || !(previous.statusVerified ?? previous.structuralVerified) ||
+        !before || this.rules.size !== 2 || ctx.getDocumentBinding?.().mismatch ||
+        ctx.getHeadingChecks?.().enabled === false || ctx.isComposing?.()) return false
+    const prose = /^[\p{L}][\p{L}\p{N} ，。！？、；：·-]{0,511}$/u
+    if (!prose.test(line)) return false
+    const after = ctx.getMarkdown()
+    if (!after || after === before) return false
+    const start = after.indexOf('\n\n' + line + '\n\n') + 2
+    const end = start + line.length, oldEnd = end + before.length - after.length
+    if (start < 2 || oldEnd <= start || oldEnd - start > 512 || !prose.test(before.slice(start, oldEnd)) ||
+        !before.startsWith(after.slice(0, start)) || !before.endsWith(after.slice(end))) return false
+    this.checkedSource = this.lastSourceText = after
+    this.checkedSnapshot = { ...previous, generatedAt: Date.now(), revision: ++this.revision, sourceRevision: ++this.sourceRevision }
+    return true
+  }
+
   /** Preserve the actual computation even when the panel suppresses a duplicate publish. */
   snapshotFor(key: string | null, markdown: string, refresh = false): DocumentDiagnosticsSnapshot | null {
     if (!key || this.disposed || this.ctx.authority.getDocumentKey() !== key) return null

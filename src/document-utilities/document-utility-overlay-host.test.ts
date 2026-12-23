@@ -749,6 +749,40 @@ it('refreshes the hidden diagnostic IDs behind an unchanged +N without replacing
 })
 
 describe('source notifications share the live detection scheduler', () => {
+  it('reuses only a verified clean isolated prose paragraph, never syntax, stale state or custom rules', () => {
+    let text = '第一段。\n\n普通文字。\n\n最后段。\n'
+    const read = vi.fn(() => ({markdown:text,structural:true}))
+    const h = new DocumentUtilityOverlayHost({
+      ctx: fakeContext({getMarkdown:() => text, getStructuralMarkdown:read}), providers:fakeProviders(),
+    })
+    try {
+      const a = h.diagnostics
+      a.recompute()
+      const old = text, before = a.snapshotFor('doc:key',old)!
+      expect(before.diagnostics).toHaveLength(0)
+      text = old.replace('普通文字。','普通文字。abc')
+      expect(a.acceptPlainParagraph('普通文字。abc')).toBe(true)
+      expect(a.snapshotFor('doc:key',text)!.sourceRevision).toBeGreaterThan(before.sourceRevision)
+      expect(a.snapshotFor('doc:key',old)).toBeNull()
+      expect(read).toHaveBeenCalledOnce()
+      const edited = text
+      text = old.replace('普通文字。','![图](a.png)')
+      expect(a.acceptPlainParagraph('![图](a.png)')).toBe(false)
+      text = old.replace('最后段。','末段。')
+      expect(a.acceptPlainParagraph('普通文字。')).toBe(false)
+      text = old.replace('普通文字。','普通文字。ab')
+      const off = a.rules.register('custom', () => [])
+      expect(a.acceptPlainParagraph('普通文字。ab')).toBe(false)
+      off()
+      expect(a.snapshotFor('doc:key', edited)).toBeTruthy()
+      text = old.slice(0,-1)
+      a.recompute()
+      expect(a.getSnapshot()?.warningCount).toBeGreaterThan(0)
+      text = text.replace('普通文字。','普通文字。a')
+      expect(a.acceptPlainParagraph('普通文字。a')).toBe(false)
+    } finally { h.dispose() }
+  })
+
   it('uses one exact mirror per pass and advances source generation even if serialization omits the edit', () => {
     let text = '正文\n'
     const getMarkdown = vi.fn(() => text)
