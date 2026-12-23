@@ -1187,7 +1187,14 @@ export default class extends Plugin<InkChapterSettings> {
       const policy = JSON.stringify(settings)
       const beforeCopy = async () => await this.refreshImageTransfer(current) &&
         policy === JSON.stringify(this.imageSettingsForEditor()) && this.source.disk.allows(file, lease.markdown)
-      const directory = copying ? resolveImagePlacement(file, settings) ?? undefined : undefined
+      const store = (selection ? action === 'migrate' : settings.placement === 'global') ? 'library' : 'project'
+      const directory = copying ? resolveImagePlacement(file, settings, store) ?? undefined : undefined
+      if (copying && selection && !directory) {
+        const message = store === 'library' ? '请先配置可写的集中图库' : '请先核对本地项目目录'
+        selection.report(message)
+        feedback.info(message)
+        return
+      }
       if (copying && !directory) throw Error('请先配置有效图库')
       if (copying && !this.imageAssetService) throw Error('图库索引暂不可用')
       if (!current() || (writing && !this.source.disk.allows(file, lease.markdown))) throw Error('文档或磁盘版本发生变化')
@@ -1225,7 +1232,7 @@ export default class extends Plugin<InkChapterSettings> {
         for (const filePath of result.files) {
           if (!await beforeCopy()) throw Error('文档或图库配置已变化，已保留复制的文件')
           const {asset} = await this.imageAssetService!.upsertLocalFile({filePath, expectedSha256: path.parse(filePath).name,
-            locationType: settings.placement === 'global' ? 'library' : 'project'})
+            locationType: store})
           if (asset.sha256.toLowerCase() !== path.parse(filePath).name) throw Error('索引与目标文件不一致')
         }
       }
