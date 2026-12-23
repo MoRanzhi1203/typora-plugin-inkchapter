@@ -4199,45 +4199,6 @@ body.ink-console-docked::after {
   pointer-events: none;
 }
 
-/* ── 界面配置：保持 Typora 原生侧栏（不改框架状态，纯 CSS 恢复原生外观） ──────
-   社区框架的 Ribbon 模式（`body.typ-ribbon--enable`）会用左侧 48px 竖条**替代**
-   Typora 原生的「文件 / 搜索 / 大纲」切页栏：
-     - `workspace-ribbon.scss`：`.typ-ribbon--enable .info-panel-tab-wrapper{display:none}`
-       且 `.typ-ribbon--enable.typora-node .sidebar-content{top:18px}`；
-     - `--typ-ribbon-width: 48px` 参与多处 `left: var(--typ-ribbon-width)`（含 pinned sidebar）。
-   墨章**不再争夺**该框架类（旧实现用 MutationObserver 撤类，会与框架形成
-   “写—观察”争用；已移除）。`ui.ribbon=false`（默认）时，只加自己的
-   `body.inkchapter-ribbon-hidden`，由下面的命名空间规则恢复原生外观：
-     1. 归零 `--typ-ribbon-width`（消除 48px 偏移，含 pinned sidebar 的 left）；
-     2. 隐藏 `.typ-ribbon`；
-     3. 恢复原生切页栏显示；
-     4. 恢复侧栏内容布局（数值取自本机 Typora window.css：
-        `.info-panel-tab-wrapper{width:100%;display:flex;height:12px;margin-top:4px;…}`、
-        `.sidebar-content{position:absolute;bottom:0;top:64px;…}`、
-        `.native-window .sidebar-content{top:54px}`）。
-   开关打开（true）时只去掉自己的类，框架既有 Ribbon 模式原样可用，无半失效状态。 */
-body.inkchapter-ribbon-hidden {
-  --typ-ribbon-width: 0px !important;
-}
-
-body.inkchapter-ribbon-hidden .typ-ribbon {
-  display: none !important;
-}
-
-/* 3. 恢复被框架 Ribbon 模式隐藏的原生切页栏 */
-body.inkchapter-ribbon-hidden.typ-ribbon--enable .info-panel-tab-wrapper {
-  display: flex !important;
-}
-
-/* 4. 恢复侧栏内容布局（源码：本机 <TYPORA_HOME>\resources\style\window.css） */
-body.inkchapter-ribbon-hidden.typ-ribbon--enable.typora-node .sidebar-content {
-  top: 64px !important;
-}
-
-body.inkchapter-ribbon-hidden.typ-ribbon--enable.typora-node.native-window .sidebar-content {
-  top: 54px !important;
-}
-
 /* ── 文件树外部拖入：仅复制，不高亮编辑器 ────────────────────────────────────
    只给目标目录节点加临时类，使用 inset 阴影（不改变宽高 / 不触发重排），
    拖放结束立即移除；不影响原生展开折叠、滚动与宽度拖拽。 */

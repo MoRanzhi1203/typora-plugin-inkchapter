@@ -2,7 +2,7 @@
 
 ## 用户可见功能
 
-墨章插件不修改 Typora 的原生侧栏。用户看到的是标准的 Typora 侧栏：文件、搜索、大纲三个标签页，无自定义 Ribbon 按钮。侧栏顶部分页操作保持 Typora 原生样式。
+完整包和模块组合包默认保留 Typora 的原生侧栏。文件、搜索和大纲仍由 Typora 管理，左侧不额外显示社区框架的竖排按钮。墨章优先读取已有的 `ui.ribbon` 偏好；只有显式设为 `true` 时才交由框架决定是否显示竖栏。
 
 ![同一篇示例中的左侧大纲、正文目录和带编号的标题](../illustrations/editor-outline.png)
 
@@ -58,40 +58,12 @@
 
 **构建标识**: `inkchapter-sidebar-restored-v1` 明确记录侧栏恢复版本
 
-## 当前状态
+## 两种安装方式
 
-已实现并验收
+完整包可在墨章的界面设置中切换“使用社区框架的左侧 Ribbon”。模块组合包沿用该偏好，无需启用导航或标题模块。两种安装方式都不改写框架设置。关闭墨章后，侧栏重新由框架控制。
 
-## 已实现内容
-
-- 不注入自定义 Ribbon
-- Typora 原生侧栏保持完整
-- 侧栏标签页全部可用
-- showRibbon: false 配置
-- Runtime 验证证据（JSON + DOM 检查）
-
-## 未完成内容
-
-无
-
-## 用户操作方式
-
-无需任何操作——插件安装后侧栏保持 Typora 原生状态。
-
-## 相关代码
-
-- `src/main.ts` — 无线程注入
-- `src/style.scss` — 无侧栏样式
-- `src/manifest.json` — 无 Ribbon 声明
-- `test/vault/.typora/core.json` — `showRibbon: false`
-- `test/vault/.typora/inkchapter-runtime-load.json` — 侧栏结构证据
-
-## 验证证据
-
-- runtime-load.json 确认 `ribbonInjected: false`、`ribbonEnableClass: false`
-- runtime-load.json 确认 sidebar 结构完整（InfoPanel 四个 tab 全部存在）
-- core.json 确认 `showRibbon: false`
-- style.scss 审计确认无侧栏相关样式
+- 完整包入口：`src/main.ts`；组合包入口：`src/modules/package-host.ts`。
+- 共用显示规则：`src/settings/ribbon-visibility.ts` 和 `src/infrastructure/shared-chrome.scss`。
 
 ## 已知问题
 
@@ -102,14 +74,7 @@
 - **根因（LC-01）**：旧实现用常驻 `document.body` class `MutationObserver`，回调反复 `classList.remove('typ-ribbon--enable')`，与框架写类形成"写—观察"反馈环，导致 Typora 整窗无响应；修复前会话无 flush、突然结束。
 - **修复**：`applyRibbonVisibility()` 幂等且只写墨章自有类，值未变化时零 DOM 写入；**永不写框架类** `typ-ribbon--enable`，只读判断；模块内无观察器 / 定时器 / 监听。
 - **移除长期观察器**：`main.ts` 不再注册 `MutationObserver`，也没有 `enforceRibbonVisibility`。
-- **CSS 命名空间**：`body.inkchapter-ribbon-hidden` 下恢复原生侧栏 —— `--typ-ribbon-width: 0px`、隐藏 `.typ-ribbon`、`.info-panel-tab-wrapper{display:flex}`、`sidebar-content` top 64/54px（`src/style.scss`）。
+- **CSS 命名空间**：`body.inkchapter-ribbon-hidden` 下恢复原生侧栏 —— `--typ-ribbon-width: 0px`、隐藏 `.typ-ribbon`、`.info-panel-tab-wrapper{display:flex}`、`sidebar-content` top 64/54px（`src/infrastructure/shared-chrome.scss`）。
 - **默认值**：`ui.ribbon=false`；`resolveRibbonHidden()` 仅显式 `true` 才使用 Ribbon，缺省 fail-native。
 - **取证边界**：仅保留有界 `INKCHAPTER-UI-RESPONSIVE-HEARTBEAT` 与有写入时的 `INKCHAPTER-UI-RIBBON-STATE`，并声明 `ribbonObserverCount: 0`。
 - **验证状态**：R1（整窗冻结消失）在台账记录为真机通过；R2–R10（双向切换、多次 onload/unload、`window.css` 数值契约）未逐项取证，且 `window.css` 契约测试在本机文件缺失时会 skip。台账见 ../roadmap/issue-and-error-ledger.md LC-01。
-
-## 历史修复记录
-
-
-## 当前唯一下一步
-
-已完成，无需进一步操作。

@@ -133,12 +133,13 @@ const both = await buildSelection(['navigation','headings'])
 assert.deepEqual(both.ids, ['source-safety','headings','navigation'])
 // Full and minimal selections use one host binding and one copy of the shared theme.
 for (const bundle of [core, nav, heading, formula, both, edit, check, repair, captions, ...captionPackages]) {
-  for (const shared of ['src/infrastructure/host-guides.ts', 'src/infrastructure/shared-chrome.scss', 'src/utils/ui-interaction.ts']) {
+  for (const shared of ['src/infrastructure/host-guides.ts', 'src/infrastructure/shared-chrome.scss', 'src/settings/ribbon-visibility.ts', 'src/utils/ui-interaction.ts']) {
     assert.equal(bundle.inputs.filter(f => f === shared).length, 1, shared)
   }
   const css = await readFile(path.join(bundle.folder, 'style.css'), 'utf8')
   assert.equal(css.match(/--ic-guide-right:\s*16px\b/g)?.length, 1)
   assert.equal(css.split('--ic-surface:').length - 1, 1)
+  assert.equal(css.split('body.inkchapter-ribbon-hidden .typ-ribbon{').length - 1, 1)
 }
 for (const bundle of [nav,heading,both]) {
   for (const shared of ['src/modules/source-session.ts','src/modules/shared-toc.ts','src/infrastructure/document-source-transaction.ts']) {

@@ -19,7 +19,7 @@ import { DEFAULT_UI_SETTINGS } from './default-settings'
 
 const mainSrc = (): string => readFileSync(resolve(process.cwd(), 'src/main.ts'), 'utf8')
 const moduleSrc = (): string => readFileSync(resolve(process.cwd(), 'src/settings/ribbon-visibility.ts'), 'utf8')
-const styleScss = (): string => readFileSync(resolve(process.cwd(), 'src/style.scss'), 'utf8')
+const styleScss = (): string => readFileSync(resolve(process.cwd(), 'src/infrastructure/shared-chrome.scss'), 'utf8')
 const typoraHome = process.env.TYPORA_HOME || (process.env.TYPORA_EXE && dirname(process.env.TYPORA_EXE))
 const TYPORA_WINDOW_CSS = typoraHome ? resolve(typoraHome, 'resources/style/window.css') : ''
 

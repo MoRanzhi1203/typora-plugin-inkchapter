@@ -12,6 +12,7 @@ import { ModuleRuntime, resolveModules, type ModuleScope, type ModuleSpec } from
 import { SETTINGS_SCHEMA_VERSION } from '../core/settings-schema'
 import { InkChapterPluginSettings } from '../settings/inkchapter-plugin-settings'
 import { InkChapterSettingsHome } from '../settings/inkchapter-settings-home'
+import { applyRibbonHiddenClass, resolveRibbonHidden } from '../settings/ribbon-visibility'
 import { registerHostCompatibility } from '../settings/host-compatibility'
 import type { InkChapterSettings } from '../settings/settings-model'
 
@@ -129,6 +130,11 @@ export function packagePlugin(catalog: ModuleSpec[], installed: string[], featur
         home.addPage({ id: 'modules', title: '模块管理', view: new ModulePage(runtime, manager) })
         this.register(registerHostCompatibility(home, version))
         this.registerSettingTab(home)
+        const body = document.body
+        const syncRibbon = () => applyRibbonHiddenClass(body, resolveRibbonHidden(prefs.storedUi().ribbon))
+        this.register(() => { applyRibbonHiddenClass(body, false) })
+        this.register(prefs.onChange('ui', syncRibbon))
+        syncRibbon()
         this.register(watchStartup(this.manifest.dir,runtime,() => prefs.configurationReady))
       } catch (error) { cleanup(); throw error }
     }

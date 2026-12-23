@@ -50,7 +50,9 @@ describe('UI-SETTINGS — resolveUiSettings', () => {
   })
 
   it('ships the native-sidebar fallback CSS (hide framework ribbon, zero its layout width)', () => {
-    const css = readFileSync(resolve(process.cwd(), 'src/style.scss'), 'utf8')
+    const entry = readFileSync(resolve(process.cwd(), 'src/style.scss'), 'utf8')
+    expect(entry).toContain("@import './infrastructure/shared-chrome'")
+    const css = readFileSync(resolve(process.cwd(), 'src/infrastructure/shared-chrome.scss'), 'utf8')
     expect(css).toMatch(/body\.inkchapter-ribbon-hidden\s*\{[\s\S]{0,80}--typ-ribbon-width:\s*0px\s*!important/)
     expect(css).toMatch(/body\.inkchapter-ribbon-hidden \.typ-ribbon\s*\{[\s\S]{0,60}display:\s*none\s*!important/)
   })
