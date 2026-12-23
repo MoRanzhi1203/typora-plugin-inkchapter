@@ -170,3 +170,24 @@ it('requires a reference decision and invalidates the deletion preview when the 
     expect(apply).not.toHaveBeenCalled()
   })
 })
+
+it('uses the same registry in the object tab and locates a filtered heading without enabling object edits', () => {
+  const {view} = context('# 甲\n\n## 乙\n\n' + table, '')
+  const container = document.createElement('section'), close = vi.fn(), locateHeading = vi.fn(() => true)
+  document.body.append(container)
+  const actions = { apply:vi.fn(), preview:vi.fn(), copy:vi.fn(), locate:vi.fn(), locateHeading }
+  openObjectManager(view,actions,undefined,{container,close})
+  expect(document.querySelector('dialog')).toBeNull()
+  const kind = container.querySelector<HTMLSelectElement>('[name=kind]')!
+  kind.value = 'heading'; kind.dispatchEvent(new Event('change'))
+  const search = container.querySelector('input')!
+  search.value = '乙'; search.dispatchEvent(new Event('input'))
+  const list = container.querySelector<HTMLSelectElement>('[name=items]')!
+  expect(list.options).toHaveLength(1)
+  expect(list.options[0].text).toContain('乙')
+  expect(container.querySelector<HTMLFieldSetElement>('fieldset')!.hidden).toBe(true)
+  container.querySelector<HTMLButtonElement>('[name=locate]')!.click()
+  expect(locateHeading).toHaveBeenCalledWith(1)
+  expect(close).toHaveBeenCalledOnce()
+  expect(actions.apply).not.toHaveBeenCalled()
+})

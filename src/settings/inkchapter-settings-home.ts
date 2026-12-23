@@ -31,6 +31,16 @@ export class InkChapterSettingsHome extends SettingTab {
     }
   }
 
+  /** Select this registered tab in the framework's existing settings modal. */
+  selectSection(section?: string): void {
+    const entry = Array.from(document.querySelectorAll<HTMLElement>('.typ-modal__wrapper .typ-nav__item'))
+      .find(item => item.dataset.name === this.name && item.getClientRects().length)
+    if (!entry) return
+    if (section && this.pages.has(section)) this.selected = section
+    entry.click()
+    if (section && this.visible && this.active?.id !== section) this.render()
+  }
+
   onshow(): void {
     this.modalWatch?.disconnect()
     // Community core 2.9.x hides the wrapper on Escape without hiding its active tab.

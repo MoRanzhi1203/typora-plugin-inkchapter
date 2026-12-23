@@ -480,7 +480,8 @@ export default class extends Plugin<InkChapterSettings> {
   private objectNumberingPersistence?: ObjectNumberPersistenceService
   private readonly captionPopover = new CaptionPopover()
   private objectMenu?: (el:Element) => CaptionMenuItem[]
-  private openDocumentObjects?: () => void
+  private mountDocumentObjects?: (container: HTMLElement, close: () => void) => (() => boolean) | undefined
+  private settingsHome?: InkChapterSettingsHome
   private captionService?: CaptionService
   /** R61 — per-markdown cache of source caption names (table/code). */
   private sourceCaptionNameCache: {
@@ -722,7 +723,12 @@ export default class extends Plugin<InkChapterSettings> {
 
   /** V5.1 — 图片设置入口（面板“图片设置…”）。 */
   private openImageSettingsEntry(): void {
-    this.tasks.info('墨章：按 Ctrl+. 打开插件设置，选择「墨章（InkChapter）→ 图片与资源」调整图片策略。')
+    this.openWorkbenchSettings('images')
+  }
+
+  private openWorkbenchSettings(section?: 'images'): void {
+    this.app.commands.run('settings:open')
+    this.settingsHome?.selectSection(section)
   }
 
   /**
@@ -2504,14 +2510,18 @@ export default class extends Plugin<InkChapterSettings> {
       this.register(this.app.workspace.on('file:open' as never,dismiss as never))
       this.register(() => { dismiss(); this.objectMenu = undefined })
       let referenceDialog: HTMLDialogElement | undefined
-      this.register(() => { referenceDialog?.remove(); this.openDocumentObjects = undefined })
-      const open = (manage:boolean, initial?:ObjectSelection, anchor?:HTMLElement) => {
+      this.register(() => { referenceDialog?.remove(); this.mountDocumentObjects = undefined })
+      const open = (manage:boolean, initial?:ObjectSelection, anchor?:HTMLElement,
+        embedded?: { container: HTMLElement; close(): void }) => {
         if (referenceDialog?.open) { referenceDialog.focus(); return }
         try {
           const lease = this.source.lease()
           const { markdown } = lease
-          const view = objectPersistence.getObjectRegistry()
-          if (!view?.objects.length) { this.tasks.info('当前文档没有可管理的独立对象。'); return }
+          const view = objectPersistence.getObjectRegistry(markdown)
+          if (!view || (!view.objects.length && !(manage && view.headings.length))) {
+            if (!embedded) this.tasks.info('当前文档没有可管理的独立对象。')
+            return
+          }
           const current = () => this.source.isCurrent(lease) && objectPersistence.getObjectRegistry() === view
           if (initial && (!view.owns(initial.item,markdown) || !current())) { this.tasks.warning('对象已变化，请重新选择。'); return }
           let offset:number | undefined
@@ -2552,7 +2562,7 @@ export default class extends Plugin<InkChapterSettings> {
               apply(insertion.next,insertion.witness)
             },initial))
           }
-          if (!manage) return insert(initial?.item)
+          if (!manage) { insert(initial?.item); return }
           const copy = async (item:DocumentObject,scope:ObjectCopy) => {
             if (!current()) throw Error('STALE_OBJECT')
             const binding = scope === 'reference' && !item.persistentId
@@ -2568,7 +2578,16 @@ export default class extends Plugin<InkChapterSettings> {
               () => this.tasks.warning('对象引用未能复制，请检查目标和剪贴板。'))
             return
           }
-          track(openObjectManager(view, {
+          const manager = openObjectManager(view, {
+            locateHeading: index => {
+              if (!current()) return false
+              const entries = this.numberingService?.getCanonicalHeadingFrame()?.entries
+              const target = entries?.[index]?.element
+              if (!target?.isConnected || !target.getClientRects().length || entries?.length !== view.headings.length ||
+                  target.tagName !== 'H' + view.headings[index]?.level) return false
+              target.scrollIntoView({block:'center', inline:'nearest'})
+              return true
+            },
             insert: offset == null ? undefined : insert, apply, copy,
             preview: (items,change) => {
               if (!current()) throw Error('STALE_OBJECT')
@@ -2588,8 +2607,10 @@ export default class extends Plugin<InkChapterSettings> {
               target.scrollIntoView({ block:'center', inline:'nearest' })
               return true
             },
-          },initial))
-        } catch { this.tasks.warning('无法读取当前文档，请检查编辑状态。') }
+          },initial,embedded)
+          if (embedded) return current
+          track(manager)
+        } catch { if (!embedded) this.tasks.warning('无法读取当前文档，请检查编辑状态。') }
       }
       this.objectMenu = el => {
         if (this.source.composing || !el.closest('img, table.md-table, pre.md-fences, .md-math-block, [data-inkchapter-caption], .inkchapter-source-caption, a.md-inner-link')) return []
@@ -2610,8 +2631,8 @@ export default class extends Plugin<InkChapterSettings> {
         items.push({label:'查看引用（' + item.references.length + '）',disabled:!item.references.length,action:() => open(true,{item,focus:'refs'})})
         return items
       }
-      this.openDocumentObjects = () => open(true)
-      this.registerCommand({ id:'inkchapter.object.manage', title:'墨章：文档对象', scope:'editor', callback:this.openDocumentObjects })
+      this.mountDocumentObjects = (container,close) => open(true,undefined,undefined,{container,close})
+      this.registerCommand({ id:'inkchapter.object.manage', title:'墨章：文档对象', scope:'editor', callback:() => { open(true) } })
       this.registerCommand({ id:'inkchapter.object.insert-reference', title:'墨章：插入交叉引用', scope:'editor', callback:() => open(false) })
     } catch (e) {
       console.error('[InkChapter] 对象编号持久化服务初始化失败，图表与代码编号不可用', e)
@@ -2895,7 +2916,8 @@ export default class extends Plugin<InkChapterSettings> {
           checkDualLink: () => { void this.getDocumentImageBatchService().run('dual-link') },
           openImageSettings: () => this.openImageSettingsEntry(),
           getHint: () => this.documentHubHint(),
-          openObjects: this.openDocumentObjects,
+          mountObjects: this.mountDocumentObjects,
+          openSettings: () => this.openWorkbenchSettings(),
           recovery: () => this.source.recoveryView!.hub(),
         },
         // F0 — the ONLY production diagnostic-fix write bridge.
@@ -4554,7 +4576,7 @@ export default class extends Plugin<InkChapterSettings> {
     }
 
     // One framework route; each installed feature contributes its own section.
-    const settingsHome = new InkChapterSettingsHome()
+    const settingsHome = this.settingsHome = new InkChapterSettingsHome()
     if (this.numberingService) {
       try {
         const tab = new HeadingNumberingSettingTab(this.settings, this.numberingService, this.captionService, this.numberingPersistence, this.objectNumberingPersistence, this.tasks)
@@ -4782,7 +4804,7 @@ export default class extends Plugin<InkChapterSettings> {
       checking: () => !!this.documentUtilities?.snapshotFor,
       checked: (markdown, refresh) => this.documentUtilities?.snapshotFor?.(this.activeDocumentKeyForDiagnostics(), markdown, refresh) ?? null,
     })))
-    this.register(() => { settingsHome.dispose(); this.imageSettingsTab = undefined })
+    this.register(() => { settingsHome.dispose(); this.settingsHome = undefined; this.imageSettingsTab = undefined })
     this.register(registerHostCompatibility(settingsHome, (File as unknown as { option?: { appVersion?: string } }).option?.appVersion))
     this.registerSettingTab(settingsHome)
 

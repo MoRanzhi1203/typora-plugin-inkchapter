@@ -240,18 +240,17 @@ describe('TB-DENSITY-6/9 edit-lock semantics + locked state', () => {
     const h = mountHost()
     const square = document.querySelector('.inkchapter-doc-status') as HTMLButtonElement
     expect(square.classList.contains('is-locked')).toBe(false)
-    const hub = (h as unknown as { documentHub: { open(): void; switchTab(tab: 'lock'): void; getPanelElement(): HTMLElement | null } }).documentHub
+    const hub = (h as unknown as { documentHub: { open(): void; getPanelElement(): HTMLElement | null } }).documentHub
     hub.open()
-    hub.switchTab('lock')
-    const panel = hub.getPanelElement()!
-    const lockButton = Array.from(panel.querySelectorAll<HTMLButtonElement>('.inkchapter-doc-expand__button'))
-      .find(btn => btn.textContent === '锁定')
+    const panel = hub.getPanelElement()!.closest('.inkchapter-doc-toolbar-ui')!
+    const lockButton = Array.from(panel.querySelectorAll<HTMLButtonElement>('.inkchapter-doc-expand__lock-icon'))
+      .find(btn => btn.getAttribute('aria-label') === '锁定')
     expect(lockButton).toBeTruthy()
     lockButton!.click()
     expect(square.classList.contains('is-locked')).toBe(true)
-    // 面板在锁定后重建为“解锁文档”
-    const unlock = Array.from(panel.querySelectorAll<HTMLButtonElement>('.inkchapter-doc-expand__button'))
-      .find(btn => btn.textContent === '解锁')
+    // 同一按钮随锁定状态更新
+    const unlock = Array.from(panel.querySelectorAll<HTMLButtonElement>('.inkchapter-doc-expand__lock-icon'))
+      .find(btn => btn.getAttribute('aria-label') === '解锁')
     expect(unlock).toBeTruthy()
     unlock!.click()
     expect(square.classList.contains('is-locked')).toBe(false)

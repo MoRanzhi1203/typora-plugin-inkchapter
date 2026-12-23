@@ -49,7 +49,7 @@ export class DocumentObjectRegistry {
   private readonly byKey = new Map<symbol, DocumentObject>()
   private readonly locations: { range: Readonly<SourceRange>; object: DocumentObject }[] = []
   private readonly version: ObjectSourceVersion
-  private readonly headings: readonly SourceHeadingLine[]
+  readonly headings: readonly Readonly<SourceHeadingLine>[]
   readonly duplicateIds:ReadonlySet<string>
 
   constructor(source: ObjectSourceVersion, facts: ObjectNumberPersistenceFacts) {

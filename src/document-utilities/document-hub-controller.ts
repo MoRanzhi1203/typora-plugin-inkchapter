@@ -28,7 +28,7 @@ import {
 import type { DocumentStatusView } from './document-status-indicator'
 import { buildFixPanel, type FixPanelHandlers, type FixPanelState } from './document-diagnostic-fix-panel'
 
-export type DocumentToolbarTab = 'diagnostics' | 'images' | 'lock'
+export type DocumentToolbarTab = 'diagnostics' | 'images' | 'objects'
 export type DocumentToolbarMode = 'collapsed' | 'expanded'
 export type DiagnosticSeverityFilter = 'all' | 'error' | 'warning' | 'info'
 
@@ -39,7 +39,8 @@ export interface DocumentHubActions {
   downloadAll(): void
   dualLink(): void
   openImageSettings(): void
-  openObjects?(): void
+  mountObjects?(container: HTMLElement, close: () => void): (() => boolean) | undefined
+  openSettings?(): void
   locateDiagnostic?(diagnosticId: string, targetIndex?: number): void
   /** 行内「修复/处理」：打开真实修复预览（同类修复在预览内切换）。 */
   fixDiagnostic?(diagnosticId: string): void
@@ -78,7 +79,7 @@ const FILTER_OPTION_CLASS = 'inkchapter-doc-expand__filter-option'
 const TABS: readonly { id: DocumentToolbarTab; label: string }[] = [
   { id: 'diagnostics', label: '检测' },
   { id: 'images', label: '图片' },
-  { id: 'lock', label: '锁定' },
+  { id: 'objects', label: '对象' },
 ]
 const FILTERS: readonly { id: DiagnosticSeverityFilter; label: string }[] = [
   { id: 'all', label: '全部' },
@@ -99,6 +100,8 @@ export class DocumentHubController {
   private headerEl: HTMLDivElement | null = null
   private statusEl: HTMLButtonElement | null = null
   private squareEl: HTMLSpanElement | null = null
+  private lockButton?: HTMLButtonElement
+  private objectCurrent?: () => boolean
   private lockFrameEl: HTMLSpanElement | null = null
   private tabsEl: HTMLDivElement | null = null
   private panelEl: HTMLDivElement | null = null
@@ -175,7 +178,13 @@ export class DocumentHubController {
 
     const close = this.buildIconButton('关闭文档管理中心', 'M6 6L18 18M6 18L18 6', () => this.close())
     close.classList.add('inkchapter-doc-drawer__action--close')
-    tabs.appendChild(close)
+    this.lockButton = this.buildIconButton('锁定', UNLOCK_ICON_PATH, () => this.options.actions.toggleLock())
+    this.lockButton.classList.add('inkchapter-doc-expand__lock-icon')
+    const settings = this.buildIconButton('墨章设置', 'M2 4h12M2 8h12M2 12h12M5 2v4M11 6v4M6 10v4', () => {
+      this.close()
+      this.options.actions.openSettings?.()
+    })
+    tabs.append(this.lockButton, settings, close)
     row.append(tabs, status)
 
     const panel = document.createElement('div')
@@ -271,6 +280,15 @@ export class DocumentHubController {
     el.dataset['errorCount'] = String(view.errorCount)
     el.dataset['warningCount'] = String(view.warningCount)
     el.dataset['hintCount'] = String(view.hintCount)
+    if (this.lockButton) {
+      const label = view.locked ? '解锁' : '锁定'
+      this.lockButton.disabled = !model.actions.toggleLock
+      if (this.lockButton.getAttribute('aria-label') !== label) {
+        this.lockButton.title = label
+        this.lockButton.setAttribute('aria-label', label)
+        this.lockButton.replaceChildren(buildSvgIcon(view.locked ? LOCK_ICON_PATH : UNLOCK_ICON_PATH))
+      }
+    }
     el.dataset['locked'] = view.locked ? '1' : '0'
     el.classList.toggle('is-locked', view.locked)
     el.setAttribute('aria-label', view.label)
@@ -356,6 +374,7 @@ export class DocumentHubController {
     if (this.mode !== 'expanded') return
     this.mode = 'collapsed'
     if (this.tab === 'diagnostics') this.options.onDiagnosticsHidden?.()
+    this.objectCurrent = undefined
     if (this.tab === 'images') {
       this.options.onImagesHidden?.()
       if (this.model) this.model = { ...this.model, image: null }
@@ -397,6 +416,7 @@ export class DocumentHubController {
       return
     }
     if (this.tab === 'diagnostics') this.options.onDiagnosticsHidden?.()
+    this.objectCurrent = undefined
     if (this.tab === 'images') {
       this.options.onImagesHidden?.()
       if (this.model) this.model = { ...this.model, image: null }
@@ -486,6 +506,7 @@ export class DocumentHubController {
     if (!panel) return
     panel.hidden = false
     if (!model) return
+    if (this.tab === 'objects' && this.objectCurrent?.()) return
     const embedded = this.options.diagnosticList
     if (embedded && this.tab === 'diagnostics' && !this.fixPanelState && embedded.parentElement !== panel && panel.contains(embedded)) {
       const box = embedded.parentElement!
@@ -515,7 +536,10 @@ export class DocumentHubController {
       panel.appendChild(this.buildImagesTab(model))
       return
     }
-    panel.appendChild(this.buildLockTab(model))
+    const box = this.buildBox()
+    panel.appendChild(box)
+    this.objectCurrent = this.options.actions.mountObjects?.(box, () => this.close())
+    if (!box.childElementCount) box.appendChild(this.buildEmptyLine('当前没有可用的文档对象'))
   }
 
   /**
@@ -648,11 +672,13 @@ export class DocumentHubController {
 
     const actions = document.createElement('div')
     actions.className = 'inkchapter-doc-expand__overview-actions'
-    if (this.options.actions.openObjects) {
-      const objects = this.buildButton('对象', !model.fixBusy, this.options.actions.openObjects, '正在修复', false, 'link')
-      objects.title = '管理文档对象与交叉引用'
-      objects.addEventListener('mousedown', event => event.preventDefault())
-      actions.append(objects)
+    const recovery = this.options.recovery?.()
+    if (recovery) {
+      recovery.title = recovery.textContent ?? '文档版本与恢复'
+      recovery.setAttribute('aria-label', recovery.title)
+      recovery.classList.add('inkchapter-doc-expand__icon-button')
+      recovery.replaceChildren(buildSvgIcon('M2 7a6 6 0 1 1 1 5M2 3v4h4M8 4v4l3 2'))
+      actions.append(recovery)
     }
     if (!this.options.diagnosticList) actions.append(this.buildSortButton(), this.buildFilterButton())
     actions.appendChild(this.buildIconButton(
@@ -1029,30 +1055,6 @@ export class DocumentHubController {
     return box
   }
 
-  private buildLockTab(model: DocumentHubModel): HTMLElement {
-    const box = this.buildBox()
-    const line = this.buildLine('inkchapter-doc-expand__lock-line')
-    const state = document.createElement('span')
-    state.className = 'inkchapter-doc-expand__lock-state'
-    const icon = document.createElement('span')
-    icon.className = 'inkchapter-doc-expand__lock-icon'
-    icon.setAttribute('aria-hidden', 'true')
-    icon.appendChild(buildSvgIcon(model.locked ? LOCK_ICON_PATH : UNLOCK_ICON_PATH))
-    const text = document.createElement('span')
-    text.className = 'inkchapter-doc-expand__summary'
-    text.textContent = model.locked ? '已锁定' : '编辑中'
-    state.append(icon, text)
-    line.append(state, this.buildButton(
-      model.locked ? '解锁' : '锁定',
-      model.actions.toggleLock,
-      () => this.options.actions.toggleLock(),
-    ))
-    box.appendChild(line)
-    const recovery = this.options.recovery?.()
-    if (recovery) box.appendChild(recovery)
-    return box
-  }
-
   private buildEmptyLine(text: string): HTMLElement {
     const line = this.buildLine()
     const span = document.createElement('span')
@@ -1227,6 +1229,7 @@ export class DocumentHubController {
     this.headerEl = null
     this.statusEl = null
     this.squareEl = null
+    this.lockButton = undefined
     this.lockFrameEl = null
     this.tabsEl = null
     this.panelEl = null

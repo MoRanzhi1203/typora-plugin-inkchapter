@@ -9,6 +9,7 @@ import type { SourcePatch } from '../infrastructure/source-patches'
 interface ManagerActions {
   copy(item:DocumentObject, scope:ObjectCopy):Promise<boolean>
   locate(item:DocumentObject, reference?:number):boolean
+  locateHeading?(index:number):boolean
   insert?(item:DocumentObject):void
   preview(items:DocumentObject[], change:ObjectChange):{ next:string; patches:SourcePatch[]; witness?:ReviewedBody }
   apply(next:string,witness?:ReviewedBody):void
@@ -30,9 +31,10 @@ export interface ObjectSelection {
   legacyName?: string
 }
 
-export function openObjectManager(view:DocumentObjectRegistry, actions:ManagerActions, initial?:ObjectSelection) {
+export function openObjectManager(view:DocumentObjectRegistry, actions:ManagerActions, initial?:ObjectSelection,
+  embedded?: { container: HTMLElement; close(): void }) {
   if (initial && !view.objects.includes(initial.item)) throw Error('STALE_OBJECT')
-  if (!canOpenDialog()) return
+  if (!embedded && !canOpenDialog()) return
   const dialog = document.createElement('dialog')
   dialog.className = 'inkchapter-layout-dialog inkchapter-reference-dialog inkchapter-object-manager'
   dialog.dataset.inkchapterUiRoot = 'true'
@@ -61,6 +63,7 @@ export function openObjectManager(view:DocumentObjectRegistry, actions:ManagerAc
     '<pre hidden></pre><output role="status"></output><footer><button type="button" name="cancel">关闭</button>' +
     '<button type="submit" disabled>应用预览</button></footer></form>'
   const form = dialog.querySelector('form')!
+  const finish = () => embedded ? embedded.close() : dialog.close()
   const select = (key:string) => form.elements.namedItem(key) as HTMLSelectElement
   const button = (key:string) => form.elements.namedItem(key) as HTMLButtonElement
   const input = (key:string) => form.elements.namedItem(key) as HTMLInputElement
@@ -70,7 +73,7 @@ export function openObjectManager(view:DocumentObjectRegistry, actions:ManagerAc
   const rebinding=form.querySelector<HTMLDetailsElement>('.ic-obj-rebind')!, incoming=select('incoming')
   const removal = form.querySelector<HTMLDetailsElement>('.ic-obj-delete')!, disposition=select('disposition')
   const apply = form.querySelector<HTMLButtonElement>('[type=submit]')!
-  const selected = () => Array.from(list.options).filter(o => o.selected).map(o => view.objects[Number(o.value)])
+  const selected = () => kind.value === 'heading' ? [] : Array.from(list.options).filter(o => o.selected).map(o => view.objects[Number(o.value)])
   let draft:ReturnType<ManagerActions['preview']> | undefined
   let composing = false
   const reset = () => {
@@ -105,7 +108,10 @@ export function openObjectManager(view:DocumentObjectRegistry, actions:ManagerAc
     copy.disabled = !one || one.binding === 'ambiguous'
     copy.options[1].disabled = !one?.persistentId
     copy.options[3].disabled = !one?.headingLine
-    button('locate').disabled = !one
+    const browseHeadings = kind.value === 'heading'
+    button('locate').disabled = browseHeadings ? list.selectedIndex < 0 : !one
+    for (const control of [refs, copy, button('insert'), form.querySelector<HTMLElement>('.ic-obj-tools')!]) control.hidden = browseHeadings
+    select('relation').disabled = heading.disabled = browseHeadings
     button('insert').disabled = !one || !actions.insert || protectedItem
     button('insert').title = actions.insert ? '' : '先将光标放在可唯一定位的普通正文段落中'
     button('edit').disabled = !one || protectedItem || math
@@ -162,13 +168,18 @@ export function openObjectManager(view:DocumentObjectRegistry, actions:ManagerAc
     }
   }
   for (const [id,label] of Object.entries(objectKinds)) kind.add(new Option(label,id))
+  if (actions.locateHeading) kind.add(new Option('标题','heading'))
   const chapters = new Map(view.objects.map(o => [String(o.headingLine ?? 0),o.headingTitle || '无标题']))
   for (const [line,label] of chapters) heading.add(new Option(label,line))
   const filter = () => {
     const query = search.value.trim().toLowerCase()
     const relation = select('relation').value
     const choices = document.createDocumentFragment()
-    view.objects.forEach((o,i) => {
+    if (kind.value === 'heading') view.headings.forEach((h,i) => {
+      const label = 'H' + h.level + ' · ' + h.text + ' · 第 ' + h.line + ' 行'
+      if (!query || label.toLowerCase().includes(query)) choices.append(new Option(label,String(i)))
+    })
+    else view.objects.forEach((o,i) => {
       if (kind.value && kind.value !== o.kind || heading.value && heading.value !== String(o.headingLine ?? 0)) return
       const duplicate = !!o.persistentId && view.duplicateIds.has(o.persistentId)
       if (relation === 'unused' && (duplicate || o.references.length || o.binding === 'ambiguous') ||
@@ -186,7 +197,7 @@ export function openObjectManager(view:DocumentObjectRegistry, actions:ManagerAc
   }
   function locate(index?:number) {
     const [item] = selected()
-    if (item && actions.locate(item,index)) dialog.close()
+    if (kind.value === 'heading' ? list.selectedIndex >= 0 && actions.locateHeading?.(Number(list.value)) : item && actions.locate(item,index)) finish()
     else output.textContent = '目标已变化、未展开或无法唯一定位。'
     refs.value = ''
   }
@@ -206,7 +217,7 @@ export function openObjectManager(view:DocumentObjectRegistry, actions:ManagerAc
   }
   button('insert').onclick = () => {
     const [item] = selected()
-    if (item && actions.insert) { dialog.close(); actions.insert(item) }
+    if (item && actions.insert) { finish(); actions.insert(item) }
   }
   for (const action of ['edit','repair','adopt','remove','release','delete','retain','rebind'] as const) {
     button(action).onclick = () => {
@@ -260,17 +271,25 @@ export function openObjectManager(view:DocumentObjectRegistry, actions:ManagerAc
   form.onsubmit = event => {
     event.preventDefault()
     if (!draft || composing || apply.disabled) return
-    try { actions.apply(draft.next,draft.witness); dialog.close() }
+    try { actions.apply(draft.next,draft.witness); finish() }
     catch { reset(); output.textContent = '文档、设置或编辑权已变，请重新打开。' }
   }
-  button('cancel').onclick = () => dialog.close()
+  button('cancel').onclick = () => finish()
   dialog.onclose = () => dialog.remove()
+  if (!view.objects.length && actions.locateHeading) kind.value = 'heading'
   filter()
   if (initial) {
     list.selectedIndex = view.objects.indexOf(initial.item)
     if (selected()[0] !== initial.item) throw Error('STALE_OBJECT')
     update()
     if (!name.value && initial.legacyName) name.value = initial.legacyName
+  }
+  if (embedded) {
+    form.querySelector('h3')?.remove()
+    button('cancel').hidden = true
+    embedded.container.classList.add('inkchapter-object-manager')
+    embedded.container.append(form)
+    return
   }
   document.body.append(dialog)
   dialog.showModal()

@@ -134,17 +134,16 @@ describe('UI-OVERLAY document hub lock + per-document state', () => {
     const h = mountHost()
     const status = document.querySelector('.inkchapter-doc-status') as HTMLButtonElement
     expect(status.classList.contains('is-locked')).toBe(false)
-    const hub = (h as unknown as { documentHub: { open(): void; switchTab(tab: 'lock'): void; getPanelElement(): HTMLElement | null } }).documentHub
+    const hub = (h as unknown as { documentHub: { open(): void; getPanelElement(): HTMLElement | null } }).documentHub
     hub.open()
-    hub.switchTab('lock')
-    const panel = hub.getPanelElement()!
-    const lock = Array.from(panel.querySelectorAll<HTMLButtonElement>('.inkchapter-doc-expand__button'))
-      .find(btn => btn.textContent === '锁定')
+    const panel = hub.getPanelElement()!.closest('.inkchapter-doc-toolbar-ui')!
+    const lock = Array.from(panel.querySelectorAll<HTMLButtonElement>('.inkchapter-doc-expand__lock-icon'))
+      .find(btn => btn.getAttribute('aria-label') === '锁定')
     expect(lock).toBeTruthy()
     lock!.click()
     expect(status.classList.contains('is-locked')).toBe(true)
-    const unlock = Array.from(panel.querySelectorAll<HTMLButtonElement>('.inkchapter-doc-expand__button'))
-      .find(btn => btn.textContent === '解锁')
+    const unlock = Array.from(panel.querySelectorAll<HTMLButtonElement>('.inkchapter-doc-expand__lock-icon'))
+      .find(btn => btn.getAttribute('aria-label') === '解锁')
     expect(unlock).toBeTruthy()
     unlock!.click()
     expect(status.classList.contains('is-locked')).toBe(false)

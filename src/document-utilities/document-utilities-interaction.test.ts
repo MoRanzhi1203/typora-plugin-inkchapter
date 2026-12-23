@@ -86,12 +86,11 @@ describe('INTERACTION-2 lock blocks edits, allows selection/copy/scroll, unlock 
     document.body.appendChild(write)
     const h = mountHost()
     const status = document.querySelector('.inkchapter-doc-status') as HTMLButtonElement
-    const hub = (h as unknown as { documentHub: { open(): void; switchTab(tab: 'lock'): void; getPanelElement(): HTMLElement | null } }).documentHub
+    const hub = (h as unknown as { documentHub: { open(): void; getPanelElement(): HTMLElement | null } }).documentHub
     hub.open()
-    hub.switchTab('lock')
-    const panel = hub.getPanelElement()!
-    const lock = Array.from(panel.querySelectorAll<HTMLButtonElement>('.inkchapter-doc-expand__button'))
-      .find(btn => btn.textContent === '锁定')!
+    const panel = hub.getPanelElement()!.closest('.inkchapter-doc-toolbar-ui')!
+    const lock = Array.from(panel.querySelectorAll<HTMLButtonElement>('.inkchapter-doc-expand__lock-icon'))
+      .find(btn => btn.getAttribute('aria-label') === '锁定')!
     lock.click()
     expect(status.classList.contains('is-locked')).toBe(true)
 
@@ -129,8 +128,8 @@ describe('INTERACTION-2 lock blocks edits, allows selection/copy/scroll, unlock 
     expect(write.style.pointerEvents).not.toBe('none')
 
     // Unlock restores.
-    const unlock = Array.from(panel.querySelectorAll<HTMLButtonElement>('.inkchapter-doc-expand__button'))
-      .find(btn => btn.textContent === '解锁')!
+    const unlock = Array.from(panel.querySelectorAll<HTMLButtonElement>('.inkchapter-doc-expand__lock-icon'))
+      .find(btn => btn.getAttribute('aria-label') === '解锁')!
     unlock.click()
     expect(status.classList.contains('is-locked')).toBe(false)
     expect(beforeInput('insertText').defaultPrevented).toBe(false)
