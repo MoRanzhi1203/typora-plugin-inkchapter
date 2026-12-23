@@ -1143,7 +1143,10 @@ export class DocumentHubController {
     // 展开的面板里，直到用户手动切换标签页。
     this.fixPanelState = null
     this.fixPanelHandlers = null
-    if (this.mode === 'expanded' && this.tab === 'diagnostics') this.renderPanel()
+    if (this.mode !== 'expanded' || this.tab !== 'diagnostics') return
+    // The embedded list was detached while the authoritative recheck ran.
+    if (this.options.onOpen) this.options.onOpen()
+    else this.renderPanel()
   }
 
   isFixPanelOpen(): boolean {

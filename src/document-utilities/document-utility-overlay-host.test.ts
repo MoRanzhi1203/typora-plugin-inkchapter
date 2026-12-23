@@ -246,6 +246,21 @@ describe('V1.1 problems control (PC) — one shell, real segments, plain counts'
 })
 
 describe('V1.1 diagnostics header + flat rows (DH/DI)', () => {
+  it('replaces pre-fix rows with the latest admitted problems as soon as the preview closes', () => {
+    const h = mountHost(), hub = h['documentHub']!
+    const remaining = makeDiag('error', 'e1', '保留的问题')
+    injectSnapshot(h, [remaining, makeDiag('warning', 'w1', '已解决的问题')])
+    h['openDrawer']()
+    const rows = () => Array.from(document.querySelectorAll('.inkchapter-doc-drawer__item[data-diagnostic-id]'), row => row.getAttribute('data-diagnostic-id'))
+    expect(rows()).toEqual(['e1', 'w1'])
+    hub.showFixPanel({ phase: 'preview', title: '修复', summary: '确认', hunks: [] }, { onConfirm() {}, onCancel() {} })
+    h['snapshot'] = { ...h['snapshot']!, revision: 2, diagnostics: [remaining], warningCount: 0 }
+    h['refreshDocumentHub']()
+    expect(hub.isFixPanelOpen()).toBe(true)
+    hub.closeFixPanel()
+    expect(rows()).toEqual(['e1'])
+  })
+
   it('DH1/2/6: one refresh and close; hint tab counts zero; no standalone locate', () => {
     mountHost()
     injectSnapshot(host!, [makeDiag('warning', 'w1', '警告一'), makeDiag('warning', 'w2', '警告二')])
