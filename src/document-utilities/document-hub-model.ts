@@ -11,6 +11,9 @@ export type ImageScopeSource = 'global' | 'folder' | 'document'
 
 export interface DocumentHubImageSummary {
   referencePanel?: () => HTMLElement | undefined
+  receive?: () => void
+  transferBlocked?: boolean
+  blockedReasons?: readonly string[]
   enabled: boolean
   referenceCount: number
   resourceCount?: number
@@ -125,7 +128,8 @@ export function buildDocumentHubModel(input: DocumentHubModelInput): DocumentHub
     ? input.documentPath!.split(/[\\/]/).pop() ?? input.documentPath!
     : '未保存文档'
   const imageEnabled = input.image?.enabled === true
-  const canReadImages = imageEnabled && hasDocument
+  const canReadImages = imageEnabled && hasDocument && !input.image?.transferBlocked
+  const blocked = input.image?.blockedReasons
   return {
     documentPath: input.documentPath,
     documentName,
@@ -137,9 +141,9 @@ export function buildDocumentHubModel(input: DocumentHubModelInput): DocumentHub
       recheck: input.diagnosticsAvailable,
       toggleLock: hasDocument,
       openDiagnostics: hasDocument,
-      uploadAll: canReadImages && !input.locked && (input.image?.pendingUploadCount ?? 0) > 0,
-      downloadAll: canReadImages && (input.image?.pendingDownloadCount ?? 0) > 0,
-      dualLink: canReadImages && !!input.image && input.image.localCount + input.image.remoteCount > 0,
+      uploadAll: canReadImages && !input.locked && !blocked?.includes('UPLOAD_UNAVAILABLE') && (input.image?.pendingUploadCount ?? 0) > 0,
+      downloadAll: canReadImages && !blocked?.includes('NO_PROJECT_DIRECTORY') && (input.image?.pendingDownloadCount ?? 0) > 0,
+      dualLink: canReadImages && !blocked?.length && !!input.image && input.image.pendingUploadCount + input.image.pendingDownloadCount > 0,
       openImageSettings: true,
     },
     headline: input.status.label,
@@ -203,6 +207,9 @@ export function explainBatchActionDisabled(
   if (!model.image || !model.image.enabled) return '图片管理未启用'
   if (!model.documentPath) return '当前文档尚未保存'
   if (action === 'uploadAll' && model.locked) return '文档已锁定：上传会改写引用，请先解锁'
+  if (model.image.transferBlocked) return model.locked ? '文档已锁定，请先解锁' : '图片传输暂不可用'
+  if (action !== 'downloadAll' && model.image.blockedReasons?.includes('UPLOAD_UNAVAILABLE')) return '请先配置上传服务'
+  if (action !== 'uploadAll' && model.image.blockedReasons?.includes('NO_PROJECT_DIRECTORY')) return '请先设置图库目录'
   if (action === 'uploadAll' && model.image.pendingUploadCount === 0) return '没有待上传的本地图片'
   if (action === 'downloadAll' && model.image.pendingDownloadCount === 0) return '没有待下载的远程图片'
   if (action === 'dualLink' && model.image.referenceCount === 0) return '当前文档没有图片引用'

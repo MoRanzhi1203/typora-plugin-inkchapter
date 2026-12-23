@@ -100,14 +100,14 @@ export interface DocumentImageBatchRunResult {
   blockedReason?: string
 }
 
-function buildReferences(images: readonly MarkdownImageReference[], knowledge: ReadonlyMap<string, BatchReferenceKnowledge>): BatchImageReference[] {
+function buildReferences(images: readonly MarkdownImageReference[], knowledge: ReadonlyMap<string, BatchReferenceKnowledge>, missing?: ReadonlySet<string>): BatchImageReference[] {
   const refs: BatchImageReference[] = []
   for (const { resolved } of images) {
     const remote = resolved.remoteUrl
     // Keep every occurrence in the overview. Only file and HTTP(S) targets can transfer.
     const isRemote = !!remote && /^https?:\/\//i.test(remote)
     const rawDestination = remote ?? resolved.raw
-    refs.push({ rawDestination, isRemote, isLocal: !remote && !!resolved.fsPath, localExists: null,
+    refs.push({ rawDestination, isRemote, isLocal: !remote && !!resolved.fsPath, localExists: resolved.fsPath && missing?.has(resolved.fsPath) ? false : null,
       assetKnown: knowledge.get(rawDestination) ?? 'unknown' })
   }
   return refs
@@ -116,10 +116,10 @@ function buildReferences(images: readonly MarkdownImageReference[], knowledge: R
 export class DocumentImageBatchService {
   constructor(private readonly deps: DocumentImageBatchDeps) {}
 
-  preview(kind: DocumentImageBatchKind, images = parseMarkdownImageReferences(this.deps.getMarkdown() ?? '', this.deps.getDocumentPath() ?? '')): DocumentImageBatchPreview {
+  preview(kind: DocumentImageBatchKind, images = parseMarkdownImageReferences(this.deps.getMarkdown() ?? '', this.deps.getDocumentPath() ?? ''), missing?: ReadonlySet<string>): DocumentImageBatchPreview {
     const settings = this.deps.getSettings()
     return buildDocumentImageBatchPreview({
-      references: buildReferences(images, this.deps.getAssetKnowledge()),
+      references: buildReferences(images, this.deps.getAssetKnowledge(), missing),
       settings,
       projectDirectory: this.deps.resolveProjectDirectory(settings),
       uploadAvailable: settings.uploadService === 'github',

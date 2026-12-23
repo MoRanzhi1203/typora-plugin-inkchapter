@@ -16,6 +16,7 @@ export function buildImageReferencePanel(input: {
   refs?: ReturnType<typeof parseMarkdownImageReferences>
   configs?: ObjectNumberingConfigs
   locked: boolean
+  onMissingFiles?(missing: ReadonlySet<string>): void
   current(): boolean
   copyImage(img: HTMLImageElement): Promise<string>
   convert(action: 'embed' | 'extract' | 'migrate', selection: ImageSelection): Promise<void>
@@ -94,7 +95,9 @@ export function buildImageReferencePanel(input: {
   for (const type of new Set(items.map(({item}) => item.type))) format.add(new Option(type.toUpperCase(),type))
   let matching: typeof items = []
   function showCount() {
-    report(`当前 ${matching.length} · 已选 ${matching.filter(({item}) => item.check.checked).length}`)
+    const selected = matching.filter(({item}) => item.check.checked)
+    report(`当前 ${matching.length} · 已选 ${selected.length}`)
+    updateConversions(selected)
   }
   function render() {
     matching = filterImages(items,search.value,filter.value,format.value,sort.selectedIndex)
@@ -104,7 +107,6 @@ export function buildImageReferencePanel(input: {
     showCount()
   }
   search.oninput = filter.onchange = sort.onchange = format.onchange = render
-  render()
   // Bound file metadata reads to this document; never enumerate the gallery or probe remote URLs.
   void (async () => {
     for (let i = 0; i < items.length; i += 8) {
@@ -120,6 +122,8 @@ export function buildImageReferencePanel(input: {
       if (!root.isConnected || !input.current()) return
     }
     if (sort.selectedIndex === 2 || filter.value === '异常') render()
+    const missing = new Set(items.flatMap(({file, item}) => file && item.missing ? [file] : []))
+    if (missing.size) input.onMissingFiles?.(missing)
   })()
   function button(text: string, run: () => void, disabled = false, parent = more) {
     const b = document.createElement('button')
@@ -145,6 +149,7 @@ export function buildImageReferencePanel(input: {
     finally {
       for (const b of available) b.disabled = false
       cancel.hidden = true
+      updateConversions(matching.filter(({item}) => item.check.checked))
     }
   }
   const taskButton = (label: string, run: () => Promise<void>) => button(label, () => runTask(run))
@@ -168,21 +173,31 @@ export function buildImageReferencePanel(input: {
   }, false, ops)
   ops.insertBefore(copy, more.parentElement)
   for (const [action, label] of [['embed','文档内嵌'], ['extract','本地项目'], ['migrate','集中图库']] as const) {
-    button(label, async () => {
-      const source = action === 'extract' ? '内嵌' : '本地'
+    const source = action === 'extract' ? '内嵌' : '本地'
+    const control = button(label, async () => {
       const chosen = matching.filter(({item}) => item.check.checked)
       if (!chosen.length) return report(`请先选择${source}图片`)
       if (chosen.some(({item}) => item.source !== source)) return report(`本次只能处理${source}图片，请取消远程或其他来源的选择`)
       await runTask(() => input.convert(action, {lease, targets: chosen.map(({item}) => item.ref.referenceId), report}))
     }, input.locked, storage)
+    control.dataset.source = source
+  }
+  function updateConversions(chosen: typeof items) {
+    const sources = new Set(chosen.map(({item}) => item.source))
+    for (const control of Array.from(storage.querySelectorAll('button'))) {
+      // Mixed selections keep the explicit refusal: never silently convert a subset.
+      control.disabled = input.locked || !cancel.hidden || !sources.size || (sources.size === 1 && !sources.has(control.dataset.source!))
+      control.title = input.locked ? '请先解锁文档' : '请选择' + control.dataset.source + '图片'
+    }
   }
   taskButton('单文件分享', input.share)
   button('导出资源包', input.package)
-  taskButton('接收资源包', input.receive).className = 'ic-image-receive'
+  taskButton('接收资源包', input.receive)
   taskButton('固定离线图片', input.pin)
   taskButton('离线工作副本', input.offline)
   taskButton('整项目图库迁移', input.projectMigration)
   const cancel = button('取消转换', input.cancel, false, ops)
   cancel.hidden = true
+  render()
   return root
 }

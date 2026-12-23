@@ -4637,6 +4637,7 @@ body.ink-console-docked::after {
   min-height: 0;
 }
 
+.inkchapter-doc-expand__line[hidden] { display: none; }
 .inkchapter-doc-expand__line {
   display: flex;
   align-items: center;

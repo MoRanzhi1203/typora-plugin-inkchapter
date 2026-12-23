@@ -3635,6 +3635,12 @@ export class DocumentUtilityOverlayHost {
   requestDiagnosticsRecompute(reason = 'ASYNC_EVIDENCE_READY'): void {
     if (this.disposed) return
     if (reason === 'DOCUMENT_SOURCE_CHANGED') {
+      // Source notifications are already coalesced on rAF. A disabled diagnostic
+      // service must not freeze the independently open resource or object tab.
+      if (!this.opts.ctx.authority.isComposing?.() && this.opts.ctx.authority.getHeadingChecks?.().enabled === false) {
+        if (this.documentHub?.isOpen() && !this.drawerOpen) this.refreshDocumentHub()
+        return
+      }
       this.scheduleDiagnosticsRecompute(reason, false)
       return
     }
@@ -24006,6 +24012,10 @@ export class DocumentUtilityOverlayHost {
    * V5.1 — push the authoritative status into the ONE status square / hub.
    * Called on every diagnostics publish, document switch and lock transition.
    */
+  refreshImagePage(): void {
+    if (!this.disposed && this.documentHub?.isOpen() && this.documentHub.getActiveTab() === 'images') this.refreshDocumentHub()
+  }
+
   private refreshDocumentHub(): void {
     try {
       this.refreshDocumentHubUnsafe()

@@ -359,7 +359,7 @@ export class DocumentHubController {
     this.rootEl!.dataset['expanded'] = 'true'
     this.tabsEl!.hidden = false
     this.positionRoot()
-    this.renderPanel()
+    if (!this.options.onOpen) this.renderPanel()
     this.renderTabs()
     this.waitForOpenFrame()
     this.statusEl?.setAttribute('aria-expanded', 'true')
@@ -995,8 +995,7 @@ export class DocumentHubController {
       text.textContent = '当前文档无图片'
       line.append(text, this.buildButton('设置', true, () => this.options.actions.openImageSettings()))
       box.appendChild(line)
-      const receive = image.referencePanel?.()?.querySelector<HTMLButtonElement>('.ic-image-receive')
-      if (receive) line.appendChild(receive)
+      if (image.receive) line.appendChild(this.buildButton('接收资源包', true, image.receive))
       return box
     }
 

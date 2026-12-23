@@ -546,7 +546,6 @@ export default class extends Plugin<InkChapterSettings> {
   private documentImageBatchService?: DocumentImageBatchService
   /** V5.1 — 已验证资产知识（rawDestination → 本地/远程状态）；异步刷新。 */
   private documentHubAssetKnowledge = new Map<string, BatchReferenceKnowledge>()
-  private documentHubAssetKnowledgeAt = 0
   /** V5.1 — 首次启用 / 变更提示的去重集合（本会话）。 */
   private documentHubNoticeSeen = new Set<string>()
 
@@ -614,11 +613,16 @@ export default class extends Plugin<InkChapterSettings> {
     const lease = old && this.source.isCurrent(old.lease) ? old.lease : this.source.lease()
     if (!path.isAbsolute(lease.key) || (lease !== old?.lease && !this.source.isCurrent(lease))) return null
     const refs = old && lease === old.lease ? old.refs : parseMarkdownImageReferences(lease.markdown, lease.key)
-    const preview = this.getDocumentImageBatchService().preview('dual-link', refs)
-    // 异步刷新资产知识（不阻塞面板；失败保持 unknown，不冒充“已复用”）。
-    void this.refreshDocumentHubAssetKnowledge(lease, refs)
+    if (old?.lease !== lease) {
+      this.documentHubAssetKnowledge.clear()
+      void this.refreshDocumentHubAssetKnowledge(lease, refs)
+    }
+    const preview = this.getDocumentImageBatchService().preview('dual-link', refs, old?.lease === lease ? old.missing : undefined)
     return {
       enabled: true,
+      receive: () => { if (this.source.isCurrent(lease)) void this.receivePortableImages() },
+      transferBlocked: !this.canTransferDocumentImages(),
+      blockedReasons: preview.blockedReasons,
       referenceCount: preview.totalReferences,
       resourceCount: preview.distinctDestinations,
       referencePanel: () => this.documentImageList(copyImage, lease, refs),
@@ -639,18 +643,20 @@ export default class extends Plugin<InkChapterSettings> {
     }
   }
 
-  /** V5.1 — 从资产索引刷新“已验证”知识（节流；只读）。 */
+  // Check only the current panel lease; never attach a previous tab's result.
   private async refreshDocumentHubAssetKnowledge(lease: SourceLease, refs: ReturnType<typeof parseMarkdownImageReferences>): Promise<void> {
-    const now = Date.now()
-    if (now - this.documentHubAssetKnowledgeAt < 5000) return
-    this.documentHubAssetKnowledgeAt = now
-    try {
-      const urls = new Set(refs
-        .map(ref => ref.resolved.remoteUrl).filter((url): url is string => !!url))
-      const current = () => this.documentHubAssetKnowledgeAt === now && this.source.isCurrent(lease)
-      const knowledge = await this.verifyBatchLocations(urls, current)
-      if (current()) this.documentHubAssetKnowledge = knowledge
-    } catch { /* A failed or superseded read must not clear newer knowledge. */ }
+    const urls = new Set(refs.map(ref => ref.resolved.remoteUrl).filter((url): url is string => !!url))
+    if (!urls.size) return
+    const current = () => this.imageList?.lease === lease && this.source.isCurrent(lease)
+    const knowledge = await this.verifyBatchLocations(urls, current)
+    if (!knowledge.size || !current()) return
+    this.documentHubAssetKnowledge = knowledge
+    this.documentUtilities?.host.refreshImagePage()
+  }
+
+  private canTransferDocumentImages(): boolean {
+    return !!this.imageScopeStore?.isReadyForTransfer() && !this.source.disposed && !this.source.composing &&
+      !this.isSourceWriteBlocked() && !this.source.binding().mismatch
   }
 
   private async verifyBatchLocations(urls: ReadonlySet<string>, current: () => boolean) {
@@ -667,8 +673,7 @@ export default class extends Plugin<InkChapterSettings> {
       getUploadSignal: () => this.imageUploadController.signal,
       getGeneration: () => this.source.generation,
       getRevision: () => this.source.revision,
-      canTransfer: () => !!this.imageScopeStore?.isReadyForTransfer() && !this.source.disposed && !this.source.composing &&
-        !this.isSourceWriteBlocked() && !this.source.binding().mismatch,
+      canTransfer: () => this.canTransferDocumentImages(),
       getMarkdown: () => {
         try { return editor.getMarkdown() } catch { return null }
       },
@@ -969,7 +974,7 @@ export default class extends Plugin<InkChapterSettings> {
 
   /** 原生图片右键菜单「下载并转为本地引用（墨章）」：复用/下载后只改当前引用。 */
   private imageConversion?: AbortController
-  private imageList?: { lease: SourceLease; refs: ReturnType<typeof parseMarkdownImageReferences>; panel: HTMLElement; locked: boolean }
+  private imageList?: { lease: SourceLease; refs: ReturnType<typeof parseMarkdownImageReferences>; panel: HTMLElement; locked: boolean; missing?: ReadonlySet<string> }
   private uploaderPort?:ReturnType<typeof installedUploader>
   private projectPort?: ReturnType<typeof projectAccess>
   private imageProjectMigration?: ImageProjectMigrationController
@@ -988,7 +993,6 @@ export default class extends Plugin<InkChapterSettings> {
       this.cancelDiagnosticRefresh()
       this.imageList = undefined
       this.documentHubAssetKnowledge.clear()
-      this.documentHubAssetKnowledgeAt = 0
       this.imageSettingsTab?.documentChanged()
       this.imageInsertionController?.notifyEdit()
     },
@@ -1027,6 +1031,11 @@ export default class extends Plugin<InkChapterSettings> {
       const panel = buildImageReferencePanel({
         lease, refs, locked, configs: lease.markdown.includes('ic:figure') ? this.resolveEffectiveObjectNumberingConfigs() : undefined,
         current: () => this.source.isCurrent(lease),
+        onMissingFiles: missing => {
+          if (this.imageList?.panel !== panel || !this.source.isCurrent(lease)) return
+          this.imageList.missing = missing
+          this.documentUtilities?.host.refreshImagePage()
+        },
         copyImage: async img => {
           const result = await copyImage(img)
           return result.ok ? '已复制图片' : `复制失败：${imageCopyFailureText(result.reason)}`

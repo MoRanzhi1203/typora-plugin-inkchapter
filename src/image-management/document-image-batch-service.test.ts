@@ -46,6 +46,13 @@ function deps(overrides: Partial<DocumentImageBatchDeps> = {}) {
 }
 
 describe('DocumentImageBatchService.preview', () => {
+  it('keeps missing local occurrences in the document but excludes them from upload totals', () => {
+    const { deps: d } = deps()
+    const refs = parseMarkdownImageReferences('![](a.png)\n![](a.png)\n![](b.png)', 'D:/vault/notes/doc.md')
+    const preview = new DocumentImageBatchService(d).preview('upload', refs, new Set([refs[0].resolved.fsPath!]))
+    expect(preview).toMatchObject({totalReferences:3, distinctDestinations:2, missingLocalCount:2, pendingUploadCount:1})
+  })
+
   it('summarizes the current document references without any transfer', () => {
     const { deps: d, state } = deps()
     const service = new DocumentImageBatchService(d)

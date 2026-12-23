@@ -533,6 +533,19 @@ describe('V5.2 images, objects and lock actions', () => {
     expect(panel(controller).textContent).not.toContain('0 处引用')
   })
 
+  it('keeps receipt available across empty-page updates without building a detached image list', () => {
+    const { controller } = mount()
+    const receive = vi.fn(), referencePanel = vi.fn(() => document.createElement('section'))
+    const empty = { ...IMAGE, referenceCount: 0, receive, referencePanel }
+    const update = () => controller.update(buildDocumentStatusView(FACTS, false), model(false, empty))
+    update(); controller.switchTab('images'); update()
+    const buttons = Array.from(panel(controller).querySelectorAll('button')).filter(b => b.textContent === '接收资源包')
+    expect(buttons).toHaveLength(1)
+    buttons[0].click()
+    expect(receive).toHaveBeenCalledOnce()
+    expect(referencePanel).not.toHaveBeenCalled()
+  })
+
   it('images tab: preview-supported resource facts separate missing from uploadable', () => {
     const { controller } = mount()
     controller.update(

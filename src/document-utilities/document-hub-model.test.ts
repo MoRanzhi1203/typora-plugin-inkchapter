@@ -47,6 +47,16 @@ describe('buildDocumentHubModel', () => {
     expect(model.actions.dualLink).toBe(true)
   })
 
+  it('honors runtime blockers and does not block an independent download for a missing uploader', () => {
+    const build = (transferBlocked:boolean) => buildDocumentHubModel({
+      documentPath:'D:/vault/notes/doc.md', saved:true, status:buildDocumentStatusView(GREEN_FACTS,false),
+      locked:false, diagnosticsAvailable:true, image:{...IMAGE,transferBlocked,blockedReasons:['UPLOAD_UNAVAILABLE']},
+    })
+    expect(build(false).actions).toMatchObject({uploadAll:false,downloadAll:true,dualLink:false})
+    expect(build(true).actions).toMatchObject({uploadAll:false,downloadAll:false,dualLink:false})
+    expect(explainBatchActionDisabled('uploadAll',build(false))).toContain('上传服务')
+  })
+
   it('disables markdown-writing actions when locked', () => {
     const model = buildDocumentHubModel({
       documentPath: 'D:/vault/notes/doc.md',

@@ -150,3 +150,16 @@ it('converts only the current filtered selection, even after a wider selection o
   expect(convert).toHaveBeenCalledWith('embed', expect.objectContaining({lease, targets:[second.referenceId]}))
   expect(root.textContent).not.toMatch(/内嵌全部|提取全部/)
 })
+
+it('exposes only applicable conversions for a current single-source selection', () => {
+  const { root, click } = fixture()
+  const buttons = () => Array.from(root.querySelectorAll<HTMLButtonElement>('.ic-image-ops details:first-child button')).filter(b => !b.disabled).map(b => b.textContent)
+  expect(buttons()).toEqual([])
+  const checks = root.querySelectorAll<HTMLInputElement>('input[type=checkbox]')
+  checks[0].click()
+  expect(buttons()).toEqual(['文档内嵌', '集中图库'])
+  checks[0].click(); checks[2].click()
+  expect(buttons()).toEqual([])
+  click('全选当前')
+  expect(root.querySelector('output')?.textContent).toContain('已选 3')
+})
