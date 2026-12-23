@@ -475,8 +475,7 @@ describe('V5.14-R5 §3/§7/§12/§18 — the in-body chip (host wiring)', () => 
     host = w.h
     inject(host, [diagFor('E1', 'H-A', 'error', 'STRICT_FIRST_H1_LEADING_PARAGRAPH',
       '⚠ 标题结构错误：文档必须以一级标题开始\nH1 前存在正文内容')])
-    const h = host as unknown as { renderDrawer(): void }
-    h.renderDrawer()
+    host['openDrawer']()
     const item = document.querySelector('.inkchapter-doc-drawer__item') as HTMLElement | null
     expect(item).not.toBeNull()
     // a CONCISE problem name (not the severity sentence)

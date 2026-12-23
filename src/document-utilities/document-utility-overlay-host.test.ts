@@ -265,6 +265,8 @@ describe('V1.1 diagnostics header + flat rows (DH/DI)', () => {
   it('DH7: filter state shared with toolbar — warning tab filters rows', () => {
     mountHost()
     injectSnapshot(host!, [makeDiag('error', 'e1', '错误一'), makeDiag('warning', 'w1', '警告一')])
+    expect(document.querySelector('.inkchapter-doc-drawer__filter-tab')).toBeNull()
+    host!['openDrawer']()
     const warnTab = document.querySelector<HTMLButtonElement>('.inkchapter-doc-drawer__filter-tab[data-filter="warning"]')
     expect(warnTab?.getAttribute('aria-selected')).toBe('false')
     warnTab?.click()
@@ -279,6 +281,8 @@ describe('V1.1 diagnostics header + flat rows (DH/DI)', () => {
   it('DI2/3/4: row click + Enter locate; rows focusable; no locate buttons', () => {
     const h = mountHost()
     injectSnapshot(h, [makeDiag('warning', 'w1', '警告一')])
+    expect(document.querySelector('.inkchapter-doc-drawer__item[data-diagnostic-id]')).toBeNull()
+    h['openDrawer']()
     const row = document.querySelector<HTMLElement>('.inkchapter-doc-drawer__item[data-diagnostic-id]')!
     const spy = vi.spyOn(h as unknown as { locateDiagnostic: (id: string, targetIndex?: number) => void }, 'locateDiagnostic')
     row.click()
@@ -742,4 +746,63 @@ it('refreshes the hidden diagnostic IDs behind an unchanged +N without replacing
     summary.click()
     expect(locate).toHaveBeenCalledWith(['gap', 'missing', 'new'], 'h1')
   } finally { controller.dispose(); layer.remove() }
+})
+
+describe('source notifications share the live detection scheduler', () => {
+  it('uses one exact mirror per pass and advances source generation even if serialization omits the edit', () => {
+    let text = '正文\n'
+    const getMarkdown = vi.fn(() => text)
+    const h = new DocumentUtilityOverlayHost({
+      ctx: fakeContext({ getMarkdown, getStructuralMarkdown: () => ({ markdown: '正文', structural: true }) }),
+      providers: fakeProviders(),
+    })
+    try {
+      h.diagnostics.recompute()
+      const before = h.diagnostics.snapshotFor('doc:key', text)!
+      expect(before).toBeTruthy()
+      text = '正文'
+      h.diagnostics.recompute()
+      const after = h.diagnostics.snapshotFor('doc:key', text)!
+      expect(after.sourceRevision).toBeGreaterThan(before.sourceRevision)
+      expect(after.diagnostics.some(d => d.code === 'DOCUMENT_TERMINAL_NEWLINE_MISSING')).toBe(true)
+      expect(h.diagnostics.snapshotFor('doc:key', '正文\n')).toBeNull()
+      expect(getMarkdown).toHaveBeenCalledTimes(2)
+    } finally { h.dispose() }
+  })
+
+  it('merges bursts, rejects abandoned document work and never checks composition or disabled source', () => {
+    vi.useFakeTimers()
+    let key = 'A', markdown = '正文', enabled = true, composing = false
+    let notify!: (reason: string) => void
+    const read = vi.fn(() => ({ markdown, structural:true }))
+    const h = new DocumentUtilityOverlayHost({
+      ctx: fakeContext({getDocumentKey: () => key, getMarkdown: () => markdown, isComposing: () => composing,
+        getStructuralMarkdown:read, getHeadingChecks: () => ({enabled,elevateHeadingIssues:true,requireTitle:false})}),
+      providers: fakeProviders(), onDiagnosticsTrigger: callback => { notify = callback },
+    })
+    try {
+      h.mount()
+      read.mockClear()
+      const type = () => { markdown += '字'; notify('DOCUMENT_SOURCE_CHANGED') }
+      for (let i=0; i<5; i++) { type(); vi.advanceTimersByTime(40) }
+      expect(read).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(310)
+      expect(read).toHaveBeenCalledOnce()
+      notify('DOCUMENT_SOURCE_CHANGED')
+      vi.advanceTimersByTime(350)
+      expect(read).toHaveBeenCalledOnce()
+      type(); key = 'B'; vi.advanceTimersByTime(350)
+      expect(read).toHaveBeenCalledOnce()
+      composing = true; type(); vi.advanceTimersByTime(350)
+      expect(read).toHaveBeenCalledOnce()
+      composing = false; type(); enabled = false; h.requestDiagnosticsRecompute('CHECK_SETTINGS_CHANGED')
+      vi.advanceTimersByTime(350)
+      expect(read).toHaveBeenCalledOnce()
+      expect(h.diagnostics.getSnapshot()).toBeNull()
+      enabled = true; h.requestDiagnosticsRecompute('CHECK_SETTINGS_CHANGED')
+      expect(read).toHaveBeenCalledTimes(2)
+      type(); h.dispose(); vi.advanceTimersByTime(500)
+      expect(read).toHaveBeenCalledTimes(2)
+    } finally { h.dispose(); vi.useRealTimers() }
+  })
 })

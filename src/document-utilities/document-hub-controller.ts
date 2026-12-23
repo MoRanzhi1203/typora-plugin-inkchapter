@@ -590,7 +590,7 @@ export class DocumentHubController {
         list.appendChild(this.buildDiagnosticRow(item))
       }
     }
-    box.appendChild(list)
+    if (model.diagnostics.length) box.appendChild(list)
     if (this.openPopup === 'filter') {
       const popup = this.buildFilterPopup(counts)
       this.filterPopupEl = popup
@@ -610,14 +610,7 @@ export class DocumentHubController {
   private buildFixAllLine(model: DocumentHubModel): HTMLElement {
     const line = this.buildLine('inkchapter-doc-expand__fixall')
     if (model.autoFixableCount <= 0) {
-      if (model.diagnostics.length === 0) {
-        line.hidden = true
-        return line
-      }
-      const note = document.createElement('span')
-      note.className = 'inkchapter-doc-expand__meta'
-      note.textContent = '当前没有可安全自动修复项'
-      line.appendChild(note)
+      line.hidden = true
       return line
     }
     const text = document.createElement('span')
@@ -658,7 +651,6 @@ export class DocumentHubController {
       if (sourceLines.size) parts.push(sourceLines.size + ' 行')
     }
     if (code === 'CHECKING') {
-      // R149/R150 — blue means a detection is really running, never "passed".
       summary.textContent = view?.label ?? '检测中…'
     } else if (isGray) {
       summary.textContent = view?.label ?? '未检测'
@@ -680,7 +672,7 @@ export class DocumentHubController {
       recovery.replaceChildren(buildSvgIcon('M2 7a6 6 0 1 1 1 5M2 3v4h4M8 4v4l3 2'))
       actions.append(recovery)
     }
-    if (!this.options.diagnosticList) actions.append(this.buildSortButton(), this.buildFilterButton())
+    if (!this.options.diagnosticList && model.diagnostics.length) actions.append(this.buildSortButton(), this.buildFilterButton())
     actions.appendChild(this.buildIconButton(
       '重新检测',
       RECHECK_ICON_PATH,

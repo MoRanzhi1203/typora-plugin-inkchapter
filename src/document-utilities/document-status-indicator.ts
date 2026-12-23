@@ -3,13 +3,13 @@
  *
  * 颜色语义（R148 正式产品需求，取代旧的“蓝色=正常”）：
  *   GRAY     未检测 / 检测已关闭 / 已有结果待重新检测 / 无文档
- *   CHECKING 正在检测 / 正在复检 —— 蓝色过程状态
+ *   CHECKING 正在检测 / 正在复检 —— 中性灰
  *   GREEN    检测完成且 0 error / 0 warning —— **绿色检测通过**
  *   HINT     仅提示级诊断 —— 仍为绿色检测通过，并显示提示数量
- *   YELLOW   有 warning 且无 error —— 黄色
+ *   YELLOW   有 warning 且无 error —— 红色（保留严重性代码）
  *   RED      至少一个 error —— 红色（优先级最高）
  *
- * 蓝色仅用于真实执行中的检测/复检，不得表示“已完成且无异常”。
+ * 检测中与未完成均用灰色，以文字区分。
  * 锁定是**独立状态**：不改变检测颜色，只在外围加一圈外框。
  */
 
@@ -43,26 +43,27 @@ export interface DocumentStatusView {
 }
 
 /** R148 — the ONE product palette (R148 §14.2). */
-export const DOCUMENT_STATUS_CHECKING_BLUE = '#4f7cac'
+const NEUTRAL = '#969da7'
+const PROBLEM = '#c7535e'
 export const DOCUMENT_STATUS_PASSED_GREEN = '#40906b'
 
 export const DOCUMENT_STATUS_COLORS: Readonly<Record<DocumentStatusCode, string>> = {
   GREEN: DOCUMENT_STATUS_PASSED_GREEN,
-  YELLOW: '#d49c24',
-  RED: '#c7535e',
+  YELLOW: PROBLEM,
+  RED: PROBLEM,
   HINT: DOCUMENT_STATUS_PASSED_GREEN,
-  CHECKING: DOCUMENT_STATUS_CHECKING_BLUE,
-  GRAY: '#969da7',
+  CHECKING: NEUTRAL,
+  GRAY: NEUTRAL,
 }
 
 /**
  * 纯状态判定。优先级（与列表计数共用同一快照）：
  *   1. 无文档 / 检测关闭 → GRAY（未检测 / 检测已关闭）
- *   2. 正在检测或复检 → CHECKING（蓝色过程状态）
+ *   2. 正在检测或复检 → CHECKING（中性灰）
  *   3. 无投影 → GRAY（未检测）
  *   4. error > 0 → RED
  *   5. warning > 0 → YELLOW（即使结构未验证，已知警告也绝不被灰色吞掉）
- *   6. hint > 0 → HINT（仍是绿色检测通过，只额外保留提示数量）
+ *   6. 结构未验证 → GRAY；已验证且 hint > 0 → HINT（仍是绿色检测通过，只额外保留提示数量）
  *   7. 0/0/0：结构已验证 → GREEN；未验证 → GRAY（待重新检测，不冒充通过）
  */
 export function resolveDocumentStatusCode(facts: DocumentStatusFacts): DocumentStatusCode {
@@ -72,8 +73,8 @@ export function resolveDocumentStatusCode(facts: DocumentStatusFacts): DocumentS
   if (!facts.hasProjection) return 'GRAY'
   if (facts.errorCount > 0) return 'RED'
   if (facts.warningCount > 0) return 'YELLOW'
-  if (facts.hintCount > 0) return 'HINT'
   if (!facts.structuralVerified) return 'GRAY'
+  if (facts.hintCount > 0) return 'HINT'
   return 'GREEN'
 }
 

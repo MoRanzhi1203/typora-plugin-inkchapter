@@ -219,7 +219,7 @@ const click = async (h: DocumentUtilityOverlayHost, id: string, targetIndex?: nu
   await flushRaf()
 }
 const renderDrawer = (h: DocumentUtilityOverlayHost): void => {
-  ;(h as unknown as Internals).renderDrawer()
+  h['openDrawer']()
 }
 const paintedFragment = (el: HTMLElement): boolean => {
   const r = el.getBoundingClientRect()

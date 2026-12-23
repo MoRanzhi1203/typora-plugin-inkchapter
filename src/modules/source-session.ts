@@ -570,7 +570,12 @@ export class SourceSession {
       if (e.type === 'compositionstart') {
         const root = e.target instanceof Element ? e.target.closest('#write') : null
         this.composingTargets.set(e.target, { root, key: this.binding().editorPath })
-      } else this.composingTargets.delete(e.target)
+      } else {
+        const owner = this.composingTargets.get(e.target)
+        this.composingTargets.delete(e.target)
+        if (owner?.root && owner.root === document.getElementById('write') && owner.key === this.binding().editorPath && !this.composing)
+          this.host.diagnostics?.('DOCUMENT_SOURCE_CHANGED')
+      }
       if (this.protection?.warning) this.recoveryView?.update()
     }
     this.register(() => this.composingTargets.clear())

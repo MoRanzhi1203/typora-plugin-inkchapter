@@ -117,7 +117,7 @@ import {
   type BatchReferenceKnowledge,
 } from './image-management/document-image-batch'
 import type { DocumentHubImageSummary } from './document-utilities/document-hub-model'
-import { parseImageSourceOccurrences } from './document-utilities/document-resource-scanner'
+import type { parseImageSourceOccurrences } from './document-utilities/document-resource-scanner'
 import {
   FRAMEWORK_RIBBON_ENABLE_CLASS,
   INKCHAPTER_RIBBON_HIDDEN_CLASS,
@@ -1766,7 +1766,7 @@ export default class extends Plugin<InkChapterSettings> {
    * diagnostics path never waits; when new evidence appears the host is asked
    * for ONE coalesced recompute.
    */
-  private prewarmImageEvidenceForActiveDocument(): void {
+  private prewarmImageEvidenceForActiveDocument(occurrences: ReturnType<typeof parseImageSourceOccurrences>): void {
     try {
       const docKey = this.activeDocumentKeyForDiagnostics()
       if (!docKey) return
@@ -1774,9 +1774,8 @@ export default class extends Plugin<InkChapterSettings> {
         this.imageEvidenceDocKey = docKey
         this.imageEvidenceRuntime.setDocument(docKey)
       }
-      let markdown = ''
-      try { markdown = editor.getMarkdown() } catch { return }
-      const occurrences = parseImageSourceOccurrences(markdown)
+      const revision = this.source.revision
+      const generation = this.source.generation
       const unique = new Set<string>()
       for (const occurrence of occurrences) {
         if (!occurrence.isLocal) continue
@@ -1786,7 +1785,8 @@ export default class extends Plugin<InkChapterSettings> {
       if (unique.size === 0) return
       const seq = ++this.imageEvidenceWarmSeq
       void this.imageEvidenceRuntime.warm([...unique]).then(appeared => {
-        if (!appeared || seq !== this.imageEvidenceWarmSeq) return
+        if (!appeared || seq !== this.imageEvidenceWarmSeq || this.source.disposed || this.source.composing ||
+            generation !== this.source.generation || revision !== this.source.revision) return
         if (this.imageEvidenceDocKey !== this.activeDocumentKeyForDiagnostics()) return
         this.documentUtilities?.requestDiagnosticsRefresh?.('IMAGE_EVIDENCE_READY')
       }).catch(() => { /* evidence is optional; never break diagnostics */ })
@@ -3057,6 +3057,8 @@ export default class extends Plugin<InkChapterSettings> {
         // snapshot source. Without this forwarding the authority fell back to
         // the incremental mirror while still reporting “verified”.
         getStructuralMarkdown: readStructuralMarkdown,
+        isComposing: () => this.source.composing,
+        onImageOccurrences: occurrences => this.prewarmImageEvidenceForActiveDocument(occurrences),
         getHeadingChecks: () => ({...resolveHeadingChecks(this.settings.get('ui'), this.activeDocumentKeyForDiagnostics()), ...this.properties.current().checks}),
         getDiagnosticProfile: () => this.readDiagnosticProfile(),
         getImageEvidenceForDestination: (destination) => this.getImageEvidenceForDestination(destination),
@@ -4088,7 +4090,6 @@ export default class extends Plugin<InkChapterSettings> {
         subscribeFileOpen: (callback) => this.app.workspace.on('file:open' as never, (() => callback()) as never),
         log: (message) => console.info(`[InkChapter] ${message}`),
       }))
-      this.prewarmImageEvidenceForActiveDocument()
       console.log('[InkChapter] document utilities mounted')
     } catch (e) {
       console.error('[InkChapter] 文档工具初始化失败，诊断/锁定/滚动功能不可用', e)
@@ -4946,14 +4947,12 @@ export default class extends Plugin<InkChapterSettings> {
       this.register(this.app.features.markdownEditor.on('edit', () => {
         this.refreshActiveImageScope(true)
         this.imageInsertionController?.notifyEdit()
-        this.prewarmImageEvidenceForActiveDocument()
       }) as never)
       this.register(this.app.workspace.on('active-leaf:change', () => {
         this.imageList = undefined
         this.imageConversion?.abort()
         this.imageInsertionController?.notifyEdit()
         this.refreshActiveImageScope()
-        this.prewarmImageEvidenceForActiveDocument()
       }) as never)
       console.log('[InkChapter] image asset service ready')
 

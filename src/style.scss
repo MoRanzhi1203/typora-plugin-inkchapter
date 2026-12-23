@@ -2544,6 +2544,7 @@ body.ink-console-docked::after {
 .inkchapter-doc-toolbar,
 .inkchapter-doc-navigator { pointer-events: auto; }
 
+.inkchapter-doc-expand__diagnostics[hidden], .inkchapter-doc-drawer__header[hidden] { display: none; }
 .inkchapter-doc-expand__diagnostics {
   display: flex;
   flex-direction: column;

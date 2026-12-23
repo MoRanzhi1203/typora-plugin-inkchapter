@@ -106,13 +106,13 @@ beforeEach(() => {
 })
 
 describe('V5.2 hub status authority', () => {
-  it('unverified snapshot with one warning paints YELLOW and the list shows the same count', () => {
+  it('unverified snapshot with one warning keeps YELLOW severity and paints red and the list shows the same count', () => {
     const host = mountHost()
     inject(host, snapshotFor('doc:a', 'warning', 1, false))
     expect(statusEl().dataset['status']).toBe('YELLOW')
     expect(statusEl().dataset['warningCount']).toBe('1')
-    expect(square().style.backgroundColor).toBe('rgb(212, 156, 36)')
-    expect(getComputedStyle(square()).backgroundColor).toBe('rgb(212, 156, 36)')
+    expect(square().style.backgroundColor).toBe('rgb(199, 83, 94)')
+    expect(getComputedStyle(square()).backgroundColor).toBe('rgb(199, 83, 94)')
     openHub(host)
     const rows = document.querySelectorAll('.inkchapter-doc-expand__panel .inkchapter-doc-drawer__item[data-diagnostic-id]')
     expect(rows).toHaveLength(1)
@@ -162,7 +162,7 @@ describe('V5.2 hub status authority', () => {
     } as DocumentDiagnosticsSnapshot)
     expect(statusEl().dataset['status']).toBe('YELLOW')
     expect(statusEl().dataset['warningCount']).toBe('1')
-    expect(getComputedStyle(square()).backgroundColor).toBe('rgb(212, 156, 36)')
+    expect(getComputedStyle(square()).backgroundColor).toBe('rgb(199, 83, 94)')
     openHub(host)
     expect(document.querySelectorAll('.inkchapter-doc-expand__panel .inkchapter-doc-drawer__item[data-diagnostic-id]')).toHaveLength(2)
     const summary = document.querySelector('.inkchapter-doc-expand__summary')?.textContent ?? ''
@@ -179,9 +179,13 @@ describe('V5.2 hub status authority', () => {
     inject(host, snapshotFor('doc:a', 'warning', 2, false))
     expect(statusEl().dataset['status']).toBe('YELLOW')
     expect(statusEl().dataset['warningCount']).toBe('2')
-    expect(square().style.backgroundColor).toBe('rgb(212, 156, 36)')
+    expect(square().style.backgroundColor).toBe('rgb(199, 83, 94)')
 
     inject(host, snapshotFor('doc:a', 'info', 3, false))
+    expect(statusEl().dataset['status']).toBe('GRAY')
+    expect(square().style.backgroundColor).toBe('rgb(150, 157, 167)')
+
+    inject(host, snapshotFor('doc:a', 'info', 3, true))
     expect(statusEl().dataset['status']).toBe('HINT')
     expect(square().style.backgroundColor).toBe('rgb(64, 144, 107)')
 
@@ -202,7 +206,7 @@ describe('V5.2 hub status authority', () => {
     ;(host as unknown as { refreshDocumentHub: () => void }).refreshDocumentHub()
     expect(statusEl().dataset['status']).toBe('YELLOW')
     expect(statusEl().dataset['locked']).toBe('1')
-    expect(square().style.backgroundColor).toBe('rgb(212, 156, 36)')
+    expect(square().style.backgroundColor).toBe('rgb(199, 83, 94)')
     const frame = document.querySelector('.inkchapter-doc-status__lock-frame') as HTMLElement
     expect(frame.style.borderColor.toLowerCase()).toBe('currentcolor')
   })

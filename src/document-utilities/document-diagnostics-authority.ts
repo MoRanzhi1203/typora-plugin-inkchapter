@@ -116,7 +116,7 @@ import { DOCUMENT_DIAGNOSTICS_CAPABILITY_AUDIT_EVENT } from './document-diagnost
 // Capability Matrix V2 §19/§22 — the ONE Runtime Closure Authority (the §19
 // capability audit is DERIVED from it, never hand-written).
 import { resolveDocumentDiagnosticsCapabilityAudit } from './document-diagnostic-runtime-closure-authority'
-import { emitRuntimeAudit, emitRuntimeAuditStateDedup } from '../core/forensic-log-sink'
+import { emitRuntimeAudit, emitRuntimeAuditStateDedup, hasRuntimeAuditConsumer } from '../core/forensic-log-sink'
 
 export interface DocumentDiagnosticsProviders {
   /** Formula visible tag tokens via the existing projection authority (read-only). */
@@ -406,6 +406,7 @@ export class DocumentDiagnosticsAuthority {
       }
       return
     }
+    if (this.ctx.authority.isComposing?.()) return
     withinDiagnosticScan(() => this.recomputeCurrent(reason))
   }
 
@@ -424,9 +425,12 @@ export class DocumentDiagnosticsAuthority {
       })
       return
     }
-    const structural = this.collectStructuralFacts()
-    const input = collectDiagnosticsInput(this.ctx, structural)
-    const src = input.markdown ?? ''
+    // The structural serializer can omit EOF edits and collapse fenced content.
+    // Use one editor mirror for the source generation, resources and text rules.
+    const source = this.ctx.authority.getMarkdown()
+    const structural = this.collectStructuralFacts(source)
+    const input = collectDiagnosticsInput(this.ctx, structural, source)
+    const src = source ?? input.markdown ?? ''
     if (input.documentKey !== this.lastDocumentKey) {
       this.sourceRevision++
       this.lastDocumentKey = input.documentKey
@@ -489,7 +493,8 @@ export class DocumentDiagnosticsAuthority {
     // and the coverage report always describe the SAME snapshot.
     this.emitStandaloneObjectBlockInvariantAudit(computed.diagnostics)
     // V1 §26/§27 — the literal exclusion audit + hard gates (inline / fenced code).
-    this.emitLiteralExclusionAudit(input.markdown, computed.diagnostics)
+    // The rule itself always excludes literals. These scans only build opt-in reports.
+    if (hasRuntimeAuditConsumer()) this.emitLiteralExclusionAudit(input.markdown, computed.diagnostics)
     // Only a PASSING canonical authority may emit the real-gap audit — a
     // polluted sequence (invariant FAIL) must never publish gap facts.
     if (structural.headingAuthority?.decision === 'PASS') {
@@ -511,7 +516,11 @@ export class DocumentDiagnosticsAuthority {
     // R10 Closure §2.2 — structural provenance joins it too: the same content
     // read from a degraded mirror is NOT the same fact as a verified read.
     // Phase 7R.3.11.8-B §32 — identical-state recomputes do NOT re-publish.
-    const fingerprint = `${nextSnapshot.documentKey ?? ''}|struct:${structuralVerified ? 'V' : 'D'}|${nextSnapshot.diagnostics
+    // Even an unchanged gap count needs new source offsets and a visible-row
+    // decision when the surrounding text has changed.
+    const gapRevision = nextSnapshot.diagnostics.some(d => d.code === 'EXCESSIVE_INTERNAL_BLANK_LINES'
+      || d.code === 'DOCUMENT_TRAILING_BLANK_LINES_EXCESSIVE') ? this.sourceRevision : ''
+    const fingerprint = `${nextSnapshot.documentKey ?? ''}|gap:${gapRevision}|struct:${structuralVerified ? 'V' : 'D'}:${input.statusVerified ?? ''}|${nextSnapshot.diagnostics
       .map(d => `${d.severity}:${d.code}:${d.targetIdentity ?? d.stableIdentity ?? ''}${this.diagnosticFactSuffix(d)}`)
       .sort()
       .join(';')}`
@@ -535,7 +544,7 @@ export class DocumentDiagnosticsAuthority {
     // Capability Matrix V1 §14 — ONE capability audit per recompute (event-driven,
     // never a poll): the registry-derived counts + decision, emitted before the
     // NOOP early-return so it fires exactly once per recompute either way.
-    this.emitDiagnosticCapabilityAudit(input.documentKey, publishDecision)
+    if (hasRuntimeAuditConsumer()) this.emitDiagnosticCapabilityAudit(input.documentKey, publishDecision)
     if (fingerprint === this.lastContentFingerprint) {
       // §21/§22 — the bridge is consumed POST-COMMIT (never at the start of the
       // recompute): the evidence state must describe a CONSISTENT snapshot, so
@@ -596,7 +605,7 @@ export class DocumentDiagnosticsAuthority {
     this.degradedRetryCount++
     const timer = this.retry = setTimeout(() => {
       this.retry = undefined
-      if (this.degradedRetryKey !== key) return
+      if (this.degradedRetryKey !== key || documentKey !== this.ctx.authority.getDocumentKey()) return
       this.recompute('STRUCTURE_READY_RETRY')
     }, 180)
     // Node (unit tests) must not be kept alive by a pending forensic retry.
@@ -1363,7 +1372,7 @@ export class DocumentDiagnosticsAuthority {
     return { ...this.coverageHeadingAutoNumberConflict }
   }
 
-  private collectStructuralFacts(): {
+  private collectStructuralFacts(sourceMarkdown: string | null): {
     headings: DiagnosticHeadingFact[]
     h1Facts: DiagnosticH1Fact[] | null
     headingAuthority: HeadingDiagnosticAuthority
@@ -1434,7 +1443,6 @@ export class DocumentDiagnosticsAuthority {
     // Phase 7R.3.11.8B.4.1 — Source Syntax Diagnostics: latent ATX heading
     // markers from RAW Markdown, ONLY when the canonical frame is READY (a
     // trustworthy "not canonical" verdict requires a trustworthy frame).
-    const sourceMarkdown = this.ctx.authority.getMarkdown()
     const latentAtxScan = authority?.state === 'READY' && sourceMarkdown != null
       ? detectLatentAtxMarkers(
           sourceMarkdown,
@@ -1549,7 +1557,7 @@ export class DocumentDiagnosticsAuthority {
     // RAW Markdown token stays the source-layer identity (validity), while
     // `semanticDestination` is the vault-relative canonical path resolved from
     // the DOCUMENT base directory (DOM-layer comparison).
-    const markdown = this.ctx.authority.getMarkdown()
+    const markdown = sourceMarkdown
     const activeFilePath = this.ctx.authority.getActiveFilePath()
     const vaultRoot = this.ctx.authority.vaultRoot
     // ── V5.12-R8 §4 — unified Figure Source Occurrences (ONE scanner) ──────

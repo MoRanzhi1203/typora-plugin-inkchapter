@@ -256,7 +256,9 @@ describe('DRAWER-H content-fit height authority', () => {
     openDrawer()
     setItems(h, 0)
     const empty = document.querySelector('.inkchapter-doc-drawer__item--empty')
-    expect(empty).toBeTruthy()
+    expect(empty).toBeNull()
+    expect(h['drawerEl']?.hidden).toBe(true)
+    expect(h['drawerListEl']?.childElementCount).toBe(0)
     const { bottom } = drawerStyle(h)
     expect(bottom).toBe('') // content-sized, never stretched
     h.dispose()
@@ -329,7 +331,9 @@ describe('DRAWER-H content-fit height authority', () => {
     setItems(h, 0)
     const h0 = simulatedDrawerHeight(h)
     expect(h0).toBeLessThan(h1)
-    expect(document.querySelector('.inkchapter-doc-drawer__item--empty')).toBeTruthy()
+    expect(document.querySelector('.inkchapter-doc-drawer__item--empty')).toBeNull()
+    expect(h['drawerEl']?.hidden).toBe(true)
+    expect(h['drawerListEl']?.childElementCount).toBe(0)
     h.dispose()
   })
 

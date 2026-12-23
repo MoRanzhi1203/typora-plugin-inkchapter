@@ -4642,6 +4642,7 @@ function stampSourceLineFallbacks(
   input: DocumentDiagnosticsInput,
   diagnostics: readonly DocumentDiagnostic[],
 ): DocumentDiagnostic[] {
+  if (!diagnostics.length) return []
   const markdown = typeof input.markdown === 'string' ? input.markdown : ''
   if (markdown === '') return [...diagnostics]
   const headingLines = collectSourceHeadingLines(markdown)

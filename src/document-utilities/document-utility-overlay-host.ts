@@ -3037,8 +3037,7 @@ export class DocumentUtilityOverlayHost {
   private diagnosticsRecomputeMaxWaitAt: number | null = null
   private snapshot: DocumentDiagnosticsSnapshot | null = null
   /** R98 — bounded first-check retry when the panel opens before reconcile committed. */
-  private initialDiagnosticsCheckAt = new Map<string, number>()
-  private initialDiagnosticsCheckCount = new Map<string, number>()
+  private initialDiagnosticsCheck?: { key: string; at: number; attempts: number; timer?: ReturnType<typeof setTimeout> }
   /** R108/R110 — the ONE recheck owned by the fix transaction (never held). */
   private diagnosticAuthoritativeRecheck = false
   /** Phase 7R.3.11.8B.5 — multi-target locate cycle cursor per diagnosticId. */
@@ -3608,7 +3607,25 @@ export class DocumentUtilityOverlayHost {
   /** Phase 7R.3.11.8B.7.1 — latest PUBLISHED diagnostic snapshot (read-only
    *  authority for the control-surface invariant / stale-snapshot detection). */
   getSnapshot(): DocumentDiagnosticsSnapshot | null {
-    return this.diagnostics.getSnapshot()
+    const raw = this.diagnostics.getSnapshot()
+    return raw && raw === this.lastRawAdmittedSnapshot ? this.snapshot : raw
+  }
+
+  /** Preserve preview identity, but never expose a source-only blank row that
+   * Typora did not render or a provisional fast-path result as a checked fact. */
+  snapshotFor(key: string | null, markdown: string, refresh = false): DocumentDiagnosticsSnapshot | null {
+    const checked = this.diagnostics.snapshotFor(key, markdown, refresh)
+    if (!checked || this.diagnosticFixController?.isBusy()) return null
+    const raw = this.diagnostics.getSnapshot()
+    if (!raw || !this.snapshot || this.snapshot.documentKey !== key) return null
+    if (raw !== this.lastRawAdmittedSnapshot) {
+      // A provisional blank pass can outlive a NOOP publish. Only the checked
+      // frame is usable, and only after the settled source has been admitted.
+      if (this.diagnosticsRecomputeTimer != null || raw.revision !== this.snapshot.revision) return null
+      return checked
+    }
+    if (this.snapshot !== raw && checked.sourceRevision === raw.sourceRevision) return this.snapshot
+    return checked
   }
 
   /**
@@ -3616,6 +3633,12 @@ export class DocumentUtilityOverlayHost {
    * (image evidence warm). It never performs IO itself.
    */
   requestDiagnosticsRecompute(reason = 'ASYNC_EVIDENCE_READY'): void {
+    if (this.disposed) return
+    if (reason === 'DOCUMENT_SOURCE_CHANGED') {
+      this.scheduleDiagnosticsRecompute(reason, false)
+      return
+    }
+    this.cancelPendingDiagnosticsRecompute()
     try { this.diagnostics.recompute(reason) } catch { /* fail-open */ }
   }
 
@@ -4073,7 +4096,6 @@ export class DocumentUtilityOverlayHost {
     // measured at this SINGLE commit boundary (after the projection is derived
     // from the SAME snapshot, so UI-count parity is a real measurement).
     this.commitEmptyDocumentShortCircuit(admitted, previousDiagnosticIds)
-    if (this.drawerOpen) this.renderDrawer()
     profileAfterDrawer = profileNow()
     // Internal Blank-Line Policy V1 §27/§33 — the source audit + the Toolbar
     // warning-count parity witness at the SAME commit boundary that drives the
@@ -4082,7 +4104,6 @@ export class DocumentUtilityOverlayHost {
     // SORT-P0 §7 — the REAL source-order audit at the SAME commit boundary.
     // 抽屉关闭时投影/排序审计是纯展示成本，不参与诊断与标记，因此跳过；
     // 打开时由 `renderDrawerBody` 在渲染边界内统一发出。
-    if (this.drawerOpen) this.emitSourceOrderAudit(this.buildDrawerProjections())
     this.checkInternalBlankLineToolbarParity(admitted)
     // ── §5 (live-update closure) — the ACTIVE visual MUST follow the PUBLISHED
     // snapshot. A stable-id fact change (blank COUNT 2→4) keeps the diagnostic
@@ -4943,6 +4964,7 @@ export class DocumentUtilityOverlayHost {
     // Diagnostics subscription → toolbar badge + live drawer re-render.
     this.disposables.push(this.diagnostics.subscribe((snapshot) => {
       if (!snapshot && this.opts.ctx.authority.getHeadingChecks?.().enabled === false) {
+        this.cancelPendingDiagnosticsRecompute()
         this.commitAdmittedSnapshot(null, 'DETECTION_DISABLED')
         this.clearHeadingDiagnosticMarkers()
         this.retireDiagnosticSelection()
@@ -4988,7 +5010,10 @@ export class DocumentUtilityOverlayHost {
     this.reconcileActiveDocument('INITIAL_ACTIVE_DOCUMENT')
 
     // Refresh diagnostics when a frame commits or a check preference changes.
-    this.opts.onDiagnosticsTrigger?.((reason) => this.reconcileActiveDocument(reason))
+    this.opts.onDiagnosticsTrigger?.(reason => {
+      if (reason === 'DOCUMENT_SOURCE_CHANGED') this.requestDiagnosticsRecompute(reason)
+      else this.reconcileActiveDocument(reason)
+    })
 
     // Phase 7R.3.11.8-B §7 — event-driven editor mutation trigger (rAF-coalesced).
     // Covers raw source / trailing-blank-line changes and live heading edits.
@@ -5044,10 +5069,16 @@ export class DocumentUtilityOverlayHost {
             // semantic pass for it would start with a whole-document structural
             // serialization that can never publish (pure self-wake). Only real
             // editor content mutations may request the formal recompute.
-            if (realContentMutation) {
+            if (realContentMutation && this.liveChecksEnabled()) {
               // 空行规则快速通路：同一帧内只重算空行诊断（不再等 300ms 全量去抖）。
               // V2 §5.3 — 视觉 patch 就在本 rAF 内完成，诊断重算排在其后。
-              this.queueBlankFastRecompute(records, { visualNow: true })
+              // Editing text inside a non-empty paragraph cannot move a blank row
+              // boundary. Keep active gap painting and block changes on the fast path.
+              if (this.activeGapGroup || records.some(record => {
+                const target = record.target.nodeType === 1 ? record.target as Element : record.target.parentElement
+                const paragraph = target?.closest('#write > p')
+                return !paragraph || !paragraph.textContent?.trim()
+              })) this.queueBlankFastRecompute(records, { visualNow: true })
               this.scheduleDiagnosticsRecompute('DOCUMENT_MUTATION', true)
             }
             this.scheduleGeometrySync('content-mutation')
@@ -14703,7 +14734,7 @@ export class DocumentUtilityOverlayHost {
    * 脏区间覆盖超过全文 20% / 尚无已提交快照。
    */
   private runBlankFastRecompute(): void {
-    if (this.disposed) return
+    if (!this.liveChecksEnabled()) return
     const nowMs = (): number => (typeof performance !== 'undefined' ? performance.now() : Date.now())
     const t0 = nowMs()
     const queuedAt = this.blankFastQueuedAtMs
@@ -18419,12 +18450,14 @@ export class DocumentUtilityOverlayHost {
   private reevaluateInternalBlankLineMode(): void {
     if (this.disposed) return
     const mode = detectDocumentEditingMode(typeof document !== 'undefined' ? document : null)
-    if (mode === this.lastInternalBlankEditingMode) return
+    if (mode === this.lastInternalBlankEditingMode && mode === this.lastDocEndBlankEditingMode) return
     const raw = this.lastRawAdmittedSnapshot
     if (raw == null) { this.lastInternalBlankEditingMode = mode; return }
-    const decided = this.reconcileInternalBlankLineDiagnostics(raw)
+    if (!this.liveChecksEnabled() || raw.documentKey !== this.opts.ctx.authority.getDocumentKey()) return
+    this.lastInternalBlankEditingMode = mode
+    this.commitAdmittedSnapshot(raw, 'EDITING_MODE_CHANGED')
+    const decided = this.snapshot
     if (decided == null) return
-    this.snapshot = decided
     this.coverageInternalBlankDecision.INTERNAL_BLANK_LINE_MODE_RE_EVALUATED_COUNT++
     emitRuntimeAudit(INTERNAL_BLANK_DECISION_AUDIT_EVENT, {
       documentKey: raw.documentKey ?? null,
@@ -18433,7 +18466,6 @@ export class DocumentUtilityOverlayHost {
       internalBlankDiagnosticCount: decided.diagnostics
         .filter(d => d.code === EXCESSIVE_INTERNAL_BLANK_LINES_CODE).length,
     })
-    if (this.drawerOpen) this.renderDrawer()
   }
 
   /** §9 — the read-only gate + coverage surface (runtime verification). */
@@ -21087,8 +21119,23 @@ export class DocumentUtilityOverlayHost {
    * invalidation stays on the rAF path (cheap) so markers never keep stale
    * coordinates while the semantic pass waits.
    */
+  private liveChecksEnabled(): boolean {
+    const authority = this.opts.ctx.authority
+    return !this.disposed && !authority.isComposing?.() && authority.getHeadingChecks?.().enabled !== false
+  }
+
   private scheduleDiagnosticsRecompute(reason: string, realContentMutation: boolean): void {
-    if (this.disposed) return
+    if (!this.liveChecksEnabled()) return
+    const authority = this.opts.ctx.authority
+    const key = authority.getDocumentKey()
+    if (!key) return
+    // The editor may report a late source event after the DOM pass finished.
+    // Only skip that notification, never a DOM change or an explicit recheck.
+    if (!realContentMutation && this.diagnosticsRecomputeTimer === null) {
+      const text = authority.getMarkdown()
+      if (text != null && this.diagnostics.snapshotFor(key, text)) return
+    }
+    const first = this.diagnosticsRecomputeTimer === null
     this.diagnosticsRecomputeReason = reason
     if (realContentMutation) this.diagnosticsRecomputeRealContentMutation = true
 
@@ -21103,7 +21150,11 @@ export class DocumentUtilityOverlayHost {
     this.diagnosticsRecomputeTimer = setTimeout(() => {
       this.diagnosticsRecomputeTimer = null
       this.diagnosticsRecomputeMaxWaitAt = null
-      if (this.disposed) return
+      if (!this.liveChecksEnabled() || key !== authority.getDocumentKey()) {
+        this.diagnosticsRecomputeRealContentMutation = false
+        return
+      }
+      const previous = this.diagnostics.getSnapshot()
       const pendingReason = this.diagnosticsRecomputeReason
       const realContent = this.diagnosticsRecomputeRealContentMutation
       this.diagnosticsRecomputeRealContentMutation = false
@@ -21113,11 +21164,26 @@ export class DocumentUtilityOverlayHost {
       // ── V5.14-R3 §P11 §10 — the stale fill width / chip anchor is rebuilt
       // once from the freshly committed snapshot.
       if (realContent) this.reconcileHeadingContentEdits(pendingReason)
+      if (previous === this.diagnostics.getSnapshot()) this.refreshDocumentHub()
     }, delay)
+    if (first && this.snapshot && !this.snapshot.errorCount && !this.snapshot.warningCount) this.refreshDocumentHub()
   }
 
   /** Cancel a pending debounced recompute (dispose / authoritative reconcile). */
   private cancelPendingDiagnosticsRecompute(): void {
+    if (this.initialDiagnosticsCheck?.timer != null) {
+      clearTimeout(this.initialDiagnosticsCheck.timer)
+      this.initialDiagnosticsCheck.timer = undefined
+    }
+    if (this.blankFastRaf != null) {
+      if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(this.blankFastRaf)
+      this.blankFastRaf = null
+    }
+    this.blankFastDirtyRanges = []
+    this.blankFastRequiresFullScan = false
+    this.blankFastFullScanReason = null
+    this.blankFastVisualStage = null
+    this.blankFastQueuedAtMs = null
     if (this.diagnosticsRecomputeTimer !== null) {
       clearTimeout(this.diagnosticsRecomputeTimer)
       this.diagnosticsRecomputeTimer = null
@@ -21899,6 +21965,8 @@ export class DocumentUtilityOverlayHost {
   /** NO_ACTIVE_DOCUMENT state: clear stale projection + suppress + clean locate. */
   private applyNoActiveDocumentState(): void {
     // Order: clear projected DOM first, then hide (per §12) — never a re-scan.
+    this.cancelPendingDiagnosticsRecompute()
+    this.initialDiagnosticsCheck = undefined
     this.clearToolbarProjection()
     this.applyToolbarPresentation('suppressed') // keeps the single toolbar instance
     if (this.drawerOpen) this.setDrawerOpen(false)
@@ -23743,7 +23811,7 @@ export class DocumentUtilityOverlayHost {
     this.documentHub = new DocumentHubController({
       mountEl: mount,
       actions: {
-        recheck: () => { void this.diagnostics.recompute('DOCUMENT_HUB_RECHECK') },
+        recheck: () => { this.requestDiagnosticsRecompute('DOCUMENT_HUB_RECHECK'); this.refreshDocumentHub() },
         toggleLock: () => this.toggleLock(),
         uploadAll: () => { this.opts.documentHub?.uploadAll() },
         downloadAll: () => { this.opts.documentHub?.downloadAll() },
@@ -23772,7 +23840,6 @@ export class DocumentUtilityOverlayHost {
       diagnosticList: this.drawerEl,
       onOpen: () => this.refreshDocumentHub(),
       onImagesHidden: () => this.opts.documentHub?.releaseImages?.(),
-      onDiagnosticsShown: () => this.renderDrawer(),
       onDiagnosticsHidden: () => this.retireDiagnosticSelection(),
     })
     this.documentHub.mount()
@@ -23928,7 +23995,6 @@ export class DocumentUtilityOverlayHost {
       entry.addEventListener('click', () => this.openDrawer('all'))
       control.appendChild(entry)
     }
-    this.refreshDocumentHub()
   }
 
   /**
@@ -23970,18 +24036,26 @@ export class DocumentUtilityOverlayHost {
     // R98 — never leave an initialized document in a fabricated "未检查" state
     // just because the panel was opened before the first reconcile committed.
     // ONE bounded retry per document; it reuses the production recompute.
-    if (documentPath != null && documentKey != null
+    const enabled = this.opts.ctx.authority.getHeadingChecks?.().enabled !== false
+    if (enabled && documentPath != null && documentKey != null
       && (this.snapshot == null || snapshotStale)) {
-      const last = this.initialDiagnosticsCheckAt.get(documentKey) ?? 0
-      const attempts = this.initialDiagnosticsCheckCount.get(documentKey) ?? 0
-      if (attempts < 3 && Date.now() - last > 1500) {
-        this.initialDiagnosticsCheckAt.set(documentKey, Date.now())
-        this.initialDiagnosticsCheckCount.set(documentKey, attempts + 1)
-        setTimeout(() => {
+      const last = this.initialDiagnosticsCheck?.key === documentKey ? this.initialDiagnosticsCheck : undefined
+      const attempts = last?.attempts ?? 0
+      if (attempts < 3 && (!last || Date.now() - last.at > 1500)) {
+        if (this.initialDiagnosticsCheck?.timer != null) clearTimeout(this.initialDiagnosticsCheck.timer)
+        this.initialDiagnosticsCheck = { key: documentKey, at: Date.now(), attempts: attempts + 1 }
+        this.initialDiagnosticsCheck.timer = setTimeout(() => {
+          if (this.initialDiagnosticsCheck?.key !== documentKey) return
+          this.initialDiagnosticsCheck.timer = undefined
+          if (!this.liveChecksEnabled() || documentKey !== this.opts.ctx.authority.getDocumentKey() || this.snapshot?.documentKey === documentKey) return
           try { this.diagnostics.recompute('DOCUMENT_HUB_INITIAL_CHECK') } catch { /* fail-open */ }
           try { this.refreshDocumentHub() } catch { /* fail-open */ }
         }, 0)
       }
+    }
+    if (this.initialDiagnosticsCheck && (!enabled || this.snapshot?.documentKey === documentKey)) {
+      if (this.initialDiagnosticsCheck.timer != null) clearTimeout(this.initialDiagnosticsCheck.timer)
+      this.initialDiagnosticsCheck = undefined
     }
     const noDoc = documentPath == null
       || snapshotStale
@@ -24045,8 +24119,8 @@ export class DocumentUtilityOverlayHost {
     // warning stays ONE warning; the list still renders N clickable rows.
     const facts = {
       hasDocument: documentPath != null,
-      diagnosticsEnabled: this.opts.ctx.authority.getHeadingChecks?.().enabled !== false,
-      checking: false,
+      diagnosticsEnabled: enabled,
+      checking: this.diagnosticsRecomputeTimer !== null && !projection.errorCount && !projection.warningCount,
       structuralVerified: this.snapshot?.statusVerified ?? (this.snapshot?.structuralVerified !== false),
       hasProjection: projection.hasProjection && !noDoc,
       errorCount: noDoc ? 0 : projection.errorCount,
@@ -25691,7 +25765,7 @@ export class DocumentUtilityOverlayHost {
   }
 
   private renderDrawerBody(): void {
-    if (!this.drawerEl || !this.drawerListEl) return
+    if (!this.drawerEl || !this.drawerListEl || !this.drawerOpen) return
     const snapshot = this.snapshot
     const activeKey = this.opts.ctx.authority.getDocumentKey()
     if (!snapshot || snapshot.documentKey == null || snapshot.documentKey !== activeKey) {
@@ -25702,11 +25776,8 @@ export class DocumentUtilityOverlayHost {
       this.drawerRowMountGeneration++
       this.lastDrawerStructureSignature = null
       this.lastDrawerContentSignature = null
-      // Phase 7R.3.11.4 — never render stale items: show a pending placeholder.
-      const pending = document.createElement('div')
-      pending.className = 'inkchapter-doc-drawer__item--empty'
-      pending.textContent = snapshot && snapshot.documentKey !== activeKey ? '正在刷新当前文档…' : '没有活动文档'
-      this.drawerListEl.replaceChildren(pending)
+      this.drawerEl.hidden = true
+      this.drawerListEl.replaceChildren()
       emitRuntimeAudit('DOCUMENT-UTILITY-DIAGNOSTIC-SNAPSHOT', {
         action: 'DRAWER_RENDERED',
         documentKey: snapshot?.documentKey ?? null,
@@ -25725,6 +25796,16 @@ export class DocumentUtilityOverlayHost {
     // severity counts are document-only.
     const documentDiagnostics = this.documentDiagnostics()
     const documentCounts = countDocumentSeverities(documentDiagnostics)
+    this.drawerEl.hidden = !documentDiagnostics.length
+    if (!documentDiagnostics.length) {
+      this.drawerListEl.replaceChildren()
+      this.lastDrawerStructureSignature = this.lastDrawerContentSignature = null
+      this.scheduleDrawerContentAudit()
+      return
+    }
+    const header = this.drawerFiltersEl?.parentElement
+    const singleSeverity = [documentCounts.error, documentCounts.warning, documentCounts.info].filter(count => count > 0).length <= 1
+    if (header) header.hidden = singleSeverity && documentDiagnostics.length < 4 && this.drawerFilter === 'all' && this.drawerTypeFilter === 'all' && !this.drawerGrouped
     // §5/§8/§16 — decide the update MODE from the STRUCTURE signature BEFORE any
     // DOM write. `ACTIVE_PATCH` (row set unchanged) must NEVER rebuild the list.
     const projections = this.buildDrawerProjections()
@@ -25899,17 +25980,7 @@ export class DocumentUtilityOverlayHost {
     }
     this.drawerListEl.replaceChildren()
     this.drawerRowMountGeneration++
-    if (documentDiagnostics.length === 0) {
-      const ok = document.createElement('div')
-      ok.className = 'inkchapter-doc-drawer__item--empty'
-      const icon = document.createElement('span')
-      icon.className = 'inkchapter-doc-drawer__empty-icon'
-      setIcon(icon, 'check')
-      const label = document.createElement('span')
-      label.textContent = '检测通过'
-      ok.append(icon, label)
-      this.drawerListEl.appendChild(ok)
-    } else if (filtered.length === 0) {
+    if (filtered.length === 0) {
       // Current filter yields nothing after a live refresh — show neutral hint.
       const none = document.createElement('div')
       none.className = 'inkchapter-doc-drawer__item--empty'

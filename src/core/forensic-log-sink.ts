@@ -341,6 +341,10 @@ export function isRuntimeAuditSinkRequested(): boolean {
  * Unified audit facade. Console + file-backed sink in one place.
  * Pure logger — carries no business logic.
  */
+export function hasRuntimeAuditConsumer(): boolean {
+  return enabled || isRuntimeAuditConsoleRequested()
+}
+
 export function emitRuntimeAudit(
   event: string,
   payload?: Record<string, unknown>,
