@@ -2834,6 +2834,7 @@ function normalizeHeadingSourceText(text: string): string {
 export class DocumentUtilityOverlayHost {
   isSourceLocked(): boolean { return this.editGuard?.isLocked() ?? true }
 
+  private linkIssueStyle?: HTMLStyleElement
   private root: HTMLDivElement | null = null
   private toolbarEl: HTMLDivElement | null = null
   private navigatorEl: HTMLDivElement | null = null
@@ -3992,6 +3993,33 @@ export class DocumentUtilityOverlayHost {
     }
   }
 
+  /** Paint explicit, diagnosed links outside #write. Typora can redraw its own
+   * anchors without a listener, an extra DOM pass or an edit to the source. */
+  private showLinkIssues(frame: DocumentDiagnosticsSnapshot | null): void {
+    if (!this.root) return
+    if (!this.linkIssueStyle && !frame?.diagnostics.length) return
+    const ids = new Set<string>()
+    for (const issue of frame?.diagnostics ?? []) {
+      if (issue.code !== 'OBJECT_REFERENCE_MISSING' && issue.code !== 'OBJECT_ID_DUPLICATE') continue
+      const id = issue.metadata?.['objectLinkId']
+      if (typeof id === 'string' && /^[a-z0-9_-]+$/.test(id)) ids.add(id)
+    }
+    if (!ids.size) {
+      this.linkIssueStyle?.remove()
+      this.linkIssueStyle = undefined
+      return
+    }
+    const selectors = Array.from(ids, id =>
+      'body:not(.typora-sourceview-on) #write .md-link > a.md-inner-link[title^="ic:"][href="#' + id + '"]')
+    const css = selectors.join(',') + '{text-decoration: underline wavy var(--ic-danger, #c05252) !important; text-underline-offset: .16em;}'
+    if (!this.linkIssueStyle) {
+      this.linkIssueStyle = document.createElement('style')
+      this.linkIssueStyle.dataset.inkLinkIssues = ''
+      this.root.appendChild(this.linkIssueStyle)
+    }
+    if (this.linkIssueStyle.textContent !== css) this.linkIssueStyle.textContent = css
+  }
+
   private commitAdmittedSnapshot(snapshot: DocumentDiagnosticsSnapshot | null, source: string): void {
     // TEMP-PROFILE — 分段计时，定位 commit 内的同步展示成本。
     const profileNow = (): number => (typeof performance !== 'undefined' ? performance.now() : Date.now())
@@ -4017,6 +4045,7 @@ export class DocumentUtilityOverlayHost {
       this.reconcileInternalBlankLineDiagnostics(snapshot),
     )
     this.snapshot = admitted
+    this.showLinkIssues(admitted)
     profileAfterReconcile = profileNow()
     // ── EOF-R5 §3/§4 — PASSIVE EOF VISUAL SYNC. The excess band + `多余 N 空行`
     // label used to be written ONLY by the locate/click transaction, so a passive
@@ -5298,6 +5327,7 @@ export class DocumentUtilityOverlayHost {
     this.lastNavAvoidSignature = ''
     this.lastDpr = null
     this.editGuard.dispose()
+    this.showLinkIssues(null)
     this.root?.remove()
     this.root = null
     emitRuntimeAudit('DOCUMENT-UTILITY-LIFECYCLE', {
@@ -21778,6 +21808,7 @@ export class DocumentUtilityOverlayHost {
       if (full) {
         // V5.2 — a real document switch collapses the expandable toolbar and
         // drops the previous document's detail list.
+        this.showLinkIssues(null)
         this.documentHub?.resetDocument()
         this.drawerListEl?.replaceChildren()
         this.drawerFilter = 'all'
@@ -21992,6 +22023,7 @@ export class DocumentUtilityOverlayHost {
     // Order: clear projected DOM first, then hide (per §12) — never a re-scan.
     this.cancelPendingDiagnosticsRecompute()
     this.initialDiagnosticsCheck = undefined
+    this.showLinkIssues(null)
     this.clearToolbarProjection()
     this.applyToolbarPresentation('suppressed') // keeps the single toolbar instance
     if (this.drawerOpen) this.setDrawerOpen(false)

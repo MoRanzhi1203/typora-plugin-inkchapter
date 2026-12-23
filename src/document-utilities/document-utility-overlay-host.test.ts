@@ -783,6 +783,32 @@ describe('source notifications share the live detection scheduler', () => {
     } finally { h.dispose() }
   })
 
+  it('marks only diagnosed object links, outside Markdown, and clears them on correction', () => {
+    const h = mountHost()
+    const body = document.createElement('div')
+    body.id = 'write'
+    body.innerHTML = '<p><span class="md-link"><a class="md-inner-link" title="ic:ref" href="#tab-a">表 3</a></span> <a href="#tab-a">普通文字</a></p>'
+    document.body.append(body)
+    const item = { ...makeDiag('error','missing','引用目标缺失'), code:'OBJECT_REFERENCE_MISSING', metadata:{ objectLinkId:'tab-a' } }
+    const publish = (diagnostics: typeof item[]) => {
+      const frame = { ...h.diagnostics.getSnapshot(), documentKey:'doc:key', diagnostics, errorCount:diagnostics.length, warningCount:0, infoCount:0 }
+      ;(h as unknown as { commitAdmittedSnapshot(s: unknown, reason: string): void }).commitAdmittedSnapshot(frame,'SUBSCRIPTION')
+    }
+    publish([]) // mount the existing locate layer before comparing the editor DOM
+    const source = body.innerHTML
+    publish([item,item])
+    expect(body.innerHTML).toBe(source)
+    const css = document.querySelector('style[data-ink-link-issues]')?.textContent ?? ''
+    expect(css.match(/#tab-a/g)).toHaveLength(1)
+    const selector = css.split('{')[0].trim()
+    expect(Array.from(document.querySelectorAll(selector))).toEqual([body.querySelector('.md-inner-link')])
+    document.body.classList.add('typora-sourceview-on')
+    try { expect(document.querySelector(selector)).toBeNull() }
+    finally { document.body.classList.remove('typora-sourceview-on') }
+    publish([])
+    expect(document.querySelector('style[data-ink-link-issues]')).toBeNull()
+  })
+
   it('serves an exact clean recheck during a provisional blank update without admitting stale reads', () => {
     vi.useFakeTimers()
     let markdown = '正文。\n'

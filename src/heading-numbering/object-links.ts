@@ -30,6 +30,7 @@ export interface ObjectReference extends ObjectLink {
   display: ReferenceDisplay
 }
 export interface ObjectLinkIssue {
+  objectLinkId?: string
   code: 'invalid' | 'type' | 'competing' | 'orphan' | 'duplicate' | 'missing' | 'ambiguous' | 'unavailable' | 'stale' | 'number-conflict'
   range: SourceRange
 }
@@ -133,7 +134,7 @@ export function scanObjectLinks(markdown: string, blocks: ReadonlyMap<number, So
     for (const node of block.children) visit(node, block.type === 'paragraph' && block.children.length === 1)
   }
   for (const { id, range } of result.definitions.values()) {
-    if (result.duplicates.has(id)) result.issues.push({ code: 'duplicate', range })
+    if (result.duplicates.has(id)) result.issues.push({ code: 'duplicate', range, objectLinkId: id })
   }
   return result
 }
@@ -168,7 +169,7 @@ export function resolveObjectReferences(links: ObjectLinks, targets: ReadonlyMap
     const state = links.duplicates.has(ref.id) ? 'ambiguous' : !target ? 'missing'
       : !expectedText || expectedText.length > 1024 || unsafe.test(expectedText) ? 'unavailable'
       : ref.text === expectedText ? 'current' : 'stale'
-    if (state !== 'current') links.issues.push({ code: state, range: ref.range })
+    if (state !== 'current') links.issues.push({ code: state, range: ref.range, ...(state === 'missing' && { objectLinkId: ref.id }) })
     return { ...ref, state, targetIndex: target?.index, expectedText }
   })
 }

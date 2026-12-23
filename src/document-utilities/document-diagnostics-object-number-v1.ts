@@ -85,7 +85,7 @@ export function computeObjectNumberDiagnosticFacts(
   const sourceLines = buildLineSpans(markdown)
   const checksNumber = (kind: NumberedObjectKind) => kind === 'formula' || facts.configs[kind]?.checkNumbering !== false
   const stale = new Map(registry.references.filter(ref => ref.state === 'stale').map(ref => [ref.range.start, ref]))
-  for (const { code: reason, range } of registry.issues) {
+  for (const { code: reason, range, objectLinkId } of registry.issues) {
     const ref = reason === 'stale' && stale.get(range.start)
     const target = ref && ref.targetIndex != null ? registry.objects[ref.targetIndex]
       : reason === 'number-conflict' ? registry.at(range.start) : undefined
@@ -99,7 +99,7 @@ export function computeObjectNumberDiagnosticFacts(
     out.push(makeDiagnostic(input, {
       code, kind: 'link', identity: 'object-link:' + start, message, detail: message,
       location: { kind: 'source-range', startLine: range.startLine, startColumn, rawText: markdown.slice(start, range.end) },
-      metadata: { reason, objectSourceHash: revision, ...(repair && { objectEdits:[repair] }) }, severity,
+      metadata: { reason, objectSourceHash: revision, ...(objectLinkId && { objectLinkId }), ...(repair && { objectEdits:[repair] }) }, severity,
     }))
   }
   for (const item of registry.objects) {

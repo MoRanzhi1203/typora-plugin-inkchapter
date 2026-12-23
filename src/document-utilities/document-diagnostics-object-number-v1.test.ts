@@ -73,6 +73,7 @@ describe('R10 object number diagnostics', () => {
     const stale = code === 'OBJECT_REFERENCE_STALE'
     const severity = stale ? 'warning' : 'error'
     expect(hit?.severity).toBe(severity)
+    if (code === 'OBJECT_REFERENCE_MISSING' || code === 'OBJECT_ID_DUPLICATE') expect(hit?.metadata?.['objectLinkId']).toBe('tab-a')
     const location = hit!.location
     if (location?.kind !== 'source-range') throw new Error('Expected a source range for ' + code)
     expect(location.rawText).toBeTruthy()
