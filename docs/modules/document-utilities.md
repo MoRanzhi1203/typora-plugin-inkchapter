@@ -735,9 +735,7 @@
 
 ## §4 Edit Guard（编辑锁定）
 
-![文档管理中心的锁定页显示编辑中，右侧提供锁定按钮](../illustrations/edit-lock.png)
-
-*“编辑中”表示仍可输入；右侧按钮用于锁定当前窗口。*
+锁定后状态方块显示细外框，顶部按钮切换为“解锁”。选择和复制仍可用。要核对磁盘版本，请打开检测页的恢复入口或运行“墨章：文档版本与恢复”。
 
 - **per-documentKey 软锁**（非文件系统锁，禁 chmod/ACL/只读属性）。
 - LOCK 后：阻止 typing/IME/Backspace/Delete/Enter/Paste/Cut/Drop（`decision=BLOCK`，Markdown source 不变）；允许 selection/copy/scroll/diagnostics/locate/↑↓/outline 导航/文档切换。
