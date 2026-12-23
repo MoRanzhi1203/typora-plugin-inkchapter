@@ -52,6 +52,9 @@ export const activate: PackageFeature = ({ app, settings, home }, scope) => {
     facts?: () => ObjectNumberPersistenceFacts | null
     semanticName?: (el: HTMLElement) => string | undefined
   }>(kind + '.captions')
+  // Check can run without source-safety. Track only the editor we actually observe.
+  let candidate: Node | null = null
+  const isComposing = () => !!candidate?.isConnected && !!watched?.contains(candidate)
   const checks = new DocumentDiagnosticsAuthority({
     hasActiveDocument: active,
     authority: {
@@ -59,7 +62,7 @@ export const activate: PackageFeature = ({ app, settings, home }, scope) => {
       getMarkdown: () => active() ? editor.getMarkdown() : null,
       getStructuralMarkdown: () => readDocumentStructure(!active(), file()),
       getDiagnosticProfile: () => resolveDiagnosticProfile(settings.get('ui')?.diagnosticProfile ?? 'general'),
-      getHeadingChecks: checksForDocument,
+      getHeadingChecks: checksForDocument, isComposing,
       getCanonicalDuplicateIdentities: () => [], getCaptionDuplicateNames: () => [], vaultRoot: app.vault?.path ?? null,
     },
   }, {
@@ -97,11 +100,15 @@ export const activate: PackageFeature = ({ app, settings, home }, scope) => {
   const snapshot = () => valid && checksForDocument().enabled && active() && current === key() ? checks.getSnapshot() : null
   const view = new CheckView(snapshot, () => repair, () => recheck(), identities)
   const render = () => view.render(snapshot())
-  const recheck = () => {
+  function cancelPending() {
     if (timer !== undefined) clearTimeout(timer)
     timer = undefined
     valid = false
-    if (!checksForDocument().enabled) { checks.invalidate(); repair?.cancel(); view.reset(); return }
+  }
+  const recheck = () => {
+    cancelPending()
+    if (scope.signal.aborted || isComposing()) return
+    if (!checksForDocument().enabled) { clear(); return }
     bindBlocks()
     if (active()) {
       current = key()
@@ -117,9 +124,13 @@ export const activate: PackageFeature = ({ app, settings, home }, scope) => {
   }
   const schedule = () => {
     if (scope.signal.aborted) return
-    if (timer !== undefined) clearTimeout(timer)
-    valid = false
-    timer = setTimeout(recheck, 220)
+    if (!checksForDocument().enabled) {
+      if (current || timer !== undefined || watched) clear()
+      return
+    }
+    cancelPending()
+    if (!watched) bindBlocks()
+    if (!isComposing()) timer = setTimeout(recheck, 220)
   }
   // A native reload undo can replace a fence without emitting markdownEditor.edit.
   // Watch block replacement and language metadata only, never CodeMirror keystrokes.
@@ -127,22 +138,36 @@ export const activate: PackageFeature = ({ app, settings, home }, scope) => {
   const blocks = new MutationObserver(changes => {
     if (changes.some(c => c.type === 'attributes' ? (c.target as Element).matches('pre.md-fences') : c.target === watched)) schedule()
   })
-  function bindBlocks() {
-    const next = active() ? resolveBusinessContentRoot() : null
+  function composition(event: CompositionEvent) {
+    if (event.type === 'compositionstart' && event.target instanceof Node) {
+      candidate = event.target
+      cancelPending()
+    } else if (candidate === event.target) {
+      candidate = null
+      schedule()
+    }
+  }
+  function bindBlocks(next = active() ? resolveBusinessContentRoot() : null) {
     if (watched === next) return
+    watched?.removeEventListener('compositionstart', composition, true)
+    watched?.removeEventListener('compositionend', composition, true)
+    candidate = null
     blocks.disconnect(); watched = next
+    next?.addEventListener('compositionstart', composition, true)
+    next?.addEventListener('compositionend', composition, true)
     if (next) blocks.observe(next, { childList: true, subtree: true, attributes: true, attributeFilter: ['lang', 'data-lang'] })
   }
-  const reset = () => {
-    current = null; valid = false
-    blocks.disconnect(); watched = null
-    identities.clear(); repair?.cancel(); view.reset()
+  function clear() {
+    cancelPending()
+    current = null
+    bindBlocks(null)
+    identities.clear(); view.reset()
     checks.invalidate()
-    schedule()
   }
+  const reset = () => { clear(); schedule() }
   scope.own(() => {
-    if (timer !== undefined) clearTimeout(timer)
-    blocks.disconnect(); watched = null
+    cancelPending()
+    bindBlocks(null)
     checks.dispose(); view.dispose(); identities.clear()
   })
   scope.own(checks.subscribe(() => { if (valid) render() }))
