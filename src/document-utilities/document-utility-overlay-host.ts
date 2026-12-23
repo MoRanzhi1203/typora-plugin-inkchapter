@@ -14804,6 +14804,15 @@ export class DocumentUtilityOverlayHost {
       markdown,
       elevateHeadingIssues: this.opts.ctx.authority.getHeadingChecks?.().elevateHeadingIssues ?? false,
     })
+    // A clean-to-clean blank pass has nothing to paint. Publishing a provisional
+    // clone here would detach the admitted frame from an unchanged full recheck.
+    if (!diags.length && !base.diagnostics.length) {
+      this.blankFastCounters.runs++
+      this.emitBlankRealtimeProfile(base.documentKey, {
+        fallbackReason: degradedReason, diagnosticCount: 0, committed: false,
+      })
+      return
+    }
     const others = base.diagnostics.filter(d => d.code !== EXCESSIVE_INTERNAL_BLANK_LINES_CODE)
     const diagnostics = [...others, ...diags]
     const next: DocumentDiagnosticsSnapshot = {

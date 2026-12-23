@@ -783,6 +783,31 @@ describe('source notifications share the live detection scheduler', () => {
     } finally { h.dispose() }
   })
 
+  it('serves an exact clean recheck during a provisional blank update without admitting stale reads', () => {
+    vi.useFakeTimers()
+    let markdown = '正文。\n'
+    const h = new DocumentUtilityOverlayHost({
+      ctx: fakeContext({getMarkdown: () => markdown, getStructuralMarkdown: () => ({markdown, structural:true}),
+        getHeadingChecks: () => ({ enabled:true, elevateHeadingIssues:true, requireTitle:false })}),
+      providers: fakeProviders(),
+    })
+    try {
+      h.mount()
+      const previous = h.getSnapshot()!
+      expect(previous.diagnostics).toHaveLength(0)
+      const edit = h as unknown as { scheduleDiagnosticsRecompute(reason: string, real: boolean): void; runBlankFastRecompute(): void }
+      edit.scheduleDiagnosticsRecompute('DOM', true)
+      edit.runBlankFastRecompute()
+      expect(h.getSnapshot()).toBe(previous)
+      expect(h.snapshotFor('doc:key',markdown,true)?.diagnostics).toHaveLength(0)
+      expect(h.snapshotFor('other',markdown,true)).toBeNull()
+      const old = markdown
+      markdown = '改稿。\n'
+      expect(h.snapshotFor('doc:key',old,true)).toBeNull()
+      expect(h.snapshotFor('doc:key',markdown,true)!.sourceRevision).toBeGreaterThan(previous.sourceRevision)
+    } finally { h.dispose(); vi.useRealTimers() }
+  })
+
   it('uses one exact mirror per pass and advances source generation even if serialization omits the edit', () => {
     let text = '正文\n'
     const getMarkdown = vi.fn(() => text)
