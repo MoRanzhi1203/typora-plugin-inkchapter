@@ -62,24 +62,24 @@ it('rejects ambiguous, filtered out and stale image copy requests', () => {
 it('passes the selected occurrence and its original lease, never a URL-wide replacement', () => {
   const {root, click, convert, lease} = fixture()
   root.querySelectorAll<HTMLInputElement>('input[type=checkbox]')[1].click()
-  click('内嵌选中')
+  click('文档内嵌')
   const ref = parseMarkdownImageReferences(lease.markdown,lease.key)[1]
   expect(convert).toHaveBeenCalledWith('embed', expect.objectContaining({lease, targets:[ref.referenceId]}))
 })
 
 it('refuses stale, locked and mixed selections and never silently skips remote images', () => {
   const {root,click,current,convert} = fixture()
-  click('内嵌全部')
-  expect(root.querySelector('output')?.textContent).toContain('远程')
   click('全选当前')
-  click('内嵌选中')
+  click('文档内嵌')
+  expect(root.querySelector('output')?.textContent).toContain('远程')
+  expect(convert).not.toHaveBeenCalled()
   current.mockReturnValue(false)
-  click('提取选中')
+  click('本地项目')
   expect(root.querySelector('output')?.textContent).toContain('文档已变化')
   expect(convert).not.toHaveBeenCalled()
   const locked = fixture(true)
   locked.root.querySelector<HTMLInputElement>('input[type=checkbox]')!.click()
-  locked.click('内嵌选中')
+  locked.click('文档内嵌')
   expect(locked.convert).not.toHaveBeenCalled()
 })
 
@@ -104,7 +104,7 @@ it('prevents conflicting image jobs during an offline copy and restores the orig
   expect(receive).not.toHaveBeenCalled()
   expect(Array.from(root.querySelectorAll('button')).find(b => b.textContent === '取消转换')?.hidden).toBe(false)
   await Promise.resolve()
-  click('内嵌选中')
+  click('文档内嵌')
   expect(convert).not.toHaveBeenCalled()
   click('接收资源包')
   expect(receive).toHaveBeenCalledTimes(1)
@@ -114,7 +114,7 @@ it('prevents conflicting image jobs during an offline copy and restores the orig
   expect(offline).toHaveBeenCalledTimes(1)
 })
 
-it.each(['迁移选中至当前图库', '内嵌选中'])('keeps cancellation attached to a running %s job on repeated clicks', async label => {
+it.each(['集中图库', '文档内嵌'])('keeps cancellation attached to a running %s job on repeated clicks', async label => {
   const {root, click, convert, receive, cancel} = fixture()
   let release!: () => void
   const done = new Promise<void>(resolve => { release = resolve })
@@ -136,4 +136,17 @@ it.each(['迁移选中至当前图库', '内嵌选中'])('keeps cancellation att
   expect(stop.hidden).toBe(true)
   click('接收资源包')
   expect(receive).toHaveBeenCalledOnce()
+})
+
+it('converts only the current filtered selection, even after a wider selection of the same file', () => {
+  const {root, click, lease, convert} = fixture()
+  click('全选当前')
+  const search = root.querySelector('input')!
+  search.value = '第二'
+  search.dispatchEvent(new Event('input'))
+  expect(root.querySelector('output')?.textContent).toBe('当前 1 · 已选 1')
+  click('文档内嵌')
+  const second = parseMarkdownImageReferences(lease.markdown, lease.key)[1]
+  expect(convert).toHaveBeenCalledWith('embed', expect.objectContaining({lease, targets:[second.referenceId]}))
+  expect(root.textContent).not.toMatch(/内嵌全部|提取全部/)
 })

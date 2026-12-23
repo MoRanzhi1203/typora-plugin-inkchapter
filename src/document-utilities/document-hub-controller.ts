@@ -63,6 +63,7 @@ export interface DocumentHubControllerOptions {
   diagnosticList?: HTMLElement
   onDiagnosticsShown?: () => void
   onDiagnosticsHidden?: () => void
+  onImagesHidden?: () => void
 }
 
 const ROOT_CLASS = 'inkchapter-doc-toolbar-ui'
@@ -355,6 +356,10 @@ export class DocumentHubController {
     if (this.mode !== 'expanded') return
     this.mode = 'collapsed'
     if (this.tab === 'diagnostics') this.options.onDiagnosticsHidden?.()
+    if (this.tab === 'images') {
+      this.options.onImagesHidden?.()
+      if (this.model) this.model = { ...this.model, image: null }
+    }
     this.selectedDiagnosticId = null
     this.closePopup()
     if (this.fixPanelState != null) this.cancelFixPanel()
@@ -392,13 +397,18 @@ export class DocumentHubController {
       return
     }
     if (this.tab === 'diagnostics') this.options.onDiagnosticsHidden?.()
+    if (this.tab === 'images') {
+      this.options.onImagesHidden?.()
+      if (this.model) this.model = { ...this.model, image: null }
+    }
     this.tab = tab
     this.positionRoot()
     this.closePopup()
     if (this.fixPanelState != null) this.cancelFixPanel()
     if (tab === 'diagnostics') this.severityFilter = 'all'
     this.renderTabs()
-    this.renderPanel()
+    if (this.options.onOpen) this.options.onOpen()
+    else this.renderPanel()
     if (tab === 'diagnostics') this.options.onDiagnosticsShown?.()
     this.updateTabFocusability()
   }
@@ -502,10 +512,7 @@ export class DocumentHubController {
       return
     }
     if (this.tab === 'images') {
-      const tab = this.buildImagesTab(model)
-      const references = model.image?.referencePanel?.()
-      if (references) tab.appendChild(references)
-      panel.appendChild(tab)
+      panel.appendChild(this.buildImagesTab(model))
       return
     }
     panel.appendChild(this.buildLockTab(model))
@@ -970,14 +977,8 @@ export class DocumentHubController {
       text.textContent = '当前文档无图片'
       line.append(text, this.buildButton('设置', true, () => this.options.actions.openImageSettings()))
       box.appendChild(line)
-      // Disabled batch actions stay visible with their real reason on hover:
-      // the user must not wonder where the buttons went when the doc is empty.
-      const actions = this.buildLine('inkchapter-doc-expand__actions is-primary-actions')
-      actions.append(
-        this.buildButton('上传全部', false, () => {}, '当前文档没有图片引用', true),
-        this.buildButton('下载全部', false, () => {}, '当前文档没有图片引用', true),
-      )
-      box.appendChild(actions)
+      const receive = image.referencePanel?.()?.querySelector<HTMLButtonElement>('.ic-image-receive')
+      if (receive) line.appendChild(receive)
       return box
     }
 
@@ -985,6 +986,8 @@ export class DocumentHubController {
     const text = document.createElement('span')
     text.className = 'inkchapter-doc-expand__summary'
     text.textContent = `${image.scopeLabel} · ${image.referenceCount} 处引用`
+    if (image.resourceCount != null) text.textContent += ` · ${image.resourceCount} 个资源`
+    text.title = [image.policyText, image.insertionModeText, image.autoSyncText].filter(Boolean).join(' · ')
     overview.appendChild(text)
     box.appendChild(overview)
 
@@ -1003,16 +1006,9 @@ export class DocumentHubController {
       box.appendChild(resourceLine)
     }
 
-    const facts: string[] = []
-    if (image.insertionModeText) facts.push(`插入：${image.insertionModeText}`)
-    if (image.autoSyncText) facts.push(`自动同步：${image.autoSyncText}`)
-    if (facts.length > 0) {
-      const meta = document.createElement('div')
-      meta.className = 'inkchapter-doc-expand__meta'
-      meta.textContent = facts.join(' · ')
-      box.appendChild(meta)
-    }
-
+    const references = image.referencePanel?.()
+    const batch = references?.querySelector<HTMLElement>('.ic-image-batch') ?? box
+    if (batch !== box) batch.replaceChildren()
     const primary = this.buildLine('inkchapter-doc-expand__actions is-primary-actions')
     primary.append(
       this.buildButton('上传全部', model.actions.uploadAll, () => this.options.actions.uploadAll(),
@@ -1020,7 +1016,7 @@ export class DocumentHubController {
       this.buildButton('下载全部', model.actions.downloadAll, () => this.options.actions.downloadAll(),
         explainBatchActionDisabled('downloadAll', model), true),
     )
-    box.appendChild(primary)
+    batch.appendChild(primary)
 
     const secondary = this.buildLine('inkchapter-doc-expand__actions is-secondary')
     secondary.append(
@@ -1028,7 +1024,8 @@ export class DocumentHubController {
         explainBatchActionDisabled('dualLink', model), false, 'link'),
       this.buildButton('当前文档设置', true, () => this.options.actions.openImageSettings(), null, false, 'ghost'),
     )
-    box.appendChild(secondary)
+    batch.appendChild(secondary)
+    if (references) box.appendChild(references)
     return box
   }
 

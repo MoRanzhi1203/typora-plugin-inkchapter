@@ -257,7 +257,9 @@ describe('P0 navigator visibility — short documents hide, long documents show'
       vi.useFakeTimers()
       document.querySelector<HTMLButtonElement>('.inkchapter-doc-status')!.click()
       vi.advanceTimersByTime(300)
-      expect(summary).toHaveBeenCalled()
+      expect(summary).not.toHaveBeenCalled()
+      document.querySelector<HTMLButtonElement>('.inkchapter-doc-expand__tab[data-tab="images"]')!.click()
+      expect(summary).toHaveBeenCalledTimes(1)
       expect(isVisible()).toBe(true)
     } finally { h.dispose(); vi.useRealTimers() }
   })

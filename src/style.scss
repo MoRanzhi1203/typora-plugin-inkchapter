@@ -5016,11 +5016,24 @@ body.inkchapter-academic-width #write {
 
 .inkchapter-document-images {
   min-width: 0;
-  & > div { display: flex; gap: 5px; flex-wrap: wrap; margin: 6px 0; }
+  & > div { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 5px 0; }
+  .ic-image-selection { justify-content: space-between; font-size: 12px; }
+  .ic-image-ops { justify-content: space-between; margin-bottom: 0; }
+  details { position: relative; }
+  summary { cursor: pointer; padding: 4px 6px; }
+  .ic-image-menu {
+    display: grid; gap: 3px; position: absolute; right: 0; z-index: 2; min-width: 116px;
+    max-height: min(32vh, 300px); overflow-y: auto; border: 1px solid var(--ic-border);
+    background: var(--ic-surface); padding: 4px; border-radius: 5px;
+  }
+  .ic-image-ops .ic-image-menu { bottom: 100%; }
+  .ic-image-ops details:first-child .ic-image-menu { left: 0; right: auto; }
+  .ic-image-ops details:last-of-type .ic-image-menu { width: min(230px, 66vw); }
+  .ic-image-batch:empty, [hidden] { display: none; }
   input[type=search] { flex: 1; min-width: 80px; }
   button, input, select { font: inherit; color: inherit; }
   .ic-image-rows {
-    display: block; overflow: auto; max-height: min(32vh, 320px);
+    display: block; overflow: auto; max-height: min(40vh, 360px);
     & > div { display: grid; grid-template-columns: 18px 36px minmax(0,1fr); gap: 2px 6px; align-items: center; padding: 4px 0; }
     input, img { grid-row: span 2; }
     img { width: 36px; height: 36px; object-fit: contain; }
@@ -5080,7 +5093,7 @@ body.inkchapter-academic-width #write {
     }
     .inkchapter-document-images {
       overflow-wrap: anywhere;
-      .ic-image-ops button, select, input[type=search] {
+      .ic-image-ops button, .ic-image-selection button, select, input[type=search] {
         box-sizing: border-box; min-height: 28px; border-radius: 4px; border: 1px solid var(--ic-border);
         color: var(--ic-text); background: var(--ic-secondary); padding: 3px 6px;
       }

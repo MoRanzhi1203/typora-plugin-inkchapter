@@ -60,6 +60,7 @@ export interface DocumentImageBatchPreview {
 export function distinctTransfers<T extends Pick<BatchImageReference,'rawDestination'|'isLocal'|'isRemote'>>(refs:readonly T[],kind:'upload'|'download'|'dual-link') {
   const seen = new Set<string>()
   return refs.filter(ref=>{
+    if (!ref.isLocal && !ref.isRemote) return false
     if (kind === 'download' && !ref.isRemote || kind === 'upload' && !ref.isLocal || seen.has(ref.rawDestination)) return false
     seen.add(ref.rawDestination)
     return true

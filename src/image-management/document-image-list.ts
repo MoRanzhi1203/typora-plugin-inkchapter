@@ -13,6 +13,7 @@ export interface ImageSelection {
 
 export function buildImageReferencePanel(input: {
   lease: SourceLease
+  refs?: ReturnType<typeof parseMarkdownImageReferences>
   configs?: ObjectNumberingConfigs
   locked: boolean
   current(): boolean
@@ -27,18 +28,29 @@ export function buildImageReferencePanel(input: {
   projectMigration(): Promise<void>
 }) {
   const { lease } = input
-  const refs = parseMarkdownImageReferences(lease.markdown, lease.key)
+  const refs = input.refs ?? parseMarkdownImageReferences(lease.markdown, lease.key)
   const root = document.createElement('section')
   root.className = 'inkchapter-document-images'
   root.innerHTML = `<div><input type="search" placeholder="搜索图名、文件名" aria-label="搜索图片">
-    <select aria-label="来源"><option value="">全部来源</option><option>本地</option><option>内嵌</option><option>远程</option><option>异常</option></select>
+    <details><summary>筛选</summary><div class="ic-image-menu"><select aria-label="来源"><option value="">全部来源</option><option>本地</option><option>内嵌</option><option>远程</option><option>异常</option></select>
     <select aria-label="排序"><option>文档顺序</option><option>名称</option><option>体积</option></select>
-    <select aria-label="图片格式"><option value="">全部格式</option></select></div>
-    <div class="ic-image-rows"></div><div class="ic-image-ops"></div><output aria-live="polite"></output>`
+    <select aria-label="图片格式"><option value="">全部格式</option></select></div></details></div>
+    <div class="ic-image-selection"><output aria-live="polite"></output></div>
+    <div class="ic-image-rows"></div><div class="ic-image-ops">
+      <details><summary>转换存储</summary><div class="ic-image-menu"></div></details>
+      <details><summary>更多</summary><div class="ic-image-menu"><div class="ic-image-batch"></div></div></details>
+    </div>`
   const search = root.querySelector('input')!
   const [filter, sort, format] = Array.from(root.querySelectorAll('select'))
   const rows = root.querySelector<HTMLElement>('.ic-image-rows')!
   const ops = root.querySelector<HTMLElement>('.ic-image-ops')!
+  const [storage, more] = Array.from(ops.querySelectorAll<HTMLElement>('.ic-image-menu'))
+  const selection = root.querySelector<HTMLElement>('.ic-image-selection')!
+  for (const menu of Array.from(root.querySelectorAll('details'))) {
+    menu.ontoggle = () => {
+      if (menu.open) for (const other of Array.from(root.querySelectorAll('details'))) if (other !== menu) other.open = false
+    }
+  }
   const report = (message: string) => { root.querySelector('output')!.textContent = message }
   const live = () => input.current() || (report('文档已变化，请重新打开图片页'), false)
   const initial = renderedImages()
@@ -82,11 +94,14 @@ export function buildImageReferencePanel(input: {
   for (const type of new Set(items.map(({item}) => item.type))) format.add(new Option(type.toUpperCase(),type))
   let matching: typeof items = []
   function showCount() {
-    report(`选中 ${items.filter(({item}) => item.check.checked).length} / ${refs.length} 处引用`)
+    report(`当前 ${matching.length} · 已选 ${matching.filter(({item}) => item.check.checked).length}`)
   }
   function render() {
     matching = filterImages(items,search.value,filter.value,format.value,sort.selectedIndex)
+    const visible = new Set(matching)
+    for (const entry of items) if (!visible.has(entry)) entry.item.check.checked = false
     rows.replaceChildren(...matching.map(({item}) => item.row))
+    showCount()
   }
   search.oninput = filter.onchange = sort.onchange = format.onchange = render
   render()
@@ -100,19 +115,23 @@ export function buildImageReferencePanel(input: {
           item.missing = !stat.isFile()
           if (!item.missing) item.bytes = stat.size
         } catch { item.missing = true }
-        describe()
+        if (root.isConnected) describe()
       }))
-      if (!root.isConnected) return
+      if (!root.isConnected || !input.current()) return
     }
     if (sort.selectedIndex === 2 || filter.value === '异常') render()
   })()
-  function button(text: string, run: () => void, disabled = false) {
+  function button(text: string, run: () => void, disabled = false, parent = more) {
     const b = document.createElement('button')
     b.type = 'button'
     b.textContent = text
     b.disabled = disabled
-    b.onclick = () => { if (live()) run() }
-    ops.append(b)
+    b.onclick = () => {
+      const menu = b.closest('details')
+      if (menu) menu.open = false
+      if (live()) run()
+    }
+    parent.append(b)
     return b
   }
   // Only the task that started here may release the controls. A second
@@ -129,12 +148,12 @@ export function buildImageReferencePanel(input: {
     }
   }
   const taskButton = (label: string, run: () => Promise<void>) => button(label, () => runTask(run))
-  button('全选当前', () => {
+  selection.prepend(button('全选当前', () => {
     const select = matching.some(({item}) => !item.check.checked)
     for (const {item} of matching) item.check.checked = select
     showCount()
-  })
-  button('复制图片', async () => {
+  }, false, selection))
+  const copy = button('复制图片', async () => {
     const selected = items.filter(({item}) => item.check.checked)
     if (selected.length !== 1 || !matching.includes(selected[0])) return report('请在当前列表中只选一张图片')
     const img = selected[0].resolve(renderedImages())
@@ -146,33 +165,24 @@ export function buildImageReferencePanel(input: {
     } catch {
       if (live()) report('复制图片失败，请重试')
     }
-  })
-  for (const action of ['embed','extract'] as const) {
-    for (const all of [false,true]) {
-      button((action === 'embed' ? '内嵌' : '提取') + (all ? '全部' : '选中'), async () => {
-        const source = action === 'embed' ? '本地' : '内嵌'
-        const chosen = items.filter(({item}) => all ? item.source === source : item.check.checked)
-        if (!chosen.length) return report(`请先选择${source}图片`)
-        if (chosen.some(({item}) => item.source !== source)) return report(`本次只能处理${source}图片，请调整选区`)
-        if (all && action === 'embed' && items.some(({item}) => !['本地','内嵌'].includes(item.source)))
-          return report('仍有远程或异常引用，请先下载、修复或选择本地图片')
-        await runTask(() => input.convert(action, {lease, targets: chosen.map(({item}) => item.ref.referenceId), report}))
-      }, input.locked)
-    }
+  }, false, ops)
+  ops.insertBefore(copy, more.parentElement)
+  for (const [action, label] of [['embed','文档内嵌'], ['extract','本地项目'], ['migrate','集中图库']] as const) {
+    button(label, async () => {
+      const source = action === 'extract' ? '内嵌' : '本地'
+      const chosen = matching.filter(({item}) => item.check.checked)
+      if (!chosen.length) return report(`请先选择${source}图片`)
+      if (chosen.some(({item}) => item.source !== source)) return report(`本次只能处理${source}图片，请取消远程或其他来源的选择`)
+      await runTask(() => input.convert(action, {lease, targets: chosen.map(({item}) => item.ref.referenceId), report}))
+    }, input.locked, storage)
   }
-  button('迁移选中至当前图库', async () => {
-    const chosen = items.filter(({item}) => item.check.checked)
-    if (!chosen.length || chosen.some(({item}) => item.source !== '本地')) return report('请选择要迁移的本地图片')
-    await runTask(() => input.convert('migrate', {lease, targets: chosen.map(({item}) => item.ref.referenceId), report}))
-  }, input.locked)
   taskButton('单文件分享', input.share)
-  button('资源包', input.package)
-  taskButton('接收资源包', input.receive)
+  button('导出资源包', input.package)
+  taskButton('接收资源包', input.receive).className = 'ic-image-receive'
   taskButton('固定离线图片', input.pin)
   taskButton('离线工作副本', input.offline)
   taskButton('整项目图库迁移', input.projectMigration)
-  const cancel = button('取消转换', input.cancel)
+  const cancel = button('取消转换', input.cancel, false, ops)
   cancel.hidden = true
-  report(`共 ${refs.length} 处引用`)
   return root
 }

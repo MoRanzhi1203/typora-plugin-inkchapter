@@ -609,13 +609,18 @@ export default class extends Plugin<InkChapterSettings> {
     const settings = this.imageSettingsForEditor()
     if (!settings.enabled || this.source.binding().mismatch) return null
     const projectDirectory = resolveImagePlacement(this.app.workspace.activeFile ?? null, settings)
-    const preview = this.getDocumentImageBatchService().preview('dual-link')
+    const old = this.imageList
+    const lease = old && this.source.isCurrent(old.lease) ? old.lease : this.source.lease()
+    if (!path.isAbsolute(lease.key) || (lease !== old?.lease && !this.source.isCurrent(lease))) return null
+    const refs = old && lease === old.lease ? old.refs : parseMarkdownImageReferences(lease.markdown, lease.key)
+    const preview = this.getDocumentImageBatchService().preview('dual-link', refs)
     // 异步刷新资产知识（不阻塞面板；失败保持 unknown，不冒充“已复用”）。
-    void this.refreshDocumentHubAssetKnowledge()
+    void this.refreshDocumentHubAssetKnowledge(lease, refs)
     return {
       enabled: true,
       referenceCount: preview.totalReferences,
-      referencePanel: () => this.documentImageList(copyImage),
+      resourceCount: preview.distinctDestinations,
+      referencePanel: () => this.documentImageList(copyImage, lease, refs),
       localCount: preview.localReferences,
       remoteCount: preview.remoteReferences,
       reuseLocalCount: preview.reuseLocalCount,
@@ -634,18 +639,17 @@ export default class extends Plugin<InkChapterSettings> {
   }
 
   /** V5.1 — 从资产索引刷新“已验证”知识（节流；只读）。 */
-  private async refreshDocumentHubAssetKnowledge(): Promise<void> {
+  private async refreshDocumentHubAssetKnowledge(lease: SourceLease, refs: ReturnType<typeof parseMarkdownImageReferences>): Promise<void> {
     const now = Date.now()
     if (now - this.documentHubAssetKnowledgeAt < 5000) return
     this.documentHubAssetKnowledgeAt = now
     try {
-      const lease = this.source.lease()
-      const urls = new Set(parseMarkdownImageReferences(lease.markdown, lease.key)
+      const urls = new Set(refs
         .map(ref => ref.resolved.remoteUrl).filter((url): url is string => !!url))
       const current = () => this.documentHubAssetKnowledgeAt === now && this.source.isCurrent(lease)
       const knowledge = await this.verifyBatchLocations(urls, current)
       if (current()) this.documentHubAssetKnowledge = knowledge
-    } catch { this.documentHubAssetKnowledge.clear() }
+    } catch { /* A failed or superseded read must not clear newer knowledge. */ }
   }
 
   private async verifyBatchLocations(urls: ReadonlySet<string>, current: () => boolean) {
@@ -959,7 +963,7 @@ export default class extends Plugin<InkChapterSettings> {
 
   /** 原生图片右键菜单「下载并转为本地引用（墨章）」：复用/下载后只改当前引用。 */
   private imageConversion?: AbortController
-  private imageList?: { lease: SourceLease; panel: HTMLElement; locked: boolean }
+  private imageList?: { lease: SourceLease; refs: ReturnType<typeof parseMarkdownImageReferences>; panel: HTMLElement; locked: boolean }
   private uploaderPort?:ReturnType<typeof installedUploader>
   private projectPort?: ReturnType<typeof projectAccess>
   private imageProjectMigration?: ImageProjectMigrationController
@@ -976,6 +980,7 @@ export default class extends Plugin<InkChapterSettings> {
       this.effectiveObjectNumberingCache = null
       dismissDialog()
       this.cancelDiagnosticRefresh()
+      this.imageList = undefined
       this.documentHubAssetKnowledge.clear()
       this.documentHubAssetKnowledgeAt = 0
       this.imageSettingsTab?.documentChanged()
@@ -1007,15 +1012,14 @@ export default class extends Plugin<InkChapterSettings> {
     try { return utilities.host.isSourceLocked() } catch { return true }
   }
 
-  private documentImageList(copyImage: ReturnType<typeof imageClipboard>['copyImage']): HTMLElement | undefined {
+  private documentImageList(copyImage: ReturnType<typeof imageClipboard>['copyImage'], lease: SourceLease,
+    refs: ReturnType<typeof parseMarkdownImageReferences>): HTMLElement | undefined {
     try {
       const old = this.imageList
       const locked = this.isSourceWriteBlocked()
-      if (old && old.locked === locked && this.source.isCurrent(old.lease)) return old.panel
-      const lease = this.source.lease()
-      if (!path.isAbsolute(lease.key) || !this.source.isCurrent(lease)) return
+      if (old && old.locked === locked && old.lease === lease) return old.panel
       const panel = buildImageReferencePanel({
-        lease, locked, configs: lease.markdown.includes('ic:figure') ? this.resolveEffectiveObjectNumberingConfigs() : undefined,
+        lease, refs, locked, configs: lease.markdown.includes('ic:figure') ? this.resolveEffectiveObjectNumberingConfigs() : undefined,
         current: () => this.source.isCurrent(lease),
         copyImage: async img => {
           const result = await copyImage(img)
@@ -1030,7 +1034,7 @@ export default class extends Plugin<InkChapterSettings> {
         pin: () => this.exportOfflineImages(true),
         projectMigration: () => this.imageProjectMigration?.migrate().then(() => undefined) ?? Promise.resolve(),
       })
-      this.imageList = { lease, panel, locked }
+      this.imageList = { lease, refs, panel, locked }
       return panel
     } catch { return }
   }
@@ -2882,6 +2886,7 @@ export default class extends Plugin<InkChapterSettings> {
         },
         // V5.1 — 文档管理中心图片区：状态方块点击后展示当前文档策略与批量入口。
         documentHub: {
+          releaseImages: () => { this.imageList = undefined },
           getImageSummary: () => {
             try { return this.buildDocumentHubImageSummary(contentBlockClipboard.copyImage) } catch { return null }
           },

@@ -13,6 +13,7 @@ export interface DocumentHubImageSummary {
   referencePanel?: () => HTMLElement | undefined
   enabled: boolean
   referenceCount: number
+  resourceCount?: number
   localCount: number
   remoteCount: number
   reuseLocalCount: number
@@ -138,7 +139,7 @@ export function buildDocumentHubModel(input: DocumentHubModelInput): DocumentHub
       openDiagnostics: hasDocument,
       uploadAll: canReadImages && !input.locked && (input.image?.pendingUploadCount ?? 0) > 0,
       downloadAll: canReadImages && (input.image?.pendingDownloadCount ?? 0) > 0,
-      dualLink: canReadImages && (input.image?.referenceCount ?? 0) > 0,
+      dualLink: canReadImages && !!input.image && input.image.localCount + input.image.remoteCount > 0,
       openImageSettings: true,
     },
     headline: input.status.label,
@@ -205,5 +206,6 @@ export function explainBatchActionDisabled(
   if (action === 'uploadAll' && model.image.pendingUploadCount === 0) return '没有待上传的本地图片'
   if (action === 'downloadAll' && model.image.pendingDownloadCount === 0) return '没有待下载的远程图片'
   if (action === 'dualLink' && model.image.referenceCount === 0) return '当前文档没有图片引用'
+  if (action === 'dualLink' && !model.image.localCount && !model.image.remoteCount) return '没有可传输的本地或远程图片'
   return null
 }

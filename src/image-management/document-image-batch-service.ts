@@ -9,6 +9,7 @@
  */
 
 import { verifyLocalLocationContent, type ImageAssetRecord } from './image-asset-index'
+import type { MarkdownImageReference } from './image-asset-model'
 import { isPermanentLocalLocation, parseMarkdownImageReferences } from './image-asset-model'
 import type { ImageSettings } from './image-settings'
 import {
@@ -99,13 +100,14 @@ export interface DocumentImageBatchRunResult {
   blockedReason?: string
 }
 
-function buildReferences(markdown: string, documentPath: string, knowledge: ReadonlyMap<string, BatchReferenceKnowledge>): BatchImageReference[] {
+function buildReferences(images: readonly MarkdownImageReference[], knowledge: ReadonlyMap<string, BatchReferenceKnowledge>): BatchImageReference[] {
   const refs: BatchImageReference[] = []
-  for (const { resolved } of parseMarkdownImageReferences(markdown, documentPath)) {
+  for (const { resolved } of images) {
     const remote = resolved.remoteUrl
-    if (remote ? !/^https?:\/\//i.test(remote) : !resolved.fsPath) continue
+    // Keep every occurrence in the overview. Only file and HTTP(S) targets can transfer.
+    const isRemote = !!remote && /^https?:\/\//i.test(remote)
     const rawDestination = remote ?? resolved.raw
-    refs.push({ rawDestination, isRemote: !!remote, isLocal: !remote, localExists: null,
+    refs.push({ rawDestination, isRemote, isLocal: !remote && !!resolved.fsPath, localExists: null,
       assetKnown: knowledge.get(rawDestination) ?? 'unknown' })
   }
   return refs
@@ -114,10 +116,10 @@ function buildReferences(markdown: string, documentPath: string, knowledge: Read
 export class DocumentImageBatchService {
   constructor(private readonly deps: DocumentImageBatchDeps) {}
 
-  preview(kind: DocumentImageBatchKind): DocumentImageBatchPreview {
+  preview(kind: DocumentImageBatchKind, images = parseMarkdownImageReferences(this.deps.getMarkdown() ?? '', this.deps.getDocumentPath() ?? '')): DocumentImageBatchPreview {
     const settings = this.deps.getSettings()
     return buildDocumentImageBatchPreview({
-      references: buildReferences(this.deps.getMarkdown() ?? '', this.deps.getDocumentPath() ?? '', this.deps.getAssetKnowledge()),
+      references: buildReferences(images, this.deps.getAssetKnowledge()),
       settings,
       projectDirectory: this.deps.resolveProjectDirectory(settings),
       uploadAvailable: settings.uploadService === 'github',
@@ -136,7 +138,7 @@ export class DocumentImageBatchService {
     const settings = this.deps.getSettings()
     const policy = JSON.stringify(settings)
     const projectDirectory = documentPath ? this.deps.resolveProjectDirectory(settings) : null
-    const refs = buildReferences(markdown ?? '', documentPath ?? '', this.deps.getAssetKnowledge())
+    const refs = buildReferences(parseMarkdownImageReferences(markdown ?? '', documentPath ?? ''), this.deps.getAssetKnowledge())
     const current = () => {
       if (signal?.aborted || this.deps.canTransfer?.() === false || documentPath !== this.deps.getDocumentPath() ||
           generation !== this.deps.getGeneration?.() || revision !== this.deps.getRevision?.() ||

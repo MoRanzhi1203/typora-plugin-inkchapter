@@ -1207,6 +1207,7 @@ export interface DocumentUtilitiesOverlayOptions {
    */
   documentHub?: {
     getImageSummary: () => DocumentHubImageSummary | null
+    releaseImages?: () => void
     uploadAll: () => void
     downloadAll: () => void
     checkDualLink: () => void
@@ -23768,6 +23769,7 @@ export class DocumentUtilityOverlayHost {
       },
       diagnosticList: this.drawerEl,
       onOpen: () => this.refreshDocumentHub(),
+      onImagesHidden: () => this.opts.documentHub?.releaseImages?.(),
       onDiagnosticsShown: () => this.renderDrawer(),
       onDiagnosticsHidden: () => this.retireDiagnosticSelection(),
     })
@@ -23986,9 +23988,9 @@ export class DocumentUtilityOverlayHost {
     // V5.2 STATUS-AUTHORITY — the visible list and the square counts come from
     // the SAME admitted snapshot and the SAME document-domain projection.
     // Duplicate/stale runtime diagnostics can no longer inflate one of them.
-    const snapshotDiagnostics = noDoc ? [] : selectDocumentDiagnostics(this.snapshot?.diagnostics ?? [])
+    const snapshotDiagnostics = noDoc || !this.drawerOpen ? [] : selectDocumentDiagnostics(this.snapshot?.diagnostics ?? [])
     const diagnosticsById = new Map(snapshotDiagnostics.map(d => [d.id, d]))
-    const projections = sortProjectionsByDocumentPosition(
+    const projections = !snapshotDiagnostics.length ? [] : sortProjectionsByDocumentPosition(
       flattenDiagnosticsToProjections(snapshotDiagnostics, this.buildDocumentPositionContext()),
     )
     const captionPortAvailable = this.opts.diagnosticFix != null
@@ -24052,7 +24054,7 @@ export class DocumentUtilityOverlayHost {
     const view = buildDocumentStatusView(facts, locked)
     // Opening triggers onOpen after isOpen becomes true. The status square
     // never consumes the asset summary or its asynchronous index refresh.
-    const image = hub.isOpen() && !noDoc ? this.opts.documentHub?.getImageSummary?.() ?? null : null
+    const image = hub.isOpen() && hub.getActiveTab() === 'images' && documentPath && !snapshotStale ? this.opts.documentHub?.getImageSummary?.() ?? null : null
     const model = buildDocumentHubModel({
       documentPath,
       saved: documentPath != null,
