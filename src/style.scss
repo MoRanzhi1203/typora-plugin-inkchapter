@@ -3926,12 +3926,13 @@ body.ink-console-docked::after {
 /* Text Tabs (全部/错误/警告[/提示]) — never pills/badges.                     */
 .inkchapter-doc-drawer__filters { padding: 2px 6px 4px; }
 .inkchapter-doc-drawer__filters[hidden] { display: none; }
-.inkchapter-doc-drawer__filter-list { display: flex; align-items: center; gap: 2px; }
+.inkchapter-doc-drawer__filter-list { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
 .inkchapter-doc-drawer__filter-tab {
   display: inline-flex;
   align-items: baseline;
-  gap: 5px;
-  padding: 3px 8px 5px;
+  white-space: nowrap;
+  gap: 3px;
+  padding: 3px 4px 5px;
   border: none;
   background: transparent;
   border-radius: 4px 4px 0 0;
