@@ -41,6 +41,20 @@ function fixture(){
   const click=(txt:string)=>Array.from(document.querySelectorAll('button')).find(el=>el.textContent===txt)!.click()
   return {view,state,service,click,confirm,suspend:(x:boolean)=>{active=!x;view.update()}}
 }
+it('keeps the recovery icon operable and its accessible status current across document switches',()=>{
+  const {view,state}=fixture()
+  const entry=view.hub(), icon=document.createElementNS('http://www.w3.org/2000/svg','svg')
+  entry.replaceChildren(icon);document.body.append(entry)
+  state.session++;state.status='normal';view.update()
+  expect(entry.firstChild).toBe(icon)
+  expect(entry.textContent).toBe('')
+  expect(entry.title).toBe('文档保护 · 正常')
+  state.status='conflict';view.update()
+  expect(entry.getAttribute('aria-label')).toBe('文档保护 · 文档版本冲突')
+  expect(entry.title).toBe(entry.getAttribute('aria-label'))
+  expect(entry.firstChild).toBe(icon)
+  entry.click();expect(document.querySelector('.ic-recovery')).not.toBeNull()
+})
 it('keeps a single deferrable notice, separates failure, verification and overlay states, does not mutate source',()=>{
   const {view,state,service,click,suspend}=fixture()
   view.update();view.update();expect(document.querySelectorAll('.ic-protection')).toHaveLength(1)

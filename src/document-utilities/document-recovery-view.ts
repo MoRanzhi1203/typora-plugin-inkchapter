@@ -82,7 +82,12 @@ export class DocumentRecoveryView {
       this.close(); this.clear(); this.session = this.service.session; this.hidden = ''
     }
     const notice = protectionNotice(this.service)
-    for (const node of Array.from(document.querySelectorAll('.ic-protection-entry'))) node.textContent = this.label()
+    for (const node of Array.from(document.querySelectorAll<HTMLElement>('.ic-protection-entry'))) {
+      const label = this.label()
+      if (node.title === label) continue
+      node.title = label
+      node.setAttribute('aria-label', label)
+    }
     const available=this.available()
     if (this.dialog) {
       this.dialog.hidden=!available
