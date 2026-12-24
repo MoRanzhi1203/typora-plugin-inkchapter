@@ -68,6 +68,27 @@ class PresetTest(unittest.TestCase):
             self.assertIs(hp.native_preferences(file.read_bytes())['enable_inline_math'], False)
             self.assertFalse(hp.startup_profile(data))
 
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows host')
+    def test_preview_installs_native_sidebar_before_launch_without_replacing_theme(self):
+        import isolated_host as host
+        root = host.ROOT/'artifacts'
+        root.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=root, prefix='inkchapter-preview-') as tmp:
+            vault = Path(tmp)
+            plugins = vault/'Typora/plugins'
+            plugins.mkdir(parents=True)
+            (plugins/'loader.js').write_bytes(b'bootstrap')
+            (plugins/'loader.json').write_bytes(b'{"coreVersion":"2.9.13"}')
+            with patch.object(host.shell, 'SHGetFolderPath', return_value=tmp), \
+                    tempfile.TemporaryDirectory(dir=root, prefix='profile-inkchapter-preview-') as profile, \
+                    patch.object(host, 'profile_path', return_value=Path(profile)):
+                css = host.profile(vault)/'themes/base.user.css'
+                self.assertEqual(css.read_bytes(), (host.ROOT/'src/settings/sidebar-startup.css').read_bytes())
+                css.write_bytes(b'/* existing theme */')
+                host.profile(vault)
+                self.assertEqual(css.read_bytes(), b'/* existing theme */')
+                self.assertFalse((vault/'Typora/themes').exists())
+
     def test_reject_official_preferences(self):
         with self.assertRaises(ValueError):
             hp.consented_seed(Path('Typora/profile.data'), Path('other'), 'x')

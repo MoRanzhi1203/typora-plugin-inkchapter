@@ -71,6 +71,14 @@ def profile(vault):
             with target.open('xb') as out:
                 out.write(content)
         require(target.read_bytes() == content, '隔离引导器版本不符，请新建预览目录。')
+    # The framework paints its Ribbon before it loads any plugin CSS.
+    themes = checked(data/'themes')
+    themes.mkdir(exist_ok=True)
+    startup = checked(themes/'base.user.css')
+    if not startup.exists():
+        css = checked(ROOT/'src/settings/sidebar-startup.css').read_bytes()
+        with startup.open('xb') as out:
+            out.write(css)
     return data
 
 
