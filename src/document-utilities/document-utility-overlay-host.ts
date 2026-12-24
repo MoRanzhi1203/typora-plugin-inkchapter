@@ -5080,8 +5080,8 @@ export class DocumentUtilityOverlayHost {
             }
             if (renderedMath) continue
           }
-          const p = r.type === 'characterData' && r.target.parentElement?.closest('#write > p')
-          this.pendingRealContentMutation = p && (!this.pendingRealContentMutation || this.pendingRealContentMutation === p) ? p : true
+          const textBlock = r.type === 'characterData' && r.target.parentElement?.closest('#write > p, .td-span[mdtype="table_cell"]')
+          this.pendingRealContentMutation = textBlock && (!this.pendingRealContentMutation || this.pendingRealContentMutation === textBlock) ? textBlock : true
         }
         // Phase 7R.3.11.8B.3 — content mutation also re-measures navigator
         // visibility (event-driven, rAF-coalesced; never a timer/poll).
@@ -5132,8 +5132,8 @@ export class DocumentUtilityOverlayHost {
               }
               // 空行规则快速通路：同一帧内只重算空行诊断（不再等 300ms 全量去抖）。
               // V2 §5.3 — 视觉 patch 就在本 rAF 内完成，诊断重算排在其后。
-              // Editing text inside a non-empty paragraph cannot move a blank row
-              // boundary. Keep active gap painting and block changes on the fast path.
+              // Text within a single nonempty paragraph or cell cannot move a blank
+              // row. Cell edits still receive the debounced semantic check below.
               if (this.activeGapGroup || realContentMutation === true || !realContentMutation.textContent?.trim()) {
                 this.queueBlankFastRecompute(records, { visualNow: true })
               }

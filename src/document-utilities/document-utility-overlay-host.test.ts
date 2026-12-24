@@ -764,6 +764,32 @@ it('refreshes the hidden diagnostic IDs behind an unchanged +N without replacing
 })
 
 describe('source notifications share the live detection scheduler', () => {
+  it('defers edits within one nonempty cell but still checks the settled source and structural changes', async () => {
+    vi.useFakeTimers()
+    document.body.innerHTML='<div id="write"><table><tbody><tr><td><span class="td-span" mdtype="table_cell">A</span></td></tr></tbody></table></div>'
+    const cell=document.querySelector('.td-span')!.firstChild!
+    const text=()=> '| 标题 |\n| --- |\n| '+cell.textContent+' |\n'
+    const h=new DocumentUtilityOverlayHost({ctx:fakeContext({getMarkdown:text,getStructuralMarkdown:()=>({markdown:text(),structural:true})}),providers:fakeProviders()})
+    try {
+      h.mount()
+      await vi.advanceTimersByTimeAsync(900)
+      const check=vi.spyOn(h.diagnostics,'recompute')
+      const gap=vi.spyOn(h as unknown as {queueBlankFastRecompute():void},'queueBlankFastRecompute')
+      for (let i=0;i<4;i++) {
+        cell.nodeValue+='Q'
+        await vi.advanceTimersByTimeAsync(40)
+      }
+      expect(gap).not.toHaveBeenCalled()
+      expect(check).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(340)
+      expect(check).toHaveBeenCalledExactlyOnceWith('DOCUMENT_MUTATION')
+      expect(h.diagnostics.snapshotFor('doc:key',text())).not.toBeNull()
+      document.querySelector('tr')!.append(document.createElement('td'))
+      await vi.advanceTimersByTimeAsync(40)
+      expect(gap).toHaveBeenCalled()
+    } finally { h.dispose(); vi.useRealTimers() }
+  })
+
   it('accepts only an exact table presentation patch on a clean document', () => {
     const original = '---\ninkchapter:\n  version: 1\n  typography:\n    tableStyle: grid\n---\n\n普通文字。\n'
     let text = original
