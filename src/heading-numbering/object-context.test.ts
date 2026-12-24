@@ -185,6 +185,11 @@ it('uses the same registry in the object tab and locates a filtered heading with
   const list = container.querySelector<HTMLSelectElement>('[name=items]')!
   expect(list.options).toHaveLength(1)
   expect(list.options[0].text).toContain('乙')
+  expect(container.querySelector('.ic-obj-row')).toBeNull()
+  kind.value = 'table'; kind.dispatchEvent(new Event('change'))
+  expect(list.options).toHaveLength(0)
+  kind.value = 'heading'; kind.dispatchEvent(new Event('change'))
+  expect(list.options).toHaveLength(1)
   expect(container.querySelector<HTMLFieldSetElement>('fieldset')!.hidden).toBe(true)
   container.querySelector<HTMLButtonElement>('[name=locate]')!.click()
   expect(locateHeading).toHaveBeenCalledWith(1)
@@ -201,6 +206,13 @@ it('presents the actual number and inbound count, with repairs and references on
   const rows = () => [...container.querySelectorAll<HTMLElement>('.ic-obj-row')]
   const links = container.querySelector<HTMLElement>('.ic-obj-links')!
   expect(links.hidden).toBe(true)
+  expect(rows()).toHaveLength(3)
+  const first = rows()[0], query = container.querySelector<HTMLInputElement>('input[type=search]')!
+  query.value = '数据'; query.dispatchEvent(new Event('input'))
+  expect(rows()).toHaveLength(1)
+  expect(rows()[0]).toBe(first)
+  query.value = ''; query.dispatchEvent(new Event('input'))
+  expect(rows()[0]).toBe(first)
   expect(rows()).toHaveLength(3)
   expect(rows()[0].textContent).toContain('表 8 数据')
   expect(rows()[0].querySelector('.ic-obj-warning')?.getAttribute('aria-label')).toContain('编号待修复')

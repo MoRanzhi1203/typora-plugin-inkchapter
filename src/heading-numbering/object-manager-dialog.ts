@@ -256,6 +256,8 @@ export function openObjectManager(view:DocumentObjectRegistry, actions:ManagerAc
     const query = search.value.trim().toLowerCase()
     const state = relation.value
     const choices = document.createDocumentFragment()
+    const visible: HTMLElement[] = []
+    let previous = rows.firstElementChild as HTMLElement | null
     let issues = 0
     if (kind.value === 'heading') view.headings.forEach((h,i) => {
       const label = 'H' + h.level + ' · ' + h.text + ' · 第 ' + h.line + ' 行'
@@ -274,6 +276,15 @@ export function openObjectManager(view:DocumentObjectRegistry, actions:ManagerAc
       const label = [objectKinds[o.kind],title,o.headingTitle,status[o.binding],warning,o.references.length + ' 处引用','第 ' + o.numbering.startLine + ' 行'].filter(Boolean).join(' · ')
       if (query && !label.toLowerCase().includes(query)) return
       if (!embedded) { choices.append(new Option(label,String(i))); return }
+      if (warning) issues++
+      // A dialog owns one immutable registry. Filter results always follow source order.
+      while (previous && Number(previous.dataset.index) < i) previous = previous.nextElementSibling as HTMLElement | null
+      if (previous?.dataset.index === String(i)) {
+        if (previous.getAttribute('aria-selected') === 'true') previous.setAttribute('aria-selected','false')
+        visible.push(previous)
+        previous = previous.nextElementSibling as HTMLElement | null
+        return
+      }
       const row = document.createElement('div')
       row.className = 'ic-obj-row'; row.tabIndex = 0; row.dataset.index = String(i)
       row.setAttribute('role','option'); row.setAttribute('aria-selected','false')
@@ -287,7 +298,6 @@ export function openObjectManager(view:DocumentObjectRegistry, actions:ManagerAc
         refs.append(buildSvgIcon('M6 6l2-2a3 3 0 1 1 4 4l-2 2M10 10l-2 2a3 3 0 1 1-4-4l2-2M6 10l4-4'), String(o.references.length)); row.append(refs)
       }
       if (warning) {
-        issues++
         const flag = document.createElement('span')
         flag.className = 'ic-obj-warning'
         flag.append(buildSvgIcon('M8 1.5L15 14H1zM8 6v3.5M8 12v.1'))
@@ -295,9 +305,9 @@ export function openObjectManager(view:DocumentObjectRegistry, actions:ManagerAc
         flag.title = warning + (expected ? ' → ' + expected : '')
         flag.setAttribute('aria-label', flag.title); row.append(flag)
       }
-      choices.append(row)
+      visible.push(row)
     })
-    const length = choices.childElementCount
+    const length = compact() ? visible.length : choices.childElementCount
     anchor = undefined
     if (embedded) {
       rows.hidden = !compact(); list.hidden = compact()
@@ -308,9 +318,14 @@ export function openObjectManager(view:DocumentObjectRegistry, actions:ManagerAc
       warn.hidden = !compact() || (!issues && state !== 'issue')
       warn.textContent = state === 'issue' ? '清除异常筛选' : issues + '项异常'
     }
-    if (compact()) { rows.replaceChildren(choices); list.replaceChildren() }
-    else {
-      rows.replaceChildren(); list.replaceChildren(choices)
+    if (compact()) {
+      if (list.childElementCount) list.replaceChildren()
+      if (visible.length !== rows.childElementCount || visible.some((row,i) => row !== rows.children[i])) {
+        rows.replaceChildren(...visible)
+      }
+    } else {
+      if (rows.childElementCount) rows.replaceChildren()
+      list.replaceChildren(choices)
       list.size = Math.min(7,Math.max(2,list.options.length))
       list.selectedIndex = list.options.length ? 0 : -1
     }
