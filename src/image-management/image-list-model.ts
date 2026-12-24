@@ -2,19 +2,19 @@ import * as path from 'path'
 import type { MarkdownImageReference } from './image-asset-model'
 import { adjacentImageCaption, type FigureLookup } from './image-caption'
 
-export function imageLabel(markdown: string, ref: MarkdownImageReference, i: number, lookup: ReturnType<FigureLookup>) {
+export function imageLabel(markdown: string, ref: MarkdownImageReference, i: number, lookup?: ReturnType<FigureLookup>) {
   const { kind, fsPath, decoded } = ref.resolved
   const embedded = kind === 'data'
   const source = embedded ? '内嵌' : fsPath ? '本地' : /^https?:/i.test(decoded) ? '远程' : '异常'
-  const managed = lookup(ref)
-  const caption = !managed && adjacentImageCaption(markdown, ref)
+  const managed = lookup?.(ref)
+  const caption = lookup && !managed && adjacentImageCaption(markdown, ref)
   const title = managed && !managed.blocked ? managed.label : caption ? caption.label + caption.before : ref.altText || (fsPath && path.basename(fsPath)) || `图片 ${i + 1}`
   const mime = embedded ? /^data:image\/([\w+.-]+)/i.exec(decoded)?.[1] : path.extname(decoded.split(/[?#]/)[0]).slice(1)
   const type = (mime || '未知').toLowerCase().replace(/^jpg$/,'jpeg').replace(/^svg\+xml$/,'svg')
   let bytes = -1
   if (embedded) {
     const payload = decoded.slice(decoded.indexOf(',') + 1)
-    bytes = Math.floor(payload.replace(/=+$/, '').length * .75)
+    bytes = Math.floor((payload.length - (payload.endsWith('==') ? 2 : payload.endsWith('=') ? 1 : 0)) * .75)
   }
   return { title, type, mime, source, bytes }
 }

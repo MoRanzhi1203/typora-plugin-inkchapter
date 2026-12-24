@@ -5155,7 +5155,10 @@ export class DocumentUtilityOverlayHost {
     // loop) — and it is event-driven, never a timer / poll.
     if (typeof document !== 'undefined' && document.body && typeof MutationObserver === 'function') {
       this.internalBlankModeObserver = new MutationObserver(() => {
-        if (document.body.classList.contains('typora-sourceview-on')) this.contentBlockToolbar?.dropImageBar()
+        if (document.body.classList.contains('typora-sourceview-on')) {
+          this.contentBlockToolbar?.dropImageBar()
+          if (this.lastInternalBlankEditingMode !== 'source' && this.documentHub?.isOpen() && this.documentHub.getActiveTab() !== 'diagnostics') this.documentHub.close()
+        }
         this.reevaluateInternalBlankLineMode()
       })
       this.internalBlankModeObserver.observe(document.body, { attributes: true, attributeFilter: ['class'] })
@@ -22314,6 +22317,7 @@ export class DocumentUtilityOverlayHost {
     if (presentationChanged) {
       this.toolbarEl.dataset.presentation = presentation
       // suppressed hides WITHOUT destroying the node (single instance kept).
+      if (presentation === 'suppressed') this.documentHub?.close()
       this.toolbarEl.hidden = presentation === 'suppressed'
       this.toolbarEl.setAttribute('aria-hidden', String(presentation === 'suppressed'))
       this.lastToolbarPresentation = presentation

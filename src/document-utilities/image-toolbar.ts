@@ -237,11 +237,15 @@ export class ImageToolbar {
     try {
       const result = await this.opts.actions.copyImage(img)
       if (this.disposed || this.imageTarget !== target) return
-      if (result.ok) {
+      if (result.ok && !result.verified) {
+        this.showImageFeedback('notice', '已请求复制，无法核验剪贴板')
+        btn.classList.remove('is-error', 'is-success')
+        btn.title = '无法核验剪贴板'
+      } else if (result.ok) {
         this.showImageFeedback('success', '已复制图片')
         btn.classList.remove('is-error')
         btn.classList.add('is-success')
-        btn.setAttribute('title', result.verified ? '已复制图片（已校验）' : '已复制图片')
+        btn.setAttribute('title', '已复制图片（已校验）')
       } else {
         const message = imageCopyFailureText(result.reason)
         this.showImageFeedback('error', `复制失败：${message}`)
@@ -516,7 +520,7 @@ export class ImageToolbar {
     this.imageBtn.setAttribute('title', '复制图片')
   }
 
-  private showImageFeedback(kind: 'success' | 'error', text: string): void {
+  private showImageFeedback(kind: 'success' | 'notice' | 'error', text: string): void {
     if (this.imageFeedbackTimer !== null) {
       window.clearTimeout(this.imageFeedbackTimer)
       this.imageFeedbackTimer = null
@@ -641,7 +645,9 @@ export class ImageToolbar {
     try {
       const result = await this.opts.actions.copyText(text)
       if (this.disposed || selected !== this.imageTarget) return
-      if (result.ok) {
+      if (result.ok && !result.verified) {
+        this.showImageFeedback('notice', '已请求复制，无法核验剪贴板')
+      } else if (result.ok) {
         this.showImageFeedback('success', `已复制${label}`)
       } else {
         this.showImageFeedback('error', `复制${label}失败：${imageCopyFailureText(result.reason)}`)

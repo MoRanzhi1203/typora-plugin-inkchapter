@@ -1408,6 +1408,16 @@ describe('V3 image toolbar (container-bound)', () => {
     expect(feedback.classList.contains('is-success')).toBe(true)
   })
 
+  it('never marks an unverified clipboard write as copied', async () => {
+    harness = createHarness()
+    harness.copyImage.mockResolvedValueOnce({ok:true, verified:false, reason:null})
+    selectImage(harness.img)
+    imageBar()!.querySelector<HTMLButtonElement>('[data-action="copy-image"]')!.click()
+    await flushMicrotasks()
+    expect(imageBar()!.textContent).toContain('无法核验剪贴板')
+    expect(imageBar()!.querySelector('.is-success')).toBeNull()
+  })
+
   it('reports a readable clipboard failure instead of silent fallback', async () => {
     harness = createHarness()
     harness.copyImage.mockResolvedValueOnce({ ok: false, verified: false, reason: 'CLIPBOARD_WRITE_FAILED' })

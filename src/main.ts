@@ -113,10 +113,7 @@ import { installedUploader } from './image-management/uploader-access'
 import { projectAccess } from './image-management/project-access'
 import { ImageProjectMigrationController, collectOpenDocumentSnapshot } from './image-management/image-project-migration-controller'
 import { DocumentImageBatchService, verifiedBatchLocations } from './image-management/document-image-batch-service'
-import {
-  summarizeImagePolicy,
-  type BatchReferenceKnowledge,
-} from './image-management/document-image-batch'
+import type { BatchReferenceKnowledge } from './image-management/document-image-batch'
 import type { DocumentHubImageSummary } from './document-utilities/document-hub-model'
 import type { parseImageSourceOccurrences } from './document-utilities/document-resource-scanner'
 import {
@@ -456,23 +453,6 @@ function subscribeActiveTabsTabToggle(
   }
 }
 
-/** V5.2 — 当前生效的 Typora 原生插入方式（只读展示，绝不改变原生行为）。 */
-function describeTyporaInsertionMode(settings: ImageSettings): string {
-  if (settings.uploadService === 'github') return '上传图片（GitHub）'
-  const dir = settings.documentResourceDirectory
-  if (dir === '' || dir === '.' || dir === './') return '复制到当前文件夹 ./'
-  if (dir === 'assets' || dir === './assets') return '复制到 ./assets'
-  if (dir.includes('${filename}.assets')) return '复制到 ./${filename}.assets'
-  return `复制到指定路径（${dir}）`
-}
-
-function describeAutoSync(settings: ImageSettings): string {
-  const parts: string[] = []
-  if (settings.autoUpload) parts.push('自动上传')
-  if (settings.autoLocalizeOnInsert) parts.push('自动本地化')
-  return parts.length > 0 ? parts.join(' / ') : '关闭'
-}
-
 export default class extends Plugin<InkChapterSettings> {
 
   private exportLayout?: ExportLayout
@@ -541,9 +521,6 @@ export default class extends Plugin<InkChapterSettings> {
   private imageInsertionController?: ImageInsertionController
   /** 当前文档已解析的图片配置（供同步回调如 readSettings 使用）。 */
   private activeImageSettings: ImageSettings | null = null
-  /** V5.1 — 当前文档图片策略的作用域来源（面板展示）。 */
-  private activeImageScopeSource: 'global' | 'folder' | 'document' = 'global'
-  private activeImageScopeLabel = '全局默认'
   /** V5.1 — 当前文档批量操作（预览 → 确认 → 执行）。 */
   private documentImageBatchService?: DocumentImageBatchService
   /** V5.1 — 已验证资产知识（rawDestination → 本地/远程状态）；异步刷新。 */
@@ -589,28 +566,18 @@ export default class extends Plugin<InkChapterSettings> {
       const resolved = await this.imageDocumentScopeService.resolveFor(file)
       if (!current()) return resolved.settings
       this.activeImageSettings = resolved.settings
-      const origin = resolved.origins.find(item => item.key === 'documentResourceDirectory')?.origin ?? 'global'
-      this.activeImageScopeSource = origin
-      this.activeImageScopeLabel = origin === 'document'
-        ? '覆盖：当前文档'
-        : origin === 'folder'
-          ? '继承：当前文件夹'
-          : '全局默认'
       return resolved.settings
     } catch {
       if (!current()) return globalSettings
       this.activeImageSettings = globalSettings
-      this.activeImageScopeSource = 'global'
-      this.activeImageScopeLabel = '全局默认'
       return globalSettings
     }
   }
 
   /** V5.1 — 当前文档图片摘要（文档管理中心面板；只读，不创建目录）。 */
-  private buildDocumentHubImageSummary(copyImage: ReturnType<typeof imageClipboard>['copyImage']): DocumentHubImageSummary | null {
+  private buildDocumentHubImageSummary(clipboard: ReturnType<typeof imageClipboard>): DocumentHubImageSummary | null {
     const settings = this.imageSettingsForEditor()
     if (!settings.enabled || this.source.binding().mismatch) return null
-    const projectDirectory = resolveImagePlacement(this.app.workspace.activeFile ?? null, settings)
     const old = this.imageList
     const lease = old && this.source.isCurrent(old.lease) ? old.lease : this.source.lease()
     if (!path.isAbsolute(lease.key) || (lease !== old?.lease && !this.source.isCurrent(lease))) return null
@@ -626,8 +593,7 @@ export default class extends Plugin<InkChapterSettings> {
       transferBlocked: !this.canTransferDocumentImages(),
       blockedReasons: preview.blockedReasons,
       referenceCount: preview.totalReferences,
-      resourceCount: preview.distinctDestinations,
-      referencePanel: () => this.documentImageList(copyImage, lease, refs),
+      referencePanel: () => this.documentImageList(clipboard, lease, refs, settings, preview.distinctDestinations),
       localCount: preview.localReferences,
       remoteCount: preview.remoteReferences,
       reuseLocalCount: preview.reuseLocalCount,
@@ -635,13 +601,6 @@ export default class extends Plugin<InkChapterSettings> {
       pendingUploadCount: preview.pendingUploadCount,
       pendingDownloadCount: preview.pendingDownloadCount,
       missingLocalCount: preview.missingLocalCount,
-      dualLinkCompleteCount: preview.dualLinkCompleteCount,
-      policyText: summarizeImagePolicy(settings),
-      scopeSource: this.activeImageScopeSource,
-      scopeLabel: this.activeImageScopeLabel,
-      projectDirectory,
-      insertionModeText: describeTyporaInsertionMode(settings),
-      autoSyncText: describeAutoSync(settings),
     }
   }
 
@@ -976,7 +935,7 @@ export default class extends Plugin<InkChapterSettings> {
 
   /** 原生图片右键菜单「下载并转为本地引用（墨章）」：复用/下载后只改当前引用。 */
   private imageConversion?: AbortController
-  private imageList?: { lease: SourceLease; refs: ReturnType<typeof parseMarkdownImageReferences>; panel: HTMLElement; locked: boolean; missing?: ReadonlySet<string> }
+  private imageList?: { lease: SourceLease; refs: ReturnType<typeof parseMarkdownImageReferences>; panel: HTMLElement; locked: boolean; library: string | null; project: string | null; view: ReturnType<ObjectNumberPersistenceService['getObjectRegistry']> | undefined; missing?: ReadonlySet<string> }
   private uploaderPort?:ReturnType<typeof installedUploader>
   private projectPort?: ReturnType<typeof projectAccess>
   private imageProjectMigration?: ImageProjectMigrationController
@@ -1024,23 +983,30 @@ export default class extends Plugin<InkChapterSettings> {
     try { return utilities.host.isSourceLocked() } catch { return true }
   }
 
-  private documentImageList(copyImage: ReturnType<typeof imageClipboard>['copyImage'], lease: SourceLease,
-    refs: ReturnType<typeof parseMarkdownImageReferences>): HTMLElement | undefined {
+  private documentImageList(clipboard: ReturnType<typeof imageClipboard>, lease: SourceLease,
+    refs: ReturnType<typeof parseMarkdownImageReferences>, settings: ImageSettings, resources: number): HTMLElement | undefined {
     try {
       const old = this.imageList
       const locked = this.isSourceWriteBlocked()
-      if (old && old.locked === locked && old.lease === lease) return old.panel
+      const library = resolveImagePlacement(lease.key, settings, 'library')
+      const project = resolveImagePlacement(lease.key, settings, 'project')
+      const view = this.objectNumberingPersistence?.getObjectRegistry(lease.markdown)
+      if (old && old.locked === locked && old.lease === lease && old.library === library && old.project === project && old.view === view) return old.panel
       const panel = buildImageReferencePanel({
-        lease, refs, locked, configs: lease.markdown.includes('ic:figure') ? this.resolveEffectiveObjectNumberingConfigs() : undefined,
-        current: () => this.source.isCurrent(lease),
+        lease, refs, locked, view, resources, library, project,
+        current: () => this.imageList?.panel === panel && this.source.isCurrent(lease),
         onMissingFiles: missing => {
           if (this.imageList?.panel !== panel || !this.source.isCurrent(lease)) return
           this.imageList.missing = missing
           this.documentUtilities?.host.refreshImagePage()
         },
         copyImage: async img => {
-          const result = await copyImage(img)
-          return result.ok ? '已复制图片' : `复制失败：${imageCopyFailureText(result.reason)}`
+          const result = await clipboard.copyImage(img)
+          return result.ok ? result.verified ? '已复制图片' : '已请求复制，无法核验剪贴板' : `复制失败：${imageCopyFailureText(result.reason)}`
+        },
+        copyText: async (text, label) => {
+          const result = await clipboard.copyText(text)
+          return result.ok ? result.verified ? '已复制' + label : '已请求复制，无法核验剪贴板' : `复制失败：${imageCopyFailureText(result.reason)}`
         },
         convert: (operation, selection) => this.convertImages(operation, undefined, selection),
         cancel: () => this.imageConversion?.abort(),
@@ -1051,7 +1017,7 @@ export default class extends Plugin<InkChapterSettings> {
         pin: () => this.exportOfflineImages(true),
         projectMigration: () => this.imageProjectMigration?.migrate().then(() => undefined) ?? Promise.resolve(),
       })
-      this.imageList = { lease, refs, panel, locked }
+      this.imageList = { lease, refs, panel, locked, library, project, view }
       return panel
     } catch { return }
   }
@@ -2933,7 +2899,7 @@ export default class extends Plugin<InkChapterSettings> {
         documentHub: {
           releaseImages: () => { this.imageList = undefined },
           getImageSummary: () => {
-            try { return this.buildDocumentHubImageSummary(contentBlockClipboard.copyImage) } catch { return null }
+            try { return this.buildDocumentHubImageSummary(contentBlockClipboard) } catch { return null }
           },
           uploadAll: () => { void this.getDocumentImageBatchService().run('upload') },
           downloadAll: () => { void this.getDocumentImageBatchService().run('download') },

@@ -191,3 +191,38 @@ it('uses the same registry in the object tab and locates a filtered heading with
   expect(close).toHaveBeenCalledOnce()
   expect(actions.apply).not.toHaveBeenCalled()
 })
+
+it('presents the actual number and inbound count, with repairs and references only on demand', () => {
+  const {view} = context('## 章\n\n[表 8 数据](#tab-a "ic:table")\n\n' + table + '\n\n见[表 8](#tab-a "ic:ref")。\n\n$$\nx+y\n$$\n\n![样本](a.png)', '')
+  const container = document.createElement('section'), close = vi.fn(), locate = vi.fn(() => true)
+  const actions = { apply:vi.fn(), preview:vi.fn(), copy:vi.fn(), locate, insert:vi.fn() }
+  document.body.append(container)
+  openObjectManager(view,actions,undefined,{container,close})
+  const rows = () => [...container.querySelectorAll<HTMLElement>('.ic-obj-row')]
+  const links = container.querySelector<HTMLElement>('.ic-obj-links')!
+  expect(links.hidden).toBe(true)
+  expect(rows()).toHaveLength(3)
+  expect(rows()[0].textContent).toContain('表 8 数据')
+  expect(rows()[0].querySelector('.ic-obj-warning')?.getAttribute('aria-label')).toContain('编号待修复')
+  expect(rows()[0].querySelector('.ic-obj-warning')?.getAttribute('title')).not.toMatch(/#|ic:|\[/)
+  expect(rows()[1].textContent).toMatch(/^公式/)
+  expect(rows()[1].querySelector('.ic-obj-warning,.ic-obj-count')).toBeNull()
+  expect(rows()[2].textContent).not.toMatch(/未绑定|0 处引用|第 .* 行/)
+  rows()[2].click()
+  expect(container.querySelector<HTMLButtonElement>('[name=repair]')!.hidden).toBe(true)
+  expect(container.querySelector<HTMLButtonElement>('[name=insert]')!.disabled).toBe(false)
+  rows()[0].dispatchEvent(new MouseEvent('click',{bubbles:true,ctrlKey:true}))
+  expect(container.querySelectorAll('[aria-selected=true]')).toHaveLength(2)
+  container.querySelector<HTMLButtonElement>('.ic-list-count button')!.click()
+  expect(rows()).toHaveLength(1)
+  rows()[0].querySelector<HTMLButtonElement>('.ic-obj-count')!.click()
+  expect(links.hidden).toBe(false)
+  expect(links.querySelector('details')!.open).toBe(true)
+  const refs = container.querySelector<HTMLSelectElement>('[name=refs]')!
+  expect(refs.size).toBe(2)
+  expect(refs.options[1].text).toContain('见表 8')
+  refs.value='0'; refs.dispatchEvent(new Event('change'))
+  expect(locate).toHaveBeenCalledWith(view.objects[0],0)
+  expect(close).toHaveBeenCalledOnce()
+  expect(actions.apply).not.toHaveBeenCalled()
+})

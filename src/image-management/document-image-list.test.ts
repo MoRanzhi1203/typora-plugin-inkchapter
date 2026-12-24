@@ -9,14 +9,15 @@ function fixture(locked = false) {
   const current = vi.fn(() => true)
   const convert = vi.fn(async () => {})
   const copyImage = vi.fn(async (_img: HTMLImageElement) => '已复制图片')
+  const copyText = vi.fn(async (_text:string, _label:string) => '已请求复制，无法核验剪贴板')
   const cancel = vi.fn()
   const offline = vi.fn(async () => {})
   const receive = vi.fn(async () => {})
-  const root = buildImageReferencePanel({lease, locked, current, copyImage, convert, receive, offline, pin:vi.fn(), share:vi.fn(),
+  const root = buildImageReferencePanel({lease, locked, current, copyImage, copyText, convert, receive, offline, pin:vi.fn(), share:vi.fn(),
     package:vi.fn(), projectMigration:vi.fn(async () => undefined), cancel})
   document.body.replaceChildren(root)
   const click = (label: string) => Array.from(root.querySelectorAll('button')).find(b => b.textContent === label)!.click()
-  return {root, click, current, copyImage, convert, lease, receive, offline, cancel}
+  return {root, click, current, copyImage, copyText, convert, lease, receive, offline, cancel}
 }
 
 it('copies the selected occurrence even when locked and reports clipboard failure', async () => {
@@ -28,7 +29,7 @@ it('copies the selected occurrence even when locked and reports clipboard failur
   document.body.prepend(write)
   const second = write.querySelectorAll('img')[1]
   Object.defineProperties(second, {naturalWidth:{value:100}, naturalHeight:{value:54}})
-  root.querySelectorAll<HTMLInputElement>('input[type=checkbox]')[1].click()
+  root.querySelectorAll<HTMLInputElement>('.ic-image-rows input[type=checkbox]')[1].click()
   copyImage.mockRejectedValueOnce(new Error('private clipboard error'))
   click('复制图片')
   expect(copyImage).toHaveBeenCalledWith(second)
@@ -43,11 +44,11 @@ it('copies the selected occurrence even when locked and reports clipboard failur
 it('rejects ambiguous, filtered out and stale image copy requests', () => {
   const {root, click, copyImage, current} = fixture()
   const message = () => root.querySelector('output')!.textContent
-  click('全选当前')
+  root.querySelector<HTMLInputElement>('.ic-list-count input')!.click()
   click('复制图片')
   expect(message()).toContain('一张')
-  click('全选当前')
-  root.querySelector<HTMLInputElement>('input[type=checkbox]')!.click()
+  root.querySelector<HTMLInputElement>('.ic-list-count input')!.click()
+  root.querySelector<HTMLInputElement>('.ic-image-rows input[type=checkbox]')!.click()
   const search = root.querySelector('input')!
   search.value = '第二'
   search.dispatchEvent(new Event('input'))
@@ -61,7 +62,7 @@ it('rejects ambiguous, filtered out and stale image copy requests', () => {
 
 it('passes the selected occurrence and its original lease, never a URL-wide replacement', () => {
   const {root, click, convert, lease} = fixture()
-  root.querySelectorAll<HTMLInputElement>('input[type=checkbox]')[1].click()
+  root.querySelectorAll<HTMLInputElement>('.ic-image-rows input[type=checkbox]')[1].click()
   click('文档内嵌')
   const ref = parseMarkdownImageReferences(lease.markdown,lease.key)[1]
   expect(convert).toHaveBeenCalledWith('embed', expect.objectContaining({lease, targets:[ref.referenceId]}))
@@ -69,16 +70,17 @@ it('passes the selected occurrence and its original lease, never a URL-wide repl
 
 it('refuses stale, locked and mixed selections and never silently skips remote images', () => {
   const {root,click,current,convert} = fixture()
-  click('全选当前')
+  root.querySelector<HTMLInputElement>('.ic-list-count input')!.click()
   click('文档内嵌')
   expect(root.querySelector('output')?.textContent).toContain('远程')
   expect(convert).not.toHaveBeenCalled()
+  expect(Array.from(root.querySelectorAll<HTMLButtonElement>('.ic-image-ops details:first-child button')).every(b=>b.disabled && b.hidden)).toBe(true)
   current.mockReturnValue(false)
-  click('本地项目')
+  click('接收资源包')
   expect(root.querySelector('output')?.textContent).toContain('文档已变化')
   expect(convert).not.toHaveBeenCalled()
   const locked = fixture(true)
-  locked.root.querySelector<HTMLInputElement>('input[type=checkbox]')!.click()
+  locked.root.querySelector<HTMLInputElement>('.ic-image-rows input[type=checkbox]')!.click()
   locked.click('文档内嵌')
   expect(locked.convert).not.toHaveBeenCalled()
 })
@@ -119,7 +121,7 @@ it.each(['集中图库', '文档内嵌'])('keeps cancellation attached to a runn
   let release!: () => void
   const done = new Promise<void>(resolve => { release = resolve })
   convert.mockReturnValueOnce(done)
-  root.querySelector<HTMLInputElement>('input[type=checkbox]')!.click()
+  root.querySelector<HTMLInputElement>('.ic-image-rows input[type=checkbox]')!.click()
   click(label)
   click(label)
   click('接收资源包')
@@ -140,11 +142,12 @@ it.each(['集中图库', '文档内嵌'])('keeps cancellation attached to a runn
 
 it('converts only the current filtered selection, even after a wider selection of the same file', () => {
   const {root, click, lease, convert} = fixture()
-  click('全选当前')
+  root.querySelector<HTMLInputElement>('.ic-list-count input')!.click()
   const search = root.querySelector('input')!
   search.value = '第二'
   search.dispatchEvent(new Event('input'))
-  expect(root.querySelector('output')?.textContent).toBe('当前 1 · 已选 1')
+  expect(root.querySelector('.ic-list-count')?.textContent).toBe('显示1/3张图片已选3张（隐藏2）')
+  expect(root.querySelector('output')?.textContent).toContain('仅处理当前可见的 1 张')
   click('文档内嵌')
   const second = parseMarkdownImageReferences(lease.markdown, lease.key)[1]
   expect(convert).toHaveBeenCalledWith('embed', expect.objectContaining({lease, targets:[second.referenceId]}))
@@ -155,11 +158,63 @@ it('exposes only applicable conversions for a current single-source selection', 
   const { root, click } = fixture()
   const buttons = () => Array.from(root.querySelectorAll<HTMLButtonElement>('.ic-image-ops details:first-child button')).filter(b => !b.disabled).map(b => b.textContent)
   expect(buttons()).toEqual([])
-  const checks = root.querySelectorAll<HTMLInputElement>('input[type=checkbox]')
+  const checks = root.querySelectorAll<HTMLInputElement>('.ic-image-rows input[type=checkbox]')
   checks[0].click()
   expect(buttons()).toEqual(['文档内嵌', '集中图库'])
   checks[0].click(); checks[2].click()
   expect(buttons()).toEqual([])
-  click('全选当前')
-  expect(root.querySelector('output')?.textContent).toContain('已选 3')
+  root.querySelector<HTMLInputElement>('.ic-list-count input')!.click()
+  expect(root.querySelector('.ic-list-count')?.textContent).toContain('已选3张')
+})
+
+it('keeps hidden occurrences selected and changes only the visible tri-state scope', () => {
+  const {root, convert} = fixture()
+  const all = root.querySelector<HTMLInputElement>('.ic-list-count input')!
+  const search = root.querySelector('input')!
+  const rows = () => root.querySelectorAll<HTMLInputElement>('.ic-image-rows input')
+  expect(root.querySelector('.ic-list-count')!.textContent).toBe('3张图片 · 2个资源')
+  expect(root.querySelector<HTMLElement>('.ic-image-ops')!.hidden).toBe(true)
+  rows()[0].click()
+  expect(all.indeterminate).toBe(true)
+  all.click(); expect(all.checked).toBe(true)
+  search.value = '第二'; search.dispatchEvent(new Event('input'))
+  all.click(); expect(all.checked).toBe(false)
+  expect(root.querySelector('.ic-list-count')!.textContent).toContain('已选2张（隐藏2）')
+  search.value = ''; search.dispatchEvent(new Event('input'))
+  expect([...rows()].map(e => e.checked)).toEqual([true,false,true])
+  expect(all.indeterminate).toBe(true)
+  expect(convert).not.toHaveBeenCalled()
+})
+
+it('filters by source, format and name without rebuilding rows or exposing embedded contents', () => {
+  const {root} = fixture()
+  const [source,sort,format] = root.querySelectorAll('select')
+  const change = (el: HTMLSelectElement, value: string) => { el.value = value; el.dispatchEvent(new Event('change')) }
+  const first = root.querySelector('.ic-image-rows > div')!
+  expect(first.querySelector('small')!.textContent).toBe('本地 · PNG')
+  first.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click()
+  expect(first.querySelector('aside')!.textContent).toContain('引用 2 处')
+  change(source,'远程'); expect(root.querySelector('.ic-image-rows')!.textContent).toContain('远端 · PNG')
+  expect(root.querySelector('.ic-list-search summary')!.classList.contains('is-active')).toBe(true)
+  change(format,'png'); change(sort,'名称')
+  root.querySelector<HTMLButtonElement>('.ic-list-search details button')!.click()
+  expect(root.querySelector('.ic-image-rows > div')).toBe(first)
+  expect([source.value,format.value,sort.selectedIndex]).toEqual(['','',0])
+})
+
+it('copies only the visible occurrence, reports unverified writes and refuses stale text', async () => {
+  const {root, click, current, copyText} = fixture(true)
+  const checks = root.querySelectorAll<HTMLInputElement>('.ic-image-rows input')
+  checks[0].click(); checks[2].click()
+  expect(root.querySelector<HTMLDetailsElement>('.ic-image-ops details:nth-child(2)')!.hidden).toBe(true)
+  const search = root.querySelector('input')!
+  search.value = '远程'; search.dispatchEvent(new Event('input'))
+  click('复制 Markdown 引用')
+  expect(copyText).toHaveBeenCalledWith('![远程](https://example.invalid/x.png)', 'Markdown 引用')
+  await Promise.resolve()
+  expect(root.querySelector('output')!.textContent).toBe('已请求复制，无法核验剪贴板')
+  click('复制图片地址')
+  expect(copyText).toHaveBeenCalledWith('https://example.invalid/x.png', '图片地址')
+  current.mockReturnValue(false); click('复制 Markdown 引用')
+  expect(copyText).toHaveBeenCalledTimes(2)
 })

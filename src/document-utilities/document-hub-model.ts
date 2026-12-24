@@ -1,13 +1,11 @@
 /**
  * V5.1 — 统一「墨章文档管理中心」数据模型（纯函数）。
  *
- * 一个面板同时呈现：检测摘要、锁定状态、当前文档图片策略与批量图片入口。
+ * 一个面板同时呈现：检测摘要、锁定状态、图片引用与批量操作入口。
  * 数据模型不读 DOM / 不读盘；调用方把真实快照传进来。
  */
 
 import type { DocumentStatusView } from './document-status-indicator'
-
-export type ImageScopeSource = 'global' | 'folder' | 'document'
 
 export interface DocumentHubImageSummary {
   referencePanel?: () => HTMLElement | undefined
@@ -16,7 +14,6 @@ export interface DocumentHubImageSummary {
   blockedReasons?: readonly string[]
   enabled: boolean
   referenceCount: number
-  resourceCount?: number
   localCount: number
   remoteCount: number
   reuseLocalCount: number
@@ -25,15 +22,6 @@ export interface DocumentHubImageSummary {
   pendingDownloadCount: number
   /** 预检确认的本地缺失资源数（缺失不等于可上传）。 */
   missingLocalCount?: number
-  dualLinkCompleteCount: number
-  policyText: string
-  scopeSource: ImageScopeSource
-  scopeLabel: string
-  projectDirectory: string | null
-  /** 当前生效的 Typora 原生插入方式（只读展示）。 */
-  insertionModeText?: string
-  /** 自动同步状态（自动上传 / 自动本地化）。 */
-  autoSyncText?: string
 }
 
 /** 检测面板的视图排序模式（只影响呈现，不改变诊断身份/计数）。 */

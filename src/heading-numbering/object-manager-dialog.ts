@@ -1,5 +1,5 @@
-import { canOpenDialog } from '../utils/ui-interaction'
-import type { DocumentObject, DocumentObjectRegistry } from './document-object-registry'
+import { buildSvgIcon, canOpenDialog, listFilter } from '../utils/ui-interaction'
+import { objectListLabel, type DocumentObject, type DocumentObjectRegistry } from './document-object-registry'
 import type { ObjectChange, ObjectCopy } from './object-management'
 import { objectPrefixes, type ObjectMode } from './object-links'
 import { objectKinds } from './object-reference-dialog'
@@ -73,7 +73,19 @@ export function openObjectManager(view:DocumentObjectRegistry, actions:ManagerAc
   const rebinding=form.querySelector<HTMLDetailsElement>('.ic-obj-rebind')!, incoming=select('incoming')
   const removal = form.querySelector<HTMLDetailsElement>('.ic-obj-delete')!, disposition=select('disposition')
   const apply = form.querySelector<HTMLButtonElement>('[type=submit]')!
-  const selected = () => kind.value === 'heading' ? [] : Array.from(list.options).filter(o => o.selected).map(o => view.objects[Number(o.value)])
+  const rows = document.createElement('div')
+  const count = document.createElement('div')
+  const categories = document.createElement('div')
+  const more = document.createElement('details')
+  const filters = document.createElement('details')
+  const links = form.querySelector<HTMLElement>('.ic-obj-links')!
+  const relation = select('relation')
+  let markFilter: ((active:boolean) => void) | undefined
+  let anchor: HTMLElement | undefined
+  const compact = () => !!embedded && kind.value !== 'heading'
+  const selected = () => kind.value === 'heading' ? [] : compact()
+    ? Array.from(rows.querySelectorAll<HTMLElement>('[aria-selected=true]'), row => view.objects[Number(row.dataset.index)])
+    : Array.from(list.options).filter(o => o.selected).map(o => view.objects[Number(o.value)])
   let draft:ReturnType<ManagerActions['preview']> | undefined
   let composing = false
   const reset = () => {
@@ -87,6 +99,7 @@ export function openObjectManager(view:DocumentObjectRegistry, actions:ManagerAc
     form.querySelector('fieldset')!.hidden = !one || protectedItem || math
     for (const action of ['edit','adopt','release']) button(action).hidden = math
     button('remove').hidden = !one || one.kind !== 'figure' || !one.metadataRange
+    button('repair').hidden = false
     button('remove').disabled = protectedItem
     name.value = one?.name ?? ''
     if (one) {
@@ -134,7 +147,19 @@ export function openObjectManager(view:DocumentObjectRegistry, actions:ManagerAc
       disposition.add(new Option('解除绑定，保留文字','unlink'))
       button('delete').disabled=!!count
     }
+    if (embedded) {
+      links.hidden = browseHeadings ? list.selectedIndex < 0 : !items.length
+      refs.hidden = refs.disabled
+      refs.size = Math.min(4, refs.options.length)
+      copy.hidden = copy.disabled
+      more.open = false
+      for (const key of ['edit','repair','adopt','release','remove']) button(key).hidden ||= button(key).disabled
+      more.hidden = browseHeadings || !one && !form.querySelector('.ic-obj-tools button:not([hidden])')
+      button('locate').hidden = button('locate').disabled
+      button('insert').hidden = browseHeadings || !one || protectedItem
+    }
     reset()
+    if (embedded && items.length > 1) output.textContent = '已选 ' + items.length + ' 项'
   }
   rebinding.ontoggle=()=>{
     const [item]=selected()
@@ -171,10 +196,67 @@ export function openObjectManager(view:DocumentObjectRegistry, actions:ManagerAc
   if (actions.locateHeading) kind.add(new Option('标题','heading'))
   const chapters = new Map(view.objects.map(o => [String(o.headingLine ?? 0),o.headingTitle || '无标题']))
   for (const [line,label] of chapters) heading.add(new Option(label,line))
+  if (embedded) {
+    const bar = form.querySelector<HTMLElement>('.ic-obj-filter')!
+    bar.classList.add('ic-list-search')
+    filters.innerHTML = '<summary></summary><div class="ic-list-menu"></div>'
+    filters.lastElementChild!.append(kind,heading,relation)
+    relation.add(new Option('编号待修复','number'))
+    relation.add(new Option('存在异常','issue'))
+    markFilter = listFilter(filters, () => { kind.value = heading.value = relation.value = ''; filter() })
+    bar.append(filters)
+    categories.className = 'ic-obj-kinds'
+    for (const [value,label] of [['','全部'],['figure','图'],['table','表'],['code','代码'],['formula','公式']]) {
+      const b = document.createElement('button')
+      b.type = 'button'; b.value = value; b.textContent = label
+      b.onclick = () => { kind.value = value; filters.open = false; filter() }
+      categories.append(b)
+    }
+    count.className = 'ic-list-count'
+    count.innerHTML = '<span></span><button type="button"></button>'
+    count.querySelector('button')!.onclick = () => { relation.value = relation.value === 'issue' ? '' : 'issue'; filter() }
+    rows.className = 'ic-obj-list'
+    rows.setAttribute('role','listbox'); rows.setAttribute('aria-label','对象列表，可按 Ctrl 或 Shift 多选')
+    rows.setAttribute('aria-multiselectable','true')
+    list.before(categories,count,rows)
+    more.innerHTML = '<summary title="更多对象操作" aria-label="更多对象操作">⋯</summary><div class="ic-list-menu"></div>'
+    more.lastElementChild!.append(refs,select('copy'),form.querySelector('fieldset')!,form.querySelector('.ic-obj-tools')!,button('retain'),rebinding,removal)
+    links.append(more)
+    filters.ontoggle = () => { if (filters.open) more.open = false }
+    more.ontoggle = () => { if (more.open) filters.open = false }
+    rows.onclick = event => {
+      const target = event.target as HTMLElement
+      const row = target.closest<HTMLElement>('.ic-obj-row')
+      if (!row) return
+      const ref = target.closest('.ic-obj-count')
+      const multi = !ref && (event.ctrlKey || event.metaKey)
+      const range = !ref && event.shiftKey && anchor && rows.contains(anchor)
+      const children = Array.from(rows.children)
+      const from = range ? children.indexOf(anchor!) : children.indexOf(row), to = children.indexOf(row)
+      children.forEach((el,i) => {
+        const chosen = el.getAttribute('aria-selected') === 'true'
+        el.setAttribute('aria-selected', String(multi ? el === row ? !chosen : chosen : i >= Math.min(from,to) && i <= Math.max(from,to)))
+      })
+      if (!range) anchor = row
+      update()
+      if (ref && !refs.disabled) { more.open = true; refs.focus() }
+    }
+    rows.onkeydown = event => {
+      const target = event.target as HTMLElement
+      const row = target.closest<HTMLElement>('.ic-obj-row')
+      if (!row) return
+      if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); target.click(); return }
+      const next = event.key === 'ArrowDown' ? row.nextElementSibling : event.key === 'ArrowUp' ? row.previousElementSibling : null
+      if (next) { event.preventDefault(); (next as HTMLElement).focus() }
+    }
+  }
+  const icons = { figure:'M2 2h12v12H2zM2 12l4-4 2 2 2-3 4 5M5 5h.5', table:'M2 2h12v12H2zM2 6h12M2 10h12M6 6v8',
+    code:'M5 4L1 8l4 4m6-8 4 4-4 4M9.5 2l-3 12', diagram:'M6 2h4v4H6zM8 6v3M4 12V9h8v3M2 12h4v3H2zm8 0h4v3h-4z', formula:'M13 3H4l5 5-5 5h9' }
   const filter = () => {
     const query = search.value.trim().toLowerCase()
-    const relation = select('relation').value
+    const state = relation.value
     const choices = document.createDocumentFragment()
+    let issues = 0
     if (kind.value === 'heading') view.headings.forEach((h,i) => {
       const label = 'H' + h.level + ' · ' + h.text + ' · 第 ' + h.line + ' 行'
       if (!query || label.toLowerCase().includes(query)) choices.append(new Option(label,String(i)))
@@ -182,18 +264,58 @@ export function openObjectManager(view:DocumentObjectRegistry, actions:ManagerAc
     else view.objects.forEach((o,i) => {
       if (kind.value && kind.value !== o.kind || heading.value && heading.value !== String(o.headingLine ?? 0)) return
       const duplicate = !!o.persistentId && view.duplicateIds.has(o.persistentId)
-      if (relation === 'unused' && (duplicate || o.references.length || o.binding === 'ambiguous') ||
-          relation === 'used' && !o.references.length || relation === 'duplicate' && !duplicate ||
-          relation === 'stale' && !o.references.some(ref=>ref.state==='stale')) return
-      const label = [objectKinds[o.kind],o.effectiveNumber,o.name,o.headingTitle,status[o.binding],
-        o.proposedCaption ? '编号待修复' : '',o.references.length + ' 处引用','第 ' + o.numbering.startLine + ' 行'].filter(Boolean).join(' · ')
-      if (!query || label.toLowerCase().includes(query)) choices.append(new Option(label,String(i)))
+      const stale = o.references.some(ref => ref.state === 'stale')
+      const warning = duplicate ? '标识重复' : o.binding === 'ambiguous' ? '绑定冲突' : o.proposedCaption ? '编号待修复' : stale ? '引用待更新'
+        : o.mode === 'manual' && view.issues.some(issue => issue.code === 'number-conflict' && issue.range.start === o.metadataRange?.start) ? '编号冲突' : ''
+      if (state === 'unused' && (duplicate || o.references.length || o.binding === 'ambiguous') ||
+          state === 'used' && !o.references.length || state === 'duplicate' && !duplicate || state === 'stale' && !stale ||
+          state === 'number' && !o.proposedCaption || state === 'issue' && !warning) return
+      const title = objectListLabel(o) || objectKinds[o.kind]
+      const label = [objectKinds[o.kind],title,o.headingTitle,status[o.binding],warning,o.references.length + ' 处引用','第 ' + o.numbering.startLine + ' 行'].filter(Boolean).join(' · ')
+      if (query && !label.toLowerCase().includes(query)) return
+      if (!embedded) { choices.append(new Option(label,String(i))); return }
+      const row = document.createElement('div')
+      row.className = 'ic-obj-row'; row.tabIndex = 0; row.dataset.index = String(i)
+      row.setAttribute('role','option'); row.setAttribute('aria-selected','false')
+      const text = document.createElement('span')
+      text.textContent = title; text.title = [title,o.headingTitle,'第 ' + o.numbering.startLine + ' 行'].filter(Boolean).join(' · ')
+      row.append(buildSvgIcon(icons[o.kind]), text)
+      if (o.references.length) {
+        const refs = document.createElement('button')
+        refs.type = 'button'; refs.className = 'ic-obj-count'; refs.title = '查看 ' + o.references.length + ' 处引用'
+        refs.setAttribute('aria-label', refs.title)
+        refs.append(buildSvgIcon('M6 6l2-2a3 3 0 1 1 4 4l-2 2M10 10l-2 2a3 3 0 1 1-4-4l2-2M6 10l4-4'), String(o.references.length)); row.append(refs)
+      }
+      if (warning) {
+        issues++
+        const flag = document.createElement('span')
+        flag.className = 'ic-obj-warning'
+        flag.append(buildSvgIcon('M8 1.5L15 14H1zM8 6v3.5M8 12v.1'))
+        const expected = o.proposedCaption && o.numbering.expected?.numberText
+        flag.title = warning + (expected ? ' → ' + expected : '')
+        flag.setAttribute('aria-label', flag.title); row.append(flag)
+      }
+      choices.append(row)
     })
-    list.replaceChildren(choices)
-    list.size = Math.min(7,Math.max(2,list.options.length))
-    list.selectedIndex = list.options.length ? 0 : -1
+    const length = choices.childElementCount
+    anchor = undefined
+    if (embedded) {
+      rows.hidden = !compact(); list.hidden = compact()
+      for (const b of categories.querySelectorAll('button')) b.setAttribute('aria-pressed',String(b.value === kind.value))
+      markFilter?.(!!heading.value || !!state || kind.value === 'heading' || kind.value === 'diagram')
+      count.firstElementChild!.textContent = length + (compact() ? '个对象' : '个标题')
+      const warn = count.querySelector('button')!
+      warn.hidden = !compact() || (!issues && state !== 'issue')
+      warn.textContent = state === 'issue' ? '清除异常筛选' : issues + '项异常'
+    }
+    if (compact()) { rows.replaceChildren(choices); list.replaceChildren() }
+    else {
+      rows.replaceChildren(); list.replaceChildren(choices)
+      list.size = Math.min(7,Math.max(2,list.options.length))
+      list.selectedIndex = list.options.length ? 0 : -1
+    }
     update()
-    if (!list.options.length) output.textContent = '没有匹配的对象。'
+    if (!length) output.textContent = '没有匹配的对象。'
   }
   function locate(index?:number) {
     const [item] = selected()
@@ -255,6 +377,7 @@ export function openObjectManager(view:DocumentObjectRegistry, actions:ManagerAc
           impact.push('将第 '+ctx.line+' 行的“'+change.reference.text+'”改绑至第 '+items[0].numbering.startLine+' 行 · '+ctx.excerpt)
         }
         preview.textContent = [...impact,...result.patches.map(p => excerpt(p.before || '新增') + ' → ' + excerpt(p.after || '删除'))].join('\n')
+        more.open = false
         preview.hidden = false; apply.disabled = false
         apply.textContent = (action==='delete'?'确认删除并应用 ':'应用 ') + result.patches.length + ' 处修改'
         apply.scrollIntoView({ block:'nearest' })

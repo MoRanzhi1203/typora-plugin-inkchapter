@@ -14,6 +14,7 @@
  * 重合。检测标签直接渲染真实诊断列表；顶部只保留真实计数概要、筛选 popup 与
  * 重新检测图标。无摘要/详情/返回页，无第二个抽屉。
  */
+import { buildSvgIcon, FILTER_ICON_PATH } from '../utils/ui-interaction'
 import type {
   DiagnosticSortMode,
   DocumentHubDiagnosticItem,
@@ -375,10 +376,8 @@ export class DocumentHubController {
     this.mode = 'collapsed'
     if (this.tab === 'diagnostics') this.options.onDiagnosticsHidden?.()
     this.objectCurrent = undefined
-    if (this.tab === 'images') {
-      this.options.onImagesHidden?.()
-      if (this.model) this.model = { ...this.model, image: null }
-    }
+    this.options.onImagesHidden?.()
+    if (this.model?.image) this.model = { ...this.model, image: null }
     this.selectedDiagnosticId = null
     this.closePopup()
     if (this.fixPanelState != null) this.cancelFixPanel()
@@ -417,10 +416,8 @@ export class DocumentHubController {
     }
     if (this.tab === 'diagnostics') this.options.onDiagnosticsHidden?.()
     this.objectCurrent = undefined
-    if (this.tab === 'images') {
-      this.options.onImagesHidden?.()
-      if (this.model) this.model = { ...this.model, image: null }
-    }
+    // Retain the current lease only until the workbench closes, not across documents.
+    if (this.tab === 'images' && this.model?.image) this.model = { ...this.model, image: null }
     this.tab = tab
     this.positionRoot()
     this.closePopup()
@@ -518,6 +515,8 @@ export class DocumentHubController {
       }
       return
     }
+    const images = this.tab === 'images' ? this.buildImagesTab(model) : null
+    if (images?.parentElement === panel) return
     panel.replaceChildren()
     this.filterPopupEl = null
     panel.hidden = false
@@ -532,8 +531,8 @@ export class DocumentHubController {
       panel.appendChild(this.buildDiagnosticsList(model))
       return
     }
-    if (this.tab === 'images') {
-      panel.appendChild(this.buildImagesTab(model))
+    if (images) {
+      panel.appendChild(images)
       return
     }
     const box = this.buildBox()
@@ -976,8 +975,9 @@ export class DocumentHubController {
   }
 
   private buildImagesTab(model: DocumentHubModel): HTMLElement {
-    const box = this.buildBox()
     const image = model.image
+    const references = image?.enabled && image.referenceCount ? image.referencePanel?.() : undefined
+    const box = references?.parentElement && this.panelEl?.contains(references) ? references.parentElement : this.buildBox()
 
     if (!image || !image.enabled) {
       const line = this.buildLine()
@@ -999,15 +999,9 @@ export class DocumentHubController {
       return box
     }
 
-    const overview = this.buildLine('inkchapter-doc-expand__overview')
-    const text = document.createElement('span')
-    text.className = 'inkchapter-doc-expand__summary'
-    text.textContent = `${image.scopeLabel} · ${image.referenceCount} 处引用`
-    if (image.resourceCount != null) text.textContent += ` · ${image.resourceCount} 个资源`
-    text.title = [image.policyText, image.insertionModeText, image.autoSyncText].filter(Boolean).join(' · ')
-    overview.appendChild(text)
-    box.appendChild(overview)
-
+    const batch = references?.querySelector<HTMLElement>('.ic-image-batch') ?? box
+    if (batch !== box) batch.replaceChildren()
+    else box.appendChild(this.buildEmptyLine(image.referenceCount + '张图片'))
     // Resource facts are preview-supported only: missing local files are NOT
     // uploadable, so they are reported separately from "可上传".
     const resourceFacts: string[] = []
@@ -1020,12 +1014,9 @@ export class DocumentHubController {
       const resourceLine = document.createElement('div')
       resourceLine.className = 'inkchapter-doc-expand__meta'
       resourceLine.textContent = resourceFacts.join(' · ')
-      box.appendChild(resourceLine)
+      batch.appendChild(resourceLine)
     }
 
-    const references = image.referencePanel?.()
-    const batch = references?.querySelector<HTMLElement>('.ic-image-batch') ?? box
-    if (batch !== box) batch.replaceChildren()
     const primary = this.buildLine('inkchapter-doc-expand__actions is-primary-actions')
     primary.append(
       this.buildButton('上传全部', model.actions.uploadAll, () => this.options.actions.uploadAll(),
@@ -1042,7 +1033,7 @@ export class DocumentHubController {
       this.buildButton('当前文档设置', true, () => this.options.actions.openImageSettings(), null, false, 'ghost'),
     )
     batch.appendChild(secondary)
-    if (references) box.appendChild(references)
+    if (references && references.parentElement !== box) box.appendChild(references)
     return box
   }
 
@@ -1240,29 +1231,9 @@ export class DocumentHubController {
 /** 16×16 线性图标路径（Fluent 风格细线）。 */
 const RECHECK_ICON_PATH =
   'M13 8a5 5 0 1 1-1.5-3.5M13 2v3.2H9.8'
-const FILTER_ICON_PATH =
-  'M2.5 3.5h11M4.5 8h7M6.5 12.5h3'
 const SORT_ICON_PATH =
   'M4 12.5V3.5M2 5.5L4 3.5l2 2M12 3.5v9M10 10.5l2 2 2-2'
 const LOCK_ICON_PATH =
   'M4.5 7V5.5a3.5 3.5 0 1 1 7 0V7M3.5 7h9v6.5h-9z'
 const UNLOCK_ICON_PATH =
   'M4.5 7V5.5a3.5 3.5 0 0 1 6.4-2M3.5 7h9v6.5h-9z'
-
-function buildSvgIcon(path: string): SVGSVGElement {
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
-  svg.setAttribute('viewBox', '0 0 16 16')
-  svg.setAttribute('width', '14')
-  svg.setAttribute('height', '14')
-  svg.setAttribute('aria-hidden', 'true')
-  svg.setAttribute('focusable', 'false')
-  const icon = document.createElementNS('http://www.w3.org/2000/svg', 'path')
-  icon.setAttribute('d', path)
-  icon.setAttribute('fill', 'none')
-  icon.setAttribute('stroke', 'currentColor')
-  icon.setAttribute('stroke-width', '1.3')
-  icon.setAttribute('stroke-linecap', 'round')
-  icon.setAttribute('stroke-linejoin', 'round')
-  svg.appendChild(icon)
-  return svg
-}

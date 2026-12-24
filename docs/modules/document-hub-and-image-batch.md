@@ -8,7 +8,7 @@
 - 双链补齐确认后执行缺失端传输，同一地址合并，切换文档时停止后续任务。只知道本地存在不足以说明已上传。远程测试状态以统一台账为准。
 - 命令「墨章：导出可移植图片副本」适用于已保存的文档或项目图库。在所选父目录创建独占的 `文档名-Package`，复制引用的本地图片并核对内容摘要，改写副本的引用。远程链接原样保留，不能据此断言离线可用。已有目录、未保存修改、范围外本地图片和扫描不完整均须先处理。失败时可能保留部分复制的图片，重试请选择新位置。
 
-> 完整包使用同一个工作台；组合包按已安装模块提供检查视图。
+> 完整包共用“检测 / 图片 / 对象”工作台。图片按可见勾选处理资源，对象按既有编号和引用索引定位、修复；关闭或切稿后释放列表。组合包按已安装模块提供检查视图和命令，不装配三页工作台。
 > 相关源码：`src/document-utilities/document-status-indicator.ts`、`document-hub-model.ts`、
 > `document-hub-controller.ts`、`document-utility-overlay-host.ts`；
 > `src/image-management/document-image-batch.ts`、`document-image-batch-service.ts`；

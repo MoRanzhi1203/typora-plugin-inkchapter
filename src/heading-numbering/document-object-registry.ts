@@ -41,6 +41,15 @@ export interface DocumentObject {
   readonly proposedCaption?: string
 }
 
+/** Both workbench views present the number already resolved for this occurrence. */
+export function objectListLabel(item: DocumentObject, fallback = '') {
+  const number = item.mode === 'none' ? '' : item.effectiveNumber
+  const label = referenceLabel({kind:item.numbering.kind, prefix:item.prefix, number, name:item.name, index:item.numbering.ordinal}, 'ref')
+  if (item.kind === 'formula') return label || '公式'
+  if (!label || item.name === label || item.name.startsWith(label + ' ')) return item.name || label
+  return [label, item.name || fallback].filter(Boolean).join(' ')
+}
+
 /** Read-only source view. Neither stale numbers nor repeated content identify a persistent object. */
 export class DocumentObjectRegistry {
   readonly objects: readonly DocumentObject[]

@@ -514,7 +514,8 @@ describe('V5.2 images, objects and lock actions', () => {
 
     controller.update(buildDocumentStatusView(FACTS, false), model())
     ;(document.querySelectorAll('.inkchapter-doc-expand__tab')[1] as HTMLButtonElement).click()
-    expect(panel(controller).textContent).toContain('覆盖：当前文档 · 4 处引用')
+    expect(panel(controller).textContent).toContain('4张图片')
+    expect(panel(controller).textContent).not.toContain('覆盖：当前文档')
     ;(Array.from(panel(controller).querySelectorAll<HTMLButtonElement>('.inkchapter-doc-expand__button'))
       .find(b => b.textContent === '上传全部') as HTMLButtonElement).click()
     expect(a.uploadAll).toHaveBeenCalledTimes(1)
@@ -546,6 +547,21 @@ describe('V5.2 images, objects and lock actions', () => {
     expect(referencePanel).not.toHaveBeenCalled()
   })
 
+  it('keeps search focus and selection when resource facts refresh on the same image list', () => {
+    const { controller } = mount()
+    const root = document.createElement('section')
+    root.innerHTML = '<input type="search"><div class="ic-image-batch"></div>'
+    const image = {...IMAGE, referencePanel: () => root}
+    controller.update(buildDocumentStatusView(FACTS, false), model(false, image))
+    controller.switchTab('images')
+    const field = root.querySelector('input')!
+    field.value = '样本'; field.focus(); field.select()
+    controller.update(buildDocumentStatusView(FACTS, false), model(false, {...image,missingLocalCount:2}))
+    expect(document.activeElement).toBe(field)
+    expect(field.selectionEnd).toBe(2)
+    expect(root.textContent).toContain('缺失 2')
+  })
+
   it('images tab: preview-supported resource facts separate missing from uploadable', () => {
     const { controller } = mount()
     controller.update(
@@ -564,7 +580,8 @@ describe('V5.2 images, objects and lock actions', () => {
     vi.advanceTimersByTime(300)
     ;(document.querySelectorAll('.inkchapter-doc-expand__tab')[1] as HTMLButtonElement).click()
     const text = panel(controller).textContent ?? ''
-    expect(text).toContain('覆盖：当前文档 · 3 处引用')
+    expect(text).toContain('3张图片')
+    expect(text).not.toContain('覆盖：当前文档')
     expect(text).toContain('可上传 1')
     expect(text).toContain('缺失 2')
     expect(text).not.toContain('可上传 3')
