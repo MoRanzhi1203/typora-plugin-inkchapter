@@ -87,9 +87,10 @@ export function ensureChapterStyle(doc: Document) {
   }
 }
 
-export function formatTable(table:Element,t:Typography,alignments?:string[]) {
-  const native=t.tableStyle==='native'
-  const layout=!native || professionalExport(t)
+export function formatTable(table:Element,t:Typography | undefined,alignments?:string[]) {
+  // A native export can still carry Markdown column alignment without a typography override.
+  const native=!t || t.tableStyle==='native'
+  const layout=t && (!native || professionalExport(t))
   if (!layout && !alignments?.some(Boolean)) return
   const props=direct(table,'tblPr')[0]
   if (layout) {
@@ -110,7 +111,7 @@ export function formatTable(table:Element,t:Typography,alignments?:string[]) {
   const clear=(node:Element,...names:string[])=>{
     for (const name of names) direct(node,name).forEach(el=>el.remove())
   }
-  const grid=t.tableStyle==='grid'
+  const grid=t?.tableStyle==='grid'
   if (!native) {
     clear(props,'tblStyle','tblLook','tblBorders','shd','tblCellSpacing')
     const borders=set(props,'tblBorders')
@@ -141,7 +142,7 @@ export function formatTable(table:Element,t:Typography,alignments?:string[]) {
         pr.insertBefore(edges,Array.from(pr.children).find(el=>['textDirection','tcFitText','vAlign','hideMark','tcPrChange'].includes(el.localName)) ?? null)
         set(edges,'bottom',{val:'single',sz:6,color:'000000'})
       }
-      if(layout && !direct(pr,'vAlign').length) set(pr,'vAlign',{val:'center'})
+      if (layout && !direct(pr,'vAlign').length) set(pr,'vAlign',{val:'center'})
       for (const p of direct(cell,'p')) {
         const pp=set(p,'pPr')
         p.insertBefore(pp,p.firstChild)

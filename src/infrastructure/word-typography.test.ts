@@ -39,6 +39,19 @@ it('cancels template italics and leaves explicit emphasis runs alone',()=>{
   }
 })
 
+it('retains source column alignment with no typography override and leaves the template intact',()=>{
+  const parser=new (new JSDOM().window.DOMParser)()
+  const cell='<w:tc><w:tcPr/><w:p><w:pPr><w:pStyle w:val="Compact"/><w:jc w:val="left"/></w:pPr></w:p></w:tc>'
+  const doc=parser.parseFromString(`<w:document xmlns:w="${w}"><w:body><w:tbl><w:tblPr><w:tblStyle w:val="Table"/></w:tblPr>
+    <w:tr><w:trPr><w:tblHeader/></w:trPr>${cell.repeat(3)}</w:tr><w:tr>${cell.repeat(3)}</w:tr></w:tbl></w:body></w:document>`,'application/xml')
+  formatWordDocument(doc,[],{typography:undefined,title:false,columns:[['left','center','right']]})
+  const values=(tag:string)=>Array.from<Element>(doc.getElementsByTagNameNS(w,tag)).map(n=>n.getAttributeNS(w,'val'))
+  expect(values('jc').slice(-6)).toEqual(['left','center','right','left','center','right'])
+  expect(values('tblStyle')).toEqual(['Table'])
+  expect(values('pStyle')).toEqual(Array(6).fill('Compact'))
+  for (const tag of ['tblCellMar','tblBorders','tcBorders','vAlign']) expect(values(tag)).toHaveLength(0)
+})
+
 it.each(['grid','three-line','academic','simple'])('applies %s table geometry without forcing all columns left',tableStyle=>{
   const parser=new (new JSDOM().window.DOMParser)()
   const row='<w:tc><w:tcPr/><w:p><w:pPr><w:pStyle w:val="Compact"/><w:jc w:val="left"/></w:pPr><w:r><w:t>3.14</w:t></w:r></w:p></w:tc>'.repeat(3)

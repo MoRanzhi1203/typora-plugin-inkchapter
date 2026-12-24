@@ -349,7 +349,7 @@ function bindPictures(pictures: Element[], plan: Plan) {
 
 export function formatWordDocument(doc: Document, plan: Plan = [], theme?:WordTheme,
   ratios: ReadonlyMap<string,number> = new Map()) {
-  if (theme?.typography) {
+  if (theme?.typography || theme?.columns?.length) {
     const body=doc.getElementsByTagNameNS(w,'body')[0]
     const tables=Array.from(body?.children ?? []).filter(el=>el.localName==='tbl' && !el.getElementsByTagNameNS(w,'tblpPr').length)
     const sourceTables=tables.filter(t=>t.getElementsByTagNameNS(w,'tblHeader').length)
