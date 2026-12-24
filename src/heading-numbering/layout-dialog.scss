@@ -53,3 +53,27 @@
   label > input, label > select { width: 42%; min-width: 0; }
   pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 24vh; overflow: auto; padding: 10px; background: #8881; }
 }
+
+// Editor chrome only. The native pre stays in its original edit tree.
+#write > .inkchapter-meta-bar { display:none }
+@media screen {
+  body:not(.typora-export):not(.typora-sourceview-on) #write > .inkchapter-meta-bar {
+    display:flex; align-items:stretch; height:30px; margin:0; padding:0; border-radius:4px;
+    color:inherit; background:rgba(128,128,128,.09); user-select:none; text-indent:0;
+    &:hover { background:rgba(128,128,128,.16) }
+    &[data-mode=hidden] { display:none }
+    &:not([data-mode=expanded]) + pre.md-meta-block[mdtype=meta_block] { display:none !important }
+    &[data-mode=expanded] + pre.md-meta-block[mdtype=meta_block] { margin-top:0 !important }
+    button {
+      display:flex; align-items:center; justify-content:center; color:inherit; opacity:.75;
+      cursor:pointer; border:0; box-shadow:none; background:none; padding:0 10px; margin:0;
+      font:400 13px/1.2 var(--sans-serif-font, sans-serif);
+      &:hover, &:focus-visible { opacity:1 }
+      &:first-child { flex:1; justify-content:flex-start; gap:9px }
+      &:first-child::before { content:''; width:6px; height:6px; border:solid currentColor; border-width:0 1.5px 1.5px 0; transform:rotate(-45deg) }
+      &:last-child::before { content:''; width:13px; height:9px; border:1.4px solid; border-radius:80% 0; transform:rotate(45deg) }
+      &:last-child::after { content:''; position:absolute; width:17px; border-top:1.5px solid; transform:rotate(-45deg) }
+    }
+    &[data-mode=expanded] button:first-child::before { transform:rotate(45deg) }
+  }
+}

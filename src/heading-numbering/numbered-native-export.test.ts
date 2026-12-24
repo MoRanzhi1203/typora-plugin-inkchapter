@@ -169,3 +169,11 @@ it('keeps a single first H1 and only removes top-level private metadata from nat
   const rich = native(title.replace('Str "Title"','Emph [Str "Title"]'))
   expect(numberNativeBlocks(rich,snapshot)).toBe(rich)
 })
+
+it.each(['collapsed','expanded','hidden'])('drops editor property chrome and the leading native block in %s',mode=>{
+  const doc=new JSDOM().window.document
+  const bar='<div class="inkchapter-meta-bar" data-inkchapter-ui-root="true" data-mode="'+mode+'"><button>文档属性</button></div>'
+  const body='<p>Title</p><pre class="md-fences">inkchapter: example</pre>'
+  const html=numberHtmlFragment(doc,bar+'<pre class="md-meta-block">inkchapter: private</pre>'+body,{headings:[],fences:[]})
+  expect(html).toBe(body)
+})

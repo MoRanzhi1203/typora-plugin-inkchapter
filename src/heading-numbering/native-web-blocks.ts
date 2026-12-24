@@ -27,6 +27,7 @@ interface Exporter {
 // text would otherwise become code). This does not need a numbering plan.
 function removeEditorProjection(root: DocumentFragment): void {
   // Only Typora's leading metadata block is non-body. Fenced examples stay visible.
+  root.querySelectorAll('.inkchapter-meta-bar[data-inkchapter-ui-root]').forEach(el=>el.remove())
   const first = root.firstElementChild
   if (first?.matches('pre.md-meta-block, [mdtype="meta_block"].md-meta-block')) first.remove()
   // The HTML/PDF path clones the equation host. PNG can return only the
@@ -54,7 +55,7 @@ function removeEditorProjection(root: DocumentFragment): void {
 }
 
 function withoutEditorProjection(html: string): string {
-  if (!/inkchapter-(?:content-toolbar|code-folded|fold-|langbar|toc-number|toc-hidden)|in-text-selection|md-focus|md-meta-block/.test(html)) return html
+  if (!/inkchapter-(?:meta-bar|content-toolbar|code-folded|fold-|langbar|toc-number|toc-hidden)|in-text-selection|md-focus|md-meta-block/.test(html)) return html
   const template = document.createElement('template')
   template.innerHTML = html
   removeEditorProjection(template.content)

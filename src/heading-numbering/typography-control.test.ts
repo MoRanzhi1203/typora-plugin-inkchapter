@@ -1,6 +1,8 @@
+// @vitest-environment jsdom
+import type { DocumentPropertiesSession } from '../modules/document-properties-session'
 import { describe, expect, it, vi } from 'vitest'
 import { typography } from './document-typography'
-import { documentTypography, exportTypography, typographyControlCss } from './typography-control'
+import { TypographyControl, documentTypography, exportTypography, typographyControlCss } from './typography-control'
 
 describe('typography control style isolation', () => {
   it('keeps professional editor rules out of native HTML exports and direct printing', () => {
@@ -72,4 +74,38 @@ it('resolves a table independently from body presentation and clears custom chro
     expect(css).not.toContain('> h1{')
     expect(typographyControlCss(typography({editorMode:'professional',tableStyle:'native'}),false)).not.toContain('border-collapse:collapse')
   } finally { vi.unstubAllGlobals() }
+})
+
+it.each(['collapsed','expanded','hidden'])('keeps %s global, display changes local and the native node intact',initial=>{
+  const area=document.createElement('div'); area.id='write';document.body.append(area)
+  const native=document.createElement('pre'); native.className='md-meta-block';native.setAttribute('mdtype','meta_block')
+  native.textContent='review: original # keep';area.append(native)
+  let key='first'
+  const state={managed:true,composing:false}
+  const storage='inkchapter.layout.typography.frontMatterDisplay'
+  if (initial!=='collapsed') localStorage.setItem(storage,initial)
+  const c=new TypographyControl(()=>key,()=>false,state as unknown as DocumentPropertiesSession)
+  const bar=()=>area.querySelector<HTMLElement>('.inkchapter-meta-bar')
+  const mode=()=>bar()?.dataset.mode
+  const click=(index:number)=>(bar()!.children[index] as HTMLButtonElement).click()
+  try {
+    c.syncMetadata(native); c.syncMetadata(native)
+    expect(area.childElementCount).toBe(2);expect(mode()).toBe(initial)
+    if (initial==='hidden') c.showProperties()
+    if (mode()==='collapsed') click(0)
+    expect(mode()).toBe('expanded')
+    state.composing=true;click(1);expect(mode()).toBe('expanded');state.composing=false
+    click(0); expect(mode()).toBe('collapsed');click(1);expect(mode()).toBe('hidden')
+    c.showProperties();expect(mode()).toBe('collapsed');click(0);click(1);expect(mode()).toBe('hidden')
+    document.body.classList.add('typora-sourceview-on');c.syncMetadata(null);expect(bar()).toBeNull()
+    document.body.classList.remove('typora-sourceview-on');c.syncMetadata(native);expect(mode()).toBe('hidden')
+    const replacement=native.cloneNode(true) as Element;native.replaceWith(replacement);c.syncMetadata(replacement)
+    expect(mode()).toBe('hidden');expect(area.lastElementChild).toBe(replacement)
+    c.showProperties();key='second';c.syncMetadata(replacement);expect(mode()).toBe(initial)
+    c.syncMetadata(null);expect(bar()).toBeNull();c.syncMetadata(replacement);expect(mode()).toBe(initial)
+    state.managed=false;c.syncMetadata(replacement);expect(bar()).toBeNull()
+    expect(replacement.textContent).toBe('review: original # keep')
+    expect(localStorage.getItem(storage)).toBe(initial==='collapsed'?null:initial)
+    state.managed=true;c.syncMetadata(replacement);c.dispose();expect(bar()).toBeNull()
+  } finally { c.dispose();area.remove();document.body.classList.remove('typora-sourceview-on');localStorage.clear() }
 })

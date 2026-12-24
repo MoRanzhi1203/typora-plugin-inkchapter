@@ -8,24 +8,35 @@ export class DocumentPropertiesSession {
   private last?: { key:string; generation:number; revision:number; data:PropertyRead }
   private writing?: { lease:SourceLease; next:string }
   constructor(private readonly source:SourceSession) {}
+  get managed() { return this.last?.data.managed === true && this.last.generation === this.source.generation }
+  get composing() { return this.source.composing }
   clear() { this.last = undefined }
   /** Typora can replace an entire metadata block on undo without changing node count.
-   * Observe that block and its direct parent only, never the document subtree. */
-  observe(changed:()=>void) {
+   * Watch the block, its parent and the source-mode class, never the document subtree. */
+  observe(changed:()=>void, display:(block:Element|null)=>void) {
     let frame = 0
     let root:Element | null = null, block:Element | null = null
+    let inSource = document.body.classList.contains('typora-sourceview-on')
     const request = () => {
       if (frame) return
       frame = requestAnimationFrame(()=>{
         frame = 0
         bind()
         if (this.source.disposed) return
-        try { this.index(this.source.lease()) } catch { return }
+        try { this.index(this.source.lease()) } catch { display(null); return }
+        display(block)
         changed()
       })
     }
     const observer = new MutationObserver(records=>{
-      if (records.some(record=>record.target!==root) || root?.querySelector(':scope > .md-meta-block') !== block) request()
+      const sourceMode = document.body.classList.contains('typora-sourceview-on')
+      if (inSource !== sourceMode) {
+        inSource = sourceMode
+        if (sourceMode) display(null)
+        else request()
+      }
+      if (records.some(r=>r.target!==document.body && (r.target!==root || block && block.parentElement!==root ||
+        Array.from(r.addedNodes).some(n=>n instanceof Element && n.matches('.md-meta-block'))))) request()
     })
     const bind = () => {
       const next = document.getElementById('write')
@@ -33,10 +44,12 @@ export class DocumentPropertiesSession {
       if (next===root && node===block) return
       observer.disconnect()
       root = next; block = node
+      observer.observe(document.body,{attributes:true,attributeFilter:['class']})
       if (root) observer.observe(root,{childList:true})
       if (block) observer.observe(block,{childList:true,subtree:true,characterData:true})
     }
     bind()
+    display(block)
     this.committed = request
     return { request, dispose:()=>{
       this.committed = undefined

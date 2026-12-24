@@ -35,7 +35,12 @@ export const activate: PackageFeature = (host, scope) => {
   const properties = new DocumentPropertiesSession(session)
   const typography = new TypographyControl(() => session.binding().editorPath ?? '',isDocumentTitle,properties)
   scope.own(() => typography.dispose())
-  typography.refresh()
+  const refreshMetadata = () => {
+    typography.refresh()
+    typography.syncMetadata(document.querySelector('#write > .md-meta-block'))
+  }
+  refreshMetadata()
+  scope.own(app.commands.register({ id:'ranzhi.inkchapter:inkchapter.document.show-properties',title:'墨章：显示文档属性',scope:'editor',callback:() => typography.showProperties() }))
   scope.own(app.commands.register({ id:'ranzhi.inkchapter:inkchapter.document.typography',title:'墨章：文档排版',scope:'editor',callback:() => typography.show() }))
   scope.provide('heading.typography',typography)
   const key = headingDocumentKey(host)
@@ -160,10 +165,13 @@ export const activate: PackageFeature = (host, scope) => {
   }))
   toolbar.start()
   outline.start()
-  for (const event of ['file:open','active-leaf:change']) scope.own(app.workspace.on(event as never, (() => { clear(); observe(); typography.refresh() }) as never))
+  for (const event of ['file:open','active-leaf:change']) scope.own(app.workspace.on(event as never, (() => { clear(); observe(); refreshMetadata() }) as never))
   const watch = new MutationObserver(records => {
-    if (watched !== document.getElementById('write')) { observe(); return }
-    if (records.some(r=>r.target===watched || r.target.parentElement?.closest('.md-meta-block'))) typography.refresh()
+    if (watched !== document.getElementById('write')) { observe(); refreshMetadata(); return }
+    if (records.some(r=>r.target===document.body || r.target===watched &&
+        [...r.addedNodes,...r.removedNodes].some(n=>n instanceof Element && n.matches('.md-meta-block')) ||
+        (r.target instanceof Element ? r.target : r.target.parentElement)?.matches('.md-meta-block'))) refreshMetadata()
+    else if (records.some(r=>r.target===watched)) typography.refresh()
     // A native reload can skip markdownEditor.edit, especially on redo.
     if (watched && current() && records.some(r => r.type === 'childList' && r.target === watched)) {
       persistence.reconcileClearHistory()

@@ -2779,11 +2779,12 @@ export default class extends Plugin<InkChapterSettings> {
         this.numberingService?.reconcileAfterSourceWrite()
         this.documentUtilities?.requestDiagnosticsRefresh?.('DOCUMENT_PROPERTIES')
       }
-      const metadata = this.properties.observe(refreshProperties)
+      const metadata = this.properties.observe(refreshProperties, block=>typography.syncMetadata(block))
       this.register(metadata.dispose)
       this.register(this.app.workspace.on('file:open', metadata.request as never))
       this.register(() => { this.typographyControl = undefined; typography.dispose() })
       this.register(this.app.workspace.on('active-leaf:change', () => typography.refresh()) as never)
+      this.registerCommand({id:'inkchapter.document.show-properties',title:'墨章：显示文档属性',scope:'editor',callback:()=>typography.showProperties()})
       this.registerCommand({id:'inkchapter.document.typography',title:'墨章：文档排版',scope:'editor',callback:()=>typography.show()})
       this.register(bindWordLayout((editor as unknown as { export?: Parameters<typeof bindWordLayout>[0] }).export,
         message => this.tasks.error(`墨章：${message}`),

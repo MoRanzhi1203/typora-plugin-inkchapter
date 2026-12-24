@@ -50,7 +50,70 @@ export function typographyControlCss(t: Typography, title: boolean): string {
   return (live ? `@media screen{${live}}` : '') + (print ? `@media print{${print}}` : '')
 }
 
+type DisplayMode = 'collapsed' | 'expanded' | 'hidden'
+const displayKey = base + '.frontMatterDisplay'
+const metaSelector = 'pre.md-meta-block[mdtype="meta_block"]'
+function defaultDisplay():DisplayMode {
+  const saved = localStorage.getItem(displayKey)
+  return saved==='expanded' || saved==='hidden' ? saved : 'collapsed'
+}
+
 export class TypographyControl {
+  private bar?: HTMLDivElement
+  private display?: { key:string; mode:DisplayMode }
+  private setDisplay(mode:DisplayMode) {
+    const bar = this.bar, block = bar?.nextElementSibling
+    if (!bar?.isConnected || !this.display || !block?.matches(metaSelector) || this.display.key!==this.key() ||
+        this.properties?.composing || document.body.classList.contains('typora-sourceview-on')) return
+    const selection = window.getSelection()
+    if (mode!=='expanded' && selection && (block.contains(selection.anchorNode) || block.contains(selection.focusNode))) {
+      // A native edit may still own the caret. Never collapse it into invisible text.
+      const next = block.nextElementSibling
+      if (!next?.hasAttribute('cid') || !selection.isCollapsed) return
+      selection.collapse(next,0)
+    }
+    this.display.mode = mode
+    bar.dataset.mode = mode
+    const toggle = bar.firstElementChild as HTMLButtonElement
+    toggle.title = mode==='expanded' ? '折叠文档属性' : '展开文档属性'
+    toggle.setAttribute('aria-expanded',String(mode==='expanded'))
+  }
+  showProperties() {
+    if (this.display?.mode==='hidden') this.setDisplay('collapsed')
+  }
+  syncMetadata(block:Element|null) {
+    const key = this.key()
+    const source = document.body.classList.contains('typora-sourceview-on')
+    if (this.display?.key!==key) this.display = undefined
+    if (this.disposed || source || !key || !this.properties?.managed ||
+        !block?.matches(metaSelector) || block.parentElement?.id!=='write') {
+      this.bar?.remove()
+      if (!source) this.display = undefined
+      return
+    }
+    if (!this.bar) {
+      const bar = this.bar = document.createElement('div')
+      bar.className = 'inkchapter-meta-bar'
+      bar.dataset.inkchapterUiRoot = 'true'
+      bar.contentEditable = 'false'
+      const toggle = document.createElement('button'), hide = document.createElement('button')
+      toggle.type = hide.type = 'button'
+      toggle.textContent = '文档属性'
+      hide.title = '隐藏文档属性'
+      hide.setAttribute('aria-label',hide.title)
+      bar.append(toggle,hide)
+      bar.onmousedown = e => e.preventDefault()
+      toggle.onclick = () => this.setDisplay(this.display?.mode==='expanded'?'collapsed':'expanded')
+      hide.onclick = () => this.setDisplay('hidden')
+    }
+    if (block.previousElementSibling===this.bar && this.display) return
+    block.before(this.bar)
+    const mode = this.display?.mode ?? defaultDisplay()
+    this.display = { key, mode:'expanded' }
+    this.bar.dataset.mode = 'expanded'
+    this.setDisplay(mode)
+  }
+
   private disposed = false
   preferences() {
     return new TypographyPreferences(() => this.disposed ? '' : this.key(),() => this.refresh(),() => this.disposed || !!this.dialog?.open,this.properties)
@@ -59,6 +122,7 @@ export class TypographyControl {
   private node = document.createElement('style')
   private dialog?: HTMLDialogElement
   private readonly updated = (event:StorageEvent) => {
+    if (event.key===displayKey) { this.setDisplay(defaultDisplay()); return }
     if (!event.key || event.key===base || event.key.startsWith(base+':')) this.refresh()
   }
   constructor(private key:()=>string, private title:()=>boolean, private properties?:DocumentPropertiesSession) {
@@ -85,6 +149,8 @@ export class TypographyControl {
   }
   dispose() {
     this.disposed = true
+    this.bar?.remove()
+    this.bar = this.display = undefined
     window.removeEventListener('storage',this.updated)
     this.dialog?.remove()
     this.node.remove()
@@ -102,6 +168,7 @@ export class TypographyControl {
       <label>Markdown 编辑样式<select name="editorMode"><option value="native">Typora 原生样式</option><option value="professional">墨章专业排版</option></select></label>
       <label>正式导出样式<select name="exportMode"><option value="inherit">跟随 Markdown 编辑样式</option><option value="native">Typora 原生样式</option><option value="professional">墨章专业排版</option></select></label>
       <label>表格样式<select name="tableStyle"></select></label>
+      <label>文档属性显示（全局）<select name="frontMatterDisplay"><option value="collapsed">默认折叠</option><option value="expanded">完整显示</option><option value="hidden">完全隐藏</option></select></label>
       <details class="professional"><summary>专业排版设置</summary>
       <fieldset><legend>模板</legend>
       <label>排版模板<select name="preset"><option value="">当前配置</option></select></label>
@@ -135,6 +202,8 @@ export class TypographyControl {
     const input=(k:string)=>form.elements.namedItem(k) as HTMLInputElement
     const table=form.querySelector<HTMLSelectElement>('select[name=tableStyle]')!
     for (const [id,label] of Object.entries(tableStyles)) table.add(new Option(label,id))
+    const display = input('frontMatterDisplay')
+    const priorDisplay = display.value = defaultDisplay()
     let original = capture(key)
     const sources=layers(key,documentEdit?.data.values.typography)
     const initial=typography(...sources)
@@ -196,10 +265,18 @@ export class TypographyControl {
         const scope=input('scope').value
         if (key!==this.key() || (!key && scope!=='global')) throw Error('请先保存当前文档并重新打开设置')
         const target=targetKey(key,scope as 'global'|'folder'|'doc')
-        if (scope==='doc' && documentEdit) documentEdit.apply({typography:reset ? null : changes()})
-        else if (reset) localStorage.removeItem(target)
-        else localStorage.setItem(target,JSON.stringify(savedTypography(read(target),changes())))
-        this.refresh()
+        const next = reset ? null : changes()
+        const displayChanged = !reset && display.value!==priorDisplay
+        if (!displayChanged || !next || Object.keys(next).length) {
+          if (scope==='doc' && documentEdit) documentEdit.apply({typography:next})
+          else if (!next) localStorage.removeItem(target)
+          else localStorage.setItem(target,JSON.stringify(savedTypography(read(target),next)))
+          this.refresh()
+        }
+        if (displayChanged) {
+          localStorage.setItem(displayKey,display.value)
+          this.setDisplay(defaultDisplay())
+        }
         dialog.close()
       } catch(e) { error.textContent=(e as Error).message }
     })

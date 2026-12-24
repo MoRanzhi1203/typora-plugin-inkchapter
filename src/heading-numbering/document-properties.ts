@@ -18,7 +18,7 @@ export type DocumentProperties = { [K in PropertyGroup]?: Partial<typeof propert
   (K extends 'figure'|'table'|'code'|'formula' ? { scope?:ObjectNumberingScopeConfig } : {}) }
 export const groups = Object.keys(propertyDefaults) as PropertyGroup[]
 export type PropertyChanges = Partial<Record<PropertyGroup, Record<string, unknown> | null>>
-export interface PropertyRead { values:DocumentProperties; problem?:string; source:string; line:number }
+export interface PropertyRead { managed?:true; values:DocumentProperties; problem?:string; source:string; line:number }
 const limit = 128 * 1024
 const invalid = (message='文档属性格式无效'):never => { throw Error(message) }
 const own = (value:object, key:string) => Object.prototype.hasOwnProperty.call(value,key)
@@ -105,7 +105,8 @@ export function readProperties(md:string, previous?:PropertyRead):PropertyRead {
   try {
     source = propertyHeader(md)?.source ?? ''
     if (previous && previous.source === source && !previous.problem) return previous
-    return { source, line:2, values:source ? parse(source).values : {} }
+    const parsed = source ? parse(source) : undefined
+    return { source, line:2, values:parsed?.values ?? {}, ...(parsed?.ns ? { managed:true } : {}) }
   } catch (e) {
     return { source, line:2, values:{}, problem:e instanceof RangeError ? 'YAML 嵌套过深' : (e as Error).message }
   }

@@ -130,3 +130,19 @@ it('reads old table aliases without rewriting, rejects a fourth visual style',()
   }
   expect(()=>editProperties('# Title',{typography:{tableStyle:'custom'}})).toThrow()
 })
+
+it('projects only a valid managed namespace, never examples, raw metadata or broken YAML',()=>{
+  for (const newline of ['\n','\r\n']) {
+    const source='\uFEFF---\ntitle: A # keep\nreview: synthetic\ninkchapter: {version: 1}\n---\n# A'.replaceAll('\n',newline)
+    const first=readProperties(source)
+    expect(first.managed).toBe(true)
+    expect(readProperties(source+'!',first)).toBe(first)
+  }
+  for (const header of ['', 'title: inkchapter', 'other: {inkchapter: {version: 1}}', 'inkchapter: [',
+    'inkchapter: {version: 2}', 'inkchapter: {version: 1}\ninkchapter: {}', '# inkchapter: {version: 1}']) {
+    expect(readProperties('---\n'+header+'\n---\n# A').managed).toBeFalsy()
+  }
+  for (const md of ['# A\n---\ninkchapter: {version: 1}', '~~~yaml\ninkchapter: {version: 1}\n~~~','> ---\n> inkchapter: {version: 1}\n> ---']) {
+    expect(readProperties(md).managed).toBeFalsy()
+  }
+})
