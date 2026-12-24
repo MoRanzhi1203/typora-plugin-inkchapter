@@ -2,6 +2,7 @@ import { ModuleManager } from '../core/module-manager'
 import { bindModuleQueries } from '../core/module-actions'
 import { File } from 'typora'
 import { watchStartup } from '../infrastructure/installation-startup'
+import { bindFileListSummaries } from '../infrastructure/file-tree-node'
 import { bindHostGuides } from '../infrastructure/host-guides'
 import { installHints } from '../utils/ui-interaction'
 import '../infrastructure/shared-chrome.scss'
@@ -117,6 +118,7 @@ export function packagePlugin(catalog: ModuleSpec[], installed: string[], featur
       try {
         this.register(bindModuleQueries(actions,manager,this.manifest.version))
         this.register(bindHostGuides(version))
+        this.register(bindFileListSummaries(File))
         const hints = installHints()
         this.register(() => hints.dispose())
         this.register(this.app.workspace.on('active-leaf:change', hints.clear))

@@ -2,6 +2,7 @@ import { reconcileNativeHeadings } from './infrastructure/native-heading-history
 import { documentPropertiesDialog } from './modules/document-properties-dialog'
 import { DocumentPropertiesSession } from './modules/document-properties-session'
 import { resolveHeadingChecks } from './settings/independent-controls'
+import { bindFileListSummaries } from './infrastructure/file-tree-node'
 import { bindHostGuides } from './infrastructure/host-guides'
 import { codeLanguageOf } from './document-utilities/diagnostic-resources'
 import { readDocumentStructure } from './document-utilities/document-structure-reader'
@@ -2073,6 +2074,7 @@ export default class extends Plugin<InkChapterSettings> {
     this.settings.setDefault(DEFAULT_SETTINGS)
     this.source.startProtection()
     this.register(bindHostGuides((File as unknown as { option?: { appVersion?: string } }).option?.appVersion))
+    this.register(bindFileListSummaries(File))
     this.hints = installHints()
     bindForeground(() => !!this.source.interaction?.available && !this.source.disposed && !this.source.composing)
     rememberDisk()
