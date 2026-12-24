@@ -224,7 +224,7 @@ docs/diagnostics/DOCUMENT-DIAGNOSTICS-VNEXT-GAP-LEDGER.md §1）。
 |UI-61|公共|A|通用设置 · 宿主兼容|`settings/host-compatibility.ts`|屏蔽启动更新提醒|偏好覆盖|开关、版本、手动检查|启用/关闭/停用|统一|原生优先与三态恢复|—|HU/general-100、final-night-150、verification.json|完整包与纯核心包，限 Windows 1.6.7|浅100/125、深150|PASS|
 |UI-62|公共|宿主C|原生更新窗口|`infrastructure/host-update-reminder.ts`|自动/手动检查|误关重要提示|独立窗口|宿主自行管理|保留|手动检查/隔离启动|HU/before|HU/uia-unchecked、final-manual、fallback-editor|仅 runner 识别自动启动页；不测试下载安装|浅125/150|PASS|
 
-HU/ 为 artifacts/hu-native-wMBQG0/。完整包与模块核心共享通用页。配置由 Typora 主进程 setting.get / setting.put 读写 enableAutoUpdate；手动入口直接调用 updater.checkForUpdates(true)。恢复记录使用该 Electron 配置下 typora://app 的 localStorage（ranzhi.inkchapter.suppressHostStartupUpdateReminder.v1），仅保存三态，Web Locks 串行化墨章的跨窗操作。无定时器、观察器、常驻进程或更新网络代理。普通退出保留原生选择；框架卸载走注册释放，离线删文件不触发回调。只可比对读取时的当前值，无法识别两次读取间改回同值的操作。
+HU/ 为 artifacts/hu-native-wMBQG0/。完整包与模块核心共享通用页。配置由 Typora 主进程 setting.get / setting.put 读写 enableAutoUpdate；手动入口直接调用 updater.checkForUpdates(true)。恢复记录使用该 Electron 配置下 typora://app 的 localStorage（ranzhi.inkchapter.suppressHostStartupUpdateReminder.v1），保存原生三态之一或明确取消标记（off），Web Locks 串行化墨章的跨窗操作。无定时器、观察器、常驻进程或更新网络代理。普通退出保留原生选择；框架卸载走注册释放，离线删文件不触发回调。只可比对读取时的当前值，无法识别两次读取间改回同值的操作。
 
 框架 Plugin.registerSettingTab → SettingsModal.addTab；只管理自身页，不清空共享 NoticeContainer。Typora 1.6.7 的 EditHelper.showHintOrWarning、导出进度和结果复用 body > content > .md-notification-container > #md-notification；原生类 ty-show-notification 控制显示，铃铛来自伪元素。infrastructure/host-guides.ts 按版本、直属关系及子树模板给原容器加临时标记，shared-chrome.scss 导入主题和屏幕样式。不匹配、富错误、系统确认回退。WeakMap 按容器计数，局部 MutationObserver 只看内容变化，末次释放断开并删标记；不读写偏好，不派发动作，不监听整页。
 

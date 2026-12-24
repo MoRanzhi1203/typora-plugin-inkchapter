@@ -22,6 +22,31 @@ function profile(value?: boolean) {
 }
 
 describe('Typora startup update preference', () => {
+  it.each([true, false, undefined])('defaults on once, preserves opt-out and supports re-enabling from %s', async original => {
+    const host = profile(original), first = host.open(), second = host.open()
+    expect(await Promise.all([first.start(), second.start()])).toEqual([true, true])
+    expect(host.read()).toBe(false)
+    expect(host.calls.filter(([key]) => key === 'setting.put')).toHaveLength(original === false ? 0 : 1)
+    expect(await second.set(false)).toBe(false)
+    await first.dispose()
+    const reopened = host.open()
+    expect(await reopened.start()).toBe(false)
+    expect(await reopened.inspect()).toEqual({ native: original ?? null, original: null, suppressed: false })
+    expect(host.read()).toBe(original)
+    expect(await reopened.set(true)).toBe(true)
+    await reopened.dispose()
+    expect(host.read()).toBe(original)
+    expect(host.store.size).toBe(0)
+    expect(host.calls.some(([key]) => key === 'updater.checkForUpdates')).toBe(false)
+  })
+  it('keeps native edits across later starts without reasserting the default', async () => {
+    const host = profile(true)
+    await host.open().start()
+    host.native(true)
+    expect(await host.open().start()).toBe(false)
+    expect(await host.open().start()).toBe(false)
+    expect(host.read()).toBe(true)
+  })
   it.each([true, false, undefined])('round trips %s across restart without reapplying the preference', async original => {
     const host = profile(original)
     const first = host.open()
@@ -36,7 +61,7 @@ describe('Typora startup update preference', () => {
     await next.set(false)
     await next.dispose()
     expect(host.read()).toBe(original)
-    expect(host.store.size).toBe(0)
+    expect([...host.store.values()]).toEqual(['off'])
     expect(host.calls.filter(([k]) => k === 'setting.put')).toHaveLength(original === false ? 0 : 2)
   })
   it('relinquishes a changed preference even when the native value later changes back', async () => {
@@ -47,7 +72,7 @@ describe('Typora startup update preference', () => {
     host.native(false)
     await service.dispose()
     expect(host.read()).toBe(false)
-    expect(host.store.size).toBe(0)
+    expect([...host.store.values()]).toEqual(['off'])
   })
   it('never writes a stale default over a native edit on disable or unload', async () => {
     const host = profile(), service = host.open()
@@ -56,7 +81,7 @@ describe('Typora startup update preference', () => {
     await service.dispose()
     await service.set(true)
     expect(host.read()).toBe(true)
-    expect(host.store.size).toBe(0)
+    expect([...host.store.values()]).toEqual(['off'])
   })
   it('drains an outstanding enable before releasing the lease', async () => {
     const host = profile(true), service = host.open()

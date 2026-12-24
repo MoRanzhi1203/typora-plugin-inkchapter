@@ -4828,7 +4828,7 @@ export default class extends Plugin<InkChapterSettings> {
       checked: (markdown, refresh) => this.documentUtilities?.snapshotFor?.(this.activeDocumentKeyForDiagnostics(), markdown, refresh) ?? null,
     })))
     this.register(() => { settingsHome.dispose(); this.settingsHome = undefined; this.imageSettingsTab = undefined })
-    this.register(registerHostCompatibility(settingsHome, (File as unknown as { option?: { appVersion?: string } }).option?.appVersion))
+    this.register(registerHostCompatibility(settingsHome, pluginSettings, (File as unknown as { option?: { appVersion?: string } }).option?.appVersion))
     this.registerSettingTab(settingsHome)
 
     // 图片资产索引：只解析路径并建立服务，首次使用时才读盘。

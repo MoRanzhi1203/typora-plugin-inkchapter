@@ -59,7 +59,7 @@ it.each([true,false,undefined])('round trips a shared native preference from %s 
     const plan = (await f.plan(method)).data
     expect((await f.apply(plan.planId,epoch)).data).toMatchObject({ status:'PREFERENCE_VERIFIED',after:{ suppressed:method === 'suppress' } })
   }
-  expect(f.state()).toEqual({ native:original,stored:null,checks:0,writes:original === false ? 0 : 2 })
+  expect(f.state()).toEqual({ native:original,stored:'off',checks:0,writes:original === false ? 0 : 2 })
 })
 it('does not reconcile the lease during inspection or overwrite a later native edit',async () => {
   const f = await fixture(['hostWrite']), epoch = await f.take()
@@ -70,7 +70,7 @@ it('does not reconcile the lease during inspection or overwrite a later native e
   expect((await f.apply(restore.planId,epoch)).error.code).toBe('RESOURCE_CHANGED')
   expect(f.state().stored).toBe('default')
   await f.apply((await f.plan('restore')).data.planId,epoch)
-  expect(f.state()).toMatchObject({ native:true,stored:null,writes:1 })
+  expect(f.state()).toMatchObject({ native:true,stored:'off',writes:1 })
 })
 it.each([['reclaim','EDIT_OWNERSHIP_REQUIRED'],['compose','IME_ACTIVE'],['expire','TIMEOUT'],['change','EDIT_OWNERSHIP_REQUIRED']] as const)(
   'refuses %s while queued for the profile lock',async (event,code) => {

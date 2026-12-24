@@ -67,15 +67,6 @@ export class InkChapterUiSettingTab extends SettingTab {
 
     renderCodeFoldSettings(this, ui, patch => this.patch(patch))
 
-    this.addSettingTitle('界面')
-    this.checkbox(
-      '使用社区框架的左侧 Ribbon',
-      '默认关闭 = 保持 Typora 原生侧栏（原生「文件 / 搜索 / 大纲」切页栏，文件夹树与大纲为原生外观）。'
-        + '打开 = 改用社区框架的左侧竖条按钮。框架自身配置不会被改写。',
-      ui.ribbon,
-      v => this.patch({ ribbon: v }),
-    )
-
     renderCheckSettings(this, {
       read: () => this.host.read(), documentKey: () => this.host.diagnosticDocumentKey?.() ?? null,
       patch: value => this.patch(value), refresh: () => this.render(),

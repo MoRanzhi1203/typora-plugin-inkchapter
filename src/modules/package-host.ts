@@ -128,7 +128,7 @@ export function packagePlugin(catalog: ModuleSpec[], installed: string[], featur
           return [spec.id, (scope: ModuleScope) => features[spec.id](host, scope)]
         })), disabled)
         home.addPage({ id: 'modules', title: '模块管理', view: new ModulePage(runtime, manager) })
-        this.register(registerHostCompatibility(home, version))
+        this.register(registerHostCompatibility(home, prefs, version))
         this.registerSettingTab(home)
         const body = document.body
         const syncRibbon = () => applyRibbonHiddenClass(body, resolveRibbonHidden(prefs.storedUi().ribbon))
