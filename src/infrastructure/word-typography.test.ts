@@ -151,12 +151,15 @@ it.each(['native','grid','three-line'])('resolves competing template, cell and r
   const tc='<w:tc><w:tcPr><w:tcBorders><w:right w:val="double"/></w:tcBorders><w:shd w:fill="FF0000"/></w:tcPr><w:p/></w:tc>'
   const doc=parser.parseFromString(`<w:document xmlns:w="${w}"><w:body><w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/><w:tblBorders><w:start w:val="double"/></w:tblBorders></w:tblPr>
     <w:tr><w:trPr><w:tblHeader/></w:trPr>${tc}</w:tr><w:tr><w:tblPrEx><w:tblBorders/></w:tblPrEx>${tc}</w:tr></w:tbl></w:body></w:document>`,'application/xml')
-  formatWordDocument(doc,[],{typography:typography({tableStyle,striped:true,color:'#123456'}),title:false})
+  formatWordDocument(doc,[],{typography:typography({tableStyle,striped:true,color:'#123456'}),title:false,columns:[['right']]})
   const nodes=(k:string)=>Array.from<Element>(doc.getElementsByTagNameNS(w,k))
   expect(nodes('tbl')).toHaveLength(1)
+  expect(nodes('tc').map(cell=>cell.getElementsByTagNameNS(w,'jc')[0]?.getAttributeNS(w,'val'))).toEqual(['right','right'])
+  expect(nodes('pStyle').map(n=>n.getAttributeNS(w,'val'))).toEqual(['InkChapterHeader','InkChapterCell'])
   if(tableStyle==='native') {
     expect(nodes('tblStyle')[0].getAttributeNS(w,'val')).toBe('TableGrid')
-    expect(nodes('right')[0].getAttributeNS(w,'val')).toBe('double')
+    expect(nodes('tcBorders').map(b=>b.getElementsByTagNameNS(w,'right')[0]?.getAttributeNS(w,'val'))).toEqual(['double','double'])
+    expect(nodes('tblCellMar')[0].getElementsByTagNameNS(w,'right')[0].getAttributeNS(w,'w')).toBe('120')
     expect(nodes('shd')[0].getAttributeNS(w,'fill')).toBe('FF0000')
     return
   }

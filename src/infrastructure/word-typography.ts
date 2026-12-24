@@ -88,61 +88,70 @@ export function ensureChapterStyle(doc: Document) {
 }
 
 export function formatTable(table:Element,t:Typography,alignments?:string[]) {
-  if (t.tableStyle==='native') return
+  const native=t.tableStyle==='native'
+  const layout=!native || professionalExport(t)
+  if (!layout && !alignments?.some(Boolean)) return
   const props=direct(table,'tblPr')[0]
-  const pref=direct(props,'tblW')[0]
-  const avail=sectionWidth(table)
-  if (avail && pref?.getAttributeNS(w,'type')==='auto' && t.tableMode!=='auto') {
-    const fixed=t.tableMode==='fixed'
-    const width=fixed?Math.min(avail,Math.round(t.tablePoints*20)):t.tableMode==='full'?5000:Math.round(t.tablePercent*50)
-    set(props,'tblW',{type:fixed?'dxa':'pct',w:width})
-    set(props,'tblLayout',{type:'fixed'})
+  if (layout) {
+    const pref=direct(props,'tblW')[0]
+    const avail=sectionWidth(table)
+    if (avail && pref?.getAttributeNS(w,'type')==='auto' && t.tableMode!=='auto') {
+      const fixed=t.tableMode==='fixed'
+      const width=fixed?Math.min(avail,Math.round(t.tablePoints*20)):t.tableMode==='full'?5000:Math.round(t.tablePercent*50)
+      set(props,'tblW',{type:fixed?'dxa':'pct',w:width})
+      set(props,'tblLayout',{type:'fixed'})
+    }
+    const margins=set(props,'tblCellMar')
+    for (const side of ['top','left','bottom','right'])
+      set(margins,side,{type:'dxa',w:Math.round((side==='top'||side==='bottom'?t.cellY:t.cellX)*20)})
   }
-  const margins=set(props,'tblCellMar')
-  for (const side of ['top','left','bottom','right'])
-    set(margins,side,{type:'dxa',w:Math.round((side==='top'||side==='bottom'?t.cellY:t.cellX)*20)})
   // The template and cell overrides outrank table borders. Detach only this
   // table from its visual style; never edit the shared template definition.
   const clear=(node:Element,...names:string[])=>{
     for (const name of names) direct(node,name).forEach(el=>el.remove())
   }
-  clear(props,'tblStyle','tblLook','tblBorders','shd','tblCellSpacing')
-  const grid=t.tableStyle==='grid', borders=set(props,'tblBorders')
-  for (const side of ['top','left','bottom','right','insideH','insideV']) {
-    const visible=grid || side==='top' || side==='bottom'
-    set(borders,side,visible ? {val:'single',sz:grid?4:12,color:'000000'} : {val:'nil'})
+  const grid=t.tableStyle==='grid'
+  if (!native) {
+    clear(props,'tblStyle','tblLook','tblBorders','shd','tblCellSpacing')
+    const borders=set(props,'tblBorders')
+    for (const side of ['top','left','bottom','right','insideH','insideV']) {
+      const visible=grid || side==='top' || side==='bottom'
+      set(borders,side,visible ? {val:'single',sz:grid?4:12,color:'000000'} : {val:'nil'})
+    }
   }
   const rows=direct(table,'tr')
   const isHeader=(row:Element)=>direct(row,'trPr').some(pr=>direct(pr,'tblHeader').length>0)
   for (const [index,row] of rows.entries()) {
     const tr=set(row,'trPr')
     const exceptions=direct(row,'tblPrEx')[0]
-    if (exceptions) clear(exceptions,'tblBorders','shd','tblCellSpacing')
+    if (!native && exceptions) clear(exceptions,'tblBorders','shd','tblCellSpacing')
     row.insertBefore(tr,exceptions ? exceptions.nextSibling : row.firstChild)
     const header=direct(tr,'tblHeader')[0]
-    const separator=!grid && header && index+1<rows.length && !isHeader(rows[index+1])
-    if (header) set(tr,'tblHeader',{val:Number(t.repeatHeader)})
-    if (!direct(tr,'cantSplit').length && (row.textContent?.length ?? 0)<500) set(tr,'cantSplit')
+    const separator=!native && !grid && header && index+1<rows.length && !isHeader(rows[index+1])
+    if (layout && header) set(tr,'tblHeader',{val:Number(t.repeatHeader)})
+    if (layout && !direct(tr,'cantSplit').length && (row.textContent?.length ?? 0)<500) set(tr,'cantSplit')
     let col=0
     for(const cell of direct(row,'tc')) {
       const pr=set(cell,'tcPr')
       cell.insertBefore(pr,cell.firstChild)
       const span=Number(direct(pr,'gridSpan')[0]?.getAttributeNS(w,'val') ?? 1)
-      clear(pr,'tcBorders','shd','tcMar')
+      if (!native) clear(pr,'tcBorders','shd','tcMar')
       if (separator) {
         const edges=set(pr,'tcBorders')
         pr.insertBefore(edges,Array.from(pr.children).find(el=>['textDirection','tcFitText','vAlign','hideMark','tcPrChange'].includes(el.localName)) ?? null)
         set(edges,'bottom',{val:'single',sz:6,color:'000000'})
       }
-      if(!direct(pr,'vAlign').length) set(pr,'vAlign',{val:'center'})
+      if(layout && !direct(pr,'vAlign').length) set(pr,'vAlign',{val:'center'})
       for (const p of direct(cell,'p')) {
         const pp=set(p,'pPr')
         p.insertBefore(pp,p.firstChild)
         const style=direct(pp,'pStyle')[0]?.getAttributeNS(w,'val')
         if (style && style!=='Compact' || direct(pp,'numPr').length || p.getElementsByTagNameNS(w,'drawing').length) continue
-        const s=set(pp,'pStyle',{val:header?'InkChapterHeader':'InkChapterCell'})
-        pp.insertBefore(s,pp.firstChild)
-        if (header) set(pp,'keepNext')
+        if (layout) {
+          const s=set(pp,'pStyle',{val:header?'InkChapterHeader':'InkChapterCell'})
+          pp.insertBefore(s,pp.firstChild)
+          if (header) set(pp,'keepNext')
+        }
         if (span===1 && alignments?.[col]) set(pp,'jc',{val:alignments[col]})
       }
       col+=span
