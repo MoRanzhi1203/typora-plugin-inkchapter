@@ -5066,9 +5066,20 @@ export class DocumentUtilityOverlayHost {
         // characterData that is not ours) means the diagnostic targets may have
         // MOVED, so the visual geometry must be invalidated even when the
         // diagnostics snapshot itself does not change (ROOT_R4_2).
+        let renderedMath: boolean | undefined
         for (const r of records) {
           if (this.pendingRealContentMutation === true) break
           if (this.isPluginOverlayMutationRecord(r)) continue
+          // MathJax replaces the temporary line breaks after a reload. Its output
+          // isn't the formula source; a changed source still needs a normal check.
+          if (r.target instanceof HTMLElement && r.target.firstElementChild?.localName === 'mjx-container' &&
+              r.target.matches('.md-math-block > .md-math-container')) {
+            if (renderedMath === undefined) {
+              const ctx = this.opts.ctx.authority, text = ctx.getMarkdown()
+              renderedMath = text != null && !!this.diagnostics.snapshotFor(ctx.getDocumentKey(), text)
+            }
+            if (renderedMath) continue
+          }
           const p = r.type === 'characterData' && r.target.parentElement?.closest('#write > p')
           this.pendingRealContentMutation = p && (!this.pendingRealContentMutation || this.pendingRealContentMutation === p) ? p : true
         }
@@ -5109,6 +5120,16 @@ export class DocumentUtilityOverlayHost {
             // serialization that can never publish (pure self-wake). Only real
             // editor content mutations may request the formal recompute.
             if (realContentMutation && this.liveChecksEnabled()) {
+              // Typora reloads the editor for a front-matter transaction. Only a proven
+              // presentation-only change can skip both the blank and the semantic pass.
+              if (realContentMutation === true && !this.activeGapGroup && records.some(r =>
+                r.target === editorRoot ? Array.from(r.addedNodes).some(n => n instanceof Element && n.classList.contains('md-meta-block')) :
+                  r.target.parentElement?.closest('.md-meta-block')) &&
+                this.diagnostics.acceptTableStyle()) {
+                this.refreshDocumentHub()
+                this.scheduleGeometrySync('content-mutation')
+                return
+              }
               // 空行规则快速通路：同一帧内只重算空行诊断（不再等 300ms 全量去抖）。
               // V2 §5.3 — 视觉 patch 就在本 rAF 内完成，诊断重算排在其后。
               // Editing text inside a non-empty paragraph cannot move a blank row

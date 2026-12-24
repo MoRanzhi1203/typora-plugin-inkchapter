@@ -764,6 +764,34 @@ it('refreshes the hidden diagnostic IDs behind an unchanged +N without replacing
 })
 
 describe('source notifications share the live detection scheduler', () => {
+  it('accepts only an exact table presentation patch on a clean document', () => {
+    const original = '---\ninkchapter:\n  version: 1\n  typography:\n    tableStyle: grid\n---\n\n普通文字。\n'
+    let text = original
+    const read = vi.fn(() => ({markdown:text,structural:true}))
+    const h = new DocumentUtilityOverlayHost({
+      ctx:fakeContext({ getMarkdown:()=>text, getStructuralMarkdown:read }), providers:fakeProviders(),
+    })
+    try {
+      const a = h.diagnostics
+      a.recompute()
+      const old = a.snapshotFor('doc:key',original)!
+      expect(old.diagnostics).toHaveLength(0)
+      for (const next of ['bad','grid\n    size: 16','native\n  checks:\n    enabled: false']) {
+        text = original.replace('grid',next)
+        expect(a.acceptTableStyle()).toBe(false)
+      }
+      text = original.replace('grid','native').replace('普通','其他')
+      expect(a.acceptTableStyle()).toBe(false)
+      text = original.replace('grid','three-line')
+      expect(a.acceptTableStyle()).toBe(true)
+      expect(a.snapshotFor('doc:key',original)).toBeNull()
+      expect(a.snapshotFor('doc:key',text)!.sourceRevision).toBeGreaterThan(old.sourceRevision)
+      expect(read).toHaveBeenCalledOnce()
+      a.recompute('MANUAL')
+      expect(read).toHaveBeenCalledTimes(2)
+    } finally { h.dispose() }
+  })
+
   it('reuses only a verified clean isolated prose paragraph, never syntax, stale state or custom rules', () => {
     let text = '第一段。\n\n普通文字。\n\n最后段。\n'
     const read = vi.fn(() => ({markdown:text,structural:true}))

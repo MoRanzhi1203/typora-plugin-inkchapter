@@ -1424,6 +1424,7 @@ export class Sessions {
       guard()
       if (!await this.source.inputClear?.()) throw new Refusal('IME_ACTIVE')
       guard()
+      let expected=lease.markdown
       return this.editing.transact(args.ownerEpoch!,this.target(p),current => {
         const baseline = this.source.writer!.baseline(lease)
         const verify = () => {
@@ -1431,13 +1432,28 @@ export class Sessions {
           if (!current()) throw new Refusal('EDIT_OWNERSHIP_REQUIRED')
           if (this.source.writer!.baseline(lease) !== baseline) throw new Refusal('SOURCE_DISK_CONFLICT')
         }
-        const result = preferences.commit(lease.key,generation,args,shared,verify)
+        const write = (next:string) => {
+          let used=false
+          const authorized=()=>current() && this.peers.get(id)===p && p.authority===authority &&
+            authority.permits(this.subject(p),scope,this.now()) && authority.permits(this.subject(p),'document.write',this.now())
+          grant.commit(lease,next,(original,candidate)=>{
+            if (used || original!==lease || candidate!==next || !authorized()) return false
+            verify()
+            used=true
+            return authorized()
+          },authorized)
+          if (!used) throw new Refusal('APPROVAL_REQUIRED')
+          expected=next
+        }
+        const result = pair===p.typography
+          ? p.typography.preferences.commit(lease.key,generation,args,shared,verify,write)
+          : preferences.commit(lease.key,generation,args,shared,verify)
         if (result.status !== 'UNCHANGED') for (const other of this.peers.values()) {
           other.modulePlan = undefined
           other.operations?.cancelPending()
         }
         return result
-      },() => ({ target:this.target(p),expected:lease.markdown }))
+      },() => ({ target:this.target(p),expected }))
     }).then(data => finish(undefined,data),e => finish(e instanceof CapabilityError || e instanceof Refusal ? e.code : 'TASK_FAILED'))
   }
   private hostSettings(id: string, p: Peer, tool: Tool, requestId: string, args: Args, start: number) {

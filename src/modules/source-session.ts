@@ -380,8 +380,12 @@ export class SourceSession {
     return configs && { figure: configs.figure.prefix, table: configs.table.prefix, code: configs.code.prefix }
   }
   /** Reconcile only after the transaction verified the exact live buffer. Never issue a save. */
-  refreshAfterAgent() {
+  isPropertyWrite(before:string, after:string) {
+    return !!this.host.allowProperties?.(before, after)
+  }
+  refreshAfterAgent(presentationOnly = false) {
     this.revision++
+    if (presentationOnly) return
     this.host.headings?.()?.reconcileOwnership()
     this.host.reconcile?.()
     this.host.diagnostics?.('AGENT_BUFFER_VERIFIED')

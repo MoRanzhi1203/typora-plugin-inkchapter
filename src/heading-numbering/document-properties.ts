@@ -1,7 +1,7 @@
 import { isAlias, isMap, isScalar, parseDocument, stringify, visit } from 'yaml'
 import { isStandardNumberingPreset, type NumberingPreset } from './numbering-preset-formatter'
 import { normalizeObjectNumberingScope, type ObjectNumberingScopeConfig } from './object-scope-config'
-import { academic, typography } from './document-typography'
+import { academic, tableStyle, typography } from './document-typography'
 import { checkedLayout, layoutDefaults } from './layout-options'
 
 const caption = { enabled:true, maintainNumbering:true, showNumbering:true, checkNumbering:true,
@@ -43,6 +43,7 @@ function validate(group:PropertyGroup, key:string, value:unknown) {
   }
   const defaults:Record<string,unknown> = propertyDefaults[group]
   if (!own(defaults,key) || typeof value !== typeof defaults[key]) return invalid()
+  if (group === 'typography' && key==='tableStyle' && tableStyle(value)) return
   if (group === 'typography' && (typography({[key]:value})[key as keyof typeof academic] !== value ||
       key === 'tocDepth' && !Number.isInteger(value))) return invalid()
   if (own(options,key) && !options[key].includes(String(value))) return invalid()
@@ -90,7 +91,7 @@ function parse(source:string) {
         const node = fields.get(key)
         const value = key==='scope' && isMap(node) ? node.toJSON() : node
         validate(group,key,value)
-        result[key] = value
+        result[key] = key==='tableStyle' ? tableStyle(value) : value
       }
       if (Object.keys(result).length) Object.assign(values,{[group]:result})
     }

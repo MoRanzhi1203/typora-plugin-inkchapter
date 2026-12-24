@@ -1,7 +1,8 @@
+import type { DocumentPropertiesSession } from '../modules/document-properties-session'
 import { randomBytes } from 'crypto'
 import { record } from '../core/contract-schema'
 import { CapabilityError } from '../core/capability-registry'
-import { academic, chineseSizes, typography, type Typography } from './document-typography'
+import { academic, chineseSizes, tableStyle, typography, type Typography } from './document-typography'
 
 export const base = 'inkchapter.layout.typography'
 export const templatesKey = base + '.templates'
@@ -17,6 +18,8 @@ export const targetKey = (path:string, level:Level) => level === 'global' ? base
   (level === 'folder' ? path.replace(/[\\/][^\\/]+$/,'') : path)
 export const exclusiveTypography = <T>(work:() => T | Promise<T>):Promise<T> => navigator.locks.request(base,work)
 const levels = ['global','folder','doc'] as const
+// The in-document projection follows the three local scopes and template book.
+const documentIndex = levels.length + 1
 const bad = (): never => { throw new CapabilityError('INVALID_REQUEST') }
 const stale = (): never => { throw new CapabilityError('STALE_PLAN') }
 const invalidStore = (): never => { throw new CapabilityError('CAPABILITY_UNAVAILABLE') }
@@ -41,7 +44,9 @@ function patch(data:unknown) {
 }
 function known(data:Record<string,unknown>) {
   const entries = Object.entries(data).filter(([key]) => has(academic,key))
-  return entries.length ? patch(Object.fromEntries(entries)) : {}
+  const values=Object.fromEntries(entries)
+  if (has(values,'tableStyle')) values.tableStyle=tableStyle(values.tableStyle) ?? values.tableStyle
+  return entries.length ? patch(values) : {}
 }
 function validName(name:unknown):name is string {
   return typeof name === 'string' && name.length > 0 && name.length <= 48 && name === name.trim() &&
@@ -57,10 +62,14 @@ export const equal = (a:(string|null)[],b:(string|null)[]) => a.every((value,ind
 export class TypographyPreferences {
   private frame?:Frame
   private undo?:{ index:number; value:string|null }
-  constructor(private current:()=>string,private refresh:()=>void,private busy:()=>boolean) {}
+  constructor(private current:()=>string,private refresh:()=>void,private busy:()=>boolean,
+    private properties?:DocumentPropertiesSession) {}
+  private layers(file:string) {
+    return [...capture(file),JSON.stringify(this.properties?.current().typography ?? {})]
+  }
   private sample(file:string,generation:number,expected?:string) {
     if (!file || this.current() !== file) return invalidStore()
-    const raw = capture(file)
+    const raw = this.layers(file)
     if (!this.frame || this.frame.path !== file || this.frame.generation !== generation || !equal(raw,this.frame.raw)) {
       this.undo = undefined
       this.frame = { path:file,generation,raw,token:token() }
@@ -72,14 +81,15 @@ export class TypographyPreferences {
     if (offset && !configVersion || name !== undefined && (!validName(name) || offset)) return bad()
     const { raw,token } = this.sample(file,generation,configVersion)
     const layers = levels.map((_,i) => known(read(raw[i])))
+    const documentLayer = known(read(raw[documentIndex]))
     const stored = read(raw[3]), names = Object.keys(stored).filter(validName)
     if (offset > names.length || name !== undefined && (!has(stored,name) || !record(stored[name]))) return bad()
-    return { status:'INSPECTED',configVersion:token,global:layers[0],folder:layers[1],doc:layers[2],effective:typography(...layers),
+    return { status:'INSPECTED',configVersion:token,global:layers[0],folder:layers[1],doc:{...layers[2],...documentLayer},effective:typography(...layers,documentLayer),
       academic,chineseSizes,templates:names.slice(offset,offset+40),nextOffset:offset+40 < names.length ? offset+40 : null,
       ...(name !== undefined && { template:typography(known(stored[name] as Record<string,unknown>)) }),canUndo:!!this.undo }
   }
   async lock<T>(work:()=>Promise<T>) { return exclusiveTypography<T>(work) }
-  commit(file:string,generation:number,cmd:Command,shared:boolean,guard:()=>void) {
+  commit(file:string,generation:number,cmd:Command,shared:boolean,guard:()=>void,write?:(next:string)=>void) {
     const { method,target,name,settings,configVersion } = cmd
     if (!configVersion || this.busy()) return invalidStore()
     const { raw } = this.sample(file,generation,configVersion)
@@ -103,6 +113,7 @@ export class TypographyPreferences {
     } else {
       index = levels.indexOf(target as Level)
       if (index < 0) return bad()
+      if (index===2 && this.properties) index=documentIndex
       if (method === 'reset' && name === undefined && !settings) value = null
       else {
         let changes:Partial<Typography>
@@ -111,11 +122,32 @@ export class TypographyPreferences {
         else if (method === 'apply' && validName(name) && !settings && has(book,name) && record(book[name])) {
           changes = typography(known(book[name]))
         } else return bad()
-        value = JSON.stringify(savedTypography(read(raw[index]),changes))
+        value = JSON.stringify(index===documentIndex ? {...read(raw[index]),...changes} : savedTypography(read(raw[index]),changes))
       }
     }
-    if (!shared && index !== 2) throw new CapabilityError('PERMISSION_DENIED')
+    if (!shared && index !== 2 && index !== documentIndex) throw new CapabilityError('PERMISSION_DENIED')
     if (value && value.length > 1024 * 1024) throw new CapabilityError('LIMIT_EXCEEDED')
+    if (index===documentIndex) {
+      if (!write || !this.properties) return invalidStore()
+      const before=read(raw[index]), after=read(value), diff:Record<string,unknown>={}
+      for (const key of Object.keys({...before,...after})) {
+        if (before[key]!==after[key]) diff[key]=after[key] ?? null
+      }
+      guard()
+      this.sample(file,generation,configVersion)
+      if (!Object.keys(diff).length) return {...this.inspect(file,generation),status:'UNCHANGED'}
+      const edit=this.properties.capture()
+      if (edit.data.problem) return invalidStore()
+      edit.apply({typography:diff},write)
+      this.refresh()
+      const actual=this.layers(file)
+      const verified=read(actual[documentIndex])
+      if (this.current()!==file || !equal(raw.slice(0,documentIndex),actual) ||
+          Object.entries(diff).some(([k,v])=>(verified[k] ?? null)!==v)) return stale()
+      this.frame={path:file,generation,raw:actual,token:token()}
+      this.undo=method==='undo' ? undefined : {index,value:raw[documentIndex]}
+      return {...this.inspect(file,generation),status:'PREFERENCE_VERIFIED'}
+    }
     const key = keys(file)[index], before = raw[index], expected = raw.slice()
     expected[index] = value
     guard()
@@ -127,7 +159,7 @@ export class TypographyPreferences {
       else localStorage.setItem(key,value)
       this.refresh()
       guard()
-      if (this.current() !== file || !equal(expected,capture(file))) throw Error()
+      if (this.current() !== file || !equal(expected,this.layers(file))) throw Error()
       this.frame = { path:file,generation,raw:expected,token:token() }
       this.undo = method === 'undo' ? undefined : { index,value:before }
       return { ...this.inspect(file,generation,0,this.frame.token),status:'PREFERENCE_VERIFIED' }

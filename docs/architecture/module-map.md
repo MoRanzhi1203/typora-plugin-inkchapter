@@ -83,7 +83,7 @@ confirmDiskSave 在有限的 100/300/700/1400 ms 等待后比对落盘值；任�
 |[配置编辑](../../src/modules/document-properties-dialog.ts)|已实现／SIMPLIFY|核心：局部编辑和安全预览|原设置、文档属性|原生编辑与保存|打开时；不存预览|去除预览重复解析；不删除写前与写后验证|保留未知键、注释、换行及危险输入拒绝|
 |[命令和启停](../../src/core/module-runtime.ts)|已实现／KEEP|核心：可装配、授权和可撤销操作|scope.expose、own 和 change|原生快捷键|按启用范围；本库配置|复用动作注册与逆序释放，不再建命令面板或常驻总线|停用、重启、启动失败、能力查询与撤权|
 |[装卸及回退](../../scripts/module-manager.mjs)|已实现／KEEP|可选：按需安装、卸载和复原|离线安装器和开发工具|无|调用时；安装记录及可恢复包|同一依赖解析，不能删信任检查或回退点|缺依赖拒绝、旧包摘要、隔离恢复|
-|[版式与页面](../../src/heading-numbering/typography-control.ts)|已实现／KEEP|核心：仿宋、西文、黑体、字号、行距、题注、表格与边距|文档排版、导出设置|原生渲染／Pandoc Word|编辑样式；设置和文档字段|共享排版与页面设置，不替换原生文稿|编辑与导出风格、纸张、四边、分节|
+|[版式与页面](../../src/heading-numbering/typography-control.ts)|已实现／KEEP|核心：仿宋、西文、黑体、字号、行距、题注、表格与边距|文档排版、导出设置|原生渲染／Pandoc Word|编辑样式；设置和文档字段|完整包和组合包共用 heading.typography；tableStyle 走原有 YAML 属性及导出快照|三种表格与四格式、纸张、四边、分节|
 |[解释与索引](../../src/heading-numbering/object-number-persistence.ts)|已实现／MERGE|核心：统一位置、计数、引用更新与诊断|scanMarkdownNumberedObjects、编号计划|宿主 DOM 与 Markdown 解析各有边界|按版本；现有 mdast、micromark，内存|扫描、投影与补丁用途不同，不再建第二套 AST、标题树或 Agent 模型|围栏伪链接、重复 ID、移动、编号同步及旧版本拒绝|
 
 ### 不增加的能力

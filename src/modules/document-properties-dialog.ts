@@ -1,3 +1,4 @@
+import { tableStyles } from '../heading-numbering/document-typography'
 import { documentPresets, presetProperties } from '../heading-numbering/document-presets'
 import { base, targetKey } from '../heading-numbering/typography-preferences'
 import { layoutKey } from '../heading-numbering/export-layout'
@@ -15,7 +16,7 @@ const names:Record<string,string> = {
   maintainNumbering:'维护编号',showNumbering:'显示编号',checkNumbering:'检测编号',prefix:'前缀',startAt:'起始值',minDigits:'最少位数',
   numberStyle:'数字样式',numberingMode:'计数方式',editorMode:'编辑模式',exportMode:'导出模式',eastAsia:'中文字体',latin:'西文字体',
   heading:'标题字体',size:'字号',line:'行距',indent:'首行缩进',color:'颜色',tableStyle:'表格样式',tableMode:'表宽方式',tablePercent:'表宽百分比',
-  tablePoints:'表宽磅值',cellSize:'单元格字号',cellLine:'单元格行距',cellX:'水平内边距',cellY:'垂直内边距',striped:'隔行底色',repeatHeader:'重复表头',
+  tablePoints:'表宽磅值',cellSize:'单元格字号',cellLine:'单元格行距',cellX:'水平内边距',cellY:'垂直内边距',repeatHeader:'重复表头',
   tocDepth:'目录深度',tocTitle:'题目进入目录',width:'布局宽度',scale:'输出倍率',horizontal:'左右边距',vertical:'上下边距',paper:'纸张',
   landscape:'横向',margin:'页边距',background:'背景',caption:'题注字号比例',gap:'对象间距',group:'组间距',bodyWidth:'正文宽度',bodyFont:'正文字号',
 }
@@ -94,15 +95,18 @@ export function documentPropertiesDialog(session:DocumentPropertiesSession, laye
       summary.textContent=labels[group]; details.append(summary)
       const doc:Record<string,unknown>=data.values[group] ?? {}
       for (const [field,fallback] of Object.entries(propertyDefaults[group])) {
+        if (field==='striped') continue
         const layer=effective[group] as Record<string,unknown> | undefined
         const scope = field==='preset' ? layer?.scope as ObjectNumberingScopeConfig | undefined : undefined
         const override=Object.hasOwn(doc,field) || field==='preset' && Object.hasOwn(doc,'scope')
         const value=doc[field] ?? layer?.[field] ?? fallback
         const line=document.createElement('label'), name=document.createElement('span')
         name.textContent=(group==='heading' && field==='enabled'?'维护编号':names[field])+' · '+(override?'文档':cached[group]?.[field]!==undefined?'旧设置':'继承')
-        const control=document.createElement(typeof fallback==='boolean' || field==='preset'?'select':'input')
+        const control=document.createElement(typeof fallback==='boolean' || field==='preset' || field==='tableStyle'?'select':'input')
         if (control instanceof HTMLSelectElement) {
-          if (field==='preset') {
+          if (field==='tableStyle') {
+            for (const [id,label] of Object.entries(tableStyles)) control.add(new Option(label,id))
+          } else if (field==='preset') {
             if (scope) {
               const reset = scope.resetLevel==='document' ? '全文' : 'H'+scope.resetLevel
               const prefix = scope.prefixLevel==='none' ? '无前缀' : 'H'+scope.prefixLevel+' 前缀'

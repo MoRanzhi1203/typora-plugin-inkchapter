@@ -167,6 +167,7 @@ import { copyObjectMarkdown, planObjectChange, type ObjectCopy } from './heading
 import type { DocumentObject } from './heading-numbering/document-object-registry'
 import { bindReferenceNavigation, objectContextTarget, objectLinkLocations, openReferenceDialog, referenceCaret } from './heading-numbering/object-reference-dialog'
 import { bindReferenceTarget, planReferenceInsertion } from './heading-numbering/object-reference-edit'
+import { professionalExport } from './heading-numbering/document-typography'
 import { TypographyControl, isDocumentTitle, documentTypography, exportTypography } from './heading-numbering/typography-control'
 import { localImageResolver } from './infrastructure/export-local-image'
 import { bindPngCapture } from './infrastructure/png-capture'
@@ -2767,10 +2768,13 @@ export default class extends Plugin<InkChapterSettings> {
       const refreshProperties = () => {
         const next = this.properties.current()
         if (next === prior) return
+        const {typography:before,...oldRules}=prior
+        const {typography:after,...newRules}=next
         prior = next
+        typography.refresh()
+        if ((before || after) && JSON.stringify(oldRules)===JSON.stringify(newRules)) return
         this.effectiveObjectNumberingCache = null
         this.applyObjectCaptionRenderPolicy()
-        typography.refresh()
         this.numberingService?.reconcileAfterSourceWrite()
         this.documentUtilities?.requestDiagnosticsRefresh?.('DOCUMENT_PROPERTIES')
       }
@@ -2804,7 +2808,7 @@ export default class extends Plugin<InkChapterSettings> {
         const markdown = editor.getMarkdown()
         const file = readEditorBoundFilePath() ?? ''
         const style = typography.forExport()
-        return { ...exportNumbers(markdown, service.materializeNumberedMarkdown(markdown),style ? 'professional' : 'source'),
+        return { ...exportNumbers(markdown, service.materializeNumberedMarkdown(markdown),professionalExport(style) ? 'professional' : 'source'),
           imageData:localImageResolver(file, markdown, this.exportImageOptions(file, markdown)),
           typography:style, title:isTitle() }
       }

@@ -1,7 +1,7 @@
 import { ObjectExportError } from './export-object-links'
 import { bindWebObjects } from './web-object-links'
 import type { ExportNumbers } from './export-numbers'
-import { documentCss } from './document-typography'
+import { documentCss, professionalExport, tableCss } from './document-typography'
 import { ExportImageError } from '../infrastructure/export-local-image'
 import { validateImageData } from '../image-management/image-validation'
 
@@ -127,11 +127,12 @@ export function numberHtmlFragment(doc: Document, html: string, plan: ExportNumb
   const template = doc.createElement('template')
   template.innerHTML = html
   const root = template.content
+  const full=professionalExport(plan.typography)
   removeEditorProjection(root)
   const blocks = Array.from(root.children)
   function styleCaption(p: Element, below: boolean, target: Element) {
     const code = target.matches('pre')
-    if (plan.typography) p.setAttribute('data-caption-kind',code ? 'code' : target.matches('.md-math-block,[mdtype=math_block]') ? 'formula' : target.querySelector('img') ? 'figure' : 'table')
+    if (full || plan.typography && target.matches('table,figure.table-figure')) p.setAttribute('data-caption-kind',code ? 'code' : target.matches('.md-math-block,[mdtype=math_block]') ? 'formula' : target.querySelector('img') ? 'figure' : 'table')
     p.setAttribute('role', 'caption')
     const style = (p as HTMLElement).style
     const follows = !style.textAlign && !p.hasAttribute('align')
@@ -140,7 +141,7 @@ export function numberHtmlFragment(doc: Document, html: string, plan: ExportNumb
     style.fontSize = '90%'
     style.margin = below ? '6px 0 20px' : '20px 0 6px'
     const picture = target.querySelector<HTMLImageElement>('img:only-of-type')
-    if (!plan.typography && follows && picture && target.querySelectorAll('img').length === 1 &&
+    if (!full && follows && picture && target.querySelectorAll('img').length === 1 &&
       /^\d+(?:\.\d+)?(?:%|px)$/.test(picture.style.width)) {
       style.width = picture.style.width
       style.maxWidth = '100%'
@@ -163,7 +164,7 @@ export function numberHtmlFragment(doc: Document, html: string, plan: ExportNumb
       el.style.marginTop = el.style.marginBottom = '0'
     })
     const label = /^((?:图|表|代码|Figure|Table|Code)\s*[\dA-Z]+(?:[.-]\d+)*)(?=\s+\S)/i.exec(p.textContent ?? '')
-    if (!plan.typography && label && p.childNodes.length === 1 && p.firstChild?.nodeType === 3) {
+    if (!full && label && p.childNodes.length === 1 && p.firstChild?.nodeType === 3) {
       const span = doc.createElement('span')
       span.style.fontWeight = '500'
       span.textContent = label[1]
@@ -190,7 +191,7 @@ export function numberHtmlFragment(doc: Document, html: string, plan: ExportNumb
   }
   const pictures=blocks.filter(el => el.matches('p,figure:not(.table-figure)') &&
     !el.textContent?.trim() && el.querySelectorAll('img').length === 1)
-  if (plan.typography) pictures.forEach(p=>p.setAttribute('data-document-picture',''))
+  if (full) pictures.forEach(p=>p.setAttribute('data-document-picture',''))
   if (plan.imageData) root.querySelectorAll('img[src]').forEach(img=>{
     const data=plan.imageData!(img.getAttribute('src')!)
     if (data) img.setAttribute('src',data)
@@ -299,7 +300,7 @@ export function numberHtmlFragment(doc: Document, html: string, plan: ExportNumb
       const table = target.closest('table') ?? target.querySelector('table')
       // Chromium otherwise wraps a long caption at the intrinsic width of
       // two tiny cells, sometimes putting only a few characters on each line.
-      if (table && plan.typography.tableMode === 'auto' && plan.typography.tableStyle !== 'inherit' &&
+      if (table && plan.typography.tableMode === 'auto' && plan.typography.tableStyle !== 'native' &&
           !table.hasAttribute('width') && !table.style.width && !table.style.minWidth && !table.style.minInlineSize) {
         const length = table.caption?.querySelector('p[role=caption]')?.textContent?.trim().length ?? 0
         // The PNG viewport resets minimum widths. This bounded minimum is safe even there.
@@ -311,29 +312,31 @@ export function numberHtmlFragment(doc: Document, html: string, plan: ExportNumb
       caption.append(label)
       table.prepend(caption)
     }
-    for (const pre of fences) {
-      const label=pre.previousElementSibling
-      if (!label?.matches('p[data-caption-kind=code]')) continue
-      const group=doc.createElement('div')
-      group.setAttribute('data-code-group','')
-      label.before(group)
-      group.append(label,pre)
-      if ((pre.textContent?.length ?? 0)<320 && pre.querySelectorAll('.CodeMirror-line').length<6)
-        group.style.breakInside='avoid'
-    }
-    let references=false
-    for (const el of blocks) {
-      const text=el.textContent?.trim() ?? ''
-      if (/^H[1-6]$/.test(el.tagName)) references=false
-      if (el.matches('p,h1,h2,h3,h4,h5,h6') && /^(参考文献|References)$/i.test(text)) references=true
-      else if (references && el.matches('p') && /^\[\d+\]\s+\S/.test(text)) el.setAttribute('data-document-role','references')
-      else if (el.matches('h1,h2,h3,h4,h5,h6') && /^(摘要|Abstract)$/i.test(text)) el.setAttribute('data-document-role','abstract-heading')
-      else if (el.matches('p') && /^(关键词|Keywords)[:：]?$/i.test(el.querySelector('strong,b')?.textContent?.trim() ?? '') &&
-        /^(关键词|Keywords)(?:[:：]|\s)/i.test(text)) el.setAttribute('data-document-role','keywords')
+    if (full) {
+      for (const pre of fences) {
+        const label=pre.previousElementSibling
+        if (!label?.matches('p[data-caption-kind=code]')) continue
+        const group=doc.createElement('div')
+        group.setAttribute('data-code-group','')
+        label.before(group)
+        group.append(label,pre)
+        if ((pre.textContent?.length ?? 0)<320 && pre.querySelectorAll('.CodeMirror-line').length<6)
+          group.style.breakInside='avoid'
+      }
+      let references=false
+      for (const el of blocks) {
+        const text=el.textContent?.trim() ?? ''
+        if (/^H[1-6]$/.test(el.tagName)) references=false
+        if (el.matches('p,h1,h2,h3,h4,h5,h6') && /^(参考文献|References)$/i.test(text)) references=true
+        else if (references && el.matches('p') && /^\[\d+\]\s+\S/.test(text)) el.setAttribute('data-document-role','references')
+        else if (el.matches('h1,h2,h3,h4,h5,h6') && /^(摘要|Abstract)$/i.test(text)) el.setAttribute('data-document-role','abstract-heading')
+        else if (el.matches('p') && /^(关键词|Keywords)[:：]?$/i.test(el.querySelector('strong,b')?.textContent?.trim() ?? '') &&
+          /^(关键词|Keywords)(?:[:：]|\s)/i.test(text)) el.setAttribute('data-document-role','keywords')
+      }
     }
     const css = doc.createElement('style')
     css.setAttribute('data-document-typography','')
-    css.textContent = documentCss(plan.typography,'body #write',!!plan.title)
+    css.textContent = full ? documentCss(plan.typography,'body #write',!!plan.title) : tableCss(plan.typography,'body #write',false)
     root.prepend(css)
     root.querySelectorAll<HTMLElement>('[role=caption][data-caption-kind]').forEach(el=>{
       for (const prop of ['margin','font-size','line-height','font-weight']) el.style.removeProperty(prop)

@@ -1,3 +1,4 @@
+import { DocumentPropertiesSession } from './document-properties-session'
 import { TypographyControl, isDocumentTitle } from '../heading-numbering/typography-control'
 import '../heading-numbering/layout-dialog.scss'
 import { reconcileNativeHeadings } from '../infrastructure/native-heading-history'
@@ -31,10 +32,10 @@ import '../heading-numbering/outline-labels.scss'
 export const activate: PackageFeature = (host, scope) => {
   const { app, settings, home } = host
   const source = requireSource(scope), { session } = source
-  const typography = new TypographyControl(() => session.binding().editorPath ?? '',isDocumentTitle)
+  const properties = new DocumentPropertiesSession(session)
+  const typography = new TypographyControl(() => session.binding().editorPath ?? '',isDocumentTitle,properties)
   scope.own(() => typography.dispose())
   typography.refresh()
-  scope.own(app.workspace.on('active-leaf:change',() => typography.refresh()))
   scope.own(app.commands.register({ id:'ranzhi.inkchapter:inkchapter.document.typography',title:'墨章：文档排版',scope:'editor',callback:() => typography.show() }))
   scope.provide('heading.typography',typography)
   const key = headingDocumentKey(host)
@@ -132,7 +133,7 @@ export const activate: PackageFeature = (host, scope) => {
   scope.provide('heading.rules',headingRules(host.configuration,() => boundDocument() ? key() : null,undefined,
     () => app.workspace.activeFile ?? null,() => current() ? liveHeadingFrame(session.lease().markdown) : null))
   scope.provide('heading.facts', () => current() ? persistence.getDiagnosticsFacts() : null)
-  scope.own(source.bindHeadings({ persistence, reconcile: schedule }))
+  scope.own(source.bindHeadings({ persistence, reconcile: schedule, allowProperties:(before,after)=>properties.allows(before,after) }))
   scope.own(protectSourceHeadings(persistence, () => !session.composing && !session.disposed && !session.binding().mismatch && !!key()))
   scope.own(protectHeadingNumbers(el => current() && !session.composing ? managedHeadingPrefix(el, persistence) : null))
   scope.own(() => { if (pending !== undefined) cancelAnimationFrame(pending); clear(); outline.stop() })
@@ -159,9 +160,10 @@ export const activate: PackageFeature = (host, scope) => {
   }))
   toolbar.start()
   outline.start()
-  for (const event of ['file:open','active-leaf:change']) scope.own(app.workspace.on(event as never, (() => { clear(); observe() }) as never))
+  for (const event of ['file:open','active-leaf:change']) scope.own(app.workspace.on(event as never, (() => { clear(); observe(); typography.refresh() }) as never))
   const watch = new MutationObserver(records => {
     if (watched !== document.getElementById('write')) { observe(); return }
+    if (records.some(r=>r.target===watched || r.target.parentElement?.closest('.md-meta-block'))) typography.refresh()
     // A native reload can skip markdownEditor.edit, especially on redo.
     if (watched && current() && records.some(r => r.type === 'childList' && r.target === watched)) {
       persistence.reconcileClearHistory()

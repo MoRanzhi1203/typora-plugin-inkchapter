@@ -112,3 +112,21 @@ it.each(documentPresets)('embeds $label without a template dependency or changes
   expect(editProperties(result,patch)).toBe(result)
   expect(result).not.toContain(item.label)
 })
+
+it.each(['native','grid','three-line'])('round trips only the selected table appearance: %s',tableStyle=>{
+  const body='| A | B |\n| :--- | ---: |\n| | 3 |\n'
+  const source='---\ntitle: Note # keep\ninkchapter:\n  version: 1\n  typography:\n    cellSize: 11 # unit\n    future: keep\n---\n'+body
+  const md=editProperties(source,{typography:{tableStyle}})
+  expect(readProperties(md).values.typography).toEqual({tableStyle,cellSize:11})
+  expect(md.endsWith(body)).toBe(true)
+  expect(frozenProperties({typography:{tableStyle:'grid'}},readProperties(md).values).typography?.tableStyle).toBe(tableStyle)
+  expect(editProperties(md,{typography:{tableStyle:null}})).toBe(source)
+})
+it('reads old table aliases without rewriting, rejects a fourth visual style',()=>{
+  for(const [old,value] of [['academic','three-line'],['simple','three-line'],['inherit','native']]) {
+    const md='---\ninkchapter: {version: 1, typography: {tableStyle: '+old+'}}\n---\n# Title'
+    expect(readProperties(md).values.typography?.tableStyle).toBe(value)
+    expect(editProperties(md,{})).toBe(md)
+  }
+  expect(()=>editProperties('# Title',{typography:{tableStyle:'custom'}})).toThrow()
+})

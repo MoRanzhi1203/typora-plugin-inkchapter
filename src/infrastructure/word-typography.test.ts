@@ -39,7 +39,7 @@ it('cancels template italics and leaves explicit emphasis runs alone',()=>{
   }
 })
 
-it.each(['grid','academic','simple'])('applies %s table geometry without forcing all columns left',tableStyle=>{
+it.each(['grid','three-line','academic','simple'])('applies %s table geometry without forcing all columns left',tableStyle=>{
   const parser=new (new JSDOM().window.DOMParser)()
   const row='<w:tc><w:tcPr/><w:p><w:pPr><w:pStyle w:val="Compact"/><w:jc w:val="left"/></w:pPr><w:r><w:t>3.14</w:t></w:r></w:p></w:tc>'.repeat(3)
   const doc=parser.parseFromString(`<w:document xmlns:w="${w}"><w:body><w:tbl><w:tblPr><w:tblW w:type="auto" w:w="0"/></w:tblPr>
@@ -54,7 +54,7 @@ it.each(['grid','academic','simple'])('applies %s table geometry without forcing
   expect(doc.getElementsByTagNameNS(w,'tblW')[0].getAttributeNS(w,'w')).toBe('2500')
   expect(Array.from(doc.getElementsByTagNameNS(w,'jc'),(n:any)=>n.getAttributeNS(w,'val')).slice(-3)).toEqual(['left','center','right'])
   expect(doc.getElementsByTagNameNS(w,'insideV')[0].getAttributeNS(w,'val')).toBe(tableStyle==='grid'?'single':'nil')
-  expect(doc.getElementsByTagNameNS(w,'tcBorders').length).toBe(tableStyle==='academic'?3:0)
+  expect(doc.getElementsByTagNameNS(w,'tcBorders').length).toBe(tableStyle==='grid'?0:3)
 })
 
 it('keeps table and code captions attached and marks the surviving exported equation number',()=>{
@@ -144,4 +144,55 @@ it.each([1250,2500,3750,5000])('preserves merged cells and reconciles %i fiftiet
   expect(values('gridCol')).toEqual([unit,2*unit,unit])
   expect(values('tcW')).toEqual([3*unit,unit])
   expect(doc.getElementsByTagNameNS(w,'vMerge')[0].getAttributeNS(w,'val')).toBe('restart')
+})
+
+it.each(['native','grid','three-line'])('resolves competing template, cell and row borders for %s',tableStyle=>{
+  const parser=new (new JSDOM().window.DOMParser)()
+  const tc='<w:tc><w:tcPr><w:tcBorders><w:right w:val="double"/></w:tcBorders><w:shd w:fill="FF0000"/></w:tcPr><w:p/></w:tc>'
+  const doc=parser.parseFromString(`<w:document xmlns:w="${w}"><w:body><w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/><w:tblBorders><w:start w:val="double"/></w:tblBorders></w:tblPr>
+    <w:tr><w:trPr><w:tblHeader/></w:trPr>${tc}</w:tr><w:tr><w:tblPrEx><w:tblBorders/></w:tblPrEx>${tc}</w:tr></w:tbl></w:body></w:document>`,'application/xml')
+  formatWordDocument(doc,[],{typography:typography({tableStyle,striped:true,color:'#123456'}),title:false})
+  const nodes=(k:string)=>Array.from<Element>(doc.getElementsByTagNameNS(w,k))
+  expect(nodes('tbl')).toHaveLength(1)
+  if(tableStyle==='native') {
+    expect(nodes('tblStyle')[0].getAttributeNS(w,'val')).toBe('TableGrid')
+    expect(nodes('right')[0].getAttributeNS(w,'val')).toBe('double')
+    expect(nodes('shd')[0].getAttributeNS(w,'fill')).toBe('FF0000')
+    return
+  }
+  expect(nodes('tblStyle').length).toBe(0)
+  expect(nodes('tblBorders')).toHaveLength(1)
+  const borders=Array.from(nodes('tblBorders')[0].children)
+  expect(borders).toHaveLength(6)
+  for(const edge of borders){
+    const visible=tableStyle==='grid'||['top','bottom'].includes(edge.localName)
+    expect(edge.getAttributeNS(w,'val')).toBe(visible?'single':'nil')
+    if(visible){
+      expect(edge.getAttributeNS(w,'sz')).toBe(tableStyle==='grid'?'4':'12')
+      expect(edge.getAttributeNS(w,'color')).toBe('000000')
+    }
+  }
+  expect(nodes('shd').some(n=>n.getAttributeNS(w,'fill')==='FF0000')).toBe(false)
+  const cells=nodes('tcBorders')
+  expect(cells).toHaveLength(tableStyle==='grid'?0:1)
+  if(cells.length)expect(cells[0].firstElementChild?.getAttributeNS(w,'sz')).toBe('6')
+})
+it.each(['native','grid','three-line'])('shares the detached HTML, print and image table fragment for %s',tableStyle=>{
+  const doc:Document=new JSDOM().window.document
+  const input='<h1>标题</h1><p>表 17 数据</p><table><thead><tr><th>A</th><th>B</th><th>C</th></tr></thead><tbody><tr><td>1</td><td></td><td>3</td></tr></tbody></table>'
+  for (const exportMode of ['professional','native']) {
+    doc.body.innerHTML=numberHtmlFragment(doc,input,{
+      headings:[],fences:[],typography:typography({tableStyle,exportMode}),columns:[['left','center','right']],
+      tables:[{below:false,caption:'表 17 数据',existing:true}],
+    })
+    const table=doc.querySelector('table')!
+    expect(table.caption?.textContent).toBe('表 17 数据')
+    expect(Array.from(table.rows[1].cells,c=>[c.style.textAlign,c.textContent])).toEqual([['left','1'],['center',''],['right','3']])
+    const css=doc.querySelector('style[data-document-typography]')!.textContent!
+    expect(css.includes('> h1{')).toBe(exportMode==='professional')
+    expect(css.includes('border-collapse:collapse')).toBe(tableStyle!=='native')
+    expect(css.includes('border:.5pt solid #000')).toBe(tableStyle==='grid')
+    expect(css.includes('border-block:1.5pt solid #000')).toBe(tableStyle==='three-line')
+    expect(css.includes('border-bottom:.75pt solid #000')).toBe(tableStyle==='three-line')
+  }
 })

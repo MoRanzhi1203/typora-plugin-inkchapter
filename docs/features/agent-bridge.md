@@ -353,6 +353,8 @@ OPEN_VERIFIED 表示同一窗口的新文稿已与磁盘核对。原连接在发
 
 要让本稿正文用五号字、1.5 倍行距，授权修改本稿排版并主动交接后，调用 change_typography，指定 method 为 patch、target 为 doc、settings 为 {"size":"五号","line":1.5}，同时传当前文稿引用、configVersion 和 ownerEpoch。选择 reset 恢复继承；academic 应用内置中文学术样式；apply 配合 name 应用已有模板。修改文件夹、全局默认以及创建或删除共享模板需另行允许管理排版。模板保存时不会自动修改文稿。
 
+表格沿用这个接口。例如只把本稿改为三线表，传入 settings 为 {"tableStyle":"three-line"}；另两种值是 native 和 grid。启用文档属性的排版服务把本稿变更写进编辑缓冲区的 YAML，保留其他字段，不主动保存。先用 get_active_document 重新取得文稿版本，再读 get_typography；本稿的 YAML 优先于旧路径设置。
+
 一次成功修改后可用新版本调用 undo 撤销上一次设置或模板操作。其他窗口已更新设置时，重新读取并检查覆盖范围。请先关闭本窗口的排版对话框再执行修改。
 
 ## 获取当前稿件的路径和拖放状态

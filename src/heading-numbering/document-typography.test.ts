@@ -6,7 +6,9 @@ it('preserves partial legacy overrides and lets the theme own screen spacing and
   const legacy={theme:false,latinBold:true,latin:'Georgia',color:'#203040',cellX:8,custom:'preserved'}
   const saved=savedTypography(legacy,{size:11})
   expect(saved).toEqual({version:2,latin:'Georgia',color:'#203040',cellX:8,custom:'preserved',size:11})
-  const t=typography({line:1.8},legacy,{size:11})
+  const t=typography({line:1.8,editorMode:'professional'},legacy,{size:11})
+  expect(t.tableStyle).toBe('grid')
+  expect(typography({line:1.8},legacy,{size:11}).tableStyle).toBe('native')
   const screen=documentCss(t,'#write',true,true)
   expect(screen).not.toMatch(/background:white|#203040|margin-(top|bottom):|margin:0 0 3pt|opacity:1|break-(inside|after)|caret-color|text-indent:2em|text-decoration:underline|border-bottom:none/)
   expect(screen).toContain('line-height:1.8')

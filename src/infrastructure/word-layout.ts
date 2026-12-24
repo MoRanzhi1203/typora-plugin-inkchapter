@@ -8,7 +8,7 @@ import { wordCaptionStyle } from './word-captions'
 import { formatWordObjects } from './word-object-fields'
 import type { ExportObjectLinks } from '../heading-numbering/export-object-links'
 import { ensureChapterStyle, formatTable, syncTableWidths, wordPage, wordStyles } from './word-typography'
-import { academic, type Typography } from '../heading-numbering/document-typography'
+import { academic, professionalExport, type Typography } from '../heading-numbering/document-typography'
 
 export function wordImagePlan(source: string, file: string) {
   const refs = parseMarkdownImageReferences(source, file)
@@ -155,7 +155,7 @@ export function formatWordPackage(input: Buffer, parser = new DOMParser(), seria
       if (doc.querySelector('parsererror')) throw Error('DOCX_XML')
       if (name === 'word/document.xml') {
         found = true
-        if (theme.typography) wordPage(doc,theme.page)
+        if (professionalExport(theme.typography)) wordPage(doc,theme.page)
         formatWordDocument(doc, plan, theme, ratios)
       } else {
         formatCaptionStyles(doc)
@@ -396,13 +396,13 @@ export function formatWordDocument(doc: Document, plan: Plan = [], theme?:WordTh
     }
     // The static Typora contents block is a sequence of local links with
     // manual breaks. Body justification expands every line except the last.
-    if (theme?.typography !== undefined && original && (existing==='FirstParagraph' || existing==='BodyText') &&
+    if (professionalExport(theme?.typography) && original && (existing==='FirstParagraph' || existing==='BodyText') &&
         p.getElementsByTagNameNS(w,'br').length && p.getElementsByTagNameNS(w,'hyperlink').length>1 &&
         Array.from(p.children).every(el=>el===original || (el.localName==='hyperlink' && el.hasAttributeNS(w,'anchor')) ||
           (el.localName==='r' && !el.textContent?.trim()))) {
       style?.setAttributeNS(w,'w:val','InkChapterContents')
     }
-    if (theme?.typography && /^(?:Title|Heading[1-6]|InkChapterContents)$/.test(style?.getAttributeNS(w,'val') ?? '')) {
+    if (professionalExport(theme?.typography) && /^(?:Title|Heading[1-6]|InkChapterContents)$/.test(style?.getAttributeNS(w,'val') ?? '')) {
       // Inherit the title or contents paragraph's weight; preserve all other run formatting.
       for (const run of Array.from(p.getElementsByTagNameNS(w, 'r'))) {
         const properties = Array.from(run.children).find(el => el.namespaceURI === w && el.localName === 'rPr')

@@ -72,8 +72,8 @@ export function editorBarrier(source: SourceSession, blocked: () => boolean): No
 /** The adapter has no save path. Only the existing source authority may touch the editor. */
 export function agentWriter(source: SourceSession, refresh?: () => void, inputBlocked = () => false): NonNullable<SourcePort['writer']> {
   const api = editor as unknown as TyporaUndoApi
-  const reconcile = () => {
-    try { source.refreshAfterAgent(); refresh?.() } catch { source.tasks.warning('已写入编辑器，请重新检查大纲和诊断。') }
+  const reconcile = (presentationOnly=false) => {
+    try { source.refreshAfterAgent(presentationOnly); if (!presentationOnly) refresh?.() } catch { source.tasks.warning('已写入编辑器，请重新检查大纲和诊断。') }
   }
   const gate = (lease:SourceLease,allowLocked:boolean) => {
     if (source.composing || inputBlocked()) throw new Refusal('IME_ACTIVE')
@@ -163,7 +163,7 @@ export function agentWriter(source: SourceSession, refresh?: () => void, inputBl
         }
       }
       if (lease.markdown === next) return
-      reconcile()
+      reconcile(source.isPropertyWrite?.(lease.markdown,next))
     },
   }
   return writer

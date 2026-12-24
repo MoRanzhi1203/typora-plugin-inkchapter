@@ -1,3 +1,4 @@
+import { professionalExport } from './document-typography'
 import { nativeWordLinks } from '../infrastructure/word-object-links'
 import type { ExportNumbers } from './export-numbers'
 import { captionOpenXml, wordCaptionStyle, type CaptionKind } from '../infrastructure/word-captions'
@@ -83,7 +84,7 @@ export function numberNativeBlocks(native: string, plan: ExportNumbers, doc = gl
   // Pandoc's writer separates top-level blocks at column two. Keep nested
   // table cells and code strings opaque; do not guess when counts differ.
   const parts = native.split(/\n (?=[\[,])/)
-  parts[0] = wordMetadata(parts[0], parts[1], !!plan.typography)
+  parts[0] = wordMetadata(parts[0], parts[1], professionalExport(plan.typography))
   const paragraph = (kind: CaptionKind, value: string, text: string, below: boolean) => {
     if (!plan.styled) return value
     if (kind !== 'code' && /^Para \[(?:Str "(?:[^"\\]|\\.)*"|Space|,\s*)+\]$/.test(value))

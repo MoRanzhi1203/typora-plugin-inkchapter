@@ -127,8 +127,12 @@ export function commitSource(lease: SourceLease, action: SourceAction, next: str
     if (action !== 'agent' || host.fenceLanguages || !matchesSectionMove(lease.markdown,next,host.sectionMove)) throw Error('PROTECTED_SOURCE')
   } else if (action === 'recovery') {
     if (host.fenceLanguages || !host.authorizeRecovery) throw Error('SOURCE_WRITE_DENIED')
+  } else if ((action === 'properties' || action === 'agent') && host.allowProperties?.(lease.markdown,next)) {
+    // A document property transaction owns this exact pair. Agent approval is
+    // still consumed below, after the final binding and ownership checks.
+    if (host.fenceLanguages) throw Error('PROTECTED_SOURCE')
   } else if (action === 'properties') {
-    if (host.fenceLanguages || !host.allowProperties?.(lease.markdown,next)) throw Error('PROTECTED_SOURCE')
+    throw Error('PROTECTED_SOURCE')
   } else if (action === 'migrate-indent') {
     if (host.fenceLanguages || !host.allowIndentMigration?.(lease.markdown, next)) throw Error('PROTECTED_SOURCE')
   } else if (host.fenceLanguages) {

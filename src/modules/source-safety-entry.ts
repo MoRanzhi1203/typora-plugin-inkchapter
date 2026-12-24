@@ -9,7 +9,11 @@ import { SourceSession } from './source-session'
 import type { PackageFeature } from './package-host'
 import './source-safety.scss'
 
-interface HeadingOwner { persistence: NumberingPersistenceService; reconcile(): void }
+interface HeadingOwner {
+  persistence: NumberingPersistenceService
+  reconcile(): void
+  allowProperties?(before:string,after:string):boolean
+}
 interface SourceCapability {
   session: SourceSession
   documentLock(): (NonNullable<ReturnType<DocumentEditGuard['observe']>> & { set(next:boolean):boolean }) | undefined
@@ -51,6 +55,7 @@ export const activate: PackageFeature = (host, scope) => {
     changed: () => queueMicrotask(() => { if (!scope.signal.aborted) syncLock() }),
     recoveryCommand: open => command('recovery', '墨章：文档版本与恢复', open),
     headings: () => owner?.persistence,
+    allowProperties: (before,after) => owner?.allowProperties?.(before,after) ?? false,
     objects: () => objects,
     reconcile: () => owner?.reconcile(),
   })

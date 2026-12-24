@@ -38,7 +38,7 @@
 
 完整包另有下列跨模块入口：
 
-- [统一排版与阅读宽度](document-formatting.md)：区别编辑视图与正式导出样式。只改单段时用[段落缩进](paragraph.md)。
+- [统一排版与阅读宽度](document-formatting.md)：区别编辑视图与正式导出样式。[表格样式](document-formatting.md#表格样式)可选 Typora 原生、全线网格或学术三线。只改单段时用[段落缩进](paragraph.md)。
 - [剪贴板、文件与工作区](clipboard.md)：复制 Markdown、图片和文件路径，使用文件树与空工作区。
 - [单文件和资源包](resource-sharing.md)：制作本地副本、接收与迁移。
 - [排障](../TROUBLESHOOTING.md) · [模块生命周期](../architecture/module-map.md) · [本机开发与恢复](../architecture/local-development.md) · [扩展 SDK](../architecture/rule-sdk.md)

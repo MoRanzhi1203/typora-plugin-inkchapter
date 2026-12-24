@@ -1,3 +1,4 @@
+import { professionalExport } from '../heading-numbering/document-typography'
 import { ExportImageError, localImageResolver } from './export-local-image'
 import { spawnSync } from 'child_process'
 import { jsonWordLinks } from './word-object-links'
@@ -95,7 +96,7 @@ export function renderNumberedDocx(pandoc: string, cwd: string, markdown: string
   if (ast.meta) delete ast.meta.inkchapter
   const first = ast.blocks[0]
   const title = ast.meta?.title
-  if (theme.typography && first?.t === 'Header' && first.c[0] === 1 && title?.t === 'MetaInlines' &&
+  if (professionalExport(theme.typography) && first?.t === 'Header' && first.c[0] === 1 && title?.t === 'MetaInlines' &&
     title.c.every((i: Inline) => i.t === 'Str' || i.t === 'Space') && JSON.stringify(title.c) === JSON.stringify(first.c[2])) {
     delete ast.meta.title
   }

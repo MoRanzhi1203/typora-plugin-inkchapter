@@ -1,4 +1,4 @@
-import { documentStyles, type Typography, type ParagraphStyle } from '../heading-numbering/document-typography'
+import { documentStyles, professionalExport, type Typography, type ParagraphStyle } from '../heading-numbering/document-typography'
 import { checkedLayout, layoutDefaults, paperSizes, type PageLayout } from '../heading-numbering/layout-options'
 
 const w='http://schemas.openxmlformats.org/wordprocessingml/2006/main'
@@ -15,7 +15,7 @@ function set(parent:Element,key:string, attrs:Record<string,string|number>={}) {
 
 export function wordStyles(doc:Document,t:Typography,title:boolean) {
   const styles=Array.from(doc.getElementsByTagNameNS(w,'style'))
-  const s=documentStyles(t)
+  const s=documentStyles(t), full=professionalExport(t)
   const map:Record<string,ParagraphStyle>={
     Title:s.title,BodyText:s.body,FirstParagraph:s.body,BlockText:s.quote,
     ImageCaption:s.figure,TableCaption:s.table,CodeCaption:s.code,InkChapterPicture:s.picture,
@@ -29,6 +29,7 @@ export function wordStyles(doc:Document,t:Typography,title:boolean) {
     map['TOC'+i]={...s.toc,size:i>2?10.5:12,bold:i===1}
   }
   for (const name of ['Math','Contents','Cell','Header','Keywords','Abstract','Reference']) {
+    if (!full && name!=='Cell' && name!=='Header') continue
     const id='InkChapter'+name
     if (styles.some(s=>s.getAttributeNS(w,'styleId')===id)) continue
     const style=doc.createElementNS(w,'w:style')
@@ -41,6 +42,7 @@ export function wordStyles(doc:Document,t:Typography,title:boolean) {
   }
   for (const style of styles) {
     const id=style.getAttributeNS(w,'styleId') ?? ''
+    if (!full && id!=='InkChapterCell' && id!=='InkChapterHeader' && id!=='TableCaption') continue
     if (id==='Hyperlink' || id==='FollowedHyperlink') {
       const r=set(style,'rPr')
       direct(r,'color').forEach(n=>n.remove())
@@ -86,7 +88,7 @@ export function ensureChapterStyle(doc: Document) {
 }
 
 export function formatTable(table:Element,t:Typography,alignments?:string[]) {
-  if(t.tableStyle==='inherit') return
+  if (t.tableStyle==='native') return
   const props=direct(table,'tblPr')[0]
   const pref=direct(props,'tblW')[0]
   const avail=sectionWidth(table)
@@ -99,18 +101,26 @@ export function formatTable(table:Element,t:Typography,alignments?:string[]) {
   const margins=set(props,'tblCellMar')
   for (const side of ['top','left','bottom','right'])
     set(margins,side,{type:'dxa',w:Math.round((side==='top'||side==='bottom'?t.cellY:t.cellX)*20)})
-  const grid=t.tableStyle==='grid', academic=t.tableStyle==='academic'
-  const borders=set(props,'tblBorders')
+  // The template and cell overrides outrank table borders. Detach only this
+  // table from its visual style; never edit the shared template definition.
+  const clear=(node:Element,...names:string[])=>{
+    for (const name of names) direct(node,name).forEach(el=>el.remove())
+  }
+  clear(props,'tblStyle','tblLook','tblBorders','shd','tblCellSpacing')
+  const grid=t.tableStyle==='grid', borders=set(props,'tblBorders')
   for (const side of ['top','left','bottom','right','insideH','insideV']) {
-    const edge=side==='top'||side==='bottom'
-    const visible=grid || (academic?edge:side==='insideH'||side==='bottom')
-    set(borders,side,{val:visible?'single':'nil',sz:academic && edge?12:4,color:t.color.slice(1)})
+    const visible=grid || side==='top' || side==='bottom'
+    set(borders,side,visible ? {val:'single',sz:grid?4:12,color:'000000'} : {val:'nil'})
   }
   const rows=direct(table,'tr')
+  const isHeader=(row:Element)=>direct(row,'trPr').some(pr=>direct(pr,'tblHeader').length>0)
   for (const [index,row] of rows.entries()) {
     const tr=set(row,'trPr')
-    row.insertBefore(tr,row.firstChild)
+    const exceptions=direct(row,'tblPrEx')[0]
+    if (exceptions) clear(exceptions,'tblBorders','shd','tblCellSpacing')
+    row.insertBefore(tr,exceptions ? exceptions.nextSibling : row.firstChild)
     const header=direct(tr,'tblHeader')[0]
+    const separator=!grid && header && index+1<rows.length && !isHeader(rows[index+1])
     if (header) set(tr,'tblHeader',{val:Number(t.repeatHeader)})
     if (!direct(tr,'cantSplit').length && (row.textContent?.length ?? 0)<500) set(tr,'cantSplit')
     let col=0
@@ -118,8 +128,12 @@ export function formatTable(table:Element,t:Typography,alignments?:string[]) {
       const pr=set(cell,'tcPr')
       cell.insertBefore(pr,cell.firstChild)
       const span=Number(direct(pr,'gridSpan')[0]?.getAttributeNS(w,'val') ?? 1)
-      if (academic && header) set(set(pr,'tcBorders'),'bottom',{val:'single',sz:6,color:t.color.slice(1)})
-      if (!direct(pr,'shd').length) set(pr,'shd',{val:'clear',fill:header && !academic?'F2F2F2':t.striped && index%2===0?'F6F6F6':'FFFFFF'})
+      clear(pr,'tcBorders','shd','tcMar')
+      if (separator) {
+        const edges=set(pr,'tcBorders')
+        pr.insertBefore(edges,Array.from(pr.children).find(el=>['textDirection','tcFitText','vAlign','hideMark','tcPrChange'].includes(el.localName)) ?? null)
+        set(edges,'bottom',{val:'single',sz:6,color:'000000'})
+      }
       if(!direct(pr,'vAlign').length) set(pr,'vAlign',{val:'center'})
       for (const p of direct(cell,'p')) {
         const pp=set(p,'pPr')

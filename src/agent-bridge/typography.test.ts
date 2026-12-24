@@ -3,6 +3,9 @@ import { afterEach,expect,it,vi } from 'vitest'
 import { mkdtempSync,rmSync,realpathSync } from 'fs'
 import { join,dirname } from 'path'
 import { tmpdir } from 'os'
+import { DocumentPropertiesSession } from '../modules/document-properties-session'
+import type { SourceSession } from '../modules/source-session'
+import { commitSource } from '../infrastructure/document-source-transaction'
 import { ParagraphControl } from '../heading-numbering/paragraph-control'
 import { DEFAULT_PARAGRAPH_LAYOUT } from '../heading-numbering/heading-types'
 import { loadParagraphLayout,saveParagraphLayout,setVaultRootForTesting } from '../heading-numbering/paragraph-layout-store'
@@ -15,11 +18,15 @@ import { protocol, type Permission } from './protocol'
 const file = 'd:/library/manuscript.md'
 const dispose:(() => void)[] = []
 afterEach(() => { for (const off of dispose.splice(0)) off(); localStorage.clear(); vi.unstubAllGlobals() })
-async function fixture(permissions:Permission[],installed=true,formats=['pdf','image'],paragraph?:ParagraphControl) {
+async function fixture(permissions:Permission[],installed=true,formats=['pdf','image'],paragraph?:ParagraphControl, manuscript?:string) {
   let clear = true, seq = 0, path = file, wait:Promise<void> | undefined, unlock!:() => void
   vi.stubGlobal('navigator',{ locks:{ request:async (_:string,fn:() => unknown) => { await wait; return fn() } } })
-  const renderer = opaque(), id = opaque(), lease = { renderer,editor:{},key:file,generation:1,revision:1,markdown:'body' }
-  const service = new TypographyControl(() => path,() => false)
+  const renderer = opaque(), id = opaque(), lease = { renderer,editor:{},key:file,generation:1,revision:1,markdown:manuscript ?? 'body' }
+  const properties=manuscript && new DocumentPropertiesSession({
+    get revision(){return lease.revision},generation:1,lease:()=>({...lease}), binding:()=>({editorPath:path}),
+    isCurrent:(v:typeof lease)=>v.markdown===lease.markdown && v.revision===lease.revision,
+  } as unknown as SourceSession)
+  const service = new TypographyControl(() => path,() => false,properties || undefined)
   dispose.push(() => service.dispose())
   const print = new ExportLayout(() => path,type => formats.includes(type))
   const bridge = { loadExportOption:(input:Record<string,unknown>) => input }
@@ -30,7 +37,11 @@ async function fixture(permissions:Permission[],installed=true,formats=['pdf','i
     paragraph:() => installed ? paragraph : undefined,
     exportLayout:() => installed ? print : undefined,
     inputClear:async () => clear,lockEditor:() => ({ current:() => true,release() {} }),
-    writer:{ baseline:() => 'body',identity:() => ['a','b'],commit() { throw Error('no document changes') } } },
+    writer:{ baseline:() => 'body',identity:() => ['a','b'],commit(before,next,approve,owner) {
+      if (!properties || !owner) throw Error('no document changes')
+      commitSource(before,'agent',next,{read:()=>({...lease}),authorized:owner,authorizeAgent:approve,
+        allowProperties:(a,b)=>properties.allows(a,b),write:value=>{lease.markdown=value;lease.revision++}})
+    } } },
     { send:(_,m:any) => replies.get(m.requestId)?.(m),close() {},update() {},reserve:(_,__,done) => done(true) },renderer,() => 0)
   const send = (fields:object) => new Promise<any>(resolve => {
     const requestId = opaque(); replies.set(requestId,resolve); sessions.receive(id,{ requestId,protocol,...fields })
@@ -50,7 +61,7 @@ async function fixture(permissions:Permission[],installed=true,formats=['pdf','i
   const layout = async () => call('get_export_layout',ref)
   const setLayout = (ownerEpoch:string,configVersion:string,target:string,settings?:object) => call('change_export_layout',
     { ...ref,ownerEpoch,configVersion,target,...(settings ? { method:'patch',settings } : { method:'reset' }) })
-  return { layout,setLayout,unbind,options:(type:string) => bridge.loadExportOption({ type }),read,change,take,service,call,ref,block:() => { wait = new Promise<void>(resolve => { unlock = resolve }) },unblock:() => unlock(),
+  return { lease,layout,setLayout,unbind,options:(type:string) => bridge.loadExportOption({ type }),read,change,take,service,call,ref,block:() => { wait = new Promise<void>(resolve => { unlock = resolve }) },unblock:() => unlock(),
     reclaim:() => sessions.reclaim(),compose:() => { clear = false },other:() => { path = 'd:/other/manuscript.md' } }
 }
 async function paragraphs(permissions:Permission[] = ['indentWrite']) {
@@ -226,4 +237,41 @@ it('detects changed native wrappers and does not silently inherit print permissi
   f.unbind(); f.unblock()
   expect((await pending).error.code).toBe('CAPABILITY_UNAVAILABLE')
   expect(f.options('pdf')).toEqual({ type:'pdf' })
+})
+
+it('uses the shared table selection with native body layout and versioned undo',async()=>{
+  const f=await fixture(['typographyWrite'])
+  let epoch=await f.take()
+  const patch=async(tableStyle:string)=>f.change(epoch,(await f.read()).data.configVersion,'patch',{target:'doc',settings:{tableStyle,exportMode:'native'}})
+  expect((await patch('custom')).error.code).toBe('INVALID_REQUEST')
+  expect((await patch('grid')).error.code).toBe('EDIT_OWNERSHIP_REQUIRED')
+  epoch=await f.take()
+  for(const tableStyle of ['grid','three-line','native']) {
+    expect((await patch(tableStyle)).data.effective.tableStyle).toBe(tableStyle)
+    expect(f.service.forExport()?.tableStyle ?? 'native').toBe(tableStyle)
+    expect(document.head.textContent?.includes('1.5pt solid')).toBe(tableStyle==='three-line')
+  }
+  expect((await f.change(epoch,(await f.read()).data.configVersion,'undo')).data.effective.tableStyle).toBe('three-line')
+})
+it('commits a granted table change through the protected document layer and rejects stale plans', async()=>{
+  const initial='---\nreview: synthetic # kept\ninkchapter:\n  version: 1\n  typography:\n    tableStyle: grid\n---\n\n~~~yaml\ntableStyle: grid\n~~~\n'
+  localStorage.setItem(base,JSON.stringify({tableStyle:'native'}))
+  const f=await fixture(['typographyWrite'],true,[],undefined,initial)
+  const before=(await f.read()).data, epoch=await f.take()
+  expect(before.effective.tableStyle).toBe('grid')
+  const changed=await f.change(epoch,before.configVersion,'patch',{target:'doc',settings:{tableStyle:'three-line'}})
+  expect(changed).toMatchObject({ok:true,data:{status:'PREFERENCE_VERIFIED',effective:{tableStyle:'three-line'}}})
+  expect(f.lease.markdown).toBe(initial.replace('tableStyle: grid','tableStyle: three-line'))
+  expect(localStorage.getItem(targetKey(file,'doc'))).toBeNull()
+  expect((await f.read()).error.code).toBe('STALE_SOURCE')
+  const refresh=async()=>{ f.ref.version=(await f.call('get_active_document')).data.version }
+  await refresh()
+  expect((await f.change(epoch,changed.data.configVersion,'undo')).data.effective.tableStyle).toBe('grid')
+  expect(f.lease.markdown).toBe(initial)
+  await refresh()
+  expect((await f.change(epoch,(await f.read()).data.configVersion,'reset',{target:'doc'})).data.effective.tableStyle).toBe('native')
+  expect(f.lease.markdown).toContain('review: synthetic # kept')
+  expect(f.lease.markdown).not.toContain('typography:')
+  await refresh()
+  expect((await f.change(epoch,before.configVersion,'patch',{target:'doc',settings:{tableStyle:'grid'}})).error.code).toBe('STALE_PLAN')
 })

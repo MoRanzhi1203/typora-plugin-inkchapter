@@ -52,3 +52,24 @@ it('resolves document and folder overrides before choosing native or professiona
     expect(exportTypography(documentTypography('d:/other/c.md'))?.size).toBe(14)
   } finally { vi.unstubAllGlobals() }
 })
+
+it('resolves a table independently from body presentation and clears custom chrome on native',()=>{
+  const key='inkchapter.layout.typography', path='d:/folder/t.md'
+  const layers=new Map<string,string>()
+  vi.stubGlobal('localStorage',{getItem:(k:string)=>layers.get(k) ?? null})
+  try {
+    expect(documentTypography(path).tableStyle).toBe('native')
+    layers.set(key,JSON.stringify({editorMode:'professional'}))
+    expect(documentTypography(path).tableStyle).toBe('grid')
+    layers.set(key,JSON.stringify({tableStyle:'grid',exportMode:'native'}))
+    layers.set(key+':d:/folder',JSON.stringify({tableStyle:'invalid'}))
+    expect(documentTypography(path).tableStyle).toBe('grid')
+    layers.set(key+':'+path,JSON.stringify({tableStyle:'three-line'}))
+    const t=documentTypography(path)
+    expect(t.tableStyle).toBe('three-line')
+    const css=typographyControlCss(t,false)
+    expect(css).toContain('1.5pt solid currentColor')
+    expect(css).not.toContain('> h1{')
+    expect(typographyControlCss(typography({editorMode:'professional',tableStyle:'native'}),false)).not.toContain('border-collapse:collapse')
+  } finally { vi.unstubAllGlobals() }
+})
