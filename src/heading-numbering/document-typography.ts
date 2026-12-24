@@ -104,6 +104,7 @@ export function documentCss(t: Typography, root:string, title:boolean, editing=f
       ${root} > :is(.inkchapter-source-caption,.inkchapter-caption,[role=caption]){text-indent:0;font-size:${s.figure.size}pt!important;font-weight:400}
       ${root} > :is(.inkchapter-caption-figure,.inkchapter-caption-table){text-align:center}
       ${root} > .inkchapter-caption-code{text-align:left}
+      ${root} > .md-math-block :is(.md-rawblock-before,.md-rawblock-after){text-align:left}
       ${root} .inkchapter-formula-number{font-family:"${t.latin}",serif;font-size:${s.math.size}pt;font-weight:400;text-align:right}
       ${root} img{max-width:100%}` :
       rule('> p',s.body) + rule('li',s.list) + rule('blockquote',s.quote)) +
