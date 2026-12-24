@@ -2519,7 +2519,8 @@ export default class extends Plugin<InkChapterSettings> {
       objectPersistence.start()
       this.register(() => objectPersistence.dispose())
       this.objectNumberingPersistence = objectPersistence
-      const navigation = bindReferenceNavigation(() => objectPersistence.getObjectRegistry())
+      const navigation = bindReferenceNavigation(() => objectPersistence.getObjectRegistry(),
+        () => objectPersistence.getObjectPresentation())
       refreshObjectLinks = navigation.refresh
       this.register(navigation.dispose)
       const dismiss = () => { this.captionPopover.close(); this.captionContextMenu?.close() }
@@ -2704,7 +2705,7 @@ export default class extends Plugin<InkChapterSettings> {
             if (this.sourceCaptionNameCache?.markdown === markdown) {
               return this.sourceCaptionNameCache.rows
             }
-            const view = this.objectNumberingPersistence?.getObjectRegistry()
+            const view = this.objectNumberingPersistence?.getObjectPresentation()
             const rows = (view?.objects ?? [])
               .filter(({ numbering:o }) => o.kind !== 'formula' && o.captionLine != null)
               .map(({ numbering:o, mode, metadataRange, imageTitle, name }) => ({

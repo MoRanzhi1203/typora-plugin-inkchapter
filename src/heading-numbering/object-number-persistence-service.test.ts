@@ -209,6 +209,26 @@ describe('document object registry', () => {
     h.service.dispose()
   })
 
+  it('reuses only presentation data across table choices, never source offsets or edit handles', () => {
+    const before='---\ninkchapter:\n  version: 1\n  typography:\n    tableStyle: grid\n---\n\n'+BASE
+    const h=createHarness(before)
+    const view=h.service.getObjectRegistry()!
+    const next=before.replace('grid','three-line')
+    h.setMarkdown(next);h.fireStructure()
+    expect(h.service.getObjectPresentation()?.objects).toBe(view.objects)
+    expect(view.owns(view.objects[0],next)).toBe(false)
+    expect(h.service.getObjectRegistry(before)).toBeNull()
+    const rebound=h.service.getObjectRegistry()!
+    expect(rebound.objects[0].runtimeKey).not.toBe(view.objects[0].runtimeKey)
+    expect(rebound.owns(rebound.objects[0],next)).toBe(true)
+    h.setMarkdown(before+'\n\n![](second.png)')
+    expect(h.service.getObjectPresentation()?.objects).toHaveLength(2)
+    h.setDocumentKey('other.md')
+    expect(h.service.getObjectPresentation()?.objects).not.toBe(rebound.objects)
+    h.service.dispose()
+    expect(h.service.getObjectPresentation()).toBeNull()
+  })
+
   it('rejects stale lookups after edits, undo, silent buffer changes, switches and disposal', () => {
     const h = createHarness(BASE)
     const view = h.service.getObjectRegistry()!

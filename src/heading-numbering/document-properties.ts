@@ -173,6 +173,18 @@ export function editProperties(md:string, changes:PropertyChanges) {
   return next
 }
 
+/** A presentation change cannot supply edit locations. Prove that the only
+ * source difference is the same sparse table choice the property editor writes. */
+export function onlyTableStyleChanged(before:string, after:string): boolean {
+  if (before===after || !after.startsWith('---') && !after.startsWith('\uFEFF---')) return false
+  try {
+    const head=propertyHeader(after)
+    if (!head || propertyHeader(before)?.source===head.source) return false
+    const next=readProperties(after)
+    return !next.problem && editProperties(before,{typography:{tableStyle:next.values.typography?.tableStyle ?? null}})===after
+  } catch { return false }
+}
+
 /** Project only fields owned by this protocol. Never serialize whole settings or ownership ledgers. */
 export function portableFields(input:Partial<Record<PropertyGroup,unknown>>):PropertyChanges {
   const result:PropertyChanges = {}

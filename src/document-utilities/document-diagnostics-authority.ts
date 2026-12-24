@@ -1,4 +1,4 @@
-import { editProperties, readProperties } from '../heading-numbering/document-properties'
+import { onlyTableStyleChanged } from '../heading-numbering/document-properties'
 import { withinDiagnosticScan } from './diagnostic-scan-scope'
 import { DiagnosticRuleRegistry } from './diagnostic-rule-registry'
 /**
@@ -346,13 +346,7 @@ export class DocumentDiagnosticsAuthority {
 
   /** Require byte equality with the validated sparse patch, including the entire body. */
   acceptTableStyle(): boolean {
-    return this.acceptCleanEdit((before, after) => {
-      try {
-        const next = readProperties(after)
-        if (next.problem) return false
-        return editProperties(before, { typography: { tableStyle: next.values.typography?.tableStyle ?? null } }) === after
-      } catch { return false }
-    })
+    return this.acceptCleanEdit(onlyTableStyleChanged)
   }
 
   /** Preserve the actual computation even when the panel suppresses a duplicate publish. */

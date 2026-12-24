@@ -256,6 +256,14 @@ export class ObjectNumberPersistenceService {
 
   /** Only the active buffer is retained; editing invalidates without scanning on the input path. */
   getObjectRegistry(expectedMarkdown?: string): DocumentObjectRegistry | null {
+    return this.registryFor(expectedMarkdown, false)
+  }
+
+  getObjectPresentation(): Pick<DocumentObjectRegistry,'objects'|'references'> | null {
+    return this.registryFor(undefined, true)
+  }
+
+  private registryFor(expectedMarkdown:string | undefined, presentation:boolean): DocumentObjectRegistry | null {
     if (this.disposed) return null
     const documentKey = this.deps.getDocumentKey()
     const markdown = this.deps.getMarkdown()
@@ -266,7 +274,8 @@ export class ObjectNumberPersistenceService {
     const source = { documentKey, markdown, sourceRevision: this.revision }
     const facts = this.getDiagnosticsFacts()
     const settingsKey = JSON.stringify(facts)
-    if (this.registry?.settingsKey === settingsKey && this.registry.view.matches(source)) return this.registry.view
+    if (this.registry?.settingsKey === settingsKey && (this.registry.view.matches(source) ||
+        presentation && this.registry.view.samePresentation(source))) return this.registry.view
     const view = new DocumentObjectRegistry(source, facts)
     this.registry = { view, settingsKey }
     return view
@@ -667,7 +676,9 @@ export class ObjectNumberPersistenceService {
 
   /** A structure event is an edit, never a save or manual authorization. */
   private scheduleStructureRepair(): void {
-    this.invalidateRegistry()
+    // Invalidate every edit handle. Keep the one view for read-only caption
+    // projection if the heading remount was only a change in presentation.
+    this.revision++
     if (this.sourceEdit) return
     const hot = this.readHotSettings()
     if (hot.storageMode !== 'source' || hot.syncTiming !== 'edit') return

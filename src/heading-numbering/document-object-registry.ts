@@ -1,3 +1,4 @@
+import { onlyTableStyleChanged } from './document-properties'
 import { canonicalNumberLabel } from './heading-number-source-scanner'
 import { objectLinkText, referenceLabel, type ObjectLinkIssue, type ObjectMode, type ResolvedReference } from './object-links'
 import type { SourcePatch } from '../infrastructure/source-patches'
@@ -192,6 +193,12 @@ export class DocumentObjectRegistry {
 
   owns(item: DocumentObject, markdown: string): boolean {
     return this.version.markdown === markdown && this.byKey.get(item.runtimeKey) === item
+  }
+
+  /** Caption text / link decoration only. Offsets and runtime handles remain stale. */
+  samePresentation(source: ObjectSourceVersion): boolean {
+    return !!source.documentKey && source.documentKey===this.version.documentKey &&
+      onlyTableStyleChanged(this.version.markdown,source.markdown)
   }
 
   matches(source: ObjectSourceVersion): boolean {

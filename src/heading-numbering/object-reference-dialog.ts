@@ -176,7 +176,7 @@ function matchesReference(a:HTMLAnchorElement, ref:DocumentObjectRegistry['refer
 }
 
 /** Match reference occurrences in order. A partial redraw must never redirect an ambiguous link. */
-function referenceNodes(root:Element, view:DocumentObjectRegistry) {
+function referenceNodes(root:Element, view:Pick<DocumentObjectRegistry,'references'>) {
   const anchors = Array.from(root.querySelectorAll<HTMLAnchorElement>(linkSelector)).filter(a =>
     referenceRole.test(a.title) && !a.closest('pre, code, .CodeMirror, .md-inline-math, .md-math-block, .md-htmlblock, .md-footnote, .md-def-footnote'))
   return anchors.length === view.references.length && anchors.every((a,i) => matchesReference(a,view.references[i])) ? anchors : []
@@ -192,7 +192,8 @@ export function objectLinkLocations(item: DocumentObject, view:DocumentObjectReg
   return { target, refs }
 }
 
-export function bindReferenceNavigation(current: () => DocumentObjectRegistry | null) {
+export function bindReferenceNavigation(current: () => DocumentObjectRegistry | null,
+  presentation: () => Pick<DocumentObjectRegistry,'objects'|'references'> | null = current) {
   let previous = new Set<HTMLAnchorElement>()
   const protectedRows = new Map<HTMLElement,{ anchor:HTMLAnchorElement; restore:() => void }>()
   function protect(row:HTMLElement, anchor:HTMLAnchorElement) {
@@ -216,7 +217,7 @@ export function bindReferenceNavigation(current: () => DocumentObjectRegistry | 
   }
   const refresh = () => {
     const root = document.getElementById('write')
-    const view = root?.querySelector('a.md-inner-link[title^="ic:"]') && current()
+    const view = root?.querySelector('a.md-inner-link[title^="ic:"]') && presentation()
     const next = new Set(root && view ? referenceNodes(root,view) : [])
     for (const a of previous) if (!next.has(a)) a.removeAttribute('data-inkchapter-object-link')
     for (const a of next) if (!a.hasAttribute('data-inkchapter-object-link')) a.dataset.inkchapterObjectLink = 'ref'

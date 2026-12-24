@@ -12,6 +12,7 @@
  *   - feature-off never deletes persisted numbers.
  */
 
+import { onlyTableStyleChanged } from './document-properties'
 import { buildHeadingDecorationProjections, type HeadingDecorationProjection } from './heading-decoration-projection-v514-r4'
 import { SourceHeadingView, captureHeadingCaret } from './source-heading-view'
 import { createHash } from 'crypto'
@@ -1248,9 +1249,10 @@ export class NumberingPersistenceService {
         if (markdown == null) return
         const prior = this.baseline?.current() ? this.baseline.plan : undefined
         if (!prior) { this.refreshEditor(); return }
-        const rows = parseMarkdownHeadings(markdown).headings
         force = this.pendingStructure
         this.pendingStructure = false
+        if (!force && !prior.changed && onlyTableStyleChanged(prior.nextMarkdown, markdown)) return
+        const rows = parseMarkdownHeadings(markdown).headings
         if (!force && rows.length === prior.headings.length && rows.every((r,i) => r.raw === prior.headings[i].before)) return
         if (!force && rows.length === prior.headings.length && rows.every((r,i) => {
           const old = prior.headings[i]
