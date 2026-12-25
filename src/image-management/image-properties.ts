@@ -128,6 +128,9 @@ export function planImageEdit(source: string, ref: MarkdownImageReference, patch
         rules.set('height', patch.width ? 'auto' : '')
       }
       if (patch.align !== undefined) {
+        // A float (including HTML align) overrides the block's auto margins.
+        after = attribute(after, 'align', null)
+        rules.set('float', '')
         rules.set('display', patch.align ? 'block' : '')
         rules.set('margin-left', !patch.align ? '' : patch.align === 'left' ? '0' : 'auto')
         rules.set('margin-right', !patch.align ? '' : patch.align === 'right' ? '0' : 'auto')

@@ -11,6 +11,18 @@ const change = (markdown: string, input: Record<string,unknown>, index = 0, line
   const result = action.execute({ index,line,...input },{ markdown, sections: [] })
   return applySourcePatches(markdown,result.patches as SourcePatch[])
 }
+it('honours an explicit alignment on a floating image without changing layout during resource edits', () => {
+  const md = '<img alt="说明" width="88" height="60" style="border:1px solid;float:right" title="原生标题" src="library/local.png">\n\n[图 1 图名](#fig-target "ic:figure")\n\n参见[图名](#fig-target "ic:name")。'
+  const [ref] = parseMarkdownImageReferences(md, 'D:/test/doc.md')
+  expect(editImage(md, ref, { src: 'project.png' })).toBe(md.replace('library/local.png', 'project.png'))
+  const centered = change(md, { align: 'center' })
+  expect(centered).toBe(md.replace('float:right', 'display:block;margin-left:auto;margin-right:auto;'))
+  const legacy = md.replace('width="88" height="60"', 'align="right"').replace('float:right', 'opacity:.9')
+  const resized = change(legacy, { align: 'center', width: '78%' })
+  expect(resized).not.toContain('align="right"')
+  expect(resized).toContain('border:1px solid;opacity:.9;width:78%;height:auto;display:block;margin-left:auto;margin-right:auto;')
+})
+
 it('matches the editor on repeated references, preserving definitions, titles, examples and captions', () => {
   const text = '~~~md\r\n![pic]\r\n~~~\r\n\r\n![pic] ![pic][]\r\n\r\n[pic]: <a b.png> "标题"'
   const style = { width: '52.5%', align: 'center', border: true }
