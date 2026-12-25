@@ -1,0 +1,73 @@
+import { it, expect, vi } from 'vitest'
+import * as path from 'path'
+import * as fs from 'fs/promises'
+import * as os from 'os'
+import { rgbaPng } from '../../test/fixtures/rgba-png'
+import { parseMarkdownImageReferences } from './image-asset-model'
+import { imageLocations } from './image-settings'
+import { inspect } from './image-validation'
+import { saveImageCopies } from './gallery-transfer'
+import type { GitHubImageSession } from './github-image-session'
+import type { Repository } from './github-resources'
+
+async function fixture() {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(),'ic-save-'))
+  const project = path.join(root,'文章 配图'), gallery = path.join(root,'图库'), file = path.join(root,'合成.md')
+  await fs.mkdir(gallery)
+  await fs.writeFile(path.join(gallery,'.inkchapter-image-library.json'), JSON.stringify({createdBy:'inkchapter',schemaVersion:1}))
+  const images = [1,2,3].map(x=>inspect(rgbaPng(1,[[x,53,7,255]])))
+  await fs.writeFile(path.join(root,'first.png'),new Uint8Array(images[0].bytes))
+  const inline = (i:number) => 'data:image/png;base64,'+images[i].bytes.toString('base64')
+  const link = 'https://raw.githubusercontent.com/example/test/main/a.png'
+  const markdown = ['first.png',inline(1),inline(2),link,'first.png',link,inline(1)].map((url,i)=>
+    (i%2 ? '<img alt="图示" src="'+url+'" style="width:60%">' : '![图示]('+url+' "提示")')+'\r\n\r\n[图 '+(i+1)+' 标题](#fig-'+i+' "ic:figure")').join('\r\n\r\n')
+  await fs.writeFile(file,markdown)
+  const rows = parseMarkdownImageReferences(markdown,file)
+  const cloud = { private:false,writable:true,branch:'main',profile:{repository:'test',owner:'example',remoteDirectory:'images'} } as Repository
+  const upload = vi.fn(async (_:Repository,key:string,bytes:Buffer,before:()=>Promise<void>) => {
+    await before()
+    expect(key).toBe('images/'+inspect(bytes).hash+'.png')
+    return { link:'https://raw.githubusercontent.com/example/test/main/'+key, blob:'a'.repeat(40), reused:false }
+  })
+  const session = { selected:()=>cloud, upload } as unknown as GitHubImageSession
+  const options = { project, gallery, cloud, session, current:()=>true, signal:new AbortController().signal,
+    confirm:vi.fn(()=>true), report:vi.fn(), refresh:async()=>true, readRemote:vi.fn(async()=>images[0]), validate:vi.fn(async()=>{}) }
+  return { rows, options, images, file, markdown, upload, close:()=>fs.rm(root,{recursive:true,force:true}) }
+}
+
+it.each([1,2,3,4,5,6,7])('saves three resources for seven references, leaving the source untouched (mask %i)',async mask => {
+  const { rows, options, images, file, markdown, upload, close } = await fixture()
+  try {
+    const locations = imageLocations.filter((_,i)=>mask & (1<<i))
+    const result = await saveImageCopies(rows,{ ...options,locations })
+    expect(result.failed).toEqual([])
+    expect(result.proofs.size).toBe(7)
+    expect(new Set(result.proofs.values()).size).toBe(3)
+    expect(options.confirm).toHaveBeenCalledWith(expect.stringContaining('7 处引用 · 3 个资源'))
+    expect(options.readRemote).toHaveBeenCalledOnce()
+    expect(options.validate).toHaveBeenCalledTimes(3)
+    expect(upload).toHaveBeenCalledTimes(mask&4 ? 3 : 0)
+    for (const [i,dir] of [options.project,path.join(options.gallery,'images')].entries()) {
+      if (!(mask & (1<<i))) { await expect(fs.stat(dir)).rejects.toMatchObject({code:'ENOENT'}); continue }
+      expect(await fs.readdir(dir)).toHaveLength(3)
+      for (const {hash,bytes} of images) expect(await fs.readFile(path.join(dir,hash+'.png'))).toEqual(bytes)
+    }
+    expect(await fs.readFile(file,'utf8')).toBe(markdown)
+  } finally { await close() }
+})
+
+it('requires approval before any copy and preserves local successes on independent cloud failure',async () => {
+  const { rows, options, file, markdown, upload, close } = await fixture()
+  try {
+    options.confirm.mockReturnValueOnce(false)
+    const save = () => saveImageCopies(rows,{ ...options,locations:imageLocations })
+    expect((await save()).text).toContain('取消')
+    expect(upload).not.toHaveBeenCalled()
+    await expect(fs.stat(options.project)).rejects.toMatchObject({code:'ENOENT'})
+    upload.mockRejectedValueOnce(Error('GITHUB_LIMIT'))
+    const result = await save()
+    expect(result.failed).toEqual([rows[0],rows[3],rows[4],rows[5]])
+    expect(result.proofs.get(rows[0].referenceId)?.copies).toEqual({project:'verified',gallery:'verified',cloud:'failed'})
+    expect(await fs.readFile(file,'utf8')).toBe(markdown)
+  } finally { await close() }
+})

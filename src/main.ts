@@ -17,10 +17,10 @@ import { SourceSession, inkchapterRendererId } from './modules/source-session'
 import { migrateLegacyIndentMarkers } from './heading-numbering/paragraph-layout-store'
 import { imagePlacementCandidate } from './image-management/image-placement-candidate'
 import { appendGalleryImage, inlineDocumentIssue, insertImageTokens } from './image-management/image-source-insertion'
-import { imageBatch } from './image-management/image-batch'
-import { galleryPath, transferGalleryItem } from './image-management/gallery-transfer'
+import { transferMessage } from './image-management/image-batch'
+import { saveImageCopies } from './image-management/gallery-transfer'
 import { migrationPathExists } from './image-management/migration-path-exists'
-import { readLocal, decodeInlineImage, bindInlineFiles, imageObjectName, imageInsertionPoint, inlineFileTokens, convertImageReferences, RemoteImageReadError, insertedLocalImages, inspectImageBytes, validateImageData, type InlineOperation } from './image-management/image-inline'
+import { readLocal, bindInlineFiles, imageObjectName, imageInsertionPoint, inlineFileTokens, convertImageReferences, RemoteImageReadError, insertedLocalImages, inspectImageBytes, validateImageData, type InlineOperation } from './image-management/image-inline'
 import { figureBindings, firstFigureName } from './image-management/managed-figure'
 import type { FirstFigureName } from './image-management/image-caption'
 import { editImage, imageAt } from './image-management/image-properties'
@@ -64,7 +64,7 @@ import { registerHostCompatibility } from './settings/host-compatibility'
 import { InkChapterUiSettingTab } from './settings/inkchapter-ui-setting-tab'
 import type { GalleryHost } from './settings/gallery-browser'
 import { ImageManagementSettingTab } from './settings/image-management-setting-tab'
-import { resolveImageSettings, type ImageRemoteProfile, type ImageSettings } from './image-management/image-settings'
+import { resolveImageSettings, type ImageRemoteProfile, type ImageSettings, type ImageSaveLocation } from './image-management/image-settings'
 import { ImageScopeStore } from './image-management/image-scope-store'
 import { ImageDocumentScopeService } from './image-management/image-document-scope-service'
 import { ImageInsertionController } from './image-management/image-insertion-controller'
@@ -1070,47 +1070,43 @@ export default class extends Plugin<InkChapterSettings> {
     try { return utilities.host.isSourceLocked() } catch { return true }
   }
 
-  private async copyImageResources(action: 'upload' | 'download', rows: ReturnType<typeof parseMarkdownImageReferences>,
+  private imageReaders(file: string, settings: ImageSettings, signal: AbortSignal, current: () => boolean) {
+    const session = this.imageGitHubSession
+    const paths = resolveImageDataPaths(this.imageDataBaseDir, { settings })
+    const pins = !findImagePathConflicts(paths).some(pair => pair.a === 'offline' || pair.b === 'offline')
+      ? new ImageOfflineService({ paths, maxDownloadBytes:settings.limits.downloadMaxBytes }) : undefined
+    return {
+      readFallback: this.imageAssetService?.localRecovery(file, readLocal, pins),
+      privateSource: (url: string) => !!session?.privateSource(url),
+      readRemote: session ? (url: string) => session.readSelected(url, signal, current) : undefined,
+    }
+  }
+
+  private async copyImageResources(locations: ImageSaveLocation[], rows: ReturnType<typeof parseMarkdownImageReferences>,
     lease: SourceLease, report: (text: string) => void) {
-    const transfer = this.captureImageTransfer(), ctx = this.galleryHost(), download = this.imageDownloadService
+    const transfer = this.captureImageTransfer(), ctx = this.galleryHost()
     if (!transfer || !ctx || this.imageConversion || !this.source.isCurrent(lease)) {
-      report('请检查文档版本、图片设置和运行中的任务。'); return []
+      report('请检查文档版本、图片设置和运行中的任务。'); return
     }
-    const remote = action === 'upload' ? ctx.session?.destination(transfer.settings) : undefined
-    const project = resolveImagePlacement(lease.key, transfer.settings, 'project')
-    if (action === 'upload' ? !remote : !project || !download) {
-      report(action === 'upload' ? '请连接默认图库并启用 GitHub 上传。' : '请核对项目目录和下载服务。'); return []
-    }
-    const target = remote ? galleryPath(remote) + '（图片将公开）' : project
-    if (!window.confirm('复制所选 ' + rows.length + ' 处图片到 ' + target + '？保留原图和文稿路径。')) return []
+    const cloud = locations.includes('cloud') ? ctx.session?.destination(transfer.settings) : undefined
     const task = this.imageConversion = new AbortController()
     this.imagePanelTask = task
     const current = () => !task.signal.aborted && this.imageList?.lease === lease && transfer.current() && ctx.current() &&
-      (!remote || ctx.session?.selected(remote.profile) === remote)
-    const verify = async () => await this.refreshImageTransfer(current) && this.source.disk.allows(lease.key, lease.markdown)
-    let detail = ''
+      (!cloud || ctx.session?.selected(cloud.profile) === cloud)
     try {
-      const { failed, text } = await imageBatch(rows, current, async ref => {
-        if (!await verify()) throw Error('文档或图片配置发生变化。')
-        const { fsPath, decoded, kind } = ref.resolved
-        if (remote) {
-          if (!fsPath && kind !== 'data') throw Error('请选择本地或内嵌图片。')
-          const read = async () => {
-            if (!await verify()) throw Error('文档或图片配置发生变化。')
-            return fsPath ? readLocal(fsPath) : decodeInlineImage(decoded)
-          }
-          return transferGalleryItem({ ...ctx, current }, { name:'', address:'', size:0, read }, undefined, remote, 'copy', task.signal, true)
-        }
-        if (kind !== 'remote' || !download || !project) throw Error('请选择远端图片并配置项目目录。')
-        const saved = await download.download({ url:decoded, placement:'project', projectDirectory:project,
-          documentPath:lease.key, signal:task.signal, current, revalidatePolicy:verify })
-        if (!saved.ok) throw Error(saved.message)
-        return saved.reused ? '已复用' : '已复制'
-      }, report, (ref, _, error) => {
-        if (error && detail.length < 230) detail += '；第 ' + ref.startLine + ' 行：' + error
+      const result = await saveImageCopies(rows, {
+        ...this.imageReaders(lease.key, transfer.settings, task.signal, current),
+        locations, assets:this.imageAssetService, current, report, cloud, session:ctx.session, signal:task.signal,
+        project:resolveImagePlacement(lease.key,transfer.settings,'project'),
+        gallery:resolveImagePlacement(lease.key,transfer.settings,'library'),
+        validate:validateImageData, confirm:message => current() && window.confirm(message),
+        refresh:async () => await this.refreshImageTransfer(current) && this.source.disk.allows(lease.key,lease.markdown),
+        progress:(n,total) => report('核验图片 ' + n + ' / ' + total),
       })
-      report(text + detail)
-      return failed
+      if (current()) return result
+      report('操作已取消或文档已变化，请核对已保存的副本。')
+    } catch (error) {
+      report(task.signal.aborted ? '已取消，请核对已保存的副本。' : transferMessage(error))
     } finally {
       if (this.imageConversion === task) this.imageConversion = undefined
       if (this.imagePanelTask === task) this.imagePanelTask = undefined
@@ -1150,7 +1146,7 @@ export default class extends Plugin<InkChapterSettings> {
             if (task === this.imagePanelTask) this.imagePanelTask = undefined
           }
         },
-        cloud: () => !!this.imageGitHubSession?.destination(this.imageSettingsForEditor()),
+        cloud: () => !!this.imageGitHubSession?.destination(this.imageSettingsForEditor())?.writable,
         current: () => this.imageList?.panel === panel && this.source.isCurrent(lease),
         onMissingFiles: missing => {
           if (this.imageList?.panel !== panel || !this.source.isCurrent(lease)) return
@@ -1328,13 +1324,8 @@ export default class extends Plugin<InkChapterSettings> {
       if (action === 'cloud' && session?.privateCloud(settings)) throw Error('PRIVATE_DESTINATION')
       const cloud = action === 'cloud' && session?.destination(settings)
       if (action === 'cloud' && !cloud) throw Error('请先连接默认云端图库并启用 GitHub 上传')
-      const paths = resolveImageDataPaths(this.imageDataBaseDir, { settings })
-      const pins = !findImagePathConflicts(paths).some(pair => pair.a === 'offline' || pair.b === 'offline')
-        ? new ImageOfflineService({ paths, maxDownloadBytes:settings.limits.downloadMaxBytes }) : undefined
       const result = await convertImageReferences({
-        readFallback: selection ? this.imageAssetService?.localRecovery(file, readLocal, pins) : undefined,
-        privateSource: session ? url => session.privateSource(url) : undefined,
-        readRemote: selection && session ? url => session.readSelected(url, task.signal, current) : undefined,
+        ...(selection && this.imageReaders(file, settings, task.signal, current)),
         upload: cloud && session ? async (image, beforeWrite) => {
           const key = (cloud.profile.remoteDirectory ? cloud.profile.remoteDirectory + '/' : '') + imageObjectName(image)
           await beforeWrite()

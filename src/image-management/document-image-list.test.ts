@@ -123,7 +123,7 @@ it('refuses stale, locked and mixed selections and never silently skips remote i
   expect(root.querySelector<HTMLButtonElement>('[data-action="embed"]')!.title).toContain('远程')
   expect(root.querySelector<HTMLButtonElement>('[data-action="cloud"]')!.title).toContain('连接默认图库')
   expect(convert).not.toHaveBeenCalled()
-  expect(Array.from(root.querySelectorAll<HTMLButtonElement>('.ic-image-ops details:first-child button')).every(b=>b.disabled && !b.hidden && b.title)).toBe(true)
+  expect(Array.from(root.querySelectorAll<HTMLButtonElement>('.ic-image-storage button')).every(b=>b.disabled && !b.hidden && b.title)).toBe(true)
   current.mockReturnValue(false)
   click('接收资源包')
   expect(root.querySelector('output')?.textContent).toContain('文档已变化')
@@ -205,7 +205,7 @@ it('converts only the current filtered selection, even after a wider selection o
 
 it('exposes only applicable conversions for a current single-source selection', () => {
   const { root, click } = fixture()
-  const buttons = () => Array.from(root.querySelectorAll<HTMLButtonElement>('.ic-image-ops details:first-child button')).filter(b => !b.disabled).map(b => b.textContent)
+  const buttons = () => Array.from(root.querySelectorAll<HTMLButtonElement>('.ic-image-storage button')).filter(b => !b.disabled).map(b => b.textContent)
   expect(buttons()).toEqual([])
   const checks = root.querySelectorAll<HTMLInputElement>('.ic-image-rows input[type=checkbox]')
   checks[0].click()
@@ -221,11 +221,11 @@ it('keeps hidden occurrences selected and changes only the visible tri-state sco
   const all = root.querySelector<HTMLInputElement>('.ic-list-count input')!
   const search = root.querySelector('input')!
   const rows = () => root.querySelectorAll<HTMLInputElement>('.ic-image-rows input')
-  expect(root.querySelector('.ic-list-count')!.textContent).toBe('3张图片 · 2个资源')
+  expect(root.querySelector('.ic-list-count')!.textContent).toBe('3张图片 · 2个地址')
   expect(root.querySelector<HTMLElement>('.ic-image-ops')!.hidden).toBe(false)
-  expect(root.querySelector('.ic-image-ops summary')!.textContent).toContain('全部转换为')
+  expect(root.querySelector<HTMLElement>('.ic-image-storage summary')!.title).toContain('全部')
   rows()[0].click()
-  expect(root.querySelector('.ic-image-ops summary')!.textContent).toContain('所选转换为')
+  expect(root.querySelector<HTMLElement>('.ic-image-storage summary')!.title).toContain('所选')
   expect(all.indeterminate).toBe(true)
   all.click(); expect(all.checked).toBe(true)
   search.value = '第二'; search.dispatchEvent(new Event('input'))
@@ -257,7 +257,7 @@ it('copies only the visible occurrence, reports unverified writes and refuses st
   const {root, click, current, copyText} = fixture(true)
   const checks = root.querySelectorAll<HTMLInputElement>('.ic-image-rows input')
   checks[0].click(); checks[2].click()
-  expect(root.querySelector<HTMLDetailsElement>('.ic-image-ops details:nth-child(2)')!.hidden).toBe(true)
+  expect(root.querySelector<HTMLDetailsElement>('.ic-image-copy')!.hidden).toBe(true)
   const search = root.querySelector('input')!
   search.value = '远程'; search.dispatchEvent(new Event('input'))
   click('复制 Markdown 引用')
@@ -274,7 +274,7 @@ it('copies only the visible selection, retries only its failure and never invoke
   const lease = { key:'D:/paper.md', editor:{}, renderer:'test', revision:1, generation:1,
     markdown:'![one](https://example.test/1.png)\n\n![two](https://example.test/2.png)\n\n![local](x.png)' }
   const refs = parseMarkdownImageReferences(lease.markdown,lease.key)
-  const copyResources = vi.fn().mockResolvedValueOnce([refs[1]]).mockResolvedValueOnce([])
+  const copyResources = vi.fn().mockResolvedValueOnce({ proofs:new Map(),failed:[refs[1]],text:'失败 1' }).mockResolvedValueOnce({ proofs:new Map(),failed:[],text:'成功 1' })
   const convert = vi.fn(), nop = vi.fn()
   const root = buildImageReferencePanel({ lease, refs, locked:false, current:()=>true, copyResources, convert,
     project:'D:/images', cloud:()=>true, copyImage:nop, cancel:nop, share:nop, package:nop, receive:nop,
@@ -282,16 +282,16 @@ it('copies only the visible selection, retries only its failure and never invoke
   document.body.replaceChildren(root)
   const button = (text: string) => Array.from(root.querySelectorAll('button')).find(b => b.textContent === text)!
   root.querySelector<HTMLInputElement>('.ic-list-count input')!.click()
-  expect(button('下载本地副本').hidden).toBe(true)
+  expect(button('保存副本').disabled).toBe(false)
   const filter = root.querySelector('select')!
   filter.value = '远程'; filter.dispatchEvent(new Event('change'))
-  expect(button('下载本地副本').hidden).toBe(false)
-  expect(button('上传云端副本').hidden).toBe(true)
-  button('下载本地副本').click()
+  expect(root.querySelector<HTMLInputElement>('.ic-image-save input[value=project]')!.checked).toBe(true)
+  expect(root.querySelector<HTMLInputElement>('.ic-image-save input[value=cloud]')!.checked).toBe(false)
+  button('保存副本').click()
   await vi.waitFor(() => expect(button('重试失败项').hidden).toBe(false))
   button('重试失败项').click()
   await vi.waitFor(() => expect(button('重试失败项').hidden).toBe(true))
-  expect(copyResources.mock.calls.map(c => c.slice(0,2))).toEqual([['download',refs.slice(0,2)],['download',[refs[1]]]])
+  expect(copyResources.mock.calls.map(c => c.slice(0,2))).toEqual([[['project'],refs.slice(0,2)],[['project'],[refs[1]]]])
   expect(convert).not.toHaveBeenCalled()
 })
 
@@ -316,7 +316,7 @@ it.each([
     const {root, convert, refs, control} = mixedPanel()
     if (selectAll) root.querySelector<HTMLInputElement>('.ic-list-count input')!.click()
     expect(root.querySelector<HTMLElement>('.ic-image-ops')!.hidden).toBe(false)
-    expect(root.querySelector('.ic-image-ops summary')!.textContent).toContain('全部转换为')
+    expect(root.querySelector<HTMLElement>('.ic-image-storage summary')!.title).toContain('全部')
     expect(control(action).hidden).toBe(false)
     control(action).click()
     root.querySelector<HTMLInputElement>('.ic-image-rows input')!.click()

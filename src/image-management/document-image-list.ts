@@ -1,3 +1,7 @@
+import { imageLocations } from './image-settings'
+import type { ImageSaveLocation } from './image-settings'
+import { locationLabels } from './gallery-transfer'
+import type { ImageProof, saveImageCopies } from './gallery-transfer'
 import * as fs from 'fs'
 import { privateConversion } from './github-connection-test'
 import { objectListLabel, type DocumentObjectRegistry } from '../heading-numbering/document-object-registry'
@@ -41,8 +45,8 @@ export function buildImageReferencePanel(input: {
   recoverLocal?: boolean
   privateSource?: (url: string) => boolean
   remote?: boolean
-  copyResources?(action: 'upload' | 'download', rows: ReturnType<typeof parseMarkdownImageReferences>,
-    report: (text: string) => void): Promise<ReturnType<typeof parseMarkdownImageReferences>>
+  copyResources?(locations: ImageSaveLocation[], rows: ReturnType<typeof parseMarkdownImageReferences>,
+    report: (text: string) => void): Promise<Awaited<ReturnType<typeof saveImageCopies>> | undefined>
   reveal?(file: string): Promise<string>
   loadGallery?(items: { url: string; element?: HTMLImageElement }[], report: (text: string) => void): Promise<void>
   locked: boolean
@@ -71,16 +75,18 @@ export function buildImageReferencePanel(input: {
     <details class="ic-image-doc"><summary title="文档与项目操作" aria-label="文档与项目操作">⋯</summary><div class="ic-list-menu"><strong hidden>所选图片</strong></div></details></div>
     <div class="ic-list-count"><label><input type="checkbox" aria-label="全选当前结果"><span></span></label><span></span></div>
     <div class="ic-image-rows"></div><output role="status"></output><div class="ic-image-ops">
+      <details class="ic-image-save"><summary>保存至 ▾</summary><div class="ic-list-menu"></div></details>
       <details class="ic-image-storage"><summary></summary><div class="ic-list-menu"></div></details>
-      <details><summary>复制 ▾</summary><div class="ic-list-menu"></div></details>
+      <details class="ic-image-copy"><summary>复制 ▾</summary><div class="ic-list-menu"></div></details>
     </div>`
   const search = root.querySelector('input')!
   const [filter, sort, format] = Array.from(root.querySelectorAll('select'))
   const rows = root.querySelector<HTMLElement>('.ic-image-rows')!
   const ops = root.querySelector<HTMLElement>('.ic-image-ops')!
-  const [, more, storage, copies] = root.querySelectorAll<HTMLElement>('.ic-list-menu')
+  const [, more, saveRoot, storage, copies] = root.querySelectorAll<HTMLElement>('.ic-list-menu')
   const all = root.querySelector<HTMLInputElement>('.ic-list-count input')!
   const [count, selectedCount] = root.querySelectorAll('.ic-list-count span')
+  const proofs = new Map<string,ImageProof>()
   const resources = input.resources ?? new Set(refs.map(ref => ref.rawDestination)).size
   const filtered = listFilter(root.querySelector('details')!, () => {
     filter.value = format.value = ''; sort.selectedIndex = 0; render()
@@ -143,13 +149,27 @@ export function buildImageReferencePanel(input: {
     const format = meta.type === 'webp' ? 'WebP' : meta.type.toUpperCase()
     function describe() {
       info.textContent = [source === '远程' ? '远端' : source, format, item.missing ? '不可用' : ''].filter(Boolean).join(' · ')
+      const proof = proofs.get(ref.referenceId)
+      if (input.copyResources) {
+        const labels = { verified:'已验证', unknown:'未验证', missing:'不存在', failed:'失败' }
+        const status = document.createElement('span')
+        status.className = 'ic-copy-state'
+        for (const key of imageLocations) {
+          const mark = document.createElement('i'), state = proof?.copies[key] ?? 'unknown'
+          mark.textContent = locationLabels[key][0]; mark.dataset.state = state
+          mark.title = locationLabels[key] + '：' + labels[state]; mark.setAttribute('aria-label',mark.title)
+          status.append(mark)
+        }
+        info.append(status)
+      }
       const detail = row.querySelector('aside')
       if (!detail) return
       const size = item.bytes < 0 ? '' : item.bytes < 1024 ? item.bytes + ' B' : item.bytes < 1048576
         ? (item.bytes / 1024).toFixed(1) + ' KiB' : (item.bytes / 1048576).toFixed(1) + ' MiB'
-      const used = refs.filter(r => r.rawDestination === ref.rawDestination).length
+      const used = refs.filter(r => proof ? proofs.get(r.referenceId)?.hash === proof.hash : r.rawDestination === ref.rawDestination).length
       detail.textContent = [img?.naturalWidth ? img.naturalWidth + ' × ' + img.naturalHeight + ' px' : '', size,
-        '引用 ' + used + ' 处', fsPath].filter(Boolean).join(' · ')
+        '引用 ' + used + ' 处', fsPath, proof && 'SHA-256 ' + proof.hash,
+        ...(proof ? Object.values(proof.addresses) : [])].filter(Boolean).join(' · ')
     }
     details.onclick = () => {
       const old = row.querySelector('aside')
@@ -203,8 +223,10 @@ export function buildImageReferencePanel(input: {
     all.disabled = !matching.length
     all.checked = !!matching.length && selected.length === matching.length
     all.indeterminate = !!selected.length && !all.checked
+    const complete = proofs.size === items.length && items.length > 0
+    const distinct = complete ? new Set([...proofs.values()].map(p => p.hash)).size : resources
     count.textContent = matching.length !== items.length ? '显示' + matching.length + '/' + items.length + '张图片'
-      : items.length + '张图片' + (resources !== items.length ? ' · ' + resources + '个资源' : '')
+      : items.length + '张图片' + (complete || distinct !== items.length ? ' · ' + distinct + (complete ? '个资源' : '个地址') : '')
     selectedCount.textContent = total ? '已选' + total + '张' + (hidden ? '（隐藏' + hidden + '）' : '') : ''
     if (cancel.hidden) report(hidden ? '仅处理当前可见的 ' + selected.length + ' 张' : '')
     updateConversions(selected)
@@ -348,16 +370,33 @@ export function buildImageReferencePanel(input: {
     return {control, action}
   })
   type Ref = typeof refs[number]
-  let retry: { action: 'upload' | 'download'; refs: Ref[] } | undefined
-  const copyBatch = (action: 'upload' | 'download', rows = checked().map(row => row.item.ref)) => runTask(async () => {
-    const visible = new Set(checked().map(row => row.item.ref))
-    if (!input.copyResources || input.locked || !rows.length || rows.some(ref => !visible.has(ref))) return report('请重新选择当前列表中的图片。')
-    const failed = await input.copyResources(action, rows, report)
-    retry = failed.length ? { action, refs: failed } : undefined
+  const saveMenu = saveRoot.closest('details')!
+  const toggles = imageLocations.map(location => {
+    const label = document.createElement('label'), box = document.createElement('input')
+    box.type = 'checkbox'; box.value = location
+    box.checked = location === 'project'
+    box.onchange = () => updateConversions(checked())
+    label.append(box, locationLabels[location]); saveRoot.append(label)
+    return { location, box }
   })
-  const upload = input.copyResources && button('上传云端副本', () => copyBatch('upload'))
-  const download = input.copyResources && button('下载本地副本', () => copyBatch('download'))
-  const again = input.copyResources && button('重试失败项', () => retry && copyBatch(retry.action, retry.refs))
+  const note = document.createElement('small')
+  note.textContent = '保留原图，不修改当前引用。'
+  saveRoot.append(note)
+  let retry: { locations: ImageSaveLocation[]; refs: Ref[] } | undefined
+  const copyBatch = (locations: ImageSaveLocation[], rows = scope(checked()).map(row => row.item.ref)) => runTask(async () => {
+    const visible = new Set(scope(checked()).map(row => row.item.ref))
+    if (!input.copyResources || input.locked || !rows.length || rows.some(ref => !visible.has(ref))) return report('请重新选择当前列表中的图片。')
+    const result = await input.copyResources(locations, rows, report)
+    if (!result || !live()) return
+    for (const [id, proof] of result.proofs) proofs.set(id, proof)
+    retry = result.failed.length ? { locations, refs:result.failed } : undefined
+    for (const row of items) row.describe()
+    showCount(); report(result.text)
+  })
+  const selectedLocations = () => toggles.filter(t => t.box.checked && !t.box.disabled).map(t => t.location)
+  const save = button('保存副本', () => { const chosen = selectedLocations(); if (chosen.length) void copyBatch(chosen) }, false, saveRoot)
+  const verify = button('核验资源', () => copyBatch([]), false, saveRoot)
+  const again = button('重试失败项', () => retry && copyBatch(retry.locations, retry.refs), false, saveRoot)
   const locate = input.reveal && button('打开所在目录', async () => {
     const selected = checked()
     if (selected.length === 1 && selected[0].file) report(await input.reveal!(selected[0].file))
@@ -377,22 +416,22 @@ export function buildImageReferencePanel(input: {
   function updateConversions(chosen: typeof items) {
     group.hidden = !chosen.length || !input.copyResources && !input.reveal && !input.loadGallery
     const remoteOnly = !!chosen.length && chosen.every(row => row.item.source === '远程')
-    if (upload) {
-      upload.hidden = !chosen.length || !chosen.every(row => ['内嵌','本地','图库'].includes(row.item.source))
-      upload.disabled = upload.hidden || input.locked || !cancel.hidden || !input.cloud?.()
-      upload.title = input.locked ? '文档已锁定' : upload.disabled ? '请连接默认图库并启用 GitHub 上传，或等待当前任务结束' : '保留原稿路径'
+    const rows = scope(chosen)
+    saveMenu.hidden = !rows.length || !input.copyResources
+    for (const {location,box} of toggles) {
+      const available = location === 'cloud' ? input.cloud?.() : location === 'project' ? input.project : input.library
+      box.disabled = !available || input.locked || !cancel.hidden
+      box.parentElement!.title = available ? '' : location === 'cloud' ? '请启用并连接可写公开图库' : '请先配置目录'
     }
-    if (download) {
-      download.hidden = !remoteOnly
-      download.disabled = input.locked || !cancel.hidden || !input.project
-      download.title = input.locked ? '文档已锁定' : !input.project ? '请先配置项目目录' : '保留原稿路径，下载至项目目录'
-    }
-    if (again) again.hidden = !retry || !retry.refs.every(ref => chosen.some(row => row.item.ref === ref))
+    save.disabled = !selectedLocations().length || !rows.length
+    verify.disabled = input.locked || !cancel.hidden || !rows.length
+    again.hidden = !retry || !retry.refs.every(ref => rows.some(row => row.item.ref === ref))
     if (locate) locate.hidden = chosen.length !== 1 || !chosen[0].file
     if (load) load.hidden = !remoteOnly
-    const rows = scope(chosen)
     const whole = rows.length === items.length
-    const label = whole ? '全部转换为 ▾' : '所选转换为 ▾'
+    const label = '引用方式 ▾'
+    summary.title = (whole ? '全部' : '所选') + rows.length + ' 处，核验目标后更新引用'
+    saveMenu.querySelector('summary')!.title = (whole ? '全部' : '所选') + rows.length + ' 处，保留当前引用'
     menu.hidden = !rows.length
     if (menu.hidden || summary.textContent !== label) menu.open = false
     summary.textContent = label
@@ -417,7 +456,7 @@ export function buildImageReferencePanel(input: {
     ops.hidden = cancel.hidden && menu.hidden && copy.hidden
   }
   // Connections can change in gallery settings while this panel stays mounted.
-  for (const details of [menu, more.closest('details')!]) {
+  for (const details of [menu, saveMenu, more.closest('details')!]) {
     details.addEventListener('toggle', () => { if (details.open) updateConversions(checked()) })
   }
   const group = more.querySelector('strong')!

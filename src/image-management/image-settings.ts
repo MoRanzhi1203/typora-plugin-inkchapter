@@ -7,6 +7,8 @@
  * - 读取侧唯一权威：缺失或非法字段一律按默认值补齐，绝不因配置损坏阻断插件启动。
  */
 
+export const imageLocations = ['project', 'gallery', 'cloud'] as const
+export type ImageSaveLocation = typeof imageLocations[number]
 export type ImageStorageMode = 'local-first' | 'remote-first' | 'dual-storage'
 export type ImagePlacement = 'relative' | 'document' | 'project' | 'global' | 'preserve'
 export type ImageReferenceMode = 'local-relative' | 'remote-url' | 'inline' | 'inline-only'

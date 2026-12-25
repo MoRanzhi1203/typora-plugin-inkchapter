@@ -2,8 +2,14 @@ import * as path from 'path'
 import { checkedLibrary, LocalLibrary } from './local-library'
 import type { GitHubImageSession } from './github-image-session'
 import type { Repository } from './github-resources'
-import type { ImageSettings } from './image-settings'
-import { extract, imageObjectName, readLocal } from './image-inline'
+import { imageLocations } from './image-settings'
+import type { ImageSettings, ImageSaveLocation } from './image-settings'
+import type { ImageReadOptions } from './image-inline'
+import type { ImageAssetService } from './image-asset-service'
+import { isPathInside } from './image-asset-model'
+import type { MarkdownImageReference } from './image-asset-model'
+import { imageBatch } from './image-batch'
+import { extract, imageObjectName, readLocal, readImageBatch } from './image-inline'
 import { buildRemoteImageUrl } from './image-remote-index'
 import { migrationPathExists } from './migration-path-exists'
 import { decodedDimensions, sameBytes } from './image-validation'
@@ -103,4 +109,82 @@ export async function transferGalleryItem(ctx: GalleryContext, item: GalleryItem
   await extract(dir, image, current, () => { reused = true }, mode === 'alternate')
   check()
   return reused ? '已复用' : '已复制'
+}
+
+export type CopyState = 'verified' | 'unknown' | 'missing' | 'failed'
+export interface ImageProof {
+  hash: string; size: number; copies: Record<ImageSaveLocation, CopyState>
+  addresses: Partial<Record<ImageSaveLocation,string>>
+}
+export const locationLabels = { project:'项目目录', gallery:'集中图库', cloud:'公开图库' }
+
+/** One foreground batch. Retain only receipts in the panel, never image buffers. */
+export async function saveImageCopies(rows: readonly MarkdownImageReference[], input: ImageReadOptions & {
+  locations: readonly ImageSaveLocation[]; project?: string | null; gallery?: string | null
+  cloud?: Repository; session?: GitHubImageSession; assets?: ImageAssetService; signal: AbortSignal
+  confirm: (text: string) => boolean; refresh: () => Promise<boolean>; report: (text: string) => void
+}) {
+  const { cloud, session, locations, current, project, gallery } = input
+  const destinations = imageLocations.filter(k => locations.includes(k))
+  if (destinations.length !== locations.length || !rows.length) throw Error('请选择有效的图片和保存位置。')
+  if (destinations.includes('cloud') && (!cloud || !session || !cloud.writable || cloud.private || session.selected(cloud.profile) !== cloud))
+    throw Error('请连接允许写入的公开图库。')
+  if (destinations.includes('project') && !project || destinations.includes('gallery') && !gallery) throw Error('请先配置所选目录。')
+  const batch = await readImageBatch(rows, input)
+  const proofs = new Map<string,ImageProof>()
+  const jobs = []
+  for (const { image, refs } of batch.outputs.values()) {
+    const proof: ImageProof = { hash:image.hash, size:image.bytes.length, copies:{project:'unknown',gallery:'unknown',cloud:'unknown'}, addresses:{} }
+    for (const ref of refs) {
+      proofs.set(ref.referenceId, proof)
+      const { fsPath, remoteUrl } = ref.resolved
+      const source = fsPath && gallery && isPathInside(gallery,fsPath) ? 'gallery' : fsPath && project && isPathInside(project,fsPath) ? 'project'
+        : remoteUrl && !batch.recoveredUrls.has(remoteUrl) && /^https:\/\/raw[.]githubusercontent[.]com\/[^?#]+$/.test(remoteUrl) ? 'cloud' : undefined
+      if (source) {
+        proof.copies[source] = 'verified'
+        proof.addresses[source] = fsPath ?? remoteUrl!
+      }
+    }
+    for (const location of destinations) jobs.push({ image, refs, location, proof })
+  }
+  const summary = rows.length + ' 处引用 · ' + batch.outputs.size + ' 个资源'
+  if (!jobs.length) return { proofs, failed:[], text:summary + '，已核验当前引用。' }
+  const targets = destinations.map(key => locationLabels[key] + '：' + (key === 'cloud' ? galleryPath(cloud!) + '（图片将公开）' : key === 'project' ? project : gallery))
+  if (!input.confirm(summary + '\n' + targets.join('\n') + '\n保留原图，不修改当前文档引用。继续保存？'))
+    return { proofs, failed:[], text:'已取消，未创建副本。' }
+  await batch.verifyAssets(input.refresh)
+  let detail = ''
+  const result = await imageBatch(jobs, current, async ({image,location,proof}) => {
+    if (!await input.refresh()) throw Error('图片设置或文档已变化。')
+    batch.check()
+    let reused = false
+    if (location === 'cloud') {
+      const remotePath = [cloud!.profile.remoteDirectory,imageObjectName(image)].filter(Boolean).join('/')
+      const saved = await session!.upload(cloud!,remotePath,image.bytes,() => batch.verifyAssets(input.refresh),input.signal,current)
+      batch.check()
+      proof.addresses.cloud = saved.link
+      reused = saved.reused
+      const local = proof.addresses.gallery ?? proof.addresses.project
+      if (local && input.assets) await input.assets.upsertLocalFile({ filePath:local,expectedSha256:image.hash,
+        locationType:proof.addresses.gallery ? 'library' : 'project',beforePublish:batch.check,
+        verifiedRemotes:[{ remoteProfileId:cloud!.profile.remoteProfileId,branch:cloud!.branch,remotePath,remoteUrl:saved.link,remoteVersion:saved.blob }] })
+    } else {
+      const dir = location === 'project' ? project! : path.join(await checkedLibrary(gallery!), 'images')
+      const previous = proof.addresses[location]
+      const file = previous ?? await extract(dir,image,current,() => { reused = true })
+      batch.check()
+      if (previous) reused = true
+      await input.assets?.upsertLocalFile({ filePath:file,expectedSha256:image.hash,locationType:location === 'gallery' ? 'library' : 'project',beforePublish:batch.check })
+      proof.addresses[location] = file
+    }
+    batch.check()
+    proof.copies[location] = 'verified'
+    return reused ? '已复用' : '已复制'
+  }, input.report, ({proof,location,refs}, _, error) => {
+    if (error) {
+      proof.copies[location] = 'failed'
+      if (detail.length < 220) detail += '；第 ' + refs[0].startLine + ' 行 · ' + locationLabels[location] + '：' + error
+    }
+  })
+  return { proofs, failed:[...new Set(result.failed.flatMap(job => job.refs))], text:summary + ' · ' + result.text + detail }
 }

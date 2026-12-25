@@ -203,39 +203,30 @@ export class RemoteImageReadError extends Error {
   readonly privateSource: boolean
 }
 
-export async function convertImageReferences(input: {
-  markdown: string; file: string; action: InlineOperation | 'cloud'; directory?: string
+export interface ImageReadOptions {
   privateSource?: (url: string) => boolean
   readFallback?: (url: string) => Promise<(ReturnType<typeof inspect> & { sourceFile?: string }) | undefined>
   readRemote?: (url: string) => Promise<ReturnType<typeof inspect>>
-  upload?: (image: ReturnType<typeof inspect>, beforeWrite: () => Promise<void>) => Promise<string>
   /** Scoped bridge reads are checked against the document directory on every pass. */
   readImage?: (file:string) => ReturnType<typeof inspect>
-  targets?: readonly string[]
-  current: () => boolean; target?: string; progress?: (done: number, count: number) => void
+  current: () => boolean; progress?: (done: number, count: number) => void
   validate?: (uri: string) => Promise<void>
-  approveExtraction?: (references: number, unique: number, bytes: number) => boolean
-  beforeCopy?: () => Promise<boolean>
-}) {
-  const { markdown, file, action, directory } = input
-  if (Buffer.byteLength(markdown) > total) throw Error('文档超过 32 MiB，请使用资源包')
-  if (action === 'cloud' && (!input.targets?.length || !input.upload)) throw Error('请选择图片并连接云端图库')
-  const refs = parseMarkdownImageReferences(markdown, file)
-  const targets = input.targets && new Set(input.targets)
-  const inline = action === 'embed' || action === 'share'
-  const selected = refs.filter(r => targets ? targets.has(r.referenceId) : input.target ? r.referenceId === input.target : action === 'extract'
-    ? r.resolved.kind === 'data' : action === 'embed' || action === 'migrate' ? !!r.resolved.fsPath : true)
-  if (input.target && selected.length !== 1) throw Error('图片引用已变化')
-  if (input.targets && selected.length !== input.targets.length) throw Error('所选图片引用已变化')
+}
+
+/** Read each address once within this operation. Content and object identity stay separate. */
+export async function readImageBatch(selected: readonly MarkdownImageReference[], input: ImageReadOptions,
+  inline = false, allowRemote = true) {
   const check = () => { if (!input.current()) throw Error('文档已变化或任务已取消') }
   const assets = new Map<string, ReturnType<typeof inspect>>()
   let recoveryBytes = 0
   const recovered = new Map<string, ReturnType<typeof inspect>>()
   const expectedFiles = new Map<string, string>()
+  const recoveredUrls = new Set<string>()
   const fallback = async (url: string) => {
     check()
     const copy = await input.readFallback?.(url)
     check()
+    if (copy) recoveredUrls.add(url)
     if (copy?.sourceFile) expectedFiles.set(copy.sourceFile, copy.hash)
     return copy
   }
@@ -249,32 +240,16 @@ export async function convertImageReferences(input: {
     if (recoveryBytes > total) throw Error('图片总量超过限制，请使用资源包')
     recovered.set(decoded, copy)
   }
-  const patches: Array<{ start: number; before: string; after: string }> = []
-  const outputs = new Map<string, { uri: string; bytes: Buffer }>()
-  const pending: Array<{ ref: MarkdownImageReference; image: ReturnType<typeof inspect> }> = []
-  let used = Buffer.byteLength(markdown)
+  const outputs = new Map<string, { uri: string; image: ReturnType<typeof inspect>; refs: MarkdownImageReference[] }>()
+  const entries: Array<{ ref: MarkdownImageReference; image: ReturnType<typeof inspect> }> = []
   let decoded = 0
   const errors: string[] = []
-  const replace = (r: MarkdownImageReference, dest: string) => {
-    // Shared definitions may also be used by ordinary links. Detach just the image.
-    const detach = r.syntax === 'markdown-reference'
-    const start = detach ? r.tokenStart : r.destinationStart
-    const before = markdown.slice(start, detach ? r.tokenEnd : r.destinationEnd)
-    if (!detach && before !== r.rawDestination) throw Error('图片位置不匹配')
-    const after = detach ? detachedImageToken(markdown, r, dest) : dest
-    if (after == null) throw Error('引用式图片标题或标记过于复杂，无法安全转换')
-    if (after === before) return
-    used += Buffer.byteLength(after) - Buffer.byteLength(before)
-    if (used > total) throw Error('转换后超过 32 MiB，请使用资源包')
-    patches.push({ start, before, after })
-  }
   for (const [i, ref] of selected.entries()) {
     check()
     try {
       const { fsPath, kind, decoded: raw } = ref.resolved
-      const remote = kind === 'remote' && targets && (input.readRemote || recovered.has(raw)) && ['extract', 'migrate', 'embed', 'cloud'].includes(action)
+      const remote = kind === 'remote' && allowRemote && (input.readRemote || recovered.has(raw))
       if (!fsPath && kind !== 'data' && !remote) throw Error('请先下载远程图片或修复引用')
-      if (action === 'extract' && kind !== 'data' && !targets) throw Error('不是内嵌图片')
       const key = fsPath ?? raw
       let image = assets.get(key)
       if (!image) {
@@ -292,39 +267,30 @@ export async function convertImageReferences(input: {
         if (decoded > total) throw Error('图片总量超过限制，请使用资源包')
         const previous = outputs.get(image.hash)
         if (previous) {
-          if (!sameBytes(previous.bytes, image.bytes))
+          if (!sameBytes(previous.image.bytes, image.bytes))
             throw Error('图片摘要相同但内容不同，已停止转换')
         } else {
           if (inline && kind !== 'data' && exceedsInlineLimit(image.bytes.length)) throw Error(inlineParagraphError)
           const uri = inline || input.validate ? `data:image/${image.format};base64,${image.bytes.toString('base64')}` : ''
           await input.validate?.(uri)
-          outputs.set(image.hash, { uri: inline ? uri : '', bytes: image.bytes })
+          outputs.set(image.hash, { uri: inline ? uri : '', image, refs:[] })
         }
+        if (previous) image = previous.image
         assets.set(key, image)
       }
-      if (action === 'extract' || action === 'migrate' || action === 'cloud') pending.push({ ref, image })
-      else if (action === 'relative' || action === 'absolute') {
-        if (!fsPath) throw Error('请先提取内嵌图片')
-        const value = action === 'relative' ? path.relative(path.dirname(file), fsPath) : fsPath
-        if (action === 'relative' && path.isAbsolute(value)) throw Error('跨卷无法使用相对路径')
-        replace(ref, encodeImageFilePath(value))
-      } else if (kind !== 'data' || (ref.syntax === 'markdown-reference' && action !== 'share')) replace(ref, outputs.get(image.hash)!.uri)
+      entries.push({ ref, image })
+      outputs.get(image.hash)!.refs.push(ref)
     } catch (e) {
       // No write can proceed after a failed read. Avoid retrying repeated URLs or exposing transport details.
       if (e instanceof RemoteImageReadError) throw e
       const reason = (e as NodeJS.ErrnoException).code ? '文件无法读取' : (e as Error).message
       errors.push(`第 ${ref.startLine} 行：${reason}`)
-      if (decoded > total || used > total || errors.length >= 8) break
+      if (decoded > total || errors.length >= 8) break
     }
     input.progress?.(i + 1, selected.length)
   }
   if (errors.length) throw Error(errors.join('；'))
   check()
-  if (pending.length && input.approveExtraction) {
-    const distinct = new Map(pending.map(({ image }) => [image.hash, image.bytes.length]))
-    if (!input.approveExtraction(pending.length, distinct.size, [...distinct.values()].reduce((a,b) => a+b, 0)))
-      throw Error(action === 'migrate' ? '已取消迁移，原引用未变' : '已取消提取')
-  }
   // Dialogs, image decoding and indexing all yield control. Re-read the
   // actual files before committing, not just the path or an earlier index row.
   const verifyAssets = async (revalidate?: () => Promise<boolean>) => {
@@ -344,6 +310,60 @@ export async function convertImageReferences(input: {
         throw Error('图片内容已变化，原引用未修改')
     }
     check()
+  }
+  return { entries, outputs, expectedFiles, recoveredUrls, verifyAssets, check }
+}
+
+export async function convertImageReferences(input: ImageReadOptions & {
+  markdown: string; file: string; action: InlineOperation | 'cloud'; directory?: string
+  upload?: (image: ReturnType<typeof inspect>, beforeWrite: () => Promise<void>) => Promise<string>
+  targets?: readonly string[]; target?: string
+  approveExtraction?: (references: number, unique: number, bytes: number) => boolean
+  beforeCopy?: () => Promise<boolean>
+}) {
+  const { markdown, file, action, directory } = input
+  if (Buffer.byteLength(markdown) > total) throw Error('文档超过 32 MiB，请使用资源包')
+  if (action === 'cloud' && (!input.targets?.length || !input.upload)) throw Error('请选择图片并连接云端图库')
+  const refs = parseMarkdownImageReferences(markdown, file)
+  const targets = input.targets && new Set(input.targets)
+  const inline = action === 'embed' || action === 'share'
+  const selected = refs.filter(r => targets ? targets.has(r.referenceId) : input.target ? r.referenceId === input.target : action === 'extract'
+    ? r.resolved.kind === 'data' : action === 'embed' || action === 'migrate' ? !!r.resolved.fsPath : true)
+  if (input.target && selected.length !== 1) throw Error('图片引用已变化')
+  if (input.targets && selected.length !== input.targets.length) throw Error('所选图片引用已变化')
+  if (action === 'extract' && !targets && selected.some(r => r.resolved.kind !== 'data')) throw Error('不是内嵌图片')
+  const { entries, outputs, expectedFiles, verifyAssets, check } = await readImageBatch(selected, input, inline,
+    !!targets && ['extract','migrate','embed','cloud'].includes(action))
+  const patches: Array<{ start: number; before: string; after: string }> = []
+  const pending: Array<{ ref: MarkdownImageReference; image: ReturnType<typeof inspect> }> = []
+  let used = Buffer.byteLength(markdown)
+  const replace = (r: MarkdownImageReference, dest: string) => {
+    // Shared definitions may also be used by ordinary links. Detach just the image.
+    const detach = r.syntax === 'markdown-reference'
+    const start = detach ? r.tokenStart : r.destinationStart
+    const before = markdown.slice(start, detach ? r.tokenEnd : r.destinationEnd)
+    if (!detach && before !== r.rawDestination) throw Error('图片位置不匹配')
+    const after = detach ? detachedImageToken(markdown, r, dest) : dest
+    if (after == null) throw Error('引用式图片标题或标记过于复杂，无法安全转换')
+    if (after === before) return
+    used += Buffer.byteLength(after) - Buffer.byteLength(before)
+    if (used > total) throw Error('转换后超过 32 MiB，请使用资源包')
+    patches.push({ start, before, after })
+  }
+  for (const {ref, image} of entries) {
+    const { fsPath, kind } = ref.resolved
+    if (action === 'extract' || action === 'migrate' || action === 'cloud') pending.push({ ref, image })
+    else if (action === 'relative' || action === 'absolute') {
+      if (!fsPath) throw Error('请先提取内嵌图片')
+      const value = action === 'relative' ? path.relative(path.dirname(file), fsPath) : fsPath
+      if (action === 'relative' && path.isAbsolute(value)) throw Error('跨卷无法使用相对路径')
+      replace(ref, encodeImageFilePath(value))
+    } else if (kind !== 'data' || (ref.syntax === 'markdown-reference' && action !== 'share')) replace(ref, outputs.get(image.hash)!.uri)
+  }
+  if (pending.length && input.approveExtraction) {
+    const distinct = new Map(pending.map(({ image }) => [image.hash, image.bytes.length]))
+    if (!input.approveExtraction(pending.length, distinct.size, [...distinct.values()].reduce((a,b) => a+b, 0)))
+      throw Error(action === 'migrate' ? '已取消迁移，原引用未变' : '已取消提取')
   }
   if (pending.length && expectedFiles.size) await verifyAssets()
   if (action === 'cloud') {
