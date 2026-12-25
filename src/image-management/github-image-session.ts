@@ -1,5 +1,5 @@
 import { GitHubResources, locateRepositoryImage } from './github-resources'
-import type { Repository } from './github-resources'
+import type { RemoteItem, Repository } from './github-resources'
 import type { ImageRemoteProfile } from './image-settings'
 import type { ImageCredentialStore } from './image-credential-store'
 import { readLocal } from './image-inline'
@@ -52,6 +52,30 @@ export class GitHubImageSession {
     await api.checkDirectory(repo)
     return repo
   }
+  async browse(repo: Repository, parts: readonly string[], signal: AbortSignal, current: () => boolean) {
+    const api = this.access(repo, signal, current)
+    const head = await api.recheck(repo)
+    const dir = [head.profile.remoteDirectory, ...parts].filter(Boolean).join('/')
+    const { folders, files } = await api.browse(head, dir)
+    return {
+      folders, files: files.filter(f => f.kind === 'image'),
+      // Only this open directory owns the pinned metadata. No shared response or image cache.
+      preview: async (item: RemoteItem) => {
+        if (!files.includes(item) || item.kind !== 'image' || item.size > single) throw Error('ACCESS_UNVERIFIED')
+        return inspect((await api.read(head, item.path, item.blob)).bytes)
+      },
+    }
+  }
+  async compare(repo: Repository, file: string, bytes: Buffer, signal: AbortSignal, current: () => boolean) {
+    const api = this.access(repo, signal, current)
+    const head = await api.recheck(repo)
+    const page = await api.browse(head, repo.profile.remoteDirectory)
+    const entry = page.files.find(f => f.path === file)
+    if (!entry) return '未找到对应文件'
+    if (entry.size !== bytes.length) return '内容不同'
+    const saved = await api.read(head, file, entry.blob)
+    return saved.bytes.equals(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)) ? '已同步' : '内容不同'
+  }
   async upload(repo: Repository, file: string, bytes: Buffer, beforeWrite: () => Promise<void>, signal?: AbortSignal, current?: () => boolean) {
     const api = this.access(repo, signal, current)
     const head = await api.recheck(repo)
@@ -79,10 +103,10 @@ export class GitHubImageSession {
       return locateRepositoryImage(url, repos, 'gallery')
     } catch { return }
   }
-  async read(target: { repo: Repository; file: string }, signal?: AbortSignal, current?: () => boolean) {
+  async read(target: { repo: Repository; file: string; blob?: string }, signal?: AbortSignal, current?: () => boolean) {
     const api = this.access(target.repo, signal, current)
     const repo = await api.recheck(target.repo)
-    const { bytes } = await api.read(repo, target.file)
+    const { bytes } = await api.read(repo, target.file, target.blob)
     return inspect(bytes)
   }
 }

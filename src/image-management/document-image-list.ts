@@ -32,6 +32,7 @@ export function buildImageReferencePanel(input: {
   receive(): Promise<void>
   offline(): Promise<void>
   pin(): Promise<void>
+  gallery?(): void
   projectMigration(): Promise<void>
 }) {
   const { lease } = input
@@ -279,6 +280,7 @@ export function buildImageReferencePanel(input: {
     ops.hidden = cancel.hidden && !available && copy.hidden
     if (cancel.hidden && chosen.length > 1 && !available) report(input.locked ? '文档已锁定' : '请筛选可转换的同类图片，远程操作见文档菜单')
   }
+  if (input.gallery) button('打开图库管理', input.gallery)
   taskButton('单文件分享', input.share)
   button('导出资源包', input.package)
   taskButton('接收资源包', input.receive)

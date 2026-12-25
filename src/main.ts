@@ -17,7 +17,7 @@ import { SourceSession, inkchapterRendererId } from './modules/source-session'
 import { migrateLegacyIndentMarkers } from './heading-numbering/paragraph-layout-store'
 import { imagePlacementCandidate } from './image-management/image-placement-candidate'
 import { inlineDocumentIssue, insertImageTokens } from './image-management/image-source-insertion'
-import { bindInlineFiles, imageInsertionPoint, inlineFileTokens, convertImageReferences, insertedLocalImages, inspectImageBytes, validateImageData, type InlineOperation } from './image-management/image-inline'
+import { bindInlineFiles, imageObjectName, imageInsertionPoint, inlineFileTokens, convertImageReferences, insertedLocalImages, inspectImageBytes, validateImageData, type InlineOperation } from './image-management/image-inline'
 import { figureBindings, firstFigureName } from './image-management/managed-figure'
 import type { FirstFigureName } from './image-management/image-caption'
 import { editImage, imageAt } from './image-management/image-properties'
@@ -59,6 +59,7 @@ import { remoteServices } from './agent-bridge/remote'
 import { InkChapterSettingsHome } from './settings/inkchapter-settings-home'
 import { registerHostCompatibility } from './settings/host-compatibility'
 import { InkChapterUiSettingTab } from './settings/inkchapter-ui-setting-tab'
+import type { GalleryHost } from './settings/gallery-browser'
 import { ImageManagementSettingTab } from './settings/image-management-setting-tab'
 import { resolveImageSettings, type ImageRemoteProfile, type ImageSettings } from './image-management/image-settings'
 import { ImageScopeStore } from './image-management/image-scope-store'
@@ -89,7 +90,7 @@ import { ImageDownloadService } from './image-management/image-download-service'
 import { downloadDocumentRemoteImages } from './image-management/document-remote-download'
 import { ImageContextMenuDownload } from './image-management/image-context-menu-download'
 import {
-  applyReferenceDestination,
+  applyReferenceDestination, encodeImageFilePath,
   inlineImageMarkdown,
   relativeMarkdownImagePath,
   selectMarkdownImageReference,
@@ -690,6 +691,64 @@ export default class extends Plugin<InkChapterSettings> {
   }
 
   /** V5.1 — 图片设置入口（面板“图片设置…”）。 */
+  private openGalleryEntry() {
+    this.openImageSettingsEntry()
+    queueMicrotask(() => this.imageSettingsTab?.openLibrary())
+  }
+
+  private galleryHost(): GalleryHost | undefined {
+    const settings = this.imageSettingsForEditor(), assets = this.imageAssetService
+    if (!settings.enabled || !assets) return
+    const policy = JSON.stringify(settings), generation = this.source.generation
+    const current = () => !this.source.disposed && generation === this.source.generation && assets === this.imageAssetService &&
+      policy === JSON.stringify(this.imageSettingsForEditor())
+    return {
+      settings, current, index: assets.getIndexPath(), session: this.imageGitHubSession,
+      confirm: text => window.confirm(text),
+      act: async (action, item, cloud, valid) => {
+        const transfer = this.captureImageTransfer()
+        const image = await item.read()
+        if (!valid()) throw Error('图库或图片已变化，请刷新。')
+        if (action === '打开所在目录') {
+          if (cloud || !path.isAbsolute(item.address)) throw Error('无法定位本地图片。')
+          const shell = (globalThis as { reqnode?: (name: string) => { shell?: { showItemInFolder(file: string): void } } }).reqnode?.('electron').shell
+          if (!shell?.showItemInFolder) throw Error('当前宿主不支持定位文件。')
+          shell.showItemInFolder(item.address)
+          return '已请求定位图片。'
+        }
+        const clipboard = imageClipboard(() => this.app.workspace.activeFile ?? null)
+        if (action === '复制图片') {
+          const img = document.createElement('img')
+          img.src = 'data:image/' + image.format + ';base64,' + image.bytes.toString('base64')
+          img.hidden = true
+          document.body.append(img)
+          try {
+            await img.decode()
+            if (!valid()) throw Error('图库已变化。')
+            const result = await clipboard.copyImage(img)
+            return result.ok ? result.verified ? '已复制图片' : '已请求复制，请粘贴检查。' : imageCopyFailureText(result.reason)
+          } finally { img.remove(); img.removeAttribute('src') }
+        }
+        const file = transfer?.documentPath
+        const dest = cloud ? item.address.replace(/[(]/g, '%28').replace(/[)]/g, '%29') :
+          file ? relativeMarkdownImagePath(file, item.address) : encodeImageFilePath(item.address)
+        const token = '![](' + dest + ')'
+        if (action === '复制引用') {
+          const result = await clipboard.copyText(token)
+          return result.ok ? result.verified ? '已复制引用' : '已请求复制，请粘贴检查。' : '复制引用失败。'
+        }
+        if (!file || !transfer || !await this.refreshImageTransfer(transfer.current) || !valid()) throw Error('请确认文稿已保存、未锁定且版本未变化。')
+        const { lease } = transfer
+        const { markdown, start } = insertImageTokens(lease.markdown, lease.markdown.length, [token])
+        const parsed = parseMarkdownImageReferences(markdown, file).at(-1)
+        if (parsed?.tokenStart !== start || parsed.rawDestination !== dest || !this.source.disk.allows(file, lease.markdown) || inlineDocumentIssue(markdown, []))
+          throw Error('无法在当前文末安全插入图片，请检查文稿和磁盘版本。')
+        this.source.commit(markdown, 'image', lease)
+        return '图片引用已插入文末，尚未保存。'
+      },
+    }
+  }
+
   private openImageSettingsEntry(): void {
     this.openWorkbenchSettings('images')
   }
@@ -1019,6 +1078,7 @@ export default class extends Plugin<InkChapterSettings> {
         receive: () => this.receivePortableImages(),
         offline: () => this.exportOfflineImages(),
         pin: () => this.exportOfflineImages(true),
+        gallery: () => this.openGalleryEntry(),
         projectMigration: () => this.imageProjectMigration?.migrate().then(() => undefined) ?? Promise.resolve(),
       })
       this.imageList = { lease, refs, panel, locked, library, project, view }
@@ -1176,8 +1236,7 @@ export default class extends Plugin<InkChapterSettings> {
       const result = await convertImageReferences({
         readRemote: selection && session ? url => session.readSelected(url, task.signal, current) : undefined,
         upload: cloud && session ? async (image, beforeWrite) => {
-          const ext = image.format === 'jpeg' ? 'jpg' : image.format === 'svg+xml' ? 'svg' : image.format
-          const key = (cloud.profile.remoteDirectory ? cloud.profile.remoteDirectory + '/' : '') + image.hash + '.' + ext
+          const key = (cloud.profile.remoteDirectory ? cloud.profile.remoteDirectory + '/' : '') + imageObjectName(image)
           await beforeWrite()
           const saved = await session.upload(cloud, key, image.bytes, beforeWrite, task.signal, current)
           feedback.progress(saved.reused ? '已核验并复用云端图片' : '已上传并读回图片，等待更新引用')
@@ -4641,6 +4700,7 @@ export default class extends Plugin<InkChapterSettings> {
             return null
           }
         },
+        gallery: () => this.galleryHost(),
         getLibraryCenter: () => this.buildImageLibraryCenter(),
         uploadLocalImage: () => this.uploadLocalImageInteractive(),
         githubSession: () => this.imageGitHubSession,
@@ -5079,26 +5139,11 @@ export default class extends Plugin<InkChapterSettings> {
       callback: () => { void this.restoreTyporaNativeUploader() },
     })
 
-    // 图库中心入口：只读汇总四视图，不修改任何文件。
     this.registerCommand({
       id: 'inkchapter.image.library-center',
       title: '墨章：图片图库中心',
       scope: 'global',
-      callback: () => {
-        const task = this.tasks.begin('读取图库中心')
-        void this.buildImageLibraryCenter().then(views => {
-          if (views.length === 0) {
-            task.info('墨章：图片管理尚未启用或未初始化，请先在「设置 → 墨章（InkChapter）→ 图片与资源」完成初始化。')
-            return
-          }
-          const summary = views
-            .map(view => `${view.title}：${view.rows.length} 项`)
-            .join('；')
-          const diagnostics = views.find(view => view.id === 'tasks-diagnostics')
-          const conflict = diagnostics?.rows.find(row => row.status === 'failed' && row.primary.includes('上传图片'))
-          task.info(`墨章图库中心 — ${summary}${conflict ? `。${conflict.primary}` : ''}`)
-        }).catch(error => task.issue(failure('LIB','read','图库中心读取失败',error,'请检查图库目录和权限。')))
-      },
+      callback: () => this.openGalleryEntry(),
     })
 
     // File tree drag/drop capability report (runtime verification helper)

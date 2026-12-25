@@ -1,3 +1,5 @@
+import { openGallery } from './gallery-browser'
+import type { GalleryHost } from './gallery-browser'
 /**
  * 墨章「图片管理」设置页 = 首次初始化向导 + 日常配置入口。
  *
@@ -35,6 +37,7 @@ import { preserveSettingsScroll } from './settings-scroll'
 const DEFAULT_REMOTE_PROFILE_ID = 'github-default'
 
 export interface ImageManagementSettingTabHost {
+  gallery?(): GalleryHost | undefined
   githubSession?(): import('../image-management/github-image-session').GitHubImageSession | undefined
   read(): ImageSettings
   write(next: ImageSettings): void
@@ -128,7 +131,17 @@ export class ImageManagementSettingTab extends SettingTab {
   private tokenInput: HTMLInputElement | null = null
   private credentialStatusEl: HTMLElement | null = null
   private connectionRequest = 0
-  onhide() { this.connectionRequest++ }
+  private closeGallery?: () => void
+  private galleryRoot?: HTMLElement
+  onhide() { this.connectionRequest++; this.closeGallery?.(); this.closeGallery = undefined }
+
+  openLibrary() {
+    const root = this.galleryRoot, host = this.host.gallery?.()
+    if (!root?.isConnected || !host) { this.host.notify('图库未就绪，请确认图片管理已启用、配置已加载。', 'error'); return }
+    this.closeGallery?.()
+    this.closeGallery = openGallery(root, host)
+    root.scrollIntoView({ block: 'nearest' })
+  }
   private connectionResultEl: HTMLElement | null = null
 
   constructor(private host: ImageManagementSettingTabHost) {
@@ -140,6 +153,7 @@ export class ImageManagementSettingTab extends SettingTab {
   }
 
   private render(): void {
+    this.closeGallery?.(); this.closeGallery = undefined
     preserveSettingsScroll(this.containerEl, () => {
       this.containerEl.classList.add('inkchapter-settings', 'inkchapter-settings-image')
       while (this.containerEl.firstChild) this.containerEl.removeChild(this.containerEl.firstChild)
@@ -749,13 +763,14 @@ export class ImageManagementSettingTab extends SettingTab {
   private renderLibraryCenterSection(): void {
     this.addSettingTitle('图库中心')
     this.addSetting(s => {
-      s.addName('四视图（只读）')
-      s.addDescription(
-        '当前文档 / 本地图库 / 云端图库 / 任务与诊断；只展示已记录的事实，'
-        + '不联网探测、不新增漂浮标记、不改变图号与题注样式。',
-      )
+      s.addName('本地与云端图库')
+      s.addDescription('按目录浏览、检查与复制。只有“插入文末”会修改当前文档。')
       s.addButton(button => {
-        button.textContent = '刷新'
+        button.textContent = '打开图库管理'
+        button.onclick = () => this.openLibrary()
+      })
+      s.addButton(button => {
+        button.textContent = '查看记录与诊断'
         button.onclick = () => void this.refreshLibraryCenter()
       })
       s.addButton(button => {
@@ -763,13 +778,9 @@ export class ImageManagementSettingTab extends SettingTab {
         button.onclick = () => void this.host.uploadLocalImage()
       })
     })
-    this.addSetting(s => {
-      s.addDescription(div => {
-        this.libraryCenterEl = div
-        div.textContent = '正在读取…'
-      })
-    })
-    void this.refreshLibraryCenter()
+    this.galleryRoot = document.createElement('div')
+    this.libraryCenterEl = document.createElement('div')
+    this.containerEl.append(this.galleryRoot, this.libraryCenterEl)
   }
 
   private async refreshLibraryCenter(): Promise<void> {
