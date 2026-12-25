@@ -871,6 +871,19 @@ describe('source notifications share the live detection scheduler', () => {
       await vi.advanceTimersByTimeAsync(340)
       expect(status.dataset.status).toBe('GREEN')
       expect(getImageSummary).toHaveBeenCalledOnce()
+      // A one-second diagnostics deadline may land between keystrokes. Prose can be
+      // admitted then, but rebuilding the whole image list must wait for idle.
+      getImageSummary.mockClear()
+      for (let i=0; i<5; i++) {
+        line.firstChild!.nodeValue += '字'
+        await vi.advanceTimersByTimeAsync(220)
+      }
+      expect(h.diagnostics.snapshotFor('doc:key',getMarkdown())).toBeTruthy()
+      expect(getImageSummary).not.toHaveBeenCalled()
+      expect(status.dataset.status).toBe('CHECKING')
+      await vi.advanceTimersByTimeAsync(160)
+      expect(getImageSummary).toHaveBeenCalledOnce()
+      expect(status.dataset.status).toBe('GREEN')
       // A delayed host edit after undo advances the write lease, but not the diagnostic text.
       const snapshot = h.diagnostics.getSnapshot()
       h.requestDiagnosticsRecompute('DOCUMENT_SOURCE_CHANGED')

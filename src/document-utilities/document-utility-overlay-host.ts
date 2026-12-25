@@ -21250,7 +21250,15 @@ export class DocumentUtilityOverlayHost {
       try {
         if (realContent && realContent !== true && realContent.isConnected && realContent.matches('#write > p') &&
             this.diagnostics.acceptPlainParagraph(realContent.textContent ?? '')) {
-          this.refreshDocumentHub()
+          // A max-wait pass can fall mid-keystroke. The verified prose change
+          // needs fresh image offsets only after the remaining quiet interval.
+          const remaining = DIAGNOSTICS_RECOMPUTE_DEBOUNCE_MS - delay
+          if (remaining > 0 && this.documentHub?.isOpen() && this.documentHub.getActiveTab() === 'images') {
+            this.diagnosticsRecomputeTimer = setTimeout(() => {
+              this.diagnosticsRecomputeTimer = null
+              if (this.liveChecksEnabled() && key === authority.getDocumentKey()) this.refreshDocumentHub()
+            }, remaining)
+          } else this.refreshDocumentHub()
           return
         }
         this.diagnostics.recompute(pendingReason)
