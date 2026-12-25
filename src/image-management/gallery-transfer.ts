@@ -162,6 +162,7 @@ export function publicCopies(session: GitHubImageSession, repo: Repository, sign
 }
 
 type CopyOptions = ImageReadOptions & {
+  retry?: ReadonlyMap<string,ImageProof>
   locations: readonly ImageSaveLocation[]; project?: string | null; gallery?: string | null
   cloud?: Repository; session?: GitHubImageSession; assets?: ImageAssetService; signal: AbortSignal
   confirm: (text: string) => boolean; refresh: () => Promise<boolean>; report: (text: string) => void
@@ -229,13 +230,18 @@ async function saveBatch(rows:readonly MarkdownImageReference[],input:CopyOption
       }
       batch.check()
     }
-    for (const location of destinations) jobs.push({ image, refs, location, proof })
+    const retry = input.retry?.get(refs[0].referenceId)
+    if (input.retry && refs.some(ref => input.retry!.get(ref.referenceId)?.hash !== image.hash))
+      throw Error('图片内容已变化，请重新选择保存。')
+    for (const location of destinations) {
+      if (!retry || retry.copies[location] === 'failed') jobs.push({ image, refs, location, proof })
+    }
   }
   const summary = rows.length + ' 处引用 · ' + batch.outputs.size + ' 个资源'
   if (!jobs.length) return { proofs, failed:[], text:summary + '，已核验当前引用。' }
   const targets = destinations.map(key => locationNames[key] + '：' + (key === 'cloud' ? galleryPath(cloud!) + '（图片将公开）' : key === 'project' ? project : gallery))
   if (!input.confirm(summary + '\n' + targets.join('\n') + '\n保留原图，不修改当前文档引用。继续保存？'))
-    return { proofs, failed:[], text:'已取消，未创建副本。' }
+    return { proofs, failed:[], cancelled:true, text:'已取消，未创建副本。' }
   await batch.verifyAssets(input.refresh)
   let detail = ''
   const result = await imageBatch(jobs, current, async ({image,location,proof}) => {

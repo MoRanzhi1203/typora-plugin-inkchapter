@@ -74,6 +74,31 @@ it('requires approval before any copy and preserves local successes on independe
   } finally { await close() }
 })
 
+it('retries only the failed resource and destination pairs, rejecting changed source bytes',async()=>{
+  const {rows,options,images,upload,close} = await fixture()
+  try {
+    const subset = rows.slice(0,2)
+    await fs.mkdir(options.project)
+    const conflict = path.join(options.project,images[1].hash+'.png')
+    await fs.writeFile(conflict,new Uint8Array(images[2].bytes))
+    upload.mockRejectedValueOnce(Error('GITHUB_LIMIT'))
+    const input = {...options,locations:['project','cloud'] as const}
+    const first = await saveImageCopies(subset,input)
+    expect(first.failed).toEqual(subset)
+    upload.mockClear()
+    const retry = () => saveImageCopies(first.failed,{...input,retry:first.proofs})
+    const next = await retry()
+    expect(next.text).toContain('共 2 · 已处理 2')
+    expect(upload).toHaveBeenCalledOnce()
+    expect(upload.mock.calls[0][2]).toEqual(images[0].bytes)
+    expect(next.failed).toEqual([rows[1]])
+    expect(await fs.readFile(conflict)).toEqual(images[2].bytes)
+    await fs.writeFile(path.join(path.dirname(options.project),'first.png'),new Uint8Array(images[2].bytes))
+    await expect(retry()).rejects.toThrow('图片内容已变化')
+    expect(upload).toHaveBeenCalledOnce()
+  } finally { await close() }
+})
+
 it.each(['mixed','inline','cloud','zip'] as const)('delivers %s from the live snapshot with no unrelated files or source writes',async mode => {
   const { options, file, markdown, images, upload, close } = await fixture()
   try {

@@ -296,6 +296,31 @@ it('copies only the visible selection, retries only its failure and never invoke
   expect(convert).not.toHaveBeenCalled()
 })
 
+it('preserves receipts on cancellation and retries the failed destination only',async()=>{
+  const lease = {key:'D:/paper.md',editor:{},renderer:'test',revision:1,generation:1,markdown:'![one](one.png)'}
+  const refs = parseMarkdownImageReferences(lease.markdown,lease.key)
+  const proof = {hash:'a'.repeat(64),size:1,copies:{project:'verified',gallery:'failed',cloud:'unknown'},addresses:{project:'D:/assets/one.png'}}
+  const proofs = new Map([[refs[0].referenceId,proof]])
+  const copyResources = vi.fn().mockResolvedValueOnce({proofs,failed:refs,text:'部分失败'})
+    .mockResolvedValueOnce({proofs:new Map(),failed:[],cancelled:true,text:'取消'})
+    .mockResolvedValueOnce({proofs:new Map(),failed:[],text:'完成'})
+  const noop = vi.fn()
+  const root = buildImageReferencePanel({lease,refs,locked:false,current:()=>true,copyResources,convert:noop,
+    project:'D:/assets',library:'D:/library',copyImage:noop,cancel:noop,share:noop,package:noop,receive:noop,
+    offline:noop,pin:noop,projectMigration:noop})
+  document.body.replaceChildren(root)
+  const button = (text:string) => Array.from(root.querySelectorAll('button')).find(b=>b.textContent===text)!
+  root.querySelector<HTMLInputElement>('.ic-image-save input[value=gallery]')!.click()
+  for (const text of ['部分失败','取消']) {
+    button('保存副本').click()
+    await vi.waitFor(()=>expect(root.querySelector('output')?.textContent).toBe(text))
+    expect(button('重试失败项').hidden).toBe(false)
+    expect(Array.from(root.querySelectorAll<HTMLElement>('.ic-copy-state i'),el=>el.dataset.state)).toEqual(['verified','failed','unknown'])
+  }
+  button('重试失败项').click()
+  expect(copyResources.mock.calls[2][0]).toEqual(['gallery'])
+})
+
 function mixedPanel(markdown = [
   '![项目](assets/a.png)', '![图库](library/b.png)', '![内嵌](data:image/png;base64,AQID)',
   '![公库](https://example.test/a.png)', '![私库](https://example.test/b.png)', '![再次引用](assets/a.png)',

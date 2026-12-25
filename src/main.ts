@@ -19,7 +19,7 @@ import { imagePlacementCandidate } from './image-management/image-placement-cand
 import { appendGalleryImage, inlineDocumentIssue, insertImageTokens } from './image-management/image-source-insertion'
 import { transferMessage } from './image-management/image-batch'
 import { libraryImageDirectory } from './image-management/local-library'
-import { prepareInsertedImages, recordPublicCopy, saveImageCopies } from './image-management/gallery-transfer'
+import { prepareInsertedImages, recordPublicCopy, saveImageCopies, type ImageProof } from './image-management/gallery-transfer'
 import { migrationPathExists } from './image-management/migration-path-exists'
 import { readLocal, bindInlineFiles, imageObjectName, imageInsertionPoint, inlineFileTokens, convertImageReferences, verifyImageTargets, MissingLocalImage, RemoteImageReadError, insertedLocalImages, inspectImageBytes, validateImageData, type InlineOperation } from './image-management/image-inline'
 import { figureBindings, firstFigureName } from './image-management/managed-figure'
@@ -1079,7 +1079,7 @@ export default class extends Plugin<InkChapterSettings> {
   }
 
   private async copyImageResources(locations: ImageSaveLocation[], rows: ReturnType<typeof parseMarkdownImageReferences>,
-    lease: SourceLease, report: (text: string) => void) {
+    lease: SourceLease, report: (text: string) => void, retry?: ReadonlyMap<string,ImageProof>) {
     const transfer = this.captureImageTransfer(), ctx = this.galleryHost()
     if (!transfer || !ctx || this.imageConversion || !this.source.isCurrent(lease)) {
       report('请检查文档版本、图片设置和运行中的任务。'); return
@@ -1092,7 +1092,7 @@ export default class extends Plugin<InkChapterSettings> {
     try {
       const result = await saveImageCopies(rows, {
         ...this.imageReaders(lease.key, transfer.settings, task.signal, current),
-        locations, assets:this.imageAssetService, current, report, cloud, session:ctx.session, signal:task.signal,
+        locations, retry, assets:this.imageAssetService, current, report, cloud, session:ctx.session, signal:task.signal,
         project:resolveImagePlacement(lease.key,transfer.settings,'project'),
         gallery:resolveImagePlacement(lease.key,transfer.settings,'library'),
         validate:validateImageData, confirm:message => current() && window.confirm(message),
@@ -1124,7 +1124,7 @@ export default class extends Plugin<InkChapterSettings> {
         remote: !!this.imageGitHubSession, recoverLocal: !!this.imageAssetService,
         privateSource: url => !!this.imageGitHubSession?.privateSource(url),
         privateCloud: () => !!this.imageGitHubSession?.privateCloud(this.imageSettingsForEditor()),
-        copyResources: (action, rows, report) => this.copyImageResources(action, rows, lease, report),
+        copyResources: (action, rows, report, retry) => this.copyImageResources(action, rows, lease, report, retry),
         reveal: file => this.revealImage(file, () => this.imageList?.panel === panel && this.source.isCurrent(lease)),
         loadGallery: async (items, report) => {
           const session = this.imageGitHubSession

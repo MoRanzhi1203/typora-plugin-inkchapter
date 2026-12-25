@@ -47,7 +47,7 @@ export function buildImageReferencePanel(input: {
   privateSource?: (url: string) => boolean
   remote?: boolean
   copyResources?(locations: ImageSaveLocation[], rows: ReturnType<typeof parseMarkdownImageReferences>,
-    report: (text: string) => void): Promise<Awaited<ReturnType<typeof saveImageCopies>> | undefined>
+    report: (text: string) => void, retry?: ReadonlyMap<string,ImageProof>): Promise<Awaited<ReturnType<typeof saveImageCopies>> | undefined>
   reveal?(file: string): Promise<string>
   loadGallery?(items: { url: string; element?: HTMLImageElement }[], report: (text: string) => void): Promise<void>
   locked: boolean
@@ -204,7 +204,7 @@ export function buildImageReferencePanel(input: {
         if (missing !== item.missing) {
           item.missing = missing
           describe()
-          render()
+          render(false)
         }
       }
       const loaded = () => { if (row.isConnected && input.current()) paint(); else clear() }
@@ -231,7 +231,7 @@ export function buildImageReferencePanel(input: {
   for (const type of new Set(items.map(({item}) => item.type))) format.add(new Option(type.toUpperCase(),type))
   let matching: typeof items = []
   const checked = () => matching.filter(({item}) => item.check.checked)
-  function showCount() {
+  function showCount(resetFeedback = true) {
     const selected = checked()
     const total = items.reduce((n, {item}) => n + Number(item.check.checked), 0)
     const hidden = total - selected.length
@@ -243,14 +243,14 @@ export function buildImageReferencePanel(input: {
     count.textContent = matching.length !== items.length ? '显示' + matching.length + '/' + items.length + '张图片'
       : items.length + '张图片' + (complete || distinct !== items.length ? ' · ' + distinct + (complete ? '个资源' : '个地址') : '')
     selectedCount.textContent = total ? '已选' + total + '张' + (hidden ? '（隐藏' + hidden + '）' : '') : ''
-    if (cancel.hidden) report(hidden ? '仅处理当前可见的 ' + selected.length + ' 张' : '')
+    if (resetFeedback && cancel.hidden) report(hidden ? '仅处理当前可见的 ' + selected.length + ' 张' : '')
     updateConversions(selected)
   }
   all.onchange = () => {
     for (const {item} of matching) item.check.checked = all.checked
     showCount()
   }
-  function render() {
+  function render(resetFeedback = true) {
     filtered(!!filter.value || !!format.value || !!sort.selectedIndex)
     const next = filterImages(items,search.value,filter.value,format.value,sort.selectedIndex)
     if (next.length !== matching.length || next.some((entry,i) => matching[i] !== entry)) {
@@ -258,9 +258,9 @@ export function buildImageReferencePanel(input: {
       rows.replaceChildren(...matching.map(({item}) => item.row))
       if (!matching.length) rows.textContent = '没有匹配的图片'
     }
-    showCount()
+    showCount(resetFeedback)
   }
-  search.oninput = filter.onchange = sort.onchange = format.onchange = render
+  search.oninput = filter.onchange = sort.onchange = format.onchange = () => render()
   // Group only this panel's pending local reads. Never retain filesystem facts across documents.
   void (async () => {
     const files = new Map<string, typeof items>()
@@ -271,6 +271,7 @@ export function buildImageReferencePanel(input: {
       group.push(entry); files.set(file, group)
     }
     const pending = Array.from(files)
+    let changed = false
     for (let i = 0; i < pending.length; i += 8) {
       await Promise.all(pending.slice(i,i+8).map(async ([file, group]) => {
         const stat = await fs.promises.stat(file).catch(() => undefined)
@@ -278,12 +279,13 @@ export function buildImageReferencePanel(input: {
           const wasMissing = item.missing
           item.missing = !stat?.isFile()
           if (stat && !item.missing) item.bytes = stat.size
+          if (wasMissing !== item.missing) changed = true
           if (root.isConnected && (wasMissing !== item.missing || item.row.querySelector('aside'))) describe()
         }
       }))
       if (!input.current()) return
     }
-    if (pending.length && root.isConnected) render()
+    if (root.isConnected && (changed || pending.length && sort.selectedIndex === 2)) render(false)
     const missing = new Set(items.flatMap(({file, item}) => file && item.missing ? [file] : []))
     if (missing.size) input.onMissingFiles?.(missing)
   })()
@@ -402,18 +404,19 @@ export function buildImageReferencePanel(input: {
   const note = document.createElement('small')
   note.textContent = '保留原图，不修改当前引用。'
   saveRoot.append(note)
-  let retry: { locations: ImageSaveLocation[]; refs: Ref[] } | undefined
-  const copyBatch = (locations: ImageSaveLocation[], rows = scope(checked()).map(row => row.item.ref)) => runTask(async () => {
+  let retry: { locations: ImageSaveLocation[]; refs: Ref[]; proofs: ReadonlyMap<string,ImageProof> } | undefined
+  const copyBatch = (locations: ImageSaveLocation[], rows = scope(checked()).map(row => row.item.ref), previous?: ReadonlyMap<string,ImageProof>) => runTask(async () => {
     const visible = new Set(scope(checked()).map(row => row.item.ref))
     if (!input.copyResources || input.locked || !rows.length || rows.some(ref => !visible.has(ref))) return report('请重新选择当前列表中的图片。')
-    const result = await input.copyResources(locations, rows, report)
+    const result = await input.copyResources(locations, rows, report, previous)
     if (!result || !live()) return
+    if (result.cancelled) return report(result.text)
     // A later save reports only the destinations it touched. Merge by confirmed content, never by filename.
     const updated = new Map<string,ImageProof>()
     for (const [id, proof] of result.proofs) {
       const last = proofs.get(id)
       if (locations.length && last?.hash === proof.hash) for (const key of imageLocations) {
-        if (proof.copies[key] !== 'unknown' || locations.includes(key)) continue
+        if (proof.copies[key] !== 'unknown' || locations.includes(key) && !previous) continue
         proof.copies[key] = last.copies[key]
         if (last.addresses[key]) proof.addresses[key] = last.addresses[key]
       }
@@ -423,14 +426,17 @@ export function buildImageReferencePanel(input: {
       const next = updated.get(proof.hash)
       if (next) proofs.set(id,next)
     }
-    retry = result.failed.length ? { locations, refs:result.failed } : undefined
+    retry = result.failed.length ? {
+      refs:result.failed, proofs:result.proofs,
+      locations:locations.filter(key => result.failed.some(ref => result.proofs.get(ref.referenceId)?.copies[key] !== 'verified')),
+    } : undefined
     for (const row of items) row.describe()
     showCount(); report(result.text)
   })
   const selectedLocations = () => toggles.filter(t => t.box.checked && !t.box.disabled).map(t => t.location)
   const save = button('保存副本', () => { const chosen = selectedLocations(); if (chosen.length) void copyBatch(chosen) }, false, saveRoot)
   const verify = button('核验资源', () => copyBatch([]), false, saveRoot)
-  const again = button('重试失败项', () => retry && copyBatch(retry.locations, retry.refs), false, saveRoot)
+  const again = button('重试失败项', () => retry && copyBatch(retry.locations, retry.refs, retry.proofs), false, saveRoot)
   const locate = input.reveal && button('打开所在目录', async () => {
     const selected = checked()
     if (selected.length === 1 && selected[0].file) report(await input.reveal!(selected[0].file))
