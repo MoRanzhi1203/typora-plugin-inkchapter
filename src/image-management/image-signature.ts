@@ -1,4 +1,24 @@
-import { decodedDimensions, imageFormat } from './image-validation'
+import * as fs from 'fs/promises'
+import type { BigIntStats } from 'fs'
+import { decodedDimensions, imageFormat, single } from './image-validation'
+
+export async function readImageBytes(file: string, identities?: Map<string, BigIntStats>) {
+  const handle = await fs.open(file, 'r')
+  try {
+    const stat = await handle.stat({ bigint: true })
+    if (!stat.isFile() || stat.size > single) throw Error('图片不可读取或超过 8 MiB')
+    identities?.set(file, stat)
+    const data = new Uint8Array(Number(stat.size) + 1)
+    let offset = 0
+    while (offset < data.length) {
+      const { bytesRead } = await handle.read(data, offset, data.length - offset, offset)
+      if (!bytesRead) break
+      offset += bytesRead
+    }
+    if (offset !== Number(stat.size)) throw Error('图片在读取时发生变化')
+    return data.subarray(0, offset)
+  } finally { await handle.close() }
+}
 
 /** 文件头格式校验：MIME 可能撒谎，字节必须真的像图片。 */
 export function sniffImageFormat(bytes: Uint8Array): string | null {
@@ -23,7 +43,8 @@ export function sniffImageFormat(bytes: Uint8Array): string | null {
 }
 
 /** Verify structure before decoding. BMP/AVIF copies require the host decoder. */
-export async function verifyTransferImage(bytes: Uint8Array, signal?: AbortSignal) {
+export async function verifyTransferImage(source: Uint8Array | Buffer, signal?: AbortSignal) {
+  const bytes = new Uint8Array(source.buffer, source.byteOffset, source.byteLength)
   const ext = sniffImageFormat(bytes)
   if (!ext) throw Error('INVALID_IMAGE')
   const hostOnly = ext === 'bmp' || ext === 'avif'

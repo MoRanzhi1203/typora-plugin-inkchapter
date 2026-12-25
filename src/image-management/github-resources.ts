@@ -1,7 +1,7 @@
 import { validateRemoteImageUrl } from './image-remote-url'
 import { cliRequest } from './github-cli-request'
 import { githubContentsRequest,type ContentsWrite } from './github-connection-test'
-import { encodeRepoPath } from './image-remote-index'
+import { encodeRepoPath, repositoryBytes } from './image-remote-index'
 import { resolveCredentialReferenceId } from './image-credential-store'
 import type { ImageCredentialStore } from './image-credential-store'
 import type { ImageRemoteProfile } from './image-settings'
@@ -224,15 +224,11 @@ export class GitHubResources {
     const response = await this.call(repo.profile, '/contents/' + encodeRepoPath(file) + '?ref=' + repo.commit, undefined, undefined, 2 * 1024 * 1024)
     const data = record(response.json), blob = String(data.sha)
     check(response.status === 200 && data.type === 'file' && data.path === file && entry?.sha === blob && hash.test(blob) && (!expected || expected === blob) && !data.target && !data.submodule_git_url)
-    check(Number.isSafeInteger(data.size) && Number(data.size) > 0 && Number(data.size) <= 8 * 1024 * 1024)
-    let payload = data
-    if (data.encoding !== 'base64' || !data.content) {
-      const raw = await this.call(repo.profile, '/git/blobs/' + blob, undefined, undefined, 13 * 1024 * 1024)
-      payload = record(raw.json); check(raw.status === 200 && payload.sha === blob)
-    }
-    check(payload.encoding === 'base64' && typeof payload.content === 'string')
-    const bytes = Buffer.from(String(payload.content), 'base64')
-    check(bytes.length === data.size)
+    const bytes = await repositoryBytes(data, async id => {
+      const raw = await this.call(repo.profile, '/git/blobs/' + id, undefined, undefined, 13 * 1024 * 1024)
+      check(raw.status === 200)
+      return raw.json
+    })
     return { bytes, blob }
   }
   /** Read only the exact destination. A failed read must never be treated as permission to create. */

@@ -194,25 +194,34 @@ export async function findRemoteContentBySha256(
   return null
 }
 
-/**
- * 读取远端文件的 Git blob SHA 与大小，作为「对象版本」记录到资产索引。
- * 只用于后续轻量校验位置未变化；失败返回 null，不影响上传结果。
- */
-export async function readRemoteFileVersion(
-  context: RemoteIndexRequestContext,
-  remotePath: string,
-): Promise<{ gitSha: string; size: number } | null> {
-  const path = `${contentsApiPath(context.profile, remotePath)}?ref=${encodeURIComponent(context.branch)}`
-  try {
-    const response = await context.request({ token: context.token, path })
-    if (response.status !== 200) return null
-    const record = asRecord(response.json)
-    if (!record || typeof record.sha !== 'string') return null
-    const size = typeof record.size === 'number' ? record.size : -1
-    return { gitSha: record.sha, size }
-  } catch {
-    return null
-  }
+/** Contents omits large payloads. Follow only the matching Git object, never download_url. */
+export async function repositoryBytes(data: Record<string, unknown>, load: (blob: string) => Promise<unknown>) {
+  const sha = String(data.sha)
+  if (!/^[a-f0-9]{40}$/.test(sha) || !Number.isSafeInteger(data.size) || Number(data.size) <= 0 || Number(data.size) > 8 * 1024 * 1024)
+    throw Error('ACCESS_UNVERIFIED')
+  const payload = data.encoding === 'base64' && data.content ? data : asRecord(await load(sha))
+  if (!payload || payload.sha !== sha || payload.encoding !== 'base64' || typeof payload.content !== 'string') throw Error('ACCESS_UNVERIFIED')
+  const bytes = Buffer.from(payload.content, 'base64')
+  if (bytes.length !== data.size) throw Error('ACCESS_UNVERIFIED')
+  return bytes
+}
+
+/** A missing path and an unverifiable response are distinct, especially after a write. */
+export async function readRemoteContent(context: RemoteIndexRequestContext, file: string, signal?: AbortSignal) {
+  const { profile, request, token, branch } = context
+  const path = contentsApiPath(profile, file) + '?ref=' + encodeURIComponent(branch)
+  const response = await request({ token, path, signal, maxBytes: 2 * 1024 * 1024 })
+  if (response.status === 404) return null
+  const data = asRecord(response.json)
+  if (response.status !== 200 || !data || data.path !== file || data.type !== 'file' || data.target || data.submodule_git_url)
+    throw Error('REMOTE_UNVERIFIED')
+  const bytes = await repositoryBytes(data, async blob => {
+    const path = '/repos/' + encodeURIComponent(profile.owner) + '/' + encodeURIComponent(profile.repository) + '/git/blobs/' + blob
+    const raw = await request({ token, path, signal, maxBytes: 13 * 1024 * 1024 })
+    if (raw.status !== 200) throw Error('REMOTE_UNVERIFIED')
+    return raw.json
+  })
+  return { gitSha: String(data.sha), sha256: createHash('sha256').update(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.length)).digest('hex') }
 }
 
 /**

@@ -38,6 +38,8 @@ export function githubErrorMessage(error: unknown) {
 }
 
 export type GitHubJsonRequester = (input: {
+  maxBytes?: number
+  signal?: AbortSignal
   token: string
   path: string
 }) => Promise<GitHubJsonResponse>

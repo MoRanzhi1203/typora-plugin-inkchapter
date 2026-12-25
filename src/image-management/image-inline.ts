@@ -4,6 +4,7 @@ import { buildLineSpans } from '../document-utilities/document-markdown-literal-
 import { inlineDocumentIssue, paragraphEnd } from './image-source-insertion'
 import { single, inspect, decodeInlineImage, validateImageData } from './image-validation'
 export { decodeInlineImage, validateImageData, inspectImageBytes } from './image-validation'
+import { readImageBytes } from './image-signature'
 import { migrationPathExists } from './migration-path-exists'
 import { applySourcePatches } from '../infrastructure/document-source-transaction'
 import { parseMarkdownImageReferences, type MarkdownImageReference } from './image-asset-model'
@@ -20,21 +21,8 @@ async function localImagePathExists(file: string, directory = false) {
 export async function readLocal(file: string, identities?: Map<string, nodeFs.BigIntStats>) {
   if (/^(?:\\\\|\/\/)/.test(file)) throw Error('请先将网络文件复制到本地')
   if (!await localImagePathExists(file)) throw Error('本地图片缺失或路径已变化')
-  const handle = await fs.open(file, 'r')
-  try {
-    const stat = await handle.stat({ bigint: true })
-    if (!stat.isFile() || stat.size > single) throw Error('图片不可读取或超过 8 MiB')
-    identities?.set(file, stat)
-    const data = new Uint8Array(Number(stat.size) + 1)
-    let offset = 0
-    while (offset < data.length) {
-      const { bytesRead } = await handle.read(data, offset, data.length - offset, offset)
-      if (!bytesRead) break
-      offset += bytesRead
-    }
-    if (offset !== Number(stat.size)) throw Error('图片在读取时发生变化')
-    return inspect(Buffer.from(data.buffer, 0, offset))
-  } finally { await handle.close() }
+  const data = await readImageBytes(file, identities)
+  return inspect(Buffer.from(data.buffer, data.byteOffset, data.byteLength))
 }
 
 async function removeOwnedIncompleteFile(
