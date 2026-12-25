@@ -23,7 +23,7 @@ export async function readLocal(file: string, identities?: Map<string, nodeFs.Bi
   return inspect(await localBytes(file, identities, inline))
 }
 
-class MissingLocalImage extends Error {}
+export class MissingLocalImage extends Error {}
 
 async function localBytes(file: string, identities?: Map<string, nodeFs.BigIntStats>, inline = false) {
   if (/^(?:\\\\|\/\/)/.test(file)) throw Error('请先将网络文件复制到本地')
@@ -295,6 +295,8 @@ export async function readImageBatch(selected: readonly MarkdownImageReference[]
     } catch (e) {
       // No write can proceed after a failed read. Avoid retrying repeated URLs or exposing transport details.
       if (e instanceof RemoteImageReadError) throw e
+      if (e instanceof MissingLocalImage && input.readFallback && !input.readImage)
+        throw new MissingLocalImage('第 ' + ref.startLine + ' 行：本地图片缺失，未找到可核验的副本。请恢复原文件或重新选择图片。')
       const reason = (e as NodeJS.ErrnoException).code ? '文件无法读取' : (e as Error).message
       errors.push(`第 ${ref.startLine} 行：${reason}`)
       if (decoded > total || errors.length >= 8) break

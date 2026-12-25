@@ -21,7 +21,7 @@ import { transferMessage } from './image-management/image-batch'
 import { libraryImageDirectory } from './image-management/local-library'
 import { prepareInsertedImages, saveImageCopies } from './image-management/gallery-transfer'
 import { migrationPathExists } from './image-management/migration-path-exists'
-import { readLocal, bindInlineFiles, imageObjectName, imageInsertionPoint, inlineFileTokens, convertImageReferences, verifyImageTargets, RemoteImageReadError, insertedLocalImages, inspectImageBytes, validateImageData, type InlineOperation } from './image-management/image-inline'
+import { readLocal, bindInlineFiles, imageObjectName, imageInsertionPoint, inlineFileTokens, convertImageReferences, verifyImageTargets, MissingLocalImage, RemoteImageReadError, insertedLocalImages, inspectImageBytes, validateImageData, type InlineOperation } from './image-management/image-inline'
 import { figureBindings, firstFigureName } from './image-management/managed-figure'
 import type { FirstFigureName } from './image-management/image-caption'
 import { editImage, imageAt } from './image-management/image-properties'
@@ -1456,7 +1456,7 @@ export default class extends Plugin<InkChapterSettings> {
       feedback.success(`墨章：已更新 ${result.changed} 处图片引用，请保存文档`)
     } catch (e) {
       const code = (e as NodeJS.ErrnoException).code
-      const detail = e instanceof RemoteImageReadError ? e.message : code === 'ASSET_CHANGED' ? '图片已变化，未更新引用'
+      const detail = e instanceof RemoteImageReadError || e instanceof MissingLocalImage ? e.message : code === 'ASSET_CHANGED' ? '图片已变化，未更新引用'
         : githubErrorMessage(e) ?? '图片引用转换未完成，请核对当前文档和图库。'
       if (task.signal.aborted) {
         selection?.report('已取消，原引用未变')

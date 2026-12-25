@@ -348,9 +348,10 @@ export function buildImageReferencePanel(input: {
     let count = 0
     const target = action === 'cloud' ? input.cloudTarget?.() : undefined
     for (const {item, project} of rows) {
-      if (item.source === '异常' || (item.missing && item.source !== '远程')) return '第 ' + item.ref.startLine + ' 行图片异常'
-      if (action === 'cloud' ? item.source === '远程' && (!target || target(item.ref.resolved.decoded)) : action === 'embed' ? item.source === '内嵌'
-        : action === 'migrate' ? item.source === '图库' : project) continue
+      const recover = item.missing && input.recoverLocal && !!item.ref.resolved.fsPath
+      if (item.source === '异常' || (item.missing && item.source !== '远程' && !recover)) return '第 ' + item.ref.startLine + ' 行图片异常'
+      if (!recover && (action === 'cloud' ? item.source === '远程' && (!target || target(item.ref.resolved.decoded)) : action === 'embed' ? item.source === '内嵌'
+        : action === 'migrate' ? item.source === '图库' : project)) continue
       if (item.source === '远程' && !input.remote) return '请连接远程图库'
       count++
       targets?.push(item.ref.referenceId)

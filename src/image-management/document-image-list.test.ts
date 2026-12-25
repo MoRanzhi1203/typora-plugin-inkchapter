@@ -435,3 +435,19 @@ it('migrates a different remote gallery and GitHub page links without touching a
   root.querySelector<HTMLButtonElement>('[data-action=cloud]')!.click()
   expect(convert).toHaveBeenCalledWith('cloud',expect.objectContaining({targets:[refs[0].referenceId,refs[2].referenceId]}))
 })
+
+it('allows an explicit recovery attempt for missing local references without claiming a copy exists', async () => {
+  const lease = { key:'D:/doc/demo.md', editor:{}, renderer:'test', revision:1, generation:1, markdown:'![旧图](assets/lost.png)' }
+  const convert = vi.fn(), nop = vi.fn()
+  const root = buildImageReferencePanel({lease,locked:false,current:()=>true,convert,recoverLocal:true,
+    project:'D:/doc/assets',library:'D:/doc/library',copyImage:nop,cancel:nop,share:nop,package:nop,receive:nop,
+    offline:nop,pin:nop,projectMigration:nop})
+  document.body.replaceChildren(root)
+  await vi.waitFor(()=>expect(root.querySelector('.ic-image-rows small')?.textContent).toContain('不可用'))
+  expect(convert).not.toHaveBeenCalled()
+  const button = root.querySelector<HTMLButtonElement>('[data-action=embed]')!
+  expect(button.disabled).toBe(false)
+  expect(root.querySelector('[data-state=verified]')).toBeNull()
+  button.click()
+  expect(convert).toHaveBeenCalledWith('embed',expect.objectContaining({targets:expect.any(Array)}))
+})
