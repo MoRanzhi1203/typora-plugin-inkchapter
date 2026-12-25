@@ -41,3 +41,13 @@ export function inlineDocumentIssue(markdown:string, positions:readonly number[]
       return inlineParagraphError
   }
 }
+
+/** Layout can detach a shared definition, and figure labels can expand the same token.
+ * Check the composed document, allowing edits that shrink existing oversize content. */
+export function checkInlineEdit(source:string, next:string, start:number) {
+  if (next.length <= inlineParagraphLimit) return
+  const grows = next.length > source.length
+  if (!grows && Buffer.byteLength(next) <= Buffer.byteLength(source)) return
+  const issue = inlineDocumentIssue(next, grows ? [start] : [])
+  if (issue) throw Error(issue)
+}

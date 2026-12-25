@@ -110,3 +110,30 @@ it('composes a figure name and layout in one token while preserving the referenc
   expect(next).toContain('margin-left:auto;margin-right:0;border:1px solid #888;')
   expect(next).toContain('[乙 "A"](#fig-a "ic:name")')
 })
+
+it('checks the full byte budget before detaching a shared inline definition for layout', () => {
+  const uri = 'data:image/png;base64,' + 'AAAA'.repeat(16_000)
+  const md = '![a][ref]\n\n![b][ref]\n\n[ref]: ' + uri + '\n\n' + ('文'.repeat(32_000)+'\n\n').repeat(20)
+  const [ref] = parseMarkdownImageReferences(md,file)
+  expect(Buffer.byteLength(md)).toBeLessThan(2_000_000)
+  expect(() => editImage(md,ref,{width:'50%'})).toThrow(/2,000,000/)
+  expect(editImage(md,ref,{alt:'A'})).toBe(md.replace('![a]', '![A]'))
+  expect(editImage(md,ref,{src:'photo.png'})).toBe(md.replace('![a][ref]', '![a](photo.png)'))
+})
+
+it('limits the edited paragraph including its prose but still allows shrinking oversized images', () => {
+  const uri = 'data:image/png;base64,' + 'AAAA'.repeat(24_980)
+  const md = '周围文字'.repeat(10) + '![a](' + uri + ')'
+  expect(md.length).toBeLessThan(100_000)
+  expect(() => editImage(md,parseMarkdownImageReferences(md,file)[0],{border:true})).toThrow(/100,000/)
+  const large = md.replace('![a]', '![' + 'a'.repeat(100) + ']')
+  expect(editImage(large,parseMarkdownImageReferences(large,file)[0],{alt:'a'})).toBe(md)
+})
+
+it('checks the final composed figure name and style with the surrounding document', () => {
+  const uri = 'data:image/png;base64,' + 'AAAA'.repeat(16_000)
+  const md = '![图 1 甲](' + uri + ' "ic:figure#fig-a")\n\n[甲](#fig-a "ic:name")\n\n'
+  const padded = md + 'x'.repeat(2_000_000 - Buffer.byteLength(md) - 2)
+  const [ref] = parseMarkdownImageReferences(padded,file)
+  expect(() => editImage(padded,ref,{alt:'乙',width:'50%'},figureBindings)).toThrow(/2,000,000/)
+})

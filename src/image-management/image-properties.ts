@@ -2,6 +2,7 @@ import { applySourcePatches, type SourcePatch } from '../infrastructure/source-p
 import { parseMarkdownImageReferences, type MarkdownImageReference } from './image-asset-model'
 import { referenceTitle, detachedImageToken } from './image-reference-rewrite'
 
+import { checkInlineEdit } from './image-source-insertion'
 import { buildImageDestination } from './image-path-codec'
 
 export interface ImageChange {
@@ -60,6 +61,7 @@ export function planImageEdit(source: string, ref: MarkdownImageReference, patch
       const after = image && lookup(next)(image)
       if (!after || after.blocked || after.id !== bound.id || after.mode !== bound.mode || (!bound.embedded && image.altText !== ref.altText)
           || after.name !== (alt.trim() || bound.fallback)) throw Error('图名或引用校验失败。')
+      if (image.resolved.kind === 'data') checkInlineEdit(source,next,image.tokenStart)
       return edits
     }
   }
@@ -141,7 +143,9 @@ export function planImageEdit(source: string, ref: MarkdownImageReference, patch
       after = attribute(after, 'style', parts.length ? parts.join(';') + ';' : null)
     }
   }
-  return [{ start: ref.tokenStart, before, after }, ...patches]
+  const edits = [{ start: ref.tokenStart, before, after }, ...patches]
+  if (ref.resolved.kind === 'data' && !patch.src) checkInlineEdit(source,applySourcePatches(source,edits),ref.tokenStart)
+  return edits
 }
 
 export interface ImageLayout { width: string; align: string; border: boolean }

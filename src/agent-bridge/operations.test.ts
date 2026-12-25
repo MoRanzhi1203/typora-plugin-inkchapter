@@ -2178,6 +2178,15 @@ describe('image source proposals', () => {
     expect(c.live.markdown).toBe(after + rest)
     expect(run({name:'新名'}).data.status).toBe('UNCHANGED')
   })
+  it('refuses first-name binding when the generated inline figure would exceed the paragraph limit', () => {
+    const {c,run} = open()
+    const md = '![原图](data:image/png;base64,' + 'AAAA'.repeat(24_990) + ')'
+    c.live.markdown = md
+    expect(md.length).toBeLessThan(100_000)
+    expect(run({name:'新名'}).error?.code).toBe('PROTECTED_SOURCE')
+    expect(c.live.markdown).toBe(md)
+    expect(c.write).not.toHaveBeenCalled()
+  })
   it('masks remote diffs, shows exact local changes as a single decision and preserves fenced examples', () => {
     const { c, run } = open(), original = c.live.markdown
     const plan = run({ name: '新名' }).data, request = { proposalId: plan.proposalId }

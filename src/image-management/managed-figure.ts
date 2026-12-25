@@ -4,6 +4,7 @@ import { planObjectChange } from '../heading-numbering/object-management'
 import type { ObjectNumberPersistenceService } from '../heading-numbering/object-number-persistence-service'
 import { objectLinkText, renameObjectLabel } from '../heading-numbering/object-links'
 import type { SourcePatch } from '../infrastructure/source-patches'
+import { checkInlineEdit } from './image-source-insertion'
 import type { MarkdownImageReference } from './image-asset-model'
 
 /** Explicit naming only. A read, style edit or inline illustration must never create a binding. */
@@ -19,7 +20,9 @@ export function firstFigureName(owner: ObjectNumberPersistenceService | undefine
       !/^[ \t]*(?:\r?\n|$)/.test(source.slice(ref.tokenEnd))) return
   const facts = owner.getDiagnosticsFacts()
   if (!facts.configs.figure.enabled) return
-  return planObjectChange(view,source,facts,[item],{action:'edit',mode:'auto',number:'',name})
+  const plan = planObjectChange(view,source,facts,[item],{action:'edit',mode:'auto',number:'',name})
+  if (ref.resolved.kind === 'data') checkInlineEdit(source,plan.next,ref.tokenStart)
+  return plan
 }
 
 /** One source scan for the whole list, keyed by the exact occurrence rather than the asset. */
