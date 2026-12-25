@@ -63,4 +63,29 @@ describe('fetchRemoteImage', () => {
       expect(result.message).toContain('REDIRECT')
     }
   })
+
+  it('requests public GitHub blob pages as raw files without leaking page parameters', async () => {
+    const requested: string[] = []
+    const fetcher: FetchLike = async (url, init) => {
+      requested.push(url)
+      expect(init?.credentials).toBe('omit')
+      return responseLike({ contentType: 'image/png' })
+    }
+    const page = 'https://github.com/Org/Repo/blob/feature%2Fplots/a/图%20片%23.png?raw=true#L3'
+    expect((await fetchRemoteImage(fetcher, page, 100)).ok).toBe(true)
+    expect(requested).toEqual(['https://raw.githubusercontent.com/Org/Repo/feature/plots/a/%E5%9B%BE%20%E7%89%87%23.png'])
+  })
+
+  it('asks only the exact Contents API for raw media and preserves the ref', async () => {
+    const api = 'https://api.github.com/repos/Org/Repo/contents/fig.png?ref=topic%2Fplots'
+    const fetcher: FetchLike = async (url, init) => {
+      expect(url).toBe(api)
+      expect(new Headers(init?.headers).get('Accept')).toBe('application/vnd.github.raw+json')
+      return responseLike({ contentType: 'application/vnd.github.raw+json; charset=utf-8' })
+    }
+    expect((await fetchRemoteImage(fetcher, api, 100)).ok).toBe(true)
+    const vendor: FetchLike = async () => responseLike({ contentType: 'application/vnd.github.raw+json' })
+    expect(await fetchRemoteImage(vendor, api.replace('github.com', 'github.com.example.test'), 100))
+      .toMatchObject({ ok: false, code: 'NOT_IMAGE' })
+  })
 })

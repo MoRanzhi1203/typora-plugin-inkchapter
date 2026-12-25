@@ -7,6 +7,7 @@ import { createHash } from 'crypto'
 import {
   extensionForContentType,
   extensionFromUrl,
+  imageRequestTarget,
   validateRemoteImageUrl,
 } from './image-remote-url'
 
@@ -51,9 +52,14 @@ export async function fetchRemoteImage(
     return { ok: false, code: 'INVALID_URL', message: safety.reason ?? 'INVALID_URL' }
   }
 
+  const target = imageRequestTarget(safety.normalized)
+  const rawMedia = 'application/vnd.github.raw+json'
   let response: Response
   try {
-    response = await fetchImpl(safety.normalized, { redirect: 'follow', signal })
+    response = await fetchImpl(target.url, {
+      redirect: target.contents ? 'error' : 'follow', credentials: 'omit', signal,
+      ...(target.contents && { headers: { Accept: rawMedia } }),
+    })
   } catch (error) {
     if (signal?.aborted || (error instanceof Error && error.name === 'AbortError')) {
       return { ok: false, code: 'CANCELLED', message: 'Download cancelled' }
@@ -73,7 +79,7 @@ export async function fetchRemoteImage(
 
   const contentType = response.headers.get('content-type')
   const mime = contentType?.split(';')[0].trim().toLowerCase() ?? ''
-  if (mime && !mime.startsWith('image/') && mime !== 'application/octet-stream') {
+  if (mime && !mime.startsWith('image/') && mime !== 'application/octet-stream' && !(target.contents && mime === rawMedia)) {
     return { ok: false, code: 'NOT_IMAGE', message: mime }
   }
 

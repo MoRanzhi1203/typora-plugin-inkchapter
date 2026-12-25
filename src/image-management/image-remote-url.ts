@@ -93,6 +93,24 @@ export function validateRemoteImageUrl(raw: string): RemoteImageUrlValidation {
   return { ok: true, normalized: url.toString() }
 }
 
+
+/** Anonymous transport only. Keep the original locator for asset identity and document edits. */
+export function imageRequestTarget(normalized: string) {
+  const url = new URL(normalized)
+  const contents = url.origin === 'https://api.github.com'
+    && /^\/repos\/[\w-]+\/[\w.-]+\/contents\/.+/.test(url.pathname)
+  if (url.origin === 'https://github.com') {
+    const page = /^\/([\w-]+\/[\w.-]+)\/(?:blob|raw)\/([^/]+)\/(.+)$/.exec(url.pathname)
+    if (page) {
+      url.hostname = 'raw.githubusercontent.com'
+      url.pathname = '/' + page[1] + '/' + page[2].replace(/%2f/ig, '/') + '/' + page[3]
+      url.search = ''
+      url.hash = ''
+    }
+  }
+  return { url: url.href, contents }
+}
+
 export function extensionForContentType(contentType: string | null): string | null {
   if (!contentType) return null
   const mime = contentType.split(';')[0].trim().toLowerCase()
