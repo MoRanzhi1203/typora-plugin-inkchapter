@@ -5037,6 +5037,11 @@ body.inkchapter-academic-width #write {
     .ic-obj-links > details { margin-left: auto; }
     .ic-obj-links .ic-list-menu { bottom: 100%; width: min(309px, 80vw); }
     .ic-image-ops .ic-list-menu { bottom: 100%; left: 0; right: auto; width: 142px; }
+    .ic-image-storage .ic-list-menu {
+      width: min(230px, 70vw);
+      button { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+      button::after { content: attr(data-hint); font-size: 12px; color: var(--ic-caption); }
+    }
     .ic-image-rows, .ic-obj-list, select[multiple] { flex: 1; min-height: 0; max-height: none; overflow: auto; overscroll-behavior: contain; }
     .ic-image-rows > div { display: grid; grid-template-columns: 16px minmax(0,1fr) 28px; column-gap: 6px; align-items: center; min-height: 49px; border-radius: 4px; padding-inline: 2px; }
     .ic-image-locate { display: grid; grid-template-columns: 46px minmax(0,1fr); gap: 1px 8px; align-items: center; text-align: left; padding: 4px 0; }

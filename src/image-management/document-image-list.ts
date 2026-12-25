@@ -50,7 +50,7 @@ export function buildImageReferencePanel(input: {
     <details class="ic-image-doc"><summary title="文档与项目操作" aria-label="文档与项目操作">⋯</summary><div class="ic-list-menu"><strong hidden>所选图片</strong></div></details></div>
     <div class="ic-list-count"><label><input type="checkbox" aria-label="全选当前结果"><span></span></label><span></span></div>
     <div class="ic-image-rows"></div><output role="status"></output><div class="ic-image-ops">
-      <details><summary>转换存储 ▾</summary><div class="ic-list-menu"></div></details>
+      <details class="ic-image-storage"><summary></summary><div class="ic-list-menu"></div></details>
       <details><summary>复制 ▾</summary><div class="ic-list-menu"></div></details>
     </div>`
   const search = root.querySelector('input')!
@@ -133,7 +133,8 @@ export function buildImageReferencePanel(input: {
     }
     describe()
     check.onchange = () => showCount()
-    return { item, describe, resolve, file: fsPath }
+    const project = input.project ? !!fsPath && isPathInside(input.project, fsPath) : input.project === undefined && item.source === '本地'
+    return { item, describe, resolve, file: fsPath, project }
   })
   for (const type of new Set(items.map(({item}) => item.type))) format.add(new Option(type.toUpperCase(),type))
   let matching: typeof items = []
@@ -247,15 +248,39 @@ export function buildImageReferencePanel(input: {
       if (live()) report('复制失败，请重试')
     }
   }, false, copies))
-  for (const [action, label] of [['embed','文档内嵌'], ['extract','本地项目'], ['migrate','集中图库'], ['cloud','云端图库']] as const) {
+  const menu = storage.closest('details')!
+  const summary = menu.querySelector('summary')!
+  const scope = (chosen: typeof items) => chosen.length ? chosen : matching.length === items.length ? items : []
+  const destinations = [['cloud','云端链接'], ['embed','文档内嵌'], ['migrate','集中图库'], ['extract','项目目录']] as const
+  function plan(rows: typeof items, action: typeof destinations[number][0], targets?: string[]) {
+    if (input.locked) return '文档已锁定'
+    let count = 0
+    for (const {item, project} of rows) {
+      if (item.source === '异常' || (item.missing && item.source !== '远程')) return '有异常图片'
+      if (action === 'cloud' ? item.source === '远程' : action === 'embed' ? item.source === '内嵌'
+        : action === 'migrate' ? item.source === '图库' : project) continue
+      if (item.source === '远程' && !input.remote) return '请连接远程图库'
+      count++
+      targets?.push(item.ref.referenceId)
+    }
+    if (!count) return '已是目标'
+    if (action === 'cloud' && !input.cloud?.()) return '请启用并连接默认图库'
+    if (action === 'extract' && input.project === null) return '请配置项目目录'
+    if (action === 'migrate' && input.library === null) return '请配置集中图库'
+    return count
+  }
+  const controls = destinations.map(([action, label]) => {
     const control = button(label, async () => {
-      const chosen = checked()
-      if (!chosen.length || !chosen.every(e => supports(e, action))) return report('请核对当前选择，不能混合处理远程或其他来源')
-      const targets = chosen.map(({item}) => item.ref.referenceId)
+      const rows = scope(checked())
+      if (!rows.length) return report('请先选择图片')
+      const targets: string[] = []
+      const result = plan(rows, action, targets)
+      if (typeof result === 'string') return report(result)
       await runTask(() => input.convert(action, {lease, targets, report}))
     }, input.locked, storage)
     control.dataset.action = action
-  }
+    return {control, action}
+  })
   type Ref = typeof refs[number]
   let retry: { action: 'upload' | 'download'; refs: Ref[] } | undefined
   const copyBatch = (action: 'upload' | 'download', rows = checked().map(row => row.item.ref)) => runTask(async () => {
@@ -283,14 +308,6 @@ export function buildImageReferencePanel(input: {
       row.describe()
     }
   }))
-  function supports({item}: typeof items[number], action: string) {
-    const remote = item.source === '远程' && !!input.remote
-    if (item.missing && !remote) return false
-    if (action === 'extract') return (remote || item.source === '内嵌' || item.source === '图库') && input.project !== null
-    if (action === 'migrate') return (remote || item.source === '本地' || item.source === '内嵌') && input.library !== null
-    if (action === 'cloud') return ['本地', '图库', '内嵌'].includes(item.source) && !!input.cloud?.()
-    return remote || item.source === '本地' || item.source === '图库'
-  }
   function updateConversions(chosen: typeof items) {
     group.hidden = !chosen.length || !input.copyResources && !input.reveal && !input.loadGallery
     const remoteOnly = !!chosen.length && chosen.every(row => row.item.source === '远程')
@@ -307,24 +324,26 @@ export function buildImageReferencePanel(input: {
     if (again) again.hidden = !retry || !retry.refs.every(ref => chosen.some(row => row.item.ref === ref))
     if (locate) locate.hidden = chosen.length !== 1 || !chosen[0].file
     if (load) load.hidden = !remoteOnly
-    let available = false
-    for (const control of storage.querySelectorAll('button')) {
-      const supported = !input.locked && !!chosen.length && chosen.every(e => supports(e,control.dataset.action!))
-      control.hidden = !supported
-      control.disabled = !supported || !cancel.hidden
-      if (supported) available = true
+    const rows = scope(chosen)
+    const whole = rows.length === items.length
+    const label = whole ? '全部转换为 ▾' : '所选转换为 ▾'
+    menu.hidden = !rows.length
+    if (menu.hidden || summary.textContent !== label) menu.open = false
+    summary.textContent = label
+    for (const {control, action} of controls) {
+      const result = plan(rows, action)
+      control.disabled = !rows.length || typeof result === 'string' || !cancel.hidden
+      const hint = typeof result === 'string' ? result : '更新 ' + result + ' 处'
+      control.dataset.hint = hint
+      control.title = typeof result === 'string' ? result : hint + '，保留 ' + (rows.length - result) + ' 处已有引用'
     }
-    const menu = storage.closest('details')!
-    menu.hidden = !available
-    if (!available) menu.open = false
     const one = chosen.length === 1 ? chosen[0] : undefined
     picture.hidden = !one || one.item.missing
     textButtons[0].hidden = !one || !input.copyText
     textButtons[1].hidden = textButtons[0].hidden || !one || !address(one)
     copy.hidden = picture.hidden && textButtons[0].hidden
     if (copy.hidden) copy.open = false
-    ops.hidden = cancel.hidden && !available && copy.hidden
-    if (cancel.hidden && chosen.length > 1 && !available) report(input.locked ? '文档已锁定' : '请筛选可转换的同类图片，远程操作见文档菜单')
+    ops.hidden = cancel.hidden && menu.hidden && copy.hidden
   }
   const group = more.querySelector('strong')!
   const docGroup = document.createElement('strong')

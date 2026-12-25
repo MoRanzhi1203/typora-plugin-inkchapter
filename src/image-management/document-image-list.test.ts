@@ -72,9 +72,10 @@ it('refuses stale, locked and mixed selections and never silently skips remote i
   const {root,click,current,convert} = fixture()
   root.querySelector<HTMLInputElement>('.ic-list-count input')!.click()
   click('文档内嵌')
-  expect(root.querySelector('output')?.textContent).toContain('远程')
+  expect(root.querySelector<HTMLButtonElement>('[data-action="embed"]')!.title).toContain('远程')
+  expect(root.querySelector<HTMLButtonElement>('[data-action="cloud"]')!.title).toContain('连接默认图库')
   expect(convert).not.toHaveBeenCalled()
-  expect(Array.from(root.querySelectorAll<HTMLButtonElement>('.ic-image-ops details:first-child button')).every(b=>b.disabled && b.hidden)).toBe(true)
+  expect(Array.from(root.querySelectorAll<HTMLButtonElement>('.ic-image-ops details:first-child button')).every(b=>b.disabled && !b.hidden && b.title)).toBe(true)
   current.mockReturnValue(false)
   click('接收资源包')
   expect(root.querySelector('output')?.textContent).toContain('文档已变化')
@@ -173,8 +174,10 @@ it('keeps hidden occurrences selected and changes only the visible tri-state sco
   const search = root.querySelector('input')!
   const rows = () => root.querySelectorAll<HTMLInputElement>('.ic-image-rows input')
   expect(root.querySelector('.ic-list-count')!.textContent).toBe('3张图片 · 2个资源')
-  expect(root.querySelector<HTMLElement>('.ic-image-ops')!.hidden).toBe(true)
+  expect(root.querySelector<HTMLElement>('.ic-image-ops')!.hidden).toBe(false)
+  expect(root.querySelector('.ic-image-ops summary')!.textContent).toContain('全部转换为')
   rows()[0].click()
+  expect(root.querySelector('.ic-image-ops summary')!.textContent).toContain('所选转换为')
   expect(all.indeterminate).toBe(true)
   all.click(); expect(all.checked).toBe(true)
   search.value = '第二'; search.dispatchEvent(new Event('input'))
@@ -242,4 +245,56 @@ it('copies only the visible selection, retries only its failure and never invoke
   await vi.waitFor(() => expect(button('重试失败项').hidden).toBe(true))
   expect(copyResources.mock.calls.map(c => c.slice(0,2))).toEqual([['download',refs.slice(0,2)],['download',[refs[1]]]])
   expect(convert).not.toHaveBeenCalled()
+})
+
+function mixedPanel(markdown = [
+  '![项目](assets/a.png)', '![图库](library/b.png)', '![内嵌](data:image/png;base64,AQID)',
+  '![公库](https://example.test/a.png)', '![私库](https://example.test/b.png)', '![再次引用](assets/a.png)',
+].join('\n\n')) {
+  const lease = { key:'D:/doc/demo.md', editor:{}, renderer:'test', revision:1, generation:1, markdown }
+  const refs = parseMarkdownImageReferences(markdown,lease.key)
+  const convert = vi.fn(), nop = vi.fn()
+  const root = buildImageReferencePanel({ lease, refs, locked:false, current:()=>true, convert, remote:true,
+    project:'D:/doc/assets', library:'D:/doc/library', cloud:()=>true, copyImage:nop, cancel:nop, share:nop,
+    package:nop, receive:nop, offline:nop, pin:nop, projectMigration:nop })
+  const control = (action:string) => root.querySelector<HTMLButtonElement>('[data-action="' + action + '"]')!
+  return {root, convert, refs, control}
+}
+
+it.each([
+  ['cloud', [0,1,2,5]], ['embed', [0,1,3,4,5]], ['migrate', [0,2,3,4,5]], ['extract', [1,2,3,4]],
+] as const)('converts the whole mixed document to %s in one transaction, keeping matching references', (action, indices) => {
+  for (const selectAll of [false,true]) {
+    const {root, convert, refs, control} = mixedPanel()
+    if (selectAll) root.querySelector<HTMLInputElement>('.ic-list-count input')!.click()
+    expect(root.querySelector<HTMLElement>('.ic-image-ops')!.hidden).toBe(false)
+    expect(root.querySelector('.ic-image-ops summary')!.textContent).toContain('全部转换为')
+    expect(control(action).hidden).toBe(false)
+    control(action).click()
+    root.querySelector<HTMLInputElement>('.ic-image-rows input')!.click()
+    control('migrate').click()
+    expect(convert).toHaveBeenCalledOnce()
+    expect(convert).toHaveBeenCalledWith(action, expect.objectContaining({targets:indices.map(i => refs[i].referenceId)}))
+  }
+})
+
+it('keeps the full-document action out of filtered selections and includes loose files for the project directory', () => {
+  const {root, convert, refs, control} = mixedPanel('![甲](assets/a.png)\n\n![乙](a.png)\n\n![丙](D:/other/a.png)')
+  const search = root.querySelector('input')!
+  search.value = '乙'; search.dispatchEvent(new Event('input'))
+  control('extract').click()
+  expect(convert).not.toHaveBeenCalled()
+  search.value = ''; search.dispatchEvent(new Event('input'))
+  control('extract').click()
+  expect(convert).toHaveBeenCalledWith('extract', expect.objectContaining({targets:refs.slice(1).map(r => r.referenceId)}))
+})
+
+it('explains a no-op and refuses to convert just part of a broken document', () => {
+  const same = mixedPanel('![](https://example.test/a.png)')
+  expect(same.control('cloud').disabled).toBe(true)
+  expect(same.control('cloud').title).toContain('已是目标')
+  const broken = mixedPanel('![](assets/a.png)\n\n![](unknown:bad)')
+  broken.control('embed').click()
+  expect(broken.convert).not.toHaveBeenCalled()
+  expect(broken.control('embed').title).toContain('异常')
 })
