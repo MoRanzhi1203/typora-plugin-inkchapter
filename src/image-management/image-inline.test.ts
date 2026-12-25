@@ -6,7 +6,7 @@ import { inspect } from './image-validation'
 import * as os from 'os'
 import * as path from 'path'
 import * as fs from 'fs'
-import { extract, convertImageReferences, decodeInlineImage, inlineFileTokens, imageInsertionPoint } from './image-inline'
+import { extract, verifyImageTargets, convertImageReferences, decodeInlineImage, inlineFileTokens, imageInsertionPoint } from './image-inline'
 import { parseMarkdownImageReferences } from './image-asset-model'
 import { rewriteReferenceDestination } from './image-reference-rewrite'
 import { editImage } from './image-properties'
@@ -414,4 +414,23 @@ it('extracts a large data URI twice as one original file while keeping attribute
     expect(result.markdown).toBe(markdown.replaceAll(raw,parseMarkdownImageReferences(result.markdown,file)[0].rawDestination))
     expect(fs.readFileSync(result.files[0]).equals(new Uint8Array(bytes))).toBe(true)
   } finally { fs.rmSync(root,{recursive:true,force:true}) }
+})
+
+it('validates the destination of a redo independently of the original reference', async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(),'ic-img-redo-'))
+  try {
+    const file = path.join(directory,'doc.md'), markdown = '![图]('+uri+')', current = ()=>true
+    const result = await convertImageReferences({markdown,file,action:'extract',directory,current})
+    expect(result.redoTargets.size).toBe(1)
+    expect(await verifyImageTargets(result.redoTargets,current)).toBe(true)
+    const other = inspect(rgbaPng(1,[[1,2,3,255]]))
+    fs.writeFileSync(result.files[0],new Uint8Array(other.bytes))
+    expect(await verifyImageTargets(result.redoTargets,current)).toBe(false)
+    const url = 'https://raw.githubusercontent.com/example/test/main/image.png'
+    const remote = await convertImageReferences({markdown,file,action:'cloud',current,upload:async()=>url,
+      targets:parseMarkdownImageReferences(markdown,file).map(r=>r.referenceId)})
+    expect(remote.redoTargets.get(url)).toBe(inspect(Buffer.from(png,'base64')).hash)
+    expect(await verifyImageTargets(remote.redoTargets,current,async()=>other)).toBe(false)
+    expect(await verifyImageTargets(remote.redoTargets,current,async()=>inspect(Buffer.from(png,'base64')))).toBe(true)
+  } finally { fs.rmSync(directory,{recursive:true,force:true}) }
 })

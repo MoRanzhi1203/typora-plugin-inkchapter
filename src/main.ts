@@ -21,7 +21,7 @@ import { transferMessage } from './image-management/image-batch'
 import { libraryImageDirectory } from './image-management/local-library'
 import { prepareInsertedImages, saveImageCopies } from './image-management/gallery-transfer'
 import { migrationPathExists } from './image-management/migration-path-exists'
-import { readLocal, bindInlineFiles, imageObjectName, imageInsertionPoint, inlineFileTokens, convertImageReferences, RemoteImageReadError, insertedLocalImages, inspectImageBytes, validateImageData, type InlineOperation } from './image-management/image-inline'
+import { readLocal, bindInlineFiles, imageObjectName, imageInsertionPoint, inlineFileTokens, convertImageReferences, verifyImageTargets, RemoteImageReadError, insertedLocalImages, inspectImageBytes, validateImageData, type InlineOperation } from './image-management/image-inline'
 import { figureBindings, firstFigureName } from './image-management/managed-figure'
 import type { FirstFigureName } from './image-management/image-caption'
 import { editImage, imageAt } from './image-management/image-properties'
@@ -137,6 +137,7 @@ import { activateNativeToc, insertTocCommand } from './modules/navigation'
 import type { ServiceContext } from './heading-numbering/heading-numbering-service'
 import { HeadingDomAdapter } from './infrastructure/heading-dom-adapter'
 import {
+  guardReloadRedo,
   invokeEditorUndo,
   invokeEditorRedo,
   readEditorUndoStackLength,
@@ -1315,6 +1316,32 @@ export default class extends Plugin<InkChapterSettings> {
     }
   }
 
+  private imageRedo?: ReturnType<typeof guardReloadRedo>
+  private commitImageConversion(next:string, lease:SourceLease, targets:ReadonlyMap<string,string>) {
+    const write = () => this.source.commit(next,'image',lease)
+    if (!targets.size) return write()
+    if (!this.imageRedo) {
+      this.imageRedo = guardReloadRedo(editor as unknown as TyporaUndoApi,
+        () => this.tasks.warning('墨章：无法核验目标图片或文档已变化，未重做。请恢复图片后重试。'))
+      this.register(() => { this.imageRedo?.dispose(); this.imageRedo = undefined })
+    }
+    this.imageRedo.commit(write,this.imageRedoCheck(lease.key,lease.generation,targets))
+  }
+
+  private imageRedoCheck(file:string, generation:number, targets:ReadonlyMap<string,string>) {
+    return async (active:()=>boolean) => {
+      if (this.imageConversion || !active()) return false
+      const lease = this.source.lease()
+      const task = this.imageConversion = new AbortController()
+      const current = () => active() && !task.signal.aborted && !this.source.disposed && !this.source.composing &&
+        !this.isSourceWriteBlocked() && lease.key === file && lease.generation === generation && this.source.isCurrent(lease) &&
+        this.source.disk.allows(file,lease.markdown)
+      try {
+        return await verifyImageTargets(targets,current,url => this.imageGitHubSession!.readSelected(url,task.signal,current))
+      } finally { if (this.imageConversion === task) this.imageConversion = undefined }
+    }
+  }
+
   private async convertImages(action: InlineOperation | 'copy' | 'cloud', image?: HTMLImageElement, selection?: ImageSelection): Promise<void> {
     if (this.imageConversion) { this.tasks.info('墨章：已有图片任务正在运行'); return }
     const task = this.imageConversion = new AbortController()
@@ -1423,7 +1450,7 @@ export default class extends Plugin<InkChapterSettings> {
       if (!current() || (copying && !await beforeCopy())) throw Error('文档或图库配置已变化，操作已停止')
       await result.verifyAssets(copying || cloud || selection ? beforeCopy : undefined)
       if (!current() || (image && imageAt(image,source,file).referenceId !== target)) throw Error('图片已变化，未修改引用')
-      this.source.commit(result.markdown, 'image', lease)
+      this.commitImageConversion(result.markdown,lease,result.redoTargets)
       selection?.report(`已更新 ${result.changed} 处引用，请保存`)
       this.documentUtilities?.requestDiagnosticsRefresh?.('IMAGE_REFERENCE_CONVERTED')
       feedback.success(`墨章：已更新 ${result.changed} 处图片引用，请保存文档`)

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  guardReloadRedo,
   captureReloadRollback,
   verifiedCopyLoader,
   invokeEditorRedo,
@@ -127,4 +128,30 @@ describe('Typora undo/redo bridge', () => {
     expect(readEditorUndoStackLength({ undo: {} })).toBeNull()
     expect(readEditorUndoStackLength(null)).toBeNull()
   })
+})
+
+it.each(['ok','refused','new command','dispose','double'])('guards only the exact pending native redo: %s', async reason => {
+  const ordinary = { tag:'typing' }, image = { tag:'reload' }, warn = vi.fn(), original = vi.fn(()=>42)
+  const manager = { commandStack:[ordinary], index:0, undo:vi.fn(), redo:original }
+  const guard = guardReloadRedo({undo:manager},warn)
+  manager.index = -1
+  expect(manager.redo()).toBe(42)
+  manager.index = 0
+  original.mockClear()
+  let release!: (ok:boolean)=>void
+  const check = vi.fn(()=>new Promise<boolean>(resolve=>{ release=resolve }))
+  guard.commit(()=>{ manager.commandStack.push(image); manager.index++ },check)
+  manager.index--
+  manager.redo()
+  if (reason === 'new command') manager.commandStack[1] = {tag:'reload'}
+  if (reason === 'dispose') guard.dispose()
+  if (reason === 'double') manager.redo()
+  expect(original).not.toHaveBeenCalled()
+  release(reason !== 'refused')
+  await new Promise(resolve=>setTimeout(resolve,0))
+  expect(check).toHaveBeenCalledTimes(1)
+  expect(original).toHaveBeenCalledTimes(['ok','double'].includes(reason)?1:0)
+  expect(warn).toHaveBeenCalledTimes(reason === 'refused'?1:0)
+  guard.dispose()
+  expect(manager.redo).toBe(original)
 })

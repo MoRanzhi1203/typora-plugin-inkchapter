@@ -139,6 +139,49 @@ export function nativeCursor(api: TyporaUndoApi) {
   return { manager, stack, index }
 }
 
+/** Guard only witnessed reloads. Unrelated native edits keep their synchronous return value. */
+export function guardReloadRedo(api: TyporaUndoApi, warn: () => void) {
+  type Check = (current: () => boolean) => Promise<boolean>
+  const checks = new WeakMap<object,Check>()
+  const manager = api.undo, original = manager?.redo
+  if (!manager || !original || !nativeCursor(api)) throw Error('SOURCE_WRITE_DENIED')
+  const own = Object.prototype.hasOwnProperty.call(manager,'redo')
+  let pending = false
+  const redo = function(this:typeof manager, event?:unknown) {
+    const cursor = nativeCursor(api), command = cursor?.stack[cursor.index+1] as object | undefined
+    const check = command && checks.get(command)
+    if (!check || !cursor) return original.call(this,event)
+    if (pending) return
+    pending = true
+    const current = () => {
+      const next = nativeCursor(api)
+      return manager.redo === redo && next?.manager === manager && next.stack === cursor.stack &&
+        next.index === cursor.index && next.stack[next.index+1] === command
+    }
+    void check(current).then(ok => {
+      if (ok && current()) original.call(manager,event)
+      else if (current()) warn()
+    }).catch(() => { if (current()) warn() }).finally(() => { pending = false })
+  }
+  manager.redo = redo
+  return {
+    commit(write:()=>void, check:Check) {
+      const before = nativeCursor(api)
+      if (!before || before.manager !== manager || manager.redo !== redo) throw Error('SOURCE_WRITE_DENIED')
+      const previous = before.stack[before.index+1]
+      write()
+      const after = nativeCursor(api), command = after?.stack[after.index] as {tag?:string} | undefined
+      if (after?.manager === manager && command?.tag === 'reload' && command !== previous && after.index === after.stack.length-1)
+        checks.set(command,check)
+    },
+    dispose() {
+      if (manager.redo !== redo) return
+      if (own) manager.redo = original
+      else delete manager.redo
+    },
+  }
+}
+
 /** A failed synchronous reload may already have landed. Only undo that one
  * new native reload, never a previous command, intervening edit or old redo. */
 export function captureReloadRollback(api: TyporaUndoApi) {

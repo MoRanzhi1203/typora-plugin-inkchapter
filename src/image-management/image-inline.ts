@@ -316,17 +316,34 @@ export async function readImageBatch(selected: readonly MarkdownImageReference[]
     for (const file of recoveredFiles.keys()) {
       if (!expectedFiles.has(file) && nodeFs.lstatSync(file,{throwIfNoEntry:false})) throw Error('原图片路径已变化，请重新检查')
     }
-    // A later read or policy refresh can outlive the file we just hashed.
-    // Compare the open handle's identity with the path without yielding again.
-    for (const [filePath, before] of identities) {
-      const now = nodeFs.lstatSync(filePath, { bigint: true })
-      if (!now.isFile() || now.dev !== before.dev || now.ino !== before.ino || now.size !== before.size ||
-          now.mtimeNs !== before.mtimeNs || now.ctimeNs !== before.ctimeNs)
-        throw Error('图片内容已变化，原引用未修改')
-    }
+    verifyIdentities(identities)
     check()
   }
   return { entries, outputs, expectedFiles, recoveredUrls, recoveredFiles, verifyAssets, check }
+}
+
+function verifyIdentities(identities: Map<string,nodeFs.BigIntStats>) {
+  // A later read or policy refresh can outlive the file we just hashed.
+  // Compare the open handle's identity with the path without yielding again.
+  for (const [filePath, before] of identities) {
+    const now = nodeFs.lstatSync(filePath, { bigint: true })
+    if (!now.isFile() || now.dev !== before.dev || now.ino !== before.ino || now.size !== before.size ||
+        now.mtimeNs !== before.mtimeNs || now.ctimeNs !== before.ctimeNs)
+      throw Error('图片内容已变化，原引用未修改')
+  }
+}
+
+/** Only target locators and hashes live as long as the corresponding native history entry. */
+export async function verifyImageTargets(targets: ReadonlyMap<string,string>, current: () => boolean,
+  remote?: ImageReadOptions['readRemote']) {
+  const identities = new Map<string,nodeFs.BigIntStats>()
+  for (const [locator,digest] of targets) {
+    if (!current()) return false
+    const image = path.isAbsolute(locator) ? await readLocal(locator,identities) : await remote?.(locator)
+    if (image?.hash !== digest) return false
+  }
+  verifyIdentities(identities)
+  return current()
 }
 
 export async function convertImageReferences(input: ImageReadOptions & {
@@ -350,6 +367,7 @@ export async function convertImageReferences(input: ImageReadOptions & {
   const { entries, outputs, expectedFiles, verifyAssets, check } = await readImageBatch(selected, input, inline,
     !!targets && ['extract','migrate','embed','cloud'].includes(action))
   const patches: Array<{ start: number; before: string; after: string }> = []
+  const redoTargets = new Map<string,string>()
   const pending: Array<{ ref: MarkdownImageReference; image: ReturnType<typeof inspect> }> = []
   let used = Buffer.byteLength(markdown)
   const replace = (r: MarkdownImageReference, dest: string) => {
@@ -372,6 +390,8 @@ export async function convertImageReferences(input: ImageReadOptions & {
       if (!fsPath) throw Error('请先提取内嵌图片')
       const value = action === 'relative' ? path.relative(path.dirname(file), fsPath) : fsPath
       if (action === 'relative' && path.isAbsolute(value)) throw Error('跨卷无法使用相对路径')
+      if (!expectedFiles.has(fsPath)) throw Error('原图片缺失，请先恢复副本或转换引用')
+      redoTargets.set(fsPath,image.hash)
       replace(ref, encodeImageFilePath(value))
     } else if (kind !== 'data' || (ref.syntax === 'markdown-reference' && action !== 'share')) replace(ref, outputs.get(image.hash)!.uri)
   }
@@ -394,6 +414,7 @@ export async function convertImageReferences(input: ImageReadOptions & {
           throw Error('云端图片地址无效')
         uploaded.set(image.hash, url)
       }
+      redoTargets.set(url,image.hash)
       replace(ref, url)
     }
     pending.length = 0
@@ -405,6 +426,7 @@ export async function convertImageReferences(input: ImageReadOptions & {
     if (!files.has(image.hash) && input.beforeCopy && !await input.beforeCopy())
       throw Error('文档、磁盘或图库配置已变化，已停止复制')
     const dest = files.get(image.hash) ?? await extract(directory, image, input.current)
+    redoTargets.set(dest,image.hash)
     expectedFiles.set(dest, image.hash)
     files.set(image.hash, dest)
     replace(ref, relativeMarkdownImagePath(file, dest))
@@ -452,6 +474,6 @@ export async function convertImageReferences(input: ImageReadOptions & {
     if (issue) throw Error(issue)
     if (after.length !== refs.length || after.some(r => r.resolved.kind !== 'data')) throw Error('分享副本仍有外部图片')
   }
-  return { markdown: result, verifyAssets, count: selected.length, changed: patches.length, files: [...files.values()],
+  return { markdown: result, verifyAssets, redoTargets, count: selected.length, changed: patches.length, files: [...files.values()],
     delta: used - Buffer.byteLength(markdown), unique: outputs.size }
 }
