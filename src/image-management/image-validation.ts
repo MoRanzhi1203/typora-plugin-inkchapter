@@ -2,6 +2,11 @@ import { createHash } from 'crypto'
 
 export const single = 8 * 1024 * 1024
 
+/** Compare exactly the supplied slices, without copying the underlying files. */
+export function sameBytes(a: Buffer, b: Buffer) {
+  return a.equals(new Uint8Array(b.buffer, b.byteOffset, b.byteLength))
+}
+
 export const inlineParagraphLimit = 100_000
 export const inlineParagraphError = '内嵌图片所在段落超过 100,000 字符，Typora 无法显示，请缩小图片或使用可移植图片副本'
 /** Lower bound only: the final Markdown check includes alt text, titles and adjacent tokens. */

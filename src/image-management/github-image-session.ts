@@ -3,7 +3,7 @@ import type { RemoteItem, Repository } from './github-resources'
 import type { ImageRemoteProfile } from './image-settings'
 import type { ImageCredentialStore } from './image-credential-store'
 import { readLocal } from './image-inline'
-import { inspect, single } from './image-validation'
+import { inspect, sameBytes, single } from './image-validation'
 import { fetchRemoteImage } from './image-remote-fetch'
 import type { ImageSettings } from './image-settings'
 import { buildRemoteImageUrl } from './image-remote-index'
@@ -75,7 +75,7 @@ export class GitHubImageSession {
     if (!entry) return '未找到对应文件'
     if (entry.size !== bytes.length) return '内容不同'
     const saved = await api.read(head, file, entry.blob)
-    return saved.bytes.equals(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)) ? '已同步' : '内容不同'
+    return sameBytes(saved.bytes, bytes) ? '已同步' : '内容不同'
   }
   async upload(repo: Repository, file: string, bytes: Buffer, beforeWrite: () => Promise<void>, signal?: AbortSignal, current?: () => boolean) {
     const api = this.access(repo, signal, current)

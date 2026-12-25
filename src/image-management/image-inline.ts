@@ -2,7 +2,7 @@ import * as nodeFs from 'fs'
 import * as path from 'path'
 import { buildLineSpans } from '../document-utilities/document-markdown-literal-exclusion-v1'
 import { inlineDocumentIssue, paragraphEnd } from './image-source-insertion'
-import { exceedsInlineLimit, inlineParagraphError, inlineParagraphLimit, single, inspect, decodeInlineImage, validateImageData } from './image-validation'
+import { sameBytes, exceedsInlineLimit, inlineParagraphError, inlineParagraphLimit, single, inspect, decodeInlineImage, validateImageData } from './image-validation'
 export { decodeInlineImage, validateImageData, inspectImageBytes } from './image-validation'
 import { readImageBytes } from './image-signature'
 import { migrationPathExists } from './migration-path-exists'
@@ -19,10 +19,14 @@ async function localImagePathExists(file: string, directory = false) {
 }
 
 export async function readLocal(file: string, identities?: Map<string, nodeFs.BigIntStats>, inline = false) {
+  return inspect(await localBytes(file, identities, inline))
+}
+
+async function localBytes(file: string, identities?: Map<string, nodeFs.BigIntStats>, inline = false) {
   if (/^(?:\\\\|\/\/)/.test(file)) throw Error('请先将网络文件复制到本地')
   if (!await localImagePathExists(file)) throw Error('本地图片缺失或路径已变化')
   const data = await readImageBytes(file, identities, inline)
-  return inspect(Buffer.from(data.buffer, data.byteOffset, data.byteLength))
+  return Buffer.from(data.buffer, data.byteOffset, data.byteLength)
 }
 
 async function removeOwnedIncompleteFile(
@@ -58,13 +62,19 @@ export async function extract(dir: string, image: ReturnType<typeof inspect>, cu
   const root = await fs.realpath(dir)
   if (!current()) throw Error('文档已变化或任务已取消')
   const dest = path.join(root, imageObjectName(image, alternate))
+  const verify = async () => {
+    // The source is already validated. Compare its bytes, including for existing files.
+    const saved = await localBytes(dest)
+    if (!sameBytes(saved, image.bytes))
+      throw Error('提取目标冲突或校验失败')
+    if (!current()) throw Error('文档已变化或任务已取消')
+  }
   let handle: Awaited<ReturnType<typeof fs.open>>
   try { handle = await fs.open(dest, 'wx') }
   catch (e) {
     if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
     if (!current()) throw Error('文档已变化或任务已取消')
-    if (!(await fs.lstat(dest)).isFile() || (await readLocal(dest)).hash !== image.hash)
-      throw Error('提取目标冲突或校验失败')
+    await verify()
     reused?.()
     return dest
   }
@@ -82,8 +92,7 @@ export async function extract(dir: string, image: ReturnType<typeof inspect>, cu
     throw error
   }
   await handle.close()
-  if (!(await fs.lstat(dest)).isFile() || (await readLocal(dest)).hash !== image.hash)
-    throw Error('提取目标冲突或校验失败')
+  await verify()
   return dest
 }
 
@@ -207,7 +216,7 @@ export async function convertImageReferences(input: {
   const check = () => { if (!input.current()) throw Error('文档已变化或任务已取消') }
   const assets = new Map<string, ReturnType<typeof inspect>>()
   const patches: Array<{ start: number; before: string; after: string }> = []
-  const outputs = new Map<string, string>()
+  const outputs = new Map<string, { uri: string; bytes: Buffer }>()
   const expectedFiles = new Map<string, string>()
   const pending: Array<{ ref: MarkdownImageReference; image: ReturnType<typeof inspect> }> = []
   let used = Buffer.byteLength(markdown)
@@ -242,11 +251,15 @@ export async function convertImageReferences(input: {
         if (fsPath) expectedFiles.set(fsPath, image.hash)
         decoded += image.bytes.length
         if (decoded > total) throw Error('图片总量超过限制，请使用资源包')
-        if (!outputs.has(image.hash)) {
+        const previous = outputs.get(image.hash)
+        if (previous) {
+          if (!sameBytes(previous.bytes, image.bytes))
+            throw Error('图片摘要相同但内容不同，已停止转换')
+        } else {
           if (inline && kind !== 'data' && exceedsInlineLimit(image.bytes.length)) throw Error(inlineParagraphError)
           const uri = inline || input.validate ? `data:image/${image.format};base64,${image.bytes.toString('base64')}` : ''
           await input.validate?.(uri)
-          outputs.set(image.hash, inline ? uri : '')
+          outputs.set(image.hash, { uri: inline ? uri : '', bytes: image.bytes })
         }
         assets.set(key, image)
       }
@@ -256,7 +269,7 @@ export async function convertImageReferences(input: {
         const value = action === 'relative' ? path.relative(path.dirname(file), fsPath) : fsPath
         if (action === 'relative' && path.isAbsolute(value)) throw Error('跨卷无法使用相对路径')
         replace(ref, encodeImageFilePath(value))
-      } else if (kind !== 'data' || (ref.syntax === 'markdown-reference' && action !== 'share')) replace(ref, outputs.get(image.hash)!)
+      } else if (kind !== 'data' || (ref.syntax === 'markdown-reference' && action !== 'share')) replace(ref, outputs.get(image.hash)!.uri)
     } catch (e) {
       const reason = (e as NodeJS.ErrnoException).code ? '文件无法读取' : (e as Error).message
       errors.push(`第 ${ref.startLine} 行：${reason}`)

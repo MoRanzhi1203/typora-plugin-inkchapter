@@ -6,7 +6,7 @@ import type { ImageSettings } from './image-settings'
 import { extract, imageObjectName, readLocal } from './image-inline'
 import { buildRemoteImageUrl } from './image-remote-index'
 import { migrationPathExists } from './migration-path-exists'
-import { decodedDimensions } from './image-validation'
+import { decodedDimensions, sameBytes } from './image-validation'
 
 type Image = Awaited<ReturnType<typeof readLocal>>
 export interface GalleryItem {
@@ -96,7 +96,7 @@ export async function transferGalleryItem(ctx: GalleryContext, item: GalleryItem
     const target = path.join(dir, file)
     if (!await migrationPathExists(target)) return '未找到对应文件'
     const local = await readLocal(target)
-    return local.bytes.equals(new Uint8Array(image.bytes.buffer, image.bytes.byteOffset, image.bytes.byteLength)) ? '已同步' : '内容不同'
+    return sameBytes(local.bytes, image.bytes) ? '已同步' : '内容不同'
   }
   let reused = false
   await extract(dir, image, current, () => { reused = true }, mode === 'alternate')

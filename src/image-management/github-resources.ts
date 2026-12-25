@@ -1,3 +1,4 @@
+import { sameBytes } from './image-validation'
 import { validateRemoteImageUrl } from './image-remote-url'
 import { cliRequest } from './github-cli-request'
 import { githubContentsRequest,type ContentsWrite } from './github-connection-test'
@@ -239,7 +240,7 @@ export class GitHubResources {
     if (entry) {
       if (entry.type !== 'blob' || entry.size !== bytes.length) throw Error('REMOTE_CONFLICT')
       const saved = await this.read(repo, file, String(entry.sha))
-      if (!saved.bytes.equals(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength))) throw Error('REMOTE_CONFLICT')
+      if (!sameBytes(saved.bytes, bytes)) throw Error('REMOTE_CONFLICT')
       return { blob: saved.blob, reused: true }
     }
     if (!repo.writable) throw Error('REMOTE_READ_ONLY')
@@ -277,7 +278,7 @@ export class GitHubResources {
     check(hash.test(tree))
     const saved = { ...current, commit, tree }
     const result = await this.read(saved, file, blob)
-    check(result.bytes.equals(new Uint8Array(bytes)))
+    check(sameBytes(result.bytes, bytes))
     if (advance) {
       const parents = record(body.commit).parents
       check(pinned && commit !== current.commit && Array.isArray(parents) && parents.length === 1 && record(parents[0]).sha === current.commit)

@@ -343,3 +343,11 @@ it('keeps both originals and never overwrites a conflicting alternate copy', asy
     expect(fs.readFileSync(copy)).toEqual(other)
   } finally { fs.rmSync(dir, { recursive: true, force: true }) }
 })
+
+it('rejects inconsistent adapter metadata before reusing another picture’s inline output', async () => {
+  const first = inspect(Buffer.from(png, 'base64'))
+  const second = inspect(Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64'))
+  await expect(convertImageReferences({ file: path.resolve('doc.md'), markdown: '![a](a.png)\n\n![b](b.gif)',
+    action: 'embed', current: () => true, readImage: file => file.endsWith('a.png') ? first : { ...second, hash: first.hash },
+  })).rejects.toThrow('摘要相同但内容不同')
+})
