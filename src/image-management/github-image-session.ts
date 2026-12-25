@@ -3,7 +3,9 @@ import type { Repository } from './github-resources'
 import type { ImageRemoteProfile } from './image-settings'
 import type { ImageCredentialStore } from './image-credential-store'
 import { readLocal } from './image-inline'
-import { inspect } from './image-validation'
+import { inspect, single } from './image-validation'
+import { fetchRemoteImage } from './image-remote-fetch'
+import type { ImageSettings } from './image-settings'
 import { buildRemoteImageUrl } from './image-remote-index'
 
 /** Local choice, bound to this window and the exact saved profile. No credential or response cache. */
@@ -49,6 +51,18 @@ export class GitHubImageSession {
     const link = buildRemoteImageUrl({ profile, branch: head.branch, path: file })
     if (!link) throw Error('REMOTE_PATH_INVALID')
     return { link, ...await api.copyImage(head, file, bytes, beforeWrite) }
+  }
+  destination(settings: ImageSettings) {
+    if (!settings.enabled || settings.uploadService !== 'github') return
+    const profile = settings.remoteProfiles.find(p => p.enabled && (!settings.defaultRemoteProfileId || p.remoteProfileId === settings.defaultRemoteProfileId))
+    return profile && this.selected(profile)
+  }
+  async readSelected(url: string, signal: AbortSignal, current: () => boolean) {
+    const target = this.match(url)
+    if (target) return this.read(target, signal, current)
+    const fetched = await fetchRemoteImage(globalThis.fetch, url, single, signal)
+    if (!fetched.ok || !current()) throw Error('远端图片不可用，请核对链接和图库授权')
+    return inspect(Buffer.from(fetched.bytes.buffer, fetched.bytes.byteOffset, fetched.bytes.byteLength))
   }
   match(url: string) {
     const repos = [...this.connected.values()].filter(repo => this.selected(repo.profile) === repo)

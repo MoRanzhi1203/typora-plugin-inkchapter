@@ -996,6 +996,8 @@ export default class extends Plugin<InkChapterSettings> {
       if (old && old.locked === locked && old.lease === lease && old.library === library && old.project === project && old.view === view) return old.panel
       const panel = buildImageReferencePanel({
         lease, refs, locked, view, resources, library, project,
+        remote: !!this.imageGitHubSession,
+        cloud: () => !!this.imageGitHubSession?.destination(this.imageSettingsForEditor()),
         current: () => this.imageList?.panel === panel && this.source.isCurrent(lease),
         onMissingFiles: missing => {
           if (this.imageList?.panel !== panel || !this.source.isCurrent(lease)) return
@@ -1129,7 +1131,7 @@ export default class extends Plugin<InkChapterSettings> {
     }
   }
 
-  private async convertImages(action: InlineOperation | 'copy', image?: HTMLImageElement, selection?: ImageSelection): Promise<void> {
+  private async convertImages(action: InlineOperation | 'copy' | 'cloud', image?: HTMLImageElement, selection?: ImageSelection): Promise<void> {
     if (this.imageConversion) { this.tasks.info('墨章：已有图片任务正在运行'); return }
     const task = this.imageConversion = new AbortController()
     const feedback = this.tasks.begin('处理图片引用')
@@ -1168,7 +1170,19 @@ export default class extends Plugin<InkChapterSettings> {
       if (copying && !directory) throw Error('请先配置有效图库')
       if (copying && !this.imageAssetService) throw Error('图库索引暂不可用')
       if (!current() || (writing && !this.source.disk.allows(file, lease.markdown))) throw Error('文档或磁盘版本发生变化')
+      const session = this.imageGitHubSession
+      const cloud = action === 'cloud' && session?.destination(settings)
+      if (action === 'cloud' && !cloud) throw Error('请先连接默认云端图库并启用 GitHub 上传')
       const result = await convertImageReferences({
+        readRemote: selection && session ? url => session.readSelected(url, task.signal, current) : undefined,
+        upload: cloud && session ? async (image, beforeWrite) => {
+          const ext = image.format === 'jpeg' ? 'jpg' : image.format === 'svg+xml' ? 'svg' : image.format
+          const key = (cloud.profile.remoteDirectory ? cloud.profile.remoteDirectory + '/' : '') + image.hash + '.' + ext
+          await beforeWrite()
+          const saved = await session.upload(cloud, key, image.bytes, beforeWrite, task.signal, current)
+          feedback.progress(saved.reused ? '已核验并复用云端图片' : '已上传并读回图片，等待更新引用')
+          return saved.link
+        } : undefined,
         markdown: source, file, current, target, action: action === 'copy' ? 'embed' : action, directory,
         targets: selection?.targets, beforeCopy,
         progress: (done, total) => {
@@ -1177,7 +1191,10 @@ export default class extends Plugin<InkChapterSettings> {
           feedback.progress(text)
         },
         approveExtraction: (count, unique, bytes) => current() && this.source.disk.allows(file, lease.markdown) && window.confirm(
-          `将${action === 'migrate' ? '复制' : '提取'} ${unique} 张图片（${bytes} 字节）至 ${directory}，更新 ${count} 处引用。保留原文件。继续？`),
+          cloud ? '将 ' + unique + ' 张图片（' + bytes + ' 字节）写入 ' + cloud.profile.owner + '/' + cloud.profile.repository +
+            ' · ' + cloud.branch + ' · ' + (cloud.profile.remoteDirectory || '/') + ' 并更新 ' + count + ' 处引用。' +
+            (cloud.private ? '私有链接在未授权的环境中可能无法显示。' : '图片将公开可见。') + '继续？' :
+          `将${action === 'migrate' || selection ? '复制' : '提取'} ${unique} 张图片（${bytes} 字节）至 ${directory}，更新 ${count} 处引用。保留原文件。继续？`),
         validate: validateImageData,
       })
       if (!current()) throw Error('文档已变化，操作已停止')
@@ -1207,13 +1224,13 @@ export default class extends Plugin<InkChapterSettings> {
         }
       }
       if (!result.changed) { selection?.report('引用已是目标状态'); feedback.info('墨章：没有符合条件的图片'); return }
-      if (!copying && !image && !window.confirm(`将更新 ${result.changed} 处图片引用，涉及 ${result.unique} 张图片，文档变化 ${result.delta} 字节。继续？`)) {
+      if (!copying && !cloud && !image && !window.confirm(`将更新 ${result.changed} 处图片引用，涉及 ${result.unique} 张图片，文档变化 ${result.delta} 字节。继续？`)) {
         selection?.report('已取消，原引用未变')
         feedback.cancel('已取消，原引用未变')
         return
       }
       if (!current() || (copying && !await beforeCopy())) throw Error('文档或图库配置已变化，操作已停止')
-      await result.verifyAssets(copying ? beforeCopy : undefined)
+      await result.verifyAssets(copying || cloud || selection ? beforeCopy : undefined)
       if (!current() || (image && imageAt(image,source,file).referenceId !== target)) throw Error('图片已变化，未修改引用')
       this.source.commit(result.markdown, 'image', lease)
       selection?.report(`已更新 ${result.changed} 处引用，请保存`)

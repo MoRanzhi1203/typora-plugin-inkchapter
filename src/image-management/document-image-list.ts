@@ -18,12 +18,14 @@ export function buildImageReferencePanel(input: {
   resources?: number
   library?: string | null
   project?: string | null
+  cloud?: () => boolean
+  remote?: boolean
   locked: boolean
   onMissingFiles?(missing: ReadonlySet<string>): void
   current(): boolean
   copyImage(img: HTMLImageElement): Promise<string>
   copyText?(text: string, label: string): Promise<string>
-  convert(action: 'embed' | 'extract' | 'migrate', selection: ImageSelection): Promise<void>
+  convert(action: 'embed' | 'extract' | 'migrate' | 'cloud', selection: ImageSelection): Promise<void>
   cancel(): void
   share(): Promise<void>
   package(): void
@@ -240,7 +242,7 @@ export function buildImageReferencePanel(input: {
       if (live()) report('复制失败，请重试')
     }
   }, false, copies))
-  for (const [action, label] of [['embed','文档内嵌'], ['extract','本地项目'], ['migrate','集中图库']] as const) {
+  for (const [action, label] of [['embed','文档内嵌'], ['extract','本地项目'], ['migrate','集中图库'], ['cloud','云端图库']] as const) {
     const control = button(label, async () => {
       const chosen = checked()
       if (!chosen.length || !chosen.every(e => supports(e, action))) return report('请核对当前选择，不能混合处理远程或其他来源')
@@ -250,10 +252,12 @@ export function buildImageReferencePanel(input: {
     control.dataset.action = action
   }
   function supports({item}: typeof items[number], action: string) {
-    if (item.missing) return false
-    if (action === 'extract') return item.source === '内嵌' && input.project !== null
-    if (action === 'migrate') return item.source === '本地' && input.library !== null
-    return item.source === '本地' || item.source === '图库'
+    const remote = item.source === '远程' && !!input.remote
+    if (item.missing && !remote) return false
+    if (action === 'extract') return (remote || item.source === '内嵌' || item.source === '图库') && input.project !== null
+    if (action === 'migrate') return (remote || item.source === '本地' || item.source === '内嵌') && input.library !== null
+    if (action === 'cloud') return ['本地', '图库', '内嵌'].includes(item.source) && !!input.cloud?.()
+    return remote || item.source === '本地' || item.source === '图库'
   }
   function updateConversions(chosen: typeof items) {
     let available = false

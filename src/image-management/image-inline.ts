@@ -188,7 +188,9 @@ export function bindInlineFiles(enabled: () => boolean,
 }
 
 export async function convertImageReferences(input: {
-  markdown: string; file: string; action: InlineOperation; directory?: string
+  markdown: string; file: string; action: InlineOperation | 'cloud'; directory?: string
+  readRemote?: (url: string) => Promise<ReturnType<typeof inspect>>
+  upload?: (image: ReturnType<typeof inspect>, beforeWrite: () => Promise<void>) => Promise<string>
   /** Scoped bridge reads are checked against the document directory on every pass. */
   readImage?: (file:string) => ReturnType<typeof inspect>
   targets?: readonly string[]
@@ -199,6 +201,7 @@ export async function convertImageReferences(input: {
 }) {
   const { markdown, file, action, directory } = input
   if (Buffer.byteLength(markdown) > total) throw Error('文档超过 32 MiB，请使用资源包')
+  if (action === 'cloud' && (!input.targets?.length || !input.upload)) throw Error('请选择图片并连接云端图库')
   const refs = parseMarkdownImageReferences(markdown, file)
   const targets = input.targets && new Set(input.targets)
   const selected = refs.filter(r => targets ? targets.has(r.referenceId) : input.target ? r.referenceId === input.target : action === 'extract'
@@ -231,21 +234,27 @@ export async function convertImageReferences(input: {
     check()
     try {
       const { fsPath, kind, decoded: raw } = ref.resolved
-      if (!fsPath && kind !== 'data') throw Error('请先下载远程图片或修复引用')
-      if (action === 'extract' && kind !== 'data') throw Error('不是内嵌图片')
+      const remote = kind === 'remote' && targets && input.readRemote && ['extract', 'migrate', 'embed'].includes(action)
+      if (!fsPath && kind !== 'data' && !remote) throw Error('请先下载远程图片或修复引用')
+      if (action === 'extract' && kind !== 'data' && !targets) throw Error('不是内嵌图片')
       const key = fsPath ?? raw
       let image = assets.get(key)
       if (!image) {
-        image = fsPath ? input.readImage?.(fsPath) ?? await readLocal(fsPath) : decodeInlineImage(raw)
+        image = fsPath ? input.readImage?.(fsPath) ?? await readLocal(fsPath)
+          : remote ? await input.readRemote!(raw) : decodeInlineImage(raw)
+        check()
         if (fsPath) expectedFiles.set(fsPath, image.hash)
         decoded += image.bytes.length
         if (decoded > total) throw Error('图片总量超过限制，请使用资源包')
-        const uri = `data:image/${image.format};base64,${image.bytes.toString('base64')}`
-        if (!outputs.has(image.hash)) await input.validate?.(uri)
-        outputs.set(image.hash, uri)
+        if (!outputs.has(image.hash)) {
+          const inline = action === 'embed' || action === 'share'
+          const uri = inline || input.validate ? `data:image/${image.format};base64,${image.bytes.toString('base64')}` : ''
+          await input.validate?.(uri)
+          outputs.set(image.hash, inline ? uri : '')
+        }
         assets.set(key, image)
       }
-      if (action === 'extract' || action === 'migrate') pending.push({ ref, image })
+      if (action === 'extract' || action === 'migrate' || action === 'cloud') pending.push({ ref, image })
       else if (action === 'relative' || action === 'absolute') {
         if (!fsPath) throw Error('请先提取内嵌图片')
         const value = action === 'relative' ? path.relative(path.dirname(file), fsPath) : fsPath
@@ -287,6 +296,23 @@ export async function convertImageReferences(input: {
     check()
   }
   if (pending.length && expectedFiles.size) await verifyAssets()
+  if (action === 'cloud') {
+    const uploaded = new Map<string, string>()
+    for (const { ref, image } of pending) {
+      check()
+      let url = uploaded.get(image.hash)
+      if (!url) {
+        url = await input.upload!(image, () => verifyAssets(input.beforeCopy))
+        check()
+        const parsed = new URL(url)
+        if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.search || parsed.hash || /[\s<>"()]/.test(url))
+          throw Error('云端图片地址无效')
+        uploaded.set(image.hash, url)
+      }
+      replace(ref, url)
+    }
+    pending.length = 0
+  }
   const files = new Map<string, string>()
   for (const { ref, image } of pending) {
     check()

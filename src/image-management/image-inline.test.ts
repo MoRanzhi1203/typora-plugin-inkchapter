@@ -252,3 +252,53 @@ it('rejects revoked gallery policy and a replacement during the last policy refr
     expect(fs.readFileSync(target)).toEqual(bytes)
   } finally { fs.rmSync(directory, { recursive: true, force: true }) }
 })
+
+const modes = ['embed', 'extract', 'migrate', 'cloud'] as const
+it.each(modes.flatMap(from => modes.filter(to => from !== to).map(to => ({ from, to }))))(
+  'changes only the selected destination from $from to $to, preserving the other occurrence and figure links', async ({ from, to }) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ic-modes-'))
+    try {
+      const file = path.join(root, 'sample.md'), bytes = Buffer.from(png, 'base64')
+      const locations = { embed: uri, extract: 'project/a.png', migrate: 'gallery/a.png', cloud: 'https://example.test/a.png' }
+      for (const name of ['project', 'gallery']) {
+        fs.mkdirSync(path.join(root, name))
+        fs.writeFileSync(path.join(root, name, 'a.png'), new Uint8Array(bytes))
+      }
+      const original = locations[from]
+      const markdown = [
+        '![相同来源](' + original + ' "原生提示")', '[图 1 甲](#fig-first "ic:figure")',
+        '<img alt="说明" width="88" height="60" style="border:1px solid;float:right" title="原生标题" src="' + original + '">',
+        '[图 2 乙](#fig-second "ic:figure")', '参见[乙](#fig-second "ic:name")。',
+        '```md', '![示例](a.png)', '```',
+      ].join('\r\n\r\n')
+      const refs = parseMarkdownImageReferences(markdown, file)
+      expect(refs).toHaveLength(2)
+      const result = await convertImageReferences({ markdown, file, action: to, targets: [refs[1].referenceId], current: () => true,
+        directory: path.join(root, to === 'extract' ? 'project' : 'gallery'),
+        readRemote: async url => { expect(url).toBe(locations.cloud); return inspect(bytes) },
+        upload: async (image, check) => { await check(); expect(image.bytes).toEqual(bytes); return locations.cloud },
+      })
+      await result.verifyAssets()
+      const after = parseMarkdownImageReferences(result.markdown, file)
+      expect(result.changed).toBe(1)
+      expect(result.markdown).toBe(markdown.slice(0, refs[1].destinationStart) + after[1].rawDestination + markdown.slice(refs[1].destinationEnd))
+      expect(figureBindings(result.markdown)(after[1])).toMatchObject({ id: 'fig-second', name: '乙' })
+      if (to === 'embed' || to === 'cloud') expect(after[1].rawDestination).toBe(locations[to])
+      else {
+        expect(path.dirname(after[1].resolved.fsPath!)).toBe(path.join(root, to === 'extract' ? 'project' : 'gallery'))
+        expect(fs.readFileSync(after[1].resolved.fsPath!)).toEqual(bytes)
+      }
+    } finally { fs.rmSync(root, {recursive:true, force:true}) }
+  })
+
+it('does not issue a second upload for identical bytes or apply a remote result after a stale preview', async () => {
+  const markdown = '![一](' + uri + ')\n\n![二](' + uri + ')'
+  const file = path.resolve('doc.md'), targets = parseMarkdownImageReferences(markdown, file).map(r => r.referenceId)
+  let current = true, writes = 0
+  const run = (expire: boolean) => convertImageReferences({ markdown, file, action: 'cloud', targets, current: () => current,
+    upload: async (_, verify) => { await verify(); writes++; current = !expire; return 'https://example.test/a.png' },
+  })
+  expect((await run(false)).changed).toBe(2)
+  expect(writes).toBe(1)
+  await expect(run(true)).rejects.toThrow(/变化|取消/)
+})
