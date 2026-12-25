@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { GitHubImageSession } from './github-image-session'
 import { GitHubResources, type Repository } from './github-resources'
 import type { ImageCredentialStore } from './image-credential-store'
-import type { ImageRemoteProfile } from './image-settings'
+import { DEFAULT_IMAGE_SETTINGS, type ImageRemoteProfile } from './image-settings'
 
 const profile: ImageRemoteProfile = { remoteProfileId: 'private', provider: 'github', owner: 'example', repository: 'pictures',
   enabled: true, visibility: 'private', branch: 'main', remoteDirectory: 'images', urlStrategy: 'raw', customUrlBase: '', credentialReferenceId: 'reference' }
@@ -105,4 +105,24 @@ describe('private gallery grants', () => {
     await denied.restore()
     expect(denied.preview(url)).toBeUndefined()
   })
+})
+
+it('recognizes private conversion sources without guessing from paths or unverified profiles', async () => {
+  const { open } = setup()
+  expect(open().privateSource(url)).toBe(true)
+  const auto = { ...profile, visibility: undefined }
+  const session = open(auto)
+  const settings = { ...DEFAULT_IMAGE_SETTINGS, enabled: true, uploadService: 'github' as const, remoteProfiles: [auto] }
+  expect(session.privateCloud(settings)).toBe(false)
+  expect(session.privateCloud({ ...settings, remoteProfiles: [profile] })).toBe(true)
+  expect(session.privateSource(url)).toBe(false)
+  await session.connect(auto, () => true)
+  expect(session.privateCloud(settings)).toBe(true)
+  for (const link of [url, 'https://github.com/Example/Pictures/blob/main/a.png', 'https://api.github.com/repos/example/pictures/contents/a.png']) {
+    expect(session.privateSource(link)).toBe(true)
+  }
+  expect(session.privateSource(url.replace('pictures/', 'pictures-public/'))).toBe(false)
+  expect(session.privateSource(url.replace('githubusercontent.com','example.com'))).toBe(false)
+  await expect(session.readSelected(url, new AbortController().signal, () => true)).rejects.toThrow('PRIVATE_CONVERSION')
+  expect(session.preview(url)?.repo.private).toBe(true)
 })

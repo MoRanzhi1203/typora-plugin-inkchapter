@@ -1,4 +1,5 @@
 import * as fs from 'fs'
+import { privateConversion } from './github-connection-test'
 import { objectListLabel, type DocumentObjectRegistry } from '../heading-numbering/document-object-registry'
 import { listFilter } from '../utils/ui-interaction'
 import type { SourceLease } from '../infrastructure/document-source-transaction'
@@ -36,6 +37,8 @@ export function buildImageReferencePanel(input: {
   library?: string | null
   project?: string | null
   cloud?: () => boolean
+  privateCloud?: () => boolean
+  privateSource?: (url: string) => boolean
   remote?: boolean
   connectPrivate?(url: string): (() => void) | undefined
   copyResources?(action: 'upload' | 'download', rows: ReturnType<typeof parseMarkdownImageReferences>,
@@ -314,12 +317,21 @@ export function buildImageReferencePanel(input: {
       if (live()) report('复制失败，请重试')
     }
   }, false, copies))
+  const warning = document.createElement('div')
+  warning.setAttribute('role', 'note')
+  storage.append(warning)
   const menu = storage.closest('details')!
   const summary = menu.querySelector('summary')!
   const scope = (chosen: typeof items) => chosen.length ? chosen : matching.length === items.length ? items : []
   const destinations = [['cloud','云端链接'], ['embed','文档内嵌'], ['migrate','集中图库'], ['extract','项目目录']] as const
-  function plan(rows: typeof items, action: typeof destinations[number][0], targets?: string[]) {
+  function restrictions(rows: typeof items) {
+    const ref = rows.find(({item}) => item.source === '远程' && input.privateSource?.(item.ref.resolved.decoded))?.item.ref
+    const cloud = input.privateCloud?.() && rows.some(({item}) => item.source !== '远程')
+    return { line: ref?.startLine, cloud }
+  }
+  function plan(rows: typeof items, action: typeof destinations[number][0], blocked: ReturnType<typeof restrictions>, targets?: string[]) {
     if (input.locked) return '文档已锁定'
+    if (action === 'cloud' ? blocked.cloud : blocked.line) return '暂不支持私有库'
     let count = 0
     for (const {item, project} of rows) {
       if (item.source === '异常' || (item.missing && item.source !== '远程')) return '第 ' + item.ref.startLine + ' 行图片异常'
@@ -340,7 +352,7 @@ export function buildImageReferencePanel(input: {
       const rows = scope(checked())
       if (!rows.length) return report('请先选择图片')
       const targets: string[] = []
-      const result = plan(rows, action, targets)
+      const result = plan(rows, action, restrictions(rows), targets)
       if (typeof result === 'string') return report(result)
       await runTask(() => input.convert(action, {lease, targets, report}))
     }, input.locked, storage)
@@ -396,8 +408,13 @@ export function buildImageReferencePanel(input: {
     menu.hidden = !rows.length
     if (menu.hidden || summary.textContent !== label) menu.open = false
     summary.textContent = label
+    const blocked = restrictions(rows)
+    warning.hidden = !blocked.line && !blocked.cloud
+    warning.textContent = warning.hidden ? '' : privateConversion +
+      (blocked.line ? '第 ' + blocked.line + ' 行是私库图片，请只勾选其他图片。' : '') +
+      (blocked.cloud ? '转为云端链接前，请将默认图库切换为公开库。' : '')
     for (const {control, action} of controls) {
-      const result = plan(rows, action)
+      const result = plan(rows, action, blocked)
       control.disabled = !rows.length || typeof result === 'string' || !cancel.hidden
       const hint = typeof result === 'string' ? result : '更新 ' + result + ' 处'
       control.dataset.hint = hint

@@ -5,7 +5,7 @@ import { inlineDocumentIssue, paragraphEnd } from './image-source-insertion'
 import { sameBytes, exceedsInlineLimit, inlineParagraphError, inlineParagraphLimit, single, inspect, decodeInlineImage, validateImageData } from './image-validation'
 export { decodeInlineImage, validateImageData, inspectImageBytes } from './image-validation'
 import { readImageBytes } from './image-signature'
-import { githubErrorMessage } from './github-connection-test'
+import { githubErrorMessage, privateConversion } from './github-connection-test'
 import { migrationPathExists } from './migration-path-exists'
 import { applySourcePatches } from '../infrastructure/document-source-transaction'
 import { parseMarkdownImageReferences, type MarkdownImageReference } from './image-asset-model'
@@ -193,13 +193,19 @@ export function bindInlineFiles(enabled: () => boolean,
 }
 
 export class RemoteImageReadError extends Error {
-  constructor(line: number, cause: unknown) {
-    super('第 ' + line + ' 行：远端图片读取失败。' + (githubErrorMessage(cause) ?? '请核对链接；私库图片请在“⋯ → 打开图库管理”中连接后重试。'))
+  constructor(line: number, cause: unknown, url = '') {
+    const blocked = cause instanceof Error && cause.message === 'PRIVATE_CONVERSION'
+    super('第 ' + line + ' 行：' + (blocked ? '' : '远端图片读取失败。') +
+      (githubErrorMessage(cause) ?? '请核对链接和网络。' +
+        (/^https:\/\/(?:raw\.githubusercontent\.com|(?:api\.)?github\.com)\//i.test(url) ? privateConversion : '')))
+    this.privateSource = blocked
   }
+  readonly privateSource: boolean
 }
 
 export async function convertImageReferences(input: {
   markdown: string; file: string; action: InlineOperation | 'cloud'; directory?: string
+  privateSource?: (url: string) => boolean
   readRemote?: (url: string) => Promise<ReturnType<typeof inspect>>
   upload?: (image: ReturnType<typeof inspect>, beforeWrite: () => Promise<void>) => Promise<string>
   /** Scoped bridge reads are checked against the document directory on every pass. */
@@ -220,6 +226,10 @@ export async function convertImageReferences(input: {
     ? r.resolved.kind === 'data' : action === 'embed' || action === 'migrate' ? !!r.resolved.fsPath : true)
   if (input.target && selected.length !== 1) throw Error('图片引用已变化')
   if (input.targets && selected.length !== input.targets.length) throw Error('所选图片引用已变化')
+  if (input.privateSource && ['extract','migrate','embed'].includes(action)) {
+    const blocked = selected.find(r => r.resolved.kind === 'remote' && input.privateSource!(r.resolved.decoded))
+    if (blocked) throw new RemoteImageReadError(blocked.startLine, Error('PRIVATE_CONVERSION'))
+  }
   const check = () => { if (!input.current()) throw Error('文档已变化或任务已取消') }
   const assets = new Map<string, ReturnType<typeof inspect>>()
   const patches: Array<{ start: number; before: string; after: string }> = []
@@ -255,7 +265,7 @@ export async function convertImageReferences(input: {
         if (fsPath) image = input.readImage?.(fsPath) ?? await readLocal(fsPath, undefined, inline)
         else if (remote) {
           try { image = await input.readRemote!(raw) }
-          catch (error) { throw new RemoteImageReadError(ref.startLine, error) }
+          catch (error) { throw new RemoteImageReadError(ref.startLine, error, raw) }
         } else image = decodeInlineImage(raw)
         check()
         if (fsPath) expectedFiles.set(fsPath, image.hash)

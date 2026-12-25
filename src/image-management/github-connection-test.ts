@@ -17,7 +17,10 @@ export interface GitHubJsonResponse {
   limited?: boolean
 }
 
+export const privateConversion = '图片转换暂不支持 GitHub 私有库。'
 const githubErrors = new Map([
+  ['PRIVATE_CONVERSION', privateConversion + '请只勾选其他图片。'],
+  ['PRIVATE_DESTINATION', privateConversion + '请将默认图库切换为公开库，或选择本地存储。'],
   ['GALLERY_GRANT', '无法更新本机授权，请检查系统安全存储后重试。'],
   ['GITHUB_AUTH', 'GitHub 认证失败，请检查当前登录或凭据。'],
   ['GITHUB_LIMIT', 'GitHub 请求达到限额，请稍后再试。'],

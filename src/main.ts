@@ -1146,6 +1146,8 @@ export default class extends Plugin<InkChapterSettings> {
       const panel = buildImageReferencePanel({
         lease, refs, locked, view, resources, library, project,
         remote: !!this.imageGitHubSession,
+        privateSource: url => !!this.imageGitHubSession?.privateSource(url),
+        privateCloud: () => !!this.imageGitHubSession?.privateCloud(this.imageSettingsForEditor()),
         connectPrivate: url => {
           const profile = this.imageGitHubSession?.connectionFor(url)
           if (profile) return () => {
@@ -1349,9 +1351,11 @@ export default class extends Plugin<InkChapterSettings> {
       if (copying && !this.imageAssetService) throw Error('图库索引暂不可用')
       if (!current() || (writing && !this.source.disk.allows(file, lease.markdown))) throw Error('文档或磁盘版本发生变化')
       const session = this.imageGitHubSession
+      if (action === 'cloud' && session?.privateCloud(settings)) throw Error('PRIVATE_DESTINATION')
       const cloud = action === 'cloud' && session?.destination(settings)
       if (action === 'cloud' && !cloud) throw Error('请先连接默认云端图库并启用 GitHub 上传')
       const result = await convertImageReferences({
+        privateSource: session ? url => session.privateSource(url) : undefined,
         readRemote: selection && session ? url => session.readSelected(url, task.signal, current) : undefined,
         upload: cloud && session ? async (image, beforeWrite) => {
           const key = (cloud.profile.remoteDirectory ? cloud.profile.remoteDirectory + '/' : '') + imageObjectName(image)
@@ -1428,7 +1432,8 @@ export default class extends Plugin<InkChapterSettings> {
         return
       }
       selection?.report(detail)
-      feedback.issue(failure('IMG','convert',detail,e,'请重新检查图片引用后再试。'))
+      const blocked = e instanceof RemoteImageReadError ? e.privateSource : e instanceof Error && e.message === 'PRIVATE_DESTINATION'
+      feedback.issue(failure('IMG','convert',detail,e,blocked ? '原引用未更改。' : '请重新检查图片引用后再试。'))
     } finally {
       feedback.close()
       if (this.imageConversion === task) this.imageConversion = undefined

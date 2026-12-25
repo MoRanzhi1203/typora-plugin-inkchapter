@@ -298,12 +298,12 @@ it('copies only the visible selection, retries only its failure and never invoke
 function mixedPanel(markdown = [
   '![项目](assets/a.png)', '![图库](library/b.png)', '![内嵌](data:image/png;base64,AQID)',
   '![公库](https://example.test/a.png)', '![私库](https://example.test/b.png)', '![再次引用](assets/a.png)',
-].join('\n\n'), cloud = () => true) {
+].join('\n\n'), cloud = () => true, privateSource?: (url: string) => boolean, privateCloud?: () => boolean) {
   const lease = { key:'D:/doc/demo.md', editor:{}, renderer:'test', revision:1, generation:1, markdown }
   const refs = parseMarkdownImageReferences(markdown,lease.key)
   const convert = vi.fn(), nop = vi.fn()
   const root = buildImageReferencePanel({ lease, refs, locked:false, current:()=>true, convert, remote:true,
-    project:'D:/doc/assets', library:'D:/doc/library', cloud, copyImage:nop, cancel:nop, share:nop,
+    project:'D:/doc/assets', library:'D:/doc/library', cloud, privateSource, privateCloud, copyImage:nop, cancel:nop, share:nop,
     package:nop, receive:nop, offline:nop, pin:nop, projectMigration:nop })
   const control = (action:string) => root.querySelector<HTMLButtonElement>('[data-action="' + action + '"]')!
   return {root, convert, refs, control}
@@ -360,4 +360,29 @@ it('refreshes cloud availability when reopening storage without changing the sel
   }
   control('cloud').click()
   expect(convert).not.toHaveBeenCalled()
+})
+
+it('warns only for affected conversions and clears the warning when only public images are chosen', () => {
+  const { root, control, convert } = mixedPanel(undefined, undefined, url => url.endsWith('/b.png'))
+  document.body.replaceChildren(root)
+  const note = root.querySelector<HTMLElement>('.ic-image-storage [role=note]')!
+  expect(note.textContent).toContain('第 9 行')
+  expect(note.textContent).toContain('暂不支持 GitHub 私有库')
+  for (const action of ['embed','extract','migrate']) expect(control(action).disabled).toBe(true)
+  expect(control('cloud').disabled).toBe(false)
+  const checks = root.querySelectorAll<HTMLInputElement>('.ic-image-rows input')
+  checks[3].click()
+  expect(note.hidden).toBe(true)
+  expect(control('embed').disabled).toBe(false)
+  checks[4].click()
+  expect(note.hidden).toBe(false)
+  control('embed').click()
+  expect(convert).not.toHaveBeenCalled()
+})
+
+it('explains a private cloud destination without disabling local conversions', () => {
+  const { root, control } = mixedPanel(undefined, undefined, undefined, () => true)
+  expect(control('cloud').disabled).toBe(true)
+  expect(root.querySelector('.ic-image-storage [role=note]')!.textContent).toContain('公开')
+  expect(control('embed').disabled).toBe(false)
 })

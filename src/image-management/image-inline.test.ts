@@ -360,7 +360,7 @@ it('stops on a failed remote read, identifies its line and never echoes transpor
   const run = convertImageReferences({markdown, file, targets, action:'embed', current:()=>true,
     readRemote:async () => { reads++; throw Error('sensitive transport detail') }})
   await expect(run).rejects.toThrow(/^第 3 行：远端图片读取失败/)
-  await expect(run).rejects.not.toThrow(/sensitive|private[.]png/)
+  await expect(run).rejects.not.toThrow(/sensitive|private[.]png|私有库/)
   expect(reads).toBe(1)
 })
 
@@ -370,4 +370,15 @@ it('keeps the known access error when a remote reader rejects before returning a
   const targets = parseMarkdownImageReferences(markdown,file).map(r => r.referenceId)
   await expect(convertImageReferences({markdown, file, targets, action:'migrate', current:()=>true,
     readRemote:() => { throw Error('GITHUB_READ_DENIED') }})).rejects.toThrow('第 1 行：远端图片读取失败。当前凭据没有读取权限。')
+})
+
+it.each(['embed','migrate','extract'] as const)('blocks a mixed private selection before any %s reads', async action => {
+  const markdown = '![a](https://example.test/a.png)\n\n![b](https://example.test/b.png)'
+  const file = path.resolve('test.md')
+  const targets = parseMarkdownImageReferences(markdown,file).map(r => r.referenceId)
+  let reads = 0
+  await expect(convertImageReferences({ markdown, file, targets, action, current:()=>true,
+    privateSource:url => url.endsWith('/b.png'), readRemote:async () => { reads++; throw Error() }
+  })).rejects.toThrow('第 3 行：图片转换暂不支持 GitHub 私有库')
+  expect(reads).toBe(0)
 })

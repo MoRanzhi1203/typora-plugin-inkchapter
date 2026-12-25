@@ -5039,6 +5039,7 @@ body.inkchapter-academic-width #write {
     .ic-image-ops .ic-list-menu { bottom: 100%; left: 0; right: auto; width: 142px; }
     .ic-image-storage .ic-list-menu {
       width: min(230px, 70vw);
+      [role=note] { color: var(--ic-warning); font-size: 12px; line-height: 1.5; white-space: normal; padding: 3px 6px; }
       button { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
       button::after { content: attr(data-hint); font-size: 12px; color: var(--ic-caption); }
     }

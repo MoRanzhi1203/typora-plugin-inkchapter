@@ -137,16 +137,29 @@ export class GitHubImageSession {
     this.invalidate?.()
     return true
   }
-  connectionFor(url: string) {
-    if (this.match(url)) return
+  private galleryProfiles(url: string) {
     let link: URL
     try { link = new URL(url) } catch { return }
     if (link.protocol !== 'https:' || link.username || link.password || link.port ||
       !['raw.githubusercontent.com','github.com','api.github.com'].includes(link.hostname)) return
     const base = link.hostname === 'api.github.com' ? '/repos/' : '/'
-    const profiles = this.profiles().filter(p => p.enabled && p.visibility !== 'public' &&
-      link.pathname.toLowerCase().startsWith((base + p.owner + '/' + p.repository + '/').toLowerCase()))
+    const pathname = link.pathname.toLowerCase()
+    return this.profiles().filter(p => p.enabled && p.visibility !== 'public' &&
+      pathname.startsWith((base + p.owner + '/' + p.repository + '/').toLowerCase()))
+  }
+  connectionFor(url: string) {
+    if (this.match(url)) return
+    const profiles = this.galleryProfiles(url) ?? []
     if (profiles.length === 1) return profiles[0]
+  }
+  private isPrivate(profile: ImageRemoteProfile) {
+    if (profile.visibility === 'private') return true
+    const id = profile.remoteProfileId
+    const repo = this.connected.get(id) ?? this.saved.get(id)
+    return !!repo?.private && JSON.stringify(repo.profile) === JSON.stringify(profile)
+  }
+  privateSource(url: string) {
+    return !!this.galleryProfiles(url)?.some(profile => this.isPrivate(profile))
   }
   preview(url: string) {
     const repos = new Map([...this.saved, ...this.connected])
@@ -202,12 +215,20 @@ export class GitHubImageSession {
     if (!link) throw Error('REMOTE_PATH_INVALID')
     return { link, ...await api.copyImage(head, file, bytes, beforeWrite) }
   }
-  destination(settings: ImageSettings) {
+  private defaultGallery(settings: ImageSettings) {
     if (!settings.enabled || settings.uploadService !== 'github') return
-    const profile = settings.remoteProfiles.find(p => p.enabled && (!settings.defaultRemoteProfileId || p.remoteProfileId === settings.defaultRemoteProfileId))
+    return settings.remoteProfiles.find(p => p.enabled && (!settings.defaultRemoteProfileId || p.remoteProfileId === settings.defaultRemoteProfileId))
+  }
+  privateCloud(settings: ImageSettings) {
+    const profile = this.defaultGallery(settings)
+    return !!profile && this.isPrivate(profile)
+  }
+  destination(settings: ImageSettings) {
+    const profile = this.defaultGallery(settings)
     return profile && this.selected(profile)
   }
   async readSelected(url: string, signal: AbortSignal, current: () => boolean) {
+    if (this.privateSource(url)) throw Error('PRIVATE_CONVERSION')
     const target = this.match(url)
     if (target) return this.read(target, signal, current)
     const fetched = await fetchRemoteImage(globalThis.fetch, url, single, signal)

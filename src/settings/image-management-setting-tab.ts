@@ -985,6 +985,7 @@ export class ImageManagementSettingTab extends SettingTab {
 
     this.addSetting(s => {
       s.addName('图库名称与可见性')
+      s.addDescription('图片转换暂不支持 GitHub 私有库。已授权的私库图片仍可预览。转为云端链接时，请使用公开图库。')
       s.addInput('text', input => {
         this.profileName = input
         input.placeholder = '可选名称'
