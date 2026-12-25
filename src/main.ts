@@ -1090,7 +1090,7 @@ export default class extends Plugin<InkChapterSettings> {
             if (!await verify()) throw Error('文档或图片配置发生变化。')
             return fsPath ? readLocal(fsPath) : decodeInlineImage(decoded)
           }
-          return transferGalleryItem({ ...ctx, current }, { name:'', address:'', size:0, read }, undefined, remote, false, task.signal, true)
+          return transferGalleryItem({ ...ctx, current }, { name:'', address:'', size:0, read }, undefined, remote, 'copy', task.signal, true)
         }
         if (kind !== 'remote' || !download || !project) throw Error('请选择远端图片并配置项目目录。')
         const saved = await download.download({ url:decoded, placement:'project', projectDirectory:project,

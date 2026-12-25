@@ -40,12 +40,12 @@ async function removeOwnedIncompleteFile(
   } catch { /* A replaced or inaccessible path is not ours to remove. */ }
 }
 
-export function imageObjectName(image: ReturnType<typeof inspect>) {
+export function imageObjectName(image: ReturnType<typeof inspect>, alternate = false) {
   const extension = image.format === 'jpeg' ? 'jpg' : image.format === 'svg+xml' ? 'svg' : image.format
-  return image.hash + '.' + extension
+  return image.hash + (alternate ? '-copy.' : '.') + extension
 }
 
-export async function extract(dir: string, image: ReturnType<typeof inspect>, current: () => boolean, reused?: () => void) {
+export async function extract(dir: string, image: ReturnType<typeof inspect>, current: () => boolean, reused?: () => void, alternate = false) {
   // Reject redirected ancestors before mkdir: realpath alone would silently
   // authorize a different gallery, including one reached through a junction.
   if (/^(?:\\\\|\/\/)/.test(dir)) throw Error('请先选择本地图库目录')
@@ -57,7 +57,7 @@ export async function extract(dir: string, image: ReturnType<typeof inspect>, cu
   if (!await localImagePathExists(dir, true)) throw Error('图库路径已变化')
   const root = await fs.realpath(dir)
   if (!current()) throw Error('文档已变化或任务已取消')
-  const dest = path.join(root, imageObjectName(image))
+  const dest = path.join(root, imageObjectName(image, alternate))
   let handle: Awaited<ReturnType<typeof fs.open>>
   try { handle = await fs.open(dest, 'wx') }
   catch (e) {

@@ -61,3 +61,47 @@ it('requires explicit disclosure before a private to public copy and releases pr
     expect(revoke).toHaveBeenCalledWith('blob:preview')
   } finally { vi.unstubAllGlobals() }
 })
+
+it('keeps the chosen destination across redraws and clears stale comparisons and retries on change', async () => {
+  const { root, click, boxes, close } = setup()
+  await vi.waitFor(() => expect(boxes()).toHaveLength(3))
+  const target = () => root.querySelector<HTMLSelectElement>('[aria-label="目标云端图库"]')!
+  boxes()[0].click()
+  target().selectedIndex = 1; target().dispatchEvent(new Event('change'))
+  boxes()[1].click()
+  expect(target().selectedIndex).toBe(1)
+  vi.mocked(transferGalleryItem).mockResolvedValueOnce('已同步').mockRejectedValueOnce(Error('REMOTE_CONFLICT'))
+  click('检查云端副本')
+  await vi.waitFor(() => expect(root.textContent).toContain('重试失败项'))
+  expect(target().selectedIndex).toBe(1)
+  expect(root.textContent).toContain('已同步')
+  target().selectedIndex = 0; target().dispatchEvent(new Event('change'))
+  expect(root.textContent).not.toMatch(/已同步|重试失败项|失败 1/)
+  expect(transferGalleryItem).toHaveBeenCalledTimes(2)
+  close()
+})
+
+it('only offers a new copy for differing content, confirms visibility and skips without writing', async () => {
+  const { root, click, boxes, files, confirm, close } = setup()
+  await vi.waitFor(() => expect(boxes()).toHaveLength(3))
+  boxes().forEach(box => box.click())
+  const target = root.querySelector<HTMLSelectElement>('[aria-label="目标云端图库"]')!
+  target.selectedIndex = 1; target.dispatchEvent(new Event('change'))
+  vi.mocked(transferGalleryItem).mockResolvedValueOnce('已同步').mockResolvedValueOnce('内容不同').mockResolvedValueOnce('未找到对应文件')
+  click('检查云端副本')
+  await vi.waitFor(() => expect(root.textContent).toContain('另存副本'))
+  confirm.mockReturnValue(false); click('另存副本')
+  expect(confirm).toHaveBeenCalledWith(expect.stringMatching(/将公开.*1 张.*-copy/))
+  expect(transferGalleryItem).toHaveBeenCalledTimes(3)
+  click('跳过')
+  expect(boxes().map(box => box.checked)).toEqual([true,false,true])
+  boxes()[1].click()
+  confirm.mockReturnValue(true); vi.mocked(transferGalleryItem).mockResolvedValueOnce('已复制')
+  click('另存副本')
+  await vi.waitFor(() => expect(root.textContent).toContain('已复制'))
+  const calls = vi.mocked(transferGalleryItem).mock.calls
+  expect(calls).toHaveLength(4)
+  expect(calls[3][1]).toBe(files[1])
+  expect(calls[3][4]).toBe('alternate')
+  close()
+})

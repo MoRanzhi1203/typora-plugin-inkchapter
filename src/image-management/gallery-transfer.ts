@@ -60,7 +60,8 @@ export function galleryObjectUrl(image: Image) {
 
 /** Copies never edit the document. Only byte-verified pairs qualify as synchronized. */
 export async function transferGalleryItem(ctx: GalleryContext, item: GalleryItem, source: Repository | undefined,
-  destination: Repository | undefined, checkOnly: boolean, signal: AbortSignal, approvedPublic = false) {
+  destination: Repository | undefined, mode: 'copy' | 'check' | 'alternate', signal: AbortSignal, approvedPublic = false) {
+  const checkOnly = mode === 'check'
   const current = () => !signal.aborted && ctx.current() && (!source || ctx.session?.selected(source.profile) === source)
     && (!destination || ctx.session?.selected(destination.profile) === destination)
   const check = () => { if (!current()) throw Error('SOURCE_CHANGED') }
@@ -70,7 +71,7 @@ export async function transferGalleryItem(ctx: GalleryContext, item: GalleryItem
   if (destination && !checkOnly && !destination.private && !approvedPublic) throw Error('公开上传需要确认。')
   const image = await item.read()
   check()
-  const file = imageObjectName(image)
+  const file = imageObjectName(image, mode === 'alternate')
   if (!checkOnly) {
     const url = galleryObjectUrl(image)
     try { await decodedDimensions(url, signal) } finally { URL.revokeObjectURL(url) }
@@ -98,7 +99,7 @@ export async function transferGalleryItem(ctx: GalleryContext, item: GalleryItem
     return local.bytes.equals(new Uint8Array(image.bytes.buffer, image.bytes.byteOffset, image.bytes.byteLength)) ? '已同步' : '内容不同'
   }
   let reused = false
-  await extract(dir, image, current, () => { reused = true })
+  await extract(dir, image, current, () => { reused = true }, mode === 'alternate')
   check()
   return reused ? '已复用' : '已复制'
 }

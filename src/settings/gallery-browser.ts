@@ -46,6 +46,8 @@ export function openGallery(root: HTMLElement, ctx: GalleryHost) {
   for (const repo of repos) picker.add(new Option(galleryLabel(repo), repo.profile.remoteProfileId))
   const preferred = repos.findIndex(r => r.profile.remoteProfileId === ctx.settings.defaultRemoteProfileId)
   if (preferred >= 0) picker.selectedIndex = preferred
+  let targetId = ctx.settings.defaultRemoteProfileId
+  let resultTarget: Repository | undefined
   const source = () => cloud ? repos[picker.selectedIndex] : undefined
   picker.onchange = () => switchTab(true)
   const back = button(top,'上一级', () => { parts.pop(); void load() })
@@ -121,7 +123,7 @@ export function openGallery(root: HTMLElement, ctx: GalleryHost) {
       const file = await pickImageFileNative({ description: '导入本地集中图库' })
       if (!file || !current()) return '已取消导入'
       const item = { name: '', size: 0, address: file, read: () => readLocal(file) }
-      const result = await transferGalleryItem(ctx, item, undefined, undefined, false, batch!.signal)
+      const result = await transferGalleryItem(ctx, item, undefined, undefined, 'copy', batch!.signal)
       if (current()) { parts = []; await load() }
       return result + '到图库根目录'
     }))
@@ -130,15 +132,32 @@ export function openGallery(root: HTMLElement, ctx: GalleryHost) {
     const targets = repos.filter(r => !repo || r.id !== repo.id)
     if (targets.length) {
       const target = el('select',tools); target.setAttribute('aria-label','目标云端图库')
-      for (const r of targets) target.add(new Option(galleryLabel(r)))
-      const preferred = targets.findIndex(r => r.profile.remoteProfileId === ctx.settings.defaultRemoteProfileId)
-      if (preferred >= 0) target.selectedIndex = preferred
+      for (const r of targets) target.add(new Option(galleryLabel(r), r.profile.remoteProfileId))
+      if (targetId && targets.some(r => r.profile.remoteProfileId === targetId)) target.value = targetId
       const dest = () => targets[target.selectedIndex]
+      target.onchange = () => {
+        targetId = target.value
+        states.clear(); errors.replaceChildren(); report.textContent = ''; draw()
+      }
       if (ctx.settings.uploadService === 'github') button(tools, repo ? '跨仓复制' : '上传选中图片', () => transfer(chosen, repo, dest()))
       else el('small',tools,'请先启用 GitHub 上传服务')
-      if (!repo) button(tools,'检查云端副本', () => transfer(chosen, repo, dest(), true))
+      if (!repo) button(tools,'检查云端副本', () => transfer(chosen, repo, dest(), 'check'))
     } else if (!repo) el('small',tools,'请先连接云端图库')
-    if (repo) button(tools,'检查本地副本', () => transfer(chosen, repo, undefined, true))
+    if (repo) button(tools,'检查本地副本', () => transfer(chosen, repo, undefined, 'check'))
+    const conflicts = chosen.filter(item => states.get(item) === '内容不同')
+    if (conflicts.length) {
+      const keep = repo ? '保留本地' : '保留云端'
+      el('small', tools, conflicts.length + ' 张内容不同，两端原件均不覆盖')
+      for (const label of [keep, '跳过']) button(tools, label, () => {
+        for (const item of conflicts) {
+          selected.delete(item)
+          if (label === keep) states.set(item, '已选择' + keep)
+        }
+        draw()
+      })
+      if (repo || ctx.settings.uploadService === 'github')
+        button(tools, '另存副本', () => transfer(conflicts, repo, resultTarget, 'alternate'))
+    }
     if (chosen.length !== 1) return
     for (const action of ['复制引用','复制图片','插入文末','打开所在目录'] as const) {
       if (repo && action === '打开所在目录') continue
@@ -158,21 +177,24 @@ export function openGallery(root: HTMLElement, ctx: GalleryHost) {
       busy = false; batch = undefined; cancel.hidden = true
     }
   }
-  function transfer(items: GalleryItem[], repo?: Repository, dest?: Repository, checkOnly = false) {
+  function transfer(items: GalleryItem[], repo?: Repository, dest?: Repository, mode: 'copy' | 'check' | 'alternate' = 'copy') {
     const target = dest ? galleryLabel(dest) + ' · ' + galleryPath(dest) : ctx.settings.globalLibrary.root + '/images'
     const visibility = dest && !dest.private ? (repo?.private ? '私有图片将公开，' : '图片将公开，') : ''
-    if (!checkOnly && !ctx.confirm(visibility + '复制 ' + items.length + ' 张图片到 ' + target + '？按内容命名，保留来源，不修改文稿。')) return
+    const note = mode === 'alternate' ? '以内容哈希加 -copy 另存，保留两端原件。' : '按内容命名，保留来源，不修改文稿。'
+    if (mode !== 'check' && !ctx.confirm(visibility + '复制 ' + items.length + ' 张图片到 ' + target + '？' + note)) return
     void run(async () => {
+      if (resultTarget !== dest) states.clear()
+      resultTarget = dest
       const { signal } = batch!
       const { failed, text } = await imageBatch(items, () => current() && !signal.aborted,
-        item => transferGalleryItem(ctx, item, repo, dest, checkOnly, signal, !!dest && !checkOnly),
+        item => transferGalleryItem(ctx, item, repo, dest, mode, signal, !!dest && mode !== 'check'),
         note => { report.textContent = note }, (item, status, error) => {
           states.set(item, status)
           if (error) el('small', errors, item.name + '：' + error)
         })
       if (current()) {
         draw()
-        if (failed.length) button(errors,'重试失败项', () => transfer(failed, repo, dest, checkOnly))
+        if (failed.length) button(errors,'重试失败项', () => transfer(failed, repo, dest, mode))
       }
       return text
     })

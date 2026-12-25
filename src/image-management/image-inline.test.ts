@@ -5,7 +5,7 @@ import { inspect } from './image-validation'
 import * as os from 'os'
 import * as path from 'path'
 import * as fs from 'fs'
-import { convertImageReferences, decodeInlineImage, inlineFileTokens, imageInsertionPoint } from './image-inline'
+import { extract, convertImageReferences, decodeInlineImage, inlineFileTokens, imageInsertionPoint } from './image-inline'
 import { parseMarkdownImageReferences } from './image-asset-model'
 import { rewriteReferenceDestination } from './image-reference-rewrite'
 import { editImage } from './image-properties'
@@ -324,4 +324,22 @@ it('does not issue a second upload for identical bytes or apply a remote result 
   expect((await run(false)).changed).toBe(2)
   expect(writes).toBe(1)
   await expect(run(true)).rejects.toThrow(/变化|取消/)
+})
+
+it('keeps both originals and never overwrites a conflicting alternate copy', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ic-copy-'))
+  try {
+    const image = inspect(Buffer.from(png, 'base64'))
+    const original = path.join(dir, image.hash + '.png')
+    const other = Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64')
+    fs.writeFileSync(original, new Uint8Array(other))
+    const save = () => extract(dir, image, () => true, undefined, true)
+    const copy = await save()
+    expect(path.basename(copy)).toBe(image.hash + '-copy.png')
+    expect(await save()).toBe(copy)
+    fs.writeFileSync(copy, new Uint8Array(other))
+    await expect(save()).rejects.toThrow('冲突')
+    expect(fs.readFileSync(original)).toEqual(other)
+    expect(fs.readFileSync(copy)).toEqual(other)
+  } finally { fs.rmSync(dir, { recursive: true, force: true }) }
 })
