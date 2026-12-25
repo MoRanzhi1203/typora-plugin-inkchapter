@@ -91,22 +91,50 @@ export class GitHubResources {
     private current: () => void, private request = githubContentsRequest, private cli = false) {}
   private async call(profile: ImageRemoteProfile, suffix: string, write:ContentsWrite = {},
     effect?: () => void | Promise<void>, maxBytes?: number) {
-    check(validProfile(profile)); this.current()
-    if (this.cli) {
-      if (this.signal.aborted) throw Error('ACCESS_UNVERIFIED')
-      if (effect) { await effect(); this.current() }
-      const response = await cliRequest({ path: '/repos/' + repositoryName(profile) + suffix, signal: this.signal, ...write, maxBytes })
+    check(validProfile(profile))
+    const writing = !!(write.create || write.update)
+    const input = { path: '/repos/' + repositoryName(profile) + suffix, signal: this.signal, ...write, maxBytes }
+    for (let attempt = 0; ; attempt++) {
       this.current()
-      return response
+      check(!this.signal.aborted)
+      let token: string | undefined
+      if (!this.cli) {
+        const auth = await this.credentials.read(resolveCredentialReferenceId(profile))
+        if (!auth.ok || !auth.secret) throw Error('GITHUB_AUTH')
+        token = auth.secret
+      }
+      this.current()
+      if (effect) { await effect(); this.current() }
+      check(!this.signal.aborted)
+      let response
+      try {
+        response = token === undefined ? await cliRequest(input) : await this.request({ ...input, token })
+      } catch (error) {
+        const transient = error instanceof Error && ['GITHUB_NETWORK_ERROR', 'GITHUB_TIMEOUT'].includes(error.message)
+        if (writing && transient) throw Error('GITHUB_WRITE_UNKNOWN')
+        if (writing || attempt || !transient || this.signal.aborted) throw error
+      }
+      this.current()
+      check(!this.signal.aborted)
+      if (response) {
+        const { status } = response
+        if (status < 400) return response
+        if (status === 429 || (status === 403 && response.limited)) throw Error('GITHUB_LIMIT')
+        if (status === 401) throw Error('GITHUB_AUTH')
+        if (status === 403) throw Error(writing ? 'REMOTE_READ_ONLY' : 'GITHUB_READ_DENIED')
+        if (status === 404) throw Error(!suffix ? 'GITHUB_REPOSITORY' : suffix.startsWith('/branches/') ? 'GITHUB_BRANCH' : 'GITHUB_RESOURCE')
+        if (writing && (status === 409 || status === 422)) throw Error('REMOTE_CONFLICT')
+        if (writing) throw Error('GITHUB_WRITE_UNKNOWN')
+        if (![502, 503, 504].includes(status)) throw Error('ACCESS_UNVERIFIED')
+        if (attempt) throw Error('GITHUB_NETWORK_ERROR')
+      }
+      // One retry, reads only. Recheck both the grant and the credential before sending it.
+      await new Promise<void>(resolve => {
+        const finish = () => { clearTimeout(timer); this.signal.removeEventListener('abort', finish); resolve() }
+        const timer = setTimeout(finish, 250)
+        this.signal.addEventListener('abort', finish, { once: true })
+      })
     }
-    const auth = await this.credentials.read(resolveCredentialReferenceId(profile))
-    if (!auth.ok || this.signal.aborted) throw Error('ACCESS_UNVERIFIED')
-    this.current()
-    if (effect) { await effect(); this.current() }
-    const response = await this.request({ token: auth.secret, path: '/repos/' + repositoryName(profile) + suffix,
-      signal: this.signal, ...write, maxBytes })
-    this.current()
-    return response
   }
   async repository(profile: ImageRemoteProfile): Promise<Repository> {
     const res = await this.call(profile, '')
@@ -154,7 +182,8 @@ export class GitHubResources {
       // Parents, existing entries, listing and updates still require a real tree.
       if (!entry && createLeaf && repo.private && repo.writable && dir===repo.profile.remoteDirectory &&
           i>0 && i===parts.length-1) return []
-      if (!entry || entry.type !== 'tree' || entry.mode !== '040000') throw Error('ACCESS_UNVERIFIED')
+      if (!entry) throw Error('GITHUB_DIRECTORY')
+      if (entry.type !== 'tree' || entry.mode !== '040000') throw Error('ACCESS_UNVERIFIED')
       sha = String(entry.sha)
     }
     return this.tree(repo,sha)

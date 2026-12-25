@@ -14,6 +14,27 @@ import { normalizeRemoteDirectory, type ImageRemoteProfile } from './image-setti
 export interface GitHubJsonResponse {
   status: number
   json: unknown
+  limited?: boolean
+}
+
+const githubErrors = new Map([
+  ['GITHUB_AUTH', 'GitHub 认证失败，请检查当前登录或凭据。'],
+  ['GITHUB_LIMIT', 'GitHub 请求达到限额，请稍后再试。'],
+  ['GITHUB_READ_DENIED', '当前凭据没有读取权限。'],
+  ['GITHUB_REPOSITORY', '仓库不存在或当前账号无法访问。'],
+  ['GITHUB_BRANCH', '指定分支不存在或不可访问。'],
+  ['GITHUB_DIRECTORY', '图库目录不存在或不是可访问的普通目录。'],
+  ['GITHUB_RESOURCE', '目标资源不存在或不可访问。'],
+  ['GITHUB_NETWORK_ERROR', '无法连接 GitHub，请检查网络。'],
+  ['GITHUB_TIMEOUT', 'GitHub 请求超时。'],
+  ['GITHUB_WRITE_UNKNOWN', '写入结果未确认，请先刷新目标目录并核对文件。'],
+  ['GITHUB_RESPONSE_TOO_LARGE', 'GitHub 返回的数据超出读取上限。'],
+  ['REMOTE_READ_ONLY', '目标仓库没有写入权限。'],
+  ['REMOTE_CONFLICT', '远端文件发生冲突，请刷新并核对目标。'],
+  ['VISIBILITY_CHANGED', '仓库的公开性与已保存的图库配置不一致。'],
+])
+export function githubErrorMessage(error: unknown) {
+  return error instanceof Error ? githubErrors.get(error.message) : undefined
 }
 
 export type GitHubJsonRequester = (input: {
@@ -90,23 +111,26 @@ export function githubContentsRequest(input: {
         timeout: DEFAULT_TIMEOUT_MS,
       },
       response => {
-        let body = ''
+        let body = '', received = 0
         response.setEncoding('utf8')
         response.on('data', (chunk: string) => {
-          if (body.length + chunk.length > maxBytes) {
+          received += Buffer.byteLength(chunk)
+          if (received > maxBytes) {
             request.destroy(new Error('GITHUB_RESPONSE_TOO_LARGE'))
             return
           }
           body += chunk
         })
         response.on('end', () => {
-          resolve({ status: response.statusCode ?? 0, json: readJsonBody(body) })
+          const limited = response.headers['x-ratelimit-remaining'] === '0' || !!response.headers['retry-after']
+          resolve({ status: response.statusCode ?? 0, json: readJsonBody(body), ...(limited && { limited }) })
         })
       },
     )
     request.on('timeout', () => request.destroy(new Error('GITHUB_TIMEOUT')))
     // 网络错误只保留稳定错误码，不把底层 message（可能含 URL）抛给 UI。
-    request.on('error', () => reject(new Error('GITHUB_NETWORK_ERROR')))
+    request.on('error', error => reject(new Error(
+      ['GITHUB_TIMEOUT','GITHUB_RESPONSE_TOO_LARGE'].includes(error.message) ? error.message : 'GITHUB_NETWORK_ERROR')))
     request.end(bodyText)
   })
 }

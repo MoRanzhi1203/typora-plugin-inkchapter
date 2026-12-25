@@ -46,7 +46,7 @@ import {
   resolveCredentialReferenceId,
   type ImageCredentialStore,
 } from './image-credential-store'
-import { defaultGitHubRequester, type GitHubJsonRequester } from './github-connection-test'
+import { githubErrorMessage, defaultGitHubRequester, type GitHubJsonRequester } from './github-connection-test'
 
 /** PicGo 实例的最小接口；只声明本适配器用到的能力，避免 `any`。 */
 export interface PicGoInstanceLike {
@@ -524,7 +524,8 @@ export class ImageUploadService {
     } catch (error) {
       if (input.signal?.aborted) return failure('UPLOAD_CANCELLED')
       const code = error instanceof Error ? error.message : ''
-      return failure(code === 'REMOTE_CONFLICT' || code === 'REMOTE_READ_ONLY' || code === 'SOURCE_CHANGED' ? code : 'REMOTE_UNVERIFIED')
+      if (code === 'REMOTE_CONFLICT' || code === 'REMOTE_READ_ONLY' || code === 'SOURCE_CHANGED') return failure(code)
+      return failure('REMOTE_UNVERIFIED', null, null, githubErrorMessage(error))
     }
   }
 

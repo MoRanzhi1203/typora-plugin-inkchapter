@@ -72,7 +72,7 @@ import {
   type ImageCredentialStore,
 } from './image-management/image-credential-store'
 import {
-  testGitHubConnection,
+  githubErrorMessage, testGitHubConnection,
   type GitHubConnectionTestResult,
 } from './image-management/github-connection-test'
 import { initializeImageLibrary, inspectImageLibraryTarget } from './image-management/image-library-inspection'
@@ -1238,7 +1238,7 @@ export default class extends Plugin<InkChapterSettings> {
       feedback.success(`墨章：已更新 ${result.changed} 处图片引用，请保存文档`)
     } catch (e) {
       const code = (e as NodeJS.ErrnoException).code
-      const detail = code === 'ASSET_CHANGED' ? '图片已变化，未更新引用' : '图片引用转换未完成，请核对当前文档和图库。'
+      const detail = code === 'ASSET_CHANGED' ? '图片已变化，未更新引用' : githubErrorMessage(e) ?? '图片引用转换未完成，请核对当前文档和图库。'
       if (task.signal.aborted) { feedback.cancel('图片转换已取消'); return }
       selection?.report(detail)
       feedback.issue(failure('IMG','convert',detail,e,'请重新检查图片引用后再试。'))

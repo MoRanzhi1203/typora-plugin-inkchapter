@@ -10,6 +10,7 @@
  */
 
 import * as fs from 'fs/promises'
+import { githubErrorMessage } from './github-connection-test'
 import type { GitHubImageSession } from './github-image-session'
 import { migrationPathExists } from './migration-path-exists'
 import { sniffImageFormat } from './image-signature'
@@ -294,8 +295,8 @@ export class ImageDownloadService {
         if (await policyCancelled()) return fail('CANCELLED', '下载已取消')
         const { bytes, hash } = await session.read(targetImage, input.signal, input.current)
         input = { ...input, verifiedBlob: { bytes: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength), sha256: hash } }
-      } catch {
-        return cancelled() ? fail('CANCELLED', '下载已取消') : fail('NETWORK_ERROR', '无法验证 GitHub 图片，请核对仓库权限、分支、文件与登录状态')
+      } catch (error) {
+        return cancelled() ? fail('CANCELLED', '下载已取消') : fail('NETWORK_ERROR', githubErrorMessage(error) ?? '无法验证 GitHub 图片，请核对仓库权限、分支、文件与登录状态')
       }
     }
     let asset: ImageAssetRecord | null

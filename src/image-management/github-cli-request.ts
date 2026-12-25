@@ -28,7 +28,15 @@ export function cliRequest(input: Input): Promise<GitHubJsonResponse> {
     const child = execFile(exe, args, { cwd: path.dirname(exe), env, windowsHide: true, signal: input.signal,
       timeout: 25000, maxBuffer: (input.maxBytes ?? 512 * 1024) + 32768, encoding: 'utf8' }, (error, stdout) => {
       const status = Number(/^HTTP\/[\d.]+ (\d{3})\b/.exec(stdout)?.[1])
-      if (error && status === 404 && !body) return resolve({ status, json: null })
+      if (status >= 400 && status < 600) {
+        const header = stdout.split(/\r?\n\r?\n/, 1)[0]
+        const limited = /^(?:x-ratelimit-remaining:\s*0\s*$|retry-after:)/im.test(header)
+        return resolve({ status, json: null, limited })
+      }
+      if (error && !input.signal?.aborted && !status) {
+        if (error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return reject(Error('GITHUB_RESPONSE_TOO_LARGE'))
+        return reject(Error(error.killed ? 'GITHUB_TIMEOUT' : 'GITHUB_NETWORK_ERROR'))
+      }
       if (error || status !== (input.create ? 201 : 200)) return fail()
       const start = stdout.search(/\r?\n\r?\n/)
       if (start < 0) return fail()

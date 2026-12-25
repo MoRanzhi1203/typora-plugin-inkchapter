@@ -24,7 +24,7 @@ import {
   resolveCredentialReferenceId,
   type ImageCredentialStatus,
 } from '../image-management/image-credential-store'
-import type { GitHubConnectionTestResult } from '../image-management/github-connection-test'
+import { githubErrorMessage, type GitHubConnectionTestResult } from '../image-management/github-connection-test'
 import type { InitializeImageLibraryResult, LibraryInspection } from '../image-management/image-library-inspection'
 import { resolveImageDataPaths } from '../image-management/image-data-paths'
 import type { ImageLibraryCenterRow, ImageLibraryView } from '../image-management/image-library-center'
@@ -1073,7 +1073,7 @@ export class ImageManagementSettingTab extends SettingTab {
               (repo.private ? '私有' : '公开，上传的图片将公开可见') + '）？\n分支：' + repo.branch +
               '，目录：' + (profile.remoteDirectory || '/') + '。仅连接，不上传。'), cli)
             if (ok) this.render()
-          } catch { this.host.notify('连接失败，请检查' + method + '、仓库可见性、分支和目录权限。', 'error') }
+          } catch (error) { this.host.notify(githubErrorMessage(error) ?? '连接失败，请检查' + method + '、仓库可见性、分支和目录权限。', 'error') }
           finally { button.disabled = false }
         }
       })
@@ -1244,8 +1244,8 @@ export class ImageManagementSettingTab extends SettingTab {
       target.textContent = '正在测试图床连接…'
       const result = await this.host.testConnection(profile)
       if (live()) this.renderConnectionResult(result)
-    } catch {
-      if (live()) target.textContent = '未能完成连接检测，请检查凭据存储与网络后重试。'
+    } catch (error) {
+      if (live()) target.textContent = githubErrorMessage(error) ?? '未能完成连接检测，请检查凭据存储与网络后重试。'
     }
   }
 

@@ -124,3 +124,41 @@ describe('approved gallery addresses', () => {
     expect(() => locateRepositoryImage(api + '?ref=main', [repo, repo], 'gallery')).toThrow()
   })
 })
+
+describe('GitHub transport decisions', () => {
+  it.each([[401,'GITHUB_AUTH'], [403,'GITHUB_READ_DENIED'], [404,'GITHUB_REPOSITORY'], [429,'GITHUB_LIMIT']] as const)
+    ('stops on HTTP %d without retrying or echoing the response', async (status, code) => {
+      const { api, request } = fixture()
+      request.mockResolvedValue({ status, json: { message: 'private detail' } })
+      await expect(api.repository(repo.profile)).rejects.toThrow(new Error(code))
+      expect(request).toHaveBeenCalledTimes(1)
+    })
+  it('checks cancellation during backoff before reading credentials again', async () => {
+    const controller = new AbortController()
+    const read = vi.fn(async () => ({ ok: true, secret: 'fixture' }))
+    const request = vi.fn(async () => {
+      setTimeout(() => controller.abort(), 5)
+      return { status: 502, json: null }
+    })
+    const api = new GitHubResources({ read } as unknown as ImageCredentialStore, controller.signal, () => {}, request)
+    await expect(api.repository(repo.profile)).rejects.toThrow('ACCESS_UNVERIFIED')
+    expect(read).toHaveBeenCalledTimes(1)
+    expect(request).toHaveBeenCalledTimes(1)
+  })
+  it('retries one transient read and identifies a missing branch separately', async () => {
+    const { api, request } = fixture()
+    request.mockResolvedValueOnce({ status: 503, json: null }).mockResolvedValueOnce({ status: 200, json: meta })
+      .mockResolvedValueOnce({ status: 404, json: null })
+    await expect(api.repository(repo.profile)).rejects.toThrow('GITHUB_BRANCH')
+    expect(request).toHaveBeenCalledTimes(3)
+  })
+  it('never retries an uncertain write or reports that it failed to create', async () => {
+    const effect = vi.fn()
+    const { api, request } = fixture()
+    for (const json of [meta, branch, listing(tree, [folder]), listing(next, [])]) request.mockResolvedValueOnce({ status: 200, json })
+    request.mockResolvedValue({ status: 503, json: null })
+    await expect(api.create(repo, target, bytes, effect)).rejects.toThrow('GITHUB_WRITE_UNKNOWN')
+    expect(effect).toHaveBeenCalledTimes(1)
+    expect(request.mock.calls.filter(([r]) => r.create)).toHaveLength(1)
+  })
+})
