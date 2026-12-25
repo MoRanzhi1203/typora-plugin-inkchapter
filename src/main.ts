@@ -25,7 +25,7 @@ import { figureBindings, firstFigureName } from './image-management/managed-figu
 import type { FirstFigureName } from './image-management/image-caption'
 import { editImage, imageAt } from './image-management/image-properties'
 import { buildImageReferencePanel, type ImageSelection } from './image-management/document-image-list'
-import { parseMarkdownImageReferences } from './image-management/image-asset-model'
+import { isPathInside, parseMarkdownImageReferences } from './image-management/image-asset-model'
 import { legacyTag } from './heading-numbering/object-number-persistence'
 import { bindNumberedSelection } from './heading-numbering/numbered-selection'
 import { numberedCopy, numberedCopyAction } from './modules/numbered-copy'
@@ -4784,6 +4784,15 @@ export default class extends Plugin<InkChapterSettings> {
           }
         },
         gallery: () => this.galleryHost(),
+        migration: () => this.imageAssetService && {
+          assets: this.imageAssetService,
+          references: root => {
+            const file = readEditorBoundFilePath()
+            if (!file || this.source.binding().mismatch) return null
+            return parseMarkdownImageReferences(editor.getMarkdown(), file)
+              .filter(ref => ref.resolved.fsPath && isPathInside(root, ref.resolved.fsPath)).length
+          },
+        },
         getLibraryCenter: () => this.buildImageLibraryCenter(),
         uploadLocalImage: () => this.uploadLocalImageInteractive(),
         githubSession: () => this.imageGitHubSession,

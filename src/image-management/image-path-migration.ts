@@ -14,6 +14,7 @@ import { constants } from 'fs'
 import { randomBytes } from 'crypto'
 import * as path from 'path'
 import { isPathInside, normalizeLocalPathForKey } from './image-asset-model'
+import { inspectImageLibraryTarget } from './image-library-inspection'
 import { sha256File } from './image-asset-index'
 import {
   inspectDirectoryUsage,
@@ -58,6 +59,7 @@ export interface PathMigrationPlan {
   fileCount: number
   totalBytes: number
   freeBytes: number | null
+  reviewed?: ReadonlyMap<string,string>
   usage: DirectoryUsage
   problems: string[]
   warnings: string[]
@@ -68,6 +70,7 @@ export interface PlanPathMigrationInput {
   fromRoot: string
   toRoot: string
   maxEntries?: number
+  signal?: AbortSignal
 }
 
 /** 只读预览：文件数、容量、目标可用空间、路径冲突与符号链接风险。 */
@@ -94,7 +97,7 @@ export async function planPathMigration(input: PlanPathMigrationInput): Promise<
     const sourceInspection = await inspectImagePathTarget(from)
     if (!sourceInspection.exists || !sourceInspection.isDirectory) problems.push('SOURCE_NOT_DIRECTORY')
     if (sourceInspection.isSymbolicLink || sourceInspection.isRedirected) warnings.push('SOURCE_REDIRECTED')
-    usage = await inspectDirectoryUsage(from, { maxEntries: input.maxEntries })
+    usage = await inspectDirectoryUsage(from, { maxEntries: input.maxEntries, signal: input.signal })
     if (usage.truncated) problems.push('SOURCE_TOO_LARGE')
     if (usage.errors.length > 0) warnings.push('SOURCE_PARTIAL_READ')
     if (usage.skippedLinks > 0) warnings.push('SOURCE_LINKS_SKIPPED')
@@ -126,6 +129,34 @@ export async function planPathMigration(input: PlanPathMigrationInput): Promise<
   }
 }
 
+/** Only the initialized gallery's images directory is in scope. No document rewrite. */
+export async function previewLibraryMigration(source: string, target: string, signal?: AbortSignal) {
+  if (isPathInside(source,target) || isPathInside(target,source)) throw Error('NESTED_PATH')
+  if (!await migrationPathExists(source,true) || !await migrationPathExists(target,true)) throw Error('INVALID_ROOT')
+  const from = await inspectImageLibraryTarget(source), to = await inspectImageLibraryTarget(target)
+  if (!from.hasLibraryMarker || !to.ok || to.code === 'DIRECTORY_NOT_EMPTY') throw Error('INVALID_ROOT')
+  const plan = await planPathMigration({ role:'library', fromRoot:path.join(source,'images'), toRoot:path.join(target,'images'), signal })
+  // Recheck capacity below once we know which destination files can be reused.
+  const problem = plan.problems.find(code => code !== 'INSUFFICIENT_SPACE')
+  if (problem || plan.warnings.length || !plan.fileCount) throw Error(problem || 'INCOMPLETE_SOURCE')
+  const reviewed = new Map<string,string>()
+  let reused = 0, required = 0
+  for (const file of await listSourceFiles(plan.fromRoot,plan.fileCount,signal)) {
+    if (signal?.aborted) throw Error('CANCELLED')
+    await migrationPathExists(file.absolutePath)
+    const digest = await sha256File(file.absolutePath), dest = path.join(plan.toRoot,file.relativePath)
+    if (await migrationPathExists(dest)) {
+      if ((await sha256File(dest)).sha256 !== digest.sha256) throw Error('TARGET_CONFLICT:' + file.relativePath)
+      reused++
+    } else required += digest.sizeBytes
+    reviewed.set(file.relativePath,digest.sha256)
+  }
+  const freeBytes = plan.freeBytes ?? to.freeBytes
+  if (freeBytes === null || required > freeBytes) throw Error('INSUFFICIENT_SPACE')
+  if (reviewed.size !== plan.fileCount) throw Error('SOURCE_CHANGED')
+  return { ...plan, ok:true, problems:[], reviewed, reused, required, freeBytes }
+}
+
 export type MigrationFileState = 'pending' | 'copied' | 'skipped' | 'failed'
 
 export interface MigrationFileRecord {
@@ -154,6 +185,7 @@ export interface ExecutePathMigrationOptions {
   backupDir: string
   deleteSource?: boolean
   now?: Date
+  current?: () => boolean
   onProgress?: (done: number, total: number) => void
 }
 
@@ -169,10 +201,11 @@ interface SourceFile {
   absolutePath: string
 }
 
-async function listSourceFiles(root: string, maxEntries: number): Promise<SourceFile[]> {
+async function listSourceFiles(root: string, maxEntries: number, signal?: AbortSignal): Promise<SourceFile[]> {
   const out: SourceFile[] = []
   const stack: Array<{ dir: string; relative: string }> = [{ dir: root, relative: '' }]
   while (stack.length > 0) {
+    if (signal?.aborted) throw Error('CANCELLED')
     const current = stack.pop() as { dir: string; relative: string }
     await migrationPathExists(current.dir,true)
     const entries = await fs.readdir(current.dir, { withFileTypes: true })
@@ -245,7 +278,8 @@ export async function executePathMigration(
 
   let files: SourceFile[]
   try {
-    files = await listSourceFiles(plan.fromRoot, 100_000)
+    files = await listSourceFiles(plan.fromRoot, plan.reviewed?.size ?? 100_000)
+    if (plan.reviewed && files.length !== plan.reviewed.size) throw Error('SOURCE_CHANGED')
   } catch (error) {
     journal.status = 'failed'
     journal.error = error instanceof Error ? error.message : String(error)
@@ -253,6 +287,7 @@ export async function executePathMigration(
     return { ok: false, journal, journalPath, error: journal.error }
   }
 
+  const check = () => { if (options.current && !options.current()) throw Error('CANCELLED') }
   // 先写入 pending 日志，确保中断后仍可识别本次操作。
   for (const file of files) {
     journal.files.push({
@@ -266,11 +301,13 @@ export async function executePathMigration(
 
   try {
     for (let index = 0; index < files.length; index++) {
+      check()
       const source = files[index]
       const target = path.join(plan.toRoot, source.relativePath)
       const record = journal.files[index]
       await migrationPathExists(source.absolutePath)
       const digest = await sha256File(source.absolutePath)
+      if (plan.reviewed && plan.reviewed.get(source.relativePath) !== digest.sha256) throw Error('SOURCE_CHANGED')
       record.sizeBytes = digest.sizeBytes
       record.sha256 = digest.sha256
 
@@ -285,14 +322,15 @@ export async function executePathMigration(
         throw new Error(`TARGET_CONFLICT:${source.relativePath}`)
       }
 
-      await copyMigrationFile(source.absolutePath,target,digest.sha256)
+      await copyMigrationFile(source.absolutePath,target,digest.sha256,check)
       record.state = 'copied'
       options.onProgress?.(index + 1, files.length)
     }
 
     // Check the entire batch before deleting even the first original. After
     // cleanup starts a target may be the only copy: never auto-delete it.
-    for (const record of journal.files) await checkPair(journal,record)
+    for (const record of journal.files) { check(); await checkPair(journal,record) }
+    check()
     journal.status = 'applied'
     await writeJournal(journalPath, journal)
     if (journal.deleteSource) {

@@ -1,3 +1,5 @@
+import type { ImageAssetService } from '../image-management/image-asset-service'
+import { previewLibraryMigration } from '../image-management/image-path-migration'
 import { openGallery } from './gallery-browser'
 import type { GalleryHost } from './gallery-browser'
 /**
@@ -38,6 +40,7 @@ const DEFAULT_REMOTE_PROFILE_ID = 'github-default'
 
 export interface ImageManagementSettingTabHost {
   gallery?(): GalleryHost | undefined
+  migration?(): { assets: ImageAssetService; references(root: string): number | null } | undefined
   githubSession?(): import('../image-management/github-image-session').GitHubImageSession | undefined
   read(): ImageSettings
   write(next: ImageSettings): void
@@ -115,6 +118,7 @@ export class ImageManagementSettingTab extends SettingTab {
     return '墨章 · 图片'
   }
 
+  private moving?: AbortController
   private libraryPathDraft = ''
   private statusEl: HTMLElement | null = null
   private diagnosticsEl: HTMLElement | null = null
@@ -135,6 +139,7 @@ export class ImageManagementSettingTab extends SettingTab {
   private galleryRoot?: HTMLElement
   private pendingConnection?: AbortController
   suspend() {
+    this.moving?.abort()
     this.connectionRequest++
     this.pendingConnection?.abort()
     this.pendingConnection = undefined
@@ -276,6 +281,10 @@ export class ImageManagementSettingTab extends SettingTab {
       s.addButton(button => {
         button.textContent = '初始化图库'
         button.onclick = () => void this.initialize()
+      })
+      if (settings.initialized && this.host.migration) s.addButton(button => {
+        button.textContent = '迁移图库…'
+        button.onclick = () => void this.migrate(button)
       })
     })
 
@@ -1350,6 +1359,48 @@ export class ImageManagementSettingTab extends SettingTab {
     const inspection = await this.host.inspect(this.libraryPathDraft)
     if (this.statusEl) {
       this.statusEl.textContent = `${inspectionMessage(inspection)} ${inspectionDetails(inspection)}`
+    }
+  }
+
+  private async migrate(button: HTMLButtonElement) {
+    const host = this.host.migration?.(), before = this.host.read(), source = before.globalLibrary.root
+    if (!host || !before.initialized || !source || this.moving) return
+    const task = this.moving = new AbortController()
+    const current = () => !task.signal.aborted && this.libraryPathDraft === source && this.host.read().globalLibrary.root === source
+    button.disabled = true
+    try {
+      const target = await this.host.pickDirectory(source)
+      if (!target || !current()) return
+      const plan = await previewLibraryMigration(source,target,task.signal)
+      if (!current()) return
+      const count = host.references(plan.fromRoot)
+      if (!this.host.confirm([
+        '迁移图库并切换默认目录？', '源：' + plan.fromRoot, '目标：' + plan.toRoot,
+        '共 ' + plan.fileCount + ' 个文件，复用 ' + plan.reused + ' 个。需 ' + formatBytes(plan.required) + '，可用 ' + formatBytes(plan.freeBytes) + '。',
+        '当前文稿引用：' + (count ?? '未统计') + '。未扫描其他文稿。',
+        '保留旧图库，不改写任何文稿。仅复制 images 目录内文件，校验后切换。',
+      ].join('\n')) || !current()) return
+      const result = await this.host.initialize(target,{ allowNonEmpty:false })
+      if (!result.ok || !current()) throw Error('INVALID_ROOT')
+      const copied = await host.assets.applyPathMigration(plan,{ current })
+      if (!copied.ok) throw Error(copied.error)
+      if (!current()) return
+      const settings = this.host.read()
+      this.write({ ...settings, globalLibrary: { ...settings.globalLibrary, root: target } })
+      this.host.notify('图库已迁移并校验，原文件和文稿引用已保留。')
+      this.render()
+    } catch (error) {
+      if (!current()) return
+      const code = error instanceof Error ? error.message.split(':')[0] : ''
+      const details: Record<string,string> = {
+        TARGET_CONFLICT:'目标存在同名不同内容的文件，请另选目录。', NESTED_PATH:'源目录和目标不能相同或互相包含。',
+        INVALID_ROOT:'请从已初始化的图库迁移到空目录或已有图库。', INSUFFICIENT_SPACE:'目标空间不足或无法确认。',
+        SOURCE_CHANGED:'源文件已变化，请重新预览。', INDEX_UPDATE_FAILED:'文件已复制，但索引更新失败。',
+      }
+      this.host.notify('未切换图库。' + (details[code] ?? '请检查 images 目录是否为空、权限、链接及文件完整性。'), 'error')
+    } finally {
+      button.disabled = false
+      if (this.moving === task) this.moving = undefined
     }
   }
 

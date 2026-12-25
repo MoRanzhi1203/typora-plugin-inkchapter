@@ -98,7 +98,7 @@ export class ImageAssetService {
    */
   async applyPathMigration(
     plan: PathMigrationPlan,
-    options: { deleteSource?: boolean } = {},
+    options: { deleteSource?: boolean; current?: () => boolean } = {},
   ): Promise<{
     ok: boolean
     backupPath: string | null
@@ -110,13 +110,14 @@ export class ImageAssetService {
     const backupPath = await this.index.backupTo(this.paths.backupDir)
     const migration = await executePathMigration(plan, {
       backupDir: this.paths.backupDir,
-      deleteSource: options.deleteSource,
+      deleteSource: options.deleteSource, current: options.current,
     })
     if (!migration.ok) {
       return { ok: false, backupPath, migration, indexUpdated: 0, error: migration.error }
     }
     try {
       await this.ensureLoaded()
+      if (options.current && !options.current()) throw Error('CANCELLED')
       const verified = new Map<string,string>()
       for (const record of migration.journal?.files ?? []) {
         if (record.state === 'copied' || record.state === 'skipped') {
