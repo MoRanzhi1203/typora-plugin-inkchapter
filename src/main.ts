@@ -3218,6 +3218,7 @@ export default class extends Plugin<InkChapterSettings> {
         // Phase 7R.3.11.8B.7.5 — unified semantic-name authority: figure →
         // Markdown alt; table/code → caption registry title (name-only). The
         // rendered "type + number" prefix never counts as a name.
+        figureNameReader: () => this.captionService?.figureNameReader(),
         getCaptionTitleForElement: (el) => this.captionService?.getSemanticNameForElement(el) ?? null,
         // VNext §24 — the object auto-numbering activation authority for the
         // manual-number rules (figure/table/code/formula). Reports `enabled`

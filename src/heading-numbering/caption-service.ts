@@ -2281,15 +2281,30 @@ export class CaptionService {
   getSemanticNameForElement(el: Element): string | null {
     const target = this.adapter.resolveTargetForElement(el)
     if (!target) return null
-    if (target.type === 'figure') {
-      const alt = this.sourceCaptionTitle('figure', target.ordinal) ?? (target.alt ?? '').trim()
-      if (alt !== '') return alt
-      return this.pendingFigureName(target.root)?.title ?? null
-    }
+    if (target.type === 'figure') return this.figureName(target)
     const source = this.sourceCaptionTitle(target.type, target.ordinal)
     if (source != null) return source || null
     const id = this.captionIdForRoot(target.root)
     return id && this.registry.getById(id)?.title.trim() || null
+  }
+
+  /** A single synchronous diagnostics pass; no DOM or source state survives the caller. */
+  figureNameReader() {
+    const targets = this.adapter.collectTargets()
+    const names = new Map<HTMLElement, string | null>()
+    const rows = this.sourceNames()
+    for (const target of targets) if (target.type === 'figure')
+      names.set(target.root, this.figureName(target, rows))
+    return (img: HTMLElement) => names.get(img.closest<HTMLElement>('p, figure') ?? img) ?? null
+  }
+
+  private sourceNames() {
+    try { return this.ctx.getSourceCaptionNames?.() ?? [] } catch { return [] }
+  }
+
+  private figureName(target: CaptionTarget, rows = this.sourceNames()) {
+    const alt = this.sourceCaptionTitle('figure', target.ordinal, rows) ?? (target.alt ?? '').trim()
+    return alt || this.pendingFigureName(target.root)?.title || null
   }
 
   /**
@@ -2299,9 +2314,9 @@ export class CaptionService {
   private sourceCaptionTitle(
     type: CaptionTargetType,
     ordinal: number,
+    rows = this.sourceNames(),
   ): string | null {
     try {
-      const rows = this.ctx.getSourceCaptionNames?.() ?? []
       const hit = rows.find(row =>
         row.type === type && row.ordinal === ordinal && (type === 'figure' ? row.explicit && (row.hasCaptionLine === false || !!row.title.trim()) : row.hasCaptionLine || !!row.title.trim()))
       return hit?.title.trim() ?? null

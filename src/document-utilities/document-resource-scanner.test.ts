@@ -1,3 +1,8 @@
+import * as fs from 'fs'
+import * as os from 'os'
+import { pathToFileURL } from 'url'
+import * as path from 'path'
+import { linkTargetMissing, imageLocalPath } from './diagnostic-resources'
 import { describe, it, expect } from 'vitest'
 import {
   classifyResourceClass,
@@ -53,4 +58,26 @@ describe('image occurrence parsing for pasted Windows paths', () => {
     const target = targets[0]
     expect(typeof target === 'string' ? target : target.target).toBe('C:/images/a.png')
   })
+})
+
+it('checks the actual local file behind an encoded reference without changing the source or decoding twice', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ic-facts-'))
+  try {
+    fs.writeFileSync(path.join(dir, '合成 图#1.png'), 'sample')
+    const raw = '合成%20图%231.png'
+    const refs = parseImageSourceOccurrences('![图](' + raw + ')')
+    expect(refs[0].rawDestination).toBe(raw)
+    expect(linkTargetMissing(raw, dir)).toBe(false)
+    expect(linkTargetMissing('<合成 图%231.png>', dir)).toBe(false)
+    expect(linkTargetMissing('合成%2520图%231.png', dir)).toBe(true)
+    expect(linkTargetMissing('合成%20图%232.png', dir)).toBe(true)
+    expect(linkTargetMissing('%23missing.png', dir)).toBe(true)
+    expect(linkTargetMissing('#anchor', dir)).toBe(false)
+    const file = pathToFileURL(path.join(dir, '合成 图#1.png')).href
+    const missing = path.join(dir, '未找到 图.png')
+    expect(imageLocalPath({ getAttribute: () => pathToFileURL(missing).href } as unknown as HTMLElement, dir)).toBe(missing)
+    for (const src of [raw, file, 'file://server/share/a.png', '%2F%2Fserver/share/a.png', 'blob:local', 'data:image/png;base64,AA==', 'https://example.org/a.png']) {
+      expect(imageLocalPath({ getAttribute: () => src } as unknown as HTMLElement, dir)).toBeNull()
+    }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }) }
 })

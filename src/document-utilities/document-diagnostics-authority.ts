@@ -124,6 +124,7 @@ export interface DocumentDiagnosticsProviders {
   getFormulaVisibleTagTokens: (host: HTMLElement) => string[]
   /** Figure name from the caption authority (null when unnamed). */
   getFigureName: (img: HTMLElement) => string | null
+  figureNameReader?: () => ((img: HTMLElement) => string | null) | undefined
   getTableName: (el: HTMLElement) => string | null
   getCodeName: (el: HTMLElement) => string | null
   getCodeLanguage: (el: HTMLElement) => string | null
@@ -337,9 +338,15 @@ export class DocumentDiagnosticsAuthority {
     const prose = /^[\p{L}][\p{L}\p{N} ，。！？、；：·-]{0,511}$/u
     if (!prose.test(line)) return false
     return this.acceptCleanEdit((before, after) => {
-      const start = after.indexOf('\n\n' + line + '\n\n') + 2
+      const paragraph = line + '\n\n'
+      let start = 0
+      if (!after.startsWith(paragraph)) {
+        const boundary = after.indexOf('\n\n' + paragraph)
+        if (boundary < 0) return false
+        start = boundary + 2
+      }
       const end = start + line.length, oldEnd = end + before.length - after.length
-      return start >= 2 && oldEnd > start && oldEnd - start <= 512 && prose.test(before.slice(start, oldEnd)) &&
+      return oldEnd > start && oldEnd - start <= 512 && prose.test(before.slice(start, oldEnd)) &&
         before.startsWith(after.slice(0, start)) && before.endsWith(after.slice(end))
     })
   }
@@ -1506,6 +1513,7 @@ export class DocumentDiagnosticsAuthority {
       // Phase 7R.3.11.8B.5 — block ordinal identity (`block:figure:<n>`) is the
       // stable locator for figure diagnostics; re-derived at locate time.
       let figureOrdinal = 0
+      let nameFor: DocumentDiagnosticsProviders['getFigureName'] | undefined
       // V5.15 §16/§18 — open the DOM admission pass: the gate + coverage
       // counters describe THIS document state, never a stale earlier pass.
       beginFigureBlockStructureV515DomPass()
@@ -1526,8 +1534,9 @@ export class DocumentDiagnosticsAuthority {
           continue
         }
         const { localPath } = this.providers.resolveImageLocalPath(img)
+        nameFor ??= this.providers.figureNameReader?.() ?? (el => this.providers.getFigureName(el))
         figures.push({
-          name: this.providers.getFigureName(img),
+          name: nameFor(img),
           localPath: localPath ?? undefined,
           element: img,
           targetIdentity: `block:figure:${blockOrdinal}`,

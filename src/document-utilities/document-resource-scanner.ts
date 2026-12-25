@@ -120,6 +120,22 @@ function createReferencePattern(): RegExp {
   return /(!?)\[((?:\\.|[^\]\\\r\n])*)\]\(([ \t]*(?:<[^<>\r\n]+>(?:[ \t]+(?:"[^"\r\n]*"|'[^'\r\n]*'|\([^()\r\n]*\)))?[ \t]*|(?![ \t<])(?:\\[()]|\\(?![()])|[^()\\\r\n]|\([^()\r\n]*\))+))\)/g
 }
 
+/**
+ * 解码 Typora 可能写出的两种百分号编码：
+ * - 标准 `%XX`（含中文、空格、`#` → `%23`）
+ * - Typora 历史 `%uXXXX`
+ * 只解码一层，失败时保留原文，绝不二次解码。
+ */
+export function decodeTyporaPath(raw: string): string {
+  const unicodeDecoded = raw.replace(/%u([0-9a-fA-F]{4})/g, (_, hex: string) =>
+    String.fromCharCode(parseInt(hex, 16)))
+  try {
+    return decodeURIComponent(unicodeDecoded)
+  } catch {
+    return unicodeDecoded
+  }
+}
+
 /** Retain angle brackets in the editable span, including any inner spaces. */
 function destinationToken(value: string): string {
   const text = value.trimStart()

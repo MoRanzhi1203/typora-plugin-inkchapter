@@ -818,6 +818,23 @@ describe('source notifications share the live detection scheduler', () => {
     } finally { h.dispose() }
   })
 
+  it('recognizes isolated first-paragraph typing but never a simultaneous image or structure change', () => {
+    let text = '第一段。\n\n![说明](a.png)\n'
+    const h = new DocumentUtilityOverlayHost({ ctx: fakeContext({ getMarkdown: () => text,
+      getStructuralMarkdown: () => ({ markdown: text, structural: true }) }), providers: fakeProviders() })
+    try {
+      const a = h.diagnostics
+      a.recompute()
+      expect(a.snapshotFor('doc:key', text)!.diagnostics).toHaveLength(0)
+      text = text.replace('第一段。', '第一段。abc')
+      expect(a.acceptPlainParagraph('第一段。abc')).toBe(true)
+      text = text.replace('abc', 'def').replace('a.png', 'b.png')
+      expect(a.acceptPlainParagraph('第一段。def')).toBe(false)
+      text = '# 第一段。def\n\n![说明](a.png)\n'
+      expect(a.acceptPlainParagraph('第一段。def')).toBe(false)
+    } finally { h.dispose() }
+  })
+
   it('reuses only a verified clean isolated prose paragraph, never syntax, stale state or custom rules', () => {
     let text = '第一段。\n\n普通文字。\n\n最后段。\n'
     const read = vi.fn(() => ({markdown:text,structural:true}))

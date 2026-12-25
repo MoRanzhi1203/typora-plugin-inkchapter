@@ -62,6 +62,7 @@ export interface DocumentUtilitiesSources {
    *  at entry.semanticState.physicalLevel (never a fake flat physicalLevel). */
   getCanonicalHeadingFrame: () => CanonicalHeadingFrame | null
   getCaptionTitleForElement: (el: HTMLElement) => string | null
+  figureNameReader?: () => ((img: HTMLElement) => string | null) | undefined
   /**
    * VNext §24 — OBJECT auto-numbering activation (figure/table/code/formula).
    * Optional: absent ⇒ the manual-number rules stay OFF.
@@ -318,6 +319,7 @@ export function createDocumentUtilities(sources: DocumentUtilitiesSources): Docu
     // against the ACTIVE DOCUMENT directory (dirname of the current markdown),
     // never the vault root. Dynamic per call so document switches stay correct.
     getFigureName: (img) => sources.getCaptionTitleForElement(img),
+    figureNameReader: sources.figureNameReader,
     getTableName: (el) => sources.getCaptionTitleForElement(el),
     getCodeName: (el) => sources.getCaptionTitleForElement(el),
     getCodeLanguage: (el) => sources.getCodeLanguage(el),
