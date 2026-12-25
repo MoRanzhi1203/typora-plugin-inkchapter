@@ -76,10 +76,7 @@ export class GitHubImageSession {
     const repos = [...this.connected.values()].filter(repo => this.selected(repo.profile) === repo)
     if (!repos.length) return
     try {
-      const target = locateRepositoryImage(url, repos)
-      // Never reinterpret a commit-pinned reference against a moving branch.
-      if (new URL(url).pathname.includes('/' + target.repo.commit + '/')) return
-      return target
+      return locateRepositoryImage(url, repos, 'gallery')
     } catch { return }
   }
   async read(target: { repo: Repository; file: string }, signal?: AbortSignal, current?: () => boolean) {

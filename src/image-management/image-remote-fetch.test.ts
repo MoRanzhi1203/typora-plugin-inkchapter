@@ -88,4 +88,37 @@ describe('fetchRemoteImage', () => {
     expect(await fetchRemoteImage(vendor, api.replace('github.com', 'github.com.example.test'), 100))
       .toMatchObject({ ok: false, code: 'NOT_IMAGE' })
   })
+
+  it('stops an undeclared body at the byte budget and disposes the reader', async () => {
+    let cancelled = false, chunks = 0
+    const stream = new ReadableStream({
+      pull(controller) { if (++chunks > 8) controller.close(); else controller.enqueue(new Uint8Array(64)) },
+      cancel() { cancelled = true },
+    })
+    const result = await fetchRemoteImage(async () => new Response(stream), 'https://example.test/a.png', 90)
+    expect(result).toMatchObject({ ok: false, code: 'TOO_LARGE' })
+    expect(cancelled).toBe(true)
+    expect(chunks).toBeLessThan(8)
+  })
+
+  it('omits credentials, refuses automatic redirects and redacts transport errors', async () => {
+    let options: RequestInit | undefined
+    const result = await fetchRemoteImage(async (_, init) => {
+      options = init
+      throw Error('sensitive request detail')
+    }, 'https://example.test/a.png', 500)
+    expect(options).toMatchObject({ credentials: 'omit', redirect: 'error' })
+    expect(result).toMatchObject({ ok: false, code: 'NETWORK_ERROR' })
+    expect(JSON.stringify(result)).not.toContain('sensitive')
+  })
+
+  it('rejects temporary signed URLs before a network request', async () => {
+    let calls = 0
+    for (const key of ['token', 'access_token', 'X-Amz-Signature', 'sig']) {
+      const result = await fetchRemoteImage(async () => { calls++; return responseLike({}) },
+        'https://example.test/a.png?' + key + '=fixture', 500)
+      expect(result).toMatchObject({ ok: false, code: 'INVALID_URL' })
+    }
+    expect(calls).toBe(0)
+  })
 })

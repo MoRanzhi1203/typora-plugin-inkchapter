@@ -1,3 +1,4 @@
+import { validateRemoteImageUrl } from './image-remote-url'
 import { cliRequest } from './github-cli-request'
 import { githubContentsRequest,type ContentsWrite } from './github-connection-test'
 import { encodeRepoPath } from './image-remote-index'
@@ -30,18 +31,44 @@ export function permanentLink(repo: Repository, file: string) {
   return 'https://github.com/' + repositoryName(repo.profile) + '/blob/' + repo.commit + '/' + encodeRepoPath(file).replace(/[()]/g, c => c === '(' ? '%28' : '%29')
 }
 /** Resolve a document URL only to an already approved branch or pinned commit. Never fetch the URL itself. */
-export function locateRepositoryImage(raw: string, repos: Repository[]) {
-  check(!/[?#\\\x00-\x20]|%2f|%5c|(?:^|\/)(?:\.|%2e){1,2}(?:\/|$)/i.test(raw))
+export function locateRepositoryImage(raw: string, repos: Repository[], scope?: 'gallery') {
+  check(!/[\\\x00-\x20]|%5c|(?:^|\/)(?:\.|%2e){1,2}(?:\/|$)/i.test(raw))
+  if (scope) check(validateRemoteImageUrl(raw).ok)
+  else check(!/[?#]|%2f/i.test(raw))
   const url = new URL(raw)
-  check(url.protocol === 'https:' && !url.username && !url.password && !url.search && !url.hash && !url.port)
+  check(url.protocol === 'https:' && !url.username && !url.password && !url.port)
   const matches: { repo: Repository; file: string }[] = []
   for (const repo of repos) {
-    const prefix = '/' + repositoryName(repo.profile) + (url.hostname === 'github.com' ? '/blob/' : '/')
-    if (!['github.com','raw.githubusercontent.com'].includes(url.hostname) || !url.pathname.startsWith(prefix)) continue
-    const rest = decodeURIComponent(url.pathname.slice(prefix.length))
-    const ref = [repo.branch, repo.commit].find(s => rest.startsWith(s + '/'))
-    if (!ref) continue
-    const file = rest.slice(ref.length + 1)
+    const api = scope && url.hostname === 'api.github.com'
+    const page = url.hostname === 'github.com'
+    if (!api && !page && url.hostname !== 'raw.githubusercontent.com') continue
+    const prefix = (api ? '/repos/' : '/') + repositoryName(repo.profile) + '/'
+    const base = url.pathname.slice(0, prefix.length)
+    if (scope ? base.toLowerCase() !== prefix.toLowerCase() : base !== prefix) continue
+    let rest = url.pathname.slice(prefix.length)
+    if (api) {
+      const refs = url.searchParams.getAll('ref')
+      if (!rest.startsWith('contents/') || refs.length !== 1 || refs[0] !== repo.branch) continue
+      rest = rest.slice('contents/'.length)
+    } else {
+      if (page) {
+        if (!rest.startsWith('blob/') && !(scope && rest.startsWith('raw/'))) continue
+        rest = rest.slice(rest.indexOf('/') + 1)
+      }
+      // Encoded separators belong only to a complete, explicitly approved branch.
+      const slash = rest.indexOf('/')
+      if (slash < 0) continue
+      if (scope && decodeURIComponent(rest.slice(0, slash)) === repo.branch) rest = rest.slice(slash + 1)
+      else {
+        if (/%2f/i.test(rest)) continue
+        const decoded = decodeURIComponent(rest)
+        const ref = (scope ? [repo.branch] : [repo.branch, repo.commit]).find(s => decoded.startsWith(s + '/'))
+        if (!ref) continue
+        rest = rest.split('/').slice(ref.split('/').length).join('/')
+      }
+    }
+    if (/%2f/i.test(rest)) continue
+    const file = decodeURIComponent(rest)
     if (repo.profile.remoteDirectory && !file.startsWith(repo.profile.remoteDirectory + '/')) continue
     permanentLink(repo, file)
     matches.push({ repo, file })

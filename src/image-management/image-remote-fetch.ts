@@ -54,50 +54,75 @@ export async function fetchRemoteImage(
 
   const target = imageRequestTarget(safety.normalized)
   const rawMedia = 'application/vnd.github.raw+json'
-  let response: Response
+  const controller = new AbortController()
+  const cancel = () => controller.abort()
+  signal?.addEventListener('abort', cancel, { once: true })
+  const timer = setTimeout(cancel, 25000)
+  let response: Response | undefined
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
+  let bytes: Uint8Array
+  let contentType: string | null
   try {
     response = await fetchImpl(target.url, {
-      redirect: target.contents ? 'error' : 'follow', credentials: 'omit', signal,
+      redirect: 'error', credentials: 'omit', signal: controller.signal,
       ...(target.contents && { headers: { Accept: rawMedia } }),
     })
+    if (!response.ok) {
+      return { ok: false, code: 'HTTP_ERROR', message: response.status === 429 ? '请求过多，请稍后重试' : `HTTP ${response.status}` }
+    }
+    // 重定向后的最终地址同样必须通过安全校验，避免被重定向到内网。
+    if (response.url) {
+      const finalSafety = validateRemoteImageUrl(response.url)
+      if (!finalSafety.ok) {
+        return { ok: false, code: 'INVALID_URL', message: `REDIRECT_${finalSafety.reason ?? 'BLOCKED'}` }
+      }
+    }
+
+    contentType = response.headers.get('content-type')
+    const mime = contentType?.split(';')[0].trim().toLowerCase() ?? ''
+    if (mime && !mime.startsWith('image/') && mime !== 'application/octet-stream' && !(target.contents && mime === rawMedia)) {
+      return { ok: false, code: 'NOT_IMAGE', message: '响应不是图片' }
+    }
+
+    const declaredLength = Number(response.headers.get('content-length'))
+    if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+      return { ok: false, code: 'TOO_LARGE', message: String(declaredLength) }
+    }
+
+    if (response.body?.getReader) {
+      reader = response.body.getReader()
+      const chunks: Uint8Array[] = []
+      let length = 0
+      while (true) {
+        const chunk = await reader.read()
+        if (chunk.done) break
+        length += chunk.value.byteLength
+        if (length > maxBytes) return { ok: false, code: 'TOO_LARGE', message: '下载超过图片大小限制' }
+        if (chunk.value.byteLength) chunks.push(chunk.value)
+      }
+      if (chunks.length === 1) bytes = chunks[0]
+      else {
+        bytes = new Uint8Array(length)
+        let offset = 0
+        for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength }
+      }
+    } else {
+      bytes = new Uint8Array(await response.arrayBuffer())
+    }
+    if (controller.signal.aborted) throw Error('ABORTED')
   } catch (error) {
-    if (signal?.aborted || (error instanceof Error && error.name === 'AbortError')) {
-      return { ok: false, code: 'CANCELLED', message: 'Download cancelled' }
+    if (signal?.aborted || (!controller.signal.aborted && error instanceof Error && error.name === 'AbortError')) {
+      return { ok: false, code: 'CANCELLED', message: '下载已取消' }
     }
-    return { ok: false, code: 'NETWORK_ERROR', message: error instanceof Error ? error.message : String(error) }
+    return { ok: false, code: 'NETWORK_ERROR', message: controller.signal.aborted ? '下载超时' : '网络不可用或图片地址发生重定向' }
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', cancel)
+    if (reader) {
+      void reader.cancel().catch(() => {})
+      reader.releaseLock()
+    } else if (response?.body && !response.bodyUsed) void response.body.cancel().catch(() => {})
   }
-  if (!response.ok) {
-    return { ok: false, code: 'HTTP_ERROR', message: `HTTP ${response.status}` }
-  }
-  // 重定向后的最终地址同样必须通过安全校验，避免被重定向到内网。
-  if (response.url) {
-    const finalSafety = validateRemoteImageUrl(response.url)
-    if (!finalSafety.ok) {
-      return { ok: false, code: 'INVALID_URL', message: `REDIRECT_${finalSafety.reason ?? 'BLOCKED'}` }
-    }
-  }
-
-  const contentType = response.headers.get('content-type')
-  const mime = contentType?.split(';')[0].trim().toLowerCase() ?? ''
-  if (mime && !mime.startsWith('image/') && mime !== 'application/octet-stream' && !(target.contents && mime === rawMedia)) {
-    return { ok: false, code: 'NOT_IMAGE', message: mime }
-  }
-
-  const declaredLength = Number(response.headers.get('content-length'))
-  if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
-    return { ok: false, code: 'TOO_LARGE', message: String(declaredLength) }
-  }
-
-  let buffer: ArrayBuffer
-  try {
-    buffer = await response.arrayBuffer()
-  } catch (error) {
-    if (signal?.aborted || (error instanceof Error && error.name === 'AbortError')) {
-      return { ok: false, code: 'CANCELLED', message: 'Download cancelled' }
-    }
-    return { ok: false, code: 'NETWORK_ERROR', message: error instanceof Error ? error.message : String(error) }
-  }
-  const bytes = new Uint8Array(buffer)
   if (bytes.byteLength === 0) {
     return { ok: false, code: 'EMPTY_BODY', message: 'empty response' }
   }

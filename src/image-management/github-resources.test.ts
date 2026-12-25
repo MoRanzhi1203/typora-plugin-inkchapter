@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { GitHubResources, permanentLink, shareIndex, validProfile } from './github-resources'
+import { GitHubResources, locateRepositoryImage, permanentLink, shareIndex, validProfile } from './github-resources'
 import type { Repository } from './github-resources'
 import type { ImageCredentialStore } from './image-credential-store'
 import type { githubContentsRequest } from './github-connection-test'
@@ -98,5 +98,29 @@ describe('pinned GitHub resources', () => {
     expect(puts).toHaveLength(1)
     expect(puts[0][0].create).not.toHaveProperty('sha')
     expect(request.mock.calls.at(-1)![0].path).toContain('?ref=' + revision)
+  })
+})
+
+describe('approved gallery addresses', () => {
+  const scoped = { ...repo, branch: 'topic/plots', profile: { ...repo.profile, branch: 'topic/plots' } }
+  it('maps gallery aliases to the same exact path without extending Agent grants', () => {
+    const urls = [
+      'https://github.com/EXAMPLE/Demo/blob/topic%2Fplots/images/图%20片.png?raw=true#L1',
+      'https://raw.githubusercontent.com/example/demo/topic/plots/images/图%20片.png?v=2',
+      'https://api.github.com/repos/example/demo/contents/images/图%20片.png?ref=topic%2Fplots',
+    ]
+    for (const url of urls) {
+      expect(locateRepositoryImage(url, [scoped], 'gallery')).toMatchObject({ repo: scoped, file: 'images/图 片.png' })
+      expect(() => locateRepositoryImage(url, [scoped])).toThrow()
+    }
+  })
+  it('refuses alternate refs, ambiguous scopes, path separators and pinned-to-head substitution', () => {
+    const api = 'https://api.github.com/repos/example/demo/contents/images/a.png'
+    for (const url of [api, api + '?ref=MAIN', api + '?ref=main&ref=other', permanentLink(repo, target),
+      'https://github.com/example/demo/blob/main/images%2Fa.png',
+      'https://github.com/example/demo/blob/main/images/%2e%2e/images/a.png']) {
+      expect(() => locateRepositoryImage(url, [repo], 'gallery')).toThrow()
+    }
+    expect(() => locateRepositoryImage(api + '?ref=main', [repo, repo], 'gallery')).toThrow()
   })
 })
