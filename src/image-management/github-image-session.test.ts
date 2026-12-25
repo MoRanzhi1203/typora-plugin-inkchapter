@@ -126,3 +126,34 @@ it('recognizes private conversion sources without guessing from paths or unverif
   await expect(session.readSelected(url, new AbortController().signal, () => true)).rejects.toThrow('PRIVATE_CONVERSION')
   expect(session.preview(url)?.repo.private).toBe(true)
 })
+
+describe('public gallery transport', () => {
+  afterEach(() => vi.unstubAllGlobals())
+  const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
+  async function connected() {
+    const { open, repository } = setup()
+    const p = { ...profile, visibility: 'public' as const }
+    const host = { ...repo, profile:p, private:false }
+    repository.mockResolvedValue(host)
+    const session = open(p)
+    await session.connect(p, () => true)
+    const copy = vi.spyOn(GitHubResources.prototype,'copyImage').mockResolvedValue({blob:'f'.repeat(40),reused:false})
+    return { session, active:session.selected(p)!, copy }
+  }
+  it('withholds the public link when an authenticated upload returns different anonymous bytes', async () => {
+    const { session, active, copy } = await connected()
+    const fetcher = vi.fn(async () => new Response(new Uint8Array(bytes.length), { headers:{'content-type':'image/png'} }))
+    vi.stubGlobal('fetch',fetcher)
+    await expect(session.upload(active,'images/a.png',bytes,async()=>{})).rejects.toThrow('PUBLIC_UPLOAD_UNVERIFIED')
+    expect(copy).toHaveBeenCalledOnce()
+    expect(fetcher).toHaveBeenCalledWith(url,expect.objectContaining({credentials:'omit',redirect:'error'}))
+  })
+  it('checks reused content anonymously and accepts the exact bytes only', async () => {
+    const { session, active, copy } = await connected()
+    copy.mockResolvedValue({blob:'f'.repeat(40),reused:true})
+    const fetcher = vi.fn(async () => new Response(new Uint8Array(bytes), {headers:{'content-type':'image/png'}}))
+    vi.stubGlobal('fetch',fetcher)
+    await expect(session.upload(active,'images/a.png',bytes,async()=>{})).resolves.toMatchObject({link:url,reused:true})
+    expect(fetcher).toHaveBeenCalledOnce()
+  })
+})

@@ -64,7 +64,7 @@ export async function fetchRemoteImage(
   let contentType: string | null
   try {
     response = await fetchImpl(target.url, {
-      redirect: 'error', credentials: 'omit', signal: controller.signal,
+      redirect: 'error', credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store', signal: controller.signal,
       ...(target.contents && { headers: { Accept: rawMedia } }),
     })
     if (!response.ok) {
@@ -137,4 +137,26 @@ export async function fetchRemoteImage(
     contentType,
     extension: extensionForContentType(contentType) ?? extensionFromUrl(rawUrl),
   }
+}
+
+/** A repository read with credentials proves persistence, not that a reader can open this link. */
+export async function verifyPublicImage(url: string, expected: Buffer | { sha256: string; sizeBytes: number },
+  written: boolean, signal?: AbortSignal, fetcher: FetchLike = globalThis.fetch) {
+  const size = Buffer.isBuffer(expected) ? expected.length : expected.sizeBytes
+  for (let attempt = 0; attempt < 2 && !signal?.aborted; attempt++) {
+    const result = await fetchRemoteImage(fetcher, url, size, signal)
+    if (result.ok) {
+      if (result.bytes.length === size && (Buffer.isBuffer(expected)
+        ? expected.equals(result.bytes) : expected.sha256 === result.sha256)) return
+      break
+    }
+    if (attempt || !written || (result.code !== 'NETWORK_ERROR' &&
+      !(result.code === 'HTTP_ERROR' && /^HTTP (404|502|503|504)$/.test(result.message)))) break
+    await new Promise<void>(resolve => {
+      const finish = () => { clearTimeout(timer); signal?.removeEventListener('abort', finish); resolve() }
+      const timer = setTimeout(finish, 650)
+      signal?.addEventListener('abort', finish, { once: true })
+    })
+  }
+  throw Error(written ? 'PUBLIC_UPLOAD_UNVERIFIED' : 'PUBLIC_IMAGE_UNVERIFIED')
 }

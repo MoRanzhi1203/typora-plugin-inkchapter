@@ -504,3 +504,16 @@ describe('ImageDownloadService', () => {
     expect(h.fetchCount()).toBe(1)
   })
 })
+
+it('downloads a connected public image anonymously even if its token is unavailable', async () => {
+  const read = vi.fn().mockRejectedValue(Error('GITHUB_AUTH'))
+  const session = { match: () => ({repo:{private:false}}), privateSource: () => false, read } as unknown as ImageDownloadServiceOptions['session']
+  const fetcher = vi.fn(async (_url:string, _init?: RequestInit) => imageResponse())
+  const h = await setup(fetcher, { session })
+  const url = 'https://raw.githubusercontent.com/example/pictures/main/images/a.png'
+  const result = await h.service.download({url, placement:'project', projectDirectory:h.projectDirectory})
+  expect(result.ok).toBe(true)
+  expect(read).not.toHaveBeenCalled()
+  expect(fetcher).toHaveBeenCalledWith(url, expect.objectContaining({credentials:'omit',redirect:'error'}))
+  expect(new Headers(fetcher.mock.calls[0][1]?.headers).has('Authorization')).toBe(false)
+})

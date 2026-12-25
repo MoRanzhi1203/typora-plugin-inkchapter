@@ -11,6 +11,7 @@
 
 import * as fs from 'fs/promises'
 import { createHash } from 'crypto'
+import { verifyPublicImage, type FetchLike } from './image-remote-fetch'
 import { readImageBytes, verifyTransferImage } from './image-signature'
 import { migrationPathExists } from './migration-path-exists'
 import type { GitHubImageSession } from './github-image-session'
@@ -65,6 +66,7 @@ export type PicGoModuleLoader = () => Promise<PicGoConstructorLike>
 
 export interface ImageUploadServiceOptions {
   session?: GitHubImageSession
+  fetchImpl?: FetchLike
   paths: ImageDataPaths
   assets: ImageAssetService
   readSettings(): ImageSettings
@@ -402,7 +404,7 @@ export class ImageUploadService {
     const connected = !input.createOnly && this.options.session?.selected(profile)
     if (connected) return this.uploadConnected(input, settings, connected)
     // A gallery with a visibility constraint requires a checked connection. PicGo cannot pin it.
-    if (!input.createOnly && profile.visibility) return failure('REMOTE_UNVERIFIED')
+    if (profile.visibility === 'private') return failure('REMOTE_UNVERIFIED', null, null, githubErrorMessage(Error('GALLERY_NOT_PUBLIC')))
 
     // A create-only plan owns its authenticated transport and never needs a second credential.
     let branch = input.createOnly?.branch, token = ''
@@ -421,7 +423,12 @@ export class ImageUploadService {
       }
 
       token = credential.secret
-      branch = await this.resolveUploadBranch(profile, token) ?? undefined
+      try { branch = await this.resolveUploadBranch(profile, token, input.signal) }
+      catch (error) {
+        if (input.signal?.aborted) return failure('UPLOAD_CANCELLED')
+        if (error instanceof Error && error.message === 'REMOTE_READ_ONLY') return failure('REMOTE_READ_ONLY')
+        return failure('REMOTE_UNVERIFIED', null, null, githubErrorMessage(error))
+      }
       if (input.signal?.aborted) return failure('UPLOAD_CANCELLED')
       if (!branch) return failure('REMOTE_BRANCH_UNRESOLVED')
     }
@@ -555,7 +562,15 @@ export class ImageUploadService {
   }): Promise<UploadLocalFileResult> {
     let token = params.token
     const input = params.input
-    const { profile, branch, digest, originalFilename, fileName, remotePath } = params
+    const { branch, digest, originalFilename, fileName, remotePath } = params
+    const profile = { ...params.profile, urlStrategy: 'raw' as const }
+    const publicLink = async (file: string, written: boolean) => {
+      const url = buildRemoteImageUrl({ profile, branch, path:file })
+      if (!url) throw Error('REMOTE_PATH_INVALID')
+      // A completed external write may outlive its caller. Never use its URL in a stale editor.
+      await verifyPublicImage(url, digest, written, written ? undefined : input.signal, this.options.fetchImpl)
+      return url
+    }
 
     let assetId: string | null = null
     let taskId: string | null = null
@@ -595,6 +610,8 @@ export class ImageUploadService {
       if (input.signal?.aborted) return failure('UPLOAD_CANCELLED',assetId)
       if (input.current && !input.current()) return failure('STAGING_FAILED', assetId)
       if (reuse) {
+        try { reuse.url = await publicLink(reuse.remotePath, false) }
+        catch (e) { return failure(input.signal?.aborted ? 'UPLOAD_CANCELLED' : 'REMOTE_UNVERIFIED', assetId, null, githubErrorMessage(e)) }
         let locationId: string | null = null
         if (this.options.tasks) {
           try {
@@ -674,7 +691,7 @@ export class ImageUploadService {
           'picBed.github.repo': `${profile.owner}/${profile.repository}`,
           'picBed.github.branch': branch,
           'picBed.github.path': profile.remoteDirectory ? `${profile.remoteDirectory.replace(/\/+$/, '')}/` : '',
-          'picBed.github.customUrl': profile.urlStrategy === 'custom' ? profile.customUrlBase : '',
+          'picBed.github.customUrl': '',
         })
         // Recheck both paths after staging and loader I/O. Never publish new
         // bytes under the previous digest or attach a stale task to a new file.
@@ -695,6 +712,9 @@ export class ImageUploadService {
         const saved = await readRemoteContent({ request, token, profile, branch }, remotePath).catch(() => null)
         if (saved?.sha256 !== digest.sha256) return this.failWithTask('REMOTE_UNVERIFIED', assetId, taskId)
         const remoteVersion = saved.gitSha
+        let link: string
+        try { link = await publicLink(remotePath, true) }
+        catch (e) { return this.failWithTask('REMOTE_UNVERIFIED',assetId,taskId,githubErrorMessage(e)) }
 
         let location: ImageAssetRecord
         try {
@@ -703,7 +723,7 @@ export class ImageUploadService {
             remoteProfileId: profile.remoteProfileId,
             branch,
             remotePath,
-            remoteUrl: outcome.url,
+            remoteUrl: link,
             remoteVersion,
             availability: 'available',
           })
@@ -712,7 +732,7 @@ export class ImageUploadService {
           return this.failWithTask('INDEX_WRITE_FAILED', assetId, taskId)
         }
         const recorded = location.locations.find(
-          item => item.type === 'github' && item.locator === outcome.url,
+          item => item.type === 'github' && item.locator === link,
         )
         if (taskId && this.options.tasks) {
           // 任务记录是诊断信息，写入失败不应把已成功的上传判为失败。
@@ -727,7 +747,7 @@ export class ImageUploadService {
         }
         return {
           ok: true,
-          url: outcome.url,
+          url: link,
           assetId,
           remotePath,
           taskId,
@@ -864,26 +884,20 @@ export class ImageUploadService {
     return index
   }
 
-  /** 空分支时读取仓库真实默认分支；只读 API，不修改仓库。 */
-  private async resolveUploadBranch(
-    profile: ImageRemoteProfile,
-    token: string,
-  ): Promise<string | null> {
-    const configured = profile.branch.trim()
-    if (configured) return configured
+  /** A configured branch is not evidence of visibility or write access. */
+  private async resolveUploadBranch(profile: ImageRemoteProfile, token: string, signal?: AbortSignal) {
     const request = this.options.githubRequest ?? defaultGitHubRequester
-    try {
-      const response = await request({
-        token,
-        path: `/repos/${encodeURIComponent(profile.owner)}/${encodeURIComponent(profile.repository)}`,
-      })
-      if (response.status !== 200) return null
-      const body = response.json as { default_branch?: unknown } | null
-      const branch = typeof body?.default_branch === 'string' ? body.default_branch.trim() : ''
-      return branch || null
-    } catch {
-      return null
-    }
+    const path = '/repos/' + encodeURIComponent(profile.owner) + '/' + encodeURIComponent(profile.repository)
+    const response = await request({ token, path, signal })
+    const meta = response.json as { full_name?: string; visibility?: string; private?: boolean; archived?: boolean
+      disabled?: boolean; permissions?: { push?: boolean }; default_branch?: string } | null
+    if (response.status !== 200 || meta?.full_name?.toLowerCase() !== (profile.owner + '/' + profile.repository).toLowerCase()) throw Error('GITHUB_REPOSITORY')
+    if (meta.private !== false || meta.visibility !== 'public') throw Error('GALLERY_NOT_PUBLIC')
+    if (!meta.permissions?.push || meta.archived !== false || meta.disabled) throw Error('REMOTE_READ_ONLY')
+    const branch = profile.branch.trim() || meta.default_branch?.trim()
+    if (!branch) return
+    const head = await request({token,path:path + '/branches/' + encodeURIComponent(branch),signal})
+    return head.status === 200 && (head.json as {name?: string})?.name === branch ? branch : undefined
   }
 
   /** 第三方上传器若把 Token 写回配置，立即移除；失败不影响上传结果。 */

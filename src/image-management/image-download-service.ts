@@ -10,7 +10,6 @@
  */
 
 import * as fs from 'fs/promises'
-import { githubErrorMessage } from './github-connection-test'
 import type { GitHubImageSession } from './github-image-session'
 import { migrationPathExists } from './migration-path-exists'
 import { verifyTransferImage } from './image-signature'
@@ -288,16 +287,8 @@ export class ImageDownloadService {
     catch { return fail('PATH_ESCAPE', '下载目录不可用或包含重定向') }
     const fixed = input.verifiedBlob?.destination
 
-    const session = this.options.session
-    const targetImage = !input.verifiedBlob && session?.match(url)
-    if (targetImage && session) {
-      try {
-        if (await policyCancelled()) return fail('CANCELLED', '下载已取消')
-        const { bytes, hash } = await session.read(targetImage, input.signal, input.current)
-        input = { ...input, verifiedBlob: { bytes: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength), sha256: hash } }
-      } catch (error) {
-        return cancelled() ? fail('CANCELLED', '下载已取消') : fail('NETWORK_ERROR', githubErrorMessage(error) ?? '无法验证 GitHub 图片，请核对仓库权限、分支、文件与登录状态')
-      }
+    if (!input.verifiedBlob && this.options.session?.privateSource(url)) {
+      return fail('NETWORK_ERROR', '暂不支持私有或内部图库，请使用已验证的本地副本。')
     }
     let asset: ImageAssetRecord | null
     try {

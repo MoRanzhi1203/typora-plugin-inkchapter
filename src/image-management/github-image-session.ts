@@ -6,7 +6,7 @@ import type { ImageRemoteProfile } from './image-settings'
 import type { ImageCredentialStore } from './image-credential-store'
 import { readLocal } from './image-inline'
 import { inspect, sameBytes, single } from './image-validation'
-import { fetchRemoteImage } from './image-remote-fetch'
+import { fetchRemoteImage, verifyPublicImage } from './image-remote-fetch'
 import type { ImageSettings } from './image-settings'
 import { buildRemoteImageUrl } from './image-remote-index'
 
@@ -213,7 +213,11 @@ export class GitHubImageSession {
     const profile = { ...head.profile, urlStrategy: 'raw' as const }
     const link = buildRemoteImageUrl({ profile, branch: head.branch, path: file })
     if (!link) throw Error('REMOTE_PATH_INVALID')
-    return { link, ...await api.copyImage(head, file, bytes, beforeWrite) }
+    if (head.private) throw Error('GALLERY_NOT_PUBLIC')
+    const result = await api.copyImage(head, file, bytes, beforeWrite)
+    await verifyPublicImage(link, bytes, !result.reused, signal ?? this.lifetime.signal)
+    if (this.selected(repo.profile) !== repo || current && !current()) throw Error('SOURCE_CHANGED')
+    return { link, ...result }
   }
   private defaultGallery(settings: ImageSettings) {
     if (!settings.enabled || settings.uploadService !== 'github') return
@@ -229,8 +233,6 @@ export class GitHubImageSession {
   }
   async readSelected(url: string, signal: AbortSignal, current: () => boolean) {
     if (this.privateSource(url)) throw Error('PRIVATE_CONVERSION')
-    const target = this.match(url)
-    if (target) return this.read(target, signal, current)
     const fetched = await fetchRemoteImage(globalThis.fetch, url, single, signal)
     if (!fetched.ok || !current()) throw Error('远端图片不可用，请核对链接和图库授权')
     return inspect(Buffer.from(fetched.bytes.buffer, fetched.bytes.byteOffset, fetched.bytes.byteLength))

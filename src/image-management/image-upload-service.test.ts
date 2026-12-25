@@ -106,8 +106,11 @@ function fakeCredentials(overrides: Partial<ImageCredentialStore> = {}): ImageCr
 }
 
 /** Model the exact file separately from the optional directory scan. */
-function destinationRequest(read: () => Uint8Array | number, other?: import('./github-connection-test').GitHubJsonRequester): import('./github-connection-test').GitHubJsonRequester {
+function destinationRequest(read: () => Uint8Array | number, other?: import('./github-connection-test').GitHubJsonRequester, metadata?: Record<string,unknown>): import('./github-connection-test').GitHubJsonRequester {
   return async input => {
+    if (/^\/repos\/[^/]+\/[^/]+$/.test(input.path)) return { status:200, json: {
+      id:7, full_name:input.path.slice(7), private:false, visibility:'public', archived:false, permissions:{push:true}, default_branch:'trunk', ...metadata } }
+    if (input.path.includes('/branches/')) return { status:200, json:{name:input.path.split('/').pop()} }
     const target = /\/contents\/(images\/\d{8}-\d{6}-[a-f0-9]+\.png)\?ref=/.exec(input.path)?.[1]
     if (!target) return other ? other(input) : { status: 404, json: null }
     const bytes = read()
@@ -118,6 +121,8 @@ function destinationRequest(read: () => Uint8Array | number, other?: import('./g
 }
 
 async function setup(options: {
+  metadata?: Record<string,unknown>
+  fetchImpl?: import('./image-remote-fetch').FetchLike
   destination?: () => Uint8Array | number
   settings?: ImageSettings
   result?: unknown
@@ -160,7 +165,8 @@ async function setup(options: {
     assets,
     tasks,
     credentials: options.credentials ?? fakeCredentials(),
-    githubRequest: destinationRequest(options.destination ?? (() => written ? SOURCE_BYTES : 404), options.githubRequest),
+    githubRequest: destinationRequest(options.destination ?? (() => written ? SOURCE_BYTES : 404), options.githubRequest, options.metadata),
+    fetchImpl: options.fetchImpl ?? (async () => new Response(new Uint8Array(SOURCE_BYTES))),
     // 单元测试默认关闭远程索引，避免访问真实 api.github.com；需要时显式开启。
     remoteIndexEnabled: options.remoteIndexEnabled ?? false,
     readSettings: () => settings,
@@ -222,7 +228,7 @@ describe('ImageUploadService', () => {
     }))
     expect(config.picBed.github.token).toBeUndefined()
     if (!result.ok) throw new Error('expected success')
-    expect(result.url).toBe('https://example.test/images/ok.png')
+    expect(result.url).toBe('https://raw.githubusercontent.com/octocat/image-bed/main/' + result.remotePath)
     expect(result.remotePath).toMatch(/^images\/20261104-010203-[0-9a-f]{10}\.png$/)
 
     await expect(fs.access(sourcePath)).resolves.toBeUndefined()
@@ -234,7 +240,7 @@ describe('ImageUploadService', () => {
     const stored = await assets.list()
     expect(stored).toHaveLength(1)
     expect(stored[0].remoteLocations).toEqual([
-      expect.objectContaining({ remoteUrl: 'https://example.test/images/ok.png' }),
+      expect.objectContaining({ remoteUrl: result.url }),
     ])
 
     const taskList = await tasks.list()
@@ -303,7 +309,7 @@ describe('ImageUploadService', () => {
     const second = await service.uploadLocalFile({ filePath: sourcePath })
     expect(second).toEqual(expect.objectContaining({
       ok: true,
-      url: 'https://example.test/images/retried.png',
+      url: expect.stringMatching(/^https:\/\/raw[.]githubusercontent[.]com\/octocat\/image-bed\/main\/images\/20261104-010203-[0-9a-f]{10}[.]png$/),
       resultKind: 'UPLOADED_NEW',
       uploadTransfers: 1,
     }))
@@ -760,6 +766,7 @@ describe('ImageUploadService remote reuse (D2)', () => {
     let reads = 0
     const serviceB = new ImageUploadService({
       githubRequest: destinationRequest(() => ++reads === 1 ? 404 : SOURCE_BYTES),
+      fetchImpl: async () => new Response(new Uint8Array(SOURCE_BYTES)),
       paths: first.paths,
       assets: first.assets,
       tasks: first.tasks,
@@ -844,4 +851,21 @@ it.each(['return','throw'])('redacts before clipping PicGo %s errors for both no
     expect(JSON.stringify(output)).not.toContain(SECRET.slice(0,10))
     expect(JSON.stringify(output)).toContain('*** end')
   }
+})
+
+it.each(['private','internal','unknown'])('stops a legacy %s gallery with no visibility setting before staging', async visibility => {
+  const h = await setup({ metadata: { visibility, private:visibility !== 'unknown' } })
+  const result = await h.service.uploadLocalFile({filePath:h.sourcePath})
+  expect(result).toMatchObject({ok:false,errorCode:'REMOTE_UNVERIFIED'})
+  expect(h.uploaded).toHaveLength(0)
+  expect(await h.assets.list()).toHaveLength(0)
+})
+
+it('never publishes a blob webpage or records a committed but unreadable image', async () => {
+  const h = await setup({result:[{imgUrl:'https://github.com/octocat/image-bed/blob/main/a.png'}],
+    fetchImpl: async url => { expect(url).toMatch(/^https:\/\/raw[.]githubusercontent[.]com\/octocat\/image-bed\/main\/images\//); return new Response('<html>', { headers:{'content-type':'text/html'} }) }})
+  const result = await h.service.uploadLocalFile({filePath:h.sourcePath})
+  expect(h.uploaded).toHaveLength(1)
+  expect(result).toMatchObject({ok:false,errorCode:'REMOTE_UNVERIFIED',message:expect.stringContaining('已上传')})
+  expect((await h.assets.list())[0].remoteLocations).toHaveLength(0)
 })
