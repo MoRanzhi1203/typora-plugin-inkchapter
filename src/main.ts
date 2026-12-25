@@ -64,7 +64,7 @@ import { registerHostCompatibility } from './settings/host-compatibility'
 import { InkChapterUiSettingTab } from './settings/inkchapter-ui-setting-tab'
 import type { GalleryHost } from './settings/gallery-browser'
 import { ImageManagementSettingTab } from './settings/image-management-setting-tab'
-import { resolveImageSettings, type ImageRemoteProfile, type ImageSettings, type ImageSaveLocation } from './image-management/image-settings'
+import { resolveImageSettings, type ImageRemoteProfile, type ImageSettings, type ImageSaveLocation, type ImageShareMode } from './image-management/image-settings'
 import { ImageScopeStore } from './image-management/image-scope-store'
 import { ImageDocumentScopeService } from './image-management/image-document-scope-service'
 import { ImageInsertionController } from './image-management/image-insertion-controller'
@@ -113,7 +113,7 @@ import { policyEditor } from './image-management/image-policy-edit'
 import { storageReader } from './image-management/library-overview'
 import { buildImageLibraryCenter, type ImageLibraryView } from './image-management/image-library-center'
 import { findImagePathConflicts, inspectDirectoryUsage, resolveImagePlacement } from './image-management/image-path-policy'
-import { exportSharePackage } from './image-management/image-share-package'
+import { deliverImageDocument, exportSharePackage } from './image-management/image-share-package'
 import { findShareDocument, importSharePackage } from './image-management/image-share-import'
 import { installedUploader } from './image-management/uploader-access'
 import { projectAccess } from './image-management/project-access'
@@ -1163,7 +1163,7 @@ export default class extends Plugin<InkChapterSettings> {
         },
         convert: (operation, selection) => this.convertImages(operation, undefined, selection),
         cancel: () => this.imageConversion?.abort(),
-        share: () => this.convertImages('share'),
+        share: (mode, disk, report) => this.shareImages(lease,mode,disk,report),
         package: () => this.app.commands.run('ranzhi.inkchapter:inkchapter.image.export-portable-copy'),
         receive: () => this.receivePortableImages(),
         offline: () => this.exportOfflineImages(),
@@ -1240,6 +1240,40 @@ export default class extends Plugin<InkChapterSettings> {
       if (task.signal.aborted) feedback.cancel()
       feedback.close()
       if (this.imageConversion === task) this.imageConversion = undefined
+    }
+  }
+
+  private async shareImages(lease: SourceLease, mode: ImageShareMode, disk: boolean, report: (message: string) => void) {
+    if (this.imageConversion) return report('已有图片任务正在运行。')
+    const task = this.imagePanelTask = this.imageConversion = new AbortController()
+    try {
+      const file = readEditorBoundFilePath()
+      if (!file || !path.isAbsolute(file) || !this.source.isCurrent(lease)) return report('请先打开有文件路径的文档。')
+      const settings = await this.resolveActiveImageSettings(), policy = JSON.stringify(settings)
+      const current = () => !task.signal.aborted && !this.source.disposed && !this.source.composing && this.source.isCurrent(lease) &&
+        readEditorBoundFilePath() === file && policy === JSON.stringify(this.imageSettingsForEditor()) && !!this.imageScopeStore?.isReadyForTransfer()
+      if (!current()) return report('文档或设置已变化，请重新操作。')
+      const readDisk = async () => {
+        if (!await migrationPathExists(file) || (await fs.promises.stat(file)).size > 32 * 1024 * 1024) throw Error('已保存的文件不可读或过大。')
+        return new TextDecoder('utf-8',{ fatal:true, ignoreBOM:true }).decode(new Uint8Array(await fs.promises.readFile(file)))
+      }
+      const markdown = disk ? await readDisk() : lease.markdown
+      const refresh = async () => await this.refreshImageTransfer(current) && (!disk || await readDisk() === markdown) && current()
+      const directory = await pickFolderNative({ description:'选择独立分享副本的输出目录', initialDirectory:path.dirname(file) })
+      if (!directory) return report('已取消分享。')
+      if (!await refresh()) return report('文档或设置已变化，请重新操作。')
+      const session = this.imageGitHubSession
+      const result = await deliverImageDocument({
+        ...this.imageReaders(file,settings,task.signal,current), file, markdown, source:disk ? '已保存版本' : '当前编辑内容', mode, directory,
+        assets:this.imageAssetService, session, cloud:mode === 'cloud' ? session?.destination(settings) : undefined,
+        current, signal:task.signal, refresh, validate:validateImageData, confirm:text => current() && window.confirm(text),
+        progress:(n,total) => report('核验分享图片 ' + n + ' / ' + total),
+      })
+      report(result ? '已生成 ' + path.basename(result.target) + ' · ' + result.references + ' 处引用 · ' + result.resources + ' 个资源' : '已取消分享。')
+    } catch (error) { report(task.signal.aborted ? '已取消分享。' : transferMessage(error)) }
+    finally {
+      if (this.imageConversion === task) this.imageConversion = undefined
+      if (this.imagePanelTask === task) this.imagePanelTask = undefined
     }
   }
 

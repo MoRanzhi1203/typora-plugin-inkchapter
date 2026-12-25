@@ -8,6 +8,8 @@
  */
 
 export const imageLocations = ['project', 'gallery', 'cloud'] as const
+export const shareModes = { mixed:'智能混合', inline:'全部内嵌', cloud:'全部公开云端', zip:'项目资源包' }
+export type ImageShareMode = keyof typeof shareModes
 export type ImageSaveLocation = typeof imageLocations[number]
 export type ImageStorageMode = 'local-first' | 'remote-first' | 'dual-storage'
 export type ImagePlacement = 'relative' | 'document' | 'project' | 'global' | 'preserve'

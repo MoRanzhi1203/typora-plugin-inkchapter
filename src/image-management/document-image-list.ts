@@ -1,5 +1,5 @@
-import { imageLocations } from './image-settings'
-import type { ImageSaveLocation } from './image-settings'
+import { imageLocations, shareModes } from './image-settings'
+import type { ImageSaveLocation, ImageShareMode } from './image-settings'
 import { locationLabels } from './gallery-transfer'
 import type { ImageProof, saveImageCopies } from './gallery-transfer'
 import * as fs from 'fs'
@@ -56,7 +56,7 @@ export function buildImageReferencePanel(input: {
   copyText?(text: string, label: string): Promise<string>
   convert(action: 'embed' | 'extract' | 'migrate' | 'cloud', selection: ImageSelection): Promise<void>
   cancel(): void
-  share(): Promise<void>
+  share(mode: ImageShareMode, disk: boolean, report: (message: string) => void): Promise<void>
   package(): void
   receive(): Promise<void>
   offline(): Promise<void>
@@ -77,13 +77,14 @@ export function buildImageReferencePanel(input: {
     <div class="ic-image-rows"></div><output role="status"></output><div class="ic-image-ops">
       <details class="ic-image-save"><summary>保存至 ▾</summary><div class="ic-list-menu"></div></details>
       <details class="ic-image-storage"><summary></summary><div class="ic-list-menu"></div></details>
+      <details class="ic-image-share"><summary>分享文档 ▾</summary><div class="ic-list-menu"></div></details>
       <details class="ic-image-copy"><summary>复制 ▾</summary><div class="ic-list-menu"></div></details>
     </div>`
   const search = root.querySelector('input')!
   const [filter, sort, format] = Array.from(root.querySelectorAll('select'))
   const rows = root.querySelector<HTMLElement>('.ic-image-rows')!
   const ops = root.querySelector<HTMLElement>('.ic-image-ops')!
-  const [, more, saveRoot, storage, copies] = root.querySelectorAll<HTMLElement>('.ic-list-menu')
+  const [, more, saveRoot, storage, sharing, copies] = root.querySelectorAll<HTMLElement>('.ic-list-menu')
   const all = root.querySelector<HTMLInputElement>('.ic-list-count input')!
   const [count, selectedCount] = root.querySelectorAll('.ic-list-count span')
   const proofs = new Map<string,ImageProof>()
@@ -453,7 +454,7 @@ export function buildImageReferencePanel(input: {
     textButtons[1].hidden = textButtons[0].hidden || !one || !address(one)
     copy.hidden = picture.hidden && textButtons[0].hidden
     if (copy.hidden) copy.open = false
-    ops.hidden = cancel.hidden && menu.hidden && copy.hidden
+    ops.hidden = false
   }
   // Connections can change in gallery settings while this panel stays mounted.
   for (const details of [menu, saveMenu, more.closest('details')!]) {
@@ -466,8 +467,19 @@ export function buildImageReferencePanel(input: {
   batch.className = 'ic-image-batch'
   more.append(docGroup, batch)
   if (input.gallery) button('打开图库管理', input.gallery)
-  taskButton('单文件分享', input.share)
-  button('导出资源包', input.package)
+  const disk = document.createElement('select')
+  disk.setAttribute('aria-label','分享内容来源')
+  disk.add(new Option('当前编辑内容','editor')); disk.add(new Option('已保存版本','disk'))
+  sharing.append(disk)
+  const shareNote = document.createElement('small')
+  shareNote.textContent = '分享整篇文档，生成独立副本。'
+  sharing.append(shareNote)
+  for (const mode of Object.keys(shareModes) as ImageShareMode[]) {
+    const choose = button(shareModes[mode], () => runTask(() => input.share(mode,disk.value === 'disk',report)),false,sharing)
+    choose.dataset.share = mode
+    if (mode === 'mixed') choose.title = '优先复用公开图片，其余内嵌，不上传新图片'
+  }
+  button('项目副本（保留远程链接）',input.package)
   taskButton('接收资源包', input.receive)
   taskButton('固定离线图片', input.pin)
   taskButton('离线工作副本', input.offline)

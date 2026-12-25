@@ -5037,7 +5037,8 @@ body.inkchapter-academic-width #write {
     .ic-obj-links > details { margin-left: auto; }
     .ic-obj-links .ic-list-menu { bottom: 100%; width: min(309px, 80vw); }
     .ic-image-ops .ic-list-menu { bottom: 100%; left: 0; right: auto; width: 142px; }
-    .ic-image-save .ic-list-menu {
+    .ic-image-share .ic-list-menu { left: auto; right: 0; select { width: 100%; } }
+    .ic-image-save .ic-list-menu, .ic-image-share .ic-list-menu {
       width: min(198px, 65vw);
       label, small { display: flex; gap: 6px; align-items: center; margin: 0; padding: 5px 7px; }
       small { color: var(--ic-caption); white-space: normal; }

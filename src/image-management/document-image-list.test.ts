@@ -200,7 +200,8 @@ it('converts only the current filtered selection, even after a wider selection o
   click('文档内嵌')
   const second = parseMarkdownImageReferences(lease.markdown, lease.key)[1]
   expect(convert).toHaveBeenCalledWith('embed', expect.objectContaining({lease, targets:[second.referenceId]}))
-  expect(root.textContent).not.toMatch(/内嵌全部|提取全部/)
+  // Adjacent share choices “全部内嵌” and “全部公开云端” are separate controls.
+  for (const control of root.querySelectorAll('button,summary')) expect(control.textContent).not.toMatch(/内嵌全部|提取全部/)
 })
 
 it('exposes only applicable conversions for a current single-source selection', () => {
@@ -385,4 +386,20 @@ it('explains a private cloud destination without disabling local conversions', (
   expect(control('cloud').disabled).toBe(true)
   expect(root.querySelector('.ic-image-storage [role=note]')!.textContent).toContain('公开')
   expect(control('embed').disabled).toBe(false)
+})
+
+it('shares the entire document without a selection and lets the user specify the snapshot', async () => {
+  const lease = { key:'D:/paper.md', editor:{}, renderer:'test', revision:1, generation:1, markdown:'![one](a.png)' }
+  const share = vi.fn(async()=>{}), nop = vi.fn()
+  const root = buildImageReferencePanel({ lease, locked:false, current:()=>true, share, convert:nop, copyImage:nop, cancel:nop,
+    package:nop, receive:nop, offline:nop, pin:nop, projectMigration:nop })
+  document.body.replaceChildren(root)
+  const buttons = root.querySelectorAll<HTMLButtonElement>('[data-share]')
+  expect(Array.from(buttons,b=>b.dataset.share)).toEqual(['mixed','inline','cloud','zip'])
+  buttons[0].click()
+  await vi.waitFor(()=>expect(buttons[3].disabled).toBe(false))
+  root.querySelector<HTMLSelectElement>('.ic-image-share select')!.value = 'disk'
+  buttons[3].click()
+  expect(share.mock.calls.map(args=>args.slice(0,2))).toEqual([['mixed',false],['zip',true]])
+  expect(nop).not.toHaveBeenCalled()
 })

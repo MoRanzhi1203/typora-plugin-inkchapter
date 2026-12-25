@@ -1,3 +1,5 @@
+import { inflateRawSync } from 'node:zlib'
+import { deliverImageDocument } from './image-share-package'
 import { it, expect, vi } from 'vitest'
 import * as path from 'path'
 import * as fs from 'fs/promises'
@@ -69,5 +71,57 @@ it('requires approval before any copy and preserves local successes on independe
     expect(result.failed).toEqual([rows[0],rows[3],rows[4],rows[5]])
     expect(result.proofs.get(rows[0].referenceId)?.copies).toEqual({project:'verified',gallery:'verified',cloud:'failed'})
     expect(await fs.readFile(file,'utf8')).toBe(markdown)
+  } finally { await close() }
+})
+
+it.each(['mixed','inline','cloud','zip'] as const)('delivers %s from the live snapshot with no unrelated files or source writes',async mode => {
+  const { options, file, markdown, images, upload, close } = await fixture()
+  try {
+    const directory = path.dirname(file)
+    const source = '未保存的编辑内容\r\n\r\n' + markdown + '\r\n\r\n见[图 4](#fig-3 "ic:ref")\r\n'
+    const result = await deliverImageDocument({ ...options, mode, markdown:source, file, directory, source:'当前编辑内容' })
+    expect(result).toMatchObject({resources:3,references:7})
+    expect(upload).toHaveBeenCalledTimes(mode === 'cloud' ? 2 : 0)
+    expect(options.readRemote).toHaveBeenCalledOnce()
+    expect(options.confirm).toHaveBeenCalledWith(expect.stringContaining('当前编辑内容'))
+    const data = await fs.readFile(result!.target)
+    let text = data.toString('utf8')
+    if (mode === 'zip') {
+      const entries = new Map<string,Buffer>()
+      for (let i=0; data.readUInt32LE(i)===0x04034b50;) {
+        const n = data.readUInt16LE(i+26), start = i+30+n+data.readUInt16LE(i+28), end = start+data.readUInt32LE(i+18)
+        entries.set(data.toString('utf8',i+30,i+30+n),inflateRawSync(new Uint8Array(data.subarray(start,end))))
+        i = end
+      }
+      expect(entries.size).toBe(4)
+      text = entries.get('合成.md')!.toString('utf8')
+      for (const image of images) expect(entries.get('assets/'+image.hash+'.png')).toEqual(image.bytes)
+    }
+    const refs = parseMarkdownImageReferences(text,file)
+    expect(refs).toHaveLength(7)
+    expect(refs.filter(r=>r.resolved.kind==='data')).toHaveLength(mode==='mixed'?3:mode==='inline'?7:0)
+    expect(refs.filter(r=>r.resolved.kind==='remote')).toHaveLength(mode==='mixed'?4:mode==='cloud'?7:0)
+    expect(text).toContain('未保存的编辑内容\r\n')
+    expect(text).toContain('style="width:60%"')
+    expect(text).toContain('见[图 4](#fig-3 "ic:ref")\r\n')
+    expect(text).not.toContain('first.png')
+    expect(text).not.toContain(directory)
+    expect(await fs.readFile(file,'utf8')).toBe(markdown)
+    await expect(deliverImageDocument({ ...options, mode, markdown, file, directory, source:'已保存版本' })).rejects.toThrow('副本已存在')
+    expect(await fs.readFile(result!.target)).toEqual(data)
+  } finally { await close() }
+})
+
+it('cannot publish on declined disclosure, a stale snapshot, or a sensitive address', async () => {
+  const { options, file, markdown, upload, close } = await fixture()
+  try {
+    const directory = path.dirname(file), before = await fs.readdir(directory)
+    const input = { ...options, mode:'cloud' as const, file, markdown, directory, source:'当前编辑内容' as const }
+    options.confirm.mockReturnValueOnce(false)
+    expect(await deliverImageDocument(input)).toBeUndefined()
+    await expect(deliverImageDocument({ ...input,refresh:async()=>false })).rejects.toThrow('文档或图库配置已变化')
+    await expect(deliverImageDocument({ ...input,markdown:markdown+'\n![敏感](https://example.test/a?token=fixture)' })).rejects.toThrow('认证信息')
+    expect(upload).not.toHaveBeenCalled()
+    expect(await fs.readdir(directory)).toEqual(before)
   } finally { await close() }
 })
