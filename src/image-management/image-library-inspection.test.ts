@@ -74,6 +74,13 @@ describe('inspectImageLibraryTarget', () => {
 })
 
 describe('initializeImageLibrary', () => {
+  it('rejects redirected ancestors even for an absent gallery leaf', async () => {
+    const other = path.join(root, 'other'), link = path.join(root, 'redirect')
+    await fs.mkdir(other)
+    await fs.symlink(other, link, 'junction')
+    expect((await initializeImageLibrary(path.join(link, 'gallery'))).ok).toBe(false)
+    expect(await fs.readdir(other)).toEqual([])
+  })
   it('allows exactly one competing publisher and never replaces an existing marker',async () => {
     const results = await Promise.allSettled([1,2].map(day => createLibraryMarker(root,new Date(Date.UTC(2026,0,day)))))
     expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1)

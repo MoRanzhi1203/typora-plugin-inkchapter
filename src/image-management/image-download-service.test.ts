@@ -91,6 +91,31 @@ describe('sniffImageFormat', () => {
 })
 
 describe('ImageDownloadService', () => {
+  it('uses the gallery initialized after startup and stops if the user switches roots during the request', async () => {
+    let gallery: string | null = null
+    const h = await setup(async url => {
+      if (url.endsWith('b.png')) gallery = null
+      return imageResponse()
+    }, { readLibraryDirectory: () => gallery })
+    const input = { url: 'https://example.test/a.png', placement: 'library' as const }
+    expect((await h.service.download(input)).code).toBe('DESTINATION_UNAVAILABLE')
+    const selected = path.join(h.root, '图库', 'images')
+    gallery = selected
+    const result = await h.service.download(input)
+    expect(result.filePath).toBe(path.join(selected, 'a.png'))
+    expect(await fs.readFile(result.filePath!)).toEqual(Buffer.from(PNG))
+    expect((await h.service.download({ ...input, url: 'https://example.test/b.png' })).code).toBe('CANCELLED')
+    expect(await fs.readdir(selected)).toEqual(['a.png'])
+  })
+  it('refuses redirected download ancestors before creating subdirectories', async () => {
+    const h = await setup()
+    const other = path.join(h.root, 'other'), link = path.join(h.root, 'redirect')
+    await fs.mkdir(other)
+    await fs.symlink(other, link, 'junction')
+    const result = await h.service.download({ placement: 'project', projectDirectory: path.join(link, 'images'), url: 'https://example.test/a.png' })
+    expect(result.ok).toBe(false)
+    expect(await fs.readdir(other)).toEqual([])
+  })
   it('does not publish or index a file when another window changes policy during download', async () => {
     let allowed = true
     const h = await setup(async () => { allowed = false; return imageResponse() })

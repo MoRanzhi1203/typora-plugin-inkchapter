@@ -804,7 +804,7 @@ export default class extends Plugin<InkChapterSettings> {
       const settings = this.activeImageSettings
         ?? resolveImageSettings(this.settings.get('image' as keyof InkChapterSettings) as never)
       const paths = resolveImageDataPaths(this.imageDataBaseDir, { settings })
-      if (paths.libraryImagesDir) targets.push('library')
+      if (settings.globalLibrary.mode === 'archive' && paths.libraryImagesDir) targets.push('library')
     } catch { /* ignore */ }
     targets.push('offline', 'custom')
     return targets
@@ -4837,6 +4837,10 @@ export default class extends Plugin<InkChapterSettings> {
         paths,
         assets: this.imageAssetService,
         tasks: this.imageTransferTaskStore,
+        readLibraryDirectory: () => {
+          const settings = resolveImageSettings(this.settings.get('image'))
+          return settings.globalLibrary.mode === 'archive' ? resolveImageDataPaths(this.imageDataBaseDir, { settings }).libraryImagesDir : null
+        },
         readMaxTransientRetries: () => (this.activeImageSettings
           ?? resolveImageSettings(this.settings.get('image' as keyof InkChapterSettings) as never))
           .limits.maxTransientRetries,

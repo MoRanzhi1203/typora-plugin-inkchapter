@@ -11,6 +11,7 @@
 
 import * as fs from 'fs/promises'
 import type { GitHubImageSession } from './github-image-session'
+import { migrationPathExists } from './migration-path-exists'
 import { sniffImageFormat } from './image-signature'
 export { sniffImageFormat } from './image-signature'
 import { createReadStream } from 'fs'
@@ -93,6 +94,7 @@ export interface ImageDownloadServiceOptions {
   tasks?: ImageTransferTaskStore
   fetchImpl?: FetchLike
   maxBytes?: number
+  readLibraryDirectory?: () => string | null
   readMaxTransientRetries?: () => number
   now?: () => Date
 }
@@ -244,18 +246,23 @@ export class ImageDownloadService {
 
   /** 同一 URL/资产 + 目标目录的并发请求复用同一个 Promise。 */
   download(input: DownloadImageInput): Promise<ImageDownloadResult> {
-    const baseKey = `${input.assetId ?? ''}|${input.url}|${input.placement}|${input.projectDirectory ?? ''}|${input.customDirectory ?? ''}`
+    const gallery = input.placement === 'library' && this.options.readLibraryDirectory
+      ? this.options.readLibraryDirectory() : this.options.paths.libraryImagesDir
+    const baseKey = `${gallery ?? ''}|${input.assetId ?? ''}|${input.url}|${input.placement}|${input.projectDirectory ?? ''}|${input.customDirectory ?? ''}`
     const key = input.signal || input.current || input.revalidatePolicy ? `${baseKey}|cancelable:${++this.cancelableRequestId}` : baseKey
     const running = this.inFlight.get(key)
     if (running) return running
-    const task = this.run(input).finally(() => this.inFlight.delete(key))
+    const task = this.run(input, gallery).finally(() => this.inFlight.delete(key))
     this.inFlight.set(key, task)
     return task
   }
 
-  private async run(input: DownloadImageInput): Promise<ImageDownloadResult> {
+  private async run(input: DownloadImageInput, gallery: string | null): Promise<ImageDownloadResult> {
     const cancelled = () => {
-      try { return input.signal?.aborted || (input.current && !input.current()) }
+      try {
+        return input.signal?.aborted || (input.current && !input.current()) || (input.placement === 'library' &&
+          this.options.readLibraryDirectory && gallery !== this.options.readLibraryDirectory())
+      }
       catch { return true }
     }
     const policyCancelled = async () => {
@@ -268,7 +275,7 @@ export class ImageDownloadService {
       return fail('INVALID_URL', '远程图片地址无效或指向内网/本地地址')
     }
     const url = safety.normalized
-    const destination = destinationDirectory(input, this.options.paths)
+    const destination = destinationDirectory(input, { ...this.options.paths, libraryImagesDir: gallery })
     if (destination.invalid) return fail('DESTINATION_INVALID', '下载目录必须是绝对路径')
     if (!destination.dir) {
       return fail('DESTINATION_UNAVAILABLE', destination.type === 'library'
@@ -276,6 +283,8 @@ export class ImageDownloadService {
         : '未找到可用的下载目录')
     }
     const dir = path.resolve(destination.dir)
+    try { await migrationPathExists(dir, true) }
+    catch { return fail('PATH_ESCAPE', '下载目录不可用或包含重定向') }
     const fixed = input.verifiedBlob?.destination
 
     const session = this.options.session
@@ -414,14 +423,15 @@ export class ImageDownloadService {
 
     if (await policyCancelled()) return failed('CANCELLED', '下载已取消')
     try {
-      if (!fixed) await fs.mkdir(dir, { recursive: true })
+      if (!await migrationPathExists(dir, true) && !fixed) await fs.mkdir(dir, { recursive: true })
+      if (!await migrationPathExists(dir, true)) return failed('PATH_ESCAPE', '下载目录已变化')
     } catch {
       return failed('DESTINATION_UNAVAILABLE', '下载目录不可创建或不可写')
     }
 
     if (fixed && (path.join(dir,baseName) !== fixed.file || path.dirname(fixed.file) !== dir)) return failed('PATH_ESCAPE','目标与预案不符')
     const target = fixed ? { ok:true as const,path:fixed.file,existingSame:fixed.existing,existingSha:sha256 } :
-      await this.resolveTargetPath(dir, baseName, sha256)
+      await this.resolveTargetPath(dir, baseName, sha256).catch(() => ({ ok: false as const }))
     if (!target.ok) return failed('PATH_ESCAPE', '目标路径越过了下载目录')
     if (cancelled()) return failed('CANCELLED', '下载已取消')
 
@@ -459,6 +469,7 @@ export class ImageDownloadService {
         }
 
         if (fixed) await fixed.beforeFile()
+        if (!await migrationPathExists(dir, true)) throw Error('PATH_ESCAPE')
         await fs.link(temporary.path, target.path)
         createdTarget = temporary.identity
         await fs.unlink(temporary.path)
@@ -601,7 +612,7 @@ export class ImageDownloadService {
     const inside = candidate === dir || candidate.startsWith(`${dir}${path.sep}`)
     if (!inside) return { ok: false }
 
-    const existing = await fs.stat(candidate).then(() => true, () => false)
+    const existing = await migrationPathExists(candidate)
     if (!existing) return { ok: true, path: candidate, existingSame: false, existingSha: null }
 
     if (sha256) {
@@ -616,7 +627,7 @@ export class ImageDownloadService {
     const unique = `${base}-${suffix}${extension}`
     const uniqueInside = unique === dir || unique.startsWith(`${dir}${path.sep}`)
     if (!uniqueInside) return { ok: false }
-    const uniqueExists = await fs.stat(unique).then(() => true, () => false)
+    const uniqueExists = await migrationPathExists(unique)
     if (uniqueExists && sha256) {
       const existingSha = (await sha256File(unique)).sha256
       if (existingSha === sha256) {

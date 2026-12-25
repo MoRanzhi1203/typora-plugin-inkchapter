@@ -2,12 +2,14 @@
  * 本地图库目录校验与初始化（P1-b）。
  *
  * 原则：
- * - 只检查、不擅自创建：`inspectImageLibraryTarget` 永不写盘（写入探针除外，且立即删除）。
+ * - 只检查、不擅自创建：`inspectImageLibraryTarget` 永不写盘。
  * - 创建必须显式调用 `initializeImageLibrary`，并遵守「非空目录需确认」。
  * - 任何失败都返回结构化原因，不抛出到 UI 之外。
  */
 
 import * as fs from 'fs/promises'
+import { constants } from 'fs'
+import { migrationPathExists } from './migration-path-exists'
 import * as path from 'path'
 import { execFile } from 'child_process'
 import { validateImageLibraryPath } from './image-settings'
@@ -110,15 +112,8 @@ async function readFreeBytes(target: string): Promise<number | null> {
 }
 
 async function probeWritable(directory: string): Promise<boolean> {
-  const probe = path.join(directory, `.inkchapter-write-probe-${process.pid}-${Date.now()}.tmp`)
-  try {
-    await fs.writeFile(probe, 'probe', 'utf8')
-    await fs.unlink(probe)
-    return true
-  } catch {
-    try { await fs.unlink(probe) } catch { /* 探针未创建或已删除 */ }
-    return false
-  }
+  try { await fs.access(directory, constants.W_OK); return true }
+  catch { return false }
 }
 
 async function driveExists(normalizedPath: string): Promise<boolean> {
@@ -144,10 +139,15 @@ export async function inspectImageLibraryTarget(rawPath: string): Promise<Librar
 
   let stats
   try {
-    stats = await fs.stat(normalizedPath)
+    stats = await fs.lstat(normalizedPath)
+    if (stats.isSymbolicLink()) return emptyInspection('INVALID_PATH', normalizedPath)
+    if (stats.isDirectory()) await migrationPathExists(normalizedPath, true)
   } catch (error) {
     const code = (error as NodeJS.ErrnoException | null)?.code
-    if (code === 'ENOENT') return emptyInspection('PATH_MISSING', normalizedPath)
+    if (code === 'ENOENT') {
+      try { if (!await migrationPathExists(normalizedPath, true)) return emptyInspection('PATH_MISSING', normalizedPath) }
+      catch { /* A missing child under a redirected parent is not a new gallery. */ }
+    }
     return emptyInspection('INVALID_PATH', normalizedPath)
   }
 
@@ -162,7 +162,7 @@ export async function inspectImageLibraryTarget(rawPath: string): Promise<Librar
     entryCount = entries.length
     hasLibraryMarker = entries.some(entry => entry.isFile() && entry.name === IMAGE_LIBRARY_MARKER)
   } catch {
-    entryCount = null
+    return emptyInspection('INVALID_PATH', normalizedPath)
   }
 
   const writable = await probeWritable(normalizedPath)
@@ -218,6 +218,7 @@ function markerPayload(now: Date): string {
  * if it appeared after inspection. Verify both identity and bytes. */
 export async function createLibraryMarker(root:string,now:Date,dispatch?:()=>void) {
   const target = path.join(root,IMAGE_LIBRARY_MARKER), payload = markerPayload(now)
+  if (!await migrationPathExists(root, true)) throw Error('INVALID_PATH')
   dispatch?.()
   const handle = await fs.open(target,'wx',0o600)
   try {
@@ -247,7 +248,7 @@ export async function initializeImageLibrary(
 
   if (!before.exists) {
     try {
-      await fs.mkdir(normalizedPath, { recursive: true })
+      if (!await migrationPathExists(normalizedPath, true)) await fs.mkdir(normalizedPath, { recursive: true })
     } catch (error) {
       const code = (error as NodeJS.ErrnoException | null)?.code ?? 'MKDIR_FAILED'
       return {

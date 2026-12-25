@@ -1280,7 +1280,11 @@ export class ImageManagementSettingTab extends SettingTab {
   }
 
   private async initialize(): Promise<void> {
-    const initial = await this.host.inspect(this.libraryPathDraft)
+    const draft = this.libraryPathDraft
+    const view = this.statusEl
+    const live = () => draft === this.libraryPathDraft && view === this.statusEl
+    const initial = await this.host.inspect(draft)
+    if (!live()) return
     if (!initial.ok && initial.code !== 'DIRECTORY_NOT_EMPTY' && initial.code !== 'PATH_MISSING') {
       if (this.statusEl) this.statusEl.textContent = inspectionMessage(initial)
       this.host.notify(inspectionMessage(initial), 'error')
@@ -1295,7 +1299,9 @@ export class ImageManagementSettingTab extends SettingTab {
       if (!allowNonEmpty) return
     }
 
-    const result = await this.host.initialize(this.libraryPathDraft, { allowNonEmpty })
+    if (!live()) return
+    const result = await this.host.initialize(draft, { allowNonEmpty })
+    if (!live()) return
     if (!result.ok) {
       const message = result.error ?? result.inspection.code
       if (this.statusEl) this.statusEl.textContent = `初始化失败：${message}`
@@ -1304,7 +1310,7 @@ export class ImageManagementSettingTab extends SettingTab {
     }
 
     const current = this.host.read()
-    const normalizedPath = result.inspection.normalizedPath ?? this.libraryPathDraft
+    const normalizedPath = result.inspection.normalizedPath ?? draft
     this.write({
       ...current,
       enabled: true,
