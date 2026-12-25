@@ -64,7 +64,7 @@ import { registerHostCompatibility } from './settings/host-compatibility'
 import { InkChapterUiSettingTab } from './settings/inkchapter-ui-setting-tab'
 import type { GalleryHost } from './settings/gallery-browser'
 import { ImageManagementSettingTab } from './settings/image-management-setting-tab'
-import { resolveImageSettings, type ImageRemoteProfile, type ImageSettings, type ImageSaveLocation, type ImageShareMode } from './image-management/image-settings'
+import { applyImagePolicy, imagePolicy, resolveImageSettings, type ImageRemoteProfile, type ImageSettings, type ImageSaveLocation, type ImageShareMode } from './image-management/image-settings'
 import { ImageScopeStore } from './image-management/image-scope-store'
 import { ImageDocumentScopeService } from './image-management/image-document-scope-service'
 import { ImageInsertionController } from './image-management/image-insertion-controller'
@@ -559,7 +559,8 @@ export default class extends Plugin<InkChapterSettings> {
   private imageScopeRequest = 0
   private imageSettingsForEditor(): ImageSettings {
     const global = resolveImageSettings(this.settings.get('image' as keyof InkChapterSettings) as never)
-    return this.imageScopeStore?.resolveCached(this.source.binding().editorPath, global).settings ?? global
+    const local = this.imageScopeStore?.resolveCached(this.source.binding().editorPath, global).settings ?? global
+    return applyImagePolicy(local,this.properties.current().images)
   }
 
   private async resolveActiveImageSettings(): Promise<ImageSettings> {
@@ -569,20 +570,13 @@ export default class extends Plugin<InkChapterSettings> {
     const current = () => !this.source.disposed && request === this.imageScopeRequest &&
       generation === this.source.generation && file === (this.app.workspace.activeFile ?? null)
     const globalSettings = resolveImageSettings(this.settings.get('image' as keyof InkChapterSettings) as never)
-    if (!this.imageDocumentScopeService) {
-      this.activeImageSettings = globalSettings
-      return globalSettings
+    let settings = globalSettings
+    if (this.imageDocumentScopeService) {
+      try { settings = (await this.imageDocumentScopeService.resolveFor(file)).settings }
+      catch { /* Transfers still require the local scope store to be ready. */ }
     }
-    try {
-      const resolved = await this.imageDocumentScopeService.resolveFor(file)
-      if (!current()) return resolved.settings
-      this.activeImageSettings = resolved.settings
-      return resolved.settings
-    } catch {
-      if (!current()) return globalSettings
-      this.activeImageSettings = globalSettings
-      return globalSettings
-    }
+    if (!current()) return settings
+    return this.activeImageSettings = applyImagePolicy(settings,this.properties.current().images)
   }
 
   /** V5.1 — 当前文档图片摘要（文档管理中心面板；只读，不创建目录）。 */
@@ -1020,7 +1014,7 @@ export default class extends Plugin<InkChapterSettings> {
   /** 原生图片右键菜单「下载并转为本地引用（墨章）」：复用/下载后只改当前引用。 */
   private imagePanelTask?: AbortController
   private imageConversion?: AbortController
-  private imageList?: { lease: SourceLease; refs: ReturnType<typeof parseMarkdownImageReferences>; panel: HTMLElement; locked: boolean; library: string | null; project: string | null; view: ReturnType<ObjectNumberPersistenceService['getObjectRegistry']> | undefined; missing?: ReadonlySet<string> }
+  private imageList?: { policy: string; lease: SourceLease; refs: ReturnType<typeof parseMarkdownImageReferences>; panel: HTMLElement; locked: boolean; library: string | null; project: string | null; view: ReturnType<ObjectNumberPersistenceService['getObjectRegistry']> | undefined; missing?: ReadonlySet<string> }
   private uploaderPort?:ReturnType<typeof installedUploader>
   private projectPort?: ReturnType<typeof projectAccess>
   private imageProjectMigration?: ImageProjectMigrationController
@@ -1121,9 +1115,10 @@ export default class extends Plugin<InkChapterSettings> {
       const library = resolveImagePlacement(lease.key, settings, 'library')
       const project = resolveImagePlacement(lease.key, settings, 'project')
       const view = this.objectNumberingPersistence?.getObjectRegistry(lease.markdown)
-      if (old && old.locked === locked && old.lease === lease && old.library === library && old.project === project && old.view === view) return old.panel
+      const defaults = imagePolicy(settings), policy = JSON.stringify(defaults)
+      if (old && old.policy === policy && old.locked === locked && old.lease === lease && old.library === library && old.project === project && old.view === view) return old.panel
       const panel = buildImageReferencePanel({
-        lease, refs, locked, view, resources, library, project,
+        lease, refs, locked, view, resources, library, project, policy:defaults,
         remote: !!this.imageGitHubSession, recoverLocal: !!this.imageAssetService,
         privateSource: url => !!this.imageGitHubSession?.privateSource(url),
         privateCloud: () => !!this.imageGitHubSession?.privateCloud(this.imageSettingsForEditor()),
@@ -1171,7 +1166,7 @@ export default class extends Plugin<InkChapterSettings> {
         gallery: () => this.openGalleryEntry(),
         projectMigration: () => this.imageProjectMigration?.migrate().then(() => undefined) ?? Promise.resolve(),
       })
-      this.imageList = { lease, refs, panel, locked, library, project, view }
+      this.imageList = { lease, refs, panel, locked, library, project, view, policy }
       return panel
     } catch { return }
   }
@@ -2937,7 +2932,7 @@ export default class extends Plugin<InkChapterSettings> {
       const properties = documentPropertiesDialog(this.properties,()=>{
         const key = this.activeDocumentKeyForDiagnostics()
         const ui = this.settings.get('ui')
-        return { effective:{ heading:this.numberingService?.getEffectiveSettings(),
+        return { effective:{ images:imagePolicy(this.imageSettingsForEditor()), heading:this.numberingService?.getEffectiveSettings(),
           checks:{ ...resolveHeadingChecks(ui,key), ...this.properties.current().checks },
           ...this.resolveEffectiveObjectNumberingConfigs(), typography:typography.current(), export:layout.current() },
           legacy:()=>({ heading:key ? this.numberingService?.getScopeStore().documentOverrides[key]?.settings : undefined,

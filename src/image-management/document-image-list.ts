@@ -1,6 +1,5 @@
-import { imageLocations, shareModes } from './image-settings'
+import { imageLocations, shareModes, locationNames as locationLabels, type ImagePolicy } from './image-settings'
 import type { ImageSaveLocation, ImageShareMode } from './image-settings'
-import { locationLabels } from './gallery-transfer'
 import type { ImageProof, saveImageCopies } from './gallery-transfer'
 import * as fs from 'fs'
 import { privateConversion } from './github-connection-test'
@@ -38,6 +37,7 @@ export function buildImageReferencePanel(input: {
   refs?: ReturnType<typeof parseMarkdownImageReferences>
   view?: DocumentObjectRegistry | null
   resources?: number
+  policy?: ImagePolicy
   library?: string | null
   project?: string | null
   cloud?: () => boolean
@@ -369,6 +369,8 @@ export function buildImageReferencePanel(input: {
       await runTask(() => input.convert(action, {lease, targets, report}))
     }, input.locked, storage)
     control.dataset.action = action
+    const preferred = {cloud:'cloud',embed:'inline',migrate:'gallery',extract:'project'}[action]
+    if (input.policy?.referenceMode === preferred) control.setAttribute('aria-current','true')
     return {control, action}
   })
   type Ref = typeof refs[number]
@@ -376,7 +378,7 @@ export function buildImageReferencePanel(input: {
   const toggles = imageLocations.map(location => {
     const label = document.createElement('label'), box = document.createElement('input')
     box.type = 'checkbox'; box.value = location
-    box.checked = location === 'project'
+    box.checked = input.policy ? input.policy.saveLocations.includes(location) : location === 'project'
     box.onchange = () => updateConversions(checked())
     label.append(box, locationLabels[location]); saveRoot.append(label)
     return { location, box }
@@ -492,6 +494,7 @@ export function buildImageReferencePanel(input: {
   for (const mode of Object.keys(shareModes) as ImageShareMode[]) {
     const choose = button(shareModes[mode], () => runTask(() => input.share(mode,disk.value === 'disk',report)),false,sharing)
     choose.dataset.share = mode
+    if (mode === input.policy?.shareMode) choose.setAttribute('aria-current','true')
     if (mode === 'mixed') choose.title = '优先复用公开图片，其余内嵌，不上传新图片'
   }
   button('项目副本（保留远程链接）',input.package)

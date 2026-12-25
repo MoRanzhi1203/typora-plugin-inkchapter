@@ -10,6 +10,7 @@ import type { GalleryHost } from './gallery-browser'
  * - 初始化完成后才写入 `initialized: true`，在此之前不改动任何磁盘内容。
  * - 远程图床可选；Token 通过密码输入框保存到系统安全存储，不回填、不写设置。
  */
+import { checkboxGroup } from '../utils/ui-interaction'
 import { SettingTab } from '@typora-community-plugin/core'
 import {
   resolveImageSettings,
@@ -21,7 +22,7 @@ import {
   type ImageReferenceMode,
   type ImageRemoteProfile,
   type ImageSettings,
-  type ImageStorageMode,
+  imagePolicy, locationNames, referenceNames, shareModes, type ImageShareMode,
   type ImageUploadService,
 } from '../image-management/image-settings'
 import {
@@ -198,14 +199,14 @@ export class ImageManagementSettingTab extends SettingTab {
 
     this.addSettingTitle('本地图库')
     this.addSetting(s => {
-      s.addName('新图片保存位置')
-      s.addDescription('仅影响后续导入，不移动已有文件。集中图库需开启长期归档。')
+      s.addName('项目资源目录')
+      s.addDescription('选择项目图片落盘的目录规则，不移动已有文件。')
       s.addSelect(select => {
         for (const [value, label] of [
           ['relative', '文档相对目录'], ['document', '文档独立图库（文档名.assets）'],
-          ['project', '项目图库'], ['global', '全局集中图库'], ['preserve', '保留原路径'],
+          ['project', '项目图库'], ['preserve', '保留原路径'],
         ]) select.add(new Option(label, value))
-        select.value = settings.placement
+        select.value = settings.placement === 'global' ? 'relative' : settings.placement
         select.onchange = () => {
           this.write({ ...this.host.read(), placement: select.value as ImageSettings['placement'] })
           this.render()
@@ -222,7 +223,7 @@ export class ImageManagementSettingTab extends SettingTab {
         }
       })
     })
-    if (settings.placement === 'project' || settings.placement === 'relative') this.addSetting(s => {
+    if (settings.placement === 'project' || settings.placement === 'relative' || settings.placement === 'global') this.addSetting(s => {
       s.addName('图库相对目录')
       s.addInput('text', input => {
         input.value = settings.documentResourceDirectory
@@ -296,35 +297,37 @@ export class ImageManagementSettingTab extends SettingTab {
       })
     })
 
-    this.addSettingTitle('存储与引用')
+    this.addSettingTitle('图片保存、引用与分享')
     this.addSetting(s => {
-      s.addName('图片存储模式')
-      s.addDescription('存储策略与 Markdown 引用策略相互独立：上传成功不代表必须改写文档引用。')
-      s.addSelect(select => {
-        const options: Array<[ImageStorageMode, string]> = [
-          ['dual-storage', '双存储（本地 + 远程，推荐）'],
-          ['local-first', '仅本地优先'],
-          ['remote-first', '远程优先'],
-        ]
-        for (const [value, label] of options) select.add(new Option(label, value))
-        select.value = settings.storageMode
-        select.onchange = () => this.write({ ...this.host.read(), storageMode: select.value as ImageStorageMode })
+      s.addName('默认保存位置')
+      s.addDescription(div => {
+        const choices = checkboxGroup(locationNames, saveLocations => {
+          const current = this.host.read()
+          this.write({ ...current, saveLocations, autoUpload:current.autoUpload && saveLocations.includes('cloud'),
+            referenceMode:current.referenceMode === 'inline-only' ? 'inline' : current.referenceMode })
+          this.render()
+        })
+        choices.set(settings.saveLocations)
+        div.append(choices.group,'可多选。取消勾选不删除原图，勾选公开图库不会自动上传。')
       })
     })
-
     this.addSetting(s => {
-      s.addName('Markdown 引用形式')
-      s.addDescription('第一版不会自动改写已有引用；此处只决定新导入图片的默认引用形式。')
+      s.addName('默认 Markdown 引用方式')
+      s.addDescription('仅影响新插入的图片。历史图片可在工作台主动转换。')
       s.addSelect(select => {
-        const options: Array<[ImageReferenceMode, string]> = [
-          ['local-relative', '文档相对路径（可移植）'],
-          ['inline', '插入后内嵌本地图片（保留原文件）'],
-          ['inline-only', '仅文档内嵌（粘贴或拖入，不另存图片）'],
-          ['remote-url', '远程 URL'],
-        ]
-        for (const [value, label] of options) select.add(new Option(label, value))
-        select.value = settings.referenceMode
-        select.onchange = () => this.write({ ...this.host.read(), referenceMode: select.value as ImageReferenceMode })
+        for (const [value,label] of Object.entries(referenceNames)) select.add(new Option(label,value))
+        select.value = imagePolicy(settings).referenceMode
+        select.onchange = () => this.write({ ...this.host.read(), referenceMode:select.value === 'project' ? 'local-relative'
+          : select.value === 'cloud' ? 'remote-url' : select.value as ImageReferenceMode })
+      })
+    })
+    this.addSetting(s => {
+      s.addName('默认分享方式')
+      s.addDescription('分享整篇文档时生成独立副本，不改变原稿。')
+      s.addSelect(select => {
+        for (const [value,label] of Object.entries(shareModes)) select.add(new Option(label,value))
+        select.value = settings.shareMode
+        select.onchange = () => this.write({ ...this.host.read(),shareMode:select.value as ImageShareMode })
       })
     })
 
@@ -346,10 +349,11 @@ export class ImageManagementSettingTab extends SettingTab {
     })
 
     this.addSetting(s => {
-      s.addName('自动上传')
-      s.addDescription('仅在已有可用的上传服务时生效；默认关闭，避免插入即上传。')
+      s.addName('新图片插入时自动公开上传')
+      s.addDescription('默认仅手动上传。选择公开图库并启用后，新插入图片将公开，任何人均可访问。')
       s.addCheckbox(cb => {
-        cb.checked = settings.autoUpload
+        cb.disabled = !settings.saveLocations.includes('cloud') || settings.uploadService !== 'github'
+        cb.checked = settings.autoUpload && !cb.disabled
         cb.onchange = () => this.write({ ...this.host.read(), autoUpload: cb.checked })
       })
     })
@@ -425,7 +429,7 @@ export class ImageManagementSettingTab extends SettingTab {
     this.addSetting(s => {
       s.addName('当前文档的图片配置')
       s.addDescription(
-        '覆盖只影响当前 Markdown；未覆盖字段按「文件夹 → 全局默认」继承。'
+        '本机覆盖按「文档 → 文件夹 → 全局」继承。文档属性中的图片策略优先，不授予自动上传权限。'
         + 'Typora 原生六种插入方式保持原样，只有这里显式开启的“插入后接管”才会由墨章执行。',
       )
     })
@@ -594,8 +598,8 @@ export class ImageManagementSettingTab extends SettingTab {
     }
 
     addRow('引用模式', 'referenceMode', selectFor('referenceMode', [
-      ['', '继承'], ['local-relative', '本地相对路径'], ['remote-url', '远程 URL'], ['inline', '内嵌本地图片'],
-      ['inline-only', '仅文档内嵌'],
+      ['', '继承'], ['local-relative', '项目相对路径'], ['gallery','集中图库路径'], ['remote-url', '公开云端链接'], ['inline', '文档内嵌'],
+      ...(this.documentOverrideValue('referenceMode') === 'inline-only' ? [['inline-only','仅文档内嵌（旧设置）'] as [string,string]] : []),
     ], value => {
       if (value === '') void this.saveDocumentOverride(ctx, {}, 'referenceMode')
       else void this.saveDocumentOverride(ctx, { referenceMode: value })

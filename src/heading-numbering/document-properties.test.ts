@@ -146,3 +146,22 @@ it('projects only a valid managed namespace, never examples, raw metadata or bro
     expect(readProperties(md).managed).toBeFalsy()
   }
 })
+
+it('round-trips a sparse v1 image policy without publishing device or authorization fields',()=>{
+  const images={saveLocations:['gallery','cloud'],referenceMode:'gallery',shareMode:'mixed'}
+  const md='---\r\ntitle:  手稿 # 私人备注\r\ninkchapter:\r\n  version: 1\r\n  images:\r\n    future: yes # 保留\r\n    saveLocations: [project] # 位置\r\n---\r\n![图](a.png)'
+  const patch=portableFields({images:{...images,token:'never',root:'C:/private',autoUpload:true}})
+  expect(patch).toEqual({images})
+  const result=editProperties(md,patch)
+  expect(readProperties(result).values).toEqual({images})
+  expect(editProperties(result,patch)).toBe(result)
+  expect(result).toContain('title:  手稿 # 私人备注\r\n')
+  expect(result).toContain('future: yes # 保留')
+  expect(result).toContain('# 位置')
+  expect(result.endsWith('---\r\n![图](a.png)')).toBe(true)
+  const only=editProperties(result,{images:{saveLocations:[],referenceMode:'inline'}})
+  expect(readProperties(only).values.images).toEqual({...images,referenceMode:'inline',saveLocations:[]})
+  expect(readProperties(editProperties(only,{images:null})).values.images).toBeUndefined()
+  for (const invalid of [{saveLocations:['cloud','cloud']},{saveLocations:'cloud'},{saveLocations:['other']},{shareMode:'file'},{referenceMode:'private'},{autoUpload:true}])
+    expect(()=>editProperties(md,{images:invalid})).toThrow()
+})

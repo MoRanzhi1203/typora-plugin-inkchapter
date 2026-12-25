@@ -80,7 +80,7 @@ export interface ImageScopeSanitizeResult {
 }
 
 const STORAGE_MODES: readonly ImageStorageMode[] = ['local-first', 'remote-first', 'dual-storage']
-const REFERENCE_MODES: readonly ImageReferenceMode[] = ['local-relative', 'remote-url', 'inline', 'inline-only']
+const REFERENCE_MODES: readonly ImageReferenceMode[] = ['local-relative', 'gallery', 'remote-url', 'inline', 'inline-only']
 const UPLOAD_SERVICES: readonly ImageUploadService[] = ['none', 'github']
 const NAMING_STRATEGIES: readonly ImageNamingStrategy[] = ['timestamp-hash', 'original-name', 'custom']
 const COMPRESSION_MODES: readonly ImageCompressionMode[] = ['keep', 'lossless', 'smart']
@@ -217,6 +217,7 @@ function applyOverrides(base: ImageSettings, overrides: ImageScopeOverrides): Im
       ;(next as unknown as Record<string, unknown>)[key] = overrides[key]
     }
   }
+  if (overrides.referenceMode === 'inline-only') next.saveLocations = []
   return next
 }
 

@@ -5037,6 +5037,7 @@ body.inkchapter-academic-width #write {
     .ic-obj-links > details { margin-left: auto; }
     .ic-obj-links .ic-list-menu { bottom: 100%; width: min(309px, 80vw); }
     .ic-image-ops .ic-list-menu { bottom: 100%; left: 0; right: auto; width: 142px; }
+    .ic-image-ops button[aria-current=true]::before { content: '✓ '; color: var(--ic-caption); }
     .ic-image-share .ic-list-menu { left: auto; right: 0; select { width: 100%; } }
     .ic-image-save .ic-list-menu, .ic-image-share .ic-list-menu {
       width: min(198px, 65vw);
@@ -5138,4 +5139,13 @@ body.inkchapter-academic-width #write {
   small { opacity: .8; }
   select, input { max-width: 100%; }
   output { font-size: 12px; }
+}
+
+.ic-check-group { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.ic-check-group label { display: inline-flex; align-items: center; gap: 4px; margin: 0; }
+.ic-document-properties .ic-image-choices {
+  display: flex; align-items: center; gap: 8px; margin: 6px 0;
+  > span:first-child { flex: 1; }
+  .ic-check-group { width: 42%; }
+  input[type=checkbox] { width: auto; }
 }

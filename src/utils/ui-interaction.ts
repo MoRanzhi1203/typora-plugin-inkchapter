@@ -147,3 +147,17 @@ export function listFilter(menu: HTMLDetailsElement, reset: () => void) {
     summary.title = active ? '筛选已启用' : '筛选'
   }
 }
+
+export function checkboxGroup<K extends string>(labels:Record<K,string>, change:(values:K[])=>void) {
+  const group = document.createElement('span')
+  group.className = 'ic-check-group'
+  const keys = Object.keys(labels) as K[]
+  const inputs = keys.map(key=>{
+    const label = document.createElement('label'), box = document.createElement('input')
+    box.type = 'checkbox'; box.value = key
+    box.onchange = () => change(keys.filter((_,i)=>inputs[i].checked))
+    label.append(box,labels[key]); group.append(label)
+    return box
+  })
+  return { group, set:(values:unknown)=>inputs.forEach((box,i)=>{ box.checked = Array.isArray(values) && values.includes(keys[i]) }) }
+}

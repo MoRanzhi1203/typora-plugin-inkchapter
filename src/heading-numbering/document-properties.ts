@@ -1,4 +1,5 @@
-import { isAlias, isMap, isScalar, parseDocument, stringify, visit } from 'yaml'
+import { defaultImagePolicy, referenceNames, shareModes, validLocations } from '../image-management/image-settings'
+import { isAlias, isMap, isSeq, isScalar, parseDocument, stringify, visit } from 'yaml'
 import { isStandardNumberingPreset, type NumberingPreset } from './numbering-preset-formatter'
 import { normalizeObjectNumberingScope, type ObjectNumberingScopeConfig } from './object-scope-config'
 import { academic, tableStyle, typography } from './document-typography'
@@ -11,7 +12,7 @@ export const propertyDefaults = {
   heading: { enabled:true, headingNumberingVisible:true, numberingStart:'h2' as 'h1'|'h2' },
   checks: { enabled:true, requireTitle:false, elevateHeadingIssues:true },
   figure:{ ...caption, prefix:'图' }, table:{ ...caption, prefix:'表' }, code:{ ...caption, prefix:'代码', preset:'chapter-dash' as NumberingPreset },
-  formula:{ enabled:false, preset:'global' as NumberingPreset }, typography:academic, export:layoutDefaults,
+  formula:{ enabled:false, preset:'global' as NumberingPreset }, typography:academic, export:layoutDefaults, images:defaultImagePolicy,
 }
 export type PropertyGroup = keyof typeof propertyDefaults
 export type DocumentProperties = { [K in PropertyGroup]?: Partial<typeof propertyDefaults[K]> &
@@ -23,6 +24,7 @@ const limit = 128 * 1024
 const invalid = (message='文档属性格式无效'):never => { throw Error(message) }
 const own = (value:object, key:string) => Object.prototype.hasOwnProperty.call(value,key)
 const options:Record<string,string[]> = {
+  referenceMode:Object.keys(referenceNames), shareMode:Object.keys(shareModes),
   numberingStart:['h1','h2'], numberingMode:['continuous','reset-h1','reset-h2','reset-h3','chapter-linked'],
   numberStyle:['arabic','arabic-padded','chinese','chinese-financial','roman-lower','roman-upper','alpha-lower','alpha-upper'],
 }
@@ -33,6 +35,10 @@ function keysFor(group:PropertyGroup) {
   return keys
 }
 function validate(group:PropertyGroup, key:string, value:unknown) {
+  if (group === 'images' && key === 'saveLocations') {
+    if (!validLocations(value)) invalid('图片保存位置须为不重复的 project、gallery、cloud 列表')
+    return
+  }
   if (key === 'scope' && 'preset' in propertyDefaults[group]) {
     const scope = normalizeObjectNumberingScope(value)
     if (!scope || !value || typeof value !== 'object' || Object.keys(value).length !== 4 ||
@@ -89,7 +95,7 @@ function parse(source:string) {
       for (const key of keysFor(group)) {
         if (!fields.has(key)) continue
         const node = fields.get(key)
-        const value = key==='scope' && isMap(node) ? node.toJSON() : node
+        const value = (key==='scope' && isMap(node) || key==='saveLocations' && isSeq(node)) ? node.toJSON() : node
         validate(group,key,value)
         result[key] = key==='tableStyle' ? tableStyle(value) : value
       }
@@ -133,7 +139,15 @@ export function editProperties(md:string, changes:PropertyChanges) {
         if (isMap(fields) && !fields.items.length) doc.deleteIn(field.slice(0,2))
       } else {
         validate(group as PropertyGroup,key,value)
-        if (doc.getIn(field) === value) continue
+        const prior = doc.getIn(field)
+        if (prior === value) continue
+        if (key === 'saveLocations' && isSeq(prior) && Array.isArray(value)) {
+          if (JSON.stringify(prior.toJSON()) === JSON.stringify(value)) continue
+          value.forEach((item,i)=>prior.set(i,item))
+          prior.items.length = value.length
+          changed = true
+          continue
+        }
         if (key === 'scope' && isMap(doc.getIn(field,true))) {
           for (const [name,v] of Object.entries(value as object)) {
             if (doc.getIn([...field,name]) === v) continue
@@ -143,7 +157,7 @@ export function editProperties(md:string, changes:PropertyChanges) {
           continue
         }
         if (!doc.has('inkchapter')) doc.set('inkchapter',doc.createNode({version:1}))
-        doc.setIn(field,key === 'scope' ? doc.createNode(value) : value)
+        doc.setIn(field,key === 'scope' || key === 'saveLocations' ? doc.createNode(value) : value)
       }
       changed = true
     }
@@ -219,7 +233,7 @@ export function migrationPlan(current:DocumentProperties, legacy:PropertyChanges
     const existing:Record<string,unknown> = current[group] ?? {}
     for (const [key,value] of Object.entries(legacy[group] ?? {})) {
       if (own(existing,key)) {
-        if (existing[key] !== value) conflicts.push(group+'.'+key)
+        if (existing[key] !== value && !(key === 'saveLocations' && JSON.stringify(existing[key]) === JSON.stringify(value))) conflicts.push(group+'.'+key)
       } else (patch[group] ??= {})[key] = value
     }
   }

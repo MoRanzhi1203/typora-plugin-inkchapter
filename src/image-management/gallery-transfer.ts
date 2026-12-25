@@ -2,7 +2,7 @@ import * as path from 'path'
 import { checkedLibrary, LocalLibrary } from './local-library'
 import type { GitHubImageSession } from './github-image-session'
 import type { Repository } from './github-resources'
-import { imageLocations } from './image-settings'
+import { imageLocations, locationNames as locationLabels } from './image-settings'
 import type { ImageSettings, ImageSaveLocation } from './image-settings'
 import type { ImageReadOptions } from './image-inline'
 import type { ImageAssetService } from './image-asset-service'
@@ -117,7 +117,6 @@ export interface ImageProof {
   hash: string; size: number; copies: Record<ImageSaveLocation, CopyState>
   addresses: Partial<Record<ImageSaveLocation,string>>
 }
-export const locationLabels = { project:'项目目录', gallery:'集中图库', cloud:'公开图库' }
 
 /** One directory snapshot per action. A missing entry still requires a fresh check before any write. */
 export function publicCopies(session: GitHubImageSession, repo: Repository, signal: AbortSignal, current: () => boolean) {

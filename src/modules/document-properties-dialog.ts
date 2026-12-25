@@ -8,10 +8,12 @@ import { getPublicPresetOptions } from '../heading-numbering/object-numbering-pr
 import { frozenProperties, groups, migrationPlan, portableFields, propertyDefaults, propertyHeader } from '../heading-numbering/document-properties'
 import type { PropertyChanges, PropertyGroup } from '../heading-numbering/document-properties'
 import type { DocumentPropertiesSession } from './document-properties-session'
-import { canOpenDialog } from '../utils/ui-interaction'
+import { locationNames, referenceNames, shareModes } from '../image-management/image-settings'
+import { canOpenDialog, checkboxGroup } from '../utils/ui-interaction'
 
-const labels = { heading:'标题编号', checks:'文档检测', figure:'图片', table:'表格', code:'代码块', formula:'独立公式', typography:'文档排版', export:'导出版式' }
+const labels = { images:'图片资源', heading:'标题编号', checks:'文档检测', figure:'图片', table:'表格', code:'代码块', formula:'独立公式', typography:'文档排版', export:'导出版式' }
 const names:Record<string,string> = {
+  saveLocations:'保存位置',referenceMode:'引用方式',shareMode:'分享方式',
   preset:'编号预设',enabled:'启用',headingNumberingVisible:'显示编号',numberingStart:'起始层级',requireTitle:'检查题目',elevateHeadingIssues:'提高警告级别',
   maintainNumbering:'维护编号',showNumbering:'显示编号',checkNumbering:'检测编号',prefix:'前缀',startAt:'起始值',minDigits:'最少位数',
   numberStyle:'数字样式',numberingMode:'计数方式',editorMode:'编辑模式',exportMode:'导出模式',eastAsia:'中文字体',latin:'西文字体',
@@ -100,11 +102,14 @@ export function documentPropertiesDialog(session:DocumentPropertiesSession, laye
         const scope = field==='preset' ? layer?.scope as ObjectNumberingScopeConfig | undefined : undefined
         const override=Object.hasOwn(doc,field) || field==='preset' && Object.hasOwn(doc,'scope')
         const value=doc[field] ?? layer?.[field] ?? fallback
-        const line=document.createElement('label'), name=document.createElement('span')
+        const line=document.createElement(field==='saveLocations'?'div':'label'), name=document.createElement('span')
         name.textContent=(group==='heading' && field==='enabled'?'维护编号':names[field])+' · '+(override?'文档':cached[group]?.[field]!==undefined?'旧设置':'继承')
-        const control=document.createElement(typeof fallback==='boolean' || field==='preset' || field==='tableStyle'?'select':'input')
+        const control=document.createElement(group==='images' || typeof fallback==='boolean' || field==='preset' || field==='tableStyle'?'select':'input')
         if (control instanceof HTMLSelectElement) {
-          if (field==='tableStyle') {
+          if (group==='images') {
+            const choices=field==='referenceMode'?referenceNames:shareModes
+            if (field!=='saveLocations') for (const [id,label] of Object.entries(choices)) control.add(new Option(label,id))
+          } else if (field==='tableStyle') {
             for (const [id,label] of Object.entries(tableStyles)) control.add(new Option(label,id))
           } else if (field==='preset') {
             if (scope) {
@@ -131,17 +136,20 @@ export function documentPropertiesDialog(session:DocumentPropertiesSession, laye
           render({...pending,[group]:fields})
         }
         control.onchange=()=>change(typeof fallback==='boolean'?control.value==='true':typeof fallback==='number'?Number(control.value):control.value)
+        const choices = field==='saveLocations' ? checkboxGroup(locationNames,change) : undefined
+        if (choices) line.className='ic-image-choices'
         const reset=button('继承',()=>change(null));reset.disabled=!override
         const original=control.value, source=name.textContent
         sync.push(patch=>{
           const changes=patch[group]
           const cleared=changes===null || changes?.[field]===null
           const next=changes?.[field]
-          control.value=cleared ? '' : next===undefined ? original : String(next)
+          if (choices) choices.set(cleared ? [] : next ?? value)
+          else control.value=cleared ? '' : next===undefined ? original : String(next)
           name.textContent=cleared ? source.split(' · ')[0]+' · 恢复继承' : next!==undefined ? source.split(' · ')[0]+' · 待应用' : source
           reset.disabled=cleared || !override && next===undefined
         })
-        line.append(name,control,reset);details.append(line)
+        line.append(name,choices?.group ?? control,reset);details.append(line)
       }
       section.append(details)
     }
