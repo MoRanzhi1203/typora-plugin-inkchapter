@@ -18,92 +18,48 @@ function setup() {
   const account = vi.spyOn(GitHubResources.prototype, 'account').mockResolvedValue(12)
   const repository = vi.spyOn(GitHubResources.prototype, 'repository').mockImplementation(async p => ({ ...repo, profile: p }))
   vi.spyOn(GitHubResources.prototype, 'checkDirectory').mockResolvedValue(undefined)
-  const notify = vi.fn()
-  const open = (p = profile) => new GitHubImageSession(store, () => [p], undefined, { store, root: 'test', notify })
-  const connect = async (remember = true) => {
-    const session = open()
-    await session.connect(profile, () => true, true, undefined, remember)
-    return session
-  }
-  return { open, records, connect, account, repository, notify, store }
+  const open = (p = profile) => new GitHubImageSession(store, () => [p])
+  return { open, records, account, repository, store }
 }
 afterEach(() => vi.restoreAllMocks())
 
-describe('private gallery grants', () => {
-  it('restores only the chosen directory and forgets it on explicit disconnect', async () => {
-    const { connect, open, records, account } = setup()
-    const first = await connect()
-    first.dispose()
-    expect(records.size).toBe(1)
-    const next = open()
-    await next.restore()
-    expect(next.preview(url)?.repo.account).toBe(12)
-    expect(next.preview(url.replace('images/', 'other/'))).toBeUndefined()
-    expect(next.preview(url.replace('/main/', '/dev/'))).toBeUndefined()
-    expect(next.selected(profile)?.remembered).toBe(true)
-    await next.disconnect(profile)
-    expect(next.preview(url)).toBeUndefined()
-    await open().restore()
-    expect(account).toHaveBeenCalledTimes(2)
+describe('gallery admission and legacy grants', () => {
+  it('never reads, removes or restores legacy private grants even on disconnect', async () => {
+    const { open, store, records, repository, account } = setup()
+    records.set('legacy', 'preserved')
+    const read = vi.spyOn(store, 'read'), remove = vi.spyOn(store, 'delete'), write = vi.spyOn(store, 'write')
+    const session = open()
+    await expect(session.connect(profile, () => true)).rejects.toThrow('GALLERY_NOT_PUBLIC')
+    await session.disconnect(profile)
+    session.dispose()
+    for (const action of [repository, account, read, remove, write]) expect(action).not.toHaveBeenCalled()
+    expect(records.get('legacy')).toBe('preserved')
+    expect(open().match(url)).toBeUndefined()
   })
-  it('never persists an unchecked or declined connection', async () => {
-    const { connect, open, records } = setup()
-    const session = await connect(false)
-    expect(session.preview(url)).toBeDefined()
-    expect(await open().connect(profile, () => false, true, undefined, true)).toBe(false)
+  it('cannot restore a declined, stale, changed or disconnected connection', async () => {
+    const { open, repository, records } = setup()
+    const p = { ...profile, visibility: 'public' as const }, target = { ...repo, profile:p, private:false }
+    repository.mockResolvedValue(target)
+    const session = open(p)
+    expect(await session.connect(p, () => false)).toBe(false)
+    expect(session.selected(p)).toBeUndefined()
+    let finish!: (value:Repository) => void
+    repository.mockReturnValueOnce(new Promise<Repository>(r => { finish = r }))
+    const pending = session.connect(p, () => true)
+    await session.disconnect(p)
+    finish(target)
+    await expect(pending).rejects.toThrow('SOURCE_CHANGED')
+    expect(session.selected(p)).toBeUndefined()
+    await session.connect(p, () => true)
+    expect(session.match(url)).toBeDefined()
+    expect(session.match(url.replace('images/', 'other/'))).toBeUndefined()
+    expect(session.match(url.replace('/main/', '/dev/'))).toBeUndefined()
+    expect(session.selected({ ...p, credentialReferenceId:'other' })).toBeUndefined()
+    repository.mockRejectedValueOnce(Error('GALLERY_NOT_PUBLIC'))
+    await expect(session.connect(p, () => true)).rejects.toThrow('GALLERY_NOT_PUBLIC')
+    expect(session.selected(p)).toBeUndefined()
+    expect(session.privateSource(url)).toBe(true)
     expect(records.size).toBe(0)
-  })
-  it('checks saved scope before making a request, then rejects a changed account or repository', async () => {
-    const { connect, open, account, repository } = setup()
-    ;(await connect()).dispose()
-    for (const p of [{ ...profile, remoteDirectory: '' }, { ...profile, credentialReferenceId: 'other' }, { ...profile, enabled: false }]) {
-      await open(p).restore()
-    }
-    expect(account).toHaveBeenCalledTimes(1)
-    account.mockResolvedValueOnce(91)
-    const other = open()
-    await other.restore()
-    expect(repository).toHaveBeenCalledTimes(1)
-    expect(other.preview(url)).toBeUndefined()
-    repository.mockResolvedValueOnce({ ...repo, id: 99 })
-    const replaced = open()
-    await replaced.restore()
-    expect(replaced.preview(url)).toBeUndefined()
-  })
-  it('drops an active preview when the account changes and keeps the forget action available', async () => {
-    const { connect, account, notify } = setup()
-    const session = await connect()
-    account.mockResolvedValue(99)
-    await expect(session.read(session.preview(url)!)).rejects.toThrow('GITHUB_AUTH')
-    expect(session.preview(url)).toBeUndefined()
-    expect(session.remembered(profile)).toBe(true)
-    expect(notify).toHaveBeenCalledWith(expect.stringContaining('重新连接'))
-  })
-  it('does not resurrect a disconnected connection after a late network response', async () => {
-    const { connect, open, account, records } = setup()
-    ;(await connect()).dispose()
-    const next = open()
-    let resolve!: (id: number) => void
-    account.mockReturnValueOnce(new Promise<number>(r => { resolve = r }))
-    const pending = next.restore()
-    await vi.waitFor(() => expect(account).toHaveBeenCalledTimes(2))
-    await next.disconnect(profile)
-    resolve(12)
-    await pending
-    expect(next.selected(profile)).toBeUndefined()
-    expect(records.size).toBe(0)
-  })
-  it('only permits offline lookup on network failure, never after an access denial', async () => {
-    const { connect, open, account } = setup()
-    ;(await connect()).dispose()
-    account.mockRejectedValueOnce(Error('GITHUB_NETWORK_ERROR')).mockRejectedValueOnce(Error('GITHUB_READ_DENIED'))
-    const offline = open()
-    await offline.restore()
-    expect(offline.preview(url)).toBeDefined()
-    expect(offline.match(url)).toBeUndefined()
-    const denied = open()
-    await denied.restore()
-    expect(denied.preview(url)).toBeUndefined()
   })
 })
 
@@ -116,7 +72,7 @@ it('recognizes private conversion sources without guessing from paths or unverif
   expect(session.privateCloud(settings)).toBe(false)
   expect(session.privateCloud({ ...settings, remoteProfiles: [profile] })).toBe(true)
   expect(session.privateSource(url)).toBe(false)
-  await session.connect(auto, () => true)
+  await expect(session.connect(auto, () => true)).rejects.toThrow('GALLERY_NOT_PUBLIC')
   expect(session.privateCloud(settings)).toBe(true)
   for (const link of [url, 'https://github.com/Example/Pictures/blob/main/a.png', 'https://api.github.com/repos/example/pictures/contents/a.png']) {
     expect(session.privateSource(link)).toBe(true)
@@ -124,7 +80,7 @@ it('recognizes private conversion sources without guessing from paths or unverif
   expect(session.privateSource(url.replace('pictures/', 'pictures-public/'))).toBe(false)
   expect(session.privateSource(url.replace('githubusercontent.com','example.com'))).toBe(false)
   await expect(session.readSelected(url, new AbortController().signal, () => true)).rejects.toThrow('PRIVATE_CONVERSION')
-  expect(session.preview(url)?.repo.private).toBe(true)
+  expect(session.match(url)).toBeUndefined()
 })
 
 describe('public gallery transport', () => {

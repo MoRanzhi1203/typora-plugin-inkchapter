@@ -401,10 +401,9 @@ export class ImageUploadService {
     const profile = this.resolveRemoteProfile(settings)
     if (!profile) return failure('REMOTE_PROFILE_MISSING')
 
+    if (profile.visibility === 'private') return failure('REMOTE_UNVERIFIED', null, null, githubErrorMessage(Error('GALLERY_NOT_PUBLIC')))
     const connected = !input.createOnly && this.options.session?.selected(profile)
     if (connected) return this.uploadConnected(input, settings, connected)
-    // A gallery with a visibility constraint requires a checked connection. PicGo cannot pin it.
-    if (profile.visibility === 'private') return failure('REMOTE_UNVERIFIED', null, null, githubErrorMessage(Error('GALLERY_NOT_PUBLIC')))
 
     // A create-only plan owns its authenticated transport and never needs a second credential.
     let branch = input.createOnly?.branch, token = ''
@@ -473,11 +472,20 @@ export class ImageUploadService {
           put:async () => {
             if (input.revalidatePolicy && !await input.revalidatePolicy()) throw Error('SOURCE_CHANGED')
             check()
-            return planned.put()
+            const { blob } = await planned.put()
+            check()
+            const link = buildRemoteImageUrl({ profile:{ ...profile, urlStrategy:'raw' }, branch:planned.branch, path:remotePath })
+            if (!link) throw Error('REMOTE_PATH_INVALID')
+            await verifyPublicImage(link, digest, true, input.signal, this.options.fetchImpl)
+            check()
+            return { link, blob }
           },beforePublish:check })
         this.remoteIndexCache.delete(this.remoteIndexCacheKey(profile, branch))
         return { ok:true,url:result.link,assetId:result.assetId,remotePath,taskId:null,resultKind:'UPLOADED_NEW',uploadTransfers:1,verification:'NEW_UPLOAD' }
-      } catch (error) { return failure(classifyUploadThrownError(error)) }
+      } catch (error) {
+        const detail = githubErrorMessage(error)
+        return detail ? failure('REMOTE_UNVERIFIED', null, null, detail) : failure(classifyUploadThrownError(error))
+      }
     }
     const key = JSON.stringify([digest.sha256, this.remoteIndexCacheKey(profile, branch), remotePath])
     const running = this.inFlight.get(key)

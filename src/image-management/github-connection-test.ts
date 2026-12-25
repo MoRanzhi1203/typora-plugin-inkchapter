@@ -9,6 +9,7 @@
  */
 
 import * as https from 'https'
+import { encodeRepoPath } from './image-remote-index'
 import { normalizeRemoteDirectory, type ImageRemoteProfile } from './image-settings'
 
 export interface GitHubJsonResponse {
@@ -21,7 +22,6 @@ export const privateConversion = '图片转换暂不支持 GitHub 私有库。'
 const githubErrors = new Map([
   ['PRIVATE_CONVERSION', privateConversion + '请只勾选其他图片。'],
   ['PRIVATE_DESTINATION', privateConversion + '请将默认图库切换为公开库，或选择本地存储。'],
-  ['GALLERY_GRANT', '无法更新本机授权，请检查系统安全存储后重试。'],
   ['PUBLIC_UPLOAD_UNVERIFIED', '已上传，但公开直链未通过匿名校验。原引用未更改，请稍后核对图库。'],
   ['PUBLIC_IMAGE_UNVERIFIED', '公开直链不可用或内容不一致，未使用该链接。'],
   ['GALLERY_NOT_PUBLIC', '图片图库仅支持 GitHub 公开仓库，暂不支持私有或内部仓库。'],
@@ -103,6 +103,7 @@ export function githubContentsRequest(input: {
 } & ContentsWrite): Promise<GitHubJsonResponse> {
   const { token,path,signal,maxBytes = MAX_RESPONSE_BYTES } = input
   const bodyText = contentsBody(input)
+  if (!token && bodyText) throw Error('GITHUB_AUTH')
   return new Promise((resolve, reject) => {
     const request = https.request(
       {
@@ -113,7 +114,7 @@ export function githubContentsRequest(input: {
         headers: {
           Accept: 'application/vnd.github+json',
           ...(bodyText && { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(bodyText) }),
-          Authorization: `Bearer ${token}`,
+          ...(token && { Authorization: `Bearer ${token}` }),
           'User-Agent': 'InkChapter-Typora-Plugin',
           'X-GitHub-Api-Version': '2022-11-28',
         },
@@ -160,7 +161,7 @@ function check(
 }
 
 function buildRawUrl(profile: ImageRemoteProfile, branch: string, sampleFile: string): string {
-  const dir = profile.remoteDirectory ? `${profile.remoteDirectory.replace(/\/+$/, '')}/` : ''
+  const dir = profile.remoteDirectory ? `${encodeRepoPath(profile.remoteDirectory)}/` : ''
   return `https://raw.githubusercontent.com/${profile.owner}/${profile.repository}/${encodeURIComponent(branch)}/${dir}${sampleFile}`
 }
 
@@ -250,9 +251,11 @@ export async function testGitHubConnection(options: {
     : ''
   const resolvedBranch = profile.branch.trim() || defaultBranch || null
   const repoPrivate = typeof repoBody.private === 'boolean' ? repoBody.private : null
-  if (profile.visibility && (repoPrivate === null || repoPrivate !== (profile.visibility === 'private'))) {
-    checks.push(check('public', '仓库可见性', false, '实际可见性与图库设置不符，已停止检查'))
-    return { ok: false, summary: '请复核仓库可见性，保持原有访问限制。', checks, resolvedBranch, repoPrivate }
+  if (profile.visibility === 'private' || repoPrivate !== false || repoBody.visibility !== 'public' ||
+    String(repoBody.full_name).toLowerCase() !== (profile.owner + '/' + profile.repository).toLowerCase()) {
+    const summary = githubErrors.get('GALLERY_NOT_PUBLIC')!
+    checks.push(check('public', '仓库可见性', false, summary))
+    return { ok: false, summary, checks, resolvedBranch, repoPrivate }
   }
 
   if (!resolvedBranch) {
@@ -285,13 +288,7 @@ export async function testGitHubConnection(options: {
     checks.push(check('write', '写入权限', null, '仓库未返回权限信息，无法确认写入能力'))
   }
 
-  if (repoPrivate === false) {
-    checks.push(check('public', '图片公开访问', true, '仓库为公开仓库，raw 链接可公开访问'))
-  } else if (repoPrivate === true) {
-    checks.push(check('public', '图片公开访问', false, '仓库为私有仓库，raw 链接无法公开访问'))
-  } else {
-    checks.push(check('public', '图片公开访问', null, '仓库可见性未知'))
-  }
+  checks.push(check('public', '仓库可见性', true, '公开仓库；图片直链需逐个匿名验证'))
 
   const directory = normalizeRemoteDirectory(profile.remoteDirectory)
   if (directory === null) {
@@ -304,7 +301,7 @@ export async function testGitHubConnection(options: {
     try {
       const contents = await request({
         token,
-        path: `${repoPath}/contents/${directory}?ref=${encodeURIComponent(resolvedBranch)}`,
+        path: `${repoPath}/contents/${encodeRepoPath(directory)}?ref=${encodeURIComponent(resolvedBranch)}`,
       })
       if (contents.status === 404) {
         checks.push(check('directory', '上传目录', true, `目录 ${directory} 尚不存在，将在上传时创建`))
@@ -344,7 +341,7 @@ export async function testGitHubConnection(options: {
   const unknown = checks.filter(item => item.ok === null)
   const ok = failed.length === 0 && unknown.length === 0
   const summary = ok
-    ? '连接测试通过：Token、读取、写入、分支与公开访问均正常；未创建任何远程文件。'
+    ? '连接测试通过：公开仓库、分支与写入权限已确认；未创建任何远程文件。'
     : failed.length > 0
       ? `连接测试未通过：${failed.map(item => item.detail).join('；')}`
       : `连接测试存在未确认项：${unknown.map(item => item.detail).join('；')}`

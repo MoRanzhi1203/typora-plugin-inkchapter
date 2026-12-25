@@ -172,12 +172,12 @@ it('retains the saved gallery name, visibility and explicit shared credential wi
     const original = ui.host.read().remoteProfiles[0]
     ui.click('新增配置')
     ui.tab.profileName.value = '插图备份'
-    ui.tab.profileVisibility.value = 'private'
+    expect(ui.tab.profileVisibility).toBeUndefined()
     ui.tab.remoteInputs.owner.value = 'local-test'
     ui.tab.remoteInputs.repository.value = 'archive'
     ui.click('保存远程配置')
     const saved = ui.host.read().remoteProfiles[2]
-    expect(saved).toMatchObject({ name: '插图备份', visibility: 'private' })
+    expect(saved).toMatchObject({ name: '插图备份', visibility: 'public', urlStrategy: 'raw' })
     expect(saved.credentialReferenceId).not.toBe(ui.shared)
     const panel = ui.tab.remoteInputs.owner.parentElement as HTMLElement
     const picker = Array.from(panel.querySelectorAll('select')).find(el => el.options[0].textContent?.includes('凭据'))!

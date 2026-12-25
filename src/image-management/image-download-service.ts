@@ -287,9 +287,6 @@ export class ImageDownloadService {
     catch { return fail('PATH_ESCAPE', '下载目录不可用或包含重定向') }
     const fixed = input.verifiedBlob?.destination
 
-    if (!input.verifiedBlob && this.options.session?.privateSource(url)) {
-      return fail('NETWORK_ERROR', '暂不支持私有或内部图库，请使用已验证的本地副本。')
-    }
     let asset: ImageAssetRecord | null
     try {
       asset = input.verifiedBlob ? null : await this.findAsset(input.assetId, url)
@@ -356,6 +353,9 @@ export class ImageDownloadService {
     }
 
     if (!sourcePath && !sourceBytes) {
+      if (this.options.session?.privateSource(url)) {
+        return failed('NETWORK_ERROR', '暂不支持私有或内部图库，请使用已验证的本地副本。')
+      }
       if (!this.fetchImpl) return failed('NETWORK_ERROR', '当前环境不支持远程下载')
       const configuredRetries = this.options.readMaxTransientRetries?.() ?? 3
       const maxRetries = Number.isFinite(configuredRetries)

@@ -1,8 +1,10 @@
+import { createHash } from 'crypto'
+import { fetchRemoteImage } from './image-remote-fetch'
 import { sameBytes } from './image-validation'
 import { validateRemoteImageUrl } from './image-remote-url'
 import { cliRequest } from './github-cli-request'
 import { githubContentsRequest,type ContentsWrite } from './github-connection-test'
-import { encodeRepoPath, repositoryBytes } from './image-remote-index'
+import { buildRemoteImageUrl, encodeRepoPath, repositoryBytes } from './image-remote-index'
 import { resolveCredentialReferenceId } from './image-credential-store'
 import type { ImageCredentialStore } from './image-credential-store'
 import type { ImageRemoteProfile } from './image-settings'
@@ -15,6 +17,7 @@ export interface Repository {
   profile: ImageRemoteProfile; branch: string; private: boolean; commit: string; tree: string; writable: boolean; id: number
 }
 export interface RemoteItem { repo: Repository; path: string; blob: string; size: number; kind: 'image' | 'markdown' }
+const gitBlob = (data: Uint8Array) => createHash('sha1').update('blob ' + data.length + '\0').update(data).digest('hex')
 const hash = /^[0-9a-f]{40}$/
 const safeSegment = (s: string) => !!s && s !== '.' && s !== '..' && s === s.trim() && !/[\\:?#%\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(s)
 const check = (valid: unknown) => { if (!valid) throw Error('ACCESS_UNVERIFIED') }
@@ -30,6 +33,12 @@ export function validProfile(p: ImageRemoteProfile) {
 }
 function allowed(p: ImageRemoteProfile, target: string) {
   return target.split('/').every(safeSegment) && (!p.remoteDirectory || target.startsWith(p.remoteDirectory + '/'))
+}
+export function publicImageLink(repo: Repository, file: string) {
+  check(!repo.private && hash.test(repo.commit) && allowed(repo.profile, file))
+  const url = buildRemoteImageUrl({ profile: { ...repo.profile, urlStrategy:'raw' }, branch:repo.commit, path:file })
+  if (!url) throw Error('REMOTE_PATH_INVALID')
+  return url
 }
 export function permanentLink(repo: Repository, file: string) {
   check(hash.test(repo.commit) && allowed(repo.profile, file))
@@ -93,17 +102,20 @@ export function shareIndex(destination: Repository, files: RemoteItem[]) {
 /** No caller-supplied endpoint, ref or secret. Never follow a redirect or return signed download URLs. */
 export class GitHubResources {
   constructor(private credentials: ImageCredentialStore, private signal: AbortSignal,
-    private current: () => void, private request = githubContentsRequest, private cli = false) {}
+    private current: () => void, private request = githubContentsRequest, private cli: boolean | 'anonymous' = false,
+    private gallery = false) {}
   private async call(profile: ImageRemoteProfile, suffix: string, write:ContentsWrite = {},
     effect?: () => void | Promise<void>, maxBytes?: number) {
     check(validProfile(profile))
     const writing = !!(write.create || write.update)
+    if (this.cli === 'anonymous' && writing) throw Error('REMOTE_READ_ONLY')
     const input = { path: suffix === '/user' && !writing ? '/user' : '/repos/' + repositoryName(profile) + suffix, signal: this.signal, ...write, maxBytes }
     for (let attempt = 0; ; attempt++) {
       this.current()
       check(!this.signal.aborted)
       let token: string | undefined
-      if (!this.cli) {
+      if (this.cli === 'anonymous') token = ''
+      else if (!this.cli) {
         const auth = await this.credentials.read(resolveCredentialReferenceId(profile))
         if (!auth.ok || !auth.secret) throw Error('GITHUB_AUTH')
         token = auth.secret
@@ -148,8 +160,10 @@ export class GitHubResources {
     return Number(id)
   }
   async repository(profile: ImageRemoteProfile): Promise<Repository> {
+    if (this.gallery && profile.visibility === 'private') throw Error('GALLERY_NOT_PUBLIC')
     const res = await this.call(profile, '')
     const meta = record(res.json)
+    if (this.gallery && (meta.private !== false || meta.visibility !== 'public')) throw Error('GALLERY_NOT_PUBLIC')
     check(res.status === 200 && typeof meta.private === 'boolean' && Number.isSafeInteger(meta.id) &&
       String(meta.full_name).toLowerCase() === repositoryName(profile).toLowerCase() &&
       (meta.private ? meta.visibility === 'private' : meta.visibility === 'public'))
@@ -161,7 +175,7 @@ export class GitHubResources {
     const tree = String(record(record(record(data.commit).commit).tree).sha)
     check(head.status === 200 && data.name === branch && hash.test(commit) && hash.test(tree))
     return { profile, branch, private: meta.private as boolean, id: Number(meta.id), commit, tree,
-      writable: !!meta.permissions && record(meta.permissions).push === true && meta.archived === false }
+      writable: this.cli !== 'anonymous' && !!meta.permissions && record(meta.permissions).push === true && meta.archived === false }
   }
   async recheck(repo: Repository) {
     if (repo.account && await this.account(repo.profile) !== repo.account) throw Error('GITHUB_AUTH')
@@ -240,6 +254,17 @@ export class GitHubResources {
     const parts = file.split('/'), name = parts.pop()
     const entry = (await this.directory(repo,parts.join('/'))).find(e => e.path === name)
     check(entry?.type === 'blob' && ['100644','100755'].includes(String(entry.mode)))
+    if (this.gallery) {
+      if (repo.private) throw Error('GALLERY_NOT_PUBLIC')
+      const blob = String(entry?.sha), size = Number(entry?.size)
+      check(hash.test(blob) && (!expected || expected === blob) && Number.isSafeInteger(size) && size > 0 && size <= 8 * 1024 * 1024)
+      const link = publicImageLink(repo, file)
+      this.current()
+      const result = await fetchRemoteImage(globalThis.fetch, link, size, this.signal)
+      this.current()
+      if (!result.ok || result.bytes.length !== size || gitBlob(result.bytes) !== blob) throw Error('PUBLIC_IMAGE_UNVERIFIED')
+      return { bytes: Buffer.from(result.bytes.buffer, result.bytes.byteOffset, size), blob }
+    }
     const response = await this.call(repo.profile, '/contents/' + encodeRepoPath(file) + '?ref=' + repo.commit, undefined, undefined, 2 * 1024 * 1024)
     const data = record(response.json), blob = String(data.sha)
     check(response.status === 200 && data.type === 'file' && data.path === file && entry?.sha === blob && hash.test(blob) && (!expected || expected === blob) && !data.target && !data.submodule_git_url)
@@ -302,6 +327,6 @@ export class GitHubResources {
       check(pinned && commit !== current.commit && Array.isArray(parents) && parents.length === 1 && record(parents[0]).sha === current.commit)
       advance(saved,blob)
     }
-    return { link: permanentLink(saved, file), blob }
+    return { link: this.gallery ? publicImageLink(saved, file) : permanentLink(saved, file), blob }
   }
 }

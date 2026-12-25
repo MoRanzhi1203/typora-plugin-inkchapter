@@ -10,13 +10,13 @@ vi.mock('../image-management/gallery-transfer', async original => ({
   galleryDirectory: vi.fn(), transferGalleryItem: vi.fn(), galleryObjectUrl: vi.fn(),
 }))
 afterEach(() => { document.body.replaceChildren(); vi.restoreAllMocks(); vi.resetAllMocks() })
-function setup() {
+function setup(writable = true) {
   const root = document.createElement('section')
   document.body.append(root)
-  const settings = resolveImageSettings({ enabled: true, uploadService: 'github', defaultRemoteProfileId: 'private',
-    remoteProfiles: ['private','public'].map(id => ({ remoteProfileId: id, owner: 'example', repository: id,
+  const settings = resolveImageSettings({ enabled: true, uploadService: 'github', defaultRemoteProfileId: 'source',
+    remoteProfiles: ['source','public'].map(id => ({ remoteProfileId: id, owner: 'example', repository: id,
       provider: 'github', customUrlBase: '', credentialReferenceId: id, branch: 'main', remoteDirectory: 'images', enabled: true, urlStrategy: 'raw' })) })
-  const repos = settings.remoteProfiles.map((profile,id) => ({ profile, id, branch: 'main', private: id === 0 }))
+  const repos = settings.remoteProfiles.map((profile,id) => ({ profile, id, branch: 'main', private:false, writable }))
   const confirm = vi.fn(() => true)
   const files = ['one.png','two.png','three.gif'].map(name => ({ name, address: name, size: 1, read: vi.fn().mockResolvedValue({}) }))
   vi.mocked(galleryDirectory).mockResolvedValue({ folders: [], files })
@@ -41,7 +41,7 @@ it('excludes filtered items from a batch and retries only the failure', async ()
   expect(vi.mocked(transferGalleryItem).mock.calls.map(c => c[1])).toEqual([files[0],files[1],files[1]])
   close()
 })
-it('requires explicit disclosure before a private to public copy and releases preview resources on close', async () => {
+it('requires explicit disclosure before a public cross-repository copy and releases preview resources on close', async () => {
   const { click, boxes, files, confirm, close } = setup()
   await vi.waitFor(() => expect(boxes()).toHaveLength(3))
   click('云端图库')
@@ -49,7 +49,7 @@ it('requires explicit disclosure before a private to public copy and releases pr
   const signal = vi.mocked(galleryDirectory).mock.calls.at(-1)![3]
   expect(files[0].read).not.toHaveBeenCalled()
   boxes()[0].click(); confirm.mockReturnValue(false); click('跨仓复制')
-  expect(confirm).toHaveBeenCalledWith(expect.stringContaining('私有图片将公开'))
+  expect(confirm).toHaveBeenCalledWith(expect.stringContaining('图片将公开'))
   expect(transferGalleryItem).not.toHaveBeenCalled()
   const revoke = vi.fn()
   vi.stubGlobal('URL', { revokeObjectURL: revoke })
@@ -103,5 +103,16 @@ it('only offers a new copy for differing content, confirms visibility and skips 
   expect(calls).toHaveLength(4)
   expect(calls[3][1]).toBe(files[1])
   expect(calls[3][4]).toBe('alternate')
+  close()
+})
+
+it('allows checking a read-only destination without offering a write', async () => {
+  const { root, boxes, close } = setup(false)
+  await vi.waitFor(() => expect(boxes()).toHaveLength(3))
+  boxes()[0].click()
+  expect(root.textContent).toContain('目标图库只读')
+  expect(root.textContent).toContain('检查云端副本')
+  expect(root.textContent).not.toContain('上传选中图片')
+  expect(transferGalleryItem).not.toHaveBeenCalled()
   close()
 })

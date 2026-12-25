@@ -424,8 +424,9 @@ describe('ImageDownloadService', () => {
     expect(tasks[0]).toEqual(expect.objectContaining({ status: 'succeeded', resultKind: 'REUSED_LOCAL' }))
   })
 
-  it('copies a verified library copy into the project without network access', async () => {
-    const h = await setup()
+  it.each([true,false])('copies a verified library copy without network access (legacy restricted=%s)', async restricted => {
+    const session = { privateSource: () => restricted } as unknown as ImageDownloadServiceOptions['session']
+    const h = await setup(undefined, { session })
     const url = 'https://example.test/images/a.png'
     const libraryFile = path.join(h.root, 'library', 'a.png')
     await fs.mkdir(path.dirname(libraryFile), { recursive: true })

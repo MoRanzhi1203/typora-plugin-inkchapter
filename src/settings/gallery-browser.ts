@@ -139,7 +139,8 @@ export function openGallery(root: HTMLElement, ctx: GalleryHost) {
         targetId = target.value
         states.clear(); errors.replaceChildren(); report.textContent = ''; draw()
       }
-      if (ctx.settings.uploadService === 'github') button(tools, repo ? '跨仓复制' : '上传选中图片', () => transfer(chosen, repo, dest()))
+      if (!dest()?.writable) el('small',tools,'目标图库只读')
+      else if (ctx.settings.uploadService === 'github') button(tools, repo ? '跨仓复制' : '上传选中图片', () => transfer(chosen, repo, dest()))
       else el('small',tools,'请先启用 GitHub 上传服务')
       if (!repo) button(tools,'检查云端副本', () => transfer(chosen, repo, dest(), 'check'))
     } else if (!repo) el('small',tools,'请先连接云端图库')
@@ -179,7 +180,7 @@ export function openGallery(root: HTMLElement, ctx: GalleryHost) {
   }
   function transfer(items: GalleryItem[], repo?: Repository, dest?: Repository, mode: 'copy' | 'check' | 'alternate' = 'copy') {
     const target = dest ? galleryLabel(dest) + ' · ' + galleryPath(dest) : ctx.settings.globalLibrary.root + '/images'
-    const visibility = dest && !dest.private ? (repo?.private ? '私有图片将公开，' : '图片将公开，') : ''
+    const visibility = dest ? '图片将公开，' : ''
     const note = mode === 'alternate' ? '以内容哈希加 -copy 另存，保留两端原件。' : '按内容命名，保留来源，不修改文稿。'
     if (mode !== 'check' && !ctx.confirm(visibility + '复制 ' + items.length + ' 张图片到 ' + target + '？' + note)) return
     void run(async () => {

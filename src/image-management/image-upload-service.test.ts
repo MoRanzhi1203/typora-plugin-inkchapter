@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { describe, it, expect, afterEach } from 'vitest'
 import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
@@ -868,4 +869,23 @@ it('never publishes a blob webpage or records a committed but unreadable image',
   expect(h.uploaded).toHaveLength(1)
   expect(result).toMatchObject({ok:false,errorCode:'REMOTE_UNVERIFIED',message:expect.stringContaining('已上传')})
   expect((await h.assets.list())[0].remoteLocations).toHaveLength(0)
+})
+
+it.each([true,false])('checks Agent create-only links anonymously before indexing (identical=%s)', async identical => {
+  const seen: string[] = []
+  const h = await setup({ fetchImpl: async (url, init) => {
+    seen.push(url)
+    expect(init?.credentials).toBe('omit')
+    return new Response(identical ? SOURCE_BYTES : SOURCE_BYTES.map(() => 0))
+  } })
+  const sha256 = createHash('sha256').update(SOURCE_BYTES).digest('hex')
+  const result = await h.service.uploadLocalFile({ filePath: h.sourcePath, originalFilename:'agent.png', strategy:'original-name',
+    createOnly: { sha256, branch:'main', profileId:PROFILE.remoteProfileId, remotePath:'images/agent-' + sha256.slice(0,8) + '.png',
+      async put() { return { link:'https://github.com/octocat/image-bed/blob/main/images/agent.png', blob:'a'.repeat(40) } } } })
+  const link = 'https://raw.githubusercontent.com/octocat/image-bed/main/images/agent-' + sha256.slice(0,8) + '.png'
+  expect(seen).toEqual([link])
+  expect(result.ok).toBe(identical)
+  if (result.ok) expect(result.url).toBe(link)
+  else expect(result.assetId).toBeNull()
+  expect(h.uploaded).toHaveLength(0)
 })

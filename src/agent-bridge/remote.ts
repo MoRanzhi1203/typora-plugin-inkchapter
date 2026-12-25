@@ -1,6 +1,6 @@
 import * as path from 'path'
 import { githubCli } from '../image-management/github-cli-request'
-import { GitHubResources, locateRepositoryImage, permanentLink, repositoryName, shareIndex, validProfile } from '../image-management/github-resources'
+import { GitHubResources, locateRepositoryImage, publicImageLink, repositoryName, shareIndex, validProfile } from '../image-management/github-resources'
 import type { RemoteItem, Repository } from '../image-management/github-resources'
 import { buildUploadFileName, joinRemotePath } from '../image-management/image-upload-naming'
 import type { ImageCredentialStore } from '../image-management/image-credential-store'
@@ -32,14 +32,16 @@ function locate(raw:string,repos:Repository[]) {
 }
 export function remoteServices(ports: RemotePorts): RemoteServices | undefined {
   if (!ports.ready() || ports.credentials.backend === 'unavailable') return
-  const settings = ports.settings(), profiles = settings.remoteProfiles.filter(validProfile)
-  if (!settings.enabled || !settings.initialized || !profiles.length || profiles.length > 12) return
+  const settings = ports.settings(), configured = settings.remoteProfiles.filter(validProfile)
+  if (!settings.enabled || !settings.initialized || !configured.length || configured.length > 12) return
   const policy = JSON.stringify(settings)
   return {
     upload: !!ports.upload && settings.uploadService === 'github', download: !!ports.download,
     plan(args, lease, refs, image) {
       const gallery = args.scope === 'github', uploading = args.action === 'upload', downloading = args.action === 'download'
       const sharing = !gallery && !uploading && !downloading
+      const profiles = sharing ? configured : configured.filter(p => p.visibility !== 'private')
+      if (!profiles.length) throw new Refusal('ACCESS_UNVERIFIED')
       const name = 'share-' + opaque() + '.md'
       let repos: Repository[] = [], items: RemoteItem[] = [], selected: boolean[] = [], destination = -1
       let folder = '', stamp = '', cli = false
@@ -48,7 +50,7 @@ export function remoteServices(ports: RemotePorts): RemoteServices | undefined {
         ctx.check(); guard(ports.ready() && JSON.stringify(ports.settings()) === policy)
         if (folder && identity(folder, true) !== stamp) throw new Refusal('TARGET_UNSAFE')
       }
-      const api = (ctx: TaskContext) => new GitHubResources(ports.credentials, ctx.signal, () => check(ctx), undefined, cli)
+      const api = (ctx: TaskContext) => new GitHubResources(ports.credentials, ctx.signal, () => check(ctx), undefined, downloading ? 'anonymous' : cli, !sharing)
       const files = uploading ? refs.map(r => {
         if (!r.resolved.fsPath) throw new Refusal('INVALID_REQUEST')
         const data = image(r)
@@ -59,13 +61,17 @@ export function remoteServices(ports: RemotePorts): RemoteServices | undefined {
       const load = async (ctx: TaskContext, list: boolean) => {
         const client = api(ctx), found: Repository[] = [], entries: RemoteItem[] = []
         for (const profile of profiles) {
-          const repo = await client.repository(profile)
+          const repo = await client.repository(profile).catch(error => {
+            if (!sharing && error instanceof Error && error.message === 'GALLERY_NOT_PUBLIC') return undefined
+            throw error
+          })
+          if (!repo) continue
           found.push(repo)
           if (list) entries.push(...await client.list(repo))
           if (entries.length > 512) throw new Refusal('LIMIT_EXCEEDED')
           ctx.progress(found.length, profiles.length)
         }
-        check(ctx); repos = found; items = entries; selected = entries.map(() => false)
+        check(ctx); guard(found.length); repos = found; items = entries; selected = entries.map(() => false)
       }
       const remotePath = (repo: Repository, child: string) => joinRemotePath(repo.profile.remoteDirectory, child) ?? ''
       const downloads = () => refs.map(r => locate(r.resolved.remoteUrl ?? '', repos))
@@ -73,12 +79,12 @@ export function remoteServices(ports: RemotePorts): RemoteServices | undefined {
         preview() {
           const dest = repos[destination], subset = chosen()
           const lines = ['仅访问下列已配置的 GitHub 位置。', ...profiles.map(p => repositoryName(p) + ' · ' + (p.branch || '默认分支') + ' · ' + (p.remoteDirectory || '/'))]
-          const auth = cli ? 'GitHub CLI 当前账号' : '图床凭据'
+          const auth = downloading ? '匿名只读' : cli ? 'GitHub CLI 当前账号' : '图床凭据'
           if (gallery) return { title: '查询远端图库', lines: [...lines, '查询文件索引，只向客户端返回分组、类别、大小及可见性。', '使用：' + auth],
             canRun: true, cli: !cli && !!githubCli() }
           const title = sharing ? '聚合分享清单' : uploading ? '上传图片' : '下载图片'
-          if (!repos.length) return { title, lines: [...lines, sharing ? '将读取目录和可见性，之后选择条目与发布位置。' : '先核对仓库和分支，不传输图片。'], canRun: false, prepare: '用图床凭据查询', cli: !!githubCli() }
-          if (downloading) return { title, lines: [auth, '下载到：' + (folder || '请选择目录'), '将创建图片文件并更新资产索引；同名不覆盖，不改正文。私有链接无法匿名预览，请在正文使用下载后的本地图片。',
+          if (!repos.length) return { title, lines: [...lines, sharing ? '将读取目录和可见性，之后选择条目与发布位置。' : '先核对仓库和分支，不传输图片。'], canRun: false, prepare: downloading ? '匿名查询公开图库' : '用图床凭据查询', cli: !downloading && !!githubCli() }
+          if (downloading) return { title, lines: [auth, '下载到：' + (folder || '请选择目录'), '将创建图片文件并更新资产索引；同名不覆盖，不改正文。仅下载已验证的公开图片。',
             ...downloads().map(d => describe(d.repo) + ' / ' + d.file)], folder: true, canRun: !!folder }
           const destinations = repos.map(r => describe(r) + (r.writable ? '' : '（只读）'))
           const base = { title, destinations, destination }
@@ -156,7 +162,7 @@ export function remoteServices(ports: RemotePorts): RemoteServices | undefined {
               const data = inspect(bytes)
               guard(!!ports.download && !!folder)
               ctx.effect()
-              const result = await ports.download!.download({ url: permanentLink(repo, file), originalFilename: 'image-' + data.hash.slice(0,16) + '.' + data.format,
+              const result = await ports.download!.download({ url: publicImageLink(repo, file), originalFilename: 'image-' + data.hash.slice(0,16) + '.' + data.format,
                 placement: 'custom', customDirectory: folder, signal: ctx.signal, current, revalidatePolicy: async () => current(),
                 verifiedBlob: { bytes: new Uint8Array(bytes), sha256: data.hash } })
               if (!result.ok || !result.filePath || result.sha256 !== data.hash ||

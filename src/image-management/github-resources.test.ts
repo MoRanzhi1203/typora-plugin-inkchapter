@@ -189,3 +189,20 @@ describe('GitHub transport decisions', () => {
     expect(request.mock.calls.filter(([r]) => r.create)).toHaveLength(1)
   })
 })
+
+describe('public image galleries only', () => {
+  it.each([meta, { ...meta, private: false, visibility: 'internal' }, { ...meta, private: false, visibility: undefined }])('rejects a restricted or unverified gallery before reading its branch', async details => {
+    const { request } = fixture(details, branch)
+    const api = new GitHubResources({} as ImageCredentialStore, new AbortController().signal, () => {}, request, 'anonymous', true)
+    await expect(api.repository(repo.profile)).rejects.toThrow('GALLERY_NOT_PUBLIC')
+    expect(request).toHaveBeenCalledOnce()
+    expect(request.mock.calls[0][0].token).toBe('')
+  })
+  it('anonymous access never obtains a credential or accepts write permission', async () => {
+    const { request } = fixture({ ...meta, private:false, visibility:'public' }, branch)
+    const api = new GitHubResources({} as ImageCredentialStore, new AbortController().signal, () => {}, request, 'anonymous', true)
+    const head = await api.repository(repo.profile)
+    expect(head.writable).toBe(false)
+    expect(request.mock.calls.map(([r])=>r.token)).toEqual(['',''])
+  })
+})

@@ -130,7 +130,6 @@ export class ImageManagementSettingTab extends SettingTab {
     remoteDirectory: HTMLInputElement | null
   } = { owner: null, repository: null, branch: null, remoteDirectory: null }
   private profileName?: HTMLInputElement
-  private profileVisibility?: HTMLSelectElement
   private selectedRemoteProfileId: string | null = null
   private tokenInput: HTMLInputElement | null = null
   private credentialStatusEl: HTMLElement | null = null
@@ -148,15 +147,6 @@ export class ImageManagementSettingTab extends SettingTab {
   }
   onhide() { this.suspend() }
 
-  openConnection(profile: ImageRemoteProfile) {
-    this.selectedRemoteProfileId = profile.remoteProfileId
-    this.render()
-    // Run after preserveSettingsScroll restores the previous position on the next frame.
-    const target = this.credentialStatusEl
-    requestAnimationFrame(() => {
-      if (target?.isConnected && target === this.credentialStatusEl) target.scrollIntoView({ block: 'center' })
-    })
-  }
   openLibrary() {
     const root = this.galleryRoot, host = this.host.gallery?.()
     if (!root?.isConnected || !host) { this.host.notify('图库未就绪，请确认图片管理已启用、配置已加载。', 'error'); return }
@@ -926,7 +916,13 @@ export class ImageManagementSettingTab extends SettingTab {
       const status = await this.host.getCredentialStatus(resolveCredentialReferenceId(profile))
       // A delayed lookup cannot re-enable uploads or restore an earlier profile after a switch.
       if (!select.isConnected || select.value !== 'github' || JSON.stringify(this.host.read()) !== JSON.stringify(current)) return
-      if (!status.configured && !this.host.githubSession?.()?.selected(profile)) {
+      const connected = this.host.githubSession?.()?.selected(profile)
+      if (profile.visibility === 'private' || connected && !connected.writable) {
+        this.host.notify('请先选择有写入权限的公开图库。', 'error')
+        this.render()
+        return
+      }
+      if (!status.configured && !connected) {
         this.host.notify('尚未保存 GitHub Token，无法启用上传服务', 'error')
         this.render()
         return
@@ -957,7 +953,7 @@ export class ImageManagementSettingTab extends SettingTab {
         for (const item of settings.remoteProfiles) {
           select.add(new Option(
             (item.name ? item.name + ' · ' : '') + item.owner + '/' + item.repository +
-              (item.remoteProfileId === settings.defaultRemoteProfileId ? '（默认）' : ''),
+              (item.visibility === 'private' ? '（私有，暂不支持）' : !item.enabled ? '（停用）' : item.remoteProfileId === settings.defaultRemoteProfileId ? '（默认）' : ''),
             item.remoteProfileId,
           ))
         }
@@ -970,7 +966,8 @@ export class ImageManagementSettingTab extends SettingTab {
           }
           this.selectedRemoteProfileId = select.value
           const current = this.host.read()
-          this.write({ ...current, defaultRemoteProfileId: select.value })
+          const selected = current.remoteProfiles.find(item => item.remoteProfileId === select.value)
+          if (selected?.enabled && selected.visibility !== 'private') this.write({ ...current, defaultRemoteProfileId: select.value })
           this.render()
         }
       })
@@ -983,21 +980,21 @@ export class ImageManagementSettingTab extends SettingTab {
       })
     })
 
+    if (profile?.visibility === 'private') {
+      this.addSetting(s => {
+        s.addName('已保留历史私有图库配置')
+        s.addDescription('暂不支持私有或内部仓库。请新增公开图库；已有本地副本可手动转换。')
+      })
+      return
+    }
     this.addSetting(s => {
-      s.addName('图库名称与可见性')
-      s.addDescription('图片转换暂不支持 GitHub 私有库。已授权的私库图片仍可预览。转为云端链接时，请使用公开图库。')
+      s.addName('公开图库名称')
+      s.addDescription('仅支持 GitHub 公开仓库。只读连接无需 Token，上传的图片将公开可见。')
       s.addInput('text', input => {
         this.profileName = input
         input.placeholder = '可选名称'
         input.maxLength = 64
         input.value = profile?.name ?? ''
-      })
-      s.addSelect(select => {
-        this.profileVisibility = select
-        select.add(new Option('连接时核对', ''))
-        select.add(new Option('仅私有仓库', 'private'))
-        select.add(new Option('仅公开仓库', 'public'))
-        select.value = profile?.visibility ?? ''
       })
     })
     this.addSetting(s => {
@@ -1098,27 +1095,13 @@ export class ImageManagementSettingTab extends SettingTab {
     this.addSetting(s => {
       const session = this.host.githubSession?.()
       const active = profile && session?.selected(profile)
-      let remember = !!profile && !!session?.canRemember && profile.visibility !== 'public'
-      s.addName(remember && !active ? '在本机记住私有图库授权' : '凭据与连接状态')
-      if (profile && session) {
-        if (active) s.addBadge((active.cli ? 'GitHub CLI' : '本机 Token') + (active.remembered ? ' · 已记住' : ' · 仅本次'))
-        else if (remember) {
-          s.addCheckbox(cb => {
-            cb.checked = true
-            cb.setAttribute('aria-label', '在本机记住私有图库授权')
-            cb.onchange = () => { remember = cb.checked }
-          })
-          s.addDescription('取消勾选后仅连接本窗口。断开可忘记授权，不会退出 GitHub。')
-        }
-        if (!active && session.remembered(profile)) s.addButton(button => {
-          button.textContent = '忘记授权'
-          button.onclick = async () => { await session.disconnect(profile); this.render() }
-        })
-      }
-      if (profile && session) for (const cli of session.selected(profile) ? [false] : [false, true]) s.addButton(button => {
+      s.addName('凭据与连接状态')
+      const methodName = (cli: boolean | 'anonymous') => cli === 'anonymous' ? '匿名只读' : cli ? 'GitHub CLI' : '本机 Token'
+      if (active) s.addBadge(methodName(active.cli) + ' · 仅本次')
+      if (profile?.enabled && session) for (const cli of active ? [active.cli] : ['anonymous', true, false] as const) s.addButton(button => {
         const connected = session.selected(profile)
-        const method = cli ? 'GitHub CLI' : '本机 Token'
-        button.textContent = connected ? (connected.remembered ? '断开并忘记授权' : '断开连接') : '用' + method + '连接'
+        const method = methodName(cli)
+        button.textContent = connected ? '断开连接' : cli === 'anonymous' ? '匿名只读连接' : '用' + method + '连接'
         button.onclick = async () => {
           if (connected) { await session.disconnect(profile); this.render(); return }
           this.pendingConnection?.abort()
@@ -1126,11 +1109,8 @@ export class ImageManagementSettingTab extends SettingTab {
           button.disabled = true
           try {
             const ok = await session.connect(profile, repo => !pending.signal.aborted && button.isConnected && this.host.confirm(
-              '使用' + method + '访问 ' + profile.owner + '/' + profile.repository + '（' +
-              (repo.private ? '私有' : '公开，上传的图片将公开可见') + '）？\n分支：' + repo.branch +
-              '，目录：' + (profile.remoteDirectory || '/') + '。\n' +
-              (repo.private ? (remember ? '在本机记住该账号与图库，重启后自动恢复。' : '仅连接本窗口。') +
-                '可见私图将按需预览，导出需另行确认。' : '仅连接本窗口。') + '不会自动上传。'), cli, pending.signal, remember)
+              '使用' + method + '访问公开图库 ' + profile.owner + '/' + profile.repository + '？\n分支：' + repo.branch +
+              '，目录：' + (profile.remoteDirectory || '/') + '。\n仅连接本窗口，不会自动上传。'), cli, pending.signal)
             if (ok) this.render()
           } catch (error) { if (!pending.signal.aborted) this.host.notify(githubErrorMessage(error) ?? '连接失败，请检查' + method + '、仓库可见性、分支和目录权限。', 'error') }
           finally { button.disabled = false }
@@ -1148,6 +1128,16 @@ export class ImageManagementSettingTab extends SettingTab {
 
     this.addSetting(s => {
       s.addName('远程配置操作')
+      if (profile) s.addButton(button => {
+        button.textContent = profile.enabled ? '停用图库' : '启用图库'
+        button.onclick = () => {
+          const current = this.host.read()
+          if (JSON.stringify(this.currentRemoteProfile(current)) !== JSON.stringify(profile)) return
+          const remoteProfiles = current.remoteProfiles.map(p => p.remoteProfileId === profile.remoteProfileId ? { ...p, enabled: !p.enabled } : p)
+          this.write({ ...current, remoteProfiles, ...(profile.enabled && current.defaultRemoteProfileId === profile.remoteProfileId && { uploadService: 'none' as const }) })
+          this.render()
+        }
+      })
       s.addButton(button => {
         button.textContent = '保存远程配置'
         button.onclick = () => this.saveRemoteFromInputs()
@@ -1201,7 +1191,7 @@ export class ImageManagementSettingTab extends SettingTab {
     }
     const repo = this.host.githubSession?.()?.selected(profile)
     if (repo) {
-      el.textContent = '当前窗口：' + (repo.cli ? 'GitHub CLI' : '本机 Token') + ' 已连接 · ' + (repo.private ? '私有' : '公开') +
+      el.textContent = '当前窗口：' + (repo.cli === 'anonymous' ? '匿名只读' : repo.cli ? 'GitHub CLI' : '本机 Token') + ' 已连接 · 公开' +
         ' · 目录可读 · ' + (repo.writable ? '仓库允许推送，实际写入待验证' : '未确认写权限')
       return
     }
@@ -1295,7 +1285,7 @@ export class ImageManagementSettingTab extends SettingTab {
         this.pendingConnection?.abort()
         const pending = this.pendingConnection = new AbortController()
         const repo = await session.verify(profile, pending.signal)
-        if (live()) target.textContent = '网络、认证、仓库、分支和目录读取通过。' + (repo.private ? '私有仓库。' : '公开仓库。') +
+        if (live()) target.textContent = '公开仓库、分支和目录读取通过。图片直链使用时逐个验证。' +
           (repo.writable ? '仓库允许推送，未试写文件。' : '未确认写入权限。')
         return
       }
@@ -1331,6 +1321,7 @@ export class ImageManagementSettingTab extends SettingTab {
     }
 
     const existing = this.currentRemoteProfile(current)
+    if (existing?.visibility === 'private') return
     const remoteProfileId = this.selectedRemoteProfileId
       ?? existing?.remoteProfileId
       ?? DEFAULT_REMOTE_PROFILE_ID
@@ -1342,15 +1333,15 @@ export class ImageManagementSettingTab extends SettingTab {
       remoteProfileId,
       provider: 'github',
       name: this.profileName?.value,
-      visibility: this.profileVisibility?.value || undefined,
+      visibility: 'public',
       owner: values.owner,
       repository: values.repository,
       branch: values.branch,
       remoteDirectory: values.remoteDirectory,
-      urlStrategy: existing?.urlStrategy ?? 'raw',
+      urlStrategy: 'raw',
       customUrlBase: existing?.customUrlBase ?? '',
       credentialReferenceId: referenceId,
-      enabled: true,
+      enabled: existing?.enabled ?? true,
     })
     if (!validation.ok || !validation.normalized) {
       this.host.notify(`远程配置无效：${validation.problems.join(', ')}`, 'error')

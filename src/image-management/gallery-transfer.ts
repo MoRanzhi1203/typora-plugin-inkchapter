@@ -21,7 +21,7 @@ export interface GalleryContext {
   index: string
   current(): boolean
 }
-export const galleryLabel = (repo: Repository) => (repo.profile.name || repo.profile.repository) + (repo.private ? ' · 私有' : ' · 公开')
+export const galleryLabel = (repo: Repository) => (repo.profile.name || repo.profile.repository) + ' · 公开'
 export const galleryPath = (repo: Repository) => repo.profile.owner + '/' + repo.profile.repository + ' · ' + repo.branch + ' · /' + repo.profile.remoteDirectory
 
 export async function galleryDirectory(ctx: GalleryContext, repo: Repository | undefined, parts: string[], signal: AbortSignal) {
@@ -61,6 +61,7 @@ export function galleryObjectUrl(image: Image) {
 /** Copies never edit the document. Only byte-verified pairs qualify as synchronized. */
 export async function transferGalleryItem(ctx: GalleryContext, item: GalleryItem, source: Repository | undefined,
   destination: Repository | undefined, mode: 'copy' | 'check' | 'alternate', signal: AbortSignal, approvedPublic = false) {
+  if (source?.private || destination?.private) throw Error('GALLERY_NOT_PUBLIC')
   const checkOnly = mode === 'check'
   const current = () => !signal.aborted && ctx.current() && (!source || ctx.session?.selected(source.profile) === source)
     && (!destination || ctx.session?.selected(destination.profile) === destination)
@@ -68,7 +69,7 @@ export async function transferGalleryItem(ctx: GalleryContext, item: GalleryItem
   check()
   if (!ctx.settings.enabled || (destination && !checkOnly && ctx.settings.uploadService !== 'github')) throw Error('图片管理或 GitHub 上传未启用。')
   if (destination && source?.id === destination.id) throw Error('请选择其他目标仓库。')
-  if (destination && !checkOnly && !destination.private && !approvedPublic) throw Error('公开上传需要确认。')
+  if (destination && !checkOnly && !approvedPublic) throw Error('公开上传需要确认。')
   const image = await item.read()
   check()
   const file = imageObjectName(image, mode === 'alternate')
