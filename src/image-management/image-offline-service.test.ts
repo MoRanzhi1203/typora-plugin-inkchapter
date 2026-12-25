@@ -76,7 +76,7 @@ describe('ImageOfflineService', () => {
   it('previews only the exact pinned URL in the same document with unchanged bytes', async () => {
     const root = await makeRoot(), paths = makePaths(root)
     const documentPath = path.join(root, 'article.md'), url = 'https://example.test/image.png'
-    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
+    const png = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'))
     const service = new ImageOfflineService({ paths, maxDownloadBytes: 1024, fetchImpl: fakeFetch({ [url]: png }) })
     const result = await service.prepareDocumentOffline({ documentPath, markdown: '![](' + url + ')' })
     expect(result.ok).toBe(true)
