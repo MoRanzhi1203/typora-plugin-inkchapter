@@ -58,6 +58,7 @@ group('headings','settings/heading-numbering-setting-tab','编号格式库',[
   ['format.visibility','隐藏或恢复预设',config], ['format.reset','恢复格式设置',config],
 ])
 group('headings','heading-numbering/typography-control','文档排版',[
+  ['document.show-properties','显示已隐藏的文档属性栏',view,'document.show-properties'],
   ['typography.settings','字体字号、段落间距、缩进和版心',config,'document.typography'],
   ['typography.template','创建或应用排版模板',config],
 ])
@@ -100,7 +101,7 @@ group('image-edit','modules/image-selection','正文图片与右键操作',[
   ['image.validate','检查类型、尺寸和 SVG',read], ['image.copy','复制原图或引用信息',clip],
   ['image.download','下载到指定范围',resource,'image.download-document-remote'], ['image.localize','下载并替换引用',edit],
   ['image.upload','上传本地图片',resource,'image.upload-local'],
-  ['image.convert','内嵌、提取、转绝对或相对路径、迁移引用',edit,'image.embed image.extract'],
+  ['image.convert','内嵌、提取、转绝对或相对路径、迁移引用、保存稿件目录副本',edit,'image.embed image.extract'],
   ['image.share','生成单文件分享稿',resource,'image.share'], ['image.copy-inline','复制内嵌 Markdown',clip],
   ['image.cancel','取消上传、下载或转换',view,'image.cancel-upload image.cancel-download image.cancel-conversion'],
 ])

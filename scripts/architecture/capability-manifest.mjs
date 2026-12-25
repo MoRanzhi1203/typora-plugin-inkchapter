@@ -95,7 +95,10 @@ const compiled = await build({ stdin: { contents: [
   "export const navigationIds = navigation.map(a => a.contract.id)",
   "const facts = [...outlineActions(() => false,absent), diagnosticPanel(() => false,absent), diagnosticLocate(() => false,absent), ...imageListActions(), imageEditAction('image.style'), imageEditAction('figure.caption'), ...navigation, ...headingActions(absent), ...['figure','table','code'].flatMap(kind => captionActions(kind,absent)), formulaAction(absent,absent)]",
   "export const contracts = [...moduleContracts, ...Object.values(foldContracts), selectionAction(absent).contract, numberedCopyAction(absent,absent).contract, ...facts.map(a => a.contract)]",
-].join('\n'), resolveDir: process.cwd() }, bundle: true, platform: 'node', format: 'esm', write: false })
+].join('\n'), resolveDir: process.cwd() }, bundle: true, platform: 'node', format: 'esm', write: false,
+  // The data URL has no filesystem base for bundled CommonJS dependencies (yaml).
+  banner: { js: `import { createRequire } from 'node:module'; const require = createRequire(${JSON.stringify(import.meta.url)});` },
+})
 const { contracts, navigationIds } = await import('data:text/javascript;base64,' + Buffer.from(compiled.outputFiles[0].contents).toString('base64'))
 const bindings = new Map(contracts.map(contract => [contract.id,contract]))
 ensure(bindings.size === contracts.length,'Duplicate binding')
@@ -359,7 +362,8 @@ const actions = inventory.map(row => {
     routes.get('image.replace-plan')?.inputSchema.properties.targets.maxItems === 1 && routes.has('task.status') && routes.has('task.cancel'),
     'Incomplete image placement contract')
   const conversion = id === 'image.convert'
-  if (conversion) ensure(mod.provides.includes(id) && routes.get(id)?.inputSchema.properties.action.enum.join() === 'embed,extract,relative,absolute,migrate' &&
+  if (conversion) ensure(mod.provides.includes(id) && routes.get(id)?.inputSchema.properties.action.enum.join() === 'embed,extract,relative,absolute,migrate,save' &&
+    routes.get(id).inputSchema.properties.targets.maxItems === 24 &&
     routes.get(id)?.inputSchema.properties.target.enum.join() === 'document-directory' && routes.get(id)?.inputSchema.properties.conflict.enum.join() === 'reject' &&
     routes.get('image.execute')?.inputSchema.required.join() === 'taskId,ownerEpoch' && routes.has('task.cancel') && routes.has('task.status'),'Incomplete image conversion contract')
   const tabs = id==='tabs.close'
@@ -426,7 +430,8 @@ const actions = inventory.map(row => {
   const fileRead = id === 'file.copy-path' || id === 'file.transfer-status'
   if (fileRead) ensure(row.moduleId === 'navigation' && navigationIds.includes(id) && binding?.effect === 'read' &&
     binding.permissions.join() === (id === 'file.copy-path' ? 'document.read,file.path' : 'file.transfer-status'),'Missing file read contract: ' + id)
-  const tests = id === 'document.properties' || id === 'document.retire-layout'
+  const tests = id === 'document.show-properties' ? ['src/heading-numbering/typography-control.test.ts']
+    : id === 'document.properties' || id === 'document.retire-layout'
     ? ['src/heading-numbering/document-properties.test.ts','src/modules/document-properties-session.test.ts','src/main-save.test.ts']
     : local ? ['scripts/verify-module-installation.mjs','scripts/verify-developer.mjs',
     ...(switching ? ['src/agent-bridge/operations.test.ts','src/core/module-manager.test.ts'] : ['scripts/verify-installation-grant.mjs'])] : tabs ? ['src/agent-bridge/document-tabs.test.ts','src/agent-bridge/persistent-grant.test.ts','src/document-utilities/document-view-context-menu.test.ts'] : reveal ? ['src/agent-bridge/current-file-reveal.test.ts'] : fileRead ? ['src/agent-bridge/operations.test.ts','src/document-utilities/document-view-context.test.ts'] : outline ? ['src/modules/outline-actions.test.ts','src/agent-bridge/operations.test.ts'] : copy ? ['src/agent-bridge/operations.test.ts','src/agent-bridge/export.test.ts'] : id === 'section.locate' || id === 'section.fold' ? ['src/agent-bridge/operations.test.ts'] : id === 'diagnostic.panel' ? ['src/modules/diagnostic-actions.test.ts','src/agent-bridge/operations.test.ts'] : id === 'diagnostic.locate' ? ['src/agent-bridge/operations.test.ts'] : captionName ? ['src/heading-numbering/caption-store.test.ts','src/agent-bridge/operations.test.ts'] : objectWrite ? ['src/heading-numbering/object-number-persistence-service.test.ts','src/agent-bridge/operations.test.ts'] : imageList ? ['src/modules/image-list-actions.test.ts','src/agent-bridge/operations.test.ts'] : imageWrite ? ['src/modules/image-actions.test.ts','src/agent-bridge/operations.test.ts'] : ledger || headingWrite ? ['src/heading-numbering/numbering-persistence-service.test.ts','src/agent-bridge/operations.test.ts'] : numbering || methods || formats ? [headingRule || methods || formats ? 'src/modules/heading-rules.test.ts' : 'src/modules/object-rules.test.ts','src/agent-bridge/operations.test.ts'] : settings ? ['src/settings/ui-configuration.test.ts','src/agent-bridge/operations.test.ts'] : binding?.effect === 'buffer-write' ? ['src/agent-bridge/operations.test.ts'] : route?.tests ?? (id === 'document.selection' ? ['src/modules/document-selection.test.ts']
