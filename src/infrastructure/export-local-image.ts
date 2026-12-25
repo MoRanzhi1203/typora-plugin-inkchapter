@@ -1,6 +1,7 @@
 import * as fs from 'fs'
 import * as path from 'path'
 import { normalizeLocalPathForKey, parseMarkdownImageReferences, resolveImageDestination } from '../image-management/image-asset-model'
+import { readImageBatch, type ImageReadOptions } from '../image-management/image-inline'
 import { decodeInlineImage, inspectImageBytes } from '../image-management/image-validation'
 
 export class ExportImageError extends Error {}
@@ -10,6 +11,24 @@ interface Options {
   approve?: (file: string) => boolean
   maxImageBytes?: number
   maxTotalBytes?: number
+}
+
+/** Resolve only source-bound remote images before entering the synchronous Pandoc writer. */
+export async function wordImageSelection(refs:ReturnType<typeof parseMarkdownImageReferences>, readers:ImageReadOptions,
+  selected?:Options['selected']): Promise<NonNullable<Options['selected']>> {
+  const batch = await readImageBatch(refs.filter(r=>r.resolved.kind==='remote' && !selected?.(r.resolved.decoded)),readers)
+  const copies = new Map<string,ReturnType<typeof inspectImageBytes>>()
+  for (const {ref,image} of batch.entries) copies.set(new URL(ref.resolved.decoded).href,image)
+  await batch.verifyAssets()
+  return src => {
+    if (!readers.current()) throw new ExportImageError('文档已变化，已取消导出')
+    const loaded = selected?.(src)
+    if (loaded) return loaded
+    let source: string
+    try { source = new URL(src).href } catch { return }
+    const image = copies.get(source)
+    if (image) return { source,image }
+  }
 }
 
 function inside(root: string, file: string) {

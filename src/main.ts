@@ -174,7 +174,7 @@ import { bindReferenceNavigation, objectContextTarget, objectLinkLocations, open
 import { bindReferenceTarget, planReferenceInsertion } from './heading-numbering/object-reference-edit'
 import { professionalExport } from './heading-numbering/document-typography'
 import { TypographyControl, isDocumentTitle, documentTypography, exportTypography } from './heading-numbering/typography-control'
-import { localImageResolver } from './infrastructure/export-local-image'
+import { localImageResolver, wordImageSelection } from './infrastructure/export-local-image'
 import { bindPngCapture } from './infrastructure/png-capture'
 import { bindWordLayout, wordImagePlan } from './infrastructure/word-layout'
 import type { CaptionServiceContext } from './heading-numbering/caption-service'
@@ -2064,7 +2064,7 @@ export default class extends Plugin<InkChapterSettings> {
    * Pandoc. Typora does not bundle Pandoc and its process PATH may not contain
    * a normal Windows install, so the plugin owns this conversion.
    */
-  private exportNumberedDocx(): void {
+  private async exportNumberedDocx(): Promise<void> {
     const service = this.objectNumberingPersistence
     if (!service) { this.tasks.error('墨章：对象编号持久化服务未初始化'); return }
     try {
@@ -2107,9 +2107,25 @@ export default class extends Plugin<InkChapterSettings> {
         const label = byKind[o.kind][o.ordinal]
         return { ...o, before:label.caption, captionPlacement:label.below ? 'below' : 'above' }
       })
+      const images: NonNullable<Parameters<typeof localImageResolver>[2]> = this.exportImageOptions(file, lease.markdown)
+      const refs = parseMarkdownImageReferences(lease.markdown,file)
+      if (refs.some(r=>r.resolved.kind==='remote' && !images.selected?.(r.resolved.decoded))) {
+        const task = this.beginImageDownload()
+        if (!task) throw Error('已有图片读取任务，请稍后重试。')
+        try {
+          const settings = this.imageSettingsForEditor(), policy = JSON.stringify(settings)
+          const current = () => !task.signal.aborted && this.source.isCurrent(lease) && readEditorBoundFilePath() === file &&
+            this.app.workspace.activeFile === active && policy === JSON.stringify(this.imageSettingsForEditor())
+          images.selected = await wordImageSelection(refs,{
+            ...this.imageReaders(file,settings,task.signal,current), current, validate:validateImageData,
+            progress:(n,total)=>feedback.progress('核验 Word 图片 '+n+' / '+total),
+          },images.selected)
+          if (!current()) throw Error('文档或配置已变化，已取消导出')
+        } finally { this.finishImageDownload(task) }
+      }
       const data = renderNumberedDocx(pandoc, dir, exported.markdown, bindings, {
         links, columns, page:this.properties.current().export, typography:this.typographyControl ? this.typographyControl.forExport() : exportTypography(documentTypography(editorPath)), title:isDocumentTitle(),
-      }, this.exportImageOptions(file, lease.markdown))
+      }, images)
       if (!this.source.isCurrent(lease)) throw Error('文档已变化，已取消导出')
       outputName = writeNumberedCopy(dir, exported.fileName.replace(/\.numbered\.md$/i, '.numbered.docx'), data)
     } catch (e) { feedback.issue(failure('EXP','DOCX','编号 Word 导出未完成',e,'请核对文档、图片及目标目录后重试。')); return }

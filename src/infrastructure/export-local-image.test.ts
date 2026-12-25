@@ -4,7 +4,8 @@ import * as path from 'path'
 import { pathToFileURL } from 'url'
 import { afterAll, afterEach, expect, it, vi } from 'vitest'
 import { inspect } from '../image-management/image-validation'
-import { localImageResolver } from './export-local-image'
+import { parseMarkdownImageReferences } from '../image-management/image-asset-model'
+import { wordImageSelection, localImageResolver } from './export-local-image'
 import { bindNumberedHtml } from '../heading-numbering/numbered-native-export'
 
 const png = fs.readFileSync('test/fixtures/academic-chart.png')
@@ -85,4 +86,21 @@ it('exports only selected, current remote references and accounts for each sourc
   granted = false
   expect(resolve(source)).toBeUndefined()
   expect(() => resolve('blob:preview')).toThrow('失效')
+})
+
+it('resolves only the original public references once and never feeds a stale Word export', async()=>{
+  const url='https://raw.githubusercontent.com/example/image/main/chart.png'
+  const md='![图]('+url+')\n\n<img src="'+url+'" width="80%">'
+  const refs=parseMarkdownImageReferences(md,file), readRemote=vi.fn(async()=>inspect(png))
+  let valid=true
+  const selected=await wordImageSelection(refs,{readRemote,current:()=>valid})
+  const resolver=localImageResolver(file,md,{selected})
+  expect(resolver(url)).toEqual(uri)
+  expect(resolver(url.replace('chart','other'))).toBeUndefined()
+  expect(readRemote).toHaveBeenCalledOnce()
+  valid=false
+  expect(()=>resolver(url)).toThrow('文档已变化')
+  readRemote.mockClear()
+  await expect(wordImageSelection(refs,{readRemote,privateSource:()=>true,current:()=>true})).rejects.toThrow('私有')
+  expect(readRemote).not.toHaveBeenCalled()
 })
