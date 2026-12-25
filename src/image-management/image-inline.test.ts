@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { expect, it } from 'vitest'
-import { inlineDocumentIssue } from './image-source-insertion'
+import { appendGalleryImage, inlineDocumentIssue } from './image-source-insertion'
 import { inspect } from './image-validation'
 import * as os from 'os'
 import * as path from 'path'
@@ -14,6 +14,12 @@ import { figureBindings } from './managed-figure'
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='
 const uri = 'data:image/png;base64,' + png
 
+
+it.each(['', '\n', '\r\n'])('keeps the final newline option when appending a gallery image: %j', ending => {
+  const token = '![](library/a.png)', prefix = '正文' + (ending || '\n').repeat(2)
+  const result = appendGalleryImage('正文' + ending, token)
+  expect(result).toEqual({ markdown: prefix + token + ending, start: prefix.length })
+})
 
 it('keeps Typora file bytes separate from soft-wrapped inline paragraph length', () => {
   const prefix = '中'.repeat(666666)

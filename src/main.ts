@@ -16,7 +16,7 @@ import type { SourceLease, SourcePatch } from './infrastructure/document-source-
 import { SourceSession, inkchapterRendererId } from './modules/source-session'
 import { migrateLegacyIndentMarkers } from './heading-numbering/paragraph-layout-store'
 import { imagePlacementCandidate } from './image-management/image-placement-candidate'
-import { inlineDocumentIssue, insertImageTokens } from './image-management/image-source-insertion'
+import { appendGalleryImage, inlineDocumentIssue, insertImageTokens } from './image-management/image-source-insertion'
 import { imageBatch } from './image-management/image-batch'
 import { galleryPath, transferGalleryItem } from './image-management/gallery-transfer'
 import { migrationPathExists } from './image-management/migration-path-exists'
@@ -753,7 +753,7 @@ export default class extends Plugin<InkChapterSettings> {
         }
         if (!file || !transfer || !await this.refreshImageTransfer(transfer.current) || !valid()) throw Error('请确认文稿已保存、未锁定且版本未变化。')
         const { lease } = transfer
-        const { markdown, start } = insertImageTokens(lease.markdown, lease.markdown.length, [token])
+        const { markdown, start } = appendGalleryImage(lease.markdown, token)
         const parsed = parseMarkdownImageReferences(markdown, file).at(-1)
         if (parsed?.tokenStart !== start || parsed.rawDestination !== dest || !this.source.disk.allows(file, lease.markdown) || inlineDocumentIssue(markdown, []))
           throw Error('无法在当前文末安全插入图片，请检查文稿和磁盘版本。')

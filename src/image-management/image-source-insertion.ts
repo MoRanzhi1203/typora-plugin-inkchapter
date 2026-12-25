@@ -17,6 +17,12 @@ export function insertImageTokens(md:string,offset:number,tokens:readonly string
   return { markdown:prefix + gap + tokens.join(eol+eol) + md.slice(offset), start:prefix.length + gap.length }
 }
 
+/** Typora reload undo restores blocks, but not the file's finalNewline flag. */
+export function appendGalleryImage(md: string, token: string) {
+  const end = md.match(/(?:\r\n?|\n)$/)?.index ?? md.length
+  return insertImageTokens(md, end, [token])
+}
+
 /** Typora 1.6.7 refuses files over 2,000,000 bytes and shows a paragraph
  * over 100,000 characters as text. Check only generated inline paragraphs;
  * never block reading, extracting or repairing an existing document. */
