@@ -5066,19 +5066,19 @@ export class DocumentUtilityOverlayHost {
         // characterData that is not ours) means the diagnostic targets may have
         // MOVED, so the visual geometry must be invalidated even when the
         // diagnostics snapshot itself does not change (ROOT_R4_2).
-        let renderedMath: boolean | undefined
+        let sameSource: boolean | undefined
         for (const r of records) {
           if (this.pendingRealContentMutation === true) break
           if (this.isPluginOverlayMutationRecord(r)) continue
-          // MathJax replaces the temporary line breaks after a reload. Its output
-          // isn't the formula source; a changed source still needs a normal check.
-          if (r.target instanceof HTMLElement && r.target.firstElementChild?.localName === 'mjx-container' &&
-              r.target.matches('.md-math-block > .md-math-container')) {
-            if (renderedMath === undefined) {
+          // Native math and reference-image redraws still need a normal check if the source changed.
+          const math = r.target instanceof HTMLElement && r.target.firstElementChild?.localName === 'mjx-container' &&
+            r.target.matches('.md-math-block > .md-math-container')
+          if (math || this.sameRenderedImage(r)) {
+            if (sameSource === undefined) {
               const ctx = this.opts.ctx.authority, text = ctx.getMarkdown()
-              renderedMath = text != null && !!this.diagnostics.snapshotFor(ctx.getDocumentKey(), text)
+              sameSource = text != null && !!this.diagnostics.snapshotFor(ctx.getDocumentKey(), text)
             }
-            if (renderedMath) continue
+            if (sameSource) continue
           }
           const textBlock = r.type === 'characterData' && r.target.parentElement?.closest('#write > p, .td-span[mdtype="table_cell"]')
           this.pendingRealContentMutation = textBlock && (!this.pendingRealContentMutation || this.pendingRealContentMutation === textBlock) ? textBlock : true
@@ -7115,6 +7115,16 @@ export class DocumentUtilityOverlayHost {
     // re-committed with the new fact.
     if (this.isBlockGapVisualActive()) return true
     return false
+  }
+
+  private sameRenderedImage(record: MutationRecord): boolean {
+    // Typora's updateImgRef replaces both nodes even for an unchanged definition.
+    if (record.addedNodes.length !== 1 || record.removedNodes.length !== 1) return false
+    const a = record.addedNodes[0], b = record.removedNodes[0]
+    const selector = '.md-image[md-inline="refimg"][data-ref]'
+    if (!(a instanceof HTMLElement && b instanceof HTMLElement && a.matches(selector) && b.matches(selector))) return false
+    const url = a.querySelector('img')?.getAttribute('src')
+    return !!url && url === b.querySelector('img')?.getAttribute('src') && a.dataset.ref === b.dataset.ref && a.textContent === b.textContent
   }
 
   /**

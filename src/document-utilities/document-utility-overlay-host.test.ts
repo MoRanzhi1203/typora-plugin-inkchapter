@@ -818,6 +818,34 @@ describe('source notifications share the live detection scheduler', () => {
     } finally { h.dispose() }
   })
 
+  it('ignores native refimg replacements only while the source and destination still match', async () => {
+    vi.useFakeTimers()
+    document.body.innerHTML = '<div id="write"><p><span class="md-image" md-inline="refimg" data-ref="lake"><span class="md-before">![图][lake]</span><img src="a.png"></span></p></div>'
+    let markdown = '![图][lake]\n\n[lake]: a.png\n'
+    const h = new DocumentUtilityOverlayHost({
+      ctx: fakeContext({ getMarkdown:()=>markdown, getStructuralMarkdown:()=>({markdown, structural:true}) }),
+      providers:fakeProviders(),
+    })
+    try {
+      h.mount(); await vi.advanceTimersByTimeAsync(900)
+      const run = vi.spyOn(h.diagnostics,'recompute')
+      const redraw = async (image:string) => {
+        const old = document.querySelector('#write .md-image')!
+        const next = old.cloneNode(true) as HTMLElement
+        next.querySelector('img')!.setAttribute('src',image)
+        old.replaceWith(next)
+        await vi.advanceTimersByTimeAsync(550)
+      }
+      await redraw('a.png')
+      expect(run).not.toHaveBeenCalled()
+      await redraw('b.png')
+      expect(run).toHaveBeenCalledOnce()
+      markdown = markdown.replace('a.png','b.png')
+      await redraw('b.png')
+      expect(run).toHaveBeenCalledTimes(2)
+    } finally { h.dispose(); vi.useRealTimers() }
+  })
+
   it('shows checking without rebuilding visible images until the settled source has fresh offsets', async () => {
     vi.useFakeTimers()
     document.body.innerHTML = '<div id="write"><p>正文</p></div>'
