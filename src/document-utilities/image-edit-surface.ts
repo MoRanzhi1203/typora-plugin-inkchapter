@@ -421,14 +421,12 @@ export class ImageEditSurface {
   }
 
   position(rect: DOMRect, editor: {left:number;right:number;top:number;bottom:number}) {
-    const left = Math.max(editor.left,4), right = Math.min(editor.right,innerWidth-4)
-    const top = Math.max(editor.top,6), bottom = Math.min(editor.bottom,innerHeight-8)
+    const {left, right, top, bottom} = editor
     const reverse = this.session.layout.align === 'right'
     const x = reverse ? rect.left : rect.right
     const ring = this.ring
     ring.style.left = rect.left+'px'; ring.style.top = rect.top+'px'
     ring.style.width = rect.width+'px'; ring.style.height = rect.height+'px'
-    ring.style.clipPath = 'inset('+ [Math.max(0,top-rect.top),Math.max(0,rect.right-right),Math.max(0,rect.bottom-bottom),Math.max(0,left-rect.left)].map(n=>n+'px').join(' ')+')'
     const grip = this.grip
     grip.hidden = !this.img.naturalWidth || !this.session.writable() || x < left || x > right || rect.bottom < top || rect.bottom > bottom
     grip.style.left = (x-6)+'px'; grip.style.top = (rect.bottom-6)+'px'

@@ -5,7 +5,7 @@
  * - 优先图片右侧外侧（水平间距 6–8px，顶部对齐）；
  * - 右侧空间不足时放左侧外侧；
  * - 两侧都不足时放到图片内侧右上角；
- * - 所有坐标都是相对锚点容器（`.md-image`）的局部坐标，不写视口坐标。
+ * - 所有坐标都是相对浮层容器的局部坐标，不写视口坐标。
  *
  * 调用方只在选中/几何变化时计算，不使用轮询或 MutationObserver。
  */
@@ -71,13 +71,10 @@ export function computeImageToolbarPlacement(input: ImageToolbarPlacementInput):
   const barHeight = Math.max(1, input.barHeight)
 
   const imageLeft = input.imageRect.left - input.anchorRect.left
-  const imageTop = input.imageRect.top - input.anchorRect.top
+  // 工具条跟随图片滚出正文，裁剪交给浮层，不能吸附到标签栏或状态栏。
+  const top = input.imageRect.top - input.anchorRect.top
   const imageRight = input.imageRect.right - input.anchorRect.left
   const imageBottom = input.imageRect.bottom - input.anchorRect.top
-
-  const minY = Math.max(0,input.editorRect.top - input.anchorRect.top)
-  const maxY = input.editorRect.bottom - input.anchorRect.top - barHeight
-  const top = clamp(imageTop,minY,maxY)
 
   // 可见区域换算成锚点局部坐标。操作条允许溢出锚点宽度：
   // Typora 某些主题会把 `.md-image` 收紧到图片宽度，右侧仍可能有余量。
@@ -101,9 +98,9 @@ export function computeImageToolbarPlacement(input: ImageToolbarPlacementInput):
     Math.min(visibleRight-barWidth, imageRight - barWidth - 2),
   )
   const insideTop = clamp(
-    imageTop + inset,
+    top + inset,
     top,
-    Math.min(maxY, imageBottom - barHeight - 2),
+    imageBottom - barHeight - 2,
   )
   return { left: insideLeft, top: insideTop, mode: 'inside', gap: inset }
 }

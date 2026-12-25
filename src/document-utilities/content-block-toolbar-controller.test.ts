@@ -1265,6 +1265,39 @@ describe('V3 image toolbar (container-bound)', () => {
     expect(bar.style.top).toBe('708px')
   })
 
+  it.each(['content', '#content'])('clips the image controls to %s as the image scrolls out and back', selector => {
+    harness = createHarness()
+    const { write, img, controller } = harness
+    const viewport = document.createElement(selector === 'content' ? 'content' : 'div')
+    if (selector === '#content') viewport.id = 'content'
+    write.before(viewport)
+    viewport.append(write)
+    stubRect(viewport, 80, 36, 500, 500)
+    stubRect(write, 80, -950, 500, 2000)
+    stubRect(img, 80, -60, 500, 200)
+    selectImage(img)
+    const bar = imageBar()!
+    stubRect(bar, 510, -54, 64, 32)
+    controller.syncGeometry()
+    expect(bar.style.top).toBe('-54px')
+    expect(bar.style.clipPath).toBe('inset(90px -6px -558px -430px)')
+    const tab = new KeyboardEvent('keydown', {key:'Tab', bubbles:true, cancelable:true})
+    write.dispatchEvent(tab)
+    expect(tab.defaultPrevented).toBe(false)
+    for (const [x,y] of [[80,-164],[80,536],[580,90]]) {
+      stubRect(img, x, y, 500, 200)
+      controller.syncGeometry()
+      expect(bar.style.visibility).toBe('hidden')
+    }
+    stubRect(img, 80, 520, 500, 200)
+    stubRect(bar, 510, 526, 64, 32)
+    controller.syncGeometry()
+    expect(bar.style.top).toBe('526px')
+    expect(bar.style.clipPath).toBe('inset(-490px -6px 22px -430px)')
+    expect(bar.style.visibility).toBe('')
+    expect(imageBar()).toBe(bar)
+  })
+
   it('repositions on geometry changes and does not drift on scroll', () => {
     harness = createHarness()
     const wrapper = harness.img.closest<HTMLElement>('.md-image')!

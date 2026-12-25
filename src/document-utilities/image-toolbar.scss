@@ -26,6 +26,10 @@
   visibility: hidden; pointer-events: auto;
   opacity: 1; transition: none;
   &[data-visible='true'] { visibility: visible; }
+  &[data-bar-clipped] {
+    visibility: hidden;
+    .ic-image-selection, .inkchapter-image-grip, .ic-image-panel { visibility: visible; }
+  }
   & [hidden] { display: none !important; }
   button, input { margin: 0; box-sizing: border-box; font: inherit; color: inherit; }
   button {

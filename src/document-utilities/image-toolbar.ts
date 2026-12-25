@@ -440,19 +440,24 @@ export class ImageToolbar {
     const imageRect = img.getBoundingClientRect()
     const rootRect = this.root.getBoundingClientRect()
     const root = this.opts.getEditorRoot()
-    const rawEditor = (root?.closest('#content') ?? root)?.getBoundingClientRect() ?? anchorRect
+    const rawEditor = (root?.closest('content, #content') ?? root)?.getBoundingClientRect() ?? anchorRect
     const viewportWidth = window.innerWidth || rawEditor.right || 1024
     const viewportHeight = window.innerHeight || rawEditor.bottom || 768
     const editorRect = clipEditorRect(rawEditor, viewportWidth, viewportHeight)
-    // The preview can cross placement and compact-layout thresholds mid-drag.
-    // Keep the controls anchored; only the selection follows the image.
-    if (this.imageEditor?.slidingWidth) {
-      this.imageEditor.position(imageRect,editorRect)
+    const offscreen = !editorRect.width || !editorRect.height ||
+      imageRect.bottom <= editorRect.top || imageRect.top >= editorRect.bottom ||
+      imageRect.right <= editorRect.left || imageRect.left >= editorRect.right
+    this.imageBar.style.visibility = offscreen ? 'hidden' : ''
+    if (offscreen) {
+      this.imageBar.removeAttribute('data-bar-clipped')
       return
     }
-    const offscreen = imageRect.bottom < editorRect.top || imageRect.top > editorRect.bottom
-    this.imageBar.style.visibility = offscreen ? 'hidden' : ''
-    if (offscreen) return
+    // Keep the slider anchored during preview, even across layout thresholds.
+    if (this.imageEditor?.slidingWidth) {
+      this.imageEditor.position(imageRect,editorRect)
+      this.clipImageBar(this.imageBar.getBoundingClientRect(), editorRect)
+      return
+    }
     const room = Math.max(editorRect.right - imageRect.right, imageRect.left - editorRect.left)
     this.imageBar.dataset.compact = String(editorRect.width < 540 || (room < 270 && room >= 174))
     this.imageBar.style.maxWidth = Math.max(1,editorRect.width - 4)+'px'
@@ -479,6 +484,7 @@ export class ImageToolbar {
     // 运行时定位取证：以视口坐标记录“图片边缘 → 操作条边缘”的真实间距。
     // 每次定位只读一次几何（非滚动路径、非轮询）。
     const barRect = this.imageBar.getBoundingClientRect()
+    this.clipImageBar(barRect, editorRect)
     const measuredGap = placement.mode === 'right'
       ? barRect.left - imageRect.right
       : placement.mode === 'left'
@@ -493,6 +499,14 @@ export class ImageToolbar {
       blockWidth: Math.round(anchorRect.width),
       barWidth: Math.round(barRect.width),
     })
+  }
+
+  private clipImageBar(bar: DOMRect, editor: ReturnType<typeof clipEditorRect>): void {
+    // One clip for the bar and its fixed descendants (selection, grip and menus).
+    // Negative insets preserve the visible image beyond the bar's own bounds.
+    const edges = [editor.top - bar.top, bar.right - editor.right, bar.bottom - editor.bottom, editor.left - bar.left]
+    this.imageBar.style.clipPath = 'inset(' + edges.map(n => n + 'px').join(' ') + ')'
+    this.imageBar.toggleAttribute('data-bar-clipped', bar.bottom <= editor.top || bar.top >= editor.bottom)
   }
 
   /** 图片异步加载完成后尺寸会变化：只监听这一次 load/error，不做轮询。 */
@@ -782,7 +796,8 @@ export class ImageToolbar {
       if (this.imageMenuOpen) { this.closeImageMenu(); this.imageMoreBtn.focus({preventScroll:true}) }
       else if (!this.imageEditor?.escape()) this.dropImageBar()
       event.preventDefault(); event.stopPropagation()
-    } else if (event.key === 'Tab' && !this.imageBar.contains(event.target as Node) && !event.shiftKey) {
+    } else if (event.key === 'Tab' && !this.imageBar.style.visibility && !this.imageBar.hasAttribute('data-bar-clipped') &&
+        !this.imageBar.contains(event.target as Node) && !event.shiftKey) {
       const first = this.imageBar.querySelector<HTMLButtonElement>('button:not([disabled]):not([hidden])')
       if (first) { event.preventDefault(); first.focus({preventScroll:true}) }
     } else if (this.imageMenuOpen && ['ArrowDown','ArrowUp','Home','End'].includes(event.key)) {
