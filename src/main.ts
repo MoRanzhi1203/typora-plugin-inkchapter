@@ -87,7 +87,7 @@ import { ImageOfflineService } from './image-management/image-offline-service'
 import { resolveImageDataPaths } from './image-management/image-data-paths'
 import { ImageAssetService } from './image-management/image-asset-service'
 import { ImageTransferTaskStore } from './image-management/image-transfer-task-store'
-import { GallerySelection } from './image-management/gallery-selection'
+import { GallerySelection, PrivateGalleryPreview } from './image-management/gallery-selection'
 import { GitHubImageSession } from './image-management/github-image-session'
 import { ImageUploadService } from './image-management/image-upload-service'
 import { ImageDownloadService } from './image-management/image-download-service'
@@ -511,6 +511,7 @@ export default class extends Plugin<InkChapterSettings> {
   /** 墨章侧上传适配器（PicGo 编程 API + 插件私有配置）。 */
   private imageUploadService?: ImageUploadService
   private readonly gallerySelection = new GallerySelection()
+  private readonly privatePreview = new PrivateGalleryPreview()
   private imageGitHubSession?: GitHubImageSession
   private imageUploadController = new AbortController()
   /** 远程图片下载（复用缓存/图库；默认不改写 Markdown）。 */
@@ -800,6 +801,22 @@ export default class extends Plugin<InkChapterSettings> {
     return all[ordinal] ?? null
   }
 
+  private refreshPrivatePreview() {
+    const session = this.imageGitHubSession
+    if (!session?.hasPrivate || this.source.disposed || this.gallerySelection.active) return
+    const file = readEditorBoundFilePath(), generation = this.source.generation
+    const current = () => !this.source.disposed && !this.gallerySelection.active && !this.source.binding().mismatch &&
+      this.source.generation === generation && readEditorBoundFilePath() === file && this.imageSettingsForEditor().enabled &&
+      !document.body.classList.contains('typora-sourceview-on')
+    if (!file || !path.isAbsolute(file) || !current()) return this.privatePreview.clear()
+    this.privatePreview.refresh(session, generation + ':' + file, current, async url => {
+      const settings = this.imageSettingsForEditor()
+      const paths = resolveImageDataPaths(this.imageDataBaseDir, { settings })
+      if (findImagePathConflicts(paths).some(pair => pair.a === 'offline' || pair.b === 'offline')) return
+      return new ImageOfflineService({ paths, maxDownloadBytes: settings.limits.downloadMaxBytes }).readPinned(file, url, session.readLocal)
+    }, message => this.tasks.info(message))
+  }
+
   private imageScopeTimer?: ReturnType<typeof setTimeout>
 
   /** Coalesce typing only. Tab changes, explicit settings and transfer checks stay immediate. */
@@ -811,7 +828,7 @@ export default class extends Plugin<InkChapterSettings> {
       this.imageScopeTimer = setTimeout(() => this.refreshActiveImageScope(), 250)
       return
     }
-    void this.resolveActiveImageSettings().catch(() => undefined)
+    void this.resolveActiveImageSettings().then(() => this.refreshPrivatePreview()).catch(() => undefined)
   }
 
   /**
@@ -826,6 +843,15 @@ export default class extends Plugin<InkChapterSettings> {
   }
 
   /** 懒创建系统安全凭据存储；失败时返回 null（上传将被阻止）。 */
+  private async revokeImageCredential(ref: string) {
+    const session = this.imageGitHubSession
+    if (!session) return true
+    for (const profile of resolveImageSettings(this.settings.get('image')).remoteProfiles) {
+      if (resolveCredentialReferenceId(profile) === ref && !await session.disconnect(profile)) return false
+    }
+    return true
+  }
+
   private getOrCreateCredentialStore(): ImageCredentialStore | null {
     if (this.imageCredentialStore) return this.imageCredentialStore
     try {
@@ -1120,6 +1146,13 @@ export default class extends Plugin<InkChapterSettings> {
       const panel = buildImageReferencePanel({
         lease, refs, locked, view, resources, library, project,
         remote: !!this.imageGitHubSession,
+        connectPrivate: url => {
+          const profile = this.imageGitHubSession?.connectionFor(url)
+          if (profile) return () => {
+            this.openImageSettingsEntry()
+            queueMicrotask(() => this.imageSettingsTab?.openConnection(profile))
+          }
+        },
         copyResources: (action, rows, report) => this.copyImageResources(action, rows, lease, report),
         reveal: file => this.revealImage(file, () => this.imageList?.panel === panel && this.source.isCurrent(lease)),
         loadGallery: async (items, report) => {
@@ -1131,6 +1164,7 @@ export default class extends Plugin<InkChapterSettings> {
           const current = () => !this.source.disposed && this.source.isCurrent(lease) && this.imageSettingsForEditor().enabled
           try {
             report('正在读取选中的图库图片…')
+            this.privatePreview.clear()
             const count = await this.gallerySelection.load(session,items,task.signal,current)
             report('已加载 ' + count + ' 张图库图片，可随本稿导出。')
           } catch (e) { report(task.signal.aborted ? '已取消加载。' : githubErrorMessage(e) ?? '未能加载，请核对文稿、图片格式及图库权限。') }
@@ -2600,7 +2634,10 @@ export default class extends Plugin<InkChapterSettings> {
         this.register(this.numberingService.subscribeEffectiveHeadingLabels(persistence.refreshStructure))
       }
       this.register(protectSourceHeadings(persistence, () => !this.source.composing && !this.source.disposed && !!boundNumberingFile(),
-        source => this.objectNumberingPersistence?.sourceViewChanged(source)))
+        source => {
+          this.objectNumberingPersistence?.sourceViewChanged(source)
+          if (this.imageGitHubSession?.hasPrivate) this.refreshActiveImageScope(true)
+        }))
       this.register(protectHeadingNumbers(heading => {
         if (this.source.composing || this.source.disposed || !boundNumberingFile()) return null
         return managedHeadingPrefix(heading, persistence)
@@ -4817,11 +4854,13 @@ export default class extends Plugin<InkChapterSettings> {
         saveCredential: async (referenceId, token) => {
           const store = this.getOrCreateCredentialStore()
           if (!store) return { ok: false, code: 'CREDENTIAL_BACKEND_UNAVAILABLE' }
+          if (!await this.revokeImageCredential(referenceId)) return { ok: false, code: 'CREDENTIAL_DELETE_FAILED' }
           return store.write(referenceId, token)
         },
         deleteCredential: async (referenceId) => {
           const store = this.getOrCreateCredentialStore()
           if (!store) return { ok: false, code: 'CREDENTIAL_BACKEND_UNAVAILABLE' }
+          if (!await this.revokeImageCredential(referenceId)) return { ok: false, code: 'CREDENTIAL_DELETE_FAILED' }
           return store.delete(referenceId)
         },
         testConnection: (profile) => this.testImageRemoteConnection(profile),
@@ -5000,10 +5039,36 @@ export default class extends Plugin<InkChapterSettings> {
         path.join(paths.dataRoot, 'transfer-tasks.json'),
       )
       const credentialStore = this.getOrCreateCredentialStore()
+      const grantRoot = path.join(paths.dataRoot, 'gallery-grants')
+      let previous = imageSettings
+      const invalidate = () => {
+        this.gallerySelection.clear()
+        this.privatePreview.clear()
+        this.imageList = undefined
+        if (!this.source.disposed) this.refreshActiveImageScope(true)
+      }
       const session = this.imageGitHubSession = credentialStore ? new GitHubImageSession(credentialStore,
-        () => resolveImageSettings(this.settings.get('image')).remoteProfiles, () => this.gallerySelection.clear()) : undefined
-      this.register(this.settings.onChange('image', () => this.gallerySelection.clear()))
+        () => {
+          const settings = resolveImageSettings(this.settings.get('image'))
+          return settings.enabled ? settings.remoteProfiles : []
+        }, invalidate, { root: grantRoot, store: new WindowsDpapiCredentialStore({ rootDir: grantRoot }),
+          notify: message => this.tasks.info(message) }) : undefined
+      this.register(this.settings.onChange('image', () => {
+        const next = resolveImageSettings(this.settings.get('image'))
+        for (const old of previous.remoteProfiles) {
+          if (!next.remoteProfiles.some(p => JSON.stringify(p) === JSON.stringify(old))) void session?.disconnect(old)
+        }
+        previous = next
+        invalidate()
+        if (next.enabled) void session?.restore()
+      }))
       this.register(() => session?.dispose())
+      void session?.restore()
+      const retryPreview = (event: Event) => {
+        if (session?.hasPrivate && event.target instanceof HTMLImageElement && event.target.closest('#write .md-image[data-src^="https://"]')) this.refreshActiveImageScope(true)
+      }
+      document.addEventListener('error', retryPreview, true)
+      this.register(() => document.removeEventListener('error', retryPreview, true))
       this.imageUploadService = new ImageUploadService({
         session,
         paths,
@@ -5134,6 +5199,7 @@ export default class extends Plugin<InkChapterSettings> {
       this.register(this.app.workspace.on('active-leaf:change', () => {
         this.imageList = undefined
         this.gallerySelection.clear()
+        this.privatePreview.clear()
         this.imageConversion?.abort()
         this.imageInsertionController?.notifyEdit()
         this.refreshActiveImageScope()

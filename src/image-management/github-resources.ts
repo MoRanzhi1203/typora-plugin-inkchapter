@@ -7,7 +7,11 @@ import { resolveCredentialReferenceId } from './image-credential-store'
 import type { ImageCredentialStore } from './image-credential-store'
 import type { ImageRemoteProfile } from './image-settings'
 
+// Retain only the verified directory SHA, never the directory listing or image data.
+const directoryProof = Symbol('verified directory')
 export interface Repository {
+  [directoryProof]?: { root: string; path: string; sha: string }
+  account?: number
   profile: ImageRemoteProfile; branch: string; private: boolean; commit: string; tree: string; writable: boolean; id: number
 }
 export interface RemoteItem { repo: Repository; path: string; blob: string; size: number; kind: 'image' | 'markdown' }
@@ -94,7 +98,7 @@ export class GitHubResources {
     effect?: () => void | Promise<void>, maxBytes?: number) {
     check(validProfile(profile))
     const writing = !!(write.create || write.update)
-    const input = { path: '/repos/' + repositoryName(profile) + suffix, signal: this.signal, ...write, maxBytes }
+    const input = { path: suffix === '/user' && !writing ? '/user' : '/repos/' + repositoryName(profile) + suffix, signal: this.signal, ...write, maxBytes }
     for (let attempt = 0; ; attempt++) {
       this.current()
       check(!this.signal.aborted)
@@ -137,6 +141,12 @@ export class GitHubResources {
       })
     }
   }
+  async account(profile: ImageRemoteProfile) {
+    const response = await this.call(profile, '/user')
+    const id = record(response.json).id
+    check(response.status === 200 && Number.isSafeInteger(id) && Number(id) > 0)
+    return Number(id)
+  }
   async repository(profile: ImageRemoteProfile): Promise<Repository> {
     const res = await this.call(profile, '')
     const meta = record(res.json)
@@ -154,8 +164,12 @@ export class GitHubResources {
       writable: !!meta.permissions && record(meta.permissions).push === true && meta.archived === false }
   }
   async recheck(repo: Repository) {
+    if (repo.account && await this.account(repo.profile) !== repo.account) throw Error('GITHUB_AUTH')
     const now = await this.repository(repo.profile)
+    if (repo.account) now.account = repo.account
     check(now.id === repo.id && now.branch === repo.branch && now.private === repo.private)
+    const proof = repo[directoryProof]
+    if (proof && proof.root === now.tree && proof.path === now.profile.remoteDirectory) now[directoryProof] = proof
     return now
   }
   // The Contents API may dereference a symlink. Resolve every segment through the
@@ -176,6 +190,8 @@ export class GitHubResources {
   }
   private async directory(repo: Repository, dir: string, createLeaf = false) {
     let sha = repo.tree
+    const proof = repo[directoryProof]
+    if (proof && proof.root === repo.tree && proof.path === dir) return this.tree(repo, proof.sha)
     const parts=dir ? dir.split('/') : []
     for (const [i,part] of parts.entries()) {
       const entry = (await this.tree(repo, sha)).find(e => e.path === part)
@@ -187,7 +203,9 @@ export class GitHubResources {
       if (entry.type !== 'tree' || entry.mode !== '040000') throw Error('ACCESS_UNVERIFIED')
       sha = String(entry.sha)
     }
-    return this.tree(repo,sha)
+    const entries = await this.tree(repo,sha)
+    if (repo.account && dir === repo.profile.remoteDirectory) repo[directoryProof] = { root: repo.tree, path: dir, sha }
+    return entries
   }
   async checkDirectory(repo: Repository) {
     await this.directory(repo,repo.profile.remoteDirectory)

@@ -148,6 +148,11 @@ export class ImageManagementSettingTab extends SettingTab {
   }
   onhide() { this.suspend() }
 
+  openConnection(profile: ImageRemoteProfile) {
+    this.selectedRemoteProfileId = profile.remoteProfileId
+    this.render()
+    this.credentialStatusEl?.scrollIntoView({ block: 'center' })
+  }
   openLibrary() {
     const root = this.galleryRoot, host = this.host.gallery?.()
     if (!root?.isConnected || !host) { this.host.notify('图库未就绪，请确认图片管理已启用、配置已加载。', 'error'); return }
@@ -1088,20 +1093,39 @@ export class ImageManagementSettingTab extends SettingTab {
     this.addSetting(s => {
       s.addName('凭据与连接状态')
       const session = this.host.githubSession?.()
+      let remember = !!session?.canRemember && profile?.visibility !== 'public'
+      if (profile && session) {
+        const active = session.selected(profile)
+        if (active) s.addBadge((active.cli ? 'GitHub CLI' : '本机 Token') + (active.remembered ? ' · 已记住' : ' · 仅本次'))
+        else if (remember) {
+          s.addCheckbox(cb => {
+            cb.checked = true
+            cb.setAttribute('aria-label', '在本机记住私有图库授权')
+            cb.onchange = () => { remember = cb.checked }
+          })
+          s.addDescription('在本机记住私有图库授权。取消勾选仅连接本窗口；断开可忘记授权，不会退出 GitHub。')
+        }
+        if (!active && session.remembered(profile)) s.addButton(button => {
+          button.textContent = '忘记授权'
+          button.onclick = async () => { await session.disconnect(profile); this.render() }
+        })
+      }
       if (profile && session) for (const cli of session.selected(profile) ? [false] : [false, true]) s.addButton(button => {
         const connected = session.selected(profile)
         const method = cli ? 'GitHub CLI' : '本机 Token'
-        button.textContent = connected ? '断开连接' : '用' + method + '连接'
+        button.textContent = connected ? (connected.remembered ? '断开并忘记授权' : '断开连接') : '用' + method + '连接'
         button.onclick = async () => {
-          if (connected) { session.disconnect(profile); this.render(); return }
+          if (connected) { await session.disconnect(profile); this.render(); return }
           this.pendingConnection?.abort()
           const pending = this.pendingConnection = new AbortController()
           button.disabled = true
           try {
             const ok = await session.connect(profile, repo => !pending.signal.aborted && button.isConnected && this.host.confirm(
-              '在本窗口使用' + method + '访问 ' + profile.owner + '/' + profile.repository + '（' +
+              '使用' + method + '访问 ' + profile.owner + '/' + profile.repository + '（' +
               (repo.private ? '私有' : '公开，上传的图片将公开可见') + '）？\n分支：' + repo.branch +
-              '，目录：' + (profile.remoteDirectory || '/') + '。仅连接，不上传。'), cli, pending.signal)
+              '，目录：' + (profile.remoteDirectory || '/') + '。\n' +
+              (repo.private ? (remember ? '在本机记住该账号与图库，重启后自动恢复。' : '仅连接本窗口。') +
+                '可见私图将按需预览，导出需另行确认。' : '仅连接本窗口。') + '不会自动上传。'), cli, pending.signal, remember)
             if (ok) this.render()
           } catch (error) { if (!pending.signal.aborted) this.host.notify(githubErrorMessage(error) ?? '连接失败，请检查' + method + '、仓库可见性、分支和目录权限。', 'error') }
           finally { button.disabled = false }

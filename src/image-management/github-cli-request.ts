@@ -14,9 +14,9 @@ export function githubCli() {
 }
 export function cliRequest(input: Input): Promise<GitHubJsonResponse> {
   const exe = githubCli()
-  if (!exe || input.signal?.aborted || !/^\/repos\/[\w-]+\/[\w.-]+(?:\/|$)/.test(input.path) || /[{}\r\n]/.test(input.path))
-    throw Error('ACCESS_UNVERIFIED')
   const body = contentsBody(input)
+  const allowed = (!body && input.path === '/user') || /^\/repos\/[\w-]+\/[\w.-]+(?:\/|$)/.test(input.path)
+  if (!exe || input.signal?.aborted || !allowed || /[{}\r\n]/.test(input.path)) throw Error('ACCESS_UNVERIFIED')
   const args = ['api', '--hostname', 'github.com', '--include', '--method', body ? 'PUT' : 'GET', input.path]
   if (body) args.push('--input', '-')
   const env: NodeJS.ProcessEnv = { GH_PROMPT_DISABLED: '1', GH_NO_UPDATE_NOTIFIER: '1', NO_COLOR: '1' }

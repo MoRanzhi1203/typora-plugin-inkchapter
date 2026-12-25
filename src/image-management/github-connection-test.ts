@@ -18,6 +18,7 @@ export interface GitHubJsonResponse {
 }
 
 const githubErrors = new Map([
+  ['GALLERY_GRANT', '无法更新本机授权，请检查系统安全存储后重试。'],
   ['GITHUB_AUTH', 'GitHub 认证失败，请检查当前登录或凭据。'],
   ['GITHUB_LIMIT', 'GitHub 请求达到限额，请稍后再试。'],
   ['GITHUB_READ_DENIED', '当前凭据没有读取权限。'],

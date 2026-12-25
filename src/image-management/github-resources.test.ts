@@ -45,6 +45,18 @@ describe('pinned GitHub resources', () => {
     await expect(api.repository({ ...repo.profile, visibility: 'private' })).rejects.toThrow('VISIBILITY_CHANGED')
     expect(request).toHaveBeenCalledTimes(1)
   })
+  it('reuses the verified directory SHA only while the authenticated root tree is unchanged', async () => {
+    const initial = { ...repo, account: 12 }
+    await fixture(listing(tree, [folder]), listing(next, [file])).api.checkDirectory(initial)
+    const same = fixture({ id: 12 }, meta, branch, listing(next, [file]))
+    await same.api.browse(await same.api.recheck(initial), 'images')
+    expect(same.request.mock.calls.map(([input]) => input.path)).toEqual([
+      '/user', '/repos/example/demo', '/repos/example/demo/branches/main', '/repos/example/demo/git/trees/' + next,
+    ])
+    const changed = fixture({ id: 12 }, meta, { name: 'main', commit: { sha: commit, commit: { tree: { sha: blob } } } },
+      listing(blob, [{ ...folder, mode: '120000' }]))
+    await expect(changed.api.browse(await changed.api.recheck(initial), 'images')).rejects.toThrow('ACCESS_UNVERIFIED')
+  })
   it('reads existing bytes before reusing and refuses a same-size conflict without PUT', async () => {
     for (const value of [bytes, Buffer.from('differ')]) {
       const { api, request } = fixture(listing(tree, [folder]), listing(next, [file]), {

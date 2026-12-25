@@ -20,6 +20,7 @@ export function buildImageReferencePanel(input: {
   project?: string | null
   cloud?: () => boolean
   remote?: boolean
+  connectPrivate?(url: string): (() => void) | undefined
   copyResources?(action: 'upload' | 'download', rows: ReturnType<typeof parseMarkdownImageReferences>,
     report: (text: string) => void): Promise<ReturnType<typeof parseMarkdownImageReferences>>
   reveal?(file: string): Promise<string>
@@ -111,7 +112,7 @@ export function buildImageReferencePanel(input: {
     const format = meta.type === 'webp' ? 'WebP' : meta.type.toUpperCase()
     function describe() {
       info.textContent = [source === '远程' ? '远端' : source, format, item.missing ? '不可用' : ''].filter(Boolean).join(' · ')
-      const detail = row.querySelector('aside')
+      const detail = row.querySelector('aside:not(.ic-connect-private)')
       if (!detail) return
       const size = item.bytes < 0 ? '' : item.bytes < 1024 ? item.bytes + ' B' : item.bytes < 1048576
         ? (item.bytes / 1024).toFixed(1) + ' KiB' : (item.bytes / 1048576).toFixed(1) + ' MiB'
@@ -119,8 +120,19 @@ export function buildImageReferencePanel(input: {
       detail.textContent = [img?.naturalWidth ? img.naturalWidth + ' × ' + img.naturalHeight + ' px' : '', size,
         '引用 ' + used + ' 处', fsPath].filter(Boolean).join(' · ')
     }
+    const connect = source === '远程' && item.missing && input.connectPrivate?.(ref.resolved.decoded)
+    if (connect) {
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.textContent = '连接私有图库'
+      button.onclick = connect
+      const aside = document.createElement('aside')
+      aside.append(button)
+      row.append(aside)
+      aside.className = 'ic-connect-private'
+    }
     details.onclick = () => {
-      const old = row.querySelector('aside')
+      const old = row.querySelector('aside:not(.ic-connect-private)')
       if (old) old.remove()
       else { row.append(document.createElement('aside')); describe() }
       details.setAttribute('aria-expanded', String(!old))

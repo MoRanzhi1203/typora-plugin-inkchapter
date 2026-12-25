@@ -1,3 +1,5 @@
+import { createHash } from 'crypto'
+import { resolveCredentialReferenceId } from './image-credential-store'
 import { GitHubResources, locateRepositoryImage } from './github-resources'
 import type { RemoteItem, Repository } from './github-resources'
 import type { ImageRemoteProfile } from './image-settings'
@@ -8,16 +10,100 @@ import { fetchRemoteImage } from './image-remote-fetch'
 import type { ImageSettings } from './image-settings'
 import { buildRemoteImageUrl } from './image-remote-index'
 
-/** Local choice, bound to this window and the exact saved profile. No credential or response cache. */
+type Connection = Repository & { cli: boolean; remembered: boolean }
+const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
+const key = (p: ImageRemoteProfile) => 'gallery-' + digest(p.remoteProfileId)
+const scope = (p: ImageRemoteProfile, root: string) => digest([1, root, p.remoteProfileId, p.provider, p.owner, p.repository,
+  p.branch, p.remoteDirectory, p.visibility, resolveCredentialReferenceId(p)])
+export const connectivityError = (e: unknown) => e instanceof Error && ['GITHUB_NETWORK_ERROR','GITHUB_TIMEOUT'].includes(e.message)
+
+/** A grant is a local choice of account and repository, never a GitHub credential. */
 export class GitHubImageSession {
   readonly readLocal = readLocal
-  private readonly connected = new Map<string, Repository & { cli: boolean }>()
+  private readonly connected = new Map<string, Connection>()
+  private readonly saved = new Map<string, Connection>()
+  private readonly stored = new Set<string>()
+  private readonly revisions = new Map<string, number>()
   private readonly lifetime = new AbortController()
+  private writes = Promise.resolve()
   constructor(private readonly store: ImageCredentialStore, private readonly profiles: () => ImageRemoteProfile[],
-    private readonly invalidate?: () => void) {}
+    private readonly invalidate?: () => void,
+    private readonly grants?: { store: ImageCredentialStore; root: string; notify: (message: string) => void }) {}
 
-  dispose() { this.lifetime.abort(); this.connected.clear(); this.invalidate?.() }
-  disconnect(profile: ImageRemoteProfile) { if (this.connected.delete(profile.remoteProfileId)) this.invalidate?.() }
+  dispose() { this.lifetime.abort(); this.connected.clear(); this.saved.clear(); this.stored.clear(); this.invalidate?.() }
+  get canRemember() { return this.grants?.store.backend === 'windows-dpapi' }
+  get hasPrivate() { return this.saved.size > 0 || [...this.connected.values()].some(repo => repo.private) }
+  remembered(profile: ImageRemoteProfile) { return this.stored.has(profile.remoteProfileId) }
+  private begin(profile: ImageRemoteProfile, signal: AbortSignal) {
+    const id = profile.remoteProfileId, version = (this.revisions.get(id) ?? 0) + 1
+    this.revisions.set(id, version)
+    return () => {
+      if (this.revisions.get(id) !== version || signal.aborted || !this.current(profile)) throw Error('SOURCE_CHANGED')
+    }
+  }
+  private persist(profile: ImageRemoteProfile, repo?: Connection, check?: () => void) {
+    const grants = this.grants
+    if (!grants) return Promise.resolve(!repo)
+    const task = this.writes.then(async () => {
+      check?.()
+      const id = key(profile)
+      if (!repo) return (await grants.store.delete(id)).ok
+      const { account, branch, cli, commit } = repo
+      const data = JSON.stringify({ scope: scope(profile, grants.root), account, branch, cli, commit, id: repo.id })
+      if (!(await grants.store.write(id, data)).ok) return false
+      try { check?.() } catch (error) { await grants.store.delete(id); throw error }
+      return true
+    })
+    this.writes = task.then(() => {}, () => {})
+    return task
+  }
+  async disconnect(profile: ImageRemoteProfile) {
+    const id = profile.remoteProfileId
+    this.revisions.set(id, (this.revisions.get(id) ?? 0) + 1)
+    this.connected.delete(id)
+    this.saved.delete(id)
+    this.invalidate?.()
+    const ok = await this.persist(profile)
+    if (ok) this.stored.delete(id)
+    else this.grants?.notify('本窗口已断开，但本机授权未能删除，请重试。')
+    return ok
+  }
+  async restore() {
+    const grants = this.grants
+    if (!grants || !this.canRemember) return
+    for (const profile of this.profiles()) {
+      const id = profile.remoteProfileId
+      if (!this.current(profile) || profile.visibility === 'public' || this.revisions.has(id)) continue
+      const check = this.begin(profile, this.lifetime.signal)
+      try {
+        const result = await grants.store.read(key(profile))
+        check()
+        if (!result.ok) {
+          if (result.code === 'CREDENTIAL_NOT_FOUND') continue
+          throw Error('GITHUB_AUTH')
+        }
+        this.stored.add(id)
+        const data = JSON.parse(result.secret)
+        if (data.scope !== scope(profile, grants.root) || typeof data.cli !== 'boolean' || !Number.isSafeInteger(data.account) || data.account <= 0 ||
+          !Number.isSafeInteger(data.id) || data.id <= 0 || typeof data.branch !== 'string' || !data.branch || !/^[a-f0-9]{40}$/.test(data.commit)) throw Error('GITHUB_AUTH')
+        const saved = { profile, id: data.id, branch: data.branch, account: data.account, commit: data.commit,
+          private: true, writable: false, tree: '', cli: data.cli, remembered: true }
+        this.saved.set(id, saved)
+        const api = new GitHubResources(this.store, this.lifetime.signal, check, undefined, saved.cli)
+        const repo = await api.recheck(saved)
+        await api.checkDirectory(repo)
+        check()
+        this.connected.set(id, { ...repo, cli: saved.cli, remembered: true })
+      } catch (e) {
+        try { check() } catch { continue }
+        if (!connectivityError(e)) {
+          this.saved.delete(id)
+          grants.notify(profile.owner + '/' + profile.repository + '：无法恢复私有图库，请检查账号与访问权限后重新连接。')
+        } else grants.notify('GitHub 暂时不可达，仅显示本稿已固定的离线图片。')
+      }
+      this.invalidate?.()
+    }
+  }
   private current(profile: ImageRemoteProfile) {
     return !this.lifetime.signal.aborted && this.profiles().some(p => p.enabled && JSON.stringify(p) === JSON.stringify(profile))
   }
@@ -25,18 +111,49 @@ export class GitHubImageSession {
     const repo = this.connected.get(profile.remoteProfileId)
     return repo && this.current(profile) && JSON.stringify(repo.profile) === JSON.stringify(profile) ? repo : undefined
   }
-  async connect(profile: ImageRemoteProfile, accept: (repo: Repository) => boolean, cli = true, signal = this.lifetime.signal) {
-    const check = () => { if (signal.aborted || !this.current(profile)) throw Error('SOURCE_CHANGED') }
+  async connect(profile: ImageRemoteProfile, accept: (repo: Repository) => boolean, cli = true,
+    signal = this.lifetime.signal, remember = false) {
+    const check = this.begin(profile, signal)
     check()
     const api = new GitHubResources(this.store, signal, check, undefined, cli)
     const repo = await api.repository(profile)
+    if (repo.private) repo.account = await api.account(profile)
     await api.checkDirectory(repo)
     check()
     if (!accept(repo)) return false
     check()
-    for (const saved of this.connected.values()) if (!this.current(saved.profile)) this.disconnect(saved.profile)
-    this.connected.set(profile.remoteProfileId, { ...repo, cli })
+    const id = profile.remoteProfileId
+    const connection = { ...repo, cli, remembered: remember && repo.private }
+    if (!await this.persist(profile, connection.remembered ? connection : undefined, check)) throw Error('GALLERY_GRANT')
+    check()
+    if (connection.remembered) {
+      this.stored.add(id)
+      this.saved.set(id, connection)
+    } else {
+      this.stored.delete(id)
+      this.saved.delete(id)
+    }
+    this.connected.set(id, connection)
+    this.invalidate?.()
     return true
+  }
+  connectionFor(url: string) {
+    if (this.match(url)) return
+    let link: URL
+    try { link = new URL(url) } catch { return }
+    if (link.protocol !== 'https:' || link.username || link.password || link.port ||
+      !['raw.githubusercontent.com','github.com','api.github.com'].includes(link.hostname)) return
+    const base = link.hostname === 'api.github.com' ? '/repos/' : '/'
+    const profiles = this.profiles().filter(p => p.enabled && p.visibility !== 'public' &&
+      link.pathname.toLowerCase().startsWith((base + p.owner + '/' + p.repository + '/').toLowerCase()))
+    if (profiles.length === 1) return profiles[0]
+  }
+  preview(url: string) {
+    const repos = new Map([...this.saved, ...this.connected])
+    try {
+      const match = locateRepositoryImage(url, [...repos.values()].filter(repo => this.current(repo.profile)), 'gallery')
+      if (match.repo.private) return match
+    } catch { /* Unconfigured or ambiguous URLs are never fetched. */ }
   }
   private access(repo: Repository, signal: AbortSignal | undefined, current?: () => boolean) {
     const check = () => {
@@ -106,8 +223,20 @@ export class GitHubImageSession {
   }
   async read(target: { repo: Repository; file: string; blob?: string }, signal?: AbortSignal, current?: () => boolean) {
     const api = this.access(target.repo, signal, current)
-    const repo = await api.recheck(target.repo)
-    const { bytes } = await api.read(repo, target.file, target.blob)
-    return inspect(bytes)
+    try {
+      const repo = await api.recheck(target.repo)
+      const { bytes } = await api.read(repo, target.file, target.blob)
+      return inspect(bytes)
+    } catch (error) {
+      if (target.repo.private && this.selected(target.repo.profile) === target.repo && error instanceof Error &&
+        ['GITHUB_AUTH','GITHUB_READ_DENIED','GITHUB_REPOSITORY','GITHUB_BRANCH','VISIBILITY_CHANGED'].includes(error.message)) {
+        const id = target.repo.profile.remoteProfileId
+        this.connected.delete(id)
+        this.saved.delete(id)
+        this.invalidate?.()
+        this.grants?.notify('私有图库的账号或访问权限已变化，请重新连接。')
+      }
+      throw error
+    }
   }
 }
