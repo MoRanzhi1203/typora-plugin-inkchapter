@@ -2,7 +2,7 @@ import * as nodeFs from 'fs'
 import * as path from 'path'
 import { buildLineSpans } from '../document-utilities/document-markdown-literal-exclusion-v1'
 import { inlineDocumentIssue, paragraphEnd } from './image-source-insertion'
-import { sameBytes, exceedsInlineLimit, inlineParagraphError, inlineParagraphLimit, single, inspect, decodeInlineImage, validateImageData } from './image-validation'
+import { sameBytes, imageFormat, exceedsInlineLimit, inlineParagraphError, inlineParagraphLimit, single, inspect, decodeInlineImage, validateImageData } from './image-validation'
 export { decodeInlineImage, validateImageData, inspectImageBytes } from './image-validation'
 import { readImageBytes } from './image-signature'
 import { githubErrorMessage, privateConversion } from './github-connection-test'
@@ -121,15 +121,16 @@ export function insertedLocalImages(previous: string, next: string, file: string
 }
 
 export async function inlineFileTokens(files: readonly File[], current: () => boolean,
-  validate = validateImageData): Promise<string[]> {
+  validate = validateImageData, staging = false): Promise<string[]> {
   let used = 0
   const tokens = []
   for (const file of files) {
     if (!current()) throw Error('文档已变化，已取消插入')
     if (!file.size || file.size > single || (used += file.size) > total * .75)
       throw Error('图片超过内嵌限制')
-    if (exceedsInlineLimit(file.size)) throw Error(inlineParagraphError)
-    const {bytes,format} = inspect(Buffer.from(await file.arrayBuffer()))
+    if (!staging && exceedsInlineLimit(file.size)) throw Error(inlineParagraphError)
+    const bytes = Buffer.from(await file.arrayBuffer()), format = imageFormat(bytes)
+    if (bytes.length !== file.size) throw Error('插入图片大小已变化')
     const mime = `image/${format}`
     if (file.type && file.type.toLowerCase() !== mime) throw Error('图片内容与类型不一致')
     const uri = `data:${mime};base64,${bytes.toString('base64')}`
@@ -137,7 +138,7 @@ export async function inlineFileTokens(files: readonly File[], current: () => bo
     if (!current()) throw Error('文档已变化，已取消插入')
     const name = file.name.replace(/\.[^.]*$/, '').replace(/[\r\n[\]\\<>]/g,' ').trim()
     const token = `![${name || '图片'}](${uri})`
-    const issue = inlineDocumentIssue(token,[0])
+    const issue = !staging && inlineDocumentIssue(token,[0])
     if (issue) throw Error(issue)
     tokens.push(token)
   }

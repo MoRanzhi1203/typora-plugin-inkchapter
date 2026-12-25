@@ -18,7 +18,7 @@ import { migrateLegacyIndentMarkers } from './heading-numbering/paragraph-layout
 import { imagePlacementCandidate } from './image-management/image-placement-candidate'
 import { appendGalleryImage, inlineDocumentIssue, insertImageTokens } from './image-management/image-source-insertion'
 import { transferMessage } from './image-management/image-batch'
-import { saveImageCopies } from './image-management/gallery-transfer'
+import { prepareInsertedImages, saveImageCopies } from './image-management/gallery-transfer'
 import { migrationPathExists } from './image-management/migration-path-exists'
 import { readLocal, bindInlineFiles, imageObjectName, imageInsertionPoint, inlineFileTokens, convertImageReferences, RemoteImageReadError, insertedLocalImages, inspectImageBytes, validateImageData, type InlineOperation } from './image-management/image-inline'
 import { figureBindings, firstFigureName } from './image-management/managed-figure'
@@ -5092,28 +5092,44 @@ export default class extends Plugin<InkChapterSettings> {
         download: image => { void this.downloadImageFromContextMenu(image) },
       })
       this.imageContextMenuDownload.start()
-      this.register(bindInlineFiles(() => {
-        const settings = this.imageSettingsForEditor()
-        return !!this.imageScopeStore?.isReadyForTransfer() && settings.enabled && settings.referenceMode === 'inline-only'
-      }, async (files, paragraph) => {
+      const handleFiles = (settings:ImageSettings) => settings.enabled && settings.placement !== 'preserve' &&
+        (settings.referenceMode !== 'local-relative' || settings.saveLocations.includes('gallery') ||
+          settings.saveLocations.includes('cloud') && settings.autoUpload || ['document','project'].includes(settings.placement))
+      this.register(bindInlineFiles(() => !!this.imageScopeStore?.isReadyForTransfer() && handleFiles(this.imageSettingsForEditor()), async (files, paragraph) => {
         const transfer = this.captureImageTransfer()
-        if (!transfer || transfer.settings.referenceMode !== 'inline-only' || !transfer.settings.enabled)
-          throw Error('文档或图片设置已变化')
-        const { lease } = transfer
-        const md = lease.markdown
-        const offset = imageInsertionPoint(md, paragraph)
-        const root = paragraph.parentElement
-        const text = paragraph.textContent
-        const current = () => paragraph.isConnected && paragraph.parentElement === root &&
-          paragraph.textContent === text && transfer.current()
-        if (!await this.refreshImageTransfer(current)) throw Error('文档或图片设置已变化')
-        const tokens = await inlineFileTokens(files,current)
-        const { markdown:result } = insertImageTokens(md,offset,tokens)
-        const issue = inlineDocumentIssue(result,[])
-        if (issue) throw Error(issue)
-        if (!await this.refreshImageTransfer(current) || imageInsertionPoint(md, paragraph) !== offset)
-          throw Error('文档或图片设置已变化，已取消插入')
-        this.source.commit(result,'image',lease)
+        if (!transfer || !handleFiles(transfer.settings) || this.imageConversion) throw Error('请核对文档、图片设置及运行中的图片任务。')
+        const { lease,settings } = transfer
+        const md = lease.markdown, offset = imageInsertionPoint(md,paragraph)
+        const root = paragraph.parentElement, text = paragraph.textContent
+        const task = this.imageConversion = new AbortController()
+        const upload = this.imageUploadController.signal, cancel = () => task.abort()
+        const current = () => !task.signal.aborted && !upload.aborted && paragraph.isConnected && paragraph.parentElement === root &&
+          paragraph.textContent === text && transfer.current() && this.source.disk.allows(lease.key,md)
+        upload.addEventListener('abort',cancel,{once:true})
+        try {
+          const refresh = () => this.refreshImageTransfer(current)
+          if (!await refresh()) throw Error('文档或图片设置已变化')
+          const inline = imagePolicy(settings).referenceMode === 'inline'
+          const tokens = await inlineFileTokens(files,current,validateImageData,!inline)
+          const fragment = tokens.join('\n\n'), rows = parseMarkdownImageReferences(fragment,lease.key)
+          if (rows.length !== files.length) throw Error('图片文件与插入位置不一致')
+          const session = this.imageGitHubSession
+          const result = await prepareInsertedImages(fragment,lease.key,rows,settings,{
+            current, refresh, session, cloud:session?.destination(settings), signal:task.signal, report:()=>{}, assets:this.imageAssetService,
+            project:resolveImagePlacement(lease.key,settings,'project'), gallery:resolveImagePlacement(lease.key,settings,'library'),
+          },true)
+          const inserted = insertImageTokens(md,offset,result.markdown.split('\n\n'))
+          const issue = inlineDocumentIssue(inserted.markdown,[inserted.start])
+          if (issue) throw Error(issue)
+          await result.verify()
+          if (!current() || imageInsertionPoint(md,paragraph)!==offset) throw Error('文档或图片设置已变化，已取消插入')
+          this.source.commit(inserted.markdown,'image',lease)
+          this.imageInsertionController?.acceptInserted(inserted.markdown)
+          if (result.warning) this.tasks.warning('墨章：'+result.warning)
+        } finally {
+          upload.removeEventListener('abort',cancel)
+          if (this.imageConversion === task) this.imageConversion = undefined
+        }
       }, message => this.tasks.error(`墨章：${message}`)))
       // V5.0 — 逐文档插入策略：只有当前文档/文件夹显式开启 autoUpload /
       // autoLocalizeOnInsert 时才接管；默认 NONE，Typora 原生六种插入语义不变。
@@ -5146,14 +5162,6 @@ export default class extends Plugin<InkChapterSettings> {
             return true
           } }
         },
-        upload: async (filePath, current, settings) => {
-          const service = this.imageUploadService
-          const revalidatePolicy = () => this.refreshImageTransfer(current)
-          const signal = this.imageUploadController.signal
-          if (!service || !await revalidatePolicy()) return { ok: false, message: '上传任务已失效' }
-          const result = await service.uploadLocalFile({ filePath, current, settings, signal, revalidatePolicy })
-          return result.ok ? { ok: true, url: result.url } : { ok: false, message: result.message }
-        },
         localize: async (url, current, settings) => {
           const service = this.imageDownloadService
           const documentPath = this.app.workspace.activeFile ?? null
@@ -5165,19 +5173,32 @@ export default class extends Plugin<InkChapterSettings> {
           if (!result.ok || !result.filePath || !await this.refreshImageTransfer(current)) return { ok: false, message: result.message }
           return { ok: true, destination: relativeMarkdownImagePath(documentPath, result.filePath) }
         },
-        embedAdded: async (previous, next, valid) => {
+        saveAdded: async (previous,next,valid) => {
+          const settings = this.imageSettingsForEditor()
+          if (!handleFiles(settings) || this.imageConversion || !valid()) return 0
           const file = this.source.binding().editorPath
-          const lease = this.source.lease()
-          if (!file || !path.isAbsolute(file) || lease.markdown !== next || !valid()) return 0
-          const targets = insertedLocalImages(previous, next, file)
-          if (!targets.length) return 0
-          const current = () => valid() && !this.source.composing && !this.isSourceWriteBlocked() && this.source.isCurrent(lease)
-          const result = await convertImageReferences({ markdown: next, file, action: 'embed', targets, current, validate: validateImageData })
-          if (!result.changed || !current()) return 0
-          if (result.delta > 1024 * 1024 && !confirm(`内嵌后文档将增加 ${result.delta} 字节，继续？`)) return 0
-          await result.verifyAssets(() => this.refreshImageTransfer(current))
-          this.source.commit(result.markdown, 'image', lease)
-          return result.changed
+          if (!file || !path.isAbsolute(file)) return 0
+          const targets = new Set(insertedLocalImages(previous,next,file))
+          if (!targets.size) return 0
+          const transfer = this.captureImageTransfer()
+          if (!transfer || transfer.lease.markdown !== next || transfer.lease.key !== file) return 0
+          const rows = parseMarkdownImageReferences(next,file).filter(r=>targets.has(r.referenceId) && r.syntax !== 'markdown-reference')
+          if (!rows.length) return 0
+          const task = this.imageConversion = new AbortController()
+          const current = () => !task.signal.aborted && valid() && transfer.current() && this.source.disk.allows(file,next)
+          const refresh = () => this.refreshImageTransfer(current)
+          try {
+            const result = await prepareInsertedImages(next,file,rows,settings,{
+              current, refresh, signal:task.signal, report:()=>{}, assets:this.imageAssetService, validate:validateImageData,
+              project:resolveImagePlacement(file,settings,'project'), gallery:resolveImagePlacement(file,settings,'library'),
+            })
+            if (result.warning) this.tasks.warning('墨章：'+result.warning)
+            if (!result.changed || !current()) return 0
+            if (result.markdown.length - next.length > 1024 * 1024 && !confirm('内嵌后文档将增加超过 1 MiB，继续？')) return 0
+            await result.verify()
+            this.source.commit(result.markdown,'image',transfer.lease)
+            return result.changed
+          } finally { if (this.imageConversion === task) this.imageConversion = undefined }
         },
         notify: (message, kind) => {
           if (kind === 'error') this.tasks.error(message)

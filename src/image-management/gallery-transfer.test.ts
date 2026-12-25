@@ -6,9 +6,9 @@ import * as fs from 'fs/promises'
 import * as os from 'os'
 import { rgbaPng } from '../../test/fixtures/rgba-png'
 import { parseMarkdownImageReferences } from './image-asset-model'
-import { imageLocations } from './image-settings'
+import { imageLocations, DEFAULT_IMAGE_SETTINGS } from './image-settings'
 import { inspect } from './image-validation'
-import { saveImageCopies } from './gallery-transfer'
+import { saveImageCopies, prepareInsertedImages } from './gallery-transfer'
 import type { GitHubImageSession } from './github-image-session'
 import type { Repository } from './github-resources'
 
@@ -171,4 +171,52 @@ it('embeds a recovered private reference in mixed mode even when another object 
     expect(shared).not.toContain(inaccessible)
     expect(upload).not.toHaveBeenCalled()
   } finally { await close() }
+})
+
+it.each(['gallery','inline','remote-url','local-relative'] as const)('keeps %s as the active reference independently of physical copies',async referenceMode=>{
+  const {file,images,options,upload,close}=await fixture()
+  try {
+    const md='![新图](data:image/png;base64,'+images[0].bytes.toString('base64')+' "图名")'
+    const settings={...DEFAULT_IMAGE_SETTINGS,enabled:true,referenceMode,saveLocations:[...imageLocations],autoUpload:true,uploadService:'github' as const}
+    const result=await prepareInsertedImages(md,file,parseMarkdownImageReferences(md,file),settings,options,true)
+    await result.verify()
+    expect(upload).toHaveBeenCalledOnce()
+    expect(result.markdown).toContain(' "图名")')
+    const ref=parseMarkdownImageReferences(result.markdown,file)[0]
+    if (referenceMode==='inline') expect(result.markdown).toBe(md)
+    else if (referenceMode==='remote-url') expect(ref.resolved.remoteUrl).toContain(images[0].hash)
+    else expect(ref.resolved.fsPath).toBe(path.join(referenceMode==='gallery'?path.join(options.gallery,'images'):options.project,images[0].hash+'.png'))
+  } finally {await close()}
+})
+
+it('falls back after a failed public insertion and refuses a changed copy or stale source',async()=>{
+  const {file,images,options,upload,close}=await fixture()
+  try {
+    const md='![图](data:image/png;base64,'+images[0].bytes.toString('base64')+')'
+    const settings={...DEFAULT_IMAGE_SETTINGS,enabled:true,referenceMode:'remote-url' as const,saveLocations:[...imageLocations],autoUpload:true,uploadService:'github' as const}
+    upload.mockRejectedValueOnce(Error('PUBLIC_UPLOAD_UNVERIFIED'))
+    const result=await prepareInsertedImages(md,file,parseMarkdownImageReferences(md,file),settings,options,true)
+    expect(result.warning).toContain('已上传')
+    const ref=parseMarkdownImageReferences(result.markdown,file)[0]
+    expect(ref.resolved.fsPath).toContain(options.gallery)
+    await fs.writeFile(ref.resolved.fsPath!,new Uint8Array(images[2].bytes))
+    await expect(result.verify()).rejects.toThrow('内容已变化')
+    await expect(prepareInsertedImages(md,file,parseMarkdownImageReferences(md,file),settings,{...options,current:()=>false},true)).rejects.toThrow('已变化')
+    expect(upload).toHaveBeenCalledOnce()
+  } finally {await close()}
+})
+
+it('never treats an inserted local path as permission to publish; manual timing retains the embedded file',async()=>{
+  const {file,images,options,upload,close}=await fixture()
+  try {
+    const local='![图](first.png)',inline='![图](data:image/png;base64,'+images[2].bytes.toString('base64')+')'
+    const settings={...DEFAULT_IMAGE_SETTINGS,enabled:true,referenceMode:'remote-url' as const,saveLocations:['cloud' as const],autoUpload:true,uploadService:'github' as const}
+    const pathOnly=await prepareInsertedImages(local,file,parseMarkdownImageReferences(local,file),settings,options)
+    expect(pathOnly.markdown).toEqual(local)
+    const manual=await prepareInsertedImages(inline,file,parseMarkdownImageReferences(inline,file),{...settings,autoUpload:false},options,true)
+    expect(manual.markdown).toEqual(inline)
+    await expect(prepareInsertedImages(local,file,parseMarkdownImageReferences(local,file),settings,options,true)).rejects.toThrow('核对')
+    expect(upload).not.toHaveBeenCalled()
+    expect(options.session.browse).not.toHaveBeenCalled()
+  } finally {await close()}
 })

@@ -2,13 +2,16 @@ import * as path from 'path'
 import { checkedLibrary, LocalLibrary } from './local-library'
 import type { GitHubImageSession } from './github-image-session'
 import type { Repository } from './github-resources'
-import { imageLocations, locationNames as locationLabels } from './image-settings'
+import { imagePolicy, imageLocations, locationNames as locationLabels } from './image-settings'
 import type { ImageSettings, ImageSaveLocation } from './image-settings'
 import type { ImageReadOptions } from './image-inline'
 import type { ImageAssetService } from './image-asset-service'
-import { isPathInside } from './image-asset-model'
+import { isPathInside, parseMarkdownImageReferences } from './image-asset-model'
 import type { MarkdownImageReference } from './image-asset-model'
 import { verifyPublicImage } from './image-remote-fetch'
+import { applySourcePatches } from '../infrastructure/document-source-transaction'
+import { inlineDocumentIssue } from './image-source-insertion'
+import { relativeMarkdownImagePath } from './image-reference-rewrite'
 import { imageBatch } from './image-batch'
 import { extract, imageObjectName, readLocal, readImageBatch } from './image-inline'
 import { buildRemoteImageUrl } from './image-remote-index'
@@ -139,19 +142,25 @@ export function publicCopies(session: GitHubImageSession, repo: Repository, sign
   }
 }
 
-/** One foreground batch. Retain only receipts in the panel, never image buffers. */
-export async function saveImageCopies(rows: readonly MarkdownImageReference[], input: ImageReadOptions & {
+type CopyOptions = ImageReadOptions & {
   locations: readonly ImageSaveLocation[]; project?: string | null; gallery?: string | null
   cloud?: Repository; session?: GitHubImageSession; assets?: ImageAssetService; signal: AbortSignal
   confirm: (text: string) => boolean; refresh: () => Promise<boolean>; report: (text: string) => void
-}) {
-  const { cloud, session, locations, current, project, gallery } = input
+}
+
+/** One foreground batch. Retain only receipts in the panel, never image buffers. */
+export async function saveImageCopies(rows: readonly MarkdownImageReference[], input: CopyOptions) {
+  const { cloud, session, locations, project, gallery } = input
   const destinations = imageLocations.filter(k => locations.includes(k))
   if (destinations.length !== locations.length || !rows.length) throw Error('请选择有效的图片和保存位置。')
   if (destinations.includes('cloud') && (!cloud || !session || !cloud.writable || cloud.private || session.selected(cloud.profile) !== cloud))
     throw Error('请连接允许写入的公开图库。')
   if (destinations.includes('project') && !project || destinations.includes('gallery') && !gallery) throw Error('请先配置所选目录。')
-  const batch = await readImageBatch(rows, input)
+  return saveBatch(rows,input,await readImageBatch(rows,input))
+}
+
+async function saveBatch(rows:readonly MarkdownImageReference[],input:CopyOptions,batch:Awaited<ReturnType<typeof readImageBatch>>) {
+  const { cloud,session,current,project,gallery,locations:destinations } = input
   const proofs = new Map<string,ImageProof>()
   const jobs = []
   const verifyOnly = !destinations.length
@@ -242,4 +251,48 @@ export async function saveImageCopies(rows: readonly MarkdownImageReference[], i
     }
   })
   return { proofs, failed:[...new Set(result.failed.flatMap(job => job.refs))], text:summary + ' · ' + result.text + detail }
+}
+
+/** Only the newly inserted objects enter this batch. Local policy, never document text, authorizes a public copy. */
+export async function prepareInsertedImages(markdown:string, file:string, rows:readonly MarkdownImageReference[],
+  settings:ImageSettings, input:Omit<CopyOptions,'confirm'|'locations'>, fromFiles=false) {
+  const policy = imagePolicy(settings)
+  if (!settings.enabled || !rows.length || rows.some(r => fromFiles ? r.resolved.kind !== 'data' : !r.resolved.fsPath))
+    throw Error('无法核对新插入的图片。')
+  const mode = policy.referenceMode, warnings:string[] = []
+  const locations = new Set(policy.saveLocations)
+  if (mode === 'project' || mode === 'gallery') locations.add(mode)
+  const cloud = input.cloud
+  if (!fromFiles || !settings.autoUpload || settings.uploadService !== 'github') locations.delete('cloud')
+  if (locations.has('cloud') && (!cloud?.writable || cloud.private || input.session?.selected(cloud.profile) !== cloud)) {
+    locations.delete('cloud'); warnings.push('公开图库未连接或不可写，未上传。')
+  }
+  if (!input.project && locations.delete('project')) warnings.push('项目目录不可用。')
+  if (!input.gallery && locations.delete('gallery')) warnings.push('集中图库不可用。')
+  const batch = await readImageBatch(rows,input,mode === 'inline' && !fromFiles)
+  const copies = locations.size ? await saveBatch(rows,{...input,locations:[...locations],confirm:()=>true},batch) : undefined
+  if (copies?.failed.length) warnings.push(copies.text)
+  if (mode === 'cloud' && !locations.has('cloud') && !warnings.length) warnings.push('未启用插入时公开上传，已保留本地或内嵌引用。')
+  const patches = []
+  for (const {ref,image} of batch.entries) {
+    const proof = copies?.proofs.get(ref.referenceId)
+    const address = (key:ImageSaveLocation) => proof?.copies[key] === 'verified' ? proof.addresses[key] : undefined
+    const local = mode === 'inline' ? undefined : (mode !== 'cloud' && address(mode)) || address('gallery') || address('project')
+    let after = mode === 'inline' ? fromFiles ? ref.rawDestination : batch.outputs.get(image.hash)!.uri : mode === 'cloud' ? address('cloud') : undefined
+    if (!after && local) {
+      after = relativeMarkdownImagePath(file,local)
+      batch.expectedFiles.set(local,image.hash)
+    }
+    if (!after || after === ref.rawDestination) continue
+    if (ref.syntax === 'markdown-reference' || ref.destinationStart < 0 || markdown.slice(ref.destinationStart,ref.destinationEnd) !== ref.rawDestination)
+      throw Error('插入位置发生变化，未更新引用。')
+    patches.push({start:ref.destinationStart,before:ref.rawDestination,after})
+  }
+  const result = applySourcePatches(markdown,patches)
+  const embedded = mode === 'inline' || fromFiles ? parseMarkdownImageReferences(result,file).filter(r=>r.resolved.kind==='data') : []
+  if (embedded.length) {
+    const issue = inlineDocumentIssue(result,embedded.map(r=>r.tokenStart))
+    if (issue) throw Error(warnings.join(' ') + issue)
+  }
+  return { markdown:result, changed:patches.length, warning:warnings.join(' '), verify:()=>batch.verifyAssets(input.refresh) }
 }
