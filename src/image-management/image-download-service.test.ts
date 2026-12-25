@@ -568,3 +568,20 @@ it('recovers only a missing exact local binding, rechecking both the missing pat
   await expect(readImageBatch(rows,input)).rejects.toThrow('缺失')
   expect(h.fetchCount()).toBe(0)
 })
+
+it('matches the full Windows path key but refuses different or ambiguous bindings', async () => {
+  const { readLocal } = await import('./image-inline')
+  const h = await setup(), copy = path.join(h.root,'known.png')
+  await fs.writeFile(copy,PNG)
+  const {asset} = await h.assets.upsertLocalFile({filePath:copy,locationType:'library'})
+  const source = 'D:\\Project\\Images\\A.png'
+  await h.assets.recordLocation({assetId:asset.assetId,type:'project',locator:source})
+  const recover = h.assets.localRecovery(h.documentPath,readLocal)
+  expect((await recover('d:/project/images/a.png'))?.hash).toBe(asset.sha256)
+  expect(await recover('d:/other/images/a.png')).toBeUndefined()
+  const next = path.join(h.root,'second.png')
+  await fs.writeFile(next,PNG.map((b,i)=>i===35 ? b^1 : b))
+  const other = await h.assets.upsertLocalFile({filePath:next,locationType:'library'})
+  await h.assets.recordLocation({assetId:other.asset.assetId,type:'project',locator:source})
+  expect(await h.assets.localRecovery(h.documentPath,readLocal)('d:/project/images/a.png')).toBeUndefined()
+})
