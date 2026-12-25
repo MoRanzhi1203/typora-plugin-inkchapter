@@ -1,6 +1,6 @@
 // Keep the original attributes and title in Typora's editable text flow.
 @media screen {
-  body:not(.typora-sourceview-on) #write .md-image.md-expand .inkchapter-image-payload {
+  body:not(.typora-sourceview-on) #write :is(.md-image.md-expand, .md-def-link > .md-def-url) .inkchapter-image-payload {
     display: inline-block;
     max-width: min(5em, 100%);
     overflow: hidden;

@@ -80,19 +80,29 @@ const payloadClass = 'inkchapter-image-payload'
 // Typora puts HTML attributes in the same text run as src. Markdown may
 // also include the title in the URL span. Only wrap the exact payload.
 function foldImageData(img: Element): void {
-  const meta = img.parentElement?.querySelector(':scope > .md-meta.md-before')
-  const text = meta?.querySelector('.md-image-src-span') ?? meta
-  if (!text || text.childElementCount || !text.firstChild) return
   const url = img.getAttribute('src') ?? ''
   const header = /^data:image\/[^,]+,/i.exec(url)?.[0]
   if (!header || url.length <= header.length) return
+  // Reference images keep the actual URL in a separate, editable definition.
+  if (img.parentElement?.getAttribute('md-inline') === 'refimg') {
+    img.closest('#write')?.querySelectorAll('.md-def-link > .md-def-url').forEach(def => {
+      if (!def.childElementCount && def.textContent === url) foldPayload(def,header.length,url.length)
+    })
+    return
+  }
+  const meta = img.parentElement?.querySelector(':scope > .md-meta.md-before')
+  const text = meta?.querySelector('.md-image-src-span') ?? meta
+  if (!text || text.childElementCount || !text.firstChild) return
   const raw = text.textContent ?? ''
   const at = raw.indexOf(url)
   if (at < 0 || raw.indexOf(url, at + 1) !== -1) return
 
+  foldPayload(text,at + header.length,at + url.length)
+}
+
+function foldPayload(text: Element, start: number, end: number): void {
   // Chromium splits long runs at 64 KiB. A Range spans those nodes without
   // replacing the editable tag or inserting placeholder text into Markdown.
-  let start = at + header.length, end = at + url.length
   const range = text.ownerDocument.createRange()
   for (const node of Array.from(text.childNodes)) {
     if (!(node instanceof Text)) return
@@ -231,7 +241,7 @@ export class ImageToolbar {
   }
   private unbindImages(): void {
     this.boundRoot?.removeEventListener('load', this.onImageLoad, true)
-    this.boundRoot?.querySelectorAll('.md-meta .' + payloadClass).forEach(span => {
+    this.boundRoot?.querySelectorAll(':is(.md-meta,.md-def-url) > .' + payloadClass + ', .md-image-src-span > .' + payloadClass).forEach(span => {
       span.replaceWith(...Array.from(span.childNodes))
     })
     this.boundRoot = null

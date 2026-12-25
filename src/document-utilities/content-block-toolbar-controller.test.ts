@@ -1004,6 +1004,35 @@ describe('V3 image toolbar (container-bound)', () => {
     expect(run.textContent).toBe(original)
   })
 
+  it('folds a shared image definition without touching reference labels, titles or other URLs', () => {
+    harness = createHarness()
+    const {img,controller} = harness
+    const wrapper = img.parentElement!
+    wrapper.dataset.isDataSrc = 'true'
+    wrapper.setAttribute('md-inline','refimg')
+    wrapper.insertAdjacentHTML('afterbegin','<span class="md-meta md-before">![图一][lake]</span>')
+    const payload = 'a'.repeat(70000) + '=='
+    const url = 'data:image/png;base64,' + payload
+    const row = document.createElement('div')
+    row.className = 'md-def-link'
+    row.innerHTML = '[lake]: <span class="md-def-url"></span> "归帆"'
+    const def = row.querySelector('span')!
+    def.append(url.slice(0,65536),url.slice(65536))
+    const other = row.cloneNode(true) as HTMLElement
+    other.querySelector('span')!.textContent = url + 'x'
+    document.querySelector('#write')!.append(row,other)
+    img.src = url
+    img.dispatchEvent(new Event('load')); img.dispatchEvent(new Event('load'))
+    expect(def.querySelectorAll('.inkchapter-image-payload')).toHaveLength(1)
+    expect(def.firstElementChild?.textContent).toBe(payload)
+    expect(row.textContent).toBe('[lake]: ' + url + ' "归帆"')
+    expect(other.querySelector('.inkchapter-image-payload')).toBeNull()
+    expect(wrapper.querySelector('.md-before')?.textContent).toBe('![图一][lake]')
+    controller.dispose()
+    expect(def.childElementCount).toBe(0)
+    expect(def.textContent).toBe(url)
+  })
+
   it('binds the bar to the plugin overlay root, never inside the editable image block', () => {
     harness = createHarness()
     selectImage(harness.img)
