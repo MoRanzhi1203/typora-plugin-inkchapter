@@ -1,3 +1,4 @@
+import { migrationPathExists } from './migration-path-exists'
 import { sniffImageFormat } from './image-signature'
 import * as path from 'path'
 import * as fs from 'fs/promises'
@@ -29,36 +30,49 @@ export class LocalLibrary {
   private readonly index: ImageAssetIndex
   constructor(private readonly root: string, indexFile: string) { this.index = new ImageAssetIndex(indexFile) }
 
-  private async directory() {
-    const dir = path.join(await checkedLibrary(this.root), 'images')
+  private async directory(parts: readonly string[]) {
+    if (parts.some(name => !name || name.startsWith('.') || /[:/\\]/.test(name) || name.trim() !== name)) throw Error('图库子目录无效。')
+    const dir = path.join(await checkedLibrary(this.root), 'images', ...parts)
+    if (!await migrationPathExists(dir, true)) {
+      if (!parts.length) return
+      throw Error('图库目录已变化，请刷新。')
+    }
     await checked(dir, 'directory')
     return dir
   }
 
   async list(signal: AbortSignal): Promise<LibraryFile[]> {
-    await checkedLibrary(this.root)
-    const dir = path.join(this.root, 'images')
-    try { await checked(dir, 'directory') }
-    catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return []; throw e }
-    await this.index.load()
+    return (await this.browse([], signal, true)).files
+  }
+
+  async browse(parts: readonly string[], signal: AbortSignal, withIndex = false) {
+    const dir = await this.directory(parts)
+    const files: LibraryFile[] = [], folders: string[] = []
+    if (!dir || signal.aborted) return { files, folders }
     const indexed = new Set<string>()
-    for (const asset of this.index.list()) for (const loc of asset.locations) {
-      if (loc.type === 'library') indexed.add(path.normalize(loc.locator))
+    if (withIndex) {
+      await this.index.load()
+      for (const asset of this.index.list()) for (const loc of asset.locations) {
+        if (loc.type === 'library') indexed.add(path.normalize(loc.locator))
+      }
     }
-    const result: LibraryFile[] = []
     for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
-      if (signal.aborted) return []
+      if (signal.aborted) return { files: [], folders: [] }
+      if (entry.isDirectory() && !entry.name.startsWith('.')) { folders.push(entry.name); continue }
       if (!entry.isFile() || !guessMimeType(entry.name)) continue
       const file = path.join(dir, entry.name)
       const stat = await checked(file, 'file')
-      result.push({ name: entry.name, indexed: indexed.has(file), bytes: stat.size, stamp: stat.mtimeMs })
+      files.push({ name: entry.name, indexed: indexed.has(file), bytes: stat.size, stamp: stat.mtimeMs })
     }
-    return result.sort((a,b) => a.name.localeCompare(b.name, 'zh-CN', { numeric: true }))
+    const order = new Intl.Collator('zh-CN', { numeric: true })
+    return { files: files.sort((a,b) => order.compare(a.name,b.name)), folders: folders.sort(order.compare) }
   }
 
-  async resolve(item: LibraryFile) {
+  async resolve(item: LibraryFile, parts: readonly string[] = []) {
     if (path.basename(item.name) !== item.name || /[:/\\]/.test(item.name) || !guessMimeType(item.name)) throw Error('图片名称无效。')
-    const file = path.join(await this.directory(), item.name)
+    const dir = await this.directory(parts)
+    if (!dir) throw Error('图库目录已变化，请刷新。')
+    const file = path.join(dir, item.name)
     const stat = await checked(file, 'file')
     if (item.stamp !== stat.mtimeMs || item.bytes !== stat.size) throw Error('图片已变化，请刷新。')
     const handle = await fs.open(file, 'r')

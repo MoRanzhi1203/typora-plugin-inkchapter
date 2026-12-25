@@ -191,20 +191,28 @@ export class GitHubResources {
   async checkDirectory(repo: Repository) {
     await this.directory(repo,repo.profile.remoteDirectory)
   }
+  /** One pinned directory; reject truncated responses rather than presenting a partial gallery. */
+  async browse(repo: Repository, dir: string) {
+    check(dir === repo.profile.remoteDirectory || allowed(repo.profile, dir))
+    const folders: string[] = [], files: RemoteItem[] = []
+    for (const entry of await this.directory(repo, dir)) {
+      const name = String(entry.path), file = dir ? dir + '/' + name : name
+      if (!safeSegment(name) || name.includes('/') || name.startsWith('.') || !allowed(repo.profile, file)) continue
+      if (entry.type === 'tree' && entry.mode === '040000') { folders.push(name); continue }
+      if (entry.type !== 'blob' || !['100644','100755'].includes(String(entry.mode)) || !hash.test(String(entry.sha)) || !Number.isSafeInteger(entry.size)) continue
+      const kind = /[.](md|mdown|markdown)$/i.test(file) ? 'markdown' : /[.](?:png|jpe?g|gif|webp|svg|bmp)$/i.test(file) ? 'image' : null
+      if (kind) files.push({ repo, path: file, blob: String(entry.sha), size: Number(entry.size), kind })
+    }
+    return { folders, files }
+  }
   async list(repo: Repository): Promise<RemoteItem[]> {
     const pending = [repo.profile.remoteDirectory], results: RemoteItem[] = []
     for (let i = 0; i < pending.length; i++) {
       check(pending.length <= 32)
-      const sub = pending[i]
-      for (const entry of await this.directory(repo, sub)) {
-        const name = String(entry.path), file = (sub ? sub + '/' : '') + name
-        if (!safeSegment(name) || name.includes('/') || name.startsWith('.') || !allowed(repo.profile, file)) continue
-        if (entry.type === 'tree' && entry.mode === '040000') { pending.push(file); continue }
-        if (entry.type !== 'blob' || !['100644','100755'].includes(String(entry.mode)) || !hash.test(String(entry.sha)) || !Number.isSafeInteger(entry.size)) continue
-        const kind = /[.](md|mdown|markdown)$/i.test(file) ? 'markdown' : /[.](?:png|jpe?g|gif|webp|svg|bmp)$/i.test(file) ? 'image' : null
-        if (kind) results.push({ repo, path: file, blob: String(entry.sha), size: Number(entry.size), kind })
-        check(results.length <= 512)
-      }
+      const sub = pending[i], { files, folders } = await this.browse(repo, sub)
+      check(results.length + files.length <= 512)
+      results.push(...files)
+      for (const name of folders) pending.push(sub ? sub + '/' + name : name)
     }
     return results
   }

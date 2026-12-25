@@ -25,6 +25,21 @@ const folder = { type: 'tree', mode: '040000', path: 'images', sha: next }
 const file = { type: 'blob', mode: '100644', path: 'a.png', sha: blob, size: bytes.length }
 
 describe('pinned GitHub resources', () => {
+  it('lists only the selected directory, refuses incomplete trees and never fetches image bytes for listing', async () => {
+    const entries = Array.from({ length: 1200 }, (_, i) => ({ ...file, path: '图 ' + i + '.png' }))
+    const { api, request } = fixture(listing(tree, [folder]), listing(next, [
+      ...entries, { ...folder, path: 'more', sha: commit }, { ...file, path: 'unsafe.png', mode: '120000' },
+    ]))
+    const page = await api.browse(repo, 'images')
+    expect(page.folders).toEqual(['more'])
+    expect(page.files).toHaveLength(1200)
+    expect(request).toHaveBeenCalledTimes(2)
+    await expect(api.browse(repo, 'other')).rejects.toThrow()
+    await expect(api.browse(repo, 'images/../other')).rejects.toThrow()
+    expect(request).toHaveBeenCalledTimes(2)
+    const truncated = fixture(listing(tree, [folder]), { ...listing(next, entries), truncated: true })
+    await expect(truncated.api.browse(repo, 'images')).rejects.toThrow()
+  })
   it('stops before resolving the branch when a private-only gallery becomes public', async () => {
     const { api, request } = fixture({ ...meta, private: false, visibility: 'public' }, branch)
     await expect(api.repository({ ...repo.profile, visibility: 'private' })).rejects.toThrow('VISIBILITY_CHANGED')
