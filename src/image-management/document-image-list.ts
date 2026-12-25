@@ -119,6 +119,24 @@ export function buildImageReferencePanel(input: {
     previews.set(button, show)
     observer.observe(button)
   }
+  const rowTemplate = document.createElement('div')
+  rowTemplate.innerHTML = '<input type="checkbox"><button type="button" class="ic-image-locate"><img alt="" loading="lazy" referrerpolicy="no-referrer"><span></span><small></small></button>' +
+    '<button type="button" aria-expanded="false" title="图片属性">⋯</button>'
+  const statusTemplate = document.createElement('span')
+  statusTemplate.className = 'ic-copy-state'
+  function describeMark(mark:HTMLElement, key:ImageSaveLocation, state:ImageProof['copies'][ImageSaveLocation]) {
+    const labels = { verified:'已验证', unknown:'未验证', missing:'不存在', failed:'失败' }
+    mark.dataset.state = state
+    mark.title = locationNames[key] + '：' + labels[state]
+    mark.setAttribute('aria-label',mark.title)
+  }
+  if (input.copyResources) for (const key of imageLocations) {
+    const mark = document.createElement('i')
+    mark.textContent = {project:'项',gallery:'库',cloud:'云'}[key]
+    describeMark(mark,key,'unknown')
+    statusTemplate.append(mark)
+  }
+  if (input.copyResources) rowTemplate.querySelector('small')!.append(statusTemplate)
   const initial = renderedImages()
   const items = refs.map((ref, i) => {
     const { fsPath } = ref.resolved
@@ -129,9 +147,7 @@ export function buildImageReferencePanel(input: {
     const source = fsPath && input.library && isPathInside(input.library, fsPath) ? '图库' : meta.source
     const resolve = (all: HTMLImageElement[]) => renderedTarget(refs,i,all)
     const img = resolve(initial)
-    const row = document.createElement('div')
-    row.innerHTML = '<input type="checkbox"><button type="button" class="ic-image-locate"><img alt="" loading="lazy" referrerpolicy="no-referrer"><span></span><small></small></button>' +
-      '<button type="button" aria-expanded="false" title="图片属性">⋯</button>'
+    const row = rowTemplate.cloneNode(true) as HTMLElement
     const check = row.querySelector('input')!
     check.setAttribute('aria-label', title)
     const thumb = row.querySelector('img')!
@@ -149,21 +165,17 @@ export function buildImageReferencePanel(input: {
     const info = row.querySelector('small')!
     const item = { row, ref, source, title, check, type:meta.type, bytes:meta.bytes, missing: !!img?.complete && !img.naturalWidth }
     const format = meta.type === 'webp' ? 'WebP' : meta.type.toUpperCase()
+    const label = document.createTextNode('')
+    info.prepend(label)
+    const marks = info.firstElementChild
     function describe() {
-      info.textContent = [source === '远程' ? '远端' : source, format, item.missing ? '不可用' : ''].filter(Boolean).join(' · ')
+      const text = [source === '远程' ? '远端' : source, format, item.missing ? '不可用' : ''].filter(Boolean).join(' · ')
+      if (label.data !== text) label.data = text
       const proof = proofs.get(ref.referenceId)
-      if (input.copyResources) {
-        const labels = { verified:'已验证', unknown:'未验证', missing:'不存在', failed:'失败' }
-        const status = document.createElement('span')
-        status.className = 'ic-copy-state'
-        for (const key of imageLocations) {
-          const mark = document.createElement('i'), state = proof?.copies[key] ?? 'unknown'
-          mark.textContent = {project:'项',gallery:'库',cloud:'云'}[key]; mark.dataset.state = state
-          mark.title = locationNames[key] + '：' + labels[state]; mark.setAttribute('aria-label',mark.title)
-          status.append(mark)
-        }
-        info.append(status)
-      }
+      if (marks) imageLocations.forEach((key,i) => {
+        const state = proof?.copies[key] ?? 'unknown', mark = marks.children[i] as HTMLElement
+        if (mark.dataset.state !== state) describeMark(mark,key,state)
+      })
       const detail = row.querySelector('aside')
       if (!detail) return
       const bytes = proof?.size ?? item.bytes
@@ -263,9 +275,10 @@ export function buildImageReferencePanel(input: {
       await Promise.all(pending.slice(i,i+8).map(async ([file, group]) => {
         const stat = await fs.promises.stat(file).catch(() => undefined)
         for (const {item, describe} of group) {
+          const wasMissing = item.missing
           item.missing = !stat?.isFile()
           if (stat && !item.missing) item.bytes = stat.size
-          if (root.isConnected) describe()
+          if (root.isConnected && (wasMissing !== item.missing || item.row.querySelector('aside'))) describe()
         }
       }))
       if (!input.current()) return
