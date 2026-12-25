@@ -1,14 +1,12 @@
-// Typora exposes both Markdown and HTML data images here. Only clip the
-// expanded source span; its sibling is the actual image preview.
+// Keep the original attributes and title in Typora's editable text flow.
 @media screen {
-  body:not(.typora-sourceview-on) #write .md-image.md-expand[data-is-data-src='true'] > .md-meta.md-before {
+  body:not(.typora-sourceview-on) #write .md-image.md-expand .inkchapter-image-payload {
     display: inline-block;
-    box-sizing: border-box;
-    max-width: 100%;
+    max-width: min(5em, 100%);
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
-    vertical-align: middle;
+    vertical-align: bottom;
   }
 }
 

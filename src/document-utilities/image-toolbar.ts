@@ -74,6 +74,41 @@ export function isImageLoadFailed(img: HTMLImageElement | null): boolean {
   return img.complete === true && (img.naturalWidth === 0 || img.naturalHeight === 0)
 }
 
+const embeddedImage = '.md-image[data-is-data-src="true"] > img'
+const payloadClass = 'inkchapter-image-payload'
+
+// Typora puts HTML attributes in the same text run as src. Markdown may
+// also include the title in the URL span. Only wrap the exact payload.
+function foldImageData(img: Element): void {
+  const meta = img.parentElement?.querySelector(':scope > .md-meta.md-before')
+  const text = meta?.querySelector('.md-image-src-span') ?? meta
+  if (!text || text.childElementCount || !text.firstChild) return
+  const url = img.getAttribute('src') ?? ''
+  const header = /^data:image\/[^,]+,/i.exec(url)?.[0]
+  if (!header || url.length <= header.length) return
+  const raw = text.textContent ?? ''
+  const at = raw.indexOf(url)
+  if (at < 0 || raw.indexOf(url, at + 1) !== -1) return
+
+  // Chromium splits long runs at 64 KiB. A Range spans those nodes without
+  // replacing the editable tag or inserting placeholder text into Markdown.
+  let start = at + header.length, end = at + url.length
+  const range = text.ownerDocument.createRange()
+  for (const node of Array.from(text.childNodes)) {
+    if (!(node instanceof Text)) return
+    if (start >= 0 && start < node.length) range.setStart(node, start)
+    if (end <= node.length) {
+      range.setEnd(node, end)
+      const span = text.ownerDocument.createElement('span')
+      span.className = payloadClass
+      range.surroundContents(span)
+      return
+    }
+    start -= node.length
+    end -= node.length
+  }
+}
+
 export class ImageToolbar {
   private surfaceDocumentKey: string | null = null
   private readonly imageBar: HTMLDivElement
@@ -182,7 +217,24 @@ export class ImageToolbar {
     this.rebindEditorSurface()
   }
   rebindEditorSurface(): void {
-    if (this.mounted && !this.disposed) this.boundRoot = this.opts.getEditorRoot()
+    if (!this.mounted || this.disposed) return
+    const root = this.opts.getEditorRoot()
+    if (root === this.boundRoot) return
+    this.unbindImages()
+    this.boundRoot = root
+    root?.addEventListener('load', this.onImageLoad, true)
+    root?.querySelectorAll(embeddedImage).forEach(foldImageData)
+  }
+  private readonly onImageLoad = (event: Event) => {
+    const img = event.target
+    if (img instanceof HTMLImageElement && img.matches(embeddedImage)) foldImageData(img)
+  }
+  private unbindImages(): void {
+    this.boundRoot?.removeEventListener('load', this.onImageLoad, true)
+    this.boundRoot?.querySelectorAll('.md-meta .' + payloadClass).forEach(span => {
+      span.replaceWith(...Array.from(span.childNodes))
+    })
+    this.boundRoot = null
   }
   dispose(): void {
     if (this.disposed) return
@@ -194,7 +246,7 @@ export class ImageToolbar {
     document.removeEventListener('mousedown',this.onNativeImageClick,true)
     document.removeEventListener('click',this.onNativeImageClick,true)
     document.removeEventListener('keydown',this.onImageKey,true)
-    this.boundRoot = null
+    this.unbindImages()
     this.dropImageBar()
     if (this.imagePositionRaf !== null) {
       try { cancelAnimationFrame(this.imagePositionRaf) } catch { /* noop */ }

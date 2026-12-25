@@ -977,6 +977,33 @@ describe('V3 image toolbar (container-bound)', () => {
     img.dispatchEvent(new MouseEvent('pointerout', { bubbles: true, relatedTarget }))
   }
 
+  it.each(['html', 'markdown'])('folds only embedded bytes across text nodes, keeping %s attributes editable', kind => {
+    harness = createHarness()
+    const { img, controller } = harness
+    const wrapper = img.parentElement!
+    wrapper.dataset.isDataSrc = 'true'
+    const payload = 'a'.repeat(70000) + '=='
+    const url = 'data:image/png;base64,' + payload
+    const meta = document.createElement('span')
+    meta.className = 'md-meta md-before'
+    const run = kind === 'html' ? meta : meta.appendChild(document.createElement('span'))
+    if (run !== meta) run.className = 'md-image-src-span'
+    const original = kind === 'html'
+      ? '<img alt="山景" src="' + url + '" style="width:78%" title="暮色">'
+      : url + ' "暮色"'
+    run.append(original.slice(0, 65536), original.slice(65536))
+    wrapper.prepend(meta)
+    img.src = url
+    img.dispatchEvent(new Event('load'))
+    img.dispatchEvent(new Event('load'))
+    expect(run.children).toHaveLength(1)
+    expect(run.firstElementChild?.textContent).toBe(payload)
+    expect(run.textContent).toBe(original)
+    controller.dispose()
+    expect(run.children).toHaveLength(0)
+    expect(run.textContent).toBe(original)
+  })
+
   it('binds the bar to the plugin overlay root, never inside the editable image block', () => {
     harness = createHarness()
     selectImage(harness.img)
