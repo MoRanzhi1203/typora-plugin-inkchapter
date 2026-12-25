@@ -425,3 +425,13 @@ it('retains independent receipts only for the same bytes until the next explicit
   await run('b','unknown','verified',['unknown','verified','unknown'])
   await run('b','failed','missing',['failed','missing','unknown'],true)
 })
+
+it('migrates a different remote gallery and GitHub page links without touching a matching raw URL',()=>{
+  const urls=['https://raw.githubusercontent.com/a/one/main/x.png','https://raw.githubusercontent.com/a/two/main/x.png','https://github.com/a/two/blob/main/x.png']
+  const lease={key:'D:/doc/paper.md',revision:1,generation:1,editor:{},renderer:'test',markdown:urls.map(u=>'![图]('+u+')').join('\n\n')}
+  const refs=parseMarkdownImageReferences(lease.markdown,lease.key),convert=vi.fn(),nop=vi.fn()
+  const root=buildImageReferencePanel({lease,refs,locked:false,current:()=>true,remote:true,cloud:()=>true,cloudTarget:()=>u=>u===urls[1],
+    convert,copyImage:nop,cancel:nop,share:nop,package:nop,receive:nop,offline:nop,pin:nop,projectMigration:nop})
+  root.querySelector<HTMLButtonElement>('[data-action=cloud]')!.click()
+  expect(convert).toHaveBeenCalledWith('cloud',expect.objectContaining({targets:[refs[0].referenceId,refs[2].referenceId]}))
+})

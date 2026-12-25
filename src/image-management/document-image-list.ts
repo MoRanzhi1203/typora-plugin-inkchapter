@@ -41,6 +41,7 @@ export function buildImageReferencePanel(input: {
   library?: string | null
   project?: string | null
   cloud?: () => boolean
+  cloudTarget?: () => ((url:string)=>boolean) | undefined
   privateCloud?: () => boolean
   recoverLocal?: boolean
   privateSource?: (url: string) => boolean
@@ -345,9 +346,10 @@ export function buildImageReferencePanel(input: {
     if (input.locked) return '文档已锁定'
     if (action === 'cloud' ? blocked.cloud : blocked.line && !input.recoverLocal) return '暂不支持私有库'
     let count = 0
+    const target = action === 'cloud' ? input.cloudTarget?.() : undefined
     for (const {item, project} of rows) {
       if (item.source === '异常' || (item.missing && item.source !== '远程')) return '第 ' + item.ref.startLine + ' 行图片异常'
-      if (action === 'cloud' ? item.source === '远程' : action === 'embed' ? item.source === '内嵌'
+      if (action === 'cloud' ? item.source === '远程' && (!target || target(item.ref.resolved.decoded)) : action === 'embed' ? item.source === '内嵌'
         : action === 'migrate' ? item.source === '图库' : project) continue
       if (item.source === '远程' && !input.remote) return '请连接远程图库'
       count++

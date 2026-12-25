@@ -18,6 +18,7 @@ import { migrateLegacyIndentMarkers } from './heading-numbering/paragraph-layout
 import { imagePlacementCandidate } from './image-management/image-placement-candidate'
 import { appendGalleryImage, inlineDocumentIssue, insertImageTokens } from './image-management/image-source-insertion'
 import { transferMessage } from './image-management/image-batch'
+import { libraryImageDirectory } from './image-management/local-library'
 import { prepareInsertedImages, saveImageCopies } from './image-management/gallery-transfer'
 import { migrationPathExists } from './image-management/migration-path-exists'
 import { readLocal, bindInlineFiles, imageObjectName, imageInsertionPoint, inlineFileTokens, convertImageReferences, RemoteImageReadError, insertedLocalImages, inspectImageBytes, validateImageData, type InlineOperation } from './image-management/image-inline'
@@ -1142,6 +1143,10 @@ export default class extends Plugin<InkChapterSettings> {
           }
         },
         cloud: () => !!this.imageGitHubSession?.destination(this.imageSettingsForEditor())?.writable,
+        cloudTarget: () => {
+          const session = this.imageGitHubSession, target = session?.destination(this.imageSettingsForEditor())
+          return session && target?.writable ? url => url.startsWith('https://raw.githubusercontent.com/') && session.match(url)?.repo === target : undefined
+        },
         current: () => this.imageList?.panel === panel && this.source.isCurrent(lease),
         onMissingFiles: missing => {
           if (this.imageList?.panel !== panel || !this.source.isCurrent(lease)) return
@@ -1339,7 +1344,8 @@ export default class extends Plugin<InkChapterSettings> {
       const beforeCopy = async () => await this.refreshImageTransfer(current) &&
         policy === JSON.stringify(this.imageSettingsForEditor()) && this.source.disk.allows(file, lease.markdown)
       const store = (selection ? action === 'migrate' : settings.placement === 'global') ? 'library' : 'project'
-      const directory = copying ? resolveImagePlacement(file, settings, store) ?? undefined : undefined
+      const root = copying ? resolveImagePlacement(file, settings, store) : undefined
+      const directory = root && store === 'library' ? await libraryImageDirectory(root) : root ?? undefined
       if (copying && selection && !directory) {
         const message = store === 'library' ? '请先配置可写的集中图库' : '请先核对本地项目目录'
         selection.report(message)
@@ -1363,7 +1369,8 @@ export default class extends Plugin<InkChapterSettings> {
           return saved.link
         } : undefined,
         markdown: source, file, current, target, action: action === 'copy' ? 'embed' : action, directory,
-        targets: selection?.targets, beforeCopy,
+        targets: selection?.targets, beforeCopy:async()=>await beforeCopy() &&
+          (store !== 'library' || !root || await libraryImageDirectory(root) === directory && current()),
         progress: (done, total) => {
           const text = `已检查 ${done} / ${total} 处引用`
           selection?.report(text)

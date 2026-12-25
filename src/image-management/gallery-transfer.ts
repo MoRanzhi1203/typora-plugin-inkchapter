@@ -1,5 +1,5 @@
 import * as path from 'path'
-import { checkedLibrary, LocalLibrary } from './local-library'
+import { libraryImageDirectory, LocalLibrary } from './local-library'
 import type { GitHubImageSession } from './github-image-session'
 import type { Repository } from './github-resources'
 import { imagePolicy, imageLocations, locationNames } from './image-settings'
@@ -101,7 +101,7 @@ export async function transferGalleryItem(ctx: GalleryContext, item: GalleryItem
   }
   const config = ctx.settings.globalLibrary
   if (config.mode !== 'archive') throw Error('请先启用可写的集中图库。')
-  const dir = path.join(await checkedLibrary(config.root), 'images')
+  const dir = await libraryImageDirectory(config.root)
   check()
   if (checkOnly) {
     const target = path.join(dir, file)
@@ -233,8 +233,9 @@ async function saveBatch(rows:readonly MarkdownImageReference[],input:CopyOption
         locationType:proof.addresses.gallery ? 'library' : 'project',beforePublish:batch.check,
         verifiedRemotes:[{ remoteProfileId:cloud!.profile.remoteProfileId,branch:cloud!.branch,remotePath,remoteUrl:saved.link,remoteVersion:saved.blob }] })
     } else {
-      const dir = location === 'project' ? project! : path.join(await checkedLibrary(gallery!), 'images')
-      const previous = proof.addresses[location]
+      const dir = location === 'project' ? project! : await libraryImageDirectory(gallery!)
+      const original = proof.addresses[location]
+      const previous = original && isPathInside(dir,original) ? original : undefined
       const file = previous ?? await extract(dir,image,current,() => { reused = true })
       batch.check()
       if (previous) reused = true

@@ -26,13 +26,17 @@ export async function checkedLibrary(root: string) {
   return root
 }
 
+export async function libraryImageDirectory(root:string) {
+  return path.join(await checkedLibrary(root),'images')
+}
+
 export class LocalLibrary {
   private readonly index: ImageAssetIndex
   constructor(private readonly root: string, indexFile: string) { this.index = new ImageAssetIndex(indexFile) }
 
   private async directory(parts: readonly string[]) {
     if (parts.some(name => !name || name.startsWith('.') || /[:/\\]/.test(name) || name.trim() !== name)) throw Error('图库子目录无效。')
-    const dir = path.join(await checkedLibrary(this.root), 'images', ...parts)
+    const dir = path.join(await libraryImageDirectory(this.root), ...parts)
     if (!await migrationPathExists(dir, true)) {
       if (!parts.length) return
       throw Error('图库目录已变化，请刷新。')
