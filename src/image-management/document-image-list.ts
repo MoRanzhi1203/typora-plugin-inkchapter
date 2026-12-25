@@ -1,4 +1,4 @@
-import { imageLocations, shareModes, locationNames as locationLabels, type ImagePolicy } from './image-settings'
+import { imageLocations, shareModes, locationNames, type ImagePolicy } from './image-settings'
 import type { ImageSaveLocation, ImageShareMode } from './image-settings'
 import type { ImageProof, saveImageCopies } from './gallery-transfer'
 import * as fs from 'fs'
@@ -158,7 +158,7 @@ export function buildImageReferencePanel(input: {
         for (const key of imageLocations) {
           const mark = document.createElement('i'), state = proof?.copies[key] ?? 'unknown'
           mark.textContent = {project:'项',gallery:'库',cloud:'云'}[key]; mark.dataset.state = state
-          mark.title = locationLabels[key] + '：' + labels[state]; mark.setAttribute('aria-label',mark.title)
+          mark.title = locationNames[key] + '：' + labels[state]; mark.setAttribute('aria-label',mark.title)
           status.append(mark)
         }
         info.append(status)
@@ -380,7 +380,7 @@ export function buildImageReferencePanel(input: {
     box.type = 'checkbox'; box.value = location
     box.checked = input.policy ? input.policy.saveLocations.includes(location) : location === 'project'
     box.onchange = () => updateConversions(checked())
-    label.append(box, locationLabels[location]); saveRoot.append(label)
+    label.append(box, locationNames[location]); saveRoot.append(label)
     return { location, box }
   })
   const note = document.createElement('small')

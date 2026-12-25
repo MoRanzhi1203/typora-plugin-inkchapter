@@ -2,7 +2,7 @@ import * as path from 'path'
 import { checkedLibrary, LocalLibrary } from './local-library'
 import type { GitHubImageSession } from './github-image-session'
 import type { Repository } from './github-resources'
-import { imagePolicy, imageLocations, locationNames as locationLabels } from './image-settings'
+import { imagePolicy, imageLocations, locationNames } from './image-settings'
 import type { ImageSettings, ImageSaveLocation } from './image-settings'
 import type { ImageReadOptions } from './image-inline'
 import type { ImageAssetService } from './image-asset-service'
@@ -213,7 +213,7 @@ async function saveBatch(rows:readonly MarkdownImageReference[],input:CopyOption
   }
   const summary = rows.length + ' 处引用 · ' + batch.outputs.size + ' 个资源'
   if (!jobs.length) return { proofs, failed:[], text:summary + '，已核验当前引用。' }
-  const targets = destinations.map(key => locationLabels[key] + '：' + (key === 'cloud' ? galleryPath(cloud!) + '（图片将公开）' : key === 'project' ? project : gallery))
+  const targets = destinations.map(key => locationNames[key] + '：' + (key === 'cloud' ? galleryPath(cloud!) + '（图片将公开）' : key === 'project' ? project : gallery))
   if (!input.confirm(summary + '\n' + targets.join('\n') + '\n保留原图，不修改当前文档引用。继续保存？'))
     return { proofs, failed:[], text:'已取消，未创建副本。' }
   await batch.verifyAssets(input.refresh)
@@ -247,7 +247,7 @@ async function saveBatch(rows:readonly MarkdownImageReference[],input:CopyOption
   }, input.report, ({proof,location,refs}, _, error) => {
     if (error) {
       proof.copies[location] = 'failed'
-      if (detail.length < 220) detail += '；第 ' + refs[0].startLine + ' 行 · ' + locationLabels[location] + '：' + error
+      if (detail.length < 220) detail += '；第 ' + refs[0].startLine + ' 行 · ' + locationNames[location] + '：' + error
     }
   })
   return { proofs, failed:[...new Set(result.failed.flatMap(job => job.refs))], text:summary + ' · ' + result.text + detail }
