@@ -11,6 +11,23 @@ export interface ImageSelection {
   report: (message: string) => void
 }
 
+// Draw only the editor's decoded pixels. Reusing an HTTPS src on a second img can
+// repeat a request; cross-origin canvases are display-only (no readback/export).
+function remoteThumbnail(img: HTMLImageElement) {
+  const { naturalWidth: width, naturalHeight: height } = img
+  if (!width || !height) return
+  const scale = Math.min(1, 92 / width, 68 / height)
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.max(1, Math.round(width * scale))
+  canvas.height = Math.max(1, Math.round(height * scale))
+  canvas.setAttribute('aria-hidden', 'true')
+  const context = canvas.getContext('2d')
+  if (!context) return
+  try { context.drawImage(img, 0, 0, canvas.width, canvas.height) }
+  catch { return }
+  return canvas
+}
+
 export function buildImageReferencePanel(input: {
   lease: SourceLease
   refs?: ReturnType<typeof parseMarkdownImageReferences>
@@ -80,6 +97,17 @@ export function buildImageReferencePanel(input: {
     if (fade) fade.onfinish = () => note.remove()
   }
   const live = () => input.current() || (report('文档已变化，请重新打开图片页'), false)
+  const previews = new WeakMap<Element, (visible: boolean) => void>()
+  let observer: IntersectionObserver | undefined
+  const watch = (button: HTMLElement, show: (visible: boolean) => void) => {
+    if (typeof IntersectionObserver === 'undefined') return
+    observer ??= new IntersectionObserver(entries => {
+      const live = root.isConnected && entries.some(e => e.isIntersecting) && input.current()
+      for (const e of entries) previews.get(e.target)?.(live && e.isIntersecting)
+    })
+    previews.set(button, show)
+    observer.observe(button)
+  }
   const initial = renderedImages()
   const items = refs.map((ref, i) => {
     const { fsPath } = ref.resolved
@@ -137,9 +165,35 @@ export function buildImageReferencePanel(input: {
       else { row.append(document.createElement('aside')); describe() }
       details.setAttribute('aria-expanded', String(!old))
     }
-    // Reuse the editor's decoded resource. Do not fetch remote URLs or rasterise per occurrence.
     const preview = img?.naturalWidth && (img.currentSrc || img.src)
-    if (preview && /^(?:data:image\/|blob:|file:|typora:)/i.test(preview)) {
+    if (img && source === '远程') {
+      const clear = () => locate.querySelector('canvas')?.replaceWith(thumb)
+      const paint = () => {
+        clear()
+        if (!img.isConnected || resolve(initial) !== img) return
+        const canvas = remoteThumbnail(img)
+        if (canvas) thumb.replaceWith(canvas)
+        const missing = img.complete && !img.naturalWidth
+        if (missing !== item.missing) {
+          item.missing = missing
+          row.querySelector<HTMLElement>('.ic-connect-private')?.toggleAttribute('hidden', !missing)
+          describe()
+          render()
+        }
+      }
+      const loaded = () => { if (row.isConnected && input.current()) paint(); else clear() }
+      watch(locate, visible => {
+        if (visible) {
+          img.addEventListener('load', loaded)
+          img.addEventListener('error', loaded)
+          paint()
+        } else {
+          img.removeEventListener('load', loaded)
+          img.removeEventListener('error', loaded)
+          clear()
+        }
+      })
+    } else if (preview && /^(?:data:image\/|blob:|file:|typora:)/i.test(preview)) {
       thumb.onerror = () => { thumb.removeAttribute('src'); thumb.classList.add('is-unavailable') }
       thumb.src = preview
     }

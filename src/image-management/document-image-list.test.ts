@@ -3,7 +3,7 @@ import { expect, it, vi } from 'vitest'
 import { buildImageReferencePanel } from './document-image-list'
 import { parseMarkdownImageReferences } from './image-asset-model'
 
-function fixture(locked = false) {
+function fixture(locked = false, write?: HTMLElement) {
   const lease = {key: 'D:/文档/样本.md', editor:{},renderer:'test',revision:1,generation:1,
     markdown:'![第一](same.png)\n\n![第二](same.png)\n\n![远程](https://example.invalid/x.png)'}
   const current = vi.fn(() => true)
@@ -15,10 +15,58 @@ function fixture(locked = false) {
   const receive = vi.fn(async () => {})
   const root = buildImageReferencePanel({lease, locked, current, copyImage, copyText, convert, receive, offline, pin:vi.fn(), share:vi.fn(),
     package:vi.fn(), projectMigration:vi.fn(async () => undefined), cancel})
-  document.body.replaceChildren(root)
+  document.body.replaceChildren(...(write ? [write, root] : [root]))
   const click = (label: string) => Array.from(root.querySelectorAll('button')).find(b => b.textContent === label)!.click()
   return {root, click, current, copyImage, copyText, convert, lease, receive, offline, cancel}
 }
+
+it('draws visible remote thumbnails from the matching editor image without making a second request', () => {
+  const url = 'https://example.invalid/x.png'
+  document.body.innerHTML = '<div id="write">' + ['same.png', 'same.png', url]
+    .map(src => '<span class="md-image" data-src="' + src + '"><img src="' + src + '"></span>').join('') + '</div>'
+  const img = document.querySelectorAll('img')[2]
+  const drawImage = vi.fn()
+  const ctx = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({drawImage} as unknown as CanvasRenderingContext2D)
+  let notify: IntersectionObserverCallback | undefined
+  const observe = vi.fn()
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(callback: IntersectionObserverCallback) { notify = callback }
+    observe = observe
+  })
+  try {
+    const { root, current } = fixture(false, document.getElementById('write')!)
+    const row = root.querySelectorAll('.ic-image-locate')[2]
+    const visible = (isIntersecting: boolean) => notify!([{target:row, isIntersecting} as IntersectionObserverEntry], {} as IntersectionObserver)
+    expect(observe).toHaveBeenCalledWith(row)
+    expect(drawImage).not.toHaveBeenCalled()
+    visible(true)
+    expect(drawImage).not.toHaveBeenCalled()
+    Object.defineProperties(img, {naturalWidth:{value:1080}, naturalHeight:{value:480}})
+    img.dispatchEvent(new Event('load'))
+    const canvas = row.querySelector('canvas')!
+    expect(canvas.width).toBeLessThanOrEqual(92)
+    expect(canvas.height).toBeLessThanOrEqual(68)
+    expect(drawImage).toHaveBeenCalledWith(img, 0, 0, canvas.width, canvas.height)
+    expect(row.querySelector('img[src]')).toBeNull()
+    visible(false)
+    img.dispatchEvent(new Event('load'))
+    expect(row.querySelector('canvas')).toBeNull()
+    expect(drawImage).toHaveBeenCalledOnce()
+    visible(true)
+    expect(drawImage).toHaveBeenCalledTimes(2)
+    img.parentElement!.dataset.src = 'https://example.invalid/changed.png'
+    img.dispatchEvent(new Event('load'))
+    expect(row.querySelector('canvas')).toBeNull()
+    img.parentElement!.dataset.src = url
+    current.mockReturnValue(false)
+    img.dispatchEvent(new Event('load'))
+    expect(drawImage).toHaveBeenCalledTimes(2)
+  } finally {
+    ctx.mockRestore()
+    vi.unstubAllGlobals()
+    document.body.replaceChildren()
+  }
+})
 
 it('copies the selected occurrence even when locked and reports clipboard failure', async () => {
   const {root, click, copyImage} = fixture(true)

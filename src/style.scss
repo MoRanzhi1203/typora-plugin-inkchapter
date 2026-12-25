@@ -5045,7 +5045,7 @@ body.inkchapter-academic-width #write {
     .ic-image-rows, .ic-obj-list, select[multiple] { flex: 1; min-height: 0; max-height: none; overflow: auto; overscroll-behavior: contain; }
     .ic-image-rows > div { display: grid; grid-template-columns: 16px minmax(0,1fr) 28px; column-gap: 6px; align-items: center; min-height: 49px; border-radius: 4px; padding-inline: 2px; }
     .ic-image-locate { display: grid; grid-template-columns: 46px minmax(0,1fr); gap: 1px 8px; align-items: center; text-align: left; padding: 4px 0; }
-    .ic-image-locate img { grid-row: span 2; width: 46px; height: 34px; object-fit: contain; border-radius: 4px; background: var(--ic-hover); }
+    .ic-image-locate :is(img, canvas) { grid-row: span 2; width: 46px; height: 34px; object-fit: contain; border-radius: 4px; background: var(--ic-hover); }
     .ic-image-locate small { font-size: 11.5px; color: var(--ic-caption); }
     .ic-image-rows aside { grid-column: 2/-1; overflow-wrap: anywhere; font-size: 12px; padding: 4px 0 7px; }
     .ic-image-locate span, .ic-image-locate small, .ic-obj-row > span:first-of-type { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
