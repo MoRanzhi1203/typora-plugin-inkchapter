@@ -48,7 +48,7 @@ export interface ObjectNumberPersistenceDeps {
   getMarkdown: () => string | null
   getHeadingSettings: () => HeadingNumberingSettings
   getSourceOverrideEntries: () => { entries: SourceOverrideEntry[]; counterPolicy: UnnumberedCounterPolicy }
-  getObjectNumberingConfigs: () => ObjectNumberingConfigs
+  getObjectNumberingConfigs: (markdown?:string) => ObjectNumberingConfigs
   /**
    * Export copies mirror what the document currently shows: when adaptive
    * document-style heading numbering is active, the copy writes `第一章`
@@ -186,8 +186,8 @@ export class ObjectNumberPersistenceService {
     return this.lastResult
   }
 
-  private sourceConfigs(settings: ObjectNumberPersistenceSettings, automatic = false): ObjectNumberingConfigs {
-    const configs = this.deps.getObjectNumberingConfigs()
+  private sourceConfigs(settings: ObjectNumberPersistenceSettings, automatic = false,
+    configs = this.deps.getObjectNumberingConfigs()): ObjectNumberingConfigs {
     const writable = (kind: NumberedObjectKind) => {
       const rule = configs[kind]
       if ((settings.codeOnly && kind !== 'code') || (automatic && kind !== 'formula' && rule.maintainNumbering === false)) {
@@ -223,7 +223,7 @@ export class ObjectNumberPersistenceService {
     })
   }
 
-  getDiagnosticsFacts(): {
+  getDiagnosticsFacts(markdown?:string): {
     enabled: boolean
     storageMode: ObjectNumberStorageMode
     policy: ObjectCaptionPolicy
@@ -236,15 +236,16 @@ export class ObjectNumberPersistenceService {
   } {
     const settings = this.getSettings()
     const overrides = this.deps.getSourceOverrideEntries()
+    const configs = this.deps.getObjectNumberingConfigs(markdown)
     return {
-      enabled: this.isAnyKindEnabled(),
+      enabled: this.isAnyKindEnabled(this.sourceConfigs(settings,false,configs),markdown),
       storageMode: settings.storageMode,
       policy: settings.existingCaptionPolicy,
       dedupeProjectedNumbers: settings.dedupeProjectedNumbers,
       headingSettings: this.deps.getHeadingSettings(),
       overrideEntries: overrides.entries,
       counterPolicy: overrides.counterPolicy,
-      configs: this.deps.getObjectNumberingConfigs(),
+      configs,
       ownership: getObjectDocumentOwnership(this.getConfig(), this.deps.getDocumentKey()),
     }
   }
@@ -272,7 +273,7 @@ export class ObjectNumberPersistenceService {
     // Unsaved buffers without a document key must not share runtime identities.
     if (!documentKey) this.invalidateRegistry()
     const source = { documentKey, markdown, sourceRevision: this.revision }
-    const facts = this.getDiagnosticsFacts()
+    const facts = this.getDiagnosticsFacts(markdown)
     const settingsKey = JSON.stringify(facts)
     if (this.registry?.settingsKey === settingsKey && (this.registry.view.matches(source) ||
         presentation && this.registry.view.samePresentation(source))) return this.registry.view
@@ -579,9 +580,9 @@ export class ObjectNumberPersistenceService {
 
   // ── internals ──────────────────────────────────────────
 
-  private isAnyKindEnabled(configs = this.sourceConfigs(this.getSettings())): boolean {
+  private isAnyKindEnabled(configs:ObjectNumberingConfigs, markdown?:string): boolean {
     return configs.figure.enabled || configs.table.enabled || configs.code.enabled
-      || (configs.formula.enabled && /(?:"ic:equation"|\\label\{eq-ic-)/.test(this.deps.getMarkdown() ?? ''))
+      || (configs.formula.enabled && /(?:"ic:equation"|\\label\{eq-ic-)/.test(markdown ?? this.deps.getMarkdown() ?? ''))
   }
 
   private writeMarkdown(markdown: string, removeOwned = false): boolean {

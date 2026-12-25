@@ -2185,21 +2185,21 @@ export default class extends Plugin<InkChapterSettings> {
    * global preset is `global`. Runtime projections are never evidence — the
    * detector reads the Markdown source only.
    */
-  private resolveEffectiveObjectNumberingConfigs(): ObjectNumberingConfigs {
+  private resolveEffectiveObjectNumberingConfigs(source?:string): ObjectNumberingConfigs {
     const rawCaption = this.settings.get('caption' as keyof InkChapterSettings) as
       { types?: Record<string, unknown> } | null | undefined
     const rawFormula = this.settings.get('captionFormula' as keyof InkChapterSettings) as unknown
+    let markdown = ''
+    try { markdown = source ?? editor.getMarkdown() } catch { markdown = '' }
+    const cache = this.effectiveObjectNumberingCache
+    if (cache && cache.markdown === markdown && cache.captionRef === rawCaption && cache.formulaRef === rawFormula) {
+      return cache.configs
+    }
     const base: ObjectNumberingConfigs = {
       figure: migrateObjectNumberingConfig('figure', rawCaption?.types?.figure),
       table: migrateObjectNumberingConfig('table', rawCaption?.types?.table),
       code: migrateObjectNumberingConfig('code', rawCaption?.types?.code),
       formula: migrateObjectNumberingConfig('formula', rawFormula),
-    }
-    let markdown = ''
-    try { markdown = editor.getMarkdown() } catch { markdown = '' }
-    const cache = this.effectiveObjectNumberingCache
-    if (cache && cache.markdown === markdown && cache.captionRef === rawCaption && cache.formulaRef === rawFormula) {
-      return cache.configs
     }
     const explicit: ObjectNumberingFormatExplicit = {
       figure: this.hasExplicitObjectNumberingFormat('figure', rawCaption?.types?.figure),
@@ -2714,7 +2714,7 @@ export default class extends Plugin<InkChapterSettings> {
           ?? DEFAULT_SETTINGS.headingNumberingScopes!.globalDefault,
         getSourceOverrideEntries: () => this.numberingService?.getSourceOverrideSnapshot()
           ?? { entries: [], counterPolicy: 'skip' },
-        getObjectNumberingConfigs: () => this.resolveEffectiveObjectNumberingConfigs(),
+        getObjectNumberingConfigs: markdown => this.resolveEffectiveObjectNumberingConfigs(markdown),
         shouldUseAdaptiveDocumentStyle: () => this.numberingService?.isAdaptiveDocumentStyleActive() ?? false,
         getActiveFilePath: boundNumberingFile,
         reloadContentPreservingUndo: (markdown: string, removeOwned) => {

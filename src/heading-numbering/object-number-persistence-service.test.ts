@@ -128,6 +128,24 @@ function createHarness(initial: string, fresh = false, automaticWriteRevision?: 
 
 const BASE = ['# 文档', '## 第一章', '', '![示例图片](assets/example.png)'].join('\n')
 
+it('resolves numbering once from the registry buffer and refuses stale text before reading settings', () => {
+  const h = createHarness(BASE)
+  const read = vi.spyOn(h.service['deps'],'getMarkdown')
+  const rules = vi.spyOn(h.service['deps'],'getObjectNumberingConfigs')
+  try {
+    expect(h.service.getObjectRegistry(BASE)?.objects[0].kind).toBe('figure')
+    expect(read).toHaveBeenCalledOnce()
+    expect(rules).toHaveBeenCalledOnce()
+    expect(rules).toHaveBeenCalledWith(BASE)
+    const next = BASE.replace('示例图片','新图')
+    h.setMarkdown(next)
+    expect(h.service.getObjectRegistry(BASE)).toBeNull()
+    expect(rules).toHaveBeenCalledOnce()
+    expect(h.service.getObjectRegistry(next)?.objects[0].kind).toBe('figure')
+    expect(rules).toHaveBeenLastCalledWith(next)
+  } finally { h.service.dispose() }
+})
+
 describe('per-kind automatic maintenance', () => {
   const md = ['# Book','## Alpha', '[图 9-1](#fig-a "ic:ref")、[表 8-1](#tab-a "ic:ref")',
     '![说明](pic.png)','[图 9-1 结果](#fig-a "ic:figure")',
