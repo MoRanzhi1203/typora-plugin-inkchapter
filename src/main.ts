@@ -19,7 +19,7 @@ import { imagePlacementCandidate } from './image-management/image-placement-cand
 import { appendGalleryImage, inlineDocumentIssue, insertImageTokens } from './image-management/image-source-insertion'
 import { transferMessage } from './image-management/image-batch'
 import { libraryImageDirectory } from './image-management/local-library'
-import { prepareInsertedImages, saveImageCopies } from './image-management/gallery-transfer'
+import { prepareInsertedImages, recordPublicCopy, saveImageCopies } from './image-management/gallery-transfer'
 import { migrationPathExists } from './image-management/migration-path-exists'
 import { readLocal, bindInlineFiles, imageObjectName, imageInsertionPoint, inlineFileTokens, convertImageReferences, verifyImageTargets, MissingLocalImage, RemoteImageReadError, insertedLocalImages, inspectImageBytes, validateImageData, type InlineOperation } from './image-management/image-inline'
 import { figureBindings, firstFigureName } from './image-management/managed-figure'
@@ -716,7 +716,7 @@ export default class extends Plugin<InkChapterSettings> {
     const current = () => !this.source.disposed && generation === this.source.generation && assets === this.imageAssetService &&
       policy === JSON.stringify(this.imageSettingsForEditor())
     return {
-      settings, current, index: assets.getIndexPath(), session: this.imageGitHubSession,
+      settings, current, assets, index: assets.getIndexPath(), session: this.imageGitHubSession,
       confirm: text => window.confirm(text),
       act: async (action, item, cloud, valid) => {
         const transfer = this.captureImageTransfer()
@@ -1392,6 +1392,7 @@ export default class extends Plugin<InkChapterSettings> {
           const key = (cloud.profile.remoteDirectory ? cloud.profile.remoteDirectory + '/' : '') + imageObjectName(image)
           await beforeWrite()
           const saved = await session.upload(cloud, key, image.bytes, beforeWrite, task.signal, current)
+          await recordPublicCopy(this.imageAssetService,cloud,key,image,saved,() => current() && session.selected(cloud.profile) === cloud)
           feedback.progress(saved.reused ? '已核验并复用云端图片' : '已上传并读回图片，等待更新引用')
           return saved.link
         } : undefined,

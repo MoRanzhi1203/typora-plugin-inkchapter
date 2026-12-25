@@ -29,6 +29,7 @@ export interface GalleryContext {
   settings: ImageSettings
   session?: GitHubImageSession
   index: string
+  assets?: ImageAssetService
   current(): boolean
 }
 export const galleryLabel = (repo: Repository) => (repo.profile.name || repo.profile.repository) + ' · 公开'
@@ -68,6 +69,20 @@ export function galleryObjectUrl(image: Image) {
   return URL.createObjectURL(new Blob([new Uint8Array(image.bytes)], { type: 'image/' + image.format }))
 }
 
+/** Bind a verified public readback to its content even when there is no local file. */
+export async function recordPublicCopy(assets:ImageAssetService|undefined, repo:Repository, remotePath:string,
+  image:Image, saved:{link:string;blob:string}, current:()=>boolean, local?:{filePath:string;locationType:'library'|'project'}) {
+  if (!assets) return
+  const beforePublish = () => { if (!current()) throw Error('SOURCE_CHANGED') }
+  beforePublish()
+  const link = buildRemoteImageUrl({ profile:{...repo.profile,urlStrategy:'raw'},branch:repo.branch,path:remotePath })
+  if (repo.private || !link || saved.link !== link || !saved.blob) throw Error('REMOTE_PATH_INVALID')
+  const remote = { remoteProfileId:repo.profile.remoteProfileId, branch:repo.branch, remotePath, remoteUrl:link, remoteVersion:saved.blob }
+  if (local) await assets.upsertLocalFile({ ...local,expectedSha256:image.hash,beforePublish,verifiedRemotes:[remote] })
+  else await assets.upsertPublicCopy({sha256:image.hash,sizeBytes:image.bytes.length},remote,beforePublish)
+  beforePublish()
+}
+
 /** Copies never edit the document. Only byte-verified pairs qualify as synchronized. */
 export async function transferGalleryItem(ctx: GalleryContext, item: GalleryItem, source: Repository | undefined,
   destination: Repository | undefined, mode: 'copy' | 'check' | 'alternate', signal: AbortSignal, approvedPublic = false) {
@@ -97,6 +112,8 @@ export async function transferGalleryItem(ctx: GalleryContext, item: GalleryItem
       check()
     }, signal, current)
     check()
+    await recordPublicCopy(ctx.assets,destination,key,image,saved,current,
+      source ? undefined : { filePath:item.address,locationType:'library' })
     return saved.reused ? '已复用' : '已复制'
   }
   const config = ctx.settings.globalLibrary
@@ -110,7 +127,9 @@ export async function transferGalleryItem(ctx: GalleryContext, item: GalleryItem
     return sameBytes(local.bytes, image.bytes) ? '已同步' : '内容不同'
   }
   let reused = false
-  await extract(dir, image, current, () => { reused = true }, mode === 'alternate')
+  const filePath = await extract(dir, image, current, () => { reused = true }, mode === 'alternate')
+  check()
+  await ctx.assets?.upsertLocalFile({filePath,locationType:'library',expectedSha256:image.hash,beforePublish:check})
   check()
   return reused ? '已复用' : '已复制'
 }
@@ -230,9 +249,9 @@ async function saveBatch(rows:readonly MarkdownImageReference[],input:CopyOption
       proof.addresses.cloud = saved.link
       reused = saved.reused
       const local = proof.addresses.gallery ?? proof.addresses.project
-      if (local && input.assets) await input.assets.upsertLocalFile({ filePath:local,expectedSha256:image.hash,
-        locationType:proof.addresses.gallery ? 'library' : 'project',beforePublish:batch.check,
-        verifiedRemotes:[{ remoteProfileId:cloud!.profile.remoteProfileId,branch:cloud!.branch,remotePath,remoteUrl:saved.link,remoteVersion:saved.blob }] })
+      await recordPublicCopy(input.assets,cloud!,remotePath,image,saved,
+        () => { batch.check(); return !input.signal.aborted && session!.selected(cloud!.profile) === cloud },
+        local ? {filePath:local,locationType:proof.addresses.gallery ? 'library' : 'project'} : undefined)
     } else {
       const dir = location === 'project' ? project! : await libraryImageDirectory(gallery!)
       const original = proof.addresses[location]

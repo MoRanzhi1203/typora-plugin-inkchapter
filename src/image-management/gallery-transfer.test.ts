@@ -220,3 +220,30 @@ it('never treats an inserted local path as permission to publish; manual timing 
     expect(options.session.browse).not.toHaveBeenCalled()
   } finally {await close()}
 })
+
+it('retains a verified public-only copy across reloads and merges a later local extraction without inventing a path',async()=>{
+  const { ImageAssetService } = await import('./image-asset-service')
+  const { resolveImageDataPaths } = await import('./image-data-paths')
+  const { rows,options,file,images,close } = await fixture()
+  try {
+    const root=path.dirname(file), paths=resolveImageDataPaths(root,{settings:DEFAULT_IMAGE_SETTINGS,
+      env:{localAppData:path.join(root,'local'),tempDir:path.join(root,'temp')}})
+    const assets = new ImageAssetService(paths)
+    options.cloud.profile.remoteProfileId='demo'
+    const selected = [rows[1],rows[6]]
+    const save = () => saveImageCopies(selected,{...options,assets,locations:['cloud']})
+    expect((await save()).failed).toEqual([])
+    expect((await save()).failed).toEqual([])
+    const reload = new ImageAssetService(paths), records=await reload.list()
+    expect(records).toHaveLength(1)
+    expect(records[0].localPath).toBeNull()
+    expect(records[0].sha256).toBe(images[1].hash)
+    expect(records[0].locations).toMatchObject([{type:'github',remoteProfileId:'demo',remoteVersion:'a'.repeat(40)}])
+    expect((await saveImageCopies(selected,{...options,assets:reload,locations:['gallery']})).failed).toEqual([])
+    expect((await assets.list()).map(a=>a.locations.map(l=>l.type))).toEqual([['github','library']])
+    const {readLocal}=await import('./image-inline')
+    const restored=await assets.localRecovery(file,readLocal)(records[0].locations[0].locator)
+    expect(restored?.hash).toBe(images[1].hash)
+    expect(restored?.bytes).toEqual(images[1].bytes)
+  } finally { await close() }
+})

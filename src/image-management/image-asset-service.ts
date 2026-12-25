@@ -57,6 +57,11 @@ export class ImageAssetService {
     return this.index.upsertLocalFile(input)
   }
 
+  async upsertPublicCopy(...args:Parameters<ImageAssetIndex['upsertPublicCopy']>) {
+    await this.ensureLoaded()
+    return this.index.upsertPublicCopy(...args)
+  }
+
   async recordRemoteLocation(input: RecordRemoteLocationInput): Promise<ImageAssetRecord> {
     await this.ensureLoaded()
     return this.index.recordRemoteLocation(input)

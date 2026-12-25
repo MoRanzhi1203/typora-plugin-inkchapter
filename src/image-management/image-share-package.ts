@@ -13,7 +13,7 @@ import type { ImageReadOptions } from './image-inline'
 import type { ImageAssetService } from './image-asset-service'
 import type { Repository } from './github-resources'
 import type { GitHubImageSession } from './github-image-session'
-import { galleryPath, publicCopies } from './gallery-transfer'
+import { galleryPath, publicCopies, recordPublicCopy } from './gallery-transfer'
 import { parseMarkdownImageReferences } from './image-asset-model'
 import { buildRemoteImageUrl } from './image-remote-index'
 import { imageRequestTarget, validateRemoteImageUrl } from './image-remote-url'
@@ -483,6 +483,7 @@ export async function deliverImageDocument(input: ImageReadOptions & {
     const key = [cloud!.profile.remoteDirectory,imageObjectName(image)].filter(Boolean).join('/')
     const saved = await session!.upload(cloud!,key,image.bytes,verify,signal,input.current)
     if (saved.link !== planned.get(image.hash)) throw Error('公开地址与预览不符，未生成副本。')
+    await recordPublicCopy(input.assets,cloud!,key,image,saved,() => !signal.aborted && input.current() && session!.selected(cloud!.profile) === cloud)
   }
   if (pending.length) await verify()
   if (!await migrationPathExists(directory,true)) throw Error('目标目录已变化。')

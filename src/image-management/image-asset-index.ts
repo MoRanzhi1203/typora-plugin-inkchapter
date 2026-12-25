@@ -188,9 +188,11 @@ export async function sha256File(filePath: string): Promise<FileDigest> {
   return { sha256: hash.digest('hex'), sizeBytes: stat.size }
 }
 
+type VerifiedRemote = Omit<RecordRemoteLocationInput,'assetId'|'now'|'availability'>
+
 export interface UpsertLocalFileInput {
   /** An already verified GitHub location, committed with this exact local digest. */
-  verifiedRemotes?:ReadonlyArray<Omit<RecordRemoteLocationInput,'assetId'|'now'|'availability'>>
+  verifiedRemotes?:readonly VerifiedRemote[]
   /** Final synchronous authorization after staging and contention checks. */
   beforePublish?: () => void
   expectedSha256?: string
@@ -533,82 +535,45 @@ export class ImageAssetIndex {
       if (input.expectedSha256 !== undefined && digest.sha256 !== input.expectedSha256) {
         throw new ImageIndexError('图片内容已变化，未更新索引', 'ASSET_CHANGED')
       }
-      const existing = this.findBySha256(digest.sha256)
-      const now = (input.now ?? new Date()).toISOString()
-      const locationType = input.locationType ?? 'project'
-      const save = (asset:ImageAssetRecord) => {
-        for (const remote of input.verifiedRemotes ?? []) {
-          if (!input.expectedSha256 || !remote.remoteVersion) throw new ImageIndexError('缺少版本校验','ASSET_CHANGED')
-          const item = createLocation({ assetId:asset.assetId,sha256:asset.sha256,type:'github',locator:remote.remoteUrl,
-            bindingId:remote.remoteProfileId,relativePath:remote.remotePath,availability:'available',remoteProfileId:remote.remoteProfileId,
-            remoteBranch:remote.branch,remotePath:remote.remotePath,remoteVersion:remote.remoteVersion,now })
-          const pos = asset.locations.findIndex(loc=>loc.locationId === item.locationId)
-          if (pos < 0) asset.locations.push(item)
-          else asset.locations[pos] = { ...item,createdAt:asset.locations[pos].createdAt }
-        }
-        return this.commitAsset(asset,input.beforePublish)
-      }
-
-      if (existing) {
-        const location = createLocation({
-          assetId: existing.assetId,
-          sha256: existing.sha256,
-          type: locationType,
-          locator: input.filePath,
-          bindingId: input.bindingId ?? null,
-          relativePath: input.relativePath ?? null,
-          availability: input.availability ?? 'available',
-          remoteProfileId: null,
-          remoteBranch: null,
-          remotePath: null,
-          remoteVersion: null,
-          now,
-        })
-        const index = existing.locations.findIndex(item => item.locationId === location.locationId)
-        if (index >= 0) {
-          existing.locations[index] = { ...location, createdAt: existing.locations[index].createdAt }
-        } else {
-          existing.locations.push(location)
-        }
-        existing.updatedAt = now
-        await save(existing)
-        return { asset: cloneAsset(existing), created: false }
-      }
-
-      const filename = input.filename ?? path.basename(input.filePath)
-      const assetId = this.allocateAssetId(digest.sha256)
-      const location = createLocation({
-        assetId,
-        sha256: digest.sha256,
-        type: locationType,
-        locator: input.filePath,
-        bindingId: input.bindingId ?? null,
-        relativePath: input.relativePath ?? null,
-        availability: input.availability ?? 'available',
-        remoteProfileId: null,
-        remoteBranch: null,
-        remotePath: null,
-        remoteVersion: null,
-        now,
-      })
-      const record: ImageAssetRecord = {
-        assetId,
-        sha256: digest.sha256,
-        filename,
-        mimeType: input.mimeType ?? guessMimeType(filename),
-        sizeBytes: digest.sizeBytes,
-        width: null,
-        height: null,
-        createdAt: now,
-        updatedAt: now,
-        contentVersion: 1,
-        locations: [location],
-        localPath: null,
-        remoteLocations: [],
-      }
-      await save(record)
-      return { asset: cloneAsset(record), created: true }
+      return this.upsertContent(digest,input.filename ?? path.basename(input.filePath),input,input.verifiedRemotes ?? [],input.beforePublish)
     })
+  }
+
+  /** The public gallery already compared the anonymous response to these exact bytes. */
+  async upsertPublicCopy(digest:FileDigest, remote:VerifiedRemote, beforePublish:()=>void) {
+    if (!/^[a-f0-9]{64}$/.test(digest.sha256) || !Number.isSafeInteger(digest.sizeBytes) || digest.sizeBytes <= 0 ||
+        !/^https:\/\/raw[.]githubusercontent[.]com\/[^?#\s]+$/.test(remote.remoteUrl) || !remote.remoteProfileId || !remote.remotePath || !remote.branch)
+      throw new ImageIndexError('公开图片校验信息不完整','ASSET_CHANGED')
+    return this.enqueue(() => this.upsertContent(digest,path.posix.basename(remote.remotePath),undefined,[remote],beforePublish))
+  }
+
+  private async upsertContent(digest:FileDigest, filename:string, local:UpsertLocalFileInput|undefined,
+    remotes:readonly VerifiedRemote[], beforePublish?:()=>void):Promise<UpsertLocalFileResult> {
+    const existing = this.findBySha256(digest.sha256)
+    if (existing && existing.sizeBytes !== digest.sizeBytes) throw new ImageIndexError('图片大小不一致','ASSET_CHANGED')
+    const now = (local?.now ?? new Date()).toISOString()
+    const asset:ImageAssetRecord = existing ?? {
+      sha256:digest.sha256, sizeBytes:digest.sizeBytes, assetId:this.allocateAssetId(digest.sha256), filename, mimeType:local?.mimeType ?? guessMimeType(filename),
+      width:null, height:null, createdAt:now, updatedAt:now, contentVersion:1, locations:[], localPath:null, remoteLocations:[],
+    }
+    const add = (item:AssetLocationRecord) => {
+      const pos = asset.locations.findIndex(loc => loc.locationId === item.locationId)
+      if (pos < 0) asset.locations.push(item)
+      else asset.locations[pos] = { ...item, createdAt:asset.locations[pos].createdAt }
+    }
+    const identity = { assetId:asset.assetId, sha256:asset.sha256, now }
+    if (local) add(createLocation({ ...identity, type:local.locationType ?? 'project', locator:local.filePath,
+      bindingId:local.bindingId ?? null, relativePath:local.relativePath ?? null, availability:local.availability ?? 'available',
+      remoteProfileId:null, remoteBranch:null, remotePath:null, remoteVersion:null }))
+    for (const remote of remotes) {
+      if ((local && !local.expectedSha256) || !remote.remoteVersion) throw new ImageIndexError('缺少版本校验','ASSET_CHANGED')
+      add(createLocation({ ...identity, type:'github', locator:remote.remoteUrl, bindingId:remote.remoteProfileId,
+        relativePath:remote.remotePath, availability:'available', remoteProfileId:remote.remoteProfileId,
+        remoteBranch:remote.branch, remotePath:remote.remotePath, remoteVersion:remote.remoteVersion }))
+    }
+    asset.updatedAt = now
+    await this.commitAsset(asset,beforePublish)
+    return { asset:cloneAsset(asset), created:!existing }
   }
 
   async recordRemoteLocation(input: RecordRemoteLocationInput): Promise<ImageAssetRecord> {
