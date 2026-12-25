@@ -20,6 +20,9 @@ export function buildImageReferencePanel(input: {
   project?: string | null
   cloud?: () => boolean
   remote?: boolean
+  copyResources?(action: 'upload' | 'download', rows: ReturnType<typeof parseMarkdownImageReferences>,
+    report: (text: string) => void): Promise<ReturnType<typeof parseMarkdownImageReferences>>
+  reveal?(file: string): Promise<string>
   loadGallery?(items: { url: string; element?: HTMLImageElement }[], report: (text: string) => void): Promise<void>
   locked: boolean
   onMissingFiles?(missing: ReadonlySet<string>): void
@@ -44,7 +47,7 @@ export function buildImageReferencePanel(input: {
     <details><summary></summary><div class="ic-list-menu"><select aria-label="来源"><option value="">全部来源</option><option>本地</option><option>图库</option><option>内嵌</option><option value="远程">远端</option><option>异常</option></select>
     <select aria-label="排序"><option>文档顺序</option><option>名称</option><option>体积</option></select>
     <select aria-label="图片格式"><option value="">全部格式</option></select></div></details>
-    <details class="ic-image-doc"><summary title="文档与项目操作" aria-label="文档与项目操作">⋯</summary><div class="ic-list-menu"><strong>整个文档</strong><div class="ic-image-batch"></div></div></details></div>
+    <details class="ic-image-doc"><summary title="文档与项目操作" aria-label="文档与项目操作">⋯</summary><div class="ic-list-menu"><strong hidden>所选图片</strong></div></details></div>
     <div class="ic-list-count"><label><input type="checkbox" aria-label="全选当前结果"><span></span></label><span></span></div>
     <div class="ic-image-rows"></div><output role="status"></output><div class="ic-image-ops">
       <details><summary>转换存储 ▾</summary><div class="ic-list-menu"></div></details>
@@ -253,6 +256,21 @@ export function buildImageReferencePanel(input: {
     }, input.locked, storage)
     control.dataset.action = action
   }
+  type Ref = typeof refs[number]
+  let retry: { action: 'upload' | 'download'; refs: Ref[] } | undefined
+  const copyBatch = (action: 'upload' | 'download', rows = checked().map(row => row.item.ref)) => runTask(async () => {
+    const visible = new Set(checked().map(row => row.item.ref))
+    if (!input.copyResources || input.locked || !rows.length || rows.some(ref => !visible.has(ref))) return report('请重新选择当前列表中的图片。')
+    const failed = await input.copyResources(action, rows, report)
+    retry = failed.length ? { action, refs: failed } : undefined
+  })
+  const upload = input.copyResources && button('上传云端副本', () => copyBatch('upload'))
+  const download = input.copyResources && button('下载本地副本', () => copyBatch('download'))
+  const again = input.copyResources && button('重试失败项', () => retry && copyBatch(retry.action, retry.refs))
+  const locate = input.reveal && button('打开所在目录', async () => {
+    const selected = checked()
+    if (selected.length === 1 && selected[0].file) report(await input.reveal!(selected[0].file))
+  })
   const load = input.loadGallery && button('加载图库图片供显示和导出', () => runTask(async () => {
     const all = renderedImages()
     const rows = checked()
@@ -274,7 +292,21 @@ export function buildImageReferencePanel(input: {
     return remote || item.source === '本地' || item.source === '图库'
   }
   function updateConversions(chosen: typeof items) {
-    if (load) load.hidden = !chosen.length || !chosen.every(row => row.item.source === '远程')
+    group.hidden = !chosen.length || !input.copyResources && !input.reveal && !input.loadGallery
+    const remoteOnly = !!chosen.length && chosen.every(row => row.item.source === '远程')
+    if (upload) {
+      upload.hidden = !chosen.length || !chosen.every(row => ['内嵌','本地','图库'].includes(row.item.source))
+      upload.disabled = upload.hidden || input.locked || !cancel.hidden || !input.cloud?.()
+      upload.title = input.locked ? '文档已锁定' : upload.disabled ? '请连接默认图库并启用 GitHub 上传，或等待当前任务结束' : '保留原稿路径'
+    }
+    if (download) {
+      download.hidden = !remoteOnly
+      download.disabled = input.locked || !cancel.hidden || !input.project
+      download.title = input.locked ? '文档已锁定' : !input.project ? '请先配置项目目录' : '保留原稿路径，下载至项目目录'
+    }
+    if (again) again.hidden = !retry || !retry.refs.every(ref => chosen.some(row => row.item.ref === ref))
+    if (locate) locate.hidden = chosen.length !== 1 || !chosen[0].file
+    if (load) load.hidden = !remoteOnly
     let available = false
     for (const control of storage.querySelectorAll('button')) {
       const supported = !input.locked && !!chosen.length && chosen.every(e => supports(e,control.dataset.action!))
@@ -294,6 +326,12 @@ export function buildImageReferencePanel(input: {
     ops.hidden = cancel.hidden && !available && copy.hidden
     if (cancel.hidden && chosen.length > 1 && !available) report(input.locked ? '文档已锁定' : '请筛选可转换的同类图片，远程操作见文档菜单')
   }
+  const group = more.querySelector('strong')!
+  const docGroup = document.createElement('strong')
+  docGroup.textContent = '整个文档'
+  const batch = document.createElement('div')
+  batch.className = 'ic-image-batch'
+  more.append(docGroup, batch)
   if (input.gallery) button('打开图库管理', input.gallery)
   taskButton('单文件分享', input.share)
   button('导出资源包', input.package)

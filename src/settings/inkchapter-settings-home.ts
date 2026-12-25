@@ -5,6 +5,7 @@ export interface SettingsSection {
   id: string
   title: string
   secondary?: boolean
+  suspend?(): void
   view: Pick<SettingTab, 'containerEl' | 'onshow' | 'onhide'>
 }
 
@@ -111,6 +112,7 @@ export class InkChapterSettingsHome extends SettingTab {
     if (old) old.replaceWith(nav)
     else this.containerEl.prepend(nav)
     // Child onshow() initializes drafts. Keep them for this settings session only.
+    if (this.active && this.active !== section) this.active.suspend?.()
     for (const page of this.mounted) page.view.containerEl.hidden = page !== section
     this.active = section
     if (!section || this.mounted.has(section)) return

@@ -1,4 +1,4 @@
-import { githubErrorMessage } from '../image-management/github-connection-test'
+import { imageBatch, transferMessage as message } from '../image-management/image-batch'
 import { galleryDirectory, galleryLabel, galleryObjectUrl, galleryPath, transferGalleryItem } from '../image-management/gallery-transfer'
 import type { GalleryContext, GalleryItem } from '../image-management/gallery-transfer'
 import type { Repository } from '../image-management/github-resources'
@@ -10,9 +10,6 @@ export interface GalleryHost extends GalleryContext {
   confirm(message: string): boolean
   act(action: GalleryAction, item: GalleryItem, cloud: boolean, current: () => boolean): Promise<string>
 }
-const message = (e: unknown) => githubErrorMessage(e) ?? (e instanceof Error && /^[一-龥]/.test(e.message)
-  ? e.message : '访问失败，请刷新并检查目录、权限及图片版本。')
-
 export function openGallery(root: HTMLElement, ctx: GalleryHost) {
   const el = <K extends keyof HTMLElementTagNameMap>(tag: K, parent: HTMLElement, text = '') => {
     const child = document.createElement(tag)
@@ -166,31 +163,18 @@ export function openGallery(root: HTMLElement, ctx: GalleryHost) {
     const visibility = dest && !dest.private ? (repo?.private ? '私有图片将公开，' : '图片将公开，') : ''
     if (!checkOnly && !ctx.confirm(visibility + '复制 ' + items.length + ' 张图片到 ' + target + '？按内容命名，保留来源，不修改文稿。')) return
     void run(async () => {
-      const failed: GalleryItem[] = [], { signal } = batch!
-      let ok = 0, reused = 0, skipped = 0
-      const progress = () => {
-        const done = ok + reused + failed.length + skipped
-        return '共 ' + items.length + ' · 已处理 ' + done + ' · 成功 ' + ok + ' · 复用 ' + reused +
-          ' · 失败 ' + failed.length + ' · 跳过 ' + skipped + ' · 剩余 ' + (items.length-done)
-      }
-      for (const item of items) {
-        if (!current() || signal.aborted) { skipped++; continue }
-        report.textContent = progress()
-        try {
-          const result = await transferGalleryItem(ctx,item,repo,dest,checkOnly,signal,!!dest && !checkOnly)
-          states.set(item,result)
-          if (result === '已复用') reused++; else ok++
-        } catch (e) {
-          if (signal.aborted) { skipped++; states.set(item,'已取消，请核对目标'); continue }
-          failed.push(item); states.set(item,'访问失败')
-          el('small',errors,item.name + '：' + message(e))
-        }
-      }
+      const { signal } = batch!
+      const { failed, text } = await imageBatch(items, () => current() && !signal.aborted,
+        item => transferGalleryItem(ctx, item, repo, dest, checkOnly, signal, !!dest && !checkOnly),
+        note => { report.textContent = note }, (item, status, error) => {
+          states.set(item, status)
+          if (error) el('small', errors, item.name + '：' + error)
+        })
       if (current()) {
         draw()
         if (failed.length) button(errors,'重试失败项', () => transfer(failed, repo, dest, checkOnly))
       }
-      return (signal.aborted ? '已取消，请核对目标。' : '') + progress()
+      return text
     })
   }
   void load()

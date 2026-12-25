@@ -218,3 +218,28 @@ it('copies only the visible occurrence, reports unverified writes and refuses st
   current.mockReturnValue(false); click('复制 Markdown 引用')
   expect(copyText).toHaveBeenCalledTimes(2)
 })
+
+it('copies only the visible selection, retries only its failure and never invokes conversion', async () => {
+  const lease = { key:'D:/paper.md', editor:{}, renderer:'test', revision:1, generation:1,
+    markdown:'![one](https://example.test/1.png)\n\n![two](https://example.test/2.png)\n\n![local](x.png)' }
+  const refs = parseMarkdownImageReferences(lease.markdown,lease.key)
+  const copyResources = vi.fn().mockResolvedValueOnce([refs[1]]).mockResolvedValueOnce([])
+  const convert = vi.fn(), nop = vi.fn()
+  const root = buildImageReferencePanel({ lease, refs, locked:false, current:()=>true, copyResources, convert,
+    project:'D:/images', cloud:()=>true, copyImage:nop, cancel:nop, share:nop, package:nop, receive:nop,
+    offline:nop, pin:nop, projectMigration:nop })
+  document.body.replaceChildren(root)
+  const button = (text: string) => Array.from(root.querySelectorAll('button')).find(b => b.textContent === text)!
+  root.querySelector<HTMLInputElement>('.ic-list-count input')!.click()
+  expect(button('下载本地副本').hidden).toBe(true)
+  const filter = root.querySelector('select')!
+  filter.value = '远程'; filter.dispatchEvent(new Event('change'))
+  expect(button('下载本地副本').hidden).toBe(false)
+  expect(button('上传云端副本').hidden).toBe(true)
+  button('下载本地副本').click()
+  await vi.waitFor(() => expect(button('重试失败项').hidden).toBe(false))
+  button('重试失败项').click()
+  await vi.waitFor(() => expect(button('重试失败项').hidden).toBe(true))
+  expect(copyResources.mock.calls.map(c => c.slice(0,2))).toEqual([['download',refs.slice(0,2)],['download',[refs[1]]]])
+  expect(convert).not.toHaveBeenCalled()
+})

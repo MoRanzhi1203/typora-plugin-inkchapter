@@ -25,10 +25,10 @@ export class GitHubImageSession {
     const repo = this.connected.get(profile.remoteProfileId)
     return repo && this.current(profile) && JSON.stringify(repo.profile) === JSON.stringify(profile) ? repo : undefined
   }
-  async connect(profile: ImageRemoteProfile, accept: (repo: Repository) => boolean, cli = true) {
-    const check = () => { if (!this.current(profile)) throw Error('SOURCE_CHANGED') }
+  async connect(profile: ImageRemoteProfile, accept: (repo: Repository) => boolean, cli = true, signal = this.lifetime.signal) {
+    const check = () => { if (signal.aborted || !this.current(profile)) throw Error('SOURCE_CHANGED') }
     check()
-    const api = new GitHubResources(this.store, this.lifetime.signal, check, undefined, cli)
+    const api = new GitHubResources(this.store, signal, check, undefined, cli)
     const repo = await api.repository(profile)
     await api.checkDirectory(repo)
     check()
@@ -45,10 +45,10 @@ export class GitHubImageSession {
     check()
     return new GitHubResources(this.store, signal ?? this.lifetime.signal, check, undefined, this.selected(repo.profile)!.cli)
   }
-  async verify(profile: ImageRemoteProfile) {
+  async verify(profile: ImageRemoteProfile, signal = this.lifetime.signal) {
     const selected = this.selected(profile)
     if (!selected) throw Error('ACCESS_UNVERIFIED')
-    const api = this.access(selected, this.lifetime.signal)
+    const api = this.access(selected, signal)
     const repo = await api.recheck(selected)
     await api.checkDirectory(repo)
     return repo

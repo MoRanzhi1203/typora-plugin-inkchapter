@@ -133,7 +133,15 @@ export class ImageManagementSettingTab extends SettingTab {
   private connectionRequest = 0
   private closeGallery?: () => void
   private galleryRoot?: HTMLElement
-  onhide() { this.connectionRequest++; this.closeGallery?.(); this.closeGallery = undefined }
+  private pendingConnection?: AbortController
+  suspend() {
+    this.connectionRequest++
+    this.pendingConnection?.abort()
+    this.pendingConnection = undefined
+    this.closeGallery?.()
+    this.closeGallery = undefined
+  }
+  onhide() { this.suspend() }
 
   openLibrary() {
     const root = this.galleryRoot, host = this.host.gallery?.()
@@ -153,7 +161,7 @@ export class ImageManagementSettingTab extends SettingTab {
   }
 
   private render(): void {
-    this.closeGallery?.(); this.closeGallery = undefined
+    this.suspend()
     preserveSettingsScroll(this.containerEl, () => {
       this.containerEl.classList.add('inkchapter-settings', 'inkchapter-settings-image')
       while (this.containerEl.firstChild) this.containerEl.removeChild(this.containerEl.firstChild)
@@ -425,7 +433,7 @@ export class ImageManagementSettingTab extends SettingTab {
 
   // Typora can keep this tab mounted across a file change without calling onshow.
   documentChanged(): void {
-    this.connectionRequest++
+    this.suspend()
     const panel = this.scopePanelEl
     if (!panel?.isConnected) return
     this.scopeContext = null
@@ -1077,14 +1085,16 @@ export class ImageManagementSettingTab extends SettingTab {
         button.textContent = connected ? '断开连接' : '用' + method + '连接'
         button.onclick = async () => {
           if (connected) { session.disconnect(profile); this.render(); return }
+          this.pendingConnection?.abort()
+          const pending = this.pendingConnection = new AbortController()
           button.disabled = true
           try {
-            const ok = await session.connect(profile, repo => button.isConnected && this.host.confirm(
+            const ok = await session.connect(profile, repo => !pending.signal.aborted && button.isConnected && this.host.confirm(
               '在本窗口使用' + method + '访问 ' + profile.owner + '/' + profile.repository + '（' +
               (repo.private ? '私有' : '公开，上传的图片将公开可见') + '）？\n分支：' + repo.branch +
-              '，目录：' + (profile.remoteDirectory || '/') + '。仅连接，不上传。'), cli)
+              '，目录：' + (profile.remoteDirectory || '/') + '。仅连接，不上传。'), cli, pending.signal)
             if (ok) this.render()
-          } catch (error) { this.host.notify(githubErrorMessage(error) ?? '连接失败，请检查' + method + '、仓库可见性、分支和目录权限。', 'error') }
+          } catch (error) { if (!pending.signal.aborted) this.host.notify(githubErrorMessage(error) ?? '连接失败，请检查' + method + '、仓库可见性、分支和目录权限。', 'error') }
           finally { button.disabled = false }
         }
       })
@@ -1244,7 +1254,9 @@ export class ImageManagementSettingTab extends SettingTab {
     try {
       const session = this.host.githubSession?.()
       if (session?.selected(profile)) {
-        const repo = await session.verify(profile)
+        this.pendingConnection?.abort()
+        const pending = this.pendingConnection = new AbortController()
+        const repo = await session.verify(profile, pending.signal)
         if (live()) target.textContent = '网络、认证、仓库、分支和目录读取通过。' + (repo.private ? '私有仓库。' : '公开仓库。') +
           (repo.writable ? '仓库允许推送，未试写文件。' : '未确认写入权限。')
         return

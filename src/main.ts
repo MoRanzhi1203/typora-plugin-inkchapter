@@ -17,7 +17,10 @@ import { SourceSession, inkchapterRendererId } from './modules/source-session'
 import { migrateLegacyIndentMarkers } from './heading-numbering/paragraph-layout-store'
 import { imagePlacementCandidate } from './image-management/image-placement-candidate'
 import { inlineDocumentIssue, insertImageTokens } from './image-management/image-source-insertion'
-import { bindInlineFiles, imageObjectName, imageInsertionPoint, inlineFileTokens, convertImageReferences, insertedLocalImages, inspectImageBytes, validateImageData, type InlineOperation } from './image-management/image-inline'
+import { imageBatch } from './image-management/image-batch'
+import { galleryPath, transferGalleryItem } from './image-management/gallery-transfer'
+import { migrationPathExists } from './image-management/migration-path-exists'
+import { readLocal, decodeInlineImage, bindInlineFiles, imageObjectName, imageInsertionPoint, inlineFileTokens, convertImageReferences, insertedLocalImages, inspectImageBytes, validateImageData, type InlineOperation } from './image-management/image-inline'
 import { figureBindings, firstFigureName } from './image-management/managed-figure'
 import type { FirstFigureName } from './image-management/image-caption'
 import { editImage, imageAt } from './image-management/image-properties'
@@ -695,7 +698,16 @@ export default class extends Plugin<InkChapterSettings> {
     return '首次启用：批量操作会先显示预览，确认后才会上传/下载；默认不改写 Markdown。'
   }
 
-  /** V5.1 — 图片设置入口（面板“图片设置…”）。 */
+  private async revealImage(file: string, current: () => boolean) {
+    try {
+      if (!await migrationPathExists(file) || !current()) return '图片或文档已变化。'
+      const shell = (globalThis as { reqnode?: (name: string) => { shell?: { showItemInFolder(file: string): void } } }).reqnode?.('electron').shell
+      if (!shell?.showItemInFolder) throw Error('当前宿主不支持定位文件。')
+      shell.showItemInFolder(file)
+      return '已请求定位图片。'
+    } catch { return '无法定位，请检查本地图片及所在目录。' }
+  }
+
   private openGalleryEntry() {
     this.openImageSettingsEntry()
     queueMicrotask(() => this.imageSettingsTab?.openLibrary())
@@ -716,10 +728,7 @@ export default class extends Plugin<InkChapterSettings> {
         if (!valid()) throw Error('图库或图片已变化，请刷新。')
         if (action === '打开所在目录') {
           if (cloud || !path.isAbsolute(item.address)) throw Error('无法定位本地图片。')
-          const shell = (globalThis as { reqnode?: (name: string) => { shell?: { showItemInFolder(file: string): void } } }).reqnode?.('electron').shell
-          if (!shell?.showItemInFolder) throw Error('当前宿主不支持定位文件。')
-          shell.showItemInFolder(item.address)
-          return '已请求定位图片。'
+          return this.revealImage(item.address, valid)
         }
         const clipboard = imageClipboard(() => this.app.workspace.activeFile ?? null)
         if (action === '复制图片') {
@@ -1000,6 +1009,7 @@ export default class extends Plugin<InkChapterSettings> {
   }
 
   /** 原生图片右键菜单「下载并转为本地引用（墨章）」：复用/下载后只改当前引用。 */
+  private imagePanelTask?: AbortController
   private imageConversion?: AbortController
   private imageList?: { lease: SourceLease; refs: ReturnType<typeof parseMarkdownImageReferences>; panel: HTMLElement; locked: boolean; library: string | null; project: string | null; view: ReturnType<ObjectNumberPersistenceService['getObjectRegistry']> | undefined; missing?: ReadonlySet<string> }
   private uploaderPort?:ReturnType<typeof installedUploader>
@@ -1018,6 +1028,7 @@ export default class extends Plugin<InkChapterSettings> {
       this.effectiveObjectNumberingCache = null
       dismissDialog()
       this.cancelDiagnosticRefresh()
+      this.imagePanelTask?.abort()
       this.imageList = undefined
       this.documentHubAssetKnowledge.clear()
       this.gallerySelection.clear()
@@ -1050,6 +1061,53 @@ export default class extends Plugin<InkChapterSettings> {
     try { return utilities.host.isSourceLocked() } catch { return true }
   }
 
+  private async copyImageResources(action: 'upload' | 'download', rows: ReturnType<typeof parseMarkdownImageReferences>,
+    lease: SourceLease, report: (text: string) => void) {
+    const transfer = this.captureImageTransfer(), ctx = this.galleryHost(), download = this.imageDownloadService
+    if (!transfer || !ctx || this.imageConversion || !this.source.isCurrent(lease)) {
+      report('请检查文档版本、图片设置和运行中的任务。'); return []
+    }
+    const remote = action === 'upload' ? ctx.session?.destination(transfer.settings) : undefined
+    const project = resolveImagePlacement(lease.key, transfer.settings, 'project')
+    if (action === 'upload' ? !remote : !project || !download) {
+      report(action === 'upload' ? '请连接默认图库并启用 GitHub 上传。' : '请核对项目目录和下载服务。'); return []
+    }
+    const target = remote ? galleryPath(remote) + (remote.private ? '（私有）' : '（图片将公开）') : project
+    if (!window.confirm('复制所选 ' + rows.length + ' 处图片到 ' + target + '？保留原图和文稿路径。')) return []
+    const task = this.imageConversion = new AbortController()
+    this.imagePanelTask = task
+    const current = () => !task.signal.aborted && this.imageList?.lease === lease && transfer.current() && ctx.current() &&
+      (!remote || ctx.session?.selected(remote.profile) === remote)
+    const verify = async () => await this.refreshImageTransfer(current) && this.source.disk.allows(lease.key, lease.markdown)
+    let detail = ''
+    try {
+      const { failed, text } = await imageBatch(rows, current, async ref => {
+        if (!await verify()) throw Error('文档或图片配置发生变化。')
+        const { fsPath, decoded, kind } = ref.resolved
+        if (remote) {
+          if (!fsPath && kind !== 'data') throw Error('请选择本地或内嵌图片。')
+          const read = async () => {
+            if (!await verify()) throw Error('文档或图片配置发生变化。')
+            return fsPath ? readLocal(fsPath) : decodeInlineImage(decoded)
+          }
+          return transferGalleryItem({ ...ctx, current }, { name:'', address:'', size:0, read }, undefined, remote, false, task.signal, true)
+        }
+        if (kind !== 'remote' || !download || !project) throw Error('请选择远端图片并配置项目目录。')
+        const saved = await download.download({ url:decoded, placement:'project', projectDirectory:project,
+          documentPath:lease.key, signal:task.signal, current, revalidatePolicy:verify })
+        if (!saved.ok) throw Error(saved.message)
+        return saved.reused ? '已复用' : '已复制'
+      }, report, (ref, _, error) => {
+        if (error && detail.length < 230) detail += '；第 ' + ref.startLine + ' 行：' + error
+      })
+      report(text + detail)
+      return failed
+    } finally {
+      if (this.imageConversion === task) this.imageConversion = undefined
+      if (this.imagePanelTask === task) this.imagePanelTask = undefined
+    }
+  }
+
   private documentImageList(clipboard: ReturnType<typeof imageClipboard>, lease: SourceLease,
     refs: ReturnType<typeof parseMarkdownImageReferences>, settings: ImageSettings, resources: number): HTMLElement | undefined {
     try {
@@ -1062,19 +1120,24 @@ export default class extends Plugin<InkChapterSettings> {
       const panel = buildImageReferencePanel({
         lease, refs, locked, view, resources, library, project,
         remote: !!this.imageGitHubSession,
+        copyResources: (action, rows, report) => this.copyImageResources(action, rows, lease, report),
+        reveal: file => this.revealImage(file, () => this.imageList?.panel === panel && this.source.isCurrent(lease)),
         loadGallery: async (items, report) => {
           const session = this.imageGitHubSession
           if (!session || this.imageConversion || !this.source.isCurrent(lease)) return report('请检查图库连接、任务和文档版本。')
           if (items.some(item => !session.match(item.url))) return report('请先连接图片对应的图库，核对分支和路径。')
           if (!window.confirm('加载选中的 ' + items.length + ' 处图库图片供本稿显示和导出？私有图片内容将包含在导出文件中。切稿、编辑或断开后需重新加载。')) return
-          const task = this.imageConversion = new AbortController()
+          const task = this.imagePanelTask = this.imageConversion = new AbortController()
           const current = () => !this.source.disposed && this.source.isCurrent(lease) && this.imageSettingsForEditor().enabled
           try {
             report('正在读取选中的图库图片…')
             const count = await this.gallerySelection.load(session,items,task.signal,current)
             report('已加载 ' + count + ' 张图库图片，可随本稿导出。')
           } catch (e) { report(task.signal.aborted ? '已取消加载。' : githubErrorMessage(e) ?? '未能加载，请核对文稿、图片格式及图库权限。') }
-          finally { if (task === this.imageConversion) this.imageConversion = undefined }
+          finally {
+            if (task === this.imageConversion) this.imageConversion = undefined
+            if (task === this.imagePanelTask) this.imagePanelTask = undefined
+          }
         },
         cloud: () => !!this.imageGitHubSession?.destination(this.imageSettingsForEditor()),
         current: () => this.imageList?.panel === panel && this.source.isCurrent(lease),
@@ -2995,7 +3058,7 @@ export default class extends Plugin<InkChapterSettings> {
         },
         // V5.1 — 文档管理中心图片区：状态方块点击后展示当前文档策略与批量入口。
         documentHub: {
-          releaseImages: () => { this.imageList = undefined },
+          releaseImages: () => { this.imagePanelTask?.abort(); this.imageList = undefined },
           getImageSummary: () => {
             try { return this.buildDocumentHubImageSummary(contentBlockClipboard) } catch { return null }
           },
@@ -4779,7 +4842,7 @@ export default class extends Plugin<InkChapterSettings> {
           this.refreshActiveImageScope()
         },
       })
-      settingsHome.addPage({ id: 'images', title: '图片与资源', view: imageTab })
+      settingsHome.addPage({ id: 'images', title: '图片与资源', view: imageTab, suspend: () => imageTab.suspend() })
       this.imageSettingsTab = imageTab
       console.log('[InkChapter] image settings tab registered')
     } catch (e) {
