@@ -276,6 +276,20 @@ export class DocumentHubController {
       && !this.model.diagnostics.some(item => item.id === this.selectedDiagnosticId)) {
       this.selectedDiagnosticId = null
     }
+    this.paintStatus(view, model)
+    if (this.mode === 'expanded') this.renderPanel()
+  }
+
+  /** Pending diagnostics only change the square; the settled update refreshes image offsets. */
+  updatePendingImageStatus(view: DocumentStatusView): boolean {
+    if (!this.isOpen() || this.tab !== 'images' || !this.model || this.model.locked !== view.locked) return false
+    this.model = { ...this.model, status: view }
+    this.statusView = view
+    this.paintStatus(view, this.model)
+    return true
+  }
+
+  private paintStatus(view: DocumentStatusView, model: DocumentHubModel): void {
     const el = this.statusEl!
     el.dataset['status'] = view.code
     el.dataset['errorCount'] = String(view.errorCount)
@@ -297,7 +311,6 @@ export class DocumentHubController {
     if (this.squareEl) this.squareEl.style.backgroundColor = view.color
     if (this.lockFrameEl) this.lockFrameEl.style.borderColor = view.locked ? 'currentColor' : 'transparent'
     this.positionRoot()
-    if (this.mode === 'expanded') this.renderPanel()
   }
 
   isOpen(): boolean {

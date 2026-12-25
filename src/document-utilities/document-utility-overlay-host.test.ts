@@ -818,6 +818,34 @@ describe('source notifications share the live detection scheduler', () => {
     } finally { h.dispose() }
   })
 
+  it('shows checking without rebuilding visible images until the settled source has fresh offsets', async () => {
+    vi.useFakeTimers()
+    document.body.innerHTML = '<div id="write"><p>正文</p></div>'
+    const line = document.querySelector('p')!
+    const getMarkdown = () => line.textContent + '\n\n![图](a.png)\n'
+    const getImageSummary = vi.fn(() => null)
+    const h = new DocumentUtilityOverlayHost({
+      ctx: fakeContext({ getMarkdown, getStructuralMarkdown: () => ({ markdown: getMarkdown(), structural: true }) }),
+      providers: fakeProviders(),
+      documentHub: { getImageSummary, uploadAll: vi.fn(), downloadAll: vi.fn(), checkDualLink: vi.fn(), openImageSettings: vi.fn() },
+    })
+    try {
+      h.mount()
+      await vi.advanceTimersByTimeAsync(900)
+      h['documentHub']!.switchTab('images')
+      expect(getImageSummary).toHaveBeenCalled()
+      getImageSummary.mockClear()
+      const status = document.querySelector<HTMLElement>('.inkchapter-doc-status')!
+      line.firstChild!.nodeValue = '正文加字'
+      await vi.advanceTimersByTimeAsync(40)
+      expect(status.dataset.status).toBe('CHECKING')
+      expect(getImageSummary).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(340)
+      expect(status.dataset.status).toBe('GREEN')
+      expect(getImageSummary).toHaveBeenCalledOnce()
+    } finally { h.dispose(); vi.useRealTimers() }
+  })
+
   it('recognizes isolated first-paragraph typing but never a simultaneous image or structure change', () => {
     let text = '第一段。\n\n![说明](a.png)\n'
     const h = new DocumentUtilityOverlayHost({ ctx: fakeContext({ getMarkdown: () => text,

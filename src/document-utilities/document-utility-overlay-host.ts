@@ -21245,7 +21245,7 @@ export class DocumentUtilityOverlayHost {
       if (realContent) this.reconcileHeadingContentEdits(pendingReason)
       if (previous === this.diagnostics.getSnapshot()) this.refreshDocumentHub()
     }, delay)
-    if (first && this.snapshot && !this.snapshot.errorCount && !this.snapshot.warningCount) this.refreshDocumentHub()
+    if (first && this.snapshot && !this.snapshot.errorCount && !this.snapshot.warningCount) this.refreshDocumentHub(true)
   }
 
   /** Cancel a pending debounced recompute (dispose / authoritative reconcile). */
@@ -24092,9 +24092,9 @@ export class DocumentUtilityOverlayHost {
     if (!this.disposed && this.documentHub?.isOpen() && this.documentHub.getActiveTab() === 'images') this.refreshDocumentHub()
   }
 
-  private refreshDocumentHub(): void {
+  private refreshDocumentHub(pending = false): void {
     try {
-      this.refreshDocumentHubUnsafe()
+      this.refreshDocumentHubUnsafe(pending)
     } catch (error) {
       // Fail-open: the hub is presentation-only. A failure here must NEVER
       // break the diagnostics / geometry / navigator pipeline.
@@ -24102,7 +24102,7 @@ export class DocumentUtilityOverlayHost {
     }
   }
 
-  private refreshDocumentHubUnsafe(): void {
+  private refreshDocumentHubUnsafe(pending: boolean): void {
     const hub = this.documentHub
     if (!hub) return
     const projection = deriveDocumentProblemsProjection(this.snapshot)
@@ -24214,6 +24214,7 @@ export class DocumentUtilityOverlayHost {
       hintCount: noDoc ? 0 : projection.hintCount,
     }
     const view = buildDocumentStatusView(facts, locked)
+    if (pending && !noDoc && view.code === 'CHECKING' && hub.updatePendingImageStatus(view)) return
     // Opening triggers onOpen after isOpen becomes true. The status square
     // never consumes the asset summary or its asynchronous index refresh.
     const image = hub.isOpen() && hub.getActiveTab() === 'images' && documentPath && !snapshotStale ? this.opts.documentHub?.getImageSummary?.() ?? null : null
