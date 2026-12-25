@@ -21276,6 +21276,10 @@ export class DocumentUtilityOverlayHost {
     this.contentBlockToolbar?.syncGeometry()
   }
 
+  closeImagePanel(): void {
+    if (this.documentHub?.getActiveTab() === 'images') this.documentHub.close()
+  }
+
   closeImageEditor(): void { this.contentBlockToolbar?.dropImageBar() }
 
   openImageEditor(img: HTMLImageElement): void {

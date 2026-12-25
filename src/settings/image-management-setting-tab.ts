@@ -151,7 +151,11 @@ export class ImageManagementSettingTab extends SettingTab {
   openConnection(profile: ImageRemoteProfile) {
     this.selectedRemoteProfileId = profile.remoteProfileId
     this.render()
-    this.credentialStatusEl?.scrollIntoView({ block: 'center' })
+    // Run after preserveSettingsScroll restores the previous position on the next frame.
+    const target = this.credentialStatusEl
+    requestAnimationFrame(() => {
+      if (target?.isConnected && target === this.credentialStatusEl) target.scrollIntoView({ block: 'center' })
+    })
   }
   openLibrary() {
     const root = this.galleryRoot, host = this.host.gallery?.()
@@ -1091,11 +1095,11 @@ export class ImageManagementSettingTab extends SettingTab {
     })
 
     this.addSetting(s => {
-      s.addName('凭据与连接状态')
       const session = this.host.githubSession?.()
-      let remember = !!session?.canRemember && profile?.visibility !== 'public'
+      const active = profile && session?.selected(profile)
+      let remember = !!profile && !!session?.canRemember && profile.visibility !== 'public'
+      s.addName(remember && !active ? '在本机记住私有图库授权' : '凭据与连接状态')
       if (profile && session) {
-        const active = session.selected(profile)
         if (active) s.addBadge((active.cli ? 'GitHub CLI' : '本机 Token') + (active.remembered ? ' · 已记住' : ' · 仅本次'))
         else if (remember) {
           s.addCheckbox(cb => {
@@ -1103,7 +1107,7 @@ export class ImageManagementSettingTab extends SettingTab {
             cb.setAttribute('aria-label', '在本机记住私有图库授权')
             cb.onchange = () => { remember = cb.checked }
           })
-          s.addDescription('在本机记住私有图库授权。取消勾选仅连接本窗口；断开可忘记授权，不会退出 GitHub。')
+          s.addDescription('取消勾选后仅连接本窗口。断开可忘记授权，不会退出 GitHub。')
         }
         if (!active && session.remembered(profile)) s.addButton(button => {
           button.textContent = '忘记授权'

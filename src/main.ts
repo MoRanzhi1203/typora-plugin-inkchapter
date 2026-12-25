@@ -1149,6 +1149,7 @@ export default class extends Plugin<InkChapterSettings> {
         connectPrivate: url => {
           const profile = this.imageGitHubSession?.connectionFor(url)
           if (profile) return () => {
+            this.documentUtilities?.host.closeImagePanel()
             this.openImageSettingsEntry()
             queueMicrotask(() => this.imageSettingsTab?.openConnection(profile))
           }
