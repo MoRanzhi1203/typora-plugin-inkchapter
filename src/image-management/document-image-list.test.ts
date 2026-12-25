@@ -403,3 +403,25 @@ it('shares the entire document without a selection and lets the user specify the
   expect(share.mock.calls.map(args=>args.slice(0,2))).toEqual([['mixed',false],['zip',true]])
   expect(nop).not.toHaveBeenCalled()
 })
+
+it('retains independent receipts only for the same bytes until the next explicit verification',async () => {
+  const lease = { key:'D:/paper.md',editor:{},renderer:'test',revision:1,generation:1,markdown:'![图](a.png)' }
+  const refs = parseMarkdownImageReferences(lease.markdown,lease.key), id = refs[0].referenceId
+  const copyResources = vi.fn(), nop = vi.fn()
+  const root = buildImageReferencePanel({lease,refs,locked:false,current:()=>true,copyResources,project:'D:/assets',library:'D:/lib',
+    copyImage:nop,cancel:nop,convert:nop,share:nop,package:nop,receive:nop,offline:nop,pin:nop,projectMigration:nop})
+  document.body.replaceChildren(root)
+  const boxes = root.querySelectorAll<HTMLInputElement>('.ic-image-save input')
+  const run = async (hash:string,project:string,gallery:string,expected:string[],verify=false) => {
+    const proof = {hash,size:200,copies:{project,gallery,cloud:'unknown'},addresses:{}}
+    copyResources.mockResolvedValueOnce({proofs:new Map([[id,proof]]),failed:[],text:'已核对'})
+    const btn = Array.from(root.querySelectorAll('button')).find(b=>b.textContent===(verify?'核验资源':'保存副本'))!
+    btn.click()
+    await vi.waitFor(()=>expect(Array.from(root.querySelectorAll<HTMLElement>('.ic-copy-state i'),n=>n.dataset.state)).toEqual(expected))
+  }
+  await run('a','verified','unknown',['verified','unknown','unknown'])
+  boxes[0].click(); boxes[1].click()
+  await run('a','unknown','verified',['verified','verified','unknown'])
+  await run('b','unknown','verified',['unknown','verified','unknown'])
+  await run('b','failed','missing',['failed','missing','unknown'],true)
+})

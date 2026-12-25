@@ -31,7 +31,7 @@ async function fixture() {
     expect(key).toBe('images/'+inspect(bytes).hash+'.png')
     return { link:'https://raw.githubusercontent.com/example/test/main/'+key, blob:'a'.repeat(40), reused:false }
   })
-  const session = { selected:()=>cloud, upload } as unknown as GitHubImageSession
+  const session = { selected:()=>cloud, upload, browse:vi.fn(async()=>({files:[]})) } as unknown as GitHubImageSession
   const options = { project, gallery, cloud, session, current:()=>true, signal:new AbortController().signal,
     confirm:vi.fn(()=>true), report:vi.fn(), refresh:async()=>true, readRemote:vi.fn(async()=>images[0]), validate:vi.fn(async()=>{}) }
   return { rows, options, images, file, markdown, upload, close:()=>fs.rm(root,{recursive:true,force:true}) }
@@ -123,5 +123,52 @@ it('cannot publish on declined disclosure, a stale snapshot, or a sensitive addr
     await expect(deliverImageDocument({ ...input,markdown:markdown+'\n![敏感](https://example.test/a?token=fixture)' })).rejects.toThrow('认证信息')
     expect(upload).not.toHaveBeenCalled()
     expect(await fs.readdir(directory)).toEqual(before)
+  } finally { await close() }
+})
+
+it('distinguishes missing, verified, untested and mismatched copies without healing them during a check',async () => {
+  const { options, rows, images, close } = await fixture()
+  try {
+    const input = { ...options,cloud:undefined }
+    const selected = [rows[1]]
+    const check = async () => (await saveImageCopies(selected,{...input,locations:[]})).proofs.get(rows[1].referenceId)!.copies
+    expect(await check()).toEqual({project:'missing',gallery:'missing',cloud:'unknown'})
+    expect(options.confirm).not.toHaveBeenCalled()
+    await saveImageCopies(selected,{...input,locations:['project','gallery']})
+    expect(await check()).toEqual({project:'verified',gallery:'verified',cloud:'unknown'})
+    const target = path.join(input.project,images[1].hash+'.png')
+    await fs.writeFile(target,new Uint8Array(images[2].bytes))
+    expect(await check()).toEqual({project:'failed',gallery:'verified',cloud:'unknown'})
+    expect(await fs.readFile(target)).toEqual(images[2].bytes)
+  } finally { await close() }
+})
+
+it('previews existing read-only public copies as reusable only after anonymous comparison',async () => {
+  const { options, file, markdown, images, upload, close } = await fixture()
+  try {
+    options.cloud.writable = false
+    const files = images.slice(1).map(i=>({path:'images/'+i.hash+'.png',size:i.bytes.length,blob:'b'.repeat(40)}))
+    const browse = vi.fn(async()=>({files,preview:async (f:typeof files[number])=>images[files.indexOf(f)+1]}))
+    Object.assign(options.session,{browse})
+    const fetcher = vi.fn(async (url:string) => new Response(new Uint8Array(images.find(i=>url.includes(i.hash))!.bytes),{headers:{'content-type':'image/png'}}))
+    vi.stubGlobal('fetch',fetcher)
+    await deliverImageDocument({...options,file,markdown,mode:'cloud',directory:path.dirname(file),source:'已保存版本'})
+    expect(options.confirm).toHaveBeenCalledWith(expect.stringContaining('复用公开链接 3 · 待上传 0'))
+    expect(browse).toHaveBeenCalledOnce()
+    expect(fetcher).toHaveBeenCalledTimes(2)
+    expect(upload).not.toHaveBeenCalled()
+  } finally { vi.unstubAllGlobals(); await close() }
+})
+
+it('embeds a recovered private reference in mixed mode even when another object has a public twin',async () => {
+  const { options, file, markdown, images, upload, close } = await fixture()
+  try {
+    const inaccessible = 'https://raw.githubusercontent.com/example/old/main/old.png'
+    const result = await deliverImageDocument({...options,file,markdown:markdown+'\n\n![旧图]('+inaccessible+')',mode:'mixed',
+      directory:path.dirname(file),source:'已保存版本',privateSource:u=>u===inaccessible,readFallback:async()=>images[0]})
+    const shared = await fs.readFile(result!.target,'utf8')
+    expect(shared).toContain('![旧图](data:image/png;base64,')
+    expect(shared).not.toContain(inaccessible)
+    expect(upload).not.toHaveBeenCalled()
   } finally { await close() }
 })

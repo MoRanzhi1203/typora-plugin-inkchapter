@@ -8,6 +8,7 @@ import type { ImageReadOptions } from './image-inline'
 import type { ImageAssetService } from './image-asset-service'
 import { isPathInside } from './image-asset-model'
 import type { MarkdownImageReference } from './image-asset-model'
+import { verifyPublicImage } from './image-remote-fetch'
 import { imageBatch } from './image-batch'
 import { extract, imageObjectName, readLocal, readImageBatch } from './image-inline'
 import { buildRemoteImageUrl } from './image-remote-index'
@@ -118,6 +119,27 @@ export interface ImageProof {
 }
 export const locationLabels = { project:'项目目录', gallery:'集中图库', cloud:'公开图库' }
 
+/** One directory snapshot per action. A missing entry still requires a fresh check before any write. */
+export function publicCopies(session: GitHubImageSession, repo: Repository, signal: AbortSignal, current: () => boolean) {
+  const list = async () => {
+    const page = await session.browse(repo, [], signal, current)
+    return { page, files:new Map(page.files.map(item => [item.path,item])) }
+  }
+  let listing: ReturnType<typeof list> | undefined
+  return async (file: string, bytes: Buffer) => {
+    if (!current() || session.selected(repo.profile) !== repo || repo.private) throw Error('ACCESS_UNVERIFIED')
+    const { page,files } = await (listing ??= list())
+    const entry = files.get(file)
+    if (!entry) return
+    if (entry.size !== bytes.length || !sameBytes((await page.preview(entry)).bytes,bytes)) throw Error('REMOTE_CONFLICT')
+    const link = buildRemoteImageUrl({ profile:{...repo.profile,urlStrategy:'raw'},branch:repo.branch,path:file })
+    if (!link) throw Error('REMOTE_PATH_INVALID')
+    await verifyPublicImage(link,bytes,false,signal)
+    if (!current() || session.selected(repo.profile) !== repo) throw Error('SOURCE_CHANGED')
+    return { link, blob:entry.blob, reused:true }
+  }
+}
+
 /** One foreground batch. Retain only receipts in the panel, never image buffers. */
 export async function saveImageCopies(rows: readonly MarkdownImageReference[], input: ImageReadOptions & {
   locations: readonly ImageSaveLocation[]; project?: string | null; gallery?: string | null
@@ -133,6 +155,9 @@ export async function saveImageCopies(rows: readonly MarkdownImageReference[], i
   const batch = await readImageBatch(rows, input)
   const proofs = new Map<string,ImageProof>()
   const jobs = []
+  const verifyOnly = !destinations.length
+  const known = new Map((verifyOnly && input.assets ? await input.assets.list() : []).map(a => [a.sha256,a.locations]))
+  const existing = cloud && session && (verifyOnly || batch.outputs.size > 1) ? publicCopies(session,cloud,input.signal,current) : undefined
   for (const { image, refs } of batch.outputs.values()) {
     const proof: ImageProof = { hash:image.hash, size:image.bytes.length, copies:{project:'unknown',gallery:'unknown',cloud:'unknown'}, addresses:{} }
     for (const ref of refs) {
@@ -144,6 +169,37 @@ export async function saveImageCopies(rows: readonly MarkdownImageReference[], i
         proof.copies[source] = 'verified'
         proof.addresses[source] = fsPath ?? remoteUrl!
       }
+    }
+    if (verifyOnly) {
+      for (const location of ['project','gallery'] as const) {
+        const root = location === 'gallery' ? gallery : project
+        if (!root || proof.copies[location] === 'verified') continue
+        const files = new Set([path.join(root,location === 'gallery' ? 'images' : '',imageObjectName(image))])
+        for (const item of known.get(image.hash) ?? []) {
+          if (item.type === (location === 'gallery' ? 'library' : 'project') && item.sha256 === image.hash &&
+              path.isAbsolute(item.locator) && isPathInside(root,item.locator)) files.add(item.locator)
+        }
+        proof.copies[location] = 'missing'
+        for (const file of files) {
+          batch.check()
+          try {
+            if (!await migrationPathExists(file)) continue
+            if (sameBytes((await readLocal(file)).bytes,image.bytes)) {
+              proof.copies[location] = 'verified'; proof.addresses[location] = file; break
+            }
+          } catch { /* Inaccessible or redirected paths are not absent. */ }
+          proof.copies[location] = 'failed'
+        }
+      }
+      if (existing && cloud && proof.copies.cloud !== 'verified') {
+        const file = [cloud.profile.remoteDirectory,imageObjectName(image)].filter(Boolean).join('/')
+        try {
+          const copy = await existing(file,image.bytes)
+          proof.copies.cloud = copy ? 'verified' : 'missing'
+          if (copy) proof.addresses.cloud = copy.link
+        } catch { proof.copies.cloud = 'failed' }
+      }
+      batch.check()
     }
     for (const location of destinations) jobs.push({ image, refs, location, proof })
   }
@@ -160,7 +216,7 @@ export async function saveImageCopies(rows: readonly MarkdownImageReference[], i
     let reused = false
     if (location === 'cloud') {
       const remotePath = [cloud!.profile.remoteDirectory,imageObjectName(image)].filter(Boolean).join('/')
-      const saved = await session!.upload(cloud!,remotePath,image.bytes,() => batch.verifyAssets(input.refresh),input.signal,current)
+      const saved = await existing?.(remotePath,image.bytes) ?? await session!.upload(cloud!,remotePath,image.bytes,() => batch.verifyAssets(input.refresh),input.signal,current)
       batch.check()
       proof.addresses.cloud = saved.link
       reused = saved.reused

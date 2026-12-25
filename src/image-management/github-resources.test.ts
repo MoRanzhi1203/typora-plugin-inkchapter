@@ -222,3 +222,17 @@ it('uses a public gallery directory proof only for the same pinned tree', async 
   const changed = open()
   await expect(changed.browse(await changed.recheck(initial),'images')).rejects.toThrow('ACCESS_UNVERIFIED')
 })
+
+it('reports a committed gallery write separately when the pinned public read fails',async () => {
+  const pub = { ...meta, private:false, visibility:'public' }
+  const { request } = fixture(pub,branch,listing(tree,[folder]),listing(next,[]),
+    { commit:{sha:next,tree:{sha:commit}},content:{sha:blob} })
+  const store = { read:async()=>({ok:true,secret:'fixture'}) } as unknown as ImageCredentialStore
+  const api = new GitHubResources(store,new AbortController().signal,()=>{},request,false,true)
+  const read = vi.spyOn(api,'read').mockRejectedValueOnce(Error('PUBLIC_IMAGE_UNVERIFIED'))
+  const before = vi.fn()
+  await expect(api.create({...repo,private:false},target,bytes,before)).rejects.toThrow('PUBLIC_UPLOAD_UNVERIFIED')
+  expect(read).toHaveBeenCalledOnce()
+  expect(request.mock.calls.filter(([input])=>input.create)).toHaveLength(1)
+  expect(before).toHaveBeenCalledOnce()
+})

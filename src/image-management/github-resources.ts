@@ -320,8 +320,14 @@ export class GitHubResources {
     const tree = String(record(record(body.commit).tree).sha)
     check(hash.test(tree))
     const saved = { ...current, commit, tree }
-    const result = await this.read(saved, file, blob)
-    check(sameBytes(result.bytes, bytes))
+    try {
+      const result = await this.read(saved, file, blob)
+      check(sameBytes(result.bytes, bytes))
+    } catch (error) {
+      // The write has a commit and blob receipt. Never retry it as a failed upload.
+      if (this.gallery) throw Error('PUBLIC_UPLOAD_UNVERIFIED')
+      throw error
+    }
     if (advance) {
       const parents = record(body.commit).parents
       check(pinned && commit !== current.commit && Array.isArray(parents) && parents.length === 1 && record(parents[0]).sha === current.commit)

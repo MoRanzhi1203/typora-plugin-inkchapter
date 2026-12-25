@@ -157,7 +157,7 @@ export function buildImageReferencePanel(input: {
         status.className = 'ic-copy-state'
         for (const key of imageLocations) {
           const mark = document.createElement('i'), state = proof?.copies[key] ?? 'unknown'
-          mark.textContent = locationLabels[key][0]; mark.dataset.state = state
+          mark.textContent = {project:'项',gallery:'库',cloud:'云'}[key]; mark.dataset.state = state
           mark.title = locationLabels[key] + '：' + labels[state]; mark.setAttribute('aria-label',mark.title)
           status.append(mark)
         }
@@ -165,8 +165,9 @@ export function buildImageReferencePanel(input: {
       }
       const detail = row.querySelector('aside')
       if (!detail) return
-      const size = item.bytes < 0 ? '' : item.bytes < 1024 ? item.bytes + ' B' : item.bytes < 1048576
-        ? (item.bytes / 1024).toFixed(1) + ' KiB' : (item.bytes / 1048576).toFixed(1) + ' MiB'
+      const bytes = proof?.size ?? item.bytes
+      const size = bytes < 0 ? '' : bytes < 1024 ? bytes + ' B' : bytes < 1048576
+        ? (bytes / 1024).toFixed(1) + ' KiB' : (bytes / 1048576).toFixed(1) + ' MiB'
       const used = refs.filter(r => proof ? proofs.get(r.referenceId)?.hash === proof.hash : r.rawDestination === ref.rawDestination).length
       detail.textContent = [img?.naturalWidth ? img.naturalWidth + ' × ' + img.naturalHeight + ' px' : '', size,
         '引用 ' + used + ' 处', fsPath, proof && 'SHA-256 ' + proof.hash,
@@ -389,7 +390,21 @@ export function buildImageReferencePanel(input: {
     if (!input.copyResources || input.locked || !rows.length || rows.some(ref => !visible.has(ref))) return report('请重新选择当前列表中的图片。')
     const result = await input.copyResources(locations, rows, report)
     if (!result || !live()) return
-    for (const [id, proof] of result.proofs) proofs.set(id, proof)
+    // A later save reports only the destinations it touched. Merge by confirmed content, never by filename.
+    const updated = new Map<string,ImageProof>()
+    for (const [id, proof] of result.proofs) {
+      const last = proofs.get(id)
+      if (locations.length && last?.hash === proof.hash) for (const key of imageLocations) {
+        if (proof.copies[key] !== 'unknown' || locations.includes(key)) continue
+        proof.copies[key] = last.copies[key]
+        if (last.addresses[key]) proof.addresses[key] = last.addresses[key]
+      }
+      proofs.set(id, proof); updated.set(proof.hash,proof)
+    }
+    for (const [id, proof] of proofs) {
+      const next = updated.get(proof.hash)
+      if (next) proofs.set(id,next)
+    }
     retry = result.failed.length ? { locations, refs:result.failed } : undefined
     for (const row of items) row.describe()
     showCount(); report(result.text)

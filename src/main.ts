@@ -1088,7 +1088,7 @@ export default class extends Plugin<InkChapterSettings> {
     if (!transfer || !ctx || this.imageConversion || !this.source.isCurrent(lease)) {
       report('请检查文档版本、图片设置和运行中的任务。'); return
     }
-    const cloud = locations.includes('cloud') ? ctx.session?.destination(transfer.settings) : undefined
+    const cloud = !locations.length || locations.includes('cloud') ? ctx.session?.destination(transfer.settings) : undefined
     const task = this.imageConversion = new AbortController()
     this.imagePanelTask = task
     const current = () => !task.signal.aborted && this.imageList?.lease === lease && transfer.current() && ctx.current() &&

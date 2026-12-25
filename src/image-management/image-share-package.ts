@@ -13,7 +13,7 @@ import type { ImageReadOptions } from './image-inline'
 import type { ImageAssetService } from './image-asset-service'
 import type { Repository } from './github-resources'
 import type { GitHubImageSession } from './github-image-session'
-import { galleryPath } from './gallery-transfer'
+import { galleryPath, publicCopies } from './gallery-transfer'
 import { parseMarkdownImageReferences } from './image-asset-model'
 import { buildRemoteImageUrl } from './image-remote-index'
 import { imageRequestTarget, validateRemoteImageUrl } from './image-remote-url'
@@ -422,15 +422,23 @@ export async function deliverImageDocument(input: ImageReadOptions & {
       }
     }
   }
-  const pending = mode === 'cloud' ? [...batch.outputs.values()].filter(g => !links.has(g.image.hash)) : []
-  if (pending.length && (!cloud?.writable || cloud.private || session?.selected(cloud.profile) !== cloud))
-    throw Error('需要上传 ' + pending.length + ' 个资源，请先连接可写公开图库。')
   const planned = new Map<string,string>()
-  for (const { image } of pending) {
-    const key = [cloud!.profile.remoteDirectory,imageObjectName(image)].filter(Boolean).join('/')
-    const url = buildRemoteImageUrl({ profile:{...cloud!.profile,urlStrategy:'raw'},branch:cloud!.branch,path:key })
-    if (!url || candidate(url) !== url) throw Error('无法生成安全公开直链。')
-    planned.set(image.hash,url)
+  const pending = []
+  if (mode === 'cloud') {
+    const existing = cloud && session && !cloud.private && session.selected(cloud.profile) === cloud
+      ? publicCopies(session,cloud,signal,input.current) : undefined
+    for (const group of batch.outputs.values()) {
+      const { image } = group
+      if (links.has(image.hash)) continue
+      if (!cloud || !existing) throw Error('请先连接公开图库，核对已有副本或上传缺失图片。')
+      const key = [cloud.profile.remoteDirectory,imageObjectName(image)].filter(Boolean).join('/')
+      const url = buildRemoteImageUrl({ profile:{...cloud.profile,urlStrategy:'raw'},branch:cloud.branch,path:key })
+      if (!url || candidate(url) !== url) throw Error('无法生成安全公开直链。')
+      const copy = await existing(key,image.bytes)
+      if (copy) links.set(image.hash,copy.link)
+      else { pending.push(group); planned.set(image.hash,url) }
+    }
+    if (pending.length && !cloud?.writable) throw Error('需要上传 ' + pending.length + ' 个资源，请先连接可写公开图库。')
   }
   const patches = new Map<number,{start:number;before:string;after:string}>()
   let length = Buffer.byteLength(markdown)
@@ -439,7 +447,7 @@ export async function deliverImageDocument(input: ImageReadOptions & {
     if (patches.has(start)) continue
     if (start < 0 || markdown.slice(start,ref.destinationEnd) !== original) throw Error('图片地址位置无法安全核对。')
     let after = mode === 'zip' ? 'assets/' + imageObjectName(image) : direct.get(ref.referenceId) ?? links.get(image.hash) ?? planned.get(image.hash)
-    if (!after || mode === 'mixed' && ref.resolved.kind === 'data') {
+    if (!after || mode === 'mixed' && (ref.resolved.kind === 'data' || batch.recoveredUrls.has(ref.resolved.decoded))) {
       embedded.add(image.hash)
       after = ref.resolved.kind === 'data' ? original : 'data:image/' + image.format + ';base64,' + image.bytes.toString('base64')
     }
