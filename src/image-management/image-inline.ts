@@ -349,7 +349,7 @@ export async function verifyImageTargets(targets: ReadonlyMap<string,string>, cu
 }
 
 export async function convertImageReferences(input: ImageReadOptions & {
-  markdown: string; file: string; action: InlineOperation | 'cloud'; directory?: string
+  markdown: string; file: string; action: InlineOperation | 'cloud' | 'save'; directory?: string
   upload?: (image: ReturnType<typeof inspect>, beforeWrite: () => Promise<void>) => Promise<string>
   targets?: readonly string[]; target?: string
   approveExtraction?: (references: number, unique: number, bytes: number) => boolean
@@ -357,6 +357,7 @@ export async function convertImageReferences(input: ImageReadOptions & {
 }) {
   const { markdown, file, action, directory } = input
   if (Buffer.byteLength(markdown) > total) throw Error('文档超过 32 MiB，请使用资源包')
+  if (action === 'save' && (!input.targets?.length || !input.readImage || !input.beforeCopy)) throw Error('缺少保存目标或授权')
   if (action === 'cloud' && (!input.targets?.length || !input.upload)) throw Error('请选择图片并连接云端图库')
   const refs = parseMarkdownImageReferences(markdown, file)
   const targets = input.targets && new Set(input.targets)
@@ -387,7 +388,7 @@ export async function convertImageReferences(input: ImageReadOptions & {
   }
   for (const {ref, image} of entries) {
     const { fsPath, kind } = ref.resolved
-    if (action === 'extract' || action === 'migrate' || action === 'cloud') pending.push({ ref, image })
+    if (action === 'extract' || action === 'migrate' || action === 'cloud' || action === 'save') pending.push({ ref, image })
     else if (action === 'relative' || action === 'absolute') {
       if (!fsPath) throw Error('请先提取内嵌图片')
       const value = action === 'relative' ? path.relative(path.dirname(file), fsPath) : fsPath
@@ -431,11 +432,12 @@ export async function convertImageReferences(input: ImageReadOptions & {
     redoTargets.set(dest,image.hash)
     expectedFiles.set(dest, image.hash)
     files.set(image.hash, dest)
-    replace(ref, relativeMarkdownImagePath(file, dest))
+    if (action !== 'save') replace(ref, relativeMarkdownImagePath(file, dest))
   }
   check()
   const result = applySourcePatches(markdown, patches)
-  if (pending.length) {
+  if (action === 'save') await verifyAssets()
+  else if (pending.length) {
     const after = parseMarkdownImageReferences(result, file)
     if (after.length !== refs.length) throw Error('迁移后引用数量不一致')
     const indices = new Map(refs.map((r,i) => [r.referenceId,i]))

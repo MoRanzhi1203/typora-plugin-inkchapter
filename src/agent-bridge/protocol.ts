@@ -111,7 +111,8 @@ export function isNumbered(format: unknown): format is NumberedFormat {
 }
 export type Format = typeof formats[number]
 export const transfers = ['embed', 'extract', 'relative', 'absolute', 'migrate', 'upload', 'download'] as const
-export type Transfer = typeof transfers[number]
+// Saving a copy is limited to the handed-off document conversion tool.
+export type Transfer = typeof transfers[number] | 'save'
 export type Args = { docId?: string; version?: string; offset?: number; sectionId?: string; severity?: string
   capabilityId?: string; schemaVersion?: number; generation?: number; input?: Record<string, unknown>
   index?: number; targetId?: string; dispatchId?: string; purpose?: typeof dispatchPurposes[number]; note?: string
@@ -185,7 +186,7 @@ export const tasks = {
   inkchapter_plan_image_insert: schema({ ...placement,index:offset,name:{ type:'string',maxLength:120 } }),
   inkchapter_plan_image_replace: schema({ ...placement,targets:{ type:'array',minItems:1,maxItems:1,items:schema({ resourceId:id }) } }),
   inkchapter_execute_image_placement: verifiedExecution,
-  inkchapter_plan_image_conversion: schema({ ...action,action:{ type:'string',enum:['embed','extract','relative','absolute','migrate'] },
+  inkchapter_plan_image_conversion: schema({ ...action,action:{ type:'string',enum:['embed','extract','relative','absolute','migrate','save'] },
     target:{ type:'string',enum:['document-directory'] },conflict:{ type:'string',enum:['reject'] },
     targets:{ type:'array',minItems:1,maxItems:24,items:schema({ resourceId:id }) } }),
   inkchapter_execute_image_conversion: schema({ taskId:id,ownerEpoch:id }),
@@ -264,7 +265,7 @@ export function permitted(permissions: readonly Permission[], service: { formats
   const has = (p: Permission) => permissions.includes(p)
   const formats = has('export') ? service.formats() : []
   const actions = !has('resources') ? [] : service.actions().filter(a => a === 'upload' ? has('transfer') && has('remoteWrite') :
-    a === 'download' ? has('transfer') : has('migrate'))
+    a === 'download' ? has('transfer') : a !== 'save' && has('migrate'))
   const gallery = has('gallery') ? service.gallery() : []
   const place = has('imagePlace') && has('sourceImages') && !!service.placement?.()
   const conversions = has('imageConvert') ? service.actions().filter(a => a !== 'download' && a !== 'upload' &&

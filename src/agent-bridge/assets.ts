@@ -80,27 +80,39 @@ export async function validateReference(lease: SourceLease, index: number, line:
     throw error instanceof Refusal ? error : new Refusal('TARGET_UNSAFE')
   }
 }
-const titles = { embed: '内嵌图片', extract: '提取图片', relative: '改为相对路径', absolute: '改为绝对路径', migrate: '复制并迁移引用' }
+const titles = { save:'保存图片副本', embed: '内嵌图片', extract: '提取图片', relative: '改为相对路径', absolute: '改为绝对路径', migrate: '复制并迁移引用' }
 function conversion(ports: AssetPorts, lease: SourceLease, refs: MarkdownImageReference[], action: keyof typeof titles, scoped:boolean): TaskPlan {
-  const copy = action === 'extract' || action === 'migrate'
+  const save = action === 'save'
+  if (save && !scoped) throw new Refusal('PERMISSION_DENIED')
+  const copy = save || action === 'extract' || action === 'migrate'
   const target = scoped && copy ? documentFolder(lease) : undefined
   let folder = target?.folder ?? '', stamp = target?.parent ?? '', total = 0
+  // Bind each source once per pass; repeated occurrences keep their own target IDs.
+  const sources = new Map<string,{ ref:MarkdownImageReference; hash:string; size:number }>()
   const images = refs.map(r => {
-    if ((action === 'extract') !== (r.resolved.kind === 'data')) throw new Refusal('INVALID_REQUEST')
+    if (!save && (action === 'extract') !== (r.resolved.kind === 'data')) throw new Refusal('INVALID_REQUEST')
+    const key = r.resolved.fsPath ?? r.resolved.decoded
+    const prior = sources.get(key)
+    if (prior) {
+      if ((total += prior.size) > 32 * 1024 * 1024) throw new Refusal('LIMIT_EXCEEDED')
+      return prior
+    }
     const image = imageAt(lease, r)
     total += image.bytes.length
     if (total > 32 * 1024 * 1024) throw new Refusal('LIMIT_EXCEEDED')
-    return { hash: image.hash, size: image.bytes.length, format: image.format }
+    const source = {ref:r,hash:image.hash,size:image.bytes.length}
+    sources.set(key,source)
+    return source
   })
   const copied = new Map<string,string>()
   const verify = () => {
     if (copy && (!folder || identity(folder, true) !== stamp)) throw new Refusal('TARGET_UNSAFE')
-    refs.forEach((ref,i) => { if (imageAt(lease, ref).hash !== images[i].hash) throw new Refusal('RESOURCE_CHANGED') })
+    for (const {ref,hash} of sources.values()) if (ref.resolved.fsPath && imageAt(lease,ref).hash !== hash) throw new Refusal('RESOURCE_CHANGED')
     for (const [file,hash] of copied) if (inspect(readVerified(file,single,folder)).hash !== hash) throw new Refusal('RESOURCE_CHANGED')
   }
   return {
     preview: () => ({ title: titles[action], folder: copy && !scoped, canRun: !copy || !!folder, lines: [
-      '将更新 ' + refs.length + ' 处编辑器引用，不主动保存。' + (copy ? '按内容哈希命名；同内容复用，不覆盖，不删除来源。撤销正文不会删除副本。' : ''),
+      save ? '仅保存所选图片副本，保留原引用。' : '将更新 ' + refs.length + ' 处编辑器引用，不主动保存。' + (copy ? '按内容哈希命名；同内容复用，不覆盖，不删除来源。撤销正文不会删除副本。' : ''),
       ...(action === 'absolute' ? ['绝对路径会写入正文，可被授予正文权限的客户端读取。'] : []),
       ...(copy ? ['目标：' + (folder || '请选择目录')] : []),
       ...refs.map((r,i) => '第 ' + r.startLine + ' 行 · ' + (r.resolved.fsPath || '内嵌') + ' · ' + images[i].size + ' 字节 · ' + images[i].hash.slice(0,12)),
@@ -116,9 +128,17 @@ function conversion(ports: AssetPorts, lease: SourceLease, refs: MarkdownImageRe
       const current = () => {
         try { ctx.check(); return convert === ports.convert() && (!copy || identity(folder, true) === stamp) } catch { return false }
       }
-      verify(); ctx.check()
+      // Return the task receipt before a synchronous image reader can trigger decode callbacks.
+      await Promise.resolve()
+      ctx.check(); verify()
       const result = await convert({ markdown: lease.markdown, file: lease.key, action, targets: refs.map(r => r.referenceId),
         current, directory: folder, progress: ctx.progress, validate: validateImageData,
+        ...(scoped && { readImage:(file:string)=>{
+          const image = inspect(readVerified(file,single,path.dirname(lease.key)))
+          const source = sources.get(file)
+          if (source && source.hash !== image.hash) throw new Refusal('RESOURCE_CHANGED')
+          return image
+        } }),
         beforeCopy: async () => { if (ctx.beforeEffect) await ctx.beforeEffect(); ctx.effect(); return current() },
       })
       await result.verifyAssets(); verify(); ctx.check()
@@ -127,6 +147,10 @@ function conversion(ports: AssetPorts, lease: SourceLease, refs: MarkdownImageRe
         if (!images.some(i => i.hash === image.hash)) throw new Refusal('RESOURCE_CHANGED')
         copied.set(file,image.hash)
         ctx.verified({ result: 'FILE_VERIFIED', bytes: image.bytes.length, sha256: image.hash })
+      }
+      if (save) {
+        if (result.changed || !result.files.length || result.markdown !== lease.markdown) throw new Refusal('RESOURCE_CHANGED')
+        return
       }
       if (result.changed) await ctx.commit(result.markdown, verify)
       else ctx.verified({ result: 'UNCHANGED' })

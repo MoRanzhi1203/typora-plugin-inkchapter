@@ -448,6 +448,36 @@ describe('delegated selection of document images',() => {
     for (const extra of [{ path:'a' },{ target:'elsewhere' },{ action:'upload' },{ conflict:'overwrite' },{ targets:[] }])
       expect(valid('inkchapter_plan_image_conversion',{ ...plan,...extra })).toBe(false)
   })
+  it('saves a mixed selection by content without changing the buffer, disk source or edit history',async()=>{
+    const base=realpathSync(tmpdir()), dir=mkdtempSync(join(base,'ink-copy-')), file=join(dir,'paper.md')
+    const text='![A](pic.gif)\n\n![B](data:image/gif;base64,'+payload+')\n\n![C](pic.gif)\n'
+    vi.stubGlobal('Image',class {naturalWidth=1;naturalHeight=1;async decode(){} })
+    try {
+      writeFileSync(file,text);writeFileSync(join(dir,'pic.gif'),bytes)
+      const c=client('operate',{services},false,false,['imageConvert'],file)
+      c.live.markdown=text
+      const ref={...c.ref,version:c.call('get_active_document').data.version}
+      const targets=c.call('inspect_resources',ref).data.items.map(({resourceId}:{resourceId:string})=>({resourceId}))
+      const request={...ref,...policy,action:'save',targets,clientId:opaque()}
+      expect(valid('inkchapter_propose_resource_transfer',request)).toBe(false)
+      expect(c.call('get_capabilities').data.access.conversions).toContain('save')
+      const plan=c.call('plan_image_conversion',request).data
+      expect(plan).toMatchObject({status:'PLANNED',selected:3,action:'save',...policy})
+      const taskId=plan.taskId
+      expect(c.call('execute_image_conversion',{taskId,ownerEpoch:opaque()}).error.code).toBe('EDIT_OWNERSHIP_REQUIRED')
+      expect(await c.sessions.handoff(c.id)).toBe(true)
+      const ownerEpoch=c.call('get_edit_state').data.ownerEpoch
+      c.call('execute_image_conversion',{taskId,ownerEpoch})
+      const status=()=>c.call('get_task_status',{taskId}).data
+      await vi.waitFor(()=>expect(status().status).toBe('SUCCEEDED'),{interval:5})
+      expect(status().outputs).toEqual([{result:'FILE_VERIFIED',sha256:sha,bytes:bytes.length}])
+      expect(readFileSync(join(dir,sha+'.gif'))).toEqual(Buffer.from(bytes))
+      expect(readFileSync(file,'utf8')).toBe(text)
+      expect(c.live.markdown).toBe(text)
+      expect(c.call('get_active_document').data.version).toBe(ref.version)
+      expect(c.write).not.toHaveBeenCalled()
+    } finally {vi.unstubAllGlobals();if (dirname(dir)===base && realpathSync(dir)===dir) rmSync(dir,{recursive:true})}
+  })
   it.each(['embed','relative','absolute','extract','migrate','input','cancel','reclaim','conflict','unknown','old','stale'])('converts just the selected occurrence or stops safely: %s',async event => {
     const base = realpathSync(tmpdir()), dir = mkdtempSync(join(base,'ink-images-')), file = join(dir,'paper.md'), image = join(dir,'pic.gif')
     const action = ['relative','absolute','extract','migrate'].includes(event) ? event : 'embed'

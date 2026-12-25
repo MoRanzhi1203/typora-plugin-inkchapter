@@ -607,7 +607,7 @@ inkchapter_verify_library 按 resourceId 校验文件签名、内容和索引，
 
 ## 按引用连续转换
 
-imageConvert 是独立勾选项，授权后从 get_capabilities 的 access.conversions 获取可用模式。使用 inspect_resources 的同版 resourceId，调用 inkchapter_plan_image_conversion，传 docId、version、全新 clientId、action（embed / extract / relative / absolute / migrate）、targets（1–24 个只含 resourceId 的对象）、target=document-directory、conflict=reject。绝对路径额外要求 filePath。预案只绑定本稿、当前能力代次和已选择的引用；旧逐次审批或工作流权限不能直接执行。
+imageConvert 是独立勾选项，授权后从 get_capabilities 的 access.conversions 获取可用模式。使用 inspect_resources 的同版 resourceId，调用 inkchapter_plan_image_conversion，传 docId、version、全新 clientId、action（embed / extract / relative / absolute / migrate / save）、targets（1–24 个只含 resourceId 的对象）、target=document-directory、conflict=reject。save 可混选稿件目录内的本地图片和内嵌图片，按原图内容在稿件目录创建或复用文件，仅返回 FILE_VERIFIED，不改写引用。绝对路径额外要求 filePath。预案只绑定本稿、当前能力代次和已选择的引用；旧逐次审批或工作流权限不能直接执行。
 
 交接后用 inkchapter_execute_image_conversion 传 taskId、ownerEpoch。get_task_status 查询进度和回读，cancel_task 停止剩余工作。共用[图片转换器](../../src/agent-bridge/assets.ts)和[资源任务](../../src/agent-bridge/tasks.ts)。每次复制与正文提交前核验输入状态、编辑权和磁盘基线，提交前再核对副本。FILE_VERIFIED 只代表图片文件，BUFFER_VERIFIED 只代表正文缓冲，均不代表原稿已保存。收回即取消，已产生文件不回滚。旧提案和连续预案不能相互升级。
 
