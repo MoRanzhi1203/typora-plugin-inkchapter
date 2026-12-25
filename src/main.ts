@@ -1332,11 +1332,16 @@ export default class extends Plugin<InkChapterSettings> {
           selection?.report(text)
           feedback.progress(text)
         },
-        approveExtraction: (count, unique, bytes) => current() && this.source.disk.allows(file, lease.markdown) && window.confirm(
-          cloud ? '将 ' + unique + ' 张图片（' + bytes + ' 字节）写入 ' + cloud.profile.owner + '/' + cloud.profile.repository +
-            ' · ' + cloud.branch + ' · ' + (cloud.profile.remoteDirectory || '/') + ' 并更新 ' + count + ' 处引用。' +
-            (cloud.private ? '私有链接在未授权的环境中可能无法显示。' : '图片将公开可见。') + '继续？' :
-          `将${action === 'migrate' || selection ? '复制' : '提取'} ${unique} 张图片（${bytes} 字节）至 ${directory}，更新 ${count} 处引用。保留原文件。继续？`),
+        approveExtraction: (count, unique, bytes) => {
+          if (!current() || !this.source.disk.allows(file, lease.markdown)) throw Error('文档或磁盘版本发生变化')
+          const approved = window.confirm(
+            cloud ? '将 ' + unique + ' 张图片（' + bytes + ' 字节）写入 ' + cloud.profile.owner + '/' + cloud.profile.repository +
+              ' · ' + cloud.branch + ' · ' + (cloud.profile.remoteDirectory || '/') + ' 并更新 ' + count + ' 处引用。' +
+              (cloud.private ? '私有链接在未授权的环境中可能无法显示。' : '图片将公开可见。') + '继续？' :
+            `将${action === 'migrate' || selection ? '复制' : '提取'} ${unique} 张图片（${bytes} 字节）至 ${directory}，更新 ${count} 处引用。保留原文件。继续？`)
+          if (!approved) task.abort()
+          return approved
+        },
         validate: validateImageData,
       })
       if (!current()) throw Error('文档已变化，操作已停止')
@@ -1381,7 +1386,11 @@ export default class extends Plugin<InkChapterSettings> {
     } catch (e) {
       const code = (e as NodeJS.ErrnoException).code
       const detail = code === 'ASSET_CHANGED' ? '图片已变化，未更新引用' : githubErrorMessage(e) ?? '图片引用转换未完成，请核对当前文档和图库。'
-      if (task.signal.aborted) { feedback.cancel('图片转换已取消'); return }
+      if (task.signal.aborted) {
+        selection?.report('已取消，原引用未变')
+        feedback.cancel('图片转换已取消')
+        return
+      }
       selection?.report(detail)
       feedback.issue(failure('IMG','convert',detail,e,'请重新检查图片引用后再试。'))
     } finally {
