@@ -3,7 +3,7 @@ import type { RemoteItem, Repository } from './github-resources'
 import type { ImageRemoteProfile } from './image-settings'
 import type { ImageCredentialStore } from './image-credential-store'
 import { readLocal } from './image-inline'
-import { inspect, sameBytes, single } from './image-validation'
+import { imageFormat, inspect, sameBytes, single } from './image-validation'
 import { fetchRemoteImage, verifyPublicImage } from './image-remote-fetch'
 import type { ImageSettings } from './image-settings'
 import { buildRemoteImageUrl } from './image-remote-index'
@@ -164,7 +164,9 @@ export class GitHubImageSession {
     if (this.privateSource(url)) throw Error('PRIVATE_CONVERSION')
     const fetched = await fetchRemoteImage(globalThis.fetch, url, single, signal)
     if (!fetched.ok || !current()) throw Error('远端图片不可用，请核对链接和图库授权')
-    return inspect(Buffer.from(fetched.bytes.buffer, fetched.bytes.byteOffset, fetched.bytes.byteLength))
+    // fetchRemoteImage bounded and hashed this exact slice. Still inspect the payload, not its MIME header.
+    const bytes = Buffer.from(fetched.bytes.buffer, fetched.bytes.byteOffset, fetched.bytes.byteLength)
+    return {bytes, format:imageFormat(bytes), hash:fetched.sha256}
   }
   match(url: string) {
     const repos = [...this.connected.values()].filter(repo => this.selected(repo.profile) === repo)

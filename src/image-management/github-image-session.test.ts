@@ -113,3 +113,16 @@ describe('public gallery transport', () => {
     expect(fetcher).toHaveBeenCalledOnce()
   })
 })
+
+it('validates the actual anonymous response before returning its digest, even with a plausible header',async()=>{
+  const session=setup().open({...profile,visibility:'public'})
+  const bytes=Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==','base64')
+  const response=(body:Uint8Array)=>new Response(body,{headers:{'content-type':'image/png'}})
+  const fetcher=vi.fn().mockResolvedValueOnce(response(new Uint8Array(bytes))).mockResolvedValueOnce(response(new TextEncoder().encode('<html>missing</html>')))
+  vi.stubGlobal('fetch',fetcher)
+  try {
+    const read=()=>session.readSelected(url,new AbortController().signal,()=>true)
+    await expect(read()).resolves.toEqual({bytes,format:'gif',hash:'1e85ec81b9800b4c443d39caca0d0926089a3ac201120db1ceb45b93789480b8'})
+    await expect(read()).rejects.toThrow('格式不支持或图片不完整')
+  } finally {session.dispose();vi.unstubAllGlobals()}
+})
