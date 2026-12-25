@@ -5,6 +5,7 @@ import { decodeInlineImage, inspectImageBytes } from '../image-management/image-
 
 export class ExportImageError extends Error {}
 interface Options {
+  selected?: (src: string) => { source: string; image: ReturnType<typeof inspectImageBytes> } | undefined
   roots?: string[]
   approve?: (file: string) => boolean
   maxImageBytes?: number
@@ -55,15 +56,35 @@ export function localImageResolver(file: string, markdown: string, options: Opti
         /[:\0]/.test(dest.fsPath.slice(path.parse(dest.fsPath).root.length))) return null
     return path.sep === '\\' ? normalizeLocalPathForKey(dest.fsPath) : dest.fsPath
   }
+  const remote = new Set<string>()
   const known = new Map<string, typeof refs[number]>()
   for (const ref of refs) {
+    if (options.selected && ref.resolved.kind === 'remote') {
+      try { remote.add(new URL(ref.resolved.decoded).href) } catch { /* invalid address: never authorize it */ }
+    }
     const id = key(ref.resolved.raw)
     if (id && !known.has(id)) known.set(id, ref)
   }
   const cache = new Map<string, string>()
   let remaining = options.maxTotalBytes ?? 128 * 1024 * 1024
   return (src: string) => {
-    if (/^https?:\/\//i.test(src)) return undefined
+    if (/^(?:https?:\/\/|blob:)/i.test(src)) {
+      const selected = options.selected?.(src)
+      if (!selected) {
+        if (/^blob:/i.test(src)) throw new ExportImageError('临时图片已失效，请重新加载图库图片。')
+        return undefined
+      }
+      const { source, image } = selected
+      if (!remote.has(source)) throw new ExportImageError('授权图片与当前文档引用不符')
+      const existing = cache.get(source)
+      if (existing) return existing
+      if (image.bytes.length > remaining || image.bytes.length > (options.maxImageBytes ?? 32 * 1024 * 1024))
+        throw new ExportImageError('超过图片导出预算，请分段导出')
+      remaining -= image.bytes.length
+      const data = 'data:image/' + image.format + ';base64,' + image.bytes.toString('base64')
+      cache.set(source, data)
+      return data
+    }
     // Typora's print renderer appends a cache stamp to Markdown file URLs.
     // Strip only that host suffix on the DOM side, then require the same source key.
     const id = key(/^file:\/\//i.test(src) ? src.replace(/\?lastModify=\d+$/, '') : src)

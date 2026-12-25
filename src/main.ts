@@ -84,6 +84,7 @@ import { ImageOfflineService } from './image-management/image-offline-service'
 import { resolveImageDataPaths } from './image-management/image-data-paths'
 import { ImageAssetService } from './image-management/image-asset-service'
 import { ImageTransferTaskStore } from './image-management/image-transfer-task-store'
+import { GallerySelection } from './image-management/gallery-selection'
 import { GitHubImageSession } from './image-management/github-image-session'
 import { ImageUploadService } from './image-management/image-upload-service'
 import { ImageDownloadService } from './image-management/image-download-service'
@@ -506,6 +507,7 @@ export default class extends Plugin<InkChapterSettings> {
   private imageTransferTaskStore?: ImageTransferTaskStore
   /** 墨章侧上传适配器（PicGo 编程 API + 插件私有配置）。 */
   private imageUploadService?: ImageUploadService
+  private readonly gallerySelection = new GallerySelection()
   private imageGitHubSession?: GitHubImageSession
   private imageUploadController = new AbortController()
   /** 远程图片下载（复用缓存/图库；默认不改写 Markdown）。 */
@@ -541,7 +543,10 @@ export default class extends Plugin<InkChapterSettings> {
     const roots = [resolveImagePlacement(file, settings) ?? '']
     if (settings.globalLibrary.mode !== 'off') roots.push(settings.globalLibrary.root)
     const generation = this.source.generation, revision = this.source.revision
-    return { roots, approve: (target: string) =>
+    return { roots,
+      selected: (src: string) => this.gallerySelection.active && generation === this.source.generation && revision === this.source.revision &&
+        readEditorBoundFilePath() === file ? this.gallerySelection.lookup(src) : undefined,
+      approve: (target: string) =>
       window.confirm(`本次导出需要读取图库外图片，是否允许？\n${target}`) &&
       !this.source.disposed && generation === this.source.generation && revision === this.source.revision &&
       !this.source.binding().mismatch && readEditorBoundFilePath() === file && editor.getMarkdown() === markdown &&
@@ -1015,6 +1020,7 @@ export default class extends Plugin<InkChapterSettings> {
       this.cancelDiagnosticRefresh()
       this.imageList = undefined
       this.documentHubAssetKnowledge.clear()
+      this.gallerySelection.clear()
       this.imageSettingsTab?.documentChanged()
       this.imageInsertionController?.notifyEdit()
     },
@@ -1056,6 +1062,20 @@ export default class extends Plugin<InkChapterSettings> {
       const panel = buildImageReferencePanel({
         lease, refs, locked, view, resources, library, project,
         remote: !!this.imageGitHubSession,
+        loadGallery: async (items, report) => {
+          const session = this.imageGitHubSession
+          if (!session || this.imageConversion || !this.source.isCurrent(lease)) return report('请检查图库连接、任务和文档版本。')
+          if (items.some(item => !session.match(item.url))) return report('请先连接图片对应的图库，核对分支和路径。')
+          if (!window.confirm('加载选中的 ' + items.length + ' 处图库图片供本稿显示和导出？私有图片内容将包含在导出文件中。切稿、编辑或断开后需重新加载。')) return
+          const task = this.imageConversion = new AbortController()
+          const current = () => !this.source.disposed && this.source.isCurrent(lease) && this.imageSettingsForEditor().enabled
+          try {
+            report('正在读取选中的图库图片…')
+            const count = await this.gallerySelection.load(session,items,task.signal,current)
+            report('已加载 ' + count + ' 张图库图片，可随本稿导出。')
+          } catch (e) { report(task.signal.aborted ? '已取消加载。' : githubErrorMessage(e) ?? '未能加载，请核对文稿、图片格式及图库权限。') }
+          finally { if (task === this.imageConversion) this.imageConversion = undefined }
+        },
         cloud: () => !!this.imageGitHubSession?.destination(this.imageSettingsForEditor()),
         current: () => this.imageList?.panel === panel && this.source.isCurrent(lease),
         onMissingFiles: missing => {
@@ -4850,7 +4870,7 @@ export default class extends Plugin<InkChapterSettings> {
         policy:() => this.imageDocumentScopeService && policyEditor(this.imageDocumentScopeService,
           () => this.refreshActiveImageScope(),globalPolicy(pluginSettings,() => this.imageDataBaseDir)),
         storage:() => storageReader(() => this.imageDataBaseDir,() => this.settings.get('image')),
-        installed: () => true, placement: () => imagePlacementCandidate, convert: () => convertImageReferences,
+        installed: () => !this.gallerySelection.active, placement: () => imagePlacementCandidate, convert: () => convertImageReferences,
         copies: {
           numbering: kind => this.source.numberedExport(kind),
           exportRevision: () => this.actions.generation + ':' + pluginSettings.configurationRevision,
@@ -4898,7 +4918,8 @@ export default class extends Plugin<InkChapterSettings> {
       )
       const credentialStore = this.getOrCreateCredentialStore()
       const session = this.imageGitHubSession = credentialStore ? new GitHubImageSession(credentialStore,
-        () => resolveImageSettings(this.settings.get('image')).remoteProfiles) : undefined
+        () => resolveImageSettings(this.settings.get('image')).remoteProfiles, () => this.gallerySelection.clear()) : undefined
+      this.register(this.settings.onChange('image', () => this.gallerySelection.clear()))
       this.register(() => session?.dispose())
       this.imageUploadService = new ImageUploadService({
         session,
@@ -5029,6 +5050,7 @@ export default class extends Plugin<InkChapterSettings> {
       }) as never)
       this.register(this.app.workspace.on('active-leaf:change', () => {
         this.imageList = undefined
+        this.gallerySelection.clear()
         this.imageConversion?.abort()
         this.imageInsertionController?.notifyEdit()
         this.refreshActiveImageScope()

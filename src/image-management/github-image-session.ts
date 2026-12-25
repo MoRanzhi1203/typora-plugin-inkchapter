@@ -13,10 +13,11 @@ export class GitHubImageSession {
   readonly readLocal = readLocal
   private readonly connected = new Map<string, Repository & { cli: boolean }>()
   private readonly lifetime = new AbortController()
-  constructor(private readonly store: ImageCredentialStore, private readonly profiles: () => ImageRemoteProfile[]) {}
+  constructor(private readonly store: ImageCredentialStore, private readonly profiles: () => ImageRemoteProfile[],
+    private readonly invalidate?: () => void) {}
 
-  dispose() { this.lifetime.abort(); this.connected.clear() }
-  disconnect(profile: ImageRemoteProfile) { this.connected.delete(profile.remoteProfileId) }
+  dispose() { this.lifetime.abort(); this.connected.clear(); this.invalidate?.() }
+  disconnect(profile: ImageRemoteProfile) { if (this.connected.delete(profile.remoteProfileId)) this.invalidate?.() }
   private current(profile: ImageRemoteProfile) {
     return !this.lifetime.signal.aborted && this.profiles().some(p => p.enabled && JSON.stringify(p) === JSON.stringify(profile))
   }

@@ -20,6 +20,7 @@ export function buildImageReferencePanel(input: {
   project?: string | null
   cloud?: () => boolean
   remote?: boolean
+  loadGallery?(items: { url: string; element?: HTMLImageElement }[], report: (text: string) => void): Promise<void>
   locked: boolean
   onMissingFiles?(missing: ReadonlySet<string>): void
   current(): boolean
@@ -252,6 +253,18 @@ export function buildImageReferencePanel(input: {
     }, input.locked, storage)
     control.dataset.action = action
   }
+  const load = input.loadGallery && button('加载图库图片供显示和导出', () => runTask(async () => {
+    const all = renderedImages()
+    const rows = checked()
+    if (!rows.length || rows.some(row => row.item.source !== '远程')) return report('请选择已连接图库中的图片。')
+    await input.loadGallery!(rows.map(row => ({ url: row.item.ref.resolved.decoded, element: row.resolve(all) })),report)
+    for (const row of rows) {
+      const img = row.resolve(all)
+      if (!img?.naturalWidth) continue
+      row.item.missing = false
+      row.describe()
+    }
+  }))
   function supports({item}: typeof items[number], action: string) {
     const remote = item.source === '远程' && !!input.remote
     if (item.missing && !remote) return false
@@ -261,6 +274,7 @@ export function buildImageReferencePanel(input: {
     return remote || item.source === '本地' || item.source === '图库'
   }
   function updateConversions(chosen: typeof items) {
+    if (load) load.hidden = !chosen.length || !chosen.every(row => row.item.source === '远程')
     let available = false
     for (const control of storage.querySelectorAll('button')) {
       const supported = !input.locked && !!chosen.length && chosen.every(e => supports(e,control.dataset.action!))

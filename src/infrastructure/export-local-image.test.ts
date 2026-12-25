@@ -3,6 +3,7 @@ import * as os from 'os'
 import * as path from 'path'
 import { pathToFileURL } from 'url'
 import { afterAll, afterEach, expect, it, vi } from 'vitest'
+import { inspect } from '../image-management/image-validation'
 import { localImageResolver } from './export-local-image'
 import { bindNumberedHtml } from '../heading-numbering/numbered-native-export'
 
@@ -69,4 +70,19 @@ it('uses the same static SVG policy for local and inline images', () => {
   expect(localImageResolver(file,md)('vector.svg')).toContain('data:image/svg+xml;base64,')
   fs.writeFileSync(path.join(tmp,'vector.svg'),svg('<script/>'))
   expect(() => localImageResolver(file,md)('vector.svg')).toThrow('格式')
+})
+
+it('exports only selected, current remote references and accounts for each source once', () => {
+  const source = 'https://example.test/fig.png', md = '![](' + source + ')', image = inspect(png)
+  let granted = true
+  const selected = (url: string) => granted && [source,'blob:preview'].includes(url) ? { source, image } : undefined
+  const resolve = localImageResolver(file, md, { selected, maxTotalBytes: png.length })
+  expect(resolve('blob:preview')).toBe(uri)
+  expect(resolve(source)).toBe(uri)
+  expect(resolve(source + '?other')).toBeUndefined()
+  expect(() => localImageResolver(file, '正文', { selected })(source)).toThrow('引用不符')
+  expect(() => localImageResolver(file, md, { selected, maxTotalBytes: 1 })(source)).toThrow('预算')
+  granted = false
+  expect(resolve(source)).toBeUndefined()
+  expect(() => resolve('blob:preview')).toThrow('失效')
 })
