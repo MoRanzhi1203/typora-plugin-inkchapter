@@ -206,6 +206,7 @@ export class RemoteImageReadError extends Error {
 export async function convertImageReferences(input: {
   markdown: string; file: string; action: InlineOperation | 'cloud'; directory?: string
   privateSource?: (url: string) => boolean
+  readFallback?: (url: string) => Promise<(ReturnType<typeof inspect> & { sourceFile?: string }) | undefined>
   readRemote?: (url: string) => Promise<ReturnType<typeof inspect>>
   upload?: (image: ReturnType<typeof inspect>, beforeWrite: () => Promise<void>) => Promise<string>
   /** Scoped bridge reads are checked against the document directory on every pass. */
@@ -226,15 +227,30 @@ export async function convertImageReferences(input: {
     ? r.resolved.kind === 'data' : action === 'embed' || action === 'migrate' ? !!r.resolved.fsPath : true)
   if (input.target && selected.length !== 1) throw Error('图片引用已变化')
   if (input.targets && selected.length !== input.targets.length) throw Error('所选图片引用已变化')
-  if (input.privateSource && ['extract','migrate','embed'].includes(action)) {
-    const blocked = selected.find(r => r.resolved.kind === 'remote' && input.privateSource!(r.resolved.decoded))
-    if (blocked) throw new RemoteImageReadError(blocked.startLine, Error('PRIVATE_CONVERSION'))
-  }
   const check = () => { if (!input.current()) throw Error('文档已变化或任务已取消') }
   const assets = new Map<string, ReturnType<typeof inspect>>()
+  let recoveryBytes = 0
+  const recovered = new Map<string, ReturnType<typeof inspect>>()
+  const expectedFiles = new Map<string, string>()
+  const fallback = async (url: string) => {
+    check()
+    const copy = await input.readFallback?.(url)
+    check()
+    if (copy?.sourceFile) expectedFiles.set(copy.sourceFile, copy.hash)
+    return copy
+  }
+  // Preflight every restricted URL locally before allowing any network access or writes.
+  if (input.privateSource) for (const ref of selected) {
+    const { kind, decoded } = ref.resolved
+    if (kind !== 'remote' || recovered.has(decoded) || !input.privateSource(decoded)) continue
+    const copy = await fallback(decoded)
+    if (!copy) throw new RemoteImageReadError(ref.startLine, Error('PRIVATE_CONVERSION'))
+    recoveryBytes += copy.bytes.length
+    if (recoveryBytes > total) throw Error('图片总量超过限制，请使用资源包')
+    recovered.set(decoded, copy)
+  }
   const patches: Array<{ start: number; before: string; after: string }> = []
   const outputs = new Map<string, { uri: string; bytes: Buffer }>()
-  const expectedFiles = new Map<string, string>()
   const pending: Array<{ ref: MarkdownImageReference; image: ReturnType<typeof inspect> }> = []
   let used = Buffer.byteLength(markdown)
   let decoded = 0
@@ -256,7 +272,7 @@ export async function convertImageReferences(input: {
     check()
     try {
       const { fsPath, kind, decoded: raw } = ref.resolved
-      const remote = kind === 'remote' && targets && input.readRemote && ['extract', 'migrate', 'embed'].includes(action)
+      const remote = kind === 'remote' && targets && (input.readRemote || recovered.has(raw)) && ['extract', 'migrate', 'embed', 'cloud'].includes(action)
       if (!fsPath && kind !== 'data' && !remote) throw Error('请先下载远程图片或修复引用')
       if (action === 'extract' && kind !== 'data' && !targets) throw Error('不是内嵌图片')
       const key = fsPath ?? raw
@@ -264,8 +280,11 @@ export async function convertImageReferences(input: {
       if (!image) {
         if (fsPath) image = input.readImage?.(fsPath) ?? await readLocal(fsPath, undefined, inline)
         else if (remote) {
-          try { image = await input.readRemote!(raw) }
-          catch (error) { throw new RemoteImageReadError(ref.startLine, error, raw) }
+          try { image = recovered.get(raw) ?? await input.readRemote!(raw) }
+          catch (error) {
+            image = await fallback(raw)
+            if (!image) throw new RemoteImageReadError(ref.startLine, error, raw)
+          }
         } else image = decodeInlineImage(raw)
         check()
         if (fsPath) expectedFiles.set(fsPath, image.hash)

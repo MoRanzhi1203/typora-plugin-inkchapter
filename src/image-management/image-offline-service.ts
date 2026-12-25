@@ -351,7 +351,7 @@ export class ImageOfflineService {
     if (!pin?.objectRelativePath || !pin.sizeBytes || pin.sizeBytes > this.options.maxDownloadBytes) return
     const file = path.join(this.options.paths.offlineRoot, ...pin.objectRelativePath.replace(/\\/g, '/').split('/'))
     const image = await read(file)
-    if (image.hash === pin.sha256 && image.bytes.length === pin.sizeBytes) return image
+    if (image.hash === pin.sha256 && image.bytes.length === pin.sizeBytes) return { ...image, sourceFile:file }
   }
 
   /** 核验离线对象是否仍存在且哈希一致；本地项目文件不在此范围内。 */

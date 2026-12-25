@@ -218,7 +218,7 @@ export class GitHubResources {
       sha = String(entry.sha)
     }
     const entries = await this.tree(repo,sha)
-    if (repo.account && dir === repo.profile.remoteDirectory) repo[directoryProof] = { root: repo.tree, path: dir, sha }
+    if ((this.gallery || repo.account) && dir === repo.profile.remoteDirectory) repo[directoryProof] = { root: repo.tree, path: dir, sha }
     return entries
   }
   async checkDirectory(repo: Repository) {

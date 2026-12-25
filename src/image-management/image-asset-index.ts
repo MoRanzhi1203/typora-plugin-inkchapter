@@ -63,6 +63,13 @@ export interface ImageAssetRecord {
   remoteLocations: ImageRemoteLocation[]
 }
 
+/** A remote address may have been reused for different bytes. Never guess by name or pick the first version. */
+export function boundRemoteAsset(records: readonly ImageAssetRecord[], url: string, id?: string | null) {
+  const matches = records.filter(asset => (!id || asset.assetId === id) && asset.locations.some(location =>
+    location.type === 'github' && location.locator === url && location.sha256 === asset.sha256))
+  return matches.length === 1 ? matches[0] : null
+}
+
 /** 当前存储状态（派生，不持久化）。 */
 export function assetStorageState(asset: ImageAssetRecord): AssetStorageState {
   return deriveStorageState(asset.locations)

@@ -206,3 +206,19 @@ describe('public image galleries only', () => {
     expect(request.mock.calls.map(([r])=>r.token)).toEqual(['',''])
   })
 })
+
+it('uses a public gallery directory proof only for the same pinned tree', async () => {
+  const pub = { ...meta, private:false, visibility:'public' }
+  const { request } = fixture(pub, branch, listing(tree,[folder]), listing(next,[file]), pub, branch, listing(next,[file]),
+    pub, { ...branch, commit:{ sha:commit, commit:{tree:{sha:blob}} } }, listing(blob,[{ ...folder, mode:'120000' }]))
+  const open = () => new GitHubResources({} as ImageCredentialStore, new AbortController().signal, () => {}, request, 'anonymous', true)
+  const api = open(), initial = await api.repository(repo.profile)
+  await api.checkDirectory(initial)
+  const same = open()
+  await same.browse(await same.recheck(initial),'images')
+  expect(request.mock.calls.slice(4).map(([input])=>input.path)).toEqual([
+    '/repos/example/demo','/repos/example/demo/branches/main','/repos/example/demo/git/trees/'+next,
+  ])
+  const changed = open()
+  await expect(changed.browse(await changed.recheck(initial),'images')).rejects.toThrow('ACCESS_UNVERIFIED')
+})

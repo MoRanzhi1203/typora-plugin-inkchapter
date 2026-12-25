@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { rgbaPng } from '../../test/fixtures/rgba-png'
 import { expect, it } from 'vitest'
 import { appendGalleryImage, inlineDocumentIssue } from './image-source-insertion'
 import { inspect } from './image-validation'
@@ -381,4 +382,36 @@ it.each(['embed','migrate','extract'] as const)('blocks a mixed private selectio
     privateSource:url => url.endsWith('/b.png'), readRemote:async () => { reads++; throw Error() }
   })).rejects.toThrow('第 3 行：图片转换暂不支持 GitHub 私有库')
   expect(reads).toBe(0)
+})
+
+it('recovers repeated restricted URLs only from a verified local source without remote access', async () => {
+  const file = path.resolve('test.md'), url = 'https://raw.githubusercontent.com/owner/old/main/a.png'
+  const markdown = '![甲](' + url + ' "保留标题")\r\n\r\n<img alt="乙" src="' + url + '" style="width:57%">'
+  const targets = parseMarkdownImageReferences(markdown,file).map(r => r.referenceId)
+  let reads = 0, network = 0
+  const result = await convertImageReferences({ markdown, file, targets, action:'embed', current:()=>true,
+    privateSource:()=>true, readRemote:async () => { network++; throw Error() },
+    readFallback:async key => { expect(key).toBe(url); reads++; return inspect(Buffer.from(png,'base64')) }
+  })
+  expect(result.markdown).toBe(markdown.replaceAll(url,uri))
+  expect([reads,network,result.unique,result.changed]).toEqual([1,0,1,2])
+})
+
+it('extracts a large data URI twice as one original file while keeping attributes and stable IDs', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ic-extract-'))
+  try {
+    const file = path.join(root,'sample.md')
+    let state = 7
+    const bytes = rgbaPng(512, Array.from({ length:544 }, () => Array.from({ length:2048 }, () => {
+      state = (Math.imul(state,1664525)+1013904223)>>>0
+      return state>>>24
+    })))
+    const raw = 'data:image/png;base64,'+bytes.toString('base64')
+    const markdown = ['![甲]('+raw+' "提示")','[图 1 甲](#fig-a "ic:figure")','<img alt="乙" src="'+raw+'" width="80" style="border:1px solid;">','[图 2 乙](#fig-b "ic:figure")','见[图 2](#fig-b "ic:ref")'].join('\r\n\r\n')
+    const result = await convertImageReferences({ markdown, file, action:'extract', current:()=>true, directory:root })
+    expect(bytes.length).toBeGreaterThan(1024*1024)
+    expect([result.unique,result.changed,result.files.length]).toEqual([1,2,1])
+    expect(result.markdown).toBe(markdown.replaceAll(raw,parseMarkdownImageReferences(result.markdown,file)[0].rawDestination))
+    expect(fs.readFileSync(result.files[0]).equals(new Uint8Array(bytes))).toBe(true)
+  } finally { fs.rmSync(root,{recursive:true,force:true}) }
 })

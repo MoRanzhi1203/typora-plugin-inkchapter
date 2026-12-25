@@ -518,3 +518,22 @@ it('downloads a connected public image anonymously even if its token is unavaila
   expect(fetcher).toHaveBeenCalledWith(url, expect.objectContaining({credentials:'omit',redirect:'error'}))
   expect(new Headers(fetcher.mock.calls[0][1]?.headers).has('Authorization')).toBe(false)
 })
+
+it('requires an exact URL and original bytes for local recovery, including at commit time', async () => {
+  const { readLocal, convertImageReferences } = await import('./image-inline')
+  const { parseMarkdownImageReferences } = await import('./image-asset-model')
+  const h = await setup(), url = 'https://example.test/old/a.png', file = path.join(h.root, 'a.png')
+  await fs.writeFile(file, PNG)
+  const { asset } = await h.assets.upsertLocalFile({ filePath:file, locationType:'library' })
+  await h.assets.recordLocation({ assetId:asset.assetId,type:'github',locator:url })
+  const recover = h.assets.localRecovery(h.documentPath,readLocal)
+  expect(await recover(url.replace('old','other'))).toBeUndefined()
+  const markdown = '![本地图](' + url + ')', targets = parseMarkdownImageReferences(markdown,h.documentPath).map(r=>r.referenceId)
+  const result = await convertImageReferences({ markdown, targets, file:h.documentPath, action:'embed', current:()=>true,
+    privateSource:()=>true, readFallback:recover })
+  expect(result.markdown).toBe('![本地图](data:image/png;base64,' + Buffer.from(PNG).toString('base64') + ')')
+  await fs.writeFile(file, PNG.map((b,i)=>i===35 ? b^1 : b))
+  expect(await recover(url)).toBeUndefined()
+  await expect(result.verifyAssets()).rejects.toThrow('图片内容已变化')
+  expect(h.fetchCount()).toBe(0)
+})

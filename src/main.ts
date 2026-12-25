@@ -1128,7 +1128,7 @@ export default class extends Plugin<InkChapterSettings> {
       if (old && old.locked === locked && old.lease === lease && old.library === library && old.project === project && old.view === view) return old.panel
       const panel = buildImageReferencePanel({
         lease, refs, locked, view, resources, library, project,
-        remote: !!this.imageGitHubSession,
+        remote: !!this.imageGitHubSession, recoverLocal: !!this.imageAssetService,
         privateSource: url => !!this.imageGitHubSession?.privateSource(url),
         privateCloud: () => !!this.imageGitHubSession?.privateCloud(this.imageSettingsForEditor()),
         copyResources: (action, rows, report) => this.copyImageResources(action, rows, lease, report),
@@ -1328,7 +1328,11 @@ export default class extends Plugin<InkChapterSettings> {
       if (action === 'cloud' && session?.privateCloud(settings)) throw Error('PRIVATE_DESTINATION')
       const cloud = action === 'cloud' && session?.destination(settings)
       if (action === 'cloud' && !cloud) throw Error('请先连接默认云端图库并启用 GitHub 上传')
+      const paths = resolveImageDataPaths(this.imageDataBaseDir, { settings })
+      const pins = !findImagePathConflicts(paths).some(pair => pair.a === 'offline' || pair.b === 'offline')
+        ? new ImageOfflineService({ paths, maxDownloadBytes:settings.limits.downloadMaxBytes }) : undefined
       const result = await convertImageReferences({
+        readFallback: selection ? this.imageAssetService?.localRecovery(file, readLocal, pins) : undefined,
         privateSource: session ? url => session.privateSource(url) : undefined,
         readRemote: selection && session ? url => session.readSelected(url, task.signal, current) : undefined,
         upload: cloud && session ? async (image, beforeWrite) => {

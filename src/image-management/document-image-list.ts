@@ -38,6 +38,7 @@ export function buildImageReferencePanel(input: {
   project?: string | null
   cloud?: () => boolean
   privateCloud?: () => boolean
+  recoverLocal?: boolean
   privateSource?: (url: string) => boolean
   remote?: boolean
   copyResources?(action: 'upload' | 'download', rows: ReturnType<typeof parseMarkdownImageReferences>,
@@ -318,7 +319,7 @@ export function buildImageReferencePanel(input: {
   }
   function plan(rows: typeof items, action: typeof destinations[number][0], blocked: ReturnType<typeof restrictions>, targets?: string[]) {
     if (input.locked) return '文档已锁定'
-    if (action === 'cloud' ? blocked.cloud : blocked.line) return '暂不支持私有库'
+    if (action === 'cloud' ? blocked.cloud : blocked.line && !input.recoverLocal) return '暂不支持私有库'
     let count = 0
     for (const {item, project} of rows) {
       if (item.source === '异常' || (item.missing && item.source !== '远程')) return '第 ' + item.ref.startLine + ' 行图片异常'
@@ -398,7 +399,7 @@ export function buildImageReferencePanel(input: {
     const blocked = restrictions(rows)
     warning.hidden = !blocked.line && !blocked.cloud
     warning.textContent = warning.hidden ? '' : privateConversion +
-      (blocked.line ? '第 ' + blocked.line + ' 行是私库图片，请只勾选其他图片。' : '') +
+      (blocked.line ? '第 ' + blocked.line + ' 行是私库图片。' + (input.recoverLocal ? '转换时只查找已验证的本地副本。' : '请只勾选其他图片。') : '') +
       (blocked.cloud ? '转为云端链接前，请将默认图库切换为公开库。' : '')
     for (const {control, action} of controls) {
       const result = plan(rows, action, blocked)

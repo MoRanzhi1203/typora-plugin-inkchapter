@@ -7,7 +7,7 @@
  */
 
 import {
-  ImageAssetIndex,
+  ImageAssetIndex, boundRemoteAsset,
   type ImageAssetRecord,
   type RecordLocationInput,
   type RecordRemoteLocationInput,
@@ -15,7 +15,8 @@ import {
   type UpsertLocalFileResult,
 } from './image-asset-index'
 import * as path from 'path'
-import { normalizeLocalPathForKey } from './image-asset-model'
+import type { ImageOfflineService } from './image-offline-service'
+import { listLocalLocationsByReuseOrder, normalizeLocalPathForKey } from './image-asset-model'
 import type { ImageDataPaths } from './image-data-paths'
 import {
   executePathMigration,
@@ -70,6 +71,23 @@ export class ImageAssetService {
     if (this.loadPromise) await this.index.load()
     else await this.ensureLoaded()
     return this.index.list()
+  }
+
+  /** One explicit operation: prefer its document pin, then exact URL bindings in the existing index. */
+  localRecovery(documentPath: string, read: typeof import('./image-inline').readLocal, offline?: ImageOfflineService) {
+    let records: Promise<ImageAssetRecord[]> | undefined
+    return async (url: string) => {
+      const pin = await offline?.readPinned(documentPath, url, read).catch(() => undefined)
+      if (pin) return pin
+      const asset = boundRemoteAsset(await (records ??= this.list()), url)
+      if (!asset) return
+      for (const location of listLocalLocationsByReuseOrder(asset.locations)) {
+        if (!['project','library'].includes(location.type) || location.sha256 !== asset.sha256) continue
+        const image = await read(location.locator).catch(() => undefined)
+        if (image && image.hash === asset.sha256 && image.bytes.length === asset.sizeBytes)
+          return { ...image, sourceFile:location.locator }
+      }
+    }
   }
 
   /**

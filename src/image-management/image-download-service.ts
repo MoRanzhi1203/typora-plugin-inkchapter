@@ -23,7 +23,7 @@ import {
   type AssetLocationType,
   type ReuseResultKind,
 } from './image-asset-model'
-import { sha256File, verifyLocalLocationContent, type ImageAssetRecord } from './image-asset-index'
+import { boundRemoteAsset, sha256File, verifyLocalLocationContent, type ImageAssetRecord } from './image-asset-index'
 import type { ImageDataPaths } from './image-data-paths'
 import { sanitizeShareFilename } from './image-share-import'
 import type { ImageTransferTaskStore } from './image-transfer-task-store'
@@ -289,7 +289,7 @@ export class ImageDownloadService {
 
     let asset: ImageAssetRecord | null
     try {
-      asset = input.verifiedBlob ? null : await this.findAsset(input.assetId, url)
+      asset = input.verifiedBlob ? null : boundRemoteAsset(await this.options.assets.list(), url, input.assetId)
     } catch {
       return fail('ASSET_RECORD_FAILED', '资产索引不可读，已取消下载')
     }
@@ -341,7 +341,7 @@ export class ImageDownloadService {
       for (const candidate of listLocalLocationsByReuseOrder(asset.locations)) {
         if (cancelled()) return failed('CANCELLED', '下载已取消')
         const state = await verifyLocalLocationContent(candidate)
-        if (state === 'verified') {
+        if (state === 'verified' && candidate.sha256 === asset.sha256) {
           sourcePath = candidate.locator
           sha256 = candidate.sha256
           break
@@ -579,17 +579,6 @@ export class ImageDownloadService {
       bytesTransferred: downloadedBytes,
       taskId,
     }
-  }
-
-  private async findAsset(assetId: string | null | undefined, url: string): Promise<ImageAssetRecord | null> {
-    const list = await this.options.assets.list()
-    if (assetId) {
-      const found = list.find(asset => asset.assetId === assetId)
-      if (found) return found
-    }
-    return list.find(asset => asset.locations.some(
-      location => location.type === 'github' && location.locator === url,
-    )) ?? null
   }
 
   /**
