@@ -29,6 +29,15 @@ export function inspect(bytes: Buffer) {
 
 /** Callers bound the input before reading. Export and inline budgets differ. */
 export function inspectImageBytes(bytes: Buffer) {
+  const format = imageFormat(bytes)
+  return { bytes, format, hash: createHash('sha256').update(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)).digest('hex') }
+}
+
+function checkPixels(width: number, height: number) {
+  if (!width || !height || width * height > 40000000) throw Error('图片像素尺寸异常')
+}
+
+export function imageFormat(bytes: Buffer) {
   const ascii = (start: number, end: number) => bytes.toString('ascii', start, end)
   const size = bytes.length
   const format =
@@ -40,7 +49,9 @@ export function inspectImageBytes(bytes: Buffer) {
       && bytes.readUInt32LE(4) + 8 === size && /^VP8[ LX]$/.test(ascii(12, 16)) ? 'webp' : null
   const detected = format || (staticSvg(bytes) ? 'svg+xml' : null)
   if (!detected) throw Error('格式不支持或图片不完整')
-  return { bytes, format: detected, hash: createHash('sha256').update(new Uint8Array(bytes)).digest('hex') }
+  if (detected === 'png') checkPixels(bytes.readUInt32BE(16), bytes.readUInt32BE(20))
+  if (detected === 'gif') checkPixels(bytes.readUInt16LE(6), bytes.readUInt16LE(8))
+  return detected
 }
 
 export function decodeInlineImage(uri: string) {
@@ -66,7 +77,6 @@ export async function decodedDimensions(uri: string, signal?: AbortSignal) {
   try { await img.decode() } catch { throw Error('图片解码失败') }
   finally { signal?.removeEventListener('abort',cancel) }
   if (signal?.aborted) throw Error('图片校验已取消')
-  if (!img.naturalWidth || !img.naturalHeight || img.naturalWidth * img.naturalHeight > 40000000)
-    throw Error('图片像素尺寸异常')
+  checkPixels(img.naturalWidth, img.naturalHeight)
   return { width: img.naturalWidth, height: img.naturalHeight }
 }

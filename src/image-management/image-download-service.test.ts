@@ -22,10 +22,7 @@ vi.mock('fs/promises', async importOriginal => {
   } }
 })
 
-const PNG = Uint8Array.from([
-  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
-  0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
-])
+const PNG = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'))
 
 const roots: string[] = []
 
@@ -244,6 +241,18 @@ describe('ImageDownloadService', () => {
     })
     expect(blocked).toEqual(expect.objectContaining({ ok: false, code: 'INVALID_URL' }))
     expect(h.fetchCount()).toBe(0)
+  })
+
+  it.each([
+    ['only a PNG header', PNG.slice(0, 16)],
+    ['missing end of PNG', PNG.slice(0, -3)],
+    ['excessive pixel dimensions', Uint8Array.from([...PNG.slice(0, 16), 0, 1, 0, 0, 0, 1, 0, 0, ...PNG.slice(24)])],
+    ['active SVG', new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"><script/></svg>')],
+  ] as const)('rejects %s before creating any destination', async (_, bytes) => {
+    const h = await setup(async () => imageResponse(bytes))
+    const result = await h.service.download({ url: 'https://example.test/a.png', projectDirectory: h.projectDirectory, placement: 'project' })
+    expect(result).toMatchObject({ ok: false, code: 'INVALID_IMAGE_BYTES' })
+    await expect(fs.stat(h.projectDirectory)).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it('rejects fake image bytes', async () => {

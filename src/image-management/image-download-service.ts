@@ -3,7 +3,7 @@
  *
  * 约束：
  * - 复用 `fetchRemoteImage` 的 URL 安全校验（拒绝内网/凭据 URL）、重定向复检、
- *   内容类型与大小限制；本模块额外做文件头格式校验与原子写。
+ *   内容类型与大小限制；本模块额外做图片结构及解码校验与原子写。
  * - 下载只新增 Local Location，不自动改写 Markdown；替换引用由调用方显式触发。
  * - 同名不同内容绝不覆盖：自动追加内容哈希后缀。
  * - 已有本地/缓存副本优先复用，避免重复下载。
@@ -13,7 +13,7 @@ import * as fs from 'fs/promises'
 import { githubErrorMessage } from './github-connection-test'
 import type { GitHubImageSession } from './github-image-session'
 import { migrationPathExists } from './migration-path-exists'
-import { sniffImageFormat } from './image-signature'
+import { verifyTransferImage } from './image-signature'
 export { sniffImageFormat } from './image-signature'
 import { createReadStream } from 'fs'
 import * as path from 'path'
@@ -344,8 +344,7 @@ export class ImageDownloadService {
     let extension: string | null = null
     if (sourceBytes) {
       sha256 = createHash('sha256').update(sourceBytes).digest('hex')
-      extension = sniffImageFormat(sourceBytes)
-      if (!extension || sha256 !== input.verifiedBlob?.sha256 || sourceBytes.length > this.maxBytes) return failed('INVALID_IMAGE_BYTES', '图片校验失败')
+      if (sha256 !== input.verifiedBlob?.sha256 || sourceBytes.length > this.maxBytes) return failed('INVALID_IMAGE_BYTES', '图片校验失败')
       networkTransfers = 1; downloadedBytes = sourceBytes.length
     }
 
@@ -404,11 +403,12 @@ export class ImageDownloadService {
       if (!fetched?.ok) return failed('NETWORK_ERROR', '远程图片下载失败')
       if (cancelled()) return failed('CANCELLED', '下载已取消')
       downloadedBytes = fetched.bytes.byteLength
-      const sniffed = sniffImageFormat(fetched.bytes)
-      if (!sniffed) return failed('INVALID_IMAGE_BYTES', '下载内容不是受支持的图片格式')
       sourceBytes = fetched.bytes
       sha256 = fetched.sha256
-      extension = sniffed
+    }
+    if (sourceBytes) {
+      try { extension = await verifyTransferImage(sourceBytes, input.signal) }
+      catch { return cancelled() ? failed('CANCELLED', '下载已取消') : failed('INVALID_IMAGE_BYTES', '图片格式不支持、内容损坏或尺寸异常') }
     }
 
     const fallbackExt = normalizedExtension(extension ?? extensionFromUrl(url), 'img')

@@ -1,3 +1,5 @@
+import { decodedDimensions, imageFormat } from './image-validation'
+
 /** 文件头格式校验：MIME 可能撒谎，字节必须真的像图片。 */
 export function sniffImageFormat(bytes: Uint8Array): string | null {
   if (bytes.length < 4) return null
@@ -18,4 +20,19 @@ export function sniffImageFormat(bytes: Uint8Array): string | null {
   const head = new TextDecoder('utf-8', { fatal: false }).decode(b.slice(0, 512)).trimStart()
   if (head.startsWith('<svg') || (head.startsWith('<?xml') && head.includes('<svg'))) return 'svg'
   return null
+}
+
+/** Verify structure before decoding. BMP/AVIF copies require the host decoder. */
+export async function verifyTransferImage(bytes: Uint8Array, signal?: AbortSignal) {
+  const ext = sniffImageFormat(bytes)
+  if (!ext) throw Error('INVALID_IMAGE')
+  const hostOnly = ext === 'bmp' || ext === 'avif'
+  const format = hostOnly ? ext : imageFormat(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength))
+  if (typeof Image === 'undefined') {
+    if (hostOnly) throw Error('INVALID_IMAGE')
+  } else {
+    const url = URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'image/' + format }))
+    try { await decodedDimensions(url, signal) } finally { URL.revokeObjectURL(url) }
+  }
+  return ext
 }
