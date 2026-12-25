@@ -217,6 +217,10 @@ export async function testGitHubConnection(options: {
     : ''
   const resolvedBranch = profile.branch.trim() || defaultBranch || null
   const repoPrivate = typeof repoBody.private === 'boolean' ? repoBody.private : null
+  if (profile.visibility && (repoPrivate === null || repoPrivate !== (profile.visibility === 'private'))) {
+    checks.push(check('public', '仓库可见性', false, '实际可见性与图库设置不符，已停止检查'))
+    return { ok: false, summary: '请复核仓库可见性，保持原有访问限制。', checks, resolvedBranch, repoPrivate }
+  }
 
   if (!resolvedBranch) {
     checks.push(check('branch', '目标分支', false, '未填写分支，且仓库未返回默认分支'))

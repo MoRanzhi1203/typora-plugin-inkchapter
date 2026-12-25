@@ -122,6 +122,8 @@ export class ImageManagementSettingTab extends SettingTab {
     branch: HTMLInputElement | null
     remoteDirectory: HTMLInputElement | null
   } = { owner: null, repository: null, branch: null, remoteDirectory: null }
+  private profileName?: HTMLInputElement
+  private profileVisibility?: HTMLSelectElement
   private selectedRemoteProfileId: string | null = null
   private tokenInput: HTMLInputElement | null = null
   private credentialStatusEl: HTMLElement | null = null
@@ -917,7 +919,8 @@ export class ImageManagementSettingTab extends SettingTab {
         select.add(new Option('新建远程配置…', ''))
         for (const item of settings.remoteProfiles) {
           select.add(new Option(
-            `${item.owner}/${item.repository}`,
+            (item.name ? item.name + ' · ' : '') + item.owner + '/' + item.repository +
+              (item.remoteProfileId === settings.defaultRemoteProfileId ? '（默认）' : ''),
             item.remoteProfileId,
           ))
         }
@@ -943,6 +946,22 @@ export class ImageManagementSettingTab extends SettingTab {
       })
     })
 
+    this.addSetting(s => {
+      s.addName('图库名称与可见性')
+      s.addInput('text', input => {
+        this.profileName = input
+        input.placeholder = '可选名称'
+        input.maxLength = 64
+        input.value = profile?.name ?? ''
+      })
+      s.addSelect(select => {
+        this.profileVisibility = select
+        select.add(new Option('连接时核对', ''))
+        select.add(new Option('仅私有仓库', 'private'))
+        select.add(new Option('仅公开仓库', 'public'))
+        select.value = profile?.visibility ?? ''
+      })
+    })
     this.addSetting(s => {
       s.addName('Owner')
       s.addInput('text', input => {
@@ -985,6 +1004,25 @@ export class ImageManagementSettingTab extends SettingTab {
 
     this.addSetting(s => {
       s.addName('GitHub Token')
+      const alternatives = profile && settings.remoteProfiles.filter(other => other.enabled &&
+        resolveCredentialReferenceId(other) !== resolveCredentialReferenceId(profile))
+      if (profile && alternatives?.length) s.addSelect(select => {
+        select.add(new Option('使用已有图库凭据…', ''))
+        for (const other of alternatives) select.add(new Option(other.name || other.owner + '/' + other.repository, other.remoteProfileId))
+        select.onchange = async () => {
+          const source = alternatives.find(other => other.remoteProfileId === select.value)
+          select.value = ''
+          if (!source) return
+          const ref = resolveCredentialReferenceId(source)
+          const status = await this.host.getCredentialStatus(ref)
+          if (!select.isConnected || JSON.stringify(settings) !== JSON.stringify(this.host.read())) return
+          if (!status.configured) return this.host.notify('所选图库没有可用的本机凭据', 'error')
+          if (!this.host.confirm('让 ' + profile.owner + '/' + profile.repository + ' 共用 ' + source.owner + '/' + source.repository +
+            ' 的本机凭据？日后更新或删除会影响共用该凭据的图库。')) return
+          const next = upsertRemoteProfile(settings, { ...profile, credentialReferenceId: ref })
+          if (next) { this.write(next); this.render() }
+        }
+      })
       s.addDescription(
         '保存后仅显示「已保存」状态，不会回填明文。删除 Token 会立即把上传服务切回「无」。',
       )
@@ -1022,19 +1060,20 @@ export class ImageManagementSettingTab extends SettingTab {
     this.addSetting(s => {
       s.addName('凭据与连接状态')
       const session = this.host.githubSession?.()
-      if (profile && session) s.addButton(button => {
+      if (profile && session) for (const cli of session.selected(profile) ? [false] : [false, true]) s.addButton(button => {
         const connected = session.selected(profile)
-        button.textContent = connected ? '断开 CLI' : '用 GitHub CLI 连接'
+        const method = cli ? 'GitHub CLI' : '本机 Token'
+        button.textContent = connected ? '断开连接' : '用' + method + '连接'
         button.onclick = async () => {
           if (connected) { session.disconnect(profile); this.render(); return }
           button.disabled = true
           try {
             const ok = await session.connect(profile, repo => button.isConnected && this.host.confirm(
-              '在本窗口使用 GitHub CLI 访问 ' + profile.owner + '/' + profile.repository + '（' +
+              '在本窗口使用' + method + '访问 ' + profile.owner + '/' + profile.repository + '（' +
               (repo.private ? '私有' : '公开，上传的图片将公开可见') + '）？\n分支：' + repo.branch +
-              '，目录：' + (profile.remoteDirectory || '/') + '。仅连接，不上传。'))
+              '，目录：' + (profile.remoteDirectory || '/') + '。仅连接，不上传。'), cli)
             if (ok) this.render()
-          } catch { this.host.notify('连接失败，请检查 GitHub CLI 登录、仓库、分支和目录权限。', 'error') }
+          } catch { this.host.notify('连接失败，请检查' + method + '、仓库可见性、分支和目录权限。', 'error') }
           finally { button.disabled = false }
         }
       })
@@ -1103,7 +1142,7 @@ export class ImageManagementSettingTab extends SettingTab {
     }
     const repo = this.host.githubSession?.()?.selected(profile)
     if (repo) {
-      el.textContent = '当前窗口：GitHub CLI 已连接 · ' + (repo.private ? '私有' : '公开') +
+      el.textContent = '当前窗口：' + (repo.cli ? 'GitHub CLI' : '本机 Token') + ' 已连接 · ' + (repo.private ? '私有' : '公开') +
         ' · 目录可读 · ' + (repo.writable ? '仓库允许推送，实际写入待验证' : '未确认写权限')
       return
     }
@@ -1134,8 +1173,11 @@ export class ImageManagementSettingTab extends SettingTab {
       this.host.notify('Token 格式无效：不能包含空白字符，长度应在 8–512 之间', 'error')
       return
     }
+    const ref = resolveCredentialReferenceId(profile)
+    const shared = current.remoteProfiles.filter(other => resolveCredentialReferenceId(other) === ref).length
+    if (shared > 1 && !this.host.confirm('此凭据由 ' + shared + ' 个图库共用，确认一起更新？')) return
     const result = await this.host.saveCredential(
-      resolveCredentialReferenceId(profile),
+      ref,
       token,
     )
     if (!result.ok) {
@@ -1189,6 +1231,13 @@ export class ImageManagementSettingTab extends SettingTab {
     target.setAttribute('role','status')
     target.textContent = '正在检查图床凭据…'
     try {
+      const session = this.host.githubSession?.()
+      if (session?.selected(profile)) {
+        const repo = await session.verify(profile)
+        if (live()) target.textContent = '网络、认证、仓库、分支和目录读取通过。' + (repo.private ? '私有仓库。' : '公开仓库。') +
+          (repo.writable ? '仓库允许推送，未试写文件。' : '未确认写入权限。')
+        return
+      }
       const status = await this.host.getCredentialStatus(resolveCredentialReferenceId(profile))
       if (!live()) return
       if (!status.configured) { target.textContent = '尚未保存凭据，请先保存后再测试连接。'; return }
@@ -1231,12 +1280,14 @@ export class ImageManagementSettingTab extends SettingTab {
     const validation = validateRemoteProfile({
       remoteProfileId,
       provider: 'github',
+      name: this.profileName?.value,
+      visibility: this.profileVisibility?.value || undefined,
       owner: values.owner,
       repository: values.repository,
       branch: values.branch,
       remoteDirectory: values.remoteDirectory,
-      urlStrategy: 'raw',
-      customUrlBase: '',
+      urlStrategy: existing?.urlStrategy ?? 'raw',
+      customUrlBase: existing?.customUrlBase ?? '',
       credentialReferenceId: referenceId,
       enabled: true,
     })

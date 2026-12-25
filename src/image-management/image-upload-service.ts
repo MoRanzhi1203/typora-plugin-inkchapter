@@ -398,6 +398,8 @@ export class ImageUploadService {
 
     const connected = !input.createOnly && this.options.session?.selected(profile)
     if (connected) return this.uploadConnected(input, settings, connected)
+    // A gallery with a visibility constraint requires a checked connection. PicGo cannot pin it.
+    if (!input.createOnly && profile.visibility) return failure('REMOTE_UNVERIFIED')
 
     // A create-only plan owns its authenticated transport and never needs a second credential.
     let branch = input.createOnly?.branch, token = ''

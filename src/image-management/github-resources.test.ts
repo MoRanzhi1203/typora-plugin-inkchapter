@@ -25,6 +25,11 @@ const folder = { type: 'tree', mode: '040000', path: 'images', sha: next }
 const file = { type: 'blob', mode: '100644', path: 'a.png', sha: blob, size: bytes.length }
 
 describe('pinned GitHub resources', () => {
+  it('stops before resolving the branch when a private-only gallery becomes public', async () => {
+    const { api, request } = fixture({ ...meta, private: false, visibility: 'public' }, branch)
+    await expect(api.repository({ ...repo.profile, visibility: 'private' })).rejects.toThrow('VISIBILITY_CHANGED')
+    expect(request).toHaveBeenCalledTimes(1)
+  })
   it('reads existing bytes before reusing and refuses a same-size conflict without PUT', async () => {
     for (const value of [bytes, Buffer.from('differ')]) {
       const { api, request } = fixture(listing(tree, [folder]), listing(next, [file]), {

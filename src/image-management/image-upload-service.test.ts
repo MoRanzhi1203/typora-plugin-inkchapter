@@ -157,6 +157,13 @@ async function setup(options: {
 }
 
 describe('ImageUploadService', () => {
+  it('never falls back to an unchecked upload for a gallery with restricted visibility', async () => {
+    const settings = makeSettings()
+    settings.remoteProfiles[0].visibility = 'private'
+    const h = await setup({ settings })
+    expect(await h.service.uploadLocalFile({ filePath: h.sourcePath })).toMatchObject({ ok: false, errorCode: 'REMOTE_UNVERIFIED' })
+    expect(h.uploaded).toHaveLength(0)
+  })
   it('blocks a staged upload if another window revoked the policy while the loader was pending', async () => {
     const fake = fakeLoader([{ imgUrl: 'https://example.test/test.png' }])
     let allowed = true

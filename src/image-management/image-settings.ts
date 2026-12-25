@@ -58,6 +58,9 @@ export const CACHE_MAX_SIZE_OPTIONS_MB = [256, 512, 1024] as const
 
 export interface ImageRemoteProfile {
   remoteProfileId: string
+  name?: string
+  /** Expected visibility, never a request to change repository settings. */
+  visibility?: 'private' | 'public'
   provider: ImageRemoteProvider
   owner: string
   repository: string
@@ -230,6 +233,10 @@ export function validateRemoteProfile(raw: unknown): RemoteProfileValidation {
 
   const remoteProfileId = typeof input.remoteProfileId === 'string' ? input.remoteProfileId.trim() : ''
   if (!remoteProfileId) problems.push('REMOTE_PROFILE_ID_REQUIRED')
+  const name = typeof input.name === 'string' ? input.name.trim() : ''
+  if (name.length > 64 || /[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(name)) problems.push('NAME_INVALID')
+  const visibility = input.visibility
+  if (visibility !== undefined && visibility !== 'private' && visibility !== 'public') problems.push('VISIBILITY_INVALID')
 
   const owner = typeof input.owner === 'string' ? input.owner.trim() : ''
   if (!GITHUB_OWNER_RE.test(owner)) problems.push('OWNER_INVALID')
@@ -264,6 +271,8 @@ export function validateRemoteProfile(raw: unknown): RemoteProfileValidation {
     problems: [],
     normalized: {
       remoteProfileId,
+      ...(name && { name }),
+      ...(visibility && { visibility }),
       provider: 'github',
       owner,
       repository,

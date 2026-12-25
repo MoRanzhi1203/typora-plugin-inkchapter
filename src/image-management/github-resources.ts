@@ -87,6 +87,7 @@ export class GitHubResources {
     check(res.status === 200 && typeof meta.private === 'boolean' && Number.isSafeInteger(meta.id) &&
       String(meta.full_name).toLowerCase() === repositoryName(profile).toLowerCase() &&
       (meta.private ? meta.visibility === 'private' : meta.visibility === 'public'))
+    if (profile.visibility && profile.visibility !== meta.visibility) throw Error('VISIBILITY_CHANGED')
     const branch = profile.branch || String(meta.default_branch ?? '')
     check(branch.split('/').every(safeSegment))
     const head = await this.call(profile, '/branches/' + encodeURIComponent(branch))

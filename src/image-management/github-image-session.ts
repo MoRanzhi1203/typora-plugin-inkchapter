@@ -11,7 +11,7 @@ import { buildRemoteImageUrl } from './image-remote-index'
 /** Local choice, bound to this window and the exact saved profile. No credential or response cache. */
 export class GitHubImageSession {
   readonly readLocal = readLocal
-  private readonly connected = new Map<string, Repository>()
+  private readonly connected = new Map<string, Repository & { cli: boolean }>()
   private readonly lifetime = new AbortController()
   constructor(private readonly store: ImageCredentialStore, private readonly profiles: () => ImageRemoteProfile[]) {}
 
@@ -24,17 +24,17 @@ export class GitHubImageSession {
     const repo = this.connected.get(profile.remoteProfileId)
     return repo && this.current(profile) && JSON.stringify(repo.profile) === JSON.stringify(profile) ? repo : undefined
   }
-  async connect(profile: ImageRemoteProfile, accept: (repo: Repository) => boolean) {
+  async connect(profile: ImageRemoteProfile, accept: (repo: Repository) => boolean, cli = true) {
     const check = () => { if (!this.current(profile)) throw Error('SOURCE_CHANGED') }
     check()
-    const api = new GitHubResources(this.store, this.lifetime.signal, check, undefined, true)
+    const api = new GitHubResources(this.store, this.lifetime.signal, check, undefined, cli)
     const repo = await api.repository(profile)
     await api.checkDirectory(repo)
     check()
     if (!accept(repo)) return false
     check()
     for (const saved of this.connected.values()) if (!this.current(saved.profile)) this.disconnect(saved.profile)
-    this.connected.set(profile.remoteProfileId, repo)
+    this.connected.set(profile.remoteProfileId, { ...repo, cli })
     return true
   }
   private access(repo: Repository, signal: AbortSignal | undefined, current?: () => boolean) {
@@ -42,7 +42,15 @@ export class GitHubImageSession {
       if (this.selected(repo.profile) !== repo || signal?.aborted || current && !current()) throw Error('SOURCE_CHANGED')
     }
     check()
-    return new GitHubResources(this.store, signal ?? this.lifetime.signal, check, undefined, true)
+    return new GitHubResources(this.store, signal ?? this.lifetime.signal, check, undefined, this.selected(repo.profile)!.cli)
+  }
+  async verify(profile: ImageRemoteProfile) {
+    const selected = this.selected(profile)
+    if (!selected) throw Error('ACCESS_UNVERIFIED')
+    const api = this.access(selected, this.lifetime.signal)
+    const repo = await api.recheck(selected)
+    await api.checkDirectory(repo)
+    return repo
   }
   async upload(repo: Repository, file: string, bytes: Buffer, beforeWrite: () => Promise<void>, signal?: AbortSignal, current?: () => boolean) {
     const api = this.access(repo, signal, current)
