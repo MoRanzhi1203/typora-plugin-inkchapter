@@ -1,4 +1,4 @@
-import { imageBatch, transferMessage as message } from '../image-management/image-batch'
+import { imageBatch, transferMessage } from '../image-management/image-batch'
 import { galleryDirectory, galleryLabel, galleryObjectUrl, galleryPath, transferGalleryItem } from '../image-management/gallery-transfer'
 import type { GalleryContext, GalleryItem } from '../image-management/gallery-transfer'
 import type { Repository } from '../image-management/github-resources'
@@ -82,7 +82,7 @@ export function openGallery(root: HTMLElement, ctx: GalleryHost) {
       if (signal.aborted || !current()) return
       rows = data.files; folders = data.folders; draw()
       report.textContent = rows.length || folders.length ? '' : '当前目录为空。'
-    } catch (e) { if (!signal.aborted && current()) report.textContent = message(e) }
+    } catch (e) { if (!signal.aborted && current()) report.textContent = transferMessage(e) }
   }
   function draw() {
     release(); grid.replaceChildren()
@@ -106,7 +106,7 @@ export function openGallery(root: HTMLElement, ctx: GalleryHost) {
           const url = galleryObjectUrl(image)
           previews.add(url); thumb.replaceChildren()
           const img = el('img',thumb); img.alt = item.name; img.src = url
-        }).catch(e => { if (current() && thumb.isConnected) { thumb.disabled = false; report.textContent = message(e) } })
+        }).catch(e => { if (current() && thumb.isConnected) { thumb.disabled = false; report.textContent = transferMessage(e) } })
       })
       const name = el('span',row,item.name); name.title = item.address
       el('small',row,states.get(item) ?? '未检查')
@@ -152,7 +152,7 @@ export function openGallery(root: HTMLElement, ctx: GalleryHost) {
     for (const area of regions) area.setAttribute('inert','')
     errors.replaceChildren(); report.textContent = '正在处理…'
     try { const text = await work(); if (current()) report.textContent = text }
-    catch (e) { if (current()) report.textContent = message(e) }
+    catch (e) { if (current()) report.textContent = transferMessage(e) }
     finally {
       for (const area of regions) area.removeAttribute('inert')
       busy = false; batch = undefined; cancel.hidden = true
