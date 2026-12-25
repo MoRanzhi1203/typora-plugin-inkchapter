@@ -25,6 +25,26 @@ const folder = { type: 'tree', mode: '040000', path: 'images', sha: next }
 const file = { type: 'blob', mode: '100644', path: 'a.png', sha: blob, size: bytes.length }
 
 describe('pinned GitHub resources', () => {
+  it('reads existing bytes before reusing and refuses a same-size conflict without PUT', async () => {
+    for (const value of [bytes, Buffer.from('differ')]) {
+      const { api, request } = fixture(listing(tree, [folder]), listing(next, [file]), {
+        type: 'file', path: target, sha: blob, size: value.length, encoding: 'base64', content: value.toString('base64'),
+      })
+      const effect = vi.fn()
+      const result = api.copyImage(repo, target, bytes, effect)
+      if (value === bytes) await expect(result).resolves.toEqual({ blob, reused: true })
+      else await expect(result).rejects.toThrow('REMOTE_CONFLICT')
+      expect(effect).not.toHaveBeenCalled()
+      expect(request.mock.calls.every(([args]) => !args.create && !args.update)).toBe(true)
+    }
+  })
+  it('does not infer absence from an incomplete directory or use write permission from another profile', async () => {
+    const effect = vi.fn()
+    await expect(fixture({ ...listing(tree, []), truncated: true }).api.copyImage(repo, target, bytes, effect)).rejects.toThrow()
+    await expect(fixture(listing(tree, [folder]), listing(next, [])).api.copyImage({ ...repo, writable: false }, target, bytes, effect))
+      .rejects.toThrow('REMOTE_READ_ONLY')
+    expect(effect).not.toHaveBeenCalled()
+  })
   it('allows first create in a private leaf only, never an absent parent, link, listing or update',async()=>{
     const scoped={...repo,profile:{...repo.profile,remoteDirectory:'images/qa'}}
     const path='images/qa/a.png'

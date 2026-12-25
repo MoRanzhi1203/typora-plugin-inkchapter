@@ -170,6 +170,21 @@ export class GitHubResources {
     check(bytes.length === data.size)
     return { bytes, blob }
   }
+  /** Read only the exact destination. A failed read must never be treated as permission to create. */
+  async copyImage(repo: Repository, file: string, bytes: Buffer, beforeWrite: () => Promise<void>) {
+    check(allowed(repo.profile, file) && bytes.length && bytes.length <= 8 * 1024 * 1024)
+    const parts = file.split('/'), name = parts.pop()
+    const entry = (await this.directory(repo, parts.join('/'))).find(e => e.path === name)
+    if (entry) {
+      if (entry.type !== 'blob' || entry.size !== bytes.length) throw Error('REMOTE_CONFLICT')
+      const saved = await this.read(repo, file, String(entry.sha))
+      if (!saved.bytes.equals(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength))) throw Error('REMOTE_CONFLICT')
+      return { blob: saved.blob, reused: true }
+    }
+    if (!repo.writable) throw Error('REMOTE_READ_ONLY')
+    const saved = await this.create(repo, file, bytes, beforeWrite, true)
+    return { blob: saved.blob, reused: false }
+  }
   async create(repo: Repository, file: string, bytes: Buffer, effect: () => void | Promise<void>, pinned = false,
     advance?:(saved:Repository,blob:string)=>void) {
     return this.put(repo,file,bytes,effect,pinned,undefined,advance)

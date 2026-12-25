@@ -17,7 +17,7 @@ async function localImagePathExists(file: string, directory = false) {
   catch { throw Error('图片路径不可用或包含重定向，请选择本地文件和目录') }
 }
 
-async function readLocal(file: string, identities?: Map<string, nodeFs.BigIntStats>) {
+export async function readLocal(file: string, identities?: Map<string, nodeFs.BigIntStats>) {
   if (/^(?:\\\\|\/\/)/.test(file)) throw Error('请先将网络文件复制到本地')
   if (!await localImagePathExists(file)) throw Error('本地图片缺失或路径已变化')
   const handle = await fs.open(file, 'r')

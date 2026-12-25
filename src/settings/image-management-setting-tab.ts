@@ -35,6 +35,7 @@ import { preserveSettingsScroll } from './settings-scroll'
 const DEFAULT_REMOTE_PROFILE_ID = 'github-default'
 
 export interface ImageManagementSettingTabHost {
+  githubSession?(): import('../image-management/github-image-session').GitHubImageSession | undefined
   read(): ImageSettings
   write(next: ImageSettings): void
   inspect(path: string): Promise<LibraryInspection>
@@ -886,7 +887,7 @@ export class ImageManagementSettingTab extends SettingTab {
       const status = await this.host.getCredentialStatus(resolveCredentialReferenceId(profile))
       // A delayed lookup cannot re-enable uploads or restore an earlier profile after a switch.
       if (!select.isConnected || select.value !== 'github' || JSON.stringify(this.host.read()) !== JSON.stringify(current)) return
-      if (!status.configured) {
+      if (!status.configured && !this.host.githubSession?.()?.selected(profile)) {
         this.host.notify('尚未保存 GitHub Token，无法启用上传服务', 'error')
         this.render()
         return
@@ -1020,6 +1021,23 @@ export class ImageManagementSettingTab extends SettingTab {
 
     this.addSetting(s => {
       s.addName('凭据与连接状态')
+      const session = this.host.githubSession?.()
+      if (profile && session) s.addButton(button => {
+        const connected = session.selected(profile)
+        button.textContent = connected ? '断开 CLI' : '用 GitHub CLI 连接'
+        button.onclick = async () => {
+          if (connected) { session.disconnect(profile); this.render(); return }
+          button.disabled = true
+          try {
+            const ok = await session.connect(profile, repo => button.isConnected && this.host.confirm(
+              '在本窗口使用 GitHub CLI 访问 ' + profile.owner + '/' + profile.repository + '（' +
+              (repo.private ? '私有' : '公开，上传的图片将公开可见') + '）？\n分支：' + repo.branch +
+              '，目录：' + (profile.remoteDirectory || '/') + '。仅连接，不上传。'))
+            if (ok) this.render()
+          } catch { this.host.notify('连接失败，请检查 GitHub CLI 登录、仓库、分支和目录权限。', 'error') }
+          finally { button.disabled = false }
+        }
+      })
       s.addDescription(div => {
         this.credentialStatusEl = div
         div.textContent = '正在读取凭据状态…'
@@ -1081,6 +1099,12 @@ export class ImageManagementSettingTab extends SettingTab {
     if (!el) return
     if (!profile) {
       el.textContent = '保存 Owner / Repository 后即可保存 Token。'
+      return
+    }
+    const repo = this.host.githubSession?.()?.selected(profile)
+    if (repo) {
+      el.textContent = '当前窗口：GitHub CLI 已连接 · ' + (repo.private ? '私有' : '公开') +
+        ' · 目录可读 · ' + (repo.writable ? '仓库允许推送，实际写入待验证' : '未确认写权限')
       return
     }
     const status = await this.host.getCredentialStatus(resolveCredentialReferenceId(profile))

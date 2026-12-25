@@ -83,6 +83,7 @@ import { ImageOfflineService } from './image-management/image-offline-service'
 import { resolveImageDataPaths } from './image-management/image-data-paths'
 import { ImageAssetService } from './image-management/image-asset-service'
 import { ImageTransferTaskStore } from './image-management/image-transfer-task-store'
+import { GitHubImageSession } from './image-management/github-image-session'
 import { ImageUploadService } from './image-management/image-upload-service'
 import { ImageDownloadService } from './image-management/image-download-service'
 import { downloadDocumentRemoteImages } from './image-management/document-remote-download'
@@ -504,6 +505,7 @@ export default class extends Plugin<InkChapterSettings> {
   private imageTransferTaskStore?: ImageTransferTaskStore
   /** 墨章侧上传适配器（PicGo 编程 API + 插件私有配置）。 */
   private imageUploadService?: ImageUploadService
+  private imageGitHubSession?: GitHubImageSession
   private imageUploadController = new AbortController()
   /** 远程图片下载（复用缓存/图库；默认不改写 Markdown）。 */
   private imageDownloadService?: ImageDownloadService
@@ -1512,7 +1514,7 @@ export default class extends Plugin<InkChapterSettings> {
       if (signal.aborted) { feedback.cancel('本地后续处理已停止，请核对已发出的上传请求'); return }
       if (!current()) { feedback.cancel('墨章：文档或设置已变化，请检查传输记录，未复制链接'); return }
       if (!result.ok) {
-        feedback.issue(failure(result.errorCode.startsWith('CREDENTIAL_') ? 'AUTH' : 'IMG','upload','图片上传未完成',result.errorCode,'请检查图床设置和传输记录，确认远端状态后再试。'))
+        feedback.issue(failure(result.errorCode.startsWith('CREDENTIAL_') ? 'AUTH' : 'IMG','upload',result.message,result.errorCode,'请检查图床设置和传输记录，确认远端状态后再试。'))
         return
       }
       let copied = false
@@ -4624,6 +4626,7 @@ export default class extends Plugin<InkChapterSettings> {
         },
         getLibraryCenter: () => this.buildImageLibraryCenter(),
         uploadLocalImage: () => this.uploadLocalImageInteractive(),
+        githubSession: () => this.imageGitHubSession,
         getCredentialStatus: async (referenceId): Promise<ImageCredentialStatus> => {
           const store = this.getOrCreateCredentialStore()
           if (!store) {
@@ -4817,7 +4820,11 @@ export default class extends Plugin<InkChapterSettings> {
         path.join(paths.dataRoot, 'transfer-tasks.json'),
       )
       const credentialStore = this.getOrCreateCredentialStore()
+      const session = this.imageGitHubSession = credentialStore ? new GitHubImageSession(credentialStore,
+        () => resolveImageSettings(this.settings.get('image')).remoteProfiles) : undefined
+      this.register(() => session?.dispose())
       this.imageUploadService = new ImageUploadService({
+        session,
         paths,
         assets: this.imageAssetService,
         tasks: this.imageTransferTaskStore,
@@ -4826,6 +4833,7 @@ export default class extends Plugin<InkChapterSettings> {
           ?? resolveImageSettings(this.settings.get('image' as keyof InkChapterSettings) as never),
       })
       this.imageDownloadService = new ImageDownloadService({
+        session,
         paths,
         assets: this.imageAssetService,
         tasks: this.imageTransferTaskStore,

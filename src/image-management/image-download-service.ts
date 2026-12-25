@@ -10,6 +10,7 @@
  */
 
 import * as fs from 'fs/promises'
+import type { GitHubImageSession } from './github-image-session'
 import { sniffImageFormat } from './image-signature'
 export { sniffImageFormat } from './image-signature'
 import { createReadStream } from 'fs'
@@ -86,6 +87,7 @@ export interface ImageDownloadResult {
 }
 
 export interface ImageDownloadServiceOptions {
+  session?: GitHubImageSession
   paths: ImageDataPaths
   assets: ImageAssetService
   tasks?: ImageTransferTaskStore
@@ -276,6 +278,17 @@ export class ImageDownloadService {
     const dir = path.resolve(destination.dir)
     const fixed = input.verifiedBlob?.destination
 
+    const session = this.options.session
+    const targetImage = !input.verifiedBlob && session?.match(url)
+    if (targetImage && session) {
+      try {
+        if (await policyCancelled()) return fail('CANCELLED', '下载已取消')
+        const { bytes, hash } = await session.read(targetImage, input.signal, input.current)
+        input = { ...input, verifiedBlob: { bytes: new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength), sha256: hash } }
+      } catch {
+        return cancelled() ? fail('CANCELLED', '下载已取消') : fail('NETWORK_ERROR', '无法验证 GitHub 图片，请核对仓库权限、分支、文件与登录状态')
+      }
+    }
     let asset: ImageAssetRecord | null
     try {
       asset = input.verifiedBlob ? null : await this.findAsset(input.assetId, url)

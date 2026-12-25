@@ -10,6 +10,8 @@
  */
 
 import * as fs from 'fs/promises'
+import type { GitHubImageSession } from './github-image-session'
+import type { Repository } from './github-resources'
 import { publishImage } from './repository-upload'
 import { readFileSync } from 'fs'
 import * as os from 'os'
@@ -59,6 +61,7 @@ export type PicGoConstructorLike = new (configPath?: string) => PicGoInstanceLik
 export type PicGoModuleLoader = () => Promise<PicGoConstructorLike>
 
 export interface ImageUploadServiceOptions {
+  session?: GitHubImageSession
   paths: ImageDataPaths
   assets: ImageAssetService
   readSettings(): ImageSettings
@@ -126,6 +129,10 @@ export interface UploadLocalFileFailure {
 export type UploadLocalFileResult = UploadLocalFileSuccess | UploadLocalFileFailure
 
 const ERROR_MESSAGES: Record<ImageUploadErrorCode, string> = {
+  REMOTE_CONFLICT: '同名远端文件内容不同，未覆盖。请另存副本。',
+  REMOTE_READ_ONLY: '目标仓库没有写入权限。',
+  REMOTE_UNVERIFIED: '无法确认远端文件或读回结果，请核对仓库、分支、目录及登录状态后再试。',
+  INVALID_IMAGE: '图片损坏、格式不支持或超过 8 MiB。',
   UPLOAD_SERVICE_NONE: '上传服务为「无」，未发起上传；源文件保持不变。',
   REMOTE_PROFILE_MISSING: '未找到可用的 GitHub 远程配置，未发起上传。',
   REMOTE_PATH_INVALID: '远程目录或文件名包含不安全字符，未发起上传；源文件保持不变。',
@@ -389,6 +396,9 @@ export class ImageUploadService {
     const profile = this.resolveRemoteProfile(settings)
     if (!profile) return failure('REMOTE_PROFILE_MISSING')
 
+    const connected = !input.createOnly && this.options.session?.selected(profile)
+    if (connected) return this.uploadConnected(input, settings, connected)
+
     // A create-only plan owns its authenticated transport and never needs a second credential.
     let branch = input.createOnly?.branch, token = ''
     if (!input.createOnly) {
@@ -474,6 +484,46 @@ export class ImageUploadService {
           !input.signal?.aborted && (!input.current || input.current())) return result
     } catch { /* A removed source cannot authorize a rewrite either. */ }
     return failure('SOURCE_CHANGED', result.assetId, result.taskId)
+  }
+
+  private async uploadConnected(input: UploadLocalFileInput, settings: ImageSettings, repo: Repository): Promise<UploadLocalFileResult> {
+    const session = this.options.session!
+    const check = () => {
+      if (input.signal?.aborted || input.current && !input.current() || session.selected(repo.profile) !== repo) throw Error('SOURCE_CHANGED')
+    }
+    let image: Awaited<ReturnType<typeof session.readLocal>>
+    try { image = await session.readLocal(input.filePath) } catch { return failure('INVALID_IMAGE') }
+    const originalFilename = input.originalFilename?.trim() || path.basename(input.filePath)
+    const remotePath = joinRemotePath(repo.profile.remoteDirectory, buildUploadFileName({
+      sha256: image.hash, originalFilename, strategy: input.strategy ?? settings.namingStrategy, now: this.options.now?.(),
+    }))
+    if (!remotePath) return failure('REMOTE_PATH_INVALID')
+    let reused = false
+    const recheck = async () => {
+      check()
+      if (input.revalidatePolicy && !await input.revalidatePolicy() || (await sha256File(input.filePath)).sha256 !== image.hash)
+        throw Error('SOURCE_CHANGED')
+      check()
+    }
+    try {
+      const saved = await publishImage(this.options.assets, {
+        filePath: input.filePath, originalFilename, sha256: image.hash, profileId: repo.profile.remoteProfileId,
+        branch: repo.branch, remotePath, beforePublish: check, beforeIndex: recheck,
+        put: async () => {
+          const result = await session.upload(repo, remotePath, image.bytes, recheck, input.signal, input.current)
+          reused = result.reused
+          return result
+        },
+      })
+      check()
+      return { ok: true, url: saved.link, assetId: saved.assetId, remotePath, taskId: null,
+        resultKind: reused ? 'REUSED_REMOTE' : 'UPLOADED_NEW', uploadTransfers: reused ? 0 : 1,
+        verification: reused ? 'REMOTE_CONTENT' : 'NEW_UPLOAD' }
+    } catch (error) {
+      if (input.signal?.aborted) return failure('UPLOAD_CANCELLED')
+      const code = error instanceof Error ? error.message : ''
+      return failure(code === 'REMOTE_CONFLICT' || code === 'REMOTE_READ_ONLY' || code === 'SOURCE_CHANGED' ? code : 'REMOTE_UNVERIFIED')
+    }
   }
 
   private async executeUpload(params: {
