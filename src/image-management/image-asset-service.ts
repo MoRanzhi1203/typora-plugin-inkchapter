@@ -73,16 +73,20 @@ export class ImageAssetService {
     return this.index.list()
   }
 
-  /** One explicit operation: prefer its document pin, then exact URL bindings in the existing index. */
+  /** Only exact, unambiguous bindings are eligible. Never search the disk by basename. */
   localRecovery(documentPath: string, read: typeof import('./image-inline').readLocal, offline?: ImageOfflineService) {
     let records: Promise<ImageAssetRecord[]> | undefined
-    return async (url: string) => {
-      const pin = await offline?.readPinned(documentPath, url, read).catch(() => undefined)
+    return async (locator: string) => {
+      const local = path.isAbsolute(locator)
+      const pin = !local && await offline?.readPinned(documentPath, locator, read).catch(() => undefined)
       if (pin) return pin
-      const asset = boundRemoteAsset(await (records ??= this.list()), url)
+      const assets = await (records ??= this.list())
+      const matches = local && assets.filter(asset => asset.locations.some(item =>
+        (item.type === 'project' || item.type === 'library') && item.locator === locator && item.sha256 === asset.sha256))
+      const asset = matches ? matches.length === 1 && matches[0] : boundRemoteAsset(assets, locator)
       if (!asset) return
       for (const location of listLocalLocationsByReuseOrder(asset.locations)) {
-        if (!['project','library'].includes(location.type) || location.sha256 !== asset.sha256) continue
+        if (location.locator === locator || !['project','library'].includes(location.type) || location.sha256 !== asset.sha256) continue
         const image = await read(location.locator).catch(() => undefined)
         if (image && image.hash === asset.sha256 && image.bytes.length === asset.sizeBytes)
           return { ...image, sourceFile:location.locator }

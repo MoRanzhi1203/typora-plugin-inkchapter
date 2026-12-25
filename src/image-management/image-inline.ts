@@ -23,9 +23,11 @@ export async function readLocal(file: string, identities?: Map<string, nodeFs.Bi
   return inspect(await localBytes(file, identities, inline))
 }
 
+class MissingLocalImage extends Error {}
+
 async function localBytes(file: string, identities?: Map<string, nodeFs.BigIntStats>, inline = false) {
   if (/^(?:\\\\|\/\/)/.test(file)) throw Error('请先将网络文件复制到本地')
-  if (!await localImagePathExists(file)) throw Error('本地图片缺失或路径已变化')
+  if (!await localImagePathExists(file)) throw new MissingLocalImage('本地图片缺失或路径已变化')
   const data = await readImageBytes(file, identities, inline)
   return Buffer.from(data.buffer, data.byteOffset, data.byteLength)
 }
@@ -223,6 +225,7 @@ export async function readImageBatch(selected: readonly MarkdownImageReference[]
   const recovered = new Map<string, ReturnType<typeof inspect>>()
   const expectedFiles = new Map<string, string>()
   const recoveredUrls = new Set<string>()
+  const recoveredFiles = new Map<string,string>()
   const fallback = async (url: string) => {
     check()
     const copy = await input.readFallback?.(url)
@@ -254,8 +257,16 @@ export async function readImageBatch(selected: readonly MarkdownImageReference[]
       const key = fsPath ?? raw
       let image = assets.get(key)
       if (!image) {
-        if (fsPath) image = input.readImage?.(fsPath) ?? await readLocal(fsPath, undefined, inline)
-        else if (remote) {
+        if (fsPath) {
+          try { image = input.readImage?.(fsPath) ?? await readLocal(fsPath, undefined, inline) }
+          catch (error) {
+            if (input.readImage || !(error instanceof MissingLocalImage)) throw error
+            const copy = await input.readFallback?.(fsPath)
+            if (!copy?.sourceFile || copy.sourceFile === fsPath) throw error
+            recoveredFiles.set(fsPath,copy.sourceFile)
+            image = copy
+          }
+        } else if (remote) {
           try { image = recovered.get(raw) ?? await input.readRemote!(raw) }
           catch (error) {
             image = await fallback(raw)
@@ -263,7 +274,7 @@ export async function readImageBatch(selected: readonly MarkdownImageReference[]
           }
         } else image = decodeInlineImage(raw)
         check()
-        if (fsPath) expectedFiles.set(fsPath, image.hash)
+        if (fsPath) expectedFiles.set(recoveredFiles.get(fsPath) ?? fsPath, image.hash)
         decoded += image.bytes.length
         if (decoded > total) throw Error('图片总量超过限制，请使用资源包')
         const previous = outputs.get(image.hash)
@@ -302,6 +313,9 @@ export async function readImageBatch(selected: readonly MarkdownImageReference[]
     }
     check()
     if (revalidate && !await revalidate()) throw Error('文档或图库配置已变化，原引用未修改')
+    for (const file of recoveredFiles.keys()) {
+      if (!expectedFiles.has(file) && nodeFs.lstatSync(file,{throwIfNoEntry:false})) throw Error('原图片路径已变化，请重新检查')
+    }
     // A later read or policy refresh can outlive the file we just hashed.
     // Compare the open handle's identity with the path without yielding again.
     for (const [filePath, before] of identities) {
@@ -312,7 +326,7 @@ export async function readImageBatch(selected: readonly MarkdownImageReference[]
     }
     check()
   }
-  return { entries, outputs, expectedFiles, recoveredUrls, verifyAssets, check }
+  return { entries, outputs, expectedFiles, recoveredUrls, recoveredFiles, verifyAssets, check }
 }
 
 export async function convertImageReferences(input: ImageReadOptions & {

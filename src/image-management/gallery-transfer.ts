@@ -170,7 +170,8 @@ async function saveBatch(rows:readonly MarkdownImageReference[],input:CopyOption
     const proof: ImageProof = { hash:image.hash, size:image.bytes.length, copies:{project:'unknown',gallery:'unknown',cloud:'unknown'}, addresses:{} }
     for (const ref of refs) {
       proofs.set(ref.referenceId, proof)
-      const { fsPath, remoteUrl } = ref.resolved
+      const { fsPath: originalPath, remoteUrl } = ref.resolved
+      const fsPath = originalPath && (batch.recoveredFiles.get(originalPath) ?? originalPath)
       const source = fsPath && gallery && isPathInside(gallery,fsPath) ? 'gallery' : fsPath && project && isPathInside(project,fsPath) ? 'project'
         : remoteUrl && !batch.recoveredUrls.has(remoteUrl) && /^https:\/\/raw[.]githubusercontent[.]com\/[^?#]+$/.test(remoteUrl) ? 'cloud' : undefined
       if (source) {
