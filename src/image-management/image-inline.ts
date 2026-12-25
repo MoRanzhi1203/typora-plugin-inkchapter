@@ -5,6 +5,7 @@ import { inlineDocumentIssue, paragraphEnd } from './image-source-insertion'
 import { sameBytes, exceedsInlineLimit, inlineParagraphError, inlineParagraphLimit, single, inspect, decodeInlineImage, validateImageData } from './image-validation'
 export { decodeInlineImage, validateImageData, inspectImageBytes } from './image-validation'
 import { readImageBytes } from './image-signature'
+import { githubErrorMessage } from './github-connection-test'
 import { migrationPathExists } from './migration-path-exists'
 import { applySourcePatches } from '../infrastructure/document-source-transaction'
 import { parseMarkdownImageReferences, type MarkdownImageReference } from './image-asset-model'
@@ -191,6 +192,12 @@ export function bindInlineFiles(enabled: () => boolean,
   }
 }
 
+export class RemoteImageReadError extends Error {
+  constructor(line: number, cause: unknown) {
+    super('第 ' + line + ' 行：远端图片读取失败。' + (githubErrorMessage(cause) ?? '请核对链接；私库图片请在“⋯ → 打开图库管理”中连接后重试。'))
+  }
+}
+
 export async function convertImageReferences(input: {
   markdown: string; file: string; action: InlineOperation | 'cloud'; directory?: string
   readRemote?: (url: string) => Promise<ReturnType<typeof inspect>>
@@ -245,8 +252,11 @@ export async function convertImageReferences(input: {
       const key = fsPath ?? raw
       let image = assets.get(key)
       if (!image) {
-        image = fsPath ? input.readImage?.(fsPath) ?? await readLocal(fsPath, undefined, inline)
-          : remote ? await input.readRemote!(raw) : decodeInlineImage(raw)
+        if (fsPath) image = input.readImage?.(fsPath) ?? await readLocal(fsPath, undefined, inline)
+        else if (remote) {
+          try { image = await input.readRemote!(raw) }
+          catch (error) { throw new RemoteImageReadError(ref.startLine, error) }
+        } else image = decodeInlineImage(raw)
         check()
         if (fsPath) expectedFiles.set(fsPath, image.hash)
         decoded += image.bytes.length
@@ -271,6 +281,8 @@ export async function convertImageReferences(input: {
         replace(ref, encodeImageFilePath(value))
       } else if (kind !== 'data' || (ref.syntax === 'markdown-reference' && action !== 'share')) replace(ref, outputs.get(image.hash)!.uri)
     } catch (e) {
+      // No write can proceed after a failed read. Avoid retrying repeated URLs or exposing transport details.
+      if (e instanceof RemoteImageReadError) throw e
       const reason = (e as NodeJS.ErrnoException).code ? '文件无法读取' : (e as Error).message
       errors.push(`第 ${ref.startLine} 行：${reason}`)
       if (decoded > total || used > total || errors.length >= 8) break

@@ -351,3 +351,23 @@ it('rejects inconsistent adapter metadata before reusing another picture’s inl
     action: 'embed', current: () => true, readImage: file => file.endsWith('a.png') ? first : { ...second, hash: first.hash },
   })).rejects.toThrow('摘要相同但内容不同')
 })
+
+it('stops on a failed remote read, identifies its line and never echoes transport data', async () => {
+  const markdown = '正文\n\n![私有](https://example.invalid/private.png)\n\n![重复](https://example.invalid/private.png)'
+  const file = path.resolve('test.md')
+  const targets = parseMarkdownImageReferences(markdown,file).map(r => r.referenceId)
+  let reads = 0
+  const run = convertImageReferences({markdown, file, targets, action:'embed', current:()=>true,
+    readRemote:async () => { reads++; throw Error('sensitive transport detail') }})
+  await expect(run).rejects.toThrow(/^第 3 行：远端图片读取失败/)
+  await expect(run).rejects.not.toThrow(/sensitive|private[.]png/)
+  expect(reads).toBe(1)
+})
+
+it('keeps the known access error when a remote reader rejects before returning a promise', async () => {
+  const markdown = '![图](https://example.invalid/secret.png)'
+  const file = path.resolve('test.md')
+  const targets = parseMarkdownImageReferences(markdown,file).map(r => r.referenceId)
+  await expect(convertImageReferences({markdown, file, targets, action:'migrate', current:()=>true,
+    readRemote:() => { throw Error('GITHUB_READ_DENIED') }})).rejects.toThrow('第 1 行：远端图片读取失败。当前凭据没有读取权限。')
+})

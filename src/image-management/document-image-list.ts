@@ -256,7 +256,7 @@ export function buildImageReferencePanel(input: {
     if (input.locked) return '文档已锁定'
     let count = 0
     for (const {item, project} of rows) {
-      if (item.source === '异常' || (item.missing && item.source !== '远程')) return '有异常图片'
+      if (item.source === '异常' || (item.missing && item.source !== '远程')) return '第 ' + item.ref.startLine + ' 行图片异常'
       if (action === 'cloud' ? item.source === '远程' : action === 'embed' ? item.source === '内嵌'
         : action === 'migrate' ? item.source === '图库' : project) continue
       if (item.source === '远程' && !input.remote) return '请连接远程图库'
@@ -344,6 +344,10 @@ export function buildImageReferencePanel(input: {
     copy.hidden = picture.hidden && textButtons[0].hidden
     if (copy.hidden) copy.open = false
     ops.hidden = cancel.hidden && menu.hidden && copy.hidden
+  }
+  // Connections can change in gallery settings while this panel stays mounted.
+  for (const details of [menu, more.closest('details')!]) {
+    details.addEventListener('toggle', () => { if (details.open) updateConversions(checked()) })
   }
   const group = more.querySelector('strong')!
   const docGroup = document.createElement('strong')

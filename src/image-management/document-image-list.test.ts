@@ -250,12 +250,12 @@ it('copies only the visible selection, retries only its failure and never invoke
 function mixedPanel(markdown = [
   '![项目](assets/a.png)', '![图库](library/b.png)', '![内嵌](data:image/png;base64,AQID)',
   '![公库](https://example.test/a.png)', '![私库](https://example.test/b.png)', '![再次引用](assets/a.png)',
-].join('\n\n')) {
+].join('\n\n'), cloud = () => true) {
   const lease = { key:'D:/doc/demo.md', editor:{}, renderer:'test', revision:1, generation:1, markdown }
   const refs = parseMarkdownImageReferences(markdown,lease.key)
   const convert = vi.fn(), nop = vi.fn()
   const root = buildImageReferencePanel({ lease, refs, locked:false, current:()=>true, convert, remote:true,
-    project:'D:/doc/assets', library:'D:/doc/library', cloud:()=>true, copyImage:nop, cancel:nop, share:nop,
+    project:'D:/doc/assets', library:'D:/doc/library', cloud, copyImage:nop, cancel:nop, share:nop,
     package:nop, receive:nop, offline:nop, pin:nop, projectMigration:nop })
   const control = (action:string) => root.querySelector<HTMLButtonElement>('[data-action="' + action + '"]')!
   return {root, convert, refs, control}
@@ -296,5 +296,20 @@ it('explains a no-op and refuses to convert just part of a broken document', () 
   const broken = mixedPanel('![](assets/a.png)\n\n![](unknown:bad)')
   broken.control('embed').click()
   expect(broken.convert).not.toHaveBeenCalled()
+  expect(broken.control('embed').title).toContain('第 3 行')
   expect(broken.control('embed').title).toContain('异常')
+})
+
+it('refreshes cloud availability when reopening storage without changing the selection', async () => {
+  let connected = false
+  const {root, control, convert} = mixedPanel('![内嵌](data:image/png;base64,AQID)', () => connected)
+  const menu = root.querySelector<HTMLDetailsElement>('.ic-image-storage')!
+  expect(control('cloud').disabled).toBe(true)
+  for (connected of [true, false]) {
+    menu.open = true
+    await vi.waitFor(() => expect(control('cloud').disabled).toBe(!connected))
+    menu.open = false
+  }
+  control('cloud').click()
+  expect(convert).not.toHaveBeenCalled()
 })
