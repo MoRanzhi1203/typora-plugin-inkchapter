@@ -21204,7 +21204,12 @@ export class DocumentUtilityOverlayHost {
     // Only skip that notification, never a DOM change or an explicit recheck.
     if (!realContentMutation && this.diagnosticsRecomputeTimer === null) {
       const text = authority.getMarkdown()
-      if (text != null && this.diagnostics.snapshotFor(key, text)) return
+      if (text != null && this.diagnostics.snapshotFor(key, text)) {
+        // Undo can restore identical text before the host advances the edit revision.
+        // Rebind the visible image actions without rerunning diagnostics.
+        if (reason === 'DOCUMENT_SOURCE_CHANGED') this.refreshImagePage()
+        return
+      }
     }
     const first = this.diagnosticsRecomputeTimer === null
     this.diagnosticsRecomputeReason = reason

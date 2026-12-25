@@ -843,6 +843,14 @@ describe('source notifications share the live detection scheduler', () => {
       await vi.advanceTimersByTimeAsync(340)
       expect(status.dataset.status).toBe('GREEN')
       expect(getImageSummary).toHaveBeenCalledOnce()
+      // A delayed host edit after undo advances the write lease, but not the diagnostic text.
+      const snapshot = h.diagnostics.getSnapshot()
+      h.requestDiagnosticsRecompute('DOCUMENT_SOURCE_CHANGED')
+      expect(getImageSummary).toHaveBeenCalledTimes(2)
+      expect(h.diagnostics.getSnapshot()).toBe(snapshot)
+      h['documentHub']!.close()
+      h.requestDiagnosticsRecompute('DOCUMENT_SOURCE_CHANGED')
+      expect(getImageSummary).toHaveBeenCalledTimes(2)
     } finally { h.dispose(); vi.useRealTimers() }
   })
 
