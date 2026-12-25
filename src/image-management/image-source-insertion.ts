@@ -1,3 +1,4 @@
+import { inlineParagraphError, inlineParagraphLimit } from './image-validation'
 import { buildLineSpans, computeMarkdownLiteralRanges, isSourceRangeLiteral } from '../document-utilities/document-markdown-literal-exclusion-v1'
 
 /** Use source lines, including their actual CRLF boundaries, in both entry points. */
@@ -27,7 +28,7 @@ export function appendGalleryImage(md: string, token: string) {
  * over 100,000 characters as text. Check only generated inline paragraphs;
  * never block reading, extracting or repairing an existing document. */
 export function inlineDocumentIssue(markdown:string, positions:readonly number[]) {
-  if (markdown.length <= 100_000) return
+  if (markdown.length <= inlineParagraphLimit) return
   if (Buffer.byteLength(markdown) > 2_000_000) return '内嵌后超过 Typora 可打开的 2,000,000 字节，请使用可移植图片副本'
   const blank = /(?:\r\n|\r(?!\n)|\n)[ \t]*(?:\r\n?|\n)/g
   let start = 0, end = blank.exec(markdown)
@@ -36,7 +37,7 @@ export function inlineDocumentIssue(markdown:string, positions:readonly number[]
       start = blank.lastIndex
       end = blank.exec(markdown)
     }
-    if ((end?.index ?? markdown.length) - start > 100_000)
-      return '内嵌图片所在段落超过 100,000 字符，Typora 无法显示，请缩小图片或使用可移植图片副本'
+    if ((end?.index ?? markdown.length) - start > inlineParagraphLimit)
+      return inlineParagraphError
   }
 }

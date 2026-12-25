@@ -1,5 +1,5 @@
 import type { imagePlacementCandidate,ImagePlacementSelection } from '../image-management/image-placement-candidate'
-import { decodedDimensions } from '../image-management/image-validation'
+import { decodedDimensions, exceedsInlineLimit } from '../image-management/image-validation'
 import { identity } from './local-target'
 import { opaque,Refusal } from './document'
 import type { ImageSources } from './image-sources'
@@ -30,6 +30,7 @@ export class ImagePlacement {
       this.release(); ctx.check()
       const { source,target } = selection, image = sources.read(source,version,generation)
       if (saved && saved.imageHash !== image.hash) throw new Refusal('RESOURCE_CHANGED')
+      if (target === 'inline' && exceedsInlineLimit(image.bytes.length)) throw new Refusal('LIMIT_EXCEEDED')
       const uri = 'data:image/'+image.format+';base64,'+image.bytes.toString('base64')
       const dimensions = await decodedDimensions(uri,ctx.signal)
       ctx.check()

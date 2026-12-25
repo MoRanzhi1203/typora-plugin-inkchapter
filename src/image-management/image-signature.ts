@@ -1,12 +1,13 @@
 import * as fs from 'fs/promises'
 import type { BigIntStats } from 'fs'
-import { decodedDimensions, imageFormat, single } from './image-validation'
+import { decodedDimensions, exceedsInlineLimit, imageFormat, inlineParagraphError, single } from './image-validation'
 
-export async function readImageBytes(file: string, identities?: Map<string, BigIntStats>) {
+export async function readImageBytes(file: string, identities?: Map<string, BigIntStats>, inline = false) {
   const handle = await fs.open(file, 'r')
   try {
     const stat = await handle.stat({ bigint: true })
     if (!stat.isFile() || stat.size > single) throw Error('图片不可读取或超过 8 MiB')
+    if (inline && exceedsInlineLimit(Number(stat.size))) throw Error(inlineParagraphError)
     identities?.set(file, stat)
     const data = new Uint8Array(Number(stat.size) + 1)
     let offset = 0

@@ -5,7 +5,7 @@ import { inspect } from './image-validation'
 import * as os from 'os'
 import * as path from 'path'
 import * as fs from 'fs'
-import { convertImageReferences, decodeInlineImage, imageInsertionPoint } from './image-inline'
+import { convertImageReferences, decodeInlineImage, inlineFileTokens, imageInsertionPoint } from './image-inline'
 import { parseMarkdownImageReferences } from './image-asset-model'
 import { rewriteReferenceDestination } from './image-reference-rewrite'
 import { editImage } from './image-properties'
@@ -29,6 +29,23 @@ it('keeps Typora file bytes separate from soft-wrapped inline paragraph length',
   expect(inlineDocumentIssue(group+'\r\n\r\nend',[0])).toBeUndefined()
   expect(inlineDocumentIssue(group+'x',[0])).toMatch(/100,000/)
   expect(inlineDocumentIssue(group+'x\r\n\r\nend',[group.length+5])).toBeUndefined()
+})
+
+it('rejects a single image that cannot fit before reading a dropped file or decoding Base64', async () => {
+  let reads = 0, decodes = 0
+  const file = new File([new Uint8Array(75_000)], 'large.png')
+  file.arrayBuffer = async () => { reads++; return new ArrayBuffer(0) }
+  await expect(inlineFileTokens([file], () => true)).rejects.toThrow(/100,000/)
+  expect(reads).toBe(0)
+  const bytes = Buffer.alloc(75_000), payload = Buffer.from(png,'base64')
+  bytes.set(new Uint8Array(payload.subarray(0,-12)))
+  bytes.set(new Uint8Array(payload.subarray(-12)),bytes.length-12)
+  for (const action of ['embed','share'] as const) {
+    await expect(convertImageReferences({ file:path.resolve('local.md'), markdown:'![](large.png)', action,
+      current:() => true, readImage:() => inspect(bytes), validate:async () => { decodes++ },
+    })).rejects.toThrow(/100,000/)
+  }
+  expect(decodes).toBe(0)
 })
 
 it('checks the final paragraph after all image replacements, not just each file', async () => {

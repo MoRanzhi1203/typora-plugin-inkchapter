@@ -2,7 +2,7 @@ import * as nodeFs from 'fs'
 import * as path from 'path'
 import { buildLineSpans } from '../document-utilities/document-markdown-literal-exclusion-v1'
 import { inlineDocumentIssue, paragraphEnd } from './image-source-insertion'
-import { single, inspect, decodeInlineImage, validateImageData } from './image-validation'
+import { exceedsInlineLimit, inlineParagraphError, inlineParagraphLimit, single, inspect, decodeInlineImage, validateImageData } from './image-validation'
 export { decodeInlineImage, validateImageData, inspectImageBytes } from './image-validation'
 import { readImageBytes } from './image-signature'
 import { migrationPathExists } from './migration-path-exists'
@@ -18,10 +18,10 @@ async function localImagePathExists(file: string, directory = false) {
   catch { throw Error('图片路径不可用或包含重定向，请选择本地文件和目录') }
 }
 
-export async function readLocal(file: string, identities?: Map<string, nodeFs.BigIntStats>) {
+export async function readLocal(file: string, identities?: Map<string, nodeFs.BigIntStats>, inline = false) {
   if (/^(?:\\\\|\/\/)/.test(file)) throw Error('请先将网络文件复制到本地')
   if (!await localImagePathExists(file)) throw Error('本地图片缺失或路径已变化')
-  const data = await readImageBytes(file, identities)
+  const data = await readImageBytes(file, identities, inline)
   return inspect(Buffer.from(data.buffer, data.byteOffset, data.byteLength))
 }
 
@@ -118,6 +118,7 @@ export async function inlineFileTokens(files: readonly File[], current: () => bo
     if (!current()) throw Error('文档已变化，已取消插入')
     if (!file.size || file.size > single || (used += file.size) > total * .75)
       throw Error('图片超过内嵌限制')
+    if (exceedsInlineLimit(file.size)) throw Error(inlineParagraphError)
     const {bytes,format} = inspect(Buffer.from(await file.arrayBuffer()))
     const mime = `image/${format}`
     if (file.type && file.type.toLowerCase() !== mime) throw Error('图片内容与类型不一致')
@@ -198,6 +199,7 @@ export async function convertImageReferences(input: {
   if (action === 'cloud' && (!input.targets?.length || !input.upload)) throw Error('请选择图片并连接云端图库')
   const refs = parseMarkdownImageReferences(markdown, file)
   const targets = input.targets && new Set(input.targets)
+  const inline = action === 'embed' || action === 'share'
   const selected = refs.filter(r => targets ? targets.has(r.referenceId) : input.target ? r.referenceId === input.target : action === 'extract'
     ? r.resolved.kind === 'data' : action === 'embed' || action === 'migrate' ? !!r.resolved.fsPath : true)
   if (input.target && selected.length !== 1) throw Error('图片引用已变化')
@@ -234,14 +236,14 @@ export async function convertImageReferences(input: {
       const key = fsPath ?? raw
       let image = assets.get(key)
       if (!image) {
-        image = fsPath ? input.readImage?.(fsPath) ?? await readLocal(fsPath)
+        image = fsPath ? input.readImage?.(fsPath) ?? await readLocal(fsPath, undefined, inline)
           : remote ? await input.readRemote!(raw) : decodeInlineImage(raw)
         check()
         if (fsPath) expectedFiles.set(fsPath, image.hash)
         decoded += image.bytes.length
         if (decoded > total) throw Error('图片总量超过限制，请使用资源包')
         if (!outputs.has(image.hash)) {
-          const inline = action === 'embed' || action === 'share'
+          if (inline && kind !== 'data' && exceedsInlineLimit(image.bytes.length)) throw Error(inlineParagraphError)
           const uri = inline || input.validate ? `data:image/${image.format};base64,${image.bytes.toString('base64')}` : ''
           await input.validate?.(uri)
           outputs.set(image.hash, inline ? uri : '')
@@ -344,7 +346,7 @@ export async function convertImageReferences(input: {
     }
     await verifyAssets()
   }
-  if (action === 'embed' && patches.length && result.length > 100_000) {
+  if (action === 'embed' && patches.length && result.length > inlineParagraphLimit) {
     // The parsed references are in source order. An indirect image is detached
     // at its own token, never at a shared definition elsewhere in the document.
     let shift = 0

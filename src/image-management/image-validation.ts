@@ -2,6 +2,13 @@ import { createHash } from 'crypto'
 
 export const single = 8 * 1024 * 1024
 
+export const inlineParagraphLimit = 100_000
+export const inlineParagraphError = '内嵌图片所在段落超过 100,000 字符，Typora 无法显示，请缩小图片或使用可移植图片副本'
+/** Lower bound only: the final Markdown check includes alt text, titles and adjacent tokens. */
+export function exceedsInlineLimit(bytes: number) {
+  return 4 * Math.ceil(bytes / 3) + 'data:image/png;base64,'.length > inlineParagraphLimit
+}
+
 function staticSvg(bytes: Buffer): boolean {
   if (bytes.length > 2 * 1024 * 1024 || typeof DOMParser === 'undefined') return false
   const text = bytes.toString('utf8')
