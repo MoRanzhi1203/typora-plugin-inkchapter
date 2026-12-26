@@ -25,6 +25,27 @@ def request(payload, desktop=False):
     return data['result']
 
 
+def brand(window):
+    label = ttk.Label(window, text=' 墨章 InkChapter', compound='left', font='TkHeadingFont')
+    label.pack(anchor='w', padx=16, pady=(10, 0))
+
+    def refresh(_=None):
+        color = ttk.Style(window).lookup('TLabel', 'background') or window.cget('background')
+        r, g, b = window.winfo_rgb(color)
+        theme = 'dark' if 299*r + 587*g + 114*b < 32768000 else 'light'
+        if getattr(label, 'theme', None) == theme:
+            return
+        source = BACKEND.parent.parent / 'assets' / 'branding' / f'logo-{theme}.png'
+        logo = tk.PhotoImage(master=window, file=str(source))
+        window.iconphoto(False, logo)
+        label.image = logo.subsample(max(1, round(512 / (window.winfo_fpixels('1i') / 3))))
+        label.configure(image=label.image)
+        label.theme = theme
+
+    label.bind('<<ThemeChanged>>', refresh)
+    refresh()
+
+
 class Manager:
     def __init__(self, root):
         self.root = root
@@ -34,7 +55,8 @@ class Manager:
         self.selected = set()
         self.names = {}
         self.details = {}
-        root.title('墨章 · 模块安装管理')
+        root.title('墨章 InkChapter · 模块安装管理')
+        brand(root)
         root.protocol('WM_DELETE_WINDOW', self.close)
         root.bind('<Escape>', lambda _: self.close())
         scale = root.winfo_fpixels('1i') / 96
@@ -339,7 +361,8 @@ def confirm_installation(window, result):
         lines.append('授权 15 分钟。')
     lines.extend(['允许反复整包安装、替换和移除未选模块。',
                   '同一 Windows 账户可共用实例。仅信任已核对的代码与来源。确认允许？'])
-    window.title('墨章 · 核对本库的离线授权')
+    window.title('墨章 InkChapter · 核对本库的离线授权')
+    brand(window)
     window.geometry('820x540')
     window.minsize(520, 320)
     pane = ttk.Frame(window, padding=16)

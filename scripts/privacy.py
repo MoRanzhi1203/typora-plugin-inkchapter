@@ -40,8 +40,10 @@ RULES = {name: re.compile(pattern) for name, pattern in RULES.items()}
 REQUIRED = {'main.js', 'manifest.json', 'style.css', 'upload-cli.cjs', 'locales/.gitkeep'}
 hits = set()
 count = 0
-# Reviewed crops of the isolated sample document. A replacement needs its own review.
-GUIDE_SCREENSHOTS = {
+# Reviewed guide crops and rasterized brand vectors. Replacements require review.
+REVIEWED_IMAGES = {
+    'assets/branding/logo-light.png': 'db3f0f0657ad6d35927b7fd7254da28c34e7bfe504a661d8d0caf3e57d14b88c',
+    'assets/branding/logo-dark.png': '8797d058ab43ae0bed4194a2bcecb28a2fd536154566c0a2bd14bd6e594df3ec',
     'docs/illustrations/object-reference-check.png': 'bd48505f6626ec1813f1c551da113c93d45f96a8d3075e51160b7736a2cf4510',
     'docs/illustrations/object-number-preview.png': 'e0d49717e1c5f3467046284518b0b5c3de50fc390a5241ca3d5ed30d0840650d',
     'docs/illustrations/object-manager.png': 'ed3651a729104385a5fad138da199b17ab393292fb4c8ce36249e6250b9537c4',
@@ -78,7 +80,7 @@ def check_path(path):
     if FORBIDDEN.search(path):
         hits.add((path, 'private path'))
     if path.lower().endswith(('.png', '.jpg', '.jpeg', '.gif', '.pdf', '.docx', '.zip', '.dll', '.exe')):
-        if not (path in GUIDE_SCREENSHOTS or path == 'preview/plugin.zip' or re.fullmatch(
+        if not (path in REVIEWED_IMAGES or path == 'preview/plugin.zip' or re.fullmatch(
             r'test/(?:fixtures/academic-chart|vault/(?:墨章插件测试/phase6-test|'
             r'(?:runtime/smoke/)?assets/phase7-strict-h1-boundary/boundary-(?:a|b|a-chapter-a2)-figure|'
             r'runtime/smoke/assets/figure-diagnostic-locator-v1/(?:a|b|repeated)-visible))\.png', path)):
@@ -88,8 +90,8 @@ def check_path(path):
 def content(path, data):
     global count
     count += 1
-    if path in GUIDE_SCREENSHOTS and hashlib.sha256(data).hexdigest() != GUIDE_SCREENSHOTS[path]:
-        hits.add((path, 'unreviewed screenshot'))
+    if path in REVIEWED_IMAGES and hashlib.sha256(data).hexdigest() != REVIEWED_IMAGES[path]:
+        hits.add((path, 'unreviewed image'))
     if data.startswith(b'PK\x03\x04'):
         if path != 'preview/plugin.zip':
             hits.add((path, 'unexpected archive'))

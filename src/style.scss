@@ -4506,7 +4506,8 @@ body.ink-console-docked::after {
   grid-template-columns: repeat(3, minmax(0, 1fr)) repeat(3, auto);
   align-items: center;
   gap: 2px;
-  padding: 0 4px 0 6px;
+  position: relative;
+  padding: 0 4px 0 30px;
   width: 100%;
   min-width: 0;
   height: 100%;

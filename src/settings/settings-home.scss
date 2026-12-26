@@ -1,3 +1,30 @@
+@media screen {
+  .inkchapter-brand,
+  .typ-settings-modal .typ-nav__item[data-name="墨章 InkChapter"],
+  .typ-plugin-item[data-id="ranzhi.inkchapter"] .typ-setting-name,
+  .inkchapter-doc-expand__tabs {
+    &::before {
+      content: '';
+      display: inline-block;
+      width: 16px;
+      height: 16px;
+      margin-right: 6px;
+      vertical-align: middle;
+      background: url('../../assets/branding/logo-light.svg') center / contain no-repeat;
+      @media (prefers-color-scheme: dark) { background-image: url('../../assets/branding/logo-dark.svg'); }
+    }
+  }
+  .inkchapter-brand {
+    display: flex;
+    align-items: center;
+    font-size: 18px;
+    font-weight: 600;
+    margin-bottom: 8px;
+    &::before { width: 32px; height: 32px; margin-right: 10px; flex: none; }
+  }
+  .inkchapter-doc-expand__tabs::before { position: absolute; left: 6px; width: 20px; height: 20px; }
+}
+
 .inkchapter-settings-home {
   .inkchapter-settings-sections {
     display: flex;

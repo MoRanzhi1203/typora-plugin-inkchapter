@@ -12,7 +12,7 @@ export interface SettingsSection {
 /** One framework route. A child owns its controls, focus and transient resources.
  * Nothing is mounted for an unavailable module. */
 export class InkChapterSettingsHome extends SettingTab {
-  get name(): string { return '墨章（InkChapter）' }
+  get name(): string { return '墨章 InkChapter' }
   private active?: SettingsSection
   private readonly mounted = new Set<SettingsSection>()
   private selected?: string
@@ -110,7 +110,12 @@ export class InkChapterSettingsHome extends SettingTab {
     this.containerEl.classList.add('inkchapter-settings-home')
     const old = this.containerEl.querySelector(':scope > .inkchapter-settings-sections')
     if (old) old.replaceWith(nav)
-    else this.containerEl.prepend(nav)
+    else {
+      const title = document.createElement('div')
+      title.className = 'inkchapter-brand'
+      title.textContent = this.name
+      this.containerEl.prepend(title, nav)
+    }
     // Child onshow() initializes drafts. Keep them for this settings session only.
     if (this.active && this.active !== section) this.active.suspend?.()
     for (const page of this.mounted) page.view.containerEl.hidden = page !== section

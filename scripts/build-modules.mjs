@@ -45,6 +45,7 @@ export async function buildSelection(selected, definitions = []) {
   lines.push('export default packagePlugin(' + JSON.stringify(catalog) + ',' + JSON.stringify(ids) + ',{' + factories + '},' + JSON.stringify(abi) + ')')
   const uploader = ids.includes('image-edit') && ids.includes('github') ? await buildUploader() : null
   const result = await build({
+    loader: { '.svg': 'dataurl' },
     define:{ INKCHAPTER_UPLOAD_CLI_SHA256:JSON.stringify(uploader?.hash ?? '') },
     absWorkingDir: root, stdin: { contents: lines.join('\n'), sourcefile: 'selection.ts', resolveDir: root, loader: 'ts' },
     bundle: true, format: 'esm', minify: true, metafile: true, write: false, outfile: 'main.js',
@@ -60,14 +61,22 @@ export async function buildSelection(selected, definitions = []) {
       if (inputs.includes(file) !== ids.includes(spec.id)) throw Error('Resource closure mismatch: ' + file)
     }
   }
+  // esbuild includes embedded image data in the CSS import list. Require both reviewed marks once.
+  const marks = new Set([
+    '73faf341d6605a465475d40b0a9b850609acb61081ca47740061e3c711b8a18a',
+    '97528c0f3bf5b786c7444e23b45fa44f4b57d3d3c7339c280a61fd4122dd8485',
+  ])
   let masks = 0
   for (const [name,output] of Object.entries(result.metafile.outputs)) {
     for (const item of output.imports) {
-      if (path.basename(name) !== 'main.css' || item.kind !== 'url-token' || sha(item.path) !== emptyParagraphMask)
-        throw Error('Unresolved package import')
+      if (path.basename(name) !== 'main.css' || item.kind !== 'url-token') throw Error('Unresolved package import')
+      const hash = sha(item.path)
+      if (marks.delete(hash)) continue
+      if (hash !== emptyParagraphMask) throw Error('Unresolved package import: ' + hash)
       masks++
     }
   }
+  if (marks.size) throw Error('Missing brand assets')
   if (masks !== (ids.includes('paragraph') ? 2 : 0)) throw Error('Unexpected paragraph masks')
   const files = new Map([['manifest.json', Buffer.from(JSON.stringify(manifest, null, 2) + '\n')]])
   for (const item of result.outputFiles) {
