@@ -3,5 +3,6 @@
 # those hashes, so this file must always be checked out with LF — on Windows too.
 test/fixtures/archive-integrity.md text eol=lf
 .githooks/* text eol=lf
+assets/branding/*.svg text eol=lf
 test/vault/fixtures/portability/*.md text eol=lf
 test/fixtures/*.md text eol=lf

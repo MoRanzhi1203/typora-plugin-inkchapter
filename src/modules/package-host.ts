@@ -40,7 +40,7 @@ class ModulePage extends SettingTab {
   }
   private render() {
     this.containerEl.replaceChildren()
-    this.addSettingTitle('墨章 · 模块管理')
+    this.addSettingTitle('模块管理')
     this.addSetting(row => {
       row.addName('安装与更新')
       row.addDescription('下方开关只控制已安装模块。要增加、卸载或更新模块，请在退出 Typora 后使用墨章模块安装管理器。')

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
 import { expect, it, vi } from 'vitest'
 import { InkChapterSettingsHome } from './inkchapter-settings-home'
 
@@ -14,7 +15,8 @@ it('mounts sections on demand, preserves drafts across switches and releases onc
   document.body.append(home.containerEl)
   const select = (id: string) => home.containerEl.querySelector<HTMLButtonElement>('[data-section="' + id + '"]')!.click()
   home.onshow()
-  expect(home.name).toBe('墨章（InkChapter）')
+  expect(home.name).toBe('墨章 InkChapter')
+  expect(home.containerEl.querySelector('.inkchapter-brand')?.textContent).toBe(home.name)
   expect(b.view.onshow).not.toHaveBeenCalled()
   a.view.containerEl.querySelector('input')!.value = 'draft'
   select('second')
@@ -25,6 +27,7 @@ it('mounts sections on demand, preserves drafts across switches and releases onc
   select('first')
   expect(a.view.containerEl.querySelector('input')!.value).toBe('draft')
   a.remove()
+  expect(home.containerEl.querySelectorAll('.inkchapter-brand')).toHaveLength(1)
   expect(b.view.containerEl.hidden).toBe(false)
   expect(a.view.onhide).toHaveBeenCalledOnce()
   home.onhide()
@@ -51,4 +54,23 @@ it('ends and restores the active section when the framework only hides its wrapp
   wrapper.style.display = 'none'
   await Promise.resolve()
   expect(view.onhide).toHaveBeenCalledTimes(2)
+})
+
+it('uses identical self-contained vector geometry with an opaque plate in both schemes', () => {
+  const logo = (name: string, plate: string, ink: string) => {
+    const source = readFileSync('assets/branding/logo-' + name + '.svg', 'utf8')
+    const doc = new DOMParser().parseFromString(source, 'image/svg+xml')
+    expect(doc.doctype).toBeNull()
+    expect(doc.documentElement.getAttribute('viewBox')).toBe('0 0 128 128')
+    const elements = Array.from(doc.querySelectorAll('*'))
+    expect(elements.map(el => el.tagName)).toEqual(['svg', 'rect', 'g', 'rect', 'rect', 'rect', 'path'])
+    for (const el of elements) {
+      for (const attr of el.getAttributeNames()) expect(attr).toMatch(/^(xmlns|viewBox|width|height|x|y|rx|fill|d)$/)
+    }
+    expect(elements.filter(el => el.hasAttribute('fill')).map(el => el.getAttribute('fill'))).toEqual([plate, ink])
+    expect(elements[1].getAttribute('fill')).toBe(plate)
+    expect(elements[2].getAttribute('fill')).toBe(ink)
+    return source.replace(plate, 'plate').replace(ink, 'ink')
+  }
+  expect(logo('light', '#111111', '#FFFFFF')).toBe(logo('dark', '#FFFFFF', '#111111'))
 })

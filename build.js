@@ -40,6 +40,7 @@ await fs.copyFile('./src/manifest.json', './dist/manifest.json')
 const uploader = await buildUploader(IS_PROD)
 await fs.writeFile('dist/upload-cli.cjs',uploader.bytes,{ flag:'wx' })
 await esbuild.build({
+  loader: { '.svg': 'dataurl' },
   define:{ INKCHAPTER_UPLOAD_CLI_SHA256:JSON.stringify(uploader.hash) },
   entryPoints: ['src/main.ts'],
   // Only the syntax extension is used. The package barrel also imports the

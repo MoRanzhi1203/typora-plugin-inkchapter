@@ -1726,7 +1726,7 @@ export default class extends Plugin<InkChapterSettings> {
     if (!transfer) { this.tasks.warning('墨章：文档未绑定、已锁定或图片配置不可用'); return }
     const { settings, current } = transfer
     if (!settings.enabled) {
-      this.tasks.info('墨章：图片管理尚未启用，请先在「设置 → 墨章（InkChapter）→ 图片与资源」启用。')
+      this.tasks.info('墨章：图片管理尚未启用，请先在「设置 → 墨章 InkChapter→ 图片与资源」启用。')
       return
     }
     if (!this.imageUploadService) {
@@ -1738,7 +1738,7 @@ export default class extends Plugin<InkChapterSettings> {
       const suffix = conflict.hasConflict
         ? ' 当前 Typora 插入方式为「上传图片」，同样不会自动上传。'
         : ''
-      this.tasks.error(`墨章：上传服务为「无」，未发起上传。请在「设置 → 墨章（InkChapter）→ 图片与资源」启用 GitHub 上传服务。${suffix}`)
+      this.tasks.error(`墨章：上传服务为「无」，未发起上传。请在「设置 → 墨章 InkChapter→ 图片与资源」启用 GitHub 上传服务。${suffix}`)
       return
     }
 
@@ -5304,7 +5304,7 @@ export default class extends Plugin<InkChapterSettings> {
     try {
       const image = resolveImageSettings(this.settings.get('image' as keyof InkChapterSettings) as never)
       if (image.enabled && !image.initialized) {
-        this.tasks.info('墨章：图片管理尚未初始化，请在「设置 → 墨章（InkChapter）→ 图片与资源」中完成初始化')
+        this.tasks.info('墨章：图片管理尚未初始化，请在「设置 → 墨章 InkChapter→ 图片与资源」中完成初始化')
       }
     } catch { /* fail-open */ }
 
