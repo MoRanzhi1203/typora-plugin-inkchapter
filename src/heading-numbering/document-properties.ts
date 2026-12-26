@@ -1,4 +1,4 @@
-import { defaultImagePolicy, referenceNames, shareModes, validLocations } from '../image-management/image-settings'
+import { defaultImagePolicy, referenceNames, shareModes, validLocations } from '../settings/image-policy'
 import { isAlias, isMap, isSeq, isScalar, parseDocument, stringify, visit } from 'yaml'
 import { isStandardNumberingPreset, type NumberingPreset } from './numbering-preset-formatter'
 import { normalizeObjectNumberingScope, type ObjectNumberingScopeConfig } from './object-scope-config'

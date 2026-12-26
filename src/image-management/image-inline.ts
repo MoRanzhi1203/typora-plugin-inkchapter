@@ -7,7 +7,7 @@ export { decodeInlineImage, validateImageData, inspectImageBytes } from './image
 import { readImageBytes } from './image-signature'
 import { githubErrorMessage, privateConversion } from './github-connection-test'
 import { migrationPathExists } from './migration-path-exists'
-import { applySourcePatches } from '../infrastructure/document-source-transaction'
+import { applySourcePatches } from '../infrastructure/source-patches'
 import { parseMarkdownImageReferences, type MarkdownImageReference } from './image-asset-model'
 import { detachedImageToken, encodeImageFilePath, relativeMarkdownImagePath } from './image-reference-rewrite'
 

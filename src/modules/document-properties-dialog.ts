@@ -8,7 +8,7 @@ import { getPublicPresetOptions } from '../heading-numbering/object-numbering-pr
 import { frozenProperties, groups, migrationPlan, portableFields, propertyDefaults, propertyHeader } from '../heading-numbering/document-properties'
 import type { PropertyChanges, PropertyGroup } from '../heading-numbering/document-properties'
 import type { DocumentPropertiesSession } from './document-properties-session'
-import { locationNames, referenceNames, shareModes } from '../image-management/image-settings'
+import { locationNames, referenceNames, shareModes } from '../settings/image-policy'
 import { canOpenDialog, checkboxGroup } from '../utils/ui-interaction'
 
 const labels = { images:'图片资源', heading:'标题编号', checks:'文档检测', figure:'图片', table:'表格', code:'代码块', formula:'独立公式', typography:'文档排版', export:'导出版式' }
