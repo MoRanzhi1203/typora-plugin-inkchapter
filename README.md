@@ -1,11 +1,8 @@
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/logo-dark.svg">
-    <img src="assets/branding/logo-light.svg" alt="" width="112" height="112">
-  </picture>
-</p>
-<h1 align="center">墨章 InkChapter</h1>
-<p align="center">模块化 Markdown 文档增强平台</p>
+# 墨章 InkChapter
+
+![墨章标志](docs/illustrations/inkchapter-logo.svg)
+
+[模块化 Markdown 文档增强平台](# "ic:figure:none")
 
 墨章是 Typora 的轻量 Markdown 编辑增强插件。用原生编辑器、大纲和目录写作，在同一份文稿里维护标题、图表、代码、公式编号和交叉引用。结构检测、图片资源管理和学术排版共用这份文稿，导出支持 Word、PDF、PNG 和 HTML。需要协作时可连接已有的外部 Agent。
 
@@ -24,6 +21,8 @@
 3. 在右上角查看检测结果，点击问题定位。先看修改预览，再修复。通过“文件 → 导出”交付文稿。
 
 ## 按工作查找
+
+表 1 功能与使用指南
 
 |我想…|说明|
 |---|---|

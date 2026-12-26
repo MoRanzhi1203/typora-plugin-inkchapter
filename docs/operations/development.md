@@ -26,6 +26,8 @@
 
 [品牌目录](../../assets/branding)只保留两套同形反色的 SVG 和 PNG。圆角底板上，三条递减的横线表示章节，右下的笔代表编辑。名称另排，最小显示尺寸为 16 × 16 px。light 和 dark 表示宿主主题：浅色默认用 #111111 底、#FFFFFF 标；深色反转，仅圆角外透明。
 
-以 logo-light.svg 的 128 × 128 坐标为准，交换两处填色生成 logo-dark.svg。用 Chromium 将两张 SVG 分别绘制到清空的 512 × 512 Canvas，导出 RGBA PNG，供离线安装器使用。完整包和组合包由 esbuild 将两张 SVG 嵌入界面样式，随 Typora 的 prefers-color-scheme 切换。README 用 picture 选择同一对 SVG，默认回退到浅色版。
+以 logo-light.svg 的 128 × 128 坐标为准，交换两处填色生成 logo-dark.svg。用 Chromium 将两张 SVG 分别绘制到清空的 512 × 512 Canvas，导出 RGBA PNG，供离线安装器使用。完整包和组合包由 esbuild 将两张 SVG 嵌入界面样式，随 Typora 的 prefers-color-scheme 切换。
+
+README 使用纯 Markdown，标志独立成段，下一段用 `ic:figure:none` 将副标题设为无编号图名。更新标志时，同步[文档版 SVG](../illustrations/inkchapter-logo.svg) 的图形和配色。该文件自带 96 × 96 px 尺寸和深色模式样式，正文截图从图 1 开始编号。
 
 更新时对照 16、24、32、48、64、128 px 实图，检查笔尖间隙、白底不透明和圆角。核对 PNG 文件和构建后两条 SVG 数据 URI 的 SHA-256，分别更新 [图片门禁](../../scripts/privacy.py) 和 [组合包门禁](../../scripts/build-modules.mjs)。运行设置页测试、完整包及组合包检查，并在 Typora 中切换浅色、深色和自定义主题。
