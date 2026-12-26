@@ -4,6 +4,8 @@
 
 ## 标题编号的源码边界
 
+![编辑与保存共用一条受保护的写入路径](../illustrations/write-path.svg)
+
 完整包和独立标题模块共用 NumberingPersistenceService。绑定当前文件和编辑代次后，结构变化经统一规划器进入 SourceSession.commit；保存与题注合并。历史错号和混合稿缺号不因刷新被改写。历史记录只用于兼容和显式操作，不证明自动修改资格。独立包预览借用同一规划器；提交时复核租约、规则和磁盘，按完整标题树计算、限定已选行并比对每条补丁，复用编号事务和撤销历史。有效前缀的编辑保护分别绑定正文选区和宿主源码 CodeMirror，离开源码视图后核对结构。
 
 大纲和正文目录沿用原生标题。关闭显示时 SourceHeadingView 以 cid 和 data-ref 绑定真实前缀的 Highlight 范围，不拆分可编辑节点。绑定期间监听 head 中的主题样式变化；只有隐藏编号或存在支持的主题计数器时才观察内容。重显且无需去重时断开内容观察器，切稿或卸载释放标记、样式和待执行帧。标题树发布提供层级与 cid 的结构信号，补足宿主未发出编辑事件的变级；普通正文输入不按帧重复重排。语义快照仍供题注、导航及诊断使用。普通导出不生成缺失标题前缀。
@@ -36,7 +38,9 @@ Node 24 下 `pnpm run build:modules core` 或 `pnpm run build:modules navigation
 
 本地桌面安装器 scripts/module-manager.py 只向 scripts/module-manager.mjs 传递选择、文档库目录和复核凭据。目录、程序清单、框架启用配置、墨章设置和模块目录共同约束方案；申请安装和实际交换前检查 Typora 已退出。新包的 requested 记录显式选择，modules 为必要依赖闭包。旧包只用作现状比对及回退，不从其中加载安装代码。主程序可在独立窗口内启停已装模块；当先前被阻止的依赖链恢复时，业务页等待显式启用，未启动的模块不注册页签。
 
-`pnpm run verify:modules` 在临时配置目录检查资源、复现、失败及回退。scripts/module-installation.mjs 只接受可信构建端另行给出的摘要与固定文件集合，不解压 ZIP、不执行安装脚本。安装前必须核实目标为已停用的隔离配置；备份在插件扫描目录外。新旧包仅交换程序目录，不删除配置、快照、文稿或图库。框架按插件版本缓存入口；切换程序包须重启。模块开关只控制已安装闭包内的能力，不能替代换包。
+`pnpm run verify:modules` 在临时配置目录检查资源、复现、失败及回退。scripts/module-installation.mjs 只接受可信构建端另行给出的摘要与固定文件集合，不解压 ZIP、不执行安装脚本。安装前必须核实目标为已停用的隔离配置；备份在插件扫描目录外。新旧包仅交换程序目录，不删除配置、快照、文稿或图库。框架按插件版本缓存入口；切换程序包须重启。
+
+离线安装与恢复共用 installation-journal.mjs 的进程互斥。Windows 命名管道仅用作目录互斥，不提供命令入口。激活前持久化目标、备份名和新旧摘要，按 stage、previous、rejected 与固定目标的实际布局复核中断位置。恢复仅撤下匹配的未确认包，不从文档库接受外部备份路径。正常回滚另需上次本机安装记录与旧包一致、设置版本兼容；从未核验的既有程序不会仅凭自带摘要成为可选代码源。安装代次纳入方案身份，回到同一程序内容也不能重用旧方案。模块开关只控制已安装闭包内的能力，不能替代换包。
 
 仅图库用 `library`，只在打开页面后访问有墨章标识的本地图片和索引，复用文件头识别，不含网络传输。标题单包 `headings` 复用 HeadingNumberingAuthority、heading-display-plan、NumberingPersistenceService、原生大纲与 TOC 适配器。大纲诊断标记通过完整控制器接入，不在标题单包初始化。标题例外解析按文档顺序维护不超过六级的祖先，文档归属只在确认同一编辑会话、模块和磁盘内容后提交。
 
@@ -220,7 +224,7 @@ docs/diagnostics/DOCUMENT-DIAGNOSTICS-VNEXT-GAP-LEDGER.md §1）。
 |UI-61|公共|A|通用设置 · 宿主兼容|`settings/host-compatibility.ts`|屏蔽启动更新提醒|偏好覆盖|开关、版本、手动检查|启用/关闭/停用|统一|原生优先与三态恢复|—|HU/general-100、final-night-150、verification.json|完整包与纯核心包，限 Windows 1.6.7|浅100/125、深150|PASS|
 |UI-62|公共|宿主C|原生更新窗口|`infrastructure/host-update-reminder.ts`|自动/手动检查|误关重要提示|独立窗口|宿主自行管理|保留|手动检查/隔离启动|HU/before|HU/uia-unchecked、final-manual、fallback-editor|仅 runner 识别自动启动页；不测试下载安装|浅125/150|PASS|
 
-HU/ 为 artifacts/hu-native-wMBQG0/。完整包与模块核心共享通用页。配置由 Typora 主进程 setting.get / setting.put 读写 enableAutoUpdate；手动入口直接调用 updater.checkForUpdates(true)。恢复记录使用该 Electron 配置下 typora://app 的 localStorage（ranzhi.inkchapter.suppressHostStartupUpdateReminder.v1），仅保存三态，Web Locks 串行化墨章的跨窗操作。无定时器、观察器、常驻进程或更新网络代理。普通退出保留原生选择；框架卸载走注册释放，离线删文件不触发回调。只可比对读取时的当前值，无法识别两次读取间改回同值的操作。
+HU/ 为 artifacts/hu-native-wMBQG0/。完整包与模块核心共享通用页。配置由 Typora 主进程 setting.get / setting.put 读写 enableAutoUpdate；手动入口直接调用 updater.checkForUpdates(true)。恢复记录使用该 Electron 配置下 typora://app 的 localStorage（ranzhi.inkchapter.suppressHostStartupUpdateReminder.v1），保存原生三态之一或明确取消标记（off），Web Locks 串行化墨章的跨窗操作。无定时器、观察器、常驻进程或更新网络代理。普通退出保留原生选择；框架卸载走注册释放，离线删文件不触发回调。只可比对读取时的当前值，无法识别两次读取间改回同值的操作。
 
 框架 Plugin.registerSettingTab → SettingsModal.addTab；只管理自身页，不清空共享 NoticeContainer。Typora 1.6.7 的 EditHelper.showHintOrWarning、导出进度和结果复用 body > content > .md-notification-container > #md-notification；原生类 ty-show-notification 控制显示，铃铛来自伪元素。infrastructure/host-guides.ts 按版本、直属关系及子树模板给原容器加临时标记，shared-chrome.scss 导入主题和屏幕样式。不匹配、富错误、系统确认回退。WeakMap 按容器计数，局部 MutationObserver 只看内容变化，末次释放断开并删标记；不读写偏好，不派发动作，不监听整页。
 

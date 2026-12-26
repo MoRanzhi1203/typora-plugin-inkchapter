@@ -496,7 +496,7 @@ describe('V2-HOST — the ACTIVE visual belongs to the CANONICAL multi-target', 
     const w = matrixWorld()
     host = w.h
     inject(host, matrixDiags(), 11)
-    matrixInternals(host).renderDrawer()
+    host['openDrawer']()
 
     await clickDrawerRow('MH', 1)
     const st = api().getDiagnosticInteractionStateV2()
@@ -531,7 +531,7 @@ describe('V2-HOST — the ACTIVE visual belongs to the CANONICAL multi-target', 
     const w = matrixWorld()
     host = w.h
     inject(host, matrixDiags(), 12)
-    matrixInternals(host).renderDrawer()
+    host['openDrawer']()
     await clickDrawerRow('MH', 1)
     const before = api().getHeadingActivePersistenceFacts()!
     expect(before.stableHeadingIdentity).toBe('H-C')
@@ -554,7 +554,7 @@ describe('V2-HOST — the ACTIVE visual belongs to the CANONICAL multi-target', 
     const w = matrixWorld()
     host = w.h
     inject(host, matrixDiags(), 13)
-    matrixInternals(host).renderDrawer()
+    host['openDrawer']()
     await clickDrawerRow('MH', 1)
     const before = api().getHeadingActivePersistenceFacts()!
     api().renderHeadingDiagnosticMarkers()
@@ -570,7 +570,7 @@ describe('V2-HOST — the ACTIVE visual belongs to the CANONICAL multi-target', 
     const w = matrixWorld()
     host = w.h
     inject(host, matrixDiags(), 14)
-    matrixInternals(host).renderDrawer()
+    host['openDrawer']()
 
     await clickDrawerRow('MH', 0)
     const one = api().getHeadingActivePersistenceFacts()!
@@ -595,7 +595,7 @@ describe('V2-HOST — the ACTIVE visual belongs to the CANONICAL multi-target', 
     const w = matrixWorld()
     host = w.h
     inject(host, matrixDiags(), 15)
-    matrixInternals(host).renderDrawer()
+    host['openDrawer']()
     await clickDrawerRow('MH', 1)
     expect(isSelectedRowCount()).toBe(1)
 
@@ -619,7 +619,7 @@ describe('V2-HOST — the ACTIVE visual belongs to the CANONICAL multi-target', 
     const w = matrixWorld()
     host = w.h
     inject(host, matrixDiags(), 16)
-    matrixInternals(host).renderDrawer()
+    host['openDrawer']()
     await clickDrawerRow('MH', 1)
 
     const before = api().getDiagnosticInteractionStateV2()
@@ -636,7 +636,7 @@ describe('V2-HOST — the ACTIVE visual belongs to the CANONICAL multi-target', 
     const w = matrixWorld()
     host = w.h
     inject(host, matrixDiags(), 17)
-    matrixInternals(host).renderDrawer()
+    host['openDrawer']()
     await clickDrawerRow('GAP', 0)
     const strictAudit = lastAudit('STRICT-MULTI-H1-VISUAL-AUDIT')
     expect(strictAudit.activeTargetIdentity).toBe('null')
@@ -874,7 +874,7 @@ describe('V1-RUNTIME-MATRIX — the full A–G sequence through the production p
     const w = matrixWorld()
     host = w.h
     inject(host, matrixDiags(), 3)
-    matrixInternals(host).renderDrawer()
+    host['openDrawer']()
     expect(isSelectedRowCount()).toBe(0)
 
     // ── A. Initial ACTIVATE (1/2) ─────────────────────────────────────────
@@ -1004,7 +1004,7 @@ describe('V1-RUNTIME-MATRIX — the full A–G sequence through the production p
     const w = matrixWorld()
     host = w.h
     inject(host, matrixDiags(), 4)
-    matrixInternals(host).renderDrawer()
+    host['openDrawer']()
 
     await clickDrawerRow('MH', 0)
     const one = api().getDiagnosticInteractionStateV2()
@@ -1024,7 +1024,7 @@ describe('V1-RUNTIME-MATRIX — the full A–G sequence through the production p
     const w = matrixWorld()
     host = w.h
     inject(host, matrixDiags(), 5)
-    matrixInternals(host).renderDrawer()
+    host['openDrawer']()
     api().renderHeadingDiagnosticMarkers()
     // IDLE: every heading is passive; the audit decision is still PASS.
     expect(lastAudit('DOCUMENT-DIAGNOSTIC-HEADING-MARKER-AUDIT').decision).toBe('PASS')

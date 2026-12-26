@@ -528,19 +528,22 @@ export function planAllAutoFixesV2(
   ctx: FixContext,
   options: { captionAvailable?: boolean } = {},
 ): FixPlanV2[] {
+  return orderedAutoFixes(ctx.snapshot?.diagnostics ?? [],options.captionAvailable !== false)
+    .map(d => planDiagnosticFixV2(d, ctx, options))
+}
+
+/** Shared priority order. A bounded consumer must sort before choosing a batch. */
+export function orderedAutoFixes(rows: readonly DocumentDiagnostic[], captionAvailable:boolean) {
   const autoCodes = new Set(
-    listFixCapabilities(options.captionAvailable !== false)
+    listFixCapabilities(captionAvailable)
       .filter(entry => entry.capability === 'AUTO_SAFE')
       .map(entry => entry.code),
   )
-  const ids = (ctx.snapshot?.diagnostics ?? [])
-    .filter(d => autoCodes.has(d.code))
-    .slice()
+  return rows.filter(d => autoCodes.has(d.code))
     .sort((a, b) =>
       autoFixPriorityOf(a) - autoFixPriorityOf(b)
       || diagnosticSourceStart(a) - diagnosticSourceStart(b),
     )
-  return ids.map(d => planDiagnosticFixV2(d, ctx, options))
 }
 
 /** Patches that can be applied together without touching the same source bytes. */

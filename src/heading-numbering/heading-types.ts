@@ -1,4 +1,5 @@
-export type HeadingLevel = 1 | 2 | 3 | 4 | 5 | 6
+import type { HeadingLevel } from '../infrastructure/markdown-headings'
+export type { HeadingLevel } from '../infrastructure/markdown-headings'
 
 export interface HeadingDescriptor {
   key: string
@@ -346,6 +347,13 @@ export interface DocumentHeadingLevelOverride {
 export interface HeadingLevelRangeSettings {
   defaultMaxLevel: MaxHeadingLevel
   documentOverrides: Record<string, DocumentHeadingLevelOverride>
+}
+
+/** The original range UI stored an absolute path. Prefer the canonical key if both exist. */
+export function levelRangeKey(range: HeadingLevelRangeSettings | undefined, key: string | null, path?: string | null) {
+  const overrides = range?.documentOverrides
+  if (!key || !path || !overrides || Object.hasOwn(overrides,key)) return key
+  return Object.hasOwn(overrides,path) ? path : key
 }
 
 /** Compute the effective max heading level for a given document. */

@@ -36,6 +36,14 @@ function normalizePath(value: string | null | undefined): string | null {
   return trimmed.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase()
 }
 
+/** The host can keep both old paths after switching to the welcome page. */
+export function activeMarkdownEditor(leaf:unknown,key:string):boolean {
+  const node = leaf as {viewType?:string;parent?:{children?:unknown[]};containerEl?:{isConnected?:boolean};
+    state?:{path?:string};view?:{isEditor?():boolean}}|null
+  return node?.viewType==='core.markdown' && node.parent?.children?.includes(node)===true && node.containerEl?.isConnected===true &&
+    node.view?.isEditor?.()===true && normalizePath(node.state?.path)===key
+}
+
 export function resolveDocumentBinding(sources: DocumentBindingSources): DocumentBinding {
   const editorPath = normalizePath(sources.readEditorPath())
   const activePath = normalizePath(sources.readActivePath())

@@ -218,6 +218,8 @@ export function formatDocumentDiagnosticCapabilityMatrixMarkdown(
   lines.push('> Do NOT edit by hand — every fact derives from `DOCUMENT_DIAGNOSTIC_RULE_REGISTRY`')
   lines.push('> + the Runtime Code Resolver + the Static Test Manifest + the Runtime Evidence Manifest.')
   lines.push('')
+  lines.push('![Rule families, resolved runtime codes and user-visible issues use different counting units](../illustrations/diagnostic-map.svg)')
+  lines.push('')
   lines.push('## Capability Summary')
   lines.push('')
   lines.push('```text')

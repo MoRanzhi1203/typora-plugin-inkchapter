@@ -21,6 +21,7 @@ export interface TocHeadingTarget {
   element: Element | null
   /** Effective projection label (`''` = the TOC text already owns the number). */
   label: string
+  gap?: 'space' | 'none'
 }
 
 const TOC_CONTAINER_SELECTOR = '.md-toc, [mdtype="toc"], .table-of-contents'
@@ -179,7 +180,9 @@ export class TocNumberingController {
     if (containers.length === 0 || !this.numberingEnabled) return
     const labelByElement = new Map<Element, string>()
     for (const target of this.targets) {
-      if (target.element && target.label !== '') labelByElement.set(target.element, target.label)
+      if (target.element && target.label !== '') {
+        labelByElement.set(target.element, target.gap === 'none' ? target.label : target.label + ' ')
+      }
     }
     const byCid = new Map<string, Element | null>()
     for (const { element } of this.targets) {
@@ -206,8 +209,7 @@ export class TocNumberingController {
           span.setAttribute('data-inkchapter-toc-number', 'true')
           link.insertBefore(span, link.firstChild)
         }
-        const text = `${label} `
-        if (span.textContent !== text) span.textContent = text
+        if (span.textContent !== label) span.textContent = label
       }
     }
     this.lastAppliedSignature = signatureParts.join(';')

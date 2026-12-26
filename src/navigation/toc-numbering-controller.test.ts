@@ -64,6 +64,8 @@ describe('R96 — rendered TOC numbering consumer', () => {
     expect(links[0].getAttribute('href')).toBe('#3d')
     expect(links[1].textContent).toBe('4.2 Python 3.12 环境')
     expect(document.querySelectorAll('.inkchapter-toc-number')).toHaveLength(1)
+    controller.sync([{ element: unnumbered, label: '第一节', gap: 'none' }])
+    expect(links[0].textContent).toBe('第一节3D模型分析')
   })
 
   it('uses native data-ref for equal titles and never reuses a retired cid', async () => {

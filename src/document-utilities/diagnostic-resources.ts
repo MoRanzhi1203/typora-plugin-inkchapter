@@ -1,5 +1,6 @@
 import * as fs from 'fs'
 import * as path from 'path'
+import { decodeTyporaPath, isLocalResourceDestination } from './document-resource-scanner'
 
 const VISIBLE_TAG_TOKEN_RE = /^\(\s*([\d]+(?:\.[\d]+)*-\d+|\d+)\s*\)$/
 
@@ -23,11 +24,14 @@ export function extractFormulaVisibleTagTokens(host: HTMLElement): string[] {
   return tokens
 }
 
-function isLocalRelative(target: string): boolean {
-  if (!target) return false
-  if (/^[a-z][a-z0-9+.-]*:/i.test(target)) return false
-  if (target.startsWith('#')) return false
-  return true
+function localResourcePath(raw: string, baseDir: string | null): string | null {
+  const target = raw.startsWith('<') && raw.endsWith('>') ? raw.slice(1, -1) : raw
+  if (!isLocalResourceDestination(target)) return null
+  const decoded = decodeTyporaPath(target.split(/[?#]/, 1)[0])
+  if (!decoded || /^[\\/]{2}/.test(decoded)) return null
+  // An encoded leading %23 is part of a filename; raw anchors were excluded above.
+  if (!decoded.startsWith('#') && !isLocalResourceDestination(decoded)) return null
+  return path.isAbsolute(decoded) ? path.normalize(decoded) : baseDir ? path.resolve(baseDir, decoded) : null
 }
 
 /**
@@ -77,16 +81,12 @@ function cachedPathExists(absolutePath: string): boolean {
 export function imageLocalPath(img: HTMLElement, baseDir: string | null): string | null {
   const src = img.getAttribute('src') ?? ''
   if (!src) return null
-  if (/^https?:\/\//i.test(src)) return null // remote — never a "missing local file"
-  let candidate: string | null = null
-  if (src.startsWith('file://')) {
-    // file:///D:/... and file://D:/... → strip scheme and any leading slash.
-    try { candidate = decodeURIComponent(src.slice('file://'.length).replace(/^\/+/, '')) } catch { return null }
-  } else if (path.isAbsolute(src)) {
-    candidate = src
-  } else if (baseDir) {
-    candidate = path.resolve(baseDir, src)
-  }
+  let candidate: string | null
+  if (/^file:\/\//i.test(src)) {
+    const local = src.slice(7)
+    if (!/^(?:\/|[a-z]:[\\/])/i.test(local)) return null
+    candidate = localResourcePath(local.replace(/^\/(?=[a-z]:[\\/])/i, ''), null)
+  } else candidate = localResourcePath(src, baseDir)
   if (!candidate) return null
   try {
     return cachedPathExists(candidate) ? null : candidate
@@ -96,10 +96,10 @@ export function imageLocalPath(img: HTMLElement, baseDir: string | null): string
 }
 
 export function linkTargetMissing(target: string, baseDir: string | null): boolean {
-  if (!isLocalRelative(target) || !baseDir) return false
+  if (!baseDir) return false
   try {
-    const resolved = path.resolve(baseDir, target)
-    return !cachedPathExists(resolved)
+    const resolved = localResourcePath(target, baseDir)
+    return !!resolved && !cachedPathExists(resolved)
   } catch {
     return false
   }

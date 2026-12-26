@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="341" viewBox="0 0 960 341" role="img" aria-labelledby="title" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif">
+<title id="title">看第一行相对正文左边界的位置</title>
+<rect x="1" y="1" width="958" height="339" rx="18" fill="#fbfcfc" stroke="#c7d8de"/>
+<rect x="31" y="28" width="6" height="27" rx="3" fill="#007365" stroke="none"/>
+<text x="53" y="51" font-size="27" font-weight="700" fill="#162e40" text-anchor="start">看第一行相对正文左边界的位置</text>
+<text x="925" y="49" font-size="18" font-weight="500" fill="#415c6d" text-anchor="end">段落对照</text>
+<path d="M32 74H928" stroke="#c7d8de" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<text x="42" y="119" font-size="23" font-weight="700" fill="#007365" text-anchor="start">强制顶格</text>
+<path d="M42 145v126" stroke="#007365" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke-dasharray="5 6"/>
+<text x="47" y="183" font-size="22" font-weight="400" fill="#162e40" text-anchor="start">东岸的清晨水温较低，</text>
+<text x="47" y="224" font-size="22" font-weight="400" fill="#162e40" text-anchor="start">到正午逐渐升高。</text>
+<path d="M47 258h360" stroke="#c1ced6" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<text x="502" y="119" font-size="23" font-weight="700" fill="#2957a3" text-anchor="start">强制首行缩进</text>
+<path d="M502 145v126" stroke="#007365" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none" stroke-dasharray="5 6"/>
+<text x="551" y="183" font-size="22" font-weight="400" fill="#162e40" text-anchor="start">东岸的清晨水温较低，</text>
+<text x="507" y="224" font-size="22" font-weight="400" fill="#162e40" text-anchor="start">到正午逐渐升高。</text>
+<path d="M506 153h40m-6 -5 6 5-6 5" stroke="#a34b20" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<path d="M507 258h360" stroke="#c1ced6" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<text x="480" y="310" font-size="21" font-weight="400" fill="#415c6d" text-anchor="middle">恢复自动缩进后，这一段重新跟随当前排版规则。</text>
+</svg>

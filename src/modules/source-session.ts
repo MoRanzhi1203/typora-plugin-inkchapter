@@ -1,19 +1,19 @@
 import type { App } from '@typora-community-plugin/core'
 import type { NumberingPersistenceService } from '../heading-numbering/numbering-persistence-service'
 import type { ObjectNumberPersistenceService } from '../heading-numbering/object-number-persistence-service'
-import { mountPendingFencesSynchronously, type TyporaFenceApi } from '../infrastructure/typora-adapter'
+import { captureReloadRollback, captureReloadOptions, mountPendingFencesSynchronously, type TyporaFenceApi, type TyporaUndoApi } from '../infrastructure/typora-adapter'
 import { emitRuntimeAudit } from '../core/forensic-log-sink'
 import { USER_STORAGE_LAYOUT } from '../runtime/inkchapter-path-authority'
-import { commitSource, confirmDiskSave, type SourceLease, type SourceAction, type SourcePatch } from '../infrastructure/document-source-transaction'
+import { commitSource, confirmDiskSave, verifySourceLease, type SourceLease, type SourceAction, type SourcePatch } from '../infrastructure/document-source-transaction'
 import { DocumentProtection } from '../document-utilities/document-protection'
 import { ProtectionInteraction } from '../document-utilities/document-protection-interaction'
 import { DocumentRecoveryView } from '../document-utilities/document-recovery-view'
 import { DocumentRecoveryStore } from '../infrastructure/document-recovery-store'
 import { SourceDiskGuard } from '../infrastructure/source-disk-guard'
 import { TaskStatus } from '../document-utilities/task-status'
-import { resolveDocumentBinding, type DocumentBinding } from '../infrastructure/document-binding'
+import { activeMarkdownEditor, type DocumentBinding } from '../infrastructure/document-binding'
 import { pickFolderNative } from '../infrastructure/folder-picker'
-import { readEditorBoundFilePath, resolveActiveDocumentPath } from '../infrastructure/typora-document-path'
+import { documentBinding, finishFenceLanguageEdit } from './document-context'
 import { guardNativeSave } from './native-save-guard'
 import { editor, File } from 'typora'
 import * as fs from 'fs'
@@ -48,6 +48,7 @@ interface SessionHost {
   objects?(): ObjectNumberPersistenceService | undefined
   reconcile?(): void
   diagnostics?(reason: string): void
+  allowProperties?(before:string, after:string):boolean
   allowIndentMigration?(before: string, after: string): boolean
   allowTagRemoval?(before: string, after: string): boolean
 }
@@ -55,6 +56,15 @@ interface SessionHost {
 /** One observer, disk authority and verified buffer writer per renderer, regardless of installed consumers. */
 export class SourceSession {
   constructor(private readonly host: SessionHost) { this.tasks = host.tasks ?? new TaskStatus() }
+  numberedExport(kind: 'heading-md' | 'object-md') {
+    if (this.disposed) return
+    if (kind === 'heading-md') {
+      const owner = this.host.headings?.()
+      return owner && { owner, render: (md: string) => owner.materializeHeadingCopy(md).nextMarkdown }
+    }
+    const owner = this.host.objects?.()
+    return owner && { owner, render: (md: string) => owner.materializeNumberedMarkdown(md).objectPlan.nextMarkdown }
+  }
   private get app() { return this.host.app() }
   private register(fn: () => void) { this.host.register(fn) }
   private stopFences?: () => void
@@ -74,9 +84,23 @@ export class SourceSession {
     this.pendingSave = undefined
     this.saveObservation++
   }
-  isSourceWriteBlocked() {
+  private editBarrier?: () => void
+  private handoffRevision = 0
+  get automaticWriteRevision() { return this.delegated ? null : this.handoffRevision }
+  get delegated() { return !!this.editBarrier }
+  holdEditor(reclaim: () => void, unlockOnly = false) {
+    if (this.delegated || this.disposed || this.composing || this.host.locked() !== unlockOnly) throw Error('SOURCE_WRITE_DENIED')
+    this.handoffRevision++
+    this.editBarrier = reclaim
+    return () => { if (this.editBarrier === reclaim) this.editBarrier = undefined }
+  }
+  matchesLock(expected:boolean) {
+    try { return this.host.locked() === expected } catch { return false }
+  }
+  userLocked() {
     try { return this.host.locked() !== false } catch { return true }
   }
+  isSourceWriteBlocked() { return this.delegated || this.userLocked() }
   private path?: string
   private opening = false
   private outgoing?: SourceLease
@@ -111,7 +135,24 @@ export class SourceSession {
     this.outgoing = undefined
   }
 
+  private delegatedSave?: { lease: SourceLease; current: () => boolean; started: boolean }
+  private protectedSave?: typeof File.saveUseNode
+  saveFromOwner(lease: SourceLease, current: () => boolean): Promise<unknown> {
+    const save = this.protectedSave
+    if (this.delegatedSave || !save || File.saveUseNode !== save || typeof (File as { sync?: unknown }).sync !== 'function' ||
+        !this.delegated || !current() || !this.isCurrent(lease)) throw Error('SOURCE_WRITE_DENIED')
+    this.delegatedSave = { lease, current, started: false }
+    try { return save.call(File, false, false) }
+    finally { this.delegatedSave = undefined }
+  }
   private allowNativeSave(service: DocumentProtection, switching = false, synchronized = false): boolean {
+    if (this.delegated || this.delegatedSave) {
+      const ticket = this.delegatedSave
+      if (!ticket || !this.delegated || switching || ticket.started !== synchronized || this.composing || this.disposed || this.userLocked() ||
+          !ticket.current() || !this.isCurrent(ticket.lease)) return false
+      ticket.started = true
+      return service.allowsNativeSave(ticket.lease)
+    }
     if (this.disposed || (!service.currentFile && !this.opening)) return true
     if (!switching || !this.opening) return service.allowsNativeSave(this.lease())
 
@@ -148,9 +189,9 @@ export class SourceSession {
     const recovery = new DocumentRecoveryStore(path.join(os.homedir(), USER_STORAGE_LAYOUT, 'recovery-v1'))
     const service = this.protection = new DocumentProtection(this.disk,recovery,{
       read: () => this.lease(),
-      writable: () => !this.disposed && !this.composing && !this.isSourceWriteBlocked() &&
+      writable: owner => !this.disposed && !this.composing && !this.userLocked() && (owner ? this.delegated && owner() : !this.delegated) &&
         !document.body.classList.contains('typora-sourceview-on') && !this.binding().mismatch,
-      commit: (lease,next,validate) => this.commit(next,'recovery',lease,undefined,validate),
+      commit: (lease,next,validate,owner) => this.commit(next,'recovery',lease,undefined,validate,undefined,owner),
       invalidate: () => { this.revision++; this.cancelPending() },
       notify: () => this.recoveryView?.update(),
       refresh: () => {
@@ -163,6 +204,7 @@ export class SourceSession {
     const allowSave = (switching = false, synchronized = false) => this.allowNativeSave(service, switching, synchronized)
     const warn = () => this.tasks.warning('已暂停本次保存。请在「文档保护」核对编辑内容与磁盘版本，或选择「另存两个版本」。')
     this.register(guardNativeSave(File, allowSave, warn, result => service.trackNativeSave(result)))
+    this.protectedSave = File.saveUseNode
     const guardShortcut = (event: KeyboardEvent) => {
       if (this.disposed || event.defaultPrevented || !event.cancelable || (!service.currentFile && !this.opening) ||
           !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey ||
@@ -201,10 +243,17 @@ export class SourceSession {
     this.host.recoveryCommand(() => this.recoveryView?.open())
   }
 
+  private openedVersion?: typeof this.disk.base
+  verifiedOpening(lease:SourceLease) {
+    return !!this.openedVersion && this.disk.bound === lease.key && this.disk.base === this.openedVersion &&
+      !!this.protection && !this.protection.warning && this.isCurrent(lease) && this.protection.revalidate() &&
+      this.protection.status === 'normal' && !this.protection.warning && this.disk.base === this.openedVersion
+  }
   private bindSource(file: string, markdown: string) {
     this.path = file
     if (this.protection) this.protection.bind(file,markdown)
     else this.disk.open(file,markdown)
+    this.openedVersion = this.disk.base
   }
   tasks: TaskStatus
   disposed = false
@@ -248,11 +297,13 @@ export class SourceSession {
   }
 
   private invalidateSource(): void {
+    this.editBarrier?.()
     this.host.clearHints?.()
     this.cancelPending()
     this.tasks.documentChanged()
     if (this.protection) this.protection.detach()
     else this.disk.release()
+    this.openedVersion = undefined
     this.path = undefined
     this.generation++
     this.host.changed?.()
@@ -265,7 +316,11 @@ export class SourceSession {
         live.revision === lease.revision && live.markdown === lease.markdown
     } catch { return false }
   }
-  commit(next: string, action: SourceAction, lease = this.lease(), fenceLanguages?: readonly SourcePatch[], authorizeRecovery?: () => boolean): void {
+  commit(next: string, action: SourceAction, lease = this.lease(), fenceLanguages?: readonly SourcePatch[], authorizeRecovery?: () => boolean,
+    authorizeAgent?: (lease: SourceLease, next: string) => boolean, delegated?: () => boolean,
+    sectionMove?: import('../infrastructure/section-rotation').Rotation,
+    reviewedBody?: import('../infrastructure/reviewed-object-body').ReviewedBody): void {
+    if (reviewedBody && delegated) throw Error('APPROVAL_REQUIRED')
     if (this.disposed) throw Error('SOURCE_UNBOUND')
     const bound = this.binding()
     if (action !== 'recovery' && !this.disk.allows(bound.editorPath ?? bound.activePath, lease.markdown)) {
@@ -274,32 +329,75 @@ export class SourceSession {
       throw Error('SOURCE_DISK_CONFLICT')
     }
     commitSource(lease, action, next, {
-      fenceLanguages, authorizeRecovery,
+      fenceLanguages, authorizeRecovery, authorizeAgent, sectionMove, reviewedBody,
       read: () => this.lease(),
       authorized: () => {
         // A missing lock authority is not evidence that the document is
         // unlocked. Services can initialize before DocumentUtilities, and
         // diagnostics/lock setup may fail; source mutations must wait until
         // the owner of the lock state is available.
-        return !this.composing && !this.disposed && !this.isSourceWriteBlocked()
+        return !this.composing && !this.disposed && !this.userLocked() &&
+          (delegated ? (action === 'agent' || action === 'recovery' && !!authorizeRecovery) && this.delegated && delegated() : !this.delegated)
       },
+      allowProperties: this.host.allowProperties,
       allowIndentMigration: this.host.allowIndentMigration,
       allowTagRemoval: this.host.allowTagRemoval,
       write: markdown => {
         if (action !== 'recovery' && this.protection && !this.disk.allows(lease.key,lease.markdown)) throw Error('SOURCE_DISK_CONFLICT')
-        ;(File.reloadContent as unknown as (text: string, options: Record<string, unknown>) => void)(markdown, {})
-        this.stopFences?.()
-        this.stopFences = mountPendingFencesSynchronously(editor as unknown as TyporaFenceApi)
+        const bindOptions = action === 'agent' || action === 'recovery' && delegated ? captureReloadOptions(File as unknown as { finalNewline?: boolean }, editor as unknown as TyporaUndoApi) : undefined
+        const rollback = action === 'caption' || action === 'properties' ? captureReloadRollback(editor as unknown as TyporaUndoApi) : undefined
+        const handoff = this.handoffRevision
+        try {
+          ;(File.reloadContent as unknown as (text: string, options: Record<string, unknown>) => void)(markdown, {})
+          bindOptions?.()
+          this.stopFences?.()
+          this.stopFences = mountPendingFencesSynchronously(editor as unknown as TyporaFenceApi)
+        } catch (error) {
+          if (rollback) this.rollbackCaption(lease,markdown,handoff,rollback)
+          throw error
+        }
       },
     })
+  }
+  private rollbackCaption(lease: SourceLease, next: string, handoff: number, rollback: () => boolean) {
+    try {
+      const live = this.lease()
+      verifySourceLease(lease,live,next,false)
+      if (!this.disk.allows(lease.key,lease.markdown) || !this.isCurrent(live) || this.composing ||
+          this.isSourceWriteBlocked() || this.handoffRevision !== handoff || !rollback()) return
+      verifySourceLease(lease,this.lease(),lease.markdown,false)
+      emitRuntimeAudit('CAPTION_RELOAD_ROLLBACK', { decision:'RESTORED' })
+    } catch { /* Preserve the original host error. Never retry or overwrite an unverified buffer. */ }
+  }
+  objectOwner() {
+    return this.disposed ? undefined : this.host.objects?.()
+  }
+  objectConfigs() {
+    return this.objectOwner()?.getDiagnosticsFacts().configs
+  }
+  captionPrefixes() {
+    const configs = this.objectConfigs()
+    return configs && { figure: configs.figure.prefix, table: configs.table.prefix, code: configs.code.prefix }
+  }
+  /** Reconcile only after the transaction verified the exact live buffer. Never issue a save. */
+  isPropertyWrite(before:string, after:string) {
+    return !!this.host.allowProperties?.(before, after)
+  }
+  refreshAfterAgent(presentationOnly = false) {
+    this.revision++
+    if (presentationOnly) return
+    this.host.headings?.()?.reconcileOwnership()
+    this.host.reconcile?.()
+    this.host.diagnostics?.('AGENT_BUFFER_VERIFIED')
+  }
+  /** core.empty can retain the last file path and hidden editor long after its tab was removed. */
+  activeEditor(key:string) {
+    return activeMarkdownEditor(this.app.workspace.activeLeaf,key)
   }
   binding(): DocumentBinding {
     // Typora changes both paths before it replaces its transient editor buffer.
     // Until file:open, even two matching paths do not prove document identity.
-    const binding = resolveDocumentBinding({
-      readEditorPath: readEditorBoundFilePath,
-      readActivePath: () => resolveActiveDocumentPath(this.app.workspace.activeFile),
-    })
+    const binding = documentBinding(this.app)
     return this.opening ? { ...binding, mismatch: true } : binding
   }
   /**
@@ -453,6 +551,8 @@ export class SourceSession {
     }
 
     this.register(this.app.workspace.on('file:will-open', () => {
+      if (!this.opening) finishFenceLanguageEdit(this.app)
+      this.editBarrier?.()
       this.outgoing = undefined
       if (this.protection?.currentFile && this.path && this.path === this.binding().editorPath) {
         try { this.outgoing = this.lease() } catch { /* unidentified drafts cannot authorize a switch save */ }
@@ -474,7 +574,12 @@ export class SourceSession {
       if (e.type === 'compositionstart') {
         const root = e.target instanceof Element ? e.target.closest('#write') : null
         this.composingTargets.set(e.target, { root, key: this.binding().editorPath })
-      } else this.composingTargets.delete(e.target)
+      } else {
+        const owner = this.composingTargets.get(e.target)
+        this.composingTargets.delete(e.target)
+        if (owner?.root && owner.root === document.getElementById('write') && owner.key === this.binding().editorPath && !this.composing)
+          this.host.diagnostics?.('DOCUMENT_SOURCE_CHANGED')
+      }
       if (this.protection?.warning) this.recoveryView?.update()
     }
     this.register(() => this.composingTargets.clear())
@@ -487,6 +592,7 @@ export class SourceSession {
 
   dispose() {
     if (this.disposed) return
+    this.editBarrier?.()
     this.disposed = true
     this.opening = false
     this.outgoing = undefined
@@ -494,6 +600,7 @@ export class SourceSession {
     this.protection?.dispose(); this.protection = undefined
     this.recoveryView?.dispose(); this.recoveryView = undefined
     this.disk.release()
+    this.openedVersion = undefined
     this.path = undefined
     this.cancelPending()
     if (!this.host.tasks) this.tasks.dispose()

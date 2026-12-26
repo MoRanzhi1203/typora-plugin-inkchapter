@@ -44,16 +44,16 @@ describe('resolveDocumentStatusCode', () => {
     expect(resolveDocumentStatusCode(facts({ hasProjection: false }))).toBe('GRAY')
   })
 
-  it('returns CHECKING (blue) while a detection is really running (R148/R150)', () => {
+  it('returns CHECKING (neutral) while a detection is really running (R148/R150)', () => {
     expect(resolveDocumentStatusCode(facts({ checking: true }))).toBe('CHECKING')
-    expect(buildDocumentStatusView(facts({ checking: true }), false).color).toBe('#4f7cac')
+    expect(buildDocumentStatusView(facts({ checking: true }), false).color).toBe('#969da7')
     expect(buildDocumentStatusView(facts({ checking: true }), false).label).toBe('检测中…')
   })
 
-  it('known severities win over an unverified structure; only 0/0/0 unverified is GRAY', () => {
+  it('known severities win over an unverified structure; unverified hints cannot produce a pass', () => {
     expect(resolveDocumentStatusCode(facts({ structuralVerified: false, errorCount: 1 }))).toBe('RED')
     expect(resolveDocumentStatusCode(facts({ structuralVerified: false, warningCount: 1 }))).toBe('YELLOW')
-    expect(resolveDocumentStatusCode(facts({ structuralVerified: false, hintCount: 2 }))).toBe('HINT')
+    expect(resolveDocumentStatusCode(facts({ structuralVerified: false, hintCount: 2 }))).toBe('GRAY')
     expect(resolveDocumentStatusCode(facts({ structuralVerified: false }))).toBe('GRAY')
   })
 
@@ -73,7 +73,7 @@ describe('resolveDocumentStatusCode', () => {
   it('keeps the lock outline independent from every severity color', () => {
     const locked = buildDocumentStatusView(facts({ warningCount: 1 }), true)
     expect(locked.code).toBe('YELLOW')
-    expect(locked.color).toBe('#d49c24')
+    expect(locked.color).toBe('#c7535e')
     expect(locked.label).toContain('已锁定')
   })
 })
@@ -87,11 +87,11 @@ describe('buildDocumentStatusView', () => {
     expect(view.label).toContain('已锁定')
   })
 
-  it('exposes the R148 palette (passed is GREEN; blue is checking only)', () => {
+  it('uses neutral pending, green passed and red for either actionable severity', () => {
     expect(buildDocumentStatusView(facts(), false).color).toBe('#40906b')
     expect(buildDocumentStatusView(facts(), false).label).toBe('检测通过')
     expect(buildDocumentStatusView(facts(), false).color).not.toBe('#4f7cac')
-    expect(buildDocumentStatusView(facts({ warningCount: 1 }), false).color).toBe('#d49c24')
+    expect(buildDocumentStatusView(facts({ warningCount: 1 }), false).color).toBe('#c7535e')
     expect(buildDocumentStatusView(facts({ warningCount: 1 }), false).label).toBe('1 项警告')
     expect(buildDocumentStatusView(facts({ errorCount: 1 }), false).color).toBe('#c7535e')
     expect(buildDocumentStatusView(facts({ errorCount: 1 }), false).label).toBe('1 项错误')

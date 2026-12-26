@@ -4,6 +4,8 @@ import './settings-home.scss'
 export interface SettingsSection {
   id: string
   title: string
+  secondary?: boolean
+  suspend?(): void
   view: Pick<SettingTab, 'containerEl' | 'onshow' | 'onhide'>
 }
 
@@ -28,6 +30,16 @@ export class InkChapterSettingsHome extends SettingTab {
       this.pages.delete(section.id)
       if (this.visible) this.render()
     }
+  }
+
+  /** Select this registered tab in the framework's existing settings modal. */
+  selectSection(section?: string): void {
+    const entry = Array.from(document.querySelectorAll<HTMLElement>('.typ-modal__wrapper .typ-nav__item'))
+      .find(item => item.dataset.name === this.name && item.getClientRects().length)
+    if (!entry) return
+    if (section && this.pages.has(section)) this.selected = section
+    entry.click()
+    if (section && this.visible && this.active?.id !== section) this.render()
   }
 
   onshow(): void {
@@ -75,7 +87,9 @@ export class InkChapterSettingsHome extends SettingTab {
   }
 
   private render(): void {
-    const section = this.pages.get(this.selected ?? '') ?? this.pages.values().next().value
+    const section = this.pages.get(this.selected ?? '')
+      ?? [...this.pages.values()].find(page => !page.secondary)
+      ?? this.pages.values().next().value
     const nav = document.createElement('nav')
     nav.className = 'inkchapter-settings-sections'
     nav.setAttribute('aria-label', '墨章设置分类')
@@ -98,6 +112,7 @@ export class InkChapterSettingsHome extends SettingTab {
     if (old) old.replaceWith(nav)
     else this.containerEl.prepend(nav)
     // Child onshow() initializes drafts. Keep them for this settings session only.
+    if (this.active && this.active !== section) this.active.suspend?.()
     for (const page of this.mounted) page.view.containerEl.hidden = page !== section
     this.active = section
     if (!section || this.mounted.has(section)) return

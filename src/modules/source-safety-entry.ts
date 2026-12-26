@@ -1,3 +1,4 @@
+import { selectionAction } from './document-selection'
 import { acquireTasks } from './shared-tasks'
 import { DocumentEditGuard } from '../document-utilities/document-edit-guard'
 import type { ObjectNumberPersistenceService } from '../heading-numbering/object-number-persistence-service'
@@ -8,11 +9,17 @@ import { SourceSession } from './source-session'
 import type { PackageFeature } from './package-host'
 import './source-safety.scss'
 
-interface HeadingOwner { persistence: NumberingPersistenceService; reconcile(): void }
+interface HeadingOwner {
+  persistence: NumberingPersistenceService
+  reconcile(): void
+  allowProperties?(before:string,after:string):boolean
+}
 interface SourceCapability {
   session: SourceSession
+  documentLock(): (NonNullable<ReturnType<DocumentEditGuard['observe']>> & { set(next:boolean):boolean }) | undefined
   reconcileHeadings(): void
   bindHeadings(owner: HeadingOwner): () => void
+  numberedCopy(markdown: string): string | undefined
   bindObjects(service: ObjectNumberPersistenceService): () => void
 }
 
@@ -48,30 +55,48 @@ export const activate: PackageFeature = (host, scope) => {
     changed: () => queueMicrotask(() => { if (!scope.signal.aborted) syncLock() }),
     recoveryCommand: open => command('recovery', '墨章：文档版本与恢复', open),
     headings: () => owner?.persistence,
+    allowProperties: (before,after) => owner?.allowProperties?.(before,after) ?? false,
     objects: () => objects,
     reconcile: () => owner?.reconcile(),
   })
   scope.own(() => { owner = undefined; objects = undefined; session.dispose() })
+  scope.expose(selectionAction(() => session.lease()))
   const remember = session.listen()
   session.startProtection()
   remember()
+  const setLock = (id:string,next:boolean) => {
+    if (next) locks.add(id)
+    else locks.delete(id)
+    syncLock()
+    return guard.isLocked() === next
+  }
   command('lock', '墨章：锁定或解锁当前文档', () => {
     const id = key()
     if (!id || session.composing || scope.signal.aborted || document.body.classList.contains('typora-sourceview-on')) {
       session.tasks.warning('请在当前文档编辑区就绪后再切换编辑锁。')
       return
     }
-    if (locks.has(id)) locks.delete(id)
-    else locks.add(id)
-    syncLock()
-    if (guard.isLocked() === locks.has(id)) session.tasks.info(guard.isLocked() ? '当前文档已锁定' : '当前文档已解锁')
+    if (setLock(id,!locks.has(id))) session.tasks.info(guard.isLocked() ? '当前文档已锁定' : '当前文档已解锁')
   })
   scope.provide('document.source', {
     session,
+    documentLock() {
+      const id = key()
+      if (!id || scope.signal.aborted || document.body.classList.contains('typora-sourceview-on')) return
+      const state = guard.observe(locks.has(id))
+      if (!state) return
+      return { ...state,set:(next:boolean) => {
+        if (scope.signal.aborted || key() !== id || locks.has(id) !== state.locked || guard.observe(state.locked)?.stamp !== state.stamp) return false
+        return (next === state.locked || setLock(id,next)) && guard.observe(next)?.root === state.root
+      } }
+    },
     reconcileHeadings() {
       if (!owner || scope.signal.aborted) return
       owner.persistence.reconcileOwnership()
       owner.reconcile()
+    },
+    numberedCopy(markdown) {
+      return objects?.materializeNumberedMarkdown(markdown).objectPlan.nextMarkdown
     },
     bindObjects(service) {
       if (scope.signal.aborted || objects) throw Error('重复或已失效的题注持久化服务。')

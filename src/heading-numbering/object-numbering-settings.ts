@@ -19,6 +19,12 @@ import { migrateLegacyTemplateToPreset, type ObjectNumberingPreset } from './obj
 import { isObjectNumberingPreset } from './numbering-preset-formatter'
 import { normalizeObjectNumberingScope } from './object-scope-config'
 
+export const captionNumberControls = [
+  { key: 'maintainNumbering', label: '自动维护编号', detail: '按当前文档的写入策略同步题注和引用。关闭后保留原文。' },
+  { key: 'showNumbering', label: '显示编号', detail: '控制编辑区题注中的编号，不改变源码或导出。' },
+  { key: 'checkNumbering', label: '检测编号', detail: '检查编号及引用号码，始终保留绑定与失联检查。' },
+] as const
+
 export interface ObjectNumberingSettings {
   schemaVersion: number
   types: Record<ObjectNumberingType, ObjectNumberingConfig>
@@ -81,6 +87,9 @@ export function migrateObjectNumberingConfig(
 
   return {
     enabled,
+    ...(type !== 'formula' && typeof r.maintainNumbering === 'boolean' && { maintainNumbering: r.maintainNumbering }),
+    ...(type !== 'formula' && typeof r.showNumbering === 'boolean' && { showNumbering: r.showNumbering }),
+    ...(type !== 'formula' && typeof r.checkNumbering === 'boolean' && { checkNumbering: r.checkNumbering }),
     prefix,
     position: type === 'formula' ? 'right' : asPosition(r.position, base.position),
     numberingMode,

@@ -31,7 +31,7 @@ function lineText(markdown: string, line: number): string {
 export interface FrontMatterSyntaxIssue {
   /** 0-based line relative to the front-matter BODY (excluding the delimiter). */
   bodyLine: number
-  code: 'TAB_INDENTATION' | 'DUPLICATE_KEY' | 'MISSING_COLON'
+  code: 'TAB_INDENTATION' | 'DUPLICATE_KEY' | 'MISSING_COLON' | 'INKCHAPTER_CONFIG'
   message: string
 }
 

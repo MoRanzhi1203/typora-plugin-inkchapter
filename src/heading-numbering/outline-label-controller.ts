@@ -76,7 +76,7 @@ interface OutlineDecorationParityMeasurement {
   }>
 }
 
-interface OutlineNumberCache {
+export interface OutlineNumberCache {
   documentKey: string
   revision: number
   headings: readonly HeadingDescriptor[]
@@ -371,6 +371,15 @@ export class OutlineLabelController {
       if (!el.hasAttribute('data-inkchapter-number')) stale++
     })
     return stale
+  }
+
+  /** Only expose a cache for this document and the same ordered live heading identities. */
+  currentFrame(key: string | null, live: readonly HeadingDescriptor[]): Readonly<OutlineNumberCache> | undefined {
+    const frame = this.cache
+    if (!key || key !== this.currentDocumentKey || key !== frame.documentKey || live.length !== frame.headings.length ||
+        live.length !== frame.labels.length || live.some((h,i) => h.key !== frame.headings[i].key ||
+          h.level !== frame.headings[i].level || h.text !== frame.headings[i].text)) return
+    return frame
   }
 
   /** Get cached headings for level mapping (used by collapse depth filter). */

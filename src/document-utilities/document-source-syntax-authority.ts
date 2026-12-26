@@ -24,14 +24,8 @@ import { buildLineSpans, computeMarkdownLiteralRanges, isSourceRangeLiteral } fr
 
 // ── §7.1 — the snapshot model ──────────────────────────────
 
-export interface SourceRange {
-  /** Absolute offset of the first character (inclusive). */
-  start: number
-  /** Absolute offset AFTER the last character (exclusive). */
-  end: number
-  startLine: number
-  endLine: number
-}
+import type { SourceRange } from '../infrastructure/markdown-source-lines'
+export type { SourceRange } from '../infrastructure/markdown-source-lines'
 
 export type SourceFenceKind = 'backtick' | 'tilde'
 

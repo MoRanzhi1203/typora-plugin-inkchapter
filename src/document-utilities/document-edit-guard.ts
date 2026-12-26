@@ -23,6 +23,7 @@ export const LOCKED_EDITOR_CLASS = 'inkchapter-document-locked'
 
 export interface DocumentEditGuardOptions {
   getDocumentKey?: () => string | null
+  decoration?: 'inkchapter-agent-owned'
 }
 
 const BLOCKED_KEYDOWN_KEYS = new Set(['Backspace', 'Delete', 'Enter'])
@@ -62,6 +63,15 @@ export function resolveLockGuardTransition(
 
 export class DocumentEditGuard {
   private locked = false
+  private transition = {}
+  /** Bind a short-lived observation to the actual capture listeners, root and user lock state. */
+  observe(expected:boolean) {
+    const root = resolveBusinessContentRoot()
+    if (!root?.isConnected || this.locked !== expected || this.boundRoot !== (expected ? root : null) ||
+        [this.boundKeys,this.boundBeforeInput,this.boundClipboard,this.boundDrop,this.boundInput].some(flag => flag !== expected) ||
+        root.classList.contains(this.opts.decoration ?? LOCKED_EDITOR_CLASS) !== expected) return
+    return { locked:expected,stamp:this.transition,root }
+  }
   /** PA-LOCK-02 — the exact root that bindGuards() attached to. */
   private boundRoot: HTMLElement | null = null
   private boundKeys = false
@@ -163,7 +173,7 @@ export class DocumentEditGuard {
       root.addEventListener('input', this.onInputCapture, true)
       this.boundInput = true
     }
-    root.classList.add(LOCKED_EDITOR_CLASS)
+    root.classList.add(this.opts.decoration ?? LOCKED_EDITOR_CLASS)
   }
 
   private unbindGuards(root: HTMLElement): void {
@@ -173,7 +183,7 @@ export class DocumentEditGuard {
     root.removeEventListener('cut', this.onCutCapture, true)
     root.removeEventListener('drop', this.onDropCapture, true)
     root.removeEventListener('input', this.onInputCapture, true)
-    root.classList.remove(LOCKED_EDITOR_CLASS)
+    root.classList.remove(this.opts.decoration ?? LOCKED_EDITOR_CLASS)
     this.boundKeys = false
     this.boundBeforeInput = false
     this.boundClipboard = false
@@ -193,6 +203,7 @@ export class DocumentEditGuard {
     this.bindGuards(root)
     this.boundRoot = root
     this.locked = true
+    this.transition = {}
     this.audit('LOCK', { eventType: 'transition', decision: 'PASS' })
     return true
   }
@@ -206,12 +217,13 @@ export class DocumentEditGuard {
     this.boundRoot = null
     if (root) this.unbindGuards(root)
     this.locked = false
+    this.transition = {}
     this.audit('UNLOCK', { eventType: 'transition', decision: 'PASS' })
   }
 
   /** Dispose: unlock + remove all guards + remove lock decoration. */
   dispose(): void {
     this.unlock()
-    document.querySelectorAll(`.${LOCKED_EDITOR_CLASS}`).forEach(el => el.classList.remove(LOCKED_EDITOR_CLASS))
+    document.querySelectorAll(`.${this.opts.decoration ?? LOCKED_EDITOR_CLASS}`).forEach(el => el.classList.remove(LOCKED_EDITOR_CLASS))
   }
 }

@@ -155,7 +155,8 @@ describe('LOCATE — non-reentrant transaction', () => {
     // reads the host snapshot. Inject both so the click path finds the diag.
     ;(host['diagnostics'] as unknown as { snapshot: DocumentDiagnosticsSnapshot | null }).snapshot = snapshot as DocumentDiagnosticsSnapshot
     host['snapshot'] = snapshot as DocumentDiagnosticsSnapshot
-    host['renderDrawer']()
+    expect(firstLocateButton()).toBeNull()
+    host['openDrawer']()
     return diag.id
   }
 

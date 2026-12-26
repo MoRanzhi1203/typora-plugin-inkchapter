@@ -367,140 +367,7 @@ body.ink-console-docked::after {
 
 @import './heading-numbering/heading-labels';
 
-/* ── Paragraph indent ───────────────────────────────── */
-/* Effective visual indent-2 projection class.
-   This is PURELY visual — NOT a semantic force-indent marker.
-   Semantic mode is stored in data-inkchapter-indent-mode only. */
-
-#write p.inkchapter-paragraph-effective-indent-2 {
-  text-indent: 2em;
-}
-
-/* Explicit flush — ensures computed 0 even with parent inheritance. */
-#write p.inkchapter-paragraph-effective-flush {
-  text-indent: 0;
-}
-
-/* Native-empty + force-indent: a truly empty <p></p> has no text/inline caret
-   host, so text-indent cannot move the collapsed caret. Use padding-inline-start
-   instead (padding shifts the content box and therefore the caret). `:empty`
-   removes the projection the moment the first real character/child appears, which
-   avoids a 64px double-indent after the empty→text transition. */
-#write p.inkchapter-paragraph-effective-indent-2:empty {
-  text-indent: 0;
-  padding-inline-start: 2em;
-}
-
-/* ── Two-character first-line indent marker ───────────────────────────
-   Two light, dashed square placeholders drawn strictly inside the EXISTING
-   first-line indent whitespace of a paragraph that carries a two-character
-   first-line indent (explicit `..`/`。。` override, or inherited default when
-   the optional toggle is ON; including the editable empty paragraph).
-
-   Decorative only: no text node, no fake glyph, no extra `text-indent`
-   (never a double indent), not selectable, not serialized to Markdown, and
-   classified as plugin-presentation by the mutation provenance authority.
-   Sizes use `em` so they follow the real font metrics under zoom / font /
-   line-height / theme changes; positions derive from the 2em indent band.
-
-   EMPTY PARAGRAPHS (real-GUI root cause, D-06/D-07/D-08):
-   A native empty `<p class="md-p">` has NO children. Typora gives it its only
-   line box through its own pseudo element
-       #write .md-p:empty:after { content: '\200B' }   (base-control.css)
-   The marker below targets the SAME `::after`; as soon as it made that pseudo
-   element `position: absolute` the in-flow content vanished and the paragraph
-   collapsed to `rect.height = 0` (measured: rectHeight 0, lineHeight 25.6px,
-   afterContent "\200B", afterPosition absolute). Zero-height rows is what made
-   the next line overlap and one Enter look like two.
-   Therefore the marker NEVER touches `::after` on an `:empty` paragraph — the
-   line box host stays Typora's — and both boxes are drawn by a single masked
-   `::before` stencil (two dashed squares, absolutely positioned, so no layout,
-   no text flow, no selection and no extra node). */
-#write p[data-inkchapter-indent-marker] {
-  position: relative;
-}
-
-#write p[data-inkchapter-indent-marker]:not(:empty)::before,
-#write p[data-inkchapter-indent-marker]:not(:empty)::after {
-  content: '';
-  position: absolute;
-  top: 0.3em;
-  width: 0.72em;
-  height: 0.72em;
-  box-sizing: border-box;
-  border: 1px dashed currentColor;
-  border-radius: 1px;
-  opacity: 0.3;
-  pointer-events: none;
-  user-select: none;
-  -webkit-user-select: none;
-  z-index: 0;
-}
-
-#write p[data-inkchapter-indent-marker]:not(:empty)::before {
-  inset-inline-start: 0.18em;
-}
-
-#write p[data-inkchapter-indent-marker]:not(:empty)::after {
-  inset-inline-start: 1.04em;
-}
-
-/* Empty paragraph: both boxes from ONE `::before`, painted through a mask so
-   `::after` stays free for Typora's `\200B` line box. Geometry mirrors the
-   two non-empty boxes (.18em / 1.04em, .72em square, 1px dashed). */
-#write p[data-inkchapter-indent-marker]:empty::before {
-  content: '';
-  position: absolute;
-  top: 0.3em;
-  inset-inline-start: 0.18em;
-  width: 1.58em;
-  height: 0.72em;
-  background-color: currentColor;
-  opacity: 0.3;
-  -webkit-mask-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%20158%2072'%20preserveAspectRatio='none'%3E%3Crect%20x='3'%20y='3'%20width='66'%20height='66'%20fill='none'%20stroke='%23000'%20stroke-width='6'%20stroke-dasharray='12%2010'/%3E%3Crect%20x='89'%20y='3'%20width='66'%20height='66'%20fill='none'%20stroke='%23000'%20stroke-width='6'%20stroke-dasharray='12%2010'/%3E%3C/svg%3E");
-  -webkit-mask-size: 1.58em 0.72em;
-  -webkit-mask-repeat: no-repeat;
-  mask-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%20158%2072'%20preserveAspectRatio='none'%3E%3Crect%20x='3'%20y='3'%20width='66'%20height='66'%20fill='none'%20stroke='%23000'%20stroke-width='6'%20stroke-dasharray='12%2010'/%3E%3Crect%20x='89'%20y='3'%20width='66'%20height='66'%20fill='none'%20stroke='%23000'%20stroke-width='6'%20stroke-dasharray='12%2010'/%3E%3C/svg%3E");
-  mask-size: 1.58em 0.72em;
-  mask-repeat: no-repeat;
-  pointer-events: none;
-  user-select: none;
-  -webkit-user-select: none;
-  z-index: 0;
-}
-
-/* Inherited (document/global default) indent: same geometry, slightly lighter
-   so an inherited indent is still distinguishable from an explicit override. */
-#write p[data-inkchapter-indent-marker="inherited-2"]:not(:empty)::before,
-#write p[data-inkchapter-indent-marker="inherited-2"]:not(:empty)::after {
-  opacity: 0.2;
-}
-
-#write p[data-inkchapter-indent-marker="inherited-2"]:empty::before {
-  opacity: 0.2;
-}
-
-/* Source-code mode: no WYSIWYG first line — hide the boxes, keep the indent. */
-body.typora-sourceview-on #write p[data-inkchapter-indent-marker]::before,
-body.typora-sourceview-on #write p[data-inkchapter-indent-marker]::after {
-  display: none;
-}
-
-/* Locked (plugin read-only / preview) document: viewing mode only, so the
-   editing aid disappears while the first-line indent is untouched (the indent
-   is owned by the effective-indent class, not by these pseudo elements). */
-#write.inkchapter-document-locked p[data-inkchapter-indent-marker]::before,
-#write.inkchapter-document-locked p[data-inkchapter-indent-marker]::after {
-  display: none;
-}
-
-/* Read-only / preview / print / export: no marker objects in the artifact. */
-@media print {
-  #write p[data-inkchapter-indent-marker]::before,
-  #write p[data-inkchapter-indent-marker]::after {
-    display: none;
-  }
-}
+@import './heading-numbering/paragraph-projection';
 
 /* ── Settings page: live preview ───────────────────────── */
 
@@ -2677,6 +2544,7 @@ body.typora-sourceview-on #write p[data-inkchapter-indent-marker]::after {
 .inkchapter-doc-toolbar,
 .inkchapter-doc-navigator { pointer-events: auto; }
 
+.inkchapter-doc-expand__diagnostics[hidden], .inkchapter-doc-drawer__header[hidden] { display: none; }
 .inkchapter-doc-expand__diagnostics {
   display: flex;
   flex-direction: column;
@@ -4058,12 +3926,13 @@ body.typora-sourceview-on #write p[data-inkchapter-indent-marker]::after {
 /* Text Tabs (全部/错误/警告[/提示]) — never pills/badges.                     */
 .inkchapter-doc-drawer__filters { padding: 2px 6px 4px; }
 .inkchapter-doc-drawer__filters[hidden] { display: none; }
-.inkchapter-doc-drawer__filter-list { display: flex; align-items: center; gap: 2px; }
+.inkchapter-doc-drawer__filter-list { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
 .inkchapter-doc-drawer__filter-tab {
   display: inline-flex;
   align-items: baseline;
-  gap: 5px;
-  padding: 3px 8px 5px;
+  white-space: nowrap;
+  gap: 3px;
+  padding: 3px 4px 5px;
   border: none;
   background: transparent;
   border-radius: 4px 4px 0 0;
@@ -4330,45 +4199,6 @@ body.typora-sourceview-on #write p[data-inkchapter-indent-marker]::after {
   visibility: hidden;
   opacity: 0;
   pointer-events: none;
-}
-
-/* ── 界面配置：保持 Typora 原生侧栏（不改框架状态，纯 CSS 恢复原生外观） ──────
-   社区框架的 Ribbon 模式（`body.typ-ribbon--enable`）会用左侧 48px 竖条**替代**
-   Typora 原生的「文件 / 搜索 / 大纲」切页栏：
-     - `workspace-ribbon.scss`：`.typ-ribbon--enable .info-panel-tab-wrapper{display:none}`
-       且 `.typ-ribbon--enable.typora-node .sidebar-content{top:18px}`；
-     - `--typ-ribbon-width: 48px` 参与多处 `left: var(--typ-ribbon-width)`（含 pinned sidebar）。
-   墨章**不再争夺**该框架类（旧实现用 MutationObserver 撤类，会与框架形成
-   “写—观察”争用；已移除）。`ui.ribbon=false`（默认）时，只加自己的
-   `body.inkchapter-ribbon-hidden`，由下面的命名空间规则恢复原生外观：
-     1. 归零 `--typ-ribbon-width`（消除 48px 偏移，含 pinned sidebar 的 left）；
-     2. 隐藏 `.typ-ribbon`；
-     3. 恢复原生切页栏显示；
-     4. 恢复侧栏内容布局（数值取自本机 Typora window.css：
-        `.info-panel-tab-wrapper{width:100%;display:flex;height:12px;margin-top:4px;…}`、
-        `.sidebar-content{position:absolute;bottom:0;top:64px;…}`、
-        `.native-window .sidebar-content{top:54px}`）。
-   开关打开（true）时只去掉自己的类，框架既有 Ribbon 模式原样可用，无半失效状态。 */
-body.inkchapter-ribbon-hidden {
-  --typ-ribbon-width: 0px !important;
-}
-
-body.inkchapter-ribbon-hidden .typ-ribbon {
-  display: none !important;
-}
-
-/* 3. 恢复被框架 Ribbon 模式隐藏的原生切页栏 */
-body.inkchapter-ribbon-hidden.typ-ribbon--enable .info-panel-tab-wrapper {
-  display: flex !important;
-}
-
-/* 4. 恢复侧栏内容布局（源码：本机 <TYPORA_HOME>\resources\style\window.css） */
-body.inkchapter-ribbon-hidden.typ-ribbon--enable.typora-node .sidebar-content {
-  top: 64px !important;
-}
-
-body.inkchapter-ribbon-hidden.typ-ribbon--enable.typora-node.native-window .sidebar-content {
-  top: 54px !important;
 }
 
 /* ── 文件树外部拖入：仅复制，不高亮编辑器 ────────────────────────────────────
@@ -4673,7 +4503,7 @@ body.inkchapter-ribbon-hidden.typ-ribbon--enable.typora-node.native-window .side
 .inkchapter-doc-expand__tabs {
   grid-column: 1;
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) repeat(3, auto);
   align-items: center;
   gap: 2px;
   padding: 0 4px 0 6px;
@@ -4808,6 +4638,7 @@ body.inkchapter-ribbon-hidden.typ-ribbon--enable.typora-node.native-window .side
   min-height: 0;
 }
 
+.inkchapter-doc-expand__line[hidden] { display: none; }
 .inkchapter-doc-expand__line {
   display: flex;
   align-items: center;
@@ -5119,24 +4950,6 @@ body.inkchapter-ribbon-hidden.typ-ribbon--enable.typora-node.native-window .side
   .inkchapter-doc-expand__diag-fix { transition: none; }
 }
 
-/* ── 锁定标签：一行状态 + 右侧按钮 ───────────────────────────────── */
-.inkchapter-doc-expand__lock-line {
-  justify-content: space-between;
-  gap: 10px;
-  min-height: 26px;
-}
-.inkchapter-doc-expand__lock-state {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex: 1 1 auto;
-  min-width: 0;
-}
-.inkchapter-doc-expand__lock-icon {
-  display: inline-flex;
-  color: var(--ink-doc-secondary);
-}
-
 /* 旧计数条 / 锁定按钮（隐藏兼容节点）不显示。 */
 .inkchapter-doc-toolbar .inkchapter-problems-control[hidden],
 .inkchapter-doc-toolbar .inkchapter-doc-toolbar__btn--lock[hidden],
@@ -5184,22 +4997,85 @@ body.inkchapter-academic-width #write {
 @import './heading-numbering/caption-layout';
 @import './heading-numbering/caption-figure-layout';
 @import './heading-numbering/caption-table-layout';
-@import './heading-numbering/export-layout';
+@import './heading-numbering/layout-dialog';
 
-.inkchapter-document-images {
-  min-width: 0;
-  & > div { display: flex; gap: 5px; flex-wrap: wrap; margin: 6px 0; }
-  input[type=search] { flex: 1; min-width: 80px; }
-  button, input, select { font: inherit; color: inherit; }
-  .ic-image-rows {
-    display: block; overflow: auto; max-height: min(32vh, 320px);
-    & > div { display: grid; grid-template-columns: 18px 36px minmax(0,1fr); gap: 2px 6px; align-items: center; padding: 4px 0; }
-    input, img { grid-row: span 2; }
-    img { width: 36px; height: 36px; object-fit: contain; }
-    button { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; background: transparent; border: 0; padding: 0; }
-    small { opacity: .8; overflow-wrap: anywhere; }
+/* The two lists share the toolbar's palette, width and one bounded scrolling region. */
+.inkchapter-doc-expand__panel {
+  .inkchapter-object-manager { width: 100%; }
+  &:has(.ic-list-search) { padding: 6px 10px 10px; }
+  :is(.inkchapter-document-images, .inkchapter-object-manager form) {
+    display: flex; flex-direction: column; gap: 5px; margin: 0; min-width: 0; min-height: 0;
+    height: min(430px, calc(var(--inkchapter-toolbar-panel-max, 60vh) - 24px));
+    color: var(--ic-text); font-size: 13px; line-height: 1.4;
+    & [hidden], & output:empty { display: none !important; }
+    output { color: var(--ic-caption); font-size: 12px; overflow-wrap: anywhere; }
+    button, select, input, summary { box-sizing: border-box; font: inherit; color: inherit; min-width: 0; max-width: 100%; }
+    button, summary { cursor: pointer; background: transparent; border: 0; padding: 4px 6px; border-radius: 4px; }
+    button:disabled { cursor: default; opacity: .55; }
+    button:enabled:hover, summary:hover, .ic-obj-row:hover, .ic-image-rows > div:hover { background: var(--ic-hover); }
+    select, input:not([type=checkbox]) { background: var(--ic-secondary); padding: 4px 7px; border: 1px solid var(--ic-border); border-radius: 5px; }
+    input[type=checkbox] { margin: 0; width: 14px; height: 14px; accent-color: var(--ic-text); }
+    .ic-list-search, .ic-list-count, .ic-image-ops, .ic-obj-links, .ic-obj-kinds { display: flex; align-items: center; gap: 5px; margin: 0; flex-wrap: nowrap; }
+    .ic-list-count { justify-content: space-between; min-height: 24px; font-size: 12px; color: var(--ic-caption); }
+    .ic-list-count label { display: flex; gap: 8px; align-items: center; margin: 0; cursor: pointer; }
+    .ic-list-count button, .ic-obj-warning { color: var(--ic-warning); }
+    input[type=search] { flex: 1; height: 31px; }
+    .ic-list-search > details, .ic-obj-links > details, .ic-image-ops > details { flex: none; position: relative; }
+    .ic-list-search summary, .ic-obj-links > details > summary, .ic-image-ops summary {
+      display: flex; align-items: center; justify-content: center; min-width: 29px; height: 29px; list-style: none;
+    }
+    .ic-list-search summary, .ic-obj-links > details > summary { font-size: 17px; }
+    summary.is-active, details[open] > summary, button[aria-pressed=true], .ic-obj-row[aria-selected=true], .ic-image-rows > div:has(input:checked) { background: var(--ic-active); }
+    .ic-list-menu {
+      display: grid; gap: 4px; position: absolute; right: 0; z-index: 3; width: min(246px, 66vw); box-sizing: border-box;
+      max-height: min(350px, calc(var(--inkchapter-toolbar-panel-max, 60vh) - 80px)); overflow: auto; overscroll-behavior: contain;
+      border: 1px solid var(--ic-border); border-radius: 5px; padding: 7px; background: var(--ic-surface); box-shadow: var(--ic-shadow);
+      > * { min-width: 0; } button { text-align: left; } select { width: 100%; } hr { margin: 2px; border: 0; border-top: 1px solid var(--ic-border); }
+    }
+    .ic-image-doc strong { font-size: 12px; color: var(--ic-caption); }
+    .ic-image-ops, .ic-obj-links { border-top: 1px solid var(--ic-border); padding-top: 5px; }
+    .ic-obj-links > details { margin-left: auto; }
+    .ic-obj-links .ic-list-menu { bottom: 100%; width: min(309px, 80vw); }
+    .ic-image-ops .ic-list-menu { bottom: 100%; left: 0; right: auto; width: 142px; }
+    .ic-image-ops button[aria-current=true]::before { content: '✓ '; color: var(--ic-caption); }
+    .ic-image-share .ic-list-menu { left: auto; right: 0; select { width: 100%; } }
+    .ic-image-save .ic-list-menu, .ic-image-share .ic-list-menu {
+      width: min(198px, 65vw);
+      label, small { display: flex; gap: 6px; align-items: center; margin: 0; padding: 5px 7px; }
+      small { color: var(--ic-caption); white-space: normal; }
+    }
+    .ic-copy-state {
+      display: inline-flex; gap: 3px; margin-left: 7px;
+      i { font: inherit; font-size: 10px; opacity: .65; border: 1px solid var(--ic-border); border-radius: 3px; padding: 0 2px; }
+      [data-state=verified] { opacity: 1; color: var(--ic-text); border-color: currentColor; }
+      [data-state=failed], [data-state=missing] { opacity: 1; color: var(--ic-warning); }
+    }
+    .ic-image-storage .ic-list-menu {
+      width: min(230px, 70vw);
+      [role=note] { color: var(--ic-warning); font-size: 12px; line-height: 1.5; white-space: normal; padding: 3px 6px; }
+      button { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+      button::after { content: attr(data-hint); font-size: 12px; color: var(--ic-caption); }
+    }
+    .ic-image-rows, .ic-obj-list, select[multiple] { flex: 1; min-height: 0; max-height: none; overflow: auto; overscroll-behavior: contain; }
+    // Keep the scroll range stable while deferring layout for offscreen thumbnails and badges.
+    .ic-image-rows > div { content-visibility: auto; contain-intrinsic-size: auto 49px; display: grid; grid-template-columns: 16px minmax(0,1fr) 28px; column-gap: 6px; align-items: center; min-height: 49px; border-radius: 4px; padding-inline: 2px; }
+    .ic-image-locate { display: grid; grid-template-columns: 46px minmax(0,1fr); gap: 1px 8px; align-items: center; text-align: left; padding: 4px 0; }
+    .ic-image-locate :is(img, canvas) { grid-row: span 2; width: 46px; height: 34px; object-fit: contain; border-radius: 4px; background: var(--ic-hover); }
+    .ic-image-locate small { font-size: 11.5px; color: var(--ic-caption); }
+    .ic-image-rows aside { grid-column: 2/-1; overflow-wrap: anywhere; font-size: 12px; padding: 4px 0 7px; }
+    .ic-image-locate span, .ic-image-locate small, .ic-obj-row > span:first-of-type { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .ic-obj-kinds button { flex: 1; white-space: nowrap; padding: 4px 1px; }
+    .ic-obj-row, .ic-obj-count { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+    .ic-obj-row { min-height: 32px; border-radius: 4px; padding-inline: 5px; }
+    .ic-obj-row > svg { flex: none; color: var(--ic-caption); }
+    .ic-obj-row > span:first-of-type { flex: 1; }
+    .ic-obj-count { font-size: 12px; gap: 3px; }
+    .ic-obj-tools { margin: 0; gap: 3px; }
+    fieldset { min-width: 0; margin: 0; padding: 5px; border: 1px solid var(--ic-border); }
+    fieldset label { display: grid; grid-template-columns: auto minmax(0,1fr); align-items: center; gap: 5px; margin-block: 3px; }
+    footer:has(button[type=submit]:disabled) { display: none; }
+    > pre { margin: 0; flex: none; }
   }
-  output { display: block; overflow-wrap: anywhere; }
 }
 
 @import './infrastructure/shared-chrome';
@@ -5246,22 +5122,31 @@ body.inkchapter-academic-width #write {
   .inkchapter-doc-toolbar-ui {
     .inkchapter-doc-expand__panel { overscroll-behavior: contain; }
     .inkchapter-doc-drawer__sort-select,.inkchapter-doc-drawer__type-select { background: var(--ic-secondary); border-color: var(--ic-border); color: var(--ic-text); }
-    .inkchapter-doc-expand__panel:has(.inkchapter-document-images) {
-      overflow-y: auto; max-height: calc(var(--inkchapter-toolbar-panel-max, 60vh) - 12px);
-      .inkchapter-doc-expand__section { flex-shrink: 0; }
-    }
-    .inkchapter-document-images {
-      overflow-wrap: anywhere;
-      .ic-image-ops button, select, input[type=search] {
-        box-sizing: border-box; min-height: 28px; border-radius: 4px; border: 1px solid var(--ic-border);
-        color: var(--ic-text); background: var(--ic-secondary); padding: 3px 6px;
-      }
-      .ic-image-ops button:enabled:hover { background: var(--ic-hover); }
-      .ic-image-ops button:disabled { opacity: .55; }
-      output { color: var(--ic-caption); }
-    }
     .inkchapter-doc-expand__meta { color: var(--ic-caption); }
   }
   @import './document-utilities/task-overlay';
 }
 @media print { .inkchapter-hint,.inkchapter-tasks,.inkchapter-dialog-overlay,.inkchapter-caption-dialog-overlay,.inkchapter-caption-menu { display: none !important; } }
+
+.inkchapter-settings-image .ic-gallery {
+  display: grid; gap: 8px; padding-block: 12px;
+  > div { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+  > .ic-gallery-items { display: grid; max-height: 280px; overflow: auto; overscroll-behavior: contain; }
+  .ic-gallery-items > div { display: grid; grid-template-columns: 18px 56px minmax(0,1fr) auto; align-items: center; gap: 8px; }
+  .ic-gallery-items img { display: block; width: 42px; height: 36px; object-fit: contain; }
+  button[aria-pressed=true] { font-weight: 600; box-shadow: inset 0 -2px currentColor; }
+  button[hidden], select[hidden] { display: none; }
+  small, span, output { overflow-wrap: anywhere; }
+  small { opacity: .8; }
+  select, input { max-width: 100%; }
+  output { font-size: 12px; }
+}
+
+.ic-check-group { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.ic-check-group label { display: inline-flex; align-items: center; gap: 4px; margin: 0; }
+.ic-document-properties .ic-image-choices {
+  display: flex; align-items: center; gap: 8px; margin: 6px 0;
+  > span:first-child { flex: 1; }
+  .ic-check-group { width: 42%; }
+  input[type=checkbox] { width: auto; }
+}

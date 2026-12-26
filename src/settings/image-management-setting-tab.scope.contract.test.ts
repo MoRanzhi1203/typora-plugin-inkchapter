@@ -165,3 +165,28 @@ it('checks the selected upload target and discards a late approval after a profi
     expect(ui.host.read()).toMatchObject({ defaultRemoteProfileId: 'one', uploadService: 'none' })
   } finally { ui.close() }
 })
+
+it('retains the saved gallery name, visibility and explicit shared credential without copying a secret', async () => {
+  const ui = remoteTab()
+  try {
+    const original = ui.host.read().remoteProfiles[0]
+    ui.click('新增配置')
+    ui.tab.profileName.value = '插图备份'
+    expect(ui.tab.profileVisibility).toBeUndefined()
+    ui.tab.remoteInputs.owner.value = 'local-test'
+    ui.tab.remoteInputs.repository.value = 'archive'
+    ui.click('保存远程配置')
+    const saved = ui.host.read().remoteProfiles[2]
+    expect(saved).toMatchObject({ name: '插图备份', visibility: 'public', urlStrategy: 'raw' })
+    expect(saved.credentialReferenceId).not.toBe(ui.shared)
+    const panel = ui.tab.remoteInputs.owner.parentElement as HTMLElement
+    const picker = Array.from(panel.querySelectorAll('select')).find(el => el.options[0].textContent?.includes('凭据'))!
+    ui.host.getCredentialStatus.mockResolvedValue({ configured: true })
+    Object.assign(ui.host, { confirm: () => true })
+    picker.value = original.remoteProfileId
+    await picker.onchange!.call(picker, new panel.ownerDocument.defaultView!.Event('change'))
+    expect(ui.host.read().remoteProfiles[2]).toEqual({ ...saved, credentialReferenceId: ui.shared })
+    expect(ui.host.read().remoteProfiles[0]).toEqual(original)
+    expect(ui.host.deleteCredential).not.toHaveBeenCalled()
+  } finally { ui.close() }
+})

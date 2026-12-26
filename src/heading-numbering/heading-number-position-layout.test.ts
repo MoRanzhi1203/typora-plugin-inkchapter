@@ -182,6 +182,22 @@ describe('P4-POSITION — DOM application', () => {
     expect(h2.getAttribute('style')).toBeNull()
   })
 
+  it('source-backed refresh removes obsolete labels without losing the live format layout', () => {
+    const { write, adapter } = makeEditor(['h2'])
+    const heading = write.querySelector('h2') as HTMLHeadingElement
+    heading.setAttribute('data-inkchapter-heading-number','old')
+    heading.setAttribute('data-inkchapter-heading-gap','space')
+    adapter.applyHeadingNumberPositions(positionsRecord(enabledPosition()))
+    adapter.clearNumbering('labels',[heading])
+    expect(heading.hasAttribute('data-inkchapter-heading-number')).toBe(false)
+    expect(heading.hasAttribute('data-inkchapter-heading-gap')).toBe(false)
+    expect(heading.style.getPropertyValue(WIDTH_VAR)).toBe('3em')
+    expect(heading.getAttribute(WRAP_ATTR)).toBe('true')
+    adapter.clearNumbering()
+    expect(heading.getAttribute('style')).toBeNull()
+    expect(heading.hasAttribute(WRAP_ATTR)).toBe(false)
+  })
+
   it('clearNumbering removes the position variables too', () => {
     const { write, adapter } = makeEditor(['h2'])
     adapter.applyHeadingNumberPositions(positionsRecord(enabledPosition()))

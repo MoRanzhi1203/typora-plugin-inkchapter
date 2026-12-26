@@ -221,7 +221,7 @@ export function sanitizeHeadingNumberingScopeStore(
   }
 }
 
-function isClonableHeadingSettings(value: unknown): value is HeadingNumberingSettings {
+export function isClonableHeadingSettings(value: unknown): value is HeadingNumberingSettings {
   const settings = value as HeadingNumberingSettings
   if (!settings || typeof settings !== 'object') return false
   if (!settings.levels || typeof settings.levels !== 'object') return false
@@ -566,6 +566,16 @@ export function hasLayoutOverrides(
   const hasHeadingLayouts = lo.headingLayouts && Object.keys(lo.headingLayouts).length > 0
   const hasGap = lo.numberTitleSpacing && Object.keys(lo.numberTitleSpacing).length > 0
   return !!(hasHeadingLayouts || hasGap)
+}
+
+/** Restore the format, retaining manual exclusions, paragraph and layout choices. */
+export function inheritHeadingFormat(store: HeadingNumberingScopeStore, id: string): HeadingNumberingScopeStore {
+  const local = store.documentOverrides[id]
+  if (!local?.settings && !local?.formatSource) return store
+  const { settings, formatSource, ...rest } = local
+  if (settings?._overrides && !rest.headingOverrides) rest.headingOverrides = settings._overrides
+  if (!Object.keys(rest).some(k => k !== 'updatedAt')) return removeDocumentOverride(store,id)
+  return { ...store, documentOverrides: { ...store.documentOverrides, [id]: { ...rest, updatedAt: Date.now() } } }
 }
 
 /** Remove document override (restore inherit global). */

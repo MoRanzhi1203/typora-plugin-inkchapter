@@ -187,6 +187,21 @@ const rows = (): HTMLElement[] =>
   Array.from(document.querySelectorAll<HTMLElement>('.inkchapter-doc-drawer__item[data-diagnostic-id]'))
 const rowIds = (): string[] => rows().map(el => el.getAttribute('data-diagnostic-id') ?? '')
 
+it('opens the actual diagnostic panel with scoped filters and reads back mounted rows without taking focus', () => {
+  host = makeWorld()
+  inject(host,sortScenario())
+  const editor = document.getElementById('write')!
+  editor.tabIndex = -1; editor.focus()
+  const next = { open:true,severity:'warning',sort:'document',type:'heading',grouped:true } as const
+  expect(host.setDiagnosticPanel(next)).toEqual({ ...next,total:2,rendered:2 })
+  expect(rowIds()).toEqual(['h1','h2'])
+  expect(document.activeElement).toBe(editor)
+  expect(host.setDiagnosticPanel({ ...next,severity:'error' })).toMatchObject({ total:0,rendered:0 })
+  expect(rowIds()).toEqual([])
+  expect(host.setDiagnosticPanel({ ...next,open:false })).toMatchObject({ open:false,total:0 })
+  expect(document.activeElement).toBe(editor)
+})
+
 it('keeps keyboard focus on the changed drawer control without taking it from the editor', async () => {
   host = await openWith(sortScenario())
   const select = (key: string) => document.querySelector<HTMLSelectElement>('.inkchapter-doc-drawer__' + key + '-select')!

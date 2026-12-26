@@ -1,3 +1,5 @@
+import { objectRules } from './object-rules'
+import { formulaAction } from './formula-action'
 import { hashFormulaSource } from '../heading-numbering/display-formula-source'
 import type { ExportEquation } from './export-plan'
 import { editor } from 'typora'
@@ -52,6 +54,7 @@ class FormulaPage extends SettingTab {
 
 export const activate: PackageFeature = (host, scope) => {
   const { app, settings, home } = host
+  scope.provide('formula.rules',objectRules('formula',host.configuration))
   const key = headingDocumentKey(host)
   const authority = new HeadingNumberingAuthority()
   const read = () => migrateObjectNumberingConfig('formula', settings.get('captionFormula'))
@@ -61,11 +64,13 @@ export const activate: PackageFeature = (host, scope) => {
   let exported: ExportEquation[] = [], exportedSource = ''
   const invalidate = () => { exported = []; exportedSource = '' }
   const release = () => { invalidate(); authority.invalidate(); adapter.clearAll(); root = null; current = null }
-  scope.provide('formula.facts', () => {
+  const projections = () => {
     if (!root?.isConnected || scope.signal.aborted || !current || key() !== current || !read().enabled ||
         document.body.classList.contains('typora-sourceview-on') || editor.getMarkdown() !== exportedSource) return []
     return exported
-  })
+  }
+  scope.provide('formula.facts', projections)
+  scope.expose(formulaAction(() => key() && !document.body.classList.contains('typora-sourceview-on') ? editor.getMarkdown() : undefined, projections))
   const refresh = () => {
     if (scope.signal.aborted) return
     invalidate()
@@ -82,7 +87,7 @@ export const activate: PackageFeature = (host, scope) => {
     const markdown = editor.getMarkdown()
     const sources = scanDisplayFormulas(markdown)
     if (sources.length !== targets.length) { adapter.clearAll(); return }
-    const { snapshot, preceding } = readObjectStructure(settings, root, doc, authority, targets.map(t => t.root))
+    const { snapshot, preceding } = readObjectStructure(settings, root, doc, authority, targets.map(t => t.root),app.workspace.activeFile)
     const resolutions = preceding.map(state => classifyFormulaSemanticResolution(
       !!state, state ? null : 'NO_PRECEDING_HEADING', state?.stableIdentity ?? null, state))
     if (resolutions.some(r => r.decision === 'TRANSIENT_UNRESOLVED')) { adapter.clearAll(); return }

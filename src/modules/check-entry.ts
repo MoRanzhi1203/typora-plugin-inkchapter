@@ -5,6 +5,7 @@ import { editor } from 'typora'
 import { documentBinding, documentKeyReader } from './document-context'
 import type { PackageFeature } from './package-host'
 import type { DocumentCheck, RepairActions } from './check-service'
+import type { ObjectNumberPersistenceFacts } from '../heading-numbering/object-number-persistence'
 import type { HeadingNumberPersistenceFacts } from '../document-utilities/document-diagnostics-heading-number-v1'
 import { HeadingDomAdapter } from '../infrastructure/heading-dom-adapter'
 import { resolveHeadingChecks } from '../settings/independent-controls'
@@ -15,6 +16,7 @@ import { mapCanonicalHeadingFrameForDiagnostics } from '../document-utilities/do
 import { parseImageSourceOccurrences, parseLocalLinkTargets } from '../document-utilities/document-resource-scanner'
 import { resolveBusinessContentRoot } from '../document-utilities/document-utilities-context'
 import { extractFormulaVisibleTagTokens, imageLocalPath, resourceBaseDir, linkTargetMissing, codeLanguageOf } from '../document-utilities/diagnostic-resources'
+import { diagnosticLocate, diagnosticPanel } from './diagnostic-actions'
 import { CheckView } from './check-view'
 import './check.scss'
 
@@ -46,6 +48,13 @@ export const activate: PackageFeature = ({ app, settings, home }, scope) => {
   const identities = new Map<string, HTMLElement>()
   let revision = 0, current: string | null = null
   const facts = () => scope.get<() => HeadingNumberPersistenceFacts | null>('heading.facts')?.() ?? null
+  const captions = (kind: string) => scope.get<{
+    facts?: () => ObjectNumberPersistenceFacts | null
+    semanticName?: (el: HTMLElement) => string | undefined
+  }>(kind + '.captions')
+  // Check can run without source-safety. Track only the editor we actually observe.
+  let candidate: Node | null = null
+  const isComposing = () => !!candidate?.isConnected && !!watched?.contains(candidate)
   const checks = new DocumentDiagnosticsAuthority({
     hasActiveDocument: active,
     authority: {
@@ -53,7 +62,7 @@ export const activate: PackageFeature = ({ app, settings, home }, scope) => {
       getMarkdown: () => active() ? editor.getMarkdown() : null,
       getStructuralMarkdown: () => readDocumentStructure(!active(), file()),
       getDiagnosticProfile: () => resolveDiagnosticProfile(settings.get('ui')?.diagnosticProfile ?? 'general'),
-      getHeadingChecks: checksForDocument,
+      getHeadingChecks: checksForDocument, isComposing,
       getCanonicalDuplicateIdentities: () => [], getCaptionDuplicateNames: () => [], vaultRoot: app.vault?.path ?? null,
     },
   }, {
@@ -71,8 +80,18 @@ export const activate: PackageFeature = ({ app, settings, home }, scope) => {
     },
     getHeadingIdentity: el => { for (const [id, node] of identities) if (node === el) return id; return null },
     getHeadingNumberPersistenceFacts: facts,
+    getObjectNumberPersistenceFacts() {
+      // The active caption modules share one persistence service and one set of collectors.
+      for (const kind of ['figure', 'table', 'code']) {
+        const snapshot = captions(kind)?.facts?.()
+        if (snapshot) return snapshot
+      }
+      return null
+    },
     getFormulaVisibleTagTokens: extractFormulaVisibleTagTokens,
-    getFigureName: el => el.getAttribute('alt'), getTableName: () => null, getCodeName: () => null,
+    getFigureName: el => captions('figure')?.semanticName?.(el) ?? el.getAttribute('alt'),
+    getTableName: el => captions('table')?.semanticName?.(el) ?? null,
+    getCodeName: el => captions('code')?.semanticName?.(el) ?? null,
     getCodeLanguage: codeLanguageOf, resolveImageLocalPath: img => ({ localPath: imageLocalPath(img, base()) }),
     isLinkTargetMissing: target => linkTargetMissing(target, base()), parseImageSourceOccurrences, parseLocalLinkTargets,
   })
@@ -81,11 +100,15 @@ export const activate: PackageFeature = ({ app, settings, home }, scope) => {
   const snapshot = () => valid && checksForDocument().enabled && active() && current === key() ? checks.getSnapshot() : null
   const view = new CheckView(snapshot, () => repair, () => recheck(), identities)
   const render = () => view.render(snapshot())
-  const recheck = () => {
+  function cancelPending() {
     if (timer !== undefined) clearTimeout(timer)
     timer = undefined
     valid = false
-    if (!checksForDocument().enabled) { checks.invalidate(); repair?.cancel(); view.reset(); return }
+  }
+  const recheck = () => {
+    cancelPending()
+    if (scope.signal.aborted || isComposing()) return
+    if (!checksForDocument().enabled) { clear(); return }
     bindBlocks()
     if (active()) {
       current = key()
@@ -101,9 +124,13 @@ export const activate: PackageFeature = ({ app, settings, home }, scope) => {
   }
   const schedule = () => {
     if (scope.signal.aborted) return
-    if (timer !== undefined) clearTimeout(timer)
-    valid = false
-    timer = setTimeout(recheck, 220)
+    if (!checksForDocument().enabled) {
+      if (current || timer !== undefined || watched) clear()
+      return
+    }
+    cancelPending()
+    if (!watched) bindBlocks()
+    if (!isComposing()) timer = setTimeout(recheck, 220)
   }
   // A native reload undo can replace a fence without emitting markdownEditor.edit.
   // Watch block replacement and language metadata only, never CodeMirror keystrokes.
@@ -111,27 +138,48 @@ export const activate: PackageFeature = ({ app, settings, home }, scope) => {
   const blocks = new MutationObserver(changes => {
     if (changes.some(c => c.type === 'attributes' ? (c.target as Element).matches('pre.md-fences') : c.target === watched)) schedule()
   })
-  function bindBlocks() {
-    const next = active() ? resolveBusinessContentRoot() : null
+  function composition(event: CompositionEvent) {
+    if (event.type === 'compositionstart' && event.target instanceof Node) {
+      candidate = event.target
+      cancelPending()
+    } else if (candidate === event.target) {
+      candidate = null
+      schedule()
+    }
+  }
+  function bindBlocks(next = active() ? resolveBusinessContentRoot() : null) {
     if (watched === next) return
+    watched?.removeEventListener('compositionstart', composition, true)
+    watched?.removeEventListener('compositionend', composition, true)
+    candidate = null
     blocks.disconnect(); watched = next
+    next?.addEventListener('compositionstart', composition, true)
+    next?.addEventListener('compositionend', composition, true)
     if (next) blocks.observe(next, { childList: true, subtree: true, attributes: true, attributeFilter: ['lang', 'data-lang'] })
   }
-  const reset = () => {
-    current = null; valid = false
-    blocks.disconnect(); watched = null
-    identities.clear(); repair?.cancel(); view.reset()
+  function clear() {
+    cancelPending()
+    current = null
+    bindBlocks(null)
+    identities.clear(); view.reset()
     checks.invalidate()
-    schedule()
   }
+  const reset = () => { clear(); schedule() }
   scope.own(() => {
-    if (timer !== undefined) clearTimeout(timer)
-    blocks.disconnect(); watched = null
+    cancelPending()
+    bindBlocks(null)
     checks.dispose(); view.dispose(); identities.clear()
   })
   scope.own(checks.subscribe(() => { if (valid) render() }))
+  scope.expose(diagnosticPanel(() => !!snapshot(),next => view.setDiagnosticPanel(next)))
+  scope.expose(diagnosticLocate(() => !!snapshot(),markdown => {
+    const frame = snapshot() && checks.snapshotFor(key(),markdown)
+    if (frame) return { snapshot:frame, locator:view.diagnosticLocator, resolve:(item,index) => view.resolveCheckedLocation(item,frame,index) }
+  }))
   scope.provide('document.check', {
     snapshot, recheck,
+    planner: () => repair?.plan,
+    snapshotFor: (markdown, refresh) => snapshot() ? checks.snapshotFor(key(), markdown, refresh) : null,
     register(id, rule) {
       const off = checks.rules.register(id, rule)
       schedule()
@@ -147,7 +195,7 @@ export const activate: PackageFeature = ({ app, settings, home }, scope) => {
   scope.own(app.commands.register({ id: 'ranzhi.inkchapter:inkchapter.document.check', title: '墨章：检查当前文档', scope: 'global',
     callback: () => { if (checksForDocument().enabled) { recheck(); view.open() } } }))
   for (const event of ['file:open', 'active-leaf:change']) scope.own(app.workspace.on(event as never, reset as never))
-  for (const k of ['ui', 'numberingPersistence', 'headingNumberingScopes', 'moduleEnabled'] as const) scope.own(settings.onChange(k, schedule))
+  for (const k of ['ui', 'numberingPersistence', 'headingNumberingScopes', 'moduleEnabled', 'caption', 'objectNumberingPersistence'] as const) scope.own(settings.onChange(k, schedule))
   scope.own(app.features.markdownEditor.on('edit', schedule))
   let source = document.body.classList.contains('typora-sourceview-on')
   const monitor = new MutationObserver(() => {

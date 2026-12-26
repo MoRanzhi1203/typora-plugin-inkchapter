@@ -20,6 +20,15 @@ it('preserves old relative placement and distinguishes document and global libra
     root: 'E:/图片', mode: 'archive',
   } })).toBe('E:\\图片')
 })
+it('routes explicit workbench conversions to the requested store without a silent fallback', () => {
+  const configured = resolveImageSettings({ globalLibrary: { mode: 'archive', root: 'E:/图库' } })
+  expect(resolveImagePlacement(doc, configured, 'library')).toBe('E:\\图库')
+  expect(resolveImagePlacement(doc, DEFAULT_IMAGE_SETTINGS, 'library')).toBeNull()
+  expect(resolveImagePlacement(doc, { ...configured, placement: 'global' }, 'project')).toBe('D:\\研究 组\\notes\\assets\\images')
+  expect(resolveImagePlacement(doc, settings, 'project')).toBe(resolveImagePlacement(doc, settings))
+  expect(resolveImagePlacement('D:/elsewhere/a.md', settings, 'project')).toBeNull()
+  expect(resolveImagePlacement(doc, { ...configured, placement: 'preserve' }, 'library')).toBeNull()
+})
 it('does not auto-transfer under preserve mode even with a prior auto-download setting', () => {
   const preserved = resolveImageSettings({ enabled: true, placement: 'preserve', autoLocalizeOnInsert: true })
   expect(resolveImagePlacement(doc, preserved)).toBeNull()

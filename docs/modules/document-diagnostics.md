@@ -4,6 +4,8 @@
 > [../diagnostics/DOCUMENT-DIAGNOSTICS-CAPABILITY-MATRIX.md](../diagnostics/DOCUMENT-DIAGNOSTICS-CAPABILITY-MATRIX.md)
 > 为唯一矩阵（由脚本生成），本文件只描述权威、机制与契约。
 
+![检测从源码出发，结果只对当前版本有效](../illustrations/diagnostics-path.svg)
+
 ## 1. 作用与用户可见能力
 
 在 Typora 编辑器中实时检测当前 Markdown 文档的结构/完整性/一致性，把结果呈现为：

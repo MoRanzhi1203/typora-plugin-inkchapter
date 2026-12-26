@@ -27,6 +27,7 @@
  *
  * Pure: no DOM, no host state, no filesystem.
  */
+import { parseLineSpans, type LineSpan } from '../infrastructure/markdown-source-lines'
 import { scanRows } from './diagnostic-scan-scope'
 import { sourceBlocks } from '../infrastructure/markdown-source-blocks'
 import type { DiagnosticLocation, DocumentDiagnostic } from './diagnostics-types'
@@ -67,38 +68,8 @@ export const FIGURE_LITERAL_EXCLUSION_AUDIT = 'FIGURE-LITERAL-EXCLUSION-AUDIT'
 
 const INDENTED_CODE_RE = /^(?: {4}|\t)/
 
-interface LineSpan {
-  index: number
-  start: number
-  /** Offset AFTER the line break (exclusive). */
-  end: number
-  /** Offset of the line content end (excludes CR / line break). */
-  contentEnd: number
-  text: string
-  blank: boolean
-}
-
 export function buildLineSpans(markdown: string): LineSpan[] {
   return scanRows(markdown, parseLineSpans)
-}
-
-function parseLineSpans(markdown: string): LineSpan[] {
-  const lines: LineSpan[] = []
-  let start = 0
-  let index = 0
-  for (let i = 0; i < markdown.length; i++) {
-    const ch = markdown.charCodeAt(i)
-    if (ch !== 10 && ch !== 13) continue
-    const contentEnd = i
-    if (ch === 13 && markdown.charCodeAt(i + 1) === 10) i++
-    const text = markdown.slice(start, contentEnd)
-    lines.push({ index, start, end: i + 1, contentEnd, text, blank: text.trim() === '' })
-    start = i + 1
-    index++
-  }
-  const text = markdown.slice(start)
-  lines.push({ index, start, end: markdown.length, contentEnd: markdown.length, text, blank: text.trim() === '' })
-  return lines
 }
 
 /** Use the same block boundaries as source transactions. A fence-like line

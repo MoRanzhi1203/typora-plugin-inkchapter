@@ -56,6 +56,17 @@ export interface DocumentImageBatchPreview {
   summary: string
 }
 
+/** Preserve the first occurrence order in both standalone and paged transfers. */
+export function distinctTransfers<T extends Pick<BatchImageReference,'rawDestination'|'isLocal'|'isRemote'>>(refs:readonly T[],kind:'upload'|'download'|'dual-link') {
+  const seen = new Set<string>()
+  return refs.filter(ref=>{
+    if (!ref.isLocal && !ref.isRemote) return false
+    if (kind === 'download' && !ref.isRemote || kind === 'upload' && !ref.isLocal || seen.has(ref.rawDestination)) return false
+    seen.add(ref.rawDestination)
+    return true
+  })
+}
+
 function uniq(values: readonly string[]): string[] {
   return Array.from(new Set(values))
 }

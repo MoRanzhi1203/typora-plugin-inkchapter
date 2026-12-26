@@ -781,6 +781,7 @@ function deepClonePresetLevels(
           ? { ...seg, appearance: { ...seg.appearance } }
           : { ...seg }),
       },
+      numberTitleSpacing: s.numberTitleSpacing,
       position: s.position ? { ...s.position } : { ...DEFAULT_HEADING_LEVEL_POSITION },
     }
   }

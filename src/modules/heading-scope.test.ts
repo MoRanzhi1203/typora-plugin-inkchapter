@@ -24,6 +24,16 @@ function prefs(data: Record<string, unknown>) {
   return { get: (key: string) => data[key], set: (key: string, value: unknown) => { data[key] = value } } as unknown as PackageHost['settings']
 }
 
+it('uses the exact historical file only as fallback and never borrows a same-named scope', () => {
+  const overrides: Record<string,object> = { 'library/a/Study.md': { mode: 'custom', maxLevel: 3 } }
+  const settings = prefs({ levelRange: { defaultMaxLevel: 6, documentOverrides: overrides } })
+  expect(headingScope(settings,'a/Study.md','library/a/Study.md').config.maxDepth).toBe(3)
+  expect(headingScope(settings,'b/Study.md','library/b/Study.md').config.maxDepth).toBe(6)
+  expect(headingScope(settings,null,'library/a/Study.md').config.maxDepth).toBe(6)
+  overrides['a/Study.md'] = { mode: 'inherit' }
+  expect(headingScope(settings,'a/Study.md','library/a/Study.md').config.maxDepth).toBe(6)
+})
+
 it('keeps object chapters aligned with a skipped heading, counter changes and the next document', () => {
   const doc = 'Study.MD', root = document.createElement('div')
   root.id = 'write'; root.innerHTML = '<h2>前言</h2><h2>方法</h2><div class="md-math-block"></div>'

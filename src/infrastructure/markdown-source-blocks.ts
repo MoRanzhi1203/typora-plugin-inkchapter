@@ -20,6 +20,9 @@ export function quotePrefixLength(line: string, depth: number): number {
   return offset
 }
 
+export const frontMatterOpener = /^\uFEFF?---\s*$/
+export const frontMatterCloser = /^(---|\.\.\.)\s*$/
+
 export function sourceBlocks(lines: readonly string[]): Map<number, SourceBlock> {
   const result = new Map<number, SourceBlock>()
   let listIndent = 0
@@ -50,9 +53,9 @@ export function sourceBlocks(lines: readonly string[]): Map<number, SourceBlock>
     let kind: SourceBlock['kind']
     let closes: (value: string) => boolean
     let single = false
-    if (i === 0 && /^\uFEFF?---\s*$/.test(line)) {
+    if (i === 0 && frontMatterOpener.test(line)) {
       kind = 'frontMatter'
-      closes = value => /^(---|\.\.\.)\s*$/.test(value)
+      closes = value => frontMatterCloser.test(value)
     } else if (validFence) {
       kind = 'code'
       const marker = fence[1]

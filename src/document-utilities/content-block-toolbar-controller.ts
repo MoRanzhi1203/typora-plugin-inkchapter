@@ -32,6 +32,10 @@ export class ContentBlockToolbarController {
   onEditorScroll(): void { this.image.onEditorScroll(); this.code.onEditorScroll() }
   isVisible(): boolean { return this.image.isVisible() || this.code.isVisible() }
   getActiveKey(): string | null { return this.image.getActiveKey() ?? this.code.getActiveKey() }
+  captureObjectEditFolds() { return this.code.captureObjectEditFolds() }
+  foldState() { return this.code.foldState() }
+  codeBlock(index: number) { return this.code.codeBlock(index) }
+  setCodeFolded(index: number, fence: HTMLElement, folded: boolean) { return this.code.setCodeFolded(index,fence,folded) }
   getFoldKeys(): string[] { return this.code.getFoldKeys() }
   setAllCodeFolded(folded: boolean): void { this.code.setAllCodeFolded(folded) }
   refreshDiagnosticMarks(): void { this.code.refreshDiagnosticMarks() }

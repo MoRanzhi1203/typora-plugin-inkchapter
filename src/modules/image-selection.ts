@@ -4,12 +4,15 @@ import * as fs from 'fs'
 import { execFile } from 'child_process'
 import { pathToFileURL } from 'url'
 import { pairedImageEdit, adjacentImageCaption, editImage, imageAt, readImageLayout } from '../image-management/image-properties'
+import { unboundFigures, type FigureLookup, type FirstFigureName } from '../image-management/image-caption'
 import { pickImageFileNative } from '../image-management/image-file-picker'
 import type { ImageEditSession } from '../document-utilities/image-edit-surface'
 import type { SourceSession } from './source-session'
 
 type Conversion = ImageEditSession['conversions'][number]
 interface SelectionOptions {
+  bindings?: FigureLookup
+  firstName?: FirstFigureName
   active(): boolean
   libraryRoot?(): string | undefined
   conversions?(input: { inline: boolean; local: boolean; absolute: boolean; file: string }): Conversion[]
@@ -21,7 +24,10 @@ export function beginImageEdit(source: SourceSession, img: HTMLImageElement, opt
   if (!path.isAbsolute(file) || !source.isCurrent(lease)) throw Error('请先保存当前文档')
   const ref = imageAt(img, lease.markdown, file)
   const layout = readImageLayout(lease.markdown, ref)
-  const caption = adjacentImageCaption(lease.markdown, ref)?.before
+  const lookup = options.bindings ?? unboundFigures
+  const figure = lookup(lease.markdown)(ref)
+  const name = figure && !figure.blocked ? figure.name : ref.altText
+  const caption = figure ? undefined : adjacentImageCaption(lease.markdown, ref)?.before
   const bound = img.closest('.md-image')
   const destination = () => bound?.getAttribute('data-src') || img.getAttribute('src')
   const original = destination()
@@ -42,7 +48,8 @@ export function beginImageEdit(source: SourceSession, img: HTMLImageElement, opt
     if (fsPath) try { const st = fs.statSync(fsPath); if (st.isFile()) return st } catch { /* missing file */ }
   }
   return {
-    layout, name:ref.altText, caption, current, writable, conversions,
+    layout, name, caption, current, writable, conversions,
+    fallback: figure && !figure.blocked && figure.mode !== 'none' ? figure.fallback : undefined,
     markdown:lease.markdown.slice(ref.tokenStart,ref.tokenEnd),
     resource: () => {
       const st = stat(), root = libraryRoot()
@@ -54,7 +61,7 @@ export function beginImageEdit(source: SourceSession, img: HTMLImageElement, opt
       let location = fsPath || undefined
       if (remoteUrl) try { location = new URL(remoteUrl).origin } catch { /* Never echo a signed URL. */ }
       const format = data?.[1] || (fsPath ? path.extname(fsPath).slice(1).toUpperCase() : '')
-      const lines = [ref.altText, inline?'Base64 内嵌':remoteUrl?'远端图片':library?'集中图库':fsPath?'本地图片':'未知来源',
+      const lines = [name, inline?'Base64 内嵌':remoteUrl?'远端图片':library?'集中图库':fsPath?'本地图片':'未知来源',
         [format,img.naturalWidth ? img.naturalWidth+' × '+img.naturalHeight+' px' : ''].filter(Boolean).join(' · '),
         length != null ? length.toLocaleString()+' 字节' : fsPath?'文件不可用':''].filter(Boolean)
       return {lines,location,local:!!st,library,canPickLibrary:!!root}
@@ -77,7 +84,9 @@ export function beginImageEdit(source: SourceSession, img: HTMLImageElement, opt
       if (!active() || !writable()) throw Error('图片不可编辑')
       check()
       const local = patch.src && !/^https?:\/\//i.test(patch.src)
-      const next = editImage(lease.markdown,ref,local ? {...patch,src:patch.src!.replace(/\\/g,'/').replace(/[%#?]/g,c=>encodeURIComponent(c))} : patch)
+      const first = !figure && caption == null && patch.alt && Object.keys(patch).length === 1
+        ? options.firstName?.(lease.markdown,ref,patch.alt) : undefined
+      const next = first?.next ?? editImage(lease.markdown,ref,local ? {...patch,src:patch.src!.replace(/\\/g,'/').replace(/[%#?]/g,c=>encodeURIComponent(c))} : patch,lookup)
       if (next === lease.markdown) return
       if (patch.src) {
         const probe = new Image()

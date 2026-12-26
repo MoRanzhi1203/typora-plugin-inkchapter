@@ -234,6 +234,9 @@ describe('Phase G §15 — C4 bad format', () => {
     expect(isCanonicalCaptionLabel('图1', '')).toBe(false)
     expect(isCanonicalCaptionLabel('图 ', '')).toBe(false)
     expect(isCanonicalCaptionLabel('图 1', '名')).toBe(false)
+    expect(isCanonicalCaptionLabel('图 1-1 曲线', '图 1-1 曲线')).toBe(true)
+    expect(isCanonicalCaptionLabel('图 1-1 图 1-1 曲线', '图 1-1 曲线')).toBe(false)
+    expect(isCanonicalCaptionLabel('普通 名称', '普通 名称')).toBe(false)
   })
 })
 

@@ -111,10 +111,11 @@ function flushScheduler(svc: CaptionService): void {
   ;(svc as unknown as { reconcileScheduler: { flushNow(): boolean } }).reconcileScheduler.flushNow()
 }
 
-function createService(root: HTMLElement, docKey: string): CaptionService {
+function createService(root: HTMLElement, docKey: string, getSourceCaptionNames?: CaptionServiceContext['getSourceCaptionNames']): CaptionService {
   const md = createMarkdownState(root)
   const ctx: CaptionServiceContext = {
     vaultRoot: TEST_VAULT,
+    getSourceCaptionNames,
     getActiveFilePath: () => `/vault/${docKey}.md`,
     getDocumentKey: () => docKey,
     getEditorRoot: () => root,
@@ -258,6 +259,26 @@ afterEach(() => {
 })
 
 describe('CaptionService orchestration', () => {
+  it('takes one figure name snapshot per scan, respecting repeated sources and changed captions', () => {
+    const root = makeRoot()
+    root.innerHTML = '<p><img src="a.png" alt="甲"></p><p><img src="a.png" alt="乙"></p>'
+    const [a, b] = Array.from(root.querySelectorAll('img'))
+    let reads = 0
+    const svc = createService(root, 'scan', () => {
+      reads++
+      return [{ type: 'figure', ordinal: 1, explicit: true, title: '第二题名' }]
+    })
+    services.push(svc)
+    reads = 0
+    const first = svc.figureNameReader()
+    expect([first(a), first(b)]).toEqual(['甲', '第二题名'])
+    expect(reads).toBe(1)
+    a.alt = '新名'
+    const next = svc.figureNameReader()
+    expect([next(a), next(b)]).toEqual(['新名', '第二题名'])
+    expect(reads).toBe(2)
+  })
+
   it('renders partial saved caption settings without replacing intentional empty prefixes or disabled types', () => {
     const root = makeRoot()
     addTable(root); addImage(root); addCode(root)
@@ -272,6 +293,29 @@ describe('CaptionService orchestration', () => {
       expect(svc.getSettings().types.table.position).toBe('above')
       expect(partial.types.table).toEqual({ enabled: true })
     } finally { svc.dispose(); root.remove() }
+  })
+
+  it('keeps the last figure caption above Typora’s new typing line without disturbing the caret', async () => {
+    const root = makeRoot()
+    const image = addImage(root)
+    const svc = createService(root, 'trailing-figure')
+    services.push(svc)
+    // Let the initial render and its observer delivery settle before the click.
+    await new Promise(resolve => setTimeout(resolve, 0))
+    const [caption] = captionEls(root)
+    const line = document.createElement('p')
+    line.className = 'md-end-block md-p unholdable md-focus'
+    line.setAttribute('contenteditable', 'true')
+    caption.before(line)
+    window.getSelection()!.collapse(line, 0)
+    await Promise.resolve()
+    expect(image.parentElement!.nextElementSibling).toBe(caption)
+    expect(root.lastElementChild).toBe(line)
+    expect(window.getSelection()!.anchorNode).toBe(line)
+    line.textContent = '继续写作'
+    await Promise.resolve()
+    expect(captionEls(root)).toEqual([caption])
+    expect(line.textContent).toBe('继续写作')
   })
 
   it('sets table/figure/code captions with independent numbering and positions', () => {
@@ -493,6 +537,20 @@ describe('CaptionService orchestration', () => {
     expect(svc.getCaptionForElement(tb1)!.title).toBe('架构')
     expect(svc.getCaptionForElement(tb2)!.title).toBe('细节')
     expect(captionEls(root).map(e => e.textContent)).toEqual(['表 1 架构', '表 2 细节'])
+  })
+
+  it('does not replace the name file when projecting identical captions, even without global vault injection', () => {
+    clearCaptionVaultRootForTesting()
+    const root = makeRoot(), table = addTable(root), svc = createService(root,'bound')
+    services.push(svc)
+    const dir = path.join(TEST_VAULT,'.typora','inkchapter','captions')
+    expect(fs.existsSync(dir) ? fs.readdirSync(dir) : []).toEqual([])
+    svc.setCaption('table',svc.resolveTargetForElement(table)!,'保留原名')
+    const file = path.join(dir,fs.readdirSync(dir)[0])
+    const other = fs.readFileSync(file,'utf8').replace('保留原名','另一个窗口')
+    fs.writeFileSync(file,other)
+    svc.refresh('projection')
+    expect(fs.readFileSync(file,'utf8')).toBe(other)
   })
 
   it('rehydrates table captions across document close/reopen (sidecar)', () => {

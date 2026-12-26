@@ -70,6 +70,23 @@ export function numberedFragment(range: Range, readCode: (node: HTMLElement) => 
   }
   // Keep the selected label as text, without its overlay position or controls.
   if (!markdown) {
+    // Typora keeps URLs and quoted titles in sibling spans. Flatten only verified
+    // object markup in the detached rich copy; leave its Markdown MIME untouched.
+    for (const row of Array.from(holder.querySelectorAll<HTMLElement>('[data-inkchapter-object-link="caption"]'))) {
+      const link = row.querySelector<HTMLElement>('a.md-inner-link')
+      if (!link) continue
+      const fallback = link.dataset.inkchapterFigureFallback
+      const label = link.dataset.inkchapterNameOnly ?? (link.textContent ?? '') + (fallback ? ' ' + fallback : '')
+      row.textContent = label
+      row.removeAttribute('tabindex')
+      changed = true
+    }
+    for (const ref of Array.from(holder.querySelectorAll<HTMLElement>('a[data-inkchapter-object-link="ref"]'))) {
+      const node = ref.closest('.md-link') ?? ref
+      node.replaceWith(doc.createTextNode(ref.textContent ?? ''))
+      changed = true
+    }
+    holder.querySelectorAll('.md-math-block[data-math-labels]').forEach(el => el.removeAttribute('data-math-labels'))
     holder.querySelectorAll('.md-math-block .inkchapter-formula-number').forEach(label => {
       const text = label.textContent?.trim()
       if (!text || label.closest('[hidden]')) return

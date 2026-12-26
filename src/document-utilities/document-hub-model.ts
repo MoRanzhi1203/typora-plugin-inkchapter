@@ -1,16 +1,17 @@
 /**
  * V5.1 — 统一「墨章文档管理中心」数据模型（纯函数）。
  *
- * 一个面板同时呈现：检测摘要、锁定状态、当前文档图片策略与批量图片入口。
+ * 一个面板同时呈现：检测摘要、锁定状态、图片引用与批量操作入口。
  * 数据模型不读 DOM / 不读盘；调用方把真实快照传进来。
  */
 
 import type { DocumentStatusView } from './document-status-indicator'
 
-export type ImageScopeSource = 'global' | 'folder' | 'document'
-
 export interface DocumentHubImageSummary {
   referencePanel?: () => HTMLElement | undefined
+  receive?: () => void
+  transferBlocked?: boolean
+  blockedReasons?: readonly string[]
   enabled: boolean
   referenceCount: number
   localCount: number
@@ -21,15 +22,6 @@ export interface DocumentHubImageSummary {
   pendingDownloadCount: number
   /** 预检确认的本地缺失资源数（缺失不等于可上传）。 */
   missingLocalCount?: number
-  dualLinkCompleteCount: number
-  policyText: string
-  scopeSource: ImageScopeSource
-  scopeLabel: string
-  projectDirectory: string | null
-  /** 当前生效的 Typora 原生插入方式（只读展示）。 */
-  insertionModeText?: string
-  /** 自动同步状态（自动上传 / 自动本地化）。 */
-  autoSyncText?: string
 }
 
 /** 检测面板的视图排序模式（只影响呈现，不改变诊断身份/计数）。 */
@@ -124,7 +116,8 @@ export function buildDocumentHubModel(input: DocumentHubModelInput): DocumentHub
     ? input.documentPath!.split(/[\\/]/).pop() ?? input.documentPath!
     : '未保存文档'
   const imageEnabled = input.image?.enabled === true
-  const canReadImages = imageEnabled && hasDocument
+  const canReadImages = imageEnabled && hasDocument && !input.image?.transferBlocked
+  const blocked = input.image?.blockedReasons
   return {
     documentPath: input.documentPath,
     documentName,
@@ -136,9 +129,9 @@ export function buildDocumentHubModel(input: DocumentHubModelInput): DocumentHub
       recheck: input.diagnosticsAvailable,
       toggleLock: hasDocument,
       openDiagnostics: hasDocument,
-      uploadAll: canReadImages && !input.locked && (input.image?.pendingUploadCount ?? 0) > 0,
-      downloadAll: canReadImages && (input.image?.pendingDownloadCount ?? 0) > 0,
-      dualLink: canReadImages && (input.image?.referenceCount ?? 0) > 0,
+      uploadAll: canReadImages && !input.locked && !blocked?.includes('UPLOAD_UNAVAILABLE') && (input.image?.pendingUploadCount ?? 0) > 0,
+      downloadAll: canReadImages && !blocked?.includes('NO_PROJECT_DIRECTORY') && (input.image?.pendingDownloadCount ?? 0) > 0,
+      dualLink: canReadImages && !blocked?.length && !!input.image && input.image.pendingUploadCount + input.image.pendingDownloadCount > 0,
       openImageSettings: true,
     },
     headline: input.status.label,
@@ -202,8 +195,12 @@ export function explainBatchActionDisabled(
   if (!model.image || !model.image.enabled) return '图片管理未启用'
   if (!model.documentPath) return '当前文档尚未保存'
   if (action === 'uploadAll' && model.locked) return '文档已锁定：上传会改写引用，请先解锁'
+  if (model.image.transferBlocked) return model.locked ? '文档已锁定，请先解锁' : '图片传输暂不可用'
+  if (action !== 'downloadAll' && model.image.blockedReasons?.includes('UPLOAD_UNAVAILABLE')) return '请先配置上传服务'
+  if (action !== 'uploadAll' && model.image.blockedReasons?.includes('NO_PROJECT_DIRECTORY')) return '请先设置图库目录'
   if (action === 'uploadAll' && model.image.pendingUploadCount === 0) return '没有待上传的本地图片'
   if (action === 'downloadAll' && model.image.pendingDownloadCount === 0) return '没有待下载的远程图片'
   if (action === 'dualLink' && model.image.referenceCount === 0) return '当前文档没有图片引用'
+  if (action === 'dualLink' && !model.image.localCount && !model.image.remoteCount) return '没有可传输的本地或远程图片'
   return null
 }

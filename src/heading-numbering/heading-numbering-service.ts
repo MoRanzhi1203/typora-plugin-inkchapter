@@ -23,7 +23,7 @@ import type {
   NumberingFormatSource,
   BuiltInPresetId,
 } from './heading-types'
-import { resolveEffectiveMaxLevel, clampMaxLevel } from './heading-types'
+import { levelRangeKey, resolveEffectiveMaxLevel, clampMaxLevel } from './heading-types'
 import { HEADING_LEVELS, DEFAULT_HEADING_LEVEL_POSITION, BUILT_IN_PRESET_IDS } from './heading-types'
 import type { HeadingLevelPosition } from './heading-types'
 import { HeadingNumberingAuthority, type HeadingNumberingSnapshot } from './heading-numbering-snapshot'
@@ -48,6 +48,7 @@ import {
 // auto-numbering EFFECTIVENESS authority (reuses THIS service's effective
 // settings + the numbering engine; never a second level/config rule).
 import type { HeadingDescriptor } from './heading-types'
+import type { HeadingDecorationProjection } from './heading-decoration-projection-v514-r4'
 import {
   buildHeadingAutoNumberEffectivenessFacts,
   isAutoNumberingEffectiveForHeading,
@@ -72,6 +73,7 @@ import { getPresetLevels, getPresetPreview } from './presets'
 import { scanHeadingsForRange, convertHeadingsToBold, type HeadingScanResult } from './level-range-utils'
 import { HeadingLevelRangeEnforcer, type EnforcerCallbacks } from './heading-level-range-enforcer'
 import { decideRefreshBatch, FORCE_REFRESH_REASON_IDS } from './refresh-reason-policy'
+import { changeHeadingOverrides } from './heading-override-resolution'
 import { HeadingOverrideStore } from './heading-override-store'
 import { OutlineNumberingController } from './outline-numbering-controller'
 import type { OutlineDiagnosticTargetInput } from '../document-utilities/document-diagnostic-outline-projection-v514-r2'
@@ -160,6 +162,8 @@ import {
   type PostTextInputCancelReason,
   type PostTextInputAcceptance,
 } from './post-text-input-observation'
+import { ParagraphControl } from './paragraph-control'
+import { CapabilityError } from '../core/capability-registry'
 import {
   loadParagraphLayout,
   paragraphLayoutRevision,
@@ -264,6 +268,7 @@ import {
   deepCloneSettings,
   resolveEffectiveSettings,
   saveHeadingSettings,
+  inheritHeadingFormat,
   removeDocumentOverride,
   hasDocumentOverride,
   getDefaultHeadingNumberingSettings,
@@ -455,12 +460,14 @@ export interface ServiceContext {
   /** Optional: get the currently open file path (for document-level overrides). */
   getActiveFilePath?: () => string | null
   /** Optional: get the raw markdown content of the current editor. */
+  documentHeading?: () => Partial<HeadingNumberingSettings> | undefined
   getMarkdown?: () => string
   /** P0 — editor buffer / active tab binding; a mismatch pauses generation. */
   getDocumentBinding?: () => import('../infrastructure/document-binding').DocumentBinding
   /** P0 — changes whenever the active editor/document lease changes. */
   getDocumentEpoch?: () => string | number
   getSourceRevision?: () => number
+  pendingHeadingDecorations?: (snapshot: HeadingNumberingSnapshot) => HeadingDecorationProjection[] | undefined
   reconcileClearHistory?: (root: Element, changes: readonly MutationRecord[]) => void
   /** Optional: replace editor content with undo support. */
   reloadContent?: (markdown: string) => void
@@ -1012,11 +1019,6 @@ export class HeadingNumberingService {
     }
 
     return token
-  }
-
-  /** Backward-compat: advance user intent epoch (used by SPECIAL_COMMAND path). */
-  private advanceUserIntent(source: string): void {
-    this.beginTrustedUserIntent(source as UserIntentSource, 'keydown', 'Enter')
   }
 
   /** R58.7: Close active NormalEnter transaction. */
@@ -1627,34 +1629,6 @@ export class HeadingNumberingService {
     )
   }
 
-  /** Gate: business context must be ready for live business mutations. */
-  private assertBusinessContextReady(caller: string): boolean {
-    if (this.documentContext.businessReady) {
-      // R58.7 Phase A.1.2: Trace ALLOW for key transaction entries
-      const isKeyCaller = caller === 'special-command' || caller === 'backspace' || caller === 'mutation-observer' || caller === 'promotion'
-      if (isKeyCaller) {
-        isRuntimeAuditConsoleRequested() && console.info(
-          `[InkChapter] DOCUMENT-BUSINESS-GATE: ` +
-          `caller=${caller} ` +
-          `mode=${this.documentContext.mode} ` +
-          `scopeId=${this.documentContext.scopeId ?? 'null'} ` +
-          `businessReady=true ` +
-          `decision=ALLOW`,
-        )
-      }
-      return true
-    }
-    isRuntimeAuditConsoleRequested() && console.info(
-      `[InkChapter] DOCUMENT-BUSINESS-GATE: ` +
-      `caller=${caller} ` +
-      `mode=${this.documentContext.mode} ` +
-      `businessReady=false ` +
-      `reason=${this.documentContext.businessReason} ` +
-      `decision=NO_OP`,
-    )
-    return false
-  }
-
   /** Gate: persistence context must be ready for sidecar / rehydrate. */
   private assertPersistenceContextReady(caller: string): boolean {
     if (this.documentContext.persistenceReady) return true
@@ -1845,19 +1819,6 @@ export class HeadingNumberingService {
       return null
     }
     return binding
-  }
-
-  /** Resolve a live binding by record ID. */
-  private resolveLiveBindingByRecordId(recordId: string): LiveParagraphRecordBinding | null {
-    const binding = this.liveBindings.get(recordId)
-    if (!binding) return null
-    if (!binding.currentElement.isConnected) return null
-    return binding
-  }
-
-  /** Clear all live bindings for a document (on document switch). */
-  private clearLiveBindings(): void {
-    this.liveBindings.clear()
   }
 
   // ── In-memory Override Registry ──────────────────────
@@ -2102,7 +2063,7 @@ export class HeadingNumberingService {
   }
 
   getEffectiveSettings(): HeadingNumberingSettings {
-    return deepCloneSettings(this.docContext.effectiveSettings)
+    return deepCloneSettings(this.s)
   }
 
   /**
@@ -2178,6 +2139,20 @@ export class HeadingNumberingService {
     }
     const newStore = saveHeadingSettings(this.scopeStore, req)
     this.persistScopeStore(newStore)
+    this.refreshScope(scope,documentKey)
+  }
+
+  /** A verified external commit (or undo) already published the settings. Never save a second time. */
+  reloadCommittedScope(): void {
+    this.overrideStore = null
+    this.scopeStore = this.initScopeStore()
+    this.levelRangeEnforcer.resetNotices()
+    this.updateLastEffectiveMaxLevel()
+    this.refreshScope('global',null)
+    this.notifySettingsListeners()
+  }
+
+  private refreshScope(scope: HeadingSettingsScope, documentKey: string | null): void {
     this.settingsRevision++
 
     // Reload document context if current document is affected
@@ -2200,7 +2175,7 @@ export class HeadingNumberingService {
 
   /** Remove document override and restore inherit global. */
   restoreInheritGlobal(documentKey: string): void {
-    const newStore = removeDocumentOverride(this.scopeStore, documentKey)
+    const newStore = inheritHeadingFormat(this.scopeStore, documentKey)
     this.persistScopeStore(newStore)
     this.settingsRevision++
 
@@ -2590,7 +2565,8 @@ export class HeadingNumberingService {
 
   // ── Convenience accessor for effective settings ──
   private get s(): HeadingNumberingSettings {
-    return this.docContext.effectiveSettings
+    const local = this.ctx.documentHeading?.()
+    return local ? { ...this.docContext.effectiveSettings,...local } : this.docContext.effectiveSettings
   }
 
   /** Generate vault-relative document key for the current file. */
@@ -3512,9 +3488,11 @@ export class HeadingNumberingService {
   /** Resolve the effective max level for the currently open document. */
   getEffectiveMaxLevel(): HeadingLevel {
     const rangeSettings = this.getLevelRangeSettings()
-    const docKey = this.getDocumentKey()
-    const docPath = this.getActiveFilePath()
-    return resolveEffectiveMaxLevel(rangeSettings, docKey ?? docPath)
+    return resolveEffectiveMaxLevel(rangeSettings, this.getLevelRangeKey())
+  }
+
+  getLevelRangeKey(): string | null {
+    return levelRangeKey(this.getLevelRangeSettings(),this.getDocumentKey(),this.getActiveFilePath())
   }
 
   // ── Heading override store ───────────────────────
@@ -3564,38 +3542,13 @@ export class HeadingNumberingService {
     return store ? resolveOverrides(headings, store, this.s) : undefined
   }
 
-  private buildParentStructure(
-    headings: readonly import('./heading-types').HeadingDescriptor[],
-    current: import('./heading-types').HeadingDescriptor,
-  ): import('./heading-override-store').ParentStructure {
-    let parentLine: string | null = null
-    const ancestorLevels: import('./heading-types').HeadingLevel[] = []
-    let foundLevel = current.level
-
-    for (let i = headings.indexOf(current) - 1; i >= 0; i--) {
-      const h = headings[i]
-      if (h.level < foundLevel) {
-        if (!parentLine) parentLine = h.key
-        ancestorLevels.unshift(h.level)
-        foundLevel = h.level
-        if (h.level === 1) break
-      }
-    }
-
-    return { parentLine, ancestorLevels }
-  }
-
   /** Get the special numbering settings. */
   getSpecialNumberingSettings(): import('./heading-types').SpecialHeadingNumberingSettings {
     try {
       const raw = this.ctx.settings.get('specialNumbering') as import('./heading-types').SpecialHeadingNumberingSettings | undefined
       const result = raw ?? { unnumberedCounterPolicy: 'skip' as const, nameSettings: { enabled: false, candidates: [], matchMode: 'trim' as const, matchAction: 'prompt' as const } }
-      // Completely remove name-based unnumbering
-      if (result.nameSettings) {
-        result.nameSettings.enabled = false
-        result.nameSettings.candidates = []
-      }
-      return result
+      // The retired name feature must not mutate persisted preferences on a read.
+      return { ...result, nameSettings: { ...result.nameSettings, enabled: false, candidates: [] } }
     } catch {
       return { unnumberedCounterPolicy: 'skip', nameSettings: { enabled: false, candidates: [], matchMode: 'trim', matchAction: 'prompt' } }
     }
@@ -3614,112 +3567,33 @@ export class HeadingNumberingService {
     return node.parentElement?.closest('h1, h2, h3, h4, h5, h6') ?? null
   }
 
-  /** Set override for the heading at cursor position. */
+  private changeCurrentOverride(range: 'self' | 'following' | 'subtree', mode: 'inherit' | 'numbered' | 'unnumbered') {
+    const store = this.getOverrideStore()
+    if (!store) { this.ctx.notify?.('未检测到打开的文档'); return }
+    const el = this.getCurrentHeadingElement()
+    if (!el) { this.ctx.notify?.('请将光标置于标题中'); return }
+    const headings = this.adapter.collectHeadingBindings()
+    const result = changeHeadingOverrides(headings,store,headings.findIndex(h => h.element === el),range,mode)
+    if (!result) { this.ctx.notify?.('无法唯一区分标题，请核对同级标题名称。'); return }
+    if (result.changed) {
+      this.persistOverrides()
+      this.lastSnapshot = null
+      this.flushRefresh()
+    }
+    const label = range === 'subtree' ? '当前标题及其下级' : range === 'following' ? '当前及后续同级标题（共 ' + result.count + ' 个）' : '当前标题'
+    this.ctx.notify?.(label + '：已' + ({ inherit: '恢复继承', numbered: '启用编号', unnumbered: '取消编号' })[mode])
+  }
+
   setCurrentHeadingOverride(mode: 'inherit' | 'numbered' | 'unnumbered'): void {
-    const store = this.getOverrideStore()
-    if (!store) {
-      this.ctx.notify?.('未检测到打开的文档')
-      return
-    }
-    const el = this.getCurrentHeadingElement()
-    if (!el) {
-      this.ctx.notify?.('请将光标置于标题中')
-      return
-    }
-    const headings = this.adapter.collectHeadingBindings()
-    const heading = headings.find(h => h.element === el)
-    if (!heading) return
-
-    const parentInfo = this.buildParentStructure(headings, heading)
-    const fp = HeadingOverrideStore.fingerprint(
-      store.toDocumentOverrides().documentKey,
-      heading.level,
-      parentInfo,
-      heading.text.replace(/[\s\u00A0]+/g, '').slice(0, 60),
-    )
-
-    if (mode === 'inherit') {
-      store.removeOverride(fp)
-    } else {
-      store.setOverride(fp, mode, 'self', 'manual')
-    }
-    this.persistOverrides()
-    this.lastSnapshot = null
-    this.flushRefresh()
-
-    const labels = { inherit: '恢复继承', numbered: '启用编号', unnumbered: '取消编号' }
-    this.ctx.notify?.(`当前标题：已${labels[mode]}`)
+    this.changeCurrentOverride('self',mode)
   }
 
-  /** Batch override from current heading to end of siblings. */
   batchOverrideFromCurrent(mode: 'numbered' | 'unnumbered'): void {
-    const store = this.getOverrideStore()
-    if (!store) { this.ctx.notify?.('未检测到打开的文档'); return }
-    const el = this.getCurrentHeadingElement()
-    if (!el) { this.ctx.notify?.('请将光标置于标题中'); return }
-    const headings = this.adapter.collectHeadingBindings()
-    const idx = headings.findIndex(h => h.element === el)
-    if (idx < 0) return
-
-    const current = headings[idx]
-    const siblings = headings.slice(idx).filter(h => h.level === current.level)
-    const fps: string[] = []
-    for (const sib of siblings) {
-      const parentInfo = this.buildParentStructure(headings, sib)
-      const fp = HeadingOverrideStore.fingerprint(
-        store.toDocumentOverrides().documentKey,
-        sib.level, parentInfo,
-        sib.text.replace(/[\s\u00A0]+/g, '').slice(0, 60),
-      )
-      fps.push(fp)
-    }
-
-    store.batchSetOverrides(fps, mode, 'self', 'batch')
-    this.persistOverrides()
-    this.lastSnapshot = null
-    this.flushRefresh()
-
-    const action = mode === 'unnumbered' ? '停止' : '启用'
-    this.ctx.notify?.(`已对当前标题及后续 ${siblings.length - 1} 个同级标题${action}编号`)
+    this.changeCurrentOverride('following',mode)
   }
 
-  /** Set subtree override. */
   setSubtreeOverride(mode: 'unnumbered' | 'inherit'): void {
-    const store = this.getOverrideStore()
-    if (!store) { this.ctx.notify?.('未检测到打开的文档'); return }
-    const el = this.getCurrentHeadingElement()
-    if (!el) { this.ctx.notify?.('请将光标置于标题中'); return }
-    const headings = this.adapter.collectHeadingBindings()
-    const idx = headings.findIndex(h => h.element === el)
-    if (idx < 0) return
-
-    const current = headings[idx]
-
-    if (mode === 'inherit') {
-      // Remove subtree override
-      const parentInfo = this.buildParentStructure(headings, current)
-      const fp = HeadingOverrideStore.fingerprint(
-        store.toDocumentOverrides().documentKey,
-        current.level, parentInfo,
-        current.text.replace(/[\s\u00A0]+/g, '').slice(0, 60),
-      )
-      store.removeOverride(fp)
-    } else {
-      const parentInfo = this.buildParentStructure(headings, current)
-      const fp = HeadingOverrideStore.fingerprint(
-        store.toDocumentOverrides().documentKey,
-        current.level, parentInfo,
-        current.text.replace(/[\s\u00A0]+/g, '').slice(0, 60),
-      )
-      store.setOverride(fp, mode, 'subtree', 'manual')
-    }
-
-    this.persistOverrides()
-    this.lastSnapshot = null
-    this.flushRefresh()
-
-    const label = mode === 'unnumbered' ? '已取消当前标题及其下级编号' : '已恢复当前标题及其下级继承'
-    this.ctx.notify?.(label)
+    this.changeCurrentOverride('subtree',mode)
   }
 
   /** Clear all overrides for current document. */
@@ -3730,6 +3604,15 @@ export class HeadingNumberingService {
     this.persistOverrides()
     this.lastSnapshot = null
     this.flushRefresh()
+  }
+
+  setOutlineFold(key: string, root: HTMLElement, folded: boolean) {
+    if (this.getDocumentKey() !== key) return
+    return this.outlineToolbar.setFolded(key,root,folded)
+  }
+
+  currentOutlineFrame() {
+    return this.outlineController.currentFrame(this.getDocumentKey(),this.adapter.collectHeadingBindings())
   }
 
   /** Run outline diagnostic probe. */
@@ -4202,17 +4085,18 @@ export class HeadingNumberingService {
         this.emitCanonicalBindingDrift(frameBuild.inventory)
       }
 
-      // Native body, outline and TOC already contain the source prefix. Never
-      // publish a hypothetical engine label, even during a pending transaction.
       this.lastSnapshot = this.adapter.createHeadingSnapshot(headings)
       this.adapter.clearSourceNumberMasks()
-      this.adapter.clearNumbering()
-      this.outlineController.syncAfterRefresh(key ?? '', headings, headings.map(() => ''))
-      this.publishEffectiveHeadingLabels(headingBindings.map(({ element }) => ({ element, label: '' })))
+      const pending = this.ctx.pendingHeadingDecorations?.(numberingSnapshot)
+      const labels = pending?.map(p => p.label) ?? headings.map(() => '')
+      if (pending) this.adapter.reconcileHeadingDecorations(pending, headingEls)
+      else this.adapter.clearNumbering('labels', headingEls)
+      this.outlineController.syncAfterRefresh(key ?? '', headings, labels, pending?.map(p => p.gap), pending)
+      this.publishEffectiveHeadingLabels(headingBindings.map(({ element }, i) => ({ element, label: labels[i], gap: pending?.[i].gap })))
       if ((reason === 'initial-load' || reason === 'file-open') && isRuntimeAuditConsoleRequested()) {
         try { diagnoseHeadingChain(headings, this.s) } catch { /* diagnostic only */ }
       }
-      recordRuntimeAudit('doRefresh:end', { headingCount: headings.length, labelCount: 0, refreshReason: reason, renderVersion: this.renderVersion })
+      recordRuntimeAudit('doRefresh:end', { headingCount: headings.length, labelCount: labels.filter(Boolean).length, refreshReason: reason, renderVersion: this.renderVersion })
       this.captureTraceEndOfDoRefresh(root)
     } catch (e) {
       logger.error('标题编号刷新失败', e)
@@ -9164,15 +9048,46 @@ export class HeadingNumberingService {
       return false
     }
 
-    // Use unified entry point — handles both runtime semantic and sidecar persistence
+    if (this.isInComposition) return false
+    if (this.documentContext.persistenceReady) {
+      if (this.sidecarWritePending) this.flushSidecarWrite()
+      try { return this.paragraphControl.current(mode) } catch { return false }
+    }
     this.applyParagraphIndentOverride(block, mode)
 
     return true
   }
 
+  readonly paragraphControl = new ParagraphControl(() => {
+    const key = this.getDocumentKey(), path = this.getActiveFilePath(), root = this.adapter.detectEditorRoot()
+    const ctx = this.documentContext
+    if (!key || !path || !root || this.adapter.getEditorRoot() !== root || !ctx.persistenceReady || ctx.persistenceKey !== key ||
+      this.ctx.getDocumentBinding?.().mismatch || this.isInComposition || this.sidecarWritePending) return
+    return { key,path,root,settings:this.getParagraphLayoutSettings(),
+      validate:(el,rows,previous) => {
+        const current = this.inMemoryOverrides.get(key) ?? []
+        const live = this.canonicalRegistry.resolveExactLiveRecord(el)
+        if (JSON.stringify(current) !== JSON.stringify(rows) || live && live.recordId !== previous?.id ||
+          previous && this.canonicalRegistry.getRuntimeMeta(previous.id)?.state === 'CURRENT_LIVE' && !live) throw new CapabilityError('STALE_PLAN')
+      },
+      publish:(el,rows,previous,next) => {
+        if (previous) {
+          this.canonicalRegistry.deleteRecord(previous.id)
+          this.liveBindings.delete(previous.id)
+          this.elementToBindingRecordId.delete(el)
+        }
+        this.inMemoryOverrides.set(key,rows)
+        if (next) {
+          this.canonicalRegistry.registerCurrentSessionRecord(next,key,el,this.getParagraphRuntimeId(el),!!next.temporary,ctx.scopeId ?? key,key)
+          this.upsertLiveBinding(next.id,'paragraph-command',el,!!next.temporary,key)
+        }
+      },
+    }
+  })
+
   /** Get the effective heading layouts for the current document (physical H1-H6). */
   getEffectiveHeadingLayouts(mode?: import('./heading-structure').NumberingStart): import('./heading-types').HeadingLayoutSettings | undefined {
-    const settings = this.docContext.effectiveSettings
+    const settings = this.s
     const m = mode ?? resolveHeadingStructure(this.s).numberingStart
     return resolveHeadingLayoutsForStart(settings, m)
   }
@@ -9339,14 +9254,6 @@ export class HeadingNumberingService {
         this.adapter.applyHeadingLayouts(effectiveLayouts)
       }
     }
-  }
-
-  private defaultLayouts(): import('./heading-types').HeadingLayoutSettings {
-    const def: import('./heading-types').HeadingLayoutConfig = {
-      textAlign: 'left',
-      firstLineIndentEm: 0,
-    }
-    return { h1: { ...def }, h2: { ...def }, h3: { ...def }, h4: { ...def }, h5: { ...def }, h6: { ...def } }
   }
 
   private publishEffectiveHeadingLabels(

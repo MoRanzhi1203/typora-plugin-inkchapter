@@ -14,6 +14,7 @@
  * 重合。检测标签直接渲染真实诊断列表；顶部只保留真实计数概要、筛选 popup 与
  * 重新检测图标。无摘要/详情/返回页，无第二个抽屉。
  */
+import { buildSvgIcon, FILTER_ICON_PATH } from '../utils/ui-interaction'
 import type {
   DiagnosticSortMode,
   DocumentHubDiagnosticItem,
@@ -28,7 +29,7 @@ import {
 import type { DocumentStatusView } from './document-status-indicator'
 import { buildFixPanel, type FixPanelHandlers, type FixPanelState } from './document-diagnostic-fix-panel'
 
-export type DocumentToolbarTab = 'diagnostics' | 'images' | 'lock'
+export type DocumentToolbarTab = 'diagnostics' | 'images' | 'objects'
 export type DocumentToolbarMode = 'collapsed' | 'expanded'
 export type DiagnosticSeverityFilter = 'all' | 'error' | 'warning' | 'info'
 
@@ -39,6 +40,8 @@ export interface DocumentHubActions {
   downloadAll(): void
   dualLink(): void
   openImageSettings(): void
+  mountObjects?(container: HTMLElement, close: () => void): (() => boolean) | undefined
+  openSettings?(): void
   locateDiagnostic?(diagnosticId: string, targetIndex?: number): void
   /** 行内「修复/处理」：打开真实修复预览（同类修复在预览内切换）。 */
   fixDiagnostic?(diagnosticId: string): void
@@ -62,6 +65,7 @@ export interface DocumentHubControllerOptions {
   diagnosticList?: HTMLElement
   onDiagnosticsShown?: () => void
   onDiagnosticsHidden?: () => void
+  onImagesHidden?: () => void
 }
 
 const ROOT_CLASS = 'inkchapter-doc-toolbar-ui'
@@ -76,7 +80,7 @@ const FILTER_OPTION_CLASS = 'inkchapter-doc-expand__filter-option'
 const TABS: readonly { id: DocumentToolbarTab; label: string }[] = [
   { id: 'diagnostics', label: '检测' },
   { id: 'images', label: '图片' },
-  { id: 'lock', label: '锁定' },
+  { id: 'objects', label: '对象' },
 ]
 const FILTERS: readonly { id: DiagnosticSeverityFilter; label: string }[] = [
   { id: 'all', label: '全部' },
@@ -97,6 +101,8 @@ export class DocumentHubController {
   private headerEl: HTMLDivElement | null = null
   private statusEl: HTMLButtonElement | null = null
   private squareEl: HTMLSpanElement | null = null
+  private lockButton?: HTMLButtonElement
+  private objectCurrent?: () => boolean
   private lockFrameEl: HTMLSpanElement | null = null
   private tabsEl: HTMLDivElement | null = null
   private panelEl: HTMLDivElement | null = null
@@ -173,7 +179,13 @@ export class DocumentHubController {
 
     const close = this.buildIconButton('关闭文档管理中心', 'M6 6L18 18M6 18L18 6', () => this.close())
     close.classList.add('inkchapter-doc-drawer__action--close')
-    tabs.appendChild(close)
+    this.lockButton = this.buildIconButton('锁定', UNLOCK_ICON_PATH, () => this.options.actions.toggleLock())
+    this.lockButton.classList.add('inkchapter-doc-expand__lock-icon')
+    const settings = this.buildIconButton('墨章设置', 'M2 4h12M2 8h12M2 12h12M5 2v4M11 6v4M6 10v4', () => {
+      this.close()
+      this.options.actions.openSettings?.()
+    })
+    tabs.append(this.lockButton, settings, close)
     row.append(tabs, status)
 
     const panel = document.createElement('div')
@@ -264,11 +276,34 @@ export class DocumentHubController {
       && !this.model.diagnostics.some(item => item.id === this.selectedDiagnosticId)) {
       this.selectedDiagnosticId = null
     }
+    this.paintStatus(view, model)
+    if (this.mode === 'expanded') this.renderPanel()
+  }
+
+  /** Pending diagnostics only change the square; the settled update refreshes image offsets. */
+  updatePendingImageStatus(view: DocumentStatusView): boolean {
+    if (!this.isOpen() || this.tab !== 'images' || !this.model || this.model.locked !== view.locked) return false
+    this.model = { ...this.model, status: view }
+    this.statusView = view
+    this.paintStatus(view, this.model)
+    return true
+  }
+
+  private paintStatus(view: DocumentStatusView, model: DocumentHubModel): void {
     const el = this.statusEl!
     el.dataset['status'] = view.code
     el.dataset['errorCount'] = String(view.errorCount)
     el.dataset['warningCount'] = String(view.warningCount)
     el.dataset['hintCount'] = String(view.hintCount)
+    if (this.lockButton) {
+      const label = view.locked ? '解锁' : '锁定'
+      this.lockButton.disabled = !model.actions.toggleLock
+      if (this.lockButton.getAttribute('aria-label') !== label) {
+        this.lockButton.title = label
+        this.lockButton.setAttribute('aria-label', label)
+        this.lockButton.replaceChildren(buildSvgIcon(view.locked ? LOCK_ICON_PATH : UNLOCK_ICON_PATH))
+      }
+    }
     el.dataset['locked'] = view.locked ? '1' : '0'
     el.classList.toggle('is-locked', view.locked)
     el.setAttribute('aria-label', view.label)
@@ -276,7 +311,6 @@ export class DocumentHubController {
     if (this.squareEl) this.squareEl.style.backgroundColor = view.color
     if (this.lockFrameEl) this.lockFrameEl.style.borderColor = view.locked ? 'currentColor' : 'transparent'
     this.positionRoot()
-    if (this.mode === 'expanded') this.renderPanel()
   }
 
   isOpen(): boolean {
@@ -339,7 +373,7 @@ export class DocumentHubController {
     this.rootEl!.dataset['expanded'] = 'true'
     this.tabsEl!.hidden = false
     this.positionRoot()
-    this.renderPanel()
+    if (!this.options.onOpen) this.renderPanel()
     this.renderTabs()
     this.waitForOpenFrame()
     this.statusEl?.setAttribute('aria-expanded', 'true')
@@ -354,6 +388,9 @@ export class DocumentHubController {
     if (this.mode !== 'expanded') return
     this.mode = 'collapsed'
     if (this.tab === 'diagnostics') this.options.onDiagnosticsHidden?.()
+    this.objectCurrent = undefined
+    this.options.onImagesHidden?.()
+    if (this.model?.image) this.model = { ...this.model, image: null }
     this.selectedDiagnosticId = null
     this.closePopup()
     if (this.fixPanelState != null) this.cancelFixPanel()
@@ -391,13 +428,17 @@ export class DocumentHubController {
       return
     }
     if (this.tab === 'diagnostics') this.options.onDiagnosticsHidden?.()
+    this.objectCurrent = undefined
+    // Retain the current lease only until the workbench closes, not across documents.
+    if (this.tab === 'images' && this.model?.image) this.model = { ...this.model, image: null }
     this.tab = tab
     this.positionRoot()
     this.closePopup()
     if (this.fixPanelState != null) this.cancelFixPanel()
     if (tab === 'diagnostics') this.severityFilter = 'all'
     this.renderTabs()
-    this.renderPanel()
+    if (this.options.onOpen) this.options.onOpen()
+    else this.renderPanel()
     if (tab === 'diagnostics') this.options.onDiagnosticsShown?.()
     this.updateTabFocusability()
   }
@@ -475,6 +516,7 @@ export class DocumentHubController {
     if (!panel) return
     panel.hidden = false
     if (!model) return
+    if (this.tab === 'objects' && this.objectCurrent?.()) return
     const embedded = this.options.diagnosticList
     if (embedded && this.tab === 'diagnostics' && !this.fixPanelState && embedded.parentElement !== panel && panel.contains(embedded)) {
       const box = embedded.parentElement!
@@ -486,6 +528,8 @@ export class DocumentHubController {
       }
       return
     }
+    const images = this.tab === 'images' ? this.buildImagesTab(model) : null
+    if (images?.parentElement === panel) return
     panel.replaceChildren()
     this.filterPopupEl = null
     panel.hidden = false
@@ -500,14 +544,14 @@ export class DocumentHubController {
       panel.appendChild(this.buildDiagnosticsList(model))
       return
     }
-    if (this.tab === 'images') {
-      const tab = this.buildImagesTab(model)
-      const references = model.image?.referencePanel?.()
-      if (references) tab.appendChild(references)
-      panel.appendChild(tab)
+    if (images) {
+      panel.appendChild(images)
       return
     }
-    panel.appendChild(this.buildLockTab(model))
+    const box = this.buildBox()
+    panel.appendChild(box)
+    this.objectCurrent = this.options.actions.mountObjects?.(box, () => this.close())
+    if (!box.childElementCount) box.appendChild(this.buildEmptyLine('当前没有可用的文档对象'))
   }
 
   /**
@@ -558,7 +602,7 @@ export class DocumentHubController {
         list.appendChild(this.buildDiagnosticRow(item))
       }
     }
-    box.appendChild(list)
+    if (model.diagnostics.length) box.appendChild(list)
     if (this.openPopup === 'filter') {
       const popup = this.buildFilterPopup(counts)
       this.filterPopupEl = popup
@@ -578,14 +622,7 @@ export class DocumentHubController {
   private buildFixAllLine(model: DocumentHubModel): HTMLElement {
     const line = this.buildLine('inkchapter-doc-expand__fixall')
     if (model.autoFixableCount <= 0) {
-      if (model.diagnostics.length === 0) {
-        line.hidden = true
-        return line
-      }
-      const note = document.createElement('span')
-      note.className = 'inkchapter-doc-expand__meta'
-      note.textContent = '当前没有可安全自动修复项'
-      line.appendChild(note)
+      line.hidden = true
       return line
     }
     const text = document.createElement('span')
@@ -626,7 +663,6 @@ export class DocumentHubController {
       if (sourceLines.size) parts.push(sourceLines.size + ' 行')
     }
     if (code === 'CHECKING') {
-      // R149/R150 — blue means a detection is really running, never "passed".
       summary.textContent = view?.label ?? '检测中…'
     } else if (isGray) {
       summary.textContent = view?.label ?? '未检测'
@@ -640,7 +676,15 @@ export class DocumentHubController {
 
     const actions = document.createElement('div')
     actions.className = 'inkchapter-doc-expand__overview-actions'
-    if (!this.options.diagnosticList) actions.append(this.buildSortButton(), this.buildFilterButton())
+    const recovery = this.options.recovery?.()
+    if (recovery) {
+      recovery.title = recovery.textContent ?? '文档版本与恢复'
+      recovery.setAttribute('aria-label', recovery.title)
+      recovery.classList.add('inkchapter-doc-expand__icon-button')
+      recovery.replaceChildren(buildSvgIcon('M2 7a6 6 0 1 1 1 5M2 3v4h4M8 4v4l3 2'))
+      actions.append(recovery)
+    }
+    if (!this.options.diagnosticList && model.diagnostics.length) actions.append(this.buildSortButton(), this.buildFilterButton())
     actions.appendChild(this.buildIconButton(
       '重新检测',
       RECHECK_ICON_PATH,
@@ -944,8 +988,9 @@ export class DocumentHubController {
   }
 
   private buildImagesTab(model: DocumentHubModel): HTMLElement {
-    const box = this.buildBox()
     const image = model.image
+    const references = image?.enabled && image.referenceCount ? image.referencePanel?.() : undefined
+    const box = references?.parentElement && this.panelEl?.contains(references) ? references.parentElement : this.buildBox()
 
     if (!image || !image.enabled) {
       const line = this.buildLine()
@@ -963,24 +1008,13 @@ export class DocumentHubController {
       text.textContent = '当前文档无图片'
       line.append(text, this.buildButton('设置', true, () => this.options.actions.openImageSettings()))
       box.appendChild(line)
-      // Disabled batch actions stay visible with their real reason on hover:
-      // the user must not wonder where the buttons went when the doc is empty.
-      const actions = this.buildLine('inkchapter-doc-expand__actions is-primary-actions')
-      actions.append(
-        this.buildButton('上传全部', false, () => {}, '当前文档没有图片引用', true),
-        this.buildButton('下载全部', false, () => {}, '当前文档没有图片引用', true),
-      )
-      box.appendChild(actions)
+      if (image.receive) line.appendChild(this.buildButton('接收资源包', true, image.receive))
       return box
     }
 
-    const overview = this.buildLine('inkchapter-doc-expand__overview')
-    const text = document.createElement('span')
-    text.className = 'inkchapter-doc-expand__summary'
-    text.textContent = `${image.scopeLabel} · ${image.referenceCount} 处引用`
-    overview.appendChild(text)
-    box.appendChild(overview)
-
+    const batch = references?.querySelector<HTMLElement>('.ic-image-batch') ?? box
+    if (batch !== box) batch.replaceChildren()
+    else box.appendChild(this.buildEmptyLine(image.referenceCount + '张图片'))
     // Resource facts are preview-supported only: missing local files are NOT
     // uploadable, so they are reported separately from "可上传".
     const resourceFacts: string[] = []
@@ -993,17 +1027,7 @@ export class DocumentHubController {
       const resourceLine = document.createElement('div')
       resourceLine.className = 'inkchapter-doc-expand__meta'
       resourceLine.textContent = resourceFacts.join(' · ')
-      box.appendChild(resourceLine)
-    }
-
-    const facts: string[] = []
-    if (image.insertionModeText) facts.push(`插入：${image.insertionModeText}`)
-    if (image.autoSyncText) facts.push(`自动同步：${image.autoSyncText}`)
-    if (facts.length > 0) {
-      const meta = document.createElement('div')
-      meta.className = 'inkchapter-doc-expand__meta'
-      meta.textContent = facts.join(' · ')
-      box.appendChild(meta)
+      batch.appendChild(resourceLine)
     }
 
     const primary = this.buildLine('inkchapter-doc-expand__actions is-primary-actions')
@@ -1013,7 +1037,7 @@ export class DocumentHubController {
       this.buildButton('下载全部', model.actions.downloadAll, () => this.options.actions.downloadAll(),
         explainBatchActionDisabled('downloadAll', model), true),
     )
-    box.appendChild(primary)
+    batch.appendChild(primary)
 
     const secondary = this.buildLine('inkchapter-doc-expand__actions is-secondary')
     secondary.append(
@@ -1021,31 +1045,8 @@ export class DocumentHubController {
         explainBatchActionDisabled('dualLink', model), false, 'link'),
       this.buildButton('当前文档设置', true, () => this.options.actions.openImageSettings(), null, false, 'ghost'),
     )
-    box.appendChild(secondary)
-    return box
-  }
-
-  private buildLockTab(model: DocumentHubModel): HTMLElement {
-    const box = this.buildBox()
-    const line = this.buildLine('inkchapter-doc-expand__lock-line')
-    const state = document.createElement('span')
-    state.className = 'inkchapter-doc-expand__lock-state'
-    const icon = document.createElement('span')
-    icon.className = 'inkchapter-doc-expand__lock-icon'
-    icon.setAttribute('aria-hidden', 'true')
-    icon.appendChild(buildSvgIcon(model.locked ? LOCK_ICON_PATH : UNLOCK_ICON_PATH))
-    const text = document.createElement('span')
-    text.className = 'inkchapter-doc-expand__summary'
-    text.textContent = model.locked ? '已锁定' : '编辑中'
-    state.append(icon, text)
-    line.append(state, this.buildButton(
-      model.locked ? '解锁' : '锁定',
-      model.actions.toggleLock,
-      () => this.options.actions.toggleLock(),
-    ))
-    box.appendChild(line)
-    const recovery = this.options.recovery?.()
-    if (recovery) box.appendChild(recovery)
+    batch.appendChild(secondary)
+    if (references && references.parentElement !== box) box.appendChild(references)
     return box
   }
 
@@ -1146,7 +1147,10 @@ export class DocumentHubController {
     // 展开的面板里，直到用户手动切换标签页。
     this.fixPanelState = null
     this.fixPanelHandlers = null
-    if (this.mode === 'expanded' && this.tab === 'diagnostics') this.renderPanel()
+    if (this.mode !== 'expanded' || this.tab !== 'diagnostics') return
+    // The embedded list was detached while the authoritative recheck ran.
+    if (this.options.onOpen) this.options.onOpen()
+    else this.renderPanel()
   }
 
   isFixPanelOpen(): boolean {
@@ -1223,6 +1227,7 @@ export class DocumentHubController {
     this.headerEl = null
     this.statusEl = null
     this.squareEl = null
+    this.lockButton = undefined
     this.lockFrameEl = null
     this.tabsEl = null
     this.panelEl = null
@@ -1239,29 +1244,9 @@ export class DocumentHubController {
 /** 16×16 线性图标路径（Fluent 风格细线）。 */
 const RECHECK_ICON_PATH =
   'M13 8a5 5 0 1 1-1.5-3.5M13 2v3.2H9.8'
-const FILTER_ICON_PATH =
-  'M2.5 3.5h11M4.5 8h7M6.5 12.5h3'
 const SORT_ICON_PATH =
   'M4 12.5V3.5M2 5.5L4 3.5l2 2M12 3.5v9M10 10.5l2 2 2-2'
 const LOCK_ICON_PATH =
   'M4.5 7V5.5a3.5 3.5 0 1 1 7 0V7M3.5 7h9v6.5h-9z'
 const UNLOCK_ICON_PATH =
   'M4.5 7V5.5a3.5 3.5 0 0 1 6.4-2M3.5 7h9v6.5h-9z'
-
-function buildSvgIcon(path: string): SVGSVGElement {
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
-  svg.setAttribute('viewBox', '0 0 16 16')
-  svg.setAttribute('width', '14')
-  svg.setAttribute('height', '14')
-  svg.setAttribute('aria-hidden', 'true')
-  svg.setAttribute('focusable', 'false')
-  const icon = document.createElementNS('http://www.w3.org/2000/svg', 'path')
-  icon.setAttribute('d', path)
-  icon.setAttribute('fill', 'none')
-  icon.setAttribute('stroke', 'currentColor')
-  icon.setAttribute('stroke-width', '1.3')
-  icon.setAttribute('stroke-linecap', 'round')
-  icon.setAttribute('stroke-linejoin', 'round')
-  svg.appendChild(icon)
-  return svg
-}

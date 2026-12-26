@@ -1,6 +1,7 @@
 import { describe, it, expect, afterEach } from 'vitest'
 import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
+import { createHash } from 'node:crypto'
 import * as path from 'node:path'
 import {
   cleanupProjectImageSources,
@@ -12,6 +13,53 @@ import {
 import { scanProjectImages } from './image-project-scan'
 
 const roots: string[] = []
+
+describe('project mutation boundaries', () => {
+  async function prepared() {
+    const files = await makeProject()
+    const plan = await planProjectImageMigration({ projectRoot:files.project, assetRoot:files.assets, targetDirectory:'new' })
+    const backupDir = path.join(files.root,'backup')
+    return {...files,plan,backupDir}
+  }
+  it('refuses before creating a journal when input state is unknown',async () => {
+    const {plan,backupDir} = await prepared()
+    const result = await executeProjectImageMigration(plan,{backupDir,guard:{
+      prepare:async () => { throw Error('IME_ACTIVE') },check:() => {},
+    }})
+    expect(result).toMatchObject({ok:false,journal:null,error:'IME_ACTIVE'})
+    await expect(fs.stat(backupDir)).rejects.toMatchObject({code:'ENOENT'})
+  })
+  it('keeps partial work traceable and stops automatic rollback after ownership loss',async () => {
+    const {plan,backupDir} = await prepared()
+    let writes = 0
+    const result = await executeProjectImageMigration(plan,{backupDir,guard:{
+      prepare:async step => { if (step === 'rewrite') writes++ },
+      check:() => { if (writes > 1) throw Error('REVOKED') },
+    }})
+    expect(result).toMatchObject({ok:false,error:'REVOKED'})
+    const journal = JSON.parse(await fs.readFile(result.journalPath!,'utf8'))
+    expect(journal.status).toBe('failed')
+    expect(journal.documents.map((d:{state:string})=>d.state)).toEqual(['written','pending'])
+    expect(await fs.readFile(plan.documents[0].absolutePath,'utf8')).toContain('../new/')
+    expect(await fs.readFile(plan.documents[1].absolutePath,'utf8')).toContain('../assets/')
+    expect(await fs.readFile(plan.operations[0].targetAbsolutePath)).toEqual(await fs.readFile(plan.operations[0].sourceAbsolutePath))
+  })
+  it.each([true,false])('rejects a swapped journal and gates the last effect (cleanup=%s)',async cleanup => {
+    const {plan,backupDir} = await prepared()
+    const {journalPath} = await executeProjectImageMigration(plan,{backupDir})
+    const bytes = await fs.readFile(journalPath!)
+    const guard = {journalSha256:createHash('sha256').update(new Uint8Array(bytes)).digest('hex'),prepare:async () => {},
+      check:() => { throw Error('REVOKED') }}
+    const run = () => cleanup ? cleanupProjectImageSources(journalPath!,undefined,guard) : rollbackProjectImageMigration(journalPath!,undefined,guard)
+    await fs.appendFile(journalPath!,' ')
+    expect(await run()).toMatchObject({ok:false,error:'JOURNAL_CHANGED'})
+    await fs.writeFile(journalPath!,new Uint8Array(bytes))
+    expect(await run()).toMatchObject({ok:false,error:'REVOKED'})
+    expect(await fs.readFile(plan.documents[0].absolutePath,'utf8')).toContain('../new/')
+    expect(await fs.readFile(plan.operations[0].targetAbsolutePath)).toEqual(await fs.readFile(plan.operations[0].sourceAbsolutePath))
+  })
+})
+
 
 async function makeRoot(): Promise<string> {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'inkchapter-project-migration-'))

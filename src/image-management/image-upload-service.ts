@@ -10,6 +10,13 @@
  */
 
 import * as fs from 'fs/promises'
+import { createHash } from 'crypto'
+import { verifyPublicImage, type FetchLike } from './image-remote-fetch'
+import { readImageBytes, verifyTransferImage } from './image-signature'
+import { migrationPathExists } from './migration-path-exists'
+import type { GitHubImageSession } from './github-image-session'
+import type { Repository } from './github-resources'
+import { publishImage } from './repository-upload'
 import { readFileSync } from 'fs'
 import * as os from 'os'
 import * as path from 'path'
@@ -35,7 +42,7 @@ import {
   findRemoteContentBySha256,
   isRemoteUrlForProfile,
   listRemoteImageEntries,
-  readRemoteFileVersion,
+  readRemoteContent,
   buildRemoteImageUrl,
   type RemoteDirectoryIndex,
 } from './image-remote-index'
@@ -43,7 +50,7 @@ import {
   resolveCredentialReferenceId,
   type ImageCredentialStore,
 } from './image-credential-store'
-import { defaultGitHubRequester, type GitHubJsonRequester } from './github-connection-test'
+import { githubErrorMessage, defaultGitHubRequester, type GitHubJsonRequester } from './github-connection-test'
 
 /** PicGo 实例的最小接口；只声明本适配器用到的能力，避免 `any`。 */
 export interface PicGoInstanceLike {
@@ -58,6 +65,8 @@ export type PicGoConstructorLike = new (configPath?: string) => PicGoInstanceLik
 export type PicGoModuleLoader = () => Promise<PicGoConstructorLike>
 
 export interface ImageUploadServiceOptions {
+  session?: GitHubImageSession
+  fetchImpl?: FetchLike
   paths: ImageDataPaths
   assets: ImageAssetService
   readSettings(): ImageSettings
@@ -84,6 +93,9 @@ export interface ImageUploadServiceOptions {
 }
 
 export interface UploadLocalFileInput {
+  /** Scoped, create-only destination. No PicGo overwrite, alternate path, or index-only reuse. */
+  createOnly?: { sha256: string; profileId: string; branch: string; remotePath: string
+    put(): Promise<{ link: string; blob: string }> }
   /** Auto-insert actions retain the initiating document's policy and source lease. */
   settings?: ImageSettings
   current?: () => boolean
@@ -122,6 +134,10 @@ export interface UploadLocalFileFailure {
 export type UploadLocalFileResult = UploadLocalFileSuccess | UploadLocalFileFailure
 
 const ERROR_MESSAGES: Record<ImageUploadErrorCode, string> = {
+  REMOTE_CONFLICT: '同名远端文件内容不同，未覆盖。请另存副本。',
+  REMOTE_READ_ONLY: '目标仓库没有写入权限。',
+  REMOTE_UNVERIFIED: '无法确认远端文件或读回结果，请核对仓库、分支、目录及登录状态后再试。',
+  INVALID_IMAGE: '图片损坏、格式不支持或超过 8 MiB。',
   UPLOAD_SERVICE_NONE: '上传服务为「无」，未发起上传；源文件保持不变。',
   REMOTE_PROFILE_MISSING: '未找到可用的 GitHub 远程配置，未发起上传。',
   REMOTE_PATH_INVALID: '远程目录或文件名包含不安全字符，未发起上传；源文件保持不变。',
@@ -155,7 +171,7 @@ function failure(
   return { ok: false, errorCode, message: ERROR_MESSAGES[errorCode] + suffix, assetId, taskId }
 }
 
-/** 远端复用命中：URL 已被内容哈希或本机上传记录证明对应同一内容版本。 */
+/** 远端复用命中：本机记录仅作定位线索，复用前必须再核对远端内容。 */
 interface RemoteReuseHit {
   url: string
   remotePath: string
@@ -385,28 +401,51 @@ export class ImageUploadService {
     const profile = this.resolveRemoteProfile(settings)
     if (!profile) return failure('REMOTE_PROFILE_MISSING')
 
-    const credentials = this.options.credentials
-    if (!credentials || credentials.backend === 'unavailable') {
-      return failure('CREDENTIAL_UNAVAILABLE')
-    }
-    const referenceId = resolveCredentialReferenceId(profile)
-    const credential = await credentials.read(referenceId)
-    if (input.signal?.aborted) return failure('UPLOAD_CANCELLED')
-    if (!credential.ok) {
-      if (credential.code === 'CREDENTIAL_NOT_FOUND') return failure('CREDENTIAL_MISSING')
-      if (credential.code === 'CREDENTIAL_BACKEND_UNAVAILABLE') return failure('CREDENTIAL_UNAVAILABLE')
-      return failure('CREDENTIAL_READ_FAILED')
-    }
+    if (profile.visibility === 'private') return failure('REMOTE_UNVERIFIED', null, null, githubErrorMessage(Error('GALLERY_NOT_PUBLIC')))
+    const connected = !input.createOnly && this.options.session?.selected(profile)
+    if (connected) return this.uploadConnected(input, settings, connected)
 
-    const branch = await this.resolveUploadBranch(profile, credential.secret)
-    if (input.signal?.aborted) return failure('UPLOAD_CANCELLED')
-    if (!branch) return failure('REMOTE_BRANCH_UNRESOLVED')
+    // A create-only plan owns its authenticated transport and never needs a second credential.
+    let branch = input.createOnly?.branch, token = ''
+    if (!input.createOnly) {
+      const credentials = this.options.credentials
+      if (!credentials || credentials.backend === 'unavailable') {
+        return failure('CREDENTIAL_UNAVAILABLE')
+      }
+      const referenceId = resolveCredentialReferenceId(profile)
+      const credential = await credentials.read(referenceId)
+      if (input.signal?.aborted) return failure('UPLOAD_CANCELLED')
+      if (!credential.ok) {
+        if (credential.code === 'CREDENTIAL_NOT_FOUND') return failure('CREDENTIAL_MISSING')
+        if (credential.code === 'CREDENTIAL_BACKEND_UNAVAILABLE') return failure('CREDENTIAL_UNAVAILABLE')
+        return failure('CREDENTIAL_READ_FAILED')
+      }
+
+      token = credential.secret
+      try { branch = await this.resolveUploadBranch(profile, token, input.signal) }
+      catch (error) {
+        if (input.signal?.aborted) return failure('UPLOAD_CANCELLED')
+        if (error instanceof Error && error.message === 'REMOTE_READ_ONLY') return failure('REMOTE_READ_ONLY')
+        return failure('REMOTE_UNVERIFIED', null, null, githubErrorMessage(error))
+      }
+      if (input.signal?.aborted) return failure('UPLOAD_CANCELLED')
+      if (!branch) return failure('REMOTE_BRANCH_UNRESOLVED')
+    }
+    if (!branch || (input.createOnly && branch !== profile.branch)) return failure('REMOTE_BRANCH_UNRESOLVED')
 
     let digest
     try {
-      digest = await sha256File(input.filePath)
+      if (input.createOnly) digest = await sha256File(input.filePath)
+      else {
+        if (!await migrationPathExists(input.filePath)) return failure('FILE_NOT_FOUND')
+        const bytes = await readImageBytes(input.filePath)
+        await verifyTransferImage(bytes, input.signal)
+        digest = { sha256: createHash('sha256').update(bytes).digest('hex'), sizeBytes: bytes.length }
+      }
     } catch (error) {
-      return failure(classifyUploadThrownError(error))
+      if (input.signal?.aborted) return failure('UPLOAD_CANCELLED')
+      const code = classifyUploadThrownError(error)
+      return failure(code === 'PICGO_UNAVAILABLE' ? 'INVALID_IMAGE' : code)
     }
 
     if (input.signal?.aborted) return failure('UPLOAD_CANCELLED')
@@ -421,12 +460,39 @@ export class ImageUploadService {
     if (!remotePath) return failure('REMOTE_PATH_INVALID')
 
     // 同一内容版本 + 同一目标仓库/分支/路径：并发任务只允许一条真实写入。
+    if (input.createOnly) {
+      const planned = input.createOnly
+      if (planned.sha256 !== digest.sha256 || planned.branch !== branch || planned.profileId !== profile.remoteProfileId ||
+          planned.remotePath !== remotePath || (input.current && !input.current())) return failure('SOURCE_CHANGED')
+      try {
+        const check = () => {
+          if (input.signal?.aborted || input.current && !input.current()) throw Error('SOURCE_CHANGED')
+        }
+        const result = await publishImage(this.options.assets,{ ...planned,filePath:input.filePath,originalFilename,
+          put:async () => {
+            if (input.revalidatePolicy && !await input.revalidatePolicy()) throw Error('SOURCE_CHANGED')
+            check()
+            const { blob } = await planned.put()
+            check()
+            const link = buildRemoteImageUrl({ profile:{ ...profile, urlStrategy:'raw' }, branch:planned.branch, path:remotePath })
+            if (!link) throw Error('REMOTE_PATH_INVALID')
+            await verifyPublicImage(link, digest, true, input.signal, this.options.fetchImpl)
+            check()
+            return { link, blob }
+          },beforePublish:check })
+        this.remoteIndexCache.delete(this.remoteIndexCacheKey(profile, branch))
+        return { ok:true,url:result.link,assetId:result.assetId,remotePath,taskId:null,resultKind:'UPLOADED_NEW',uploadTransfers:1,verification:'NEW_UPLOAD' }
+      } catch (error) {
+        const detail = githubErrorMessage(error)
+        return detail ? failure('REMOTE_UNVERIFIED', null, null, detail) : failure(classifyUploadThrownError(error))
+      }
+    }
     const key = JSON.stringify([digest.sha256, this.remoteIndexCacheKey(profile, branch), remotePath])
     const running = this.inFlight.get(key)
     const task = running ?? this.executeUpload({
       input,
       profile,
-      token: credential.secret,
+      token,
       branch,
       digest,
       originalFilename,
@@ -448,6 +514,50 @@ export class ImageUploadService {
     return failure('SOURCE_CHANGED', result.assetId, result.taskId)
   }
 
+  private async uploadConnected(input: UploadLocalFileInput, settings: ImageSettings, repo: Repository): Promise<UploadLocalFileResult> {
+    const session = this.options.session!
+    const check = () => {
+      if (input.signal?.aborted || input.current && !input.current() || session.selected(repo.profile) !== repo) throw Error('SOURCE_CHANGED')
+    }
+    let image: Awaited<ReturnType<typeof session.readLocal>>
+    try {
+      image = await session.readLocal(input.filePath)
+      await verifyTransferImage(image.bytes, input.signal)
+    } catch { return failure(input.signal?.aborted ? 'UPLOAD_CANCELLED' : 'INVALID_IMAGE') }
+    const originalFilename = input.originalFilename?.trim() || path.basename(input.filePath)
+    const remotePath = joinRemotePath(repo.profile.remoteDirectory, buildUploadFileName({
+      sha256: image.hash, originalFilename, strategy: input.strategy ?? settings.namingStrategy, now: this.options.now?.(),
+    }))
+    if (!remotePath) return failure('REMOTE_PATH_INVALID')
+    let reused = false
+    const recheck = async () => {
+      check()
+      if (input.revalidatePolicy && !await input.revalidatePolicy() || (await sha256File(input.filePath)).sha256 !== image.hash)
+        throw Error('SOURCE_CHANGED')
+      check()
+    }
+    try {
+      const saved = await publishImage(this.options.assets, {
+        filePath: input.filePath, originalFilename, sha256: image.hash, profileId: repo.profile.remoteProfileId,
+        branch: repo.branch, remotePath, beforePublish: check, beforeIndex: recheck,
+        put: async () => {
+          const result = await session.upload(repo, remotePath, image.bytes, recheck, input.signal, input.current)
+          reused = result.reused
+          return result
+        },
+      })
+      check()
+      return { ok: true, url: saved.link, assetId: saved.assetId, remotePath, taskId: null,
+        resultKind: reused ? 'REUSED_REMOTE' : 'UPLOADED_NEW', uploadTransfers: reused ? 0 : 1,
+        verification: reused ? 'REMOTE_CONTENT' : 'NEW_UPLOAD' }
+    } catch (error) {
+      if (input.signal?.aborted) return failure('UPLOAD_CANCELLED')
+      const code = error instanceof Error ? error.message : ''
+      if (code === 'REMOTE_CONFLICT' || code === 'REMOTE_READ_ONLY' || code === 'SOURCE_CHANGED') return failure(code)
+      return failure('REMOTE_UNVERIFIED', null, null, githubErrorMessage(error))
+    }
+  }
+
   private async executeUpload(params: {
     input: UploadLocalFileInput
     profile: ImageRemoteProfile
@@ -460,7 +570,15 @@ export class ImageUploadService {
   }): Promise<UploadLocalFileResult> {
     let token = params.token
     const input = params.input
-    const { profile, branch, digest, originalFilename, fileName, remotePath } = params
+    const { branch, digest, originalFilename, fileName, remotePath } = params
+    const profile = { ...params.profile, urlStrategy: 'raw' as const }
+    const publicLink = async (file: string, written: boolean) => {
+      const url = buildRemoteImageUrl({ profile, branch, path:file })
+      if (!url) throw Error('REMOTE_PATH_INVALID')
+      // A completed external write may outlive its caller. Never use its URL in a stale editor.
+      await verifyPublicImage(url, digest, written, written ? undefined : input.signal, this.options.fetchImpl)
+      return url
+    }
 
     let assetId: string | null = null
     let taskId: string | null = null
@@ -482,7 +600,7 @@ export class ImageUploadService {
       }
 
       // D2：先查找目标仓库/分支里是否已有同一内容版本。
-      // 命中则零上传直接复用；未命中或无法验证才继续真实上传。
+      // 目录查重是可选项，精确路径的冲突检查不可省略。
       let reuse: RemoteReuseHit | null = null
       try {
         reuse = await this.findReusableRemote({
@@ -491,14 +609,17 @@ export class ImageUploadService {
           token,
           sha256: digest.sha256,
           sizeBytes: digest.sizeBytes,
-          remotePath,
+          remotePath, signal: input.signal,
         })
-      } catch {
-        reuse = null
+      } catch (error) {
+        if (input.signal?.aborted) return failure('UPLOAD_CANCELLED',assetId)
+        return failure(error instanceof Error && error.message === 'REMOTE_CONFLICT' ? 'REMOTE_CONFLICT' : 'REMOTE_UNVERIFIED', assetId)
       }
       if (input.signal?.aborted) return failure('UPLOAD_CANCELLED',assetId)
       if (input.current && !input.current()) return failure('STAGING_FAILED', assetId)
       if (reuse) {
+        try { reuse.url = await publicLink(reuse.remotePath, false) }
+        catch (e) { return failure(input.signal?.aborted ? 'UPLOAD_CANCELLED' : 'REMOTE_UNVERIFIED', assetId, null, githubErrorMessage(e)) }
         let locationId: string | null = null
         if (this.options.tasks) {
           try {
@@ -578,7 +699,7 @@ export class ImageUploadService {
           'picBed.github.repo': `${profile.owner}/${profile.repository}`,
           'picBed.github.branch': branch,
           'picBed.github.path': profile.remoteDirectory ? `${profile.remoteDirectory.replace(/\/+$/, '')}/` : '',
-          'picBed.github.customUrl': profile.urlStrategy === 'custom' ? profile.customUrlBase : '',
+          'picBed.github.customUrl': '',
         })
         // Recheck both paths after staging and loader I/O. Never publish new
         // bytes under the previous digest or attach a stale task to a new file.
@@ -594,14 +715,14 @@ export class ImageUploadService {
         const outcome = evaluatePicGoResult(output, token)
         if (!outcome.ok) return this.failWithTask(outcome.errorCode, assetId, taskId, outcome.detail)
 
-        // 记录远端对象版本（Git blob SHA，不等于内容 SHA-256），供下次轻量校验。
-        let remoteVersion: string | null = null
-        if (this.remoteIndexEnabled) {
-          const request = this.options.githubRequest ?? defaultGitHubRequester
-          const version = await readRemoteFileVersion({ request, token, profile, branch }, remotePath)
-          remoteVersion = version?.gitSha ?? null
-        }
         this.remoteIndexCache.delete(this.remoteIndexCacheKey(profile, branch))
+        const request = this.options.githubRequest ?? defaultGitHubRequester
+        const saved = await readRemoteContent({ request, token, profile, branch }, remotePath).catch(() => null)
+        if (saved?.sha256 !== digest.sha256) return this.failWithTask('REMOTE_UNVERIFIED', assetId, taskId)
+        const remoteVersion = saved.gitSha
+        let link: string
+        try { link = await publicLink(remotePath, true) }
+        catch (e) { return this.failWithTask('REMOTE_UNVERIFIED',assetId,taskId,githubErrorMessage(e)) }
 
         let location: ImageAssetRecord
         try {
@@ -610,7 +731,7 @@ export class ImageUploadService {
             remoteProfileId: profile.remoteProfileId,
             branch,
             remotePath,
-            remoteUrl: outcome.url,
+            remoteUrl: link,
             remoteVersion,
             availability: 'available',
           })
@@ -619,7 +740,7 @@ export class ImageUploadService {
           return this.failWithTask('INDEX_WRITE_FAILED', assetId, taskId)
         }
         const recorded = location.locations.find(
-          item => item.type === 'github' && item.locator === outcome.url,
+          item => item.type === 'github' && item.locator === link,
         )
         if (taskId && this.options.tasks) {
           // 任务记录是诊断信息，写入失败不应把已成功的上传判为失败。
@@ -634,7 +755,7 @@ export class ImageUploadService {
         }
         return {
           ok: true,
-          url: outcome.url,
+          url: link,
           assetId,
           remotePath,
           taskId,
@@ -667,7 +788,7 @@ export class ImageUploadService {
    * 查找目标仓库/分支中与当前内容版本一致的远程图片。
    *
    * 顺序：
-   * 1. 本机索引中由墨章历史上传记录下来的位置（local SHA-256 + 上传结果）；
+   * 1. 目标路径及历史上传位置，按实际字节验证；
    * 2. 目标目录的远程索引 + 候选内容 SHA-256 验证（覆盖其它工具上传的文件）。
    * 无法证明一致时返回 null，绝不把“未找到”说成“已存在”。
    */
@@ -678,7 +799,12 @@ export class ImageUploadService {
     sha256: string
     sizeBytes: number
     remotePath: string
+    signal?: AbortSignal
   }): Promise<RemoteReuseHit | null> {
+    const request = this.options.githubRequest ?? defaultGitHubRequester
+    const context = { ...input, request }
+    const exact = await readRemoteContent(context, input.remotePath, input.signal)
+    if (exact && exact.sha256 !== input.sha256) throw Error('REMOTE_CONFLICT')
     let assets: ImageAssetRecord[] = []
     try {
       assets = await this.options.assets.list()
@@ -694,21 +820,27 @@ export class ImageUploadService {
         && !!item.locator
         && isRemoteUrlForProfile(item.locator, input.profile)
         && isRemotePathInDirectory(item.remotePath, input.profile.remoteDirectory))
-      if (location) {
+      if (location?.remotePath) {
+        const saved = location.remotePath === input.remotePath ? exact : await readRemoteContent(context, location.remotePath, input.signal)
+        if (saved?.sha256 !== input.sha256) continue
         return {
           url: location.locator,
-          remotePath: location.remotePath || input.remotePath,
-          remoteVersion: location.remoteVersion,
+          remotePath: location.remotePath,
+          remoteVersion: saved.gitSha,
           verification: 'INDEX_RECORD',
         }
       }
     }
 
+    if (exact) {
+      const url = buildRemoteImageUrl({ profile:input.profile, branch:input.branch, path:input.remotePath })
+      if (!url) throw Error('REMOTE_UNVERIFIED')
+      return { url, remotePath:input.remotePath, remoteVersion:exact.gitSha, verification:'REMOTE_CONTENT' }
+    }
     if (!this.remoteIndexEnabled) return null
     const index = await this.loadRemoteIndex(input.profile, input.branch, input.token)
     if (!index.ok || index.entries.length === 0) return null
 
-    const request = this.options.githubRequest ?? defaultGitHubRequester
     const match = await findRemoteContentBySha256({
       request,
       token: input.token,
@@ -760,26 +892,20 @@ export class ImageUploadService {
     return index
   }
 
-  /** 空分支时读取仓库真实默认分支；只读 API，不修改仓库。 */
-  private async resolveUploadBranch(
-    profile: ImageRemoteProfile,
-    token: string,
-  ): Promise<string | null> {
-    const configured = profile.branch.trim()
-    if (configured) return configured
+  /** A configured branch is not evidence of visibility or write access. */
+  private async resolveUploadBranch(profile: ImageRemoteProfile, token: string, signal?: AbortSignal) {
     const request = this.options.githubRequest ?? defaultGitHubRequester
-    try {
-      const response = await request({
-        token,
-        path: `/repos/${encodeURIComponent(profile.owner)}/${encodeURIComponent(profile.repository)}`,
-      })
-      if (response.status !== 200) return null
-      const body = response.json as { default_branch?: unknown } | null
-      const branch = typeof body?.default_branch === 'string' ? body.default_branch.trim() : ''
-      return branch || null
-    } catch {
-      return null
-    }
+    const path = '/repos/' + encodeURIComponent(profile.owner) + '/' + encodeURIComponent(profile.repository)
+    const response = await request({ token, path, signal })
+    const meta = response.json as { full_name?: string; visibility?: string; private?: boolean; archived?: boolean
+      disabled?: boolean; permissions?: { push?: boolean }; default_branch?: string } | null
+    if (response.status !== 200 || meta?.full_name?.toLowerCase() !== (profile.owner + '/' + profile.repository).toLowerCase()) throw Error('GITHUB_REPOSITORY')
+    if (meta.private !== false || meta.visibility !== 'public') throw Error('GALLERY_NOT_PUBLIC')
+    if (!meta.permissions?.push || meta.archived !== false || meta.disabled) throw Error('REMOTE_READ_ONLY')
+    const branch = profile.branch.trim() || meta.default_branch?.trim()
+    if (!branch) return
+    const head = await request({token,path:path + '/branches/' + encodeURIComponent(branch),signal})
+    return head.status === 200 && (head.json as {name?: string})?.name === branch ? branch : undefined
   }
 
   /** 第三方上传器若把 Token 写回配置，立即移除；失败不影响上传结果。 */

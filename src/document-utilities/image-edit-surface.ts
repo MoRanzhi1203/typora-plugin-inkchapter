@@ -2,9 +2,11 @@ import type { ImageChange, ImageLayout } from '../image-management/image-propert
 
 /** One selection, one source lease. Nothing in this view serializes editor DOM. */
 export interface ImageEditSession {
+  editCaption?(): boolean
   layout: ImageLayout
   name: string
   caption?: string
+  fallback?: string
   markdown: string
   current(): boolean
   writable(): boolean
@@ -72,6 +74,7 @@ export class ImageEditSurface {
   private preview?: Animation
   private draft?: ImageChange
   private dragging = false
+  private sliding = false
   private composing = false
   private busy = false
   private disposed = false
@@ -140,6 +143,8 @@ export class ImageEditSurface {
     const text = width || '自适应'
     if (text !== this.widthButton.textContent) this.widthButton.textContent = text
   }
+
+  get slidingWidth(): boolean { return this.sliding }
 
   private paint(width:string) {
     this.preview?.cancel()
@@ -214,7 +219,7 @@ export class ImageEditSurface {
   close() {
     this.epoch++
     this.preview?.cancel(); this.preview = undefined
-    this.dragging = this.invalid = this.composing = this.busy = false
+    this.sliding = this.dragging = this.invalid = this.composing = this.busy = false
     this.grip.onpointermove = this.grip.onpointerup = null
     this.grip.onpointercancel = this.grip.onlostpointercapture = null
     this.draft = this.mode = this.caption = undefined
@@ -241,6 +246,12 @@ export class ImageEditSurface {
 
   open(mode: Panel, caption?: HTMLElement) {
     if (this.composing || this.busy) return
+    if (mode === 'name' && this.session.editCaption?.()) return
+    if (mode === 'name' && this.mode === 'name') {
+      if (caption) this.close()
+      else this.panel.querySelector('input')?.focus({preventScroll:true})
+      return
+    }
     const same = this.mode === mode
     if (!this.finish() || same) return
     if (mode !== 'info' && !this.session.writable()) { this.feedback('图片暂不可编辑'); return }
@@ -280,18 +291,24 @@ export class ImageEditSurface {
     field.name = 'width'; field.inputMode = 'decimal'; field.setAttribute('aria-label','宽度数值')
     field.placeholder = '自适应'
     const range = document.createElement('input'); range.type = 'range'; range.min = '1'; range.max = '100'
+    range.step = 'any' // Preserve fractional typed widths; drag in whole percentages.
     range.setAttribute('aria-label','按正文宽度缩放')
+    const position = (value:number) => (value - Number(range.min)) / (Number(range.max) - Number(range.min)) * 100 + '%'
+    const adaptive = button('自适应',()=>this.apply({width:''}))
+    adaptive.dataset.width = ''
     const presets = document.createElement('div'); presets.className = 'ic-image-row ic-image-presets'
     let unit: Unit = this.session.layout.width.endsWith('px') ? 'px' : '%'
     const sync = (width:string, writeField = true) => {
       this.invalid = false; this.error.textContent = ''
       if (writeField) field.value = width.replace(/(px|%)$/,'')
       for (const b of Array.from(row.querySelectorAll<HTMLButtonElement>('button[data-unit]'))) b.setAttribute('aria-pressed', String(b.dataset.unit === unit))
+      adaptive.setAttribute('aria-pressed',String(!width))
       for (const b of Array.from(presets.querySelectorAll('button'))) b.setAttribute('aria-pressed',String(b.dataset.width === width))
       const basis = basisOf(this.img)
       range.value = width.endsWith('%') ? width.slice(0,-1) : String(basis ? (width.endsWith('px') ? parseFloat(width) : this.img.getBoundingClientRect().width) * 100 / basis : 100)
+      range.style.setProperty('--ic-progress',position(range.valueAsNumber))
     }
-    row.append(field)
+    row.append(adaptive,field)
     for (const next of ['%','px'] as const) {
       const b = button(next,()=>{
         if (next === unit || this.invalid) return
@@ -303,8 +320,12 @@ export class ImageEditSurface {
       }); b.dataset.unit = next; row.append(b)
     }
     row.append(button('确定',()=>this.finish()))
-    for (const width of ['25%','50%','75%','100%','']) {
-      const b = button(width || '自适应',()=>this.apply({width})); b.dataset.width = width; presets.append(b)
+    for (const percent of [1,25,50,75,100]) {
+      const width = percent + '%'
+      const b = button(width,()=>this.apply({width}))
+      b.dataset.width = width
+      b.style.left = position(percent)
+      presets.append(b)
     }
     field.oninput = () => {
       const value = field.value.trim()
@@ -314,11 +335,20 @@ export class ImageEditSurface {
       const width = numberText(+value) + unit
       sync(width,false); this.paint(width)
     }
+    const releaseSlider = () => {
+      if (!this.sliding) return
+      this.sliding = false
+      this.reposition()
+    }
     range.oninput = () => {
-      const width = unit==='%' ? range.value+'%' : Math.max(1,Math.round(basisOf(this.img)*Number(range.value)/100))+'px'
+      this.sliding = true
+      const percent = Math.round(range.valueAsNumber)
+      const width = unit==='%' ? percent+'%' : Math.max(1,Math.round(basisOf(this.img)*percent/100))+'px'
       sync(width); this.paint(width)
     }
-    range.onchange = () => this.finish()
+    // Returning to the starting value can end the drag without a change event.
+    range.onpointerup = range.onlostpointercapture = releaseSlider
+    range.onchange = () => { releaseSlider(); this.finish() }
     range.onpointercancel = () => this.close()
     this.panel.append(row,range,presets); sync(this.session.layout.width)
   }
@@ -341,7 +371,10 @@ export class ImageEditSurface {
         e.preventDefault(); this.showError('请选择文件，不要粘贴内嵌数据')
       }
     }
-    row.append(field,button('确定',()=>{change(); this.finish()})); this.panel.append(row)
+    const confirm = button('确定',()=>{change(); this.finish()})
+    row.append(field)
+    if (!name) row.append(confirm)
+    this.panel.append(row)
     const actions = document.createElement('div'); actions.className='ic-image-row'
     if (name) {
       const caption = this.session.caption
@@ -350,7 +383,9 @@ export class ImageEditSurface {
         this.panel.append(conflict)
         actions.append(button('使用引用名称',()=>this.apply({alt:this.session.name})),button('使用题注',()=>this.apply({alt:caption})))
       }
-      actions.append(button('清除名称',()=>this.apply({alt:''})))
+      if (this.session.fallback) {
+        if (this.session.name !== this.session.fallback) actions.append(button('恢复替代文字',()=>this.apply({alt:''})))
+      } else if (this.session.name || caption) actions.append(button('清除名称',()=>this.apply({alt:''})))
     } else {
       const pick = async (library:boolean) => {
         if (this.busy) return
@@ -367,7 +402,9 @@ export class ImageEditSurface {
       actions.append(button('选择本地图片…',()=>void pick(false)))
       if (this.session.resource().canPickLibrary) actions.append(button('从图库选择…',()=>void pick(true)))
     }
-    actions.append(button('取消',()=>this.close())); this.panel.append(actions)
+    actions.append(button('取消',()=>this.close()))
+    if (name) actions.append(confirm)
+    this.panel.append(actions)
   }
 
   menu(add:(label:string,run:()=>void,icon:string,checked?:boolean)=>void) {
@@ -384,19 +421,17 @@ export class ImageEditSurface {
   }
 
   position(rect: DOMRect, editor: {left:number;right:number;top:number;bottom:number}) {
-    const left = Math.max(editor.left,4), right = Math.min(editor.right,innerWidth-4)
-    const top = Math.max(editor.top,6), bottom = Math.min(editor.bottom,innerHeight-8)
+    const {left, right, top, bottom} = editor
     const reverse = this.session.layout.align === 'right'
     const x = reverse ? rect.left : rect.right
     const ring = this.ring
     ring.style.left = rect.left+'px'; ring.style.top = rect.top+'px'
     ring.style.width = rect.width+'px'; ring.style.height = rect.height+'px'
-    ring.style.clipPath = 'inset('+ [Math.max(0,top-rect.top),Math.max(0,rect.right-right),Math.max(0,rect.bottom-bottom),Math.max(0,left-rect.left)].map(n=>n+'px').join(' ')+')'
     const grip = this.grip
     grip.hidden = !this.img.naturalWidth || !this.session.writable() || x < left || x > right || rect.bottom < top || rect.bottom > bottom
     grip.style.left = (x-6)+'px'; grip.style.top = (rect.bottom-6)+'px'
     grip.style.cursor = reverse ? 'nesw-resize' : 'nwse-resize'
-    if (this.mode) positionImagePanel(this.panel,this.caption?.isConnected ? this.caption : this.bar,editor,!!this.caption)
+    if (this.mode && !this.sliding) positionImagePanel(this.panel,this.caption?.isConnected ? this.caption : this.bar,editor,!!this.caption)
   }
 }
 
@@ -412,7 +447,7 @@ export function positionImagePanel(panel: HTMLElement, anchor: HTMLElement,
   panel.style.maxHeight = Math.max(1,side || inline ? bottom-top : Math.max(above,below))+'px'
   const h = panel.offsetHeight
   const x = inline ? r.left+(r.width-w)/2 : side ? (right-r.right>=w+6 ? r.right+5 : r.left-w-5) : r.right-w
-  const y = inline ? r.top : side ? r.top : (below>=h || below>=above) ? r.bottom+5 : r.top-h-5
+  const y = side && !inline ? r.top : (below>=h || below>=above) ? r.bottom+5 : r.top-h-5
   panel.style.left = Math.round(Math.max(left,Math.min(right-w,x)))+'px'
   panel.style.top = Math.round(Math.max(top,Math.min(bottom-h,y)))+'px'
 }

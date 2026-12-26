@@ -134,17 +134,16 @@ describe('UI-OVERLAY document hub lock + per-document state', () => {
     const h = mountHost()
     const status = document.querySelector('.inkchapter-doc-status') as HTMLButtonElement
     expect(status.classList.contains('is-locked')).toBe(false)
-    const hub = (h as unknown as { documentHub: { open(): void; switchTab(tab: 'lock'): void; getPanelElement(): HTMLElement | null } }).documentHub
+    const hub = (h as unknown as { documentHub: { open(): void; getPanelElement(): HTMLElement | null } }).documentHub
     hub.open()
-    hub.switchTab('lock')
-    const panel = hub.getPanelElement()!
-    const lock = Array.from(panel.querySelectorAll<HTMLButtonElement>('.inkchapter-doc-expand__button'))
-      .find(btn => btn.textContent === '锁定')
+    const panel = hub.getPanelElement()!.closest('.inkchapter-doc-toolbar-ui')!
+    const lock = Array.from(panel.querySelectorAll<HTMLButtonElement>('.inkchapter-doc-expand__lock-icon'))
+      .find(btn => btn.getAttribute('aria-label') === '锁定')
     expect(lock).toBeTruthy()
     lock!.click()
     expect(status.classList.contains('is-locked')).toBe(true)
-    const unlock = Array.from(panel.querySelectorAll<HTMLButtonElement>('.inkchapter-doc-expand__button'))
-      .find(btn => btn.textContent === '解锁')
+    const unlock = Array.from(panel.querySelectorAll<HTMLButtonElement>('.inkchapter-doc-expand__lock-icon'))
+      .find(btn => btn.getAttribute('aria-label') === '解锁')
     expect(unlock).toBeTruthy()
     unlock!.click()
     expect(status.classList.contains('is-locked')).toBe(false)
@@ -247,6 +246,21 @@ describe('V1.1 problems control (PC) — one shell, real segments, plain counts'
 })
 
 describe('V1.1 diagnostics header + flat rows (DH/DI)', () => {
+  it('replaces pre-fix rows with the latest admitted problems as soon as the preview closes', () => {
+    const h = mountHost(), hub = h['documentHub']!
+    const remaining = makeDiag('error', 'e1', '保留的问题')
+    injectSnapshot(h, [remaining, makeDiag('warning', 'w1', '已解决的问题')])
+    h['openDrawer']()
+    const rows = () => Array.from(document.querySelectorAll('.inkchapter-doc-drawer__item[data-diagnostic-id]'), row => row.getAttribute('data-diagnostic-id'))
+    expect(rows()).toEqual(['e1', 'w1'])
+    hub.showFixPanel({ phase: 'preview', title: '修复', summary: '确认', hunks: [] }, { onConfirm() {}, onCancel() {} })
+    h['snapshot'] = { ...h['snapshot']!, revision: 2, diagnostics: [remaining], warningCount: 0 }
+    h['refreshDocumentHub']()
+    expect(hub.isFixPanelOpen()).toBe(true)
+    hub.closeFixPanel()
+    expect(rows()).toEqual(['e1'])
+  })
+
   it('DH1/2/6: one refresh and close; hint tab counts zero; no standalone locate', () => {
     mountHost()
     injectSnapshot(host!, [makeDiag('warning', 'w1', '警告一'), makeDiag('warning', 'w2', '警告二')])
@@ -266,6 +280,8 @@ describe('V1.1 diagnostics header + flat rows (DH/DI)', () => {
   it('DH7: filter state shared with toolbar — warning tab filters rows', () => {
     mountHost()
     injectSnapshot(host!, [makeDiag('error', 'e1', '错误一'), makeDiag('warning', 'w1', '警告一')])
+    expect(document.querySelector('.inkchapter-doc-drawer__filter-tab')).toBeNull()
+    host!['openDrawer']()
     const warnTab = document.querySelector<HTMLButtonElement>('.inkchapter-doc-drawer__filter-tab[data-filter="warning"]')
     expect(warnTab?.getAttribute('aria-selected')).toBe('false')
     warnTab?.click()
@@ -280,6 +296,8 @@ describe('V1.1 diagnostics header + flat rows (DH/DI)', () => {
   it('DI2/3/4: row click + Enter locate; rows focusable; no locate buttons', () => {
     const h = mountHost()
     injectSnapshot(h, [makeDiag('warning', 'w1', '警告一')])
+    expect(document.querySelector('.inkchapter-doc-drawer__item[data-diagnostic-id]')).toBeNull()
+    h['openDrawer']()
     const row = document.querySelector<HTMLElement>('.inkchapter-doc-drawer__item[data-diagnostic-id]')!
     const spy = vi.spyOn(h as unknown as { locateDiagnostic: (id: string, targetIndex?: number) => void }, 'locateDiagnostic')
     row.click()
@@ -743,4 +761,296 @@ it('refreshes the hidden diagnostic IDs behind an unchanged +N without replacing
     summary.click()
     expect(locate).toHaveBeenCalledWith(['gap', 'missing', 'new'], 'h1')
   } finally { controller.dispose(); layer.remove() }
+})
+
+describe('source notifications share the live detection scheduler', () => {
+  it('defers edits within one nonempty cell but still checks the settled source and structural changes', async () => {
+    vi.useFakeTimers()
+    document.body.innerHTML='<div id="write"><table><tbody><tr><td><span class="td-span" mdtype="table_cell">A</span></td></tr></tbody></table></div>'
+    const cell=document.querySelector('.td-span')!.firstChild!
+    const text=()=> '| 标题 |\n| --- |\n| '+cell.textContent+' |\n'
+    const h=new DocumentUtilityOverlayHost({ctx:fakeContext({getMarkdown:text,getStructuralMarkdown:()=>({markdown:text(),structural:true})}),providers:fakeProviders()})
+    try {
+      h.mount()
+      await vi.advanceTimersByTimeAsync(900)
+      const check=vi.spyOn(h.diagnostics,'recompute')
+      const gap=vi.spyOn(h as unknown as {queueBlankFastRecompute():void},'queueBlankFastRecompute')
+      for (let i=0;i<4;i++) {
+        cell.nodeValue+='Q'
+        await vi.advanceTimersByTimeAsync(40)
+      }
+      expect(gap).not.toHaveBeenCalled()
+      expect(check).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(340)
+      expect(check).toHaveBeenCalledExactlyOnceWith('DOCUMENT_MUTATION')
+      expect(h.diagnostics.snapshotFor('doc:key',text())).not.toBeNull()
+      document.querySelector('tr')!.append(document.createElement('td'))
+      await vi.advanceTimersByTimeAsync(40)
+      expect(gap).toHaveBeenCalled()
+    } finally { h.dispose(); vi.useRealTimers() }
+  })
+
+  it('accepts only an exact table presentation patch on a clean document', () => {
+    const original = '---\ninkchapter:\n  version: 1\n  typography:\n    tableStyle: grid\n---\n\n普通文字。\n'
+    let text = original
+    const read = vi.fn(() => ({markdown:text,structural:true}))
+    const h = new DocumentUtilityOverlayHost({
+      ctx:fakeContext({ getMarkdown:()=>text, getStructuralMarkdown:read }), providers:fakeProviders(),
+    })
+    try {
+      const a = h.diagnostics
+      a.recompute()
+      const old = a.snapshotFor('doc:key',original)!
+      expect(old.diagnostics).toHaveLength(0)
+      for (const next of ['bad','grid\n    size: 16','native\n  checks:\n    enabled: false']) {
+        text = original.replace('grid',next)
+        expect(a.acceptTableStyle()).toBe(false)
+      }
+      text = original.replace('grid','native').replace('普通','其他')
+      expect(a.acceptTableStyle()).toBe(false)
+      text = original.replace('grid','three-line')
+      expect(a.acceptTableStyle()).toBe(true)
+      expect(a.snapshotFor('doc:key',original)).toBeNull()
+      expect(a.snapshotFor('doc:key',text)!.sourceRevision).toBeGreaterThan(old.sourceRevision)
+      expect(read).toHaveBeenCalledOnce()
+      a.recompute('MANUAL')
+      expect(read).toHaveBeenCalledTimes(2)
+    } finally { h.dispose() }
+  })
+
+  it('ignores native refimg replacements only while the source and destination still match', async () => {
+    vi.useFakeTimers()
+    document.body.innerHTML = '<div id="write"><p><span class="md-image" md-inline="refimg" data-ref="lake"><span class="md-before">![图][lake]</span><img src="a.png"></span></p></div>'
+    let markdown = '![图][lake]\n\n[lake]: a.png\n'
+    const h = new DocumentUtilityOverlayHost({
+      ctx: fakeContext({ getMarkdown:()=>markdown, getStructuralMarkdown:()=>({markdown, structural:true}) }),
+      providers:fakeProviders(),
+    })
+    try {
+      h.mount(); await vi.advanceTimersByTimeAsync(900)
+      const run = vi.spyOn(h.diagnostics,'recompute')
+      const redraw = async (image:string) => {
+        const old = document.querySelector('#write .md-image')!
+        const next = old.cloneNode(true) as HTMLElement
+        next.querySelector('img')!.setAttribute('src',image)
+        old.replaceWith(next)
+        await vi.advanceTimersByTimeAsync(550)
+      }
+      await redraw('a.png')
+      expect(run).not.toHaveBeenCalled()
+      await redraw('b.png')
+      expect(run).toHaveBeenCalledOnce()
+      markdown = markdown.replace('a.png','b.png')
+      await redraw('b.png')
+      expect(run).toHaveBeenCalledTimes(2)
+    } finally { h.dispose(); vi.useRealTimers() }
+  })
+
+  it('shows checking without rebuilding visible images until the settled source has fresh offsets', async () => {
+    vi.useFakeTimers()
+    document.body.innerHTML = '<div id="write"><p>正文</p></div>'
+    const line = document.querySelector('p')!
+    const getMarkdown = () => line.textContent + '\n\n![图](a.png)\n'
+    const getImageSummary = vi.fn(() => null)
+    const h = new DocumentUtilityOverlayHost({
+      ctx: fakeContext({ getMarkdown, getStructuralMarkdown: () => ({ markdown: getMarkdown(), structural: true }) }),
+      providers: fakeProviders(),
+      documentHub: { getImageSummary, uploadAll: vi.fn(), downloadAll: vi.fn(), checkDualLink: vi.fn(), openImageSettings: vi.fn() },
+    })
+    try {
+      h.mount()
+      await vi.advanceTimersByTimeAsync(900)
+      h['documentHub']!.switchTab('images')
+      expect(getImageSummary).toHaveBeenCalled()
+      getImageSummary.mockClear()
+      const status = document.querySelector<HTMLElement>('.inkchapter-doc-status')!
+      line.firstChild!.nodeValue = '正文加字'
+      await vi.advanceTimersByTimeAsync(40)
+      expect(status.dataset.status).toBe('CHECKING')
+      expect(getImageSummary).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(340)
+      expect(status.dataset.status).toBe('GREEN')
+      expect(getImageSummary).toHaveBeenCalledOnce()
+      // A one-second diagnostics deadline may land between keystrokes. Prose can be
+      // admitted then, but rebuilding the whole image list must wait for idle.
+      getImageSummary.mockClear()
+      for (let i=0; i<5; i++) {
+        line.firstChild!.nodeValue += '字'
+        await vi.advanceTimersByTimeAsync(220)
+      }
+      expect(h.diagnostics.snapshotFor('doc:key',getMarkdown())).toBeTruthy()
+      expect(getImageSummary).not.toHaveBeenCalled()
+      expect(status.dataset.status).toBe('CHECKING')
+      await vi.advanceTimersByTimeAsync(160)
+      expect(getImageSummary).toHaveBeenCalledOnce()
+      expect(status.dataset.status).toBe('GREEN')
+      // A delayed host edit after undo advances the write lease, but not the diagnostic text.
+      const snapshot = h.diagnostics.getSnapshot()
+      h.requestDiagnosticsRecompute('DOCUMENT_SOURCE_CHANGED')
+      expect(getImageSummary).toHaveBeenCalledTimes(2)
+      expect(h.diagnostics.getSnapshot()).toBe(snapshot)
+      h['documentHub']!.close()
+      h.requestDiagnosticsRecompute('DOCUMENT_SOURCE_CHANGED')
+      expect(getImageSummary).toHaveBeenCalledTimes(2)
+    } finally { h.dispose(); vi.useRealTimers() }
+  })
+
+  it('recognizes isolated first-paragraph typing but never a simultaneous image or structure change', () => {
+    let text = '第一段。\n\n![说明](a.png)\n'
+    const h = new DocumentUtilityOverlayHost({ ctx: fakeContext({ getMarkdown: () => text,
+      getStructuralMarkdown: () => ({ markdown: text, structural: true }) }), providers: fakeProviders() })
+    try {
+      const a = h.diagnostics
+      a.recompute()
+      expect(a.snapshotFor('doc:key', text)!.diagnostics).toHaveLength(0)
+      text = text.replace('第一段。', '第一段。abc')
+      expect(a.acceptPlainParagraph('第一段。abc')).toBe(true)
+      text = text.replace('abc', 'def').replace('a.png', 'b.png')
+      expect(a.acceptPlainParagraph('第一段。def')).toBe(false)
+      text = '# 第一段。def\n\n![说明](a.png)\n'
+      expect(a.acceptPlainParagraph('第一段。def')).toBe(false)
+    } finally { h.dispose() }
+  })
+
+  it('reuses only a verified clean isolated prose paragraph, never syntax, stale state or custom rules', () => {
+    let text = '第一段。\n\n普通文字。\n\n最后段。\n'
+    const read = vi.fn(() => ({markdown:text,structural:true}))
+    const h = new DocumentUtilityOverlayHost({
+      ctx: fakeContext({getMarkdown:() => text, getStructuralMarkdown:read}), providers:fakeProviders(),
+    })
+    try {
+      const a = h.diagnostics
+      a.recompute()
+      const old = text, before = a.snapshotFor('doc:key',old)!
+      expect(before.diagnostics).toHaveLength(0)
+      text = old.replace('普通文字。','普通文字。abc')
+      expect(a.acceptPlainParagraph('普通文字。abc')).toBe(true)
+      expect(a.snapshotFor('doc:key',text)!.sourceRevision).toBeGreaterThan(before.sourceRevision)
+      expect(a.snapshotFor('doc:key',old)).toBeNull()
+      expect(read).toHaveBeenCalledOnce()
+      const edited = text
+      text = old.replace('普通文字。','![图](a.png)')
+      expect(a.acceptPlainParagraph('![图](a.png)')).toBe(false)
+      text = old.replace('最后段。','末段。')
+      expect(a.acceptPlainParagraph('普通文字。')).toBe(false)
+      text = old.replace('普通文字。','普通文字。ab')
+      const off = a.rules.register('custom', () => [])
+      expect(a.acceptPlainParagraph('普通文字。ab')).toBe(false)
+      off()
+      expect(a.snapshotFor('doc:key', edited)).toBeTruthy()
+      text = old.slice(0,-1)
+      a.recompute()
+      expect(a.getSnapshot()?.warningCount).toBeGreaterThan(0)
+      text = text.replace('普通文字。','普通文字。a')
+      expect(a.acceptPlainParagraph('普通文字。a')).toBe(false)
+    } finally { h.dispose() }
+  })
+
+  it('marks only diagnosed object links, outside Markdown, and clears them on correction', () => {
+    const h = mountHost()
+    const body = document.createElement('div')
+    body.id = 'write'
+    body.innerHTML = '<p><span class="md-link"><a class="md-inner-link" title="ic:ref" href="#tab-a">表 3</a></span> <a href="#tab-a">普通文字</a></p>'
+    document.body.append(body)
+    const item = { ...makeDiag('error','missing','引用目标缺失'), code:'OBJECT_REFERENCE_MISSING', metadata:{ objectLinkId:'tab-a' } }
+    const publish = (diagnostics: typeof item[]) => {
+      const frame = { ...h.diagnostics.getSnapshot(), documentKey:'doc:key', diagnostics, errorCount:diagnostics.length, warningCount:0, infoCount:0 }
+      ;(h as unknown as { commitAdmittedSnapshot(s: unknown, reason: string): void }).commitAdmittedSnapshot(frame,'SUBSCRIPTION')
+    }
+    publish([]) // mount the existing locate layer before comparing the editor DOM
+    const source = body.innerHTML
+    publish([item,item])
+    expect(body.innerHTML).toBe(source)
+    const css = document.querySelector('style[data-ink-link-issues]')?.textContent ?? ''
+    expect(css.match(/#tab-a/g)).toHaveLength(1)
+    const selector = css.split('{')[0].trim()
+    expect(Array.from(document.querySelectorAll(selector))).toEqual([body.querySelector('.md-inner-link')])
+    document.body.classList.add('typora-sourceview-on')
+    try { expect(document.querySelector(selector)).toBeNull() }
+    finally { document.body.classList.remove('typora-sourceview-on') }
+    publish([])
+    expect(document.querySelector('style[data-ink-link-issues]')).toBeNull()
+  })
+
+  it('serves an exact clean recheck during a provisional blank update without admitting stale reads', () => {
+    vi.useFakeTimers()
+    let markdown = '正文。\n'
+    const h = new DocumentUtilityOverlayHost({
+      ctx: fakeContext({getMarkdown: () => markdown, getStructuralMarkdown: () => ({markdown, structural:true}),
+        getHeadingChecks: () => ({ enabled:true, elevateHeadingIssues:true, requireTitle:false })}),
+      providers: fakeProviders(),
+    })
+    try {
+      h.mount()
+      const previous = h.getSnapshot()!
+      expect(previous.diagnostics).toHaveLength(0)
+      const edit = h as unknown as { scheduleDiagnosticsRecompute(reason: string, real: boolean): void; runBlankFastRecompute(): void }
+      edit.scheduleDiagnosticsRecompute('DOM', true)
+      edit.runBlankFastRecompute()
+      expect(h.getSnapshot()).toBe(previous)
+      expect(h.snapshotFor('doc:key',markdown,true)?.diagnostics).toHaveLength(0)
+      expect(h.snapshotFor('other',markdown,true)).toBeNull()
+      const old = markdown
+      markdown = '改稿。\n'
+      expect(h.snapshotFor('doc:key',old,true)).toBeNull()
+      expect(h.snapshotFor('doc:key',markdown,true)!.sourceRevision).toBeGreaterThan(previous.sourceRevision)
+    } finally { h.dispose(); vi.useRealTimers() }
+  })
+
+  it('uses one exact mirror per pass and advances source generation even if serialization omits the edit', () => {
+    let text = '正文\n'
+    const getMarkdown = vi.fn(() => text)
+    const h = new DocumentUtilityOverlayHost({
+      ctx: fakeContext({ getMarkdown, getStructuralMarkdown: () => ({ markdown: '正文', structural: true }) }),
+      providers: fakeProviders(),
+    })
+    try {
+      h.diagnostics.recompute()
+      const before = h.diagnostics.snapshotFor('doc:key', text)!
+      expect(before).toBeTruthy()
+      text = '正文'
+      h.diagnostics.recompute()
+      const after = h.diagnostics.snapshotFor('doc:key', text)!
+      expect(after.sourceRevision).toBeGreaterThan(before.sourceRevision)
+      expect(after.diagnostics.some(d => d.code === 'DOCUMENT_TERMINAL_NEWLINE_MISSING')).toBe(true)
+      expect(h.diagnostics.snapshotFor('doc:key', '正文\n')).toBeNull()
+      expect(getMarkdown).toHaveBeenCalledTimes(2)
+    } finally { h.dispose() }
+  })
+
+  it('merges bursts, rejects abandoned document work and never checks composition or disabled source', () => {
+    vi.useFakeTimers()
+    let key = 'A', markdown = '正文', enabled = true, composing = false
+    let notify!: (reason: string) => void
+    const read = vi.fn(() => ({ markdown, structural:true }))
+    const h = new DocumentUtilityOverlayHost({
+      ctx: fakeContext({getDocumentKey: () => key, getMarkdown: () => markdown, isComposing: () => composing,
+        getStructuralMarkdown:read, getHeadingChecks: () => ({enabled,elevateHeadingIssues:true,requireTitle:false})}),
+      providers: fakeProviders(), onDiagnosticsTrigger: callback => { notify = callback },
+    })
+    try {
+      h.mount()
+      read.mockClear()
+      const type = () => { markdown += '字'; notify('DOCUMENT_SOURCE_CHANGED') }
+      for (let i=0; i<5; i++) { type(); vi.advanceTimersByTime(40) }
+      expect(read).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(310)
+      expect(read).toHaveBeenCalledOnce()
+      notify('DOCUMENT_SOURCE_CHANGED')
+      vi.advanceTimersByTime(350)
+      expect(read).toHaveBeenCalledOnce()
+      type(); key = 'B'; vi.advanceTimersByTime(350)
+      expect(read).toHaveBeenCalledOnce()
+      composing = true; type(); vi.advanceTimersByTime(350)
+      expect(read).toHaveBeenCalledOnce()
+      composing = false; type(); enabled = false; h.requestDiagnosticsRecompute('CHECK_SETTINGS_CHANGED')
+      vi.advanceTimersByTime(350)
+      expect(read).toHaveBeenCalledOnce()
+      expect(h.diagnostics.getSnapshot()).toBeNull()
+      enabled = true; h.requestDiagnosticsRecompute('CHECK_SETTINGS_CHANGED')
+      expect(read).toHaveBeenCalledTimes(2)
+      type(); h.dispose(); vi.advanceTimersByTime(500)
+      expect(read).toHaveBeenCalledTimes(2)
+    } finally { h.dispose(); vi.useRealTimers() }
+  })
 })

@@ -1,3 +1,4 @@
+import { onlyTableStyleChanged } from '../heading-numbering/document-properties'
 import { withinDiagnosticScan } from './diagnostic-scan-scope'
 import { DiagnosticRuleRegistry } from './diagnostic-rule-registry'
 /**
@@ -116,13 +117,14 @@ import { DOCUMENT_DIAGNOSTICS_CAPABILITY_AUDIT_EVENT } from './document-diagnost
 // Capability Matrix V2 §19/§22 — the ONE Runtime Closure Authority (the §19
 // capability audit is DERIVED from it, never hand-written).
 import { resolveDocumentDiagnosticsCapabilityAudit } from './document-diagnostic-runtime-closure-authority'
-import { emitRuntimeAudit, emitRuntimeAuditStateDedup } from '../core/forensic-log-sink'
+import { emitRuntimeAudit, emitRuntimeAuditStateDedup, hasRuntimeAuditConsumer } from '../core/forensic-log-sink'
 
 export interface DocumentDiagnosticsProviders {
   /** Formula visible tag tokens via the existing projection authority (read-only). */
   getFormulaVisibleTagTokens: (host: HTMLElement) => string[]
   /** Figure name from the caption authority (null when unnamed). */
   getFigureName: (img: HTMLElement) => string | null
+  figureNameReader?: () => ((img: HTMLElement) => string | null) | undefined
   getTableName: (el: HTMLElement) => string | null
   getCodeName: (el: HTMLElement) => string | null
   getCodeLanguage: (el: HTMLElement) => string | null
@@ -267,6 +269,7 @@ export class DocumentDiagnosticsAuthority {
     if (this.retry !== undefined) clearTimeout(this.retry)
     this.retry = undefined
     this.degradedRetryKey = this.lastSourceText = this.lastDocumentKey = null
+    this.checkedSource = this.checkedSnapshot = null
     this.snapshot = null
   }
   /** Phase 7R.3.11.8B.1 — H1 authority bridge audit dedup (state-token). */
@@ -311,6 +314,58 @@ export class DocumentDiagnosticsAuthority {
   ) {
     this.rules.register('markdown.format', computeFormatIntegrityDiagnostics)
     this.rules.register('caption.integrity', input => this.collectCaptionIntegrityDiagnostics(input.documentKey))
+  }
+
+  private checkedSource: string | null = null
+  private checkedSnapshot: DocumentDiagnosticsSnapshot | null = null
+
+  /** Reuse only a verified clean generation. A real diagnostic needs fresh locations. */
+  private acceptCleanEdit(matches: (before: string, after: string) => boolean): boolean {
+    const previous = this.checkedSnapshot, before = this.checkedSource
+    const ctx = this.ctx.authority
+    if (this.disposed || !previous?.documentKey || previous.documentKey !== ctx.getDocumentKey() ||
+        previous.diagnostics.length || !(previous.statusVerified ?? previous.structuralVerified) ||
+        !before || this.rules.size !== 2 || ctx.getDocumentBinding?.().mismatch ||
+        ctx.getHeadingChecks?.().enabled === false || ctx.isComposing?.()) return false
+    const after = ctx.getMarkdown()
+    if (!after || after === before || !matches(before, after)) return false
+    this.checkedSource = this.lastSourceText = after
+    this.checkedSnapshot = { ...previous, generatedAt: Date.now(), revision: ++this.revision, sourceRevision: ++this.sourceRevision }
+    return true
+  }
+
+  acceptPlainParagraph(line: string): boolean {
+    const prose = /^[\p{L}][\p{L}\p{N} ，。！？、；：·-]{0,511}$/u
+    if (!prose.test(line)) return false
+    return this.acceptCleanEdit((before, after) => {
+      const paragraph = line + '\n\n'
+      let start = 0
+      if (!after.startsWith(paragraph)) {
+        const boundary = after.indexOf('\n\n' + paragraph)
+        if (boundary < 0) return false
+        start = boundary + 2
+      }
+      const end = start + line.length, oldEnd = end + before.length - after.length
+      return oldEnd > start && oldEnd - start <= 512 && prose.test(before.slice(start, oldEnd)) &&
+        before.startsWith(after.slice(0, start)) && before.endsWith(after.slice(end))
+    })
+  }
+
+  /** Require byte equality with the validated sparse patch, including the entire body. */
+  acceptTableStyle(): boolean {
+    return this.acceptCleanEdit(onlyTableStyleChanged)
+  }
+
+  /** Preserve the actual computation even when the panel suppresses a duplicate publish. */
+  snapshotFor(key: string | null, markdown: string, refresh = false): DocumentDiagnosticsSnapshot | null {
+    if (!key || this.disposed || this.ctx.authority.getDocumentKey() !== key) return null
+    if (refresh) {
+      const previous = this.checkedSnapshot
+      this.recompute('READ_ONLY_SNAPSHOT')
+      if (previous === this.checkedSnapshot) return null
+    }
+    return key && this.snapshot && this.checkedSnapshot?.documentKey === key && this.checkedSource === markdown
+      ? this.checkedSnapshot : null
   }
 
   getSnapshot(): DocumentDiagnosticsSnapshot | null {
@@ -390,6 +445,7 @@ export class DocumentDiagnosticsAuthority {
       }
       return
     }
+    if (this.ctx.authority.isComposing?.()) return
     withinDiagnosticScan(() => this.recomputeCurrent(reason))
   }
 
@@ -408,9 +464,12 @@ export class DocumentDiagnosticsAuthority {
       })
       return
     }
-    const structural = this.collectStructuralFacts()
-    const input = collectDiagnosticsInput(this.ctx, structural)
-    const src = input.markdown ?? ''
+    // The structural serializer can omit EOF edits and collapse fenced content.
+    // Use one editor mirror for the source generation, resources and text rules.
+    const source = this.ctx.authority.getMarkdown()
+    const structural = this.collectStructuralFacts(source)
+    const input = collectDiagnosticsInput(this.ctx, structural, source)
+    const src = source ?? input.markdown ?? ''
     if (input.documentKey !== this.lastDocumentKey) {
       this.sourceRevision++
       this.lastDocumentKey = input.documentKey
@@ -473,7 +532,8 @@ export class DocumentDiagnosticsAuthority {
     // and the coverage report always describe the SAME snapshot.
     this.emitStandaloneObjectBlockInvariantAudit(computed.diagnostics)
     // V1 §26/§27 — the literal exclusion audit + hard gates (inline / fenced code).
-    this.emitLiteralExclusionAudit(input.markdown, computed.diagnostics)
+    // The rule itself always excludes literals. These scans only build opt-in reports.
+    if (hasRuntimeAuditConsumer()) this.emitLiteralExclusionAudit(input.markdown, computed.diagnostics)
     // Only a PASSING canonical authority may emit the real-gap audit — a
     // polluted sequence (invariant FAIL) must never publish gap facts.
     if (structural.headingAuthority?.decision === 'PASS') {
@@ -495,7 +555,11 @@ export class DocumentDiagnosticsAuthority {
     // R10 Closure §2.2 — structural provenance joins it too: the same content
     // read from a degraded mirror is NOT the same fact as a verified read.
     // Phase 7R.3.11.8-B §32 — identical-state recomputes do NOT re-publish.
-    const fingerprint = `${nextSnapshot.documentKey ?? ''}|struct:${structuralVerified ? 'V' : 'D'}|${nextSnapshot.diagnostics
+    // Even an unchanged gap count needs new source offsets and a visible-row
+    // decision when the surrounding text has changed.
+    const gapRevision = nextSnapshot.diagnostics.some(d => d.code === 'EXCESSIVE_INTERNAL_BLANK_LINES'
+      || d.code === 'DOCUMENT_TRAILING_BLANK_LINES_EXCESSIVE') ? this.sourceRevision : ''
+    const fingerprint = `${nextSnapshot.documentKey ?? ''}|gap:${gapRevision}|struct:${structuralVerified ? 'V' : 'D'}:${input.statusVerified ?? ''}|${nextSnapshot.diagnostics
       .map(d => `${d.severity}:${d.code}:${d.targetIdentity ?? d.stableIdentity ?? ''}${this.diagnosticFactSuffix(d)}`)
       .sort()
       .join(';')}`
@@ -510,12 +574,16 @@ export class DocumentDiagnosticsAuthority {
     // Phase 7R.3.11.8B.7.7+ — DOCUMENT-TRAILING-BLANK-AUDIT: records the REAL
     // source tail observed at recompute time so a DIRECT 0→1 failure can be
     // classified (source authority vs counter vs reconcile/publish vs timing).
+    // The structural serializer can omit the final newline. eofMarkdown is the
+    // exact editor mirror captured by this same transaction, not a later read.
+    this.checkedSource = input.eofMarkdown ?? null
+    this.checkedSnapshot = nextSnapshot
     const publishDecision = fingerprint === this.lastContentFingerprint ? 'NOOP' : 'PUBLISHED'
     this.emitTrailingBlankAudit(input.markdown, this.sourceRevision, this.snapshot, nextSnapshot, publishDecision)
     // Capability Matrix V1 §14 — ONE capability audit per recompute (event-driven,
     // never a poll): the registry-derived counts + decision, emitted before the
     // NOOP early-return so it fires exactly once per recompute either way.
-    this.emitDiagnosticCapabilityAudit(input.documentKey, publishDecision)
+    if (hasRuntimeAuditConsumer()) this.emitDiagnosticCapabilityAudit(input.documentKey, publishDecision)
     if (fingerprint === this.lastContentFingerprint) {
       // §21/§22 — the bridge is consumed POST-COMMIT (never at the start of the
       // recompute): the evidence state must describe a CONSISTENT snapshot, so
@@ -576,7 +644,7 @@ export class DocumentDiagnosticsAuthority {
     this.degradedRetryCount++
     const timer = this.retry = setTimeout(() => {
       this.retry = undefined
-      if (this.degradedRetryKey !== key) return
+      if (this.degradedRetryKey !== key || documentKey !== this.ctx.authority.getDocumentKey()) return
       this.recompute('STRUCTURE_READY_RETRY')
     }, 180)
     // Node (unit tests) must not be kept alive by a pending forensic retry.
@@ -1343,7 +1411,7 @@ export class DocumentDiagnosticsAuthority {
     return { ...this.coverageHeadingAutoNumberConflict }
   }
 
-  private collectStructuralFacts(): {
+  private collectStructuralFacts(sourceMarkdown: string | null): {
     headings: DiagnosticHeadingFact[]
     h1Facts: DiagnosticH1Fact[] | null
     headingAuthority: HeadingDiagnosticAuthority
@@ -1414,7 +1482,6 @@ export class DocumentDiagnosticsAuthority {
     // Phase 7R.3.11.8B.4.1 — Source Syntax Diagnostics: latent ATX heading
     // markers from RAW Markdown, ONLY when the canonical frame is READY (a
     // trustworthy "not canonical" verdict requires a trustworthy frame).
-    const sourceMarkdown = this.ctx.authority.getMarkdown()
     const latentAtxScan = authority?.state === 'READY' && sourceMarkdown != null
       ? detectLatentAtxMarkers(
           sourceMarkdown,
@@ -1446,6 +1513,7 @@ export class DocumentDiagnosticsAuthority {
       // Phase 7R.3.11.8B.5 — block ordinal identity (`block:figure:<n>`) is the
       // stable locator for figure diagnostics; re-derived at locate time.
       let figureOrdinal = 0
+      let nameFor: DocumentDiagnosticsProviders['getFigureName'] | undefined
       // V5.15 §16/§18 — open the DOM admission pass: the gate + coverage
       // counters describe THIS document state, never a stale earlier pass.
       beginFigureBlockStructureV515DomPass()
@@ -1466,8 +1534,9 @@ export class DocumentDiagnosticsAuthority {
           continue
         }
         const { localPath } = this.providers.resolveImageLocalPath(img)
+        nameFor ??= this.providers.figureNameReader?.() ?? (el => this.providers.getFigureName(el))
         figures.push({
-          name: this.providers.getFigureName(img),
+          name: nameFor(img),
           localPath: localPath ?? undefined,
           element: img,
           targetIdentity: `block:figure:${blockOrdinal}`,
@@ -1529,7 +1598,7 @@ export class DocumentDiagnosticsAuthority {
     // RAW Markdown token stays the source-layer identity (validity), while
     // `semanticDestination` is the vault-relative canonical path resolved from
     // the DOCUMENT base directory (DOM-layer comparison).
-    const markdown = this.ctx.authority.getMarkdown()
+    const markdown = sourceMarkdown
     const activeFilePath = this.ctx.authority.getActiveFilePath()
     const vaultRoot = this.ctx.authority.vaultRoot
     // ── V5.12-R8 §4 — unified Figure Source Occurrences (ONE scanner) ──────

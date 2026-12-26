@@ -354,7 +354,6 @@ import {
   evaluatePanelPaintRelation,
   rectsIntersect,
   resolveNameSlotPresentation,
-  resolveProblemsControlAction,
   type DrawerPresentationMode,
   type LocateDrawerRecoveryLease,
   type SimpleRect,
@@ -444,13 +443,10 @@ import {
   DOCUMENT_TEXT_COLUMN_SOURCE,
   EOF_ACCENT_MAX_WIDTH_PX,
   EOF_ACCENT_MIN_WIDTH_PX,
-  EOF_ACCENT_WIDTH_PX,
   EOF_BOTTOM_ALIGNED_FALLBACK_REASON,
   EOF_COORDINATE_SPACE,
   EOF_FILL_EMPHASIS_CLASS_LOW,
   EOF_MARKER_KIND_DOCUMENT_END_WARNING,
-  DOCUMENT_END_REAL_GEOMETRY_V513R5_GATE_KEYS,
-  DOCUMENT_END_REAL_GEOMETRY_V513R5_GATE_LABELS,
   EOF_BLANK_LINE_HEIGHT_SOURCE_ACTUAL_BLANK_NODE,
   EOF_BLANK_LINE_HEIGHT_SOURCE_EDITOR_BASE,
   EOF_BLANK_LINE_HEIGHT_SOURCE_NONE,
@@ -485,7 +481,6 @@ import {
   formatDocumentEndTextColumnV513R3GateReport,
   formatDocumentEndVisualV513R1GateReport,
   formatDocumentEndVisualV513R2GateReport,
-  isDocumentEndTrailingBlankDiagnostic,
   isDrawerRightEdgeAuthority,
   isFalseNativePaddingCoverage,
   isTextColumnCandidate,
@@ -500,9 +495,7 @@ import {
   DOCUMENT_END_TRAILING_CHIP_POSITION,
   type DocumentEndExcessCoverageV513R4Counters,
   type DocumentEndRealGeometryV513R5Counters,
-  type DocumentEndTextColumnV513R3Counters,
   type DocumentEndVisualV513R1Counters,
-  type DocumentEndVisualV513R2Counters,
   type StrictMultiH1VisualV513R5Counters,
   type SyntheticEofGeometry,
 } from './document-diagnostic-document-end-visual-v513-r1'
@@ -1041,6 +1034,7 @@ import {
   type HeadingReasonChipStabilityV2Counters,
   type HeadingVisualDirtyEntry,
 } from './document-diagnostic-heading-reason-chip-stability-v2'
+import { readPanelRows, type PanelRequest, type PanelResult } from './diagnostic-panel'
 import { resolveBusinessContentRoot, type DocumentUtilitiesContext } from './document-utilities-context'
 import {
   isLayoutEpochStale,
@@ -1213,10 +1207,13 @@ export interface DocumentUtilitiesOverlayOptions {
    */
   documentHub?: {
     getImageSummary: () => DocumentHubImageSummary | null
+    releaseImages?: () => void
     uploadAll: () => void
     downloadAll: () => void
     checkDualLink: () => void
     openImageSettings: () => void
+    mountObjects?: (container: HTMLElement, close: () => void) => (() => boolean) | undefined
+    openSettings?: () => void
     getHint?: () => string | null
     recovery?: () => HTMLElement
   }
@@ -1269,15 +1266,15 @@ export interface DocumentUtilitiesOverlayOptions {
    *
    * `applyMarkdown` MUST be the verified Typora transaction
    * (`File.reloadContent`, one undo entry) — never disk IO / `#write` writes.
-   * `setCaptionName` is the existing caption/numbering service entry
-   * (`CaptionService.setCaption`), not a second naming system.
+   * Use the shared object planner for source names; older hosts may supply a local writer.
    */
   diagnosticFix?: {
     applyMarkdown: import('./document-diagnostic-fix-v2').MarkdownEditPort['applyMarkdown']
     /** READBACK — the EXACT text mirror (the structural serializer drops the terminal newline). */
     readMarkdownExact?(): string | null
     getSourceVersion?(): string | null
-    setCaptionName(request: import('./document-diagnostic-fix-controller').CaptionNameRequest): {
+    planCaptionName?: import('./document-diagnostic-fix-controller').DiagnosticFixEnvironment['planCaptionName']
+    setCaptionName?(request: import('./document-diagnostic-fix-controller').CaptionNameRequest): {
       ok: boolean
       reason?: string
     }
@@ -2837,6 +2834,7 @@ function normalizeHeadingSourceText(text: string): string {
 export class DocumentUtilityOverlayHost {
   isSourceLocked(): boolean { return this.editGuard?.isLocked() ?? true }
 
+  private linkIssueStyle?: HTMLStyleElement
   private root: HTMLDivElement | null = null
   private toolbarEl: HTMLDivElement | null = null
   private navigatorEl: HTMLDivElement | null = null
@@ -3036,12 +3034,12 @@ export class DocumentUtilityOverlayHost {
   /** PERFORMANCE — debounced semantic recompute (mutation bursts collapse). */
   private diagnosticsRecomputeTimer: ReturnType<typeof setTimeout> | null = null
   private diagnosticsRecomputeReason = 'DOCUMENT_MUTATION'
-  private diagnosticsRecomputeRealContentMutation = false
+  // false: source only; Element: one prose candidate; true: mixed or structural.
+  private diagnosticsRecomputeRealContentMutation: boolean | Element = false
   private diagnosticsRecomputeMaxWaitAt: number | null = null
   private snapshot: DocumentDiagnosticsSnapshot | null = null
   /** R98 — bounded first-check retry when the panel opens before reconcile committed. */
-  private initialDiagnosticsCheckAt = new Map<string, number>()
-  private initialDiagnosticsCheckCount = new Map<string, number>()
+  private initialDiagnosticsCheck?: { key: string; at: number; attempts: number; timer?: ReturnType<typeof setTimeout> }
   /** R108/R110 — the ONE recheck owned by the fix transaction (never held). */
   private diagnosticAuthoritativeRecheck = false
   /** Phase 7R.3.11.8B.5 — multi-target locate cycle cursor per diagnosticId. */
@@ -3578,11 +3576,8 @@ export class DocumentUtilityOverlayHost {
           if (!port) return { ok: false, reason: 'NO_EDITOR_PORT' }
           return port.applyMarkdown(next, expectedBefore, fenceLanguages)
         },
-        setCaptionName: (request) => {
-          const port = this.opts.diagnosticFix
-          if (!port) return { ok: false, reason: 'NO_CAPTION_PORT' }
-          return port.setCaptionName(request)
-        },
+        planCaptionName: opts.diagnosticFix?.planCaptionName,
+        setCaptionName: opts.diagnosticFix?.setCaptionName,
         repairHeadingOwnership: () => {
           const port = this.opts.diagnosticFix
           return port?.repairHeadingOwnership ? port.repairHeadingOwnership() : false
@@ -3593,6 +3588,8 @@ export class DocumentUtilityOverlayHost {
           this.diagnosticAuthoritativeRecheck = true
           try {
             this.diagnostics.recompute('DIAGNOSTIC_FIX_APPLIED')
+            // The reload can publish while busy; a matching recheck emits no second event.
+            this.admitCurrentDiagnostics('DIAGNOSTIC_FIX_APPLIED')
           } finally {
             this.diagnosticAuthoritativeRecheck = false
           }
@@ -3612,7 +3609,25 @@ export class DocumentUtilityOverlayHost {
   /** Phase 7R.3.11.8B.7.1 — latest PUBLISHED diagnostic snapshot (read-only
    *  authority for the control-surface invariant / stale-snapshot detection). */
   getSnapshot(): DocumentDiagnosticsSnapshot | null {
-    return this.diagnostics.getSnapshot()
+    const raw = this.diagnostics.getSnapshot()
+    return raw && raw === this.lastRawAdmittedSnapshot ? this.snapshot : raw
+  }
+
+  /** Preserve preview identity, but never expose a source-only blank row that
+   * Typora did not render or a provisional fast-path result as a checked fact. */
+  snapshotFor(key: string | null, markdown: string, refresh = false): DocumentDiagnosticsSnapshot | null {
+    const checked = this.diagnostics.snapshotFor(key, markdown, refresh)
+    if (!checked || this.diagnosticFixController?.isBusy()) return null
+    const raw = this.diagnostics.getSnapshot()
+    if (!raw || !this.snapshot || this.snapshot.documentKey !== key) return null
+    if (raw !== this.lastRawAdmittedSnapshot) {
+      // A provisional blank pass can outlive a NOOP publish. Only the checked
+      // frame is usable, and only after the settled source has been admitted.
+      if (this.diagnosticsRecomputeTimer != null || raw.revision !== this.snapshot.revision) return null
+      return checked
+    }
+    if (this.snapshot !== raw && checked.sourceRevision === raw.sourceRevision) return this.snapshot
+    return checked
   }
 
   /**
@@ -3620,6 +3635,18 @@ export class DocumentUtilityOverlayHost {
    * (image evidence warm). It never performs IO itself.
    */
   requestDiagnosticsRecompute(reason = 'ASYNC_EVIDENCE_READY'): void {
+    if (this.disposed) return
+    if (reason === 'DOCUMENT_SOURCE_CHANGED') {
+      // Source notifications are already coalesced on rAF. A disabled diagnostic
+      // service must not freeze the independently open resource or object tab.
+      if (!this.opts.ctx.authority.isComposing?.() && this.opts.ctx.authority.getHeadingChecks?.().enabled === false) {
+        if (this.documentHub?.isOpen() && !this.drawerOpen) this.refreshDocumentHub()
+        return
+      }
+      this.scheduleDiagnosticsRecompute(reason, false)
+      return
+    }
+    this.cancelPendingDiagnosticsRecompute()
     try { this.diagnostics.recompute(reason) } catch { /* fail-open */ }
   }
 
@@ -3959,6 +3986,40 @@ export class DocumentUtilityOverlayHost {
     this.paintCoordinator?.flushNow()
   }
 
+  private admitCurrentDiagnostics(source:string): void {
+    const current = this.diagnostics.getSnapshot()
+    if (this.admitDiagnosticsSnapshot(current,source).decision === 'ADMITTED') {
+      this.commitAdmittedSnapshot(current,source === 'ACTIVE_DOCUMENT_RECONCILE' ? 'RECONCILE' : source)
+    }
+  }
+
+  /** Paint explicit, diagnosed links outside #write. Typora can redraw its own
+   * anchors without a listener, an extra DOM pass or an edit to the source. */
+  private showLinkIssues(frame: DocumentDiagnosticsSnapshot | null): void {
+    if (!this.root) return
+    if (!this.linkIssueStyle && !frame?.diagnostics.length) return
+    const ids = new Set<string>()
+    for (const issue of frame?.diagnostics ?? []) {
+      if (issue.code !== 'OBJECT_REFERENCE_MISSING' && issue.code !== 'OBJECT_ID_DUPLICATE') continue
+      const id = issue.metadata?.['objectLinkId']
+      if (typeof id === 'string' && /^[a-z0-9_-]+$/.test(id)) ids.add(id)
+    }
+    if (!ids.size) {
+      this.linkIssueStyle?.remove()
+      this.linkIssueStyle = undefined
+      return
+    }
+    const selectors = Array.from(ids, id =>
+      'body:not(.typora-sourceview-on) #write .md-link > a.md-inner-link[title^="ic:"][href="#' + id + '"]')
+    const css = selectors.join(',') + '{text-decoration: underline wavy var(--ic-danger, #c05252) !important; text-underline-offset: .16em;}'
+    if (!this.linkIssueStyle) {
+      this.linkIssueStyle = document.createElement('style')
+      this.linkIssueStyle.dataset.inkLinkIssues = ''
+      this.root.appendChild(this.linkIssueStyle)
+    }
+    if (this.linkIssueStyle.textContent !== css) this.linkIssueStyle.textContent = css
+  }
+
   private commitAdmittedSnapshot(snapshot: DocumentDiagnosticsSnapshot | null, source: string): void {
     // TEMP-PROFILE — 分段计时，定位 commit 内的同步展示成本。
     const profileNow = (): number => (typeof performance !== 'undefined' ? performance.now() : Date.now())
@@ -3984,6 +4045,7 @@ export class DocumentUtilityOverlayHost {
       this.reconcileInternalBlankLineDiagnostics(snapshot),
     )
     this.snapshot = admitted
+    this.showLinkIssues(admitted)
     profileAfterReconcile = profileNow()
     // ── EOF-R5 §3/§4 — PASSIVE EOF VISUAL SYNC. The excess band + `多余 N 空行`
     // label used to be written ONLY by the locate/click transaction, so a passive
@@ -4070,7 +4132,6 @@ export class DocumentUtilityOverlayHost {
     // measured at this SINGLE commit boundary (after the projection is derived
     // from the SAME snapshot, so UI-count parity is a real measurement).
     this.commitEmptyDocumentShortCircuit(admitted, previousDiagnosticIds)
-    if (this.drawerOpen) this.renderDrawer()
     profileAfterDrawer = profileNow()
     // Internal Blank-Line Policy V1 §27/§33 — the source audit + the Toolbar
     // warning-count parity witness at the SAME commit boundary that drives the
@@ -4079,7 +4140,6 @@ export class DocumentUtilityOverlayHost {
     // SORT-P0 §7 — the REAL source-order audit at the SAME commit boundary.
     // 抽屉关闭时投影/排序审计是纯展示成本，不参与诊断与标记，因此跳过；
     // 打开时由 `renderDrawerBody` 在渲染边界内统一发出。
-    if (this.drawerOpen) this.emitSourceOrderAudit(this.buildDrawerProjections())
     this.checkInternalBlankLineToolbarParity(admitted)
     // ── §5 (live-update closure) — the ACTIVE visual MUST follow the PUBLISHED
     // snapshot. A stable-id fact change (blank COUNT 2→4) keeps the diagnostic
@@ -4940,6 +5000,7 @@ export class DocumentUtilityOverlayHost {
     // Diagnostics subscription → toolbar badge + live drawer re-render.
     this.disposables.push(this.diagnostics.subscribe((snapshot) => {
       if (!snapshot && this.opts.ctx.authority.getHeadingChecks?.().enabled === false) {
+        this.cancelPendingDiagnosticsRecompute()
         this.commitAdmittedSnapshot(null, 'DETECTION_DISABLED')
         this.clearHeadingDiagnosticMarkers()
         this.retireDiagnosticSelection()
@@ -4985,7 +5046,10 @@ export class DocumentUtilityOverlayHost {
     this.reconcileActiveDocument('INITIAL_ACTIVE_DOCUMENT')
 
     // Refresh diagnostics when a frame commits or a check preference changes.
-    this.opts.onDiagnosticsTrigger?.((reason) => this.reconcileActiveDocument(reason))
+    this.opts.onDiagnosticsTrigger?.(reason => {
+      if (reason === 'DOCUMENT_SOURCE_CHANGED') this.requestDiagnosticsRecompute(reason)
+      else this.reconcileActiveDocument(reason)
+    })
 
     // Phase 7R.3.11.8-B §7 — event-driven editor mutation trigger (rAF-coalesced).
     // Covers raw source / trailing-blank-line changes and live heading edits.
@@ -5002,8 +5066,22 @@ export class DocumentUtilityOverlayHost {
         // characterData that is not ours) means the diagnostic targets may have
         // MOVED, so the visual geometry must be invalidated even when the
         // diagnostics snapshot itself does not change (ROOT_R4_2).
-        if (records.some(r => !this.isPluginOverlayMutationRecord(r))) {
-          this.pendingRealContentMutation = true
+        let sameSource: boolean | undefined
+        for (const r of records) {
+          if (this.pendingRealContentMutation === true) break
+          if (this.isPluginOverlayMutationRecord(r)) continue
+          // Native math and reference-image redraws still need a normal check if the source changed.
+          const math = r.target instanceof HTMLElement && r.target.firstElementChild?.localName === 'mjx-container' &&
+            r.target.matches('.md-math-block > .md-math-container')
+          if (math || this.sameRenderedImage(r)) {
+            if (sameSource === undefined) {
+              const ctx = this.opts.ctx.authority, text = ctx.getMarkdown()
+              sameSource = text != null && !!this.diagnostics.snapshotFor(ctx.getDocumentKey(), text)
+            }
+            if (sameSource) continue
+          }
+          const textBlock = r.type === 'characterData' && r.target.parentElement?.closest('#write > p, .td-span[mdtype="table_cell"]')
+          this.pendingRealContentMutation = textBlock && (!this.pendingRealContentMutation || this.pendingRealContentMutation === textBlock) ? textBlock : true
         }
         // Phase 7R.3.11.8B.3 — content mutation also re-measures navigator
         // visibility (event-driven, rAF-coalesced; never a timer/poll).
@@ -5041,11 +5119,25 @@ export class DocumentUtilityOverlayHost {
             // semantic pass for it would start with a whole-document structural
             // serialization that can never publish (pure self-wake). Only real
             // editor content mutations may request the formal recompute.
-            if (realContentMutation) {
+            if (realContentMutation && this.liveChecksEnabled()) {
+              // Typora reloads the editor for a front-matter transaction. Only a proven
+              // presentation-only change can skip both the blank and the semantic pass.
+              if (realContentMutation === true && !this.activeGapGroup && records.some(r =>
+                r.target === editorRoot ? Array.from(r.addedNodes).some(n => n instanceof Element && n.classList.contains('md-meta-block')) :
+                  r.target.parentElement?.closest('.md-meta-block')) &&
+                this.diagnostics.acceptTableStyle()) {
+                this.refreshDocumentHub()
+                this.scheduleGeometrySync('content-mutation')
+                return
+              }
               // 空行规则快速通路：同一帧内只重算空行诊断（不再等 300ms 全量去抖）。
               // V2 §5.3 — 视觉 patch 就在本 rAF 内完成，诊断重算排在其后。
-              this.queueBlankFastRecompute(records, { visualNow: true })
-              this.scheduleDiagnosticsRecompute('DOCUMENT_MUTATION', true)
+              // Text within a single nonempty paragraph or cell cannot move a blank
+              // row. Cell edits still receive the debounced semantic check below.
+              if (this.activeGapGroup || realContentMutation === true || !realContentMutation.textContent?.trim()) {
+                this.queueBlankFastRecompute(records, { visualNow: true })
+              }
+              this.scheduleDiagnosticsRecompute('DOCUMENT_MUTATION', realContentMutation)
             }
             this.scheduleGeometrySync('content-mutation')
           })
@@ -5063,7 +5155,10 @@ export class DocumentUtilityOverlayHost {
     // loop) — and it is event-driven, never a timer / poll.
     if (typeof document !== 'undefined' && document.body && typeof MutationObserver === 'function') {
       this.internalBlankModeObserver = new MutationObserver(() => {
-        if (document.body.classList.contains('typora-sourceview-on')) this.contentBlockToolbar?.dropImageBar()
+        if (document.body.classList.contains('typora-sourceview-on')) {
+          this.contentBlockToolbar?.dropImageBar()
+          if (this.lastInternalBlankEditingMode !== 'source' && this.documentHub?.isOpen() && this.documentHub.getActiveTab() !== 'diagnostics') this.documentHub.close()
+        }
         this.reevaluateInternalBlankLineMode()
       })
       this.internalBlankModeObserver.observe(document.body, { attributes: true, attributeFilter: ['class'] })
@@ -5256,6 +5351,7 @@ export class DocumentUtilityOverlayHost {
     this.lastNavAvoidSignature = ''
     this.lastDpr = null
     this.editGuard.dispose()
+    this.showLinkIssues(null)
     this.root?.remove()
     this.root = null
     emitRuntimeAudit('DOCUMENT-UTILITY-LIFECYCLE', {
@@ -6707,7 +6803,7 @@ export class DocumentUtilityOverlayHost {
   /** §16 — the pending invalidation reason (the ONE dirty flag per frame). */
   private diagnosticVisualDirtyReason: string | null = null
   /** §7 — did the CURRENT mutation batch contain a real (non-overlay) edit? */
-  private pendingRealContentMutation = false
+  private pendingRealContentMutation: boolean | Element = false
   /** §11 — re-entrancy guard for the passive-presentation restore. */
   private restoringPassivePresentation = false
   /** §16 — the audit's "before" facts for the frame currently being reconciled. */
@@ -7019,6 +7115,16 @@ export class DocumentUtilityOverlayHost {
     // re-committed with the new fact.
     if (this.isBlockGapVisualActive()) return true
     return false
+  }
+
+  private sameRenderedImage(record: MutationRecord): boolean {
+    // Typora's updateImgRef replaces both nodes even for an unchanged definition.
+    if (record.addedNodes.length !== 1 || record.removedNodes.length !== 1) return false
+    const a = record.addedNodes[0], b = record.removedNodes[0]
+    const selector = '.md-image[md-inline="refimg"][data-ref]'
+    if (!(a instanceof HTMLElement && b instanceof HTMLElement && a.matches(selector) && b.matches(selector))) return false
+    const url = a.querySelector('img')?.getAttribute('src')
+    return !!url && url === b.querySelector('img')?.getAttribute('src') && a.dataset.ref === b.dataset.ref && a.textContent === b.textContent
   }
 
   /**
@@ -11426,15 +11532,6 @@ export class DocumentUtilityOverlayHost {
     }
   }
 
-  private ensureHeadingChild(parent: HTMLElement, className: string): HTMLElement {
-    const found = parent.querySelector(`.${className}`) as HTMLElement | null
-    if (found) return found
-    const el = document.createElement('div')
-    el.className = className
-    parent.appendChild(el)
-    return el
-  }
-
   private ensureHeadingMarkerLayer(): HTMLElement | null {
     if (this.headingMarkerLayer && this.headingMarkerLayer.isConnected) return this.headingMarkerLayer
     const docLayer = this.ensureLocateDocumentLayer()
@@ -14709,7 +14806,7 @@ export class DocumentUtilityOverlayHost {
    * 脏区间覆盖超过全文 20% / 尚无已提交快照。
    */
   private runBlankFastRecompute(): void {
-    if (this.disposed) return
+    if (!this.liveChecksEnabled()) return
     const nowMs = (): number => (typeof performance !== 'undefined' ? performance.now() : Date.now())
     const t0 = nowMs()
     const queuedAt = this.blankFastQueuedAtMs
@@ -14771,6 +14868,15 @@ export class DocumentUtilityOverlayHost {
       markdown,
       elevateHeadingIssues: this.opts.ctx.authority.getHeadingChecks?.().elevateHeadingIssues ?? false,
     })
+    // A clean-to-clean blank pass has nothing to paint. Publishing a provisional
+    // clone here would detach the admitted frame from an unchanged full recheck.
+    if (!diags.length && !base.diagnostics.length) {
+      this.blankFastCounters.runs++
+      this.emitBlankRealtimeProfile(base.documentKey, {
+        fallbackReason: degradedReason, diagnosticCount: 0, committed: false,
+      })
+      return
+    }
     const others = base.diagnostics.filter(d => d.code !== EXCESSIVE_INTERNAL_BLANK_LINES_CODE)
     const diagnostics = [...others, ...diags]
     const next: DocumentDiagnosticsSnapshot = {
@@ -18425,12 +18531,14 @@ export class DocumentUtilityOverlayHost {
   private reevaluateInternalBlankLineMode(): void {
     if (this.disposed) return
     const mode = detectDocumentEditingMode(typeof document !== 'undefined' ? document : null)
-    if (mode === this.lastInternalBlankEditingMode) return
+    if (mode === this.lastInternalBlankEditingMode && mode === this.lastDocEndBlankEditingMode) return
     const raw = this.lastRawAdmittedSnapshot
     if (raw == null) { this.lastInternalBlankEditingMode = mode; return }
-    const decided = this.reconcileInternalBlankLineDiagnostics(raw)
+    if (!this.liveChecksEnabled() || raw.documentKey !== this.opts.ctx.authority.getDocumentKey()) return
+    this.lastInternalBlankEditingMode = mode
+    this.commitAdmittedSnapshot(raw, 'EDITING_MODE_CHANGED')
+    const decided = this.snapshot
     if (decided == null) return
-    this.snapshot = decided
     this.coverageInternalBlankDecision.INTERNAL_BLANK_LINE_MODE_RE_EVALUATED_COUNT++
     emitRuntimeAudit(INTERNAL_BLANK_DECISION_AUDIT_EVENT, {
       documentKey: raw.documentKey ?? null,
@@ -18439,7 +18547,6 @@ export class DocumentUtilityOverlayHost {
       internalBlankDiagnosticCount: decided.diagnostics
         .filter(d => d.code === EXCESSIVE_INTERNAL_BLANK_LINES_CODE).length,
     })
-    if (this.drawerOpen) this.renderDrawer()
   }
 
   /** §9 — the read-only gate + coverage surface (runtime verification). */
@@ -21093,10 +21200,33 @@ export class DocumentUtilityOverlayHost {
    * invalidation stays on the rAF path (cheap) so markers never keep stale
    * coordinates while the semantic pass waits.
    */
-  private scheduleDiagnosticsRecompute(reason: string, realContentMutation: boolean): void {
-    if (this.disposed) return
+  private liveChecksEnabled(): boolean {
+    const authority = this.opts.ctx.authority
+    return !this.disposed && !authority.isComposing?.() && authority.getHeadingChecks?.().enabled !== false
+  }
+
+  private scheduleDiagnosticsRecompute(reason: string, realContentMutation: boolean | Element): void {
+    if (!this.liveChecksEnabled()) return
+    const authority = this.opts.ctx.authority
+    const key = authority.getDocumentKey()
+    if (!key) return
+    // The editor may report a late source event after the DOM pass finished.
+    // Only skip that notification, never a DOM change or an explicit recheck.
+    if (!realContentMutation && this.diagnosticsRecomputeTimer === null) {
+      const text = authority.getMarkdown()
+      if (text != null && this.diagnostics.snapshotFor(key, text)) {
+        // Undo can restore identical text before the host advances the edit revision.
+        // Rebind the visible image actions without rerunning diagnostics.
+        if (reason === 'DOCUMENT_SOURCE_CHANGED') this.refreshImagePage()
+        return
+      }
+    }
+    const first = this.diagnosticsRecomputeTimer === null
     this.diagnosticsRecomputeReason = reason
-    if (realContentMutation) this.diagnosticsRecomputeRealContentMutation = true
+    if (realContentMutation) {
+      const pending = this.diagnosticsRecomputeRealContentMutation
+      this.diagnosticsRecomputeRealContentMutation = pending && pending !== realContentMutation ? true : realContentMutation
+    }
 
     const now = Date.now()
     if (this.diagnosticsRecomputeMaxWaitAt === null) {
@@ -21109,21 +21239,53 @@ export class DocumentUtilityOverlayHost {
     this.diagnosticsRecomputeTimer = setTimeout(() => {
       this.diagnosticsRecomputeTimer = null
       this.diagnosticsRecomputeMaxWaitAt = null
-      if (this.disposed) return
+      if (!this.liveChecksEnabled() || key !== authority.getDocumentKey()) {
+        this.diagnosticsRecomputeRealContentMutation = false
+        return
+      }
+      const previous = this.diagnostics.getSnapshot()
       const pendingReason = this.diagnosticsRecomputeReason
       const realContent = this.diagnosticsRecomputeRealContentMutation
       this.diagnosticsRecomputeRealContentMutation = false
       try {
+        if (realContent && realContent !== true && realContent.isConnected && realContent.matches('#write > p') &&
+            this.diagnostics.acceptPlainParagraph(realContent.textContent ?? '')) {
+          // A max-wait pass can fall mid-keystroke. The verified prose change
+          // needs fresh image offsets only after the remaining quiet interval.
+          const remaining = DIAGNOSTICS_RECOMPUTE_DEBOUNCE_MS - delay
+          if (remaining > 0 && this.documentHub?.isOpen() && this.documentHub.getActiveTab() === 'images') {
+            this.diagnosticsRecomputeTimer = setTimeout(() => {
+              this.diagnosticsRecomputeTimer = null
+              if (this.liveChecksEnabled() && key === authority.getDocumentKey()) this.refreshDocumentHub()
+            }, remaining)
+          } else this.refreshDocumentHub()
+          return
+        }
         this.diagnostics.recompute(pendingReason)
       } catch { /* fail-open: observability must never break the editor */ }
       // ── V5.14-R3 §P11 §10 — the stale fill width / chip anchor is rebuilt
       // once from the freshly committed snapshot.
       if (realContent) this.reconcileHeadingContentEdits(pendingReason)
+      if (previous === this.diagnostics.getSnapshot()) this.refreshDocumentHub()
     }, delay)
+    if (first && this.snapshot && !this.snapshot.errorCount && !this.snapshot.warningCount) this.refreshDocumentHub(true)
   }
 
   /** Cancel a pending debounced recompute (dispose / authoritative reconcile). */
   private cancelPendingDiagnosticsRecompute(): void {
+    if (this.initialDiagnosticsCheck?.timer != null) {
+      clearTimeout(this.initialDiagnosticsCheck.timer)
+      this.initialDiagnosticsCheck.timer = undefined
+    }
+    if (this.blankFastRaf != null) {
+      if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(this.blankFastRaf)
+      this.blankFastRaf = null
+    }
+    this.blankFastDirtyRanges = []
+    this.blankFastRequiresFullScan = false
+    this.blankFastFullScanReason = null
+    this.blankFastVisualStage = null
+    this.blankFastQueuedAtMs = null
     if (this.diagnosticsRecomputeTimer !== null) {
       clearTimeout(this.diagnosticsRecomputeTimer)
       this.diagnosticsRecomputeTimer = null
@@ -21137,8 +21299,21 @@ export class DocumentUtilityOverlayHost {
     this.contentBlockToolbar?.syncGeometry()
   }
 
+  closeImagePanel(): void {
+    if (this.documentHub?.getActiveTab() === 'images') this.documentHub.close()
+  }
+
+  closeImageEditor(): void { this.contentBlockToolbar?.dropImageBar() }
+
   openImageEditor(img: HTMLImageElement): void {
     if (!this.disposed) this.contentBlockToolbar?.openImageEditor(img)
+  }
+
+  captureObjectEditFolds() { return this.disposed ? undefined : this.contentBlockToolbar?.captureObjectEditFolds() }
+  foldState() { return this.disposed ? undefined : this.contentBlockToolbar?.foldState() }
+  codeBlock(index: number) { return this.disposed ? undefined : this.contentBlockToolbar?.codeBlock(index) }
+  setCodeFolded(index: number, fence: HTMLElement, folded: boolean) {
+    return !this.disposed && !!this.contentBlockToolbar?.setCodeFolded(index,fence,folded)
   }
 
   setAllCodeFolded(folded: boolean): void {
@@ -21684,6 +21859,7 @@ export class DocumentUtilityOverlayHost {
       if (full) {
         // V5.2 — a real document switch collapses the expandable toolbar and
         // drops the previous document's detail list.
+        this.showLinkIssues(null)
         this.documentHub?.resetDocument()
         this.drawerListEl?.replaceChildren()
         this.drawerFilter = 'all'
@@ -21725,13 +21901,7 @@ export class DocumentUtilityOverlayHost {
       // to the consumer NOW, even when the producer deduped (NOOP) and would
       // never emit another publish. Consumer dedupe (ALREADY_ADMITTED) keeps
       // this idempotent.
-      {
-        const authoritative = this.diagnostics.getSnapshot()
-        const admission = this.admitDiagnosticsSnapshot(authoritative, 'ACTIVE_DOCUMENT_RECONCILE')
-        if (admission.decision === 'ADMITTED') {
-          this.commitAdmittedSnapshot(authoritative, 'RECONCILE')
-        }
-      }
+      this.admitCurrentDiagnostics('ACTIVE_DOCUMENT_RECONCILE')
       this.renderLockButton()
       // V4 BUG-A — never reuse the stale EMPTY `suppressed` presentation after
       // EMPTY→ACTIVE: recompute it now (geometry pass refines width later).
@@ -21902,6 +22072,9 @@ export class DocumentUtilityOverlayHost {
   /** NO_ACTIVE_DOCUMENT state: clear stale projection + suppress + clean locate. */
   private applyNoActiveDocumentState(): void {
     // Order: clear projected DOM first, then hide (per §12) — never a re-scan.
+    this.cancelPendingDiagnosticsRecompute()
+    this.initialDiagnosticsCheck = undefined
+    this.showLinkIssues(null)
     this.clearToolbarProjection()
     this.applyToolbarPresentation('suppressed') // keeps the single toolbar instance
     if (this.drawerOpen) this.setDrawerOpen(false)
@@ -22171,6 +22344,7 @@ export class DocumentUtilityOverlayHost {
     if (presentationChanged) {
       this.toolbarEl.dataset.presentation = presentation
       // suppressed hides WITHOUT destroying the node (single instance kept).
+      if (presentation === 'suppressed') this.documentHub?.close()
       this.toolbarEl.hidden = presentation === 'suppressed'
       this.toolbarEl.setAttribute('aria-hidden', String(presentation === 'suppressed'))
       this.lastToolbarPresentation = presentation
@@ -23746,12 +23920,14 @@ export class DocumentUtilityOverlayHost {
     this.documentHub = new DocumentHubController({
       mountEl: mount,
       actions: {
-        recheck: () => { void this.diagnostics.recompute('DOCUMENT_HUB_RECHECK') },
+        recheck: () => { this.requestDiagnosticsRecompute('DOCUMENT_HUB_RECHECK'); this.refreshDocumentHub() },
         toggleLock: () => this.toggleLock(),
         uploadAll: () => { this.opts.documentHub?.uploadAll() },
         downloadAll: () => { this.opts.documentHub?.downloadAll() },
         dualLink: () => { this.opts.documentHub?.checkDualLink() },
         openImageSettings: () => { this.opts.documentHub?.openImageSettings() },
+        mountObjects: this.opts.documentHub?.mountObjects,
+        openSettings: this.opts.documentHub?.openSettings,
         locateDiagnostic: (diagnosticId) => this.locateDiagnostic(diagnosticId),
         fixDiagnostic: (diagnosticId) => this.diagnosticFixController?.startDiagnostic(diagnosticId),
         fixAllAuto: () => this.diagnosticFixController?.startAllAuto(),
@@ -23772,7 +23948,7 @@ export class DocumentUtilityOverlayHost {
       },
       diagnosticList: this.drawerEl,
       onOpen: () => this.refreshDocumentHub(),
-      onDiagnosticsShown: () => this.renderDrawer(),
+      onImagesHidden: () => this.opts.documentHub?.releaseImages?.(),
       onDiagnosticsHidden: () => this.retireDiagnosticSelection(),
     })
     this.documentHub.mount()
@@ -23928,7 +24104,6 @@ export class DocumentUtilityOverlayHost {
       entry.addEventListener('click', () => this.openDrawer('all'))
       control.appendChild(entry)
     }
-    this.refreshDocumentHub()
   }
 
   /**
@@ -23940,9 +24115,13 @@ export class DocumentUtilityOverlayHost {
    * V5.1 — push the authoritative status into the ONE status square / hub.
    * Called on every diagnostics publish, document switch and lock transition.
    */
-  private refreshDocumentHub(): void {
+  refreshImagePage(): void {
+    if (!this.disposed && this.documentHub?.isOpen() && this.documentHub.getActiveTab() === 'images') this.refreshDocumentHub()
+  }
+
+  private refreshDocumentHub(pending = false): void {
     try {
-      this.refreshDocumentHubUnsafe()
+      this.refreshDocumentHubUnsafe(pending)
     } catch (error) {
       // Fail-open: the hub is presentation-only. A failure here must NEVER
       // break the diagnostics / geometry / navigator pipeline.
@@ -23950,7 +24129,7 @@ export class DocumentUtilityOverlayHost {
     }
   }
 
-  private refreshDocumentHubUnsafe(): void {
+  private refreshDocumentHubUnsafe(pending: boolean): void {
     const hub = this.documentHub
     if (!hub) return
     const projection = deriveDocumentProblemsProjection(this.snapshot)
@@ -23970,18 +24149,26 @@ export class DocumentUtilityOverlayHost {
     // R98 — never leave an initialized document in a fabricated "未检查" state
     // just because the panel was opened before the first reconcile committed.
     // ONE bounded retry per document; it reuses the production recompute.
-    if (documentPath != null && documentKey != null
+    const enabled = this.opts.ctx.authority.getHeadingChecks?.().enabled !== false
+    if (enabled && documentPath != null && documentKey != null
       && (this.snapshot == null || snapshotStale)) {
-      const last = this.initialDiagnosticsCheckAt.get(documentKey) ?? 0
-      const attempts = this.initialDiagnosticsCheckCount.get(documentKey) ?? 0
-      if (attempts < 3 && Date.now() - last > 1500) {
-        this.initialDiagnosticsCheckAt.set(documentKey, Date.now())
-        this.initialDiagnosticsCheckCount.set(documentKey, attempts + 1)
-        setTimeout(() => {
+      const last = this.initialDiagnosticsCheck?.key === documentKey ? this.initialDiagnosticsCheck : undefined
+      const attempts = last?.attempts ?? 0
+      if (attempts < 3 && (!last || Date.now() - last.at > 1500)) {
+        if (this.initialDiagnosticsCheck?.timer != null) clearTimeout(this.initialDiagnosticsCheck.timer)
+        this.initialDiagnosticsCheck = { key: documentKey, at: Date.now(), attempts: attempts + 1 }
+        this.initialDiagnosticsCheck.timer = setTimeout(() => {
+          if (this.initialDiagnosticsCheck?.key !== documentKey) return
+          this.initialDiagnosticsCheck.timer = undefined
+          if (!this.liveChecksEnabled() || documentKey !== this.opts.ctx.authority.getDocumentKey() || this.snapshot?.documentKey === documentKey) return
           try { this.diagnostics.recompute('DOCUMENT_HUB_INITIAL_CHECK') } catch { /* fail-open */ }
           try { this.refreshDocumentHub() } catch { /* fail-open */ }
         }, 0)
       }
+    }
+    if (this.initialDiagnosticsCheck && (!enabled || this.snapshot?.documentKey === documentKey)) {
+      if (this.initialDiagnosticsCheck.timer != null) clearTimeout(this.initialDiagnosticsCheck.timer)
+      this.initialDiagnosticsCheck = undefined
     }
     const noDoc = documentPath == null
       || snapshotStale
@@ -23990,13 +24177,13 @@ export class DocumentUtilityOverlayHost {
     // V5.2 STATUS-AUTHORITY — the visible list and the square counts come from
     // the SAME admitted snapshot and the SAME document-domain projection.
     // Duplicate/stale runtime diagnostics can no longer inflate one of them.
-    const snapshotDiagnostics = noDoc ? [] : selectDocumentDiagnostics(this.snapshot?.diagnostics ?? [])
+    const snapshotDiagnostics = noDoc || !this.drawerOpen ? [] : selectDocumentDiagnostics(this.snapshot?.diagnostics ?? [])
     const diagnosticsById = new Map(snapshotDiagnostics.map(d => [d.id, d]))
-    const projections = sortProjectionsByDocumentPosition(
+    const projections = !snapshotDiagnostics.length ? [] : sortProjectionsByDocumentPosition(
       flattenDiagnosticsToProjections(snapshotDiagnostics, this.buildDocumentPositionContext()),
     )
     const captionPortAvailable = this.opts.diagnosticFix != null
-      && typeof this.opts.diagnosticFix.setCaptionName === 'function'
+      && !!(this.opts.diagnosticFix.planCaptionName || this.opts.diagnosticFix.setCaptionName)
       && typeof this.opts.diagnosticFix.applyMarkdown === 'function'
     const diagnostics = projections.map((projection) => {
       const diagnostic = diagnosticsById.get(projection.diagnosticId)
@@ -24045,8 +24232,8 @@ export class DocumentUtilityOverlayHost {
     // warning stays ONE warning; the list still renders N clickable rows.
     const facts = {
       hasDocument: documentPath != null,
-      diagnosticsEnabled: this.opts.ctx.authority.getHeadingChecks?.().enabled !== false,
-      checking: false,
+      diagnosticsEnabled: enabled,
+      checking: this.diagnosticsRecomputeTimer !== null && !projection.errorCount && !projection.warningCount,
       structuralVerified: this.snapshot?.statusVerified ?? (this.snapshot?.structuralVerified !== false),
       hasProjection: projection.hasProjection && !noDoc,
       errorCount: noDoc ? 0 : projection.errorCount,
@@ -24054,9 +24241,10 @@ export class DocumentUtilityOverlayHost {
       hintCount: noDoc ? 0 : projection.hintCount,
     }
     const view = buildDocumentStatusView(facts, locked)
+    if (pending && !noDoc && view.code === 'CHECKING' && hub.updatePendingImageStatus(view)) return
     // Opening triggers onOpen after isOpen becomes true. The status square
     // never consumes the asset summary or its asynchronous index refresh.
-    const image = hub.isOpen() && !noDoc ? this.opts.documentHub?.getImageSummary?.() ?? null : null
+    const image = hub.isOpen() && hub.getActiveTab() === 'images' && documentPath && !snapshotStale ? this.opts.documentHub?.getImageSummary?.() ?? null : null
     const model = buildDocumentHubModel({
       documentPath,
       saved: documentPath != null,
@@ -24170,6 +24358,19 @@ export class DocumentUtilityOverlayHost {
         })
       }
     }
+  }
+
+  documentLock() {
+    const key = this.opts.ctx.authority.getDocumentKey()
+    if (!key || document.body.classList.contains('typora-sourceview-on')) return
+    const state = this.editGuard.observe(this.lockState.get(key) ?? false)
+    if (!state) return
+    return { ...state,set:(next:boolean) => {
+      if (key !== this.opts.ctx.authority.getDocumentKey() || this.editGuard.observe(state.locked)?.stamp !== state.stamp ||
+          (this.lockState.get(key) ?? false) !== state.locked) return false
+      if (state.locked !== next) this.toggleLock()
+      return this.editGuard.observe(next)?.root === state.root && this.lockState.get(key) === next
+    } }
   }
 
   private toggleLock(): void {
@@ -25678,7 +25879,7 @@ export class DocumentUtilityOverlayHost {
   }
 
   private renderDrawerBody(): void {
-    if (!this.drawerEl || !this.drawerListEl) return
+    if (!this.drawerEl || !this.drawerListEl || !this.drawerOpen) return
     const snapshot = this.snapshot
     const activeKey = this.opts.ctx.authority.getDocumentKey()
     if (!snapshot || snapshot.documentKey == null || snapshot.documentKey !== activeKey) {
@@ -25689,11 +25890,8 @@ export class DocumentUtilityOverlayHost {
       this.drawerRowMountGeneration++
       this.lastDrawerStructureSignature = null
       this.lastDrawerContentSignature = null
-      // Phase 7R.3.11.4 — never render stale items: show a pending placeholder.
-      const pending = document.createElement('div')
-      pending.className = 'inkchapter-doc-drawer__item--empty'
-      pending.textContent = snapshot && snapshot.documentKey !== activeKey ? '正在刷新当前文档…' : '没有活动文档'
-      this.drawerListEl.replaceChildren(pending)
+      this.drawerEl.hidden = true
+      this.drawerListEl.replaceChildren()
       emitRuntimeAudit('DOCUMENT-UTILITY-DIAGNOSTIC-SNAPSHOT', {
         action: 'DRAWER_RENDERED',
         documentKey: snapshot?.documentKey ?? null,
@@ -25712,6 +25910,16 @@ export class DocumentUtilityOverlayHost {
     // severity counts are document-only.
     const documentDiagnostics = this.documentDiagnostics()
     const documentCounts = countDocumentSeverities(documentDiagnostics)
+    this.drawerEl.hidden = !documentDiagnostics.length
+    if (!documentDiagnostics.length) {
+      this.drawerListEl.replaceChildren()
+      this.lastDrawerStructureSignature = this.lastDrawerContentSignature = null
+      this.scheduleDrawerContentAudit()
+      return
+    }
+    const header = this.drawerFiltersEl?.parentElement
+    const singleSeverity = [documentCounts.error, documentCounts.warning, documentCounts.info].filter(count => count > 0).length <= 1
+    if (header) header.hidden = singleSeverity && documentDiagnostics.length < 4 && this.drawerFilter === 'all' && this.drawerTypeFilter === 'all' && !this.drawerGrouped
     // §5/§8/§16 — decide the update MODE from the STRUCTURE signature BEFORE any
     // DOM write. `ACTIVE_PATCH` (row set unchanged) must NEVER rebuild the list.
     const projections = this.buildDrawerProjections()
@@ -25886,17 +26094,7 @@ export class DocumentUtilityOverlayHost {
     }
     this.drawerListEl.replaceChildren()
     this.drawerRowMountGeneration++
-    if (documentDiagnostics.length === 0) {
-      const ok = document.createElement('div')
-      ok.className = 'inkchapter-doc-drawer__item--empty'
-      const icon = document.createElement('span')
-      icon.className = 'inkchapter-doc-drawer__empty-icon'
-      setIcon(icon, 'check')
-      const label = document.createElement('span')
-      label.textContent = '检测通过'
-      ok.append(icon, label)
-      this.drawerListEl.appendChild(ok)
-    } else if (filtered.length === 0) {
+    if (filtered.length === 0) {
       // Current filter yields nothing after a live refresh — show neutral hint.
       const none = document.createElement('div')
       none.className = 'inkchapter-doc-drawer__item--empty'
@@ -26437,19 +26635,6 @@ export class DocumentUtilityOverlayHost {
     if (this.activeVisualTargetKeySet.size > 1) {
       this.countersActiveStateMachineV2.activeWithMultipleTargets++
     }
-  }
-
-  /**
-   * §6 — the lease release is OWNER-GUARDED: an old owner's late release must
-   * never release the NEW owner's lease. Returns true when the release applied.
-   */
-  private releaseActiveLocateVisualLeaseForOwner(owner: DiagnosticVisualOwnerV2 | null, reason: string): boolean {
-    if (!this.isOwnerCurrentV2(owner)) {
-      this.dropStaleCallbackV2('releaseActiveLocateVisualLease', owner)
-      return false
-    }
-    this.releaseActiveLocateVisualLease(reason)
-    return true
   }
 
   /**
@@ -27367,62 +27552,15 @@ export class DocumentUtilityOverlayHost {
     }
   }
 
-  /** Executes one locate transaction. Sync failures unlock immediately; async
-   *  scroll-settle completion unlocks inside the settle callback. */
-  private runLocateTransaction(
-    tx: NonNullable<DocumentUtilityOverlayHost['activeLocateTx']>,
-    diagnosticId: string,
-    targetIndexOverride?: number,
-  ): void {
-    const snapshot = this.diagnostics.getSnapshot()
-    let diag = snapshot?.diagnostics.find(d => d.id === diagnosticId) ?? null
-    let refreshed = false
-    if (!diag) {
-      this.diagnostics.recompute('LOCATE_BOUNDED_REFRESH')
-      refreshed = true
-      diag = this.diagnostics.getSnapshot()?.diagnostics.find(d => d.id === diagnosticId) ?? null
-      if (!diag) {
-        this.emitLocateAudit(diagnosticId, null, 'NOT_FOUND', 'DIAGNOSTIC_GONE_AFTER_BOUNDED_REFRESH', 0, null)
-        this.finishLocateTransaction(tx, false, 'DIAGNOSTIC_GONE')
-        return
-      }
-    }
-    const currentKey = this.opts.ctx.authority.getDocumentKey()
-    if (diag.documentKey && currentKey && diag.documentKey !== currentKey) {
-      if (!refreshed) {
-        this.diagnostics.recompute('LOCATE_BOUNDED_REFRESH')
-        diag = this.diagnostics.getSnapshot()?.diagnostics.find(d => d.id === diagnosticId) ?? null
-      }
-      if (!diag || (diag.documentKey && currentKey && diag.documentKey !== currentKey)) {
-        this.emitLocateAudit(diagnosticId, diag, 'WRONG_DOCUMENT', 'DIAGNOSTIC_BELONGS_TO_ANOTHER_DOCUMENT', 0, null)
-        this.finishLocateTransaction(tx, false, 'WRONG_DOCUMENT')
-        return
-      }
-    }
+  /** Resolve the verified snapshot without cycling the drawer or advancing its cursor. */
+  resolveCheckedLocation(diag: DocumentDiagnostic, targetIndex: number) {
+    const key = this.opts.ctx.authority.getDocumentKey()
+    if (!key || this.activeLocateTx) return
+    return resolveDiagnosticLocation(diag,diag.location,this.locationContext(key,diag),targetIndex)
+  }
 
-    // Phase 7R.3.11.8B.7.7 — READ the committed target index; the cursor is
-    // advanced ONLY on successful completion (real scroll settle + highlight).
-    let targetIndex = 0
-    const targetCount = diag.location?.kind === 'multi-target' && diag.location.targets.length > 0
-      ? diag.location.targets.length
-      : 1
-    if (diag.location?.kind === 'multi-target' && targetCount > 0) {
-      // V5.14-R1 §5/§33 — a Drawer occurrence row locates ITS OWN target; only a
-      // row-less (legacy) call falls back to the cycling cursor.
-      targetIndex = targetIndexOverride != null && Number.isFinite(targetIndexOverride)
-        ? Math.max(0, Math.min(targetCount - 1, Math.floor(targetIndexOverride)))
-        : (this.multiTargetCursor.get(diagnosticId) ?? 0) % targetCount
-    }
-    tx.targetIndex = targetIndex
-    tx.targetCount = targetCount
-    this.lastLocateTargetCounts.set(diagnosticId, targetCount)
-    // Target Group V1 §13 — the ONE group locate member index (must stay 0 = the
-    // scroll anchor). Recorded so a divergence from the state owner is provable.
-    if (this.isTargetGroupDiagnostic(diagnosticId)) {
-      this.lastTargetGroupLocateMemberIndex = targetIndex
-    }
-
-    const resolveCtx: DiagnosticLocationResolveContext = {
+  private locationContext(currentKey: string | null, diag: DocumentDiagnostic): DiagnosticLocationResolveContext {
+    return {
       documentKey: currentKey,
       getRoot: () => resolveBusinessContentRoot(),
       // V1 §21 — the CURRENT source generation for the stale-revision guard.
@@ -27482,6 +27620,64 @@ export class DocumentUtilityOverlayHost {
         return element != null ? { element, strategy: 'CANONICAL_GAP_BOUNDARY' } : null
       },
     }
+  }
+
+  /** Executes one locate transaction. Sync failures unlock immediately; async
+   *  scroll-settle completion unlocks inside the settle callback. */
+  private runLocateTransaction(
+    tx: NonNullable<DocumentUtilityOverlayHost['activeLocateTx']>,
+    diagnosticId: string,
+    targetIndexOverride?: number,
+  ): void {
+    const snapshot = this.diagnostics.getSnapshot()
+    let diag = snapshot?.diagnostics.find(d => d.id === diagnosticId) ?? null
+    let refreshed = false
+    if (!diag) {
+      this.diagnostics.recompute('LOCATE_BOUNDED_REFRESH')
+      refreshed = true
+      diag = this.diagnostics.getSnapshot()?.diagnostics.find(d => d.id === diagnosticId) ?? null
+      if (!diag) {
+        this.emitLocateAudit(diagnosticId, null, 'NOT_FOUND', 'DIAGNOSTIC_GONE_AFTER_BOUNDED_REFRESH', 0, null)
+        this.finishLocateTransaction(tx, false, 'DIAGNOSTIC_GONE')
+        return
+      }
+    }
+    const currentKey = this.opts.ctx.authority.getDocumentKey()
+    if (diag.documentKey && currentKey && diag.documentKey !== currentKey) {
+      if (!refreshed) {
+        this.diagnostics.recompute('LOCATE_BOUNDED_REFRESH')
+        diag = this.diagnostics.getSnapshot()?.diagnostics.find(d => d.id === diagnosticId) ?? null
+      }
+      if (!diag || (diag.documentKey && currentKey && diag.documentKey !== currentKey)) {
+        this.emitLocateAudit(diagnosticId, diag, 'WRONG_DOCUMENT', 'DIAGNOSTIC_BELONGS_TO_ANOTHER_DOCUMENT', 0, null)
+        this.finishLocateTransaction(tx, false, 'WRONG_DOCUMENT')
+        return
+      }
+    }
+
+    // Phase 7R.3.11.8B.7.7 — READ the committed target index; the cursor is
+    // advanced ONLY on successful completion (real scroll settle + highlight).
+    let targetIndex = 0
+    const targetCount = diag.location?.kind === 'multi-target' && diag.location.targets.length > 0
+      ? diag.location.targets.length
+      : 1
+    if (diag.location?.kind === 'multi-target' && targetCount > 0) {
+      // V5.14-R1 §5/§33 — a Drawer occurrence row locates ITS OWN target; only a
+      // row-less (legacy) call falls back to the cycling cursor.
+      targetIndex = targetIndexOverride != null && Number.isFinite(targetIndexOverride)
+        ? Math.max(0, Math.min(targetCount - 1, Math.floor(targetIndexOverride)))
+        : (this.multiTargetCursor.get(diagnosticId) ?? 0) % targetCount
+    }
+    tx.targetIndex = targetIndex
+    tx.targetCount = targetCount
+    this.lastLocateTargetCounts.set(diagnosticId, targetCount)
+    // Target Group V1 §13 — the ONE group locate member index (must stay 0 = the
+    // scroll anchor). Recorded so a divergence from the state owner is provable.
+    if (this.isTargetGroupDiagnostic(diagnosticId)) {
+      this.lastTargetGroupLocateMemberIndex = targetIndex
+    }
+
+    const resolveCtx = this.locationContext(currentKey,diag)
     let result = resolveDiagnosticLocation(diag, diag.location, resolveCtx, targetIndex)
 
     if (result.decision === 'RESOLVED') {
@@ -35100,21 +35296,6 @@ export class DocumentUtilityOverlayHost {
     this.locateDiagnostic(p.diagnosticId, p.targetIndex)
   }
 
-  /** V5.1 — EXPLICIT Problems-Control toggle (no blind `visible = !visible`).
-   *  From LOCATE_COLLAPSE the same click is REOPEN, never CLOSE. */
-  private toggleDrawer(): void {
-    const action = resolveProblemsControlAction(this.getDrawerPresentationMode(), this.drawerOpen)
-    if (action === 'REOPEN') {
-      this.releaseDrawerRecoveryLease('TOOLBAR_REOPEN')
-      if (this.drawerCollapseActive) this.setDrawerCollapseForLocate(false)
-      if (!this.drawerOpen) this.openDrawer(this.drawerFilter)
-    } else if (action === 'CLOSE') {
-      this.closeDrawer()
-    } else {
-      this.openDrawer(this.drawerFilter)
-    }
-  }
-
   /**
    * Phase 7R.3.11.6 — SINGLE Drawer state authority: open and close share this
    * entry so every state change ALWAYS schedules a geometry recompute. Drawer
@@ -35132,6 +35313,31 @@ export class DocumentUtilityOverlayHost {
     if (nextOpen) this.documentHub?.switchTab('diagnostics')
     else this.documentHub?.close()
     this.scheduleGeometrySync(nextOpen ? 'drawer-open' : 'drawer-close')
+  }
+
+  setDiagnosticPanel(next: PanelRequest): PanelResult | undefined {
+    const hub = this.documentHub, list = this.drawerListEl, key = this.opts.ctx.authority.getDocumentKey()
+    if (!key || this.disposed || !hub || !list || this.snapshot?.documentKey !== key || this.activeLocateTx ||
+        this.diagnosticFixController?.isBusy() || hub.isFixPanelOpen() || (hub.isOpen() && !this.drawerOpen)) return
+    if (!next.open) {
+      if (this.drawerOpen) this.closeDrawer()
+      if (hub.isOpen() || hub.getPanelElement()?.hidden === false) return
+      return { open:false,severity:this.drawerFilter,type:this.drawerTypeFilter,sort:this.drawerSortMode,grouped:this.drawerGrouped,total:0,rendered:0 }
+    }
+    this.drawerTypeFilter = next.type
+    this.drawerSortMode = next.sort
+    this.drawerGrouped = next.grouped
+    this.openDrawer(next.severity)
+    const panel = hub.getPanelElement()
+    if (!panel?.isConnected || panel.hidden || !panel.contains(list) || !this.drawerOpen || hub.isFixPanelOpen() ||
+        key !== this.opts.ctx.authority.getDocumentKey() || this.snapshot?.documentKey !== key) return
+    const state = { open:true,severity:this.drawerFilter,type:this.drawerTypeFilter,sort:this.drawerSortMode,grouped:this.drawerGrouped }
+    if (this.documentDiagnostics().length && (
+      this.drawerFiltersEl?.querySelector('[aria-selected="true"]')?.getAttribute('data-filter') !== state.severity ||
+      this.drawerViewOrderEl?.querySelector<HTMLSelectElement>('[data-sort]')?.value !== state.sort ||
+      this.drawerViewOrderEl?.querySelector<HTMLSelectElement>('[data-type]')?.value !== state.type ||
+      this.drawerViewOrderEl?.querySelector('[data-group-toggle]')?.getAttribute('aria-pressed') !== String(state.grouped))) return
+    return readPanelRows(state,list,filterProjectionsByProblemType(filterProjectionsBySeverity(this.buildDrawerProjections(),state.severity),state.type))
   }
 
   /** V5.1 — explicit intent open. LOCATE_COLLAPSE never blocks a user OPEN:

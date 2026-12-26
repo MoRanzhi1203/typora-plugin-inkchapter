@@ -42,7 +42,7 @@ describe('GitHub connection test', () => {
           status: 200,
           json: {
             default_branch: 'main',
-            private: false,
+            private: false, visibility: 'public', full_name: 'octocat/image-bed',
             permissions: { push: true },
           },
         },
@@ -66,7 +66,7 @@ describe('GitHub connection test', () => {
         '/user': { status: 200, json: {} },
         [repoPath]: {
           status: 200,
-          json: { default_branch: 'trunk', private: false, permissions: { push: true } },
+          json: { default_branch: 'trunk', private: false, visibility: 'public', full_name: 'octocat/image-bed', permissions: { push: true } },
         },
         [`${repoPath}/branches/trunk`]: { status: 200, json: {} },
       }),
@@ -109,7 +109,7 @@ describe('GitHub connection test', () => {
       token: TOKEN,
       request: requester({
         '/user': { status: 200, json: {} },
-        [repoPath]: { status: 200, json: { default_branch: 'main', private: false, permissions: { push: true } } },
+        [repoPath]: { status: 200, json: { default_branch: 'main', private: false, visibility: 'public', full_name: 'octocat/image-bed', permissions: { push: true } } },
         [branchPath]: { status: 404 },
       }),
     })
@@ -124,7 +124,7 @@ describe('GitHub connection test', () => {
       token: TOKEN,
       request: requester({
         '/user': { status: 200, json: {} },
-        [repoPath]: { status: 200, json: { default_branch: 'main', private: false, permissions: { push: false } } },
+        [repoPath]: { status: 200, json: { default_branch: 'main', private: false, visibility: 'public', full_name: 'octocat/image-bed', permissions: { push: false } } },
         [branchPath]: { status: 200, json: {} },
       }),
     })
@@ -169,7 +169,7 @@ describe('GitHub connection test', () => {
       token: TOKEN,
       request: requester({
         '/user': { status: 200, json: {} },
-        [repoPath]: { status: 200, json: { default_branch: 'main', private: false, permissions: { push: true } } },
+        [repoPath]: { status: 200, json: { default_branch: 'main', private: false, visibility: 'public', full_name: 'octocat/image-bed', permissions: { push: true } } },
         [branchPath]: { status: 200, json: {} },
       }),
     })

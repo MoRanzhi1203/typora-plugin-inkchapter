@@ -84,13 +84,32 @@ export function validateRemoteImageUrl(raw: string): RemoteImageUrlValidation {
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
     return { ok: false, normalized: null, reason: 'UNSUPPORTED_PROTOCOL' }
   }
-  if (url.username || url.password) {
+  const sensitive = /^(?:access[_-]?token|token|auth|authorization|api[_-]?key|signature|sig|x-(?:amz|goog)-(?:signature|credential|security-token))$/i
+  if (url.username || url.password || Array.from(url.searchParams.keys()).some(key => sensitive.test(key))) {
     return { ok: false, normalized: null, reason: 'CREDENTIALS_NOT_ALLOWED' }
   }
   if (isBlockedHostname(url.hostname)) {
     return { ok: false, normalized: null, reason: 'BLOCKED_HOST' }
   }
   return { ok: true, normalized: url.toString() }
+}
+
+
+/** Anonymous transport only. Keep the original locator for asset identity and document edits. */
+export function imageRequestTarget(normalized: string) {
+  const url = new URL(normalized)
+  const contents = url.origin === 'https://api.github.com'
+    && /^\/repos\/[\w-]+\/[\w.-]+\/contents\/.+/.test(url.pathname)
+  if (url.origin === 'https://github.com') {
+    const page = /^\/([\w-]+\/[\w.-]+)\/(?:blob|raw)\/([^/]+)\/(.+)$/.exec(url.pathname)
+    if (page) {
+      url.hostname = 'raw.githubusercontent.com'
+      url.pathname = '/' + page[1] + '/' + page[2].replace(/%2f/ig, '/') + '/' + page[3]
+      url.search = ''
+      url.hash = ''
+    }
+  }
+  return { url: url.href, contents }
 }
 
 export function extensionForContentType(contentType: string | null): string | null {

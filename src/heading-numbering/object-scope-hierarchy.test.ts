@@ -16,11 +16,11 @@
 import { describe, expect, it } from 'vitest'
 import type { HeadingDescriptor, HeadingNumberingSettings } from './heading-types'
 import { getPresetLevels } from './presets'
-import { buildHeadingNumberingSnapshotForRevision } from './heading-numbering-snapshot'
+import { HeadingNumberingAuthority, buildHeadingNumberingSnapshotForRevision } from './heading-numbering-snapshot'
 import { planFormulaSemanticNumbers } from './formula-semantic-planner'
 import type { ObjectNumberingConfig } from './object-numbering-engine'
 import {
-  formatObjectNumberFromComponents,
+  formatObjectScopeNumber,
   resolveDisplayPrefixScope,
 } from './object-scope-config'
 import type { NumberingStart } from './semantic-heading-types'
@@ -59,7 +59,7 @@ function displayNumber(
   const scope = resolveDisplayPrefixScope('formula', componentCount, 'dash', state, byId)!
   return {
     components: [...scope.components],
-    number: formatObjectNumberFromComponents(scope.components, scope.style, 1),
+    number: formatObjectScopeNumber(scope, 1),
     scopeKey: scope.scopeKey,
   }
 }
@@ -70,6 +70,24 @@ const formulaConfig = (preset: ObjectNumberingConfig['preset']): ObjectNumbering
 })
 
 describe('R12 formula numbering follows the visible heading hierarchy', () => {
+  it('tracks appendix markers across a heading rename without changing numeric counters', () => {
+    const authority = new HeadingNumberingAuthority()
+    const commit = (title: string) => authority.commit([hd('b',2),hd('app',2,title),hd('s',3)],settings('h2'))
+    const first = commit('附录 A 结果')
+    expect(displayNumber(first,'s',2)).toMatchObject({ components:[2,1], number:'A.1-1' })
+    expect(displayNumber(first,'s',0).number).toBe('1')
+    expect(commit('附录 A 补充').revision).toBe(first.revision)
+    expect(displayNumber(commit('Appendix B Results'),'s',1).number).toBe('B-1')
+    expect(displayNumber(commit('讨论'),'s',1).number).toBe('2-1')
+  })
+
+  it('formats the existing appendix preset even without source numbering', () => {
+    const snap = buildHeadingNumberingSnapshotForRevision([hd('a',2),hd('b',2)], {
+      ...settings('h2'), preset:'appendix-hierarchical', levels:getPresetLevels('appendix-hierarchical'),
+    })
+    expect(displayNumber(snap,'b',1).number).toBe('B-1')
+  })
+
   it('keeps the section component when an intermediate heading is unnumbered', () => {
     const snap = snapshot(
       [hd('c', 1, '第一章'), hd('u', 2, '附注'), hd('s', 3, '数据')],

@@ -9,6 +9,15 @@ export function documentBinding(app: App) {
     readActivePath: () => resolveActiveDocumentPath(app.workspace.activeFile) })
 }
 
+// Typora 1.6.7 blurs the old language field during Editor.reset, when its CID
+// can already belong to a table cell in the next document. Finish native undo
+// registration while the outgoing editor still owns that CID.
+export function finishFenceLanguageEdit(app: App) {
+  const field = document.activeElement
+  if (field instanceof HTMLElement && field.matches('#write pre.md-fences .ty-cm-lang-input') &&
+      !(File as unknown as { _onInitParse?: boolean })._onInitParse && !documentBinding(app).mismatch) field.blur()
+}
+
 export function documentKeyReader(app: App, hasSavedScope?: (key: string) => boolean) {
   return () => {
     const active = resolveActiveDocumentPath(app.workspace.activeFile)

@@ -136,19 +136,15 @@ function templateKey(template: AdaptiveNumberStyleTemplate): string {
   return [template.token, template.prefix, template.suffix, template.separator, template.trailing, template.gap].join('\u0000')
 }
 
-/**
- * Detect the dominant existing number style per heading level.
- *
- * A level is reported when its observed grammars do not TIE: a single confirmed
- * sample (e.g. one `第二章`) is reliable evidence when nothing contradicts it,
- * while mixed/stray samples without a strict majority fall back to the plugin
- * style.
- */
+export function appendixMarker(text: string) {
+  return /^(附录\s*|Appendix\s+)([A-Z]+)(?=[：:\s]|$)/.exec(text.trim())
+}
+
 export function appendixExpectations(headings: readonly { level: number; text: string }[]): Map<number, string> {
   const expected = new Map<number, string>()
   let section: { level: number; ordinal: number; children: number[] } | undefined
   headings.forEach(({ level, text }, i) => {
-    const marker = /^(附录\s*|Appendix\s+)([A-Z]+)(?=[：:\s]|$)/.exec(text.trim())
+    const marker = appendixMarker(text)
     if (marker) {
       const ordinal = section?.level === level ? section.ordinal + 1 : 1
       section = { level, ordinal, children: [] }
@@ -166,6 +162,14 @@ export function appendixExpectations(headings: readonly { level: number; text: s
   return expected
 }
 
+/**
+ * Detect the dominant existing number style per heading level.
+ *
+ * A level is reported when its observed grammars do not TIE: a single confirmed
+ * sample (e.g. one `第二章`) is reliable evidence when nothing contradicts it,
+ * while mixed/stray samples without a strict majority fall back to the plugin
+ * style.
+ */
 export function detectDocumentNumberStyle(
   headings: readonly { level: number; text: string }[],
 ): DocumentNumberStyleProfile {

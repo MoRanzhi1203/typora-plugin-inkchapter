@@ -42,6 +42,7 @@ const CAPTION_ATTR = 'data-inkchapter-caption'
 /** Marks a REAL source caption paragraph styled with the shared typography. */
 import { parseCaptionLine } from './caption-line'
 const SOURCE_CAPTION_ATTR = 'data-inkchapter-source-caption'
+const NAME_ONLY = 'data-inkchapter-name-only'
 /**
  * A DISTINCT class (never CAPTION_CLASS): the adapter matches projections by
  * `data-inkchapter-caption-id`, and treating a real Markdown paragraph as a
@@ -188,6 +189,8 @@ export interface ReconcileItem {
   target: CaptionTarget
   label: string
   title: string
+  showNumbering?: boolean
+  prefix?: string
   captionId: string
   position: 'above' | 'below'
 }
@@ -546,11 +549,13 @@ export class CaptionProjection {
    * never guessing from adjacent DOM.
    */
   resolveCaptionOwnerRoot(captionEl: HTMLElement): { type: CaptionTargetType; targetKey: string; root: HTMLElement } | null {
-    const type = (captionEl.getAttribute(CAPTION_TYPE_ATTR) ?? '') as CaptionTargetType | ''
+    const sourceFigure = this.sourceCaptionEls.has(captionEl) && captionEl.classList.contains('inkchapter-source-caption-figure')
+    const type = sourceFigure ? 'figure' : (captionEl.getAttribute(CAPTION_TYPE_ATTR) ?? '') as CaptionTargetType | ''
     if (type !== 'table' && type !== 'figure' && type !== 'code') return null
     const targetKey = captionEl.getAttribute(CAPTION_TARGET_KEY_ATTR) ?? ''
     const owner = this.captionOwnerRoots.get(captionEl) ?? null
     if (!owner || !owner.isConnected) return null
+    if (sourceFigure && (!captionEl.isConnected || nextElementSibling(owner.closest('.md-htmlblock') ?? owner) !== captionEl)) return null
     return { type, targetKey, root: owner }
   }
 
@@ -642,6 +647,19 @@ export class CaptionProjection {
     }
     const anchor = placement.before ? placement.target : placement.target.nextElementSibling
     placement.parent.insertBefore(el, anchor)
+  }
+
+  // Clicking below a final image inserts Typora's typing line before the
+  // projected caption. Move only our label, never the paragraph holding the caret.
+  restoreTrailingFigureCaption(root: HTMLElement, records: MutationRecord[]): void {
+    const caption = root.lastElementChild
+    if (!(caption instanceof HTMLElement) || !this.owned.has(caption)
+      || getCanonicalCaptionKind(caption) !== 'figure') return
+    const line = caption.previousElementSibling
+    if (!line?.matches('p.md-p:empty') || line.previousElementSibling !== this.captionOwnerRoots.get(caption)) return
+    if (records.some(r => r.target === root && r.addedNodes.length === 1 && r.addedNodes[0] === line)) {
+      root.insertBefore(caption, line)
+    }
   }
 
   /** Whether a caption element already sits at the resolved placement. */
@@ -747,8 +765,24 @@ export class CaptionProjection {
     el.removeAttribute(CAPTION_TYPE_ATTR)
     el.removeAttribute(CAPTION_TITLE_ATTR)
     el.removeAttribute(CAPTION_TARGET_KEY_ATTR)
+    el.removeAttribute(NAME_ONLY)
     el.removeAttribute(CODE_CAPTION_LABEL_ATTR)
     el.removeAttribute(CAPTION_POSITION_ATTR)
+  }
+
+  /** Keep the canonical label available to diagnostics and export, including on a native PRE. */
+  private showCaptionName(el: HTMLElement, name?: string): void {
+    if (el.getAttribute(NAME_ONLY) === (name ?? null)) return
+    if (name == null) el.removeAttribute(NAME_ONLY)
+    else el.setAttribute(NAME_ONLY, name)
+    if (el.tagName === 'PRE') return
+    const label = el.textContent ?? ''
+    if (name == null) el.textContent = label
+    else {
+      const full = document.createElement('span')
+      full.textContent = label
+      el.replaceChildren(full)
+    }
   }
 
   /**
@@ -788,6 +822,10 @@ export class CaptionProjection {
     }
 
     for (const item of items) {
+      const name = item.showNumbering === false
+        ? (item.title.trim() === item.label ? parseCaptionLine(item.target.type, item.label, item.prefix, true)?.title : undefined) ?? item.title.trim()
+        : undefined
+      if (name === '') continue // Do not leave an empty projection or reserve space on a fence.
       let existingEl = existingById.get(item.captionId)
       if (existingEl && (item.target.type === 'code' ? existingEl !== item.target.root : existingEl.tagName === 'PRE')) {
         this.releaseProjection(existingEl)
@@ -795,7 +833,8 @@ export class CaptionProjection {
       }
       if (!existingEl || !existingEl.isConnected) {
         // Creation is tracked by renderCaption, outside the existing set.
-        this.renderCaption(item.target, item.label, item.title, item.captionId, item.position)
+        const el = this.renderCaption(item.target, item.label, item.title, item.captionId, item.position)
+        this.showCaptionName(el, name)
         stats.createCount++
         createdIds.push(item.captionId)
         isRuntimeAuditConsoleRequested() && console.info(
@@ -806,6 +845,7 @@ export class CaptionProjection {
       }
 
       retained.add(existingEl)
+      this.showCaptionName(existingEl, name)
       if (item.target.type === 'code') {
         const labelBefore = existingEl.getAttribute(CODE_CAPTION_LABEL_ATTR) ?? ''
         const titleBefore = existingEl.getAttribute(CAPTION_TITLE_ATTR)
@@ -854,7 +894,8 @@ export class CaptionProjection {
         this.insertCaption(existingEl, placement)
       }
       if (labelChanged || titleChanged) {
-        existingEl.textContent = item.label
+        const text = name == null ? existingEl : existingEl.firstElementChild ?? existingEl
+        text.textContent = item.label
         existingEl.setAttribute(CAPTION_TITLE_ATTR, item.title)
       }
       if (typeChanged) {
@@ -929,38 +970,61 @@ export class CaptionProjection {
   }
 
   decorateSourceCaptions(
-    items: readonly { target: CaptionTarget; position: 'above' | 'below'; prefix?: string }[],
+    items: readonly { target: CaptionTarget; position: 'above' | 'below'; prefix?: string; explicit?: boolean; fallback?: string; showNumbering?: boolean; title?: string }[],
     disabledTypes?: ReadonlySet<CaptionTargetType>,
   ): void {
     const next = new Set<HTMLElement>()
     for (const item of items) {
       if (disabledTypes?.has(item.target.type)) continue
-      const el = this.findSourceCaptionParagraph(item.target, item.position, item.prefix)
+      const el = this.findSourceCaptionParagraph(item.target, item.position, item.prefix, item.explicit)
       if (!el) continue
       el.classList.add(SOURCE_CAPTION_CLASS, `${SOURCE_CAPTION_CLASS}-${item.target.type}`)
       el.setAttribute(SOURCE_CAPTION_ATTR, 'true')
+      const figure = item.explicit && item.target.type === 'figure'
+      if (figure) this.bindOwner(el, item.target.root, '')
+      else this.unbindOwner(el)
+      this.decorateFigureFallback(el, figure ? item.fallback : undefined)
+      // Only replace a verified plain label in reading view. Never conceal rich inline content.
+      const link = el.querySelector('a.md-inner-link')
+      const host = item.explicit ? link : el
+      const plain = host?.firstElementChild
+      const parsed = item.showNumbering === false && host?.childNodes.length === 1 && plain?.matches('[md-inline="plain"]')
+        && !plain.childElementCount ? parseCaptionLine(item.target.type, plain.textContent ?? '', item.prefix, item.explicit) : null
+      const name = parsed && parsed.title === item.title ? parsed.title || item.fallback || '' : null
+      for (const node of [el, link]) {
+        if (!node) continue
+        if (node !== host || name == null) node.removeAttribute(NAME_ONLY)
+        else if (node.getAttribute(NAME_ONLY) !== name) node.setAttribute(NAME_ONLY, name)
+      }
       next.add(el)
     }
+    this.clearSourceCaptionDecorations(next)
+  }
+
+  private decorateFigureFallback(el: HTMLElement, text?: string): void {
+    const attr = 'data-inkchapter-figure-fallback'
+    const link = el.querySelector('a.md-inner-link')
+    if (text && link) {
+      if (link.getAttribute(attr) !== text) link.setAttribute(attr, text)
+    } else link?.removeAttribute(attr)
+  }
+
+  private clearSourceCaptionDecorations(next = new Set<HTMLElement>()): void {
     for (const el of this.sourceCaptionEls) {
       if (next.has(el)) continue
       el.classList.remove(SOURCE_CAPTION_CLASS)
-      for (const type of ['table', 'figure', 'code'] as const) el.classList.remove(`${SOURCE_CAPTION_CLASS}-${type}`)
+      for (const type of ['table', 'figure', 'code'] as const) el.classList.remove(SOURCE_CAPTION_CLASS + '-' + type)
       el.removeAttribute(SOURCE_CAPTION_ATTR)
+      el.removeAttribute(NAME_ONLY)
+      el.querySelector('a.md-inner-link')?.removeAttribute(NAME_ONLY)
+      this.decorateFigureFallback(el)
+      this.unbindOwner(el)
     }
     this.sourceCaptionEls = next
   }
 
-  private clearSourceCaptionDecorations(): void {
-    for (const el of this.sourceCaptionEls) {
-      el.classList.remove(SOURCE_CAPTION_CLASS)
-      for (const type of ['table', 'figure', 'code'] as const) el.classList.remove(`${SOURCE_CAPTION_CLASS}-${type}`)
-      el.removeAttribute(SOURCE_CAPTION_ATTR)
-    }
-    this.sourceCaptionEls = new Set()
-  }
-
   /** Locate the standalone source caption paragraph adjacent to a target. */
-  findSourceCaptionParagraph(target: CaptionTarget, position: 'above' | 'below', prefix?: string): HTMLElement | null {
+  findSourceCaptionParagraph(target: CaptionTarget, position: 'above' | 'below', prefix?: string, explicit = false): HTMLElement | null {
     const host = target.type === 'figure'
       ? (target.root.closest('p') ?? target.root)
       : (target.root.closest<HTMLElement>('.md-htmlblock') ?? target.root)
@@ -969,6 +1033,11 @@ export class CaptionProjection {
       : [nextElementSibling(host), host.parentElement ? nextElementSibling(host.parentElement) : null]
     for (const candidate of candidates) {
       if (!(candidate instanceof HTMLElement) || candidate.tagName !== 'P') continue
+      if (explicit) {
+        const title = candidate.querySelector('a.md-inner-link')?.getAttribute('title')
+        if (title?.split(':', 2).join(':') === 'ic:' + target.type) return candidate
+        continue
+      }
       const text = (candidate.textContent ?? '').trim()
       if (!parseCaptionLine(target.type,text,prefix)) continue
       return candidate

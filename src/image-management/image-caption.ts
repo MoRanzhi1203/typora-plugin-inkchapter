@@ -1,3 +1,4 @@
+import type { figureBindings } from './managed-figure'
 import type { MarkdownImageReference } from './image-asset-model'
 import { parseCaptionLine } from '../heading-numbering/caption-line'
 
@@ -10,4 +11,13 @@ export function adjacentImageCaption(source: string, ref: MarkdownImageReference
   if (!match || (!match[2] && match[3]) || /[<>`]|!\[|\]\(|\]\[/.test(match[3]) ||
     !parseCaptionLine('figure', match[1] + match[2] + match[3])) return
   return { start: ref.tokenEnd + match[0].length - match[3].length, before: match[3], label: match[1]+match[2] }
+}
+
+export type FirstFigureName = (source:string, ref:MarkdownImageReference, name:string) => ReturnType<typeof import('./managed-figure').firstFigureName>
+export type FigureLookup = (source:string) => ReturnType<typeof figureBindings>
+
+/** A standalone image editor must not treat a managed name as alt text. */
+export const unboundFigures: FigureLookup = source => {
+  if (!source.includes('ic:figure')) return () => undefined
+  return ref => source.slice(ref.tokenStart,ref.tokenEnd).includes('ic:figure') || /^\s*\[[^\r\n]*\]\(#.*"ic:figure/.test(source.slice(ref.tokenEnd)) ? { blocked:true } : undefined
 }

@@ -1,0 +1,10 @@
+// Only the development bundle loads these drivers. Each keeps its own fixture and consent checks.
+export { installGuiCaretAudit } from './gui-caret-audit'
+export { installBlankLineAcceptanceRunner } from './blank-line-acceptance-runner'
+export { installNumberingAcceptanceRunner } from './numbering-acceptance-runner'
+export { installReleaseRegressionRunner } from './release-regression-runner'
+export { installUserRuntimeRunner } from './user-runtime-runner'
+export { installFormatFoldAcceptanceRunner } from './format-fold-acceptance-runner'
+export { installObjectNumberAcceptanceRunner } from './object-number-acceptance-runner'
+export { installFormulaNumberingAcceptanceRunner, FORMULA_NUMBER_TEXT_PATTERN } from './formula-numbering-acceptance-runner'
+export { installDiagnosticBadgeAcceptanceRunner } from './diagnostic-badge-acceptance-runner'

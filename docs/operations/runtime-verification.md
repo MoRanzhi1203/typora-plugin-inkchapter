@@ -6,6 +6,10 @@
 
 **启动命令成功 ≠ Typora 已成功启动。** 只有完成本指南验证步骤后，才允许表述"Typora 已启动"或"插件已加载"。任一项缺失只能写："启动命令已发出，但尚未确认成功。"
 
+![如何证明运行的是刚构建的版本？](../illustrations/runtime.svg)
+
+隔离测试库的验收请求只由开发构建处理。`pnpm run build:dev` 会安装到测试库；若 Typora 未运行还会尝试打开测试库。已有窗口时请先保存，再手动重启。生产完整包不包含这些测试驱动，验证生产包时直接核对宿主、实际操作结果和导出文件。
+
 ### Windows 人工预览：Content-Fold.md
 
 完整预览用 `python -B scripts/open-content-fold.py --full <隔离偏好文件> <其SHA256> <隔离small.png>`。只用项目 artifacts 下专门新建的 profile-inkchapter-preview-* 的 profile.data；在空白隔离账户的 Typora 偏好中启用行内数学、关闭原生自动编号、选择可用的 Pandoc，正常退出后取哈希。禁止从正式账户取种子，勿复制浏览历史、登录信息或手改二进制偏好。示例图必须是 artifacts 直属夹具中的 small.png。发行框架从本机安装只读取 loader、核心及语言文件，隔离全局插件目录。旧开发框架可能自动停靠开发工具，不用于完整演示。

@@ -2,7 +2,8 @@ import { describe, it, expect, afterEach } from 'vitest'
 import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { executePathMigration, planPathMigration, rollbackPathMigration } from './image-path-migration'
+import { initializeImageLibrary } from './image-library-inspection'
+import { previewLibraryMigration, executePathMigration, planPathMigration, rollbackPathMigration } from './image-path-migration'
 
 const roots: string[] = []
 
@@ -221,4 +222,38 @@ it('preflights the full rollback and never removes a newly recreated target on a
   await fs.writeFile(target,'alpha')
   expect(await rollbackPathMigration(r.journalPath!)).toMatchObject({ok:true,restored:0})
   expect(await fs.readFile(target,'utf8')).toBe('alpha')
+})
+
+it('binds the gallery preview to the reviewed files and preserves both sides on conflict', async () => {
+  const root = await makeRoot(), old = path.join(root, 'old'), dest = path.join(root, 'new')
+  await fs.mkdir(old); await fs.mkdir(dest)
+  await initializeImageLibrary(old); await initializeImageLibrary(dest)
+  const images = path.join(old, 'images'), target = path.join(dest, 'images')
+  await fs.mkdir(images); await fs.mkdir(target)
+  const from = path.join(images, '图.png'), to = path.join(target, '图.png')
+  await fs.writeFile(from, 'original'); await fs.writeFile(to, 'conflict')
+  await expect(previewLibraryMigration(old, dest)).rejects.toThrow('TARGET_CONFLICT')
+  expect(await fs.readFile(to,'utf8')).toBe('conflict')
+  await fs.writeFile(to,'original')
+  const plan = await previewLibraryMigration(old, dest)
+  expect(plan.reused).toBe(1)
+  await fs.writeFile(from, 'replaced')
+  const result = await executePathMigration(plan,{ backupDir: path.join(root, 'backup') })
+  expect(result.error).toBe('SOURCE_CHANGED')
+  expect(await fs.readFile(to,'utf8')).toBe('original')
+  expect(await fs.readFile(from,'utf8')).toBe('replaced')
+  await expect(previewLibraryMigration(old, images)).rejects.toThrow('NESTED_PATH')
+})
+
+it('rolls back only the new copies if a gallery migration is interrupted', async () => {
+  const root = await makeRoot(), source = await makeSource(root), target = path.join(root,'target')
+  const plan = await planPathMigration({ role:'library', fromRoot:source, toRoot:target })
+  let active = true
+  const result = await executePathMigration(plan, {
+    backupDir:path.join(root,'backup'), current:() => active, onProgress:() => { active = false },
+  })
+  expect(result.error).toBe('CANCELLED')
+  expect(result.journal?.status).toBe('rolled-back')
+  expect(await fs.readdir(target)).toEqual([])
+  expect(await fs.readFile(path.join(source,'a.png'),'utf8')).toBe('alpha')
 })

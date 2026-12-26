@@ -30,6 +30,18 @@ class PrivacyTests(unittest.TestCase):
         privacy.content('docs/example.md', b'%APPDATA%/Typora <PROJECT_ROOT> ${secrets.EXAMPLE}')
         self.assertFalse(privacy.hits)
 
+    def test_guide_screenshots_are_bound_to_reviewed_bytes_and_paths(self):
+        for name in privacy.GUIDE_SCREENSHOTS:
+            data = (Path(__file__).resolve().parents[1] / name).read_bytes()
+            privacy.check_path(name)
+            privacy.content(name, data)
+            self.assertFalse(privacy.hits)
+            privacy.content(name, data + b'changed')
+            self.assertIn((name, 'unreviewed screenshot'), privacy.hits)
+            privacy.hits.clear()
+        privacy.check_path('docs/illustrations/other.png')
+        self.assertTrue(privacy.hits)
+
     def test_private_paths_and_generated_output(self):
         for name in ('.env.local', 'docs/diagnostics/EXAMPLE_TRAE_CHECKLIST.md', 'test/vault/_backup/data.md',
                      'docs/audit/evidence/settings.json', 'test/vault/runtime/smoke/assets/example/screenshot.png'):

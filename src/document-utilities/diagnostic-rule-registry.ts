@@ -26,5 +26,6 @@ export class DiagnosticRuleRegistry {
     }
     return result
   }
+  get size(): number { return this.rules.size }
   clear() { this.rules.clear() }
 }

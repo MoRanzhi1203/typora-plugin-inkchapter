@@ -1,3 +1,4 @@
+import { takePngDestination } from './export-destination'
 import { consumeExportRedraw, exportMutationQueue, type RedrawHost } from './export-toc-redraw'
 import * as fs from 'fs'
 import * as os from 'os'
@@ -335,7 +336,8 @@ export function bindPngCapture(api: ImageExporter | undefined, source: () => { k
             live.key === initial.key && live.markdown === initial.markdown
         } catch { return false }
       }
-      const filePath = api.showExportDialog
+      const destination = takePngDestination(options)
+      const filePath = destination ? destination() : api.showExportDialog
         ? await api.showExportDialog('png', options, [{name: 'PNG', extensions: ['png']}])
         : await choose!(initial.key)
       if (!filePath) return
@@ -374,10 +376,17 @@ export function bindPngCapture(api: ImageExporter | undefined, source: () => { k
       if (!files.length) throw Error('未生成长图')
       const names = files.map((_, i) => files.length === 1 ? filePath : filePath.replace(/\.png$/i, '') + `-${String(i+1).padStart(3,'0')}.png`)
       if (names.some(name => fs.existsSync(name))) throw Error('分段目标已存在，请选择新文件名')
-      for (const [i, bytes] of files.entries()) {
-        if (!current()) throw Error(`文档已变化，已保存 ${i} 张，请重新导出`)
-        await writePngExclusive(names[i], new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength), current)
+      const authorized = () => {
+        if (!current()) return false
+        try { destination?.check?.(); return true } catch { return false }
       }
+      for (const [i, bytes] of files.entries()) {
+        if (destination?.beforePart) await destination.beforePart()
+        destination?.check?.()
+        if (!current()) throw Error(`文档已变化，已保存 ${i} 张，请重新导出`)
+        await writePngExclusive(names[i], new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength), authorized)
+      }
+      destination?.complete?.(names.length)
       api.onExportSuccess('image', names[0], options)
     } catch (error) {
       const message = (error as NodeJS.ErrnoException)?.code ? '长图写入失败，请检查文件名及权限' : error instanceof Error ? error.message : '长图导出失败'

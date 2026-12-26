@@ -4,6 +4,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { resolveImageDataPaths } from './image-data-paths'
 import { ImageCacheService } from './image-cache-service'
+import { readLocal } from './image-inline'
 import { ImageOfflineService } from './image-offline-service'
 import type { FetchLike } from './image-remote-fetch'
 
@@ -70,6 +71,23 @@ describe('ImageOfflineService', () => {
     const verified = await service.verifyDocumentOffline(documentPath)
     expect(verified.ok).toBe(true)
     expect(verified.verified).toBe(1)
+  })
+
+  it('previews only the exact pinned URL in the same document with unchanged bytes', async () => {
+    const root = await makeRoot(), paths = makePaths(root)
+    const documentPath = path.join(root, 'article.md'), url = 'https://example.test/image.png'
+    const png = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'))
+    const service = new ImageOfflineService({ paths, maxDownloadBytes: 1024, fetchImpl: fakeFetch({ [url]: png }) })
+    const result = await service.prepareDocumentOffline({ documentPath, markdown: '![](' + url + ')' })
+    expect(result.ok).toBe(true)
+    const image = await service.readPinned(documentPath, url, readLocal)
+    expect(image?.bytes.equals(png)).toBe(true)
+    expect(await service.readPinned(documentPath, url + '?x', readLocal)).toBeUndefined()
+    expect(await service.readPinned(documentPath + '.md', url, readLocal)).toBeUndefined()
+    const manifest = await service.readManifest(documentPath)
+    png[45] ^= 1
+    await fs.writeFile(path.join(paths.offlineRoot, manifest!.entries[0].objectRelativePath!), png)
+    expect(await service.readPinned(documentPath, url, readLocal)).toBeUndefined()
   })
 
   it('reuses a cached object instead of downloading twice', async () => {

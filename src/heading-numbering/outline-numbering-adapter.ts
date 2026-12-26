@@ -328,11 +328,8 @@ function findOutlineRootCore(requireVisible: boolean): HTMLElement | null {
   const sidebar = findSidebarHost()
   if (!sidebar) return null
 
-  // Mark excluded panels
-  for (const sel of [...FILE_TREE_PANEL_SELECTORS, ...NON_OUTLINE_SELECTORS]) {
-    const els = sidebar.querySelectorAll(sel)
-    els.forEach(e => e.setAttribute('data-inkchapter-exclude', 'true'))
-  }
+  // Discovery is also used by read-only diagnostics. Never mark the live sidebar.
+  const excluded = new Set(sidebar.querySelectorAll([...FILE_TREE_PANEL_SELECTORS, ...NON_OUTLINE_SELECTORS].join(',')))
 
   // Find the container with the most heading-text hits
   const containers = sidebar.querySelectorAll<HTMLElement>('div, ul, ol, section, nav')
@@ -341,7 +338,7 @@ function findOutlineRootCore(requireVisible: boolean): HTMLElement | null {
 
   for (const c of containers) {
     if (requireVisible && c.offsetParent === null) continue
-    if (c.hasAttribute('data-inkchapter-exclude')) continue
+    if (excluded.has(c) || c.hasAttribute('data-inkchapter-exclude')) continue
     if (isInsideExcludedPanel(c)) continue
     if (isNonOutlineDirectly(c)) continue
     if (c.querySelector('input, textarea')) continue
@@ -1355,18 +1352,18 @@ export let isApplyingOutlineBoldStyle = false
  *
  * Must be called after numbering attributes have been written to the DOM.
  */
-export function syncOutlineNumberBoldStyle(): void {
+export function syncOutlineNumberBoldStyle(root: ParentNode = document): void {
   if (isApplyingOutlineBoldStyle) return
   isApplyingOutlineBoldStyle = true
   try {
     // Step 1: Remove all old bold classes (clean slate)
-    const allBold = document.querySelectorAll<HTMLElement>(`[${NUMBER_ATTR}].${BOLD_CLASS}`)
+    const allBold = root.querySelectorAll<HTMLElement>(`[${NUMBER_ATTR}].${BOLD_CLASS}`)
     for (const el of allBold) {
       try { el.classList.remove(BOLD_CLASS) } catch { /* ignore disconnected */ }
     }
 
     // Step 2: Re-derive from actual bold sources
-    const numberedEls = document.querySelectorAll<HTMLElement>(`[${NUMBER_ATTR}]`)
+    const numberedEls = root.querySelectorAll<HTMLElement>(`[${NUMBER_ATTR}]`)
     for (const el of numberedEls) {
       try {
         if (shouldOutlineNumberBeBold(el)) {

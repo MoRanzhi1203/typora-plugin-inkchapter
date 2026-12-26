@@ -7,9 +7,15 @@
   "main": "",
   "scripts": {
     "verify:archive": "node scripts/progress-archive.mjs verify",
+    "build:agent": "node scripts/build-agent.mjs",
+    "verify:broker": "node scripts/verify-broker-ownership.mjs",
+    "dev": "node scripts/developer.mjs",
+    "verify:developer": "node scripts/verify-developer.mjs",
+    "extension": "node scripts/extension.mjs",
     "build:modules": "node scripts/build-modules.mjs",
     "manage:modules": "python -B -X utf8 scripts/module-manager.py",
     "verify:modules": "node scripts/verify-module-installation.mjs",
+    "audit:capabilities": "node scripts/architecture/capability-manifest.mjs",
     "audit:architecture": "node scripts/architecture/audit-dependencies.mjs --check",
     "audit:filesystem": "node scripts/architecture/audit-filesystem.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
@@ -67,7 +73,8 @@
     "sass": "^1.69.5",
     "tslib": "^2.6.2",
     "typescript": "^5.1.6",
-    "vitest": "^4.1.10"
+    "vitest": "^4.1.10",
+    "yaml": "^2.9.1"
   },
   "packageManager": "pnpm@11.15.0+sha512.266f8957a30d2be6e9468e5e66bcdedd35a794175f71b067ba8504d686cce1d0c0f429b33c323c3c569ad4891e667574a49ff71d1b89a22cc66f13c65818c578",
   "engines": {

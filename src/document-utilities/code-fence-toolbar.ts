@@ -23,8 +23,9 @@ import {
   resolveContentBlockTargetFromElement,
   type ContentBlockTarget,
 } from './content-block-toolbar-target'
-import { codeContentSignature, codeFenceOrdinal, lookupFenceSource, readFenceSourceFromElement } from './content-block-toolbar-code-source'
+import { codeContentSignature, codeFenceOrdinal, lookupFenceSource, parseFencedCodeBlocks, readFenceSourceFromElement } from './content-block-toolbar-code-source'
 import { bindButtonFocusGuard, iconSvg, CONTENT_TOOLBAR_CLASS, CONTENT_TOOLBAR_ATTR, FEEDBACK_RESET_MS, type ContentBlockToolbarCopyResult } from './toolbar-controls'
+const hiddenLines = (folded: boolean, lines: number, preview: number) => folded ? Math.max(0,lines - preview) : 0
 export const CODE_FOLD_CLASS = 'inkchapter-code-folded'
 export const CODE_FOLD_ATTR = 'data-inkchapter-code-folded'
 export const CODE_FOLD_SUMMARY_ATTR = 'data-inkchapter-fold-summary'
@@ -296,6 +297,70 @@ export class CodeFenceToolbar {
     this.opts.emitAudit?.('CONTENT-BLOCK-TOOLBAR-SESSION-RESET', { reason })
   }
 
+  foldState() {
+    const root = this.boundRoot
+    if (this.disposed || !root?.isConnected || !this.surfaceDocumentKey || this.surfaceDocumentKey !== this.documentKey()) return
+    const blocks = root.querySelectorAll<HTMLElement>(CODE_BLOCK_SELECTOR)
+    let folded = 0
+    for (const block of blocks) if (block.classList.contains(CODE_FOLD_CLASS)) folded++
+    return { blocks: blocks.length, folded }
+  }
+
+  /** Object edits preserve fence order, but Typora may rebuild every PRE and CID. */
+  captureObjectEditFolds() {
+    const root = this.boundRoot, key = this.surfaceDocumentKey
+    if (!root || !key || this.disposed || key !== this.documentKey() || !this.getFoldKeys().length) return
+    const before = root.querySelectorAll<HTMLElement>(CODE_BLOCK_SELECTOR)
+    const folds = Array.from(before).flatMap((fence,index) => {
+      if (!fence.classList.contains(CODE_FOLD_CLASS)) return []
+      const target = resolveContentBlockTargetFromElement(fence,root)
+      const text = target?.kind === 'code' ? this.readCodeText(target) : null
+      return text == null ? [] : [{ index, text, language:resolveLanguage(fence) }]
+    })
+    return (next:string) => {
+      if (this.disposed || this.boundRoot !== root || !root.isConnected || key !== this.surfaceDocumentKey ||
+          key !== this.documentKey() || this.opts.getMarkdown() !== next) return
+      const after = root.querySelectorAll<HTMLElement>(CODE_BLOCK_SELECTOR)
+      if (after.length !== before.length) return
+      for (const { index, text, language } of folds) {
+        const fence = after[index]
+        if (fence === before[index] || resolveLanguage(fence) !== language) continue
+        const target = resolveContentBlockTargetFromElement(fence,root)
+        if (target?.kind !== 'code' || this.readCodeText(target) !== text) continue
+        const view = this.ensureRequestedFence(target)
+        if (view && !view.folded) this.toggleFold(view,null)
+      }
+    }
+  }
+
+  /** Resolve by rendered ordinal, then retain the node identity for the duration of
+   * one call. Reading a deferred block does not mount controls or move the caret. */
+  codeBlock(index: number) {
+    const root = this.boundRoot
+    if (!root || !this.foldState()) return
+    const fence = root.querySelectorAll<HTMLElement>(CODE_BLOCK_SELECTOR)[index]
+    if (!fence) return
+    const target = resolveContentBlockTargetFromElement(fence,root)
+    if (target?.kind !== 'code') return
+    const text = this.readCodeText(target)
+    if (text == null || !root.contains(fence)) return
+    const folded = fence.classList.contains(CODE_FOLD_CLASS)
+    const lines = countCodeLines(text), preview = this.previewLines()
+    return { fence, text, folded, lines, preview, hiddenLines: hiddenLines(folded,lines,preview) }
+  }
+
+  setCodeFolded(index: number, fence: HTMLElement, folded: boolean) {
+    const root = this.boundRoot
+    if (!root || !this.foldState() || root.querySelectorAll(CODE_BLOCK_SELECTOR)[index] !== fence) return false
+    const target = resolveContentBlockTargetFromElement(fence,root)
+    if (target?.kind !== 'code') return false
+    const view = this.ensureRequestedFence(target)
+    if (!view || view.fence !== fence) return false
+    this.syncViewContent(view,target,this.previewLines())
+    if (view.folded !== folded) this.toggleFold(view,null)
+    return true
+  }
+
   /** Apply the ordinary per-fence interaction, including caret safety, to this document. */
   setAllCodeFolded(folded: boolean): void {
     const root = this.boundRoot
@@ -340,7 +405,16 @@ export class CodeFenceToolbar {
     // Drop observations for deleted nodes; only the current overflow is watched.
     this.deferredFences?.disconnect()
 
-    for (const fence of fences) {
+    // Unmounted CodeMirror instances share one fallback scan for this pass only.
+    let blocks:ReturnType<typeof parseFencedCodeBlocks> | undefined
+    const fallback = (index:number) => {
+      if (!blocks) {
+        const markdown = this.opts.getMarkdown()
+        blocks = markdown == null ? [] : parseFencedCodeBlocks(markdown)
+      }
+      return blocks.length === fences.length ? blocks[index].text : null
+    }
+    for (const [index,fence] of fences.entries()) {
       const target = resolveContentBlockTargetFromElement(fence, root)
       if (!target || target.kind !== 'code') continue
       seen.add(target.key)
@@ -348,7 +422,7 @@ export class CodeFenceToolbar {
       if (!isTargetRenderable(fence) && !this.views.has(target.key)) continue
 
       const view = this.ensureView(target)
-      this.syncViewContent(view, target, previewLines)
+      this.syncViewContent(view, target, previewLines, index, fallback)
       this.auditShownOnce(view)
     }
 
@@ -784,19 +858,17 @@ export class CodeFenceToolbar {
 
   // ── 内容同步 ───────────────────────────────────────────────
 
-  private syncViewContent(view: CodeBlockView, target: ContentBlockTarget, previewLines: number): void {
+  private syncViewContent(view: CodeBlockView, target: ContentBlockTarget, previewLines: number, index?:number, fallback?:(index:number)=>string|null): void {
     const language = resolveLanguage(target.element)
     const presentation = languagePresentation(language)
     if (view.badge.textContent !== presentation.badge) view.badge.textContent = presentation.badge
     if (view.lang.textContent !== presentation.label) view.lang.textContent = presentation.label
 
-    const text = this.readCodeText(target)
+    const text = this.readCodeText(target,index,fallback)
     const total = text != null ? countCodeLines(text) : this.countRenderedLines(target.element)
     view.totalLines = total
     view.previewLines = previewLines
-    const linesLabel = `${total} 行`
-    if (view.lines.textContent !== linesLabel) view.lines.textContent = linesLabel
-    this.syncDiagnosticMarks(view, target.element)
+    this.syncDiagnosticMarks(view, target.element, index)
 
     if (view.folded && total > previewLines) this.applyFoldProjection(view, previewLines)
     else if (view.folded || view.fence.hasAttribute(CODE_FOLD_ATTR)) this.clearFoldProjection(view)
@@ -928,11 +1000,11 @@ export class CodeFenceToolbar {
    * VERSION GATE — 提供方附带 `contentSignature` 时，只有与当前 CM 源文本签名
    * 一致的标记才会被绘制，旧快照的异步结果绝不会落到新内容上。
    */
-  private syncDiagnosticMarks(view: CodeBlockView, element: HTMLElement): void {
+  private syncDiagnosticMarks(view: CodeBlockView, element: HTMLElement, index?:number): void {
     const provider = this.opts.getBlockDiagnosticMarks
     if (!provider) return
     const root = this.boundRoot ?? this.opts.getEditorRoot()
-    const ordinal = root ? codeFenceOrdinal(element, root) : -1
+    const ordinal = index ?? (root ? codeFenceOrdinal(element, root) : -1)
     view.ordinal = ordinal >= 0 ? ordinal : null
     const cm = this.codeMirrorOf(element)
     if (!cm) {
@@ -1108,6 +1180,9 @@ export class CodeFenceToolbar {
   private syncFoldControls(view: CodeBlockView): void {
     const folded = view.folded
     const foldable = view.totalLines > view.previewLines
+    const hidden = hiddenLines(folded,view.totalLines,view.previewLines)
+    const linesLabel = hidden ? `${view.totalLines} 行 · 隐藏 ${hidden} 行` : `${view.totalLines} 行`
+    if (view.lines.textContent !== linesLabel) view.lines.textContent = linesLabel
     const label = folded ? '展开全部代码' : `收起至前 ${view.previewLines} 行`
     const signature = `${folded}|${label}`
     if (foldable) view.fence.setAttribute(CODE_FOLD_CONTROL_ATTR, 'true')
@@ -1489,9 +1564,10 @@ export class CodeFenceToolbar {
 
   // ── 复制 ───────────────────────────────────────────────────
 
-  private readCodeText(target: ContentBlockTarget): string | null {
+  private readCodeText(target: ContentBlockTarget, index?:number, fallback?:(index:number)=>string|null): string | null {
     const direct = readFenceSourceFromElement(target.element) ?? this.opts.actions.readCodeSource(target.element)
     if (direct != null) return direct
+    if (index != null && fallback) return fallback(index)
     const root = this.boundRoot ?? this.opts.getEditorRoot()
     const markdown = this.opts.getMarkdown()
     if (!root || markdown == null) return null

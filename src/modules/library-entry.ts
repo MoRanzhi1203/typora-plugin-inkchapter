@@ -1,7 +1,15 @@
+import { projectAccess } from '../image-management/project-access'
+import { globalPolicy } from '../image-management/global-image-policy'
+import { policyEditor } from '../image-management/image-policy-edit'
+import { ImageDocumentScopeService } from '../image-management/image-document-scope-service'
+import { ImageScopeStore } from '../image-management/image-scope-store'
+import { storageReader } from '../image-management/library-overview'
 import { SettingTab } from '@typora-community-plugin/core'
 import { pathToFileURL } from 'url'
 import type { ModuleScope } from '../core/module-runtime'
 import type { PackageFeature, PackageHost } from './package-host'
+import { resolveImageSettings } from '../image-management/image-settings'
+import { resolveImageDataPaths } from '../image-management/image-data-paths'
 import type { LibraryFile, LocalLibrary } from '../image-management/local-library'
 import './library.scss'
 
@@ -14,7 +22,7 @@ function button(title: string, action: () => void) {
   return el
 }
 
-/** Folder I/O, hashing, thumbnails and the local index start only on this page. */
+/** Thumbnails and index updates are confined to this page. */
 class LibraryPage extends SettingTab {
   get name() { return '本地图库' }
   private session?: AbortController
@@ -132,10 +140,34 @@ class LibraryPage extends SettingTab {
 }
 
 export const activate: PackageFeature = (host, scope) => {
+  const dir = host.app.config.dataDir
+  const service = new ImageDocumentScopeService({
+    getActiveDocumentPath:() => !scope.signal.aborted && host.app.config.dataDir === dir ? host.app.workspace.activeFile ?? null : null,
+    getGlobalSettings:() => resolveImageSettings(host.settings.get('image')),
+    store:new ImageScopeStore({ dataRoot:resolveImageDataPaths(dir).dataRoot }),
+  })
+  scope.provide('library.migration',projectAccess(host.app.workspace))
+  scope.provide('library.policy',policyEditor(service,() => {},globalPolicy(host.configuration,() => host.app.config.dataDir)))
+  scope.provide('library.overview',storageReader(() => host.app.config.dataDir,() => host.settings.get('image')))
   scope.provide('library.folder', () => {
     const config = host.settings.get('image')?.globalLibrary
     if (scope.signal.aborted || !config || !['archive', 'index'].includes(config.mode)) return
     return config.root
+  })
+  scope.provide('library.list', () => {
+    const cfg = resolveImageSettings(host.settings.get('image'))
+    const { root, mode } = cfg.globalLibrary
+    if (scope.signal.aborted || !root || mode === 'off') return
+    const index = resolveImageDataPaths(host.app.config.dataDir, { settings: cfg }).assetIndexFile
+    return { root, index, async open() {
+      const { LocalLibrary } = await import('../image-management/local-library')
+      if (scope.signal.aborted || host.settings.get('image')?.globalLibrary?.root !== root) throw Error('LIBRARY_CHANGED')
+      return new LocalLibrary(root,index)
+    }, async list(signal: AbortSignal) {
+      const { LocalLibrary } = await import('../image-management/local-library')
+      if (scope.signal.aborted || signal.aborted || host.settings.get('image')?.globalLibrary?.root !== root) throw Error('LIBRARY_CHANGED')
+      return new LocalLibrary(root, index).list(signal)
+    } }
   })
   const view = new LibraryPage(host, scope)
   scope.own(host.home.addPage({ id: 'library', title: view.name, view }))

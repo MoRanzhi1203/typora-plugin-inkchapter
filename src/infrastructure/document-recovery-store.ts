@@ -165,7 +165,10 @@ export class DocumentRecoveryStore {
     return { record, resolved, directory: dir }
   }
 
-  list(document?: string): RecoveryInventory {
+  /** A remote inspection must not promote a recoverable intent to a committed record. */
+  inspect(document: string): RecoveryInventory { return this.inventory(document,false) }
+  list(document?: string): RecoveryInventory { return this.inventory(document,true) }
+  private inventory(document: string | undefined, repair: boolean): RecoveryInventory {
     const result: RecoveryInventory = { entries: [], partials: [], damaged: 0, interrupted: 0 }
     if (!directory(this.root, false)) return result
     const docs = document ? [document] : fs.readdirSync(this.root).filter(isHash)
@@ -180,6 +183,11 @@ export class DocumentRecoveryStore {
           if (!stat(path.join(dir,'record'))) {
             if (!stat(path.join(dir,'intent'))) { result.interrupted++; continue }
             const r = this.parse(dir, 'intent')
+            if (!repair) {
+              result.interrupted++
+              result.partials.push({ record:r, directory:dir, resolved:false, incomplete:true })
+              continue
+            }
             try {
               checkParts(dir, r)
               if (!stat(path.join(dir,'record'))) seal(path.join(dir,'record'), r)
@@ -312,16 +320,22 @@ export class DocumentRecoveryStore {
     if (!current.resolved) seal(path.join(dir,'resolved'),digest(JSON.stringify(entry.record)))
   }
 
-  /** Only the named, verified, resolved record is removable. Shared blobs retain their other links. */
-  remove(entry: RecoveryEntry) {
+  verifyResolved(entry: RecoveryEntry) {
     const dir = this.folder(entry.record.document,entry.record.id)
-    if (!directory(dir,false) || !this.entry(dir).resolved || !entry.resolved) return fail()
+    if (!directory(dir,false) || !entry.resolved || entry.incomplete) return fail()
+    const current = this.entry(dir)
+    if (!current.resolved || JSON.stringify(current.record) !== JSON.stringify(entry.record)) return fail()
     const files = new Set(['intent','record','resolved'])
     if (JSON.stringify(this.parse(dir,'intent')) !== JSON.stringify(entry.record)) return fail()
     checkParts(dir, entry.record)
     for (const name of partFiles(entry.record)) files.add(name)
     if (fs.readdirSync(dir).some(f=>!files.has(f))) return fail()
-    const owned = [...files].map(f=>[path.join(dir,f),regular(path.join(dir,f))] as const)
+    return { dir, owned:[...files].map(f=>[path.join(dir,f),regular(path.join(dir,f))] as const) }
+  }
+
+  /** Only the named, verified, resolved record is removable. Shared blobs retain their other links. */
+  remove(entry: RecoveryEntry) {
+    const { dir,owned } = this.verifyResolved(entry)
     // Retire the record as a unit. A crash during deletion leaves no active index pointing to missing bytes.
     const retired = dir + '.retired-' + token()
     if (stat(retired)) return fail()

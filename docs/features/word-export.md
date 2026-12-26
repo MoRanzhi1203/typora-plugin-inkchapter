@@ -2,11 +2,33 @@
 
 适合共同修订、修改公式和后续套用 Word 样式。保存原稿，核对图表题注、[公式开关](formula-numbering.md)和 [TOC]。用“墨章：文档排版”选择正式导出样式，再用文件 → 导出 → Word (.docx) 选择新目标。另有“墨章：导出带编号的 Word (.docx)”命令，会生成编号副本。安装并配置 Pandoc；插件命令也可用 PANDOC_PATH 指向其可执行文件。
 
-- 专业样式按[统一模板](document-formatting.md)设置正文和 Heading：默认仿宋/Times New Roman 小四。Word 使用文档节的纸张和页边距计算可用宽度；缺省宽度计算按 Letter、左右各 1.25 英寸回退。PNG/PDF 面板不设置 DOCX 纸张。需要 A4 时在 Word 布局中检查并重新分页。
+![检查 Word 导航、可编辑公式、右侧编号和表格宽度](../illustrations/word.svg)
+
+- 专业样式按[统一模板](document-formatting.md)设置正文和 Heading：默认仿宋/Times New Roman 小四。Word 使用文档节的纸张和页边距计算可用宽度；缺省宽度计算按 Letter、左右各 1.25 英寸回退。专业导出在空白单节中采用文档 YAML 的 `export.paper`、`landscape`、`margin`（毫米），未指定时为 A4 纵向、四边 25 mm。已有分节设置或多个节时保留模板。单次 PNG/PDF 临时设置不影响 Word。
 - 打开导航窗格核对标题顺序和已有编号，目录与正文比较；必要时在副本中更新域再检查页码。标题文本编号不等于可任意重排的 Word 多级列表。目录一级粗体，一二级 12 pt，较深层级 10.5 pt。
 - 原生可编辑数学对象为 OMML。启用公式编号时，检查公式旁 SEQ eq 域及缓存值，不能把编号直接敲进公式。示例：双击第二个公式验证可编辑，显示域代码确认编号与公式分开。
-- 图、表、代码题注使用 Image Caption、Table Caption、Code Caption 样式；有语义样式不等于每条都是 SEQ 域。表格支持网格、三线等样式以及重复表头。折叠代码应含最后一行，复杂 HTML 表、跨页大图要逐页看。
+- 图、表、代码题注使用 Image Caption、Table Caption、Code Caption 样式；有语义样式不等于每条都是 SEQ 域。[表格样式](document-formatting.md#表格样式)与编辑选择一致，保留 Word 原生单元格。原生沿用模板；全线网格六边 0.5 磅；三线表顶底各 1.5 磅、表头下 0.75 磅。核对实际边框时可用打印预览，避免把“查看网格线”当成打印线。折叠代码应含最后一行，复杂 HTML 表、跨页大图要逐页看。
+
+## 两条导出路径
+
+文件菜单沿用 Typora 的 Pandoc Native 数据。专业模式下，如果顶层 YAML title 与开篇一级标题是相同的普通文字，保留正文标题和跳转目标，避免 Word 再排一行。不同标题、富文本和前面已有正文的一级标题不按此规则合并。墨章内部配置不作为要展示的元数据；以上处理只针对转换副本。
+
+“导出带编号的 Word”由 [完整包入口](../../src/main.ts) 读取当前缓冲，生成编号副本。[转换器](../../src/infrastructure/numbered-docx.ts)以固定参数通过管道调用 Pandoc 两次：GFM 加美元数学 → JSON，再从 JSON → DOCX。第一步只读一次 Markdown，第二步消费处理过的树。中间检查图片来源和大小，把核验后的图片嵌入，在树中建立题注与公式域。两次调用不落盘中间稿，不接受文稿提供的启动参数、过滤器或模板路径。
+
+[包处理](../../src/infrastructure/word-layout.ts)负责样式、表格宽度、书签和域等 Word 专属内容。Reference DOCX 能提供基础样式，不能替代逐对象域或宽度；加入 Lua 也不会免去宿主授权检查。PDF 和 PNG 继续使用宿主打印及图像链路，不要求额外安装 TeX。
+
+## 更新题注和交叉引用
+
+通过“插入交叉引用”创建的链接会按对象标识转换成 Word 书签和 REF 域。图、表、代码各用自己的序号域；手动固定的编号保留原值，无编号题名不占用序号。普通手写链接不会被改成自动引用。
+
+在 Word 中移动对象时，请将相邻题注一起移动。修改后按 Ctrl+A，再按 F9 更新域。正文在题注前面时，再按一次 F9，让前文引用读到刚更新的编号。例如在图 2-1 前插入同序列的带题注图片，原图和它的引用应同时变为图 2-2。删除被引用的题注或书签会使引用失去目标。复杂自定义编号、不能唯一对应的章节前缀可能保留为文字。
 
 缺图先检查原文件、相对目录、图库授权与远程可读性。若未出现保存对话框，先确认 Pandoc 路径和宿主焦点，核对目标是否已经存在再重试。不同字体与 Word 版本可能重新分页。
 
-开发定位：word 可选消费编号和题注事实；word-layout、word-typography、word-captions、word-equation-fields 转换样式和域。验证看 word 相关测试、解包的 document.xml 与 Word 实开结果。
+开发定位：完整包的 [exportNumbers](../../src/heading-numbering/numbered-native-export.ts) 与组合包的 [exportContext](../../src/modules/export-plan.ts) 共用 [exportBlocks](../../src/heading-numbering/export-object-links.ts) 处理围栏、题注、表格列和引用。组合包有题注服务时直接使用同一次扫描，缺少服务时从源码读取，保留已有标题；完整包专业导出只在副本中补缺失标题编号。word 可选消费编号和题注事实；word-layout、word-typography、word-captions、word-equation-fields 转换样式和域。验证看 word 相关测试、解包的 document.xml 与 Word 实开结果。
+
+## 组合安装与排障
+
+Word 模块不依赖网页渲染。标题、公式、图、表和代码模块按需提供编号事实；没有专属模块配置键。模板字体和段落等从正式导出样式取值。若目标是修改论文，先核对章节顺序，再用 Word 点入公式、选中表格并查看题注域，确认对象仍可编辑。
+
+**菜单有 Word 但目标文件没生成？** 先确认转换器可执行、目标目录可写且文件未被占用，再换一个新文件名。只有成功生成且重新打开的文件才能作为交付。

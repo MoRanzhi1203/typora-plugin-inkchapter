@@ -11,19 +11,17 @@
  *   - the same object carries duplicate caption paragraphs.
  *
  * Every diagnostic carries the exact 1-based source line and the adopt-plan
- * target, so the panel's fix pipeline only replaces the affected caption line.
+ * target. Typed numbers and their dependent labels share one repair.
  *
  * Pure contract: no DOM, no host state.
  */
 
+import { objectLinkIssues, linkRules } from './object-link-diagnostics'
 import { createHash } from 'crypto'
+import { buildLineSpans } from './document-markdown-literal-exclusion-v1'
 import type { DocumentDiagnostic, DiagnosticLocation } from './diagnostics-types'
-import {
-  planObjectNumberPersistence,
-  type NumberedObjectKind,
-  type ObjectNumberPersistenceFacts,
-  type PlannedObjectNumber,
-} from '../heading-numbering/object-number-persistence'
+import { DocumentObjectRegistry } from '../heading-numbering/document-object-registry'
+import type { NumberedObjectKind, ObjectNumberPersistenceFacts } from '../heading-numbering/object-number-persistence'
 
 export const FIGURE_CAPTION_UNMANAGED_CODE = 'FIGURE_CAPTION_UNMANAGED'
 export const TABLE_CAPTION_UNMANAGED_CODE = 'TABLE_CAPTION_UNMANAGED'
@@ -35,7 +33,10 @@ export const OBJECT_DUPLICATE_CAPTION_CODE = 'OBJECT_DUPLICATE_CAPTION'
 /** R12 — explicit scope requested a heading level that does not exist. */
 export const OBJECT_NUMBER_SCOPE_MISSING_LEVEL_CODE = 'OBJECT_NUMBER_SCOPE_MISSING_LEVEL'
 
+export const OBJECT_REFERENCE_STALE_CODE = objectLinkIssues.stale.code
+
 export const OBJECT_NUMBER_DIAGNOSTIC_CODES: readonly string[] = [
+  ...linkRules.map(r => r.code),
   FIGURE_CAPTION_UNMANAGED_CODE,
   TABLE_CAPTION_UNMANAGED_CODE,
   CODE_CAPTION_UNMANAGED_CODE,
@@ -78,40 +79,38 @@ export function computeObjectNumberDiagnosticFacts(
   const { markdown, facts } = input
   if (!facts?.configs) return []
 
-  const detect = planObjectNumberPersistence(markdown, {
-    mode: 'render',
-    policy: 'detect-only',
-    configs: facts.configs,
-    headingSettings: facts.headingSettings,
-    overrideEntries: facts.overrideEntries,
-    counterPolicy: facts.counterPolicy,
-    ownership: facts.ownership,
-  })
-
-  const adopt = detect.objects.some(o => needsAdoptTarget(o, facts))
-    ? planObjectNumberPersistence(markdown, {
-        mode: 'source',
-        policy: 'adopt',
-        configs: facts.configs,
-        headingSettings: facts.headingSettings,
-        overrideEntries: facts.overrideEntries,
-        counterPolicy: facts.counterPolicy,
-        ownership: facts.ownership,
-      })
-    : null
-  const adoptByIdentity = new Map((adopt?.objects ?? []).map(o => [o.identity, o]))
-
+  const registry = new DocumentObjectRegistry(input, facts)
   const out: DocumentDiagnostic[] = []
   const revision = createHash('sha256').update(markdown).digest('hex')
-  const sourceLines = markdown.split(/\r?\n/)
-  for (const object of detect.objects) {
+  const sourceLines = buildLineSpans(markdown)
+  const checksNumber = (kind: NumberedObjectKind) => kind === 'formula' || facts.configs[kind]?.checkNumbering !== false
+  const stale = new Map(registry.references.filter(ref => ref.state === 'stale').map(ref => [ref.range.start, ref]))
+  for (const { code: reason, range, objectLinkId } of registry.issues) {
+    const ref = reason === 'stale' && stale.get(range.start)
+    const target = ref && ref.targetIndex != null ? registry.objects[ref.targetIndex]
+      : reason === 'number-conflict' ? registry.at(range.start) : undefined
+    if (target && (!ref || ref.display !== 'name') && !checksNumber(target.numbering.kind)) continue
+    const repair = ref && registry.referenceRepair(ref)
+    // A pending number repair already owns this label. Never offer a competing edit to the old number.
+    if (ref && !repair) continue
+    const { code, description: message, severity } = objectLinkIssues[reason]
+    const start = range.start
+    const startColumn = start - sourceLines[range.startLine].start
+    out.push(makeDiagnostic(input, {
+      code, kind: 'link', identity: 'object-link:' + start, message, detail: message,
+      location: { kind: 'source-range', startLine: range.startLine, startColumn, rawText: markdown.slice(start, range.end) },
+      metadata: { reason, objectSourceHash: revision, ...(objectLinkId && { objectLinkId }), ...(repair && { objectEdits:[repair] }) }, severity,
+    }))
+  }
+  for (const item of registry.objects) {
+    const { numbering: object, proposedCaption, mode, binding } = item
+    if (mode !== 'auto' || (binding === 'ambiguous' && !object.duplicateCaptionLines.length)) continue
     // Object numbering switched OFF for this kind: there is no computable plan,
     // so a literal source number is plain text and must never be diagnosed.
     if (facts.configs[object.kind]?.enabled !== true) continue
     if (object.captionLine == null) continue
-    const adoptEntry = adoptByIdentity.get(object.identity)
     const before = object.before ?? ''
-    const after = adoptEntry?.after ?? ''
+    const after = proposedCaption ?? ''
     const canFix = after !== '' && after !== before
     const line = object.captionLine
     const location: DiagnosticLocation = {
@@ -131,8 +130,30 @@ export function computeObjectNumberDiagnosticFacts(
       objectNumberingLine: line,
       objectNumberingBefore: before,
       objectNumberingAfter: canFix ? after : '',
+      ...(canFix && item.numberRange && { objectEdits:registry.numberRepair(item) }),
     }
 
+    if (object.duplicateCaptionLines.length > 0) {
+      out.push(makeDiagnostic(input, {
+        code: OBJECT_DUPLICATE_CAPTION_CODE,
+        kind: object.kind,
+        identity: object.identity,
+        message: `${KIND_LABEL[object.kind]}存在重复题注`,
+        detail: `同一个${KIND_LABEL[object.kind]}对象绑定了 ${object.duplicateCaptionLines.length + 1} 条题注，请保留唯一一条。`,
+        location,
+        metadata: {
+          ...baseMetadata,
+          reason: 'OBJECT_DUPLICATE_CAPTION',
+          duplicateCaptionLines: object.duplicateCaptionLines,
+          duplicateRaw: object.duplicateCaptionLines.map(line => sourceLines[line - 1].text),
+          duplicateConfigs: facts.configs,
+        },
+        severity: 'warning',
+      }))
+      continue
+    }
+
+    if (!checksNumber(object.kind)) continue
     if (object.chapterMismatch) {
       out.push(makeDiagnostic(input, {
         code: OBJECT_NUMBER_CHAPTER_MISMATCH_CODE,
@@ -206,39 +227,9 @@ export function computeObjectNumberDiagnosticFacts(
         severity: 'warning',
       }))
     }
-
-    if (object.duplicateCaptionLines.length > 0) {
-      out.push(makeDiagnostic(input, {
-        code: OBJECT_DUPLICATE_CAPTION_CODE,
-        kind: object.kind,
-        identity: object.identity,
-        message: `${KIND_LABEL[object.kind]}存在重复题注`,
-        detail: `同一个${KIND_LABEL[object.kind]}对象绑定了 ${object.duplicateCaptionLines.length + 1} 条题注，请保留唯一一条。`,
-        location,
-        metadata: {
-          ...baseMetadata,
-          reason: 'OBJECT_DUPLICATE_CAPTION',
-          duplicateCaptionLines: object.duplicateCaptionLines,
-          duplicateRaw: object.duplicateCaptionLines.map(line => sourceLines[line - 1]),
-          duplicateConfigs: facts.configs,
-        },
-        severity: 'warning',
-      }))
-    }
   }
 
   return out.sort((a, b) => sourceLine(a) - sourceLine(b))
-}
-
-function needsAdoptTarget(object: PlannedObjectNumber, facts: ObjectNumberPersistenceFacts): boolean {
-  if (object.captionLine == null) return false
-  if (facts.configs[object.kind]?.enabled !== true) return false
-  if (object.chapterMismatch) return true
-  // Same rule as the producer: a differing source number is a real error in
-  // every storage mode, so the adopt target must be planned for the fix button.
-  if (object.expected != null
-    && object.detectedNumber !== '' && object.detectedNumber !== object.expected.numberText) return true
-  return object.ownership !== 'inkchapter' && object.ownership !== 'adopted'
 }
 
 function sourceLine(diagnostic: DocumentDiagnostic): number {
@@ -247,7 +238,7 @@ function sourceLine(diagnostic: DocumentDiagnostic): number {
 
 interface DiagnosticSpec {
   code: string
-  kind: NumberedObjectKind
+  kind: NumberedObjectKind | 'link'
   identity: string
   message: string
   detail: string

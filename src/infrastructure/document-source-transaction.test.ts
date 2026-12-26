@@ -17,6 +17,23 @@ it.each(['locked','switch','revision','unload','editor','readback','literal','ma
   expect(write).toHaveBeenCalledTimes(reason === 'readback' ? 1 : 0)
 })
 
+it('binds a locally reviewed body to one closed block at the final writer', () => {
+  const markdown = '# Title\r\n~~~js\r\na()\r\n~~~\r\n$$\r\nx\r\n$$'
+  const lease = { key:'a', renderer:'window', editor:{}, generation:1, revision:1, markdown }
+  const live = { ...lease }, write = vi.fn((text:string) => { live.markdown = text })
+  const host = { read:() => live,authorized:() => true,authorizeAgent:vi.fn(() => true),write,reviewedBody:{line:1,kind:'code' as const} }
+  const next = markdown.replace('a()','b()')
+  for (const changed of [next+'!',next.replace('js','ts'),next.replace('x','y'),next.replace('b()','~~~\r\nnew\r\n~~~'),next.replace('b()','b()\nc()')])
+    expect(() => commitSource(lease,'agent',changed,host)).toThrow('PROTECTED_SOURCE')
+  expect(() => commitSource(lease,'agent',next,{...host,reviewedBody:undefined})).toThrow('PROTECTED_SOURCE')
+  expect(() => commitSource(lease,'save',next,host)).toThrow('PROTECTED_SOURCE')
+  expect(host.authorizeAgent).not.toHaveBeenCalled()
+  expect(() => commitSource(lease,'agent',next,{...host,authorizeAgent:() => false})).toThrow('APPROVAL_REQUIRED')
+  expect(write).not.toHaveBeenCalled()
+  expect(commitSource(lease,'agent',next,host)).toBe('BUFFER_VERIFIED')
+  expect(write).toHaveBeenCalledExactlyOnceWith(next)
+})
+
 it('restricts legacy indent removal to the verified migration, including adjacent protected text', () => {
   const marker = '<!-- inkchapter:paragraph-indent=2 -->'
   const next = 'body  \r\n~~~\n' + marker + 'example\n~~~'
@@ -29,6 +46,26 @@ it('restricts legacy indent removal to the verified migration, including adjacen
   expect(() => commitSource(lease, 'migrate-indent', next, { ...host, allowIndentMigration: undefined })).toThrow('PROTECTED_SOURCE')
   expect(write).not.toHaveBeenCalled()
   expect(commitSource(lease, 'migrate-indent', next, host)).toBe('BUFFER_VERIFIED')
+  expect(write).toHaveBeenCalledExactlyOnceWith(next)
+})
+
+it('validates an exact sibling rotation at commit even when a forged draft preserves the same literals', () => {
+  const prefix = '# R\n', a = '## A\n~~~\n## fake\n~~~', b = '## B\n$$\nx\n$$'
+  const markdown = prefix + a + '\n' + b, next = prefix + b + '\n' + a
+  const lease = { key:'a', renderer:'window', editor:{}, generation:1, revision:1, markdown }
+  const sectionMove = { start:prefix.length, middle:markdown.indexOf('## B'), end:markdown.length }
+  const live = { ...lease }, write = vi.fn((s: string) => { live.markdown = s })
+  const host = { read:()=>live, authorized:()=>true, authorizeAgent:vi.fn(()=>true), write, sectionMove }
+  for (const draft of [next + '!',next.replace('fake','new'),next.replace('## B','## A'),next.replace('x','y')]) {
+    expect(() => commitSource(lease,'agent',draft,host)).toThrow('PROTECTED_SOURCE')
+  }
+  expect(() => commitSource(lease,'agent',next,{ ...host,sectionMove:undefined })).toThrow('PROTECTED_SOURCE')
+  expect(() => commitSource(lease,'save',next,host)).toThrow('PROTECTED_SOURCE')
+  expect(() => commitSource(lease,'agent',next,{ ...host,sectionMove:{ ...sectionMove,middle:markdown.indexOf('## fake') } })).toThrow('PROTECTED_SOURCE')
+  expect(host.authorizeAgent).not.toHaveBeenCalled()
+  expect(() => commitSource(lease,'agent',next,{ ...host,authorizeAgent:()=>false })).toThrow('APPROVAL_REQUIRED')
+  expect(write).not.toHaveBeenCalled()
+  expect(commitSource(lease,'agent',next,host)).toBe('BUFFER_VERIFIED')
   expect(write).toHaveBeenCalledExactlyOnceWith(next)
 })
 
@@ -121,6 +158,10 @@ it('only permits the exact confirmed language insertions into empty, closed, top
   const next = applySourcePatches(source, inserts)
   expect(() => commitSource(lease, 'diagnostic', next, port)).toThrow('PROTECTED_SOURCE')
   expect(() => commitSource(lease, 'numbering', next, grant)).toThrow('PROTECTED_SOURCE')
+  expect(() => commitSource(lease, 'agent', next, grant)).toThrow('APPROVAL_REQUIRED')
+  const approve = vi.fn(() => true)
+  expect(() => commitSource(lease,'agent',next.replace('body','bad'),{ ...grant,authorizeAgent:approve })).toThrow('PROTECTED_SOURCE')
+  expect(approve).not.toHaveBeenCalled()
   for (const tampered of [next + '!', next.replace('x: 1', 'x: 2'), next.replace('body', 'other'),
     next.replace('\na\n', '\nb\n'), next.replace('\r\n', '\n'), next.replace('ts', 'js')]) {
     expect(() => commitSource(lease, 'diagnostic', tampered, grant)).toThrow('PROTECTED_SOURCE')

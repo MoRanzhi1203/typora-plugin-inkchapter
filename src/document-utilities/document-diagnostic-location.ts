@@ -14,6 +14,7 @@
  * Resolution NEVER mutates Markdown or business content. Multi-target cycling
  * is handled by the caller (overlay) via `targetIndex`.
  */
+import { linkRules } from './object-link-diagnostics'
 import type {
   DiagnosticFigureOccurrenceIdentity,
   DiagnosticLocation,
@@ -737,6 +738,9 @@ export const DOCUMENT_DIAGNOSTIC_RULE_REGISTRY: Record<string, DocumentDiagnosti
   HEADING_NUMBER_OWNERSHIP_CONFLICT: rule('HEADING_NUMBER_OWNERSHIP_CONFLICT', 'heading', 'canonical-node', {
     area: 'caption-numbering', scope: 'heading',
   }),
+  ...Object.fromEntries(linkRules.map(({ code, severity }) => [code, rule(code, 'link', 'source-range', {
+    area: 'caption-numbering', scope: 'object', internalSeverity: severity,
+  })])),
   // R10 — figure/table/code/formula caption source lifecycle. Object-scoped
   // source-range locators (the caption line), same area as the number rules.
   OBJECT_NUMBER_CHAPTER_MISMATCH: rule('OBJECT_NUMBER_CHAPTER_MISMATCH', 'figure', 'source-range', {

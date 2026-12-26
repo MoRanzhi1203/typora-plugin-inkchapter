@@ -46,6 +46,8 @@ export interface DocumentUtilitiesSources {
   getStructuralMarkdown?: () => StructuralMarkdownSnapshot
   /** P0 — editor buffer / active tab binding; a mismatch pauses diagnostics. */
   getDocumentBinding?: () => import('../infrastructure/document-binding').DocumentBinding
+  isComposing?: () => boolean
+  onImageOccurrences?: (occurrences: ReturnType<typeof parseImageSourceOccurrences>) => void
   getHeadingChecks?: () => ReturnType<typeof import('../settings/independent-controls').resolveHeadingChecks>
   /** B2d — sync image evidence for a raw Markdown destination (no IO). */
   getImageEvidenceForDestination?: (destination: string) => {
@@ -60,6 +62,7 @@ export interface DocumentUtilitiesSources {
    *  at entry.semanticState.physicalLevel (never a fake flat physicalLevel). */
   getCanonicalHeadingFrame: () => CanonicalHeadingFrame | null
   getCaptionTitleForElement: (el: HTMLElement) => string | null
+  figureNameReader?: () => ((img: HTMLElement) => string | null) | undefined
   /**
    * VNext §24 — OBJECT auto-numbering activation (figure/table/code/formula).
    * Optional: absent ⇒ the manual-number rules stay OFF.
@@ -159,15 +162,7 @@ export interface DocumentUtilitiesSources {
    * V5.1 — 文档管理中心图片区（状态方块点击后的面板）。
    * 缺省时面板只显示检测/锁定，不出现图片操作。
    */
-  documentHub?: {
-    getImageSummary: () => import('./document-hub-model').DocumentHubImageSummary | null
-    uploadAll: () => void
-    downloadAll: () => void
-    checkDualLink: () => void
-    openImageSettings: () => void
-    getHint?: () => string | null
-    recovery?: () => HTMLElement
-  }
+  documentHub?: import('./document-utility-overlay-host').DocumentUtilitiesOverlayOptions['documentHub']
   /**
    * F0 — the REAL editor write bridge (verified Typora transaction + existing
    * caption/numbering service). Absent ⇒ the fix panel never offers a write.
@@ -181,7 +176,8 @@ export interface DocumentUtilitiesSources {
      */
     readMarkdownExact?(): string | null
     getSourceVersion?(): string | null
-    setCaptionName(request: import('./document-diagnostic-fix-controller').CaptionNameRequest): {
+    planCaptionName?: import('./document-diagnostic-fix-controller').DiagnosticFixEnvironment['planCaptionName']
+    setCaptionName?(request: import('./document-diagnostic-fix-controller').CaptionNameRequest): {
       ok: boolean
       reason?: string
     }
@@ -208,6 +204,7 @@ export interface DocumentUtilities {
   refreshContentBlockToolbar: () => void
   setAllCodeFolded: (folded: boolean) => void
   /** Phase 7R.3.11.8B.7.1 — latest PUBLISHED diagnostic snapshot (read-only). */
+  snapshotFor?: (key: string | null, markdown: string, refresh?: boolean) => DocumentDiagnosticsSnapshot | null
   getSnapshot: () => DocumentDiagnosticsSnapshot | null
   /** 即时短提示（复用唯一 toast，重复调用只更新文案，不堆叠）。 */
   showTransientHint: (message: string) => void
@@ -276,6 +273,7 @@ export function createDocumentUtilities(sources: DocumentUtilitiesSources): Docu
       getStructuralMarkdown: sources.getStructuralMarkdown,
       getDocumentBinding: sources.getDocumentBinding,
       getHeadingChecks: sources.getHeadingChecks,
+      isComposing: sources.isComposing,
       getImageEvidenceForDestination: sources.getImageEvidenceForDestination,
       getDiagnosticProfile: sources.getDiagnosticProfile,
       vaultRoot: sources.vaultRoot,
@@ -321,6 +319,7 @@ export function createDocumentUtilities(sources: DocumentUtilitiesSources): Docu
     // against the ACTIVE DOCUMENT directory (dirname of the current markdown),
     // never the vault root. Dynamic per call so document switches stay correct.
     getFigureName: (img) => sources.getCaptionTitleForElement(img),
+    figureNameReader: sources.figureNameReader,
     getTableName: (el) => sources.getCaptionTitleForElement(el),
     getCodeName: (el) => sources.getCaptionTitleForElement(el),
     getCodeLanguage: (el) => sources.getCodeLanguage(el),
@@ -331,7 +330,11 @@ export function createDocumentUtilities(sources: DocumentUtilitiesSources): Docu
     parseLocalLinkTargets,
     // V5.12-R8 §4 — EVERY image occurrence (full token range + destination
     // range), the single scanner authority for figure diagnostics.
-    parseImageSourceOccurrences,
+    parseImageSourceOccurrences: markdown => {
+      const occurrences = parseImageSourceOccurrences(markdown)
+      sources.onImageOccurrences?.(occurrences)
+      return occurrences
+    },
     // Phase 7R.3.11.8B.7.6 — compound locator caption host (optional).
     getObjectCaptionHost: sources.getObjectCaptionHost,
     // Phase G §8 — the DOM-side caption-integrity producer (optional).
@@ -470,6 +473,7 @@ export function createDocumentUtilities(sources: DocumentUtilitiesSources): Docu
     setAllCodeFolded: folded => host.setAllCodeFolded(folded),
     // Phase 7R.3.11.8B.7.1 — latest PUBLISHED diagnostic snapshot (read-only,
     // consumed by the control-surface invariant).
+    snapshotFor: (key, markdown, refresh) => host.snapshotFor(key, markdown, refresh),
     getSnapshot: () => host.getSnapshot(),
     showTransientHint: (message: string) => host.showTransientHint(message),
     requestDiagnosticsRefresh: (reason: string) => host.requestDiagnosticsRecompute(reason),

@@ -4,6 +4,8 @@
 
 用户可以为特定的标题配置「不参与编号」——例如「摘要」「Abstract」「参考文献」「References」「关键词」「Keywords」等。这些标题不分配编号，后续标题的计数器行为可选择「跳过」（不计数）或「计数但隐藏」。
 
+![排除“摘要”后，下一节从几开始？](../illustrations/exclusions.svg)
+
 ## 预期表现
 
 - 默认候选列表包含常见不编号标题：摘要、Abstract、关键词、Keywords、参考文献、References、目录、附录 等

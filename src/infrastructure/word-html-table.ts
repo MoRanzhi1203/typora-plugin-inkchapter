@@ -4,6 +4,13 @@ import { captionOpenXml } from './word-captions'
 // Typora flattens HTML tables into one Para before invoking the DOCX writer.
 // Restore only simple text cells when both the caption and the flattened
 // paragraph are an exact, unique match. Leave rich HTML to the host.
+export function wordHtmlBlocks(markdown:string) {
+  const htmlTables = typeof document !== 'undefined' && /<table\b/i.test(markdown)
+    ? htmlTableBindings(markdown,document) : []
+  const imageParagraphs = markdown.match(/^ {0,3}<p(?:[ \t][^>]*)?>[^\r\n]*<img\b[^\r\n]*<\/p>[ \t]*$/gim) ?? []
+  return { htmlTables, imageParagraphs }
+}
+
 export function htmlTableBindings(source: string, doc: Document) {
   const results: { caption: string; text: string; xml: string }[] = []
   const template = doc.createElement('template')

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
-  DEFAULT_IMAGE_SETTINGS,
+  DEFAULT_IMAGE_SETTINGS, applyImagePolicy, imagePolicy,
   normalizeDocumentResourceDirectory,
   normalizeRemoteDirectory,
   resolveImageSettings,
@@ -308,5 +308,41 @@ describe('uploadService', () => {
         remoteProfiles: [VALID_PROFILE],
       }).uploadService,
     ).toBe('none')
+  })
+})
+
+describe('portable image preferences',()=>{
+  it.each([
+    [{placement:'document'},['project'],'project'],
+    [{placement:'global'},['gallery'],'gallery'],
+    [{referenceMode:'remote-url'},['cloud'],'cloud'],
+    [{referenceMode:'inline'},[],'inline'],
+    [{referenceMode:'inline-only'},[],'inline'],
+  ] as const)('migrates %o once without granting uploads',(legacy,locations,referenceMode)=>{
+    const settings=resolveImageSettings(legacy)
+    expect(imagePolicy(settings)).toEqual({saveLocations:locations,referenceMode,shareMode:'mixed'})
+    expect(settings.autoUpload).toBe(false)
+    expect(resolveImageSettings(settings)).toEqual(settings)
+  })
+  it('retains the disabled private target for recovery without selecting a different public profile',()=>{
+    const restricted={...VALID_PROFILE,visibility:'private' as const}
+    const settings=resolveImageSettings({referenceMode:'remote-url',autoUpload:true,uploadService:'github',
+      defaultRemoteProfileId:restricted.remoteProfileId,remoteProfiles:[restricted,{...VALID_PROFILE,remoteProfileId:'other',visibility:'public'}]})
+    expect(settings.remoteProfiles[0]).toMatchObject(restricted)
+    expect(settings.defaultRemoteProfileId).toBe(restricted.remoteProfileId)
+    expect(settings.autoUpload).toBe(false)
+    expect(imagePolicy(settings)).toMatchObject({saveLocations:['project'],referenceMode:'project'})
+    expect(resolveImageSettings(settings)).toEqual(settings)
+  })
+  it('honors document overrides independently but never lets a received policy grant publication',()=>{
+    const shared={saveLocations:['gallery','cloud'] as ('gallery'|'cloud')[],referenceMode:'gallery' as const,shareMode:'zip' as const}
+    const local=resolveImageSettings({autoUpload:true,uploadService:'github',remoteProfiles:[VALID_PROFILE],saveLocations:['project']})
+    expect(imagePolicy(applyImagePolicy(local,shared))).toEqual(shared)
+    expect(applyImagePolicy(local,shared).autoUpload).toBe(false)
+    const authorized=resolveImageSettings({...local,saveLocations:['cloud']})
+    expect(applyImagePolicy(authorized,shared).autoUpload).toBe(true)
+    expect(applyImagePolicy(authorized,{saveLocations:[]}).autoUpload).toBe(false)
+    expect(applyImagePolicy({...authorized,autoUpload:false},shared).autoUpload).toBe(false)
+    expect(local.saveLocations).toEqual(['project'])
   })
 })

@@ -22,6 +22,7 @@
 import type { UnnumberedCounterPolicy, HeadingNumberingSettings } from './heading-types'
 import type { HeadingOverrideMap } from './numbering-engine'
 import { computeHeadingNumbering } from './numbering-engine'
+import { appendixMarker, toAlpha } from './heading-number-style-detection'
 import { resolveSemanticRoles } from './semantic-heading-resolver'
 import type {
   HeadingLevel,
@@ -31,6 +32,7 @@ import type {
 } from './semantic-heading-types'
 
 export interface SemanticCounterOptions {
+  appendixPreset?: boolean
   /** Start value per effective depth. Index 0 = depth 1 (chapter), 1 = section, ... */
   startAt: readonly number[]
   /**
@@ -101,7 +103,7 @@ export function computeSemanticHeadingNumbers(
   }
   resetPhysical(0)
 
-  return roles.map(role => {
+  return roles.map((role, index) => {
     const depth = role.effectiveDepth
     const isTitle = role.semanticRole === 'document-title' || depth < 1
 
@@ -169,6 +171,11 @@ export function computeSemanticHeadingNumbers(
     }
     resetPhysical(role.physicalLevel)
 
+    const path = physicalPathsByKey?.get(role.stableIdentity) ?? [...currentPhysical]
+    const chapter = path[role.physicalLevel - 1]
+    const appendixLetter = role.semanticRole === 'chapter' && chapter != null && !isUnnumbered
+      ? options.appendixPreset ? toAlpha(chapter) : appendixMarker(headings[index].text)?.[2]
+      : undefined
     const ordinalByDepth = currentCounted.slice(0, depth)
     const displayCountedPath = ordinalByDepth.filter((v): v is number => v !== null)
 
@@ -184,7 +191,8 @@ export function computeSemanticHeadingNumbers(
       titleBoundaryOrdinal: role.titleBoundaryOrdinal,
       ordinalByDepth,
       displayCountedPath,
-      physicalPathByLevel: physicalPathsByKey?.get(role.stableIdentity) ?? [...currentPhysical],
+      ...(appendixLetter && { appendixLetter }),
+      physicalPathByLevel: path,
       physicalPathCanonical: physicalPathsByKey != null,
       logicalOrdinal: ownOrdinal,
       chapterOrdinal: ordinalByDepth[0] ?? null,

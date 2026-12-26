@@ -8,6 +8,8 @@
 
 单图选中后在编辑区外层挂一个工具栏。高度 32px，按钮 26px，图标 16px；空间不足时将四个对齐按钮收为当前对齐图标。宽度浮层 284px，更多菜单 210px，均按可见编辑区收窄、翻转或内部滚动。采用主题前景、纸色、细线、轻阴影和清晰键盘焦点；选框与角点不参与文档布局。未选中时无控件、额外间距和资源查询。不得用全局选择器覆盖原生控件。
 
+![同一张图按正文宽度的 100% 显示，或缩为 60% 并居中](../illustrations/image-size.svg)
+
 控制器负责窗口选择、定位、菜单和清理；ImageEditSurface 管理当前引用的输入、临时预览和局部观察器。源文档代次、版本与引用身份由主程序复核，提交经 writeSource / commitSource；资源服务和管理中心独立复用。切换选择不转移草稿，避免在拖动循环中扫描全文。
 
 ## 1. 定位与目标
@@ -25,6 +27,10 @@
 - **z-index 分层体系**：`toolbar → floating-controls → popover/dropdown → tooltip → modal-backdrop → modal` 明确分层；文档右上角工具不压 modal、tooltip 不被 toolbar 截断、floating 不盖 modal；不破坏 Typora 自带菜单/查找框等原生层级。**禁 999999 / 2147483647 级暴力竞争**，用最小充分值。
 - **pointer-events 契约**：非交互容器 `pointer-events:none`，可交互子元素恢复 `auto`（避免透明容器吞事件或盖住编辑区；编辑锁定禁止用整区 pointer-events:none 作假修复）。
 - **生命周期**：全部 UI 有 `mount / update / unmount` 与资源释放（listener、observer、debounce、Esc cleanup）；文档切换/主题切换/reload 不重复 mount、不重复注册 listener、不残留 floating/toolbar 副本。
+
+![检测列表中表格缺少表名、标题冗余加粗和代码块缺少名称三条记录](../illustrations/diagnostics.png)
+
+*示例中，表格和代码块要点“处理”补名称；标题多余的加粗标记可点“修复”。*
 
 ## 3. Design Tokens
 

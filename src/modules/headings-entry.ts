@@ -1,3 +1,6 @@
+import { DocumentPropertiesSession } from './document-properties-session'
+import { TypographyControl, isDocumentTitle } from '../heading-numbering/typography-control'
+import '../heading-numbering/layout-dialog.scss'
 import { reconcileNativeHeadings } from '../infrastructure/native-heading-history'
 import { OutlineToolbarController } from '../heading-numbering/outline-toolbar-controller'
 import { saveHeadingSettings } from '../heading-numbering/heading-numbering-scope-store'
@@ -6,6 +9,11 @@ import { editor } from 'typora'
 import { HeadingDomAdapter } from '../infrastructure/heading-dom-adapter'
 import type { TyporaUndoApi } from '../infrastructure/typora-adapter'
 import { OutlineLabelController } from '../heading-numbering/outline-label-controller'
+import { numberedCopy, numberedCopyAction } from './numbered-copy'
+import { headingRules } from './heading-rules'
+import { liveHeadingFrame } from './heading-exceptions'
+import { outlineActions } from './outline-actions'
+import { headingActions } from './heading-source-actions'
 import { NumberingPersistenceService } from '../heading-numbering/numbering-persistence-service'
 import { isAdaptiveNumberingStyleExplicit } from '../heading-numbering/numbering-persistence-settings'
 import { resolveOverrides, sourceOverrides, hasExplicitDocumentHeadingFormat } from '../heading-numbering/heading-display-plan'
@@ -24,12 +32,23 @@ import '../heading-numbering/outline-labels.scss'
 export const activate: PackageFeature = (host, scope) => {
   const { app, settings, home } = host
   const source = requireSource(scope), { session } = source
+  const properties = new DocumentPropertiesSession(session)
+  const typography = new TypographyControl(() => session.binding().editorPath ?? '',isDocumentTitle,properties)
+  scope.own(() => typography.dispose())
+  const refreshMetadata = () => {
+    typography.refresh()
+    typography.syncMetadata(document.querySelector('#write > .md-meta-block'))
+  }
+  refreshMetadata()
+  scope.own(app.commands.register({ id:'ranzhi.inkchapter:inkchapter.document.show-properties',title:'墨章：显示文档属性',scope:'editor',callback:() => typography.showProperties() }))
+  scope.own(app.commands.register({ id:'ranzhi.inkchapter:inkchapter.document.typography',title:'墨章：文档排版',scope:'editor',callback:() => typography.show() }))
+  scope.provide('heading.typography',typography)
   const key = headingDocumentKey(host)
   const adapter = new HeadingDomAdapter(), outline = new OutlineLabelController()
   const toc = acquireToc(host, scope, 'headings')
   const boundDocument = () => !scope.signal.aborted && !session.disposed && !session.binding().mismatch && !!key()
   const current = () => boundDocument() && !document.body.classList.contains('typora-sourceview-on')
-  const effective = () => headingScope(settings, key())
+  const effective = () => headingScope(settings, key(),app.workspace.activeFile)
   const followDocument = () => {
     const config = persistence.getConfig(), prefs = persistence.getSettings(), id = key()
     const adaptive = prefs.existingNumberPolicy === 'adaptive'
@@ -56,13 +75,16 @@ export const activate: PackageFeature = (host, scope) => {
     persistence.refreshStructure(items)
     const headings = items.map(({ key, text, level }) => ({ key, text, level }))
     adapter.clearSourceNumberMasks()
-    adapter.clearNumbering()
+    const pendingLabels = persistence.pendingDecorations(headings)
+    const labels = pendingLabels?.map(p => p.label) ?? headings.map(() => '')
+    if (pendingLabels) adapter.reconcileHeadingDecorations(pendingLabels, elements)
+    else adapter.clearNumbering('labels', elements)
     const positions = {} as Record<HeadingLevel, HeadingLevelPosition>
     for (const level of HEADING_LEVELS) positions[level] = config.levels[level]?.position ?? DEFAULT_HEADING_LEVEL_POSITION
     adapter.applyHeadingNumberPositions(positions, elements)
     outline.syncDocumentContext(id, 'heading-module')
-    outline.syncAfterRefresh(id, headings, headings.map(() => ''))
-    toc.sync(elements.map(element => ({ element, label: '' })))
+    outline.syncAfterRefresh(id, headings, labels, pendingLabels?.map(p => p.gap), pendingLabels)
+    toc.sync(elements.map((element, i) => ({ element, label: labels[i], gap: pendingLabels?.[i].gap })))
   }
   const schedule = () => {
     if (pending !== undefined || scope.signal.aborted) return
@@ -73,7 +95,7 @@ export const activate: PackageFeature = (host, scope) => {
     session.commit(markdown, 'numbering', session.lease())
   }
   const persistence: NumberingPersistenceService = new NumberingPersistenceService({
-    settings, getDocumentKey: key,
+    settings, getDocumentKey: key, automaticWriteRevision: () => session.automaticWriteRevision,
     getMarkdown: () => current() ? editor.getMarkdown() : null,
     getActiveFilePath: () => boundDocument() ? session.binding().editorPath : null,
     getHeadingSettings: () => effective().config,
@@ -105,8 +127,18 @@ export const activate: PackageFeature = (host, scope) => {
   scope.own(() => persistence.dispose())
   persistence.start()
   persistence.bindEditor()
+  for (const action of headingActions(() => current() ? persistence : undefined)) scope.expose(action)
+  for (const action of outlineActions(current,() => current() && bound === key() && root === document.getElementById('write')
+    ? outline.currentFrame(bound,adapter.collectHeadingBindings()) : undefined,
+    (id,panel,folded) => toolbar.setFolded(id,panel,folded))) scope.expose(action)
+  scope.expose(numberedCopyAction(current, target => numberedCopy(document,editor,() => {
+    const markdown = session.lease().markdown
+    return source.numberedCopy(markdown) ?? persistence.materializeHeadingCopy(markdown).nextMarkdown
+  },target)))
+  scope.provide('heading.rules',headingRules(host.configuration,() => boundDocument() ? key() : null,undefined,
+    () => app.workspace.activeFile ?? null,() => current() ? liveHeadingFrame(session.lease().markdown) : null))
   scope.provide('heading.facts', () => current() ? persistence.getDiagnosticsFacts() : null)
-  scope.own(source.bindHeadings({ persistence, reconcile: schedule }))
+  scope.own(source.bindHeadings({ persistence, reconcile: schedule, allowProperties:(before,after)=>properties.allows(before,after) }))
   scope.own(protectSourceHeadings(persistence, () => !session.composing && !session.disposed && !session.binding().mismatch && !!key()))
   scope.own(protectHeadingNumbers(el => current() && !session.composing ? managedHeadingPrefix(el, persistence) : null))
   scope.own(() => { if (pending !== undefined) cancelAnimationFrame(pending); clear(); outline.stop() })
@@ -133,9 +165,13 @@ export const activate: PackageFeature = (host, scope) => {
   }))
   toolbar.start()
   outline.start()
-  for (const event of ['file:open','active-leaf:change']) scope.own(app.workspace.on(event as never, (() => { clear(); observe() }) as never))
+  for (const event of ['file:open','active-leaf:change']) scope.own(app.workspace.on(event as never, (() => { clear(); observe(); refreshMetadata() }) as never))
   const watch = new MutationObserver(records => {
-    if (watched !== document.getElementById('write')) { observe(); return }
+    if (watched !== document.getElementById('write')) { observe(); refreshMetadata(); return }
+    if (records.some(r=>r.target===document.body || r.target===watched &&
+        [...r.addedNodes,...r.removedNodes].some(n=>n instanceof Element && n.matches('.md-meta-block')) ||
+        (r.target instanceof Element ? r.target : r.target.parentElement)?.matches('.md-meta-block'))) refreshMetadata()
+    else if (records.some(r=>r.target===watched)) typography.refresh()
     // A native reload can skip markdownEditor.edit, especially on redo.
     if (watched && current() && records.some(r => r.type === 'childList' && r.target === watched)) {
       persistence.reconcileClearHistory()

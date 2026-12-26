@@ -1,6 +1,7 @@
 import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
 import * as path from 'node:path'
+import { parseMarkdownImageReferences } from './image-asset-model'
 import { ImageAssetIndex } from './image-asset-index'
 import { describe, expect, it, vi } from 'vitest'
 import { DocumentImageBatchService, verifiedBatchLocations, type DocumentImageBatchDeps } from './document-image-batch-service'
@@ -45,6 +46,13 @@ function deps(overrides: Partial<DocumentImageBatchDeps> = {}) {
 }
 
 describe('DocumentImageBatchService.preview', () => {
+  it('keeps missing local occurrences in the document but excludes them from upload totals', () => {
+    const { deps: d } = deps()
+    const refs = parseMarkdownImageReferences('![](a.png)\n![](a.png)\n![](b.png)', 'D:/vault/notes/doc.md')
+    const preview = new DocumentImageBatchService(d).preview('upload', refs, new Set([refs[0].resolved.fsPath!]))
+    expect(preview).toMatchObject({totalReferences:3, distinctDestinations:2, missingLocalCount:2, pendingUploadCount:1})
+  })
+
   it('summarizes the current document references without any transfer', () => {
     const { deps: d, state } = deps()
     const service = new DocumentImageBatchService(d)
@@ -55,6 +63,19 @@ describe('DocumentImageBatchService.preview', () => {
     expect(preview.pendingDownloadCount).toBe(2)
     expect(state.upload).not.toHaveBeenCalled()
     expect(state.download).not.toHaveBeenCalled()
+  })
+
+  it('counts every occurrence but only offers transfers for eligible targets in the same snapshot', () => {
+    const inline = '![图](data:image/png;base64,AA==)'
+    const markdown = Array(9).fill(inline).join('\n\n')
+    const { deps: d } = deps({ getMarkdown: vi.fn(() => markdown) })
+    const service = new DocumentImageBatchService(d)
+    expect(service.preview('dual-link')).toMatchObject({
+      totalReferences: 9, localReferences: 0, remoteReferences: 0, pendingUploadCount: 0, pendingDownloadCount: 0,
+    })
+    const refs = parseMarkdownImageReferences(markdown + '\n\n![A](same.png)\n\n![B](same.png)', d.getDocumentPath()!)
+    expect(service.preview('dual-link', refs)).toMatchObject({totalReferences:11,localReferences:2,remoteReferences:0})
+    expect(d.getMarkdown).toHaveBeenCalledTimes(1)
   })
 
   it('uses verified asset knowledge for reuse', () => {

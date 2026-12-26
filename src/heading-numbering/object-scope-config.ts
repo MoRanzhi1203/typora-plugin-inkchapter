@@ -93,6 +93,7 @@ export function scopeConfigFromPreset(preset: ObjectNumberingPreset): ObjectNumb
 }
 
 export interface ObjectScopeResolution {
+  appendixLetter?: string
   /** Canonical counter grouping key (per object kind + reset identity). */
   scopeKey: string
   /** Dense prefix ordinals (H1…prefixLevel, null slots removed). */
@@ -118,6 +119,7 @@ export interface ObjectScopeResolution {
  * (skipped levels, unnumbered ancestors, custom start/restart rules included).
  */
 export interface ObjectDisplayScope {
+  appendixLetter?: string
   scopeKey: string
   components: readonly number[]
   style: NumberingStyle
@@ -189,9 +191,11 @@ export function resolveDisplayPrefixScope(
 
   // Counter grouping identity = the heading that supplied the LAST component.
   let identity = 'document'
+  let appendixLetter: string | undefined
   const last = selected[selected.length - 1]
   if (last) {
     const chain = headingAncestorChain(state, byIdentity)
+    appendixLetter = chain.find(node => node.physicalLevel === selected[0].level)?.appendixLetter
     const owner = chain.find(node => node.physicalLevel === last.level && hasVisibleNumberAtLevel(node, last.level as HeadingLevel))
     identity = owner?.stableIdentity ?? 'document'
   }
@@ -199,6 +203,7 @@ export function resolveDisplayPrefixScope(
   return {
     scopeKey: `${kind}:display:${state?.titleBoundaryIdentity ?? 'no-boundary'}:${identity}`,
     components,
+    appendixLetter,
     style,
     componentCount,
     degraded: components.length < componentCount,
@@ -307,6 +312,7 @@ export function resolveObjectNumberScope(
   return {
     scopeKey,
     prefixComponents,
+    appendixLetter: prefixComponents.length ? chain.find(node => node.appendixLetter)?.appendixLetter : undefined,
     prefixLevel,
     requestedPrefixLevel: requested,
     missingRequestedLevel: missing,
@@ -317,20 +323,22 @@ export function resolveObjectNumberScope(
 }
 
 /**
- * Format the raw object number for an explicit scope resolution.
+ * Format an object number without changing its numeric counter path.
  * `prefix.dot.ordinal` for dot style; `prefix-k` for dash style.
  */
 export function formatObjectScopeNumber(
-  resolution: ObjectScopeResolution,
+  resolution: ObjectScopeResolution | ObjectDisplayScope,
   ordinal: number,
   minDigits = 1,
 ): string {
-  return formatObjectNumberFromComponents(resolution.prefixComponents, resolution.style, ordinal, minDigits)
+  const path = 'components' in resolution ? resolution.components : resolution.prefixComponents
+  const prefix = resolution.appendixLetter && path.length ? [resolution.appendixLetter, ...path.slice(1)] : path
+  return formatObjectNumberFromComponents(prefix, resolution.style, ordinal, minDigits)
 }
 
 /** R12 — format a raw number from ordered prefix components (dense). */
 export function formatObjectNumberFromComponents(
-  components: readonly number[],
+  components: readonly (number | string)[],
   style: NumberingStyle,
   ordinal: number,
   minDigits = 1,

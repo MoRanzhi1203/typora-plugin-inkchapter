@@ -7,7 +7,8 @@ it('mounts sections on demand, preserves drafts across switches and releases onc
   const page = (id: string) => {
     const containerEl = document.createElement('div')
     const view = { containerEl, onshow: vi.fn(() => { containerEl.innerHTML = '<input>' }), onhide: vi.fn() }
-    return { view, remove: home.addPage({ id, title: id, view }) }
+    const suspend = vi.fn()
+    return { view, suspend, remove: home.addPage({ id, title: id, view, suspend }) }
   }
   const a = page('first'), b = page('second')
   document.body.append(home.containerEl)
@@ -18,6 +19,8 @@ it('mounts sections on demand, preserves drafts across switches and releases onc
   a.view.containerEl.querySelector('input')!.value = 'draft'
   select('second')
   expect(a.view.containerEl.hidden).toBe(true)
+  expect(a.suspend).toHaveBeenCalledOnce()
+  expect(a.view.onhide).not.toHaveBeenCalled()
   expect(document.activeElement?.textContent).toBe('second')
   select('first')
   expect(a.view.containerEl.querySelector('input')!.value).toBe('draft')

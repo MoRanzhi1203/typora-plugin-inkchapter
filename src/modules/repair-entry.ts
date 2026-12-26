@@ -1,3 +1,4 @@
+import { planAgentFixes } from '../document-utilities/agent-fix-plan'
 import { DiagnosticFixController } from '../document-utilities/document-diagnostic-fix-controller'
 import { describeFixCapability } from '../document-utilities/document-diagnostic-fix-v2'
 import { buildFixPanel } from '../document-utilities/document-diagnostic-fix-panel'
@@ -51,6 +52,7 @@ export const activate: PackageFeature = ({ app }, scope) => {
     timers.clear(); controller.cancel()
   }
   scope.own(checks.attach({
+    plan: planAgentFixes,
     available: (item, batch) => {
       const spec = describeFixCapability(item.code, false)
       return spec.actionKind === 'source-patches' && (batch ? spec.capability === 'AUTO_SAFE' : !['UNAVAILABLE', 'MANUAL_ONLY'].includes(spec.capability))

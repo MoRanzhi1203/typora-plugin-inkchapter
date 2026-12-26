@@ -1,3 +1,4 @@
+import { migrationPathExists } from './migration-path-exists'
 import { sniffImageFormat } from './image-signature'
 import * as path from 'path'
 import * as fs from 'fs/promises'
@@ -25,40 +26,57 @@ export async function checkedLibrary(root: string) {
   return root
 }
 
+export async function libraryImageDirectory(root:string) {
+  return path.join(await checkedLibrary(root),'images')
+}
+
 export class LocalLibrary {
   private readonly index: ImageAssetIndex
   constructor(private readonly root: string, indexFile: string) { this.index = new ImageAssetIndex(indexFile) }
 
-  private async directory() {
-    const dir = path.join(await checkedLibrary(this.root), 'images')
+  private async directory(parts: readonly string[]) {
+    if (parts.some(name => !name || name.startsWith('.') || /[:/\\]/.test(name) || name.trim() !== name)) throw Error('图库子目录无效。')
+    const dir = path.join(await libraryImageDirectory(this.root), ...parts)
+    if (!await migrationPathExists(dir, true)) {
+      if (!parts.length) return
+      throw Error('图库目录已变化，请刷新。')
+    }
     await checked(dir, 'directory')
     return dir
   }
 
   async list(signal: AbortSignal): Promise<LibraryFile[]> {
-    await checkedLibrary(this.root)
-    const dir = path.join(this.root, 'images')
-    try { await checked(dir, 'directory') }
-    catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return []; throw e }
-    await this.index.load()
+    return (await this.browse([], signal, true)).files
+  }
+
+  async browse(parts: readonly string[], signal: AbortSignal, withIndex = false) {
+    const dir = await this.directory(parts)
+    const files: LibraryFile[] = [], folders: string[] = []
+    if (!dir || signal.aborted) return { files, folders }
     const indexed = new Set<string>()
-    for (const asset of this.index.list()) for (const loc of asset.locations) {
-      if (loc.type === 'library') indexed.add(path.normalize(loc.locator))
+    if (withIndex) {
+      await this.index.load()
+      for (const asset of this.index.list()) for (const loc of asset.locations) {
+        if (loc.type === 'library') indexed.add(path.normalize(loc.locator))
+      }
     }
-    const result: LibraryFile[] = []
     for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
-      if (signal.aborted) return []
+      if (signal.aborted) return { files: [], folders: [] }
+      if (entry.isDirectory() && !entry.name.startsWith('.')) { folders.push(entry.name); continue }
       if (!entry.isFile() || !guessMimeType(entry.name)) continue
       const file = path.join(dir, entry.name)
       const stat = await checked(file, 'file')
-      result.push({ name: entry.name, indexed: indexed.has(file), bytes: stat.size, stamp: stat.mtimeMs })
+      files.push({ name: entry.name, indexed: indexed.has(file), bytes: stat.size, stamp: stat.mtimeMs })
     }
-    return result.sort((a,b) => a.name.localeCompare(b.name, 'zh-CN', { numeric: true }))
+    const order = new Intl.Collator('zh-CN', { numeric: true })
+    return { files: files.sort((a,b) => order.compare(a.name,b.name)), folders: folders.sort(order.compare) }
   }
 
-  async resolve(item: LibraryFile) {
+  async resolve(item: LibraryFile, parts: readonly string[] = []) {
     if (path.basename(item.name) !== item.name || /[:/\\]/.test(item.name) || !guessMimeType(item.name)) throw Error('图片名称无效。')
-    const file = path.join(await this.directory(), item.name)
+    const dir = await this.directory(parts)
+    if (!dir) throw Error('图库目录已变化，请刷新。')
+    const file = path.join(dir, item.name)
     const stat = await checked(file, 'file')
     if (item.stamp !== stat.mtimeMs || item.bytes !== stat.size) throw Error('图片已变化，请刷新。')
     const handle = await fs.open(file, 'r')
@@ -72,15 +90,30 @@ export class LocalLibrary {
   }
 
   /** Explicit indexing only. Never rename, remove, or rewrite an image or a Markdown reference. */
-  async check(item: LibraryFile, add: boolean, current: () => boolean) {
+  async check(item: LibraryFile, add: boolean, current: () => boolean, beforePublish?:()=>void) {
+    const result = await this.verifyItem(item,add,current,beforePublish)
+    return result === 'indexed' ? '已收录' : result === 'known' ? '校验通过' : '尚未收录'
+  }
+
+  async verifyItem(item:LibraryFile,add:boolean,current:()=>boolean,beforePublish?:()=>void) {
     const file = await this.resolve(item)
     const digest = await sha256File(file)
     await this.index.load()
     const known = this.index.findByLocalPath(file)
     if (known && known.sha256 !== digest.sha256) throw Error('文件内容与历史索引不一致，保留原记录。')
     if (await this.resolve(item) !== file || !current()) throw Error('图库已切换。')
-    if (!add) return known ? '校验通过' : '尚未收录'
-    await this.index.upsertLocalFile({ filePath: file, expectedSha256: digest.sha256, locationType: 'library', relativePath: item.name })
-    return '已收录'
+    if (!add) return known ? 'known' : 'unknown'
+    await this.index.upsertLocalFile({ filePath: file, expectedSha256: digest.sha256, locationType: 'library', relativePath: item.name,
+      beforePublish:() => {
+        if (!current()) throw Error('图库已切换。')
+        const latest = this.index.findByLocalPath(file)
+        if (latest && latest.sha256 !== digest.sha256) throw Error('索引已变化。')
+        beforePublish?.()
+      } })
+    await this.index.load()
+    const saved = this.index.findBySha256(digest.sha256)
+    if (!saved?.locations.some(loc => loc.type === 'library' && loc.locator === file) || await this.resolve(item) !== file)
+      throw Error('索引回读失败。')
+    return 'indexed'
   }
 }

@@ -1,7 +1,8 @@
-import { applySourcePatches } from '../infrastructure/document-source-transaction'
+import { applySourcePatches, type SourcePatch } from '../infrastructure/source-patches'
 import { parseMarkdownImageReferences, type MarkdownImageReference } from './image-asset-model'
 import { referenceTitle, detachedImageToken } from './image-reference-rewrite'
 
+import { checkInlineEdit } from './image-source-insertion'
 import { buildImageDestination } from './image-path-codec'
 
 export interface ImageChange {
@@ -12,7 +13,7 @@ export interface ImageChange {
   border?: boolean
 }
 
-import { adjacentImageCaption } from './image-caption'
+import { adjacentImageCaption, unboundFigures, type FigureLookup } from './image-caption'
 export { adjacentImageCaption }
 
 export function imageAt(img: HTMLImageElement, source: string, file: string) {
@@ -36,10 +37,37 @@ function attribute(tag: string, name: string, value: string | null) {
     : tag.replace(/(\s*\/?>)$/, end => replacement + end)
 }
 
-export function editImage(source: string, ref: MarkdownImageReference, patch: ImageChange) {
+export function editImage(source: string, ref: MarkdownImageReference, patch: ImageChange, lookup:FigureLookup = unboundFigures) {
+  return applySourcePatches(source, planImageEdit(source,ref,patch,lookup))
+}
+
+export function planImageEdit(source: string, ref: MarkdownImageReference, patch: ImageChange, lookup:FigureLookup = unboundFigures,
+  bound = patch.alt === undefined ? undefined : lookup(source)(ref)): SourcePatch[] {
+  if (patch.alt !== undefined) {
+    if (bound?.blocked) throw Error('无法核实图名归属，请先检查文档对象。')
+    if (bound) {
+      const { alt, ...other } = patch
+      const edits = bound.rename(alt)
+      if (bound.embedded && edits.length && Object.keys(other).length) {
+        // Both changes own the same token. Compose them before adding the reference patches.
+        const first = edits[0]
+        const [renamed] = parseMarkdownImageReferences(first.after,'')
+        if (!renamed || renamed.tokenStart !== 0 || renamed.tokenEnd !== first.after.length) throw Error('图片属性无法核对。')
+        first.after = editImage(first.after,renamed,other,lookup)
+      } else edits.push(...planImageEdit(source,ref,other,lookup))
+      const next = applySourcePatches(source,edits)
+      const index = parseMarkdownImageReferences(source,'').findIndex(r => r.tokenStart === ref.tokenStart && r.tokenEnd === ref.tokenEnd)
+      const image = parseMarkdownImageReferences(next,'')[index]
+      const after = image && lookup(next)(image)
+      if (!after || after.blocked || after.id !== bound.id || after.mode !== bound.mode || (!bound.embedded && image.altText !== ref.altText)
+          || after.name !== (alt.trim() || bound.fallback)) throw Error('图名或引用校验失败。')
+      if (image.resolved.kind === 'data') checkInlineEdit(source,next,image.tokenStart)
+      return edits
+    }
+  }
   const before = source.slice(ref.tokenStart, ref.tokenEnd)
   const patches = []
-  if (!Object.keys(patch).length) return source
+  if (!Object.keys(patch).length) return []
   if (patch.alt !== undefined) {
     const caption = adjacentImageCaption(source, ref)
     if (caption) {
@@ -62,10 +90,10 @@ export function editImage(source: string, ref: MarkdownImageReference, patch: Im
     if (ref.syntax === 'markdown-reference') {
       const token = detachedImageToken(source,ref,dest)
       if (!token) throw Error('请先检查图片定义')
-      return applySourcePatches(source,[{start:ref.tokenStart,before,after:token}])
+      return [{start:ref.tokenStart,before,after:token}]
     }
     const wrapped = source[ref.destinationStart-1] === '<' && source[ref.destinationEnd] === '>'
-    return applySourcePatches(source,[{start:ref.destinationStart,before:ref.rawDestination,after:wrapped ? patch.src : dest}])
+    return [{start:ref.destinationStart,before:ref.rawDestination,after:wrapped ? patch.src : dest}]
   }
   let after = before
   if (ref.syntax !== 'html-img' && !layout && !patch.src) {
@@ -83,7 +111,9 @@ export function editImage(source: string, ref: MarkdownImageReference, patch: Im
       if (title == null || (title && !/^(?:"[^"\r\n]*"|'[^'\r\n]*'|\([^()\r\n]*\))$/.test(title)))
         throw Error('请先将复杂标题图片转为直接引用')
       if (!before.startsWith('![') || /[\r\n]/.test(before)) throw Error('无法识别原始图片标记')
-      after = `<img src="${escape(ref.rawDestination.replace(/^<([^<>]*)>$/,'$1'))}" alt="${escape(ref.altText)}"${title ? ` title="${escape(title.slice(1,-1))}"` : ''}>`
+      const encoded = escape(ref.altText)
+      const alt = /^['"]ic:figure(?::manual|:none)?#/.test(title) ? encoded.replace(/&amp;#(\d{1,3});/g,'&#$1;') : encoded
+      after = `<img src="${escape(ref.rawDestination.replace(/^<([^<>]*)>$/,'$1'))}" alt="${alt}"${title ? ` title="${escape(title.slice(1,-1))}"` : ''}>`
     }
     if (patch.alt !== undefined) after = attribute(after, 'alt', patch.alt)
     if (patch.src !== undefined) after = attribute(after, 'src', patch.src)
@@ -100,6 +130,9 @@ export function editImage(source: string, ref: MarkdownImageReference, patch: Im
         rules.set('height', patch.width ? 'auto' : '')
       }
       if (patch.align !== undefined) {
+        // A float (including HTML align) overrides the block's auto margins.
+        after = attribute(after, 'align', null)
+        rules.set('float', '')
         rules.set('display', patch.align ? 'block' : '')
         rules.set('margin-left', !patch.align ? '' : patch.align === 'left' ? '0' : 'auto')
         rules.set('margin-right', !patch.align ? '' : patch.align === 'right' ? '0' : 'auto')
@@ -110,7 +143,9 @@ export function editImage(source: string, ref: MarkdownImageReference, patch: Im
       after = attribute(after, 'style', parts.length ? parts.join(';') + ';' : null)
     }
   }
-  return applySourcePatches(source, [{ start: ref.tokenStart, before, after }, ...patches])
+  const edits = [{ start: ref.tokenStart, before, after }, ...patches]
+  if (ref.resolved.kind === 'data' && !patch.src) checkInlineEdit(source,applySourcePatches(source,edits),ref.tokenStart)
+  return edits
 }
 
 export interface ImageLayout { width: string; align: string; border: boolean }

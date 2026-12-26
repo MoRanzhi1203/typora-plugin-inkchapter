@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="327" viewBox="0 0 960 327" role="img" aria-labelledby="title" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif">
+<title id="title">How one finding reaches the reader</title>
+<rect x="1" y="1" width="958" height="325" rx="18" fill="#fbfcfc" stroke="#c7d8de"/>
+<rect x="31" y="28" width="6" height="27" rx="3" fill="#007365" stroke="none"/>
+<text x="53" y="51" font-size="27" font-weight="700" fill="#162e40" text-anchor="start">How one finding reaches the reader</text>
+<text x="925" y="49" font-size="18" font-weight="500" fill="#415c6d" text-anchor="end">Copy map</text>
+<path d="M32 74H928" stroke="#c7d8de" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<path d="M217 126H442m-8 -7 8 7-8 7" stroke="#86a4ae" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<circle cx="180" cy="126" r="27" fill="#dff3eb" stroke="none"/>
+<text x="180" y="134" font-size="22" font-weight="700" fill="#007365" text-anchor="middle">01</text>
+<text x="180" y="191" font-size="24" font-weight="700" fill="#162e40" text-anchor="middle">Rule identity</text>
+<text x="180" y="227" font-size="20" font-weight="400" fill="#415c6d" text-anchor="middle">Resolve the runtime code</text>
+<path d="M517 126H742m-8 -7 8 7-8 7" stroke="#86a4ae" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<circle cx="480" cy="126" r="27" fill="#e7effd" stroke="none"/>
+<text x="480" y="134" font-size="22" font-weight="700" fill="#2957a3" text-anchor="middle">02</text>
+<text x="480" y="191" font-size="24" font-weight="700" fill="#162e40" text-anchor="middle">Panel copy</text>
+<text x="480" y="227" font-size="20" font-weight="400" fill="#415c6d" text-anchor="middle">Title, reason and guidance</text>
+<circle cx="780" cy="126" r="27" fill="#ffefdf" stroke="none"/>
+<text x="780" y="134" font-size="22" font-weight="700" fill="#a34b20" text-anchor="middle">03</text>
+<text x="780" y="191" font-size="24" font-weight="700" fill="#162e40" text-anchor="middle">Inline hint</text>
+<text x="780" y="227" font-size="20" font-weight="400" fill="#415c6d" text-anchor="middle">Short label when available</text>
+<rect x="32" y="252" width="896" height="52" rx="9" fill="#dff3eb" stroke="none"/>
+<text x="480" y="286" font-size="20" font-weight="600" fill="#007365" text-anchor="middle">A short hint points to the issue. The panel provides the full context.</text>
+</svg>

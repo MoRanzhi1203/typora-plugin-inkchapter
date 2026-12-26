@@ -26,6 +26,9 @@
  * The module never imports `typora`; every platform touch point is injected by
  * main.ts (see {@link DocViewPlatform}) so the whole module is unit-testable.
  */
+import { closeDocumentTabs,collectRealTabEls } from '../infrastructure/document-tabs'
+import { findTreeNodeByExactPath,normalizedCompare } from '../infrastructure/file-tree-node'
+export { findTreeNodeByExactPath } from '../infrastructure/file-tree-node'
 import { resolveDocumentViewContext, type DocumentViewContext } from './document-view-context'
 
 export const LABEL_CLOSE_ALL = '关闭全部标签'
@@ -109,10 +112,6 @@ let enhancerInstanceCount = 0
 
 // ── small helpers ───────────────────────────────────────────────────────────
 
-function normalizedCompare(p: string): string {
-  return p.replace(/\\+$/, '').toLowerCase()
-}
-
 function isElement(node: EventTarget | null): node is Element {
   return node instanceof Element
 }
@@ -142,19 +141,6 @@ export function findTabContextMenu(root: ParentNode = document): HTMLUListElemen
 }
 
 // ── file-tree reveal helpers (pure DOM) ────────────────────────────────────
-
-function treeNodes(root: ParentNode): HTMLElement[] {
-  return Array.from(root.querySelectorAll<HTMLElement>('#file-library-tree .file-library-node'))
-}
-
-export function findTreeNodeByExactPath(root: ParentNode, absolutePath: string): HTMLElement | null {
-  const wanted = normalizedCompare(absolutePath)
-  for (const node of treeNodes(root)) {
-    const p = node.getAttribute('data-path')
-    if (p && normalizedCompare(p) === wanted) return node
-  }
-  return null
-}
 
 /**
  * Ancestor directories from `fileTreeRoot` down to the file's parent directory
@@ -389,14 +375,7 @@ export async function revealPathInFileTree(opts: {
 
 // ── close-all helpers (native close flow only) ─────────────────────────────
 
-export function isRealDocumentTab(tabEl: HTMLElement): boolean {
-  const id = tabEl.getAttribute('data-id') ?? ''
-  return !id.startsWith('typ://') // '' (Untitled) is a real unsaved doc; typ://… are placeholders
-}
-
-export function collectRealTabEls(root: ParentNode = document): HTMLElement[] {
-  return Array.from(root.querySelectorAll<HTMLElement>('.typ-tab')).filter(isRealDocumentTab)
-}
+export { isRealDocumentTab,collectRealTabEls } from '../infrastructure/document-tabs'
 
 /** Click the framework tab's own close control — never removes DOM directly. */
 export function closeTabViaNativeControl(tabEl: HTMLElement): void {
@@ -411,25 +390,10 @@ export async function runCloseAllTabs(opts: {
 }): Promise<{ closed: number; cancelled: boolean }> {
   const root = opts.root ?? document
   const tick = opts.tick ?? (() => new Promise<void>(r => setTimeout(r, 60)))
-  let closed = 0
-  let cancelled = false
-  for (let i = 0; i < 500; i++) {
-    const els = collectRealTabEls(root)
-    if (!els.length) break
-    const target = els[0]
-    const targetId = target.getAttribute('data-id')
+  return closeDocumentTabs(root,()=>collectRealTabEls(root)[0],async target=>{
     closeTabViaNativeControl(target)
     await tick()
-    const stillThere = Array.from(root.querySelectorAll<HTMLElement>('.typ-tab'))
-      .some(el => el.getAttribute('data-id') === targetId)
-    if (stillThere) {
-      // Native close/save flow did not close it (e.g. user cancelled) → stop.
-      cancelled = true
-      break
-    }
-    closed++
-  }
-  return { closed, cancelled }
+  })
 }
 
 // ── separator helpers (dedup) ───────────────────────────────────────────────

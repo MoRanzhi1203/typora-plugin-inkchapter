@@ -92,6 +92,8 @@ try {
   lines.push('> `DOCUMENT_DIAGNOSTIC_RULE_REGISTRY` + `DOCUMENT_DIAGNOSTIC_COPY_TABLE`')
   lines.push('> + `INLINE_HINT_BY_CODE_V514R5`.')
   lines.push('')
+  lines.push('![Each rule maps to a panel title, guidance and an optional short inline hint](../illustrations/diagnostic-copy.svg)')
+  lines.push('')
   lines.push('## Summary')
   lines.push('')
   const errFamilies = families.filter((m) => m.presentationSeverity === 'error').length

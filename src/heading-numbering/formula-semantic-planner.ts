@@ -17,7 +17,6 @@ import { formatObjectNumber, presetToScopeStyle, type NumberingPreset, type Obje
 import { renderNumberTemplate, formatSequenceNumber, type ObjectNumberingConfig } from './object-numbering-engine'
 import { buildObjectSemanticScopeIdentity, objectScopeKey } from './object-semantic-scope'
 import {
-  formatObjectNumberFromComponents,
   formatObjectScopeNumber,
   type ObjectDisplayScope,
   type ObjectScopeResolution,
@@ -122,9 +121,7 @@ export function planFormulaSemanticNumbers(
       const ordinal = (counters.get(display.scopeKey) ?? 0) + 1
       counters.set(display.scopeKey, ordinal)
       const effectiveOrdinal = (config.startAt ?? 1) + ordinal - 1
-      const rawNumber = formatObjectNumberFromComponents(
-        display.components,
-        display.style,
+      const rawNumber = formatObjectScopeNumber(display,
         effectiveOrdinal,
         config.minDigits ?? 1,
       )

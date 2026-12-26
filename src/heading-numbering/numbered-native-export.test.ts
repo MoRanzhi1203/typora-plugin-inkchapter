@@ -1,3 +1,4 @@
+import { academic } from './document-typography'
 import { describe, expect, it } from 'vitest'
 import { numberHtmlFragment, numberNativeBlocks } from './numbered-native-export'
 
@@ -142,4 +143,37 @@ it.each(['md-toc', 'table-of-contents'])('replaces only stale editor labels in a
   const saved = source.replaceAll('Intro', '4. Intro')
   result.innerHTML = numberHtmlFragment(doc, saved, { ...plan, headings: [{level:2, prefix:''}] })
   expect(result.querySelector('a')?.innerHTML).toBe('<em>4. Intro</em>')
+})
+
+it('excludes host metadata from detached exports but preserves literal YAML and ordinary classes',()=>{
+  const doc=new JSDOM().window.document
+  const example='<pre class="md-fences"><code>inkchapter: example</code></pre><p class="md-meta-block">ordinary</p>'
+  const html=numberHtmlFragment(doc,'<pre class="md-meta-block">inkchapter: private</pre>'+example,{headings:[],fences:[]})
+  expect(html).not.toContain('private')
+  expect(html).toContain('inkchapter: example')
+  expect(html).toContain('ordinary')
+})
+
+it('keeps a single first H1 and only removes top-level private metadata from native Word', () => {
+  const nested = ' ("other",MetaMap ( fromList [("title",MetaInlines [ Str "Title"]),("inkchapter",MetaString "a, )]")]))'
+  const title = '("title",MetaInlines [ Str "Title"])'
+  const config = '("inkchapter",MetaMap ( fromList [("version",MetaInlines [ Str "1"])]))'
+  const body = '[Header 1 ("title", [], []) [Str "Title"]]'
+  const native = (meta: string, blocks = body) => 'Pandoc (Meta {unMeta = fromList ['+meta+']})\n '+blocks
+  const snapshot = { headings: [], fences: [], typography: academic }
+  const input = native([title,config,nested].join(','))
+  expect(numberNativeBlocks(input,snapshot)).toBe(native(nested))
+  expect(numberNativeBlocks(input,{...snapshot,typography:undefined})).toBe(native(title+','+nested))
+  for (const first of [body.replace('1','2'),body.replace('Title','Other'),'[Para [Str "before"]\n ,'+body.slice(1)])
+    expect(numberNativeBlocks(native(title,first),snapshot)).toBe(native(title,first))
+  const rich = native(title.replace('Str "Title"','Emph [Str "Title"]'))
+  expect(numberNativeBlocks(rich,snapshot)).toBe(rich)
+})
+
+it.each(['collapsed','expanded','hidden'])('drops editor property chrome and the leading native block in %s',mode=>{
+  const doc=new JSDOM().window.document
+  const bar='<div class="inkchapter-meta-bar" data-inkchapter-ui-root="true" data-mode="'+mode+'"><button>文档属性</button></div>'
+  const body='<p>Title</p><pre class="md-fences">inkchapter: example</pre>'
+  const html=numberHtmlFragment(doc,bar+'<pre class="md-meta-block">inkchapter: private</pre>'+body,{headings:[],fences:[]})
+  expect(html).toBe(body)
 })

@@ -6,6 +6,8 @@
  * output) and NEVER rebuilds heading numbering / object scope semantics.
  * No timers, no polling — the caller decides WHEN to compute.
  */
+import { readProperties } from '../heading-numbering/document-properties'
+import { linkSeverity } from './object-link-diagnostics'
 import { validateFirstH1Topline } from './document-title-check'
 import { normalizeResourcePath, normalizeSourceAnchorText } from './document-diagnostic-location'
 // V5.12-R5 §4 — the SOURCE RANGE IDENTITY authority (pure, no DOM).
@@ -379,6 +381,8 @@ export function resolveDocumentDiagnosticSeverity(
   code: string,
   elevateHeadingIssues: boolean,
 ): DocumentDiagnosticSeverity {
+  const severity = linkSeverity.get(code)
+  if (severity) return severity
   switch (code) {
     // ── Configurable heading severity ──
     case 'HEADING_LEVEL_GAP':
@@ -576,7 +580,7 @@ export interface DocumentDiagnosticsInput {
   markdown: string | null
   /**
    * ROOT_EOF_TEXT_SOURCE — the TEXT-LEVEL buffer source for the document-end
-   * (EOF) facts only.
+   * (EOF) facts and fixes that require exact source offsets.
    *
    * The structural serializer is BLOCK-level: it joins blocks and therefore
    * drops the file's terminal line break in WYSIWYG (`# T\n\n正文。\n` →
@@ -1471,6 +1475,13 @@ function deriveDefaultLocation(
 
 // ── Numbering Integrity V2 (spec §9/§21) — pure effective-number helpers ─────
 
+/** Manual prefixes require positive activation; an existing effective snapshot is otherwise sufficient. */
+function checksObjectNumber(input: DocumentDiagnosticsInput, kind: 'figure' | 'table' | 'code', manualPrefix = false): boolean {
+  const config = input.objectNumberPersistence?.configs[kind]
+  const active = input.numberingEnabled?.[kind] ?? config?.enabled
+  return config?.checkNumbering !== false && (manualPrefix ? active === true : active !== false)
+}
+
 /** ONE object's canonical effective-number fact, keyed by its SOURCE identity. */
 interface ObjectNumberEntry {
   sourceIdentity: string
@@ -1627,17 +1638,17 @@ function emitObjectNumberIntegrity(
   }
 
   const figureScan = collect(input.figures)
-  if (figureScan.entries.length > 0) {
+  if (checksObjectNumber(input, 'figure') && figureScan.entries.length > 0) {
     emitDuplicates('figure', figureScan.entries)
     emitOrder('figure', FIGURE_NUMBER_ORDER_INVALID_CODE, OBJECT_NUMBER_KIND_META.figure.label, figureScan.entries, figureScan.complete)
   }
   const tableScan = collect(input.tables)
-  if (tableScan.entries.length > 0) {
+  if (checksObjectNumber(input, 'table') && tableScan.entries.length > 0) {
     emitDuplicates('table', tableScan.entries)
     emitOrder('table', TABLE_NUMBER_ORDER_INVALID_CODE, OBJECT_NUMBER_KIND_META.table.label, tableScan.entries, tableScan.complete)
   }
   const codeScan = collect(input.codes)
-  if (codeScan.entries.length > 0) {
+  if (checksObjectNumber(input, 'code') && codeScan.entries.length > 0) {
     emitDuplicates('code', codeScan.entries)
     emitOrder('code', CODE_NUMBER_ORDER_INVALID_CODE, OBJECT_NUMBER_KIND_META.code.label, codeScan.entries, codeScan.complete)
   }
@@ -2351,6 +2362,11 @@ function emitSourceSyntaxIntegrity(  input: DocumentDiagnosticsInput,
     // B2 §B2-01 — conservative YAML subset validation. Unclosed front matter
     // owns its own ERROR and suppresses this warning by construction.
     const issues = analyzeFrontMatterBody(fm.body.replace(/^\r?\n/, ''))
+    if (!issues.length && fm.body.includes('inkchapter')) {
+      const problem = readProperties(markdown).problem
+      const bodyLine = fm.body.replace(/^\r?\n/,'').split(/\r?\n/).findIndex(line=>/^(?:inkchapter|['"]inkchapter['"])\s*:/.test(line))
+      if (problem && bodyLine >= 0) issues.push({ code:'INKCHAPTER_CONFIG',bodyLine,message:problem })
+    }
     for (const issue of issues) {
       const line = fm.openLine + 1 + issue.bodyLine
       const rawText = markdown.split(/\r\n?|\n/)[line] ?? ''
@@ -2632,6 +2648,20 @@ export function computeDocumentDiagnostics(
       }
     }
 
+    // ── R10 — figure/table/code/formula caption lifecycle ────────────────
+    // Object edits bind offsets and a hash to the exact editor mirror. The
+    // structural serializer can normalize CRLF, tables and the final newline.
+    if (input.markdown != null && input.objectNumberPersistence) {
+      for (const diagnostic of computeObjectNumberDiagnosticFacts({
+        markdown: input.eofMarkdown ?? input.markdown,
+        documentKey: input.documentKey,
+        sourceRevision: input.sourceRevision,
+        facts: input.objectNumberPersistence,
+      })) {
+        push(diagnostic)
+      }
+    }
+
     // ── V1 §5/§10..§13 — DOCUMENT_HEADING_ONLY_NO_BODY (severity = hint) ─────
     // Document SHAPE hint: the document owns EXACTLY ONE canonical heading and
     // no substantive non-heading content whatsoever.
@@ -2831,20 +2861,6 @@ export function computeDocumentDiagnostics(
           })
         : null
       const headingNumberAuthorityActive = input.headingNumberPersistence != null
-
-      // ── R10 — figure/table/code/formula caption lifecycle ────────────────
-      // Same snapshot, same line authority: the producer reads the R10 planner
-      // (single numbering calculation) and pushes source-range diagnostics.
-      if (input.objectNumberPersistence) {
-        for (const diagnostic of computeObjectNumberDiagnosticFacts({
-          markdown: input.markdown,
-          documentKey: input.documentKey,
-          sourceRevision: input.sourceRevision,
-          facts: input.objectNumberPersistence,
-        })) {
-          push(diagnostic)
-        }
-      }
 
       // ── Heading Auto-Number Conflict V1 §1/§2/§3/§5/§12/§13/§17/§18/§19 ───
       // ONE Error per heading:
@@ -4091,7 +4107,7 @@ export function computeDocumentDiagnostics(
   // The figure NAME is the Markdown image alt (the user's own source), so a
   // manual number inside it is a DOCUMENT-domain defect — but only while figure
   // auto-numbering is ON (otherwise it is plain text).
-  if (sourceFigureOccurrences && input.numberingEnabled?.figure === true) {
+  if (sourceFigureOccurrences && checksObjectNumber(input, 'figure', true)) {
     for (const occ of sourceFigureOccurrences) {
       const match = detectManualNumberPrefix(occ.altText)
       if (!match) continue
@@ -4393,7 +4409,7 @@ export function computeDocumentDiagnostics(
   // `detectManualNumberPrefix` authority — no second regex. The diagnostic
   // identity derives from the object's SOURCE identity (block ordinal), never
   // from any generated number (style switches therefore never churn the id).
-  if (input.numberingEnabled?.table === true) {
+  if (checksObjectNumber(input, 'table', true)) {
     for (const t of input.tables) {
       const match = detectManualNumberPrefix(t.name)
       if (!match) continue
@@ -4417,7 +4433,7 @@ export function computeDocumentDiagnostics(
       )
     }
   }
-  if (input.numberingEnabled?.code === true) {
+  if (checksObjectNumber(input, 'code', true)) {
     for (const c of input.codes) {
       const match = detectManualNumberPrefix(c.name)
       if (!match) continue
@@ -4626,6 +4642,7 @@ function stampSourceLineFallbacks(
   input: DocumentDiagnosticsInput,
   diagnostics: readonly DocumentDiagnostic[],
 ): DocumentDiagnostic[] {
+  if (!diagnostics.length) return []
   const markdown = typeof input.markdown === 'string' ? input.markdown : ''
   if (markdown === '') return [...diagnostics]
   const headingLines = collectSourceHeadingLines(markdown)

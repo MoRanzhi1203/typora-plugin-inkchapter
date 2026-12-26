@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="413" viewBox="0 0 960 413" role="img" aria-labelledby="title" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif">
+<title id="title">相同的图片，改变的是它在正文中的位置</title>
+<rect x="1" y="1" width="958" height="411" rx="18" fill="#fbfcfc" stroke="#c7d8de"/>
+<rect x="31" y="28" width="6" height="27" rx="3" fill="#007365" stroke="none"/>
+<text x="53" y="51" font-size="27" font-weight="700" fill="#162e40" text-anchor="start">相同的图片，改变的是它在正文中的位置</text>
+<text x="925" y="49" font-size="18" font-weight="500" fill="#415c6d" text-anchor="end">排版示意</text>
+<path d="M32 74H928" stroke="#c7d8de" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<text x="36" y="113" font-size="22" font-weight="700" fill="#2957a3" text-anchor="start">宽度 100% · 原图比例</text>
+<rect x="36" y="133" width="426" height="205" rx="5" fill="white" stroke="#c7d8de"/>
+<g transform="translate(49,144) scale(1.6666666666666667,1.6636363636363636)">
+<rect x="0" y="0" width="240" height="110" rx="0" fill="#e1effb" stroke="none"/>
+<circle cx="189" cy="29" r="14" fill="#f7bd5d" stroke="none"/>
+<path d="M0 74 58 19 113 76 157 34 240 86V110H0Z" stroke="none" stroke-width="0" stroke-linecap="round" stroke-linejoin="round" fill="#79b6ad"/>
+<path d="M0 88 81 52 148 86 218 58 240 77V110H0Z" stroke="none" stroke-width="0" stroke-linecap="round" stroke-linejoin="round" fill="#267a73"/>
+<rect x="0" y="85" width="240" height="25" rx="0" fill="#558ec4" stroke="none"/>
+<path d="M24 94H68M96 100H151M161 91H203" stroke="#e3f6fb" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+</g>
+<path d="M49 344v14M449 344v14M49 351H449" stroke="#415c6d" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<text x="249" y="390" font-size="20" font-weight="400" fill="#415c6d" text-anchor="middle">正文可用宽度</text>
+<text x="496" y="113" font-size="22" font-weight="700" fill="#007365" text-anchor="start">宽度 60% · 居中</text>
+<rect x="496" y="133" width="426" height="205" rx="5" fill="white" stroke="#c7d8de"/>
+<g transform="translate(589,179) scale(1,1)">
+<rect x="0" y="0" width="240" height="110" rx="0" fill="#e1effb" stroke="none"/>
+<circle cx="189" cy="29" r="14" fill="#f7bd5d" stroke="none"/>
+<path d="M0 74 58 19 113 76 157 34 240 86V110H0Z" stroke="none" stroke-width="0" stroke-linecap="round" stroke-linejoin="round" fill="#79b6ad"/>
+<path d="M0 88 81 52 148 86 218 58 240 77V110H0Z" stroke="none" stroke-width="0" stroke-linecap="round" stroke-linejoin="round" fill="#267a73"/>
+<rect x="0" y="85" width="240" height="25" rx="0" fill="#558ec4" stroke="none"/>
+<path d="M24 94H68M96 100H151M161 91H203" stroke="#e3f6fb" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+</g>
+<path d="M509 344v14M909 344v14M509 351H909" stroke="#415c6d" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<text x="709" y="390" font-size="20" font-weight="400" fill="#415c6d" text-anchor="middle">左右各留 20%</text>
+</svg>

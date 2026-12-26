@@ -3,23 +3,27 @@ import * as fs from 'fs'
 import * as path from 'path'
 import { parseMarkdownImageReferences } from '../image-management/image-asset-model'
 import { adjacentImageCaption } from '../image-management/image-caption'
+import { figureBindings } from '../image-management/managed-figure'
 import { wordCaptionStyle } from './word-captions'
-import { formatEquationLayout } from './word-equation-layout'
+import { formatWordObjects } from './word-object-fields'
+import type { ExportObjectLinks } from '../heading-numbering/export-object-links'
 import { ensureChapterStyle, formatTable, syncTableWidths, wordPage, wordStyles } from './word-typography'
-import { academic, type Typography } from '../heading-numbering/document-typography'
+import { academic, professionalExport, type Typography } from '../heading-numbering/document-typography'
 
 export function wordImagePlan(source: string, file: string) {
   const refs = parseMarkdownImageReferences(source, file)
+  const lookup = figureBindings(source)
   const images = typeof document==='undefined' ? [] : Array.from(document.querySelectorAll<HTMLImageElement>('#write .md-image img,#write .md-htmlblock img'))
   return refs.map((ref,index): {
-    name:string; htmlSource?:string; markdownSource?:string; embedded?:string; ratio?:number; description?:string; asset?:string; caption:string | undefined; alt?:string; align?:string | null; width:string
+    name:string; border?:string; htmlSource?:string; markdownSource?:string; embedded?:string; ratio?:number; description?:string; asset?:string; caption:string | undefined; alt?:string; align?:string | null; width:string
   } | null => {
     const image = images.length === refs.length ? images[index] : undefined
     const src = image?.closest('.md-image')?.getAttribute('data-src') || image?.getAttribute('src')
     const ratio = image?.naturalHeight && image.naturalWidth && (src === ref.rawDestination || src === ref.resolved.decoded)
       ? image.naturalHeight / image.naturalWidth : undefined
+    const bound = lookup(ref)
     const adjacent = adjacentImageCaption(source, ref)
-    const caption = adjacent && adjacent.label + adjacent.before
+    const caption = bound && !bound.blocked ? bound.label : adjacent && adjacent.label + adjacent.before
     const asset = ref.resolved.fsPath || ref.resolved.raw
     const name = /^(data:image\/|https?:)/i.test(ref.resolved.raw) ? 'Image'
       : path.basename(ref.resolved.fsPath || ref.rawDestination)
@@ -40,7 +44,7 @@ export function wordImagePlan(source: string, file: string) {
       : left === '0px' && right === 'auto' ? 'left' : img.getAttribute('align')?.trim().toLowerCase()
     return {
       alt: img.alt, htmlSource: img.getAttribute('src') ?? undefined, name, ratio, description:ref.altText, asset, caption,
-      align, width: style.width || img.getAttribute('width') || '',
+      align, border: style.borderStyle === 'solid' ? style.borderColor : undefined, width: style.width || img.getAttribute('width') || '',
     }
   })
 }
@@ -114,7 +118,7 @@ function webpRelationships(entries: PackageEntry[], parser: DOMParser) {
 }
 
 /** Only handle classic single-disk Pandoc packages. Never unpack paths to disk. */
-export type WordTheme = { typography: Typography | undefined; title: boolean; columns?:string[][] }
+export type WordTheme = { page?: import('../heading-numbering/layout-options').PageLayout; typography: Typography | undefined; title: boolean; columns?:string[][]; links?:ExportObjectLinks }
 export function formatWordPackage(input: Buffer, parser = new DOMParser(), serializer = new XMLSerializer(), plan: Plan = [],
   theme: WordTheme = {typography:academic,title:false}) {
   const end = input.length - 22
@@ -151,7 +155,7 @@ export function formatWordPackage(input: Buffer, parser = new DOMParser(), seria
       if (doc.querySelector('parsererror')) throw Error('DOCX_XML')
       if (name === 'word/document.xml') {
         found = true
-        if (theme.typography) wordPage(doc)
+        if (professionalExport(theme.typography)) wordPage(doc,theme.page)
         formatWordDocument(doc, plan, theme, ratios)
       } else {
         formatCaptionStyles(doc)
@@ -254,6 +258,21 @@ function applyPictureSize(doc: Document, drawing: Element, width: string, ratio?
   }
 }
 
+function pictureBorder(drawing: Element, color:string) {
+  const rgb = /^rgb\((\d+),\s*(\d+),\s*(\d+)\)$/.exec(color)
+  const props = drawing.getElementsByTagNameNS('*','spPr')[0]
+  if (!props || !rgb) return
+  const a = 'http://schemas.openxmlformats.org/drawingml/2006/main'
+  const make = (name:string) => drawing.ownerDocument.createElementNS(a,'a:' + name)
+  const line = props.getElementsByTagNameNS(a,'ln')[0] ?? make('ln')
+  line.setAttribute('w','9525') // 1 CSS px, the editor's border option
+  const fill = make('solidFill'), value = make('srgbClr')
+  value.setAttribute('val',rgb.slice(1).map(n => Number(n).toString(16).padStart(2,'0')).join('').toUpperCase())
+  fill.append(value)
+  line.replaceChildren(fill)
+  if (!line.parentNode) props.append(line)
+}
+
 function centerDataTables(doc: Document) {
   const body = doc.getElementsByTagNameNS(w,'body')[0]
   if (!body) return
@@ -330,7 +349,7 @@ function bindPictures(pictures: Element[], plan: Plan) {
 
 export function formatWordDocument(doc: Document, plan: Plan = [], theme?:WordTheme,
   ratios: ReadonlyMap<string,number> = new Map()) {
-  if (theme?.typography) {
+  if (theme?.typography || theme?.columns?.length) {
     const body=doc.getElementsByTagNameNS(w,'body')[0]
     const tables=Array.from(body?.children ?? []).filter(el=>el.localName==='tbl' && !el.getElementsByTagNameNS(w,'tblpPr').length)
     const sourceTables=tables.filter(t=>t.getElementsByTagNameNS(w,'tblHeader').length)
@@ -341,7 +360,7 @@ export function formatWordDocument(doc: Document, plan: Plan = [], theme?:WordTh
     }
   }
   centerDataTables(doc)
-  formatEquationLayout(doc)
+  formatWordObjects(doc, theme?.links)
   const pictures = Array.from(doc.getElementsByTagNameNS(w,'drawing'))
   const byDrawing = bindPictures(pictures, plan)
   for (const el of Array.from(doc.getElementsByTagName('*'))) {
@@ -364,6 +383,7 @@ export function formatWordDocument(doc: Document, plan: Plan = [], theme?:WordTh
       applyPictureSize(doc, drawing, item?.width ?? '', item?.ratio, ratio)
       sized.add(drawing)
     }
+    if (item?.border) pictureBorder(drawing,item.border)
     if (item?.description) drawing.getElementsByTagNameNS('*','docPr')[0]?.setAttribute('descr',item.description)
   }
   for (const p of Array.from(doc.getElementsByTagNameNS(w,'p'))) {
@@ -376,13 +396,13 @@ export function formatWordDocument(doc: Document, plan: Plan = [], theme?:WordTh
     }
     // The static Typora contents block is a sequence of local links with
     // manual breaks. Body justification expands every line except the last.
-    if (theme?.typography !== undefined && original && (existing==='FirstParagraph' || existing==='BodyText') &&
+    if (professionalExport(theme?.typography) && original && (existing==='FirstParagraph' || existing==='BodyText') &&
         p.getElementsByTagNameNS(w,'br').length && p.getElementsByTagNameNS(w,'hyperlink').length>1 &&
         Array.from(p.children).every(el=>el===original || (el.localName==='hyperlink' && el.hasAttributeNS(w,'anchor')) ||
           (el.localName==='r' && !el.textContent?.trim()))) {
       style?.setAttributeNS(w,'w:val','InkChapterContents')
     }
-    if (theme?.typography && /^(?:Title|Heading[1-6]|InkChapterContents)$/.test(style?.getAttributeNS(w,'val') ?? '')) {
+    if (professionalExport(theme?.typography) && /^(?:Title|Heading[1-6]|InkChapterContents)$/.test(style?.getAttributeNS(w,'val') ?? '')) {
       // Inherit the title or contents paragraph's weight; preserve all other run formatting.
       for (const run of Array.from(p.getElementsByTagNameNS(w, 'r'))) {
         const properties = Array.from(run.children).find(el => el.namespaceURI === w && el.localName === 'rPr')
@@ -490,7 +510,7 @@ export function bindWordLayout(api: WordHost | undefined, warn: (message: string
           fs.rmSync(temp,{force:true})
           fs.rmdirSync(dir)
         }
-      } catch { warn('Word 图片排版未完成，请检查导出文件') }
+      } catch { warn(job.theme?.links ? 'Word 题注与交叉引用未完成，请检查导出文件' : 'Word 图片排版未完成，请检查导出文件') }
     }
     return success.call(api, type, file, ...rest)
   }

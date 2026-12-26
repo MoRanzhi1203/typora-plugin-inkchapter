@@ -1,6 +1,6 @@
 import { navigateMenu } from '../utils/ui-interaction'
 /**
- * Caption Context Menu — right-click entry point for Caption System V1 naming.
+ * Caption Context Menu — right-click entry point for table and code naming.
  *
  * Event-chain guarantee:
  * - The menu and its items are marked with data-inkchapter-ui.
@@ -13,7 +13,6 @@ import { navigateMenu } from '../utils/ui-interaction'
 
 import { isRuntimeAuditConsoleRequested } from '../core/audit-console'
 import type { CaptionService, CaptionNamingTarget } from './caption-service'
-import type { CaptionTargetType } from './caption-system'
 import { CAPTION_TYPE_CONFIG } from './caption-system'
 import { promptCaptionTitle } from './caption-dialog'
 
@@ -26,15 +25,16 @@ export interface CaptionMenuLabels {
   clear: string
 }
 
-export function captionMenuLabels(type: CaptionTargetType): CaptionMenuLabels {
+type MenuKind = 'table' | 'code'
+export interface CaptionMenuItem { label: string; action(): void; edit?:boolean; disabled?:boolean }
+
+export function captionMenuLabels(type: MenuKind): CaptionMenuLabels {
   if (type === 'table') return { set: '设置表名…', edit: '编辑表名…', clear: '清除表名' }
-  if (type === 'figure') return { set: '设置图名…', edit: '编辑图名…', clear: '清除图片名称' }
   return { set: '设置代码片段名称…', edit: '编辑代码片段名称…', clear: '清除代码片段名称' }
 }
 
-function typeLabel(type: CaptionTargetType): string {
+function typeLabel(type: MenuKind): string {
   if (type === 'table') return '表名'
-  if (type === 'figure') return '图名'
   return '代码片段名'
 }
 
@@ -43,10 +43,17 @@ export class CaptionContextMenu {
   private disposers: Array<() => void> = []
   private actionConsumed = false
 
-  constructor(private service: CaptionService) {}
+  constructor(private service: CaptionService, private objectItems?: (el: Element) => CaptionMenuItem[]) {}
 
   attach(getRoot: () => HTMLElement | null): () => void {
     const handler = (e: MouseEvent) => {
+      if (e.defaultPrevented || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return
+      if (this.objectItems && e.target instanceof Element) {
+        if (e.target.closest('img')) return // append to Typora's native image menu instead
+        const items = this.objectItems(e.target)
+        if (items.length) this.show(e,items)
+        return
+      }
       // Caption branch first: if the event path touches an InkChapter caption,
       // resolve via its owner map (not the nearest img/table/code).
       const captionEl = this.findCaptionFromPath(e)
@@ -59,22 +66,33 @@ export class CaptionContextMenu {
       }
       if (!target) return
 
-      // Image compatibility: right-clicking the image itself belongs to Typora's
-      // native menu (open / copy / upload / zoom / save as). Only InkChapter's own
-      // caption decoration keeps the naming menu on right-click; the image's
-      // naming actions live in the墨章 toolbar "more" menu instead.
-      if (!captionEl && target.type === 'figure') return
+      // ImageToolbar owns the figure label; Typora owns the image itself.
+      if (target.type === 'figure') return
 
-      e.preventDefault()
-      e.stopPropagation()
-      this.close()
-      this.actionConsumed = false
-      this.openMenu(e.clientX, e.clientY, target)
+      this.show(e,this.legacyItems(target,target.type),target)
     }
 
     const root = getRoot()
+    const route = (e:MouseEvent) => {
+      if (!this.objectItems || !(e.target instanceof Element) || e.button !== 0 || document.body.classList.contains('typora-sourceview-on')) return
+      const row = e.target.closest<HTMLElement>('[data-inkchapter-object-link="caption"], .inkchapter-caption, .inkchapter-source-caption')
+      if (!row || !root?.contains(row)) return
+      if (e.type === 'dblclick' && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
+        const edit = this.objectItems(row).find(item => item.edit)
+        if (!edit) return
+        e.preventDefault(); e.stopImmediatePropagation(); edit.action()
+      } else if (row.dataset.inkchapterObjectLink === 'caption') {
+        // Do not let Typora expand the native link or run its first-use prompt.
+        if (e.type === 'click' || e.ctrlKey || e.metaKey) e.preventDefault()
+        e.stopImmediatePropagation()
+        if (e.type === 'mousedown' && !e.shiftKey) row.focus({preventScroll:true})
+      }
+    }
+    const mouse = ['mousedown','mouseup','click','dblclick'] as const
+    if (this.objectItems) for (const type of mouse) window.addEventListener(type,route,true)
     if (root) root.addEventListener('contextmenu', handler as EventListener)
     const dispose = () => {
+      for (const type of mouse) window.removeEventListener(type,route,true)
       if (root) root.removeEventListener('contextmenu', handler as EventListener)
     }
     this.disposers.push(dispose)
@@ -93,22 +111,6 @@ export class CaptionContextMenu {
     return null
   }
 
-  /**
-   * Toolbar entry: open naming for a figure/code/table element without stealing
-   * the native context menu. Returns false when the element has no naming target.
-   */
-  requestNamingForElement(el: Element, mode: 'set' | 'edit' | 'clear'): boolean {
-    const target = this.service.resolveCaptionNamingTarget(el)
-    if (!target) return false
-    if (mode === 'clear') {
-      return this.service.clearCaptionName(target.type, target.target)
-    }
-    if (!this.validateBeforeDialog(target)) return false
-    if (mode === 'set') void this.setName(target)
-    else void this.editName(target)
-    return true
-  }
-
   dispose(): void {
     this.close()
     for (const d of this.disposers) { try { d() } catch { /* ignore */ } }
@@ -119,7 +121,26 @@ export class CaptionContextMenu {
     if (!(event.target instanceof Node && this.currentMenu?.contains(event.target))) this.close()
   }
 
-  private openMenu(x: number, y: number, target: CaptionNamingTarget): void {
+  private legacyItems(target: CaptionNamingTarget, kind: MenuKind): CaptionMenuItem[] {
+    const labels = captionMenuLabels(kind)
+
+    const items: Array<{ label: string; action: () => void }> = []
+    if (target.currentName) {
+      items.push({ label: labels.edit, action: () => void this.promptName(target, kind, 'edit') })
+      items.push({ label: labels.clear, action: () => this.clearName(target) })
+    } else {
+      items.push({ label: labels.set, action: () => void this.promptName(target, kind, 'set') })
+    }
+
+    return items
+  }
+
+  private show(event: MouseEvent, items: CaptionMenuItem[], target?: CaptionNamingTarget): void {
+    event.preventDefault()
+    event.stopPropagation()
+    this.close()
+    this.actionConsumed = false
+    const { clientX:x, clientY:y } = event
     const menu = document.createElement('div')
     menu.className = MENU_CLASS
     menu.setAttribute('data-inkchapter-caption-menu', 'true')
@@ -131,35 +152,27 @@ export class CaptionContextMenu {
     menu.addEventListener('pointerdown', (e) => e.stopPropagation())
     menu.addEventListener('mousedown', (e) => e.stopPropagation())
 
-    const labels = captionMenuLabels(target.type)
-
-    const items: Array<{ label: string; action: () => void }> = []
-    if (target.currentName) {
-      items.push({ label: labels.edit, action: () => void this.editName(target) })
-      items.push({ label: labels.clear, action: () => this.clearName(target) })
-    } else {
-      items.push({ label: labels.set, action: () => void this.setName(target) })
-    }
-
     for (const item of items) {
       const el = document.createElement('div')
       el.className = MENU_ITEM_CLASS
       el.setAttribute('role','menuitem'); el.tabIndex = -1
       el.setAttribute('data-inkchapter-ui', 'true')
       el.textContent = item.label
+      if (item.disabled) el.setAttribute('aria-disabled','true')
+      if (item.edit) el.style.borderBottom = '1px solid color-mix(in srgb,currentColor 16%,transparent)'
 
       el.addEventListener('pointerdown', (e) => {
         e.stopPropagation()
-        this.logItemEvent('NAME-MENU-ITEM-POINTERDOWN', e, target)
+        if (target) this.logItemEvent('NAME-MENU-ITEM-POINTERDOWN', e, target)
       })
       el.addEventListener('mousedown', (e) => {
         e.stopPropagation()
-        this.logItemEvent('NAME-MENU-ITEM-MOUSEDOWN', e, target)
+        if (target) this.logItemEvent('NAME-MENU-ITEM-MOUSEDOWN', e, target)
       })
       el.addEventListener('click', (e) => {
         e.stopPropagation()
-        this.logItemEvent('NAME-MENU-ITEM-CLICK', e, target)
-        if (this.actionConsumed) return
+        if (target) this.logItemEvent('NAME-MENU-ITEM-CLICK', e, target)
+        if (this.actionConsumed || item.disabled) return
         this.actionConsumed = true
         this.close()
         item.action()
@@ -182,7 +195,7 @@ export class CaptionContextMenu {
     window.addEventListener('resize',this.dismissOnMove)
     document.addEventListener('scroll',this.dismissOnMove,true)
     const activeEl = document.activeElement
-    isRuntimeAuditConsoleRequested() && console.info(
+    if (target) isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter Caption] NAME-MENU-OPEN type=${target.type} runtimeKey=${target.runtimeKey} ` +
       `number=${target.currentNumber} hasName=${!!target.currentName} ` +
       `menuConnected=${menu.isConnected} menuParent=${menu.parentElement ? menu.parentElement.tagName : 'null'} ` +
@@ -211,55 +224,22 @@ export class CaptionContextMenu {
     )
   }
 
-  private async setName(target: CaptionNamingTarget): Promise<void> {
+  private async promptName(target: CaptionNamingTarget, kind: MenuKind, action: 'set' | 'edit'): Promise<void> {
     if (!this.validateBeforeDialog(target)) return
-    this.emitDialogOpenRequest(target, 'set')
-    const prefix = CAPTION_TYPE_CONFIG[target.type].prefix
-    const currentLabel = `${prefix} ${target.currentNumber}`
+    this.emitDialogOpenRequest(target, action)
     const title = await promptCaptionTitle({
-      typeLabel: `设置${typeLabel(target.type)}`,
-      currentLabel,
-    })
-    if (title === null || !this.validateBeforeDialog(target)) return
-    if (target.type === 'figure') {
-      isRuntimeAuditConsoleRequested() && console.info(
-        `[InkChapter Caption] FAW stage=FAW2 decision=PASS reason=DIALOG_CONFIRMED ` +
-        `type=figure runtimeKey=${target.runtimeKey} nameLength=${title.trim().length}`,
-      )
-    }
-    const trimmed = title.trim()
-    if (trimmed === '') return
-    this.service.setCaption(target.type, target.target, trimmed)
-  }
-
-  private async editName(target: CaptionNamingTarget): Promise<void> {
-    if (!this.validateBeforeDialog(target)) return
-    this.emitDialogOpenRequest(target, 'edit')
-    const prefix = CAPTION_TYPE_CONFIG[target.type].prefix
-    const currentLabel = `${prefix} ${target.currentNumber}`
-    const title = await promptCaptionTitle({
-      typeLabel: `编辑${typeLabel(target.type)}`,
-      currentLabel,
+      typeLabel: (action === 'set' ? '设置' : '编辑') + typeLabel(kind),
+      currentLabel: CAPTION_TYPE_CONFIG[kind].prefix + ' ' + target.currentNumber,
       initialTitle: target.currentName ?? '',
     })
     if (title === null || !this.validateBeforeDialog(target)) return
-    if (target.type === 'figure') {
-      isRuntimeAuditConsoleRequested() && console.info(
-        `[InkChapter Caption] FAW stage=FAW2 decision=PASS reason=DIALOG_CONFIRMED ` +
-        `type=figure runtimeKey=${target.runtimeKey} nameLength=${title.trim().length}`,
-      )
-    }
     const trimmed = title.trim()
-    if (trimmed === '') {
-      this.service.clearCaptionName(target.type, target.target)
-      return
-    }
-    if (target.type === 'figure') {
-      this.service.setCaption('figure', target.target, trimmed)
-    } else if (target.recordId) {
+    if (!trimmed) {
+      if (action === 'edit') this.service.clearCaptionName(kind, target.target)
+    } else if (action === 'edit' && target.recordId) {
       this.service.editCaption(target.recordId, trimmed)
     } else {
-      this.service.setCaption(target.type, target.target, trimmed)
+      this.service.setCaption(kind, target.target, trimmed)
     }
   }
 
@@ -287,7 +267,7 @@ export class CaptionContextMenu {
     )
   }
 
-  private close(): void {
+  close(): void {
     if (this.currentMenu) {
       isRuntimeAuditConsoleRequested() && console.info('[InkChapter Caption] NAME-MENU-CLOSE decision=CLOSED')
     }

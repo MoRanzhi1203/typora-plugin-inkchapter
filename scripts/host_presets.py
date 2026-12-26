@@ -61,8 +61,10 @@ def startup_profile(data):
         raise ValueError('仅允许隔离测试配置目录')
     raw = file.read_bytes() if file.exists() else None
     prefs = native_preferences(raw)
-    if prefs.get('enableAutoUpdate') is False:
+    # New isolated profiles exercise inline math; preserve explicit off controls.
+    if prefs.get('enableAutoUpdate') is False and 'enable_inline_math' in prefs:
         return False
+    prefs.setdefault('enable_inline_math', True)
     prefs['enableAutoUpdate'] = False
     with tempfile.NamedTemporaryFile(dir=data, delete=False) as tmp:
         tmp.write(json.dumps(prefs, ensure_ascii=False).encode().hex().encode('ascii'))

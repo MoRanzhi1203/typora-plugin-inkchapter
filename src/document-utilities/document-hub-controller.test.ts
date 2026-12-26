@@ -8,7 +8,7 @@
  *  - 单击展开/收起；双击只切换一次锁定
  *  - 展开后直接渲染诊断列表（无摘要过渡页、无「详情」「返回」按钮）
  *  - 列表行 = 真实快照；筛选只做视图过滤；点击行调用真实定位后收起
- *  - 图片/锁定标签保持；Esc/外部关闭；单实例；不进入 #write
+ *  - 图片/对象标签保持；Esc/外部关闭；单实例；不进入 #write
  *  - CSS 契约（透明热区、12px 方块、1.5px 锁框、紧凑列表、reduced-motion）
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
@@ -89,6 +89,11 @@ function actions() {
     downloadAll: vi.fn(),
     dualLink: vi.fn(),
     openImageSettings: vi.fn(),
+    openSettings: vi.fn(),
+    mountObjects: vi.fn((container: HTMLElement) => {
+      container.append(document.createElement('form'))
+      return () => true
+    }),
     locateDiagnostic: vi.fn(),
   }
 }
@@ -256,7 +261,7 @@ describe('V5.2 single equal-width layout authority', () => {
     status(controller).click()
     vi.advanceTimersByTime(300)
     const layout = controller.getLayoutElements().layout
-    for (const tab of ['images', 'lock', 'diagnostics'] as const) {
+    for (const tab of ['images', 'objects', 'diagnostics'] as const) {
       ;(document.querySelectorAll(`.inkchapter-doc-expand__tab[data-tab="${tab}"]`)[0] as HTMLButtonElement).click()
       expect(controller.getLayoutElements().layout).toBe(layout)
       expect(mountEl.querySelectorAll('.inkchapter-doc-expand__layout')).toHaveLength(1)
@@ -334,7 +339,7 @@ describe('V5.2 single-click expand / double-click lock arbitration', () => {
     document.body.append(write)
     try {
       for (let i = 0; i < 100; i++) {
-        controller.switchTab(i % 2 ? 'images' : 'lock')
+        controller.switchTab(i % 2 ? 'images' : 'objects')
         controller.toggle()
         expect(controller.isOpen()).toBe(true)
         expect(controller.getActiveTab()).toBe('diagnostics')
@@ -495,7 +500,7 @@ describe('V5.2 diagnostics list (no summary page)', () => {
   })
 })
 
-describe('V5.2 images / lock tabs unchanged', () => {
+describe('V5.2 images, objects and lock actions', () => {
   it('images tab: disabled compact line, then real batch callbacks', () => {
     const { controller, actions: a } = mount()
     controller.update(buildDocumentStatusView(FACTS, false), model(false, { ...IMAGE, enabled: false }))
@@ -509,7 +514,8 @@ describe('V5.2 images / lock tabs unchanged', () => {
 
     controller.update(buildDocumentStatusView(FACTS, false), model())
     ;(document.querySelectorAll('.inkchapter-doc-expand__tab')[1] as HTMLButtonElement).click()
-    expect(panel(controller).textContent).toContain('覆盖：当前文档 · 4 处引用')
+    expect(panel(controller).textContent).toContain('4张图片')
+    expect(panel(controller).textContent).not.toContain('覆盖：当前文档')
     ;(Array.from(panel(controller).querySelectorAll<HTMLButtonElement>('.inkchapter-doc-expand__button'))
       .find(b => b.textContent === '上传全部') as HTMLButtonElement).click()
     expect(a.uploadAll).toHaveBeenCalledTimes(1)
@@ -526,6 +532,34 @@ describe('V5.2 images / lock tabs unchanged', () => {
     ;(document.querySelectorAll('.inkchapter-doc-expand__tab')[1] as HTMLButtonElement).click()
     expect(panel(controller).textContent).toContain('当前文档无图片')
     expect(panel(controller).textContent).not.toContain('0 处引用')
+  })
+
+  it('keeps receipt available across empty-page updates without building a detached image list', () => {
+    const { controller } = mount()
+    const receive = vi.fn(), referencePanel = vi.fn(() => document.createElement('section'))
+    const empty = { ...IMAGE, referenceCount: 0, receive, referencePanel }
+    const update = () => controller.update(buildDocumentStatusView(FACTS, false), model(false, empty))
+    update(); controller.switchTab('images'); update()
+    const buttons = Array.from(panel(controller).querySelectorAll('button')).filter(b => b.textContent === '接收资源包')
+    expect(buttons).toHaveLength(1)
+    buttons[0].click()
+    expect(receive).toHaveBeenCalledOnce()
+    expect(referencePanel).not.toHaveBeenCalled()
+  })
+
+  it('keeps search focus and selection when resource facts refresh on the same image list', () => {
+    const { controller } = mount()
+    const root = document.createElement('section')
+    root.innerHTML = '<input type="search"><div class="ic-image-batch"></div>'
+    const image = {...IMAGE, referencePanel: () => root}
+    controller.update(buildDocumentStatusView(FACTS, false), model(false, image))
+    controller.switchTab('images')
+    const field = root.querySelector('input')!
+    field.value = '样本'; field.focus(); field.select()
+    controller.update(buildDocumentStatusView(FACTS, false), model(false, {...image,missingLocalCount:2}))
+    expect(document.activeElement).toBe(field)
+    expect(field.selectionEnd).toBe(2)
+    expect(root.textContent).toContain('缺失 2')
   })
 
   it('images tab: preview-supported resource facts separate missing from uploadable', () => {
@@ -546,14 +580,15 @@ describe('V5.2 images / lock tabs unchanged', () => {
     vi.advanceTimersByTime(300)
     ;(document.querySelectorAll('.inkchapter-doc-expand__tab')[1] as HTMLButtonElement).click()
     const text = panel(controller).textContent ?? ''
-    expect(text).toContain('覆盖：当前文档 · 3 处引用')
+    expect(text).toContain('3张图片')
+    expect(text).not.toContain('覆盖：当前文档')
     expect(text).toContain('可上传 1')
     expect(text).toContain('缺失 2')
     expect(text).not.toContain('可上传 3')
     expect(text).not.toContain('可复用')
   })
 
-  it('switching detection/image/lock tabs never changes the diagnostic colour', () => {
+  it('switching detection/image/object tabs never changes the diagnostic colour', () => {
     const { controller } = mount()
     status(controller).click()
     vi.advanceTimersByTime(300)
@@ -567,19 +602,26 @@ describe('V5.2 images / lock tabs unchanged', () => {
     }
   })
 
-  it('lock tab: single line state + real lock action', () => {
+  it('keeps the object form across status updates and toggles lock from the header', () => {
     const { controller, actions: a } = mount()
-    status(controller).click()
-    vi.advanceTimersByTime(300)
-    ;(document.querySelectorAll('.inkchapter-doc-expand__tab')[2] as HTMLButtonElement).click()
-    expect(panel(controller).textContent).toContain('编辑中')
-    expect(panel(controller).querySelector('.inkchapter-doc-expand__lock-icon')).not.toBeNull()
-    ;(Array.from(panel(controller).querySelectorAll<HTMLButtonElement>('.inkchapter-doc-expand__button'))
-      .find(b => b.textContent === '锁定') as HTMLButtonElement).click()
+    controller.open()
+    const tabs = document.querySelectorAll<HTMLButtonElement>('.inkchapter-doc-expand__tab')
+    expect(Array.from(tabs, t => t.textContent)).toEqual(['检测','图片','对象'])
+    tabs[2].click()
+    const form = panel(controller).querySelector('form')
+    expect(form).not.toBeNull()
+    const lock = document.querySelector<HTMLButtonElement>('.inkchapter-doc-expand__lock-icon')!
+    expect(lock.getAttribute('aria-label')).toBe('锁定')
+    lock.click()
     expect(a.toggleLock).toHaveBeenCalledTimes(1)
     controller.update(buildDocumentStatusView(FACTS, true), model(true))
-    expect(panel(controller).textContent).toContain('已锁定')
-    expect(panel(controller).textContent).toContain('解锁')
+    expect(lock.getAttribute('aria-label')).toBe('解锁')
+    expect(panel(controller).querySelector('form')).toBe(form)
+    expect(a.mountObjects).toHaveBeenCalledOnce()
+    document.querySelector<HTMLButtonElement>('[aria-label="墨章设置"]')!.click()
+    expect(a.openSettings).toHaveBeenCalledOnce()
+    expect(controller.isOpen()).toBe(false)
+    expect(form!.isConnected).toBe(false)
   })
 })
 

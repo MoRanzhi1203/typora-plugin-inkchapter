@@ -22,10 +22,7 @@ vi.mock('fs/promises', async importOriginal => {
   } }
 })
 
-const PNG = Uint8Array.from([
-  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
-  0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
-])
+const PNG = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'))
 
 const roots: string[] = []
 
@@ -91,6 +88,31 @@ describe('sniffImageFormat', () => {
 })
 
 describe('ImageDownloadService', () => {
+  it('uses the gallery initialized after startup and stops if the user switches roots during the request', async () => {
+    let gallery: string | null = null
+    const h = await setup(async url => {
+      if (url.endsWith('b.png')) gallery = null
+      return imageResponse()
+    }, { readLibraryDirectory: () => gallery })
+    const input = { url: 'https://example.test/a.png', placement: 'library' as const }
+    expect((await h.service.download(input)).code).toBe('DESTINATION_UNAVAILABLE')
+    const selected = path.join(h.root, '图库', 'images')
+    gallery = selected
+    const result = await h.service.download(input)
+    expect(result.filePath).toBe(path.join(selected, 'a.png'))
+    expect(await fs.readFile(result.filePath!)).toEqual(Buffer.from(PNG))
+    expect((await h.service.download({ ...input, url: 'https://example.test/b.png' })).code).toBe('CANCELLED')
+    expect(await fs.readdir(selected)).toEqual(['a.png'])
+  })
+  it('refuses redirected download ancestors before creating subdirectories', async () => {
+    const h = await setup()
+    const other = path.join(h.root, 'other'), link = path.join(h.root, 'redirect')
+    await fs.mkdir(other)
+    await fs.symlink(other, link, 'junction')
+    const result = await h.service.download({ placement: 'project', projectDirectory: path.join(link, 'images'), url: 'https://example.test/a.png' })
+    expect(result.ok).toBe(false)
+    expect(await fs.readdir(other)).toEqual([])
+  })
   it('does not publish or index a file when another window changes policy during download', async () => {
     let allowed = true
     const h = await setup(async () => { allowed = false; return imageResponse() })
@@ -219,6 +241,18 @@ describe('ImageDownloadService', () => {
     })
     expect(blocked).toEqual(expect.objectContaining({ ok: false, code: 'INVALID_URL' }))
     expect(h.fetchCount()).toBe(0)
+  })
+
+  it.each([
+    ['only a PNG header', PNG.slice(0, 16)],
+    ['missing end of PNG', PNG.slice(0, -3)],
+    ['excessive pixel dimensions', Uint8Array.from([...PNG.slice(0, 16), 0, 1, 0, 0, 0, 1, 0, 0, ...PNG.slice(24)])],
+    ['active SVG', new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"><script/></svg>')],
+  ] as const)('rejects %s before creating any destination', async (_, bytes) => {
+    const h = await setup(async () => imageResponse(bytes))
+    const result = await h.service.download({ url: 'https://example.test/a.png', projectDirectory: h.projectDirectory, placement: 'project' })
+    expect(result).toMatchObject({ ok: false, code: 'INVALID_IMAGE_BYTES' })
+    await expect(fs.stat(h.projectDirectory)).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
   it('rejects fake image bytes', async () => {
@@ -390,8 +424,9 @@ describe('ImageDownloadService', () => {
     expect(tasks[0]).toEqual(expect.objectContaining({ status: 'succeeded', resultKind: 'REUSED_LOCAL' }))
   })
 
-  it('copies a verified library copy into the project without network access', async () => {
-    const h = await setup()
+  it.each([true,false])('copies a verified library copy without network access (legacy restricted=%s)', async restricted => {
+    const session = { privateSource: () => restricted } as unknown as ImageDownloadServiceOptions['session']
+    const h = await setup(undefined, { session })
     const url = 'https://example.test/images/a.png'
     const libraryFile = path.join(h.root, 'library', 'a.png')
     await fs.mkdir(path.dirname(libraryFile), { recursive: true })
@@ -469,4 +504,84 @@ describe('ImageDownloadService', () => {
     expect(result.resultKind).toBe('DOWNLOADED_NEW')
     expect(h.fetchCount()).toBe(1)
   })
+})
+
+it('downloads a connected public image anonymously even if its token is unavailable', async () => {
+  const read = vi.fn().mockRejectedValue(Error('GITHUB_AUTH'))
+  const session = { match: () => ({repo:{private:false}}), privateSource: () => false, read } as unknown as ImageDownloadServiceOptions['session']
+  const fetcher = vi.fn(async (_url:string, _init?: RequestInit) => imageResponse())
+  const h = await setup(fetcher, { session })
+  const url = 'https://raw.githubusercontent.com/example/pictures/main/images/a.png'
+  const result = await h.service.download({url, placement:'project', projectDirectory:h.projectDirectory})
+  expect(result.ok).toBe(true)
+  expect(read).not.toHaveBeenCalled()
+  expect(fetcher).toHaveBeenCalledWith(url, expect.objectContaining({credentials:'omit',redirect:'error'}))
+  expect(new Headers(fetcher.mock.calls[0][1]?.headers).has('Authorization')).toBe(false)
+})
+
+it('requires an exact URL and original bytes for local recovery, including at commit time', async () => {
+  const { readLocal, convertImageReferences } = await import('./image-inline')
+  const { parseMarkdownImageReferences } = await import('./image-asset-model')
+  const h = await setup(), url = 'https://example.test/old/a.png', file = path.join(h.root, 'a.png')
+  await fs.writeFile(file, PNG)
+  const { asset } = await h.assets.upsertLocalFile({ filePath:file, locationType:'library' })
+  await h.assets.recordLocation({ assetId:asset.assetId,type:'github',locator:url })
+  const recover = h.assets.localRecovery(h.documentPath,readLocal)
+  expect(await recover(url.replace('old','other'))).toBeUndefined()
+  const markdown = '![本地图](' + url + ')', targets = parseMarkdownImageReferences(markdown,h.documentPath).map(r=>r.referenceId)
+  const result = await convertImageReferences({ markdown, targets, file:h.documentPath, action:'embed', current:()=>true,
+    privateSource:()=>true, readFallback:recover })
+  expect(result.markdown).toBe('![本地图](data:image/png;base64,' + Buffer.from(PNG).toString('base64') + ')')
+  await fs.writeFile(file, PNG.map((b,i)=>i===35 ? b^1 : b))
+  expect(await recover(url)).toBeUndefined()
+  await expect(result.verifyAssets()).rejects.toThrow('图片内容已变化')
+  expect(h.fetchCount()).toBe(0)
+})
+
+it('recovers only a missing exact local binding, rechecking both the missing path and the verified copy', async () => {
+  const { readLocal, readImageBatch } = await import('./image-inline')
+  const { parseMarkdownImageReferences } = await import('./image-asset-model')
+  const h = await setup(), source = path.join(h.root,'a.png'), copy = path.join(h.root,'gallery.png')
+  await fs.writeFile(source,PNG)
+  await fs.writeFile(copy,PNG)
+  await h.assets.upsertLocalFile({filePath:source,locationType:'project'})
+  await h.assets.upsertLocalFile({filePath:copy,locationType:'library'})
+  await fs.unlink(source)
+  const rows = parseMarkdownImageReferences('![图](a.png) ![重复](a.png)',h.documentPath)
+  const readFallback = vi.fn(h.assets.localRecovery(h.documentPath,readLocal))
+  const input = { current:()=>true, readFallback }
+  await expect(readImageBatch(parseMarkdownImageReferences('![图](other/a.png)',h.documentPath),input)).rejects.toThrow('缺失')
+  readFallback.mockClear()
+  const batch = await readImageBatch(rows,input,true)
+  expect(batch.entries).toHaveLength(2)
+  expect(readFallback).toHaveBeenCalledTimes(1)
+  expect(batch.expectedFiles.has(source)).toBe(false)
+  expect(batch.expectedFiles.has(copy)).toBe(true)
+  await batch.verifyAssets()
+  await fs.writeFile(source,'wrong')
+  await expect(batch.verifyAssets()).rejects.toThrow('变化')
+  readFallback.mockClear()
+  await expect(readImageBatch(rows,input)).rejects.toThrow()
+  expect(readFallback).not.toHaveBeenCalled()
+  await fs.unlink(source)
+  await fs.writeFile(copy,'broken')
+  await expect(readImageBatch(rows,input)).rejects.toThrow('缺失')
+  expect(h.fetchCount()).toBe(0)
+})
+
+it('matches the full Windows path key but refuses different or ambiguous bindings', async () => {
+  const { readLocal } = await import('./image-inline')
+  const h = await setup(), copy = path.join(h.root,'known.png')
+  await fs.writeFile(copy,PNG)
+  const {asset} = await h.assets.upsertLocalFile({filePath:copy,locationType:'library'})
+  const source = 'D:\\Project\\Images\\A.png'
+  await h.assets.recordLocation({assetId:asset.assetId,type:'project',locator:source})
+  const recover = h.assets.localRecovery(h.documentPath,readLocal)
+  expect((await recover('d:/project/images/a.png'))?.hash).toBe(asset.sha256)
+  expect(await recover('d:/other/images/a.png')).toBeUndefined()
+  const next = path.join(h.root,'second.png')
+  await fs.writeFile(next,PNG.map((b,i)=>i===35 ? b^1 : b))
+  const other = await h.assets.upsertLocalFile({filePath:next,locationType:'library'})
+  await h.assets.recordLocation({assetId:other.asset.assetId,type:'project',locator:source})
+  expect(await h.assets.localRecovery(h.documentPath,readLocal)('d:/project/images/a.png')).toBeUndefined()
 })

@@ -19,7 +19,7 @@ function run(parent: Element, text: string) {
 // Word's professional # layout stores the field inside the delimiter, in math runs.
 const equationCode = /^ SEQ eq (?:\\r [1-9]\d* )?(\\\* ARABIC|\\# 0{2,6}) $/
 
-function chapterScope(doc: Document) {
+function chapterScope(doc: Document, captions?: ReadonlyMap<Element,string>) {
   const paragraphs = Array.from(doc.getElementsByTagNameNS(w,'body')[0]?.children ?? [])
   const candidates = []
   // Resolve the actual outline level from the complete heading/label sequence.
@@ -80,6 +80,11 @@ function chapterScope(doc: Document) {
         headings.push({run,text,number,lead})
         serial=0
       }
+      const prefix = captions?.get(p)
+      if (prefix) {
+        if (prefix !== active) { valid = false; break }
+        count++
+      }
       const instructions=p.getElementsByTagNameNS(w,'instrText')
       if (!p.getElementsByTagNameNS(m,'oMath').length || !instructions.length) continue
       if (instructions.length!==1 || !equationCode.test(instructions[0].textContent ?? '') ||
@@ -131,7 +136,7 @@ function chapterScope(doc: Document) {
     text.textContent=text.textContent!.slice(lead.length + number.length)
     run.before(prefix)
   }
-  return { level, chinese: family === 'chinese' }
+  return { level, chinese: family === 'chinese', headings:new Map<Element,string>(headings.map(h => [h.run.parentElement!,h.number])) }
 }
 
 function dynamicField(parent:Element, code:string, cached:string) {
@@ -144,8 +149,10 @@ function dynamicField(parent:Element, code:string, cached:string) {
   }
 }
 
-export function formatEquationLayout(doc: Document) {
-  const scope=chapterScope(doc)
+export function formatEquationLayout(doc: Document, captions?: ReadonlyMap<Element,string>) {
+  // Do not change the scope of an existing equation sequence to fit a different caption style.
+  const scope=chapterScope(doc) ?? (captions?.size && !doc.getElementsByTagNameNS(m,'oMath').length
+    ? chapterScope(doc,captions) : undefined)
   for (const equation of Array.from(doc.getElementsByTagNameNS(m,'oMath'))) {
     const p = equation.parentElement
     if (p?.namespaceURI !== w || p.localName !== 'p') continue
@@ -204,4 +211,5 @@ export function formatEquationLayout(doc: Document) {
     }
     p.appendChild(display)
   }
+  return scope
 }

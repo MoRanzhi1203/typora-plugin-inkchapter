@@ -7,7 +7,7 @@
  */
 
 import {
-  ImageAssetIndex,
+  ImageAssetIndex, boundRemoteAsset,
   type ImageAssetRecord,
   type RecordLocationInput,
   type RecordRemoteLocationInput,
@@ -15,7 +15,8 @@ import {
   type UpsertLocalFileResult,
 } from './image-asset-index'
 import * as path from 'path'
-import { normalizeLocalPathForKey } from './image-asset-model'
+import type { ImageOfflineService } from './image-offline-service'
+import { listLocalLocationsByReuseOrder, normalizeLocalPathForKey } from './image-asset-model'
 import type { ImageDataPaths } from './image-data-paths'
 import {
   executePathMigration,
@@ -56,6 +57,11 @@ export class ImageAssetService {
     return this.index.upsertLocalFile(input)
   }
 
+  async upsertPublicCopy(...args:Parameters<ImageAssetIndex['upsertPublicCopy']>) {
+    await this.ensureLoaded()
+    return this.index.upsertPublicCopy(...args)
+  }
+
   async recordRemoteLocation(input: RecordRemoteLocationInput): Promise<ImageAssetRecord> {
     await this.ensureLoaded()
     return this.index.recordRemoteLocation(input)
@@ -70,6 +76,30 @@ export class ImageAssetService {
     if (this.loadPromise) await this.index.load()
     else await this.ensureLoaded()
     return this.index.list()
+  }
+
+  /** Only exact, unambiguous bindings are eligible. Never search the disk by basename. */
+  localRecovery(documentPath: string, read: typeof import('./image-inline').readLocal, offline?: ImageOfflineService) {
+    let records: Promise<ImageAssetRecord[]> | undefined
+    return async (locator: string) => {
+      const windows = /^[a-z]:[\\/]/i.test(locator)
+      const local = windows || path.isAbsolute(locator)
+      const key = windows ? normalizeLocalPathForKey(locator) : locator
+      const samePath = (file:string) => (windows ? normalizeLocalPathForKey(file) : file) === key
+      const pin = !local && await offline?.readPinned(documentPath, locator, read).catch(() => undefined)
+      if (pin) return pin
+      const assets = await (records ??= this.list())
+      const matches = local && assets.filter(asset => asset.locations.some(item =>
+        (item.type === 'project' || item.type === 'library') && samePath(item.locator) && item.sha256 === asset.sha256))
+      const asset = matches ? matches.length === 1 && matches[0] : boundRemoteAsset(assets, locator)
+      if (!asset) return
+      for (const location of listLocalLocationsByReuseOrder(asset.locations)) {
+        if (samePath(location.locator) || !['project','library'].includes(location.type) || location.sha256 !== asset.sha256) continue
+        const image = await read(location.locator).catch(() => undefined)
+        if (image && image.hash === asset.sha256 && image.bytes.length === asset.sizeBytes)
+          return { ...image, sourceFile:location.locator }
+      }
+    }
   }
 
   /**
@@ -98,7 +128,7 @@ export class ImageAssetService {
    */
   async applyPathMigration(
     plan: PathMigrationPlan,
-    options: { deleteSource?: boolean } = {},
+    options: { deleteSource?: boolean; current?: () => boolean } = {},
   ): Promise<{
     ok: boolean
     backupPath: string | null
@@ -110,13 +140,14 @@ export class ImageAssetService {
     const backupPath = await this.index.backupTo(this.paths.backupDir)
     const migration = await executePathMigration(plan, {
       backupDir: this.paths.backupDir,
-      deleteSource: options.deleteSource,
+      deleteSource: options.deleteSource, current: options.current,
     })
     if (!migration.ok) {
       return { ok: false, backupPath, migration, indexUpdated: 0, error: migration.error }
     }
     try {
       await this.ensureLoaded()
+      if (options.current && !options.current()) throw Error('CANCELLED')
       const verified = new Map<string,string>()
       for (const record of migration.journal?.files ?? []) {
         if (record.state === 'copied' || record.state === 'skipped') {

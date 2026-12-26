@@ -125,10 +125,6 @@ describe('captionMenuLabels', () => {
     expect(captionMenuLabels('table')).toEqual({ set: '设置表名…', edit: '编辑表名…', clear: '清除表名' })
   })
 
-  it('returns figure labels', () => {
-    expect(captionMenuLabels('figure')).toEqual({ set: '设置图名…', edit: '编辑图名…', clear: '清除图片名称' })
-  })
-
   it('returns code labels', () => {
     expect(captionMenuLabels('code')).toEqual({ set: '设置代码片段名称…', edit: '编辑代码片段名称…', clear: '清除代码片段名称' })
   })
@@ -246,50 +242,19 @@ describe('CaptionContextMenu', () => {
     }
   })
 
-  it('right-clicking a named caption shows edit/clear menu (owner path)', () => {
+  it.each(['', '已有名称'])('leaves figure captions to the image editor: %s', name => {
     const root = makeRoot()
     const im = addImage(root, 'a.png')
     const svc = createService(root, 'doc-a')
     services.push(svc)
-    svc.setCaption('figure', svc.resolveTargetForElement(im)!, 'okok')
-
+    if (name) svc.setCaption('figure', svc.resolveTargetForElement(im)!, name)
     const menu = new CaptionContextMenu(svc)
-    const dispose = menu.attach(() => root)
+    menu.attach(() => root)
     try {
-      const caption = root.querySelector('[data-inkchapter-caption]') as HTMLElement
-      expect(caption).not.toBeNull()
-      caption.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 20, clientY: 20 }))
-
-      const menuEl = document.querySelector('.inkchapter-caption-menu')
-      expect(menuEl).not.toBeNull()
-      expect(menuEl!.textContent).toContain('编辑图名')
-      expect(menuEl!.textContent).toContain('清除图片名称')
-    } finally {
-      dispose()
-      menu.dispose()
-    }
-  })
-
-  it('right-clicking an unnamed caption shows set-name menu (owner path)', () => {
-    const root = makeRoot()
-    const im = addImage(root, 'a.png')
-    const svc = createService(root, 'doc-a')
-    services.push(svc)
-
-    const menu = new CaptionContextMenu(svc)
-    const dispose = menu.attach(() => root)
-    try {
-      const caption = root.querySelector('[data-inkchapter-caption]') as HTMLElement
-      expect(caption).not.toBeNull()
-      caption.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 20, clientY: 20 }))
-
-      const menuEl = document.querySelector('.inkchapter-caption-menu')
-      expect(menuEl).not.toBeNull()
-      expect(menuEl!.textContent).toContain('设置图名')
-    } finally {
-      dispose()
-      menu.dispose()
-    }
+      const caption = root.querySelector('.inkchapter-caption-figure')!
+      caption.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+      expect(document.querySelector('.inkchapter-caption-menu, [data-inkchapter-caption-dialog]')).toBeNull()
+    } finally { menu.dispose() }
   })
 
   it('does not steal the native image context menu; naming stays in the toolbar', () => {
@@ -306,24 +271,6 @@ describe('CaptionContextMenu', () => {
       im.dispatchEvent(event)
       expect(event.defaultPrevented).toBe(false)
       expect(document.querySelector('.inkchapter-caption-menu')).toBeNull()
-    } finally {
-      dispose()
-      menu.dispose()
-    }
-  })
-
-  it('opens naming from the toolbar entry without intercepting contextmenu', () => {
-    const root = makeRoot()
-    const im = addImage(root, 'a.png')
-    const svc = createService(root, 'doc-a')
-    services.push(svc)
-    svc.setCaption('figure', svc.resolveTargetForElement(im)!, 'okok')
-
-    const menu = new CaptionContextMenu(svc)
-    const dispose = menu.attach(() => root)
-    try {
-      expect(menu.requestNamingForElement(im, 'clear')).toBe(true)
-      expect(root.querySelector('img')!.getAttribute('alt') ?? '').toBe('')
     } finally {
       dispose()
       menu.dispose()

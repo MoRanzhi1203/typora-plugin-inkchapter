@@ -50,7 +50,7 @@ import {
 } from './figure-token-locator'
 import {
   computeObjectNumbers,
-  buildObjectNumberingLabel,
+  projectedCaptionLabel,
   renderNumberingPreview,
   DEFAULT_OBJECT_NUMBERING_CONFIG,
   type ObjectNumberingConfig,
@@ -117,8 +117,6 @@ import {
 } from './caption-reconcile-retry'
 import {
   CaptionHeadingAuthorityGate,
-  resolveCaptionHeadingAuthority,
-  type CaptionHeadingAuthorityState,
 } from './caption-heading-authority'
 import type { CanonicalHeadingFrame } from './canonical-heading-frame'
 // V1 — Document Utility Performance Closure: mutation provenance + semantic
@@ -200,6 +198,7 @@ export type CaptionCandidateCoherenceDecision =
   | 'DEFER_TRANSIENT_UNRESOLVED'
 
 export interface CaptionServiceContext {
+  refreshObjectLinks?: () => void
   vaultRoot?: string | null
   getActiveFilePath?: () => string | null
   getDocumentKey?: () => string | null
@@ -218,6 +217,9 @@ export interface CaptionServiceContext {
     title: string
     /** True when the Markdown source already carries a caption paragraph. */
     hasCaptionLine?: boolean
+    fixedNumber?: string
+    explicit?: boolean
+    fallback?: string
   }>
   /** Phase 6: authoritative heading snapshot consumed for Figure/Table/Code numbering. */
   getHeadingNumberingSnapshot?: () => HeadingNumberingSnapshot | null
@@ -529,6 +531,10 @@ export function decideCaptionPreScanGate(input: {
 
 export class CaptionService {
   private registry = new CaptionRegistry()
+  private storedNames = '[]'
+  private nameState(records: CaptionRecord[]) {
+    return JSON.stringify(records.map(r => [r.captionId,r.type,r.title,r.targetAnchor]))
+  }
   private adapter: CaptionDomAdapter
   private formulaAdapter: FormulaNumberingAdapter
   /** Phase 7R.3: single projection authority arbitrator (native-transient plans). */
@@ -1054,6 +1060,7 @@ export class CaptionService {
     this.disconnectObserver()
     this.mutationObserver = new MutationObserver((records) => {
       if (this.rendering || root !== this.currentEditorRoot) return
+      this.adapter.restoreTrailingFigureCaption(root, records)
       this.restoreFormulaPresentation(records, root)
       records = records.filter(record => record.type !== 'attributes')
       if (!records.length) return
@@ -1252,17 +1259,6 @@ export class CaptionService {
       documentEpoch: input.documentEpoch ?? this.documentEpochValue,
       documentKey: input.documentKey !== undefined ? input.documentKey : this.currentDocumentKey,
     })
-  }
-
-  /**
-   * Phase 7R.3.9R: current heading-authority readiness for the ACTIVE document.
-   * READY ⇔ committed CanonicalHeadingFrame exists AND frame.documentKey matches
-   * the active document. A committed empty frame (0 headings) is READY.
-   */
-  private resolveCaptionHeadingAuthorityReadiness(): CaptionHeadingAuthorityState {
-    const docKey = this.currentDocumentKey ?? null
-    const frame = this.ctx.getCanonicalHeadingFrame?.() ?? null
-    return resolveCaptionHeadingAuthority(docKey, frame)
   }
 
   /**
@@ -1581,12 +1577,6 @@ export class CaptionService {
     this.perfTracker.incFormulaVisibleVerify()
   }
 
-  private scheduleRefresh(): void {
-    // Phase 7R.3.4-B: legacy alias — all scheduling funnels through the single
-    // coalescing authority (microtask, no debounce).
-    this.requestNumberingReconcile({ reason: this.lastRefreshReason || 'schedule-refresh', invalidation: ['HEADING_SEMANTICS_CHANGED', 'OBJECT_STRUCTURE_CHANGED'] })
-  }
-
   dispose(): void {
     this.disconnectObserver()
     // PA-HOOK-01 — the MathJax tex2svg* wrappers are a GLOBAL resource whose
@@ -1606,6 +1596,25 @@ export class CaptionService {
 
   // ── User-facing actions ───────────────────────────────────────────
 
+  captionFrame(markdown: string) {
+    const key = this.currentDocumentKey, file = this.ctx.getActiveFilePath?.(), vault = this.ctx.vaultRoot
+    if (!this.started || !file || !key || !vault || key !== this.ctx.getDocumentKey?.() ||
+        document.body.classList.contains('typora-sourceview-on') || this.ctx.getMarkdown?.() !== markdown) return
+    return { key,file,vault,adapter:this.adapter,records:this.registry.serialize(key),
+      publish: (next: CaptionRecord[], root: HTMLElement, id: string) => {
+        if (key !== this.currentDocumentKey || !root.isConnected || this.ctx.getMarkdown?.() !== markdown) throw Error('STALE_PLAN')
+        const record = next.find(r => r.captionId === id)
+        if (record) {
+          if (this.registry.getById(id)) { this.registry.update(id,record.title); this.registry.retarget(id,record.targetAnchor) }
+          else this.registry.create({ ...record,now:record.createdAt })
+          this.boundTargets.set(id,root)
+        } else { this.registry.delete(id); this.boundTargets.delete(id); this.adapter.removeCaption(id) }
+        this.orphanIds.delete(id)
+        this.storedNames = this.nameState(this.registry.serialize(key))
+        this.refresh('caption-name')
+      } }
+  }
+
   setCaption(type: CaptionTargetType, target: CaptionTarget, title: string): CaptionRecord | null {
     const docKey = this.currentDocumentKey
     if (!docKey) return null
@@ -1620,6 +1629,8 @@ export class CaptionService {
       return null
     }
 
+    // A sidecar write cannot change an existing Markdown caption.
+    if (this.sourceCaptionTitle(type,target.ordinal) != null) return null
     // Empty name === clear name: keep the numbered caption, drop name metadata.
     if (trimmed === '') {
       const existingId = this.captionIdForRoot(target.root)
@@ -2114,9 +2125,9 @@ export class CaptionService {
     let recordId: string | null = null
     let currentName: string | undefined
     if (target.type === 'figure') {
-      // Figure name source = Markdown alt; a legacy sidecar-only name stays
+      // Prefer the explicit figure title, then Markdown alt; a legacy sidecar-only name stays
       // PENDING and is still shown (read-only) until the user migrates it.
-      const alt = (target.alt ?? '').trim()
+      const alt = this.sourceCaptionTitle('figure', target.ordinal) ?? (target.alt ?? '').trim()
       if (alt !== '') {
         currentName = alt
       } else {
@@ -2179,7 +2190,7 @@ export class CaptionService {
     let recordId: string | null = null
     let currentName: string | undefined
     if (target.type === 'figure') {
-      const alt = (target.alt ?? '').trim()
+      const alt = this.sourceCaptionTitle('figure', target.ordinal) ?? (target.alt ?? '').trim()
       if (alt !== '') {
         currentName = alt
       } else {
@@ -2260,7 +2271,7 @@ export class CaptionService {
    * source for Rendered Caption AND Document Diagnostics).
    *
    *   figure → Markdown alt (trimmed; alt is the canonical figure name)
-   *   table/code → CaptionRegistry record title (name-only, never "表 3 x")
+   *   table/code → source title, or a legacy record only when no source caption exists
    *
    * Returns null when the element is not a caption target or has NO semantic
    * name. The rendered "type + number" prefix (e.g. `图 1.1-1`) is NEVER a
@@ -2270,16 +2281,30 @@ export class CaptionService {
   getSemanticNameForElement(el: Element): string | null {
     const target = this.adapter.resolveTargetForElement(el)
     if (!target) return null
-    if (target.type === 'figure') {
-      const alt = (target.alt ?? '').trim()
-      if (alt !== '') return alt
-      return this.pendingFigureName(target.root)?.title ?? null
-    }
+    if (target.type === 'figure') return this.figureName(target)
+    const source = this.sourceCaptionTitle(target.type, target.ordinal)
+    if (source != null) return source || null
     const id = this.captionIdForRoot(target.root)
-    const record = id ? this.registry.getById(id) : null
-    const title = record && record.title.trim() !== '' ? record.title : null
-    if (title != null) return title
-    return this.sourceCaptionTitle(target.type, target.ordinal)
+    return id && this.registry.getById(id)?.title.trim() || null
+  }
+
+  /** A single synchronous diagnostics pass; no DOM or source state survives the caller. */
+  figureNameReader() {
+    const targets = this.adapter.collectTargets()
+    const names = new Map<HTMLElement, string | null>()
+    const rows = this.sourceNames()
+    for (const target of targets) if (target.type === 'figure')
+      names.set(target.root, this.figureName(target, rows))
+    return (img: HTMLElement) => names.get(img.closest<HTMLElement>('p, figure') ?? img) ?? null
+  }
+
+  private sourceNames() {
+    try { return this.ctx.getSourceCaptionNames?.() ?? [] } catch { return [] }
+  }
+
+  private figureName(target: CaptionTarget, rows = this.sourceNames()) {
+    const alt = this.sourceCaptionTitle('figure', target.ordinal, rows) ?? (target.alt ?? '').trim()
+    return alt || this.pendingFigureName(target.root)?.title || null
   }
 
   /**
@@ -2289,29 +2314,13 @@ export class CaptionService {
   private sourceCaptionTitle(
     type: CaptionTargetType,
     ordinal: number,
+    rows = this.sourceNames(),
   ): string | null {
-    if (type !== 'table' && type !== 'code') return null
     try {
-      const rows = this.ctx.getSourceCaptionNames?.() ?? []
       const hit = rows.find(row =>
-        row.type === type && row.ordinal === ordinal && row.title.trim() !== '')
+        row.type === type && row.ordinal === ordinal && (type === 'figure' ? row.explicit && (row.hasCaptionLine === false || !!row.title.trim()) : row.hasCaptionLine || !!row.title.trim()))
       return hit?.title.trim() ?? null
     } catch { return null }
-  }
-
-  /**
-   * R73/R74 — the Markdown source ALREADY renders this caption paragraph. The
-   * plugin must not paint a second decoration on top of it (that produced
-   * `代码 2-1 数据读取` twice). The source paragraph stays the visible authority.
-   */
-  private hasSourceCaptionLine(type: CaptionTargetType, ordinal: number): boolean {
-    try {
-      const rows = this.ctx.getSourceCaptionNames?.() ?? []
-      return rows.some(row =>
-        row.type === type
-        && row.ordinal === ordinal
-        && (row.hasCaptionLine === true || row.title.trim() !== ''))
-    } catch { return false }
   }
 
   /**
@@ -2513,6 +2522,13 @@ export class CaptionService {
       name: string | undefined
       recordId: string | null
     }
+    const rows = this.ctx.getSourceCaptionNames?.() ?? []
+    const sourceByTarget = new Map(rows.map(row => [row.type + ':' + row.ordinal, row]))
+    const sourceTitle = (target: CaptionTarget) => sourceByTarget.get(target.type + ':' + target.ordinal)
+    const existingCaption = (target: CaptionTarget) => {
+      const row = sourceTitle(target)
+      return (row?.hasCaptionLine ?? !!row?.title.trim()) || this.adapter.hasHtmlTableCaption(target)
+    }
     const plan: PlanItem[] = []
     const targetCounts: Record<CaptionTargetType, number> = { table: 0, figure: 0, code: 0 }
     const eligibleCounts: Record<CaptionTargetType, number> = { table: 0, figure: 0, code: 0 }
@@ -2528,12 +2544,13 @@ export class CaptionService {
       let recordId: string | null
       let name: string | undefined
       if (type === 'figure') {
-        // Figure name source of truth = Markdown image alt (target.alt projection).
+        // Explicit figure titles take precedence over the legacy alt projection.
         // A legacy sidecar-only name is PENDING: still rendered from the sidecar
         // (read-only) without rewriting the document on open.
         const rawAlt = target.alt ?? ''
-        const alt = rawAlt.trim()
-        const pending = alt === '' ? this.pendingFigureName(target.root) : null
+        const source = sourceTitle(target)
+        const alt = source?.explicit ? source.title.trim() || source.fallback || '' : rawAlt.trim()
+        const pending = !source?.explicit && alt === '' ? this.pendingFigureName(target.root) : null
         name = alt !== '' ? alt : pending?.title
         recordId = alt === '' ? (pending?.recordId ?? null) : null
         isRuntimeAuditConsoleRequested() && console.info(
@@ -2549,9 +2566,8 @@ export class CaptionService {
       } else {
         recordId = this.captionIdForRoot(target.root)
         const record = recordId ? this.registry.getById(recordId) : null
-        name = record && record.title.trim() !== ''
-          ? record.title
-          : (this.sourceCaptionTitle(type, ordinal) ?? undefined)
+        const row = sourceTitle(target)
+        name = (row?.hasCaptionLine || row?.title.trim() ? row.title.trim() : record?.title.trim()) || undefined
       }
       const hasCaptionRecord = !!recordId
       const hasName = !!name
@@ -2562,7 +2578,7 @@ export class CaptionService {
       else if (!target.root.isConnected) { decision = 'SKIP'; reason = 'TARGET_DISCONNECTED' }
       // R73 — an existing source caption paragraph is already visible; a second
       // decoration would duplicate it. The source line remains authoritative.
-      else if (this.hasSourceCaptionLine(type, ordinal) || this.adapter.hasHtmlTableCaption(target)) { decision = 'SKIP'; reason = 'SOURCE_CAPTION_PRESENT' }
+      else if (existingCaption(target)) { decision = 'SKIP'; reason = 'SOURCE_CAPTION_PRESENT' }
       else { decision = 'RENDER'; reason = 'ENABLED_LIVE_TARGET' }
 
       // Phase 7R.3.9: per-target success detail is VERBOSE-ONLY (large documents
@@ -2834,6 +2850,7 @@ export class CaptionService {
       return {
         stableIdentity: this.runtimeKeyForTarget(target, targets),
         objectKind: target.type as CaptionObjectEntry['objectKind'],
+        fixedNumber: sourceTitle(target)?.fixedNumber,
         precedingHeadingStableIdentity: resolved ? res.headingStableIdentity : null,
         numberingStart: snapshot?.numberingStart ?? 'h1',
         titleBoundaryIdentity: resolved ? res.titleBoundaryIdentity : null,
@@ -2934,7 +2951,7 @@ export class CaptionService {
         isRuntimeAuditConsoleRequested() && console.info(
           `[InkChapter Numbering] NUMBERING-RESULT type=${item.type} mode=${cfg.numberingMode ?? 'continuous'} ` +
           `startAt=${cfg.startAt ?? 1} numberStyle=${cfg.numberStyle ?? 'arabic'} template=${cfg.template ?? '{n}'} ` +
-          `sequenceValue=${item.number} renderedNumber=${item.renderedNumber} labelJson=${JSON.stringify(buildObjectNumberingLabel(cfg.prefix, item.renderedNumber, item.name ?? ''))}`,
+          `sequenceValue=${item.number} renderedNumber=${item.renderedNumber} labelJson=${JSON.stringify(projectedCaptionLabel(cfg.prefix, item.renderedNumber, item.name ?? ''))}`,
         )
       }
     }
@@ -2956,16 +2973,21 @@ export class CaptionService {
       // second node, but it must share the SAME typography as a generated one.
       this.adapter.decorateSourceCaptions(
         numberingTargets
-          .filter(t => this.hasSourceCaptionLine(t.type, t.ordinal) || this.adapter.hasHtmlTableCaption(t))
-          .map(t => ({ target: t, position: resolveCaptionTypeSettings(this.captionSettings, t.type).position })),
+          .filter(existingCaption)
+          .map(t => ({ target: t, explicit: sourceTitle(t)?.explicit, fallback: sourceTitle(t)?.fallback,
+            title: sourceTitle(t)?.title, prefix: productionConfigs[t.type].prefix, showNumbering: productionConfigs[t.type].showNumbering,
+            position: sourceTitle(t)?.explicit
+            ? t.type === 'figure' ? 'below' : 'above' : resolveCaptionTypeSettings(this.captionSettings, t.type).position })),
         disabledTypes,
       )
+      this.ctx.refreshObjectLinks?.()
 
       const desired: ReconcileItem[] = []
       const labelById = new Map<string, string>()
       for (const item of numbered) {
         const cfg = resolveCaptionTypeSettings(this.captionSettings, item.type)
-        const label = buildObjectNumberingLabel(cfg.prefix, item.renderedNumber, item.name ?? '')
+        const label = sourceTitle(item.target)?.fixedNumber === '' ? item.name ?? ''
+          : projectedCaptionLabel(cfg.prefix, item.renderedNumber, item.name ?? '')
         const captionId = item.recordId ?? `auto-${item.type}-${item.ordinal}`
         const insertParentTag = cfg.position === 'above'
           ? (item.target.root.parentElement?.tagName ?? 'null')
@@ -2977,7 +2999,8 @@ export class CaptionService {
           `targetClass=${(item.target.root.className || '').slice(0, 40)} insertParentTag=${insertParentTag} ` +
           `position=${cfg.position}`,
         )
-        desired.push({ target: item.target, label, title: item.name ?? '', captionId, position: cfg.position })
+        desired.push({ target: item.target, label, title: item.name ?? '', captionId, position: cfg.position,
+          showNumbering: cfg.showNumbering, prefix: cfg.prefix })
         labelById.set(captionId, label)
       }
 
@@ -3933,7 +3956,8 @@ export class CaptionService {
     const docKey = this.currentDocumentKey
     if (!docKey) { this.adapter.clearAllCaptions(); return }
 
-    const records = loadCaptionStore(docKey)
+    const records = loadCaptionStore(docKey,this.ctx.vaultRoot ?? undefined)
+    this.storedNames = this.nameState(records ?? [])
     if (!records || records.length === 0) {
       this.registry.clearDocument(docKey)
       this.boundTargets.clear()
@@ -4032,7 +4056,10 @@ export class CaptionService {
     const docKey = this.currentDocumentKey
     if (!docKey) return
     const path = this.ctx.getActiveFilePath?.() ?? ''
-    saveCaptionStore(docKey, path, this.registry.serialize(docKey))
+    const records = this.registry.serialize(docKey), state = this.nameState(records)
+    // Render passes retarget and timestamp records even when their persisted meaning did not change.
+    if (state === this.storedNames) return
+    if (saveCaptionStore(docKey,path,records,this.ctx.vaultRoot ?? undefined)) this.storedNames = state
   }
 
   // ── Runtime diagnostics (DevTools entry points) ───────────────────

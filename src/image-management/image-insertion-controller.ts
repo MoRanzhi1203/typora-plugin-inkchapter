@@ -19,13 +19,13 @@ interface InsertionSource {
 }
 
 export interface InsertionControllerDeps {
-  embedAdded?: (previous: string, next: string, current: () => boolean) => Promise<number>
+  saveAdded?: (previous: string, next: string, current: () => boolean) => Promise<number>
   /** 当前文档的生效配置（已合并 folder / document scope）。 */
   getSettings: () => ImageSettings
   getMarkdown: () => string | null
   getDocumentPath: () => string | null
   /** 上传本地绝对路径图片；返回远程 URL。 */
-  upload: (filePath: string, current: () => boolean, settings: ImageSettings) => Promise<{ ok: boolean; url?: string; message?: string }>
+  upload?: (filePath: string, current: () => boolean, settings: ImageSettings) => Promise<{ ok: boolean; url?: string; message?: string }>
   /** 下载远程图片到当前文档资源目录；返回新的 Markdown 目标。 */
   localize: (url: string, current: () => boolean, settings: ImageSettings) => Promise<{ ok: boolean; destination?: string; message?: string }>
   getGeneration?: () => number
@@ -95,6 +95,12 @@ export class ImageInsertionController {
     }, this.debounceMs)
   }
 
+  /** A committed file insertion is already handled; don't feed its new link back to the native edit observer. */
+  acceptInserted(markdown:string) {
+    if (!this.disposed && this.lastDocumentPath === this.deps.getDocumentPath() && this.deps.getMarkdown() === markdown)
+      this.lastMarkdown = markdown
+  }
+
   /** 立即处理一次（测试 / 文档关闭前冲刷）。 */
   async flush(signal = this.deps.getUploadSignal?.()): Promise<InsertionRunResult> {
     if (this.disposed) return { ...EMPTY_RESULT }
@@ -135,21 +141,22 @@ export class ImageInsertionController {
     const previous = this.lastMarkdown
     this.lastMarkdown = nextMarkdown
 
-    if (settings.enabled && (settings.referenceMode === 'inline' || settings.referenceMode === 'inline-only')) {
+    if (settings.enabled && this.deps.saveAdded && previous !== null && nextMarkdown !== previous) {
       const result = { ...EMPTY_RESULT }
-      if (previous === null || !this.deps.embedAdded || !path || nextMarkdown === previous) return result
       try {
-        const count = await this.deps.embedAdded(previous, nextMarkdown, current)
+        const count = await this.deps.saveAdded(previous, nextMarkdown, current)
         result.rewritten = result.attempted = count
         if (count && sameDocument()) this.lastMarkdown = this.deps.getMarkdown()
+        if (count || !current()) return result
       } catch (error) {
         result.failed++
-        this.deps.notify?.(`未内嵌图片：${(error as Error).message}`, 'error')
+        this.deps.notify?.(`未完成新图保存：${(error as Error).message}`, 'error')
+        return result
       }
-      return result
     }
 
-    const planned = planInsertionActions({ settings, previousMarkdown: previous, nextMarkdown })
+    // The editor receives trusted File objects separately; a pasted Markdown path is not a file grant.
+    const planned = planInsertionActions({ settings:this.deps.upload ? settings : {...settings,autoUpload:false}, previousMarkdown: previous, nextMarkdown })
       .filter(decision => !this.produced.has(decision.rawDestination))
     const result: InsertionRunResult = { ...EMPTY_RESULT }
     for (const decision of planned) {
@@ -182,7 +189,7 @@ export class ImageInsertionController {
   private async execute(decision: InsertionDecision, current: () => boolean,
     rewrite: InsertionSource['rewrite'], settings: ImageSettings): Promise<{ rewritten: boolean } | null> {
     try {
-      if (decision.action === 'UPLOAD') {
+      if (decision.action === 'UPLOAD' && this.deps.upload) {
         const uploaded = await this.deps.upload(decision.rawDestination, current, settings)
         if (!current()) return null
         if (!uploaded.ok || !uploaded.url || !rewrite(decision.rawDestination, uploaded.url)) {

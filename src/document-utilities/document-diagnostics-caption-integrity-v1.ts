@@ -9,7 +9,7 @@
  * caption selector / a text regex) — an unbound caption is an ORPHAN by
  * definition.
  *
- * FORMAT validation reuses the ONE canonical formatter `buildObjectNumberingLabel`
+ * FORMAT validation reuses the ONE canonical formatter `projectedCaptionLabel`
  * — the SAME authority the caption service renders every caption with. No second
  * regex, no hardcoded 图/表/代码 display strings.
  */
@@ -22,7 +22,8 @@ import {
   getCanonicalCaptionOwnerRoot,
   getCanonicalCaptionTitle,
 } from '../heading-numbering/caption-projection'
-import { buildObjectNumberingLabel } from '../heading-numbering/object-numbering-engine'
+import { projectedCaptionLabel } from '../heading-numbering/object-numbering-engine'
+import { parseCaptionLine } from '../heading-numbering/caption-line'
 
 // ── Codes (registry keys, EXACT) ────────────────────────────────────────────
 export const FIGURE_ORPHAN_CAPTION_CODE = 'FIGURE_ORPHAN_CAPTION'
@@ -97,7 +98,7 @@ function isCaptionKind(value: string | null): value is CaptionIntegrityKind {
 
 /**
  * §8.3 — a caption label conforms to the canonical formatter output iff it can
- * be reproduced EXACTLY by `buildObjectNumberingLabel(prefix, number, name)` for
+ * be reproduced EXACTLY by `projectedCaptionLabel(prefix, number, name)` for
  * the projection's own canonical `name` (`data-inkchapter-caption-title`) and a
  * single leading `prefix`/`number` split. The prefix is taken from the label
  * itself (never a hardcoded display string) so a user-customised prefix is NOT a
@@ -106,6 +107,13 @@ function isCaptionKind(value: string | null): value is CaptionIntegrityKind {
 export function isCanonicalCaptionLabel(label: string, title: string): boolean {
   if (label === '') return false
   const name = title.trim()
+  // An alt that is already a full caption is projected once. It remains the
+  // editable title: verify its number with the source parser, not a second grammar.
+  if (label === name) {
+    const prefix = label.split(' ', 1)[0]
+    const parsed = parseCaptionLine('figure', label, prefix, true)
+    return !!parsed && projectedCaptionLabel(parsed.prefix, parsed.numberText, name) === label
+  }
   const nameSuffix = name !== '' ? ` ${name}` : ''
   if (nameSuffix !== '' && !label.endsWith(nameSuffix)) return false
   const head = nameSuffix !== '' ? label.slice(0, label.length - nameSuffix.length) : label
@@ -114,7 +122,7 @@ export function isCanonicalCaptionLabel(label: string, title: string): boolean {
   const prefix = head.slice(0, sep)
   const number = head.slice(sep + 1)
   if (number === '') return false
-  return buildObjectNumberingLabel(prefix, number, name) === label
+  return projectedCaptionLabel(prefix, number, name) === label
 }
 
 function captionLocation(captionKind: CaptionIntegrityKind, captionId: string): DiagnosticLocation {

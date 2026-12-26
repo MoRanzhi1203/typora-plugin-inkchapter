@@ -1,5 +1,7 @@
+import { professionalExport } from '../heading-numbering/document-typography'
 import { ExportImageError, localImageResolver } from './export-local-image'
 import { spawnSync } from 'child_process'
+import { jsonWordLinks } from './word-object-links'
 import { styleWordCaptions } from './word-captions'
 import { formatWordPackage, wordImagePlan, type WordTheme } from './word-layout'
 import { materializeFormulaTagNumbers } from '../heading-numbering/formula-tag-materialization'
@@ -90,10 +92,19 @@ export function renderNumberedDocx(pandoc: string, cwd: string, markdown: string
     return result.stdout
   }
   const ast = JSON.parse(convert(materializeFormulaTagNumbers(markdown), 'gfm+tex_math_dollars', 'json').toString('utf8'))
+  // Internal properties have no role in the writer or template metadata.
+  if (ast.meta) delete ast.meta.inkchapter
+  const first = ast.blocks[0]
+  const title = ast.meta?.title
+  if (professionalExport(theme.typography) && first?.t === 'Header' && first.c[0] === 1 && title?.t === 'MetaInlines' &&
+    title.c.every((i: Inline) => i.t === 'Str' || i.t === 'Space') && JSON.stringify(title.c) === JSON.stringify(first.c[2])) {
+    delete ast.meta.title
+  }
   const file = cwd + '/document.md'
   const plan = wordImagePlan(markdown, file)
   embedWordImages(ast.blocks, plan, localImageResolver(file, markdown, images))
   ast.blocks = applyEquationFields(ast.blocks)
+  if (theme.links) jsonWordLinks(ast.blocks,theme.links)
   styleWordCaptions(ast.blocks, bindings)
   return formatWordPackage(convert(JSON.stringify(ast), 'json', 'docx'), undefined, undefined,
     plan, theme)

@@ -49,6 +49,46 @@ describe('CaptionDomAdapter', () => {
     adapter = new CaptionDomAdapter(() => root)
   })
 
+  it('switches name-only rendering without losing the canonical label or changing the native block', () => {
+    table(root)
+    const fence = code('x = 1', root)
+    const sync = (showNumbering: boolean, title = '甲') => adapter.reconcileCaptions(adapter.collectTargets().map(target => ({
+      target, title, label: (target.type === 'code' ? '代码' : '表') + ' 1 ' + title, showNumbering,
+      captionId: target.type, position:'above',
+    })))
+    sync(false)
+    const cap = root.querySelector<HTMLElement>('.inkchapter-caption')!
+    expect(cap.dataset.inkchapterNameOnly).toBe('甲')
+    expect(cap.textContent).toBe('表 1 甲')
+    expect(fence.dataset.inkchapterNameOnly).toBe('甲')
+    expect(fence.textContent).toBe('x = 1')
+    sync(false, '乙')
+    expect(cap.firstElementChild?.textContent).toBe('表 1 乙')
+    sync(true)
+    expect(cap.dataset.inkchapterNameOnly).toBeUndefined()
+    expect(cap.childElementCount).toBe(0)
+    expect(fence.dataset.inkchapterNameOnly).toBeUndefined()
+    sync(false, '')
+    expect(root.querySelector('[data-inkchapter-caption]')).toBeNull()
+    expect(root.contains(fence)).toBe(true)
+  })
+
+  it('keeps source labels editable and never masks rich or stale source text', () => {
+    root.innerHTML = '<p><a class="md-inner-link" title="ic:table"><span md-inline="plain">表 17 甲</span></a></p>'
+    table(root)
+    const target = adapter.collectTargets()[0], link = root.querySelector('a')!
+    const sync = (title: string) => adapter.decorateSourceCaptions([{ target, title, position:'above', explicit:true, showNumbering:false }])
+    sync('甲')
+    expect(link.getAttribute('data-inkchapter-name-only')).toBe('甲')
+    expect(link.textContent).toBe('表 17 甲')
+    sync('乙')
+    expect(link.hasAttribute('data-inkchapter-name-only')).toBe(false)
+    link.firstElementChild!.innerHTML = '表 17 <b>甲</b>'
+    sync('甲')
+    expect(link.hasAttribute('data-inkchapter-name-only')).toBe(false)
+    expect(link.querySelector('b')?.textContent).toBe('甲')
+  })
+
   it('keeps the correct label on each native fence when inserting or reordering blocks', () => {
     const a = code('alpha', root), b = code('beta', root)
     const sync = () => adapter.reconcileCaptions(adapter.collectTargets().map(target => ({ target,
@@ -578,5 +618,44 @@ it('keeps the native table toolbar clear of an auto caption inside the figure on
     window.getSelection()!.removeAllRanges()
     refresh()
     expect(gap()).toBe(0)
+  } finally { dispose(); vi.useRealTimers(); root.remove() }
+})
+
+it('keeps the table still when the caption fits between toolbar buttons, including after a resize', () => {
+  const root = makeRoot()
+  root.innerHTML = '<figure class="table-figure"><div class="inkchapter-caption-table" data-inkchapter-caption="true">表 1</div>' +
+    '<div class="md-table-edit"><button>对齐</button><button>删除</button></div><table><tr><td>cell</td></tr></table></figure>'
+  const figure = root.querySelector('figure')!
+  const bar = root.querySelector<HTMLElement>('.md-table-edit')!
+  const caption = root.querySelector<HTMLElement>('.inkchapter-caption-table')!
+  const gap = () => parseFloat(figure.style.getPropertyValue('--ic-table-gap')) || 0
+  Object.defineProperty(bar, 'offsetHeight', { value: 25 })
+  bar.getBoundingClientRect = () => new DOMRect(0, 214 + gap(), 400, 25)
+  caption.getBoundingClientRect = () => new DOMRect(0, 209, 400, 24)
+  const [left, right] = bar.querySelectorAll('button')
+  left.getBoundingClientRect = () => new DOMRect(0, 215 + gap(), 92, 22)
+  right.getBoundingClientRect = () => new DOMRect(360, 215 + gap(), 40, 22)
+  let lines = [new DOMRect(180, 211, 40, 20)]
+  const range = document.createRange()
+  range.getClientRects = () => lines as unknown as DOMRectList
+  vi.useFakeTimers()
+  const dispose = bindTableCaptionGap()
+  const refresh = () => { window.dispatchEvent(new Event('resize')); vi.advanceTimersByTime(400) }
+  try {
+    window.getSelection()!.collapse(root.querySelector('td')!, 0)
+    const spy = vi.spyOn(document, 'createRange').mockReturnValue(range)
+    try {
+      refresh(); refresh()
+      expect(gap()).toBe(0)
+      lines = [new DOMRect(0, 188, 400, 20), new DOMRect(180, 211, 40, 20)]
+      refresh()
+      expect(gap()).toBe(0)
+      lines = [new DOMRect(60, 211, 280, 20)]
+      refresh()
+      expect(left.getBoundingClientRect().top).toBeGreaterThan(lines[0].bottom)
+      lines = [new DOMRect(180, 211, 40, 20)]
+      refresh()
+      expect(gap()).toBe(0)
+    } finally { spy.mockRestore() }
   } finally { dispose(); vi.useRealTimers(); root.remove() }
 })

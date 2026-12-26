@@ -10,14 +10,14 @@ import { DisposableStore } from '../utils/disposable-store'
 
 export interface ProtectionHost {
   read(): SourceLease
-  writable(): boolean
-  commit(lease: SourceLease, next: string, validate: () => boolean): void
+  writable(owner?: () => boolean): boolean
+  commit(lease: SourceLease, next: string, validate: () => boolean, owner?: () => boolean): void
   invalidate(): void
   notify(): void
   refresh(): void
 }
 export interface ResolutionPlan {
-  lease: SourceLease; disk: FileVersion; epoch: number; entry: RecoveryEntry; next: string; ids: Set<string>
+  lease: SourceLease; disk: FileVersion; epoch: number; entry: RecoveryEntry; next: string; ids: Set<string>; owner?: () => boolean
 }
 export type ProtectionStatus = VersionState | 'protecting' | 'failed' | 'overwritten' | 'recoverable' | 'pending-save' | 'resolved'
 
@@ -312,16 +312,16 @@ export class DocumentProtection {
     finally { this.processing = false }
   }
 
-  /** Plans are held only by the open dialog. Never treat an old record's name as a target path. */
+  /** A resolution is local to one document generation. Never use an old record name as a target path. */
   preview() {
     const lease = this.host.read()
     if (!this.matches(lease)) throw Error('SOURCE_UNBOUND')
     const disk = this.guard.sample(lease.key)
     return { lease, disk, epoch: this.epoch }
   }
-  prepare(preview: ReturnType<DocumentProtection['preview']>, next: string, selected?: RecoveryEntry): ResolutionPlan {
+  prepare(preview: ReturnType<DocumentProtection['preview']>, next: string, selected?: RecoveryEntry, owner?: () => boolean): ResolutionPlan {
     const { lease, disk, epoch } = preview
-    if (this.failed || !this.live(lease,epoch,disk.version) || !describe(next).text) throw Error('STALE_SOURCE')
+    if (this.failed || !this.live(lease,epoch,disk.version,owner) || !describe(next).text) throw Error('STALE_SOURCE')
     const records = this.store.list(documentId(lease.key))
     if (records.damaged || records.interrupted) throw Error('INCOMPLETE_RECORD')
     const context = this.context(lease)
@@ -343,30 +343,30 @@ export class DocumentProtection {
     const current = this.host.read()
     if (current.key !== lease.key || current.root !== lease.root || current.editor !== lease.editor ||
         current.renderer !== lease.renderer || current.generation !== lease.generation || current.markdown !== lease.markdown) throw Error('STALE_SOURCE')
-    return { lease: current, disk: disk.version, epoch: ++this.epoch, entry, next,
+    return { lease: current, disk: disk.version, epoch: ++this.epoch, entry, next, owner,
       ids: new Set([...records.entries.filter(e=>!e.resolved &&
         (e.record.session === context.session || e.record.id === selectedId)).map(e=>e.record.id),entry.record.id]) }
   }
-  private live(lease: SourceLease, epoch: number, disk: FileVersion) {
-    if (!this.matches(lease) || !this.host.writable() || epoch !== this.epoch) return false
+  private live(lease: SourceLease, epoch: number, disk: FileVersion, owner?: () => boolean) {
+    if (!this.matches(lease) || (owner && !owner()) || !this.host.writable(owner) || epoch !== this.epoch) return false
     const now = this.host.read()
     return now.renderer === lease.renderer && now.generation === lease.generation && now.key === lease.key &&
       now.editor === lease.editor && now.root === lease.root && now.revision === lease.revision && now.markdown === lease.markdown &&
       sameDisk(disk,this.guard.sample(now.key).version)
   }
   apply(plan: ResolutionPlan): 'resolved' | 'pending-save' | 'remaining' {
-    const { lease, epoch, disk, entry, next, ids } = plan
-    if (this.processing || this.failed || !this.live(lease,epoch,disk) || entry.record.id !== this.latest?.record.id) throw Error('STALE_SOURCE')
+    const { lease, epoch, disk, entry, next, ids, owner } = plan
+    if (this.processing || this.failed || !this.live(lease,epoch,disk,owner) || entry.record.id !== this.latest?.record.id) throw Error('STALE_SOURCE')
     this.processing = true
     try {
       const authorize = () => {
         if (this.store.read(entry,'result').toString('utf8') !== next ||
             this.store.read(entry,'before').toString('utf8') !== lease.markdown || digest(this.store.read(entry,'disk')) !== disk.sha) return false
-        return this.live(lease,epoch,disk)
+        return this.live(lease,epoch,disk,owner)
       }
-      this.host.commit(lease,next,authorize)
+      this.host.commit(lease,next,authorize,owner)
       const after = this.host.read(), check = this.guard.sample(lease.key).version
-      if (after.key !== lease.key || after.generation !== lease.generation || after.renderer !== lease.renderer ||
+      if ((owner && !owner()) || after.editor !== lease.editor || after.key !== lease.key || after.generation !== lease.generation || after.renderer !== lease.renderer ||
           after.root !== lease.root || after.markdown !== next || !sameDisk(disk,check)) throw Error('SOURCE_READBACK_FAILED')
       this.epoch++
       if (describe(next).text === check.text) {

@@ -10,7 +10,6 @@ import type {
   HeadingNumberingPreset,
   HeadingNumberingSettings,
   NumberTokenStyle,
-  MultilevelFormatSegment,
   ContextualFormatSegment,
   MaxHeadingLevel,
   HeadingSettingsScope,
@@ -20,12 +19,9 @@ import type {
   BuiltInPresetId,
   NumberTitleSpacing,
   ParagraphLayoutSettings,
-  HeadingLevelPosition,
-  NumberAlignment,
 } from '../heading-numbering/heading-types'
 import {
   HEADING_LEVELS,
-  DEFAULT_HEADING_LEVEL_POSITION,
   generateStableId,
   clampMaxLevel,
   BUILT_IN_PRESET_IDS,
@@ -36,7 +32,7 @@ import { emitRuntimeAudit } from '../core/forensic-log-sink'
 import type { HeadingNumberingService } from '../heading-numbering/heading-numbering-service'
 import type { NumberingPersistenceService } from '../heading-numbering/numbering-persistence-service'
 import { renderNumberingManagementCard } from './numbering-management-card'
-import type { NumberFormatSegment } from '../heading-numbering/heading-types'
+
 import { deepCloneSettings } from '../heading-numbering/heading-numbering-scope-store'
 import { resolveEffectiveParagraphIndent } from '../heading-numbering/paragraph-indent-manager'
 import { promptCaptionTitle } from '../heading-numbering/caption-dialog'
@@ -49,7 +45,7 @@ import {
   type ObjectNumberingType,
   type ObjectPosition,
 } from '../heading-numbering/object-numbering-engine'
-import { migrateObjectNumberingConfig } from '../heading-numbering/object-numbering-settings'
+import { captionNumberControls, migrateObjectNumberingConfig } from '../heading-numbering/object-numbering-settings'
 import {
   buildPresetPreview,
   getPublicPresetOptions, selectObjectPreset,
@@ -63,24 +59,21 @@ import {
 import {
   moveSegmentToResolvedIndex,
   calculateTargetIndexAfterRemoval,
-  normalizeMultilevelFormatAfterDrag,
   normalizeContextualFormatAfterDrag,
   createDragState,
 } from '../heading-numbering/format-drag-utils'
 import type { DragState } from '../heading-numbering/format-drag-utils'
 import {
   computeHeadingNumbering,
-  getActiveMultilevelFormatVariant,
-  getAvailableMultilevelReferenceLevels,
   getActiveContextualFormatVariant,
   getAvailableContextualReferenceLevels,
-  updateActiveContextualFormatVariant,
-  updateActiveMultilevelFormatVariant,
+  setSlotSegments,
   ensureCurrentLevelSegment,
 } from '../heading-numbering/numbering-engine'
 import { getPresetLevels } from '../heading-numbering/presets'
 import {
   getFormatPreview,
+  blankFormatLevels,
   createFormat,
   copyFormat,
   renameFormat,
@@ -97,7 +90,6 @@ import {
   resetFormatLibrary as resetLibrary,
   getOrderedCustomFormats,
   migrateFormatLibrary,
-  hasFormatUpdate,
   getFormatVersion,
 } from '../heading-numbering/format-library'
 import type { AppliedFormatInfo } from '../heading-numbering/format-library'
@@ -176,7 +168,6 @@ export class HeadingNumberingSettingTab extends SettingTab {
   private previewEl: HTMLElement | null = null
   private miniPreviewEls: Map<number, HTMLElement> = new Map()
   private expandedLevel: HeadingLevel | null = null
-  private selectEl: HTMLSelectElement | null = null
   private selectedSegmentId: string | null = null
 
   /** Get the default level to select when first viewing a format. */
@@ -256,7 +247,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
   /** Initialize the draft from persisted settings. */
   private initRangeDraft(): void {
     const rangeSettings = this.numberingService.getLevelRangeSettings()
-    const docPath = this.numberingService.getActiveFilePath()
+    const docPath = this.numberingService.getLevelRangeKey()
     const docOverride = docPath ? rangeSettings.documentOverrides[docPath] : undefined
 
     this.rangeDraft = {
@@ -290,7 +281,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
   /** Revert document draft to persisted state. */
   private revertDocumentDraft(): void {
     const rangeSettings = this.numberingService.getLevelRangeSettings()
-    const docPath = this.numberingService.getActiveFilePath()
+    const docPath = this.numberingService.getLevelRangeKey()
     const docOverride = docPath ? rangeSettings.documentOverrides[docPath] : undefined
     this.rangeDraft.documentMode = docOverride?.mode ?? 'inherit'
     this.rangeDraft.documentMaxLevel = docOverride?.maxLevel ?? rangeSettings.defaultMaxLevel
@@ -783,65 +774,6 @@ export class HeadingNumberingSettingTab extends SettingTab {
     }
   }
 
-  // ── UI helpers ───────────────────────────────────
-
-  private refreshUI(): void {
-    this.updatePreview()
-  }
-
-  private handlePresetSelect(preset: HeadingNumberingPreset): void {
-    this.cancelDrag()
-    this.selectedFormatId = null
-    this.selectedFormatType = null
-    this.formatDraft = null
-    this.savedFormatBaseline = null
-    this.ensureDraft()
-    const s = this.headingDraft!
-    if (preset === 'custom') {
-      const isFirstTime = !s.customDefinition || Object.keys(s.customDefinition).length === 0
-      if (isFirstTime) {
-        // First time entering Custom: reset all levels to current-level-only format.
-        // We must explicitly clear contextualFormatVariants first because
-        // ensureAllLevelsHaveCurrentSegment only adds when missing — but
-        // preset formats already contain multi-level references (e.g. [H1].[H2].[H3])
-        // which would pass the "any ref exists" check and keep old multi-level data.
-        for (const lv of HEADING_LEVELS) {
-          const slotLv = this.resolveSlotLevel(lv)
-          if (slotLv === null) continue // strict H1: no slot
-          const ls = s.levels[slotLv]
-          if (!ls) continue
-          const soloSeg: ContextualFormatSegment = {
-            id: generateStableId(),
-            type: 'level-reference',
-            level: slotLv,
-            appearance: { tokenStyle: ls.tokenStyle, prefix: '', suffix: '' },
-          }
-          ls.contextualFormatVariants = {
-            withLevelOne: [{ ...soloSeg, id: generateStableId() }],
-            withoutLevelOne: lv === 1 ? [] : [{ ...soloSeg, id: generateStableId() }],
-          }
-        }
-        s.customDefinition = deepCloneSettings(s).levels
-      } else {
-        // Restore from previous customization
-        s.levels = deepCloneSettings({ ...s, levels: s.customDefinition! }).levels
-        // Safety: ensure restored levels also have current-level segments
-        this.ensureAllLevelsHaveCurrentSegment(s)
-      }
-      s.preset = 'custom'
-    } else {
-      if (s.preset === 'custom') {
-        s.customDefinition = deepCloneSettings(s).levels
-      }
-      s.preset = preset
-      s.levels = { ...getPresetLevels(preset) }
-    }
-    if (this.selectEl) {
-      this.selectEl.value = preset
-    }
-    this.onshow()
-  }
-
   // ── Format library: apply preset to scope ───────
 
   private applyPresetToScope(presetId: string, scope?: HeadingSettingsScope): void {
@@ -898,113 +830,6 @@ export class HeadingNumberingSettingTab extends SettingTab {
         ? `格式 "${format.name}" 已设为全局默认`
         : `格式 "${format.name}" 已应用到当前文档`,
     )
-  }
-
-  // ── Format library: render user format cards ─────
-
-  private renderFormatLibrarySection(s: HeadingNumberingSettings): void {
-    const lib = this.formatLibrary
-
-    for (const format of lib.formats) {
-      const cardContainer = el('div', 'inkchapter-format-card-wrap')
-      this.containerEl.appendChild(cardContainer)
-
-      const cardEl = el('div', 'inkchapter-format-card', cardContainer)
-      if (this.selectedFormatId === format.id) {
-        cardEl.classList.add('inkchapter-format-card--selected')
-      }
-
-      const header = el('div', 'inkchapter-format-card-header', cardEl)
-      const nameEl = el('span', 'inkchapter-format-card-name', header)
-      nameEl.textContent = format.name
-      const descEl = el('div', 'inkchapter-format-card-desc', cardEl)
-      descEl.textContent = format.description || '（无描述）'
-
-      // Preview lines (3 levels)
-      const previewLines = getFormatPreview(format, 3, format.settings.showLevelOneNumber)
-      if (previewLines.length > 0) {
-        const previewDiv = el('div', 'inkchapter-format-card-preview', cardEl)
-        for (const line of previewLines) {
-          const lineEl = el('div', 'inkchapter-format-card-preview-line', previewDiv)
-          lineEl.textContent = line
-        }
-      }
-
-      // Based-on info
-      const basedOnInfo = el('div', 'inkchapter-format-card-basedon', cardEl)
-      basedOnInfo.textContent = format.basedOn.type === 'built-in'
-        ? `基于系统预设创建`
-        : format.basedOn.type === 'custom'
-          ? '基于其他自定义格式创建'
-          : '空白格式'
-
-      // Action buttons
-      const actions = el('div', 'inkchapter-format-card-actions', cardEl)
-
-      const applyBtn = el('button', 'inkchapter-btn inkchapter-btn--small', actions)
-      applyBtn.textContent = '应用'
-      applyBtn.title = '应用此格式到当前作用范围'
-      applyBtn.onclick = (e) => {
-        e.stopPropagation()
-        this.applyFormatToScope(format)
-      }
-
-      const globalBtn = el('button', 'inkchapter-btn inkchapter-btn--small', actions)
-      globalBtn.textContent = '设为默认'
-      globalBtn.title = '将此格式设为全局默认'
-      globalBtn.onclick = (e) => {
-        e.stopPropagation()
-        this.applyFormatToScope(format, 'global')
-      }
-
-      const editBtn = el('button', 'inkchapter-btn inkchapter-btn--small', actions)
-      editBtn.textContent = '编辑'
-      editBtn.title = '编辑此格式'
-      editBtn.onclick = (e) => {
-        e.stopPropagation()
-        this.startEditingFormat(format)
-      }
-
-      const copyBtn = el('button', 'inkchapter-btn inkchapter-btn--small', actions)
-      copyBtn.textContent = '复制'
-      copyBtn.title = '复制此格式'
-      copyBtn.onclick = (e) => {
-        e.stopPropagation()
-        this.copyUserFormat(format)
-      }
-
-      const renameBtn = el('button', 'inkchapter-btn inkchapter-btn--small', actions)
-      renameBtn.textContent = '重命名'
-      renameBtn.title = '重命名此格式'
-      renameBtn.onclick = (e) => {
-        e.stopPropagation()
-        this.renameUserFormat(format)
-      }
-
-      const deleteBtn = el('button', 'inkchapter-btn inkchapter-btn--small inkchapter-btn--danger', actions)
-      deleteBtn.textContent = '删除'
-      deleteBtn.title = '删除此格式'
-      deleteBtn.onclick = (e) => {
-        e.stopPropagation()
-        this.deleteUserFormat(format)
-      }
-
-      // Click card to select this format for editing
-      cardEl.onclick = () => {
-        this.cancelDrag()
-        this.startEditingFormat(format)
-      }
-    }
-
-    // "+ New format" button
-    const addRow = el('div', 'inkchapter-format-add-row')
-    this.containerEl.appendChild(addRow)
-    const addBtn = el('button', 'inkchapter-btn inkchapter-btn--primary', addRow)
-    addBtn.textContent = '+ 新建格式'
-    addBtn.style.cssText = 'padding:8px 20px;font-size:14px;'
-    addBtn.onclick = () => {
-      this.showCreateFormatDialog()
-    }
   }
 
   // ── Format library: start editing a format ───────
@@ -1091,51 +916,6 @@ export class HeadingNumberingSettingTab extends SettingTab {
     this.selectedCardKey = newFormat.id
     this.selectedCardIsPreset = false
     this.rerender()
-  }
-
-  // ── Format library: editing header ───────────────
-
-  private renderEditingHeader(s: HeadingNumberingSettings): void {
-    const editBar = el('div', 'inkchapter-edit-bar')
-    editBar.style.cssText = 'margin:12px 0;padding:8px 12px;background:#f0f7ff;border-radius:6px;border:1px solid #b3d8ff;display:flex;align-items:center;gap:8px;flex-wrap:wrap;'
-
-    if (this.selectedFormatId && this.formatDraft) {
-      // Editing a library format
-      const label = el('span', '', editBar)
-      label.textContent = `正在编辑: ${this.formatDraft.name}`
-      label.style.cssText = 'font-weight:600;margin-right:8px;'
-
-      const saveBtn = el('button', 'inkchapter-btn', editBar)
-      saveBtn.textContent = '保存'
-      saveBtn.onclick = () => { this.saveFormatDraft(); this.rerender() }
-
-      const saveAsBtn = el('button', 'inkchapter-btn', editBar)
-      saveAsBtn.textContent = '另存为'
-      saveAsBtn.onclick = () => this.saveFormatAs()
-
-      const renameBtn = el('button', 'inkchapter-btn', editBar)
-      renameBtn.textContent = '重命名'
-      renameBtn.onclick = () => this.renameCurrentFormat()
-
-      const deleteBtn = el('button', 'inkchapter-btn inkchapter-btn--danger', editBar)
-      deleteBtn.textContent = '删除'
-      deleteBtn.onclick = () => this.deleteCurrentFormat()
-
-      const cancelBtn = el('button', 'inkchapter-btn', editBar)
-      cancelBtn.textContent = '取消'
-      cancelBtn.onclick = () => this.cancelFormatEditing()
-    } else {
-      // Editing scope draft (custom)
-      const label = el('span', '', editBar)
-      label.textContent = '自定义设置'
-      label.style.cssText = 'font-weight:600;margin-right:8px;'
-
-      const saveAsBtn = el('button', 'inkchapter-btn', editBar)
-      saveAsBtn.textContent = '保存为新格式'
-      saveAsBtn.onclick = () => this.saveCurrentAsFormat()
-    }
-
-    this.containerEl.appendChild(editBar)
   }
 
   // ── Format library: create format dialog ─────────
@@ -1238,33 +1018,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
 
       if (selectedBase === 'blank') {
         basedOn = { type: 'blank' }
-        // Start with simple current-level-only formats
-        levels = {} as Record<HeadingLevel, HeadingLevelStyle>
-        for (const lv of HEADING_LEVELS) {
-          const soloSeg: ContextualFormatSegment = {
-            id: generateStableId(),
-            type: 'level-reference',
-            level: lv,
-            appearance: { tokenStyle: 'arabic', prefix: '', suffix: '' },
-          }
-          levels[lv] = {
-            enabled: true,
-            tokenStyle: 'arabic',
-            includeParents: false,
-            prefix: '',
-            suffix: '',
-            separator: '.',
-            startAt: 1,
-            restartAfterLevel: lv === 1 ? null : (lv - 1) as HeadingLevel,
-            formatVariants: { withLevelOne: [], withoutLevelOne: [] },
-            levelTemplate: { tokenStyle: 'arabic', prefix: '', suffix: '' },
-            multilevelFormatVariants: { withLevelOne: [], withoutLevelOne: [] },
-            contextualFormatVariants: {
-              withLevelOne: [{ ...soloSeg, id: generateStableId() }],
-              withoutLevelOne: lv === 1 ? [] : [{ ...soloSeg, id: generateStableId() }],
-            },
-          }
-        }
+        levels = blankFormatLevels()
       } else {
         basedOn = { type: 'built-in', presetId: selectedBase }
         levels = getPresetLevels(selectedBase as HeadingNumberingPreset)
@@ -1395,27 +1149,6 @@ export class HeadingNumberingSettingTab extends SettingTab {
     this.startEditingFormat(newFormat)
   }
 
-  private async renameCurrentFormat(): Promise<void> {
-    if (!this.selectedFormatId || !this.formatDraft) return
-
-    const newName = await this.askName('请输入新名称:', this.formatDraft.name)
-    if (!newName || !newName.trim() || newName.trim() === this.formatDraft.name) return
-
-    const renamed = renameFormat(this.formatDraft, newName.trim())
-    const newLib = updateFormatInLibrary(this.formatLibrary, renamed)
-    this.numberingService.saveFormatLibrary(newLib)
-    this.formatLibrary = newLib
-    this.formatDraft = renamed
-    this.selectedFormatId = renamed.id
-    this.feedback?.info(`格式已重命名为 "${renamed.name}"`)
-    this.rerender()
-  }
-
-  private deleteCurrentFormat(): void {
-    if (!this.selectedFormatId || !this.formatDraft) return
-    this.showDeleteFormatConfirm(this.formatDraft)
-  }
-
   private cancelFormatEditing(): void {
     // Restore from the Format Library's LATEST saved definition (never a stale
     // applied snapshot or an old in-memory baseline object reference).
@@ -1475,10 +1208,6 @@ export class HeadingNumberingSettingTab extends SettingTab {
     this.rerender()
   }
 
-  private deleteUserFormat(format: CustomNumberingFormat): void {
-    this.showDeleteFormatConfirm(format)
-  }
-
 
   // ── Global confirm/cancel ────────────────────────
 
@@ -1501,6 +1230,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
     docPath: string,
     d: typeof this.rangeDraft,
   ): void {
+    if (this.numberingService.getLevelRangeKey() !== docPath) return
     if (d.documentMode === 'inherit') {
       const rangeSettings = this.numberingService.getLevelRangeSettings()
       const globalMax = rangeSettings.defaultMaxLevel
@@ -1586,6 +1316,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
     limitBtn.title = '保存范围，现有标题保持不变，后续操作最多创建对应级别'
     limitBtn.onclick = () => {
       dismissDialog(overlay,true)
+      if (this.numberingService.getLevelRangeKey() !== docPath) return
       if (targetMode === 'inherit') {
         this.numberingService.setDocumentOverride(docPath, { mode: 'inherit' })
       } else {
@@ -1599,6 +1330,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
     convertBtn.title = '将超出范围的标题转为加粗段落，支持 Ctrl+Z 撤销'
     convertBtn.onclick = () => {
       dismissDialog(overlay,true)
+      if (this.numberingService.getLevelRangeKey() !== docPath) return
       if (targetMode === 'inherit') {
         this.numberingService.setDocumentOverride(docPath, { mode: 'inherit' })
       } else {
@@ -1611,284 +1343,6 @@ export class HeadingNumberingSettingTab extends SettingTab {
       onCommitted?.()
     }
 
-  }
-
-  // ── Heading layout UI ────────────────────────────
-
-  private renderHeadingLayoutSection(container: HTMLElement): void {
-    // Ensure layout draft is initialized (reads from persisted state)
-    const draft = this.ensureLayoutDraft()
-    const s = this.headingSettings
-
-    // Compute real numbering preview labels for each level
-    const sampleTitles: Record<number, string> = { 1: '概述', 2: '研究背景', 3: '研究内容', 4: '数据来源', 5: '模块设计', 6: '补充说明' }
-    let previewLabels: Record<number, string> = {}
-    let previewGapCharsByNum: Record<number, string> = {}
-    try {
-      const sampleHeadings: HeadingDescriptor[] = HEADING_LEVELS.map(lv => ({
-        key: `layout-prev-h${lv}`,
-        level: lv,
-        text: sampleTitles[lv] || '标题',
-      }))
-      const result = computeHeadingNumbering(sampleHeadings, s)
-      for (const r of result) {
-        previewLabels[r.level] = r.label
-        previewGapCharsByNum[r.level] = r.labelGap === 'space' ? ' ' : ''
-      }
-    } catch {
-      for (const lv of HEADING_LEVELS) { previewLabels[lv] = `H${lv}`; previewGapCharsByNum[lv] = '' }
-    }
-
-    const section = el('div', 'inkchapter-heading-layout-section', container)
-
-    // ── Header row with batch menu ──
-    const headerRow = el('div', 'inkchapter-heading-layout-header', section)
-    const headerLeft = el('div', '', headerRow)
-    headerLeft.style.cssText = 'display:flex;align-items:center;gap:8px;'
-    const title = el('span', '', headerLeft)
-    title.textContent = '标题排版'
-    title.style.cssText = 'font-weight:600;font-size:14px;'
-    const desc = el('span', '', headerLeft)
-    desc.textContent = 'H1–H6 对齐、缩进、间距配置'
-    desc.style.cssText = 'font-size:12px;color:var(--text-muted,#888);'
-
-    // Batch menu
-    const batchWrap = el('div', '', headerRow)
-    batchWrap.style.cssText = 'position:relative;'
-    const batchBtn = el('button', 'inkchapter-btn inkchapter-btn--small', batchWrap)
-    batchBtn.textContent = '批量设置 ▾'
-    batchBtn.onclick = () => {
-      this.openLayoutBatchMenu(batchWrap)
-    }
-
-    // Restore default layout button (resets draft to defaults, does NOT persist)
-    const hasPersistedOverrides = this.numberingService.hasDocumentLayoutOverrides()
-    const showRestoreBtn = hasPersistedOverrides || this.hasLayoutDirty()
-    if (showRestoreBtn) {
-      const restoreDefaultBtn = el('button', 'inkchapter-btn inkchapter-btn--small', headerRow)
-      restoreDefaultBtn.textContent = '恢复默认排版'
-      restoreDefaultBtn.title = '清除排版覆盖，恢复格式默认排版（需点击保存并应用生效）'
-      restoreDefaultBtn.style.cssText = 'color:#e67e22;'
-      restoreDefaultBtn.onclick = () => {
-        // Reset draft to factory defaults — does NOT persist, just marks dirty
-        this.headingLayoutDraft = this.defaultLayoutDraft()
-        this.rerender()
-      }
-    }
-
-    // ── Workspace: matrix + preview ──
-    const workspace = el('div', 'inkchapter-heading-layout-workspace', section)
-
-    // Left: settings matrix
-    const matrix = el('div', 'inkchapter-heading-layout-matrix', workspace)
-
-    // Matrix header
-    const mHeader = el('div', 'inkchapter-layout-matrix-header', matrix)
-    ;['级别', '对齐方式', '首行缩进', '标题间距'].forEach(t => { const s = el('span','',mHeader); s.textContent = t })
-
-    const levels: Array<{ key: string; label: string }> = [
-      { key: 'h1', label: 'H1' }, { key: 'h2', label: 'H2' }, { key: 'h3', label: 'H3' },
-      { key: 'h4', label: 'H4' }, { key: 'h5', label: 'H5' }, { key: 'h6', label: 'H6' },
-    ]
-
-    for (const { key, label } of levels) {
-      const lvNum = parseInt(label.charAt(1), 10) as HeadingLevel
-      const current = draft.headingLayouts[key] ?? this.defaultLayoutConfig()
-      const currentGap = draft.numberTitleSpacing[lvNum] ?? 'space'
-      const hasIndent = current.firstLineIndentEm >= 2
-      const isCenterOrRight = current.textAlign === 'center' || current.textAlign === 'right'
-      const isSelected = this.selectedLayoutLevel === lvNum
-
-      const row = el('div', 'inkchapter-layout-matrix-row', matrix)
-      if (isSelected) row.classList.add('inkchapter-layout-matrix-row--selected')
-
-      // Click row to select level (UI only, does not affect draft)
-      row.onclick = () => {
-        this.selectedLayoutLevel = this.selectedLayoutLevel === lvNum ? null : lvNum
-        this.rerender()
-      }
-
-      const levelLabel = el('span', 'inkchapter-layout-matrix-level', row)
-      levelLabel.textContent = label
-
-      // Alignment: [左] [中] [右] — immutable updates on draft
-      const alignGroup = el('div', 'inkchapter-layout-matrix-align', row)
-      for (const opt of [{ m: 'left', lbl: '左' }, { m: 'center', lbl: '中' }, { m: 'right', lbl: '右' }]) {
-        const btn = el('button') as HTMLButtonElement
-        btn.textContent = opt.lbl
-        btn.classList.add('inkchapter-layout-matrix-btn')
-        if (opt.m === current.textAlign) btn.classList.add('inkchapter-layout-matrix-btn--active')
-        btn.onclick = (e) => {
-          e.stopPropagation()
-          // Immutable update: new draft object, new headingLayouts, new level config
-          this.headingLayoutDraft = {
-            headingLayouts: {
-              ...draft.headingLayouts,
-              [key]: { textAlign: opt.m as 'left' | 'center' | 'right', firstLineIndentEm: (opt.m !== 'left' ? 0 : draft.headingLayouts[key]?.firstLineIndentEm ?? 0) },
-            },
-            numberTitleSpacing: { ...draft.numberTitleSpacing },
-          }
-          this.rerender()
-        }
-        alignGroup.appendChild(btn)
-      }
-
-      // Indent: [无] [2字符] — immutable updates on draft
-      const indentGroup = el('div', 'inkchapter-layout-matrix-indent', row)
-      for (const opt of [{ v: 0, lbl: '无' }, { v: 2, lbl: '2字符' }]) {
-        const btn = el('button') as HTMLButtonElement
-        btn.textContent = opt.lbl
-        btn.classList.add('inkchapter-layout-matrix-btn')
-        const isActive = (opt.v === 0 && !hasIndent) || (opt.v === 2 && hasIndent)
-        if (isActive) btn.classList.add('inkchapter-layout-matrix-btn--active')
-        if (opt.v === 2 && isCenterOrRight) { btn.disabled = true; btn.title = '首行缩进仅对居左有效' }
-        btn.onclick = (e) => {
-          e.stopPropagation()
-          if (opt.v === 2 && isCenterOrRight) return
-          const newAlign = opt.v === 2 ? 'left' as const : current.textAlign
-          this.headingLayoutDraft = {
-            headingLayouts: {
-              ...draft.headingLayouts,
-              [key]: { textAlign: newAlign, firstLineIndentEm: opt.v },
-            },
-            numberTitleSpacing: { ...draft.numberTitleSpacing },
-          }
-          this.rerender()
-        }
-        indentGroup.appendChild(btn)
-      }
-
-      // Gap: [无间距] [一个空格] — immutable updates on draft
-      // H1 gap is locked to 'none' in H2 numbering (H1 not numbered)
-      const gapGroup = el('div', 'inkchapter-layout-matrix-gap', row)
-      const h1GapLocked = lvNum === 1 && !resolveHeadingStructure(s).includesH1
-      const effectiveGap = h1GapLocked ? 'none' : currentGap
-      for (const opt of [{ v: 'none', lbl: '无间距' }, { v: 'space', lbl: '一个空格' }]) {
-        const btn = el('button') as HTMLButtonElement
-        btn.textContent = opt.lbl
-        btn.classList.add('inkchapter-layout-matrix-btn')
-        if (effectiveGap === opt.v) btn.classList.add('inkchapter-layout-matrix-btn--active')
-        if (h1GapLocked) {
-          btn.disabled = true
-          btn.setAttribute('aria-disabled', 'true')
-          btn.title = '一级标题编号已关闭，标题间距固定为无间距'
-          btn.style.opacity = '0.5'
-          btn.style.cursor = 'not-allowed'
-          btn.onclick = (e) => { e.stopPropagation() } // no-op
-        } else {
-          btn.onclick = (e) => {
-            e.stopPropagation()
-            const newSpacing = { ...draft.numberTitleSpacing, [lvNum]: opt.v as NumberTitleSpacing }
-            this.headingLayoutDraft = {
-              headingLayouts: { ...draft.headingLayouts },
-              numberTitleSpacing: newSpacing,
-            }
-            this.rerender()
-          }
-        }
-        gapGroup.appendChild(btn)
-      }
-    }
-
-    // Right: document preview (reads from draft, NOT from persisted state)
-    const preview = el('div', 'inkchapter-heading-layout-document-preview', workspace)
-    const previewTitle = el('div', 'inkchapter-layout-document-preview-title', preview)
-    previewTitle.textContent = '整页预览'
-
-    const previewPage = el('div', 'inkchapter-layout-document-preview-page', preview)
-
-    for (const { key, label } of levels) {
-      const lvNum = parseInt(label.charAt(1), 10) as HeadingLevel
-      const current = draft.headingLayouts[key] ?? this.defaultLayoutConfig()
-      const rawGap = draft.numberTitleSpacing[lvNum] ?? 'space'
-      // H1 gap is locked to 'none' in H2 numbering (H1 not numbered)
-      const currentGap = (lvNum === 1 && !resolveHeadingStructure(s).includesH1) ? 'none' : rawGap
-      const hasIndent = current.firstLineIndentEm >= 2
-      const numberLabel = previewLabels[lvNum] || ''
-      const gapChar = currentGap === 'space' ? ' ' : ''
-      const isSelected = this.selectedLayoutLevel === lvNum
-
-      const pline = el('div', 'inkchapter-layout-document-preview-line', previewPage)
-      pline.setAttribute('data-level', String(lvNum))
-      pline.setAttribute('data-align', current.textAlign)
-      if (hasIndent) pline.setAttribute('data-indent', '2em')
-      if (isSelected) pline.classList.add('inkchapter-layout-document-preview-line--selected')
-
-      if (numberLabel) {
-        const numSpan = el('span', 'inkchapter-layout-document-preview-number', pline)
-        numSpan.textContent = numberLabel
-        const gapSpan = el('span', '', pline)
-        gapSpan.textContent = gapChar
-        const titleSpan = el('span', 'inkchapter-layout-document-preview-title', pline)
-        titleSpan.textContent = sampleTitles[lvNum] || '标题'
-      } else {
-        pline.textContent = sampleTitles[lvNum] || '标题'
-      }
-    }
-
-    // ── Bottom sticky action bar ──
-    const actionBar = el('div', 'inkchapter-heading-layout-actionbar', section)
-    const isDirty = this.hasLayoutDirty()
-    const statusEl = el('span', '', actionBar)
-    statusEl.textContent = isDirty ? '● 有未保存的更改' : '已保存'
-    statusEl.style.cssText = `font-size:12px;${isDirty ? 'color:#e67e22;' : 'color:var(--text-muted,#888);'}`
-
-    const actionsRight = el('div', '', actionBar)
-    actionsRight.style.cssText = 'display:flex;gap:8px;'
-
-    // Cancel: revert draft to saved state
-    const cancelBtn = el('button', 'inkchapter-btn', actionsRight) as HTMLButtonElement
-    cancelBtn.textContent = '取消更改'
-    if (!isDirty) cancelBtn.disabled = true
-    cancelBtn.onclick = () => {
-      if (this.savedLayoutDraft) {
-        this.headingLayoutDraft = deepCloneLayoutDraft(this.savedLayoutDraft)
-        this.rerender()
-      }
-    }
-
-    // Save: persist draft to layoutOverrides, preserving formatSource
-    const saveBtn = el('button', 'inkchapter-btn inkchapter-btn--primary', actionsRight)
-    saveBtn.textContent = '保存并应用'
-    if (!isDirty) saveBtn.classList.add('inkchapter-btn--disabled')
-    saveBtn.onclick = () => {
-      const docKey = this.numberingService.getDocumentKey()
-      if (!docKey || !this.headingLayoutDraft) return
-
-      const d = this.headingLayoutDraft
-      const mode = resolveHeadingStructure(this.headingSettings).numberingStart
-
-      // Preserve the OTHER mode's layout, update only the current mode.
-      const existingByMode = this.numberingService.getScopeStore()
-        .documentOverrides[docKey]?.layoutOverrides?.headingLayoutsByStart
-      const headingLayoutsByStart = { ...(existingByMode ?? {}) } as Record<string, Record<string, import('../heading-numbering/heading-types').HeadingLayoutConfig>>
-      headingLayoutsByStart[mode] = { ...d.headingLayouts }
-
-      // Build layoutOverrides from draft (per-mode physical H1-H6, no level shift)
-      const layoutOverrides: import('../heading-numbering/heading-types').DocumentLayoutOverrides = {
-        headingLayoutsByStart: headingLayoutsByStart as import('../heading-numbering/heading-types').DocumentLayoutOverrides['headingLayoutsByStart'],
-        numberTitleSpacing: { ...d.numberTitleSpacing },
-      }
-
-      // Persist via service (preserves formatSource, only touches layoutOverrides)
-      this.numberingService.saveLayoutOverridesFromDraft(docKey, layoutOverrides)
-
-      // Update saved snapshot to reflect persisted state
-      this.savedLayoutDraft = deepCloneLayoutDraft(d)
-      // Clear headingLayoutDraft so re-render shows no dirty state
-      this.headingLayoutDraft = null
-
-      // Also clear numbering draft state if it was set (dirty from gap edits via old path)
-      this.headingDraft = null
-      this.headingDraftOriginal = null
-      this.selectedFormatId = null
-      this.selectedFormatType = null
-      this.formatDraft = null
-      this.savedFormatBaseline = null
-
-      this.rerender()
-      this.feedback?.info('当前文档排版已保存')
-    }
   }
 
   // ── Batch menu ──
@@ -2015,245 +1469,6 @@ export class HeadingNumberingSettingTab extends SettingTab {
     menu.querySelector<HTMLElement>('[role=menuitem]:not([aria-disabled=true])')?.focus({preventScroll:true})
   }
 
-  private findActiveLayoutLevel(): import('../heading-numbering/heading-types').HeadingLevel | null {
-    const layouts = this.numberingService.getEffectiveHeadingLayouts()
-    if (!layouts) return null
-    // Find the first level that is not default (left, no indent)
-    for (const [key, config] of Object.entries(layouts) as Array<[string, import('../heading-numbering/heading-types').HeadingLayoutConfig]>) {
-      if (config.textAlign !== 'left' || config.firstLineIndentEm > 0) {
-        return parseInt(key.charAt(1), 10) as import('../heading-numbering/heading-types').HeadingLevel
-      }
-    }
-    // All are default — return H1 as the base level
-    return 1
-  }
-
-  // ── Stage 2: Multilevel composition editor ───────
-
-  private renderMultilevelCompositionEditor(
-    container: HTMLElement,
-    lv: HeadingLevel,
-    style: HeadingLevelStyle,
-    s: HeadingNumberingSettings,
-  ): void {
-    const section = el('div', 'inkchapter-composition-section', container)
-
-    const title = el('div', 'inkchapter-format-header', section)
-    title.textContent = '二、多级组合格式'
-
-    // Get active multilevel format — use resolver for H1 visibility
-    const showL1 = resolveHeadingStructure(s).includesH1
-    const activeFmt = getActiveMultilevelFormatVariant(style, showL1, lv)
-
-    // ── Format chips container ───────────────────
-    const fmtContainer = el('div', 'inkchapter-format-container', section)
-    const fmtEl = el('div', 'inkchapter-format-chips', fmtContainer)
-
-    // Setup drag delegation
-    this.setupMultilevelDragDelegation(fmtEl, lv, style)
-
-    // Render chips
-    this.renderInsertSlotInline(fmtEl, 0, lv, activeFmt)
-
-    for (let i = 0; i < activeFmt.length; i++) {
-      const seg = activeFmt[i]
-      if (seg.type === 'level-template-reference') {
-        this.renderLevelTemplateRefChip(fmtEl, i, seg, lv, activeFmt, s)
-      } else {
-        this.renderLiteralChipMultilevel(fmtEl, i, seg, lv, activeFmt)
-      }
-      this.renderInsertSlotInline(fmtEl, i + 1, lv, activeFmt)
-    }
-
-    // ── Insert controls ──────────────────────────
-    const insertRow = el('div', 'inkchapter-format-insert-row', section)
-
-    // Insert text
-    const textInput = document.createElement('input')
-    textInput.type = 'text'
-    textInput.placeholder = '输入文字'
-    textInput.style.width = '100px'
-    textInput.className = 'inkchapter-format-text-input'
-    const textBtn = el('button', 'inkchapter-format-insert-btn', insertRow)
-    textBtn.textContent = '插入文字'
-    textBtn.onclick = () => {
-      const val = textInput.value
-      if (val) {
-        const cur = getActiveMultilevelFormatVariant(style, showL1, lv)
-        const newFmt = [...cur, { type: 'literal' as const, value: sanitize(val) }]
-        this.updateDraftMultilevelFormat(lv, newFmt)
-        this.onshow()
-      }
-    }
-    const textWrap = el('div', undefined, insertRow)
-    textWrap.style.cssText = 'display:flex;align-items:center;gap:4px;'
-    textWrap.appendChild(textInput)
-    textWrap.appendChild(textBtn)
-
-    // Insert level template reference
-    const refWrap = el('div', undefined, insertRow)
-    refWrap.style.cssText = 'display:flex;align-items:center;gap:4px;margin-left:12px;'
-    const refSelect = el('select', undefined, refWrap) as HTMLSelectElement
-    const availRefs = getAvailableMultilevelReferenceLevels(lv, showL1)
-    if (availRefs.length === 0) {
-      const opt = document.createElement('option')
-      opt.value = ''
-      opt.textContent = '无可用上级级别'
-      opt.disabled = true
-      refSelect.appendChild(opt)
-    } else {
-      for (const refLv of availRefs) {
-        // Don't offer levels already in the format
-        const alreadyPresent = activeFmt.some(s => s.type === 'level-template-reference' && s.level === refLv)
-        if (alreadyPresent) continue
-        const opt = document.createElement('option')
-        opt.value = String(refLv)
-        const refStyle = s.levels[refLv]
-        const refTpl = refStyle?.levelTemplate
-        const tplPreview = refTpl ? `${refTpl.prefix}${getSampleToken(refTpl.tokenStyle)}${refTpl.suffix}` : `H${refLv}`
-        opt.textContent = `[H${refLv}: ${tplPreview}]`
-        refSelect.appendChild(opt)
-      }
-      // If all are already present, show disabled message
-      if (refSelect.options.length === 0) {
-        const opt = document.createElement('option')
-        opt.value = ''
-        opt.textContent = '已引用所有可用级别'
-        opt.disabled = true
-        refSelect.appendChild(opt)
-      }
-    }
-    const refBtn = el('button', 'inkchapter-format-insert-btn', refWrap)
-    refBtn.textContent = '添加'
-    refBtn.onclick = () => {
-      const refLv = Number(refSelect.value) as HeadingLevel
-      if (!refLv || refLv < 1 || refLv > 6) return
-      const cur = getActiveMultilevelFormatVariant(style, showL1, lv)
-      // Don't add duplicates
-      if (cur.some(s => s.type === 'level-template-reference' && s.level === refLv)) return
-      const newFmt = [...cur, { type: 'level-template-reference' as const, level: refLv }]
-      this.updateDraftMultilevelFormat(lv, newFmt)
-      this.onshow()
-    }
-  }
-
-  // ── Contextual composition editor (schemaVersion >= 8) ──
-
-  private renderContextualCompositionEditor(
-    container: HTMLElement,
-    lv: HeadingLevel,
-    style: HeadingLevelStyle,
-    s: HeadingNumberingSettings,
-    activeFmt: readonly ContextualFormatSegment[],
-  ): void {
-    const section = el('div', 'inkchapter-composition-section', container)
-
-    const title = el('div', 'inkchapter-format-header', section)
-    title.textContent = '一、多级组合格式'
-
-    // Compute H1 visibility from resolver
-    const showL1 = resolveHeadingStructure(s).includesH1
-
-    // Reset selection when re-rendering
-    if (!activeFmt.some(seg => seg.id === this.selectedSegmentId)) {
-      this.selectedSegmentId = null
-    }
-
-    // ── Format chips container ───────────────────
-    const fmtContainer = el('div', 'inkchapter-format-container', section)
-    const fmtEl = el('div', 'inkchapter-format-chips', fmtContainer)
-
-    // Click on empty area to deselect
-    fmtEl.addEventListener('click', (e) => {
-      if (e.target === fmtEl) {
-        this.selectedSegmentId = null
-        this.onshow()
-      }
-    })
-
-    // Setup drag delegation for contextual format
-    this.setupContextualDragDelegation(fmtEl, lv, style, activeFmt)
-
-    // Render chips
-    for (let i = 0; i < activeFmt.length; i++) {
-      const seg = activeFmt[i]
-      if (seg.type === 'level-reference') {
-        this.renderContextualLevelRefChip(fmtEl, i, seg, lv, activeFmt, s)
-      } else {
-        this.renderContextualLiteralChip(fmtEl, i, seg, lv, activeFmt)
-      }
-    }
-
-    // ── Insert controls ──────────────────────────
-    const insertRow = el('div', 'inkchapter-format-insert-row', section)
-
-    // Insert literal text
-    const textInput = document.createElement('input')
-    textInput.type = 'text'
-    textInput.placeholder = '输入文字'
-    textInput.style.width = '100px'
-    textInput.className = 'inkchapter-format-text-input'
-    const textBtn = el('button', 'inkchapter-format-insert-btn', insertRow)
-    textBtn.textContent = '插入文字'
-    textBtn.onclick = () => {
-      const val = textInput.value
-      if (val) {
-        const newFmt = [...activeFmt, { id: generateStableId(), type: 'literal' as const, value: sanitize(val) }]
-        this.updateDraftContextualFormat(lv, newFmt)
-        this.onshow()
-      }
-    }
-    const textWrap = el('div', undefined, insertRow)
-    textWrap.style.cssText = 'display:flex;align-items:center;gap:4px;'
-    textWrap.appendChild(textInput)
-    textWrap.appendChild(textBtn)
-
-    // Insert level reference
-    const refWrap = el('div', undefined, insertRow)
-    refWrap.style.cssText = 'display:flex;align-items:center;gap:4px;margin-left:12px;'
-    const refSelect = el('select', undefined, refWrap) as HTMLSelectElement
-    const availRefs = getAvailableContextualReferenceLevels(lv, showL1, activeFmt)
-    if (availRefs.length === 0) {
-      const opt = document.createElement('option')
-      opt.value = ''
-      opt.textContent = '无可用上级级别'
-      opt.disabled = true
-      refSelect.appendChild(opt)
-    } else {
-      for (const refLv of availRefs) {
-        const opt = document.createElement('option')
-        opt.value = String(refLv)
-        const refStyle = s.levels[refLv]
-        const refTpl = refStyle?.levelTemplate
-        const tplPreview = refTpl ? `${refTpl.prefix}${getSampleToken(refTpl.tokenStyle)}${refTpl.suffix}` : `H${refLv}`
-        const displayLv = resolvePhysicalHeadingForStyleSlot(resolveHeadingStructure(s).numberingStart, refLv as StyleSlot) ?? refLv
-        opt.textContent = `[H${displayLv}: ${tplPreview}]`
-        refSelect.appendChild(opt)
-      }
-    }
-    const refBtn = el('button', 'inkchapter-format-insert-btn', refWrap)
-    refBtn.textContent = '添加'
-    refBtn.onclick = () => {
-      const refLv = Number(refSelect.value) as HeadingLevel
-      if (!refLv || refLv < 1 || refLv > 6) return
-      const cur = activeFmt
-      if (cur.some(s => s.type === 'level-reference' && s.level === refLv)) return
-      // Deep copy default appearance from the referenced level
-      const refStyle = s.levels[refLv]
-      const defaultAppearance = refStyle?.levelTemplate
-        ? { tokenStyle: refStyle.levelTemplate.tokenStyle, prefix: refStyle.levelTemplate.prefix ?? '', suffix: refStyle.levelTemplate.suffix ?? '' }
-        : { tokenStyle: 'arabic' as NumberTokenStyle, prefix: '', suffix: '' }
-      const newFmt = [...cur, {
-        id: generateStableId(),
-        type: 'level-reference' as const,
-        level: refLv,
-        appearance: { ...defaultAppearance },
-      }]
-      this.updateDraftContextualFormat(lv, newFmt)
-      this.onshow()
-    }
-  }
-
   // ── Contextual chip rendering ────────────────────
 
   private renderContextualLevelRefChip(
@@ -2334,70 +1549,6 @@ export class HeadingNumberingSettingTab extends SettingTab {
         this.onshow()
       }
     }
-  }
-
-  // ── Contextual property panel ────────────────────
-
-  private renderContextualPropertyPanel(
-    container: HTMLElement,
-    lv: HeadingLevel,
-    activeFmt: readonly ContextualFormatSegment[],
-    s: HeadingNumberingSettings,
-  ): void {
-    if (!this.selectedSegmentId) return
-
-    const selectedSeg = activeFmt.find(seg => seg.id === this.selectedSegmentId)
-    if (!selectedSeg) return
-
-    const panel = el('div', 'inkchapter-template-section', container)
-    const panelTitle = el('div', 'inkchapter-format-header', panel)
-    panelTitle.textContent = '二、序号标签设置'
-
-    if (selectedSeg.type === 'literal') {
-      // Literal editing panel
-      this.addCustomTextInput(panel, '文字内容', selectedSeg.value, '输入文字', (val) => {
-        const newFmt = activeFmt.map(s =>
-          s.id === selectedSeg.id ? { ...s, value: sanitize(val) } : s
-        )
-        this.updateDraftContextualFormat(lv, newFmt)
-        this.onshow()
-      })
-      return
-    }
-
-    // Level reference property panel
-    const refLvLabel = el('div', 'inkchapter-custom-row', panel)
-    const refLvSpan = el('span', 'inkchapter-custom-col-label', refLvLabel)
-    refLvSpan.textContent = '引用级别'
-    const levelDisplay = el('span', undefined, refLvLabel)
-    const propertyDisplayLevel = resolvePhysicalHeadingForStyleSlot(resolveHeadingStructure(s).numberingStart, selectedSeg.level as StyleSlot) ?? selectedSeg.level
-    levelDisplay.textContent = `H${propertyDisplayLevel}`
-    levelDisplay.style.cssText = 'font-weight:600;'
-
-    // Token style select
-    this.addCustomSelect(panel, '编号样式', TOKEN_STYLE_LABELS, selectedSeg.appearance.tokenStyle, (val) => {
-      this.updateDraftContextualSegment(lv, selectedSeg.id, { tokenStyle: val as NumberTokenStyle })
-      this.onshow()
-    })
-
-    // Prefix input
-    this.addCustomTextInput(panel, '前缀', selectedSeg.appearance.prefix, '例如：第', (val) => {
-      this.updateDraftContextualSegment(lv, selectedSeg.id, { prefix: sanitizeTemplateString(val) })
-      this.onshow()
-    })
-
-    // Suffix input
-    this.addCustomTextInput(panel, '后缀', selectedSeg.appearance.suffix, '例如：章', (val) => {
-      this.updateDraftContextualSegment(lv, selectedSeg.id, { suffix: sanitizeTemplateString(val) })
-      this.onshow()
-    })
-
-    // Preview
-    const previewRow = el('div', 'inkchapter-custom-row', panel)
-    const previewLabel = el('span', 'inkchapter-custom-col-label', previewRow)
-    previewLabel.textContent = '标签预览'
-    const previewValue = el('span', 'inkchapter-template-preview-value', previewRow)
-    previewValue.textContent = `${selectedSeg.appearance.prefix}${getSampleToken(selectedSeg.appearance.tokenStyle)}${selectedSeg.appearance.suffix}`
   }
 
   // ── Contextual drag delegation ───────────────────
@@ -2522,251 +1673,6 @@ export class HeadingNumberingSettingTab extends SettingTab {
     this.onshow()
   }
 
-  // ── Stage 3: Current level behavior settings ────
-
-  private renderLevelBehaviorSettings(
-    container: HTMLElement,
-    lv: HeadingLevel,
-    style: HeadingLevelStyle,
-    disabled: boolean,
-    activeFmt: readonly MultilevelFormatSegment[],
-  ): void {
-    const section = el('div', 'inkchapter-template-section', container)
-
-    const title = el('div', 'inkchapter-format-header', section)
-    title.textContent = '三、当前级行为'
-
-    // Enable toggle (skip for H1)
-    if (lv > 1) {
-      this.addCustomCheckbox(section, '启用本级编号', style.enabled, (checked) => {
-        if (lv === 6 && this.headingDraft) { const st2 = resolveHeadingStructure(this.headingDraft); if (st2.numberingStart === 'h1') this.headingDraft.s6Configured = true }
-        this.numberingService.updateLevelStyle(lv, { enabled: checked })
-        this.onshow()
-      })
-    }
-
-    this.addCustomNumber(section, '起始编号', style.startAt, 1, 999, (val) => {
-      this.numberingService.updateLevelStyle(lv, { startAt: val })
-      this.onshow()
-    }, disabled)
-
-    if (lv > 1) {
-      this.addCustomSelect(section, '在哪个上级后重新开始', buildRestartOptions(lv), String(style.restartAfterLevel ?? ''), (val) => {
-        const parsed = val === '' ? null : Number(val) as HeadingLevel
-        this.numberingService.updateLevelStyle(lv, { restartAfterLevel: parsed })
-        this.onshow()
-      })
-    }
-
-    // Format summary using multilevel model
-    const summary = el('div', 'inkchapter-advanced-summary', section)
-    summary.textContent = multilevelFormatSummary(activeFmt, style.levelTemplate)
-
-    // ── Number position & layout (Phase 4) ──────────
-    const posHeader = el('div', 'inkchapter-format-header', section)
-    posHeader.textContent = '四、编号位置'
-
-    const posHint = el('div', 'inkchapter-advanced-summary', section)
-    posHint.textContent = '编号区域宽度为 0 时保持原生内联宽度（默认，不改变现有外观）。'
-
-    const pos = style.position ?? DEFAULT_HEADING_LEVEL_POSITION
-    const updatePosition = (patch: Partial<HeadingLevelPosition>): void => {
-      this.numberingService.updateLevelStyle(lv, { position: { ...pos, ...patch } })
-      this.onshow()
-    }
-
-    this.addCustomSelect(section, '编号对齐', buildNumberAlignmentOptions(), pos.numberAlignment, (val) => {
-      updatePosition({ numberAlignment: val as NumberAlignment })
-    })
-
-    this.addCustomDecimal(section, '编号区域宽度 (em)', pos.numberBoxWidthEm, 0, 12, 0.5, (val) => {
-      updatePosition({ numberBoxWidthEm: val })
-    })
-
-    this.addCustomDecimal(section, '编号后间距 (em)', pos.numberTextGapEm, 0, 6, 0.1, (val) => {
-      updatePosition({ numberTextGapEm: val })
-    })
-
-    this.addCustomCheckbox(section, '长标题换行后与正文起点对齐', pos.alignWrappedLines, (checked) => {
-      updatePosition({ alignWrappedLines: checked })
-    })
-  }
-
-  // ── Multilevel chip rendering ────────────────────
-
-  private renderLevelTemplateRefChip(
-    fmtEl: HTMLElement, idx: number,
-    seg: { type: 'level-template-reference'; level: HeadingLevel },
-    lv: HeadingLevel,
-    activeFmt: readonly MultilevelFormatSegment[],
-    s: HeadingNumberingSettings,
-  ): void {
-    const chip = el('div', 'inkchapter-format-chip', fmtEl)
-    const refStyle = s.levels[seg.level]
-    const tpl = refStyle?.levelTemplate
-    const tplPreview = tpl ? `${tpl.prefix}${getSampleToken(tpl.tokenStyle)}${tpl.suffix}` : `H${seg.level}`
-    chip.textContent = `[H${seg.level}:${tplPreview}]`
-    chip.setAttribute('data-format-index', String(idx))
-    chip.setAttribute('data-segment-type', 'level-template-reference')
-    chip.setAttribute('data-segment-level', String(seg.level))
-
-    // Current level ref: can drag, cannot delete
-    if (seg.level === lv) {
-      chip.classList.add('inkchapter-format-chip--current')
-    } else {
-      // Parent level ref: can drag and delete
-      const close = el('span', 'inkchapter-format-chip-close', chip)
-      close.textContent = ' ×'
-      close.onclick = (e) => {
-        e.stopPropagation()
-        const newFmt = activeFmt.filter((_, i) => i !== idx)
-        this.updateDraftMultilevelFormat(lv, newFmt)
-        this.onshow()
-      }
-    }
-  }
-
-  private renderLiteralChipMultilevel(
-    fmtEl: HTMLElement, idx: number,
-    seg: { type: 'literal'; value: string }, lv: HeadingLevel,
-    activeFmt: readonly MultilevelFormatSegment[],
-  ): void {
-    const chip = el('div', 'inkchapter-format-chip', fmtEl)
-    chip.textContent = seg.value || '(空)'
-    chip.setAttribute('data-format-index', String(idx))
-    chip.setAttribute('data-segment-type', 'literal')
-
-    const close = el('span', 'inkchapter-format-chip-close', chip)
-    close.textContent = ' ×'
-    close.onclick = (e) => {
-      e.stopPropagation()
-      const newFmt = activeFmt.filter((_, i) => i !== idx)
-      this.updateDraftMultilevelFormat(lv, newFmt)
-      this.onshow()
-    }
-  }
-
-  private renderInsertSlotInline(
-    fmtEl: HTMLElement, insertIdx: number, lv: HeadingLevel,
-    activeFmt: readonly MultilevelFormatSegment[],
-  ): void {
-    const slot = el('div', 'inkchapter-format-slot', fmtEl)
-    slot.setAttribute('data-insert-index', String(insertIdx))
-    slot.onclick = async (e) => {
-      e.stopPropagation()
-      const action = await promptCaptionTitle({ owner:this, typeLabel:'插入文字' })
-      if (action && slot.isConnected) {
-        const newFmt = [...activeFmt]
-        newFmt.splice(insertIdx, 0, { type: 'literal' as const, value: sanitize(action) })
-        this.updateDraftMultilevelFormat(lv, newFmt)
-        this.onshow()
-      }
-    }
-  }
-
-  // ── Multilevel drag delegation ───────────────────
-
-  private setupMultilevelDragDelegation(
-    fmtEl: HTMLElement,
-    lv: HeadingLevel,
-    style: HeadingLevelStyle,
-  ): void {
-    const carrier = fmtEl as DragCarrier
-    carrier.__dragLevel = lv
-    carrier.__dragStyle = style
-
-    fmtEl.addEventListener('pointerdown', (e: PointerEvent) => {
-      if (e.button !== 0) return
-
-      const target = e.target as HTMLElement
-      if (target.closest('.inkchapter-format-chip-close')) return
-      if (target.closest('.inkchapter-format-slot')) return
-      if (target.closest('input, select, button')) return
-
-      const chip = target.closest('[data-format-index]') as HTMLElement | null
-      if (!chip) return
-
-      const idx = Number(chip.getAttribute('data-format-index'))
-      if (isNaN(idx) || idx < 0) return
-
-      e.preventDefault()
-      this.onMultilevelDragStart(fmtEl, idx, e.clientX, e.clientY)
-    })
-
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && this.dragState) {
-        this.cancelDrag('Escape')
-      }
-    }
-    fmtEl.addEventListener('keydown', onKey)
-  }
-
-  private onMultilevelDragStart(container: HTMLElement, idx: number, clientX: number, clientY: number): void {
-    if (this.dragState) this.cancelDrag('re-drag')
-
-    this.dragState = createDragState(idx, clientX, clientY)
-
-    const carrier = container as DragCarrier
-    const lv = carrier.__dragLevel
-    const style = carrier.__dragStyle
-    if (lv === undefined || !style) return
-
-    const onMove = (e: PointerEvent) => this.onDragMove(container, e.clientX, e.clientY)
-    const onUp = (e: PointerEvent) => {
-      if (e.button !== 0) return
-      this.onMultilevelDragEnd(container, lv, style)
-    }
-    const onCancel = () => this.cancelDrag('pointercancel')
-
-    document.addEventListener('pointermove', onMove, { passive: true })
-    document.addEventListener('pointerup', onUp)
-    document.addEventListener('pointercancel', onCancel)
-
-    this.dragState.cleanupFns.push(
-      () => document.removeEventListener('pointermove', onMove),
-      () => document.removeEventListener('pointerup', onUp),
-      () => document.removeEventListener('pointercancel', onCancel),
-    )
-  }
-
-  private onMultilevelDragEnd(
-    container: HTMLElement,
-    lv: HeadingLevel,
-    style: HeadingLevelStyle,
-  ): void {
-    if (!this.dragState) return
-    const ds = this.dragState
-
-    if (!ds.isDragging) {
-      this.cancelDrag('no-move')
-      return
-    }
-
-    const s = this.headingSettings
-    const showL1 = resolveHeadingStructure(s).includesH1
-    const before = [...getActiveMultilevelFormatVariant(style, showL1, lv)]
-    const draggingIdx = ds.draggingIndex
-    const targetIdx = ds.targetIndexAfterRemoval
-
-    if (targetIdx === draggingIdx) {
-      this.cancelDrag('same-position')
-      return
-    }
-
-    const moved = moveSegmentToResolvedIndex(before, draggingIdx, targetIdx)
-
-    const hiddenLevels = new Set<HeadingLevel>()
-    // Slot model: no hidden levels needed — refs are slot-relative
-
-    const slotLv = this.resolveSlotLevel(lv) ?? lv
-    const after = normalizeMultilevelFormatAfterDrag(moved, slotLv, hiddenLevels)
-
-    this.cancelDrag('commit')
-
-    this.updateDraftMultilevelFormat(lv, after)
-    this.onshow()
-  }
-
   // ── Shared drag logic ──────────────────────────
 
   private onDragMove(container: HTMLElement, clientX: number, clientY: number): void {
@@ -2852,300 +1758,6 @@ export class HeadingNumberingSettingTab extends SettingTab {
     } else {
       remaining[targetIndexAfterRemoval].insertAdjacentElement('beforebegin', indicator)
     }
-  }
-
-  // ── Chip rendering ─────────────────────────────
-
-  private renderInsertSlot(
-    fmtEl: HTMLElement, insertIdx: number, lv: HeadingLevel,
-    activeFmt: readonly NumberFormatSegment[],
-    disabled = false,
-  ): void {
-    const slot = el('div', 'inkchapter-format-slot', fmtEl)
-    slot.setAttribute('data-insert-index', String(insertIdx))
-    if (disabled) {
-      slot.classList.add('inkchapter-format-slot--disabled')
-      slot.style.pointerEvents = 'none'
-      slot.style.opacity = '0.4'
-      return
-    }
-    slot.onclick = async (e) => {
-      e.stopPropagation()
-      const action = await promptCaptionTitle({ owner:this, typeLabel:'插入文字' })
-      if (action && slot.isConnected) {
-        const newFmt = [...activeFmt]
-        newFmt.splice(insertIdx, 0, { type: 'literal' as const, value: sanitize(action) })
-        this.numberingService.updateActiveFormat(lv, newFmt)
-        this.onshow()
-      }
-    }
-  }
-
-  private renderLevelRefChip(
-    fmtEl: HTMLElement, idx: number,
-    seg: { type: 'level-reference'; level: number }, lv: HeadingLevel,
-    activeFmt: readonly NumberFormatSegment[],
-    disabled = false,
-  ): void {
-    const chip = el('div', 'inkchapter-format-chip', fmtEl)
-    chip.textContent = `[级别${seg.level}]`
-    chip.setAttribute('data-format-index', String(idx))
-    chip.setAttribute('data-segment-type', 'level-reference')
-    chip.setAttribute('data-segment-level', String(seg.level))
-
-    if (disabled) {
-      chip.classList.add('inkchapter-format-chip--disabled')
-    }
-
-    if (seg.level !== lv && !disabled) {
-      const close = el('span', 'inkchapter-format-chip-close', chip)
-      close.textContent = ' ×'
-      close.onclick = (e) => {
-        e.stopPropagation()
-        const newFmt = activeFmt.filter((_, i) => i !== idx)
-        this.numberingService.updateActiveFormat(lv, newFmt)
-        this.onshow()
-      }
-    }
-  }
-
-  private renderLiteralChip(
-    fmtEl: HTMLElement, idx: number,
-    seg: { type: 'literal'; value: string }, lv: HeadingLevel,
-    activeFmt: readonly NumberFormatSegment[],
-    disabled = false,
-  ): void {
-    const chip = el('div', 'inkchapter-format-chip', fmtEl)
-    chip.textContent = seg.value || '(空)'
-    chip.setAttribute('data-format-index', String(idx))
-    chip.setAttribute('data-segment-type', 'literal')
-
-    if (disabled) {
-      chip.classList.add('inkchapter-format-chip--disabled')
-    }
-
-    if (!disabled) {
-      const close = el('span', 'inkchapter-format-chip-close', chip)
-      close.textContent = ' ×'
-      close.onclick = (e) => {
-        e.stopPropagation()
-        const newFmt = activeFmt.filter((_, i) => i !== idx)
-        this.numberingService.updateActiveFormat(lv, newFmt)
-        this.onshow()
-      }
-    }
-  }
-
-  // ── Full preview ──────────────────────────────────
-
-  private renderFullPreviewInContainer(s: HeadingNumberingSettings, container: HTMLElement): void {
-    container.textContent = ''
-    if (!s?.levels) return
-    if (!s.enabled) {
-      container.textContent = '标题编号当前已关闭'
-      return
-    }
-    const synthetic: import('../heading-numbering/heading-types').HeadingDescriptor[] = HEADING_LEVELS.map((lv) => ({
-      key: `editor-prev-h${lv}`,
-      level: lv,
-      text: `${lv}级标题示例`,
-    }))
-    const numbered = computeHeadingNumbering(synthetic, s)
-    for (const item of numbered) {
-      const lv = item.level as HeadingLevel
-
-      if (!resolveHeadingStructure(s).includesH1 && lv === 1) {
-        const row = el('div', 'inkchapter-preview-row', container)
-        const label = el('span', 'inkchapter-preview-label', row)
-        label.textContent = `H${lv} `
-        const token = el('span', 'inkchapter-preview-token', row)
-        token.textContent = '一级标题示例'
-        continue
-      }
-
-      const row = el('div', 'inkchapter-preview-row', container)
-      const label = el('span', 'inkchapter-preview-label', row)
-      label.textContent = `H${lv} `
-      const token = el('span', 'inkchapter-preview-token', row)
-      token.textContent = item.label || '（无编号）'
-    }
-  }
-
-  // ── Custom panel inline helpers ──────────────────
-
-  private addCustomCheckbox(
-    container: HTMLElement, label: string, checked: boolean,
-    onChange: (checked: boolean) => void,
-    disabled = false,
-  ): void {
-    const row = el('div', 'inkchapter-custom-row', container)
-    const span = el('span', 'inkchapter-custom-col-label', row)
-    span.textContent = label
-    const cb = document.createElement('input')
-    cb.type = 'checkbox'
-    cb.checked = checked
-    cb.disabled = disabled
-    cb.onchange = () => onChange(cb.checked)
-    row.appendChild(cb)
-  }
-
-  private addCustomTextInput(
-    container: HTMLElement, label: string, value: string,
-    placeholder: string,
-    onChange: (val: string) => void,
-    disabled = false,
-  ): void {
-    const row = el('div', 'inkchapter-custom-row', container)
-    const span = el('span', 'inkchapter-custom-col-label', row)
-    span.textContent = label
-    const input = document.createElement('input')
-    input.type = 'text'
-    input.value = value
-    input.placeholder = placeholder
-    input.disabled = disabled
-    input.style.width = '120px'
-    input.onblur = () => onChange(input.value)
-    input.onkeydown = (e) => {
-      if (e.key === 'Enter') input.blur()
-    }
-    row.appendChild(input)
-  }
-
-  private addCustomSelect(
-    container: HTMLElement, label: string,
-    options: { value: string; label: string; group?: string }[],
-    value: string, onChange: (val: string) => void,
-    disabled = false,
-  ): void {
-    const row = el('div', 'inkchapter-custom-row', container)
-    const span = el('span', 'inkchapter-custom-col-label', row)
-    span.textContent = label
-    const select = document.createElement('select')
-    select.disabled = disabled
-    select.style.minWidth = '220px'
-
-    // Build optgroups
-    const groups = new Map<string, HTMLOptGroupElement>()
-    const flatOpts: HTMLOptionElement[] = []
-
-    for (const opt of options) {
-      const o = document.createElement('option')
-      o.value = opt.value
-      o.textContent = opt.label
-      o.selected = opt.value === value
-      if (opt.group) {
-        let g = groups.get(opt.group)
-        if (!g) {
-          g = document.createElement('optgroup')
-          g.label = opt.group
-          groups.set(opt.group, g)
-          select.appendChild(g)
-        }
-        g.appendChild(o)
-      } else {
-        select.appendChild(o)
-      }
-    }
-    select.onchange = () => onChange(select.value)
-    row.appendChild(select)
-  }
-
-  private addCustomNumber(
-    container: HTMLElement, label: string, value: number,
-    min: number, max: number,
-    onChange: (val: number) => void,
-    disabled = false,
-  ): void {
-    const row = el('div', 'inkchapter-custom-row', container)
-    const span = el('span', 'inkchapter-custom-col-label', row)
-    span.textContent = label
-    const input = document.createElement('input')
-    input.type = 'number'
-    input.value = String(value)
-    input.min = String(min)
-    input.max = String(max)
-    input.disabled = disabled
-    input.style.width = '80px'
-    input.onblur = () => {
-      const n = parseInt(input.value, 10)
-      if (!isNaN(n) && n >= min && n <= max) {
-        onChange(n)
-      } else {
-        input.value = String(value)
-      }
-    }
-    input.onkeydown = (e) => {
-      if (e.key === 'Enter') input.blur()
-    }
-    row.appendChild(input)
-  }
-
-  /** Decimal (em) input — used by the number position box width / gap. */
-  private addCustomDecimal(
-    container: HTMLElement, label: string, value: number,
-    min: number, max: number, step: number,
-    onChange: (val: number) => void,
-    disabled = false,
-  ): void {
-    const row = el('div', 'inkchapter-custom-row', container)
-    const span = el('span', 'inkchapter-custom-col-label', row)
-    span.textContent = label
-    const input = document.createElement('input')
-    input.type = 'number'
-    input.value = String(value)
-    input.min = String(min)
-    input.max = String(max)
-    input.step = String(step)
-    input.disabled = disabled
-    input.style.width = '80px'
-    input.onblur = () => {
-      const n = parseFloat(input.value)
-      if (Number.isFinite(n) && n >= min && n <= max) {
-        onChange(Math.round(n * 10) / 10)
-      } else {
-        input.value = String(value)
-      }
-    }
-    input.onkeydown = (e) => {
-      if (e.key === 'Enter') input.blur()
-    }
-    row.appendChild(input)
-  }
-
-  private addSpacingRadio(
-    container: HTMLElement,
-    value: string,
-    label: string,
-    currentValue: string,
-    lv: HeadingLevel,
-    onChange?: () => void,
-  ): HTMLInputElement {
-    const radio = document.createElement('input')
-    radio.type = 'radio'
-    radio.name = `inkchapter-spacing-h${lv}`
-    radio.value = value
-    radio.checked = currentValue === value
-    radio.setAttribute('role', 'radio')
-    radio.setAttribute('aria-checked', String(currentValue === value))
-    radio.style.cssText = 'margin-right:4px;cursor:pointer;'
-    radio.onchange = () => {
-      if (radio.checked) {
-        if (onChange) {
-          onChange()
-        } else {
-          // Fallback for non-draft contexts (should not normally be reached)
-          this.numberingService.updateLevelStyle(lv, { numberTitleSpacing: value as NumberTitleSpacing })
-        }
-        this.onshow()
-      }
-    }
-
-    const wrapper = el('label', '', container)
-    wrapper.style.cssText = 'display:inline-flex;align-items:center;cursor:pointer;font-size:13px;'
-    wrapper.appendChild(radio)
-    const text = document.createTextNode(` ${label}`)
-    wrapper.appendChild(text)
-    return radio
   }
 
   // ── Scope bar & confirm/cancel ──────────────────
@@ -3265,46 +1877,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
     // Use slotLv (not physical lv) for slot-relative reference levels.
     const ensuredFormat = ensureCurrentLevelSegment(slotLv, nextFormat, currentStyle.tokenStyle)
     // Always write to withLevelOne in slot model — withoutLevelOne is legacy.
-    const updated = updateActiveContextualFormatVariant(
-      currentStyle, slotLv, true, ensuredFormat,
-    )
-    // Sync multilevelFormatVariants for backward compat
-    updated.multilevelFormatVariants = {
-      withLevelOne: updated.contextualFormatVariants.withLevelOne.map(seg =>
-        seg.type === 'literal' ? { type: 'literal' as const, value: seg.value } : { type: 'level-template-reference' as const, level: seg.level }
-      ),
-      withoutLevelOne: updated.contextualFormatVariants.withoutLevelOne.map(seg =>
-        seg.type === 'literal' ? { type: 'literal' as const, value: seg.value } : { type: 'level-template-reference' as const, level: seg.level }
-      ),
-    }
-    s.levels = { ...s.levels, [slotLv]: updated }
-  }
-
-  /**
-   * Update the draft's multilevel format for a level.
-   * Does NOT persist — only modifies the in-memory draft.
-   */
-  private updateDraftMultilevelFormat(
-    lv: HeadingLevel,
-    nextFormat: readonly MultilevelFormatSegment[],
-  ): void {
-    this.ensureDraft()
-    const s = this.headingDraft!
-    if (s.preset !== 'custom') {
-      s.customDefinition = deepCloneSettings(s).levels
-      s.preset = 'custom'
-    }
-    const slotLv = this.resolveSlotLevel(lv)
-    if (slotLv === null) return // strict H1: no slot
-    // First edit of loose H6 triggers S6 configured
-    if (lv === 6 && resolveHeadingStructure(s).numberingStart === 'h1') {
-      s.s6Configured = true
-    }
-    const currentStyle = s.levels[slotLv]
-    const updated = updateActiveMultilevelFormatVariant(
-      currentStyle, slotLv, true, nextFormat,
-    )
-    s.levels = { ...s.levels, [slotLv]: updated }
+    s.levels = { ...s.levels, [slotLv]: setSlotSegments(currentStyle, slotLv, ensuredFormat) }
   }
 
   /**
@@ -3338,17 +1911,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
       return seg
     })
 
-    const updated = updateActiveContextualFormatVariant(currentStyle, slotLv, true, nextFmt)
-    // Sync multilevelFormatVariants for backward compat
-    updated.multilevelFormatVariants = {
-      withLevelOne: updated.contextualFormatVariants.withLevelOne.map(seg =>
-        seg.type === 'literal' ? { type: 'literal' as const, value: seg.value } : { type: 'level-template-reference' as const, level: seg.level }
-      ),
-      withoutLevelOne: updated.contextualFormatVariants.withoutLevelOne.map(seg =>
-        seg.type === 'literal' ? { type: 'literal' as const, value: seg.value } : { type: 'level-template-reference' as const, level: seg.level }
-      ),
-    }
-    s.levels = { ...s.levels, [slotLv]: updated }
+    s.levels = { ...s.levels, [slotLv]: setSlotSegments(currentStyle, slotLv, nextFmt) }
   }
 
   private rerender(): void {
@@ -4102,66 +2665,6 @@ export class HeadingNumberingSettingTab extends SettingTab {
     this.applyFormatToScope(format)
   }
 
-  // ── Card dropdown menu ───────────────────────────
-
-  private renderCardDropdownMenu(cardEl: HTMLElement, key: string, name: string, isPreset: boolean): void {
-    const menu = el('div', 'inkchapter-format-card-menu', cardEl)
-    menu.style.cssText = 'position:absolute;top:28px;right:4px;z-index:100;background:var(--bg-primary,#fff);border:1px solid var(--border-color,#ddd);border-radius:6px;box-shadow:0 4px 12px rgba(0,0,0,0.15);min-width:160px;padding:4px 0;'
-
-    const addItem = (label: string, onClick: () => void, danger = false) => {
-      const item = el('div', 'inkchapter-format-card-menu-item', menu)
-      item.textContent = label
-      item.style.cssText = `padding:6px 16px;cursor:pointer;font-size:13px;${danger ? 'color:#e00;' : ''}`
-      item.onclick = (e) => { e.stopPropagation(); onClick() }
-      item.onmouseenter = () => { item.style.background = 'var(--bg-hover,#f0f0f0)' }
-      item.onmouseleave = () => { item.style.background = '' }
-      return item
-    }
-
-    if (isPreset) {
-      // System preset menu
-      addItem('设为全局默认', () => {
-        this.closeMenu()
-        this.applyPresetToScope(key, 'global')
-      })
-      addItem('复制为自定义格式', () => {
-        this.closeMenu()
-        this.showCreateFormatDialog(key)
-      })
-      addItem('隐藏此预设', () => {
-        this.closeMenu()
-        this.showHidePresetConfirm(key as BuiltInPresetId, name)
-      })
-    } else {
-      // User format menu
-      addItem('编辑', () => {
-        this.closeMenu()
-        const fmt = this.formatLibrary.formats.find(f => f.id === key)
-        if (fmt) this.startEditingFormat(fmt)
-      })
-      addItem('设为全局默认', () => {
-        this.closeMenu()
-        const fmt = this.formatLibrary.formats.find(f => f.id === key)
-        if (fmt) this.applyFormatToScope(fmt, 'global')
-      })
-      addItem('复制', () => {
-        this.closeMenu()
-        const fmt = this.formatLibrary.formats.find(f => f.id === key)
-        if (fmt) this.copyUserFormat(fmt)
-      })
-      addItem('重命名', () => {
-        this.closeMenu()
-        const fmt = this.formatLibrary.formats.find(f => f.id === key)
-        if (fmt) this.renameUserFormat(fmt)
-      })
-      addItem('删除', () => {
-        this.closeMenu()
-        const fmt = this.formatLibrary.formats.find(f => f.id === key)
-        if (fmt) this.showDeleteFormatConfirm(fmt)
-      }, true)
-    }
-  }
-
   // ── Management panel ─────────────────────────────
 
   private renderManageLibraryPanel(parentEl?: HTMLElement): void {
@@ -4519,72 +3022,6 @@ export class HeadingNumberingSettingTab extends SettingTab {
     return name.trim()
   }
 
-  // ── Current format summary ───────────────────────
-
-  private renderCurrentFormatSummary(s: HeadingNumberingSettings): void {
-    const summary = el('div', 'inkchapter-current-format-summary', this.containerEl)
-    const info = this.getAppliedFormatInfo()
-
-    // Info line
-    const infoRow = el('div', 'inkchapter-current-info', summary)
-    const label = el('span', '', infoRow)
-    label.textContent = '当前格式：'
-    label.style.cssText = 'font-weight:500;'
-    const nameEl = el('span', 'inkchapter-current-name', infoRow)
-    nameEl.textContent = this.getCurrentFormatDisplayNameV2(info)
-    const typeEl = el('span', 'inkchapter-current-type', infoRow)
-    
-    if (info.inheritsGlobal) {
-      typeEl.textContent = '（继承全局默认）'
-    } else if (info.source && info.source.type === 'snapshot') {
-      typeEl.textContent = '（独立快照）'
-    } else if (info.source && info.source.type === 'custom') {
-      const src = info.source
-      const fmt = this.formatLibrary.formats.find(f => f.id === src.formatId)
-      const hasUpdate = hasFormatUpdate(this.formatLibrary, src.formatId, this.getAppliedFormatVersion() ?? 0)
-      typeEl.textContent = hasUpdate ? '（模板已有更新）' : '（当前文档独立设置）'
-    } else if (info.source && info.source.type === 'built-in') {
-      typeEl.textContent = '（当前文档独立设置）'
-    } else {
-      typeEl.textContent = '（自定义设置）'
-    }
-
-    // Action buttons
-    const actions = el('div', 'inkchapter-current-actions', summary)
-
-    const docPath = this.numberingService.getActiveFilePath()
-    const docKey = this.numberingService.getDocumentKey()
-
-    // Apply to Doc
-    const applyDocBtn = el('button', 'inkchapter-btn', actions)
-    applyDocBtn.textContent = '应用到当前文档'
-    applyDocBtn.setAttribute('title', '将当前格式应用到当前文档')
-    ;(applyDocBtn as HTMLButtonElement).disabled = !docPath
-    applyDocBtn.onclick = () => {
-      this.applyCurrentToScope('document')
-    }
-
-    // Set as Global Default
-    const applyGlobalBtn = el('button', 'inkchapter-btn', actions)
-    applyGlobalBtn.textContent = '设为全局默认'
-    applyGlobalBtn.title = '将当前格式设为全局默认'
-    applyGlobalBtn.onclick = () => {
-      this.applyCurrentToScope('global')
-    }
-
-    // Edit / Copy as Custom
-    if (s.preset !== 'custom' || !this.selectedFormatId) {
-      // System preset: show [Copy as Custom] (which also acts as edit entry)
-      const copyBtn = el('button', 'inkchapter-btn', actions)
-      copyBtn.textContent = '复制为自定义'
-      copyBtn.title = '基于当前预设创建可编辑的自定义格式'
-      copyBtn.onclick = () => {
-        this.cancelDrag()
-        this.showCreateFormatDialog(s.preset === 'custom' ? undefined : s.preset)
-      }
-    }
-  }
-
   private getCurrentFormatDisplayName(s: HeadingNumberingSettings): string {
     if (this.selectedFormatId && this.formatDraft) {
       return this.formatDraft.name
@@ -4618,27 +3055,6 @@ export class HeadingNumberingSettingTab extends SettingTab {
     }
     // Fallback
     return '未设置'
-  }
-
-  private applyCurrentToScope(scope: HeadingSettingsScope): void {
-    const s = this.headingSettings
-    if (s.preset !== 'custom') {
-      this.applyPresetToScope(s.preset, scope)
-    } else if (this.selectedFormatId && this.formatDraft) {
-      this.applyFormatToScope(this.formatDraft, scope)
-    } else {
-      // Apply current custom draft
-      const docKey = scope === 'document'
-        ? (this.numberingService.getDocumentKey() ?? null)
-        : null
-      this.numberingService.saveHeadingNumberingScoped(
-        scope, docKey, deepCloneSettings(s),
-      )
-      this.headingDraft = null
-      this.headingDraftOriginal = null
-      this.rerender()
-      this.feedback?.info(scope === 'global' ? '全局默认设置已保存' : '当前文档设置已保存')
-    }
   }
 
   // ── Custom editor card ───────────────────────────
@@ -5387,7 +3803,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
     globalCancelBtn.onclick = () => this.handleGlobalCancel(globalSelect)
 
     // ── Document range ──
-    const docPath = this.numberingService.getActiveFilePath()
+    const docPath = this.numberingService.getLevelRangeKey()
     const effectiveMax = this.numberingService.getEffectiveMaxLevel()
 
     const docLabel = el('div', 'inkchapter-range-setting-desc', section)
@@ -5774,8 +4190,8 @@ export class HeadingNumberingSettingTab extends SettingTab {
       console.warn('[InkChapter Caption] SETTINGS-SAVE-BLOCKED', errors)
       return
     }
-    this.settings.set('caption', this.captionDraft)
-    this.savedCaptionBaseline = {
+    // Keep subsequent unsaved checkbox edits out of the live settings and cached plan.
+    const saved = {
       schemaVersion: this.captionDraft.schemaVersion,
       types: {
         table: { ...this.captionDraft.types.table },
@@ -5783,11 +4199,13 @@ export class HeadingNumberingSettingTab extends SettingTab {
         code: { ...this.captionDraft.types.code },
       },
     }
+    this.settings.set('caption', saved)
+    this.savedCaptionBaseline = saved
     if (this.captionFormulaDraft) {
-      this.settings.set('captionFormula', this.captionFormulaDraft)
+      this.settings.set('captionFormula', { ...this.captionFormulaDraft })
       this.savedCaptionFormulaBaseline = { ...this.captionFormulaDraft }
     }
-    this.captionService?.applySettings(this.captionDraft)
+    this.captionService?.applySettings(saved)
     if (this.captionFormulaDraft) {
       this.captionService?.applyFormulaSettings(this.captionFormulaDraft)
     }
@@ -5874,7 +4292,21 @@ export class HeadingNumberingSettingTab extends SettingTab {
     const enabledInput = document.createElement('input')
     enabledInput.type = 'checkbox'
     enabledInput.checked = !!get().enabled
-    enabledInput.addEventListener('change', () => { apply({ enabled: enabledInput.checked }) })
+    const switches = captionNumberControls.map(({ key, label, detail }) => {
+      const control = el('label', 'inkchapter-caption-setting-control', controls)
+      control.title = detail
+      const input = document.createElement('input')
+      input.type = 'checkbox'
+      input.checked = get()[key] !== false
+      input.disabled = !enabledInput.checked
+      input.onchange = () => apply({ [key]: input.checked })
+      control.append(input, ' ' + label)
+      return input
+    })
+    enabledInput.addEventListener('change', () => {
+      apply({ enabled: enabledInput.checked })
+      for (const input of switches) input.disabled = !enabledInput.checked
+    })
     enabledLabel.appendChild(enabledInput)
     enabledLabel.appendChild(document.createTextNode(' 启用'))
 
@@ -6294,32 +4726,5 @@ function getSampleToken(style: NumberTokenStyle): string {
     case 'circled': return '①'
     default: return '1'
   }
-}
-
-function buildNumberAlignmentOptions(): { value: string; label: string }[] {
-  return [
-    { value: 'left', label: '左对齐' },
-    { value: 'center', label: '居中' },
-    { value: 'right', label: '右对齐' },
-  ]
-}
-
-function buildRestartOptions(currentLevel: HeadingLevel): { value: string; label: string }[] {
-  const options: { value: string; label: string }[] = [
-    { value: '', label: '不重启（连续编号）' },
-  ]
-  for (let i = 1; i < currentLevel; i++) {
-    options.push({ value: String(i), label: `在 H${i} 后重新开始` })
-  }
-  return options
-}
-
-function multilevelFormatSummary(format: readonly MultilevelFormatSegment[], tpl: import('../heading-numbering/heading-types').HeadingLevelNumberTemplate): string {
-  if (!format || format.length === 0) return '（默认格式）'
-  const parts = format.map(seg => {
-    if (seg.type === 'literal') return seg.value || '(空)'
-    return `[H${seg.level}模板]`
-  })
-  return parts.join('') + (tpl ? ` · 令牌=${tpl.tokenStyle}` : '')
 }
 

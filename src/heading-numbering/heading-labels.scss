@@ -1,5 +1,18 @@
 ::highlight(inkchapter-heading-prefix) { color: transparent; text-shadow: none; }
 
+/* A draft preview is generated content, never a text node in Typora's editor. */
+body:not(.typora-sourceview-on) #write > :is(h1,h2,h3,h4,h5,h6).inkchapter-numbered-heading[data-inkchapter-heading-number]::before {
+  content: attr(data-inkchapter-heading-number) !important;
+  display: inline;
+  position: static;
+  color: inherit;
+  pointer-events: none;
+  user-select: none;
+}
+body:not(.typora-sourceview-on) #write > :is(h1,h2,h3,h4,h5,h6).inkchapter-numbered-heading[data-inkchapter-heading-gap="space"]::before {
+  content: attr(data-inkchapter-heading-number) "\00a0" !important;
+}
+
 /* Real heading numbers are text. Suppress only an identified theme counter
  * on the same source-bound element; never reset the theme's counter. */
 :is(#write, #outline-content) [data-inkchapter-counter-before]::before,

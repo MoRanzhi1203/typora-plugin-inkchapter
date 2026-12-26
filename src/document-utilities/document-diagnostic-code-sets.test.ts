@@ -10,11 +10,11 @@ const audit = computeDocumentDiagnosticCodeSetAudit()
 
 describe('B1 §B1-01 — diagnostic code-set authority', () => {
   it('keeps families, resolved keys, expanded codes and producer codes separate', () => {
-    expect(audit.counts.registeredFamilyCount).toBe(132)
-    expect(audit.counts.registryResolvedKeyCount).toBe(138)
-    expect(audit.counts.expandedRuntimeCodeCount).toBe(143)
-    expect(audit.counts.producerSupportedCodeCount).toBe(139)
-    expect(audit.counts.runtimeReachableCodeCount).toBe(134)
+    expect(audit.counts.registeredFamilyCount).toBe(142)
+    expect(audit.counts.registryResolvedKeyCount).toBe(148)
+    expect(audit.counts.expandedRuntimeCodeCount).toBe(153)
+    expect(audit.counts.producerSupportedCodeCount).toBe(149)
+    expect(audit.counts.runtimeReachableCodeCount).toBe(144)
   })
 
   it('expands LATENT to six concrete codes but keeps one registry sentinel', () => {
@@ -27,9 +27,9 @@ describe('B1 §B1-01 — diagnostic code-set authority', () => {
     expect(audit.differences.registryResolvedNotExpanded).toEqual(['LATENT_ATX_HEADING_MARKER_*'])
   })
 
-  it('producer 139 and registry 138 differ in BOTH size and set', () => {
-    expect(audit.counts.producerSupportedCodeCount).toBe(139)
-    expect(audit.counts.registryResolvedKeyCount).toBe(138)
+  it('producer 149 and registry 148 differ in BOTH size and set', () => {
+    expect(audit.counts.producerSupportedCodeCount).toBe(149)
+    expect(audit.counts.registryResolvedKeyCount).toBe(148)
     expect(audit.differences.producerNotRegistryResolved).toEqual([...LATENT_ATX_LEVEL_CODES].sort())
     expect(audit.differences.registryResolvedNotProducer).toEqual(
       [
@@ -42,7 +42,7 @@ describe('B1 §B1-01 — diagnostic code-set authority', () => {
     )
   })
 
-  it('producer-supported is a strict subset of expanded; the five missing codes are exactly DEFERRED', () => {
+  it('producer-supported is a strict subset of expanded; the four missing codes are exactly DEFERRED', () => {
     expect(audit.invariants.producerSubsetOfExpanded).toBe(true)
     expect(audit.invariants.expandedMinusProducerEqualsDeferred).toBe(true)
     expect(audit.differences.expandedNotProducer).toEqual(audit.deferredCodes)
@@ -82,23 +82,23 @@ describe('B1 §B1-01 — diagnostic code-set authority', () => {
     expect(audit.runtimeReachableCodes).not.toContain('FORMULA_SOURCE_LENGTH_EXCEEDING')
     expect(audit.runtimeReachableCodes).not.toContain('FORMULA_SOURCE_LINE_TOO_LONG')
     expect(audit.invariants.reachablePlusUnreachableEqualsProducer).toBe(true)
-    expect(audit.counts.runtimeReachableCodeCount).toBe(134)
+    expect(audit.counts.runtimeReachableCodeCount).toBe(144)
   })
 
   it('severity counts are conserved in baseline and strict modes', () => {
-    expect(audit.counts.expandedBySeverity).toEqual({ error: 29, warning: 84, hint: 30 })
-    expect(audit.counts.expandedBySeverityStrict).toEqual({ error: 31, warning: 88, hint: 24 })
-    expect(audit.counts.producerBySeverity).toEqual({ error: 29, warning: 80, hint: 30 })
-    expect(audit.counts.producerBySeverityStrict).toEqual({ error: 31, warning: 84, hint: 24 })
-    expect(audit.counts.reachableBySeverity).toEqual({ error: 29, warning: 77, hint: 28 })
-    expect(audit.counts.reachableBySeverityStrict).toEqual({ error: 31, warning: 81, hint: 22 })
+    expect(audit.counts.expandedBySeverity).toEqual({ error: 38, warning: 85, hint: 30 })
+    expect(audit.counts.expandedBySeverityStrict).toEqual({ error: 40, warning: 89, hint: 24 })
+    expect(audit.counts.producerBySeverity).toEqual({ error: 38, warning: 81, hint: 30 })
+    expect(audit.counts.producerBySeverityStrict).toEqual({ error: 40, warning: 85, hint: 24 })
+    expect(audit.counts.reachableBySeverity).toEqual({ error: 38, warning: 78, hint: 28 })
+    expect(audit.counts.reachableBySeverityStrict).toEqual({ error: 40, warning: 82, hint: 22 })
     for (const [counts, total] of [
-      [audit.counts.expandedBySeverity, 143],
-      [audit.counts.expandedBySeverityStrict, 143],
-      [audit.counts.producerBySeverity, 139],
-      [audit.counts.producerBySeverityStrict, 139],
-      [audit.counts.reachableBySeverity, 134],
-      [audit.counts.reachableBySeverityStrict, 134],
+      [audit.counts.expandedBySeverity, 153],
+      [audit.counts.expandedBySeverityStrict, 153],
+      [audit.counts.producerBySeverity, 149],
+      [audit.counts.producerBySeverityStrict, 149],
+      [audit.counts.reachableBySeverity, 144],
+      [audit.counts.reachableBySeverityStrict, 144],
     ] as const) {
       expect(counts.error + counts.warning + counts.hint).toBe(total)
     }

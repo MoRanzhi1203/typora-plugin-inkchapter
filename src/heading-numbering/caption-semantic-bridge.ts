@@ -15,11 +15,10 @@
 import type { HeadingNumberingSnapshot } from './heading-numbering-snapshot'
 import { resolveCaptionScope } from './caption-scope-resolver'
 import { formatObjectNumber, presetToScopeStyle, type NumberingPreset, type ObjectNumberingPreset } from './numbering-preset-formatter'
-import { buildObjectNumberingLabel, renderNumberTemplate, type ObjectNumberingConfig } from './object-numbering-engine'
+import { projectedCaptionLabel, renderNumberTemplate, type ObjectNumberingConfig } from './object-numbering-engine'
 import { buildObjectSemanticScopeIdentity, objectScopeKey } from './object-semantic-scope'
 import {
   displayPrefixForPreset,
-  formatObjectNumberFromComponents,
   formatObjectScopeNumber,
   resolveDisplayPrefixScope,
   resolveObjectNumberScope,
@@ -33,6 +32,8 @@ export type ProductionObjectKind = 'figure' | 'table' | 'code'
 export interface CaptionObjectEntry {
   stableIdentity: string
   objectKind: ProductionObjectKind
+  /** An empty fixed value means an explicitly unnumbered source title. */
+  fixedNumber?: string
   /** Canonical stable identity of the nearest preceding heading (NOT a raw index). */
   precedingHeadingStableIdentity: string | null
   name?: string
@@ -101,6 +102,12 @@ export function computeProductionDesiredCaptionStates(
   const counters = new Map<string, number>()
   const results: ProductionDesiredCaptionState[] = []
 
+  const advance = (key: string, obj: CaptionObjectEntry) => {
+    if (obj.fixedNumber === '') return 0
+    const ordinal = (counters.get(key) ?? 0) + 1
+    counters.set(key, ordinal)
+    return ordinal
+  }
   for (const obj of objects) {
     const config = configs[obj.objectKind]
     if (!config || !config.enabled) continue
@@ -130,11 +137,10 @@ export function computeProductionDesiredCaptionStates(
     // silently. When absent, the legacy preset path stays byte-identical.
     const explicitScope = resolveObjectNumberScope(obj.objectKind, config, precedingHeading ?? null, semanticByIdentity)
     if (explicitScope) {
-      const ordinal = (counters.get(explicitScope.scopeKey) ?? 0) + 1
-      counters.set(explicitScope.scopeKey, ordinal)
+      const ordinal = advance(explicitScope.scopeKey, obj)
       const effectiveOrdinal = (config.startAt ?? 1) + ordinal - 1
-      const rawNumber = formatObjectScopeNumber(explicitScope, effectiveOrdinal, config.minDigits ?? 1)
-      const renderedLabel = buildObjectNumberingLabel(config.prefix, rawNumber, obj.name ?? '')
+      const rawNumber = obj.fixedNumber ?? formatObjectScopeNumber(explicitScope, effectiveOrdinal, config.minDigits ?? 1)
+      const renderedLabel = rawNumber === '' ? obj.name ?? '' : projectedCaptionLabel(config.prefix, rawNumber, obj.name ?? '')
       const chapterOrdinal = explicitScope.prefixComponents[0] ?? null
       const sectionOrdinal = explicitScope.prefixComponents.length > 1
         ? explicitScope.prefixComponents[explicitScope.prefixComponents.length - 1]
@@ -172,16 +178,13 @@ export function computeProductionDesiredCaptionStates(
       ? resolveDisplayPrefixScope(obj.objectKind, presetSpec.componentCount, presetSpec.style, precedingHeading ?? null, semanticByIdentity)
       : null
     if (displayScope) {
-      const ordinal = (counters.get(displayScope.scopeKey) ?? 0) + 1
-      counters.set(displayScope.scopeKey, ordinal)
+      const ordinal = advance(displayScope.scopeKey, obj)
       const effectiveOrdinal = (config.startAt ?? 1) + ordinal - 1
-      const rawNumber = formatObjectNumberFromComponents(
-        displayScope.components,
-        displayScope.style,
+      const rawNumber = obj.fixedNumber ?? formatObjectScopeNumber(displayScope,
         effectiveOrdinal,
         config.minDigits ?? 1,
       )
-      const renderedLabel = buildObjectNumberingLabel(config.prefix, rawNumber, obj.name ?? '')
+      const renderedLabel = rawNumber === '' ? obj.name ?? '' : projectedCaptionLabel(config.prefix, rawNumber, obj.name ?? '')
       const componentCount = displayScope.components.length
       results.push({
         documentKey: snapshot.documentKey,
@@ -216,12 +219,12 @@ export function computeProductionDesiredCaptionStates(
       sectionOrdinal: scope.section,
     })
     const scopeKey = objectScopeKey(obj.objectKind, scopeIdentity)
-    const ordinal = (counters.get(scopeKey) ?? 0) + 1
-    counters.set(scopeKey, ordinal)
+    const ordinal = advance(scopeKey, obj)
 
     const effectiveOrdinal = (config.startAt ?? 1) + ordinal - 1
     let rawNumber: string
-    if (preset === 'legacy-custom') {
+    if (obj.fixedNumber != null) rawNumber = obj.fixedNumber
+    else if (preset === 'legacy-custom') {
       rawNumber = renderNumberTemplate(config.template ?? '{n}', {
         n: String(effectiveOrdinal).padStart(Math.max(1, config.minDigits ?? 1), '0'),
         chapter: String(scope.chapter ?? 0),
@@ -232,7 +235,7 @@ export function computeProductionDesiredCaptionStates(
       rawNumber = formatObjectNumber(scope.effectiveScope, style, scope.chapter, scope.section, effectiveOrdinal, config.minDigits ?? 1)
     }
 
-    const renderedLabel = buildObjectNumberingLabel(config.prefix, rawNumber, obj.name ?? '')
+    const renderedLabel = rawNumber === '' ? obj.name ?? '' : projectedCaptionLabel(config.prefix, rawNumber, obj.name ?? '')
 
     emitRuntimeAudit('RUNTIME-CODEPATH', {
       site: 'CAPTION_SEMANTIC_BRIDGE',

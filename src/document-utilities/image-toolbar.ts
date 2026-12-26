@@ -17,9 +17,14 @@ const IMAGE_BAR_FALLBACK_WIDTH = 64
 const IMAGE_BAR_FALLBACK_HEIGHT = 32
 export type ImageAssetMenuDestination = 'project' | 'library' | 'offline' | 'custom'
 
+function isPlainLeftClick(event: MouseEvent): boolean {
+  return !event.button && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
+}
+
 /** 图片资产扩展动作（图名 + 下载）；缺省时保持原有复制菜单。 */
 export interface ContentBlockToolbarImageAssetActions {
   begin?: (img: HTMLImageElement) => ImageEditSession
+  managedCaptions?: boolean
   captionImage?: (caption: HTMLElement) => HTMLImageElement | null
   /** 当前可用的下载目标；用于决定菜单项显隐。 */
   downloadTargets?: () => ImageAssetMenuDestination[]
@@ -67,6 +72,51 @@ export function imageCopyFailureText(reason: string | null | undefined): string 
 export function isImageLoadFailed(img: HTMLImageElement | null): boolean {
   if (!img) return false
   return img.complete === true && (img.naturalWidth === 0 || img.naturalHeight === 0)
+}
+
+const embeddedImage = '.md-image[data-is-data-src="true"] > img'
+const payloadClass = 'inkchapter-image-payload'
+
+// Typora puts HTML attributes in the same text run as src. Markdown may
+// also include the title in the URL span. Only wrap the exact payload.
+function foldImageData(img: Element): void {
+  const url = img.getAttribute('src') ?? ''
+  const header = /^data:image\/[^,]+,/i.exec(url)?.[0]
+  if (!header || url.length <= header.length) return
+  // Reference images keep the actual URL in a separate, editable definition.
+  if (img.parentElement?.getAttribute('md-inline') === 'refimg') {
+    img.closest('#write')?.querySelectorAll('.md-def-link > .md-def-url').forEach(def => {
+      if (!def.childElementCount && def.textContent === url) foldPayload(def,header.length,url.length)
+    })
+    return
+  }
+  const meta = img.parentElement?.querySelector(':scope > .md-meta.md-before')
+  const text = meta?.querySelector('.md-image-src-span') ?? meta
+  if (!text || text.childElementCount || !text.firstChild) return
+  const raw = text.textContent ?? ''
+  const at = raw.indexOf(url)
+  if (at < 0 || raw.indexOf(url, at + 1) !== -1) return
+
+  foldPayload(text,at + header.length,at + url.length)
+}
+
+function foldPayload(text: Element, start: number, end: number): void {
+  // Chromium splits long runs at 64 KiB. A Range spans those nodes without
+  // replacing the editable tag or inserting placeholder text into Markdown.
+  const range = text.ownerDocument.createRange()
+  for (const node of Array.from(text.childNodes)) {
+    if (!(node instanceof Text)) return
+    if (start >= 0 && start < node.length) range.setStart(node, start)
+    if (end <= node.length) {
+      range.setEnd(node, end)
+      const span = text.ownerDocument.createElement('span')
+      span.className = payloadClass
+      range.surroundContents(span)
+      return
+    }
+    start -= node.length
+    end -= node.length
+  }
 }
 
 export class ImageToolbar {
@@ -168,6 +218,8 @@ export class ImageToolbar {
     if (this.mounted || this.disposed) return
     this.mounted = true
     document.addEventListener('pointerdown',this.onPointerDown,true)
+    document.addEventListener('dblclick',this.onCaptionActivate,true)
+    document.addEventListener('contextmenu',this.onCaptionActivate,true)
     document.addEventListener('mousedown',this.onNativeImageClick,true)
     document.addEventListener('click',this.onNativeImageClick,true)
     document.addEventListener('keydown',this.onImageKey,true)
@@ -175,17 +227,36 @@ export class ImageToolbar {
     this.rebindEditorSurface()
   }
   rebindEditorSurface(): void {
-    if (this.mounted && !this.disposed) this.boundRoot = this.opts.getEditorRoot()
+    if (!this.mounted || this.disposed) return
+    const root = this.opts.getEditorRoot()
+    if (root === this.boundRoot) return
+    this.unbindImages()
+    this.boundRoot = root
+    root?.addEventListener('load', this.onImageLoad, true)
+    root?.querySelectorAll(embeddedImage).forEach(foldImageData)
+  }
+  private readonly onImageLoad = (event: Event) => {
+    const img = event.target
+    if (img instanceof HTMLImageElement && img.matches(embeddedImage)) foldImageData(img)
+  }
+  private unbindImages(): void {
+    this.boundRoot?.removeEventListener('load', this.onImageLoad, true)
+    this.boundRoot?.querySelectorAll(':is(.md-meta,.md-def-url) > .' + payloadClass + ', .md-image-src-span > .' + payloadClass).forEach(span => {
+      span.replaceWith(...Array.from(span.childNodes))
+    })
+    this.boundRoot = null
   }
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
     this.mounted = false
     document.removeEventListener('pointerdown',this.onPointerDown,true)
+    document.removeEventListener('dblclick',this.onCaptionActivate,true)
+    document.removeEventListener('contextmenu',this.onCaptionActivate,true)
     document.removeEventListener('mousedown',this.onNativeImageClick,true)
     document.removeEventListener('click',this.onNativeImageClick,true)
     document.removeEventListener('keydown',this.onImageKey,true)
-    this.boundRoot = null
+    this.unbindImages()
     this.dropImageBar()
     if (this.imagePositionRaf !== null) {
       try { cancelAnimationFrame(this.imagePositionRaf) } catch { /* noop */ }
@@ -228,11 +299,15 @@ export class ImageToolbar {
     try {
       const result = await this.opts.actions.copyImage(img)
       if (this.disposed || this.imageTarget !== target) return
-      if (result.ok) {
+      if (result.ok && !result.verified) {
+        this.showImageFeedback('notice', '已请求复制，无法核验剪贴板')
+        btn.classList.remove('is-error', 'is-success')
+        btn.title = '无法核验剪贴板'
+      } else if (result.ok) {
         this.showImageFeedback('success', '已复制图片')
         btn.classList.remove('is-error')
         btn.classList.add('is-success')
-        btn.setAttribute('title', result.verified ? '已复制图片（已校验）' : '已复制图片')
+        btn.setAttribute('title', '已复制图片（已校验）')
       } else {
         const message = imageCopyFailureText(result.reason)
         this.showImageFeedback('error', `复制失败：${message}`)
@@ -367,7 +442,7 @@ export class ImageToolbar {
       this.dropImageBar()
       return
     }
-    if (document.body.classList.contains('typora-sourceview-on') || img.closest('.md-expand') || (this.imageSession && !this.imageSession.current())) {
+    if (document.body.classList.contains('typora-sourceview-on') || (this.imageSession && !this.imageSession.current())) {
       this.dropImageBar()
       return
     }
@@ -375,13 +450,24 @@ export class ImageToolbar {
     const imageRect = img.getBoundingClientRect()
     const rootRect = this.root.getBoundingClientRect()
     const root = this.opts.getEditorRoot()
-    const rawEditor = (root?.closest('#content') ?? root)?.getBoundingClientRect() ?? anchorRect
+    const rawEditor = (root?.closest('content, #content') ?? root)?.getBoundingClientRect() ?? anchorRect
     const viewportWidth = window.innerWidth || rawEditor.right || 1024
     const viewportHeight = window.innerHeight || rawEditor.bottom || 768
     const editorRect = clipEditorRect(rawEditor, viewportWidth, viewportHeight)
-    const offscreen = imageRect.bottom < editorRect.top || imageRect.top > editorRect.bottom
+    const offscreen = !editorRect.width || !editorRect.height ||
+      imageRect.bottom <= editorRect.top || imageRect.top >= editorRect.bottom ||
+      imageRect.right <= editorRect.left || imageRect.left >= editorRect.right
     this.imageBar.style.visibility = offscreen ? 'hidden' : ''
-    if (offscreen) return
+    if (offscreen) {
+      this.imageBar.removeAttribute('data-bar-clipped')
+      return
+    }
+    // Keep the slider anchored during preview, even across layout thresholds.
+    if (this.imageEditor?.slidingWidth) {
+      this.imageEditor.position(imageRect,editorRect)
+      this.clipImageBar(this.imageBar.getBoundingClientRect(), editorRect)
+      return
+    }
     const room = Math.max(editorRect.right - imageRect.right, imageRect.left - editorRect.left)
     this.imageBar.dataset.compact = String(editorRect.width < 540 || (room < 270 && room >= 174))
     this.imageBar.style.maxWidth = Math.max(1,editorRect.width - 4)+'px'
@@ -408,6 +494,7 @@ export class ImageToolbar {
     // 运行时定位取证：以视口坐标记录“图片边缘 → 操作条边缘”的真实间距。
     // 每次定位只读一次几何（非滚动路径、非轮询）。
     const barRect = this.imageBar.getBoundingClientRect()
+    this.clipImageBar(barRect, editorRect)
     const measuredGap = placement.mode === 'right'
       ? barRect.left - imageRect.right
       : placement.mode === 'left'
@@ -422,6 +509,14 @@ export class ImageToolbar {
       blockWidth: Math.round(anchorRect.width),
       barWidth: Math.round(barRect.width),
     })
+  }
+
+  private clipImageBar(bar: DOMRect, editor: ReturnType<typeof clipEditorRect>): void {
+    // One clip for the bar and its fixed descendants (selection, grip and menus).
+    // Negative insets preserve the visible image beyond the bar's own bounds.
+    const edges = [editor.top - bar.top, bar.right - editor.right, bar.bottom - editor.bottom, editor.left - bar.left]
+    this.imageBar.style.clipPath = 'inset(' + edges.map(n => n + 'px').join(' ') + ')'
+    this.imageBar.toggleAttribute('data-bar-clipped', bar.bottom <= editor.top || bar.top >= editor.bottom)
   }
 
   /** 图片异步加载完成后尺寸会变化：只监听这一次 load/error，不做轮询。 */
@@ -501,7 +596,7 @@ export class ImageToolbar {
     this.imageBtn.setAttribute('title', '复制图片')
   }
 
-  private showImageFeedback(kind: 'success' | 'error', text: string): void {
+  private showImageFeedback(kind: 'success' | 'notice' | 'error', text: string): void {
     if (this.imageFeedbackTimer !== null) {
       window.clearTimeout(this.imageFeedbackTimer)
       this.imageFeedbackTimer = null
@@ -626,7 +721,9 @@ export class ImageToolbar {
     try {
       const result = await this.opts.actions.copyText(text)
       if (this.disposed || selected !== this.imageTarget) return
-      if (result.ok) {
+      if (result.ok && !result.verified) {
+        this.showImageFeedback('notice', '已请求复制，无法核验剪贴板')
+      } else if (result.ok) {
         this.showImageFeedback('success', `已复制${label}`)
       } else {
         this.showImageFeedback('error', `复制${label}失败：${imageCopyFailureText(result.reason)}`)
@@ -709,7 +806,8 @@ export class ImageToolbar {
       if (this.imageMenuOpen) { this.closeImageMenu(); this.imageMoreBtn.focus({preventScroll:true}) }
       else if (!this.imageEditor?.escape()) this.dropImageBar()
       event.preventDefault(); event.stopPropagation()
-    } else if (event.key === 'Tab' && !this.imageBar.contains(event.target as Node) && !event.shiftKey) {
+    } else if (event.key === 'Tab' && !this.imageBar.style.visibility && !this.imageBar.hasAttribute('data-bar-clipped') &&
+        !this.imageBar.contains(event.target as Node) && !event.shiftKey) {
       const first = this.imageBar.querySelector<HTMLButtonElement>('button:not([disabled]):not([hidden])')
       if (first) { event.preventDefault(); first.focus({preventScroll:true}) }
     } else if (this.imageMenuOpen && ['ArrowDown','ArrowUp','Home','End'].includes(event.key)) {
@@ -721,9 +819,34 @@ export class ImageToolbar {
   }
 
   private readonly onNativeImageClick = (e: MouseEvent) => {
-    if (e.target !== this.imageTarget?.element || e.button || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !e.detail) return
+    if (e.target !== this.imageTarget?.element || !isPlainLeftClick(e) || !e.detail) return
     if (e.detail > 1) { this.dropImageBar(); return }
     if ((e.target as HTMLImageElement).naturalWidth) { e.preventDefault(); e.stopPropagation() }
+  }
+
+  private readonly onCaptionActivate = (event: MouseEvent) => {
+    if (!(event.target instanceof Element)) return
+    if (event.type === 'contextmenu' ? event.button !== 2 : !isPlainLeftClick(event)) return
+    this.handleCaption(event, event.target)
+  }
+
+  private handleCaption(event: MouseEvent, el: Element): boolean {
+    if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey || this.opts.imageAssetActions?.managedCaptions) return false
+    const link = el.closest('a.md-inner-link')
+    const caption = el.closest<HTMLElement>('.inkchapter-caption-figure') ??
+      (link?.getAttribute('title')?.split(':',2).join(':') === 'ic:figure'
+        ? link.closest<HTMLElement>('.inkchapter-source-caption-figure') : null)
+    if (!caption || !this.boundRoot?.contains(caption)) return false
+    const image = this.opts.imageAssetActions?.captionImage?.(caption)
+    if (!image) return false
+    // Typora can deliver multiple contextmenu events for one right press.
+    // Toggle on the press only; consume the menu without toggling again.
+    event.preventDefault()
+    event.stopPropagation()
+    if (event.type === 'dblclick' || (event.type === 'pointerdown' && event.button === 2)) {
+      this.openImageEditor(image, caption)
+    }
+    return true
   }
 
   private handlePointerDown(ev: Event): void {
@@ -737,18 +860,14 @@ export class ImageToolbar {
       }
       return
     }
+    const plain = isPlainLeftClick(e)
+    if ((plain || e.button === 2) && this.handleCaption(e, el)) return
     if (this.imageEditor && !this.imageEditor.finish()) {
       e.preventDefault(); e.stopPropagation(); return
     }
     this.dropImageBar()
-    if (e.button || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || el.closest('a,.md-expand,dialog,[data-inkchapter-ui-root]')) return
-    const caption = el.closest<HTMLElement>('.inkchapter-caption-figure')
-    if (caption && this.boundRoot?.contains(caption)) {
-      const image = this.opts.imageAssetActions?.captionImage?.(caption)
-      if (image) { e.preventDefault(); e.stopPropagation(); this.openImageEditor(image,caption) }
-      return
-    }
-    if (!(el instanceof HTMLImageElement) || !this.boundRoot?.contains(el)) return
+    if (!plain || !(el instanceof HTMLImageElement) || !this.boundRoot?.contains(el)) return
+    if (el.closest('a,dialog,[data-inkchapter-ui-root]')) return
     const target = resolveContentBlockTarget(el, this.boundRoot)
     if (target?.kind !== 'image') return
     if (el.naturalWidth) e.preventDefault()

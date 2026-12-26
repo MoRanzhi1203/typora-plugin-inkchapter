@@ -1,10 +1,15 @@
 import { SettingTab } from '@typora-community-plugin/core'
+import { editor, File } from 'typora'
+import { NativeDragBridge } from '../file-transfer/native-drag-bridge'
+import { treeRoot } from './file-actions'
 import { documentKeyReader } from './document-context'
 import { renderTocPreferences, type TocPreferences } from '../settings/toc-settings'
 import type { InkChapterUiSettings } from '../settings/settings-model'
 import type { PackageFeature } from './package-host'
 import { requireSource } from './source-safety-entry'
 import { acquireToc } from './shared-toc'
+import { navigationFiles } from './navigation-files'
+import { navigationActions } from './navigation-actions'
 import { insertTocCommand } from './navigation'
 
 class NavigationPage extends SettingTab {
@@ -19,6 +24,12 @@ class NavigationPage extends SettingTab {
 export const activate: PackageFeature = (host, scope) => {
   const { app, settings, home } = host
   const { session } = requireSource(scope)
+  const drag = new NativeDragBridge()
+  scope.provide('navigation.files',navigationFiles(app.workspace,undefined,editor))
+  for (const action of navigationActions(() => !document.body.classList.contains('typora-sourceview-on'),{
+    active:() => app.workspace.activeFile ?? null,root:() => treeRoot(() => File.getMountFolder(),app.vault?.path),
+    bridge:() => drag,adapter:() => undefined,
+  })) scope.expose(action)
   const insert = insertTocCommand({
     read: () => { if (scope.signal.aborted || document.body.classList.contains('typora-sourceview-on')) throw Error('SOURCE_UNBOUND'); return session.lease() },
     commit: (lease, next) => { session.commit(next, 'insert-toc', lease) },

@@ -110,3 +110,54 @@ export function installHints() {
     window.removeEventListener('resize',clear); document.removeEventListener('keydown',key,true)
   } }
 }
+
+export function buildSvgIcon(path: string): SVGSVGElement {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  svg.setAttribute('viewBox', '0 0 16 16')
+  svg.setAttribute('width', '14')
+  svg.setAttribute('height', '14')
+  svg.setAttribute('aria-hidden', 'true')
+  svg.setAttribute('focusable', 'false')
+  const icon = document.createElementNS('http://www.w3.org/2000/svg', 'path')
+  icon.setAttribute('d', path)
+  icon.setAttribute('fill', 'none')
+  icon.setAttribute('stroke', 'currentColor')
+  icon.setAttribute('stroke-width', '1.3')
+  icon.setAttribute('stroke-linecap', 'round')
+  icon.setAttribute('stroke-linejoin', 'round')
+  svg.appendChild(icon)
+  return svg
+}
+
+export const FILTER_ICON_PATH = 'M2.5 3.5h11M4.5 8h7M6.5 12.5h3'
+
+/** Local to the active list; native details owns its open state. */
+export function listFilter(menu: HTMLDetailsElement, reset: () => void) {
+  const summary = menu.querySelector('summary')!
+  summary.title = '筛选'
+  summary.setAttribute('aria-label', '筛选')
+  summary.append(buildSvgIcon(FILTER_ICON_PATH))
+  const clear = document.createElement('button')
+  clear.type = 'button'
+  clear.textContent = '重置筛选'
+  clear.onclick = () => { reset(); menu.open = false }
+  menu.lastElementChild!.append(clear)
+  return (active: boolean) => {
+    summary.classList.toggle('is-active', active)
+    summary.title = active ? '筛选已启用' : '筛选'
+  }
+}
+
+export function checkboxGroup<K extends string>(labels:Record<K,string>, change:(values:K[])=>void) {
+  const group = document.createElement('span')
+  group.className = 'ic-check-group'
+  const keys = Object.keys(labels) as K[]
+  const inputs = keys.map(key=>{
+    const label = document.createElement('label'), box = document.createElement('input')
+    box.type = 'checkbox'; box.value = key
+    box.onchange = () => change(keys.filter((_,i)=>inputs[i].checked))
+    label.append(box,labels[key]); group.append(label)
+    return box
+  })
+  return { group, set:(values:unknown)=>inputs.forEach((box,i)=>{ box.checked = Array.isArray(values) && values.includes(keys[i]) }) }
+}

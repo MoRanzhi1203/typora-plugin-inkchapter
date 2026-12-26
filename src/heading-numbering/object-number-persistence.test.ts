@@ -45,6 +45,13 @@ const CHAPTER_ONE = [
 ].join('\n')
 
 describe('R10 object scanning', () => {
+  it('includes bounded single columns but excludes Setext underlines, mismatches and fenced examples', () => {
+    const source = ['Title | subtitle','---','','| a | b |','|---|','','~~~','| a |','|---|','~~~',
+      '','| A |','| :---: |','| 1 |'].join('\n')
+    expect(scanMarkdownNumberedObjects(source).objects.filter(o => o.kind === 'table')).toMatchObject([
+      { startLine: 12, endLine: 14, ordinal: 0 },
+    ])
+  })
   it('binds long, punctuated captions once without claiming an adjacent prose reference', () => {
     const title = '表 2-3 ' + '跨列宽度与段落排版的长表名测试。'.repeat(4)
     const table = '| A | B |\n| --- | --- |\n| 1 | 2 |'
@@ -124,7 +131,7 @@ describe('R10 object scanning', () => {
 })
 
 describe('R10 figure caption persistence', () => {
-  it('writes a figure caption below the image and is idempotent', () => {
+  it('stores a single numbered image expression and is idempotent', () => {
     const plan = planObjectNumberPersistence(CHAPTER_ONE, {
       mode: 'source',
       policy: 'adopt',
@@ -132,8 +139,8 @@ describe('R10 figure caption persistence', () => {
       headingSettings: headingSettings(),
     })
     expect(plan.changed).toBe(true)
-    expect(plan.nextMarkdown).toContain('![示例图片](assets/example.png)')
-    expect(plan.nextMarkdown).toContain('\n\n图 1-1')
+    expect(plan.nextMarkdown).toBe(CHAPTER_ONE.replace('![示例图片](assets/example.png)',
+      '![图 1-1 示例图片](assets/example.png "ic:figure#")'))
 
     const second = planObjectNumberPersistence(plan.nextMarkdown, {
       mode: 'source',
@@ -202,6 +209,18 @@ describe('R10 figure caption persistence', () => {
     })
     expect(plan.changed).toBe(false)
     expect(plan.nextMarkdown).toBe(md)
+  })
+
+  it('does not adopt, replace or clean up competing titles even when the first number is stale', () => {
+    const md = CHAPTER_ONE + '\n\n图 9-1 初稿\n\n \n\n图 9-1 对照稿'
+    for (const policy of ['adopt', 'replace', 'preserve'] as const) {
+      const plan = planObjectNumberPersistence(md, {
+        mode:'source', policy, configs:configs(), headingSettings:headingSettings(), removeDuplicateCaptions:true,
+      })
+      expect(plan.stats.duplicateCaptions).toBe(1)
+      expect(plan.patches).toEqual([])
+      expect(plan.nextMarkdown).toBe(md)
+    }
   })
 
   it('removes duplicate captions and reports them', () => {

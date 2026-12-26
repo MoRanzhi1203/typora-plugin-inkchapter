@@ -72,7 +72,14 @@ export function parseMarkdownImageTokens(markdown: string): MarkdownImageToken[]
       k = close + 1
     } else {
       let m2 = k
-      while (m2 < n && !/[\s)]/.test(markdown[m2])) m2++
+      let depth = 0
+      while (m2 < n && !/\s/.test(markdown[m2])) {
+        const ch = markdown[m2]
+        if (ch === '\\' && /[()\\]/.test(markdown[m2 + 1])) { m2 += 2; continue }
+        if (ch === '(') depth++
+        if (ch === ')' && depth-- === 0) break
+        m2++
+      }
       destinationRaw = markdown.slice(k, m2)
       destinationStart = k
       destinationEnd = m2

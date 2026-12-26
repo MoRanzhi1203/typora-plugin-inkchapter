@@ -188,6 +188,7 @@ export interface DirectoryUsage {
 }
 
 export interface InspectDirectoryUsageOptions {
+  signal?:AbortSignal
   maxEntries?: number
   maxDepth?: number
 }
@@ -213,6 +214,7 @@ export async function inspectDirectoryUsage(
   const stack: Array<{ dir: string; depth: number }> = [{ dir: root, depth: 0 }]
   let visited = 0
   while (stack.length > 0) {
+    if (options.signal?.aborted) throw Error('CANCELLED')
     const current = stack.pop() as { dir: string; depth: number }
     let entries
     try {
@@ -222,6 +224,7 @@ export async function inspectDirectoryUsage(
       continue
     }
     for (const entry of entries) {
+      if (options.signal?.aborted) throw Error('CANCELLED')
       visited++
       if (visited > maxEntries) {
         usage.truncated = true
@@ -267,17 +270,17 @@ export function resolveImageProjectDirectory(
 }
 
 /** Resolve before transfer. An unavailable target never falls back to the working directory. */
-export function resolveImagePlacement(documentPath: string | null, settings: ImageSettings): string | null {
+export function resolveImagePlacement(documentPath: string | null, settings: ImageSettings, target?: 'library' | 'project'): string | null {
   if (!documentPath || settings.placement === 'preserve') return null
   const paths = /^(?:[a-z]:[\\/]|\\\\)/i.test(documentPath) ? path.win32 : path
   if (!paths.isAbsolute(documentPath)) return null
   const { dir, name } = paths.parse(documentPath)
   if (!name || !dir) return null
-  if (settings.placement === 'document') return paths.join(dir, name + '.assets')
-  if (settings.placement === 'global') {
+  if (target === 'library' || (!target && settings.placement === 'global')) {
     const { mode, root } = settings.globalLibrary
     return mode === 'archive' && paths.isAbsolute(root) ? paths.normalize(root) : null
   }
+  if (settings.placement === 'document') return paths.join(dir, name + '.assets')
   const relative = normalizeDocumentResourceDirectory(settings.documentResourceDirectory)
   if (!relative) return null
   if (settings.placement === 'project') {

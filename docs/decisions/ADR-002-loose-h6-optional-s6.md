@@ -14,6 +14,8 @@ The previous design auto-numbered loose H6 using the same system as H5, which ga
 
 **S6 is an optional extension slot, loose-only.** Loose H6 defaults to `configured=false` — InkChapter does not manage it. The native Typora/theme H6 styling is preserved.
 
+![Loose H6: three states for the optional slot](../illustrations/s6.svg)
+
 Three explicit states replace the old boolean on/off:
 
 | State | configured | numberingEnabled | Behavior |

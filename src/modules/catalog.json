@@ -17,6 +17,7 @@
     "settings": [],
     "resources": [
       "src/modules/source-safety-entry.ts",
+      "src/modules/document-selection.ts",
       "src/modules/source-session.ts",
       "src/modules/source-safety.scss",
       "src/infrastructure/document-source-transaction.ts",
@@ -32,7 +33,7 @@
       "source-safety": "1.0.0"
     },
     "optional": [],
-    "provides": [],
+    "provides": ["navigation.files"],
     "host": [
       "workspace"
     ],
@@ -42,6 +43,10 @@
       "ui.bodyTocOverrides"
     ],
     "resources": [
+      "src/modules/navigation-actions.ts",
+      "src/modules/file-actions.ts",
+      "src/modules/navigation-files.ts",
+      "src/file-transfer/file-copy-service.ts",
       "src/modules/navigation-entry.ts"
     ]
   },
@@ -53,7 +58,8 @@
     "required": {},
     "optional": [],
     "provides": [
-      "formula.facts"
+      "formula.facts",
+      "formula.rules"
     ],
     "host": [
       "workspace"
@@ -64,6 +70,7 @@
     ],
     "resources": [
       "src/modules/formula-entry.ts",
+      "src/modules/formula-action.ts",
       "src/heading-numbering/formula-presentation.scss",
       "src/heading-numbering/formula-numbering-adapter.ts"
     ]
@@ -71,7 +78,7 @@
   {
     "id": "code-fold",
     "name": "代码块折叠",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "core": "1",
     "required": {},
     "optional": [],
@@ -86,6 +93,7 @@
     ],
     "resources": [
       "src/modules/code-fold-entry.ts",
+      "src/modules/code-fold-actions.ts",
       "src/document-utilities/code-fence-toolbar.ts",
       "src/document-utilities/code-fence-toolbar.scss"
     ]
@@ -98,7 +106,7 @@
     "required": {},
     "optional": [],
     "provides": [
-      "library.folder"
+      "library.folder", "library.list", "library.overview", "library.policy", "library.migration"
     ],
     "host": [
       "workspace"
@@ -109,8 +117,64 @@
     ],
     "resources": [
       "src/modules/library-entry.ts",
+      "src/image-management/project-access.ts",
+      "src/image-management/image-project-scan.ts",
+      "src/image-management/image-project-migration.ts",
       "src/image-management/local-library.ts",
+      "src/image-management/library-overview.ts",
+      "src/image-management/image-policy-edit.ts",
+      "src/image-management/global-image-policy.ts",
+      "src/image-management/library-initialization.ts",
+      "src/image-management/image-library-inspection.ts",
+      "src/image-management/image-document-scope-service.ts",
+      "src/image-management/image-scope-store.ts",
+      "src/image-management/image-library-center.ts",
       "src/modules/library.scss"
+    ]
+  },
+  {
+    "id": "github",
+    "name": "GitHub 资源库",
+    "version": "1.0.0",
+    "core": "1",
+    "required": { "library": "1.0.0" },
+    "optional": [],
+    "provides": ["github.repositories", "github.profiles"],
+    "host": ["workspace"],
+    "activation": "open",
+    "settings": ["image.remoteProfiles"],
+    "resources": [
+      "src/modules/github-entry.ts",
+      "src/image-management/repository-access.ts",
+      "src/image-management/repository-preferences.ts",
+      "src/image-management/repository-upload.ts",
+      "src/image-management/repository-download.ts",
+      "src/image-management/authorized-web-image.ts",
+      "src/image-management/image-offline-service.ts",
+      "src/image-management/image-share-import.ts",
+      "src/image-management/image-share-package.ts",
+      "src/image-management/github-resources.ts",
+      "src/image-management/github-cli-request.ts"
+    ]
+  },
+  {
+    "id": "paragraph",
+    "name": "段落缩进",
+    "version": "1.0.0",
+    "core": "1",
+    "required": { "source-safety": "1.0.0" },
+    "optional": [],
+    "provides": ["paragraph.indent"],
+    "host": ["workspace", "editor"],
+    "activation": "open",
+    "settings": [],
+    "resources": [
+      "src/modules/paragraph-entry.ts",
+      "src/heading-numbering/paragraph-control.ts",
+      "src/heading-numbering/paragraph-layout-store.ts",
+      "src/heading-numbering/paragraph-indent-manager.ts",
+      "src/heading-numbering/paragraph-indent-eligibility.ts",
+      "src/heading-numbering/paragraph-projection.scss"
     ]
   },
   {
@@ -123,7 +187,9 @@
     },
     "optional": [],
     "provides": [
-      "heading.facts"
+      "heading.facts",
+      "heading.rules",
+      "heading.typography"
     ],
     "host": [
       "workspace"
@@ -138,9 +204,18 @@
     ],
     "resources": [
       "src/modules/headings-entry.ts",
+      "src/heading-numbering/typography-control.ts",
+      "src/heading-numbering/typography-preferences.ts",
+      "src/modules/heading-rules.ts",
+      "src/modules/heading-policies.ts",
+      "src/modules/heading-exceptions.ts",
+      "src/modules/heading-formats.ts",
+      "src/modules/format-slots.ts",
       "src/modules/heading-preferences.ts",
       "src/modules/heading-preferences.scss",
       "src/modules/heading-source-review.ts",
+      "src/modules/outline-actions.ts",
+      "src/modules/heading-source-actions.ts",
       "src/heading-numbering/heading-labels.scss",
       "src/heading-numbering/outline-labels.scss",
       "src/heading-numbering/numbering-persistence-service.ts"
@@ -155,9 +230,9 @@
       "source-safety": "1.0.0"
     },
     "optional": [
-      "library"
+      "library", "figure-caption"
     ],
-    "provides": [],
+    "provides": ["image.convert", "image.placement", "image.uploader"],
     "host": [
       "workspace"
     ],
@@ -165,6 +240,7 @@
     "settings": [],
     "resources": [
       "src/modules/image-edit-entry.ts",
+      "src/image-management/uploader-access.ts",
       "src/modules/image-selection.ts",
       "src/modules/image-clipboard.ts",
       "src/document-utilities/image-toolbar.scss",
@@ -179,7 +255,7 @@
     "core": "1",
     "required": {},
     "optional": [
-      "headings"
+      "headings", "figure-caption", "table-caption", "code-caption"
     ],
     "provides": [
       "document.check"
@@ -221,6 +297,7 @@
     "settings": [],
     "resources": [
       "src/modules/repair-entry.ts",
+      "src/document-utilities/agent-fix-plan.ts",
       "src/document-utilities/document-diagnostic-fix-controller.ts",
       "src/document-utilities/document-diagnostic-fix-panel.ts",
       "src/document-utilities/repair.scss"
@@ -239,7 +316,7 @@
       "table-caption",
       "code-caption"
     ],
-    "provides": [],
+    "provides": ["export.docx"],
     "host": [
       "workspace",
       "editor"
@@ -290,7 +367,7 @@
       "web-render": "1.0.0"
     },
     "optional": [],
-    "provides": [],
+    "provides": ["export.pdf"],
     "host": [
       "workspace",
       "editor"
@@ -310,7 +387,7 @@
       "web-render": "1.0.0"
     },
     "optional": [],
-    "provides": [],
+    "provides": ["export.png"],
     "host": [
       "workspace",
       "editor"
@@ -333,7 +410,8 @@
     },
     "optional": [],
     "provides": [
-      "figure.captions"
+      "figure.captions",
+      "figure.rules"
     ],
     "host": [
       "workspace",
@@ -360,7 +438,8 @@
     },
     "optional": [],
     "provides": [
-      "table.captions"
+      "table.captions",
+      "table.rules"
     ],
     "host": [
       "workspace",
@@ -387,7 +466,9 @@
     },
     "optional": [],
     "provides": [
-      "code.captions"
+      "code.captions",
+      "code.rules",
+      "object.rules"
     ],
     "host": [
       "workspace",
@@ -402,6 +483,53 @@
       "src/modules/code-caption-entry.ts",
       "src/heading-numbering/caption-code-targets.ts",
       "src/heading-numbering/caption-code.scss"
+    ]
+  },
+  {
+    "id": "agent-bridge",
+    "name": "Agent 联通",
+    "version": "1.0.0",
+    "core": "1",
+    "required": { "source-safety": "1.0.0" },
+    "optional": ["headings", "paragraph", "check", "repair", "navigation", "library", "github", "image-edit", "web-render", "word", "pdf", "png", "formula", "figure-caption", "table-caption", "code-caption"],
+    "provides": [],
+    "host": ["workspace", "editor"],
+    "activation": "open",
+    "settings": [],
+    "resources": [
+      "src/modules/agent-bridge-entry.ts",
+      "src/agent-bridge/agents.ts",
+      "src/agent-bridge/assignments.ts",
+      "src/agent-bridge/outbox.ts",
+      "src/agent-bridge/dispatch-dialog.ts",
+      "src/agent-bridge/assets.ts",
+      "src/agent-bridge/gallery.ts",
+      "src/agent-bridge/repositories.ts",
+      "src/agent-bridge/image-policy.ts",
+      "src/agent-bridge/image-directories.ts",
+      "src/agent-bridge/input-guard.ts",
+      "src/agent-bridge/tasks.ts",
+      "src/agent-bridge/export.ts",
+      "src/agent-bridge/numbered-export.ts",
+      "src/agent-bridge/local-target.ts",
+      "src/agent-bridge/document-files.ts",
+      "src/agent-bridge/open-document.ts",
+      "src/infrastructure/markdown-file.ts",
+      "src/agent-bridge/writer.ts",
+      "src/agent-bridge/patches.ts",
+      "src/agent-bridge/replacement.ts",
+      "src/agent-bridge/operations.ts",
+      "src/agent-bridge/workflows.ts",
+      "src/agent-bridge/workflow-resources.ts",
+      "src/core/workflow.ts",
+      "src/core/workflow-run.ts",
+      "src/settings/workflow-library.ts",
+      "src/settings/setting-templates.ts",
+      "src/agent-bridge/protocol.ts",
+      "src/agent-bridge/document.ts",
+      "src/agent-bridge/session.ts",
+      "src/agent-bridge/bridge.ts",
+      "src/agent-bridge/page.ts"
     ]
   }
 ]

@@ -63,14 +63,14 @@ describe('computeImageToolbarPlacement', () => {
     expect(placement.top).toBe(6)
   })
 
-  it('keeps the bar inside the anchor when the image touches the top edge', () => {
+  it('follows the image past the top edge instead of pinning the bar', () => {
     const placement = computeImageToolbarPlacement({
       ...base,
       anchorRect: rect(100, 600, 800, 300),
       imageRect: rect(200, 590, 400, 150),
       editorRect: rect(0, 0, 1000, 800),
     })
-    expect(placement.top).toBe(0)
+    expect(placement.top).toBe(-10)
   })
 
   it('supports tiny images and long images without changing their geometry', () => {

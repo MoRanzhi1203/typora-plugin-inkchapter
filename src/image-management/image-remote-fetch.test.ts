@@ -63,4 +63,62 @@ describe('fetchRemoteImage', () => {
       expect(result.message).toContain('REDIRECT')
     }
   })
+
+  it('requests public GitHub blob pages as raw files without leaking page parameters', async () => {
+    const requested: string[] = []
+    const fetcher: FetchLike = async (url, init) => {
+      requested.push(url)
+      expect(init?.credentials).toBe('omit')
+      return responseLike({ contentType: 'image/png' })
+    }
+    const page = 'https://github.com/Org/Repo/blob/feature%2Fplots/a/图%20片%23.png?raw=true#L3'
+    expect((await fetchRemoteImage(fetcher, page, 100)).ok).toBe(true)
+    expect(requested).toEqual(['https://raw.githubusercontent.com/Org/Repo/feature/plots/a/%E5%9B%BE%20%E7%89%87%23.png'])
+  })
+
+  it('asks only the exact Contents API for raw media and preserves the ref', async () => {
+    const api = 'https://api.github.com/repos/Org/Repo/contents/fig.png?ref=topic%2Fplots'
+    const fetcher: FetchLike = async (url, init) => {
+      expect(url).toBe(api)
+      expect(new Headers(init?.headers).get('Accept')).toBe('application/vnd.github.raw+json')
+      return responseLike({ contentType: 'application/vnd.github.raw+json; charset=utf-8' })
+    }
+    expect((await fetchRemoteImage(fetcher, api, 100)).ok).toBe(true)
+    const vendor: FetchLike = async () => responseLike({ contentType: 'application/vnd.github.raw+json' })
+    expect(await fetchRemoteImage(vendor, api.replace('github.com', 'github.com.example.test'), 100))
+      .toMatchObject({ ok: false, code: 'NOT_IMAGE' })
+  })
+
+  it('stops an undeclared body at the byte budget and disposes the reader', async () => {
+    let cancelled = false, chunks = 0
+    const stream = new ReadableStream({
+      pull(controller) { if (++chunks > 8) controller.close(); else controller.enqueue(new Uint8Array(64)) },
+      cancel() { cancelled = true },
+    })
+    const result = await fetchRemoteImage(async () => new Response(stream), 'https://example.test/a.png', 90)
+    expect(result).toMatchObject({ ok: false, code: 'TOO_LARGE' })
+    expect(cancelled).toBe(true)
+    expect(chunks).toBeLessThan(8)
+  })
+
+  it('omits credentials, refuses automatic redirects and redacts transport errors', async () => {
+    let options: RequestInit | undefined
+    const result = await fetchRemoteImage(async (_, init) => {
+      options = init
+      throw Error('sensitive request detail')
+    }, 'https://example.test/a.png', 500)
+    expect(options).toMatchObject({ credentials: 'omit', redirect: 'error' })
+    expect(result).toMatchObject({ ok: false, code: 'NETWORK_ERROR' })
+    expect(JSON.stringify(result)).not.toContain('sensitive')
+  })
+
+  it('rejects temporary signed URLs before a network request', async () => {
+    let calls = 0
+    for (const key of ['token', 'access_token', 'X-Amz-Signature', 'sig']) {
+      const result = await fetchRemoteImage(async () => { calls++; return responseLike({}) },
+        'https://example.test/a.png?' + key + '=fixture', 500)
+      expect(result).toMatchObject({ ok: false, code: 'INVALID_URL' })
+    }
+    expect(calls).toBe(0)
+  })
 })

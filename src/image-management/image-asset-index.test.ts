@@ -61,6 +61,24 @@ describe('guessMimeType', () => {
 })
 
 describe('ImageAssetIndex', () => {
+  it('publishes only current public copies, merging two windows by content without persisting a signed URL', async () => {
+    const digest = { sha256: HELLO_SHA256, sizeBytes: 5 }
+    const remote = (id:string) => ({remoteProfileId:id, branch:'main', remotePath:'a.png',
+      remoteUrl:'https://raw.githubusercontent.com/example/' + id + '/main/a.png', remoteVersion:'a'.repeat(40)})
+    const other = new ImageAssetIndex(index.getIndexPath())
+    await Promise.all([index.load(),other.load()])
+    await Promise.all([index.upsertPublicCopy(digest,remote('one'),()=>{}),other.upsertPublicCopy(digest,remote('two'),()=>{})])
+    await index.load()
+    const before = await fs.readFile(index.getIndexPath(),'utf8')
+    const copies = () => index.list().flatMap(a=>a.remoteLocations.map(l=>l.remoteProfileId)).sort()
+    expect(copies()).toEqual(['one','two'])
+    await expect(index.upsertPublicCopy(digest,remote('cancelled'),()=>{throw Error('SOURCE_CHANGED')})).rejects.toThrow('SOURCE_CHANGED')
+    await expect(index.upsertPublicCopy(digest,{...remote('signed'),remoteUrl:remote('signed').remoteUrl+'?temp=1'},()=>{}))
+      .rejects.toMatchObject({code:'ASSET_CHANGED'})
+    expect(copies()).toEqual(['one','two'])
+    expect(await fs.readFile(index.getIndexPath(),'utf8')).toBe(before)
+  })
+
   it('starts empty when the index file does not exist', async () => {
     await index.load()
     expect(index.list()).toEqual([])

@@ -69,6 +69,7 @@ export interface DocumentUtilitiesAuthorityContext {
    * never be reported as structure-verified.
    */
   getStructuralMarkdown?: () => StructuralMarkdownSnapshot
+  isComposing?: () => boolean
   getHeadingChecks?: () => ReturnType<typeof import('../settings/independent-controls').resolveHeadingChecks>
   /** B2d — sync image evidence for a raw Markdown destination (no IO). */
   getImageEvidenceForDestination?: (destination: string) => {
@@ -219,6 +220,7 @@ export function collectDiagnosticsInput(
     /** R10 — object caption persistence authority snapshot (optional). */
     objectNumberPersistence?: DocumentDiagnosticsInput['objectNumberPersistence']
   },
+  exactSource: string | null = ctx.authority.getMarkdown(),
 ): DocumentDiagnosticsInput {
   const checks = ctx.authority.getHeadingChecks?.()
   // R10 Closure §2.2 — ONE structural snapshot per diagnostics transaction.
@@ -253,7 +255,7 @@ export function collectDiagnosticsInput(
       structuralDegradedReason = 'API_THREW'
     }
   }
-  if (transactionMarkdown == null) transactionMarkdown = ctx.authority.getMarkdown()
+  if (transactionMarkdown == null) transactionMarkdown = exactSource
   // B2d — ONE sync evidence snapshot per diagnostics transaction. The async
   // provider warms outside this function; a miss is simply absent (UNKNOWN).
   const imageEvidenceByDestination = new Map<string, {
@@ -271,7 +273,7 @@ export function collectDiagnosticsInput(
     // ROOT_EOF_TEXT_SOURCE — EOF facts are TEXT-level: the block-level structural
     // serializer drops (WYSIWYG) or adds (source view) a terminal line break, so
     // the policy must read the editor mirror. Structure/gap rules keep `markdown`.
-    eofMarkdown: ctx.authority.getMarkdown(),
+    eofMarkdown: exactSource,
     ...(structuralVerified === undefined
       ? {}
       : { structuralVerified, structuralDegradedReason }),

@@ -1,9 +1,13 @@
-# 功能文档索引
+# 实现与维护索引
+
+使用方法、配置、依赖与排障见[功能图谱](../features/README.md)。下表按实现专题组织，多个专题可能属于同一个安装模块。
+
+![从用户操作追踪到代码入口](../illustrations/modules.svg)
 
 | 功能模块 | 简述 |
 |---|---|
 | [heading-numbering](heading-numbering.md) | 基础标题自动编号（H1-H6），开启/关闭切换，H1 可见性控制 |
-| [numbering-presets](numbering-presets.md) | 四种预设编号样式：十进制层级、中文章节、中文大纲、罗马数字 |
+| [numbering-presets](numbering-presets.md) | 九种预设编号样式及切换方法 |
 | [custom-multilevel-format](custom-multilevel-format.md) | 自定义多级组合格式编辑器，支持拖拽格式片段和当前级别引用 |
 | [document-scoped-settings](document-scoped-settings.md) | 每个文档独立的标题编号设置，全局默认 + 文档级覆盖 |
 | [heading-layout](heading-layout.md) | 标题排版对齐、缩进、标题-编号间距，段落缩进快捷指令 |
@@ -18,7 +22,7 @@
 | [format-application-state](format-application-state.md) | 格式库 vs 已应用快照 vs 版本管理 |
 | [sidebar-integration](sidebar-integration.md) | Typora 原生侧栏兼容，Ribbon 禁用 |
 | [ui-visual-system](ui-visual-system.md) | 插件 UI 视觉体系（Typora Native+）：design tokens、组件规范、响应式、主题跟随、结构门禁 |
-| [document-hub-and-image-batch](document-hub-and-image-batch.md) | V5.1 文档状态方块（三色 + 锁定外框）、统一文档管理中心（检测/锁定/当前文档图片策略）、图片批量服务（预览→确认→执行、复用优先、默认不改写）、导航器真实滚动范围规则 |
+| [document-hub-and-image-batch](document-hub-and-image-batch.md) | 文档状态方块（三色 + 锁定外框）、工作台（检测/图片/对象）、图片批量服务（预览→确认→执行、复用优先、默认不改写）、导航器真实滚动范围规则 |
 
 > 构建部署 → [operations/build-and-deploy.md](../operations/build-and-deploy.md)
 > 测试环境 → [operations/testing.md](../operations/testing.md)

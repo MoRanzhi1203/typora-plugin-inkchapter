@@ -49,7 +49,7 @@ export function computeHeadingSemanticFingerprint(snapshot: HeadingNumberingSnap
       `${s.chapterOrdinal ?? '-'}|${s.sectionOrdinal ?? '-'}|` +
       `${s.structuralParentIdentity ?? '-'}|${s.structuralChapterIdentity ?? '-'}|` +
       `${s.structuralSectionIdentity ?? '-'}|${s.titleBoundaryIdentity ?? '-'}|` +
-      `${s.titleBoundaryOrdinal ?? '-'}|${s.counted ? 1 : 0}|${s.countingReason}`,
+      `${s.titleBoundaryOrdinal ?? '-'}|${s.counted ? 1 : 0}|${s.countingReason}|${s.appendixLetter ?? ''}`,
     )
   }
   return fastHash(`${snapshot.documentKey}|${snapshot.numberingStart}|${parts.join(';')}`)

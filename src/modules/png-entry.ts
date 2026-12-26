@@ -17,4 +17,5 @@ export const activate: PackageFeature = (host, scope) => {
     const plan = context.equations().find(p => p.cid === cid)
     return plan && !plan.sourceNumberPresent && plan.sourceHash === hashFormulaSource(tex) ? plan.renderedNumber : null
   }))
+  scope.provide('export.png', context.layout)
 }

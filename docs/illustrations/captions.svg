@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="358" viewBox="0 0 960 358" role="img" aria-labelledby="title" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif">
+<title id="title">图名在下，表名和代码名称在上</title>
+<rect x="1" y="1" width="958" height="356" rx="18" fill="#fbfcfc" stroke="#c7d8de"/>
+<rect x="31" y="28" width="6" height="27" rx="3" fill="#007365" stroke="none"/>
+<text x="53" y="51" font-size="27" font-weight="700" fill="#162e40" text-anchor="start">图名在下，表名和代码名称在上</text>
+<text x="925" y="49" font-size="18" font-weight="500" fill="#415c6d" text-anchor="end">题注示意</text>
+<path d="M32 74H928" stroke="#c7d8de" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<g transform="translate(42,110) scale(1.05,1.0818181818181818)">
+<rect x="0" y="0" width="240" height="110" rx="0" fill="#e1effb" stroke="none"/>
+<circle cx="189" cy="29" r="14" fill="#f7bd5d" stroke="none"/>
+<path d="M0 74 58 19 113 76 157 34 240 86V110H0Z" stroke="none" stroke-width="0" stroke-linecap="round" stroke-linejoin="round" fill="#79b6ad"/>
+<path d="M0 88 81 52 148 86 218 58 240 77V110H0Z" stroke="none" stroke-width="0" stroke-linecap="round" stroke-linejoin="round" fill="#267a73"/>
+<rect x="0" y="85" width="240" height="25" rx="0" fill="#558ec4" stroke="none"/>
+<path d="M24 94H68M96 100H151M161 91H203" stroke="#e3f6fb" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+</g>
+<text x="168" y="268" font-size="21" font-weight="700" fill="#007365" text-anchor="middle">图 1  观测地点</text>
+<text x="478" y="133" font-size="21" font-weight="700" fill="#007365" text-anchor="middle">表 1  水温记录</text>
+<rect x="348" y="157" width="260" height="119" rx="4" fill="white" stroke="#c7d8de"/>
+<rect x="349" y="158" width="258" height="40" rx="3" fill="#e7effd" stroke="none"/>
+<path d="M348 198h260M348 237h260M477 157v119" stroke="#c7d8de" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<text x="412" y="186" font-size="19" font-weight="400" fill="#162e40" text-anchor="middle">地点</text>
+<text x="542" y="186" font-size="19" font-weight="400" fill="#162e40" text-anchor="middle">水温</text>
+<text x="412" y="225" font-size="19" font-weight="400" fill="#162e40" text-anchor="middle">东岸</text>
+<text x="542" y="225" font-size="19" font-weight="400" fill="#162e40" text-anchor="middle">18 °C</text>
+<text x="412" y="264" font-size="19" font-weight="400" fill="#162e40" text-anchor="middle">西岸</text>
+<text x="542" y="264" font-size="19" font-weight="400" fill="#162e40" text-anchor="middle">17 °C</text>
+<text x="791" y="133" font-size="21" font-weight="700" fill="#007365" text-anchor="middle">代码 2-1  计算温差</text>
+<rect x="659" y="157" width="265" height="119" rx="7" fill="#162e40" stroke="none"/>
+<text x="679" y="193" font-size="20" font-weight="400" fill="#a0e3d4" text-anchor="start">low = 18</text>
+<text x="679" y="226" font-size="20" font-weight="400" fill="#a0e3d4" text-anchor="start">high = 24</text>
+<text x="679" y="259" font-size="20" font-weight="400" fill="white" text-anchor="start">delta = high − low</text>
+<text x="480" y="328" font-size="21" font-weight="400" fill="#415c6d" text-anchor="middle">三类对象分别计数。填写名称时，省去自动生成的前缀和序号。</text>
+</svg>

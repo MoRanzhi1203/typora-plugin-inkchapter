@@ -3,6 +3,15 @@ export const chineseSizes = {
   四号:14, 小四:12, 五号:10.5, 小五:9, 六号:7.5, 小六:6.5, 七号:5.5, 八号:5,
 }
 
+export const tableStyles = {native:'Typora 原生表格', grid:'全线网格表', 'three-line':'学术三线表'}
+export type TableStyle = keyof typeof tableStyles
+// Legacy names are read-only aliases. Never rewrite YAML on open.
+export function tableStyle(value:unknown):TableStyle | undefined {
+  if (value==='inherit') return 'native'
+  if (value==='academic' || value==='simple') return 'three-line'
+  return typeof value==='string' && Object.hasOwn(tableStyles,value) ? value as TableStyle : undefined
+}
+
 export const academic = {
   editorMode:'native', exportMode:'professional',
   eastAsia:'仿宋', latin:'Times New Roman', heading:'黑体', size:chineseSizes.小四,
@@ -14,6 +23,7 @@ export const academic = {
 export type Typography = typeof academic
 export function typography(...layers: Partial<Typography>[]) {
   const out = { ...academic }
+  let selected:TableStyle | undefined
   for (const layer of layers) {
     if (!layer) continue
     if (layer.editorMode === 'native' || layer.editorMode === 'professional') out.editorMode = layer.editorMode
@@ -26,8 +36,7 @@ export function typography(...layers: Partial<Typography>[]) {
       const flag=layer[key]
       if (typeof flag==='boolean') out[key]=flag
     }
-    if (typeof layer.tableStyle==='string' && ['grid','academic','simple','inherit'].includes(layer.tableStyle))
-      out.tableStyle=layer.tableStyle
+    selected=tableStyle(layer.tableStyle) ?? selected
     if (typeof layer.tableMode==='string' && ['auto','full','percent','fixed'].includes(layer.tableMode))
       out.tableMode=layer.tableMode
     if (typeof layer.color === 'string' && /^#[0-9a-f]{6}$/i.test(layer.color)) out.color = layer.color
@@ -39,7 +48,12 @@ export function typography(...layers: Partial<Typography>[]) {
       if (typeof n === 'number' && n >= lo && n <= hi) out[field] = n
     }
   }
+  out.tableStyle=selected ?? (out.editorMode==='professional'?'grid':'native')
   return out
+}
+
+export function professionalExport(t?:Typography) {
+  return !!t && (t.exportMode==='inherit'?t.editorMode:t.exportMode)==='professional'
 }
 
 export function documentStyles(t: Typography) {
@@ -90,12 +104,14 @@ export function documentCss(t: Typography, root:string, title:boolean, editing=f
       ${root} > :is(.inkchapter-source-caption,.inkchapter-caption,[role=caption]){text-indent:0;font-size:${s.figure.size}pt!important;font-weight:400}
       ${root} > :is(.inkchapter-caption-figure,.inkchapter-caption-table){text-align:center}
       ${root} > .inkchapter-caption-code{text-align:left}
+      ${root} > .md-math-block :is(.md-rawblock-before,.md-rawblock-after){text-align:left}
       ${root} .inkchapter-formula-number{font-family:"${t.latin}",serif;font-size:${s.math.size}pt;font-weight:400;text-align:right}
-      ${root} table{margin-inline:auto;max-width:100%}
       ${root} img{max-width:100%}` :
       rule('> p',s.body) + rule('li',s.list) + rule('blockquote',s.quote)) +
     rule('> pre',s.source) + rule('[data-code-group] pre',s.source) +
-    rule('[data-code-group] p[role=caption]',s.code) + rule('> .md-math-block',s.math) +
+    rule('[data-code-group] [role=caption]',s.code) + rule('> .md-math-block',s.math) +
+    (editing ? '' : rule('> figure > .md-math-block',s.math) + rule('> figure > [data-document-picture]',s.picture) +
+      rule('> figure > figcaption:is([data-caption-kind=figure],[data-caption-kind=formula])',s.figure)) +
     rule('> p[role=caption]',s.table) + rule('> p[data-caption-kind=code]',s.code) +
     rule('> p[data-caption-kind=figure]',s.figure) +
     rule('> [data-document-picture]',s.picture) +
@@ -110,7 +126,7 @@ export function documentCss(t: Typography, root:string, title:boolean, editing=f
     // At a page edge Chromium can paint the ascenders of a single-spaced CJK
     // caption on the preceding sheet. Keep part of its existing gap inside
     // the caption box; the code itself must remain free to span pages.
-    `@media print{${root} [data-code-group] > p[role=caption]{padding-top:1.5pt;margin-top:${s.code.before-1.5}pt}}` +
+    `@media print{${root} [data-code-group] > [role=caption]{padding-top:1.5pt;margin-top:${s.code.before-1.5}pt}}` +
     rule('.md-toc-item',s.toc) + rule('.footnotes',s.note) +
     rule('[data-document-role=abstract-heading]',s.abstract) +
     rule('[data-document-role=keywords]',s.keywords) +
@@ -127,7 +143,6 @@ export function documentCss(t: Typography, root:string, title:boolean, editing=f
        return `${root} .md-toc .md-toc-h${n}{${depth<1 || depth>t.tocDepth?'display:none;':''}
        padding-inline-start:${Math.min(6,Math.max(0,depth-1)*1.5)}em;font-size:${depth>2?10.5:12}pt;font-weight:${depth===1?700:400}}`
      }).join('')}
-     ${root} table{margin-inline:auto;max-width:100%}
      ${root} :is(h1,h2,h3,h4,h5,h6)::before{color:inherit}
      ${root} :is(p,li) code{font-family:Consolas,monospace;font-size:1em}
      ${root} .md-math-block{${editing?'':'break-inside:avoid;line-height:normal'}}
@@ -137,28 +152,26 @@ export function documentCss(t: Typography, root:string, title:boolean, editing=f
        ${root} a:not([style*="color"]){color:inherit;text-decoration:underline}`}`)
 }
 
-function tableCss(t:Typography, root:string, editing:boolean) {
-  if (t.tableStyle==='inherit') return ''
-  const grid=t.tableStyle==='grid', academic=t.tableStyle==='academic'
+export function tableCss(t:Typography, root:string, editing:boolean) {
   const width=t.tableMode==='auto'?'auto':t.tableMode==='full'?'100%':
     t.tableMode==='fixed'?`${t.tablePoints}pt`:`${t.tablePercent}%`
-  const theme=editing
-  const ink=theme?'currentColor':t.color
-  return `${editing ? '' : `${root} table:not([width]):not([style*="width"]){width:${width}}`}
-    ${root} table{border-collapse:collapse;table-layout:auto;line-height:${t.cellLine};
+  const geometry=editing ? '' : `${root} table caption{caption-side:top;text-align:center;break-after:avoid}
+    ${root} table caption p[role=caption]{${paragraphCss(documentStyles(t).table,t.color)}}
+    ${t.tableMode==='auto' && t.tableStyle==='native'?'':`${root} table:not([width]):not([style*="width"]){width:${width}}`}`
+  if (t.tableStyle==='native') return geometry
+  const grid=t.tableStyle==='grid', ink=editing?'currentColor':'#000'
+  const edge=grid?`.5pt solid ${ink}`:'none'
+  return geometry + `${root} table{margin-inline:auto;max-width:100%;border-collapse:collapse!important;table-layout:auto;line-height:${t.cellLine};
       font-family:"${t.latin}","${t.eastAsia}",serif;font-size:${t.cellSize}pt;
-      border:${grid?'.5pt solid '+ink:'0'};${academic?`border-block:1.5pt solid ${ink};`:''}}
-    ${root} table :is(thead,tbody,tr){background:transparent;border:none}
+      border:${edge}!important;${grid?'':`border-block:1.5pt solid ${ink}!important;`}}
+    ${root} table,${root} table :is(thead,tbody,tfoot,tr,th,td){background:transparent!important}
+    ${root} table :is(thead,tbody,tfoot,tr){border:none!important}
     ${root} table :is(th,td){font:inherit;font-weight:400;vertical-align:middle;
       padding:${t.cellY}pt ${t.cellX}pt;text-indent:0;overflow-wrap:break-word;
-      ${theme?'':`color:${ink};background:white;`}border:${grid?'.5pt solid '+ink:'none'};
-      ${t.tableStyle==='simple'?`border-bottom:.5pt solid #bbb;`:''}}
-    ${root} table th{font-weight:700;${theme || academic?'':'background:#f2f2f2;'}
-      ${academic?`border-bottom:.75pt solid ${ink};`:''}}
-    ${t.striped && !theme?`${root} table tbody tr:nth-child(even) td{background:#f6f6f6}`:''}
+      ${editing?'':`color:${t.color};`}border:${edge}!important}
+    ${root} table th{font-weight:700}
+    ${grid?'':`${root} table thead > tr:last-child > :is(th,td){border-bottom:.75pt solid ${ink}!important}`}
     ${root} table :is(td,th) :is(p,li){font:inherit;color:inherit;line-height:inherit;text-indent:0;margin-block:0}
     ${editing ? '' : `${root} table thead{display:${t.repeatHeader?'table-header-group':'table-row-group'};break-after:avoid}
-    ${root} table tr{break-inside:avoid}
-    ${root} table caption{caption-side:top;text-align:center;break-after:avoid}
-    ${root} table caption p[role=caption]{${editing?textCss(documentStyles(t).table):paragraphCss(documentStyles(t).table,ink)}}`}`
+    ${root} table tr{break-inside:avoid}`}`
 }

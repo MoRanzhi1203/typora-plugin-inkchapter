@@ -1,3 +1,7 @@
+import type { ImageAssetService } from '../image-management/image-asset-service'
+import { previewLibraryMigration } from '../image-management/image-path-migration'
+import { openGallery } from './gallery-browser'
+import type { GalleryHost } from './gallery-browser'
 /**
  * 墨章「图片管理」设置页 = 首次初始化向导 + 日常配置入口。
  *
@@ -6,9 +10,11 @@
  * - 初始化完成后才写入 `initialized: true`，在此之前不改动任何磁盘内容。
  * - 远程图床可选；Token 通过密码输入框保存到系统安全存储，不回填、不写设置。
  */
+import { checkboxGroup } from '../utils/ui-interaction'
 import { SettingTab } from '@typora-community-plugin/core'
 import {
   resolveImageSettings,
+  removeRemoteProfile,
   upsertRemoteProfile,
   validateRemoteProfile,
   type ImageCompressionMode,
@@ -16,14 +22,14 @@ import {
   type ImageReferenceMode,
   type ImageRemoteProfile,
   type ImageSettings,
-  type ImageStorageMode,
+  imagePolicy, locationNames, referenceNames, shareModes, type ImageShareMode,
   type ImageUploadService,
 } from '../image-management/image-settings'
 import {
   resolveCredentialReferenceId,
   type ImageCredentialStatus,
 } from '../image-management/image-credential-store'
-import type { GitHubConnectionTestResult } from '../image-management/github-connection-test'
+import { githubErrorMessage, type GitHubConnectionTestResult } from '../image-management/github-connection-test'
 import type { InitializeImageLibraryResult, LibraryInspection } from '../image-management/image-library-inspection'
 import { resolveImageDataPaths } from '../image-management/image-data-paths'
 import type { ImageLibraryCenterRow, ImageLibraryView } from '../image-management/image-library-center'
@@ -34,6 +40,9 @@ import { preserveSettingsScroll } from './settings-scroll'
 const DEFAULT_REMOTE_PROFILE_ID = 'github-default'
 
 export interface ImageManagementSettingTabHost {
+  gallery?(): GalleryHost | undefined
+  migration?(): { assets: ImageAssetService; references(root: string): number | null } | undefined
+  githubSession?(): import('../image-management/github-image-session').GitHubImageSession | undefined
   read(): ImageSettings
   write(next: ImageSettings): void
   inspect(path: string): Promise<LibraryInspection>
@@ -110,6 +119,7 @@ export class ImageManagementSettingTab extends SettingTab {
     return '墨章 · 图片'
   }
 
+  private moving?: AbortController
   private libraryPathDraft = ''
   private statusEl: HTMLElement | null = null
   private diagnosticsEl: HTMLElement | null = null
@@ -120,11 +130,31 @@ export class ImageManagementSettingTab extends SettingTab {
     branch: HTMLInputElement | null
     remoteDirectory: HTMLInputElement | null
   } = { owner: null, repository: null, branch: null, remoteDirectory: null }
+  private profileName?: HTMLInputElement
   private selectedRemoteProfileId: string | null = null
   private tokenInput: HTMLInputElement | null = null
   private credentialStatusEl: HTMLElement | null = null
   private connectionRequest = 0
-  onhide() { this.connectionRequest++ }
+  private closeGallery?: () => void
+  private galleryRoot?: HTMLElement
+  private pendingConnection?: AbortController
+  suspend() {
+    this.moving?.abort()
+    this.connectionRequest++
+    this.pendingConnection?.abort()
+    this.pendingConnection = undefined
+    this.closeGallery?.()
+    this.closeGallery = undefined
+  }
+  onhide() { this.suspend() }
+
+  openLibrary() {
+    const root = this.galleryRoot, host = this.host.gallery?.()
+    if (!root?.isConnected || !host) { this.host.notify('图库未就绪，请确认图片管理已启用、配置已加载。', 'error'); return }
+    this.closeGallery?.()
+    this.closeGallery = openGallery(root, host)
+    root.scrollIntoView({ block: 'nearest' })
+  }
   private connectionResultEl: HTMLElement | null = null
 
   constructor(private host: ImageManagementSettingTabHost) {
@@ -136,6 +166,7 @@ export class ImageManagementSettingTab extends SettingTab {
   }
 
   private render(): void {
+    this.suspend()
     preserveSettingsScroll(this.containerEl, () => {
       this.containerEl.classList.add('inkchapter-settings', 'inkchapter-settings-image')
       while (this.containerEl.firstChild) this.containerEl.removeChild(this.containerEl.firstChild)
@@ -168,14 +199,14 @@ export class ImageManagementSettingTab extends SettingTab {
 
     this.addSettingTitle('本地图库')
     this.addSetting(s => {
-      s.addName('新图片保存位置')
-      s.addDescription('仅影响后续导入，不移动已有文件。集中图库需开启长期归档。')
+      s.addName('项目资源目录')
+      s.addDescription('选择项目图片落盘的目录规则，不移动已有文件。')
       s.addSelect(select => {
         for (const [value, label] of [
           ['relative', '文档相对目录'], ['document', '文档独立图库（文档名.assets）'],
-          ['project', '项目图库'], ['global', '全局集中图库'], ['preserve', '保留原路径'],
+          ['project', '项目图库'], ['preserve', '保留原路径'],
         ]) select.add(new Option(label, value))
-        select.value = settings.placement
+        select.value = settings.placement === 'global' ? 'relative' : settings.placement
         select.onchange = () => {
           this.write({ ...this.host.read(), placement: select.value as ImageSettings['placement'] })
           this.render()
@@ -192,7 +223,7 @@ export class ImageManagementSettingTab extends SettingTab {
         }
       })
     })
-    if (settings.placement === 'project' || settings.placement === 'relative') this.addSetting(s => {
+    if (settings.placement === 'project' || settings.placement === 'relative' || settings.placement === 'global') this.addSetting(s => {
       s.addName('图库相对目录')
       s.addInput('text', input => {
         input.value = settings.documentResourceDirectory
@@ -251,6 +282,10 @@ export class ImageManagementSettingTab extends SettingTab {
         button.textContent = '初始化图库'
         button.onclick = () => void this.initialize()
       })
+      if (settings.initialized && this.host.migration) s.addButton(button => {
+        button.textContent = '迁移图库…'
+        button.onclick = () => void this.migrate(button)
+      })
     })
 
     this.addSetting(s => {
@@ -262,35 +297,37 @@ export class ImageManagementSettingTab extends SettingTab {
       })
     })
 
-    this.addSettingTitle('存储与引用')
+    this.addSettingTitle('图片保存、引用与分享')
     this.addSetting(s => {
-      s.addName('图片存储模式')
-      s.addDescription('存储策略与 Markdown 引用策略相互独立：上传成功不代表必须改写文档引用。')
-      s.addSelect(select => {
-        const options: Array<[ImageStorageMode, string]> = [
-          ['dual-storage', '双存储（本地 + 远程，推荐）'],
-          ['local-first', '仅本地优先'],
-          ['remote-first', '远程优先'],
-        ]
-        for (const [value, label] of options) select.add(new Option(label, value))
-        select.value = settings.storageMode
-        select.onchange = () => this.write({ ...this.host.read(), storageMode: select.value as ImageStorageMode })
+      s.addName('默认保存位置')
+      s.addDescription(div => {
+        const choices = checkboxGroup(locationNames, saveLocations => {
+          const current = this.host.read()
+          this.write({ ...current, saveLocations, autoUpload:current.autoUpload && saveLocations.includes('cloud'),
+            referenceMode:current.referenceMode === 'inline-only' ? 'inline' : current.referenceMode })
+          this.render()
+        })
+        choices.set(settings.saveLocations)
+        div.append(choices.group,'可多选。取消勾选不删除原图，勾选公开图库不会自动上传。')
       })
     })
-
     this.addSetting(s => {
-      s.addName('Markdown 引用形式')
-      s.addDescription('第一版不会自动改写已有引用；此处只决定新导入图片的默认引用形式。')
+      s.addName('默认 Markdown 引用方式')
+      s.addDescription('仅影响新插入的图片。历史图片可在工作台主动转换。')
       s.addSelect(select => {
-        const options: Array<[ImageReferenceMode, string]> = [
-          ['local-relative', '文档相对路径（可移植）'],
-          ['inline', '插入后内嵌本地图片（保留原文件）'],
-          ['inline-only', '仅文档内嵌（粘贴或拖入，不另存图片）'],
-          ['remote-url', '远程 URL'],
-        ]
-        for (const [value, label] of options) select.add(new Option(label, value))
-        select.value = settings.referenceMode
-        select.onchange = () => this.write({ ...this.host.read(), referenceMode: select.value as ImageReferenceMode })
+        for (const [value,label] of Object.entries(referenceNames)) select.add(new Option(label,value))
+        select.value = imagePolicy(settings).referenceMode
+        select.onchange = () => this.write({ ...this.host.read(), referenceMode:select.value === 'project' ? 'local-relative'
+          : select.value === 'cloud' ? 'remote-url' : select.value as ImageReferenceMode })
+      })
+    })
+    this.addSetting(s => {
+      s.addName('默认分享方式')
+      s.addDescription('分享整篇文档时生成独立副本，不改变原稿。')
+      s.addSelect(select => {
+        for (const [value,label] of Object.entries(shareModes)) select.add(new Option(label,value))
+        select.value = settings.shareMode
+        select.onchange = () => this.write({ ...this.host.read(),shareMode:select.value as ImageShareMode })
       })
     })
 
@@ -312,10 +349,11 @@ export class ImageManagementSettingTab extends SettingTab {
     })
 
     this.addSetting(s => {
-      s.addName('自动上传')
-      s.addDescription('仅在已有可用的上传服务时生效；默认关闭，避免插入即上传。')
+      s.addName('新图片插入时自动公开上传')
+      s.addDescription('默认仅手动上传。选择公开图库并启用后，新插入图片将公开，任何人均可访问。')
       s.addCheckbox(cb => {
-        cb.checked = settings.autoUpload
+        cb.disabled = !settings.saveLocations.includes('cloud') || settings.uploadService !== 'github'
+        cb.checked = settings.autoUpload && !cb.disabled
         cb.onchange = () => this.write({ ...this.host.read(), autoUpload: cb.checked })
       })
     })
@@ -391,7 +429,7 @@ export class ImageManagementSettingTab extends SettingTab {
     this.addSetting(s => {
       s.addName('当前文档的图片配置')
       s.addDescription(
-        '覆盖只影响当前 Markdown；未覆盖字段按「文件夹 → 全局默认」继承。'
+        '本机覆盖按「文档 → 文件夹 → 全局」继承。文档属性中的图片策略优先，不授予自动上传权限。'
         + 'Typora 原生六种插入方式保持原样，只有这里显式开启的“插入后接管”才会由墨章执行。',
       )
     })
@@ -407,7 +445,7 @@ export class ImageManagementSettingTab extends SettingTab {
 
   // Typora can keep this tab mounted across a file change without calling onshow.
   documentChanged(): void {
-    this.connectionRequest++
+    this.suspend()
     const panel = this.scopePanelEl
     if (!panel?.isConnected) return
     this.scopeContext = null
@@ -440,12 +478,6 @@ export class ImageManagementSettingTab extends SettingTab {
     if (entry.origin === 'document') return '覆盖：当前文档'
     if (entry.origin === 'folder') return '继承：当前文件夹'
     return '继承：全局默认'
-  }
-
-  private currentDocumentValue(key: keyof ImageScopeOverrides): unknown {
-    const override = this.scopeContext?.documentOverride
-    if (override && override[key] !== undefined) return override[key]
-    return this.scopeContext?.resolved?.settings[key]
   }
 
   private documentOverrideValue(key: keyof ImageScopeOverrides): unknown {
@@ -566,8 +598,8 @@ export class ImageManagementSettingTab extends SettingTab {
     }
 
     addRow('引用模式', 'referenceMode', selectFor('referenceMode', [
-      ['', '继承'], ['local-relative', '本地相对路径'], ['remote-url', '远程 URL'], ['inline', '内嵌本地图片'],
-      ['inline-only', '仅文档内嵌'],
+      ['', '继承'], ['local-relative', '项目相对路径'], ['gallery','集中图库路径'], ['remote-url', '公开云端链接'], ['inline', '文档内嵌'],
+      ...(this.documentOverrideValue('referenceMode') === 'inline-only' ? [['inline-only','仅文档内嵌（旧设置）'] as [string,string]] : []),
     ], value => {
       if (value === '') void this.saveDocumentOverride(ctx, {}, 'referenceMode')
       else void this.saveDocumentOverride(ctx, { referenceMode: value })
@@ -751,13 +783,14 @@ export class ImageManagementSettingTab extends SettingTab {
   private renderLibraryCenterSection(): void {
     this.addSettingTitle('图库中心')
     this.addSetting(s => {
-      s.addName('四视图（只读）')
-      s.addDescription(
-        '当前文档 / 本地图库 / 云端图库 / 任务与诊断；只展示已记录的事实，'
-        + '不联网探测、不新增漂浮标记、不改变图号与题注样式。',
-      )
+      s.addName('本地与云端图库')
+      s.addDescription('按目录浏览、检查与复制。只有“插入文末”会修改当前文档。')
       s.addButton(button => {
-        button.textContent = '刷新'
+        button.textContent = '打开图库管理'
+        button.onclick = () => this.openLibrary()
+      })
+      s.addButton(button => {
+        button.textContent = '查看记录与诊断'
         button.onclick = () => void this.refreshLibraryCenter()
       })
       s.addButton(button => {
@@ -765,13 +798,9 @@ export class ImageManagementSettingTab extends SettingTab {
         button.onclick = () => void this.host.uploadLocalImage()
       })
     })
-    this.addSetting(s => {
-      s.addDescription(div => {
-        this.libraryCenterEl = div
-        div.textContent = '正在读取…'
-      })
-    })
-    void this.refreshLibraryCenter()
+    this.galleryRoot = document.createElement('div')
+    this.libraryCenterEl = document.createElement('div')
+    this.containerEl.append(this.galleryRoot, this.libraryCenterEl)
   }
 
   private async refreshLibraryCenter(): Promise<void> {
@@ -891,7 +920,13 @@ export class ImageManagementSettingTab extends SettingTab {
       const status = await this.host.getCredentialStatus(resolveCredentialReferenceId(profile))
       // A delayed lookup cannot re-enable uploads or restore an earlier profile after a switch.
       if (!select.isConnected || select.value !== 'github' || JSON.stringify(this.host.read()) !== JSON.stringify(current)) return
-      if (!status.configured) {
+      const connected = this.host.githubSession?.()?.selected(profile)
+      if (profile.visibility === 'private' || connected && !connected.writable) {
+        this.host.notify('请先选择有写入权限的公开图库。', 'error')
+        this.render()
+        return
+      }
+      if (!status.configured && !connected) {
         this.host.notify('尚未保存 GitHub Token，无法启用上传服务', 'error')
         this.render()
         return
@@ -921,7 +956,8 @@ export class ImageManagementSettingTab extends SettingTab {
         select.add(new Option('新建远程配置…', ''))
         for (const item of settings.remoteProfiles) {
           select.add(new Option(
-            `${item.owner}/${item.repository}`,
+            (item.name ? item.name + ' · ' : '') + item.owner + '/' + item.repository +
+              (item.visibility === 'private' ? '（私有，暂不支持）' : !item.enabled ? '（停用）' : item.remoteProfileId === settings.defaultRemoteProfileId ? '（默认）' : ''),
             item.remoteProfileId,
           ))
         }
@@ -934,7 +970,8 @@ export class ImageManagementSettingTab extends SettingTab {
           }
           this.selectedRemoteProfileId = select.value
           const current = this.host.read()
-          this.write({ ...current, defaultRemoteProfileId: select.value })
+          const selected = current.remoteProfiles.find(item => item.remoteProfileId === select.value)
+          if (selected?.enabled && selected.visibility !== 'private') this.write({ ...current, defaultRemoteProfileId: select.value })
           this.render()
         }
       })
@@ -947,6 +984,23 @@ export class ImageManagementSettingTab extends SettingTab {
       })
     })
 
+    if (profile?.visibility === 'private') {
+      this.addSetting(s => {
+        s.addName('已保留历史私有图库配置')
+        s.addDescription('暂不支持私有或内部仓库。请新增公开图库；已有本地副本可手动转换。')
+      })
+      return
+    }
+    this.addSetting(s => {
+      s.addName('公开图库名称')
+      s.addDescription('仅支持 GitHub 公开仓库。只读连接无需 Token，上传的图片将公开可见。')
+      s.addInput('text', input => {
+        this.profileName = input
+        input.placeholder = '可选名称'
+        input.maxLength = 64
+        input.value = profile?.name ?? ''
+      })
+    })
     this.addSetting(s => {
       s.addName('Owner')
       s.addInput('text', input => {
@@ -989,6 +1043,25 @@ export class ImageManagementSettingTab extends SettingTab {
 
     this.addSetting(s => {
       s.addName('GitHub Token')
+      const alternatives = profile && settings.remoteProfiles.filter(other => other.enabled &&
+        resolveCredentialReferenceId(other) !== resolveCredentialReferenceId(profile))
+      if (profile && alternatives?.length) s.addSelect(select => {
+        select.add(new Option('使用已有图库凭据…', ''))
+        for (const other of alternatives) select.add(new Option(other.name || other.owner + '/' + other.repository, other.remoteProfileId))
+        select.onchange = async () => {
+          const source = alternatives.find(other => other.remoteProfileId === select.value)
+          select.value = ''
+          if (!source) return
+          const ref = resolveCredentialReferenceId(source)
+          const status = await this.host.getCredentialStatus(ref)
+          if (!select.isConnected || JSON.stringify(settings) !== JSON.stringify(this.host.read())) return
+          if (!status.configured) return this.host.notify('所选图库没有可用的本机凭据', 'error')
+          if (!this.host.confirm('让 ' + profile.owner + '/' + profile.repository + ' 共用 ' + source.owner + '/' + source.repository +
+            ' 的本机凭据？日后更新或删除会影响共用该凭据的图库。')) return
+          const next = upsertRemoteProfile(settings, { ...profile, credentialReferenceId: ref })
+          if (next) { this.write(next); this.render() }
+        }
+      })
       s.addDescription(
         '保存后仅显示「已保存」状态，不会回填明文。删除 Token 会立即把上传服务切回「无」。',
       )
@@ -1024,7 +1097,29 @@ export class ImageManagementSettingTab extends SettingTab {
     })
 
     this.addSetting(s => {
+      const session = this.host.githubSession?.()
+      const active = profile && session?.selected(profile)
       s.addName('凭据与连接状态')
+      const methodName = (cli: boolean | 'anonymous') => cli === 'anonymous' ? '匿名只读' : cli ? 'GitHub CLI' : '本机 Token'
+      if (active) s.addBadge(methodName(active.cli) + ' · 仅本次')
+      if (profile?.enabled && session) for (const cli of active ? [active.cli] : ['anonymous', true, false] as const) s.addButton(button => {
+        const connected = session.selected(profile)
+        const method = methodName(cli)
+        button.textContent = connected ? '断开连接' : cli === 'anonymous' ? '匿名只读连接' : '用' + method + '连接'
+        button.onclick = async () => {
+          if (connected) { await session.disconnect(profile); this.render(); return }
+          this.pendingConnection?.abort()
+          const pending = this.pendingConnection = new AbortController()
+          button.disabled = true
+          try {
+            const ok = await session.connect(profile, repo => !pending.signal.aborted && button.isConnected && this.host.confirm(
+              '使用' + method + '访问公开图库 ' + profile.owner + '/' + profile.repository + '？\n分支：' + repo.branch +
+              '，目录：' + (profile.remoteDirectory || '/') + '。\n仅连接本窗口，不会自动上传。'), cli, pending.signal)
+            if (ok) this.render()
+          } catch (error) { if (!pending.signal.aborted) this.host.notify(githubErrorMessage(error) ?? '连接失败，请检查' + method + '、仓库可见性、分支和目录权限。', 'error') }
+          finally { button.disabled = false }
+        }
+      })
       s.addDescription(div => {
         this.credentialStatusEl = div
         div.textContent = '正在读取凭据状态…'
@@ -1037,6 +1132,16 @@ export class ImageManagementSettingTab extends SettingTab {
 
     this.addSetting(s => {
       s.addName('远程配置操作')
+      if (profile) s.addButton(button => {
+        button.textContent = profile.enabled ? '停用图库' : '启用图库'
+        button.onclick = () => {
+          const current = this.host.read()
+          if (JSON.stringify(this.currentRemoteProfile(current)) !== JSON.stringify(profile)) return
+          const remoteProfiles = current.remoteProfiles.map(p => p.remoteProfileId === profile.remoteProfileId ? { ...p, enabled: !p.enabled } : p)
+          this.write({ ...current, remoteProfiles, ...(profile.enabled && current.defaultRemoteProfileId === profile.remoteProfileId && { uploadService: 'none' as const }) })
+          this.render()
+        }
+      })
       s.addButton(button => {
         button.textContent = '保存远程配置'
         button.onclick = () => this.saveRemoteFromInputs()
@@ -1047,12 +1152,10 @@ export class ImageManagementSettingTab extends SettingTab {
         button.onclick = () => {
           const current = this.host.read()
           if (!profile || profile.remoteProfileId !== this.selectedRemoteProfileId) return
-          const remaining = current.remoteProfiles.filter(item => item.remoteProfileId !== profile.remoteProfileId)
-          if (remaining.length === current.remoteProfiles.length) return
-          this.selectedRemoteProfileId = remaining.find(item => item.remoteProfileId === current.defaultRemoteProfileId)?.remoteProfileId
-            ?? remaining.find(item => item.enabled)?.remoteProfileId ?? remaining[0]?.remoteProfileId ?? null
-          this.write({ ...current, remoteProfiles: remaining, defaultRemoteProfileId: this.selectedRemoteProfileId,
-            uploadService: 'none' })
+          const next = removeRemoteProfile(current,profile.remoteProfileId)
+          if (!next) return
+          this.selectedRemoteProfileId = next.defaultRemoteProfileId
+          this.write(next)
           this.host.notify('已清除当前远程配置，上传服务已关闭。其他配置和本机安全存储中的 Token 仍保留。'
             + '如需删除请使用「删除 Token」，并核对共享范围。')
           this.render()
@@ -1090,6 +1193,12 @@ export class ImageManagementSettingTab extends SettingTab {
       el.textContent = '保存 Owner / Repository 后即可保存 Token。'
       return
     }
+    const repo = this.host.githubSession?.()?.selected(profile)
+    if (repo) {
+      el.textContent = '当前窗口：' + (repo.cli === 'anonymous' ? '匿名只读' : repo.cli ? 'GitHub CLI' : '本机 Token') + ' 已连接 · 公开' +
+        ' · 目录可读 · ' + (repo.writable ? '仓库允许推送，实际写入待验证' : '未确认写权限')
+      return
+    }
     const status = await this.host.getCredentialStatus(resolveCredentialReferenceId(profile))
     if (this.credentialStatusEl !== el) return
     if (status.backend === 'unavailable') {
@@ -1117,8 +1226,11 @@ export class ImageManagementSettingTab extends SettingTab {
       this.host.notify('Token 格式无效：不能包含空白字符，长度应在 8–512 之间', 'error')
       return
     }
+    const ref = resolveCredentialReferenceId(profile)
+    const shared = current.remoteProfiles.filter(other => resolveCredentialReferenceId(other) === ref).length
+    if (shared > 1 && !this.host.confirm('此凭据由 ' + shared + ' 个图库共用，确认一起更新？')) return
     const result = await this.host.saveCredential(
-      resolveCredentialReferenceId(profile),
+      ref,
       token,
     )
     if (!result.ok) {
@@ -1172,14 +1284,23 @@ export class ImageManagementSettingTab extends SettingTab {
     target.setAttribute('role','status')
     target.textContent = '正在检查图床凭据…'
     try {
+      const session = this.host.githubSession?.()
+      if (session?.selected(profile)) {
+        this.pendingConnection?.abort()
+        const pending = this.pendingConnection = new AbortController()
+        const repo = await session.verify(profile, pending.signal)
+        if (live()) target.textContent = '公开仓库、分支和目录读取通过。图片直链使用时逐个验证。' +
+          (repo.writable ? '仓库允许推送，未试写文件。' : '未确认写入权限。')
+        return
+      }
       const status = await this.host.getCredentialStatus(resolveCredentialReferenceId(profile))
       if (!live()) return
       if (!status.configured) { target.textContent = '尚未保存凭据，请先保存后再测试连接。'; return }
       target.textContent = '正在测试图床连接…'
       const result = await this.host.testConnection(profile)
       if (live()) this.renderConnectionResult(result)
-    } catch {
-      if (live()) target.textContent = '未能完成连接检测，请检查凭据存储与网络后重试。'
+    } catch (error) {
+      if (live()) target.textContent = githubErrorMessage(error) ?? '未能完成连接检测，请检查凭据存储与网络后重试。'
     }
   }
 
@@ -1204,6 +1325,7 @@ export class ImageManagementSettingTab extends SettingTab {
     }
 
     const existing = this.currentRemoteProfile(current)
+    if (existing?.visibility === 'private') return
     const remoteProfileId = this.selectedRemoteProfileId
       ?? existing?.remoteProfileId
       ?? DEFAULT_REMOTE_PROFILE_ID
@@ -1214,14 +1336,16 @@ export class ImageManagementSettingTab extends SettingTab {
     const validation = validateRemoteProfile({
       remoteProfileId,
       provider: 'github',
+      name: this.profileName?.value,
+      visibility: 'public',
       owner: values.owner,
       repository: values.repository,
       branch: values.branch,
       remoteDirectory: values.remoteDirectory,
       urlStrategy: 'raw',
-      customUrlBase: '',
+      customUrlBase: existing?.customUrlBase ?? '',
       credentialReferenceId: referenceId,
-      enabled: true,
+      enabled: existing?.enabled ?? true,
     })
     if (!validation.ok || !validation.normalized) {
       this.host.notify(`远程配置无效：${validation.problems.join(', ')}`, 'error')
@@ -1262,8 +1386,54 @@ export class ImageManagementSettingTab extends SettingTab {
     }
   }
 
+  private async migrate(button: HTMLButtonElement) {
+    const host = this.host.migration?.(), before = this.host.read(), source = before.globalLibrary.root
+    if (!host || !before.initialized || !source || this.moving) return
+    const task = this.moving = new AbortController()
+    const current = () => !task.signal.aborted && this.libraryPathDraft === source && this.host.read().globalLibrary.root === source
+    button.disabled = true
+    try {
+      const target = await this.host.pickDirectory(source)
+      if (!target || !current()) return
+      const plan = await previewLibraryMigration(source,target,task.signal)
+      if (!current()) return
+      const count = host.references(plan.fromRoot)
+      if (!this.host.confirm([
+        '迁移图库并切换默认目录？', '源：' + plan.fromRoot, '目标：' + plan.toRoot,
+        '共 ' + plan.fileCount + ' 个文件，复用 ' + plan.reused + ' 个。需 ' + formatBytes(plan.required) + '，可用 ' + formatBytes(plan.freeBytes) + '。',
+        '当前文稿引用：' + (count ?? '未统计') + '。未扫描其他文稿。',
+        '保留旧图库，不改写任何文稿。仅复制 images 目录内文件，校验后切换。',
+      ].join('\n')) || !current()) return
+      const result = await this.host.initialize(target,{ allowNonEmpty:false })
+      if (!result.ok || !current()) throw Error('INVALID_ROOT')
+      const copied = await host.assets.applyPathMigration(plan,{ current })
+      if (!copied.ok) throw Error(copied.error)
+      if (!current()) return
+      const settings = this.host.read()
+      this.write({ ...settings, globalLibrary: { ...settings.globalLibrary, root: target } })
+      this.host.notify('图库已迁移并校验，原文件和文稿引用已保留。')
+      this.render()
+    } catch (error) {
+      if (!current()) return
+      const code = error instanceof Error ? error.message.split(':')[0] : ''
+      const details: Record<string,string> = {
+        TARGET_CONFLICT:'目标存在同名不同内容的文件，请另选目录。', NESTED_PATH:'源目录和目标不能相同或互相包含。',
+        INVALID_ROOT:'请从已初始化的图库迁移到空目录或已有图库。', INSUFFICIENT_SPACE:'目标空间不足或无法确认。',
+        SOURCE_CHANGED:'源文件已变化，请重新预览。', INDEX_UPDATE_FAILED:'文件已复制，但索引更新失败。',
+      }
+      this.host.notify('未切换图库。' + (details[code] ?? '请检查 images 目录是否为空、权限、链接及文件完整性。'), 'error')
+    } finally {
+      button.disabled = false
+      if (this.moving === task) this.moving = undefined
+    }
+  }
+
   private async initialize(): Promise<void> {
-    const initial = await this.host.inspect(this.libraryPathDraft)
+    const draft = this.libraryPathDraft
+    const view = this.statusEl
+    const live = () => draft === this.libraryPathDraft && view === this.statusEl
+    const initial = await this.host.inspect(draft)
+    if (!live()) return
     if (!initial.ok && initial.code !== 'DIRECTORY_NOT_EMPTY' && initial.code !== 'PATH_MISSING') {
       if (this.statusEl) this.statusEl.textContent = inspectionMessage(initial)
       this.host.notify(inspectionMessage(initial), 'error')
@@ -1278,7 +1448,9 @@ export class ImageManagementSettingTab extends SettingTab {
       if (!allowNonEmpty) return
     }
 
-    const result = await this.host.initialize(this.libraryPathDraft, { allowNonEmpty })
+    if (!live()) return
+    const result = await this.host.initialize(draft, { allowNonEmpty })
+    if (!live()) return
     if (!result.ok) {
       const message = result.error ?? result.inspection.code
       if (this.statusEl) this.statusEl.textContent = `初始化失败：${message}`
@@ -1287,7 +1459,7 @@ export class ImageManagementSettingTab extends SettingTab {
     }
 
     const current = this.host.read()
-    const normalizedPath = result.inspection.normalizedPath ?? this.libraryPathDraft
+    const normalizedPath = result.inspection.normalizedPath ?? draft
     this.write({
       ...current,
       enabled: true,

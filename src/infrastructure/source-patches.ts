@@ -22,6 +22,11 @@ export function editSourceLines(
   deletions: ReadonlySet<number> = new Set(),
   insertions: ReadonlyMap<number, readonly string[]> = new Map(),
 ): string {
+  return applySourcePatches(source,planSourceLines(source,replacements,deletions,insertions))
+}
+
+export function planSourceLines(source: string, replacements: ReadonlyMap<number, string>,
+  deletions: ReadonlySet<number>, insertions: ReadonlyMap<number, readonly string[]>): SourcePatch[] {
   const lines = source.split(/\r\n|\r|\n/)
   const breaks = source.match(/\r\n|\r|\n/g) ?? []
   const patches: SourcePatch[] = []
@@ -42,5 +47,5 @@ export function editSourceLines(
     emitted ||= values.length > 0
     start += before.length
   }
-  return applySourcePatches(source, patches)
+  return patches
 }

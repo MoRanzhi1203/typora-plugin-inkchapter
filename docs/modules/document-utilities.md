@@ -9,6 +9,8 @@
 - **锚定真实 editor shell/viewport**（非整个 Electron 窗口；DevTools/侧栏可改视口）。
 - **Authority-driven，禁止 polling**：诊断/几何/滚动/日志 summary 全部事件驱动 + coalesced rAF / 有限 quiescence；`setInterval` 全面禁止。
 
+![编辑区右上角的三个入口](../illustrations/hub.svg)
+
 ## §2 UI 几何与 selector 契约
 
 - **TREE OWNERSHIP ≠ ROOT LAYOUT AUTHORITY**：
@@ -72,6 +74,10 @@
 - **残差**：`WORDCOUNT_POPUP_OPEN_NAVIGATION=PENDING_USER_MANUAL`、多显示器 DPI 与 `HIDE` 分支仅单测覆盖（见 [known-gaps](../roadmap/known-gaps-and-deferred-work.md) §B）。
 
 ## §3 Document Diagnostics（文档检测）
+
+![检测列表中表格缺少表名、标题冗余加粗和代码块缺少名称三条记录](../illustrations/diagnostics.png)
+
+*示例中，表格和代码块要点“处理”补名称；标题多余的加粗标记可点“修复”。*
 
 - **单一 authority**：`DocumentDiagnosticsAuthority` 持有**每个活动文档一份已提交 snapshot**；`computeDocumentDiagnostics` 纯函数消费既有 canonical facts，UI（drawer/toolbar）只读 snapshot，绝不复制 validator 逻辑。
 - 快照按活动文档、修订、结构来源及诊断内容去重。切换文档丢弃旧结果，停用检测撤回快照。
@@ -729,6 +735,8 @@
 
 ## §4 Edit Guard（编辑锁定）
 
+锁定后状态方块显示细外框，顶部按钮切换为“解锁”。选择和复制仍可用。要核对磁盘版本，请打开检测页的恢复入口或运行“墨章：文档版本与恢复”。
+
 - **per-documentKey 软锁**（非文件系统锁，禁 chmod/ACL/只读属性）。
 - LOCK 后：阻止 typing/IME/Backspace/Delete/Enter/Paste/Cut/Drop（`decision=BLOCK`，Markdown source 不变）；允许 selection/copy/scroll/diagnostics/locate/↑↓/outline 导航/文档切换。
 - 优先原生可逆 contenteditable/read-only；**禁止全编辑区 `pointer-events:none`**（透明吞事件是假修复）。
@@ -772,6 +780,8 @@
 - 最终日志：`DOCUMENT-UTILITY-SCROLL-OPERATION`（legacy 250ms 样本仅 `legacySampleOnly=true`，不再产生 decision=FAIL）。
 
 ## §6 运行时验证纪律与归因
+
+![如何证明运行的是刚构建的版本？](../illustrations/runtime.svg)
 
 - **真实 Runtime 是唯一验收**：进程/window/vault/SHA/buildId/initializationCount/真实 BCR/真实交互逐项验证；"TSC/VITEST/BUILD/SHA 全绿但用户屏幕无 UI = 假闭环"。
 - **ResizeObserver 归因**：temporal correlation ≠ causal；归因 enum 只允许 `ATTRIBUTED_TO_DOCUMENT_UTILITIES / ATTRIBUTED_TO_EXTERNAL_RESIZE / MIXED / UNPROVEN`；`feedbackLoopConfirmedCount=0` 时禁止归因 utility-only；`resizeObserverCallbackCount === resizeObserverEpoch`（单一计数 authority，`DOCUMENT-UTILITY-AUDIT-CONSISTENCY` difference=0）。

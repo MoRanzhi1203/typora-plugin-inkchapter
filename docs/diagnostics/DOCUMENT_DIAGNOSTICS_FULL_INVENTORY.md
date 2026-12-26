@@ -33,6 +33,8 @@
 
 ## 1. 统计口径（必须先读）
 
+![统计诊断结果时，先分清计数单位](../illustrations/counting.svg)
+
 ### 1.1 规则家族与具体代码分开计数
 
 “规则家族”指注册表 DOCUMENT_DIAGNOSTIC_RULE_REGISTRY 的一个 familyId（document-diagnostic-location.ts:542-954）。92 个家族中：

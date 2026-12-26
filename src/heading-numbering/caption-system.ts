@@ -13,6 +13,8 @@
  *   independent captions and historical records cannot re-bind by content.
  */
 
+import type { CaptionNumberControls } from './object-numbering-engine'
+
 export type CaptionTargetType = 'table' | 'figure' | 'code'
 
 export interface CaptionTypeConfig {
@@ -33,7 +35,7 @@ export const CAPTION_TYPE_CONFIG: Record<CaptionTargetType, CaptionTypeConfig> =
 
 // ── User-facing settings (entry point for a future settings UI) ─────
 
-export interface CaptionTypeSettings {
+export interface CaptionTypeSettings extends CaptionNumberControls {
   enabled: boolean
   position: 'above' | 'below'
   prefix: string

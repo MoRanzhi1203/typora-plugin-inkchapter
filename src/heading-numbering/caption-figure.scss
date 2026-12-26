@@ -1,2 +1,5 @@
 #write .inkchapter-source-caption-figure { text-align: center; }
 #write .inkchapter-caption-figure { text-align: center; }
+#write .inkchapter-source-caption-figure:not(:has(.md-expand)) a[data-inkchapter-figure-fallback]::after {
+  content: ' ' attr(data-inkchapter-figure-fallback);
+}

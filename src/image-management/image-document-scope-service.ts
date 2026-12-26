@@ -8,7 +8,7 @@
 
 import * as path from 'path'
 import type { ImageSettings } from './image-settings'
-import type { ImageScopeStore } from './image-scope-store'
+import type { ImageScopeStore, ScopePublication } from './image-scope-store'
 import {
   findDocumentScope,
   normalizeScopePath,
@@ -31,6 +31,7 @@ export interface ImageScopeContext {
   resolved: ResolvedImageScope
   documentOverride: ImageScopeOverrides | null
   folderOverride: ImageScopeOverrides | null
+  preview(kind: 'document' | 'folder', overrides: ImageScopeOverrides, withoutDocument?: boolean): ResolvedImageScope
   canSave(entries: readonly ImageScopeEntry[]): boolean
 }
 
@@ -68,6 +69,14 @@ export class ImageDocumentScopeService {
     const globalVersion = JSON.stringify(globalSettings)
     return {
       documentPath, folderPath, resolved, documentOverride, folderOverride,
+      preview: (kind, overrides, withoutDocument = false) => {
+        const target = kind === 'document' ? documentPath : folderPath
+        if (!target) throw Error('SCOPE_CHANGED')
+        const next = entries.filter(e => !(e.kind === kind && scopePathKey(e.path) === scopePathKey(target)) &&
+          !(withoutDocument && e.kind === 'document'))
+        if (Object.keys(overrides).length) next.push({ kind, path: target, overrides, updatedAt: '' })
+        return resolveImageSettingsForDocument({ globalSettings, documentPath, entries: next })
+      },
       canSave: latest => current() && JSON.stringify(latest) === version &&
         JSON.stringify(this.options.getGlobalSettings()) === globalVersion,
     }
@@ -87,18 +96,18 @@ export class ImageDocumentScopeService {
     return this.options.store.list()
   }
 
-  async setDocumentScope(overrides: ImageScopeOverrides, context?: ImageScopeContext): Promise<void> {
+  async setDocumentScope(overrides: ImageScopeOverrides, context?: ImageScopeContext, publication?: ScopePublication): Promise<void> {
     const documentPath = this.options.getActiveDocumentPath()
     if (!documentPath) throw new Error('NO_ACTIVE_DOCUMENT')
     if (context && context.documentPath !== documentPath) throw Error('SCOPE_CHANGED')
-    await this.options.store.setDocument(documentPath, overrides, context?.canSave)
+    await this.options.store.setDocument(documentPath, overrides, context?.canSave, publication)
   }
 
-  async setFolderScope(overrides: ImageScopeOverrides, context?: ImageScopeContext): Promise<void> {
+  async setFolderScope(overrides: ImageScopeOverrides, context?: ImageScopeContext, publication?: ScopePublication): Promise<void> {
     const folderPath = this.getActiveFolderPath()
     if (!folderPath) throw new Error('NO_ACTIVE_FOLDER')
     if (context && context.folderPath !== folderPath) throw Error('SCOPE_CHANGED')
-    await this.options.store.setFolder(folderPath, overrides, context?.canSave)
+    await this.options.store.setFolder(folderPath, overrides, context?.canSave, publication)
   }
 
   async clearDocumentScope(context?: ImageScopeContext): Promise<void> {

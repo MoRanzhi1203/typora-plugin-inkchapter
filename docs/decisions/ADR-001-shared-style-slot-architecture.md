@@ -12,6 +12,8 @@ InkChapter supports two heading structure modes: strict (H1 = document title, un
 
 **Define 5 shared style slots S1-S5** that both strict and loose reference:
 
+![Shared slots: S1 maps to H2 in strict mode and H1 in loose mode](../illustrations/slots-adr.svg)
+
 | Slot | Strict Physical | Loose Physical |
 |------|----------------|----------------|
 | S1   | H2             | H1             |

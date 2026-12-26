@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="357" viewBox="0 0 960 357" role="img" aria-labelledby="title" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif">
+<title id="title">安装完整包：先看解压后的目录层级</title>
+<rect x="1" y="1" width="958" height="355" rx="18" fill="#fbfcfc" stroke="#c7d8de"/>
+<rect x="31" y="28" width="6" height="27" rx="3" fill="#007365" stroke="none"/>
+<text x="53" y="51" font-size="27" font-weight="700" fill="#162e40" text-anchor="start">安装完整包：先看解压后的目录层级</text>
+<text x="925" y="49" font-size="18" font-weight="500" fill="#415c6d" text-anchor="end">操作流程</text>
+<path d="M32 74H928" stroke="#c7d8de" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<path d="M217 126H442m-8 -7 8 7-8 7" stroke="#86a4ae" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<circle cx="180" cy="126" r="27" fill="#dff3eb" stroke="none"/>
+<text x="180" y="134" font-size="22" font-weight="700" fill="#007365" text-anchor="middle">01</text>
+<text x="180" y="191" font-size="24" font-weight="700" fill="#162e40" text-anchor="middle">核对安装包</text>
+<text x="180" y="227" font-size="20" font-weight="400" fill="#415c6d" text-anchor="middle">下载 plugin.zip</text>
+<text x="180" y="256" font-size="20" font-weight="400" fill="#415c6d" text-anchor="middle">核对 SHA-256</text>
+<path d="M517 126H742m-8 -7 8 7-8 7" stroke="#86a4ae" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<circle cx="480" cy="126" r="27" fill="#e7effd" stroke="none"/>
+<text x="480" y="134" font-size="22" font-weight="700" fill="#2957a3" text-anchor="middle">02</text>
+<text x="480" y="191" font-size="24" font-weight="700" fill="#162e40" text-anchor="middle">解压到插件目录</text>
+<text x="480" y="227" font-size="20" font-weight="400" fill="#415c6d" text-anchor="middle">ranzhi.inkchapter 下</text>
+<text x="480" y="256" font-size="20" font-weight="400" fill="#415c6d" text-anchor="middle">直接看到下方两项</text>
+<circle cx="780" cy="126" r="27" fill="#ffefdf" stroke="none"/>
+<text x="780" y="134" font-size="22" font-weight="700" fill="#a34b20" text-anchor="middle">03</text>
+<text x="780" y="191" font-size="24" font-weight="700" fill="#162e40" text-anchor="middle">重启并启用</text>
+<text x="780" y="227" font-size="20" font-weight="400" fill="#415c6d" text-anchor="middle">社区插件管理 → 墨章</text>
+<text x="780" y="256" font-size="20" font-weight="400" fill="#415c6d" text-anchor="middle">运行“检查插件状态”</text>
+<rect x="32" y="282" width="896" height="52" rx="9" fill="#dff3eb" stroke="none"/>
+<text x="480" y="316" font-size="20" font-weight="600" fill="#007365" text-anchor="middle">manifest.json  和  main.js  应直接位于同一插件目录，中间不再套一层文件夹。</text>
+</svg>

@@ -7,9 +7,26 @@
  * - 读取侧唯一权威：缺失或非法字段一律按默认值补齐，绝不因配置损坏阻断插件启动。
  */
 
+import { shareModes, validLocations } from '../settings/image-policy'
+import type { ImagePolicy, ImageSaveLocation, ImageShareMode } from '../settings/image-policy'
+export * from '../settings/image-policy'
+
+export function imagePolicy(settings: ImageSettings): ImagePolicy {
+  const mode = settings.referenceMode
+  return { saveLocations:settings.saveLocations, shareMode:settings.shareMode,
+    referenceMode:mode === 'local-relative' ? 'project' : mode === 'remote-url' ? 'cloud' : mode === 'inline-only' ? 'inline' : mode }
+}
+export function applyImagePolicy(settings: ImageSettings, policy?: Partial<ImagePolicy>): ImageSettings {
+  if (!policy) return settings
+  const { saveLocations, referenceMode, shareMode } = { ...imagePolicy(settings), ...policy }
+  return { ...settings, saveLocations, shareMode,
+    referenceMode:referenceMode === 'project' ? 'local-relative' : referenceMode === 'cloud' ? 'remote-url' : referenceMode,
+    // A document may narrow, never expand, the locally approved public insertion policy.
+    autoUpload:settings.autoUpload && settings.saveLocations.includes('cloud') && saveLocations.includes('cloud') }
+}
 export type ImageStorageMode = 'local-first' | 'remote-first' | 'dual-storage'
 export type ImagePlacement = 'relative' | 'document' | 'project' | 'global' | 'preserve'
-export type ImageReferenceMode = 'local-relative' | 'remote-url' | 'inline' | 'inline-only'
+export type ImageReferenceMode = 'gallery' | 'local-relative' | 'remote-url' | 'inline' | 'inline-only'
 /**
  * 上传服务。`none` 表示墨章不发起任何新上传、不新增远程位置与双链；
  * 历史远程 URL 仍可正常打开与保留。`github` 只提供上传能力，不会因为
@@ -58,6 +75,9 @@ export const CACHE_MAX_SIZE_OPTIONS_MB = [256, 512, 1024] as const
 
 export interface ImageRemoteProfile {
   remoteProfileId: string
+  name?: string
+  /** Expected visibility, never a request to change repository settings. */
+  visibility?: 'private' | 'public'
   provider: ImageRemoteProvider
   owner: string
   repository: string
@@ -93,6 +113,9 @@ export interface ImageSettings {
   documentResourceDirectory: string
   placement: ImagePlacement
   projectRoot: string
+  saveLocations: ImageSaveLocation[]
+  shareMode: ImageShareMode
+  /** Legacy preference retained for downgrade only. */
   storageMode: ImageStorageMode
   referenceMode: ImageReferenceMode
   /** 默认 `none`：未显式启用 GitHub 时绝不发起上传。 */
@@ -130,6 +153,8 @@ export const DEFAULT_IMAGE_SETTINGS: ImageSettings = {
   documentResourceDirectory: 'assets/images',
   placement: 'relative',
   projectRoot: '',
+  saveLocations: ['project'],
+  shareMode: 'mixed',
   storageMode: 'dual-storage',
   referenceMode: 'local-relative',
   uploadService: 'none',
@@ -230,6 +255,10 @@ export function validateRemoteProfile(raw: unknown): RemoteProfileValidation {
 
   const remoteProfileId = typeof input.remoteProfileId === 'string' ? input.remoteProfileId.trim() : ''
   if (!remoteProfileId) problems.push('REMOTE_PROFILE_ID_REQUIRED')
+  const name = typeof input.name === 'string' ? input.name.trim() : ''
+  if (name.length > 64 || /[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(name)) problems.push('NAME_INVALID')
+  const visibility = input.visibility
+  if (visibility !== undefined && visibility !== 'private' && visibility !== 'public') problems.push('VISIBILITY_INVALID')
 
   const owner = typeof input.owner === 'string' ? input.owner.trim() : ''
   if (!GITHUB_OWNER_RE.test(owner)) problems.push('OWNER_INVALID')
@@ -264,6 +293,8 @@ export function validateRemoteProfile(raw: unknown): RemoteProfileValidation {
     problems: [],
     normalized: {
       remoteProfileId,
+      ...(name && { name }),
+      ...(visibility && { visibility }),
       provider: 'github',
       owner,
       repository,
@@ -334,7 +365,7 @@ function resolveStorageMode(value: unknown): ImageStorageMode {
 }
 
 function resolveReferenceMode(value: unknown): ImageReferenceMode {
-  return value === 'remote-url' || value === 'inline' || value === 'inline-only' ? value : 'local-relative'
+  return value === 'gallery' || value === 'remote-url' || value === 'inline' || value === 'inline-only' ? value : 'local-relative'
 }
 
 /**
@@ -394,6 +425,17 @@ export function resolveImageSettings(
     ? requestedDefault
     : null
 
+  const target = resolvedProfiles.find(p => p.enabled && (!defaultRemoteProfileId || p.remoteProfileId === defaultRemoteProfileId))
+  const restricted = target?.visibility === 'private'
+  const legacy = raw?.saveLocations === undefined
+  let referenceMode = resolveReferenceMode(raw?.referenceMode)
+  if (legacy && referenceMode === 'local-relative' && raw?.placement === 'global') referenceMode = 'gallery'
+  if (restricted && referenceMode === 'remote-url') referenceMode = 'local-relative'
+  const saveLocations: ImageSaveLocation[] = validLocations(raw?.saveLocations) ? [...raw.saveLocations]
+    : referenceMode === 'inline-only' || referenceMode === 'inline' ? []
+    : referenceMode === 'gallery' ? ['gallery'] : referenceMode === 'remote-url' ? ['cloud'] : ['project']
+  if (legacy && !restricted && raw?.autoUpload === true && raw.uploadService === 'github' &&
+      referenceMode !== 'inline-only' && referenceMode !== 'inline' && !saveLocations.includes('cloud')) saveLocations.push('cloud')
   return {
     schemaVersion: 1,
     enabled: raw?.enabled === true,
@@ -408,9 +450,11 @@ export function resolveImageSettings(
       || raw?.placement === 'document' || raw?.placement === 'preserve' ? raw.placement : 'relative',
     projectRoot: resolveOptionalAbsolutePath(raw?.projectRoot),
     storageMode: resolveStorageMode(raw?.storageMode),
-    referenceMode: resolveReferenceMode(raw?.referenceMode),
+    referenceMode,
+    saveLocations:restricted ? saveLocations.filter(k=>k!=='cloud') : saveLocations,
+    shareMode:typeof raw?.shareMode === 'string' && Object.hasOwn(shareModes,raw.shareMode) ? raw.shareMode : 'mixed',
     uploadService: resolveUploadService(raw?.uploadService, resolvedProfiles),
-    autoUpload: raw?.autoUpload === true,
+    autoUpload: !restricted && raw?.autoUpload === true,
     autoLocalizeOnInsert: raw?.autoLocalizeOnInsert === true,
     namingStrategy: resolveNamingStrategy(raw?.namingStrategy),
     compressionMode: resolveCompressionMode(raw?.compressionMode),
@@ -419,6 +463,14 @@ export function resolveImageSettings(
     remoteProfiles: resolvedProfiles,
     limits,
   }
+}
+
+/** 清除当前配置时保留其他仓库及凭据，关闭上传服务。 */
+export function removeRemoteProfile(current:ImageSettings,id:string):ImageSettings|null {
+  const remaining = current.remoteProfiles.filter(item=>item.remoteProfileId!==id)
+  if (remaining.length===current.remoteProfiles.length) return null
+  const selected = remaining.find(item=>item.remoteProfileId===current.defaultRemoteProfileId) ?? remaining.find(item=>item.enabled) ?? remaining[0]
+  return { ...current,remoteProfiles:remaining,defaultRemoteProfileId:selected?.remoteProfileId ?? null,uploadService:'none' }
 }
 
 /**

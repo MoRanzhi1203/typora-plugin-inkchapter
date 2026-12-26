@@ -1,5 +1,7 @@
+import { ObjectExportError } from './export-object-links'
+import { bindWebObjects } from './web-object-links'
 import type { ExportNumbers } from './export-numbers'
-import { documentCss } from './document-typography'
+import { documentCss, professionalExport, tableCss } from './document-typography'
 import { ExportImageError } from '../infrastructure/export-local-image'
 import { validateImageData } from '../image-management/image-validation'
 
@@ -24,6 +26,10 @@ interface Exporter {
 // Strip only editor projection, including the actual language bar (whose
 // text would otherwise become code). This does not need a numbering plan.
 function removeEditorProjection(root: DocumentFragment): void {
+  // Only Typora's leading metadata block is non-body. Fenced examples stay visible.
+  root.querySelectorAll('.inkchapter-meta-bar[data-inkchapter-ui-root]').forEach(el=>el.remove())
+  const first = root.firstElementChild
+  if (first?.matches('pre.md-meta-block, [mdtype="meta_block"].md-meta-block')) first.remove()
   // The HTML/PDF path clones the equation host. PNG can return only the
   // MathJax container, with Typora's selection still painted on its SVG.
   for (const host of root.querySelectorAll('.md-math-block[mdtype="math_block"], .md-math-block.mathjax-block')) {
@@ -49,7 +55,7 @@ function removeEditorProjection(root: DocumentFragment): void {
 }
 
 function withoutEditorProjection(html: string): string {
-  if (!/inkchapter-(?:content-toolbar|code-folded|fold-|langbar|toc-number|toc-hidden)|in-text-selection|md-focus/.test(html)) return html
+  if (!/inkchapter-(?:meta-bar|content-toolbar|code-folded|fold-|langbar|toc-number|toc-hidden)|in-text-selection|md-focus|md-meta-block/.test(html)) return html
   const template = document.createElement('template')
   template.innerHTML = html
   removeEditorProjection(template.content)
@@ -68,7 +74,7 @@ export function bindNumberedHtml(api: Exporter | undefined, resolve: () => Expor
       const plan = resolve()
       if (plan) return numberHtmlFragment(document, html, plan)
     } catch (error) {
-      if (error instanceof ExportImageError) {
+      if (error instanceof ExportImageError || error instanceof ObjectExportError) {
         report?.(error.message)
         throw error
       }
@@ -122,11 +128,12 @@ export function numberHtmlFragment(doc: Document, html: string, plan: ExportNumb
   const template = doc.createElement('template')
   template.innerHTML = html
   const root = template.content
+  const full=professionalExport(plan.typography)
   removeEditorProjection(root)
   const blocks = Array.from(root.children)
   function styleCaption(p: Element, below: boolean, target: Element) {
     const code = target.matches('pre')
-    if (plan.typography) p.setAttribute('data-caption-kind',code ? 'code' : target.querySelector('img') ? 'figure' : 'table')
+    if (full || plan.typography && target.matches('table,figure.table-figure')) p.setAttribute('data-caption-kind',code ? 'code' : target.matches('.md-math-block,[mdtype=math_block]') ? 'formula' : target.querySelector('img') ? 'figure' : 'table')
     p.setAttribute('role', 'caption')
     const style = (p as HTMLElement).style
     const follows = !style.textAlign && !p.hasAttribute('align')
@@ -135,7 +142,7 @@ export function numberHtmlFragment(doc: Document, html: string, plan: ExportNumb
     style.fontSize = '90%'
     style.margin = below ? '6px 0 20px' : '20px 0 6px'
     const picture = target.querySelector<HTMLImageElement>('img:only-of-type')
-    if (!plan.typography && follows && picture && target.querySelectorAll('img').length === 1 &&
+    if (!full && follows && picture && target.querySelectorAll('img').length === 1 &&
       /^\d+(?:\.\d+)?(?:%|px)$/.test(picture.style.width)) {
       style.width = picture.style.width
       style.maxWidth = '100%'
@@ -158,7 +165,7 @@ export function numberHtmlFragment(doc: Document, html: string, plan: ExportNumb
       el.style.marginTop = el.style.marginBottom = '0'
     })
     const label = /^((?:图|表|代码|Figure|Table|Code)\s*[\dA-Z]+(?:[.-]\d+)*)(?=\s+\S)/i.exec(p.textContent ?? '')
-    if (!plan.typography && label && p.childNodes.length === 1 && p.firstChild?.nodeType === 3) {
+    if (!full && label && p.childNodes.length === 1 && p.firstChild?.nodeType === 3) {
       const span = doc.createElement('span')
       span.style.fontWeight = '500'
       span.textContent = label[1]
@@ -185,7 +192,7 @@ export function numberHtmlFragment(doc: Document, html: string, plan: ExportNumb
   }
   const pictures=blocks.filter(el => el.matches('p,figure:not(.table-figure)') &&
     !el.textContent?.trim() && el.querySelectorAll('img').length === 1)
-  if (plan.typography) pictures.forEach(p=>p.setAttribute('data-document-picture',''))
+  if (full) pictures.forEach(p=>p.setAttribute('data-document-picture',''))
   if (plan.imageData) root.querySelectorAll('img[src]').forEach(img=>{
     const data=plan.imageData!(img.getAttribute('src')!)
     if (data) img.setAttribute('src',data)
@@ -279,6 +286,8 @@ export function numberHtmlFragment(doc: Document, html: string, plan: ExportNumb
       pre.replaceChildren(code)
     }
   })
+  if (plan.links) bindWebObjects(root, plan.links, { figure:pictures, table:normalTables, code:fences, formula:math }, styleCaption)
+  root.querySelectorAll('pre.md-fences .CodeMirror textarea').forEach(el => el.remove())
   root.querySelectorAll('[data-inkchapter-toolbar],button[class*="inkchapter-"],.inkchapter-content-block-toolbar').forEach(el => el.remove())
   root.querySelectorAll('*').forEach(el => {
     if (el.hasAttribute('style')) (el as HTMLElement).style?.removeProperty('--ic-table-gap')
@@ -289,36 +298,46 @@ export function numberHtmlFragment(doc: Document, html: string, plan: ExportNumb
     // Keep each leading label inside its printable object. A native caption
     // can move with the first table row without making a long table unbreakable.
     for (const target of tables) {
-      const table=target.matches('table')?target:target.querySelector('table')
+      const table = target.closest('table') ?? target.querySelector('table')
+      // Chromium otherwise wraps a long caption at the intrinsic width of
+      // two tiny cells, sometimes putting only a few characters on each line.
+      if (table && plan.typography.tableMode === 'auto' && plan.typography.tableStyle !== 'native' &&
+          !table.hasAttribute('width') && !table.style.width && !table.style.minWidth && !table.style.minInlineSize) {
+        const length = table.caption?.querySelector('p[role=caption]')?.textContent?.trim().length ?? 0
+        // The PNG viewport resets minimum widths. This bounded minimum is safe even there.
+        if (length > 18) table.style.setProperty('min-inline-size', 'min(100%, ' + Math.min(length, 34) + 'em)', 'important')
+      }
       const label=target.previousElementSibling
       if (!table || table.querySelector('caption') || !label?.matches('p[data-caption-kind=table]')) continue
       const caption=doc.createElement('caption')
       caption.append(label)
       table.prepend(caption)
     }
-    for (const pre of fences) {
-      const label=pre.previousElementSibling
-      if (!label?.matches('p[data-caption-kind=code]')) continue
-      const group=doc.createElement('div')
-      group.setAttribute('data-code-group','')
-      label.before(group)
-      group.append(label,pre)
-      if ((pre.textContent?.length ?? 0)<320 && pre.querySelectorAll('.CodeMirror-line').length<6)
-        group.style.breakInside='avoid'
-    }
-    let references=false
-    for (const el of blocks) {
-      const text=el.textContent?.trim() ?? ''
-      if (/^H[1-6]$/.test(el.tagName)) references=false
-      if (el.matches('p,h1,h2,h3,h4,h5,h6') && /^(参考文献|References)$/i.test(text)) references=true
-      else if (references && el.matches('p') && /^\[\d+\]\s+\S/.test(text)) el.setAttribute('data-document-role','references')
-      else if (el.matches('h1,h2,h3,h4,h5,h6') && /^(摘要|Abstract)$/i.test(text)) el.setAttribute('data-document-role','abstract-heading')
-      else if (el.matches('p') && /^(关键词|Keywords)[:：]?$/i.test(el.querySelector('strong,b')?.textContent?.trim() ?? '') &&
-        /^(关键词|Keywords)(?:[:：]|\s)/i.test(text)) el.setAttribute('data-document-role','keywords')
+    if (full) {
+      for (const pre of fences) {
+        const label=pre.previousElementSibling
+        if (!label?.matches('p[data-caption-kind=code]')) continue
+        const group=doc.createElement('div')
+        group.setAttribute('data-code-group','')
+        label.before(group)
+        group.append(label,pre)
+        if ((pre.textContent?.length ?? 0)<320 && pre.querySelectorAll('.CodeMirror-line').length<6)
+          group.style.breakInside='avoid'
+      }
+      let references=false
+      for (const el of blocks) {
+        const text=el.textContent?.trim() ?? ''
+        if (/^H[1-6]$/.test(el.tagName)) references=false
+        if (el.matches('p,h1,h2,h3,h4,h5,h6') && /^(参考文献|References)$/i.test(text)) references=true
+        else if (references && el.matches('p') && /^\[\d+\]\s+\S/.test(text)) el.setAttribute('data-document-role','references')
+        else if (el.matches('h1,h2,h3,h4,h5,h6') && /^(摘要|Abstract)$/i.test(text)) el.setAttribute('data-document-role','abstract-heading')
+        else if (el.matches('p') && /^(关键词|Keywords)[:：]?$/i.test(el.querySelector('strong,b')?.textContent?.trim() ?? '') &&
+          /^(关键词|Keywords)(?:[:：]|\s)/i.test(text)) el.setAttribute('data-document-role','keywords')
+      }
     }
     const css = doc.createElement('style')
     css.setAttribute('data-document-typography','')
-    css.textContent = documentCss(plan.typography,'body #write',!!plan.title)
+    css.textContent = full ? documentCss(plan.typography,'body #write',!!plan.title) : tableCss(plan.typography,'body #write',false)
     root.prepend(css)
     root.querySelectorAll<HTMLElement>('[role=caption][data-caption-kind]').forEach(el=>{
       for (const prop of ['margin','font-size','line-height','font-weight']) el.style.removeProperty(prop)

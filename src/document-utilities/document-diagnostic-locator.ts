@@ -24,8 +24,8 @@ export function prefersReducedMotion(): boolean {
   }
 }
 
-function scrollTargetIntoView(target: HTMLElement, container: HTMLElement | null): void {
-  const behavior: ScrollBehavior = prefersReducedMotion() ? 'auto' : 'smooth'
+function scrollTargetIntoView(target: HTMLElement, container: HTMLElement | null, instant = false): void {
+  const behavior: ScrollBehavior = instant ? 'instant' : prefersReducedMotion() ? 'auto' : 'smooth'
   try {
     target.scrollIntoView({ behavior, block: 'center' })
   } catch {
@@ -84,7 +84,7 @@ export class DocumentDiagnosticLocator {
    * Locate the target element.
    * @returns true when scrolled+highlighted, false when stale (no mutation).
    */
-  locate(target: HTMLElement | null): DiagnosticLocateResult {
+  locate(target: HTMLElement | null, instant = false): DiagnosticLocateResult {
     this.clearHighlight()
     if (!target) {
       this.opts.onStale?.()
@@ -95,7 +95,7 @@ export class DocumentDiagnosticLocator {
       return { located: false, reason: 'NOT_CONNECTED' }
     }
     const container = this.opts.getContainer()
-    scrollTargetIntoView(target, container)
+    scrollTargetIntoView(target, container, instant)
     applyTargetKindVisual(target)
     target.classList.add(DIAGNOSTIC_HIGHLIGHT_CLASS)
     this.highlightTimer = setTimeout(() => {

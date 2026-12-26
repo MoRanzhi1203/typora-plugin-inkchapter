@@ -22,10 +22,10 @@ export interface ObjectNumberPersistenceConfig {
 }
 
 export const DEFAULT_OBJECT_NUMBER_PERSISTENCE_SETTINGS: ObjectNumberPersistenceSettings = {
+  codeOnly: true,
   storageMode: 'source',
   existingCaptionPolicy: 'preserve',
   syncTiming: 'save',
-  codeOnly: true,
   dedupeProjectedNumbers: true,
 }
 

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { describe, it, expect, afterEach } from 'vitest'
 import * as fs from 'node:fs/promises'
 import * as os from 'node:os'
@@ -105,7 +106,25 @@ function fakeCredentials(overrides: Partial<ImageCredentialStore> = {}): ImageCr
   }
 }
 
+/** Model the exact file separately from the optional directory scan. */
+function destinationRequest(read: () => Uint8Array | number, other?: import('./github-connection-test').GitHubJsonRequester, metadata?: Record<string,unknown>): import('./github-connection-test').GitHubJsonRequester {
+  return async input => {
+    if (/^\/repos\/[^/]+\/[^/]+$/.test(input.path)) return { status:200, json: {
+      id:7, full_name:input.path.slice(7), private:false, visibility:'public', archived:false, permissions:{push:true}, default_branch:'trunk', ...metadata } }
+    if (input.path.includes('/branches/')) return { status:200, json:{name:input.path.split('/').pop()} }
+    const target = /\/contents\/(images\/\d{8}-\d{6}-[a-f0-9]+\.png)\?ref=/.exec(input.path)?.[1]
+    if (!target) return other ? other(input) : { status: 404, json: null }
+    const bytes = read()
+    if (typeof bytes === 'number') return { status: bytes, json: null }
+    return { status: 200, json: { type: 'file', path: target, sha: 'a'.repeat(40), size: bytes.length,
+      encoding: 'base64', content: Buffer.from(bytes).toString('base64') } }
+  }
+}
+
 async function setup(options: {
+  metadata?: Record<string,unknown>
+  fetchImpl?: import('./image-remote-fetch').FetchLike
+  destination?: () => Uint8Array | number
   settings?: ImageSettings
   result?: unknown
   withConfig?: boolean
@@ -132,7 +151,7 @@ async function setup(options: {
   }
   await fs.mkdir(root, { recursive: true })
   const sourcePath = path.join(root, '中文 空格#1.png')
-  await fs.writeFile(sourcePath, new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]))
+  await fs.writeFile(sourcePath, SOURCE_BYTES)
 
   const assets = new ImageAssetService(paths)
   const tasks = new ImageTransferTaskStore(path.join(paths.dataRoot, 'transfer-tasks.json'))
@@ -141,22 +160,40 @@ async function setup(options: {
     undefined,
     options.persistToken === true,
   )
+  let written = false
   const service = new ImageUploadService({
     paths,
     assets,
     tasks,
     credentials: options.credentials ?? fakeCredentials(),
-    githubRequest: options.githubRequest,
+    githubRequest: destinationRequest(options.destination ?? (() => written ? SOURCE_BYTES : 404), options.githubRequest, options.metadata),
+    fetchImpl: options.fetchImpl ?? (async () => new Response(new Uint8Array(SOURCE_BYTES))),
     // 单元测试默认关闭远程索引，避免访问真实 api.github.com；需要时显式开启。
     remoteIndexEnabled: options.remoteIndexEnabled ?? false,
     readSettings: () => settings,
-    loadPicGo: options.loadPicGo ?? loader,
+    loadPicGo: async () => {
+      const Adapter = await (options.loadPicGo ?? loader)()
+      return class extends Adapter {
+        async upload(files?: string[]) {
+          const result = await super.upload(files)
+          written = Array.isArray(result) && result.length > 0
+          return result
+        }
+      }
+    },
     now: () => new Date(Date.UTC(2026, 10, 4, 1, 2, 3)),
   })
   return { root, paths, settings, sourcePath, assets, tasks, service, uploaded, instances }
 }
 
 describe('ImageUploadService', () => {
+  it('never falls back to an unchecked upload for a gallery with restricted visibility', async () => {
+    const settings = makeSettings()
+    settings.remoteProfiles[0].visibility = 'private'
+    const h = await setup({ settings })
+    expect(await h.service.uploadLocalFile({ filePath: h.sourcePath })).toMatchObject({ ok: false, errorCode: 'REMOTE_UNVERIFIED' })
+    expect(h.uploaded).toHaveLength(0)
+  })
   it('blocks a staged upload if another window revoked the policy while the loader was pending', async () => {
     const fake = fakeLoader([{ imgUrl: 'https://example.test/test.png' }])
     let allowed = true
@@ -192,7 +229,7 @@ describe('ImageUploadService', () => {
     }))
     expect(config.picBed.github.token).toBeUndefined()
     if (!result.ok) throw new Error('expected success')
-    expect(result.url).toBe('https://example.test/images/ok.png')
+    expect(result.url).toBe('https://raw.githubusercontent.com/octocat/image-bed/main/' + result.remotePath)
     expect(result.remotePath).toMatch(/^images\/20261104-010203-[0-9a-f]{10}\.png$/)
 
     await expect(fs.access(sourcePath)).resolves.toBeUndefined()
@@ -204,7 +241,7 @@ describe('ImageUploadService', () => {
     const stored = await assets.list()
     expect(stored).toHaveLength(1)
     expect(stored[0].remoteLocations).toEqual([
-      expect.objectContaining({ remoteUrl: 'https://example.test/images/ok.png' }),
+      expect.objectContaining({ remoteUrl: result.url }),
     ])
 
     const taskList = await tasks.list()
@@ -273,7 +310,7 @@ describe('ImageUploadService', () => {
     const second = await service.uploadLocalFile({ filePath: sourcePath })
     expect(second).toEqual(expect.objectContaining({
       ok: true,
-      url: 'https://example.test/images/retried.png',
+      url: expect.stringMatching(/^https:\/\/raw[.]githubusercontent[.]com\/octocat\/image-bed\/main\/images\/20261104-010203-[0-9a-f]{10}[.]png$/),
       resultKind: 'UPLOADED_NEW',
       uploadTransfers: 1,
     }))
@@ -568,7 +605,7 @@ describe('global PicGo discovery', () => {
   })
 })
 
-const SOURCE_BYTES = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3])
+const SOURCE_BYTES = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64'))
 
 /** 模拟 GitHub Contents API：目录列表 + 单文件 base64 内容。 */
 function fakeGitHub(contents: Record<string, Uint8Array>): import('./github-connection-test').GitHubJsonRequester {
@@ -595,6 +632,33 @@ function fakeGitHub(contents: Record<string, Uint8Array>): import('./github-conn
 }
 
 describe('ImageUploadService remote reuse (D2)', () => {
+  it('withholds the URL if the submitted image is not readable or has different content', async () => {
+    for (const after of [403, 404, SOURCE_BYTES.map(() => 0)]) {
+      let reads = 0
+      const h = await setup({ destination: () => ++reads === 1 ? 404 : after })
+      const result = await h.service.uploadLocalFile({ filePath: h.sourcePath })
+      expect(h.uploaded).toHaveLength(1)
+      expect(result).toMatchObject({ ok: false, errorCode: 'REMOTE_UNVERIFIED' })
+      expect((await h.assets.list())[0].remoteLocations).toHaveLength(0)
+    }
+  })
+
+  it('does not trust a stale index or replace a different file at the same destination', async () => {
+    let reads = 0
+    const h = await setup({ destination: () => ++reads === 1 ? 404 : reads === 2 ? SOURCE_BYTES : SOURCE_BYTES.map(() => 0) })
+    const upload = () => h.service.uploadLocalFile({ filePath: h.sourcePath })
+    expect((await upload()).ok).toBe(true)
+    expect(await upload()).toMatchObject({ ok: false, errorCode: 'REMOTE_CONFLICT' })
+    expect(h.uploaded).toHaveLength(1)
+  })
+
+  it('refuses a damaged local image before submitting any bytes', async () => {
+    const h = await setup()
+    await fs.writeFile(h.sourcePath, SOURCE_BYTES.slice(0, 16))
+    expect(await h.service.uploadLocalFile({ filePath:h.sourcePath })).toMatchObject({ ok:false, errorCode:'INVALID_IMAGE' })
+    expect(h.uploaded).toHaveLength(0)
+  })
+
   it('reuses a recorded remote location instead of uploading the same file twice', async () => {
     const { sourcePath, service, uploaded } = await setup()
     const first = await service.uploadLocalFile({ filePath: sourcePath })
@@ -633,7 +697,7 @@ describe('ImageUploadService remote reuse (D2)', () => {
   it('uploads new content when the remote same-size file has different bytes', async () => {
     const { sourcePath, service, uploaded } = await setup({
       remoteIndexEnabled: true,
-      githubRequest: fakeGitHub({ 'images/conflict.png': Uint8Array.from([9, 9, 9, 9, 9, 9, 9]) }),
+      githubRequest: fakeGitHub({ 'images/conflict.png': SOURCE_BYTES.map(() => 9) }),
     })
 
     const result = await service.uploadLocalFile({ filePath: sourcePath })
@@ -700,7 +764,10 @@ describe('ImageUploadService remote reuse (D2)', () => {
       defaultRemoteProfileId: PROFILE.remoteProfileId,
     })
     const loaderB = fakeLoader([{ imgUrl: 'https://example.test/images/new.png' }])
+    let reads = 0
     const serviceB = new ImageUploadService({
+      githubRequest: destinationRequest(() => ++reads === 1 ? 404 : SOURCE_BYTES),
+      fetchImpl: async () => new Response(new Uint8Array(SOURCE_BYTES)),
       paths: first.paths,
       assets: first.assets,
       tasks: first.tasks,
@@ -785,4 +852,40 @@ it.each(['return','throw'])('redacts before clipping PicGo %s errors for both no
     expect(JSON.stringify(output)).not.toContain(SECRET.slice(0,10))
     expect(JSON.stringify(output)).toContain('*** end')
   }
+})
+
+it.each(['private','internal','unknown'])('stops a legacy %s gallery with no visibility setting before staging', async visibility => {
+  const h = await setup({ metadata: { visibility, private:visibility !== 'unknown' } })
+  const result = await h.service.uploadLocalFile({filePath:h.sourcePath})
+  expect(result).toMatchObject({ok:false,errorCode:'REMOTE_UNVERIFIED'})
+  expect(h.uploaded).toHaveLength(0)
+  expect(await h.assets.list()).toHaveLength(0)
+})
+
+it('never publishes a blob webpage or records a committed but unreadable image', async () => {
+  const h = await setup({result:[{imgUrl:'https://github.com/octocat/image-bed/blob/main/a.png'}],
+    fetchImpl: async url => { expect(url).toMatch(/^https:\/\/raw[.]githubusercontent[.]com\/octocat\/image-bed\/main\/images\//); return new Response('<html>', { headers:{'content-type':'text/html'} }) }})
+  const result = await h.service.uploadLocalFile({filePath:h.sourcePath})
+  expect(h.uploaded).toHaveLength(1)
+  expect(result).toMatchObject({ok:false,errorCode:'REMOTE_UNVERIFIED',message:expect.stringContaining('已上传')})
+  expect((await h.assets.list())[0].remoteLocations).toHaveLength(0)
+})
+
+it.each([true,false])('checks Agent create-only links anonymously before indexing (identical=%s)', async identical => {
+  const seen: string[] = []
+  const h = await setup({ fetchImpl: async (url, init) => {
+    seen.push(url)
+    expect(init?.credentials).toBe('omit')
+    return new Response(identical ? SOURCE_BYTES : SOURCE_BYTES.map(() => 0))
+  } })
+  const sha256 = createHash('sha256').update(SOURCE_BYTES).digest('hex')
+  const result = await h.service.uploadLocalFile({ filePath: h.sourcePath, originalFilename:'agent.png', strategy:'original-name',
+    createOnly: { sha256, branch:'main', profileId:PROFILE.remoteProfileId, remotePath:'images/agent-' + sha256.slice(0,8) + '.png',
+      async put() { return { link:'https://github.com/octocat/image-bed/blob/main/images/agent.png', blob:'a'.repeat(40) } } } })
+  const link = 'https://raw.githubusercontent.com/octocat/image-bed/main/images/agent-' + sha256.slice(0,8) + '.png'
+  expect(seen).toEqual([link])
+  expect(result.ok).toBe(identical)
+  if (result.ok) expect(result.url).toBe(link)
+  else expect(result.assetId).toBeNull()
+  expect(h.uploaded).toHaveLength(0)
 })

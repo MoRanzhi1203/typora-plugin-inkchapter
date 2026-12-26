@@ -10,6 +10,8 @@
 
 标题排版以物理层级（H1-H6）为 key 存储，与编号格式（通过 S1-S6 slot 存储）独立。**宽松/严格各自独立保存 H1-H6 排版，禁止 strict H2-H6 映射 loose H1-H5 的 level shift**：
 
+![标题排版看物理级别，编号格式看样式槽](../illustrations/heading-layout.svg)
+
 - `headingLayoutsByMode: { loose: HeadingLayoutSettings, strict: HeadingLayoutSettings }`（权威，per-mode 物理 H1-H6）
 - `headingLayouts`（legacy 共享，仅作迁移源；加载时 `normalizeHeadingLayoutsByMode` deep-clone 到 loose+strict）
 - 文档覆盖存储在 `layoutOverrides.headingLayoutsByMode`，不影响 `formatSource`
@@ -37,6 +39,8 @@
 ### 用户可见功能
 
 文档正文段落支持统一顶格或首行缩进 2 字符。支持快捷指令：在空行输入 `..` 或 `。。` 后按 Enter，创建强制首行缩进段落。公式后的续接文本自动顶格。
+
+![强制顶格与强制首行缩进的左边界对比](../illustrations/indent.svg)
 
 ### ParagraphLayoutSettings
 

@@ -3,15 +3,17 @@ import ctypes
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tkinter as tk
 from concurrent.futures import ThreadPoolExecutor
-from tkinter import filedialog, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 
 BACKEND = Path(__file__).resolve().with_suffix('.mjs')
 
 
-def request(payload):
-    run = subprocess.run(['node', str(BACKEND)], input=json.dumps(payload), encoding='utf-8',
+def request(payload, desktop=False):
+    service = BACKEND.with_name('installer-desktop.mjs') if desktop else BACKEND
+    run = subprocess.run(['node', str(service)], input=json.dumps(payload), encoding='utf-8',
                          capture_output=True, cwd=BACKEND.parent.parent,
                          creationflags=subprocess.CREATE_NO_WINDOW)
     try:
@@ -81,29 +83,46 @@ class Manager:
         self.message = ttk.Label(pane, text='应用前请保存文档并退出 Typora。', anchor='w', justify='left')
         self.message.grid(row=5, column=0, columnspan=2, sticky='ew', pady=(0,px(10)))
         pane.bind('<Configure>', lambda event: [w.configure(wraplength=max(200,event.width-px(40))) for w in (self.message,self.info,self.version)])
+        self.rollback = ttk.Button(pane, text='检查上一版本', command=self.review_rollback)
+        self.rollback.grid(row=6, column=0, sticky='w')
         self.cancel = ttk.Button(pane, text='关闭', command=self.close)
         self.cancel.grid(row=6, column=0, sticky='e', padx=px(8))
         self.apply = ttk.Button(pane, command=self.proceed)
         self.apply.grid(row=6, column=1, sticky='ew')
+        self.delegate_button = ttk.Button(pane, text='授权离线切换…', command=self.delegate)
+        self.delegate_button.grid(row=7,column=0,sticky='w',pady=px(6))
+        self.migration = ttk.Button(pane, text='检查迁移前设置…', command=self.review_migration)
+        self.migration.grid(row=7,column=0,sticky='e',pady=px(6))
+        self.revoke_button = ttk.Button(pane, text='撤销授权…', command=self.revoke)
+        self.revoke_button.grid(row=7,column=1,sticky='e',pady=px(6))
         self.controls()
 
     def controls(self):
         for widget in [self.apply, *self.presets]:
             widget.configure(state='disabled' if self.busy or not self.state else 'normal')
-        for widget in [self.browse,self.cancel]:
+        self.delegate_button.configure(state='normal' if self.state and not self.busy and 'recovery' not in self.state else 'disabled')
+        for widget in [self.browse,self.cancel,self.revoke_button]:
             widget.configure(state='disabled' if self.busy else 'normal')
-        self.apply.configure(text='确认并应用' if self.review else '检查安装方案')
+        available = not self.busy and self.state and self.state.get('rollbackAvailable')
+        self.rollback.configure(state='normal' if available else 'disabled')
+        restore = not self.busy and self.state and self.state.get('migrationBackup')
+        self.migration.configure(state='normal' if restore else 'disabled')
+        recovery = self.state and self.state.get('recovery')
+        if recovery:
+            for widget in self.presets:
+                widget.configure(state='disabled')
+        self.apply.configure(text='恢复安装前状态' if recovery else '确认并应用' if self.review else '检查安装方案')
 
     def close(self):
         if not self.busy:
             self.pool.shutdown(wait=False)
             self.root.destroy()
 
-    def call(self, payload, completed):
+    def call(self, payload, completed, desktop=False):
         self.busy = True
         self.controls()
         self.message.configure(text='正在构建和校验，请保持 Typora 关闭…' if payload['action']=='apply' else '正在核对…')
-        future = self.pool.submit(request, payload)
+        future = self.pool.submit(request, payload, desktop)
         def poll():
             if not future.done():
                 self.root.after(60, poll)
@@ -113,11 +132,43 @@ class Manager:
                 completed(future.result())
             except (OSError, RuntimeError, KeyError, ValueError) as error:
                 self.review = None
-                if self.state:
+                if self.state and 'recovery' not in self.state:
                     self.draw()
                 self.message.configure(text='未完成：' + str(error))
             self.controls()
         poll()
+
+    def delegate(self):
+        if self.busy or not self.state or 'recovery' in self.state:
+            return
+        instance = simpledialog.askstring('本机离线授权', '输入客户端的实例标识（32 位小写十六进制），只授权本人信任的本机客户端。', parent=self.root)
+        if not instance:
+            return
+        jobs = simpledialog.askstring('允许的组合', '输入本工作区已检查的构建编号，多个用逗号分隔，最多 8 个。仅回滚可留空。', parent=self.root)
+        if jobs is None:
+            return
+        rollback = messagebox.askyesno('回退范围', '允许在已核实的上一版、当前版及本次批准的组合之间回退吗？', default='no', parent=self.root)
+        if not jobs.strip() and not rollback:
+            return
+        future = False
+        if Path(self.state['config']).parent.name.startswith('qa-'):
+            future = messagebox.askyesno('隔离开发', '允许此工作区同一分支的后续已核验构建用于这个隔离库，直至撤销吗？', default='no', parent=self.root)
+        data = dict(config=self.state['config'], instance=instance.strip(), future=future, jobs=jobs.strip().replace('，', ',').split(',') if jobs.strip() else [], allowRollback=rollback)
+        data['jobs'] = [job.strip() for job in data['jobs']]
+        self.call(dict(data, action='authorize'), self.delegated, desktop=True)
+
+    def delegated(self, result):
+        self.grant_id = result['grant']
+        duration = '至主动撤销' if result['expires'] == 8640000000000000 else '15 分钟'
+        self.message.configure(text='已授权' + duration + '。请记录以下标识，撤销时也需要它。')
+        simpledialog.askstring('授权标识', '复制此授权标识供获准的本机终端使用。关闭此框不撤销授权。', initialvalue=self.grant_id, parent=self.root)
+
+    def revoke(self):
+        if self.busy:
+            return
+        grant = simpledialog.askstring('撤销离线授权', '输入要撤销的授权标识：', initialvalue=getattr(self,'grant_id',''), parent=self.root)
+        if grant:
+            self.call(dict(action='revoke',grant=grant.strip()), lambda _: self.message.configure(text='该项离线授权已撤销。'), desktop=True)
 
     def choose(self):
         target = filedialog.askdirectory(parent=self.root, title='选择文档库或其中的 .typora 文件夹', mustexist=True)
@@ -137,10 +188,20 @@ class Manager:
     def opened(self, state):
         self.state = state
         self.location.xview_moveto(1)
+        if 'recovery' in state:
+            pending = state['recovery']
+            previous = pending['previous'] or '未安装'
+            self.version.configure(text='上次安装中断，程序版本尚未确认。')
+            self.info.configure(text='恢复目标：' + previous)
+            self.message.configure(text='请先保存并退出所有 Typora 窗口。恢复只还原安装前的程序，保留当前设置、文稿和图库。')
+            return
         self.details = {item['id']: item for item in state['catalog']}
         self.names = {k:v['name'] for k,v in self.details.items()}
         manifest = state['manifest']
-        self.version.configure(text=f"墨章 {manifest['version']}   ·   核心 1   ·   Typora ≥ {manifest['minAppVersion']}   ·   社区框架 ≥ {manifest['minCoreVersion']}")
+        health = '宿主已启动' if state.get('startup') == 'STARTED' else '尚无启动回执' if state.get('verified') else '未核验安装'
+        if state.get('protectedRollback'):
+            health = '请先启动验证，或回滚到上次已启动的版本'
+        self.version.configure(text=f"墨章 {manifest['version']}   ·   核心 1   ·   Typora ≥ {manifest['minAppVersion']}   ·   社区框架 ≥ {manifest['minCoreVersion']}   ·   {health}")
         self.preset(None)
         first = self.table.get_children()[0]
         self.table.selection_set(first)
@@ -148,7 +209,7 @@ class Manager:
         self.table.focus_set()
 
     def names_for(self, ids):
-        return '、'.join(self.names[k] for k in ids) or '无'
+        return '、'.join(self.names.get(k, k) for k in ids) or '无'
 
     def preset(self, keys):
         if self.busy or not self.state:
@@ -204,18 +265,46 @@ class Manager:
         self.message.configure(text=f'已选 {len(self.selected)} 项。检查后显示必要依赖及要卸载的模块。未选择业务模块时仅安装核心。')
         self.controls()
 
+    def review_migration(self):
+        if self.busy or not self.state or not self.state.get('migrationBackup'):
+            return
+        config = self.state['config']
+        def reviewed(plan):
+            text = (f"将恢复本次安装前的设置（版本 {plan['from']} → {plan['to']}）。\n"
+                    "请先退出 Typora。只恢复设置，不恢复文稿。若准备回退程序，请在重新启动前完成回退。\n" + config)
+            if messagebox.askyesno('恢复迁移前设置', text, default='no', parent=self.root):
+                self.call(dict(config=config, action='restoreMigration', token=plan['token']),
+                          lambda _: self.load(Path(config)))
+        self.call(dict(config=config, action='previewMigration'), reviewed)
+
+    def review_rollback(self):
+        if not self.busy and self.state and self.state.get('rollbackAvailable'):
+            self.call(dict(config=self.state['config'], revision=self.state['revision'], action='reviewRollback'), self.reviewed)
+
     def proceed(self):
         if self.busy or not self.state:
             return
+        if 'recovery' in self.state:
+            config = self.state['config']
+            self.call(dict(config=config, action='recover', token=self.state['recovery']['token']),
+                      lambda _: self.load(Path(config)))
+            return
         data = dict(config=self.state['config'], revision=self.state['revision'], selected=sorted(self.selected))
         if self.review:
-            self.call(dict(data, action='apply', token=self.review['token']), self.installed)
+            action = 'rollback' if self.review.get('rollback') else 'apply'
+            self.call(dict(data, action=action, token=self.review['token']), self.installed)
         else:
             self.call(dict(data, action='review'), self.reviewed)
 
     def reviewed(self, plan):
         self.review = plan
+        self.selected = set(plan['requested'])
         self.draw()
+        if plan.get('rollback'):
+            self.message.configure(text='回滚到 ' + plan['version'] + '：' + plan['digest'] + '\n恢复组合：核心、' +
+                                   self.names_for(plan['all']) + '。移除：' + self.names_for(plan['removed']) +
+                                   '。保留当前设置和文稿，请退出 Typora 后确认。')
+            return
         self.message.configure(text='目标：' + self.state['config'] + '\n新增：' + self.names_for(plan['added']) +
                                '。自动依赖：' + self.names_for(plan['automatic']) + '。\n卸载：' + self.names_for(plan['removed']) +
                                '。将重装所选组合，保留用户数据。请先退出 Typora，重新启动后生效。')
@@ -232,8 +321,54 @@ class Manager:
         self.message.configure(text='程序资源校验通过。' + hint + backup)
 
 
+def confirm_installation(window, result):
+    def names(modules):
+        return '、'.join(m['id'] + '@' + m['version'] for m in modules) or '仅核心'
+    lines = [result['config'], '实例：' + result['instance'], '本机公钥指纹：' + result['key'],
+             '源提交：' + result['head'], '当前：' + names(result['installed']),
+             '当前摘要：' + (result['previous'] or '未安装')]
+    for item in result['builds']:
+        lines.extend(['允许切换到：' + names(item['modules']), '摘要：' + item['digest']])
+    if result['allowRollback']:
+        lines.append('允许回退；既有恢复点：' + (result['rollback'] or '无'))
+    if result.get('source'):
+        lines.extend(['隔离库：' + result['source']['profile'], '受信工作区：' + str(Path(__file__).resolve().parent.parent),
+                      '分支：' + result['source']['branch'], '来源指纹：' + result['source']['origin'],
+                      '直至主动撤销：允许该分支以当前提交为祖先、工具版本与依赖锁一致的后续已检查候选。'])
+    else:
+        lines.append('授权 15 分钟。')
+    lines.extend(['允许反复整包安装、替换和移除未选模块。',
+                  '同一 Windows 账户可共用实例。仅信任已核对的代码与来源。确认允许？'])
+    window.title('墨章 · 核对本库的离线授权')
+    window.geometry('820x540')
+    window.minsize(520, 320)
+    pane = ttk.Frame(window, padding=16)
+    pane.pack(fill='both', expand=True)
+    ttk.Label(pane, text='核对操作范围后再决定是否授权；拒绝不会改变安装。').pack(anchor='w')
+    frame = ttk.Frame(pane)
+    frame.pack(fill='both', expand=True, pady=12)
+    text = tk.Text(frame, wrap='char', width=1, height=1, padx=12, pady=8)
+    bar = ttk.Scrollbar(frame, command=text.yview)
+    text.configure(yscrollcommand=bar.set)
+    bar.pack(side='right', fill='y')
+    text.pack(fill='both', expand=True)
+    text.insert('1.0', '\n\n'.join(lines))
+    text.configure(state='disabled')
+    def approve():
+        print(result['reviewId'], flush=True)
+        window.destroy()
+    cancel = ttk.Button(pane, text='拒绝', command=window.destroy)
+    cancel.pack(side='left')
+    cancel.focus_set()
+    window.bind('<Escape>', lambda _: window.destroy())
+    ttk.Button(pane, text='允许隔离库持续切换' if result.get('source') else '允许本库离线切换 15 分钟', command=approve).pack(side='right')
+
+
 if __name__ == '__main__':
     ctypes.windll.user32.SetProcessDPIAware()
     window = tk.Tk()
-    Manager(window)
+    if sys.argv[1:] == ['--confirm-installation']:
+        confirm_installation(window, json.load(sys.stdin))
+    else:
+        Manager(window)
     window.mainloop()

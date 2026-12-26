@@ -781,11 +781,17 @@ interface_probe = r'''        let proof={},oldType,styleKey
         const interfaceUI=(box,hit)=>{
           const p=this.app.plugins.instances['ranzhi.inkchapter'],ui=p.readUiSettings(),targets=uiElements()
           const table=document.querySelector('#write table'),cap=document.querySelector('#write .inkchapter-caption-table')
+          const label=document.createRange()
+          if(cap)label.selectNodeContents(cap)
+          const controls=[...table?.closest('figure')?.querySelectorAll('.md-table-edit button')||[]].filter(box)
           const native=[...document.querySelectorAll('[class*=table]')].filter(e=>!e.closest('table')&&!String(e.className).includes('inkchapter')&&e.getClientRects().length).slice(-14)
           const cards=[...document.querySelectorAll('.inkchapter-format-card')].filter(el=>el.innerText.includes('验收')).map(el=>[el.querySelector('.inkchapter-format-card-title').textContent,[...el.querySelectorAll('.inkchapter-format-card-preview-line')].map(n=>n.textContent)])
           return {targets:Object.fromEntries(Object.entries(targets).map(([k,n])=>[k,[box(n),hit(n),n?.checked,n?.value]])),cards,
             count:[...document.querySelectorAll('select')].filter(e=>e.textContent.includes('预览 5 行')).length,
             lines:ui.codeBlockPreviewLines,expand:ui.codeBlockAutoExpandOnEdit,table:box(table),caption:box(cap),text:cap?.innerText,align:cap&&getComputedStyle(cap).textAlign,
+            captionLines:cap?[...label.getClientRects()].filter(r=>r.width&&r.height).map(r=>[r.left,r.top,r.right,r.bottom]):[],
+            captionHit:hit(cap),controls:controls.map(el=>[box(el),hit(el)]),
+            figure:box(table?.closest('.table-figure')),
             gap:table?.closest('figure')?.style.getPropertyValue('--ic-table-gap'),has:CSS.supports('selector(:has(*))'),
             parent:cap?.parentElement.className,children:[...cap?.parentElement.children||[]].map(n=>[n.tagName,n.className,getComputedStyle(n).marginBottom]),
             selected:getSelection().anchorNode?.parentElement?.closest('figure')?.className,barStyle:document.querySelector('.md-table-edit')?.getAttribute('style'),
@@ -4376,7 +4382,13 @@ def session(reopen=False,expected_resources=None,resume_shared=False):
                         cap=layout['caption']
                         bar=next(t for t in layout['tools'] if 'md-table-edit' in t[0])
                         require(layout['style'] and layout['align']=='center' and abs(cap[0]+cap[2]/2-layout['table'][0]-layout['table'][2]/2)<1,'table alignment')
-                        require(bar[2] and cap[1]+cap[3]<=bar[1][1]+.5 and bar[1][1]+bar[1][3]<=layout['table'][1]+1,'caption collision')
+                        for state in (cell['interface'],layout):
+                            require(abs(state['caption'][1]-state['figure'][1])<1,'extra space above nested table caption')
+                        require(layout['captionHit'] and layout['captionLines'] and layout['controls'] and
+                                bar[1][1]+bar[1][3]<=layout['table'][1]+1,'table toolbar or caption unavailable')
+                        for (x,y,w,h),clickable in layout['controls']:
+                            require(clickable and all(right<=x or left>=x+w or bottom<=y or top>=y+h
+                                    for left,top,right,bottom in layout['captionLines']),'table button covers caption')
                         keys(c.VK_ESCAPE)
                 finally:
                     if owned() and target()==h and current() and gui.GetForegroundWindow()==h:

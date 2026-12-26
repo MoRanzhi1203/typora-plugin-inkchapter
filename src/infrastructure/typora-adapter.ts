@@ -5,6 +5,31 @@
  * 业务模块不得直接散布 DOM 选择器或 Typora 内部调用。
  */
 
+/** Bind only the current renderer's native Markdown opener. Callers verify the resulting binding. */
+export function markdownOpener(editor:unknown) {
+  const library = (editor as { library?:{ openFile?:(file:string) => unknown } })?.library
+  const open = library?.openFile
+  if (library && typeof open === 'function') return (file:string) => open.call(library,file)
+}
+
+/** Native Save As already has its bytes on disk here. The normal library opener
+ * may autosave the outgoing draft; the host loader only binds the verified copy.
+ * Never use this for an arbitrary open, a bundle, or while another save is active. */
+export function verifiedCopyLoader(host:unknown) {
+  const file = host as { loadFile?:(name:string,switching:boolean)=>unknown; isNode?:boolean; isWin?:boolean;
+    isTextBundle?:()=>boolean; isFileLoading?:()=>unknown; inSavingProcess?:boolean; _onFileSwitching?:boolean; _onInitParse?:boolean;
+    editor?:{library?:{_onSwitchDocumentTarget?:unknown}};
+    bundle?:{ filePath?:string;unsupported?:boolean;originalPath?:string } }
+  const load = file?.loadFile
+  if (typeof load!=='function' || !file.isNode || !file.isWin || !file.bundle?.filePath || file.bundle.unsupported ||
+      file.bundle.originalPath || file.inSavingProcess || file._onFileSwitching || file._onInitParse || !file.editor?.library ||
+      file.editor.library._onSwitchDocumentTarget || file.isTextBundle?.()!==false || typeof file.isFileLoading!=='function') return
+  // In 1.6.7 the idle expression returns the library's unset switch target.
+  const loading = file.isFileLoading()
+  if (loading!==false && loading!=null) return
+  return (target:string)=>load.call(file,target,true)
+}
+
 /** 已插入但尚未挂载 CodeMirror 的代码块。 */
 const PENDING_FENCE_SELECTOR = 'pre.md-fences.mock-cm'
 
@@ -47,6 +72,133 @@ function invokeUndoEntry(
     return { ok: true }
   } catch (error) {
     return { ok: false, reason: error instanceof Error ? error.message : 'UNDO_THREW' }
+  }
+}
+
+
+/** Preserve an existing editor caret only when the original block and text can be
+ * identified unambiguously after a native reload. Never focus a different tab. */
+export function captureEditorView() {
+  const root = document.getElementById('write'), selection = document.getSelection()
+  const node = selection?.anchorNode, pos = selection?.anchorOffset
+  if (!root || !root.contains(document.activeElement) || !node || !root.contains(node) || !selection?.isCollapsed ||
+      node.nodeType !== Node.TEXT_NODE || pos === undefined) return
+  const block = node.parentElement?.closest('[cid]'), scroller = root.closest('content')
+  if (!block || !root.contains(block)) return
+  const index = Array.from(root.querySelectorAll('[cid]')).indexOf(block)
+  const text = block.textContent, value = node.nodeValue, tag = block.tagName, scroll = scroller?.scrollTop
+  return () => {
+    if (!root.isConnected || !document.hasFocus() || document.hidden || document.querySelector('dialog[open]')) return
+    if (document.activeElement !== document.body && !root.contains(document.activeElement)) return
+    const live = root.querySelectorAll('[cid]')[index]
+    if (!live || live.tagName !== tag || live.textContent !== text) return
+    const walker = document.createTreeWalker(live, NodeFilter.SHOW_TEXT)
+    let target: Node | undefined
+    for (let t = walker.nextNode(); t; t = walker.nextNode()) {
+      if (t.nodeValue !== value) continue
+      if (target) return
+      target = t
+    }
+    if (!target || !target.isConnected) return
+    root.focus({ preventScroll: true })
+    document.getSelection()?.collapse(target, pos)
+    if (scroller && scroll != null) scroller.scrollTop = scroll
+  }
+}
+
+/** Typora 1.6.7 stores blocks in reload commands, but finalNewline is a
+ * separate native option. Bind its two values to this exact reload only. */
+export function captureReloadOptions(file: { finalNewline?: boolean }, api: TyporaUndoApi) {
+  const manager = api.undo as { lastRegisteredOperationCommand?(): {
+    tag?: string; undo: ({ type: string } | null)[]; redo: ({ type: string } | null)[]
+  } | null } | undefined
+  if (typeof manager?.lastRegisteredOperationCommand !== 'function' || typeof file.finalNewline !== 'boolean') {
+    throw Error('SOURCE_WRITE_DENIED')
+  }
+  const previous = manager.lastRegisteredOperationCommand(), before = file.finalNewline
+  return () => {
+    const command = manager.lastRegisteredOperationCommand?.()
+    if (!command || command === previous || command.tag !== 'reload' || !command.undo.some(c => c?.type === 'reload') ||
+        !command.redo.some(c => c?.type === 'reload')) throw Error('SOURCE_READBACK_FAILED')
+    const after = file.finalNewline
+    if (before === after) return
+    const option = (value: boolean) => ({ type: 'option', option: 'finalNewline', value })
+    if (typeof after !== 'boolean') throw Error('SOURCE_READBACK_FAILED')
+    command.undo.push(option(before))
+    command.redo.unshift(option(after))
+  }
+}
+
+/** Only live object identities can witness a reload. Serialized snapshots are insufficient. */
+export function nativeCursor(api: TyporaUndoApi) {
+  const manager = api.undo
+  if (!manager?.undo || !manager.redo) return
+  const cursor = Array.isArray(manager.commandStack) ? manager : manager.UndoManager
+  const stack = cursor?.commandStack, index = cursor?.index
+  if (!Array.isArray(stack) || typeof index !== 'number' || !Number.isSafeInteger(index) || index < -1 || index >= stack.length) return
+  return { manager, stack, index }
+}
+
+/** Guard only witnessed reloads. Unrelated native edits keep their synchronous return value. */
+export function guardReloadRedo(api: TyporaUndoApi, warn: () => void) {
+  type Check = (current: () => boolean) => Promise<boolean>
+  const checks = new WeakMap<object,Check>()
+  const manager = api.undo, original = manager?.redo
+  if (!manager || !original || !nativeCursor(api)) throw Error('SOURCE_WRITE_DENIED')
+  const own = Object.prototype.hasOwnProperty.call(manager,'redo')
+  let pending = false
+  const redo = function(this:typeof manager, event?:unknown) {
+    const cursor = nativeCursor(api), command = cursor?.stack[cursor.index+1] as object | undefined
+    const check = command && checks.get(command)
+    if (!check || !cursor) return original.call(this,event)
+    if (pending) return
+    pending = true
+    const current = () => {
+      const next = nativeCursor(api)
+      return manager.redo === redo && next?.manager === manager && next.stack === cursor.stack &&
+        next.index === cursor.index && next.stack[next.index+1] === command
+    }
+    void check(current).then(ok => {
+      if (ok && current()) original.call(manager,event)
+      else if (current()) warn()
+    }).catch(() => { if (current()) warn() }).finally(() => { pending = false })
+  }
+  manager.redo = redo
+  return {
+    commit(write:()=>void, check:Check) {
+      const before = nativeCursor(api)
+      if (!before || before.manager !== manager || manager.redo !== redo) throw Error('SOURCE_WRITE_DENIED')
+      const previous = before.stack[before.index+1]
+      write()
+      const after = nativeCursor(api), command = after?.stack[after.index] as {tag?:string} | undefined
+      if (after?.manager === manager && command?.tag === 'reload' && command !== previous && after.index === after.stack.length-1)
+        checks.set(command,check)
+    },
+    dispose() {
+      if (manager.redo !== redo) return
+      if (own) manager.redo = original
+      else delete manager.redo
+    },
+  }
+}
+
+/** A failed synchronous reload may already have landed. Only undo that one
+ * new native reload, never a previous command, intervening edit or old redo. */
+export function captureReloadRollback(api: TyporaUndoApi) {
+  const before = nativeCursor(api)
+  if (!before) return
+  const redo = before.stack[before.index + 1]
+  return () => {
+    const now = nativeCursor(api)
+    if (!now || now.manager !== before.manager || now.stack !== before.stack ||
+        now.index !== before.index + 1 || now.index !== now.stack.length - 1) return false
+    const command = now.stack[now.index] as { tag?:string; undo?:unknown[]; redo?:unknown[] } | undefined
+    const reload = (ops:unknown) => Array.isArray(ops) && ops.some(op => op?.type === 'reload')
+    if (!command || command === redo || command.tag !== 'reload' || !reload(command.undo) || !reload(command.redo)) return false
+    if (!invokeEditorUndo(api).ok) return false
+    const after = nativeCursor(api)
+    return after?.manager === before.manager && after.stack === before.stack && after.index === before.index &&
+      after.stack[now.index] === command
   }
 }
 

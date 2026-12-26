@@ -253,9 +253,9 @@ describe('GREEN-3 标记属性归为插件呈现（诊断 / 空行兼容）', ()
 })
 
 describe('GREEN-4 标记样式契约（style.scss）', () => {
-  const scss = readFileSync(join(process.cwd(), 'src', 'style.scss'), 'utf8')
+  const scss = readFileSync(join(process.cwd(), 'src', 'heading-numbering', 'paragraph-projection.scss'), 'utf8')
   const start = scss.indexOf('/* ── Two-character first-line indent marker')
-  const end = scss.indexOf('/* ── Settings page: live preview', start)
+  const end = scss.length
   const block = start >= 0 && end > start ? scss.slice(start, end) : ''
   /** Rule text only — comments mention the forbidden properties by name. */
   const rules = block.replace(/\/\*[\s\S]*?\*\//g, '')
@@ -339,9 +339,9 @@ describe('IND-052 只读锁定态：缩进保留、标记由 CSS 隐藏', () => 
 })
 
 describe('IND-058 / IND-059 / IND-060 几何契约：几何随字号缩放，不依赖视口', () => {
-  const scss = readFileSync(join(process.cwd(), 'src', 'style.scss'), 'utf8')
+  const scss = readFileSync(join(process.cwd(), 'src', 'heading-numbering', 'paragraph-projection.scss'), 'utf8')
   const start = scss.indexOf('/* ── Two-character first-line indent marker')
-  const end = scss.indexOf('/* ── Settings page: live preview', start)
+  const end = scss.length
   const block = start >= 0 && end > start ? scss.slice(start, end) : ''
   const rules = block.replace(/\/\*[\s\S]*?\*\//g, '')
 

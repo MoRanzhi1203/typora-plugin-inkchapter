@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="394" viewBox="0 0 960 394" role="img" aria-labelledby="title" font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, sans-serif">
+<title id="title">同一网页在不同窗口中自动换行</title>
+<rect x="1" y="1" width="958" height="392" rx="18" fill="#fbfcfc" stroke="#c7d8de"/>
+<rect x="31" y="28" width="6" height="27" rx="3" fill="#007365" stroke="none"/>
+<text x="53" y="51" font-size="27" font-weight="700" fill="#162e40" text-anchor="start">同一网页在不同窗口中自动换行</text>
+<text x="925" y="49" font-size="18" font-weight="500" fill="#415c6d" text-anchor="end">网页示意</text>
+<path d="M32 74H928" stroke="#c7d8de" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<rect x="40" y="100" width="529" height="225" rx="10" fill="white" stroke="#c7d8de"/>
+<rect x="41" y="101" width="527" height="32" rx="6" fill="#e7effd" stroke="none"/>
+<circle cx="59" cy="117" r="4" fill="#7698b7" stroke="none"/>
+<circle cx="74" cy="117" r="4" fill="#7698b7" stroke="none"/>
+<circle cx="89" cy="117" r="4" fill="#7698b7" stroke="none"/>
+<text x="58" y="172" font-size="23" font-weight="700" fill="#162e40" text-anchor="start">1. 研究方法</text>
+<text x="58" y="210" font-size="20" font-weight="400" fill="#162e40" text-anchor="start">分别记录清晨和正午的水温。</text>
+<g transform="translate(59,229) scale(2.0458333333333334,0.7272727272727273)">
+<rect x="0" y="0" width="240" height="110" rx="0" fill="#e1effb" stroke="none"/>
+<circle cx="189" cy="29" r="14" fill="#f7bd5d" stroke="none"/>
+<path d="M0 74 58 19 113 76 157 34 240 86V110H0Z" stroke="none" stroke-width="0" stroke-linecap="round" stroke-linejoin="round" fill="#79b6ad"/>
+<path d="M0 88 81 52 148 86 218 58 240 77V110H0Z" stroke="none" stroke-width="0" stroke-linecap="round" stroke-linejoin="round" fill="#267a73"/>
+<rect x="0" y="85" width="240" height="25" rx="0" fill="#558ec4" stroke="none"/>
+<path d="M24 94H68M96 100H151M161 91H203" stroke="#e3f6fb" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+</g>
+<rect x="673" y="100" width="239" height="225" rx="10" fill="white" stroke="#c7d8de"/>
+<rect x="674" y="101" width="237" height="32" rx="6" fill="#e7effd" stroke="none"/>
+<circle cx="692" cy="117" r="4" fill="#7698b7" stroke="none"/>
+<circle cx="707" cy="117" r="4" fill="#7698b7" stroke="none"/>
+<circle cx="722" cy="117" r="4" fill="#7698b7" stroke="none"/>
+<text x="691" y="172" font-size="23" font-weight="700" fill="#162e40" text-anchor="start">1. 研究方法</text>
+<text x="691" y="210" font-size="20" font-weight="400" fill="#162e40" text-anchor="start">分别记录清晨和</text>
+<text x="691" y="240" font-size="20" font-weight="400" fill="#162e40" text-anchor="start">正午的水温。</text>
+<g transform="translate(692,255) scale(0.8375,0.4909090909090909)">
+<rect x="0" y="0" width="240" height="110" rx="0" fill="#e1effb" stroke="none"/>
+<circle cx="189" cy="29" r="14" fill="#f7bd5d" stroke="none"/>
+<path d="M0 74 58 19 113 76 157 34 240 86V110H0Z" stroke="none" stroke-width="0" stroke-linecap="round" stroke-linejoin="round" fill="#79b6ad"/>
+<path d="M0 88 81 52 148 86 218 58 240 77V110H0Z" stroke="none" stroke-width="0" stroke-linecap="round" stroke-linejoin="round" fill="#267a73"/>
+<rect x="0" y="85" width="240" height="25" rx="0" fill="#558ec4" stroke="none"/>
+<path d="M24 94H68M96 100H151M161 91H203" stroke="#e3f6fb" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+</g>
+<path d="M591 205H650m-8 -7 8 7-8 7" stroke="#007365" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<text x="480" y="366" font-size="21" font-weight="400" fill="#415c6d" text-anchor="middle">离线检查：将网页单独移到一个空目录，断网刷新，再检查图片与公式。</text>
+</svg>

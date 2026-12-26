@@ -1,7 +1,7 @@
 import { SettingTab } from '@typora-community-plugin/core'
 import type { PackageHost } from './package-host'
 import { PRESET_LIST, getPresetLevels } from '../heading-numbering/presets'
-import { resolveEffectiveSettings, saveHeadingSettings } from '../heading-numbering/heading-numbering-scope-store'
+import { inheritHeadingFormat, resolveEffectiveSettings, saveHeadingSettings } from '../heading-numbering/heading-numbering-scope-store'
 import { readHeadingStore } from './heading-scope'
 import { hasExplicitDocumentHeadingFormat } from '../heading-numbering/heading-display-plan'
 import { isAdaptiveNumberingStyleExplicit } from '../heading-numbering/numbering-persistence-settings'
@@ -50,7 +50,8 @@ export class HeadingPage extends SettingTab {
       row.addCheckbox(el => { enabled = el; el.checked = values.enabled; el.setAttribute('aria-label', '自动维护标题编号') })
     })
     const start = choose('编号起始层级', [['h2','从 H2 开始'],['h1','从 H1 开始']], values.numberingStart ?? 'h2')
-    const options: [string,string][] = PRESET_LIST.map(p => [p.key,p.name])
+    const hidden: readonly string[] = prefs.get('formatLibrary')?.preferences?.hiddenBuiltInPresetIds ?? []
+    const options: [string,string][] = PRESET_LIST.filter(p => p.key === values.preset || !hidden.some(k => k === p.key)).map(p => [p.key,p.name])
     if (values.preset === 'custom') options.unshift(['custom','当前自定义格式'])
     const style = choose('编号格式', options, values.preset)
     const fixed = hasExplicitDocumentHeadingFormat(original, local)
@@ -125,15 +126,8 @@ export class HeadingPage extends SettingTab {
       }
     })
     if (local) control('恢复继承', () => {
-      const current = original.documentOverrides[local]
-      if (current) {
-        const { settings, formatSource, ...rest } = current
-        const overrides = { ...original.documentOverrides }
-        if (settings?._overrides && !rest.headingOverrides) rest.headingOverrides = settings._overrides
-        if (Object.keys(rest).some(k => k !== 'updatedAt')) overrides[local] = rest
-        else delete overrides[local]
-        prefs.set('headingNumberingScopes', { ...original, documentOverrides: overrides })
-      }
+      const inherited = inheritHeadingFormat(original,local)
+      if (inherited !== original) prefs.set('headingNumberingScopes',inherited)
       if (persistence.hasDocumentOverride()) persistence.clearDocumentOverride()
     })
     const cancel = document.createElement('button'); cancel.type = 'button'; cancel.textContent = '取消'

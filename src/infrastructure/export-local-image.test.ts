@@ -3,7 +3,9 @@ import * as os from 'os'
 import * as path from 'path'
 import { pathToFileURL } from 'url'
 import { afterAll, afterEach, expect, it, vi } from 'vitest'
-import { localImageResolver } from './export-local-image'
+import { inspect } from '../image-management/image-validation'
+import { parseMarkdownImageReferences } from '../image-management/image-asset-model'
+import { wordImageSelection, localImageResolver } from './export-local-image'
 import { bindNumberedHtml } from '../heading-numbering/numbered-native-export'
 
 const png = fs.readFileSync('test/fixtures/academic-chart.png')
@@ -69,4 +71,36 @@ it('uses the same static SVG policy for local and inline images', () => {
   expect(localImageResolver(file,md)('vector.svg')).toContain('data:image/svg+xml;base64,')
   fs.writeFileSync(path.join(tmp,'vector.svg'),svg('<script/>'))
   expect(() => localImageResolver(file,md)('vector.svg')).toThrow('格式')
+})
+
+it('exports only selected, current remote references and accounts for each source once', () => {
+  const source = 'https://example.test/fig.png', md = '![](' + source + ')', image = inspect(png)
+  let granted = true
+  const selected = (url: string) => granted && [source,'blob:preview'].includes(url) ? { source, image } : undefined
+  const resolve = localImageResolver(file, md, { selected, maxTotalBytes: png.length })
+  expect(resolve('blob:preview')).toBe(uri)
+  expect(resolve(source)).toBe(uri)
+  expect(resolve(source + '?other')).toBeUndefined()
+  expect(() => localImageResolver(file, '正文', { selected })(source)).toThrow('引用不符')
+  expect(() => localImageResolver(file, md, { selected, maxTotalBytes: 1 })(source)).toThrow('预算')
+  granted = false
+  expect(resolve(source)).toBeUndefined()
+  expect(() => resolve('blob:preview')).toThrow('失效')
+})
+
+it('resolves only the original public references once and never feeds a stale Word export', async()=>{
+  const url='https://raw.githubusercontent.com/example/image/main/chart.png'
+  const md='![图]('+url+')\n\n<img src="'+url+'" width="80%">'
+  const refs=parseMarkdownImageReferences(md,file), readRemote=vi.fn(async()=>inspect(png))
+  let valid=true
+  const selected=await wordImageSelection(refs,{readRemote,current:()=>valid})
+  const resolver=localImageResolver(file,md,{selected})
+  expect(resolver(url)).toEqual(uri)
+  expect(resolver(url.replace('chart','other'))).toBeUndefined()
+  expect(readRemote).toHaveBeenCalledOnce()
+  valid=false
+  expect(()=>resolver(url)).toThrow('文档已变化')
+  readRemote.mockClear()
+  await expect(wordImageSelection(refs,{readRemote,privateSource:()=>true,current:()=>true})).rejects.toThrow('私有')
+  expect(readRemote).not.toHaveBeenCalled()
 })

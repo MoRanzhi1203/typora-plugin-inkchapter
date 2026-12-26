@@ -40,6 +40,23 @@ RULES = {name: re.compile(pattern) for name, pattern in RULES.items()}
 REQUIRED = {'main.js', 'manifest.json', 'style.css', 'upload-cli.cjs', 'locales/.gitkeep'}
 hits = set()
 count = 0
+# Reviewed crops of the isolated sample document. A replacement needs its own review.
+GUIDE_SCREENSHOTS = {
+    'docs/illustrations/object-reference-check.png': 'bd48505f6626ec1813f1c551da113c93d45f96a8d3075e51160b7736a2cf4510',
+    'docs/illustrations/object-number-preview.png': 'e0d49717e1c5f3467046284518b0b5c3de50fc390a5241ca3d5ed30d0840650d',
+    'docs/illustrations/object-manager.png': 'ed3651a729104385a5fad138da199b17ab393292fb4c8ce36249e6250b9537c4',
+    'docs/illustrations/image-width-axis.png': '3173bc00b79d022eeb3b9cf6eb4d9e2417627f8afa9d43efed4536b640fe5302',
+    'docs/illustrations/editor-outline.png': 'cfe9b9c0842e711f17e2ab28a7105d17ab9201b5b068be9fa743a64b8499b905',
+    'docs/illustrations/outline-menu.png': '20e8b44a14afeedf58fb2c49179bdec9ca404fb089d8ec84ae43f5bc667e60d3',
+    'docs/illustrations/diagnostics.png': '7dc2ba3f28e4203c21c13519030bce684de7a7fbc4ebe835ef7b20a1af277d79',
+    'docs/illustrations/edit-lock.png': 'f9ad30019b64899b3ccf9f7b887c6191c10d5b4881d1aec4f4669a2cae8aea56',
+    'docs/illustrations/code-fold.png': '557f3d8db9d99d94f768526495b72c9c9ec35c2bf6b20dc9a2b35ff36677cf54',
+    'docs/illustrations/table-caption.png': '102b3dba6d59345b1814ca9f38c1f89e257fd14f5c6fb7eda5192371aebd82a3',
+    'docs/illustrations/typography.png': '90a10ee0c3113327ec9a55054d89604b27cad41290be87d9107b699e8d95286c',
+    'docs/illustrations/png-options.png': '42681943c69db50dcc471aace56f4e8ce6a3ef204d3d6d0a3fcb3e0d7e29730a',
+    'docs/illustrations/pdf-options.png': 'f74aea02687e764f5eca82139bb6e6e463cc60e55cbfd5cc4f11274370cb0d01',
+    'docs/illustrations/caption-options.png': '4d20d0f85cfda0e0aa417464af221a9a3eace50e169d60212901c0a60157aca6',
+}
 SYNTHETIC = {
     'github-connection-test.test.ts': {'ea6f9b95842a'},
     'image-upload-service.test.ts': {'60df4a7c0a60'},
@@ -61,7 +78,7 @@ def check_path(path):
     if FORBIDDEN.search(path):
         hits.add((path, 'private path'))
     if path.lower().endswith(('.png', '.jpg', '.jpeg', '.gif', '.pdf', '.docx', '.zip', '.dll', '.exe')):
-        if not (path == 'preview/plugin.zip' or re.fullmatch(
+        if not (path in GUIDE_SCREENSHOTS or path == 'preview/plugin.zip' or re.fullmatch(
             r'test/(?:fixtures/academic-chart|vault/(?:墨章插件测试/phase6-test|'
             r'(?:runtime/smoke/)?assets/phase7-strict-h1-boundary/boundary-(?:a|b|a-chapter-a2)-figure|'
             r'runtime/smoke/assets/figure-diagnostic-locator-v1/(?:a|b|repeated)-visible))\.png', path)):
@@ -71,6 +88,8 @@ def check_path(path):
 def content(path, data):
     global count
     count += 1
+    if path in GUIDE_SCREENSHOTS and hashlib.sha256(data).hexdigest() != GUIDE_SCREENSHOTS[path]:
+        hits.add((path, 'unreviewed screenshot'))
     if data.startswith(b'PK\x03\x04'):
         if path != 'preview/plugin.zip':
             hits.add((path, 'unexpected archive'))
