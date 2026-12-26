@@ -172,8 +172,9 @@ export function buildImageReferencePanel(input: {
       const text = [source === '远程' ? '远端' : source, format, item.missing ? '不可用' : ''].filter(Boolean).join(' · ')
       if (label.data !== text) label.data = text
       const proof = proofs.get(ref.referenceId)
-      if (marks) imageLocations.forEach((key,i) => {
-        const state = proof?.copies[key] ?? 'unknown', mark = marks.children[i] as HTMLElement
+      // The cloned template already shows unknown until a copy has been checked.
+      if (proof && marks) imageLocations.forEach((key,i) => {
+        const state = proof.copies[key], mark = marks.children[i] as HTMLElement
         if (mark.dataset.state !== state) describeMark(mark,key,state)
       })
       const detail = row.querySelector('aside')
@@ -252,7 +253,8 @@ export function buildImageReferencePanel(input: {
   }
   function render(resetFeedback = true) {
     filtered(!!filter.value || !!format.value || !!sort.selectedIndex)
-    const next = filterImages(items,search.value,filter.value,format.value,sort.selectedIndex)
+    const next = search.value || filter.value || format.value || sort.selectedIndex
+      ? filterImages(items,search.value,filter.value,format.value,sort.selectedIndex) : items
     if (next.length !== matching.length || next.some((entry,i) => matching[i] !== entry)) {
       matching = next
       rows.replaceChildren(...matching.map(({item}) => item.row))
