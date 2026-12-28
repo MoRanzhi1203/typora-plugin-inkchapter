@@ -19,14 +19,14 @@ R0–R1 历史冻结点 `0a614bc1b334`。HNS 基于已在本地与 origin 核对
 
 |门禁|状态|证据与余项|
 |---|---|---|
-|0 基线和真实复现|IN_PROGRESS|用户六张截图已确认选择泄漏、空占位和诊断误报。已核对安装包对应 CSS 和诊断分支。已在隔离 Typora 1.6.7 用真实安装包复现普通标题前缀及分隔符占 31.24 px，关闭显示后仍保留原布局。无源码和磁盘变更。其余样本及交互待验。|
-|1 配置及语义|IN_PROGRESS|完整包与模块包已移除预期编号投影。正文和大纲以宿主所读源码为准。|
-|2 模式与竞态|IN_PROGRESS|24 条自动化转换路径和 20 条真实菜单路径通过，涵盖两种双开关顺序。两项在设置中同时应用的原子路径由自动化用例覆盖。计算中停用及关闭后立即重开均拒绝旧计划。|
-|3 零占位隐藏|IN_PROGRESS|隔离宿主验证了保留原生内联容器的节点可使前缀宽度为零且快照不变。候选正文与可见原生大纲零占位、还原、源码哈希及无虚拟编号均通过。物理键盘脚本在隐藏和显示对照均未完成正文编辑，继续核对原生焦点。|
-|4 诊断和菜单|IN_PROGRESS|已停止发布「手工编号」，保留旧标识供兼容。真实宿主验证实际折叠的四种分支状态，以及菜单和设置只同步已应用的配置。诊断组合仍需实机补齐。|
-|5 生命周期与持久化|IN_PROGRESS|组合包两个模块各通过 20 轮实机启停，两开关共连续 100 次切换。真实宿主已验证多窗口折叠状态隔离、文档切换、标题结构变化和编号事务撤销重做。零占位下的 IME、选区和键盘验收仍待补齐。|
-|6 四格式和全量门禁|IN_PROGRESS|已构建且包隐私门禁通过。关闭编号显示的合成样本在同一 Typora 候选成功导出 HTML、PNG、PDF 和 DOCX，校验文件签名、摘要和源文哈希。PNG 成功复验时保留 Windows 正常主目录，用独立 Typora 配置隔离。PNG 与旧安装基线字节一致。DOCX 使用本机已安装的 Pandoc 3.2。|
-|7 工程和冻结|TODO|文档、隐私、Git 和证据|
+|0 基线和真实复现|PASS|已核对安装包和 Typora 1.6.7，真实复现隐藏编号仍占约 31 像素。后续报告的深层缺号和恢复维护漏重排也均以旧候选在宿主中复现。|
+|1 配置及语义|PASS|完整包与模块包已移除预期编号投影。正文和大纲以宿主读到的 Markdown 编辑缓冲为准。|
+|2 模式与竞态|PASS|24 条自动化转换路径和 20 条真实菜单路径通过，涵盖两种双开关顺序。适配层在计算中停用及关闭后立即重开时均拒绝旧计划。|
+|3 零占位隐藏|PASS|正文和原生大纲的零占位、还原、Ctrl+A 无泄漏、拖选无泄漏及原生标题编辑和撤销已分别验证。|
+|4 诊断和菜单|PASS|已停止发布「手工编号」，保留旧标识供兼容。四种折叠状态、已应用配置同步、12 个诊断样本各四种模式的实机验证均通过。|
+|5 生命周期与持久化|PASS|组合包两个模块各通过 20 轮实机启停，两开关连续 100 次切换。真实宿主已验证文档切换、多个窗口隔离、标题结构变化、中文候选与恢复事务隔离、原生撤销重做和 Ctrl+S。|
+|6 四格式和全量门禁|PASS|四格式宿主验收、Agent 构建、生产包、全量自动化和现有编号预算通过。400 标题的实测存在不同方向的耗时变化，见下方记录。|
+|7 工程和冻结|IN_PROGRESS|功能文档、候选构建身份、历史隐私和恢复提交已记录。准备同步专项分支。|
 |8 安装与预览|TODO|门禁通过后备份和全局部署，保留一个预览窗口|
 
 ## 根因与实现索引
@@ -38,10 +38,12 @@ R0–R1 历史冻结点 `0a614bc1b334`。HNS 基于已在本地与 origin 核对
 |HNS-P03|诊断把「维护关闭」误当成来源证据|`src/heading-numbering/heading-number-conflict-check.ts`、`src/document-utilities/document-diagnostics-heading-number-v1.ts`、`src/document-utilities/document-diagnostics.ts`|
 |HNS-P04|设置草稿、当前文档的有效配置和运行状态需要明确边界|`src/heading-numbering/heading-numbering-scope-store.ts`、`src/modules/heading-preferences.ts`、`src/settings/heading-numbering-setting-tab.ts`|
 |HNS-P05|菜单应只注册活动模块的贡献。导航独立打包时误引入编号模块目录中的共享界面|`src/infrastructure/outline-toolbar-controller.ts`、`src/infrastructure/native-outline-fold.ts`、`src/modules/navigation.ts`|
+|HNS-P06|H4–H6 源码原本无前缀，被识别为混合稿旧缺号。重新开启维护时，允许补齐原稿尚未编号的更深层级|`src/heading-numbering/numbering-persistence-service.ts`|
+|HNS-P07|重新开启维护时，以停用期间编辑后的状态覆盖了停用前的有效编号记录，剩余原第 2 章失去自动重排依据|同一事务按停用前记录重排仍然唯一且原文未改的标题，并保留手动改号与历史错号|
 
 ## 续验凭证
 
-当前完整包入口 SHA-256 为 `a46ab1e4db59c69ae156feca024969d3b3be20dac6397f70988b18365bb18e8a`。以 `artifacts/r01` 工作树为起点，实机明细保留在忽略目录。
+最初复现 HNS-P06 和 HNS-P07 的完整包入口 SHA-256 为 `a46ab1e4db59c69ae156feca024969d3b3be20dac6397f70988b18365bb18e8a`。两项修复后为 `294f1e4581209bcc977c248e8559f3a139435f8cb892dc129e904d0e371f9aab`。加入恢复事务的输入法保护后为 `048fa0538c0759ff2342e1aaf3b9dad4f94f5982c10ec69659fc850aab7be3b2`。以 `artifacts/r01` 工作树为起点，实机明细保留在忽略目录。
 
 |凭证|结果|
 |---|---|
@@ -51,6 +53,27 @@ R0–R1 历史冻结点 `0a614bc1b334`。HNS 基于已在本地与 origin 核对
 |`artifacts/hp-heading-focus-candidate-g4y0azr_`|当前完整包。真实鼠标从 H2 选到 H3，隐藏编号没有宽度、没有进入可见选区。保留实机截图。|
 |`artifacts/hns/optimized-modules-host.log`|组合包。标题编号与导航两个模块各连续启停 20 轮，大纲入口与分隔线未重复。|
 |`artifacts/hp-heading-focus-candidate-bstumng3`|前一构建的中文输入。截图记录候选词，输入原生提交后保留源码编号且可撤销。未捕获可信 `compositionstart`，此证据不等于完整 IME 竞态验收。|
-|`artifacts/hns/stable-t3.log`|当前源码全量重跑完成。509 个测试文件通过，8,951 项通过、1 项跳过。类型检查、架构、文档与隐私均通过。早前 Windows 用户保护测试的 30 秒超时未重现。|
+|`artifacts/hns/stable-t3.log`|前一候选的全量回归。509 个测试文件通过，8,951 项通过、1 项跳过。类型检查、架构、文档与隐私均通过。早前 Windows 用户保护测试的 30 秒超时未重现。|
+|`artifacts/hp-heading-focus-candidate-3vt5ry33`|前一候选的真实诊断，12 个样本各覆盖四种模式。当前标题快照就绪后核对正确编号、错号和前缀来源，编辑缓冲与磁盘均不变。|
+|`artifacts/hns/resume-before.log`|在前一候选的真实 Typora 1.6.7 中停用维护，通过宿主编辑事务删除第 1 章，再从大纲菜单恢复维护。原第 2 章未重排，H4–H6 仍无编号。|
+|`artifacts/hns/resume-visible-final.log`、`artifacts/hns/resume-hidden-final.log`|修复后在显示和隐藏两种状态下恢复维护均成功。原第 2 章与下级顺延，H2–H6 源码、正文及大纲一致。原生撤销和重做通过。Ctrl+S 写入预期编号及现有代码题注，围栏原文未变。两个测试窗口均已关闭。|
+|`artifacts/hns/resume-matrix.log`|修复后对已完整编号的样本重跑四模式矩阵，20 条转换路径及连续 100 次切换通过。编辑缓冲与磁盘无漂移。|
+|`artifacts/hns/resume-exports.log`|修复后重新核对隐藏编号时的 HTML、PNG、PDF 和 DOCX 导出，四种格式及来源不变断言通过。|
+|`artifacts/hns/resume-ime-native.log`|修复后在真实 Typora 的标题行用系统输入法键入拼音，候选窗口可见，候选阶段缓冲区不变，确认中文和撤销均通过。未捕获宿主转发的可信 `compositionstart`，尚不能证明组合事件与自动维护竞争已覆盖。|
+|`artifacts/hns/resume-t3.log`|修复后 509 个测试文件通过，8,958 项通过、1 项跳过。类型、架构、文档、工作树隐私均通过。|
+|`artifacts/hns/resume-pack.log`|修复后生产构建、ZIP 校验与包隐私通过。|
+|`artifacts/hns/resume-history-retry.log`|使用本机 Gitleaks 8.30.1 审计 759 个提交，历史隐私检查 8,808 个对象，未命中。|
+|`artifacts/hns/resume-perf-base.log`、`artifacts/hns/resume-perf-next.log`|400 标题的串行对照中，标题就绪约 1,842→2,394 ms，隐藏中位数 282→313 ms，恢复显示中位数 275→331 ms。旧版隐藏保留布局占位，候选执行零占位渲染。项目现有编号规划预算通过，宿主时延仍需复核。|
+|`artifacts/hns/resume-ime-race-focus.log`|修复焦点门禁前的失败复现。物理键盘开始组合输入后保留编辑器焦点并调用恢复维护，编号写回中断未提交的中文候选。|
+|`artifacts/hns/resume-ime-race-verified.log`|增加正文焦点门禁后，保留焦点期间恢复编号待办，物理键盘中文确认成功。离开正文后准确补号，撤销只撤回编号，中文保留，磁盘不变。未收到可信组合事件时同样通过。|
+|`artifacts/hns/resume-focus-visible.log`、`artifacts/hns/resume-focus-hidden.log`|最终候选重跑显示及隐藏下的暂停、删除、恢复、撤销、重做、原生大纲和 Ctrl+S，均通过。|
+|`artifacts/hns/resume-focus-matrix.log`、`artifacts/hns/resume-focus-modules-host.log`|最终候选重跑 20 条切换路径和 100 次连续切换。组合包重跑设置双向同步、两个模块 20 轮启停、文档切换、源码模式及原生折叠。|
+|`artifacts/hns/resume-focus-exports.log`、`artifacts/hns/resume-focus-pack.log`|最终候选四格式实机导出、生产构建及包隐私通过。|
+|`artifacts/hns/resume-focus-t3.log`|最终候选 509 个测试文件通过，8,959 项通过、1 项跳过。类型检查、架构、文档及工作树隐私通过。|
+|`artifacts/hns/resume-focus-diagnostics.log`、`artifacts/hns/resume-focus-drag.log`|最终候选诊断矩阵及真实鼠标拖选复验通过。|
+|`artifacts/hns/resume-focus-numbering-perf.log`|3 项编号规划性能断言通过，包括 3,000 标题规划在 3 秒内和二次无变更规划在 1.5 秒内。HNS 未修改原有解析、编号引擎或持久化规划器。|
+|`artifacts/hns/focus-perf-old-repeat.log`、`artifacts/hns/focus-perf-new-repeat.log`|400 标题真实宿主串行对照。旧版→候选的进程启动到插件回执 4,245→4,210 ms，标题就绪 2,018→2,081 ms，隐藏和显示中位数 326→327 ms、285→338 ms，标题编辑 14→11 ms，大纲更新 468→536 ms，Ctrl+S 落盘 753→773 ms，切回文档 837→965 ms。单对样本为观测值，没有把差异解释为稳定的百分比。|
+|`artifacts/hns/focus-modules-old-timed.log`、`artifacts/hns/focus-modules-new-timed.log`|组合包在相同探针中的两个模块各 20 轮操作耗时约 7.31→7.07 秒。包含等候宿主渲染稳定的时间。|
+|`artifacts/hns/resume-focus-outline-host.log`|最终完整包实机通过配置继承、原生折叠、增删及调整标题级别、源码模式和两窗口独立状态。|
 
 不会将本机路径或原始运行证据纳入 Git。阶段状态仍为 `IN_PROGRESS`，尚未执行全局部署。
