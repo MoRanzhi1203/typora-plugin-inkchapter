@@ -23,6 +23,8 @@
 |word、web-render、pdf、png|四种宿主导出|Word、网页独立；PDF 和 PNG 依赖 web-render|仅开放已注册的导出动作，需目标与导出授权|
 |模块生命周期|按可用配置启停|按依赖顺序开启，逆序回收订阅和动作|查询、开关及安装权限独立；变更后旧代次不可用|
 
+完整包的 [Markdown 文档库](../features/document-library.md) 复用 library 和 github，不新增模块。命令与窗口经 [资源服务](resource-library.md) 访问存储。只读概况单独授权，未向外部客户端开放。
+
 ## 装载、启停与退出
 
 [ModuleRuntime](../../src/core/module-runtime.ts) 的 resolveModules 校验核心 ABI、宿主能力和必需依赖，按依赖序启动。当前目录全部是 open 激活。scope.expose 在初始化期间登记[可调用动作](agent-bridge.md)，成功后批量生效；停用、初始化失败和退出时撤销。完整包使用同一依赖解析器和动作注册中心绑定现有服务。scope.provide 发布声明的能力，get 允许可选服务缺席；own 登记清理，run 向异步工作传入 AbortSignal。组合包通过 [ModuleManager](../../src/core/module-manager.ts) 计算变化并调用运行时 change，启动异常撤销已建立资源；退出按逆序释放，组件内也逆序清理监听、菜单、观察器与订阅。不要从可选消费者反向加载实现，或把一次读取到的编辑器 DOM 当作永久身份。
